@@ -178,9 +178,9 @@ structure Iface where
   /-- The objects our units declare, no unit defines and some unit uses
   (the environment's objects, `C.InitBlock.objEnv`), by label, with the size
   and the alignment their declarations give them (`LinkLoaded.objsFit`,
-  `LinkLoaded.declsFit`). Every such object has a declaration that
-  gives it a size (`C.objSize`): a used declaration of an object no
-  unit defines has one (`C.Linked.WF.envSized`). -/
+  `LinkLoaded.declsFit`), for each declaration that gives it a size
+  (`C.objSize`). An object every unit declares as an array of unknown
+  length (`T a[];`) has no entry here, but one in `incs`. -/
   objs : List (Label × Nat × Nat)
   /-- The declarations of those objects whose type has no size in the
   declaring unit (`objAlignsOf`: a declaration its own unit does not
@@ -189,6 +189,12 @@ structure Iface where
   declaration's alignment (`C.InitBlock.objEnv`), these included
   (`LinkLoaded.declsFit`, (d)). -/
   objAligns : List (Label × Nat)
+  /-- The used declarations of those objects that are arrays of unknown
+  length (`incsOf`, `C.incElemSize`), by label, with their element size.
+  An object with no entry in `objs` has the extent of the object symbol
+  the link selects for its label (`symSize`, `effObjs`), which must be
+  positive and hold whole elements (`LinkLoaded.declsFit`, (f)). -/
+  incs : List (Label × Nat) := []
   /-- The globals whose type has a volatile part (`C.hasVolatile`) that
   our units define, or declare and use, by label (`volsOf`; it does not
   look at storage duration, and these are objects of static storage
@@ -255,6 +261,24 @@ def volRangesOf (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : List (N
 number. -/
 def addrNat (L : Link.Linked) (l : Label) : Option Nat := (L.addr l).map (·.toBitVec.toNat)
 
+/-- The size of the object symbol the link selects for the label `l`:
+the `.size` of the row of `l` in the symbol table (`Link.Linked.symbols`,
+one row per name, `Link.Linked.symbols_nodup`), if that row is an
+object's (`SymDef.func = false`); `none` if there is no row or it is a
+function's. Every check of a foreign object's symbol reads this one
+row. -/
+def symSize (L : Link.Linked) (l : Label) : Option Nat :=
+  (L.symbols.find? (·.name == l)).bind fun d => if d.func then none else some d.size
+
+/-- **The effective extents of the environment's objects**: each object
+of `F.objs` with its declared size, and each object of `F.incs` with no
+entry in `F.objs` (every unit declares it `T a[];`) with the size of its
+selected object symbol (`symSize`). Such an object with no object symbol
+has no entry here; `declsFit`'s (f) refuses that link. -/
+def effObjs (L : Link.Linked) (F : Iface) : List (Label × Nat) :=
+  F.objs.map (fun (l, n, _) => (l, n)) ++
+    F.incs.filterMap fun (l, _) => if F.objs.any (·.1 == l) then none else (symSize L l).map (l, ·)
+
 /-- The ranges of our units' `.text` pieces. -/
 def ourTextOf (L : Link.Linked) : List (Nat × Nat) :=
   (L.pieces.filter fun p => !p.foreign && p.kind == .text).map fun p => (p.base, p.hi)
@@ -289,8 +313,8 @@ units declare without defining it and some unit uses, `F.objs`,
 unit's own `static int count;`, a global only foreign code names, or one
 our units declare but never use) contributes no visible extent under its
 own name: its bytes are private to the environment where `Private` holds
-of them (canonical, below `2 ^ 47`, and outside the `.text` hull
-`[codeLo, codeHi)`, the guard, the
+of them (canonical, below `2 ^ 47`, and outside the code, the `.text`
+hull of each loaded object, the guard, the
 stack, our pieces, every other visible extent, such as a declared and
 used alias's at the same address, and every live recorded allocation),
 so the environment may change those bytes unlisted (PR 21's sixth
@@ -363,7 +387,7 @@ documentation): canonical, outside the code, the guard and the stack,
 outside the bytes the units' objects may occupy, and outside every live
 allocation of the environment. -/
 def Private (I : Image) (heap : Heap) (a : Nat) : Prop :=
-  a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
+  a < 2 ^ 47 ∧ ¬ I.base.InCode a ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
     ¬ InRanges I.visible a ∧ ¬ InRanges heap a
 
 /-- The stack bytes the environment may change unlisted while it has
@@ -477,7 +501,7 @@ does every callback of a library function (`qsort`'s of our comparator).
 No instruction of ours lies there (they are in the code range), so
 reaching it is only ever a return (`retOut`). -/
 def EnvCode (I : Image) (a : Nat) : Prop :=
-  a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
+  a < 2 ^ 47 ∧ ¬ I.base.InCode a ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
     ¬ InRanges I.visible a
 
 
@@ -659,7 +683,7 @@ def guardMin : Nat := 4096
 loader assumption of the open process): no foreign function symbol lies
 in our code (`extOutside`); the functions our units call are at distinct
 addresses (`extInj`); the foreign code lies inside the code range
-(`foreignInCode`), so a return address of the environment in the image
+(`foreignInCode`: each foreign `.text` piece inside one code range), so a return address of the environment in the image
 is outside the guard, the stack and the data; and the guard is at least
 `guardMin` bytes (`guard`). -/
 structure Boundary (I : Image) : Prop where
@@ -667,16 +691,16 @@ structure Boundary (I : Image) : Prop where
   /-- Two functions our units call are at different addresses. Foreign
   aliases at one address that no unit names are allowed. -/
   extInj : ∀ g ∈ I.extNames, ∀ g' ∈ I.extNames, ∀ pc, I.base.addr g = some pc → I.base.addr g' = some pc → g = g'
-  foreignInCode : ∀ r ∈ I.foreignCode, I.base.codeLo ≤ r.1 ∧ r.2 ≤ I.base.codeHi
+  foreignInCode : ∀ r ∈ I.foreignCode, ∃ c ∈ I.base.code, c.1 ≤ r.1 ∧ r.2 ≤ c.2
   /-- The guard below the stack is at least `guardMin` bytes, so that a
   function's stack probe (the prologue's, every `guardMin` bytes of its
   frame) cannot step over it (the spike's `hguard`). -/
   guard : I.base.guardLo + guardMin ≤ I.base.stackLo
 
 /-- Every object symbol with the label of an object our units declare
-and no unit defines (`F.objs`) is at least as large as each of its
-declarations (`objsFit`); that such a symbol exists, and where it lies,
-is `declsFit`'s (a). The C semantics gives such an object a block
+and no unit defines (`F.objs`; the selected row, `symSize`) is at least
+as large as each of its declarations (`objsFit`); that such a symbol
+exists, and where it lies, is `declsFit`'s (a). The C semantics gives such an object a block
 of the declared size (`C.InitBlock.objEnv`), whose bytes the environment
 does not change unlisted; a foreign definition smaller than the
 declaration would leave bytes the units may access but the environment
@@ -684,7 +708,7 @@ owns (C11 6.2.7p2: the declarations of one object must have compatible
 types, so such a program is undefined). Decidable, so a link check can
 establish it. -/
 def objsFit (L : Link.Linked) (F : Iface) : Bool :=
-  F.objs.all fun (l, n, _) => L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size)
+  F.objs.all fun (l, n, _) => (symSize L l).all fun m => decide (n ≤ m)
 /-- **The foreign definitions of what our units declare lie where the
 declarations say** (`declsFit`, milestone 3, integration round 3). The
 link model does not determine where a foreign symbol lies, how it is
@@ -695,9 +719,10 @@ its size is the symbol table's. The check asks:
   uses (`F.objs`, with
   the declarations' size `n` and alignment `al`) has an address `a`, a
   multiple of `al > 0`, with `[a, a + n)` inside one foreign piece that
-  is not `.text`, and its symbol is an object (`SymDef.func = false`);
-* (b) the extents `[a, a + n)` of two different such objects are
-  disjoint;
+  is not `.text`, and its selected symbol is an object (`symSize`);
+* (b) the effective extents `[a, a + n)` (`effObjs`: the declared size,
+  or the selected symbol's for an object of (f)) of two different
+  objects are disjoint;
 * (c) every foreign function the interface lists (`F.extNames`: every
   function our units declare with external linkage, no unit defines and
   some unit uses, whatever its type) and every external (`L.externs`:
@@ -731,12 +756,20 @@ its size is the symbol table's. The check asks:
   of a structure or union type incomplete in that unit, C17 6.2.5p22, or
   a complete type the model gives no size, such as an enumerated type,
   which `scalarSize` does not cover), for a symbol no unit
-  defines and some unit uses; that unit's declaration is not used (a
-  used declaration of an object no unit defines has a size,
-  `C.Linked.WF.envSized`), and another
-  unit's used declaration puts the symbol in `F.objs` too.
+  defines and some unit uses (a used one is an array of unknown length,
+  `C.Linked.WF.objTypes`, also in `F.incs`).
 * (e) every label our pieces mention has an address (`ourMentionsOf`),
   as a link resolving every reference of the sections it keeps gives.
+* (f) every object of `F.incs` with no entry in `F.objs` (every unit
+  that declares it declares it `T a[];`, issue #1207) has an address
+  `a` and a selected object symbol (`symSize`) of a size `n` that is
+  positive and a multiple of each element size `e` of its used
+  declarations, with `[a, a + n)` inside one foreign piece that is not
+  `.text`. A missing symbol, a function's symbol, a size of 0 or one
+  holding no whole number of elements is refused: the C semantics gives
+  the environment's block a positive size of whole elements
+  (`C.InitBlock.objEnv`), and the statements take it from this symbol
+  (`Correctness.ImageMem`).
 
 An image failing it is rejected, which is sound, since the theorems
 assume it. The check is the loader model's restriction, on symbol kinds,
@@ -756,9 +789,14 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
     match addrNat L l with
     | some a => decide (a % al = 0) &&
         L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&
-        L.symbols.any (fun d => d.name == l && !d.func)
+        (symSize L l).isSome
     | none => false) &&
-  (F.objs.all fun (l, n, _) => F.objs.all fun (l', n', _) => l == l' ||
+  (F.incs.all fun (l, e) => F.objs.any (·.1 == l) ||
+    match symSize L l, addrNat L l with
+    | some n, some a => decide (0 < n) && decide (e ∣ n) &&
+        L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi))
+    | _, _ => false) &&
+  ((effObjs L F).all fun (l, n) => (effObjs L F).all fun (l', n') => l == l' ||
     match addrNat L l, addrNat L l' with
     | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
     | _, _ => true) &&
@@ -779,16 +817,16 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
 (`volsFit`, Codex's sixth review of PR #142): an object of the
 interface with a volatile part (`F.vols`, ours or foreign, of its C
 size `n`), at an address `a`, has `[a, a + n)` disjoint from the
-declared extent of every other object our units declare and no unit
-defines (`F.objs`), where both are placed. A complete volatile object
+effective extent (`effObjs`) of every other object our units declare
+and no unit defines, where both are placed. A complete volatile object
 and an overlapping foreign definition would otherwise pass `declsFit`,
-which compares the extents of `F.objs` only, and an ordinary access to
+which compares the extents of the environment's objects only, and an ordinary access to
 the foreign object would be stuck in the volatile range. Decidable, so a
 link check can establish it; it holds when the units have no volatile
 object. -/
 def volsFit (L : Link.Linked) (F : Iface) : Bool :=
   F.vols.all fun (l, n) => match addrNat L l with
-    | some a => F.objs.all fun (l', n', _) => l == l' ||
+    | some a => (effObjs L F).all fun (l', n') => l == l' ||
         match addrNat L l' with
         | some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
         | none => true
@@ -840,9 +878,8 @@ call out's witness `sp` (`C.RetBreach`, which reads no older call), is
 executable's footprint keeps its whole stack, as before: its stack is
 the process's own from startup, and the planned closed corollary calls
 `main` silently (`CStep.boot`), a call no held range records. Then the
-`.text` hull (`Image.codeLo`,
-`codeHi`: the hull of every linked `.text` piece, ours and foreign,
-`Link.Linked.hull`), our
+code (`Image.code`: for each loaded object, the hull of its linked
+`.text` pieces, ours and foreign, `Link.Linked.hulls`), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
 of every object symbol the symbol table keeps (`objRanges`, the
 symbol's address and size: the declared extent of a sized foreign
@@ -881,7 +918,7 @@ original's provenance, and the guarantee ends where a later use needs
 it (PR 21's seventh review;
 docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
-  (st.stackLo - 16 ≤ x ∧ x < (if L.profile = .lib then st.stackLo else st.top)) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
+  (st.stackLo - 16 ≤ x ∧ x < (if L.profile = .lib then st.stackLo else st.top)) ∨ InRanges (L.hulls .text) x ∨
     InRanges (ourRanges L ++ objRanges L fun _ => true) x
 
 /-! ## The interface of linked C units -/
@@ -924,8 +961,8 @@ def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
 /-- The alignments (`Iface.objAligns`) of the declarations without a
 size of the environment's objects: of every declaration whose type has
 no size in its own unit (`C.objSize`), under the filter of `objsOf`,
-used in its own unit or not (an unused one, since a used declaration of
-an object no unit defines has a size, `C.Linked.WF.envSized`). An unused non-defining `_Alignas(32)`
+used in its own unit or not (a used one is an array of unknown length,
+`C.Linked.WF.objTypes`, also in `incsOf`). An unused non-defining `_Alignas(32)`
 declaration of `struct s x` (`struct s` incomplete in its unit) beside
 another unit's used non-defining declaration of `struct s x` (`struct s`
 complete there; neither a tentative definition, C17 6.9.2p2) still asks
@@ -935,6 +972,20 @@ def objAlignsOf (S : C.Linked) : List (Label × Nat) :=
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ &&
         (C.objSize S.target P.composites g.type.ty).isNone then
       some (g.symbol, g.align)
+    else none
+
+/-- The used declarations of arrays of unknown length (`Iface.incs`,
+`C.incElemSize`) of the environment's objects, under the filter of
+`objsOf`, with their element size: a declaration its unit uses
+(`C.usedSyms`, as `C.Linked.DeclUsed`), each of whose element sizes must
+divide the extent of the object's block (`C.InitBlock.objEnv`). When no
+declaration of the object gives it a size, that extent is the selected
+symbol's (`symSize`, `effObjs`). -/
+def incsOf (S : C.Linked) : List (Label × Nat) :=
+  S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
+    if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ &&
+        (g.status != .declaration || (C.usedSyms P).contains g.symbol) then
+      (C.incElemSize S.target P.composites g.type.ty).map fun e => (g.symbol, e)
     else none
 
 /-- The objects of linked C units with a volatile part (`C.hasVolatile`:
@@ -958,7 +1009,7 @@ def volsOf (S : C.Linked) (tags : List String) : List (Label × Nat) :=
 
 /-- The interface of linked C units with unit tags `tags`. -/
 def ifaceOf (S : C.Linked) (tags : List String) : Iface :=
-  { extNames := extNamesOf S, objs := objsOf S, objAligns := objAlignsOf S, vols := volsOf S tags }
+  { extNames := extNamesOf S, objs := objsOf S, objAligns := objAlignsOf S, incs := incsOf S, vols := volsOf S tags }
 
 /-! ## The closed program -/
 

@@ -1232,8 +1232,8 @@ the lowering), has a type of positive size (C17 6.7.6.2p1: an array's
 length is greater than zero, so `int a[0]` is a constraint violation),
 or, when it is a declaration and no definition, is an array of unknown
 length of elements of positive size (`C.incElemSize`, a non-defining `int a[];`,
-C17 6.7.6.2p4, issue #1207), whose extent is its definition's in
-another unit (`C.Linked.WF.envSized` refuses one no unit defines).
+C17 6.7.6.2p4, issue #1207), whose extent is its definition's, in
+another unit or outside the units (`C.InitBlock.objEnv`).
 (Every global's alignment being a positive power of two is the source
 restriction `Bounds.alignPow2`: the frontend's `WellTyped` does not
 state it, so it is not a typing fact; PR 21's fourth review.) An unused declaration takes no part in the program, so it

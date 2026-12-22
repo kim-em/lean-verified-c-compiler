@@ -73,8 +73,10 @@ structure StartBlock (gs : List IR.Cfg.Unit) (FL : FlatLayout) (s : C.Sym) (blk 
   alive : blk.alive = true
   born : blk.born = 0
   died : blk.died = none
-  /-- Its size is the symbol's size in the layout's list. -/
-  size : (s, blk.size) ∈ symsOf gs
+  /-- Its size is the symbol's size in the layout's list (`FlatLayout.syms`:
+  the units' sizes, or for an object declared `T a[];`, its effective
+  extent, `FlatLayout.ext`). -/
+  size : (s, blk.size) ∈ FL.syms gs
   pos : 0 < blk.size
   /-- The symbol's address is aligned for the block. -/
   align : ∀ a, FL.symAddr s = some a → a % blk.align = 0
@@ -91,11 +93,13 @@ structure StartBlock (gs : List IR.Cfg.Unit) (FL : FlatLayout) (s : C.Sym) (blk 
   /-- A block a store may write (`wSel`: of a writable kind, and not
   `const` at every bit) is no initialised read-only object of the units,
   and some object of the units for its symbol is not read-only (so its
-  bytes lie in a writable section). -/
+  bytes lie in a writable section): one with an initialiser, of
+  positive size, or, for an object declared `T a[];`, with an effective
+  extent (`FlatLayout.ext`). -/
   writable : wSel blk = true →
     (∀ u g y, gs[u]? = some g → y ∈ g.globals → y.init.isSome → symOfRef u y.name = s → y.readOnly = false) ∧
     ∃ u g y, gs[u]? = some g ∧ y ∈ g.globals ∧ symOfRef u y.name = s ∧ y.readOnly = false ∧
-      (y.init.isSome = true ∨ 0 < y.size)
+      (y.init.isSome = true ∨ 0 < y.size ∨ ∃ n, (s, n) ∈ FL.ext)
   /-- A function block is a function symbol's, and says whether a unit
   defines it. -/
   func : ∀ uo x, blk.kind = .function uo x → blk.owner ≠ .envHeap ∧ isFuncSym gs s = true ∧ FunKindOK gs s uo x
@@ -241,7 +245,7 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
     rw [startTa_eq hs] at hta
     rcases hS.unitOwned hown with ⟨u, g, y, hg, hy, hinit, rfl⟩ | ⟨u, fn, hf, rfl⟩
-    · have hsz := hwf.oneSize _ _ _ hS.size (global_mem_symsOf hg hy (.inl hinit))
+    · have hsz := hwf.oneSize _ _ _ hS.size (FlatLayout.mem_syms_of (global_mem_symsOf hg hy (.inl hinit)))
       exact .inr (.inl ⟨u, g, y, a, hg, hy, hinit, hta, by omega, by omega⟩)
     · have h1 : (symOfRef u fn.name, 1) ∈ symsOf gs := by
         unfold funcsOf at hf
@@ -253,7 +257,7 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
         refine List.mem_flatMap.2 ⟨(g, u), hgu, ?_⟩
         simp only [unitSymSizes, List.mem_append, List.mem_map]
         exact .inr ⟨fn, hfn, rfl⟩
-      have := hwf.oneSize _ _ _ hS.size h1
+      have := hwf.oneSize _ _ _ hS.size (FlatLayout.mem_syms_of h1)
       have hi0 : i = 0 := by omega
       subst hi0
       exact .inr (.inr ⟨u, fn, hf, hta⟩)
@@ -280,7 +284,8 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hrange
         by_cases e : symOfRef u y.name = s
         · have := (hS.writable hw).1 u g y hg hy hinit e; rw [this] at hro; cases hro
-        · have := hwf.disjoint s blk.size _ y.size a c hS.size (global_mem_symsOf hg hy (.inr (by omega))) (Ne.symm e) hta hc
+        · have := hwf.disjoint s blk.size _ y.size a c hS.size
+            (FlatLayout.mem_syms_of (global_mem_symsOf hg hy (.inr (by omega)))) (Ne.symm e) hta hc
           unfold Meets at this; omega
       · cases hrange
   · -- funcs
@@ -301,13 +306,25 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
     rw [startTa_eq hs] at hta
     obtain ⟨u, g, y, hg, hy, e, hro, hpos⟩ := (hS.writable hw).2
-    have hsz := hwf.oneSize _ _ _ hS.size (e ▸ global_mem_symsOf hg hy hpos)
     unfold writableB
     refine Bool.or_eq_true_iff.2 (.inl (Bool.or_eq_true_iff.2 (.inr ?_)))
     refine List.any_eq_true.2 ⟨(g, u), List.mk_mem_zipIdx_iff_getElem?.2 hg, ?_⟩
     refine List.any_eq_true.2 ⟨y, hy, ?_⟩
-    simp only [hro, e, hta, covers, Bool.not_false, Bool.true_and, Bool.and_eq_true, decide_eq_true_eq]
-    omega
+    simp only [hro, Bool.not_false, Bool.true_and, FlatLayout.covExt, Bool.or_eq_true]
+    rcases hpos with hpos | hpos | ⟨n, hn⟩
+    · have hsz := hwf.oneSize _ _ _ hS.size (FlatLayout.mem_syms_of (e ▸ global_mem_symsOf hg hy (.inl hpos)))
+      left
+      simp only [e, hta, covers, Bool.and_eq_true, decide_eq_true_eq]
+      omega
+    · have hsz := hwf.oneSize _ _ _ hS.size (FlatLayout.mem_syms_of (e ▸ global_mem_symsOf hg hy (.inr hpos)))
+      left
+      simp only [e, hta, covers, Bool.and_eq_true, decide_eq_true_eq]
+      omega
+    · have hsz := hwf.oneSize _ _ _ hS.size (List.mem_append_right _ hn)
+      right
+      refine List.any_eq_true.2 ⟨(s, n), hn, ?_⟩
+      simp only [e, hta, covers, beq_self_eq_true, Bool.true_and, Bool.and_eq_true, decide_eq_true_eq]
+      omega
   · -- vol
     intro b blk a i hb _ _ hta hi hv
     obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb

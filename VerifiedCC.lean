@@ -84,6 +84,7 @@ import VerifiedCC.Target.StackProbed
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.LinkWithFacts
+import VerifiedCC.Target.LinkSymbols
 import VerifiedCC.Target.CommonEvidence
 import VerifiedCC.Target.LinkWithFast
 import VerifiedCC.Target.LinkWithFastTests
@@ -94,6 +95,7 @@ import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
+import VerifiedCC.Target.ImageRuns
 import VerifiedCC.Target.ImageOpaque
 import VerifiedCC.Target.ImageCommons
 import VerifiedCC.Target.PieTransfer

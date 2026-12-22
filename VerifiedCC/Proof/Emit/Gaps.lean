@@ -38,8 +38,9 @@ theorem visible_of_ours {p : Link.Piece} (hp : p ∈ L.pieces) (hpf : p.foreign 
     h1, h2⟩
 
 /-- **`LinkGaps.symsCovered`**: our objects and functions lie in our
-pieces, a declared foreign object in its symbol's extent (`declsFit`,
-`objsFit`), a declared foreign function (one byte) in a foreign `.text`
+pieces, a declared foreign object, or the effective extent of one
+declared `T a[];` (the layout's `ext`, #1207), in its symbol's extent (`declsFit`, `objsFit`,
+`effObj_row`), a declared foreign function (one byte) in a foreign `.text`
 piece, so in the code. -/
 theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ms.length) (hb : bases.length = objs.length)
@@ -47,30 +48,27 @@ theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok o
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ms F) :
-    ∀ (sym : C.Sym) (n b : Nat), (sym, n) ∈ Mx.symsOf ms → (Emit.layout L objs st F).symAddr sym = some b →
-      ∀ x, b ≤ x → x < b + n →
-        ((L.toImage st).codeLo ≤ x ∧ x < (L.toImage st).codeHi) ∨ Open.InRanges (Open.image L st F).visible x ∨
+    ∀ (sym : C.Sym) (n b : Nat), (sym, n) ∈ Mx.symsOf ms ++ (Emit.layout L objs st F).ext →
+      (Emit.layout L objs st F).symAddr sym = some b → ∀ x, b ≤ x → x < b + n →
+        (L.toImage st).InCode x ∨ Open.InRanges (Open.image L st F).visible x ∨
           ((L.toImage st).guardLo ≤ x ∧ x < (L.toImage st).top) := by
   intro sym n b h hb' x hx1 hx2
   have hwf := hld.link.wf
   obtain ⟨b', hb'', hc⟩ := symClass_of (st := st) he hl hb hbs hf hL hld hI h
   rw [hb'] at hb''; cases hb''
   rcases hc with ⟨u, un, y, items, p, -, -, -, -, -, hrun, hpf, -, hsa⟩ |
-      ⟨u, un, fn, p, -, -, -, rfl, hrun, hpf, -, hsa⟩ | ⟨al, hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩
+      ⟨u, un, fn, p, -, -, -, rfl, hrun, hpf, -, hsa⟩ | ⟨hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩
   · obtain ⟨hp, h3, h4⟩ := run_bounds hwf hrun hsa
     exact .inr (.inl (visible_of_ours hp hpf (by omega) (by omega)))
   · obtain ⟨hp, h3, h4⟩ := run_bounds hwf hrun hsa
     exact .inr (.inl (visible_of_ours hp hpf (by omega) (by omega)))
-  · obtain ⟨-, a', ha', -, -, d, hd, hdn, hdf⟩ := declObj_placed hld.declsFit hm
-    rw [hsa] at ha'; cases ha'
-    have hle := objsFit_le hld.objsFit hm hd hdn hdf
+  · obtain ⟨d, hd, hdn, hdf, hle, hdc⟩ := effObj_row hld.declsFit hld.objsFit hI.incAligns hm
     obtain ⟨pc, hpc, hpa⟩ := addrNat_some hsa
     refine .inr (.inl ⟨(pc.toBitVec.toNat, pc.toBitVec.toNat + d.size), List.mem_append_right _ ?_, by omega, by omega⟩)
-    have hdc := declares_of_mem hm
     exact List.mem_filterMap.mpr ⟨d, hd, by simp [hdf, hdn, hdc, hpc]⟩
   · obtain ⟨q, hq, -, hqk, h3, h4⟩ := fun_bounds hld.declsFit hm hsa
-    obtain ⟨h5, h6⟩ := text_hull hwf hq hqk
-    exact .inl ⟨show (L.hull .text).1 ≤ x by omega, show x < (L.hull .text).2 by omega⟩
+    obtain ⟨r, hr, h5, h6⟩ := text_hull hwf hq hqk
+    exact .inl ⟨r, hr, by omega, by omega⟩
 
 /-- **`LinkGaps`** of a link of emitted units. -/
 theorem linkGaps_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)

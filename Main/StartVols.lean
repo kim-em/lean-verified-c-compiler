@@ -78,8 +78,13 @@ theorem volHit_initBlock {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.s
       have hdef : (u₀, g₀) ∈ S.objDecls s := (C.Linked.mem_objDefs (hd₀ ▸ List.mem_singleton_self _)).1
       refine ⟨_, hdef, hty, hcov _ hdef (hvol _ hdef) ?_, hsize ▸ hsz⟩
       rw [Proof.CStep.typedSize_of_objSize _ hsz]; rfl
-    | objEnv _ _ hsizes _ _ _ _ _ hty =>
+    | objEnv _ _ hsizes _ _ _ _ _ _ hty =>
       obtain ⟨d, hdd, hty, hts⟩ := hty
+      -- A used array of unknown length has no volatile part (`volSized`).
+      have hts : (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome = true := by
+        rcases hts with hts | ⟨hu, hi', -⟩
+        · exact hts
+        · have := hwf.volSized s hs d hdd hu hi'; rw [hvol d hdd] at this; cases this
       have hcd := hcov d hdd (hvol d hdd) hts
       obtain ⟨sz, hsz⟩ := Proof.CStep.objSize_of_coversB _ _ hcd
       exact ⟨d, hdd, hty, hcd, (hsizes d hdd sz hsz) ▸ hsz⟩
@@ -136,7 +141,12 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
     (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
-    {m₀ : C.Mem} (hm : C.InitMem (srcOf .x86_64_linux units) m₀) (hcov : VolsCovered units) :
+    {m₀ : C.Mem} (hm : C.InitMem (srcOf .x86_64_linux units) m₀) (hcov : VolsCovered units)
+    (hext : ∀ b s blk, (srcOf .x86_64_linux units).syms[b]? = some s → m₀.blocks b = some blk →
+      (srcOf .x86_64_linux units).objDefs s = [] → ∀ d ∈ (srcOf .x86_64_linux units).objDecls s,
+      (srcOf .x86_64_linux units).DeclUsed d →
+      C.objSize (srcOf .x86_64_linux units).target ((srcOf .x86_64_linux units).comps d.1) d.2.type.ty = none →
+      (s, blk.size) ∈ (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).ext) :
     ∀ (b : C.BlockId) (s : C.Sym) (blk : C.Block) (a i : Nat), (srcOf .x86_64_linux units).statics[b]? = some s →
       m₀.blocks b = some blk → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a →
       i < blk.size → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).volB (a + i) = true →
@@ -150,9 +160,10 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
     volEntry_of hp hb hbs hf hL hwf hld hx
   have hdis := Proof.Emit.disjoint_of he hlen hb hbs hf hL hld hI
   -- The block's symbol is the global's: their extents meet at `a + i`.
-  have hsame : ∀ n, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) → i < n → s = C.symOf u g.symbol g.linkage :=
+  have hsame : ∀ n, (s, n) ∈ (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).syms (middles (units.map (·.1)) lcs) → i < n →
+      s = C.symOf u g.symbol g.linkage :=
     fun n hn hin => Classical.byContradiction fun hne =>
-      hdis s n _ y.size a a' hn hmem hne ha ha' ⟨by omega, by omega⟩
+      hdis s n _ y.size a a' hn (Bridge.FlatLayout.mem_syms_of hmem) hne ha ha' ⟨by omega, by omega⟩
   cases hsy : (srcOf .x86_64_linux units).syms[bk]? with
   | some s' =>
     rw [Proof.Lower.statics_getElem?_syms hsy] at hsb
@@ -160,7 +171,7 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
     have hs : s ∈ (srcOf .x86_64_linux units).syms := List.mem_of_getElem? hsy
     obtain ⟨blk', hb', hib, -⟩ := hm.blocks bk s hsy
     rw [hbk] at hb'; cases hb'
-    have hsize := startSize_of (os := units.map (·.1)) hl hwf s hs blk hib
+    have hsize := startSize_of (os := units.map (·.1)) hl hwf s hs blk hib (hext bk s blk hsy hbk)
     have he' := hsame _ hsize hi
     subst he'
     exact volHit_initBlock hwf hs hib (Proof.Iface.mem_objDecls hP hg) hv (hcov u P g y hP hg hk hgy hv) hi
@@ -173,7 +184,7 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
     have hlit := lit_symsOf (os := units.map (·.1)) hl (L := srcOf .x86_64_linux units) rfl (List.mem_of_getElem? hx')
     have hsz' : blk.size = x.2.units.size * C.unitSize Target.x86_64_linux x.2.elem := hS.size
     rw [← hsz'] at hlit
-    have he' := hsame _ hlit hi
+    have he' := hsame _ (Bridge.FlatLayout.mem_syms_of hlit) hi
     obtain ⟨Px, hPx, hd⟩ := Proof.Lower.strs_mem (List.mem_of_getElem? hx')
     obtain ⟨Ux, -, hlowx⟩ := Proof.Iface.lower_get_left hl hPx
     exact absurd he' (Proof.Iface.lit_ne_symOf hPx hP hlowx hd (.inl ⟨g, hg, rfl⟩))

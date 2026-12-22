@@ -215,7 +215,7 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
     intro u P hP g hg i hi
     rcases u with _ | u <;> simp [LU] at hP
     subst hP; simp [unitU] at hg; subst hg; simp [gv] at hi
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩⟩
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -1025,9 +1025,10 @@ theorem env_static_startup : InitMem LE mE := by
     match b, h with
     | 0, h =>
       cases h
-      refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_ rfl
+      refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_
+        (fun d hd' _ e he => by rw [hd, List.mem_singleton] at hd'; subst hd'; cases he) rfl
         (fun d hd' => by rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _) rfl rfl
-        (by decide) ⟨_, by rw [hd]; exact List.mem_singleton_self _, rfl, by decide⟩, rfl, rfl, rfl⟩
+        (by decide) ⟨_, by rw [hd]; exact List.mem_singleton_self _, rfl, .inl (by decide)⟩, rfl, rfl, rfl⟩
       intro d hd' n hn
       rw [hd, List.mem_singleton] at hd'
       subst hd'

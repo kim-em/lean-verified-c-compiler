@@ -3570,8 +3570,9 @@ and outer length, is of an incompatible type (C17 6.2.7p2, 6.7.6.2p6:
 the element types `int [2][3]` and `int [3][2]` differ, in their inner
 lengths) and fails them. A used declaration of an array of unknown
 size, of rows, `int m[][3]` (md-inc-rows.c), of scalars, `int a[]`, or of
-structures, `struct S a[]`, links beside a unit that defines it (#1207)
-and is refused alone (`C.Linked.WF.envSized`); a volatile one is refused
+structures, `struct S a[]`, links beside a unit that defines it, and
+alone, its extent then the foreign definition's (#1207, ledger 193 a:
+`C.InitBlock.objEnv`, `Correctness.ImageMem`); a volatile one is refused
 beside a definition too (`C.Linked.WF.volSized`); `problem` names those
 rules. An unused `int a[]` beside a used `int a[2]` links. -/
 theorem link_check_multidim : True := by
@@ -3582,35 +3583,64 @@ theorem link_check_multidim : True := by
     expectEq (wfLinks? ["int g[2][3][2] = {{{1}}};", ← linkUnit "md-decl-swapped"]) (some (true, true))
     expectEq (wfLinks? ["const int c[2][2][2] = {{{1}}}; int f(void) { return c[1][1][1]; }"]) (some (true, true))
     -- An incomplete array of rows, declared and used: its extent is the
-    -- definition's in another unit (`C.DeclTypeOK`, `incElemSize`; #1207);
-    -- with no unit defining it, refused (`C.Linked.WF.envSized`).
-    expectEq (wfLinks? [← linkUnit "md-inc-rows"]) (some (false, false))
+    -- definition's in another unit (`C.DeclTypeOK`, `incElemSize`; #1207),
+    -- or, with no unit defining it, the foreign definition's (ledger 193 a).
+    expectEq (wfLinks? [← linkUnit "md-inc-rows"]) (some (true, true))
     expectEq (wfLinks? ["int m[2][3] = {{1}};", ← linkUnit "md-inc-rows"]) (some (true, true))
     -- The same for an incomplete array of scalars.
-    expectEq (wfLinks? [declKw ++ " int a[]; int f(void) { return a[1]; }"]) (some (false, false))
+    expectEq (wfLinks? [declKw ++ " int a[]; int f(void) { return a[1]; }"]) (some (true, true))
     expectEq (wfLinks? ["int a[4] = {1};", declKw ++ " int a[]; int f(void) { return a[1]; }"]) (some (true, true))
     -- Admitted: an unused `int a[]` beside a used `int a[2]` in another
-    -- unit, with no unit defining `a` (C17 6.2.7p2, 6.7.6.2p6): only
-    -- used declarations need a size.
+    -- unit, with no unit defining `a` (C17 6.2.7p2, 6.7.6.2p6), and a used
+    -- one beside it (the composite type, 6.2.7p3: the block is the sized
+    -- declaration's).
     expectEq (wfLinks? [declKw ++ " int a[];", declKw ++ " int a[2]; int f(void) { return a[1]; }"]) (some (true, true))
+    expectEq (wfLinks? [declKw ++ " int a[]; int g(void) { return a[0]; }", declKw ++ " int a[2]; int f(void) { return a[1]; }"]) (some (true, true))
     -- An incomplete array of complete structures links as C beside a
-    -- definition (the intake does not yet admit its declaration), not alone.
+    -- definition and alone (the intake does not yet admit its declaration).
     let sDef := "struct S { int x; }; "
-    expectEq (wfLinks? [sDef ++ declKw ++ " struct S a[]; int f(void) { return a[1].x; }"]) (some (false, false))
+    expectEq (wfLinks? [sDef ++ declKw ++ " struct S a[]; int f(void) { return a[1].x; }"]) (some (true, true))
     expectEq (wfLinks? [sDef ++ "struct S a[2] = {{1}};", sDef ++ declKw ++ " struct S a[]; int f(void) { return a[1].x; }"]) (some (true, true))
     expectEq (wfLinks? [sDef ++ "struct S a[2] = {{1}};", sDef ++ declKw ++ " struct S a[2]; int f(void) { return a[1].x; }"]) (some (true, true))
+    -- Refused: a used `int a[]` beside a declaration or a definition of
+    -- size zero (GNU `int a[0]`; C17 6.7.6.2p1 asks a positive size), as
+    -- no block of the object holds an element (`C.Linked.WF.elemDiv`).
+    -- An unused one beside it is not the clause's.
+    let zeroMsg := "the element size of a used declaration of 'a' as an array of unknown size does not divide the size of its definition or of another declaration, or one of those sizes is zero or given only through an enumerated type (a model restriction: C.Linked.WF.elemDiv, #1207)"
+    let incUse := declKw ++ " int a[]; int f(void) { return a[0]; }"
+    expectEq (wfLinks? [declKw ++ " int a[0];", incUse]) (some (false, false))
+    expectEq (([declKw ++ " int a[0];", incUse].mapM elabUnit?).map CLinkCheck.problem) (some (some zeroMsg))
+    expectEq (wfLinks? ["int a[0];", incUse]) (some (false, false))
+    expectEq ((["int a[0];", incUse].mapM elabUnit?).map CLinkCheck.problem) (some (some zeroMsg))
+    expectEq (wfLinks? [declKw ++ " int a[2];", incUse]) (some (true, true))
+    -- Refused: a declaration only the typed layout sizes (`typedSize`,
+    -- through an enumerated type compatible with `unsigned int`, C17
+    -- 6.7.2.2p4), beside a used `unsigned int a[]` (scalars and rows),
+    -- of positive size or of size zero: `objSize` sees no enumeration,
+    -- so the declaration's bound would be lost and the environment's
+    -- block take the selected symbol's size instead
+    -- (`C.Linked.WF.elemDiv`, #1207). The control: the same declaration
+    -- through `unsigned int` links.
+    let uUse := declKw ++ " unsigned int a[]; unsigned int f(void) { return a[2]; }"
+    let rowUse := declKw ++ " unsigned int a[][3]; unsigned int f(void) { return a[1][2]; }"
+    let enumMsg := "the element size of a used declaration of 'a' as an array of unknown size does not divide the size of its definition or of another declaration, or one of those sizes is zero or given only through an enumerated type (a model restriction: C.Linked.WF.elemDiv, #1207)"
+    for (decl, use) in [("enum E a[3];", uUse), ("enum E a[0];", uUse), ("enum E a[2][3];", rowUse)] do
+      let src := "enum E { E0 }; " ++ declKw ++ " " ++ decl
+      expectEq ((wfLinks? [src, use]).map (·.1)) (some false)
+      expectEq (([src, use].mapM elabUnit?).map CLinkCheck.problem) (some (some enumMsg))
+    expectEq (wfLinks? [declKw ++ " unsigned int a[3];", uUse]) (some (true, true))
+    expectEq (wfLinks? [declKw ++ " unsigned int a[2][3];", rowUse]) (some (true, true))
     -- A volatile one stays refused, beside a definition too
     -- (`C.Linked.WF.volSized`, #1207).
     let volUse := declKw ++ " volatile int a[]; int f(void) { return a[1]; }"
     expectEq (wfLinks? ["volatile int a[2];", volUse]) (some (false, false))
     -- The diagnostics name the rules, not a disagreement.
-    let envMsg := "a used declaration of 'a' is an array of unknown size, and no C unit compiled here defines it: the C semantics takes the extent of such an array from its definition in a C unit, not yet from one outside them, such as a C library's, an assembly file's or another compiler's (a model restriction, #1207: C.Linked.WF.envSized)"
-    expectEq (([declKw ++ " int a[]; int f(void) { return a[1]; }"].mapM elabUnit?).map CLinkCheck.problem) (some (some envMsg))
+    expectEq (([declKw ++ " int a[]; int f(void) { return a[1]; }"].mapM elabUnit?).map CLinkCheck.problem) (some none)
     expectEq ((["int a[4] = {1};", declKw ++ " int a[]; int f(void) { return a[1]; }"].mapM elabUnit?).map CLinkCheck.problem) (some none)
     let volMsg := "a used declaration of 'a' is an array of unknown size with a volatile part, such as a non-defining 'volatile T a[];': the boundary's volatile ranges (Open.volsOf) are sized by each used declaration's own type, which gives such an array no size, and sizing them by its definition is #1207's PR 3 (a model restriction: C.Linked.WF.volSized)"
     expectEq ((["volatile int a[2];", volUse].mapM elabUnit?).map CLinkCheck.problem) (some (some volMsg))
     -- Alone too: no volatile global reaches `VolAccAt` without a size
-    -- (c-2a-ii settled item 28, gap 2), now by `volSized` before `envSized`.
+    -- (c-2a-ii settled item 28, gap 2), by `volSized`.
     expectEq (wfLinks? [volUse]) (some (false, false))
     expectEq (([volUse].mapM elabUnit?).map CLinkCheck.problem) (some (some volMsg))
     -- Row pointers in signatures (aggregates PR C): a parameter and a

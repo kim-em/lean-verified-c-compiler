@@ -1018,12 +1018,31 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   define, C17 6.9p3; an unused one is not lowered). -/
   declExt : ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls → d.name.internal = false
   /-- An external object a unit declares and no unit defines is an object
-  of `F` with the declaration's size and alignment (`Open.objsOf`). -/
+  of `F` with the declaration's size and alignment (`Open.objsOf`), or,
+  declared `T a[];` (lowered with size 0, #1207), a used declaration of
+  an array of unknown length (`Open.incsOf`) whose alignment `F` lists
+  (`Open.objAlignsOf`). -/
   objDecl : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals → y.init = none →
     y.name.internal = false →
     (∀ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ms[u']? = some un' → y' ∈ un'.globals → y'.name = y.name →
       y'.init = none) →
-    (y.name.name, y.size, y.align) ∈ F.objs
+    (y.name.name, y.size, y.align) ∈ F.objs ∨
+      (y.size = 0 ∧ (∃ e, (y.name.name, e) ∈ F.incs) ∧ (y.name.name, y.align) ∈ F.objAligns)
+  /-- Every object of `F.incs` has an alignment in `F.objAligns`: its
+  type has no size (`Open.incsOf`, `Open.objAlignsOf`), so `F` declares
+  it (`Open.Iface.declares`). -/
+  incAligns : ∀ x ∈ F.incs, ∃ al, (x.1, al) ∈ F.objAligns
+  /-- No unit defines an object of `F.incs` (`Open.incsOf`: the
+  environment's objects, which no unit defines). -/
+  incNoDef : ∀ x ∈ F.incs, ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals →
+    y.name.internal = false → y.name.name = x.1 → y.init = none
+  /-- The objects of `F.objs` of one label have one size (`Open.objsOf`:
+  the sizes of declarations of one object, `C.Linked.WF.sameSize`). -/
+  objsSize : ∀ (l : _root_.Label) (n n' al al' : Nat), (l, n, al) ∈ F.objs → (l, n', al') ∈ F.objs → n = n'
+  /-- Every object of `F.incs` is a lowered global of some unit
+  (`Open.incsOf` lists used declarations, which the lowering keeps). -/
+  incLowered : ∀ x ∈ F.incs, ∃ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un ∧ y ∈ un.globals ∧
+    Cfg.symOfRef u y.name = ⟨none, x.1⟩
   /-- An object of internal linkage a unit declares is defined in the unit
   (C11 6.9.2p2: its first declaration, `static`, is a tentative
   definition). -/

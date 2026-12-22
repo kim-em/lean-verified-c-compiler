@@ -259,11 +259,11 @@ structure LayoutGaps (os : List Opts) (gs : List Cfg.Unit) (objs : List Obj) (L 
     (st : Link.Linked.Stack) (F : Open.Iface) : Prop where
   globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
     (Emit.layout L objs st F).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0
-  symAddr : ∀ s n, (s, n) ∈ symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st F).symAddr s).isSome
-  sym : ∀ s n a, (s, n) ∈ symsOf gs → (Emit.layout L objs st F).symAddr s = some a → 0 < a ∧
+  symAddr : ∀ s n, (s, n) ∈ (Emit.layout L objs st F).syms gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st F).symAddr s).isSome
+  sym : ∀ s n a, (s, n) ∈ (Emit.layout L objs st F).syms gs → (Emit.layout L objs st F).symAddr s = some a → 0 < a ∧
     a + n ≤ C.Mem.addrBound ∧ (a + n + 16 ≤ st.stackLo ∨ st.top ≤ a)
-  oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
-  disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
+  oneSize : ∀ s n n', (s, n) ∈ (Emit.layout L objs st F).syms gs → (s, n') ∈ (Emit.layout L objs st F).syms gs → n = n'
+  disjoint : ∀ s n s' n' a a', (s, n) ∈ (Emit.layout L objs st F).syms gs → (s', n') ∈ (Emit.layout L objs st F).syms gs → s ≠ s' →
     (Emit.layout L objs st F).symAddr s = some a → (Emit.layout L objs st F).symAddr s' = some a' → ¬ Meets a n a' n'
   /-- Every volatile byte of the layout (`Open.volRangesOf`) lies in the
   extent of a symbol of the units: the link's volatile objects are the
@@ -299,7 +299,9 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
     (fun u o b ho hb' => Nat.le_of_eq (hbs u o b ho hb').symm)
   refine ⟨⟨by show 16 ≤ st.stackLo; omega, hal.1⟩,
     ⟨horder.2, hal.2, by show st.top ≤ 2 ^ 47; exact hcan.2.1⟩, ?_, G.globalAlign, G.symAddr, G.sym, G.oneSize,
-    G.disjoint, G.vols⟩
+    G.disjoint, fun x hx => by
+      obtain ⟨s, n, a, hm, ha, h1, h2⟩ := G.vols x hx
+      exact ⟨s, n, a, FlatLayout.mem_syms_of hm, ha, h1, h2⟩⟩
   intro u f hf
   obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
   have hgm : g ∈ gs := List.mem_of_getElem? hg

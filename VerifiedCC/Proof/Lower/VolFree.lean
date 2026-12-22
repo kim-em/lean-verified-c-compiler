@@ -549,7 +549,7 @@ theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
         rw [CStep.comps_of_unit hP]
         exact global_good (inSlice_of_lowers hl hP) hg (Bool.or_eq_true_iff.2 (.inl hdef))
       exact noVolTy_good hgood _ _ _
-    | @objEnv u g _ hd0 _ _ _ _ _ _ _ hdt =>
+    | @objEnv u g _ hd0 _ _ _ _ _ _ _ _ hdt =>
       obtain ⟨d, hd, hdty, -⟩ := hdt
       rw [hdty]
       obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)

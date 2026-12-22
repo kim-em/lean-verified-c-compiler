@@ -2702,24 +2702,44 @@ the one the link resolves the symbol to, whose block
 `InitBlock.objUnit` sizes from the definition, of a complete compatible
 type (6.7.6.2p4, 6.2.7p2, `Linked.WF.defTypes`), so beside `int
 a[10]`, `a[9]` reads the definition's last element and `a[10]` is past
-its end. The element's size divides the definition's
-(`Linked.WF.elemDiv`, which compatibility already implies). Four model
+its end. The element's size divides the definition's, and that size
+is positive (`Linked.WF.elemDiv`, which compatibility already implies:
+an array's declared size is greater than zero, 6.7.6.2p1).
+An object that no C unit compiled here defines (its definition a C
+library's, an assembly file's or another compiler's) is the
+environment's block (`InitBlock.objEnv`), positive and a multiple of
+each used declaration's element size. When a declaration gives it a
+size (`extern int a[10];` in another unit), that is its size, which
+`Linked.WF.elemDiv` asks be positive and a multiple of each used
+declaration's element size (6.7.6.2p1, 6.2.7p2), so that the block
+exists. The link check refuses a declaration that only the typed
+layout sizes (`typedSize`, not `objSize`), such as `enum E a[3];`
+with `enum E` compatible with `unsigned int`, beside a used
+`unsigned int a[];` (a model restriction, a completeness limit).
+`objSize` sees no enumerated type, so without the refusal the
+declaration's bound, 12 bytes there, would be lost: the block would
+take the selected symbol's size instead, 16 bytes for a 16-byte
+symbol, where C17 gives the object the composite type
+`unsigned int [3]` (6.2.7p3).
+When none
+does (every unit declares it `T a[];`), its size is free in the
+semantics, since C17 leaves the extent to the definition (6.7.6.2p4,
+6.2.7p2), and `Main.ImageMem` fixes it to the size of the object symbol
+the link selects for the label (`Link.Linked.symbols`, `Open.symSize`;
+#1207's PR 2, decision 193). So two uses are admitted that the link
+check refused before (`Linked.WF.envSized`, now removed): a used `T
+a[];` of an object no C unit defines beside another unit's declaration
+that gives it a size, and a used `T a[];` of an object no C unit
+defines and no declaration sizes, when the link's selected symbol for
+the label is an object symbol whose size is positive and a multiple of
+the element size of each used declaration, at an address in a foreign
+piece that is not `.text`, with that extent inside the piece
+(`Open.declsFit` (f)). The loader refuses any other image of such an
+object (no symbol, a function's symbol, a size of 0 as a hand-written
+definition with no `.size` gives, or a size of no whole number of
+elements): a completeness limit, not always undefined C.
+Linker-defined arrays (`__ehdr_start[]`) are #1221. Three model
 restrictions remain, each a refusal, not a meaning:
-- a used declaration of one that no C unit compiled here defines (its
-  definition a C library's, an assembly file's or another compiler's):
-  the link check refuses it (`Linked.WF.envSized`;
-  `SemTestsR2.extern_array_env_refused`). Nothing ties the size of the
-  environment's block of an object no declaration sizes to its foreign
-  definition (`Main.ImageMem` ties its bytes and its address to the
-  image, not its size; #1107), so a startup memory with a block shorter
-  than the definition would be an initial state the statements may
-  choose, from which a defined access past its end would be undefined.
-  Admitting it requires tying that block's size to the image's symbol
-  size in `ImageMem`, a change to VerifiedCCSpec/Correctness.lean, with
-  the loader assumption's matching fit (`Open.LinkLoaded`): #1207's PR
-  2 (decision 193); linker-defined arrays (`__ehdr_start[]`) are #1221.
-  An unused declaration of one may still sit beside a sized declaration
-  of the object, which gives the size;
 - a used one with a volatile part (`extern volatile int v[];`), also
   beside a definition (`Linked.WF.volSized`; the intake refuses volatile
   objects too, milestone 4): the boundary's volatile ranges

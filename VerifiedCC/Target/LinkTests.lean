@@ -57,6 +57,12 @@ f4 1f 00 00` (the load, `0x403000 - 0x40100c`), `c3`; `.quad 0x402000`.
   defined by two units, an instruction outside `.text`, a `.data` piece
   below `.text`, and an environment return label outside the foreign code
   are link errors;
+* `two_image_code`, `lib_below_exe`, `images_interleaved`,
+  `data_only_no_code`: a link of two loaded objects (`Piece.image`) has
+  one code range per object with `.text`, whether the library lies above
+  or below the executable; objects whose pieces interleave fail
+  `Linked.imageErrors` (not `wfErrors`); a link with no `.text` has no
+  code range;
 * `rodata_before_text`, `text_after_rodata`, `data_before_rodata`,
   `bss_before_data`, `check_code_mapped_ro` (issue #244): `.text` and
   `.rodata` share a rank, so the model takes their pieces in any order,
@@ -153,10 +159,10 @@ theorem fixture_addrs :
 def st : Linked.Stack := ⟨0x10000, 0x11000, 0x20000⟩
 
 theorem fixture_image :
-    (fixtureL.toImage st).codeLo = 0x401000 ∧ (fixtureL.toImage st).codeHi = 0x401020 ∧
+    (fixtureL.toImage st).code = [(0x401000, 0x401020)] ∧
       (fixtureL.toImage st).readOnly = [(0x402000, 0x402003)] ∧
       (fixtureL.toImage st).extArity "helper" = some 1 := by
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
 
 /-! ### The check -/
 
@@ -365,6 +371,75 @@ theorem data_before_text : errors (link [{ unitA with pieces := unitA.pieces ++
     [.layout 0x401000] := by
   decide +kernel
 
+/-! ### Two loaded objects (`Piece.image`) -/
+
+/-- An executable (object 0: `.text`, then `.data`) and a shared library
+above it (object 1: `.text`, then `.rodata`): each object's pieces in
+section order, the library's code after the executable's data. -/
+def twoImageL : Linked where
+  pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.instr retI, 1⟩] },
+    { foreign := false, kind := .data, base := 0x403000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] },
+    { foreign := true, kind := .text, base := 0x7f0000, dirs := [blank 16], image := 1 },
+    { foreign := true, kind := .rodata, base := 0x7f1000, dirs := [blank 8], image := 1 }]
+  externs := []
+  exported := []
+  envRet := envRetL
+  relro := []
+  profile := .exe
+
+/-- **One code range per loaded object** (`Linked.toImage`, `hulls`): the
+executable's data between the two objects' code is in no code range, and
+the library's `.rodata` is its own read-only range. The link is well
+formed (the section order applies within each object only) and its
+objects do not interleave. -/
+theorem two_image_code : twoImageL.wfErrors = [] ∧ twoImageL.imageErrors = [] ∧
+    (twoImageL.toImage st).code = [(0x401000, 0x401001), (0x7f0000, 0x7f0010)] ∧
+    (twoImageL.toImage st).readOnly = [(0x7f1000, 0x7f1008)] := by
+  decide +kernel
+
+/-- The executable's `.data` after the library's `.text`: the objects'
+pieces interleave. -/
+def interleavedL : Linked :=
+  { twoImageL with pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.instr retI, 1⟩] },
+    { foreign := true, kind := .text, base := 0x402000, dirs := [blank 16], image := 1 },
+    { foreign := false, kind := .data, base := 0x403000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }
+
+/-- **Interleaved loaded objects are refused** (`Linked.imageErrors`; the
+loader assumption asks it, `LinkLoaded.images`), so no object's code
+range spans another object's pieces. `wfErrors` does not ask it. -/
+theorem images_interleaved : interleavedL.wfErrors = [] ∧ interleavedL.imageErrors = [.layout 0x403000] := by
+  decide +kernel
+
+/-- A link with data and no code. -/
+def dataOnlyL : Linked :=
+  { twoImageL with pieces := [{ foreign := false, kind := .data, base := 0x403000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }
+
+/-- **No text, no code range** (`hulls`): a link with no `.text` piece has
+the empty list of code ranges, not `[(0, 0)]`, so not even the empty
+span at address 0 may execute. -/
+theorem data_only_no_code : (dataOnlyL.toImage st).code = [] ∧
+    ¬ (dataOnlyL.toImage st).canExec ⟨Int64.ofNat 0, Int64.ofNat 0⟩ := by
+  have hc : (dataOnlyL.toImage st).code = [] := by decide +kernel
+  refine ⟨hc, ?_⟩
+  simp [Image.canExec, hc]
+
+/-- A shared library (object 1: `.text`, `.rodata`) mapped below the
+executable (object 0: `.text`, `.data`): the objects are numbered in load
+order, not address order. -/
+def libBelowL : Linked :=
+  { twoImageL with pieces := [{ foreign := true, kind := .text, base := 0x200000, dirs := [blank 16], image := 1 },
+    { foreign := true, kind := .rodata, base := 0x201000, dirs := [blank 8], image := 1 },
+    { foreign := false, kind := .text, base := 0x401000, dirs := [⟨.instr retI, 1⟩] },
+    { foreign := false, kind := .data, base := 0x403000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }
+
+/-- **A library below the executable is well formed**, its objects do not
+interleave, and its code is two ranges, the library's first (`hulls`, in
+the order of the objects' first pieces). -/
+theorem lib_below_exe : libBelowL.wfErrors = [] ∧ libBelowL.imageErrors = [] ∧
+    (libBelowL.toImage st).code = [(0x200000, 0x200010), (0x401000, 0x401001)] ∧
+    (libBelowL.toImage st).readOnly = [(0x201000, 0x201008)] := by
+  decide +kernel
+
 /-- `.text` and `.rodata` share a rank (`SecKind.rank`; issue #244,
 ledger 86): a `.rodata` piece below the code, as lld places it, links,
 and so does a `.text` piece after `.rodata`; that an image has no
@@ -433,7 +508,7 @@ so a read of it is permitted, but a write is refused (`Image.perms`). -/
 theorem rodata_write_refused :
     ((fixtureL.toImage st).perms roMem).read ⟨⟨0x402000, by decide⟩, ⟨0x402001, by decide⟩⟩ ∧
       ¬ ((fixtureL.toImage st).perms roMem).write ⟨⟨0x402000, by decide⟩, ⟨0x402001, by decide⟩⟩ := by
-  have hro := fixture_image.2.2.1
+  have hro := fixture_image.2.1
   refine ⟨fun a h1 h2 => ?_, fun h => ?_⟩
   · have : a = 0x402000 := by simp at h1 h2; omega
     subst this
@@ -744,8 +819,8 @@ theorem ld_at :
 theorem ld_main_at : fixtureL.exe.directivesAtAddress (Int64.ofNat 0x401000) = [⟨.label "main", 0⟩, ⟨.instr callI, 5⟩] := by
   rw [dirsAt_eq, sized_eta (dirsAt fixtureL.exe _), ld_at.2.2.1, ld_at.2.2.2]; rfl
 
-theorem ld_code : ldI.codeLo = 0x401000 ∧ ldI.codeHi = 0x401020 ∧ ldI.readOnly = [(0x402000, 0x402003)] :=
-  ⟨fixture_image.1, fixture_image.2.1, fixture_image.2.2.1⟩
+theorem ld_code : ldI.code = [(0x401000, 0x401020)] ∧ ldI.readOnly = [(0x402000, 0x402003)] :=
+  ⟨fixture_image.1, fixture_image.2.1⟩
 
 theorem ld_fetch : Fetch ldI (Int64.ofNat 0x401000) := by
   have he : ldI.exe = fixtureL.exe := rfl
@@ -762,7 +837,7 @@ theorem ld_fetch : Fetch ldI (Int64.ofNat 0x401000) := by
     · intro _ _ _ _; rfl
     · exact absurd rfl (hn callI)
   · rw [he, ld_main_at] at hd
-    rw [ld_code.1, ld_code.2.1]
+    rw [ld_code.1]
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
     rcases hd with rfl | rfl <;> decide
 
@@ -780,7 +855,7 @@ theorem ld_boundary : Boundary ldI where
       intro hd
       rcases ns with _ | ⟨n₁, _ | ⟨n₂, ns⟩⟩ <;> simp at hd <;> rcases hd with rfl | rfl <;> cases hi
   inCode pc h := by
-    rw [ld_code.1, ld_code.2.1]
+    unfold Image.InCode; rw [ld_code.1]
     rcases ld_intercepted h with rfl | rfl <;> decide
   arity g n h := by obtain ⟨-, rfl⟩ := ld_ext_some h; decide
   extInj g g' n n' pc h h' _ _ := by rw [(ld_ext_some h).1, (ld_ext_some h').1]
@@ -808,28 +883,29 @@ the fixture, data sections and all. -/
 theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
   have hc := ld_code
   have hs : ldI.guardLo = 0x10000 ∧ ldI.stackLo = 0x11000 ∧ ldI.top = 0x11010 := ⟨rfl, rfl, rfl⟩
-  refine ⟨by decide +kernel, ⟨fun a h1 h2 => ?_, ?_, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    .inr ?_, by decide, ld_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩, fixture_initMem,
+  refine ⟨by decide +kernel, by decide +kernel,
+    ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
+    fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, fun r hr => .inr ?_, by decide, ld_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩, fixture_initMem,
     by decide +kernel⟩
-  · rw [hc.1] at h1; rw [hc.2.1] at h2
+  · rw [hc.1, List.mem_singleton] at hr; subst hr
     exact ldMem_none a (by omega) (by omega) (by omega) (by omega)
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · rw [hs.1] at h1; rw [hs.2.1] at h2
     exact ldMem_none a (by omega) (by omega) (by omega) (by omega)
   · rw [hs.2.1] at h1; rw [hs.2.2] at h2
     show (byte ldMem a).isSome
     rw [byte_ldMem, ite_f' (by omega), ite_t' (by omega)]; rfl
   · exact ldMem_none _ (by omega) (by omega) (by omega) (by omega)
-  · rw [hc.1]; decide
+  · rw [hc.1, List.mem_singleton] at hr; subst hr; decide
   · decide +kernel
   · intro d hd l hl
     have : (fixtureL.exe.program.all fun d => (Directive.usedLabels d.directive).all fun l => (fixtureL.addr l).isSome) = true := by
       decide +kernel
     have := List.all_eq_true.mp (List.all_eq_true.mp this d hd) l hl
     rw [ld_addr]; exact this
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · exact ldMem_none a (by omega) (by omega) (by omega) (by omega)
-  · rw [hc.2.2] at hr
+  · rw [hc.2] at hr
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
     subst hr; decide
 
@@ -887,12 +963,12 @@ theorem lib_loaded : LinkLoaded libL ldSt ldState .lib := by
       entryFetch := fun _ hf => nomatch hf.1 }
   rw [libL_eq]
   have h := fixture_loaded
-  exact ⟨h.wf, { h.loaded with boundary := hb }, { h.init with }, h.pieces⟩
+  exact ⟨h.wf, h.images, { h.loaded with boundary := hb }, { h.init with }, h.pieces⟩
 
 /-! ### The pieces lie above 0 and apart from the stack (integration round 3) -/
 
 /-- The fixture with an empty data piece of ours at address 0. -/
-def atZeroL : Linked := { fixtureL with pieces := ⟨false, .data, 0, []⟩ :: fixtureL.pieces }
+def atZeroL : Linked := { fixtureL with pieces := { foreign := false, kind := .data, base := 0, dirs := [] } :: fixtureL.pieces }
 
 /-- **A piece at address 0 is not loaded** (`LinkLoaded.pieces`; the
 psABI's null page). -/
@@ -901,7 +977,7 @@ theorem atZero_not_loaded (s₀ : MachineState) : ¬ LinkLoaded atZeroL ldSt s�
   revert this; decide
 
 /-- The fixture with 16 bytes of data of ours at the bottom of the stack. -/
-def onStackL : Linked := { fixtureL with pieces := ⟨false, .data, 0x11000, [blank 16]⟩ :: fixtureL.pieces }
+def onStackL : Linked := { fixtureL with pieces := { foreign := false, kind := .data, base := 0x11000, dirs := [blank 16] } :: fixtureL.pieces }
 
 /-- **A piece overlapping the stack is not loaded** (`LinkLoaded.pieces`:
 the program's segments and the stack are apart). -/
@@ -947,6 +1023,23 @@ theorem writable_foreign_rodata_rejected : errors (link [unitW [("table", 4)], l
 /-- A RELRO range over `table` does not make the `.rodata` check pass. -/
 theorem writable_foreign_rodata_relro_rejected :
     errors (link [unitW [("table", 4)], { libcRO with relro := [(0x402100, 0x402104)] }] envRetL) = [.readOnlyObject "table"] := by
+  decide +kernel
+
+/-- A foreign `.rodata` piece defining the object `table` (4 bytes),
+below our unit's `.rodata`: `table` starts the `.rodata` hull. -/
+def libcROLow : Component :=
+  { libc with
+    pieces := libc.pieces ++ [opaquePiece .rodata 0x401ff0 4 [("table", 0)]]
+    defs := libc.defs ++ [{ name := "table", func := false, size := 4 }] }
+
+/-- **A non-defining `int table[];` of ours (size 0) is checked by its
+definition's extent** (`Linked.writableSize`, issue #1207): a foreign
+`.rodata` definition of it does not link (a foreign `.data` one does,
+`relro_over_inc_writable_dropped`). `table` starts the `.rodata` hull, so
+the extent `[a, a + 0)` would end at the hull's start and pass; its
+definition's 4 bytes overlap the hull. -/
+theorem writable_inc_foreign_rodata_rejected :
+    errors (link [unitW [("table", 0)], libcROLow] envRetL) = [.readOnlyObject "table"] := by
   decide +kernel
 
 /-- A foreign component's entries are not checked (they are no units of
@@ -1035,12 +1128,23 @@ theorem relro_reversed_dropped :
     relroOf (link [unitA, { libcD with relro := [(0x403c00, 0x403800)] }] envRetL) = [] := by
   decide +kernel
 
-/-- An object our unit may modify of size 0 inside the range (no byte of
-it there) does not drop it. -/
+/-- An object our unit may modify of size 0 whose symbol has size 0
+inside the range (no byte of it there) does not drop it. -/
 theorem relro_empty_writable_kept :
-    relroOf (link [unitW [("table", 0)], { libcD with relro := [(0x4037ff, 0x403c00)] }] envRetL) =
+    relroOf (link [unitW [("table", 0)], { libcD with
+      defs := libc.defs ++ [{ name := "table", func := false, size := 0 }], relro := [(0x4037ff, 0x403c00)] }] envRetL) =
       [(0x4037ff, 0x403c00)] := by
   decide +kernel
+
+/-- **A range over the definition of a non-defining `int table[];` of ours
+(size 0) is dropped** (`Linked.writableSize`, issue #1207): its extent
+is its symbol's, 4 bytes, and the link still succeeds. With no RELRO
+range, its foreign `.data` definition links. -/
+theorem relro_over_inc_writable_dropped :
+    errors (link [unitW [("table", 0)], libcD] envRetL) = [] ∧
+      relroOf (link [unitW [("table", 0)], libcD] envRetL) = [] ∧
+      errors (link [unitW [("table", 0)], { libcD with relro := [] }] envRetL) = [] := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
 
 /-- Every range that qualifies is kept, in component order: two of one
 component around one it drops (over our `.data`), and one of another
@@ -1576,8 +1680,9 @@ def relroKeptOld (cs : List Component) (L : Linked) : List (Nat × Nat) :=
     let ws := L.writableExtents cs
     rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a
 
-/-- `Link.link` as it was before this PR, verbatim but for the name and
-`relroKeptOld` (origin/main at 29b9253fb). The `Linked` it builds takes
+/-- `Link.link` as it was before this PR, verbatim but for the name,
+`relroKeptOld` (origin/main at 29b9253fb) and the later extent of
+`roObj` (`Linked.writableSize`, issue #1207). The `Linked` it builds takes
 the new fields' defaults (`inputs`, `owners`, `commonPieces`,
 `commonTails`, all empty), as before this PR's fields existed. -/
 def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Except (List LinkError) Linked :=
@@ -1610,7 +1715,7 @@ def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Ex
     ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       match L.addr l with
       | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
+        if a.toBitVec.toNat + L.writableSize l n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
         else some (LinkError.readOnlyObject l)
       | none => none
   let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj

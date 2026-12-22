@@ -9,7 +9,7 @@ import VerifiedCCSpec.C.Program
 
 A used declaration has a size (`objSize`) or is an array of unknown
 length of elements with a positive size (`incElemSize`). These lemmas
-give `Linked.WF`'s clauses for incomplete arrays (`elemDiv`, `envSized`)
+give `Linked.WF`'s clauses for incomplete arrays (`elemDiv`, `volSized`)
 of a link in which every used declaration has a size, as every link
 without a used declaration of an array of unknown length has.
 -/
@@ -72,12 +72,5 @@ theorem Linked.WF.used_sized_of_volatile {L : Linked} (hwf : L.WF) {s : Sym} (hs
   · have hi : (incElemSize L.target (L.comps d.1) d.2.type.ty).isSome = true := by
       rw [ht, incElemSize_of he hn]; rfl
     rw [hwf.volSized s hs d hd hu hi] at hv; cases hv
-
-/-- A used declaration of an object no unit defines has a size
-(`Linked.WF.envSized`). -/
-theorem Linked.WF.used_sized_of_env {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms)
-    (hdefs : L.objDefs s = []) {d : Nat × GlobalVar} (hd : d ∈ L.objDecls s) (hu : L.DeclUsed d) :
-    ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n :=
-  Option.isSome_iff_exists.1 (hwf.envSized s hs hdefs d hd hu)
 
 end VerifiedCC.C

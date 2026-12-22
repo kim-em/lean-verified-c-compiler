@@ -569,7 +569,7 @@ theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame}
     {H : Heap} {C : List ActiveCall} (hI : MemInv ta m f) (hst : StackRel FL ta m stk fstk)
     (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk) (hr : PendRoom fstk) (hown : StackOwn FL ta m (stkLive stk) C)
     (hH : HeapInv gs FL ta m H) (hv : VaOutStk m stk fstk)
-    (hm : Scribble (FL.Private (symsOf gs) H) (EnvFree FL.stackLo FL.top sp (pendSps fstk) H) f f') :
+    (hm : Scribble (FL.Private (FL.syms gs) H) (EnvFree FL.stackLo FL.top sp (pendSps fstk) H) f f') :
     MemInv ta m f' := by
   apply hI.fmem
   intro b blk a i hb hal ho hta hi
@@ -598,7 +598,7 @@ theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame}
 /-- The environment's unlisted changes keep the mapping of the stack and
 the 16 bytes below it. -/
 theorem scribble_stack {H : Heap} {F : Nat → Prop} {f f' : FMem}
-    (hm : Scribble (FL.Private (symsOf gs) H) F f f') {j : Nat} (h1 : FL.stackLo - 16 ≤ j)
+    (hm : Scribble (FL.Private (FL.syms gs) H) F f f') {j : Nat} (h1 : FL.stackLo - 16 ≤ j)
     (h2 : j < FL.top) : (f' j).isSome = (f j).isSome := by
   by_cases hj : F j
   · exact (hm j).1 hj
@@ -1175,7 +1175,8 @@ theorem callInTarget_find (hwf : FL.WF gs) (hn : FuncSymsUnique gs) {ta : TA} {m
   obtain ⟨h3, h4⟩ := findByAddr_spec hf
   have hs : symOfRef u fn.name = symOfRef u' fn'.name := by
     apply Classical.byContradiction; intro hne
-    exact hwf.disjoint _ 1 _ 1 fa fa (func_mem_symsOf h1) (func_mem_symsOf h3) hne h2 h4 ⟨by omega, by omega⟩
+    exact hwf.disjoint _ 1 _ 1 fa fa (FlatLayout.mem_syms_of (func_mem_symsOf h1))
+      (FlatLayout.mem_syms_of (func_mem_symsOf h3)) hne h2 h4 ⟨by omega, by omega⟩
   have := inj_of_nodup_map hn h1 h3 hs
   cases this; exact ⟨rfl, rfl⟩
 
@@ -1260,7 +1261,7 @@ theorem readOnly_out (hwf : FL.WF gs) {x : Nat} (h : readOnlyB gs FL x = true) :
     have hs : (Cfg.symOfRef u y.name, y.size) ∈ symsOf gs := by
       unfold symsOf; simp only [List.mem_flatMap]
       exact ⟨(g, u), hm, mem_unitSymSizes_global hy (.inr (by omega))⟩
-    have hout := (hwf.sym _ _ _ hs hb).2.2
+    have hout := (hwf.sym _ _ _ (FlatLayout.mem_syms_of hs) hb).2.2
     omega
   · simp
 

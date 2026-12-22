@@ -220,10 +220,11 @@ def heapOf : FState → Heap
   | .wait _ _ _ h => h
   | _ => []
 
-/-- `x` lies in the extent of a symbol of the units (`FlatLayout.Private`
-excludes it). -/
+/-- `x` lies in the extent of a symbol of the units, or in the effective
+extent of an object declared `T a[];` (`FlatLayout.syms`;
+`FlatLayout.Private` excludes it). -/
 def InSym (gs : List Cfg.Unit) (FL : FlatLayout) (x : Nat) : Prop :=
-  ∃ s n b, (s, n) ∈ symsOf gs ∧ FL.symAddr s = some b ∧ b ≤ x ∧ x < b + n
+  ∃ s n b, (s, n) ∈ FL.syms gs ∧ FL.symAddr s = some b ∧ b ≤ x ∧ x < b + n
 
 /-- **No live object is private to the environment** (`FlatLayout.Private`,
 which the environment may change unlisted, `Flat.Scribble`): every live

@@ -812,8 +812,8 @@ of an object type of the slice that is no structure or union
 (`QualType.object?`: a scalar, or a fixed array of them), with the
 slice's qualifiers: the type of a declaration `T a[];` that is
 no definition (C17 6.7.6.2p4; issue #1207). The array stays incomplete
-in the unit; its extent is its definition's in another unit
-(`C.Linked.WF.envSized`, `C.Linked.WF.elemDiv`). Its decay (`a`,
+in the unit; its extent is its definition's, in another unit or outside
+the units (`C.InitBlock.objEnv`, `C.Linked.WF.elemDiv`). Its decay (`a`,
 `a[i]`) is in the slice (`checkConv`), `&a` is not (#1220), and an
 array of unknown length of structures or unions is not yet either
 (#1233). -/

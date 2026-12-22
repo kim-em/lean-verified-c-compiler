@@ -389,7 +389,7 @@ inductive Problem where
   them, with a function symbol, every label our pieces mention with an
   address; `Open.LinkLoaded.declsFit`). Each list is filled from its
   own clauses, independently of the others: `objs` are the objects that
-  fail (a), (b) or (d), `funs` the functions that fail (c),
+  fail (a), (b), (d) or (f), `funs` the functions that fail (c),
   `unaddressed` the labels our pieces mention that have no address, (e).
   -/
   | declsFit (objs funs unaddressed : List Label)
@@ -599,7 +599,8 @@ instance : ToString Problem where
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
     | .declsFit os fs us =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects {os}: " ++
-        "misaligned, outside one foreign data piece, not an object, or overlapping; functions " ++
+        "misaligned, outside one foreign data piece, not an object, overlapping, or, declared only as an array of unknown size, " ++
+        "with an object symbol of size 0 or not a whole number of elements; functions " ++
         s!"{fs}: with no address, outside a foreign .text piece that labels them, or not a function symbol; labels our pieces " ++
         s!"mention with no address: {us})"
     | .pieceAtZero f hi =>
@@ -836,12 +837,13 @@ def pieceWhat (R : RawImage) (p : Piece) : String :=
 `Linked.wfErrors`): of the pieces `ps` in address order (one stable sort,
 `sortByFast`, which is `sortBy`, `sortByFast_eq`),
 each adjacent pair the check refuses, in order, with why: whether they
-overlap or are out of the section order (`SecKind.rank`: `.text` and
-`.rodata`, in any order, then `.data`, then `.bss`). -/
+overlap or, of one loaded object (`Piece.image`), are out of the section
+order (`SecKind.rank`: `.text` and `.rodata`, in any order, then
+`.data`, then `.bss`). -/
 def layoutPairs (R : RawImage) (ps : List Piece) : List (Nat × String) :=
   let sorted := sortByFast (·.base) ps
   (sorted.zip sorted.tail).filterMap fun (p, q) =>
-    if p.hi ≤ q.base && p.kind.rank ≤ q.kind.rank then none
+    if p.hi ≤ q.base && (p.image != q.image || p.kind.rank ≤ q.kind.rank) then none
     else if q.base < p.hi && q.size == 0 then some (q.base, s!"{pieceWhat R q}, empty, starts inside {pieceWhat R p}")
     else if q.base < p.hi then some (q.base, s!"{pieceWhat R q} overlaps {pieceWhat R p}")
     else some (q.base, s!"{pieceWhat R q} comes after {pieceWhat R p}, against the model's section order (.text and .rodata, then .data, then .bss)")
@@ -1486,20 +1488,20 @@ def sharedStartProblems : Option Label → List Problem
 def entryProblemsOf (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   if f.isShared then sharedStartProblems start else entryProblems f.definedSymbols R L f.header.entry start
 
-/-- `fetchOk` of the directives `ds` at `pc`, in the code range `hull`. -/
-def fetchOkOn (hull : Nat × Nat) (ds : List SDir) (pc : Int64) : Bool :=
+/-- `fetchOk` of the directives `ds` at `pc`, in the code ranges `code`. -/
+def fetchOkOn (code : List (Nat × Nat)) (ds : List SDir) (pc : Int64) : Bool :=
   ds.any (fun d => match d.directive with | .instr _ => 0 < d.size | _ => false) && ds.all fun d =>
     (match d.directive with
       | .instr _ => 0 < d.size | .label _ => true | .byteArray arr => arr.isEmpty | _ => false) &&
-      hull.1 ≤ pc.toBitVec.toNat && pc.toBitVec.toNat + d.size ≤ hull.2
+      code.any fun r => r.1 ≤ pc.toBitVec.toNat && pc.toBitVec.toNat + d.size ≤ r.2
 
 /-- **The directives at `pc` may be fetched**, checked: one is an
 instruction of positive size, every instruction there has a positive
 size, every other directive there is a label or empty data (the erased
 label of a preempted definition, `Link.erase`: an export may share its
 address with a losing weak alias; PR 18's third review), and each lies
-in the model's code range. Implies `X64.Fetch` (`fetchOk_spec`). -/
-def fetchOk (L : Linked) (pc : Int64) : Bool := fetchOkOn (L.hull .text) (L.exe.directivesAtAddress pc) pc
+in one of the model's code ranges. Implies `X64.Fetch` (`fetchOk_spec`). -/
+def fetchOk (L : Linked) (pc : Int64) : Bool := fetchOkOn (L.hulls .text) (L.exe.directivesAtAddress pc) pc
 
 /-- **Our exported functions are fetchable** (`X64.Boundary.entryFetch`):
 each has an address where `fetchOk` holds. A label at the end of a piece
@@ -1693,26 +1695,38 @@ def callTargetProblemsFast (L : Linked) : List Problem :=
     let ws := addressed L
     let labels := ofFirst (labelsAt ws)
     let starts := ofFirst (startsAt ws)
-    let hull := L.hull .text
-    callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)
+    let code := L.hulls .text
+    callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn code (starts[pc]?.getD []) pc)
       fun p => addrsOf p.base p.dirs
   else []
 
 theorem fastFetch_eq (L : Linked) (pc : Int64) :
-    fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc = fetchOk L pc := by
+    fetchOkOn (L.hulls .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc = fetchOk L pc := by
   rw [ofFirst_get, startsAt_find]
   rfl
 
 /-- **`callTargetProblemsFast` is `callTargetProblems`.** -/
 theorem callTargetProblemsFast_eq (L : Linked) : callTargetProblemsFast L = callTargetProblems L := by
   have ha : (fun l => (ofFirst (labelsAt L.exe.withAddresses))[l]?) = L.addr := funext (fastAddr_eq L)
-  have hf : (fun pc => fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc) =
+  have hf : (fun pc => fetchOkOn (L.hulls .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc) =
       fetchOk L := funext (fastFetch_eq L)
   unfold callTargetProblemsFast
   split
   · simp only [callTargetProblems, addressed_eq]
     rw [ha, hf, addrsOf_withAddrs]
   · next hb => exact (callTargetProblems_of_not_hasBranches (by simpa using hb)).symm
+
+/-- **The loaded objects do not interleave** (`Linked.imageErrors`, the
+`images` part of `Link.LinkLoaded`): a piece of an object after another
+object's pieces, its object having an earlier run, is refused at its
+address. -/
+def imageRunProblems (L : Linked) : List Problem :=
+  L.imageErrors.map fun e => match e with
+    | .layout b => .layout b "a piece of a loaded object after another object's pieces: the loaded objects interleave"
+    | e => .link e
+
+theorem imageRunProblems_nil {L : Linked} (h : imageRunProblems L = []) : L.imageErrors = [] :=
+  List.map_eq_nil_iff.mp h
 
 /-- **No piece of the program at address 0** (PR 21's third review): the
 static half of `Link.LinkLoaded.pieces` (the loader maps nothing at 0,
@@ -2518,7 +2532,15 @@ types are checked in `model`, which knows the winners). -/
 def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
     entryProblemsOf f R L start ++ exportProblems L ++ callTargetProblemsFast L ++
-    zeroPieceProblems L ++ dynamicProblems f L
+    zeroPieceProblems L ++ imageRunProblems L ++ dynamicProblems f L
+
+/-- **A checked image's loaded objects do not interleave**: the `images`
+part of `Link.LinkLoaded` (`imageRunProblems_nil`). -/
+theorem imageErrors_of_imageProblems {f : Elf.File} {R : RawImage} {L : Linked} {start : Option Label}
+    (h : imageProblems f R L start = []) : L.imageErrors = [] := by
+  unfold imageProblems at h
+  simp only [List.append_eq_nil_iff] at h
+  exact imageRunProblems_nil h.1.2
 
 /-- `imageProblems` with the labels' addresses looked up in `m`
 (`labelMap L`, issue #116) by the boundary's, the exports' and the
@@ -2529,7 +2551,8 @@ def imageProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (R : RawImage
     (start : Option Label) : List Problem :=
   boundaryProblemsWith (fun l => m[l]?) L R ++ segmentProblems f L ++ roSegmentProblems f L ++
     entryProblemsOf f R L start ++ exportProblemsWith (fun l => m[l]?) L ++
-    callTargetProblemsFast L ++ zeroPieceProblems L ++ dynamicProblemsWith (fun l => m[l]?) f L
+    callTargetProblemsFast L ++ zeroPieceProblems L ++ imageRunProblems L ++
+    dynamicProblemsWith (fun l => m[l]?) f L
 
 theorem imageProblemsFast_eq (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) :
     imageProblemsFast (labelMap L) f R L start = imageProblems f R L start := by
@@ -2620,9 +2643,14 @@ def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     match addr l with
     | some a => decide (a % al = 0) &&
         L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&
-        L.symbols.any (fun d => d.name == l && !d.func)
+        (Open.symSize L l).isSome
     | none => false) &&
-  (F.objs.all fun (l, n, _) => F.objs.all fun (l', n', _) => l == l' ||
+  (F.incs.all fun (l, e) => F.objs.any (·.1 == l) ||
+    match Open.symSize L l, addr l with
+    | some n, some a => decide (0 < n) && decide (e ∣ n) &&
+        L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi))
+    | _, _ => false) &&
+  ((Open.effObjs L F).all fun (l, n) => (Open.effObjs L F).all fun (l', n') => l == l' ||
     match addr l, addr l' with
     | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
     | _, _ => true) &&
@@ -2707,9 +2735,14 @@ def declsFitFast (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     match addr l with
     | some a => decide (a % al = 0) &&
         L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&
-        L.symbols.any (fun d => d.name == l && !d.func)
+        (Open.symSize L l).isSome
     | none => false) &&
-  (F.objs.all fun (l, n, _) => F.objs.all fun (l', n', _) => l == l' ||
+  (F.incs.all fun (l, e) => F.objs.any (·.1 == l) ||
+    match Open.symSize L l, addr l with
+    | some n, some a => decide (0 < n) && decide (e ∣ n) &&
+        L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi))
+    | _, _ => false) &&
+  ((Open.effObjs L F).all fun (l, n) => (Open.effObjs L F).all fun (l', n') => l == l' ||
     match addr l, addr l' with
     | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
     | _, _ => true) &&
@@ -2746,8 +2779,7 @@ by `declsFitFast_eq`; the names only say which
 objects, functions and labels fail, each clause on its own). -/
 def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := Open.addrNat L) : List Problem :=
   (if Open.objsFit L F then [] else
-    [.objsFit ((F.objs.filter fun (l, n, _) =>
-      !(L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size))).map (·.1))]) ++
+    [.objsFit ((F.objs.filter fun (l, n, _) => !((Open.symSize L l).all fun m => decide (n ≤ m))).map (·.1))]) ++
   (if declsFitFast addr L F then [] else
     let tl := Std.HashSet.ofList (textFunLabels addr L)
     let fs := Std.HashSet.ofList ((L.symbols.filter (·.func)).map (·.name))
@@ -2760,20 +2792,27 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := 
       match addr x.1 with
       | some a => decide (a % x.2.2 = 0) &&
           L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + x.2.1 ≤ p.hi)) &&
-          L.symbols.any (fun d => d.name == x.1 && !d.func)
+          (Open.symSize L x.1).isSome
       | none => false)
-    -- (b): apart from every other declared object.
-    let overlaps (x : Label × Nat × Nat) : Bool := F.objs.any fun y => x.1 != y.1 &&
+    -- (f): an object every unit declares `T a[];`, by its selected symbol.
+    let incBad (x : Label × Nat) : Bool := !(F.objs.any (·.1 == x.1) ||
+      match Open.symSize L x.1, addr x.1 with
+      | some n, some a => decide (0 < n) && decide (x.2 ∣ n) &&
+          L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi))
+      | _, _ => false)
+    -- (b): apart from every other object, by its effective extent.
+    let eff := Open.effObjs L F
+    let overlaps (x : Label × Nat) : Bool := eff.any fun y => x.1 != y.1 &&
       match addr x.1, addr y.1 with
-      | some a, some a' => !(decide (a + x.2.1 ≤ a') || decide (a' + y.2.1 ≤ a))
+      | some a, some a' => !(decide (a + x.2 ≤ a') || decide (a' + y.2 ≤ a))
       | _, _ => false
     -- (d): an incomplete declaration's alignment.
     let alignBad (x : Label × Nat) : Bool := !(decide (0 < x.2) &&
       match addr x.1 with
       | some a => decide (a % x.2 = 0)
       | none => false)
-    let objs := ((F.objs.filter fun x => placedBad x || overlaps x).map (·.1) ++
-      (F.objAligns.filter alignBad).map (·.1)).eraseDups
+    let objs := ((F.objs.filter placedBad).map (·.1) ++ (F.incs.filter incBad).map (·.1) ++
+      (eff.filter overlaps).map (·.1) ++ (F.objAligns.filter alignBad).map (·.1)).eraseDups
     [.declsFit objs funs unaddressed])
 
 theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {addr : Label → Option Nat} (ha : addr = Open.addrNat L)
@@ -3151,10 +3190,10 @@ theorem fetchOk_spec {L : Linked} {pc : Int64} (h : fetchOk L pc = true) (st : L
   refine ⟨⟨d, by rw [he]; exact hd, ?_⟩, fun d' hd' i hi' => ?_, fun d' hd' hn => ?_, fun d' hd' => ?_⟩
   · revert hi; cases hdd : d.directive <;> simp_all
   · rw [he] at hd'
-    have := (hall d' hd').1.1
+    have := (hall d' hd').1
     rw [hi'] at this; simpa using this
   · rw [he] at hd'
-    have := (hall d' hd').1.1
+    have := (hall d' hd').1
     revert this hn
     cases hdd : d'.directive with
     | label l => intro _ _ s p next jmp; rfl
@@ -3165,8 +3204,8 @@ theorem fetchOk_spec {L : Linked} {pc : Int64} (h : fetchOk L pc = true) (st : L
     | _ => intro _ h; simp at h
   · rw [he] at hd'
     have := hall d' hd'
-    simp only [decide_eq_true_eq] at this
-    exact ⟨this.1.2, this.2⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at this
+    exact this.2
 
 /-- `exportProblems`: every exported function has an address the model
 can fetch at (`X64.Boundary.entryFetch`). -/
@@ -3286,7 +3325,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         have him' := him
         unfold imageProblems at him'
         simp only [List.append_eq_nil_iff] at him'
-        obtain ⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩ := him'
+        obtain ⟨⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩, -⟩ := him'
         have hent := fun (hsf : f.isShared = false) =>
           entryProblems_nil (by simpa only [entryProblemsOf, hsf, Bool.false_eq_true, ite_false] using he)
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, hpie, link_wf hl,

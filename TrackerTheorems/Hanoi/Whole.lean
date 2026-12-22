@@ -228,10 +228,6 @@ theorem linked_wf : (linked o).WF where
     refine absurd he (VerifiedCC.C.incElemSize_ne_some ?_)
     obtain ⟨name, hn, rfl, rfl, -⟩ := objDecls_cases o hs hd
     rcases hn with rfl | rfl <;> exact rfl
-  envSized := by
-    intro s hs _ d hd _
-    obtain ⟨name, hn, rfl, rfl, -⟩ := objDecls_cases o hs hd
-    rcases hn with rfl | rfl <;> exact rfl
   volSized := by
     intro s hs d hd _ he
     refine absurd he (VerifiedCC.C.not_incElem ?_)

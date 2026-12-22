@@ -84,9 +84,12 @@ has a step (`Step.exec`) to a state with `af` set and one with `af` clear
 An `Image` gives the laid-out executable, the external functions and their
 integer-argument counts (at most six in the spike), the exported
 functions, the label `envRet` of the environment's return address, the
-code range `[codeLo, codeHi)` (execute permission: a fetch span
-`[lower, upper)` may execute when `codeLo ≤ lower ≤ upper ≤ codeHi` as
-unsigned addresses, so a span that wraps around `2^64` is refused; a
+code ranges `Image.code`, a list of half-open ranges `[lo, hi)`, one per
+loaded object with `.text` (a single-image link has one, or none without
+`.text`; data may lie between two ranges; execute permission: a
+fetch span `[lower, upper)` may execute when `lo ≤ lower ≤ upper ≤ hi` for
+one range `[lo, hi)` of the list, as unsigned addresses, so a span that
+crosses from one range into another is refused, and so a span that wraps around `2^64` is refused; a
 directive whose size wraps all the way round has an empty span, which only
 `Fetch`, below, refuses), and the stack
 `[stackLo, top)` with an unmapped guard `[guardLo, stackLo)`.
@@ -129,12 +132,16 @@ The semantics assumes these facts of the image and of the initial state
 theorem about a loaded unit (`compile_correct`, `spike_correct`) takes it
 as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
 
-- **Code is not data:** no byte of `[codeLo, codeHi)` is mapped in
-  `s₀.data.dmem`, and `codeHi < 2^64`.
+- **Code is not data:** no byte of any code range `[lo, hi)` is mapped in
+  `s₀.data.dmem`, and every `hi < 2^64`.
+- **Code ranges apart** (`codeDisjoint`): of every two ranges of the
+  list, one's upper endpoint is at or below the other's lower endpoint
+  (an empty range too, so an empty range inside another is refused).
 - **Guard:** no byte of `[guardLo, stackLo)` is mapped.
 - **Stack:** every byte of `[stackLo, top)` is mapped, and `top < 2^64`.
-- **Code outside the guard and stack:** `[codeLo, codeHi)` and
-  `[guardLo, top)` are disjoint (`codeHi ≤ guardLo` or `top ≤ codeLo`), so
+- **Code outside the guard and stack:** for every code range `[lo, hi)`,
+  `hi ≤ guardLo` or `top ≤ lo` (endpoint order: an empty range inside
+  `[guardLo, top)` fails it too), so
   execute permission never covers a guard byte and no stack access is
   excused as exhaustion at an address the image maps as code.
 - **Last byte:** the byte at `2^64 - 1` is not mapped (no access wraps
@@ -204,7 +211,7 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   `envRet` is treated as every other intercepted address: it is the
   address of a stub in the code, not a sentinel outside the image.
   Twenty-third review: an intercepted address lies inside the code,
-  `codeLo ≤ pc < codeHi` (`inCode`, replacing `offStack`, which follows
+  in one of its ranges, `Image.InCode` (`inCode`, replacing `offStack`, which follows
   from it and `codeSep`: `Loaded.offStack` in `Target/Loaded.lean`). With
   only `offStack` an image could still put `envRet` (or an external) at a
   label in mapped non-executable data outside the guard and the stack:
@@ -255,7 +262,7 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   every label the code references is a label of an `ite` or `loop` in the
   same statement, a function of the unit, or an external called, which
   has a stub; `compiles_labels`, `labels_mem_of_compile`).
-- **Canonical addresses** (`canonical`, `Canonical`): `codeHi ≤ 2^47`,
+- **Canonical addresses** (`canonical`, `Canonical`): every code range ends at most at `2^47`,
   `top ≤ 2^47` (so the guard, below `stackLo`, too), and no byte at or
   above `2^47` is mapped: the code, the stack and the data lie in the
   lower canonical half of 48-bit mode, user space. Twenty-fifth review:
@@ -311,7 +318,7 @@ Steps:
   `Directive.interp` of it is its fall-through continuation, on any span,
   data and continuations), and every
   directive at `pc` lies inside the code, its extent computed on natural
-  numbers: `codeLo ≤ pc` and `pc + size ≤ codeHi`. Kraken's step runs
+  numbers: `lo ≤ pc` and `pc + size ≤ hi` for one code range `[lo, hi)`. Kraken's step runs
   every directive at `pc` in order, each on its span `[pc, pc + size)`, so
   a zero-size instruction executes on the empty span `[pc, pc)`, which
   execute permission grants: a zero-size relative jump by `0` returns to
@@ -331,7 +338,7 @@ Steps:
   is a nonzero multiple of `2^64` (a raw image can declare a NOP of size
   `2^64`) has the empty span `[pc, pc)`, which execute permission grants,
   and its step returns to `pc`: a silent self-loop. With it (and
-  `codeHi < 2^64`) every directive at `pc` is shorter than `2^64`, so its
+  every code range ending below `2^64`) every directive at `pc` is shorter than `2^64`, so its
   span does not wrap and is the span execute permission checks. Compiled
   images satisfy it from the layout's code range (`hcode` of
   `compile_correct`). (Eleventh spike review: `exec` and `guard` required
@@ -512,8 +519,10 @@ Steps:
   recorded in the state, and it is never `fault` (`divZero_failHw`).
   A refused fetch is not among these outcomes (twenty-fourth review).
   `hwFault`, like **exec**, requires `Fetch`, which puts every directive
-  at `pc` inside the code `[codeLo, codeHi)` without wrapping, so
-  `Image.canExec` grants each of their fetches and Kraken's step never
+  at `pc` inside one code range, its extent computed on natural numbers;
+  with the loader's `Loaded.codeHi` (every code range ends below `2^64`)
+  no such directive wraps, so `Image.canExec` grants each of their
+  fetches and Kraken's step never
   yields the `noExec` fault there. At a `pc` that is not intercepted and
   whose directives are not all inside the code (a jump to mapped data,
   say), `Fetch` fails and no rule applies: the machine is stuck where it
@@ -643,7 +652,7 @@ behaviour is the same `.stuck tr`, or when the source reaches UB or an
 environment contract violation (`envBad`) after a prefix of `tr`. The
 guarantee is `EndToEnd.spike_no_stuck`: under the hypotheses of
 `spike_correct` (a successful compilation, the image laid out from its
-output with its code inside `[codeLo, codeHi)`, `Loaded I s₀`, the initial
+output with its code inside one code range, `Loaded I s₀`, the initial
 memories related), every machine behaviour is permitted by a source
 behaviour that is not `.stuck` (the source never gets stuck), so a machine
 behaviour `.stuck tr` is possible only when the source reaches UB or an
@@ -744,9 +753,24 @@ pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).
 
+**Loaded objects** (`Linked.imageErrors`, the loader assumption's
+`LinkLoaded.images`; not checked by `Link.link`): `Piece.image` numbers
+the loaded objects in load order (`0` the executable, then the shared
+libraries in lookup order, as `C.LinkImages` numbers images), whatever
+their addresses, so a library may lie below the executable
+(`lib_below_exe`). In address order the pieces of each object form one
+run: once a run of an object ends, no later piece is of it
+(`images_interleaved`; the linked-image check refuses a supplied linked
+model that fails it, `ImageCheck.imageRunProblems`, through
+`imageProblems` and the driver's `imageProblemsFast`,
+`image_runs_checked`; the driver today builds its model from one ELF
+file and does not yet combine an executable with its libraries). A static link,
+all of object `0`, meets it (`ImageRuns.imageErrors_of_image0`).
+
 **Well-formedness** (`Linked.wfErrors`, part of the loader assumption):
 each piece, empty or not, starts at or after the previous one's
-exclusive end, and the pieces come in section order (`SecKind.rank`:
+exclusive end, and the pieces of one loaded object (`Piece.image`) consecutive in address
+order come in section order (`SecKind.rank`:
 `.text` and `.rodata` share a rank, so their pieces may come in any
 order, interleaved too, then `.data`, `.bss`; the image check still
 refuses any non-executable section meeting the code range,
@@ -786,9 +810,11 @@ layout's labels are the definitions, the hypothesis of the asm library's
 lowering theorems) hold.
 
 **The image** (`Linked.toImage st`): `exe`; externals `externs`; exported
-`exported`; `envRet`; the code `[codeLo, codeHi)` is the `.text` hull
-(first text piece to the end of the last); `readOnly` is the `.rodata`
-hull, when there are `.rodata` pieces, and the nonempty intervals the
+`exported`; `envRet`; the code ranges are the `.text` hulls of the loaded
+objects (`Linked.hulls .text`: for each object, `Piece.image`, with text,
+its first text piece to the end of its last; one range for a single-image
+link, none for a link with no text); `readOnly` is the `.rodata` hulls
+of the objects with `.rodata` pieces, and the nonempty intervals the
 link keeps of the components' `Component.relro` (`Linked.relro`: kept
 only where they meet no other component's piece and no object our
 units may modify, `Linked.relroKept`; none for our units). The check's
@@ -1348,7 +1374,7 @@ addresses the loaded program occupies, from the link and the loader
 alone: for an executable the stack with the 16 bytes below it
 (`[stackLo - 16, top)`), for a shared object (`Link.Linked.profile =
 .lib`) only those 16 bytes (`[stackLo - 16, stackLo)`), the
-`.text` hull (`[codeLo, codeHi)`), our pieces of every kind and the
+`.text` hulls (`Linked.hulls .text`, one per loaded object with `.text` pieces), our pieces of every kind and the
 extent of every object of the symbol table (`ourRanges L ++ objRanges L
 fun _ => true`: wider than `Image.visible`, so it reserves the foreign
 objects no unit declares too; the half-open extents, so a symbol of

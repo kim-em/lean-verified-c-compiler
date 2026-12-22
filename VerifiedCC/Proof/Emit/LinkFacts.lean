@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.PlacedLink
+import VerifiedCC.Proof.Emit.ForeignPlace
 import VerifiedCC.Proof.Emit.SimCallIn
 
 /-!
@@ -374,10 +375,9 @@ theorem stackRW_of_loaded {I : X64.Image} {s₀ : MachineState} (hld : X64.Loade
   omega
 
 /-- The read-only ranges of a link with its RELRO ranges set to `r` (as
-`Link.link` sets them on success): the `.rodata` hull, if any, then `r`. -/
+`Link.link` sets them on success): the `.rodata` ranges, then `r`. -/
 theorem relro_set_readOnly (L : Link.Linked) (r : List (Nat × Nat)) (e : Kraken.Label) (st : Link.Linked.Stack) :
-    (({ L with relro := r, envRet := e } : Link.Linked).toImage st).readOnly =
-      (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ r := rfl
+    (({ L with relro := r, envRet := e } : Link.Linked).toImage st).readOnly = L.hulls .rodata ++ r := rfl
 
 /-- Setting the RELRO ranges and the return label moves no label. -/
 theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (e l : Kraken.Label) :
@@ -390,7 +390,7 @@ every range such an object meets). -/
 theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
     (h : Link.link cs envRet prof = .ok L) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
     {l : Kraken.Label} {n : Nat} (hw : (l, n) ∈ c.writable) {a : Int64} (ha : L.addr l = some a)
-    (st : Link.Linked.Stack) {y : Nat} (hy1 : a.toBitVec.toNat ≤ y) (hy2 : y < a.toBitVec.toNat + n) :
+    (st : Link.Linked.Stack) {y : Nat} (hy1 : a.toBitVec.toNat ≤ y) (hy2 : y < a.toBitVec.toNat + L.writableSize l n) :
     ¬ (L.toImage st).ReadOnlyAt y := by
   have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
       (if b then Except.ok x else Except.error e) = Except.ok L → b ∧ x = L := by
@@ -403,33 +403,30 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
   simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
   have hro := he.2
   subst hL
+  dsimp only [Link.Linked.writableSize, Link.Linked.objSymSize] at hy2
   have hmem : (l, n) ∈ (cs.filter (!·.foreign)).flatMap Link.Component.writable := List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩
   rw [relro_set_addr] at ha
   rintro ⟨r, hr, h1, h2⟩
   rw [relro_set_readOnly] at hr
   simp only [List.mem_append] at hr
   rcases hr with hr | hr
-  · split at hr
-    · simp at hr
-    · rename_i hne
-      simp only [List.mem_singleton] at hr
-      subst hr
-      simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
-      have := hro (l, n) hmem
-      simp only [ha] at this
-      split at this
-      · omega
-      · cases this
+  · obtain ⟨hne, hs1, hs2⟩ := hulls_sub_hull he.1.1.2 hr
+    simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
+    have := hro (l, n) hmem
+    simp only [ha] at this
+    split at this
+    · dsimp only [Link.Linked.writableSize, Link.Linked.objSymSize] at *; omega
+    · cases this
   · -- A kept range meets no object our units may modify
     -- (`Linked.relroKept`).
     rw [Link.Linked.relroKept_eq] at hr
     obtain ⟨-, hk⟩ := List.mem_filter.mp hr
     simp only [List.all_eq_true] at hk
     rw [Link.Linked.writableExtents_eq] at hk
-    have := hk (a.toBitVec.toNat, a.toBitVec.toNat + n)
+    have := hk (a.toBitVec.toNat, a.toBitVec.toNat + Link.Linked.writableSize _ l n)
       (List.mem_filterMap.mpr ⟨(l, n), hmem, by rw [Option.map_eq_some_iff]; exact ⟨a, ha, rfl⟩⟩)
     simp only [Bool.or_eq_true, decide_eq_true_eq] at this
-    omega
+    dsimp only [Link.Linked.writableSize, Link.Linked.objSymSize] at *; omega
 
 theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : obj.writable = (emitUnit o u alloc).writable := by
@@ -564,7 +561,8 @@ theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} 
     {F : Open.Iface} {pl : Placement} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
-    (hld : X64.Loaded (L.toImageAs prof st) s₀) : StoreWritable (ctxOf os ms al objs L st F pl) := by
+    (hlo : Open.LinkLoaded L st F s₀ prof) : StoreWritable (ctxOf os ms al objs L st F pl) := by
+  have hld := hlo.link.loaded
   intro h y hH hro
   unfold Mx.writable
   simp only [Bool.or_eq_false_iff]
@@ -581,7 +579,7 @@ theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} 
     have hu : ms[i]? = some un := by simpa [ctxOf] using List.mem_zipIdx_iff_getElem?.mp hz
     obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl i un hu
     obtain ⟨b, -, hc⟩ := comps_get (foreign := foreign) hb ho
-    simp only [ctxOf, Emit.layout] at hcov
+    simp only [ctxOf, Emit.layout, Bridge.FlatLayout.covExt] at hcov
     cases hsn : Emit.symName objs (Cfg.symOfRef i g.name) with
     | none => rw [hsn] at hcov; simp [Bridge.Flat.covers] at hcov
     | some n =>
@@ -592,13 +590,38 @@ theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} 
     | none => rw [ha] at hcov; simp [Bridge.Flat.covers] at hcov
     | some a =>
       rw [ha] at hcov
-      simp only [Option.map_some, Bridge.Flat.covers, Bool.and_eq_true, decide_eq_true_eq] at hcov
       have hw : (symLabel (optsOf os i) g.name, g.size) ∈ (o.component b).writable := by
         show _ ∈ o.writable
         rw [emit_writable heo]
         simp only [emitUnit, List.mem_map, List.mem_filter]
         exact ⟨g, ⟨hg, by simp [hgro]⟩, rfl⟩
-      exact link_writable_not_readOnly hL (List.mem_of_getElem? hc) rfl hw ha st hcov.1 hcov.2 hro
+      -- The byte is in `g`'s extent, or in its layout extent (`FlatLayout.ext`,
+      -- #1207), which the link checks by the larger of the two
+      -- (`Link.Linked.writableSize`).
+      suffices hy : a.toBitVec.toNat ≤ y ∧ y < a.toBitVec.toNat + L.writableSize (symLabel (optsOf os i) g.name) g.size from
+        link_writable_not_readOnly hL (List.mem_of_getElem? hc) rfl hw ha st hy.1 hy.2 hro
+      simp only [Option.map_some, Bridge.Flat.covers, Bool.or_eq_true, Bool.and_eq_true,
+        decide_eq_true_eq, List.any_eq_true, beq_iff_eq] at hcov
+      rcases hcov with hcov | ⟨⟨s', n'⟩, hm, hs', hcov⟩
+      · exact ⟨hcov.1, Nat.lt_of_lt_of_le hcov.2 (Nat.add_le_add_left (Nat.le_max_left _ _) _)⟩
+      · obtain ⟨l, e, rfl, -, hlk⟩ := Emit.mem_extOf.mp hm
+        have hint : g.name.internal = false := by
+          cases hgi : g.name.internal
+          · rfl
+          · simp [Cfg.symOfRef, hgi] at hs'
+        have hlab : symLabel (optsOf os i) g.name = l := by
+          simp [Cfg.symOfRef, hint] at hs'; simp [symLabel, hint, hs']
+        rw [hlab]
+        have hle : n' ≤ L.writableSize l g.size := by
+          rcases mem_effObjs (mem_of_lookup_eq hlk) with ⟨al', hmo⟩ | ⟨-, -, -, hsz⟩
+          · obtain ⟨m, hsz, hnm⟩ := objs_le_symSize hlo.declsFit hlo.objsFit hmo
+            unfold Link.Linked.writableSize
+            rw [← Emit.symSize_eq_objSymSize, hsz]
+            exact Nat.le_trans hnm (Nat.le_max_right _ _)
+          · unfold Link.Linked.writableSize
+            rw [← Emit.symSize_eq_objSymSize, hsz]
+            exact Nat.le_max_right _ _
+        omega
   · -- the environment's live allocations
     simp only [Bool.and_eq_false_iff]
     left

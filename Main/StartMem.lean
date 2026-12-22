@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.EmitLayout
 import Main.StartSize
+import Main.EnvExt
 import VerifiedCC.Proof.Emit.TotalUnit
 import VerifiedCC.Proof.CStep.Sub
 
@@ -172,20 +173,28 @@ theorem maxDecl_dvd {ds : List (Nat × GlobalVar)} {d} (h : maxDecl ds = some d)
   fun d' hd' => pow2_dvd (hp d' hd') (hp d (maxDecl_mem h)) (maxDecl_le h d' hd')
 
 /-- The size of the startup block of an object the units declare and no
-unit defines: that of a declaration of complete type. -/
-def envSize (S : Linked) (s : Sym) : Nat :=
-  ((S.objDecls s).findSome? fun d => C.objSize S.target (S.comps d.1) d.2.type.ty).getD 1
+unit defines: that of a declaration of complete type; with none (every
+unit declares it `T a[];`), the layout's extent of it
+(`Bridge.FlatLayout.ext`: under `Emit.layout`, the size of the object
+symbol the link selects; issue #1207). -/
+def envSize (S : Linked) (FL : Bridge.FlatLayout) (s : Sym) : Nat :=
+  match (S.objDecls s).findSome? fun d => C.objSize S.target (S.comps d.1) d.2.type.ty with
+  | some n => n
+  | none => (FL.ext.lookup s).getD 1
 
 /-- The declaration giving an environment object's alignment and kind. -/
 def envDecl (S : Linked) (s : Sym) : GlobalVar := ((maxDecl (S.objDecls s)).map (·.2)).getD default
 
+open Classical in
 /-- The declaration giving an environment object's declared type: the
-first complete one, as `typedSize` sizes it (`InitBlock.objEnv`). -/
-def envTyDecl (S : Linked) (s : Sym) : Option (Nat × GlobalVar) :=
-  (S.objDecls s).find? fun d => (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome
+first complete one, as `typedSize` sizes it, else the first used
+declaration of an array of unknown length (`InitBlock.objEnv`). -/
+noncomputable def envTyDecl (S : Linked) (s : Sym) : Option (Nat × GlobalVar) :=
+  ((S.objDecls s).find? fun d => (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome).or
+    ((S.objDecls s).find? fun d => decide (S.DeclUsed d) && (C.incElemSize S.target (S.comps d.1) d.2.type.ty).isSome)
 
 /-- An environment object's declared type (`Block.ty`). -/
-def envTy (S : Linked) (s : Sym) : DeclTy :=
+noncomputable def envTy (S : Linked) (s : Sym) : DeclTy :=
   match envTyDecl S s with
   | some d => S.declTy d.1 d.2.type
   | none => .unknown
@@ -212,7 +221,7 @@ noncomputable def blockFor (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat →
       { size := n, align := g.align, contents := fun i => bs.getD i .undef, alive := true, addr := revealAt FL sh s, exposed := sh,
         born := 0, died := none, shared := sh, kind := .object true, owner := .unit, ty := S.declTy u g.type }
     | _ =>
-      { size := envSize S s, align := (envDecl S s).align,
+      { size := envSize S FL s, align := (envDecl S s).align,
         contents := fun i => match FL.symAddr s with
           | some a => match f₀ (a + i) with
             | some w => .int w
@@ -224,12 +233,25 @@ noncomputable def blockFor (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat →
 
 /-- The facts of the program the startup blocks need: linking's checks,
 power-of-two alignments (`Bounds.alignPow2`), and a declaration of
-complete, positive size of every object symbol (the lowering's). -/
+complete, positive size of every object symbol (the lowering's), or,
+when no declaration has a size, a used one of an array of unknown length
+(issue #1207). -/
 structure BlockFacts (S : Linked) : Prop where
   wf : S.WF
   pow2 : ∀ s ∈ S.syms, ∀ d ∈ S.objDecls s, Pow2 d.2.align
-  complete : ∀ s ∈ S.syms, S.objDecls s ≠ [] → ∃ d ∈ S.objDecls s, ∃ n,
-    C.objSize S.target (S.comps d.1) d.2.type.ty = some n ∧ 0 < n
+  complete : ∀ s ∈ S.syms, S.objDecls s ≠ [] →
+    (∃ d ∈ S.objDecls s, ∃ n, C.objSize S.target (S.comps d.1) d.2.type.ty = some n ∧ 0 < n) ∨
+    ((∀ d ∈ S.objDecls s, C.objSize S.target (S.comps d.1) d.2.type.ty = none) ∧
+      ∃ d ∈ S.objDecls s, S.DeclUsed d ∧ (C.incElemSize S.target (S.comps d.1) d.2.type.ty).isSome)
+
+/-- The facts of the layout the startup block of an object no declaration
+sizes needs: a layout extent of it (`Bridge.FlatLayout.ext`), positive
+and a multiple of each used declaration's element size (from
+`Open.declsFit`'s (f), `EnvExt.ext_free`). -/
+structure ExtFacts (S : Linked) (FL : Bridge.FlatLayout) : Prop where
+  ext : ∀ s ∈ S.syms, S.objDefs s = [] → (∀ d ∈ S.objDecls s, C.objSize S.target (S.comps d.1) d.2.type.ty = none) →
+    ∀ d ∈ S.objDecls s, S.DeclUsed d → ∀ e, C.incElemSize S.target (S.comps d.1) d.2.type.ty = some e →
+    ∃ n, FL.ext.lookup s = some n ∧ 0 < n ∧ e ∣ n
 
 theorem findSome_spec {α β : Type} {f : α → Option β} : ∀ {l : List α} {b : β}, l.findSome? f = some b →
     ∃ a ∈ l, f a = some b
@@ -252,23 +274,39 @@ theorem findSome_isSome {α β : Type} {f : α → Option β} : ∀ {l : List α
       · rw [hx] at ha; cases ha
       · exact findSome_isSome h ha
 
-/-- An environment object's size is every complete declaration's, and positive. -/
-theorem envSize_spec {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s ∈ S.syms) (hd : S.objDecls s ≠ []) :
-    0 < envSize S s ∧ ∀ d ∈ S.objDecls s, ∀ n, C.objSize S.target (S.comps d.1) d.2.type.ty = some n →
-      envSize S s = n := by
-  obtain ⟨d₀, hd₀, n₀, hn₀, hpos⟩ := hF.complete s hs hd
+/-- An environment object's size, when a declaration gives one, is every
+complete declaration's. -/
+theorem envSize_sized {S : Linked} (hwf : S.WF) (FL : Bridge.FlatLayout) {s : Sym} (hs : s ∈ S.syms)
+    {d₀ : Nat × GlobalVar} (hd₀ : d₀ ∈ S.objDecls s) {n₀ : Nat}
+    (hn₀ : C.objSize S.target (S.comps d₀.1) d₀.2.type.ty = some n₀) :
+    ∀ d ∈ S.objDecls s, ∀ n, C.objSize S.target (S.comps d.1) d.2.type.ty = some n → envSize S FL s = n := by
   obtain ⟨m, hm⟩ := Option.isSome_iff_exists.1
     (findSome_isSome (f := fun d : Nat × GlobalVar => C.objSize S.target (S.comps d.1) d.2.type.ty) hd₀
       (by rw [hn₀]; rfl))
   obtain ⟨d₁, hd₁, hm₁⟩ := findSome_spec hm
-  have hsz : envSize S s = m := by unfold envSize; rw [hm]; rfl
-  have heq : ∀ d ∈ S.objDecls s, ∀ n, C.objSize S.target (S.comps d.1) d.2.type.ty = some n → m = n :=
-    fun d hd n hn => hF.wf.sameSize s hs d₁ hd₁ d hd _ _ hm₁ hn
-  refine ⟨?_, fun d hd n hn => hsz.trans (heq d hd n hn)⟩
-  rw [hsz, heq d₀ hd₀ n₀ hn₀]; exact hpos
+  have hsz : envSize S FL s = m := by unfold envSize; rw [hm]
+  exact fun d hd n hn => hsz.trans (hwf.sameSize s hs d₁ hd₁ d hd _ _ hm₁ hn)
 
-theorem initBlock_blockFor {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s ∈ S.syms) (FL : Bridge.FlatLayout)
-    (f₀ : Nat → Option (BitVec 8)) (sh : Bool) : InitBlock S s (blockFor S FL f₀ sh s) := by
+/-- An environment object's size when no declaration gives one: the
+layout's extent (`ExtFacts`). -/
+theorem envSize_free {S : Linked} {FL : Bridge.FlatLayout} (hX : ExtFacts S FL) {s : Sym} (hs : s ∈ S.syms)
+    (hdefs : S.objDefs s = []) (hnone : ∀ d ∈ S.objDecls s, C.objSize S.target (S.comps d.1) d.2.type.ty = none)
+    {d : Nat × GlobalVar} (hd : d ∈ S.objDecls s) (hu : S.DeclUsed d) {e : Nat}
+    (he : C.incElemSize S.target (S.comps d.1) d.2.type.ty = some e) :
+    FL.ext.lookup s = some (envSize S FL s) ∧ 0 < envSize S FL s ∧
+      ∀ d ∈ S.objDecls s, S.DeclUsed d → ∀ e, C.incElemSize S.target (S.comps d.1) d.2.type.ty = some e →
+        e ∣ envSize S FL s := by
+  obtain ⟨n, hl, hpos, -⟩ := hX.ext s hs hdefs hnone d hd hu e he
+  have hf : ((S.objDecls s).findSome? fun d => C.objSize S.target (S.comps d.1) d.2.type.ty) = none :=
+    List.findSome?_eq_none_iff.2 hnone
+  have hsz : envSize S FL s = n := by unfold envSize; rw [hf, hl]; rfl
+  refine ⟨by rw [hsz, hl], hsz ▸ hpos, fun d' hd' hu' e' he' => ?_⟩
+  obtain ⟨n', hl', -, hdiv⟩ := hX.ext s hs hdefs hnone d' hd' hu' e' he'
+  rw [hl] at hl'; cases hl'
+  rw [hsz]; exact hdiv
+
+theorem initBlock_blockFor {S : Linked} (hF : BlockFacts S) {FL : Bridge.FlatLayout} (hX : ExtFacts S FL)
+    {s : Sym} (hs : s ∈ S.syms) (f₀ : Nat → Option (BitVec 8)) (sh : Bool) : InitBlock S s (blockFor S FL f₀ sh s) := by
   have hone := hF.wf.oneDef s hs
   unfold blockFor
   split
@@ -305,18 +343,49 @@ theorem initBlock_blockFor {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s �
           · exact absurd hdecl h
         obtain ⟨d, hdm⟩ := Option.isSome_iff_exists.1 (maxDecl_isSome hd)
         have he : envDecl S s = d.2 := by unfold envDecl; rw [hdm]; rfl
-        obtain ⟨hpos, hsz⟩ := envSize_spec hF hs hd
-        refine .objEnv (u := d.1) (g := d.2) (maxDecl_mem hdm) hod0 (fun d hd n hn => hsz d hd n hn) (by rw [he]) ?_ (by rw [he]) rfl hpos ?_
+        -- The size: a declaration's (positive, and a multiple of each used
+        -- element size, `Linked.WF.elemDiv`), or the layout's extent.
+        have hsize : (∀ d ∈ S.objDecls s, ∀ n, C.objSize S.target (S.comps d.1) d.2.type.ty = some n →
+              envSize S FL s = n) ∧
+            (∀ d ∈ S.objDecls s, S.DeclUsed d → ∀ e, C.incElemSize S.target (S.comps d.1) d.2.type.ty = some e →
+              e ∣ envSize S FL s) ∧ 0 < envSize S FL s := by
+          rcases hF.complete s hs hd with ⟨d₀, hd₀, n₀, hn₀, hpos⟩ | ⟨hnone, d₀, hd₀, hu₀, hi₀⟩
+          · have hsz := envSize_sized hF.wf FL hs hd₀ hn₀
+            refine ⟨hsz, fun d' hd' hu' e he' => ?_, by rw [hsz d₀ hd₀ n₀ hn₀]; exact hpos⟩
+            rw [hsz d₀ hd₀ n₀ hn₀]
+            exact (hF.wf.elemDiv s hs d' hd' hu' d₀ hd₀ e n₀ he'
+              (VerifiedCC.Proof.CStep.typedSize_of_objSize _ hn₀)).2.1
+          · obtain ⟨e₀, he₀⟩ := Option.isSome_iff_exists.1 hi₀
+            obtain ⟨-, hpos, hdiv⟩ := envSize_free hX hs hod0 hnone hd₀ hu₀ he₀
+            refine ⟨fun d' hd' n hn => ?_, hdiv, hpos⟩
+            rw [hnone d' hd'] at hn; cases hn
+        refine .objEnv (u := d.1) (g := d.2) (maxDecl_mem hdm) hod0 hsize.1 hsize.2.1 (by rw [he]) ?_ (by rw [he]) rfl
+          hsize.2.2 ?_
         · rw [he]; exact maxDecl_dvd hdm (hF.pow2 s hs)
-        · obtain ⟨d₀, hd₀, n₀, hn₀, -⟩ := hF.complete s hs hd
-          have ht₀ := VerifiedCC.Proof.CStep.typedSize_of_objSize (es := S.enums d₀.1) _ hn₀
-          have hne : ((S.objDecls s).find? fun d =>
-              (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome) ≠ none := by
-            rw [Ne, List.find?_eq_none]; intro h; exact absurd (by simp [ht₀]) (h d₀ hd₀)
-          obtain ⟨d', hd'⟩ := Option.ne_none_iff_exists'.1 hne
-          have he' : envTyDecl S s = some d' := hd'
-          refine ⟨d', List.mem_of_find?_eq_some hd', by simp only [envTy, he'], ?_⟩
-          simpa using List.find?_some hd'
+        · -- The type: the first complete declaration's, else a used one's
+          -- of an array of unknown length.
+          cases ht : ((S.objDecls s).find? fun d =>
+              (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome) with
+          | some d' =>
+            have he' : envTyDecl S s = some d' := by unfold envTyDecl; rw [ht]; rfl
+            refine ⟨d', List.mem_of_find?_eq_some ht, by simp only [envTy, he'], .inl ?_⟩
+            simpa using List.find?_some ht
+          | none =>
+            rcases hF.complete s hs hd with ⟨d₀, hd₀, n₀, hn₀, -⟩ | ⟨hnone, d₀, hd₀, hu₀, hi₀⟩
+            · exfalso
+              have ht₀ := VerifiedCC.Proof.CStep.typedSize_of_objSize (es := S.enums d₀.1) _ hn₀
+              rw [List.find?_eq_none] at ht
+              exact absurd (by simp [ht₀]) (ht d₀ hd₀)
+            · classical
+              have hne : ((S.objDecls s).find? fun d => decide (S.DeclUsed d) &&
+                  (C.incElemSize S.target (S.comps d.1) d.2.type.ty).isSome) ≠ none := by
+                rw [Ne, List.find?_eq_none]; intro h; exact absurd (by simp [hu₀, hi₀]) (h d₀ hd₀)
+              obtain ⟨d', hd'⟩ := Option.ne_none_iff_exists'.1 hne
+              have he' : envTyDecl S s = some d' := by
+                unfold envTyDecl; rw [ht, Option.none_or]; exact hd'
+              have hp := List.find?_some hd'
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at hp
+              exact ⟨d', List.mem_of_find?_eq_some hd', by simp only [envTy, he'], .inr ⟨hp.1, hp.2, hnone⟩⟩
 
 /-! ### Reachability by the environment depends on no address -/
 
@@ -387,8 +456,8 @@ theorem blockFor_eff : (blockFor S FL f₀ sh s).eff = fun _ => none := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_key (sh' : Bool) : key (blockFor S FL f₀ sh s) = key (blockFor S FL f₀ sh' s) := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
-theorem blockFor_size (sh' : Bool) (FL' : Bridge.FlatLayout) (f₀' : Nat → Option (BitVec 8)) :
-    (blockFor S FL f₀ sh s).size = (blockFor S FL' f₀' sh' s).size := by
+theorem blockFor_size (sh' : Bool) (f₀' : Nat → Option (BitVec 8)) :
+    (blockFor S FL f₀ sh s).size = (blockFor S FL f₀' sh' s).size := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_align (sh' : Bool) (FL' : Bridge.FlatLayout) (f₀' : Nat → Option (BitVec 8)) :
     (blockFor S FL f₀ sh s).align = (blockFor S FL' f₀' sh' s).align := by
@@ -413,12 +482,49 @@ theorem blockFor_env (ho : (blockFor S FL f₀ sh s).owner = .env) (hobj : (bloc
     · split
       · intro ho; cases ho
       · intro _ _; rfl
+
+/-- The block of an object no unit defines and no unit declares a
+function: the environment's, of size `envSize`. -/
+theorem blockFor_env_size (hdefs : S.objDefs s = []) (hfd : S.funDecls s = []) :
+    (blockFor S FL f₀ sh s).size = envSize S FL s := by
+  have hfdefs : S.funDefs s = [] := by unfold Linked.funDefs; rw [hfd]; rfl
+  unfold blockFor
+  rw [hfdefs, hdefs]
+  simp [hfd]
+
+/-- An object of the environment: no unit defines it, none declares a
+function of its name, and its block has size `envSize`. -/
+theorem blockFor_envObj (hwf : S.WF) (hs : s ∈ S.syms) (ho : (blockFor S FL f₀ sh s).owner = .env)
+    (hobj : (blockFor S FL f₀ sh s).isObject = true) :
+    S.objDefs s = [] ∧ S.funDecls s = [] ∧ (blockFor S FL f₀ sh s).size = envSize S FL s := by
+  have hone := hwf.oneDef s hs
+  revert ho hobj
+  unfold blockFor
+  split
+  · intro ho; cases ho
+  · rename_i hfd
+    split
+    · intro _ hobj; simp [Block.isObject] at hobj
+    · rename_i hdecl
+      have hdecl : S.funDecls s = [] := by simpa using hdecl
+      split
+      · intro ho; cases ho
+      · rename_i hod
+        intro _ _
+        have hod0 : S.objDefs s = [] := by
+          match h : S.objDefs s, hod with
+          | [], _ => rfl
+          | [(u, g)], hne => exact absurd rfl (hne u g)
+          | _ :: _ :: _, _ => rw [h] at hone; simp at hone; omega
+        exact ⟨hod0, hdecl, rfl⟩
 end
 
-/-- The size of the startup block of `s` (as `blockFor`). -/
-noncomputable def symSize (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false s).size
+/-- The size of the startup block of `s` (as `blockFor`, under the
+layout `FL`, whose extents size an object no declaration sizes). -/
+noncomputable def symSize (S : Linked) (FL : Bridge.FlatLayout) (s : Sym) : Nat :=
+  (blockFor S FL (fun _ => none) false s).size
 /-- The alignment of the startup block of `s` (as `blockFor`). -/
-noncomputable def symAlign (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false s).align
+noncomputable def symAlign (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ => none, fun _ => none, 0, 0, [], []⟩ (fun _ => none) false s).align
 
 /-! ### The string literals' blocks -/
 
@@ -482,37 +588,38 @@ theorem blockAt_map {α : Type} {S : Linked} {FL FL' : Bridge.FlatLayout} {f₀ 
     | none => rfl
     | some x => simp [hL]
 
-/-- The size of the startup block of static object `b`. -/
-noncomputable def stSize (S : Linked) (b : Nat) : Nat :=
-  ((blockAt S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false b).map (·.size)).getD 0
+/-- The size of the startup block of static object `b`, under the layout `FL`. -/
+noncomputable def stSize (S : Linked) (FL : Bridge.FlatLayout) (b : Nat) : Nat :=
+  ((blockAt S FL (fun _ => none) false b).map (·.size)).getD 0
 /-- The alignment of the startup block of static object `b`. -/
 noncomputable def stAlign (S : Linked) (b : Nat) : Nat :=
-  ((blockAt S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false b).map (·.align)).getD 0
+  ((blockAt S ⟨fun _ => none, fun _ => none, 0, 0, [], []⟩ (fun _ => none) false b).map (·.align)).getD 0
 
 theorem blockAt_size {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)} {sh : Bool} {b : Nat}
-    {blk : Block} (h : blockAt S FL f₀ sh b = some blk) : blk.size = stSize S b := by
+    {blk : Block} (h : blockAt S FL f₀ sh b = some blk) : blk.size = stSize S FL b := by
   have := blockAt_map (F := (·.size)) (S := S) (b := b) (FL := FL) (f₀ := f₀) (sh := sh)
-    (FL' := ⟨fun _ => none, fun _ => none, 0, 0, []⟩) (f₀' := fun _ => none) (sh' := false)
-    (fun _ => blockFor_size _ _ _) (fun _ _ => rfl)
+    (FL' := FL) (f₀' := fun _ => none) (sh' := false)
+    (fun _ => blockFor_size _ _) (fun _ _ => rfl)
   rw [h] at this
   unfold stSize; rw [← this]; rfl
 
 theorem blockAt_align {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)} {sh : Bool} {b : Nat}
     {blk : Block} (h : blockAt S FL f₀ sh b = some blk) : blk.align = stAlign S b := by
   have := blockAt_map (F := (·.align)) (S := S) (b := b) (FL := FL) (f₀ := f₀) (sh := sh)
-    (FL' := ⟨fun _ => none, fun _ => none, 0, 0, []⟩) (f₀' := fun _ => none) (sh' := false)
+    (FL' := ⟨fun _ => none, fun _ => none, 0, 0, [], []⟩) (f₀' := fun _ => none) (sh' := false)
     (fun _ => blockFor_align _ _ _) (fun _ _ => rfl)
   rw [h] at this
   unfold stAlign; rw [← this]; rfl
 
-theorem stSize_sym {S : Linked} {b : Nat} {s : Sym} (h : S.syms[b]? = some s) : stSize S b = symSize S s := by
+theorem stSize_sym {S : Linked} {FL : Bridge.FlatLayout} {b : Nat} {s : Sym} (h : S.syms[b]? = some s) :
+    stSize S FL b = symSize S FL s := by
   unfold stSize blockAt; rw [h]; rfl
 
 theorem stAlign_sym {S : Linked} {b : Nat} {s : Sym} (h : S.syms[b]? = some s) : stAlign S b = symAlign S s := by
   unfold stAlign blockAt; rw [h]; rfl
 
-theorem stSize_lit {S : Linked} {b : Nat} {x : Nat × StringData} (h : S.syms[b]? = none)
-    (hx : S.strs[b - S.syms.length]? = some x) : stSize S b = x.2.units.size * unitSize S.target x.2.elem := by
+theorem stSize_lit {S : Linked} {FL : Bridge.FlatLayout} {b : Nat} {x : Nat × StringData} (h : S.syms[b]? = none)
+    (hx : S.strs[b - S.syms.length]? = some x) : stSize S FL b = x.2.units.size * unitSize S.target x.2.elem := by
   unfold stSize blockAt; rw [h, hx]; rfl
 
 theorem stAlign_lit {S : Linked} {b : Nat} {x : Nat × StringData} (h : S.syms[b]? = none)
@@ -554,11 +661,11 @@ block, positive and within the address space; distinct static objects'
 blocks are disjoint; an object of the environment is mapped. -/
 structure AddrFacts (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Prop where
   addr : ∀ (b : Nat) s, S.statics[b]? = some s → ∃ a, FL.symAddr s = some a ∧ a % stAlign S b = 0 ∧ 0 < a ∧
-    a + stSize S b ≤ Mem.addrBound
+    a + stSize S FL b ≤ Mem.addrBound
   disjoint : ∀ (b b' : Nat) s s' a a', b ≠ b' → S.statics[b]? = some s → S.statics[b']? = some s' →
-    FL.symAddr s = some a → FL.symAddr s' = some a' → a + stSize S b ≤ a' ∨ a' + stSize S b' ≤ a
+    FL.symAddr s = some a → FL.symAddr s' = some a' → a + stSize S FL b ≤ a' ∨ a' + stSize S FL b' ≤ a
   envMapped : ∀ (b : Nat) s a, S.syms[b]? = some s → (blockFor S FL f₀ false s).owner = .env →
-    (blockFor S FL f₀ false s).isObject = true → FL.symAddr s = some a → ∀ i, i < symSize S s → (f₀ (a + i)).isSome
+    (blockFor S FL f₀ false s).isObject = true → FL.symAddr s = some a → ∀ i, i < symSize S FL s → (f₀ (a + i)).isSome
 
 open Classical in
 theorem startMem_blocks {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)} {b : BlockId}
@@ -577,8 +684,9 @@ open Classical in
 /-- **Piece 1, from the facts**: the startup memory is a `C.InitMem` of
 the program, of the shape `StartShape`. -/
 theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)} (hB : BlockFacts S)
-    (hA : AddrFacts S FL f₀) : C.InitMem S (startMem S FL f₀) ∧ StartShape S FL f₀ (startMem S FL f₀) := by
-  have hsz : ∀ {sh s}, (blockFor S FL f₀ sh s).size = symSize S s := blockFor_size _ _ _
+    (hX : ExtFacts S FL) (hA : AddrFacts S FL f₀) :
+    C.InitMem S (startMem S FL f₀) ∧ StartShape S FL f₀ (startMem S FL f₀) := by
+  have hsz : ∀ {sh s}, (blockFor S FL f₀ sh s).size = symSize S FL s := blockFor_size _ _
   have hal : ∀ {sh s}, (blockFor S FL f₀ sh s).align = symAlign S s := blockFor_align _ _ _
   refine ⟨⟨by simp [startMem, startMem₀, Linked.statics_length], rfl, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ?_, fun _ _ => rfl, fun _ _ => rfl,
@@ -589,9 +697,9 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
     fun _ _ hb => by
       rcases blockAt_cases (startMem_blocks hb) with ⟨_, -, -, rfl⟩ | ⟨_, -, -, -, rfl⟩
       · exact blockFor_eff
-      · rfl⟩, ⟨rfl, ?_, ?_⟩⟩
+      · rfl⟩, ⟨rfl, ?_, ?_, ?_⟩⟩
   · intro b s hs
-    refine ⟨_, by simp only [startMem, startMem₀, blockAt, hs]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
+    refine ⟨_, by simp only [startMem, startMem₀, blockAt, hs]; rfl, initBlock_blockFor hB hX (List.mem_of_getElem? hs) f₀ _, blockFor_alive,
       blockFor_born, blockFor_died⟩
   · intro i x hx
     have hs : S.syms[S.syms.length + i]? = none := List.getElem?_eq_none (by omega)
@@ -652,8 +760,8 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
     rotate_left
     · rw [hs] at hx; cases hx
     rw [hs] at hs'; cases hs'
-    have hsz : (blockFor S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) s).size = symSize S s :=
-      blockFor_size _ _ _
+    have hsz : (blockFor S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) s).size = symSize S FL s :=
+      blockFor_size _ _
     obtain ⟨a, ha, -⟩ := hA.addr b s (Proof.Lower.statics_getElem?_syms hs)
     have ho' : (blockFor S FL f₀ false s).owner = .env := by
       have := congrArg (·.1) (blockFor_key (S := S) (FL := FL) (f₀ := f₀) (s := s) (sh := decide (ExportReach S (preMem S FL f₀) b)) false)
@@ -664,20 +772,35 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
     obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 (hA.envMapped b s a hs ho' hobj' ha i (hsz ▸ hi))
     refine ⟨a, w, ha, hw, ?_⟩
     rw [blockFor_env ho hobj, ha]; simp [hw]
+  · -- An object no declaration sizes: the layout's extent.
+    intro b s blk hs hb ho hobj hf
+    rcases blockAt_cases (startMem_blocks hb) with ⟨s', hs', -, rfl⟩ | ⟨x, hx, -⟩
+    rotate_left
+    · rw [hs] at hx; cases hx
+    rw [hs] at hs'; cases hs'
+    have hsm := List.mem_of_getElem? hs
+    obtain ⟨hdefs, hfd, hsize⟩ := blockFor_envObj hB.wf hsm ho hobj
+    rw [hsize]
+    have hne : S.objDecls s ≠ [] := (decl_of_mem_syms hsm).resolve_right (fun h => h hfd)
+    rcases hB.complete s hsm hne with ⟨d, hd, n, hn, -⟩ | ⟨hnone, d, hd, hu, hi⟩
+    · rw [List.findSome?_eq_none_iff.1 hf d hd] at hn; cases hn
+    · obtain ⟨e, he⟩ := Option.isSome_iff_exists.1 hi
+      exact EnvExt.lookup_mem (envSize_free hX hsm hdefs hnone hd hu he).1
 
 /-! ### The facts of the addresses, from the layout -/
 
 /-- The facts of the link the startup memory needs beyond the layout's
-well-formedness: every symbol's block size is among the units' sizes of
-it (`symsOf`), every symbol's address is aligned for its block, and the
-objects of the environment are mapped. -/
+well-formedness: every symbol's block size is among the layout's sizes
+of it (`FlatLayout.syms`: the units', or a layout extent), every
+symbol's address is aligned for its block, and the objects of the
+environment are mapped. -/
 structure LinkFacts (S : Linked) (gs : List IR.Cfg.Unit) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) :
     Prop where
   statics : S.statics = IR.Cfg.syms gs
-  size : ∀ (b : Nat) s, S.statics[b]? = some s → (s, stSize S b) ∈ Bridge.symsOf gs
+  size : ∀ (b : Nat) s, S.statics[b]? = some s → (s, stSize S FL b) ∈ FL.syms gs
   align : ∀ (b : Nat) s, S.statics[b]? = some s → ∀ a, FL.symAddr s = some a → a % stAlign S b = 0
   envMapped : ∀ (b : Nat) s a, S.syms[b]? = some s → (blockFor S FL f₀ false s).owner = .env →
-    (blockFor S FL f₀ false s).isObject = true → FL.symAddr s = some a → ∀ i, i < symSize S s → (f₀ (a + i)).isSome
+    (blockFor S FL f₀ false s).isObject = true → FL.symAddr s = some a → ∀ i, i < symSize S FL s → (f₀ (a + i)).isSome
 
 theorem addrFacts_of {S : Linked} {gs : List IR.Cfg.Unit} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)}
     (hwf : FL.WF gs) (h : LinkFacts S gs FL f₀) : AddrFacts S FL f₀ where
@@ -759,11 +882,32 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
         exact List.mem_flatMap.2 ⟨(P, u), hPu, by unfold unitSyms; exact List.mem_append_left _ (List.mem_map.2 ⟨g, List.mem_filter.2 ⟨hg, hk⟩, rfl⟩)⟩
       cases hdefs : S.objDefs (symOf u g.symbol g.linkage) with
       | nil =>
-        -- No unit defines it: the used declaration has a size (`Linked.WF.envSized`).
-        have hes := hwf.envSized _ hsm hdefs (u, g) (mem_objDecls hP hg) hused
-        rw [Proof.CStep.comps_of_unit hP] at hes
-        obtain ⟨n, hn, hn0⟩ := hsized u P hP g hg hk (.inr hes)
-        exact ⟨(u, g), mem_objDecls hP hg, n, by rw [Proof.CStep.comps_of_unit hP]; exact hn, hn0⟩
+        -- No unit defines it: the used declaration has a size, positive, or
+        -- is of an array of unknown length (`TypedAt.globalSize`), beside
+        -- which every declared size is positive (`Linked.WF.elemDiv`).
+        cases hgs : C.objSize S.target P.composites g.type.ty with
+        | some n =>
+          obtain ⟨n', hn, hn0⟩ := hsized u P hP g hg hk (.inr (by rw [hgs]; rfl))
+          exact .inl ⟨(u, g), mem_objDecls hP hg, n', by rw [Proof.CStep.comps_of_unit hP]; exact hn, hn0⟩
+        | none =>
+          have hie : (C.incElemSize S.target P.composites g.type.ty).isSome = true := by
+            have := hpos u P hP g hg hk
+            rw [hgs] at this
+            simp only [Option.any_none, Bool.false_or, Bool.and_eq_true] at this
+            exact this.2
+          obtain ⟨e, he⟩ := Option.isSome_iff_exists.1 hie
+          have he' : C.incElemSize S.target (S.comps (u, g).1) (u, g).2.type.ty = some e := by
+            rw [Proof.CStep.comps_of_unit hP]; exact he
+          by_cases hex : ∃ d ∈ S.objDecls (symOf u g.symbol g.linkage), ∃ n,
+              C.objSize S.target (S.comps d.1) d.2.type.ty = some n
+          · obtain ⟨d', hd', n', hn'⟩ := hex
+            exact .inl ⟨d', hd', n', hn',
+              (hwf.elemDiv _ hsm (u, g) (mem_objDecls hP hg) hused d' hd' e n' he'
+                (VerifiedCC.Proof.CStep.typedSize_of_objSize _ hn')).2.2⟩
+          · refine .inr ⟨fun d hd => ?_, (u, g), mem_objDecls hP hg, hused, by rw [he']; rfl⟩
+            cases h : C.objSize S.target (S.comps d.1) d.2.type.ty with
+            | none => rfl
+            | some n => exact absurd ⟨d, hd, n, h⟩ hex
       | cons d _ =>
         -- Its definition has one (`Linked.WF.defTypes`), positive as the unit's.
         have hd : d ∈ S.objDefs (symOf u g.symbol g.linkage) := by rw [hdefs]; exact List.mem_cons_self
@@ -774,7 +918,7 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
             revert hst; cases d.2.status <;> decide
           simp [this]
         obtain ⟨n, hn, hn0⟩ := hsized d.1 P' hP' d.2 hg' hk' (.inl hst)
-        exact ⟨d, hdd, n, by rw [Proof.CStep.comps_of_unit hP']; exact hn, hn0⟩
+        exact .inl ⟨d, hdd, n, by rw [Proof.CStep.comps_of_unit hP']; exact hn, hn0⟩
     · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
       have hfd := mem_funDecls hP (List.mem_filter.1 hf).1
       have hsm : symOf u f.symbol f.linkage ∈ S.syms := by
@@ -784,6 +928,38 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
       · exact absurd h1 hne
       · rw [h1] at hfd; simp at hfd
 
+
+/-- **The layout's extents, from `Open.declsFit`** (`ExtFacts`). -/
+theorem extFacts_of {S : Linked} {tags : List String} {L : Link.Linked} {objs : List X64.Obj} {st : Link.Linked.Stack}
+    (hwf : S.WF) (hfit : Open.declsFit L (Open.ifaceOf S tags) = true) :
+    ExtFacts S (X64.Emit.layout L objs st (Open.ifaceOf S tags)) where
+  ext s hs hdefs hnone d hd hu e he := by
+    obtain ⟨n, -, hl, hpos, hdiv, -⟩ := EnvExt.ext_free (objs := objs) (st := st) hwf hfit hs hdefs hnone hd hu he
+    exact ⟨n, hl, hpos, hdiv⟩
+
+/-- **The size of an object's block whose used declaration has no size**
+(an array of unknown length, issue #1207) is a layout extent of it: the
+declared size another declaration gives (`EnvExt.ext_of_sized`), else the
+selected symbol's (`ExtFacts`). -/
+theorem blockFor_ext {S : Linked} {tags : List String} {L : Link.Linked} {objs : List X64.Obj} {st : Link.Linked.Stack}
+    (hB : BlockFacts S) (hX : ExtFacts S (X64.Emit.layout L objs st (Open.ifaceOf S tags))) (hwf : S.WF)
+    {s : Sym} (hs : s ∈ S.syms) (hdefs : S.objDefs s = []) {d : Nat × GlobalVar} (hd : d ∈ S.objDecls s)
+    (hu : S.DeclUsed d) (hn : C.objSize S.target (S.comps d.1) d.2.type.ty = none)
+    (f₀ : Nat → Option (BitVec 8)) (sh : Bool) :
+    (s, (blockFor S (X64.Emit.layout L objs st (Open.ifaceOf S tags)) f₀ sh s).size) ∈
+      (X64.Emit.layout L objs st (Open.ifaceOf S tags)).ext := by
+  have hfd : S.funDecls s = [] := by
+    rcases hwf.oneKind s hs with h | h
+    · rw [h] at hd; cases hd
+    · exact h
+  rw [blockFor_env_size hdefs hfd]
+  obtain ⟨e, he⟩ : ∃ e, C.incElemSize S.target (S.comps d.1) d.2.type.ty = some e := by
+    rcases hwf.objTypes s hs d hd hu with h | h
+    · rw [hn] at h; cases h
+    · exact Option.isSome_iff_exists.1 h
+  rcases hB.complete s hs (List.ne_nil_of_mem hd) with ⟨d', hd', n', hn', -⟩ | ⟨hnone, -⟩
+  · exact EnvExt.ext_of_sized hwf hs hdefs hd hu he hd' hn' (fun d hd n hn => envSize_sized hwf _ hs hd' hn' d hd n hn)
+  · exact EnvExt.lookup_mem (envSize_free hX hs hdefs hnone hd hu he).1
 
 /-! ### Piece 1 -/
 
@@ -816,7 +992,8 @@ theorem startMemPiece_of
       ∀ (b : Nat) s a, (srcOf .x86_64_linux units).syms[b]? = some s →
         (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).owner = .env →
         (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).isObject = true →
-        (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a → ∀ i, i < symSize (srcOf .x86_64_linux units) s →
+        (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a →
+        ∀ i, i < symSize (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) s →
         (Proof.Emit.flatOf s₀ (a + i)).isSome) :
     StartMemPiece := by
   intro prof units lcs objs bases foreign envRet L st s₀ hP
@@ -831,6 +1008,7 @@ theorem startMemPiece_of
     (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI)
       (vols_in hp hb hbs hf hl hwf hld))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
+  have hX := extFacts_of (objs := objs) (st := st) hwf hld.declsFit
   have hLF : LinkFacts (srcOf .x86_64_linux units) (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) := {
     statics := by
       rw [syms_middles, Compile.syms_middle, Compile.Linearise.syms_linearise, Proof.Lower.lower_syms (T := Target.x86_64_linux) hlw]; rfl
@@ -840,16 +1018,17 @@ theorem startMemPiece_of
         rw [Proof.Lower.statics_getElem?_syms hsb] at hs; cases hs
         rw [stSize_sym hsb]
         exact startSize prof units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ s
-          (List.mem_of_getElem? hsb) _ (initBlock_blockFor hB (List.mem_of_getElem? hsb) _ _ false)
+          (List.mem_of_getElem? hsb) _ (initBlock_blockFor hB hX (List.mem_of_getElem? hsb) _ false)
+          (fun hdefs d hd hu hn => blockFor_ext hB hX hwf (List.mem_of_getElem? hsb) hdefs hd hu hn _ _)
       | none =>
         rw [Proof.Lower.statics_lit hsb] at hs
         obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hs
         rw [stSize_lit hsb hx]
-        exact lit_symsOf hlw rfl (List.mem_of_getElem? hx)
+        exact Bridge.FlatLayout.mem_syms_of (lit_symsOf hlw rfl (List.mem_of_getElem? hx))
     align := halign prof units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
     envMapped b s a hs ho hobj ha i hi :=
       hmapped prof units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ b s a hs ho hobj ha i hi }
-  exact ⟨_, startMem_spec hB (addrFacts_of hWF hLF)⟩
+  exact ⟨_, startMem_spec hB hX (addrFacts_of hWF hLF)⟩
 
 /-! ### The alignments and the mapping, from the link -/
 
@@ -890,7 +1069,7 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
     have he : (d.2.linkage == .external) = true := by rw [hext]; rfl
     simp [he, hdefs, hs]
   simp only [Open.declsFit, Bool.and_eq_true, List.all_eq_true] at hfit
-  obtain ⟨⟨⟨⟨hA, -⟩, -⟩, hD⟩, -⟩ := hfit
+  obtain ⟨⟨⟨⟨⟨hA, -⟩, -⟩, -⟩, hD⟩, -⟩ := hfit
   cases hn : C.objSize Target.x86_64_linux P.composites d.2.type.ty with
   | some n =>
     have hm : (d.2.symbol, n, d.2.align) ∈ (ifaceOf .x86_64_linux units).objs := by
@@ -940,7 +1119,7 @@ theorem startAlign_of {ps : List Ast.Program} [Proof.Lower.Profiles ps] {lcs : L
     obtain ⟨hname, -, hya, -⟩ := global_ok hgy
     rw [← hya]
     exact (hFL.globalAlign _ _ y (gs_get hU) ((middleAt_globals _ U).symm ▸ hy) a (by rw [hname, cfg_symOfRef_refOf]; exact ha)).2
-  | objEnv hmem hdefs _ hal _ _ _ _ =>
+  | objEnv hmem hdefs _ _ hal _ _ _ _ =>
     rw [hal]; exact henv s hs hdefs _ hmem a ha
 
 /-- The facts of the premises the startup memory uses: the lowering, the
@@ -948,6 +1127,7 @@ blocks' facts, and the layout's well-formedness. -/
 theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases foreign envRet L st s₀}
     (hP : StartPremises prof units lcs objs bases foreign envRet L st s₀) :
     (units.map (·.2)).mapM lower = .ok lcs ∧ BlockFacts (srcOf .x86_64_linux units) ∧
+      ExtFacts (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) ∧
       (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).WF (middles (units.map (·.1)) lcs) := by
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
   have hB : BlockFacts (srcOf .x86_64_linux units) := blockFacts_of hwf
@@ -959,7 +1139,7 @@ theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases fore
   have hWF := layout_wf hp hb hbs hl hld
     (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI)
       (vols_in hp hb hbs hf hl hwf hld))
-  exact ⟨by rw [List.mapM_map]; exact hp.1, hB, hWF⟩
+  exact ⟨by rw [List.mapM_map]; exact hp.1, hB, extFacts_of hwf hld.declsFit, hWF⟩
 
 /-- **`halign`**: under the premises, every static object's address is
 aligned for its startup block (a literal's, by the layout, to its lowered
@@ -969,7 +1149,7 @@ theorem startAlign : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Progra
     ∀ (b : Nat) s, (srcOf .x86_64_linux units).statics[b]? = some s → ∀ a,
       (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a → a % stAlign (srcOf .x86_64_linux units) b = 0 := by
   intro prof units lcs objs bases foreign envRet L st s₀ hP b s hs a ha
-  obtain ⟨hl, hB, hWF⟩ := premises_facts hP
+  obtain ⟨hl, hB, hX, hWF⟩ := premises_facts hP
   have hwf := hP.2.2.2.2.2.2.1
   have hld := hP.2.2.2.2.2.2.2
   cases hsb : (srcOf .x86_64_linux units).syms[b]? with
@@ -977,7 +1157,7 @@ theorem startAlign : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Progra
     rw [Proof.Lower.statics_getElem?_syms hsb] at hs; cases hs
     rw [stAlign_sym hsb]
     have hsm := List.mem_of_getElem? hsb
-    have hib := initBlock_blockFor hB hsm (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false
+    have hib := initBlock_blockFor hB hX hsm (Proof.Emit.flatOf s₀) false
     rw [show symAlign (srcOf .x86_64_linux units) s = (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).align
       from blockFor_align _ _ _]
     exact startAlign_of hl hWF (fun s hs hdefs d hd a ha => (declsFit_env hld.declsFit hwf hs hdefs hd objs st a ha).1)
@@ -997,26 +1177,35 @@ theorem startMapped : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Progr
     ∀ (b : Nat) s a, (srcOf .x86_64_linux units).syms[b]? = some s →
       (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).owner = .env →
       (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).isObject = true →
-      (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a → ∀ i, i < symSize (srcOf .x86_64_linux units) s →
+      (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a →
+        ∀ i, i < symSize (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) s →
       (Proof.Emit.flatOf s₀ (a + i)).isSome := by
   intro prof units lcs objs bases foreign envRet L st s₀ hP b s a hs ho hobj ha i hi
-  obtain ⟨-, hB, -⟩ := premises_facts hP
+  obtain ⟨-, hB, hX, -⟩ := premises_facts hP
   have hwf := hP.2.2.2.2.2.2.1
   have hld := hP.2.2.2.2.2.2.2
   have hsm := List.mem_of_getElem? hs
-  have hsz : symSize (srcOf .x86_64_linux units) s =
-      (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).size := blockFor_size _ _ _
-  have hib := initBlock_blockFor hB hsm (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false
-  rw [hsz] at hi
-  generalize blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s = blk at hib ho hobj hi
-  cases hib with
-  | fnUnit _ _ hown _ _ => rw [hown] at ho; cases ho
-  | fnEnv _ _ hk _ _ _ => simp [Block.isObject, hk] at hobj
-  | objUnit _ _ _ _ _ _ hown _ => rw [hown] at ho; cases ho
-  | objEnv hmem hdefs hsizes _ _ _ _ _ =>
-    obtain ⟨d, hd, n, hn, -⟩ := hB.complete s hsm (List.ne_nil_of_mem hmem)
-    rw [hsizes d hd n hn] at hi
+  obtain ⟨hdefs, hfd, hsize⟩ := blockFor_envObj hwf hsm ho hobj
+  have hi' : i < envSize (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) s := by
+    rw [← hsize]; unfold symSize at hi; rw [blockFor_size (f₀' := fun _ => none) (sh' := false)]; exact hi
+  have hne : (srcOf .x86_64_linux units).objDecls s ≠ [] := (decl_of_mem_syms hsm).resolve_right (fun h => h hfd)
+  rcases hB.complete s hsm hne with ⟨d, hd, n, hn, -⟩ | ⟨hnone, d, hd, hu, hie⟩
+  · -- A declaration gives the size: inside a foreign piece (`Open.declsFit` (a)).
+    rw [envSize_sized hwf _ hsm hd hn d hd n hn] at hi'
     obtain ⟨p, hp, hk, hb, hh⟩ := (declsFit_env hld.declsFit hwf hsm hdefs hd objs st a ha).2 n hn
+    exact hld.link.init.mapped p hp hk (a + i) (by omega) (by omega)
+  · -- None does: the selected symbol's extent, inside a foreign piece (`Open.declsFit` (f)).
+    obtain ⟨e, he⟩ := Option.isSome_iff_exists.1 hie
+    obtain ⟨n, a', hl, -, -, ha', p, hp, -, hk, hb, hh⟩ :=
+      EnvExt.ext_free (objs := objs) (st := st) hwf hld.declsFit hsm hdefs hnone hd hu he
+    obtain ⟨-, rfl⟩ := EnvExt.env_external hwf hsm hdefs hd
+    have haa : a = a' := by
+      have : Open.addrNat L d.2.symbol = some a := ha
+      rw [ha'] at this; exact (Option.some.inj this).symm
+    subst haa
+    have hsz := (envSize_free hX hsm hdefs hnone hd hu he).1
+    have hne' := Option.some.inj (hl.symm.trans hsz)
+    rw [← hne'] at hi'
     exact hld.link.init.mapped p hp hk (a + i) (by omega) (by omega)
 
 /-- **Piece 1**, `StartMemPiece`. -/
