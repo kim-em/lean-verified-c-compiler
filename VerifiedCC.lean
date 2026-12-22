@@ -186,6 +186,7 @@ import VerifiedCC.Compile.OpenLoadedTests
 import VerifiedCC.Compile.DynLoadedTests
 import VerifiedCC.Compile.DynPremiseChecks
 import VerifiedCC.Compile.DynLinkTests
+import VerifiedCC.Compile.DynWitnessTests
 import VerifiedCC.Compile.DynLocalTests
 import VerifiedCC.Backend.X64.Frame
 import VerifiedCC.Backend.X64.Seq
