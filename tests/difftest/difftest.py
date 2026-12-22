@@ -526,16 +526,19 @@ def cut_refused(st, err, src):
 
 def deliver_refusal(st, err):
     """Did the compiler under test's own link refuse on purpose: exit 1,
-    no crash, and its last line the non-PIE guard's refusal
-    (harness.LINK_NOPIE), which no compile can make (a compile cannot
-    see what its link defines)?"""
+    its final diagnostic record (from the last physical line that starts
+    `lean-cc: `, a location's newlines kept) the non-PIE guard's refusal
+    (harness.LINK_NOPIE), which no compile makes (a compile cannot see
+    what its link defines), and no crash in the lines before that record
+    (a crash-like fragment of the record's own location does not count)?"""
     text = plain(err.decode(errors="replace") if isinstance(err, bytes) else err)
     lines = [l for l in text.split("\n") if l.strip()]
-    # The last diagnostic record: from the last line that starts one, its
-    # location's newlines kept.
     starts = [i for i, l in enumerate(lines) if l.startswith("lean-cc: ")]
-    return (st == harness.REFUSAL_EXIT and not crash_in(text) and bool(starts)
-            and bool(harness.LINK_NOPIE.fullmatch("\n".join(lines[starts[-1]:]))))
+    if st != harness.REFUSAL_EXIT or not starts:
+        return False
+    k = starts[-1]
+    return (bool(harness.LINK_NOPIE.fullmatch("\n".join(lines[k:])))
+            and not crash_in("\n".join(lines[:k])))
 
 
 def header_problem(obj):
@@ -823,7 +826,8 @@ def classify(src, cfg, work, want=None, oracle=None):
                 # The non-PIE guard's refusal of the link (an address of a
                 # function no unit of the link defines; Driver/FnAddr.lean):
                 # on purpose, so no delivered program, and no failure; kept,
-                # with its status and code, in the exported result.
+                # with its status and code, in the result (and a corpus
+                # result's export, `redact`).
                 res["cut_deliver_refused"] = {"status": st, "code": "driver.fn-addr-nopie",
                                               "stderr": harness.decode(err)}
             elif st != 0 or not os.path.exists(del_exe):

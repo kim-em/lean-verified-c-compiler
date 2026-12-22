@@ -352,8 +352,9 @@ FN_ADDR = [re.compile(re.escape(FN_ADDR_BEFORE) + r"[A-Za-z_$][A-Za-z0-9_$]*" + 
 # The non-PIE guard's refusal of a link (Driver/FnAddr.lean,
 # `linkNoPieRefusal`): one diagnostic record, which a location holding a
 # newline (a #line name, a directory's name) spreads over several
-# physical lines, as scripts/tracker/collect.py's LINK_NOPIE reads it
-# from records it joins: the delivery link's refusal of the address of a
+# physical lines (difftest.deliver_refusal joins them from the last line
+# starting `lean-cc: `; scripts/tracker/collect.py has its own LINK_NOPIE
+# and record joining): the delivery link's refusal of the address of a
 # function no lean-cc unit of the link defines, a refusal, not a failure.
 LINK_NOPIE = re.compile(r"^lean-cc: .*: the address of '[A-Za-z_$][A-Za-z0-9_$]*', a function with external "
                         r"linkage no lean-cc C unit of the link defines[^\n]*\[driver\.fn-addr-nopie\]$", re.S)

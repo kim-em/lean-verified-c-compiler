@@ -693,7 +693,7 @@ other two stopgaps.
 
 Autoconf's own probes are C programs, and four of them failed under
 `lean-cc` before fn-ptr F3a (#752); three still do, and the fourth
-still does outside a PIE compile (its row), so a project configured with `CC=lean-cc` is
+still does under a PIC compile (its row), so a project configured with `CC=lean-cc` is
 misconfigured or stops:
 
 | Probe | The program's construct | Unblocker | Effect |

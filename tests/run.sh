@@ -1402,8 +1402,8 @@ else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/er
 # would resolve to a PLT entry, which is the function's address only if
 # the link makes it canonical, so the library's own GOT can give it
 # another (fn-ptr F3a's sixth review, fa-grab below). The refusal is the
-# link's, whatever code model the unit was compiled with (a -fno-pie
-# compile's code is a -fPIE one's): a checked link, and the driver's own
+# link's, whatever code model the unit was compiled with (for the same
+# elaborated unit a -fno-pie compile's code is a -fPIE one's): a checked link, and the driver's own
 # -z lazy link, refuse a unit linked -no-pie for the address of a
 # function no lean-cc unit of the link defines.
 printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
@@ -1500,6 +1500,22 @@ if scc -fno-pie -c "$shd/fa-grab.c" -o "$shd/fa-grab-np.o" 2>"$shd/err" \
    && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
   pass "shared: a -z lazy -no-pie link without section headers makes no image; one refuses it from a recorded object, and beside an archive member the link does not take"
 else fail "shared: -z lazy nosectionheader, recorded object or untaken member: $(head -3 "$shd/err")"; fi
+# ... and when a linker script drops the address-taking object's note (the
+# object, named on the command line, is in the image all the same), and
+# for a static address word (fa-dso-data.c); a dropped note of the object
+# that defines inc does not hide its definition (fa-cross.c, fa-def.o).
+printf 'SECTIONS { /DISCARD/ : { *fa-grab-np.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-grab.ld"
+printf 'SECTIONS { /DISCARD/ : { *fa-def.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-def.ld"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/fa-def.o"
+if rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-grab.ld" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-dso-data.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-dso-data.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fno-pie -c "$shd/fa-def.c" -o "$shd/fa-def.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross.c" "$shd/fa-def.o" -Wl,-T,"$shd/drop-def.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && "$shd/fa-np"; then
+  pass "shared: a -z lazy link refuses it with the taking object's note dropped, and for an address word; a dropped note does not hide a definition"
+else fail "shared: -z lazy dropped notes or address word: $(head -3 "$shd/err")"; fi
 # Not refused: a non-PIE build's address of a function its unit defines
 # (fa-init.c), and of one another unit of the link defines, the taking
 # unit compiled as a PIE or not (fa-cross.c with fa-def.c), checked, and

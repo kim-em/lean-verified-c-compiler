@@ -1047,24 +1047,27 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           if let some e ← CheckImage.uncheckedVerdict out why here' recs.toList replay then refuse e
           -- A dynamically linked non-PIE executable outside the check's
           -- scope (`-z lazy`; a `-static` one has no shared library) still
-          -- gets the non-PIE guard (`FnAddr.linkNoPieRefusal`). Its
-          -- definitions are those of the units known to be in the image:
-          -- the units compiled here and the replayed recorded units the
-          -- output's notes name (`outRecs`). Its addresses are those of
-          -- the same units, or, when the image has no section headers to
-          -- read the notes from (`CheckImage.hasSections`), of every
-          -- recorded unit replayed, the link's possibly included archive
-          -- members among them. A recorded unit whose replay fails is not
-          -- scanned (docs/TRUST.md, *The linked-image check in the
-          -- driver*). The image's kind is read conservatively
+          -- gets the non-PIE guard (`FnAddr.linkNoPieRefusal`). Its address
+          -- sites are those of the units compiled here and of every
+          -- recorded unit replayed (the pre-scan's occurrences the link
+          -- included, by its map, or, without a map that can be read, every
+          -- one possibly included). Its definitions are those of the units
+          -- known to be in the image: the units compiled here, the
+          -- replayed units of an object named on the command line (which
+          -- the link always includes), and those whose note the output
+          -- holds (`outRecs`). So a unit the link may not have taken never
+          -- supplies a definition, and a dropped note never hides an
+          -- address. A recorded unit whose replay fails is not scanned
+          -- (docs/TRUST.md, *The linked-image check in the driver*). The
+          -- image's kind is read conservatively
           -- (`CheckImage.mayBeDynamicNonPie`).
           let replayed := (← replayedProgs.get).toList
-          let all := here.map (·.prog) ++ replayed.map (·.2)
-          if !discard && all.any (fun P => (FnAddr.firstDeclaredAddr P).isSome) && (← System.FilePath.pathExists path) then
-            let b ← IO.FS.readBinFile path
-            let defs := here.map (·.prog) ++ (replayed.filter (outRecs.contains ·.1)).map (·.2)
-            let addrs := if CheckImage.hasSections b then defs else all
-            if CheckImage.mayBeDynamicNonPie b then
+          let addrs := here.map (·.prog) ++ replayed.map (·.2)
+          if !discard && addrs.any (fun P => (FnAddr.firstDeclaredAddr P).isSome) && (← System.FilePath.pathExists path) then
+            let direct := (rows.filter (·.member.isNone)).map (·.record)
+            let defs := here.map (·.prog) ++
+              (replayed.filter fun (r, _) => outRecs.contains r || direct.contains r).map (·.2)
+            if CheckImage.mayBeDynamicNonPie (← IO.FS.readBinFile path) then
               if let some e := FnAddr.linkNoPieRefusal addrs defs then refuse e
           IO.eprintln (uncheckedNote out why)
           return
@@ -1350,8 +1353,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- was compiled and assembled by the driver's assembler.
           -- In a dynamically linked non-PIE executable, the kept units'
           -- addresses of a function none of them defines with external
-          -- linkage (`FnAddr.linkNoPieRefusal`): those compiled as PIEs,
-          -- which their compile did not refuse; the image's kind is needed
+          -- linkage (`FnAddr.linkNoPieRefusal`), whatever code model they
+          -- were compiled with (no -fno-pie or -fPIE compile refuses one);
+          -- the image's kind is needed
           -- only when a kept unit takes such an address
           -- (`FnAddr.firstDeclaredAddr`).
           -- The staged image is read once when either needs it: the

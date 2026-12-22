@@ -154,20 +154,21 @@ take such addresses, and four cases arise:
   one of its kept C units takes the address, in a body or an address
   word alike, of a function no kept lean-cc C unit of the link defines
   with external linkage (a definition in another compiler's object does
-  not count, nor does an inline definition alone, which emits no
+  not count, nor does an inline definition alone, no external definition, which emits no
   symbol): by the delivery link's check, by `--check-image`, and by the
   driver's own `-z lazy` link, which skips the linked-image comparison
   (the common-symbol gate still runs), over the units compiled there and
-  the recorded units the output's notes show the link included (a
-  `-static` link has no shared library). The refusal is the link's,
-  under `-fno-pie` and `-fPIE` alike: a `-fno-pie` compile emits the
-  code a `-fPIE` one does (section 1) and cannot know what its link
+  the recorded units it replays, a definition counting only from a unit
+  known to be in the image (a `-static` link has no shared library). The refusal is the link's,
+  under `-fno-pie` and `-fPIE` alike: for the same elaborated unit a
+  `-fno-pie` compile emits the code a `-fPIE` one does (section 1) and cannot know what its link
   defines, so neither compile refuses it (a PIC compile's refusal,
   section 10, is another). The address
   of a function a kept lean-cc unit of the link defines is unaffected:
   `ld` resolves both references to its body, with no PLT entry and no
-  dynamic relocation, and
-  the executable's definition is canonical;
+  dynamic relocation, and, in the loader's ordinary lookup (not a
+  library's locally bound reference, section 10), the executable's
+  definition is canonical;
 * modelling it as GCC's PIE and PIC code does (`-fPIE`: `movq
   f@GOTPCREL(%rip)`), through a GOT slot holding the function's
   own address, lifts the refusal of the address taken in a body (#859),

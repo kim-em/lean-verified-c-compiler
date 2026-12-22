@@ -527,24 +527,16 @@ does not see (`Driver/Main.lean`'s `-z lazy` guard)? Conservative: yes
 unless the image parses and is a shared object or PIE (`ET_DYN`), or an
 `ET_EXEC` with neither a program interpreter nor a dynamic segment
 (`PT_INTERP`, `PT_DYNAMIC`: a static link), or one whose dynamic
-section says `DF_1_PIE`. An image without section headers
-(`-z nosectionheader`) has no dynamic section to read `DF_1_PIE` from,
-so its `ET_EXEC` with a dynamic segment counts. -/
+section says `DF_1_PIE`. The ELF reader reads the dynamic table through
+its section (`SHT_DYNAMIC`), so for an image without section headers
+(`-z nosectionheader`), whose `PT_DYNAMIC` segment still holds the
+table, it cannot recover `DF_1_PIE`, and such an `ET_EXEC` counts. -/
 def mayBeDynamicNonPie (b : ByteArray) : Bool :=
   match VerifiedCC.Target.Elf.parse b with
   | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC &&
       f.segments.any (fun g => g.type == VerifiedCC.Target.Elf.PT_INTERP || g.type == VerifiedCC.Target.Elf.PT_DYNAMIC) &&
       ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
   | .error _ => true
-
-/-- Does the image `b` have section headers, so that the notes its
-sections hold (`UnitRecord.notesOfFile`) say which recorded units the
-link included? An image that does not parse, or has none
-(`-z nosectionheader`), does not. -/
-def hasSections (b : ByteArray) : Bool :=
-  match VerifiedCC.Target.Elf.parse b with
-  | .ok f => !f.sections.isEmpty
-  | .error _ => false
 
 /-- Is the image `b` a shared object (`Elf.File.isShared`, without
 `DF_1_PIE`)? Its C units' addresses of a function with external linkage

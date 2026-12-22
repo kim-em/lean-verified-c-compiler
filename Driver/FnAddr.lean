@@ -51,18 +51,26 @@ the link defines with external linkage (`linkNoPieRefusal`; another
 compiler's object does not count: the check reads the lean-cc units'
 sources): body references and address words alike. The address of a
 function such a unit defines is the body's, which `ld` resolves both
-references to, with no PLT entry and no dynamic relocation, and the
-executable's definition comes first in the loader's lookup. The refusal
+references to, with no PLT entry and no dynamic relocation, and in the
+loader's ordinary lookup the executable's definition comes first (a
+library that binds its own reference locally, `-Bsymbolic-functions`,
+reaches its own function of that name, another function). The refusal
 is the link's, not a `-fno-pie` or `-fPIE` compile's (a PIC compile
 refuses the address of every function with external linkage,
-`picRefusal`): a non-PIE compile emits the code a PIE compile does (only a PIC compile's differs, `Backend.X64.hasAlias`)
+`picRefusal`): for the same elaborated unit (the preprocessor's
+`__PIE__` can select other source) a non-PIE compile emits the code a
+PIE compile does (only a PIC compile's differs, `Backend.X64.hasAlias`)
 and cannot know what its link defines. It is made by the delivery
 link's check, by `--check-image`, and by the driver's own dynamically
 linked non-PIE links outside the check's scope (`-z lazy`,
 `Build.uncheckedReason`), which skip the linked-image comparison (the
-common-symbol gate still runs): over the units compiled there and the
-recorded units the output's notes show the link included, whose replay
-succeeds (`Driver/Main.lean`). A `-static` link has no shared library. A lean-cc
+common-symbol gate still runs): its address sites are those of the
+units compiled there and of every recorded unit replayed (those the
+link included by its map, or, without a readable map, every one it may
+have included); its definitions only those of units known to be in the
+image (compiled there, an object named on the command line, or a unit
+whose note the output holds); a recorded unit whose replay fails is not
+scanned (`Driver/Main.lean`). A `-static` link has no shared library. A lean-cc
 object linked `-no-pie` by another driver with no `--check-image` gets
 no refusal, and no guarantee (docs/TRUST.md, *The linked-image check in
 the driver*). `--check-image` of a shared object refuses what a
@@ -171,10 +179,12 @@ end
 symbol): all of them, or (`external`) those with external linkage alone,
 which another unit's reference can resolve to (a `static` function of
 the same name is another function, C17 6.2.2p2, p3). An inline
-definition alone (`FunctionDef.inlineOnly`, C17 6.7.4p7, or GNU's
-`gnu_inline`) emits no symbol, so it defines none here: a reference to
-the function resolves to an external definition elsewhere, perhaps a
-shared library's. -/
+definition alone (`FunctionDef.inlineOnly`: C17 6.7.4p7's inline
+definition, which is no external definition, or GNU's `extern inline`
+with `gnu_inline`) emits no symbol, so it defines none here: a
+reference to the function resolves to an external definition
+elsewhere, perhaps a shared library's. The intake refuses such a unit
+today (`Slice`), so this is defensive. -/
 def definedFns (P : Program) (external : Bool := false) : Std.HashSet String :=
   P.functions.foldl (init := {}) fun acc f =>
     if f.body.isSome && f.definition != .inlineOnly && (!external || f.linkage == .external) then
@@ -240,7 +250,8 @@ def noPieText (s how remedy : String) : String × String :=
 non-PIE executable, of the first address one of them takes of a function
 it only declares and no unit of `defs` (by default `ps`) defines, if
 any. It covers every code model the units were compiled with: a non-PIE
-compile (`-fno-pie`) emits the code a PIE compile does. `defs` are the
+compile (`-fno-pie`) emits, for the same elaborated unit, the code a
+PIE compile does. `defs` are the
 units known to be in the image; `ps` may also hold units only possibly
 in it, whose addresses are refused conservatively. -/
 def linkNoPieRefusal (ps : List Program) (defs : List Program := ps) : Option String :=

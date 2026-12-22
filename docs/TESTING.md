@@ -510,8 +510,9 @@ them, `sizeof`, integer suffixes).
    function no lean-cc unit of the link defines with external linkage,
    and no file at its output path, `difftest.deliver_refusal`): a
    refusal on purpose, which leaves no delivered program and is no
-   failure. It is kept in the exported result, under `statuses` as
-   `cut_deliver_refused` and as `deliver_refused` with its code. Runs have the
+   failure. It is kept in the seed's result as `cut_deliver_refused`
+   (with its status and code; a corpus result's export, *Corpora*, keeps
+   it too). Runs have the
    timeout `--timeout`, 10 s by default. A
    program that cannot be started at all (a launch failure, for
    instance an executable on a `noexec` file system) is
@@ -716,7 +717,8 @@ object linked by gcc; and under `cut_delivered` the run of the program the
 compiler under test linked itself. Under `cut_compile` is the compiler under
 test's compile (`-c`), when it exits nonzero or no file exists at its
 output path; under `cut_link` gcc's link of that object, when it fails; and
-under `cut_deliver` the status of the compiler under test's invocation that
+under `cut_deliver_refused` that of a delivery the non-PIE link guard
+refused (with the guard's code also under `deliver_refused`); under `cut_deliver` the status of the compiler under test's invocation that
 builds the program from the source itself (its compile, its link and, for
 lean-cc, its linked-image check when it gets that far), when it exits
 nonzero or no file exists at its output path (only when it exits 0 and
