@@ -24468,7 +24468,17 @@ MUTATIONS += [
                  "theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool} (_hvo : vo = false)\n"),
                 ("theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = true)",
                  "theorem unit_ok {p : Program} {fl : Bool} (h : Typed.checkAt fl p false false = true)"),
-                ("func_ok this (herase f hf' b hb)", "func_ok rfl this (herase f hf' b hb)")],
+                ("func_ok this (herase f hf' b hb)", "func_ok rfl this (herase f hf' b hb)"),
+                # c-2a-iii-2f: `total` and `lower_succeeds` take the typing at
+                # `vo`; pinned with `unit_ok` (a premise `vo = false`, by `rfl`
+                # at vol := false), so `Total.lean` builds and the test fails.
+                ("(h4 : Proof.Progress.Scoped p) :\n    ∃ q, lowerAt fl p vo = .ok q ∧ Lc.Ok q := by",
+                 "(h4 : Proof.Progress.Scoped p)\n    (_hvo : vo = false := by rfl) : ∃ q, lowerAt fl p vo = .ok q ∧ Lc.Ok q := by"),
+                ("  exact unit_ok h3 (fun g hg hk => bounds_noVol h2 hg hk) herase",
+                 "  subst _hvo\n  exact unit_ok h3 (fun g hg hk => bounds_noVol h2 hg hk) herase"),
+                ("(h4 : Proof.Progress.Scoped p) :\n    ∃ q, lowerAt fl p vo = .ok q :=\n  (total h1 h2 hn h3 h4).imp",
+                 "(h4 : Proof.Progress.Scoped p)\n    (_hvo : vo = false := by rfl) : ∃ q, lowerAt fl p vo = .ok q :=\n"
+                 "  (total h1 h2 hn h3 h4 _hvo).imp")],
          test=(TOTAL_VOL_TESTS, "vol_func_ok")),
 ]
 

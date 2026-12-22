@@ -16,10 +16,12 @@ lvalues (`sourceCheckAt fl · vo`). Its setting is `SettingAt fl vo`, whose
 - The closed unit of `ClosedAtTests` lowers at `vol := true` as at
   `vol := false`. Its setting at `true` and its refinement are closed
   there too (`cUnit_settingV`, `cUnit_refinesV`).
-- The intake refuses a unit with a volatile global at either flag
-  (`sUnit_refused`). The slice's object check refuses the global
-  (`slice.type`), although the typing at `vol := true` accepts the
-  unit's function (`TotalVolTests.sF_typed`). So these statements at
+- `total` and `lower_succeeds` hold at `vol := true` for that unit
+  (`cUnit_totalV`).
+- The intake rejects a unit with a volatile global at either flag, and
+  the slice's rejection of the global (`slice.type`) is among the reasons
+  (`sUnit_refused`). The typing at `vol := true` accepts the unit's
+  function (`TotalVolTests.sF_typed`). So these statements at
   `vol := true` cover no volatile access until c-2c admits volatile
   objects.
 -/
@@ -53,9 +55,23 @@ theorem cUnit_refinesV (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUn
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
   correctAt cUnit_lowersV cUnit_wf (.of_initMem hm)
 
-/-- The intake refuses the unit `volatile int v; void f(void) { v = 3; }`
-at either flag `vo`: the slice refuses its volatile global. -/
-theorem sUnit_refused (vo : Bool) : (sourceCheckAt true TotalVolTests.sUnit vo).isOk = false := by
+/-- **`Lower.total` at `vol := true`** for the unit (`total` and
+`lower_succeeds` at `vo := true`, of the typing at `vol := true`). -/
+theorem cUnit_typedV : Frontend.Typed.checkAt true cUnit false true = true := by decide +kernel
+
+theorem cUnit_totalV : ∃ q, lowerAt true cUnit true = .ok q ∧ Lc.Ok q :=
+  total cUnit_inSlice cUnit_bounds cUnit_names cUnit_typedV cUnit_scoped
+
+example : ∃ q, lowerAt true cUnit true = .ok q :=
+  lower_succeeds cUnit_inSlice cUnit_bounds cUnit_names cUnit_typedV cUnit_scoped
+
+/-- The intake rejects the unit `volatile int v; void f(void) { v = 3; }`
+at either flag `vo`, among its rejections the slice's of the volatile
+global (`slice.type`). -/
+theorem sUnit_refused (vo : Bool) :
+    (match sourceCheckAt true TotalVolTests.sUnit vo with
+      | .error (.rejected rs) => rs.any (·.id == "slice.type")
+      | _ => false) = true := by
   cases vo <;> decide +kernel
 
 end VerifiedCC.Proof.Lower.SettingVolTests

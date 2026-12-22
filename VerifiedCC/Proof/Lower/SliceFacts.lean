@@ -209,9 +209,9 @@ theorem access_sliceFn {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualTy
 /-! ### The facts of a definition -/
 
 /-- **An object `Slice.checkLocal` admits of a slice type at either flag
-`vo` is of `slice?`'s**: `checkObjTy` admits a scalar only of `slice?`
-(`QualType.object?`), so not a pointer to a volatile object, which
-`sliceV?` types. -/
+`vo` is of `slice?`'s**: an integer or pointer type passes `checkObjTy`
+only through `slice?` (`QualType.object?`), so a pointer to a volatile
+object, which `sliceV?` types, is refused. -/
 theorem slice_of_sliceAt_local {fl vo : Bool} {fn : String} {v : LocalVar}
     (h : (Slice.checkLocal fn v fl).rejections.isEmpty = true) {τ : Frontend.Slice.Ty}
     (hτ : Slice.QualType.sliceAt? vo v.type = some τ) : Slice.QualType.slice? v.type = some τ := by
@@ -232,8 +232,9 @@ definition of a unit that lowers at the flags `fl` and `vo`: each
 parameter is of a slice type, received as it, at that type's alignment,
 or (at `true`) of a floating type, received as it, at its alignment
 (`Slice.fltAlign`). The slice type is `slice?`'s at either flag `vo`:
-`Slice.checkLocal` refuses a parameter of a type with a volatile part,
-a pointer to a volatile object too (`slice_of_sliceAt_local`). -/
+`Slice.checkLocal` admits a parameter of a type `sliceAt? vo` gives
+only at that type by `slice?` (`slice_of_sliceAt_local`); a floating
+parameter is the other case. -/
 structure DefSliceAt (fl vo : Bool) (d : FunctionDecl) (body : FunctionBody) : Prop where
   params : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧
     Slice.QualType.slice? p.incoming = some τ ∧ p.var.align = τ.size) ∨
