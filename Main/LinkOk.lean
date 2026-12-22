@@ -265,6 +265,10 @@ part of `inputContributions`. -/
 def srcContribs (units : List (Opts × LeanCFrontend.Ast.Program)) : List (Link.InputDefId × Link.Contribution) :=
   (List.range units.length).flatMap fun i => withInputIds i (sourceContributions units i)
 
+/-- A regular definition of ours has the name `n`. -/
+def OursReg (ours : List Link.Component) (n : Label) : Prop :=
+  ∃ c ∈ ours, ∃ d ∈ c.defs, d.name = n ∧ d.form = .regular
+
 /-- **What the link asks of our components**: what the compiled objects
 of linked C units satisfy (`Main/Links.lean`). -/
 structure OursOk (units : List (Opts × LeanCFrontend.Ast.Program)) (ours : List Link.Component) : Prop where
@@ -292,8 +296,14 @@ structure OursOk (units : List (Opts × LeanCFrontend.Ast.Program)) (ours : List
   content : ∀ c ∈ ours, ∀ p ∈ c.pieces, contentOk p = true
   noMods : ∀ c ∈ ours, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs, Directive.symMods d.directive = []
   labelSize : ∀ c ∈ ours, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs, ∀ l, d.directive = .label l → d.size = 0
+  /-- A modifiable object is labelled in a modifiable piece of ours, or
+  is a name the units declare modifiable and do not define, or is one
+  ours requests only as a common, which the source needs as modifiable
+  storage. -/
   writable : ∀ c ∈ ours, ∀ x ∈ c.writable,
-    (∃ c' ∈ ours, ∃ p ∈ c'.pieces, (p.kind = .data ∨ p.kind = .bss) ∧ x.1 ∈ p.labels) ∨ x.1 ∈ writableNames units
+    (∃ c' ∈ ours, ∃ p ∈ c'.pieces, (p.kind = .data ∨ p.kind = .bss) ∧ x.1 ∈ p.labels) ∨ x.1 ∈ writableNames units ∨
+      ((∃ c' ∈ ours, ∃ d ∈ c'.defs, ∃ a, d.name = x.1 ∧ d.form = .common a) ∧ ¬ OursReg ours x.1 ∧
+        ∃ sz al, need units x.1 = some (.storage sz al true))
   funcs : ∀ n, (∃ c ∈ ours, ∃ d ∈ c.defs, d.func = true ∧ d.name = n) ↔ n ∈ definedFuns units
   /-- One component per unit. -/
   len : ours.length = units.length
@@ -610,10 +620,6 @@ theorem foreignInputs_mem {y : Link.InputDefId × Link.SymDef} (h : y ∈ foreig
   obtain ⟨j, c, hc, hy⟩ := LinkWithFacts.zipIdx_flatMap_mem foreign 0 y h
   obtain ⟨h1, h2, h3, -⟩ := LinkWithFacts.inputDefsFrom_mem _ _ _ y hy
   exact ⟨j, c, hc, by rw [h1]; omega, h3, h2⟩
-
-/-- A regular definition of ours has the name `n`. -/
-def OursReg (ours : List Link.Component) (n : Label) : Prop :=
-  ∃ c ∈ ours, ∃ d ∈ c.defs, d.name = n ∧ d.form = .regular
 
 theorem notOursReg_of (hO : OursOk units ours) {n : Label} (hn : n ∉ definedNames units) : ¬ OursReg ours n := by
   rintro ⟨c, hc, d, hd, rfl, -⟩
@@ -1486,6 +1492,53 @@ theorem commonPiecesFor_shape {n : Label} {s o b : Nat} (hs : 0 < s) (hos : o �
         by simp [opiece, Link.Piece.size, Link.blank]⟩
       intro i q q' _ h'; simp at h'
 
+theorem mem_addrsFrom : ∀ {b : Nat} {ds : List Link.SDir} {a : Nat} {d : Link.SDir}, (a, d) ∈ addrsFrom b ds →
+    ∃ pre post, ds = pre ++ d :: post ∧ a = b + Proof.Emit.sizeOf pre
+  | _, [], _, _, h => by simp [addrsFrom] at h
+  | b, e :: es, a, d, h => by
+    simp only [addrsFrom, List.mem_cons, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, rfl⟩ | h
+    · exact ⟨[], es, rfl, by simp [Proof.Emit.sizeOf]⟩
+    · obtain ⟨pre, post, rfl, rfl⟩ := mem_addrsFrom h
+      exact ⟨e :: pre, post, rfl, by simp only [sizeOf_cons]; omega⟩
+
+theorem addrsFrom_map (f : Link.SDir → Link.SDir) (hf : ∀ d, (f d).size = d.size) :
+    ∀ (b : Nat) (ds : List Link.SDir), addrsFrom b (ds.map f) = (addrsFrom b ds).map fun x => (x.1, f x.2)
+  | _, [] => rfl
+  | b, d :: ds => by simp only [List.map_cons, addrsFrom, hf, addrsFrom_map f hf _ ds]
+
+/-- A label kept by erasure retains its address. -/
+theorem labelAt_eraseWith {cs : List Link.Component} {i : Nat} {p : Link.Piece} {c : Link.Component} {n : Label}
+    {a : Nat} (h : LabelAt p n a) (hk : ErasedW cs i c n = false) : LabelAt (Link.eraseWith cs i p c) n a := by
+  obtain ⟨sz, h⟩ := h
+  refine ⟨sz, ?_⟩
+  rw [withAddrs_eq] at h ⊢
+  show (a, _) ∈ addrsFrom p.base (p.dirs.map _)
+  rw [addrsFrom_map _ (fun d => by split <;> (try split) <;> rfl)]
+  refine List.mem_map.mpr ⟨_, h, ?_⟩
+  unfold ErasedW at hk
+  simp [hk]
+
+
+theorem labelAt_mem {p : Link.Piece} {n : Label} {a : Nat} (h : LabelAt p n a) : n ∈ p.labels := by
+  obtain ⟨sz, h⟩ := h
+  rw [withAddrs_eq] at h
+  obtain ⟨pre, post, hd, -⟩ := mem_addrsFrom h
+  unfold Link.Piece.labels
+  rw [hd, List.filterMap_append, List.filterMap_cons]
+  simp
+
+theorem labelAt_zero {p : Link.Piece} {n : Label} {a : Nat} (h : LabelAt p n a)
+    (hz : ∀ d ∈ p.dirs, ∀ l, d.directive = .label l → d.size = 0) :
+    (a, (⟨.label n, 0⟩ : Link.SDir)) ∈ p.withAddrs := by
+  obtain ⟨sz, h⟩ := h
+  have hm := h
+  rw [withAddrs_eq] at hm
+  obtain ⟨pre, post, hd, -⟩ := mem_addrsFrom hm
+  have := hz (⟨.label n, sz⟩ : Link.SDir) (by rw [hd]; simp) n rfl
+  simp only at this
+  rw [this] at h; exact h
+
 /-- **Our modifiable objects are after the `.rodata` hull.** -/
 theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof)
     (hP : PlacedW commons (ours ++ foreign))
@@ -1506,7 +1559,7 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign c
     split at hdl
     · rename_i l' h'; cases hdl; exact h'
     · cases hdl
-  rcases hO.writable c hc x hx with ⟨c', hc'm, p, hp', hk, hl⟩ | hw
+  rcases hO.writable c hc x hx with ⟨c', hc'm, p, hp', hk, hl⟩ | hw | ⟨⟨c₀, hc₀, d₀, hd₀, a₀, hn₀, -⟩, hreg, sz, al, hnk⟩
   · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc'm
     have hq := mem_placed_comp (commons := commons) (ours_idx (foreign := foreign) hi) hp'
     rw [eraseWith_ours hO hF hi] at hq
@@ -1542,6 +1595,47 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign c
         rw [this]; rfl
       exact after_of_piece hwf hSA (hmem hq) hk hdq ha
     | commonStorage s al =>
+      obtain ⟨b, -, -, -, hs, -, hos, hcp⟩ := common_piece hO hF hP hr
+      obtain ⟨p, ps, he, hk, -, -, hd, -⟩ := commonPiecesFor_shape (n := x.1) (b := b) hs hos
+      have hq : p ∈ placedPiecesW commons (ours ++ foreign) :=
+        List.mem_append_right _ (hcp.subset (by rw [he]; exact List.mem_cons_self))
+      exact after_of_piece hwf hSA (hmem hq) (.inr hk) (List.mem_of_mem_head? hd) ha
+  · -- only a common request of ours: a foreign object or the common storage
+    have hdn : x.1 ∈ definedNames units := hn₀ ▸ hO.defDefined c₀ hc₀ d₀ hd₀
+    obtain ⟨i₀, hi₀⟩ := List.mem_iff_getElem?.mp hc₀
+    obtain ⟨r, hr⟩ := res_isSome hO hF (ours_idx hi₀) hd₀
+    rw [hn₀] at hr
+    have hpf := hF.providerFits x.1 (interface_of_defined hdn)
+    unfold ProviderFor at hpf
+    rw [← res_eq hO, hr] at hpf
+    cases r with
+    | regular y =>
+      obtain ⟨j, fc, d, hfc, hy, -, -, -, -, -, hkeep, -⟩ := foreign_provider hO hF hreg hr
+      have hyl : units.length ≤ y.comp := by rw [hy, hO.len]; omega
+      obtain ⟨k, d', c', p, a', hnk', -, hc', hp, hla, hfit'⟩ := hpf hyl
+      have hcj : y.comp - units.length = j := by rw [hy, hO.len]; omega
+      rw [hcj, hfc] at hc'
+      cases hc'
+      obtain rfl := Option.some.inj (hnk'.symm.trans hnk)
+      have hk : p.kind = .data ∨ p.kind = .bss := by
+        rcases hfit'.2.2.2.2.2 with h | h | ⟨h, -⟩
+        · exact .inl h
+        · exact .inr h
+        · cases h
+      have hE : ErasedW (ours ++ foreign) (ours.length + j) fc x.1 = false := by
+        have := keeps_foreign hO hF hfc x.1; rw [hkeep] at this; simpa using this
+      have hq := mem_placed_comp (commons := commons) (foreign_idx (ours := ours) hfc) hp
+      have hz : (a', (⟨.label x.1, 0⟩ : Link.SDir)) ∈ (Link.eraseWith (ours ++ foreign) (ours.length + j) p fc).withAddrs := by
+        refine labelAt_zero (labelAt_eraseWith hla hE) fun dd hdd l hdl => ?_
+        rcases mem_eraseWith_dirs hdd with hdd | ⟨hb, -⟩
+        · rcases hF.opaqueDirs fc (List.mem_of_getElem? hfc) p hp dd hdd with ⟨l', rfl⟩ | hb
+          · rfl
+          · rw [hb] at hdl; cases hdl
+        · rw [hb] at hdl; cases hdl
+      rw [withAddrs_eq] at hz
+      obtain ⟨pre, post, hds, -⟩ := mem_addrsFrom hz
+      exact after_of_piece hwf hSA (hmem hq) hk (by rw [hds]; simp) ha
+    | commonStorage s al' =>
       obtain ⟨b, -, -, -, hs, -, hos, hcp⟩ := common_piece hO hF hP hr
       obtain ⟨p, ps, he, hk, -, -, hd, -⟩ := commonPiecesFor_shape (n := x.1) (b := b) hs hos
       have hq : p ∈ placedPiecesW commons (ours ++ foreign) :=
@@ -1807,33 +1901,6 @@ theorem exported_iff (hO : OursOk units ours) (hF : ForeignFor units foreign com
 
 /-! ### The realisation of the interface names -/
 
-theorem mem_addrsFrom : ∀ {b : Nat} {ds : List Link.SDir} {a : Nat} {d : Link.SDir}, (a, d) ∈ addrsFrom b ds →
-    ∃ pre post, ds = pre ++ d :: post ∧ a = b + Proof.Emit.sizeOf pre
-  | _, [], _, _, h => by simp [addrsFrom] at h
-  | b, e :: es, a, d, h => by
-    simp only [addrsFrom, List.mem_cons, Prod.mk.injEq] at h
-    rcases h with ⟨rfl, rfl⟩ | h
-    · exact ⟨[], es, rfl, by simp [Proof.Emit.sizeOf]⟩
-    · obtain ⟨pre, post, rfl, rfl⟩ := mem_addrsFrom h
-      exact ⟨e :: pre, post, rfl, by simp only [sizeOf_cons]; omega⟩
-
-theorem addrsFrom_map (f : Link.SDir → Link.SDir) (hf : ∀ d, (f d).size = d.size) :
-    ∀ (b : Nat) (ds : List Link.SDir), addrsFrom b (ds.map f) = (addrsFrom b ds).map fun x => (x.1, f x.2)
-  | _, [] => rfl
-  | b, d :: ds => by simp only [List.map_cons, addrsFrom, hf, addrsFrom_map f hf _ ds]
-
-/-- A label kept by erasure retains its address. -/
-theorem labelAt_eraseWith {cs : List Link.Component} {i : Nat} {p : Link.Piece} {c : Link.Component} {n : Label}
-    {a : Nat} (h : LabelAt p n a) (hk : ErasedW cs i c n = false) : LabelAt (Link.eraseWith cs i p c) n a := by
-  obtain ⟨sz, h⟩ := h
-  refine ⟨sz, ?_⟩
-  rw [withAddrs_eq] at h ⊢
-  show (a, _) ∈ addrsFrom p.base (p.dirs.map _)
-  rw [addrsFrom_map _ (fun d => by split <;> (try split) <;> rfl)]
-  refine List.mem_map.mpr ⟨_, h, ?_⟩
-  unfold ErasedW at hk
-  simp [hk]
-
 /-- **The address of a label of size zero** in a piece of a well-formed
 link. -/
 theorem addrNat_of {L : Link.Linked} (hwf : L.wfErrors = []) {q : Link.Piece} (hq : q ∈ L.pieces) {n : Label}
@@ -1942,24 +2009,6 @@ theorem eq_of_label {l : List Link.Piece} (hnd : (l.flatMap Link.Piece.labels).N
   have := idx_eq_of_nodup hnd (List.getElem?_eq_getElem hi) (List.getElem?_eq_getElem hj) hnp hnq
   subst this; rfl
 
-theorem labelAt_mem {p : Link.Piece} {n : Label} {a : Nat} (h : LabelAt p n a) : n ∈ p.labels := by
-  obtain ⟨sz, h⟩ := h
-  rw [withAddrs_eq] at h
-  obtain ⟨pre, post, hd, -⟩ := mem_addrsFrom h
-  unfold Link.Piece.labels
-  rw [hd, List.filterMap_append, List.filterMap_cons]
-  simp
-
-theorem labelAt_zero {p : Link.Piece} {n : Label} {a : Nat} (h : LabelAt p n a)
-    (hz : ∀ d ∈ p.dirs, ∀ l, d.directive = .label l → d.size = 0) :
-    (a, (⟨.label n, 0⟩ : Link.SDir)) ∈ p.withAddrs := by
-  obtain ⟨sz, h⟩ := h
-  have hm := h
-  rw [withAddrs_eq] at hm
-  obtain ⟨pre, post, hd, -⟩ := mem_addrsFrom hm
-  have := hz (⟨.label n, sz⟩ : Link.SDir) (by rw [hd]; simp) n rfl
-  simp only at this
-  rw [this] at h; exact h
 
 theorem iface_cases {units : List (Opts × LeanCFrontend.Ast.Program)} {n : Label} (hn : n ∈ interfaceNames units) :
     n ∈ definedNames units ∨ n ∈ foreignSyms units := by

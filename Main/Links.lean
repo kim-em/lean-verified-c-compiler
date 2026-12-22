@@ -1528,6 +1528,52 @@ theorem comp_def_obj' {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} {ob
   rw [comp_defs h]
   exact List.mem_append_left _ <| List.mem_append_right _ (List.mem_map_of_mem (List.mem_filter.mpr ⟨hy, by simp [hi]⟩))
 
+/-- A definition of a compiled unit names one of its external symbols. -/
+theorem comp_def_ref {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} {obj : Obj} {b : List Nat}
+    (h : emit o m al = .ok obj) {d : Link.SymDef} (hd : d ∈ (obj.toObject.component b).defs) :
+    ∃ g ∈ unitRefs o m, g.internal = false ∧ d.name = g.name := by
+  rw [comp_defs h] at hd
+  simp only [List.mem_append, List.mem_map, List.mem_filter, Bool.not_eq_true'] at hd
+  rcases hd with (⟨x, ⟨hx, hi⟩, rfl⟩ | ⟨y, ⟨hy, hi⟩, rfl⟩) | ⟨g, ⟨hg, hc⟩, rfl⟩
+  · obtain ⟨q, hq, rfl⟩ := hx
+    exact ⟨_, func_ref (mem_zipIdx_fst hq), hi, rfl⟩
+  · exact ⟨_, glob_ref (uDefined_mem hy).1, hi, rfl⟩
+  · simp only [isComm, Bool.and_eq_true, Bool.not_eq_true'] at hc
+    exact ⟨_, glob_ref hg, hc.1.2, rfl⟩
+
+/-- A name without a dot is not in the compiler's namespace: each of its
+labels holds one. -/
+theorem not_reserved_of_noDot {units : List (Opts × Ast.Program)} {l : String} (h : '.' ∉ l.toList) :
+    ¬ Reserved units l := by
+  rintro (h1 | ⟨s, -, h2⟩ | ⟨u, -, h3⟩)
+  · obtain ⟨t, ht⟩ := startsWith_iff.mp h1
+    exact h (ht ▸ List.mem_append_left _ (by decide))
+  · obtain ⟨t, ht⟩ := startsWith_iff.mp h2
+    exact h (ht ▸ List.mem_append_left _ (by rw [String.toList_append]; exact List.mem_append_right _ (by decide)))
+  · obtain ⟨t, ht⟩ := startsWith_iff.mp h3
+    exact h (ht ▸ List.mem_append_left _ (by rw [String.toList_append]; exact List.mem_append_right _ (by decide)))
+
+/-- **Every label a compiled unit emits is in the compiler's namespace
+(`Reserved`) or names a regular definition of its component.** -/
+theorem Setting.label_in_reg (hS : Setting units lcs objs bases) {i o P U obj b}
+    (hA : At units lcs objs bases i o P U obj b) {l : String} (hl : l ∈ uLabels o (mOf o U) place) :
+    Reserved units l ∨ ∃ d ∈ (obj.toObject.component b).defs, d.name = l ∧ d.form = .regular := by
+  rcases uLabels_cases hA.names.toNamesOk hl with ⟨k, rfl⟩ | ⟨x, rfl⟩ | ⟨g, hgm, hgr, rfl⟩
+  · refine .inl (.inr (.inl ⟨secTag k, by cases k <;> simp [secTag], startsWith_iff.mpr ?_⟩))
+    rw [startLabel_toList, String.toList_append, String.toList_append, vcc_tl, lv_toList]
+    exact ⟨(encTag o.unitTag).toList, by simp only [List.append_assoc]⟩
+  · refine .inl (.inl (startsWith_iff.mpr ?_))
+    rw [LocalLbl.str_toList, lv_toList]; simp only [List.append_assoc]; exact List.prefix_append _ _
+  · cases hi : g.internal
+    · refine .inr ?_
+      rw [show symLabel o g = g.name by simp [symLabel, hi]]
+      rcases hgm with ⟨f, hf, rfl⟩ | ⟨y, hy, rfl⟩
+      · obtain ⟨d, hd, -, hn, hr⟩ := comp_def_func' (b := b) hA.emit hf hi
+        exact ⟨d, hd, hn, hr⟩
+      · exact ⟨_, comp_def_obj' hA.emit hy hi, rfl, rfl⟩
+    · refine .inl (.inr (.inr ⟨(o, P), List.mem_of_getElem? hA.unit, prefix_startsWith (r := g.name.toList) ?_⟩))
+      rw [symLabel_toList' o g hi]; simp [String.toList_append, dot_toList]
+
 theorem filter_name_le_one {α : Type} {f : α → String} (n : String) :
     ∀ {l : List α}, (l.map f).Nodup → (l.filter (f · == n)).length ≤ 1
   | [], _ => by simp
@@ -1707,22 +1753,26 @@ theorem Setting.oursOk (hS : Setting units lcs objs bases) :
   notForeign c hc := by obtain ⟨_, _, _, _, _, _, -, rfl, -⟩ := hS.at_of_mem hc; rfl
   strong c hc := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc; exact emit_defs_strong hA.emit
-  defLabel c hc d hd := by
+  defLabel c hc d hd _ := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc; exact comp_def_label hA.emit hA.len hA.noComm hd
+  commonOk c hc d hd a ha := by
+    obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
+    rw [comp_regular hA.emit hA.noComm hd] at ha; cases ha
+  commonNeed c hc d hd a ha := by
+    obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
+    rw [comp_regular hA.emit hA.noComm hd] at ha; cases ha
+  defsApart c hc d hd := by
+    obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
+    obtain ⟨g, hg, hi, hn⟩ := comp_def_ref hA.emit hd
+    rw [hn]
+    refine not_reserved_of_noDot ?_
+    rcases hA.names.toNamesOk.plain g hg with hx | ⟨hx, -⟩ | ⟨hx, -⟩
+    · exact hx.2.2.2.2
+    · rw [hx] at hi; cases hi
+    · rw [hx] at hi; cases hi
   defDefined c hc d hd := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
     exact hS.defined_of_ext hA (comp_def_inv hA.emit hA.noComm hd)
-  defsNodup := by
-    rw [List.map_flatMap]
-    refine nodup_flatMap_idx (fun c hc => ?_) (fun i j c c' hij hc hc' x hx hx' => ?_)
-    · obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
-      exact comp_defs_nodup hA.emit hA.names.toNamesOk
-    · obtain ⟨o, P, U, obj, b, hA, rfl⟩ := hS.at_of_get hc
-      obtain ⟨o', P', U', obj', b', hA', rfl⟩ := hS.at_of_get hc'
-      obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hx
-      obtain ⟨d', hd', he⟩ := List.mem_map.mp hx'
-      exact hS.cross_absurd hA hA' (Nat.ne_of_lt hij) (Setting.comp_uLabels hA (comp_def_label hA.emit hA.len hA.noComm hd))
-        (he ▸ Setting.comp_uLabels hA' (comp_def_label hA'.emit hA'.len hA'.noComm hd'))
   definedHas n hn := by
     obtain ⟨i, o, P, U, obj, b, hA, hx⟩ := hS.ext_of_defined hn
     refine ⟨_, mem_placedComps hA.hobj hA.base, ?_⟩
@@ -1738,7 +1788,7 @@ theorem Setting.oursOk (hS : Setting units lcs objs bases) :
       exact hS.cross_absurd hA hA' (Nat.ne_of_lt hij) (Setting.comp_uLabels hA hx) (Setting.comp_uLabels hA' hx')
   labelsIn c hc l hl := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
-    exact hS.label_in hA (Setting.comp_uLabels hA hl)
+    exact hS.label_in_reg hA (Setting.comp_uLabels hA hl)
   mentions c hc l hl := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
     rcases comp_mention hA.emit hA.ok hA.names.toNamesOk hl with hl | ⟨g, hg, rfl⟩ | ⟨y, hy, s, off, hs, rfl⟩
@@ -1758,13 +1808,11 @@ theorem Setting.oursOk (hS : Setting units lcs objs bases) :
   labelSize c hc p hp d hd l hl := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
     exact comp_labelSize hA.emit hA.ok hA.names.toNamesOk hp hd hl
-  writable c hc x hx := hS.writable_ok hc hx
+  writable c hc x hx := (hS.writable_ok hc hx).imp_right .inl
   funcs := hS.funcs_iff
   len := by
     simp only [placedComps, List.length_map, List.length_zip, hS.blen, Nat.min_self]
     rw [hS.objs_len, ← hS.pipe.2.2.1]
-  regular c hc d hd := by
-    obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc; exact comp_regular hA.emit hA.noComm hd
   unitContribs i c hc n := hS.unit_contribs hc n
 
 /-! ### Our definitions fit what the source asks of them -/
@@ -2073,7 +2121,7 @@ theorem Setting.oursFit (hS : Setting units lcs objs bases)
       ∀ (k : Nat) (s : Backend.X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base →
         base % s.align = 0) :
     LinkOk.OursFit units (placedComps (objs.map Obj.toObject) bases) where
-  fit c hc d hd := by
+  fit c hc d hd _ := by
     obtain ⟨i, o, P, U, obj, b, hA, rfl, -⟩ := hS.at_of_mem hc
     have hal' := (hal i obj.toObject b (by simp [List.getElem?_map, hA.hobj]) hA.base).2
     rcases comp_def_cases hA.emit hA.noComm hd with ⟨f, fi, hf, hi, hdn, hdf⟩ | ⟨y, hy, hi, hdn, hdf, hds⟩

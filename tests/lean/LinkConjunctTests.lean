@@ -510,15 +510,16 @@ theorem pair_fit_lib : ForeignFor [] pair [] "nowhere" .lib := { pair_fit with e
 
 theorem pair_placed : Placed [] [] [] pair := by decide
 
+/-- No units and no components of ours meet `OursOk`. -/
+theorem none_oursOk : LinkOk.OursOk [] [] :=
+  ⟨by simp, by simp, by simp, by simp, by simp, by simp, by simp [none_defined], by simp, by simp, by simp,
+    by simp, by simp, by simp, by simp, by simp, fun n => by simp [none_funs], rfl, fun i c h => by simp at h⟩
+
 theorem pair_links : ∃ L, Link.linkWith [] (placedComps [] [] ++ pair) "__vcc_env_ret" = .ok L ∧
     ∀ n, n ∈ L.exported ↔ n ∈ definedFuns [] :=
-  ⟨_, LinkOk.link_ok (units := []) (ours := []) ⟨by simp, by simp, by simp, by simp, by simp [none_defined],
-    by simp [none_defined], by simp, by simp, by simp, by simp, by simp, by simp, by simp,
-    fun n => by simp [none_funs], rfl, by simp, fun i c h => by simp at h⟩ pair_fit
+  ⟨_, LinkOk.link_ok (units := []) (ours := []) none_oursOk pair_fit
     ⟨pair_placed.2.2.1, pair_placed.2.2.2.1, pair_placed.2.2.2.2.1, pair_placed.2.2.2.2.2⟩,
-   LinkOk.exported_iff (units := []) (ours := []) ⟨by simp, by simp, by simp, by simp, by simp [none_defined],
-    by simp [none_defined], by simp, by simp, by simp, by simp, by simp, by simp, by simp,
-    fun n => by simp [none_funs], rfl, by simp, fun i c h => by simp at h⟩ pair_fit⟩
+   LinkOk.exported_iff (units := []) (ours := []) none_oursOk pair_fit⟩
 
 /-! ### A foreign common losing to a foreign function (issue #1076) -/
 
