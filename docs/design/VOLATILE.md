@@ -15,12 +15,13 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
 
 ## Planned
 - c-2a-iii-2b: `NodeOK`/`GR` admit volatile scalar loads and assignments (`VolOK`) at every flag; progress through `Step.vol`/`volUB`; the `Step.vol` cases of preservation made real (Pres, Jumps, and the memory facts of the lowering invariant); the fixed sites made generic where they can be; progress at a concrete volatile load redex, with the progress invariant proved (the load progress part of the cstep test). The static facts (`Progress/Static.lean`), `src_ok`, `SInvGR.step` and `SInvAt.step` stay at `vol := false` for iii-2b-1, since `Typed` at `vol := true` admits volatile read-modify-writes that `NodeOK` does not admit yet.
-- c-2a-iii-2b-1: `GR` admits volatile read-modify-writes, with their operand shapes (`VolRMWRedex`); progress through `Step.volRMW`/`volRMWUB`; the `volRMW` cases of preservation made real (Pres, Jumps, and the memory facts of the lowering invariant); the read-modify-write progress part of the cstep test; every pin naming iii-2b-1 removed.
+- c-2a-iii-2b-1: `GR` admits volatile read-modify-writes, with their operand shapes (`VolRMWRedex`); progress through `Step.volRMW`/`volRMWUB`; the `volRMW` cases of preservation made real (Pres, Jumps, and the memory facts of the lowering invariant); the read-modify-write progress part of the cstep test; `UnitsAt` gives the units' typing at `vol` (today `TypedAt`, at `vol := false`), which entering a function and a `goto` need (`enter_fun`, `enter_funVa`, `body_good`, `goto_kept`); every pin naming iii-2b-1 removed.
   Its pins, besides the static facts of `Progress/Static.lean` (`IHE`, `IHL`, `ge_expr`, `ge_nodeF`, `ge_node`, `ge_lvalue`, `ge_args`, `ge_list`):
   - `Lower/SInvAtTests.lean`: 1 example.
+  - `Progress/Goto.lean`: `body_good`, `goto_kept`.
   - `Progress/Jumps.lean`: `SJInvAt.star`.
-  - `Progress/Pres.lean`: `src_ok`, `GoodStepAt.store`, `GoodStepAt.storeOK`, `GoodStepAt.initCtx`, `SInvGR.step`, `SInvAt.step`, `SInvAt.star`.
-- c-2a-iii-2c: fully generic preservation, and volatile load and store simulation (the `OwnAt.vload`/`vstore` heads), replacing every load/store dismissal. Includes the load simulation part of the cstep test. Its pins are the lowering invariant's and simulation's sites, whose generalisation needs the volatile lowering heads, and the progress sites that need the units typed at `vol := true` (`UnitsAt` gives `TypedAt`, at `vol := false`):
+  - `Progress/Pres.lean`: `enter_fun`, `enter_funVa`, `src_ok`, `GoodStepAt.store`, `GoodStepAt.storeOK`, `GoodStepAt.initCtx`, `SInvGR.step`, `SInvAt.step`, `SInvAt.star`.
+- c-2a-iii-2c: fully generic preservation, and volatile load and store simulation (the `OwnAt.vload`/`vstore` heads), replacing every load/store dismissal. Includes the load simulation part of the cstep test. Its pins are the lowering invariant's and simulation's sites, whose generalisation needs the volatile lowering heads:
   - `Lower/Assemble.lean`: `RelAt.reach`.
   - `Lower/CallCatchUp.lean`: `MCalleeAt.catchUp`, `MArgsAt.catchUp`.
   - `Lower/CallSearch.lean`: `call_argList`, `callSearch`, `exprMatch_call`.
@@ -74,8 +75,6 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
   - `Lower/StmtAt.lean`: `stmtAt_reach`, `msAt_reach`.
   - `Lower/StmtAtTests.lean`: 6 examples.
   - `Lower/TInvTests.lean`: 2 examples.
-  - `Progress/Goto.lean`: `body_good`, `goto_kept`.
-  - `Progress/Pres.lean`: `enter_fun`, `enter_funVa`.
 - c-2a-iii-2d: a volatile scalar automatic initialisation lowers to `vstore`; volatile parameters get their entry writes. A `const volatile` initialisation is refused.
 - c-2a-iii-3: volatile read-modify-write lowering simulation. Includes the read-modify-write simulation part of the cstep test.
 - c-2b-ii: `Main.volsCovered` proved for volatile globals rather than from `global_noVol`.

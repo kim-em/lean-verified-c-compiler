@@ -108,6 +108,24 @@ theorem sliceAtFlt_notComp {vo : Bool} {q : QualType}
   · exact sliceAt_notComp h
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h; rw [(flt?_inv hk).1]; intro c hc; cases hc
 
+/-- **A stored subobject is not complex**, at either flag `vo`: the
+store of an initialisation (`Typed.initStep`'s `.store`,
+VerifiedCCSpec/Frontend/Typed.lean:773) asks a slice type at the flag
+(`Slice.CType.sliceV?`, VerifiedCCSpec/Frontend/Slice.lean:573, has no
+complex type, nor has `slice?`) or a floating one (`flt?`), so a
+volatile complex object is refused there. This gives `GoodCAt`'s `.init`
+arm at `vol := true` for an admitted program. -/
+theorem sliceAtFlt_notCplx {vo : Bool} {T : Target} {q : QualType}
+    (h : ((match vo with | false => Slice.QualType.slice? q | true => Slice.QualType.sliceV? q)).isSome = true ∨
+      (Slice.QualType.flt? q).isSome = true) :
+    ¬ IsCplx T q.ty := by
+  obtain ⟨t, qs, w⟩ := q
+  intro hc
+  cases t <;> simp only [IsCplx, QualType.ty] at hc
+  rcases h with h | h
+  · cases vo <;> simp [Slice.QualType.slice?, Slice.QualType.sliceV?, Slice.CType.slice?, Slice.CType.sliceV?] at h
+  · simp [Slice.QualType.flt?] at h
+
 theorem param_notAtomicCplx {q : QualType}
     (h : (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
     ∀ fk sz al, q.ty ≠ .atomic (.complex fk) sz al := by
@@ -248,7 +266,7 @@ theorem act_retNotComp (hU : UnitsAt fl L) {a : Act} {m : Mem} (h : ActOK L a m)
   def_retNotComp hU hdef
 
 /-- **Entering a function** of the units, by a call or a callback. -/
--- vol := false: generalised by c-2a-iii-2c
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem enter_fun (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOKAt fl false L m [] stk)
     {vs : List Val} {a' : Act} {bs : List BlockId}
@@ -282,7 +300,7 @@ theorem enter_fun (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl
 /-- **Entering a variadic function** (`CallStep.internalVa`): as
 `enter_fun`, with the register save area and the overflow area after the
 parameters' blocks, in the function's own scope. -/
--- vol := false: generalised by c-2a-iii-2c
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem enter_funVa (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOKAt fl false L m [] stk)
     {vs : List Val} {a' : Act} {bs : List BlockId}

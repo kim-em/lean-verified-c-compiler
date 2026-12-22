@@ -386,7 +386,12 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
   | .whileCond c body => GoodSAt fl vo P a B (.while c body)
   -- A volatile object's initialisation at `vol := true` (`Step.initVol`,
   -- `Step.initVolUB`), not of a complex type, whose initialisation by a
-  -- value has no rule; none at `vol := false`.
+  -- value has no rule; none at `vol := false`. The intake refuses a
+  -- volatile complex object: `Typed.initStep`'s `.store`
+  -- (VerifiedCCSpec/Frontend/Typed.lean:773) asks a slice type at the
+  -- flag or a floating one, and `Slice.CType.sliceV?`
+  -- (VerifiedCCSpec/Frontend/Slice.lean:573) has no complex type
+  -- (`sliceAtFlt_notCplx`).
   | .init _ _ ty => (accessOf L.target ty).isSome ∧
       (match vo with | false => ty.quals.volatile = false | true => ty.quals.volatile = true → ¬ IsCplx L.target ty.ty)
   | .doCond body c => GoodSAt fl vo P a B (.doWhile body c)

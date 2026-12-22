@@ -96,7 +96,7 @@ end
 /-- **The function body** of an activation of the units is `GoodS` with
 the parameters in scope, its jumps inside loops, its labels distinct
 and its names distinct. -/
--- vol := false: generalised by c-2a-iii-2c
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem body_good (hU : UnitsAt fl L) {m : Mem} (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
     GoodSAt fl false P a (pnames a.body) a.body.body ∧ Typed.jumps false false a.body.body = true ∧
       (pnames a.body ++ Typed.blockVars a.body.body).Nodup := by
@@ -292,7 +292,7 @@ theorem GoodSAt.goto_label {B : List String} {l : String} (h : GoodSAt fl vo P a
 /-- **The kept part of a `goto`'s path** from the top of the function
 body is a good continuation, with distinct blocks among those the jump
 is in, and the rest of the path is good for its names. -/
--- vol := false: generalised by c-2a-iii-2c
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem goto_kept (hU : UnitsAt fl L) {m : Mem} {k : Cont} {stk : List Frame} {B : List String} {l : String}
     {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
     (hm : MemOKAt fl false L m k.scopes stk) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
