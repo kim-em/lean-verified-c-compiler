@@ -512,12 +512,12 @@ theorem bit_nodeInSlice {nm : String} {fe : Bool} {T : Target} {b : Builtin} {ar
 theorem ge_one {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {e : Ast.Expr}
     (hk : kidsOf n = some [e]) (hn : NodeOK L.target (L.comps a.unit) n ty) (hs : seqRest n = []) (he : GE L a e) :
     GE L a (.mk n ty c l) :=
-  .node hk hn (by simpa using he) (by simp [hs])
+  GE.node' hk hn (by simpa using he) (by simp [hs])
 
 theorem ge_two {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {x y : Ast.Expr}
     (hk : kidsOf n = some [x, y]) (hn : NodeOK L.target (L.comps a.unit) n ty) (hs : seqRest n = []) (hx : GE L a x)
     (hy : GE L a y) : GE L a (.mk n ty c l) :=
-  .node hk hn (by simp [hx, hy]) (by simp [hs])
+  GE.node' hk hn (by simp [hx, hy]) (by simp [hs])
 
 theorem ge_callee (hc : SCtx L a P B) {fn : Ast.Expr} (h : Typed.callee (ctxOf P a) fn = true)
     (hr : ∀ s ∈ exprRefs fn, s ∈ usedSyms P) : GE L a fn := by
@@ -635,19 +635,19 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : S
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact .node rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
       (by simpa [seqRest] using ge_expr hc true y h₁.1.1.1.2 h₂.2 (refs_sub h₃).2)
   | _, _, _, .logOr x y, h₁, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact .node rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
       (by simpa [seqRest] using ge_expr hc true y h₁.1.1.1.2 h₂.2 (refs_sub h₃).2)
   | _, _, _, .comma x y, h₁, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact .node rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true x h₁.1.1.1 h₂.1 (refs_sub h₃).1)
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true x h₁.1.1.1 h₂.1 (refs_sub h₃).1)
       (by simpa [seqRest] using ge_expr hc true y h₁.1.1.2 h₂.2 (refs_sub h₃).2)
   | _, _, _, .cond x y z, h₁, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
@@ -655,7 +655,7 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : S
     simp only [nodeRefs] at h₃
     have r₁ := refs_sub h₃
     have r₂ := refs_sub r₁.1
-    exact .node rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true x h₁.1.1.1.1 h₂.1.1 r₂.1)
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true x h₁.1.1.1.1 h₂.1.1 r₂.1)
       (by simpa [seqRest] using ⟨ge_expr hc true y h₁.1.1.2 h₂.1.2 r₂.2, ge_expr hc true z h₁.1.2 h₂.2 r₁.2⟩)
   | _, _, _, .assign x y, h₁, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
@@ -833,19 +833,19 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact .node rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
       (by simpa [seqRest] using ge_expr hc fl y h₁.1.1.1.2 h₂.2 (refs_sub h₃).2)
   | fl, _, _, _, .logOr x y, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact .node rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
       (by simpa [seqRest] using ge_expr hc fl y h₁.1.1.1.2 h₂.2 (refs_sub h₃).2)
   | fl, _, _, _, .comma x y, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact .node rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl x h₁.1.1 h₂.1 (refs_sub h₃).1)
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl x h₁.1.1 h₂.1 (refs_sub h₃).1)
       (by simpa [seqRest] using ge_expr hc fl y h₁.1.2 h₂.2 (refs_sub h₃).2)
   | fl, _, _, _, .cond x y z, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -853,7 +853,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [nodeRefs] at h₃
     have r₁ := refs_sub h₃
     have r₂ := refs_sub r₁.1
-    exact .node rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl x h₁.1.1.1.1 h₂.1.1 r₂.1)
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl x h₁.1.1.1.1 h₂.1.1 r₂.1)
       (by simpa [seqRest] using ⟨ge_expr hc fl y h₁.1.1.2 h₂.1.2 r₂.2, ge_expr hc fl z h₁.1.2 h₂.2 r₁.2⟩)
   | fl, _, _, _, .addrOf e, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -885,7 +885,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
       exact ge_two rfl (.inr (.inr (.inr (by
           simp only [AggOK, hc.target]; exact ⟨⟨k, hk⟩, by rw [hn]; rfl, hvl, hnv, hlo⟩)))) rfl
         (ge_lvalue hc fl x hx h₂.1 (refs_sub h₃).1)
-        (.node rfl (.inr (.inr (.inr (by
+        (GE.node' rfl (.inr (.inr (.inr (by
           simp only [AggOK, hc.target]; exact ⟨hve, hnv', ⟨k, hek⟩, by rw [hn']; rfl⟩)))) (by simpa using hge)
           (by simp [seqRest]))
   | fl, _, _, _, .compoundAssign _ k x y ct _ _ _, h₁, h₂, h₃ => by
@@ -934,7 +934,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
       rcases hf with hf | ⟨hf, -⟩
       · exact ge_callee hc hf (refs_sub h₃).1
       · exact ge_expr hc fl fn hf h₂.1 (refs_sub h₃).1
-    refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_noAbiAt hargs x hx).1,
+    refine GE.node' rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_noAbiAt hargs x hx).1,
       fun x hx => (argList_noAbiAt hargs x hx).2,
       hc.target ▸ (Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).1),
       fun x hx => hc.target ▸ argList_vaAt hargs x hx⟩)) (fun e he => ?_)
@@ -959,8 +959,8 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [Typed.node', Bool.and_eq_true] at h₁
     obtain ⟨hb, -⟩ := h₁
     cases b <;> try cases hb
-    · exact .node rfl (.inl trivial) (by simp) (by simp [seqRest])
-    · exact .node rfl (.inr (.inr (.inl ⟨_, _, rfl⟩))) (by simp) (by simp [seqRest])
+    · exact GE.node' rfl (.inl trivial) (by simp) (by simp [seqRest])
+    · exact GE.node' rfl (.inr (.inr (.inl ⟨_, _, rfl⟩))) (by simp) (by simp [seqRest])
   | fl, _, _, _, .builtin bi ⟨[x, y, z]⟩ _ _, h₁, h₂, h₃ => by
     cases bi
     case overflow o =>
@@ -973,7 +973,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
       · rename_i k pq hov
         simp only [beq_iff_eq] at hok
         have hs := scalar_access (q := pq) (by rw [hok]; rfl)
-        refine .node rfl (.inl ⟨k, pq, hov, hs.1, by rw [hc.target]; exact hs.2⟩) (fun e he => ?_) (by simp [seqRest])
+        refine GE.node' rfl (.inl ⟨k, pq, hov, hs.1, by rw [hc.target]; exact hs.2⟩) (fun e he => ?_) (by simp [seqRest])
         simp only [List.mem_cons, List.mem_nil_iff, or_false] at he
         rcases he with he | he | he <;> rw [he]
         · exact ge_expr hc fl x hx h₂.1 (refs_sub h₃).1
@@ -985,7 +985,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
       obtain ⟨hx, hy, hz, -⟩ := h₁
       simp only [scN, scArgs, scList, Bool.and_eq_true, Bool.and_true] at h₂
       simp only [nodeRefs, exprArrRefs, exprListRefs] at h₃
-      refine .node rfl (.inl trivial) (fun e he => ?_) (by simp [seqRest])
+      refine GE.node' rfl (.inl trivial) (fun e he => ?_) (by simp [seqRest])
       simp only [List.mem_cons, List.mem_nil_iff, or_false] at he
       rcases he with he | he | he <;> rw [he]
       · exact ge_expr hc fl x hx h₂.1 (refs_sub h₃).1
