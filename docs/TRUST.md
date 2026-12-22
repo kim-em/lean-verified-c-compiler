@@ -11,7 +11,12 @@ and proved in `Main/Theorems.lean` for the compiler `Compile.compileObj`
 (`compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`,
 `compile_total_wt`; `scripts/main-proved.txt`). The hardening guarantees
 are milestone 11's, stated in `VerifiedCCSpec/Hardening.lean` and proved
-in `Main/Hardening.lean` (`compile_stackFrontier`, section 5). `TotalStatement` is the
+in `Main/Hardening.lean` (`compile_stackFrontier`, section 5). The image
+guarantee of a function specification (#240, *The image guarantee of a
+function specification* below) is stated in
+`VerifiedCCSpec/ImageGuarantee.lean` (`ToImageStatement`,
+`ToImageFromStatement`), not yet proved, and listed in
+`scripts/main-unproved.txt` until it is. `TotalStatement` is the
 totality schema, a property of a compiler over an acceptance predicate
 `Accepted`, not a claim for every `Accepted` (`fun _ => True` would take
 in the units outside the slice the compiler refuses): it is listed in
@@ -45,8 +50,9 @@ predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 `Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
 `ObjSection`, `Object.component`, and `Object.Models`, which relates an
 object's model to its asm program; `Compile/Error.lean`: `Opts`,
-`CompileError`) and the statements (`Correctness.lean`, and
-`Hardening.lean` for the hardening guarantees). The library
+`CompileError`) and the statements (`Correctness.lean`,
+`Hardening.lean` for the hardening guarantees, and `ImageGuarantee.lean`
+for the image guarantee). The library
 also owns definitions no main statement mentions. One of them is the
 classification of a frozen unit's system files
 (`Frontend/SystemFiles.lean`: `SystemFiles.systemFiles`, `isSystem`, and
@@ -4805,6 +4811,82 @@ relocations against `.text`. These unwind tables are
   `-fexceptions` (carried out), and `-fno-unwind-tables` with
   `-fno-asynchronous-unwind-tables`, under which the tables are emitted
   all the same (docs/DRIVER.md).
+
+### The image guarantee of a function specification (#240)
+
+`VerifiedCCSpec/ImageGuarantee.lean` states what a proof `C.CImplements`
+(or `C.CImplementsFrom`) of a C function, about the units in the C
+semantics, gives for the linked, loaded image: `ImageGuarantee`, under the
+premises of `ToImageStatement` (or `ToImageFromStatement`). The
+statement is trusted, as `Correctness.lean`'s are; it leaves
+`Correctness.lean` unchanged. Of its premises, the link premises are the
+safe-program corollary's (above), and the intake (`Intake` of each
+unit, as Theorem 2' asks) is the compiler's: for the shipped compiler a
+successful compile gives it (`intake_of_compileObj`, `Main/Total.lean`).
+The following are the consumer's obligations, which nothing in the
+compiler or its checks establishes:
+
+- **The proofs and the environment's admission.** The specifications'
+  proofs, that static initialisers are defined under the image's
+  placement, and that the environment calls in only as the
+  specifications allow: at every call in its contract permits in some
+  outcome of its operations (whether or not its arguments then decode),
+  the precondition of each specified symbol the call names, which reads
+  the waiting configuration's views from before those operations, and
+  its scalar admission condition hold, and every permitted call in from
+  the top level names a symbol with a specification (`Admits`). A callback to a function with
+  no specification is allowed. The invariant-relative form also asks
+  that the invariant holds of the startup memory and that the
+  environment keeps it (`EnvKeeps`: on its labelled steps from a waiting
+  configuration to a waiting configuration, and in every outcome of the
+  operations of a call in permitted in at least one outcome), and it requires every entry to be specified: every call
+  in the contract permits, a callback included, names a symbol with a
+  specification (`EntriesSpecified`). A proof keeps the invariant at
+  every yield inside its invocation, nested callbacks' yields included,
+  and at its own matching return, but not at the return of a callback
+  into an unproved function, which could break it.
+- **The environment never takes the placement fallback** (`NoEnvPlaceUB`).
+  When a response of an admissible shape (the response checks
+  `C.EnvRespOK` asks, a call in's target, coverage, shapes and argument
+  decoding among them) that the environment's contract permits, both
+  judged in the memory before the operations, since there is no memory
+  after them, has operations with no outcome in
+  memory (no `C.Mem.EnvOps` outcome, but a placement failure,
+  `C.Mem.EnvPlaceFail`: the exposure a read asks for, or the sharing
+  closure after it, has no consistent placement; a read that only asks
+  for a byte disagreeing with memory is no placement failure), the C
+  semantics makes that
+  step undefined behaviour (`C.Step.envPlaceUB`; restriction 1 (b),
+  docs/C-SEMANTICS.md). A function specification excuses it, as
+  the environment's fault, but the safe-program corollary does not. So
+  the consumer must show that no execution of the source, from a start
+  that matches the image, reaches such a response. In plain words: the
+  environment only does things that fit in memory alongside the
+  program's own objects.
+
+One limit of coverage, not a premise: **nothing is claimed about the
+environment's activity after its last return** (restriction 10,
+docs/C-SEMANTICS.md; *What the traces cover*, `Correctness.lean`). With no call pending, a trace event
+  records the environment's successful memory operations only when it
+next calls in, exits or aborts. What the environment successfully
+reads or writes with no call pending, after the units last return to
+it, with no later call in, `exit` or `abort`, appears in no trace (an
+attempt the semantics classifies as a violation is recorded on the
+violation's trace), and the guarantee says nothing about it; it still
+covers the earlier returns and their snapshots. In plain words: a
+consumer that relies on what foreign code does with shared memory after
+the final return must establish it separately, outside this guarantee.
+
+The guarantee itself (`ImageGuarantee`, its module documentation) says
+nothing once the environment has broken its contract (case (A)),
+including where a response is permitted in one outcome of its
+operations and forbidden in another. A machine call in whose source
+entry names no symbol with a specification gets no `C.CallInTotal` of
+its own, though the whole-run permission still covers it, and so does
+the total correctness of an enclosing specified call. In case (B), a
+call in from the top level always names one (premise (c)), but a
+callback entry, made while a call is pending, gets `C.CallInTotal` only
+for the symbols `C.SymAddr` names there.
 
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 
