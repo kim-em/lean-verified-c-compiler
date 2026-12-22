@@ -57,7 +57,7 @@ inductive CallF (m : Mem) (j : Nat) (ls : List SrcPos) : RExpr → Prop
 /-- The call `fib(n - j)` ready to be made. -/
 abbrev readyCall (j : Nat) (ls : List SrcPos) (fpa : Footprint) : RExpr :=
   .op (.call (fnE fnT pT ls) #[argE j ls] fibDecl.type false) tLong
-    [.val (.ptr (.blk bf 0)) [], .val (.int ((n : Int) - j)) fpa]
+    [.val (.ptr (.blk bf 0 .whole)) [], .val (.int ((n : Int) - j)) fpa]
 end
 
 /-! ### Values -/

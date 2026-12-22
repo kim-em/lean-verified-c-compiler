@@ -30,7 +30,7 @@ abbrev call1E (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : Sr
 /-- The call ready to be made: `f`'s block `bf`, the argument's value `x`. -/
 abbrev ready1 (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : SrcPos) (e : Ast.Expr) (fty : FunType)
     (gen : Bool) (ty : QualType) (bf : BlockId) (x : Int) (fpa : Footprint) : RExpr :=
-  .op (.call (decayE r t lv pT lf) #[e] fty gen) ty [.val (.ptr (.blk bf 0)) [], .val (.int x) fpa]
+  .op (.call (decayE r t lv pT lf) #[e] fty gen) ty [.val (.ptr (.blk bf 0 .whole)) [], .val (.int x) fpa]
 
 /-! ### Calls -/
 

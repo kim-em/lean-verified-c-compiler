@@ -167,8 +167,8 @@ def Expr.eval (X : Cfg.Ctx) (ρ : Cfg.Temps) : {t : Sty} → Expr t → Option V
       match asInt (a.eval X ρ) with
       | some x => some (.int (convTo w' s' x))
       | none => none
-  | _, .sym g => (X.sym g).map fun b => .ptr (.blk b 0)
-  | _, .slot s => (X.slot s).map fun b => .ptr (.blk b 0)
+  | _, .sym g => (X.sym g).map fun b => .ptr (.blk b 0 .whole)
+  | _, .slot s => (X.slot s).map fun b => .ptr (.blk b 0 .whole)
   | _, .null => some (.ptr (.addr 0))
   | _, .fconst (f := f) b => some (fltVal f b)
   | _, .fneg (f := f) a => (a.eval X ρ).bind (fltNeg f)

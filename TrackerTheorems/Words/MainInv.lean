@@ -203,12 +203,12 @@ theorem fill_loop (hlt : ∀ b', b' ∈ [bb, bk, bc, bh] → b' < N) {lc li lf :
     have hasg := asgL_int (X := ⟨L, mA u b⟩) (locVal_elemD hT hW.cd hj8 hi lf)
       (volFree_elemD lf) rfl (access_mU hT) hsl hR
     refine exec_assignLStmt hasg ?_
-    have hW' := hW.setMem hlt (Nat.le_refl _) (by bomega) (4 * j) ((bytesOfInt 4 (w : Int)).map VerifiedCC.Spike.AByte.int)
-    have hi' : cellVal (VerifiedCC.Logic.setMem M b (4 * j) ((bytesOfInt 4 (w : Int)).map VerifiedCC.Spike.AByte.int)) (b + 2)
+    have hW' := hW.setMem hlt (Nat.le_refl _) (by bomega) (4 * j) ((bytesOfInt 4 (w : Int)).map VerifiedCC.C.AByte.int)
+    have hi' : cellVal (VerifiedCC.Logic.setMem M b (4 * j) ((bytesOfInt 4 (w : Int)).map VerifiedCC.C.AByte.int)) (b + 2)
         4 true 4 = some (j : Int) := by
       rw [cellVal_setMem_ne (by bomega)]; exact hi
     -- `i++`
-    have hinc : Inc ⟨L, mA u b⟩ (VerifiedCC.Logic.setMem M b (4 * j) ((bytesOfInt 4 (w : Int)).map VerifiedCC.Spike.AByte.int))
+    have hinc : Inc ⟨L, mA u b⟩ (VerifiedCC.Logic.setMem M b (4 * j) ((bytesOfInt 4 (w : Int)).map VerifiedCC.C.AByte.int))
         (lvV "i" tI li[0]!) true (.signed 32) tI (b + 2) 4 true 4 j (j + 1) .int :=
       ⟨⟨.local "i", tI, li[0]!, rfl, mA_i u b, rfl, declVol_mA (.inr (.inr rfl)), access_mI hT, rfl⟩, hi',
         .int, true, 32, rfl, rfl, by rw [convInt_int hT (by omega) (by omega)]; exact intArith_add_signed ⟨by omega, by omega⟩⟩

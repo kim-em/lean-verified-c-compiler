@@ -31,7 +31,7 @@ abbrev callNE (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : Sr
 evaluated (`ArgVals`). -/
 abbrev readyN (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : SrcPos) (es : Array Ast.Expr)
     (fty : FunType) (gen : Bool) (ty : QualType) (bf : BlockId) (kas : List RExpr) : RExpr :=
-  .op (.call (decayE r t lv pT lf) es fty gen) ty (.val (.ptr (.blk bf 0)) [] :: kas)
+  .op (.call (decayE r t lv pT lf) es fty gen) ty (.val (.ptr (.blk bf 0 .whole)) [] :: kas)
 
 /-- **The value of a pure argument**: an integer (`pureVal`) or a
 pointer (`ptrVal`). -/
@@ -104,7 +104,7 @@ theorem ptrVal_strArg {s : String} {tA : QualType} {la : SrcPos} {cst₁ fe₁ :
     (htd : td.ty = .pointer q₀) (hty : ty.ty = .pointer q) (hq : addsQuals (.pointer q₀) q = true) :
     ptrVal X m (.mk (.conv .pointerToPointer
       (.mk (.conv .arrayDecay (.mk (.stringLit s) tA .lvalue la) cst₁ fe₁ rp₁) td cat₁ loc₁) cst fe rp) ty cat loc) =
-      some (.blk b 0) := by
+      some (.blk b 0 .whole) := by
   simp only [ptrVal, decayPtr_stringLit hrt hsb hblk hok, Ast.Expr.ty, htd, hty]
   exact castPtr_of_addsQuals _ hq
 
@@ -119,7 +119,7 @@ theorem argVal_strArg {s : String} {tA : QualType} {la : SrcPos} {cst₁ fe₁ :
     (htd : td.ty = .pointer q₀) (hty : ty.ty = .pointer q) (hq : addsQuals (.pointer q₀) q = true) :
     argVal X m (.mk (.conv .pointerToPointer
       (.mk (.conv .arrayDecay (.mk (.stringLit s) tA .lvalue la) cst₁ fe₁ rp₁) td cat₁ loc₁) cst fe rp) ty cat loc) =
-      some (.ptr (.blk b 0)) :=
+      some (.ptr (.blk b 0 .whole)) :=
   argVal_of_ptrVal (ptrVal_strArg hrt hsb hblk hok htd hty hq)
 
 /-- A pure argument, done, is its value. -/
@@ -143,7 +143,7 @@ theorem argVals_strArg {X : Ctx} {m : Mem} {s : String} {tA : QualType} {la : Sr
     (htd : td.ty = .pointer q₀) (hty : ty.ty = .pointer q) (hq : addsQuals (.pointer q₀) q = true) :
     argVals X m [.mk (.conv .pointerToPointer
       (.mk (.conv .arrayDecay (.mk (.stringLit s) tA .lvalue la) cst₁ fe₁ rp₁) td cat₁ loc₁) cst fe rp) ty cat loc] =
-      some [.ptr (.blk b 0)] := by
+      some [.ptr (.blk b 0 .whole)] := by
   simp [argVals, argVal_strArg hrt hsb hblk hok htd hty hq]
 
 /-- Each of `kas` is the corresponding one of `es` partly evaluated. -/
