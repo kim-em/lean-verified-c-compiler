@@ -560,10 +560,9 @@ theorem zeroH_of_obj (hS : SettingAt fl ps us)
 /-- **C's step of a zero initialisation** (`C.Step.initZero`): the
 object's block, alive and an object, holds the subobject, which the step
 zeroes. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem zero_cstep (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty path rest k a stk m off sty kk es}
+theorem zero_cstep {vo : Bool} (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty path rest k a stk m off sty kk es}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : InvAt fl false ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m))
+    (hinv : InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m))
     (hsub : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty))
     (hz : ZeroSize X.E.T X.E.P.composites sty kk es) :
     ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + kk * es ≤ blk.size ∧

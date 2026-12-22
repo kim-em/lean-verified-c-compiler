@@ -110,9 +110,8 @@ theorem qIsBool_not_ptr {vo : Bool} {q : QualType} (h : Typed.qIsBool q vo = tru
   exact (isPtrTy_of_slice h).trans rfl
 
 /-- A typed `toBool` conversion is of `_Bool`, so of no pointer type. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem srcT_toBool {fl : Bool} {Y : Typed.Ctx} {e cst fe rp ty c l}
-    (h : SrcTAt Y fl false (.mk (.conv .toBool e cst fe rp) ty c l)) : isPtrTy ty = false := by
+theorem srcT_toBool {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {e cst fe rp ty c l}
+    (h : SrcTAt Y fl vo (.mk (.conv .toBool e cst fe rp) ty c l)) : isPtrTy ty = false := by
   rcases h with h | h | h | h
   · apply qIsBool_not_ptr
     cases fl
@@ -125,15 +124,13 @@ theorem srcT_toBool {fl : Bool} {Y : Typed.Ctx} {e cst fe rp ty c l}
   · simp [Typed.callee] at h
   · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem srcT_kid {fl : Bool} {Y : Typed.Ctx} {n ty c l e} (h : SrcTAt Y fl false (.mk n ty c l))
-    (hk : C.kidsOf n = some [e]) : SrcTAt Y fl false e :=
+theorem srcT_kid {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {n ty c l e} (h : SrcTAt Y fl vo (.mk n ty c l))
+    (hk : C.kidsOf n = some [e]) : SrcTAt Y fl vo e :=
   srcT_kids h hk e (List.mem_singleton_self _)
 
 mutual
 /-- **`ChainL` of a typed lvalue.** -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem chainL_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (e : Ast.Expr), SrcTAt Y fl false e → ChainL e
+theorem chainL_of_srcT {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ (e : Ast.Expr), SrcTAt Y fl vo e → ChainL e
   | ⟨n, _, _, _⟩, h => by
     cases n
     case member e _ _ => simp only [ChainL]; exact chainL_of_srcT e (srcT_kid h rfl)
@@ -141,8 +138,7 @@ theorem chainL_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (e : Ast.Expr), SrcTAt 
     all_goals simp [ChainL]
 
 /-- **`ChainP` of a typed pointer expression.** -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem chainP_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt Y fl false p → ChainP p
+theorem chainP_of_srcT {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt Y fl vo p → ChainP p
   | ⟨n, ty, _, _⟩, h => by
     cases n
     case conv k a _ _ _ =>

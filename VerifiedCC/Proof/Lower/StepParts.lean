@@ -182,9 +182,8 @@ theorem ptrAdd_idx {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
   · simp [AggSrcT] at h
 
 /-- The element size of typed pointer arithmetic is positive. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem ptrAdd_sz {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
-    (h : SrcTAt Y fl false (.mk (.ptrAdd p i sz sub) ty c l)) : 0 < sz := by
+theorem ptrAdd_sz {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+    (h : SrcTAt Y fl vo (.mk (.ptrAdd p i sz sub) ty c l)) : 0 < sz := by
   rcases h with h | h | h | h
   · cases fl <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, decide_eq_true_eq,
       Bool.false_eq_true, ite_false] at h <;> exact h.2

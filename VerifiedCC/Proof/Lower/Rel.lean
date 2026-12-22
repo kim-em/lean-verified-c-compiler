@@ -234,22 +234,19 @@ theorem InvAt.volAcc {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk 
   · exact .inr (.inr (.inl hp))
 
 /-- **The blocks of a statement state's scopes** have no volatile byte. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem InvAt.scopeNoVol {fl : Bool} {ps : List Program} [Profiles ps] {s k a stk m b}
-    (h : InvAt fl false ps (.stmt s k a stk m)) (hb : b ∈ k.scopes) : LocalNoVol m b :=
+theorem InvAt.scopeNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {s k a stk m b}
+    (h : InvAt fl vo ps (.stmt s k a stk m)) (hb : b ∈ k.scopes) : LocalNoVol m b :=
   h.locals.1 b (List.mem_append_left _ (List.mem_append_left _ hb))
 
 /-- **The object a statement state's initialisation initialises** has
 no volatile byte. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem InvAt.initRestNoVol {fl : Bool} {ps : List Program} [Profiles ps] {s b ty rest k a stk m}
-    (h : InvAt fl false ps (.stmt s (.initRest b ty rest k) a stk m)) : LocalNoVol m b :=
+theorem InvAt.initRestNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {s b ty rest k a stk m}
+    (h : InvAt fl vo ps (.stmt s (.initRest b ty rest k) a stk m)) : LocalNoVol m b :=
   h.locals.1 b (List.mem_append_left _ (List.mem_append_right _ (by simp [contInits])))
 
 /-- **The object an initialiser initialises** has no volatile byte. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem InvAt.initNoVol {fl : Bool} {ps : List Program} [Profiles ps] {e b off ty k a stk m}
-    (h : InvAt fl false ps (.expr e (.init b off ty) k a stk m)) : LocalNoVol m b :=
+theorem InvAt.initNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e b off ty k a stk m}
+    (h : InvAt fl vo ps (.expr e (.init b off ty) k a stk m)) : LocalNoVol m b :=
   h.locals.1 b (by simp [ecInits])
 
 section

@@ -61,12 +61,11 @@ with a call is neither in the prelude (`not_MR_sePre`) nor in the
 postlude (whose code is at most the setting of its value) of a
 statement expression at statement position: it has the invariants of
 an ordinary full expression. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem InvAt.gr_exprT {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+theorem InvAt.gr_exprT {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ n r n' dst f sig args rest}
-    (hinv : InvAt fl false ps (.expr e c k a stk m))
+    (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hm : MRAt X G ρ m₀ fl e n (.instr (.call dst f sig args) :: rest) r n') :
-    Progress.GR (srcL ps) a e ∧ ExprTAt ps fl false e c k a := by
+    Progress.GR (srcL ps) a e ∧ ExprTAt ps fl vo e c k a := by
   have hpost : ¬ SEPost e := by
     intro hp
     generalize hcd : (Lc.Stmt.instr (.call dst f sig args) :: rest) = code at hm
@@ -176,9 +175,8 @@ theorem reach_condUBD {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c
 
 /-- **A ready condition**: `if` branches as C does; the test of `while`,
 `do` or `for` branches and C waits, decided (`DecRAt`). -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr (.val v fp) c k a stk m))
+theorem ready_step {vo : Bool} {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr (.val v fp) c k a stk m))
     (hns : NoStutter S K) (hr : Ready (a'.ctx us) a'.temps m v cv) (hc : CondRAt fl r n cc cv n₁) (hcond : IsCond c)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -281,9 +279,8 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
 /-- **A decided loop condition**: when true, into the body's `block`
 (`while`, `for`) or the loop restarted (`do`, its body next); out of the loop by `exit 0`
 when false. C takes the loop's step on its value. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr (.val v fp) c k a stk m))
+theorem dec_step {vo : Bool} {i S K a' stk' m' v fp c k a stk m l t' P X t}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr (.val v fp) c k a stk m))
     (hns : NoStutter S K) (ht : C.truth m v = some t) (hd : DecRAt fl X c k t (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by

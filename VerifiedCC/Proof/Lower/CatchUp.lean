@@ -851,9 +851,8 @@ end
 section
 variable {X : ECtx} {Y : Typed.Ctx} {m₀ : C.Mem}
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem kid1 {fl : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y fl false (.op n ty [k])) :
-    NodeOK L.target (L.comps a.unit) n ty ∧ GR L a k ∧ TRAt Y fl false k :=
+theorem kid1 {vo : Bool} {fl : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y fl vo (.op n ty [k])) :
+    NodeOK L.target (L.comps a.unit) n ty ∧ GR L a k ∧ TRAt Y fl vo k :=
   ⟨(gr_op hg).1, (gr_op hg).2.2 k (by simp), (tr_op ht).2 k (by simp)⟩
 
 mutual

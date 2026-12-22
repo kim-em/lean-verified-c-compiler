@@ -391,9 +391,8 @@ theorem volAccessOf_of_accessOf {T : Target} {t : QualType} {c al} (h : C.access
   · exact h
 
 /-- The typing facts of a redex in a context. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem TRAt.of_plug {fl : Bool} {Y : Frontend.Typed.Ctx} {e r r' e' : C.RExpr} (hp : Plug e r r' e') (h : TRAt Y fl false e) :
-    TRAt Y fl false r := by
+theorem TRAt.of_plug {vo : Bool} {fl : Bool} {Y : Frontend.Typed.Ctx} {e r r' e' : C.RExpr} (hp : Plug e r r' e') (h : TRAt Y fl vo e) :
+    TRAt Y fl vo r := by
   induction hp with
   | here => exact h
   | kid hi _ ih => cases h with | op _ hk => exact ih (hk _ (List.mem_of_getElem? hi))
@@ -546,8 +545,7 @@ theorem srcT_memcpy_ptr {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l q} {i : N
   | _ :: _ :: _ :: _ :: _, h', _ => simp [Typed.node'] at h'
 
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem srcT_vmKids {fl : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y fl false (.mk n ty c l))
+theorem srcT_vmKids {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y fl vo (.mk n ty c l))
     (hk : C.vmKids n = some es) : False := by
   cases n <;> simp [C.vmKids] at hk <;>
     rcases h with h | h | h | h <;> cases fl <;>

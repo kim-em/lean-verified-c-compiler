@@ -81,10 +81,9 @@ theorem dblUnit_typedAt : ∀ P ∈ [dblUnit], TypedAt true P := by
 
 /-- Entering `double f(void) { return 1.0; }`: its unit has the typing
 facts at `true` only, and its body is typed at `true`. -/
--- vol := false: generalised by c-2a-iii-2 M3
-example {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.body = jumpBody (.block #[] #[.ret (some oneD)])) :
+example {vo : Bool} {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.body = jumpBody (.block #[] #[.ret (some oneD)])) :
     ActT [dblUnit] a fun Y ret => Typed.stmt Y ret (.block #[] #[.ret (some oneD)]) true = true ∧
-      TypedKAt Y ret true false (.endBlock [] .stop) := by
+      TypedKAt Y ret true vo (.endBlock [] .stop) := by
   have hd : (srcL [dblUnit]).funDefIn 0 dblFn.symbol = some (dblFn, jumpBody (.block #[] #[.ret (some oneD)])) := by
     simp [C.Linked.funDefIn, dblUnit, dblFn]
   exact tinv_entry dblUnit_typedAt hd hu hf hb []

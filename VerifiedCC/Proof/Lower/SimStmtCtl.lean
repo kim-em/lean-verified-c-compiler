@@ -72,9 +72,8 @@ theorem cfg_skip (K : Lc.Cont) : cfg .skip K = kflat K := by simp [cfg, flatS]
 
 /-- The continuations of a statement state of C, in the slice: no `do`
 or `for` loop. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem InvAt.goodK {s k a stk m} (hinv : InvAt fl false ps (.stmt s k a stk m)) :
-    ∃ P B, Progress.GoodSAt fl false P a B s ∧ (Progress.GoodKAt fl false P a B k ∨ (k = .stop ∧ s = .null)) := by
+theorem InvAt.goodK {vo : Bool} {s k a stk m} (hinv : InvAt fl vo ps (.stmt s k a stk m)) :
+    ∃ P B, Progress.GoodSAt fl vo P a B s ∧ (Progress.GoodKAt fl vo P a B k ∨ (k = .stop ∧ s = .null)) := by
   obtain ⟨-, -, P, B, -, hs, hk⟩ := hinv.sinv
   exact ⟨P, B, hs, hk⟩
 
@@ -83,8 +82,7 @@ theorem Inv.goodK {s k a stk m} (hinv : Inv ps (.stmt s k a stk m)) :
     ∃ P B, Progress.GoodS P a B s ∧ (Progress.GoodK P a B k ∨ (k = .stop ∧ s = .null)) :=
   InvAt.goodK hinv
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem goodK_seq {P a B rest k} (h : Progress.GoodKAt fl false P a B (.seq rest k)) : Progress.GoodKAt fl false P a B k := h.2
+theorem goodK_seq {vo : Bool} {P a B rest k} (h : Progress.GoodKAt fl vo P a B (.seq rest k)) : Progress.GoodKAt fl vo P a B k := h.2
 
 /-- **The end of a statement**, related by `StRAt.run`. -/
 -- vol := false: generalised by c-2a-iii-2 M3

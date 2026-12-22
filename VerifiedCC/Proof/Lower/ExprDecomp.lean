@@ -383,8 +383,7 @@ theorem MCalleeAt.done {fl : Bool} {ρ' : Cfg.Temps} {m' : C.Mem} {k : C.RExpr} 
   | indirect h => exact .indirect (MRAt.done h rfl ha)
 
 theorem gr_kid {n ty kids k} (hg : GR L a (.op n ty kids)) (hk : k ∈ kids) : GR L a k := (gr_op hg).2.2 k hk
--- vol := false: generalised by c-2a-iii-2 M3
-theorem tr_kid {n ty kids k} (ht : TRAt Y fl false (.op n ty kids)) (hk : k ∈ kids) : TRAt Y fl false k := (tr_op ht).2 k hk
+theorem tr_kid {vo : Bool} {n ty kids k} (ht : TRAt Y fl vo (.op n ty kids)) (hk : k ∈ kids) : TRAt Y fl vo k := (tr_op ht).2 k hk
 
 variable (X G) in
 /-- The match of a callee. -/
@@ -420,20 +419,18 @@ theorem dec_load {cf fe : Bool} {rp} {e ty k n cl p n₁ t al} (hl : MLAt X G ρ
   dec_one (isCtx_one _ _) (Nat.le_refl _) (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
     (fun _ _ _ _ h _ => MRAt.load h hs hal) (fun h0 => by subst h0; exact DecompAt.own (.load hl hs hal) hg ht)
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem dec_passL {nd ty k n cl p n₁ r} (hc : cl ≠ [])
-    (d : cl ≠ [] → GR L a k → TRAt Y fl false k → DecompAt L a X G Y ρ m fl k n cl (MLPAt X G fl n p n₁))
+theorem dec_passL {vo : Bool} {nd ty k n cl p n₁ r} (hc : cl ≠ [])
+    (d : cl ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl k n cl (MLPAt X G fl n p n₁))
     (hf : ∀ ρ' m' e c, MLAt X G ρ' m' fl e n c p n₁ → MRAt X G ρ' m' fl (.op nd ty [e]) n c r n₁)
-    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl false (.op nd ty [k])) :
+    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl vo (.op nd ty [k])) :
     DecompAt L a X G Y ρ m fl (.op nd ty [k]) n cl (MRPAt X G fl n r n₁) :=
   dec_pass (isCtx_one _ _) (Nat.le_refl _) hc (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
     fun ρ' m' e c h _ => hf ρ' m' e c h
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem dec_passR {nd ty k n cl r₁ n₁ r} (hc : cl ≠ [])
-    (d : cl ≠ [] → GR L a k → TRAt Y fl false k → DecompAt L a X G Y ρ m fl k n cl (MRPAt X G fl n r₁ n₁))
+theorem dec_passR {vo : Bool} {nd ty k n cl r₁ n₁ r} (hc : cl ≠ [])
+    (d : cl ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl k n cl (MRPAt X G fl n r₁ n₁))
     (hf : ∀ ρ' m' e c, MRAt X G ρ' m' fl e n c r₁ n₁ → MRAt X G ρ' m' fl (.op nd ty [e]) n c r n₁)
-    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl false (.op nd ty [k])) :
+    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl vo (.op nd ty [k])) :
     DecompAt L a X G Y ρ m fl (.op nd ty [k]) n cl (MRPAt X G fl n r n₁) :=
   dec_pass (isCtx_one _ _) (Nat.le_refl _) hc (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
     fun ρ' m' e c h _ => hf ρ' m' e c h
@@ -674,9 +671,8 @@ theorem ptrCompound_idx {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
   · simp [AggSrcT] at h
 
 /-- The element size of a typed `p += i` is positive. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem ptrCompound_sz {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
-    (h : SrcTAt Y fl false (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : 0 < sz := by
+theorem ptrCompound_sz {vo : Bool} {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
+    (h : SrcTAt Y fl vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : 0 < sz := by
   rcases h with h | h | h | h
   · cases fl <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, decide_eq_true_eq,
       Bool.false_eq_true, ite_false] at h <;> exact h.2
@@ -1057,10 +1053,9 @@ theorem kidsOf_bitExpr {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {w
   obtain ⟨-, -, hw⟩ := Proof.Lower.BitOps.bitExpr?_ty hb
   cases b <;> simp [BitOps.widthOf] at hw <;> simp [C.kidsOf, C.builtinKids, C.bitWidthOk] <;> omega
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem dec_unfold {nd ty c l es lo code P} (hk : C.kidsOf nd = some es) (hg : GE L a (.mk nd ty c l))
-    (ht : SrcTAt Y fl false (.mk nd ty c l))
-    (d : GR L a (.op nd ty (es.map .src)) → TRAt Y fl false (.op nd ty (es.map .src)) →
+theorem dec_unfold {vo : Bool} {nd ty c l es lo code P} (hk : C.kidsOf nd = some es) (hg : GE L a (.mk nd ty c l))
+    (ht : SrcTAt Y fl vo (.mk nd ty c l))
+    (d : GR L a (.op nd ty (es.map .src)) → TRAt Y fl vo (.op nd ty (es.map .src)) →
       DecompAt L a X G Y ρ m fl (.op nd ty (es.map .src)) lo code P) :
     DecompAt L a X G Y ρ m fl (.src (.mk nd ty c l)) lo code P := by
   refine DecompAt.pre (.single (RStep.red (C.Red.unfold hk))) (d (red_GR (m := m) (m' := m) (C.Red.unfold hk) (.src hg))

@@ -151,9 +151,8 @@ example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k
 
 /-- **The returning state of `f`** has `SInvAt true` with its memory's
 facts: its result type `double` passes the return clause. -/
--- vol := false: generalised by c-2a-iii-2 M3
-example {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true false (srcL [dblUnit]) m [] []) :
-    Progress.SInvAt true false (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
+example {vo : Bool} {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true vo (srcL [dblUnit]) m [] []) :
+    Progress.SInvAt true vo (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
   ⟨hm, rfl, (fun c h => by cases h), rfl⟩
 
 /-- A parameter `x` of declared type `t`, passed as `inc`. -/
