@@ -264,7 +264,7 @@ theorem lowS_setPaths (B : St) {fl : Bool} {X : SCtx} {s : Stmt} {n : Nat} {S : 
     intro X e n code r n₁ hk hl
     simp only [setPaths, setPaths_seqList_jf B (lowR_jf hl)]; exact .retSome hk hl
   case retMem =>
-    intro X x fc fe rp ty c l k n code a n₁ m hk hv hm hl
+    intro X v xt xc xl fc fe rp ty c l k n code a n₁ m hk hv hm hl
     simp only [setPaths, setPaths_seqList_jf B (lowL_jf hl)]; exact .retMem hk hv hm hl
   case retNone => intro X n; exact .retNone
   case null => intro X n; exact .null
@@ -505,7 +505,7 @@ theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.l
     rw [lc_seek_seq_left (seek_jf J' (lowR_jf hl).seqJF)]
     cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
   case retMem =>
-    intro X x fc fe rp ty c l k n code a n₁ m _ _ _ hl _
+    intro X v xt xc xl fc fe rp ty c l k n code a n₁ m _ _ _ hl _
     rw [lc_seek_seq_left (seek_jf J' (lowL_jf hl).seqJF)]
     cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
   case retNone => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]

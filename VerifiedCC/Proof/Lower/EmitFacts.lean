@@ -1020,7 +1020,7 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} 
     have := lowR_good hT hY hR (stmt_ret ht) hr
     exact ⟨CodeGood.seq this.1, this.2⟩
   case retMem =>
-    intro X x fc fe rp ty c l k n code a n₁ m hty _ _ _ _ _ ht _
+    intro X v xt xc xl fc fe rp ty c l k n code a n₁ m hty _ _ _ _ _ ht _
     exact absurd hty (ret_notComp_of_typedAt ht _)
   case retNone => intros; exact RGood.none
   case null => intros; trivial

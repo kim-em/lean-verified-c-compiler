@@ -177,7 +177,7 @@ def TInvAt (ps : List Program) (fl : Bool) (vo : Bool) : C.State → Prop
   | .wrong | .envWrong | .halted | .trapped => True
   | .emit _ s => TInvAt ps fl vo s
 
-/-- A `return` the typing facts admit has an operand of a slice or
+/-- The operand of a typed `return e;` is of a slice or
 floating type, so no structure or union: `Lower.retMem`'s lowering
 (`LowSAt.retMem`) is of no typed statement until the typing admits a
 structure result returned in memory (Quake Q5 PR C1b-ii-b). -/

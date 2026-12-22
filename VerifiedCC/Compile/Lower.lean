@@ -1314,10 +1314,11 @@ bytes (`aggPad`, one of the stores `C.PadStore` allows, as for a
 structure assignment), the pointer fragments among the stored bytes
 exposed (`Instr.exposeFrags`, as `retOutMem`'s `ExposeFrags`), and the
 object's address returned. The operand is the lvalue conversion of an
-lvalue (`return x;`, the only form the slice admits, #1359). -/
+automatic object's name (`return x;`, the only form the intake of
+C1b-ii-b's last PR will admit, #1359); any other operand is refused. -/
 def retMem (X : ECtx) (e : Ast.Expr) (k : Nat) (floats : Bool := false) : LM Lc.Stmt :=
   match e with
-  | .mk (.conv .lvalue x _ _ _) _ _ _ => do
+  | .mk (.conv .lvalue x@(.mk (.var (.local _)) _ _ _) _ _ _) _ _ _ => do
     if e.ty.quals.volatile || x.ty.quals.volatile then fail "a volatile structure or union result" else
     match C.objSize X.T X.P.composites e.ty.ty with
     | some n =>
@@ -1325,7 +1326,7 @@ def retMem (X : ECtx) (e : Ast.Expr) (k : Nat) (floats : Bool := false) : LM Lc.
       pure (.seq s (.seq (.instr (.copy (.temp resTemp) b n (aggPad X.T X.P.composites k n)))
         (.seq (.instr (.exposeFrags (.temp resTemp) n)) (.ret (some ⟨.ptr, .temp resTemp⟩)))))
     | none => fail "a structure or union result of unknown size"
-  | _ => fail "a structure or union result that is not an lvalue's value"
+  | _ => fail "a structure or union result that is not the value of an automatic object"
 
 mutual
 /-- Lower a statement (with `floats`, the floats slice: `rvalue`). -/
@@ -1451,8 +1452,9 @@ def resSlot (T : Target) (f : FunctionDecl) (id : SlotId) : Except CompileError 
   let align ← liftOpt "the result slot has no alignment" (C.alignOf T (C.resSlotTy f).ty)
   pure { id, size, align, type := C.resSlotTy f }
 
-/-- Lower a function definition whose result is not returned in memory.
-Its parameters and locals are slots
+/-- Lower a function definition with a scalar or `void` result (one of
+the lowering's types, `sigOf?`; it refuses any other, a structure result
+in registers included). Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
 `const` object's bits read-only and a volatile one's volatile by its
 declared type, one in C17 6.3.2.1p2's case `register`-like
@@ -1519,17 +1521,23 @@ def funcMem (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) 
   let b ← runFrom 1 (stmt X body.body floats)
   let b : Lc.Stmt := .seq (.instr (.load resTemp (.slot rs.id) rs.align .plain)) b
   let b := setPaths b b
+  -- The entry's sequence and load at the definition's position, the
+  -- source body's nodes at theirs (`LowerPos.sitePos`).
   let d := LowerPos.defPos f
+  let pos := match b with
+    | .seq l r => d :: LowerPos.fill d l ++ LowerPos.sitePos d body r
+    | _ => LowerPos.fill d b
   pure { name := refOf f.symbol f.linkage, sig, slots := slots ++ [rs],
          tables := { target := T, comps := P.composites, enums := P.enums }, params := (rs.id, .ptr) :: params,
-         va := none, body := b, pos := LowerPos.sitePos d body b, declPos := some d }
+         va := none, body := b, pos, declPos := some d }
 
 /-- Lower a function definition: `funcMem` for a result returned in
 memory, `funcScalar` otherwise. Until the proofs cover `funcMem`
 (Quake Q5 PR C1b-ii-b, its second and third PRs), it is taken only with
 `sret` (the lowering's own tests, `LowerTestsRetMem`); without it, such
-a definition is lowered by `funcScalar`, which fails at its result type
-as before (`sigOf?`), and the intake refuses it anyway. -/
+a definition is lowered by `funcScalar`, which refuses it as before (at
+its result type, `sigOf?`, unless an earlier check of its parameters
+refuses it first), and the intake refuses it anyway. -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false)
     (sret : Bool := false) : Except CompileError Lc.Func :=
   if sret && C.retInMem T P.composites f.type.ret.ty then funcMem T P f body floats else funcScalar T P f body floats

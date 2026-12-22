@@ -560,7 +560,7 @@ theorem seArrOk_facts {ss : Array Ast.Stmt} (h : seStmtsOk ss = true) :
   exact ⟨h₁, h₂, h₃, fun b c => h₄ b c, by simpa [Typed.blockVarsArr] using Progress.seStmtListOk_blockVars h,
     by simpa [Typed.gotoNamesArr] using Progress.seStmtListOk_gotoNames h⟩
 
-/-- A `return` the typing facts admit has an operand of a slice or
+/-- The operand of a typed `return e;` is of a slice or
 floating type, so no structure or union (`Lower.retMem` is not taken). -/
 theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl : Bool}
     (h : Typed.stmt Y ret (.ret (some e)) fl = true) : ∀ k, e.ty.ty ≠ .composite k := by
