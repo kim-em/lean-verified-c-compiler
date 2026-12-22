@@ -2,9 +2,9 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 """tests/bench_workloads_test.py SCRATCH: the library workloads' table
 (bench/run.py LIBRARIES), the classics timed as they are
-(CLASSIC_WORKLOADS), the results files' source (bench/run.py
-source_info) and host note (--host-note), and bench/run-all.sh's
-arguments, without a compiler or the network. Run by
+(CLASSIC_WORKLOADS), the include guards, and the results files' source
+(bench/run.py source_info), without a compiler or the network
+(--host-note and bench/run-all.sh are tested in tests/bench-smoke.sh). Run by
 tests/bench-smoke.sh, which turns each "PASS: ..." or "FAIL: ..." line
 into one result."""
 import argparse as _ap
@@ -110,6 +110,19 @@ check("run.py: a quoted #include of a repository file beside the source must be 
       qi('#include "bench_lib.h"\n#include "aes.h"\n') and not qi(' #  include "../embench/support.h"\n')
       and not qi('#include "bcon-md5.c"\n') and qi('#include <stdio.h>\n'))
 with open(os.path.join(qs, "bench", "libs", "bcon-aes.c"), "w") as f:
+    f.write("")
+
+
+def qh(text):
+    with open(os.path.join(qs, "bench", "libs", "bench_lib.h"), "w") as f:
+        f.write(text)
+    return not raises_failure(lambda: run.check_quoted_includes(qs))
+
+
+check("run.py: a quoted #include inside a repository header the workload is compared on is checked too "
+      "(another directory's header: refused; a system header: not checked)",
+      not qh('#include "../embench/support.h"\n') and qh("#include <stdint.h>\n"))
+with open(os.path.join(qs, "bench", "libs", "bench_lib.h"), "w") as f:
     f.write("")
 check("run.py: a header or directory beside a repository source that is not fingerprinted is refused (a quoted "
       "#include searches there first); other files there are not",

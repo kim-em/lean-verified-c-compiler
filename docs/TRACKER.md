@@ -371,7 +371,8 @@ idle rule (docs/BENCHMARKS.md, *Quiet host*), or that records its host
 as not the pinned machine (`host.note`, which `bench/run-all.sh` sets on
 the shared development host), is said to be not protocol-grade there,
 and each runtime ratio it gives, on the index and on the program page,
-is marked †, as is every runtime ratio from a file with a noisy workload
+is marked † (and, for a host note, each size ratio too: a size does not
+depend on the host's load, but is not a pinned-machine measurement), as is every runtime ratio from a file with a noisy workload
 (a spread over 5%; a protocol-grade result has none, docs/BENCHMARKS.md,
 *Variance*), the noisy workloads named in the mark's title (a workload
 whose spread is not recorded is named too), and every runtime or size

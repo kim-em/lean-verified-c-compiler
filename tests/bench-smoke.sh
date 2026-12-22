@@ -2561,22 +2561,40 @@ mrc=0; "$root/bench/micro/measure.sh" fib fib > /dev/null 2> "$mm/dup.err" || mr
 mrc=0; (cd "$root" && CDPATH=. bench/micro/measure.sh --help > /dev/null 2>&1) || mrc=$?
 [ $mrc -eq 0 ] && pass "micro measure: the wrapper runs with CDPATH set" || fail "micro measure: CDPATH (rc=$mrc)"
 
-# --- bench/run-all.sh, in a copy beside stub run.sh and compare.py, with
-#     stub compilers, lake and systemd-run on PATH.
-ra="$t/run-all"; mkdir -p "$ra/bench" "$ra/bin" "$ra/out"
-cp "$root/bench/run-all.sh" "$ra/bench/"
-cat > "$ra/bench/run.sh" <<'SH'
+# --- bench/run-all.sh, in a git checkout of its own beside a stub run.sh
+#     and compare.py, with stub compilers, lake and systemd-run on PATH.
+ra="$t/run-all"; rm -rf "$ra"; mkdir -p "$ra/repo/bench" "$ra/bin" "$ra/out" "$ra/cache"
+cp "$root/bench/run-all.sh" "$ra/repo/bench/"
+# run.sh: logs its arguments; writes --out as a run of the checkout would
+# (its commit, clean, the host note); RA_FAIL names a configuration to exit
+# RA_RC, recording RA_MSG as a failure.
+cat > "$ra/repo/bench/run.sh" <<'SH'
 #!/usr/bin/env bash
-# Records its arguments; writes --out; exits as RA_FAIL says for its config.
-out=; tag=; all="$*"
-while [ $# -gt 0 ]; do case $1 in --out) out=$2; shift ;; --tag) tag=$2; shift ;; esac; shift; done
+out=; tag=; note=; all="$*"
+while [ $# -gt 0 ]; do case $1 in --out) out=$2; shift ;; --tag) tag=$2; shift ;; --host-note) note=$2; shift ;; esac; shift; done
 printf '%s\n' "$tag $all" >> "$RA_LOG"
-echo '{"x": 1}' > "$out"
-case " $RA_FAIL " in *" ${tag#run-all-} "*) exit "${RA_RC:-1}" ;; esac
-exit 0
+name=${tag#run-all-}; rc=0; fail=
+case " $RA_FAIL " in *" $name "*) rc=${RA_RC:-1}; fail=${RA_MSG:-compile failed (1): x} ;; esac
+python3 -I -c 'import json, subprocess, sys
+out, note, fail, repo = sys.argv[1:]
+head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+json.dump({"x": 1, "source": {"commit": head, "clean": True, "run": None}, "host": {"note": note},
+           "failures": {"w": fail} if fail else {}}, open(out, "w"))' "$out" "$note" "$fail" "$(dirname "$0")/.."
+exit $rc
 SH
-printf '#!/bin/sh\necho "compare $*"\n' > "$ra/bench/compare.py"
-printf '#!/bin/sh\nexit 0\n' > "$ra/bin/gcc14-gcc"; cp "$ra/bin/gcc14-gcc" "$ra/bin/clang-20"
+# compare.py: the pins, and a report (no verdict with --targets, exit 2).
+cat > "$ra/repo/bench/compare.py" <<'PY'
+import sys
+PINNED_GCC = "gcc-pin 1"
+PINNED_CLANG = "clang-pin 2"
+if __name__ == "__main__":
+    print("compare " + " ".join(sys.argv[1:]))
+    if "--targets" in sys.argv:
+        print("targets: NO VERDICT")
+        sys.exit(2)
+PY
+printf '#!/bin/sh\necho "${RA_GCC:-gcc-pin 1}"\n' > "$ra/bin/gcc14-gcc"
+printf '#!/bin/sh\n[ "$1" = --no-default-config ] && echo "${RA_CLANG:-clang-pin 2}"\n' > "$ra/bin/clang-20"
 printf '#!/bin/sh\necho "lake $*" >> "$RA_LOG"\n' > "$ra/bin/lake"
 # systemd-run: records the cap, then runs the command after the options.
 cat > "$ra/bin/systemd-run" <<'SH'
@@ -2585,46 +2603,68 @@ echo "cap $*" >> "$RA_LOG"
 while [ $# -gt 0 ]; do case $1 in --user|--scope|-q) shift ;; -p) shift 2 ;; *) break ;; esac; done
 exec "$@"
 SH
-chmod +x "$ra/bench/run.sh" "$ra/bench/run-all.sh" "$ra/bin/"*
-# python3 -I compare.py: a stub python3 that runs the stub by its shell.
-printf '#!/bin/sh\nshift; exec sh "$@"\n' > "$ra/bin/python3"; chmod +x "$ra/bin/python3"
+chmod +x "$ra/repo/bench/run.sh" "$ra/repo/bench/run-all.sh" "$ra/bin/"*
+ra_git() { git -C "$ra/repo" -c user.name=t -c user.email=t@t "$@"; }
+ra_git init -q && ra_git add -A && ra_git commit -qm fixture
 ra_run() { # RA_FAIL RA_RC ARGS...: run-all.sh's exit status; its log in $ra/log
   local f=$1 r=$2; shift 2
   : > "$ra/log"
   local rc=0
-  PATH="$ra/bin:$PATH" RA_LOG="$ra/log" RA_FAIL="$f" RA_RC="$r" "$ra/bench/run-all.sh" "$@" > "$ra/stdout" 2> "$ra/stderr" || rc=$?
+  PATH="$ra/bin:$PATH" BENCH_CACHE="$ra/cache" RA_LOG="$ra/log" RA_FAIL="$f" RA_RC="$r" \
+    "$ra/repo/bench/run-all.sh" "$@" > "$ra/stdout" 2> "$ra/stderr" || rc=$?
   return $rc
 }
-echo keep > "$ra/out/old.json"
+ra_snap() { (cd "$ra/out" && find . -type f | LC_ALL=C sort | xargs sha256sum); }
+want_cmds='run-all-gcc-O0 --cc gcc14-gcc -O0
+run-all-gcc-O1 --cc gcc14-gcc -O1
+run-all-gcc-O2 --cc gcc14-gcc -O2
+run-all-gcc-O3 --cc gcc14-gcc -O3
+run-all-clang-O0 --cc clang-20 --no-default-config -O0
+run-all-clang-O1 --cc clang-20 --no-default-config -O1
+run-all-clang-O2 --cc clang-20 --no-default-config -O2
+run-all-clang-O3 --cc clang-20 --no-default-config -O3
+run-all-lean-cc-O1 --cc lean-cc -O1
+run-all-gcc-Os-size --cc gcc14-gcc -Os --size-only'
+echo stale > "$ra/out/zz-gcc-O1.json"; echo stale > "$ra/out/old.txt"; echo keep > "$ra/out/codegen-baseline.tsv"
 rc=0; ra_run "" 0 --out "$ra/out" --cpu 5 || rc=$?
-n_cfg=$(grep -c "^run-all-" "$ra/log" || true)
-[ $rc -eq 0 ] && [ "$n_cfg" -eq 10 ] && [ "$(ls "$ra/out" | grep -c '\.json$')" -eq 11 ] \
-  && [ "$(ls "$ra/out" | grep -c '\.txt$')" -eq 3 ] \
+got_cmds=$(grep "^run-all-" "$ra/log" | sed 's/ --cpu 5 --host-note the shared development host, not the pinned machine (bench\/run-all.sh) --tag run-all-[a-zA-Z0-9-]* --out .*$//')
+n_note=$(grep "^run-all-" "$ra/log" | grep -c -- " --cpu 5 --host-note the shared development host, not the pinned machine (bench/run-all.sh) --tag run-all-" || true)
+[ $rc -eq 0 ] && [ "$got_cmds" = "$want_cmds" ] && [ "$n_note" -eq 10 ] \
+  && [ "$(ls "$ra/out" | grep -c '\.json$')" -eq 10 ] && [ "$(ls "$ra/out" | grep -c '\.txt$')" -eq 3 ] \
+  && [ ! -e "$ra/out/zz-gcc-O1.json" ] && [ ! -e "$ra/out/old.txt" ] && grep -q keep "$ra/out/codegen-baseline.tsv" \
   && grep -q "^lake build lean-cc$" "$ra/log" \
   && [ "$(grep -c "^cap --user --scope -q -p MemoryMax=32G -p MemorySwapMax=0 " "$ra/log")" -eq 11 ] \
-  && [ "$(grep "^run-all-" "$ra/log" | grep -c -- "--cpu 5 --host-note the shared development host, not the pinned machine (bench/run-all.sh)")" -eq 10 ] \
-  && grep -q "^run-all-clang-O2 --cc clang-20 --no-default-config -O2 " "$ra/log" \
-  && grep -q "^run-all-gcc-Os-size --cc gcc14-gcc -Os --size-only " "$ra/log" \
-  && grep -q "^run-all-lean-cc-O1 --cc lean-cc -O1 " "$ra/log" \
   && grep -q "lean-cc-O1.json --targets" "$ra/out/lean-cc-O1-vs-gcc-O1.txt" \
-  && [ -z "$(ls -A "$ra/out" | grep '^\.run-all')" ] \
-  && pass "run-all.sh: lean-cc built, ten configurations each capped and pinned with the host note, three reports, files moved in" \
+  && [ -z "$(ls -A "$ra/out" | grep '^\.')" ] \
+  && pass "run-all.sh: lean-cc built, the ten configurations in order each capped and pinned with the host note, three reports; the set replaces every .json and .txt (a stale one included), other files kept" \
   || fail "run-all.sh: full run (rc=$rc): $(tail -n 3 "$ra/stderr")"
-rm -f "$ra/out/"*.txt; for f in "$ra/out/"*.json; do echo stale > "$f"; done
 rc=0; ra_run "lean-cc-O1" 1 --out "$ra/out" || rc=$?
-[ $rc -eq 0 ] && grep -q '"x"' "$ra/out/lean-cc-O1.json" \
-  && pass "run-all.sh: lean-cc's exit 1 (refusals recorded as failures) is accepted" \
+[ $rc -eq 0 ] && grep -q '"compile failed (1): x"' "$ra/out/lean-cc-O1.json" \
+  && pass "run-all.sh: lean-cc's exit 1 with compile refusals recorded is accepted" \
   || fail "run-all.sh: lean-cc exit 1 (rc=$rc): $(tail -n 2 "$ra/stderr")"
 for f in "$ra/out/"*.json; do echo stale > "$f"; done
-ok=1
-for fr in "gcc-O2 1" "lean-cc-O1 2"; do
-  read -r fc frc <<< "$fr"
-  rc=0; ra_run "$fc" "$frc" --out "$ra/out" || rc=$?
-  { [ $rc -eq 1 ] && grep -q "run-all.sh: $fc failed (exit $frc); .* is unchanged" "$ra/stderr" \
-      && ! grep -q '"x"' "$ra/out/"*.json && [ -z "$(ls -A "$ra/out" | grep '^\.run-all')" ]; } || ok=0
-done
-[ $ok -eq 1 ] && pass "run-all.sh: a baseline's failure, or lean-cc's exit above 1, changes nothing and leaves no scratch" \
-  || fail "run-all.sh: a failed configuration (rc=$rc): $(tail -n 2 "$ra/stderr")"
+before=$(ra_snap)
+ok=1; why=
+ra_fail() { # DESCRIPTION EXPECTED-DIAGNOSTIC ENV... -- RA_FAIL RA_RC: a refused run that changes nothing
+  local d=$1 msg=$2; shift 2
+  local envs=(); while [ "$1" != -- ]; do envs+=("$1"); shift; done; shift
+  local rc=0
+  : > "$ra/log"
+  env "${envs[@]}" PATH="$ra/bin:$PATH" BENCH_CACHE="$ra/cache" RA_LOG="$ra/log" RA_FAIL="$1" RA_RC="$2" \
+    "$ra/repo/bench/run-all.sh" --out "$ra/out" > "$ra/stdout" 2> "$ra/stderr" || rc=$?
+  if [ $rc -ne 1 ] || ! grep -q -- "$msg" "$ra/stderr" || [ "$(ra_snap)" != "$before" ] \
+     || [ -n "$(ls -A "$ra/out" | grep '^\.')" ]; then ok=0; why="$why; $d (rc=$rc: $(tail -n 1 "$ra/stderr"))"; fi
+}
+ra_fail "a failed baseline" "gcc-O2 failed (exit 1); .* is unchanged" -- gcc-O2 1
+ra_fail "lean-cc above exit 1" "lean-cc-O1 failed (exit 2)" -- lean-cc-O1 2
+ra_fail "lean-cc's failed output check" "failures other than compile refusals" RA_MSG="WRONG OUTPUT" -- lean-cc-O1 1
+ra_fail "another GCC" "gcc14-gcc is not the pinned" RA_GCC="gcc-pin 9" -- "" 0
+ra_fail "another Clang" "clang-20 is not the pinned" RA_CLANG="clang-pin 9" -- "" 0
+echo dirty >> "$ra/repo/bench/run.sh"
+ra_fail "a checkout with local changes" "the checkout has local changes" -- "" 0
+ra_git checkout -q -- bench/run.sh
+[ $ok -eq 1 ] && pass "run-all.sh: a failed baseline, lean-cc above exit 1 or with a failed check, another GCC or Clang, or local changes change nothing (every file's bytes) and leave no scratch" \
+  || fail "run-all.sh: refused runs:$why"
 ok=1
 for args in "--cpu x" "--cpu" "--out" "--bogus"; do
   rc=0; ra_run "" 0 $args || rc=$?
@@ -2632,6 +2672,9 @@ for args in "--cpu x" "--cpu" "--out" "--bogus"; do
 done
 [ $ok -eq 1 ] && pass "run-all.sh: a bad --cpu or --out, or an unknown argument, is refused before anything runs" \
   || fail "run-all.sh: bad arguments"
+rc=0; (cd "$ra/repo" && CDPATH=. bash bench/run-all.sh --help > "$ra/help" 2>&1) || rc=$?
+[ $rc -eq 0 ] && grep -q "Measures the whole results set" "$ra/help" \
+  && pass "run-all.sh --help by its relative path, with CDPATH set" || fail "run-all.sh --help with CDPATH (rc=$rc)"
 
 # --- The library workloads' table, the classics timed as they are, and
 #     the results files' source: each line of
@@ -2645,7 +2688,7 @@ while IFS= read -r l; do
     "FAIL: "*) fail "${l#FAIL: }"; pt_n=$((pt_n+1)) ;;
   esac
 done <<< "$pt_out"
-[ "$pt_rc" -eq 0 ] && [ "$pt_n" -eq 9 ] && pass "tests/bench_workloads_test.py ran all 9 checks" \
+[ "$pt_rc" -eq 0 ] && [ "$pt_n" -eq 10 ] && pass "tests/bench_workloads_test.py ran all 10 checks" \
   || fail "tests/bench_workloads_test.py (rc=$pt_rc, $pt_n checks): $(printf '%s\n' "$pt_out" | tail -n 3)"
 
 echo "bench: $passes passed, $fails failed"

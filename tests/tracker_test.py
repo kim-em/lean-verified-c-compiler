@@ -3173,10 +3173,9 @@ try:
     check("generate: a program page shows lean-cc -O1 against every baseline level",
           per2 is not None and set(rows2) == {"gcc runtime", "clang runtime", "gcc size"}
           and all(len(v) == 5 for v in rows2.values())
-          # (runtime ratios from the committed files are marked †: they are
-          # from the shared development host; a size does not depend on
-          # the host, so its ratio is not)
-          and rows2["gcc runtime"][1] == "1.00×†" and rows2["gcc size"][1] == "1.00×"
+          # (every ratio from the committed files is marked †: they are
+          # from the shared development host, host.note)
+          and rows2["gcc runtime"][1] == "1.00×†" and rows2["gcc size"][1] == "1.00×†"
           and rows2["gcc size"][0] == "" and rows2["gcc size"][4] != "")
     for d_ in (outdir, out2):
         for page in sorted(glob.glob(os.path.join(d_, "**", "*.html"), recursive=True)):
@@ -6185,6 +6184,7 @@ try:
     # option variables removed): the Lua and search-path cases below add
     # what they need.
     g1["protocol"]["unset_env"] = list(br.UNSET_ENV)
+    g1["host"].pop("note", None)  # (the note's own cases are below)
 
     def variant(**kw):
         d_ = json.loads(json.dumps(g1))
@@ -6329,6 +6329,23 @@ try:
     check("ratio_grade: a size ratio is marked for the search-path record alone (not host load or noise)",
           rg_size_ == ["lean-cc -O1: compiler search-path environment not recorded as removed",
                        "gcc -O1: compiler search-path environment not recorded as removed"])
+    # A host note alone (a quiet host, low spreads, the search-path record):
+    # both a runtime and a size ratio are marked, for the note.
+    full_ue_ = dict(g1["protocol"], unset_env=br.UNSET_ENV + br.RUN_UNSET_ENV + br.SEARCH_UNSET_ENV)
+    quiet_g1_ = json.loads(json.dumps(g1))
+    quiet_g1_.update(protocol=full_ue_, host=dict(g1["host"], loadavg_start=[0.5] * 3, loadavg_end=[1.0] * 3))
+    for w_ in quiet_g1_["workloads"].values():
+        if isinstance(w_.get("runtime"), dict):
+            w_["runtime"]["rel_spread"] = 0.01
+    noted_ = dict(quiet_g1_, cc="lean-cc", cc_version="lean-cc 0.1.0",
+                  host=dict(quiet_g1_["host"], note="the dev host"))
+    bb = bset_of(noted_)
+    bb[base_key] = {"runtime": [quiet_g1_], "size": [quiet_g1_]}
+    check("ratio_grade: a host note alone marks a runtime and a size ratio, for the note; without it, neither",
+          gen.ratio_grade(bb, lean_key, base_key, "fib", True) == ["lean-cc -O1: measured on the dev host"]
+          and gen.ratio_grade(bb, lean_key, base_key, "fib", False) == ["lean-cc -O1: measured on the dev host"]
+          and gen.ratio_grade(bset_of(dict(noted_, host=quiet_g1_["host"])) | {base_key: bb[base_key]},
+                              lean_key, base_key, "fib", True) == [])
     bb = bset_of(variant(protocol={k: v for k, v in g1["protocol"].items() if k != "inputs"}))
     check("pair_problem: a file without input fingerprints says so",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
@@ -7945,6 +7962,17 @@ og_files_ = gen.index_bench_files_html([og_fib_], og_bench_, "https://github.com
 check("generate: the index lists each file its runtime columns read, with its origin",
       og_files_.count("<li>") == 3 and 'id="runtime-files"' in og_files_ and "not protocol-grade" in og_files_
       and "/commit/" + "b" * 40 in og_files_)
+# Two files of one name from different directories: each named by its path.
+og_d1_, og_d2_ = os.path.join(og_work_, "first"), os.path.join(og_work_, "second")
+for d_ in (og_d1_, og_d2_):
+    os.makedirs(d_)
+    shutil.copy(os.path.join(ROOT, "bench", "results", "gcc-O1.json"), os.path.join(d_, "gcc-O1.json"))
+og_two_ = gen.load_bench([os.path.join(og_d1_, "gcc-O1.json"), os.path.join(og_d2_, "gcc-O1.json"),
+                          os.path.join(ROOT, "bench", "results", "clang-O1.json")])
+check("generate: results files of one name from different directories are named by their paths; others by name",
+      [b_["_file"] for b_ in og_two_[("gcc", "-O1")]["size"]] == [os.path.join(og_d1_, "gcc-O1.json"),
+                                                                  os.path.join(og_d2_, "gcc-O1.json")]
+      and [b_["_file"] for b_ in og_two_[("clang", "-O1")]["size"]] == ["clang-O1.json"])
 shutil.rmtree(og_work_, ignore_errors=True)
 
 print(f"tracker: {nresults} results")

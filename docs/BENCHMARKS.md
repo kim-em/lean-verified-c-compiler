@@ -339,23 +339,34 @@ bench/run-all.sh
 git add bench/results && git commit
 ```
 
-It builds this checkout's `lean-cc` (`lake build lean-cc`), then runs
-`run.sh` once per configuration, one after another: `gcc14-gcc` and
-`clang-20 --no-default-config` at `-O0` to `-O3`, `lean-cc -O1` (its
-refusals recorded as failures) and `gcc14-gcc -Os --size-only`; then
-writes the three `compare.py` reports. Each `run.sh` runs in target mode
-with its defaults, under a memory cap (`systemd-run --user --scope -p
-MemoryMax=32G -p MemorySwapMax=0`), pinned to one CPU (`--cpu N`,
-default 8), with `--host-note` recording that the host is the shared
-development host, not the pinned machine, which the tracker shows and
-marks every runtime ratio of with † (docs/TRACKER.md, *Benchmark
-results*). The files are written to a new directory and replace
-`bench/results/`'s `.json` and `.txt` files only once every
-configuration has its file (`--out DIR` writes elsewhere). The
-baselines must be the pinned versions (`compare.py` `PINNED_GCC` and
-`PINNED_CLANG`; `tests/bench-smoke.sh` refuses a committed set built by
-others): on the development host, Amazon Linux 2023, `gcc14-gcc` is the
-package `gcc14-gcc`, and `clang-20` the package
+Run it one at a time (the configurations' build directories in
+`BENCH_CACHE` are named after them). It refuses to start unless the
+checkout has no local changes and `gcc14-gcc` and `clang-20
+--no-default-config` print exactly the pinned version banners
+(`compare.py` `PINNED_GCC` and `PINNED_CLANG`). It builds this checkout's `lean-cc` (`lake build lean-cc`,
+`LEAN_NUM_THREADS` 16 unless set), then runs `run.sh` once per
+configuration, one after another: `gcc14-gcc` and `clang-20
+--no-default-config` at `-O0` to `-O3`, `lean-cc -O1` (its refusals
+recorded as failures) and `gcc14-gcc -Os --size-only`. Each `run.sh`
+runs in target mode with its defaults, under a memory cap (`systemd-run
+--user --scope -p MemoryMax=32G -p MemorySwapMax=0`), pinned to one CPU
+(`--cpu N`, default 8), with `--host-note` recording that the host is the
+shared development host, not the pinned machine, which the tracker shows
+and marks every ratio of with † (docs/TRACKER.md, *Benchmark results*).
+The files are written to a staging directory inside the output
+directory (`bench/results`, or `--out DIR`) and checked: every file
+records the commit the run started at with no local changes, and the
+host note; no baseline records a failure; `lean-cc`'s failures are
+compile refusals only (`compile failed (1)`), never a failed run, output
+check or link. Then the
+three `compare.py` reports are written (the informal two must succeed;
+the `--targets` one must give a verdict or, on this host, none), and the
+staged set replaces every `.json` and `.txt` file of the output
+directory (other files, such as `codegen-baseline.tsv`, stay); an
+interrupted or failed replacement is undone from git (`git checkout --
+bench/results`). The baselines must be the pinned versions: on the development
+host, Amazon Linux 2023, `gcc14-gcc` is from the package `gcc14`
+(`gcc14-14.2.1-7.amzn2023.0.3`), and `clang-20` from the package
 `clang20-20.1.8-4.amzn2023.0.1`, installed there on 2026-12-22 for the
 first run. A run takes about an hour.
 

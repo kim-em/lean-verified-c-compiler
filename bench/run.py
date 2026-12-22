@@ -531,16 +531,16 @@ QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', re.M)
 
 
 def check_quoted_includes(repo=None):
-    """Each `#include "..."` of a repository source that names a file
-    beside it (relative to the including file, where GCC and Clang look
-    first) names one of the inputs the tracker compares (compared_inputs).
+    """Each `#include "..."` of a repository source, or of a repository
+    header the workload is compared on, that names a file beside it
+    (relative to the including file, where GCC and Clang look first)
+    names one of the inputs the tracker compares (compared_inputs).
     Else Failure."""
     repo = repo or REPO
     for w in WORKLOADS:
         ok = set(compared_inputs(target_mode(w)))
-        for root, src in w["srcs"]:
-            if root != "repo":
-                continue
+        files = [src for root, src in w["srcs"] if root == "repo"] + sorted(x for x in ok if x.endswith(".h"))
+        for src in files:
             with open(os.path.join(repo, src), encoding="utf-8", errors="replace") as f:
                 names = QUOTED_INCLUDE.findall(f.read())
             for n in names:

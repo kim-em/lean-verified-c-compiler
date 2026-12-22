@@ -363,10 +363,18 @@ def load_bench(paths):
         if key is None:
             continue
         b["_file"] = os.path.basename(path)
+        b["_path"] = path
         slot = out.setdefault(key, {"runtime": [], "size": []})
         slot["size"].append(b)
         if not b.get("protocol", {}).get("size_only"):
             slot["runtime"].append(b)
+    # Files of one name from different directories are named by the path
+    # given, so the pages can tell them apart.
+    files = [b for slot in out.values() for b in slot["size"]]
+    names = [b["_file"] for b in files]
+    for b in files:
+        if names.count(b["_file"]) > 1:
+            b["_file"] = b["_path"]
     return out
 
 
@@ -597,7 +605,9 @@ def ratio_grade(bench, new_key, base_key, workload, timed):
         f = bench_file(bench, k, "runtime" if timed else "size", workload)
         if f is None:
             continue
-        g = grade_problem(f) if timed else None
+        # A size does not depend on the host's load, but one measured on a
+        # host recorded as not the pinned machine is not protocol-grade.
+        g = grade_problem(f) if timed else host_note_problem(f)
         if g:
             out.append(f"{' '.join(k)}: {g}")
         ue = (f.get("protocol") or {}).get("unset_env") if isinstance(f.get("protocol"), dict) else None
@@ -650,16 +660,24 @@ def loadavg_text(x):
     return "?" if v is None else f"{v:.2f}"
 
 
+def host_note_problem(b):
+    """Why results file B's host is not the pinned machine by its own
+    record (host.note, bench/run-all.sh's --host-note), or None."""
+    h = b.get("host")
+    note = h.get("note") if isinstance(h, dict) else None
+    if note is None:
+        return None
+    return f"measured on {note}" if isinstance(note, str) else "a host note that is not text"
+
+
 def grade_problem(b):
-    """Why results file B is not protocol-grade as to its host: its
-    recorded load averages (bench/run.py idle_problem), and a host it
-    records as not the pinned machine (host.note, bench/run-all.sh's
-    --host-note); or None."""
+    """Why results file B is not protocol-grade as to its host: a host it
+    records as not the pinned machine (host_note_problem), and its
+    recorded load averages (bench/run.py idle_problem); or None."""
     h = b.get("host")
     why = bench_run().idle_problem(h) if isinstance(h, dict) else "host not recorded"
-    note = h.get("note") if isinstance(h, dict) else None
-    if note is not None:
-        on = f"measured on {note}" if isinstance(note, str) else "a host note that is not text"
+    on = host_note_problem(b)
+    if on:
         why = f"{on}; {why}" if why else on
     return why
 
