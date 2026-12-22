@@ -1038,15 +1038,23 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   alignDiv : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome →
     0 < y.align ∧ y.align ∣ y'.align
-  /-- No unit has a common global (`isComm`): the intake refuses a
-  common object (`Proof.Iface.ms_noComm`), so every object a unit defines
-  is stored in its object. -/
-  noComm : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals → isComm y = false
   /-- No symbol is an object of one unit and a function of another
   (`C.Linked.WF.oneKind`). -/
   oneKind : ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) →
     Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r
+
+/-- **The commons the environment provides** (issue #1077): a common
+global of a unit (`isComm`) whose name a foreign component defines by a
+strong regular row, which the link resolves it to (a strong regular row
+preempts a common), is an object of `F`, with the common's size and
+alignment. The source the refinement statements read makes it the
+environment's object (`overriddenCommons`, `C.Linked.overrideCommons`);
+`F` depends on the foreign components only through this. -/
+def CommEnv (ms : List Mx.Unit) (foreign : List Link.Component) (F : Open.Iface) : Prop :=
+  ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals → isComm y = true →
+    (∃ c ∈ foreign, ∃ d ∈ c.defs, d.name = y.name.name ∧ d.form = .regular ∧ d.weak = false) →
+    (y.name.name, y.size, y.align) ∈ F.objs
 
 /-- **`Emit.correct`, its statement** (the former chain field `emit_correct` without the
 `WF` conjunct, for the units `ms` with options `os`): the units
@@ -1075,7 +1083,7 @@ def EmitCorrectStatement : Prop :=
     (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     (∀ c ∈ foreign, c.foreign = true) →
     LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L →
-    Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
+    Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → CommEnv ms foreign F →
     (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
     RefinesBy (Abi.EvMatch ⟨Open.addrNat L, Open.volRangesOf L st F⟩) (Open.lts (Open.image L st F)) (Open.init s₀)
       (Mx.lts ms (Emit.layout L objs st F) (.windows (Emit.layout L objs st F))) (Mx.init (Emit.layout L objs st F) (flatOf s₀))
@@ -1094,12 +1102,12 @@ theorem correct_of_sims (hw : WriteWZext)
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
       LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L →
-      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → CommEnv ms foreign F →
       (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
       ∃ pl, EmitSim (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement := by
-  intro prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo
-  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo
+  intro prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce hvo
+  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce hvo
   exact correct_of_sim hs (ctx_top os ms al objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit

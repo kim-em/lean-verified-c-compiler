@@ -148,7 +148,7 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
   have hI := iface_lower units lcs objs hp hwf
   obtain ⟨u, P, U, g, y, a', hP, hU, hg, hv, hk, hgy, hy, hmem, ha', h1, h2⟩ :=
     volEntry_of hp hb hbs hf hL hwf hld hx
-  have hdis := Proof.Emit.disjoint_of he hlen hb hbs hf (linkOut_of_pipeline hp hf hL) hld hI
+  have hdis := Proof.Emit.disjoint_of he hlen hb hbs hf (linkOut_of_pipeline hp hf hL) hld hI (commEnv_lower _ _ _ hp _ _)
   -- The block's symbol is the global's: their extents meet at `a + i`.
   have hsame : ∀ n, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) → i < n → s = C.symOf u g.symbol g.linkage :=
     fun n hn hin => Classical.byContradiction fun hne =>

@@ -620,6 +620,17 @@ theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
   sameSize := sameSize_of hl hwf
   alignDiv := alignDiv_of hl hwf he hlen
   oneKind := oneKind_of hl hwf
-  noComm := fun _ _ y hu hy => ms_noComm hl _ (List.mem_of_getElem? hu) y hy
+
+omit [Profiles ps] in
+/-- **`CommEnv` of the lowered units**, for any foreign components and
+interface, while the intake refuses common objects (`ms_noComm`): no
+unit has a common. (Issue #1077's 4c-1c proves it at the source the
+link resolves, `ifaceOf (srcAt ..)`, before the intake admits commons.) -/
+theorem commEnv_noComm (hl : ps.mapM lower = .ok lcs) (foreign : List VerifiedCC.Target.Link.Component)
+    (F : VerifiedCC.Target.Open.Iface) :
+    Proof.Emit.CommEnv ((Select.selUnits O (middles os lcs)).map prepare) foreign F := by
+  intro _ _ y hu hy hc _
+  rw [ms_noComm hl _ (List.mem_of_getElem? hu) y hy] at hc
+  cases hc
 
 end VerifiedCC.Proof.Iface

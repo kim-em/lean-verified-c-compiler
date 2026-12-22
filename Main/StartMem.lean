@@ -793,7 +793,7 @@ theorem startMemPiece_of
   have hI := iface_lower units lcs objs hp hwf
   have hlo := linkOut_of_pipeline hp hf hl
   have hWF := layout_wf hp hb hbs hlo hld
-    (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI)
+    (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI (commEnv_lower _ _ _ hp _ _) (Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI (commEnv_lower _ _ _ hp _ _))
       (vols_in hp hb hbs hf hl hwf hld))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hLF : LinkFacts (srcOf .x86_64_linux units) (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (Proof.Emit.flatOf s₀) := {
@@ -923,7 +923,7 @@ theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases comm
   have hI := iface_lower units lcs objs hp hwf
   have hlo := linkOut_of_pipeline hp hf hl
   have hWF := layout_wf hp hb hbs hlo hld
-    (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI)
+    (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI (commEnv_lower _ _ _ hp _ _) (Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI (commEnv_lower _ _ _ hp _ _))
       (vols_in hp hb hbs hf hl hwf hld))
   exact ⟨by rw [List.mapM_map]; exact hp.1, hB, hWF⟩
 

@@ -527,7 +527,7 @@ theorem startBlocksPiece : StartBlocksPiece := by
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
   exact startMem_of hl rfl hwf hT (funcSymsUnique_of_pipeline hp hwf)
-    (Proof.Emit.globalAlign_of he hlen hb hbs hal (linkOut_of_pipeline hp hf hL) hld hI) hm₀ hsh.next hsh.revealed
+    (Proof.Emit.globalAlign_of he hlen hb hbs hal (linkOut_of_pipeline hp hf hL) hld hI (commEnv_lower _ _ _ hp _ _)) hm₀ hsh.next hsh.revealed
     (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered units))
 
 end VerifiedCC.Main
