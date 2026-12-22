@@ -12,7 +12,7 @@ The facts the simulation of `C.CallStep.internalVa` by `Lc`'s
 `CallStep.internal` with a variadic entry (`IR.VaEntry.va`) needs
 (varargs-defs 1a-i-L):
 
-* `snapLens_cslice`, `snapLens_elem`, `snapLens_sliceQ`,
+* `snapLens_cslice`, `snapLens_elem`, `snapLens_sliceAtQ`,
   `snapLens_fltQ`, `argList_snap`: the types of a typed call's arguments
   have no variable length, so C's snapshot of them (`C.snapLens`) is the
   identity: the trailing types C lays out are the ones the call's
@@ -176,13 +176,6 @@ theorem snapLens_sliceAtQ (a : C.Act) (m : C.Mem) {vo : Bool} {q : QualType}
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_ty (sliceV_of_sliceAt hτ)
   exact snapLens_csliceV a m t ht
-
-/-- A slice type has no variable length. -/
-theorem snapLens_sliceQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
-    C.snapLens a m q.ty = q.ty := by
-  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-  exact snapLens_cslice a m t ht
 
 /-- Nor has a floating type of the slice. -/
 theorem snapLens_fltQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualType.flt? q).isSome = true) :
@@ -443,8 +436,8 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
 
 /-- A definition `Typed.func` accepts has as many parameters as the type
 it is entered at. -/
-theorem typed_params_length {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (ht : Typed.func Target.x86_64_linux P d body fl = true) :
+theorem typed_params_length {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (ht : Typed.func Target.x86_64_linux P d body fl false vo = true) :
     body.params.toList.length = (Frontend.Slice.defType d body).params.length := by
   cases fl with
   | false =>
@@ -469,10 +462,10 @@ theorem callDefOK_va {d : FunctionDecl} {fty : FunType} {cargs : Array Expr} (h 
 whichever way the call reaches it (`Slice.CallDefOK`, or through a
 prototype into an old-style one): a variadic definition `Typed.func`
 accepts has one (`Typed.func_variadicProto`). -/
-theorem callTarget_va {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
+theorem callTarget_va {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
     {cargs : Array Expr}
     (h : Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true))
-    (htf : Typed.func T P d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
+    (htf : Typed.func T P d body fl false vo = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
   rcases h with h | -
   · exact callDefOK_va h hv
   · exact Typed.func_variadicProto htf hv
@@ -481,10 +474,10 @@ theorem callTarget_va {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl} 
 records (`Sig.vaTys`, `vaTysOf`) are the ones C lays out: past the
 definition's parameters, as many as the call's prototype has, and kept by
 C's snapshot (`argList_snap`). -/
-theorem vaTys_eq {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
+theorem vaTys_eq {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
     {cargs : Array Expr} {L : C.Linked} {u₁ u₂ : Nat} {a : C.Act} {m : C.Mem}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
-    (htf : Typed.func Target.x86_64_linux P d body fl = true)
+    (htf : Typed.func Target.x86_64_linux P d body fl false vo = true)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hsnap : ∀ x ∈ cargs.toList, C.snapLens a m x.ty.ty = x.ty.ty) :
     vaTysOf fty cargs = (cargs.toList.map (C.snapLens a m ·.ty.ty)).drop body.params.size := by

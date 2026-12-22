@@ -122,7 +122,12 @@ theorem srcT_not_uncovered {vo : Bool} (h : SrcTAt Y fl vo (.mk n ty c l)) (hu :
   · simp only [Ast.Expr.mk.injEq] at he
     rw [he.1] at hu; exact hu
 
-/-- The same of a runtime node (`TRAt`). -/
+/-- The same of a runtime node (`TRAt`). This and its consequences
+(`bfAccessed_tr`, `vaAccessed_tr`, `not_lit_tr`) are the interface for
+the lowering invariant's consumers, which hold `TRAt`: `NodeTypedAt` and
+its `_typed` lemmas stay the interface of the source typing, without the
+`AggSrcT` arm. They have no consumer in the lowering proof yet; the
+first one wires them. -/
 theorem tr_not_uncovered {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl vo (.op n ty kids)) (hu : Uncovered n) :
     False := by
   cases h with

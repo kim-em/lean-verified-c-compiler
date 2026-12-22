@@ -322,8 +322,11 @@ the access's event, or `Lc.Step.volUB` when it has none. C makes the
 same access with the same event (`C.Step.vol`, by `vload_sim`,
 `vstore_sim`, `vload_bool_sim`), or is undefined (`C.Step.volUB`), or
 goes wrong on the way (`ExprConflict`). C can be undefined after a
-target success too: a `_Bool` byte other than 0 or 1, no C value for
-the event, or a write clash (`rstar_volUB`). -/
+target success too (`rstar_volUB`): a `_Bool` byte other than 0 or 1
+(the x86-64 profile's representation, C17 6.2.6.1p5), no C value for the
+event, a write clash, or, for a store, a conflict between its own
+operands (`NoConflict`, C17 6.5p2). `VolUBAt` fixes a placement or pick
+(`RevealPick`), so C's failure can be relative to that choice. -/
 
 section
 variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
@@ -464,10 +467,13 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 volatile load or store head (`OwnAt.vload`, `OwnAt.vstore`) at the
 decomposition's context `Kx`: `Lc.Step.vol` with event `ev` matches
 `C.Step.vol` with the same event; `Lc.Step.vol` can also meet C's
-`Step.volUB` (a `_Bool` byte other than 0 or 1, C17 6.2.6.1p5; no C
-value for the event; or a write clash, C17 6.5p2); `Lc.Step.volUB` meets
-C's `Step.volUB`; and C can go wrong silently on the way (catch-up or a
-conflict in the surrounding expression). It takes the evaluation
+`Step.volUB` (a `_Bool` byte other than 0 or 1, the x86-64 profile's
+representation, C17 6.2.6.1p5; no C value for the event; a write clash;
+or, for a store, a conflict between its own operands, `NoConflict`, C17
+6.5p2), relative to the placement or pick `VolUBAt` fixes (`RevealPick`);
+`Lc.Step.volUB` meets C's `Step.volUB`; and C can go wrong silently on
+the way (in the catch-up, or on a conflict in the enclosing
+expression). It takes the evaluation
 context's atoms `hAt` rather than the whole setting, so it does not need
 the units to lower at `vol := false`; `exprCode_step` supplies `hAt` from
 `SettingAt`. -/

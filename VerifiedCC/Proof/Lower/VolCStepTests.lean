@@ -25,16 +25,20 @@ memory where the object holds 7 (`mem 8 seven vI2`):
 - the typing invariant holds after it (`pNext_tInv`), by
   `TInvAt.cstep` with the progress invariant `hsi` the proved one, not
   assumed;
-- and the C side of the lowering's simulation of the read
-  (`rstar_vol`, `exprCode_volStep`) applied to that step
+- and a concrete check of the C helper `exprCode_volStep` uses
+  (`rstar_vol`), applied to that already built `VolStep`
   (`pState_rstar_vol`): C makes the step with that event, or goes wrong
-  silently (`SilentBad`), the helper's two outcomes.
+  silently (`SilentBad`), the helper's two outcomes. It does not apply
+  `exprCode_volStep`; the linked simulation test (#1387) does.
 
 The pipeline refuses the unit until c-2c sets `vol := true` in
 `Typed.check` and admits volatile globals; the flip's test of the whole
-simulation starts from these states. Neither invariant here relates the
-designator's block 0 to the linked object of `v`; the lowering's
-invariant (`InvAt`, its globals' facts) does, and that test proves it.
+simulation reuses this source unit and test pattern, not these exact
+states: here the read is at offset 4 of a synthetic eight-byte block 0,
+which no invariant here relates to the linked object of `v`, and the
+memory has no block for `f`. The lowering's invariant (`InvAt`, its
+globals' facts, `InvAt.globalTys`) needs a block for each linked symbol
+at its startup type, so that test builds properly linked states.
 
 Owner: the volatile lane (c-2a-iii-2c).
 -/
@@ -145,8 +149,8 @@ theorem pState_step_vol (E : C.EnvSpec) (log : List C.Event) :
 theorem pNext_tInv (E : C.EnvSpec) (log : List C.Event) : TInvAt [pUnit] true true pNext :=
   TInvAt.cstep pUnit_typed (pState_step_vol E log) pState_sInv pState_tInv
 
-/-- **The C side of the read's simulation** (`rstar_vol`, as
-`exprCode_volStep` takes it at the read's `vload`), at the state: C makes
+/-- **A concrete check of the C helper** `exprCode_volStep` uses at a
+read's `vload` (`rstar_vol`), at the state: C makes
 the read, with its event, to `pNext`, or silently goes wrong on
 conflicting accesses. -/
 theorem pState_rstar_vol (E : C.EnvSpec) (log : List C.Event) :

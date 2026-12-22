@@ -50,8 +50,8 @@ theorem styOf?_sliceV_eq {T : Target} {fl : Bool} {q q' : QualType} {τ : Ty}
 
 /-- **The access of a volatile head at the lvalue's type**: the lvalue's
 type `q` has the node type's lowered type `t`, and C's access through it
-is the lowered chunk at the node's alignment, or C's `_Bool` access
-chunk (for a load or a store). -/
+is the lowered chunk at the lvalue type's alignment, or C's `_Bool`
+access chunk (for a load or a store). -/
 theorem volOK_access {T : Target} {fl : Bool} {q ty : QualType} {t : Sty} {al : Nat}
     (hτ : ∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? q = some τ)
     (hacc : (C.accessOf T q).isSome) (hs : styOf? T ty.ty fl = some t) (hal : C.alignOf T q.ty = some al)

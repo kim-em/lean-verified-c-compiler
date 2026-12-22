@@ -353,25 +353,8 @@ theorem access_chunkR {T : Target} {q : QualType} {t : Sty} {al : Nat} (hT : T =
     · obtain ⟨rfl, hal'⟩ := chunk_of_sty hs hf hb hacc
       rw [hal] at hal'; cases hal'; exact ⟨_, hacc, .refl _⟩
 
-/-- An access of a slice type other than a pointer to a function is at
-no `fnPtr` chunk. -/
-theorem access_notFn {T : Target} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {al : Nat}
-    (h : Slice.QualType.slice? q = some τ) (hnf : τ.isFnPtr = false) (hacc : C.accessOf T q = some (c, al)) :
-    c ≠ .fnPtr := by
-  rintro rfl
-  have hn := (isFnPtr_slice h).trans hnf
-  unfold C.accessOf at hacc
-  split at hacc
-  · rename_i hc _
-    cases hacc
-    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-    rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨⟨qt, qq, qw⟩, τ', rfl, -⟩
-    · simp only [QualType.ty] at hc; cases k <;> simp [C.chunkOf] at hc
-    · simp only [QualType.ty] at hc hn
-      cases qt <;> simp_all [C.chunkOf, isFnPtr]
-  · cases hacc
-
-/-- `access_notFn`, at either flag `vol`. -/
+/-- An access of a slice type, at either flag `vol`, other than a
+pointer to a function is at no `fnPtr` chunk. -/
 theorem access_notFnAt {vo : Bool} {T : Target} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {al : Nat}
     (h : Slice.QualType.sliceAt? vo q = some τ) (hnf : τ.isFnPtr = false) (hacc : C.accessOf T q = some (c, al)) :
     c ≠ .fnPtr := by
