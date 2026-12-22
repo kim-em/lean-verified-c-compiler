@@ -442,8 +442,8 @@ theorem instr_temps {fa : Cfg.FAct} {W : Nat → Bool} {mem : FMem} {i : IR.Inst
     obtain ⟨rfl, -⟩ := hi; rfl
   case vaStart =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq, Prod.mk.injEq] at hi
-    obtain ⟨_, -, _, -, _, -, _, -, rfl, -⟩ := hi; rfl
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
+    obtain ⟨_, -, _, -, _, -, -, _, -, rfl, -⟩ := hi; rfl
   all_goals
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
