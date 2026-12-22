@@ -20,6 +20,14 @@
 #            linked (link is not read). A program with bench (the
 #            classics bench/run.py times, the library rows) keeps its run, args,
 #            stdin and unset_env
+#   bench_sized  for a classic built from this repository's source (record
+#            "repo", one of srcs, no bench): the bench/run.py workloads
+#            that are a bench-sized build of that same source (defines,
+#            arguments or input its row's build does not have). The row's
+#            build, output and theorem are its own; the tracker shows the
+#            workloads' runtimes and ratios with it, labelled with what
+#            sizes them. A name bench/run.py does not have, or a workload
+#            of another source, is a data error (generate.py, exit 1)
 #   record   other programs: the tests/MANIFEST record, or "repo" for this
 #            repository's own files
 #   root     the directory srcs and incs are relative to: under
@@ -419,6 +427,7 @@ root = "scripts/tracker/classics"
 srcs = ["hello.c"]
 link = true
 run = true
+bench_sized = ["hello"]
 
 # fib and hanoi are also bench/run.py workloads (docs/BENCHMARKS.md), so
 # their build (sources, defines) is the workload's, sized for runs of
@@ -447,6 +456,7 @@ root = "scripts/tracker/classics"
 srcs = ["sieve.c"]
 link = true
 run = true
+bench_sized = ["sieve"]
 
 [[program]]
 name = "qsort"
@@ -489,6 +499,7 @@ srcs = ["wc.c"]
 link = true
 run = true
 stdin = "scripts/tracker/classics/wc.input"
+bench_sized = ["wc"]
 
 [[program]]
 name = "strrev"
@@ -500,6 +511,7 @@ srcs = ["strrev.c"]
 link = true
 run = true
 args = ["hello", "lean-cc"]
+bench_sized = ["strrev"]
 
 # The only-blocker demos (docs/TRACKER.md, Unblockers): small programs of
 # our own, each written to be refused by lean-cc for its `witness` alone,
@@ -527,6 +539,7 @@ root = "scripts/tracker/classics"
 srcs = ["times.c"]
 link = true
 run = true
+bench_sized = ["times"]
 
 [[program]]
 name = "fizzbuzz"
@@ -537,6 +550,7 @@ root = "scripts/tracker/classics"
 srcs = ["fizzbuzz.c"]
 link = true
 run = true
+bench_sized = ["fizzbuzz"]
 
 [[program]]
 name = "roman"
@@ -547,6 +561,7 @@ root = "scripts/tracker/classics"
 srcs = ["roman.c"]
 link = true
 run = true
+bench_sized = ["roman"]
 
 [[program]]
 name = "listsort"
@@ -564,6 +579,7 @@ root = "scripts/tracker/classics"
 srcs = ["cells.c"]
 link = true
 run = true
+bench_sized = ["cells"]
 
 [[program]]
 name = "mandel"
@@ -574,6 +590,7 @@ root = "scripts/tracker/classics"
 srcs = ["mandel.c"]
 link = true
 run = true
+bench_sized = ["mandel"]
 
 [[program]]
 name = "dsum"
@@ -584,6 +601,7 @@ root = "scripts/tracker/classics"
 srcs = ["dsum.c"]
 link = true
 run = true
+bench_sized = ["dsum"]
 
 [[program]]
 name = "dnorm"
@@ -594,6 +612,7 @@ root = "scripts/tracker/classics"
 srcs = ["dnorm.c"]
 link = true
 run = true
+bench_sized = ["dnorm"]
 
 [[program]]
 name = "dprint"
@@ -604,6 +623,7 @@ root = "scripts/tracker/classics"
 srcs = ["dprint.c"]
 link = true
 run = true
+bench_sized = ["dprint"]
 
 [[program]]
 name = "dfold"
@@ -647,6 +667,7 @@ root = "scripts/tracker/classics"
 srcs = ["arena.c"]
 link = true
 run = true
+bench_sized = ["arena"]
 
 [[program]]
 name = "bytes"
@@ -695,6 +716,7 @@ root = "scripts/tracker/classics"
 srcs = ["trace-va.c"]
 link = true
 run = true
+bench_sized = ["trace-va"]
 
 [[program]]
 name = "vsum"
@@ -716,6 +738,7 @@ root = "scripts/tracker/classics"
 srcs = ["heapsort.c"]
 link = true
 run = true
+bench_sized = ["heapsort"]
 
 [[program]]
 name = "inssort"
@@ -851,6 +874,7 @@ root = "scripts/tracker/classics"
 srcs = ["lcg.c"]
 link = true
 run = true
+bench_sized = ["lcg"]
 
 [[program]]
 name = "utoa"
@@ -883,6 +907,7 @@ root = "scripts/tracker/classics"
 srcs = ["endian.c"]
 link = true
 run = true
+bench_sized = ["endian"]
 
 [[program]]
 name = "wordbytes"
@@ -904,6 +929,7 @@ root = "scripts/tracker/classics"
 srcs = ["digits.c"]
 link = true
 run = true
+bench_sized = ["digits"]
 
 [[program]]
 name = "cursor"
@@ -925,6 +951,7 @@ root = "scripts/tracker/classics"
 srcs = ["ptrdiff.c"]
 link = true
 run = true
+bench_sized = ["ptrdiff"]
 
 [[program]]
 name = "revcast"
@@ -935,6 +962,7 @@ root = "scripts/tracker/classics"
 srcs = ["revcast.c"]
 link = true
 run = true
+bench_sized = ["revcast"]
 
 [[program]]
 name = "rgb"
@@ -945,6 +973,7 @@ root = "scripts/tracker/classics"
 srcs = ["rgb.c"]
 link = true
 run = true
+bench_sized = ["rgb"]
 
 [[program]]
 name = "words"
@@ -955,6 +984,7 @@ root = "scripts/tracker/classics"
 srcs = ["words.c"]
 link = true
 run = true
+bench_sized = ["words"]
 
 [[program]]
 name = "records"
@@ -965,6 +995,7 @@ root = "scripts/tracker/classics"
 srcs = ["records.c"]
 link = true
 run = true
+bench_sized = ["records"]
 
 [[program]]
 name = "popcount"
@@ -1028,6 +1059,7 @@ root = "scripts/tracker/classics"
 srcs = ["crc32.c"]
 link = true
 run = true
+bench_sized = ["crc32"]
 
 [[program]]
 name = "crc32-g3"

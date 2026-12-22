@@ -14,10 +14,11 @@ of `g`'s symbol (`AtomR.sym`), and that block, a function block, is the
 block of the definition of that symbol, if any (`FunBlocks`). So the
 definition C enters is the one the unit's own declaration of `g` names,
 when that declaration is a definition (`callTarget`'s first part).
-Otherwise the declaration is prototyped (`Slice.checkFunction`: a
-function without a prototype is one the unit defines), and so is the
-call (`Slice.unprotoCallOk`), and the definition C enters, in another
-unit, may have a prototype or not (an external old-style definition).
+Otherwise the declaration is prototyped, and so is the call, or both
+are without a prototype and the call passes no argument
+(`Slice.checkFunction`, `Slice.unprotoDeclOk`, `Slice.unprotoCallOk`),
+and the definition C enters, in another unit, may have a prototype or
+not (an external old-style definition).
 For a definition of the unit without a prototype, the call's type is
 checked against the type it is entered at (`Slice.CallDefOK`'s second branch, from
 `Slice.unprotoCallOk`); `CallDefOK`'s first branch gives only the two
@@ -28,10 +29,12 @@ by `SimCall.call_reach` and `lc_of_c`), not from `CallDefOK`, and so
 does the agreement of a prototyped call with another unit's old-style
 definition (`C.ArgsOK`, 6.5.2.2p9 and 6.7.6.3p15, against its
 parameters' passed types; `SimCall.lc_of_c`). A call
-reaching the environment is through a prototype: `callTarget` gives
-that an environment block means the declaration has no body, and
+reaching the environment is through a prototype or passes no argument
+through a type without one and with no parameter list: `callTarget`
+gives that an environment block means the declaration has no body, and
 `SimCall.call_reach` combines that with `CallDefOK` to get
-`fty.prototyped = true`.
+`fty.prototyped = true ∨ (fty.prototyped = false ∧ fty.params = [] ∧
+args = #[])`.
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -227,9 +230,8 @@ end
 
 /-- A call C makes is checked against its callee's declaration in the
 unit (`Typed.calleeCompat`, `Slice.unprotoCallOk`). -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem call_callee {fl : Bool} {ps : List Ast.Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvAt fl false ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+theorem call_callee {vo : Bool} {fl : Bool} {ps : List Ast.Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
+    (hinv : InvAt fl vo ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
     ∃ P, ps[a.unit]? = some P ∧ Typed.calleeCompat (actY P a) fty fn = true ∧
       Slice.unprotoCallOk P.functions fn fty cargs = true := by
   obtain ⟨hx, -⟩ := hinv.typed

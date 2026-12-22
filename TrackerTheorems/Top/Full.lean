@@ -85,7 +85,7 @@ theorem symsAt_of_imageStart {os : List Compile.Opts} (hmain : (⟨none, "main"�
   rw [hc] at hm'; cases hm'
   obtain ⟨b, hb⟩ := List.getElem?_of_mem hmain
   obtain ⟨blk, hblk, -, -, -, -⟩ := hm.blocks b _ hb
-  have hsh : blk.shared = true := (hm.sharedIff b blk hblk).2 (.sym hb rfl)
+  have hsh : blk.shared = true := (hm.sharedIff b blk hblk).2 (.sym hb rfl (Linked.loaderDataOf_nil rfl _))
   have hrev := hm.revealed b blk hblk
   rw [hsh] at hrev
   obtain ⟨a, ha⟩ := Option.isSome_iff_exists.1 hrev
