@@ -39,9 +39,10 @@ theorem compile_correct_single (fm : FloatModel) {P : Prog} {globalAddr : String
     (f₀ : Flat.FMem) (hmem : ∀ a, byte s₀.data.dmem a = f₀ a) :
     Refines (X64.lts ((Linked.single out.code out.externs exps Codegen.envRet).toImage st)) (.wait s₀ [])
       (Flat.lts fm P L) (.wait [] f₀ st.top) := by
-  obtain ⟨hlo, hhi⟩ := single_code out.code out.externs exps Codegen.envRet st
+  have hcd := single_code out.code out.externs exps Codegen.envRet st
   exact compile_correct fm hc _ (single_exe out.code out.externs exps Codegen.envRet) (fun _ => rfl) hexp rfl
-    ⟨by rw [hlo]; exact Nat.le_refl _, by rw [hhi]; exact Nat.le_refl _⟩ hguard
+    ⟨(l.start.toBitVec.toNat, l.start.toBitVec.toNat + Kraken.Program.size out.code),
+      by rw [hcd]; exact List.mem_singleton_self _, Nat.le_refl _, Nat.le_refl _⟩ hguard
     (single_readOnly out.code out.externs exps Codegen.envRet st) L hov hsl hga s₀ hload f₀ hmem
 
 /-- **The spike, end to end, for the unit as a linked program**
@@ -58,9 +59,10 @@ theorem spike_correct_single (fm : FloatModel) {P : Prog} {globalAddr : String �
     (hinit : Bridge.InitRel (ConstProp.transfProg fm P) genv L m₀ f₀ st.top ta) :
     Refines (X64.lts ((Linked.single out.code out.externs exps Codegen.envRet).toImage st)) (.wait s₀ [])
       (Spike.lts fm P genv) (.wait [] m₀) := by
-  obtain ⟨hlo, hhi⟩ := single_code out.code out.externs exps Codegen.envRet st
+  have hcd := single_code out.code out.externs exps Codegen.envRet st
   exact EndToEnd.spike_correct fm hc _ (single_exe out.code out.externs exps Codegen.envRet) (fun _ => rfl) hexp rfl
-    ⟨by rw [hlo]; exact Nat.le_refl _, by rw [hhi]; exact Nat.le_refl _⟩ hguard
+    ⟨(l.start.toBitVec.toNat, l.start.toBitVec.toNat + Kraken.Program.size out.code),
+      by rw [hcd]; exact List.mem_singleton_self _, Nat.le_refl _, Nat.le_refl _⟩ hguard
     (single_readOnly out.code out.externs exps Codegen.envRet st) L hov hsl hga s₀ hload f₀ hmem genv m₀ ta hinit
 
 end VerifiedCC.Spike.LinkedSingle

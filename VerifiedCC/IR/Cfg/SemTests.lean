@@ -323,6 +323,20 @@ def gVa : Func := { gFn with va := some (0, C.vaGpEnd, 0) }
 
 def unitGVa : Unit := { unitG with funcs := [gVa] }
 
+/-- `g` as `void g(int, ...)`: one named `int` parameter, slot 0, and
+the offsets past it, `gp_offset` 8, `fp_offset` 48, overflow offset 0
+(`fvaFixed`). -/
+def slotI : SlotDecl := { id := 0, size := 4, align := 4 }
+
+def gVaI : Func :=
+  { gFn with
+    va := some (8, C.vaGpEnd, 0)
+    slots := [slotI]
+    params := [(0, .cint)]
+    sig := { voidSig with params := [.cint] } }
+
+def unitGVaI : Unit := { unitG with funcs := [gVaI] }
+
 /-- The layout of `g(5)`'s variadic argument. -/
 def layG : List C.VaSlot :=
   match C.vaLayout LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0 (C.vaArgsOf 0 [.int .int] [.int 5]) with
@@ -382,7 +396,7 @@ parameters, here none), with the `int` 5 at offset 0 of the register
 save area. -/
 theorem call_va_enters (E : EnvSpec) :
     ∃ m'', Step R [unitGVa] E []
-      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with vaTys := [.int .int] }
+      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with params := [.cint], vaTys := [.int .int], va := true }
         [⟨.cint, .const 5⟩])] (.ret none) callerG [] memGH) none
       (.run [] (.ret none) { Act.start 0 gVa (fun _ => none) [2, 3] with va := some ⟨2, 3, 0, C.vaGpEnd, 0⟩ }
         [.internal none [] (.ret none) callerG] m'') ∧
@@ -391,9 +405,188 @@ theorem call_va_enters (E : EnvSpec) :
       (C.vaArgsOf 0 [.int .int] [.int 5]) = some (layG, 0) := rfl
   refine ⟨_, .call (.internal (p := .blk 1 0) (b := 1) (vs := [.int 5]) (u := 0) (sym := "g") (fn := gVa)
     (eb := blkRet none) (σ := fun _ => none) (bs := []) (m' := memGH) ?_ rfl rfl rfl rfl rfl rfl
-    (by simp [SigFits, gVa, gFn, voidSig]) (by simp [Val.Indet]) .nil (.va hlay vaAlloc_consistent) rfl), ?_⟩
+    ⟨by simp [gVa, gFn, voidSig], rfl, rfl, rfl, .cons (fun _ _ hk hch => by
+      simp (config := {decide := true}) [C.vaClass, C.vaWords, C.scalarSize, C.chunkOf,
+        LeanCFrontend.Target.x86_64_linux] at hk hch
+      subst_vars; exact ⟨rfl, rfl⟩) .nil, rfl⟩
+    (by simp [Val.Indet]) .nil (.va hlay vaAlloc_consistent) rfl), ?_⟩
   · decide
   · decide
+
+/-- **A call with another number of named parameters is undefined**
+(varargs-defs 1a-ii, `SigFits`): `gVa` is `void g(...)`, and a call
+through `void g(int, ...)` passing 5 and 6 has one trailing argument for
+two trailing parameters (`VaTysFit`), so it has no silent step but a
+refusal for want of a placement (`placeRefused`, to an external block): the call
+is `callUB`, as in C (C17 6.5.2.2p9 with 6.7.6.3p15). -/
+theorem call_va_named_mismatch (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (body : List Inst)
+    (term : Term) (stk : List Frame) (m : Mem) (s' : State) (hs' : s' ≠ .refused) :
+    ¬ CallStep R [unitGVa] log a dst f { voidSig with params := [.cint, .cint], vaTys := [.int .int], va := true }
+      [⟨.cint, .const 5⟩, ⟨.cint, .const 6⟩] body term stk m none s' := by
+  intro h
+  cases h with
+  | placeRefused => exact hs' rfl
+  | internal _ _ _ _ _ _ hf hs =>
+    have hfn : ∀ u sym fn, funcIn [unitGVa] u sym = some fn → fn = gVa := by
+      intro u sym fn hfn
+      unfold funcIn at hfn
+      rcases u with _ | u
+      · simp only [List.getElem?_cons_zero, unitGVa, List.find?] at hfn
+        split at hfn <;> cases hfn; rfl
+      · simp at hfn
+    cases hfn _ _ _ hf
+    obtain ⟨-, -, -, -, hv, -⟩ := hs
+    cases hv with
+    | cons _ hv => cases hv
+
+/-- `memGH` with `gVaI`'s parameter (block 2) allocated. -/
+def memGI : Mem × BlockId :=
+  memGH.alloc slotI.size slotI.align (gVaI.tables.declTy 0 slotI.type) (.object true) .unit false
+
+theorem memGI_consistent : ∃ pl, Mem.Consistent memGI.1 pl := by
+  refine ⟨_, consistent_fin _ 3 (by decide) rfl (fun b hb => ?_) (fun b blk hb => ?_)⟩
+  · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 3 ≤ x) => show x ≠ 0 by omega) b hb
+    have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 3 ≤ x) => show x ≠ 1 by omega) b hb
+    have h₂ : b ≠ 2 := (fun x : Nat => fun (_ : 3 ≤ x) => show x ≠ 2 by omega) b hb
+    simp [memGI, memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂]
+  · by_cases h₀ : b = 0
+    · subst h₀; simp [memGI, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₁ : b = 1
+    · subst h₁; simp [memGI, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₂ : b = 2
+    · subst h₂; simp [memGI, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    simp [memGI, memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂] at hb
+
+/-- **The control: a call through the variadic prototype enters**
+(`SigFits`, `BindParams`, `VaEntry.va`): `g(5)` through
+`void g(int, ...)` binds 5 to slot 0 and enters `gVaI` with its
+variadic frame, so the refusal below is the signature's, not the
+fixture's. -/
+theorem call_va_named_enters (E : EnvSpec) :
+    ∃ a' m'', Step R [unitGVaI] E []
+      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with params := [.cint], va := true }
+        [⟨.cint, .const 5⟩])] (.ret none) callerG [] memGH) none
+      (.run [] (.ret none) a' [.internal none [] (.ret none) callerG] m'') ∧
+      a'.fn = gVaI ∧ a'.va.isSome = true := by
+  obtain ⟨pl, hpl⟩ := memGI_consistent
+  have hb2 : memGI.1.blocks 2 = some _ := rfl
+  have hal : Mem.Aligned memGI.1 (.blk 2 0) 4 := fun pl' hc => by
+    have h := (hc.1.1 2 _ hb2).1
+    simp only [Mem.locOf]
+    exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_of_mod_eq_zero h) (Nat.dvd_zero 4))
+  have hbind : BindParams gVaI 0 (fun _ => none) memGH gVaI.params [.int 5] _ _ [2] :=
+    .cons (d := slotI) rfl ⟨pl, hpl⟩ (.mk (.blk hb2 rfl rfl (by decide) hal) hb2 rfl) .nil
+  refine ⟨_, _, .call (.internal (p := .blk 1 0) (b := 1) (vs := [.int 5]) (u := 0) (sym := "g") (fn := gVaI)
+    (eb := blkRet none) ?_ rfl rfl rfl rfl rfl rfl
+    ⟨by simp [gVaI, gFn, voidSig], rfl, rfl, rfl, .nil, rfl⟩
+    (by simp [Val.Indet]) hbind (.va (lay := []) (osz := 0) rfl ?_) rfl), rfl, rfl⟩
+  · decide
+  · refine ⟨_, consistent_fin _ 5 (by decide) rfl (fun b hb => ?_) (fun b blk hb => ?_)⟩
+    · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 5 ≤ x) => show x ≠ 0 by omega) b hb
+      have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 5 ≤ x) => show x ≠ 1 by omega) b hb
+      have h₂ : b ≠ 2 := (fun x : Nat => fun (_ : 5 ≤ x) => show x ≠ 2 by omega) b hb
+      have h₃ : b ≠ 3 := (fun x : Nat => fun (_ : 5 ≤ x) => show x ≠ 3 by omega) b hb
+      have h₄ : b ≠ 4 := (fun x : Nat => fun (_ : 5 ≤ x) => show x ≠ 4 by omega) b hb
+      simp [vaAlloc, memGI, memGH, Mem.alloc, Mem.update, Mem.empty, Mem.commit, h₀, h₁, h₂, h₃, h₄]
+    · by_cases h₀ : b = 0
+      · subst h₀; simp [vaAlloc, memGI, memGH, Mem.alloc, Mem.update, Mem.empty, Mem.commit] at hb; subst hb; decide
+      by_cases h₁ : b = 1
+      · subst h₁; simp [vaAlloc, memGI, memGH, Mem.alloc, Mem.update, Mem.empty, Mem.commit] at hb; subst hb; decide
+      by_cases h₂ : b = 2
+      · subst h₂; simp [vaAlloc, memGI, memGH, Mem.alloc, Mem.update, Mem.empty, Mem.commit] at hb; subst hb; decide
+      by_cases h₃ : b = 3
+      · subst h₃; simp [vaAlloc, memGI, memGH, Mem.alloc, Mem.update, Mem.empty, Mem.commit] at hb; subst hb; decide
+      by_cases h₄ : b = 4
+      · subst h₄; simp [vaAlloc, memGI, memGH, Mem.alloc, Mem.update, Mem.empty, Mem.commit] at hb; subst hb; decide
+      simp [vaAlloc, memGI, memGH, Mem.alloc, Mem.update, Mem.empty, Mem.commit, h₀, h₁, h₂, h₃, h₄] at hb
+
+/-- **A call through a type that is not variadic is undefined**
+(varargs-defs 1a-ii, `SigFits`, C17 6.5.2.2p9 with 6.7.6.3p15): `gVaI`
+is `void g(int, ...)`, and a call through `void g(int)` (`Sig.va`
+false, the lowering's mark of a call through a variadic prototype)
+passing 5 has no silent step but a refusal for want of a placement
+(`placeRefused`): the call is `callUB`. Only that mark
+differs from the control `call_va_named_enters`. -/
+theorem call_va_not_variadic (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (body : List Inst)
+    (term : Term) (stk : List Frame) (m : Mem) (s' : State) (hs' : s' ≠ .refused) :
+    ¬ CallStep R [unitGVaI] log a dst f { voidSig with params := [.cint] }
+      [⟨.cint, .const 5⟩] body term stk m none s' := by
+  intro h
+  cases h with
+  | placeRefused => exact hs' rfl
+  | internal _ _ _ _ _ _ hf hs =>
+    have hfn : ∀ u sym fn, funcIn [unitGVaI] u sym = some fn → fn = gVaI := by
+      intro u sym fn hfn
+      unfold funcIn at hfn
+      rcases u with _ | u
+      · simp only [List.getElem?_cons_zero, unitGVaI, List.find?] at hfn
+        split at hfn <;> cases hfn; rfl
+      · simp at hfn
+    cases hfn _ _ _ hf
+    obtain ⟨-, -, -, -, -, hv⟩ := hs
+    cases hv
+
+/-- **A direct call of `g` whose signature `gVaI` does not fit is
+undefined** (`Step.callUB`): with `g` the unit's function `gVaI`, every
+`CallStep` of the call is ruled out, the internal one by `SigFits` and
+the external one by `g`'s block, a function of the units. -/
+theorem call_gVaI_ub (E : EnvSpec) (sig : Sig) (args : List AExpr)
+    (hs : ¬ SigFits gVaI.va gVaI.sig sig) :
+    Step R [unitGVaI] E [] (.run [.op (.call none (.direct ⟨"g", false⟩) sig args)] (.ret none) callerG [] memGH)
+      none .wrong := by
+  refine .callUB ?_
+  rintro ⟨l, s, h⟩
+  have hc : calleeVal R (callerG.ctx [unitGVaI]) callerG.temps (.direct ⟨"g", false⟩) = some (.ptr (.blk 1 0)) := by
+    decide
+  cases h with
+  | internal hc' _ hn hb _ _ hf hs' =>
+    have hfn : ∀ u sym fn, funcIn [unitGVaI] u sym = some fn → fn = gVaI := by
+      intro u sym fn hfn
+      unfold funcIn at hfn
+      rcases u with _ | u
+      · simp only [List.getElem?_cons_zero, unitGVaI, List.find?] at hfn
+        split at hfn <;> cases hfn; rfl
+      · simp at hfn
+    cases hfn _ _ _ hf
+    exact hs hs'
+  | placeRefused hc' _ hn hb _ hk =>
+    rw [hc] at hc'; cases hc'
+    have hn1 : memGH.norm (.blk 1 0) = .blk 1 0 := by decide
+    rw [hn1] at hn; cases hn
+    simp [memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb
+    cases hk
+  | external hc' _ hn hb _ hk =>
+    rw [hc] at hc'; cases hc'
+    have hn1 : memGH.norm (.blk 1 0) = .blk 1 0 := by decide
+    rw [hn1] at hn; cases hn
+    simp [memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb
+    cases hk
+
+/-- **A call with another number of named parameters reaches `callUB`**
+(C17 6.5.2.2p9 with 6.7.6.3p15): `g(5, 6)` through `void g(int, int, ...)`
+against `gVaI`, `void g(int, ...)`: the call's second named parameter is
+the definition's first trailing one, which the call's type does not
+record (`VaTysFit`), so the call is undefined. The control
+`call_va_named_enters` enters `gVaI` through `void g(int, ...)`. -/
+theorem call_va_named_mismatch_ub (E : EnvSpec) :
+    Step R [unitGVaI] E []
+      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with params := [.cint, .cint], va := true }
+        [⟨.cint, .const 5⟩, ⟨.cint, .const 6⟩])] (.ret none) callerG [] memGH) none .wrong :=
+  call_gVaI_ub E _ _ fun h => by
+    obtain ⟨-, -, -, -, hv, -⟩ := h
+    cases hv
+
+/-- **A call through a type that is not variadic reaches `callUB`**
+(C17 6.5.2.2p9 with 6.7.6.3p15): `g(5)` through `void g(int)` against
+`gVaI`, `void g(int, ...)`; only the mark `Sig.va` differs from the
+control `call_va_named_enters`. -/
+theorem call_va_not_variadic_ub (E : EnvSpec) :
+    Step R [unitGVaI] E []
+      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with params := [.cint] } [⟨.cint, .const 5⟩])]
+        (.ret none) callerG [] memGH) none .wrong :=
+  call_gVaI_ub E _ _ fun h => by
+    obtain ⟨-, -, -, -, -, hv⟩ := h
+    cases hv
 
 /-- A call to a function of the environment is an `extCall` event. -/
 theorem call_external_event :
@@ -1528,5 +1721,38 @@ theorem dynAlloc_fresh_across_callback :
   obtain ⟨a₁, a₂, m₂, a₃, a₄, m₄, h₀, h₁, h₂, h₃, h₄, h₅, h₆, h₇, h₈, -, -, ha⟩ := callback_steps
   exact ⟨_, _, _, _, _, _, .step (lstep h₀) (.step (lstep h₁) (.step (lstep h₂) (.step (lstep h₃) (.step (lstep h₄)
     (.step (lstep h₅) (.step (lstep h₆) (.step (lstep h₇) (.refl _)))))))), h₈, rfl, rfl, ha⟩
+
+/-! ### A variadic function's offsets are its parameters' (`Bridge.ProgOk.vaFix`) -/
+
+/-- `void g(...)` records the offsets of no parameter, `(0, vaGpEnd, 0)`:
+it meets `vaFix`. -/
+example : ∀ v, gVa.va = some v → v = fvaFixed gVa.params := by
+  intro v h
+  simp only [gVa, Option.some.injEq] at h
+  subst h; decide
+
+/-- `void g(int, ...)` with the offsets of its `int`, `(8, vaGpEnd, 0)`,
+meets it. -/
+example : ∀ v, ({ gVaI with va := some (8, C.vaGpEnd, 0) } : Func).va = some v → v = fvaFixed gVaI.params := by
+  intro v h
+  simp only [Option.some.injEq] at h
+  subst h; decide
+
+/-- A hand-built function whose SSE offset is below the INTEGER
+registers' bytes (`fp = 32 < vaGpEnd`), so that a vector slot would meet
+an INTEGER one, fails `vaFix`; emission's check of the same offsets
+refuses the unit (`Backend.X64.EmitTests.unitChecks_vaFixed`). -/
+def gVaBad : Func := { gVaI with va := some (8, 32, 0) }
+
+example : ¬ ∀ v, gVaBad.va = some v → v = fvaFixed gVaBad.params :=
+  fun h => absurd (h _ rfl) (by decide)
+
+/-- So does every such function: no parameters' offsets have an SSE
+offset below `vaGpEnd` (`IR.fvaFixed_fp`). -/
+example (fn : Func) (gp fp o : Nat) (hv : fn.va = some (gp, fp, o)) (hfp : fp < C.vaGpEnd) :
+    ¬ ∀ v, fn.va = some v → v = fvaFixed fn.params := fun h => by
+  have := fvaFixed_fp fn.params
+  rw [← h _ hv] at this
+  exact absurd this (Nat.not_le.2 hfp)
 
 end VerifiedCC.IR.Cfg.SemTests

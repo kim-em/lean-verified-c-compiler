@@ -10,6 +10,8 @@ import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolCases
 import VerifiedCC.C.SemTestsLostFrag
 import VerifiedCC.C.SemTestsVolBits
+import VerifiedCC.Proof.Lower.ExprOverflow
+import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Proof.Lower.DesigAcc
 
 /-!
@@ -135,7 +137,7 @@ theorem lc_load_unrelated_block :
 /-- **The fact is kept through C's load**, as a combined operation's
 store uses its load's witness (`MidHAt.step`, `compStage_stuck`). -/
 example : IR.NoVolHit mem2 1 4 4 :=
-  (mem2_local.hit 4 4).keep (VolKeep.loadV (.other (fun _ h => by cases h) plain_load))
+  (mem2_local.hit 4 4).keep (VolKeep.loadV (Mem.LoadV.ofNonChar plain_load (fun _ h => by cases h)))
 
 /-! ### The initialisations of a local, beside a volatile global
 
@@ -194,7 +196,8 @@ theorem lc_nload_stuck :
   | load he hl hnv =>
     have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval G (ρpq (.blk 0 4) (.blk 0 4)) = some (.ptr (.blk 0 4)) := by decide
     rw [hq] at he; cases he
-    cases hl with
+    obtain ⟨_, _, hl₀⟩ := Mem.LoadV.toLoad hl
+    cases hl₀ with
     | mk hr _ _ => cases hr; exact nload_hits hnv
 
 /-- ... only on the hit: in `memN`, the same bytes not volatile, it
@@ -203,8 +206,8 @@ theorem lc_nload_memN_steps :
     InstrStep G (ρpq (.blk 0 4) (.blk 0 4)) (.load (t := .cint) ⟨3⟩ (.temp ⟨1⟩) 4 (readKind T intTy)) memN
       ((ρpq (.blk 0 4) (.blk 0 4)).set ⟨.cint, ⟨3⟩⟩ (.int 7)) memN :=
   .load (q := .blk 0 4) (by decide)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl
-      (.int (exposeInts _ [7, 0, 0, 0]) rfl))
+    (Mem.LoadV.ofNonChar (.mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl
+      (.int (exposeInts _ [7, 0, 0, 0]) rfl)) (fun _ h => by cases h))
     (LocalNoVol.hit (b := 0) (fun blk h => by
       simp only [memN, ↓reduceIte, Option.some.injEq] at h; subst h
       exact Block.not_volatileAt_of_volFree (by decide +kernel)) 4 4)
@@ -683,6 +686,130 @@ example : IR.NoVolHit (mB.update 0 (Mem.setBytes (vb 4 (compT 1)) 0 [.int 5])) 0
 
 end
 
+/-! ### `ovf_tail`'s store, hitting a volatile byte (coordinator ruling D3)
+
+The concrete instance of the overflow builtin's store at `ovf_tail`:
+`__builtin_add_overflow(1, 2, p)` with `int *p` (a typed node of a
+function whose object is `p`, `Typed.node'`; of the slice,
+`NodeInSlice`; lowered in the context `LowerTests.ctxP`), `p` (slot 0, block 1 in the activation `ap`, `atom`) pointing at
+`v[1]` of `volatile int v[2]` (block 0 of `mem 8 seven vI2`). The lowered
+code is `Overflow.sets`'s `set`s, here all run (`OvfDone` of every
+temporary from 1, the value of `p` in temporary 0), then the store of the
+result through `p`: an ordinary store, stuck on the hit (`NoVolHit`).
+C's store is the ordinary access `OrdAccess.scalar` of `v[1]`'s bytes,
+whose `NoVolHit` the stuck branch of `ovf_tail` takes from
+`NodeEnv.volAcc` (ExprOverflow.lean, `VolAccAt.here`): here it hits, and
+the redex is undefined (`RedUB.volObj`), so `VolAccAt`'s premise
+`¬ RedUB` fails and the fact holds of this access. Every premise of
+`ovf_tail` but `NodeEnv` is instantiated (`ovf_witness`); `NodeEnv`, of
+the invariant, is a hypothesis (the witness is not built under `InvAt`). -/
+
+namespace Ovf
+
+open VerifiedCC.IR.Lc.LowerTests (readP ctxPv ctxP intPtrTy pos0)
+
+def i1 : Ast.Expr := .mk (.intConst 1) intTy .rvalue pos0
+def i2 : Ast.Expr := .mk (.intConst 2) intTy .rvalue pos0
+def boolTy : QualType := .mk (.int .bool) {} none
+def args : Array Ast.Expr := ⟨[i1, i2, readP]⟩
+def node : ExprNode := .builtin (.overflow .add) args "__builtin_add_overflow" false
+
+/-- The builtin with its operands evaluated: 1, 2 and `p = &v[1]`. -/
+def red : RExpr := .op node boolTy [.val (.int 1) [], .val (.int 2) [], .val (.ptr (.blk 0 4)) []]
+
+/-- The lowered operands: the constants, and `p`'s value in temporary 0. -/
+def ea : Expr (.int .b32 true) := constOf .b32 true 1
+def eb : Expr (.int .b32 true) := constOf .b32 true 2
+def ep : Expr .ptr := .temp ⟨0⟩
+
+/-- The lowered activation: `p` (`ctxP`'s slot 0) in block 1. -/
+def Gp : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 1 else none }
+
+/-- A C activation whose local `p` is block 1. -/
+def ap : Act :=
+  { unit := 0, fn := default, body := default, locals := fun x => if x = "p" then some 1 else none, va := none }
+
+/-- `Gp`'s slots are `ap`'s locals, so `NodeEnv ctxP Gp L ap`'s
+`AtomR` holds with `p` bound (round 2 P2: with no slot for `p`, it
+forced `p` unbound). -/
+theorem atom : AtomR ctxP Gp L ap where
+  T := rfl
+  LT := rfl
+  slot x s h := by
+    simp only [ctxP] at h
+    split at h
+    · subst_vars; cases h; rfl
+    · cases h
+  sym g ln h := by cases h
+  str s _ h := by
+    simp only [ctxP] at h
+    obtain ⟨i, hi, -⟩ := by simpa using h
+    exact absurd hi (by simp [show (default : Program).strings = #[] from rfl])
+
+/-- The temporaries: `p` in 0, the `set`s' values from 1. -/
+def ρw : Cfg.Temps := fun x => if x.2.idx = 0 then .ptr (.blk 0 4) else .int (ovfVal .add 1 2 .b32 true (x.2.idx - 1))
+
+theorem typed : Frontend.Typed.node' ctxPv boolTy node false = true := by decide
+
+theorem inSlice : C.NodeInSlice L.target node boolTy := ⟨_, _, rfl, rfl, rfl⟩
+
+theorem target : C.ovfTarget args.toList = some (.int, intTy) := rfl
+
+theorem sty : styOf? ctxP.T intTy.ty false = some (.int .b32 true) := rfl
+
+theorem align : C.alignOf ctxP.T intTy.ty = some 4 := rfl
+
+/-- `Overflow.sets`'s output, every `set` run. -/
+theorem tail : ∃ es, Overflow.sets .add ea eb .b32 true 1 = some es ∧
+    OvfTail Gp ρw .add 1 2 (.blk 0 4) 0 1 ea eb ep .b32 true es (ovfLen .add) ∧
+    [Lc.Stmt.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)] =
+      Overflow.setsFrom (1 + ovfLen .add) (es.drop (ovfLen .add)) ++
+        [.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)] := by
+  refine ⟨_, rfl, ⟨rfl, by omega, Nat.le_refl _, ?_, ?_, ?_, rfl, rfl, rfl, by unfold In64 M64; omega, by unfold In64 M64; omega, ?_⟩, rfl⟩
+  · exact ReadsBelow.const
+  · exact ReadsBelow.const
+  · intro q hq; simp only [ep, Expr.temps, List.mem_singleton] at hq; subst hq; decide
+  · intro j hj
+    simp [ρw]
+
+/-- The lowered store through `p` is stuck: `v[1]`'s bytes are volatile. -/
+theorem store_stuck : CodeStuck Gp ρw (mem 8 seven vI2)
+    (.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)) := by
+  refine ⟨rfl, ?_⟩
+  rintro ⟨_, _, h⟩
+  cases h with
+  | store he _ hs hnv =>
+    have hq : ep.eval Gp ρw = some (.ptr (.blk 0 4)) := rfl
+    rw [hq] at he; cases he
+    cases hs with
+    | mk hr _ _ _ => cases hr; exact nload_hits hnv
+
+/-- C's store is the ordinary access of `v[1]`'s bytes ... -/
+theorem ord (a : Act) : OrdAccess ⟨L, a⟩ red (mem 8 seven vI2) 0 4 4 :=
+  .scalar (c := .int 4 true) (al := 4) rfl rfl rfl (resolve4 (Nat.le_refl _)) (by vslice)
+
+/-- ... which hits a volatile byte, and the redex is undefined. -/
+theorem ub (a : Act) : RedUB ⟨L, a⟩ red (mem 8 seven vI2) :=
+  .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
+    (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel)) (by vslice)
+
+/-- **`VolAccAt`'s fact holds of the store** (its premise `¬ RedUB`
+fails), though the store hits. -/
+theorem volAcc_here (a : Act) :
+    (∀ b off n, OrdAccess ⟨L, a⟩ red (mem 8 seven vI2) b off n → ¬ RedUB ⟨L, a⟩ red (mem 8 seven vI2) →
+      IR.NoVolHit (mem 8 seven vI2) b off n) ∧
+    OrdAccess ⟨L, a⟩ red (mem 8 seven vI2) 0 4 4 ∧ ¬ IR.NoVolHit (mem 8 seven vI2) 0 4 4 :=
+  ⟨fun _ _ _ _ hu => (hu (ub a)).elim, ord a, nload_hits⟩
+
+/-- **The instance of `ovf_tail`**: every premise but the invariant's
+`NodeEnv` is this example's, and its stuck branch makes the redex go
+wrong. -/
+theorem ovf_witness {a : Act} (henv : NodeEnv ctxP Gp L a red (mem 8 seven vI2)) :
+    Wrongs L a red (mem 8 seven vI2) := by
+  obtain ⟨es, -, hot, hc⟩ := tail
+  exact (ovf_tail (Y := ctxPv) henv inSlice typed target sty align hot hc).2 store_stuck
+
+end Ovf
 
 /-! ### A concrete `VolAccAt`, from the designation invariant
 

@@ -241,7 +241,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   have hsall : RStar (srcL ps) a e m (K₁ h') m :=
     hs.trans (((hsf.ctx hmid).trans (by simpa using hsa)).ctx hK₁)
   have hmh : MRAt X.E (a'.ctx us) a'.temps m fl h' n₀
-      [.instr (.call dst f { sig' with vaTys := vaTysOf fty cargs } args)] r₀ n₀' := by
+      [.instr (.call dst f { sig' with vaTys := vaTysOf fty cargs, va := vaCallOf fty } args)] r₀ n₀' := by
     have hcal' : MCalleeAt X.E (a'.ctx us) a'.temps m fl (.val vp fpf) n₀ [] f n₁ := .val hvp hrf hn₀₁
     have hargs' := hmargs a'.temps m (AgreeBelow.refl _)
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
@@ -262,7 +262,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   obtain ⟨cc, ll, hsrc⟩ := hsrc
   refine .inr ⟨K₁ h', m, fn, cargs, fty, gen, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,
-    argList_abi (call_argList hsrc) hvo, argFits_of hpw, hAt.T ▸ sigOf?_call hsig _, rfl, ?_, hco, ?_, hV, ?_⟩
+    argList_abi (call_argList hsrc) hvo, argFits_of hpw, hAt.T ▸ sigOf?_call hsig _ _, rfl, rfl, ?_, hco, ?_, hV, ?_⟩
   · intro fn' cargs' fty' gen' ty' kids' x e'' hp hd
     obtain ⟨h1, -⟩ := hgood.2 _ _ x _ _ (hK₁ h' x) hp hready ⟨_, _, _, _, _, _, rfl, hd⟩
     simp only [h', C.RExpr.op.injEq, ExprNode.call.injEq] at h1

@@ -221,6 +221,7 @@ decreasing_by unfold shrinkMax at *; omega
 def prologueCfi (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) : List (Item X86Asm.x86_64) :=
   growCfi 8 (c.fr.size - 8) ++
   c.fr.saves.flatMap (fun (r, o) => krItems (stRsp (c.fr.rspOff o) r) ++ [.cfi (.offset (dwarfReg r) (-(o : Int)))]) ++
+  krItems (vaSpill c) ++
   krItems ((paramSrcs params fl).flatMap (paramMove c)) ++
   krItems ((stackParams params fl).zipIdx.flatMap fun ((w, v), j) => stackParamMove c w v (c.fr.size + 8 * j))
 
@@ -687,6 +688,15 @@ def callArgsOk : Mx.Instr → Bool
         args.all (fun x => sseWidthOk x.flt x.w) && ret.all (fun p => sseWidthOk p.2.1 p.1)
   | _ => true
 
+/-- A variadic function's initial offsets (`Mx.Func.va`: the cursors past
+its named parameters in the register save area and the overflow area)
+are the ones its parameters' types give (`IR.fvaFix` from `(0,
+vaGpEnd, 0)`, as `IR.fvaFixed`), which are where the caller's moves
+(`argMoves`, `sseMoves`, `stackArgs`) and the prologue's spill
+(`vaSpill`) put the trailing arguments. -/
+def vaFixedOk (f : Mx.Func) : Bool :=
+  f.va.all fun v => v == IR.fvaFix 0 C.vaGpEnd 0 f.sig.params
+
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
 (`Proof/Emit/EmitChecks.lean`): every function has at most 22 INTEGER parameters (six in the argument
 registers, the rest on the stack) and eight SSE ones, in registers
@@ -705,12 +715,14 @@ parameters' widths and classes and has its result's width and class
 (`callDeclared`, by `Mx.argKey`, `Mx.styKey`, `Mx.retKey`), every entry of `u.decls` has parameters that
 fit (`regsFit`) (for a compiled unit, `Lower.unit` keeps the
 declarations the unit uses, and `Bounds.check` bounds each), and every
-defined object's alignment is a power of two (`globalAlignOk`). Each
+defined object's alignment is a power of two (`globalAlignOk`), and
+every variadic function's initial offsets are those of its named
+parameters' types (`vaFixedOk`). Each
 failure is an internal error. `Emit.total` and `Emit.total'` take
 `unitChecks` as a premise; `Main.total_intake` proves it of the
 compiled units (`unitChecks_of_lower`). -/
 def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
-  u.funcs.all (fun f => regsFit f.pflt &&
+  u.funcs.all (fun f => regsFit f.pflt && vaFixedOk f &&
     f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&
   (sections.all fun s => s.dirs.all dirPlaceable) &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all callArgsOk) &&

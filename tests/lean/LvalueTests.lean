@@ -192,7 +192,7 @@ theorem f_assign {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} 
     (hbx : a.locals "x" = some bx) (hdx : declVol ⟨L, a⟩ (.local "x") = false)
     (hx : cellVal m bx 8 true 8 = some v) :
     Exec L E log (fun st => st = .stmt .null k a stk
-        (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.Spike.AByte.int)))
+        (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.C.AByte.int)))
       (.stmt (.expr fAsg) k a stk m) := by
   have hl := pb_loc (c := 60) hu hbp hd hp hblk hal hobj hin
   have hr : pureVal ⟨L, a⟩ m (rdPtr "x" tLong 67) = some v := by
@@ -206,9 +206,9 @@ theorem f_assign {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} 
 /-- What `p->b = x;` leaves: `p->b` is `x` (a `long` holds any `long`),
 and `p->a`, 8 bytes before, is as it was. -/
 example {off : Nat} {v : Int} (hs : SlotAt m b (off + 8) 8 8) (hv : -2 ^ 63 ≤ v ∧ v < 2 ^ 63) :
-    cellValAt (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.Spike.AByte.int)) b (off + 8) 8 true 8 =
+    cellValAt (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.C.AByte.int)) b (off + 8) 8 true 8 =
       some v ∧
-    cellValAt (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.Spike.AByte.int)) b off 4 true 4 =
+    cellValAt (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.C.AByte.int)) b off 4 true 4 =
       cellValAt m b off 4 true 4 := by
   refine ⟨?_, cellValAt_setMem_disjoint (.inl (by omega))⟩
   rw [cellValAt_setMem_self hs.readAt, wrapInt_signed (by simpa using hv.1) (by simpa using hv.2) (by decide)]

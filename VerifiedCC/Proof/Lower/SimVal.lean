@@ -257,6 +257,20 @@ theorem decode_bool_int {m m' : C.Mem} {bs : List C.AByte} {v : C.Val} (h : C.Me
     rwa [intOfBytes_byte] at this
   | indet h₁ h₂ he hi => exact .indet (by simp) (by simp) he hi
 
+theorem intBytes_single {m : C.Mem} {x : C.AByte} {ints : List (BitVec 8)} (h : m.intBytes [x] = some ints) :
+    ∃ y, ints = [y] := by
+  unfold C.Mem.intBytes at h
+  cases hx : m.intByte x <;> simp [hx] at h
+  exact ⟨_, h.symm⟩
+
+theorem load_bool_val {m m' : C.Mem} {al p b off} {v : C.Val} (h : m.Load .bool al p b off m' v) :
+    v = .undef ∨ ∃ y : BitVec 8, v = .int y.toNat ∧ y.toNat ≤ 1 := by
+  cases h with
+  | mk _ _ hd =>
+    cases hd with
+    | bool _ _ hle => exact .inr ⟨_, rfl, hle⟩
+    | indet => exact .inl rfl
+
 theorem load_bool_int {m m' : C.Mem} {al p b off} {v : C.Val} (h : m.Load .bool al p b off m' v) :
     m.Load (.int 1 false) al p b off m' v := by
   cases h with
@@ -271,11 +285,11 @@ theorem ChunkR.loadAt {T : Target} {q : QualType} {c : C.Chunk} {t : Sty} {al' :
     (hl : m.LoadV c al p b off m' v) : IR.LoadAt (readKind T q) m (Cfg.chunkOf t) al p b off m' v := by
   rcases h with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact readKind_loadAt hacc hl
-  · have hf : readKind T q = .plain := by unfold readKind; rw [hacc]
+  · have hf : readKind T q = .plain := by unfold readKind; rw [hacc]; rfl
     rw [hf]
-    exact load_bool_int (hl.load_of_nonChar (by intro _ e; cases e))
+    exact load_bool_int (hl.load_of_nonPick rfl)
   · have hf : readKind T q = .fnPtr := by unfold readKind; rw [hacc]
     rw [hf]
-    exact hl.load_of_nonChar (by intro _ e; cases e)
+    exact hl.load_of_nonPick rfl
 
 end VerifiedCC.Proof.Lower

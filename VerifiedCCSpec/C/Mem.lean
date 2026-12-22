@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.Spike.Mem
+import VerifiedCCSpec.C.Ptr
 import LeanCFrontend.Ast.Types
 import VerifiedCCSpec.C.Layout
 
@@ -12,7 +12,8 @@ import VerifiedCCSpec.C.Layout
 This is the memory model fixed by the milestone-2 spike
 (`VerifiedCCSpec/Spike/Mem.lean`, `docs/design/MEMORY-SPIKE.md`), generalised
 for C (`docs/C-SEMANTICS.md`, *Memory*). Pointer values (`Ptr`) and
-abstract bytes (`AByte`) are the spike's, unchanged. What changes:
+abstract bytes (`AByte`) are copies of the spike's (`C/Ptr.lean`).
+What changes:
 
 * **Per-block alignment.** A block records its own alignment (the
   frontend gives each object's), instead of the spike's uniform 8. The
@@ -44,8 +45,6 @@ uninitialised-read rule) is the spike's, transcribed.
 -/
 
 namespace VerifiedCC.C
-
-export VerifiedCC.Spike (BlockId Ptr AByte PlaceCon)
 
 /-- What a block is. -/
 inductive BlockKind where
@@ -118,7 +117,8 @@ structure Block where
   any read does (`LoadChar.regLike`), whichever member's lvalue names the
   byte (C-SEMANTICS.md `c17-146`), where a byte stored as `.undef` in a
   block with `regLike = false` yields an unspecified byte
-  (`LoadChar.pick`); a byte holding anything else (a pointer's
+  (`LoadChar.pick`; for a wide read, `Chunk.wide`, as `LoadV.wide` and
+  `LoadV.other` have it); a byte holding anything else (a pointer's
   fragment, `intByte`) is read as `Load` reads it. The default, `false`, is the more
   defined side (docs/design/CHOICE-ORACLE.md, section 9, the
   indeterminate-read fix). -/
@@ -241,6 +241,32 @@ def Chunk.size : Chunk → Nat
 /-- A character-sized chunk: reading an indeterminate byte through it
 yields an indeterminate value rather than a partly indeterminate one. -/
 def Chunk.isByte (c : Chunk) : Bool := c.size == 1
+
+/-- A chunk of more than one byte every bit pattern of which is a value
+of its type on the target: an integer type other than a character type
+(`.int n s` with `n > 1`, `__int128` among them; an enumerated type has
+no chunk yet, `chunkOf`, and an access through its compatible integer
+type uses that type's), with no padding bits and
+no trap representation (C17 6.2.6.2p1, p2: two's complement, the sign
+bit and value bits only), and `float`, `double` and their complex types
+(binary32 and binary64: every pattern a value, a NaN included,
+docs/design/FLOATS.md, F1; 6.2.5p13 for the complex types' two parts).
+A read at such a chunk of an indeterminate byte of an object that is not
+`register`-like picks the byte (`LoadV.wide`), as a character read does
+(`LoadChar.pick`): C17 gives the value read an unspecified value
+(6.2.6.1p5, 3.19.3). `_Bool` (a byte other than 0 or 1 is a non-value
+representation) and the pointer chunks are not wide. -/
+def Chunk.wide : Chunk → Bool
+  | .int n _ => decide (1 < n)
+  | .flt _ | .cplx _ => true
+  | .bool | .ptr | .fnPtr => false
+
+/-- A chunk whose read picks its indeterminate bytes in an object that is
+not `register`-like (`LoadV`): a character's (`LoadChar.pick`) or a
+wide one (`Chunk.wide`, `LoadV.wide`). -/
+def Chunk.picks : Chunk → Bool
+  | .int n _ => decide (1 ≤ n)
+  | c => c.wide
 
 /-- Values. -/
 inductive Val where
@@ -890,6 +916,15 @@ def setBytes (blk : Block) (off : Nat) (bs : List AByte) : Block :=
   { blk with contents := fun j =>
       if off ≤ j ∧ j < off + bs.length then bs.getD (j - off) .undef else blk.contents j }
 
+/-- The bytes `bs` with each indeterminate one (`.undef`) replaced by the
+byte of `xs` at its position (a pick, `LoadV.wide`, `PickAt`); the
+others, a pointer's fragment among them, kept. -/
+def fillUndef : List AByte → List (BitVec 8) → List AByte
+  | .undef :: bs, x :: xs => .int x :: fillUndef bs xs
+  | b :: bs, _ :: xs => b :: fillUndef bs xs
+  | bs, [] => bs
+  | [], _ => []
+
 /-- Prepare each pointer fragment in `bs` for a read as integer bytes,
 by `LivePtr` of its normalised pointer: `fragLive` takes a `PtrToInt`
 step (reading a pointer's representation as integers exposes it, TS
@@ -1106,33 +1141,74 @@ inductive LoadChar (m : Mem) (s : Bool) (al : Nat) (p : Ptr) : BlockId → Nat �
       blk.regLike = false → blk.contents off = .undef →
       LoadChar m s al p b off (m'.update b (setBytes blk off [.int x])) (.int (intOfBytes s [x]))
 
-/-- The pick of the byte at offset `off` of block `b` as `x`, as a
-character read makes it (`LoadChar.pick`): a byte whose current
-contents are `.undef` (`LoadChar`'s indeterminate byte) of an object
-that is not `register`-like. It checks no access: its callers
-(`RedUB.picked`, `RevealPick.pick`) ask for the redex's own character
-read of the byte (`RedReadsChar`, which resolves it). `RedUB.picked`
-is witnessed by one pick that leaves the redex no step (`c += INT_MAX`
-picked as 1), as `RedUB.placed` is by one placement; showing it does not
-apply means considering every pick of the byte the redex reads. -/
-inductive PickAt (m : Mem) (b off : Nat) (x : BitVec 8) : Mem → Prop
-  | mk {blk} : m.blocks b = some blk → blk.alive → blk.regLike = false → blk.contents off = .undef →
-      PickAt m b off x (m.update b (setBytes blk off [.int x]))
+/-- The pick of the bytes `[off, off + xs.length)` of block `b` as `xs`,
+as a character read (`LoadChar.pick`) or a wide read (`LoadV.wide`)
+makes it: each byte whose current contents are `.undef` (an
+indeterminate byte; there is one at least) is written as the byte of
+`xs` at its position, the others kept, in an object that is not
+`register`-like. It checks no
+access: its callers (`RedUB.picked`, `RevealPick.pick`) ask for the
+redex's own read of the bytes (`RedReadsPick`, which resolves them).
+`RedUB.picked` is witnessed by one pick that leaves the redex no step
+(`c += INT_MAX` picked as 1), as `RedUB.placed` is by one placement;
+showing it does not apply means considering every pick of the bytes the
+redex reads. -/
+inductive PickAt (m : Mem) (b off : Nat) (xs : List (BitVec 8)) : Mem → Prop
+  | mk {blk} : m.blocks b = some blk → blk.alive → blk.regLike = false →
+      (∃ i, i < xs.length ∧ blk.contents (off + i) = .undef) →
+      PickAt m b off xs (m.update b (setBytes blk off (fillUndef (getBytes blk off xs.length) xs)))
 
 /-- A scalar read at chunk `c`: a character read (`LoadChar`) for a
-one-byte integer chunk (the character types', `chunkOf`), `Load`
-otherwise. -/
+one-byte integer chunk (the character types', `chunkOf`); for a wide
+chunk (`Chunk.wide`) of bytes of which one at least is indeterminate, in
+an object that is not `register`-like, a pick (`wide`); `Load`
+otherwise.
+
+`wide` is `LoadChar.pick` for the bytes of a wider read: each byte whose
+current contents are `.undef` (never written, or since made so, as
+`LoadChar` lists) is given an unspecified byte, chosen here and written
+back (`PickAt`), and the bytes are then read as `Load` reads them (a
+pointer's fragment exposed, `ExposeFrags`; the read before the pick, as
+`Load` makes it, checks the access as `LoadChar.pick`'s does): C17 6.2.6.1p5, 3.19.3, as
+`Chunk.wide` gives it (these types have no trap representation on this
+target, so the read of an object holding an indeterminate value is not
+undefined, and gives an unspecified value: any completion of the
+`.undef` bytes, the bytes written being kept; determinate when the
+pointer fragments kept resolve).
+Chosen once and then kept, as for a character read: later reads of the
+bytes, of any width, agree, and a copy copies the bytes picked
+(`c17-145`, the stable choice; a deferred read-modify-write,
+`Red.defer`, puts back the bytes before the redex over its pending
+store's range until the store fires). A wide read of a `register`-like
+object (6.3.2.1p2, `Block.regLike`) with an indeterminate byte in range
+reads as `mixed` (`other`), whose later use that needs
+a determinate value goes `wrong` (`c17-2`); so do bytes none of which is
+`.undef` that still read as `mixed` (a fragment of a pointer to no
+block, as `LoadChar.undef` has it for a character read). At a wide chunk
+`other` gives an indeterminate value (`Val.Indet`: `.undef` or `mixed`)
+only in these cases. -/
 inductive LoadV (m : Mem) : Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
   | char {s al p b off m' v} : LoadChar m s al p b off m' v → LoadV m (.int 1 s) al p b off m' v
-  | other {c al p b off m' v} : (∀ s, c ≠ .int 1 s) → Load m c al p b off m' v → LoadV m c al p b off m' v
+  | wide {c al p b off m₁ v₁ xs m₀ m' v} : c.wide = true → Load m c al p b off m₁ v₁ → xs.length = c.size →
+      PickAt m b off xs m₀ → Load m₀ c al p b off m' v → LoadV m c al p b off m' v
+  | other {c al p b off m' v} : (∀ s, c ≠ .int 1 s) → Load m c al p b off m' v →
+      (c.wide = true → v.Indet → ∃ blk, m.blocks b = some blk ∧
+        (blk.regLike = true ∨ ∀ i, i < c.size → blk.contents (off + i) ≠ .undef)) →
+      LoadV m c al p b off m' v
 
-/-- A `Load` of a value other than `.undef` is a `LoadV`: only an
-indeterminate character read can pick. -/
+/-- A `Load` of a value other than `.undef` and not partly indeterminate
+is a `LoadV`: only an indeterminate read can pick. -/
 theorem LoadV.ofLoad {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
-    (h : Load m c al p b off m' v) (hv : v ≠ .undef) : LoadV m c al p b off m' v := by
+    (h : Load m c al p b off m' v) (hv : v ≠ .undef) (hm : ∀ bs, v ≠ .mixed bs := by simp) :
+    LoadV m c al p b off m' v := by
   by_cases hc : ∃ s, c = .int 1 s
   · obtain ⟨s, rfl⟩ := hc; exact .char (.load h hv)
-  · exact .other (fun s e => hc ⟨s, e⟩) h
+  · refine .other (fun s e => hc ⟨s, e⟩) h ?_
+    intros
+    cases v with
+    | undef => exact absurd rfl hv
+    | mixed bs => exact absurd rfl (hm bs)
+    | _ => simp_all [Val.Indet]
 
 /-- A `LoadV` makes the checks of a `Load`: every read resolves to a
 live object and decodes its bytes. -/
@@ -1140,6 +1216,7 @@ theorem LoadV.toLoad {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
     (h : LoadV m c al p b off m' v) : ∃ m₀ v₀, Load m c al p b off m₀ v₀ := by
   cases h with
   | char h => cases h <;> exact ⟨_, _, ‹_›⟩
+  | wide _ h => exact ⟨_, _, h⟩
   | other _ h => exact ⟨_, _, h⟩
 
 /-- Store (C11 6.5.16.1p2). The object must be writable (C11 6.7.3p6). -/

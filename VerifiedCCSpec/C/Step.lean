@@ -1420,7 +1420,7 @@ trace; the object is not exposed by it), and the value as an ABI value.
 
 * `load`: the lvalue conversion of a volatile lvalue loads as `Red.load`
   does (`Mem.LoadV`: the value stored, with its provenance; the bytes do
-  not change, but for a character read's pick, `Mem.LoadChar`; dead, out of bounds, misaligned or empty provenance is
+  not change, but for a pick, a character read's, `Mem.LoadChar`, or a wide read's, `Mem.LoadV.wide`; dead, out of bounds, misaligned or empty provenance is
   undefined, `Step.volUB`; so is an unsettled side effect on the object
   in the designator's evaluation, `WriteClash`, C17 6.5p2), and the event
   has the value as an ABI value
@@ -1428,8 +1428,8 @@ trace; the object is not exposed by it), and the value as an ABI value.
   by factors unknown to the implementation (6.7.3p7: memory-mapped
   devices, other threads, signal handlers) are outside the model: a read
   decodes the object's current modelled bytes, whatever wrote them
-  (`Mem.LoadV`; a character read's pick of an indeterminate byte writes
-  it back, `Mem.LoadChar.pick`) (docs/PROFILE.md, *Volatile*;
+  (`Mem.LoadV`; a pick of an indeterminate byte writes it back,
+  `Mem.LoadChar.pick`, `Mem.LoadV.wide`) (docs/PROFILE.md, *Volatile*;
   docs/TRUST.md). A load that still
   produces an indeterminate value, or a pointer to a dead object, has no
   ABI value and is undefined (an explicit restriction, as for

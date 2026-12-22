@@ -301,7 +301,7 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
       obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
-      simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+      simp only [Mem.norm, VerifiedCC.C.Ptr.blk.injEq] at hn
       obtain ⟨rfl, -⟩ := hn
       simp only [fMem, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb
@@ -532,7 +532,7 @@ theorem dangling_arg_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk :
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
       obtain ⟨⟨rfl, -⟩, -⟩ := hv
-      simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+      simp only [Mem.norm, VerifiedCC.C.Ptr.blk.injEq] at hn
       obtain ⟨rfl, -⟩ := hn
       simp [dangMem] at hb
       subst hb

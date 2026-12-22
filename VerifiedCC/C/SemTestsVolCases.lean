@@ -155,7 +155,12 @@ theorem vol_fnptr_add_not_ub (a : Act) : ¬ RedUB ⟨L, a⟩ ipgR (mem 8 seven S
     · exact hs
   | volAgg ha _ _ hc =>
     simp only [accessed, ipgR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; cases hc
-  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
+  | picked hrm hc hpk =>
+    obtain ⟨_, _, _, _, ht, ha, -, -, hres⟩ := hc; cases ht; cases ha
+    have hres' : Mem.Resolve _ (.blk 0 4) _ _ _ _ := hres
+    cases hres'
+    obtain ⟨-, i, -, hu⟩ := hrm.pickAt rfl hpk
+    simp only [SemTestsVolatile.blk, seven] at hu; split at hu <;> cases hu
   | _ => (try cases ‹BFRedex _ _›) <;>
     simp_all [NullptrRedex, bfAccessed, vaAccessed, ipgR, RExpr.done]
 

@@ -380,20 +380,6 @@ theorem access_notFn {T : Target} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {
       cases qt <;> simp_all [C.chunkOf, isFnPtr]
   · cases hacc
 
-theorem intBytes_single {m : C.Mem} {x : C.AByte} {ints : List (BitVec 8)} (h : m.intBytes [x] = some ints) :
-    ∃ y, ints = [y] := by
-  unfold C.Mem.intBytes at h
-  cases hx : m.intByte x <;> simp [hx] at h
-  exact ⟨_, h.symm⟩
-
-theorem load_bool_val {m m' : C.Mem} {al p b off} {v : C.Val} (h : m.Load .bool al p b off m' v) :
-    v = .undef ∨ ∃ y : BitVec 8, v = .int y.toNat ∧ y.toNat ≤ 1 := by
-  cases h with
-  | mk _ _ hd =>
-    cases hd with
-    | bool _ _ hle => exact .inr ⟨_, rfl, hle⟩
-    | indet => exact .inl rfl
-
 /-- **A `_Bool` load**: the lowered load of the unsigned byte is C's
 `_Bool` load where the byte is 0 or 1, or indeterminate. Where it is
 neither, C's load is undefined (C17 6.2.6.1p5): with the addresses the
@@ -405,7 +391,7 @@ theorem step_loadBool {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
     (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp (.int .b8 false)) pa al (readKind L.target e.ty)) m ρ' m') :
     CUm L a G ρ' (.op (.conv .lvalue e cf fe rp) ty [k]) m m' (some ⟨.int .b8 false, .temp ⟨n₁⟩⟩) := by
-  have hf : readKind L.target e.ty = .plain := by unfold readKind; rw [hacc]
+  have hf : readKind L.target e.ty = .plain := by unfold readKind; rw [hacc]; rfl
   rw [hf] at h
   cases h with
   | @load _ _ _ _ _ _ q b off _ v hp hl =>
@@ -426,7 +412,7 @@ theorem step_loadBool {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.
         by_cases hle : y.toNat ≤ 1
         · have hd' := C.Mem.Decode.bool he hi hle
           rw [← intOfBytes_byte] at hd'
-          exact CUm.red (.load hv hacc (.other (by simp) (.mk hres hb hd')) hc) hok
+          exact CUm.red (.load hv hacc (.ofNonPick (.mk hres hb hd') rfl) hc) hok
         · obtain ⟨hmore, hdet⟩ := load_placed hw hpos hL
           refine .inr ⟨id, _, m, IsCtx.id, .refl .., .inl (.inr (.placed hmore hin ?_))⟩
           refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m₂ hred hnp => ?_)
@@ -435,7 +421,7 @@ theorem step_loadBool {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.
           | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
           | load _ hacc' hl₂ _ =>
             rw [hacc] at hacc'; cases hacc'
-            replace hl₂ := hl₂.load_of_nonChar (by intro _ e; cases e)
+            replace hl₂ := hl₂.load_of_nonPick rfl
             obtain ⟨-, -, -, rfl⟩ := hdet _ _ _ _ (load_bool_int hl₂)
             rcases load_bool_val hl₂ with h₀ | ⟨z, hz, hz'⟩
             · cases h₀
@@ -445,7 +431,7 @@ theorem step_loadBool {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.
           | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
           | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
       | indet h₁ h₂ he hi =>
-        exact CUm.red (.load hv hacc (.other (by simp) (.mk hres hb (.indet (by simp) (by simp) he hi))) hc) hok
+        exact CUm.red (.load hv hacc (.ofNonPick (.mk hres hb (.indet (by simp) (by simp) he hi)) rfl) hc) hok
 
 section
 variable (hA : AtomR X G L a)

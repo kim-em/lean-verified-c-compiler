@@ -1,24 +1,48 @@
-BASE: gcc14-gcc-O1 (gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7); flags -O1)
-NEW:  gcc14-gcc-O0 (gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7); flags -O0)
+BASE: run-all-gcc-O1 (gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7); flags -O1)
+NEW:  run-all-gcc-O0 (gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7); flags -O0)
 ratio = NEW / BASE; summary = geometric mean
 
 workload                  base s     new s   ratio  notes
-coremark                 13.9406   43.2828   3.105  > 2x
-embench-md5sum            0.4663    0.8990   1.928
-embench-tarfind           0.3663    0.2940   0.802
-embench-depthconv         0.3951    1.4116   3.573  > 2x
-bg-nbody                  0.4445    0.9650   2.171  > 2x
-bg-fannkuchredux          0.1696    0.3323   1.959
-bg-spectralnorm           0.4220    0.4704   1.115
-bg-mandelbrot             0.5243    1.4946   2.851  > 2x
-bg-fasta                  0.3970    0.4502   1.134
-bg-binarytrees            0.2602    0.2827   1.086
-sqlite-speedtest1         0.5951    1.2100   2.033  > 2x
-lua-tables                0.3617    0.6450   1.783
-lua-objects               0.6698    1.4489   2.163  > 2x
-fib                       0.4603    0.5175   1.124  not in the targets
-hanoi                     0.4113    0.6199   1.507  not in the targets
-runtime geomean                              1.810  over 13 workloads (the targets' suite); worst 3.573
+coremark                 14.2243   44.7855   3.149  noisy (spread 3%/98%); > 2x
+embench-md5sum            0.4768    0.9437   1.979  noisy (spread 4%/5%)
+embench-tarfind           0.3841    0.3116   0.811  noisy (spread 5%/8%)
+embench-depthconv         0.4251    1.4567   3.427  noisy (spread 6%/3%); > 2x
+bg-nbody                  0.4705    0.9922   2.109  > 2x
+bg-fannkuchredux          0.1776    0.3330   1.875  noisy (spread 6%/1%)
+bg-spectralnorm           0.4268    0.4757   1.115
+bg-mandelbrot             0.5338    1.5047   2.819  > 2x
+bg-fasta                  0.4204    0.4688   1.115
+bg-binarytrees            0.2662    0.2895   1.088  noisy (spread 5%/2%)
+sqlite-speedtest1         0.6686    1.2474   1.866
+lua-tables                0.3836    0.6677   1.740  noisy (spread 6%/3%)
+lua-objects               0.6779    1.4896   2.197  > 2x
+fib                       0.4891    0.5248   1.073  not in the targets
+hanoi                     0.4442    0.6275   1.413  noisy (spread 9%/2%); not in the targets
+collatz                   0.0138    0.0193   1.396  not in the targets
+isqrt                     0.0236    0.0334   1.420  noisy (spread 1%/23%); not in the targets
+gcdkr                     0.0192    0.0283   1.472  noisy (spread 3%/10%); not in the targets
+listsort                  0.0033    0.0042   1.258  not in the targets
+bytes                     0.0019    0.0045   2.391  noisy (spread 17%/177%); > 2x; not in the targets
+bcon-md5                  0.4220    0.9517   2.255  noisy (spread 10%/3%); > 2x; not in the targets
+bcon-sha1                 0.4137    0.8745   2.114  > 2x; not in the targets
+bcon-sha256               0.4487    0.8067   1.798  not in the targets
+bcon-md2                  0.4601    0.8197   1.782  not in the targets
+bcon-arcfour              0.4241    0.6297   1.485  noisy (spread 3%/7%); not in the targets
+bcon-base64               0.4016    0.6211   1.546  not in the targets
+bcon-rot13                0.4018    1.3902   3.459  > 2x; not in the targets
+bcon-aes                  0.4364    1.5232   3.490  > 2x; not in the targets
+bcon-blowfish             0.4515    0.6015   1.332  noisy (spread 10%/0%); not in the targets
+wjcrypt-aes               0.4292    0.6328   1.474  not in the targets
+wjcrypt-aes-modes         0.4145    0.7003   1.689  not in the targets
+wjcrypt-md5               0.3864    0.7635   1.976  not in the targets
+wjcrypt-rc4               0.4105    0.7283   1.774  noisy (spread 6%/3%); not in the targets
+wjcrypt-sha256            0.3981    0.8260   2.075  noisy (spread 4%/6%); > 2x; not in the targets
+wjcrypt-sha512            0.3845    0.7361   1.914  not in the targets
+tiny-aes                  0.4187    1.8994   4.537  > 2x; not in the targets
+amosnier-sha256           0.3956    1.6205   4.096  > 2x; not in the targets
+branchless-utf8           0.3913    0.8635   2.207  > 2x; not in the targets
+zlib-adler32              0.4007    1.0832   2.703  > 2x; not in the targets
+runtime geomean                              1.785  over 13 workloads (the targets' suite); worst 3.427
 
 code size (one entry per distinct build):
 workload                 exe.load_memsz         exe.text       exe.rodata         obj.text       obj.rodata
@@ -36,6 +60,34 @@ sqlite-speedtest1                 1.350            1.480            0.994       
 lua-tables                        1.446            1.644            1.076            1.657            1.013
 fib                               0.985            1.096            1.000            1.251                -  (not in the targets)
 hanoi                             0.984            1.069            1.000            1.140                -  (not in the targets)
+collatz                           1.023            1.067            1.000            1.186                -  (not in the targets)
+isqrt                             0.975            0.963            1.000            0.997                -  (not in the targets)
+gcdkr                             1.018            1.075            1.000            1.183                -  (not in the targets)
+listsort                          1.040            1.112            1.000            1.195                -  (not in the targets)
+bytes                             0.961            0.920            1.000            0.920            1.000  (not in the targets)
+bcon-md5                          1.039            1.713            1.016            1.803            1.101  (not in the targets)
+bcon-sha1                         1.020            1.427            1.075            1.513            1.091  (not in the targets)
+bcon-sha256                       1.023            1.568            1.007            1.681            1.038  (not in the targets)
+bcon-md2                          1.016            1.412            1.008            1.520            1.045  (not in the targets)
+bcon-arcfour                      1.013            1.910            1.108            2.290            1.170  (not in the targets)
+bcon-base64                       1.009            1.692            1.095            1.819            1.106  (not in the targets)
+bcon-rot13                        1.012            1.830            1.081            2.209            1.099  (not in the targets)
+bcon-aes                          1.033            1.362            0.994            1.377            0.997  (not in the targets)
+bcon-blowfish                     1.055            1.933            1.025            2.008            1.029  (not in the targets)
+wjcrypt-aes                       1.043            1.757            0.998            1.815            0.998  (not in the targets)
+wjcrypt-aes-modes                 1.020            1.567            0.998            1.603            0.999  (not in the targets)
+wjcrypt-md5                       1.037            1.472            1.016            1.496            1.101  (not in the targets)
+wjcrypt-rc4                       1.013            1.794            1.085            2.136            1.106  (not in the targets)
+wjcrypt-sha256                    1.019            1.402            1.007            1.465            1.038  (not in the targets)
+wjcrypt-sha512                    1.035            1.631            1.003            1.705            1.018  (not in the targets)
+tiny-aes                          1.034            2.235            0.988            2.412            0.987  (not in the targets)
+amosnier-sha256                   1.021            1.468            1.007            1.580            1.038  (not in the targets)
+branchless-utf8                   1.003            1.825            1.048            1.991            1.066  (not in the targets)
+zlib-adler32                      1.030            1.612            1.182            1.681            1.128  (not in the targets)
 geomean (targets)                 1.145            1.349            1.009            1.471            1.023
 
-compile time sqlite3.c: base 9.179s new 3.215s ratio 0.350; peak RSS 353668 / 288684 KiB
+compile time sqlite3.c: base 10.267s new 3.725s ratio 0.363; peak RSS 354316 / 288736 KiB
+
+warning: BASE was measured on a host that was not idle; not protocol-grade
+
+warning: NEW was measured on a host that was not idle; not protocol-grade

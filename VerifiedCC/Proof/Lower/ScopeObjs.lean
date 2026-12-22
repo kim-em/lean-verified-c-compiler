@@ -194,10 +194,10 @@ theorem funBack_load {m m' : Mem} {c al p b off v} (h : m.Load c al p b off m' v
   | mk _ _ hd => exact (funBack_commit _ _ _).trans (funBack_decode hd)
 
 theorem funBack_loadV {m m' : Mem} {c al p b off v} (h : m.LoadV c al p b off m' v) : FunBack m m' := by
-  rcases loadV_cases h with ⟨h, -⟩ | ⟨s, m₀, blk, x, rfl, hl, hb, -, hu, rfl, -⟩
+  rcases loadV_frame h with h | ⟨_, _, _, _, hl, hb₀, rfl, -⟩ | ⟨_, _, _, _, _, -, hbw, -, hlw⟩
   · exact funBack_load h
-  · obtain ⟨-, hb₀⟩ := pick_mem hl hb hu
-    exact (funBack_load hl).trans (funBack_update_of hb₀ (by rfl))
+  · exact (funBack_load hl).trans (funBack_update_of hb₀ (by rfl))
+  · exact (funBack_update_of hbw (by rfl)).trans (funBack_load hlw)
 
 theorem funBack_store {m m' : Mem} {c al p v b off} (h : m.Store c al p v b off m') : FunBack m m' := by
   cases h with
@@ -315,7 +315,7 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
     exact (funBack_vaListGetFp hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_loadV hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
-  | fincDec _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
+  | fincDec _ _ _ hl _ hs _ => exact (funBack_loadV hl).trans (funBack_store hs)
   | intPtrAdd _ _ _ hl _ hc hs _ =>
     exact (funBack_loadV hl).trans ((funBack_commitAdd _ _ _).trans ((funBack_conv hc).trans (funBack_store hs)))
   | loadNullptr _ _ hl => exact funBack_load hl

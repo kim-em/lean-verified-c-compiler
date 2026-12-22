@@ -2222,7 +2222,7 @@ example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
       {log : List VerifiedCC.C.Event} {a : VerifiedCC.C.Act} {m : VerifiedCC.C.Mem} {r : LeanCFrontend.Ast.VarRef}
       {t : LeanCFrontend.Ast.QualType} {lv : LeanCFrontend.SrcPos} {pT : LeanCFrontend.Ast.QualType}
       {lf : LeanCFrontend.SrcPos} {e : LeanCFrontend.Ast.Expr} {fty : LeanCFrontend.Ast.FunType} {gen : Bool}
-      {ty : LeanCFrontend.Ast.QualType} {bf : VerifiedCC.Spike.BlockId} {v : Int} {fpa : VerifiedCC.C.Footprint}
+      {ty : LeanCFrontend.Ast.QualType} {bf : VerifiedCC.C.BlockId} {v : Int} {fpa : VerifiedCC.C.Footprint}
       {c : VerifiedCC.C.ExprCont} {kk : VerifiedCC.C.Cont} {stk : List VerifiedCC.C.Frame} [VerifiedCC.C.EnvSpec.PreTrue E]
       {P : List VerifiedCC.C.Event → Prop} {W Q : VerifiedCC.C.State × List VerifiedCC.C.Event → Prop},
       (∀ (c : VerifiedCC.C.State × List VerifiedCC.C.Event), VerifiedCC.Logic.PutW c → W c) →
@@ -2343,7 +2343,7 @@ example : ∀ {L : VerifiedCC.C.Linked} {a : VerifiedCC.C.Act} {m : VerifiedCC.C
 
 example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
       {log : List VerifiedCC.C.Event} {a : VerifiedCC.C.Act} {I : VerifiedCC.C.Mem → Prop}
-      {R : VerifiedCC.C.Mem → VerifiedCC.C.Mem → Prop} {bg : VerifiedCC.Spike.BlockId} {fty : LeanCFrontend.Ast.FunType}
+      {R : VerifiedCC.C.Mem → VerifiedCC.C.Mem → Prop} {bg : VerifiedCC.C.BlockId} {fty : LeanCFrontend.Ast.FunType}
       {w : VerifiedCC.C.Val},
       VerifiedCC.Logic.CalleeSpecR L E log a I R bg #[] fty [] w →
         ∀ {Q : VerifiedCC.C.State → Prop} {r : VerifiedCC.C.RExpr} {c : VerifiedCC.C.ExprCont} {k : VerifiedCC.C.Cont}
@@ -2361,11 +2361,11 @@ example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
                           ∃ (ty' : LeanCFrontend.Ast.QualType),
                             VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn args fty' gen) ty kids =
                               VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn' #[] fty gen') ty'
-                                [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.Spike.Ptr.blk bg 0)) []]) →
+                                [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.C.Ptr.blk bg 0)) []]) →
                 (∀ (fn : LeanCFrontend.Ast.Expr) (gen : Bool) (ty : LeanCFrontend.Ast.QualType) (e' : VerifiedCC.C.RExpr),
                     VerifiedCC.C.Plug r
                         (VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn #[] fty gen) ty
-                          [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.Spike.Ptr.blk bg 0)) []])
+                          [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.C.Ptr.blk bg 0)) []])
                         (VerifiedCC.C.RExpr.hole []) e' →
                       (∃ (e'' : VerifiedCC.C.RExpr),
                           VerifiedCC.C.PlugRet e' (VerifiedCC.C.RExpr.hole []) (VerifiedCC.C.RExpr.val w []) e'') ∧
@@ -2736,7 +2736,7 @@ lvalue conversion. -/
 def asgTS : Stmt := .expr (.mk (.assign tL (.mk (.conv .lvalue sL false false []) tRec .rvalue (pos 7))) tRec .rvalue (pos 5))
 
 /-- `{3, 5}`'s bytes. -/
-def sBytes : List AByte := ((bytesOfInt 4 3) ++ (bytesOfInt 4 5)).map VerifiedCC.Spike.AByte.int
+def sBytes : List AByte := ((bytesOfInt 4 3) ++ (bytesOfInt 4 5)).map VerifiedCC.C.AByte.int
 def mR₀ : Mem :=
   ((Mem.empty.alloc 8 4 (LR.declTy 0 tRec) (.object true) .unit false).1.alloc 8 4 (LR.declTy 0 tRec)
     (.object true) .unit false).1
