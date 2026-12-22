@@ -655,7 +655,7 @@ above; lifting the position restrictions also needs the frontend to
 agree with GCC on which entity an attribute applies to (a type-position
 one to none).
 
-**Temporarily refused: three GNU folds the frontend gets wrong (#980).**
+**Temporarily refused: two GNU folds the frontend gets wrong (#980).**
 Until lean-c-frontend fixes them, the driver refuses on the source path
 (`--compile-frozen` has no tokens to scan), by a scan of the
 preprocessed tokens (`Driver/GnuFold.lean`, system headers included; its
@@ -663,17 +663,17 @@ docstring gives the exact shapes):
 GNU `__alignof__` of an expression that may designate a function declared
 `aligned` above 1 (`driver.alignof-function`); GNU `__alignof__` of an
 indirection through a cast of an assignment's result
-(`driver.alignof-assign`); and a statement expression whose last block
-item is a declaration GCC skips, after an expression statement, in the
-operand of `sizeof`, an alignof, `typeof` or `_Generic`
-(`driver.stmt-expr-decl`). The pinned frontend folds each to a value
+(`driver.alignof-assign`). The pinned frontend folds each to a value
 other than GCC's (docs/TRUST.md). The scans also refuse some neighbours
 whose value is right, which they cannot tell apart without types and
-scopes (`*(F *)g` with a function typedef `F`, `*(long *)(p = q)`,
-`({ (void)1; typedef int T; })`; the module docstring lists them). TODO: lifted with
-the pin of each fix. Also refused so, from issue #997: a statement
-expression that ends in a GNU attribute statement after an expression
-statement, in the same operands (`sizeof (({ 1L;
+scopes (`*(F *)g` with a function typedef `F`, `*(long *)(p = q)`; the
+module docstring lists them). TODO: lifted with the pin of each fix. A
+third, a statement expression whose last block item is a declaration
+GCC skips after an expression statement (`driver.stmt-expr-decl`), is
+admitted since the pin folds it as GCC does (#1135). Also refused so,
+from issue #997: a statement expression that ends in a GNU attribute
+statement after an expression statement, in the operand of `sizeof`, an
+alignof, `typeof` or `_Generic` (`sizeof (({ 1L;
 __attribute__((fallthrough)); }))` is 8 in the pinned frontend, GCC 1;
 `driver.stmt-expr-attr`).
 
@@ -734,13 +734,23 @@ variadic argument (`sink(1, f)` for an `int sink(int n, ...)`,
 `Slice.checkVaArgs`); fn-ptr F3b-i admits that, with function-pointer
 parameters and results.
 
-**Refused while fn-ptr F3b-ii is open: function types mentioning a
-structure or union** (fn-ptr F3b-i). A function-pointer type whose
-parameters or result hold a pointer to a structure or union, at any
-depth (`int (*)(struct S *)`), is `slice.type` (`Slice.Ty.fnSigOk`),
-also at every node using a member of that type (its structure is in the
-slice, as F3a has it). Not new: F3a refused them as well. F3b-ii admits them with the
-twin-structure refusal (decision-72 case 2, `slice.fnptr-twin`).
+**Refused since fn-ptr F3b-ii: function types naming twin structures
+or unions** (decision-72 case 2). F3b-ii admits function-pointer types
+whose signatures hold pointers to structures and unions, at any depth
+(`int (*)(struct S *)`; F3a and F3b-i refused them all). It refuses
+such a type (`slice.fnptr-twin`) only when an entry it names has a twin
+(`Slice.compTwin`) in the unit (`Slice.checkTwins`), or in another unit
+of the link that the link check does not find compatible with it
+(`CLinkCheck.twinUnitsOK`): another structure or union of one tag and
+kind, whatever its members, or, untagged, one with the same member
+names, offsets and bit-field layouts, sizes and member types not
+compared (`C.CompMatch` asks for one size where C17 6.2.7p1 does not:
+a flexible array member against `char d[8]`). That is a coarse
+over-approximation of the pairs another unit's single type may be
+compatible with: `ldiv_t`- and `lldiv_t`-shaped untagged pairs are refused
+though no type is compatible with both, and two units' differing
+`struct S`, both named in function types, though no third unit declares
+`struct S` incomplete.
 
 **Refused for missing capabilities** (PR #978): a frozen AST document
 that does not declare every capability of the pinned encoding

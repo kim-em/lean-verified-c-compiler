@@ -157,13 +157,12 @@ C source, one trusts:
   `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
   the pointee of a pointer assignment's result, to the outer type's
   alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
-  GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`);
-  and a statement expression whose body ends in a declaration that
-  defines no object (a typedef, `extern int x;`, a prototype, a tag) has
-  type `void`, so that its `sizeof` is 1 (`sizeof (({ 1L; typedef int
-  T; }))`, GCC gives 8, skipping the declaration; a result-type
-  difference, which also changes `__alignof__` and a `_Generic`
-  selection on it; `driver.stmt-expr-decl`). These scans are guards
+  GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`).
+  A third, a statement expression whose body ends in a declaration that
+  defines no object (`sizeof (({ 1L; typedef int T; }))`, which the
+  frontend typed `void` at `a467f1b8`), is folded as GCC does at the
+  current pin `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its
+  refusal (`driver.stmt-expr-decl`) is lifted (#1135). These scans are guards
   outside the verified specification, not a check the theorems rely on:
   for a unit they admit, this bullet's trust in the frontend's
   elaboration stands as before (and the driver's trusted data flow,
@@ -4170,7 +4169,14 @@ which admits no members of these types, the gate refuses any
 declaration of a linked symbol, used or not, whose type reaches a
 structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,
 one walk of each unit's table; `enumOK` names the symbol at fault; the
-intake refuses those of the symbols a unit defines or uses). Of an object's alignment, `C.Linked.WF`
+intake refuses those of the symbols a unit defines or uses). As a
+restriction of the slice too (decision 72, `slice.fnptr-twin`), the gate
+refuses a link in which a unit has a site of the intake's twin refusal
+(`Slice.twinHits`) whose type holds a function type naming a structure
+or union with a twin in another unit (`Slice.compTwin`) that the gate
+does not find compatible with it (`Driver.CLinkCheck.twinUnitsOK`, the
+units' used declarations recomputed by `Slice.defsCheck`; docs/C-SEMANTICS.md,
+*The decision-72 refusals*). Of an object's alignment, `C.Linked.WF`
 and the gate ask only that each declaration's divide the definition's,
 which is what the program needs. They do not check C17 6.7.5p8, that
 the `_Alignas` specifiers of an object's declarations are equivalent
