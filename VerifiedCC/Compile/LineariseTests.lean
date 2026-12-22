@@ -422,7 +422,11 @@ def entryState (f : Lc.Func) (stk : List Cfg.Frame) (m : Mem) : Option Cfg.State
   ((lineariseFunc f).block (lineariseFunc f).entry).map fun eb => .run eb.body eb.term (startAct f) stk m
 
 /-- `int a[n]; { int x = 1; return x; }` with `n = 1`: slot 9 is `a`,
-slot 0 is `x`, whose value is `x0`. -/
+slot 0 is `x`, whose value is `x0`. `a` is modelled as a byte array of
+its size (the byte template, `unsigned char[4]`): the fixture exercises
+allocation and cleanup, as do the other lifetime fixtures below
+(`loopFn`, `zeroFn`, `retFn`, `fallFn`, `gotoFn`), not the element
+type (`lin_const_vla` and `lin_volatile_vla` have typed templates). -/
 def deathFn : Lc.Func :=
   { dynFn (.seq (.dynAlloc 9 n4 [n4]) (.seq (.scope [0] (.seq (.instr set1) (.dynExit [9] (.ret rx0)))) (.dynFree [9])))
     with sig := intSigL }
@@ -454,7 +458,7 @@ theorem lin_death_order (E : EnvSpec) :
 
 /-- `while (1) { int x = 1; int a[n]; use(a, x); break; }` with `n = 1`
 (`use(a, x)` stands in as `x1 := 2`): the `break` is a `dynExit [9]`
-of the `exit` out of the loop. -/
+of the `exit` out of the loop. `a` is a 4-byte byte array (`deathFn`). -/
 def loopFn : Lc.Func :=
   dynFn (.seq (.block (.loop (.scope [0] (.seq (.instr set1) (.seq (.dynAlloc 9 n4 [n4])
     (.seq (.instr set2) (.seq (.dynExit [9] (.exit 1)) (.dynFree [9])))))))) (.ret none))
@@ -496,7 +500,10 @@ theorem lin_loop_merged_free (E : EnvSpec) :
     .op rfl rfl (.set (v := .int 2) (by decide)), .free, .jump (blk := blk [] (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, by decide, by decide, by decide, by decide⟩
 
-/-- Two `int a[0]` arrays (slots 8 and 9). -/
+/-- Two zero-byte arrays (slots 8 and 9), byte arrays of no bytes
+(`unsigned char[0]`, the byte template with `[0]`), each of a one-byte
+block: lifetime fixtures (an `int` zero-byte VLA would be `int a[n][0]`,
+a positive bound over a GNU zero-length row, `Cfg.DynTyTests.dyn_zero_row`). -/
 def zeroFn : Lc.Func :=
   dynFn (.seq (.dynAlloc 8 (sz 0) [sz 0]) (.seq (.dynAlloc 9 (sz 0) [sz 0]) (.seq (.dynExit [9, 8] (.ret none)) (.dynFree [9, 8]))))
 
@@ -599,7 +606,9 @@ undefined in the IR, as in C an access to a volatile object through a
 non-volatile-qualified lvalue is (C17 6.7.3p6, N1570 numbering; p7 in
 N2176): the store's bytes hit volatile bits (`NoVolHit` fails), so the
 ordinary store rule cannot fire and `opUB` takes the step to `.wrong`. -/
--- C's pin: the block's bits are volatile (`C.SemTestsVla.vla_alloc_volatile_bits`).
+-- C's pin: the block's bits are volatile (`C.SemTestsVla.vla_alloc_volatile_bits`). The volatile
+-- accesses to such a block step (`Lc.SemTests.lc_vol_arr_vstore`, `lc_vol_arr_vload`), a plain load
+-- does not (`lc_vol_arr_plain_load_none`).
 theorem lin_volatile_vla (E : EnvSpec) :
     volFn.check = true ∧ volFn.DynScoped ∧
     (lineariseFunc volFn).blocks = [(0, blk [.dynAlloc 6 (sz 8) [sz 2], .op st6] (.ret none [6]))] ∧
@@ -637,7 +646,8 @@ def retCode : List Cfg.Inst :=
    .op (.store (.slot 9) (.const (s := true) (w := .b32) 5) 4), .op (.load x0 (.slot 9) 4 .plain)]
 
 /-- `p = alloca(4); q = alloca(4); int a[2]; int b[2]; { int x;
-b[0] = 5; return b[0]; }`: slots 8 and 9 are `a` and `b`, slot 0 the
+b[0] = 5; return b[0]; }`: slots 8 and 9 are `a` and `b`, modelled as
+8-byte byte arrays (`unsigned char[8]`, `deathFn`), slot 0 the
 fixed-size automatic local `x`. It runs from `mem1`, whose block 0 is an object of
 neither activation, which the return must leave alone. -/
 def retFn : Lc.Func :=
@@ -705,9 +715,9 @@ theorem lin_ret_death_order (E : EnvSpec) :
   · rfl
   · rfl
 
-/-- `int a[n]; ... }` then `p = alloca(4); return;`, with `n = 1`: the
-array's scope ends by falling through (a `dynFree [9]`) before the
-`alloca`, which `DynScoped` asks. -/
+/-- `int a[n]; ... }` then `p = alloca(4); return;`, with `n = 1` (`a` a
+4-byte byte array, `deathFn`): the array's scope ends by falling through
+(a `dynFree [9]`) before the `alloca`, which `DynScoped` asks. -/
 def fallFn : Lc.Func := dynFn (.seq A (.seq F (.seq (.alloca xp n4) (.ret none))))
 
 /-- The code of `fallFn`. -/
@@ -739,8 +749,8 @@ theorem lin_fallthrough_free (E : EnvSpec) :
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, by decide, rfl, by decide, by decide⟩
 
 /-- `{ int x = 1; int a[n]; goto L; } { int y; L: return; }` with
-`n = 1`: slot 0 is `x`, 9 `a`, 1 `y`; the `goto` is a `dynExit [9]`
-whose path enters `y`'s scope. -/
+`n = 1`: slot 0 is `x`, 9 `a` (a 4-byte byte array, `deathFn`), 1 `y`;
+the `goto` is a `dynExit [9]` whose path enters `y`'s scope. -/
 def gotoFn : Lc.Func :=
   dynFn (.seq (.scope [0] (.seq (.instr set1) (.seq A (.seq (.dynExit [9] (.goto 0 [[1]])) F))))
     (.scope [1] (.label 0 (.ret none))))

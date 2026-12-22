@@ -15,7 +15,9 @@ docs/design/VLA.md section 4.1, docs/design/SUBOBJECT-PTR.md ruling Q-D:
 a dynamic slot's allocation instantiates its template with the evaluated
 dimensions and installs the instance as `Block.ty`: C's `vlaTy` where
 the tables and unit are the C unit's and the dimensions the saved bounds
-of every hole, as in each fixture here.
+of every hole, as in each C/IR agreement fixture here (`dyn_shapes`,
+`dyn_ptr_rows`, `dyn_union_unit1`, `dyn_zero_row`); the mismatch
+fixtures supply too few or too many on purpose.
 
 * `dyn_shapes`: `int a[n][m]` with `(n, m)` `(2, 3)` and `(3, 2)`, of
   equal byte size (24) and different shapes. In C (`Step.vlaAllocV`,
@@ -35,9 +37,15 @@ of every hole, as in each fixture here.
   extension: C17 6.7.6.2p1 asks a constant length above zero), of
   canonical size 0, a one-byte block (`vlaBytes`) of type `int[3][0]`,
   in C and in the IR, the same block.
-* `dyn_cv_zero_row`: `const volatile int a[n][0]` (GNU, as above), its
-  one reserved byte `const` and not volatile (`Leaf.tail`,
-  `C.SemTestsTyped.reserved_byte`).
+* `dyn_cv_zero_row`: `const volatile int a[n][0]` (GNU, as above), every
+  bit of its one reserved byte `const` and not volatile (`Leaf.tail`).
+* `dyn_fixed_outer`, `dyn_atomic_ptr`, `dyn_fn_ret`: the holes below a
+  fixed outer length (`int a[2][n]`), inside an atomic pointer
+  (`_Atomic(P) a[n]` for `typedef int (*P)[m]`) and in a function's
+  return type (`P (*a[n])(void)`), each block's `Block.ty` with every
+  hole fixed.
+* `dyn_negative_dim`: a negative dimension does not instantiate
+  (`dynSnap`'s `0 ≤ d`), where `[0]` does.
 * `dyn_shape_mismatch`: the size 24 with the dimensions `[2, 2]` (an
   instance of 16 bytes), with one dimension only, or with a dimension
   left over (`[2, 3, 99]`), and `int[•]` of `2 ^ 62 + 1` elements at the
@@ -94,7 +102,7 @@ def tXY (x y : Nat) : QualType := .mk (.array (.mk (.array intTy (.fixed y)) {} 
 
 /-- C's block of `a2` at `n = x`, `m = y`: block 2, of the declared type
 `vlaTy` gives. -/
-def mC (x y : Nat) : Mem := ((mNM x y).alloc 24 16 (vTy LV aNM (mNM x y) lvNM) (.object true) .unit false).1
+def mC (x y : Nat) : Mem := ((mNM x y).alloc (4 * x * y) 16 (vTy LV aNM (mNM x y) lvNM) (.object true) .unit false).1
 
 /-! ### The IR: the same function's tables -/
 
@@ -112,7 +120,7 @@ def fnNM : Func :=
     tables := tbV, dyns := [{ id := 7, type := tNM }, { id := 8, type := tN0 }, { id := 9, type := tN1 }] }
 
 /-- The IR's block: `allocDyn` with the instance of the template. -/
-def mI (x y : Nat) : Mem := (allocDyn (mNM x y) 24 (.object true) (tbV.declTy 0 (tXY x y))).1
+def mI (x y : Nat) : Mem := (allocDyn (mNM x y) (4 * x * y) (.object true) (tbV.declTy 0 (tXY x y))).1
 
 /-- **`int a[n][m]` at `(2, 3)` and `(3, 2)`**: in C and in the IR the
 same block, of 24 bytes in both, the declared types `int[2][3]` and
@@ -259,7 +267,7 @@ theorem dyn_union_unit1 (E : EnvSpec) (log : List C.Event) (fp : Footprint) (k :
 
 /-! ### The reserved byte of a `const volatile` zero row -/
 
-open VerifiedCC.C.SemTestsTyped (OCV0 cv0Row cs reserved_byte)
+open VerifiedCC.C.SemTestsTyped (OCV0 cv0Row cs)
 
 /-- `const volatile int[•][0]`, slot 13, in tables of `SemTestsTyped`'s
 composites (`obj`'s). -/
@@ -268,19 +276,91 @@ def cv0N : QualType := .mk (.array cv0Row (.variable bnd)) {} none
 def fnCV : Func :=
   { SemTests.fn SemTests.intSig [(0, SemTests.blkRet none)] with tables := tbC, dyns := [{ id := 13, type := cv0N }] }
 
+open VerifiedCC.C VerifiedCC.C.SemTestsTyped in
+/-- Every bit `k` of the reserved byte of `const volatile int[3][0]`'s
+one-byte block is `const` and not volatile (`reserved_byte`'s argument,
+for each bit). -/
+theorem cv0_bits (k : Nat) (hk : k < 8) :
+    (blkT (.declared OCV0) 1).ConstAt 0 k ∧ ¬ (blkT (.declared OCV0) 1).VolatileAt 0 k := by
+  have hs : OCV0.size OCV0.type.ty = some 0 := by decide +kernel
+  have hl : Leaf OCV0 1 0 k [] 0 (reprTy { const := true }) { const := true } := Leaf.tail hs (by decide) hk
+  have hq : ∀ {j k p o t q}, Leaf OCV0 1 j k p o t q → t = reprTy { const := true } ∧ q = { const := true } := by
+    intro j k p o t q h
+    cases h with
+    | scalar hsub _ ha => rcases sub_cv0 hsub with e | e <;> subst e <;> exact (ha _ _ rfl).elim
+    | bitField hsub => rcases sub_cv0 hsub with e | e <;> simp [OCV0, obj, cv0Row] at e
+    | pad hsub => rcases sub_cv0 hsub with e | e <;> simp [OCV0, obj, cv0Row] at e
+    | unionRepr hsub => rcases sub_cv0 hsub with e | e <;> simp [OCV0, obj, cv0Row] at e
+    | tail => exact ⟨rfl, rfl⟩
+  exact ⟨⟨by decide, ⟨_, _, _, _, hl⟩, fun _ _ _ _ h => by rw [(hq h).2]⟩,
+    fun h => absurd (h.2.2 _ _ _ _ hl) (by decide)⟩
+
 /-- **`const volatile int a[n][0]` with `n = 3`** (a GNU zero-length
 row): the IR's block is one byte (`vlaBytes 0`) of the declared type
 `const volatile int[3][0]`, and that reserved byte is `const` and not
-volatile (`Leaf.tail` keeps only `const`): every bit `const`, none
-volatile. -/
+volatile (`Leaf.tail` keeps only `const`): each of its 8 bits `const`,
+none volatile. -/
 theorem dyn_cv_zero_row (E : EnvSpec) :
     (∃ a', Cfg.Step SemTests.R [] E [] (.run [.dynAlloc 13 (SemTests.sz 0) [SemTests.sz 3]] (.ret none)
         (SemTests.act fnCV Temps.init) [] Mem.empty) none
         (.run [] (.ret none) a' [] (allocDyn Mem.empty 0 (.object true) (tbC.declTy 0 OCV0.type)).1)) ∧
       ∃ blk, (allocDyn Mem.empty 0 (.object true) (tbC.declTy 0 OCV0.type)).1.blocks 0 = some blk ∧
-        blk.size = 1 ∧ blk.ConstAt 0 0 ∧ ¬ blk.VolatileAt 0 0 :=
+        blk.size = 1 ∧ ∀ k, k < 8 → blk.ConstAt 0 k ∧ ¬ blk.VolatileAt 0 k :=
   ⟨⟨_, .dynAlloc (sz := 0) (d := { id := 13, type := cv0N }) rfl rfl rfl rfl
       ⟨_, SemTests.allocDyn_consistent 0 _ (by decide)⟩⟩,
-    _, rfl, rfl, reserved_byte.2.1, reserved_byte.2.2.1⟩
+    _, rfl, rfl, fun k hk => cv0_bits k hk⟩
+
+/-! ### Holes below a fixed length, in an atomic type, in a return type -/
+
+/-- `int[2][•]`, `int (*)[•]` and its instance `int (*)[5]`. -/
+def tFix : QualType := .mk (.array (.mk (.array intTy (.variable bnd)) {} none) (.fixed 2)) {} none
+def pN (l : LeanCFrontend.Ast.ArrayLen) : QualType := .mk (.pointer (.mk (.array intTy l) {} none)) {} none
+/-- `_Atomic(P)[n]` and `P (*[n])(void)`, `P` the pointer `pN l`. -/
+def tAt (n m : LeanCFrontend.Ast.ArrayLen) : QualType := .mk (.array (.mk (.atomic (pN m).ty 8 8) {} none) n) {} none
+def tFn (n m : LeanCFrontend.Ast.ArrayLen) : QualType :=
+  .mk (.array (.mk (.pointer (.mk (.function (.mk (pN m) [] false true)) {} none)) {} none) n) {} none
+
+def tAtN : QualType := tAt (.variable bnd) (.variable bnd₂)
+def tFnN : QualType := tFn (.variable bnd) (.variable bnd₂)
+
+def fnH : Func :=
+  { SemTests.fn SemTests.intSig [(0, SemTests.blkRet none)] with
+    tables := tbV, dyns := [{ id := 14, type := tFix }, { id := 15, type := tAtN }, { id := 16, type := tFnN }] }
+
+/-- **A hole below a fixed outer length**: `int a[2][n]` with `[3]` is
+`int[2][3]` (C17 6.7.6.2p2). -/
+theorem dyn_fixed_outer (E : EnvSpec) :
+    ∃ a', Cfg.Step SemTests.R [] E [] (.run [.dynAlloc 14 (SemTests.sz 24) [SemTests.sz 3]] (.ret none)
+        (SemTests.act fnH Temps.init) [] Mem.empty) none
+        (.run [] (.ret none) a' [] (allocDyn Mem.empty 24 (.object true) (tbV.declTy 0 (tXY 2 3))).1) :=
+  ⟨_, .dynAlloc (sz := 24) (d := { id := 14, type := tFix }) rfl rfl rfl rfl ⟨_, SemTests.allocDyn_consistent 24 _ (by decide)⟩⟩
+
+/-- **A hole inside an atomic type**: `_Atomic(P) a[n]` for `typedef int
+(*P)[m]` with `[2, 5]` is `_Atomic(int (*)[5])[2]`, 16 bytes (C17
+6.7.2.4p3). -/
+theorem dyn_atomic_ptr (E : EnvSpec) :
+    ∃ a', Cfg.Step SemTests.R [] E [] (.run [.dynAlloc 15 (SemTests.sz 16) [SemTests.sz 2, SemTests.sz 5]] (.ret none)
+        (SemTests.act fnH Temps.init) [] Mem.empty) none
+        (.run [] (.ret none) a' [] (allocDyn Mem.empty 16 (.object true) (tbV.declTy 0 (tAt (.fixed 2) (.fixed 5)))).1) :=
+  ⟨_, .dynAlloc (sz := 16) (d := { id := 15, type := tAtN }) rfl rfl rfl rfl
+    ⟨_, SemTests.allocDyn_consistent 16 _ (by decide)⟩⟩
+
+/-- **A hole in a function's return type**: `P (*a[n])(void)` with `[2,
+5]` is `int (*(*[2])(void))[5]`, 16 bytes (C17 6.7.6.3p1). -/
+theorem dyn_fn_ret (E : EnvSpec) :
+    ∃ a', Cfg.Step SemTests.R [] E [] (.run [.dynAlloc 16 (SemTests.sz 16) [SemTests.sz 2, SemTests.sz 5]] (.ret none)
+        (SemTests.act fnH Temps.init) [] Mem.empty) none
+        (.run [] (.ret none) a' [] (allocDyn Mem.empty 16 (.object true) (tbV.declTy 0 (tFn (.fixed 2) (.fixed 5)))).1) :=
+  ⟨_, .dynAlloc (sz := 16) (d := { id := 16, type := tFnN }) rfl rfl rfl rfl
+    ⟨_, SemTests.allocDyn_consistent 16 _ (by decide)⟩⟩
+
+/-- **A negative dimension does not instantiate**: the byte template with
+`[-1]` at the canonical size 0 has no snapshot (`dynInstLens`'s `0 ≤
+d`, which `Int.toNat` would otherwise turn into 0), where `[0]` has
+`unsigned char[0]`. -/
+theorem dyn_negative_dim :
+    dynSnap ({} : ObjTables) DynDecl.bytes [-1] 0 = none ∧
+      dynSnap ({} : ObjTables) DynDecl.bytes [0] 0 = some (DynDecl.bytesOf 0) := by
+  decide
 
 end VerifiedCC.IR.Cfg.DynTyTests

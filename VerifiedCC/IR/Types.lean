@@ -202,12 +202,15 @@ template, with the variable lengths as holes (ruling Q-D): an
 allocation instantiates it with its evaluated dimensions (`dynSnap`)
 and installs the instance as the block's declared type, so which of its
 bytes may be modified (`const`) and which are volatile are the
-instance's. The instance is C's `vlaTy` of the declaration, and the
-block C's, when the function's tables and unit are the C unit's and the
-dimensions supply the saved bound of every hole `dynInstLens` traverses,
+instance's. The instance is C's `vlaTy` of the declaration when the
+function's tables and unit are the C unit's and the dimensions supply
+the saved bound of every hole `dynInstLens` traverses,
 holes that do not affect the byte size included (`int (*a[m])[n]`'s
 `n`): C's `VlaSizeOk` alone fixes only the size-relevant bounds. The
-lowering of VLA objects establishes that (docs/design/VLA.md, PR 3). A function keeps its dynamic slots apart
+lowering of VLA objects establishes that (docs/design/VLA.md, PR 3).
+The block is then C's where also C's alignment is V10's 16
+(`C.vlaAlign al = 16`, `allocDyn_vla`; an `_Alignas(32)` array's is
+not). A function keeps its dynamic slots apart
 from its static ones (`Lc.Func.dyns`, `Cfg.Func.dyns`). -/
 structure DynDecl where
   id : SlotId

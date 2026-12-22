@@ -1563,7 +1563,10 @@ def dActAt (base O : Nat) (n : BitVec 64) : FAct :=
 def dAct (n : BitVec 64) : FAct := dActAt 0x20000 0 n
 
 /-- `int a[n]; a[0] = 7; return a[0];`, `a` the dynamic slot 1, with
-`n * sizeof (int)` in the size temporary. -/
+`n * sizeof (int)` in the size temporary. The flat rule reads the size
+only; the dimension (the size again, as for the byte template
+`unsigned char[•]`, `DynDecl.bytes`) is erased (`dims_erased`), so `a`
+is here a byte array of its size, exercising allocation and cleanup. -/
 def vlaBody : List Inst := [.dynAlloc 1 (.temp szT) [.temp szT], .op (.store (Expr.slot 1) (Expr.const (w := .b32) (s := true) 7) 4),
     .op (.load (ti 0) (.slot 1) 4 .plain), .free [1]]
 

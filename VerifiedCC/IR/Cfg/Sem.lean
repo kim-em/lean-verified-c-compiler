@@ -420,8 +420,9 @@ installs the template's instance (`dynSnap`) with its function's tables
 (`ObjTables.declTy`), so where the instance is C's `vlaTy` of the
 declaration (`ht`: the tables and unit the C unit's, the dimensions the
 saved bound of every hole `dynInstLens` traverses, `DynDecl`; C's
-`VlaSizeOk` alone fixes only the size-relevant bounds), the two blocks
-are equal, `Block.ty` included (ruling Q-D). -/
+`VlaSizeOk` alone fixes only the size-relevant bounds) and C's
+alignment is V10's 16 (`h`; an `_Alignas(32)` array's is 32), the two
+blocks are equal, `Block.ty` included (ruling Q-D). -/
 theorem _root_.VerifiedCC.IR.allocDyn_vla (m : Mem) (n : Int) (al : Nat) (h : C.vlaAlign al = 16) (w : Bool)
     {tb : ObjTables} {u : Nat} {t : LeanCFrontend.Ast.QualType} {ty : C.DeclTy} (ht : tb.declTy u t = ty) :
     IR.allocDyn m n (.object w) (tb.declTy u t) = m.alloc (C.vlaBytes n) (C.vlaAlign al) ty (.object w) .unit false := by

@@ -586,16 +586,32 @@ def ssaDim : Func :=
       | _, _ => false) &&
     checkFunc g && DynOk.check g
 
--- A constant size and a foldable dimension `2 + 6`: folding rewrites the
--- dimension to 8 (reported as a change) and leaves the size.
+-- A constant size and a foldable dimension `2 + 6`, for slot 1 of
+-- template `int[•]` at 32 bytes: folding rewrites the dimension to 8
+-- (reported as a change) and leaves the size; the folded allocation's
+-- snapshot, the type its step installs (`Cfg.Step.dynAlloc`'s
+-- `dynSnap` premise), is `int[8]`.
+def intN : LeanCFrontend.Ast.QualType := .mk (.array (.mk (.int .int) {} none) (.variable "n")) {} none
+def int8 : LeanCFrontend.Ast.QualType := .mk (.array (.mk (.int .int) {} none) (.fixed 8)) {} none
+
 def foldDim : Func :=
-  fn [1] [(0, ⟨[], [.dynAlloc 1 (.const 3) [(.bin .add (.const 2) (.const 6))], .op (.ptrToInt (tsz 4) (.slot 1)), .free [1]], ret⟩)]
+  { fn [1] [(0, ⟨[], [.dynAlloc 1 (.const 32) [(.bin .add (.const 2) (.const 6))], .op (.ptrToInt (tsz 4) (.slot 1)),
+      .free [1]], ret⟩)] with dyns := [{ id := 1, type := intN }] }
+
+/-- The snapshot each `dynAlloc` of constant operands in `f` would install. -/
+def constSnaps (f : Func) : List (Option LeanCFrontend.Ast.QualType) :=
+  f.blocks.flatMap fun lb => lb.2.body.filterMap fun
+    | .dynAlloc s (.const n) ds =>
+      some ((f.dynDecl s).bind fun d =>
+        (ds.mapM fun (e : Expr .size) => match e with | .const v => some (v.toNat : Int) | _ => none).bind fun vs => dynSnap f.tables d.type vs n.toNat)
+    | _ => none
 
 #guard let g := Opt.fold.unit (unitOf [foldDim])
-  accepts foldDim && dimsExpr foldDim != some (reprStr [n8]) &&
+  accepts foldDim && dimsExpr foldDim != some (reprStr [n8]) && constSnaps foldDim == [none] &&
     (Opt.fold.apply (unitOf [foldDim])).2 == ("fold", 1, 0, 0) &&
     g.funcs.map dimsExpr == [some (reprStr [n8])] &&
-    g.funcs.map sizeExpr == [some (reprStr (.const 3 : Expr .size))] &&
+    g.funcs.map sizeExpr == [some (reprStr (.const 32 : Expr .size))] &&
+    g.funcs.map constSnaps == [[some int8]] &&
     g.funcs.all fun f => checkFunc f && DynOk.check f
 
 /-- The first `alloca` of `f`: its destination and the temporary its size

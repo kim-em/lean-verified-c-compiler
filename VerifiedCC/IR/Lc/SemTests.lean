@@ -1245,6 +1245,96 @@ theorem lc_vstore_event :
           (by simp [arr7, Mem.setBytes, arr]) : Mem.Placement memArr' _), rfl⟩)
     .int
 
+/-! #### A `volatile` array: volatile accesses step, plain ones do not -/
+
+/-- `volatile int[4]`. -/
+def vint4 : LeanCFrontend.Ast.QualType :=
+  .mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 4)) {} none
+
+/-- A live, unrevealed `volatile int[4]`, block 0, of kind `object true`:
+the size, kind and declared type of the block a dynamic slot of
+template `volatile int[•]` gets with `[4]` (`varr_dyn`). -/
+def varr : Block := { arr with ty := ({} : ObjTables).declTy 0 vint4 }
+
+theorem varr_dyn :
+    ((allocDyn Mem.empty 16 (.object true) (({} : ObjTables).declTy 0 vint4)).1.blocks 0).map
+      (fun b => (b.size, b.kind, b.ty)) = some (varr.size, varr.kind, varr.ty) := rfl
+
+def memVD : Mem := C.SemTests.mem1 varr
+def varr7 : Block := Mem.setBytes varr 4 ((bytesOfInt 4 7).map .int)
+def memVD' : Mem := memVD.update 0 varr7
+/-- After the volatile store: `a[1]` holds 7, `a` placed at `0x1000`. -/
+def memVDs : Mem := memVD'.update 0 { varr7 with addr := some 0x1000 }
+
+theorem memVD'_eq : memVD' = C.SemTests.mem1 varr7 := by
+  simp only [memVD', Mem.update, memVD, C.SemTests.mem1]
+  congr 1; funext b; by_cases h : b = 0 <;> simp [h]
+
+theorem memVD_aligned (o : Nat) (h : 4 ∣ o) : Mem.Aligned memVD (.blk 0 o .whole) 4 := by
+  intro pl ⟨hc, _⟩
+  have := (hc.1 0 varr (by simp [memVD, C.SemTests.mem1])).1
+  simp only [varr, arr] at this
+  simp only [Ptr.loc, Mem.locOf]
+  omega
+
+/-- **A volatile store initialises the `volatile` array** (C17
+6.5.16.1p2, 6.7.3p7 in N2176, p6 in N1570): `*t1 = 7` with `t1 = &a[1]`
+writes 7 and places `a` (at `0x1000`), its event a write of 7's bits at
+`0x1004`. -/
+theorem lc_vol_arr_vstore :
+    VolInstrStep ctxArr ρ₁ (.vstore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memVD
+      (.vol true (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7))) ρ₁ memVDs := by
+  refine .store (q := .blk 0 4 .whole) (v := .int 7) (b := 0) (off := 4) (by decide) (by decide)
+    (.mk (blk := varr) (.blk (blk := varr) (by simp [memVD, C.SemTests.mem1]) rfl rfl (by decide) (memVD_aligned 4 (by decide)))
+      (by simp [memVD, C.SemTests.mem1]) (by writable_bytes) rfl)
+    (Mem.Reveal.fresh (m := memVD') (b := 0) (blk := varr7) (a := 0x1000) (by simp [memVD', Mem.update, varr7]) rfl rfl
+      ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' _ _ => (by
+        have h0 : memVD'.blocks b' = none := by simp [memVD', Mem.update, memVD, C.SemTests.mem1, hne]
+        rw [h0] at hb'; cases hb'),
+        _, (memVD'_eq ▸ C.SemTests.placement_one varr7 0x1000 (by decide) (by decide) (by decide)
+          (by simp [varr7, Mem.setBytes, varr, arr]) : Mem.Placement memVD' _), rfl⟩)
+    .int
+
+theorem memVDs_block : memVDs.blocks 0 = some { varr7 with addr := some 0x1000 } := by simp [memVDs, Mem.update]
+
+/-- **A plain load from it has no step** (the access is through a
+non-volatile-qualified lvalue; the bytes it reads hit volatile bits,
+`NoVolHit`) ... -/
+theorem lc_vol_arr_plain_load_none :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memVDs ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | load hp hL hv =>
+    simp only [Expr.eval, ρ₁, Cfg.Temps.set] at hp
+    cases hp
+    cases hL with
+    | mk hr hb _ =>
+      have : memVDs.norm (.blk 0 4 .whole) = .blk 0 4 .whole := rfl
+      rw [this] at hr
+      cases hr with
+      | blk hb' =>
+        rw [memVDs_block] at hb'; cases hb'
+        exact hv _ hb (C.Block.volBits_of_volAtB 4 0 (by decide) (by decide) (C.VolFacts.getLsbD_255 (by decide))
+          (by rw [memVDs_block] at hb; cases hb; decide +kernel))
+
+/-- ... and a volatile load reads 7 back, its event a read of 7's bits
+at `0x1004`. -/
+theorem lc_vol_arr_vload :
+    VolInstrStep ctxArr ρ₁ (.vload (t := .cint) ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) 4 .plain) memVDs
+      (.vol false (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7))) (ρ₁.set ⟨.cint, ⟨2⟩⟩ (.int 7)) memVDs := by
+  have hal : Mem.Aligned memVDs (.blk 0 4 .whole) 4 := by
+    intro pl ⟨hc, _⟩
+    have := (hc.1 0 _ memVDs_block).1
+    simp only [Mem.setBytes, varr7, varr, arr] at this
+    simp only [Ptr.loc, Mem.locOf]
+    omega
+  refine .load (q := .blk 0 4 .whole) (b := 0) (off := 4) (by decide)
+    (Mem.Load.mk (.blk memVDs_block rfl rfl (by decide) hal) memVDs_block (.int (ints := [7, 0, 0, 0]) ?_ ?_))
+    (Mem.Reveal.known memVDs_block rfl rfl) .int
+  · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+      (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
+  · rfl
+
 /-- A volatile access one internal frame above a pending external call
 records its event in that call's history, after what is there (as
 `C.Step.vol`), and in no other frame's. -/
@@ -1792,8 +1882,9 @@ theorem lc_noVolHit_two_ranges : ¬ NoVolHit mem2 0 8 4 ∧ NoVolHit mem2 0 4 4 
 /-- A size: a constant of type `size_t`. -/
 def szc (v : Nat) : Expr .size := .const (BitVec.ofNat 64 v)
 
-/-- A function declaring the dynamic slot 3. -/
-def fnDyn : Func := { fnInt with dyns := [{ id := 3 }] }
+/-- A function declaring the dynamic slots 3 (the byte template) and 10
+(`unsigned char[•][•]`, `Cfg.SemTests.uc2N`). -/
+def fnDyn : Func := { fnInt with dyns := [{ id := 3 }, { id := 10, type := Cfg.SemTests.uc2N }] }
 
 def aDyn : Act := Act.start 0 fnDyn
 
@@ -1957,6 +2048,20 @@ theorem lc_dynAlloc_bad_dim (E : EnvSpec) (k : Cont) (m : Mem) (l : Option Event
   · cases h
   · simp only [evalDims, szFail_eval] at h; cases h
   all_goals cases h with
+    | dynAlloc _ hd _ _ _ => cases hd
+    | dynAllocUB hd _ => cases hd
+
+/-- A failing dimension after one that evaluates: slot 10
+(`unsigned char[•][•]`) of 6 bytes with `[2, 1 / 0]` (the production
+evaluator, `szFail_eval`) is undefined; the undeclared slot 5 has no
+step, even then. -/
+theorem lc_dynAlloc_bad_second_dim (E : EnvSpec) (k : Cont) (m : Mem) (l : Option Event) (s' : State) :
+    Step [] E [] (.stmt (.dynAlloc 10 (szc 6) [szc 2, szFail]) k aDyn [] m) none .wrong ∧
+      ¬ Step [] E [] (.stmt (.dynAlloc 5 (szc 6) [szc 2, szFail]) k aDyn [] m) l s' := by
+  refine ⟨.dynAllocUB (d := { id := 10, type := Cfg.SemTests.uc2N }) rfl fun ⟨_, _, _, _, h, _⟩ => ?_, fun h => ?_⟩
+  · rw [evalDims_none (ev := Expr.eval (aDyn.ctx []) aDyn.temps) (List.mem_cons_of_mem _ (List.mem_singleton_self _))
+      szFail_eval] at h; cases h
+  · cases h with
     | dynAlloc _ hd _ _ _ => cases hd
     | dynAllocUB hd _ => cases hd
 
@@ -2179,6 +2284,27 @@ theorem lc_dynAlloc_rebinds (E : EnvSpec) (k : Cont) :
       ⟨_, Cfg.SemTests.consistent_spread ((Cfg.SemTests.spread_empty.allocDyn (by decide) _).freeAll [0] |>.allocDyn
         (by decide) _)⟩,
     rfl, rfl, rfl, rfl⟩
+
+/-- **Each instance has its own shape** (C17 6.2.4p7, 6.7.6.2p5): slot
+10 allocated with `[2, 3]`, freed, and allocated again with `[3, 2]`:
+the new block 1 is `unsigned char[3][2]`, the dead block 0 keeps
+`unsigned char[2][3]` (`Cfg.SemTests.mS1`, `mS2`, `mS3`). -/
+theorem lc_dynAlloc_rebinds_shapes (E : EnvSpec) (k : Cont) :
+    ∃ a₁ a₂, Step [] E [] (.stmt (.dynAlloc 10 (szc 6) [szc 2, szc 3]) k aDyn [] Mem.empty) none
+        (.stmt .skip k a₁ [] Cfg.SemTests.mS1) ∧
+      Step [] E [] (.stmt (.dynFree [10]) k a₁ [] Cfg.SemTests.mS1) none (.stmt .skip k a₁ [] Cfg.SemTests.mS2) ∧
+      Step [] E [] (.stmt (.dynAlloc 10 (szc 6) [szc 3, szc 2]) k a₁ [] Cfg.SemTests.mS2) none
+        (.stmt .skip k a₂ [] Cfg.SemTests.mS3) ∧
+      a₁.slots 10 = some 0 ∧ a₂.slots 10 = some 1 ∧ Cfg.SemTests.mS3.aliveB 0 = false ∧
+      (Cfg.SemTests.mS3.blocks 0).map (·.ty) = some (({} : ObjTables).declTy 0 (Cfg.SemTests.uc2 2 3)) ∧
+      (Cfg.SemTests.mS3.blocks 1).map (·.ty) = some (({} : ObjTables).declTy 0 (Cfg.SemTests.uc2 3 2)) :=
+  ⟨_, _, .dynAlloc (sz := 6) (d := { id := 10, type := Cfg.SemTests.uc2N }) (ds := [2, 3]) (by decide) rfl (by decide) (by decide)
+      ⟨_, Cfg.SemTests.consistent_spread (Cfg.SemTests.spread_empty.allocDyn (by decide) _)⟩,
+    .dynFree rfl,
+    .dynAlloc (sz := 6) (d := { id := 10, type := Cfg.SemTests.uc2N }) (ds := [3, 2]) (by decide) rfl (by decide) (by decide)
+      ⟨_, Cfg.SemTests.consistent_spread ((Cfg.SemTests.spread_empty.allocDyn (by decide) _).freeAll [0] |>.allocDyn
+        (by decide) _)⟩,
+    rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Temporaries 1 and 2 at byte 2 of the distinct live blocks 0 and 1 of
 `memAmb`. -/

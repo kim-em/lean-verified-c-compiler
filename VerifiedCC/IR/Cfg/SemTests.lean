@@ -799,10 +799,19 @@ def cintK (k : Nat) : LeanCFrontend.Ast.QualType :=
 `unsigned char[n]`. -/
 def dT (n : Nat) : C.DeclTy := ({} : ObjTables).declTy 0 (DynDecl.bytesOf n)
 
+/-- `unsigned char[•][•]`, a template of two holes, and its instance
+`unsigned char[x][y]`. -/
+def uc2N : LeanCFrontend.Ast.QualType :=
+  .mk (.array (.mk (.array (.mk (.int .uchar) {} none) (.variable "m")) {} none) (.variable "n")) {} none
+def uc2 (x y : Nat) : LeanCFrontend.Ast.QualType :=
+  .mk (.array (.mk (.array (.mk (.int .uchar) {} none) (.fixed y)) {} none) (.fixed x)) {} none
+
 /-- A function with the slots of `fn` and the dynamic slots 3 and 4, of
-the byte template (`DynDecl.bytes`, `unsigned char[•]`), and 6, of the
-template `const int[•]` (`cintN`, as `dynAlloc_typed` asserts). -/
-def dynFn : Func := { fn intSig [(0, blkRet none)] with dyns := [{ id := 3 }, { id := 4 }, { id := 6, type := cintN }] }
+the byte template (`DynDecl.bytes`, `unsigned char[•]`), 6, of the
+template `const int[•]` (`cintN`, as `dynAlloc_typed` asserts), and 10,
+of `unsigned char[•][•]` (`uc2N`). -/
+def dynFn : Func :=
+  { fn intSig [(0, blkRet none)] with dyns := [{ id := 3 }, { id := 4 }, { id := 6, type := cintN }, { id := 10, type := uc2N }] }
 
 /-- A one-block memory made by `allocDyn` from the empty memory, placed at 16. -/
 theorem allocDyn_consistent (n : Int) (k : C.BlockKind) (hn : C.vlaBytes n + 16 ≤ Mem.addrBound) {ty : C.DeclTy} :
@@ -1007,6 +1016,18 @@ theorem dynAlloc_bad_dim (E : EnvSpec) (m : Mem) (l : Option Event) (s' : State)
   · cases h
   · cases h
   all_goals cases h with
+    | dynAlloc _ hd _ _ _ => cases hd
+    | dynAllocUB hd _ => cases hd
+
+/-- A failing dimension after one that evaluates: slot 10
+(`unsigned char[•][•]`) of 6 bytes with the dimensions `[2, 1 / 0]` is
+undefined (C17 6.5.5p5); the undeclared slot 5 has no step, even then. -/
+theorem dynAlloc_bad_second_dim (E : EnvSpec) (m : Mem) (l : Option Event) (s' : State) :
+    Step R [] E [] (.run [.dynAlloc 10 (sz 6) [sz 2, szFail]] (.ret none) (act dynFn Temps.init) [] m) none .wrong ∧
+      ¬ Step R [] E [] (.run [.dynAlloc 5 (sz 6) [sz 2, szFail]] (.ret none) (act dynFn Temps.init) [] m) l s' := by
+  refine ⟨.dynAllocUB (d := { id := 10, type := uc2N }) rfl fun ⟨_, _, _, _, h, _⟩ => ?_, fun h => ?_⟩
+  · cases h
+  · cases h with
     | dynAlloc _ hd _ _ _ => cases hd
     | dynAllocUB hd _ => cases hd
 
@@ -1311,6 +1332,32 @@ theorem dynAlloc_rebinds (E : EnvSpec) :
       a₁.slots 3 = some 0 ∧ a₂.live = [] ∧ a₃.slots 3 = some 1 ∧ a₃.live = [1] ∧ mR3.aliveB 0 = false ∧ mR3.aliveB 1 = true :=
   ⟨_, _, _, .dynAlloc (sz := 4) (d := { id := 3 }) rfl rfl rfl rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .free, .dynAlloc (sz := 4) (d := { id := 3 }) rfl rfl rfl rfl
+      ⟨_, consistent_spread (((spread_empty.allocDyn (by decide) _).freeAll [0]).allocDyn (by decide) _)⟩,
+    rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The memories of one site run twice with different shapes: slot 10's
+first instance (block 0) of `unsigned char[2][3]`, freed, then a second
+(block 1) of `unsigned char[3][2]`. -/
+def mS1 : Mem := (allocDyn Mem.empty 6 (.object true) (({} : ObjTables).declTy 0 (uc2 2 3))).1
+def mS2 : Mem := mS1.freeAll [0]
+def mS3 : Mem := (allocDyn mS2 6 (.object true) (({} : ObjTables).declTy 0 (uc2 3 2))).1
+
+/-- **Each instance has its own shape** (C17 6.2.4p7, 6.7.6.2p5): one
+site run with the dimensions `[2, 3]`, freed, and run again with `[3,
+2]` binds slot 10 to a new block 1 of type `unsigned char[3][2]`, the
+dead block 0 keeping `unsigned char[2][3]`. -/
+theorem dynAlloc_rebinds_shapes (E : EnvSpec) :
+    ∃ a₁ a₂ a₃,
+      Step R [] E [] (.run [.dynAlloc 10 (sz 6) [sz 2, sz 3], .free [10]] (.ret none) (act dynFn Temps.init) [] Mem.empty)
+        none (.run [.free [10]] (.ret none) a₁ [] mS1) ∧
+      Step R [] E [] (.run [.free [10]] (.ret none) a₁ [] mS1) none (.run [] (.ret none) a₂ [] mS2) ∧
+      Step R [] E [] (.run [.dynAlloc 10 (sz 6) [sz 3, sz 2]] (.ret none) a₂ [] mS2) none (.run [] (.ret none) a₃ [] mS3) ∧
+      a₁.slots 10 = some 0 ∧ a₃.slots 10 = some 1 ∧ mS3.aliveB 0 = false ∧ mS3.aliveB 1 = true ∧
+      (mS3.blocks 0).map (·.ty) = some (({} : ObjTables).declTy 0 (uc2 2 3)) ∧
+      (mS3.blocks 1).map (·.ty) = some (({} : ObjTables).declTy 0 (uc2 3 2)) :=
+  ⟨_, _, _, .dynAlloc (sz := 6) (d := { id := 10, type := uc2N }) rfl rfl rfl rfl
+      ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .free, .dynAlloc (sz := 6) (d := { id := 10, type := uc2N }) rfl rfl rfl rfl
       ⟨_, consistent_spread (((spread_empty.allocDyn (by decide) _).freeAll [0]).allocDyn (by decide) _)⟩,
     rfl, rfl, rfl, rfl, rfl, rfl⟩
 
