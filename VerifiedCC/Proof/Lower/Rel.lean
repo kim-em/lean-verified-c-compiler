@@ -12,6 +12,10 @@ import VerifiedCC.Proof.Lower.ScopeObjs
 import VerifiedCC.Proof.Lower.FunBlocks
 import VerifiedCC.Proof.Lower.NoVol
 import VerifiedCC.Proof.Lower.VolAccess
+import VerifiedCC.Proof.Lower.DesigMem
+import VerifiedCC.Proof.Lower.DesigSyms
+import VerifiedCC.Proof.Lower.PathTypedState
+import VerifiedCC.Proof.Lower.DesigAcc
 
 /-!
 # The overall relation of `Lower.correct`
@@ -179,50 +183,69 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
   objs : StateObjs s
   /-- Every function block is its symbol's (`FunBlocks.lean`). -/
   funs : ∀ m, memOf s = some m → FunBlocks (srcL ps) m
-  /-- No block has a volatile bit (`NoVolMem`, `NoVol.lean`), which
-  supplies the `NoVolHit` premise of `Lc`'s ordinary accesses
-  (`NoVolMem.hit`); their other premises are discharged as before. -/
-  novol : ∀ m, memOf s = some m → NoVolMem m
+  /-- D1: every declared block has no volatile bit or a declared type
+  with a volatile part (`VolDeclOK`, `Desig.lean`). -/
+  vdecl : ∀ m, memOf s = some m → VolDeclOK m
+  /-- Each symbol's block keeps the declared type the initial memory
+  gave it (`GlobalTys`). -/
+  globalTys : ∀ m, memOf s = some m → GlobalTys (srcL ps) m
+  /-- Every block with a volatile bit is a symbol's, of a declared type
+  whose size covers the block (`VolSyms`, `DesigSyms.lean`; c-2a-ii
+  settled item 30), for `VolAccAt`'s aggregate fallback
+  (`Block.VolAggAt`). -/
+  volSyms : ∀ m, memOf s = some m → VolSyms (srcL ps) m
+  /-- The blocks of the scopes, of the objects being initialised and of
+  the activations' locals have no volatile bit (`StateLocals`,
+  `DesigMem.lean`). -/
+  locals : StateLocals s
+  /-- D2: the full expression being evaluated and the suspended ones of
+  the call stack keep their named operands at their roots' blocks
+  (`StateDesig`, `Desig.lean`; kept by `stateDesig_step`). -/
+  desig : StateDesig (srcL ps) s
+  /-- `PathTyped`: every source expression of the state has its member
+  operands typed where the root is volatile, and names only globals its
+  unit uses (`StatePT`, `PathTypedState.lean`; kept by `statePT_step`;
+  c-2a-ii settled item 26). -/
+  paths : StatePT (srcL ps) s
+  /-- The linked source is well formed (`Linked.WF`), a constant of the
+  run (from `SettingAt.wf`, `Statement`'s top-level hypothesis), for
+  `VolAccAt`'s global case: the block's declared type agrees with each
+  using unit's declaration (`objTypes`; c-2a-ii settled item 28, gap 2). -/
+  wf : (srcL ps).WF
 
 /-- `InvAt` without the floats slice. -/
 abbrev Inv := InvAt false
 
-/-! ### The volatility facts of the sites, from `InvAt.novol`
+/-! ### The volatility facts of the sites
 
-The lowering's proof reads `InvAt.novol` only here (and where the
-invariant is kept, `InvStep.lean`): every site uses `VolAccAt` and
-`LocalNoVol` (VolAccess.lean). Volatile part (c), c-2a-ii, replaces
-these proofs, not their statements. -/
-
-/-- Redex steps add no volatile byte. -/
-theorem noVolMem_rstar {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem}
-    (h : CStep.RStar L a x m x' m') (hp : NoVolMem m) : NoVolMem m' := by
-  induction h with
-  | refl => exact hp
-  | step hs _ ih =>
-    obtain ⟨_, _, _, _, hr⟩ := hs
-    exact ih (noVolMem_red hr hp)
+Every site uses `VolAccAt` and `LocalNoVol` (VolAccess.lean): the first
+from the designation invariant (`volAccAt_of`, DesigAcc.lean), the
+second from `InvAt.locals`. -/
 
 /-- **The access-level fact at a state's expression.** -/
 theorem InvAt.volAcc {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
-    (h : InvAt fl ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m :=
-  fun _ _ _ _ hs b off n _ _ => (noVolMem_rstar hs (h.novol m rfl)).hit b off n
+    (h : InvAt fl ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
+  refine volAccAt_of (fl := fl) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl) h.locals.2.1 h.desig.1 h.paths.1 ?_
+  rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
+  · exact .inl ⟨P, hP, ht⟩
+  · exact .inr (.inl ⟨E, body, hp, hv⟩)
+  · exact .inr (.inr (.inl hp))
 
 /-- **The blocks of a statement state's scopes** have no volatile byte. -/
 theorem InvAt.scopeNoVol {fl : Bool} {ps : List Program} [Profiles ps] {s k a stk m b}
-    (h : InvAt fl ps (.stmt s k a stk m)) (_ : b ∈ k.scopes) : LocalNoVol m b :=
-  h.novol m rfl b
+    (h : InvAt fl ps (.stmt s k a stk m)) (hb : b ∈ k.scopes) : LocalNoVol m b :=
+  h.locals.1 b (List.mem_append_left _ (List.mem_append_left _ hb))
 
 /-- **The object a statement state's initialisation initialises** has
 no volatile byte. -/
 theorem InvAt.initRestNoVol {fl : Bool} {ps : List Program} [Profiles ps] {s b ty rest k a stk m}
     (h : InvAt fl ps (.stmt s (.initRest b ty rest k) a stk m)) : LocalNoVol m b :=
-  h.novol m rfl b
+  h.locals.1 b (List.mem_append_left _ (List.mem_append_right _ (by simp [contInits])))
 
 /-- **The object an initialiser initialises** has no volatile byte. -/
 theorem InvAt.initNoVol {fl : Bool} {ps : List Program} [Profiles ps] {e b off ty k a stk m}
     (h : InvAt fl ps (.expr e (.init b off ty) k a stk m)) : LocalNoVol m b :=
-  h.novol m rfl b
+  h.locals.1 b (by simp [ecInits])
 
 section
 variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)

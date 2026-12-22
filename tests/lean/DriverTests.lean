@@ -3609,6 +3609,10 @@ theorem link_check_multidim : True := by
     expectEq ((["int a[4] = {1};", declKw ++ " int a[]; int f(void) { return a[1]; }"].mapM elabUnit?).map CLinkCheck.problem) (some none)
     let volMsg := "a used declaration of 'a' is an array of unknown size with a volatile part, such as a non-defining 'volatile T a[];': the boundary's volatile ranges (Open.volsOf) are sized by each used declaration's own type, which gives such an array no size, and sizing them by its definition is #1207's PR 3 (a model restriction: C.Linked.WF.volSized)"
     expectEq ((["volatile int a[2];", volUse].mapM elabUnit?).map CLinkCheck.problem) (some (some volMsg))
+    -- Alone too: no volatile global reaches `VolAccAt` without a size
+    -- (c-2a-ii settled item 28, gap 2), now by `volSized` before `envSized`.
+    expectEq (wfLinks? [volUse]) (some (false, false))
+    expectEq (([volUse].mapM elabUnit?).map CLinkCheck.problem) (some (some volMsg))
     -- Row pointers in signatures (aggregates PR C): a parameter and a
     -- result `int (*)[2][3][4]` declared alike in the other unit link;
     -- with the inner lengths swapped, `int (*)[2][4][3]` (the same first
