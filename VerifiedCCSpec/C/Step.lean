@@ -2263,12 +2263,17 @@ inductive Step : State → Option Event → State → Prop
   /-- The resource fallback of `retOutMem`'s exposure of the stored
   pointer fragments, conversion of the address and sharing closure, as
   `retOutShareUB` (explicit restriction:
-  docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309). -/
+  docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309): no exposure
+  leads to a conversion and a closure, or some exposure leads to none
+  (docs/C-SEMANTICS.md, `c17-PRNUM-1`). -/
   | retOutMemShareUB {v k a stk m p bs bs' n al b off m₁} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
       PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
-      (¬ ∃ m₁' m₂ r m₃, m₁.ExposeFrags bs' m₁' ∧
+      ((¬ ∃ m₁' m₂ r m₃, m₁.ExposeFrags bs' m₁' ∧
+        ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
+        (m₂.freeAll k.scopes).ExposeClosure [v] m₃) ∨
+       ∃ m₁', m₁.ExposeFrags bs' m₁' ∧ ¬ ∃ m₂ r m₃,
         ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
         (m₂.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
   /-- A return with a value whose result object can no longer be stored
