@@ -50,6 +50,14 @@ than `libc.so` has a definition of the object that T-L1's lookup accepts
 the future joint link refuses such a program; this script only emits the
 names it needs (docs/design/MUSL-SHARED.md, section 7, step 2).
 
+`loader_data_objects` lists the objects the loader can write before the
+handoff: every name that a relocation in a loader object's sections names
+through a non-local symbol, that no loader object defines, and that the
+link's other objects define only as objects (common symbols included),
+listed or hidden. The joint theorem's environment may write these, and
+only before the handoff (ledger 195, T a; the coordinator's ruling of
+2026-12-22, (b)).
+
 Exit status: 0 when the closure has no function candidate, 1 when it has
 one, 2 on a usage or input error.
 
@@ -340,8 +348,12 @@ def closure(build, los, listed):
                     todo.append(x)
     fns = sorted(f"{lo}:{s}" for (lo, sec) in seen for s in code.get((lo, sec), ()))
     fmt = lambda xs: [dict(name=n, object=lo, section=sec, offset=off, reloc=t) for (n, lo, sec, off, t) in sorted(xs)]
+    ldefs = {n for n, ds in defs.items() if any(lo in LOADER for lo, _ in ds)}
+    lrefs = {n for (lo, _), rs in nodes.items() if lo in LOADER for _, _, tgt, n in rs if tgt is None and n}
+    ldata = sorted(n for n in lrefs - ldefs
+                   if kinds.get(n) and kinds[n] <= {"OBJECT", "COMMON"})
     return dict(functions=fns, function_count=len(fns), function_slots=fmt(fslots), data_slots=fmt(dslots),
-                data_symbols=sorted({x[0] for x in dslots}))
+                data_symbols=sorted({x[0] for x in dslots}), loader_data_objects=ldata)
 
 
 def parse_args(argv):

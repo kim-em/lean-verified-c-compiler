@@ -190,6 +190,8 @@ try:
           and symline(os.path.join(stock, "obj/src/env/__environ.lo"), "__environ")[6] not in ("UND", "COM"))
     check("the data symbols the closure reads through a slot are listed once each",
           pre.get("data_symbols") == ["__environ"], pre.get("data_symbols"))
+    check("the objects the loader references are its pre-handoff writes, without its own or functions",
+          pre.get("loader_data_objects") == ["__environ"], pre.get("loader_data_objects"))
     fns = pre.get("functions", [])
     check("the closure follows a static function, a hidden callee and the loader's own functions",
           {"src/env/helper.lo:inner", "src/env/helper.lo:helper", "src/malloc/malloc.lo:__libc_malloc",
@@ -265,6 +267,16 @@ try:
     rc, rep, err = run(other, ["--map", os.path.join(spaced, "libc.map")])
     check("a map whose inputs are under another tree's obj/ is an input error",
           rc == 2 and "is not under" in err, (rc, err))
+    ldo = dict(STOCK)
+    ldo["ldso/dynlink.c"] = (f"extern char **__environ; extern {HID} int __hidden_state; int helper(void); "
+                             "static int own; int own_global = 1; "
+                             "int __dls3(void) { __environ = 0; __hidden_state = 2; own = own_global; return helper() + own; }")
+    ldo["src/internal/state.c"] = f"{HID} int __hidden_state = 0;"
+    ldt = tree("loader-data", ldo)
+    rc, rep, err = run(ldt, ["--map", os.path.join(ldt, "libc.map")])
+    check("a hidden object the loader writes is a loader data object; its own objects are not",
+          rc == 0 and R(rep).get("pre_handoff", {}).get("loader_data_objects") == ["__environ", "__hidden_state"],
+          (rc, err, R(rep).get("pre_handoff", {}).get("loader_data_objects")))
     gone = os.path.join(work, "gone")
     shutil.copytree(stock, gone)
     gone_lo = os.path.join(gone, "obj", "src", "env", "helper.lo")

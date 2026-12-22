@@ -1154,7 +1154,15 @@ several PRs).
    2026-12-22, the future joint link's admission consumes them: it will
    refuse a program in which an image other than `libc.so` defines one,
    so a program that defines its own `__environ` is refused, a
-   completeness limit. The second part, with the reference runs, records
+   completeness limit. It also emits `loader_data_objects`: the objects
+   that the loader's own objects reference and the other objects define
+   (on the pinned build `__aligned_alloc_replaced`, `__default_stacksize`,
+   `__environ`, `__hwcap`, `__libc`, `__libc_version`,
+   `__malloc_replaced`, `__sysinfo`). The joint theorem's environment may
+   write them before the handoff and not after (ruling of 2026-12-22 on
+   ledger 195's T a, (b)): musl's bootstrap interleaves those writes with
+   its calls into checked code, `__malloc_replaced` being read by
+   `calloc` during `load_deps` and set later. The second part, with the reference runs, records
    the link options, the loader's incoming boundary, the runs' data and
    the stage-wise writes.
 3. **MUSL-SH-3 (M, TRUSTED): musl's loader facts** (T-L1) and the
