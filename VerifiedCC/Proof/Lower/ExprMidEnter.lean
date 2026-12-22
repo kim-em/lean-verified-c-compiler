@@ -386,9 +386,8 @@ variable {X : ECtx} {Y : Typed.Ctx} in
 /-- **A combined head's load**: the head's own code starts with the
 load, and each step of it gives C going wrong or the stage beginning
 (after C catches up on the operands); no step makes C go wrong. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a)
-    (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y fl false h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
+theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a)
+    (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y fl vo h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
     (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) :
     ∃ i rest, c₀ = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false ∧
       (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → Ent L a h m (fun h' => MidHAt G ρ m fl h' n₀ ρ' mL' rest r₀ n₀')) ∧
@@ -412,8 +411,8 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     replace h₁ := styOf?_unflag h₁ (fun _ h => by cases h)
     replace h₂ := styOf?_unflag h₂ (fun _ h => by cases h)
     have hconv : Typed.compoundConv tc fc = true := hty.2.1
-    have hnbl : kl ≠ .bool := ne_bool_of hty.1.1.1.1.1.2 hty.2.2 hkl
-    have hnbc : kc ≠ .bool := ne_bool_arith hty.1.1.1.1.1.1.1 hkc
+    have hnbl : kl ≠ .bool := ne_bool_ofAt hty.1.1.1.1.1.2 hty.2.2 hkl
+    have hnbc : kc ≠ .bool := ne_bool_arithAt hty.1.1.1.1.1.1.1 hkc
     rw [hXT] at h₁ h₂ hal
     have hct : CompTy Target.x86_64_linux _ _ _ _ _ _ _ _ _ kl kc :=
       ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc, hconv⟩
@@ -441,8 +440,8 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     replace hty := hty.1
     replace h₁ := styOf?_unflag h₁ (fun _ h => by cases h)
     replace h₂ := styOf?_unflag h₂ (fun _ h => by cases h)
-    have hnbl : kl ≠ .bool := ne_bool_of hty.1.1.2 hty.2.2 hkl
-    have hnbc : kc ≠ .bool := ne_bool_arith hty.1.1.1.1 hkc
+    have hnbl : kl ≠ .bool := ne_bool_ofAt hty.1.1.2 hty.2.2 hkl
+    have hnbc : kc ≠ .bool := ne_bool_arithAt hty.1.1.1.1 hkc
     rw [hXT] at h₁ h₂ hal
     have hit : IncTy Target.x86_64_linux _ _ _ _ _ _ _ kl kc :=
       ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc⟩
@@ -463,11 +462,11 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     replace hty := hty.1
     obtain ⟨⟨⟨⟨⟨-, hptr⟩, -⟩, -⟩, -⟩, hsz⟩ := hty
     have hsz : 0 < _ := of_decide_eq_true hsz
-    obtain ⟨τ, hτ, hnf⟩ := isPtr_inv hptr
+    obtain ⟨τ, hτ, hnf⟩ := isPtr_invAt hptr
     rw [hXT] at hal
     rw [hT] at hsome
-    obtain ⟨c, hacc, hcr⟩ := slice_access rfl hτ (styOf?_slice hτ) hal hsome
-    rw [hcr.eq (by simp [sty]) (access_notFn hτ (isFnPtr_ptr_obj hnf) hacc)] at hacc
+    obtain ⟨c, hacc, hcr⟩ := access_chunkR rfl (styOf?_sliceAt hτ) hal hsome
+    rw [hcr.eq (by simp [sty]) (access_notFnAt hτ (isFnPtr_ptr_obj hnf) hacc)] at hacc
     obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = (⟨.int w sg, ek⟩ : AExpr) := by cases hx <;> exact ⟨_, _, _, rfl⟩
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op2L hcl hcr fun q fx y fy hq hy hs₀ =>
@@ -485,11 +484,11 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     simp only [Typed.node', Bool.and_eq_true] at hty
     replace hty := hty.1
     obtain ⟨⟨-, hptr⟩, -⟩ := hty
-    obtain ⟨τ, hτ, hnf⟩ := isPtr_inv hptr
+    obtain ⟨τ, hτ, hnf⟩ := isPtr_invAt hptr
     rw [hXT] at hal
     rw [hT] at hsome
-    obtain ⟨c, hacc, hcr⟩ := slice_access rfl hτ (styOf?_slice hτ) hal hsome
-    rw [hcr.eq (by simp [sty]) (access_notFn hτ (isFnPtr_ptr_obj hnf) hacc)] at hacc
+    obtain ⟨c, hacc, hcr⟩ := access_chunkR rfl (styOf?_sliceAt hτ) hal hsome
+    rw [hcr.eq (by simp [sty]) (access_notFnAt hτ (isFnPtr_ptr_obj hnf) hacc)] at hacc
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op1L hcl fun q fp hq hs₀ =>
         (enter_ptrIncDec hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm (hva.star hs₀)).1 ρ' mL' hs
@@ -545,7 +544,7 @@ end
 mid-stage `MidMAt`, C having caught up on the operands (its steps before
 the redex) but not taken the combined redex, or C silently goes wrong. -/
 theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
-  intro ps us _ hS E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
+  intro ps us _ hS vo E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
     hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
@@ -575,9 +574,8 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
 /-- **The expression-step theorem** for the expression match, with every
 part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem exprMatch_step_all {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl false ps (.expr e c k a stk m))
+theorem exprMatch_step_all {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t'}
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
