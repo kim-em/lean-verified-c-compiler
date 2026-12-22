@@ -8,25 +8,31 @@ import VerifiedCC.C.SemTestsLinkAttrs
 /-!
 # Regression tests of the C semantics: binding across images
 
-Definitions-only tests of `Linked.bindImages` and `Linked.ResolvesIn`
+Tests of `Linked.demoteLosers` and `Linked.ImagesOK`
 (`VerifiedCCSpec/C/LinkImages.lean`; docs/C-SEMANTICS.md, *Binding
-across images*), on an executable (image 0) and a library (image 1):
+across images*), on an executable (image 0) and a library (image 1). The
+interposition tests resolve the demoted units (`Linked.resolveWith`) and
+check which unit's definition survives and what a reference reaches; the
+refusal tests show that a link lacking one admission fact has no
+`ImagesOK`.
 
 * `interpose_strong`: the executable's strong `f` serves the library's
-  dynamic call of `f`; the library's own strong `f` stays, renamed;
-* `interpose_weak`: the same with the library's `f` weak;
-* `bound_inside`: an unlisted name (no dynamic reference) is bound inside
-  the library, definition and call renamed together;
-* `env_first`: a library linked on its own, whose environment's
-  executable defines `f` first: the library's dynamic call names `f`,
-  which no unit defines any more;
-* `unexported_skipped`: an executable definition the executable does not
-  export is not the program's;
-* `alias_follows_own`: an alias binds to its own image's target, so
-  after interposition a listed spelling and an unlisted alias of one
-  library object name two objects (the split I4 refuses on the image);
-* `single_unchanged`, `single_resolves`: one image binds nothing;
-* `fresh_refused`: a renamed entity's name must be fresh.
+  call of `f`, and the library's own strong `f` is dropped; without the
+  demotion both definitions would stay (`no_demotion_two_defs`);
+* `interpose_weak_first`: an earlier image's weak `f` prevails over a
+  later image's strong one, which a strong-first rule would not give;
+* `alias_loser_demoted`, `fun_alias_demoted`: a losing alias, of an
+  object or a function, is demoted and dropped while its target stays;
+* `address_init_winner`: a library's `int *p = &x;` reaches the
+  executable's `x` in both forms of the initialiser;
+* refusals: an unexported shared name (`unexported_refused`), a
+  reference to another image's unexported name (`cross_unexported_refused`),
+  a hidden reference across images (`cross_hidden_refused`), an alias
+  whose target loses (`alias_target_loses_refused`), a foreign
+  definition competing across images (`foreign_refused`), and units out
+  of lookup order (`unsorted_refused`);
+* the static descriptor: `single_unchanged`, and `single_resolves`, a
+  valid one-image link resolved through `resolvesIn_single`.
 -/
 
 namespace VerifiedCC.C.SemTestsLinkImages
@@ -36,135 +42,212 @@ open VerifiedCC.C VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.Sem
 
 /-! ### Fixtures -/
 
-/-- `f();` with `f` of type `int (void)`. -/
-def callF : Stmt := .ret (some (ex (.call (ex (.var (.global "f"))) #[] mainTy false)))
+/-- The direct call `f()`, with `f` of type `int (void)` decaying to a
+pointer. -/
+def callFn (s : String) : Ast.Expr :=
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global s)) fnTy .lvalue default) false false []) fnPtrTy .rvalue
+    default) #[] mainTy false)
+
+/-- `int g(void) { return f(); }` -/
+def gCallsF : FunctionDecl :=
+  { fd "g" .external .external (some { mainRet0 with body := .ret (some (callFn "f")) }) with type := mainTy }
 
 /-- `int f(void);` -/
 def fDecl : FunctionDecl := { fd "f" .external .none none with type := mainTy }
 
-/-- `int g(void) { return f(); }` -/
-def gCallsF : FunctionDecl := { fd "g" .external .external (some { mainRet0 with body := callF }) with type := mainTy }
+/-- The executable: `int f(void) { return 1; }`, weak or not, and
+`int main(void) { return f(); }`. -/
+def exeUnit (weak : Bool) : Program :=
+  unitOf #[] #[fDef 1 weak, mainFd { mainRet0 with body := .ret (some (callFn "f")) }]
 
-/-- The executable: `int f(void) { return 1; } int main(void) { return f(); }`. -/
-def exeUnit : Program := unitOf #[] #[fDef 1 false, mainFd { mainRet0 with body := callF }]
+/-- The library: `int f(void) { return 2; }`, weak or not, and a second
+unit of `g`, which calls `f`. -/
+def libDef (weak : Bool) : Program := unitOf #[] #[fDef 2 weak]
 
-/-- The library: its own `f` (returning 2), weak or strong, and `g`, which calls `f`. -/
-def libUnit (weak : Bool) : Program := unitOf #[] #[fDef 2 weak, gCallsF]
+def libCall : Program := unitOf #[] #[fDecl, gCallsF]
 
-def LExeLib (weak : Bool) : Linked := LOf [exeUnit, libUnit weak]
+/-- Executable (unit 0), library (units 1 and 2). -/
+def LExeLib (exeWeak libWeak : Bool) : Linked := LOf [exeUnit exeWeak, libDef libWeak, libCall]
 
-/-- Unit 0 is the executable, unit 1 the library; every image exports
-what it defines; `f` is dynamic in the library iff `dyn`. -/
-def imgs (dyn : Bool) : Images where
-  image u := u
+/-- Unit 0 is image 0, the others image 1; every image exports every
+name; no foreign definition. -/
+def imgs : Images where
+  image u := if u == 0 then 0 else 1
   exports _ _ := true
-  dynamic i s := dyn && i == 1 && s == "f"
-  envFirst _ := false
-  localName i s := s ++ "@" ++ toString i
+  foreign _ _ := false
 
-/-- The symbols of the definitions of unit `u`, after binding. -/
-def defSyms (D : Images) (L : Linked) (u : Nat) : List String :=
-  (((L.bindImages D).units[u]?).map fun P =>
-    (P.functions.toList.filter (·.definition != .none)).map (·.symbol)).getD []
+/-- The units of the definitions of `f` after demotion and resolution. -/
+def fDefUnits (D : Images) (L : Linked) : List Nat :=
+  defUnits LinkEnv.plain noInl (L.demoteLosers D) ⟨none, "f"⟩
 
-/-- The globals the body of `g` refers to in unit `u`, after binding. -/
-def gRefs (D : Images) (L : Linked) (u : Nat) : List String :=
-  (((L.bindImages D).units[u]?).bind fun P =>
-    (P.functions.toList.find? (fun f => f.symbol == "g")).bind fun f => f.body.map fun b => stmtRefs b.body).getD []
+/-- The demoted and resolved units. -/
+def res (D : Images) (L : Linked) : Linked := (L.demoteLosers D).resolveWith LinkEnv.plain noInl
 
 /-! ### Interposition -/
 
-/-- **The executable's strong `f` serves the library's dynamic call**:
-the library's own strong `f` is renamed `f@1`, and `g` still calls `f`,
-which is the executable's definition. -/
+/-- **The executable's strong `f` serves the library's call**: only unit
+0's definition survives, and `g`'s `f` in unit 2 is the block of `main`'s
+`f` in unit 0. -/
 theorem interpose_strong :
-    defSyms (imgs true) (LExeLib false) 0 = ["f", "main"] ∧
-      defSyms (imgs true) (LExeLib false) 1 = ["f@1", "g"] ∧
-      gRefs (imgs true) (LExeLib false) 1 = ["f"] := by
+    fDefUnits imgs (LExeLib false false) = [0] ∧
+      (res imgs (LExeLib false false)).resolve 2 "f" = (res imgs (LExeLib false false)).resolve 0 "f" ∧
+      ((res imgs (LExeLib false false)).resolve 0 "f").isSome := by
   decide
 
-/-- The same for a weak library definition. -/
-theorem interpose_weak :
-    defSyms (imgs true) (LExeLib true) 1 = ["f@1", "g"] ∧ gRefs (imgs true) (LExeLib true) 1 = ["f"] := by
+/-- Control: resolution of the same units without the demotion keeps both
+strong definitions (a static link refuses them). -/
+theorem no_demotion_two_defs :
+    defUnits LinkEnv.plain noInl (LExeLib false false) ⟨none, "f"⟩ = [0, 1] := by
   decide
 
-/-- **A name the library binds inside**: with no dynamic reference to
-`f`, the library's definition and its call are renamed together, so
-`g` calls the library's own `f`. -/
-theorem bound_inside :
-    defSyms (imgs false) (LExeLib false) 1 = ["f@1", "g"] ∧ gRefs (imgs false) (LExeLib false) 1 = ["f@1"] := by
-  decide
-
-/-- The library on its own, whose environment's executable defines `f`
-ahead of it. -/
-def envImgs : Images := { imgs true with image _ := 1, envFirst s := s == "f" }
-
-/-- **The environment's definition comes first**: the library's `f` is
-renamed and its dynamic call names `f`, which no unit defines any more,
-so it is a call out. -/
-theorem env_first :
-    defSyms envImgs (LOf [libUnit false]) 0 = ["f@1", "g"] ∧ gRefs envImgs (LOf [libUnit false]) 0 = ["f"] := by
-  decide
-
-/-- The executable does not export `f`. -/
-def hiddenExe : Images := { imgs true with exports i s := !(i == 0 && s == "f") }
-
-/-- **An unexported definition is not the program's**: the library's own
-`f` is the program's, and the executable's is renamed `f@0` (its own
-call of it, bound inside, too). -/
-theorem unexported_skipped :
-    defSyms hiddenExe (LExeLib false) 0 = ["f@0", "main"] ∧ defSyms hiddenExe (LExeLib false) 1 = ["f", "g"] := by
+/-- **The earlier image prevails, weak or not**: the executable's weak
+`f` serves the library, whose strong `f` is dropped; a rule that the
+strong definition prevails would keep unit 1's. -/
+theorem interpose_weak_first :
+    fDefUnits imgs (LExeLib true false) = [0] ∧
+      (res imgs (LExeLib true false)).resolve 2 "f" = (res imgs (LExeLib true false)).resolve 0 "f" := by
   decide
 
 /-! ### Aliases -/
 
-/-- `int __environ = 0;` and its unlisted alias `_environ`. -/
-def envObj : GlobalVar := { gv "__environ" .external .definition with
+/-- `int __environ = 0;` and its alias `_environ`. -/
+def envObj (s : String) : GlobalVar := { gv s .external .definition with
   init := some { typed := .scalar (ex (.intConst 0)), flat := #[.int 4 0] } }
 
 def envAlias : GlobalVar := { gv "_environ" .external .definition with attrs := { aliasOf := some "__environ" } }
 
-def LEnv : Linked := LOf [unitOf #[envObj] #[], unitOf #[envObj, envAlias] #[]]
+/-- The executable defines `_environ`; the library `__environ` and the
+alias `_environ` of it. -/
+def LEnv : Linked := LOf [unitOf #[envObj "_environ"] #[], unitOf #[envObj "__environ", envAlias] #[]]
 
-/-- `__environ` is dynamic in the library, `_environ` is not. -/
-def envListed : Images := { imgs false with dynamic i s := i == 1 && s == "__environ" }
+/-- The weak flags of unit `u`'s objects after demotion. -/
+def weakObjs (D : Images) (L : Linked) (u : Nat) : List (String × Bool) :=
+  (((L.demoteLosers D).units[u]?).map fun P => P.globals.toList.map fun g => (g.symbol, g.attrs.weak)).getD []
 
-/-- The symbols and alias targets of unit `u`'s objects, after binding. -/
-def objsOf (D : Images) (L : Linked) (u : Nat) : List (String × Option String) :=
-  (((L.bindImages D).units[u]?).map fun P => P.globals.toList.map fun g => (g.symbol, g.attrs.aliasOf)).getD []
-
-/-- **An alias binds to its own image's target**: when the executable's
-`__environ` is the program's, the library's `__environ` is renamed and
-its unlisted alias `_environ` follows it, so `__environ` and `_environ`
-name two objects. The linked-image check refuses such a split (I4,
-docs/design/MUSL-SHARED.md); the semantics states what the loader does. -/
-theorem alias_follows_own :
-    objsOf envListed LEnv 1 =
-      [("__environ@1", none), ("_environ", some "__environ@1"), ("__environ", none)] := by
+/-- **A losing alias is demoted and dropped, its target stays**: the
+library's `_environ` loses to the executable's and becomes weak, while
+`__environ`, which only the library defines, keeps its definition. -/
+theorem alias_loser_demoted :
+    weakObjs imgs LEnv 0 = [("_environ", false)] ∧
+      weakObjs imgs LEnv 1 = [("__environ", false), ("_environ", true)] ∧
+      ((res imgs LEnv).objDefs ⟨none, "__environ"⟩).map (·.1) = [1] := by
   decide
 
-/-! ### One image -/
+/-- `int malloc(void)` in the executable; the library's `__libc_malloc`
+and its alias `malloc`. -/
+def mallocExe : FunctionDecl := { fDef 1 false with name := "malloc", symbol := "malloc" }
 
-/-- One image binds nothing. -/
-theorem single_unchanged : (LExeLib false).bindImages Images.single = LExeLib false := by
-  simp [Linked.bindImages, imagesPlain_single]
+def libcMalloc : FunctionDecl := { fDef 2 false with name := "__libc_malloc", symbol := "__libc_malloc" }
 
-/-- Its resolutions are a static link's. -/
-theorem single_resolves (L' : Linked) :
-    (LExeLib false).ResolvesIn Images.single LinkEnv.plain L' ↔ (LExeLib false).Resolves LinkEnv.plain L' :=
-  resolvesIn_single
+def mallocAlias : FunctionDecl :=
+  { fd "malloc" .external .external none with type := mainTy, attrs := { aliasOf := some "__libc_malloc" } }
 
-/-! ### Freshness -/
+def LMalloc : Linked := LOf [unitOf #[] #[mallocExe], unitOf #[] #[libcMalloc, mallocAlias]]
 
-/-- The library already has an entry named `f@1`. -/
-def LClash : Linked := LOf [exeUnit, unitOf #[gv "f@1" .external .definition] #[fDef 2 false, gCallsF]]
+/-- **A losing function alias is demoted**: the library's `malloc` alias
+becomes weak, its target `__libc_malloc` does not, and the executable's
+`malloc` is the one definition of `malloc`. -/
+theorem fun_alias_demoted :
+    (((LMalloc.demoteLosers imgs).units[1]?).map fun P => P.functions.toList.map fun f => (f.symbol, f.attrs.weak)) =
+      some [("__libc_malloc", false), ("malloc", true)] ∧
+      defUnits LinkEnv.plain noInl (LMalloc.demoteLosers imgs) ⟨none, "malloc"⟩ = [0] := by
+  decide
 
-/-- **A renamed entity's name must be fresh**: the binding's facts fail
-when the library already names `f@1`. -/
-theorem fresh_refused : ¬ LClash.ImagesOK (imgs true) := by
+/-! ### Address initialisers -/
+
+/-- `int *p = &x;` -/
+def addrX : Ast.Expr := .mk (.addrOf (.mk (.var (.global "x")) intTy .lvalue default)) ptrTy .rvalue default
+
+def pXInit : GlobalInit := { typed := .scalar addrX, flat := #[.addr "x" 0] }
+
+def pX : GlobalVar := { gv "p" .external .definition with type := ptrTy, align := 8, init := some pXInit }
+
+/-- The executable and the library each define `x`; the library's `p`
+points to `x`. -/
+def LAddr : Linked := LOf [unitOf #[envObj "x"] #[], unitOf #[envObj "x", pX] #[]]
+
+/-- **An address constant reaches the winner in both forms**: the
+library's `p` names `x` in its flattened and typed initialiser, and the
+one surviving definition of `x` is the executable's. -/
+theorem address_init_winner :
+    ((res imgs LAddr).units[1]?.bind fun P => (P.globals.toList.find? (·.symbol == "p")).bind fun g =>
+        g.init.map fun i => (i.flat.toList, (staticScalars i.typed).flatMap exprRefs)) = some ([.addr "x" 0], ["x"]) ∧
+      ((res imgs LAddr).objDefs ⟨none, "x"⟩).map (·.1) = [0] ∧
+      (res imgs LAddr).resolve 1 "x" = (res imgs LAddr).resolve 0 "x" := by
+  decide
+
+/-! ### Refusals -/
+
+/-- The executable does not export `f`. -/
+def hiddenExe : Images := { imgs with exports i s := !(i == 0 && s == "f") }
+
+/-- **A name two images define must be exported by both**. -/
+theorem unexported_refused : ¬ (LExeLib false false).ImagesOK hiddenExe LinkEnv.plain := by
   intro h
-  have := h.fresh 1 _ rfl "f" (by decide) (by decide)
-    (unitOf #[gv "f@1" .external .definition] #[fDef 2 false, gCallsF]) (by simp [LClash, LOf])
-  exact this (by decide)
+  exact absurd (h.shared 0 1 _ _ "f" rfl rfl (by decide) (by decide) (by decide)).1 (by decide)
+
+/-- The executable defines `f`, the library only calls it. -/
+def LCross (vis : Option Visibility) : Linked :=
+  LOf [exeUnit false, unitOf #[] #[{ fDecl with attrs := { visibility := vis } }, gCallsF]]
+
+/-- **A reference to another image's name needs its export**. -/
+theorem cross_unexported_refused : ¬ (LCross none).ImagesOK hiddenExe LinkEnv.plain := by
+  intro h
+  refine absurd (h.crossRef 1 _ "f" 0 _ rfl (by decide) rfl (by decide) ?_).2 (by decide)
+  intro w R hw hd
+  rcases w with _ | _ | w <;> simp only [LCross, LOf, List.getElem?_cons_zero, List.getElem?_cons_succ,
+    List.getElem?_nil, Option.some.injEq, reduceCtorEq] at hw <;> subst hw
+  · decide
+  · exact absurd hd (by decide)
+
+/-- **A hidden reference cannot bind to another image**: the library's
+declaration of `f` is hidden. -/
+theorem cross_hidden_refused : ¬ (LCross (some .hidden)).ImagesOK imgs LinkEnv.plain := by
+  intro h
+  refine absurd (h.crossRef 1 _ "f" 0 _ rfl (by decide) rfl (by decide) ?_).1 (by decide)
+  intro w R hw hd
+  rcases w with _ | _ | w <;> simp only [LCross, LOf, List.getElem?_cons_zero, List.getElem?_cons_succ,
+    List.getElem?_nil, Option.some.injEq, reduceCtorEq] at hw <;> subst hw
+  · decide
+  · exact absurd hd (by decide)
+
+/-- The executable defines `__environ`, which the library's alias
+`_environ` targets. -/
+def LAliasLoser : Linked := LOf [unitOf #[envObj "__environ"] #[], unitOf #[envObj "__environ", envAlias] #[]]
+
+/-- **No alias may target a losing definition**: the library's
+`_environ` would stay at the library's `__environ` while the name
+`__environ` reaches the executable's. -/
+theorem alias_target_loses_refused : ¬ LAliasLoser.ImagesOK imgs LinkEnv.plain := by
+  intro h
+  exact absurd ((h.aliasLoser 1 _ rfl).1 envAlias (by simp [unitOf]) "__environ" rfl) (by decide)
+
+/-- A foreign object of the library defines `f`. -/
+def foreignLib : Images := { imgs with foreign i s := i == 1 && s == "f" }
+
+/-- **A foreign definition does not compete across images**: the
+executable's `f` and the library's foreign one. -/
+theorem foreign_refused : ¬ (LCross none).ImagesOK foreignLib LinkEnv.plain := by
+  intro h
+  exact absurd (h.foreignOne 1 "f" rfl 0 _ rfl (by decide)) (by decide)
+
+/-- The library's unit listed before the executable's. -/
+def swapped : Images := { imgs with image u := if u == 0 then 1 else 0 }
+
+/-- **The units come in lookup order**. -/
+theorem unsorted_refused : ¬ (LExeLib false false).ImagesOK swapped LinkEnv.plain := by
+  intro h
+  exact absurd (h.sorted 0 1 (by decide) (by decide)) (by decide)
+
+/-! ### The static descriptor -/
+
+/-- The static descriptor demotes nothing. -/
+theorem single_unchanged : (LExeLib false false).demoteLosers Images.single = LExeLib false false :=
+  demoteLosers_single _
+
+/-- **A valid one-image link resolves across images as it does
+statically**: the alias link of `SemTestsLinkAttrs.alias_resolves`. -/
+theorem single_resolves : LAl.ResolvesIn Images.single LinkEnv.plain LAl' :=
+  resolvesIn_single.2 alias_resolves
 
 end VerifiedCC.C.SemTestsLinkImages

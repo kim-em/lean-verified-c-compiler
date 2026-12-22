@@ -17033,39 +17033,54 @@ MUTATIONS += [
          test=(C_TESTS_EA, "cbk_noproto_signed")),
 ]
 
-# Linkage attributes and inline-only definitions: symbol resolution
-# (docs/design/MUTATIONS.md, *Linkage attributes*).
+# Binding across images: the demotion of losing definitions and the
+# admission of a link across images (VerifiedCCSpec/C/LinkImages.lean).
 C_LINK_IMAGES = "VerifiedCCSpec/C/LinkImages.lean"
 C_TESTS_LI = "VerifiedCC/C/SemTestsLinkImages.lean"
 MUTATIONS += [
-    dict(id="li-winner-exports",
-         what="Images.winner: an image's definition is the program's even when the image does not export it",
+    dict(id="li-fun-not-demoted",
+         what="Linked.demoteFun: a losing function definition stays strong",
          file=C_LINK_IMAGES,
-         hunks=[("      if definesExt P s && D.exports (D.image u) s then some (D.image u) else none).min?",
-                 "      if definesExt P s then some (D.image u) else none).min?")],
-         test=(C_TESTS_LI, "unexported_skipped")),
-    dict(id="li-env-first",
-         what="Images.winner: an environment image ahead of the units' never comes first",
-         file=C_LINK_IMAGES,
-         hunks=[("  if D.envFirst s then none else", "  if false then none else")],
-         test=(C_TESTS_LI, "env_first")),
-    dict(id="li-dynamic-ignored",
-         what="Linked.refName: a dynamic reference is bound inside its image too",
-         file=C_LINK_IMAGES,
-         hunks=[("  if !D.dynamic (D.image u) s then L.defName D u s else s", "  L.defName D u s")],
+         hunks=[("  if f.linkage == .external && f.definition == .external && L.loses D u f.symbol then",
+                 "  if f.linkage == .external && f.definition == .external && false then")],
          test=(C_TESTS_LI, "interpose_strong")),
-    dict(id="li-inside-ignored",
-         what="Linked.refName: a reference is never bound inside its image",
+    dict(id="li-obj-not-demoted",
+         what="Linked.demoteGlobal: a losing object definition or alias stays strong",
          file=C_LINK_IMAGES,
-         hunks=[("  if !D.dynamic (D.image u) s then L.defName D u s else s", "  s")],
-         test=(C_TESTS_LI, "bound_inside")),
-    dict(id="li-alias-target",
-         what="Linked.bindGlobal: an alias keeps its target's original name",
+         hunks=[("  if g.linkage == .external && g.status != .declaration && L.loses D u g.symbol then",
+                 "  if g.linkage == .external && g.status != .declaration && false then")],
+         test=(C_TESTS_LI, "address_init_winner")),
+    dict(id="li-loses-any-image",
+         what="Linked.loses: a definition loses to one in any image, not only an earlier one",
          file=C_LINK_IMAGES,
-         hunks=[("  { g with symbol := sym, attrs := { g.attrs with aliasOf := g.attrs.aliasOf.map (L.defName D u) },",
-                 "  { g with symbol := sym, attrs := g.attrs,")],
-         test=(C_TESTS_LI, "alias_follows_own")),
+         hunks=[("decide (D.image v < D.image u) && definesExt P s", "decide (D.image v != D.image u) && definesExt P s")],
+         test=(C_TESTS_LI, "alias_loser_demoted")),
+    dict(id="li-shared-unexported",
+         what="ImagesOK.shared: a name two images define need not be exported",
+         file=C_LINK_IMAGES,
+         hunks=[("    D.exports (D.image u) s = true ∧ ∀ R ∈ L.units, plainVis R s = true",
+                 "    True ∧ ∀ R ∈ L.units, plainVis R s = true")],
+         test=(C_TESTS_LI, "unexported_refused")),
+    dict(id="li-cross-hidden",
+         what="ImagesOK.crossRef: a hidden declaration may bind to another image",
+         file=C_LINK_IMAGES,
+         hunks=[("    plainVis P s = true ∧ D.exports (D.image v) s = true", "    True ∧ D.exports (D.image v) s = true")],
+         test=(C_TESTS_LI, "cross_hidden_refused")),
+    dict(id="li-alias-loser",
+         what="ImagesOK.aliasLoser: an object alias may target a losing definition",
+         file=C_LINK_IMAGES,
+         hunks=[("    (∀ g ∈ P.globals.toList, ∀ t, g.attrs.aliasOf = some t → L.loses D u t = false) ∧",
+                 "    (∀ g ∈ P.globals.toList, ∀ t, g.attrs.aliasOf = some t → True) ∧")],
+         test=(C_TESTS_LI, "alias_target_loses_refused")),
+    dict(id="li-foreign-competes",
+         what="ImagesOK.foreignOne: a foreign definition may compete with another image's",
+         file=C_LINK_IMAGES,
+         hunks=[("  foreignOne : ∀ i s, D.foreign i s = true → ∀ u P,",
+                 "  foreignOne : ∀ i s, (D.foreign i s = true ∧ False) → ∀ u P,")],
+         test=(C_TESTS_LI, "foreign_refused")),
 ]
+# Linkage attributes and inline-only definitions: symbol resolution
+# (docs/design/MUTATIONS.md, *Linkage attributes*).
 C_LINK_ATTRS = "VerifiedCCSpec/C/LinkAttrs.lean"
 C_TESTS_LA = "VerifiedCC/C/SemTestsLinkAttrs.lean"
 C_TESTS_LA_FE = "VerifiedCC/C/SemTestsLinkAttrsFrontend.lean"

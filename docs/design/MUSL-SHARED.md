@@ -836,20 +836,22 @@ musl never unloads a library (section 2), so the `.lib` statement's
 
 Specification (`VerifiedCCSpec`):
 
-* **T-S1. Interposition in a library link** (`VerifiedCCSpec/C/LinkAttrs.lean`).
+* **T-S1. Interposition across images** (`VerifiedCCSpec/C/LinkImages.lean`).
   `LinkEnv.overrides` lets the environment's definition prevail over a
   weak one only. Under `--dynamic-list` the program's `calloc`, `free` or
   `aligned_alloc` prevails over `libc.so`'s strong one (the stock
   `malloc` is itself weak, `weak_alias(default_malloc, malloc)`), and
-  `libc.so`'s own calls reach it. The change: a library link carries
-  its preemptible set (the dynamic list's names); the library's own
-  definition of a preemptible name is kept, and each reference to the
-  name is a separately selected edge, which the environment's definition
-  can take whatever the library definition's strength (a call of it from
-  the units is then a call out). The retained definition stays reachable
-  where musl reaches it: `dlsym` on `libc.so`'s handle and the
-  library's local aliases. Together with exported aliases of the same
-  entity for I3. Its tests cover a weak and a strong library definition.
+  `libc.so`'s own calls reach it. The change (ledger 195, SQ3 (a), with
+  the restriction ruled for the joint theorem): the units of all images
+  are resolved together in lookup order, after each definition that an
+  earlier image's definition of the same name beats is demoted to weak
+  (`Linked.demoteLosers`). The admission (`Linked.ImagesOK`) requires
+  that such a name be exported by every image defining it, that a
+  reference to a name its own image does not define go to an exporting
+  image, that no losing alias target exist, and that no environment
+  definition compete across images. The link check of the images adds
+  the machine fact that a losing image binds none of its references to
+  the name inside itself. A program outside this is refused.
   The motivating test, `regression/flockfile-list`, defines `malloc`,
   `calloc`, `realloc`, `free` and `aligned_alloc` so that `tmpfile`'s
   `FILE` is allocated by its bump allocator and freed through its

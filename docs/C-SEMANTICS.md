@@ -115,9 +115,11 @@ summarised here, not re-argued.
 | `EnumFloat.lean` | the conversions between the enumerated types and the floating types: the compatible integer type (`enumCompat`), the types of the conversion (`enumFltConvTys`) |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
+| `LinkImages.lean` | binding across the images of a dynamically linked program: the demotion of losing definitions (`Linked.demoteLosers`) and the admission of a link across images (`Linked.ImagesOK`, `Linked.ResolvesIn`) |
 | `Tls.lean` | thread storage duration: the threads' instances of the thread-local objects (`TlsMap`, `TlsInstance`), the designation of a name by the evaluating thread (`Linked.resolveIn`), the end of a thread (`TlsExit`) |
 | `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsQualCmp.lean`, `SemTestsConvAlign.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsComplex.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean`, `SemTestsEnumAbi.lean`, `SemTestsVla.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsLinkAttrs.lean` | definitions-only regression tests of symbol resolution |
+| `SemTestsLinkImages.lean` | definitions-only regression tests of binding across images |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsLinkAttrsFrontend.lean`, `SemTestsAtomicsFrontend.lean`, `SemTestsEnumAbiFrontend.lean`, `SemTestsVlaFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsEnumFloat.lean` | the conversions between the enumerated types and the floating types: definitions-only tests, and tests at the frontend boundary |
@@ -11082,7 +11084,9 @@ startup memory holds them like any other static initialiser.
 
 The semantics is defined for a list of translation units (`Linked`); one
 unit is the list of length one. Every symbol (`Sym`) with external
-linkage is one entity in the whole program (6.2.2p2) and has one block;
+linkage is one entity in the units (6.2.2p2; for a program of several
+images, in the units after binding across images, *Binding across
+images*) and has one block;
 one with internal or no linkage is its unit's own (6.2.2p3, p6), so two
 units' `static int s` are two blocks (`resolve_static_distinct`). Block
 `i` of the startup memory is symbol `i` of `Linked.syms`; the string
@@ -11542,24 +11546,34 @@ zero-filled object. The intake still refuses common symbols
 
 **Binding across images** (`VerifiedCCSpec/C/LinkImages.lean`; T-S1 of
 docs/design/MUSL-SHARED.md, ledger 195). A dynamically linked program is
-several images (`Images`), each a static link of its own units. The
-dynamic loader binds each dynamic reference (`Images.dynamic`, a slot
-that a dynamic relocation names) to the first image in its lookup order
-that exports a definition (`Images.winner`), and every other reference
-to its own image's definition when the image has one. `Linked.bindImages`
-renames each image's definition of a symbol that is not the program's
-to a fresh name of its own (`Images.localName`), together with the image's
-references bound to it; resolution (`Linked.ResolvesIn`) then works on
-the renamed units. One image, with no environment image ahead of it, binds
-nothing (`resolvesIn_single`).
+several images (`Images`), each a static link of its own units. The rule
+covers only the programs that the joint theorem admits
+(`Linked.ImagesOK`): the musl startup scope without preloaded objects,
+with the units in the loader's lookup order. A name that two images
+define is exported by each of them with default visibility. The first
+image that defines it wins, and in every later image that definition
+*loses*: that image's references to the name all go through dynamic
+relocations, which the loader binds to the winner. The link check of the
+images establishes this on the machine code. A reference to a name that
+its own image does not define goes to an image that exports it. No
+alias in a losing image targets a losing name, and no definition of the
+link environment competes across images. `Linked.demoteLosers` makes
+each losing definition weak, so that resolution of the units in lookup
+order (`Linked.ResolvesIn`) drops it and every reference reaches the
+winner. The static descriptor (`Images.single`) demotes nothing and
+admits every link (`resolvesIn_single`).
 <a id="c17-173"></a>*More defined than C17 (6.9p5, 7.1.3p1–p2): forbids*
-treating as undefined a program whose images each define the same
-identifier with external linkage, or one that defines an identifier the
-library reserves (an executable's `calloc` interposing on `libc.so`'s):
-each image's definition is an entity, and each reference reaches the one
-the loader binds it to (`SemTestsLinkImages.interpose_strong`,
-`bound_inside`). Nothing compiles a multi-image program under this rule
-yet: the driver links one image at a time (docs/design/MUSL-SHARED.md,
+treating an admitted program as undefined only because two of its images
+each define the same identifier with external linkage, or because an
+image defines an identifier that the library reserves (an executable's
+`calloc` interposing on `libc.so`'s). C17 allows at most one external
+definition of such an identifier in a program. Here the first image's
+definition is the identifier's entity and the later ones are never
+reached (`SemTestsLinkImages.interpose_strong`, `interpose_weak_first`).
+The extension removes only that undefinedness: a program that the
+admission refuses, or that is undefined for another reason, gains
+nothing. Nothing compiles a multi-image program under this rule yet,
+because the driver links one image at a time (docs/design/MUSL-SHARED.md,
 section 7).
 
 **Visibility and interposition.** `Linked.WF` rejects symbol attributes
@@ -13726,7 +13740,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Linkage attributes and inline definitions](#c17-158) | 6.5.3.2p4 | eliminating a path, or treating it as unreachable, solely because it evaluates the indirection `*p` of a function pointer that is null or does not point to a function, when only the designator's decay follows |
 | [Type compatibility](#c17-163) | 6.7.3p9 | treating a function declared with a qualified function type (`extern const FT f;`, the qualifier the frontend drops) as undefined: it is compiled as the unqualified function; retired once lean-c-frontend#384 is pinned and the intake refuses it |
 | [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition of one object that meet `Linked.WF` |
-| [Linking, *Binding across images*](#c17-173) | 6.9p5, 7.1.3p1–p2 | treating as undefined a program whose images each define one external identifier, or that defines a reserved library identifier: each reference reaches the definition the dynamic loader binds it to (`Linked.bindImages`) |
+| [Linking, *Binding across images*](#c17-173) | 6.9p5, 7.1.3p1–p2 | treating an admitted program as undefined because two of its images define the same identifier with external linkage, or because an image defines a reserved library identifier: the first image's definition prevails and the later ones are dropped (`Linked.demoteLosers`) |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |
