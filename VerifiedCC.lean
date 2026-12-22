@@ -399,6 +399,7 @@ import VerifiedCC.Proof.Lower.StmtAt
 import VerifiedCC.Proof.Lower.StmtAtTests
 import VerifiedCC.Proof.Lower.ClosedAtTests
 import VerifiedCC.Proof.Lower.TotalVolTests
+import VerifiedCC.Proof.Lower.SettingVolTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
