@@ -14,7 +14,8 @@ report:
   ("directory"); and the `libgcc.a` members the map's archive records show
   selected. A map must be GNU ld's, written in the C locale;
 * `libc.so`'s image: its entry address and the symbols at it (from the
-  full symbol table when the image has one), program headers with their
+  rows `readelf -s` prints, `.symtab`'s and, for a stripped image,
+  `.dynsym`'s), program headers with their
   fields, dynamic entries with their values, the relocations of its
   dynamic tables (`DT_RELA` and `DT_JMPREL`) by type and the names of the
   symbolic ones, and its dynamic symbols (defined, weak, objects);
@@ -32,17 +33,20 @@ report:
   to every `.lo` definition of the name (strong and weak), a listed name's
   included. The selected `libgcc.a` members are listed, not walked.
 
-The check is conservative too. A relocation in the closure that names a
-listed name is a *candidate* slot: whether the link makes it a preemptible
+The check is conservative too. A relocation in the closure through a
+non-local, non-section symbol that names a listed name is a *candidate*
+slot (one through a local symbol follows its section and is no candidate): whether the link makes it a preemptible
 dynamic relocation is the image's. The check fails on a candidate whose
 name the link's objects do not define only as objects (`STT_OBJECT`,
 common symbols included): when it is a real slot of a function, its
 binding changes between the loader's symbolic relocation of `libc.so` in
 stage 2 and its final symbolic relocation in stage 3 (stage 1 does only the
-relative ones) if an earlier image defines the function. A candidate whose name is
+relative ones) if the stage-3 winner under T-L1's lookup is an earlier
+image's definition. A candidate whose name is
 an object's is reported (`data_slots`), with the set of their names
 (`data_symbols`). Such a slot's binding can change only when an image other
-than `libc.so` defines the object. By the coordinator's ruling (2026-12-22)
+than `libc.so` has a definition of the object that T-L1's lookup accepts
+(not a canonical undefined symbol with a nonzero value). By the coordinator's ruling (2026-12-22)
 the future joint link refuses such a program; this script only emits the
 names it needs (docs/design/MUSL-SHARED.md, section 7, step 2).
 
@@ -122,7 +126,8 @@ def symbols(path, dyn=False):
 
 
 def symtab(path):
-    """`.symtab` only, by symbol index (an object has no other)."""
+    """The symbol rows `readelf -s` prints, by symbol index: for a `.lo`
+    object, which has only `.symtab`, that table."""
     return {s["num"]: s for s in symbols(path)}
 
 

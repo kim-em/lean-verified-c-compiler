@@ -1110,7 +1110,8 @@ several PRs).
    and the link-map command), with a stock control, so that the checks
    of 5.1 and I11 to I14 can cite it. Depends on MUSL-3's manifest.
    Its first part, `scripts/musl_shared_inventory.py`, reports the
-   link's objects (from the link map's inputs), the `libgcc.a` members,
+   link's objects (the link map's inputs with `--map`, else every `.lo`
+   under `obj/`, `objects_from` saying which), the `libgcc.a` members,
    the image, the dynamic list against the exports and the loader's
    outgoing references, and makes the pre-handoff binding check of the
    PIE ruling (2026-12-22). That ruling's profile has no copy
@@ -1122,16 +1123,19 @@ several PRs).
    inputs (a relocation through a local or section symbol followed to its
    own section, any other followed to every `.lo` definition of the name
    it names, the runtime paths' included; 293 code symbols in the stock
-   build). The selected `libgcc.a` members are listed, not walked. It fails on any reference in the closure
-   to a listed name that the link's objects do not define only as
-   objects: such a reference is a candidate slot. When the image makes it
-   a preemptible slot of a function, its binding changes between the
+   build). The selected `libgcc.a` members are listed, not walked. It
+   fails on any relocation in the closure through a non-local symbol of a
+   listed name that the link's objects do not define only as objects:
+   such a relocation is a candidate slot. When the image makes it a
+   preemptible slot of a function, its binding changes between the
    loader's symbolic relocation of `libc.so` in stage 2 and its final
-   symbolic relocation in stage 3 (stage 1 does the relative ones) if an
-   earlier image has an eligible definition. The stock build has no candidate of that
+   symbolic relocation in stage 3 (stage 1 does the relative ones) if the
+   stage-3 winner under T-L1's lookup is an earlier image's definition. The stock build has no candidate of that
    kind. It has data candidates of the listed `__environ` (the loader's
    own store in `__dls3`, and `getenv`'s read), whose binding can change
-   only when an image other than `libc.so` defines `__environ`. The script
+   only when an image other than `libc.so` has an eligible definition of
+   `__environ` under T-L1 (which excludes a canonical undefined symbol
+   with a nonzero value). The script
    emits such names (`data_symbols`). By the coordinator's ruling of
    2026-12-22, the future joint link's admission consumes them: it will
    refuse a program in which an image other than `libc.so` defines one,

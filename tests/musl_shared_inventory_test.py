@@ -5,7 +5,11 @@ musl's that matter here (`-fPIC -ffunction-sections -fdata-sections`) and
 links it as a simplified version of musl's `libc.so` link: `-shared
 -nostdlib --dynamic-list`, with a link map and `libgcc.a`, and without
 musl's other flags. The tree uses reserved spellings (`__environ`,
-`__libc_malloc`) on purpose, as musl's sources do. All gcc, ld and readelf
+`__libc_malloc`, and the library's own `malloc` and `free`, C17
+7.1.3p1–p2) on purpose, as musl's sources do: its bodies stand in for
+library symbols and are inspected as ELF, never run, so a call such as
+`free((void *)n)`, outside `free`'s contract (7.22.3.3p2) and with an
+implementation-defined conversion (6.3.2.3p5), is only a relocation. All gcc, ld and readelf
 runs of the fixtures are in the C locale.
 
 Checked on the stock shape, which passes:
@@ -27,7 +31,9 @@ Checked on the stock shape, which passes:
   relocations (also for an image linked with `--emit-relocs`); an image
   with no dynamic relocation and a hidden entry symbol is reported.
 
-Checked to fail, naming the listed name and its site:
+Checked to fail (exit 1), naming the listed name; the helper case checks
+the diagnostic's site, the others the reported names, objects or JSON
+sections:
 - a reached helper's call of the listed `malloc`, with the walk continuing
   into `malloc`'s body to its call of the listed `free`;
 - the loader's own call of `malloc`;
