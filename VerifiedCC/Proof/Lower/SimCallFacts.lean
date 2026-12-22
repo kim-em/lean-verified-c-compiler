@@ -52,11 +52,10 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 
 /-- A call node of a C state with the invariants has the typing facts of
 `Typed`. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem call_typed {fl : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvAt fl false ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
-    ∃ Y, Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl = true ∧
-      Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true := by
+theorem call_typed {fl vo : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
+    (hinv : InvAt fl vo ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+    ∃ Y, Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true ∧
+      Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl vo = true := by
   obtain ⟨ht, -⟩ := hinv.typed
   rcases ht with ⟨P, -, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩
   rotate_left

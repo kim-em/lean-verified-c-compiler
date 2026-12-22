@@ -354,7 +354,7 @@ theorem Similar.norm {m m' : Mem} (h : Similar m m') : m.norm = m'.norm := by
 theorem exportReach_similar {S : Linked} {m m' : Mem} (h : Similar m m') {b : BlockId} (hr : ExportReach S m b) :
     ExportReach S m' b := by
   induction hr with
-  | sym hs hu => exact .sym hs hu
+  | sym hs hu hl => exact .sym hs hu hl
   | env hb ho =>
     obtain ⟨blk', hb', hk⟩ := h.block hb
     have : blk'.owner = _ := congrArg (·.1) hk

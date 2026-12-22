@@ -157,8 +157,8 @@ theorem vload_volStep {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qual
       cases t with
       | flt f => simp [volOk] at hk
       | ptr =>
-        simp only [readKind, hacc, Cfg.chunkOf, C.Chunk.picks, C.Chunk.wide] at hl
-        exact .other (fun s h => by cases h) hl (fun h => by simp [C.Chunk.wide, Cfg.chunkOf] at h)
+        simp only [readKind, hacc, Cfg.chunkOf, C.Chunk.picks, C.Chunk.wide, ↓reduceIte] at hl
+        exact hl
       | int w s =>
         simp only [Cfg.chunkOf] at hl hacc ⊢
         have hch : readKind L.target (L.enums a.unit) e.ty = .char := by

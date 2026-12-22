@@ -200,7 +200,7 @@ theorem enter_ptrCompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums 
     (hns : C.NodeInSlice L.target (L.enums a.unit) (.ptrCompoundAssign lv i sz sub) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some ⟨.int w s, ek⟩)) (hm : MemEq m mL)
     (hva : VolAccAt L a (.op (.ptrCompoundAssign lv i sz sub) ty [.loc q f₁, .val yv f₂]) m) :
-    EnterOK L a G ρ m mL fl es (.load (⟨n₂⟩ : Temp .ptr) a' al .plain) n₀ (cx ++ [.instr (.store a' xr al)]) (some ⟨.ptr, xr⟩) n₃
+    EnterOK L a G ρ m mL fl es (.load (⟨n₂⟩ : Temp .ptr) a' al .char) n₀ (cx ++ [.instr (.store a' xr al)]) (some ⟨.ptr, xr⟩) n₃
       (.op (.ptrCompoundAssign lv i sz sub) ty [.loc q f₁, .val yv f₂]) := by
   subst hE
   by_cases hyi : ∃ y, yv = .int y
@@ -222,7 +222,7 @@ theorem enter_ptrCompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums 
     | defer => exact hnp _ _ rfl
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
-    | ptrCompound _ _ _ hl' hpa => exact ptrAdd_none_of_not_offFits (load_pres hl' hw).1 sub hf hsz hpa
+    | ptrCompound _ _ _ hl' hpa => exact ptrAdd_none_of_not_offFits (loadV_pres hl' hw).1 sub hf hsz hpa
   obtain ⟨-, -, hxr⟩ := ptrAddR_temps hx
   have hn₃ : n₂ + 1 ≤ n₃ := (ptrAddR_temps hx).1
   refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
@@ -245,7 +245,7 @@ theorem enter_ptrCompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums 
     | ptrCompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_load hl') (inSlice2 rfl rfl hns)) hu)⟩
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
 
 theorem enter_ptrIncDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.unit = es) {fl : Bool} {pre inc lv sz ty q fp n₀ a' al n₁ mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
@@ -254,7 +254,7 @@ theorem enter_ptrIncDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.
     (hns : C.NodeInSlice L.target (L.enums a.unit) (.ptrIncDec pre inc lv sz) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL)
     (hva : VolAccAt L a (.op (.ptrIncDec pre inc lv sz) ty [.loc q fp]) m) :
-    EnterOK L a G ρ m mL fl es (.load (⟨n₁⟩ : Temp .ptr) a' al .plain) n₀
+    EnterOK L a G ρ m mL fl es (.load (⟨n₁⟩ : Temp .ptr) a' al .char) n₀
       [.instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
         .instr (.store a' (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)]
       (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
@@ -275,7 +275,7 @@ theorem enter_ptrIncDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.
     | ptrIncDec _ hacc' hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_load hl') (inSlice1 rfl hns)) hu)⟩
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
 
 theorem enter_fcompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.unit = es) {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ a' al n₂ tl f fo cy cz mL}
     {er : Expr (.flt f)} (hT : L.target = Target.x86_64_linux)
@@ -347,11 +347,11 @@ theorem enter_fincDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.un
 /-! ### At the head -/
 
 /-- The typing of a node of the integer slice at the flag (`node'`). -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem tr_nodeAt {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl false (.op nd ty ks))
-    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
+theorem tr_nodeAt {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl vo (.op nd ty ks))
+    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
     (hf : Typed.fltNode ty nd = false)
-    (ha : ∀ c l, ¬ AggSrcT Y fl false (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) : Typed.node' Y ty nd fl = true := by
+    (ha : ∀ c l, ¬ AggSrcT Y fl vo (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
+    Typed.node' Y ty nd fl false vo = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   rcases hst with h | h | h | h
   · cases fl <;> simpa [Typed.expr, hf] using h
@@ -370,9 +370,8 @@ theorem flt?_none_of_int {T : Target} {fl : Bool} {q : QualType} {w : Bits} {s :
 /-- `Typed`'s conversion kinds of a floating compound assignment
 (`nodeF`): the usual arithmetic conversions to the computation type,
 back as if by assignment. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem fcomp_kinds {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : FloatKind}
-    (h : SrcTAt Y true false (.mk (.compoundAssign op ak lv rv ct tc fc fe) ty c l)) (hct : ct.ty = .float fk) :
+theorem fcomp_kinds {vo : Bool} {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : FloatKind}
+    (h : SrcTAt Y true vo (.mk (.compoundAssign op ak lv rv ct tc fc fe) ty c l)) (hct : ct.ty = .float fk) :
     tc = .usualArith ∧ fc = .assign := by
   obtain ⟨t, qs, w⟩ := ct
   change t = _ at hct; subst hct
@@ -383,8 +382,8 @@ theorem fcomp_kinds {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : Float
       exact ⟨by cases tc <;> first | rfl | exact absurd h.1.2 (by decide),
         by cases fc <;> first | rfl | exact absurd h.2 (by decide)⟩
     | none =>
-      simp [Typed.expr, Typed.fltNode, hf, Typed.node', Typed.qIsIntTy, Slice.QualType.slice?,
-        Slice.CType.slice?] at h
+      cases vo <;> simp [Typed.expr, Typed.fltNode, hf, Typed.node', Typed.qIsIntTy, Slice.QualType.slice?,
+        Slice.CType.slice?, Slice.QualType.sliceV?, Slice.CType.sliceV?] at h
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
   · simp [AggSrcT] at h
@@ -393,7 +392,7 @@ variable {X : ECtx} {Y : Typed.Ctx} in
 /-- **A combined head's load**: the head's own code starts with the
 load, and each step of it gives C going wrong or the stage beginning
 (after C catches up on the operands); no step makes C go wrong. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a)
     (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y fl false h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
     (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) :
@@ -582,7 +581,7 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
 /-- **The expression-step theorem** for the expression match, with every
 part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem exprMatch_step_all {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl false ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :

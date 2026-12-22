@@ -956,7 +956,7 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p true = .ok
         · rw [List.contains_iff_mem.2 hs] at h; cases h
         · exact h
       obtain ⟨sig, hsig⟩ := sliceSig_sig hsl
-      refine List.mem_append_right _ (List.mem_map.2 ⟨{ name := Lower.refOf fd.symbol fd.linkage, sig, variadic := fd.type.variadic }, ?_, rfl⟩)
+      refine List.mem_append_right _ (List.mem_map.2 ⟨{ name := Lower.refOf fd.symbol fd.linkage, sig, variadic := Lower.declVariadic fd.type }, ?_, rfl⟩)
       rw [(select_middleAt oa q).2.1, Proof.Lower.unit_decls hu]
       refine List.mem_filterMap.2 ⟨fd, hfd, ?_⟩
       simp [hb, hs, hsig]
@@ -1078,7 +1078,28 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
   rw [declLinkage_fun hn hd] at hl
   cases hl
   have hk : d.body.isSome = true ∨ d.symbol ∈ C.usedSyms p := .inr hu
-  rcases hpr with ⟨hdp, hpr⟩ | ⟨b, hb', hcomp⟩
+  rcases hpr with ⟨hdp, hpr⟩ | ⟨b, hb', hcomp⟩ | ⟨hbn, hdp, hfp, hfn, hca⟩
+  rotate_left 2
+  · -- With no argument through a declaration without a prototype
+    -- (`T f();`, which `Typed` asks to have no parameter list): both
+    -- types are their results alone, so the call's signature is the
+    -- declaration's.
+    have hdn : d.type.params = [] := by
+      have := ht.funcs d hdm
+      rw [hbn] at this
+      simp only [Bool.or_eq_true, Bool.not_eq_true', hdp, Bool.false_eq_true, or_false, Bool.and_eq_true,
+        List.isEmpty_iff] at this
+      rcases this with h | h
+      · rw [List.contains_iff_mem.2 hu] at h; cases h
+      · exact h.1
+    have hft' : funTy d = d.type := funTy_none hbn
+    rw [Frontend.Slice.callType_noArg hfp hfn hca] at hsig
+    have hd₀ : Lower.sigOf? Target.x86_64_linux (funTy d) true = some sig := by
+      rw [hft', Proof.Common.sigOf?_retOnly_of_nil _ hdn,
+        Proof.Common.sigOf?_compat _ (Proof.Common.funCompat_retOnly hc) rfl rfl]
+      exact hsig
+    refine ⟨d, hdm, sig, sig, rfl, hu, hd₀, List.prefix_refl _, rfl, fun _ => rfl, ?_, hw, hr, hfl, hrfl⟩
+    exact bounds_fun hb hdm hk (params_ok ht hdm hk) hd₀
   · have hft' : funTy d = d.type := by
       cases hbd : d.body with
       | none => exact funTy_none hbd
@@ -1214,7 +1235,7 @@ theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
     cases hb : d.body with
     | some b => rw [mfunc_named hu hd hb]; simp
     | none =>
-      have hm : ({ name := Lower.refOf d.symbol d.linkage, sig := dsig, variadic := d.type.variadic } : Lc.FuncDecl) ∈
+      have hm : ({ name := Lower.refOf d.symbol d.linkage, sig := dsig, variadic := Lower.declVariadic d.type } : Lc.FuncDecl) ∈
           (selectWith opt (middleAt oa q)).decls := by
         rw [(select_middleAt oa q).2.1, Proof.Lower.unit_decls hu]
         refine List.mem_filterMap.2 ⟨d, hd, ?_⟩
@@ -1230,8 +1251,12 @@ theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
           | none => cases hs : sig.ret <;> simp_all
           | some r => cases hs : sig.ret <;> simp_all [Mx.retKey, Mx.styKey]
         rw [args_keys hw hfl, hkt, hret]
-        cases hvd : d.type.variadic with
-        | false => cases hnv hvd; simp
+        simp only
+        cases hvd : Lower.declVariadic d.type with
+        | false =>
+          have hv : d.type.variadic = false := by
+            simp only [Lower.declVariadic, Bool.or_eq_false_iff] at hvd; exact hvd.1
+          cases hnv hv; simp
         | true =>
           simp only [beq_self_eq_true, ite_true, Bool.true_and, Bool.and_eq_true]
           exact ⟨List.isPrefixOf_iff_prefix.2 (hpre.map _), trivial⟩
