@@ -42,14 +42,11 @@ where 6.5.9p6 defines the comparison (docs/C-SEMANTICS.md, `c17-155`,
   `indet_toBool`, `indet_addr_deref_no_step`, `indet_ptr_conv_no_step`,
   `indet_not_passable`, `indet_ret_wrong`, `indet_no_toAbi`,
   `indet_no_toAbiList`, `indet_no_toAbiRet`;
-* `ptrCompound_no_step`, `ptrIncDec_no_step`: `q += n` and `q++` still
-  have no step, whose read (`Mem.Load .ptr`) does not pick and needs a
-  pointer. C17 defines them for another value the bytes may hold: had
-  `q` held `&a[0]` for `int a[2]` before the copy, the completion
-  restoring that byte points to `a[0]`, and `q++` then points to `a[1]`
-  (6.5.6p7-8: the operand and the result each into, or one past, the
-  same array; 6.5.2.4p2, 6.5.16.2p3). #839's S3 makes that read pick and
-  flips them.
+* `ptrCompound_no_step`, `ptrIncDec_no_step`: since #839's third stage
+  the read inside `q += n` and `q++` picks too (`Mem.LoadV`), but every
+  completion here is a bare address (`loadV_addr`), into no object, so
+  the arithmetic has no step (6.5.6p8). The witnesses of a completion
+  into an array, where the update steps, are `SemTestsPtrRMWIndet`'s.
 -/
 
 namespace VerifiedCC.C.SemTestsPtrIndet
