@@ -42,6 +42,10 @@ int main(void) {
   struct rec recs[6] = {0};
   unsigned s;
   int i;
+#ifdef RECORDS_REPEAT
+  /* bench/run.py's bench-sized build: RECORDS_REPEAT repetitions. */
+  for (long rep = 0; rep < RECORDS_REPEAT; rep++) {
+#endif
   for (i = 0; i < 6; i++) {
     recs[i].key = 0x9e3779b9u * (unsigned)(i + 1);
     recs[i].val = 0x85ebca6bu ^ (unsigned)i;
@@ -50,5 +54,8 @@ int main(void) {
   for (i = 28; i >= 0; i -= 4)
     putchar(hex[(s >> i) & 15u]);
   putchar('\n');
+#ifdef RECORDS_REPEAT
+  }
+#endif
   return 0;
 }

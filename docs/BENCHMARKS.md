@@ -58,6 +58,14 @@ Protocol changes:
   repository source, where a quoted `#include` searches first. It marks a runtime ratio that is not
   protocol-grade (a host that was not quiet, or a noisy runtime of any
   workload in the file).
+- **2026-12-22, no version change** (#1266; the measurement rules are
+  unchanged): 24 more classics as workloads, each a **bench-sized** build
+  of the tracker's source (`CLASSIC_SIZED` in `bench/run.py`; see
+  *Classics*). Each source gained a size or repeat parameter whose
+  default, or absence, leaves the program the tracker builds and proves
+  unchanged; `bench/run.py` gives a workload's run a repository file,
+  repeated, as its standard input (`stdin`, recorded in the results), for
+  `wc`.
 
 The scripts are:
 
@@ -161,6 +169,7 @@ rules*). The library workloads (*Libraries*) run for about 0.4 s each at
 | `lua-objects` | same interpreter, `bench/lua/objects.lua` (ours) | Lua: MIT; script: Apache-2.0 (ours) | same | `bench/lua/objects.lua 2` | sha256 of stdout (the script also asserts its VM result against a direct computation) |
 | `fib` | `scripts/tracker/classics/fib.c` (ours; not in the targets) | Apache-2.0 (ours) | `-DFIB_MAX=38` | (none) | sha256 of stdout; and stdout begins `0 1 1 2 3 5` and ends `24157817 39088169` (fib(37), fib(38)), one number per line |
 | `hanoi` | `scripts/tracker/classics/hanoi.c` (ours; not in the targets) | Apache-2.0 (ours) | `-DDISCS=27` | (none) | sha256 of stdout; and stdout is one line, `134217727` (2^27 - 1 moves) and the moves' checksum |
+| the 24 bench-sized classics (`hello`, `sieve`, ... `trace-va`; *Classics*) | `scripts/tracker/classics/<name>.c` (ours; not in the targets) | Apache-2.0 (ours) | the defines of `CLASSIC_SIZED` (for example `-DSIEVE_N=12000000`) | `strrev`: `hello lean-cc`; `wc`: `wc.input` repeated 90000 times on standard input; the others none | sha256 of stdout |
 
 Notes on the selection:
 
@@ -200,8 +209,8 @@ Notes on the selection:
   1.3 to 20 ms), where a process's start-up alone takes about 0.43 ms
   (`hello`). The tracker's other compiling classics run for about that
   start-up, so a ratio of theirs would time the loader rather than their
-  code, and they are not workloads. Recursive integer arithmetic, with a little output (`putchar`):
-  they say nothing about the suite's mix, so they are **not in the
+  code, so they are timed as **bench-sized** builds instead (below).
+  Small programs of the tracker's: they say nothing about the suite's mix, so they are **not in the
   targets' suite** (`targets=False` in `bench/run.py`): `compare.py`
   reports their ratios but leaves them out of the geometric means, the
   worst ratio and the exclusions that the targets count. Their builds
@@ -211,6 +220,30 @@ Notes on the selection:
   `repo`), so nothing is fetched or verified for them; their sources are
   fingerprinted in
   `protocol.inputs`, like the other repository inputs.
+- **Bench-sized classics** (`CLASSIC_SIZED` in `bench/run.py`, #1266):
+  the tracker's other compiling classics (`hello`, `sieve`, `wc`,
+  `strrev`, `times`, `fizzbuzz`, `roman`, `cells`, `mandel`, `dsum`,
+  `dnorm`, `dprint`, `arena`, `heapsort`, `lcg`, `endian`, `digits`,
+  `ptrdiff`, `revcast`, `rgb`, `words`, `records`, `crc32`, `trace-va`),
+  each built from its source with defines that make one run take 25 to
+  45 ms at `gcc -O1` on the tracker's host. A source with a natural size
+  has a parameter whose default (`#ifndef`) is the old constant
+  (`SIEVE_N`, `FIZZBUZZ_LIMIT`, `CELLS_N`, `MANDEL_WIDTH` and
+  `MANDEL_HEIGHT`, `HEAPSORT_N`, `CRC32_BYTES`, `LCG_COUNT`, `ECNT` for
+  `endian`, `DIGITS_COUNT`); the others repeat the body of `main` under
+  `#ifdef NAME_REPEAT` (`HELLO_REPEAT`, ...), code only the bench-sized
+  build has. Without the defines, every source preprocesses to the same
+  tokens as before, so the tracker's row (its build, output, `.expected`
+  file and theorem) is unchanged; only source positions moved, and the
+  twelve theorems' generated `TrackerTheorems/*/Program.lean` were
+  regenerated for them (`endian.c`'s change keeps every line and byte
+  offset, since its proofs spell its AST out with positions). `strrev`
+  runs with its row's arguments and `wc` reads its row's input,
+  `wc.input`, repeated (`CLASSIC_STDIN`). The tracker shows each one's
+  ratios with its row, labelled with the defines (`bench_sized` in
+  `scripts/tracker/programs.toml`, docs/TRACKER.md); the ratios are of
+  the bench-sized build, not of the row's own. `vsum` is not one:
+  `lean-cc` does not compile it yet (it is the `varargs-defs` demo).
 
 ### Libraries
 
@@ -284,7 +317,10 @@ included, so the values of two libraries of one algorithm need not
 agree. The values of the five classics timed as they are were recorded
 the same way on 2026-12-22, and reproduced at `-O1` and by `lean-cc -O1`;
 those of `isqrt`, `gcdkr` and `bytes` are also the sha256 of the
-tracker's expected outputs (`scripts/tracker/classics/*.expected`).
+tracker's expected outputs (`scripts/tracker/classics/*.expected`). The
+bench-sized classics' values were recorded the same way on 2026-12-22
+and reproduced at `gcc -O1`, `clang -O2` and by `lean-cc -O1`; they are of
+the bench-sized outputs, so not of the rows' expected outputs.
 
 ## Running
 

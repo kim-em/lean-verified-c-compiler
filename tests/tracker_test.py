@@ -1053,7 +1053,7 @@ try:
     check("programs.toml: kinds valid",
           all(p["kind"] in ("benchmark", "software", "classic") for p in progs))
     check("programs.toml: every bench/run.py workload is some program's",
-          wnames == {b for p in progs for b in p.get("bench", [])})
+          wnames == {b for p in progs for b in p.get("bench", []) + p.get("bench_sized", [])})
     check("programs.toml: every benchmark program's workloads share one build",
           all(len({br.build_id(w) for w in br.WORKLOADS if w["name"] in p["bench"]}) == 1
               for p in progs if "bench" in p))
@@ -1221,6 +1221,10 @@ try:
             # A workload as it is (bench/run.py CLASSIC_WORKLOADS): the
             # same source, no defines.
             want_ = dict(name=name_, kind="classic", bench=[name_], run=True)
+        if name_ in br.CLASSIC_SIZED:
+            # A bench-sized build of the same source beside the row's own
+            # (bench/run.py CLASSIC_SIZED; the row's build is unchanged).
+            want_["bench_sized"] = [name_]
         if defs_ is not None:
             want_.update(defs=defs_, witness=DEMOS[name_][1])
         check(f"demos: {name_} builds {plain_}.c " + (f"with exactly {defs_}" if defs_ else "with no defs and no witness"),
@@ -6227,6 +6231,73 @@ try:
             paths.append(path)
         return gen.load_bench(benchfiles + paths)
     base_key, lean_key = ("gcc", "-O1"), ("lean-cc", "-O1")
+    # --- bench_sized (programs.toml): bench-sized builds of a row's source --
+    check("bench_sized: programs.toml links each bench-sized classic (bench/run.py CLASSIC_SIZED) to its own row",
+          gen.load_bench_sized() == {n_: [n_] for n_ in br.CLASSIC_SIZED} and len(br.CLASSIC_SIZED) == 24)
+    bs_rows_ = os.path.join(work, "bs-programs.toml")
+
+    def bs_load_(row_):
+        with open(bs_rows_, "w", encoding="utf-8") as f:
+            f.write('[[program]]\nname = "rgb"\ntitle = "t"\nkind = "classic"\nrecord = "repo"\n'
+                    'root = "scripts/tracker/classics"\nsrcs = ["rgb.c"]\nlink = true\nrun = true\n' + row_)
+        try:
+            return gen.load_bench_sized(bs_rows_)
+        except gen.DataError as e:
+            return str(e)
+    bs_err_ = {k_: bs_load_(v_) for k_, v_ in (
+        ("ok", 'bench_sized = ["rgb"]\n'), ("unknown", 'bench_sized = ["no-such-workload"]\n'),
+        ("other source", 'bench_sized = ["words"]\n'), ("also bench", 'bench_sized = ["rgb"]\nbench = ["rgb"]\n'),
+        ("not a list", 'bench_sized = "rgb"\n'), ("empty", "bench_sized = []\n"))}
+    check("bench_sized: a name bench/run.py's table does not have is a data error, as are a workload of another "
+          "source, a row that also has bench, and a value that is not a non-empty list of names",
+          bs_err_["ok"] == {"rgb": ["rgb"]}
+          and "bench_sized names no-such-workload, not a bench/run.py workload" in bs_err_["unknown"]
+          and "workload words is not a build of the row's own repository source" in bs_err_["other source"]
+          and "has both bench and bench_sized" in bs_err_["also bench"]
+          and all("is not a list of workload names" in bs_err_[k_] for k_ in ("not a list", "empty")))
+    # A row with a theorem and bench_sized: its own build keeps the theorem,
+    # and its ratios are the bench-sized workload's, labelled with its
+    # defines (index and program page).
+    bs_prog_ = theoremrows.programs(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))["rgb"]
+    bs_ap_ = collect.Program(bs_prog_, br, "/c/bench")
+    bs_defs_, bs_red_ = collect.published_defs(bs_ap_)
+    bs_p_ = dict(results["programs"][1], name="rgb", kind="classic", record="repo", bench=[],
+                 units=[collect.display_path(x_, bs_ap_.roots) for x_ in bs_ap_.srcs], defs=bs_defs_,
+                 defs_redacted=bs_red_, unit_sha256=[collect.file_sha256(x_) for x_ in bs_ap_.srcs],
+                 build=bs_ap_.describe())
+    bs_thms_ = gen.load_theorems()
+    bs_wl_ = {w_["name"]: w_ for w_ in br.WORKLOADS}["rgb"]
+    bs_rec_ = dict(g1["workloads"]["fib"], build_id=br.build_id(bs_wl_), args=br.recorded_args(bs_wl_))
+    bs_inputs_ = dict(g1["protocol"]["inputs"], repo=br.input_fingerprints()["repo"])
+    bs_base_ = dict(g1, workloads={"rgb": bs_rec_}, protocol=dict(g1["protocol"], inputs=bs_inputs_))
+    bs_lean_ = variant(workloads={"rgb": dict(bs_rec_, runtime=dict(bs_rec_["runtime"],
+                                                                     median=2 * bs_rec_["runtime"]["median"]))},
+                       protocol=dict(g1["protocol"], inputs=bs_inputs_))
+    bs_bb_ = bset_of(bs_lean_)
+    bs_bb_[base_key] = {"runtime": [bs_base_], "size": [bs_base_]}
+    bs_out_ = os.path.join(work, "bs-out")
+    gen.generate(dict(results, programs=[bs_p_]), bs_bb_, ubs, rules, bs_out_, thms=bs_thms_,
+                 sized={"rgb": ["rgb"]})
+    with open(os.path.join(bs_out_, "index.html"), encoding="utf-8") as f:
+        bs_index_ = f.read()
+    with open(os.path.join(bs_out_, "p", "rgb.html"), encoding="utf-8") as f:
+        bs_page_ = f.read()
+    bs_unsized_ = os.path.join(work, "bs-out-none")
+    gen.generate(dict(results, programs=[bs_p_]), bs_bb_, ubs, rules, bs_unsized_, thms=bs_thms_, sized={})
+    with open(os.path.join(bs_unsized_, "index.html"), encoding="utf-8") as f:
+        bs_index0_ = f.read()
+    check("bench_sized: a row with a theorem and a bench-sized workload keeps its theorem (its own build), and "
+          "shows the workload's ratio labelled with its defines on the index and its program page; without "
+          "bench_sized, the same row and files show no ratio",
+          gen.theorem_of(bs_thms_, dict(bs_p_, bench_sized=["rgb"])) is not None
+          and gen.bench_ratio(bs_bb_, lean_key, base_key, "rgb", True) == 2.0
+          and "bench-sized: -DRGB_REPEAT=33000" in bs_index_ and "2.00×" in bs_index_
+          and gen.theorem_cell(gen.theorem_of(bs_thms_, bs_p_), dict(results, programs=[bs_p_]), gen.REPO_URL)
+          in bs_index_
+          and "Bench-sized workloads" in bs_page_ and "rgb (bench-sized: -DRGB_REPEAT=33000)" in bs_page_
+          and "Theorem" in bs_page_
+          and "bench-measured-rgb" in bs_index_
+          and "bench-sized: -DRGB_REPEAT=33000" not in bs_index0_ and "bench-measured-rgb" not in bs_index0_)
     bb = bset_of(variant(host=dict(libc_release=None)))
     bb[base_key] = {"runtime": [dict(g1, host=dict(g1["host"], libc_release=None))], "size": []}
     check("pair_problem: a host field recorded as null on both sides matches nothing",
