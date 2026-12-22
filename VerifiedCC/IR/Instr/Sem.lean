@@ -42,7 +42,7 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `afence` | nothing (`AtomicStep.fence`) |
 | `vaStart` | `Mem.Resolve`, `NoVolHit`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
 | `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setLive`; no byte changes (`Red.vaEnd`) |
-| `vaArg` | `VaListGet` (`VaListGetFp` for the SSE class), `Mem.PtrAdd` or `VaCursor`, `Mem.Load` at `aChunk`, the slot's record or `VaEnvArea`, `NoVolHit`, `Mem.setAt` of the moved cursor (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`; not `VaArgOK`, `VaShape`) |
+| `vaArg` | `VaListGet` (`VaListGetFp` for the SSE class), `Mem.PtrAdd` or `VaCursor`, `Mem.Load` at `aChunk`, `NoVolHit`, `Mem.setAt` of the moved cursor (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`; not the slot's record, `VaEnvArea`, `VaArgOK`, `VaShape`) |
 
 An instruction other than a call or a volatile access with no step is
 undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
@@ -429,18 +429,20 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   /-- `va_arg` of the INTEGER class from the register save area
   (`C.Red.vaArgReg`, for a `T` of one eightbyte): with `gp_offset` at
   most `48 - 8`, the value is read at `reg_save_area + gp_offset` and
-  `gp_offset` goes up by 8. The slot's record (`Mem.vaSlots`, the cursor
-  `VaCursor`) or an environment's area (`VaEnvArea`) is C's; C's type and
-  shape checks (`VaArgOK`, `VaShape`), which need the linked program and
-  the activation, are not asked: where they fail C is undefined. As for
+  `gp_offset` goes up by 8. Only the memory operations are C's: the
+  slot's record (`Mem.vaSlots` at the cursor `VaCursor`, or an
+  environment's area, `VaEnvArea`) and C's type and shape checks
+  (`VaArgOK`, `VaShape`, which need the linked program and the
+  activation) are not asked; where they fail C is undefined, at the
+  placement the reads chose (`C.RedUB.placed`: a `va_list` whose bytes
+  are fragments of a pointer to a block without an address reveals it at
+  an address of C's choosing). As for
   `vaStart`, undefined on a volatile bit of the structure (`NoVolHit`,
   `RedUB.volVa`). -/
   | vaArgReg {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {m q b off m₁ gp ovf reg q' bq oq m₂ v blk} :
       t.isFlt = false → p.eval X ρ = some (.ptr q) →
       C.VaListGet m q b off m₁ gp ovf reg → gp + 8 ≤ C.vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q' → (m₁.commitAdd reg gp).Load (aChunk fn t) 8 q' bq oq m₂ v →
-      ((∃ bo oo u ty sf, C.VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, ty, gp, sf, bo, oo)) ∨
-        C.VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.WritableBytes off 4 → NoVolHit m b off C.vaListSize →
       InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₂.setAt b off ((C.bytesOfInt 4 (gp + 8)).map .int))
   /-- `va_arg` of the INTEGER class from the overflow area
@@ -452,7 +454,6 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       C.VaListGet m q b off m₁ gp ovf reg → C.vaGpEnd < gp + 8 →
       C.VaCursor m₁ ovf bo oo →
       (m₁.commit ovf true).Load (aChunk fn t) 8 (.blk bo oo .whole) bq oq m₂ v →
-      ((∃ u ty sf, m₂.vaSlots bq oq = some (u, ty, gp, sf, bo, oo)) ∨ C.VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → NoVolHit m b off C.vaListSize →
       InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₂.setAt b (off + 8) (C.ptrFrags (.blk bo (oo + 8) .whole)))
   /-- `va_arg` of the SSE class from the register save area
@@ -463,8 +464,6 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       t.isFlt = true → p.eval X ρ = some (.ptr q) →
       C.VaListGetFp m q b off m₁ fo ovf reg → fo + 16 ≤ C.vaFpEnd →
       m₁.PtrAdd (m₁.norm reg) fo q' → (m₁.commitAdd reg fo).Load (aChunk fn t) 8 q' bq oq m₂ v →
-      ((∃ bo oo u ty sg, C.VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, ty, sg, fo, bo, oo)) ∨
-        C.VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.WritableBytes (off + 4) 4 → NoVolHit m b off C.vaListSize →
       InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₂.setAt b (off + 4) ((C.bytesOfInt 4 (fo + 16)).map .int))
   /-- `va_arg` of the SSE class from the overflow area
@@ -475,7 +474,6 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       C.VaListGetFp m q b off m₁ fo ovf reg → C.vaFpEnd < fo + 16 →
       C.VaCursor m₁ ovf bo oo →
       (m₁.commit ovf true).Load (aChunk fn t) 8 (.blk bo oo .whole) bq oq m₂ v →
-      ((∃ u ty sg, m₂.vaSlots bq oq = some (u, ty, sg, fo, bo, oo)) ∨ C.VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → NoVolHit m b off C.vaListSize →
       InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₂.setAt b (off + 8) (C.ptrFrags (.blk bo (oo + 8) .whole)))
 
