@@ -2608,6 +2608,7 @@ theorem alloca_placeable_not_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
   case call hc => cases hc <;> rcases allocE_plug ‹Plug _ _ _ _› with h | h <;> cases h
   case callUB hp _ _ _ _ _ => rcases allocE_plug hp with h | h <;> cases h
   case callPreUB => rcases allocE_plug ‹Plug _ _ _ _› with h | h <;> cases h
+  case callPreCompUB => rcases allocE_plug ‹Plug _ _ _ _› with h | h <;> cases h
   case stmtExprUB hp _ _ _ => rcases allocE_plug hp with h | h <;> cases h
   case exprAggUB hp hagg _ _ =>
     rcases allocE_plug hp with h | h <;> cases h

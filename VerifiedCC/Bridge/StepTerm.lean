@@ -308,7 +308,7 @@ theorem actRel_setDst {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel 
 /-- The value returned to the environment: the source can make the ABI
 value the flat one. -/
 theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret : Option Sty} {val : Val}
-    {res : Option FVal} {m₁' : Mem} {x' : Option AbiVal} (hab : ToAbiRet m ret val m₁' x')
+    {res : Option FVal} {g : BlockId → Option Nat} {m₁' : Mem} {x' : Option AbiVal} (hab : ToAbiRet (m.withAddrs g) ret val m₁' x')
     (hty : res.map (·.1) = ret) (hres : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
     ∃ m₁, ToAbiRet m ret val m₁ (res.map FVal.abi) ∧ MemInv ta m₁ f ∧ Grow m m₁ := by
   cases hab with
@@ -327,6 +327,7 @@ theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret 
         exact ⟨m, .val .int, hI, Grow.refl m⟩
       | ptr hl _ =>
         obtain ⟨tt, hp, hy⟩ := hr.1
+        simp only [C.Mem.norm_withAddrs, C.Mem.livePtr_withAddrs] at hl
         obtain ⟨m', hpi, hI', hg, -⟩ := MemInv.ptrToInt_exists hI hp.norm hl
         subst hy
         exact ⟨m', .val (.ptr hl hpi), hI', hg⟩
@@ -469,8 +470,8 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
   cases hv : retVal instrSem gs a r with
   | none => exact .inl (bad hv)
   | some val =>
-    by_cases hex : ∃ m₁ x, ToAbiRet m a.fn.sig.ret val m₁ x
-    · obtain ⟨m₁', x', hab⟩ := hex
+    by_cases hex : ∃ g m₁ x, ToAbiRet (m.withAddrs g) a.fn.sig.ret val m₁ x
+    · obtain ⟨g, m₁', x', hab⟩ := hex
       have hres := hval a stk m rfl val hv
       obtain ⟨m₁, hab₁, hM₁, hg₁⟩ := toAbiRet_match hM hab (by rw [hty, ha.fn]) hres
       have hk₁ := Keeps.ofGrow hg₁
@@ -485,21 +486,23 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
           show c' ∈ callsOf FL none fa.base fstk
           rw [callsOf_none_of_notInternal hni]; exact List.mem_cons_of_mem _ hc', hx⟩
       have hH₂ := heapInv_freeAll (hI.heap.keeps hk₁) a.live
-      obtain ⟨m₃, hexp, hM₃₀, hg₃₀⟩ := MemInv.exposeClosure_exists [val] hM₂
-      have hva₃ : VaOutStk m₃ stk fstk :=
+      obtain ⟨m₃, hexp, hM₃₁, hg₃₁⟩ := MemInv.exposeClosure_exists [val] hM₂
+      obtain ⟨m₄, hrs, hM₃₀, hg₄⟩ := hM₃₁.revealShared_exists _ rfl
+      have hg₃₀ := hg₃₁.trans hg₄
+      have hva₃ : VaOutStk m₄ stk fstk :=
         VaOutStk.sized (keeps_sizes (Keeps.ofGrow hg₃₀))
           (VaOutStk.sized (freeAll_sizes a.live)
             (VaOutStk.sized (keeps_sizes hk₁) hI.va.2))
-      have hsnC : m₃.SnapOK sn :=
+      have hsnC : m₄.SnapOK sn :=
         snapOK_of_snapAt hM₃₀ (hsk₂.keeps (hg₃₀.memExt ta) (Keeps.ofGrow hg₃₀)) ⟨hgf.hi, hgn⟩ hI.room hni
           (StackOwn.keeps hown₂' (Keeps.ofGrow hg₃₀)) (hH₂.keeps (Keeps.ofGrow hg₃₀)) hva₃ hsn
       have hM₃ := hM₃₀.recordRet
-      have hg₃ := hg₃₀.trans (Grow.recordRet m₃)
+      have hg₃ := hg₃₀.trans (Grow.recordRet m₄)
       have hk₃ := Keeps.ofGrow hg₃
       have he₃ := hg₃.memExt ta
       have hs : Step instrSem gs E log (.run [] (.ret r []) a stk m) (some (.retOut (res.map FVal.abi) sn))
-          (.wait (Cfg.recordEv stk (.retOut (res.map FVal.abi) (C.Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) :=
-        Step.retOut (R := instrSem) hni' hv hab₁ hexp hsnC
+          (.wait (Cfg.recordEv stk (.retOut (res.map FVal.abi) (C.Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet) :=
+        Step.retOut (R := instrSem) hni' hv hab₁ hexp hrs hsnC
       refine .inr ⟨_, ?_, plus1 hs⟩
       exact .inr (.inr ⟨ta, {
         reach := reach_step hI.reach hs
@@ -519,7 +522,7 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
           rw [activeCalls_snoc, show activeCalls log = callsOf FL none fa.base fstk from hI.calls,
             callsOf_none_of_notInternal hni]; rfl
         room := ⟨hI.room, hni⟩
-        va := VaOutStk.recordEv _ (VaOutStk.sized (keeps_sizes (Keeps.ofGrow (Grow.recordRet m₃))) hva₃) }⟩)
+        va := VaOutStk.recordEv _ (VaOutStk.sized (keeps_sizes (Keeps.ofGrow (Grow.recordRet m₄))) hva₃) }⟩)
     · exact .inl (silentBad_one (cstep (Step.retOutUB (R := instrSem) hni' hv hex)) trivial)
 
 theorem ret_sim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) {ta : TA} {fa : FAct}

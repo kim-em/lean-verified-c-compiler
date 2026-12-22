@@ -187,7 +187,7 @@ symbol): all of them, or (`external`) those with external linkage alone,
 which another unit's reference can resolve to (a `static` function of
 the same name is another function, C17 6.2.2p2, p3). An inline
 definition alone (`FunctionDef.inlineOnly`: C17 6.7.4p7's inline
-definition, which is no external definition, or GNU's `extern inline`
+definition, which is no external definition, or GNU's external-definition `inline` form (gnu_inline)
 with `gnu_inline`) emits no symbol, so it defines none here: a
 reference to the function resolves to an external definition
 elsewhere, perhaps a shared library's. The intake refuses such a unit
