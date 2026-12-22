@@ -74,7 +74,7 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
 * the varargs builtins (varargs-defs PR 1b-i): `lc_vaStart_vaEnd`
   (`InstrStep.vaStart` sets the structure from the frame, `InstrStep.vaEnd`
   steps by the mark), `lc_vaStart_needs_frame`, `lc_vaEnd_unstarted` (no
-  step), `lc_va_isVa` (`Instr.isVa`, `Instr.flatRefused`);
+  step), `lc_va_isVa` (`Instr.isVa`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
@@ -2570,17 +2570,15 @@ theorem lc_vaEnd_unstarted :
         cases hd <;> simp_all [Mem.getBytes, vaObj, Mem.intBytes, Mem.intByte, List.range_succ]
 
 /-- The varargs builtins are told apart (`Instr.isVa`), which selection
-reads, through `Instr.flatRefused`, to refuse them until varargs-defs
-PR 1b-ii (`Proof.Select.OkTests.va_refused`); the flat semantics runs
-them (`Bridge.FlatTests.vaStart_writes`, `Bridge.FlatTests.vaEnd_noop`)
-and the bridge's `StaticInst` reads only `Instr.isAtomic`. -/
+reads to give them their own rules (`Select.selInstr`); they are not
+atomic, so the bridge's `StaticInst` and selection's `scaleOkB` accept
+them (`Proof.Select.OkTests.va_accepted`), and the flat semantics runs
+them (`Bridge.FlatTests.vaStart_writes`, `Bridge.FlatTests.vaEnd_noop`). -/
 theorem lc_va_isVa :
     (Instr.vaStart (.temp ⟨1⟩)).isVa = true ∧ (Instr.vaStart (.temp ⟨1⟩)).isAtomic = false ∧
-    (Instr.vaStart (.temp ⟨1⟩)).flatRefused = true ∧
     (Instr.vaEnd (.temp ⟨1⟩)).isVa = true ∧ (Instr.vaEnd (.temp ⟨1⟩)).isAtomic = false ∧
-    (Instr.vaEnd (.temp ⟨1⟩)).flatRefused = true ∧
     (Instr.afence .relaxed).isVa = false ∧
-    (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).flatRefused = false :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).isVa = false :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.Lc.SemTests

@@ -1251,10 +1251,15 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     have hR' := hR.touches hb hal ho rfl hta hoff
     have hvt := hV.touches hb hal ho hta hoff hnv
     have hW' := hW.touchesW hb hal ho hwr hta hoff
+    -- The structure lies below `addrBound`, so its 24 bytes do not wrap.
+    obtain ⟨a', hta', -, -, hbnd⟩ := hI.placed b blk hb
+    rw [hta] at hta'; cases hta'
+    have h64 : a₀ + off + 24 ≤ 2 ^ 64 := by
+      unfold Mem.addrBound at hbnd; simp only [C.vaListSize] at hoff; omega
     refine ⟨ρ, _, a.temps, f', ?_, .vaStart hvf hp hres hb hwr hnv, hI', hext, hk, hρ.ext hext⟩
     simp only [Cfg.FAct.instr, hfv, hr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some,
       ofNat_toNat hlt, Cfg.storeBytes, hl24, touches_or, hR', hvt, hW', Bool.or_false,
-      Bool.false_eq_true, ↓reduceIte, hw]
+      Bool.false_eq_true, ↓reduceIte, hw, h64]
     rfl
   -- `va_end`: indeterminate bytes in the source, nothing in the flat memory.
   | @vaEnd p _ q b off blk hp hres hb hwr hlive =>

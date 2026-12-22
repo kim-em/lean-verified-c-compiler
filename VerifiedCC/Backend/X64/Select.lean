@@ -70,6 +70,13 @@ namespace Select
 
 open Rules
 
+/-- A function's variadic offsets, `gp_offset`, `fp_offset` and the
+overflow offset past its named parameters (`Cfg.Func.va`, `none` for a
+function that is not variadic): what `va_start`'s code stores
+(`Rules.vaStartRule`). Selection threads the function's through its
+instructions. -/
+abbrev VaOffs := Option (Nat × Nat × Nat)
+
 /-! ### Choosing a rule -/
 
 /-- A rule chosen for an expression, with its top-level match. -/
@@ -234,20 +241,23 @@ def tileInstr (opt : List Rule) (i : IR.Instr) (k : Nat) : List Mx.Instr × Nat 
   | .fixed _ => ([], k)
 
 /-- The tile of an instruction from scratch index `k`, and the next free
-index: a call or a volatile access by its fixed rule, any other
-instruction by its rule. -/
-def selInstr (opt : List Rule) : IR.Instr → Nat → List Mx.Instr × Nat
+index, in a function with variadic offsets `va`: a call, a volatile
+access or a varargs builtin by its fixed rule (`va_start`'s given `va`),
+any other instruction by its rule. -/
+def selInstr (opt : List Rule) (va : VaOffs) : IR.Instr → Nat → List Mx.Instr × Nat
   | .call dst (.direct f) sig args, k => (fixedFor (.callDirect sig.ret)).lower (ET opt) (dst, f, args) k
   | .call dst (.indirect p) sig args, k => (fixedFor (.callInd sig.ret)).lower (ET opt) (dst, p, args) k
   | .vload (t := t) x p _ _, k => (fixedFor (.vload t)).lower (ET opt) (x, p) k
   | .vstore (t := t) p v _, k => (fixedFor (.vstore t)).lower (ET opt) (p, v) k
-  | .ptrAddDyn .., k | .ptrDiffDyn .., k | .aload .., k | .astore .., k | .armw .., k | .afence _, k | .vaStart _, k | .vaEnd _, k => (fixedFor .dyn).lower (ET opt) () k
+  | .vaStart p, k => (fixedFor .vaStart).lower (ET opt) (p, va) k
+  | .vaEnd _, k => (fixedFor .vaEnd).lower (ET opt) () k
+  | .ptrAddDyn .., k | .ptrDiffDyn .., k | .aload .., k | .astore .., k | .armw .., k | .afence _, k => (fixedFor .dyn).lower (ET opt) () k
   | i, k => tileInstr opt i k
 
 /-- The tile of a block instruction: slot lifetimes by their fixed rules
 (no code). -/
-def selInst (opt : List Rule) : Cfg.Inst → Nat → List Mx.Instr × Nat
-  | .op i, k => selInstr opt i k
+def selInst (opt : List Rule) (va : VaOffs) : Cfg.Inst → Nat → List Mx.Instr × Nat
+  | .op i, k => selInstr opt va i k
   | .alloc ss, k => (fixedFor .alloc).lower (ET opt) ss k
   | .free ss, k => (fixedFor .free).lower (ET opt) ss k
   | .dynAlloc .., k | .alloca .., k => (fixedFor .dyn).lower (ET opt) () k
@@ -265,36 +275,36 @@ def selTermK (opt : List Rule) : Cfg.Term → Nat → (List Mx.Instr × Mx.Term)
 def selTerm (opt : List Rule) (t : Cfg.Term) (k : Nat) : List Mx.Instr × Mx.Term := (selTermK opt t k).1
 
 /-- A block body's tiles, the scratch index threaded through them. -/
-def selBody (opt : List Rule) : List Cfg.Inst → Nat → List Mx.Instr × Nat
+def selBody (opt : List Rule) (va : VaOffs) : List Cfg.Inst → Nat → List Mx.Instr × Nat
   | [], k => ([], k)
   | i :: is, k =>
-    let (c, k₁) := selInst opt i k
-    let (c', k₂) := selBody opt is k₁
+    let (c, k₁) := selInst opt va i k
+    let (c', k₂) := selBody opt va is k₁
     (c ++ c', k₂)
 
 /-! ### Equations -/
 
-theorem selInstr_direct (opt : List Rule) (dst : Option ATemp) (f : SymRef) (sig : Sig) (args : List AExpr)
+theorem selInstr_direct (opt : List Rule) (va : VaOffs) (dst : Option ATemp) (f : SymRef) (sig : Sig) (args : List AExpr)
     (k : Nat) :
-    selInstr opt (.call dst (.direct f) sig args) k =
+    selInstr opt va (.call dst (.direct f) sig args) k =
       ((selArgs (ET opt) args k).1 ++ [.call f (selArgs (ET opt) args k).2.1 (selDst sig.ret dst)],
         (selArgs (ET opt) args k).2.2) := rfl
 
-theorem selInstr_indirect (opt : List Rule) (dst : Option ATemp) (p : Expr .ptr) (sig : Sig) (args : List AExpr)
+theorem selInstr_indirect (opt : List Rule) (va : VaOffs) (dst : Option ATemp) (p : Expr .ptr) (sig : Sig) (args : List AExpr)
     (k : Nat) :
-    selInstr opt (.call dst (.indirect p) sig args) k =
+    selInstr opt va (.call dst (.indirect p) sig args) k =
       ((toReg (ET opt _ p k)).1 ++ (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).1 ++
         [.callInd (toReg (ET opt _ p k)).2.1 (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.1 (selDst sig.ret dst)],
         (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.2) := rfl
 
-theorem selInstr_vload (opt : List Rule) {t : Sty} (x : Temp t) (p : Expr .ptr) (al : Nat) (q : LoadKind)
+theorem selInstr_vload (opt : List Rule) (va : VaOffs) {t : Sty} (x : Temp t) (p : Expr .ptr) (al : Nat) (q : LoadKind)
     (k : Nat) :
-    selInstr opt (.vload x p al q) k =
+    selInstr opt va (.vload x p al q) k =
       ((selAddr (ET opt) p k).1 ++ [.vload (Mx.width t) (tempReg x) (selAddr (ET opt) p k).2.1],
         (selAddr (ET opt) p k).2.2) := rfl
 
-theorem selInstr_vstore (opt : List Rule) {t : Sty} (p : Expr .ptr) (v : Expr t) (al : Nat) (k : Nat) :
-    selInstr opt (.vstore p v al) k =
+theorem selInstr_vstore (opt : List Rule) (va : VaOffs) {t : Sty} (p : Expr .ptr) (v : Expr t) (al : Nat) (k : Nat) :
+    selInstr opt va (.vstore p v al) k =
       ((selAddr (ET opt) p k).1 ++ (ET opt t v (selAddr (ET opt) p k).2.2).1 ++
         [.vstore (Mx.width t) (selAddr (ET opt) p k).2.1 (ET opt t v (selAddr (ET opt) p k).2.2).2.1],
         (ET opt t v (selAddr (ET opt) p k).2.2).2.2) := rfl
@@ -318,26 +328,39 @@ theorem selTerm_ret (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) {first : 
 
 theorem selTerm_trap (opt : List Rule) (k : Nat) : selTerm opt .trap k = ([], .trap) := rfl
 
-theorem selInst_alloc (opt : List Rule) (ss : List SlotId) (k : Nat) : selInst opt (.alloc ss) k = ([], k) := rfl
+theorem selInst_alloc (opt : List Rule) (va : VaOffs) (ss : List SlotId) (k : Nat) : selInst opt va (.alloc ss) k = ([], k) := rfl
 
-theorem selInst_free (opt : List Rule) (ss : List SlotId) (k : Nat) : selInst opt (.free ss) k = ([], k) := rfl
+theorem selInst_free (opt : List Rule) (va : VaOffs) (ss : List SlotId) (k : Nat) : selInst opt va (.free ss) k = ([], k) := rfl
 
-theorem selInst_op (opt : List Rule) (i : IR.Instr) (k : Nat) : selInst opt (.op i) k = selInstr opt i k := rfl
+theorem selInst_op (opt : List Rule) (va : VaOffs) (i : IR.Instr) (k : Nat) : selInst opt va (.op i) k = selInstr opt va i k := rfl
 
-/-- Any instruction other than a call or a volatile access is tiled by
-its rule. -/
-theorem selInstr_tile (opt : List Rule) {i : IR.Instr} (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
-    (hv : Cfg.isVol i = false) (k : Nat) : selInstr opt i k = tileInstr opt i k := by
+theorem selInstr_vaStart (opt : List Rule) (va : VaOffs) (p : Expr .ptr) (k : Nat) :
+    selInstr opt va (.vaStart p) k =
+      match va with
+      | some (gp, fp, o) =>
+        ((selAddr (ET opt) p k).1 ++ vaStartCode (selAddr (ET opt) p k).2.1 gp fp o (selAddr (ET opt) p k).2.2,
+          (selAddr (ET opt) p k).2.2 + 2)
+      | none => ([], k) := by
+  cases va <;> rfl
+
+theorem selInstr_vaEnd (opt : List Rule) (va : VaOffs) (p : Expr .ptr) (k : Nat) :
+    selInstr opt va (.vaEnd p) k = ([], k) := rfl
+
+/-- Any instruction other than a call, a volatile access or a varargs
+builtin is tiled by its rule. -/
+theorem selInstr_tile (opt : List Rule) (va : VaOffs) {i : IR.Instr} (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
+    (hv : Cfg.isVol i = false) (hva : i.isVa = false) (k : Nat) : selInstr opt va i k = tileInstr opt i k := by
   cases i with
   | call => exact absurd rfl (hi _ _ _ _)
   | vload | vstore => cases hv
+  | vaStart | vaEnd => cases hva
   | _ => rfl
 
-theorem selBody_nil (opt : List Rule) (k : Nat) : selBody opt [] k = ([], k) := rfl
+theorem selBody_nil (opt : List Rule) (va : VaOffs) (k : Nat) : selBody opt va [] k = ([], k) := rfl
 
-theorem selBody_cons (opt : List Rule) (i : Cfg.Inst) (is : List Cfg.Inst) (k : Nat) :
-    selBody opt (i :: is) k =
-      ((selInst opt i k).1 ++ (selBody opt is (selInst opt i k).2).1, (selBody opt is (selInst opt i k).2).2) := rfl
+theorem selBody_cons (opt : List Rule) (va : VaOffs) (i : Cfg.Inst) (is : List Cfg.Inst) (k : Nat) :
+    selBody opt va (i :: is) k =
+      ((selInst opt va i k).1 ++ (selBody opt va is (selInst opt va i k).2).1, (selBody opt va is (selInst opt va i k).2).2) := rfl
 
 /-! ### Tail-recursive versions for the compiled code
 
@@ -349,94 +372,94 @@ compiled after it, so each is registered before the first definition
 that calls its function (`selBlock`, `selFunc`). -/
 
 /-- `selBody` with an accumulator. -/
-def selBodyTR (opt : List Rule) : List Cfg.Inst → Nat → Array Mx.Instr → List Mx.Instr × Nat
+def selBodyTR (opt : List Rule) (va : VaOffs) : List Cfg.Inst → Nat → Array Mx.Instr → List Mx.Instr × Nat
   | [], k, acc => (acc.toList, k)
   | i :: is, k, acc =>
-    let r := selInst opt i k
-    selBodyTR opt is r.2 (acc.appendList r.1)
+    let r := selInst opt va i k
+    selBodyTR opt va is r.2 (acc.appendList r.1)
 
-theorem selBodyTR_eq (opt : List Rule) (is : List Cfg.Inst) (k : Nat) (acc : Array Mx.Instr) :
-    selBodyTR opt is k acc = (acc.toList ++ (selBody opt is k).1, (selBody opt is k).2) := by
+theorem selBodyTR_eq (opt : List Rule) (va : VaOffs) (is : List Cfg.Inst) (k : Nat) (acc : Array Mx.Instr) :
+    selBodyTR opt va is k acc = (acc.toList ++ (selBody opt va is k).1, (selBody opt va is k).2) := by
   induction is generalizing k acc with
   | nil => simp [selBodyTR, selBody]
   | cons i is ih => simp [selBodyTR, selBody_cons, ih]
 
 /-- `selBodyTR` from an empty accumulator. -/
-def selBodyImpl (opt : List Rule) (is : List Cfg.Inst) (k : Nat) : List Mx.Instr × Nat := selBodyTR opt is k #[]
+def selBodyImpl (opt : List Rule) (va : VaOffs) (is : List Cfg.Inst) (k : Nat) : List Mx.Instr × Nat := selBodyTR opt va is k #[]
 
 /-- The compiled code runs `selBodyTR`. -/
 @[csimp] theorem selBody_eq_selBodyImpl : @selBody = @selBodyImpl := by
-  funext opt is k
+  funext opt va is k
   simp [selBodyImpl, selBodyTR_eq]
 
 /-- A block's `Mx` block, its body and terminator tiled from scratch
 index `k`, and the next free index. -/
-def selBlock (opt : List Rule) (b : Cfg.Block) (k : Nat) : Mx.Block × Nat :=
-  let bk := selBody opt b.body k
+def selBlock (opt : List Rule) (va : VaOffs) (b : Cfg.Block) (k : Nat) : Mx.Block × Nat :=
+  let bk := selBody opt va b.body k
   let tk := selTermK opt b.term bk.2
   ({ params := b.params.map (fun x => tempReg x.2), body := bk.1 ++ tk.1.1, term := tk.1.2 }, tk.2)
 
-theorem selBlock_params (opt : List Rule) (b : Cfg.Block) (k : Nat) :
-    (selBlock opt b k).1.params = b.params.map (fun x => tempReg x.2) := rfl
+theorem selBlock_params (opt : List Rule) (va : VaOffs) (b : Cfg.Block) (k : Nat) :
+    (selBlock opt va b k).1.params = b.params.map (fun x => tempReg x.2) := rfl
 
-theorem selBlock_body (opt : List Rule) (b : Cfg.Block) (k : Nat) :
-    (selBlock opt b k).1.body = (selBody opt b.body k).1 ++ (selTerm opt b.term (selBody opt b.body k).2).1 := rfl
+theorem selBlock_body (opt : List Rule) (va : VaOffs) (b : Cfg.Block) (k : Nat) :
+    (selBlock opt va b k).1.body = (selBody opt va b.body k).1 ++ (selTerm opt b.term (selBody opt va b.body k).2).1 := rfl
 
-theorem selBlock_term (opt : List Rule) (b : Cfg.Block) (k : Nat) :
-    (selBlock opt b k).1.term = (selTerm opt b.term (selBody opt b.body k).2).2 := rfl
+theorem selBlock_term (opt : List Rule) (va : VaOffs) (b : Cfg.Block) (k : Nat) :
+    (selBlock opt va b k).1.term = (selTerm opt b.term (selBody opt va b.body k).2).2 := rfl
 
 /-- A function's blocks, in order, the scratch index threaded from one
 block to the next: every tile of the function has its own scratch
 registers (SSA.md 5.4, S3). -/
-def selBlocks (opt : List Rule) : List (IR.Label × Cfg.Block) → Nat → List (IR.Label × Mx.Block)
+def selBlocks (opt : List Rule) (va : VaOffs) : List (IR.Label × Cfg.Block) → Nat → List (IR.Label × Mx.Block)
   | [], _ => []
   | (l, b) :: bs, k =>
-    let r := selBlock opt b k
-    (l, r.1) :: selBlocks opt bs r.2
+    let r := selBlock opt va b k
+    (l, r.1) :: selBlocks opt va bs r.2
 
-/-- The scratch index block `l` is tiled from in `selBlocks opt bs k`
+/-- The scratch index block `l` is tiled from in `selBlocks opt va bs k`
 (the first block of that label). -/
-def blockK (opt : List Rule) : List (IR.Label × Cfg.Block) → Nat → IR.Label → Nat
+def blockK (opt : List Rule) (va : VaOffs) : List (IR.Label × Cfg.Block) → Nat → IR.Label → Nat
   | [], k, _ => k
-  | (l', b) :: bs, k, l => if l' == l then k else blockK opt bs (selBlock opt b k).2 l
+  | (l', b) :: bs, k, l => if l' == l then k else blockK opt va bs (selBlock opt va b k).2 l
 
-theorem selBlocks_labels (opt : List Rule) : ∀ (bs : List (IR.Label × Cfg.Block)) (k : Nat),
-    (selBlocks opt bs k).map (·.1) = bs.map (·.1)
+theorem selBlocks_labels (opt : List Rule) (va : VaOffs) : ∀ (bs : List (IR.Label × Cfg.Block)) (k : Nat),
+    (selBlocks opt va bs k).map (·.1) = bs.map (·.1)
   | [], _ => rfl
-  | (l, b) :: bs, k => by simp only [selBlocks, List.map_cons, selBlocks_labels opt bs]
+  | (l, b) :: bs, k => by simp only [selBlocks, List.map_cons, selBlocks_labels opt va bs]
 
-theorem mem_selBlocks (opt : List Rule) {l : IR.Label} {mb : Mx.Block} :
-    ∀ {bs : List (IR.Label × Cfg.Block)} {k : Nat}, (l, mb) ∈ selBlocks opt bs k →
-      ∃ b k', (l, b) ∈ bs ∧ mb = (selBlock opt b k').1
+theorem mem_selBlocks (opt : List Rule) (va : VaOffs) {l : IR.Label} {mb : Mx.Block} :
+    ∀ {bs : List (IR.Label × Cfg.Block)} {k : Nat}, (l, mb) ∈ selBlocks opt va bs k →
+      ∃ b k', (l, b) ∈ bs ∧ mb = (selBlock opt va b k').1
   | [], _, h => by cases h
   | (l', b) :: bs, k, h => by
     simp only [selBlocks, List.mem_cons, Prod.mk.injEq] at h
     rcases h with ⟨rfl, rfl⟩ | h
     · exact ⟨b, k, List.mem_cons_self, rfl⟩
-    · obtain ⟨b', k', hb, rfl⟩ := mem_selBlocks opt h
+    · obtain ⟨b', k', hb, rfl⟩ := mem_selBlocks opt va h
       exact ⟨b', k', List.mem_cons_of_mem _ hb, rfl⟩
 
 /-- `selBlocks` with an accumulator. -/
-def selBlocksTR (opt : List Rule) :
+def selBlocksTR (opt : List Rule) (va : VaOffs) :
     List (IR.Label × Cfg.Block) → Nat → Array (IR.Label × Mx.Block) → List (IR.Label × Mx.Block)
   | [], _, acc => acc.toList
   | (l, b) :: bs, k, acc =>
-    let r := selBlock opt b k
-    selBlocksTR opt bs r.2 (acc.push (l, r.1))
+    let r := selBlock opt va b k
+    selBlocksTR opt va bs r.2 (acc.push (l, r.1))
 
-theorem selBlocksTR_eq (opt : List Rule) (bs : List (IR.Label × Cfg.Block)) (k : Nat)
-    (acc : Array (IR.Label × Mx.Block)) : selBlocksTR opt bs k acc = acc.toList ++ selBlocks opt bs k := by
+theorem selBlocksTR_eq (opt : List Rule) (va : VaOffs) (bs : List (IR.Label × Cfg.Block)) (k : Nat)
+    (acc : Array (IR.Label × Mx.Block)) : selBlocksTR opt va bs k acc = acc.toList ++ selBlocks opt va bs k := by
   induction bs generalizing k acc with
   | nil => simp [selBlocksTR, selBlocks]
   | cons lb bs ih => obtain ⟨l, b⟩ := lb; simp [selBlocksTR, selBlocks, ih]
 
 /-- `selBlocksTR` from an empty accumulator. -/
-def selBlocksImpl (opt : List Rule) (bs : List (IR.Label × Cfg.Block)) (k : Nat) : List (IR.Label × Mx.Block) :=
-  selBlocksTR opt bs k #[]
+def selBlocksImpl (opt : List Rule) (va : VaOffs) (bs : List (IR.Label × Cfg.Block)) (k : Nat) : List (IR.Label × Mx.Block) :=
+  selBlocksTR opt va bs k #[]
 
 /-- The compiled code runs `selBlocksTR`. -/
 @[csimp] theorem selBlocks_eq_selBlocksImpl : @selBlocks = @selBlocksImpl := by
-  funext opt bs k
+  funext opt va bs k
   simp [selBlocksImpl, selBlocksTR_eq]
 
 /-- The label of the new entry block: above every label of the function. -/
@@ -503,105 +526,105 @@ terminator's. The tiles are those of `selBlocks`: the same rules, from
 the same scratch index (`selPosBody_length`, `selPosBlocks_shape`). The new entry block (the
 prologue: `zeroTemps`, `paramStores`) has no position. -/
 
-/-- The positions of `selBody opt is k`, from the positions `ps` of `is`. -/
-def selPosBody (opt : List Rule) : List Cfg.Inst → List (Option LinePos) → Nat → List (Option LinePos) × Nat
+/-- The positions of `selBody opt va is k`, from the positions `ps` of `is`. -/
+def selPosBody (opt : List Rule) (va : VaOffs) : List Cfg.Inst → List (Option LinePos) → Nat → List (Option LinePos) × Nat
   | [], _, k => ([], k)
   | i :: is, ps, k =>
-    let r := selInst opt i k
-    let t := selPosBody opt is ps.tail r.2
+    let r := selInst opt va i k
+    let t := selPosBody opt va is ps.tail r.2
     (List.replicate r.1.length ps.head?.join ++ t.1, t.2)
 
-theorem selPosBody_length (opt : List Rule) : ∀ (is : List Cfg.Inst) (ps : List (Option LinePos)) (k : Nat),
-    (selPosBody opt is ps k).1.length = (selBody opt is k).1.length ∧ (selPosBody opt is ps k).2 = (selBody opt is k).2
+theorem selPosBody_length (opt : List Rule) (va : VaOffs) : ∀ (is : List Cfg.Inst) (ps : List (Option LinePos)) (k : Nat),
+    (selPosBody opt va is ps k).1.length = (selBody opt va is k).1.length ∧ (selPosBody opt va is ps k).2 = (selBody opt va is k).2
   | [], _, _ => ⟨rfl, rfl⟩
   | i :: is, ps, k => by
-    obtain ⟨h1, h2⟩ := selPosBody_length opt is ps.tail (selInst opt i k).2
+    obtain ⟨h1, h2⟩ := selPosBody_length opt va is ps.tail (selInst opt va i k).2
     simp only [selPosBody, selBody_cons, List.length_append, List.length_replicate, h1, h2]
     all_goals constructor <;> first | rfl | trivial
 
 /-- `selPosBody` with an accumulator (as `selBodyTR`). -/
-def selPosBodyTR (opt : List Rule) :
+def selPosBodyTR (opt : List Rule) (va : VaOffs) :
     List Cfg.Inst → List (Option LinePos) → Nat → Array (Option LinePos) → List (Option LinePos) × Nat
   | [], _, k, acc => (acc.toList, k)
   | i :: is, ps, k, acc =>
-    let r := selInst opt i k
-    selPosBodyTR opt is ps.tail r.2 (acc ++ Array.replicate r.1.length ps.head?.join)
+    let r := selInst opt va i k
+    selPosBodyTR opt va is ps.tail r.2 (acc ++ Array.replicate r.1.length ps.head?.join)
 
-theorem selPosBodyTR_eq (opt : List Rule) (is : List Cfg.Inst) (ps : List (Option LinePos)) (k : Nat)
+theorem selPosBodyTR_eq (opt : List Rule) (va : VaOffs) (is : List Cfg.Inst) (ps : List (Option LinePos)) (k : Nat)
     (acc : Array (Option LinePos)) :
-    selPosBodyTR opt is ps k acc = (acc.toList ++ (selPosBody opt is ps k).1, (selPosBody opt is ps k).2) := by
+    selPosBodyTR opt va is ps k acc = (acc.toList ++ (selPosBody opt va is ps k).1, (selPosBody opt va is ps k).2) := by
   induction is generalizing ps k acc with
   | nil => simp [selPosBodyTR, selPosBody]
   | cons i is ih => simp [selPosBodyTR, selPosBody, ih]
 
-def selPosBodyImpl (opt : List Rule) (is : List Cfg.Inst) (ps : List (Option LinePos)) (k : Nat) :
-    List (Option LinePos) × Nat := selPosBodyTR opt is ps k #[]
+def selPosBodyImpl (opt : List Rule) (va : VaOffs) (is : List Cfg.Inst) (ps : List (Option LinePos)) (k : Nat) :
+    List (Option LinePos) × Nat := selPosBodyTR opt va is ps k #[]
 
 /-- The compiled code runs `selPosBodyTR`. -/
 @[csimp] theorem selPosBody_eq_selPosBodyImpl : @selPosBody = @selPosBodyImpl := by
-  funext opt is ps k
+  funext opt va is ps k
   simp [selPosBodyImpl, selPosBodyTR_eq]
 
-/-- The positions of `selBlock opt b k`, from those of `b`'s body, `bp`,
+/-- The positions of `selBlock opt va b k`, from those of `b`'s body, `bp`,
 and terminator, `tp`, with the next scratch index. -/
-def selPosBlock (opt : List Rule) (b : Cfg.Block) (bp : List (Option LinePos)) (tp : Option LinePos) (k : Nat) :
+def selPosBlock (opt : List Rule) (va : VaOffs) (b : Cfg.Block) (bp : List (Option LinePos)) (tp : Option LinePos) (k : Nat) :
     BlockPos × Nat :=
-  let bk := selPosBody opt b.body bp k
+  let bk := selPosBody opt va b.body bp k
   let tk := selTermK opt b.term bk.2
   ({ body := bk.1 ++ List.replicate tk.1.1.length tp, term := tp }, tk.2)
 
-theorem selPosBlock_length (opt : List Rule) (b : Cfg.Block) (bp : List (Option LinePos)) (tp : Option LinePos)
-    (k : Nat) : (selPosBlock opt b bp tp k).1.body.length = (selBlock opt b k).1.body.length ∧
-      (selPosBlock opt b bp tp k).2 = (selBlock opt b k).2 := by
-  obtain ⟨h1, h2⟩ := selPosBody_length opt b.body bp k
+theorem selPosBlock_length (opt : List Rule) (va : VaOffs) (b : Cfg.Block) (bp : List (Option LinePos)) (tp : Option LinePos)
+    (k : Nat) : (selPosBlock opt va b bp tp k).1.body.length = (selBlock opt va b k).1.body.length ∧
+      (selPosBlock opt va b bp tp k).2 = (selBlock opt va b k).2 := by
+  obtain ⟨h1, h2⟩ := selPosBody_length opt va b.body bp k
   simp only [selPosBlock, selBlock, List.length_append, List.length_replicate, h1, h2]
   all_goals constructor <;> first | rfl | trivial
 
-/-- The positions of `selBlocks opt bs k`, from the table `t` of `bs`. -/
-def selPosBlocks (opt : List Rule) (t : PosIndex) : List (IR.Label × Cfg.Block) → Nat → PosTable
+/-- The positions of `selBlocks opt va bs k`, from the table `t` of `bs`. -/
+def selPosBlocks (opt : List Rule) (va : VaOffs) (t : PosIndex) : List (IR.Label × Cfg.Block) → Nat → PosTable
   | [], _ => []
   | (l, b) :: bs, k =>
-    let r := selPosBlock opt b (t.bodyOf l b.body.length) (t.termOf l) k
-    (l, r.1) :: selPosBlocks opt t bs r.2
+    let r := selPosBlock opt va b (t.bodyOf l b.body.length) (t.termOf l) k
+    (l, r.1) :: selPosBlocks opt va t bs r.2
 
 /-- **The table has the selected blocks' shape**: one entry per block, in
 order, with as many body positions as the block has instructions. -/
-theorem selPosBlocks_shape (opt : List Rule) (t : PosIndex) : ∀ (bs : List (IR.Label × Cfg.Block)) (k : Nat),
-    (selPosBlocks opt t bs k).map (fun lb => (lb.1, lb.2.body.length)) =
-      (selBlocks opt bs k).map (fun lb => (lb.1, lb.2.body.length))
+theorem selPosBlocks_shape (opt : List Rule) (va : VaOffs) (t : PosIndex) : ∀ (bs : List (IR.Label × Cfg.Block)) (k : Nat),
+    (selPosBlocks opt va t bs k).map (fun lb => (lb.1, lb.2.body.length)) =
+      (selBlocks opt va bs k).map (fun lb => (lb.1, lb.2.body.length))
   | [], _ => rfl
   | (l, b) :: bs, k => by
-    obtain ⟨h1, h2⟩ := selPosBlock_length opt b (t.bodyOf l b.body.length) (t.termOf l) k
-    simp only [selPosBlocks, selBlocks, List.map_cons, h1, h2, selPosBlocks_shape opt t bs]
+    obtain ⟨h1, h2⟩ := selPosBlock_length opt va b (t.bodyOf l b.body.length) (t.termOf l) k
+    simp only [selPosBlocks, selBlocks, List.map_cons, h1, h2, selPosBlocks_shape opt va t bs]
 
 /-- `selPosBlocks` with an accumulator (as `selBlocksTR`). -/
-def selPosBlocksTR (opt : List Rule) (t : PosIndex) :
+def selPosBlocksTR (opt : List Rule) (va : VaOffs) (t : PosIndex) :
     List (IR.Label × Cfg.Block) → Nat → Array (IR.Label × BlockPos) → PosTable
   | [], _, acc => acc.toList
   | (l, b) :: bs, k, acc =>
-    let r := selPosBlock opt b (t.bodyOf l b.body.length) (t.termOf l) k
-    selPosBlocksTR opt t bs r.2 (acc.push (l, r.1))
+    let r := selPosBlock opt va b (t.bodyOf l b.body.length) (t.termOf l) k
+    selPosBlocksTR opt va t bs r.2 (acc.push (l, r.1))
 
-theorem selPosBlocksTR_eq (opt : List Rule) (t : PosIndex) (bs : List (IR.Label × Cfg.Block)) (k : Nat)
-    (acc : Array (IR.Label × BlockPos)) : selPosBlocksTR opt t bs k acc = acc.toList ++ selPosBlocks opt t bs k := by
+theorem selPosBlocksTR_eq (opt : List Rule) (va : VaOffs) (t : PosIndex) (bs : List (IR.Label × Cfg.Block)) (k : Nat)
+    (acc : Array (IR.Label × BlockPos)) : selPosBlocksTR opt va t bs k acc = acc.toList ++ selPosBlocks opt va t bs k := by
   induction bs generalizing k acc with
   | nil => simp [selPosBlocksTR, selPosBlocks]
   | cons lb bs ih => obtain ⟨l, b⟩ := lb; simp [selPosBlocksTR, selPosBlocks, ih]
 
-def selPosBlocksImpl (opt : List Rule) (t : PosIndex) (bs : List (IR.Label × Cfg.Block)) (k : Nat) : PosTable :=
-  selPosBlocksTR opt t bs k #[]
+def selPosBlocksImpl (opt : List Rule) (va : VaOffs) (t : PosIndex) (bs : List (IR.Label × Cfg.Block)) (k : Nat) : PosTable :=
+  selPosBlocksTR opt va t bs k #[]
 
 /-- The compiled code runs `selPosBlocksTR`. -/
 @[csimp] theorem selPosBlocks_eq_selPosBlocksImpl : @selPosBlocks = @selPosBlocksImpl := by
-  funext opt t bs k
+  funext opt va t bs k
   simp [selPosBlocksImpl, selPosBlocksTR_eq]
 
 def selFunc (opt : List Rule) (f : Cfg.Func) : Mx.Func :=
   { name := f.name, sig := f.sig, slots := f.slots,
     params := f.params.zipIdx.map fun p => (Mx.width p.1.2, paramReg p.2),
     entry := entryLabel f,
-    blocks := (entryLabel f, entryBlock f) :: selBlocks opt f.blocks 0,
-    pos := selPosBlocks opt f.pos.index f.blocks 0, declPos := f.declPos, va := f.va, callsVa := f.callsVa }
+    blocks := (entryLabel f, entryBlock f) :: selBlocks opt f.va f.blocks 0,
+    pos := selPosBlocks opt f.va f.pos.index f.blocks 0, declPos := f.declPos, va := f.va, callsVa := f.callsVa }
 
 end Select
 

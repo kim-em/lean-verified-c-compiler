@@ -776,11 +776,16 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       · simp +decide [Typed.nodeF] at h')
     have hs := slotsLt_bitExpr hb (by simpa using this.2)
     simp_all
-  -- `Typed` refuses `va_start` and `va_end` (`bitBuiltinOk`), and must
-  -- while selection refuses their instructions (`scaleOkB`).
-  | _, _, _, _, _, _, .vaStart _, ht | _, _, _, _, _, _, .vaEnd _, ht => by
-    exfalso
-    rcases expr_node ht with h' | ⟨rfl, h'⟩ <;> simp [Typed.node', Typed.nodeF, Typed.bitBuiltinOk] at h'
+  | _, _, _, _, _, _, .vaStart h, ht | _, _, _, _, _, _, .vaEnd h, ht => by
+    have := lowR_ok h (by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩ <;>
+        simp +decide [Typed.node', Typed.nodeF, Bool.and_eq_true] at h' <;> exact h'.1.1)
+    refine ⟨fun st hs => ?_, by simp [ROk]⟩
+    rcases List.mem_append.1 hs with hs | hs
+    · exact this.1 st hs
+    · simp only [List.mem_singleton] at hs; subst hs
+      have h2 := this.2
+      simp_all [Lc.Stmt.Every, IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
   | _, _, _, _, _, _, .unreachable, ht => by simp_all
   | _, _, _, _, _, _, .trap, ht => ⟨fun st hst => by simp at hst; subst hst; trivial, fun _ h => by cases h⟩
   | _, _, _, _, _, _, .logNot h hc, ht => by

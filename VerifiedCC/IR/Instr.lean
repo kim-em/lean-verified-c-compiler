@@ -178,15 +178,6 @@ def Instr.isVa : Instr → Bool
   | .vaStart _ | .vaEnd _ => true
   | _ => false
 
-/-- Selection refuses the instruction (`Select.scaleOkB`), interim: an
-atomic operation (until docs/design/ATOMICS.md's PRs A2 and A4), which
-the flat semantics does not run yet (`FAct.instr` gives it no action, so
-`FStep.instrWrong` steps it to `.wrong`) and the bridge's premise
-excludes (`Bridge.StaticInst`, `Bridge.OpsStatic`, by `Instr.isAtomic`),
-or a varargs builtin (until varargs-defs PR 1b-ii), which the flat
-semantics runs and the bridge covers. -/
-def Instr.flatRefused (i : Instr) : Bool := i.isAtomic || i.isVa
-
 /-- The instruction is one of milestone 9's dynamic forms (`ptrAddDyn`,
 `ptrDiffDyn`), which selection refuses until milestone 9's PR 5
 (docs/design/VLA.md section 10). -/

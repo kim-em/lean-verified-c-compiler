@@ -573,13 +573,19 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   overflow area's address at the offset `o` past the named parameters
   passed on the stack (the area starts at the frame base, `FVaEntry`),
   and the register save area's address (`FrameLayout.vaOff`). Undefined
-  in a function that is not variadic. -/
+  in a function that is not variadic, and where the 24 bytes run past
+  `2 ^ 64`: selection stores the four fields separately, each at its
+  address modulo `2 ^ 64` (`Rules.vaStartCode`), which is the same
+  bytes only where the object does not wrap (no object of the source
+  does, `C.Mem.addrBound`). -/
   | .vaStart p => do
       let (gp, fp, o) ← a.fn.va
       let r ← a.fl.vaOff
       let addr ← a.eval FL p
-      let m' ← storeBytes R W m addr.toNat (fvaListBytes gp fp (a.base + o) (a.base - r))
-      pure (a.temps, m')
+      if addr.toNat + 24 ≤ 2 ^ 64 then
+        let m' ← storeBytes R W m addr.toNat (fvaListBytes gp fp (a.base + o) (a.base - r))
+        pure (a.temps, m')
+      else none
   /- `va_end`: nothing. The block rule leaves the object's bytes
   indeterminate (`IR.InstrStep.vaEnd`), which any flat bytes refine. -/
   | .vaEnd _ => pure (a.temps, m)

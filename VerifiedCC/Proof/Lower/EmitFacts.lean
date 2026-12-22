@@ -509,7 +509,12 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case builtin =>
     intro fl b e ty c l n code w s v n₁ r _ _ hR hb ih ht hr
-    have := ih (by typed_op ht)
+    have hnv : b ≠ .vaStart ∧ b ≠ .vaEnd := by
+      constructor <;> rintro rfl <;> simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hb
+    have := ih (by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩
+      · rw [node'_bit hnv] at h'; simp only [Bool.and_eq_true] at h'; exact h'.1
+      · simp +decide [Typed.nodeF] at h')
       (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs, C.exprListRefs] using hs))
     exact ⟨this.1.append (CodeGood.one ⟨esyms_bitExpr hb this.2.get, trivial⟩), RGood.temp⟩
   case overflow =>

@@ -264,11 +264,11 @@ theorem instr_congr {fa : Cfg.FAct} {e₂ : FTemps} (hA : Agree S fa.temps e₂)
   | call | vload | vstore | aload | astore | armw | afence => simp [Cfg.FAct.instr] at h
   | vaStart p =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨⟨gp, fp, o⟩, hva, r, hr, v, hv, m₁, hm, rfl, rfl⟩ := h
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨⟨gp, fp, o⟩, hva, r, hr, v, hv, hw, m₁, hm, rfl, rfl⟩ := h
     refine ⟨e₂, ?_, hA⟩
     simp only [Cfg.FAct.instr, eval_congr hA (e := p) (fun q hq => hS q (by simp [Instr.temps, hq])), hv, hva, hr,
-      Option.bind_eq_bind, Option.bind_some, hm]; rfl
+      hw, ↓reduceIte, Option.bind_eq_bind, Option.bind_some, hm]; rfl
   | vaEnd p =>
     simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
@@ -322,9 +322,9 @@ theorem exprTile_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) {t : Sty} {e : 
 
 theorem selInstr_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) (i : IR.Instr) (hS : ∀ p ∈ i.temps, p ∈ S)
     (hs : Rules.Legal i) {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m'))
-    (k : Nat) : ∃ ρ', execs P FL R a m (selInstr opt i k).1 = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
+    (k : Nat) : ∃ ρ', execs P FL R a m (selInstr opt fa.fn.va i k).1 = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
   obtain ⟨temps', hi', hA⟩ := instr_congr (mergeT_agree S fa.temps a.regs) hS hi
-  obtain ⟨ρ', he, hh⟩ := selInstr_flat opt h.merged i hs hi' k
+  obtain ⟨ρ', he, hh⟩ := selInstr_flat (P := P) (FL := FL) (R := R) opt h.merged i hs hi' k
   exact ⟨ρ', he, hh.regsOn_of_agree hA⟩
 
 end Tiles
