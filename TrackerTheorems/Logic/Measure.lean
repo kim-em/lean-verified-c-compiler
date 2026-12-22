@@ -84,7 +84,8 @@ theorem esz_eq_ew_all (X : Ctx) (m : Mem) :
          ⟨_, _, _, _, _, _, _, _, h, hq, -⟩ | ⟨_, _, _, _, h, hl⟩ | ⟨_, _, _, _, _, _, _, h, hq, -⟩ <;>
          cases h <;>
          first
-           | (rcases decayPtr_some ‹decayPtr _ _ _ = _› with ⟨r, t, l, b, blk, rfl, -⟩ | ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -⟩ <;>
+           | (rcases decayPtr_some ‹decayPtr _ _ _ = _› with ⟨r, t, l, b, blk, rfl, -⟩ | ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -⟩ |
+                ⟨s, t, l, b, blk, rfl, -⟩ <;>
               simp [esz, ew])
            | (exfalso; solve_by_elim)
            | simp_all [esz, ew])
@@ -102,14 +103,17 @@ theorem esz_eq_ew_ptr {X : Ctx} {m : Mem} {e : Ast.Expr} (h : (ptrVal X m e).isS
 theorem PE.μ_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) : μ r = W r := by
   induction h with
   | src hg =>
-    rcases hg with hv | ⟨_, _, _, rfl, _⟩ | hv | ⟨_, _, _, _, rfl, hv⟩ | ⟨_, _, _, _, _, rfl, hv⟩
+    rcases hg with hv | ⟨_, _, _, rfl, _⟩ | hv | ⟨_, _, _, _, rfl, hv⟩ | ⟨_, _, _, _, _, rfl, hv⟩ |
+      ⟨_, _, _, rfl, _⟩
     · simp [μ, W, esz_eq_ew hv]
     · simp [μ, W, esz, ew]
     · simp [μ, W, esz_eq_ew_ptr hv]
     · simp [μ, W, esz, ew, esz_eq_ew_ptr hv]
     · simp [μ, W, (esz_eq_ew_all X m).2.1 _ hv]
+    · simp [μ, W, esz, ew]
   | val => simp [μ, W]
   | loc => simp [μ, W]
+  | sloc => simp [μ, W]
   | load _ _ ih => simp [μ, μl, W, Wl, ih]
   | pload _ _ ih => simp [μ, μl, W, Wl, ih]
   | arith _ _ _ iha ihb => simp [μ, μl, W, Wl, iha, ihb]

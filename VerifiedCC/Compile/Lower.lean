@@ -880,6 +880,19 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       let x ← fresh t
       emitI (.call (some ⟨t, x⟩) callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)
       pure (some ⟨t, .temp x⟩)
+  | .builtin .vaStart ⟨[e]⟩ _ _, fl => do
+    -- `__builtin_va_start(ap, parmN)` (`Red.vaStart`; the frontend drops
+    -- `parmN`): the pointer `ap` decays to, then a `vaStart` through it;
+    -- the value is void.
+    let p ← asTy .ptr (← needVal (← rvalue X e fl))
+    emitI (.vaStart p)
+    pure none
+  | .builtin .vaEnd ⟨[e]⟩ _ _, fl => do
+    -- `__builtin_va_end(ap)` (`Red.vaEnd`): the pointer, then a `vaEnd`
+    -- through it; the value is void.
+    let p ← asTy .ptr (← needVal (← rvalue X e fl))
+    emitI (.vaEnd p)
+    pure none
   | .builtin b ⟨[e]⟩ _ _, fl => do
     -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`
     -- of its tree (`BitOps.bitExpr?`).

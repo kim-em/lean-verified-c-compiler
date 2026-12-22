@@ -3668,6 +3668,45 @@ executables*) passes the linked-image check when the reader
   `Image.envRet` (its returns go to `ForeignRet` addresses); the label
   only discharges `X64.Boundary`'s requirements of it, which the check
   verifies.
+- **A premise of the future musl joint theorem, not of the glibc lane
+  above: the loader's writes to the units' objects** (ledger 195 T a;
+  docs/C-SEMANTICS.md, *Linking*, *The loader's writes*). The acceptance
+  this section describes does not use it. When the units are a C library
+  the loader runs before the program (musl 1.2.5's `libc.so`),
+  `C.Linked.loaderObjs` lists the objects the loader may write: its
+  inventory's `loader_data_objects`, a conservative list of candidates
+  (docs/design/MUSL-SHARED.md), of which the pinned `ldso/dynlink.c`
+  writes `__environ` in every run that reaches the store,
+  `__malloc_replaced` only when lookup binds a replacement `malloc`, and
+  only reads `__libc_version`, which is `const`. The premise on the
+  loader is that each byte it stores into one of those objects is one
+  listed environment operation `C.EnvOp.loaderWrite` of an integer byte
+  (a multi-byte store is one operation per byte), and that in a run that
+  reaches the executable's entry it performs `C.EnvOp.handoff` exactly
+  once, before that transfer (`CRTJMP`), and no `loaderWrite` after it. A
+  run in which the loader exits first (`_exit(127)` at dynlink.c:2048)
+  never reaches the entry. In the source a loader write after the
+  handoff, a second handoff, a handoff in a link with no list
+  (`C.Mem.loaderOn`, which `C.InitMem.loaderOn` sets exactly when the
+  list is nonempty), and a write to an object not listed are the
+  environment's violation (`C.Mem.EnvBadOps`). A link with no list (every
+  link so far) so permits the executions it did, and its target traces
+  are unchanged; a source step whose environment response carries a
+  loader operation is there the environment's violation
+  (`C.Step.envBad`). The target's `Open.Ops` has one entry for each of
+  the two operations (`Open.Ops.loaderWrite`, and `Open.Ops.handoff` when
+  `Open.Image.loaderObjs` is nonempty); the handoff is a marker that
+  changes no memory or heap, so corresponding source and target
+  responses can carry the same marker. That they do for a nonempty list,
+  at the time the premise gives the handoff, is the joint theorem's
+  obligation. The mechanism takes effect only once the hidden-visibility
+  objects of the joint link are private at startup, which B's statement
+  PR provides (#1304): today every external-linkage startup object,
+  every listed one included, is shared (`C.ExportReach.sym`). The
+  theorems so far take images that list no object
+  (`Open.Image.loaderObjs = []`, `Emit.EnvAgree.noLoader`), so their
+  loader cases are empty; the bridge for a nonempty list is the joint
+  theorem's, not yet proved.
 - **Restrictions** (refused by the check, not assumed): a dynamic
   relocation whose field meets our pieces (for instance a function
   pointer to a shared library's function in our data); a definition of
