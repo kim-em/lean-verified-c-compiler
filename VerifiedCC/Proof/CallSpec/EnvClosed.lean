@@ -191,19 +191,19 @@ theorem reach_transfer {m m' : Mem} {x b₀ : BlockId} (hc : m'.choiceOf = m.cho
     · rw [← hB b' e]; exact hb'
 
 theorem envClosed_alloc {m : Mem} {n a : Nat} {blk : Block}
-    (hblk : (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk) (h : m.EnvClosed) :
-    ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+    (hblk : (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk) (h : m.EnvClosed) :
+    ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
       { blk with addr := some a, exposed := true, shared := true }).EnvClosed := by
   have hcont : blk.contents = fun _ => .undef := by
     simp [Mem.alloc, Mem.update] at hblk; rw [← hblk]
   intro b₀ blk₀ hr hb₀
   by_cases e : b₀ = m.next
   · subst e; simp [Mem.update] at hb₀; subst hb₀; rfl
-  · have hB : ∀ b, b ≠ m.next → ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+  · have hB : ∀ b, b ≠ m.next → ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }).blocks b = m.blocks b :=
       fun b e => by simp [Mem.alloc, Mem.update, e]
     rw [hB b₀ e] at hb₀
-    refine h b₀ blk₀ (reach_transfer (m' := (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+    refine h b₀ blk₀ (reach_transfer (m' := (m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) rfl hB (fun blk' i hb _ => ?_) e hr) hb₀
     simp [Mem.update] at hb; subst hb
     simp only [Mem.getBytes, hcont]
@@ -236,10 +236,52 @@ theorem envClosed_revealDead {m m' : Mem} {p : Ptr} (hr : Mem.RevealDead m p m')
       simp [Mem.update] at hb; subst hb; simp [hal] at ha
   | _ => exact h
 
+/-- Giving a block an address keeps `EnvClosed`: reachability reads no
+address. -/
+theorem envClosed_update_addr {m : Mem} {b : BlockId} {blk : Block} {a : Nat} (hb : m.blocks b = some blk)
+    (h : m.EnvClosed) : (m.update b { blk with addr := some a }).EnvClosed := by
+  let m' := m.update b { blk with addr := some a }
+  -- Each block of `m'` is `m`'s but for its address.
+  have hB : ∀ b' x, m'.blocks b' = some x → ∃ y, m.blocks b' = some y ∧ x = { y with addr := x.addr } := by
+    intro b' x hx
+    by_cases e : b' = b
+    · subst e; simp [m', Mem.update] at hx; subst hx; exact ⟨blk, hb, rfl⟩
+    · simp only [m', Mem.update, if_neg e] at hx; exact ⟨x, hx, rfl⟩
+  have hA : ∀ b', m'.aliveB b' = m.aliveB b' := by
+    intro b'; by_cases e : b' = b
+    · subst e; simp [m', Mem.update, Mem.aliveB, hb]
+    · simp [m', Mem.update, Mem.aliveB, e]
+  have hS : ∀ b', m'.blockSize b' = m.blockSize b' := by
+    intro b'; by_cases e : b' = b
+    · subst e; simp [m', Mem.update, Mem.blockSize, hb]
+    · simp [m', Mem.update, Mem.blockSize, e]
+  have hN : ∀ p, m'.norm p = m.norm p := by
+    intro p; cases p with
+    | amb b₁ b₂ i => simp only [Mem.norm, hA, hS]; rfl
+    | _ => rfl
+  intro b₀ blk₀ hR hb₀
+  obtain ⟨y, hy, hye⟩ := hB b₀ blk₀ hb₀
+  obtain ⟨⟨x, hx, hxa⟩, hr⟩ := hR
+  rw [hb₀] at hx; cases hx
+  have hsh : blk₀.shared = y.shared := by rw [hye]
+  rw [hsh]
+  refine h b₀ y ⟨⟨y, hy, by rw [← hxa, hye]⟩, ?_⟩ hy
+  rcases hr with ⟨z, hz, hze⟩ | ⟨v, hv, _⟩ | ⟨b', blk', i, hb', ha', hs', hi, p, hp, hpb⟩
+  · rw [hb₀] at hz; cases hz; exact .inl ⟨y, hy, by rw [← hze, hye]⟩
+  · simp at hv
+  · obtain ⟨y', hy', hye'⟩ := hB b' blk' hb'
+    refine .inr (.inr ⟨b', y', i, hy', by rw [← ha', hye'], by rw [← hs', hye'], by rw [hye'] at hi; exact hi,
+      p, ?_, by rwa [hN] at hpb⟩)
+    rw [hye'] at hp; exact hp
+
 theorem envClosed_revealShared {m m' : Mem} (hr : Mem.RevealShared m m') (h : m.EnvClosed) : m'.EnvClosed := by
   induction hr with
   | done => exact h
   | step _ hd _ ih => exact ih (envClosed_revealDead hd h)
+  | live _ _ hv _ ih =>
+    cases hv with
+    | known => exact ih h
+    | fresh hb _ _ _ => exact ih (envClosed_update_addr hb h)
 
 /-- The environment's operations keep `EnvClosed`. -/
 theorem envClosed_envOps {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : Mem.EnvOps A m ops m') :
@@ -349,8 +391,8 @@ theorem good_callStep {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {
     {m : Mem} {l : Option Event} {s : State} (h : CallStep L E log e c k a stk m l s) : Good s := by
   cases h <;> simp only [Good]
   all_goals first
-    | exact fun _ => envClosed_bindExt (envClosed_of_exposeClosure (by assumption))
-    | exact fun _ => envClosed_bindExt (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption)))
+    | exact fun _ => (envClosed_bindExt (envClosed_of_exposeClosure (by assumption))).pushView
+    | exact fun _ => (envClosed_bindExt (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption)))).pushView
 
 /-- **Every step keeps `Good`.** -/
 theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hg : Good s) :
@@ -362,8 +404,8 @@ theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step
   case retOutMemMissing => exact fun _ => (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption))).recordRet
   case envIdle => exact hg
   case envStep => exact fun _ => envClosed_envOps (by assumption) (hg trivial)
-  case asmEnter => exact fun hm => envClosed_asmShare hm (by assumption)
-  case asmS0 => exact fun hm => envClosed_asmShare hm (by assumption)
+  case asmEnter => exact fun hm => (envClosed_asmShare hm (by assumption)).pushView
+  case asmS0 => exact fun hm => (envClosed_asmShare hm (by assumption)).pushView
   case asmStep => exact fun hm => envClosed_asmOps hm (by assumption) (hg hm)
   case asmIdle => exact hg
   case emitCons => exact hg
@@ -557,7 +599,7 @@ theorem cImplements_of_total {sym : Sym} {spec : CallSpec}
     (h : ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps (E.area log) ops m₁ → m₁.EnvClosed) →
       SymAddr L E m ops sym fa →
       (∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top)) →
-      spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ →
+      spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ →
       CallAdmits L E m fa args ops → CallInTotal L E spec stk m log fa args ops lo top) :
     CImplements L E sym spec :=
   fun stk m log fa args ops lo top hs hw hi ha hc hp hd =>

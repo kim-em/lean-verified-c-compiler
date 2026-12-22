@@ -94,7 +94,7 @@ theorem take_sim {ta : TA} {fa fa' : FAct} {term : Term} {fstk : List FFrame} {f
     exact {
       reach := hreach
       rel := ⟨rfl, rfl, hM, hsr, ⟨ha.unit, ha.fn, ha.frame, hρ, ha.slots, ha.live, ha.liveNodup, ha.slotLive⟩, hst, hfi⟩
-      geo := ⟨⟨hgeo.1.base16, hgeo.1.lo, hgeo.1.caller, hgeo.1.hi⟩, hgeo.2⟩
+      geo := ⟨⟨hgeo.1.sp, hgeo.1.base16, hgeo.1.lo, hgeo.1.caller, hgeo.1.hi⟩, hgeo.2⟩
       own := hown
       fn := hfn
       code := ⟨⟨hcode.1.1, e.target, blk, lookup_mem hblk, List.suffix_refl _, rfl⟩, hcode.2⟩
@@ -307,7 +307,7 @@ theorem actRel_setDst {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel 
 /-- The value returned to the environment: the source can make the ABI
 value the flat one. -/
 theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret : Option Sty} {val : Val}
-    {res : Option FVal} {m₁' : Mem} {x' : Option AbiVal} (hab : ToAbiRet m ret val m₁' x')
+    {res : Option FVal} {g : BlockId → Option Nat} {m₁' : Mem} {x' : Option AbiVal} (hab : ToAbiRet (m.withAddrs g) ret val m₁' x')
     (hty : res.map (·.1) = ret) (hres : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
     ∃ m₁, ToAbiRet m ret val m₁ (res.map FVal.abi) ∧ MemInv ta m₁ f ∧ Grow m m₁ := by
   cases hab with
@@ -326,6 +326,7 @@ theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret 
         exact ⟨m, .val .int, hI, Grow.refl m⟩
       | ptr hl _ =>
         obtain ⟨tt, hp, hy⟩ := hr.1
+        simp only [C.Mem.norm_withAddrs, C.Mem.livePtr_withAddrs] at hl
         obtain ⟨m', hpi, hI', hg, -⟩ := MemInv.ptrToInt_exists hI hp.norm hl
         subst hy
         exact ⟨m', .val (.ptr hl hpi), hI', hg⟩
@@ -355,7 +356,7 @@ theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret 
 
 theorem heapInv_freeAll {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m H) (bs : List BlockId) :
     HeapInv gs FL ta (m.freeAll bs) H :=
-  h.step fun _ blk' hb hal => .inl ⟨blk', (freeAll_alive hb hal).2, hal, rfl, rfl, rfl, rfl, id⟩
+  h.step fun _ blk' hb hal => .inl ⟨blk', (freeAll_alive hb hal).2, hal, rfl, rfl, rfl, rfl, rfl, id⟩
 
 /-- A missing return value is `.void`, which every flat word represents. -/
 theorem tRel_void {ta : TA} {m : Mem} (t : Sty) (x : BitVec t.width) : TRel ta m t .void x :=
@@ -400,7 +401,7 @@ theorem retInternal_goal {ta : TA} {fa : FAct} {r : Option AExpr} {c : FAct} {ds
           exact .inr (.inr ⟨ta, {
             reach := reach_step hI.reach hs
             rel := ⟨rfl, rfl, hM', hsr', actRel_setDst hac' hset hres _, hsk'', hfi'⟩
-            geo := ⟨⟨hgc.base16, hgc.lo, hgc.caller, hgc.hi⟩, hgn'⟩
+            geo := ⟨⟨hgc.sp, hgc.base16, hgc.lo, hgc.caller, hgc.hi⟩, hgn'⟩
             own := by show StackOwn _ _ _ ((a'.setDst dst val).live ++ _) _; rw [hl]; exact hown'
             fn := hfn'
             code := by
@@ -432,8 +433,8 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
   cases hv : retVal instrSem gs a r with
   | none => exact .inl (bad hv)
   | some val =>
-    by_cases hex : ∃ m₁ x, ToAbiRet m a.fn.sig.ret val m₁ x
-    · obtain ⟨m₁', x', hab⟩ := hex
+    by_cases hex : ∃ g m₁ x, ToAbiRet (m.withAddrs g) a.fn.sig.ret val m₁ x
+    · obtain ⟨g, m₁', x', hab⟩ := hex
       have hres := hval a stk m rfl val hv
       obtain ⟨m₁, hab₁, hM₁, hg₁⟩ := toAbiRet_match hM hab (by rw [hty, ha.fn]) hres
       have hk₁ := Keeps.ofGrow hg₁
@@ -510,7 +511,7 @@ theorem ret_sim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped
       rcases ret_rel ha hsr hf hv with ⟨-, h, -⟩ | ⟨t, e, y, -, h, hr⟩
       · exact .inl h
       · exact .inr ⟨t, y, h, hr⟩
-  | @retOutMissing _ t x _ _ f' _ hni hret hfm hsn =>
+  | @retOutMissing _ t x _ _ f' _ _ hni hret hfm hsn =>
     exact retOut_goal (res := some ⟨t, x⟩) hI hni (by simp [hret]) hfm hsn (hvoid _ _)
   | retWrong hw hm =>
     cases hv : retVal instrSem gs a r with
@@ -610,7 +611,13 @@ theorem termSim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped
   | ret r first =>
     cases first with
     | nil => exact ret_sim hlo hok hdt hI hst
-    | cons => cases hst
+    | cons =>
+      -- `StaticTerm`: a running return's `first` is empty.
+      have hr := hI.rel
+      have hc := hI.code
+      cases s <;> try exact hr.elim
+      obtain ⟨rfl, rfl, -⟩ := hr
+      exact absurd (static_of_code hok.static hc.1).2.1 (by simp [StaticTerm])
   | trap => exact trap_sim hI hst
 
 end VerifiedCC.Bridge.TermStep

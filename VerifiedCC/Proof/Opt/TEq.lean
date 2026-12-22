@@ -43,8 +43,9 @@ resulting memory (`OfAbiRet`) and, when the innermost call recorded by
 `[lo, sp)` after the operations (`RetBreach`); `StkRel.extRet` matches
 it. In `Cfg`, a
 contract sees memory only through the top-level caller's contract on an
-empty stack, at the shared view (`Cfg.ContractOK`, `Mem.sharedView`):
-of the memory after the event's operations for a call in (`.callIn`, on
+empty stack, at two shared views, the one at the last handoff
+(`Mem.lastView`) and the current one (`Cfg.ContractOK`, `Mem.sharedView`),
+the current one of the memory after the event's operations for a call in (`.callIn`, on
 its step and on its violation), and of the waiting memory for a return,
 `exit` and `abort`; with a call pending, `Cfg` checks no contract of the library. The library's clauses
 (`C.ExtPreOK`, `C.ContractOK`, at the shared view) are observations of
@@ -53,7 +54,8 @@ assembly's precondition (`Mem.envView`) is the C semantics' alone: a
 unit with assembly is refused at intake (`slice.asm`), so no link covers
 it until an intake extension does. Callees and the environment's
 steps read and change the memory itself. A relation that lets unshared
-memory differ must keep the top-level contract's shared view equal and
+memory differ must keep both of the top-level contract's shared views equal (the one
+at the last handoff and the current one) and
 match the callees' and the environment's steps on the differing
 memories; a pass that needs one introduces it in its PR. The lemmas here are those every simulation built on `TEq` uses: the
 `final`, `ub`, `envBad` and `trap` predicates (progress, stuckness
@@ -175,7 +177,7 @@ theorem StkRel.extRet {K : Corr} {R : InstrSem} {gs : List Cfg.Unit} {E : C.EnvS
     (h : StkRel K stk' (.pending f args hist rt dst body term a :: stk))
     (hops : m.EnvOps (E.area log) ops m₁) (habi : OfAbiRet m₁ rt r m₂ v) (hbr : ¬ C.RetBreach log m₁) :
     ∃ s', Step R gs E log (.wait stk' m) (some (.extRet r ops)) s' ∧
-      SRel K s' (.run body term (a.setDst dst v) stk m₂) := by
+      SRel K s' (.run body term (a.setDst dst v) stk m₂.popView) := by
   cases h with
   | cons hf hs =>
     cases hf with

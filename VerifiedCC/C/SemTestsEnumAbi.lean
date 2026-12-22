@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsCallInMem
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # Regression tests of the C semantics: enumerated types at the ABI boundary
@@ -104,7 +105,7 @@ theorem LE_enums : LE.enums actA.unit = enums := rfl
 the value 1** (`Step.extRet`): the 32 bits are read as an `unsigned int`. -/
 theorem ext_enum_ret_step (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LE EnvSpec.any log (.wait [getFrame 0] m) (some (.extRet (some (.mk 32 1)) []))
-      (.expr (.val (.int 1) (Footprint.settleCall [])) .discard .stop actA [] m) :=
+      (.expr (.val (.int 1) (Footprint.settleCall [])) .discard .stop actA [] m.popView) :=
   .extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 1) (by decide) rfl rfl))) .here hbr
 
 /-- The bits are read with the compatible type's signedness: all ones are
@@ -162,14 +163,14 @@ is no violation of the environment's either, and `Step.extRet` does not
 take it: the program is not blamed, and the call returns no value. -/
 theorem ext_enum_ret_bad_width (m : Mem) (x : BitVec 64) :
     ¬ EnvViolation LE EnvSpec.any log [getFrame 0] m (.extRet (some (.mk 64 x)) []) ∧
-      ∀ s, ¬ Step LE EnvSpec.any log (.wait [getFrame 0] m) (some (.extRet (some (.mk 64 x)) [])) (.expr s .discard .stop actA [] m) := by
+      ∀ s m', ¬ Step LE EnvSpec.any log (.wait [getFrame 0] m) (some (.extRet (some (.mk 64 x)) [])) (.expr s .discard .stop actA [] m') := by
   have hno : ∀ m₂ v, ¬ OfAbiRet LE (LE.comps actA.unit) (LE.enums actA.unit) m (eTy 0).ty (some (.mk 64 x)) m₂ v := by
     intro m₂ v h
     cases h with
     | val h => exact (ofAbi_enum_width m m₂ v x 0 0).1 h
   refine ⟨fun h => absurd (show tyShape LE.target (LE.comps 0) (LE.enums 0) (.enum 0) = some (.int 64) from h.1)
     (by decide), ?_⟩
-  intro s h
+  intro s m' h
   cases h with
   | extRet _ hops hv _ => cases hops; exact hno _ _ hv
 
@@ -290,7 +291,7 @@ unit 1's (`RetShape`), so that return is impossible, not even a
 violation. -/
 theorem extRet_enum_unit_table (m : Mem) (hbr : ¬ RetBreach log m) :
     Step L2e EnvSpec.any log (.wait [getFrame1] m) (some (.extRet (some (.mk 32 7)) []))
-        (.expr (.val (.int 7) (Footprint.settleCall [])) .discard .stop act1 [] m) ∧
+        (.expr (.val (.int 7) (Footprint.settleCall [])) .discard .stop act1 [] m.popView) ∧
       ¬ EnvViolation L2e EnvSpec.any log [getFrame1] m (.extRet (some (.mk 32 7)) []) ∧
       ¬ EnvViolation L2e EnvSpec.any log [getFrame1] m (.extRet (some (.mk 8 7)) []) := by
   have hv : OfAbiRet L2e (L2e.comps 1) (L2e.enums 1) m (eTy 0).ty.nonAtomic (some (.mk 32 7)) m (.int 7) :=
@@ -369,9 +370,9 @@ theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ m₄ : Mem} {sn :
   refine ⟨.retOut (fun _ _ _ _ _ h => by cases h) rfl hr hcl hrs hsn, rfl, fun h => ?_⟩
   have hnr : ¬ L2e.NoreturnFn act1s.fn := by unfold Linked.NoreturnFn; decide
   cases h with
-  | retOutUB _ _ _ _ hno => exact hno ⟨_, _, hr⟩
+  | retOutUB _ _ _ _ hno => exact hno ⟨_, _, _, ToAbiRet.withAddrs_none hr⟩
   | retNoreturnUB hn => exact hnr hn
-  | retOutShareUB _ _ _ _ hno => exact hno ⟨_, _, _, hr, hcl⟩
+  | retOutShareUB _ _ _ _ hno => exact hno ⟨_, _, _, _, ToAbiRet.withAddrs_none hr, hcl⟩
   | retOutMemShareUB _ hd => cases hd
 
 /-- **An external call from unit 1 passes its enum 0 argument as 32 bits**
@@ -391,7 +392,7 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
     (hrm : retInMem L2e.target (L2e.comps act1.unit) fty.ret.ty = false) :
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7] 0))
-      (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₃.bindExt sym h t knr)) :=
+      (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₃.bindExt sym h t knr).pushView) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) (by rw [hargs]; exact hpre)
     (by rw [hargs]; exact .cons (.enum rfl rfl (.int (n := 4) rfl)) .nil) rfl hcl hrs hrm
 
@@ -425,7 +426,7 @@ theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Fram
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
     (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃) :
     CallStep L2e EnvSpec.any log e c k act1 stk m (some (.extCall "take" [.mk 32 7] 0))
-      (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₃.bindExt "take" 1 cbTy false)) :=
+      (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₃.bindExt "take" 1 cbTy false).pushView) :=
   extCall_enum_step log EnvSpec.any hargs hp hv hnc hn hb hal hk (by rw [hargs]; exact take_ext_call_ok m hm) rfl
     trivial hcl hrs rfl
 
@@ -470,7 +471,7 @@ theorem get_call_step {m m₂ m₃ : Mem} {fn fnG : Ast.Expr} {args : Array Ast.
       (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .op (.call fnG #[] getTy false) tyG [.val (.ptr pG) []]]) .discard .stop
       act1 [] m (some (.extCall "get" [] 0))
       (.wait [.pending "get" [] [] getTy.ret (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1]
-        (m₃.bindExt "get" 1 getTy false)) := by
+        (m₃.bindExt "get" 1 getTy false).pushView) := by
   have hnc : NoConflict [[]] := by
     intro i j f g hij hf hg _
     rcases i with _ | i <;> rcases j with _ | j <;> simp at hf hg hij
@@ -487,15 +488,15 @@ theorem take_get_trace {m m₂ m₃ : Mem} {fn : Ast.Expr} {args : Array Ast.Exp
     {b : BlockId} {blk : Block}
     (hargs : args.toList.map (·.ty.ty) = [.enum 0])
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
-    (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
+    (hm : m.extDefs "take" = none) (hcl : m.popView.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
     (hbr : ¬ RetBreach log m) :
     Step L2e EnvSpec.any log
         (.wait [.pending "get" [] [] (eTy 0) (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1] m)
         (some (.extRet (some (.mk 32 7)) []))
-        (.expr (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop act1 [] m) ∧
+        (.expr (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop act1 [] m.popView) ∧
       CallStep L2e EnvSpec.any log (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop
-        act1 [] m (some (.extCall "take" [.mk 32 7] 0))
-        (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₃.bindExt "take" 1 cbTy false)) := by
+        act1 [] m.popView (some (.extCall "take" [.mk 32 7] 0))
+        (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₃.bindExt "take" 1 cbTy false).pushView) := by
   refine ⟨.extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
     (PlugRet.kid (i := 1) rfl .here) hbr, ?_⟩
   have hnc : NoConflict [[], []] := by

@@ -22,9 +22,11 @@ namespace VerifiedCC.Logic
 open VerifiedCC.C VerifiedCC.Sem TrackerTheorems.Run LeanCFrontend LeanCFrontend.Ast
 
 /-- **A state waiting in a call of `putchar`**, the call the last event
-of the trace. -/
+of the trace, its result an `int` and the call the whole of its operand
+(the hole). -/
 def PutW (c : State × List Event) : Prop :=
-  (∃ cv hist rt e c' k a stk m, c.1 = .wait (.pending "putchar" [.mk 32 cv] hist rt e c' k a :: stk) m) ∧
+  (∃ cv hist rt fp c' k a stk m, c.1 = .wait (.pending "putchar" [.mk 32 cv] hist rt (.hole fp) c' k a :: stk) m ∧
+    rt.ty.nonAtomic = .int .int) ∧
     ∃ p cv sp, c.2 = p ++ [.extCall "putchar" [.mk 32 cv] sp]
 
 /-- Integer arguments reach nothing. -/
@@ -39,11 +41,13 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : 
   {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
   {bf : BlockId} {v : Int} {fpa : Footprint} {c : ExprCont} {kk : Cont} {stk : List Frame}
 
-/-- **A call of `putchar`** (module documentation). -/
+/-- **A call of `putchar`** (module documentation), its argument's
+footprint any: an argument with a side effect, settled at the call
+(`putchar(buf[--len])`). -/
 theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List Event → Prop} (hW : ∀ c, PutW c → W c)
     (hE : E.contract "putchar" = Libc.putchar)
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "putchar"⟩, d.2.noreturn = true)
-    (hc : NotAsm c) (hfa : Reads fpa)
+    (hc : NotAsm c)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none "putchar")
     (hety : e.ty.ty = .int .int) (hsz : scalarSize L.target (.int .int) = some 4)
     (hsg : L.target.isSigned .int = true)
@@ -70,9 +74,9 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
       CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m
         (some (.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] 0))
         (.wait (.pending "putchar" [.mk 32 (BitVec.ofInt 32 v)] [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
-          (m.bindExt "putchar" h t' knr)) := by
+          (m.bindExt "putchar" h t' knr).pushView) := by
     intro h t' knr hx
-    refine .external .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) (by simp [Mem.norm]) hb hal hkd
+    refine .external .here rfl noConflict_nil_pair (by simp [Mem.norm]) hb hal hkd
       hx hna ?_ (by rw [hE]; trivial) hta rfl hxc (.done hres) hrm (sp := 0)
     rintro ⟨t', ht', cc, rfl⟩
     have := List.mem_of_mem_drop ht'
@@ -82,7 +86,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
       (∃ sp, l = some (.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] sp)) ∧ ∃ h t' knr,
         ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr ∧
         s = .wait (.pending "putchar" [.mk 32 (BitVec.ofInt 32 v)] [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
-          (m.bindExt "putchar" h t' knr) := by
+          (m.bindExt "putchar" h t' knr).pushView := by
     intro l s hs
     cases hs with
     | internal hp hv _ hn hb' _ hk =>
@@ -100,16 +104,11 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
     | externalMem hp hv _ hn hb' _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp hv _ hn hb' _ _ _ _ _ _ _ _ _ _ hr =>
       rcases ready1_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
       rw [hrm] at hr; cases hr
-    | placeRefused hp hv _ hn hb' _ hk _ _ _ hta' _ hxc' hno =>
+    | placeRefused hp hv _ hn hb' _ hk _ _ _ _ hno =>
       rcases ready1_plug hp with ⟨he, rfl⟩ | ⟨w, fp, he⟩
       · cases he
         simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
-        simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
-        have e₁ := toAbiList_ints (fun tv htv => by
-          simp [hety] at htv; subst htv; exact ⟨⟨_, rfl⟩, _, rfl⟩) hta'
-        subst e₁
-        have e₂ := exposeClosure_ints (by simp) hcl hxc'; subst e₂
-        exact absurd ⟨_, .done hres⟩ hno
+        exact absurd ⟨_, _, _, _, hta, rfl, hxc, .done hres⟩ hno
       · cases he
     | external hp hv _ hn hb' _ hk hx _ _ _ hta' _ hxc' hrs =>
       rcases ready1_plug hp with ⟨he, rfl⟩ | ⟨w, fp, he⟩
@@ -129,13 +128,13 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
           | int hs' => rw [hsz] at hs'; cases hs'; exact ⟨⟨_, rfl⟩, _, _, _, hx, rfl⟩
       · cases he
   refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
-    (by simp [openLTS]) ⟨_, (_, _), step_of_ready1 hfa (hcs _ _ _ hx₀), rfl⟩ fun l s hs => ?_
+    (by simp [openLTS]) ⟨_, (_, _), step_of_ready1 (hcs _ _ _ hx₀), rfl⟩ fun l s hs => ?_
   obtain ⟨hs, hlog⟩ := hs
-  obtain ⟨⟨sp, rfl⟩, h, t', knr, hx, hs1⟩ := hinv _ _ (step_ready1 hc hfa ⟨_, _, hcs _ _ _ hx₀⟩ hs)
+  obtain ⟨⟨sp, rfl⟩, h, t', knr, hx, hs1⟩ := hinv _ _ (step_ready1 hc ⟨_, _, hcs _ _ _ hx₀⟩ hs)
   rcases s with ⟨s, lg⟩
   simp only at hs1 hlog; subst hs1; subst hlog
   simp only [Option.toList_some]
-  refine .wait (hW _ ⟨⟨_, _, _, _, _, _, _, _, _, rfl⟩, _, _, _, rfl⟩) (hP₁ sp) (by simp [openLTS])
+  refine .wait (hW _ ⟨⟨_, _, _, _, _, _, _, _, _, rfl, hrt⟩, _, _, _, rfl⟩) (hP₁ sp) (by simp [openLTS])
     fun l s' hs' hn he => ?_
   obtain ⟨hs', hlog'⟩ := hs'
   rcases s' with ⟨s', lg'⟩
@@ -148,6 +147,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
     simpa using hk sp h t' knr rv ops hx hr
+
 end
 
 /-! ### The definition of `putchar` the calls fix -/

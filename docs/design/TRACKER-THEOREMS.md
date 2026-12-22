@@ -1421,11 +1421,21 @@ types and the units' memory. They hold when:
 - a string's read extent, for the volatile clause, is its length plus
   its terminator: an empty string's call still reads the null byte.
 
-Its `stdout` clause is over every step, silent ones included: no source
-step of the units stores to a byte of `stdout`, in a world with `fputs`.
-It inspects the step's stores, not memory before and after, so a store
-of the value already there, and a store followed by a restoring store,
-are both excluded. `CallsOK` takes the program, the world and `syms` for
+Its `stdout` clause is over every step, silent ones included: in a
+world with `fputs`, no step changes a byte of `stdout` (`StepClause`,
+`StdoutKept`: each of the block's first eight bytes, compared between
+the memories before and after the step, is the same abstract byte,
+provenance and pointer fragments included, or reads as the same defined
+byte value in both, `Mem.intByte`). A store followed by a later
+restoring store is excluded, since the state between them differs.
+*Deviation (PR 3, coordinator's ruling):* this note first asked the
+clause to inspect the step's stores, so that a single store of the value
+already there would be excluded too; the semantics records no per-step
+stores, and such a step (`stdout = stdout;`) leaves `stdout`'s value as
+it was, which the library cannot observe, so it is accepted. From
+integer startup bytes it stores the same address as fragments, which the
+byte-value comparison admits (a pinned test of that representation
+change; the reflexive case is pinned too, with no assignment step). `CallsOK` takes the program, the world and `syms` for
 these clauses.
 
 It is proved by each program's call rules, alongside the precondition

@@ -62,8 +62,9 @@ theorem rb_temp {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp �
   fun _ hv => by cases hv; exact ReadsBelow.temp h
 
 /-- The typing of a node other than a designator or a callee. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem srcT_expr {Y : Typed.Ctx} {nd ty c l} (h : SrcT Y (.mk nd ty c l)) (hl : Typed.lvalue Y (.mk nd ty c l) = false)
-    (hc : Typed.callee Y (.mk nd ty c l) = false) (ha : ¬ AggSrcT Y false (.mk nd ty c l)) :
+    (hc : Typed.callee Y (.mk nd ty c l) = false) (ha : ¬ AggSrcT Y false false (.mk nd ty c l)) :
     Typed.node' Y ty nd = true := by
   rcases h with h | h | h | h
   · simpa [Typed.expr] using h
@@ -71,18 +72,20 @@ theorem srcT_expr {Y : Typed.Ctx} {nd ty c l} (h : SrcT Y (.mk nd ty c l)) (hl :
   · rw [hc] at h; cases h
   · exact (ha h).elim
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem tr_node {Y : Typed.Ctx} {nd ty ks} (h : TR Y (.op nd ty ks))
     (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
-    (ha : ∀ c l, ¬ AggSrcT Y false (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
+    (ha : ∀ c l, ¬ AggSrcT Y false false (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
     Typed.node' Y ty nd = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   exact srcT_expr hst (hl c l) (hc c l) (ha c l)
 
 /-- The typing of a node with the flag: of the floats slice (`nodeF`) for
 its nodes (`fltNode`), the other typing (`node'`) otherwise. -/
-theorem tr_nodeFl {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl (.op nd ty ks))
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem tr_nodeFl {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl false (.op nd ty ks))
     (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
-    (ha : ∀ c l, ¬ AggSrcT Y fl (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
+    (ha : ∀ c l, ¬ AggSrcT Y fl false (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
     (fl = true ∧ Typed.fltNode ty nd = true ∧ Typed.nodeF Y ty nd = true) ∨ Typed.node' Y ty nd fl = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   rcases hst with h | h | h | h
@@ -117,12 +120,12 @@ theorem head_valSet {fl : Bool} {v fp n t x n'} {e : Expr t} (he : e.eval G ρ =
 
 /-- A conversion of an operand of a floating type, whose value is an
 integer one, has no C step. -/
-theorem conv_flt_wrongs {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
+theorem conv_flt_wrongs {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
     {v : Expr (.int w s)} {fk : FloatKind} {k₂ : IntKind}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe) ty)
+    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty)
     (he : e.ty.ty = .float fk) (hty : ty.ty = .int k₂) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) :
-    Wrongs L a (.op (.conv ck e cf fe) ty [k]) m := by
+    Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
   rcases hk with ⟨x, fp, hs, hx⟩ | hw
   · refine Wrongs.pre (hs.ctx (isCtx_one _ _)) (Wrongs.of_nored (inSlice1 rfl hn) ?_)
     rintro ⟨r', m', hred⟩
@@ -142,8 +145,9 @@ section
 variable (hA : AtomR X G L a)
 include hA
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_unary {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op ak e ty k n w s v n₁} (hg : GR L a (.op (.unary op ak e) ty [k]))
-    (ht : TRAt Y fl (.op (.unary op ak e) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁)
+    (ht : TRAt Y fl false (.op (.unary op ak e) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁)
     (hk : KindR ak (.int w s)) :
     HeadOKAt L a X G ρ m fl (.op (.unary op ak e) ty [k]) n
       (.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match (generalizing := false) op with | .neg => .neg | .bitNot => .not) v)))
@@ -154,8 +158,9 @@ theorem head_unary {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op ak e 
       have h2 := step_unary (e := e) (ty := ty) hk hcu (hb.2.2 _ rfl) hi; rw [h2.1]; exact h2.2)
     (rb_temp (by omega)) (by omega) (hP.unaryStuck (nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) hk hcu)
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_builtin {fl : Bool} {b e ty k n w s v n₁ r nm fe} (hg : GR L a (.op (.builtin b ⟨[e]⟩ nm fe) ty [k]))
-    (ht : TRAt Y fl (.op (.builtin b ⟨[e]⟩ nm fe) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁)
+    (ht : TRAt Y fl false (.op (.builtin b ⟨[e]⟩ nm fe) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁)
     (hb : BitOps.bitExpr? b v = some r) :
     HeadOKAt L a X G ρ m fl (.op (.builtin b ⟨[e]⟩ nm fe) ty [k]) n (.instr (.set (⟨n₁⟩ : Temp r.1) r.2)) []
       (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
@@ -165,8 +170,9 @@ theorem head_builtin {fl : Bool} {b e ty k n w s v n₁ r nm fe} (hg : GR L a (.
       have h2 := step_builtin (e := e) (ty := ty) (nm := nm) (fe := fe) hb hcu (hbd.2.2 _ rfl) hi; rw [h2.1]; exact h2.2)
     (rb_temp (by omega)) (by omega) (stuck_builtin hb hcu)
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_arith {fl fe : Bool} {op ak x y ty ka kb n va n₁ vb n₂ r} (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb]))
-    (ht : TRAt Y fl (.op (.arith op ak x y fe) ty [ka, kb])) (ha : MRAt X G ρ m fl ka n [] (some va) n₁)
+    (ht : TRAt Y fl false (.op (.arith op ak x y fe) ty [ka, kb])) (ha : MRAt X G ρ m fl ka n [] (some va) n₁)
     (hb : MRAt X G ρ m fl kb n₁ [] (some vb) n₂) (hk : KindR ak va.1) (har : ArithR op va vb r) :
     HeadOKAt L a X G ρ m fl (.op (.arith op ak x y fe) ty [ka, kb]) n (.instr (.set (⟨n₂⟩ : Temp r.1) r.2)) []
       (some ⟨r.1, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -178,11 +184,12 @@ theorem head_arith {fl fe : Bool} {op ak x y ty ka kb n va n₁ vb n₂ r} (hg :
       obtain ⟨rfl, h'⟩ := step_arith hn hk har hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi; exact CUm.of_cu h')
     (rb_temp (by omega)) (by omega) (step_arith_stuck hn hk har hca hcb)
 
-theorem head_convInt {fl cf fe : Bool} {ck e ty k n w s v n₁ w' s'} (hT : X.T = L.target)
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem head_convInt {fl cf fe : Bool} {rp} {ck e ty k n w s v n₁ w' s'} (hT : X.T = L.target)
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hg : GR L a (.op (.conv ck e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv ck e cf fe) ty [k]))
+    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y fl false (.op (.conv ck e cf fe rp) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) (hs : styOf? X.T ty.ty fl = some (.int w' s')) :
-    HeadOKAt L a X G ρ m fl (.op (.conv ck e cf fe) ty [k]) n (.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))) []
+    HeadOKAt L a X G ρ m fl (.op (.conv ck e cf fe rp) ty [k]) n (.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))) []
       (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
@@ -222,11 +229,12 @@ theorem head_convInt {fl cf fe : Bool} {ck e ty k n w s v n₁ w' s'} (hT : X.T 
       obtain ⟨rfl, h'⟩ := step_convInt hT.symm hck hn he hk₂ hs hnb hcu (hb.2.2 _ rfl) hi; exact CUm.of_cu h')
     (rb_temp (by omega)) (by omega) (step_convInt_stuck hck hn he hk₂ hcu)
 
-theorem head_ptrToInt {fl cf fe : Bool} {e ty k n p n₁ w s} (hT : X.T = L.target)
-    (hg : GR L a (.op (.conv .pointerToInt e cf fe) ty [k]))
-    (ht : TRAt Y fl (.op (.conv .pointerToInt e cf fe) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁)
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem head_ptrToInt {fl cf fe : Bool} {rp} {e ty k n p n₁ w s} (hT : X.T = L.target)
+    (hg : GR L a (.op (.conv .pointerToInt e cf fe rp) ty [k]))
+    (ht : TRAt Y fl false (.op (.conv .pointerToInt e cf fe rp) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁)
     (hs : styOf? X.T ty.ty fl = some (.int w s)) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .pointerToInt e cf fe) ty [k]) n (.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)) []
+    HeadOKAt L a X G ρ m fl (.op (.conv .pointerToInt e cf fe rp) ty [k]) n (.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)) []
       (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
@@ -248,8 +256,9 @@ theorem head_ptrToInt {fl cf fe : Bool} {e ty k n p n₁ w s} (hT : X.T = L.targ
   exact HeadOKAt.instr rfl (fun ρ' m' hi => step_ptrToInt hk₂ hs hnb hcu (hb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_ptrToInt_stuck hn hk₂ hs hnb hcu)
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_ptrDiff {fl : Bool} {x y sz ty ka kb n pa n₁ pb n₂} (hT : X.T = L.target)
-    (hg : GR L a (.op (.ptrDiff x y sz) ty [ka, kb])) (ht : TRAt Y fl (.op (.ptrDiff x y sz) ty [ka, kb]))
+    (hg : GR L a (.op (.ptrDiff x y sz) ty [ka, kb])) (ht : TRAt Y fl false (.op (.ptrDiff x y sz) ty [ka, kb]))
     (ha : MRAt X G ρ m fl ka n [] (some ⟨.ptr, pa⟩) n₁) (hb : MRAt X G ρ m fl kb n₁ [] (some ⟨.ptr, pb⟩) n₂)
     (hs : styOf? X.T ty.ty fl = some .offset) :
     HeadOKAt L a X G ρ m fl (.op (.ptrDiff x y sz) ty [ka, kb]) n (.instr (.ptrDiff ⟨n₂⟩ pa pb sz)) []
@@ -265,9 +274,10 @@ theorem head_ptrDiff {fl : Bool} {x y sz ty ka kb n pa n₁ pb n₂} (hT : X.T =
       step_ptrDiff hn hk₂ hs hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_ptrDiff_stuck hn hk₂ hs hca hcb)
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_cmpPtr {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op x y ty ka kb n pa n₁ pb n₂}
     (hg : GR L a (.op (.cmp op .pointer x y fe) ty [ka, kb]))
-    (ht : TRAt Y fl (.op (.cmp op .pointer x y fe) ty [ka, kb])) (ha : MRAt X G ρ m fl ka n [] (some ⟨.ptr, pa⟩) n₁)
+    (ht : TRAt Y fl false (.op (.cmp op .pointer x y fe) ty [ka, kb])) (ha : MRAt X G ρ m fl ka n [] (some ⟨.ptr, pa⟩) n₁)
     (hb : MRAt X G ρ m fl kb n₁ [] (some ⟨.ptr, pb⟩) n₂) :
     HeadOKAt L a X G ρ m fl (.op (.cmp op .pointer x y fe) ty [ka, kb]) n (.instr (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb)) []
       (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -303,8 +313,9 @@ theorem cmp_nonInt_wrongs {fe : Bool} {op ck x y ty ka kb w s} {ea eb : Expr (.i
     (rename_i hi; exact absurd (List.mem_of_getElem? hi) (by simp)) |
     (cases xv <;> cases yv <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltCmp])
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_cmpInt {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op ck x y ty ka kb n w s ea n₁ eb n₂} (hck : ck ≠ .pointer)
-    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y fl (.op (.cmp op ck x y fe) ty [ka, kb]))
+    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y fl false (.op (.cmp op ck x y fe) ty [ka, kb]))
     (ha : MRAt X G ρ m fl ka n [] (some ⟨.int w s, ea⟩) n₁) (hb : MRAt X G ρ m fl kb n₁ [] (some ⟨.int w s, eb⟩) n₂) :
     HeadOKAt L a X G ρ m fl (.op (.cmp op ck x y fe) ty [ka, kb]) n
       (.instr (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb))) [] (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -325,12 +336,10 @@ end
 
 /-! ### Typing facts of the heads -/
 
-theorem slice_notFnPtr {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) : ¬ IsFnPtr q.ty := by
-  intro hf
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  match t, hf with
-  | .pointer ⟨.function _, qs', w'⟩, _ =>
-    simp [Slice.CType.slice?, Slice.QualType.elem?] at ht
+/-- A pointer to a function type (`IsFnPtr`) is one. -/
+theorem isFnPtr_inv {t : CType} (h : IsFnPtr t) : ∃ f qs w, t = .pointer (.mk (.function f) qs w) := by
+  match t, h with
+  | .pointer ⟨.function f, qs, w⟩, _ => exact ⟨f, qs, w, rfl⟩
 
 /-- An access of a slice type, as the lowering's chunk and alignment. -/
 theorem slice_access {T : Target} {q : QualType} {τ : Slice.Ty} {t : Sty} {al : Nat} (hT : T = Target.x86_64_linux)
@@ -341,9 +350,35 @@ theorem slice_access {T : Target} {q : QualType} {τ : Slice.Ty} {t : Sty} {al :
   · obtain ⟨rfl, hal'⟩ := chunk_of_bool hb hacc
     rw [hal] at hal'; cases hal'
     subst hT; rw [hb, styOf_bool] at hs; cases hs
-    exact ⟨_, hacc, .inr ⟨rfl, rfl⟩⟩
-  · obtain ⟨rfl, hal'⟩ := chunk_of_sty hs (slice_notFnPtr h) hb hacc
-    rw [hal] at hal'; cases hal'; exact ⟨_, hacc, .refl _⟩
+    exact ⟨_, hacc, .inr (.inl ⟨rfl, rfl⟩)⟩
+  · by_cases hf : IsFnPtr q.ty
+    · -- A pointer to a function (fn-ptr F3a): C's `fnPtr` chunk, the
+      -- lowered pointer's marked read.
+      obtain ⟨f, qs, w, hq⟩ := isFnPtr_inv hf
+      rw [hq] at hs; simp only [styOf?, Option.some.injEq] at hs; subst hs
+      have hc : C.chunkOf T q.ty = some .fnPtr := by rw [hq]; rfl
+      unfold C.accessOf at hacc ⊢; rw [hc, hal] at hacc ⊢
+      exact ⟨_, rfl, .inr (.inr ⟨rfl, rfl⟩)⟩
+    · obtain ⟨rfl, hal'⟩ := chunk_of_sty hs hf hb hacc
+      rw [hal] at hal'; cases hal'; exact ⟨_, hacc, .refl _⟩
+
+/-- An access of a slice type other than a pointer to a function is at
+no `fnPtr` chunk. -/
+theorem access_notFn {T : Target} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {al : Nat}
+    (h : Slice.QualType.slice? q = some τ) (hnf : τ.isFnPtr = false) (hacc : C.accessOf T q = some (c, al)) :
+    c ≠ .fnPtr := by
+  rintro rfl
+  have hn := (isFnPtr_slice h).trans hnf
+  unfold C.accessOf at hacc
+  split at hacc
+  · rename_i hc _
+    cases hacc
+    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+    rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨⟨qt, qq, qw⟩, τ', rfl, -⟩
+    · simp only [QualType.ty] at hc; cases k <;> simp [C.chunkOf] at hc
+    · simp only [QualType.ty] at hc hn
+      cases qt <;> simp_all [C.chunkOf, isFnPtr]
+  · cases hacc
 
 theorem intBytes_single {m : C.Mem} {x : C.AByte} {ints : List (BitVec 8)} (h : m.intBytes [x] = some ints) :
     ∃ y, ints = [y] := by
@@ -364,12 +399,12 @@ theorem load_bool_val {m m' : C.Mem} {al p b off} {v : C.Val} (h : m.Load .bool 
 neither, C's load is undefined (C17 6.2.6.1p5): with the addresses the
 load revealed fixed in advance (`load_placed`), C's load has no step
 (`RedUB.placed`). -/
-theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr} {ρ' m'}
+theorem step_loadBool {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr} {ρ' m'}
     (hw : C.MInv m) (hpos : ObjPos m)
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (.bool, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
     (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp (.int .b8 false)) pa al (readKind L.target e.ty)) m ρ' m') :
-    CUm L a G ρ' (.op (.conv .lvalue e cf fe) ty [k]) m m' (some ⟨.int .b8 false, .temp ⟨n₁⟩⟩) := by
+    CUm L a G ρ' (.op (.conv .lvalue e cf fe rp) ty [k]) m m' (some ⟨.int .b8 false, .temp ⟨n₁⟩⟩) := by
   have hf : readKind L.target e.ty = .plain := by unfold readKind; rw [hacc]
   rw [hf] at h
   cases h with
@@ -377,10 +412,10 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.int .b8 false, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
-    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false, false, C.lvRepr e, C.touchKind C.Chunk.bool e⟩
+    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false, false, C.MemberRepr m b off e, C.touchKind C.Chunk.bool e⟩
     · exact CUm.loadClash hv hacc hl hc
     have hok := valR_set (G := G) (ρ := ρ) (x := n₁) (load_tyOK hl)
-    have hin : C.RedInSlice L.target (.op (.conv .lvalue e cf fe) ty [.loc q fp]) :=
+    have hin : C.RedInSlice L.target (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) :=
       inSlice1 rfl ⟨hv, by rw [hacc]; rfl⟩
     have hL := hl
     cases hl with
@@ -416,16 +451,18 @@ section
 variable (hA : AtomR X G L a)
 include hA
 
-theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n p n₁ t al} (hT : X.T = L.target)
-    (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) (hnv : NoVolMem m)
-    (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv .lvalue e cf fe) ty [k]))
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem head_load {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n p n₁ t al} (hT : X.T = L.target)
+    (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
+    (hnv : VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m) (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k]))
+    (ht : TRAt Y fl false (.op (.conv .lvalue e cf fe rp) ty [k]))
     (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))) []
+    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MLAt.bounds hl
-  have hna : ∀ c l, ¬ AggSrcT Y fl (.mk (.conv .lvalue e cf fe) ty c l) := by
-    rintro _ _ ⟨_, _, _, _, _, _, k', he, hk', -⟩
+  have hna : ∀ c l, ¬ AggSrcT Y fl false (.mk (.conv .lvalue e cf fe rp) ty c l) := by
+    rintro _ _ ⟨_, _, _, _, _, _, _, k', he, hk', -⟩
     simp only [Ast.Expr.mk.injEq] at he
     rw [← he.2.1] at hk'; exact styOf?_noComp hs k' hk'
   have hne : ∀ k', e.ty.ty ≠ .composite k' := by
@@ -459,15 +496,18 @@ theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e t
       exact slice_access hT' hτ hs' hal hacc
   obtain ⟨c, hacc', hcr⟩ := hfin
   rw [hT]
-  rcases hcr with rfl | ⟨rfl, rfl⟩
+  rcases hcr with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_load hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
       (fun h => hP.loadStuck hv hacc' (.refl _) hcu h hnv)
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadBool hw hpos hv hacc' hcu hb.2.2 hi) (rb_temp (by omega))
-      (by omega) (fun h => hP.loadStuck hv hacc' (.inr ⟨rfl, rfl⟩) hcu h hnv)
+      (by omega) (fun h => hP.loadStuck hv hacc' (.inr (.inl ⟨rfl, rfl⟩)) hcu h hnv)
+  · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadFn hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
+      (fun h => hP.loadStuck hv hacc' (.inr (.inr ⟨rfl, rfl⟩)) hcu h hnv)
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
-    (hT' : L.target = Target.x86_64_linux) (hnv : NoVolMem m)
-    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl (.op (.assign lv rv) ty [kl, kr]))
+    (hT' : L.target = Target.x86_64_linux) (hnv : VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m)
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl false (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.T lv.ty.ty fl = some t)
     (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv rv) ty [kl, kr]) n (.instr (.store p v al)) [] (some ⟨t, v⟩) n₂ := by
@@ -501,24 +541,26 @@ which may have no provenance and designate no object (`(void *)16`,
 6.3.2.3p5). -/
 theorem qIsPtr_obj {ty : QualType} (h : Typed.qIsPtr ty = true) :
     ∃ q, ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f := by
-  unfold Typed.qIsPtr at h
-  split at h
-  · rename_i τ hτ
-    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-    rcases ctype_slice ht with ⟨_, -, rfl, h'⟩ | ⟨q, τ', rfl, -⟩
-    · cases h'
-    · refine ⟨q, rfl, fun f hf => ?_⟩
-      obtain ⟨qt, qq, qw⟩ := q
-      simp only [QualType.ty] at hf; subst hf
-      simp [Slice.CType.slice?, Slice.QualType.elem?] at ht
-  · cases h
+  obtain ⟨τ, hτ, hnf⟩ := qIsPtr_inv h
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+  rcases ctype_slice ht with ⟨_, -, rfl, h'⟩ | ⟨q, τ', rfl, -⟩
+  · cases h'
+  · refine ⟨q, rfl, fun f hf => ?_⟩
+    obtain ⟨qt, qq, qw⟩ := q
+    simp only [QualType.ty] at hf; subst hf
+    rcases ptr_slice ht with ⟨_, _, _, h1, -⟩ | ⟨_, _, h1, -⟩ | ⟨_, h1, -⟩ | ⟨_, _, _, r, ps, -, h1⟩
+    · cases h1
+    · cases h1
+    · simp [Slice.QualType.elem?, Slice.CType.slice?] at h1
+    · cases h1; exact hnf r ps rfl
 
 /-- **An integer to pointer conversion** (admitted since #440 PR 3b): the
 lowered `intToPtr` is C's `Conv.intToPtr`, to a pointer to an object type. -/
-theorem head_intToPtr {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n w s v n₁}
-    (hg : GR L a (.op (.conv .intToPointer e cf fe) ty [k]))
-    (ht : TRAt Y fl (.op (.conv .intToPointer e cf fe) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .intToPointer e cf fe) ty [k]) n (.instr (.intToPtr ⟨n₁⟩ v)) []
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem head_intToPtr {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n w s v n₁}
+    (hg : GR L a (.op (.conv .intToPointer e cf fe rp) ty [k]))
+    (ht : TRAt Y fl false (.op (.conv .intToPointer e cf fe rp) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) :
+    HeadOKAt L a X G ρ m fl (.op (.conv .intToPointer e cf fe rp) ty [k]) n (.instr (.intToPtr ⟨n₁⟩ v)) []
       (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
@@ -534,9 +576,10 @@ end
 
 /-! ### Heads proved apart, and calls -/
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_steps {fl : Bool}
     {H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop}
-    (hH : HeadStepsAt fl H) {k n s rest r n'} (hE : NodeEnv X G L a m) (hg : GR L a k) (ht : TRAt Y fl k)
+    (hH : HeadStepsAt fl H) {k n s rest r n'} (hE : NodeEnv X G L a k m) (hg : GR L a k) (ht : TRAt Y fl false k)
     (h : H X G ρ m k n (s :: rest) r n') : HeadOKAt L a X G ρ m fl k n s rest r n' :=
   hH hE hg ht h
 

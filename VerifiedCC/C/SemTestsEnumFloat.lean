@@ -83,7 +83,7 @@ def rv (t : CType) : Ast.Expr := .mk (.var (.local "x")) (qt t) .rvalue default
 /-- The conversion node `(dst)x` by kind `k`, with `x` of type `src`
 evaluated to `v`. -/
 def cv (k : ConvKind) (src dst : CType) (v : Val) : RExpr :=
-  .op (.conv k (rv src) false false) (qt dst) [.val v []]
+  .op (.conv k (rv src) false false []) (qt dst) [.val v []]
 
 /-! ### Bit patterns -/
 
@@ -172,9 +172,9 @@ def twoPt9f : BitVec 32 := 0x4039999A             -- 2.9f
 (`frontend_enum_cast_flag`): `(enum U)2.9f` with that flag is `2`, from
 `float`, and `(float)e` of it is `2.0f`, as in `(float)(enum U)2.9f`. -/
 theorem explicit_casts (m : Mem) :
-    Red ctxE (.op (.conv .cast (rv (.float .float)) true false) (qt (.enum 0)) [.val (.f32 twoPt9f) []]) m
+    Red ctxE (.op (.conv .cast (rv (.float .float)) true false []) (qt (.enum 0)) [.val (.f32 twoPt9f) []]) m
       (.val (.int 2) []) m ∧
-    Red ctxE (.op (.conv .cast (rv (.enum 0)) true false) (qt (.float .float)) [.val (.int 2) []]) m
+    Red ctxE (.op (.conv .cast (rv (.enum 0)) true false []) (qt (.float .float)) [.val (.int 2) []]) m
       (.val (.f32 0x40000000) []) m :=
   ⟨.convEnumFlt (by decide) rfl (.fltToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel)),
     .convEnumFlt (by decide) rfl (.intToFlt (.inr (.inr rfl)) rfl (by decide) rfl rfl (by decide +kernel))⟩
@@ -441,7 +441,7 @@ def retConv (src : String) (mode := "") : Except String (ConvKind × CType × CT
     | some { body := some { body := .block _ ss, .. }, .. } =>
       match ss.toList.findSome? (fun | .ret (some e) => some e | _ => none : Ast.Stmt → Option Ast.Expr) with
       | some e => match e.node with
-        | .conv k x _ _ => .ok (k, x.ty.ty, e.ty.ty)
+        | .conv k x _ _ _ => .ok (k, x.ty.ty, e.ty.ty)
         | _ => .error "no conversion returned"
       | none => .error "no return"
     | _ => .error "no function f with a block body"
@@ -462,8 +462,8 @@ def retArith (src : String) : Except String (ConvKind × CType × ConvKind × CT
       match ss.toList.findSome? (fun | .ret (some e) => some e | _ => none : Ast.Stmt → Option Ast.Expr) with
       | some e => match e.node with
         | .arith _ _ a _ _ => match a.node with
-          | .conv k₁ b _ _ => match b.node with
-            | .conv k₂ x _ _ => .ok (k₁, b.ty.ty, k₂, x.ty.ty)
+          | .conv k₁ b _ _ _ => match b.node with
+            | .conv k₂ x _ _ _ => .ok (k₁, b.ty.ty, k₂, x.ty.ty)
             | _ => .error "no inner conversion"
           | _ => .error "no outer conversion"
         | _ => .error "no arithmetic returned"
@@ -498,8 +498,8 @@ def castFlags (src : String) : Except String (Bool × CType × CType × Bool × 
     | some { body := some { body := .block _ ss, .. }, .. } =>
       match ss.toList.findSome? (fun | .ret (some e) => some e | _ => none : Ast.Stmt → Option Ast.Expr) with
       | some e => match e.node with
-        | .conv .cast x c₁ _ => match x.node with
-          | .conv .cast y c₂ _ => .ok (c₁, x.ty.ty, y.ty.ty, c₂, e.ty.ty)
+        | .conv .cast x c₁ _ _ => match x.node with
+          | .conv .cast y c₂ _ _ => .ok (c₁, x.ty.ty, y.ty.ty, c₂, e.ty.ty)
           | _ => .error "no inner cast"
         | _ => .error "no outer cast"
       | none => .error "no return"

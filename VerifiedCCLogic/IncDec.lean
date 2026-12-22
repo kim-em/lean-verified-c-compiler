@@ -114,7 +114,7 @@ theorem Inc.red_val (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool} {
     rw [har] at har'; cases har'
     obtain ⟨-, -, rfl⟩ := store_cell_inv (cellAt_of_cellVal hcell) hst
     refine ⟨rfl, rfl, ?_, ?_⟩
-    · simp [incTouch, Chunk.size]
+    · simp [incTouch, Chunk.size, MemberRepr, memberPath]
     · intro t ht; simp at ht; subst ht; rfl
   case fincDec => cases k <;> simp_all [arithIntOf, arithFltOf]
   all_goals first
@@ -173,7 +173,7 @@ theorem Inc.not_redUB (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool}
     subst hbe
     obtain ⟨blk, hbk, hok⟩ := cellAt_of_cellVal hcell
     rw [hbk] at hb₁; cases hb₁
-    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2 hvt
+    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2.1 hvt
   | nullptrAccess hn =>
     rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [NullptrRedex] at hn
   | bitField _ hbf => cases hbf; cases hl

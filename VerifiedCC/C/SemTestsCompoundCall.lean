@@ -169,7 +169,7 @@ the external call encoded it), so the compound assignment stores 4. -/
 theorem ext_call_settles_by_call (hbr : ¬ RetBreach log (memI 4)) :
     Step L2 retZeroSpec log (.wait [.pending "f" [.mk 32 4] [] intTy (.op compNode intTy [.loc (.blk 0 0) [], .hole wrFp])
         .discard .stop actA] (memI 4)) (some (.extRet (some (.mk 32 0)) []))
-      (.expr (compR 0 wrFpCall) .discard .stop actA [] (memI 4)) ∧
+      (.expr (compR 0 wrFpCall) .discard .stop actA [] (memI 4).popView) ∧
       ∃ fp m', Red ctxA (compR 0 wrFpCall) (memI 4) (.val (.int 4) fp) m' ∧ HoldsI m' 4 := by
   refine ⟨.extRet (by simp [retZeroSpec]) .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl))
     (.kid (i := 1) rfl .here) hbr, ?_⟩
@@ -212,7 +212,7 @@ theorem write_after_call_ub (m m' : Mem) (r' : RExpr) :
     cases hl with
     | mk hr _ _ =>
       cases hr with
-      | blk => exact hnc.2 (by unfold Conflict Touch.Same; decide)
+      | blk => exact hnc.2 (by unfold Conflict Touch.Same; rw [show MemberRepr m 0 0 (ex (.var (.local "x"))) = false from rfl]; decide)
   | fcompound _ _ _ _ _ _ ha => cases ha
 
 /-- `x += (id(x = 1), x = 3, 4)`: the first write of `x` is settled by
@@ -233,7 +233,7 @@ theorem same_object_write_after_call_ub (m m' : Mem) (r' : RExpr) :
     cases hl with
     | mk hr _ _ =>
       cases hr with
-      | blk => exact hnc.2 (by unfold Conflict Touch.Same; decide)
+      | blk => exact hnc.2 (by unfold Conflict Touch.Same; rw [show MemberRepr m 0 0 (ex (.var (.local "x"))) = false from rfl]; decide)
   | fcompound _ _ _ _ _ _ ha => cases ha
 
 /-- The write of `x = 3`, settled by a sequence point (the first operand
@@ -275,7 +275,7 @@ reads 3 and stores 3. -/
 theorem ext_comma_before_call_ok (hbr : ¬ RetBreach log (memI 3)) :
     Step L2 retZeroSpec log (.wait [.pending "f" [] [] intTy (compE (.seqd commaNode intTy wrFpSeq (.hole [])))
         .discard .stop actA] (memI 3)) (some (.extRet (some (.mk 32 0)) []))
-      (.expr (compE (.seqd commaNode intTy wrFpCall (.val (.int 0) []))) .discard .stop actA [] (memI 3)) ∧
+      (.expr (compE (.seqd commaNode intTy wrFpCall (.val (.int 0) []))) .discard .stop actA [] (memI 3).popView) ∧
       ∃ fp m', Red ctxA (compR 0 wrFpCall) (memI 3) (.val (.int 3) fp) m' ∧ HoldsI m' 3 := by
   refine ⟨.extRet (by simp [retZeroSpec]) .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl))
     (.kid (i := 1) rfl (.seqd .here)) hbr, ?_⟩
@@ -529,7 +529,7 @@ def addOvfNode : ExprNode := .builtin (.overflow .add) ⟨[ex (.intConst 1), ex 
 /-- The integer promotion of a `_Bool` operand to `int`, as the frontend
 gives the right operand of `y += (y = 3, b)` with `b` a `_Bool` (only
 the operand's type matters to the rules). -/
-def boolToIntNode : ExprNode := .conv .intPromotion (.mk (.intConst 0) bTy .rvalue default) false false
+def boolToIntNode : ExprNode := .conv .intPromotion (.mk (.intConst 0) bTy .rvalue default) false false []
 
 /-- `x += (x = 3, __builtin_add_overflow(1, 2, &y))` (`Red.overflow`), in
 the frontend's shape: the builtin and the comma are `_Bool`, converted
@@ -550,7 +550,7 @@ theorem overflow_after_seq_settles (E : EnvSpec) :
     (by unfold PlugRed; split; exact .kid (i := 1) rfl (.kid (i := 0) rfl (.seqd .here)); exact absurd rfl ‹_›)
     (.overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 4) rfl rfl rfl
       ?_
-      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 4 4 rfl (Nat.dvd_refl 4) (Nat.dvd_refl 4))) rfl rfl rfl)),
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 4 4 rfl (Nat.dvd_refl 4) (Nat.dvd_refl 4))) rfl (by writable_bytes) rfl)),
     .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), .conv (.int (.inl rfl) rfl rfl), ?_⟩
   · rintro i j f f' hij hf hf' ⟨x, hx, -⟩
     match i, hf with
@@ -592,7 +592,7 @@ theorem memcpy_after_seq_compound_ok (E : EnvSpec) :
     (r := .op mc0Expr.node vPtrTy [.val (.ptr (.blk 0 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 0) []])
     (noConflict_le1 _ (by decide))
     (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd (.kid (i := 0) rfl .here)); exact absurd rfl ‹_›)
-    (.memcpyZero ?_ rfl (.blk ⟨.blk rfl (by decide) (by decide) (by decide), _, rfl, by decide⟩)
+    (.memcpyZero ?_ rfl (.blk ⟨.blk rfl (by decide) (by decide) (by decide), _, rfl, by zero_dst⟩)
       (.blk (.blk rfl (by decide) (by decide) (by decide)))),
     .commaL (k := .val (.ptr (.blk 0 0)) []) rfl, .intConst, .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), ?_⟩
   · rintro i j f f' hij hf hf' ⟨x, hx, -⟩
@@ -637,7 +637,7 @@ theorem memcpy4_after_seq_compound_ok (E : EnvSpec) :
     (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd (.kid (i := 0) rfl .here)); exact absurd rfl ‹_›)
     (.memcpy ?_ (by decide) (.blk rfl (by decide) (by decide) (by decide) (aligned_of _ _ _ 4 1 rfl (Nat.one_dvd _) (Nat.one_dvd _)))
       (.blk rfl (by decide) (by decide) (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _) (Nat.one_dvd _)))
-      rfl (by decide) rfl (.inr (.inr (by decide)))),
+      rfl (by writable_bytes) rfl (.inr (.inr (by decide)))),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl (.seqd .here)))
       (.commaL (k := .val (.ptr (.blk 0 4)) []) rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl (.seqd (.seqd .here)))) .intConst,
@@ -736,7 +736,11 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
     · cases hr
   | call _ hc =>
     cases hc <;> rcases popSeqE_pos ‹Plug _ _ _ _› with h | h | h | h | h <;> cases h
-  | alloca _ hP hA _ _ => cases hP; exact absurd hA.2 (by simp [unitA])
+  | alloca _ hb _ hp _ =>
+    -- `first`: `Plug` instead of `PlugRet` is the `vla-alloca-plugret` mutant.
+    have hp' := by first | exact plugRet_plug hp | exact plug_ex hp
+    obtain ⟨_, hp⟩ := hp'
+    rcases popSeqE_pos hp with h | h | h | h | h <;> cases h <;> simp [IsAlloca] at hb
   | atomic _ hp _ ha => rcases popSeqE_posRet hp with h | h | h | h | h <;> (subst h; cases ha)
 
 /-- `x += (x = 3) + __builtin_popcount(15u)`: as with a call
@@ -799,7 +803,7 @@ def ptrMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 (fixTy (fxPtr (fxQ .int))) 8 8 (.object true) .unit none false with
         contents := fun i => if i < 8 then .frag (.blk 1 0) i else .int 0 }
       else if b = 1 then some (blk0 (fxInts 4) 16 4 (.object true) .unit none false) else none,
-    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `p += (p = q, 1)` with `q` and `p` both `&a[0]`: the write of `p` is
 settled by the comma only, so it is unsequenced with the read of `p`
@@ -831,7 +835,7 @@ theorem ptr_call_compound_ok :
     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
       (.ptrWhole rfl))
     (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)⟩
 
 end VerifiedCC.C.SemTestsCompoundCall

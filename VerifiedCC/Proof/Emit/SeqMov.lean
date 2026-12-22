@@ -106,12 +106,6 @@ theorem seq_then {Q P : MachineData → Prop} {pc : Int64} {a b : Code} {s : Mac
 
 /-! ### `ldV` with a register effect -/
 
-theorem seq_ldV' {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx} {R : Reg64}
-    {v : Mx.VReg} {x : BitVec 64} (hS : Spans I pc (sized (c.ldV R v))) (hR : R ≠ .rsp)
-    (hv : HomeVal c s v x) (hQ : ∀ d, RegEffect s d [R] → d.regs.get64 R = x → Q d) :
-    SeqWp I F Q pc (sized (c.ldV R v)) s :=
-  seq_ldV hS hR hv (hQ _ (RegEffect.setReg (by simp)) (get64_set64_same _ _ _))
-
 /-! ### Addresses -/
 
 /-- The value of an address base. -/

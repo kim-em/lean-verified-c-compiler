@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Fib.Body
 import TrackerTheorems.Fib.Spec
+import TrackerTheorems.Fib.Model
 import TrackerTheorems.Logic.FnDecay
 
 /-!
@@ -30,7 +31,7 @@ theorem fibParam_align : fibParam.var.align = 4 := by rfl
 theorem fibE_shape' : ∃ (fnT pT : QualType) (l : List SrcPos) (l₁ l₂ : List SrcPos),
     fibE = .mk (.cond
       (.mk (.cmp .lt (.signed 32) (lvN l[0]! l[1]!) (.mk (.intConst 2) tInt .rvalue l[2]!) false) tInt .rvalue l[3]!)
-      (.mk (.conv .usualArith (lvN l[4]! l[5]!) false false) tLong .rvalue l[6]!)
+      (.mk (.conv .usualArith (lvN l[4]! l[5]!) false false []) tLong .rvalue l[6]!)
       (.mk (.arith .add (.signed 64) (callFib fnT pT fibDecl.type 1 l₁) (callFib fnT pT fibDecl.type 2 l₂) false)
         tLong .rvalue l[7]!))
       tLong .rvalue l[8]! :=
@@ -62,7 +63,6 @@ theorem signed_int : L.target.isSigned .int = true := by rw [hT]; rfl
 theorem signed_long : L.target.isSigned .long = true := by rw [hT]; rfl
 theorem width_int : L.target.intWidth .int = 32 := by rw [hT]; rfl
 theorem width_long : L.target.intWidth .long = 64 := by rw [hT]; rfl
-theorem volRanges_int (cs : Array Composite) : volRanges L.target cs 4 tInt = [] := by rw [hT]; rfl
 
 theorem convInt_int {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) : convInt L.target .int x = x :=
   convInt_signed (by decide) (signed_int hT) (by rw [width_int hT]; decide) (by rw [width_int hT]; simpa using h0)

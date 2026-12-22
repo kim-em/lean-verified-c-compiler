@@ -77,8 +77,9 @@ variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ
 
 /-- The typing of an overflow-checking builtin, at either flag: no
 floating node. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem ovf_node {fl : Bool} {o : OverflowOp} {args : Array Ast.Expr} {nm : String} {fe : Bool} {ty : QualType}
-    {ks : List C.RExpr} (ht : TRAt Y fl (.op (.builtin (.overflow o) args nm fe) ty ks)) :
+    {ks : List C.RExpr} (ht : TRAt Y fl false (.op (.builtin (.overflow o) args nm fe) ty ks)) :
     Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl = true :=
   (tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl)).resolve_left fun h => by simp [Typed.fltNode] at h
 
@@ -87,7 +88,8 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
     {f₁ f₂ f₃ : C.Footprint} {n n₀ : Nat} {wa : Bits} {sa : Bool} {wb : Bits} {sb : Bool}
     {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} {ep : Expr .ptr} {k : IntKind} {pq : QualType}
     {wk : Bits} {sk : Bool} {al : Nat} {es : List AExpr} {i : Nat} {s : St} {rest : List St}
-    (henv : NodeEnv X G L a m) (hnis : C.NodeInSlice L.target (.builtin (.overflow o) args nm fe) ty)
+    (henv : NodeEnv X G L a (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) m)
+    (hnis : C.NodeInSlice L.target (.builtin (.overflow o) args nm fe) ty)
     (hty : Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl = true)
     (hk : C.ovfTarget args.toList = some (k, pq)) (hs : styOf? X.T pq.ty fl = some (.int wk sk))
     (hal : C.alignOf X.T pq.ty = some al) (hot : OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i)
@@ -194,7 +196,10 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
             | overflow _ _ _ hnc' _ => exact hnc hnc'
             | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
             | _ => simp_all
-    · refine Wrongs.of_nored hin ?_
+    · by_cases hu : C.RedUB ⟨L, a⟩
+          (.op (.builtin (.overflow o) ⟨al₀⟩ nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) m
+      · exact Wrongs.of_ub hu
+      refine Wrongs.of_nored hin ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
       | overflow hk₂ _ hacc'' _ hst' =>
@@ -204,18 +209,22 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
         have hacc₂ := hacc'.symm.trans hacc''
         simp only [Option.some.injEq, Prod.mk.injEq] at hacc₂
         obtain ⟨rfl, rfl⟩ := hacc₂
-        exact h.2 ⟨_, _, .store hot.vp h7 (hcr.store_iff.1 hst') (henv.novol.hit _ _ _)⟩
+        exact h.2 ⟨_, _, .store hot.vp h7 (hcr.store_iff.1 hst')
+          (hcr.size ▸ henv.volAcc.here (.scalar (e := al₀[2]?.bind C.addrObj) (by simp [C.accessed, hk]) hvol hacc'
+            (resolve_of_store hst') hin) hu)⟩
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | _ => simp_all
 
 /-- **The start of an overflow-checking builtin**: C catches up on the
 operands, then the tail with no `set` run. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem ovf_start {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a₂ a₃ : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat}
     {wa : Bits} {sa : Bool} {wb : Bits} {sb : Bool} {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)}
     {ep : Expr .ptr} {k : IntKind} {pq : QualType} {wk : Bits} {sk : Bool} {al : Nat} {es : List AExpr}
     {s : St} {rest : List St}
-    (henv : NodeEnv X G L a m) (hg : GR L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
+    (henv : NodeEnv X G L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks) m)
+    (hg : GR L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
+    (ht : TRAt Y fl false (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
     (hk : C.ovfTarget [a₁, a₂, a₃] = some (k, pq))
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁)
     (hs : styOf? X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T pq.ty = some al)
@@ -248,7 +257,8 @@ theorem ovf_start {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a
           va := h₁.1, vb := h₂.1, vp := h₃.1
           fx := in64_of_fits h₁.2.fits, fy := in64_of_fits h₂.2.fits
           done := fun j hj => absurd hj (Nat.not_lt_zero _) }
-      obtain ⟨hS, hW⟩ := ovf_tail henv hnis (ovf_node ht) hk hs hal hot (by rw [Nat.add_zero, List.drop_zero]; exact hc)
+      obtain ⟨hS, hW⟩ := ovf_tail (henv.star hst) hnis (ovf_node ht) hk hs hal hot
+        (by rw [Nat.add_zero, List.drop_zero]; exact hc)
       exact ⟨fun ρ' m' s' h => (hS ρ' m' s' h).pre hst, fun h => (hW h).pre hst⟩
     · have hw : Wrongs L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty
           [.val w₁ g₁, .val w₂ g₂, .val w₃ g₃]) m := by

@@ -246,7 +246,11 @@ asks that the input's floating temporaries already be in SSA form
 (3.4). A pass whose input is not known to satisfy that runs `Ssa.check`
 and, if the check fails, takes its explicit "no change" decision
 (PLAN.md, *Verified optimisation*). That is a decision of the pass, not
-a malformed certificate.
+a malformed certificate. Since M2 a pass that needs only the
+non-floating temporaries in SSA form sets `needsSsa` and assumes
+`Cfg.SsaInt` (docs/design/OPT.md, section 2.3), which the pipeline
+proves, with no check; the full check is for a pass that needs
+`Cfg.Ssa`.
 
 ## 3. Construction
 
@@ -630,10 +634,11 @@ what the code does.
 * **The statements.** `Proof.Ssa.correct gs E hok hnd m₀ : Refines
   (Cfg.lts (gs.map ssa) E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait []
   m₀, [])`, for units with `Cfg.Ok` (`hok`) and distinct block
-  parameters (`hnd`); the composition applies it to `lcs.map
-  linearise`, whose blocks have no parameters (`Linearise.every_blocks`), so distinct
+  parameters (`hnd`); the composition applies it to the prunes of
+  `lcs.map linearise`, whose blocks have no parameters (`Linearise.every_blocks`), so distinct
 ones (`Compile.Linearise.noParams`, the `Nodup` SSA construction takes).
-  The middle end is `Compile.middle lc = ssa (linearise lc)`, and
+  The middle end is `Compile.middle lc = ssa (prune (linearise lc))`
+  (the prune since milestone 9's PR 1d), and
   `Main/Compose.lean`, `Main/Start*.lean`, `Main/DataImage.lean`,
   `Proof/Iface/*` and `Proof/Emit/Total*.lean` were stated for it; since
   milestone 8's PR 1b-ii-a the first three, and the refinement chain's
@@ -712,6 +717,13 @@ f)` for one `Cfg.FuncOk` function with distinct block parameters, and
 `construct_ssa` maps it over the unit. `FuncOk` of the output is
 `func_ok` (`Proof/Ssa/Preserve.lean`), and distinct block parameters
 are `rwBlock_params_nodup`.
+
+Without `FloatSsa`, the same proof gives SSA of the non-floating
+temporaries (`Cfg.SsaInt`, M2): `func_ssaInt` and `construct_ssaInt`,
+whose dominance clause is `dom_nf` (the non-floating case `dom_func`
+also uses). The schedule's proof takes it of every input unit, and a
+pass that sets `needsSsa` may assume it of each unit it transforms
+(`Pass.Some.apply`; docs/design/OPT.md, section 2.3).
 
 * **The certificate's new conditions.** `CertOk` (the invariant of the
   construction, `Proof/Ssa/Construct.lean`) gains three fields, with

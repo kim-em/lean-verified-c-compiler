@@ -7,7 +7,7 @@
    until the frontend's fix. With NEIGHBOUR defined
    (accept/alignof-assign-neighbour.c) the queries are the closest ones
    the frontend gets right, through the cast of the pointer itself (8)
-   and through the assignment with no cast (8), and the unit compiles.
+   and through the assignment with no cast (8).
    The program exits 0 when each query has GCC's value. */
 long x[2], y[2];
 long *p = x, *q = y;

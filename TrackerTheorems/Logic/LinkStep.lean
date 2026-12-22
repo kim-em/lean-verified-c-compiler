@@ -171,6 +171,10 @@ theorem step_agree {L L' : Linked} {E : EnvSpec} {log : List Event} {B : Nat} {s
     exfalso
     simp only [stNC, Bool.and_eq_true] at hs
     exact not_plug_call hs.1.1.1.1 ‹Plug _ (.op (.call _ _ _ _) _ _) _ _›
+  case callPreCompUB =>
+    exfalso
+    simp only [stNC, Bool.and_eq_true] at hs
+    exact not_plug_call hs.1.1.1.1 ‹Plug _ (.op (.call _ _ _ _) _ _) _ _›
   case retInternal => simp [Good, CallerStack] at hg
   case emitNil => exact .emitNil
   case emitCons => exact .emitCons

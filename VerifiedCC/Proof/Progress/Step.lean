@@ -37,7 +37,8 @@ theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.
   · cases h
 
 /-- **Progress** of a state satisfying the invariant. -/
-theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs : SInvAt fl L s) (hj : JInv s) :
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs : SInvAt fl false L s) (hj : JInv s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
       (openLTS L E).trap (s, log) ∨ (openLTS L E).fault (s, log) ∨ ∃ l s', Step L E log s l s' := by
   cases s with
@@ -66,25 +67,30 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
       · exact ⟨_, _, .retIndetUB hp⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
-      by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r
-      · by_cases hcl : ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
-            (m₁.freeAll k.scopes).ExposeClosure [v] m₃
-        · obtain ⟨m₁, r, m₃, hto, hcl⟩ := hcl
-          obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
-          obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
-          by_cases hrs : ∃ m₄, m₃.RevealShared m₄
-          · obtain ⟨m₄, hrs⟩ := hrs
-            exact ⟨_, _, .retOut hne hs.2.2.2 hto hcl hrs (VerifiedCC.Proof.CStep.snapOK_snapOf
-              ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
-          · exact ⟨_, _, .retOutRefused hne hs.2.2.2 hto hcl hrs⟩
-        · exact ⟨_, _, .retOutShareUB hne hs.2.2.2 hs.2.1 hr hcl⟩
+      by_cases hfull : ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+          (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
+      · obtain ⟨m₁, r, m₃, m₄, hto, hcl, hrs⟩ := hfull
+        obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
+        obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
+        exact ⟨_, _, .retOut hne hs.2.2.2 hto hcl hrs (VerifiedCC.Proof.CStep.snapOK_snapOf
+          ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
+      by_cases hsh : ∃ f m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+          (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+      · obtain ⟨f, m₁, r, m₃, hto, hcl⟩ := hsh
+        exact ⟨_, _, .retOutRefused hne hs.2.2.2 hto hcl hfull⟩
+      by_cases hr : ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r
+      · exact ⟨_, _, .retOutShareUB hne hs.2.2.2 hs.2.1 hr hsh⟩
       · exact ⟨_, _, .retOutUB hne hs.2.2.2 (.inl hs.2.1) (fun t ht c hc => by
           simp at ht; subst ht; exact absurd hc (hs.2.2.1 c)) hr⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr (.inr ?_))))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
+    rcases he with he | ⟨rfl, E₀, body, hpre, hv, -⟩
+    rotate_left
+    · exact sePre_progress hpre hv
     cases hd : e.done with
-    | none => exact expr_step E (fun h => def_noVariadic hU h) (units_paramsNotComp hU) (units_paramsNotEnum hU)
+    | none => exact expr_step E (fun h => def_retNotCompNA hU h) (fun h => def_vaFixed hU h)
+                (by rw [hU.target]; rfl) (units_paramsNotComp hU) (units_paramsNotEnum hU)
                 (units_paramsNotAtomicCplx hU) he hh hd
     | some fp₀ =>
       cases e with
@@ -203,7 +209,9 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
       | loopWhile => exact ⟨_, _, .nullWhile⟩
       | loopDo => exact ⟨_, _, .nullDo⟩
       | endSwitch => exact ⟨_, _, .nullSwitch⟩
-      | stmtExpr => exact hk.elim
+      | stmtExpr bs v body e c k =>
+        obtain ⟨rfl, rfl, rfl, hse, -, -⟩ := hk
+        exact seHole_progress hse
       | loopFor cond step body i k =>
         cases step with
         | some e => exact ⟨_, _, .nullForStep⟩

@@ -42,7 +42,7 @@ theorem setsFrom_append_head {n : Nat} {es : List AExpr} {st : St} {tail : List 
 theorem OwnAt.callHead {h n₀ c₀ r₀ n₀'} (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀') {tail : List St} {i : Instr}
     {tl : List St} (he : c₀ ++ tail = .instr i :: tl) (hi : Cfg.isCall i = true) :
     ∃ fn args fty gen ty kf ks callee n₁ vs n₂ sig dst, h = .op (.call fn args fty gen) ty (kf :: ks) ∧
-      i = .call dst callee sig vs ∧ c₀ = [.instr i] ∧ MCalleeAt X G ρ m fl kf n₀ [] callee n₁ ∧
+      i = .call dst callee { sig with vaTys := vaTysOf fty args } vs ∧ c₀ = [.instr i] ∧ MCalleeAt X G ρ m fl kf n₀ [] callee n₁ ∧
       MArgsAt X G ρ m fl ks n₁ [] vs n₂ ∧ sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig ∧ CallRes sig dst n₂ r₀ n₀' ∧
       ArgsTy fl args.toList vs ∧ CalleeOf X fn callee := by
   cases ho
@@ -97,8 +97,9 @@ theorem OwnAt.callHead {h n₀ c₀ r₀ n₀'} (ho : OwnAt X G ρ m fl h n₀ c
          obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi)
 
 /-- **C catches up on a code-less callee**, to its lowered value. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {fl : Bool} {kf n callee n₁}
-    (h : MCalleeAt X G ρ m₀ fl kf n [] callee n₁) (hg : GR L a kf) (ht : TRAt Y fl kf) :
+    (h : MCalleeAt X G ρ m₀ fl kf n [] callee n₁) (hg : GR L a kf) (ht : TRAt Y fl false kf) :
     (∃ v fp, RStar L a kf m (.val v fp) m ∧ Cfg.calleeVal instrSem G ρ callee = some v) ∨ Wrongs L a kf m := by
   cases h with
   | val hv _ _ => exact .inl ⟨_, _, .refl, hv⟩
@@ -113,8 +114,8 @@ theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {fl : Bool} {kf n 
       · exact .inl ⟨v, fp, hs, hv.1⟩
       · exact .inr hw
     | @direct _ fn f _ ln hd hl =>
-      obtain ⟨ty₁, c₁, l₁, cf, fe, ty, c, l, rfl⟩ := directOf_some hd
-      have hk : C.kidsOf (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe) =
+      obtain ⟨ty₁, c₁, l₁, cf, fe, rp, ty, c, l, rfl⟩ := directOf_some hd
+      have hk : C.kidsOf (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe rp) =
           some [.mk (.var (.global f)) ty₁ c₁ l₁] := rfl
       obtain ⟨-, hes, -⟩ := ge_node (gr_src hg) hk
       have hgv := hes (.mk (.var (.global f)) ty₁ c₁ l₁) (by simp)
@@ -129,9 +130,10 @@ theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {fl : Bool} {kf n 
 
 /-- **C catches up on code-less arguments**, left to right, to their
 lowered values; they then match as values. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem MArgsAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} :
     ∀ {fl ks n code vs n'}, MArgsAt X G ρ m₀ fl ks n code vs n' → code = [] → (∀ k ∈ ks, GR L a k) →
-      (∀ k ∈ ks, TRAt Y fl k) →
+      (∀ k ∈ ks, TRAt Y fl false k) →
       ∀ (nd : ExprNode) (ty : QualType) (pre : List C.RExpr),
       Wrongs L a (.op nd ty (pre ++ ks)) m ∨
         ∃ ks' ws fps, RStar L a (.op nd ty (pre ++ ks)) m (.op nd ty (pre ++ ks')) m ∧

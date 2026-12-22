@@ -227,7 +227,7 @@ What this means:
   placement. Allocations are not observations: for when an allocation's
   placement premise now holds, see `Proof.CStep.alloc_consistent` and its
   premises; the step then depends on its other premises (for a variadic
-  call's floating argument, see `VaCallOut`). For the two other
+  call's argument with no layout, see `VaCallOut`). For the two other
   allocations, see `KeepsBound`.
 * **The rest is new, not lost.** A memory with no bounded placement is
   reached only by an allocating step of the units' own objects that the

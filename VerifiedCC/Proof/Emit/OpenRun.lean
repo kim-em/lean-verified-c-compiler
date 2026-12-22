@@ -8,22 +8,19 @@ import VerifiedCC.Proof.Emit.Correct
 /-!
 # Emission proof toolkit: runs of the open process
 
-`Reach` and `reach_of_seqWp` (Exec.lean, Place.lean) run over
-`X64.Step`. The open process (`Open.lts`) steps a running state with
+The open process (`Open.lts`) steps a running state with
 `Open.Step.exec`/`guard`/`hwFault`/`unimpl` exactly as `X64.Step` does,
 when the program counter is in our code and not the innermost call in's
 return address. Those steps are labelled by their data accesses
 (`Open.memLabel`): none, or a memory event (`Quiet`), which the boundary
 relation of the emission proof matches to no source event when none of
 them touches a volatile range (`QuietIn`, `ECtx.quiet`): their spans
-avoid the ranges (`SpanAvoid`, through `WpA` and `SeqWpA`). Runs not yet
-threaded with the avoidance are quiet in no range (`Quiet`, `OReach`),
-matched under `Placed.quietVol` (`ECtx.quietNil`, issue #998). This file states the open-process runs
-(`OReach`), lifts placed straight-line code to them (`oreach_of_seqWp`,
-`oreach_jump`), and turns a run whose end states complete a source step
-into the `Ev` of `Correct.lean` (`ev_of_oreach`).
+avoid the ranges (`SpanAvoid`, through `WpA` and `SeqWpA`). This file
+states the open-process runs (`OReachIn`), lifts placed straight-line
+code to them (`oreach_of_seqWpA`), and turns a run whose end states
+complete a source step into the `Ev` of `Correct.lean` (`ev_of_oreach`).
 
-An `OReach` run never reaches `failHw` or `unsupported` (those have no
+An `OReachIn` run never reaches `failHw` or `unsupported` (those have no
 step and are not final, so `Ev` cannot hold at them): every fault of its
 instructions is a guard fault of a stack instruction, which the open
 process makes its permitted `fault`.
@@ -102,30 +99,10 @@ where
     | [], _ => .nil
     | a :: as, h => .skip (h a (List.mem_cons_self ..)) (go as fun b hb => h b (List.mem_cons_of_mem _ hb))
 
-/-- An instruction's accesses perform no volatile event of a context with
-no volatile range: each is skipped. -/
-theorem accsMatch_nil {X : Abi.Ctx} (hX : X.volRanges = []) (x : Bool) :
-    ∀ accs, Abi.AccsMatch X x accs []
-  | [] => .nil
-  | _ :: as => .skip (fun ⟨r, hr, _⟩ => by rw [hX] at hr; cases hr) (accsMatch_nil hX x as)
-
-/-- **A quiet label matches the empty block**, in a context with no
-volatile range. -/
-theorem quiet_lblBy {X : Abi.Ctx} (hX : X.volRanges = []) : ∀ {l : Option Abi.X64Event}, Quiet l →
-    LblBy (Abi.EvMatch X) l []
-  | none, _ => rfl
-  | some (.mem x accs), _ => .mem (accsMatch_nil hX x accs)
-
 /-- **The emission proof's relation matches every label quiet in its
 volatile ranges to the empty block.** -/
 theorem ECtx.quiet {E : ECtx} {l : Option Abi.X64Event} (h : QuietIn E.X.volRanges l) : LblBy E.EM l [] :=
   quietIn_lblBy h
-
-/-- The emission proof's relation matches every quiet label to the empty
-block, when its context has no volatile range (`Placed.quietVol`, issue
-#998: the runs not yet threaded with `SpanAvoid`). -/
-theorem ECtx.quietNil {E : ECtx} (hX : E.X.volRanges = []) {l : Option Abi.X64Event} (h : Quiet l) :
-    LblBy E.EM l [] := quiet_lblBy hX h
 
 /-- Runs of the open process from a running state with the boundary's
 `ctl` and heap `h` fixed: every step is quiet in the ranges `R`, to the
@@ -138,12 +115,6 @@ inductive OReachIn (I : Open.Image) (R : List (Nat × Nat)) (ctl : List Open.Ctl
       (t' = .fault ∨ ∃ s', t' = .run s' ctl h)) →
       (∀ l s', Open.Step I (.run s ctl h) l (.run s' ctl h) → OReachIn I R ctl h Q n s') →
       (∃ l t', Open.Step I (.run s ctl h) l t') → OReachIn I R ctl h Q (n + 1) s
-
-/-- Runs of the open process whose steps are quiet (`OReachIn` in no
-range). -/
-abbrev OReach (I : Open.Image) (ctl : List Open.Ctl) (h : Open.Heap) (Q : MachineState → Prop) :
-    Nat → MachineState → Prop :=
-  OReachIn I [] ctl h Q
 
 variable {I : Open.Image} {R : List (Nat × Nat)} {ctl : List Open.Ctl} {h : Open.Heap}
 
@@ -163,8 +134,7 @@ theorem OReachIn.trans {Q Q' : MachineState → Prop} :
     exact .step h₁ (fun l s' hs => (h₂ l s' hs).trans hk) h₃
 
 /-- The open process's steps at an address of our code that is not the
-innermost call in's return address are its machine steps (as
-`steps_all`), with labels quiet in `R` when every access granted avoids
+innermost call in's return address are its machine steps, with labels quiet in `R` when every access granted avoids
 `R`. -/
 theorem open_steps_allA {F : Fault → Prop} {Q : MachineState → Prop} {s : MachineState}
     (hours : Open.OurCode I s.pc) (hnr : ¬ Open.InnerRet ctl s.pc)
@@ -183,18 +153,6 @@ theorem open_steps_allA {F : Fault → Prop} {Q : MachineState → Prop} {s : Ma
   | trap _ _ _ ho => exact absurd rfl (WpF.ne_invalidOpcode hw.1 ho.out)
   | callOut h1 => exact absurd hours h1
   | retOut h1 => exact absurd ⟨_, _, _, rfl, h1⟩ hnr
-
-/-- The open process's steps at an address of our code that is not the
-innermost call in's return address are its machine steps (as
-`steps_all`), with quiet labels. -/
-theorem open_steps_all {F : Fault → Prop} {Q : MachineState → Prop} {s : MachineState}
-    (hours : Open.OurCode I s.pc) (hnr : ¬ Open.InnerRet ctl s.pc)
-    (hw : WpF I.base s.data.dmem F Q (Executable.step I.base.exe s .done)) :
-    ∀ l t', Open.Step I (.run s ctl h) l t' → Quiet l ∧ (t' = .fault ∨
-      (∃ f, F f ∧ ¬ (GuardFault I.base s.data.dmem f ∧ StackFaultAt I.base s.pc s.data.regs f) ∧
-        t' = .failHw s f) ∨
-      ∃ s', t' = .run s' ctl h ∧ Q s') :=
-  open_steps_allA hours hnr (WpA.of_wpF spanAvoid_nil hw)
 
 /-- The `k`-th directive is the instruction `i`, placed and runnable
 (`InstrAt` of the base image), at an address of our code that is not the
@@ -246,19 +204,6 @@ theorem OReachIn.instrA {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s :
       exact ⟨_, _, .guard hours hnr hsz ho (hF f (h'.2.1 f rfl)).1 ((hst (hF f (h'.2.1 f rfl)).2).fault _ _)⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
-/-- **One instruction of the open process**, through its effect tree:
-faults of the effect tree (`F`) must be guard faults of a stack
-instruction. -/
-theorem OReach.instr {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : MachineState} {F : Fault → Prop}
-    (hG : ExeGood I.base) (hk : OInstrAt I ctl k i) (hpc : s.pc = I.base.exe.addrOf k)
-    (hF : ∀ f, F f → GuardFault I.base s.data.dmem f ∧ StackInstr i)
-    (hw : letI := I.base.exe.labels; letI := I.base.exe.resolver
-      WpF I.base s.data.dmem F (OReach I ctl h Q n)
-        (Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
-          (fun d => .done ⟨d, I.base.exe.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
-    OReach I ctl h Q (n + 1) s :=
-  OReachIn.instrA hG hk hpc hF (WpA.of_wpF spanAvoid_nil hw)
-
 /-- Every directive of the placed code is an instruction meeting
 `OInstrAt` under `ctl`, or has size zero. -/
 def ORunnable (I : Open.Image) (ctl : List Open.Ctl) (j : Nat) (code : List (Kraken.Sized Directive)) : Prop :=
@@ -308,15 +253,6 @@ theorem oreach_of_seqWpA {ctl : List Open.Ctl} {h : Open.Heap} {Q : MachineData 
       simp only [WpF] at hq
       have hpc' : s.pc = I.base.exe.addrOf (j + 1) := by rw [hpc, ← hnext, hz]; simp
       exact (ih s hP' hR' hpc' hq.2).mono (fun _ h => h) (by simp)
-
-/-- **Placed straight-line code runs in the open process**, fault-free
-(`F` empty), from `addrOf j` to `addrOf (j + code.length)`. -/
-theorem oreach_of_seqWp {ctl : List Open.Ctl} {h : Open.Heap} {Q : MachineData → Prop} (hG : ExeGood I.base)
-    (code : List (Kraken.Sized Directive)) (j : Nat) (s : MachineState)
-    (hP : PlacedAt I.base j code) (hR : ORunnable I ctl j code) (hpc : s.pc = I.base.exe.addrOf j)
-    (hw : SeqWp I.base (fun _ => False) Q (I.base.exe.addrOf j) code s.data) :
-    OReach I ctl h (fun t => t.pc = I.base.exe.addrOf (j + code.length) ∧ Q t.data) code.length s :=
-  oreach_of_seqWpA hG code j s hP hR hpc (SeqWp.toA spanAvoid_nil hw)
 
 /-- Placed runnable code of sized directives spans executable memory
 from its start. -/
@@ -392,18 +328,6 @@ theorem ev_of_seqWpA (hq : ∀ {l}, QuietIn R l → LblBy EM l []) {Q : MachineD
   refine ev_of_oreach_succ hq (fun t ht => hQ t ht.1 ht.2) ?_ (oreach_of_seqWpA hG code j s hP hR hpc hw)
   rintro ⟨hp, -⟩
   exact addrOf_lt_ne hG.ov (show j < j + code.length by omega) hcj hsz (hpc.symm.trans hp)
-
-/-- **Placed code that starts with an instruction completes a source
-step** (`ev_of_seqWpA`, its steps quiet). -/
-theorem ev_of_seqWp (hq : ∀ {l}, Quiet l → LblBy EM l []) {Q : MachineData → Prop} (hG : ExeGood I.base)
-    {code : List (Kraken.Sized Directive)}
-    {j : Nat} {s : MachineState} (hP : PlacedAt I.base j code) (hR : ORunnable I ctl j code)
-    (hne : ∃ c i, code[0]? = some c ∧ c.directive = .instr i)
-    (hpc : s.pc = I.base.exe.addrOf j) (hw : SeqWp I.base (fun _ => False) Q (I.base.exe.addrOf j) code s.data)
-    (hQ : ∀ t, t.pc = I.base.exe.addrOf (j + code.length) → Q t.data →
-      ∃ s', Plus S s₀ [] s' ∧ M (.run t ctl h) s') :
-    ∃ n, Ev EM (Open.lts I) S M s₀ n (.run s ctl h) :=
-  ev_of_seqWpA hq hG hP hR hne hpc (SeqWp.toA spanAvoid_nil hw) hQ
 
 end Ev
 

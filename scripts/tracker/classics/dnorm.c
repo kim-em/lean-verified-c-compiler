@@ -5,11 +5,10 @@
  * doubles, read through a pointer to const double, printed in hundredths
  * with putchar (software tracker, docs/TRACKER.md).
  *
- * The floats demo: its only construct outside lean-cc's intake is a
- * floating one the slice still refuses, the pointer to const double its
- * function takes (a qualified floating type, #870). It replaced dsum.c
- * when #869 took arrays of double and pointers to them and dsum.c
- * compiled. No string literal is used and no variadic function is called.
+ * The floats demo from #869, which took arrays of double and pointers to
+ * them and let dsum.c compile, until #870 took qualified floating types,
+ * so the pointer to const double its function takes; dprint.c replaced
+ * it. No string literal is used and no variadic function is called.
  *
  * Every square and partial sum is exact in binary64 (C17 6.2.5p10,
  * F.2), so the output is the same at every optimisation level and with

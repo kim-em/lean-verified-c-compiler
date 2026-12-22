@@ -56,7 +56,7 @@ abbrev tArr : QualType := .mk (.array tCell (.fixed 64)) {} none
 abbrev lvI (l : SrcPos) : Expr := .mk (.var (.local "i")) tI .lvalue l
 
 /-- The rvalue of `i`. -/
-abbrev rdI (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvI l₁) false false) tI .rvalue l₂
+abbrev rdI (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvI l₁) false false []) tI .rvalue l₂
 
 /-- The `int` constant `v`, for `v` in `int`'s range (`-2 ^ 31 ≤ v < 2 ^ 31` on
 this target), the range of the AST nodes the frontend gives an `int`
@@ -71,7 +71,7 @@ abbrev i1E (l : List SrcPos) : Expr := .mk (.arith .add (.signed 32) (rdI l[0]! 
 
 /-- `pool`, decayed to a pointer to its first cell. -/
 abbrev poolE (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .arrayDecay (.mk (.var (.global "pool" none)) tArr .lvalue l₁) false false) tPC .rvalue l₂
+  .mk (.conv .arrayDecay (.mk (.var (.global "pool" none)) tArr .lvalue l₁) false false []) tPC .rvalue l₂
 
 /-- `pool[e]`, the frontend's `*(pool + e)`. -/
 abbrev cellE (e : Expr) (l : List SrcPos) : Expr :=
@@ -105,7 +105,7 @@ abbrev nextS (l lr li l' : List SrcPos) (l₁ : SrcPos) : Stmt :=
 
 /-- `pool[N - 1].v.num = 42;`. -/
 abbrev numS (l ln : List SrcPos) (l₁ l₂ l₃ : SrcPos) : Stmt :=
-  .expr (.mk (.assign (numE (n1E ln) l) (.mk (.conv .assign (cI 42 l₁) false false) tL .rvalue l₂)) tL .rvalue l₃)
+  .expr (.mk (.assign (numE (n1E ln) l) (.mk (.conv .assign (cI 42 l₁) false false []) tL .rvalue l₂)) tL .rvalue l₃)
 
 /-- `i < N - 1`. -/
 abbrev cond1 (l ln : List SrcPos) : Expr :=

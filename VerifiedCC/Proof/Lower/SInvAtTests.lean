@@ -59,7 +59,14 @@ theorem dblUnit_unitsAt : Progress.UnitsAt true (srcL [dblUnit]) where
     intro P hP
     simp only [List.mem_singleton] at hP; subst hP
     show Progress.Scoped.check dblUnit = true
-    decide
+    decide +kernel
+  incoming := by
+    intro P hP d hd b hb p hp
+    simp only [List.mem_singleton] at hP; subst hP
+    have hd' : d = dblFn := by simpa [dblUnit] using hd
+    subst hd'
+    simp only [dblFn, Option.some.injEq] at hb; subst hb
+    simp [jumpBody] at hp
 
 /-- And not at `false`. -/
 example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
@@ -75,14 +82,16 @@ example (E : C.EnvSpec) {m₀ : C.Mem} (h₀ : C.InitMem (srcL [dblUnit]) m₀) 
 
 /-- Every C step from a waiting state of `dblUnit` with `SInvAt true`, a
 call in to `f` among them, keeps `SInvAt true`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
-    (hs : Progress.SInvAt true (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
-    Progress.SInvAt true (srcL [dblUnit]) s' :=
+    (hs : Progress.SInvAt true false (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    Progress.SInvAt true false (srcL [dblUnit]) s' :=
   Progress.SInvAt.step dblUnit_unitsAt h hs
 
 /-- The start of `f`'s body has the statement facts at `true`. -/
-example : Progress.GoodSAt true dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
-  unfold Progress.GoodSAt; decide
+-- vol := false: generalised by c-2a-iii-2 M3
+example : Progress.GoodSAt true false dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
+  unfold Progress.GoodSAt; decide +kernel
 
 /-- And no `SInv` without the flag: `return 1.0;` is untyped at `false`. -/
 example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
@@ -92,7 +101,7 @@ example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
   rw [hu] at hP; cases hP
   have he : Progress.ctxOf dblUnit a' = Progress.ctxOf dblUnit dblAct := by
     simp [Progress.ctxOf, hb, dblAct]
-  rw [he, hf] at h; revert h; decide
+  rw [he, hf] at h; revert h; decide +kernel
 
 /-- The floating constant `1.0` has the expression facts. -/
 example : Progress.GE (srcL [dblUnit]) dblAct oneD := .floatConst (fk := .double) rfl rfl rfl
@@ -142,8 +151,9 @@ example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k
 
 /-- **The returning state of `f`** has `SInvAt true` with its memory's
 facts: its result type `double` passes the return clause. -/
-example {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true (srcL [dblUnit]) m [] []) :
-    Progress.SInvAt true (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
+-- vol := false: generalised by c-2a-iii-2 M3
+example {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true false (srcL [dblUnit]) m [] []) :
+    Progress.SInvAt true false (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
   ⟨hm, rfl, (fun c h => by cases h), rfl⟩
 
 /-- A parameter `x` of declared type `t`, passed as `inc`. -/
@@ -159,8 +169,8 @@ slot of the floating IR type: its slot, of the size, alignment and
 access of a `double`. -/
 example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
     ParamOK Target.x86_64_linux #[] (fun n => if n = "x" then some 0 else none)
-      [{ id := 0, size := 8, align := 8, volatile := [], type := dblTy }] (param dblTy dblTy) (0, .flt fm) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ha, rfl, rfl, rfl⟩, ?_⟩
+      [{ id := 0, size := 8, align := 8, type := dblTy }] (param dblTy dblTy) (0, .flt fm) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ⟨_, ha, .inl rfl⟩, rfl⟩, ?_⟩
   intro fk₁ fk₂ h₁ h₂
   simp only [param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
   cases h₁; cases h₂; rfl
@@ -172,13 +182,15 @@ example : ∃ fm, C.fltFmt Target.x86_64_linux .double = some fm ∧
 
 /- The intake at the flag refuses a K&R definition with a `float`
 parameter, whose argument C converts at entry (C17 6.9.1p10,
-`C.BindParams.consFlt`): a static one for that parameter alone (passed
-as a `double`), an external one for its missing prototype too; and
-admits a prototyped `float` parameter, and a static K&R definition with
-a `double` one, which comes in as itself, with a direct call passing it
-a `float`, promoted to `double` (6.5.2.2p6). -/
+`C.BindParams.consFlt`): a static or external one for that parameter
+alone (passed as a `double`; a definition without a prototype is
+admitted at any linkage); and admits a prototyped `float` parameter, and
+a static or external K&R definition with a `double` one, which comes in
+as itself (the static one also with a direct call passing it a `float`,
+promoted to `double`, 6.5.2.2p6). -/
 #guard StepAtTests.lowersAt "int f(x) float x; { return 0; }" = some (false, false)
-#guard StepAtTests.rejectsAt "int f(x) float x; { return 0; }" = some #["slice.function", "slice.function"]
+#guard StepAtTests.rejectsAt "int f(x) float x; { return 0; }" = some #["slice.function"]
+#guard StepAtTests.lowersAt "int f(x) double x; { return 0; }" = some (true, false)
 #guard StepAtTests.lowersAt "static int f(x) float x; { return 0; }" = some (false, false)
 #guard StepAtTests.rejectsAt "static int f(x) float x; { return 0; }" = some #["slice.function"]
 #guard StepAtTests.lowersAt "int f(float x) { return 0; }" = some (true, false)
@@ -297,7 +309,7 @@ the call (line 2). -/
 theorem dblFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn
     (jumpBody (.block #[] #[.ret (some oneD)])) true = .ok fn := by
   have hok : (Compile.Lower.func Target.x86_64_linux dblUnit dblFn
-      (jumpBody (.block #[] #[.ret (some oneD)])) true).isOk = true := by decide
+      (jumpBody (.block #[] #[.ret (some oneD)])) true).isOk = true := by decide +kernel
   cases h : Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true with
   | ok fn => exact ⟨fn, rfl⟩
   | error e => rw [h] at hok; cases hok
@@ -317,7 +329,7 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
       simp only [dblFn, Option.some.injEq] at hb; exact hb.symm
     subst hbody
     have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf]; rfl)
-    exact ⟨rfl, by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
+    exact ⟨by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
       fun p hp => by simp [jumpBody] at hp, by decide,
       by rw [Lc.Func.abiParams, hp]; rfl, (fun _ h => nomatch h), fun p hp => by simp [jumpBody] at hp⟩
 
@@ -346,9 +358,9 @@ def gUnit : Program := { (default : Program) with functions := #[gFn] }
 /-- `g` lowers at the flag, its parameter to slot 0 of the floating IR
 type of a `double`, an object of 8 bytes. -/
 theorem gFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true = .ok fn ∧
-    fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, writable := true, volatile := [], type := dblTy }] := by
+    fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, type := dblTy }] := by
   have hok : (match Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
-      | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, writable := true, volatile := [], type := dblTy }]
+      | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, type := dblTy }]
       | .error _ => false) = true := by decide +kernel
   cases h : Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
   | ok fn =>
@@ -374,10 +386,10 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     subst hbody
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
-    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
-      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
+      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, ⟨_, rfl, .inl rfl⟩, rfl⟩, ?_⟩ .nil
       intro fk₁ fk₂ h₁ h₂
       simp only [xParam, param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
       cases h₁; cases h₂; rfl
@@ -391,11 +403,12 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     · -- Its `double` parameter is read from the ABI unmarked.
       rw [Lc.Func.abiParams, hp, sigOf?_fnParams (func_inv hf).2.1]; rfl
     · exact fun _ h => nomatch h
-    · -- Its `double` parameter has no volatile byte.
-      intro p hp n
+    · -- Its `double` parameter has no volatile bit.
+      intro p hp
       simp only [gBody, List.mem_singleton] at hp
       subst hp
-      rfl
+      exact C.VolFree.noVolTy_nil (fun _ => False) (fun _ _ h => h.elim) rfl
+        (by simp [xParam, param, dblTy, C.topComps])
 
 /-! ### A call with a floating argument and result -/
 
@@ -410,7 +423,8 @@ def gCall : Ast.Expr :=
 of the progress invariant (`NodeOK`'s call, `noAbiTy` of `double`
 being `false`), in an activation of `g`'s unit, where `g` resolves. -/
 example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
-  refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun _ h => by cases h⟩)) ?_ (fun e h => by cases h)
+  refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, (fun _ h => by cases h), fun x hx => by
+    simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) ?_ (fun e h => by cases h)
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; rfl
   · intro x hx c hc; simp only [List.mem_singleton] at hx; subst hx; cases hc
   · intro e he
@@ -426,7 +440,8 @@ example {a : C.Act} {vf vx : C.Val} {fp₁ fp₂ : C.Footprint} :
     Progress.GR (srcL [gUnit]) a
       (.op (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy false) dblTy
         [.val vf fp₁, .val vx fp₂]) := by
-  refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun _ h => by cases h⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
+  refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, (fun _ h => by cases h), fun x hx => by
+    simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
   · intro x hx; simp only [Array.toList, List.mem_singleton] at hx; subst hx; rfl
   · intro x hx c hc; simp only [Array.toList, List.mem_singleton] at hx; subst hx; cases hc
   · intro k hk; simp only [List.mem_cons, List.mem_singleton] at hk

@@ -18,7 +18,7 @@ namespace VerifiedCC.Logic.VaSlots
 open VerifiedCC.C VerifiedCC.C.Mem
 
 @[simp] theorem update_va (m : Mem) (b blk) : (m.update b blk).vaSlots = m.vaSlots := rfl
-@[simp] theorem alloc_va (m : Mem) (n al t v k o r) : (m.alloc n al t v k o r).1.vaSlots = m.vaSlots := rfl
+@[simp] theorem alloc_va (m : Mem) (n al t k o r) : (m.alloc n al t k o r).1.vaSlots = m.vaSlots := rfl
 @[simp] theorem free_va (m : Mem) (b blk) : (m.free b blk).vaSlots = m.vaSlots := rfl
 @[simp] theorem link_va (m : Mem) (i j) : (m.link i j).vaSlots = m.vaSlots := rfl
 @[simp] theorem bumpAmb_va (m : Mem) : m.bumpAmb.vaSlots = m.vaSlots := rfl
@@ -124,11 +124,17 @@ theorem Mem.RevealShared.va {m m' : Mem} (h : RevealShared m m') : m'.vaSlots = 
   induction h with
   | done => rfl
   | step _ h₁ _ ih => rw [ih, h₁.va]
+  | live _ _ h₁ _ ih => rw [ih, h₁.va]
 theorem VaPtrField.va {m m' : Mem} {bs q} (h : VaPtrField m bs m' q) : m'.vaSlots = m.vaSlots := by
   cases h with
   | dec h₁ => exact h₁.va
   | none => rfl
 theorem VaListGet.va {m m' : Mem} {p b off gp ovf reg} (h : VaListGet m p b off m' gp ovf reg) :
+    m'.vaSlots = m.vaSlots := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ => rw [h₃.va, h₂.va, h₁.va]; simp
+
+theorem VaListGetFp.va {m m' : Mem} {p b off fo ovf reg} (h : VaListGetFp m p b off m' fo ovf reg) :
     m'.vaSlots = m.vaSlots := by
   cases h with
   | mk _ _ h₁ h₂ h₃ => rw [h₃.va, h₂.va, h₁.va]; simp
@@ -169,7 +175,7 @@ elab "va_close" " [" extra:ident,* "]" : tactic => withMainContext do
     ``Mem.SameObj.va, ``Mem.ZeroPick.va, ``Mem.ExposeFrags.va, ``Mem.RevealPtr.va, ``Mem.RevealFrags.va,
     ``Mem.Decode.va, ``Mem.Load.va, ``Mem.LoadChar.va, ``Mem.PickAt.va, ``Mem.LoadV.va, ``Mem.Store.va,
     ``Mem.Initialise.va, ``Mem.LoadAgg.va, ``Mem.StoreAgg.va, ``Mem.InitAgg.va, ``Mem.ExposeStep.va,
-    ``Mem.ExposeClosure.va, ``Mem.RevealShared.va, ``VaPtrField.va, ``VaListGet.va, ``Conv.va, ``Mem.BFRead.va, ``Mem.BFWrite.va,
+    ``Mem.ExposeClosure.va, ``Mem.RevealShared.va, ``VaPtrField.va, ``VaListGet.va, ``VaListGetFp.va, ``Conv.va, ``Mem.BFRead.va, ``Mem.BFWrite.va,
     ``Mem.ALoad.va, ``Mem.AStore.va, ``Mem.ARmw.va₁, ``Mem.ARmw.va₂, ``Mem.ACasFail.va, ``Mem.CasWriteBack.va]
   let extra : Array Name ← extra.getElems.mapM fun x => realizeGlobalConstNoOverloadWithInfo x
   let lemmas := lemmas ++ extra

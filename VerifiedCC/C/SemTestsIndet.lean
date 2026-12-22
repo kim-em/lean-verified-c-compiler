@@ -2,8 +2,10 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsFloatFrontend
+import VerifiedCC.C.VolChecks
 
 /-!
 # Tests: a character read of a never-written byte (the indeterminate-read fix, C1)
@@ -315,7 +317,7 @@ theorem caR_steps_at0 : ∃ fp m', Red ctxA caR uMem (.val (.int 255) fp) m' ∧
   refine ⟨_, _, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (s := true) (w := 32) (x := .int 0) (a := 0)
     (z := intMax) (z' := .int 255) (m₂ := pickMem 0) (m₃ := pickMem 0)
     rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (pick_read false 0) ?_ rfl (by decide) ?_
-    (.mk (blk := Mem.setBytes uBlk 0 [.int 0]) (.blk (blk := Mem.setBytes uBlk 0 [.int 0]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ rfl rfl)
+    (.mk (blk := Mem.setBytes uBlk 0 [.int 0]) (.blk (blk := Mem.setBytes uBlk 0 [.int 0]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ (by writable_bytes) rfl)
     (by simp [WriteClash]), ?_⟩
   · exact .int (by simp) rfl rfl
   · exact .int (by simp) rfl rfl
@@ -427,7 +429,7 @@ theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk)
 
 def boolTy : QualType := .mk (.int .bool) {} none
 /-- A `_Bool` read of the never-written byte. -/
-def bR : RExpr := .op (.conv .lvalue (lc boolTy) false false) boolTy [.loc (.blk 0 0) []]
+def bR : RExpr := .op (.conv .lvalue (lc boolTy) false false []) boolTy [.loc (.blk 0 0) []]
 
 theorem bR_steps (o : Option Nat) : ∃ r' m', Red ctxA bR (mem1 { uBlk with addr := o }) r' m' :=
   ⟨_, _, .load (c := .bool) (al := 1) rfl rfl
@@ -451,12 +453,12 @@ theorem bR_not_ub : ¬ RedUB ctxA bR uMem := by
     simp only [accessed, bR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, -, rfl⟩ := ha
     simp only [uMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
     simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc boolTy) = none from rfl] at ht
-    simp [VolHit, uBlk, blk0] at ht
+    exact absurd ht (Block.not_volBits_of_volFree (by decide) _ _ _)
   | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, bR, lc, boolTy]
 
 /-- The read of `c` itself (`uc = c`'s read): the load steps whatever the
 pick, so `RedUB.picked` does not make it undefined. -/
-def ldR : RExpr := .op (.conv .lvalue (lc ucTy) false false) ucTy [.loc (.blk 0 0) []]
+def ldR : RExpr := .op (.conv .lvalue (lc ucTy) false false []) ucTy [.loc (.blk 0 0) []]
 
 theorem ldR_steps (x : BitVec 8) :
     Red ctxA ldR uMem (.val (.int (intOfBytes false [x])) [⟨false, 0, 0, 1, false, false, lvRepr (lc ucTy), touchKind (.int 1 false) (lc ucTy)⟩])
@@ -513,7 +515,7 @@ theorem ldR_not_ub : ¬ RedUB ctxA ldR uMem := by
     simp only [accessed, ldR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, -, rfl⟩ := ha
     simp only [uMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
     simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc ucTy) = none from rfl] at ht
-    simp [VolHit, uBlk, blk0] at ht
+    exact absurd ht (Block.not_volBits_of_volFree (by decide) _ _ _)
   | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
 
 def rvI1 : Ast.Expr := .mk (.intConst 1) intTy .rvalue default
@@ -528,7 +530,7 @@ theorem incR_steps : ∃ fp m', Red ctxA incR uMem (.val (.int 6) fp) m' ∧
   refine ⟨_, _, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (s := true) (w := 32) (x := .int 5) (a := 5) (z := 6) (z' := .int 6)
     (m₂ := pickMem 5) (m₃ := pickMem 5)
     rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (pick_read false 5) ?_ rfl (by decide) ?_
-    (.mk (blk := Mem.setBytes uBlk 0 [.int 5]) (.blk (blk := Mem.setBytes uBlk 0 [.int 5]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ rfl rfl)
+    (.mk (blk := Mem.setBytes uBlk 0 [.int 5]) (.blk (blk := Mem.setBytes uBlk 0 [.int 5]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ (by writable_bytes) rfl)
     (by simp [WriteClash]), ?_⟩
   · exact .int (by simp) rfl rfl
   · exact .int (by simp) rfl rfl
@@ -549,7 +551,7 @@ theorem preIncR_steps : ∃ fp m', Red ctxA preIncR uMem (.val (.int 0) fp) m' �
     (c := .int 1 false) (al := 1) (b := 0) (off := 0) (s := true) (w := 32) (x := 255) (r := 256)
     (m₁ := pickMem 255)
     rfl rfl rfl rfl rfl (pick_read false 255) (by decide)
-    (.mk (blk := Mem.setBytes uBlk 0 [.int 255]) (.blk (blk := Mem.setBytes uBlk 0 [.int 255]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ rfl rfl)
+    (.mk (blk := Mem.setBytes uBlk 0 [.int 255]) (.blk (blk := Mem.setBytes uBlk 0 [.int 255]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ (by writable_bytes) rfl)
     (by simp [WriteClash]), ?_⟩
   · rfl
   · rfl
@@ -593,7 +595,7 @@ theorem regLike_ldR_not_ub : ¬ RedUB ctxA ldR cMem := by
     simp only [accessed, ldR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, -, rfl⟩ := ha
     simp only [cMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
     simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc ucTy) = none from rfl] at ht
-    simp [VolHit, cBlk, blk0] at ht
+    exact absurd ht (Block.not_volBits_of_volFree (by decide) _ _ _)
   | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
 
 /-- The footprint of `ldR`'s read. -/
@@ -626,7 +628,7 @@ theorem regLike_discard_steps (E : EnvSpec) (log : List Event) (k : Cont) :
 written byte 7, as on a second pass through its declaration). -/
 def dBlk : Block := blk0 (fixTy ucTy) 1 1 (.object true) .unit none false (.int 7)
 def rdMem : Mem :=
-  { blocks := fun b => if b = 0 then some cBlk else if b = 1 then some dBlk else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some cBlk else if b = 1 then some dBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`unsigned char d = c;` copies the `.undef` it read** (`c17-2`): the
@@ -700,7 +702,7 @@ theorem bits_no_access : accessOf T bitsTy = none := rfl
 /-- ... so the lvalue conversion of `c` has no step: never the pick of
 255 at a type whose values are 0 to 7. -/
 theorem bits_no_load (m : Mem) :
-    ∀ r' m', ¬ Red ctxA (.op (.conv .lvalue (lc bitsTy) false false) bitsTy [.loc (.blk 0 0) []]) m r' m' := by
+    ∀ r' m', ¬ Red ctxA (.op (.conv .lvalue (lc bitsTy) false false []) bitsTy [.loc (.blk 0 0) []]) m r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_)
   cases h with
   | defer => exact hnp _ _ rfl

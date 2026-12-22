@@ -3,13 +3,16 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Hanoi.Facts
+import TrackerTheorems.Hanoi.Math
+import TrackerTheorems.Env
 
 /-!
 # Facts about `print_ull`'s definition
 
 Its parameter, its activation and its entry memory, and the decimal
-digits it passes to `putchar` (`digits`, the characters it attempts,
-whatever the calls return).
+digits it passes to `putchar` (`digits`, `TrackerTheorems/Hanoi/Math.lean`,
+the characters it attempts, whatever the calls return), a digit and the
+rest at a time.
 -/
 
 namespace TrackerTheorems.Hanoi
@@ -46,13 +49,15 @@ section
 variable {L : Linked} {u : Nat} {m : Mem} (hT : L.target = Target.x86_64_linux)
 include hT
 
+omit hT in
 theorem pu_cellAt : CellAt (paramAlloc L (Act.start u puDecl puBody) m puParam 8).1 m.next 8 8 := by
-  simp only [paramAlloc, puParam_type, puParam_align, volRanges_ull hT]
-  exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+  simp only [paramAlloc, puParam_type, puParam_align]
+  exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
 
+omit hT in
 theorem pu_cell {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
     cellVal (puEntry L u m v) m.next 8 false 8 = some v := by
-  rw [puEntry, cellVal_storeMem' (pu_cellAt hT)]
+  rw [puEntry, cellVal_storeMem' pu_cellAt]
   simp [wrapInt]
   omega
 
@@ -68,7 +73,7 @@ theorem bindParams_pu {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64)
       [m.next] := by
   rw [puBody_params]
   have := bindParams_one_exists (by rw [puParam_type]; exact size_ull hT) (by rw [puParam_type]; exact access_ull hT)
-    (pu_entryVal hT h0 h1) (pu_cellAt hT) hpl
+    (pu_entryVal hT h0 h1) pu_cellAt hpl
   rwa [puParam_name] at this
 
 theorem bindParams_pu_inv {v : Int} {a' : Act} {m'' : Mem} {bs : List BlockId} (h0 : 0 ≤ v)
@@ -76,17 +81,11 @@ theorem bindParams_pu_inv {v : Int} {a' : Act} {m'' : Mem} {bs : List BlockId} (
     bs = [m.next] ∧ a' = puAct u m.next ∧ m'' = puEntry L u m v := by
   rw [puBody_params] at h
   obtain ⟨rfl, rfl, rfl⟩ := bindParams_one h (by rw [puParam_type]; exact size_ull hT)
-    (by rw [puParam_type]; exact access_ull hT) (pu_entryVal hT h0 h1) (pu_cellAt hT)
+    (by rw [puParam_type]; exact access_ull hT) (pu_entryVal hT h0 h1) pu_cellAt
   exact ⟨rfl, by rw [puParam_name], rfl⟩
 end
 
 /-! ### Digits -/
-
-/-- The decimal digits of `v`. -/
-def digits (v : Nat) : List Char := (toString v).toList
-
-theorem digits_eq (v : Nat) : digits v = Nat.toDigits 10 v := by
-  simp [digits, toString, Nat.toList_repr]
 
 theorem digits_lt {v : Nat} (h : v < 10) : digits v = [v.digitChar] := by
   rw [digits_eq, Nat.toDigits_of_lt_base h]

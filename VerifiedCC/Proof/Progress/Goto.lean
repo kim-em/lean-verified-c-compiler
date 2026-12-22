@@ -96,8 +96,9 @@ end
 /-- **The function body** of an activation of the units is `GoodS` with
 the parameters in scope, its jumps inside loops, its labels distinct
 and its names distinct. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem body_good (hU : UnitsAt fl L) {m : Mem} (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
-    GoodSAt fl P a (pnames a.body) a.body.body ∧ Typed.jumps false false a.body.body = true ∧
+    GoodSAt fl false P a (pnames a.body) a.body.body ∧ Typed.jumps false false a.body.body = true ∧
       (pnames a.body ++ Typed.blockVars a.body.body).Nodup := by
   obtain ⟨sym, hdef⟩ := hact.defn
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -110,15 +111,18 @@ theorem body_good (hU : UnitsAt fl L) {m : Mem} (hact : ActOK L a m) (hP : L.uni
 /-! ### The outermost frame -/
 
 /-- The outermost frame of a `GoodK` continuation is the end of the
-function body, its blocks those of the parameters. -/
-theorem GoodKAt.base : ∀ {B : List String} {k : Cont}, GoodKAt fl P a B k →
-    ∃ bs, k.base = .endBlock bs .stop ∧ GoodKAt fl P a (pnames a.body) (.endBlock bs .stop) ∧
-      ∀ b ∈ bs, ∃ x ∈ pnames a.body, a.locals x = some b
+function body, its blocks those of the parameters or the variadic
+areas (`vaBlocks`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodKAt.base : ∀ {B : List String} {k : Cont}, GoodKAt fl false P a B k →
+    ∃ bs, k.base = .endBlock bs .stop ∧ GoodKAt fl false P a (pnames a.body) (.endBlock bs .stop) ∧
+      ∀ b ∈ bs, (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a
   | _, .stop, h => h.elim
   | _, .seq _ k, h => GoodKAt.base (k := k) h.2
   | _, .loopWhile _ _ k, h | _, .loopDo _ _ k, h | _, .loopFor _ _ _ _ k, h => GoodKAt.base (k := k) h.2
   | _, .initRest _ _ _ k, h | _, .initSlots _ _ _ k, h => GoodKAt.base (k := k) h.2.2
   | _, .endSwitch k, h => GoodKAt.base (k := k) h
+  | _, .stmtExpr _ _ _ _ _ k, h => GoodKAt.base (k := k) h.2.2.2.2.2
   | _, .endBlock bs k, ⟨xs, B', rfl, hxs, hk⟩ => by
     rcases hk with ⟨rfl, rfl, rfl, hon⟩ | hk
     · exact ⟨bs, rfl, ⟨pnames a.body, [], by simp [pnames], hxs, .inl ⟨rfl, rfl, rfl, hon⟩⟩, hon⟩
@@ -197,10 +201,12 @@ theorem keptOf_spec {keep : List BlockId} {xs : List String} {bs : List BlockId}
 /-- **The kept part of a good path** is a good continuation, with
 distinct blocks among `keep` and those it starts from, and the rest of
 the path is good for its names. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem keptPart_good {m : Mem} (hact : ActOK L a m) {keep : List BlockId} :
     ∀ {B : List String} {fs : List PathFrame} {k : Cont} {t : Stmt},
-      PathGoodAt fl P a B fs t → GoodKAt fl P a B k → k.scopes.Nodup → (∀ b ∈ k.scopes, ∃ x ∈ B, a.locals x = some b) →
-      ∃ B', GoodKAt fl P a B' (keptPart a keep fs k).1 ∧ PathGoodAt fl P a B' (keptPart a keep fs k).2 t ∧
+      PathGoodAt fl P a B fs t → GoodKAt fl false P a B k → k.scopes.Nodup →
+        (∀ b ∈ k.scopes, (∃ x ∈ B, a.locals x = some b) ∨ b ∈ vaBlocks a) →
+      ∃ B', GoodKAt fl false P a B' (keptPart a keep fs k).1 ∧ PathGoodAt fl P a B' (keptPart a keep fs k).2 t ∧
         (keptPart a keep fs k).1.scopes.Nodup ∧
         ∀ b ∈ (keptPart a keep fs k).1.scopes, b ∈ keep ∨ b ∈ k.scopes
   | B, [], k, t, hp, hk, hnd, _ => ⟨B, hk, hp, hnd, fun _ h => .inr h⟩
@@ -232,14 +238,17 @@ theorem keptPart_good {m : Mem} (hact : ActOK L a m) {keep : List BlockId} :
         refine List.nodup_append.2 ⟨hb3 hxnd, hnd, fun b hb b' hb' => ?_⟩
         rintro rfl
         obtain ⟨-, x, hx, he⟩ := hb2 b hb
-        obtain ⟨y, hy, he'⟩ := hon b hb'
-        exact hfr x hx (hact.inj x y b he he' ▸ hy)
-      have hon' : ∀ b ∈ (Cont.endBlock bs k).scopes, ∃ x ∈ xs ++ B, a.locals x = some b := by
+        rcases hon b hb' with ⟨y, hy, he'⟩ | hva
+        · exact hfr x hx (hact.inj x y b he he' ▸ hy)
+        · exact hact.vaLocal x b he hva
+      have hon' : ∀ b ∈ (Cont.endBlock bs k).scopes, (∃ x ∈ xs ++ B, a.locals x = some b) ∨ b ∈ vaBlocks a := by
         intro b hb
         simp only [Cont.scopes] at hb
         rcases List.mem_append.1 hb with hb | hb
-        · obtain ⟨-, x, hx, he⟩ := hb2 b hb; exact ⟨x, List.mem_append_left _ hx, he⟩
-        · obtain ⟨x, hx, he⟩ := hon b hb; exact ⟨x, List.mem_append_right _ hx, he⟩
+        · obtain ⟨-, x, hx, he⟩ := hb2 b hb; exact .inl ⟨x, List.mem_append_left _ hx, he⟩
+        · rcases hon b hb with ⟨x, hx, he⟩ | hva
+          · exact .inl ⟨x, List.mem_append_right _ hx, he⟩
+          · exact .inr hva
       obtain ⟨B', h1, h2, h3, h4⟩ :=
         keptPart_good hact (keep := keep) (fs := fs) (k := .endBlock bs k) hp' ⟨xs, B, rfl, hb1, .inr hk⟩ hnd' hon'
       refine ⟨B', h1, h2, h3, fun b hb => ?_⟩
@@ -254,16 +263,18 @@ theorem keptPart_good {m : Mem} (hact : ActOK L a m) {keep : List BlockId} :
 
 /-- `MemOK` depends on the order of the current scopes only up to a
 permutation. -/
-theorem MemOKAt.perm {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (h : MemOKAt fl L m cur stk)
-    (hp : cur.Perm cur') : MemOKAt fl L m cur' stk :=
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem MemOKAt.perm {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (h : MemOKAt fl false L m cur stk)
+    (hp : cur.Perm cur') : MemOKAt fl false L m cur' stk :=
   ⟨h.1, ⟨(hp.append_right _).nodup_iff.1 h.2.1.1, fun b hb => h.2.1.2 b ((hp.append_right _).mem_iff.2 hb)⟩,
     h.2.2⟩
 
 /-- **Leaving the scopes** a `goto` does not keep: freeing those of
 `cur` not in `cur'`. -/
-theorem MemOKAt.freeSub {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (h : MemOKAt fl L m cur stk)
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem MemOKAt.freeSub {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (h : MemOKAt fl false L m cur stk)
     (hnd : cur'.Nodup) (hsub : ∀ b ∈ cur', b ∈ cur) :
-    MemOKAt fl L (m.freeAll (cur.filter (· ∉ cur'))) cur' stk ∧ SizeKeep m (m.freeAll (cur.filter (· ∉ cur'))) := by
+    MemOKAt fl false L (m.freeAll (cur.filter (· ∉ cur'))) cur' stk ∧ SizeKeep m (m.freeAll (cur.filter (· ∉ cur'))) := by
   have hnd₀ : cur.Nodup := (List.nodup_append.1 h.2.1.1).1
   have hp₁ : (cur.filter (· ∉ cur') ++ cur.filter fun b => !decide (b ∉ cur')).Perm cur :=
     List.filter_append_perm _ _
@@ -275,22 +286,25 @@ theorem MemOKAt.freeSub {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (
 
 /-! ### The jump -/
 
-theorem GoodSAt.goto_any {B B' : List String} {l : String} (h : GoodSAt fl P a B (.goto l)) : GoodSAt fl P a B' (.goto l) :=
-  ⟨h.1, rfl, by simp [Typed.blockVars], by simp [Typed.blockVars], h.2.2.2.2.1, h.2.2.2.2.2⟩
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.goto_any {B B' : List String} {l : String} (h : GoodSAt fl false P a B (.goto l)) : GoodSAt fl false P a B' (.goto l) :=
+  ⟨h.1, by simp [scS], by simp [Typed.blockVars], by simp [Typed.blockVars], h.2.2.2.2.1, h.2.2.2.2.2⟩
 
-theorem GoodSAt.goto_label {B : List String} {l : String} (h : GoodSAt fl P a B (.goto l)) :
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.goto_label {B : List String} {l : String} (h : GoodSAt fl false P a B (.goto l)) :
     l ∈ Typed.labelNames a.body.body :=
   h.2.2.2.2.2 l (by simp [Typed.gotoNames])
 
 /-- **The kept part of a `goto`'s path** from the top of the function
 body is a good continuation, with distinct blocks among those the jump
 is in, and the rest of the path is good for its names. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem goto_kept (hU : UnitsAt fl L) {m : Mem} {k : Cont} {stk : List Frame} {B : List String} {l : String}
     {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
-    (hm : MemOKAt fl L m k.scopes stk) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
-    (hk : GoodKAt fl P a B k) (hs : seek (.label l) a.body.body = some (fs, t))
+    (hm : MemOKAt fl false L m k.scopes stk) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
+    (hk : GoodKAt fl false P a B k) (hs : seek (.label l) a.body.body = some (fs, t))
     (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) :
-    ∃ B₁, GoodKAt fl P a B₁ k₁ ∧ PathGoodAt fl P a B₁ rest t ∧ k₁.scopes.Nodup ∧ ∀ b ∈ k₁.scopes, b ∈ k.scopes := by
+    ∃ B₁, GoodKAt fl false P a B₁ k₁ ∧ PathGoodAt fl P a B₁ rest t ∧ k₁.scopes.Nodup ∧ ∀ b ∈ k₁.scopes, b ∈ k.scopes := by
   obtain ⟨hbody, -, -⟩ := body_good hU hact hP
   have hpg := seek_good _ hbody hs
   obtain ⟨bs, hbase, hgb, hon⟩ := GoodKAt.base hk
@@ -298,7 +312,7 @@ theorem goto_kept (hU : UnitsAt fl L) {m : Mem} {k : Cont} {stk : List Frame} {B
   have hnd : k.scopes.Nodup := (List.nodup_append.1 hm.2.1.1).1
   have hndb : k.base.scopes.Nodup := by rw [hpre] at hnd; exact (List.nodup_append.1 hnd).2.1
   rw [hbase] at hndb
-  have honb : ∀ b ∈ (Cont.endBlock bs .stop).scopes, ∃ x ∈ pnames a.body, a.locals x = some b := by
+  have honb : ∀ b ∈ (Cont.endBlock bs .stop).scopes, (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a := by
     intro b hb; simp only [Cont.scopes, List.append_nil] at hb; exact hon b hb
   obtain ⟨B₁, h1, h2, h3, h4⟩ := keptPart_good hact (keep := k.scopes) hpg hgb hndb honb
   rw [← hbase, hkp] at h1 h2 h3 h4

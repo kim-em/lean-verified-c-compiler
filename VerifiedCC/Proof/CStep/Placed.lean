@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.EvalOrder
+import VerifiedCC.Frontend.MemberReprFacts
 
 /-!
 # A load's placement, fixed in advance
@@ -53,7 +54,8 @@ theorem fillAddr_blocks (m m' : Mem) (b : BlockId) :
 theorem mem_ext {m n : Mem} (h₁ : m.blocks = n.blocks) (h₂ : m.next = n.next) (h₃ : m.clock = n.clock)
     (h₄ : m.ambChoice = n.ambChoice) (h₅ : m.ambNext = n.ambNext) (h₆ : m.constraints = n.constraints)
     (h₇ : m.extDefs = n.extDefs) (h₈ : m.vaSlots = n.vaSlots) (h₉ : m.vaLive = n.vaLive)
-    (h₁₀ : m.ambRep = n.ambRep) (h₁₁ : m.retMasks = n.retMasks) : m = n := by
+    (h₁₀ : m.ambRep = n.ambRep) (h₁₁ : m.retMasks = n.retMasks)
+    (h₁₂ : m.handoffViews = n.handoffViews) : m = n := by
   cases m; cases n; simp_all
 
 
@@ -154,12 +156,12 @@ theorem fillAddr_commit (m X : Mem) (p : Ptr) (s : Bool) : (fillAddr m X).commit
 theorem fillAddr_bumpAmb (m X : Mem) : fillAddr m X.bumpAmb = fillAddr m X := rfl
 
 theorem fillAddr_self (m : Mem) : fillAddr m m = m := by
-  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, addrAt]
   cases m.blocks b <;> rfl
 
 theorem PlaceEq.fillAddr_self {m n : Mem} (h : PlaceEq m n) : fillAddr n m = n := by
-  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, addrAt]
   cases hn : n.blocks b with
   | none => rfl
@@ -171,7 +173,7 @@ theorem PlaceEq.fillAddr_self {m n : Mem} (h : PlaceEq m n) : fillAddr n m = n :
 /-- Changing one block's address does not change `fillAddr`. -/
 theorem fillAddr_update_addr (m X : Mem) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (a : Option Nat) :
     fillAddr (m.update b { blk with addr := a }) X = fillAddr m X := by
-  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, update_blocks]
   split
   · subst b'; rw [hb]; rfl
@@ -386,7 +388,7 @@ theorem decode_more {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : 
 
 theorem fillAddr_update (M X : Mem) (b : BlockId) (B : Block) :
     fillAddr (M.update b B) X = (fillAddr M X).update b { B with addr := addrAt X b } := by
-  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, update_blocks]
   split
   · subst b'; rfl
@@ -661,6 +663,7 @@ theorem objPos_revealShared {m m' : Mem} (h : RevealShared m m') (hp : ObjPos m)
   induction h with
   | done => exact hp
   | step _ hd _ ih => exact ih (objPos_revealDead hd hp)
+  | live _ _ hv _ ih => exact ih (objPos_reveal hv hp)
 
 theorem objPos_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : ObjPos m) : ObjPos m' := by
   induction h with
@@ -910,6 +913,15 @@ theorem loadV_placed {m m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockI
       | amb hb' ha => rw [hb] at hb'; cases hb'; exact ha
     exact ⟨_, .inr ⟨s, y, rfl, hres, .mk hb hal hr hu⟩, loadV_picked hl hb hu⟩
 
+/-- The memory a load is fixed in keeps every block's declared type and size, so
+the representation flag of the access (`MemberRepr`). -/
+theorem fixed_ty {m m₂ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
+    (hfix : RevealMore m m₂ ∨ ∃ s y, c = .int 1 s ∧ m.Resolve (m.norm p) 1 al b off ∧ PickAt m b off y m₂)
+    (b' : BlockId) : (m.blocks b').map Frontend.MemberReprFacts.tyz = (m₂.blocks b').map Frontend.MemberReprFacts.tyz := by
+  rcases hfix with hmore | ⟨_, _, _, _, hpick⟩
+  · exact Frontend.MemberReprFacts.revealMore_ty hmore b'
+  · exact Frontend.MemberReprFacts.pickAt_ty hpick b'
+
 /-- `RedUB.placed` or `RedUB.picked`, from a choice `loadV_placed` fixed
 for the redex's own read. -/
 theorem fixed_redUB {X : Ctx} {r : RExpr} {m m₂ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
@@ -942,6 +954,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | compound _ hacc' _ hl' hc₁ ha hi hc₂ hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, _, _, _, _, _, hc₁, ha, hi, hc₂, hs, hwc⟩
       | fcompound _ _ _ _ _ hf => cases k <;> simp [arithIntOf, arithFltOf] at hk hf
   ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ x} hw hpos hv hacc hnc hl ht := by
@@ -957,6 +970,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | ptrCompound _ hacc' _ hl' ha hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
   incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hl ht := by
     obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
@@ -970,6 +984,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | incDec _ hacc' hl₁ hc₁ ha hl' hi hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, _, _, _, _, hl₁, hc₁, ha, rfl, hi, hs, hwc⟩
       | fincDec _ _ hf => cases k <;> simp [arithIntOf, arithFltOf] at hk hf
   ptrIncDec {pre inc l sz ty p fp m al b off m₁ x} hw hpos hv hacc hl ht := by
@@ -984,6 +999,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | ptrIncDec _ hacc' hl' ha hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
   fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} hw hpos hv hacc hs hnc hl ht := by
     obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
@@ -1001,6 +1017,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | fcompound _ hacc' hnc' hl' hc₁ hk' hfa hc₂ hst hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, _, _, _, _, hc₁, hk', hfa, hc₂, hst, hwc⟩
   fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x} hw hpos hv hacc hs hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
@@ -1017,6 +1034,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | fincDec _ hacc' hk' hl' hfa hst hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
         exact ht ⟨_, _, _, hk', hfa, hst, hwc⟩
 
 end VerifiedCC.Proof.CStep

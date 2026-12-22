@@ -44,7 +44,7 @@ def dLdbl : LeanCFrontend.Ast.QualType := .mk (.float .longDouble) {} none
 a recursion, each of declared type `int`. -/
 def stack : Nat → Mem
   | 0 => Mem.empty
-  | n + 1 => ((stack n).alloc 4 4 (LDeep.declTy 0 (.mk (.int .int) {} none)) [] (.object true) .unit false).1
+  | n + 1 => ((stack n).alloc 4 4 (LDeep.declTy 0 (.mk (.int .int) {} none)) (.object true) .unit false).1
 
 theorem stack_next : ∀ n, (stack n).next = n
   | 0 => rfl
@@ -69,7 +69,7 @@ theorem deep_places : ∀ n, ∃ pl, Mem.Consistent (stack n) pl
     refine ⟨fun _ => 0, fun _ _ h => ?_, fun _ _ _ _ _ h => ?_, fun _ h => ?_⟩ <;> simp [stack, Mem.empty] at h
   | n + 1 => by
     obtain ⟨pl, hc⟩ := deep_places n
-    obtain ⟨pl', hc', -⟩ := Proof.CStep.alloc_consistent (size := 4) (align := 4) (ty := LDeep.declTy 0 (.mk (.int .int) {} none)) (vr := []) (k := .object true) (o := .unit) (rl := false)
+    obtain ⟨pl', hc', -⟩ := Proof.CStep.alloc_consistent (size := 4) (align := 4) (ty := LDeep.declTy 0 (.mk (.int .int) {} none)) (k := .object true) (o := .unit) (rl := false)
       hc (stack_bounded n) (by decide) (by decide)
       (fun c hc => by rw [stack_constraints n] at hc; cases hc)
     exact ⟨pl', hc'⟩
@@ -87,8 +87,8 @@ placement** (see `mFill` for its blocks), above the bound. It tests that
 premise of `BindParams` only, for one allocation; not a full boot (issue
 #350). -/
 theorem params_place_beyond (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19)
-    (ty : DeclTy) (vr : List (Nat × Nat)) (k : BlockKind) (o : Owner) (rl : Bool) :
-    ∃ pl, Mem.Consistent ((SemTestsMainArgv.mFill s).alloc 4 4 ty vr k o rl).1 pl ∧
+    (ty : DeclTy) (k : BlockKind) (o : Owner) (rl : Bool) :
+    ∃ pl, Mem.Consistent ((SemTestsMainArgv.mFill s).alloc 4 4 ty k o rl).1 pl ∧
       Mem.addrBound ≤ pl (SemTestsMainArgv.mFill s).next := by
   open SemTestsMainArgv in
   have hb : ∀ b, (mFill s).next ≤ b → (mFill s).blocks b = none := fun b hb => by
@@ -99,7 +99,7 @@ theorem params_place_beyond (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19)
     · exact absurd h3 (by decide)
     · simp [mFill, Mem.allocArg, Mem.update, mF0]
   open SemTestsMainArgv in
-  obtain ⟨pl, hc, hx, -⟩ := Proof.CStep.alloc_consistent (o := o) (ty := ty) (vr := vr) (k := k) (rl := rl) (size := 4) (align := 4)
+  obtain ⟨pl, hc, hx, -⟩ := Proof.CStep.alloc_consistent (o := o) (ty := ty) (k := k) (rl := rl) (size := 4) (align := 4)
     (mFill_consistent s hs) hb (by decide) (by decide)
     (fun c hc => by simp [mFill, Mem.allocArg, Mem.update, mF0] at hc)
   refine ⟨pl, hc, ?_⟩
@@ -149,15 +149,15 @@ theorem ptrToInt_below_bound {m m' : Mem} {pl : BlockId → Nat} {b : BlockId} {
 /-- A revealed block filling `[1, 2 ^ 47)`. -/
 def fullBlk : Block :=
   { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
-    exposed := true, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 1)) }
+    exposed := true, born := 0, died := none, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 1)) }
 
 /-- A live one-byte object, not revealed. -/
 def oneBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 dChar }
+    exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := LDeep.declTy 0 dChar }
 
 def mFullR : Mem :=
-  { blocks := fun b => if b = 0 then some fullBlk else if b = 1 then some oneBlk else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some fullBlk else if b = 1 then some oneBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`mFullR` has a placement, but `oneBlk` has no `Mem.Reveal`**
@@ -181,13 +181,13 @@ theorem reveal_full_none : (∃ pl, Mem.Consistent mFullR pl) ∧ ¬ ∃ m' a, m
 
 /-- A live `volatile int`, not revealed. -/
 def vIntBlk : Block :=
-  { oneBlk with size := 4, align := 4, volatile := [(0, 4)], ty := LDeep.declTy 0 (.mk (.int .int) { volatile := true } none) }
+  { oneBlk with size := 4, align := 4, ty := LDeep.declTy 0 (.mk (.int .int) { volatile := true } none) }
 
 /-- A live `volatile int` (block 1, `vIntBlk`), not revealed, beside `fullBlk`. -/
 def mFullV : Mem :=
   { blocks := fun b => if b = 0 then some fullBlk
       else if b = 1 then some vIntBlk else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- In `mFullV`, block 1, whatever its bytes, cannot be revealed (the
 reveal cause of `init_zero_vol_full_ub`). -/
@@ -285,7 +285,7 @@ theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (
     exact Bool.false_ne_true this
   | asmUB _ _ _ hrm hpl => exact full_not_placed ⟨_, hrm, hpl⟩
   | asmVolUB _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrm hpl => exact full_not_placed ⟨_, hrm, hpl⟩
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
@@ -294,7 +294,7 @@ theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (
       simp [RedInSlice, NullptrRedex, accessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | callUB hp => cases hp
-  | callPreUB hp => cases hp
+  | callPreUB hp | callPreCompUB hp => cases hp
   | stmtExprUB _ hp => cases hp
   | exprAggUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
@@ -305,19 +305,19 @@ theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (
 /-- A revealed block filling `[1, 2 ^ 47 - 8)`, shared. -/
 def bigSh : Block :=
   { size := Mem.addrBound - 9, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 9)) }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 9)) }
 
 /-- A shared eight-byte object at `2 ^ 47 - 8` holding a pointer to block
 2, stored whole. -/
 def ptrSh : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk 2 0) i, alive := true, addr := some (Mem.addrBound - 8),
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 dPtr }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 dPtr }
 
 /-- `bigSh`, `ptrSh`, and the one-byte object `ptrSh` points to (block 2),
 not revealed and not shared. -/
 def mSh : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some ptrSh else if b = 2 then some oneBlk
-      else none, next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+      else none, next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mSh_no_reveal : ¬ ∃ m' a, mSh.Reveal 2 m' a := by
   rintro ⟨m', a, h⟩
@@ -351,15 +351,131 @@ theorem mSh_no_closure (roots : List Val) : ¬ ∃ m₃, mSh.ExposeClosure roots
         · exact mSh_no_reveal ⟨_, _, hr⟩
         · simp [mSh] at hb
 
-/-- **`Step.retOutShareUB`'s witness** (restriction 1 (b)): a synthetic
-return of the `int` 0 from `mSh`. -/
-theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
-    Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mSh) none .wrong :=
-  .retOutShareUB (fun _ _ _ _ _ h => by cases h) rfl rfl ⟨_, _, .val (.int rfl)⟩ fun ⟨m₁, r, m₃, hto, hcl⟩ => by
+/-- With an address for every block (`Mem.withAddrs`), what the
+environment can reach from `mSh` can be shared: the placement-free
+shape of a return's sharing holds (#1132). -/
+theorem mSh_fill_closure : ∃ m₃, (mSh.withAddrs fun _ => some 1).ExposeClosure [.int 0] m₃ := by
+  refine ⟨_, .step (.mk (b := 2) (mSh_reach_fill) rfl rfl (.mk (.known rfl rfl rfl) rfl)) (.done ?_)⟩
+  intro b blk hr hb
+  rcases b with _ | _ | _ | b <;> simp [mSh, Mem.withAddrs, Mem.update, bigSh, ptrSh, oneBlk] at hb <;> subst hb <;> rfl
+where
+  mSh_reach_fill : (mSh.withAddrs fun _ => some 1).Reachable [.int 0] 2 :=
+    ⟨⟨{ oneBlk with addr := some 1 }, rfl, rfl⟩,
+      .inr (.inr ⟨1, ptrSh, 0, rfl, rfl, rfl, by decide, ⟨.blk 2 0, by decide, .inl ⟨0, rfl⟩⟩⟩)⟩
+
+/-- **A return whose reachable objects cannot all be shared for want of a
+placement is refused** (#1132; restriction 1 (b), formerly
+`Step.retOutShareUB`'s witness): a synthetic return of the `int` 0 from
+`mSh`, where block 2 has no address (`mSh_no_reveal`), is a placement
+refusal (`Step.retOutRefused`), not undefined. -/
+theorem ret_out_share_refused (E : EnvSpec) (log : List Event) :
+    Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mSh) none .refused := by
+  obtain ⟨m₃, hcl⟩ := mSh_fill_closure
+  exact .retOutRefused (f := fun _ => some 1) (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
+    (by simpa [Cont.scopes, Mem.freeAll] using hcl) fun ⟨m₁, r, m₃, _, hto, hcl, _⟩ => by
     cases hto with
     | val h =>
       cases h with
       | int _ => exact mSh_no_closure _ ⟨m₃, by simpa [Cont.scopes, Mem.freeAll] using hcl⟩
+
+/-- Infinitely many live exposed blocks, none shared. -/
+def mInf : Mem :=
+  { blocks := fun _ => some { oneBlk with exposed := true }, next := 0, clock := 1, retMasks := [], handoffViews := [],
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- From some block on, every block is live, exposed and unshared. -/
+def InfUnshared (m : Mem) : Prop :=
+  ∃ N, ∀ b, N ≤ b → ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.exposed = true ∧ blk.shared = false
+
+theorem InfUnshared.step {roots : List Val} {m m' : Mem} (hs : m.ExposeStep roots m') (h : InfUnshared m) :
+    InfUnshared m' := by
+  obtain ⟨N, hN⟩ := h
+  cases hs with
+  | @mk b₀ _ _ _ _ _ hS =>
+    refine ⟨max N (b₀ + 1), fun (b : Nat) (hb : max N (b₀ + 1) ≤ b) => ?_⟩
+    have hb' : N ≤ b ∧ b₀ + 1 ≤ b := Nat.max_le.mp hb
+    have hne : b ≠ b₀ := fun h => by subst h; exact Nat.lt_irrefl _ hb'.2
+    obtain ⟨blk, h1, h2⟩ := hN b hb'.1
+    cases hS with
+    | mk hR _ =>
+      cases hR with
+      | known => exact ⟨blk, by simp [hne, h1], h2⟩
+      | fresh => exact ⟨blk, by simp [hne, h1], h2⟩
+
+/-- No sharing closure of a memory with infinitely many live exposed
+unshared blocks: each step shares one. -/
+theorem InfUnshared.no_closure {roots : List Val} {m m' : Mem} (hc : m.ExposeClosure roots m')
+    (h : InfUnshared m) : False := by
+  induction hc with
+  | done hd =>
+    obtain ⟨N, hN⟩ := h
+    obtain ⟨blk, h1, h2, h3, h4⟩ := hN N (Nat.le_refl N)
+    have := hd N blk ⟨⟨blk, h1, h2⟩, .inl ⟨blk, h1, h3⟩⟩ h1
+    rw [h4] at this; cases this
+  | step hs _ ih => exact ih (h.step hs)
+
+/-- **A return whose sharing closure fails at every choice of addresses
+is undefined** (`Step.retOutShareUB`, #1132): returning the `int` 0
+from `mInf`, which reaches infinitely many unshared blocks, converts,
+but no choice of addresses lets the return share them all, so no
+placement would help. -/
+theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
+    Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mInf) none .wrong :=
+  .retOutShareUB (fun _ _ _ _ _ h => by cases h) rfl rfl ⟨fun _ => none, _, _, .val (.int rfl)⟩
+    fun ⟨f, m₁, r, m₃, hto, hcl⟩ => by
+      cases hto with
+      | val h =>
+        cases h with
+        | int _ =>
+          refine InfUnshared.no_closure hcl ⟨0, fun b _ => ⟨_, rfl, rfl, rfl, rfl⟩⟩
+
+/-- **... and only refused** (#1132): from `mSh`, that return has no
+other step, so it is not undefined (`Step.retOutShareUB` and
+`Step.retOutUB` need the shape to fail, `Step.retOut` the sharing at
+`mSh` itself). -/
+theorem ret_out_share_only_refused {E : EnvSpec} {log : List Event} {l : Option Event} {s' : State}
+    (h : Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mSh) l s') : l = none ∧ s' = .refused := by
+  cases h with
+  | retOutRefused => exact ⟨rfl, rfl⟩
+  | retOut _ _ hto hcl =>
+    cases hto with
+    | val h =>
+      cases h with
+      | int _ => exact absurd ⟨_, by simpa [Cont.scopes, Mem.freeAll] using hcl⟩ (mSh_no_closure _)
+  | retOutUB _ _ _ _ hno => exact absurd ⟨fun _ => none, _, _, .val (.int rfl)⟩ hno
+  | retOutShareUB _ _ _ _ hno =>
+    obtain ⟨m₃, hcl⟩ := mSh_fill_closure
+    exact absurd ⟨fun _ => some 1, _, _, m₃, .val (.int rfl), by simpa [Cont.scopes, Mem.freeAll] using hcl⟩ hno
+  | retNoreturnUB hn => exact absurd hn (by unfold Linked.NoreturnFn; decide)
+  | retOutMem _ hd | retOutMemRefused _ hd | retOutMemShareUB _ hd | retOutMemGone _ hd => exact nomatch hd
+
+/-- **A return whose sharing closure fails at every choice of addresses
+is not refused** (#1132): the return of `ret_out_share_ub`, whose value
+converts, has no placement-free shape (`Step.retOutRefused`'s sharing). -/
+theorem ret_noshare_not_refused (E : EnvSpec) (log : List Event) :
+    ¬ Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mInf) none .refused := by
+  intro h
+  cases h with
+  | retOutRefused _ _ hto hcl =>
+    cases hto with
+    | val h =>
+      cases h with
+      | int _ => exact InfUnshared.no_closure hcl ⟨0, fun b _ => ⟨_, rfl, rfl, rfl, rfl⟩⟩
+  | retOutMemRefused _ hd => exact nomatch hd
+
+/-- **A return whose value converts at no choice of addresses is not
+refused** (#1132): returning an indeterminate `int` from `mSh` has no
+placement-free shape (`Mem.withAddrs`), so it is not a placement
+refusal (`Step.retOutRefused`), whatever addresses are missing; it is
+undefined (`Step.retOutUB`). -/
+theorem ret_undef_not_refused (E : EnvSpec) (log : List Event) :
+    ¬ Step SemTests.L2 E log (.ret .undef .stop SemTests.actA [] mSh) none .refused := by
+  intro h
+  cases h with
+  | retOutRefused _ _ hto =>
+    cases hto with
+    | val h => cases h
+  | retOutMemRefused _ hd => exact nomatch hd
 
 /-- `ptrSh` with only its first byte a fragment of the pointer to block 2
 (see `Mem.WordReach`). -/
@@ -368,7 +484,7 @@ def fragSh : Block := { ptrSh with contents := fun i => if i = 0 then .frag (.bl
 /-- `mSh` with `fragSh` in place of `ptrSh`. -/
 def mFr : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some oneBlk
-      else none, next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+      else none, next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mFr_no_reveal : ¬ ∃ m' a, mFr.Reveal 2 m' a := by
   rintro ⟨m', a, h⟩
@@ -418,7 +534,7 @@ theorem mFr_may_read (v : BitVec 8) : Mem.ByteMayRead mFr (.frag (.blk 2 0) 0) v
 comparison on a block other than the fragment's. -/
 def mFrU : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some oneBlk
-      else if b = 3 then some oneBlk else none, next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
+      else if b = 3 then some oneBlk else none, next := 4, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false, constraints := [⟨.blk 3 0, .addr (BitVec.ofNat 64 (2 ^ 48)), true⟩] }
 
 /-- See `Mem.ByteMayRead` (mutant `rf-bytemayread-own`). -/
@@ -660,24 +776,24 @@ Fixture `mRc` (see its blocks). -/
 
 def rcL : Block :=
   { size := 7, align := 1, contents := fun _ => .undef, alive := true, addr := some 1, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes 7) }
+    born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes 7) }
 
 def rcH : Block :=
   { size := Mem.addrBound - 16, align := 1, contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0,
-    alive := true, addr := some 16, exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 16)) }
+    alive := true, addr := some 16, exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 16)) }
 
 def rcX : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk 3 0) i, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 dPtr }
+    exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := LDeep.declTy 0 dPtr }
 
 def rcY : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 dLong }
+    born := 0, died := none, kind := .object true, owner := .unit, ty := LDeep.declTy 0 dLong }
 
 def mRc : Mem :=
   { blocks := fun b => if b = 0 then some rcL else if b = 1 then some rcH else if b = 2 then some rcX
       else if b = 3 then some rcY else none,
-    next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 4, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `x` and `y` both need `[8, 16)`: no bounded placement. -/
 theorem rc_unbounded : ¬ ∃ pl, Mem.Consistent mRc pl ∧ Mem.Bounded mRc pl := by
@@ -866,7 +982,7 @@ def fragOob : Block := { ptrSh with contents := fun i => if i = 0 then .frag (.b
 
 def mOob : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragOob else if b = 2 then some oneBlk
-      else none, next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+      else none, next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The fragment of `fragOob` has no `ExposeFrags` (see `PtrToInt`). -/
 theorem mOob_no_expose : ¬ ∃ m₁, mOob.ExposeFrags [.frag (.blk 2 2) 0] m₁ := by
@@ -912,7 +1028,7 @@ def alBlk : Block := { oneBlk with size := 8, align := 8, ty := LDeep.declTy 0 d
 /-- `mFr` with `alBlk` as block 2. -/
 def mFr8 : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some alBlk
-      else none, next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+      else none, next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The byte `mFr8` shares at `2 ^ 47 - 8`. -/
 theorem fr8_sharedAt {b : BlockId} {blk : Block} {base : Nat}
@@ -970,10 +1086,10 @@ theorem env_read_expose_wrong_byte (log : List Event) (c : ExprCont) (k : Cont) 
 /-- A shared byte holding the integer 7, at 1. -/
 def intSh : Block :=
   { size := 1, align := 1, contents := fun _ => .int 7, alive := true, addr := some 1, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 dChar }
+    born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 dChar }
 
 def mInt : Mem :=
-  { blocks := fun b => if b = 0 then some intSh else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
+  { blocks := fun b => if b = 0 then some intSh else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false }
 
 /-- **This `envStep` read of `mInt` is not `.wrong`** (see
@@ -996,28 +1112,28 @@ Fixture `mCh` (see its blocks). -/
 
 def chL : Block :=
   { size := 7, align := 1, contents := fun _ => .undef, alive := true, addr := some 1, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes 7) }
+    born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes 7) }
 
 def chH : Block :=
   { size := Mem.addrBound - 24, align := 1, contents := fun _ => .undef, alive := true, addr := some 24,
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 24)) }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 24)) }
 
 def chX : Block :=
   { size := 8, align := 1, contents := fun i => .frag (.blk 3 0) i, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes 8) }
+    exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes 8) }
 
 def chY : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 dLong }
+    born := 0, died := none, kind := .object true, owner := .unit, ty := LDeep.declTy 0 dLong }
 
 def chZ : Block :=
   { size := 16, align := 16, contents := fun _ => .undef, alive := false, addr := none, exposed := false,
-    born := 0, died := some 1, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 dLdbl }
+    born := 0, died := some 1, kind := .object true, owner := .unit, ty := LDeep.declTy 0 dLdbl }
 
 def mCh : Mem :=
   { blocks := fun b => if b = 0 then some chL else if b = 1 then some chH else if b = 2 then some chX
       else if b = 3 then some chY else if b = 4 then some chZ else none,
-    next := 5, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 5, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The value returned: `&x`. -/
 def vCh : Val := .ptr (.blk 2 0)
@@ -1136,7 +1252,7 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
       · show Mem.Consistent mCh plBad; ch_cases
   have hr8 := ch_toAbi 8 (hv 8 (.inl rfl))
   -- The closure after `x` went to 8: share `x`, then `y` at 16.
-  -- Its result's one shared fragment points to the live `y`: nothing to resolve.
+  -- Its result's one shared fragment points to `y`, which has its address 16.
   have hcl : ∃ m₃, (chExposed 8).ExposeClosure [vCh] m₃ ∧ m₃.SharedResolved := by
     refine ⟨_, .step (.mk (b := 2) ⟨⟨_, rfl, rfl⟩, .inr (.inl ⟨vCh, List.mem_singleton_self _, .inl ⟨0, rfl⟩⟩)⟩ rfl rfl
       (.mk (.known rfl rfl rfl) rfl)) (.step (.mk (b := 3) (blk := chY) ?_ rfl rfl
@@ -1153,13 +1269,13 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
         | rfl
         | (obtain ⟨blk', hb', hal⟩ := hrb.1
            simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chZ] at hal)
-    · rintro p ⟨a, b, blk, base, i, ⟨hb, hal, -⟩, hc⟩ b' off blk' hn hb' hd
+    · rintro p ⟨a, b, blk, base, i, ⟨hb, hal, -⟩, hc⟩ b' off blk' hn hb'
       rcases b with _ | _ | _ | _ | _ | b <;> simp [chExposed, Mem.update, mCh] at hb <;> subst hb <;>
         simp [chL, chH, chX, chY, chZ] at hc hal
       obtain ⟨rfl, -⟩ := hc
       dsimp only [Mem.norm] at hn
       cases hn
-      simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chY] at hd
+      simp [chExposed, Mem.update, mCh] at hb'; subst hb'; rfl
   have hw : VerifiedCC.C.MInv mCh :=
     ⟨fun b hb => by
       rcases b with _ | _ | _ | _ | _ | b
@@ -1178,9 +1294,10 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
         show b ≠ 2 by omega, show b ≠ 3 by omega, show b ≠ 4 by omega]⟩
   have hnr : ¬ SemTests.L2.NoreturnFn actP.fn := by unfold Linked.NoreturnFn; decide
   cases h with
-  | retOutUB _ _ _ _ hno => exact hno ⟨_, _, hr8⟩
+  | retOutUB _ _ _ _ hno => exact hno ⟨_, _, _, ToAbiRet.withAddrs_none hr8⟩
   | retNoreturnUB hn => exact hnr hn
-  | retOutShareUB _ _ _ _ hno => exact hno ⟨_, _, _, hr8, by simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec.1⟩
+  | retOutShareUB _ _ _ _ hno =>
+    exact hno ⟨_, _, _, _, ToAbiRet.withAddrs_none hr8, by simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec.1⟩
   | retOutMemShareUB _ hd => cases hd
 
 end VerifiedCC.C.SemTestsDeep

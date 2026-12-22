@@ -71,9 +71,9 @@ theorem snapOK_of_snapAt {FL : FlatLayout} {gs : List Cfg.Unit} {ta : TA} {m : M
           | nil => simp [stackReserved] at hr'
           | cons fr rest =>
             have hf := hg.2.1
-            have := hf.lo
+            have := hf.lo; have := hf.sp_eq
             unfold OutStack at h
-            simp only [stkSp, FAct.sp, frameBase] at hrg
+            simp only [stkSp, frameBase] at hrg
             omega
       rw [this]; rfl
     · have := (CallStep.stk_avoid hst hg.2 b h blk base hb hta).2 (x - base) (by omega)

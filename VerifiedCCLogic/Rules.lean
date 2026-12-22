@@ -70,8 +70,8 @@ theorem allocLocals_det {a m xs a₁ m₁ bs₁ a₂ m₂ bs₂} (h₁ : AllocLo
 theorem allocLocals_one {a m x a' m' bs} (h : AllocLocals L a m [x] a' m' bs) :
     ∃ lv n, a.localVar x = some lv ∧ objSize L.target (L.comps a.unit) lv.type.ty = some n ∧
       a' = a.bind x m.next ∧ bs = [m.next] ∧
-      m' = (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type)
-        (localKind lv.type) .unit (regLikeIn a.body lv)).1 := by
+      m' = (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type)
+        (.object true) .unit (regLikeIn a.body lv)).1 := by
   cases h with
   | cons hlv hn _ h' => cases h'; exact ⟨_, _, hlv, hn, rfl, rfl, rfl⟩
 
@@ -283,6 +283,14 @@ theorem exec_nullFor {c : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk 
     (h : Exec L E log Q (.stmt (.for c none body i) k a stk m)) :
     Exec L E log Q (.stmt .null (.loopFor c none body i k) a stk m) :=
   Exec.det .nullFor (by intro l s hs; cases hs <;> simp_all) h
+
+/-- **`break`** (C17 6.8.6.3): execution continues after the innermost
+enclosing loop or `switch` (`Cont.breakOut`), the blocks of the scopes it
+leaves freed. -/
+theorem exec_break {k k' : Cont} {bs : List BlockId} {a stk m} (hb : k.breakOut = some (bs, k'))
+    (h : Exec L E log Q (.stmt .null k' a stk (m.freeAll bs))) :
+    Exec L E log Q (.stmt .break k a stk m) :=
+  Exec.det (.breakS hb) (by intro l s hs; cases hs; simp_all) h
 
 /-- **A `for` loop cut at its test**, as `exec_loop` cuts a `while`. -/
 theorem exec_loopFor {c : Option Ast.Expr} {st : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk}

@@ -411,6 +411,35 @@ theorem copyPieces_reads (w : Bits) (rd rs : VReg) {H : List VReg} (hd : rd ∈ 
       Instr.defs, hd], ?_⟩
     exact readsOK_mono (fun r hr => by simp [Instr.defs, hr]) (copyPieces_reads w rd rs hd hs (o + w.bytes) (j + 1) q)
 
+/-- The padding's zero stores write no register. -/
+theorem zeroTile_defs (rd : VReg) (pad : List Nat) : ∀ i ∈ (zeroTile rd pad).map (·.val), i.defs = [] := by
+  intro i hi
+  simp only [zeroTile, List.map_map, List.mem_map, Function.comp, sx] at hi
+  obtain ⟨o, -, rfl⟩ := hi
+  rfl
+
+theorem zeroTile_flatDefs (rd : VReg) (pad : List Nat) : ((zeroTile rd pad).map (·.val)).flatMap Instr.defs = [] :=
+  List.flatMap_eq_nil_iff.2 (zeroTile_defs rd pad)
+
+/-- The padding's zero stores read only `rd`. -/
+theorem zeroTile_reads {rd : VReg} {H : List VReg} (hd : rd ∈ H) :
+    ∀ pad, ReadsOK H ((zeroTile rd pad).map (·.val))
+  | [] => trivial
+  | o :: os => by
+    have h := zeroTile_reads (H := H) hd os
+    simp only [zeroTile, List.map_cons, sx] at h ⊢
+    exact ⟨by simp [Instr.uses, Opnd.vregs, Addr.vregs, hd],
+      readsOK_mono (fun r hr => by simp [Instr.defs, hr]) h⟩
+
+/-- Appending code that writes no register keeps `WritesOK` with no destination. -/
+theorem writesOK_append_none {k k' : Nat} {is js : List Mx.Instr}
+    (hi : ∀ i ∈ is, ∀ r ∈ Mx.Instr.defs i, InScratch k k' r) (hj : ∀ j ∈ js, Mx.Instr.defs j = []) :
+    WritesOK k k' .none (is ++ js) :=
+  writesOK_none fun i h r hr => by
+    rcases List.mem_append.1 h with h | h
+    · exact hi i h r hr
+    · rw [hj i h] at hr; cases hr
+
 theorem copyCode_ssa : ScratchSsa (.copy .reg .reg) copyCode := by
   intro m hb k os hs d hd
   simp only [DestFor, Pat.defines, Bool.false_eq_true, ↓reduceIte] at hd; subst hd
@@ -425,29 +454,39 @@ theorem copyCode_ssa : ScratchSsa (.copy .reg .reg) copyCode := by
   · dsimp only
     exact {
       le := by omega
-      writes := fun r hr => by
-        simp [Instr.defs] at hr
+      writes := by
+        rw [List.map_append]
+        refine writesOK_append_none (fun i hi r hr => ?_) (zeroTile_defs _ _)
+        simp only [List.map_cons, List.map_nil, sx, List.mem_singleton] at hi
+        subst hi
+        simp only [Instr.defs, List.mem_singleton] at hr
         subst hr
-        exact .inl (inScratch_tmp (Nat.le_refl _) (by omega))
-      once := by simp [sx, Instr.defs]
-      reads := ⟨by simp [Instr.uses, Opnd.vregs], trivial⟩
+        exact inScratch_tmp (Nat.le_refl _) (by omega)
+      once := by
+        rw [List.map_append, List.flatMap_append, zeroTile_flatDefs, List.append_nil]
+        simp [sx, Instr.defs]
+      reads := by
+        rw [List.map_append]
+        exact readsOK_append ⟨by simp [Instr.uses, Opnd.vregs], trivial⟩ (zeroTile_reads hd _)
       out := rfl }
   · dsimp only
     exact {
       le := by omega
       writes := by
-        rw [List.map_append]
-        refine writesOK_none fun i hi => ?_
+        rw [List.map_append, List.map_append]
+        refine writesOK_append_none (fun i hi => ?_) (zeroTile_defs _ _)
         rcases List.mem_append.1 hi with hi | hi
         · exact copyPieces_writes .b64 ra rb 0 k _ (Nat.le_refl _) (by omega) i hi
         · exact copyPieces_writes .b8 ra rb _ _ _ (by omega) (by omega) i hi
       once := by
-        rw [List.map_append, List.flatMap_append, copyPieces_defs, copyPieces_defs, ← List.map_append,
+        rw [List.map_append, List.flatMap_append, zeroTile_flatDefs, List.append_nil,
+          List.map_append, List.flatMap_append, copyPieces_defs, copyPieces_defs, ← List.map_append,
           List.range'_append_1]
         exact (List.nodup_range' (step := 1)).map tmpReg fun a b hab he => hab (tmpReg_inj he)
       reads := by
-        rw [List.map_append]
-        exact readsOK_append (copyPieces_reads _ _ _ hd hs' _ _ _) (copyPieces_reads _ _ _ hd hs' _ _ _)
+        rw [List.map_append, List.map_append]
+        exact readsOK_append (readsOK_append (copyPieces_reads _ _ _ hd hs' _ _ _) (copyPieces_reads _ _ _ hd hs' _ _ _))
+          (zeroTile_reads hd _)
       out := rfl }
 
 /-! ### Never empty -/

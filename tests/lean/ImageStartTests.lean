@@ -36,8 +36,6 @@ selector `Main.StartBuild.envTyDecl` picks the complete declaration of an
 environment object declared as `int a[]` in one unit and `int a[2]` in
 another, in either order of the units, and `Main.StartBuild.envTy` gives its type:
 the type `InitBlock.objEnv` requires (`SemTestsR2.objEnv_complete_either_order`).
-With only the incomplete declaration (`SemTestsR2.LAI`) it falls back to
-that one (`envTy_incomplete_fallback`).
 
 `foreign_start_witness` (PR 21's fourth review): the same unit with a
 full `ImageStart` witness, `y` shared, exposed and revealed at its linked
@@ -97,14 +95,18 @@ theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := by
 /-- `main`'s block, at its link address. -/
 def bMain : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
+    born := 0, died := none, shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
-def mU : Mem := { blocks := fun b => if b = 0 then some bMain else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mU₀ : Mem := { blocks := fun b => if b = 0 then some bMain else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mU₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mU : Mem := { mU₀ with handoffViews := [mU₀.sharedView] }
 
 theorem mU_cases (b : BlockId) (blk : Block) (h : mU.blocks b = some blk) : b = 0 ∧ blk = bMain := by
   by_cases hb : b = 0
   · subst hb; exact ⟨rfl, (Option.some.inj h).symm⟩
-  · simp [mU, hb] at h
+  · simp [mU, mU₀, hb] at h
 
 theorem syms_U : (Main.srcOf .x86_64_linux unitsU).syms = [⟨none, "main"⟩] := unused_decl_ignored.1
 
@@ -116,17 +118,17 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
   have hfd : (Main.srcOf .x86_64_linux unitsU).funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
   have hst : (Main.srcOf .x86_64_linux unitsU).strs = [] := rfl
   refine ⟨by rw [syms_U, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
-    ⟨fun _ => 0x401000, ?_, ?_, by simp [mU]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
+    ⟨fun _ => 0x401000, ?_, ?_, by simp [mU, mU₀]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
-    revert hb; simp only [mU]; intro hb; repeat' split at hb
+    revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
-    revert hb; simp only [mU]; intro hb; repeat' split at hb
+    revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [syms_U] at h
     match b, h with
-    | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [syms_U, hst] at h₁
     have : mU.next = 1 := rfl
@@ -274,13 +276,13 @@ theorem pins_AB : (Main.pins .x86_64_linux unitsAB abL).map (fun c => (c.p, c.q,
 /-- An unrevealed `int` block, the one `mAB` gives `a` and `b`. -/
 def blkI : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    born := 0, died := none, kind := .object true, owner := .unit,
     ty := .declared { target := .x86_64_linux, unit := 0, comps := unitAB.composites, enums := unitAB.enums, type := intTy } }
 
 /-- Two unrevealed `int` blocks, `a`'s and `b`'s (both `blkI`). `mAB`
 has these two only, no block for `main`: it is a placement fixture, not
 a startup memory. -/
-def mAB : Mem := { blocks := fun b => if b < 2 then some blkI else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mAB : Mem := { blocks := fun b => if b < 2 then some blkI else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Without the image's placement, `b` may be right after `a` or apart. -/
 theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) true ∧ Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) false := by
@@ -433,7 +435,7 @@ hold those bytes as integers: with `5` it matches, with `6` it does not. -/
 
 /-- `y`, read. -/
 def yRead : LeanCFrontend.Ast.Expr :=
-  ex (.conv .lvalue (.mk (.var (.global "y")) intTy .lvalue default) false false)
+  ex (.conv .lvalue (.mk (.var (.global "y")) intTy .lvalue default) false false [])
 
 def unitY : LeanCFrontend.Ast.Program where
   target := "x86_64-linux"
@@ -454,9 +456,9 @@ theorem statics_Y : (Main.srcOf .x86_64_linux unitsY).statics = [⟨none, "y"⟩
 memory. -/
 def bY (b0 : BitVec 8) : Block :=
   { size := 4, align := 4, contents := fun i => if i = 0 then .int b0 else .int 0, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := (Main.srcOf LeanCFrontend.Target.x86_64_linux unitsY).declTy 0 (gv "y" .external .declaration).type }
+    exposed := false, born := 0, died := none, shared := true, kind := .object true, owner := .env, ty := (Main.srcOf LeanCFrontend.Target.x86_64_linux unitsY).declTy 0 (gv "y" .external .declaration).type }
 
-def mY (b0 : BitVec 8) : Mem := { blocks := fun b => if b = 0 then some (bY b0) else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mY (b0 : BitVec 8) : Mem := { blocks := fun b => if b = 0 then some (bY b0) else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem addr_y : Target.Open.addrNat (Target.ImageTests.yL 4 0) "y" = some 0x403100 := by
   decide +kernel
@@ -497,10 +499,14 @@ def bYr (b0 : BitVec 8) : Block := { bY b0 with addr := some 0x403100, exposed :
 /-- `main`'s block, at its link address in `yL`. -/
 def bMainY : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
+    born := 0, died := none, shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
-def mYr (b0 : BitVec 8) : Mem :=
-  { blocks := fun b => if b = 0 then some (bYr b0) else if b = 1 then some bMainY else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mYr₀ (b0 : BitVec 8) : Mem :=
+  { blocks := fun b => if b = 0 then some (bYr b0) else if b = 1 then some bMainY else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mYr₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mYr (b0 : BitVec 8) : Mem := { mYr₀ b0 with handoffViews := [(mYr₀ b0).sharedView] }
 
 theorem mYr_cases (b0 : BitVec 8) (b : BlockId) (blk : Block) (h : (mYr b0).blocks b = some blk) :
     (b = 0 ∧ blk = bYr b0) ∨ (b = 1 ∧ blk = bMainY) := by
@@ -508,7 +514,7 @@ theorem mYr_cases (b0 : BitVec 8) (b : BlockId) (blk : Block) (h : (mYr b0).bloc
   · subst h0; exact .inl ⟨rfl, (Option.some.inj h).symm⟩
   · by_cases h1 : b = 1
     · subst h1; exact .inr ⟨rfl, (Option.some.inj h).symm⟩
-    · simp [mYr, h0, h1] at h
+    · simp [mYr, mYr₀, h0, h1] at h
 
 theorem unitsY_wf : (Main.srcOf .x86_64_linux unitsY).WF := Driver.CLinkCheck.wfCheck_sound (by decide +kernel)
 
@@ -524,24 +530,23 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
   have hst : (Main.srcOf .x86_64_linux unitsY).strs = [] := rfl
   refine ⟨by rw [syms_Y, hst]; exact Nat.le_refl 2, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h,
     fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb ho _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
-    ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
+    ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr, mYr₀]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
-    revert hb; simp only [mYr]; intro hb; repeat' split at hb
+    revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
-    revert hb; simp only [mYr]; intro hb; repeat' split at hb
+    revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [syms_Y] at h
     match b, h with
     | 0, h =>
       cases h
-      refine ⟨bYr b0, rfl, .objEnv (by rw [hod]; exact List.mem_singleton_self _) hdf ?_ ?_ rfl ?_ rfl rfl
-        (by show 0 < 4; decide) (by rw [hod]; rfl) ⟨_, by rw [hod]; exact List.mem_singleton_self _, rfl, .inl (by decide)⟩, rfl, rfl, rfl⟩
+      refine ⟨bYr b0, rfl, .objEnv (by rw [hod]; exact List.mem_singleton_self _) hdf ?_ rfl ?_ rfl rfl
+        (by show 0 < 4; decide) ⟨_, by rw [hod]; exact List.mem_singleton_self _, rfl, by decide⟩, rfl, rfl, rfl⟩
       · intro d hd n hn; rw [hod, List.mem_singleton] at hd; subst hd; cases hn; rfl
-      · intro d hd e n he; rw [hod, List.mem_singleton] at hd; subst hd; cases he
       · intro d hd; rw [hod, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
-    | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
   · rw [syms_Y, hst] at h₁
     have : (mYr b0).next = 2 := rfl
@@ -649,16 +654,5 @@ theorem envTy_complete_either_order :
   refine ⟨h1, by simp only [Main.StartBuild.envTy, h1], ?_, h2, by simp only [Main.StartBuild.envTy, h2], ?_⟩
   · simp only [Main.StartBuild.envTy, h1]; simp [Linked.declTy, gAI, gAC]
   · simp only [Main.StartBuild.envTy, h2]; simp [Linked.declTy, gAI, gAC]
-
-open VerifiedCC.C.SemTestsR2 in
-/-- **With no complete declaration, the first one's type**: `LAI`'s only
-declaration of `a`, `int a[]`, is selected (the selector's fallback,
-`InitBlock.objEnv`'s second alternative), and the block's declared type
-is its type, not `.unknown`. -/
-theorem envTy_incomplete_fallback :
-    Main.StartBuild.envTyDecl LAI ⟨none, "a"⟩ = some (0, gAI) ∧
-      Main.StartBuild.envTy LAI ⟨none, "a"⟩ = LAI.declTy 0 gAI.type := by
-  have h : Main.StartBuild.envTyDecl LAI ⟨none, "a"⟩ = some (0, gAI) := rfl
-  exact ⟨h, by simp only [Main.StartBuild.envTy, h]⟩
 
 end ImageStartTests

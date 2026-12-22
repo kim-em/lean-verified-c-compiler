@@ -55,7 +55,7 @@ variable (log : List Event)
 /-- The temporary, at 4096: 24 bytes, aligned to 8, the unit's. -/
 def tmpBlk : Block :=
   { size := 24, align := 8, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, shared := true, kind := .object true, owner := .unit, volatile := [], ty := .unknown }
+    died := none, shared := true, kind := .object true, owner := .unit, ty := .unknown }
 
 /-- `s` and the temporary. -/
 def mT : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some tmpBlk else none
@@ -247,7 +247,7 @@ theorem noreturn_mem_agg_not_ub (bs : List (BitVec 8)) :
 
 /-- The temporary `CallStep.externalMem` allocates is the unit's. -/
 theorem temp_owner_unit (m : Mem) (n al : Nat) (t : DeclTy) :
-    ∃ blk, (m.alloc n al t [] (.object true) .unit false).1.blocks (m.alloc n al t [] (.object true) .unit false).2 = some blk ∧
+    ∃ blk, (m.alloc n al t (.object true) .unit false).1.blocks (m.alloc n al t (.object true) .unit false).2 = some blk ∧
       blk.owner = .unit := by
   simp [Mem.alloc, Mem.update]
 
@@ -272,7 +272,7 @@ rest of the address space. -/
 def wallBlk : Block :=
   { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
     exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .unit,
-    volatile := [], ty := .unknown }
+    ty := .unknown }
 
 /-- **No address fits a temporary beside `wall`**: a fresh block of
 positive size overlaps it wherever it is put (`Mem.ValidAddr`), so its
@@ -280,9 +280,9 @@ address cannot be converted (`ToAbi.ptr`, `Mem.PtrToInt`). -/
 theorem temp_unplaceable {m : Mem} {w : BlockId} (hw : m.blocks w = some wallBlk) (hne : w ≠ m.next)
     {n : Nat} (hn : 0 < n) (al : Nat) (t : DeclTy) (T : Target) (cs : Array Composite) (es : Array EnumInfo)
     (q : QualType) :
-    ¬ ∃ m₄ r₀ m₅, ToAbi T cs es (m.alloc n al t [] (.object true) .unit false).1 (.pointer q)
-        (.ptr (.blk (m.alloc n al t [] (.object true) .unit false).2 0)) m₄ r₀ ∧
-      m₄.ExposeClosure [.ptr (.blk (m.alloc n al t [] (.object true) .unit false).2 0)] m₅ := by
+    ¬ ∃ m₄ r₀ m₅, ToAbi T cs es (m.alloc n al t (.object true) .unit false).1 (.pointer q)
+        (.ptr (.blk (m.alloc n al t (.object true) .unit false).2 0)) m₄ r₀ ∧
+      m₄.ExposeClosure [.ptr (.blk (m.alloc n al t (.object true) .unit false).2 0)] m₅ := by
   rintro ⟨m₄, r₀, m₅, hta, -⟩
   cases hta with
   | ptr _ hpi =>
@@ -296,7 +296,7 @@ theorem temp_unplaceable {m : Mem} {w : BlockId} (hw : m.blocks w = some wallBlk
           simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb'
           subst hb'
           obtain ⟨-, hpos, hle, hdis, -⟩ := hv
-          have hw' : (m.alloc n al t [] (.object true) .unit false).1.blocks w = some wallBlk := by
+          have hw' : (m.alloc n al t (.object true) .unit false).1.blocks w = some wallBlk := by
             simp [Mem.alloc, Mem.update, hne, hw]
           have hab : Mem.addrBound = 140737488355328 := rfl
           rcases hdis w wallBlk 1 hne hw' rfl trivial with h | h <;> simp [wallBlk, hab] at h hle <;> omega

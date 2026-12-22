@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.MatchFull
+import VerifiedCC.Proof.Lower.VolAccess
 
 /-!
 # Step lemmas: a node's own instruction
@@ -46,16 +47,20 @@ theorem CU.agree {k : C.RExpr} {r : Option AExpr} {hi : Nat} (h : CU L a G ρ k 
 theorem Wrongs.of_nored {x : C.RExpr} (hs : C.RedInSlice L.target x) (hn : ¬ ∃ r' m', C.Red ⟨L, a⟩ x m r' m') :
     Wrongs L a x m := ⟨fun x => x, x, m, IsCtx.id, .refl, .inl (.inl ⟨hs, hn⟩)⟩
 
+/-- An undefined redex goes wrong. -/
+theorem Wrongs.of_ub {x : C.RExpr} (h : C.RedUB ⟨L, a⟩ x m) : Wrongs L a x m :=
+  ⟨fun x => x, x, m, IsCtx.id, .refl, .inl (.inr h)⟩
+
 /-! ### Integer conversions -/
 
 /-- **An integer conversion**: the lowered `set` of `conv v` is C's
 `Conv.int`. -/
-theorem step_convInt {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
+theorem step_convInt {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} {m' : C.Mem} {T : Target} (hT : L.target = T) (hck : IntConv ck)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂) (hs : styOf? T (.int k₂) = some (.int w' s'))
+    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂) (hs : styOf? T (.int k₂) = some (.int w' s'))
     (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
-    m' = m ∧ CU L a G ρ' (.op (.conv ck e cf fe) ty [k]) m (some ⟨.int w' s', .temp ⟨n₁⟩⟩) := by
+    m' = m ∧ CU L a G ρ' (.op (.conv ck e cf fe rp) ty [k]) m (some ⟨.int w' s', .temp ⟨n₁⟩⟩) := by
   cases h with
   | @set _ _ _ val _ he =>
     refine ⟨rfl, ?_⟩
@@ -83,12 +88,12 @@ theorem step_convInt {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualTyp
 
 /-- An integer conversion with no lowered step: the operand is no
 integer, and C's conversion has no rule either. -/
-theorem step_convInt_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
+theorem step_convInt_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} (hck : IntConv ck)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂)
+    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂)
     (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
-    Wrongs L a (.op (.conv ck e cf fe) ty [k]) m := by
+    Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
   rcases hk with ⟨x, fp, hs, hx⟩ | hw
   · refine Wrongs.pre (hs.ctx (isCtx_one _ _)) (Wrongs.of_nored (inSlice1 rfl hn) ?_)
     rintro ⟨r', m', hred⟩

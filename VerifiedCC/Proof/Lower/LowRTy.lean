@@ -5,6 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Code
 import VerifiedCC.Proof.Lower.BitOps
+import VerifiedCC.Proof.Lower.VolTyped
+import VerifiedCC.Proof.Lower.SliceV
 
 /-!
 # The result type of a lowered expression
@@ -53,13 +55,13 @@ theorem slice_voidTy {q : QualType} (h : q.ty = .void) : Slice.QualType.slice? q
   simp [Slice.QualType.slice?, Slice.CType.slice?]
 
 /-- The lowered result type of a function type, from its slice result
-type. -/
-theorem sigOf?_ret {f : FunType} {sig : Sig} {τ : Ty} (h : sigOf? Target.x86_64_linux f = some sig)
-    (hτ : Slice.QualType.slice? f.ret = some τ) : sig.ret = some (sty τ) := by
-  have hs := styOf?_slice hτ
-  obtain ⟨t, qs, w, hq, -, ht⟩ := slice_ty hτ
+type at the flag `vol`. -/
+theorem sigOf?_retAt {vo : Bool} {f : FunType} {sig : Sig} {τ : Ty} (h : sigOf? Target.x86_64_linux f = some sig)
+    (hτ : Slice.QualType.sliceAt? vo f.ret = some τ) : sig.ret = some (sty τ) := by
+  have hs := styOf?_sliceAt hτ
+  obtain ⟨t, qs, w, hq, hsh⟩ := sliceAt_shape hτ
   have hv : f.ret.ty ≠ .void := by
-    rw [hq]; rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp [QualType.ty]
+    rw [hq]; rcases hsh with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp [QualType.ty]
   unfold sigOf? at h
   cases hm : f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty) with
   | none => rw [hm] at h; cases h
@@ -72,6 +74,13 @@ theorem sigOf?_ret {f : FunType} {sig : Sig} {τ : Ty} (h : sigOf? Target.x86_64
          · rename_i hvoid; exact absurd hvoid hv
          · rw [hs] at h; cases h; rfl)
 
+/-- The lowered result type of a function type, from its slice result
+type. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem sigOf?_ret {f : FunType} {sig : Sig} {τ : Ty} (h : sigOf? Target.x86_64_linux f = some sig)
+    (hτ : Slice.QualType.slice? f.ret = some τ) : sig.ret = some (sty τ) :=
+  sigOf?_retAt (vo := false) h hτ
+
 theorem valOk_int_of {e : Ast.Expr} {w s} {v : Expr (.int w s)} (hi : Typed.isInt e = true)
     (h : ValOk e.ty (some ⟨.int w s, v⟩)) : w = .b32 ∧ s = true := by
   obtain ⟨_, hv, ht⟩ := h _ (int_of hi)
@@ -82,49 +91,74 @@ theorem valOk_retag {ty : QualType} {t : Sty} {x y : Expr t} (h : ValOk ty (some
     ValOk ty (some ⟨t, y⟩) :=
   valOk_some fun τ hτ => by obtain ⟨_, hv, ht⟩ := h τ hτ; cases hv; exact ht
 
-/-- **The result type of a lowered expression** of `Typed` is the
-lowered type of its slice type. -/
-theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
-    ∀ (e : Ast.Expr) {n code r n'}, LowR X e n code r n' → Typed.expr Y e = true → ValOk e.ty r
+/-- **The result type of a lowered expression** of `Typed` at the flag
+`vol` is the lowered type of its slice type at the flag (`ValOkAt`); a
+volatile access's (`vload`, `vassign`, ...) as its ordinary twin's. -/
+theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {vo : Bool} :
+    ∀ (e : Ast.Expr) {n code r n'}, LowR X e n code r n' → Typed.expr Y e false false vo = true → ValOkAt vo e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
     simp only [Typed.expr] at ht
-    change ValOk ty r
+    change ValOkAt vo ty r
     cases h with
-    | intConst hs => exact valOk_styOf (hT ▸ hs) _
-    | sizeofType hs => exact valOk_styOf (hT ▸ hs) _
-    | alignofType hs => exact valOk_styOf (hT ▸ hs) _
-    | load _ hs _ => exact valOk_styOf (hT ▸ hs) _
+    | vload _ hs _ _ _ => exact valOkAt_styOf (hT ▸ hs) _
+    | @vassign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ _ =>
+      simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+      rcases ht.2 with ht | ha
+      · exact valOkAt_congr ht.2 (valOkAt_styOf (hT ▸ hs) _)
+      · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
+        rw [hk, styOf?_comp] at hs; cases hs
+    | vcompound _ _ hs _ _ _ _ _ =>
+      simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      exact valOkAt_congr ht.1.2 (valOkAt_styOf (hT ▸ hs) _)
+    | vptrCompound _ _ _ _ _ _ =>
+      simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      obtain ⟨τ, hτ⟩ := ptrAt_of ht.1.1.1.1.2
+      exact valOkAt_ptrTy ⟨τ, ht.1.2.trans hτ⟩ _
+    | @vincDec _ pre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ _ =>
+      simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      have hc := ht.2.1
+      cases pre <;> exact valOkAt_congr hc (valOkAt_styOf (hT ▸ hs) _)
+    | vptrIncDec _ _ _ _ =>
+      simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      obtain ⟨τ, hτ⟩ := ptrAt_of ht.1.2
+      exact valOkAt_ptrTy ⟨τ, ht.2.trans hτ⟩ _
+    | intConst hs => exact valOkAt_styOf (hT ▸ hs) _
+    | sizeofType hs => exact valOkAt_styOf (hT ▸ hs) _
+    | alignofType hs => exact valOkAt_styOf (hT ▸ hs) _
+    | load _ hs _ => exact valOkAt_styOf (hT ▸ hs) _
     | arrayDecay _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
-    | funDecay _ => simp [Typed.node', Typed.intConv] at ht
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptr ht.2 _
+    | funDecay _ =>
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_fnPtr ht.1.2 _
     | toVoid _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_none (slice_void ht.2)
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_none (sliceAt_void ht.2)
     | nullPtr _ _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn ht.2 _
     | nullKeep _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn ht.2 _
     | ptrPtr _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht
-      rcases Bool.or_eq_true_iff.1 ht.2 with h' | h'
-      · exact valOk_ptr h' _
-      · exact valOk_voidPtr h' _
-    | memcpyLen hv => exact valOk_sty (τ := .int .ulong) (memcpyLen_spec hv).1 _
+      rcases ptrConvTy_of ht.2 with h' | h' | h'
+      · exact valOkAt_ptr h' _
+      · exact valOkAt_voidPtr h' _
+      · exact valOkAt_fnPtr h' _
+    | memcpyLen hv => exact valOkAt_sty (τ := .int .ulong) (sliceAt_of_slice (memcpyLen_spec hv).1) _
     | memcpy _ _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht
-      exact valOk_voidPtr ht.2 _
-    | ptrToInt _ hs => exact valOk_styOf (hT ▸ hs) _
+      exact valOkAt_voidPtr ht.2 _
+    | ptrToInt _ hs => exact valOkAt_styOf (hT ▸ hs) _
     | intToPtr _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
-    | convInt _ _ hs => exact valOk_styOf (hT ▸ hs) _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptr ht.2 _
+    | convInt _ _ hs => exact valOkAt_styOf (hT ▸ hs) _
     | convPtr hk _ hs =>
-      exact valOk_styOf (hT ▸ hs) _
+      exact valOkAt_styOf (hT ▸ hs) _
     | @unary _ op k e _ _ _ _ _ w s v _ he _ =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-      exact valOk_retag (valOk_congr ht.2 (lowR_valOk hT e he ht.1.1.2))
+      exact valOkAt_retag (valOkAt_congr ht.2 (lowR_valOkAt hT e he ht.1.1.2))
     | @builtin _ b e _ _ _ _ _ w s v _ r _ _ he hr =>
       simp only [Typed.node', Bool.and_eq_true] at ht
       obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
-      have hv := lowR_valOk hT e he ht.1
+      have hv := lowR_valOkAt hT e he ht.1
       have hb := ht.2
       rw [hk] at hb
       obtain ⟨-, -, hres⟩ := bitBuiltinOk_spec hb
@@ -133,84 +167,91 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       cases hv'
       simp only [sty, Sty.int.injEq] at hs
       obtain ⟨rfl, rfl⟩ := hs
-      exact valOk_some fun τ hτ => by rw [h1, hres τ hτ]
+      exact valOkAt_some fun τ hτ => by rw [h1, hres τ hτ]
     | unreachable =>
       simp only [Typed.node', Bool.and_eq_true] at ht
       obtain ⟨hb, hv⟩ := ht
-      exact valOk_none (slice_void hv)
+      exact valOkAt_none (sliceAt_void hv)
     | trap =>
       simp only [Typed.node', Bool.and_eq_true] at ht
       obtain ⟨hb, hv⟩ := ht
-      exact valOk_none (slice_void hv)
+      exact valOkAt_none (sliceAt_void hv)
     | overflow =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_bool ht.2 _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_bool ht.2 _
     | logNot _ _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_int ht.2 _
     | toBool _ _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_bool ht.2 _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_bool ht.2 _
     | @arith _ op k a b _ _ _ _ _ va _ _ _ _ _ _ ha _ _ har =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       cases har <;>
-      · exact valOk_retag (valOk_congr ht.2 (lowR_valOk hT a ha ht.1.1.1.1.2))
+      · exact valOkAt_retag (valOkAt_congr ht.2 (lowR_valOkAt hT a ha ht.1.1.1.1.2))
     | cmpPtr _ _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_int ht.2 _
     | @cmpInt _ _ k _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hk _ _ =>
       cases k with
       | pointer => exact absurd rfl hk
-      | _ => simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
+      | _ => simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_int ht.2 _
     | ptrAdd _ _ _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.1.2 _
-    | ptrDiff _ _ hs => exact valOk_styOf (hT ▸ hs) _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptr ht.1.2 _
+    | ptrDiff _ _ hs => exact valOkAt_styOf (hT ▸ hs) _
     | logAnd _ _ _ _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_int ht.2 _
     | logOr _ _ _ _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
-    | condVoid hv _ _ _ _ => exact valOk_none (slice_voidTy hv)
-    | condVal _ _ _ hs _ _ => exact valOk_styOf (hT ▸ hs) _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_int ht.2 _
+    | condVoid hv _ _ _ _ => exact valOkAt_none (sliceAt_voidTy hv)
+    | condVal _ _ _ hs _ _ => exact valOkAt_styOf (hT ▸ hs) _
     | @comma _ a b _ _ _ _ _ _ _ _ _ _ _ hb =>
       simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
       rcases ht.2 with hv | ⟨_, hs⟩
-      · exact fun τ hτ => by rw [slice_void hv.1] at hτ; cases hτ
-      · exact valOk_congr hs.symm (lowR_valOk hT b hb ht.1.2)
+      · exact fun τ hτ => by rw [sliceAt_void hv.1] at hτ; cases hτ
+      · exact valOkAt_congr hs.symm (lowR_valOkAt hT b hb ht.1.2)
     | addrOf _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn (addrOf_ty ht.2) _
     | @assign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs =>
       simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
       rcases ht.2 with ht | ha
-      · exact valOk_congr ht.2 (valOk_styOf (hT ▸ hs) _)
-      · obtain ⟨_, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
+      · exact valOkAt_congr ht.2 (valOkAt_styOf (hT ▸ hs) _)
+      · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
         rw [hk, styOf?_comp] at hs; cases hs
     | assignAgg _ hk _ _ _ =>
       simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at ht
-      obtain ⟨_, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec (ht.2.resolve_left fun h => by
-        obtain ⟨τ, hτ⟩ := scalar_of h.1.1.1
-        rw [slice_comp hk] at hτ; cases hτ)
-      exact valOk_none (slice_comp hty)
+      obtain ⟨_, _, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec (ht.2.resolve_left fun h => by
+        obtain ⟨τ, hτ⟩ := scalarAt_of h.1.1.1
+        rw [sliceAt_comp hk] at hτ; cases hτ)
+      exact valOkAt_none (sliceAt_comp hty)
     | compound _ _ hs =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-      exact valOk_congr ht.1.2 (valOk_styOf (hT ▸ hs) _)
+      exact valOkAt_congr ht.1.2 (valOkAt_styOf (hT ▸ hs) _)
     | ptrCompound _ _ _ _ =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-      obtain ⟨τ, hτ⟩ := ptr_of ht.1.1.1.1.2
-      exact valOk_sty (ht.1.2.trans hτ) _
+      obtain ⟨τ, hτ⟩ := ptrAt_of ht.1.1.1.1.2
+      exact valOkAt_sty (ht.1.2.trans hτ) _
     | incDec _ hs =>
       rename_i pre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       have hc := ht.2.1
-      cases pre <;> exact valOk_congr hc (valOk_styOf (hT ▸ hs) _)
+      cases pre <;> exact valOkAt_congr hc (valOkAt_styOf (hT ▸ hs) _)
     | ptrIncDec _ _ =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-      obtain ⟨τ, hτ⟩ := ptr_of ht.1.2
-      exact valOk_sty (ht.2.trans hτ) _
+      obtain ⟨τ, hτ⟩ := ptrAt_of ht.1.2
+      exact valOkAt_sty (ht.2.trans hτ) _
     | callVoid _ _ hsig hr =>
       simp only [Typed.node', Typed.retMatches, Bool.and_eq_true, beq_iff_eq] at ht
       intro τ hτ
-      rw [sigOf?_ret (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
+      rw [sigOf?_retAt (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
     | callVal _ _ hsig hr =>
       simp only [Typed.node', Typed.retMatches, Bool.and_eq_true, beq_iff_eq] at ht
       intro τ hτ
-      rw [sigOf?_ret (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
+      rw [sigOf?_retAt (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
       exact ⟨_, rfl, rfl⟩
+
+/-- **The result type of a lowered expression** of `Typed` is the
+lowered type of its slice type (`lowR_valOkAt` at `vol := false`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (e : Ast.Expr) {n code r n'}
+    (h : LowR X e n code r n') (ht : Typed.expr Y e = true) : ValOk e.ty r :=
+  lowR_valOkAt (vo := false) hT e h ht
 
 /-! ### With the flag
 
@@ -337,23 +378,46 @@ theorem isSome_flt? {q : QualType} (h : (Slice.QualType.slice? q).isSome = true)
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
   exact slice_flt? hτ
 
-theorem qIsPtr_flt? {q : QualType} (h : Typed.qIsPtr q = true) : Slice.QualType.flt? q = none := by
-  unfold Typed.qIsPtr at h
-  split at h
-  · exact slice_flt? ‹_›
-  · cases h
+theorem flt?_sliceAt {vo : Bool} {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
+    Slice.QualType.sliceAt? vo q = none := by
+  cases hs : Slice.QualType.sliceAt? vo q with
+  | none => rfl
+  | some τ =>
+    have hk := flt?_ty h
+    obtain ⟨t, qs, w, rfl, ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩⟩ := sliceAt_shape hs <;> cases hk
 
-theorem qIsIntTy_flt? {q : QualType} (h : Typed.qIsIntTy q = true) : Slice.QualType.flt? q = none := by
-  unfold Typed.qIsIntTy at h
-  split at h
-  · exact slice_flt? ‹_›
-  · cases h
+theorem sliceAt_flt? {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    Slice.QualType.flt? q = none := by
+  cases hk : Slice.QualType.flt? q with
+  | none => rfl
+  | some k => rw [flt?_sliceAt hk] at h; cases h
 
-theorem qIsInt_flt? {q : QualType} (h : Typed.qIsInt q = true) : Slice.QualType.flt? q = none := by
-  simp only [Typed.qIsInt, beq_iff_eq] at h; exact slice_flt? h
+theorem isSomeAt_flt? {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
+    Slice.QualType.flt? q = none := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
+  exact sliceAt_flt? hτ
 
-theorem qIsBool_flt? {q : QualType} (h : Typed.qIsBool q = true) : Slice.QualType.flt? q = none := by
-  simp only [Typed.qIsBool, beq_iff_eq] at h; exact slice_flt? h
+theorem qIsPtr_flt? {vo : Bool} {q : QualType} (h : Typed.qIsPtr q vo = true) : Slice.QualType.flt? q = none := by
+  obtain ⟨_, h'⟩ := sliceAt_ptr h; exact sliceAt_flt? h'
+
+theorem qIsFnPtr_flt? {q : QualType} (h : Typed.qIsFnPtr q = true) : Slice.QualType.flt? q = none := by
+  unfold Typed.qIsFnPtr at h
+  cases hq : Slice.QualType.slice? q with
+  | none => rw [hq] at h; cases h
+  | some τ => exact slice_flt? hq
+
+theorem qIsPtrFn_flt? {vo : Bool} {q : QualType} (h : (Typed.qIsPtr q vo || Typed.qIsFnPtr q) = true) :
+    Slice.QualType.flt? q = none :=
+  (Bool.or_eq_true_iff.1 h).elim qIsPtr_flt? qIsFnPtr_flt?
+
+theorem qIsIntTy_flt? {vo : Bool} {q : QualType} (h : Typed.qIsIntTy q vo = true) : Slice.QualType.flt? q = none := by
+  obtain ⟨_, h'⟩ := sliceAt_intTy h; exact sliceAt_flt? h'
+
+theorem qIsInt_flt? {vo : Bool} {q : QualType} (h : Typed.qIsInt q vo = true) : Slice.QualType.flt? q = none :=
+  sliceAt_flt? (sliceAt_int h)
+
+theorem qIsBool_flt? {vo : Bool} {q : QualType} (h : Typed.qIsBool q vo = true) : Slice.QualType.flt? q = none :=
+  sliceAt_flt? (sliceAt_bool h)
 
 theorem isVoidTy_flt? {q : QualType} (h : Slice.isVoidTy q = true) : Slice.QualType.flt? q = none := by
   cases hk : Slice.QualType.flt? q with
@@ -391,6 +455,41 @@ theorem valOkT_retag {ty : QualType} {t : Sty} {x y : Expr t} (h : ValOk ty (som
     ValOk ty (some ⟨t, y⟩) ∧ FltOk ty (some ⟨t, y⟩) :=
   ⟨valOk_retag h.1, fun k hk => by obtain ⟨v, hv, hs⟩ := h.2 k hk; cases hv; exact ⟨_, rfl, hs⟩⟩
 
+
+/-! The same at the flag `vol` (`ValOkAt`). -/
+
+theorem valOkAt_styOfT {vo : Bool} {ty : QualType} {t : Sty} (h : styOf? Target.x86_64_linux ty.ty true = some t)
+    (x : Expr t) : ValOkAt vo ty (some ⟨t, x⟩) :=
+  valOkAt_some fun τ hτ => by rw [styOf?_sliceAtFl hτ] at h; cases h; rfl
+
+theorem valOkTAt_styOf {vo : Bool} {ty : QualType} {t : Sty} (h : styOf? Target.x86_64_linux ty.ty true = some t)
+    (x : Expr t) : ValOkAt vo ty (some ⟨t, x⟩) ∧ FltOk ty (some ⟨t, x⟩) :=
+  ⟨valOkAt_styOfT h x, fltOk_styOf h x⟩
+
+theorem valOkTAt_congr {vo : Bool} {ty ty' : QualType} {r : Option AExpr}
+    (hs : Slice.QualType.sliceAt? vo ty' = Slice.QualType.sliceAt? vo ty)
+    (hf : Slice.QualType.flt? ty' = Slice.QualType.flt? ty)
+    (h : ValOkAt vo ty r ∧ FltOk ty r) : ValOkAt vo ty' r ∧ FltOk ty' r :=
+  ⟨valOkAt_congr hs h.1, fltOk_congr hf h.2⟩
+
+theorem valOkTAt_none {vo : Bool} {ty : QualType} (hs : Slice.QualType.sliceAt? vo ty = none)
+    (hf : Slice.QualType.flt? ty = none) : ValOkAt vo ty none ∧ FltOk ty none :=
+  ⟨valOkAt_none hs, fltOk_none hf⟩
+
+theorem valOkTAt_retag {vo : Bool} {ty : QualType} {t : Sty} {x y : Expr t}
+    (h : ValOkAt vo ty (some ⟨t, x⟩) ∧ FltOk ty (some ⟨t, x⟩)) : ValOkAt vo ty (some ⟨t, y⟩) ∧ FltOk ty (some ⟨t, y⟩) :=
+  ⟨valOkAt_retag h.1, fun k hk => by obtain ⟨v, hv, hs⟩ := h.2 k hk; cases hv; exact ⟨_, rfl, hs⟩⟩
+
+/-- A floating value is of no slice type, at the flag. -/
+theorem valOkAt_flt {vo : Bool} {ty : QualType} {f : C.FFmt} {x : Expr (.flt f)}
+    (h : ValOkAt vo ty (some ⟨.flt f, x⟩)) : Slice.QualType.sliceAt? vo ty = none := by
+  cases hτ : Slice.QualType.sliceAt? vo ty with
+  | none => rfl
+  | some τ =>
+    obtain ⟨v, hv, ht⟩ := h τ hτ
+    cases hv
+    exact absurd ht.symm (sty_ne_flt τ f)
+
 /-- A lowered operand of no floating type with a floating type
 contradicts `FltOk`. -/
 theorem fltOk_isFlt {e : Ast.Expr} {t : Sty} {x : Expr t} (h : FltOk e.ty (some ⟨t, x⟩))
@@ -401,80 +500,127 @@ theorem fltOk_isFlt {e : Ast.Expr} {t : Sty} {x : Expr t} (h : FltOk e.ty (some 
 typing facts of `Typed` with the flag, the result has the lowered type
 of the expression's slice type (`ValOk`) or of its floating type
 (`FltOk`). -/
-theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
-    ∀ (e : Ast.Expr) {n code r n'}, LowRAt X true e n code r n' → Typed.expr Y e true = true →
-      ValOk e.ty r ∧ FltOk e.ty r
+theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {vo : Bool} :
+    ∀ (e : Ast.Expr) {n code r n'}, LowRAt X true e n code r n' → Typed.expr Y e true false vo = true →
+      ValOkAt vo e.ty r ∧ FltOk e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
     simp only [Typed.expr] at ht
-    change ValOk ty r ∧ FltOk ty r
+    change ValOkAt vo ty r ∧ FltOk ty r
     cases h with
-    | intConst hs => exact valOkT_styOf (hT ▸ hs) _
-    | sizeofType hs => exact valOkT_styOf (hT ▸ hs) _
-    | alignofType hs => exact valOkT_styOf (hT ▸ hs) _
-    | load _ hs _ => exact valOkT_styOf (hT ▸ hs) _
-    | ptrToInt _ hs => exact valOkT_styOf (hT ▸ hs) _
-    | convInt _ _ hs => exact valOkT_styOf (hT ▸ hs) _
-    | convPtr _ _ hs => exact valOkT_styOf (hT ▸ hs) _
-    | ptrDiff _ _ hs => exact valOkT_styOf (hT ▸ hs) _
-    | condVal _ _ _ hs _ _ => exact valOkT_styOf (hT ▸ hs) _
-    | fconst32 hs => exact valOkT_styOf (hT ▸ hs) _
-    | fconst64 hs => exact valOkT_styOf (hT ▸ hs) _
-    | fltConv _ _ hs _ _ => exact valOkT_styOf (hT ▸ hs) _
+    | vload _ hs _ _ _ => exact valOkTAt_styOf (hT ▸ hs) _
+    | @vassign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ _ =>
+      split at ht
+      · simp only [Typed.nodeF, Bool.and_eq_true, fltKind_beq, Typed.isFlt, Typed.fltOf] at ht
+        obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp ht.1.1.1.2
+        have hk' := ht.2.trans hk
+        exact valOkTAt_congr ((flt?_sliceAt hk').trans (flt?_sliceAt hk).symm) (hk'.trans hk.symm)
+          (valOkTAt_styOf (hT ▸ hs) _)
+      · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+        rcases ht.2 with ht | ha
+        · obtain ⟨τ, hτ⟩ := scalarAt_of ht.1.1.1
+          have hτ' : Slice.QualType.sliceAt? vo ty = some τ := ht.2.trans hτ
+          exact ⟨valOkAt_congr ht.2 (valOkAt_styOfT (hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ')⟩
+        · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
+          rw [hk, styOf?_comp] at hs; cases hs
+    | vcompound _ _ hs hc _ _ _ _ =>
+      split at ht
+      · rename_i hf
+        simp only [Typed.fltNode] at hf
+        obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
+        rw [flt?_ty hk, hT] at hc
+        obtain ⟨_, h'⟩ := styOf_float hc; cases h'
+      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.1.1.2
+        have hτ : Slice.QualType.sliceAt? vo ty = some _ := ht.1.2.trans h'
+        exact ⟨valOkAt_congr ht.1.2 (valOkAt_styOfT (hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ)⟩
+    | vptrCompound _ _ _ _ _ _ =>
+      simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      obtain ⟨τ, hτ⟩ := ptrAt_of ht.1.1.1.1.2
+      exact ⟨valOkAt_sty (ht.1.2.trans hτ) _, fltOk_none (sliceAt_flt? (ht.1.2.trans hτ))⟩
+    | @vincDec _ pre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ _ =>
+      split at ht
+      · rename_i hf
+        simp only [Typed.fltNode, Typed.isFlt, Typed.fltOf] at hf
+        obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
+        rw [flt?_ty hk, hT] at hs
+        obtain ⟨_, h'⟩ := styOf_float hs; cases h'
+      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.2
+        have hτ : Slice.QualType.sliceAt? vo ty = some _ := ht.2.1.trans h'
+        cases pre <;> exact ⟨valOkAt_congr ht.2.1 (valOkAt_styOfT (hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ)⟩
+    | vptrIncDec _ _ _ _ =>
+      simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+      obtain ⟨τ, hτ⟩ := ptrAt_of ht.1.2
+      exact ⟨valOkAt_sty (ht.2.trans hτ) _, fltOk_none (sliceAt_flt? (ht.2.trans hτ))⟩
+    | intConst hs => exact valOkTAt_styOf (hT ▸ hs) _
+    | sizeofType hs => exact valOkTAt_styOf (hT ▸ hs) _
+    | alignofType hs => exact valOkTAt_styOf (hT ▸ hs) _
+    | load _ hs _ => exact valOkTAt_styOf (hT ▸ hs) _
+    | ptrToInt _ hs => exact valOkTAt_styOf (hT ▸ hs) _
+    | convInt _ _ hs => exact valOkTAt_styOf (hT ▸ hs) _
+    | convPtr _ _ hs => exact valOkTAt_styOf (hT ▸ hs) _
+    | ptrDiff _ _ hs => exact valOkTAt_styOf (hT ▸ hs) _
+    | condVal _ _ _ hs _ _ => exact valOkTAt_styOf (hT ▸ hs) _
+    | fconst32 hs => exact valOkTAt_styOf (hT ▸ hs) _
+    | fconst64 hs => exact valOkTAt_styOf (hT ▸ hs) _
+    | fltConv _ _ hs _ _ => exact valOkTAt_styOf (hT ▸ hs) _
     | arrayDecay _ =>
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        exact ⟨valOk_ptr ht.2 _, fltOk_none (qIsPtr_flt? ht.2)⟩
+        exact ⟨valOkAt_ptr ht.2 _, fltOk_none (qIsPtr_flt? ht.2)⟩
     | funDecay _ =>
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
-      · simp [Typed.node', Typed.intConv] at ht
+      · simp only [Typed.node', Bool.and_eq_true] at ht
+        exact ⟨valOkAt_fnPtr ht.1.2 _, fltOk_none (qIsFnPtr_flt? ht.1.2)⟩
     | toVoid _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact valOkT_none (slice_void ht.2) (isVoidTy_flt? ht.2)
+      exact valOkTAt_none (sliceAt_void ht.2) (isVoidTy_flt? ht.2)
     | nullPtr _ _ =>
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        exact ⟨valOk_ptr ht.2 _, fltOk_none (qIsPtr_flt? ht.2)⟩
+        exact ⟨valOkAt_ptrFn ht.2 _, fltOk_none (qIsPtrFn_flt? ht.2)⟩
     | nullKeep _ =>
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        exact ⟨valOk_ptr ht.2 _, fltOk_none (qIsPtr_flt? ht.2)⟩
+        exact ⟨valOkAt_ptrFn ht.2 _, fltOk_none (qIsPtrFn_flt? ht.2)⟩
     | ptrPtr _ =>
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        rcases Bool.or_eq_true_iff.1 ht.2 with h' | h'
-        · exact ⟨valOk_ptr h' _, fltOk_none (qIsPtr_flt? h')⟩
-        · exact ⟨valOk_voidPtr h' _, fltOk_none (voidPtr_flt? h')⟩
+        rcases ptrConvTy_of ht.2 with h' | h' | h'
+        · exact ⟨valOkAt_ptr h' _, fltOk_none (qIsPtr_flt? h')⟩
+        · exact ⟨valOkAt_voidPtr h' _, fltOk_none (voidPtr_flt? h')⟩
+        · exact ⟨valOkAt_fnPtr h' _, fltOk_none (qIsFnPtr_flt? h')⟩
     | memcpyLen hv =>
-      exact ⟨valOk_sty (τ := .int .ulong) (memcpyLen_spec hv).1 _, fltOk_none (slice_flt? (memcpyLen_spec hv).1)⟩
+      exact ⟨valOkAt_sty (τ := .int .ulong) (sliceAt_of_slice (memcpyLen_spec hv).1) _, fltOk_none (slice_flt? (memcpyLen_spec hv).1)⟩
     | memcpy _ _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact ⟨valOk_voidPtr ht.2 _, fltOk_none (voidPtr_flt? ht.2)⟩
+      exact ⟨valOkAt_voidPtr ht.2 _, fltOk_none (voidPtr_flt? ht.2)⟩
     | intToPtr _ =>
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        exact ⟨valOk_ptr ht.2 _, fltOk_none (qIsPtr_flt? ht.2)⟩
+        exact ⟨valOkAt_ptr ht.2 _, fltOk_none (qIsPtr_flt? ht.2)⟩
     | unary he _ =>
       split at ht
       · rename_i hf
         simp only [Typed.fltNode] at hf
         cases ‹UnaryArith›
         · simp only [Typed.nodeF, Bool.and_eq_true] at ht
-          exact (fltOk_isFlt (lowR_valOkT hT _ he ht.1.1.1).2 (fun _ h => by cases h) hf).elim
+          exact (fltOk_isFlt (lowR_valOkTAt hT _ he ht.1.1.1).2 (fun _ h => by cases h) hf).elim
         · simp [Typed.nodeF] at ht
       · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-        have hv := lowR_valOkT hT _ he ht.1.1.2
-        refine ⟨valOk_retag (valOk_congr ht.2 hv.1), fltOk_none (isSome_flt? ?_)⟩
-        rw [ht.2]; obtain ⟨_, h'⟩ := tyOf_intTy ht.1.2; rw [h']; rfl
+        have hv := lowR_valOkTAt hT _ he ht.1.1.2
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.2
+        exact ⟨valOkAt_retag (valOkAt_congr ht.2 hv.1), fltOk_none (sliceAt_flt? (ht.2.trans h'))⟩
     | builtin he hr =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
       obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
-      have hv := (lowR_valOkT hT _ he ht.1).1
+      have hv := (lowR_valOkTAt hT _ he ht.1).1
       have hb := ht.2
       have hsome := bitBuiltin_res hb
       rw [hk] at hb
@@ -484,107 +630,107 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
       cases hv'
       simp only [sty, Sty.int.injEq] at hs
       obtain ⟨rfl, rfl⟩ := hs
-      exact ⟨valOk_some fun τ hτ => by rw [h1, hres τ hτ], fltOk_none (isSome_flt? hsome)⟩
+      exact ⟨valOkAt_some fun τ hτ => by rw [h1, hres τ hτ], fltOk_none (isSomeAt_flt? (vo := vo) hsome)⟩
     | unreachable =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact valOkT_none (slice_void ht.2) (isVoidTy_flt? ht.2)
+      exact valOkTAt_none (sliceAt_void ht.2) (isVoidTy_flt? ht.2)
     | trap =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact valOkT_none (slice_void ht.2) (isVoidTy_flt? ht.2)
+      exact valOkTAt_none (sliceAt_void ht.2) (isVoidTy_flt? ht.2)
     | overflow =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact ⟨valOk_bool ht.2 _, fltOk_none (qIsBool_flt? ht.2)⟩
+      exact ⟨valOkAt_bool ht.2 _, fltOk_none (qIsBool_flt? ht.2)⟩
     | logNot _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true] at ht
-        exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+        exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+        exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
     | toBool _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true] at ht
-        exact ⟨valOk_bool ht.2 _, fltOk_none (qIsBool_flt? ht.2)⟩
+        exact ⟨valOkAt_bool ht.2 _, fltOk_none (qIsBool_flt? ht.2)⟩
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        exact ⟨valOk_bool ht.2 _, fltOk_none (qIsBool_flt? ht.2)⟩
+        exact ⟨valOkAt_bool ht.2 _, fltOk_none (qIsBool_flt? ht.2)⟩
     | arith ha _ hk har =>
       split at ht
       · rename_i hf
         simp only [Typed.fltNode] at hf
         simp only [Typed.nodeF, Bool.and_eq_true] at ht
-        have hv := (lowR_valOkT hT _ ha ht.1.1.1.1.2).2
+        have hv := (lowR_valOkTAt hT _ ha ht.1.1.1.1.2).2
         cases har <;> exact (fltOk_isFlt hv (fun _ h => by cases h) hf).elim
       · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-        have hv := lowR_valOkT hT _ ha ht.1.1.1.1.2
-        refine ⟨?_, fltOk_none (isSome_flt? ?_)⟩
-        · cases har <;> exact valOk_retag (valOk_congr ht.2 hv.1)
-        · rw [ht.2]; obtain ⟨_, h'⟩ := tyOf_intTy ht.1.1.2; rw [h']; rfl
+        have hv := lowR_valOkTAt hT _ ha ht.1.1.1.1.2
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.2
+        refine ⟨?_, fltOk_none (sliceAt_flt? (ht.2.trans h'))⟩
+        cases har <;> exact valOkAt_retag (valOkAt_congr ht.2 hv.1)
     | cmpPtr _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true] at ht
-        exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+        exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+        exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
     | cmpInt hk _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true] at ht
-        exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+        exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
       · cases ‹CmpKind› with
         | pointer => exact absurd rfl hk
         | _ =>
           simp only [Typed.node', Bool.and_eq_true] at ht
-          exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+          exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
     | fcmp _ _ _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true] at ht
-        exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+        exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
       · cases ‹CmpKind› <;> simp only [Typed.node', Bool.and_eq_true] at ht <;>
-          exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+          exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
     | ptrAdd _ _ _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact ⟨valOk_ptr ht.1.2 _, fltOk_none (qIsPtr_flt? ht.1.2)⟩
+      exact ⟨valOkAt_ptr ht.1.2 _, fltOk_none (qIsPtr_flt? ht.1.2)⟩
     | logAnd _ _ _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true] at ht
-        exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+        exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+        exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
     | logOr _ _ _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true] at ht
-        exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+        exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        exact ⟨valOk_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
-    | condVoid hv _ _ _ _ => exact valOkT_none (slice_voidTy hv) (void_flt? hv)
+        exact ⟨valOkAt_int ht.2 _, fltOk_none (qIsInt_flt? ht.2)⟩
+    | condVoid hv _ _ _ _ => exact valOkTAt_none (sliceAt_voidTy hv) (void_flt? hv)
     | comma _ hb =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, fltKind_beq] at ht
         obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp ht.1.2
         have hbk : Slice.QualType.flt? _ = some k := ht.2.trans hk
-        exact valOkT_congr ((flt?_slice hk).trans (flt?_slice hbk).symm) (hk.trans hbk.symm)
-          (lowR_valOkT hT _ hb ht.1.1.2)
+        exact valOkTAt_congr ((flt?_sliceAt hk).trans (flt?_sliceAt hbk).symm) (hk.trans hbk.symm)
+          (lowR_valOkTAt hT _ hb ht.1.1.2)
       · rename_i hf
         simp only [Typed.fltNode, Bool.not_eq_true, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hf
         simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
         refine ⟨?_, fltOk_none hf⟩
         rcases ht.2 with hv | ⟨_, hs⟩
-        · exact fun τ hτ => by rw [slice_void hv.1] at hτ; cases hτ
-        · exact valOk_congr hs.symm (lowR_valOkT hT _ hb ht.1.2).1
+        · exact fun τ hτ => by rw [sliceAt_void hv.1] at hτ; cases hτ
+        · exact valOkAt_congr hs.symm (lowR_valOkTAt hT _ hb ht.1.2).1
     | addrOf _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact ⟨valOk_ptr ht.2 _, fltOk_none (qIsPtr_flt? ht.2)⟩
+      exact ⟨valOkAt_ptrFn (addrOf_ty ht.2) _, fltOk_none (qIsPtrFn_flt? (addrOf_ty ht.2))⟩
     | assign _ hs _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, fltKind_beq, Typed.isFlt, Typed.fltOf] at ht
         obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp ht.1.1.1.2
         have hk' := ht.2.trans hk
-        exact valOkT_congr ((flt?_slice hk').trans (flt?_slice hk).symm) (hk'.trans hk.symm)
-          (valOkT_styOf (hT ▸ hs) _)
+        exact valOkTAt_congr ((flt?_sliceAt hk').trans (flt?_sliceAt hk).symm) (hk'.trans hk.symm)
+          (valOkTAt_styOf (hT ▸ hs) _)
       · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
         rcases ht.2 with ht | ha
-        · obtain ⟨τ, hτ⟩ := scalar_of ht.1.1.1
-          have hτ' : Slice.QualType.slice? ty = some τ := ht.2.trans hτ
-          exact ⟨valOk_congr ht.2 (valOk_styOfT (hT ▸ hs) _), fltOk_none (slice_flt? hτ')⟩
-        · obtain ⟨_, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
+        · obtain ⟨τ, hτ⟩ := scalarAt_of ht.1.1.1
+          have hτ' : Slice.QualType.sliceAt? vo ty = some τ := ht.2.trans hτ
+          exact ⟨valOkAt_congr ht.2 (valOkAt_styOfT (hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ')⟩
+        · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
           rw [hk, styOf?_comp] at hs; cases hs
     | assignAgg _ hk _ _ _ =>
       split at ht
@@ -592,10 +738,10 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
         obtain ⟨κ, hκ⟩ := Option.isSome_iff_exists.mp ht.1.1.1.2
         rw [flt?_ty hκ] at hk; cases hk
       · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at ht
-        obtain ⟨_, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec (ht.2.resolve_left fun h => by
-          obtain ⟨τ, hτ⟩ := scalar_of h.1.1.1
-          rw [slice_comp hk] at hτ; cases hτ)
-        exact ⟨valOk_none (slice_comp hty), fltOk_none (by
+        obtain ⟨_, _, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec (ht.2.resolve_left fun h => by
+          obtain ⟨τ, hτ⟩ := scalarAt_of h.1.1.1
+          rw [sliceAt_comp hk] at hτ; cases hτ)
+        exact ⟨valOkAt_none (sliceAt_comp hty), fltOk_none (by
           obtain ⟨t, q, w⟩ := ty; simp only [QualType.ty] at hty; subst hty; rfl)⟩
     | compound _ _ hs hc _ _ _ =>
       split at ht
@@ -605,13 +751,13 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
         rw [flt?_ty hk, hT] at hc
         obtain ⟨_, h'⟩ := styOf_float hc; cases h'
       · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-        obtain ⟨_, h'⟩ := tyOf_intTy ht.1.1.1.1.1.2
-        have hτ : Slice.QualType.slice? ty = some _ := ht.1.2.trans h'
-        exact ⟨valOk_congr ht.1.2 (valOk_styOfT (hT ▸ hs) _), fltOk_none (slice_flt? hτ)⟩
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.1.1.2
+        have hτ : Slice.QualType.sliceAt? vo ty = some _ := ht.1.2.trans h'
+        exact ⟨valOkAt_congr ht.1.2 (valOkAt_styOfT (hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ)⟩
     | ptrCompound _ _ _ _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-      obtain ⟨τ, hτ⟩ := ptr_of ht.1.1.1.1.2
-      exact ⟨valOk_sty (ht.1.2.trans hτ) _, fltOk_none (slice_flt? (ht.1.2.trans hτ))⟩
+      obtain ⟨τ, hτ⟩ := ptrAt_of ht.1.1.1.1.2
+      exact ⟨valOkAt_sty (ht.1.2.trans hτ) _, fltOk_none (sliceAt_flt? (ht.1.2.trans hτ))⟩
     | incDec _ hs _ _ _ =>
       rename_i pre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
       split at ht
@@ -621,42 +767,42 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
         rw [flt?_ty hk, hT] at hs
         obtain ⟨_, h'⟩ := styOf_float hs; cases h'
       · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-        obtain ⟨_, h'⟩ := tyOf_intTy ht.1.1.2
-        have hτ : Slice.QualType.slice? ty = some _ := ht.2.1.trans h'
-        cases pre <;> exact ⟨valOk_congr ht.2.1 (valOk_styOfT (hT ▸ hs) _), fltOk_none (slice_flt? hτ)⟩
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.2
+        have hτ : Slice.QualType.sliceAt? vo ty = some _ := ht.2.1.trans h'
+        cases pre <;> exact ⟨valOkAt_congr ht.2.1 (valOkAt_styOfT (hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ)⟩
     | ptrIncDec _ _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-      obtain ⟨τ, hτ⟩ := ptr_of ht.1.2
-      exact ⟨valOk_sty (ht.2.trans hτ) _, fltOk_none (slice_flt? (ht.2.trans hτ))⟩
+      obtain ⟨τ, hτ⟩ := ptrAt_of ht.1.2
+      exact ⟨valOkAt_sty (ht.2.trans hτ) _, fltOk_none (sliceAt_flt? (ht.2.trans hτ))⟩
     | fneg he _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, fltKind_beq, Typed.isFlt, Typed.fltOf] at ht
-        have hv := lowR_valOkT hT _ he ht.1.1.1
+        have hv := lowR_valOkTAt hT _ he ht.1.1.1
         obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp ht.1.1.2
         have hk' := ht.2.trans hk
-        exact valOkT_retag (valOkT_congr ((flt?_slice hk').trans (flt?_slice hk).symm) (hk'.trans hk.symm) hv)
+        exact valOkTAt_retag (valOkTAt_congr ((flt?_sliceAt hk').trans (flt?_sliceAt hk).symm) (hk'.trans hk.symm) hv)
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        have hv := (lowR_valOkT hT _ he ht.1.1.2).1
-        obtain ⟨_, h'⟩ := tyOf_intTy ht.1.2
-        exact absurd (valOk_flt hv) (by rw [show Slice.QualType.slice? _ = _ from h']; simp)
+        have hv := (lowR_valOkTAt hT _ he ht.1.1.2).1
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.2
+        exact absurd (valOkAt_flt hv) (by rw [h']; simp)
     | farith ha _ _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, fltKind_beq, Typed.isFlt, Typed.fltOf] at ht
-        have hv := lowR_valOkT hT _ ha ht.1.1.1.1.2
+        have hv := lowR_valOkTAt hT _ ha ht.1.1.1.1.2
         obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp ht.1.1.2
         have hk' := ht.2.trans hk
-        exact valOkT_retag (valOkT_congr ((flt?_slice hk').trans (flt?_slice hk).symm) (hk'.trans hk.symm) hv)
+        exact valOkTAt_retag (valOkTAt_congr ((flt?_sliceAt hk').trans (flt?_sliceAt hk).symm) (hk'.trans hk.symm) hv)
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        have hv := (lowR_valOkT hT _ ha ht.1.1.1.1.2).1
-        obtain ⟨_, h'⟩ := tyOf_intTy ht.1.1.2
-        exact absurd (valOk_flt hv) (by rw [show Slice.QualType.slice? _ = _ from h']; simp)
+        have hv := (lowR_valOkTAt hT _ ha ht.1.1.1.1.2).1
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.2
+        exact absurd (valOkAt_flt hv) (by rw [h']; simp)
     | fcompound _ _ hs hc _ _ _ _ _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, beq_iff_eq, fltKind_beq, Typed.sameVal] at ht
-        exact valOkT_congr ht.1.1.2.1 ht.1.1.2.2 (valOkT_styOf (hT ▸ hs) _)
+        exact valOkTAt_congr ht.1.1.2.1 ht.1.1.2.2 (valOkTAt_styOf (hT ▸ hs) _)
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        obtain ⟨_, h'⟩ := slice_intTy ht.1.1.2
-        rw [hT, styOf?_sliceFl h'] at hc
+        obtain ⟨_, h'⟩ := sliceAt_intTy ht.1.1.2
+        rw [hT, styOf?_sliceAtFl h'] at hc
         exact absurd hc (by simp [sty_ne_flt])
     | fincDec _ hs _ _ _ =>
       rename_i pre _ _ _ _ _ _ _ _ _ _ _ _ _ _
@@ -665,11 +811,11 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
         obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp ht.1.1.1.2
         have hk' := ht.2.trans hk
         cases pre <;>
-          exact valOkT_congr ((flt?_slice hk').trans (flt?_slice hk).symm) (hk'.trans hk.symm)
-            (valOkT_styOf (hT ▸ hs) _)
+          exact valOkTAt_congr ((flt?_sliceAt hk').trans (flt?_sliceAt hk).symm) (hk'.trans hk.symm)
+            (valOkTAt_styOf (hT ▸ hs) _)
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        obtain ⟨_, h'⟩ := tyOf_intTy ht.1.1.2
-        rw [hT, styOf?_sliceFl h'] at hs
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.2
+        rw [hT, styOf?_sliceAtFl h'] at hs
         exact absurd hs (by simp [sty_ne_flt])
     | callVoid _ _ hsig hr =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Typed.retMatches,
@@ -678,12 +824,19 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
       rw [Frontend.Slice.callType_ret] at hv
       have hs := ht.1.1.1.2.1.1
       have hf := ht.1.1.1.2.1.2
-      exact valOkT_none (hs.symm.trans (slice_voidTy hv)) (hf.symm.trans (void_flt? hv))
+      exact valOkTAt_none (hs.symm.trans (sliceAt_voidTy hv)) (hf.symm.trans (void_flt? hv))
     | callVal _ _ hsig hr =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Typed.retMatches,
         Bool.and_eq_true, beq_iff_eq, fltKind_beq] at ht
       have hv := (sigOfT_ret (hT ▸ hsig)).1 _ hr
       rw [Frontend.Slice.callType_ret] at hv
-      exact valOkT_congr ht.1.1.1.2.1.1.symm ht.1.1.1.2.1.2.symm (valOkT_styOf hv _)
+      exact valOkTAt_congr ht.1.1.1.2.1.1.symm ht.1.1.1.2.1.2.symm (valOkTAt_styOf hv _)
+
+/-- **The result type of a lowered expression, with the flag**
+(`lowR_valOkTAt` at `vol := false`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (e : Ast.Expr) {n code r n'}
+    (h : LowRAt X true e n code r n') (ht : Typed.expr Y e true = true) : ValOk e.ty r ∧ FltOk e.ty r :=
+  lowR_valOkTAt (vo := false) hT e h ht
 
 end VerifiedCC.Proof.Lower

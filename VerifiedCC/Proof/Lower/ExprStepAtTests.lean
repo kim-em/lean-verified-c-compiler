@@ -81,10 +81,11 @@ example : MidEnterAt true := midEnter_holds true
 
 /-- **The expression-step theorem at the flag**, with every part and
 seam proved at `true`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hS : SettingAt true ps us) {E : C.EnvSpec} {log : List C.Event}
     {i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt true ps (.expr e c k a stk m)) (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hinv : InvAt true false ps (.expr e c k a stk m)) (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
   exprMatch_step_all hS hms hinv hnc hst
@@ -211,18 +212,21 @@ example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {A B : Lc.Stmt}
 /-! ### A floating initialiser -/
 
 /-- **A `double` subobject is matched by an initialiser's step at the
-flag only**, and an unqualified `float` one too; a `const` or
+flag only**, and a `float` one too, `const` or not (since #870); a
 `volatile` `double` or `float` is not, nor a `double` of an explicit
-alignment (`flt?` takes unqualified floating types of default
-alignment), and without the flag neither a `double` nor a `float` is. -/
+alignment (`flt?` takes floating types with the slice's qualifiers,
+`sliceQuals`, of default alignment), and without the flag neither a
+`double` nor a `float` is, `const` or not. -/
 example : initTy true dblTy = true ∧ initTy false dblTy = false ∧
     initTy true (.mk (.float .float) {} none) = true ∧
-    initTy true (.mk (.float .double) { const := true } none) = false ∧
+    initTy true (.mk (.float .double) { const := true } none) = true ∧
     initTy true (.mk (.float .double) { volatile := true } none) = false ∧
     initTy false (.mk (.float .float) {} none) = false ∧
-    initTy true (.mk (.float .float) { const := true } none) = false ∧
+    initTy true (.mk (.float .float) { const := true } none) = true ∧
     initTy true (.mk (.float .float) { volatile := true } none) = false ∧
-    initTy true (.mk (.float .double) { align := 16 } none) = false := by decide
+    initTy true (.mk (.float .double) { align := 16 } none) = false ∧
+    initTy false (.mk (.float .double) { const := true } none) = false ∧
+    initTy false (.mk (.float .float) { const := true } none) = false := by decide
 
 /-- The concrete accesses: a `double`'s is the binary64 chunk at
 alignment `8`, a `float`'s the binary32 chunk at alignment `4`, the
@@ -325,7 +329,7 @@ def ppI : Instr → String
   | .ptrToInt (w := w) (s := s) x p => s!"t{x.idx}:{tyS (.int w s)} := ptrToInt({ppE p})"
   | .intToPtr x e => s!"t{x.idx}:ptr := intToPtr({ppE e})"
   | .ptrTruth x p => s!"t{x.idx}:i32 := ptrTruth({ppE p})"
-  | .copy d s n => s!"copy {ppE d} {ppE s} {n}"
+  | .copy d s n pad => s!"copy {ppE d} {ppE s} {n}{if pad.isEmpty then "" else s!" pad {pad}"}"
   | .call dst f _ args =>
     let d := match dst with | some ⟨t, x⟩ => s!"t{x.idx}:{tyS t} := " | none => ""
     let c := match f with | .direct g => g.name | .indirect p => ppE p
@@ -390,7 +394,7 @@ partial def ppCE : Ast.Expr → String
     | .var (.global x) => "@" ++ x
     | .intConst v => toString v
     | .floatConst v => hex v.toNat
-    | .conv k e _ _ => s!"{ctor (reprStr k)}({ppCE e})"
+    | .conv k e _ _ _ => s!"{ctor (reprStr k)}({ppCE e})"
     | .arith op _ l r _ => s!"{ctor (reprStr op)}({ppCE l}, {ppCE r})"
     | .cmp op _ l r _ => s!"{ctor (reprStr op)}({ppCE l}, {ppCE r})"
     | .logNot e => s!"!({ppCE e})"

@@ -83,7 +83,7 @@ theorem op_next (hG : Good) {i : Instr} {rest : List Inst} {ρ' ρs' : Temps}
     RunAt { a' with temps := ρ' } (rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.op i]))
       ((cf a.fn).baseOf l + (done ++ [Inst.op i]).length) rest) term' { a with temps := ρs' } rest term l b
       (done ++ [Inst.op i]) := by
-  refine ⟨⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok⟩, h.blk,
+  refine ⟨⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok, h.same.va⟩, h.blk,
     by rw [h.ebody, List.append_assoc]; rfl, h.eterm, rfl, h.cterm, ?_⟩
   intro x hx
   simp only
@@ -116,7 +116,7 @@ theorem alloca_next (hG : Good) {x : Temp .ptr} {n : Expr .size} {rest : List In
       (rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.alloca x n])) ((cf a.fn).baseOf l + (done ++ [Inst.alloca x n]).length)
         rest) term'
       { a with temps := a.temps.set ⟨.ptr, x⟩ v, live := L } rest term l b (done ++ [Inst.alloca x n]) := by
-  refine ⟨⟨h.same.unit, h.same.slots, hL, h.same.fn, h.same.ok⟩, h.blk,
+  refine ⟨⟨h.same.unit, h.same.slots, hL, h.same.fn, h.same.ok, h.same.va⟩, h.blk,
     by rw [h.ebody, List.append_assoc]; rfl, h.eterm, rfl, h.cterm, ?_⟩
   intro y hy
   simp only
@@ -164,12 +164,12 @@ theorem SuspAt.resume (hG : Good) {a' a : Act} {dst' dst : Option ATemp} {body' 
     (h : SuspAt a' dst' body' term' a dst body term l b done) (v : C.Val) :
     RunAt (a'.setDst dst' v) body' term' (a.setDst dst v) body term l b done := by
   have hs : ∀ (a : Act) (d : Option ATemp), (a.setDst d v).fn = a.fn ∧ (a.setDst d v).unit = a.unit ∧
-      (a.setDst d v).slots = a.slots ∧ (a.setDst d v).live = a.live := by
-    intro a d; cases d <;> exact ⟨rfl, rfl, rfl, rfl⟩
-  obtain ⟨f1, u1, s1, l1⟩ := hs a' dst'
-  obtain ⟨f2, u2, s2, l2⟩ := hs a dst
+      (a.setDst d v).slots = a.slots ∧ (a.setDst d v).live = a.live ∧ (a.setDst d v).va = a.va := by
+    intro a d; cases d <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨f1, u1, s1, l1, v1⟩ := hs a' dst'
+  obtain ⟨f2, u2, s2, l2, v2⟩ := hs a dst
   refine ⟨⟨by rw [u1, u2, h.same.unit], by rw [s1, s2, h.same.slots], by rw [l1, l2, h.same.live],
-    by rw [f1, f2, h.same.fn], by rw [f2]; exact h.same.ok⟩, f2 ▸ h.blk, h.ebody, h.eterm,
+    by rw [f1, f2, h.same.fn], by rw [f2]; exact h.same.ok, by rw [v1, v2, h.same.va]⟩, f2 ▸ h.blk, h.ebody, h.eterm,
     by rw [f2]; exact h.cbody, by rw [f2]; exact h.cterm, ?_⟩
   intro x hx
   rw [f2] at hx ⊢
@@ -337,7 +337,7 @@ theorem RunAt.enter (hG : Good) {a' a : Act} {term' term : Term} {l : Label} {b 
       (rwBlock (cf a.fn) e.target cb).body (rwBlock (cf a.fn) e.target cb).term
       (a.enter cb vs) cb.body cb.term e.target cb [] := by
   have hc := hG a.fn h.same.ok
-  refine ⟨⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok⟩, hcb, rfl, rfl, rfl, rfl, ?_⟩
+  refine ⟨⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok, h.same.va⟩, hcb, rfl, rfl, rfl, rfl, ?_⟩
   intro x hx
   simp only [Act.enter]
   have hxin := liveIn_fix hcb x hx
@@ -477,7 +477,7 @@ theorem step {stk' : List Frame} {m : C.Mem} {l : Option C.Event} {t' : State}
     rw [h.args_eval] at hvs; cases hvs
     refine ⟨rfl, _, _, _, rfl, a.fn.entry, eb, [], ?_⟩
     rw [← hb, ← ht]
-    refine entry_run h.same.ok heb ⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok⟩ rfl h.temps ?_
+    refine entry_run h.same.ok heb ⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok, h.same.va⟩ rfl h.temps ?_
     simp only [Act.enter]
     refine setAll_init (fun x => by rw [h.temps']; rfl) ?_
     intro p hp

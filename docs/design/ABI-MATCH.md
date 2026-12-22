@@ -38,7 +38,9 @@ After this work:
    file, through `AbiMatch` for a boundary event or `AccsMatch` for an
    instruction's data accesses.
 3. `va_list` is an abstract cursor at the C level. Passing `ap` to the
-   environment is a case of `AbiMatch`.
+   environment is a case of `AbiMatch`. (Historical: superseded
+   2026-12-20 by the layout semantics, §8's note; the C semantics keeps
+   the psABI's concrete `va_list`.)
 4. The volatile table stays, but becomes untrusted: the compiler emits it, the
    linked-image check verifies it, and the spec does not mention it. That
    move is PR E (§7, §10). After C2c no step reads the table, but
@@ -132,7 +134,9 @@ repository takes no issues and its parent is third-party), and its
 draft is kept outside the tree.
 
 The memory snapshot `ArgState.mem` is a machine fact. It is what lets
-`AbiMatch` read stack arguments and a `va_list` that is not on the stack.
+`AbiMatch` read stack arguments and a `va_list` that is not on the stack
+(the `va_list` reading was PR F's, superseded by §8's note of 2026-12-20:
+historical).
 The audit's "bounded stack window" is the restriction of this snapshot to
 `[rsp, top)` (Q3), which holds the return address at `rsp`. The stack
 arguments are read from a narrower window, the part above the return
@@ -339,7 +343,11 @@ twentieth review of PR #230). This means the environment (libc, for a
 closed program) broke its contract. The step is usually an environment
 step. It can also be a program step that the C semantics makes `envBad`
 because of something the environment handed over earlier, such as a
-`va_arg` on a list the environment started (§8). That excuses the target
+`va_arg` on a list the environment started (§8; historical, PR F's: the
+layout semantics, §8's note, reads such a list's selected area without the
+record checks when that area is the environment's (`VaEnvArea`; a
+units' area keeps them, whoever started the list) instead, and a callback with a `va_list` parameter is judged at the
+call in). That excuses the target
 only from that step on: everything before it, the handoff included, is
 matched (Codex's twenty-second review of PR #230). The witness
 is anchored to a *closed* source prefix, so it covers a bad callback
@@ -427,7 +435,7 @@ def argBytes (a : ArgState) (i : Call.ArgInfo) : Option (List (BitVec 8))
 lies wholly in the stack-argument window `[rsp + 8, top)` (`InWindow`;
 not §2's snapshot window `[rsp, top)`, which also holds the return
 address). The full snapshot is
-kept for a `va_list`'s pointee (§8), but outbound stack arguments are read
+kept for a `va_list`'s pointee (§8; PR F's, superseded, historical), but outbound stack arguments are read
 only from the window, so a seventh `long` cannot match bytes of a region
 mapped above the stack (Codex's fourteenth review of PR #230). -/
 def ArgsAt (vs : List AbiVal) (a : ArgState) (top : Nat) : Prop :=
@@ -494,7 +502,8 @@ inductive AccsMatch (X : Ctx) (xchg : Bool) : List Access → List C.Event → P
 **Forbidden accesses keep the prefix before them** (Codex's fifteenth
 review of PR #230). An instruction can make a matched volatile access and
 then a forbidden one: an unmatched access to a static volatile range, or
-(PR F) our write into a lent `va_list`'s footprint. If the source goes
+(PR F, superseded 2026-12-20 by §8's note, so historical) our write into
+a lent `va_list`'s footprint. If the source goes
 wrong between the two, the event must still chop to a block that extends
 the source's trace, because `HasPrefixBy` stops only inside a matched
 block. Without a block, the theorem would fail for that undefined
@@ -1023,6 +1032,22 @@ instruction's accesses in order; an instruction with none is silent.
 
 ## 8. `va_list` as an abstract cursor (C semantics)
 
+**Superseded (2026-12-20).** PR F's abstract cursor is superseded by the
+layout semantics (coordinator ruling 2026-12-20, Quake Q4): the C
+semantics keeps the psABI's concrete `va_list` and argument areas
+(`Varargs.lean`, docs/C-SEMANTICS.md, *Variadic functions*), extended to
+the SSE class by Q4-1, and the rest of this section is history. #489's
+requirements are re-homed to docs/C-SEMANTICS.md, *Variadic functions*:
+the byte read of a live `va_list` stays defined (the bytes are ordinary
+memory; row `c17-166`), the saved-bound check is `VaShape` (unchanged),
+and the return without `va_end`, the `va_end` in another function, the
+`va_start`/`va_copy` reinitialisation and the list after a call that was
+given it are the model choices there (rows `c17-49` to `c17-51` and
+`c17-54`). Nothing below
+binds the C semantics; its matching requirements, if any survive the
+layout semantics, belong to the boundary work that passes a `va_list` to
+the environment.
+
 This section records the decisions and the requirements PR F must meet.
 The detailed matching rules are settled against real code in PR F's own
 review ("Open for PR F", below; coordinator's ruling during PR #230's
@@ -1275,10 +1300,10 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 | D2 | Stack arguments for calls out (`call-stack-args`): §4's argument window (`Open.argWindow`, `Open.envBound`), the outgoing argument area at the frame's bottom, the stores of arguments 7 to 22, `Slice.maxCallArgs` = 22. A callee's fixed parameters stay at most 6 (`Bounds`, the link's arity gate, `ForeignFor.arity`); more than 6 fixed parameters in the intake, definitions taking stack parameters and internal calls passing them (#724) are a later PR (D3); a foreign callee with more than 6 fixed parameters waits for the link's arity gate to be lifted (C3). | yes | no |
 | D3 | Stack parameters (`bounds-params`, issue #755): `Bounds.maxParams` = `Slice.maxCallArgs` = 22. A definition's prologue loads parameter `7 + j` (`0 ≤ j < 16`, so parameters 7 to 22) at its width from `[rsp + 8 + 8 j]` at entry (`Frame.stackParamMove`), and an internal call with more than six arguments passes the rest in the caller's outgoing area (`callsOut`). At a call in the event's stack arguments are `ArgsInAt`'s: a readable slot's value bytes, else `unread`, which the arguments of no definition fit, so such a call in is the environment's violation (`Mx.EnvWrong`). A foreign callee's fixed parameters stay at most 6 (the link's arity gate, `ForeignFor.arity`, C3). | yes (the bound) | no |
 | E | Volatile table out of the spec into `Backend.X64.Obj` and checked by `ImageCheck` (§7). Depends on C. | yes (removal) | no |
-| F | Abstract `va_list` (§8): Varargs.lean, the Mem field, `internalVa`/`va*` rules, `AbiVal.vaList`, the `VaListAt` case of `AbiMatch`, C-SEMANTICS *Variadic functions*. The intake keeps refusing `va_start`. TRUST.md documents the reads projected out of the environment's operations and the consumption restriction. Depends on C, which switches `Open.lts` to the machine events whose pending `Ctl.ext` frames F's projection reads (Codex's eighth review of PR #230), and on coordination with c17-profile for the Mem field. | yes | no |
+| F | Superseded 2026-12-20 (§8's note): not to be done. Was: abstract `va_list` (§8): Varargs.lean, the Mem field, `internalVa`/`va*` rules, `AbiVal.vaList`, the `VaListAt` case of `AbiMatch`, C-SEMANTICS *Variadic functions*. The intake keeps refusing `va_start`. TRUST.md documents the reads projected out of the environment's operations and the consumption restriction. Depends on C, which switches `Open.lts` to the machine events whose pending `Ctl.ext` frames F's projection reads (Codex's eighth review of PR #230), and on coordination with c17-profile for the Mem field. | yes | no |
 
 A and B can be reviewed while C is in progress. D, E and F are independent
-of each other after C. Hello world with `printf` needs A, B, C and D. PR C is
+of each other after C (F is superseded, §8's note). Hello world with `printf` needs A, B, C and D. PR C is
 L, and lands as C1 and C1′ (the C side, with the inner chain), C2b (`%al`
 before calls and the classifier lemmas, early), C2a (the trusted
 vocabulary of the switch), then C2c (C2 and C2′: the switch, with the
@@ -1374,7 +1399,8 @@ counterparts; see the bullet above).
   `ClassifyAgree` are gone since C2c, and SSE arguments are `AbiMatch` cases via
   the classifier. Float call emission should target `ArgsAt` and set `%al` to
   the SSE count.
-- **c17-profile (decision 51, AByte redesign).** F replaces `vaSlots`/`vaLive`
+- **c17-profile (decision 51, AByte redesign).** (Historical: PR F is
+  superseded, §8's note, and `vaSlots`/`vaLive` stay.) F replaces `vaSlots`/`vaLive`
   with one own `Mem` field (c17-profile adds no ghost component, §8).
   Whoever lands second resolves the textual conflicts with c17-profile's
   `undefNext` and `Block` changes. The token in a `va_list`'s
@@ -1404,7 +1430,12 @@ counterparts; see the bullet above).
   - (b) The stack window `[rsp, top)` only. Then `vprintf` with a `va_list`
     outside the stack needs a C-level restriction.
   - **Recommend (a).**
-- **Q4. An environment-started `va_list` passed in.**
+- **Q4. An environment-started `va_list` passed in.** (Historical:
+  settled by the layout semantics, §8's note of 2026-12-20. A callback
+  declared with a `va_list` parameter is still outside the ABI domain,
+  `DefCovered`; a covered callback given a pointer to the list, through
+  `void *`, reads the environment-owned areas under the layout rules,
+  `VaEnvArea`.)
   - (a) Restriction for now (envBad via `DefCovered`, which takes
     `SigCovered .in`'s `va_list` exclusion to the body's parameters).
   - (b) Keep `VaEnvArea`-style reading of the environment's bytes, which

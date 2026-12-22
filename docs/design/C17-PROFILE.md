@@ -2,8 +2,9 @@
 
 Status: **design note** for decision 51:a (2026-12-17). It adds no Lean
 code; PR 1 (#228) and PR 2 (#232), the convention and the profile record,
-have landed; PR 3a moves the layout definitions into `Layout.lean`, and
-the other representation changes below (PRs 3b to 5b) have no code yet.
+have landed; PR 3a moves the layout definitions into `Layout.lean`, PR 3b
+adds the typed blocks' representation and PR 3c writability per bit; the
+other representation changes below (PRs 3d to 5b) have no code yet.
 It fixes the representation of a C17 profile, of typed blocks
 and of abstract bytes, the order of the migration, the obligation each PR proves,
 and how the work is split into PRs; implementation detail is left to
@@ -588,7 +589,10 @@ other than the one last stored) waits for a further rule (section 8):
   7.24.1p2: the storage kind, `ZeroArg`, a valid pointer) plus one
   conservative constness rule: undefined only when every
   interpretation `ZeroArg` admits is read-only storage, judged by its
-  bytes' `ConstAt` (main already records the pick when a pointer still
+  bytes' `ConstAt` (PR 3c judges each candidate by its whole block:
+  undefined only when every bit of the block is `const`, since a pointer
+  at a `const` member may also designate its writable enclosing object;
+  main already records the pick when a pointer still
   ambiguous after `Mem.norm` has only one interpretation that is a
   valid destination, `Mem.ZeroPick`; the profile's per-candidate check
   is to be the predicate `ZeroPick` is given: if it rules out one
@@ -598,10 +602,23 @@ other than the one last stored) waits for a further rule (section 8):
   convention (c17-7), until decision 52.
   `objKind` and `localKind` go: the block's type says it. `constObj`
   stays as the declaration-level check `Correctness.writableNames` uses
-  for linking. The startup bridge's premise (`StartBlock.writable`,
-  which proves a symbol writable from `.object true`, now also the kind
-  of `static const int x = 1` and `__func__`) is restated per byte: a
-  byte with some writable bit lies in a writable target section.
+  for linking, and as the kind of an object no unit defines: read-only
+  storage (`object false`) when every declaration of it is `const`
+  (`InitBlock.objEnv`, exactly `writableNames`' complement; a definition
+  that is not `const` would be incompatible, undefined by 6.2.7p2), since
+  its declared type may have no layout or be smaller than its block, so
+  `ConstAt` cannot say it. The startup bridge's premise
+  (`StartBlock.writable`, which proved a symbol writable from `.object
+  true`, now also the kind of `static const int x = 1` and `__func__`) is
+  restated for the blocks a store may write (PR 3c: `Bridge.wSel`, a
+  writable kind and not `const` at every bit by `Block.allConstB`): such
+  a block is no initialised read-only object of the units. The lowering
+  places a `const` definition in `.rodata` only when the untrusted check
+  `Compile.constCovered` (bounded by fuel, sound by
+  `Proof.CStep.constAt_of_constCovered`) finds every bit of it `const`,
+  so that a store `WritableAt` allows never meets a read-only section,
+  and in `.data` otherwise (an enumerated type, or a type nested deeper
+  than the fuel; no frontend layout invariant is assumed).
   **const-members**: `struct { const int k; int x; } s; s.x = 1` is
   defined and `*(int *)&s.k = 1` undefined (6.7.3p6), so #222's refusal
   of `const` members can be lifted by a later intake PR, once
@@ -739,7 +756,7 @@ other than the one last stored) waits for a further rule (section 8):
 | VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5); the block's extent stays `vlaBytes`, at least one byte: GNU's zero-size `int a[n][0]` keeps its reserved byte, with a leaf of its own carrying the element type's `const` (as `vlaKind` reads it) and never `volatile`, as on main | `object true` |
 | `alloca`, argument strings and the `argv` array (`Mem.allocArg`) | `untyped` | `object true` |
 | an environment announcement (`EnvOps.alloc`), which can denote a fresh allocation or an existing foreign static | `unknown`, like the environment's static storage (`EnvOps` sees no contract classification; that mechanism is the 6.5p7 PR's) | `object true` |
-| a variadic call's register save and overflow areas (`CallStep.internalVa`, kept by Quake's variadic definitions, section 9) | `untyped` | `object true` |
+| a variadic call's register save and overflow areas (`CallStep.internalVa`, kept by Quake's variadic definitions, section 9, and docs/design/ABI-MATCH.md §8's note of 2026-12-20) | `untyped` | `object true` |
 | environment's private static storage (`EnvStatic`) | `unknown` | as today: `object true`, or `object false` for read-only storage |
 | TLS instances (#156) | their template's type | `object true` |
 | IR slots (`AllocSlots`) and IR parameters (both IRs' `BindParams`) | the source object's type, copied by lowering (replaces `SlotDecl.writable`), with `ObjType.unit` the unit of the function owning the storage: for a parameter, the resolved callee's, passed into parameter binding, since a call binds parameters before it builds the activation; so the C/IR memory equality holds at any link index | `object true` |
@@ -1469,13 +1486,14 @@ admitted where the other intake checks pass (docs/C-SEMANTICS.md,
 #440 PR 3b lifts the `slice.conv` refusals of conversions between
 object pointers and integer types, both ways, `(int *)n` included,
 except a pointer-to-integer conversion the frontend retains in a
-static initializer (`slice.init`; through lean-cc, the driver's
+static initializer (`slice.init`, when `checkExpr` finds no reason in
+the whole scalar, else every reason it finds, such as `slice.conv`; through lean-cc, the driver's
 `Driver.BoolInit` refuses first a scalar or integer-array one naming an
 object or forming a pointer outside the operand of `sizeof` or an
 alignof, `unsigned long t = (unsigned long)&x;`, `long t = (long)(int
-*)0;` and `long t = (long)(int *)sizeof x;`, while a structure or union
-member reaches `slice.init` if the aggregate's token check passes and
-the conversion is retained, as `(unsigned long)&x` does, issue #807), and with neither conversion pure for the retained
+*)0;` and `long t = (long)(int *)sizeof x;`, and a structure or
+union's member initialisers by the rule of `Driver.BoolInit.compInitBad`'s
+docstring, RC-1b, issue #807), and with neither conversion pure for the retained
 values of an automatic object's initialiser-order and range checks (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*; `slice.pun`,
 which now also refuses a member access through an inline conversion from
 an integer, and the other `slice.conv` refusals stay).

@@ -131,7 +131,7 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
     ∀ {off bs n cs n'}, StrSt s off bs n cs n' →
     ∀ {L : List St} {B : Lc.Cont} {mC₀ : C.Mem} {blk : C.Block},
       mC₀.blocks b = some blk → blk.alive = true → blk.isObject = true → blk.size ≤ C.Mem.addrBound →
-      off + bs.length ≤ blk.size → blk.volatile = [] →
+      off + bs.length ≤ blk.size → (∀ j k, ¬ blk.VolatileAt j k) →
       (∀ ρ' mL', MemEq (mC₀.update b (C.Mem.setBytes blk off (bs.map .int))) mL' → ZGood G tgt mC F (L, B) ρ' mL') →
       ∀ ρ mL, MemEq mC₀ mL → ZGood G tgt mC F (cs ++ L, B) ρ mL := by
   intro off bs n cs n' h
@@ -281,13 +281,13 @@ theorem strH (hS : SettingAt fl ps us) : StrHAt fl ps us E := by
     | some hlt ho hz =>
       obtain ⟨F, hF⟩ := zgood_zero_u (G := a'.ctx us) (L := code) (B := B) ho hz hb hb₁ (by simpa using hal)
         (by simpa using hob) (by simpa using hbs) (by simp; rw [Nat.sub_mul]; have := Nat.mul_le_mul_right w hcN; omega)
-        (have h := hinv.novol _ rfl _ _ hblk; h)
+        (have h := hinv.scopeNoVol hb'm _ hblk; h)
       refine ⟨F, fun ρ mL hm₁ => ?_⟩
       have := hF ρ mL hm₁
       rw [hfin] at this
       simpa [List.append_assoc] using this
   have hrun := zgood_strSt (tgt := (code, B)) (F := F) hb hst (L := cf ++ code) (B := B) hblk hal hob hbs
-    (by rw [hdl]; have := Nat.mul_le_mul_right w hcN; omega) (hinv.novol _ rfl _ _ hblk) hfill a'.temps m' hm
+    (by rw [hdl]; have := Nat.mul_le_mul_right w hcN; omega) (hinv.scopeNoVol hb'm _ hblk) hfill a'.temps m' hm
   rw [← List.append_assoc] at hrun
   exact ⟨_, hrun S K hcf⟩
 
@@ -300,10 +300,11 @@ theorem zeroH (hS : SettingAt fl ps us) : ZeroHAt fl ps us E :=
 
 /-- **The statements' steps**, from `ExprFactsAt fl`, `SettingAt fl` and the step lemmas
 of calls; the initialisation premises come from `zeroH`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem stmtFacts_stmt_of_call (F : ExprFactsAt fl)
     (hcall : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, CallHAt fl (F.EM ps us) ps us E) :
     ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
-      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl ps (.stmt s k a stk m) →
+      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl false ps (.stmt s k a stk m) →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt F hcall fun hS => zeroH hS
 

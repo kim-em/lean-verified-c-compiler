@@ -62,7 +62,7 @@ def mapInstr : Instr → Instr
   | .ptrToInt x p => .ptrToInt x (k _ p)
   | .intToPtr x e => .intToPtr x (k _ e)
   | .ptrTruth x p => .ptrTruth x (k _ p)
-  | .copy d s n => .copy (k _ d) (k _ s) n
+  | .copy d s n pad => .copy (k _ d) (k _ s) n pad
   | .call dst f sig args => .call dst (mapCallee k f) sig (mapArgs k args)
   | .farith x op a b => .farith x op (k _ a) (k _ b)
   | .fconv x a => .fconv x (k _ a)
@@ -185,7 +185,7 @@ def instrSize : Instr → Nat
   | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e | .vload _ e _ _ => exprSize e
   | .store p v _ | .init p v _ | .vstore p v _ => exprSize p + exprSize v
   | .ptrAdd _ p n _ _ => exprSize p + exprSize n
-  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ | .farith _ _ p q => exprSize p + exprSize q
+  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ _ | .farith _ _ p q => exprSize p + exprSize q
   | .call _ (.direct _) _ args => argsSize args
   | .call _ (.indirect p) _ args => exprSize p + argsSize args
   | .ptrAddDyn _ p n _ st => exprSize p + exprSize n + exprSize st

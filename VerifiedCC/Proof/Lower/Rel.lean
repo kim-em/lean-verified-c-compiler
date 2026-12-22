@@ -11,6 +11,11 @@ import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.ScopeObjs
 import VerifiedCC.Proof.Lower.FunBlocks
 import VerifiedCC.Proof.Lower.NoVol
+import VerifiedCC.Proof.Lower.VolAccess
+import VerifiedCC.Proof.Lower.DesigMem
+import VerifiedCC.Proof.Lower.DesigSyms
+import VerifiedCC.Proof.Lower.PathTypedState
+import VerifiedCC.Proof.Lower.DesigAcc
 
 /-!
 # The overall relation of `Lower.correct`
@@ -169,22 +174,83 @@ def memOf : C.State → Option C.Mem
 /-- The invariants of the C states the relation relates, with the
 progress invariant (`Progress.SInvAt`) and the typing invariant
 (`TInvAt`) at the flag `fl`. -/
-structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
-  sinv : Progress.SInvAt fl (srcL ps) s
+structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
+  sinv : Progress.SInvAt fl vo (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
-  typed : TInvAt ps fl s
+  typed : TInvAt ps fl vo s
   /-- The blocks of the scopes are objects (`ScopeObjs.lean`). -/
   objs : StateObjs s
   /-- Every function block is its symbol's (`FunBlocks.lean`). -/
   funs : ∀ m, memOf s = some m → FunBlocks (srcL ps) m
-  /-- Every block's volatile range list is empty (`NoVol.lean`), which
-  supplies the `NoVolHit` premise of `Lc`'s ordinary accesses
-  (`NoVolMem.hit`); their other premises are discharged as before. -/
-  novol : ∀ m, memOf s = some m → NoVolMem m
+  /-- D1: every declared block has no volatile bit or a declared type
+  with a volatile part (`VolDeclOK`, `Desig.lean`). -/
+  vdecl : ∀ m, memOf s = some m → VolDeclOK m
+  /-- Each symbol's block keeps the declared type the initial memory
+  gave it (`GlobalTys`). -/
+  globalTys : ∀ m, memOf s = some m → GlobalTys (srcL ps) m
+  /-- Every block with a volatile bit is a symbol's, of a declared type
+  whose size covers the block (`VolSyms`, `DesigSyms.lean`; c-2a-ii
+  settled item 30), for `VolAccAt`'s aggregate fallback
+  (`Block.VolAggAt`). -/
+  volSyms : ∀ m, memOf s = some m → VolSyms (srcL ps) m
+  /-- The blocks of the scopes, of the objects being initialised and of
+  the activations' locals have no volatile bit (`StateLocals`,
+  `DesigMem.lean`). -/
+  locals : StateLocals s
+  /-- D2: the full expression being evaluated and the suspended ones of
+  the call stack keep their named operands at their roots' blocks
+  (`StateDesig`, `Desig.lean`; kept by `stateDesig_step`). -/
+  desig : StateDesig (srcL ps) s
+  /-- `PathTyped`: every source expression of the state has its member
+  operands typed where the root is volatile, and names only globals its
+  unit uses (`StatePT`, `PathTypedState.lean`; kept by `statePT_step`;
+  c-2a-ii settled item 26). -/
+  paths : StatePT (srcL ps) s
+  /-- The linked source is well formed (`Linked.WF`), a constant of the
+  run (from `SettingAt.wf`, `Statement`'s top-level hypothesis), for
+  `VolAccAt`'s global case: the block's declared type agrees with each
+  using unit's declaration (`objTypes`; c-2a-ii settled item 28, gap 2). -/
+  wf : (srcL ps).WF
 
-/-- `InvAt` without the floats slice. -/
-abbrev Inv := InvAt false
+/-- `InvAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+abbrev Inv := InvAt false false
+
+/-! ### The volatility facts of the sites
+
+Every site uses `VolAccAt` and `LocalNoVol` (VolAccess.lean): the first
+from the designation invariant (`volAccAt_of`, DesigAcc.lean), the
+second from `InvAt.locals`. -/
+
+/-- **The access-level fact at a state's expression.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem InvAt.volAcc {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+    (h : InvAt fl false ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
+  refine volAccAt_of (fl := fl) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl) h.locals.2.1 h.desig.1 h.paths.1 ?_
+  rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
+  · exact .inl ⟨P, hP, ht⟩
+  · exact .inr (.inl ⟨E, body, hp, hv⟩)
+  · exact .inr (.inr (.inl hp))
+
+/-- **The blocks of a statement state's scopes** have no volatile byte. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem InvAt.scopeNoVol {fl : Bool} {ps : List Program} [Profiles ps] {s k a stk m b}
+    (h : InvAt fl false ps (.stmt s k a stk m)) (hb : b ∈ k.scopes) : LocalNoVol m b :=
+  h.locals.1 b (List.mem_append_left _ (List.mem_append_left _ hb))
+
+/-- **The object a statement state's initialisation initialises** has
+no volatile byte. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem InvAt.initRestNoVol {fl : Bool} {ps : List Program} [Profiles ps] {s b ty rest k a stk m}
+    (h : InvAt fl false ps (.stmt s (.initRest b ty rest k) a stk m)) : LocalNoVol m b :=
+  h.locals.1 b (List.mem_append_left _ (List.mem_append_right _ (by simp [contInits])))
+
+/-- **The object an initialiser initialises** has no volatile byte. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem InvAt.initNoVol {fl : Bool} {ps : List Program} [Profiles ps] {e b off ty k a stk m}
+    (h : InvAt fl false ps (.expr e (.init b off ty) k a stk m)) : LocalNoVol m b :=
+  h.locals.1 b (by simp [ecInits])
 
 section
 variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)
@@ -214,9 +280,10 @@ abbrev MS := MSAt EM ps us false
 trace logs are equal, and C silently reaches undefined behaviour or an
 environment contract violation (`SilentBad`), or silently reaches a
 matching state with the invariants. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 def RelAt (fl : Bool) (E : C.EnvSpec) (i : Nat) (t : Lc.State × List C.Event) (s : C.State × List C.Event) : Prop :=
   t.2 = s.2 ∧ (SilentBad (C.openLTS (srcL ps) E) s ∨
-    ∃ s₁, Star (C.openLTS (srcL ps) E) s [] (s₁, s.2) ∧ MSAt EM ps us fl i t.1 s₁ ∧ InvAt fl ps s₁)
+    ∃ s₁, Star (C.openLTS (srcL ps) E) s [] (s₁, s.2) ∧ MSAt EM ps us fl i t.1 s₁ ∧ InvAt fl false ps s₁)
 
 /-- `RelAt` without the floats slice. -/
 abbrev Rel := RelAt EM ps us false
@@ -225,8 +292,9 @@ abbrev Rel := RelAt EM ps us false
 `l`, from a C state `s`: a C step with the same label, to undefined
 behaviour, to a contract violation of the environment, or to a state
 that matches `t'` and has the invariants. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 def MatchedAt (fl : Bool) (E : C.EnvSpec) (log : List C.Event) (s : C.State) (l : Option C.Event) (t' : Lc.State) : Prop :=
-  ∃ s', C.Step (srcL ps) E log s l s' ∧ (s' = .wrong ∨ s' = .envWrong ∨ ∃ i', MSAt EM ps us fl i' t' s' ∧ InvAt fl ps s')
+  ∃ s', C.Step (srcL ps) E log s l s' ∧ (s' = .wrong ∨ s' = .envWrong ∨ ∃ i', MSAt EM ps us fl i' t' s' ∧ InvAt fl false ps s')
 
 /-- `MatchedAt` without the floats slice. -/
 abbrev Matched := MatchedAt EM ps us false
@@ -254,10 +322,11 @@ state with the invariants has a matched step for the target's step
 `t ⟶ t'`, then the related states' step is matched as `Sem.BSim.step`
 asks: C has gone wrong, or C takes at least one step, with the target's
 label, to a related state. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
     {l : Option C.Event} {t' : Lc.State}
     (h : RelAt EM ps us fl E i (t, log) s)
-    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl ps s₁ → MatchedAt EM ps us fl E log s₁ l t') :
+    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl false ps s₁ → MatchedAt EM ps us fl E log s₁ l t') :
     SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl E i' (t', log ++ l.toList) s' ∧
       (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) := by
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h

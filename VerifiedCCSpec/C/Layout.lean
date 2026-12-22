@@ -284,6 +284,16 @@ inductive DeclTy where
   | untyped
   | unknown
 
+/-- An object of type `t` is `const`: its type is `const`-qualified, or,
+for an array, its element type is, to any depth (C17 6.7.3p9: qualifiers
+in the specification of an array type qualify the element type, not the
+array type, so those of `const int a[2][3]` are on `int`, and the
+frontend keeps them there; an array object of such a type is still not
+modifiable, 6.3.2.1p1). -/
+def constObj : QualType → Bool
+  | .mk (.array q' _) q _ => q.const || constObj q'
+  | .mk _ q _ => q.const
+
 /-- The size in bytes of an object type, as `layoutSize` gives it, and
 also of an enumerated type, through the enum table `es`: the size of its
 compatible integer type once it is complete (C17 6.7.2.2p4), to any
@@ -321,7 +331,7 @@ union member an alternative, 6.7.2.1p16), so an intermediate aggregate
 (`a[1]` of type `struct Inner` in `struct Outer { struct Inner a[2];
 }`) is one. A bit-field is no subobject here (its bits are leaves,
 `Leaf.bitField`). The elements of an array of unknown size (a flexible
-array member, or an array declared with no size and never completed, as an object defined in another unit may be) are those
+array member: no object has an incomplete array type, `DeclTypeOK`) are those
 that fit in the `n` bytes (`famElem`), and for an array deeper in the object (`famElemIn`, a
 flexible array member of a structure that is a union's member) those
 that also fit in that structure's own size: for a flexible array member this is more

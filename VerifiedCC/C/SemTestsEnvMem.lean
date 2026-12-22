@@ -2,9 +2,11 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.C.RevealSharedFacts
+import VerifiedCCSpec.C.Libc
 
 /-!
 # Regression tests of the C semantics: memory-aware contracts (#237)
@@ -48,10 +50,30 @@ earlier `SemTests*.lean`, though this file also imports
   environment's violation, and nothing else), or whose own operations
   free the object first (`toplevel_freed_refused`,
   `toplevel_freed_envBad`: the check sees the memory after the event's
-  operations), is refused.
+  operations), is refused;
+* a top-level contract that names the called function (#1072): the
+  view's function blocks carry the defining unit and the name
+  (`ShKind.function`), so a contract that admits only some symbols
+  (`admitE`) allows a call in to an admitted one at its address
+  (`toplevel_admitted_ok`, `toplevel_h_ok`) and refuses one at another
+  defined function's address (`toplevel_other_refused`;
+  `toplevel_other_envBad`: the environment's violation, and nothing
+  else), or where the block has another name (`toplevel_renamed_refused`;
+  the two views differ, `memG_memGh_view`); of two static functions of
+  one name in different units, it admits only the one whose unit it names
+  (`toplevel_static_unit`); an environment-defined function is in the
+  view with no unit (`view_env_fn`); a `va_list` record in a function
+  block is not in the view (`view_va_function`), and a live `va_list` in
+  an object is when it fits (`view_va_live`); a function pointer's view
+  names the function (`argView_fn`); a function the call in's own read
+  shares is named in the view the check sees (`toplevel_shared_by_read`).
+  A top-level contract that
+  ignores the view gives the same verdict at any two memories with the
+  same projected history (`toplevel_view_free`).
 
 `IR/Lc/SemTestsEnvMem.lean` and `IR/Cfg/SemTestsEnvMem.lean` run the
-same contracts on the same memories in `Lc` and `Cfg`.
+same contracts on the same memories in `Lc` and `Cfg`, except the #1072
+cases, which are C-only.
 -/
 
 namespace VerifiedCC.C.SemTestsEnvMem
@@ -73,7 +95,7 @@ def bytesBlk (bs : List (BitVec 8)) (addr : Nat) (shared : Bool) (owner : Owner 
 
 /-- A two-block memory. -/
 def mem2 (b0 b1 : Block) : Mem :=
-  { blocks := fun b => if b = 0 then some b0 else if b = 1 then some b1 else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some b0 else if b = 1 then some b1 else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mem1_blocks {b0 blk : Block} {b : BlockId} (h : (mem1 b0).blocks b = some blk) : b = 0 ∧ blk = b0 := by
@@ -205,20 +227,20 @@ theorem view_rename : (mem2 privBlk strBlk).sharedView = memS.sharedView := by
   · funext a; apply propext; simp [memS, mem2]
 
 /-- A 16-byte object at `0x1000`, shared or not, whose offset 8 is a
-variadic argument slot (of unit 0, an `int`, at cursor position 8, its
-overflow area at offset 4 of block 0). -/
+variadic argument slot (of unit 0, an `int`, at cursor position
+`gp_offset` 8, `fp_offset` 64, its overflow area at offset 4 of block 0). -/
 def vaMem (sh : Bool) : Mem :=
   { mem1 (blk0 .untyped 16 8 (.object true) .unit (some 0x1000) sh) with
-    vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 0, 4) else none }
+    vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 64, 0, 4) else none }
 
 /-- **The `va_list` records of a shared block are in the view, by
 address**: the slot at offset 8 of the shared block at `0x1000` is the
-view's slot at `0x1008`, its overflow area by address; the same slot of
-a private block is not in the view. -/
+view's slot at `0x1008`, with its `fp_offset` 64 and its overflow area
+by address; the same slot of a private block is not in the view. -/
 theorem view_va_slot :
-    (vaMem true).sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, some 0x1004⟩ ∧ ∀ a s, ¬ (vaMem false).sharedView.vaSlot a s := by
-  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 0, 4, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
-  rintro a s ⟨b, B, -, -, -, -, -, -, hb, -⟩
+    (vaMem true).sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, 64, some 0x1004⟩ ∧ ∀ a s, ¬ (vaMem false).sharedView.vaSlot a s := by
+  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 64, 0, 4, rfl, rfl, rfl, rfl, by decide, fun _ _ => nofun⟩, ?_⟩
+  rintro a s ⟨b, B, -, -, -, -, -, -, -, hb, -⟩
   obtain ⟨blk, -, hb', -, hsh, -⟩ := shBlock?_eq hb
   obtain ⟨-, rfl⟩ := mem1_blocks (b0 := blk0 .untyped 16 8 (.object true) .unit (some 0x1000) false) hb'
   exact absurd hsh (by decide)
@@ -227,15 +249,15 @@ theorem view_va_slot :
 overflow area is block 1, revealed at `0x2000` but private. -/
 def vaMem2 : Mem :=
   { mem2 (blk0 .untyped 16 8 (.object true) .unit (some 0x1000) true) (blk0 .untyped 16 8 (.object true) .unit (some 0x2000) false) with
-    vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 1, 4) else none }
+    vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 48, 1, 4) else none }
 
 /-- **A private overflow area's address is not in the view**: the shared
 slot's record is there, its overflow area unknown. -/
 theorem view_va_private_overflow :
-    vaMem2.sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, none⟩ ∧
-      ∀ u t gp a, ¬ vaMem2.sharedView.vaSlot 0x1008 ⟨u, t, gp, some a⟩ := by
-  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 1, 4, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
-  rintro u t gp a ⟨b, B, off, u', t', gp', bo, o, hb, -, hs, he, -⟩
+    vaMem2.sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, 48, none⟩ ∧
+      ∀ u t gp fp a, ¬ vaMem2.sharedView.vaSlot 0x1008 ⟨u, t, gp, fp, some a⟩ := by
+  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 48, 1, 4, rfl, rfl, rfl, rfl, by decide, fun _ _ => nofun⟩, ?_⟩
+  rintro u t gp fp a ⟨b, B, off, u', t', gp', fp', bo, o, hb, -, hs, he, -⟩
   by_cases h0 : b = 0
   · subst h0
     simp only [vaMem2] at hs
@@ -259,13 +281,13 @@ block 1 has both. -/
 theorem view_frag_private_addr :
     fragMem.argView (.agg [.frag (.blk 0 0) 0, .frag (.blk 1 2) 0]) =
       .agg [.frag ⟨none, []⟩ 0, .frag ⟨some 0x6002, [⟨0x6000, 8, .object true .unit⟩]⟩ 0] := by
-  simp [Mem.argView, Mem.byteView, Mem.ptrView, Mem.norm, Mem.shBlock?, mem2, blk0, Block.shKind]
+  simp [Mem.argView, Mem.byteView, Mem.ptrView, Mem.norm, Mem.shBlock?, mem2, blk0, Block.shKind, fxLong, fixTy] <;> decide
 
 /-- A slot record and a live `va_list` mark at offset 16 of the 16-byte
 shared object at `0x1000`, one past its end. -/
 def vaMemOut : Mem :=
   { mem1 (blk0 .untyped 16 8 (.object true) .unit (some 0x1000) true) with
-    vaSlots := fun b o => if b = 0 ∧ o = 16 then some (0, .int .int, 8, 0, 4) else none,
+    vaSlots := fun b o => if b = 0 ∧ o = 16 then some (0, .int .int, 8, 48, 0, 4) else none,
     vaLive := fun b o => b = 0 ∧ o = 16 }
 
 /-- **A `va_list` record outside every shared object is not in the
@@ -273,7 +295,7 @@ view** (round 3 of the review): neither the slot nor the live mark one
 past the object's end. -/
 theorem view_va_outside : (∀ s, ¬ vaMemOut.sharedView.vaSlot 0x1010 s) ∧ ¬ vaMemOut.sharedView.vaLive 0x1010 := by
   refine ⟨?_, ?_⟩
-  · rintro s ⟨b, B, off, _, _, _, _, _, hb, ha, hs, -, hlt, -⟩
+  · rintro s ⟨b, B, off, _, _, _, _, _, _, hb, ha, hs, -, hlt, -⟩
     obtain ⟨blk, a, hb', -, -, hra, rfl⟩ := shBlock?_eq hb
     obtain ⟨-, rfl⟩ := mem1_blocks hb'
     simp [blk0] at hra; subst hra; simp [blk0] at ha hlt; omega
@@ -281,6 +303,44 @@ theorem view_va_outside : (∀ s, ¬ vaMemOut.sharedView.vaSlot 0x1010 s) ∧ ¬
     obtain ⟨blk, a, hb', -, -, hra, rfl⟩ := shBlock?_eq hb
     obtain ⟨-, rfl⟩ := mem1_blocks hb'
     simp [blk0] at hra; subst hra; simp [blk0] at ha hlt
+
+/-- A slot record and a live `va_list` mark at offset 0 of a shared
+function block at 64, of the function of unit `uo` (or the environment's).
+Startup gives a function block size 1 (`InitBlock`); this one is a
+synthetic 24-byte block, so that both records are within its bounds. -/
+def vaMemFn (uo : Option Nat) : Mem :=
+  { mem1 (blk0 .untyped 24 1 (.function uo "g") .unit (some 64) true) with
+    vaSlots := fun b o => if b = 0 ∧ o = 0 then some (0, .int .int, 8, 48, 0, 4) else none,
+    vaLive := fun b o => b = 0 ∧ o = 0 }
+
+/-- **A `va_list` record in a function block is not in the view**, a
+unit's function or the environment's: the records are within its
+bounds, so only its kind excludes them. -/
+theorem view_va_function (uo : Option Nat) :
+    (∀ s, ¬ (vaMemFn uo).sharedView.vaSlot 64 s) ∧ ¬ (vaMemFn uo).sharedView.vaLive 64 := by
+  refine ⟨?_, ?_⟩
+  · rintro s ⟨b, B, _, _, _, _, _, _, _, hb, -, -, -, -, hk⟩
+    obtain ⟨blk, a, hb', -, -, -, rfl⟩ := shBlock?_eq hb
+    obtain ⟨-, rfl⟩ := mem1_blocks hb'
+    exact hk _ _ rfl
+  · rintro ⟨b, B, _, hb, -, -, -, hk⟩
+    obtain ⟨blk, a, hb', -, -, -, rfl⟩ := shBlock?_eq hb
+    obtain ⟨-, rfl⟩ := mem1_blocks hb'
+    exact hk _ _ rfl
+
+/-- A live `va_list` mark at offset 0 of an `n`-byte shared object at
+`0x1000`. -/
+def vaMemLive (n : Nat) : Mem :=
+  { mem1 (blk0 .untyped n 8 (.object true) .unit (some 0x1000) true) with vaLive := fun b o => b = 0 ∧ o = 0 }
+
+/-- **A live `va_list` in a shared object is in the view, by address**,
+when its 24 bytes are inside the object: at 24 bytes, not at 23. -/
+theorem view_va_live : (vaMemLive 24).sharedView.vaLive 0x1000 ∧ ¬ (vaMemLive 23).sharedView.vaLive 0x1000 := by
+  refine ⟨⟨0, ⟨0x1000, 24, .object true .unit⟩, 0, rfl, rfl, by simp [vaMemLive], by decide, fun _ _ => nofun⟩, ?_⟩
+  rintro ⟨b, B, off, hb, ha, hl, hlt, -⟩
+  obtain ⟨blk, a, hb', -, -, hra, rfl⟩ := shBlock?_eq hb
+  obtain ⟨-, rfl⟩ := mem1_blocks hb'
+  simp [blk0] at hra; subst hra; simp [blk0] at ha hlt
 
 /-! ### `strlen`: a result read from memory -/
 
@@ -304,7 +364,7 @@ indeterminate, is masked, and a string with such a byte is outside this
 example's precondition, though C17 7.24.6.3 gives it a length. -/
 def strlenC : Contract where
   pre _ _ args V := ∃ p a n B, args = [.ptr p] ∧ p.addr = some a ∧ B ∈ p.blocks ∧ StrIn V B a n
-  allowed _ _ args _ V ev := match ev with
+  allowed _ _ args _ _ V ev := match ev with
     | .extRet r ops => ∃ a n B, args = [.mk 64 a] ∧ V.blocks B ∧ StrIn V B a.toNat n ∧
         r = some (.mk 64 (BitVec.ofNat 64 n)) ∧ ops = []
     | _ => False
@@ -430,9 +490,9 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
     (h7 : m₂.blocks 7 = some strBlk)
     (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false) :
     CallStep L strlenE log e c k a stk m (some (.extCall "strlen" abis 0))
-      (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₃.bindExt "strlen" h t knr)) := by
+      (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₃.bindExt "strlen" h t knr).pushView) := by
   refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl hrs hrm
-  have h7 : m₃.blocks 7 = some strBlk := hrs.blocks_live h7 rfl
+  have h7 : m₃.blocks 7 = some strBlk := hrs.blocks_live h7 rfl rfl
   obtain ⟨t', ts, hts⟩ : ∃ t' ts, args.toList.map (·.ty.ty) = t' :: ts := by
     cases hts : args.toList.map (·.ty.ty) with
     | nil => rw [hts, List.zip_nil_left] at hta; cases hta; simp at hl
@@ -440,8 +500,8 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
   rw [hts]
   simp only [Mem.argViewsAt, List.zip_cons_cons, List.zip_nil_right, List.map_cons, List.map_nil, Mem.argViewAt]
   refine ⟨_, 0x1000, 2, ⟨0x1000, 3, .object true .unit⟩, rfl, ?_, ?_, by decide, by decide, strlen_two h7⟩
-  · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, Block.shKind, h7, strBlk, bytesBlk, blk0]
-  · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, h7, strBlk, bytesBlk, blk0, Block.shKind]
+  · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, Block.shKind, fxBytes, fixTy, h7, strBlk, bytesBlk, blk0] <;> decide
+  · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, h7, strBlk, bytesBlk, blk0, Block.shKind, fxBytes, fixTy] <;> decide
 
 /-! ### The precondition sees a pointer passed only inside a structure
 
@@ -485,11 +545,41 @@ theorem agg_frag_exposed {m₁ : Mem} (h : aggMem.ExposeFrags [.frag (.blk 0 0) 
 /-- **`pre` is judged after the structure's fragments are exposed**: at
 every outcome, `x` is shared, and `aggC` holds. -/
 theorem agg_pre_ok (L : Linked) (u₀ : Nat) (ts : List CType) : ExtPreOK L aggE log u₀ "f" aggMem ts aggArgs := by
+  refine ⟨?_, fun _ hno => absurd ?_ hno⟩
+  rotate_left
+  · -- A resolution exists, so the completions' clause does not apply:
+    -- `x` placed at 0x1000, the fragment exposes it, the closure shares it
+    -- and no shared byte is a fragment.
+    let xA : Block := { aggX with addr := some 0x1000 }
+    have hb0 : aggMem.blocks 0 = some aggX := rfl
+    have hv : Mem.ValidAddr aggMem 0 aggX 0x1000 :=
+      ⟨by decide, by decide, by simp [aggX, blk0, Mem.addrBound],
+        fun b' _ _ hne hb' _ _ => by simp [mem1, hne] at hb',
+        ⟨_, Mem.placement_of_bounded (consistent_one aggX 0x1000 (by decide) (by decide)
+          (by simp [aggX, blk0, Mem.addrBound]) (by simp [aggX, blk0]))
+          (fun b blk hb => by
+            by_cases h0 : b = 0
+            · subst h0; simp [mem1] at hb; subst hb; simp [aggX, blk0, Mem.addrBound]
+            · simp [mem1, h0] at hb), rfl⟩⟩
+    have hb1 : (aggMem.update 0 xA).blocks 0 = some xA := by simp [Mem.update]
+    refine ⟨_, _, _,
+      .fragLive (by simp [Mem.LivePtr, Mem.norm, Mem.isAlive, mem1, aggX, blk0])
+        (.blk hb0 (by simp [aggX, blk0]) (.mk (.fresh hb0 rfl rfl hv) hb1)) .nil,
+      .step (.mk (b := 0) ⟨⟨_, by simp [Mem.update]; rfl, rfl⟩, .inl ⟨_, by simp [Mem.update]; rfl, rfl⟩⟩
+        (by simp [Mem.update]; rfl) rfl (.mk (.known (by simp [Mem.update]; rfl) rfl rfl) (by simp [Mem.update]; rfl)))
+        (.done fun b blk _ hb' => ?_), .done fun p hf => ?_⟩
+    · by_cases h0 : b = 0
+      · subst h0; simp [Mem.update] at hb'; subst hb'; rfl
+      · simp [Mem.update, mem1, h0] at hb'
+    · obtain ⟨a, b, blk, base, i, ⟨hb, -⟩, hc⟩ := hf
+      by_cases h0 : b = 0
+      · subst h0; simp [Mem.update] at hb; subst hb; simp [xA, aggX, blk0] at hc
+      · simp [Mem.update, mem1, h0] at hb
   intro m₁ m₂ m₃ h1 h2 h3
   obtain ⟨blk, a, hb, hal, hex, ha⟩ := agg_frag_exposed (by simpa [argFrags, aggArgs] using h1)
   obtain ⟨blk', hb', hal', hex', ha', -⟩ := (SemTestsCallInVis.keeps_exposeClosure h2).2 0 blk a hb hal hex ha
   have hsh := SemTestsCallInVis.exposeClosure_final h2 0 blk' ⟨⟨blk', hb', hal'⟩, .inl ⟨blk', hb', hex'⟩⟩ hb'
-  have hb'' := h3.blocks_live hb' hal'
+  have hb'' := h3.blocks_live hb' hal' (by simp [ha'])
   show ∃ B, m₃.sharedView.blocks B
   exact ⟨⟨a, blk'.size, blk'.shKind⟩, 0, by simp [Mem.shBlock?, hb'', hal', hsh, ha']⟩
 
@@ -524,7 +614,7 @@ return then frees the object if, and only if, the count it sees is 0.
 No other event is allowed during the call (no `exit`, `abort` or
 callback, which could free the object otherwise). -/
 def decC : Contract where
-  allowed _ _ args hist V ev := match ev with
+  allowed _ _ args hist _ V ev := match ev with
     | .envStep ops => hist = [] ∧ ∃ a c, args = [.mk 64 a] ∧ V.byte a.toNat c ∧ ops = [.write a.toNat (c - 1)]
     | .extRet r ops => r = none ∧ (∃ ops', hist = [.envStep ops']) ∧ ∃ a, args = [.mk 64 a] ∧
         ((V.byte a.toNat 0 ∧ ops = [.free a.toNat]) ∨ (∃ c, V.byte a.toNat c ∧ c ≠ 0 ∧ ops = []))
@@ -566,7 +656,7 @@ theorem memC₁_eq : memC₁ = memC 0 := by
 
 /-- The decrement's operations: writing 0 over the count of 1. -/
 theorem dec_write_ops {A : Nat → Prop} : (memC 1).EnvOps A [.write 0x3000 0] memC₁ :=
-  .write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ rfl .nil
+  .write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ (by writable_bytes) .nil
 
 /-- **The decrement**: from a count of 1 the environment writes 0, and
 the call stays pending. -/
@@ -655,7 +745,7 @@ def ObjAt (V : SharedView) (a n : Nat) : Prop :=
 /-- The top-level caller calls in only with a pointer to aligned storage
 for an `int` in a live shared object. -/
 def objE : EnvSpec :=
-  { topLevel := fun _ V ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → ∃ a, args = [.mk 64 a] ∧ ObjAt V a.toNat 4 }
+  { topLevel := fun _ _ V ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → ∃ a, args = [.mk 64 a] ∧ ObjAt V a.toNat 4 }
 
 theorem callIn_g {m : Mem} (h : m.blocks 0 = some gBlk) : CallInTarget LG m 64 0 gDecl gBody :=
   ⟨0, _, "g", h, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -707,7 +797,8 @@ theorem toplevel_dangling_envBad :
 /-- The memory after the environment frees the object. -/
 def memGf : Mem := memG.free 1 objBlk
 
-theorem memGf_shBlock {b : BlockId} {B : ShBlock} (h : memGf.shBlock? b = some B) : B.kind = .function := by
+theorem memGf_shBlock {b : BlockId} {B : ShBlock} (h : memGf.shBlock? b = some B) :
+    B.kind = .function (some 0) "g" := by
   obtain ⟨blk, a, hb, hal, -, -, rfl⟩ := shBlock?_eq h
   by_cases h1 : b = 1
   · subst h1
@@ -739,6 +830,257 @@ theorem toplevel_freed_envBad :
     Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0 0)) .envWrong :=
   .envBad (.inr ⟨memGf, toplevel_free_ops, shape_g rfl _, .inl (toplevel_freed_refused log)⟩)
 
+/-! ### A top-level contract that names the called function (#1072)
+
+The view's function blocks carry their function (`ShKind.function`): the
+unit that defines it, or the environment, and its name, as the block's
+kind (`BlockKind.function`). With the link, a top-level contract can map
+the address of a call in to a symbol (`Sym`): a unit's function block of
+name `s.name` is `s`'s when that unit defines `s` (`InitBlock.fnUnit`). -/
+
+/-- The function at `fa` in the view `V` is `name`, defined in unit `u`,
+or by the environment (`u = none`). -/
+def FnAt (V : SharedView) (fa : Nat) (u : Option Nat) (name : String) : Prop :=
+  ∃ B, V.blocks B ∧ B.base = fa ∧ B.kind = .function u name
+
+/-- In `V`, the function at `fa` is the symbol `s` of `L`: the unit that
+defines `s` has the block of its name there. -/
+def SymAt (L : Linked) (V : SharedView) (fa : Nat) (s : Sym) : Prop :=
+  ∃ u d body, L.funDefs s = [(u, d, body)] ∧ FnAt V fa (some u) s.name
+
+/-- The top-level caller calls in only to an admitted symbol. -/
+def admitE (L : Linked) (admitted : List Sym) : EnvSpec :=
+  { topLevel := fun _ _ V ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → ∃ s ∈ admitted, SymAt L V fa s }
+
+/-- The exported `g`. -/
+def gSym : Sym := ⟨none, "g"⟩
+
+/-- `memG` with the function block's name `h` in place of `g`. Nothing
+else differs: the address, the size, the unit, the object. -/
+abbrev memGh : Mem := mem2 { gBlk with kind := .function (some 0) "h" } objBlk
+
+/-- The only function in `memG`'s view is `g`, of unit 0, at 64. -/
+theorem memG_fn {fa : Nat} {u : Option Nat} {name : String} (h : FnAt memG.sharedView fa u name) :
+    fa = 64 ∧ u = some 0 ∧ name = "g" := by
+  obtain ⟨B, ⟨b, hb⟩, rfl, hk⟩ := h
+  obtain ⟨blk, a, hb', -, -, ha, rfl⟩ := shBlock?_eq hb
+  rcases mem2_blocks hb' with ⟨-, rfl⟩ | ⟨-, rfl⟩
+  · simp only [gBlk, blk0, Block.shKind, Block.viewKind, Option.some.injEq, ShKind.function.injEq] at ha hk ⊢
+    exact ⟨ha.symm, hk.1.symm, hk.2.symm⟩
+  · cases hk
+
+/-- The only function in `memGh`'s view is `h`. -/
+theorem memGh_fn {fa : Nat} {u : Option Nat} {name : String} (h : FnAt memGh.sharedView fa u name) :
+    name = "h" := by
+  obtain ⟨B, ⟨b, hb⟩, rfl, hk⟩ := h
+  obtain ⟨blk, a, hb', -, -, -, rfl⟩ := shBlock?_eq hb
+  rcases mem2_blocks hb' with ⟨-, rfl⟩ | ⟨-, rfl⟩
+  · simp only [Block.shKind, Block.viewKind, ShKind.function.injEq] at hk
+    exact hk.2.symm
+  · cases hk
+
+/-- **A call in to an admitted symbol is allowed**: `g` is defined by
+unit 0, whose block named `g` is at 64. -/
+theorem toplevel_admitted_ok : ContractOK LG (admitE LG [gSym]) log memG [] (.callIn 64 [a64 0x3000] [] 0 0) := by
+  intro fa args ops lo top h
+  cases h
+  exact ⟨gSym, List.mem_singleton_self _, 0, gDecl, gBody, rfl, ⟨64, 1, .function (some 0) "g"⟩, ⟨0, rfl⟩, rfl, rfl⟩
+
+/-- **The name in the view decides**: with `g` still the admitted symbol,
+the same call in at 64 is refused in `memGh`, which differs from `memG`
+only in that the block there is named `h`. -/
+theorem toplevel_renamed_refused :
+    ¬ ContractOK LG (admitE LG [gSym]) log memGh [] (.callIn 64 [a64 0x3000] [] 0 0) := by
+  intro h
+  obtain ⟨s, hs, _, _, _, _, hfn⟩ := h _ _ _ _ _ rfl
+  rw [List.mem_singleton] at hs
+  subst hs
+  exact absurd (memGh_fn hfn) (by decide)
+
+/-- `int h(int *p) { return 0; }`, exported like `g`. -/
+def hDecl : FunctionDecl := { fd "h" .external .external (some gBody) with type := gTy }
+
+/-- `g` and `h`, both defined by unit 0. -/
+def LGH : Linked := { LG with units := [{ unitG with functions := #[gDecl, hDecl] }] }
+
+/-- `h`'s block, shared at 72. -/
+def hBlk : Block := blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 72) true
+
+/-- `g`'s block at 64, `h`'s at 72, and the object. -/
+def memGH : Mem :=
+  { mem2 gBlk hBlk with
+    blocks := fun b => if b = 0 then some gBlk else if b = 1 then some hBlk else if b = 2 then some objBlk else none,
+    next := 3 }
+
+/-- The functions in `memGH`'s view: `g` at 64 and `h` at 72, both of
+unit 0. -/
+theorem memGH_fn {fa : Nat} {u : Option Nat} {name : String} (h : FnAt memGH.sharedView fa u name) :
+    u = some 0 ∧ ((fa = 64 ∧ name = "g") ∨ (fa = 72 ∧ name = "h")) := by
+  obtain ⟨B, ⟨b, hb⟩, rfl, hk⟩ := h
+  obtain ⟨blk, a, hb', -, -, ha, rfl⟩ := shBlock?_eq hb
+  by_cases h0 : b = 0
+  · subst h0
+    simp only [memGH, ite_true, Option.some.injEq] at hb'
+    subst hb'
+    simp only [gBlk, blk0, Block.shKind, Block.viewKind, Option.some.injEq, ShKind.function.injEq] at ha hk ⊢
+    exact ⟨hk.1.symm, .inl ⟨ha.symm, hk.2.symm⟩⟩
+  · by_cases h1 : b = 1
+    · subst h1
+      simp only [memGH, h0, ite_false, ite_true, Option.some.injEq] at hb'
+      subst hb'
+      simp only [hBlk, blk0, Block.shKind, Block.viewKind, Option.some.injEq, ShKind.function.injEq] at ha hk ⊢
+      exact ⟨hk.1.symm, .inr ⟨ha.symm, hk.2.symm⟩⟩
+    · by_cases h2 : b = 2
+      · subst h2
+        simp only [memGH, h0, h1, ite_false, ite_true, Option.some.injEq] at hb'
+        subst hb'
+        cases hk
+      · simp [memGH, h0, h1, h2] at hb'
+
+/-- The exported `h`. -/
+def hSym : Sym := ⟨none, "h"⟩
+
+/-- **A call in to the other defined symbol, at its own address, is
+allowed** when it is the admitted one: `h` at 72. -/
+theorem toplevel_h_ok : ContractOK LGH (admitE LGH [hSym]) log memGH [] (.callIn 72 [a64 0x3000] [] 0 0) := by
+  intro fa args ops lo top h
+  cases h
+  exact ⟨hSym, List.mem_singleton_self _, 0, hDecl, gBody, rfl, ⟨72, 1, .function (some 0) "h"⟩, ⟨1, rfl⟩, rfl, rfl⟩
+
+/-- **A call in at another defined function's address is refused**: with
+`h` admitted (and defined, at 72), the call in at 64, where `g` is, is
+refused. -/
+theorem toplevel_other_refused :
+    ¬ ContractOK LGH (admitE LGH [hSym]) log memGH [] (.callIn 64 [a64 0x3000] [] 0 0) := by
+  intro h
+  obtain ⟨s, hs, _, _, _, _, hfn⟩ := h _ _ _ _ _ rfl
+  rw [List.mem_singleton] at hs
+  subst hs
+  rcases (memGH_fn hfn).2 with ⟨-, hn⟩ | ⟨hfa, -⟩
+  · exact absurd hn (by decide)
+  · exact absurd hfa (by decide)
+
+theorem shape_gh (a : Nat) : CallInShape LGH memGH 64 [a64 a] :=
+  .inr ⟨0, gDecl, gBody, ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide, rfl⟩
+
+/-- ... and that call in, to `g`, which the environment may call, is the
+environment's violation, and the step to `envWrong` is the only one on
+that event. -/
+theorem toplevel_other_envBad :
+    Step LGH (admitE LGH [hSym]) log (.wait [] memGH) (some (.callIn 64 [a64 0x3000] [] 0 0)) .envWrong ∧
+      ∀ s', Step LGH (admitE LGH [hSym]) log (.wait [] memGH) (some (.callIn 64 [a64 0x3000] [] 0 0)) s' →
+        s' = .envWrong := by
+  have hc := toplevel_other_refused log
+  refine ⟨.envBad (.inr ⟨memGH, .nil, shape_gh _, .inl hc⟩), fun s' h => ?_⟩
+  cases h with
+  | callIn h _ _ hops => cases hops; exact absurd h hc
+  | callInVol h _ _ hops => cases hops; exact absurd h hc
+  | callInUB h _ _ hops => cases hops; exact absurd h hc
+  | envBad => rfl
+  | asmBad => rfl
+  | envPlaceUB _ h => exact absurd h hc
+
+/-- Two units, each with a static `s` (`hDecl`'s type and body). -/
+def LSS : Linked :=
+  { LG with units := [{ unitG with functions := #[{ hDecl with name := "s", symbol := "s", linkage := .internal }] },
+                      { unitG with functions := #[{ hDecl with name := "s", symbol := "s", linkage := .internal }] }] }
+
+/-- Unit 0's `s` at 64, unit 1's at 72. -/
+def memSS : Mem :=
+  mem2 (blk0 .untyped 1 1 (.function (some 0) "s") .unit (some 64) true)
+    (blk0 .untyped 1 1 (.function (some 1) "s") .unit (some 72) true)
+
+/-- **The defining unit decides between two functions of one name**: with
+unit 1's static `s` admitted, the call in at its address is allowed and
+the one at unit 0's `s` is refused (C17 6.2.2p3: two functions). -/
+theorem toplevel_static_unit :
+    ContractOK LSS (admitE LSS [⟨some 1, "s"⟩]) log memSS [] (.callIn 72 [a64 0x3000] [] 0 0) ∧
+      ¬ ContractOK LSS (admitE LSS [⟨some 1, "s"⟩]) log memSS [] (.callIn 64 [a64 0x3000] [] 0 0) := by
+  refine ⟨fun fa args ops lo top h => ?_, fun h => ?_⟩
+  · cases h
+    exact ⟨_, List.mem_singleton_self _, 1, _, gBody, rfl, ⟨72, 1, .function (some 1) "s"⟩, ⟨1, rfl⟩, rfl, rfl⟩
+  · obtain ⟨s, hs, u, _, _, hd, B, ⟨b, hb⟩, hfa, hk⟩ := h _ _ _ _ _ rfl
+    rw [List.mem_singleton] at hs
+    subst hs
+    have hu : u = 1 := by
+      have : LSS.funDefs ⟨some 1, "s"⟩ = [(1, _, gBody)] := rfl
+      rw [this] at hd
+      simp only [List.cons.injEq, Prod.mk.injEq] at hd
+      exact hd.1.1.symm
+    subst hu
+    obtain ⟨blk, a, hb', -, -, ha, rfl⟩ := shBlock?_eq hb
+    rcases mem2_blocks hb' with ⟨-, rfl⟩ | ⟨-, rfl⟩
+    · simp [blk0, Block.shKind, Block.viewKind] at hk
+    · simp only [blk0, Option.some.injEq] at ha
+      subst ha
+      exact absurd hfa (by decide)
+
+/-- **An environment-defined function is in the view as one** (`unit =
+none`): a declared function no unit defines, its block shared at 80. -/
+theorem view_env_fn :
+    (mem1 (blk0 .untyped 1 1 (.function none "e") .env (some 80) true)).sharedView.blocks ⟨80, 1, .function none "e"⟩ :=
+  ⟨0, rfl⟩
+
+/-- The two views differ (before #1072 they were equal: a function block
+was only `ShKind.function`). -/
+theorem memG_memGh_view : memG.sharedView ≠ memGh.sharedView := by
+  intro h
+  have : FnAt memGh.sharedView 64 (some 0) "g" := h ▸ ⟨⟨64, 1, .function (some 0) "g"⟩, ⟨0, rfl⟩, rfl, rfl⟩
+  exact absurd (memGh_fn this) (by decide)
+
+/-- **A pointer to a function, passed or in an aggregate's bytes, shows
+the function** (`Mem.ptrView`): its address and its block, with the
+defining unit and the name. -/
+theorem argView_fn :
+    memG.argView (.ptr (.blk 0 0)) = .ptr ⟨some 64, [⟨64, 1, .function (some 0) "g"⟩]⟩ ∧
+      memG.argView (.agg [.frag (.blk 0 0) 0]) = .agg [.frag ⟨some 64, [⟨64, 1, .function (some 0) "g"⟩]⟩ 0] := by
+  constructor <;> simp [Mem.argView, Mem.byteView, Mem.ptrView, Mem.norm, Mem.shBlock?, mem2, gBlk, blk0, Block.shKind, Block.viewKind]
+
+/-- **A function the call in's own operations share is named in the view
+the check sees** (`Step.callIn` judges `ContractOK` at the memory after
+the operations): the static `f` of `SemTestsCallInVis`, private before
+the environment reads the buffer holding a pointer to it, shared after
+(`read_shares`). With `f` admitted, the call in is allowed after the
+read and refused before it. -/
+theorem toplevel_shared_by_read :
+    ContractOK SemTestsCallInVis.LF (admitE SemTestsCallInVis.LF [⟨some 0, "f"⟩]) log SemTestsCallInVis.m₂ []
+        (.callIn 64 [] [.read 128 64] 0 0) ∧
+      ¬ ContractOK SemTestsCallInVis.LF (admitE SemTestsCallInVis.LF [⟨some 0, "f"⟩]) log SemTestsCallInVis.m₀ []
+        (.callIn 64 [] [.read 128 64] 0 0) := by
+  refine ⟨fun fa args ops lo top h => ?_, fun h => ?_⟩
+  · cases h
+    exact ⟨_, List.mem_singleton_self _, 0, SemTestsCallInVis.fDecl, SemTestsCallInVis.fBody, rfl,
+      ⟨64, 1, .function (some 0) "f"⟩, ⟨0, rfl⟩, rfl, rfl⟩
+  · obtain ⟨s, hs, _, _, _, _, B, ⟨b, hb⟩, -, hk⟩ := h _ _ _ _ _ rfl
+    obtain ⟨blk, a, hb', -, hsh, -, rfl⟩ := shBlock?_eq hb
+    by_cases h0 : b = 0
+    · subst h0
+      simp only [SemTestsCallInVis.m₀, SemTestsCallInVis.mem, ite_true, Option.some.injEq] at hb'
+      subst hb'
+      simp [SemTestsCallInVis.fBlk] at hsh
+    · by_cases h1 : b = 1
+      · subst h1
+        simp only [SemTestsCallInVis.m₀, SemTestsCallInVis.mem, h0, ite_false, ite_true, Option.some.injEq] at hb'
+        subst hb'
+        simp [SemTestsCallInVis.bufBlk, Block.shKind, Block.viewKind] at hk
+      · simp [SemTestsCallInVis.m₀, SemTestsCallInVis.mem, h0, h1] at hb'
+
+/-- **A top-level contract that ignores the views is unaffected**: with
+nothing pending, its verdict is the same at any two memories with the
+same projected history, so at `memG` and `memGh` too. -/
+theorem toplevel_view_free {L : Linked} {E : EnvSpec} (hE : ∀ log V₀ V V₀' V' ev, E.topLevel log V₀ V ev ↔ E.topLevel log V₀' V' ev)
+    {m m' : Mem} (hh : m.histView log = m'.histView log) (ev : Event) :
+    ContractOK L E log m [] ev ↔ ContractOK L E log m' [] ev := by
+  simp only [ContractOK, hh]
+  exact hE _ _ _ _ _ _
+
+/-- The hosted program's top-level caller (`Libc.hostedTop`) ignores the
+views, so it gives the same verdict at `memG` and `memGh`. -/
+example (ev : Event) :
+    ContractOK LG { topLevel := Libc.hostedTop } log memG [] ev ↔
+      ContractOK LG { topLevel := Libc.hostedTop } log memGh [] ev :=
+  toplevel_view_free log (fun _ _ _ _ _ _ => Iff.rfl) rfl ev
+
 /-! ### The projected history (#699) and the erased witnesses (#751, #789)
 
 The top-level caller's contract sees the history projected (`Mem.histView`:
@@ -759,7 +1101,7 @@ def logPQ : List Event := [.callIn 80 [] [] 3 9, .retOut none snapPQ]
 /-- A top-level caller that calls in at 64 only with the witnesses erased,
 the past private byte masked and the past shared byte kept. -/
 def projE : EnvSpec :=
-  { topLevel := fun log _ ev => ev = .callIn 64 [] [] 0 0 ∧ Event.callIn 80 [] [] 0 0 ∈ log ∧
+  { topLevel := fun log _ _ ev => ev = .callIn 64 [] [] 0 0 ∧ Event.callIn 80 [] [] 0 0 ∈ log ∧
       (∀ r s, Event.retOut r s ∈ log → s 32 = none) ∧ ∃ r s, Event.retOut r s ∈ log ∧ s 96 = some 0 }
 
 /-- **The contract sees the projected, erased history**: the call in with

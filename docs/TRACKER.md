@@ -17,7 +17,7 @@ holds those lean-cc `-O1` compiles, with their sample theorems (*Theorems*),
 their compile-time ratios and their runtime ratios (*Runtime and code
 size*); it has no *Blocked by* column. *Refused* holds the rest, those
 refused, ordered by their observed blockers, then those not collected or
-failed otherwise (a failed link, an error), with the observed refusal
+failed otherwise (a failed link, an error; a lean-cc link whose last line is a coded driver refusal, the non-PIE guard's `[driver.fn-addr-nopie]`, is a refusal, credited by its code), with the observed refusal
 blockers of each (*Unblockers*; a program that failed otherwise has none
 there, and its page says what failed); it has no *Theorem*, compile-time or runtime column, so a
 program not collected shows no benchmark ratio on the index, only on its
@@ -28,7 +28,7 @@ own page.
 | File | Does |
 |---|---|
 | `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib` and `hanoi` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
-| `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps, the sqlite3 shell's SQL input and dreadnaut's script, with the script that writes it (Apache-2.0) |
+| `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps, the sqlite3 shell's SQL input and dreadnaut's two scripts, each with the script that writes it (Apache-2.0) |
 | `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `NAME.expected` is a demo's expected output, and `wc.input` the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills the whole group and reaps it (the leader, then attempts the rest for up to 60 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
@@ -40,7 +40,7 @@ own page.
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
 | `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements, the fact in words (`summary`) and proofs |
 | `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
-| `scripts/tracker/theorem-proofs.py` | checks that each proof `theorems.toml` names proves its statement, with the standard axioms only (see *Theorems*) |
+| `scripts/tracker/theorem-proofs.py` | checks each statement's shape, world and fact, the math module's purity, and that each proof `theorems.toml` names proves its statement through the fact, with the standard axioms only (see *Theorems*) |
 | `scripts/tracker/theoremrows.py` | the rows of `theorems.toml`, validated once for its three readers (`theorem-ast.py`, `theorem-proofs.py`, `generate.py`) |
 | `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deployment-check tests need `jq`, which CI installs) |
 
@@ -152,8 +152,8 @@ failure-shaped line before a line that begins `lean-cc: `
 its output is exactly that of a real panic between two of the driver's
 messages, and the tracker reads it as the failure, not as a refusal. A
 `lean-cc: ` line that ends like one of the located refusals (`(as of
-sizeof), which is discarded [driver.folded-rem]`, `no typedef name of
-_Bool) [driver.bool-init]`) but has no located start is not a refusal of
+sizeof), which is discarded [driver.folded-rem]`, `as another integer
+object's) [driver.bool-init]`) but has no located start is not a refusal of
 its own but the start of a name (`part (as of sizeof), which is discarded
 [driver.folded-rem]\nlean-cc: other.c`), and is
 read as an incomplete line. Nor is a rejection with no located start
@@ -498,6 +498,7 @@ tracker compiles some packages:
 |---|---|---|
 | `nauty-geng` | `[nauty]` | nauty's graph generator, run as `geng -cq 9`; every unit is compiled with `-DMAXN=WORDSIZE -DWORDSIZE=32`, which the release's `makefile.basic` (and `makefile.in`, its configure template) gives all but `gtools.c` and `schreier.c` (built with `-DWORDSIZE=32` alone) and `naurng.c` (built with neither) (a deliberate difference: one set of flags per row) |
 | `nauty-dreadnaut` | `[nauty]` | nauty's sparse graph isomorphism: the release's `dreadnaut`, its units those the link command of `makefile.basic` and `makefile.in` names (`dreadnaut.c` with `traces.c`, `naututil.c`, `nautinv.c`, `gtools.c` and the nauty objects `nauty.c`, `nautil.c`, `nausparse.c`, `naugraph.c`, `schreier.c` and `naurng.c`), each built with no defines, as there. It reads `scripts/tracker/packages/nauty/dreadnaut-sparse.dre`, written by `dreadnaut-sparse.py` beside it, which tests isomorphism of 6-regular graphs on 512 vertices (the 8 × 8 × 8 torus, the same torus relabelled, and a twisted torus, which is not isomorphic to it) twice: in dreadnaut's sparse mode (`As`: nauty on the sparse representation, `nausparse.c`) and with Traces (`At`, `traces.c`). Each canonical labelling is computed 200 times (`M=200`, so that the run is long enough to time), and its statistics, which include the CPU time, go to `/dev/null`; what is printed (the orbits, the canonical graph's hash and the comparisons) is fixed by the graphs, though dreadnaut seeds its random numbers (which Traces uses) from the clock |
+| `nauty-dreadnaut-dense` | `[nauty]` | nauty's dense graph isomorphism: the same build of `dreadnaut` as `nauty-dreadnaut` (the release builds one `dreadnaut` for all its modes), reading `scripts/tracker/packages/nauty/dreadnaut-dense.dre`, written by `dreadnaut-dense.py` beside it, in dreadnaut's dense mode (`An`: nauty on packed-set graphs, `nauty.c` with `naugraph.c`). It tests isomorphism of strongly regular graphs, read as graph6, in two families of three with equal parameters: the Paley graph on GF(121), the same graph relabelled, and the Peisert graph on GF(121), which is not isomorphic to it (all (121, 60, 29, 30)); and the 4 × 4 rook's graph, the same graph relabelled, and the Shrikhande graph, which is not isomorphic to it (all (16, 6, 2, 2)). The graphs are within the default build's limits (no defines: `MAXN` 0, so its arrays are allocated to fit, and 121 vertices is a few setwords). Each canonical labelling is computed 400 times (`M=400`), and its statistics, which include the CPU time, go to `/dev/null`; what is printed (the orbits, the canonical graph's hash and the comparisons) is fixed by the graphs |
 | `quake` | `[quake]` | WinQuake with its null drivers, compiled with `-fcommon` and linked, not run (there is no game data, so it would stop at startup). Its headers make tentative definitions (C17 6.9.2) of variables in several units, more than the one external definition C17 6.9p5 allows, so it links only with `-fcommon`, which merges them as common symbols (the extension of C17 J.5.11): gcc and clang get it, and lean-cc's refusal of it (by design, `docs/DRIVER.md`) is the row's blocker, the `common` unblocker. The driver's refusal of an option (`lean-cc: '-fcommon' is not supported: ...`) as a unit's last line counts as a refusal, with the code `driver.option`, when it names one of the unit's arguments as written; a row of `programs.toml` therefore gives each option in the spelling lean-cc quotes (joined, `-DN`, `--sysroot=V`, `-Wp,X`), and the collector refuses an alias or an option with a separate operand, which the driver rewrites before quoting (`collect.py`, `REWRITTEN_OPTIONS`). The row also goes beyond C17's portable hosted programs apart from `-fcommon`: `WinQuake/sys_null.c` defines `void main (int argc, char **argv)`, which is not one of the forms of C17 5.1.2.2.1p1, only possibly "some other implementation-defined manner", which gcc and clang do not document it as; they accept it in the GNU C17 mode the row is built in (as an extension, which a strict, pedantic build diagnoses), and the row is linked, not run. Its startup would also go beyond C17 before it looked for game data: `COM_Init` (`WinQuake/common.c`) tests the byte order by reading a declared `byte swaptest[2]` through a `short` lvalue (`*(short *)swaptest`), which C17 6.5p7 leaves undefined, and the conversion assumes the array is suitably aligned for `short` (6.3.2.3p7); the row does not run, so this is not exercised |
 | `glibc-libm` | `[glibc-libm]` | glibc's double-precision floor, ceil, trunc, round, rint, fabs and copysign, with stand-ins for two of glibc's internal headers and a driver that prints every result's bits. The row is for an x86-64 glibc host: its `double` is IEEE 754 binary64 (C17 Annex F, which C17 does not require) with the size and byte order of `uint64_t` (both are 8 bytes: the driver's `bits` copies `sizeof (uint64_t)` bytes out of a `double` and its `from_bits` `sizeof (double)` bytes out of a `uint64_t`, and the stand-in `math_private.h` copies 8 each way; with a larger `double`, `from_bits` would read past the `uint64_t` and the other copies would see part of the `double`, and on another layout the bit patterns would not encode the values the driver names), and its `<math.h>` is glibc's, which declares the `__floor`, `__rint` and like entry points the driver calls. `rint` is checked in the default floating-point environment only (round to nearest; nothing changes the rounding mode), and the inputs include signed zeros, subnormals, the infinities and a quiet NaN, for `copysign` too |
 | `sqlite3-shell` | `[sqlite]` | the sqlite3 shell (`shell.c` with `sqlite3.c`, `-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION`), run as `sqlite3 -noinit :memory:` (no startup file) reading `scripts/tracker/packages/sqlite3-shell.sql` |
@@ -755,9 +756,13 @@ slice (`printf("%Lf", 1.25L)`), so the demos print with, for example,
 `putchar`, `puts`, `fputs`, or `printf` with a literal format and
 arguments of the slice's types. A demo that needs a compiler
 option for its construct (`-fvisibility=protected` for `pic`,
-`-fno-omit-frame-pointer` for `codegen-settings`, `-g` for
+`-fno-omit-frame-pointer` for `codegen-settings`, `-g3` for
 `hardening-debug`, `-fcommon` for `common`, `-std=c17` for
-`return-void-expr`) sets it in its row's `defs`. `trace.c`
+`return-void-expr`) sets it in its row's `defs`. Two of those sources
+are built by a second row as well, without the option: `isqrt-fp` and
+`crc32-g3` are the demos, and the `isqrt` and `crc32` rows, which
+lean-cc compiles, can carry sample theorems (`theorem-ast.py` takes
+a `record = "repo"` classic only without `defs`). `trace.c`
 (`varargs-defs`) is a library unit, compiled with `-c` and neither linked
 nor run: a variadic definition that reads its arguments needs a
 `va_list` object, which lean-cc refuses for another reason, so it
@@ -791,7 +796,20 @@ back to a pointer to a structure of a stricter alignment
 S3b), by `dsum.c`, an array of `double` and the pointer to `double` its
 subscript takes, and `dsum.c`, once the slice took those (#869), by
 `dnorm.c`, a pointer to `const double` (a qualified floating type,
-#870).
+#870), and `dnorm.c`, once the slice took those (#870), by `dprint.c`,
+a `double` passed as a trailing argument of `printf` (#868), and
+`dprint.c`, once the slice took those (#868), by `dfold.c`, a static
+initialiser that folds `0.0 / 0.0`, whose NaN C does not fix (#1036); and `bytes.c`, the `provenance` demo until the intake took a
+byte view of an integer variable written inline (#361 P1,
+`Slice.varView`), by `bytetype.c`, a byte member read through a
+type-changing pointer conversion written inline, as expat's
+`SB_BYTE_TYPE` reads it, and `bytetype.c`, once the intake took those
+(#599 C2), by `membyte.c`, a byte view of an array element member
+written inline; and `gcdkr.c`, the `functions` demo until the
+intake took static definitions without a prototype (PR B), by
+`powkr.c`, external ones, and `powkr.c`, once the intake took those, by
+`fwdcall.c`, calls through `T f();` declarations of later
+prototype-form definitions (#1153).
 The intake's remaining limits, which no collected program reaches
 (`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
 a variadic call of more than 22 arguments the slice counts as INTEGER,
@@ -854,14 +872,18 @@ sums to 63042", for words, "Word checksum is 45442d69", and for records,
 "Record checksum is a0ac0164". The Theorem row of the program's own page
 also shows the C statement's text, links each statement, and names the
 proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
-program module records: the program's workloads (or, for a classic that
-is no workload, a build from this repository's files with none, by the
-plain recipe: its recorded build names that one repository file and the
+program module records: the program's workloads, or, for a classic that
+is no workload, a build from this repository's files with none; either
+way by the plain recipe (its recorded build names that one repository file and the
 same defines, and records no include directories, `FLAGS_STR`,
 generation step, driver or extra link arguments, so a row given any of
 these shows no theorem), its one source path,
 that source's SHA-256 and the defines (`collect.py` records each
-program's `defs` and `unit_sha256`; a result without them shows none).
+program's `defs` and `unit_sha256`; a result without them shows none,
+and so does one whose defines were redacted for publication, a host path
+in one, or that does not record that they were not: only a result with
+`defs_redacted` false shows one, so an older results file, without the
+field, shows none).
 The digest is the source's before the program's first build, and is
 recorded only if the source has it again immediately before and after
 every compiler invocation (each compile, each repetition of one, and
@@ -896,7 +918,7 @@ program has:
 * **its program** (`Program.lean`, generated: do not edit), the
   post-intake unit `lean-cc -O1 -std=gnu17 DEFS -c -x c SRC` compiles, as the
   canonical document of its AST record (`-fvcc-ast-record`), embedded by
-  `ast_document%` (`TrackerTheorems/Embed.lean`), which decodes it at
+  `ast_document%` (`VerifiedCCSpec/Frontend/Embed.lean`, which `TrackerTheorems/Embed.lean` imports), which decodes it at
   elaboration: that the term is the document's program rests on that
   elaborator, the frontend's decoder and the freezer, which the kernel
   does not check. `scripts/tracker/theorem-ast.py` writes it, with the
@@ -908,13 +930,33 @@ program has:
   unit's tokens come from, each refused unless an existing absolute file;
   the unit also depends on headers of macros only, which it does not
   name);
-* **its statements** (`Spec.lean`): the C theorem, that in the open
-  semantics of the unit (`C.openLTS`), from every initial state, in the
-  environment `Common.env` (`putchar`'s contract and a hosted program's
-  top-level caller, `VerifiedCCSpec/C/Libc.lean`, trusted), no execution
-  has undefined behaviour and every behaviour `Common.Says` the fact: the
-  characters the program passes to `putchar` (`Common.text`, the bytes
-  the calls attempt) have the property (for fib, `Common.Piece '\n' 38
+* **its statements** (`Spec.lean`): the C theorem, that for every choice
+  of options of the units (`Common.UnitOpts`: C17, distinct unit tags) the
+  link is well formed, the world fits it (`Common.WorldFits`: the
+  output functions `putchar`, `printf`, `puts` and `fputs` only, with
+  glibc's types, `Common.LibFits`, and in a world with `fputs` glibc's
+  object `stdout`, which the units declare and do not define; no
+  `stdin`, `int main(void)` defined once, and a link whose startup the
+  proofs construct, `Common.StartupClass`, an object no unit defines
+  being the environment's), the fact is not
+  vacuous (`Common.Realizable`: some execution calls `main` in and
+  returns with no failed output call), and in the open semantics of the
+  units (`C.openLTS`), from every initial state whose symbol addresses
+  `syms` are the startup memory's (`Common.SymsAt`), in the world's
+  environment (`Common.envOf`: the contracts of the functions the world
+  lists, every other function unconstrained, and a hosted program's
+  top-level caller that calls in only at `main`'s address,
+  `Libc.hostedTopAt`, or with `fputs` `Libc.hostedTopS`, which also
+  writes no byte of `stdout`; `VerifiedCCSpec/C/Libc.lean` and
+  `VerifiedCCSpec/C/Libc/Stdio.lean`, trusted), no execution has undefined
+  behaviour, every library call is to a function the world lists, with
+  the conditions its contract cannot see (`Common.CallsOK`: argument
+  types compatible with glibc's, `printf`'s promoted to its conversions',
+  no volatile string, a rendering of at most `INT_MAX` bytes), and
+  every behaviour `Common.Says` the fact: the bytes the responses of the
+  output calls wrote to `stdout` (`Common.written`, cut at the first
+  response that reports an error, `Common.OutFailed`) have the property
+  (for fib, `Common.Piece '\n' 38
   "39088169"`: line 38, counting from 0, is `39088169`; for hanoi,
   built with `-DDISCS=27`, `Common.Piece ' ' 0 "134217727"`: the first
   number, the moves for 27 discs, is `2 ^ 27 - 1`; for rgb,
@@ -934,20 +976,22 @@ program has:
   character view converted back to a pointer to the word; for records,
   `Common.Piece '\n' 0 "a0ac0164"`: the same for an array of
   structures, `checksum` reading each record's `key` and `val` members
-  through the pointer converted back to a pointer to the structure), or, where the
-  environment broke its contract, or idled for ever in a call of
-  `putchar`, those passed before are a prefix of characters that have
-  it, or the environment stopped before calling the program in (nothing
-  else: in particular no divergence of the program's own); and the
-  machine-code corollary, that every behaviour of the linked, loaded
+  through the pointer converted back to a pointer to the structure; and
+  the others' facts in theorems.toml, heapsort's a word of a line,
+  `Common.Word`), or, where an output call failed, where the
+  environment broke its contract, or idled for ever in a call, those
+  written before are a prefix of a text of bytes that has it, or the
+  environment stopped before calling the program in (nothing else: in
+  particular no divergence of the program's own); and the machine-code
+  corollary, that every behaviour of the linked, loaded
   machine code is, through the boundary relation, a source behaviour that
   says the fact, or extends a prefix after which the environment broke
   its contract, or is a stack-exhaustion fault after a prefix of one.
-  Each is `Common.CSpecOf program FACT` or `Common.MachineSpecOf program
-  FACT` (`TrackerTheorems/Statements.lean`). The fact is about the
-  characters the program passes to `putchar`, not that each was written:
-  `putchar` may fail (`EOF`), and what startup and `exit` write is not
-  constrained. The output on descriptor 1 that `putchar`'s responses
+  Each is `Common.CSpecOf [program] {} FACT` or `Common.MachineSpecOf
+  [program] {} FACT` (`TrackerTheorems/Statements.lean`; the machine
+  corollary's witness meets `CallsOK` too). The fact is about the bytes
+  the calls of `putchar` wrote, up to the first that failed (`EOF`);
+  what startup and `exit` write is not counted. The output on descriptor 1 that `putchar`'s responses
   record is the stream `stdout`'s (the contract's reading, so a buffered
   C library keeps it: call by call, the bytes each call wrote to the
   stream, not what reaches the file, which a later write error may
@@ -990,23 +1034,41 @@ program has:
   startup or in `exit`'s processing, its handlers and its flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets
   the environment idle in one for ever, a behaviour the fact allows); the program is called
-  in as a function the startup can call with no arguments, which for each
-  program its proof shows is `main` (fib's `callIn_main`);
-* **its proofs**: the full description first, `Common.Outcome` of the
+  in at `main`'s address, which `SymsAt` ties to `main`'s block. The
+  stdio contracts (`printf` with the formats of `Libc.Fmt.parse`: the
+  conversions `%d %ld %u %lu %s %c` with an optional width and `%%`,
+  literal ASCII otherwise; `puts`; `fputs` to `stdout`) inherit these
+  premises, and add: each call returns, after at most finitely many
+  partial responses (`envStep`s), each writing at least one byte, and
+  the reads a call makes are reported with its next output or with its
+  return; the strings a call reads are bounded by the block its pointer
+  designates, not the member; a format outside the subset, a `%s`
+  string not designated by its pointer, or an `fputs` stream other than
+  `stdout`'s value is a call the theorem shows the program does not
+  make; and in a world with `fputs`, the units may read the object
+  `stdout`, which then holds the library's own open stream of byte or no
+  orientation, whose control object the units do not use, and whose
+  buffer is not modeled memory;
+* **its proofs**: the full description first, `Common.Outcome {}` of the
   program's whole output (fib's `c_run` and `machine_run`: the run, the
-  call in, exactly the calls of `putchar` with the output's characters,
-  in order, each returning as its contract allows, then the return of 0
+  call in, a segment of calls of `putchar` whose pieces are the output's
+  characters, in order, each writing its character or failing with a
+  prefix of it (`Common.Seg`), then the return of 0
   and the `.exit 0` response; the environment stopping at the top level; or a breach,
   whose trace ends with the breaching event, or an idle call of
   `putchar`, after a prefix of the run), from which the fact follows
-  (`Common.says_of_outcome`, `TrackerTheorems/Says.lean`); the full
+  (`Common.says_of_outcome`, `TrackerTheorems/Says.lean`), the fact
+  itself proved about the row's model in its math module (`Math.lean`,
+  importing no semantics); the full
   description by a derivation of `Run.Reach` (every
   execution reaches a final state through states of an invariant, but for
   the environment's waits), composed one function at a time, with the
   program logic (`VerifiedCCLogic`) and the library's own lemmas
   (`TrackerTheorems/Logic`), the part that does not depend on the program
   stated once (`TrackerTheorems/Top`: a program supplies its link facts,
-  facts of its startup memory, and `main`'s proof, `Top.Facts`); the corollary from it and
+  facts of its startup memory, and `main`'s proof, `Top.Facts`, from
+  which `Top` also proves `CallsOK` and, on the startup memory
+  `Top.startMem`, `Realizable`); the corollary from it and
   `Main.compile_safe`, with the image's placement of the startup blocks
   consistent (`Main.pin_consistent`) and the C theorem's start
   (`Top.reach_init`) taken from a startup memory with the image's placement
@@ -1016,19 +1078,87 @@ program has:
 unit lean-cc compiles now (`theorem-ast.py --check`; SKIP on a host whose
 system headers are not those the module lists; once they match, any
 other unit fails; a module or source that changed during the check, from
-the bytes it validated, fails instead of either verdict), and that each statement is a definition of a
-proposition in the row's `file` whose value is, as written, the generic
-statement of its place applied to the row's program and a fact, the
-same for both (`Common.CSpecOf program FACT`, then
-`Common.MachineSpecOf program FACT`, `TrackerTheorems/Statements.lean`:
-those, `Common`, the contracts and the fact are what a reader trusts),
-with `program` the row's `ast` module's (checked
-for a row with no proofs named too), and each proof a theorem whose declared type is that
-statement, with the standard axioms only (`theorem-proofs.py`, which
-also refuses each row's proofs swapped, for that reason); the audit
-(`scripts/audit.sh`) covers the library as it covers every Lean file.
-When lean-cc's unit for a program changes, regenerate its module with
-`theorem-ast.py` and fix the proofs.
+the bytes it validated, fails instead of either verdict; with `--gate`,
+which the area passes under the merge gate, `VCC_GATE_ENV=1`, or with
+`TRACKER_THEOREM_GATE=1`, a host whose system headers differ is a FAIL
+reported as a missing prerequisite; a program with a generation step is
+that row's FAIL before anything else is checked, and, when the recording
+compile runs (the listed headers match this host's, or there are none,
+so a host-header SKIP stops the check before it), a compile that writes
+no object or an empty one, a source that resolves outside the repository or into a
+fetched record's files, and a unit whose preprocessing read a fetched
+record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`)
+are that row's FAIL; a name is a fetched record's if, among the names
+the kernel passes through to open it (each component, and each
+component of a symbolic link's target in turn, `bench/run.py`'s
+`kernel_names`), one inside a bench cache is a symbolic link, as
+`bench/run.py` refuses such a name, or if it resolves into a cache; a
+source spelled with a `..` component is refused, since the kernel applies
+it after the links before it; each verdict is one line, a line break in
+a path written `\uXXXX`, and lean-cc's output goes to stderr).
+Each row's program is one unit of
+this repository, its module committed; a program built from a bench
+workload has defines only (`-DNAME`, `-DNAME=VALUE`, `-UNAME`, joined
+to the operand: no level, no dialect) and no include directories,
+`FLAGS_STR` or libraries, the one rule the replay and the
+proof checker apply (`theoremrows.workload_recipe`), and programs.toml
+has one row of each name; rows of several units or of a
+fetched record's sources, whose modules are generated, come in a later
+PR (docs/design/TRACKER-THEOREMS.md section 3.6). The area
+also checks that each statement is a definition of a proposition in the
+row's `file` whose value is, as written, the generic statement of its
+place applied to the row's unit, its world and a fact, the same for both
+(`Common.CSpecOf [M.program] W FACT`, then `Common.MachineSpecOf …`
+with the same arguments, `TrackerTheorems/Statements.lean`: those,
+`Common`, the contracts, the world and the fact are what a reader
+trusts), with `program` the row's `ast` module's and `W` the row's `world`
+module's `world` (or `{}`), whose start is `.main` and whose `libc` is
+the row's (that it fits the unit, `Common.WorldFits`, is a conjunct the
+proof proves); FACT is `Common.Says W (Common.Piece SEP K S)` or
+`Common.Says W (Common.Word LSEP L WSEP N S)`, with literal arguments and
+a non-empty S; a proved row names its `math` module, whose import
+closure has none of the semantics, and its `fact`, a theorem declared
+there that both proofs use, as written (`RUN.mono (Common.says_of_outcome
+_ fact)`); and each proof a theorem whose declared type is that
+statement, with the standard axioms only (`theorem-proofs.py`, run only
+when no module check failed; a row whose module check was a SKIP has its
+statements a SKIP too). What both statements share (each statement's
+form, the unit, the world, the agreement of the C and machine facts,
+and the fact's module) fails both verdicts, checked before either
+proof's own check; Lean's exit status counts: only its ordinary
+rejection status, 1, with every error it reports a check's own
+rejection (an error whose text starts with the tag of a command that
+ran, each giving its own FAIL), leaves one proof's PASS beside the
+other's FAIL; any other nonzero status (a signal, say) fails both. The
+proof stage starts only once the replay gave exactly one verdict per
+row, none a FAIL, and its log must hold exactly the verdict owed to each
+(program, statement), a PASS or a SKIP. A row with no proofs named yet
+(a draft) has every check but the proofs' own: its statements, its math
+module's closure and fact, and the world's parts `WorldFits` decides
+without the unit (`putchar` the only function of its `libc`, and no
+`stdin`); whether the unit defines a fitting `main` is left to the proof.
+What needs no Lean (that a row with proofs names `math` and `fact`, that
+its programs.toml row is linked and run, and its `libc`) is checked
+first; the math module's closure and the statement and proof checks run
+after.
+The area also runs it on tables broken one rule at a time (a proof of
+the other statement, another module's program, the statements swapped,
+no math module, a fact not declared in the named math module, a fact the
+proofs do not use, a math module importing the semantics, another world
+and an unsupported `libc`), each refused for that rule's reason, and on
+draft rows of scratch modules of `fib`'s program, written for the run and
+removed after: a world with a `stdin`, a world whose `libc` is not the
+row's, a machine statement whose fact differs from the C statement's in
+one literal only, a math module importing the frontend's interpreter
+(`LeanCFrontend.Interp.Run`) and nothing else of the semantics, and a C
+statement, or a machine statement, declared in a module other than the
+row's `file`; each refuses both statements. One proof broken and the
+other kept (each way) is that proof's FAIL and the other's PASS. The audit
+(`scripts/audit.sh`) covers the library as it covers every tracked Lean
+file, textually and semantically; `scripts/Audit.lean` audits every
+`TrackerTheorems` module the named roots import. When lean-cc's unit for
+a program changes, regenerate its module with `theorem-ast.py` and fix
+the proofs.
 
 ## Deployment and security
 
@@ -1041,12 +1171,18 @@ trigger. A failed or cancelled CI run triggers no build; a tracker run
 for an earlier, successful CI run may still publish its own revision
 afterwards. A run publishes only its own revision, and only if its final
 check passes: the `newer` check. Main need not still be at the revision.
-Hosted CI on `main` takes longer (30 to 75 minutes) than the usual gap
-between merges, so the earlier rule, which published only `main`'s
-current head, published nothing for a day (2026-12-17 to 18): every CI
-run finished after the next merge. The page usually lags `main` by about
-one CI run (more after a cold build, or when a pending deploy job is
-replaced; below).
+Hosted CI on `main` took longer (30 to 75 minutes in December 2026) than
+the usual gap between merges, so the earlier rule, which published only
+`main`'s current head, published nothing for a day (2026-12-17 to 18):
+every CI run finished after the next merge. Since ledger 200 CI should
+take about ten minutes; a tracker build takes about an hour, and builds
+run one at a time (below). So a revision may wait for the rest of the
+running build, then take about an hour to build, then wait to deploy:
+roughly one to two hours behind `main` (an estimate), more after a cold
+build. When a pending build is replaced by an older revision's and no
+further CI run passes, the page stays at that revision until the next
+green CI run or a manual run, whichever revisions the remaining `newer`
+checks let publish.
 
 The `newer` check reads, through the API (`gh api`), validating in jq,
 before the shell sees them, the answers that decide its verdict (a
@@ -1102,9 +1238,18 @@ raw JSON through jq, as `gh --jq` does, and logs the endpoints called):
 in a first job, so that a run for a revision not on `main` builds
 nothing; after generating, before the upload; in a `ready` job after the
 upload, outside the deploy group (below); and last inside the deploy job,
-immediately before `deploy-pages`. Builds are grouped by revision: a
-newer run of the same revision cancels an older one, and no run cancels
-another revision's build.
+immediately before `deploy-pages`. Builds run one at a time, in one
+concurrency group whatever the revision (`cancel-in-progress: false`): the
+group never cancels a running build (a manual cancellation or the build's
+240-minute timeout still can), and GitHub keeps one pending build, the
+one that entered the group last (usually, not always, the latest revision
+CI passed: a delayed run of an older revision can replace a newer one),
+cancelling the one it replaces. A cancelled pending build has passed only
+the first `newer` check (job `current`) and never reaches the later ones;
+those decide which of the builds that run may publish. So the builds that follow a series of green CI runs do not
+pile up side by side on the shared runners. The group applies to runs of
+this version of the workflow; a build already running under the earlier
+per-revision groups finishes beside it.
 
 Why the page can only move forward. Deploy jobs are serialised: all of
 them are in one concurrency group (`pages`, `cancel-in-progress: false`),
@@ -1166,8 +1311,10 @@ this runner installs elan itself), under CI's key, which names the pinned
 container image (`docs/TOOLCHAIN.md`). Lake links lean-cc against the
 pinned Lean release's own glibc (its `lib/glibc`), not the image's, so the
 cached lean-cc needs no newer glibc at run time than the runner's. When CI
-has saved the cache for that commit (after a successful CI run), `lake
-build lean-cc` rebuilds nothing. Otherwise (a manual run on a
+has saved a cache under that key (CI saves it straight after its build,
+and a CI-triggered tracker run follows a successful CI run), `lake build lean-cc`
+usually rebuilds nothing; Lake rebuilds whatever is out of date, for
+example after a change to a C input the key does not hash. Otherwise (a manual run on a
 commit CI has not built, or after the cache was evicted) it restores the
 newest cache of the same image, toolchain and manifest, or none, and
 builds what that lacks on the hosted runner, up to the whole compiler; the

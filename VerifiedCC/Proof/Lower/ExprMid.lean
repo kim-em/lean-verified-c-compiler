@@ -47,10 +47,11 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Pro
 
 /-- **The target's step from a combined redex between its load and
 store.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas S K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
-    (hinv : InvAt fl ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
+    (hinv : InvAt fl false ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
     (hmid : MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
@@ -59,7 +60,7 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E l
   obtain ⟨rfl, hkf⟩ := cfg_consD (by rw [hcode]; rfl) hns
   have hw : C.MInv m := hinv.sinv.1.1
   have hpos : ObjPos m := hinv.pos m rfl
-  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos (hinv.novol m rfl) hH
+  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos (hinv.volAcc.ctx hK) hH
   have hcfg : (cfg .skip K).1 = rest ++ tail₀ ++ tail := by simp [cfg, flatS, hkf]
   have hcfg2 : (cfg .skip K).2 = (cfg (.instr i₀) K).2 := rfl
   have hlt : meas .skip K < meas (.instr i₀) K := by simp [meas, stSize]

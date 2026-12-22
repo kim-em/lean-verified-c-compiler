@@ -200,7 +200,7 @@ theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u 
     have hch₁ : Chain bpool M₁ := hch.of_blocks (hi.pool_keepsE (KeepsE.of_keeps hk₁))
     have h0 : -2 ^ 63 ≤ ((chainSum (k * 9) : Nat) : Int) := by omega
     have h1 : ((chainSum (k * 9) : Nat) : Int) < 2 ^ 63 := by have := chainSum_lt (k * 9); omega
-    refine reach_ready1_internal notAsm_discard hfa (pl_callsInternal hL.pl hi₁.pb)
+    refine reach_ready1_internal notAsm_discard (pl_callsInternal hL.pl hi₁.pb)
       ⟨_, pl_callStep hL.pl rfl hok₁ hi₁.pb rfl h0 h1 hfa⟩ hP₀ fun st hs => ?_
     rw [pl_callStep_inv hL.pl hi₁.pb h0 h1 hs]
     have hline : line (k * 9) = decimal (chainSum (k * 9)) ++ ['\n'] := rfl
@@ -217,8 +217,8 @@ theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u 
     refine Exec.reach (exec_call1 notAsm_discard
       (show refBlock (mX L u b) (.global "putchar" none) = some bc from hL.pl.resolvePc) (v := 10) rfl _ .src)
       hPa ?_
-    rintro _ ⟨fpa', hfa', rfl⟩
-    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard hfa' ⟨blkc, hbc, halc, hkc⟩ rfl
+    rintro _ ⟨fpa', -, rfl⟩
+    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
       (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_nl]

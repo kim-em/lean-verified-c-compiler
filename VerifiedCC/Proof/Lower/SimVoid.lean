@@ -42,14 +42,16 @@ theorem flt?_none_of_void {q : QualType} (h : q.ty = .void) : Slice.QualType.flt
 
 /-- A `void` node other than a `?:` has none of the floats slice's typing
 facts. -/
-theorem nodeF_void {Y : Typed.Ctx} {node : ExprNode} {ty : QualType} (h : Typed.nodeF Y ty node = true)
+theorem nodeF_void {Y : Typed.Ctx} {node : ExprNode} {ty : QualType} {vl vo : Bool}
+    (h : Typed.nodeF Y ty node vl vo = true)
     (hv : ty.ty = .void) (hnc : ∀ x y z, node ≠ .cond x y z) : False := by
   have hs := slice_none_of_void hv
+  have hsV : Slice.QualType.sliceV? ty = none := sliceAt_voidTy (vo := true) hv
   have hf := flt?_none_of_void hv
   cases node with
   | cond x y z => exact hnc x y z rfl
   | conv k e _ _ =>
-    cases k <;> simp [Typed.nodeF, hs, hf, Typed.qIsBool, Slice.fltConvOk] at h <;>
+    cases vo <;> cases k <;> simp [Typed.nodeF, hs, hsV, hf, Typed.qIsBool, Slice.fltConvOk] at h <;>
       cases hx : Slice.QualType.flt? e.ty <;> simp_all [Typed.isFlt, Typed.fltOf]
   | unary op k e =>
     cases op <;> simp [Typed.nodeF, hf] at h
@@ -64,19 +66,28 @@ theorem nodeF_void {Y : Typed.Ctx} {node : ExprNode} {ty : QualType} (h : Typed.
     simp [Typed.nodeF, hf] at h
     cases hx : Typed.fltOf l <;> simp_all [Typed.isFlt]
   | compoundAssign _ _ l _ _ _ _ _ =>
-    simp [Typed.nodeF, hs, hf, Typed.sameVal, Typed.isIntTy, Typed.qIsIntTy] at h
-    have h1 := h.1.1.1.1.1.2
-    have h2 := h.1.1.2
-    rw [← h2.1] at h1
-    cases hx : Slice.QualType.flt? l.ty <;> simp_all [Typed.isFlt, Typed.fltOf]
+    simp only [Typed.nodeF, Bool.and_eq_true] at h
+    have hd := h.1.1.1.1.1.2
+    have hg : Slice.QualType.sliceAt? vo ty = Slice.QualType.sliceAt? vo l.ty ∧
+        Slice.QualType.flt? ty = Slice.QualType.flt? l.ty := by
+      have := h.1.1.2
+      cases vo <;> simp only [Typed.sameVal, Bool.and_eq_true, beq_iff_eq] at this <;> exact ⟨this.1, fltKind_beq.1 this.2⟩
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at hd
+    rcases hd with ⟨hi, -⟩ | hfl
+    · obtain ⟨_, hk⟩ := intTy_of hi
+      have h' := hg.1.trans (sliceAt_of_slice hk)
+      rw [sliceAt_voidTy hv] at h'; cases h'
+    · obtain ⟨_, hk⟩ := Option.isSome_iff_exists.mp hfl
+      have h' := hg.2.trans hk
+      rw [hf] at h'; cases h'
   | floatConst v => cases v <;> simp [Typed.nodeF, Typed.fltConstOk, hf] at h
-  | _ => simp (config := { failIfUnchanged := false }) [Typed.nodeF, hs, hf, Typed.qIsInt] at h
+  | _ => cases vo <;> simp (config := { failIfUnchanged := false }) [Typed.nodeF, hs, hsV, hf, Typed.qIsInt] at h
 
 /-- The typing facts of a `void` node other than a `?:`, at either
 flag, are `node'`'s. -/
-theorem expr_void {fl : Bool} {Y : Typed.Ctx} {node : ExprNode} {ty : QualType} {c l}
-    (h : Typed.expr Y (.mk node ty c l) fl = true) (hv : ty.ty = .void) (hnc : ∀ x y z, node ≠ .cond x y z) :
-    Typed.node' Y ty node fl = true := by
+theorem expr_void {fl vl vo : Bool} {Y : Typed.Ctx} {node : ExprNode} {ty : QualType} {c l}
+    (h : Typed.expr Y (.mk node ty c l) fl vl vo = true) (hv : ty.ty = .void) (hnc : ∀ x y z, node ≠ .cond x y z) :
+    Typed.node' Y ty node fl vl vo = true := by
   cases fl
   · exact h
   · simp only [Typed.expr] at h
@@ -101,9 +112,44 @@ theorem sigOf?_voidTy {fl : Bool} {T : Target} {f : FunType} {sig : Sig} (h : si
 set_option linter.unusedSimpArgs false in
 /-- **A `void` expression with the typing facts of `Typed` has no
 lowered result.** -/
-theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
-    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl = true → e.ty.ty = .void → r = none
+theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {vo : Bool} :
+    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl false vo = true → e.ty.ty = .void → r = none
   | _, _, _, _, _, _, .toVoid _, _, _ => rfl
+  | fl, _, _, _, _, _, .vload _ hs _ _ _, _, hv => by
+    simp only [Ast.Expr.ty] at hv; rw [hv] at hs; cases fl <;> simp [styOf?] at hs
+  | _, _, _, _, _, _, .vassign _ hs _ _ _ _, ht, hv => by
+    replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
+    simp only [Ast.Expr.ty] at hv
+    simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+    rcases ht.2 with h | h
+    · obtain ⟨τ, hτ⟩ := scalarAt_of h.1.1.1
+      exact (sliceAt_voidTy_ne (vo := vo) hv (h.2.trans hτ)).elim
+    · obtain ⟨_, _, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec h
+      rw [hk, styOf?_comp] at hs; cases hs
+  | _, _, _, _, _, _, .vcompound .., ht, hv => by
+    replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
+    simp only [Ast.Expr.ty] at hv
+    simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+    obtain ⟨_, hk⟩ := intTyAt_of ht.1.1.1.1.1.2
+    exact (sliceAt_voidTy_ne (vo := vo) hv (ht.1.2.trans hk)).elim
+  | _, _, _, _, _, _, .vptrCompound .., ht, hv => by
+    replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
+    simp only [Ast.Expr.ty] at hv
+    simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+    obtain ⟨_, hk⟩ := ptrAt_of ht.1.1.1.1.2
+    exact (sliceAt_voidTy_ne (vo := vo) hv (ht.1.2.trans hk)).elim
+  | _, _, _, _, _, _, .vincDec .., ht, hv => by
+    replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
+    simp only [Ast.Expr.ty] at hv
+    simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+    obtain ⟨_, hk⟩ := intTyAt_of ht.1.1.2
+    exact (sliceAt_voidTy_ne (vo := vo) hv (ht.2.1.trans hk)).elim
+  | _, _, _, _, _, _, .vptrIncDec .., ht, hv => by
+    replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
+    simp only [Ast.Expr.ty] at hv
+    simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+    obtain ⟨_, hk⟩ := ptrAt_of ht.1.2
+    exact (sliceAt_voidTy_ne (vo := vo) hv (ht.2.trans hk)).elim
   | _, _, _, _, _, _, .condVal hvt .., _, hv => absurd hv hvt
   | _, _, _, _, _, _, .fconst32 hs, _, hv | _, _, _, _, _, _, .fconst64 hs, _, hv => by
     simp only [Ast.Expr.ty] at hv; rw [hv] at hs; simp [styOf?] at hs
@@ -115,27 +161,23 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
   | _, _, _, _, _, _, .assign .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
-    have hs := slice_none_of_void hv
-    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true, Typed.isScalar, Typed.tyOf,
-      beq_iff_eq, hs] at ht
+    simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
     rcases ht.2 with h | h
-    · obtain ⟨⟨⟨h₁, -⟩, -⟩, h₂⟩ := h
-      rw [← h₂] at h₁; cases h₁
-    · obtain ⟨_, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec h
+    · obtain ⟨τ, hτ⟩ := scalarAt_of h.1.1.1
+      exact (sliceAt_voidTy_ne (vo := vo) hv (h.2.trans hτ)).elim
+    · obtain ⟨_, _, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec h
       rw [hv] at hty; cases hty
   | _, _, _, _, _, _, .builtin (b := b) .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
-    have hs := slice_none_of_void hv
-    simp only [Typed.expr, Typed.node', Bool.and_eq_true, hs] at ht
-    obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
-    rw [hk] at ht
-    cases b <;> simp [Typed.bitBuiltinOk] at ht
+    simp only [Typed.node', Bool.and_eq_true] at ht
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (bitBuiltin_res ht.2)
+    exact (sliceAt_voidTy_ne (vo := vo) hv hτ).elim
   | _, _, _, _, _, _, .overflow .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
-    have hs := slice_none_of_void hv
-    simp [Typed.expr, Typed.node', Typed.qIsBool, hs] at ht
+    simp only [Typed.node', Bool.and_eq_true] at ht
+    exact (sliceAt_voidTy_ne (vo := vo) hv (sliceAt_bool ht.2)).elim
   | _, _, _, _, _, _, .memcpyLen hl, _, hv => by
     have := (memcpyLen_spec hl).1
     rw [slice_none_of_void hv] at this; cases this
@@ -150,22 +192,29 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     simp only [Ast.Expr.ty] at hv
     simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
     exact ht.2.elim (fun h3 => lowR_void hb ht.1.2 (isVoidTy_ty h3.2))
-      (fun h3 => by have hs := h3.1; rw [slice_none_of_void hv] at hs; cases hs)
+      (fun h3 => by
+        obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h3.1
+        exact (sliceAt_voidTy_ne (vo := vo) hv hτ).elim)
   | fl, _, _, _, _, _, .callVal (fty := fty) (args := args) (ty := ty) _ _ hs hr, ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
-    have hf : Typed.funTypeOk (Frontend.Slice.callType fty args) fl = true ∧ Typed.retMatches fty ty fl = true := by
+    have hf : Typed.funTypeOk (Frontend.Slice.callType fty args) fl vo = true ∧ Typed.retMatches fty ty fl vo = true := by
       simp only [Typed.node', Bool.and_eq_true] at ht
       exact ⟨ht.1.1.1.1.2, ht.1.1.1.2⟩
     obtain ⟨hf₁, hf₂⟩ := hf
     have hfv : fty.ret.ty = .void := by
+      have hsl : Slice.QualType.sliceAt? vo ty = none := sliceAt_voidTy hv
+      have hr : Slice.QualType.sliceAt? vo fty.ret = none := by
+        have h := hf₂
+        cases fl <;> simp only [Typed.retMatches, Bool.and_eq_true, beq_iff_eq] at h
+        · exact h.1.trans hsl
+        · exact h.1.1.trans hsl
+      have hsig : Typed.sigTyOk fty.ret vo = false := by
+        unfold Typed.sigTyOk; exact congrArg Option.isSome hr
       cases fl <;> simp only [Typed.funTypeOk, Typed.retMatches, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
-        slice_none_of_void hv, flt?_none_of_void hv, Frontend.Slice.callType_ret] at hf₁ hf₂
+        Frontend.Slice.callType_ret, hsig, Bool.false_eq_true, false_or, flt?_none_of_void hv] at hf₁ hf₂
+      · exact isVoidTy_ty hf₁.2
       · rcases hf₁.2 with h | h
-        · rw [hf₂.1] at h; cases h
-        · exact isVoidTy_ty h
-      · rcases hf₁.2 with (h | h) | h
-        · rw [hf₂.1.1] at h; cases h
         · have h2 := hf₂.1.2
           revert h h2; cases Slice.QualType.flt? fty.ret <;> simp
         · exact isVoidTy_ty h
@@ -175,13 +224,15 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
+    have hsV : Slice.QualType.sliceV? _ = none := sliceAt_voidTy (vo := true) hv
     rcases hk with rfl | rfl | rfl | rfl | rfl <;>
-      (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, identityPtrCast_none hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
+      cases vo <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, hsV, identityPtrCast_none hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
   | _, _, _, _, _, _, .cmpInt (k := k) hk .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
-    cases k <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, identityPtrCast_none hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
+    have hsV : Slice.QualType.sliceV? _ = none := sliceAt_voidTy (vo := true) hv
+    cases k <;> cases vo <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, hsV, identityPtrCast_none hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
   | _, _, _, _, _, _, .intConst .., ht, hv | _, _, _, _, _, _, .sizeofType .., ht, hv
   | _, _, _, _, _, _, .alignofType .., ht, hv | _, _, _, _, _, _, .load .., ht, hv
   | _, _, _, _, _, _, .arrayDecay .., ht, hv | _, _, _, _, _, _, .funDecay .., ht, hv
@@ -202,10 +253,12 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
-    (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsVoidPtr, hv, VerifiedCC.C.fromVoidPtr, Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, identityPtrCast_none hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
+    have hsV : Slice.QualType.sliceV? _ = none := sliceAt_voidTy (vo := true) hv
+    cases vo <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsVoidPtr, hv, VerifiedCC.C.fromVoidPtr, Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, hsV, identityPtrCast_none hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
 
 /-- The operands of a typed `void` `?:` are typed `void` expressions. -/
-theorem condVoid_kids {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y fl (.mk (.cond c a b) ty cc l))
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem condVoid_kids {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y fl false (.mk (.cond c a b) ty cc l))
     (hv : ty.ty = .void) :
     Typed.expr Y a fl = true ∧ a.ty.ty = .void ∧ Typed.expr Y b fl = true ∧ b.ty.ty = .void := by
   have hn : ∀ (h : Typed.node' Y ty (.cond c a b) fl = true),
@@ -233,8 +286,9 @@ theorem condVoid_kids {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y 
 
 /-- **The premise of `MRAt.condVoidRight`**: the chosen operand of a typed
 `void` `?:` has no lowered result. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem condVoid_branch {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {c a b ty cc l}
-    (h : SrcTAt Y fl (.mk (.cond c a b) ty cc l)) (hv : ty.ty = .void) (br : Bool) {n code r n'}
+    (h : SrcTAt Y fl false (.mk (.cond c a b) ty cc l)) (hv : ty.ty = .void) (br : Bool) {n code r n'}
     (hl : LowRAt X fl (if br then a else b) n code r n') : r = none := by
   obtain ⟨ha, hav, hb, hbv⟩ := condVoid_kids h hv
   cases br
@@ -243,8 +297,9 @@ theorem condVoid_branch {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {c a b ty cc l}
 
 /-- The right operand of a typed `void` comma is a typed `void`
 expression, so it has no lowered result. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem commaVoid_right {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {a b ty cc l}
-    (h : SrcTAt Y fl (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
+    (h : SrcTAt Y fl false (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
     r = none := by
   rcases h with h | h | h | h
   · replace h := expr_void h hv (fun _ _ _ h => by cases h)

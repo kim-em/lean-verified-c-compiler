@@ -37,8 +37,8 @@ relates to the memory after the return's sharing closure
   local, which has a recorded address, keeps the byte of it
   (`snapOK_mL_freed_other`, `Mem.intByte`, the indeterminate-read fix's C2);
 * the return of `&x` itself (`return_addr_step`), and that returning an
-  integer changes no block, so taking the snapshot reveals no pointer's
-  object (`int_return_reveals_nothing`);
+  integer leaves the earlier-shared live `x` without an address, so the
+  handover places it (`int_return_places`, #1132);
 * that a callback's return puts its snapshot in the pending external
   call's history (for a block's, see `SemTestsAsm.asm_callback_return`), with the wait memory the snapshot's memory
   (`callback_snapshot_in_hist`), with a suspended caller's shared
@@ -77,17 +77,17 @@ def arrQ (t : LeanCFrontend.Ast.QualType) (n : Nat) : LeanCFrontend.Ast.QualType
 fragment of a pointer to block 1, `4`. -/
 def sBlk : Block :=
   { size := 4, align := 4, contents := fun i => [.int 1, .undef, .frag (.blk 1 0) 0, .int 4].getD i .undef,
-    alive := true, addr := some 16, exposed := true, born := 0, died := none, volatile := [], shared := true,
+    alive := true, addr := some 16, exposed := true, born := 0, died := none, shared := true,
     kind := .object true, owner := .unit, ty := declTy (arrQ ucQ 4) }
 
 /-- An object with no address: a fragment of a pointer to it has no
 integer value. -/
 def hBlk : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit, ty := declTy (.mk (.int .long) {} none) }
+    born := 0, died := none, shared := false, kind := .object true, owner := .unit, ty := declTy (.mk (.int .long) {} none) }
 
 def mS : Mem :=
-  { blocks := fun b => if b = 0 then some sBlk else if b = 1 then some hBlk else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some sBlk else if b = 1 then some hBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The four bytes of the object, `0xAA` and `0x55` for the undefined
@@ -162,27 +162,27 @@ theorem not_snapOK_last : ¬ mS.SnapOK (snapWith snapA 19 (some 5)) := fun h => 
 block 2, which is at `0x1230`. -/
 def fBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .frag (.blk 2 0) 0, alive := true, addr := some 16,
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 /-- The pointee, placed but not shared. -/
 def tBlk : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := some 0x1230, exposed := false,
-    born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit, ty := declTy (.mk (.int .long) {} none) }
+    born := 0, died := none, shared := false, kind := .object true, owner := .unit, ty := declTy (.mk (.int .long) {} none) }
 
 /-- A live allocation of the environment, shared, at 32, holding `5`. -/
 def eBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 5, alive := true, addr := some 32, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .envHeap, ty := .unknown }
+    born := 0, died := none, shared := true, kind := .object true, owner := .envHeap, ty := .unknown }
 
 /-- An object that was shared, now dead, at 48. -/
 def dBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 6, alive := false, addr := some 48, exposed := true,
-    born := 0, died := some 1, volatile := [], shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
+    born := 0, died := some 1, shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 def mD : Mem :=
   { blocks := fun b => if b = 0 then some fBlk else if b = 2 then some tBlk else if b = 3 then some eBlk
       else if b = 4 then some dBlk else none,
-    next := 5, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 5, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The fragment's byte `0x30`, the allocation's `5`; nothing at the dead
 object's address. -/
@@ -251,10 +251,10 @@ theorem snapOK_elsewhere_any : mD.SnapOK snapD' := by
 k = 9;` defined in a foreign component, outside the units), at 64. -/
 def kBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 9, alive := true, addr := some 64, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object false, owner := .env, ty := .unknown }
+    born := 0, died := none, shared := true, kind := .object false, owner := .env, ty := .unknown }
 
 def mK : Mem :=
-  { blocks := fun b => if b = 0 then some kBlk else none, next := 1, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some kBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem sharedAt_mK {a b blk base} (h : SharedAt mK a b blk base) : b = 0 ∧ blk = kBlk ∧ base = 64 ∧ a = 64 := by
@@ -291,11 +291,11 @@ theorem not_snapOK_const_changed : ¬ mK.SnapOK fun y => if y = 64 then some 8 e
 
 def pBlk : Block :=
   { size := 4, align := 4, contents := fun i => [.int 7, .int 0, .int 0, .int 0].getD i .undef,
-    alive := true, addr := some 16, exposed := false, born := 0, died := none, volatile := [], shared := false,
+    alive := true, addr := some 16, exposed := false, born := 0, died := none, shared := false,
     kind := .object true, owner := .unit, ty := declTy (.mk (.int .int) {} none) }
 
 def mP : Mem :=
-  { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Block 0 keeps `x`'s bytes, address, life and size. -/
@@ -402,7 +402,7 @@ theorem return_addr_snapshot (L : Linked) (E : EnvSpec) (log : List Event) (a : 
   | retOutMem _ _ hv => cases hv
   | retOut _ _ hr hc hrs hsn =>
     obtain ⟨blk, hb, hcont, ha, hal, ho, hs, hsh⟩ := closure_keeps hc (toAbiRet_keeps hr keeps_mP)
-    obtain ⟨v, hv, hw⟩ := hsn 16 0 blk 16 ⟨hrs.blocks_live hb hal, hal, ho, hsh, ha, Nat.le_refl _, by rw [hs]; decide⟩
+    obtain ⟨v, hv, hw⟩ := hsn 16 0 blk 16 ⟨hrs.blocks_live hb hal (by simp [ha]), hal, ho, hsh, ha, Nat.le_refl _, by rw [hs]; decide⟩
     rw [hv, hw 7 (by rw [hcont]; rfl)]
 
 /-- The memory after the return of `&x`: `x` exposed (the conversion to
@@ -469,19 +469,19 @@ return; }`, as a synthetic return state: `g` (block 0, at 16) shared,
 
 def gBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 3, alive := true, addr := some 16, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
+    born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 def xLBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 7, alive := true, addr := some 32, exposed := true,
-    born := 1, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
+    born := 1, died := none, shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 def pfBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .frag (.blk 1 0) 0, alive := true, addr := some 48,
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 def mL : Mem :=
   { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some xLBlk else if b = 2 then some pfBlk else none,
-    next := 3, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `g`'s byte; nothing at `x`'s old address; for the fragment of the
 now dangling `&x`, the byte of `x`'s recorded address, `0x20`
@@ -524,7 +524,7 @@ theorem snapOK_mL_freed_other : ¬ (mL.free 1 xLBlk).SnapOK snapL' := by
 /-- Every block of `mL` after `x` dies has an address, so its shared
 fragments are resolved. -/
 theorem mL_freed_resolved : (mL.free 1 xLBlk).SharedResolved := by
-  intro p _ b off blk _ hb _
+  intro p _ b off blk _ hb
   simp only [Mem.free, Mem.update, mL] at hb
   by_cases h1 : b = 1
   · subst h1; simp only [ite_true, Option.some.injEq] at hb; subst hb; rfl
@@ -671,23 +671,58 @@ theorem no_expose_mS (z : Int) (b : BlockId) (blk : Block) (hr : Reachable mS [.
     (hb : mS.blocks b = some blk) (hsh : blk.shared = false) : False :=
   no_expose_mS_aux z b blk hr.2 hb hsh
 
-/-- Every block of `mS` is alive, so its shared fragments are resolved. -/
-theorem mS_resolved : mS.SharedResolved := by
-  intro p _ b off blk _ hb hal
-  by_cases hb0 : b = 0
-  · subst hb0; simp only [mS, ite_true, Option.some.injEq] at hb; subst hb; simp [sBlk] at hal
-  by_cases hb1 : b = 1
-  · subst hb1; simp [mS] at hb; subst hb; simp [hBlk] at hal
-  · simp [mS, hb0, hb1] at hb
+/-- `mS` with block 1 placed at `a`. -/
+def mSAt (a : Nat) : Mem := mS.update 1 { hBlk with addr := some a }
 
-/-- **Returning an integer from `mS` changes no block**: the wait memory
-is `mS` itself, so block 1, whose pointer's first fragment is a shared
-byte of `sBlk`, stays without an address, unexposed and unshared, whatever
-the snapshot (the fragment's byte is any byte, `snapOK_undef_any`; four
-bytes are no whole pointer, so nothing is reachable through them). -/
-theorem int_return_reveals_nothing (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (z : Int)
+/-- In `mS`, and in it with block 1 placed, the one shared fragment is
+`sBlk`'s, of a pointer to block 1. -/
+theorem sharedFrag_mS {m : Mem} (hm : m = mS ∨ ∃ a, m = mSAt a) {p : Ptr} (h : m.SharedFrag p) : p = .blk 1 0 := by
+  obtain ⟨x, b, blk, base, i, ⟨hb, -, -, hsh, had, hge, hlt⟩, hc⟩ := h
+  have hb' : b = 0 ∧ blk = sBlk := by
+    rcases hm with rfl | ⟨a, rfl⟩
+    · simp only [mS] at hb
+      split at hb
+      · cases hb; exact ⟨‹_›, rfl⟩
+      · split at hb
+        · cases hb; simp [hBlk] at hsh
+        · cases hb
+    · simp only [mSAt, Mem.update, mS] at hb
+      split at hb
+      · cases hb; simp [hBlk] at hsh
+      · split at hb
+        · cases hb; exact ⟨‹_›, rfl⟩
+        · cases hb
+  obtain ⟨rfl, rfl⟩ := hb'
+  simp only [sBlk, Option.some.injEq] at had hlt
+  subst had
+  have : x - 16 < 4 := by omega
+  rcases (show x - 16 = 0 ∨ x - 16 = 1 ∨ x - 16 = 2 ∨ x - 16 = 3 by omega) with e | e | e | e <;>
+    rw [e] at hc <;> simp [sBlk] at hc
+  exact hc.1.symm
+
+/-- **`mS` is not resolved**: its shared fragment points into block 1,
+live and with no address (#1132). -/
+theorem mS_not_resolved : ¬ mS.SharedResolved := fun h => by
+  have := h (.blk 1 0) ⟨18, 0, sBlk, 16, 0, sharedAt_mS_mk (by decide) (by decide), rfl⟩ 1 0 hBlk rfl rfl
+  simp [hBlk] at this
+
+/-- With block 1 placed, `mS`'s shared fragment is resolved. -/
+theorem mSAt_resolved (a : Nat) : (mSAt a).SharedResolved := by
+  intro p hp b off blk hq hb
+  rw [sharedFrag_mS (.inr ⟨a, rfl⟩) hp] at hq
+  cases hq
+  simp [mSAt, Mem.update] at hb; subst hb; rfl
+
+/-- **Returning an integer from `mS` places block 1 and nothing more**
+(#1132): block 1, whose pointer's first fragment is a shared byte of
+`sBlk`, is given an address the return's resolution chooses
+(`RevealShared.live`), still unexposed and unshared (four bytes are no
+whole pointer, so nothing is reachable through them), so that the
+snapshot's byte is that address's. -/
+theorem int_return_places (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (z : Int)
     (r : Option AbiVal) (sn : Snapshot) (s' : State)
-    (h : Step L E log (.ret (.int z) .stop a [] mS) (some (.retOut r sn)) s') : s' = .wait [] mS.recordRet := by
+    (h : Step L E log (.ret (.int z) .stop a [] mS) (some (.retOut r sn)) s') :
+    ∃ x, ValidAddr mS 1 hBlk x ∧ s' = .wait [] (mSAt x).recordRet := by
   cases h with
   | retOutMem _ _ hv => cases hv
   | retOut _ _ hr hc hrs _ =>
@@ -698,12 +733,30 @@ theorem int_return_reveals_nothing (L : Linked) (E : EnvSpec) (log : List Event)
       | val ha => exact toAbi_int_same ha ⟨_, rfl⟩
     rw [hm₁ _ _ _ _ _ hr] at hc
     cases hc with
-    | done _ =>
-      obtain rfl := hrs.eq_of_resolved mS_resolved
-      rfl
     | step hs _ =>
       cases hs with
       | mk hreach hb hsh _ => exact (no_expose_mS z _ _ hreach hb hsh).elim
+    | done _ =>
+      have e : mS.freeAll Cont.stop.scopes = mS := rfl
+      rw [e] at hrs
+      cases hrs with
+      | done hR => exact absurd hR mS_not_resolved
+      | step hf hd _ =>
+        rw [sharedFrag_mS (.inl rfl) hf] at hd
+        cases hd with
+        | known hb hal => simp [mS] at hb; subst hb; simp [hBlk] at hal
+        | fresh hb hal => simp [mS] at hb; subst hb; simp [hBlk] at hal
+        | none hb => simp [mS] at hb
+        | other h => exact absurd rfl (h 1 0)
+      | @live _ _ _ _ _ _ x hf hq hv hr =>
+        rw [sharedFrag_mS (.inl rfl) hf] at hq
+        cases hq
+        cases hv with
+        | known hb _ ha => simp [mS] at hb; subst hb; simp [hBlk] at ha
+        | @fresh blk _ hb _ _ hva =>
+          simp [mS] at hb; subst hb
+          obtain rfl := hr.eq_of_resolved (mSAt_resolved x)
+          exact ⟨x, hva, rfl⟩
 
 /-! ## A callback's return during an external call -/
 
@@ -749,6 +802,7 @@ theorem closed_callback_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v 
   obtain ⟨m', rfl, -⟩ := callback_snapshot_in_hist L E log h
   exact .step h (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
     (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ _ h' => by cases h')
+    (fun _ _ _ _ h' => by cases h')
 
 /-- **The closed semantics forwards every callback's return**, with its
 snapshot, whatever frame it resumes: a pending external call or a
@@ -762,14 +816,17 @@ theorem closed_callback_retOut_any (L : Linked) (E : EnvSpec) (log : List Event)
     exact .step (.retOut hn hd hT hE hrs hsn) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
+      (fun _ _ _ _ h' => by cases h')
   | retOutMem hn h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ hrs h₁₀ =>
     exact .step (.retOutMem hn h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ hrs h₁₀) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
+      (fun _ _ _ _ h' => by cases h')
   | retOutMemMissing hn h₁ h₂ hrs h₃ =>
     exact .step (.retOutMemMissing hn h₁ h₂ hrs h₃) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
+      (fun _ _ _ _ h' => by cases h')
 
 /-! ## The closed return from `main` -/
 
@@ -812,7 +869,7 @@ theorem histView_restricts :
 /-- A top-level caller that calls in only once a past return showed
 `byte` at `a`. -/
 def peekE (a : Nat) (byte : BitVec 8) : EnvSpec :=
-  { topLevel := fun log _ _ => ∃ r s, Event.retOut r s ∈ log ∧ s a = some byte }
+  { topLevel := fun log _ _ _ => ∃ r s, Event.retOut r s ∈ log ∧ s a = some byte }
 
 /-- **A past private byte is unseen**: the contract that waits for the
 5 at 32 refuses the call in, though the trace's snapshot holds it. -/

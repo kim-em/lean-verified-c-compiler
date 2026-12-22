@@ -25,7 +25,15 @@ Regressions for `TInvAt` with the floats slice (`fl = true`):
   (`TInvAt.rstep`), with the operand `1.0` typed at the flag;
 - every C step from the waiting state of that unit, a call in from the
   environment among them, keeps `TInvAt true` (`TInvAt.cstep`), and the
-  body state the call enters has no `TInv`.
+  body state the call enters has no `TInv`;
+- `void f(volatile int p) { }` is typed at `vol := true` and not at
+  `vol := false`, and its entry (`C.volEntry`, the parameter's
+  initialisation from its binding) is typed at `vol := true`
+  (`volEntry_typed`, `tinv_volEntry`), and every step from the waiting
+  state of its unit, the call in among them, keeps `TInvAt` at
+  `vol := true` (`TInvAt.cstep`);
+- the initialisation context of a `volatile int` object is `GoodCAt` at
+  `vol := true` and not at `vol := false`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -42,8 +50,9 @@ scoped instance (ps : List Program) : Profiles ps := ⟨fun _ => C.Profile.base�
 example : condTy true oneD = true ∧ condTy false oneD = false := by decide
 
 /-- `while (1.0) ;` as a continuation: typed at `true`, not at `false`. -/
-example : TypedKAt ctxPv voidTy true (.loopWhile oneD .null .stop) :=
-  ⟨by decide, by decide, by decide, trivial⟩
+-- vol := false: generalised by c-2a-iii-2 M3
+example : TypedKAt ctxPv voidTy true false (.loopWhile oneD .null .stop) :=
+  ⟨by decide +kernel, by decide +kernel, by decide +kernel, trivial⟩
 
 example : ¬ TypedK ctxPv voidTy (.loopWhile oneD .null .stop) := fun h => by
   have h₁ : Typed.expr ctxPv oneD = true := h.1
@@ -52,15 +61,17 @@ example : ¬ TypedK ctxPv voidTy (.loopWhile oneD .null .stop) := fun h => by
 /-- The condition and body of a typed `while (1.0) ;` are typed at the
 flag (`stmt_while`, which `TInvAt.cstep`'s `while` step uses), its
 condition floating. -/
-example : TypedCAt ctxPv voidTy true (.src oneD) (.whileCond oneD .null) :=
-  stmt_while (fl := true) (by decide)
+-- vol := false: generalised by c-2a-iii-2 M3
+example : TypedCAt ctxPv voidTy true false (.src oneD) (.whileCond oneD .null) :=
+  stmt_while (fl := true) (by decide +kernel)
 
 /-- `return 1.0;` in a `double` function: what is done with the value is
 typed at `true`, and the `return` is refused at `false`. -/
-example : TypedCAt ctxPv dblTy true (.src oneD) .ret := by
-  intro e₀ h; cases h; decide
+-- vol := false: generalised by c-2a-iii-2 M3
+example : TypedCAt ctxPv dblTy true false (.src oneD) .ret := by
+  intro e₀ h; cases h; decide +kernel
 
-example : Typed.stmt ctxPv dblTy (.ret (some oneD)) = false := by decide
+example : Typed.stmt ctxPv dblTy (.ret (some oneD)) = false := by decide +kernel
 
 /-- `dblUnit` has the typing facts at `true`. -/
 theorem dblUnit_typedAt : ∀ P ∈ [dblUnit], TypedAt true P := by
@@ -70,9 +81,10 @@ theorem dblUnit_typedAt : ∀ P ∈ [dblUnit], TypedAt true P := by
 
 /-- Entering `double f(void) { return 1.0; }`: its unit has the typing
 facts at `true` only, and its body is typed at `true`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.body = jumpBody (.block #[] #[.ret (some oneD)])) :
     ActT [dblUnit] a fun Y ret => Typed.stmt Y ret (.block #[] #[.ret (some oneD)]) true = true ∧
-      TypedKAt Y ret true (.endBlock [] .stop) := by
+      TypedKAt Y ret true false (.endBlock [] .stop) := by
   have hd : (srcL [dblUnit]).funDefIn 0 dblFn.symbol = some (dblFn, jumpBody (.block #[] #[.ret (some oneD)])) := by
     simp [C.Linked.funDefIn, dblUnit, dblFn]
   exact tinv_entry dblUnit_typedAt hd hu hf hb []
@@ -95,22 +107,27 @@ def dblAct : C.Act :=
 
 /-- The full expression `-1.0`, unevaluated, of `dblAct`, discarded:
 typed at `true`, not at `false`. -/
-theorem negOne_tinv (m : C.Mem) : TInvAt [dblUnit] true (.expr (.src negOne) .discard .stop dblAct [] m) :=
-  ⟨⟨dblUnit, rfl, .src (.inl (by decide)), trivial, trivial⟩, fun _ h => nomatch h⟩
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem negOne_tinv (m : C.Mem) : TInvAt [dblUnit] true false (.expr (.src negOne) .discard .stop dblAct [] m) :=
+  ⟨.inl ⟨dblUnit, rfl, .src (.inl (by decide)), trivial, trivial⟩, fun _ h => nomatch h⟩
 
 example (m : C.Mem) : ¬ TInv [dblUnit] (.expr (.src negOne) .discard .stop dblAct [] m) := by
-  rintro ⟨⟨P, hP, ht, -⟩, -⟩
+  rintro ⟨⟨P, hP, ht, -⟩ | ⟨-, P, -, -, ⟨E, body, hp, hv, -⟩ | hp⟩, -⟩
+  rotate_left
+  · cases hp; simp [Stmt.voidStmtExpr?, negOne] at hv
+  · cases hp
   cases hP
   cases ht with
   | src h =>
-    rcases h with h | h | h | ⟨_, _, _, _, _, _, _, h, -⟩
+    rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, h, -⟩
     all_goals first | (revert h; decide) | cases h
 
 /-- Unfolding `-1.0` (`Red.unfold`) keeps the invariant at `true`
 (`TInvAt.rstep`): the floating operand `1.0`, still unevaluated, keeps
 its typing at the flag. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example {L : C.Linked} (m : C.Mem) :
-    TInvAt [dblUnit] true (.expr (.op (.unary .neg .double oneD) dblTy [.src oneD]) .discard .stop dblAct [] m) := by
+    TInvAt [dblUnit] true false (.expr (.op (.unary .neg .double oneD) dblTy [.src oneD]) .discard .stop dblAct [] m) := by
   have hr : C.Red ⟨L, dblAct⟩ (.src negOne) m (.op (.unary .neg .double oneD) dblTy ([oneD].map .src)) m :=
     .unfold rfl
   refine TInvAt.rstep (negOne_tinv m) (L := L) ⟨_, _, ?_, hr⟩
@@ -121,9 +138,10 @@ example {L : C.Linked} (m : C.Mem) :
 /-- Every C step from the waiting state of `dblUnit`, a call in from the
 environment among them (`Step.callIn`), keeps the invariant at `true`
 (`TInvAt.cstep`), for a source state with `SInvAt true`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
-    (hsi : Progress.SInvAt true (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
-    TInvAt [dblUnit] true s' :=
+    (hsi : Progress.SInvAt true false (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    TInvAt [dblUnit] true false s' :=
   TInvAt.cstep dblUnit_typedAt h hsi fun _ h => nomatch h
 
 /-- The state a call in to `f` enters, its body at the start, has the
@@ -134,6 +152,66 @@ example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
   rintro ⟨⟨P, hP, h, -⟩, -⟩
   rw [hu] at hP; cases hP
   have he : actY dblUnit a' = actY dblUnit dblAct := by simp [actY, hb, dblAct]
-  rw [he, hf] at h; revert h; decide
+  rw [he, hf] at h; revert h; decide +kernel
+
+/-! ### Entering a function with a volatile parameter, at `vol := true` -/
+
+/-- `void f(volatile int p) { }`: its parameter is volatile, its function
+type's parameter unqualified. -/
+def volParam : Param :=
+  { var := { name := "p", type := .mk (.int .int) { volatile := true } none, align := 4, loc := pos0 },
+    incoming := intTy }
+
+def volBody : FunctionBody := { params := #[volParam], locals := #[], body := .block #[] #[] }
+
+def volFn : FunctionDecl :=
+  { constFn with type := Ast.FunType.mk voidTy [intTy] false true, body := some volBody }
+
+def volUnit : Ast.Program := { (default : Ast.Program) with functions := #[volFn] }
+
+/-- The unit is typed at `vol := true`, and not at `vol := false`
+(`Typed.func_noVolParamAt`). -/
+theorem volUnit_checkAt : (Typed.checkAt false volUnit false true, Typed.checkAt false volUnit) = (true, false) := by
+  decide +kernel
+
+/-- Its entry (`C.volEntry`: the parameter's initialisation from its
+binding, then the body) is typed at `vol := true` (`volEntry_typed`). -/
+example : Typed.stmt { T := Target.x86_64_linux, P := volUnit, vars := [volParam.var] } volFn.type.ret
+    (C.volEntry volBody) false false true = true := by
+  have h : Typed.func Target.x86_64_linux volUnit volFn volBody false false true = true := by decide +kernel
+  simpa [volBody] using volEntry_typed h
+
+/-- Entering `f` (`tinv_volEntry`), from the unit's typing at
+`vol := true`, gives an activation of `f` its entry's typing. -/
+example {a : C.Act} (hu : a.unit = 0) (hfn : a.fn = volFn) (hb : a.body = volBody) (bs : List C.BlockId) :
+    ActT [volUnit] a fun Y ret =>
+      Typed.stmt Y ret (C.volEntry volBody) false false true = true ∧ TypedKAt Y ret false true (.endBlock bs .stop) := by
+  have hd : (srcL [volUnit]).funDefIn 0 "f" = some (volFn, volBody) := by
+    simp [C.Linked.funDefIn, volUnit, volFn, constFn]
+  exact tinv_volEntry (ps := [volUnit]) (fun P hP => by simp at hP; subst hP; exact (Prod.mk.inj volUnit_checkAt).1)
+    hd (by decide) hu hfn hb bs
+
+/-- The unit's typing at `vol := true`, for each of its programs. -/
+theorem volUnit_typed : ∀ P ∈ [volUnit], Typed.checkAt false P false true = true := fun P hP => by
+  simp at hP; subst hP; exact (Prod.mk.inj volUnit_checkAt).1
+
+/-- Every C step from the waiting state of `volUnit`, its call in to `f`
+(`Step.callInVol`, entering `C.volEntry`) among them, keeps the invariant
+at `vol := true` (`TInvAt.cstep`), for a source state with `SInvAt` at
+`vol := true`. -/
+example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
+    (hsi : Progress.SInvAt false true (srcL [volUnit]) (.wait [] m)) (h : C.Step (srcL [volUnit]) E log (.wait [] m) l s') :
+    TInvAt [volUnit] false true s' :=
+  TInvAt.cstep volUnit_typed h hsi fun _ h => nomatch h
+
+/-- The initialisation context of a `volatile int` object (`Step.initVol`)
+is good (`GoodCAt`) at `vol := true`, and not at `vol := false`. -/
+example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : C.Act} {B : List String}
+    {b : C.BlockId} {off : Nat} :
+    Progress.GoodCAt false true L P a B (.init b off volParam.var.type) ∧
+      ¬ Progress.GoodCAt false false L P a B (.init b off volParam.var.type) := by
+  refine ⟨⟨by rw [hT]; decide, trivial⟩, fun h => ?_⟩
+  have h2 : volParam.var.type.quals.volatile = false := h.2
+  revert h2; decide
 
 end VerifiedCC.Proof.Lower.TInvTests

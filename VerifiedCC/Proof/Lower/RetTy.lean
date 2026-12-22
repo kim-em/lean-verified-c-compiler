@@ -35,13 +35,18 @@ function's result type. Without the floats slice,
 `Typed` asks the result's slice type to be the function's; with it, the
 result's slice and floating types (`sameVal`), so the lowered result is
 the scalar or floating type of the function's result (`lowR_valOkT`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.Act} {a' : Lc.Act} {X : SCtx}
     {fl : Bool} {e : Ast.Expr} {k : C.Cont} {stk : List C.Frame} {m : C.Mem} {n : Nat} {code : List St}
     {r : Option AExpr} {n₁ : Nat} (hA : ActRAt fl ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : TInvAt ps fl (.expr (.src e) .ret k a stk m)) (hl : LowRAt X.E fl e n code r n₁) :
+    (hinv : TInvAt ps fl false (.expr (.src e) .ret k a stk m)) (hl : LowRAt X.E fl e n code r n₁) :
     RetR r a'.fn.sig.ret ∧ r.isSome := by
-  obtain ⟨⟨_, _, _, hc, -⟩, -⟩ := hinv
+  have hinv' : ExprTAt ps fl false (.src e) .ret k a := by
+    rcases hinv.1 with h | ⟨h, -⟩
+    · exact h
+    · cases h
+  obtain ⟨_, _, _, hc, -⟩ := hinv'
   have h := hc e rfl
   have hT : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
   cases fl with

@@ -73,7 +73,7 @@ theorem loop_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, Pu
     rintro _ ⟨m₁, fpa, hfa, hk₁, hok₁, rfl⟩
     have hi₁ := hi.keeps (KeepsE.of_keeps hk₁) hok₁ (hi.ext.of_ext hk₁.ext)
     have hfj : (fib j : Int) < 2 ^ 64 := fib_lt_ulong hj38
-    refine reach_ready1_internal notAsm_discard hfa (pu_callsInternal hLp hi₁.pb)
+    refine reach_ready1_internal notAsm_discard (pu_callsInternal hLp hi₁.pb)
       ⟨_, pu_callStep hLp rfl hok₁ hi₁.pb rfl (by omega) hfj hfa⟩ hP₀ fun st hs => ?_
     rw [pu_callStep_inv hLp hi₁.pb (by omega) hfj hs]
     have hlj : lineL j = digits (fib j) ++ ['\n'] := rfl
@@ -86,8 +86,8 @@ theorem loop_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, Pu
     refine only_exprS.reach hPa ?_
     obtain ⟨-, blkc, hbc, halc, hkc⟩ := hi₂.pb
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_mglobal hLp.resolvePc) (v := 10) rfl _ .src) hPa ?_
-    rintro _ ⟨fpa', hfa', rfl⟩
-    refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa' ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
+    rintro _ ⟨fpa', -, rfl⟩
+    refine reach_putchar hW hLp.contract hLp.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
       (signed_int hT) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_nl]

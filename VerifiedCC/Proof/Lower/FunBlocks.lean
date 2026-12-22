@@ -57,7 +57,7 @@ theorem funBlocks_init {m : Mem} (hm : InitMem L m) : FunBlocks L m := by
     | fnUnit hd hk' => rw [hk'] at hk; cases hk; exact ⟨rfl, .inl ⟨_, _, _, hd, rfl⟩⟩
     | fnEnv _ hd hk' => rw [hk'] at hk; cases hk; exact ⟨rfl, .inr ⟨hd, rfl⟩⟩
     | objUnit _ _ _ _ _ hk' => rw [hk'] at hk; cases hk
-    | objEnv _ _ _ _ _ _ hk' => rw [hk'] at hk; cases hk
+    | objEnv _ _ _ _ _ hk' => rw [hk'] at hk; cases hk
   · by_cases hss : b < L.syms.length + L.strs.length
     · obtain ⟨i, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hs)
       have hlt : i < L.strs.length := Nat.lt_of_add_lt_add_left hss
@@ -87,8 +87,8 @@ theorem funBlocks_setBytes {m : Mem} (hp : FunBlocks L m) {b : BlockId} {blk : B
     (off : Nat) (bs : List AByte) : FunBlocks L (m.update b (setBytes blk off bs)) :=
   funBlocks_update hp fun uo x hk => hp b blk hb uo x hk
 
-theorem funBlocks_alloc {m : Mem} (hp : FunBlocks L m) {n al ty v k o} {rl : Bool} (hk : NotFn k) :
-    FunBlocks L (m.alloc n al ty v k o rl).1 := by
+theorem funBlocks_alloc {m : Mem} (hp : FunBlocks L m) {n al ty k o} {rl : Bool} (hk : NotFn k) :
+    FunBlocks L (m.alloc n al ty k o rl).1 := by
   intro b blk hb uo x hk'
   rw [alloc_blocks] at hb
   split at hb
@@ -124,6 +124,7 @@ theorem funBlocks_revealShared {m m' : Mem} (h : RevealShared m m') (hp : FunBlo
   induction h with
   | done => exact hp
   | step _ hd _ ih => exact ih (funBlocks_revealDead hd hp)
+  | live _ _ hr _ ih => exact ih (funBlocks_reveal hr hp)
 
 theorem funBlocks_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : FunBlocks L m) : FunBlocks L m' := by
   induction h with
@@ -224,6 +225,10 @@ theorem funBlocks_bumpAmb {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.bumpAmb
 
 theorem funBlocks_bindExt {m : Mem} (hp : FunBlocks L m) (sym h t knr) : FunBlocks L (m.bindExt sym h t knr) := hp
 
+theorem funBlocks_pushView {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.pushView := hp
+
+theorem funBlocks_popView {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.popView := hp
+
 theorem funBlocks_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) (hp : FunBlocks L m) : FunBlocks L m' := by
   cases h with
   | ptrWhole => exact hp
@@ -295,6 +300,11 @@ theorem funBlocks_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} 
   cases h with
   | mk _ _ h₁ h₂ h₃ => exact funBlocks_vaPtrField h₃ (funBlocks_vaPtrField h₂ (funBlocks_decode h₁ (funBlocks_commit hp _ _)))
 
+theorem funBlocks_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {ovf reg : Ptr}
+    (h : VaListGetFp m p b off m' fo ovf reg) (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ => exact funBlocks_vaPtrField h₃ (funBlocks_vaPtrField h₂ (funBlocks_decode h₁ (funBlocks_commit hp _ _)))
+
 /-- **The redex steps** keep `FunBlocks`: every function block stays the
 link definition of its symbol or an environment one. -/
 theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : FunBlocks L m) : FunBlocks L m' := by
@@ -338,6 +348,8 @@ theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m'
   | vaCopy _ hg => exact funBlocks_of_blocks rfl (funBlocks_setAt (funBlocks_commit (funBlocks_vaListGet hg hp) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commitAdd (funBlocks_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commit (funBlocks_vaListGet hg hp) _ _)) _ _ _
+  | vaArgSse _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commitAdd (funBlocks_vaListGetFp hg hp) _ _)) _ _ _
+  | vaArgSseOvf _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commit (funBlocks_vaListGetFp hg hp) _ _)) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact funBlocks_store hs (funBlocks_conv hc₂ (funBlocks_conv hc₁ (funBlocks_loadV hl hp)))
   | fincDec _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_load hl hp)

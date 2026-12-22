@@ -29,7 +29,10 @@ open Lean Meta
 /-- The class of a UB constructor under restriction 1: the causes the
 rule can fire for, through any witness of its premises (for a rule that
 lifts another relation's UB, through any lifted constructor). It may
-fire for other causes too. -/
+fire for other causes too. `Step.callUB`'s class is that of memories
+with a consistent placement, as any the units reach has (`MInv`): in one
+without, a block too large for the address space on its own fails the
+placement-free shape, and a call out can be undefined for that alone. -/
 inductive Class where
   /-- 1(a): an allocation premise has no witness for want of a
   placement. -/
@@ -66,8 +69,9 @@ def table : List (Name × Class) := [
   (``Step.atomicUB, reveal),
   (``Step.atomicVolUB, reveal),
   (``Step.atomicUBSome, neither),  -- lifts `AtomicUBSome`, all `neither`
-  (``Step.callUB, both),
+  (``Step.callUB, alloc),  -- a call out short of a placement is refused (`CallStep.placeRefused`, #1132), in a memory with a consistent placement
   (``Step.callPreUB, neither),  -- a failed precondition of the contract, at a placement sharing chose
+  (``Step.callPreCompUB, neither),  -- a precondition failing at every completion of the view (#1132)
   (``Step.switchEnterUB, alloc),
   (``Step.switchUB, neither),  -- a controlling value that is not an integer
   (``Step.condUB, neither),  -- `truth` has no result
@@ -78,10 +82,10 @@ def table : List (Name × Class) := [
   (``Step.initAggUB, neither),  -- a failed aggregate store, which reveals nothing
   (``Step.exprAggUB, reveal),
   (``Step.retIndetUB, neither),  -- a value that is not passable
-  (``Step.retOutUB, reveal),
-  (``Step.retOutShareUB, reveal),
-  (``Step.retOutMemShareUB, reveal),
-  (``Step.retOutMemMissingShareUB, reveal),
+  (``Step.retOutUB, neither),  -- judged at every choice of addresses (`Mem.withAddrs`, #1132)
+  (``Step.retOutShareUB, neither),  -- judged at every choice of addresses (#1132)
+  (``Step.retOutMemShareUB, neither),  -- judged at every choice of addresses (#1132)
+  (``Step.retOutMemMissingShareUB, neither),  -- judged at every choice of addresses (#1132)
   (``Step.callInUB, alloc),
   (``Step.envPlaceUB, reveal),
   (``Step.stmtExprUB, alloc),
@@ -99,13 +103,14 @@ def table : List (Name × Class) := [
   (``Step.retNoreturnUB, neither),  -- a return from a `_Noreturn` function
   (``Step.extRetNoreturnUB, neither),  -- a permitted return from a `_Noreturn` function
   (``Step.asmVolUB, neither),  -- after `AllPlaced`; a volatile object touched
-  (``Step.asmRetVolUB, neither),  -- output bytes satisfy `VolHit`
+  (``Step.asmRetVolUB, neither),  -- output bits touch a volatile bit (`Block.VolBits`)
   (``Step.emitCons, neither),  -- reaches no `.wrong` itself
   (``Step.emitNil, neither),  -- passes on the state the classified rule reached
   -- `CStep`
   (``CStep.bootParamsUB, alloc),
   (``CStep.bootUB, reveal),
   (``CStep.mainRetUB, neither),  -- `exit`'s precondition fails
+  (``CStep.mainRetCompUB, neither),  -- `exit`'s precondition fails at every completion (#1132)
   (``CStep.step, both),
   -- `RedUB`
   (``RedUB.ptrToIntRange, neither),  -- a `PtrToInt` result outside the destination range
@@ -143,7 +148,7 @@ theorem cstep_alloc_witness (E : EnvSpec) (log : List Event) (fp : Footprint) (c
     CStep SemTestsVla.LV E (.run (.expr (SemTestsVla.allocE (2 ^ 47) fp) c k SemTestsVla.actA stk m) log) none
       (.run .wrong (log ++ [])) :=
   .step (SemTestsVla.alloca_huge_ub log E fp c k stk m) (fun h => by cases h) (fun _ _ _ _ _ _ h => by cases h)
-    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
+    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h) (fun _ _ _ _ _ h => by cases h)
 
 /-- `CStep.step`'s reveal witness: `asm_place_ub`, lifted. -/
 theorem cstep_reveal_witness (L : Linked) (E : EnvSpec) (log : List Event) (info : LeanCFrontend.Ast.AsmInfo)
@@ -151,7 +156,7 @@ theorem cstep_reveal_witness (L : Linked) (E : EnvSpec) (log : List Event) (info
     CStep L E (.run (.expr (.val (.int 0) []) (.asmOp info #[] #[SemTestsDeep.asmIntIn] [none] 0) k a stk
       SemTestsDeep.mFullR) log) none (.run .wrong (log ++ [])) :=
   .step (SemTestsDeep.asm_place_ub L E log info k a stk) (fun h => by cases h) (fun _ _ _ _ _ _ h => by cases h)
-    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
+    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h) (fun _ _ _ _ _ h => by cases h)
 
 /-- For each `alloc` or `reveal` entry, a test in which the rule fires for
 that cause, with a lemma its proof uses that states the cause (an object
@@ -163,7 +168,6 @@ def witnesses : List (Name × List (Class × Name × Name)) := [
   (``Step.initZeroBFUB, [(.reveal, ``SemTestsBitfields.bf_zero_place_ub, ``SemTestsBitfields.memFr_no_reveal)]),
   (``Step.vlaAllocUB, [(.alloc, ``SemTestsVla.vla_alloc_unplaceable_ub, ``SemTestsVla.huge_unplaceable)]),
   (``Step.allocaUB, [(.alloc, ``SemTestsVla.alloca_huge_ub, ``SemTestsVla.huge_unplaceable)]),
-  (``Step.retOutShareUB, [(.reveal, ``SemTestsDeep.ret_out_share_ub, ``SemTestsDeep.mSh_no_reveal)]),
   (``Step.envPlaceUB, [(.reveal, ``SemTestsDeep.env_read_place_ub, ``SemTestsDeep.mFr_no_reveal)]),
   (``Step.stmtExprUB, [(.alloc, ``SemTestsCompLit.stmt_expr_alloc_ub, ``SemTestsCompLit.big_unplaceable)]),
   (``Step.gotoInUB, [(.alloc, ``SemTestsCompLit.stmt_expr_goto_inside_ub, ``SemTestsCompLit.big_unplaceable)]),
@@ -177,12 +181,11 @@ def witnesses : List (Name × List (Class × Name × Name)) := [
 come, with their class (checked against `table`) and the issue that
 tracks them. -/
 def pending : List (Name × Class × Nat) :=
-  [(``Step.gotoUB, .alloc, 444), (``Step.switchEnterUB, .alloc, 444), (``Step.callUB, .both, 444),
+  [(``Step.gotoUB, .alloc, 444), (``Step.switchEnterUB, .alloc, 444), (``Step.callUB, .alloc, 444),
     (``Step.callInUB, .alloc, 444), (``Step.exprUB, .reveal, 444), (``Step.exprUBSome, .reveal, 444),
     (``Step.volUB, .reveal, 444), (``Step.atomicUB, .reveal, 444), (``Step.atomicVolUB, .reveal, 444),
     (``Step.initVolUB, .reveal, 444), (``Step.initBFUB, .reveal, 444), (``Step.exprAggUB, .reveal, 444),
-    (``Step.retOutUB, .reveal, 444), (``Step.retOutMemShareUB, .reveal, 444),
-    (``Step.retOutMemMissingShareUB, .reveal, 444), (``Step.volRMWUB, .reveal, 444), (``CStep.bootUB, .reveal, 444),
+    (``Step.volRMWUB, .reveal, 444), (``CStep.bootUB, .reveal, 444),
     (``RedUB.placed, .reveal, 444), (``RedUB.picked, .reveal, 444), (``RedUB.volCplxLoad, .reveal, 444), (``RedUB.nullptrAccess, .reveal, 444),
     (``RedUB.bitField, .reveal, 444), (``RedUB.held, .reveal, 444), (``RedUB.earlyRead, .reveal, 444),
     (``RedUB.litStoreBFUB, .reveal, 444), (``CStep.bootParamsUB, .alloc, 444)]

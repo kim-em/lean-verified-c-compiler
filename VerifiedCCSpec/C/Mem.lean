@@ -17,7 +17,8 @@ abstract bytes (`AByte`) are the spike's, unchanged. What changes:
 * **Per-block alignment.** A block records its own alignment (the
   frontend gives each object's), instead of the spike's uniform 8. The
   placement conditions (`Consistent`, `ValidAddr`) use it.
-* **Kinds and owners.** A block is an object (writable or read-only) or
+* **Kinds and owners.** A block is an object (writable storage, its `const`
+  bits read-only by its declared type, or read-only storage) or
   the designator of a function (so that function pointers are ordinary
   pointers, and a function whose address escapes can be called back). It
   is owned by the units or by the environment (external objects and
@@ -48,9 +49,18 @@ export VerifiedCC.Spike (BlockId Ptr AByte PlaceCon)
 
 /-- What a block is. -/
 inductive BlockKind where
-  /-- An object (C11 3.15). Storing to a non-writable one is undefined
-  (C11 6.7.3p6: modifying an object defined with a `const`-qualified
-  type). -/
+  /-- An object (C11 3.15). `writable` is `false` only for read-only
+  storage whose declared type does not carry it: a string literal's
+  block (6.4.5p7), an object no unit defines every declaration of
+  which is `const` (`InitBlock.objEnv`: a definition that is not
+  `const` would have a type incompatible with theirs, undefined by C17
+  6.2.7p2, so this is no less defined than C17), and any other read-only storage
+  the environment provides (`EnvStatic` leaves its kind open); modifying
+  one is undefined. Every object the program defines is `object true`,
+  and which of its
+  bits are `const` is its declared type's (`Block.ConstAt`, C11 6.7.3p6:
+  modifying an object defined with a `const`-qualified type is
+  undefined; `Block.WritableAt`). -/
   | object (writable : Bool)
   /-- The designator of function `sym`, defined in translation unit
   `unit` (an index into the linked units), or by the environment
@@ -100,17 +110,6 @@ structure Block where
   Representation only: every allocation sets `fun _ => none`, and no
   rule reads or sets it until the rule that enforces 6.5p7. -/
   eff : Nat → Option (ObjType × Nat × Nat) := fun _ => none
-  /-- The bytes of the volatile-qualified subobjects of the object, as
-  ranges `[lo, hi)` (`C.volRanges` of the type it is defined with;
-  milestone 4, volatile). They judge an access through a non-volatile
-  lvalue (C17 6.7.3p7 (N1570's p6), `RedUB.volObj`, `RedUB.volCopy`) only where its
-  designation does not (`C.VolTouch`): a named lvalue, `u.i` beside a
-  volatile `u.v`, is judged by the object it designates, so a hit on
-  these bytes alone is not undefined; an access through a pointer the
-  designation does not follow, or out of the named object's bytes, is
-  undefined when it meets one. Set at every allocation, with no
-  default. -/
-  volatile : List (Nat × Nat)
   /-- An automatic object that could have been declared with the
   `register` storage class and is uninitialised (C17 6.3.2.1p2), as
   `regLikeIn` takes it: named, not a parameter, declared with no
@@ -147,6 +146,13 @@ def Block.VolatileAt (blk : Block) (j k : Nat) : Prop :=
   | .declared O => j < blk.size ∧ C.VolatileAt O blk.size j k
   | .untyped | .unknown => False
 
+/-- Some bit `mask j` of a byte `j` in `[off, off + n)` of the block is
+volatile (`Block.VolatileAt`: volatile at every leaf covering it). A
+byte access touches all eight bits of its bytes; a bit-field access
+the field's bits. -/
+def Block.VolBits (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
+  ∃ j k, off ≤ j ∧ j < off + n ∧ (mask j).getLsbD k = true ∧ blk.VolatileAt j k
+
 /-- Byte `j` of the block lies in an atomic object (`C.AtomicAt` of its
 declared type), for a byte of the block; never without a declared type. -/
 def Block.AtomicAt (blk : Block) (j : Nat) : Prop :=
@@ -162,11 +168,27 @@ def Block.MemLoc (blk : Block) (path : List LeanCFrontend.Ast.SubobjectStep) (j 
   | .declared O => j < blk.size ∧ C.MemLoc O blk.size path j k
   | .untyped | .unknown => False
 
-/-- The block is a writable object. -/
+/-- The block is storage that may be written: an object of kind `object
+true` (not a string literal's, nor the environment's read-only storage,
+nor a function). Which of its bits a write may change is its declared
+type's (`Block.WritableAt`). -/
 def Block.isWritable (blk : Block) : Bool :=
   match blk.kind with
   | .object w => w
   | .function _ _ => false
+
+/-- The bits `mask j` of each byte `j` in `[off, off + n)` of the block
+may be modified (C17 6.7.3p6: no bit an object defined with a
+`const`-qualified type holds, `Block.ConstAt`): the block is writable
+storage (`isWritable`) and no bit written is `const`. A byte store
+writes all eight bits (`WritableBytes`); a bit-field store the field's
+bits. Initialisation is no modification and asks none (6.7.9). -/
+def Block.WritableAt (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
+  blk.isWritable = true ∧ ∀ j k, off ≤ j → j < off + n → (mask j).getLsbD k = true → ¬ blk.ConstAt j k
+
+/-- All bits of the bytes `[off, off + n)` of the block may be modified. -/
+def Block.WritableBytes (blk : Block) (off n : Nat) : Prop :=
+  blk.WritableAt off n (fun _ => 255)
 
 /-! ### Bytes, chunks and values -/
 
@@ -281,6 +303,66 @@ def cplxOfBytes : FFmt → List (BitVec 8) → Val
   | .f32, bs => .c32 (BitVec.ofNat 32 (natOfBytes (bs.take 4))) (BitVec.ofNat 32 (natOfBytes (bs.drop 4)))
   | .f64, bs => .c64 (BitVec.ofNat 64 (natOfBytes (bs.take 8))) (BitVec.ofNat 64 (natOfBytes (bs.drop 8)))
 
+/-- What a live shared block is: an object, writable or not, owned by the
+units, by the environment's static storage, or by its allocations
+(`Owner`); or the designator of the function `name`, defined in unit
+`unit` or by the environment (`unit = none`), as its block's kind says
+(`BlockKind.function`), so that a contract can tell which function is at
+an address. -/
+inductive ShKind where
+  | object (writable : Bool) (owner : Owner)
+  | function (unit : Option Nat) (name : String)
+  deriving DecidableEq, Repr
+
+/-- A live block shared with the environment, as a contract sees it: its
+address, size and kind. -/
+structure ShBlock where
+  base : Nat
+  size : Nat
+  kind : ShKind
+  deriving DecidableEq, Repr
+
+/-- A variadic argument slot of a shared `va_list` area (`Mem.vaSlots`),
+by address: the slot holds an argument that the call from unit `unit`
+passed with the promoted type `ty`, and it is the next argument in the
+call's order when the `va_list`'s `gp_offset` is `gp`, its `fp_offset`
+`fp` and its `overflow_arg_area` the address `overflow` (a `va_arg`
+compares only its own bank's offset and `overflow_arg_area`,
+docs/C-SEMANTICS.md, c17-165): none unless that area is in a
+live shared block with a revealed address, so a private overflow area's
+placement is not in the view. -/
+structure VaSlotView where
+  unit : Nat
+  ty : LeanCFrontend.Ast.CType
+  gp : Nat
+  fp : Nat
+  overflow : Option Nat
+
+/-- **The shared view** (`Mem.sharedView`): the memory the environment
+shares with the units, by address. -/
+structure SharedView where
+  /-- The live shared blocks. -/
+  blocks : ShBlock → Prop
+  /-- `byte a v`: the address `a` is in a live shared object whose byte
+  there has the integer value `v`. A masked byte (indeterminate, or a
+  fragment of a pointer with no revealed address) has no value. -/
+  byte : Nat → BitVec 8 → Prop
+  /-- `vaSlot a s`: the variadic argument slot at address `a`, inside a
+  live shared object, is `s` (`Mem.vaSlots`). -/
+  vaSlot : Nat → VaSlotView → Prop
+  /-- `vaLive a`: a `va_list` structure at address `a`, its 24 bytes
+  (`vaListSize`) inside a live shared object, was initialised by
+  `va_start` or `va_copy` and not ended by `va_end` since
+  (`Mem.vaLive`). -/
+  vaLive : Nat → Prop
+
+/-- The empty shared view: no block, no byte. -/
+def SharedView.empty : SharedView where
+  blocks _ := False
+  byte _ _ := False
+  vaSlot _ _ := False
+  vaLive _ := False
+
 structure Mem where
   blocks : BlockId → Option Block
   next : BlockId
@@ -305,12 +387,17 @@ structure Mem where
   areas of the variadic activations (`Mem.vaInstall`): the slot at offset
   `off` of block `b` holds an argument that the call from unit `u` passed
   with the promoted type `t`, and it is the next argument when the
-  `va_list`'s `gp_offset` is `gp` and its `overflow_arg_area` at offset `o`
-  of block `bo` (the call's overflow area), recorded as `(u, t, gp, bo, o)`. The semantics keeps this record so that
-  `va_arg` can check that it reads the next argument, in the call's order,
-  and its type against the argument's (C11 7.16.1.1p2). The bytes of the
+  `va_list`'s `gp_offset` is `gp`, its `fp_offset` `fp` and its
+  `overflow_arg_area` at offset `o` of block `bo` (the call's overflow
+  area), recorded as `(u, t, gp, fp, bo, o)`. The semantics keeps this record so that
+  `va_arg` can check that it reads the next argument of its class, in the call's order,
+  and its type against the argument's (C11 7.16.1.1p2). Every `va_arg`
+  rule reading a slot with a record, from the registers or the overflow
+  area, compares its own bank's
+  register offset and the overflow cursor, which the two classes share,
+  and ignores the other bank's register offset. The bytes of the
   argument are in the block itself. -/
-  vaSlots : BlockId → Nat → Option (Nat × LeanCFrontend.Ast.CType × Nat × BlockId × Nat)
+  vaSlots : BlockId → Nat → Option (Nat × LeanCFrontend.Ast.CType × Nat × Nat × BlockId × Nat)
   /-- The `va_list` structures that a `va_start` or `va_copy` initialised
   and no `va_end` has ended since: the one at offset `off` of block `b`.
   C makes that state abstract: after `ap` is passed to a function that
@@ -330,24 +417,42 @@ structure Mem where
   return; the full snapshot stays in the trace for the boundary
   relation. -/
   retMasks : List (Nat → Prop)
+  /-- **The views at the last handoffs** (#699, the second view): for
+  each context that is waiting for the environment or may wait for it
+  again, innermost first, the shared view (`Mem.sharedView`) of memory
+  when control last passed to the environment in it. The innermost is
+  the current context's: a pending external call's or `asm` block's,
+  or, with nothing pending, the top-level caller's; the outermost is
+  the top-level caller's. A call out and an `asm` block push the view
+  of memory as they hand over (`Mem.pushView`), their response pops it
+  (`Mem.popView`), and each return to the environment replaces the
+  innermost with the view after it (`Mem.recordRet`); at startup it is
+  the startup memory's view (`InitMem.handoffViews`). The semantics'
+  bookkeeping, not state of the program: no operation of the units or
+  of the environment reads it. The contracts receive the innermost
+  (`Mem.lastView`) beside the current view, so that a response can be
+  judged against memory as it was when the environment got control (a
+  decrement that must change a shared count by one). -/
+  handoffViews : List SharedView
 
 namespace Mem
 
 def empty : Mem :=
-  { blocks := fun _ => none, next := 0, clock := 0, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [] }
+  { blocks := fun _ => none, next := 0, clock := 0, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [], handoffViews := [] }
 
 def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }
 
 /-- Allocate a fresh block of `size` bytes, alignment `align`, declared
 type `ty` (`Block.ty`), with indeterminate contents and no stored
-effective-type tag (`Block.eff`); `volatile` is the bytes of its volatile-qualified subobjects
-(`Block.volatile`). Every argument is given at each allocation site. -/
-def alloc (m : Mem) (size align : Nat) (ty : DeclTy) (volatile : List (Nat × Nat)) (kind : BlockKind)
+effective-type tag (`Block.eff`); which of its bits are `const` or
+volatile is its declared type's (`Block.ConstAt`, `Block.VolatileAt`).
+Every argument is given at each allocation site. -/
+def alloc (m : Mem) (size align : Nat) (ty : DeclTy) (kind : BlockKind)
     (owner : Owner) (regLike : Bool) : Mem × BlockId :=
   let blk : Block := { size, align, contents := fun _ => .undef, alive := true, addr := none,
                        exposed := false, born := m.clock, died := none, kind, owner, ty,
-                       eff := fun _ => none, volatile, regLike }
+                       eff := fun _ => none, regLike }
   ({ (m.update m.next blk) with next := m.next + 1, clock := m.clock + 1 }, m.next)
 
 /-- End the lifetime of a block. -/
@@ -748,9 +853,17 @@ the start of an object that immediately follows it in the address
 space, 6.5.9p6), C17 does not say how 7.1.4p1's
 restriction to modifiable storage applies when nothing is accessed; the
 model checks the writability of the block it is just past, so each
-candidate of an ambiguous pointer is judged by its own block. -/
+candidate of an ambiguous pointer is judged by its own block. A block
+`const` at every bit (`Block.ConstAt`: a `const` object) is no valid
+destination, whatever the pointer designates in it. One with a bit that
+is not `const` is, even for a pointer to its `const` member: the pointer
+may also designate a writable enclosing object, and the model does not
+know which subobject it designates (more defined than C17 for a pointer
+that designates only the `const` member, docs/C-SEMANTICS.md, `c17-7`,
+until decision 52). -/
 def ZeroDst (m : Mem) (p : Ptr) (b : BlockId) : Prop :=
-  ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable
+  ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable ∧
+    ¬ (0 < blk.size ∧ ∀ j < blk.size, ∀ k < 8, blk.ConstAt j k)
 
 /-- What a check that accesses no byte learns about a pointer `p`, valid
 as `ok p b`. A block pointer learns nothing. An ambiguous one valid under
@@ -1031,7 +1144,7 @@ theorem LoadV.toLoad {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
 
 /-- Store (C11 6.5.16.1p2). The object must be writable (C11 6.7.3p6). -/
 inductive Store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) : BlockId → Nat → Mem → Prop
-  | mk {b off blk bs} : Resolve m (m.norm p) c.size al b off → m.blocks b = some blk → blk.isWritable →
+  | mk {b off blk bs} : Resolve m (m.norm p) c.size al b off → m.blocks b = some blk → blk.WritableBytes off c.size →
       encode c v = some bs → Store m c al p v b off ((m.commit p true).update b (setBytes blk off bs))
 
 /-- The initialisation of (a scalar subobject of) an object with its
@@ -1062,7 +1175,7 @@ inductive LoadAgg (m : Mem) (n al : Nat) (p : Ptr) : BlockId → Nat → Mem →
 /-- Store the `n` bytes `bs` into a structure or union object at `p`
 (C11 6.5.16.1p2); the object must be writable (6.7.3p6). -/
 inductive StoreAgg (m : Mem) (n al : Nat) (p : Ptr) (bs : List AByte) : BlockId → Nat → Mem → Prop
-  | mk {b off blk} : Resolve m (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable →
+  | mk {b off blk} : Resolve m (m.norm p) n al b off → m.blocks b = some blk → blk.WritableBytes off n →
       bs.length = n → StoreAgg m n al p bs b off ((m.commit p true).update b (setBytes blk off bs))
 
 /-- Initialise a structure or union (sub)object at `p` with the `n` bytes
@@ -1131,16 +1244,17 @@ shared with the environment (`SharedAt`). -/
 def SharedFrag (m : Mem) (p : Ptr) : Prop :=
   ∃ a b blk base i, SharedAt m a b blk base ∧ blk.contents (a - base) = .frag p i
 
-/-- Every dead block that a shared byte's fragment points into or just
-past (`SharedFrag`, after `norm`) has a recorded address. -/
+/-- Every block, live or dead, that a shared byte's fragment points into
+or just past (`SharedFrag`, after `norm`) has a recorded address. -/
 def SharedResolved (m : Mem) : Prop :=
   ∀ p, m.SharedFrag p → ∀ b off blk, m.norm p = .blk b off → m.blocks b = some blk →
-    blk.alive = false → blk.addr.isSome = true
+    blk.addr.isSome = true
 
-/-- **The shared bytes' dead fragments resolved** at a handover to the
+/-- **The shared bytes' fragments resolved** at a handover to the
 environment (`Step.retOut`, `CallStep.external`; part C2b of the
 indeterminate-read fix, docs/design/CHOICE-ORACLE.md, section 10): `m'`
-is `m` after `RevealDead` steps for shared fragments' pointers, ending
+is `m` after `RevealDead` steps for shared fragments' pointers into dead
+blocks and `Reveal` steps for those into live ones (#1132), ending
 `SharedResolved`, so that the snapshot (`SnapOK`) and the shared view
 (`sharedView`) give such a byte the byte of its pointer's address
 (`intByte`), and the execution continues from that memory. Where no
@@ -1150,6 +1264,69 @@ issue #309). -/
 inductive RevealShared : Mem → Mem → Prop
   | done {m} : m.SharedResolved → RevealShared m m
   | step {m m₁ m₂ p} : m.SharedFrag p → RevealDead m (m.norm p) m₁ → RevealShared m₁ m₂ → RevealShared m m₂
+  /-- A live block a shared fragment points into is placed (`Reveal`,
+  without exposure or sharing: a lone byte makes nothing reachable,
+  `Reachable`), so that its byte is its address's (#1132). -/
+  | live {m m₁ m₂ p b off a} : m.SharedFrag p → m.norm p = .blk b off → Reveal m b m₁ a → RevealShared m₁ m₂ →
+      RevealShared m m₂
+
+/-- `m` with the address `f b` recorded for each block `b` that has
+none (`Block.addr`) and for which `f b` is some address, every other
+field as in `m`. `withAddrs` itself asks nothing of the addresses (no
+`ValidAddr`, `DeadAddr` or `Placement`); the call's and `main`'s
+return's shapes take it at a choice that could be a placement but for
+the bound (`ShapeAddrs`), the open returns' at any choice. The first
+steps of a handover's preparation at such a memory, the conversion (or
+the exposure) and the sharing, without the resolution of the shared
+bytes' fragments that the full preparation also asks, are its
+**placement-free shape** (#1132; `Step.retOut`, `CallStep.external`,
+`ExtPrepShape`): where `f` gives an
+address to every block the preparation reveals, the choice could be a
+placement (`ShapeAddrs`) and what the preparation reaches is finite (as
+in any memory the units reach; the sharing closure fails at every
+choice where infinitely many blocks are reachable), only its operand
+checks can fail there (`LivePtr`, `PtrToInt`'s offset check, the types' sizes
+and layouts), and where it gives none to a block, the preparation may
+still reveal it as at `m`. Where some shape holds but the preparation
+at `m` itself does not, only the placement is missing, a resource limit
+(`State.refused`, or undefined where a contract's precondition fails at
+every completion, `Step.callPreCompUB`); where no shape holds, the
+operands are at fault: undefined where the rule's own guards on the
+operands and the domain allow (a `long double` result, with no ABI
+value, is outside the domain instead, `noAbiTy`). -/
+def withAddrs (m : Mem) (f : BlockId → Option Nat) : Mem :=
+  { m with blocks := fun b => (m.blocks b).map fun blk => { blk with addr := blk.addr <|> f b } }
+
+/-- **The addresses `f` chooses could be a placement** (#1132): they
+agree with some consistent placement of `m` (`Consistent`: aligned,
+nonzero, disjoint for blocks whose lifetimes overlap, and agreeing with
+every recorded address and pointer comparison), only not necessarily a
+bounded one (`Bounded`). Each block's own fit (`Block.Fits`) and its
+recorded address are still checked, so a block too large for the
+address space has no such choice. The placement-free shape
+(`withAddrs`) of a call or of `main`'s return is taken at such a choice,
+so that a block it places shares no address with another whose lifetime
+overlaps its own (a block allocated after another has died may reuse
+its addresses), so no two live shared objects overlap where live
+blocks' lifetimes overlap (as in any memory the units reach), and a
+view at it is one a placement could give, the bound on the placement as
+a whole (`Bounded`) alone set aside. -/
+def ShapeAddrs (m : Mem) (f : BlockId → Option Nat) : Prop :=
+  ∃ pl, Consistent m pl ∧ ∀ b a, f b = some a → pl b = a
+
+/-- Address `a` is in a live object shared with the environment
+(`SharedAt`) whose byte there has no integer value (`intByte` is
+`none`): an indeterminate byte (`.undef`), which a character read may
+read as any byte (C17 6.2.6.1p4-6; `Mem.ReadOK`), or a pointer fragment
+with none, mostly of a pointer into a block with no address yet, which
+a resolution (`RevealShared`) would place, but also one of an ambiguous
+pointer whose choice is not made (`.amb`, which no resolution places;
+#1295) or of a pointer into a block that is not there. The shared view
+(`sharedView`) masks each such byte, and a completion of the view
+(`viewCompletion`) gives it any value (#1132; for `.undef`, #1294
+round 3). -/
+def UnresolvedAt (m : Mem) (a : Nat) : Prop :=
+  ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = none
 
 /-- **The snapshot `s` agrees with the memory `m`** at a return to the
 environment (#36's snapshot part, decision 61:a): every byte of a live

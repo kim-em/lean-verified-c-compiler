@@ -2,6 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCCLogic.ConstFree
+import VerifiedCCLogic.VolFree
 import VerifiedCCLogic.Exec
 import VerifiedCCLogic.Cells
 import VerifiedCCLogic.PtrCells
@@ -20,6 +22,13 @@ import VerifiedCCLogic.PtrStmt
 import VerifiedCCLogic.Cond
 import VerifiedCCLogic.Tactic
 import VerifiedCCLogic.FunSpec
+import VerifiedCCLogic.IncCmp
+import VerifiedCCLogic.PEAvoid
+import VerifiedCCLogic.IncAsg
+import VerifiedCCLogic.SubVals
+import VerifiedCCLogic.AssignC
+import VerifiedCCLogic.AssignAgg
+import VerifiedCCLogic.DoWhile
 
 /-!
 # Proof tools for C units (milestone 14, #241)
@@ -66,19 +75,45 @@ only.
   pointer, whose chunk is `.fnPtr`) through such an lvalue, of a right
   operand whose value `pureVal` or `ptrVal` computes (so not
   `s.p = next()`, a call) (`AssignLv`). (Sketch; the definition is normative.)
-* `exec_initZeroAgg`: `T x = {0};` for a local structure, union or
-  array of them whose first scalar is a non-bit-field integer other than
-  `_Bool` (`intTy`, an `.int` access chunk) and whose remaining steps
-  are ordinary zero steps (`ZeroStepOK`: no bit-field zero step,
-  `initZeroBF`, so not `struct S { int n; unsigned f : 3; } s = {0};`), which leaves its bytes
-  zero, padding included by the model's prefill (`Step.initAgg`), in a
-  live object block of sufficient size with no volatile range whose
-  recorded alignment suits the first scalar (`ReadOK`; so not
-  `volatile struct S { int n; } s = {0};`) (`InitAgg`). (Sketch; the definition is normative.)
+* `exec_initZeros`: a declaration of a local structure, union or array
+  of them whose initialiser leaves it all zero (`struct rec t = { 0, 0 };`):
+  at least one step, each a store of a value `pureVal` computes as `0`
+  into a non-bit-field integer subobject other than `_Bool` (`IntDestOK`,
+  an `.int` access chunk) or an ordinary zero step (`ZeroStepOK`: no
+  bit-field zero step, `initZeroBF`, so not
+  `struct S { int n; unsigned f : 3; } s = {0};`), which leaves its bytes
+  zero, padding included by the model's prefill (`Step.initAgg`), on
+  every evaluation order of the values (`Step.initEarly`), in a live
+  object block of sufficient size with no volatile range whose recorded
+  alignment suits each stored member (`ReadOK`; so not
+  `volatile struct S { int n; } s = {0};`); `exec_initZeroAgg` is its
+  instance for `T x = {0};` (`InitAgg`). (Sketch; the definition is normative.)
 * `Rules`: the statement rules `c_exec` applies.
 * `Cond`: conditions (`condVal`): pointer `==` and `!=` within one live
   block, which ends in an observed memory (`Observed`), and `!`, `&&`
   and `||`; their `while`, `for`, `if` and `return` rules.
 * `FunSpec`: specifications of function bodies, reused across units
   only when the bodies and their resolved bindings are equal.
+* `exec_cmpInc`, `exec_whileInc`: `I op c` for `I` a `++`/`--` on an
+  integer variable and `c` an integer constant (`while (d-- > 0)`), its
+  store made at once or deferred (`IncCmp`).
+* `PEAvoid`: the accesses a step of a pure expression adds (a read of an
+  object an lvalue it converts may designate, `red_PE_touched`), and its
+  forms in a memory where its subexpressions have the same values
+  (`PE.agree`).
+* `exec_asgInc`, `exec_asgIncStmt`: `*(O + I) = R` (`out[len++] = c`),
+  `O` and `R` pure and reading nothing of `I`'s variable, each store
+  made at once or deferred (`IncAsg`).
+* `AllSub`, `loadsAvoid_of`: those premises of `IncAsg` proved node by
+  node, for variables, constants, arithmetic, comparisons, decays,
+  pointer additions and loads through pointers (`SubVals`).
+* `exec_assignC`, `exec_assignCStmt`: `x = c` for `c` a condition with
+  `&&`, `||` or `!` (`condVal`), stored in a memory the start observes
+  (`AssignC`).
+* `exec_assignAgg`, `exec_assignAggStmt`: `lhs = src` for lvalues
+  `locVal` locates of one structure or union type without volatile parts
+  or padding bytes, the right operand `src`'s lvalue conversion, the
+  objects overlapping exactly or not at all (C17 6.5.16.1p2, p3), and
+  `step_inertA`, `step_inert` for redexes on structure values
+  (`AggNodeIn`) that have a step (`AssignAgg`).
 -/

@@ -171,8 +171,9 @@ theorem argList_abi {fl : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : List 
   | false => exact argList_abi_false h hv
   | true => exact argList_abi_true h hv
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem call_argList {fl : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
-    (h : SrcTAt Y fl (.mk (.call fn args fty gen) ty c l)) :
+    (h : SrcTAt Y fl false (.mk (.call fn args fty gen) ty c l)) :
     Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl = true := by
   cases fl with
   | false =>
@@ -208,12 +209,12 @@ theorem Wrongs.bad {e : C.RExpr} {m : C.Mem} (h : Wrongs L a e m) :
 end
 
 /-- **The call-node search.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem callSearch {fl : Bool} : CallSearchAt fl := by
   intro ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
   rw [← hX] at hAt
-  obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
-  obtain ⟨⟨_, _, ht, _⟩, _⟩ := hinv.typed
+  obtain ⟨hg, _, _, ht, _⟩ := hinv.gr_exprT hm
   rcases MRAt.decomp hAt hm (by simp) hg ht with hw | ⟨K₁, h, n₀, c₀, r₀, n₀', tail₀, hK₁, hs, hcode, -, ho, hgh, hth, hmc⟩ |
     ⟨_, _, _, _, _, _, _, -, -, hcode, -, ho, -⟩
   · exact .inl hw.bad
@@ -239,7 +240,8 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   let h' : C.RExpr := .op (.call fn cargs fty gen) ty (.val vp fpf :: ks')
   have hsall : RStar (srcL ps) a e m (K₁ h') m :=
     hs.trans (((hsf.ctx hmid).trans (by simpa using hsa)).ctx hK₁)
-  have hmh : MRAt X.E (a'.ctx us) a'.temps m fl h' n₀ [.instr (.call dst f sig args)] r₀ n₀' := by
+  have hmh : MRAt X.E (a'.ctx us) a'.temps m fl h' n₀
+      [.instr (.call dst f { sig' with vaTys := vaTysOf fty cargs } args)] r₀ n₀' := by
     have hcal' : MCalleeAt X.E (a'.ctx us) a'.temps m fl (.val vp fpf) n₀ [] f n₁ := .val hvp hrf hn₀₁
     have hargs' := hmargs a'.temps m (AgreeBelow.refl _)
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
@@ -256,11 +258,11 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   · exact .inl hbad
   by_cases hcf : C.ExprConflict (K₁ h')
   · exact .inl (silentBad_of_star hstar (silentBad_of_conflict hcf))
-  have hsrc : ∃ c l, SrcTAt _ fl (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
+  have hsrc : ∃ c l, SrcTAt _ fl false (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
   obtain ⟨cc, ll, hsrc⟩ := hsrc
   refine .inr ⟨K₁ h', m, fn, cargs, fty, gen, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,
-    argList_abi (call_argList hsrc) hvo, argFits_of hpw, hAt.T ▸ hsig, ?_, hco, ?_, hV, ?_⟩
+    argList_abi (call_argList hsrc) hvo, argFits_of hpw, hAt.T ▸ sigOf?_call hsig _, rfl, ?_, hco, ?_, hV, ?_⟩
   · intro fn' cargs' fty' gen' ty' kids' x e'' hp hd
     obtain ⟨h1, -⟩ := hgood.2 _ _ x _ _ (hK₁ h' x) hp hready ⟨_, _, _, _, _, _, rfl, hd⟩
     simp only [h', C.RExpr.op.injEq, ExprNode.call.injEq] at h1
@@ -289,10 +291,11 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
       simpa [MRP, Lc.Act.setDst] using this
 
 /-- **`ExprFactsAt.call` for the expression match at the flag.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem exprMatch_call {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt fl ps (.expr e c k a stk m)) :
+    (hinv : InvAt fl false ps (.expr e c k a stk m)) :
     CallReadyAt fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
   exprMatch_call_of callSearch hS hms hinv
