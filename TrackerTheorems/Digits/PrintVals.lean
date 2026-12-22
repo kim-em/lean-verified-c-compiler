@@ -35,7 +35,7 @@ abbrev bufS (pre inc : Bool) (l : List SrcPos) (loc : SrcPos) (bB bL : BlockId) 
     fe := false, tyI := tInt, catI := .rvalue, locI := l[3]!, sz := 1, sub := false, tP := tPC, catP := .rvalue,
     locP := l[4]!, sb := true, tL := tChar, lL := l[5]!, ty := tChar, cat := .rvalue, loc, bx := bL, n := 4,
     s := true, al := 4, x, r, kl := .int, bo := bB, o0 := 0, off, c := .int 1 true, alA := 1, w := .int d,
-    bs := (bytesOfInt 1 d).map VerifiedCC.Spike.AByte.int }
+    bs := (bytesOfInt 1 d).map VerifiedCC.C.AByte.int }
 
 /-- The call `next_digit()`. -/
 abbrev gND (t pT : QualType) (l : List SrcPos) (bn : BlockId) : GC :=

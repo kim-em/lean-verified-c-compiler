@@ -26,6 +26,18 @@ Checked on the stock shape, which passes:
   through absolute paths with a space;
 - a map whose absolute inputs are under another tree's `obj/` is refused,
   and a map input deleted since the link is named;
+- the objects outside the loader that name the loader data object
+  `__environ` are the two C units that do, the planned split is empty
+  (`loader_data_refs_planned_split`), and both gcc-built units are in the
+  fail-closed evidence field (`loader_data_foreign_refs`): with
+  `--require-checked` the run fails, naming the gcc-built `helper.lo`,
+  which is on no list;
+- a real `lean-cc` object with its AST record is checked
+  (`lean_cc_checked`) and leaves the evidence field; it is foreign again
+  without `--lean-cc`, after an edit of its unit record note's level, with
+  another unit's record, and with no record;
+- a LOCAL symbol spelled like a loader data object is not a reference, and
+  an archive member the link does not select is not scanned (controls);
 - the image report has the entry, program header fields with `p_paddr`,
   dynamic entry values and dynamic symbols, and only the dynamic tables'
   relocations (also for an image linked with `--emit-relocs`); an image
@@ -43,7 +55,18 @@ sections:
 - a hidden assembly label without `.type` that jumps to `malloc`;
 - a label whose name starts with a dot;
 - a weak definition that is not the first by file name;
-- a listed name defined both as an object and as a function.
+- a listed name defined both as an object and as a function;
+- in the planned split: an assembly object that names the loader data
+  object `__environ`, a startup object under `obj/crt/` (of C source) that
+  does, C units that MUSL.md's Q7 and O8.21 build with gcc (`fma`,
+  `sigsetjmp_tail`, `strfmon`) naming `__libc`, a unit `--planned-foreign`
+  names, GCC's `crtbeginS.o` (a stand-in the build's `CC` locates) naming
+  `__environ`, its `crtendS.o` alone (located by a `CC` with an argument,
+  run in the build directory, printing relative paths), a selected archive
+  member (also in the evidence field), and, with no `config.mak`, the C
+  units whose source is then unknown (foreign);
+- with `--require-checked` and without `--map`, the selected inputs are not
+  enumerated, so the evidence field is not evidence.
 
 A listed common symbol is data. Block and `#` comments in the dynamic list
 name nothing, and a `/*` inside a `#` comment opens nothing. `readelf` runs
@@ -56,7 +79,10 @@ Usage and input errors exit 2:
   repeated;
 - `--libc` with `--no-libc`;
 - a missing image, or a relocatable object given as the image;
-- no image without `--no-libc`.
+- no image without `--no-libc`;
+- a compiler that locates no `crtbeginS.o`;
+- a selected archive member the scan cannot read, and a loaded input that
+  is neither a `.lo` object nor an archive.
 
 `--libc` names an image outside the tree.
 
@@ -125,8 +151,9 @@ def sh(args, what):
 
 def tree(name, files, dlist=DLIST, link=True, emit_relocs=False, flags=None, absolute=False, entry="_dlstart_c"):
     """A stand-in build tree: obj/*.lo compiled from FILES (C, or assembly for
-    a `.s` name), dynamic.list, and unless not LINK lib/libc.so linked from
-    them with its map libc.map."""
+    a `.s` name) under src-c/, config.mak naming src-c/ as musl's `srcdir`,
+    dynamic.list, and unless not LINK lib/libc.so linked from them with its
+    map libc.map."""
     root = os.path.join(work, name)
     los = []
     for rel, src in files.items():
@@ -141,6 +168,8 @@ def tree(name, files, dlist=DLIST, link=True, emit_relocs=False, flags=None, abs
         los.append(lo if absolute else os.path.relpath(lo, root))
     with open(os.path.join(root, "dynamic.list"), "w") as f:
         f.write(dlist)
+    with open(os.path.join(root, "config.mak"), "w") as f:
+        f.write("srcdir = src-c\n")
     if link:
         os.makedirs(os.path.join(root, "lib"), exist_ok=True)
         r = subprocess.run(["gcc", "-nostdlib", "-shared", f"-Wl,-e,{entry}", "-Wl,--dynamic-list=dynamic.list",
@@ -161,6 +190,13 @@ def run(root, extra=(), env=None, dlist=None):
         except ValueError:
             pass
     return r.returncode, rep, r.stderr
+
+
+LEANCC = os.path.join(ROOT, ".lake", "build", "bin", "lean-cc")
+
+
+def ent(obj, source, names, checked=False):
+    return dict(object=obj, source=source, names=names, lean_cc_checked=checked)
 
 
 def R(rep):
@@ -192,6 +228,16 @@ try:
           pre.get("data_symbols") == ["__environ"], pre.get("data_symbols"))
     check("the objects the loader references are its pre-handoff writes, without its own or functions",
           pre.get("loader_data_objects") == ["__environ"], pre.get("loader_data_objects"))
+    check("the objects outside the loader that name a loader data object are the C units that do",
+          pre.get("loader_data_refs") == [ent("src/env/__environ.lo", "c", ["__environ"]),
+                                          ent("src/env/helper.lo", "c", ["__environ"])],
+          pre.get("loader_data_refs"))
+    check("the planned split of the stock shape is empty",
+          pre.get("loader_data_refs_planned_split") == [], pre.get("loader_data_refs_planned_split"))
+    check("no foreign object names a loader data object in the stock shape",
+          pre.get("loader_data_foreign_refs") == [ent("src/env/__environ.lo", "c", ["__environ"]),
+                                                  ent("src/env/helper.lo", "c", ["__environ"])],
+          pre.get("loader_data_foreign_refs"))
     fns = pre.get("functions", [])
     check("the closure follows a static function, a hidden callee and the loader's own functions",
           {"src/env/helper.lo:inner", "src/env/helper.lo:helper", "src/malloc/malloc.lo:__libc_malloc",
@@ -244,12 +290,24 @@ try:
           short != text and rc == 0 and R(rep).get("libgcc_members") == ["_muldc3.o"], (rc, err, short[:300]))
     local = text.replace("Archive member included to satisfy reference by file (symbol)",
                          "Membre d'archive inclus pour satisfaire la référence par fichier (symbole)")
-    local += "\n/usr/lib/gcc/x/libgcc_eh.a(unwind.o)\n                              obj/x.lo (_Unwind_Find_FDE)\n"
+    eh = sh(["gcc", "-print-file-name=libgcc_eh.a"], "gcc -print-file-name").strip()
+    ehm = sh(["ar", "t", eh], "ar t").split()[0]
     with open(os.path.join(stock, "local.map"), "w") as f:
-        f.write(local)
+        f.write(local + f"\n{eh}({ehm})\n                              obj/x.lo (_Unwind_Find_FDE)\n")
     rc, rep, err = run(stock, ["--map", os.path.join(stock, "local.map")])
     check("archive records are read without the table's heading, and libgcc_eh.a's are not libgcc.a's",
-          rc == 0 and R(rep).get("libgcc_members") == ["_muldc3.o"], (rc, err))
+          rc == 0 and R(rep).get("libgcc_members") == ["_muldc3.o"]
+          and f"{eh}({ehm})" in R(rep).get("pre_handoff", {}).get("loader_data_archive_members", []), (rc, err))
+    with open(os.path.join(stock, "gone.map"), "w") as f:
+        f.write(text + "\n/usr/lib/gcc/x/libgcc_eh.a(unwind.o)\n                              obj/x.lo (_Unwind_Find_FDE)\n")
+    rc, rep, err = run(stock, ["--map", os.path.join(stock, "gone.map")])
+    check("a selected archive member the scan cannot read is an input error",
+          rc == 2 and "ar p /usr/lib/gcc/x/libgcc_eh.a unwind.o" in err, (rc, err))
+    with open(os.path.join(stock, "other-input.map"), "w") as f:
+        f.write(text + "\nLOAD /usr/lib/extra.o\n")
+    rc, rep, err = run(stock, ["--map", os.path.join(stock, "other-input.map")])
+    check("a loaded input neither a .lo object nor an archive is an input error",
+          rc == 2 and "the map loads /usr/lib/extra.o" in err, (rc, err))
 
     emit = tree("emit-relocs", STOCK, emit_relocs=True)
     rc, rep, err = run(emit)
@@ -417,6 +475,188 @@ try:
     rc, rep, err = run(tree("dot-label", mut9, link=False), ["--no-libc"])
     check("a label whose name starts with a dot is a label, not a section",
           rc == 1 and fslots(rep) == [("malloc", "src/misc/dot.lo", ".text.dot")], (rc, fslots(rep)))
+
+    fenv = dict(STOCK)
+    fenv["src/env/aenv.s"] = ".text\n.globl aenv\naenv: movq __environ@GOTPCREL(%rip), %rax\n ret"
+    fasm = tree("foreign-asm", fenv)
+    rc, rep, err = run(fasm, ["--map", os.path.join(fasm, "libc.map")])
+    check("an assembly object that names a loader data object fails, named",
+          rc == 1 and R(rep).get("pre_handoff", {}).get("loader_data_refs_planned_split")
+          == [ent("src/env/aenv.lo", "assembly", ["__environ"])]
+          and "src/env/aenv.lo, planned foreign (assembly), names the loader data object __environ" in err, (rc, err))
+    crt = tree("foreign-crt", STOCK)
+    os.makedirs(os.path.join(crt, "obj", "crt"))
+    with open(os.path.join(crt, "src-c", "crt.c"), "w") as f:
+        f.write("extern char **__environ; char ***crt_env(void) { return &__environ; }\n")
+    sh(["gcc", "-O1", "-fPIC", "-c", os.path.join(crt, "src-c", "crt.c"), "-o", os.path.join(crt, "obj", "crt", "Scrt1.o")],
+       "gcc on crt.c")
+    rc, rep, err = run(crt, ["--map", os.path.join(crt, "libc.map")])
+    check("a startup object under obj/crt/ that names a loader data object fails, though its source is C",
+          rc == 1 and R(rep).get("pre_handoff", {}).get("loader_data_refs_planned_split")
+          == [ent("crt/Scrt1.o", "crt", ["__environ"])], (rc, err))
+    q7 = dict(STOCK)
+    q7["ldso/dynlink.c"] = ("extern char **__environ; extern int __libc; int helper(void); "
+                            "int __dls3(void) { __environ = 0; __libc = 1; return helper(); }")
+    q7["src/internal/libc.c"] = "int __libc = 0;"
+    q7["src/math/x86_64/fma.c"] = "extern int __libc; double fma(double x, double y, double z) { return x * y + z + __libc; }"
+    q7["src/signal/sigsetjmp_tail.c"] = "extern int __libc; int sigsetjmp_tail(int r) { return r + __libc; }"
+    q7["src/locale/strfmon.c"] = "extern int __libc; int strfmon(void) { return __libc; }"
+    q7t = tree("foreign-q7", q7)
+    rc, rep, err = run(q7t, ["--map", os.path.join(q7t, "libc.map")])
+    pre = R(rep).get("pre_handoff", {})
+    check("a C unit Q7 builds with gcc that names a loader data object fails, though its source is C",
+          rc == 1 and pre.get("loader_data_objects") == ["__environ", "__libc"]
+          and pre.get("loader_data_refs_planned_split") == [ent("src/math/x86_64/fma.lo", "gcc-c", ["__libc"]),
+                                                            ent("src/signal/sigsetjmp_tail.lo", "gcc-c", ["__libc"]),
+                                                            ent("src/locale/strfmon.lo", "gcc-c", ["__libc"])]
+          and ent("src/internal/libc.lo", "c", ["__libc"]) in pre.get("loader_data_refs", []),
+          (rc, err, pre.get("loader_data_refs_planned_split")))
+    gcrt = tree("foreign-gcc-crt", STOCK)
+    fake = os.path.join(gcrt, "fakecrt")
+    os.makedirs(fake)
+    with open(os.path.join(fake, "crtbeginS.c"), "w") as f:
+        f.write("extern char **__environ; char ***crtbegin_env(void) { return &__environ; }\n")
+    with open(os.path.join(fake, "crtendS.c"), "w") as f:
+        f.write("int crtend_marker;\n")
+    for n in ("crtbeginS", "crtendS"):
+        sh(["gcc", "-O1", "-fPIC", "-c", os.path.join(fake, n + ".c"), "-o", os.path.join(fake, n + ".o")], f"gcc on {n}.c")
+    cc = os.path.join(fake, "cc")
+    with open(cc, "w") as f:
+        f.write(f'#!/bin/sh\ncase "$1" in\n-print-file-name=crtbeginS.o) echo {fake}/crtbeginS.o ;;\n'
+                f'-print-file-name=crtendS.o) echo {fake}/crtendS.o ;;\n*) exit 1 ;;\nesac\n')
+    os.chmod(cc, 0o755)
+    with open(os.path.join(gcrt, "config.mak"), "a") as f:
+        f.write(f"CC = {cc}\n")
+    rc, rep, err = run(gcrt, ["--map", os.path.join(gcrt, "libc.map")])
+    check("GCC's crtbeginS.o, as the build's compiler locates it, naming a loader data object fails",
+          rc == 1 and R(rep).get("pre_handoff", {}).get("loader_data_refs_planned_split")
+          == [ent(os.path.join(fake, "crtbeginS.o"), "gcc-crt", ["__environ"])], (rc, err))
+    with open(cc, "w") as f:
+        f.write("#!/bin/sh\necho crtbeginS.o\n")
+    rc, rep, err = run(gcrt, ["--map", os.path.join(gcrt, "libc.map")])
+    check("a compiler that finds no crtbeginS.o is an input error", rc == 2 and "found no crtbeginS.o" in err, (rc, err))
+    # CC with its arguments, run in the build directory, printing relative paths; only crtendS.o names one.
+    with open(os.path.join(fake, "crtbeginS.c"), "w") as f:
+        f.write("int crtbegin_marker;\n")
+    with open(os.path.join(fake, "crtendS.c"), "w") as f:
+        f.write("extern char **__environ; char ***crtend_env(void) { return &__environ; }\n")
+    for n in ("crtbeginS", "crtendS"):
+        sh(["gcc", "-O1", "-fPIC", "-c", os.path.join(fake, n + ".c"), "-o", os.path.join(fake, n + ".o")], f"gcc on {n}.c")
+    with open(cc, "w") as f:
+        f.write('#!/bin/sh\n[ "$1" = "-B fakecrt" ] || exit 1\ncase "$2" in\n'
+                '-print-file-name=crtbeginS.o) echo fakecrt/crtbeginS.o ;;\n'
+                '-print-file-name=crtendS.o) echo fakecrt/crtendS.o ;;\n*) exit 1 ;;\nesac\n')
+    with open(os.path.join(gcrt, "config.mak"), "w") as f:
+        f.write("srcdir = src-c\nCC = ./fakecrt/cc '-B fakecrt'\n")
+    rc, rep, err = run(gcrt, ["--map", os.path.join(gcrt, "libc.map")])
+    check("CC's arguments are passed, it runs in the build directory, and its relative answer is the build's; "
+          "a crtendS.o naming a loader data object fails alone",
+          rc == 1 and R(rep).get("pre_handoff", {}).get("loader_data_refs_planned_split")
+          == [ent(os.path.join(fake, "crtendS.o"), "gcc-crt", ["__environ"])], (rc, err))
+    # An archive member the link selects is scanned; one it does not select is not.
+    arc = tree("archive-member", STOCK, link=False)
+    ad = os.path.join(arc, "ar")
+    os.makedirs(ad)
+    with open(os.path.join(ad, "sel.c"), "w") as f:
+        f.write("extern char **__environ; int selmember(void) { return __environ != 0; }\n")
+    with open(os.path.join(ad, "unsel.c"), "w") as f:
+        f.write("extern char **__environ; int unselmember(void) { return __environ == 0; }\n")
+    for n in ("sel", "unsel"):
+        sh(["gcc", "-O1", "-fPIC", "-c", os.path.join(ad, n + ".c"), "-o", os.path.join(ad, n + ".o")], f"gcc on {n}.c")
+    sh(["ar", "rc", os.path.join(arc, "libsel.a"), os.path.join(ad, "sel.o"), os.path.join(ad, "unsel.o")], "ar")
+    with open(os.path.join(arc, "src-c", "src", "env", "helper.c"), "a") as f:
+        f.write("int selmember(void); int pull(void) { return selmember(); }\n")
+    sh(["gcc", "-O1", "-fPIC", "-c", os.path.join(arc, "src-c", "src", "env", "helper.c"),
+        "-o", os.path.join(arc, "obj", "src", "env", "helper.lo")], "gcc on helper.c")
+    os.makedirs(os.path.join(arc, "lib"))
+    r = subprocess.run(["gcc", "-nostdlib", "-shared", "-Wl,-e,_dlstart_c", "-Wl,--dynamic-list=dynamic.list",
+                        "-Wl,-Map,libc.map", "-o", "lib/libc.so",
+                        *[os.path.join("obj", os.path.splitext(k)[0] + ".lo") for k in STOCK], "libsel.a", "-lgcc"],
+                       cwd=arc, capture_output=True, text=True, env=CENV)
+    if r.returncode != 0:
+        raise SystemExit(f"musl-shared-inventory-test: the archive stand-in link failed: {r.stderr}")
+    rc, rep, err = run(arc, ["--map", os.path.join(arc, "libc.map")])
+    pre = R(rep).get("pre_handoff", {})
+    selname = os.path.join(arc, "libsel.a") + "(sel.o)"
+    check("a selected archive member naming a loader data object is scanned, never lean-cc's, and fails",
+          rc == 1 and ent(selname, "archive", ["__environ"]) in pre.get("loader_data_refs_planned_split", [])
+          and ent(selname, "archive", ["__environ"]) in pre.get("loader_data_foreign_refs", [])
+          and selname in pre.get("loader_data_archive_members", []) and pre.get("loader_data_inputs_complete") is True,
+          (rc, err, pre.get("loader_data_refs_planned_split")))
+    check("an archive member the link does not select is not scanned (control)",
+          not any("unsel.o" in e["object"] for e in pre.get("loader_data_refs", [])), pre.get("loader_data_refs"))
+    rc, rep, err = run(stock, ["--require-checked", "--no-libc"])
+    check("without --map the selected inputs are not enumerated, so --require-checked fails",
+          rc == 1 and R(rep).get("pre_handoff", {}).get("loader_data_inputs_complete") is False
+          and "loader_data_foreign_refs is not evidence" in err, (rc, err))
+    # A unit's own LOCAL symbol of the same spelling names no loader data object.
+    loc = dict(STOCK)
+    loc["src/misc/localenv.c"] = "static char **__environ; char ***localenv(void) { return &__environ; }"
+    loct = tree("local-same-name", loc)
+    rc, rep, err = run(loct, ["--map", os.path.join(loct, "libc.map")])
+    check("a LOCAL symbol spelled like a loader data object is not a reference (control)",
+          rc == 0 and symline(os.path.join(loct, "obj/src/misc/localenv.lo"), "__environ")[4:5] == ["LOCAL"]
+          and not any(e["object"] == "src/misc/localenv.lo" for e in R(rep).get("pre_handoff", {}).get("loader_data_refs", [])),
+          (rc, err))
+    # A route's own selections (--planned-foreign) join the planned split.
+    pf = os.path.join(stock, "planned-foreign.txt")
+    with open(pf, "w") as f:
+        f.write("# (A3)'s outlined object\nsrc/env/helper.c\n")
+    rc, rep, err = run(stock, ["--map", os.path.join(stock, "libc.map"), "--planned-foreign", pf])
+    check("a unit --planned-foreign names that names a loader data object is planned foreign, and fails",
+          rc == 1 and R(rep).get("pre_handoff", {}).get("loader_data_refs_planned_split")
+          == [ent("src/env/helper.lo", "gcc-c", ["__environ"])], (rc, err))
+    nosrc = tree("no-srcdir", STOCK)
+    os.remove(os.path.join(nosrc, "config.mak"))
+    rc, rep, err = run(nosrc, ["--map", os.path.join(nosrc, "libc.map")])
+    check("without musl's srcdir an object's source is unknown, so foreign: it fails",
+          rc == 1 and sorted(e["object"] for e in R(rep).get("pre_handoff", {}).get("loader_data_refs_planned_split", [])
+                             if e["source"] == "unknown") == ["src/env/__environ.lo", "src/env/helper.lo"], (rc, err))
+    # Fail-closed evidence: only an object `lean-cc --check-ast-record` accepts is lean-cc's.
+    rc, rep, err = run(stock, ["--map", os.path.join(stock, "libc.map"), "--require-checked"])
+    check("with --require-checked, a gcc-built unit on no list naming a loader data object fails",
+          rc == 1 and "src/env/helper.lo, which lean-cc is not shown to have compiled, names the loader data "
+          "object __environ" in err, (rc, err))
+    lcc = tree("lean-cc-unit", STOCK)
+    envlo = os.path.join(lcc, "obj", "src", "env", "__environ.lo")
+    sh([LEANCC, "-O1", "-fPIC", "-c", os.path.join(lcc, "src-c", "src", "env", "__environ.c"), "-o", envlo,
+        f"-fvcc-ast-record={envlo}.vcc-ast-record"], "lean-cc on __environ.c")
+    lflags = ["--map", os.path.join(lcc, "libc.map"), "--no-libc", "--lean-cc", LEANCC]
+    rc, rep, err = run(lcc, lflags)
+    pre = R(rep).get("pre_handoff", {})
+    check("a lean-cc object whose record lean-cc --check-ast-record accepts is checked, not foreign",
+          rc == 0 and ent("src/env/__environ.lo", "c", ["__environ"], True) in pre.get("loader_data_refs", [])
+          and pre.get("loader_data_foreign_refs") == [ent("src/env/helper.lo", "c", ["__environ"])], (rc, err, pre))
+    rc, rep, err = run(lcc, ["--map", os.path.join(lcc, "libc.map"), "--no-libc"])
+    check("without --lean-cc no object is shown lean-cc's, so the lean-cc object is foreign too",
+          len(R(rep).get("pre_handoff", {}).get("loader_data_foreign_refs", [])) == 2, (rc, err))
+    with open(envlo, "rb") as f:
+        good = f.read()
+    i = good.find(b"pic2\x00O1\x00")
+    check("the stand-in's unit record note names its level", i >= 0)
+    forged = good[:i] + b"pic2\x00O2\x00" + good[i + 8:]
+    with open(envlo, "wb") as f:
+        f.write(forged)
+    rc, rep, err = run(lcc, lflags)
+    check("a lean-cc object whose note was edited (level O1 to O2) is refused by the record check, so foreign",
+          ent("src/env/__environ.lo", "c", ["__environ"]) in R(rep).get("pre_handoff", {}).get("loader_data_foreign_refs", []),
+          (rc, err))
+    with open(envlo, "wb") as f:
+        f.write(good)
+    other = os.path.join(lcc, "other.c")
+    with open(other, "w") as f:
+        f.write("int other_unit = 1;\n")
+    sh([LEANCC, "-O1", "-fPIC", "-c", other, "-o", os.path.join(lcc, "other.lo"),
+        f"-fvcc-ast-record={envlo}.vcc-ast-record"], "lean-cc on other.c")
+    rc, rep, err = run(lcc, lflags)
+    check("a lean-cc object paired with another unit's record is foreign",
+          ent("src/env/__environ.lo", "c", ["__environ"]) in R(rep).get("pre_handoff", {}).get("loader_data_foreign_refs", []),
+          (rc, err))
+    os.remove(envlo + ".vcc-ast-record")
+    rc, rep, err = run(lcc, lflags)
+    check("a lean-cc object with no record beside it is foreign",
+          ent("src/env/__environ.lo", "c", ["__environ"]) in R(rep).get("pre_handoff", {}).get("loader_data_foreign_refs", []),
+          (rc, err))
 
     mut5 = dict(STOCK)
     mut5["src/misc/ahelp.s"] = ".text\n.globl ahelp\n.hidden ahelp\nahelp: jmp malloc@PLT"

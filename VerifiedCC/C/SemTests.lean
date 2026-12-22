@@ -363,7 +363,7 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
       | here =>
         simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
         obtain ⟨⟨rfl, -⟩, -⟩ := hv
-        simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+        simp only [Mem.norm, VerifiedCC.C.Ptr.blk.injEq] at hn
         obtain ⟨rfl, -⟩ := hn
         rw [hb] at hb'; cases hb'; rw [hk] at hk'; cases hk'
       | kid hi hp' =>

@@ -32,9 +32,12 @@ changed this file.
 **The specification library.** Every definition a main theorem's
 statement mentions lives in the library `VerifiedCCSpec`
 (`VerifiedCCSpec/`, PLAN.md, *Components*): the behaviours
-(`Sem/Behaviour.lean`), the C semantics (`C/`, with the spike's memory
-and language, `Spike/Mem.lean` and `Spike/Lang.lean`, which the C memory
-and the target's events still use), the x86-64 target model
+(`Sem/Behaviour.lean`), the C semantics (`C/`, with its pointer values,
+abstract bytes and placement constraints in `C/Ptr.lean`, data only,
+copied from the spike), the milestone-2 spike's memory and language
+(`Spike/Mem.lean` and `Spike/Lang.lean`, whose `Event` and `Access` are
+the events of the milestone-2 machine, `Machine.lean`'s `lts`, and of
+`Link.lean`), the x86-64 target model
 (`Target/X64/`: `Kraken.lean`, `Machine.lean`, `Link.lean`, `Open.lean`,
 `StackFrontier.lean`, the first target instance, over the target-neutral
 lifting `Target/Lift.lean` and its Kraken import `Target/Kraken.lean`), the intake's acceptance
@@ -726,7 +729,9 @@ would fit:
   `Label`, and `Object`, whose `asm` is a `VerifiedAsm.Program
   X86Asm.x86_64` and whose sections are Kraken directives);
 - the C memory: `C.Mem.addrBound := 2 ^ 47`, x86-64's lower canonical
-  half (an AArch64 user address space is usually `2 ^ 48`), and the
+  half (an AArch64 user address space is usually `2 ^ 48`), the
+  pointer representation in `C/Ptr.lean` (`Ptr.addr` a 64-bit address,
+  a stored pointer eight little-endian `AByte.frag` bytes), and the
   System V layouts assumed in `C/Layout.lean`'s documentation;
 - the C semantics' System V rules, which take `T` but follow x86-64
   whatever it is: `C.localAlign` gives an automatic array of 16 bytes or
@@ -762,7 +767,9 @@ would fit:
   integer conversions), `Bounds` (`objSize` at `x86_64_linux`; the
   `2 ^ 47` rationale);
 - the spike's `Spike/Lang.lean` and `Spike/Mem.lean`, still in the
-  specification for `Event`, `Access` and the pointer representation.
+  specification for the milestone-2 machine's `Event` and `Access`
+  (`Machine.lean`'s `lts`, `Link.lean`); the main theorems' machine,
+  `Open.lts`, has its own events (`Abi.X64Event`).
 The register-level ABI (`argRegs`, six integer arguments, the
 callee-saved registers) is in the x86-64 instance, where it belongs.
 
@@ -3528,10 +3535,21 @@ executables*) passes the linked-image check when the reader
   changes no memory or heap, so corresponding source and target
   responses can carry the same marker. That they do for a nonempty list,
   at the time the premise gives the handoff, is the joint theorem's
-  obligation. The mechanism takes effect only once the hidden-visibility
-  objects of the joint link are private at startup, which B's statement
-  PR provides (#1304): today every external-linkage startup object,
-  every listed one included, is shared (`C.ExportReach.sym`). The
+  obligation. `C.ExportReach.sym` no longer makes a loader data object a
+  startup root (#1304; `SemTestsLoader.listed_private_at_startup`), so a
+  listed object is private at startup unless a block the environment
+  reaches at startup holds a pointer to it (`C.ExportReach.word`) or the
+  environment owns it (`.env`); the joint theorem's premise that no
+  foreign component but the loader names a listed object (OnlyLoaderNames)
+  rules out a foreign block holding such a pointer, and a checked unit's
+  pointer leaves the object shared, as C17 requires. The environment
+  writes a private listed object only by the loader's writes before the
+  handoff, until a boundary crossing finds it reachable and shares it
+  (`C.Mem.ExposeClosure`). OnlyLoaderNames is checked on the
+  `lean-cc`-built `libc.so` (MUSL-SH-6), pending until it exists: the musl
+  inventory's fail-closed `pre_handoff.loader_data_foreign_refs` must be
+  empty there, with every selected input scanned; on the pinned gcc build
+  all 47 of its entries are foreign (docs/design/MUSL-SHARED.md). The
   theorems so far take images that list no object
   (`Open.Image.loaderObjs = []`, `Emit.EnvAgree.noLoader`), so their
   loader cases are empty; the bridge for a nonempty list is the joint

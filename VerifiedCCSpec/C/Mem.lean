@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.Spike.Mem
+import VerifiedCCSpec.C.Ptr
 import LeanCFrontend.Ast.Types
 import VerifiedCCSpec.C.Layout
 
@@ -12,7 +12,8 @@ import VerifiedCCSpec.C.Layout
 This is the memory model fixed by the milestone-2 spike
 (`VerifiedCCSpec/Spike/Mem.lean`, `docs/design/MEMORY-SPIKE.md`), generalised
 for C (`docs/C-SEMANTICS.md`, *Memory*). Pointer values (`Ptr`) and
-abstract bytes (`AByte`) are the spike's, unchanged. What changes:
+abstract bytes (`AByte`) are copies of the spike's (`C/Ptr.lean`).
+What changes:
 
 * **Per-block alignment.** A block records its own alignment (the
   frontend gives each object's), instead of the spike's uniform 8. The
@@ -44,8 +45,6 @@ uninitialised-read rule) is the spike's, transcribed.
 -/
 
 namespace VerifiedCC.C
-
-export VerifiedCC.Spike (BlockId Ptr AByte PlaceCon)
 
 /-- What a block is. -/
 inductive BlockKind where

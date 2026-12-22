@@ -87,7 +87,7 @@ end
 
 /-- `bytesOfInt n v` emits `n` bytes (`n` counts bytes, not bits: 4 for a
 32-bit `unsigned`). -/
-theorem bytesInt_length (n : Nat) (v : Int) : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by
+theorem bytesInt_length (n : Nat) (v : Int) : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by
   simp [bytesOfInt]
 
 end VerifiedCC.Logic
