@@ -158,7 +158,7 @@ theorem subobject_pathType {P : Program} :
       · cases h
     all_goals simp [C.subobject] at h
 
-variable {Γ : Env} {X : Typed.Ctx} {vo : Bool}
+variable {Γ : Env} {X : Typed.Ctx}
 
 /-- **A floating object's only subobject is itself.** -/
 theorem subobject_flt {T : Target} {cs : Array Composite} {ty sty : QualType} {k : FloatKind}
@@ -182,7 +182,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
     (hobj : ObjTy ty)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep loc st true).rejections.isEmpty = true)
     (hm : (Slice.compInitStep X.P.composites X.P.functions loc' ty st true).rejections.isEmpty = true)
-    (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true false vo = true := by
+    (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true false true = true := by
   cases st with
   | store path v =>
     simp only [Slice.compInitStep, rej_append, isEmpty_append] at hm
