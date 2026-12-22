@@ -13,9 +13,11 @@ docs/design/COMMONS.md, section 3, *The startup reading of the
 intermediate program*: the refinement statements read the linked source
 `srcAt`, whose rewrites (`C.Linked.rewriteCommons`, through
 `dropShadowedCommons` and `overrideCommons`) make some common definitions
-retained declarations. The linked IR applies the same rewrites
-(`Lc.Unit.rewriteCommons`: a common global's `init` dropped and its
-`common` mark cleared, its symbol kept), and this file proves that
+retained declarations. This file defines the same rewrites of the
+lowered units (`Lc.Unit.rewriteCommons`: a common global's `init`
+dropped and its `common` mark cleared, its symbol kept), for the
+refinement proof at `srcAt` to come (the current `Lower.correct` still
+relates the unrewritten lowered units to `srcOf`), and proves that
 lowering commutes with them, unit by unit:
 
 * `global_rewriteCommon`: lowering a rewritten global is rewriting the
@@ -25,15 +27,19 @@ lowering commutes with them, unit by unit:
 * `unit_rewriteCommons`: lowering the rewritten unit, keeping the
   declarations the rewrite retains (`Lower.unit`'s `keep`, as
   `C.Linked.retained` keeps them for `C.unitSyms`), is rewriting the
-  lowered unit. Its symbols, and so the startup blocks of the linked IR,
-  are unchanged (`syms_rewriteCommons`).
+  lowered unit. Its symbols, and so the order and numbering of the
+  linked IR's blocks, are unchanged (`syms_rewriteCommons`); what a
+  rewritten symbol's block holds at startup is then the winning
+  definition's, or the environment's.
 
-The premise `OneEntry` asks that an entry of a rewritten common's symbol
-be rewritten too, which holds for units with one entry per symbol (the
-frontend merges a unit's declarations of one entity): retention is by
-symbol (`C.Linked.rewriteCommons`), so in a unit with another entry of
-the symbol, retaining the common also keeps that entry, and the C side
-then has a symbol the lowered unit does not.
+The premise `OneEntry` asks that every entry of a rewritten common's
+symbol be rewritten too, which holds for units with one entry per
+symbol (the frontend merges a unit's declarations of one entity):
+retention is by symbol (`C.Linked.rewriteCommons`), so in a unit with
+another entry of the symbol, an unused declaration say, retaining the
+common also keeps that entry. That entry, excluded before, then enters
+the unit's list of symbols and can change where a linked symbol first
+occurs, and so the block numbering.
 -/
 
 namespace VerifiedCC.IR.Lc
@@ -47,11 +53,12 @@ def rewriteCommon (names : List String) (g : Global) : Global :=
 /-- **The linked IR's rewrite of the commons of `names`**
 (`C.Linked.rewriteCommons`): each common global of external linkage
 whose name is in `names` becomes a declaration. The unit's symbols are
-kept, so the startup blocks are the same. -/
+kept, so the blocks keep their order and numbering. -/
 def Unit.rewriteCommons (names : List String) (U : Unit) : Unit :=
   { U with globals := U.globals.map (rewriteCommon names) }
 
-/-- The rewrite keeps the linked units' symbols, and so their blocks. -/
+/-- The rewrite keeps the linked units' symbols, and so the order and
+numbering of their blocks. -/
 theorem syms_rewriteCommons (names : List String) (us : List Unit) :
     syms (us.map (Unit.rewriteCommons names)) = syms us := by
   simp only [syms, List.zipIdx_map, List.flatMap_map]
@@ -72,8 +79,9 @@ def rewriteProg (names : List String) (P : Program) : Program :=
 in `names`. -/
 abbrev Rewritten (names : List String) (g : GlobalVar) : Bool := g.isCommonDef && names.contains g.symbol
 
-/-- **One entry per rewritten symbol**: an entry of the symbol of a
-common definition the rewrite changes is changed too. -/
+/-- **Every entry of a rewritten symbol is rewritten**: an entry of the
+symbol of a common definition the rewrite changes is changed too. One
+entry per symbol is a sufficient condition. -/
 def OneEntry (names : List String) (P : Program) : Prop :=
   ∀ g ∈ P.globals.toList, g.symbol ∈ C.commonsOf names P → Rewritten names g = true
 

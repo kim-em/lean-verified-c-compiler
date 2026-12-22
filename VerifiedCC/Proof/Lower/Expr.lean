@@ -548,7 +548,9 @@ theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
 /-! ### The lowering's context agrees with the typing context -/
 
 /-- The expression context of the lowering and the typing context
-`Typed.Ctx` describe the same function of the same unit. -/
+`Typed.Ctx` describe the same function, of units that agree on the
+lowering's view (`Lower.UnitView`: the typing context's unit's view is
+the lowering's), every variable it types having a slot. -/
 structure Compat (X : ECtx) (Y : Typed.Ctx) : Prop where
   T : X.T = Target.x86_64_linux
   P : X.P = Y.P.view

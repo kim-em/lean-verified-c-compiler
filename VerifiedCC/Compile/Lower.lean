@@ -498,8 +498,10 @@ of structures and unions, of enumerations and of string literals, and
 each name's linkage (`C.declLinkage`). Nothing else of the unit (its
 globals' definition status, initialisers or common flag, say) reaches a
 lowered function, so units with one view lower each function alike
-(`Program.view`): a rewrite of a unit's globals that keeps their names
-and linkage keeps its functions' lowerings, by `congrArg`. -/
+(`Program.view`): a rewrite of a unit's globals that keeps each name's
+`C.declLinkage` (its first entry's linkage; keeping every entry's name
+and linkage in place does) keeps its functions' lowerings, by
+`congrArg`. -/
 structure UnitView where
   composites : Array Composite
   enums : Array EnumInfo
@@ -1494,9 +1496,11 @@ def strGlobal (T : Target) (d : StringData) : Lc.Global :=
 /-- The symbols of a unit, as references, in the C semantics' order
 (`C.unitSyms`): the objects it defines, or declares and uses
 (`C.usedSyms`), or declares and retains (`keep`, `C.Linked.retained`),
-then the functions likewise. An unused declaration that is not retained
-is no symbol of the linked program, so that block `i` of the startup
-memory is the same symbol for the C units and for their lowerings. -/
+then the functions it defines or uses (`keep` names no functions). An
+unused declaration that is not retained contributes no entry of this
+unit (another unit's definition still makes the name a symbol of the
+link), so that block `i` of the linked startup memory is the same
+symbol for the C units and for their lowerings. -/
 def unitRefs (P : Program) (keep : List String := []) : List SymRef :=
   (P.globals.toList.filter fun g =>
       g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.contains g.symbol).map
@@ -1522,16 +1526,16 @@ keeps them; the compiler lowers each unit as elaborated, with none. -/
 def unit (T : Target) (P : Program) (floats : Bool := false) (keep : List String := []) :
     Except CompileError Lc.Unit := do
   let syms := unitRefs P keep
-  -- The objects the unit defines, or declares and uses (as `unitRefs`: an
-  -- unused declaration, one from a header, say, is no symbol of the
-  -- linked program, has no startup block, and is no part of the unit's
-  -- interface; linking's checks, `C.Linked.WF`, say nothing of it).
+  -- The objects the unit defines, or declares and uses or retains (as
+  -- `unitRefs`: an unused declaration that is not retained, one from a
+  -- header, say, contributes no entry of this unit: no symbol, no
+  -- startup block and no part of the unit's interface).
   let globals ← (P.globals.toList.filter fun g =>
     g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.contains g.symbol).mapM
       (global T P.composites)
-  -- The declarations the unit uses (as `unitRefs`: an unused declaration,
-  -- a prototype from a header, say, is no symbol of the linked program
-  -- and no part of the unit's interface). Declarations whose types are
+  -- The declarations the unit uses (as `unitRefs`: an unused prototype,
+  -- one from a header, say, contributes no entry of this unit and is no
+  -- part of the unit's interface). Declarations whose types are
   -- outside the lowering's (unused, as the slice check makes sure) are
   -- left out too.
   let decls := P.functions.toList.filterMap fun f =>

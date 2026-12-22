@@ -379,8 +379,9 @@ structure Unit where
   target : String
   /-- The symbols of the C unit, in the C semantics' order (its globals,
   then its functions: `C.unitSyms`, `Lower.unitRefs`): those it defines,
-  and those it declares and uses (`C.usedSyms`). A declaration the unit
-  does not use is none. The symbols of linked `Lc` units are therefore
+  those it declares and uses (`C.usedSyms`), and those it declares and
+  the link retains (`Lower.unit`'s `keep`, `C.Linked.retained`). A
+  declaration the unit neither uses nor retains is none. The symbols of linked `Lc` units are therefore
   those of the C units, in the same order, and block `i` of the startup
   memory is the same symbol for both (`C.InitMem`). -/
   syms : List SymRef := []

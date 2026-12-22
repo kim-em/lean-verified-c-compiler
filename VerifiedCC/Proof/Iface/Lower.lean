@@ -17,8 +17,9 @@ The facts `IfaceMx` (`Proof/Iface/Mx.lean`) needs of the lowering, the
 middle end with the passes (`middleAt`, through the headers it keeps:
 `unit_select_middleAt`, `selFunc_post`, `funcA_post`) and the selection:
 
-* **the lowering** (`Lower.unit`): every global of a lowered unit is the
-  lowering of an object the unit defines or declares and uses
+* **the lowering** (`Lower.unit`, with no retained declarations, as the
+  compiler calls it): every global of a lowered unit is the lowering of
+  an object the unit defines or declares and uses, or of a string literal
   (`unit_globals`, `global_ok`: its name, size and alignment, and an
   initialiser exactly for a definition); every function the lowering of
   a definition (`funcsOf_mem_left`, `funcsOf_mem_right`), with its name,
@@ -94,8 +95,8 @@ theorem lower_get_right {ps : List Ast.Program} {lcs : List Lc.Unit} (h : ps.map
 
 /-! ### The lowering's globals -/
 
-/-- The objects a unit lowers (`Lower.unit`): those it defines, or
-declares and uses. -/
+/-- The objects a unit lowers (`Lower.unit`, with no retained
+declarations): those it defines, or declares and uses. -/
 def kept (P : Ast.Program) (g : GlobalVar) : Bool := g.status != .declaration || (C.usedSyms P).contains g.symbol
 
 theorem unit_globals {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h : Lower.unit T P fl = .ok U) :
