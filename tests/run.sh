@@ -3949,8 +3949,9 @@ for f in "$root"/tests/intake/accept/*.c; do
   # fixture is PR 1b's), and float-arrays.c and float-quals.c, whose
   # floating element accesses (#869, #870) the same rules see, and
   # fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and
-  # return SSE values (fn-ptr F3c).
-  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env)
+  # return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,
+  # whose indirect calls are variadic (fn-ptr F3d).
+  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
@@ -5424,9 +5425,9 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # 1a): it is refused at its va_start, line 9, and not at the definition,
 # line 7. From the loop's run.
 for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has type 'long double', outside the slice" \
-         "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice passes at most 8, all in registers" \
+         "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments counted as of class SSE (its float and double ones); the slice passes at most 8, all in registers" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
+         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at most 22" \
          "variadic:9:slice.expr:the varargs builtins are outside the slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
@@ -5440,9 +5441,9 @@ if [ -f "$e" ] && ! has -F -- "$f:7:" < "$e"; then
 else fail "intake: variadic.c: a refusal at the definition, line 7: $(grep -F -- "$f:7:" "$e" 2>/dev/null | head -3)"; fi
 # Fixtures with two refusals of one ID, each its own witness (#908's
 # '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
-# variadic function type, Slice.checkFunType and the parameter object's
-# check): each is asserted at its own line, or, for fnptr-sig-variadic's
-# two at line 9, by its own message fragment (the signature check's and
+# function type outside the slice, Slice.checkFunType and the parameter
+# object's check): each is asserted at its own line, or, for fnptr-sig-ldouble's
+# two at line 10, by its own message fragment (the signature check's and
 # the parameter object's), so that dropping either one fails. From the
 # loop's run.
 dc="'&*' of an operand that may be a function call's result"
@@ -5450,8 +5451,8 @@ for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.e
          "addr-deref-call-callee:12:slice.expr:$dc" "addr-deref-call-callee:13:slice.expr:$dc" \
          "addr-deref-call-fnptrptr:13:slice.expr:$dc" "addr-deref-call-fnptrptr:14:slice.expr:$dc" \
          "addr-deref-call-param:13:slice.expr:$dc" "addr-deref-call-param:14:slice.expr:$dc" \
-         "fnptr-sig-variadic:9:slice.type:a parameter of 'take' has type 'pointer to a function type'" \
-         "fnptr-sig-variadic:9:slice.type:'p' in 'take' has type 'pointer to a function type'"; do
+         "fnptr-sig-ldouble:10:slice.type:a parameter of 'take' has type 'pointer to a function type'" \
+         "fnptr-sig-ldouble:10:slice.type:'p' in 'take' has type 'pointer to a function type'"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
@@ -5511,20 +5512,20 @@ if "$cc" "$lu/twin-plain-a.c" "$lu/twin-plain-b.c" -o "$tx/plain" 2>"$tx/plain.e
   pass "link check: twins no function type names link (twin-plain-a.c, twin-plain-b.c print 3)"
 else fail "link check: twin-plain-a.c with twin-plain-b.c: $(head -3 "$tx/plain.err")"; fi
 # A use of a member of a function pointer type outside the slice (a
-# pointer to a variadic function type) is refused by type at the node
+# pointer to a function type with a `long double` parameter; a variadic
+# one until fn-ptr F3d) is refused by type at the node
 # using it (F3b-i settled item 21), with the reason the tracker routes to
 # fn-ptr (scripts/tracker/unblockers.toml): each fixture's node and
 # line. From the loop's run.
-vr="a pointer to a function type: it points to a variadic function type"
 for t in "fnptr-member:11:the lvalue conversion has type" "fnptr-member-addr:9:'&' has type" \
          "fnptr-member-assign:7:an assignment has type" "fnptr-member-call:8:the called pointer has type" \
          "fnptr-member-init-auto:9:the lvalue conversion has type" "fnptr-member-init-nested:9:the function-to-pointer decay has type" \
          "fnptr-member-arr:11:the function-to-pointer decay has type"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}; e="$out/reject-$n.c.err"
   f="$root/tests/intake/reject/$n.c"
-  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "[slice.type]" | grep -F -- "$msg" | has -F -- "points to a variadic function type"; then
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "[slice.type]" | grep -F -- "$msg" | has -F -- "its parameter 2 has type 'long double'"; then
     pass "intake: $n.c is refused by type at line $ln: $msg ... (slice.type)"
-  else fail "intake: $n.c: expected at line $ln: $msg ... points to a variadic function type [slice.type]; got: $(head -3 "$e" 2>/dev/null)"; fi
+  else fail "intake: $n.c: expected at line $ln: $msg ... its parameter 2 has type 'long double' [slice.type]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 # main declared _Noreturn (C17 6.7.4p4): refused by its own message, at
 # the definition, from the loop's run; and with GNU's noreturn attribute,
@@ -5822,7 +5823,6 @@ while IFS='|' read -r fx ln pat; do
   else fail "intake: $fx: no diagnostic matching '$pat' at line $ln: $(head -3 "$e" 2>/dev/null)"; fi
 done <<'PINS'
 fncast-blockstruct.c|12|: error: an expression has type .*whose function type names .*\[slice\.fnptr-twin\]$
-fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
 fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
 fnptr-memcpy.c|12|: error: a __builtin_memcpy operand converted from a pointer to a function to 'pointer to void' .*pass its address \('&fp'\).*\[slice\.conv\]$
 fnptr-builtin-local.c|11|: error: a use of '__builtin_memcpy', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$

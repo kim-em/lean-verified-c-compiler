@@ -1479,11 +1479,11 @@ gcc), and `tests/intake/reject/variadic.c` and `va-end-bytes.c`,
 variadic definitions the intake admits, refused by `slice.expr` for
 their builtins.
 
-## Function pointers (fn-ptr F3a, F3b-i, F3b-ii, F3c)
+## Function pointers (fn-ptr F3a, F3b-i, F3b-ii, F3c, F3d)
 
 The intake accepts pointers to function types (`Slice.Ty.fn`, with its
 parameter list `Slice.TyList`): a pointer, unqualified or `const`, to a
-prototyped, non-variadic function type with plain qualifiers whose
+prototyped function type (variadic too since F3d, below) with plain qualifiers whose
 result is `void` or a type of `Slice.Ty`'s integer-and-pointer family
 and whose parameters are unqualified types of that family: the integer
 types other than `__int128`, and pointers of the slice, through pointers
@@ -1511,12 +1511,61 @@ unqualified version of the declared one (C17 6.7.6.3p5), so `const int
 (*)(void)` and `int (*)(void)` are one type: assigning, passing or
 comparing one as the other needs no conversion, and a cast from one to
 the other is an identity cast.
+Since F3d the function type may be variadic (C17 6.7.6.3p9): its
+parameter list ends in `TyList.va` in place of `nil` (`TyList.vaEnd`),
+so `int (*)(int, ...)` and `int (*)(int)` are different types of the
+slice, as they are not compatible (6.7.6.3p15); `TyList` is the type of
+parameter lists only. A conversion between the two is C17's (6.3.2.3p8)
+and admitted, as between any two function pointer types of the slice; a
+call through the converted pointer is undefined (6.5.2.2p9). For a
+definition of the units the semantics has it so: `CallStep.internal`
+asks a non-variadic definition and a compatible call type, `internalVa`
+a variadic definition and a call type compatible with it
+(`SemTestsFnPtr.va_def_nonva_call_no_step`, `nonva_def_va_call_no_step`).
+For a function of the environment, once the callee resolves to its
+block (`CallStep.external`), the call type and every declaration of the
+function in the units are each checked against one definition type `t`
+(`ExtCallOK`; compatibility is not transitive, so not against each
+other): the type its contract gives, or else the environment's choice,
+fixed by the first call (`Mem.extDefs`). So a mismatched call to a
+foreign function with no contract type, no declaration and no earlier
+call is not caught, as for any call through a converted function
+pointer. A foreign function the units do not refer to has no block at
+all, a call through a pointer to it goes `wrong`, and a variadic one is
+no exception: that is c17-151's restriction (docs/C-SEMANTICS.md,
+[#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236)),
+whose disposition covers the variadic spelling F3d admits (a foreign
+`get` returning its private `static int target(int, ...)`, called as
+`get()(1, 2)`). A call through a pointer to
+a variadic function passes its trailing arguments as a direct variadic
+call does (`Slice.checkVaArgs`, for "a pointer to a variadic function":
+after the default argument promotions, 6.5.2.2p7, each of a scalar type
+of the slice or, with the floats flag, `double`, no structure or union,
+and at most 22 INTEGER and 8 SSE arguments counted apart over the call
+type, `Slice.callType`), besides the call's own bounds on its named
+parameters, below; the call's type and its signature are the direct
+call's (`Typed.callArity`, `Lower.sigOf?` of `Slice.callType`, `Sig.vaTys`,
+`%al` the exact number of vector registers used, where psABI §3.5.7
+asks an upper bound on it, of at most 8). The C
+semantics was already the direct call's: every call resolves its callee
+by its block, not its name (`CallStep.internalVa`). The environment
+calling a variadic definition of the units through a pointer the units
+passed out is the environment's violation, as calling it by name is
+(TRUST.md, *variadic-call-in*). Quake's `host_cmd.c` (`void
+(*print)(char *fmt, ...)`, chosen between `Con_Printf` and
+`SV_ClientPrintf` and called) needs it.
 A call through one passes at most `Slice.maxCallArgs` (22) arguments in
 all, whatever their classes, at most `Slice.maxSseArgs` (8) of them of
-class SSE (since F3c, all in `%xmm0`-`%xmm7`); `Bounds` caps every
+class SSE (since F3c, all in `%xmm0`-`%xmm7`); through a variadic one
+(since F3d) these bound its named parameters, and the call as a whole
+has at most 22 INTEGER and 8 SSE arguments, counted apart; `Bounds` caps every
 call's type at 22 INTEGER parameters (`Bounds.maxParams`, stack
 arguments since #776) and 8 SSE ones, counted apart, so 22 `int`s and a
-`double` pass `Bounds` and are refused for a call through a pointer.
+`double`, all named, pass `Bounds` and are refused for a call through a
+pointer, while through a pointer to a variadic function whose 22
+parameters are named `int`s, a call passing 22 `int`s and one trailing
+`double` passes (`IntakeTests.fnptr_callee_va_classes`; a variadic
+prototype has a named parameter before its `...`, 6.7.6.3p9).
 Admitted:
 
 * a function designator decaying to its address, as a value (C17
@@ -1562,8 +1611,8 @@ Admitted:
   structure or union member holding one, read, assigned, called
   through, addressed and initialised (so a structure or union can hold a
   callback or an array of them, subject to the other member checks; a
-  member of a type outside the slice, such as a pointer to a variadic
-  function, leaves its structure or union in the slice, as F3a has it,
+  member of a type outside the slice, such as a pointer to a function
+  with a `long double` parameter (a variadic one until F3d), leaves its structure or union in the slice, as F3a has it,
   and is refused by type wherever it is used, at the node using it: the
   lvalue conversion of a read, the called pointer, the assignment, the
   `&`, an initialiser's value, `slice.type`; a
@@ -1685,10 +1734,9 @@ Refused for good or until
 fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
 frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
 conversions between function pointers and integers (`slice.conv`). A
-pointer to a variadic function type is refused (`slice.type`, its
-message naming the variadic type, under fn-ptr: a call through it is a
-later fn-ptr stage), and one to an unprototyped function type too (its
-message naming that, under `functions`). A refused type does not hide
+pointer to an unprototyped function type is refused (`slice.type`, its
+message naming that, under `functions`); one to a variadic function type
+was until F3d. A refused type does not hide
 its operation's reason: arithmetic on, and a conversion from or to,
 such a pointer also report their own (`Slice.refusedOpWhy`). `&f` is
 in the slice since fn-ptr F3b-i: its own refusal is removed, and `&f`
@@ -1748,7 +1796,26 @@ refusal tests and the default-PIE `apply(&inc)` (tests/run.sh,
 and `fnptr-float-env.c` (with its gcc component, both also at -O1),
 the IntakeTests theorems `fnptr_float_parts`, `fnptr_callee_sse` and `fnptr_callee_sse_mixed`
 (the SSE bound, the total bound across classes, and the integer slice's
-refusal of the call) and LowerTests `typed_fnptr_callee_sse`.
+refusal of the call) and LowerTests `typed_fnptr_callee_sse`. F3d's:
+`fnptr-va.c` (variadic definitions of the unit through pointers, the
+callees reading their named parameters only, the varargs builtins being
+outside the slice) and `fnptr-va-env.c` (gcc's variadic functions,
+reading their trailing arguments with `va_arg`, through pointers the
+foreign side returns, chosen at run time and called with a format and
+its values, a `void` one too, Quake's `print`'s calling shape; the unit also calls
+each target directly, so that the linked model has its block,
+c17-151), both also at -O1; the IntakeTests
+theorems `fnptr_va_types`, `fnptr_va_vm` (the variably modified view),
+`fnptr_callee_va`, `fnptr_callee_va_more`, `fnptr_callee_va_classes`
+(the per-class bounds, named against trailing) and `fnptr_callee_va_msg`,
+LowerTests `typed_fnptr_callee_va` and the `callVaF` guards (`Sig.va` and
+`Sig.vaTys` of an indirect variadic call), and
+`SemTestsFnPtr.va_def_nonva_call_no_step` and `nonva_def_va_call_no_step`
+(no call step for the mismatch either way; that `Step.callUB` fires is
+#1386); the fixtures that used a variadic function type as the type
+outside the slice now use one with a `long double` parameter
+(`fnptr-member*.c`, `fnptr-sig-ldouble.c`, and the accept fixture
+`fnptr-member-out.c`).
 
 ## Functions without a prototype (the `functions` unblocker, PR B and its successor)
 

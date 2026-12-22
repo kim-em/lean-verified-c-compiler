@@ -1626,6 +1626,24 @@ theorem typed_fnptr_callee_sse :
       (true, false, true, false) := by
   decide +kernel
 
+/-- A function pointer to the variadic `int (int, ...)`, as a value
+(fn-ptr F3d). -/
+def fnPtrTyVa : LeanCFrontend.Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk intTy [intTy] true true)) {} none)) {} none
+def calleeFpVa : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) fnPtrTyVa .lvalue pos0) false false []) fnPtrTyVa .rvalue pos0
+
+/-- A call through a pointer to a variadic function (fn-ptr F3d) is
+through its pointee's type, variadic: not through the non-variadic type
+with the same named parameters, nor the other way round (C17 6.7.6.3p15:
+not compatible). -/
+theorem typed_fnptr_callee_va :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] true true) calleeFpVa,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] false true) calleeFpVa,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] true true) (calleeFpN 1)) =
+      (true, false, false) := by
+  decide +kernel
+
 /-- The declarations of a unit with every parameter made `int *`. -/
 def ptrParamDecls (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => if f.body.isNone then
@@ -2609,6 +2627,28 @@ def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × Li
 #guard extSigsVa "int pick(int, ...); int g(int a) { return pick(a); }" "pick" "g" =
   let s : Sig := { params := [.cint], ret := some .cint, fnParams := [false] }
   some ([s], [s], [(true, [])])
+
+/-- The variadic marks (`Sig.va`) and trailing argument types
+(`Sig.vaTys`) of the calls in function `f`, lowered at `floats`
+without the source predicates. -/
+def callVaF (src : String) (f : String) : Option (List (Bool × List Ast.CType)) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => (u.funcs.find? (·.name.name == f)).map fun fn =>
+        (callSigs fn.body).map fun s => (s.va, s.vaTys)
+    | .error _ => none
+
+-- A call through a pointer to a variadic function (fn-ptr F3d) is
+-- lowered as a direct one is: marked variadic, with its trailing
+-- arguments' C types after the default argument promotions (C17
+-- 6.5.2.2p6, 7), here a `float` and a `char` promoted and a `long`; and
+-- with no trailing argument, marked, with none.
+#guard bodyTagsF "int g(int (*p)(int, ...), char c) { float f = 0.5f; return p(1, f, c, 2L); }" "g" |>.contains "call indirect"
+#guard callVaF "int g(int (*p)(int, ...), char c) { float f = 0.5f; return p(1, f, c, 2L); }" "g" =
+  some [(true, [.float .double, .int .int, .int .long])]
+#guard bodyTagsF "void g(void (*p)(int, ...)) { p(1); }" "g" |>.contains "call indirect"
+#guard callVaF "void g(void (*p)(int, ...)) { p(1); }" "g" = some [(true, [])]
 
 /-! ### `va_start` and `va_end` (varargs-defs PR 1b-i)
 
