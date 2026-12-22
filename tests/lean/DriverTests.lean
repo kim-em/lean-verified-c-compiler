@@ -4291,12 +4291,23 @@ theorem unit_records : True := by
     (fun r => (r.transDate, r.transTime))) (some ("\"Dec 22 2026\"", "\"21:15:00\"")))
   run_tac (expectEq ((UnitRecord.decode { sampleRecord with transDate := "\"Jan  1 1970\"", transTime := "\"00:00:00\"" }.encode).toOption.isSome) true)
   run_tac (expectEq ((UnitRecord.decode sampleRecord.encode).toOption.map (fun r => (r.transDate, r.transTime))) (some ("", "")))
+  -- Values the frontend can emit, at the edges of the calendar and the
+  -- clock: a leap day, the last of a 30-day month, a five-digit year,
+  -- second 59.
+  run_tac (expectEq ([("\"Feb 29 2024\"", "\"23:59:59\""), ("\"Apr 30 2026\"", "\"00:00:00\""),
+      ("\"Feb 29 2000\"", "\"12:00:00\""), ("\"Jan  1 10000\"", "\"00:00:00\"")].map fun (d, t) =>
+    (UnitRecord.decode { sampleRecord with transDate := d, transTime := t }.encode).toOption.isSome)
+    (List.replicate 4 true))
   run_tac (expectEq ([("\"Dec 22 2026\"", ""), ("", "\"21:15:00\""), ("Dec 22 2026", "\"21:15:00\""),
       ("\"Dez 22 2026\"", "\"21:15:00\""), ("\"Dec 02 2026\"", "\"21:15:00\""), ("\"Dec 32 2026\"", "\"21:15:00\""),
       ("\"Dec  0 2026\"", "\"21:15:00\""), ("\"Dec 22 26\"", "\"21:15:00\""), ("\"Dec 22 2026\"", "\"24:00:00\""),
-      ("\"Dec 22 2026\"", "\"21:15\""), ("\"Dec 22 2026\" x", "\"21:15:00\""), ("\"Dec 22 2026\"", "21:15:00")].map fun (d, t) =>
+      ("\"Dec 22 2026\"", "\"21:15\""), ("\"Dec 22 2026\" x", "\"21:15:00\""), ("\"Dec 22 2026\"", "21:15:00"),
+      -- Days no month of that year has, a year with a leading zero, and
+      -- second 60, none of which the frontend emits.
+      ("\"Feb 31 2026\"", "\"21:15:00\""), ("\"Feb 29 2026\"", "\"21:15:00\""), ("\"Feb 29 1900\"", "\"21:15:00\""),
+      ("\"Apr 31 2026\"", "\"21:15:00\""), ("\"Dec 22 02026\"", "\"21:15:00\""), ("\"Dec 22 2026\"", "\"21:15:60\"")].map fun (d, t) =>
     (UnitRecord.decode { sampleRecord with transDate := d, transTime := t }.encode).toOption.isNone)
-    (List.replicate 12 true))
+    (List.replicate 18 true))
   -- `namesTranslationTime`: either name, anywhere in the bytes.
   run_tac (expectEq (["__DATE__", "x__TIME__y", "__DATE", "__TIME_", "", "#define D __DA ## TE__"].map
     (fun t => namesTranslationTime t.toUTF8)) [true, true, false, false, false, false])

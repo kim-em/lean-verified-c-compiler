@@ -326,9 +326,9 @@ if "$cc" -g -fdebug-prefix-map="$here=/m" -c "$here/lvs.c" -o lvm.o -fvcc-ast-re
    && dbgrec lvm.rec lvmx.rec 'c["debugPrefixMap"] = []' \
    && ! "$cc" --check-ast-record=lvmx.rec lvm.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
    && dbgrec lvm.rec lvmu.rec 'c["debugPrefixMap"] = c["debugPrefixMap"] + [["/vcc-no-such-prefix", "/x"]]' \
-   && ! "$cc" --check-ast-record=lvmu.rec lvm.o > k.log 2>&1 && has "debug setting, compilation directory or preprocessing" < k.log \
+   && ! "$cc" --check-ast-record=lvmu.rec lvm.o > k.log 2>&1 && has "debug setting, compilation directory, preprocessing or date and time of translation" < k.log \
    && dbgrec lvm.rec lvmd.rec 'r["source"]["compDir"] = "/elsewhere"' \
-   && ! "$cc" --check-ast-record=lvmd.rec lvm.o > k.log 2>&1 && has "debug setting, compilation directory or preprocessing" < k.log \
+   && ! "$cc" --check-ast-record=lvmd.rec lvm.o > k.log 2>&1 && has "debug setting, compilation directory, preprocessing or date and time of translation" < k.log \
    && dbgrec lvs.rec lvs0m.rec 'c["debugPrefixMap"] = [["/a", "/b"]]' \
    && ! "$cc" --check-ast-record=lvs0m.rec lvs.o > k.log 2>&1 && has "debug prefix maps at debug level 0" < k.log; then
   pass "check: a -g -fdebug-prefix-map= record names its maps and compilation directory and checks; its maps or directory edited, and maps at level 0, are refused"

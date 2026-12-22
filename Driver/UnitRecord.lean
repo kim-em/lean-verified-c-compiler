@@ -175,27 +175,44 @@ structure Record where
 def monthNames : List String :=
   ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
+/-- `y` is a leap year of the Gregorian calendar. -/
+def leapYear (y : Nat) : Bool := y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+
+/-- The days of the month of index `m` (0 for January) of the year `y`. -/
+def monthDays (m y : Nat) : Nat :=
+  match m with
+  | 1 => if leapYear y then 29 else 28
+  | 3 | 5 | 8 | 10 => 30
+  | _ => 31
+
 /-- `d` is a `__DATE__` expansion: `"Mmm dd yyyy"` with its quotes, the
-day's first character a space when it is below 10 (C17 6.10.8.1p1), and
-a year of four or more digits. -/
+day's first character a space when it is below 10 (C17 6.10.8.1p1), a
+day of that month of that year, and the year in decimal of four or more
+digits with no leading zero, as the frontend renders it. -/
 def dateWordOk (d : String) : Bool :=
   match d.toList with
   | '"' :: m1 :: m2 :: m3 :: ' ' :: d1 :: d2 :: ' ' :: rest =>
-    monthNames.contains (String.ofList [m1, m2, m3]) && (d1 == ' ' || d1.isDigit) && d2.isDigit &&
-      !(d1 == ' ' && d2 == '0') && d1 != '0' && (String.ofList (if d1 == ' ' then [d2] else [d1, d2])).toNat! ≤ 31 &&
+    let mon := String.ofList [m1, m2, m3]
+    let day := (String.ofList (if d1 == ' ' then [d2] else [d1, d2])).toNat!
+    monthNames.contains mon && (d1 == ' ' || d1.isDigit) && d2.isDigit &&
+      !(d1 == ' ' && d2 == '0') && d1 != '0' &&
       (match rest.reverse with
-       | '"' :: ys => ys.length ≥ 4 && ys.all Char.isDigit
+       | '"' :: ys =>
+         let yd := ys.reverse
+         yd.length ≥ 4 && yd.all Char.isDigit && yd.head? != some '0' &&
+           day ≤ monthDays (monthNames.idxOf mon) (String.ofList yd).toNat!
        | _ => false)
   | _ => false
 
 /-- `t` is a `__TIME__` expansion: `"hh:mm:ss"` with its quotes (C17
-6.10.8.1p1), each field two digits in range. -/
+6.10.8.1p1), each field two digits in range, the seconds below 60 (the
+frontend computes them modulo 60). -/
 def timeWordOk (t : String) : Bool :=
   match t.toList with
   | ['"', h1, h2, ':', m1, m2, ':', s1, s2, '"'] =>
     [h1, h2, m1, m2, s1, s2].all Char.isDigit &&
       (String.ofList [h1, h2]).toNat! < 24 && (String.ofList [m1, m2]).toNat! < 60 &&
-      (String.ofList [s1, s2]).toNat! < 61
+      (String.ofList [s1, s2]).toNat! < 60
   | _ => false
 
 /-- FNV-1a, 64 bits, of the UTF-8 bytes of `s` (a diagnostic hash, not a
