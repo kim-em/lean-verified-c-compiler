@@ -2187,7 +2187,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "5b580d44baa0122d643f93d255b9e9b1691b1fab1eb584419cf861d25e5603e2",
+  "digest": "910c3689164487cbe7ad85423201db699386afe39b044fc8f4fd28a6171bb059",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2514,14 +2514,10 @@
    "sub_harness \"tests/driver/$t.sh\" \"$t\" \"$out/driver-$t.log\" \"$trc\" \"driver-$t\"",
    "sub_harness \"tests/build-systems/$t.sh\" \"build-systems-$t\" \"$out/build-systems-$t.log\" \"$trc\" \"build-systems-$t\" notes",
    "# elaboration (Driver/Refusal.lean), for the code its `expect:` line",
-   "# The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is",
    "# The folded-remainder gate runs before BoolInit's (Driver/BoolInit.lean's",
    "sub_harness \"emit smoke (tests/emit/smoke.sh)\" \"emit smoke\" \"$out/emit-smoke.log\" \"$erc\"",
    "sub_harness \"regalloc corpus (tests/regalloc-corpus.sh)\" \"regalloc corpus\" \"$out/regalloc-corpus.log\" \"$rrc\" \"\" notes",
    "elif ! python3 -I -c 'import sys; b = open(sys.argv[1], \"rb\").read(); fs = b[b.index(b\"vcc-unit-8\\x00\"):].split(b\"\\x00\"); sys.exit(0 if fs[8] == b\"pic2\" and fs[10] == b\"hidden\" else 1)' \"$fxo\" \\\n|| ! LC_ALL=C readelf -sW \"$fxo\" > \"$lk/fx.syms\" \\\n|| ! awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/fx.syms\" | sort > \"$lk/fx.vis\" \\\n|| [ \"$(cat \"$lk/fx.vis\")\" != \"$(printf 'vcc_lake_add GLOBAL HIDDEN\\nvcc_lake_dot GLOBAL HIDDEN')\" ]; then",
-   "else fail \"intake: va-copy-env.c: expected the va_copy refusal at line 11; got: $(grep -F -- '[slice.expr]' \"$e\" 2>/dev/null | head -3)\"; fi",
-   "f=\"$root/tests/intake/reject/va-copy-env.c\"; e=\"$out/reject-va-copy-env.c.err\"",
-   "pass \"intake: va-copy-env.c is refused at its va_copy, line 11 (slice.expr)\"",
    "--check-env) [ \"$check_env\" = 0 ] || { echo \"run.sh: --check-env given twice; $usage\" >&2; exit 2; }; check_env=1; shift ;;",
    "[ \"$only_set\" = 0 ] && [ \"$gate\" = 0 ] && [ \"$check_env\" = 0 ] || { echo \"run.sh: --list takes no other option; $usage\" >&2; exit 2; }",
    "echo \"run.sh: --check-env goes with --gate alone; $usage\" >&2; exit 2",
@@ -2587,7 +2583,12 @@
    "lb=\"      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows).\"",
    "sed -e \"$edit\" \"$root/.github/workflows/nightly.yml\" > \"$out/nightly-edited.yml\"",
    "wf_rc=0; wf_out=$(python3 -I \"$out/same-setup.py\" \"$root/.github/workflows/ci.yml\" \"$root/.github/workflows/nightly.yml\" \"$lb\" \"$le\" 2>&1) || wf_rc=$?",
-   "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc\""
+   "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc\"",
+   "# (its byte copy and member read are admitted: accept/va-list-bytes.c).",
+   "# The keep-outs of c17-167 and of va_end's bytes (docs/C-SEMANTICS.md,",
+   "# builtin's site, not only by the file's slice.expr: va-copy-env.c's",
+   "# va_copy (line 13, beside its va_end on line 14), and va-end-bytes.c's",
+   "for c in \"va-copy-env.c|13 14\" \"va-end-bytes.c|23 24\"; do"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
