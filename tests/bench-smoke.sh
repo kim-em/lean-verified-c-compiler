@@ -1199,7 +1199,7 @@ no_verdict hugeload new "three finite numbers" "an out-of-range integer load ave
 # or flags, another protocol) is a defect of the set.
 py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O1.json" --targets > "$t/cpub.txt"; rc=$?
 if [ $rc -eq 2 ] && py -c 'import re, sys
-ls = [l.strip() for l in open(sys.argv[1]) if l.startswith("  - ")]
+ls = [l.strip()[2:] for l in open(sys.argv[1]) if l.startswith("  - ")]
 host = re.compile(r"(BASE|NEW): (not the dedicated pinned instance|host is not the pinned machine configuration"
                   r"|OS build .* is not the pinned|host CPU .* is not the pinned|host not idle|noisy workloads:"
                   r"|input fingerprints)")

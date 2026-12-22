@@ -2420,9 +2420,10 @@ try:
             + [k for k in wants_ if not num_(gots_[k]) or abs(gots_[k] - wants_[k]) > 1e-9])
     check("bench/results: the committed lean-cc -O1, gcc and clang results give the classics' runtime ratios "
           "against gcc and clang -O0 to -O3 and size ratios against gcc -O1 and -Os, each the quotient of the "
-          f"files' values, and no other workload a runtime ratio (wrong or missing: {bad_}; with ratios: "
-          f"{sorted(with_ratio_)})",
-          bool(leanfiles) and len(clangfiles) == 4 and not bad_ and with_ratio_ == {"fib", "hanoi"})
+          f"files' values, and exactly the workloads lean-cc measured a runtime ratio (wrong or missing: {bad_}; "
+          f"with ratios: {sorted(with_ratio_)})",
+          bool(leanfiles) and len(clangfiles) == 4 and not bad_ and with_ratio_ == set(l1_["workloads"])
+          and {"fib", "hanoi"} <= with_ratio_)
     # The index says which files its runtime columns read, and marks † a
     # ratio from a file whose host was not quiet, or of a noisy runtime
     # (docs/TRACKER.md, *Benchmark results*): each case alone, and the
@@ -2434,10 +2435,13 @@ try:
         b_["workloads"]["fib"]["runtime"]["rel_spread"] = 0.07
         return b_
     def quiet_(b_):
-        # No noisy workload (the committed clang-O1.json's hanoi is), and
-        # GCC's search-path variables recorded removed (the committed files
-        # predate that record).
+        # No noisy workload, a quiet host that is not recorded as another
+        # (the committed files are bench/run-all.sh's, from the busy shared
+        # development host, host.note), and GCC's search-path variables
+        # recorded removed.
         b_ = json.loads(json.dumps(b_))
+        b_["host"] = {k_: v_ for k_, v_ in b_["host"].items() if k_ != "note"}
+        b_["host"].update(loadavg_start=[0.5] * 3, loadavg_end=[1.0] * 3)
         b_["protocol"]["unset_env"] = br.UNSET_ENV + br.RUN_UNSET_ENV + br.SEARCH_UNSET_ENV
         for w_ in b_["workloads"].values():
             if isinstance(w_.get("runtime"), dict):
@@ -3105,9 +3109,8 @@ try:
     with open(os.path.join(ROOT, "bench", "results", "clang-O1.json")) as f:
         cm_clang_ = json.load(f)["workloads"]["coremark"]["runtime"]["median"]
     cm_vs_clang_ = f'{fake["workloads"]["coremark"]["runtime"]["median"] / cm_clang_:.2f}×'
-    # (The committed files predate the record of GCC's search-path
-    # variables removed, and the committed clang -O1 file has a noisy
-    # hanoi: every ratio is marked †, with its reasons.)
+    # (The committed files are bench/run-all.sh's, from the shared
+    # development host: every ratio is marked †, with its reasons.)
     sup_ = r'<sup title="not protocol-grade: ([^"]*)"><a href="#runtime-files">†</a></sup></td>'
     m4_ = re.search(r'<td class="num"><a href="p/coremark\.html#bench-measured-coremark">1\.00×</a>' + sup_, row)
     m5_ = re.search(rf'<td class="num"><a href="p/coremark\.html#bench-measured-coremark">{re.escape(cm_vs_clang_)}</a>'
@@ -3115,10 +3118,9 @@ try:
     check("generate: with lean-cc benchmark results, the index's runtime ratios against gcc -O1 and clang -O1",
           '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×†" and cells[5] == cm_vs_clang_ + "†"
           and m4_ and m5_
-          and "lean-cc -O1: compiler search-path environment not recorded as removed" in m4_.group(1)
-          and "gcc -O1: compiler search-path environment not recorded as removed" in m4_.group(1)
-          and "noisy" not in m4_.group(1)
-          and "clang -O1: noisy hanoi (spread " in m5_.group(1))
+          and "lean-cc -O1: measured on the shared development host, not the pinned machine" in m4_.group(1)
+          and "gcc -O1: measured on the shared development host, not the pinned machine" in m4_.group(1)
+          and "clang -O1: measured on the shared development host, not the pinned machine" in m5_.group(1))
     rtab2_ = re.search(r'(?s)<h2 id="refused">Refused</h2>.*?<table[^>]*>(.*?)</table>', idx2)
     check("generate: with lean-cc benchmark results, the Refused table still has no runtime or compile-time column",
           rtab2_ is not None and "evil" in rtab2_.group(1) and 'class="num"' not in rtab2_.group(1)
@@ -3171,9 +3173,10 @@ try:
     check("generate: a program page shows lean-cc -O1 against every baseline level",
           per2 is not None and set(rows2) == {"gcc runtime", "clang runtime", "gcc size"}
           and all(len(v) == 5 for v in rows2.values())
-          # (runtime ratios from the committed files are marked †: they
-          # predate the record of GCC's search-path variables removed)
-          and rows2["gcc runtime"][1] == "1.00×†" and rows2["gcc size"][1] == "1.00×†"
+          # (runtime ratios from the committed files are marked †: they are
+          # from the shared development host; a size does not depend on
+          # the host, so its ratio is not)
+          and rows2["gcc runtime"][1] == "1.00×†" and rows2["gcc size"][1] == "1.00×"
           and rows2["gcc size"][0] == "" and rows2["gcc size"][4] != "")
     for d_ in (outdir, out2):
         for page in sorted(glob.glob(os.path.join(d_, "**", "*.html"), recursive=True)):
@@ -6178,6 +6181,10 @@ try:
           and gen.bench_key(dict(cc="gcc", cflags=["-O1"])) is None)
     with open(os.path.join(ROOT, "bench", "results", "gcc-O1.json")) as f:
         g1 = json.load(f)
+    # As a file of an older bench/run.py records it (only the compiler
+    # option variables removed): the Lua and search-path cases below add
+    # what they need.
+    g1["protocol"]["unset_env"] = list(br.UNSET_ENV)
 
     def variant(**kw):
         d_ = json.loads(json.dumps(g1))
@@ -6256,6 +6263,7 @@ try:
           and gen.pair_repo_inputs(g1, g1, "coremark") == [])
     lua_ue_ = dict(g1["protocol"], unset_env=["CCC_OVERRIDE_OPTIONS", "CL", "_CL_", "LUA_INIT", "LUA_INIT_5_4"])
     bb = bset_of(variant(protocol=lua_ue_))
+    bb[base_key] = {"runtime": [g1], "size": []}  # the base without the record
     bb_lua_ok_ = gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
     bb[base_key] = {"runtime": [dict(g1, protocol=lua_ue_)], "size": []}
     check("pair_problem: a Lua runtime is compared only when both files record Lua's startup variables removed "
@@ -6316,6 +6324,7 @@ try:
               and not any("invalid spread" in r_ for r_ in quiet_ok_))
     # Sizes: the search-path record counts; host load and noise do not.
     bb = bset_of(variant(host=dict(loadavg_start=[3.0, 3.0, 3.0])))
+    bb[base_key] = {"runtime": [], "size": [g1]}  # the base without the record
     rg_size_ = gen.ratio_grade(bb, lean_key, base_key, "fib", False)
     check("ratio_grade: a size ratio is marked for the search-path record alone (not host load or noise)",
           rg_size_ == ["lean-cc -O1: compiler search-path environment not recorded as removed",
