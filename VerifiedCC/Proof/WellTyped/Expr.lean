@@ -45,10 +45,10 @@ open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 variable {Γ : Env} {X : Typed.Ctx} {vo : Bool}
 
 theorem Res.rv {e : Expr} (hc : e.cat = .rvalue) (h : Typed.expr X e true false vo = true) (hv : ValTy e.ty) : Res vo X e :=
-  ⟨fun _ => ⟨h, hv⟩, fun h' => by rw [hc] at h'; cases h'⟩
+  ⟨fun _ => ⟨h, .inl hv⟩, fun h' => by rw [hc] at h'; cases h'⟩
 
 theorem Res.lv {e : Expr} (hc : e.cat = .lvalue) (h : Typed.lvalue X e true false vo = true) (hv : ObjTy e.ty) : Res vo X e :=
-  ⟨fun h' => (by rw [hc] at h'; cases h'), fun _ => ⟨h, hv⟩⟩
+  ⟨fun h' => (by rw [hc] at h'; cases h'), fun _ => ⟨h, .inl hv⟩⟩
 
 /-- Pointer arithmetic the slice admits is not on a pointer to a function
 (`Slice.checkNoVoidArith`). -/
@@ -92,6 +92,7 @@ theorem qIsInt_of {ty : QualType} {P : Program} (hv : ValTy ty) (hT : ty.ty = .i
 theorem res_logNot (_hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.logNot x) ty c loc)) (hs : SOk X (.mk (.logNot x) ty c loc))
     (ih : ExprWT Γ x → SOk X x → Res vo X x) : Res vo X (.mk (.logNot x) ty c loc) := by
+  replace ih := fun hw hs => (ih hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -292,6 +293,8 @@ theorem res_logic (_hS : Setting Γ X) {a b : Expr} {ty : QualType} {c : ValueCa
     (hs : SOk X (.mk (if and then .logAnd a b else .logOr a b) ty c loc))
     (iha : ExprWT Γ a → SOk X a → Res vo X a) (ihb : ExprWT Γ b → SOk X b → Res vo X b) :
     Res vo X (.mk (if and then .logAnd a b else .logOr a b) ty c loc) := by
+  replace iha := fun hw hs => (iha hw hs).strictOf hs
+  replace ihb := fun hw hs => (ihb hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by cases and <;> simp [Desig]) (by cases and <;> intro _ h <;> cases h)
   have hn := (checkExpr_mk hs.check (by cases and <;> intro _ h <;> cases h)).2.1
   have hc := compNode_of hs.comp
@@ -331,6 +334,7 @@ theorem res_logic (_hS : Setting Γ X) {a b : Expr} {ty : QualType} {c : ValueCa
 theorem res_deref (_hS : Setting Γ X) {x : Expr} {sb : Bool} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.deref x sb) ty c loc)) (hs : SOk X (.mk (.deref x sb) ty c loc))
     (ih : ExprWT Γ x → SOk X x → Res vo X x) : Res vo X (.mk (.deref x sb) ty c loc) := by
+  replace ih := fun hw hs => (ih hw hs).strictOf hs
   have ho := ObjTy.of_mk hs.check trivial
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -351,6 +355,8 @@ theorem res_addrOf (hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat}
     (hw : ExprWT Γ (.mk (.addrOf x) ty c loc)) (hs : SOk X (.mk (.addrOf x) ty c loc))
     (ih : ExprWT Γ x → SOk X x → Res vo X x)
     (ihp : ∀ p sb, x.node = .deref p sb → ExprWT Γ p → SOk X p → Res vo X p) : Res vo X (.mk (.addrOf x) ty c loc) := by
+  replace ih := fun hw hs => (ih hw hs).strictOf hs
+  replace ihp := fun p sb hpre0 hw hs => (ihp p sb hpre0 hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -427,6 +433,7 @@ theorem res_addrOf (hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat}
 theorem res_member (_hS : Setting Γ X) {x : Expr} {cc i : Nat} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.member x cc i) ty c loc)) (hs : SOk X (.mk (.member x cc i) ty c loc))
     (ih : ExprWT Γ x → SOk X x → Res vo X x) : Res vo X (.mk (.member x cc i) ty c loc) := by
+  replace ih := fun hw hs => (ih hw hs).strictOf hs
   have ho := ObjTy.of_mk hs.check trivial
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -493,6 +500,7 @@ theorem fltCmp_of {P : Program} {fk : FloatKind} {k : CmpKind}
 theorem res_unary (hS : Setting Γ X) {op : UnaryArith} {k : ArithKind} {x : Expr} {ty : QualType} {c : ValueCat}
     {loc : SrcPos} (hw : ExprWT Γ (.mk (.unary op k x) ty c loc)) (hs : SOk X (.mk (.unary op k x) ty c loc))
     (ih : ExprWT Γ x → SOk X x → Res vo X x) : Res vo X (.mk (.unary op k x) ty c loc) := by
+  replace ih := fun hw hs => (ih hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -553,6 +561,8 @@ theorem res_arith (hS : Setting Γ X) {op : ArithOp} {k : ArithKind} {a b : Expr
     (hw : ExprWT Γ (.mk (.arith op k a b fe) ty c loc)) (hs : SOk X (.mk (.arith op k a b fe) ty c loc))
     (iha : ExprWT Γ a → SOk X a → Res vo X a) (ihb : ExprWT Γ b → SOk X b → Res vo X b) :
     Res vo X (.mk (.arith op k a b fe) ty c loc) := by
+  replace iha := fun hw hs => (iha hw hs).strictOf hs
+  replace ihb := fun hw hs => (ihb hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -623,6 +633,8 @@ theorem res_cmp (hS : Setting Γ X) {op : CmpOp} {k : CmpKind} {a b : Expr} {fe 
     (hw : ExprWT Γ (.mk (.cmp op k a b fe) ty c loc)) (hs : SOk X (.mk (.cmp op k a b fe) ty c loc))
     (iha : ExprWT Γ a → SOk X a → Res vo X a) (ihb : ExprWT Γ b → SOk X b → Res vo X b) :
     Res vo X (.mk (.cmp op k a b fe) ty c loc) := by
+  replace iha := fun hw hs => (iha hw hs).strictOf hs
+  replace ihb := fun hw hs => (ihb hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -714,6 +726,8 @@ theorem res_assign (_hS : Setting Γ X) {l r : Expr} {ty : QualType} {c : ValueC
     (hw : ExprWT Γ (.mk (.assign l r) ty c loc)) (hs : SOk X (.mk (.assign l r) ty c loc))
     (ihl : ExprWT Γ l → SOk X l → Res vo X l) (ihr : ExprWT Γ r → SOk X r → Res vo X r) :
     Res vo X (.mk (.assign l r) ty c loc) := by
+  replace ihl := fun hw hs => (ihl hw hs).strictOf hs
+  replace ihr := fun hw hs => (ihr hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -826,6 +840,7 @@ theorem res_comma (_hS : Setting Γ X) {a b : Expr} {ty : QualType} {c : ValueCa
     (iha : ExprWT Γ a → SOk X a true → a.cat = .rvalue → Typed.expr X a true false vo = true)
     (ihb : ExprWT Γ b → SOk X b → Res vo X b) :
     Res vo X (.mk (.comma a b) ty c loc) := by
+  replace ihb := fun hw hs => (ihb hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -856,6 +871,9 @@ theorem res_cond (_hS : Setting Γ X) {x a b : Expr} {ty : QualType} {c : ValueC
     (ihx : ExprWT Γ x → SOk X x → Res vo X x)
     (iha : ExprWT Γ a → SOk X a → Res vo X a) (ihb : ExprWT Γ b → SOk X b → Res vo X b) :
     Res vo X (.mk (.cond x a b) ty c loc) := by
+  replace ihx := fun hw hs => (ihx hw hs).strictOf hs
+  replace iha := fun hw hs => (iha hw hs).strictOf hs
+  replace ihb := fun hw hs => (ihb hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -1015,6 +1033,8 @@ theorem res_ptrAdd (hS : Setting Γ X) {p i : Expr} {sz : Nat} {sub : Bool} {ty 
     (hw : ExprWT Γ (.mk (.ptrAdd p i sz sub) ty c loc)) (hs : SOk X (.mk (.ptrAdd p i sz sub) ty c loc))
     (ihp : ExprWT Γ p → SOk X p → Res vo X p) (ihi : ExprWT Γ i → SOk X i → Res vo X i) :
     Res vo X (.mk (.ptrAdd p i sz sub) ty c loc) := by
+  replace ihp := fun hw hs => (ihp hw hs).strictOf hs
+  replace ihi := fun hw hs => (ihi hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -1046,6 +1066,8 @@ theorem res_ptrDiff (hS : Setting Γ X) {a b : Expr} {sz : Nat} {ty : QualType} 
     (hw : ExprWT Γ (.mk (.ptrDiff a b sz) ty c loc)) (hs : SOk X (.mk (.ptrDiff a b sz) ty c loc))
     (iha : ExprWT Γ a → SOk X a → Res vo X a) (ihb : ExprWT Γ b → SOk X b → Res vo X b) :
     Res vo X (.mk (.ptrDiff a b sz) ty c loc) := by
+  replace iha := fun hw hs => (iha hw hs).strictOf hs
+  replace ihb := fun hw hs => (ihb hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -1073,6 +1095,8 @@ theorem res_ptrCompoundAssign (hS : Setting Γ X) {l i : Expr} {sz : Nat} {sub :
     (hs : SOk X (.mk (.ptrCompoundAssign l i sz sub) ty c loc))
     (ihl : ExprWT Γ l → SOk X l → Res vo X l) (ihi : ExprWT Γ i → SOk X i → Res vo X i) :
     Res vo X (.mk (.ptrCompoundAssign l i sz sub) ty c loc) := by
+  replace ihl := fun hw hs => (ihl hw hs).strictOf hs
+  replace ihi := fun hw hs => (ihi hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -1099,6 +1123,7 @@ theorem res_ptrIncDec (_hS : Setting Γ X) {pre inc : Bool} {l : Expr} {sz : Nat
     (hs : SOk X (.mk (.ptrIncDec pre inc l sz) ty c loc))
     (ihl : ExprWT Γ l → SOk X l → Res vo X l) :
     Res vo X (.mk (.ptrIncDec pre inc l sz) ty c loc) := by
+  replace ihl := fun hw hs => (ihl hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -1173,6 +1198,7 @@ theorem res_incDec (hS : Setting Γ X) {pre inc : Bool} {l : Expr} {k : ArithKin
     (hs : SOk X (.mk (.incDec pre inc l k ct fe) ty c loc))
     (ihl : ExprWT Γ l → SOk X l → Res vo X l) :
     Res vo X (.mk (.incDec pre inc l k ct fe) ty c loc) := by
+  replace ihl := fun hw hs => (ihl hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -1232,6 +1258,8 @@ theorem res_compoundAssign (hS : Setting Γ X) {op : ArithOp} {k : ArithKind} {l
     (hs : SOk X (.mk (.compoundAssign op k l r ct c₁ c₂ fe) ty c loc))
     (ihl : ExprWT Γ l → SOk X l → Res vo X l) (ihr : ExprWT Γ r → SOk X r → Res vo X r) :
     Res vo X (.mk (.compoundAssign op k l r ct c₁ c₂ fe) ty c loc) := by
+  replace ihl := fun hw hs => (ihl hw hs).strictOf hs
+  replace ihr := fun hw hs => (ihr hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -1378,6 +1406,7 @@ theorem res_fnDecay (hS : Setting Γ X) {x : Expr} {fc fe : Bool} {rp} {ty : Qua
     (hs : SOk X (.mk (.conv .functionDecay x fc fe rp) ty c loc))
     (ihp : ∀ p sb, x.node = .deref p sb → ExprWT Γ p → SOk X p → Res vo X p) :
     Res vo X (.mk (.conv .functionDecay x fc fe rp) ty c loc) := by
+  replace ihp := fun p sb hpre0 hw hs => (ihp p sb hpre0 hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -1487,6 +1516,7 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
     (ih : ExprWT Γ x → SOk X x → Res vo X x)
     (ihd : ExprWT Γ x → SOk X x true → x.cat = .rvalue → Typed.expr X x true false vo = true) :
     Res vo X (.mk (.conv k x fc fe rp) ty c loc) := by
+  replace ih := fun hw hs => (ih hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -1503,11 +1533,11 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
   cases hw with
   | conv hC hcat hok hcf _ hx =>
     obtain ⟨-, hm⟩ := hok
-    have hr : (k == .toVoid) = false → Res vo X x := fun hk' =>
+    have hr : (k == .toVoid) = false → ResS vo X x := fun hk' =>
       ih hx (hs.child (hk' ▸ hxs) hc hsub)
     refine Res.rv hcat ?_ hv
     have hint : (k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) →
-        Res vo X x → x.cat = .rvalue → Typed.expr X (.mk (.conv k x fc fe rp) ty c loc) true false vo = true := by
+        ResS vo X x → x.cat = .rvalue → Typed.expr X (.mk (.conv k x fc fe rp) ty c loc) true false vo = true := by
       intro hkk hr hxc
       obtain ⟨hxe, -⟩ := hr.1 hxc
       rcases intConv_ok hkk hk with hi | hfc | hid
@@ -2547,6 +2577,8 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
     (ihf : ExprWT Γ fn → SOk X fn → Res vo X fn)
     (iha : ∀ a ∈ args.toList, ExprWT Γ a → SOk X a → Res vo X a) :
     Res vo X (.mk (.call fn args fty gen) ty c loc) := by
+  replace ihf := fun hw hs => (ihf hw hs).strictOf hs
+  replace iha := fun a ham hw hs => (iha a ham hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -2866,6 +2898,7 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
     (hw : ExprWT Γ (.mk (.builtin b args name fe) ty c loc)) (hs : SOk X (.mk (.builtin b args name fe) ty c loc))
     (iha : ∀ a ∈ args.toList, ExprWT Γ a → SOk X a → Res vo X a) :
     Res vo X (.mk (.builtin b args name fe) ty c loc) := by
+  replace iha := fun a ham hw hs => (iha a ham hw hs).strictOf hs
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   obtain ⟨hf, hn, -⟩ := checkExpr_mk hs.check
   have hb := not_memcpy_builtin hs.not_memcpy
@@ -2963,6 +2996,7 @@ theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a t
     (hrefs : ∀ s ∈ C.exprRefs a, s ∈ C.usedSyms X.P)
     (ih : ∀ k p f g rp, a.node = .conv k p f g rp → ExprWT Γ p → SOk X p → Res vo X p) :
     Typed.expr X a true false vo = true ∧ Typed.memcpyPtrOk a = true := by
+  replace ih := fun k p f g rp hpre0 hw hs => (ih k p f g rp hpre0 hw hs).strictOf hs
   obtain ⟨an, aty, ac, al⟩ := a
   cases an
   case conv k p f g rp =>
@@ -3258,5 +3292,10 @@ theorem res_derefIn (hS : Setting Γ X) : ∀ x : Expr, ∀ p sb, x.node = .dere
   | .mk n _ _ _ => res_derefNode hS n
 
 end
+
+/-- `res_expr` with the strict types: on today's slice the checks give a
+type with no volatile part (`SOk.nonvol`). -/
+theorem res_exprS (hS : Setting Γ X) (e : Expr) (hw : ExprWT Γ e) (hs : SOk X e) : ResS vo X e :=
+  (res_expr hS e hw hs).strictOf hs
 
 end VerifiedCC.Proof.WellTyped
