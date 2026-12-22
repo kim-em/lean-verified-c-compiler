@@ -17,6 +17,7 @@ import VerifiedCC.Proof.Lower.DesigSyms
 import VerifiedCC.Proof.Lower.PathTypedState
 import VerifiedCC.Proof.Lower.DesigAcc
 import VerifiedCC.Proof.Lower.ResTemps
+import VerifiedCC.Proof.Lower.ResDest
 
 /-!
 # The overall relation of `Lower.correct`
@@ -213,6 +214,11 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   `VolAccAt`'s global case: the block's declared type agrees with each
   using unit's declaration (`objTypes`; c-2a-ii settled item 28, gap 2). -/
   wf : (srcL ps).WF
+  /-- The result object of every activation returning its result in
+  memory has no volatile bit where its pointer resolves (`ResDests`,
+  `ResDest.lean`; kept by `resDests_step`), for the lowered return's
+  `copy` (`InvAt.resNoVolHit`). -/
+  resDests : ∀ m, memOf s = some m → ResDests (srcL ps) m s
 
 /-- `InvAt` without the floats slice, at `vol := false`. -/
 abbrev Inv := InvAt false false
@@ -247,6 +253,41 @@ theorem InvAt.initRestNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profile
 theorem InvAt.initNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e b off ty k a stk m}
     (h : InvAt fl vo ps (.expr e (.init b off ty) k a stk m)) : LocalNoVol m b :=
   h.locals.1 b (by simp [ecInits])
+
+/-! ### The result object of an activation -/
+
+/-- An access of `n > 0` bytes of an activation's result object hits no
+volatile bit (`NoVolHit`), where its pointer resolves. -/
+theorem ResDestOK.noVolHit {L : C.Linked} {m : C.Mem} {a : C.Act} (h : ResDestOK L m a) {p : C.Ptr} {n al : Nat}
+    {b : C.BlockId} {off : Nat} (hp : a.resDest = some p)
+    (hn : C.objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
+    (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
+  fun blk hb => h p hp n hn b off (resPos_of_resolve hr hpos) blk hb
+
+/-- **The result object of a returning activation** has no volatile bit
+where its pointer resolves (`NoVolHit`), for the lowered return's `copy`. -/
+theorem InvAt.resNoVolHit {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
+    (h : InvAt fl vo ps (.ret v k a stk m)) {p : C.Ptr} {n al : Nat} {b : C.BlockId} {off : Nat}
+    (hp : a.resDest = some p)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
+    (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
+  (h.resDests m rfl).1.noVolHit hp hn hpos hr
+
+/-- `InvAt.resNoVolHit` at an expression state. -/
+theorem InvAt.resNoVolHit_expr {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+    (h : InvAt fl vo ps (.expr e c k a stk m)) {p : C.Ptr} {n al : Nat} {b : C.BlockId} {off : Nat}
+    (hp : a.resDest = some p)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
+    (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
+  (h.resDests m rfl).1.noVolHit hp hn hpos hr
+
+/-- `InvAt.resNoVolHit` at a statement state. -/
+theorem InvAt.resNoVolHit_stmt {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {s k a stk m}
+    (h : InvAt fl vo ps (.stmt s k a stk m)) {p : C.Ptr} {n al : Nat} {b : C.BlockId} {off : Nat}
+    (hp : a.resDest = some p)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
+    (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
+  (h.resDests m rfl).1.noVolHit hp hn hpos hr
 
 /-! ### `resTemp` in an activation with a result object -/
 

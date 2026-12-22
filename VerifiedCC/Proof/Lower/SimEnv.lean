@@ -595,7 +595,8 @@ theorem InvAt.step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) {
     volDeclOK_step hV hst hinv hinv.vdecl,
     globalTys_step hV hst hinv hinv.globalTys, volSyms_step hV hst hinv hinv.volSyms,
     stateLocals_step hV hst hinv hinv.locals,
-    stateDesig_step hst hinv.desig hinv.sinv, statePT_step hst hV.paths hinv.sinv hinv.paths, hinv.wf⟩
+    stateDesig_step hst hinv.desig hinv.sinv, statePT_step hst hV.paths hinv.sinv hinv.paths, hinv.wf,
+    resDests_step hV hst hinv⟩
 
 theorem wait_memOK {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl vo ps (.wait stk m)) :
     Progress.MemOKAt fl vo (srcL ps) m [] stk := hinv.1
