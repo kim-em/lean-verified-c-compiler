@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.ImageGuarantee
 import CallInTests
 import VerifiedCC.Proof.CallSpec.TopLevel
+import VerifiedCC.C.RetainedFacts
 
 /-! Non-vacuity of the image guarantee's statements
 (`VerifiedCCSpec/ImageGuarantee.lean`, #240), on the unit
@@ -82,8 +83,12 @@ def denyE (A : Nat → Prop) : EnvSpec := { topLevel := fun _ _ _ _ => False, im
 
 variable {A : Nat → Prop}
 
-/-- The source of the unit. -/
-abbrev SX : Linked := srcOf Target.x86_64_linux xus
+/-- `xus` has no common definition, so the resolved source is `LX`. -/
+theorem srcAt_xus : srcAt Target.x86_64_linux xus [] = LX :=
+  (srcAt_eq_srcOf [] (by decide)).2.trans srcOf_xus
+
+/-- The source of the unit, as the link with no foreign component resolves it. -/
+abbrev SX : Linked := srcAt Target.x86_64_linux xus []
 
 theorem denyE_step {log : List Event} {m : Mem} {ev : Event} {s' : State}
     (h : Step SX (denyE A) log (.wait [] m) (some ev) s') : s' = .envWrong := by
@@ -140,7 +145,7 @@ theorem startupOK_LX (m : Mem) : C.StartupOK LX m :=
 /-- A source start matching an image is a waiting state with nothing
 pending, or `.wrong`. -/
 theorem imageStart_state {L : Link.Linked} {s₀ : MachineState} {c₀ : C.State × List Event}
-    (h : ImageStart Target.x86_64_linux xus L s₀ c₀) : (∃ m, c₀.1 = .wait [] m) ∨ c₀.1 = .wrong := by
+    (h : ImageStart xus SX L s₀ c₀) : (∃ m, c₀.1 = .wait [] m) ∨ c₀.1 = .wrong := by
   obtain ⟨-, -, m, -, -, h⟩ := h
   rcases h with ⟨-, h⟩ | ⟨-, h⟩
   · exact .inl ⟨_, h⟩
@@ -149,7 +154,7 @@ theorem imageStart_state {L : Link.Linked} {s₀ : MachineState} {c₀ : C.State
 /-- A `denyE` execution from a source start matching an image reaches a
 waiting configuration only with nothing pending. -/
 theorem reach_wait {L : Link.Linked} {s₀ : MachineState} {c₀ : C.State × List Event} {t : List Event}
-    {c : C.State × List Event} {stk : List C.Frame} {m : Mem} (hs : ImageStart Target.x86_64_linux xus L s₀ c₀)
+    {c : C.State × List Event} {stk : List C.Frame} {m : Mem} (hs : ImageStart xus SX L s₀ c₀)
     (h : Star (C.openLTS SX (denyE A)) c₀ t c) (hc : c.1 = .wait stk m) : stk = [] := by
   rcases imageStart_state hs with ⟨m₀, hm₀⟩ | hw
   · rcases denyE_star h m₀ hm₀ with ⟨he, -⟩ | he | he <;> rw [hc] at he
@@ -165,14 +170,14 @@ theorem reach_wait {L : Link.Linked} {s₀ : MachineState} {c₀ : C.State × Li
 fallback. -/
 theorem source_premises (A : Nat → Prop) (L : Link.Linked) (s₀ : MachineState) :
     (∀ sym spec, xSpecs sym = some spec → C.CImplements SX (denyE A) sym spec) ∧
-      StartupDefined xus L s₀ ∧ Admits xus (denyE A) L s₀ xSpecs ∧ NoEnvPlaceUB xus (denyE A) L s₀ := by
+      StartupDefined xus [] L s₀ ∧ Admits xus [] (denyE A) L s₀ xSpecs ∧ NoEnvPlaceUB xus [] (denyE A) L s₀ := by
   refine ⟨fun sym spec h => ?_, fun m _ _ => ?_, ?_, ?_⟩
   · unfold xSpecs at h
     split at h
-    · rename_i hs; cases h; subst hs; rw [show SX = LX from srcOf_xus]; exact lffi_xor_spec (denyE A)
+    · rename_i hs; cases h; subst hs; rw [show SX = LX from srcAt_xus]; exact lffi_xor_spec (denyE A)
     · cases h
   · show C.StartupOK SX _
-    rw [show SX = LX from srcOf_xus]; exact startupOK_LX _
+    rw [show SX = LX from srcAt_xus]; exact startupOK_LX _
   · rintro stk m log fa args ops lo top ⟨c₀, hs, hst, m₁, -, hok⟩
     obtain rfl := reach_wait hs hst rfl
     exact (hok : False).elim
@@ -265,7 +270,8 @@ theorem accsMatch_accEv {X : Abi.Ctx} {x : Bool} {accs : List Abi.Access} {cs : 
 
 /-- The chop of memory events is made of access events. -/
 theorem chop_mem_accEv {units : List (Opts × Ast.Program)} {L : Link.Linked} {st : Link.Linked.Stack}
-    {mid : List Abi.X64Event} {t : List Event} (h : Chop (abiRel Target.x86_64_linux units L st) mid t)
+    {foreign : List Link.Component} {mid : List Abi.X64Event} {t : List Event}
+    (h : Chop (abiRel (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) L st) mid t)
     (hm : ∀ e ∈ mid, ∃ x accs, e = .mem x accs) : ∀ e ∈ t, AccEv e := by
   induction h with
   | nil => simp
@@ -295,16 +301,17 @@ return (case (A), or a violation inside the call), or the call is a
 callback (a call pending) whose source entry, related to this call in,
 does not name `lffi_xor`; from the top level, (B) names it. -/
 theorem xor_machine_ret {units : List (Opts × Ast.Program)} {E : EnvSpec} {L : Link.Linked}
-    {st : Link.Linked.Stack} {s₀ : MachineState} (hG : ImageGuarantee units E L st s₀ xSpecs) :
-    ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
+    {st : Link.Linked.Stack} {s₀ : MachineState} {foreign : List Link.Component}
+    (hG : ImageGuarantee units foreign E L st s₀ xSpecs) :
+    ∃ c₀, ImageStart units (srcAt Target.x86_64_linux units foreign) L s₀ c₀ ∧
       ∀ tp pc d lo top ops mid d', (∀ e ∈ mid, ∃ x accs, e = .mem x accs) →
-        Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀)
+        Behaves (Open.lts (Open.image L st (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))))) (Open.init s₀)
           (.term (tp ++ .callIn pc d lo top ops :: mid ++ [.retOut d'])) →
-        EnvViolatedBy units E L st c₀ (tp ++ .callIn pc d lo top ops :: mid ++ [.retOut d']) ∨
-        (∃ ts c stk m fa args ops' lo' top', Chop (abiRel Target.x86_64_linux units L st) tp ts ∧
-          Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ ts c ∧
-          abiRel Target.x86_64_linux units L st (.callIn pc d lo top ops) [.callIn fa args ops' lo' top'] ∧
-          c.1 = .wait stk m ∧ stk ≠ [] ∧ ¬ SymAddr (srcOf Target.x86_64_linux units) E m ops' xSym fa) ∨
+        EnvViolatedBy units foreign E L st c₀ (tp ++ .callIn pc d lo top ops :: mid ++ [.retOut d']) ∨
+        (∃ ts c stk m fa args ops' lo' top', Chop (abiRel (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) L st) tp ts ∧
+          Star (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ ts c ∧
+          abiRel (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) L st (.callIn pc d lo top ops) [.callIn fa args ops' lo' top'] ∧
+          c.1 = .wait stk m ∧ stk ≠ [] ∧ ¬ SymAddr (srcAt Target.x86_64_linux units foreign) E m ops' xSym fa) ∨
         ∃ w, Abi.ArgsInAt [.mk 64 w] d top ∧ Abi.RetAt (some (.mk 64 (w ^^^ xorConst))) d' := by
   obtain ⟨c₀, hs, -, hcall⟩ := hG
   refine ⟨c₀, hs, fun tp pc d lo top ops mid d' hmid hbt => ?_⟩
@@ -314,7 +321,7 @@ theorem xor_machine_ret {units : List (Opts × Ast.Program)} {E : EnvSpec} {L : 
     ⟨tr, hb, tt, ts, h1, h2, h3⟩ | ⟨ts, c, stk, m, fa, args, ops', lo', top', bt', bs, hch, hst, hc, hR, hT, htop, hbt',
       hbs, hbsp, hperm⟩
   · exact .inl ⟨tr, hb, tt, ts, h1.trans ⟨mid ++ [.retOut d'], by simp⟩, h2, h3⟩
-  by_cases hsa : SymAddr (srcOf Target.x86_64_linux units) E m ops' xSym fa
+  by_cases hsa : SymAddr (srcAt Target.x86_64_linux units foreign) E m ops' xSym fa
   case neg =>
     by_cases hstk : stk = []
     · obtain ⟨sym, spec, hsp, hsa'⟩ := htop hstk
@@ -360,7 +367,7 @@ theorem xor_machine_ret {units : List (Opts × Ast.Program)} {E : EnvSpec} {L : 
                 simp only at hc
                 subst hc
                 rename_i s'
-                have hstar' : Star (C.openLTS (srcOf Target.x86_64_linux units) E) (.wait stk m, lg)
+                have hstar' : Star (C.openLTS (srcAt Target.x86_64_linux units foreign) E) (.wait stk m, lg)
                     (.callIn fa args ops' lo' top' :: tm ++ [.retOut v sn]) s' := by simpa using hstar
                 have hw : ∃ stk' m', s'.1 = .wait stk' m' := by
                   simp only [C.openLTS] at hfin
@@ -604,11 +611,11 @@ reaches a violation after a trace that is a prefix of a chop of a prefix
 of it (the matched call in, `Abi.ArgsInAt`, whatever arguments the
 registers hold, the uncovered one, or nothing). And the entry names `lffi_xor` (`symAddr`). -/
 theorem case_A_unavailable (L : Link.Linked) (st : Link.Linked.Stack) (d : MachineData) (lo top : Nat) :
-    ¬ EnvViolatedBy xus EnvSpec.any L st (.wait [] m0, []) [.callIn 64 d lo top []] ∧
+    ¬ EnvViolatedBy xus [] EnvSpec.any L st (.wait [] m0, []) [.callIn 64 d lo top []] ∧
       SymAddr LX EnvSpec.any m0 [] xSym 64 := by
   refine ⟨?_, symAddr⟩
   rintro ⟨tr, hb, tt, ts, htt, hch, htr⟩
-  rw [show srcOf Target.x86_64_linux xus = LX from srcOf_xus] at hb
+  rw [srcAt_xus] at hb
   obtain ⟨c, hstar, hbad⟩ : ∃ c, Star (C.openLTS LX EnvSpec.any) (.wait [] m0, []) tr c ∧ c.1 = .envWrong := by
     cases hb with
     | envBad hs he =>
@@ -653,17 +660,17 @@ environment's violation, also as a strict prefix of a longer machine
 trace (`rest`). -/
 theorem case_A_available (A : Nat → Prop) (L : Link.Linked) (st : Link.Linked.Stack) (d : MachineData)
     (lo top : Nat) (w : BitVec 64) (ha : Abi.ArgsInAt [.mk 64 w] d top) (rest : List Abi.X64Event) :
-    EnvViolatedBy xus (denyE A) L st (.wait [] m0, []) (.callIn 64 d lo top [] :: rest) := by
+    EnvViolatedBy xus [] (denyE A) L st (.wait [] m0, []) (.callIn 64 d lo top [] :: rest) := by
   have hstep : Step SX (denyE A) [] (.wait [] m0) (some (.callIn 64 [.mk 64 w] [] lo (Abi.inWitness d)))
       .envWrong := by
-    rw [show SX = LX from srcOf_xus]
+    rw [show SX = LX from srcAt_xus]
     obtain ⟨u₀, d₀, b₀, -, hsym⟩ := symAddr
     obtain ⟨ht, -⟩ := hsym m0 .nil
     obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht
     exact .envBad (.inr ⟨m0, .nil, .inr ⟨0, xF, xBody, ht, by decide, rfl⟩, .inl id⟩)
   have hs1 : (C.openLTS SX (denyE A)).step (.wait [] m0, []) (some (.callIn 64 [.mk 64 w] [] lo (Abi.inWitness d)))
       (.envWrong, [.callIn 64 [.mk 64 w] [] lo (Abi.inWitness d)]) := ⟨hstep, rfl⟩
-  have hR : abiRel Target.x86_64_linux xus L st (.callIn 64 d lo top [])
+  have hR : abiRel (Open.ifaceOf SX (xus.map (·.1.unitTag))) L st (.callIn 64 d lo top [])
       [.callIn 64 [.mk 64 w] [] lo (Abi.inWitness d)] := Abi.EvMatch.one ⟨rfl, rfl, ha, rfl, rfl⟩
   refine ⟨[.callIn 64 [.mk 64 w] [] lo (Abi.inWitness d)], .envBad (by simpa using Star.single hs1) (by trivial),
     [.callIn 64 d lo top []], [.callIn 64 [.mk 64 w] [] lo (Abi.inWitness d)], ⟨rest, rfl⟩,
@@ -675,12 +682,12 @@ proofs, the invariant at every pinned startup memory, `EnvKeeps` and
 `EntriesSpecified`. -/
 theorem from_premises (A : Nat → Prop) (L : Link.Linked) (s₀ : MachineState) :
     (∀ sym spec, xSpecs sym = some spec → C.CImplementsFrom SX (denyE A) Mem.EnvClosed sym spec) ∧
-      (∀ m, C.InitMem SX m → ImageMem Target.x86_64_linux xus L s₀ m →
-        (pin Target.x86_64_linux xus L m).EnvClosed) ∧
-      EnvKeeps xus (denyE A) L s₀ Mem.EnvClosed ∧ EntriesSpecified xus (denyE A) L s₀ xSpecs := by
+      (∀ m, C.InitMem SX m → ImageMem xus SX L s₀ m →
+        (pin xus SX L m).EnvClosed) ∧
+      EnvKeeps xus [] (denyE A) L s₀ Mem.EnvClosed ∧ EntriesSpecified xus [] (denyE A) L s₀ xSpecs := by
   refine ⟨(source_premises A L s₀).1, fun m hI _ => ?_, ?_, ?_⟩
   · exact Proof.CallSpec.startupEstablishes_envClosed SX m hI (by
-      rw [show SX = LX from srcOf_xus] at hI ⊢; exact startupOK_LX _)
+      rw [show SX = LX from srcAt_xus] at hI ⊢; exact startupOK_LX _)
   · intro c₀ stk m log hs hst _
     obtain rfl := reach_wait hs hst rfl
     refine ⟨fun ev c' hstep stk' m' hw => ?_, by rintro fa args ops lo top m₁ ⟨m₂, -, hok⟩ -; exact (hok : False).elim⟩
@@ -693,3 +700,187 @@ theorem from_premises (A : Nat → Prop) (L : Link.Linked) (s₀ : MachineState)
 end CaseA
 
 end VerifiedCC.ImageGuaranteeTests
+
+/-! ## The restated definitions against main's (Q7 re-merge onto #1350)
+
+`OldImage` copies, verbatim apart from the `OldImage.` prefixes, the
+definitions of `VerifiedCCSpec/ImageGuarantee.lean` and the statement
+helpers of `VerifiedCCSpec/Correctness.lean` they read, as they were on
+main at 75cfb19f1, before the source the statements read became
+`srcAt`. For units with no common definition, at every foreign set, each
+restated definition is the old one (`srcAt_eq_srcOf`), so none is weaker. -/
+
+namespace VerifiedCC.Main.OldImage
+
+open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
+
+def ifaceOf (T : Target) (units : List (Opts × Ast.Program)) : Open.Iface :=
+  Open.ifaceOf (srcOf T units) (units.map (·.1.unitTag))
+
+def ImageMem (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
+  m.next = (srcOf T units).statics.length ∧
+  (∀ b s blk a, (srcOf T units).statics[b]? = some s → m.blocks b = some blk → blk.addr = some a →
+    ∃ l, imageLabel units s = some l ∧ Open.addrNat L l = some a) ∧
+  (∀ b s blk, (srcOf T units).syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
+    ∀ i, i < blk.size → ∃ l a w, imageLabel units s = some l ∧ Open.addrNat L l = some a ∧
+      X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)
+
+def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : List C.PlaceCon :=
+  (srcOf T units).statics.zipIdx.filterMap fun (s, b) => do
+    let a ← Open.addrNat L (← imageLabel units s)
+    pure ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩
+
+def pin (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
+  { m with constraints := OldImage.pins T units L ++ m.constraints }
+
+def ImageStart (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)
+    (c : C.State × List C.Event) : Prop :=
+  (srcOf T units).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (srcOf T units) m ∧ OldImage.ImageMem T units L s₀ m ∧
+    ((C.StartupOK (srcOf T units) (OldImage.pin T units L m) ∧ c.1 = .wait [] (OldImage.pin T units L m)) ∨
+      (¬ C.StartupOK (srcOf T units) (OldImage.pin T units L m) ∧ c.1 = .wrong))
+
+def abiCtx (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (st : Link.Linked.Stack) : Abi.Ctx :=
+  { addr := Open.addrNat L, volRanges := Open.volRangesOf L st (OldImage.ifaceOf T units) }
+
+def abiRel (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (st : Link.Linked.Stack) :
+    Abi.X64Event → List C.Event → Prop :=
+  Abi.EvMatch (OldImage.abiCtx T units L st)
+
+def EnvViolatedBy (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (st : Link.Linked.Stack)
+    (c₀ : C.State × List C.Event) (tq : List Abi.X64Event) : Prop :=
+  ∃ tr, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ (.envBad tr) ∧
+    ∃ tt ts, tt <+: tq ∧ Chop (OldImage.abiRel Target.x86_64_linux units L st) tt ts ∧ tr <+: ts
+
+def ImageGuarantee (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (st : Link.Linked.Stack)
+    (s₀ : MachineState) (specs : C.Sym → Option C.CallSpec) : Prop :=
+  ∃ c₀, OldImage.ImageStart Target.x86_64_linux units L s₀ c₀ ∧
+    (∀ bt, Behaves (Open.lts (Open.image L st (OldImage.ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
+      ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ bs ∧
+        PermitsBy (OldImage.abiRel Target.x86_64_linux units L st) bt bs) ∧
+    ∀ bt, Behaves (Open.lts (Open.image L st (OldImage.ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
+      ∀ tp pc d lo top ops, bt.HasPrefix (tp ++ [.callIn pc d lo top ops]) →
+        OldImage.EnvViolatedBy units E L st c₀ (tp ++ [.callIn pc d lo top ops]) ∨
+        ∃ ts c stk m fa args ops' lo' top' bt' bs,
+          Chop (OldImage.abiRel Target.x86_64_linux units L st) tp ts ∧
+          Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ ts c ∧ c.1 = .wait stk m ∧
+          OldImage.abiRel Target.x86_64_linux units L st (.callIn pc d lo top ops) [.callIn fa args ops' lo' top'] ∧
+          (∀ sym spec, specs sym = some spec → C.SymAddr (srcOf Target.x86_64_linux units) E m ops' sym fa →
+            C.CallInTotal (srcOf Target.x86_64_linux units) E spec stk m c.2 fa args ops' lo' top') ∧
+          (stk = [] → ∃ sym spec, specs sym = some spec ∧
+            C.SymAddr (srcOf Target.x86_64_linux units) E m ops' sym fa) ∧
+          bt = prependBeh tp bt' ∧
+          Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c bs ∧
+          bs.HasPrefix [.callIn fa args ops' lo' top'] ∧
+          PermitsBy (OldImage.abiRel Target.x86_64_linux units L st) bt' bs
+
+def StartupDefined (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) : Prop :=
+  ∀ m, C.InitMem (srcOf Target.x86_64_linux units) m → OldImage.ImageMem Target.x86_64_linux units L s₀ m →
+    C.StartupOK (srcOf Target.x86_64_linux units) (OldImage.pin Target.x86_64_linux units L m)
+
+def PermittedCallIn (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
+    (stk : List C.Frame) (m : C.Mem) (log : List C.Event) (fa : Nat) (args : List C.AbiVal) (ops : List C.EnvOp)
+    (lo top : Nat) : Prop :=
+  ∃ c₀, OldImage.ImageStart Target.x86_64_linux units L s₀ c₀ ∧
+    Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ log (.wait stk m, log) ∧ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧
+      C.ContractOK (srcOf Target.x86_64_linux units) E log m₁ stk (.callIn fa args ops lo top)
+
+def Admits (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
+    (specs : C.Sym → Option C.CallSpec) : Prop :=
+  ∀ stk m log fa args ops lo top, OldImage.PermittedCallIn units E L s₀ stk m log fa args ops lo top →
+    (∀ sym spec, specs sym = some spec → C.SymAddr (srcOf Target.x86_64_linux units) E m ops sym fa →
+      spec.pre ⟨C.Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ ∧
+        C.CallAdmits (srcOf Target.x86_64_linux units) E m fa args ops) ∧
+    (stk = [] → ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcOf Target.x86_64_linux units) E m ops sym fa)
+
+def NoEnvPlaceUB (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState) : Prop :=
+  ∀ c₀ t c l c', OldImage.ImageStart Target.x86_64_linux units L s₀ c₀ →
+    Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ t c →
+    (C.openLTS (srcOf Target.x86_64_linux units) E).step c l c' →
+    (C.openLTS (srcOf Target.x86_64_linux units) E).ub c' → ¬ C.EnvPlaceStep E c l
+
+def EnvKeeps (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
+    (Inv : C.Mem → Prop) : Prop :=
+  ∀ c₀ stk m log, OldImage.ImageStart Target.x86_64_linux units L s₀ c₀ →
+    Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ log (.wait stk m, log) → Inv m →
+    (∀ ev c', (C.openLTS (srcOf Target.x86_64_linux units) E).step (.wait stk m, log) (some ev) c' →
+      ∀ stk' m', c'.1 = .wait stk' m' → Inv m') ∧
+    ∀ fa args ops lo top m₁,
+      (∃ m₂, m.EnvOps (E.area log) ops m₂ ∧
+        C.ContractOK (srcOf Target.x86_64_linux units) E log m₂ stk (.callIn fa args ops lo top)) →
+      m.EnvOps (E.area log) ops m₁ → Inv m₁
+
+def EntriesSpecified (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
+    (specs : C.Sym → Option C.CallSpec) : Prop :=
+  ∀ stk m log fa args ops lo top, OldImage.PermittedCallIn units E L s₀ stk m log fa args ops lo top →
+    ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcOf Target.x86_64_linux units) E m ops sym fa
+
+section Same
+
+variable {units : List (Opts × Ast.Program)} (foreign : List Link.Component)
+  (h : ∀ u ∈ units, ∀ g ∈ u.2.globals.toList, g.isCommonDef = false)
+include h
+
+theorem ifaceOf_same :
+    Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag)) =
+      OldImage.ifaceOf Target.x86_64_linux units := by
+  rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem imageStart_same (L : Link.Linked) (s₀ : MachineState) (c : C.State × List C.Event) :
+    Main.ImageStart units (srcAt Target.x86_64_linux units foreign) L s₀ c ↔
+      OldImage.ImageStart Target.x86_64_linux units L s₀ c := by
+  rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem imageMem_same (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) :
+    Main.ImageMem units (srcAt Target.x86_64_linux units foreign) L s₀ m ↔
+      OldImage.ImageMem Target.x86_64_linux units L s₀ m := by
+  rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem pin_same (L : Link.Linked) (m : C.Mem) :
+    Main.pin units (srcAt Target.x86_64_linux units foreign) L m = OldImage.pin Target.x86_64_linux units L m := by
+  rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem abiRel_same (L : Link.Linked) (st : Link.Linked.Stack) :
+    Main.abiRel (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) L st =
+      OldImage.abiRel Target.x86_64_linux units L st := by
+  rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem envViolatedBy_same (E : C.EnvSpec) (L : Link.Linked) (st : Link.Linked.Stack)
+    (c₀ : C.State × List C.Event) (tq : List Abi.X64Event) :
+    Main.EnvViolatedBy units foreign E L st c₀ tq ↔ OldImage.EnvViolatedBy units E L st c₀ tq := by
+  unfold Main.EnvViolatedBy; rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem imageGuarantee_same (E : C.EnvSpec) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState)
+    (specs : C.Sym → Option C.CallSpec) :
+    Main.ImageGuarantee units foreign E L st s₀ specs ↔ OldImage.ImageGuarantee units E L st s₀ specs := by
+  unfold Main.ImageGuarantee Main.EnvViolatedBy; rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem startupDefined_same (L : Link.Linked) (s₀ : MachineState) :
+    Main.StartupDefined units foreign L s₀ ↔ OldImage.StartupDefined units L s₀ := by
+  unfold Main.StartupDefined; rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem permittedCallIn_same (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState) (stk : List C.Frame)
+    (m : C.Mem) (log : List C.Event) (fa : Nat) (args : List C.AbiVal) (ops : List C.EnvOp) (lo top : Nat) :
+    Main.PermittedCallIn units foreign E L s₀ stk m log fa args ops lo top ↔
+      OldImage.PermittedCallIn units E L s₀ stk m log fa args ops lo top := by
+  unfold Main.PermittedCallIn; rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem admits_same (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState) (specs : C.Sym → Option C.CallSpec) :
+    Main.Admits units foreign E L s₀ specs ↔ OldImage.Admits units E L s₀ specs := by
+  unfold Main.Admits Main.PermittedCallIn; rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem noEnvPlaceUB_same (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState) :
+    Main.NoEnvPlaceUB units foreign E L s₀ ↔ OldImage.NoEnvPlaceUB units E L s₀ := by
+  unfold Main.NoEnvPlaceUB; rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem envKeeps_same (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState) (Inv : C.Mem → Prop) :
+    Main.EnvKeeps units foreign E L s₀ Inv ↔ OldImage.EnvKeeps units E L s₀ Inv := by
+  unfold Main.EnvKeeps; rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+theorem entriesSpecified_same (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
+    (specs : C.Sym → Option C.CallSpec) :
+    Main.EntriesSpecified units foreign E L s₀ specs ↔ OldImage.EntriesSpecified units E L s₀ specs := by
+  unfold Main.EntriesSpecified Main.PermittedCallIn; rw [(srcAt_eq_srcOf foreign h).2]; rfl
+
+end Same
+
+end VerifiedCC.Main.OldImage
