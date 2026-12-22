@@ -4046,6 +4046,18 @@ Deferred:
 - The full fixture list per row of section 4, and the mutants.
 - The instrumented intake pass of the corpus gate (section 10.3).
 
+Precondition before any PR makes a non-`whole` `PtrSub` reachable (the
+switch-on PRs of S2a, P5 and P6; coordinator, 22 Dec): every rule that
+compares or encodes `Ptr` values must be shown not to depend on the sub.
+That means `==` and `!=` (`Mem.PtrEq`, `Mem.observe`), relational comparison,
+pointer-to-integer conversion, the pointer bytes stored in memory
+(`AByte.frag`, `encode`, `wholePtr`, `Decode.ptrInts`), `memcmp`, and any
+use of `Ptr`'s derived `DecidableEq` or `=`.
+For each one, either the rule reads the location only (`Ptr.loc`), or the
+dependence is the intended one (`wholePtr`'s common sub). In P1 every
+reachable sub is `.whole`, so `Ptr`'s equality is equality of locations
+there, and the precondition becomes binding with P5.
+
 Open, each a later decision, not part of this design's PRs:
 - Object size and the checking contracts: #1066, with #1049 and the
   fortify-only aborts of ruling R4.
