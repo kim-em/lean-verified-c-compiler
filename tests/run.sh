@@ -4969,6 +4969,15 @@ if ! gcc -c "$o/envdef.c" -o "$o/envdef.o"; then
 elif "$cc" -fvcc-require-image-check "$o/env.c" "$o/envdef.o" -o "$o/env" 2>"$o/env.err" && { "$o/env"; [ $? -eq 2 ]; }; then
   pass "extern arrays of unknown size: a used 'a' that only gcc's object defines takes that symbol's extent and reads a[1], under -fvcc-require-image-check"
 else fail "extern arrays of unknown size: env.c with gcc's envdef.o must build and exit 2: $(head -3 "$o/env.err")"; fi
+# Beside another unit's GNU zero-length declaration `extern int a[0];`
+# (C17 6.7.6.2p1 asks a positive size), the used 'a' has no block holding
+# an element, and the link check refuses it (C.Linked.WF.elemDiv).
+printf 'extern int a[0];\n' > "$o/zero.c"
+if "$cc" -fvcc-require-image-check "$o/env.c" "$o/zero.c" "$o/envdef.o" -o "$o/zero" 2>"$o/zero.err"; then
+  fail "extern arrays of unknown size: a used 'a' beside 'extern int a[0];' must be refused"
+elif grep -qF "or one of those sizes is zero (a model restriction: C.Linked.WF.elemDiv" "$o/zero.err" && [ ! -e "$o/zero" ]; then
+  pass "extern arrays of unknown size: a used 'a' beside another unit's 'extern int a[0];' is refused (C.Linked.WF.elemDiv)"
+else fail "extern arrays of unknown size: a used 'a' beside 'extern int a[0];': $(head -3 "$o/zero.err")"; fi
 # A same-unit forward declaration of an internal array of unknown size
 # (musl's towctrans.c, `static const unsigned char tab[];`, then its
 # definition): a tentative definition of incomplete type with internal
