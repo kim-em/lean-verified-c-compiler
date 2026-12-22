@@ -47,7 +47,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Pro
 
 /-- **The target's step from a combined redex between its load and
 store.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas S K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
@@ -68,7 +68,7 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E l
   | instr hs =>
     rcases hstep.1 _ _ hs with ⟨hr, hH'⟩ | ⟨hr, v, fp, mC', hred, hmC, hv, hrb, hle, hag⟩ | hwr
     · refine .inl (.inr ⟨meas .skip K, _, .inr ⟨.refl _, by omega⟩, .inl ?_⟩)
-      refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok⟩ hX hV (.inr ⟨n, rest ++ tail₀, r, n', tail,
+      refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok, hA.va⟩ hX hV (.inr ⟨n, rest ++ tail₀, r, n', tail,
         ⟨Kc, hd, ρ₀, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hH', hctx⟩, hcfg, ?_⟩) (Nat.le_refl _) hstk hdc
       rw [hcfg2]; exact hfull
     · subst hr
@@ -77,7 +77,7 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E l
       rcases hs₁.plus (E := E) (c := c) (k := k) (stk := stk) (log := log) with
         hp | hb
       · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
-        refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok⟩ hX hV (.inl ⟨.inl ⟨n, [] ++ tail₀, r, n', tail, hmr, by rw [hcfg], ?_⟩, hmC⟩)
+        refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok, hA.va⟩ hX hV (.inl ⟨.inl ⟨n, [] ++ tail₀, r, n', tail, hmr, by rw [hcfg], ?_⟩, hmC⟩)
           (Nat.le_refl _) hstk hdc
         rw [hcfg2]; exact hfull
       · exact .inl (.inl hb)

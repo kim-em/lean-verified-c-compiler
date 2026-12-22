@@ -23,7 +23,7 @@ The facts the simulation of `C.CallStep.internalVa` by `Lc`'s
   compatible with a prototyped variadic one is prototyped and variadic,
   with as many parameters (`C.funCompatIn`);
 * `mapM_append_some`, `sigOf?_prefix`, `call_sigFits_va`,
-  `typed_params_length`, `callDefOK_va`, `callTarget_va`, `vaTys_eq`, `func_va_some`,
+  `typed_params_length`, `callTarget_va`, `vaTys_eq`, `func_va_some`,
   the call's signature fits the definition's lowering
   (`IR.SigFits`), its trailing types are the ones C lays out, and the
   lowering records C's offsets past the named parameters;
@@ -383,28 +383,51 @@ theorem typed_params_length {fl : Bool} {P : Program} {d : FunctionDecl} {body :
     simp only [Typed.func, Bool.and_eq_true, beq_iff_eq] at ht
     simpa using congrArg List.length ht.1.1.1.1.1.1.1.2
 
-/-- **A direct call of a variadic definition** is into one with a
-prototype: `Slice.callType` is never variadic (`callType_variadic`), so
-the alternative of `Slice.CallDefOK` that enters the definition at it
-does not apply to a variadic one. -/
-theorem callDefOK_va {d : FunctionDecl} {fty : FunType} {cargs : Array Expr} (h : Frontend.Slice.CallDefOK d fty cargs)
-    (hv : d.type.variadic = true) : d.type.prototyped = true := by
-  rcases h with ⟨hp, -⟩ | ⟨b, -, hc⟩
-  · exact hp
-  · have := VerifiedCC.Proof.Common.funCompat_variadic hc (by simp) (by simp)
-    simp [hv] at this
+/-- **A variadic definition has a prototype**: a variadic definition
+`Typed.func` accepts has one (`Typed.func_variadicProto`), whatever call
+reaches it. -/
+theorem callTarget_va {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (htf : Typed.func T P d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true :=
+  Typed.func_variadicProto htf hv
 
-/-- **A call into a variadic definition is into one with a prototype**,
-whichever way the call reaches it (`Slice.CallDefOK`, or through a
-prototype into an old-style one): a variadic definition `Typed.func`
-accepts has one (`Typed.func_variadicProto`). -/
-theorem callTarget_va {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
-    {cargs : Array Expr}
-    (h : Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true))
-    (htf : Typed.func T P d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
-  rcases h with h | -
-  · exact callDefOK_va h hv
-  · exact Typed.func_variadicProto htf hv
+/-- **The signature of a call with no argument through a type without a
+prototype** (`Slice.NoArgCall`: `T f();` called as `f()`, lowered at
+`T (void)`, `Slice.callType_noArg`) is the definition's it reaches, when
+C's check of the arguments (`C.ArgsOK`, C17 6.5.2.2p6) gives the
+definition no parameter: the definition is entered at a type with no
+parameter (`typed_params_length`), whose result is compatible with the
+call's (`Common.funCompatIn_retOnly`), so both are their results alone
+(`Common.retOnly`), which lower alike. -/
+theorem call_sig_noArg {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (htf : Typed.func Target.x86_64_linux P d body fl = true)
+    (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
+    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
+    (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
+    fn.sig = sig := by
+  obtain ⟨-, hfs, -⟩ := func_inv hf
+  have hdp : (Frontend.Slice.defType d body).params = [] := by
+    have := typed_params_length htf
+    rw [hb] at this
+    exact List.eq_nil_of_length_eq_zero this.symm
+  rw [VerifiedCC.Proof.Common.sigOf?_retOnly_of_nil _ hdp] at hfs
+  have hr : VerifiedCC.Proof.Common.retOnly (Frontend.Slice.defType d body) = VerifiedCC.Proof.Common.retOnly d.type := by
+    simp only [VerifiedCC.Proof.Common.retOnly, Frontend.Slice.defType]; split <;> rfl
+  rw [hr] at hfs
+  rw [Frontend.Slice.callType_noArg hfp hfn hca] at hsig
+  obtain ⟨R, -, -, hc⟩ := hc
+  simp only [C.tyCompatIn] at hc
+  exact VerifiedCC.Proof.Common.sigOf?_compatIn Target.x86_64_linux (VerifiedCC.Proof.Common.funCompatIn_retOnly hc)
+    rfl rfl hfs hsig
+
+/-- The arguments a call passes to a definition that is not variadic
+agree with its parameters in number (`C.ArgsOK`): with no argument, it
+has none. -/
+theorem argsOK_nil_params {T : Target} {compat : CType → CType → Prop} {exc : Bool} {ps : List CType} {vs : List C.Val}
+    (h : C.ArgsOK T compat exc false [] ps vs) : ps = [] := by
+  cases h with
+  | nil => rfl
+  | extra hv => cases hv
 
 /-- **The trailing argument types** a call into a variadic definition
 records (`Sig.vaTys`, `vaTysOf`) are the ones C lays out: past the

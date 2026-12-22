@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 """tests/bench_workloads_test.py SCRATCH: the library workloads' table
 (bench/run.py LIBRARIES), the classics timed as they are
-(CLASSIC_WORKLOADS), the include guards, and the results files' source
+(CLASSIC_WORKLOADS) and bench-sized (CLASSIC_SIZED), the include guards, and the results files' source
 (bench/run.py source_info), without a compiler or the network
 (--host-note and bench/run-all.sh are tested in tests/bench-smoke.sh). Run by
 tests/bench-smoke.sh, which turns each "PASS: ..." or "FAIL: ..." line
@@ -177,6 +177,47 @@ tracked = {n: _hl.sha256(open(os.path.join(ROOT, "scripts", "tracker", "classics
            if os.path.isfile(os.path.join(ROOT, "scripts", "tracker", "classics", n + ".expected"))}
 check("classic workloads: the expected value is the sha256 of the tracker's expected output where it has one",
       sorted(tracked) == ["bytes", "gcdkr", "isqrt"] and all(exp[n] == v for n, v in tracked.items()))
+
+# --- The bench-sized classics (CLASSIC_SIZED): a build of the tracker's
+# source with the defines its size or repeat parameter takes, the row's own
+# build left as it was (programs.toml bench_sized; docs/BENCHMARKS.md).
+szd = [w for w in run.WORKLOADS if w["name"] in run.CLASSIC_SIZED]
+CL = "scripts/tracker/classics"
+
+
+def guarded(name, d):
+    """Whether the source of NAME tests the macro of define D with #ifndef
+    (a default it overrides) or #ifdef (code only the bench build has)."""
+    macro = d[2:].split("=")[0]
+    text = open(os.path.join(ROOT, CL, name + ".c"), encoding="utf-8").read()
+    return re.search(rf"(?m)^#if(?:n)?def {re.escape(macro)}$", text) is not None
+
+
+check("bench-sized classics: each its classic's source alone with its defines, outside the targets, fingerprinted "
+      "(with any input), with an expected value, its macros guarded in the source, and its row linked as "
+      "bench_sized with no bench",
+      len(szd) == len(run.CLASSIC_SIZED) == 24 and [w["name"] for w in szd] == list(run.CLASSIC_SIZED)
+      and not set(run.CLASSIC_SIZED) & set(run.CLASSIC_WORKLOADS)
+      and all(w["suite"] == "Classics" and w["record"] == "repo" and w["targets"] is False
+              and w["srcs"] == [("repo", f"{CL}/{w['name']}.c")] and w["defs"] == run.CLASSIC_SIZED[w["name"]]
+              and (w["defs"] or "stdin" in w) and all(guarded(w["name"], d) for d in w["defs"])
+              and w["args"] == run.CLASSIC_SIZED_ARGS.get(w["name"], []) and w["check"] == dict(value="sha256")
+              and f"{CL}/{w['name']}.c" in run.REPO_INPUTS
+              and all(w["stdin"]["file"][1] in run.REPO_INPUTS for _ in [0] if "stdin" in w)
+              and re.fullmatch(r"[0-9a-f]{64}", exp.get(w["name"], ""))
+              and re.search(rf'(?ms)^name = "{re.escape(w["name"])}"\n(?:(?!^\[\[program\]\]).)*?^bench_sized = '
+                            rf'\["{re.escape(w["name"])}"\]$', programs)
+              for w in szd)
+      and run.CLASSIC_STDIN == {"wc": dict(file=("repo", f"{CL}/wc.input"), repeat=90000)})
+# A guard that names no macro the source tests is refused.
+check("bench-sized classics: the guard check refuses a define the source does not test",
+      not guarded("sieve", "-DSIEVE_M=1") and guarded("sieve", "-DSIEVE_N=1"))
+# compared_inputs: a repository standard input is an input the tracker
+# compares two files on.
+check("bench-sized classics: wc's standard input is among the inputs its results are compared on",
+      f"{CL}/wc.input" in run.compared_inputs([w for w in szd if w["name"] == "wc"][0])
+      and f"{CL}/wc.input" not in run.compared_inputs(dict([w for w in szd if w["name"] == "wc"][0],
+                                                               stdin=dict(file=("repo", f"{CL}/other"), repeat=1))))
 
 # --- source_info: the checkout's commit and the workflow run.
 repo = os.path.join(SCRATCH, "src-repo")

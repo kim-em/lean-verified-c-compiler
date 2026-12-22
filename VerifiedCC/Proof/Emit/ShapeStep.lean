@@ -73,6 +73,22 @@ theorem ops_shape {I : Open.Image} {m : DataMem} {hp : Open.Heap} {ops : List Ve
     exact hH r (hsub hp hr) x h1 h2
   | output _ ih => exact ih
   | input _ ih => exact ih
+  | handoff _ _ ih => exact ih
+  | @loaderWrite m _ s off v _ _ _ p _ _ hm _ ih =>
+    generalize p.toBitVec.toNat + off = a at hm ih ⊢
+    refine ⟨SameDom.trans (fun k => ?_) ih.1, ih.2⟩
+    rw [Std.ExtHashMap.mem_insert]
+    constructor
+    · rintro (hk | hk)
+      · have hk : BitVec.ofNat 64 a = k := by simpa using hk
+        subst hk
+        have ha : a < 2 ^ 64 := by
+          unfold X64.byte at hm; split at hm
+          · assumption
+          · cases hm
+        rw [mem_iff_byte, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha]; exact hm
+      · exact hk
+    · exact Or.inr
 
 /-- The environment's unlisted changes keep the stack's shape: the guard,
 the stack and the last byte are not private, and the free stack keeps its
