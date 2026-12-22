@@ -291,7 +291,7 @@ theorem revealDead_grow {m m' : Mem} {p : Ptr} (h : Mem.RevealDead m p m') : Gro
   | known => exact Grow.refl m
   | none => exact Grow.refl m
   | other => exact Grow.refl m
-  | @fresh _ _ blk a hb _ hnone _ =>
+  | @fresh _ _ _ blk a hb _ hnone _ =>
     exact Grow.update_flags (addr' := some a) (e' := blk.exposed) (s' := blk.shared) hb (by simp [hnone]) id id
 
 theorem exposeFrags_grow {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFrags m bs m') : Grow m m' := by
