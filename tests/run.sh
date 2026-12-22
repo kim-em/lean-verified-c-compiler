@@ -779,12 +779,12 @@ int main(void) {
 #endif
 }
 EOF
-# cm_word OBJECT: the code-model field of its unit record (the ninth).
+# cm_word OBJECT: the code-model field of its unit record (the tenth).
 cm_word() {
   python3 -I - "$1" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-8\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-9\x00"):].split(b"\x00")[9].decode())
 PY
 }
 for m in -pie -no-pie; do
@@ -1814,7 +1814,7 @@ app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$
 if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], "rb").read())
-i = b.index(b"vcc-unit-8\x00")
+i = b.index(b"vcc-unit-9\x00")
 fs = bytes(b[i:]).split(b"\x00")
 j = i + sum(len(f) + 1 for f in fs[:5])
 assert len(fs[5]) == 16, fs[5]
@@ -2476,17 +2476,17 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   check_lv "--check-image from records replays each record at its level" ok "$lv/app01"
   check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   #   The published image's notes: a's (from a0.o) names O0 and b's,
-  #   written by the link that compiled it, O1 (field 9 of each
-  #   vcc-unit-8 descriptor; -O1 and -O2 select the same rules, so the
+  #   written by the link that compiled it, O1 (field 10 of each
+  #   vcc-unit-9 descriptor; -O1 and -O2 select the same rules, so the
   #   replay alone does not tell them apart).
   python3 -I -c 'import os, sys
 b = open(sys.argv[1], "rb").read()
 lv = {}
-i = b.find(b"vcc-unit-8\0")
+i = b.find(b"vcc-unit-9\0")
 while i >= 0:
     fs = b[i:].split(b"\0")
-    lv[os.path.basename(fs[1]).decode()] = fs[9].decode()
-    i = b.find(b"vcc-unit-8\0", i + 1)
+    lv[os.path.basename(fs[1]).decode()] = fs[10].decode()
+    i = b.find(b"vcc-unit-9\0", i + 1)
 assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
     && pass "level: the same-invocation link's notes name a at O0 and b at O1" \
     || fail "level: the same-invocation link's notes: $(tail -1 "$out/stage.err")"
@@ -2916,16 +2916,17 @@ assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
-assert fs[0] == b"vcc-unit-8" and fs[-1] == b"" and len(fs) - 1 == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])]), fs[:17]
-# vcc-unit-3: the fixed fields to the code model, then CPATH,
-# C_INCLUDE_PATH, the count and the counted arguments (no maps).
-fs = [b"vcc-unit-3"] + fs[1:9] + fs[14:17 + int(fs[16])] + [b""]
+assert fs[0] == b"vcc-unit-9" and fs[-1] == b"" and len(fs) - 1 == 19 + int(fs[17]) + 2 * int(fs[18 + int(fs[17])]), fs[:18]
+# vcc-unit-3: the fixed fields to the code model (without the
+# trailing-array level, field 7), then CPATH, C_INCLUDE_PATH, the count
+# and the counted arguments (no maps).
+fs = [b"vcc-unit-3"] + fs[1:7] + fs[8:10] + fs[15:18 + int(fs[17])] + [b""]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
 open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$2.s" "$2.v3.s" && as -o "$2" "$2.v3.s"
 }
-v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-8' (rebuild"
+v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-9' (rebuild"
 if v3s b.c "$sl/b3.o" && v3s unused.c "$sl/unused3.o" \
    && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
   rm -f "$sl/app-v3"
@@ -3127,7 +3128,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-8", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "", "", "", "2", "-o", sl + "/evil.dep", "0"]
+fs = ["vcc-unit-9", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "0", "", "0", "O0", "", "", "", "", "", "", "2", "-o", sl + "/evil.dep", "0"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):
@@ -6884,12 +6885,13 @@ desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-# (vcc-unit-8: the PIE level is field 8, the optimisation level field 9,
-# the visibility field 10, the stack-clash setting field 11, the debug
-# setting field 12, the compilation directory field 13, the count field
-# 16, then the arguments and the count of the debug prefix maps; Codex round 25
-# on PR #206, #424, #245, milestone 9 PR 7a, M11 D1b3a and D1b3b.)
-assert fs[0] == b"vcc-unit-8", fs[:1]
+# (vcc-unit-9: the trailing-array level is field 7, the PIE level field
+# 9, the optimisation level field 10, the visibility field 11, the
+# stack-clash setting field 12, the debug setting field 13, the
+# compilation directory field 14, the count field 17, then the arguments
+# and the count of the debug prefix maps; Codex round 25 on PR #206,
+# #424, #245, milestone 9 PR 7a, M11 D1b3a and D1b3b, S2a.)
+assert fs[0] == b"vcc-unit-9", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
 assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
@@ -6897,22 +6899,23 @@ assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
 # path, canonical path, directory and tag nonempty, -w empty or "w", and
 # the PIE level 0, 1 or 2.
 assert all(fs[i] for i in (1, 2, 3, 4)), fs[1:5]
-assert fs[7] in (b"", b"w"), fs[7]
-assert fs[8] in (b"0", b"1", b"2"), fs[8]
+assert fs[7] == b"0", fs[7]  # compiled without -fstrict-flex-arrays
+assert fs[8] in (b"", b"w"), fs[8]
+assert fs[9] in (b"0", b"1", b"2"), fs[9]
 # A compile with no level is at -O0 (the default level).
-assert fs[9] == b"O0", fs[9]
-assert fs[10] == b"", fs[10]  # compiled without -fvisibility=hidden
-assert fs[11] == b"", fs[11]  # compiled without -fstack-clash-protection
-assert fs[12] == b"", fs[12]  # compiled without -g
-assert fs[13] == b"", fs[13]  # so with no compilation directory
+assert fs[10] == b"O0", fs[10]
+assert fs[11] == b"", fs[11]  # compiled without -fvisibility=hidden
+assert fs[12] == b"", fs[12]  # compiled without -fstack-clash-protection
+assert fs[13] == b"", fs[13]  # compiled without -g
+assert fs[14] == b"", fs[14]  # so with no compilation directory
 assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
-assert fs[16] == b"0" and fs[17] == b"0" and len(fs) == 18, fs[16:]
+assert fs[17] == b"0" and fs[18] == b"0" and len(fs) == 19, fs[17:]
 # The whole tag: the label of the static fib of the fixture is TAG.fib
 # (Codex round 47 on PR #206).
 assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
-assert len(fs) >= 18 and len(fs) == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])]), fs
+assert len(fs) >= 19 and len(fs) == 19 + int(fs[17]) + 2 * int(fs[18 + int(fs[17])]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
 h = 0xcbf29ce484222325
@@ -9067,9 +9070,9 @@ EOF
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
   elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
   # The exact set's two code-generation settings together: the note
-  # records the PIC level and the hidden visibility (vcc-unit-8: fields 8
-  # and 10), and the external definitions are hidden.
-  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-8\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
+  # records the PIC level and the hidden visibility (vcc-unit-9: fields 9
+  # and 11), and the external definitions are hidden.
+  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-9\x00"):].split(b"\x00"); sys.exit(0 if fs[9] == b"pic2" and fs[11] == b"hidden" else 1)' "$fxo" \
        || ! LC_ALL=C readelf -sW "$fxo" > "$lk/fx.syms" \
        || ! awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/fx.syms" | sort > "$lk/fx.vis" \
        || [ "$(cat "$lk/fx.vis")" != "$(printf 'vcc_lake_add GLOBAL HIDDEN\nvcc_lake_dot GLOBAL HIDDEN')" ]; then

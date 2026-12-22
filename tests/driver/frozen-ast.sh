@@ -350,12 +350,12 @@ mkpkg ol; printf 'long at(long *p, long i) { return p[i]; }\n' >> ol/src/m.c
 if fixture ol fol && frozen ol fol pkg ol1.o -fPIE -O1 > ol.log 2>&1 && frozen ol fol pkg ol0.o -fPIE > ol0.log 2>&1 \
    && [ "$(member ol1.o.vcc.json config.codegen.optLevel)" = O1 ] && [ "$(member ol0.o.vcc.json config.codegen.optLevel)" = O0 ] \
    && [ "$(member ol1.o.vcc.json object.asmSha256)" != "$(member ol0.o.vcc.json object.asmSha256)" ] \
-   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 6 ] \
+   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 7 ] \
    && [ "$(member ol1.o.vcc.json config.codegen.debugLevel)" = 0 ] && [ "$(member ol1.o.vcc.json config.codegen.dwarfVersion)" = 0 ] \
    && [ "$(member ol1.o.vcc.json config.codegen.debugPrefixMap)" = "[]" ] \
    && LC_ALL=C objdump -d ol1.o | has 'lea .*,8),' && ! LC_ALL=C objdump -d ol0.o | has ',8),' \
    && "$cc" --check-ast-record=ol1.o.vcc.json ol1.o > olk.log 2>&1 && has "matches" < olk.log; then
-  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 (debug level 0, DWARF version 0, no prefix maps) in a version-6 record, and its check replays it to the same assembly"
+  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 (debug level 0, DWARF version 0, no prefix maps) in a version-7 record, and its check replays it to the same assembly"
 else fail "settings: -O1 frozen compile: $(cat fol.fx.log ol.log ol0.log olk.log 2>/dev/null | tail -2)"; fi
 # A frozen compile has no debug setting: its record edited to level 1 at
 # DWARF 5 (a valid pair for a source unit) is refused, though the
@@ -930,6 +930,14 @@ gate 'r["producer"]["executableSha256"]="g"*64' g17.json "version and a digest" 
 # The frozen replay's profile.
 gate 'r["config"]["profile"]["overflow"]="wrapping"' g18.json "profile is not one this lean-cc compiles under" "a frozen record with an unsupported profile"
 gate 'r["config"]["profile"]["std"]="c99"' g19.json "another edition of C than its manifest's dialect" "a frozen record whose profile's edition is not its manifest dialect's"
+# Its trailing-array level (S2a): a frozen unit is compiled at level 0
+# (its manifest has no level yet, and an absent one means 0), so a record
+# at level 3 is refused by name, and one without the level or at level 4
+# as no profile; a frozen record names level 0.
+gate 'r["config"]["profile"]["flexArrays"]=3' g19f.json "but a frozen unit is compiled at level 0: its manifest has no trailing-array field yet" "a frozen record at trailing-array level 3"
+gate 'del r["config"]["profile"]["flexArrays"]' g19g.json "profile is not one this lean-cc compiles under" "a frozen record with no trailing-array level"
+gate 'r["config"]["profile"]["flexArrays"]=4' g19h.json "profile is not one this lean-cc compiles under" "a frozen record at trailing-array level 4"
+[ "$(member a.o.vcc.json config.profile.flexArrays)" = 0 ] && pass "record: a frozen record's trailing-array level is 0" || fail "record: frozen trailing-array level"
 # The object's note: none, two, and each of its tag, hash, namespace,
 # root and path changed alone in the object (its PIE level is tested by
 # the record's, above, and its format word by the frozen reader's guards,
@@ -1015,6 +1023,16 @@ C
 "$cc" -pie main.c a.o -o linked -fvcc-frozen-record=a.o.vcc.json > l1b.log 2>&1 && ./linked && ! has "was not run" < l1b.log \
   && LC_ALL=C readelf -h linked | has -E 'Type: +DYN' \
   && pass "link: a hosted PIE link of a frozen object (-fPIE) and a C source is checked, from its AST record" || fail "link: with the record: $(tail -2 l1b.log)"
+# The trailing-array level across the link (C.Linked.WF.flexLevel, S2a):
+# the frozen unit, replayed from its AST record, is at level 0, so a C
+# source compiled at level 3 beside it is refused at the link, though
+# each unit passes its own checks; at level 0 (above) the link is checked.
+"$cc" -pie -fstrict-flex-arrays=3 main.c a.o -o linked3 -fvcc-frozen-record=a.o.vcc.json > l1f.log 2>&1 \
+  && fail "link: a level-3 source beside a level-0 frozen unit linked" \
+  || { has "the C units do not link: the units are compiled at different trailing-array levels (-fstrict-flex-arrays)" < l1f.log \
+       && has "(C.Linked.WF.flexLevel)" < l1f.log && [ ! -e linked3 ] \
+       && pass "link: a level-3 C source beside a level-0 frozen unit (replayed from its AST record) is refused" \
+       || fail "link: mixed trailing-array levels: $(tail -2 l1f.log)"; }
 # Its time report records both compilations: the C source, and the frozen
 # unit's replay from its AST record (docs/DRIVER.md, `--time-report`).
 rm -f tr.jsonl

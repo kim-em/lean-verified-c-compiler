@@ -241,6 +241,10 @@ theorem linked_wf : (linked o).WF where
     intro s hs d hd hc
     rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact absurd hc (by decide)
   noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
+  flexLevel := by
+    intro u hu u' hu'
+    simp only [linked_units, List.length_singleton, Nat.lt_one_iff] at hu hu'
+    subst hu hu'; rfl
 
 theorem blocks_eq : (linked o).syms.length + (linked o).strs.length = 7 := by rw [linked_syms, linked_strs]; rfl
 

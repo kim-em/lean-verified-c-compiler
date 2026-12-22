@@ -406,7 +406,7 @@ def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String)
   let cwd ← if !path.startsWith "/" || relativeIn o.cppArgs.toList || envRelative then
       (·.toString) <$> IO.currentDir else pure "/"
   pure { path, canonical := ← canonical path, cwd, tag,
-         hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
+         hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "", flexArrays := o.cProfile.flexArrays,
          noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, pic := o.picLevel, hidden := o.codegen.hidden,
          stackClash := o.codegen.stackClashProtection, level,
          debugLevel := o.codegen.debugLevel, dwarfVersion := if o.codegen.debugLines then o.codegen.dwarfVersionOf else 0,
@@ -528,13 +528,15 @@ def resolveHostCC (cc : String) : IO String := do
   -- review).
   return abs r.stdout
 /-- The driver options of the record `r`: its preprocessor arguments, its
-dialect (and so the edition of its profile, `Options.withStd`), `-w`,
+dialect (and so the edition of its profile, `Options.withStd`), its
+profile's trailing-array level (`Profile.flexArrays`), `-w`,
 its PIE and PIC levels, and its stack-clash setting, under which the
 replay re-checks the dynamic-allocation gate (`dynAllocGate`). -/
 def replayDriverOptions (r : UnitRecord.Record) : Options :=
   ({ cppArgs := r.cppArgs.toArray,
      cppFlags := if r.noWarnings then #["-w"] else #[],
      codegen := { pie := some r.pie, pic := r.pic, stackClashProtection := r.stackClash,
+                  profile := { VerifiedCC.C.Profile.base with flexArrays := r.flexArrays },
                   debugLevel := r.debugLevel,
                   dwarfVersion := if r.debugLevel == 0 then none else some r.dwarfVersion,
                   prefixMaps := (r.debugMaps.map fun (a, b) => s!"-fdebug-prefix-map={a}={b}").toArray } } : Options).withStd (if r.std.isEmpty then none else some r.std)

@@ -201,6 +201,10 @@ theorem linked_wf : (linked o).WF where
   initOK := by intro s hs d hd; rw [objDefs_nil o hs] at hd; cases hd
   commons := by intro s hs d hd; rw [objDecls_nil o s hs] at hd; cases hd
   noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
+  flexLevel := by
+    intro u hu u' hu'
+    simp only [linked_units, List.length_singleton, Nat.lt_one_iff] at hu hu'
+    subst hu hu'; rfl
 
 end
 

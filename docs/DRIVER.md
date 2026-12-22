@@ -87,7 +87,7 @@ recognises (`IsAlloca`: lean-c-frontend#365's own node,
 `VerifiedCCSpec/C/Vla.lean`). The effective setting (the last
 of `-f[no-]stack-clash-protection`) is recorded in both unit notes, the
 source unit's (`UnitRecord.Record.stackClash`, field `stack-clash` of
-`vcc-unit-8`) and the frozen one's (`FrozenNote.stackClash`, of
+`vcc-unit-9`) and the frozen one's (`FrozenNote.stackClash`, of
 `vcc-unit-frozen-3`), and in the AST record
 (`config.codegen.stackClashProtection`), so that every path re-runs the
 gate from the setting it compiles or replays under: `-S` and `-c`
@@ -154,6 +154,7 @@ requested semantics allows.
 | `-ftrapv` | `overflow` | signed `+`, `-`, `*` trap on overflow | rejected: no value of `overflow` traps |
 | `-fwrapv-pointer` | none | pointer addition and subtraction wrap around the address space | rejected: no profile field covers it |
 | `-fno-strict-overflow` | `overflow` and pointers | both `-fwrapv` and `-fwrapv-pointer` | rejected, as both are |
+| `-fstrict-flex-arrays=N` (N from 0 to 3; bare: 3), `-fno-strict-flex-arrays` (0) | `flexArrays` | which trailing array members are flexible-like (GCC's levels; 0 without a flag) | the same level, which no rule reads yet (docs/design/SUBOBJECT-PTR.md, section 3.8); the last spelling wins, another value is refused, and the flag is not passed to the host's GCC |
 
 `-fno-wrapv-pointer` is accepted as a default: it keeps GCC's assumption
 that pointer addition and subtraction do not wrap around the address
@@ -164,9 +165,11 @@ has no object); it selects no profile field.
 ignores it (`Restrict.ignored`), which is more defined. The standalone
 check and the replay of a unit record compile under the profile of their
 dialect: the standalone check's `-std=`, and the dialect the unit record
-carries (`CUnit.replayDriverOptions`); the choice fields need no record,
-each having one value. An AST record's profile names the edition too,
-and its check refuses one that is not its dialect's.
+carries (`CUnit.replayDriverOptions`), at the trailing-array level the
+unit record carries; the choice fields need no record,
+each having one value. An AST record's profile names the edition and
+the level too, and its check refuses one that is not the unit record's
+(a frozen unit's level is 0, *Frozen units*).
 
 The catalogue of single-word flags is `Driver/Flags.lean` (`classify`);
 the rest of the command line is parsed in `Driver/Args.lean` (`parse`).
@@ -1871,8 +1874,9 @@ the `--c-unit` data of the unit (a frozen unit's note, `lean-cc
 --compile-frozen`, has its own format, `vcc-unit-frozen-3`, with the
 tag's logical inputs and no source fields: *Frozen units*):
 
-* a format word (`vcc-unit-8`; a record of another format, such as an
-  older lean-cc's `vcc-unit-7`, which has no compilation directory or
+* a format word (`vcc-unit-9`; a record of another format, such as an
+  older lean-cc's `vcc-unit-8`, which has no trailing-array level,
+  `vcc-unit-7`, which has no compilation directory or
   debug prefix maps, `vcc-unit-6`, which has no debug setting,
   `vcc-unit-5`, which has no stack-clash setting, or
   `vcc-unit-4`, which has no level or no visibility
@@ -1894,7 +1898,8 @@ tag's logical inputs and no source fields: *Frozen units*):
   unless a map gives it the same mapped name, *Line tables*);
 * the unit tag (`ob.tag`, which the anchors carry);
 * a 64-bit FNV-1a hash of the unit's printed assembly (`Obj.asm.print`);
-* `-std=`, `-w`;
+* `-std=`, the trailing-array level (`0` to `3`, the profile's
+  `flexArrays`, which the replay compiles at again), `-w`;
 * the code model the compile predefined and compiled under: the PIE
   level (`Options.pieLevel`: 0, 1 or 2, from the last of the eight
   code-model flags, `-fpie` 1, `-fPIE` 2, the four `-fno-` forms 0, or,

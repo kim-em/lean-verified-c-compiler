@@ -12,14 +12,17 @@ unit*; the design is docs/design/C17-PROFILE.md, section 3, PR #228). The profil
 to the implementation that GCC makes selectable by flags: effective
 types, `restrict`, contraction of floating expressions, the termination
 of iteration statements, and signed overflow. It also records the
-edition the unit is read under (`std`, decision 70(b)).
+edition the unit is read under (`std`, decision 70(b)) and which
+trailing array members are treated as flexible (`flexArrays`, GCC's
+`-fstrict-flex-arrays`; docs/design/SUBOBJECT-PTR.md, section 3.8).
 
 Each choice field has one constructor: the semantics supports exactly these
 choices, and an unsupported one cannot be written. Each type's
 documentation names the constructors planned for it; adding one is the
 PR that adds the rules reading the field and the driver flag that
 selects it. No rule reads the choice fields yet, since each has one
-value; the edition `std` has two (decision 70(b)).
+value; the edition `std` has two (decision 70(b)). `flexArrays` has
+four, and no rule reads it yet either (slice S2a of #1037 adds them).
 -/
 
 namespace VerifiedCC.C
@@ -87,10 +90,11 @@ inductive Std where
 
 /-- The profile of a translation unit: the choices that C17 leaves to the
 implementation and that GCC makes selectable by flags, and the edition
-(`std`, decision 70(b)). `std` has no field default, so a structure
-literal must give it; the derived `Inhabited` instance is not
-`Profile.base` (its `std` is `.c99`, `Std`'s first constructor), and no
-rule reads `default : Profile`. -/
+(`std`, decision 70(b)), and the trailing-array level (`flexArrays`).
+`std` and `flexArrays` have no field default, so a structure literal
+must give them; the derived `Inhabited` instance is not `Profile.base`
+(its `std` is `.c99`, `Std`'s first constructor), and no rule reads
+`default : Profile`. -/
 structure Profile where
   aliasing : Aliasing
   restrict : Restrict
@@ -98,12 +102,19 @@ structure Profile where
   loops : LoopProgress
   overflow : SignedOverflow
   std : Std
+  /-- Which trailing array members are flexible-like, GCC's
+  `-fstrict-flex-arrays` levels: 0, every trailing array member; 1,
+  those declared `[]`, `[0]` or `[1]`; 2, `[]` or `[0]`; 3, only `[]`.
+  The default is 0, GCC's with no flag. No rule reads it yet
+  (docs/design/SUBOBJECT-PTR.md, section 3.8; slice S2a of #1037). -/
+  flexArrays : Fin 4
   deriving DecidableEq, Repr, Inhabited
 
-/-- The profile with today's choices at the edition `std`. -/
+/-- The profile with today's choices at the edition `std`, at
+trailing-array level 0 (GCC's default). -/
 def Profile.ofStd (std : Std) : Profile :=
   { aliasing := .unchecked, restrict := .ignored, fpContract := .off, loops := .preserved,
-    overflow := .undefined, std }
+    overflow := .undefined, std, flexArrays := 0 }
 
 /-- The profile with today's choices at C11/17 (`Profile.ofStd .c17`):
 what a unit compiled with no `-std` gets, and what `Main.srcOf` gives

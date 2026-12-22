@@ -11085,8 +11085,17 @@ records the unit's edition of C (`Profile.std`, `.c99` or `.c17`;
 decision 70(b)), which the library clauses of the contracts read
 (*External contracts*, *Edition-indexed library clauses*); every other
 rule is the same at both editions (*The profile and its costs*, *The
-edition and the C99 citations*). The profile is per unit,
-as GCC's flags are; `Linked.link` keeps each unit's. The main theorems
+edition and the C99 citations*). It records too which trailing array
+members are treated as flexible (`Profile.flexArrays`, GCC's
+`-fstrict-flex-arrays` levels 0 to 3; 0, GCC's default, without the
+flag), which no rule reads yet (docs/design/SUBOBJECT-PTR.md, section
+3.8). The profile is per unit,
+as GCC's flags are; `Linked.link` keeps each unit's. One field must
+agree across a link: every unit has one trailing-array level
+(`Linked.WF.flexLevel`), so a link of units compiled at different
+levels is refused, a completeness limit (decision 72: a refusal, never
+less-defined semantics; docs/design/SUBOBJECT-PTR.md, section 3.8,
+*One declared view*; *Type compatibility*, below). The main theorems
 take each unit's profile from its options (`Opts.profile`, `Main.srcOf`),
 which the driver sets from the flags and the edition from `-std=`
 (docs/DRIVER.md, *The profile*, *Dialect*).
@@ -11360,8 +11369,9 @@ declared view*), and its intake refuses the programs where two views
 could differ: a linked program in which two `CompMatch`-matched
 declarations state a trailing array with different lengths or
 flexibility (`char c[]` against `char c[1]`, which `compat_flexible`
-admits), one whose units have different `-fstrict-flex-arrays` levels,
-and an object the environment defines (`objEnv`) whose composite has
+admits), one whose units have different `-fstrict-flex-arrays` levels
+(`Linked.WF.flexLevel`, which the link check decides,
+`CLinkCheck.flexLevelB`), and an object the environment defines (`objEnv`) whose composite has
 a `const` or `volatile` member. These are completeness limits of the
 intake, not departures of these semantics, and no decision-72 row.
 Today `Slice.compOk` (`hasFlexibleArray`) refuses every structure with

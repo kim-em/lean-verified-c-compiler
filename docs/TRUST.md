@@ -3264,7 +3264,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-8`) and the AST record carry the visibility, and the
+  (`vcc-unit-9`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)
@@ -4201,7 +4201,10 @@ as C (`C.Linked.WF`, the refinement theorem's premise), with a decision
 procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`; the gate's
 `problem` is `none` exactly when `wfCheck` holds, `problem_eq_none`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
-`ld` links, is refused. `C.Linked.WF` compares structures member by
+`ld` links, is refused. Each unit is checked at the profile it was
+compiled or replayed under (its unit record's or AST record's), so a link
+of units at different trailing-array levels (`-fstrict-flex-arrays`,
+`Linked.WF.flexLevel`) is refused too. `C.Linked.WF` compares structures member by
 member but not by a member's alignment specifier, which C17 6.2.7p1
 also compares: the frontend records it (`Member.alignas`, apart from
 the effective `Member.align`), but `C.memberMatch` reads neither. The
@@ -4755,7 +4758,7 @@ relocations against `.text`. These unwind tables are
   `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
   the totality statements and `Correctness.lean` are unchanged. The
   setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
-  `vcc-unit-8`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  `vcc-unit-9`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
   record (`config.codegen.stackClashProtection`), and every path that
   compiles or replays a unit re-runs the gate from the setting it
   compiles or replays under (the compile, the frozen compile, a note's

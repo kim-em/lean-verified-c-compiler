@@ -8568,6 +8568,20 @@ change in flight there has landed. Registered and run once on the PR.
 | `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: the address items of a defined global's flattened initialiser are not found (an automatic object's are, by the body walk) | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |
 
+## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
+
+Every route that rebuilds a unit's profile carries the level, and the
+copies must agree (docs/design/SUBOBJECT-PTR.md, section 3.8). The
+link's level check (`CLinkCheck.flexLevelB`) is proved sound and used by
+`wfCore_sound`, so a mutation dropping it is rejected by that proof
+first; these mutate the record routes. Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `drv-flex-check-source` | Driver/AstRecord | AstRecord.checkSource: the AST record's trailing-array level need not be the object's unit record's | tests/lean/DriverTests `flex_record_levels` | not measured |
+| `drv-flex-profile-missing` | Driver/AstRecord | AstRecord.profileJson: the profile has no trailing-array member, so profileOf? reads a profile without one as level 0 | tests/lean/DriverTests `flex_profile_record` | not measured |
+| `drv-flex-replay-level` | Driver/CUnit | CUnit.replayDriverOptions: a separately compiled unit is replayed at level 0, not at its unit record's level | tests/lean/DriverTests `unit_records` | not measured |
+
 ## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
 
 The pair classifier of `VerifiedCCSpec/Frontend/UnionAdmit.lean`

@@ -914,14 +914,17 @@ one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w`,
 and the code-model flags (`pieArgs`)
 (the options `frontendOptions` maps that change the elaborated unit),
 and the visibility flags (`visArgs`), which change its symbol table,
-and the stack-clash flags (`stackClashArgs`), the gate's setting.
+and the stack-clash flags (`stackClashArgs`), the gate's setting,
+and the trailing-array level (`-fstrict-flex-arrays`, `flexArraysOf?`),
+the profile's, which the link check compares across the units.
 The compilation of the units in the image is replayed with them, as the
 driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
 with `-DVAL=2` is checked as compiled. -/
 def frontendArg (a : String) : Bool :=
   (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
     a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a || visArgs.contains a ||
-    stackClashArgs.contains a
+    stackClashArgs.contains a || a == "-fstrict-flex-arrays" || a == "-fno-strict-flex-arrays" ||
+    a.startsWith "-fstrict-flex-arrays="
 
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
@@ -1056,6 +1059,9 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
   let mut loaderOnly := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
   let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
+  -- Their profiles, aligned with `srcs`, for the link check
+  -- (`CLinkCheck.problem`; `C.Linked.WF.flexLevel`).
+  let mut srcProfiles : Array VerifiedCC.C.Profile := #[]
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
@@ -1112,7 +1118,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
   if (certificate.isSome || !astRecords.isEmpty) && (!units.isEmpty || !cUnits.isEmpty || loaderOnly || emit.isSome || image.isNone) then
     return ← fail "lean-cc: --ast-record= and --certificate= check an image's own frozen units (--check-image=FILE alone): not with --unit, --c-unit, --loader-only or --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags, -fvisibility= and -f[no-]stack-clash-protection) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags, -fvisibility=, -f[no-]stack-clash-protection and -f[no-]strict-flex-arrays) apply to --c-unit only"
   if levelPending then
     return ← fail "lean-cc: an optimisation level (-O0, -O1, …) applies to the --c-unit options after it only"
   if !cUnits.isEmpty then
@@ -1132,7 +1138,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
       match ← CUnit.compileCSrc v ov used with
       | .ok (p, ob) =>
         units := units.push (CUnit.unitOfObj v ob); replays := replays.push (.explicit ob.tag ob)
-        srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
+        srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push ov.cProfile; used := used ++ [ob.tag]
       | .error e => return ← fail e
   for (u, t) in injected do
     units := units.push u; replays := replays.push (.asm t)
@@ -1211,7 +1217,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
           usedSidecars := usedSidecars.set! i true
           frozenOrder := frozenOrder.push s
           units := units.push (CUnit.unitOfObj s.replay.name s.ob); replays := replays.push (.record r s.ob)
-          srcs := srcs.push (s.replay.unit, s.note.tag)
+          srcs := srcs.push (s.replay.unit, s.note.tag); srcProfiles := srcProfiles.push s.replay.profile
           recs := recs.push (discardedFrozenLine path fz, n)
           dbg := dbg.push none
           continue
@@ -1231,7 +1237,8 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
           units := units.push (CUnit.unitOfObj d.path ob); replays := replays.push (.record r ob)
-          srcs := srcs.push (p, ob.tag); recs := recs.push (discardedLine path d, n)
+          srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push (CUnit.replayDriverOptions d).cProfile
+          recs := recs.push (discardedLine path d, n)
           dbg := dbg.push (some (DebugRead.expectOf d ob.asm.files, n))
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
       -- Every AST record given is the record of a unit of the image.
@@ -1272,6 +1279,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         units := ((units.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         replays := ((replays.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         srcs := ((srcs.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
+        srcProfiles := ((srcProfiles.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         kept := ds.map (!·)
       -- The debug-section read-back (D1b3b): the DWARF version is an
       -- assembler option outside the record's hash, so the image's
@@ -1367,7 +1375,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         -- `C.Linked.WF` allows. So it refuses only a conflict among the
         -- C units themselves, or a member type of their declarations
         -- that the slice refuses (`enumUnitsOK`).
-        let wf := ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
+        let wf := ((CLinkCheck.problem (srcProfiles.toList.zip (srcs.toList.map (·.1)))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
           envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
           (snap.map (·, scratch)) commons))
