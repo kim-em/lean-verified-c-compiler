@@ -53,6 +53,7 @@ def checkCorpus : IO Unit := do
       | _, _, _ => throw (IO.userError s!"{f}: not compiled")
   if n == 0 then throw (IO.userError "no program compared")
 
+-- The corpus's size (135 accepted files) is why it needs more than the default heartbeats.
 set_option maxHeartbeats 400000 in
 /-- The corpus check, run when the file is elaborated. Its heartbeats grow
 with the corpus (it compiles each accepted file at two levels, three
