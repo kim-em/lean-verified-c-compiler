@@ -8670,10 +8670,12 @@ killed by the scan's case in tests/lean/DriverTests.lean. The
 function-address scans were tested through the driver's entry points
 (tests/run.sh, tests/driver/frozen-ast.sh, the differential harness),
 but no Lean declaration tested them directly, so `fn_addr_scans` was
-added for their mutations. The scans of `Driver/GnuFold.lean` get their mutations once the
-change in flight there has landed. Registered and run once on the PR,
-except `drv-fnaddr-inline-only` and `drv-fnaddr-unbound`, added with
-PR #1336 and run there.
+added for their mutations. The table's mutations were registered
+and run once on the PR that added this section, except
+`drv-fnaddr-inline-only` and `drv-fnaddr-unbound`, added with PR #1336
+and run there. The scans of `Driver/GnuFold.lean`
+(`driver.alignof-function`, `driver.alignof-assign`, kept by #1135's
+PR 2) have no registered mutation yet.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

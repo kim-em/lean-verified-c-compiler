@@ -185,7 +185,7 @@
   ]
  },
  "scripts/codegen-baseline.sh": {
-  "digest": "d2c25376ab5225779bb7387ed42114fb6bdd086f207ffba800cd43527ddf3973",
+  "digest": "dc62fc8456fe82c63516e12df5fc52ae78369711b8248dd90f79f07955c59617",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "# codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH] [--corpus DIR] [--level L] [--out FILE]:",
@@ -491,7 +491,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "fcf70c7434098ab4b2b7da7d175422bdc5b07950dd52959bce85365bc0ca8388",
+  "digest": "f48008a2ab64a765a106821e4ce9d62e2f24be036ff2fee8a99a596404bc4ccc",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -1367,7 +1367,7 @@
   ]
  },
  "tests/difftest/harness.py": {
-  "digest": "df121ffa23095344fbdd1c8a8c1e38f3fbbfd195763b8d93b0f195046f7b708d",
+  "digest": "0f96414ac68e4fd153699ac1b75a3c5302a0b7b29a397e9a73983a22e3d83342",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Shared helpers of the differential (tests/difftest) and ABI (tests/abi)\nharnesses: finding the compiler under test and the slice checker, running\ncommands with a timeout, seed ranges, and detecting the sanitizer builds\nused to validate generated programs. See docs/TESTING.md.\"\"\"",
@@ -2262,7 +2262,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "f5ee23b379551fd86af952acc47c1f795541373a6a320672363e33c0834181ab",
+  "digest": "ed7a92c3962a6cf106be80e6ca9cce64d51bd6cfffaafc1b936dab8ca58604b3",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
