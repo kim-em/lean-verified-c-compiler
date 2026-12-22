@@ -46,7 +46,7 @@ theorem typedSize_of_objSize {T : Target} {cs : Array Composite} {es : Array Enu
       · cases h
   | .void, _, h => by simp [objSize, scalarSize] at h
   | .int _, _, h => by simpa [objSize, scalarSize, typedSize, layoutSize] using h
-  | .enum _, _, h => by simp [objSize, scalarSize] at h
+  | .enum _, _, h => by simpa [objSize, scalarSize, typedSize, layoutSize] using h
   | .pointer _, _, h => by simpa [objSize, scalarSize, typedSize, layoutSize] using h
   | .function _, _, h => by simp [objSize, scalarSize] at h
   | .nullptr, _, h => by simpa [objSize, scalarSize, typedSize, layoutSize] using h

@@ -157,7 +157,7 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
         simp only [Typed.node', Bool.and_eq_true, Typed.ovfTargetOk, hk, beq_iff_eq] at hty
         exact ⟨_, hty.1.2⟩
     rw [styOf?_slice_fl fl hτ, hT] at hs
-    rw [hT] at hal
+    rw [hT, ← henv.enums] at hal
     obtain ⟨c, hacc', hcr⟩ := slice_access henv.T hτ hs hal hacc
     have hsk : styOf? L.target (.int k) = some (.int wk sk) := by rw [← hpk]; exact hs
     have hv : ovfVal o x y wk sk (Overflow.rkOff o) = C.convInt L.target k (C.ovfOp o x y) := by

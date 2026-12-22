@@ -262,8 +262,9 @@ theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.U
       ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ' } ∧ a'.body = body := by
   have hinj := (he.slots (C.Act.start u d body) rfl).1
   have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
+  have hes : (srcL ps).enums (C.Act.start u d body).unit = P.enums := by simp [C.Linked.enums, C.Act.start, hP]
   obtain ⟨a', hb, hr, hfn, hbd, hu⟩ :=
-    bindParams_lc (L := srcL ps) (a := C.Act.start u d body) (declTy_of_func hP hf) (by rw [hcs]; exact he.params) hv hinj slotR_start h
+    bindParams_lc (L := srcL ps) (a := C.Act.start u d body) (declTy_of_func hP hf) (by rw [hcs, hes]; exact he.params) hv hinj slotR_start h
   refine ⟨a', hb, ⟨by rw [hu]; exact hP, by rw [hu]; rfl, by rw [hfn, hbd]; exact hf, by rw [hbd]; exact hr,
     by rw [hbd]; exact he.slots a' hbd⟩, hbd⟩
 

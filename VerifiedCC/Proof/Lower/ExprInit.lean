@@ -212,6 +212,7 @@ theorem done_init (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n 
   subst hkk
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
+  rw [← hA.enums] at hal
   obtain ⟨hvol, c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : C.MInv m := hinv.sinv.1.1
   have hrv : ReadsBelow n' v := (MRAt.bounds hmr).2.2 _ rfl

@@ -221,8 +221,8 @@ theorem ObjsPos.locals {ps : List Program} [Profiles ps] (h : ObjsPos ps) {a : C
   obtain ⟨sym, hd⟩ := ha
   exact h _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
 
-theorem ObjsPos.params {es : Array LeanCFrontend.Ast.EnumInfo} {ps : List Program} [Profiles ps] (h : ObjsPos ps) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux es p.var.type.ty = some n → 0 < n :=
+theorem ObjsPos.params {ps : List Program} [Profiles ps] (h : ObjsPos ps) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux ((srcL ps).enums u) p.var.type.ty = some n → 0 < n :=
   fun p hp n hn => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) n (objSize_of_sizeOf hn)
 
 variable {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event}

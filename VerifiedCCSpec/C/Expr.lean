@@ -3180,17 +3180,6 @@ def natIdx : Option Int → Option Nat
 that is not negative; `none` for any other index. -/
 def constIdx (T : Target) (sub : Bool) (k : Ast.Expr) : Option Nat := natIdx (constOff T sub k)
 
-/-- The size of an object of type `t` that `namedObj` designates: its
-`typeSize`, and for an enumerated type complete in the activation's
-unit, that of its compatible integer type (C17 6.7.2.2p4), which
-`typeSize` does not give (it is passed the table but has no enum
-sizing case). -/
-def nameSize (X : Ctx) : QualType → Option Nat
-  | .mk (.enum i) _ _ =>
-    ((X.L.enums X.act.unit)[i]?).bind fun d => if d.complete then some (X.L.target.intLayout d.compatible).size else none
-  | .mk (.array e (.fixed n)) _ _ => (nameSize X e).map (n * ·)
-  | t => typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t
-
 /-- The instance of an element of an array of `el` that an access at
 offset `off` falls in, from where the array's instance is (`loc`):
 element `k` if `idx = some k` (a constant index, or `*a`, element 0);
@@ -3202,7 +3191,7 @@ offset. -/
 def elemLoc (X : Ctx) (el : QualType) (idx : Option Nat)
     (loc : Nat → Option (Nat × Option Nat)) (off : Nat) : Option (Nat × Option Nat) :=
   (loc off).bind fun (lo, hi) =>
-    match nameSize X el with
+    match typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) el with
     | some sz =>
       let s := match idx with
         | some k => lo + k * sz
@@ -3298,7 +3287,7 @@ def firstMemberObjs (X : Ctx) (dst : QualType) :
           ((fmCands d).filter fun mb => 0 < fmCount X dst mb.type).flatMap fun mb =>
             firstMemberObjs X dst fuel (mb.type, v || mb.type.quals.volatile, picked, fun off =>
               (loc off).map fun (lo, hi) =>
-                (lo, match nameSize X mb.type with
+                (lo, match typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) mb.type with
                   | some k => some (lo + k)
                   | none => hi))
         | none => []
@@ -3335,18 +3324,18 @@ other lvalue: one through a pointer object (`*p`, `p[k]`, `p->f` for
 `int *p`), a compound literal, a member of an rvalue. -/
 def namedObj (X : Ctx) : Ast.Expr → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
   | .mk (.var (.local x)) _ _ _ => (X.act.localVar x).map fun lv =>
-      (lv.type, lv.type.quals.volatile, false, fun _ => some (0, nameSize X lv.type))
+      (lv.type, lv.type.quals.volatile, false, fun _ => some (0, typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type))
   | .mk (.var (.global s)) _ _ _ =>
     match X.L.units[X.act.unit]? with
     | some P => (P.globals.toList.find? (·.symbol == s)).map fun g =>
-        (g.type, g.type.quals.volatile, false, fun _ => some (0, nameSize X g.type))
+        (g.type, g.type.quals.volatile, false, fun _ => some (0, typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) g.type))
     | none => none
   | .mk (.member e c i) _ _ _ =>
     match namedObj X e, (X.L.comps X.act.unit)[c]? with
     | some (_, v, picked, loc), some d => (d.members[i]?).map fun mb =>
         (mb.type, v || mb.type.quals.volatile, picked, fun off => (loc off).map fun (lo, hi) =>
           (lo + mb.offset,
-            match nameSize X mb.type with
+            match typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) mb.type with
             | some k => some (lo + mb.offset + k)
             | none => hi))
     | _, _ => none
@@ -3463,11 +3452,11 @@ end
 
 /-- A named object's type gives its layout: an array (whose elements
 `volRanges` judges, also one of unknown length), or a type with a size
-(`nameSize`: an enumerated type complete in the unit too); not an
+(`typeSize`: an enumerated type complete in the unit too); not an
 incomplete structure, union or enumerated type. -/
 def hasLayout (X : Ctx) : QualType → Bool
   | .mk (.array _ _) _ _ => true
-  | t => (nameSize X t).isSome
+  | t => (typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t).isSome
 
 /-- An access of `n` bytes at offset `off` of `blk`, of the bits `mask j`
 of each byte `j` (all eight for a byte access, the field's for a

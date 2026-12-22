@@ -56,8 +56,9 @@ values*):
   indeterminate padding byte is stored as an unspecified one, C17
   6.2.6.1p6), `pad_store_no_frag` (so is a pointer fragment), `pad_at_md` (padding
 after a two-dimensional array member), `pad_at_ldouble` (and after a
-`long double` member), `pad_store_enum_out` (an enumerated member: not
-laid out, `LaidOut`);
+`long double` member), `pad_store_enum_incomplete_out` (a member of an
+incomplete enumerated type: not laid out, `LaidOut`), `layoutSize_enum_member`
+(a complete one has its compatible type's storage);
 * entry and initialisation: `bind_agg_param` (`BindParams.consAgg`
   stores the argument's bytes), `bind_agg_param_ok` (and can),
   `bind_vol_member_param` (a structure with a volatile member is not
@@ -1612,10 +1613,10 @@ theorem pad_at_unnamed_bitfield : PadAt T (cs2.push uwComp) #[] (.composite 13) 
     rcases hmb' with rfl | rfl | rfl <;> simp [memberCovers] at hc <;>
       first | omega | (have := hc _ rfl; first | omega | exact absurd this (by decide))
 
-/-- A structure with an enumerated member is not laid out (`LaidOut`):
-where its padding is is unknown, so no rule stores it whole (outside the
-domain; the intake refuses enumerated members). -/
-theorem pad_store_enum_out (bs bs' : List AByte) : ¬ PadStore T cs2 esE (.composite 11) bs bs' := by
+/-- A structure with a member of an incomplete enumerated type (the
+table has no entry 0 here) is not laid out (`LaidOut`): where its
+padding is is unknown, so no rule stores it whole. -/
+theorem pad_store_enum_incomplete_out (bs bs' : List AByte) : ¬ PadStore T cs2 #[] (.composite 11) bs bs' := by
   rintro ⟨hl, -⟩
   cases hl with
   | comp hd hs _ =>
@@ -1624,6 +1625,12 @@ theorem pad_store_enum_out (bs bs' : List AByte) : ¬ PadStore T cs2 esE (.compo
       (fun _ h => by cases h)
     exact absurd this (by decide)
   | leaf h _ => exact h 11 rfl
+
+/-- A member of a complete enumerated type has its compatible type's
+storage (`layoutSize`, C17 6.7.2.2p4): `enum E { A }`, compatible with
+`unsigned int`, takes four bytes, so `LaidOut`'s size condition holds
+for `struct e`'s member `e`. -/
+theorem layoutSize_enum_member : layoutSize T cs2 esE (.enum 0) = some 4 := by decide
 
 def bsU : List AByte := [.int 7, .undef] ++ List.replicate 14 (.int 7)
 
@@ -1861,16 +1868,17 @@ theorem retOut_agg_step (E : EnvSpec) (log : List Event) {k : Cont} {a : Act} {s
 
 def eTy : QualType := .mk (.composite 11) {} none
 
-/-- A whole assignment of a structure with an enumerated member is no
-node on structure values (`AggNodeIn`), so `Step.exprAggUB` does not make
-it undefined (unless its value is the missing value of a call,
-`assign_enum_missing_wrong`); nor do the call, callback, initialisation
-and return rules (`AggsLaidOut`): it is outside the domain. -/
+/-- A whole assignment of a structure with a member of an incomplete
+enumerated type is no node on structure values (`AggNodeIn`), so
+`Step.exprAggUB` does not make it undefined (unless its value is the
+missing value of a call, `assign_enum_missing_wrong`); nor do the call,
+callback, initialisation and return rules (`AggsLaidOut`): it is outside
+the domain. -/
 theorem enum_struct_out (r : Ast.Expr) (bs : List AByte) :
-    ¬ AggNodeIn T cs2 esE (.assign (lv eTy) r) eTy [.loc (.blk 0 0) [], .val (.agg bs) []] ∧
-      ¬ AggsLaidOut T cs2 esE [eTy.ty] := by
-  have hno : ¬ LaidOut T cs2 esE (.composite 11) := fun hl => by
-    exact pad_store_enum_out [] [] ⟨hl, rfl, fun _ _ _ h => by simp at h⟩
+    ¬ AggNodeIn T cs2 #[] (.assign (lv eTy) r) eTy [.loc (.blk 0 0) [], .val (.agg bs) []] ∧
+      ¬ AggsLaidOut T cs2 #[] [eTy.ty] := by
+  have hno : ¬ LaidOut T cs2 #[] (.composite 11) := fun hl => by
+    exact pad_store_enum_incomplete_out [] [] ⟨hl, rfl, fun _ _ _ h => by simp at h⟩
   refine ⟨fun h => ?_, fun h => hno (h _ (List.mem_singleton_self _) 11 rfl)⟩
   rcases h.2.2 with ⟨-, -, hl⟩ | ⟨_, hm⟩
   · exact hno hl

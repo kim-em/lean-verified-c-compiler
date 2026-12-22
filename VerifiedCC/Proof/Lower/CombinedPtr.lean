@@ -362,27 +362,27 @@ theorem ptrCompound_conflict {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.tar
       exact hnc hnc'
 
 /-- **`p += i` is undefined** if the load's result has no completion. -/
-theorem ptrCompound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+theorem ptrCompound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂)
     (hl : m.Load .ptr al p b off m₁ x) (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKind .ptr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
-  subst hT
+  subst hT hE
   exact (combinedLoadUB ⟨L, A⟩).ptrCompound hw hpos hv hacc hnc hl ht
 
 /-- **`++`/`--` on a pointer is undefined** if the load's result has no
 completion. -/
-theorem ptrIncDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+theorem ptrIncDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
     (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKind .ptr l) (if inc then 1 else -1) sz p fp al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
-  subst hT
+  subst hT hE
   exact (combinedLoadUB ⟨L, A⟩).ptrIncDec hw hpos hv hacc hl ht
 
 /-- **The lowered store of `p += i` is the C step**, in the memory before
 the combined step, with the memory after the lowered store; or the redex
 is undefined. Its value is the stored pointer. -/
 theorem ptrCompound_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
-    (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂)
     (hl : m.Load .ptr al p b off m₁ x) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if sub then -y else y) cs ρ' m') (hc : cs = [.instr ins])
@@ -398,15 +398,15 @@ theorem ptrCompound_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St}
     cases hq
     cases ptrAdd_det hpa hpa'
     obtain ⟨rfl, rfl⟩ := store_resolve hst' hst
-    subst hT
+    subst hT hE
     exact .inl ⟨rfl, xt, q', hcs, hx, .ptrCompound hv hacc hnc hl hpa hst hwc⟩
-  · exact .inr (ptrCompound_wrong hT hw hpos hv hacc hnc hl ht)
+  · exact .inr (ptrCompound_wrong hT hE hw hpos hv hacc hnc hl ht)
 
 /-- **The lowered store of `++`/`--` on a pointer is the C step**, or the
 redex is undefined. The value is the new pointer for a prefix operator,
 the loaded one for a postfix one. -/
 theorem ptrIncDec_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
-    (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if inc then 1 else -1) cs ρ' m') (hc : cs = [.instr ins])
@@ -422,9 +422,9 @@ theorem ptrIncDec_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St} {
     cases hq
     cases ptrAdd_det hpa hpa'
     obtain ⟨rfl, rfl⟩ := store_resolve hst' hst
-    subst hT
+    subst hT hE
     exact .inl ⟨rfl, xt, q, q', hcs, hx, rfl, .ptrIncDec hv hacc hl hpa hst hwc⟩
-  · exact .inr (ptrIncDec_wrong hT hw hpos hv hacc hl ht)
+  · exact .inr (ptrIncDec_wrong hT hE hw hpos hv hacc hl ht)
 
 end Redexes
 

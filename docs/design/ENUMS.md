@@ -366,6 +366,11 @@ These pin both checks after the lowering has erased the distinction.
   (6.3.1.1p2, 6.7.2.1p10); tests for a narrow signed field and a
   full-width one, each initialised, assigned, incremented and read. They
   stay stuck and refused until then, as now (`bf_enum_not_redex`).
+- One-byte enums (a GCC `packed` enum compatible with `unsigned char`
+  or `signed char`, section 3.4): their sizes are E1b's like any
+  other's, but accesses to them, and so their admission, stay refused
+  until E5 (ruling 5). This is a completeness limit, not a lack of
+  definition.
 - Not deferred: GNU enumerators outside `int` (`constantsHaveEnumType`
   without a fixed underlying type, #844 item 5) are admitted in E3 with
   GCC 14's typing (section 11, ruling 2).
@@ -643,3 +648,13 @@ Open, from review round 1:
    enumerated types in E2a (loads, compound assignment, `++`/`--`), and
    let E3 admit such reads as `unsigned int`'s are admitted today
    ("not yet kept out", #574), rather than add a refusal for enums only.
+
+Rulings on the stage plan (22 Dec 2026, the coordinator):
+
+5. **One-byte enums move to E5.** Packed enums whose compatible type is
+   one byte stay refused through E2a–E4, and their accesses (section
+   3.4, with its predicate audit) land in E5. A completeness limit.
+6. **E3b.** GNU enumerators outside `int` (ruling 2, ledger 191) are
+   split out of E3 into E3b, which lands after E4. The order is E1b,
+   then E2a and E2b in parallel, E2c, E3a, E4, E3b; E5 is not on
+   Quake's path.

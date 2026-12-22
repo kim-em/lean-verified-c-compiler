@@ -134,26 +134,12 @@ theorem named_root_block_ptr {L : C.Linked} {a : C.Act} {q : Ast.Expr} {p : C.Pt
   exact ⟨b₀, o₀, rfl, hb⟩
 
 
-/-! ### Sizes and volatile ranges by `nameSize` -/
-
-/-- `nameSize` agrees with `typeSize` where the latter is defined. -/
-theorem nameSize_of_typeSize {X : Ctx} : ∀ {t : QualType} {n : Nat},
-    typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t = some n → nameSize X t = some n
-  | ⟨.array e (.fixed k), q, w⟩, n, h => by
-    obtain ⟨te, qe, we⟩ := e
-    simp only [typeSize] at h
-    obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 h
-    simp [nameSize, nameSize_of_typeSize (t := ⟨te, qe, we⟩) hm]
-  | ⟨.array _ .incomplete, _, _⟩, _, h | ⟨.array _ (.variable _), _, _⟩, _, h | ⟨.array _ .unspecified, _, _⟩, _, h
-  | ⟨.enum _, _, _⟩, _, h => by simp [typeSize, objSize, scalarSize] at h
-  | ⟨.void, _, _⟩, _, h | ⟨.int _, _, _⟩, _, h | ⟨.float _, _, _⟩, _, h | ⟨.complex _, _, _⟩, _, h
-  | ⟨.pointer _, _, _⟩, _, h | ⟨.function _, _, _⟩, _, h | ⟨.composite _, _, _⟩, _, h | ⟨.atomic .., _, _⟩, _, h
-  | ⟨.nullptr, _, _⟩, _, h => by simpa [nameSize] using h
+/-! ### Sizes and volatile ranges by `typeSize` -/
 
 /-- **Every byte of a named object with a volatile part is volatile**
 (`VolWhole.volRangesWith_whole`, with the size `namedObj` gives it). -/
-theorem volRangesWith_nameSize {X : Ctx} {tab : Nat → List (Nat × Nat)} :
-    ∀ {t : QualType} {N : Nat}, hasVolatile t = true → nameSize X t = some N →
+theorem volRangesWith_typeSize {X : Ctx} {tab : Nat → List (Nat × Nat)} :
+    ∀ {t : QualType} {N : Nat}, hasVolatile t = true → typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t = some N →
       volRangesWith X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) tab N t = wholeRange N
   | ⟨.array e len, q, w⟩, N, hv, hs => by
     unfold volRangesWith
@@ -163,19 +149,15 @@ theorem volRangesWith_nameSize {X : Ctx} {tab : Nat → List (Nat × Nat)} :
       cases len with
       | fixed m =>
         obtain ⟨te, qe, we⟩ := e
-        simp only [nameSize] at hs
+        simp only [typeSize] at hs
         obtain ⟨sz, hse, rfl⟩ := Option.map_eq_some_iff.1 hs
-        cases ht : typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) ⟨te, qe, we⟩ with
-        | none => simp [he]
-        | some sz' =>
-          have : sz' = sz := by rw [nameSize_of_typeSize ht] at hse; cases hse; rfl
-          subst this
-          simp only
-          by_cases h0 : sz' = 0
-          · subst h0; simp [wholeRange]
-          · rw [volRangesWith_nameSize (t := ⟨te, qe, we⟩) he hse]
-            simp [wholeRange, h0, Nat.mul_div_cancel _ (Nat.pos_of_ne_zero h0)]
-      | _ => simp [nameSize, typeSize, objSize, scalarSize] at hs
+        rw [hse]
+        simp only
+        by_cases h0 : sz = 0
+        · subst h0; simp [wholeRange]
+        · rw [volRangesWith_typeSize (t := ⟨te, qe, we⟩) he hse]
+          simp [wholeRange, h0, Nat.mul_div_cancel _ (Nat.pos_of_ne_zero h0)]
+      | _ => simp [typeSize, objSize, scalarSize] at hs
     · simp
   | ⟨.composite c, q, w⟩, _, hv, _ => by
     have hq : q.volatile = true := by simpa [hasVolatile] using hv
@@ -242,7 +224,7 @@ theorem global_root_vol {L : C.Linked} {a : C.Act} {m : C.Mem} {s : String} {b�
     {T : QualType} {P : Program} {j k : Nat} (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m)
     (hb : L.resolve a.unit s = some b₀) (hblk : m.blocks b₀ = some blk) (hv : blk.VolatileAt j k)
     (hr : rootTy ⟨L, a⟩ (.global s none) = some T) (hP : L.units[a.unit]? = some P) (hu : s ∈ usedSyms P) :
-    hasVolatile T = true ∧ (nameSize ⟨L, a⟩ T).isSome = true := by
+    hasVolatile T = true ∧ (typeSize L.target (L.comps a.unit) (L.enums a.unit) T).isSome = true := by
   simp only [rootTy, hP] at hr
   obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.1 hr
   have hgs : g.symbol = s := by simpa using List.find?_some hg
@@ -277,7 +259,7 @@ theorem global_root_vol {L : C.Linked} {a : C.Act} {m : C.Mem} {s : String} {b�
         exact hasVolatile_of_compat hq hty' hvO
     refine ⟨hvT, ?_⟩
     obtain ⟨n, hn⟩ := hwf.used_sized_of_volatile' hsym hd (.inr ⟨P, hP, hgs ▸ hu⟩) hvT
-    exact Option.isSome_iff_exists.2 ⟨n, nameSize_of_typeSize (typeSize_of_objSize hn)⟩
+    exact Option.isSome_iff_exists.2 ⟨n, typeSize_of_objSize hn⟩
   · cases hb
 
 
@@ -294,7 +276,7 @@ theorem namedVol {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.Bl
     (hblk : m.blocks b = some blk) (hv : blk.VolBits off n (fun _ => 255)) (hpt : ExprPT L a.unit e)
     (hR : ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r, rootL e = some r ∧ varBlock L a r = some b)
     {o} (hn : namedObj ⟨L, a⟩ e = some o) :
-    ∃ T, NInv ⟨L, a⟩ T o ∧ hasVolatile T = true ∧ (nameSize ⟨L, a⟩ T).isSome = true := by
+    ∃ T, NInv ⟨L, a⟩ T o ∧ hasVolatile T = true ∧ (typeSize L.target (L.comps a.unit) (L.enums a.unit) T).isSome = true := by
   obtain ⟨r, hro, hb⟩ := hR o hn
   obtain ⟨j, k, -, -, -, hvj⟩ := hv
   cases r with
@@ -312,7 +294,7 @@ theorem namedVol {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.Bl
 a volatile designation touches the access's first byte; a non-volatile
 one is an array of volatile elements filling its instance
 (`NInv`'s position fact), all of whose bytes are volatile
-(`volRangesWith_nameSize`), so its one range covers the access, whose
+(`volRangesWith_typeSize`), so its one range covers the access, whose
 bits are the hit. -/
 theorem hN_scalar {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.BlockId} {blk : C.Block}
     {off n : Nat} (hn0 : 0 < n) (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m) (hA : ActNoVol m a)
@@ -332,7 +314,7 @@ theorem hN_scalar {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.B
       · rw [hvv] at h1; cases h1
       · rw [hasVolatile_arrayQuals]; exact h1
     simp only [Option.getD_some] at hhi ⊢
-    have hw := volRangesWith_nameSize (X := ⟨L, a⟩) (tab := volTable L.target (L.comps a.unit) (L.enums a.unit) t) ht hN
+    have hw := volRangesWith_typeSize (X := ⟨L, a⟩) (tab := volTable L.target (L.comps a.unit) (L.enums a.unit) t) ht hN
     refine .inr ⟨(0, h - lo), ?_, ?_⟩
     · simp only [volRanges]; rw [hw]; simp [wholeRange]; omega
     · rw [show max (0 + lo) off = off by omega, show min (h - lo + lo) (off + n) = off + n by omega,
