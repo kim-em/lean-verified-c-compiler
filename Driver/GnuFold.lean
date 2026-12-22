@@ -19,8 +19,8 @@ statement expression whose last block item is a declaration GCC skips,
 after an expression statement: `sizeof (({ 1L; typedef int T; }))`,
 which that pin typed `void`), is retired (#1135): the current pin
 `d4fe3bf7` gives such a statement expression GCC's type. So is issue
-#997's `driver.stmt-expr-attr` (a statement expression that ends in an
-attribute statement after an expression statement, `sizeof (({ 1L;
+#997's `driver.stmt-expr-attr` (a statement expression that ends in a
+`fallthrough` attribute statement after an expression statement, `sizeof (({ 1L;
 __attribute__((fallthrough)); }))`, which that pin typed as the
 expression): the current pin types it `void`, as GCC 14 does (#1135).
 
@@ -29,8 +29,13 @@ expression): the current pin types it `void`, as GCC 14 does (#1135).
   with an `aligned` attribute greater than 1 (`void g(void)
   __attribute__((aligned(32)));` then `__alignof__(g)`, also `(g)`,
   `*&g`, `*g`, `*(void (*)(void))g`, `__extension__ g` and through
-  `_Generic`): the frontend folds it to 1, the alignment of a function
-  type, where GCC gives the function's own alignment (32). The operand
+  `_Generic`): the pin `a467f1b8` folded it to 1, the alignment of a
+  function type, where GCC gives the function's own alignment (32). The
+  current pin `d4fe3bf7` gives 32 there, but it also applies an `aligned`
+  attribute inside a parenthesised declarator, which GCC ignores
+  (`void (__attribute__((aligned(32))) g)(void);` then `__alignof__(g)`:
+  GCC 1, the frontend 32; lean-c-frontend#543, #1417), and the scan
+  refuses every such query until the frontend's fix. The operand
   is refused when it names such a function and is not an rvalue the scan
   recognises (`&g`, `g()`, `0, g`, `g + 0`: GCC and the frontend agree on
   the alignment of the value's type) nor an indirection whose pointer
@@ -60,10 +65,14 @@ expression): the current pin types it `void`, as GCC 14 does (#1135).
   keyword's parenthesis (`sizeof`, `__builtin_...`) and no other named
   parenthesis between them (`long *p, *q;` then
   `__alignof__(*(char *)(p = q))`, also `p += 1` and `p -= 1`, through
-  further casts, `&*`, a zero offset or a subscript): the frontend takes
-  the alignment of what an assignment's result points to as 1, so the
-  value is the alignment of the indirection's type (1), where GCC gives
-  that of the assigned pointer's target (8). Without a cast on the way
+  further casts, `&*`, a zero offset or a subscript): the pin `a467f1b8`
+  took the alignment of what an assignment's result points to as 1, so
+  the value was the alignment of the indirection's type (1), where GCC
+  gives that of the assigned pointer's target (8). The current pin
+  `d4fe3bf7` gives GCC's value there, but not for a compound assignment
+  whose offset has a side effect (`*(char *)(p += (i = 0))`, also with
+  `-=`, where GCC gives 1 and the frontend 8, #1417), which the scan
+  refuses with the rest of the shape. Without a cast on the way
   (`*(p = q)`), the indirection's type is that target, and the values
   agree for the types the intake admits (an array's decay would differ,
   `**(pa = qa)` with `pa` a pointer to an array type aligned beyond its
@@ -71,14 +80,14 @@ expression): the current pin types it `void`, as GCC 14 does (#1135).
   `slice.type`). The scan does not tell an integer assignment converted to a
   pointer (`*(char *)(l = 8)`, right) from a pointer one, and refuses
   both, nor the assignment of a null pointer or of an object's address
-  (`*(char *)(p = 0)`, `*(char *)(p = &y)`: 1 for both), nor an offset
-  with a side effect (`*(char *)(p += (i = 0))`: 1 for both), and it
+  (`*(char *)(p = 0)`, `*(char *)(p = &y)` with `long y` of static
+  storage duration: 1 for both; 8 with an automatic `y`), and it
   refuses a nonzero subscript (`((char *)(p = q))[1]`, `1[(char *)(p =
   q)]`: 1 for both) as it does a zero one, nor a narrowing cast on the
   way (`*(char *)(int)(long)(p = q)`: 1 for both), nor the address of
   an element (`*(char *)&(p = q)[0]`: 8 for both); it also refuses an assignment in the left operand of a comma
-  under the cast (`*(char *)(i = 0, p)`, where GCC gives 1 and the
-  frontend 8, another wrong value). It pairs the assignment with any
+  under the cast (`*(char *)(i = 0, p)`: 1 for both at `d4fe3bf7`, 8 in
+  the frontend at `a467f1b8`). It pairs the assignment with any
   possible cast before it at a smaller depth (`Scan.maybeCast`: a
   parenthesis that is no call's, keyword's or compound literal's and opens
   a type name, or a keyword or a name some `typedef` declaration declares
@@ -485,8 +494,7 @@ def alignedFunctions (p : Ast.Program) : Std.HashSet String := Id.run do
 identifier of a `typedef` declaration of `toks` inside braces (a block's,
 from the keyword to the `;` outside its brackets): more than the
 block-scope typedef names (member and parameter names too), which only
-makes `Scan.itemKind` take more items as declarations and
-`Scan.maybeCast` more parentheses as casts. -/
+makes `Scan.maybeCast` take more parentheses as casts. -/
 def typedefIdents (toks : Array Token) (p : Ast.Program) : Std.HashSet String := Id.run do
   let mut s : Std.HashSet String := {}
   for (n, _) in p.typedefs do s := s.insert n

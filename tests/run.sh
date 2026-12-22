@@ -5350,7 +5350,9 @@ else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # refused at their one line marked
 # `/* trigger */` and by nothing else (exit 1, one refusal line, then the
 # summary); as gcc's program it exits 0, its trigger asserting GCC's value
-# (a known wrong value of the pinned frontend), and its NEIGHBOUR branch,
+# (one a frontend pin got wrong: alignof-assign-effect.c's and
+# alignof-function-declarator.c's the current pin's, alignof-assign.c's
+# and alignof-function.c's a467f1b8's), and its NEIGHBOUR branch,
 # the closest program the frontend gets right, is accept/NAME-neighbour.c,
 # which includes it and is compared with gcc's program by the accept loop
 # above. Another names its control in its comment.

@@ -313,15 +313,17 @@ BOOL_INIT_MSG = (
 # (Driver/GnuFold.lean), located like the two above.
 ALIGNOF_FUNCTION_MSG = (
     "this __alignof__ of an expression that may designate a function declared with an aligned "
-    "attribute is outside the verified subset: the pinned frontend folds __alignof__ of a "
-    "function declared aligned (__alignof__(g), also through *&g) to 1, where GCC gives the "
-    "function's alignment, and the scan cannot rule that out here (issue #980; refused until "
+    "attribute is outside the verified subset: the pinned frontend may fold it to a value other "
+    "than GCC's (it applies an aligned attribute inside a parenthesised declarator, which GCC "
+    "ignores: with void (__attribute__((aligned(32))) g)(void), __alignof__(g) is 32, where GCC "
+    "gives 1), and the scan cannot rule that out here (issue #980; refused until "
     "lean-c-frontend fixes it) [driver.alignof-function]")
 ALIGNOF_ASSIGN_MSG = (
-    "this __alignof__ of an indirection through a cast of an assignment's result is outside the "
-    "verified subset: the pinned frontend may fold it to a value other than GCC's (it takes what "
-    "an assignment's result points to as aligned to 1: __alignof__(*(char *)(p = q)) with long "
-    "*p, *q is 1, where GCC gives 8), and the scan cannot rule that out here (issue #980; "
+    "this __alignof__ of an indirection through what may be a cast of an assignment's result is "
+    "outside the "
+    "verified subset: the pinned frontend may fold it to a value other than GCC's "
+    "(__alignof__(*(char *)(p += (i = 0))) with long *p is 8, where GCC gives 1), and the scan "
+    "cannot rule that out here (issue #980; "
     "refused until lean-c-frontend fixes it) [driver.alignof-assign]")
 GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG)
 # The driver's refusals, after the frontend, of a function's address by

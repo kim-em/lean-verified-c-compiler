@@ -1224,8 +1224,8 @@ unblocker = "driver"
 # to _Bool or name an identifier Driver.BoolInit does not admit: the
 # driver's own checks, issue #54; and a GNU __alignof__ whose operand has a
 # comma (driver.alignof-comma), a temporary guard for the pinned
-# frontend's fold of a comma's alignment from its right operand only
-# (PR #978), lifted with the frontend's fix.
+# frontend's wrong folds of some commas' alignment (PR #978, #1417),
+# lifted with the frontend's fix.
 [[rule]]
 code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init", "driver.alignof-comma"]
 unblocker = "driver"

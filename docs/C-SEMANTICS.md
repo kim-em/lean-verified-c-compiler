@@ -6666,8 +6666,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   reads it (`frontend_stmt_expr_own_literal`, `Step.stmtExprVal`; the
   hand-built `stmt_expr_own_lvalue_stuck` keeps the stuck lvalue case).
   This is a change in the elaborated AST and the semantics only: on the
-  source path the statement expression, rvalue or not, is still refused
-  by the intake (`slice.expr`), as before.
+  source path a statement expression left in the elaborated program,
+  rvalue or not, is still refused by the intake (`slice.expr`), as
+  before, but for one at statement position with no objects and no
+  value; the frontend folds some away first (`({ x; })` with an `int x`
+  is elaborated as `x` and admitted).
   The value is that of the last item of the body that is not a null
   statement, a pragma or a static assertion (`({ x++; ; })` is `x++`'s,
   as in GCC 14, `frontend_stmt_expr_trailing_null`); when that item is not an
@@ -6679,9 +6682,12 @@ the intake and the semantics. Strict C17 rejects it at file scope
   member, `struct S { int a[1]; }; ({ (void)g(); ; })` with `struct S
   g(void)`, keeps it as the value, so that the temporary's lifetime,
   C17 6.2.4p8, ends with the statement expression). GCC 14 also skips a
-  trailing declaration that defines no object (`sizeof (({ 1L; typedef
-  int T; }))` is 8, and so with `extern int x;`, a function prototype, a
-  tag declaration or definition; `sizeof (({ 1L; int x; }))` is 1), and
+  trailing declaration that defines no object and declares no variably
+  modified type (`sizeof (({ 1L; typedef int T; }))` is 8, and so with
+  `extern int x;`, a function prototype, a tag declaration or
+  definition; `sizeof (({ 1L; int x; }))` is 1, and so is `sizeof (({
+  1L; typedef int T[n]; }))` with an `int n`, whose bound is evaluated,
+  C17 6.7.8p3, a type the intake refuses, `profile.vla`), and
   so does the frontend at the current pin `d4fe3bf7` (probed against gcc
   14 and 11, #1135): it gives such a statement expression the
   expression's type and value (`sizeof` 8, also under `__alignof__`,
@@ -6693,11 +6699,12 @@ the intake and the semantics. Strict C17 rejects it at file scope
   it is an attribute statement, not skipped, so a trailing one makes the
   statement expression `void` (`sizeof (({ 1L; typedef int T;
   __attribute__((assume(1))); }))` is 1), where GCC 11, which ignores
-  the attribute, gives 8 (#1135). So does any trailing GNU attribute
-  statement after an expression statement, in GCC 14 and in the
-  frontend at `d4fe3bf7` (probed against gcc 14 and 11, #1135):
-  `sizeof (({ 1L; __attribute__((fallthrough)); }))` is 1; an attribute
-  GCC ignores (`__attribute__((unused));`) leaves a null statement (8
+  the attribute, gives 8 (#1135). A trailing `fallthrough` attribute
+  statement after an expression statement makes it `void` too, in GCC
+  14 and 11 and in the frontend at `d4fe3bf7` (probed, #1135):
+  `sizeof (({ 1L; __attribute__((fallthrough)); }))` is 1. An attribute
+  GCC ignores there (`__attribute__((unused));`, an empty
+  `__attribute__(());`) leaves a null statement, which is skipped (8
   for both). `a467f1b8` took every attribute statement for a null
   statement, a difference the driver refused until #1135
   (`driver.stmt-expr-attr`, #997).
@@ -16284,28 +16291,42 @@ refusal.
 ## Known imprecisions (TODO)
 
 * **Known wrong values in the frontend's folding of GNU extensions.**
-  GNU `__alignof__` of a function declared `aligned(N)` folds to 1
-  (GCC: N); `__alignof__` of the pointee of a pointer assignment's
-  result folds to the outer type's alignment (`__alignof__(*(char *)(p =
-  q))` with `long *p, *q` is 1, GCC 8); and the pointer-assignment case
-  includes compound assignment (`p += 1`, `p -= i`). The semantics takes
-  the folded constants as written; the driver refuses them on the
-  source path, #980
-  (`driver.alignof-function` and `driver.alignof-assign`,
-  `Driver/GnuFold.lean`, whose docstring gives
-  the shapes the token scans refuse; docs/TRUST.md). These are wrong
+  Two families fold to wrong values at the current pin `d4fe3bf7`, and
+  the driver refuses both on the source path, #980. GNU `__alignof__` of
+  a function declared `aligned(N)` folded to 1 at the pin `a467f1b8`
+  (GCC: N); the current pin gives N for the usual placement, but it also
+  applies an `aligned` attribute inside a parenthesised declarator,
+  which GCC ignores (`void (__attribute__((aligned(32))) g)(void);` then
+  `__alignof__(g)` is 32, GCC 14 and 11 1; #1417,
+  lean-c-frontend#543): refused (`driver.alignof-function`). GNU
+  `__alignof__` of the pointee of a pointer assignment's result folded
+  to the outer type's alignment at `a467f1b8` (`__alignof__(*(char *)(p
+  = q))` with `long *p, *q` was 1, GCC 8); the current pin gives GCC's
+  value there, but still folds a compound assignment whose offset has a
+  side effect to the assigned pointer's target's alignment
+  (`__alignof__(*(char *)(p += (i = 0)))` with `long *p` is 8, GCC 14
+  1; also for `-=`; #1417, lean-c-frontend#541): refused, with the
+  other indirections through what may be a cast of an assignment's
+  result that the token scan finds (`driver.alignof-assign`). Both scans
+  are in `Driver/GnuFold.lean`, whose docstring gives the shapes they
+  refuse (docs/TRUST.md). The semantics takes the folded constants as
+  written. These are wrong
   values, not less-defined cases. A third, a statement expression whose
   body ends in a declaration that defines no object (`sizeof (({ 1L;
   typedef int T; }))` was 1, GCC 8), is folded as GCC does at the
   current pin `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its
   refusal (`driver.stmt-expr-decl`) is lifted
-  (#1135). A fourth, new at the pin `a467f1b8`
-  (GNU `__alignof__` of a comma expression folded from its right operand
-  only, `__alignof__(*(char *)(tick(), p))` is 8, GCC 1), is refused on
-  the source path by the driver (`driver.alignof-comma`,
-  docs/COMPLETENESS.md, *Refusals kept for agreement with GCC*). A
-  fifth, issue #997, a statement expression ending in a GNU attribute
-  statement after an expression statement, which `a467f1b8` typed as the
+  (#1135). A fourth, new at the pin `a467f1b8` (PR #978): GNU
+  `__alignof__` of a comma expression, which that pin folded from its
+  right operand only (`__alignof__(*(char *)(tick(), p))` was 8, GCC 1).
+  The current pin gives 1 there, but still 8 where GCC 14 gives 1 with a
+  compound literal on the left (`__alignof__(*(char *)((int){0}, p))`,
+  lean-c-frontend#542) and for a comma in a compound assignment's
+  offset, whose effects that fold skips (`p += (i++, 0)`,
+  lean-c-frontend#541; #1417). It is refused on the source path by the
+  driver (`driver.alignof-comma`, docs/COMPLETENESS.md, *Refusals kept
+  for agreement with GCC*). A fifth, issue #997, a statement expression
+  ending in a `fallthrough` attribute statement after an expression statement, which `a467f1b8` typed as the
   expression (`sizeof (({ 1L; __attribute__((fallthrough)); }))` was 8,
   GCC 14 1), is typed `void` as GCC 14 does at the current pin
   `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its refusal

@@ -171,31 +171,48 @@ C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used.
   Known wrong values in it (GCC's, compared with GCC 11 and 14), all in
-  GNU extensions and present at `9d5795b4` and `a467f1b8` alike, refused
-  by the driver on the source path, #980 (`Driver/GnuFold.lean`, a scan of
-  the preprocessed tokens, since the folded constant names nothing in the
-  elaborated program; `--compile-frozen` has no tokens to scan, and a
-  frozen unit's theorem is about the AST as given): GNU `__alignof__` of a function declared
-  `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
-  the pointee of a pointer assignment's result, to the outer type's
-  alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
-  GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`).
-  A third, a statement expression whose body ends in a declaration that
-  defines no object (`sizeof (({ 1L; typedef int T; }))`, which the
-  frontend typed `void` at `a467f1b8`), is folded as GCC does at the
-  current pin `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its
-  refusal (`driver.stmt-expr-decl`) is lifted (#1135). These scans are guards
+  GNU extensions, refused by the driver on the source path, #980
+  (`Driver/GnuFold.lean`, a scan of the preprocessed tokens, since the
+  folded constant names nothing in the elaborated program;
+  `--compile-frozen` has no tokens to scan, and a frozen unit's theorem
+  is about the AST as given), each at the current pin `d4fe3bf7`. GNU
+  `__alignof__` of a function declared `aligned(N)`, which `9d5795b4`
+  and `a467f1b8` folded to 1 (`__alignof__(g)`, GCC gives N), is N for
+  the usual placement, but the pin also applies an `aligned` attribute
+  inside a parenthesised declarator, which GCC ignores (`void
+  (__attribute__((aligned(32))) g)(void);` then `__alignof__(g)` is
+  32, GCC 14 and 11 give 1; #1417, lean-c-frontend#543): refused
+  (`driver.alignof-function`). GNU `__alignof__` of the pointee of a
+  pointer assignment's result, which those pins folded to the outer
+  type's alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q`
+  was 1, GCC gives 8), is GCC's value there, but a compound assignment
+  whose offset has a side effect folds to the assigned pointer's
+  target's alignment (`__alignof__(*(char *)(p += (i = 0)))` with `long
+  *p` is 8, GCC 14 gives 1; also for `-=`; #1417,
+  lean-c-frontend#541): refused, with the other indirections through
+  what may be a cast of an assignment's result that the scan finds
+  (`driver.alignof-assign`). A third, a statement
+  expression whose body ends in a declaration GCC skips
+  (`sizeof (({ 1L; typedef int T; }))`, which the frontend typed `void`
+  at `a467f1b8`), is folded as GCC does at the current pin `d4fe3bf7`
+  (probed against gcc 14 and 11, #1135), and its refusal
+  (`driver.stmt-expr-decl`) is lifted (#1135). These scans are guards
   outside the verified specification, not a check the theorems rely on:
   for a unit they admit, this bullet's trust in the frontend's
   elaboration stands as before (and the driver's trusted data flow,
   below, is unchanged); the module's docstring gives the shapes they
   refuse. Reported to lean-c-frontend (PR #978's review,
   round 1); each refusal is lifted, with its bullet here, when the
-  frontend's fix is pinned. A fourth, new at `a467f1b8`,
-  GNU `__alignof__` of a comma expression folded from its right operand
-  only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
-  refused on the source path (`driver.alignof-comma`). A fifth, issue
-  #997, a statement expression that ends in a GNU attribute statement
+  frontend's fix is pinned. A fourth, new at `a467f1b8` (PR #978): GNU
+  `__alignof__` of a comma expression, which that pin folded from its
+  right operand only (`__alignof__(*(char *)(tick(), p))` was 8, GCC
+  gives 1). The current pin gives 1 there, but still 8 where GCC 14
+  gives 1 with a compound literal on the left (`__alignof__(*(char
+  *)((int){0}, p))`, lean-c-frontend#542) and for a comma in a compound
+  assignment's offset, whose effects that fold skips (`p += (i++, 0)`,
+  lean-c-frontend#541; #1417). It is refused on the source path
+  (`driver.alignof-comma`, `Driver/AlignofComma.lean`). A fifth, issue
+  #997, a statement expression that ends in a `fallthrough` attribute statement
   after an expression statement, which `a467f1b8` typed as the
   expression (`sizeof (({ 1L; __attribute__((fallthrough)); }))` was 8,
   GCC 14 gives 1), is typed `void` as GCC 14 does at the current pin
@@ -270,8 +287,9 @@ C source, one trusts:
 (above). Its known miscompiles of defined programs at the pinned
 lean-c-frontend (docs/TOOLCHAIN.md), units whose elaborated program
 behaves differently from the source, are those GNU folds the driver
-refuses on the source path for agreement with GCC (#980, above); there
-are no others. The theorems would still hold of the
+refuses on the source path for agreement with GCC (#980 and PR #978's
+`driver.alignof-comma`, above; the current ones are #1417's,
+lean-c-frontend#541 to lean-c-frontend#543); there are no others. The theorems would still hold of the
 elaborated program; what would fail is applying them to the source
 text. A new one is refused by the driver with a scan of the preprocessed
 unit's tokens until the fix that lifts it is pinned (ledger 173 F); such

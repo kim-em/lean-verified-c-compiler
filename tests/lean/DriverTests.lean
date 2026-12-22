@@ -1764,15 +1764,20 @@ def gfPre2 : String := "long x[4], y[4];\nlong *p = x, *q = y;\nlong l;\nlong *f
 
 /-- Issue #980, `driver.alignof-function`: GNU `__alignof__` of an
 expression that may designate a function declared `aligned` above 1
-(GCC: the function's alignment; the pinned frontend: 1) is refused,
+(which the frontend at `a467f1b8` folded to 1, where GCC gives the
+function's alignment; the pinned frontend still applies an `aligned`
+inside a parenthesised declarator, which GCC ignores, #1417,
+lean-c-frontend#543) is refused,
 through parentheses, `*&`, `*`, a zero offset, `__extension__`,
 `_Generic` and an integer-cast offset (`*((int)0 + g)`); the rvalues
 (`&g`, `g()`, `0, g`, `g + 0`), an indirection through a cast to a
 pointer to a type spelled with keywords (`*(char *)g`, GCC's 1), a type
 name, and a function with no `aligned` above 1 are not. Each value was
 compared with GCC 11's. `*(0, g)` is right (1) but refused. An operand
-with a cast to a function pointer type (`*(void (*)(void))g`, `*(F *)g`)
-is refused by the pinned frontend itself (`unsupported.alignof-expr`). -/
+with a cast of the aligned `g` to a function pointer type
+(`*(void (*)(void))g`, `*(F *)g`), whose readings give different
+values, is refused by the pinned frontend itself
+(`unsupported.alignof-expr`). -/
 theorem gnu_fold_alignof_function : True := by
   run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(g)", "__alignof__ g", "__alignof__((g))",
     "__alignof__(*&g)", "__alignof__(*g)", "__alignof__(**g)", "__alignof__(*&*&g)",
@@ -1803,18 +1808,24 @@ theorem gnu_fold_alignof_function : True := by
     "__alignof__(__typeof__(g))", "__alignof__(void (void))", "sizeof(g)",
     "__alignof__(__extension__ (void *)g)", "__alignof__(__extension__ (long)0, g)",
     "__alignof__(*(__extension__ (char *)g))", "__alignof__(*__extension__ (char *)g)"] none) true
+  -- An `aligned` inside a parenthesised declarator (GCC 14: 1 and 2).
+  run_tac expectEq (gnuFoldAll "void (__attribute__((aligned(32))) g)(void);" ["__alignof__(g)",
+    "__alignof__(*g) + __alignof__(*&g)"] (some "alignof-function")) true
   -- Located at the `__alignof__`.
   run_tac expectEq (gnuFoldAt gfPre1 "__alignof__(g)") (some (some ("alignof-function", 6, 25)))
   trivial
 
 /-- Issue #980, `driver.alignof-assign`: GNU `__alignof__` of an
-indirection through a cast of an assignment's result (GCC: the alignment
-of the assigned pointer's target, 8; the pinned frontend: that of the
-indirection's type) is refused, for `=`, `+=` and `-=`, through further
+indirection through a cast of an assignment's result (which the frontend
+at `a467f1b8` folded to the indirection type's alignment, where GCC gives
+the assigned pointer's target's, 8; the pinned frontend still folds a
+compound assignment whose offset has a side effect to 8, where GCC gives
+1: `*(char *)(p += (i = 0))`, #1417) is refused, for `=`, `+=` and `-=`, through further
 casts, `&*`, a zero offset, a subscript either way round, `__extension__`
 `_Generic` and `__real__`; with no cast (`*(p = q)`), under `__imag__`, with no assignment
 (`*(char *)p`), as an rvalue, through a call's argument or a builtin's,
-or for `p++`, it is not. Each value was compared with GCC 11's.
+or for `p++`, it is not. Each value was compared with GCC 11's (the
+side-effect offsets with GCC 14's).
 `*(long *)(p = q)` and `*(char *)(l = 8)` are right but refused: the scan
 does not see the types. -/
 theorem gnu_fold_alignof_assign : True := by
@@ -1833,7 +1844,8 @@ theorem gnu_fold_alignof_assign : True := by
     "__alignof__ (* __extension__ (char *) &*(p = q))",
     "({ typedef char *T; __alignof__(*(T) &*(p = q)); })",
     "({ typedef char *T; __alignof__ * (T) &*(p = q); })",
-    "({ typedef char *T; __alignof__ * (T) __extension__ (p = q); })"] (some "alignof-assign")) true
+    "({ typedef char *T; __alignof__ * (T) __extension__ (p = q); })",
+    "__alignof__(*(char *)(p += (l = 0)))", "__alignof__(*(char *)(p -= (l = 0)))"] (some "alignof-assign")) true
   run_tac expectEq (gnuFoldAll gfPre2 ["__alignof__(*(p = q))", "__alignof__(*(char *)p)",
     "__alignof__((char *)(p = q))", "__alignof__(*(char *)(p = q) + 0)", "__alignof__(p = q)",
     "__alignof__(*(char *)fn(p = q))", "__alignof__(*(p = (long *)x))", "__alignof__(*(char *)(p++))",
@@ -1848,14 +1860,15 @@ theorem gnu_fold_alignof_assign : True := by
 /-- Issue #1135, `driver.stmt-expr-decl` retired: a statement expression
 whose last block item is a declaration GCC skips (a typedef, a tag
 declaration, a function's, also through a function typedef or `typeof`,
-one with the storage class of external linkage), after an expression
+an object declaration that defines no object), after an expression
 statement, in the operand of `sizeof`, an alignof, `typeof` or
 `_Generic`, which the frontend at `a467f1b8` typed `void`, is no
 longer refused: the pinned frontend gives it GCC's type (each value
 compared with GCC 11's and 14's, #1135's probe;
-tests/intake/driver-accept/stmt-expr-decl.c runs them). Nor is any of the
-shapes the scan admitted before, nor one ending in an attribute
-statement after such a declaration (`void` for both). -/
+tests/intake/driver-accept/stmt-expr-decl.c runs representative ones).
+Nor is any of the shapes the scan admitted before, nor one ending in a
+`fallthrough` attribute statement after such a declaration (`void` for
+both). -/
 theorem gnu_fold_stmt_expr_decl : True := by
   run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; typedef int T; }))",
     "sizeof ({ 1L; typedef int T; })", "sizeof (({ 1L; struct S; }))", "sizeof (({ 1L; int g(void); }))",
@@ -1896,13 +1909,16 @@ theorem gnu_fold_stmt_expr_decl : True := by
   trivial
 
 /-- Issue #1135, `driver.stmt-expr-attr` (#997) retired: a statement
-expression that ends in a GNU attribute statement (past null statements,
-static assertions and further attribute statements), after an expression
-statement, in the operand of `sizeof`, an alignof, `typeof` or
-`_Generic`, which the frontend at `a467f1b8` typed as the expression, is
-no longer refused: the pinned frontend types it `void`, as GCC 14 does
-(#1135's probe; tests/intake/driver-accept/stmt-expr-attr.c runs the
-values). Nor is any of the shapes the scan admitted before. -/
+expression that ends in a `fallthrough` or GNU `assume` attribute
+statement (past null statements, static assertions and further
+attribute statements), after an expression statement, in the operand of
+`sizeof`, an alignof, `typeof` or `_Generic`, which the frontend at
+`a467f1b8` typed as the expression, is no longer refused: the pinned
+frontend types it `void`, as GCC 14 does (#1135's probe;
+tests/intake/driver-accept/stmt-expr-attr.c checks representative
+values). An attribute GCC ignores there (`unused`, an empty list) is a
+null statement, and the expression keeps its type, in both. Nor is any
+of the shapes the scan admitted before refused. -/
 theorem gnu_fold_stmt_expr_attr : True := by
   run_tac expectEq (gnuFoldAll "" ["sizeof (({ 1L; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; __attribute__((__fallthrough__)); }))", "sizeof (({ 1L; __attribute__((assume(1))); }))",
@@ -1931,7 +1947,8 @@ theorem gnu_fold_stmt_expr_attr : True := by
   run_tac expectEq (gnuFoldAll "int p;" ["sizeof (({ 1L; if (p) L: { } 1L; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; if (p) { } 1L; __attribute__((fallthrough)); }))"] none) true
   -- Through unary prefix operators; and a last item that may be a
-  -- declaration through a typedef name (right, but refused).
+  -- declaration through a typedef name (which the scan refused, though
+  -- its value was right).
   run_tac expectEq (gnuFoldAll "long x;\ntypedef long T;" [
     "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] none) true
   -- A statement expression ending in an attribute statement has type
@@ -1987,8 +2004,10 @@ def alignofCommaCols (src : String) : List Nat :=
   (AlignofComma.alignofCommasIn ({} : LeanCFrontend.Options).dialect "test.c" src).map (·.col)
 
 /-- GNU `__alignof__` of an expression with a comma is refused
-(`driver.alignof-comma`, PR #978 review round 3): the pinned frontend
-folds `__alignof__(*(char *)(tick(), p))` to 8, GCC's value is 1. The
+(`driver.alignof-comma`, PR #978 review round 3): the frontend at
+`a467f1b8` folded `__alignof__(*(char *)(tick(), p))` to 8, GCC's value
+is 1, and the pinned one still folds `((int){0}, p)` and `p += (i++, 0)`
+there to 8 (#1417). The
 guard is broader than the defect, and stops where the operand ends. -/
 theorem alignof_comma_scan : True := by
   run_tac expectEq (alignofCommaCols "int x = __alignof__(*(char *)(tick(), p));") [9]

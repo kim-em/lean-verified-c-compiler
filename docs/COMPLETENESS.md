@@ -662,17 +662,24 @@ preprocessed tokens (`Driver/GnuFold.lean`, system headers included; its
 docstring gives the exact shapes):
 GNU `__alignof__` of an expression that may designate a function declared
 `aligned` above 1 (`driver.alignof-function`); GNU `__alignof__` of an
-indirection through a cast of an assignment's result
-(`driver.alignof-assign`). The pinned frontend folds each to a value
-other than GCC's (docs/TRUST.md). The scans also refuse some neighbours
-whose value is right, which they cannot tell apart without types and
-scopes (`*(F *)g` with a function typedef `F`, `*(long *)(p = q)`; the
-module docstring lists them). TODO: lifted with the pin of each fix. A
-third, a statement expression whose last block item is a declaration
-GCC skips after an expression statement (`driver.stmt-expr-decl`), is
-admitted since the pin folds it as GCC does (#1135), and so is issue
-#997's statement expression that ends in a GNU attribute statement
-after an expression statement (`driver.stmt-expr-attr`; `sizeof (({ 1L;
+indirection through what may be a cast of an assignment's result
+(`driver.alignof-assign`). The pinned frontend `d4fe3bf7` folds some of
+each to a value other than GCC's: it applies an `aligned` inside a
+parenthesised declarator, which GCC ignores (`void
+(__attribute__((aligned(32))) g)(void);` then `__alignof__(g)`,
+lean-c-frontend#543), and folds a compound assignment whose offset has
+a side effect from the assigned pointer (`*(char *)(p += (i = 0))`,
+lean-c-frontend#541; #1417, docs/TRUST.md). The scans also refuse
+neighbours whose value is right, which they cannot tell apart without
+types and scopes (`__alignof__(g)` with the attribute after the
+declarator, `*(F *)g` with a function typedef `F`, `*(char *)(p = q)`,
+`*(long *)(p = q)`; the module docstring lists them). TODO: lifted with
+the pin of each fix. A third, a statement expression whose last block
+item is a declaration GCC skips after an expression statement
+(`driver.stmt-expr-decl`), is admitted since the pin folds it as GCC
+does (#1135), and so is issue #997's statement expression that ends in
+a `fallthrough` attribute statement after an expression statement
+(`driver.stmt-expr-attr`; `sizeof (({ 1L;
 __attribute__((fallthrough)); }))` is 1, as in GCC 14).
 
 **Newly refused: the dependencies of an unused inline body under another
@@ -819,11 +826,16 @@ the `ld -r` object at the checked link, and in the image at
 
 * **Temporarily refused: GNU `__alignof__` of an expression with a
   comma** (`driver.alignof-comma`, `Driver/AlignofComma.lean`, PR #978).
-  The pinned frontend (`a467f1b8`) folds the alignment of a comma
+  The frontend at `a467f1b8` folded the alignment of a comma
   expression from its right operand only:
-  `__alignof__(*(char *)(tick(), p))` with `long *p` is 8, where GCC 11
+  `__alignof__(*(char *)(tick(), p))` with `long *p` was 8, where GCC 11
   and 14 and the frontend pin before give 1
-  (`tests/intake/driver-reject/alignof-comma.c`; the control without a
+  (`tests/intake/driver-reject/alignof-comma.c`). The current pin
+  `d4fe3bf7` gives 1 there, but still 8, GCC 14's 1, with a compound
+  literal on the left (`((int){0}, p)`) and for a comma with a side
+  effect in a compound assignment's offset (`p += (i++, 0)`;
+  `alignof-comma-literal.c`, `alignof-comma-effect.c`,
+  lean-c-frontend#541 and lean-c-frontend#542; the control without a
   comma, `tests/intake/driver-accept/alignof-no-comma.c`, is 8 in both).
   The driver refuses every `__alignof__` or `__alignof` token whose
   operand has a `,` inside parentheses, brackets or braces, in the whole
