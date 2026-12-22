@@ -9,7 +9,9 @@
 # clears tests/out, so to keep the logs of several areas, name them in one
 # --only list. A PR's gate runs the areas its change touches
 # (decision 57:b; the PR brief's TEST RULE); the full run, about 2.5 h
-# under load, is for main.
+# under load, is for main. Hosted CI on each push to main runs only a
+# smoke subset (.github/workflows/ci.yml, ledger 200); nightly.yml's long
+# job runs every area (docs/TESTING.md, *CI*).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The areas, in the order each first appears in this file, with what each
@@ -4347,7 +4349,7 @@ if area build-systems; then
 # --- Real builds with CC=lean-cc (milestone 5; tests/build-systems/run.sh):
 #     the Autoconf, CMake and Meson toy projects, configured, built and
 #     tested, and the pinned real projects when their cache is present
-#     (BUILD_SYSTEMS_REQUIRE, set by CI and the nightly job, makes a part
+#     (BUILD_SYSTEMS_REQUIRE, set by the nightly long job, makes a part
 #     that cannot run a failure). The harness pins CMake's generator, so
 #     it runs here with CMAKE_GENERATOR=Ninja, which must not change it
 #     (PR 50's first review). Then its self-tests (selftest.sh).

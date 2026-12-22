@@ -3,7 +3,8 @@ name: Nightly
 # Long jobs: large random test ranges, sweeps and benchmarks (PLAN.md,
 # *CI*). Benchmarks with timing thresholds run on the pinned machine
 # (docs/BENCHMARKS.md, job `pinned`), not on shared runners; the hosted
-# jobs run the full suite and a benchmark smoke check (`long`), the
+# jobs run the full suite and a benchmark smoke check (`long`, a superset
+# of ci.yml's job, which checks only the essentials on each push), the
 # Cerberus witness (`cerberus`), the independent-kernel check of the main
 # theorems (`kernel`), and the full differential and ABI harnesses
 # (`difftest`, docs/TESTING.md). The mutation checks run weekly
@@ -62,7 +63,7 @@ jobs:
       # differential harness's corpus guard -ftrivial-auto-var-init (GCC
       # 11 lacks it) and the harness's fallback ASan/UBSan build, used
       # only when GCC's fails its probes; gcc stays the reference (MSan
-      # is off here: see the Test suite step); and tzdata, for
+      # is off here: see nightly.yml's Test suite step); and tzdata, for
       # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
       # preprocessor reads for __DATE__ and __TIME__ and which the bare
       # image lacks; acl, for the delivery tests of default ACLs
@@ -111,7 +112,19 @@ jobs:
           /tmp/san-asan
     # <<< The pinned container (end).
       - uses: actions/checkout@v4
-      # Checkout ran as root.
+      # CI's Lake cache, read only (ci.yml saves it): the same container,
+      # key and path list as ci.yml's, so on a commit CI has built the
+      # build below rebuilds nothing; otherwise it builds what the newest
+      # cache of the image and toolchain lacks, or everything.
+      - name: Restore CI's Lake cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .lake
+          key: lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
+          restore-keys: |
+            lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-
+      # Checkout and the cache restore ran as root.
       - name: Hand the workspace and HOME to ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: chown -R ci:ci "$GITHUB_WORKSPACE" "$HOME"
@@ -127,15 +140,28 @@ jobs:
       # the image's archive (the first step).
       - name: Fetch the pinned build-system projects
         run: bench/fetch.sh expat zlib inih
-      # The toy projects and the pinned projects must both run. No
-      # MemorySanitizer, as in ci.yml (its Test suite step): clang 18's
-      # MSan fails at start-up in some runs under the container's seccomp
-      # profile. The `difftest` job, on the runner itself, still runs the
-      # harness with MSan, and the pinned host's suite runs all of it.
+      # c-testsuite (tests/MANIFEST, kind tool), at its pinned revision and
+      # checksum, so that the differential harness's quick mode runs its
+      # in-slice cases (docs/TESTING.md, *Corpora*); and actionlint, which
+      # the workflow check requires here (REQUIRE_ACTIONLINT), so it never
+      # falls back to the context check alone.
+      - name: Fetch c-testsuite and actionlint
+        run: bench/fetch.sh c-testsuite actionlint
+      # Every area. The toy projects and the pinned projects must both
+      # run. No MemorySanitizer in this container: when clang 18's MSan
+      # finds the runner kernel's mmap randomisation (32 bits) incompatible
+      # with its memory layout, it re-executes itself under
+      # personality(ADDR_NO_RANDOMIZE), which the container's default
+      # seccomp profile denies, so some runs fail at start-up ("CHECK
+      # failed: msan_linux.cpp"), whatever the program. The `difftest`
+      # job, on the runner itself, still runs the harness with MSan, and
+      # the pinned host's suite runs all of it.
       - name: Test suite
         env:
           DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
-        run: BUILD_SYSTEMS_REQUIRE=toy,real tests/run.sh
+        run: |
+          export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
+          REQUIRE_ACTIONLINT=1 BUILD_SYSTEMS_REQUIRE=toy,real tests/run.sh
       - run: scripts/audit.sh && scripts/audit-selftest.sh && scripts/check-axioms.sh && scripts/statement-deps.sh
       # Benchmark smoke run: fetch every pinned input (checksums verified)
       # and check every workload's output with gcc. Timings from shared

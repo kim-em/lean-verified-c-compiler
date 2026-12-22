@@ -1209,9 +1209,11 @@ raw JSON through jq, as `gh --jq` does, and logs the endpoints called):
 in a first job, so that a run for a revision not on `main` builds
 nothing; after generating, before the upload; in a `ready` job after the
 upload, outside the deploy group (below); and last inside the deploy job,
-immediately before `deploy-pages`. Builds are grouped by revision: a
-newer run of the same revision cancels an older one, and no run cancels
-another revision's build.
+immediately before `deploy-pages`. Builds run one at a time, in one
+concurrency group whatever the revision (`cancel-in-progress: false`): a
+running build is never cancelled, and GitHub keeps one pending build, the
+newest, cancelling the older pending one, so the builds of a run of green
+CI runs do not pile up side by side on the shared runners.
 
 Why the page can only move forward. Deploy jobs are serialised: all of
 them are in one concurrency group (`pages`, `cancel-in-progress: false`),
@@ -1273,8 +1275,9 @@ this runner installs elan itself), under CI's key, which names the pinned
 container image (`docs/TOOLCHAIN.md`). Lake links lean-cc against the
 pinned Lean release's own glibc (its `lib/glibc`), not the image's, so the
 cached lean-cc needs no newer glibc at run time than the runner's. When CI
-has saved the cache for that commit (after a successful CI run), `lake
-build lean-cc` rebuilds nothing. Otherwise (a manual run on a
+has saved the cache for that commit (CI saves it straight after its build,
+and a tracker run follows a successful CI run), `lake build lean-cc`
+rebuilds nothing. Otherwise (a manual run on a
 commit CI has not built, or after the cache was evicted) it restores the
 newest cache of the same image, toolchain and manifest, or none, and
 builds what that lacks on the hosted runner, up to the whole compiler; the

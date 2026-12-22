@@ -77,6 +77,11 @@ TMPDIR=/var/tmp scripts/kernel-check.sh  # the main theorems' closure, rechecked
 
 See `docs/design/HYGIENE.md` for what each proof-hygiene check does.
 
+Hosted CI (`ci.yml`, on each push to `main`) runs only the essentials: the
+build, `dep_pins.py`, `audit.sh`, `check-axioms.sh`, `statement-deps.sh`
+and the smoke subset `tests/run.sh --only fixtures,intake,emit,workflows`.
+Everything above runs nightly (`nightly.yml`); see `docs/TESTING.md`, *CI*.
+
 `scripts/dep_pins.py`'s threat model is accidental staleness only, meaning a
 checkout left at an old revision, an uncommitted edit, or a wrong remote. Nobody
 is crafting a hostile .lake/packages or git config. For each package of

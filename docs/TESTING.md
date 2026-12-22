@@ -38,8 +38,8 @@ projects the build-systems tests build, expat, zlib and inih (*Build
 systems*); `tests/run.sh`'s Lake area also uses a separately pinned
 Lean release, `tests/MANIFEST`'s `[lean-toolchain-v4-37-0]`
 (docs/DRIVER.md, *Lean's Lake*). The workflows also fetch pinned
-third-party tools: CI fetches actionlint (*Nightly*), and the nightly
-job clones and builds Cerberus (`docs/design/CERBERUS-WITNESS.md`).
+third-party tools: CI and the nightly `long` job fetch actionlint
+(*Nightly*), and the nightly `cerberus` job clones and builds Cerberus (`docs/design/CERBERUS-WITNESS.md`).
 The differential and ABI harnesses always run Python as `python3 -I`.
 
 ## The compiler under test
@@ -1196,7 +1196,7 @@ by `tests/run.sh`) check:
   then crashes (every case `slice-check-error`, the run fails; likewise
   for `run`, which must not reduce them), with a diagnostic quoting a
   corpus file (only in `--raw-out`, never in the log or `--out`), on
-  c-testsuite when its cache is present (CI fetches it; a present cache
+  c-testsuite when its cache is present (the nightly `long` job fetches it; a present cache
   that does not verify is a failure, not a skip, and the self-tests check
   this on a copy with a changed `.expected`; also with a
   manifest whose checksum is wrong, which must be refused; with a
@@ -1216,6 +1216,36 @@ by `tests/run.sh`) check:
 `DIFFTEST_QUICK_SEEDS` and `ABI_QUICK_SEEDS` (`A:B`) change the quick
 ranges. `DIFFTEST_SANITIZERS` (names, comma-separated) restricts the
 sanitizer builds.
+
+## CI
+
+Hosted CI (`.github/workflows/ci.yml`) runs on each push to `main` and on
+demand, never on PRs: PRs are merged on the local gate's evidence, which
+covers the areas a change touches. It checks only what is essential, and
+must stay fast and cheap (ledger 200; about 10 minutes with a warm cache):
+
+- `lake build`, and the Cerberus witness's Lean check module;
+- `scripts/dep_pins.py` (the dependency checkouts at their pins);
+- `scripts/audit.sh` (forbidden constructs, the import-ownership checks
+  and the pins);
+- `scripts/check-axioms.sh` and `scripts/statement-deps.sh`;
+- a smoke subset of `tests/run.sh`:
+  `--only fixtures,intake,emit,workflows`, with actionlint required.
+
+It caches elan and `.lake`, restoring both before the build and saving
+them straight after it, so that a failure in a later step does not lose
+the build (the cache action's own save runs only when the whole job
+succeeds; while `main` was red no run saved, and every run built cold).
+The `.lake` restore falls back to the newest cache of the same image and
+toolchain when `lake-manifest.json` has changed.
+
+Everything else runs nightly, in `nightly.yml`'s `long` job, a superset
+of CI's: every area of `tests/run.sh` (the differential and ABI quick
+modes, `bench-smoke.sh`, the sample theorems, the mutation-check and
+tracker tests, the pinned real build-system projects), with c-testsuite
+and actionlint fetched, and `scripts/audit-selftest.sh` beside the checks
+above. It restores CI's `.lake` cache read only. Locally, `tests/run.sh`
+with no option still runs every area, and the gate is unchanged.
 
 ## Nightly
 
@@ -1248,16 +1278,17 @@ rejected before any job starts. `tests/run.sh` runs
 of workflow- and job-level `env`, each scope with its own allowlist
 (workflow-level `env` has no `matrix`, `needs` or `strategy`), and runs
 `actionlint` (with `.github/actionlint.yaml`, which names the
-self-hosted `bench-pinned` label). In CI actionlint is mandatory: the
-`ci.yml` job fetches the release pinned in `tests/MANIFEST`
-(`[actionlint]`, v1.7.12, archive and binary checksums; `bench/fetch.sh
-actionlint`) and runs `tests/run.sh` with `REQUIRE_ACTIONLINT=1`, under
-which a missing actionlint fails. Elsewhere it runs if installed.
+self-hosted `bench-pinned` label). In CI and in the nightly `long` job
+actionlint is mandatory: each fetches the release pinned in
+`tests/MANIFEST` (`[actionlint]`, v1.7.12, archive and binary checksums;
+`bench/fetch.sh actionlint`) and runs `tests/run.sh` (CI: its smoke
+subset, which includes the workflows area) with `REQUIRE_ACTIONLINT=1`,
+under which a missing actionlint fails. Elsewhere it runs if installed.
 actionlint checks each `run:` script with shellcheck, which
 `tests/workflow_check.py` hands it explicitly (`$SHELLCHECK`, else on
 `PATH`): without one the integration is off and the check says so, and
-under `REQUIRE_ACTIONLINT=1` a missing shellcheck fails too (`ci.yml`
-installs the image's). Before, actionlint used a shellcheck only if it
+under `REQUIRE_ACTIONLINT=1` a missing shellcheck fails too (the pinned
+container of `ci.yml` and `long` installs the image's). Before, actionlint used a shellcheck only if it
 found one, so the same workflow passed on a host without it and failed
 in CI. Its pyflakes integration is always off (no workflow has a
 `shell: python` step).
@@ -1311,8 +1342,9 @@ class.
   failures. Until stack parameters (#755) every pair was a rejection of
   `lean-cc` (`[bounds.params]`); since then the criterion applies.
 
-The quick ranges in `tests/run.sh` are part of CI from the first day that
-`lean-cc` compiles C.
+The quick ranges in `tests/run.sh` ran in CI from the first day that
+`lean-cc` compiles C; since ledger 200 they run nightly, in the `long`
+job (*CI*).
 
 ## Third-party generators
 
@@ -1494,7 +1526,7 @@ names), one that cannot be listed, or a path with a newline (also one that a lin
 pinned trees against the checked-in `tests/MANIFEST` whatever
 `BENCH_MANIFEST` says, pins CMake's generator (`Unix Makefiles`), bounds
 the demonstration programs with a timeout, and, under
-`BUILD_SYSTEMS_REQUIRE=toy` (CI) or `toy,real` (nightly), fails a part
+`BUILD_SYSTEMS_REQUIRE=toy` or `toy,real` (the nightly `long` job), fails a part
 that cannot run instead of skipping it. `tests/build-systems/selftest.sh`
 (run by `tests/run.sh`) tests each of these (PR 50's first six reviews).
 
@@ -1504,7 +1536,7 @@ fallbacks): a project outside the slice fails.
 
 **Host tools.** The toy projects need Autoconf >= 2.70 with Automake,
 CMake >= 3.16, and Meson with Ninja; each part is skipped when its tool is
-missing. CI's job (the pinned `ubuntu:24.04` container,
+missing. The pinned CI container (`ubuntu:24.04`, `ci.yml` and nightly's `long`,
 `docs/TOOLCHAIN.md`) installs `autoconf automake cmake meson ninja-build`
 from apt (Autoconf 2.71). On the development host
 (Autoconf 2.69, no Meson or Ninja) they were installed user-locally under

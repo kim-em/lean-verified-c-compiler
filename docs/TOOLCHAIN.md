@@ -139,7 +139,8 @@ everything from its apt archive: `gcc-11` as `gcc`, `cc` and `cpp`
 (symbolic links: `gcc`, its tools and `cpp` in `/usr/bin`, so that with `PATH` unset lean-cc's launcher (libuv's `/usr/bin:/bin`) finds GCC 11 too, and `cc` in `/usr/local/bin`, since the image's `/usr/bin/cc` is clang; the image has no other gcc),
 binutils, Meson 1.3.2, Clang 18 with its sanitizer runtimes
 (`libclang-rt-18-dev`; the job checks that ASan/UBSan programs
-link and run; the harness runs without MSan there, through
+link and run; the differential harness, which runs in that container
+only in nightly's `long` job, runs without MSan there, through
 `DIFFTEST_SANITIZERS`, since clang 18's MSan re-executes itself under
 `personality(ADDR_NO_RANDOMIZE)` on the runner kernel and the
 container's default seccomp profile denies that call, so it fails at
@@ -164,8 +165,9 @@ summary), and `ubuntu:22.04` fell short of the pin (binutils 2.38 has no
 `ld -w`; Meson 0.61; Clang 14's MemorySanitizer crashes under the runner
 kernel's mmap randomisation). Of the hosted nightly jobs (`nightly.yml`),
 `long`, which runs every area of `tests/run.sh` (with the pinned real
-projects required; without MSan, as `ci.yml`'s job, and with actionlint
-only if present), runs in the same container, set up as `ci.yml`'s
+projects required, without MSan, and with actionlint required) and is a
+superset of `ci.yml`'s job (which runs only a smoke subset of the areas:
+`docs/TESTING.md`, *CI*), runs in the same container, set up as `ci.yml`'s
 job is (on `ubuntu-latest` itself it failed on the same drift: `as -s`, and
 GCC 15.2 accepting a function declared in a `for` clause 1 under `-std=c17`
 and not mapping `__FILE__` in an `#include` under `-fmacro-prefix-map`, as

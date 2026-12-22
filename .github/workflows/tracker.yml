@@ -159,13 +159,17 @@ jobs:
   build:
     needs: current
     if: needs.current.outputs.publish == 'true'
-    # One build per revision: a newer run of the same revision cancels an
-    # older one, and no run can cancel another revision's build. Which
+    # One build at a time, whatever the revision: a build takes about an
+    # hour, and CI on main (which triggers this workflow) finishes far
+    # more often, so builds per revision would run side by side on the
+    # shared runners. A running build is never cancelled; GitHub keeps
+    # one pending build, the newest, and cancels the older pending one,
+    # so the next build is of the latest revision CI passed. Which
     # revision publishes is settled by the `newer` checks, not by
     # cancellation.
     concurrency:
-      group: ${{ github.workflow }}-build-${{ github.event.workflow_run.head_sha || github.sha }}
-      cancel-in-progress: true
+      group: ${{ github.workflow }}-build
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.newer.outputs.publish }}
