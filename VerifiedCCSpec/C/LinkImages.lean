@@ -18,23 +18,34 @@ programs that the joint theorem admits:
 * The images are numbered in the loader's lookup order for the startup
   scope with no preloaded object, the executable's `0` (`Images.image`),
   and the units come in that order (`ImagesOK.sorted`).
-* A name that two images define is exported by every image that defines
-  it, as an eligible definition for the loader's global lookup
-  (`Images.exports`; T-L1 lists what musl excludes), with default
-  visibility (`ImagesOK.shared`). The first image that defines it is the
-  winner. In every other image that definition *loses*: no reference
+* A name that the units of two images define is exported by every image
+  that defines it, as an eligible definition for the loader's global
+  lookup (`Images.exports`; T-L1 lists what musl excludes); every entry
+  of it has default visibility, and none is a common symbol
+  (`ImagesOK.shared`). The first image that defines it is the winner. In every other image that definition *loses*: no reference
   reaches it, because that image binds none of its references to the
   name inside itself. Each such reference goes through a dynamic
   relocation (in the musl profile a `GLOB_DAT`, a `JUMP_SLOT` or a
   symbolic `R_X86_64_64`). The link check of the images establishes
   that last fact on the machine code; it is not a fact about the units.
+  The binding is the one after the loader's final relocations: before
+  them musl's loader relocates `libc.so` against itself, and a call it
+  makes then (its own `calloc`, for the initial TLS block) reaches
+  `libc.so`'s definition. The state that bootstrap leaves is T-S3's
+  (docs/design/MUSL-SHARED.md, section 5.4).
 * A reference to a name that its own image does not define goes to an
   image that exports it, from a declaration of default visibility
   (`ImagesOK.crossRef`).
+* A losing image has at most one strong definition of a losing name
+  (`ImagesOK.loserOne`), as its own static link asks.
 * No alias in a losing image has a losing target (`ImagesOK.aliasLoser`),
   since an alias is bound inside its image.
-* The definitions that the link environment provides or overrides do
-  not compete across images (`ImagesOK.envOne`, `ImagesOK.foreignOne`).
+* A name the link environment overrides is defined by the units of one
+  image only (`ImagesOK.envOne`), and a name that a foreign object of an
+  image defines is defined by no unit of another image
+  (`ImagesOK.foreignOne`). These compare foreign definitions with the
+  units' only: a name that only foreign objects define is the
+  environment's, and how it binds is the machine premises' concern.
 
 For such a program, binding across images is a demotion: each losing
 definition becomes weak (`Linked.demoteLosers`), and the ordinary
@@ -44,7 +55,7 @@ definition. The machine side of the joint theorem demotes the same
 definitions, so the two sides are one operation.
 
 A strong definition in one image and another in a later image is
-therefore no link error. The earlier one prevails: an executable's
+therefore, by itself, no reason for refusal. The earlier one prevails: an executable's
 `calloc` serves `libc.so`'s calls of `calloc`. That is more defined than
 C17, which allows at most one external definition of an identifier in a
 program (6.9p5) and reserves the library's external identifiers
@@ -131,12 +142,16 @@ def unitRefs (P : Program) : List String :=
     P.globals.toList.filterMap (·.attrs.aliasOf) ++ P.functions.toList.filterMap (·.attrs.aliasOf)).filter
     fun s => declLinkage P s == some .external
 
-/-- Every entry of `s` in unit `P` has default visibility, and no object
-entry of `s` is a common symbol. -/
+/-- Every entry of the symbol `s` in unit `P`, its primary entries and
+the entries of its other C spellings (`sharedGlobals`,
+`sharedFunctions`), has default visibility, and no object entry of `s`
+is a common symbol. -/
 def plainVis (P : Program) (s : String) : Bool :=
-  P.globals.toList.all (fun g => g.symbol != s ||
-      ((g.attrs.visibility == none || g.attrs.visibility == some .default) && !g.common)) &&
-    P.functions.toList.all fun f => f.symbol != s || f.attrs.visibility == none || f.attrs.visibility == some .default
+  let gOK (g : GlobalVar) := g.symbol != s ||
+    ((g.attrs.visibility == none || g.attrs.visibility == some .default) && !g.common)
+  let fOK (f : FunctionDecl) := f.symbol != s || f.attrs.visibility == none || f.attrs.visibility == some .default
+  P.globals.toList.all gOK && P.sharedGlobals.toList.all gOK &&
+    P.functions.toList.all fOK && P.sharedFunctions.toList.all fOK
 
 /-- **The admission of a link across images**: the facts that binding by
 demotion relies on. A program that lacks one is refused, a completeness
@@ -157,6 +172,12 @@ structure Linked.ImagesOK (D : Images) (LE : LinkEnv) (L : Linked) : Prop where
     definesExt Q s = true →
     (∀ w R, L.units[w]? = some R → definesExt R s = true → D.image w ≠ D.image u) →
     plainVis P s = true ∧ D.exports (D.image v) s = true
+  /-- (c') A losing image has at most one strong definition of a name
+that loses there (an alias included), as its own static link asks
+(C17 6.9p5 within the image): the demotion would otherwise hide a
+duplicate. -/
+  loserOne : ∀ u v P Q s, L.units[u]? = some P → L.units[v]? = some Q → u ≠ v → D.image u = D.image v →
+    L.loses D u s = true → defsExt P s false = true → defsExt Q s false = true → False
   /-- (d) No alias's target loses in the alias's unit. -/
   aliasLoser : ∀ u P, L.units[u]? = some P →
     (∀ g ∈ P.globals.toList, ∀ t, g.attrs.aliasOf = some t → L.loses D u t = false) ∧
@@ -195,6 +216,7 @@ theorem imagesOK_single (LE : LinkEnv) (L : Linked) : L.ImagesOK Images.single L
   shared _ _ _ _ _ _ _ _ _ h := absurd rfl h
   crossRef _ _ _ v Q _ _ hv hd h := absurd rfl (h v Q hv hd)
   aliasLoser _ _ _ := by simp [loses_single]
+  loserOne _ _ _ _ _ _ _ _ _ h := by simp [loses_single] at h
   envOne _ _ _ _ _ _ _ _ _ _ := rfl
   foreignOne _ _ h := by simp [Images.single] at h
 

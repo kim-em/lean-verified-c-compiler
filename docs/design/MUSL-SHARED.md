@@ -846,10 +846,14 @@ Specification (`VerifiedCCSpec`):
   are resolved together in lookup order, after each definition that an
   earlier image's definition of the same name beats is demoted to weak
   (`Linked.demoteLosers`). The admission (`Linked.ImagesOK`) requires
-  that such a name be exported by every image defining it, that a
-  reference to a name its own image does not define go to an exporting
-  image, that no losing alias target exist, and that no environment
-  definition compete across images. The link check of the images adds
+  that the units come in lookup order; that such a name be exported by
+  every image defining it, with default visibility and no common entry;
+  that a losing image have at most one strong definition of it; that a
+  reference to a name its own image does not define come from a
+  default-visibility declaration and go to an exporting image; that no
+  losing alias target exist; and that no environment definition compete
+  across images. The binding is the one after the loader's final
+  relocations; the bootstrap state is T-S3's. The link check of the images adds
   the machine fact that a losing image binds none of its references to
   the name inside itself. A program outside this is refused.
   The motivating test, `regression/flockfile-list`, defines `malloc`,

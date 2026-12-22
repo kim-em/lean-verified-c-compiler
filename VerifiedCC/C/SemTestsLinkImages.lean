@@ -21,18 +21,31 @@ refusal tests show that a link lacking one admission fact has no
   demotion both definitions would stay (`no_demotion_two_defs`);
 * `interpose_weak_first`: an earlier image's weak `f` prevails over a
   later image's strong one, which a strong-first rule would not give;
-* `alias_loser_demoted`, `fun_alias_demoted`: a losing alias, of an
-  object or a function, is demoted and dropped while its target stays;
-* `address_init_winner`: a library's `int *p = &x;` reaches the
-  executable's `x` in both forms of the initialiser;
-* refusals: an unexported shared name (`unexported_refused`), a
-  reference to another image's unexported name (`cross_unexported_refused`),
-  a hidden reference across images (`cross_hidden_refused`), an alias
-  whose target loses (`alias_target_loses_refused`), a foreign
-  definition competing across images (`foreign_refused`), and units out
-  of lookup order (`unsorted_refused`);
+* `winner_in_library`: with three images, the first library's strong `f`
+  wins over its own weak one and over the second library's;
+* `alias_loser_demoted`, `alias_loser_binding`: a losing object alias
+  becomes weak, its spelling reaches the executable's object, and its
+  target keeps the library's; `fun_alias_demoted`,
+  `fun_alias_target_kept`: the same for a function alias;
+* `address_init_winner`: a library's `int *p = &x;` names `x` in both
+  forms of the initialiser, and `x` resolves to the executable's;
+* refusals of `ImagesOK`: an unexported shared name
+  (`unexported_refused`), a hidden or common entry of a shared name
+  (`shared_hidden_refused`, `shared_common_refused`), a reference to
+  another image's unexported name (`cross_unexported_refused`), a hidden
+  reference across images (`cross_hidden_refused`), a duplicate strong
+  definition inside the losing image (`loser_duplicate_refused`), an
+  object or function alias whose target loses
+  (`alias_target_loses_refused`, `fun_alias_target_loses_refused`), an
+  environment override of a name two images define
+  (`env_override_refused`), a foreign definition competing across images
+  (`foreign_refused`), and units out of lookup order (`unsorted_refused`);
 * the static descriptor: `single_unchanged`, and `single_resolves`, a
   valid one-image link resolved through `resolvesIn_single`.
+
+No test yet resolves a multi-image link through `Linked.ResolvesIn` to
+the end (a `ResolveOK` witness) or checks startup bytes; the positive
+tests inspect `resolveWith` of the demoted units.
 -/
 
 namespace VerifiedCC.C.SemTestsLinkImages
@@ -124,9 +137,10 @@ def LEnv : Linked := LOf [unitOf #[envObj "_environ"] #[], unitOf #[envObj "__en
 def weakObjs (D : Images) (L : Linked) (u : Nat) : List (String × Bool) :=
   (((L.demoteLosers D).units[u]?).map fun P => P.globals.toList.map fun g => (g.symbol, g.attrs.weak)).getD []
 
-/-- **A losing alias is demoted and dropped, its target stays**: the
-library's `_environ` loses to the executable's and becomes weak, while
-`__environ`, which only the library defines, keeps its definition. -/
+/-- **A losing alias is demoted**: the library's `_environ` loses to the
+executable's and becomes weak, while `__environ`, which only the library
+defines, stays strong and keeps its definition (`alias_loser_binding`
+checks what each spelling reaches). -/
 theorem alias_loser_demoted :
     weakObjs imgs LEnv 0 = [("_environ", false)] ∧
       weakObjs imgs LEnv 1 = [("__environ", false), ("_environ", true)] ∧
@@ -166,9 +180,10 @@ def pX : GlobalVar := { gv "p" .external .definition with type := ptrTy, align :
 points to `x`. -/
 def LAddr : Linked := LOf [unitOf #[envObj "x"] #[], unitOf #[envObj "x", pX] #[]]
 
-/-- **An address constant reaches the winner in both forms**: the
-library's `p` names `x` in its flattened and typed initialiser, and the
-one surviving definition of `x` is the executable's. -/
+/-- **An address constant names the winner**: the library's `p` names `x`
+in its flattened and typed initialiser, the one surviving definition of
+`x` is the executable's, and the library's `x` resolves to the
+executable's block. -/
 theorem address_init_winner :
     ((res imgs LAddr).units[1]?.bind fun P => (P.globals.toList.find? (·.symbol == "p")).bind fun g =>
         g.init.map fun i => (i.flat.toList, (staticScalars i.typed).flatMap exprRefs)) = some ([.addr "x" 0], ["x"]) ∧
@@ -238,6 +253,94 @@ def swapped : Images := { imgs with image u := if u == 0 then 1 else 0 }
 theorem unsorted_refused : ¬ (LExeLib false false).ImagesOK swapped LinkEnv.plain := by
   intro h
   exact absurd (h.sorted 0 1 (by decide) (by decide)) (by decide)
+
+/-- The library's two units each define `f` strongly. -/
+def LLoserDup : Linked := LOf [exeUnit false, libDef false, unitOf #[] #[fDef 3 false]]
+
+/-- **A duplicate inside a losing image is refused**: both of the
+library's strong `f` would be demoted and dropped, hiding the duplicate
+its own static link rejects. -/
+theorem loser_duplicate_refused : ¬ LLoserDup.ImagesOK imgs LinkEnv.plain := by
+  intro h
+  exact h.loserOne 1 2 _ _ "f" rfl rfl (by decide) (by decide) (by decide) (by decide) (by decide)
+
+/-- A hidden definition of `f` in the library. -/
+def hidUnit : Program := unitOf #[] #[{ fDef 2 false with attrs := { visibility := some .hidden } }]
+
+def LHiddenDef : Linked := LOf [exeUnit false, hidUnit, libCall]
+
+/-- **A name two images define has default visibility everywhere**, even
+when both export it. -/
+theorem shared_hidden_refused : ¬ LHiddenDef.ImagesOK imgs LinkEnv.plain := by
+  intro h
+  exact absurd ((h.shared 0 1 _ _ "f" rfl rfl (by decide) (by decide) (by decide)).2 hidUnit
+    (by simp [LHiddenDef, LOf])) (by decide)
+
+/-- A common `x` in the library, which the executable also defines. -/
+def comUnit : Program := unitOf #[{ envObj "x" with common := true }] #[]
+
+def LCommon : Linked := LOf [unitOf #[envObj "x"] #[], comUnit]
+
+/-- **A name two images define is not a common symbol**. -/
+theorem shared_common_refused : ¬ LCommon.ImagesOK imgs LinkEnv.plain := by
+  intro h
+  exact absurd ((h.shared 0 1 _ _ "x" rfl rfl (by decide) (by decide) (by decide)).2 comUnit
+    (by simp [LCommon, LOf])) (by decide)
+
+/-- The library's function alias `h` of its `f`, which loses to the
+executable's. -/
+def hAliasF : FunctionDecl :=
+  { fd "h" .external .external none with type := mainTy, attrs := { aliasOf := some "f" } }
+
+def LFunAliasLoser : Linked := LOf [exeUnit false, unitOf #[] #[fDef 2 false, hAliasF]]
+
+/-- **No function alias may target a losing definition**. -/
+theorem fun_alias_target_loses_refused : ¬ LFunAliasLoser.ImagesOK imgs LinkEnv.plain := by
+  intro h
+  exact absurd ((h.aliasLoser 1 _ rfl).2 hAliasF (by simp [unitOf]) "f" rfl) (by decide)
+
+/-- Weak `f` in both images. -/
+def LWeakBoth : Linked := LOf [exeUnit true, libDef true, libCall]
+
+/-- **A name the environment overrides is defined in one image only**. -/
+theorem env_override_refused : ¬ LWeakBoth.ImagesOK imgs (overEnv "f") := by
+  intro h
+  exact absurd (h.envOne "f" rfl 0 1 _ _ rfl rfl (by decide) (by decide)) (by decide)
+
+/-! ### A winner in a library -/
+
+/-- Three images: the executable only calls `f`; the first library has a
+weak `f` and a strong `f` in two units; the second library a strong `f`. -/
+def three : Images where
+  image u := if u == 0 then 0 else if u ≤ 2 then 1 else 2
+  exports _ _ := true
+  foreign _ _ := false
+
+def LThree : Linked :=
+  LOf [unitOf #[] #[fDecl, mainFd { mainRet0 with body := .ret (some (callFn "f")) }],
+    libDef true, unitOf #[] #[fDef 3 false], unitOf #[] #[fDef 4 false]]
+
+/-- **Inside the winning image the static rule holds**: the first
+library's strong `f` (unit 2) is the program's, over its own weak one and
+the second library's strong one, and `main`'s call reaches it. -/
+theorem winner_in_library :
+    fDefUnits three LThree = [2] ∧ (res three LThree).resolve 0 "f" = (res three LThree).resolve 2 "f" := by
+  decide
+
+/-- **The losing alias's spelling reaches the executable's object**: the
+library's `_environ` resolves to the executable's `_environ`, and its
+`__environ` to its own object. -/
+theorem alias_loser_binding :
+    (res imgs LEnv).resolve 1 "_environ" = (res imgs LEnv).resolve 0 "_environ" ∧
+      ((res imgs LEnv).resolve 1 "__environ").isSome ∧
+      (res imgs LEnv).resolve 1 "__environ" ≠ (res imgs LEnv).resolve 0 "_environ" := by
+  decide
+
+/-- **A losing function alias leaves its target**: `__libc_malloc` keeps
+its body in the library. -/
+theorem fun_alias_target_kept :
+    defUnits LinkEnv.plain noInl (LMalloc.demoteLosers imgs) ⟨none, "__libc_malloc"⟩ = [1] := by
+  decide
 
 /-! ### The static descriptor -/
 
