@@ -215,7 +215,8 @@ predicate (`InSlice`, `VerifiedCCSpec/Frontend/Slice.lean`, part of
 for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
-initialiser), pointers to variadic or unprototyped function types, a pointer-to-integer conversion
+initialiser), pointers to unprototyped function types (to variadic ones
+until fn-ptr F3d), a pointer-to-integer conversion
 retained in a static initializer (the other conversions between object
 pointers and integers, C17 6.3.2.3p5-6, are in since #440 PR 3b, *Lifted
 by #440 PR 3b*; those of a function pointer are fn-ptr F5's) and
@@ -307,10 +308,13 @@ this implementation, not of C:
   127 arguments in one call; a foreign function with
   more than six fixed INTEGER parameters is still refused by the link's arity
   check, and one with more than eight SSE ones by the image check's
-  `sseProblems`, docs/design/ABI-MATCH.md; a direct call of a variadic function, which may pass more than its
+  `sseProblems`, docs/design/ABI-MATCH.md; a call of a variadic function, direct or, since fn-ptr F3d, through a
+  pointer, which may pass more than its
   type's parameters, is bounded to 22 INTEGER arguments, six in registers
   and 16 on the stack, and eight SSE ones, by the slice check,
-  `Slice.checkVaArgs`, and `Typed.callArity`), and no object the unit defines, or
+  `Slice.checkVaArgs`, and `Typed.callArity`; through a pointer its named
+  parameters are also bounded to 22 in all and eight SSE ones,
+  `Slice.checkCallee`, `Typed.calleeCompat`), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes
   in an object), and no such object fits the `2 ^ 47` user address space
@@ -337,7 +341,8 @@ array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRU
 (`va_start`, `va_arg`, `va_copy`, `va_end`; the semantics has their
 rules: *Variadic functions*; variadic definitions are in the slice since
 varargs-defs PR 1a, and direct calls of
-variadic functions are in the slice, with at most 22 arguments of class
+variadic functions are in the slice, and since fn-ptr F3d calls through
+pointers to them, with at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart, the SSE ones named
 parameters and, since #868, `double` trailing arguments, `slice.call`,
 `Typed.callArity`), volatile objects in the intake

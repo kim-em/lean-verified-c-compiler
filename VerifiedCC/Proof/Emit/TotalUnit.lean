@@ -1201,10 +1201,10 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
           simp only [Option.all_some, hr, hrfl, sseWidthOk_sty]
     simpa [regsFit, hret] using hfit
   | callInd _ rs ret =>
-    -- A call through a pointer to a function (fn-ptr F2, F3c): its
+    -- A call through a pointer to a function (fn-ptr F2, F3c, F3d): its
     -- arguments and result have the widths and classes of the signature
-    -- of its type, of at most `maxCallArgs` parameters, at most
-    -- `maxSseArgs` of class SSE (`IndKey`).
+    -- of its call type, of at most `maxCallArgs` parameters of class
+    -- INTEGER and `maxSseArgs` of class SSE (`IndKey`).
     obtain ⟨sig, ⟨fty, args, hsig, hlen, hsse, hft⟩, hw, hr, hfl, hrfl⟩ := h
     simp only [callArgsOk, intArgs_length, sseArgs_length, hfl, args_widthOk hw hfl]
     have hret : ret.all (fun p => sseWidthOk p.2.1 p.1) = true := by
@@ -1223,9 +1223,7 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
       simp only at hc
       rw [hc]
       have hcc := count_classes (Frontend.Slice.callType fty args).params
-      have hi : Frontend.Slice.intCount (Frontend.Slice.callType fty args).params ≤ Bounds.maxParams :=
-        Nat.le_trans (List.length_filter_le _ _) hlen
-      exact regsFit_of_counts (hcc.1 ▸ hi) (hcc.2 ▸ hsse)
+      exact regsFit_of_counts (hcc.1 ▸ hlen) (hcc.2 ▸ hsse)
     simpa [regsFit, hret] using hfit
   | _ => rfl
 
