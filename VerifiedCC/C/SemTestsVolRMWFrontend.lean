@@ -62,10 +62,10 @@ evaluated (an object at offset 0 of block 0, an `int` operand of 1, and
 for a pointer to a VLA the element size, 12). -/
 def evaluated (e : Ast.Expr) : RExpr :=
   match e.node with
-  | n@(.compoundAssign ..) | n@(.ptrCompoundAssign ..) => .op n e.ty [.loc (.blk 0 0) [], .val (.int 1) []]
-  | n@(.vmPtrCompoundAssign ..) => .op n e.ty [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 12) []]
-  | n@(.vmPtrIncDec ..) => .op n e.ty [.loc (.blk 0 0) [], .val (.int 12) []]
-  | n => .op n e.ty [.loc (.blk 0 0) []]
+  | n@(.compoundAssign ..) | n@(.ptrCompoundAssign ..) => .op n e.ty [.loc (.blk 0 0 .whole) [], .val (.int 1) []]
+  | n@(.vmPtrCompoundAssign ..) => .op n e.ty [.loc (.blk 0 0 .whole) [], .val (.int 1) [], .val (.int 12) []]
+  | n@(.vmPtrIncDec ..) => .op n e.ty [.loc (.blk 0 0 .whole) [], .val (.int 12) []]
+  | n => .op n e.ty [.loc (.blk 0 0 .whole) []]
 
 /-- Whether `C.VolRMWRedex` holds of each expression statement of `f`,
 evaluated (`rmwB_iff`). -/

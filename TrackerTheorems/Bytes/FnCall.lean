@@ -53,8 +53,8 @@ theorem fnCallee (hL : FLink L u bf) (E : EnvSpec) (log : List Event) {a : Act} 
     obtain ⟨blk, hblk, hal, hkd⟩ := hI
     obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hp (.hole ([] :: fps).flatten)
     have hc : L.CompatTy a.unit u (.int .ulong) (.int .ulong) := by rw [ha]; exact hL.argCompat
-    refine ⟨_, .internal hp' (show valsOf (.val (.ptr (.blk bf 0)) [] :: kas) =
-      some (.ptr (.blk bf 0) :: [.int (key : Int)], [] :: fps) by simp [valsOf, hv]) (noConflict_reads ?_) rfl hblk hal hkd hL.defn fnDecl_variadic
+    refine ⟨_, .internal hp' (show valsOf (.val (.ptr (.blk bf 0 .whole)) [] :: kas) =
+      some (.ptr (.blk bf 0 .whole) :: [.int (key : Int)], [] :: fps) by simp [valsOf, hv]) (noConflict_reads ?_) rfl hblk hal hkd hL.defn fnDecl_variadic
       (by rw [ha, fnDecl_type]; exact hL.compat) ?_ ?_ fnBody_hasVolParam (bindParams_fn hL.target hk hs)⟩
     · intro f hf
       simp only [List.mem_cons] at hf

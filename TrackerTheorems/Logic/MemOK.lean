@@ -47,16 +47,16 @@ structure MemOK (m : Mem) : Prop where
 theorem ptrBlock_of_norm {m : Mem} {p : Ptr} {b : BlockId} (h : PtrBlock (m.norm p) b) : PtrBlock p b := by
   cases p with
   | amb b₁ b₂ i =>
-    refine .inr ⟨b₁, b₂, i, rfl, ?_⟩
+    refine .inr ⟨b₁, b₂, i, _, rfl, ?_⟩
     simp only [Mem.norm] at h
     split at h
-    · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
-    · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
+    · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
+    · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
     · split at h
       · split at h
-        · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, hb⟩ <;> cases ho; exact hb
-        · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
-      · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
+        · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, hb⟩ <;> cases ho; exact hb
+        · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
+      · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
   | _ => simpa [Mem.norm] using h
 
 namespace MemOK

@@ -86,7 +86,7 @@ theorem volTouch_vol {off n : Nat} (hn : 0 < n) :
   ⟨off, 0, Nat.le_refl _, Nat.lt_add_of_pos_right hn, show (255 : BitVec 8).getLsbD 0 = true by decide⟩
 
 /-- `Resolve` of a block pointer lands in its block. -/
-theorem resolve_norm_blk {m : C.Mem} {b o n al b' off : Nat} (h : m.Resolve (m.norm (.blk b o)) n al b' off) :
+theorem resolve_norm_blk {m : C.Mem} {b o n al b' off : Nat} (h : m.Resolve (m.norm (.blk b o .whole)) n al b' off) :
     b' = b := by
   simp only [Mem.norm] at h
   cases h; rfl
@@ -121,7 +121,7 @@ theorem accessed_loc {r : C.RExpr} {p : C.Ptr} {t : QualType} {e : Ast.Expr} (h 
 `KidOK`; settled items 17, 27). -/
 theorem named_root_block {L : C.Linked} {a : C.Act} {X : Ctx} {e : Ast.Expr} {p : C.Ptr} {fp o}
     (hk : KidOK L a e (.loc p fp)) (hc : ChainL e) (hn : namedObj X e = some o) :
-    ∃ r b₀ o₀, rootL e = some r ∧ p = .blk b₀ o₀ ∧ varBlock L a r = some b₀ := by
+    ∃ r b₀ o₀, rootL e = some r ∧ p = .blk b₀ o₀ .whole ∧ varBlock L a r = some b₀ := by
   obtain ⟨r, hr⟩ := Option.isSome_iff_exists.1 (namedObj_root e hc hn)
   obtain ⟨-, b₀, o₀, hb, rfl⟩ := rootAt_blk (hk true (varBlock L a r) ⟨r, by simp [hr], rfl⟩)
   exact ⟨r, b₀, o₀, hr, rfl, hb⟩
@@ -129,7 +129,7 @@ theorem named_root_block {L : C.Linked} {a : C.Act} {X : Ctx} {e : Ast.Expr} {p 
 /-- **A named pointer operand's value is in its root's block** (D2). -/
 theorem named_root_block_ptr {L : C.Linked} {a : C.Act} {q : Ast.Expr} {p : C.Ptr} {fp r}
     (hk : KidOK L a q (.val (.ptr p) fp)) (hr : rootP q = some r) :
-    ∃ b₀ o₀, p = .blk b₀ o₀ ∧ varBlock L a r = some b₀ := by
+    ∃ b₀ o₀, p = .blk b₀ o₀ .whole ∧ varBlock L a r = some b₀ := by
   obtain ⟨-, b₀, o₀, hb, rfl⟩ := rootAt_ptr (hk false (varBlock L a r) ⟨r, by simp [hr], rfl⟩)
   exact ⟨b₀, o₀, rfl, hb⟩
 
