@@ -244,14 +244,14 @@ theorem typedFunc_facts {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     exact ⟨fun p hp => by simpa using hnb p hp, hnames, fun v hv => (hsz v hv).2.2,
       fun p hp => (hpsl p hp).imp id fun h => ⟨rfl, h⟩⟩
 
-theorem lowerAt_unit {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
-    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerAt fl P = .ok U := by
-  rcases pw_getElem? (forall₂_of_mapM hl) u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
+theorem lowerAt_unit {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl R ps us)
+    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerKAt fl (R u) P = .ok U := by
+  rcases hl.getElem? u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
   · rw [h1] at hP; cases hP
   · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
 
 /-- The units that lower at the flag are `TypedAt` it and `Scoped`. -/
-theorem lowerAt_units {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) :
+theorem lowerAt_units {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl R ps us) :
     ∀ p ∈ ps, Frontend.TypedAt fl p ∧ Proof.Progress.Scoped p := by
   intro p hp
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hp
@@ -279,7 +279,7 @@ theorem typedFunc_pmap {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl}
   · exact h.1.1.1.1.1.1.2
   · exact h.1.1.1.1.1.1.1.2
 
-theorem defSlice {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
+theorem defSlice {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl R ps us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) : DefSliceAt fl d body := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
@@ -306,12 +306,12 @@ theorem defSlice {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.ma
 /-- At either flag, the received types of the parameters of a
 definition of a unit that lowers slice as the declared ones
 (`Slice.checkFunction`). -/
-theorem defIncomingAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
+theorem defIncomingAt {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl R ps us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody}
     (hd : d ∈ P.functions.toList) (hb : d.body = some body) :
     ∀ p ∈ body.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type := by
-  obtain ⟨U, hU⟩ : ∃ U, lowerAt fl P = .ok U := by
-    rcases pw_getElem? (forall₂_of_mapM hl) u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
+  obtain ⟨U, hU⟩ : ∃ U, lowerKAt fl (R u) P = .ok U := by
+    rcases hl.getElem? u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
     · rw [h1] at hP; cases hP
     · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
@@ -322,7 +322,7 @@ theorem defIncomingAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : 
 definition of a unit that lowers slice as the declared ones and, at
 `true`, are of the declared ones' floating types (`Slice.checkFunction`):
 `Progress.UnitsAt.incoming`. -/
-theorem defIncomingFlAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
+theorem defIncomingFlAt {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl R ps us)
     {P : Program} (hP : P ∈ ps) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {body : FunctionBody}
     (hb : d.body = some body) :
     ∀ p ∈ body.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
@@ -339,7 +339,7 @@ theorem defIncomingFlAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl 
 variadic (`hv`), is in the ABI relation's domain (`slice.abi`). A
 variadic one is checked at its named-parameter type
 (`Slice.namedType`), since `DefCovered` excludes every variadic type. -/
-theorem defCovered {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
+theorem defCovered {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl R ps us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) (hv : d.type.variadic = false) :
     C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true := by
@@ -350,7 +350,7 @@ theorem defCovered {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.
 
 /-- The objects of a definition of a unit that lowers, at either flag,
 have positive sizes (`Typed.func`). -/
-theorem defObjsPos {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
+theorem defObjsPos {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl R ps us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) :
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
@@ -518,7 +518,7 @@ open SF in
 /-- **The facts of the first slice, of units that lower**, at either
 flag. -/
 theorem sliceFacts_setting {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : ps.mapM (lowerAt fl) = .ok us) : DefsOKAt fl ps ∧ RetsOKAt fl ps ∧ ObjsPos ps := by
+    (hl : LowersAt fl (Profiles.retained ps) ps us) : DefsOKAt fl ps ∧ RetsOKAt fl ps ∧ ObjsPos ps := by
   refine ⟨fun u sym P d body fn hP hd hf => ?_, retsOKAt fl ps, fun u sym d body hd => ?_⟩
   · obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
     have hV := objsNoVol_of_lower hl u sym d body hd
@@ -579,7 +579,7 @@ theorem objDef_pos {fl : Bool} {ps : List Program} [Profiles ps]
 that lower at either flag: the units' (`TypedAt fl`), the environment's external objects and its own static
 storage (`InitMem`, C17 6.2.6.1p2). -/
 theorem objPos_init {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
-    (hl : ps.mapM (lowerAt fl) = .ok us) (ht : ∀ p ∈ ps, Frontend.TypedAt fl p ∧ Proof.Progress.Scoped p)
+    (hl : LowersAt fl (Profiles.retained ps) ps us) (ht : ∀ p ∈ ps, Frontend.TypedAt fl p ∧ Proof.Progress.Scoped p)
     (hm : C.InitMem (srcL ps) m₀) : CStep.ObjPos m₀ := by
   intro b blk hb _ hob
   by_cases hs : b < (srcL ps).syms.length

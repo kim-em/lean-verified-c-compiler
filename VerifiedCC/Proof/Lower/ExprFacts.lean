@@ -69,7 +69,7 @@ units (`Progress.UnitsAt fl`, of `TypedAt fl`), the definitions'
 `true` a floating parameter lowers to its floating IR type), and the
 results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
 structure SettingAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
-  lower : ps.mapM (lowerAt fl) = .ok us
+  lower : LowersAt fl (Profiles.retained ps) ps us
   units : Progress.UnitsAt fl (srcL ps)
   defs : DefsOKAt fl ps
   rets : RetsOKAt fl ps

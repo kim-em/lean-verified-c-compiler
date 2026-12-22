@@ -128,7 +128,7 @@ theorem cUnit_lowers : [cUnit].mapM (lowerAt true) = .ok cLcs := by
   | ok u => intro _; rfl
   | error e => intro h; cases h
 
-instance : Profiles [cUnit] := ⟨fun _ => C.Profile.base⟩
+instance : Profiles [cUnit] := { profile := fun _ => C.Profile.base }
 
 /-- **The unit links** (`C.Linked.WF`). -/
 theorem cUnit_wf : (srcL [cUnit]).WF := by
@@ -159,13 +159,13 @@ theorem cUnit_wf : (srcL [cUnit]).WF := by
     (intro h; simp [cF, cG] at h)
 
 /-- **The setting at `true`, closed**, for the unit. -/
-theorem cUnit_setting : SettingAt true [cUnit] cLcs := settingAt cUnit_lowers cUnit_wf
+theorem cUnit_setting : SettingAt true [cUnit] cLcs := settingAt (lowersAt_iff_mapM.2 cUnit_lowers) cUnit_wf
 
 /-- **The closed refinement at `true`**: from any startup memory of the C
 unit, in any environment, the lowered unit refines it. -/
 theorem cUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
-  correctAt cUnit_lowers cUnit_wf (.of_initMem hm)
+  correctAt (lowersAt_iff_mapM.2 cUnit_lowers) rfl cUnit_wf (.of_initMem hm)
 
 /-! ### Binding a floating parameter -/
 
@@ -267,7 +267,7 @@ theorem dUnit_lowers : [dUnit].mapM (lowerAt true) = .ok dLcs ∧ (lowerAt false
   | ok u => intro _; rfl
   | error e => intro h; cases h
 
-instance : Profiles [dUnit] := ⟨fun _ => C.Profile.base⟩
+instance : Profiles [dUnit] := { profile := fun _ => C.Profile.base }
 
 /-- **A startup memory of a unit defining a `double` object** has
 objects of positive sizes (`objPos_init` at `true`, through
@@ -275,7 +275,8 @@ objects of positive sizes (`objPos_init` at `true`, through
 type's size, not the size of `d0`'s block in `m₀`. -/
 example {m₀ : C.Mem} (hm : C.InitMem (srcL [dUnit]) m₀) :
     CStep.ObjPos m₀ ∧ C.objSize Target.x86_64_linux #[] d0.type.ty = some 8 :=
-  ⟨objPos_init dUnit_lowers.1 (SF.lowerAt_units dUnit_lowers.1) hm, by decide⟩
+  ⟨objPos_init (lowersAt_iff_mapM.2 dUnit_lowers.1) (SF.lowerAt_units (lowersAt_iff_mapM.2 dUnit_lowers.1)) hm,
+    by decide⟩
 
 /-! ### Totality at `true` (`Lower.total`)
 

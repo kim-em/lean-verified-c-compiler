@@ -43,7 +43,7 @@ open SF SliceCheck
 /-! ### The units' symbols -/
 
 /-- The functions' symbols of a unit that lowers are distinct (`Names`). -/
-theorem lowerAt_allSyms {fl : Bool} {p : Ast.Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
+theorem lowerAt_allSyms {fl : Bool} {k : List String} {p : Ast.Program} {U : Lc.Unit} (h : lowerKAt fl k p = .ok U) :
     (Names.allSyms p).Nodup := by
   have hs := (lowerAt_ok h).1
   unfold sourceRejectionsAt at hs
@@ -93,7 +93,7 @@ theorem declLinkage_of_find {p : Ast.Program} (h : (Names.allSyms p).Nodup) {s :
     unfold Names.allSyms at h
     exact (List.nodup_append.1 h).2.2 _ (List.mem_map.2 ⟨g, hgm, hgs⟩) _ (List.mem_map.2 ⟨d, hdm, hds⟩) rfl
 
-theorem units_nodup {fl : Bool} {ps : List Ast.Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
+theorem units_nodup {fl : Bool} {ps : List Ast.Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl R ps us) {u : Nat}
     {P : Ast.Program} (hP : ps[u]? = some P) : (Names.allSyms P).Nodup := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   exact lowerAt_allSyms hU
@@ -148,7 +148,7 @@ the caller's unit `P`, through the block of `g`'s symbol** (`FunBlocks`):
 a definition `(d, body)` of unit `u` is `d₀` itself if `d₀` is a
 definition; and the environment's block is reached only if `d₀` is no
 definition. -/
-theorem callTarget (hl : ps.mapM (lowerAt fl) = .ok us) {a : C.Act} {P : Ast.Program} (hP : ps[a.unit]? = some P)
+theorem callTarget (hl : LowersAt fl (Profiles.retained ps) ps us) {a : C.Act} {P : Ast.Program} (hP : ps[a.unit]? = some P)
     {g : String} {d₀ : FunctionDecl} (hd₀ : P.functions.toList.find? (·.symbol == g) = some d₀)
     {b : Nat} (hr : (srcL ps).resolve a.unit g = some b) {m : C.Mem} (hfb : FunBlocks (srcL ps) m) {blk : C.Block}
     (hb : m.blocks b = some blk) :

@@ -43,8 +43,10 @@ theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f true = t
       FunType.variadic] using h)
   exact Option.isSome_iff_exists.2 ⟨sig, hs⟩
 
-theorem syms_eq (hl : ps.mapM lower = .ok lcs) : IR.Cfg.syms (middles os lcs) = (srcL ps).statics :=
-  (syms_middles os lcs).trans <| (syms_middle lcs).trans ((Linearise.syms_linearise lcs).trans (Proof.Lower.lower_syms hl))
+theorem syms_eq (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) :
+    IR.Cfg.syms (middles os lcs) = (srcL ps).statics := by
+  rw [Proof.Lower.srcL_of_nil hr]
+  exact (syms_middles os lcs).trans <| (syms_middle lcs).trans ((Linearise.syms_linearise lcs).trans (Proof.Lower.lower_syms hl))
 
 theorem gs_get {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : (middles os lcs)[u]? = some (middleAt (optsAt os u) U) :=
   middles_get hU
@@ -122,11 +124,12 @@ theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
 
 /-- Where a symbol of the linked source comes from: a kept object, or a
 defined or used function, of some unit. -/
-theorem sym_source {s : C.Sym} (hs : s ∈ (srcL ps).syms) :
+theorem sym_source (hr : Profiles.retained ps = fun _ => []) {s : C.Sym} (hs : s ∈ (srcL ps).syms) :
     ∃ u P, ps[u]? = some P ∧
       ((∃ g ∈ P.globals.toList, kept P g = true ∧ C.symOf u g.symbol g.linkage = s) ∨
         (∃ f ∈ P.functions.toList, (f.body.isSome || (C.usedSyms P).contains f.symbol) = true ∧
           C.symOf u f.symbol f.linkage = s)) := by
+  rw [Proof.Lower.srcL_of_nil hr] at hs
   unfold C.Linked.syms at hs
   rw [Proof.Progress.mem_dedup] at hs
   obtain ⟨⟨P, u⟩, hm, hs⟩ := List.mem_flatMap.1 hs
@@ -148,7 +151,7 @@ theorem mem_funDefs {s : C.Sym} {u : Nat} {f : FunctionDecl} {b : FunctionBody}
 
 /-- **The size of a startup block**, for lowered `Typed` units that link
 (`C.Linked.WF`). -/
-theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
+theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) (hwf : (srcL ps).WF) :
     ∀ s ∈ (srcL ps).syms, ∀ blk, C.InitBlock (srcL ps) s blk →
       (s, blk.size) ∈ Bridge.symsOf (middles os lcs) := by
   intro s hs blk hib
@@ -160,7 +163,7 @@ theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     exact func_symsOf hl hP hf hb
   | fnEnv hdecl hdefs _ _ hsize =>
     rw [hsize]
-    obtain ⟨u, P, hP, ⟨g, hg, -, rfl⟩ | ⟨f, hf, hk, rfl⟩⟩ := sym_source hs
+    obtain ⟨u, P, hP, ⟨g, hg, -, rfl⟩ | ⟨f, hf, hk, rfl⟩⟩ := sym_source hr hs
     · exfalso
       rcases hwf.oneKind _ hs with h | h
       · have := mem_objDecls hP hg; rw [h] at this; cases this
@@ -180,7 +183,7 @@ theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at hsz
     exact global_symsOf hl hP hg (kept_of_def hst) hsz
   | objEnv hmem _ hsizes =>
-    obtain ⟨u, P, hP, ⟨g, hg, hk, rfl⟩ | ⟨f, hf, -, rfl⟩⟩ := sym_source hs
+    obtain ⟨u, P, hP, ⟨g, hg, hk, rfl⟩ | ⟨f, hf, -, rfl⟩⟩ := sym_source hr hs
     · obtain ⟨U, -, hlow⟩ := lower_get_left hl hP
       have ht := (lower_ok hlow).2.1
       obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1
@@ -203,6 +206,6 @@ theorem startSize : ∀ (prof : VerifiedCC.Target.Link.Profile) (units : List (O
       (s, blk.size) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
   intro prof units lcs objs bases commons foreign envRet L st s₀ hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hP.1.1
-  exact startSize_of hl hP.2.2.2.2.2.2.1
+  exact startSize_of hl rfl hP.2.2.2.2.2.2.1
 
 end VerifiedCC.Main

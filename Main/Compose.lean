@@ -729,7 +729,7 @@ theorem volEntry_of {prof : Link.Profile} {units : List (Opts × Ast.Program)} {
   obtain ⟨⟨l, ext⟩, hm, hra⟩ := List.mem_filterMap.1 hr
   obtain ⟨a₀, ha₀, rfl⟩ := Option.map_eq_some_iff.1 hra
   obtain ⟨u, P, tag, U, g, y, hP, htag, hU, hg, hv, hk, hgy, hy, rfl, rfl⟩ :=
-    Proof.Iface.volsOf_mem hl (tags := units.map (·.1.unitTag)) hm
+    Proof.Iface.volsOf_mem hl rfl (tags := units.map (·.1.unitTag)) hm
   obtain ⟨hname, -, -, -⟩ := Proof.Iface.global_ok hgy
   -- The global's symbol, of the global's size.
   have hmem : (C.symOf u g.symbol g.linkage, y.size) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
@@ -889,7 +889,7 @@ theorem noCommonDef_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List
   have hl : (units.map (·.2)).mapM (Proof.Lower.lowerAt true) = .ok lcs := by
     rw [Proof.Lower.lowerAt_true, List.mapM_map]; exact hp.1
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hu
-  have hs := Proof.Lower.VolFree.inSlice_of_lowers hl (u := i) (P := units[i].2) (by simp [hi])
+  have hs := Proof.Lower.VolFree.inSlice_of_lowers (Proof.Lower.lowersAt_iff_mapM.2 hl) (u := i) (P := units[i].2) (by simp [hi])
   unfold LeanCFrontend.Ast.GlobalVar.isCommonDef
   by_cases hd : g.status = .declaration
   · rw [hd, show (Ast.DefStatus.declaration == Ast.DefStatus.tentative) = false from rfl]

@@ -303,14 +303,14 @@ theorem noVolTy_compat {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool
 open SliceRefs
 
 /-- Each unit of a list that lowers lowers (`SliceFacts.lowerAt_unit`). -/
-theorem unit_lowers {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
-    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerAt fl P = .ok U := by
-  rcases pw_getElem? (forall₂_of_mapM hl) u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
+theorem unit_lowers {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl R ps us)
+    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerKAt fl (R u) P = .ok U := by
+  rcases hl.getElem? u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
   · rw [h1] at hP; cases hP
   · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
 
 /-- A unit that lowers is in the slice at the flag (`sourceCheckAt`). -/
-theorem inSlice_of_lowers {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
+theorem inSlice_of_lowers {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl R ps us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) : InSliceAt fl P := by
   obtain ⟨U, hU⟩ := unit_lowers hl hP
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
@@ -492,7 +492,7 @@ open VolFree in
 volatile bit**: their types are `Good` (`def_vars_good`, from
 `Slice.checkLocal` and `Slice.compFunction`), so `noVolTy_good`. -/
 theorem objsNoVol_of_lower {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : ps.mapM (lowerAt fl) = .ok us) :
+    (hl : LowersAt fl (Profiles.retained ps) ps us) :
     ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
       ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList,
         C.TyNoVol ((srcL ps).comps u) v.type := by
@@ -506,7 +506,8 @@ open VolFree in
 /-- **The startup memory's blocks have no volatile bit** (`NoVolMem`),
 for units that lower and link (`Linked.WF`, which gives the
 compatibility of an object's declarations across units, C17 6.2.7p2),
-from a valid startup memory (`InitMem`), given that every incomplete
+from a valid startup memory (`InitMem`), for units that retain nothing
+(`Profiles.retained`, `kept_decl`), given that every incomplete
 entry of the units' composite tables has no members (`hinc`, taken
 explicitly; `correctAt` derives it from the intake,
 `check_incompleteAt`). A function's block and the environment's own
@@ -516,7 +517,8 @@ global (`global_good`); an object no unit defines has the declared type
 of one of its declarations, used or not, each compatible with a kept
 one (`kept_decl`, `Linked.WF.sameObjType`, `noVolTy_compat`). -/
 theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
-    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : C.InitMem (srcL ps) m₀)
+    (hl : LowersAt fl (Profiles.retained ps) ps us) (hr : Profiles.retained ps = fun _ => [])
+    (hwf : (srcL ps).WF) (hm : C.InitMem (srcL ps) m₀)
     (hinc : ∀ P ∈ ps, ∀ e ∈ P.composites.toList, e.complete = false → e.members = #[]) :
     IR.NoVolMem m₀ := by
   intro b blk hb
@@ -540,7 +542,7 @@ theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
     | @objEnv u g _ hd0 _ _ _ _ _ _ _ hdt =>
       obtain ⟨d, hd, hdty, -⟩ := hdt
       rw [hdty]
-      obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf rfl hsym (List.ne_nil_of_mem hd0)
+      obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hr hsym (List.ne_nil_of_mem hd0)
       have hgood : WellTyped.Good ((srcL ps).comps d₀.1) d₀.2.type := by
         rw [CStep.comps_of_unit hP₀]; exact global_good (inSlice_of_lowers hl hP₀) hg₀ hk₀
       obtain ⟨hcvr, R, hR, -, hty⟩ := hwf.sameObjType _ hsym d hd d₀ hd₀

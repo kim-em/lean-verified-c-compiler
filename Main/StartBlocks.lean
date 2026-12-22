@@ -226,7 +226,7 @@ theorem symOf_name (u : Nat) (n : String) (l : Linkage) : (C.symOf u n l).name =
 /-! ### Each startup block -/
 
 /-- **The startup block of a symbol** is as `Bridge.StartBlock` describes. -/
-theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
+theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) (hwf : (srcL ps).WF)
     (hT : ∀ P ∈ ps, Frontend.Typed P ∧ Proof.Progress.Scoped P)
     (hU' : Bridge.FuncSymsUnique (middles os lcs)) {FL : Bridge.FlatLayout}
     (halign : ∀ u G (y : Lc.Global), (middles os lcs)[u]? = some G → y ∈ G.globals → ∀ a,
@@ -240,7 +240,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     (hvol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255)) :
     Bridge.StartBlock (middles os lcs) FL s blk := by
   have hs : s ∈ (srcL ps).syms := List.mem_of_getElem? hbs
-  have hsize := startSize_of (os := os) hl hwf s hs blk hib
+  have hsize := startSize_of (os := os) hl hr hwf s hs blk hib
   have hrevealed : ∀ a, blk.addr = some a → FL.symAddr s = some a := fun a ha => hrev b s blk a hbs hb ha
   have hexposed : blk.exposed = true → blk.addr.isSome := by
     intro he
@@ -265,7 +265,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     rcases global_src hl hG hy with ⟨P, g', hP, hg', hgy⟩ | ⟨P, U, d, hP, hlow, hd, rfl⟩
     rotate_left
     · exfalso
-      obtain ⟨u', P', hP', hn⟩ := sym_source hs
+      obtain ⟨u', P', hP', hn⟩ := sym_source hr hs
       rcases hn with ⟨g', hg', -, hgs⟩ | ⟨f, hf, -, hfs⟩
       · exact Proof.Iface.lit_ne_symOf hP hP' hlow hd (.inl ⟨g', hg', rfl⟩) (hys.trans hgs.symm)
       · exact Proof.Iface.lit_ne_symOf hP hP' hlow hd (.inr ⟨f, hf, rfl⟩) (hys.trans hfs.symm)
@@ -306,7 +306,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       have := mem_funDefs (mem_funDecls hP hf) hb'
       rw [← hfs, hFs, hdefs] at this; cases this
     have hfs : Cfg.isFuncSym (middles os lcs) s = true := by
-      obtain ⟨u, P, hP, ⟨g, hg, -, hgs⟩ | ⟨f, hf, hkf, hfs⟩⟩ := sym_source hs
+      obtain ⟨u, P, hP, ⟨g, hg, -, hgs⟩ | ⟨f, hf, hkf, hfs⟩⟩ := sym_source hr hs
       · exfalso
         rcases hwf.oneKind _ hs with h | h
         · have := mem_objDecls hP hg; rw [hgs, h] at this; cases this
@@ -385,7 +385,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
         rw [global_readOnly hgy, hcc]
         simp [hst'', hnc]
       · exfalso
-        obtain ⟨u₀, P₀, hP₀, hn⟩ := sym_source hs
+        obtain ⟨u₀, P₀, hP₀, hn⟩ := sym_source hr hs
         rcases hn with ⟨g₀, hg₀, -, hgs₀⟩ | ⟨f, hf, -, hfs⟩
         · exact Proof.Iface.lit_ne_symOf hP' hP₀ hlow hd' (.inl ⟨g₀, hg₀, rfl⟩) (hys'.trans hgs₀.symm)
         · exact Proof.Iface.lit_ne_symOf hP' hP₀ hlow hd' (.inr ⟨f, hf, rfl⟩) (hys'.trans hfs.symm)
@@ -402,7 +402,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     have hnoAddr : blk.addr = none → False := by
       intro hadd; obtain ⟨a, ha⟩ := henvAddr ho; rw [hadd] at ha; cases ha
     have hobj : ∃ u G y, (middles os lcs)[u]? = some G ∧ y ∈ G.globals ∧ Cfg.symOfRef u y.name = s := by
-      obtain ⟨u', P, hP, ⟨g', hg', hk', hgs⟩ | ⟨f, hf, -, hfs⟩⟩ := sym_source hs
+      obtain ⟨u', P, hP, ⟨g', hg', hk', hgs⟩ | ⟨f, hf, -, hfs⟩⟩ := sym_source hr hs
       · obtain ⟨G, y, hG, hy, hys, -, -⟩ := global_low hl hP hg' hk'
         exact ⟨u', G, y, hG, hy, hys.trans hgs⟩
       · exfalso
@@ -471,7 +471,7 @@ theorem startBlock_lit (hl : ps.mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
     rw [hS.kind] at hk; cases hk
 
 /-- **The startup memory** is a `Bridge.StartMem` of the units after the passes. -/
-theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
+theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) (hwf : (srcL ps).WF)
     (hT : ∀ P ∈ ps, Frontend.Typed P ∧ Proof.Progress.Scoped P)
     (hU' : Bridge.FuncSymsUnique (middles os lcs)) {FL : Bridge.FlatLayout}
     (halign : ∀ u G (y : Lc.Global), (middles os lcs)[u]? = some G → y ∈ G.globals → ∀ a,
@@ -482,17 +482,17 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     (hvc : ∀ b s blk a i, (srcL ps).statics[b]? = some s → m₀.blocks b = some blk → FL.symAddr s = some a →
       i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255)) :
     Bridge.StartMem (middles os lcs) FL m₀ where
-  next := by rw [syms_eq hl]; exact hnext
+  next := by rw [syms_eq hl hr]; exact hnext
   clock := hm.clock
   constraints c hc := by rw [hm.constraints] at hc; cases hc
   blocks b s hsb := by
     unfold Bridge.symAt at hsb
-    rw [syms_eq hl] at hsb
+    rw [syms_eq hl hr] at hsb
     cases hsy : (srcL ps).syms[b]? with
     | some s' =>
       rw [Proof.Lower.statics_getElem?_syms hsy] at hsb; cases hsb
       obtain ⟨blk, hb, hib, ha, hbo, hd⟩ := hm.blocks b s hsy
-      exact ⟨blk, hb, startBlock_of hl hwf hT hU' halign hm
+      exact ⟨blk, hb, startBlock_of hl hr hwf hT hU' halign hm
         (fun b s blk a hs => hrev b s blk a (Proof.Lower.statics_getElem?_syms hs)) hsy hb hib ha hbo hd
         (fun a i => hvc b s blk a i (Proof.Lower.statics_getElem?_syms hsy) hb)⟩
     | none =>
@@ -505,7 +505,7 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
         (fun a h => hrev b _ blk a ?_ hb h) (fun a i => hvc b _ blk a i ?_ hb)⟩
       all_goals rw [Proof.Lower.statics_lit hsy, hx]; rfl
   noOther b hb := by
-    rw [syms_eq hl] at hb
+    rw [syms_eq hl hr] at hb
     exact hm.noOther b (by rw [hnext]; exact hb)
 
 end
@@ -524,7 +524,7 @@ theorem startBlocksPiece : StartBlocksPiece := by
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
-  exact startMem_of hl hwf hT (funcSymsUnique_of_pipeline hp hwf)
+  exact startMem_of hl rfl hwf hT (funcSymsUnique_of_pipeline hp hwf)
     (Proof.Emit.globalAlign_of he hlen hb hbs hal (linkOut_of_pipeline hp hf hL) hld hI) hm₀ hsh.next hsh.revealed
     (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered units))
 

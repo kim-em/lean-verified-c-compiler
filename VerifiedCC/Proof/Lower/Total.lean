@@ -476,7 +476,7 @@ theorem total {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fronte
   have he : (sourceRejectionsAt fl p).isEmpty = true := by
     simp only [Slice.InSliceAt, Frontend.Bounds, Frontend.Names, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
     simp only [sourceRejectionsAt, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
-  unfold lowerAt
+  unfold lowerAt lowerKAt
   rw [sourceCheckAt_of he h3 h4]
   exact unit_ok h3 (fun g hg hk => bounds_noVol h2 hg hk) hinc
 

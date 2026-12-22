@@ -36,7 +36,7 @@ open VerifiedCC.Sem
 (`correctAt` at `true`), which is `lower` since the pin flip (#692, S3b;
 `lowerAt_true`). -/
 theorem correct : CorrectStatement := by
-  intro ps _ lcs E m₀ hl _ hwf hm
-  exact correctAt (fl := true) (by rw [lowerAt_true]; exact hl) hwf hm
+  intro ps _ lcs E m₀ hl hr _ hwf hm
+  exact correctAt (fl := true) hl hr hwf hm
 
 end VerifiedCC.Proof.Lower

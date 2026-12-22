@@ -119,13 +119,13 @@ theorem pin_placed {units : List (Opts × Ast.Program)} {bases : List (List Nat)
   have hrev : ∀ b s blk a, (srcOf .x86_64_linux units).statics[b]? = some s → m.blocks b = some blk →
       blk.addr = some a → (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some a := by
     intro b s blk a hbs' hblk ha
-    have hmem : s ∈ IR.Cfg.syms (middles (units.map (·.1)) lcs) := by rw [syms_eq hlw]; exact List.mem_of_getElem? hbs'
+    have hmem : s ∈ IR.Cfg.syms (middles (units.map (·.1)) lcs) := by rw [syms_eq hlw rfl]; exact List.mem_of_getElem? hbs'
     obtain ⟨n, hn⟩ : ∃ n, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
       cases hsy : (srcOf .x86_64_linux units).syms[b]? with
       | some s' =>
         rw [Proof.Lower.statics_getElem?_syms hsy] at hbs'; cases hbs'
         obtain ⟨blk', -, hib, -⟩ := hm.blocks b s hsy
-        exact ⟨_, startSize_of hlw hwf s (List.mem_of_getElem? hsy) blk' hib⟩
+        exact ⟨_, startSize_of hlw rfl hwf s (List.mem_of_getElem? hsy) blk' hib⟩
       | none =>
         rw [Proof.Lower.statics_lit hsy] at hbs'
         obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hbs'
@@ -137,7 +137,7 @@ theorem pin_placed {units : List (Opts × Ast.Program)} {bases : List (List Nat)
     rw [hla] at hla'; cases hla'
     exact ha'
   have hnext : m.next = (srcOf .x86_64_linux units).statics.length := hi.1
-  have hsm := startMem_of hlw hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev
+  have hsm := startMem_of hlw rfl hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev
     (vols_correspond hp hb hbs hf hl hwf hld hm (volsCovered units))
   exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm), Bridge.StartMem.bounded hWF (startMem_pin hp hWF hsm)⟩
 
