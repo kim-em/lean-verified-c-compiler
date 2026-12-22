@@ -111,8 +111,10 @@ root = "LineRows"
 # Build-time unit tests (`#guard`). Built by `lake build Tests`.
 # DriverTests and FrozenKernelTests, which read fixtures, are in the
 # fixture libraries below. The roots are one per line, each with a
-# trailing comma; a new root goes on a line of its own at the end, so
-# that a PR adding one does not rewrite the others' line.
+# trailing comma, so that a PR adding a root adds a line of its own
+# instead of rewriting a shared one. Two PRs that add lines at the same
+# place (both at the end, say) still conflict; keeping both lines
+# resolves it.
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
