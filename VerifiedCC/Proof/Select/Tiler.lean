@@ -716,7 +716,7 @@ theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h 
 and the atomic operations, refused until docs/design/ATOMICS.md's PR A4:
 their rule emits no code; the varargs builtins are `selInstr`'s own). -/
 theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
-    (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.isAtomic = false) (hva : i.isVa = false)
+    (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.flatRefused = false) (hva : i.isVa = false)
     (hx : ∀ p n, i ≠ .exposeFrags p n) (k : Nat) :
     (tileInstr opt i k).1 ≠ [] := by
   unfold tileInstr
@@ -733,7 +733,7 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
       | exact absurd rfl (hi _ _ _ _)
       | exact absurd rfl (hx _ _)
       | (simp [IR.Instr.isDyn] at hd; done)
-      | (simp [IR.Instr.isAtomic] at ha; done)
+      | (simp [IR.Instr.flatRefused, IR.Instr.isAtomic, IR.Instr.isVaArg] at ha; done)
       | (simp [IR.Instr.isVa] at hva; done)
       | cases hv
 
@@ -743,7 +743,7 @@ dynamic pointer arithmetic and the atomic operations, as
 `va_start` in a function that is not variadic, where the flat
 `va_start` is undefined). -/
 theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.isDyn = false)
-    (ha : i.isAtomic = false) (hvs : ∀ p, i = .vaStart p → va.isSome = true) (hve : ∀ p, i ≠ .vaEnd p)
+    (ha : i.flatRefused = false) (hvs : ∀ p, i = .vaStart p → va.isSome = true) (hve : ∀ p, i ≠ .vaEnd p)
     (hx : ∀ p n, i ≠ .exposeFrags p n) (k : Nat) :
     (selInstr opt va i k).1 ≠ [] := by
   cases i with
@@ -754,7 +754,7 @@ theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.i
   | vload => rw [selInstr_vload]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vstore => rw [selInstr_vstore]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | ptrAddDyn | ptrDiffDyn => simp [IR.Instr.isDyn] at hd
-  | aload | astore | armw | afence => simp [IR.Instr.isAtomic] at ha
+  | aload | astore | armw | afence | vaArg => simp [IR.Instr.flatRefused, IR.Instr.isAtomic, IR.Instr.isVaArg] at ha
   | vaStart p =>
     obtain ⟨⟨gp, fp, o⟩, hv⟩ := Option.isSome_iff_exists.mp (hvs p rfl)
     rw [selInstr_vaStart, hv]

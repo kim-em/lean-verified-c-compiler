@@ -156,6 +156,24 @@ theorem load {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat
   cases h with
   | mk _ _ hd => exact (commit m p true).trans (decode hd)
 
+/-- A pointer member of a `va_list`, read (`C.VaPtrField`). -/
+theorem vaPtrField {m : Mem} {bs : List AByte} {m' : Mem} {q : Ptr} (h : C.VaPtrField m bs m' q) : OwnK m m' := by
+  cases h with
+  | dec hd => exact decode hd
+  | none _ => exact refl _
+
+/-- A `va_list` read (`C.VaListGet`). -/
+theorem vaListGet {m : Mem} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {gp : Nat} {ovf reg : Ptr}
+    (h : C.VaListGet m p b off m' gp ovf reg) : OwnK m m' := by
+  cases h with
+  | mk _ _ hd h₁ h₂ => exact (commit m p true).trans ((decode hd).trans ((vaPtrField h₁).trans (vaPtrField h₂)))
+
+/-- A `va_list` read at `fp_offset` (`C.VaListGetFp`). -/
+theorem vaListGetFp {m : Mem} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {fo : Nat} {ovf reg : Ptr}
+    (h : C.VaListGetFp m p b off m' fo ovf reg) : OwnK m m' := by
+  cases h with
+  | mk _ _ hd h₁ h₂ => exact (commit m p true).trans ((decode hd).trans ((vaPtrField h₁).trans (vaPtrField h₂)))
+
 /-- A read that may pick (`Mem.LoadV`): a load, or a pick, which
 rewrites bytes of the block, then a load. -/
 theorem loadV {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
@@ -200,6 +218,10 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | afence => exact refl _
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
   | vaEnd => exact (commit _ _ _).trans (ofEq rfl rfl)
+  | vaArgReg _ _ hg _ _ hL => exact (vaListGet hg).trans ((commitAdd _ _ _).trans ((load hL).trans (setAt _ _ _ _)))
+  | vaArgOvf _ _ hg _ _ hL => exact (vaListGet hg).trans ((commit _ _ _).trans ((load hL).trans (setAt _ _ _ _)))
+  | vaArgSse _ _ hg _ _ hL => exact (vaListGetFp hg).trans ((commitAdd _ _ _).trans ((load hL).trans (setAt _ _ _ _)))
+  | vaArgSseOvf _ _ hg _ _ hL => exact (vaListGetFp hg).trans ((commit _ _ _).trans ((load hL).trans (setAt _ _ _ _)))
   | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
   | intToPtr => exact ofEq rfl rfl
   | ptrTruth => exact refl _
