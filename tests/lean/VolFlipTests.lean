@@ -19,8 +19,9 @@ sets).
   scalars other than `_Bool`, fixed arrays of them), at file scope, `extern`, and as a static local;
   their reads and stores; a volatile array's elements, through its decay
   and pointer arithmetic on it (`Slice.volDecay`), in one and two
-  dimensions; a volatile read as a right operand or as the designator of
-  an ordinary read-modify-write; a read-modify-write that `sizeof` does
+  dimensions; a volatile read as a right operand or as the index of the
+  designator of an ordinary read-modify-write (`a[v]++`, where `a[v]` is
+  ordinary); a read-modify-write that `sizeof` does
   not evaluate.
 * **Refused, completeness limits** (#1190 (a), the C-SEMANTICS volatile
   row): a read-modify-write of a volatile lvalue (`Typed.node'`,
@@ -37,8 +38,10 @@ sets).
   floating object (`slice.volatile`, and `bounds.volatile` for the shapes
   the compiler does not lower).
 
-Each theorem is the named test of mutations of `scripts/mutation_check.py`
-(docs/design/MUTATIONS.md). This module imports no proof, so that a
+Most theorems are the named tests of mutations of
+`scripts/mutation_check.py` (docs/design/MUTATIONS.md); `vol_ptr_types_refused`,
+`vol_shapes_refused` and `vol_public_typed` are regressions with no
+mutation row. This module imports no proof, so that a
 mutant the proofs would also reject is still killed by its named test. -/
 
 namespace VerifiedCC.VolFlipTests
@@ -133,6 +136,33 @@ theorem vol_bool_objects_refused : True := by
     admitted ["volatile unsigned char c; volatile signed char d; volatile unsigned long long e; int f(void) { c = 1; d = 2; e = 3; return c + d + (int)e; }"]
   trivial
 
+/-- A volatile object refused for its shape is also refused for its type
+without the volatile qualifiers, where that type is outside the slice
+(`Slice.volRestTy`, Codex #1387 round 4): the type's own reason (a
+`long double`, a complex, enumerated or atomic type, a GNU alignment, a
+variadic function's pointer) has its own diagnostic, which the tracker
+credits. A type the slice admits without them adds none. -/
+theorem vol_rest_reported : True := by
+  run_tac do
+    for (s, m) in [("volatile __int128 v;", "has type '__int128', outside the slice"),
+        ("volatile long double v;", "has type 'long double', outside the slice"),
+        ("volatile _Complex double v;", "has type 'double _Complex', outside the slice"),
+        ("enum E { A }; volatile enum E v;", "has type 'an enumerated type', outside the slice"),
+        ("volatile _Atomic int v;", "has type '_Atomic int', outside the slice"),
+        ("typedef int I __attribute__((aligned(8))); volatile I v;", "has type 'aligned(8) int', outside the slice"),
+        ("void (*volatile p)(int, ...);", "it points to a variadic function type"),
+        ("void f(void) { volatile long double v; }", "'v' in 'f' has type 'long double', outside the slice")] do
+      expectEq (s, (verdict s).1) (s, ["slice.volatile", "slice.type"])
+      expectEq (s, refusedWith s m) (s, true)
+    -- The initialiser of an automatic one: its step's diagnostics too.
+    expectEq (verdict "void f(void) { volatile long double v[1] = {}; }").1
+      ["slice.volatile", "slice.type", "slice.volatile", "slice.init"]
+    -- Controls: the type without its qualifiers is the slice's.
+    for s in ["void (*volatile p)(void);", "volatile _Bool m[2][3];", "int x; int *volatile p = &x;",
+        "void f(void) { volatile int x; }", "void f(void) { volatile int x = 1; }"] do
+      expectEq (s, (verdict s).1.all (· == "slice.volatile")) (s, true)
+  trivial
+
 /-- A read-modify-write of a volatile lvalue: refused by the slice
 (`ExprNode.volForbidden?`) and by `Typed.node'`. -/
 theorem vol_rmw_refused : True := by
@@ -215,7 +245,9 @@ theorem vol_ptr_types_refused : True := by
     expectEq (verdict "volatile int a[2]; volatile int *f(void) { return a; }").1 ["slice.type"]
     expectEq (verdict "volatile int *p; int f(void) { return *p; }").1 ["slice.type", "slice.volatile"]
     expectEq (verdict "volatile int *volatile q; int f(void) { return *q; }").1.head? (some "slice.volatile")
-    expectEq (verdict "volatile int *volatile q; int f(void) { return 0; }").1 ["slice.volatile"]
+    -- The pointer type itself, its volatile qualifier removed, is
+    -- refused too (`Slice.volRestTy`).
+    expectEq (verdict "volatile int *volatile q; int f(void) { return 0; }").1 ["slice.volatile", "slice.type"]
   trivial
 
 /-- A conversion to a pointer to a volatile object, of an ordinary

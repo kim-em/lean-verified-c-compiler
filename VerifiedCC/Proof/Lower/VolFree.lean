@@ -105,7 +105,7 @@ theorem noVolTy_good {cs : Array Composite} {t : QualType} (h : Good cs t) : TyN
 /-! ### The intake -/
 
 open Frontend Frontend.Slice
-open SliceCheck (rej_append isEmpty_append reject_ne foldl_empty foldl_empty' check_functionAt
+open SliceCheck (rej_append isEmpty_append reject_ne reject_append_ne foldl_empty foldl_empty' check_functionAt
   checkFunction_paramsAt)
 
 /-- An object type `checkObjTy` admits, at either flag, whose structures
@@ -413,7 +413,7 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
   simp only [rej_append, isEmpty_append] at hloc
   have h1 := hloc.1.2
   split at h1
-  · simp [reject_ne] at h1
+  · simp [reject_append_ne] at h1
   · exact good_of_checks h1 (hvo v hv)
 
 /-! ### Declarations of a symbol -/

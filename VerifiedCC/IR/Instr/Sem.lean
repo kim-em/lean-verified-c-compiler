@@ -101,13 +101,15 @@ object, so a direct `s.i = 1` of a structure with a volatile member `v`
 beside it is judged by `i`, as the C semantics judges it (`RedUB.volObj`,
 `VolTouch`, #959); here only the bits matter. Which volatile accesses
 the C semantics covers is docs/C-SEMANTICS.md's (*Volatile*); this rule
-makes no claim about them. It adds no undefined behaviour to an accepted
-program because no memory the lowering's simulation meets has a
-volatile bit (`NoVolMem`: the startup memory of units that lower and
-link, `Linked.WF`, from a valid `InitMem`, as long as the intake
-refused every volatile global; and each step, `InvAt.novol`; volatile
-part (c), c-1c-ii). Since c-2c admits volatile globals, the startup
-memory's volatile bits are `DesigMem.volDeclOK_init`'s. -/
+makes no claim about them. While the intake refused every volatile
+global, it added no undefined behaviour to an accepted program because
+no memory the lowering's simulation met had a volatile bit (`NoVolMem`:
+the startup memory of units that lower and link, `Linked.WF`, from a
+valid `InitMem`; and each step, `InvAt.novol`; volatile part (c),
+c-1c-ii). Since c-2c admits volatile globals, the startup memory has
+volatile bits (`DesigMem.volDeclOK_init`'s), and each ordinary load or
+store the lowering emits must miss them: `NoVolHit` of that access, an
+obligation of the access, not of the whole memory. -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
   ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
 

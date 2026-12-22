@@ -585,11 +585,14 @@ theorem vol_bool_placement_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Co
 /-! #### A `_Bool` byte other than 0 and 1
 
 A `volatile _Bool` object (block 0, revealed at 16) whose byte is 2, a
-non-value representation of `_Bool` (C17 6.2.6.1p5, 6.2.5p2: `_Bool`
-holds 0 and 1): its volatile read has no step (`Mem.Decode.bool` asks a
-byte of at most 1), so the read is undefined (`Step.volUB`), never a
-defined value. (c-2c admits volatile `_Bool` scalars on this condition,
-coordinator ruling 2026-12-22.) -/
+non-value representation of `_Bool` on the model's target (the AMD64
+psABI's one-byte `_Bool` holds only 0 and 1; C17 6.2.5p2 requires 0 and
+1 to be representable, and 6.2.6.1p5 makes the read undefined once the
+representation is a non-value one): its volatile read has no step
+(`Mem.Decode.bool` asks a byte of at most 1), so the read is undefined
+(`Step.volUB`), never a defined value. This is the semantics' rule; the
+intake refuses volatile `_Bool` objects (`Slice.volObjTy`, #1387 round
+3), so no accepted program has one. -/
 
 /-- Block 0 of `bmem`, holding the byte 2. -/
 def b2Blk : Block := { bBlk0 with contents := fun _ => .int 2 }

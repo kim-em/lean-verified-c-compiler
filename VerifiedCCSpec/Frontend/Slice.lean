@@ -1031,8 +1031,11 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
 /-! ### Volatile objects (volatile part (c), c-2c's first flip)
 
 The objects with a volatile part the slice admits, and the one pointer
-value to one it admits: a volatile array's decay, for indexing. Every
-other pointer to an object with a volatile part stays refused (#1190
+value to one it admits: a volatile array's decay, for indexing or as a
+whole statement-level expression (an expression statement, a `for`'s
+third expression, a statement's controlling expression; not the operand
+of a cast to `void` or of a comma, which a parent refuses). Every other
+pointer to an object with a volatile part stays refused (#1190
 (a), a completeness limit): as an object, a parameter or a result
 (`checkObjTy`, `checkTy`: `CType.slice?` admits no volatile pointee), as
 an address (`&`) and as a conversion's operand (`ExprNode.volForbidden?`). -/
@@ -1068,14 +1071,26 @@ def volPointee : QualType → Bool
   | .mk (.pointer p) _ _ => VerifiedCC.C.hasVolatile p
   | _ => false
 
-/-- The object types of globals, locals and lvalues: `checkObjTy`'s, and
+/-- The diagnostics `checkObjTy` gives `q` with its volatile qualifiers
+removed (`QualType.unVol`), where that leaves no volatile part: appended
+to a `slice.volatile` refusal, so that a reason of the type's own (a
+`long double`, an enumerated or atomic type, a variadic function's
+pointer) is reported as well (the tracker credits it, Codex #1387 round
+4). It only adds diagnostics to a refusal. -/
+def volRestTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
+  let r := QualType.unVol q
+  if VerifiedCC.C.hasVolatile r then ok else checkObjTy loc what r floats
+
+/-- The object types of globals and designators: `checkObjTy`'s, and
 the volatile objects of the slice (`volObjTy`, with a volatile part). A
-type with a volatile part outside them is refused with `slice.volatile`. -/
+type with a volatile part outside them is refused with `slice.volatile`,
+and with `volRestTy`'s diagnostics. -/
 def checkObjTyV (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
   if VerifiedCC.C.hasVolatile q then
     if volObjTy q then ok else
       reject "slice.volatile" loc
         s!"{what} has type '{QualType.show q}', outside the slice's volatile objects (only volatile integer types other than _Bool, __int128 and the enumerated types, not realigned by a GNU aligned attribute, and arrays of fixed, positive lengths of them)"
+      ++ volRestTy loc what q floats
   else checkObjTy loc what q floats
 
 /-- A parameter or argument type of a function without a prototype (a
@@ -1499,7 +1514,8 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
   -- The decay of a volatile array of the slice (`volObjTy`; c-2c), to a
   -- pointer to its element, `volatile` kept (C17 6.3.2.1p3): only for
-  -- indexing (`volDecay`, `ExprNode.volForbidden?`).
+  -- indexing, or as a whole statement-level expression (`volDecay`,
+  -- `ExprNode.volForbidden?`).
   | .arrayDecay =>
     if VerifiedCC.C.hasVolatile src then
       match src with
@@ -1771,10 +1787,13 @@ stay refused). Only these are admitted: a designator with a volatile
 part read (`ConvKind.lvalue`), decayed (`arrayDecay`) or assigned to (the
 left operand of `assign`), and a pointer to a volatile object (a
 volatile array's decay, `volDecay`) indexed: the operand of `*` and the
-pointer operand of pointer arithmetic. -/
+pointer operand of pointer arithmetic. A decay with no parent (an
+expression statement, a `for`'s third expression, a statement's
+controlling expression) meets no operand check; one under a cast to
+`void` or a comma is refused as their operand. -/
 def ExprNode.volForbidden? (n : ExprNode) : Option (String × String) :=
   let use (ok : Bool) : Option (String × String) := if ok then none else
-    some ("slice.volatile", "an operand with a volatile part, or a pointer to an object with one, is outside the slice here (a volatile object is only read, assigned to or decayed, and a volatile array's decay only indexed, or used as a statement's controlling expression or discarded value)")
+    some ("slice.volatile", "an operand with a volatile part, or a pointer to an object with one, is outside the slice here (a volatile object is only read, assigned to or decayed, and a volatile array's decay only indexed, or used as an expression statement, a 'for' statement's third expression or a statement's controlling expression)")
   match n with
   | .compoundAssign _ _ l .. | .ptrCompoundAssign l .. | .incDec _ _ l .. | .ptrIncDec _ _ l _ =>
     if l.ty.quals.volatile then
@@ -1793,8 +1812,9 @@ def ExprNode.volForbidden? (n : ExprNode) : Option (String × String) :=
 /-- **A volatile array's decay** (C17 6.3.2.1p3), or pointer arithmetic
 on one, of type `ty`: a pointer to a volatile object of the slice
 (`volObjTy`), the node through which `a[i]` and `*(a + i)` designate a
-volatile element. It is admitted for indexing (and as a statement's
-controlling expression or discarded value) only: no object, parameter
+volatile element. It is admitted for indexing (and as an expression
+statement, a `for`'s third expression or a statement's controlling
+expression, where no parent checks it) only: no object, parameter
 or result has its type (`checkObjTy`, `checkTy`), and every other use of
 it as an operand is refused (`ExprNode.volForbidden?`). -/
 def volDecay : ExprNode → QualType → Bool
@@ -3617,9 +3637,10 @@ most 16 (its table entry's, or an `_Alignas` up to 16: the alignment of
 the stack frame, which the lowering's slots keep). A type with a
 volatile part is checked with `volatile` dropped (`QualType.unVol`), so
 a volatile object of the slice (`volObjTy`) is checked as the object
-type it then is: a GNU `aligned` below its element's alignment would
-leave its accesses misaligned in the semantics (`C.accessOf`), where GCC
-honours it. -/
+type it then is: a GNU `aligned` below its element's alignment removes
+the alignment `C.accessOf` needs, so its accesses can be misaligned in
+the semantics, where GCC honours it; one above what the slice allows
+(`_Alignas(32)`, C17 6.7.5p6) is refused as for an ordinary object. -/
 def checkAlign (loc : SrcPos) (what : String) (q : QualType) (align : Nat) (floats : Bool := false) : Result :=
   let q := if VerifiedCC.C.hasVolatile q then QualType.unVol q else q
   match QualType.object? q with
@@ -3870,6 +3891,7 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   -- global, `checkGlobal`).
   (if VerifiedCC.C.hasVolatile v.type then
     reject "slice.volatile" v.loc s!"{what} has type '{QualType.show v.type}', with a volatile part: automatic volatile objects and volatile parameters are outside the slice (only an object of static storage duration with a volatile part can be in it, subject to the checks of its type, alignment and declaration)"
+    ++ volRestTy v.loc what v.type floats
    else checkObjTy v.loc what v.type floats) ++ checkAlign v.loc what v.type v.align floats
 
 /-- **`_Noreturn` functions** (C17 6.7.4p8; GNU's `noreturn` attribute,
@@ -4621,8 +4643,9 @@ the refusal of an initialiser of an object with a volatile part. -/
 def compInitStep (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   -- The initialisation of an automatic object with a volatile part, any
   -- step, is refused here as well as by `checkLocal` (a completeness limit
-  -- of c-2c's first flip; its stores are volatile accesses, C17 6.7.9p23,
-  -- 6.7.3p7). So `compInitStepNV`'s `.store` exemption is only for a type
+  -- of c-2c's first flip; in the project's profile its stores are
+  -- volatile accesses: what an access is is implementation-defined, C17
+  -- 6.7.3p8, N1570's p7). So `compInitStepNV`'s `.store` exemption is only for a type
   -- with no volatile part that `checkObjTy` refuses: the one caller,
   -- `compStmt`'s `.init`, initialises a local, whose type `checkLocal`
   -- checks.
@@ -4630,6 +4653,10 @@ def compInitStep (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos)
     if VerifiedCC.C.hasVolatile ty then
       reject "slice.volatile" (match st with | .store _ v => v.loc | _ => loc)
         s!"an initialiser of an automatic object of type '{QualType.show ty}' (with a volatile part) is outside the slice"
+      -- The step's diagnostics for the type without its volatile
+      -- qualifiers, as `volRestTy`'s: only added to the refusal.
+      ++ (let r := QualType.unVol ty
+          if VerifiedCC.C.hasVolatile r then ok else compInitStepNV cs fs loc r st fl)
     else compInitStepNV cs fs loc ty st fl
 
 mutual

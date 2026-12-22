@@ -8044,8 +8044,10 @@ domain):
   with a volatile part or that is a pointer to an object with one: a
   volatile object is only read, assigned to or decayed, and its decay
   only indexed (the operand of `*`, the pointer operand of pointer
-  arithmetic), or a statement's controlling expression or discarded
-  value, never compared (`==`, `<` and the others: comparisons of a
+  arithmetic), or a whole expression statement, a `for`'s third
+  expression or a statement's controlling expression (not the operand
+  of a cast to `void` or the left operand of a comma, `(void)a` and
+  `(a, 1)`, though both discard its value), never compared (`==`, `<` and the others: comparisons of a
   volatile decay are a completeness limit), tested by `!`, `&&`, `||`
   or `?:`, stored, passed, returned, converted or a builtin's argument
   (`Slice.ExprNode.volForbidden?`;
@@ -8073,8 +8075,10 @@ domain):
   below its type's, as for an ordinary object (`Slice.checkAlign`, which
   checks it with `volatile` dropped, `QualType.unVol`, `slice.align`;
   `vol_align_refused`, tests/intake/reject/volatile-underaligned.c):
-  GCC honours it, and its accesses would be misaligned in the semantics
-  (`C.accessOf`);
+  GCC honours it, and without the alignment `C.accessOf` needs its
+  accesses can be misaligned in the semantics; an over-alignment beyond
+  what the slice allows (C17 6.7.5p6) is refused as for an ordinary
+  object;
 * a volatile `_Bool` object (`Slice.volObjTy`, `slice.volatile`;
   `vol_bool_objects_refused`). Assigned an indeterminate `_Bool` read
   through an address (`_Bool x; _Bool *p = &x; v = *p;`, where 6.3.2.1p2
@@ -8300,7 +8304,9 @@ never silent (`vol_add_not_silent`).
   the GNU `int += pointer` form (`intPtrAddAssign`) has a rule for a
   non-volatile integer object only (`Red.intPtrAdd`, *Small constructs*):
   its volatile form, which would make events, has none. The intake refuses every volatile read-modify-write
-  (*What the intake admits*, above), so the compiler and its proofs are unchanged (`GR.not_volRMW`).
+  (*What the intake admits*, above), so no accepted program has one: the
+  lowering has no case for it, and its proofs rely on that refusal
+  (`GR.not_volRMW`).
 
 ## Atomics (`Atomic.lean`, `AtomicStep`, milestone 9)
 

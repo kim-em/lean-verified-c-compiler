@@ -2,7 +2,8 @@
    flag (nauty.h's `extern volatile int nauty_kill_request`, defined in
    nautil.c, which accept-env/volatile-kill.c stands in for, compiled by
    gcc). This unit reads it in a loop and stores to it with plain loads
-   and stores, each a volatile access (C17 6.7.3p7, 5.1.2.3p2, p6); the
+   and stores, each a volatile access (the profile's choice of what an access is, C17
+   6.7.3p8, N1570's p7; observable by 5.1.2.3p6); the
    foreign unit sets and reads it between them. Its output is fixed
    (volatile-kill.stdout, exit 0). */
 int putchar(int c);

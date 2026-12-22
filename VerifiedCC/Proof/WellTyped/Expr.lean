@@ -773,8 +773,8 @@ theorem res_assign (_hS : Setting Γ X) {l r : Expr} {ty : QualType} {c : ValueC
     refine Res.rv hcat ?_ hv
     rcases hlo with hlo | ⟨-, -, hlv⟩
     rotate_left
-    · -- A store to a volatile object (`Slice.volObjTy`): an integer or a
-      -- pointer, of its value's slice type.
+    · -- A store to a volatile object (`Slice.volObjTy`): an integer
+      -- other than `_Bool`, of its value's slice type.
       have hlf : Typed.isFlt l = false := by simp [Typed.isFlt, Typed.fltOf, volObjTy_flt hlv]
       obtain ⟨h1, hsome⟩ := volRead hlv hv hTe
       have h2 := (volRead hlv hrv hre).1
@@ -1661,8 +1661,8 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
       obtain ⟨hxl, hxo⟩ := (hrV rfl).2 hxc
       rcases hxo with hxo | ⟨-, -, hxv⟩
       rotate_left
-      · -- A read of a volatile object (`Slice.volObjTy`): an integer or a
-        -- pointer, of its slice type.
+      · -- A read of a volatile object (`Slice.volObjTy`): an integer
+        -- other than `_Bool`, of its slice type.
         have hxf : Typed.isFlt x = false := by simp [Typed.isFlt, Typed.fltOf, volObjTy_flt hxv]
         have htf : (Slice.QualType.flt? ty).isSome = false := flt_of_ty (not_float_erase hTe (volObjTy_nf hxv))
         obtain ⟨h1, h2⟩ := volRead hxv hv hTe

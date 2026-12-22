@@ -36,7 +36,7 @@ Owner: lane T (totality).
 namespace VerifiedCC.Proof.WellTyped
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
-open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty reject_ne object_size)
+open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty reject_ne reject_append_ne object_size)
 open VerifiedCC.Proof.Lower.SliceRefs
 
 /-! ### Symbols -/
@@ -204,7 +204,7 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
   · split at hobj
     · obtain ⟨n, hn, hpos⟩ := volObjTy_pos (cs := cs) ‹_›
       simp [hn, hpos]
-    · simp [reject_ne] at hobj
+    · simp [reject_append_ne] at hobj
   unfold checkObjTy at hobj
   cases ho : QualType.object? g.type with
   | some tn =>

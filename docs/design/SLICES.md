@@ -251,7 +251,8 @@ tests/intake/accept/volatile-objects.c): pointers to volatile objects
 (`volatile void *` and `const volatile void *`: VoidPtrTests
 `voidptr_qualified`), and `volatile` floating types (#1004). The
 completeness limits of c-2c's first flip, each a refusal
-(`slice.volatile`; lifting tracked by #1370): automatic volatile
+(`slice.volatile`, but `slice.align` for an alignment and `slice.type`
+for a pointer-to-volatile type; lifting tracked by #1370): automatic volatile
 objects and volatile parameters, and their initialisers
 (`Slice.checkLocal`, `Slice.compInitStep`); volatile objects of pointer
 type (`Slice.volObjTy`: one read after its pointee died, or assigned a
@@ -260,8 +261,9 @@ completes it); volatile `_Bool` objects (`Slice.volObjTy`: C17 lets one
 be assigned an indeterminate `_Bool` read through an address, and the
 semantics has no volatile store for it); a member access rooted at a
 global with a volatile part (`Slice.checkVolMembers`); every use of a volatile
-array's decay other than indexing it, its controlling expression or its
-discarded value, comparisons of it included
+array's decay other than indexing it, a whole expression statement, a
+`for`'s third expression or a statement's controlling expression,
+`(void)a`, `(a, 1)` and comparisons of it included
 (`Slice.ExprNode.volForbidden?`); and a read-modify-write (compound
 assignment, `++`, `--`) or `&` of an object with a volatile part. Since #870 `const` and `restrict` floating types are
 in, as the integer ones are (`Slice.QualType.flt?`, `elem?` and

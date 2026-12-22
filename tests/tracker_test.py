@@ -335,6 +335,28 @@ check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* 
 check("classify: c-2c's slice.volatile refusals are volatile",
       gen.classify("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the slice "
                    "(a volatile read-modify-write)", rules) == "volatile")
+# A volatile object refused for its shape is refused for its type without
+# the volatile qualifiers too, where that is outside the slice
+# (Slice.volRestTy, #1387 round 4): its own diagnostic, quoting that type,
+# keeps the type's own unblocker (the messages are lean-cc's).
+_VR = ("outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to "
+       "float and double, to void, to structures and unions and to arrays of slice types and of float and double, of "
+       "fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, "
+       "to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not "
+       "realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)")
+check("classify: the type of a refused volatile object, without its qualifiers, keeps its own unblocker",
+      all(gen.classify_all("slice.type", f"{w} has type '{t}', " + _VR, rules) == [u] for w, t, u in [
+          ("the global 'v'", "__int128", "unsupported"), ("the global 'v'", "long double", "unsupported"),
+          ("the global 'v'", "double _Complex", "complex"), ("the global 'v'", "an enumerated type", "enums-abi"),
+          ("the global 'v'", "_Atomic int", "atomics"), ("the global 'v'", "aligned(8) int", "attributes"),
+          ("'v' in 'f'", "long double", "unsupported"), ("'v' in 'f'", "array of long double", "unsupported")])
+      and gen.classify_all("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a "
+                           "function type: it points to a variadic function type, outside the slice (a call through "
+                           "a pointer to a variadic function is a later fn-ptr step's, not F3b's)", rules) == ["fn-ptr"]
+      and gen.classify_all("slice.volatile", "the global 'p' has type 'volatile pointer to a function type', outside "
+                           "the slice's volatile objects (only volatile integer types other than _Bool, __int128 and "
+                           "the enumerated types, not realigned by a GNU aligned attribute, and arrays of fixed, "
+                           "positive lengths of them)", rules) == ["volatile"])
 check("classify: a call without a prototype outside the slice is functions",
       gen.classify("slice.call", "a call without a prototype (of a function declared without one, or through a type "
                    "without one) that is not a direct call of a definition of the unit whose parameters its arguments "

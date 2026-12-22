@@ -33,7 +33,7 @@ namespace VerifiedCC.Proof.WellTyped
 
 open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy)
-open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne foldl_empty foldl_empty' object_size
+open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne reject_append_ne foldl_empty foldl_empty' object_size
   ty_size_pos)
 
 /-! ### The objects -/
@@ -158,7 +158,7 @@ theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : Str
   have hobj := h1.1.2
   have hal := h1.2
   split at hobj
-  · simp [reject_ne] at hobj
+  · simp [reject_append_ne] at hobj
   rename_i hvf
   unfold Slice.checkObjTy at hobj
   cases ho : Slice.QualType.object? v.type with

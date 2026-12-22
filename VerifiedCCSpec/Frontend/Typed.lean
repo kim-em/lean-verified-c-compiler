@@ -561,7 +561,8 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
   -- Or between two pointers to functions (C17 6.3.2.3p8, fn-ptr F3b-i).
   -- Not of or to a pointer to an object with a volatile part (#1190 (a),
-  -- c-2c: a volatile array's decay is only indexed; `Slice.volPointee`).
+  -- c-2c: a volatile array's decay is only indexed, or a whole
+  -- statement-level expression; `Slice.volPointee`).
   | .conv .pointerToPointer e _ _ _, fl, false, vo => expr X e fl false vo &&
       (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e && qIsFnPtr ty) &&
       !Slice.volPointee e.ty && !Slice.volPointee ty
@@ -1282,9 +1283,10 @@ flag is pinned: the compiler compiles floating code since #692's S3b
 objects of integer types and fixed arrays of them, read, assigned and
 indexed (`Slice.volObjTy`, `Slice.ExprNode.volForbidden?`). The flip
 lands once no `generalised by c-2a-iii-2` pin is left in VerifiedCC
-other than the `generalised by c-2a-iii-2d` labels: iii-2d lifts the
+other than the `generalised by c-2a-iii-2d` labels (iii-2d lifts the
 volatile-parameter and local-initialiser completeness limits, which this
-flip keeps. -/
+flip keeps), and once a concrete program with a volatile global that the
+lowering accepts shows the volatile proofs are not vacuous. -/
 def check (p : Program) : Bool := checkAt true p false true
 
 end VerifiedCC.Frontend.Typed

@@ -109,8 +109,9 @@ check asks free of volatile parts (`freeOps`) has the strict facts
 (`Res.strictIn`). -/
 
 /-- The object shapes the volatile slice admits (`Slice.volObjTy`), with
-`volatile` permitted but not required: an integer type of the slice, or
-an array of a fixed, positive length of them. `ObjTyV`'s second disjunct separately requires a
+`volatile` permitted but not required: an integer type of the slice
+other than `_Bool`, or an array of a fixed, positive length of them (of
+no `_Bool` either). `ObjTyV`'s second disjunct separately requires a
 volatile part (`C.hasVolatile`). -/
 abbrev volObjTy (q : QualType) : Bool := Slice.volObjTy q
 
@@ -676,7 +677,7 @@ theorem checkObjTyV_ok {loc : SrcPos} {w : String} {q : QualType}
   · rw [hv] at h; exact .inl (checkObjTy_ok (by simpa using h))
   · rw [hv] at h
     cases ho : Slice.volObjTy q
-    · rw [ho] at h; simp [reject_ne] at h
+    · rw [ho] at h; simp [reject_append_ne'] at h
     · exact .inr ⟨rfl, ho⟩
 
 /-- A volatile array's decay, or pointer arithmetic on it, that the slice

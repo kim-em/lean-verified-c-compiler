@@ -166,8 +166,8 @@ def volShapeFuel : Nat := 256
 lowers** (volatile part (c), c-2c): an integer or pointer scalar, or an
 array of a fixed length of such types, to any depth below `fuel` (at
 `volShapeFuel`, at most 255 arrays). It looks at the spine and the
-scalar's constructor only, not at qualifiers nor a pointer's target
-(the slice's `volObjTy` asks those). No structure or union, array of
+scalar's constructor only, not at qualifiers nor the scalar's kind
+(the slice's `volObjTy` asks those, and admits no pointer or `_Bool`). No structure or union, array of
 unknown or variable length, or enumerated, floating, complex or atomic
 scalar. The compiler's gate on a global with a volatile part
 (`Compile.volScopeB`) is this predicate

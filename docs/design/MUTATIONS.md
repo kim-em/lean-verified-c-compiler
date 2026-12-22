@@ -3536,6 +3536,9 @@ sixth review of PR #142).
 | `c2c-slice-volobjty-int` | Frontend/Slice | Slice: a volatile integer is not a volatile object of the slice | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 | `c2c-slice-volobjty-bool` | Frontend/Slice | Slice: a volatile _Bool is a volatile object of the slice | tests/lean/VolFlipTests `vol_bool_objects_refused` | KILLED (2026-12-22) |
 | `c2c-slice-volobjty-ptr` | Frontend/Slice | Slice: a volatile pointer to an object of the slice is a volatile object of the slice | tests/lean/VolFlipTests `vol_ptr_objects_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volrest-global` | Frontend/Slice | Slice: a refused volatile global or designator has no diagnostic of its type without the volatile qualifiers | tests/lean/VolFlipTests `vol_rest_reported` | KILLED (2026-12-22) |
+| `c2c-slice-volrest-local` | Frontend/Slice | Slice: a refused volatile local has no diagnostic of its type without the volatile qualifiers | tests/lean/VolFlipTests `vol_rest_reported` | KILLED (2026-12-22) |
+| `c2c-slice-volrest-init` | Frontend/Slice | Slice: a refused volatile local's initialiser has no diagnostic of its step without the volatile qualifiers | tests/lean/VolFlipTests `vol_rest_reported` | KILLED (2026-12-22) |
 | `c2c-slice-align-unvol` | Frontend/Slice | Slice: checkAlign checks a volatile object as given (any alignment up to 16) | tests/lean/VolFlipTests `vol_align_refused` | KILLED (2026-12-22) |
 | `c2c-slice-volmembers` | Frontend/Slice | Slice: a member access rooted at a global with a volatile part is not refused | tests/lean/VolFlipTests `vol_member_root_refused` | KILLED (2026-12-22) |
 | `c2c-slice-checkobjtyv` | Frontend/Slice | Slice: an object type with a volatile part is checked as an ordinary one | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
