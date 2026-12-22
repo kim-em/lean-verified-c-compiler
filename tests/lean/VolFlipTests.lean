@@ -64,6 +64,12 @@ def verdict (src : String) (floats : Bool := true) : List String × List String 
   | .ok p => ((Slice.checkAt floats p).toList.map (·.id), (Bounds.check p).toList.map (·.id),
       Typed.checkAt true p false true)
 
+/-- Whether a slice refusal of a program has a message containing `m`. -/
+def refusedWith (src m : String) : Bool :=
+  match parse src with
+  | .error _ => false
+  | .ok p => (Slice.checkAt true p).toList.any (·.message.contains m)
+
 /-- Every program is admitted: no slice or bounds refusal, and typed. -/
 def admitted (srcs : List String) : Lean.Elab.Tactic.TacticM Unit :=
   for s in srcs do expectEq (s, verdict s) (s, ([], [], true))
@@ -104,6 +110,10 @@ theorem vol_rmw_refused : True := by
     expectEq (verdict "volatile int x; void f(void) { x += 1; }") (["slice.volatile"], [], false)
     expectEq (verdict "volatile int a[2]; void f(void) { a[0]++; }") (["slice.volatile"], [], false)
     expectEq (verdict "int x; int *volatile p = &x; void f(void) { p += 1; }") (["slice.volatile"], [], false)
+    -- Refused as a read-modify-write, not only as an operand with a
+    -- volatile part.
+    for s in ["volatile int x; int f(void) { return x++; }", "volatile int x; void f(void) { x += 1; }"] do
+      expectEq (s, refusedWith s "read-modify-write") (s, true)
   trivial
 
 /-- The address of an object with a volatile part: refused by the slice
@@ -113,6 +123,11 @@ theorem vol_addr_refused : True := by
     expectEq (verdict "volatile int x; void f(void) { (void)&x; }") (["slice.volatile"], [], false)
     expectEq (verdict "volatile int x; int *f(void) { return (int *)&x; }") (["slice.volatile"], [], false)
     expectEq (verdict "volatile int a[2]; void f(void) { (void)&a[0]; }") (["slice.volatile"], [], false)
+    -- Refused as the address of a volatile object, not only as its use (a
+    -- parent refuses the pointer as its operand first; a statement's
+    -- value has no parent).
+    for s in ["volatile int x; void f(void) { &x; }", "volatile int a[2]; void f(void) { &a[0]; }"] do
+      expectEq (s, refusedWith s "the address of an object with a volatile part") (s, true)
   trivial
 
 /-- A volatile array's decay converted, to another pointer (cast or
@@ -160,6 +175,7 @@ theorem vol_ptr_types_refused : True := by
     expectEq (verdict "volatile int a[2]; volatile int *f(void) { return a; }").1 ["slice.type"]
     expectEq (verdict "volatile int *p; int f(void) { return *p; }").1 ["slice.type", "slice.volatile"]
     expectEq (verdict "volatile int *volatile q; int f(void) { return *q; }").1.head? (some "slice.volatile")
+    expectEq (verdict "volatile int *volatile q; int f(void) { return 0; }").1 ["slice.volatile"]
   trivial
 
 /-- A conversion to a pointer to a volatile object, of an ordinary
