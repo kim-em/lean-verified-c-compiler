@@ -12,8 +12,14 @@ shared objects the dynamic loader maps at startup. Each image is a static
 link of its own units, and symbol resolution (`Linked.Resolves`,
 `LinkAttrs.lean`) gives the meaning of the attributes inside one. Between
 images the binding is the dynamic loader's (docs/design/MUSL-SHARED.md,
-section 5.4, T-S1; ledger 195, SQ3 (a)). This module covers only the
-programs that the joint theorem admits:
+section 5.4, T-S1; ledger 195, SQ3 (a)). This module states the
+source side of that binding. Its predicates are of three sorts: facts
+about the units, which `ImagesOK` checks; facts about the images, which
+the descriptor `Images` records and which the real images' check is to
+establish; and facts about the machine code and the run, which the
+future joint theorem is to take as its premises or prove (a PIE
+executable, references bound by relocation, the run's lookups). The
+units it admits are these:
 
 * The images are numbered in the loader's lookup order for the startup
   scope with no preloaded object, the executable's `0` (`Images.image`),
@@ -22,27 +28,32 @@ programs that the joint theorem admits:
   that defines it, as an eligible definition for the loader's global
   lookup (`Images.exports`; T-L1 lists what musl excludes); every entry
   of it has default visibility, and none is a common symbol
-  (`ImagesOK.shared`). The first image that defines it is the winner. In every other image that definition *loses*: no reference
-  reaches it, because that image binds none of its references to the
-  name inside itself. Each such reference goes through a dynamic
+  (`ImagesOK.shared`). The first image that defines it is the winner.
+  In every other image that definition *loses*: no reference bound by
+  the startup lookup scope reaches it, because, as the real images'
+  check is to establish, that image binds none of its references to the
+  name inside itself. Each such reference is to go through a dynamic
   relocation (in the musl profile a `GLOB_DAT`, a `JUMP_SLOT` or a
-  symbolic `R_X86_64_64`). The link check of the images establishes
-  that last fact on the machine code; it is not a fact about the units.
-  The binding is the one after the loader's final relocations: before
-  them musl's loader relocates `libc.so` against itself, and a call it
-  makes then (its own `calloc`, for the initial TLS block) reaches
-  `libc.so`'s definition. The state that bootstrap leaves is T-S3's
-  (docs/design/MUSL-SHARED.md, section 5.4).
-* A reference to a name that its own image does not define goes to an
-  image that exports it, from a declaration of default visibility
-  (`ImagesOK.crossRef`).
+  symbolic `R_X86_64_64`); that is a fact about the machine code, not
+  about the units. Only relocations bind to the winner: a lookup that is
+  not a relocation (`dlsym` with `RTLD_NEXT`, say, which can return a
+  loser) is excluded by a premise of the joint theorem on the run.
+  The binding is the one after the loader's final relocations. Before
+  them musl's loader runs on its own state with `libc.so` relocated
+  against itself: its calls then go to `libc.so`'s private functions
+  (`__libc_calloc`, for the initial TLS block). The state that
+  bootstrap leaves is T-S3's (docs/design/MUSL-SHARED.md, section 5.4).
+* A reference to a name that some unit defines, but no unit of the
+  reference's own image, is from a declaration of default visibility
+  and goes to images that export it (`ImagesOK.crossRef`). A name that
+  only foreign objects define is not covered.
 * A losing image has at most one strong definition of a losing name
   (`ImagesOK.loserOne`), as its own static link asks.
 * No alias in a losing image has a losing target (`ImagesOK.aliasLoser`),
   since an alias is bound inside its image.
-* A name the link environment overrides is defined by the units of one
-  image only (`ImagesOK.envOne`), and a name that a foreign object of an
-  image defines is defined by no unit of another image
+* A name the link environment overrides is defined by the units of at
+  most one image (`ImagesOK.envOne`), and a unit's definition of a name
+  that a foreign object of image `i` defines is in image `i`
   (`ImagesOK.foreignOne`). These compare foreign definitions with the
   units' only: a name that only foreign objects define is the
   environment's, and how it binds is the machine premises' concern.
@@ -51,15 +62,17 @@ For such a program, binding across images is a demotion: each losing
 definition becomes weak (`Linked.demoteLosers`), and the ordinary
 resolution of the units in lookup order drops it, because an earlier
 image defines the name. Every reference then reaches the winner's
-definition. The machine side of the joint theorem demotes the same
-definitions, so the two sides are one operation.
+definition. The machine side of the joint theorem is to demote the same
+definitions, so that the two sides are one operation.
 
 A strong definition in one image and another in a later image is
 therefore, by itself, no reason for refusal. The earlier one prevails: an executable's
 `calloc` serves `libc.so`'s calls of `calloc`. That is more defined than
-C17, which allows at most one external definition of an identifier in a
-program (6.9p5) and reserves the library's external identifiers
-(7.1.3p1–p2): docs/C-SEMANTICS.md, *Linking*, *Binding across images*.
+C17, which allows at most one external definition of an identifier with
+external linkage in a program (6.9p5; two definitions of an identifier
+with internal linkage in different units denote different entities,
+6.2.2p2–p3):
+docs/C-SEMANTICS.md, *Linking*, *Binding across images*.
 
 The static descriptor (`Images.single`, every unit in one image) demotes
 nothing and admits every link, and its resolutions are
@@ -78,8 +91,9 @@ order, the executable's `0`.
 
 * `image u`: the image unit `u` belongs to.
 * `exports i s`: image `i`'s dynamic symbol table has a definition of
-  `s` that the loader's global lookup accepts (defined, of a binding and
-  type that musl's lookup accepts; T-L1).
+  `s` that the loader's global lookup accepts: defined, of a type and
+  binding that musl's `find_sym2` accepts (its `OK_TYPES` and
+  `OK_BINDS`), with T-L1 listing what the profile excludes.
 * `foreign i s`: an object of image `i` that is not one of the units
   (the environment's, linked into that image) defines `s`. -/
 structure Images where
@@ -99,8 +113,8 @@ alias is a definition, `defsExt`). -/
 def definesExt (P : Program) (s : String) : Bool :=
   defsExt P s true || defsExt P s false
 
-/-- **Unit `u`'s definition of `s` loses**: an earlier image defines
-`s`. -/
+/-- **A definition of `s` in unit `u` would lose**: a unit of an earlier
+image defines `s` (whether `u` itself defines `s` is not asked). -/
 def Linked.loses (D : Images) (L : Linked) (u : Nat) (s : String) : Bool :=
   L.units.zipIdx.any fun (P, v) => decide (D.image v < D.image u) && definesExt P s
 

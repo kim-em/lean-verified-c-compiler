@@ -11084,7 +11084,10 @@ startup memory holds them like any other static initialiser.
 
 The semantics is defined for a list of translation units (`Linked`); one
 unit is the list of length one. Every symbol (`Sym`) with external
-linkage is one entity (6.2.2p2) and has one block: for units with
+linkage is one entity (6.2.2p2 makes each identifier with external
+linkage denote one object or function; that a symbol is the identity
+is the GNU model, in which an assembler name can differ from the C
+identifier) and has one block: for units with
 linkage attributes, each symbol of the resolved link, an alias being
 its target's (*Linkage attributes and inline definitions*), and for a
 program of several images, of the units after binding across images
@@ -11551,34 +11554,43 @@ docs/design/MUSL-SHARED.md, ledger 195). A dynamically linked program is
 several images (`Images`), each a static link of its own units. The rule
 covers only the links that the admission accepts (`Linked.ImagesOK`):
 the musl startup scope without preloaded objects, with the units in the
-loader's lookup order. A name that the units of two images define is
+loader's lookup order, each image's units in its own static link's
+input order (for weak ties). A name that the units of two images define is
 exported by each of them, every entry of it has default visibility, and
 none is a common symbol. The first image that defines it wins, and in
 every later image that definition *loses*. A losing image has at most
 one strong definition of the name, as its own static link asks. A
-reference to a name that its own image's units do not define comes from
-a declaration of default visibility and goes to an image that exports
-the name. No alias in a losing image targets a losing name. A name the
-link environment overrides is defined by one image's units only, and a
-name that a foreign object of an image defines is defined by no unit of
-another image; a name that only foreign objects define is the
-environment's. `Linked.demoteLosers` makes each losing definition weak,
+reference to a name that some unit defines, but no unit of the
+reference's own image, comes from a declaration of default visibility
+and goes to images that export the name. No alias in a losing image
+targets a losing name. A name the link environment overrides is defined
+by the units of at most one image, and a unit's definition of a name
+that a foreign object of an image defines is in that image; a name that
+only foreign objects define is the environment's. `Linked.demoteLosers` makes each losing definition weak,
 so that resolution of the units in lookup order (`Linked.ResolvesIn`)
 drops it and every reference reaches the winner. The static descriptor
 (`Images.single`) demotes nothing and admits every link
-(`resolvesIn_single`). The binding is the one after the loader's final
-relocations: during bootstrap musl's loader runs with `libc.so` relocated
-against itself (T-S3 of the design gives the state it leaves). The
-joint theorem adds premises of its own beside the admission: the
-executable is linked PIE, and the losing images' references to a
-losing name all go through dynamic relocations, which the link check of
-the images establishes on the machine code.
-<a id="c17-173"></a>*More defined than C17 (6.9p5, 7.1.3p1–p2): forbids*
+(`resolvesIn_single`). `ImagesOK` is the admission across images only:
+the resolution's own admission (`ResolveOK`) and the resolved link's
+`Linked.WF` still apply, so that, for example, a losing `inline`
+external definition, made weak, is refused by `ResolveOK`. The binding is
+the one after the loader's final relocations: during bootstrap musl's
+loader runs with `libc.so` relocated against itself (T-S3 of the design
+gives the state it leaves). The future joint theorem is to add premises
+of its own beside the admission: the executable is linked PIE; the losing
+images' references to a losing name all go through dynamic relocations,
+which the real images' check is to establish on the machine code; and
+the run makes no lookup that is not a relocation and can reach a loser
+(`dlsym` other than with `RTLD_DEFAULT`, `dlopen`). Only relocations bind
+to the winner.
+<a id="c17-173"></a>*More defined than C17 (6.9p5): forbids*
 treating an admitted program as undefined only because two of its images
-each define the same identifier with external linkage, or because an
-image defines an identifier that the library reserves (an executable's
-`calloc` interposing on `libc.so`'s). C17 allows at most one external
-definition of such an identifier in a program. Here the first image's
+each define the same identifier with external linkage, a library
+identifier among them (an executable's `calloc` interposing on
+`libc.so`'s). C17 allows at most one external definition of such an
+identifier in a program. Defining a reserved identifier (7.1.3p1–p2)
+is c17-1's matter and is unchanged here: the library contracts still
+refuse a unit's definition of an installed library entry. Here the first image's
 definition is the identifier's entity and the later ones are never
 reached (`SemTestsLinkImages.interpose_strong`, `interpose_weak_first`).
 The extension removes only that undefinedness: a program that the
@@ -13751,7 +13763,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Linkage attributes and inline definitions](#c17-158) | 6.5.3.2p4 | eliminating a path, or treating it as unreachable, solely because it evaluates the indirection `*p` of a function pointer that is null or does not point to a function, when only the designator's decay follows |
 | [Type compatibility](#c17-163) | 6.7.3p9 | treating a function declared with a qualified function type (`extern const FT f;`, the qualifier the frontend drops) as undefined: it is compiled as the unqualified function; retired once lean-c-frontend#384 is pinned and the intake refuses it |
 | [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition of one object that meet `Linked.WF` |
-| [Linking, *Binding across images*](#c17-173) | 6.9p5, 7.1.3p1–p2 | treating an admitted program as undefined because two of its images define the same identifier with external linkage (the first image's definition prevails and the later ones are dropped, `Linked.demoteLosers`), or because an image defines an identifier the library reserves |
+| [Linking, *Binding across images*](#c17-173) | 6.9p5 | treating an admitted program as undefined because two of its images define the same identifier with external linkage, a library identifier among them (the first image's definition prevails and the later ones are dropped, `Linked.demoteLosers`) |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |
