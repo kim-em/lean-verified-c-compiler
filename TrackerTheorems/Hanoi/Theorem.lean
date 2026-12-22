@@ -51,7 +51,7 @@ theorem static_after {m m₁ : Mem} {cs : List PlaceCon} {ops : List EnvOp} (hm 
     (∀ blk, m₁.blocks b = some blk → blk.shared = false) ∧ cellVal m₁ b 8 false 8 = some 0 := by
   obtain ⟨blk, hb, hst⟩ := init_static hm h2
   have hsh := (static_private hm hb h2).1
-  have hb₁ : m₁.blocks b = some blk := Top.keep_after hok he hr hb (.inr hsh) (by rw [hst.owner]; simp)
+  have hb₁ : m₁.blocks b = some blk := Top.keep_after hok he hr hb (.inr ⟨hsh, Top.loaderData_none hm hb⟩) (by rw [hst.owner]; simp)
   exact ⟨fun blk' hb' => by rw [hb₁] at hb'; cases hb'; exact hsh, hst.cellVal hb₁⟩
 
 end
@@ -105,7 +105,7 @@ def facts : Top.Facts [program] output where
   bytes := output_bytes
   memOK_start := Top.forOne fun _ _ _ _ hm hcs hpl => memOK_start hm hcs hpl
   Pre := OptsPre
-  start := Top.forOne fun _ _ _ _ _ _ _ hm hok hops hr => mainPre_start hm hok hops hr
+  start := Top.forOne fun _ _ _ _ _ _ _ hm _ hok hops hr => mainPre_start hm hok hops hr
   main := Top.forOne fun o _ A _ log₀ _ _ _ hpre hok hW hP hk =>
     main_spec (link_hanoi o) (link_pu o A) hW log₀ _ hok hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hpre.2.2.2.2.1
       (by decide) (by decide) hpre.2.2.2.2.2.1 hpre.2.2.2.2.2.2 hP

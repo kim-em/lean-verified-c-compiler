@@ -76,14 +76,40 @@ theorem scan_retOut_exit (v : Option AbiVal) (sn : Snapshot) (st : BitVec 32) (o
 
 theorem scan_retOut (v : Option AbiVal) (sn : Snapshot) : scan [] [.retOut v sn] = ([], false) := rfl
 
-theorem scan_out (fn : LibFn) (hout : fn.isOut = true) (args : List AbiVal) (sp : Nat) (v : Option AbiVal)
-    (ops : List EnvOp) (t : List Event) :
-    scan [] (.extCall fn.name args sp :: .extRet v ops :: t) =
-      if reportsError v then (outBytes ops, true) else (outBytes ops ++ (scan [] t).1, (scan [] t).2) := by
-  simp [scan, isOutName_name, hout]
+theorem outBytes_append (a b : List EnvOp) : outBytes (a ++ b) = outBytes a ++ outBytes b := by
+  simp [outBytes, List.filterMap_append]
 
-theorem stk_out (fn : LibFn) (args : List AbiVal) (sp : Nat) (v : Option AbiVal) (ops : List EnvOp) (t : List Event) :
-    stk [] (.extCall fn.name args sp :: .extRet v ops :: t) = stk [] t := rfl
+/-- The scan of a pending call's partial responses: each writes its
+bytes if the call is an output function's. -/
+theorem scan_steps (f : String) (pend : List String) (steps : List (List EnvOp)) (t : List Event) :
+    scan (f :: pend) (steps.map .envStep ++ t) =
+      ((if isOutName f then outBytes steps.flatten else []) ++ (scan (f :: pend) t).1, (scan (f :: pend) t).2) := by
+  induction steps with
+  | nil => simp [outBytes]
+  | cons s steps ih =>
+    simp only [List.map_cons, List.cons_append, scan, ih, List.flatten_cons, outBytes_append]
+    split <;> simp
+
+theorem stk_steps (f : String) (pend : List String) (steps : List (List EnvOp)) (t : List Event) :
+    stk (f :: pend) (steps.map .envStep ++ t) = stk (f :: pend) t := by
+  induction steps with
+  | nil => rfl
+  | cons s steps ih => simp only [List.map_cons, List.cons_append, stk, ih]
+
+theorem scan_out (fn : LibFn) (hout : fn.isOut = true) (args : List AbiVal) (sp : Nat) (steps : List (List EnvOp))
+    (v : Option AbiVal) (ops : List EnvOp) (t : List Event) :
+    scan [] (.extCall fn.name args sp :: steps.map .envStep ++ .extRet v ops :: t) =
+      if reportsError v then (outBytes (steps.flatten ++ ops), true)
+      else (outBytes (steps.flatten ++ ops) ++ (scan [] t).1, (scan [] t).2) := by
+  rw [show scan [] (.extCall fn.name args sp :: steps.map .envStep ++ .extRet v ops :: t) =
+    scan [fn.name] (steps.map .envStep ++ .extRet v ops :: t) from rfl, scan_steps]
+  simp only [scan, isOutName_name, hout, ite_true, outBytes_append]
+  split <;> simp
+
+theorem stk_out (fn : LibFn) (args : List AbiVal) (sp : Nat) (steps : List (List EnvOp)) (v : Option AbiVal)
+    (ops : List EnvOp) (t : List Event) :
+    stk [] (.extCall fn.name args sp :: steps.map .envStep ++ .extRet v ops :: t) = stk [] t := by
+  simp only [List.cons_append, stk, stk_steps]
 
 /-- **A segment writes its pieces**: its scan from no pending call
 leaves none pending, and its written text is the pieces, or, once an
@@ -93,7 +119,7 @@ theorem Seg.scan {W : World} {h : List Event} {outs : List (List Char)} {tr : Li
       (Common.scan [] tr).1 <+: outs.flatten := by
   induction hs with
   | nil => exact ⟨rfl, fun _ => rfl, List.prefix_refl _⟩
-  | @out h fn args sp v ops piece outs tr _ hout hr _ ih =>
+  | @out h fn args sp steps v ops piece outs tr _ hout hr _ ih =>
     obtain ⟨ih₁, ih₂, ih₃⟩ := ih
     rw [scan_out fn hout, stk_out, List.flatten_cons]
     refine ⟨ih₁, ?_, ?_⟩
@@ -116,6 +142,25 @@ theorem Seg.scan_tail {W : World} {h : List Event} {outs : List (List Char)} {ev
   · simp only [hb, Bool.false_eq_true, ite_false, List.append_nil]
     have := h₂ (by simpa using hb)
     exact ⟨fun _ => this, this ▸ List.prefix_refl _⟩
+
+/-- **Segments compose by appending** (section 5), the second's history
+the first's extended. -/
+theorem Seg.append {W : World} {h : List Event} {o₁ o₂ : List (List Char)} {t₁ t₂ : List Event}
+    (h₁ : Seg W h o₁ t₁) (h₂ : Seg W (h ++ t₁) o₂ t₂) : Seg W h (o₁ ++ o₂) (t₁ ++ t₂) := by
+  induction h₁ with
+  | nil => simpa using h₂
+  | out hfn hout hr _ ih =>
+    have := Seg.out hfn hout hr (ih (by simpa using h₂))
+    simpa using this
+
+/-- **One output call is a segment**: its call, its partial responses
+and its return, writing its piece whole, or a prefix of it with an
+error. -/
+theorem Seg.one {W : World} {h : List Event} {fn : LibFn} {args : List AbiVal} {sp : Nat}
+    {steps : List (List EnvOp)} {v : Option AbiVal} {ops : List EnvOp} {piece : List Char}
+    (hfn : fn ∈ W.libc) (hout : fn.isOut = true) (hr : OutResp piece v (steps.flatten ++ ops)) :
+    Seg W h [piece] (.extCall fn.name args sp :: steps.map .envStep ++ [.extRet v ops]) :=
+  .out hfn hout hr .nil
 
 theorem Run.scan {W : World} {out : String} {tr : List Event} (h : Run W out tr) :
     (¬ OutFailed tr → written tr = out.toList) ∧ written tr <+: out.toList := by
@@ -169,7 +214,7 @@ theorem Writes.seg {W : World} (hW : LibFn.putchar ∈ W.libc) {s : List Char} {
   | nil => exact .nil
   | @cons ch s r ops evs sp ha _ ih =>
     have h1 : ch.toNat < 256 := hb ch List.mem_cons_self
-    refine .out (fn := .putchar) hW rfl ?_ (ih (fun c hc => hb c (List.mem_cons_of_mem _ hc)) _)
+    refine .out (fn := .putchar) (steps := []) hW rfl ?_ (ih (fun c hc => hb c (List.mem_cons_of_mem _ hc)) _)
     obtain ⟨c, hc, r', ops', he, hr⟩ := ha ⟨fun _ => False, fun _ _ => False, fun _ _ => False, fun _ => False⟩
       ⟨fun _ => False, fun _ _ => False, fun _ _ => False, fun _ => False⟩
     simp only [List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at hc
@@ -195,8 +240,8 @@ theorem flatten_map_singleton (s : List Char) : (s.map ([·])).flatten = s := by
 
 theorem CSpecOf.mono {units : List LeanCFrontend.Ast.Program} {W : World} {P Q : Beh Event → Prop}
     (hPQ : ∀ b, P b → Q b) (h : CSpecOf units W P) : CSpecOf units W Q :=
-  fun os ho => (h os ho).imp id fun h => h.imp id fun h => h.imp id fun h A c₀ syms hi hs =>
-    (h A c₀ syms hi hs).imp id fun h => h.imp id fun hb b hbs => hPQ b (hb b hbs)
+  fun os ho => (h os ho).imp id fun h => h.imp id fun h => h.imp id fun h A c₀ syms hi hs hh =>
+    (h A c₀ syms hi hs hh).imp id fun h => h.imp id fun hb b hbs => hPQ b (hb b hbs)
 
 theorem MachineSpecOf.mono {units : List LeanCFrontend.Ast.Program} {W : World} {P Q : Beh Event → Prop}
     (hPQ : ∀ b, P b → Q b) (h : MachineSpecOf units W P) : MachineSpecOf units W Q := by

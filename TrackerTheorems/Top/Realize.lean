@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Top.Program
 import TrackerTheorems.Top.StartMem
+import TrackerTheorems.Top.Headroom
 
 /-!
 # The fact is not vacuous
@@ -326,11 +327,12 @@ theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizabl
         (startMem (linkOf units os))) := by
     refine .callIn ?_ ⟨b, blk, "main", hblk, hal, hsh, hadr, hku, F.mainDef os ho, hvar⟩ hcov .nil
       (.scalar hrim (by rw [hpar]; exact .nil)) F.vol (by rw [hpar]; exact .nil) (Mem.not_envMeets_zero _ _)
-    simp [ContractOK, envOf, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog, Libc.NoReads, syms]
+    simp [ContractOK, envW_topLevel, hostedW_callIn, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
+      Libc.NoReads, Libc.NoAllocs, syms]
     exact VerifiedCC.Proof.CStep.histViewOf_eq_nil.2 rfl
   have hnr : Libc.NoReads ([] : List EnvOp) := by simp [Libc.NoReads]
   have hR := reach_main F ho (A := A) (syms := syms) (f := gridAddr b) (ops := []) (lo := 0) (top := 0)
-      (F.start os ho A hm hok (.nil (A := A)) hnr) (hok.envOps (.nil (A := A)) hnr)
+      (F.start os ho A hm (fun _ => ⟨startMem_headroom hwf hcl, fun _ h => by cases h⟩) hok (.nil (A := A)) hnr) (hok.envOps (.nil (A := A)) hnr)
   have hg₀ : Good (.stmt F.mainBody.body (.endBlock [] .stop) (Act.start F.mainUnit F.mainDecl F.mainBody) []
       (startMem (linkOf units os)),
       [.callIn (gridAddr b) [] [] 0 0]) := ⟨⟨by simp, by simp⟩, trivial⟩
@@ -354,14 +356,18 @@ theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizabl
         [.callIn (gridAddr b) [] [] 0 0] ++ evs ++ [.retOut (some (.mk 32 0)) sn]) :=
     ⟨.retOut (fun _ _ _ _ _ h => nomatch h) hd hta hxc hsn, rfl⟩
   refine ⟨A, (.wait [] (startMem (linkOf units os)), []), syms, _, _,
-    ⟨hwf, rfl, _, hm, .inl ⟨F.startupOK os ho _, rfl⟩⟩, ?_,
+    ⟨hwf, rfl, _, hm, .inl ⟨F.startupOK os ho _, rfl⟩⟩, ?_, ?_,
     Star.step ⟨hs₁, rfl⟩ (hst.trans (Star.single hrs)), ⟨_, rfl⟩, ?_, ?_⟩
   · intro m hm' s hs
     simp only [State.wait.injEq] at hm'
     obtain ⟨-, rfl⟩ := hm'
-    simp only [World.names, List.mem_singleton] at hs
-    subst hs
+    have hs' : s = "main" := by simpa [World.names] using hs
+    subst hs'
     exact ⟨b, blk, hb, hblk, hadr⟩
+  · intro _ m hm'
+    simp only [State.wait.injEq] at hm'
+    obtain ⟨-, rfl⟩ := hm'
+    exact startMem_headroom hwf hcl
   · exact ⟨[.callIn (gridAddr b) [] [] 0 0] ++ evs, some (.mk 32 0), sn, by simp⟩
   · have hp : Plain (.retOut (some (.mk 32 0)) sn) := ⟨fun _ _ h => (nomatch h), fun _ _ _ h => (nomatch h)⟩
     have := trGood_plain hgq.1 hp

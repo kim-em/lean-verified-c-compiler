@@ -346,41 +346,77 @@ theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Se
   obtain ⟨g, hg, hfn⟩ := Bridge.TermStep.mem_funcsOf hf
   exact static_of_funcExtra ((hs g hg).funcs fn hfn)
 
-/-- **No function of a lowered unit is variadic** (varargs-defs 1a-i):
-the definitions `Typed` accepts are not (`Proof.Lower.vaOf_typed`, the one
-use of the slice's refusal of variadic definitions), so their lowerings
-record no variadic entry (`Lc.Func.va`). `Bridge.ProgOk.plain` asks it
-until the back end has a variadic entry (varargs-defs 1a-ii). -/
-theorem va_none_of_lower {p : Ast.Program} {U : Lc.Unit} (h : lower p = .ok U) : ∀ fn ∈ U.funcs, fn.va = none := by
+/-- **A lowered variadic function's offsets are its parameters'**
+(`IR.fvaFixed`, `Bridge.ProgOk.vaFix`): Lower's `vaOf` is `C.vaFixed`
+over the named parameters' received types from `(0, vaGpEnd, 0)`, each
+of the class of the parameter's lowered IR type (`Slice.checkFunction`:
+the received type is the declared one's slice or floating type,
+`Proof.Lower.vaClass_incoming`; `Proof.Lower.vaClass_of_styOf?`). -/
+theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBody} {fl : Bool} {fn : Lc.Func}
+    (hf : Lower.func Target.x86_64_linux P f b fl = .ok fn)
+    (htf : Frontend.Typed.func Target.x86_64_linux P f b fl = true)
+    (hinc : ∀ q ∈ b.params.toList, Frontend.Slice.QualType.slice? q.incoming = Frontend.Slice.QualType.slice? q.var.type ∧
+      (fl = true → Frontend.Slice.QualType.flt? q.incoming = Frontend.Slice.QualType.flt? q.var.type)) :
+    ∀ v, fn.va = some v → v = fvaFixed fn.params := by
+  intro v hv
+  have h := Proof.Lower.func_va hf
+  rw [hv] at h
+  unfold Lower.vaOf at h
+  split at h
+  · split at h
+    · rename_i r hr
+      cases h
+      have hpsl := (Proof.Lower.SF.typedFunc_facts htf).2.2.2
+      have hlen := Proof.Lower.SF.params_length hf
+      refine Proof.Lower.vaFixed_fvaFix (Proof.Lower.SF.pw_of_index (by simp [hlen]) fun i c t hc ht => ?_) hr
+      simp only [List.getElem?_map, Option.map_eq_some_iff] at hc ht
+      obtain ⟨q, hq, rfl⟩ := hc
+      obtain ⟨⟨j, t'⟩, hj, rfl⟩ := ht
+      obtain ⟨t₀, ht₀, hst⟩ := Proof.Lower.SF.func_param hf hq
+      rw [hj] at ht₀; cases ht₀
+      have hmem := List.mem_of_getElem? hq
+      rw [Proof.Lower.vaClass_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl q hmem)]
+      exact Proof.Lower.vaClass_of_styOf? hst
+    · cases h
+  · cases h
+
+/-- **A lowered unit's variadic functions' offsets are their
+parameters'** (`func_vaFix`, with `Typed` and `Slice.checkFunction` of
+the unit `lower` accepts). -/
+theorem vaFix_of_lower {p : Ast.Program} {U : Lc.Unit} (h : lower p = .ok U) :
+    ∀ fn ∈ U.funcs, ∀ v, fn.va = some v → v = fvaFixed fn.params := by
   intro fn hfn
-  obtain ⟨-, ht, hunit⟩ := Proof.Lower.lower_ok h
+  obtain ⟨hsrc, ht, hunit⟩ := Proof.Lower.lower_ok h
+  have hc := (Proof.Lower.SliceCheck.isEmpty_append.1 (Proof.Lower.SliceCheck.isEmpty_append.1 hsrc).1).1
   obtain ⟨f, hf, b, hb, hfb⟩ := Proof.Iface.funcsOf_mem_right (Proof.Lower.unit_funcs hunit) fn hfn
   have htf : Frontend.Typed.func Target.x86_64_linux p f b true = true := by
     have := ht.funcs f hf; rw [hb] at this; exact this
-  have hva := Proof.Lower.func_va hfb
-  rw [Proof.Lower.vaOf_typed htf] at hva
-  injection hva with hva; exact hva.symm
+  exact func_vaFix hfb htf fun q hq =>
+    (Proof.Lower.SliceCheck.checkFunction_paramsAt hb (Proof.Lower.SliceCheck.check_functionAt hc hf (by simp [hb])) q hq).2
 
-/-- No function of a pipeline's units after the passes is variadic
-(`va_none_of_lower`; the passes keep `Cfg.Func.va`, `Proof.Opt.postFunc_va`). -/
-theorem plain_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+/-- The units of a pipeline after the passes keep the lowering's
+variadic offsets and parameters (`vaFix_of_lower`; the passes keep
+`Cfg.Func.va` and `Cfg.Func.params`, `Proof.Opt.postFunc_va`,
+`Proof.Opt.postFunc_params`). -/
+theorem vaFix_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) :
-    ∀ u fn, (u, fn) ∈ Bridge.funcsOf (middles (units.map (·.1)) lcs) → fn.va = none := by
+    ∀ u fn, (u, fn) ∈ Bridge.funcsOf (middles (units.map (·.1)) lcs) → ∀ v, fn.va = some v → v = fvaFixed fn.params := by
   intro u fn hf
   obtain ⟨g, hg, hfn⟩ := Bridge.TermStep.mem_funcsOf hf
   obtain ⟨u', U, hU, rfl⟩ := mem_middles hg
   obtain ⟨fn₀, hfn₀, rfl⟩ := mem_middleAt_funcs.1 hfn
-  rw [postFunc_va]
+  rw [postFunc_va, postFunc_params]
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   obtain ⟨P, -, hlow⟩ := Proof.Iface.lower_get_right hl hU
-  exact va_none_of_lower hlow fn₀ hfn₀
+  exact vaFix_of_lower hlow fn₀ hfn₀
 
 /-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, no
 dynamic allocation form (`Bridge.StaticProg`, milestone 9's interim),
-and no variadic function (`Bridge.ProgOk.plain`, varargs-defs 1a-i's
-interim). -/
+and the variadic functions' offsets their parameters'
+(`Bridge.ProgOk.vaFix`). -/
 theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true)
-    (hs : Bridge.StaticProg gs) (hpl : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs → fn.va = none) :
+    (hs : Bridge.StaticProg gs)
+    (hvf : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs → ∀ v, fn.va = some v → v = fvaFixed fn.params) :
     Bridge.ProgOk gs := by
   have key : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs →
       (∀ d ∈ fn.slots, 0 < d.size ∧ 0 < d.align ∧ 16 % d.align = 0) ∧ ∀ lb ∈ fn.blocks, (∀ i ∈ lb.2.body, callTypedB i = true) ∧
@@ -390,7 +426,7 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
     have h := List.all_eq_true.mp (hx g hg) fn hfn
     simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
     exact ⟨h.1, fun lb hlb => h.2 lb hlb⟩
-  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_, hs, hpl⟩
+  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_, hs, hvf⟩
   · intro u fn hf l blk hb i hi
     exact Proof.Opt.callTyped_of (((key u fn hf).2 (l, blk) hb).1 i hi)
   · intro u fn hf l blk hb
@@ -399,12 +435,12 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
 /-- **`prog_ok`**: the units of a pipeline after the passes are
 `Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`; call and return typing and slot
 sizes the pipeline's `progExtra`; no dynamic allocation form, `ProgOk.static`, its
-`ShapeExtra`, `staticProg_of_shapeExtra`; no variadic function,
-`ProgOk.plain`, `plain_of_pipeline`). -/
+`ShapeExtra`, `staticProg_of_shapeExtra`; the variadic functions'
+offsets their parameters', `ProgOk.vaFix`, `vaFix_of_pipeline`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) : Bridge.ProgOk (middles (units.map (·.1)) lcs) :=
   progOk_of_checks (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2)
-    (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp)) (plain_of_pipeline hp)
+    (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp)) (vaFix_of_pipeline hp)
 
 /-- The emission of a pipeline in the form of lane E's
 `EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'

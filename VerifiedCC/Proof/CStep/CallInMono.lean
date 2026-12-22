@@ -126,6 +126,12 @@ theorem funKeep_envOps {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : E
     by_cases hbb : b' = b
     · subst hbb; rw [hb] at hb'; cases hb'; exact absurd ho ho'
     · exact ⟨blk', by rw [free_blocks]; simp only [hbb, ↓reduceIte]; exact hb', hal', hsh', rfl, rfl, rfl⟩
+  | @loaderWrite m _ s off v ops b blk h0 hb hd hal ho hwr hrest ih =>
+    have h₁ : EnvOps A m [.loaderWrite s off v] (m.update b (setBytes blk off [.int v])) :=
+      .loaderWrite h0 hb hd hal ho hwr .nil
+    exact (funKeep_update (bx' := setBytes blk off [.int v]) hb rfl id rfl rfl rfl).trans
+      (ih ((envOps_pres h₁) hw).1)
+  | handoff _ _ _ ih => exact ih ⟨hw.bounded, hw.died, hw.consistent⟩
   | output _ ih => exact ih hw
   | input _ ih => exact ih hw
 

@@ -163,10 +163,10 @@ theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : B
   cases ch
   case plain => exact load h
   case fnPtr => exact load h
-  rcases Mem.loadV_cases h with ⟨h, -⟩ | ⟨s, m₀, blk, x, rfl, hl, hb, -, hu, rfl, -⟩
+  rcases Mem.loadV_frame h with h | ⟨m₀, v₀, blk, bs, hl, hb₀, rfl, -⟩ | ⟨_, _, _, _, _, -, hbw, -, hlw⟩
   · exact load h
-  · obtain ⟨rfl, hb₀⟩ := Mem.pick_mem hl hb hu
-    exact (load hl).trans (update hb₀ rfl)
+  · exact (load hl).trans (update hb₀ rfl)
+  · exact (update (blk' := Mem.setBytes _ _ _) hbw rfl).trans (load hlw)
 
 theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
     OwnK m m' := by
@@ -220,6 +220,8 @@ theorem envOps {A : Nat → Prop} {m : Mem} {ops : List EnvOp} {m' : Mem} (h : M
   | free hb _ _ _ _ ih => exact (free hb).trans ih
   | output _ ih => exact ih
   | input _ ih => exact ih
+  | loaderWrite _ hb _ _ _ _ _ ih => exact (update hb (by rfl)).trans ih
+  | @handoff m _ _ _ _ _ ih => exact (ofEq (m := m) (m' := { m with handedOff := true }) rfl rfl).trans ih
 
 theorem toAbiList {m : Mem} {tvs : List (Sty × Val)} {m' : Mem} {as : List AbiVal} (h : ToAbiList m tvs m' as) :
     OwnK m m' := by

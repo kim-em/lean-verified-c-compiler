@@ -169,6 +169,8 @@ theorem noVolMem_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : NoV
   | @free m _ _ _ b blk hb _ _ _ _ ih => exact ih (noVolMem_free hp (hp _ blk hb))
   | output _ ih => exact ih hp
   | input _ ih => exact ih hp
+  | @loaderWrite m _ _ _ _ _ b blk _ hb _ _ _ _ _ ih => exact ih (noVolMem_update hp (hp _ blk hb))
+  | handoff _ _ _ ih => exact ih hp
 
 theorem noVolMem_ofAbi {T : Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) (hp : NoVolMem m) :
     NoVolMem m' := by
@@ -270,10 +272,10 @@ theorem noVolMem_load {m m' : Mem} {c al p b off v} (h : m.Load c al p b off m' 
 
 theorem noVolMem_loadV {m m' : Mem} {c al p b off v} (h : m.LoadV c al p b off m' v) (hp : NoVolMem m) :
     NoVolMem m' := by
-  rcases loadV_cases h with ⟨h, -⟩ | ⟨_, _, _, _, rfl, hl, hb, -, hu, rfl, -⟩
+  rcases loadV_frame h with h | ⟨_, _, _, _, hl, hb₀, rfl, -⟩ | ⟨_, _, _, _, _, -, hbw, -, hlw⟩
   · exact noVolMem_load h hp
-  · obtain ⟨-, hb₀⟩ := pick_mem hl hb hu
-    exact noVolMem_setBytes (noVolMem_load hl hp) hb₀ _ _
+  · exact noVolMem_setBytes (noVolMem_load hl hp) hb₀ _ _
+  · exact noVolMem_load hlw (noVolMem_setBytes hp hbw _ _)
 
 theorem noVolMem_store {m m' : Mem} {c al p v b off} (h : m.Store c al p v b off m') (hp : NoVolMem m) :
     NoVolMem m' := by
@@ -385,7 +387,7 @@ theorem noVolMem_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m')
     exact noVolMem_setAt (noVolMem_load hl (noVolMem_commit (noVolMem_vaListGetFp hg hp) _ _)) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact noVolMem_store hs (noVolMem_conv hc₂ (noVolMem_conv hc₁ (noVolMem_loadV hl hp)))
-  | fincDec _ _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_load hl hp)
+  | fincDec _ _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_loadV hl hp)
   | intPtrAdd _ _ _ hl _ hc hs _ =>
     exact noVolMem_store hs (noVolMem_conv hc (noVolMem_commitAdd (noVolMem_loadV hl hp) _ _))
   | loadNullptr _ _ hl => exact noVolMem_load hl hp

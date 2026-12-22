@@ -259,6 +259,39 @@ theorem enc_stRsp (n : Nat) (R : Reg64) : Enc (stRsp n R) := by
     exact bmod_self (by omega) (by omega)
   · exact (enc_ldImm _ _).append (Enc.one (encB_stIdx _))
 
+/-- `movaps [rsp + c], %xmmk`, for a 32-bit `c` and `k < 8`. -/
+theorem norm_movapsSt (k : Nat) (hk : k < 8) (c : Int) (h1 : -2 ^ 31 ≤ c) (h2 : c < 2 ^ 31) :
+    posB (encodeNorm .near ({ mnem := .sseMov .movaps, args := [.mem (atRsp c), .xmm k] } :
+      NormInstr Value)) = true := by
+  obtain rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by
+    omega
+  all_goals enc_tac
+
+/-- `movaps [rsp + c], %xmmk` lowers to its normal form, for a 32-bit `c`. -/
+theorem lower_movapsSt (c : Int) (h1 : -2 ^ 31 ≤ c) (h2 : c < 2 ^ 31) (x : RegMm) (hx : x.num < 16) :
+    lower (.avx .W64 .W128 (.movaps (.mem (atReg .rsp c)) (.avx (.xmm x)))) =
+      .ok { mnem := .sseMov .movaps, args := [.mem (atRsp c), .xmm x.num] } := by
+  simp only [lower, lowerAvxOp, lowerAvxRm, lowerXmm, hx, ite_true]
+  low_simp
+  all_goals first | rfl | exact bmod_self (by omega) (by omega)
+
+theorem enc_stRspX (n : Nat) (x : RegMm) (hx : x ∈ xmmRegs) : Enc (stRspX n x) := by
+  simp only [xmmRegs, List.mem_cons, List.not_mem_nil, or_false] at hx
+  unfold stRspX; split
+  · rename_i h
+    have := fits32_iff h
+    rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    all_goals exact Enc.one (encB_of _ _ (lower_movapsSt n this.1 this.2 _ (by decide))
+      (norm_movapsSt _ (by decide) n this.1 this.2))
+  · refine (enc_ldImm _ _).append (Enc.one ?_)
+    rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide +kernel
+
+theorem enc_vaSpill (c : FCtx) : Enc (vaSpill c) := by
+  unfold vaSpill; split
+  · exact Enc.nil
+  · refine (Enc.flatMap fun _ _ => enc_stRsp _ _).append (Enc.flatMap fun p hp => enc_stRspX _ _ ?_)
+    exact List.fst_mem_of_mem_zipIdx hp
+
 theorem toInt_ofNat31 {k : Nat} (hk : k < 2 ^ 31) : (Int64.ofNat k).toInt = k :=
   Int64.toInt_ofNat_of_lt (by omega)
 
@@ -349,7 +382,8 @@ theorem enc_loadAt (w : Bits) (R : Reg64) : Enc (loadAt w R) :=
 
 theorem enc_prologue (c : FCtx) (ps : List (Bits × Mx.VReg)) (fl : List Bool) : Enc (prologue c ps fl) := by
   unfold prologue
-  refine (((enc_grow _).append (Enc.flatMap fun x _ => enc_stRsp _ _)).append (Enc.flatMap fun x hx => ?_)).append
+  refine ((((enc_grow _).append (Enc.flatMap fun x _ => enc_stRsp _ _)).append (enc_vaSpill c)).append
+      (Enc.flatMap fun x hx => ?_)).append
     (Enc.flatMap fun _ _ => ((enc_leaRsp _ _).append (enc_loadAt _ _)).append (enc_stV _ _ _))
   obtain ⟨j, -, hj⟩ := mem_paramSrcs.mp hx
   exact Enc.cons (encB_srcMove hj) ((enc_zext _ _).append (enc_stV _ _ _))

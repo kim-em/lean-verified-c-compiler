@@ -74,8 +74,8 @@ def fnChunk : Chunk → Chunk
   | c => c
 
 /-- The read of a `load` (`Instr.load`) at chunk `c`, the chunk of its IR
-type: a character read (`Mem.LoadV`, which may pick an indeterminate
-(currently `.undef`) byte, `Mem.LoadChar`) for `char`, `Mem.Load` for
+type: a read that may pick (`Mem.LoadV`, which may pick an indeterminate
+(currently `.undef`) byte, `Mem.LoadChar`, `Mem.LoadV.wide`) for `char`, `Mem.Load` for
 `plain`, and for `fnPtr` a `Mem.Load` at `fnChunk c`: at the IR type
 `ptr` (`Chunk.ptr`) that is C's chunk of a pointer to a function type
 (`Chunk.fnPtr`, as `C.chunkOf` gives it), so its bytes are read as C

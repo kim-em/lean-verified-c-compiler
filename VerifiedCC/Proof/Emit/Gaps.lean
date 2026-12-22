@@ -49,7 +49,7 @@ theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok o
     (hI : IfaceMx os ms F) :
     ∀ (sym : C.Sym) (n b : Nat), (sym, n) ∈ Mx.symsOf ms → (Emit.layout L objs st F).symAddr sym = some b →
       ∀ x, b ≤ x → x < b + n →
-        ((L.toImage st).codeLo ≤ x ∧ x < (L.toImage st).codeHi) ∨ Open.InRanges (Open.image L st F).visible x ∨
+        (L.toImage st).InCode x ∨ Open.InRanges (Open.image L st F).visible x ∨
           ((L.toImage st).guardLo ≤ x ∧ x < (L.toImage st).top) := by
   intro sym n b h hb' x hx1 hx2
   have hwf := hld.link.wf
@@ -69,8 +69,8 @@ theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok o
     have hdc := declares_of_mem hm
     exact List.mem_filterMap.mpr ⟨d, hd, by simp [hdf, hdn, hdc, hpc]⟩
   · obtain ⟨q, hq, -, hqk, h3, h4⟩ := fun_bounds hld.declsFit hm hsa
-    obtain ⟨h5, h6⟩ := text_hull hwf hq hqk
-    exact .inl ⟨show (L.hull .text).1 ≤ x by omega, show x < (L.hull .text).2 by omega⟩
+    obtain ⟨r, hr, h5, h6⟩ := text_hull hwf hq hqk
+    exact .inl ⟨r, hr, by omega, by omega⟩
 
 /-- **`LinkGaps`** of a link of emitted units. -/
 theorem linkGaps_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)

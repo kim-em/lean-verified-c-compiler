@@ -242,10 +242,10 @@ theorem funBlocks_load {m m' : Mem} {c al p b off v} (h : m.Load c al p b off m'
   | mk _ _ hd => exact funBlocks_decode hd (funBlocks_commit hp _ _)
 
 theorem funBlocks_loadV {m m' : Mem} {c al p b off v} (h : m.LoadV c al p b off m' v) (hp : FunBlocks L m) : FunBlocks L m' := by
-  rcases loadV_cases h with ⟨h, -⟩ | ⟨_, _, _, _, rfl, hl, hb, -, hu, rfl, -⟩
+  rcases loadV_frame h with h | ⟨_, _, _, _, hl, hb₀, rfl, -⟩ | ⟨_, _, _, _, _, -, hbw, -, hlw⟩
   · exact funBlocks_load h hp
-  · obtain ⟨-, hb₀⟩ := pick_mem hl hb hu
-    exact funBlocks_setBytes (funBlocks_load hl hp) hb₀ _ _
+  · exact funBlocks_setBytes (funBlocks_load hl hp) hb₀ _ _
+  · exact funBlocks_load hlw (funBlocks_setBytes hp hbw _ _)
 
 theorem funBlocks_store {m m' : Mem} {c al p v b off} (h : m.Store c al p v b off m') (hp : FunBlocks L m) : FunBlocks L m' := by
   cases h with
@@ -346,7 +346,7 @@ theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m'
   | vaArgSseOvf _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commit (funBlocks_vaListGetFp hg hp) _ _)) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact funBlocks_store hs (funBlocks_conv hc₂ (funBlocks_conv hc₁ (funBlocks_loadV hl hp)))
-  | fincDec _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_load hl hp)
+  | fincDec _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_loadV hl hp)
   | intPtrAdd _ _ _ hl _ hc hs _ =>
     exact funBlocks_store hs (funBlocks_conv hc (funBlocks_commitAdd (funBlocks_loadV hl hp) _ _))
   | loadNullptr _ _ hl => exact funBlocks_load hl hp
@@ -398,6 +398,9 @@ theorem funBlocks_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : Fu
   | free hb _ _ _ _ ih => exact ih (funBlocks_free hp hb)
   | output _ ih => exact ih hp
   | input _ ih => exact ih hp
+  | @loaderWrite m _ _ _ _ _ b blk _ hb _ _ _ _ _ ih =>
+    exact ih (funBlocks_update hp fun uo x hk => hp _ blk hb uo x hk)
+  | handoff _ _ _ ih => exact ih hp
 
 theorem funBlocks_bindParams {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
     (h : BindParams L a m ps vs a' m' bs) (hp : FunBlocks L m) : FunBlocks L m' := by

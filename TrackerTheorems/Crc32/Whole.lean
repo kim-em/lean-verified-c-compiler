@@ -371,8 +371,8 @@ startup class (`Top.startupCheck`, decided on the link of the unit with
 any profile, which it does not read), and `int main(void)` defined once,
 external, in the ABI relation's domain. -/
 theorem worldFits : Common.WorldFits (linked o) {} := by
-  have h : Top.startupCheck ⟨Target.x86_64_linux, [program], fun _ => C.Profile.base⟩ = true := by decide
-  refine ⟨by simp, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
+  have h : Top.startupCheck { target := Target.x86_64_linux, units := [program], profile := fun _ => C.Profile.base } = true := by decide
+  refine ⟨Common.libOK_putchar _, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
     by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params, by rfl⟩
 
 theorem blocks_eq : (linked o).syms.length + (linked o).strs.length = 9 := by rw [linked_syms, linked_strs]; rfl
@@ -410,13 +410,12 @@ variable {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {o
   (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops)
 include hm hok hops hr
 
-omit hm in
 /-- **A writable static at `main`'s entry**: as at startup. -/
 theorem arrBlk_after {b n : Nat} {name : String} {bs : List AByte}
     (hi : ∃ blk, m.blocks b = some blk ∧ InitObj (staticDef name) n bs blk ∧ blk.kind = .object true ∧
       blk.align = 16 ∧ blk.shared = false ∧ blockConstFree blk = true) : ArrBlk b n m₁ := by
   obtain ⟨blk, hb, hi, hk, hal, hsh, hcf⟩ := hi
-  exact ⟨blk, Top.keep_after hok hops hr hb (.inr hsh) (by rw [hi.owner]; simp), hi.alive, hk, hi.size, hal, hi.vol,
+  exact ⟨blk, Top.keep_after hok hops hr hb (.inr ⟨hsh, Top.loaderData_none hm hb⟩) (by rw [hi.owner]; simp), hi.alive, hk, hi.size, hal, hi.vol,
     hsh, hcf⟩
 
 /-- **The memory at `main`'s entry**: the environment's operations on a
@@ -424,16 +423,16 @@ startup memory before the call in leave `main`'s precondition. -/
 theorem mainPre_start : MPre (linked o) (Common.env A) 0 ids m₁ := by
   obtain ⟨blkh, hbh, hih, hkh, hshh⟩ := init_hex hm
   obtain ⟨blkc, hbc, hic, hkc, hshc⟩ := init_check hm
-  have hbc₁ := Top.keep_after hok hops hr hbc (.inr hshc) (by rw [hic.owner]; simp)
+  have hbc₁ := Top.keep_after hok hops hr hbc (.inr ⟨hshc, Top.loaderData_none hm hbc⟩) (by rw [hic.owner]; simp)
   have hobj : blkc.isObject = true := by simp [Block.isObject, hkc]
   refine ⟨Top.extInv_after hm hok hops hr,
     Top.extBlock_after hm hok hops hr (b := 4) (by rw [linked_syms]; rfl) (by rfl) (funDefs_putchar o),
     Top.defBlock_after hm hok hops hr (b := 7) (by rw [linked_syms]; rfl) (by rfl) (funDefs_ph o),
     Top.defBlock_after hm hok hops hr (b := 6) (by rw [linked_syms]; rfl) (by rfl) (funDefs_cr o),
     Top.defBlock_after hm hok hops hr (b := 5) (by rw [linked_syms]; rfl) (by rfl) (funDefs_mt o),
-    hxTable_of (Top.keep_after hok hops hr hbh (.inr hshh) (by rw [hih.owner]; simp)) hih.alive
+    hxTable_of (Top.keep_after hok hops hr hbh (.inr ⟨hshh, Top.loaderData_none hm hbh⟩) (by rw [hih.owner]; simp)) hih.alive
       (by simp [Block.isObject, hkh]) hih.size hih.vol (fun d _ => hih.contents d),
-    arrBlk_after hok hops hr (init_table hm), arrBlk_after hok hops hr (init_buf hm), ⟨⟨blkc, hbc₁, hic.alive,
+    arrBlk_after hm hok hops hr (init_table hm), arrBlk_after hm hok hops hr (init_buf hm), ⟨⟨blkc, hbc₁, hic.alive,
       hobj, by rw [hic.size, checkBytes_length]; decide⟩, fun k hk => ?_⟩,
     ⟨blkc, hbc₁, hic.alive, hobj, by rw [hic.size]; exact Nat.le_refl _, Nat.one_dvd _⟩, ?_⟩
   · have hk9 : k < 9 := by rw [checkBytes_length] at hk; exact hk

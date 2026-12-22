@@ -11,8 +11,9 @@ import VerifiedCC.C.SemTestsLinkAttrs
 Tests of `Linked.demoteLosers` and `Linked.ImagesOK`
 (`VerifiedCCSpec/C/LinkImages.lean`; docs/C-SEMANTICS.md, *Binding
 across images*), on an executable (image 0) and a library (image 1). The
-interposition tests resolve the demoted units (`Linked.resolveWith`) and
-check which unit's definition survives and what a reference reaches; the
+interposition tests resolve the demoted units (`Linked.resolveWith`),
+check which unit's definition survives, and look the called name up in
+the resolved link (not the callee in the resolved body); the
 refusal tests show that a link lacking one admission fact has no
 `ImagesOK`.
 
@@ -26,7 +27,8 @@ refusal tests show that a link lacking one admission fact has no
 * `alias_loser_demoted`, `alias_loser_binding`: a losing object alias
   becomes weak, its spelling reaches the executable's object, and its
   target keeps the library's; `fun_alias_demoted`,
-  `fun_alias_target_kept`: the same for a function alias;
+  `fun_alias_target_kept`: a losing function alias becomes weak and is
+  dropped, and its target's definition survives;
 * `address_init_winner`: a library's `int *p = &x;` names `x` in both
   forms of the initialiser, and `x` resolves to the executable's;
 * refusals of `ImagesOK`: an unexported shared name

@@ -82,7 +82,7 @@ WORLD_STDIN = f"{C}.World.stdin"
 # The library functions with a contract in this revision: `WorldFits`
 # refuses a world listing any other, and one with a `stdin`. Checked on
 # drafts too, where a false `WorldFits` has no proof to fail.
-SUPPORTED_LIBC = ["putchar"]
+SUPPORTED_LIBC = ["putchar", "printf", "puts", "fputs"]
 LIBFN = f"{C}.LibFn"
 # The starts the checker takes: `Common.Start` has `.main` only so far.
 STARTS = [f"{C}.Start.main"]

@@ -9,7 +9,9 @@
 # clears tests/out, so to keep the logs of several areas, name them in one
 # --only list. A PR's gate runs the areas its change touches
 # (decision 57:b; the PR brief's TEST RULE); the full run, about 2.5 h
-# under load, is for main.
+# under load, is for main. Hosted CI on pushes to main runs only a
+# smoke subset (.github/workflows/ci.yml, ledger 200); nightly.yml's long
+# job runs every area (docs/TESTING.md, *CI*).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The areas, in the order each first appears in this file, with what each
@@ -22,10 +24,10 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
-  "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported"
+  "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
@@ -34,24 +36,26 @@ area_list=(
   "debug: lean-cc -g (tests/debug/run.sh): levels and versions against gcc's, the modifiers' verdicts, the records' replay, backtrace() and gdb by line"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
-  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share"
+  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container and Lake restore blocks that ci.yml and nightly.yml share"
   "lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243), its lazy link refused and its -z now link passed by --check-image (#244)"
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
 )
-usage="usage: tests/run.sh [--only AREA[,AREA...]] | tests/run.sh --list"
-only=; only_set=0; list=0; selftest=0
+usage="usage: tests/run.sh [--gate] [--only AREA[,AREA...]] | tests/run.sh --gate --check-env | tests/run.sh --list"
+only=; only_set=0; list=0; selftest=0; gate=0; check_env=0
 # --selftest-areas, only as the first argument and only with
 # VCC_RUN_SH_SELFTEST=1 in the environment, is internal to this script's
 # self-test (the scripts area): see below. Either one alone is refused,
 # so an inherited variable cannot turn a run into a false pass.
 if [ "${1:-}" = --selftest-areas ]; then selftest=1; shift; fi
-if { [ "$selftest" = 1 ] && [ "${VCC_RUN_SH_SELFTEST:-}" != 1 ]; } || { [ "$selftest" = 0 ] && [ -n "${VCC_RUN_SH_SELFTEST:-}" ]; }; then
+if { [ "$selftest" = 1 ] && [ "${VCC_RUN_SH_SELFTEST:-}" != 1 ]; } || { [ "$selftest" = 0 ] && [ -n "${VCC_RUN_SH_SELFTEST+set}" ]; }; then
   echo "run.sh: --selftest-areas and VCC_RUN_SH_SELFTEST=1 are internal to the self-test, and go together" >&2; exit 2
 fi
 while [ $# -gt 0 ]; do
   case $1 in
     --list) [ "$list" = 0 ] || { echo "run.sh: --list given twice; $usage" >&2; exit 2; }; list=1; shift ;;
+    --gate) [ "$gate" = 0 ] || { echo "run.sh: --gate given twice; $usage" >&2; exit 2; }; gate=1; shift ;;
+    --check-env) [ "$check_env" = 0 ] || { echo "run.sh: --check-env given twice; $usage" >&2; exit 2; }; check_env=1; shift ;;
     --only|--only=*)
       [ "$only_set" = 0 ] || { echo "run.sh: --only given twice (name the areas in one comma-separated list); $usage" >&2; exit 2; }
       if [ "$1" = --only ]; then
@@ -63,8 +67,319 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ "$list" = 1 ]; then
-  [ "$only_set" = 0 ] || { echo "run.sh: --list takes no other option; $usage" >&2; exit 2; }
+  [ "$only_set" = 0 ] && [ "$gate" = 0 ] && [ "$check_env" = 0 ] || { echo "run.sh: --list takes no other option; $usage" >&2; exit 2; }
   printf '%s\n' "${area_list[@]}"; exit $?
+fi
+# --gate: the merge gate's run. scripts/regate_plan.py skips an area only
+# for a run in the gate's fixed environment (its docstring's contract):
+# `env -i` with only PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
+# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR and PYTHONDONTWRITEBYTECODE, and
+# the marker VCC_GATE_ENV=1 (no PYTHONPYCACHEPREFIX: a bytecode
+# directory outside the checkout would outlive it).
+# Without the marker, or with any other exported variable (but those
+# bash sets itself, and this script's self-test marker in its self-test
+# mode), or with an exported function (BASH_FUNC_*), --only
+# is ignored, before its list is read, and every area runs, so a skip is
+# never taken outside that environment. So too when PATH holds a newline,
+# or an entry that is not an absolute directory outside this checkout (a
+# relative or empty entry names the directory a command runs in; one in
+# the checkout holds its files, whose changes the planner does not see as
+# PATH's), resolved component by component (a link on the way into the
+# checkout counts, a directory not yet made too), or holding a link
+# whose resolution passes through the checkout; or when elan, if
+# present, would not run this checkout's lean-toolchain here (a
+# directory override in elan's settings wins over the file); or when the
+# checkout is not exactly its commit (below).
+# --gate --check-env makes that check alone, and runs nothing: exit 0 in
+# the gate's environment, 1 outside it. A gate honours a skip (an area
+# the planner does not name, or a `changed AREA` exit 1, under --gate-env)
+# only when this check, in the environment the areas run in, exits 0, as
+# when no area runs at all; and it reuses an earlier run's results only
+# from a run whose check exited 0.
+if [ "$check_env" = 1 ] && { [ "$gate" = 0 ] || [ "$only_set" = 1 ]; }; then
+  echo "run.sh: --check-env goes with --gate alone; $usage" >&2; exit 2
+fi
+if [ "$gate" = 1 ]; then
+  gate_extra=
+  # The inherited environment as the kernel holds it (/proc/$$/environ,
+  # read by a builtin: no function or PATH lookup), so that neither an
+  # exported function (BASH_FUNC_*, which could shadow the commands this
+  # check runs) nor a name bash does not list can hide. A failed read
+  # rejects; so does a record that is no allowlisted name. The records
+  # are read NUL-delimited (mapfile, a builtin), so a newline inside a
+  # value stays in its record. The self-test's marker is allowed only in
+  # its mode (--selftest-areas, which requires the value 1). The
+  # allowlisted records, as inherited (gate_rec), feed the state below: a
+  # name bash sets itself when it is not inherited (PATH) is recorded
+  # unset.
+  gate_rl=
+  for t in /usr/bin/readlink /bin/readlink; do [ -x "$t" ] && { gate_rl=$t; break; }; done
+  [ -n "$gate_rl" ] || gate_extra+=" readlink:absent"
+  gate_envs=()
+  if ! mapfile -d '' -t gate_envs 2> /dev/null < "/proc/$$/environ"; then
+    gate_extra+=" environment:unread"; gate_envs=()
+  fi
+  gate_rec=()
+  for kv in "${gate_envs[@]}"; do
+    v=${kv%%=*}
+    case $v in
+      PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE) gate_rec+=("$kv") ;;
+      VCC_GATE_ENV|PWD|OLDPWD|SHLVL|_) ;;
+      VCC_RUN_SH_SELFTEST) [ "$selftest" = 1 ] || gate_extra+=" variable:$v" ;;
+      BASH_FUNC_*) gate_extra+=" function:${v#BASH_FUNC_}" ;;
+      *) gate_extra+=" variable:$v" ;;
+    esac
+  done
+  root_p=$(cd "$root" && pwd -P)
+  inside() {
+    case "$1/" in
+      "$root"/*|"$root_p"/*) return 0 ;;
+    esac
+    return 1
+  }
+  # gate_walk P: resolve the absolute path P component by component, in
+  # filesystem order (each link, also an intermediate directory's, read
+  # and its target walked in turn, and a .. after it taken physically),
+  # into gate_w; status 1 if any component on the way is in the checkout,
+  # 2 if a link cannot be read or there are more than 40.
+  gate_walk() {
+    local rest=$1 cur= c t hops=0
+    while [ -n "$rest" ]; do
+      rest=${rest#/}; c=${rest%%/*}
+      if [ "$c" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
+      case $c in
+        ''|.) continue ;;
+        ..) cur=${cur%/*}; continue ;;
+      esac
+      if inside "$cur/$c"; then return 1; fi
+      if [ -L "$cur/$c" ]; then
+        hops=$((hops + 1))
+        if [ "$hops" -gt 40 ] || [ -z "$gate_rl" ] || ! t=$("$gate_rl" -- "$cur/$c") || [ -z "$t" ]; then return 2; fi
+        case $t in /*) cur= ;; esac
+        rest=$t/$rest
+      else cur=$cur/$c; fi
+    done
+    gate_w=${cur:-/}
+  }
+  case ${PATH:-} in *$'\n'*) gate_extra+=" PATH:newline" ;; esac
+  IFS=: read -r -a gate_path <<< "${PATH:-}:"  # with the ":", read keeps a trailing empty entry
+  for e in "${gate_path[@]}"; do
+    case $e in
+      /*) case "/$e/" in */./*|*/../*) gate_extra+=" PATH-entry:'$e'"; continue ;; esac ;;
+      *) gate_extra+=" PATH-entry:'$e'"; continue ;;
+    esac
+    # The entry itself, every component on the way (a link to a
+    # directory of the checkout that links on elsewhere passes through
+    # it); then each link in the directory it resolves to, the same way.
+    # A walk or a listing that fails is no evidence: it rejects too.
+    gate_walk "$e"; r=$?
+    case $r in
+      1) gate_extra+=" PATH-entry:'$e'"; continue ;;
+      2) gate_extra+=" PATH-entry-unscanned:'$e'"; continue ;;
+    esac
+    [ -d "$gate_w" ] || continue
+    d=$gate_w
+    mapfile -d '' -t links < <(find "$d/" -mindepth 1 -maxdepth 1 -type l -print0 2> /dev/null; printf '%s' "$?")
+    if [ "${#links[@]}" = 0 ] || [ "${links[-1]}" != 0 ]; then gate_extra+=" PATH-entry-unscanned:'$e'"; continue; fi
+    unset 'links[-1]'
+    gate_hit=0
+    for l in "${links[@]}"; do
+      gate_walk "$l"; r=$?
+      [ "$r" = 0 ] || { gate_hit=$r; break; }
+    done
+    case $gate_hit in
+      1) gate_extra+=" PATH-link-into-checkout:'$e'" ;;
+      2) gate_extra+=" PATH-entry-unscanned:'$e'" ;;
+    esac
+  done
+  if command -v elan > /dev/null 2>&1; then
+    tc=$(cat "$root/lean-toolchain")
+    if ! got=$(cd "$root" && elan show 2> /dev/null) \
+        || ! grep -qxF -e "$tc (overridden by '$root_p/lean-toolchain')" -e "$tc (overridden by '$root/lean-toolchain')" <<< "$got"; then
+      gate_extra+=" elan:not-this-checkout's-lean-toolchain"
+    fi
+  fi
+  # PYTHONDONTWRITEBYTECODE=1, exactly (the fixed environment's); and a
+  # checkout path of plain characters only (letters, digits, . _ / + -):
+  # the harnesses pass tool paths as strings split on blanks, and write
+  # them unquoted into generated scripts.
+  gate_b=0
+  for kv in "${gate_rec[@]}"; do [ "$kv" = PYTHONDONTWRITEBYTECODE=1 ] && gate_b=1; done
+  [ "$gate_b" = 1 ] || gate_extra+=" PYTHONDONTWRITEBYTECODE:not-1"
+  # HOME, TMPDIR and LAKE_CACHE_DIR, when set, absolute: a relative one
+  # names a different directory from each working directory (the state
+  # records the spelling, not the place).
+  for kv in "${gate_rec[@]}"; do
+    case $kv in
+      HOME=/*|TMPDIR=/*|LAKE_CACHE_DIR=/*) ;;
+      HOME=*|TMPDIR=*|LAKE_CACHE_DIR=*) gate_extra+=" ${kv%%=*}:not-absolute" ;;
+    esac
+  done
+  # A umask that leaves the owner every permission: the run creates its
+  # outputs (tests/out/, probe files) and writes them again.
+  gate_um=$(umask)
+  case $gate_um in *[!0-7]*|'') gate_extra+=" umask:unread" ;; *) (( 8#$gate_um & 8#700 )) && gate_extra+=" umask:owner-bits" ;; esac
+  for p in "$root" "$root_p"; do
+    case $p in *[!A-Za-z0-9._/+-]*) gate_extra+=" checkout:path-characters"; break ;; esac
+  done
+  # The checkout itself: its commit's files and no others. No untracked
+  # or modified file (executable bits compared whatever core.fileMode
+  # says); no ignored entry but the build outputs, scratch and caches
+  # (.lake/, tests/out/, .cache/, __pycache__/); no index entry marked
+  # assume-unchanged or skip-worktree, and no sparse checkout, which
+  # would hide a file's state. And each tracked file's bytes, as they
+  # are (git hash-object --no-filters), are its blob's at HEAD: git's
+  # status compares them after its conversions (core.autocrlf, eol,
+  # filters), which can make a changed file read as clean.
+  # Git without replacement objects (as the planner and
+  # scripts/dep_pins.py run it): each commit and tree the original one;
+  # and a repository with replacement refs is refused, since other users
+  # of git would see the replacement.
+  if ! gate_st=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" -c core.fileMode=true -c core.sparseCheckout=false status --porcelain=v1 \
+        --untracked-files=normal --ignored 2> /dev/null) \
+      || ! gate_flags=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" ls-files -v 2> /dev/null) \
+      || ! gate_repl=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" for-each-ref --format='%(refname)' refs/replace/ 2> /dev/null) \
+      || ! gate_sparse=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" config --bool core.sparseCheckout 2> /dev/null; [ $? -le 1 ]); then
+    gate_extra+=" checkout:status-unknown"
+  else
+    while IFS= read -r l; do
+      case $l in
+        '') ;;
+        '!! .lake/'|'!! tests/out/'|'!! .cache/'|'!! __pycache__/'|'!! '*/__pycache__/) ;;
+        '!! '*) gate_extra+=" checkout:ignored-local-file:'${l#!! }'" ;;
+        *) gate_extra+=" checkout:not-its-commit"; break ;;
+      esac
+    done <<< "$gate_st"
+    case $'\n'"$gate_flags" in *$'\n'[a-zS]' '*) gate_extra+=" checkout:index-flags" ;; esac
+    [ "$gate_sparse" = true ] && gate_extra+=" checkout:sparse"
+    [ -z "$gate_repl" ] || gate_extra+=" checkout:replace-refs"
+    # Entries git's status does not report: no FIFO, socket or device
+    # (outside .git and .lake), which a reader would block on or an
+    # inventory count; and every directory readable, writable and
+    # searchable, as the run needs to write its outputs and probes. Over
+    # the physical root (the checkout reached through a link to it would be
+    # one link to find, not a tree). Not inside tests/out/, the run's own
+    # outputs: its probes leave a FIFO and default ACLs there, which the
+    # sample after the checks must allow; before the run the gate's own
+    # scan (all of the checkout but .git) finds anything planted there.
+    gate_prune=( \( -path "$root_p/.git" -o -path "$root_p/.lake" -o -path "$root_p/tests/out" \) -prune -o )
+    if ! gate_odd=$(find "$root_p" "${gate_prune[@]}" ! -type f ! -type d ! -type l -print -quit 2> /dev/null) \
+        || ! gate_perm=$(find "$root_p" "${gate_prune[@]}" -type d \( ! -readable -o ! -writable -o ! -executable \) -print -quit 2> /dev/null); then
+      gate_extra+=" checkout:status-unknown"
+    else
+      [ -z "$gate_odd" ] || gate_extra+=" checkout:special-file"
+      [ -z "$gate_perm" ] || gate_extra+=" checkout:directory-permissions"
+    fi
+    # No default ACL on a directory there (outside .git, .lake and tests/out): it
+    # would set the modes of what the run creates, whatever the umask.
+    gate_acl=$(python3 -I -c '
+import os, sys
+r = sys.argv[1]
+def stop(e):
+    raise e
+try:
+    for top, dirs, _ in os.walk(r, onerror=stop):
+        if top == r:
+            dirs[:] = [x for x in dirs if x not in (".git", ".lake")]
+        if top == os.path.join(r, "tests"):
+            dirs[:] = [x for x in dirs if x != "out"]  # tests/out: the outputs of the run (see above)
+        try:
+            names = os.listxattr(top, follow_symlinks=False)
+        except OSError as e:
+            if e.errno != 95:  # EOPNOTSUPP: this filesystem has no extended attributes, so no ACL
+                raise
+            names = []
+        if any(n.startswith("system.posix_acl_default") for n in names):
+            print(os.path.relpath(top, r)); break
+except OSError:
+    sys.exit(2)
+' "$root_p" 2> /dev/null) || gate_extra+=" checkout:status-unknown"
+    [ -z "$gate_acl" ] || gate_extra+=" checkout:default-acl"
+    # HEAD's blobs (regular files: a link's target, compared by status,
+    # has no conversion), one per line, a quoted name (a newline, tab,
+    # quote or backslash in it) refused; then the files' own bytes. Not
+    # once the checkout is refused already (a tracked path that status
+    # reports changed can be a FIFO, which hashing would block on).
+    case $gate_extra in
+      *checkout:*) ;;
+      *)
+    if ! gate_tree=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" -c core.quotePath=false ls-tree -r --full-tree HEAD 2> /dev/null); then
+      gate_extra+=" checkout:status-unknown"
+    else
+      gate_blobs= gate_paths=
+      while IFS= read -r l; do
+        case $l in
+          '') ;;
+          '100644 blob '*|'100755 blob '*)
+            m=${l#* blob }; gate_blobs+="${m%%$'\t'*}"$'\n'; m=${m#*$'\t'}
+            case $m in '"'*) gate_extra+=" checkout:quoted-path"; break ;; esac
+            gate_paths+="$m"$'\n' ;;
+        esac
+      done <<< "$gate_tree"
+      if ! gate_raw=$(cd "$root" && printf '%s' "$gate_paths" | GIT_NO_REPLACE_OBJECTS=1 git hash-object --no-filters --stdin-paths 2> /dev/null); then
+        gate_extra+=" checkout:status-unknown"
+      elif [ "$gate_raw"$'\n' != "$gate_blobs" ] && [ -n "$gate_paths$gate_raw" ]; then
+        gate_extra+=" checkout:bytes-not-its-commit"
+      fi
+    fi
+        ;;
+    esac
+  fi
+  # --check-env also needs the dependency checkouts to be the pinned
+  # ones, clean (scripts/dep_pins.py, as the run's preflight below: an
+  # area run would stop there), at the manifest's own paths, with no
+  # index entry marked, no sparse checkout, and their files' bytes their
+  # blobs; .lake/ is otherwise outside the state.
+  if [ "$check_env" = 1 ]; then
+    (cd "$root" && python3 -I scripts/dep_pins.py --strict > /dev/null 2>&1) || gate_extra+=" deps:not-the-pinned-checkouts"
+  fi
+  if [ "${VCC_GATE_ENV:-}" != 1 ] || [ -n "$gate_extra" ]; then
+    gate_why="not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; reasons:${gate_extra:- none})"
+    if [ "$check_env" = 1 ]; then echo "run.sh --gate --check-env: $gate_why" >&2; exit 1; fi
+    echo "run.sh --gate: $gate_why: every area runs" >&2
+    only_set=0; only=; only_areas=()
+  fi
+  if [ "$check_env" = 1 ]; then
+    # The run's local inputs that no revision holds: the allowlisted
+    # variables as inherited (each record, or the name unset), and the
+    # checkout's bench cache (.cache/bench, which build-systems and
+    # difftest use when present; a link to it followed, once, and below
+    # it each entry's name, type, mode and size, and a link's target, not
+    # followed; not its build/ and results/ directories, nor the fetcher's
+    # .tmp.* and .lock.* at its top), as one digest. A gate reuses an
+    # earlier run's results only from a run whose check printed the same
+    # line, before the run and after it. Also the Lean the checkout
+    # selects: `lean --print-prefix` run in it (an Elan proxy's choice, an
+    # Elan directory override included, even with no elan command on PATH
+    # for the check above), and the lake on PATH by its physical path and
+    # by `lake --version` run in the checkout (one taken from a toolchain
+    # directly; an Elan proxy's choice); a lean or lake that fails prints
+    # no state.
+    if ! gate_state=$( {
+          if command -v lean > /dev/null 2>&1; then
+            lp=$(cd "$root" && lean --print-prefix 2> /dev/null) || exit 1
+            printf 'lean-prefix %q\n' "$lp"
+          else printf 'lean-prefix absent\n'; fi
+          if lk=$(command -v lake 2> /dev/null); then
+            lk=$(realpath -e -- "$lk") || exit 1
+            lv=$(cd "$root" && lake --version 2> /dev/null) || exit 1
+            printf 'lake %q %q\n' "$lk" "$lv"
+          else printf 'lake absent\n'; fi
+          for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE; do
+            seen=0; for kv in "${gate_rec[@]}"; do [ "${kv%%=*}" = "$v" ] && seen=1; done
+            [ "$seen" = 1 ] || printf 'env %s unset\n' "$v"
+          done
+          for kv in "${gate_rec[@]}"; do printf 'env %q\n' "$kv"; done
+          if [ -e "$root/.cache/bench" ] || [ -L "$root/.cache/bench" ]; then
+            b=$(cd "$root/.cache/bench" && pwd -P) || exit 1
+            find "$b" -mindepth 1 \( -path "$b/build" -o -path "$b/results" -o -path "$b/.tmp.*" -o -path "$b/.lock.*" \) -prune \
+              -o -printf 'cache %P %y %m %s %l\n' || exit 1
+          fi; } | LC_ALL=C sort | sha256sum; st=("${PIPESTATUS[@]}"); [ "${st[*]}" = "0 0 0" ]) \
+        || ! echo "state=${gate_state%% *}"; then
+      echo "run.sh --gate --check-env: the local inputs could not be read, or the state not printed" >&2; exit 1
+    fi
+    exit 0
+  fi
 fi
 if [ "$only_set" = 1 ]; then
   # One line of comma-separated area names, nothing else (no empty name,
@@ -78,8 +393,20 @@ if [ "$only_set" = 1 ]; then
     [ "$known" = 1 ] || { echo "run.sh: unknown area '$a' (tests/run.sh --list)" >&2; exit 2; }
   done
 fi
-# area NAME: whether this run includes area NAME.
+# area NAME: whether this run includes area NAME. A NAME area_list does
+# not list (as --list prints it, read here) stops the whole run, even from
+# a subshell: such a block would run in a full run but never under --only,
+# so the merge gate (scripts/regate_plan.py) could not schedule it.
+run_sh_areas=" "; for e in "${area_list[@]}"; do
+  [[ ${e%%:*} =~ ^[a-z-]+$ ]] || { echo "run.sh: area_list entry '$e' does not start with one name" >&2; exit 2; }
+  run_sh_areas+="${e%%:*} "
+done
+readonly run_sh_areas  # area() reads it; a block reusing the name fails at once
 area() {
+  if [ $# -ne 1 ] || [[ ! $1 =~ ^[a-z-]+$ ]] || [[ $run_sh_areas != *" $1 "* ]]; then
+    echo "run.sh: area '$*' is not in area_list (one listed name)" >&2
+    kill -TERM "$$"; sleep 1; kill -KILL "$$"; exit 2  # KILL if TERM was ignored on entry
+  fi
   [ "$only_set" = 0 ] && return 0
   local a; for a in "${only_areas[@]}"; do [ "$a" = "$1" ] && return 0; done
   return 1
@@ -4324,7 +4651,10 @@ cp "$out/k.S" "$out/alias.S"
 #     (tests/driver/frozen-kernel.sh, with the same tool).
 fixture_tool="$root/.lake/build/bin/vcc-frozen-fixture"
 fixture_built=
-for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; do
+for ts in "$root/tests/driver/flags.sh" "$root/tests/driver/tooltables.sh" "$root/tests/driver/probes.sh" \
+    "$root/tests/driver/ast-record.sh" "$root/tests/driver/frozen-ast.sh" "$root/tests/driver/image-ast.sh" \
+    "$root/tests/driver/frozen-kernel.sh"; do
+  t=${ts##*/}; t=${t%.sh}
   if [ "$t" = frozen-ast ] || [ "$t" = image-ast ] || [ "$t" = frozen-kernel ]; then
     # Not a default target (lakefile.toml): built here once, for these tests
     # (scripts/intake-lean-h.py, in the intake area, builds it too when the
@@ -4335,9 +4665,9 @@ for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; 
     fi
     if [ "$fixture_built" != yes ]; then
       fail "tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 "$out/driver-frozen-fixture-build.log")"; continue; fi
-    "$root/tests/driver/$t.sh" "$cc" "$fixture_tool" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
+    "$ts" "$cc" "$fixture_tool" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   else
-    "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
+    "$ts" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   fi
   sub_harness "tests/driver/$t.sh" "$t" "$out/driver-$t.log" "$trc" "driver-$t"
 done
@@ -4347,12 +4677,13 @@ if area build-systems; then
 # --- Real builds with CC=lean-cc (milestone 5; tests/build-systems/run.sh):
 #     the Autoconf, CMake and Meson toy projects, configured, built and
 #     tested, and the pinned real projects when their cache is present
-#     (BUILD_SYSTEMS_REQUIRE, set by CI and the nightly job, makes a part
+#     (BUILD_SYSTEMS_REQUIRE, set by the nightly long job, makes a part
 #     that cannot run a failure). The harness pins CMake's generator, so
 #     it runs here with CMAKE_GENERATOR=Ninja, which must not change it
 #     (PR 50's first review). Then its self-tests (selftest.sh).
-for t in run selftest; do
-  CMAKE_GENERATOR=Ninja "$root/tests/build-systems/$t.sh" "$cc" "$out/build-systems-$t" > "$out/build-systems-$t.log" 2>&1; trc=$?
+for ts in "$root/tests/build-systems/run.sh" "$root/tests/build-systems/selftest.sh"; do
+  t=${ts##*/}; t=${t%.sh}
+  CMAKE_GENERATOR=Ninja "$ts" "$cc" "$out/build-systems-$t" > "$out/build-systems-$t.log" 2>&1; trc=$?
   sub_harness "tests/build-systems/$t.sh" "build-systems-$t" "$out/build-systems-$t.log" "$trc" "build-systems-$t" notes
 done
 fi # build-systems
@@ -4746,6 +5077,24 @@ python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log"
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
 elif [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checkout drift it covers"
 else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
+# Round 28: the self-test under a TMPDIR of 100 bytes or more (agent shells
+# here run with long ones; its socket probe must not pass the path limit).
+# The setup must succeed, and Python must take that directory (tempfile
+# falls back to another one it can write). The scratch directory is taken
+# by its physical absolute path, so that a TMPDIR spelt with a trailing
+# slash or relatively names the directory as Python does.
+# (CDPATH unset for that cd, which would otherwise print the directory
+# too; mktemp's template after --, for a TMPDIR starting with -.) The
+# length is counted in bytes.
+dpl= dpm= dplong= dpok=0
+if dpm=$(mktemp -d -- "${TMPDIR:-/var/tmp}/dep-pins-long.XXXXXX") && dpl=$(CDPATH= cd -P -- "$dpm" && pwd -P) && dplong=$dpl/$(printf 'd%.0s' $(seq 100)) && mkdir "$dplong" \
+    && [ "$(TMPDIR=$dplong python3 -I -c 'import tempfile; print(tempfile.gettempdir())')" = "$dplong" ]; then dpok=1; fi
+dpbytes=$(LC_ALL=C; printf '%s' "${#dplong}")
+if [ "$dpok" = 1 ] && [ "$dpbytes" -ge 100 ] && TMPDIR=$dplong python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest-long.log" 2>&1; then
+  pass "dep-pins: its self-test passes under a TMPDIR of $dpbytes bytes"
+elif [ "$dpok" != 1 ]; then fail "dep-pins selftest under a long TMPDIR: its scratch directory ${dplong:-?} could not be made or is not the one Python takes"
+else fail "dep-pins selftest under a TMPDIR of $dpbytes bytes: $(grep -m3 '^FAIL' "$out/dep-pins-selftest-long.log" || tail -n 3 "$out/dep-pins-selftest-long.log")"; fi
+[ -z "$dpm" ] || rm -r -- "$dpm"
 # --- The goldens' merge driver merges per constant, falls back to git's
 #     text merge on input that is not the writer's, works through git with
 #     the documented config, and .gitattributes routes the goldens to it
@@ -4898,6 +5247,21 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
    && ! has -F -- "[profile.alloca]" < "$e"; then
   pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
+# The keep-outs of c17-167 and of va_end's bytes (docs/C-SEMANTICS.md,
+# Variadic functions; varargs-defs PR 1a) are each pinned at their own
+# builtin's site, not only by the file's slice.expr: va-copy-env.c's
+# va_copy (line 13, beside its va_end on line 14), and va-end-bytes.c's
+# va_end (line 24, beside its va_start on line 23), with no other refusal
+# (its byte copy and member read are admitted: accept/va-list-bytes.c).
+vb_re=": error: the varargs builtins are outside the slice \\[slice\\.expr\\]$"
+for c in "va-copy-env.c|13 14" "va-end-bytes.c|23 24"; do
+  n=${c%%|*}; lines=${c#*|}; e="$out/reject-$n.err"
+  ok=1; for l in $lines; do has -E -- "$n:$l:[0-9]+$vb_re" 2>/dev/null < "$e" || ok=0; done
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
+     && [ "$(grep -c ': error: ' "$e")" = 2 ]; then
+    pass "intake: $n is refused at each of its varargs builtins (lines $lines), and for nothing else"
+  else fail "intake: $n: expected slice.expr at lines $lines and no other refusal; $(head -3 "$e" 2>/dev/null)"; fi
+done
 # The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
 # c-2a-iii-0): volatile-bool-compound.c, -incdec.c and -param.c each carry
 # the _Bool refusal and, beside it, the refusal of the volatile lvalue
@@ -5054,19 +5418,24 @@ if [ -f "$e" ] \
 else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
 # Calls of variadic functions (issue #687): each refusal is the variadic
 # call's own (Slice.checkVaArgs), at the call, beside whatever else the
-# unit gives, and a definition's message is not a call's. From the loop's
-# run.
+# unit gives. variadic.c's definition is in the slice (varargs-defs PR
+# 1a): it is refused at its va_start, line 9, and not at the definition,
+# line 7. From the loop's run.
 for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has type 'long double', outside the slice" \
          "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice passes at most 8, all in registers" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
          "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
-         "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
+         "variadic:9:slice.expr:the varargs builtins are outside the slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+f="$root/tests/intake/reject/variadic.c"; e="$out/reject-variadic.c.err"
+if [ -f "$e" ] && ! has -F -- "$f:7:" < "$e"; then
+  pass "intake: variadic.c's variadic definition (line 7) is not refused"
+else fail "intake: variadic.c: a refusal at the definition, line 7: $(grep -F -- "$f:7:" "$e" 2>/dev/null | head -3)"; fi
 # Fixtures with two refusals of one ID, each its own witness (#908's
 # '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
 # variadic function type, Slice.checkFunType and the parameter object's
@@ -5155,13 +5524,6 @@ for t in "fnptr-member:11:the lvalue conversion has type" "fnptr-member-addr:9:'
     pass "intake: $n.c is refused by type at line $ln: $msg ... (slice.type)"
   else fail "intake: $n.c: expected at line $ln: $msg ... points to a variadic function type [slice.type]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is
-# refused at the va_copy itself, line 11, not only at the va_end that
-# pairs it. From the loop's run.
-f="$root/tests/intake/reject/va-copy-env.c"; e="$out/reject-va-copy-env.c.err"
-if [ -f "$e" ] && grep -F -- "$f:11:" "$e" | has -F -- "the varargs builtins are outside the slice [slice.expr]"; then
-  pass "intake: va-copy-env.c is refused at its va_copy, line 11 (slice.expr)"
-else fail "intake: va-copy-env.c: expected the va_copy refusal at line 11; got: $(grep -F -- '[slice.expr]' "$e" 2>/dev/null | head -3)"; fi
 # main declared _Noreturn (C17 6.7.4p4): refused by its own message, at
 # the definition, from the loop's run; and with GNU's noreturn attribute,
 # which the frontend records as _Noreturn, the same way.
@@ -5696,9 +6058,10 @@ if "$cc" -std=gnu17 -c "$out/crange3.c" -o "$out/crange3.o" 2>"$out/s1.err"; the
 else grep -q "^$out/crange3.c:4:3: .*\[slice.case-range\]" "$out/s1.err" && [ ! -e "$out/crange3.o" ] \
   && pass "intake: a GNU case range is refused before the frontend's elaboration diagnostics" || fail "intake: crange3.c: $(head -3 "$out/s1.err")"; fi
 printf 'int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint main(void) { switch (a[0]) { case 1 ? 1 : 2: return g(0, 1) - 7; default: return 3; } }\nint g(int n, ...) { return n + 7; }\n' > "$out/crange2.c"
-"$cc" -std=gnu17 -fsyntax-only "$out/crange2.c" 2>"$out/s1.err"
-grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.err" \
-  && pass "intake: a variadic prototype, a range designator and a ?: in a case label are no case ranges" || fail "intake: crange2.c: $(head -3 "$out/s1.err")"
+# Its variadic definition is in the slice since varargs-defs PR 1a, so
+# the unit is accepted, with no diagnostic.
+"$cc" -std=gnu17 -fsyntax-only "$out/crange2.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
+  && pass "intake: a variadic prototype, a range designator and a ?: in a case label are no case ranges (accepted)" || fail "intake: crange2.c: $(head -3 "$out/s1.err")"
 # The placement attributes the frontend discards (noinit, persistent,
 # retain; Driver/PlacementAttr.lean) are refused (a C23 [[gnu::...]] unit
 # meets the dialect refusal first; DriverTests covers the C23 scan), in a system header (where the frontend gives no warning), on
@@ -6764,18 +7127,291 @@ for bad in "--only" "--only=" "--only|nope" "--only|intake," "--only=,intake" "-
 done
 # Either half of the self-test mode alone is refused: an inherited
 # VCC_RUN_SH_SELFTEST, and --selftest-areas without it.
-for half in env arg; do
+for half in env empty-env arg; do
   # With --list, which exits before tests/out is touched, so that a
   # regressed guard cannot clear this run's output or start tests.
   if [ "$half" = env ]; then VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --list > "$out/selector.out" 2> "$out/selector.err"; r=$?
+  elif [ "$half" = empty-env ]; then VCC_RUN_SH_SELFTEST= timeout 20 "$root/tests/run.sh" --list > "$out/selector.out" 2> "$out/selector.err"; r=$?
   else env -u VCC_RUN_SH_SELFTEST timeout 20 "$root/tests/run.sh" --selftest-areas --list > "$out/selector.out" 2> "$out/selector.err"; r=$?; fi
   if [ "$r" -eq 2 ] && [ ! -s "$out/selector.out" ] && [ -e "$out/selector-canary" ] && has 'internal to the self-test' < "$out/selector.err"; then
     pass "run.sh: the self-test mode's $half half alone is refused"
   else fail "run.sh: the self-test mode's $half half alone: exit $r, $(head -1 "$out/selector.err")"; fi
 done
-# The blocks themselves: every `if area NAME; then` names a listed area
-# and is closed by its own `fi # NAME` before the next block opens, and
-# every listed area has a block, or is one of the guarded harness loop.
+# --gate: --only holds only in the gate's environment (env -i, the
+# allowlist, VCC_GATE_ENV=1); without the marker, or with another
+# variable, every area runs. The probes run a copy of this script in a
+# scratch repository holding only it, lean-toolchain, .gitignore and a
+# link, committed (a clean checkout, outside this one, whatever this
+# one's state; git run with a scratch HOME, no system configuration, no
+# hooks and no signing), from a fixed baseline: PATH an elan that
+# reports the copy's toolchain, then /usr/bin:/bin; HOME an empty
+# scratch directory. Each probe changes one thing. A setup step that
+# fails is a failure, and no probe runs; the scratch is removed either way.
+gate_tmp=${TMPDIR:-/var/tmp}
+case $gate_tmp in /*) ;; *) gate_tmp=/var/tmp ;; esac
+gate_tmp=$(cd "$gate_tmp" 2> /dev/null && pwd -P) || gate_tmp=/var/tmp
+case $gate_tmp in *[!A-Za-z0-9._/+-]*) gate_tmp=/var/tmp ;; esac  # the probes' checkout path, physical, must pass --check-env's rule
+case "$(realpath -m -- "$gate_tmp")/" in "$(cd "$root" && pwd -P)"/*|"$root"/*) gate_tmp=/var/tmp ;; esac
+# gate_gitc DIR ARG...: git in DIR, isolated (scratch HOME, no system
+# configuration, no hooks or signing); gate_git ARG...: in the probes'
+# repository, quietly.
+gate_gitc() { local d=$1; shift; env -i PATH=/usr/bin:/bin HOME="$gate_dir/home" GIT_CONFIG_NOSYSTEM=1 git -C "$d" \
+  -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@" 2> /dev/null; }
+gate_git() { gate_gitc "$gate_repo" "$@" > /dev/null; }
+gate_set() {
+  gate_dir=$(mktemp -d "$gate_tmp/run-sh-gate.XXXXXX") && [ -d "$gate_dir" ] || { gate_dir=; return 1; }
+  gate_repo=$(cd "$gate_dir" && pwd -P)/repo
+  mkdir "$gate_dir/home" "$gate_dir/bad" "$gate_dir/good" "$gate_dir/fails" "$gate_dir/link" "$gate_dir/mid" "$gate_dir/badsort" \
+    "$gate_dir/unlisted" "$gate_dir/chain" "$gate_dir/ext" "$gate_dir/dep" "$gate_repo" "$gate_repo/tests" \
+    "$gate_repo/scripts" "$gate_repo/.cache" "$gate_repo/.lake" "$gate_repo/.lake/packages" || return 1
+  cp "$root/tests/run.sh" "$gate_repo/tests/run.sh" && cp "$root/lean-toolchain" "$gate_repo/lean-toolchain" \
+    && cp "$root/scripts/dep_pins.py" "$gate_repo/scripts/dep_pins.py" || return 1
+  printf '/tests/out/\n/.cache/\n/.lake/\n/stray\n' > "$gate_repo/.gitignore" && printf 'a\nb\n' > "$gate_repo/lf.txt" || return 1
+  printf '#!/bin/sh\n' > "$gate_dir/ext/tool" && chmod +x "$gate_dir/ext/tool" || return 1
+  ln -s "$gate_dir/ext/tool" "$gate_repo/tests/hop" || return 1
+  # A dependency, pinned and checked out (scripts/dep_pins.py's inputs).
+  printf '' > "$gate_dir/dep/lakefile.toml" && gate_gitc "$gate_dir/dep" init -q && gate_gitc "$gate_dir/dep" add -A \
+    && gate_gitc "$gate_dir/dep" commit -qm d && dep_rev=$(gate_gitc "$gate_dir/dep" rev-parse HEAD) || return 1
+  gate_gitc "$gate_dir" clone -q "$gate_dir/dep" "$gate_repo/.lake/packages/Dep" || return 1
+  printf '{"version": "1.1.0", "packagesDir": ".lake/packages", "packages": [{"name": "Dep", "rev": "%s", "url": "%s", "configFile": "lakefile.toml", "type": "git"}]}\n' \
+    "$dep_rev" "$gate_dir/dep" > "$gate_repo/lake-manifest.json" || return 1
+  gate_git init -q && gate_git add -A && gate_git commit -qm t || return 1
+  tc=$(cat "$gate_repo/lean-toolchain") || return 1
+  printf '#!/bin/sh\necho "%s (overridden by '"'"'%s/lean-toolchain'"'"')"\n' "$tc" "$gate_repo" > "$gate_dir/good/elan" || return 1
+  printf '#!/bin/sh\necho "leanprover/lean4:v0.0.0 (overridden by '"'"'%s/lean-toolchain'"'"')"\n' "$gate_repo" > "$gate_dir/bad/elan" || return 1
+  printf '#!/bin/sh\necho "%s (overridden by '"'"'%s/lean-toolchain'"'"')"\nexit 42\n' "$tc" "$gate_repo" > "$gate_dir/fails/elan" || return 1
+  printf '#!/bin/sh\ncat > /dev/null\nexit 2\n' > "$gate_dir/badsort/sort" || return 1
+  chmod +x "$gate_dir/good/elan" "$gate_dir/bad/elan" "$gate_dir/fails/elan" "$gate_dir/badsort/sort" || return 1
+  # A link into the checkout; one in a directory searchable but not
+  # listable (the scan fails, where permissions bind); one whose chain
+  # passes through the checkout (tests/hop) and ends outside it; an
+  # entry (via) that is a link to a directory of the checkout which links
+  # on outside (.cache/pbin); a link (mid/gcc) whose target's directory
+  # component (alias) is such a link.
+  ln -s "$gate_repo/tests/run.sh" "$gate_dir/link/lake" && ln -s "$gate_repo/tests/run.sh" "$gate_dir/unlisted/lake" \
+    && ln -s "$gate_repo/tests/hop" "$gate_dir/chain/gcc" && ln -s "$gate_dir/ext" "$gate_repo/.cache/pbin" \
+    && ln -s "$gate_repo/.cache/pbin" "$gate_dir/via" && ln -s "$gate_repo/.cache/pbin" "$gate_dir/alias" \
+    && ln -s "$gate_dir/alias/tool" "$gate_dir/mid/gcc" || return 1
+  chmod 311 "$gate_dir/unlisted" || return 1
+}
+gate_unset() {
+  if [ -n "$gate_dir" ]; then chmod 755 "$gate_dir/unlisted" 2> /dev/null; rm -rf -- "$gate_dir"; fi
+}
+gate_dir=
+if ! gate_set; then
+  gate_unset
+  fail "run.sh --gate: the probes' scratch setup failed (under $gate_tmp)"
+else
+gate_base="$gate_dir/good:/usr/bin:/bin"
+g_benv=(PYTHONDONTWRITEBYTECODE=1)  # the fixed environment's, in every probe but those of it
+# gate_probe PATH ARG... -- VAR=VALUE...: the areas the copy's run.sh --selftest-areas --gate ARG...
+# selects under env -i with that PATH, the baseline HOME and the VARs,
+# comma-separated, then ":" and its exit status.
+gate_probe() { local pa=$1 r; shift; local args=(); while [ "$1" != -- ]; do args+=("$1"); shift; done; shift
+  r=$(env -i PATH="$pa" HOME="$gate_dir/home" "${g_benv[@]}" "$@" VCC_RUN_SH_SELFTEST=1 timeout 60 bash "$gate_repo/tests/run.sh" \
+    --selftest-areas --gate "${args[@]}" 2>/dev/null | paste -sd, -; exit "${PIPESTATUS[0]}")
+  echo "$r:$?"; }
+gate_run() { local o=$1; shift; gate_probe "$gate_base" --only="$o" -- "$@"; }
+all_areas=$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | paste -sd, -)
+g_in=$(gate_run scripts VCC_GATE_ENV=1); g_benv=(); g_py=$(gate_run scripts VCC_GATE_ENV=1); g_benv=(PYTHONDONTWRITEBYTECODE=1); g_pfx=$(gate_run scripts VCC_GATE_ENV=1 PYTHONPYCACHEPREFIX=/var/tmp/x); g_nomark=$(gate_run scripts); g_extra=$(gate_run scripts VCC_GATE_ENV=1 CC_UNDER_TEST=x)
+g_fn=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_gcc%%=() {  command gcc "$@"; }')
+g_sed=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_sed%%=() {  return 1; }')
+g_decl=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_declare%%=() {  return 0; }')
+g_odd=$(gate_run scripts VCC_GATE_ENV=1 'foo-bar=visible')
+g_stale=$(gate_run not-an-area); g_bad=$(gate_run not-an-area VCC_GATE_ENV=1)
+g_all="$all_areas:0"
+if [ "$g_in" = scripts:0 ] && [ "$g_py" = "$g_all" ] && [ "$g_pfx" = "$g_all" ] && [ "$g_nomark" = "$g_all" ] && [ "$g_extra" = "$g_all" ] && [ "$g_fn" = "$g_all" ] \
+    && [ "$g_sed" = "$g_all" ] && [ "$g_decl" = "$g_all" ] && [ "$g_odd" = "$g_all" ] && [ "$g_stale" = "$g_all" ] && [ "$g_bad" = ":2" ]; then
+  pass "run.sh --gate: --only holds in the gate's environment (PYTHONDONTWRITEBYTECODE=1 in it; without it, or with a bytecode prefix, every area runs); without VCC_GATE_ENV=1, with another variable (one bash does not list too) or an exported function (one shadowing declare or sed too), every area runs (an --only list is then not read); in it, an unknown area is refused"
+else fail "run.sh --gate: in [$g_in] python [$g_py] prefix [$g_pfx] no marker [$g_nomark] extra [$g_extra] function [$g_fn] sed [$g_sed] declare [$g_decl] odd name [$g_odd] stale [$g_stale] bad [$g_bad]"; fi
+# Round 14 F04, F05, rounds 15-18: PATH entries, and elan (one that
+# reports another toolchain, one that reports this one but fails).
+g_p=; g_n=0
+for pe in "tests:$gate_base" "$gate_base:" ":$gate_base" "$gate_base::/usr/bin" "$gate_repo/tests:$gate_base" "$gate_base:$gate_repo" \
+    "/usr/../$gate_repo/tests:$gate_base" "$gate_base:/usr/./bin" "$gate_dir/bad:$gate_base" "$gate_dir/fails:$gate_base" \
+    "$gate_base"$'\n'":rel" "${gate_repo%/*}//${gate_repo##*/}/tests/out/no-such-dir:$gate_base" "$gate_dir/link:$gate_base" \
+    "/usr/lib/../bin:$gate_base" "$gate_dir/chain:$gate_base" "$gate_dir/via:$gate_base" "$gate_dir/mid:$gate_base"; do
+  g_p+=" $(gate_probe "$pe" --only=scripts -- VCC_GATE_ENV=1)"; g_n=$((g_n + 1))
+done
+g_unl=" (the entry whose links cannot be listed skipped: its mode does not bind here)"
+if ! ls "$gate_dir/unlisted" > /dev/null 2>&1; then  # the mode binds (not root)
+  g_p+=" $(gate_probe "$gate_dir/unlisted:$gate_base" --only=scripts -- VCC_GATE_ENV=1)"; g_n=$((g_n + 1)); g_unl=
+fi
+g_want=$(for _ in $(seq "$g_n"); do printf ' %s' "$g_all"; done)
+if [ "$g_p" = "$g_want" ]; then
+  pass "run.sh --gate: a PATH entry relative, empty, with a . or .. component, in the checkout (also through a doubled /, or not yet made), holding a link into it or one whose chain passes through it (also through a directory component of a link target), an entry that resolves through it, one whose links cannot be listed, or a newline in PATH, or an elan that reports another toolchain here or fails: every area runs$g_unl"
+else fail "run.sh --gate: PATH entries and elan: got [$g_p]"; fi
+# --gate --check-env: the check alone, nothing run; 0 and the state line
+# (64 hexadecimal digits) in the environment, 1 and its reason outside
+# it; with --only, or without --gate, refused. The checkout: an
+# untracked file, a modified one, an ignored one outside the caches, an
+# assume-unchanged entry: the check fails. The state: a bench cache file,
+# its mode, the cache reached through a link, and an allowlisted value
+# each change it, and the same cache reached through a link from
+# .cache/bench is read as it is (its state the same, not an absent
+# cache's); nothing else among these changes it (the Lean selection
+# probe below covers the toolchain records).
+gate_ce() { local r pa=$1; shift; r=$(env -i PATH="$pa" HOME="$gate_dir/home" VCC_GATE_ENV=1 "${g_benv[@]}" "$@" VCC_RUN_SH_SELFTEST=1 \
+  timeout 60 bash "${g_run:-$gate_repo/tests/run.sh}" --selftest-areas --gate --check-env 2>&1); echo "$r:$?"; }
+g_hex='state=[0-9a-f]{64}:0'
+g_why="run.sh --gate --check-env: not the gate's environment (VCC_GATE_ENV=1; reasons:"
+g_c0=$(gate_ce "$gate_base"); g_c0b=$(gate_ce "$gate_base"); g_c1=$(gate_ce "$gate_base:")
+g_c2=$(gate_probe "$gate_base" --check-env --only=scripts -- VCC_GATE_ENV=1)
+g_c3=$(env -i PATH="$gate_base" HOME="$gate_dir/home" VCC_GATE_ENV=1 VCC_RUN_SH_SELFTEST=1 timeout 60 bash "$gate_repo/tests/run.sh" \
+  --selftest-areas --check-env > /dev/null 2>&1; echo $?)
+g_lang=$(gate_ce "$gate_base" LANG=C)
+# Rounds 33-34: the Lean the checkout selects is in the state, on a PATH
+# with no elan command (verified): a lean (an Elan proxy's stand-in)
+# whose --print-prefix changes, a lake linked to another toolchain's, and
+# a lake at the same path whose --version changes (a proxy's dispatch)
+# each change the state; a lean or a lake that fails prints none.
+g_sel="$gate_dir/sel" g_pp="$gate_dir/sel:/usr/bin:/bin"
+if ! env -i PATH="$g_pp" sh -c 'command -v elan' > /dev/null 2>&1 && mkdir -p "$g_sel" "$gate_dir/tcA/bin" "$gate_dir/tcB/bin" \
+    && printf '#!/bin/sh\nexec cat "%s/lakechoice"\n' "$gate_dir" > "$gate_dir/tcA/bin/lake" && cp "$gate_dir/tcA/bin/lake" "$gate_dir/tcB/bin/lake" \
+    && printf '#!/bin/sh\nexec cat "%s/selchoice"\n' "$gate_dir" > "$g_sel/lean" && chmod +x "$g_sel/lean" "$gate_dir/tcA/bin/lake" "$gate_dir/tcB/bin/lake" \
+    && ln -s "$gate_dir/tcA/bin/lake" "$g_sel/lake" && echo "$gate_dir/tcA" > "$gate_dir/selchoice" && echo "Lake A" > "$gate_dir/lakechoice"; then
+  g_sl0=$(gate_ce "$g_pp"); g_sl0b=$(gate_ce "$g_pp")
+  echo "$gate_dir/tcB" > "$gate_dir/selchoice"; g_sl1=$(gate_ce "$g_pp"); echo "$gate_dir/tcA" > "$gate_dir/selchoice"
+  ln -sfn "$gate_dir/tcB/bin/lake" "$g_sel/lake"; g_sl2=$(gate_ce "$g_pp"); ln -sfn "$gate_dir/tcA/bin/lake" "$g_sel/lake"
+  echo "Lake B" > "$gate_dir/lakechoice"; g_sl3=$(gate_ce "$g_pp")
+  rm "$gate_dir/lakechoice"; g_slkf=$(gate_ce "$g_pp")
+  rm "$gate_dir/selchoice"; g_slf=$(gate_ce "$g_pp")
+  g_sln=$(printf '%s\n' "$g_sl0" "$g_sl1" "$g_sl2" "$g_sl3" | sort -u | wc -l)
+  g_nost="run.sh --gate --check-env: the local inputs could not be read, or the state not printed:1"
+  if [[ $g_sl0 =~ ^$g_hex$ ]] && [[ $g_sl1 =~ ^$g_hex$ ]] && [[ $g_sl2 =~ ^$g_hex$ ]] && [[ $g_sl3 =~ ^$g_hex$ ]] && [ "$g_sl0b" = "$g_sl0" ] \
+      && [ "$g_sln" = 4 ] && [ "$g_slf" = "$g_nost" ] && [ "$g_slkf" = "$g_nost" ]; then
+    pass "run.sh --gate --check-env: the state holds the Lean the checkout selects (with the same PATH and no elan command on it, another lean prefix, a lake from another toolchain, or a lake at the same path reporting another version, changes it; a lean or a lake that fails prints no state)"
+  else fail "run.sh --gate --check-env: Lean selection: [$g_sl0|$g_sl0b] prefix [$g_sl1] lake link [$g_sl2] lake version [$g_sl3] failing lean [$g_slf] failing lake [$g_slkf]"; fi
+  rm -r "$g_sel" "$gate_dir/tcA" "$gate_dir/tcB"
+else fail "run.sh --gate --check-env: the Lean-selection fixture could not be made (or an elan is on $g_pp)"; fi
+mkdir -p "$gate_repo/.cache/bench/c-testsuite" && echo x > "$gate_repo/.cache/bench/c-testsuite/a"; g_c4=$(gate_ce "$gate_base")
+chmod +x "$gate_repo/.cache/bench/c-testsuite/a"; g_mode=$(gate_ce "$gate_base")
+# A record replaced by a link to it: both setup steps made and the link
+# verified, and the state also unlike that of the cache without the record
+# (so that deletion alone cannot pass).
+g_sub="(the link fixture could not be made)" g_abs=
+if mv "$gate_repo/.cache/bench/c-testsuite" "$gate_dir/cts"; then
+  g_abs=$(gate_ce "$gate_base")
+  if ln -s "$gate_dir/cts" "$gate_repo/.cache/bench/c-testsuite" && [ -L "$gate_repo/.cache/bench/c-testsuite" ] \
+      && [ "$(readlink "$gate_repo/.cache/bench/c-testsuite")" = "$gate_dir/cts" ] && [ -x "$gate_repo/.cache/bench/c-testsuite/a" ]; then
+    g_sub=$(gate_ce "$gate_base")
+  fi
+  rm -f "$gate_repo/.cache/bench/c-testsuite"; mv "$gate_dir/cts" "$gate_repo/.cache/bench/c-testsuite"
+fi
+mv "$gate_repo/.cache/bench" "$gate_dir/shared-bench" && ln -s "$gate_dir/shared-bench" "$gate_repo/.cache/bench"; g_lnk=$(gate_ce "$gate_base")
+rm "$gate_repo/.cache/bench"; g_c0c=$(gate_ce "$gate_base")
+echo x > "$gate_repo/untracked"; g_c5=$(gate_ce "$gate_base"); rm "$gate_repo/untracked"
+echo x > "$gate_repo/stray"; g_ign=$(gate_ce "$gate_base"); rm "$gate_repo/stray"
+gate_git update-index --assume-unchanged lean-toolchain; g_au=$(gate_ce "$gate_base"); gate_git update-index --no-assume-unchanged lean-toolchain
+# CRLF line ends under core.autocrlf=input, added: the blob is the same,
+# so git's status is clean, but the file's bytes are not the commit's.
+gate_git config core.autocrlf input; printf 'a\r\nb\r\n' > "$gate_repo/lf.txt"; gate_git add lf.txt; g_crlf=$(gate_ce "$gate_base")
+printf 'a\nb\n' > "$gate_repo/lf.txt"; gate_git add lf.txt; gate_git config --unset core.autocrlf
+g_dep=$gate_repo/.lake/packages/Dep
+echo x >> "$g_dep/lakefile.toml"; g_dd=$(gate_ce "$gate_base"); gate_gitc "$g_dep" checkout -q -- lakefile.toml
+gate_gitc "$g_dep" update-index --assume-unchanged lakefile.toml; g_da=$(gate_ce "$gate_base")
+gate_gitc "$g_dep" update-index --no-assume-unchanged lakefile.toml
+echo '{"version": "1.1.0", "packages": []}' > "$gate_repo/.lake/package-overrides.json"; g_ov=$(gate_ce "$gate_base")
+rm "$gate_repo/.lake/package-overrides.json"
+# An ignored file in the dependency checkout (scripts/dep_pins.py --strict).
+echo 'scratch.lean' >> "$g_dep/.git/info/exclude"; echo x > "$g_dep/scratch.lean"; g_dign=$(gate_ce "$gate_base")
+rm "$g_dep/scratch.lean"
+# Replacement refs, in the checkout and in the dependency: a commit with
+# the same tree standing in for HEAD.
+g_alt=$(gate_gitc "$gate_repo" commit-tree -m alt 'HEAD^{tree}'); gate_git replace HEAD "$g_alt"; g_repl=$(gate_ce "$gate_base")
+gate_git replace -d HEAD
+g_alt=$(gate_gitc "$g_dep" commit-tree -m alt 'HEAD^{tree}'); gate_gitc "$g_dep" replace HEAD "$g_alt" > /dev/null
+g_drepl=$(gate_ce "$gate_base"); gate_gitc "$g_dep" replace -d HEAD > /dev/null
+# PYTHONDONTWRITEBYTECODE absent, empty or another value.
+g_benv=(); g_nob=$(gate_ce "$gate_base"); g_nob0=$(gate_ce "$gate_base" PYTHONDONTWRITEBYTECODE=); g_nob1=$(gate_ce "$gate_base" PYTHONDONTWRITEBYTECODE=0)
+g_benv=(PYTHONDONTWRITEBYTECODE=1)
+# The checkout reached through a path with a blank.
+ln -s "$gate_dir" "$gate_dir/sp ace"; g_sp=$(g_run="$gate_dir/sp ace/repo/tests/run.sh" gate_ce "$gate_base"); rm "$gate_dir/sp ace"
+# PATH not inherited (bash then sets its own, unexported) and PATH
+# inherited with that same value: different states. Bash's own PATH is
+# the host's, so these two run only when it finds no elan (one the
+# probes do not control); otherwise they are reported skipped.
+g_tmo=$(type -P timeout); g_dpath=$(env -i /bin/bash --norc --noprofile -c 'printf %s "$PATH"')
+g_pathok=1 g_pathnote=
+if [ -n "$(env -i PATH="$g_dpath" /bin/bash --norc --noprofile -c 'command -v elan')" ]; then
+  g_pathnote=" (the PATH-presence pair skipped: bash's default PATH finds an elan)"
+else
+  g_nopath=$(r=$(env -i HOME="$gate_dir/home" VCC_GATE_ENV=1 "${g_benv[@]}" VCC_RUN_SH_SELFTEST=1 "$g_tmo" 60 /bin/bash "$gate_repo/tests/run.sh" \
+    --selftest-areas --gate --check-env 2>&1); echo "$r:$?")
+  g_defpath=$(gate_ce "$g_dpath")
+  [[ $g_nopath =~ ^$g_hex$ ]] && [[ $g_defpath =~ ^$g_hex$ ]] && [ "$g_nopath" != "$g_defpath" ] || g_pathok=0
+fi
+# Round 23: a FIFO in the checkout and one in the dependency checkout
+# (a reader would block on either), a directory the run cannot write,
+# and a newline inside an allowlisted value that spells another record.
+mkfifo "$gate_repo/pipe"; g_fifo=$(gate_ce "$gate_base")
+ln -s "$gate_repo" "$gate_dir/rootalias"; g_afifo=$(g_run="$gate_dir/rootalias/tests/run.sh" gate_ce "$gate_base"); rm "$gate_dir/rootalias" "$gate_repo/pipe"
+mkfifo "$g_dep/scratch.lean"; g_dfifo=$(gate_ce "$gate_base"); rm "$g_dep/scratch.lean"
+# Round 29: the run's own outputs (tests/out/) hold a FIFO and a default
+# ACL after a full run (separate-link's and ast-record's probes): allowed,
+# the state that of the checkout without them.
+# Each fixture verified made (a FIFO; a default ACL, where the filesystem
+# takes one, else the ACL half reported skipped).
+g_ownok=0 g_ownacl=" (the default-ACL half skipped: no ACL here)"
+mkdir -p "$gate_repo/tests/out/r5" "$gate_repo/tests/out/acl" && mkfifo "$gate_repo/tests/out/r5/fifo" && [ -p "$gate_repo/tests/out/r5/fifo" ] && g_ownok=1
+if command -v setfacl > /dev/null 2>&1 && setfacl -d -m u::r-x "$gate_repo/tests/out/acl" 2> /dev/null \
+    && python3 -I -c 'import os, sys; sys.exit(0 if "system.posix_acl_default" in os.listxattr(sys.argv[1]) else 1)' "$gate_repo/tests/out/acl" 2> /dev/null; then
+  g_ownacl=
+fi
+g_own=$(gate_ce "$gate_base"); rm -r "$gate_repo/tests/out"
+[ "$g_ownok" = 1 ] || g_own="(the FIFO fixture under tests/out/ could not be made) $g_own"
+g_ro=skip g_ronote=
+if ! chmod a-w "$gate_repo/tests"; then g_ro="(chmod a-w on tests/ failed)"
+elif [ ! -w "$gate_repo/tests" ]; then g_ro=$(gate_ce "$gate_base")  # the mode binds (not root)
+else g_ronote=" (the unwritable-directory case skipped: its mode does not bind here)"; fi
+chmod u+w "$gate_repo/tests"
+g_benv=(); g_nl=$(gate_ce "$gate_base" LANG=$'C\nPYTHONDONTWRITEBYTECODE=1'); g_benv=(PYTHONDONTWRITEBYTECODE=1)
+# Round 24: a relative HOME, a umask that takes the owner's write bit,
+# and a default ACL on a directory (when setfacl is there and binds).
+g_home=$(gate_ce "$gate_base" HOME=..)
+g_um=$(umask 0277; gate_ce "$gate_base")
+# The ACL verified set (its xattr) before sampling; skipped, and said so,
+# only without setfacl or on a filesystem that takes no ACL; any other
+# setup error fails.
+g_acl=skip g_aclnote=
+if ! command -v setfacl > /dev/null 2>&1; then g_aclnote=" (the default-ACL rejection skipped: no setfacl)"
+elif g_aclerr=$(setfacl -d -m u::r-x "$gate_repo/tests" 2>&1); then
+  if python3 -I -c 'import os, sys; sys.exit(0 if "system.posix_acl_default" in os.listxattr(sys.argv[1]) else 1)' "$gate_repo/tests" 2> /dev/null; then
+    g_acl=$(gate_ce "$gate_base")
+  else g_acl="(setfacl succeeded but the default ACL is not on tests/)"; fi
+  setfacl -k "$gate_repo/tests"
+elif [[ $g_aclerr == *"not supported"* ]]; then g_aclnote=" (the default-ACL rejection skipped: the filesystem takes no ACL)"
+else g_acl="(setfacl failed: $g_aclerr)"; fi
+# A sort that reads its input whole, then fails: no state line.
+g_sort=$(gate_ce "$gate_dir/badsort:$gate_base")
+echo '#' >> "$gate_repo/tests/run.sh"; g_c6=$(gate_ce "$gate_base")
+gate_unset
+g_states=$(printf '%s\n' "$g_c0" "$g_lang" "$g_c4" "$g_mode" | sort -u | wc -l)
+if [[ $g_c0 =~ ^$g_hex$ ]] && [[ $g_lang =~ ^$g_hex$ ]] && [[ $g_c4 =~ ^$g_hex$ ]] && [[ $g_mode =~ ^$g_hex$ ]] && [[ $g_lnk =~ ^$g_hex$ ]] \
+    && [ "$g_c0b" = "$g_c0" ] && [ "$g_c0c" = "$g_c0" ] && [ "$g_states" = 4 ] && [ "$g_lnk" = "$g_mode" ] && [ "$g_c2" = ":2" ] && [ "$g_c3" = 2 ] \
+    && [[ $g_sub =~ ^$g_hex$ ]] && [ "$g_sub" != "$g_mode" ] && [[ $g_abs =~ ^$g_hex$ ]] && [ "$g_sub" != "$g_abs" ] && [ "$g_pathok" = 1 ] \
+    && [ "$g_sort" = "run.sh --gate --check-env: the local inputs could not be read, or the state not printed:1" ] \
+    && [ "$g_crlf" = "$g_why checkout:bytes-not-its-commit):1" ] \
+    && [ "$g_dd" = "$g_why deps:not-the-pinned-checkouts):1" ] && [ "$g_da" = "$g_why deps:not-the-pinned-checkouts):1" ] \
+    && [ "$g_ov" = "$g_why deps:not-the-pinned-checkouts):1" ] && [ "$g_dign" = "$g_ov" ] && [ "$g_drepl" = "$g_ov" ] \
+    && [ "$g_repl" = "$g_why checkout:replace-refs deps:not-the-pinned-checkouts):1" ] && [ "$g_sp" = "$g_why checkout:path-characters):1" ] \
+    && [ "$g_nob" = "$g_why PYTHONDONTWRITEBYTECODE:not-1):1" ] && [ "$g_nob0" = "$g_nob" ] && [ "$g_nob1" = "$g_nob" ] \
+    && [ "$g_c1" = "$g_why PATH-entry:''):1" ] && [ "$g_c5" = "$g_why checkout:not-its-commit):1" ] \
+    && [ "$g_ign" = "$g_why checkout:ignored-local-file:'stray'):1" ] && [ "$g_au" = "$g_why checkout:index-flags):1" ] \
+    && [ "$g_fifo" = "$g_why checkout:special-file):1" ] && [ "$g_afifo" = "$g_fifo" ] && [ "$g_own" = "$g_c0" ] && [ "$g_dfifo" = "$g_ov" ] && [ "$g_nl" = "$g_nob" ] \
+    && { { [ "$g_ro" = skip ] && [ -n "$g_ronote" ]; } || [ "$g_ro" = "$g_why checkout:directory-permissions):1" ]; } \
+    && [ "$g_home" = "$g_why HOME:not-absolute):1" ] && [ "$g_um" = "$g_why umask:owner-bits):1" ] \
+    && { { [ "$g_acl" = skip ] && [ -n "$g_aclnote" ]; } || [ "$g_acl" = "$g_why checkout:default-acl):1" ]; } \
+    && [ "$g_c6" = "$g_why checkout:not-its-commit):1" ]; then
+  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts, an ignored file in a dependency checkout, replacement refs in either, PYTHONDONTWRITEBYTECODE absent, empty or not 1 (also when a newline in another value spells it), a checkout path with a blank, a FIFO in the checkout (also reached through a link to it; not in the run's own tests/out/, which may hold a FIFO and a default ACL) or a dependency checkout, a directory the run cannot write, a relative HOME, a umask taking the owner's bits, a default ACL on a directory), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote$g_ownacl$g_aclnote$g_ronote"
+else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] absent [$g_abs] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] overrides [$g_ov] dep ignored [$g_dign] dep replace [$g_drepl] replace [$g_repl] no bytecode setting [$g_nob|$g_nob0|$g_nob1] blank path [$g_sp] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] fifo [$g_fifo|$g_afifo|$g_dfifo] own outputs [$g_own] read-only [$g_ro] newline [$g_nl] home [$g_home] umask [$g_um] acl [$g_acl] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
+fi
+# The blocks themselves, by the textual convention (lines that are exactly
+# `if area NAME; then` and `fi # NAME`, from column 0; not shell parsing):
+# each such NAME is a listed area, closed by its own line before the next
+# opens, and every listed area has one. Other guard spellings (indented,
+# compound, in a substitution) are not read here: the runner's own guard
+# stops a run that reaches one naming an unlisted area.
 IFS= read -r -d '' blocks_py <<'PY' || true
 import re, sys
 open_, bad, seen = None, [], set()
@@ -6789,17 +7425,12 @@ for n, l in enumerate(open(sys.argv[1]), 1):
         if m[1] != open_: bad.append(f"{n}: fi # {m[1]} closes {open_}")
         open_ = None
 if open_: bad.append(f"{open_} is not closed")
-# difftest and abi are the areas of one loop, guarded on its first line.
-text = open(sys.argv[1]).read()
-loop = re.search(r"^for h in ([a-z -]+); do\n  area \"\$h\" \|\| continue\n", text, re.M)
-if loop: seen.update(loop[1].split())
-else: bad.append("no guarded harness loop")
 print(" ".join(sorted(seen)), "|", "; ".join(bad))
 PY
 blocks=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
 want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | paste -sd' ' -) | "
 if [ "$blocks" = "$want_blocks" ]; then
-  pass "run.sh: every area block is a listed area, closed by its own fi, and every listed area has one (difftest and abi: their loop)"
+  pass "run.sh: every line that is exactly \`if area NAME; then\` (from column 0; a textual convention, not shell parsing) names a listed area and is closed by its own \`fi # NAME\` line, and every listed area has one"
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 
 # --- The completeness census (docs/COMPLETENESS.md) of emission's error
@@ -7217,20 +7848,21 @@ sh_got=$(passes=0 fails=0
 if [ "$sh_got" = "0 1" ] && [ "$(cat "$out/sub-harness/read-error.out")" = "FAIL case read-error: its log $out/sub-harness/read-error.log could not be read (grep exit 2; the harness's exit 0)" ]
 then pass "sub_harness: a log whose read fails after the file checks is a failure"
 else fail "sub_harness: a log read error: adds $sh_got (want 0 1): $(head -c 300 "$out/sub-harness/read-error.out")"; fi
-# Each of the seven sub-harnesses' runs is checked by sub_harness with its
+# Each of the eight sub-harnesses' runs is checked by sub_harness with its
 # trailer name, on the next line, and its log is not read otherwise.
 if python3 -I -X utf8 - "$root/tests/run.sh" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()
 want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"), "tracker_test.py": ("tracker", "tracker-test.log"),
         "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
-        "$h/quick.sh": ('"$h"', "$h-quick.log"),
-        "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log")}
+        "difftest/quick.sh": ("difftest", "difftest-quick.log"), "abi/quick.sh": ("abi", "abi-quick.log"),
+        "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log"),
+        "musl_shared_inventory_test.py": ("musl-shared-inventory-test", "musl-shared-inventory-test.log")}
 for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
 PY
-then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest, ABI and intake-lean-h unit-test runs are each checked by it"
+then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest, ABI, intake-lean-h and musl-shared-inventory unit-test runs are each checked by it"
 else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 # With a TAG, each replayed line is relabelled "PASS TAG: ...", and only that.
 printf '%s\n' "PASS a" "# note" "SKIP b" "FAIL c" "tagged: 3 results" > "$out/sub-harness/tag.log"
@@ -7264,19 +7896,24 @@ def src(p): return open(f"{root}/{p}").read()
 t = src("tests/run.sh")
 O = '"$out/'
 blocks = {
-  "the driver loop": ['for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; do'],
+  "the driver loop": [
+    'for ts in "$root/tests/driver/flags.sh" "$root/tests/driver/tooltables.sh" "$root/tests/driver/probes.sh" \\',
+    '    "$root/tests/driver/ast-record.sh" "$root/tests/driver/frozen-ast.sh" "$root/tests/driver/image-ast.sh" \\',
+    '    "$root/tests/driver/frozen-kernel.sh"; do',
+    '  t=${ts##*/}; t=${t%.sh}'],
   "the driver launches": [
     '    if [ "$fixture_built" != yes ]; then',
     '      fail "tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 {O}driver-frozen-fixture-build.log")"; continue; fi',
-    '    "$root/tests/driver/$t.sh" "$cc" "$fixture_tool" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
+    '    "$ts" "$cc" "$fixture_tool" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
     '  else',
-    '    "$root/tests/driver/$t.sh" "$cc" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
+    '    "$ts" "$cc" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
     '  fi',
     '  sub_harness "tests/driver/$t.sh" "$t" {O}driver-$t.log" "$trc" "driver-$t"',
     'done'],
   "the build-systems loop": [
-    'for t in run selftest; do',
-    '  CMAKE_GENERATOR=Ninja "$root/tests/build-systems/$t.sh" "$cc" {O}build-systems-$t" > {O}build-systems-$t.log" 2>&1; trc=$?',
+    'for ts in "$root/tests/build-systems/run.sh" "$root/tests/build-systems/selftest.sh"; do',
+    '  t=${ts##*/}; t=${t%.sh}',
+    '  CMAKE_GENERATOR=Ninja "$ts" "$cc" {O}build-systems-$t" > {O}build-systems-$t.log" 2>&1; trc=$?',
     '  sub_harness "tests/build-systems/$t.sh" "build-systems-$t" {O}build-systems-$t.log" "$trc" "build-systems-$t" notes',
     'done'],
   "the visibility run": [
@@ -7368,10 +8005,20 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
      || [ "$cn" -lt 1 ]; then
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "compile-caps unit tests did not finish: $(tail -3 "$out/compile-caps-test.log")"; fi
+# The merge gate's re-run planner (scripts/regate_plan.py): its rules on
+# planted repositories, and tests/area-inputs.toml naming exactly the
+# areas this script's --list prints (which the planner runs to read them).
+python3 -I "$root/scripts/regate_plan.py" --selftest > "$out/regate-plan-test.log" 2>&1; rprc=$?
+sub_harness "regate-plan self-test" regate-plan "$out/regate-plan-test.log" "$rprc"
 # The verdicts of scripts/intake-lean-h.py --check, with stand-in inputs
 # (issue #933): on every host, whatever its headers.
 python3 -I "$root/tests/intake_lean_h_test.py" > "$out/intake-lean-h-test.log" 2>&1; ilrc=$?
 sub_harness "intake-lean-h unit tests" intake-lean-h-test "$out/intake-lean-h-test.log" "$ilrc"
+# The shared musl build's inventory and pre-handoff binding check
+# (scripts/musl_shared_inventory.py, docs/design/MUSL-SHARED.md, MUSL-SH-2),
+# on stand-in objects the host gcc compiles.
+python3 -I "$root/tests/musl_shared_inventory_test.py" > "$out/musl-shared-inventory-test.log" 2>&1; msrc=$?
+sub_harness "musl-shared-inventory unit tests" musl-shared-inventory-test "$out/musl-shared-inventory-test.log" "$msrc"
 fi # scripts
 
 if area tracker; then
@@ -7562,7 +8209,7 @@ write("otherworld", ow, [x for r in ow for x in
 # contract in this revision (WorldFits), refused before any Lean.
 lc = [dict(r, world="TrackerTheorems/Text.lean", libc=["putchar", "memset"]) for r in proved][:1]
 write("libc", lc, [x for r in lc for x in fails(r, lambda i: "the row's libc lists memset, with no contract in this"
-                                                 " revision (WorldFits: putchar only)")])
+                                                 " revision (WorldFits: putchar, printf, puts, fputs only)")])
 # The first proved row with one proof broken, the other kept: the C
 # statement's proof the machine one (a FAIL), the machine statement's its
 # own (a PASS); then the reverse. One failing proof does not fail its
@@ -7852,6 +8499,32 @@ else
   done
 fi
 rm -r "$lscr"
+# printf's rendering in the stdio contracts (Libc.Fmt.render,
+# VerifiedCCSpec/C/Libc/Stdio.lean) against gcc and glibc: the C program
+# tests/lean/StdioRender.lean generates (its #guard checks the committed
+# copy) writes what the Lean renderer's committed record says, byte for byte
+# (the record is in hexadecimal, one case to a line; the output is put in
+# hexadecimal to compare).
+# The Lean side first: StdioRenderFixtureTests, whose trace has both
+# fixtures (lakefile.toml), is up to date with them, so its #guards ran on
+# these bytes.
+if ! (cd "$root" && lake --no-build build StdioRenderFixtureTests > "$out/stdio-render-lake.log" 2>&1); then
+  fail "libc: StdioRenderFixtureTests is not built on the current fixtures (lake --no-build build StdioRenderFixtureTests fails); run lake build"
+elif ! gcc -O0 -w -o "$out/stdio-render" "$root/tests/lean/stdio-render.c" > "$out/stdio-render-cc.log" 2>&1; then
+  fail "libc: tests/lean/stdio-render.c does not build with gcc: $(tail -3 "$out/stdio-render-cc.log")"
+elif ! "$out/stdio-render" > "$out/stdio-render.bin" 2> "$out/stdio-render.err"; then
+  fail "libc: the stdio-render program exits with a failure: $(tail -3 "$out/stdio-render.err")"
+elif ! { od -An -v -tx1 "$out/stdio-render.bin" | tr -d ' \n' > "$out/stdio-render.hex"; } \
+     || ! tr -d '\n' < "$root/tests/lean/stdio-render.out" > "$out/stdio-render.want"; then
+  fail "libc: cannot put the stdio-render output or tests/lean/stdio-render.out in hexadecimal to compare"
+else
+  cmp -s "$out/stdio-render.hex" "$out/stdio-render.want"; crc=$?
+  if [ "$crc" -eq 0 ]; then
+    pass "libc: printf's rendering (Libc.Fmt.render) is glibc's on tests/lean/StdioRender.lean's cases"
+  elif [ "$crc" -eq 1 ]; then
+    fail "libc: printf's rendering differs from glibc's: $(cmp "$out/stdio-render.hex" "$out/stdio-render.want" 2>&1 | head -1)"
+  else fail "libc: cannot compare the stdio-render output with tests/lean/stdio-render.out (cmp exit $crc)"; fi
+fi
 fi # libc
 
 if area link-image; then
@@ -8088,6 +8761,9 @@ cat > "$out/same-setup.py" <<'PY'
 import sys
 B = b"    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
 E = b"    # <<< The pinned container (end)."
+# Other markers (the Lake restore's), given as the third and fourth arguments.
+if len(sys.argv) > 3:
+    B, E = sys.argv[3].encode(), sys.argv[4].encode()
 def block(path):
     lines = open(path, "rb").read().split(b"\n")
     b = [k for k, l in enumerate(lines) if l.rstrip(b"\r") == B]
@@ -8124,6 +8800,24 @@ for m in "the marked blocks differ||/$open/{n;s/\$/ x/;}" \
     else fail "workflows: the edit '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
   elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the same edit '$both' to both files the blocks still match"
   else fail "workflows: the edit '$both' to both: exit $wf_rc, '$wf_out'"; fi
+done
+# nightly.yml's long restores CI's Lake cache read only, with ci.yml's
+# Lake restore step: the marked blocks are the same bytes (same-setup.py,
+# with the Lake restore's markers). The check fails when nightly's block
+# alone differs (a changed key, one line's CRLF ending).
+lb="      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
+le="      # <<< The Lake restore (end)."
+wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" "$root/.github/workflows/nightly.yml" "$lb" "$le" 2>&1) || wf_rc=$?
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: the Lake restore blocks of ci.yml and nightly.yml are the same bytes"
+else fail "workflows: the Lake restore blocks (exit $wf_rc): $wf_out"; fi
+lopen='^      # >>> The Lake restore'; lclose='^      # <<< The Lake restore'
+for edit in "/$lopen/,/$lclose/s/b70dd3c4c010/000000000000/" "/$lopen/,/$lclose/{/path: .lake/s/\$/\\r/;}"; do
+  sed -e "$edit" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml"
+  wf_rc=0; wf_out=""
+  if cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml"; then wf_rc=2; wf_out="the edit changed nothing"
+  else wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" "$out/nightly-edited.yml" "$lb" "$le" 2>&1) || wf_rc=$?; fi
+  if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"the marked blocks differ"* ]]; then pass "workflows: the Lake restore edit '$edit' to nightly.yml is caught"
+  else fail "workflows: the Lake restore edit '$edit': exit $wf_rc, '$wf_out'"; fi
 done
 fi # workflows
 
@@ -8504,11 +9198,15 @@ fi # lake
 # --- The differential and ABI harnesses, quick modes (docs/TESTING.md):
 #     self-tests against gcc and injected faults, and the compiler under
 #     test once it compiles C.
-for h in difftest abi; do
-  area "$h" || continue
-  "$root/tests/$h/quick.sh" > "$out/$h-quick.log" 2>&1; hrc=$?
-  sub_harness "$h quick mode" "$h" "$out/$h-quick.log" "$hrc"
-done
+if area difftest; then
+"$root/tests/difftest/quick.sh" > "$out/difftest-quick.log" 2>&1; hrc=$?
+sub_harness "difftest quick mode" difftest "$out/difftest-quick.log" "$hrc"
+fi # difftest
+
+if area abi; then
+"$root/tests/abi/quick.sh" > "$out/abi-quick.log" 2>&1; hrc=$?
+sub_harness "abi quick mode" abi "$out/abi-quick.log" "$hrc"
+fi # abi
 
 echo "---"; echo "$passes passed, $fails failed${only:+ (areas: $only)}"
 [ "$fails" -eq 0 ]

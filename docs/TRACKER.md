@@ -27,7 +27,7 @@ own page.
 
 | File | Does |
 |---|---|
-| `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib` and `hanoi` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
+| `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib`, `hanoi`, `collatz`, `isqrt`, `gcdkr`, `listsort` and `bytes` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
 | `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps, the sqlite3 shell's SQL input and dreadnaut's two scripts, each with the script that writes it (Apache-2.0) |
 | `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `NAME.expected` is a demo's expected output, and `wc.input` the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the tables use (Python 3.9 and later; `tomllib` needs 3.11) |
@@ -103,7 +103,11 @@ rows name the workload (`bench`) and take its build, `FIB_MAX` and
 `DISCS` included, from `bench/run.py`, and are still run and checked as
 classics (`run`); their inputs are sized for runs of about 0.5 s at gcc
 `-O1` on the pinned machine, so they also get protocol runtimes and code
-sizes (*Runtime and code size*). Each of the two rejects a value outside its range with `_Static_assert`: the override is
+sizes (*Runtime and code size*). Five more, `collatz`, `isqrt`, `gcdkr`,
+`listsort` and `bytes`, are workloads as they are, unsized (the
+compiling classics whose run takes over 1 ms at gcc `-O1`; the others
+run for about a process's start-up, docs/BENCHMARKS.md, *Classics*).
+Each of `fib` and `hanoi` rejects a value outside its range with `_Static_assert`: the override is
 macro-replaced once (as a macro argument, C17 6.10.3.1), checked as a C
 constant expression in its own type (not with `#if`, whose signed and
 unsigned integers act as `intmax_t` and `uintmax_t`, C17 6.10.1p4), and
@@ -121,8 +125,8 @@ Options: `--gcc` (default `gcc`; CI uses Ubuntu's `gcc-11` package, a GCC
 a compiler given by a path is resolved against the caller's directory),
 `--clang auto|none|PATH` (`auto`, the default, uses `clang` on `PATH` if
 any; without one the collection has no clang measurements, and the page says that clang was
-unavailable during collection; the benchmark ratios against clang come from the `--bench` files,
-`bench/results` on the published site, not from the collector),
+unavailable during collection; the benchmark ratios against clang come from the `--bench` files
+(*Benchmark results*), not from the collector),
 `--levels`, `--only a,b`.
 
 A unit is *refused* when lean-cc exits with status 1, the last line of
@@ -328,23 +332,56 @@ not name. Such a file is not read at all
 repository-owned workload input (`bench/run.py`, `REPO_INPUTS`); a pair
 is compared only if both files record both as SHA-256 digests (64 hex
 digits; a placeholder such as `unknown` is no fingerprint), with a
-fingerprint of every input `bench/run.py` lists (else "inputs not
-recorded"),
-with the same manifest and the same repository inputs (the page names
-those that differ). So any change
+fingerprint of every repository input the workload reads (its repository
+sources and arguments, the inputs in its repository include directories
+and the headers beside its repository sources; every input
+`bench/run.py` lists for a workload it does not have; else "inputs not
+recorded"; a file whose flags add an include or library search path is
+not compared at all), with the same manifest and the same
+fingerprints of those inputs (the page names those that differ); the
+fingerprints of repository inputs the workload does not read are not
+compared. So any change
 to the manifest separates new results from the baselines measured before
 it: the baselines (`bench/results/`) and the `lean-cc` results must be
 measured as a matched set, with the same manifest. Program pages list the
 pairs that were not compared, and why (including which side has no
 measurement, or whose latest attempt failed). A pair that does
 not match shows no ratio, and each program page lists the files it read
-(by file name), with their mode and host. A target-mode median is a
+(by file name), with their mode and host, and with where they come from
+(*Benchmark results*). A target-mode median is a
 protocol measurement, valid as far as its run met the protocol's
-conditions (`docs/BENCHMARKS.md`; the page does not check them); a median
+conditions (`docs/BENCHMARKS.md`; the page checks only the idle rule's
+recorded load averages, a host recorded as not the pinned machine, and
+each workload's spread, *Benchmark results*); a median
 from a smoke-mode (or unrecorded-mode) file is labelled so next to its
 value, and the index never uses it in a ratio. The host runtimes above are not a substitute for either. The index's runtime columns, and the
 program pages' ratios, appear once a `lean-cc` results file is given;
 until then the index says so and the program pages show the baselines.
+
+### Benchmark results
+
+The `--bench` files are the committed results (`bench/results/*.json`,
+docs/BENCHMARKS.md, *Sample results*), measured by `bench/run-all.sh`
+(docs/BENCHMARKS.md, *Re-running the results set*); a workload is read
+from the last file given that has it. A results file records its commit
+(`source`, bench/run.py), and the page shows it beside every file it
+compares, with the file's date: the index lists the files its runtime
+columns read. A file whose recorded load averages break the protocol's
+idle rule (docs/BENCHMARKS.md, *Quiet host*), or that records its host
+as not the pinned machine (`host.note`, which `bench/run-all.sh` sets on
+the shared development host), is said to be not protocol-grade there,
+and each runtime ratio it gives, on the index and on the program page,
+is marked † (and, for a host note, each size ratio too: a size does not
+depend on the host's load, but is not a pinned-machine measurement), as is every runtime ratio from a file with a noisy workload
+(a spread over 5%; a protocol-grade result has none, docs/BENCHMARKS.md,
+*Variance*), the noisy workloads named in the mark's title (a workload
+whose spread is not recorded is named too), and every runtime or size
+ratio from a file that does not record GCC's search-path variables
+removed (`protocol.unset_env`, docs/BENCHMARKS.md). These are the only
+conditions of the protocol the tracker checks (`bench/compare.py
+--targets` checks the rest); a file given to `generate.py --bench` by
+hand is graded on them alone. A Lua runtime is compared only when both
+files record Lua's startup variables removed (below).
 
 ## What the runtimes measure
 
@@ -355,7 +392,7 @@ and both column headings link to the index's section *What the runtimes
 measure*, which says in a few sentences what each column times and links
 `collect.py`, the programs file, `bench/run.py`, `docs/BENCHMARKS.md` and
 the repository's own benchmark inputs (`bench/embench/`, `bench/lua/`,
-the classics), at the revision the results were collected at (the
+`bench/libs/`, the classics), at the revision the results were collected at (the
 results' `commit`), where the collection checked them (see below).
 
 On a program page, *What the host runtimes measure* (for a row that runs)
@@ -374,9 +411,11 @@ fails, and then no time is shown; with `--run-reps 0`,
 that nothing was timed). Commands are shown as a shell would need them:
 each real argument quoted where it has to be, placeholders (`CC`,
 `LEVEL`, `UNIT`, `-IDIR` for each include directory, ...) as they are. A library with no
-`main` is run through a driver of ours (`repo_srcs`): the page links the
-driver and says what it calls and how many times (`driver_calls`, which
-every such row must have; `collect.py` refuses one without it). These
+`main` is run through a driver of ours: a library workload's
+(`bench`, `bench/libs/`), whose calls `generate.py` describes, or one in
+`repo_srcs`, whose row says what it calls and how many times
+(`driver_calls`, which every such row must have; `collect.py` refuses
+one without it). The page links the driver and says what it calls. These
 come from the results file: `collect.py` records the build and run of
 each row that reached its build (`build`; a row with missing inputs or a
 failed generation step has none) with no host path (files as this
@@ -460,9 +499,10 @@ absence of, its recorded `reps`; a
 missing or negative `warmup` is said to be so); for a workload whose
 expected value it recorded (`check: recorded`), that the value was taken
 from the first run of the measured recipe, which passed the other output checks, and
-the later runs had to match it; for the Lua workloads, that startup code
-named by `LUA_INIT_5_4` or `LUA_INIT` would run in each timed process and
-is not checked; a fingerprint
+the later runs had to match it; for the Lua workloads, that bench/run.py
+removes the startup code variables `LUA_INIT_5_4` and `LUA_INIT` and
+records that (`protocol.unset_env`), a file that does not record it may
+have run such code, and its Lua runtimes are not compared; a fingerprint
 that is not a SHA-256 counts as missing; and include directories or headers its
 CFLAGS add are named, as the fingerprints do not cover them. `bench/expected.tsv`, which the runs' outputs are checked
 against for the warm-up and timed runs (all but a first run of the
@@ -547,44 +587,53 @@ banner image and the licence texts of *Look*) and `results.json`.
 Small third-party programs and libraries under permissive licences,
 recognisable code that lean-cc's current slice can be measured on. Each
 record is pinned to a git commit or a release tag, fetched by checksum,
-never vendored, and has its licence and evidence in `tests/MANIFEST`. The
-rows with a driver of ours (`scripts/tracker/packages/crypto/`,
-`scripts/tracker/packages/zlib-adler32/`, Apache-2.0, written from the
-libraries' headers, nothing copied) are linked and run. Each driver
-checks the library against the published test vectors of its algorithm
-(or, for ROT-13, an expectation computed independently), exits 1 on a
-mismatch, and prints its results with `putchar` alone, so
-that the driver is inside lean-cc's intake and does not hide the
-library's own result. The drivers assume ASCII character constants and
+never vendored, and has its licence and evidence in `tests/MANIFEST`.
+
+The nineteen library rows that lean-cc compiles are benchmark rows
+(`bench` in `programs.toml`): each is the build of the library workload
+of its name (docs/BENCHMARKS.md, *Libraries*), the library's sources and
+a driver of ours, `bench/libs/<row>.c` (Apache-2.0, written from the
+libraries' headers and the published test vectors, nothing copied). The
+row is linked and run like any other, its output compared with gcc's,
+and its runtime is measured under the benchmark protocol, so the index's
+runtime columns show it from the committed results (*Benchmark
+results*). Each driver checks the library against the
+published test vectors of its algorithm (or, for ROT-13 and
+branchless-utf8's errors, expectations computed independently), exits 1
+on a mismatch, then runs the library over a 64 KiB buffer (the workload's
+`BENCH_PASSES` times). The drivers assume ASCII character constants and
 the repository's x86-64 target (docs/PROFILE.md):
 
 | Rows | Record | Licence | Driver checks |
 |---|---|---|---|
-| `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | `[b-con-crypto]` (Brad Conte's crypto-algorithms) | public domain | the empty message and "abc" (RFC 1321, FIPS 180-4, RFC 1319), and 1000 bytes fed one at a time against fed whole |
-| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's two common examples; RFC 4648's six nonempty "foobar" prefixes, encoded and decoded; ROT-13 twice over both alphabets |
-| `wjcrypt-aes` | `[wjcryptlib]` | Unlicense | FIPS 197 (2001) appendix C, the 128-, 192- and 256-bit keys, encrypted and decrypted |
-| `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia", and a 100000-byte input whole, in pieces, and in two halves combined |
+| `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | `[b-con-crypto]` (Brad Conte's crypto-algorithms) | public domain | the empty message and "abc" (RFC 1321, NIST's SHA examples for FIPS 180-4, RFC 1319), and 1000 bytes fed one at a time against fed whole |
+| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's three common examples; RFC 4648's six nonempty "foobar" prefixes, encoded and decoded; ROT-13 of "Hello, World!", twice, and of the alphabet and digits |
+| `bcon-aes`, `bcon-blowfish` | `[b-con-crypto]` | public domain | FIPS 197 appendix C (128-, 192- and 256-bit keys), encrypted and decrypted; three of Eric Young's Blowfish vectors, encrypted and decrypted |
+| `wjcrypt-aes`, `wjcrypt-aes-modes` | `[wjcryptlib]` | Unlicense | FIPS 197 appendix C, encrypted and decrypted; NIST SP 800-38A's AES-128 CBC and OFB examples' first block, and CTR in pieces against whole and inverted |
+| `wjcrypt-md5`, `wjcrypt-rc4`, `wjcrypt-sha256`, `wjcrypt-sha512` | `[wjcryptlib]` | Unlicense | the empty message and "abc", and 1000 bytes fed one at a time against the one-call digest; RC4's three common examples |
+| `tiny-aes` | `[tiny-aes]` | Unlicense | FIPS 197 C.1 (ECB, and decrypted), NIST SP 800-38A's AES-128 CBC and CTR examples' first block |
+| `amosnier-sha256` | `[sha-2]` | Unlicense OR 0BSD | the empty message and "abc", and 1000 bytes written one at a time against the one-call digest |
+| `branchless-utf8` | `[branchless-utf8]` (header only) | Unlicense | one character of each length decoded, an overlong encoding and a surrogate half refused |
+| `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia" and of nothing, the buffer's halves combined against the whole, and the buffer fed in pieces of 1 to 5,553 bytes (across the 5,552-byte reduction block) |
 
 The other rows are compiled only (they have no driver, so they are not
 linked or run): a backlog of real code, each row that lean-cc does not
-take yet shown on the index with what blocks it. Some of them compile
-already (WjCryptLib's MD5, RC4, SHA-256 and SHA-512, `branchless-utf8`
-and amosnier's SHA-256, say): being compiled only is the row's
-configuration, not a refusal. They are the rest of `[b-con-crypto]` (AES, Blowfish, DES) and of `[wjcryptlib]`
-(the AES modes, MD5, RC4, SHA-1, SHA-256, SHA-512), and `[siphash]`
-(SipHash and HalfSipHash), `[blake2]` (BLAKE2b and BLAKE2s, `ref/`),
-`[monocypher]`, `[tiny-aes]`, `[tiny-regex]`, `[heatshrink]`, `[jsmn]`
-and `[branchless-utf8]` (header-only, each through a one-line unit of ours
-that includes the header) and `[sha-2]`. When an unblocker lands, re-survey
-the backlog: give each row that now compiles a driver (with its
-algorithm's test vectors), so that it is linked and run too. The
-candidates surveyed and left out: Sebastiano Vigna's xoshiro generators
+take yet shown on the index with what blocks it. They are DES from
+`[b-con-crypto]`, SHA-1 from `[wjcryptlib]`, `[siphash]` (SipHash and
+HalfSipHash), `[blake2]` (BLAKE2b and BLAKE2s, `ref/`), `[monocypher]`,
+`[tiny-regex]`, `[heatshrink]` and `[jsmn]` (header-only, through a
+one-line unit of ours that includes the header). When an unblocker
+lands, re-survey the backlog: give each row that now compiles a driver
+in `bench/libs/` (with its algorithm's test vectors) and a library
+workload, so that it is linked, run and timed too. The candidates
+surveyed and left out: Sebastiano Vigna's xoshiro generators
 (prng.di.unimi.it publishes no pinned revision) and TheAlgorithms/C,
 whose files in the survey that lean-cc took were functions without a
 program.
 
-These records are fetched only by the tracker workflow and local collect
-runs, as the packages' are.
+The library rows' records are `kind: bench` (the benchmark inputs, which
+`bench/fetch.sh` fetches with the rest); the others are fetched only by the
+tracker workflow and local collect runs, as the packages' are.
 
 A row may have a generation step (`gen` in `programs.toml`): a script of
 ours that `collect.py` runs once per collection, when it reaches that row
@@ -623,7 +672,7 @@ code with its message, or, for a unit refused without a code, the
 synthetic `refused without a diagnostic code` (under `unclassified`;
 it has no diagnostic, so its count is 0 and the programs it lists are
 what it records); with quoted identifiers masked (`the function '…'
-has a variadic definition`), so the same refusal in different functions is one row; two
+is a variadic definition without a prototype`), so the same refusal in different functions is one row; two
 messages that mask alike but go to different unblockers (`__builtin_floor`
 and `__builtin_floorl` in the frontend's `unsupported.builtin` of earlier
 pins, where the second goes to `frontend`) are separate rows.
@@ -725,7 +774,7 @@ current rules, so an old diagnostic may land in another unblocker.
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones (the slice counts every argument but an unqualified `float` or `double` as INTEGER, `Slice.sseTy`, one of a type outside the slice, such as a structure or a `long double`, included, so 22 INTEGER arguments and a trailing `long double` get both `slice.call` and `slice.type`), is `slice.call`, under `unclassified` since `bounds` was retired (#755 PR 3; the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` counts against the eight SSE ones (since S2b2b) and is no longer refused by its type (since #868), so 22 INTEGER arguments and a trailing `double` are accepted, and 23 INTEGER arguments and a trailing `double` get `slice.call` alone; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a structure or `long double` trailing argument is `slice.type`, under `aggregates` or `unsupported` (as everywhere) by its type. The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `abi-domain` (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). Variadic definitions are in the slice since varargs-defs PR 1a; one without a prototype gets `slice.function`'s "is a variadic definition without a prototype", which goes to `functions`, and the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`) get `slice.expr`, which goes to `varargs-defs`. A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones (the slice counts every argument but a `float` or `double`, with or without the slice's qualifiers, as INTEGER, `Slice.sseTy` through `QualType.flt?`, one of a type outside the slice, such as a structure or a `long double`, included, so 22 INTEGER arguments and a trailing `long double` get both `slice.call` and `slice.type`), is `slice.call`, under `unclassified` since `bounds` was retired (#755 PR 3; the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` counts against the eight SSE ones (since S2b2b) and is no longer refused by its type (since #868), so 22 INTEGER arguments and a trailing `double` are accepted, and 23 INTEGER arguments and a trailing `double` get `slice.call` alone; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a structure or `long double` trailing argument is `slice.type`, under `aggregates` or `unsupported` (as everywhere) by its type. The messages are this revision's: a results file collected before it (whose variadic definitions were `slice.function`'s "has a variadic definition" and `slice.abi`'s "is variadic", whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
 A diagnostic whose quoted type names more than one restricted feature
 (`pointer to volatile __int128`, `aligned(16) float`, `array of array of
 an enumerated type`) counts under each of their unblockers: a rule marked
@@ -762,11 +811,13 @@ option for its construct (`-fvisibility=protected` for `pic`,
 are built by a second row as well, without the option: `isqrt-fp` and
 `crc32-g3` are the demos, and the `isqrt` and `crc32` rows, which
 lean-cc compiles, can carry sample theorems (`theorem-ast.py` takes
-a `record = "repo"` classic only without `defs`). `trace.c`
-(`varargs-defs`) is a library unit, compiled with `-c` and neither linked
-nor run: a variadic definition that reads its arguments needs a
-`va_list` object, which lean-cc refuses for another reason, so it
-defines a variadic function that ignores them. The test's strict syntax check
+a `record = "repo"` classic only without `defs`). `trace.c`, a library
+unit compiled with `-c` and neither linked nor run, was the
+`varargs-defs` demo, a variadic function that ignores its arguments;
+since varargs-defs PR 1a lean-cc compiles it, and it stays a library
+row; `trace-va.c`, a new admitted executable fixture that calls such a
+hook with trailing arguments, is among the programs the test runs. `vsum.c`, which reads its arguments by `va_arg`, is the
+demo now. The test's strict syntax check
 (`-std=c17 -pedantic-errors`) leaves out the demos whose construct is a
 GNU extension (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,
 `fact128.c`, `defaults.c`, `wrap.c`, `packet.c`); `bufsize.c` and
@@ -932,18 +983,30 @@ program has:
   name);
 * **its statements** (`Spec.lean`): the C theorem, that for every choice
   of options of the units (`Common.UnitOpts`: C17, distinct unit tags) the
-  link is well formed, the world fits it (`Common.WorldFits`: `putchar`
-  only, no `stdin`, `int main(void)` defined once, and a link whose
-  startup the proofs construct, `Common.StartupClass`), the fact is not
+  link is well formed, the world fits it (`Common.WorldFits`: the
+  output functions `putchar`, `printf`, `puts` and `fputs` only, with
+  glibc's types, `Common.LibFits`, and in a world with `fputs` glibc's
+  object `stdout`, which the units declare and do not define; no
+  `stdin`, `int main(void)` defined once, and a link whose startup the
+  proofs construct, `Common.StartupClass`, an object no unit defines
+  being the environment's), the fact is not
   vacuous (`Common.Realizable`: some execution calls `main` in and
   returns with no failed output call), and in the open semantics of the
   units (`C.openLTS`), from every initial state whose symbol addresses
   `syms` are the startup memory's (`Common.SymsAt`), in the world's
-  environment (`Common.envOf`: `putchar`'s contract, every other function
-  unconstrained, and a hosted program's top-level caller that calls in
-  only at `main`'s address, `Libc.hostedTopAt`;
-  `VerifiedCCSpec/C/Libc.lean`, trusted), no execution has undefined
-  behaviour, every library call is to `putchar` (`Common.CallsOK`), and
+  environment (`Common.envOf`: the contracts of the functions the world
+  lists, every other function unconstrained, and a hosted program's
+  top-level caller that calls in only at `main`'s address,
+  `Libc.hostedTopAt`, or with `fputs` `Libc.hostedTopS`, which also
+  writes no byte of `stdout`, and for a program that may expose a block,
+  `Common.Exposes`, `Libc.noEntryAlloc` of it, whose call in allocates
+  nothing, from a startup that leaves room for the exposures,
+  `Common.StartHeadroom`; `VerifiedCCSpec/C/Libc.lean` and
+  `VerifiedCCSpec/C/Libc/Stdio.lean`, trusted), no execution has undefined
+  behaviour, every library call is to a function the world lists, with
+  the conditions its contract cannot see (`Common.CallsOK`: argument
+  types compatible with glibc's, `printf`'s promoted to its conversions',
+  no volatile string, a rendering of at most `INT_MAX` bytes), and
   every behaviour `Common.Says` the fact: the bytes the responses of the
   output calls wrote to `stdout` (`Common.written`, cut at the first
   response that reports an error, `Common.OutFailed`) have the property
@@ -1009,7 +1072,9 @@ program has:
   returned; `exit`'s flush may instead block after `main` returns, and
   the trace then ends at the return with no `.exit`; whether the
   process ends, the theorems do not say), and makes only operations the environment may
-  make (`Mem.EnvOps`: it starts no thread, among others); foreign code
+  make (`Mem.EnvOps`: it starts no thread, among others), and, for a
+  program that may expose a block, announces no storage before `main`
+  (`Libc.noEntryAlloc`); foreign code
   that runs inside a call of `putchar` (a signal handler, a stream with
   user callbacks) adds no operation the model lists to the call's own
   (no access to modeled memory, no input or output), enters no unit,
@@ -1025,7 +1090,21 @@ program has:
   startup or in `exit`'s processing, its handlers and its flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets
   the environment idle in one for ever, a behaviour the fact allows); the program is called
-  in at `main`'s address, which `SymsAt` ties to `main`'s block;
+  in at `main`'s address, which `SymsAt` ties to `main`'s block. The
+  stdio contracts (`printf` with the formats of `Libc.Fmt.parse`: the
+  conversions `%d %ld %u %lu %s %c` with an optional width and `%%`,
+  literal ASCII otherwise; `puts`; `fputs` to `stdout`) inherit these
+  premises, and add: each call returns, after at most finitely many
+  partial responses (`envStep`s), each writing at least one byte, and
+  the reads a call makes are reported with its next output or with its
+  return; the strings a call reads are bounded by the block its pointer
+  designates, not the member; a format outside the subset, a `%s`
+  string not designated by its pointer, or an `fputs` stream other than
+  `stdout`'s value is a call the theorem shows the program does not
+  make; and in a world with `fputs`, the units may read the object
+  `stdout`, which then holds the library's own open stream of byte or no
+  orientation, whose control object the units do not use, and whose
+  buffer is not modeled memory;
 * **its proofs**: the full description first, `Common.Outcome {}` of the
   program's whole output (fib's `c_run` and `machine_run`: the run, the
   call in, a segment of calls of `putchar` whose pieces are the output's
@@ -1087,8 +1166,8 @@ row's `file` whose value is, as written, the generic statement of its
 place applied to the row's unit, its world and a fact, the same for both
 (`Common.CSpecOf [M.program] W FACT`, then `Common.MachineSpecOf …`
 with the same arguments, `TrackerTheorems/Statements.lean`: those,
-`Common`, the contracts, the world and the fact are what a reader
-trusts), with `program` the row's `ast` module's and `W` the row's `world`
+`Common`, `TrackerTheorems/Exposes.lean`, the contracts, the world and
+the fact are what a reader trusts), with `program` the row's `ast` module's and `W` the row's `world`
 module's `world` (or `{}`), whose start is `.main` and whose `libc` is
 the row's (that it fits the unit, `Common.WorldFits`, is a conjunct the
 proof proves); FACT is `Common.Says W (Common.Piece SEP K S)` or
@@ -1112,8 +1191,8 @@ row, none a FAIL, and its log must hold exactly the verdict owed to each
 (program, statement), a PASS or a SKIP. A row with no proofs named yet
 (a draft) has every check but the proofs' own: its statements, its math
 module's closure and fact, and the world's parts `WorldFits` decides
-without the unit (`putchar` the only function of its `libc`, and no
-`stdin`); whether the unit defines a fitting `main` is left to the proof.
+without the unit (its `libc` among `putchar`, `printf`, `puts` and
+`fputs`, and no `stdin`); whether the unit defines a fitting `main` is left to the proof.
 What needs no Lean (that a row with proofs names `math` and `fact`, that
 its programs.toml row is linked and run, and its `libc`) is checked
 first; the math module's closure and the statement and proof checks run
@@ -1148,12 +1227,18 @@ trigger. A failed or cancelled CI run triggers no build; a tracker run
 for an earlier, successful CI run may still publish its own revision
 afterwards. A run publishes only its own revision, and only if its final
 check passes: the `newer` check. Main need not still be at the revision.
-Hosted CI on `main` takes longer (30 to 75 minutes) than the usual gap
-between merges, so the earlier rule, which published only `main`'s
-current head, published nothing for a day (2026-12-17 to 18): every CI
-run finished after the next merge. The page usually lags `main` by about
-one CI run (more after a cold build, or when a pending deploy job is
-replaced; below).
+Hosted CI on `main` took longer (30 to 75 minutes in December 2026) than
+the usual gap between merges, so the earlier rule, which published only
+`main`'s current head, published nothing for a day (2026-12-17 to 18):
+every CI run finished after the next merge. Since ledger 200 CI should
+take about ten minutes; a tracker build takes about an hour, and builds
+run one at a time (below). So a revision may wait for the rest of the
+running build, then take about an hour to build, then wait to deploy:
+roughly one to two hours behind `main` (an estimate), more after a cold
+build. When a pending build is replaced by an older revision's and no
+further CI run passes, the page stays at that revision until the next
+green CI run or a manual run, whichever revisions the remaining `newer`
+checks let publish.
 
 The `newer` check reads, through the API (`gh api`), validating in jq,
 before the shell sees them, the answers that decide its verdict (a
@@ -1209,9 +1294,18 @@ raw JSON through jq, as `gh --jq` does, and logs the endpoints called):
 in a first job, so that a run for a revision not on `main` builds
 nothing; after generating, before the upload; in a `ready` job after the
 upload, outside the deploy group (below); and last inside the deploy job,
-immediately before `deploy-pages`. Builds are grouped by revision: a
-newer run of the same revision cancels an older one, and no run cancels
-another revision's build.
+immediately before `deploy-pages`. Builds run one at a time, in one
+concurrency group whatever the revision (`cancel-in-progress: false`): the
+group never cancels a running build (a manual cancellation or the build's
+240-minute timeout still can), and GitHub keeps one pending build, the
+one that entered the group last (usually, not always, the latest revision
+CI passed: a delayed run of an older revision can replace a newer one),
+cancelling the one it replaces. A cancelled pending build has passed only
+the first `newer` check (job `current`) and never reaches the later ones;
+those decide which of the builds that run may publish. So the builds that follow a series of green CI runs do not
+pile up side by side on the shared runners. The group applies to runs of
+this version of the workflow; a build already running under the earlier
+per-revision groups finishes beside it.
 
 Why the page can only move forward. Deploy jobs are serialised: all of
 them are in one concurrency group (`pages`, `cancel-in-progress: false`),
@@ -1273,8 +1367,10 @@ this runner installs elan itself), under CI's key, which names the pinned
 container image (`docs/TOOLCHAIN.md`). Lake links lean-cc against the
 pinned Lean release's own glibc (its `lib/glibc`), not the image's, so the
 cached lean-cc needs no newer glibc at run time than the runner's. When CI
-has saved the cache for that commit (after a successful CI run), `lake
-build lean-cc` rebuilds nothing. Otherwise (a manual run on a
+has saved a cache under that key (CI saves it straight after its build,
+and a CI-triggered tracker run follows a successful CI run), `lake build lean-cc`
+usually rebuilds nothing; Lake rebuilds whatever is out of date, for
+example after a change to a C input the key does not hash. Otherwise (a manual run on a
 commit CI has not built, or after the cache was evicted) it restores the
 newest cache of the same image, toolchain and manifest, or none, and
 builds what that lacks on the hosted runner, up to the whole compiler; the

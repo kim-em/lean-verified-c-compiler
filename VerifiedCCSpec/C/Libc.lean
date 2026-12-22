@@ -24,6 +24,9 @@ definitions as part of their statements.
   `fm`, which is a parameter: a statement that installs it ties `fm` to
   `main`'s block (5.1.2.2.1p1: the function called at program startup is
   named `main`).
+* `noEntryAlloc T`, the caller `T` with no allocation in its call in,
+  for the programs whose sample theorems reserve address space for an
+  exposure (docs/design/TRACKER-THEOREMS.md, section 3.5).
 -/
 
 namespace VerifiedCC.C.Libc
@@ -265,5 +268,50 @@ either wait. -/
 def hostedTopAt (fm : Nat) (log : List Event) (V₀ V : SharedView) : Event → Prop
   | .callIn fa args ops lo top => fa = fm ∧ hostedTop log V₀ V (.callIn fa args ops lo top)
   | ev => hostedTop log V₀ V ev
+
+/-- No operation of `ops` is an allocation (`EnvOp.alloc`): the
+environment announces no storage. -/
+def NoAllocs (ops : List EnvOp) : Prop := ∀ op ∈ ops, ∀ a n, op ≠ .alloc a n
+
+/-- **A top-level caller whose call in allocates nothing**: the caller
+`T` (`hostedTopAt fm`, or `hostedTopS fm so`), with no `EnvOp.alloc` in
+the operations of a call in (`NoAllocs`); its other responses (the
+`.exit` after the return, with whatever operations `T` admits there) are
+`T`'s.
+
+*Why* (docs/design/TRACKER-THEOREMS.md, section 3.5): a block the units
+allocate after the entry (an automatic object of `main`) has no address
+until a step reveals it (its exposure at a call, `Mem.Reveal.fresh`, or a
+conversion of a pointer into it to an integer, among others), and an
+allocation of the environment's keeps a bounded placement only of the
+blocks that exist when it is made, and only when they had one
+(`Mem.KeepsBound`). So an allocation
+in the call in could take the address-space interval that such a reveal
+needs later, which is then undefined (`Step.callUB` at a call of the
+environment, `Step.exprUB` at a conversion). A sample theorem whose
+program may expose a block (`TrackerTheorems.Common.Exposes`) quantifies
+over startups that leave such an interval
+(`TrackerTheorems.Common.Headroom`), with this caller, so that the call in
+cannot take it.
+
+*Premise on the environment.* The startup announces no storage to the
+units before `main` (no `EnvOp.alloc` in the call in). This is an
+assumption about the modelled hosted startup, not a fact proved of
+glibc: the storage the units can reach at startup is taken to be the
+startup memory's (a library object a unit names, as `stdout`,
+`C.InitBlock.objEnv`, or the environment's other static storage,
+`C.EnvStatic`), and foreign code run before `main` (glibc's startup,
+or a hook) to make only responses this contract admits. Foreign code
+that announces storage before `main` (a constructor that allocates a
+buffer and stores its address in an object a unit can read) is outside
+this contract, so the guarantee ends there: the contract rejects the
+response, which is then the environment's violation when it also has
+the shape `main`'s definition reads and admissible operations
+(`CallInShape`, `EnvViolation`, as for any caller). C17 5.1.2.2.1 says nothing of this: it is a premise on
+the supported startup, not a property of every hosted implementation. -/
+def noEntryAlloc (T : List Event → SharedView → SharedView → Event → Prop) (log : List Event)
+    (V₀ V : SharedView) : Event → Prop
+  | .callIn fa args ops lo top => T log V₀ V (.callIn fa args ops lo top) ∧ NoAllocs ops
+  | ev => T log V₀ V ev
 
 end VerifiedCC.C.Libc

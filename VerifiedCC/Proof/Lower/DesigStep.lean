@@ -1,0 +1,519 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.Rel
+import VerifiedCC.Proof.Lower.DesigState
+import VerifiedCC.Proof.Lower.PathTypedStep
+
+/-!
+# The designation invariant's memory facts along every C step
+
+The memory grows by blocks with no volatile bit along every C step
+(`memGrow_step`), so D1 (`VolDeclOK`), the symbols' block types
+(`GlobalTys`) and the scopes' and activations' blocks (`StateLocals`)
+hold along it (`volDeclOK_step`, `globalTys_step`, `volSyms_step`, `stateLocals_step`).
+`InvAt.step` (`SimEnv.lean`) builds `InvAt`'s fields `vdecl`,
+`globalTys` and `locals` from them.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+
+/-- **The objects of the units' definitions have no volatile bit** (a
+fact of the intake, `objsNoVol_of_lower`): the declared types of the
+parameters and automatic objects of every definition (`TyNoVol`), so that allocating them adds no volatile bit
+(`allocLocals_grow`, `bindParams_grow`); and their bodies have
+`PathTyped`'s facts (`BodiesPT`, from `Admit.paths`), so that C's steps
+keep `InvAt.paths` (`statePT_step`). -/
+structure ObjsNoVol (ps : List Program) [Profiles ps] : Prop where
+  objs : ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
+    ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, C.TyNoVol ((srcL ps).comps u) v.type
+  paths : BodiesPT (srcL ps)
+
+theorem ObjsNoVol.locals {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
+    ∀ x lv, a.localVar x = some lv → C.TyNoVol ((srcL ps).comps a.unit) lv.type := by
+  intro x lv hlv
+  obtain ⟨sym, hd⟩ := ha
+  exact h.objs _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
+
+theorem ObjsNoVol.params {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {u sym d body}
+    (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∀ p ∈ body.params.toList, C.TyNoVol ((srcL ps).comps u) p.var.type :=
+  fun p hp => h.objs _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
+
+variable {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event}
+
+/-- A call in's arguments keep the memory invariant. -/
+theorem inArgs_pres {L : C.Linked} {m m' : C.Mem} {u d body args vs dest} (h : C.InArgs L m u d body args m' vs dest) :
+    CStep.Pres m m' := by
+  cases h with
+  | scalar _ h => exact CStep.ofAbiList_pres h
+  | mem _ ha _ _ _ _ _ _ h => exact (CStep.ofAbi_pres ha).trans (CStep.ofAbiList_pres h)
+
+/-- The memory invariant of a state's memory, from the progress invariant. -/
+theorem minv_of_sinv {fl vo : Bool} {L : C.Linked} : ∀ {s : C.State} {m : C.Mem}, Progress.SInvAt fl vo L s → memOf s = some m → C.MInv m
+  | .stmt .., _, h, hm | .expr .., _, h, hm | .ret .., _, h, hm => by cases hm; exact h.1.1
+  | .wait .., _, h, hm => by cases hm; exact h.1
+  | .emit _ s, _, h, hm => minv_of_sinv (s := s) h hm
+  | .wrong, _, _, hm | .envWrong, _, _, hm | .halted, _, _, hm | .trapped, _, _, hm => by cases hm
+
+/-- **A variadic entry's two areas** (`CallStep.internalVa`): allocating
+the register save area and the overflow area, untyped, and installing a
+layout in them grow the memory by blocks with no volatile bit. -/
+theorem vaEntry_grow {m : C.Mem} {osz : Nat} {R O : C.BlockId} {lay : List C.VaSlot} (hw : C.MInv m)
+    (hc : ∃ pl, C.Mem.Consistent ((m.alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16
+      .untyped (.object true) .unit false).1 pl) :
+    TyGrow m (((m.alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true)
+        .unit false).1.vaInstall R O lay) ∧
+      NVBack m (((m.alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped
+        (.object true) .unit false).1.vaInstall R O lay) ∧
+      LocalNoVol (((m.alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped
+        (.object true) .unit false).1.vaInstall R O lay) (m.alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).2 ∧
+      LocalNoVol (((m.alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped
+        (.object true) .unit false).1.vaInstall R O lay)
+        ((m.alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true) .unit
+          false).2 := by
+  obtain ⟨pl, hpl⟩ := hc
+  have hn₁ : (m.alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.blocks (m.next + 1) = none := by
+    simp only [alloc_blocks, Nat.succ_ne_self, ↓reduceIte]; exact hw.bounded _ (Nat.le_succ _)
+  have hw₁ := (alloc_pres ⟨pl, consistent_alloc_back hn₁ hpl⟩ hw).1
+  have hk := TyKeep.vaInstall R O lay
+    ((m.alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true) .unit false).1
+  have hb₂ := nvBack_alloc (m.alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1 (n := osz) (al := 16)
+    (t := .untyped) (.object true) .unit false trivial
+  exact ⟨(tyGrow_alloc hw _ _ _ _ _ _).trans ((tyGrow_alloc hw₁ _ _ _ _ _ _).trans hk.grow),
+    (nvBack_alloc m (t := .untyped) _ _ _ trivial).trans (hb₂.trans hk.nvBack),
+    ((localNoVol_alloc m (t := .untyped) _ _ _ trivial).back hb₂).back hk.nvBack,
+    (localNoVol_alloc _ (t := .untyped) _ _ _ trivial).back hk.nvBack⟩
+
+theorem localNoVolAt_append_pair {m : C.Mem} {bs : List C.BlockId} {R O : C.BlockId} (h : LocalNoVolAt m bs)
+    (hR : LocalNoVol m R) (hO : LocalNoVol m O) : LocalNoVolAt m (bs ++ [R, O]) := fun b hb => by
+  rcases List.mem_append.1 hb with hb | hb
+  · exact h b hb
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl
+    · exact hR
+    · exact hO
+
+/-- **Every step of the C semantics grows the memory by blocks with no
+volatile bit** (`TyGrow`, `NVBack`, DesigMem.lean):
+the other operations keep each block's declared type and size. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem memGrow_step (hV : ObjsNoVol ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s) :
+    ∀ m', memOf s' = some m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' := by
+  have hw : ∀ m, memOf s = some m → C.MInv m := fun _ hm => minv_of_sinv hinv.sinv hm
+  have kp : ∀ {m m'}, memOf s = some m → TyKeep m m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' :=
+    fun hm hk => ⟨_, hm, hk.grow, hk.nvBack⟩
+  intro m' hm'
+  cases h with
+  | nullEnd => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | block hal =>
+    cases hm'; obtain ⟨h₁, h₂, -⟩ := allocLocals_grow hal (hV.locals hinv.acts.1) (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
+  | initZero _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
+  | initString _ _ _ _ _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
+  | initZeroBF _ _ hw' => cases hm'; exact kp rfl (TyKeep.bfWrite hw')
+  | initBFV _ _ hw' => cases hm'; exact kp rfl (TyKeep.bfWrite hw')
+  | initBFIndet _ _ _ hw' => cases hm'; exact kp rfl (TyKeep.bfWrite hw')
+  | initZeroVol _ _ _ _ hb _ _ _ hr => cases hm'; exact kp rfl ((TyKeep.setBytes hb _ _).trans (TyKeep.reveal hr))
+  | initAgg _ _ _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
+  | breakS => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | continueS => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | exprStep _ _ hr => cases hm'; exact kp rfl (TyKeep.red hr)
+  | vol _ hpl hv =>
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+    · exact ((sePre_pos hp hpl).no_vol hv).elim
+  | volRMW _ hpl hv =>
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+    · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
+  | atomic _ hpl _ ha =>
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomic ha).elim
+  | atomicVol _ hpl hv =>
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
+  | call _ hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      cases hm'; obtain ⟨h₁, h₂, -⟩ := bindParams_grow hb (hV.params hdef) (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
+    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb _ _ hc =>
+      cases hm'
+      obtain ⟨h₁, h₂, -, hw'⟩ := bindParams_grow hb (hV.params hdef) (hw _ rfl)
+      obtain ⟨h₃, h₄, -, -⟩ := vaEntry_grow hw' hc
+      exact ⟨_, rfl, h₁.trans h₃, h₂.trans h₄⟩
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
+      cases hm'; exact kp rfl (((TyKeep.toAbiList ht).trans (TyKeep.exposeClosure hx)).trans (TyKeep.of_blocks rfl))
+  | initV _ _ hi => cases hm'; exact kp rfl (TyKeep.initialise hi)
+  | initNullptr _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initialise hi)
+  | initIndet _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
+  | initAggV _ _ _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initAgg hi)
+  | initVol _ hv =>
+    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
+    rw [hc.2] at hv; cases hv
+  | retInternal => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
+  | retOut _ _ hr hx =>
+    cases hm'; exact kp rfl ((((TyKeep.toAbiRet hr).trans (TyKeep.freeAll _ _)).trans (TyKeep.exposeClosure hx)).trans (TyKeep.of_blocks rfl))
+  | extRet _ hops hv _ =>
+    cases hm'
+    obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl)
+    exact ⟨_, rfl, h₁.trans (TyKeep.ofAbiRet hv).grow, h₂.trans (TyKeep.ofAbiRet hv).nvBack⟩
+  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
+    obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
+    cases hm'
+    obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl)
+    have hk := TyKeep.inArgs hv
+    obtain ⟨h₃, h₄, -⟩ := bindParams_grow hb (hV.params hdef)
+      (inArgs_pres hv ((envOps_pres hops) (hw _ rfl)).1).1
+    exact ⟨_, rfl, (h₁.trans hk.grow).trans h₃, (h₂.trans hk.nvBack).trans h₄⟩
+  | envStep _ hops => cases hm'; obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
+  | emitCons | emitNil => exact kp hm' (TyKeep.refl _)
+  | gotoLeave => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | vlaFreeS =>
+    obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
+    simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    exact hc.elim
+  | alloca _ hb _ hpl =>
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    · exact absurd rfl (plugRet_pos (fun h => sePre_pos hp h) hpl).not_builtinOp
+  | gotoS _ _ _ hen | switchV _ hen | gotoInS _ _ _ hen =>
+    cases hm'
+    obtain ⟨h₁, h₂, -⟩ := enter_grow hen (hV.locals hinv.acts.1) (hw _ rfl)
+    exact ⟨_, rfl, h₁, h₂⟩
+  | stmtExprS _ _ hal =>
+    cases hm'; obtain ⟨h₁, h₂, -⟩ := allocLocals_grow hal (hV.locals hinv.acts.1) (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
+  | stmtExprVal | stmtExprLoc | stmtExprVoid | gotoInLeave => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | asmEnter | asmS0 | asmRet | asmStep =>
+    have hs := hinv.sinv
+    first
+      | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
+  | _ => first | (cases hm'; done) | (cases hm'; exact kp rfl (TyKeep.refl _)) |
+    (split at hm' <;> (cases hm'; exact kp rfl (TyKeep.refl _)))
+
+/-- **D1 along every C step.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem volDeclOK_step (hV : ObjsNoVol ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s)
+    (hd : ∀ m, memOf s = some m → VolDeclOK m) : ∀ m, memOf s' = some m → VolDeclOK m := fun _ hm' => by
+  obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
+  exact (hd m hm).back hk
+
+/-- **The symbols' blocks' types along every C step.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem globalTys_step (hV : ObjsNoVol ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s)
+    (hg : ∀ m, memOf s = some m → GlobalTys (srcL ps) m) : ∀ m, memOf s' = some m → GlobalTys (srcL ps) m := fun _ hm' => by
+  obtain ⟨m, hm, hk, -⟩ := memGrow_step hV h hinv _ hm'
+  exact (hg m hm).grow hk
+
+/-- **`VolSyms` along every C step** (c-2a-ii settled item 30). -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem volSyms_step (hV : ObjsNoVol ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s)
+    (hg : ∀ m, memOf s = some m → VolSyms (srcL ps) m) : ∀ m, memOf s' = some m → VolSyms (srcL ps) m := fun _ hm' => by
+  obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
+  exact (hg m hm).back hk
+
+/-! ### The scopes and activations along every step (`StateLocals`) -/
+
+/-- The blocks `StateLocals` lists of a state. -/
+def stLocals : C.State → List C.BlockId
+  | .stmt _ k _ stk _ | .ret _ k _ stk _ => k.scopes ++ contInits k ++ stkLocals stk
+  | .expr _ c k _ stk _ => ecInits c ++ k.scopes ++ contInits k ++ stkLocals stk
+  | .wait stk _ => stkLocals stk
+  | .emit _ s => stLocals s
+  | _ => []
+
+/-- The activations of a state. -/
+def stActs : C.State → List C.Act
+  | .stmt _ _ a stk _ | .ret _ _ a stk _ | .expr _ _ _ a stk _ => a :: stk.map frameAct
+  | .wait stk _ => stk.map frameAct
+  | .emit _ s => stActs s
+  | _ => []
+
+/-- A block `StateLocals` covers: listed, or named by an activation. -/
+def Known (s : C.State) (b : C.BlockId) : Prop := b ∈ stLocals s ∨ ∃ a ∈ stActs s, ∃ x, a.locals x = some b
+
+set_option linter.unusedSimpArgs false in
+theorem stateLocals_iff : ∀ {s : C.State},
+    StateLocals s ↔ ∀ m, memOf s = some m → ∀ b, Known s b → LocalNoVol m b
+  | .stmt .. | .ret .. | .expr .. | .wait .. => by
+    simp only [StateLocals, memOf, Known, stLocals, stActs, LocalNoVolAt, ActNoVol, Option.some.injEq, forall_eq',
+      List.mem_cons, List.mem_map, forall_eq_or_imp, forall_exists_index, and_imp]
+    constructor
+    · rintro ⟨h₁, h₂⟩ b (hb | ⟨a, ha, x, hx⟩)
+      · exact h₁ b hb
+      · first
+          | (rcases ha with rfl | ⟨f, hf, rfl⟩
+             · exact h₂.1 x b hx
+             · exact h₂.2 f hf x b hx)
+          | (obtain ⟨f, hf, rfl⟩ := ha; exact h₂ f hf x b hx)
+    · intro h
+      first
+        | exact ⟨fun b hb => h b (.inl hb), fun x b hx => h b (.inr ⟨_, .inl rfl, x, hx⟩),
+            fun f hf x b hx => h b (.inr ⟨_, .inr ⟨f, hf, rfl⟩, x, hx⟩)⟩
+        | exact ⟨fun b hb => h b (.inl hb), fun f hf x b hx => h b (.inr ⟨_, ⟨f, hf, rfl⟩, x, hx⟩)⟩
+  | .emit _ s => by simpa [StateLocals, memOf, Known, stLocals, stActs] using stateLocals_iff (s := s)
+  | .wrong | .envWrong | .halted | .trapped => by simp [StateLocals, memOf]
+
+/-- A step's blocks are covered: each listed block of `s'`, and each
+block an activation of `s'` names, is listed in `s`, named by an
+activation of `s`, or one of the blocks `new` with no volatile bit. -/
+theorem known_of {s s' : C.State} {m' : C.Mem} {new : List C.BlockId} (hn : LocalNoVolAt m' new)
+    (h1 : ∀ b ∈ stLocals s', b ∈ stLocals s ∨ b ∈ new ∨ ∃ a ∈ stActs s, ∃ x, a.locals x = some b)
+    (h2 : ∀ a ∈ stActs s', ∀ x b, a.locals x = some b →
+      (∃ a ∈ stActs s, ∃ y, a.locals y = some b) ∨ b ∈ new ∨ b ∈ stLocals s) :
+    ∀ b, Known s' b → Known s b ∨ LocalNoVol m' b := by
+  rintro b (hb | ⟨a, ha, x, hx⟩)
+  · rcases h1 b hb with h | h | h
+    · exact .inl (.inl h)
+    · exact .inr (hn b h)
+    · exact .inl (.inr h)
+  · rcases h2 a ha x b hx with h | h | h
+    · exact .inl (.inr h)
+    · exact .inr (hn b h)
+    · exact .inl (.inl h)
+
+/-- The new top activation `a'` extends `a` (of `s`), and the others are
+`s`'s. -/
+theorem acts_ext {s s' : C.State} {a a' : C.Act} {rest : List C.Act} {new : List C.BlockId}
+    (hs' : stActs s' = a' :: rest) (ha : a ∈ stActs s) (hr : ∀ a ∈ rest, a ∈ stActs s)
+    (hl : ∀ x b, a'.locals x = some b → a.locals x = some b ∨ b ∈ new ∨ b ∈ stLocals s) :
+    ∀ a₀ ∈ stActs s', ∀ x b, a₀.locals x = some b →
+      (∃ a ∈ stActs s, ∃ y, a.locals y = some b) ∨ b ∈ new ∨ b ∈ stLocals s := by
+  rw [hs']
+  intro a₀ ha₀ x b hx
+  rcases List.mem_cons.1 ha₀ with rfl | ha₀
+  · rcases hl x b hx with h | h
+    · exact .inl ⟨a, ha, x, h⟩
+    · exact .inr h
+  · exact .inl ⟨a₀, hr a₀ ha₀, x, hx⟩
+
+/-- The activations of `s'` are `s`'s. -/
+theorem acts_sub {s s' : C.State} {new : List C.BlockId} (h : ∀ a ∈ stActs s', a ∈ stActs s) :
+    ∀ a₀ ∈ stActs s', ∀ x b, a₀.locals x = some b →
+      (∃ a ∈ stActs s, ∃ y, a.locals y = some b) ∨ b ∈ new ∨ b ∈ stLocals s :=
+  fun a ha x _ hx => .inl ⟨a, h a ha, x, hx⟩
+
+/-- **The scopes and activations' blocks have no volatile bit along
+every C step** (settled item 14): the memory gains no volatile bit
+outside the blocks it had (`memGrow_step`, `NVBack`), and every block a
+step adds to the scopes, the objects being initialised or an
+activation is listed or named before it, or is one the step allocates
+with no volatile bit (`allocLocals_grow`, `bindParams_grow`,
+`enter_grow`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem stateLocals_step (hV : ObjsNoVol ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s)
+    (hl : StateLocals s) : StateLocals s' := by
+  set_option linter.unusedSimpArgs false in
+  refine stateLocals_iff.2 fun m' hm' => ?_
+  obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
+  have hw : C.MInv m := minv_of_sinv hinv.sinv hm
+  have key : ∀ b, Known s b → LocalNoVol m' b := fun b hb => (stateLocals_iff.1 hl m hm b hb).back hk
+  suffices hb : ∀ b, Known s' b → Known s b ∨ LocalNoVol m' b from fun b h' => (hb b h').elim (key b) id
+  cases h with
+  | block hal | stmtExprS _ _ hal =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    obtain ⟨-, -, hn, -⟩ := allocLocals_grow hal (hV.locals hinv.acts.1) hw
+    refine known_of hn (fun b hb => ?_) (acts_ext rfl (List.mem_cons_self ..) (fun _ h => List.mem_cons_of_mem _ h)
+      fun x b h => (allocLocals_locals hal x b h).imp_right .inl)
+    simp only [stLocals, contInits, C.Cont.scopes, List.mem_append] at hb ⊢
+    grind
+  | breakS hb' | continueS hb' =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    first
+      | (have h₁ := breakOut_scopes hb'; have h₂ := breakOut_inits hb')
+      | (have h₁ := continueAt_scopes hb'; have h₂ := continueAt_inits hb')
+    refine known_of (new := []) (fun _ h => by cases h) (fun b hb => .inl ?_) (acts_sub fun a h => h)
+    simp only [stLocals, List.mem_append] at hb ⊢
+    rw [h₁]; grind
+  | gotoLeave _ hkp _ =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    have h₁ := goto_kept hkp
+    have h₂ := congrArg (fun p => contInits p.1) hkp
+    simp only [keptPart_inits, base_inits] at h₂
+    refine known_of (new := []) (fun _ h => by cases h) (fun b hb => .inl ?_) (acts_sub fun a h => h)
+    simp only [stLocals, List.mem_append, ← h₂, List.not_mem_nil, false_or, or_false] at hb ⊢
+    grind
+  | gotoInLeave hf hkp _ =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    have h₁ := gotoIn_kept hf hkp
+    have h₂ := seekIn_inits hf
+    have h₃ := congrArg (fun p => contInits p.1) hkp
+    simp only [keptPart_inits] at h₃
+    refine known_of (new := []) (fun _ h => by cases h) (fun b hb => .inl ?_) (acts_sub fun a h => h)
+    simp only [stLocals, List.mem_append, ← h₃] at hb ⊢
+    grind
+  | @gotoS l k a stk m fs t k₁ rest a' m' k' _ hkp _ hen =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    have hK := goto_kept hkp
+    have h₂ := congrArg (fun p => contInits p.1) hkp
+    simp only [keptPart_inits, base_inits] at h₂
+    have hI : ∀ b ∈ contInits k₁, b ∈ contInits k := fun b hb => by rw [← h₂] at hb; cases hb
+    obtain ⟨-, -, new, hsc, hn⟩ := enter_grow hen (hV.locals hinv.acts.1) hw
+    obtain ⟨hi, -, hl⟩ := enter_locals hen
+    refine known_of hn (fun b hb => ?_) (acts_ext rfl (List.mem_cons_self ..) (fun _ h => List.mem_cons_of_mem _ h)
+      fun x b h => ?_)
+    · simp only [stLocals, List.mem_append, hsc, hi, ecInits, List.not_mem_nil, false_or] at hb ⊢
+      rcases hb with (hb | hb) | hb
+      · rcases hb with hb | hb
+        · exact .inr (.inl hb)
+        · exact .inl (by have := hK b hb; grind)
+      · exact .inl (by have := hI b hb; grind)
+      · exact .inl (by grind)
+    · rcases hl x b h with h | h
+      · exact .inl h
+      · rw [hsc] at h
+        rcases List.mem_append.1 h with h | h
+        · exact .inr (.inl h)
+        · exact .inr (.inr (by have := hK b h; simp only [stLocals, List.mem_append]; grind))
+  | @gotoInS l k a stk m fs t f k₁ rest a' m' k' hf hkp _ hen =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    have hK := gotoIn_kept hf hkp
+    have h₃ := congrArg (fun p => contInits p.1) hkp
+    simp only [keptPart_inits] at h₃
+    have hI : ∀ b ∈ contInits k₁, b ∈ contInits k := fun b hb => seekIn_inits hf b (by rw [h₃]; exact hb)
+    obtain ⟨-, -, new, hsc, hn⟩ := enter_grow hen (hV.locals hinv.acts.1) hw
+    obtain ⟨hi, -, hl⟩ := enter_locals hen
+    refine known_of hn (fun b hb => ?_) (acts_ext rfl (List.mem_cons_self ..) (fun _ h => List.mem_cons_of_mem _ h)
+      fun x b h => ?_)
+    · simp only [stLocals, List.mem_append, hsc, hi, ecInits, List.not_mem_nil, false_or] at hb ⊢
+      rcases hb with (hb | hb) | hb
+      · rcases hb with hb | hb
+        · exact .inr (.inl hb)
+        · exact .inl (by have := hK b hb; grind)
+      · exact .inl (by have := hI b hb; grind)
+      · exact .inl (by grind)
+    · rcases hl x b h with h | h
+      · exact .inl h
+      · rw [hsc] at h
+        rcases List.mem_append.1 h with h | h
+        · exact .inr (.inl h)
+        · exact .inr (.inr (by have := hK b h; simp only [stLocals, List.mem_append]; grind))
+  | @switchV n fp body k a stk m fs t a' m' k' _ hen =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    have hK : ∀ b ∈ (C.Cont.endSwitch k).scopes, b ∈ k.scopes := fun b hb => hb
+    have hI : ∀ b ∈ contInits (C.Cont.endSwitch k), b ∈ contInits k := fun b hb => hb
+    obtain ⟨-, -, new, hsc, hn⟩ := enter_grow hen (hV.locals hinv.acts.1) hw
+    obtain ⟨hi, -, hl⟩ := enter_locals hen
+    refine known_of hn (fun b hb => ?_) (acts_ext rfl (List.mem_cons_self ..) (fun _ h => List.mem_cons_of_mem _ h)
+      fun x b h => ?_)
+    · simp only [stLocals, List.mem_append, hsc, hi, ecInits, List.not_mem_nil, false_or] at hb ⊢
+      rcases hb with (hb | hb) | hb
+      · rcases hb with hb | hb
+        · exact .inr (.inl hb)
+        · exact .inl (by have := hK b hb; grind)
+      · exact .inl (by have := hI b hb; grind)
+      · exact .inl (by grind)
+    · rcases hl x b h with h | h
+      · exact .inl h
+      · rw [hsc] at h
+        rcases List.mem_append.1 h with h | h
+        · exact .inr (.inl h)
+        · exact .inr (.inr (by have := hK b h; simp only [stLocals, List.mem_append]; grind))
+  | vlaExitS hbs _ =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    refine known_of (new := []) (fun _ h => by cases h) (fun b hb => ?_) (acts_sub fun a h => h)
+    simp only [stLocals, contInits, C.Cont.scopes, List.mem_append] at hb
+    rcases hb with ((hb | hb) | hb) | hb
+    · obtain ⟨x, -, hx⟩ := CStep.mapM_some_mem hbs b hb
+      exact .inr (.inr ⟨_, List.mem_cons_self .., x, hx⟩)
+    all_goals exact .inl (by simp only [stLocals, List.mem_append]; grind)
+  | call _ hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+      obtain ⟨-, -, hn, -⟩ := bindParams_grow hb (hV.params hdef) hw
+      refine known_of hn (fun b hb' => ?_) (fun a₀ ha₀ x b hx => ?_)
+      · simp only [stLocals, contInits, C.Cont.scopes, stkLocals, List.flatMap_cons, frameLocals,
+          List.mem_append, List.append_nil] at hb' ⊢
+        grind
+      · simp only [stActs, List.map_cons, frameAct, List.mem_cons] at ha₀
+        rcases ha₀ with rfl | ha₀
+        · rcases bindParams_locals hb x b hx with h | h
+          · simp [C.Act.start] at h
+          · exact .inr (.inl h)
+        · exact .inl ⟨a₀, by simpa [stActs] using ha₀, x, hx⟩
+    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb _ _ hc =>
+      simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+      obtain ⟨-, -, hn, hw'⟩ := bindParams_grow hb (hV.params hdef) hw
+      obtain ⟨-, hk', hR, hO⟩ := vaEntry_grow hw' hc
+      refine known_of (localNoVolAt_append_pair (hn.back hk') hR hO) (fun b hb' => ?_) (fun a₀ ha₀ x b hx => ?_)
+      · simp only [stLocals, contInits, C.Cont.scopes, stkLocals, List.flatMap_cons, frameLocals,
+          List.mem_append, List.append_nil] at hb' ⊢
+        grind
+      · simp only [stActs, List.map_cons, frameAct, List.mem_cons] at ha₀
+        rcases ha₀ with rfl | ha₀
+        · rcases bindParams_locals hb x b hx with h | h
+          · simp [C.Act.start] at h
+          · exact .inr (.inl (List.mem_append_left _ h))
+        · exact .inl ⟨a₀, by simpa [stActs] using ha₀, x, hx⟩
+    | external =>
+      simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+      refine known_of (new := []) (fun _ h => by cases h) (fun b hb => .inl ?_) (acts_sub fun a h => ?_)
+      · simp only [stLocals, stkLocals, List.flatMap_cons, frameLocals, List.mem_append] at hb ⊢
+        grind
+      · simp only [stActs, List.map_cons, frameAct, List.mem_cons] at h ⊢
+        grind
+  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
+    obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    obtain ⟨-, -, hn, -⟩ := bindParams_grow hb (hV.params hdef) (inArgs_pres hv ((envOps_pres hops) hw).1).1
+    refine known_of hn (fun b hb' => ?_) (fun a₀ ha₀ x b hx => ?_)
+    · simp only [stLocals, contInits, C.Cont.scopes, recordEv_stkLocals, List.mem_append, List.append_nil] at hb' ⊢
+      grind
+    · simp only [stActs, recordEv_acts, List.mem_cons] at ha₀
+      rcases ha₀ with rfl | ha₀
+      · rcases bindParams_locals hb x b hx with h | h
+        · simp [C.Act.startIn, C.Act.start] at h
+        · exact .inr (.inl h)
+      · exact .inl ⟨a₀, by simpa [stActs] using ha₀, x, hx⟩
+  | retInternal | extRet =>
+    refine known_of (new := []) (fun _ h => by cases h) (fun b hb => .inl ?_) (acts_sub fun a h => ?_)
+    · simp only [stLocals, stkLocals, List.flatMap_cons, frameLocals, List.mem_append] at hb ⊢
+      grind
+    · simp only [stActs, List.map_cons, frameAct, List.mem_cons] at h ⊢
+      first | exact .inr h | exact h
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    exact hc.elim
+  | alloca _ hb _ hpl =>
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    · exact absurd rfl (plugRet_pos (fun h => sePre_pos hp h) hpl).not_builtinOp
+  | asmEnter | asmS0 | asmRet | asmStep =>
+    have hs := hinv.sinv
+    first
+      | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
+  | _ =>
+    first
+      | (simp [memOf] at hm'; done)
+      | (intro b hb; left
+         simp only [Known, stLocals, stActs, contInits, ecInits, C.Cont.scopes, recordEv_stkLocals, recordEv_acts,
+           recordEvs_stkLocals, recordEvs_acts, List.mem_append, List.mem_cons] at hb ⊢
+         try simp only [stkLocals, List.flatMap_cons, frameLocals, frameAct, List.map_cons, List.mem_append,
+           List.mem_cons] at hb ⊢
+         grind)
+      | (intro b hb; left
+         split at hb <;>
+         simp only [Known, stLocals, stActs, contInits, ecInits, C.Cont.scopes, List.mem_append, List.mem_cons] at hb ⊢ <;>
+         grind)
+
+end VerifiedCC.Proof.Lower

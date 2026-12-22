@@ -20,7 +20,12 @@ first slice (`SInv`), from which `C.progress` follows:
   operand, evaluated or not, is too; the current full expression has no
   call hole and each suspended one exactly one (`RExpr.holes`); a full
   expression whose value is used, not discarded, is not a designator
-  (`NotLv`);
+  (`NotLv`); the operands of a volatile access (`VolOK`) evaluate to a
+  designator and, for an assignment, a value (`VolKids`: `IsLv`,
+  `NotLv`), the shape `VolStep` and `Step.volUB` ask. `NodeOK` does not
+  admit volatile accesses yet (iii-2b), so that premise constrains no
+  reachable state until then; its preservation (`red_isLv`,
+  `plug_GR`) is proved for any volatile access;
 * **statements** (`GoodS`), **continuations** (`GoodK`) and **expression
   contexts** (`GoodC`): the typing facts of `Typed`, scoping (`scS`)
   with the names in scope `B`, block names fresh for `B`, and the globals
@@ -108,36 +113,6 @@ def seqRest : ExprNode → List Ast.Expr
   | .vlaBoundExpr _ _ r => [r]
   | _ => []
 
-/-- A source expression every part of which has a rule: locals bound in
-`a`, globals resolved in `a`'s unit, nodes `NodeOK`. -/
-inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
-  | localVar {x ty cat loc} : (a.locals x).isSome → GE L a (.mk (.var (.local x)) ty cat loc)
-  | globalVar {s ty cat loc} : (L.resolve a.unit s).isSome → GE L a (.mk (.var (.global s)) ty cat loc)
-  /-- A string literal of `a`'s unit (`Red.stringLit`). -/
-  | stringLit {s ty cat loc} : (L.strBlock a.unit s).isSome → GE L a (.mk (.stringLit s) ty cat loc)
-  | intConst {v ty cat loc} : GE L a (.mk (.intConst v) ty cat loc)
-  /-- A floating constant of a format of the target, whose bits are a
-  value of it (`Red.floatConst`). -/
-  | floatConst {n ty cat loc fk f v} : ty.ty = .float fk → fltFmt L.target fk = some f → fltConst f n = some v →
-      GE L a (.mk (.floatConst n) ty cat loc)
-  | sizeofType {t v e ty cat loc} : GE L a (.mk (.sizeofType t v e) ty cat loc)
-  | alignofType {t v e ty cat loc} : GE L a (.mk (.alignofType t v e) ty cat loc)
-  | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ es, GE L a e) →
-      (∀ e ∈ seqRest n, GE L a e) → GE L a (.mk n ty cat loc)
-
-/-- A runtime expression every part of which has a rule. -/
-inductive GR (L : Linked) (a : Act) : RExpr → Prop
-  | src {e} : GE L a e → GR L a (.src e)
-  | val {v fp} : GR L a (.val v fp)
-  | loc {p fp} : GR L a (.loc p fp)
-  | hole {fp} : GR L a (.hole fp)
-  | op {n ty kids} : NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
-      (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → GR L a (.op n ty kids)
-  /-- A sequenced operator's remaining operand; not a compound literal's
-  store being evaluated (`Red.litPick`), whose literal has no rule here. -/
-  | seqd {n ty fp r} : (∀ x st, n ≠ .compoundLit x st) → GR L a r → GR L a (.seqd n ty fp r)
-  | pend {st r} : GR L a r → GR L a (.pend st r)
-
 /-- A runtime expression that does not evaluate to a designator: not a
 designator, a variable, an indirection, a member access or a compound
 literal. -/
@@ -161,6 +136,136 @@ def NotLv : RExpr → Prop
   | .op (.vlaBoundExpr ..) _ _ => False
   | .seqd (.vlaBoundExpr ..) _ _ _ => False
   | _ => True
+
+/-! ### The operands of a volatile access (iii-2b-0)
+
+`VolStep` and `Step.volUB` apply to a volatile access only once its
+lvalue operand is a designator (`.loc`) and, for an assignment, its
+right operand a value (`VolRedex`): unlike an access of the slice
+(`RedInSlice`, `Step.exprUB`), one whose evaluated operands have another
+shape has no rule. `GE` and `GR` therefore ask of a volatile access
+(`VolOK`) that its lvalue operand evaluates only to a designator
+(`IsLv`) and an assignment's right operand never to one (`NotLv`):
+`VolKids`. -/
+
+/-- A volatile access of a scalar: the lvalue conversion of a
+volatile-qualified lvalue, or a simple assignment to one, of the
+lvalue's type, at a type with an access (`accessOf`) that is not complex
+(`VolRedex`). -/
+def VolOK (T : Target) : ExprNode → QualType → Prop
+  | .conv .lvalue e _ _ _, ty =>
+      e.ty.quals.volatile = true ∧ ty.ty = e.ty.ty ∧ (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
+  | .assign l _, ty =>
+      l.ty.quals.volatile = true ∧ ty.ty = l.ty.ty ∧ (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
+  | _, _ => False
+
+theorem volOK_cases {T : Target} {n : ExprNode} {ty : QualType} (h : VolOK T n ty) :
+    (∃ e cf fe rp, n = .conv .lvalue e cf fe rp) ∨ ∃ l r, n = .assign l r := by
+  unfold VolOK at h
+  split at h
+  · exact .inl ⟨_, _, _, _, rfl⟩
+  · exact .inr ⟨_, _, rfl⟩
+  · exact h.elim
+
+/-- A source expression that evaluates only to a designator, or goes
+wrong: a variable, a string literal, an indirection, or a member or
+complex part of one. -/
+inductive LvSrc : Ast.Expr → Prop
+  | var {v ty cat loc} : LvSrc (.mk (.var v) ty cat loc)
+  | stringLit {s ty cat loc} : LvSrc (.mk (.stringLit s) ty cat loc)
+  | deref {e sb ty cat loc} : LvSrc (.mk (.deref e sb) ty cat loc)
+  | member {e c i ty cat loc} : LvSrc e → LvSrc (.mk (.member e c i) ty cat loc)
+  | complexPart {im e ty cat loc} : LvSrc e → LvSrc (.mk (.complexPart im e) ty cat loc)
+
+/-- A runtime expression that evaluates only to a designator, or goes
+wrong (`red_isLv`, `IsLv.done`). -/
+inductive IsLv : RExpr → Prop
+  | loc {p fp} : IsLv (.loc p fp)
+  | src {e} : LvSrc e → IsLv (.src e)
+  | deref {e sb ty kids} : IsLv (.op (.deref e sb) ty kids)
+  | member {e c i ty k} : IsLv k → IsLv (.op (.member e c i) ty [k])
+  | complexPart {im e ty k} : IsLv k → IsLv (.op (.complexPart im e) ty [k])
+  | pend {st r} : IsLv r → IsLv (.pend st r)
+
+/-- The operands of a volatile access (`VolOK`): its lvalue's evaluates
+only to a designator (`IsLv`), an assignment's right operand never to
+one (`NotLv`). -/
+def VolKids : ExprNode → List RExpr → Prop
+  | .conv .lvalue _ _ _ _, [k] => IsLv k
+  | .assign _ _, [l, r] => IsLv l ∧ NotLv r
+  | _, _ => False
+
+theorem IsLv.done {k : RExpr} (h : IsLv k) (hd : k.done.isSome) : ∃ p fp, k = .loc p fp := by
+  cases h <;> simp_all [RExpr.done]
+
+theorem IsLv.of_pend {st} {r : RExpr} (h : IsLv (.pend st r)) : IsLv r := by
+  cases h; assumption
+
+/-- The operands of a volatile access keep their shape when one of them
+steps. -/
+theorem VolKids.set {n : ExprNode} {kids : List RExpr} {i : Nat} {k k' : RExpr} (h : VolKids n kids)
+    (hi : kids[i]? = some k) (hl : IsLv k → IsLv k') (hn : NotLv k → NotLv k') : VolKids n (kids.set i k') := by
+  unfold VolKids at h
+  split at h
+  · cases i with
+    | zero => simp at hi; subst hi; simpa [VolKids] using hl h
+    | succ i => simp at hi
+  · cases i with
+    | zero => simp at hi; subst hi; simpa [VolKids] using And.intro (hl h.1) h.2
+    | succ i =>
+      cases i with
+      | zero => simp at hi; subst hi; simpa [VolKids] using And.intro h.1 (hn h.2)
+      | succ i => simp at hi
+  · exact h.elim
+
+/-- A source expression every part of which has a rule: locals bound in
+`a`, globals resolved in `a`'s unit, nodes `NodeOK`. -/
+inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
+  | localVar {x ty cat loc} : (a.locals x).isSome → GE L a (.mk (.var (.local x)) ty cat loc)
+  | globalVar {s ty cat loc} : (L.resolve a.unit s).isSome → GE L a (.mk (.var (.global s)) ty cat loc)
+  /-- A string literal of `a`'s unit (`Red.stringLit`). -/
+  | stringLit {s ty cat loc} : (L.strBlock a.unit s).isSome → GE L a (.mk (.stringLit s) ty cat loc)
+  | intConst {v ty cat loc} : GE L a (.mk (.intConst v) ty cat loc)
+  /-- A floating constant of a format of the target, whose bits are a
+  value of it (`Red.floatConst`). -/
+  | floatConst {n ty cat loc fk f v} : ty.ty = .float fk → fltFmt L.target fk = some f → fltConst f n = some v →
+      GE L a (.mk (.floatConst n) ty cat loc)
+  | sizeofType {t v e ty cat loc} : GE L a (.mk (.sizeofType t v e) ty cat loc)
+  | alignofType {t v e ty cat loc} : GE L a (.mk (.alignofType t v e) ty cat loc)
+  | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ es, GE L a e) →
+      (∀ e ∈ seqRest n, GE L a e) → (VolOK L.target n ty → VolKids n (es.map .src)) → GE L a (.mk n ty cat loc)
+
+/-- No node of `NodeOK` is a volatile access (`VolOK`), until iii-2b
+admits them (and removes this lemma): the static facts (`Static.lean`)
+build `GE.node` at `NodeOK` nodes with it. -/
+theorem nodeOK_not_volOK {T : Target} {cs : Array Composite} {n : ExprNode} {ty : QualType} (hn : NodeOK T cs n ty) :
+    ¬ VolOK T n ty := by
+  intro hv
+  have hvol := hv
+  rcases volOK_cases hv with ⟨e, cf, fe, rp, rfl⟩ | ⟨l, r, rfl⟩ <;>
+    rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩ | hn <;>
+    simp_all [VolOK, NodeInSlice, AggOK]
+
+/-- `GE.node` at a node of `NodeOK`, not a volatile access
+(`nodeOK_not_volOK`). -/
+theorem GE.node' {L : Linked} {a : Act} {n ty cat loc es} (hk : kidsOf n = some es)
+    (hn : NodeOK L.target (L.comps a.unit) n ty) (hes : ∀ e ∈ es, GE L a e) (hseq : ∀ e ∈ seqRest n, GE L a e) :
+    GE L a (.mk n ty cat loc) :=
+  .node hk hn hes hseq fun hv => (nodeOK_not_volOK hn hv).elim
+
+/-- A runtime expression every part of which has a rule. -/
+inductive GR (L : Linked) (a : Act) : RExpr → Prop
+  | src {e} : GE L a e → GR L a (.src e)
+  | val {v fp} : GR L a (.val v fp)
+  | loc {p fp} : GR L a (.loc p fp)
+  | hole {fp} : GR L a (.hole fp)
+  | op {n ty kids} : NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
+      (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → (VolOK L.target n ty → VolKids n kids) → GR L a (.op n ty kids)
+  /-- A sequenced operator's remaining operand; not a compound literal's
+  store being evaluated (`Red.litPick`), whose literal has no rule here. -/
+  | seqd {n ty fp r} : (∀ x st, n ≠ .compoundLit x st) → GR L a r → GR L a (.seqd n ty fp r)
+  | pend {st r} : GR L a r → GR L a (.pend st r)
+
 
 /-! ### Statements, continuations and expression contexts -/
 
@@ -221,34 +326,36 @@ def stepRefs : InitStep → List String
 /-- A statement of the activation `a` (of a function of unit `P`) with
 the names `B` in scope, typed at the flag `fl` (`Typed.stmt`; with the
 floats slice at `true`). -/
-def GoodSAt (fl : Bool) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  Typed.stmt (ctxOf P a) a.fn.type.ret s fl = true ∧ scS B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+def GoodSAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
+  Typed.stmt (ctxOf P a) a.fn.type.ret s fl false vo = true ∧ scS B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
-/-- `GoodSAt` without the floats slice. -/
-abbrev GoodS := GoodSAt false
+/-- `GoodSAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+abbrev GoodS := GoodSAt false false
 
 /-- A full expression of a statement expression at statement position
 before the statement expression starts (`SEPre`), its value discarded:
 the statement is good (`GoodSAt`, of its statements, `Typed.stmt`). -/
-def SEAt (fl : Bool) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : ExprCont) : Prop :=
-  c = .discard ∧ ∃ E body, SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ GoodSAt fl P a B (.expr E)
+def SEAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : ExprCont) : Prop :=
+  c = .discard ∧ ∃ E body, SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ GoodSAt fl vo P a B (.expr E)
 
 /-- An initialisation step of an object of type `ty`, typed at the flag
 `fl`. -/
-def GoodStepAt (fl : Bool) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
-  Typed.initStep (ctxOf P a) ty st fl = true ∧ scStep B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+def GoodStepAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
+  Typed.initStep (ctxOf P a) ty st fl false vo = true ∧ scStep B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
-/-- `GoodStepAt` without the floats slice. -/
-abbrev GoodStep := GoodStepAt false
+/-- `GoodStepAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+abbrev GoodStep := GoodStepAt false false
 
 /-- A slot of an initialisation whose values may be evaluated out of
 list order (`C.InitSlot`): a step not yet taken is good, and a held value
 is that of a good store. -/
-def GoodSlotAt (fl : Bool) (P : Program) (a : Act) (B : List String) (ty : QualType) : InitSlot → Prop
-  | .step st => GoodStepAt fl P a B ty st
-  | .held path e _ _ => GoodStepAt fl P a B ty (.store path e)
+def GoodSlotAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (ty : QualType) : InitSlot → Prop
+  | .step st => GoodStepAt fl vo P a B ty st
+  | .held path e _ _ => GoodStepAt fl vo P a B ty (.store path e)
 
 /-- The blocks of a variadic activation's register save area and
 overflow area (`Act.va`, `CallStep.internalVa`): none for another. -/
@@ -259,48 +366,53 @@ def vaBlocks (a : Act) : List BlockId :=
 
 /-- A continuation of the activation `a`, with the names `B` in scope at
 its top, typed at the flag `fl`. -/
-def GoodKAt (fl : Bool) (P : Program) (a : Act) : List String → Cont → Prop
+def GoodKAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) : List String → Cont → Prop
   | _, .stop => False
-  | B, .seq rest k => (∀ s ∈ rest, GoodSAt fl P a B s) ∧ GoodKAt fl P a B k
+  | B, .seq rest k => (∀ s ∈ rest, GoodSAt fl vo P a B s) ∧ GoodKAt fl vo P a B k
   | B, .endBlock bs k => ∃ xs B', B = xs ++ B' ∧ (∀ x ∈ xs, ∃ b ∈ bs, a.locals x = some b) ∧
       ((k = .stop ∧ xs = a.body.params.toList.map (·.var.name) ∧ B' = [] ∧
-          ∀ b ∈ bs, (∃ x ∈ xs, a.locals x = some b) ∨ b ∈ vaBlocks a) ∨ GoodKAt fl P a B' k)
-  | B, .loopWhile c body k => GoodSAt fl P a B (.while c body) ∧ GoodKAt fl P a B k
-  | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStepAt fl P a B ty st) ∧
-      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl P a B k
-  | B, .loopDo body c k => GoodSAt fl P a B (.doWhile body c) ∧ GoodKAt fl P a B k
-  | B, .loopFor cond step body i k => GoodSAt fl P a B (.for cond step body i) ∧ GoodKAt fl P a B k
-  | B, .endSwitch k => GoodKAt fl P a B k
+          ∀ b ∈ bs, (∃ x ∈ xs, a.locals x = some b) ∨ b ∈ vaBlocks a) ∨ GoodKAt fl vo P a B' k)
+  | B, .loopWhile c body k => GoodSAt fl vo P a B (.while c body) ∧ GoodKAt fl vo P a B k
+  | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStepAt fl vo P a B ty st) ∧
+      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl vo P a B k
+  | B, .loopDo body c k => GoodSAt fl vo P a B (.doWhile body c) ∧ GoodKAt fl vo P a B k
+  | B, .loopFor cond step body i k => GoodSAt fl vo P a B (.for cond step body i) ∧ GoodKAt fl vo P a B k
+  | B, .endSwitch k => GoodKAt fl vo P a B k
   -- A statement expression at statement position (`SEHole`), whose
   -- statements have no label (`seStmtListOk`), no objects and no value.
   | B, .stmtExpr bs v body e c k => bs = [] ∧ v = none ∧ c = .discard ∧ SEHole e ∧ seStmtListOk body = true ∧
-      GoodKAt fl P a B k
-  | B, .initSlots b ty slots k => (∀ sl ∈ slots, GoodSlotAt fl P a B ty sl) ∧
-      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl P a B k
+      GoodKAt fl vo P a B k
+  | B, .initSlots b ty slots k => (∀ sl ∈ slots, GoodSlotAt fl vo P a B ty sl) ∧
+      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl vo P a B k
 
-/-- `GoodKAt` without the floats slice. -/
-abbrev GoodK := GoodKAt false
+/-- `GoodKAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+abbrev GoodK := GoodKAt false false
 
 /-- An expression context of the activation `a`, typed at the flag `fl`. -/
-def GoodCAt (fl : Bool) (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
+def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
   | .discard | .ret => True
-  | .ite t e => GoodSAt fl P a B t ∧ GoodSAt fl P a B e
-  | .whileCond c body => GoodSAt fl P a B (.while c body)
-  | .init _ _ ty => (accessOf L.target ty).isSome ∧ ty.quals.volatile = false
-  | .doCond body c => GoodSAt fl P a B (.doWhile body c)
-  | .forCond cond step body i | .forStep cond step body i => GoodSAt fl P a B (.for cond step body i)
-  | .switchCond body => GoodSAt fl P a B body
+  | .ite t e => GoodSAt fl vo P a B t ∧ GoodSAt fl vo P a B e
+  | .whileCond c body => GoodSAt fl vo P a B (.while c body)
+  -- A volatile object's initialisation at `vol := true` (`Step.initVol`);
+  -- none at `vol := false`.
+  | .init _ _ ty => (accessOf L.target ty).isSome ∧
+      (match vo with | false => ty.quals.volatile = false | true => True)
+  | .doCond body c => GoodSAt fl vo P a B (.doWhile body c)
+  | .forCond cond step body i | .forStep cond step body i => GoodSAt fl vo P a B (.for cond step body i)
+  | .switchCond body => GoodSAt fl vo P a B body
   | .stmtVal => False
   | .asmOp .. => False
   | .initBF .. => False
   -- Variable length arrays are outside the slice: no such context arises.
   | .vlaBound .. | .vlaAlloc .. => False
-  | .initHold b ty pre path e post => (∀ sl ∈ pre ++ post, GoodSlotAt fl P a B ty sl) ∧
-      GoodStepAt fl P a B ty (.store path e) ∧
+  | .initHold b ty pre path e post => (∀ sl ∈ pre ++ post, GoodSlotAt fl vo P a B ty sl) ∧
+      GoodStepAt fl vo P a B ty (.store path e) ∧
       ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty
 
-/-- `GoodCAt` without the floats slice. -/
-abbrev GoodC := GoodCAt false
+/-- `GoodCAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+abbrev GoodC := GoodCAt false false
 
 /-! ### Activations, frames and scopes -/
 
@@ -326,20 +438,22 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
 
 /-- A suspended full expression, with one call hole, typed at the flag
 `fl`. -/
-def SuspOKAt (fl : Bool) (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
+def SuspOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
   ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 1 ∧ (c = .discard ∨ NotLv e) ∧
-    GoodCAt fl L P a B c ∧ GoodKAt fl P a B k
+    GoodCAt fl vo L P a B c ∧ GoodKAt fl vo P a B k
 
-/-- `SuspOKAt` without the floats slice. -/
-abbrev SuspOK := SuspOKAt false
+/-- `SuspOKAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+abbrev SuspOK := SuspOKAt false false
 
-def FrameOKAt (fl : Bool) (L : Linked) (m : Mem) : Frame → Prop
-  | .internal e c k a => SuspOKAt fl L m e c k a
-  | .pending _ _ _ _ e c k a => SuspOKAt fl L m e c k a
+def FrameOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) : Frame → Prop
+  | .internal e c k a => SuspOKAt fl vo L m e c k a
+  | .pending _ _ _ _ e c k a => SuspOKAt fl vo L m e c k a
   | .asm .. => False
 
-/-- `FrameOKAt` without the floats slice. -/
-abbrev FrameOK := FrameOKAt false
+/-- `FrameOKAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+abbrev FrameOK := FrameOKAt false false
 
 /-- The blocks a suspended activation frees when it returns. -/
 def Frame.scopes : Frame → List BlockId
@@ -354,30 +468,32 @@ def ScopesOK (m : Mem) (bs : List BlockId) : Prop :=
   bs.Nodup ∧ ∀ b ∈ bs, ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .unit
 
 /-- The memory, scopes and suspended frames of a state, at the flag `fl`. -/
-def MemOKAt (fl : Bool) (L : Linked) (m : Mem) (cur : List BlockId) (stk : List Frame) : Prop :=
-  MInv m ∧ ScopesOK m (cur ++ stkScopes stk) ∧ ∀ f ∈ stk, FrameOKAt fl L m f
+def MemOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) (cur : List BlockId) (stk : List Frame) : Prop :=
+  MInv m ∧ ScopesOK m (cur ++ stkScopes stk) ∧ ∀ f ∈ stk, FrameOKAt fl vo L m f
 
-/-- `MemOKAt` without the floats slice. -/
-abbrev MemOK := MemOKAt false
+/-- `MemOKAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+abbrev MemOK := MemOKAt false false
 
 /-! ### The invariant -/
 
 /-- **The progress invariant**, at the flag `fl` of the units' typing
 (`UnitsAt`): the statements and continuations typed at `fl`. -/
-def SInvAt (fl : Bool) (L : Linked) : State → Prop
-  | .stmt s k a stk m => MemOKAt fl L m k.scopes stk ∧ ActOK L a m ∧
-      ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt fl P a B s ∧ (GoodKAt fl P a B k ∨ (k = .stop ∧ s = .null))
-  | .expr e c k a stk m => MemOKAt fl L m k.scopes stk ∧ ActOK L a m ∧
-      ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt fl P a B e c) ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
-        GoodCAt fl L P a B c ∧ GoodKAt fl P a B k
-  | .ret _ k a stk m => MemOKAt fl L m k.scopes stk ∧ noAbiTy L.target a.fn.type.ret.ty = false ∧
+def SInvAt (fl : Bool) (vo : Bool) (L : Linked) : State → Prop
+  | .stmt s k a stk m => MemOKAt fl vo L m k.scopes stk ∧ ActOK L a m ∧
+      ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt fl vo P a B s ∧ (GoodKAt fl vo P a B k ∨ (k = .stop ∧ s = .null))
+  | .expr e c k a stk m => MemOKAt fl vo L m k.scopes stk ∧ ActOK L a m ∧
+      ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt fl vo P a B e c) ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
+        GoodCAt fl vo L P a B c ∧ GoodKAt fl vo P a B k
+  | .ret _ k a stk m => MemOKAt fl vo L m k.scopes stk ∧ noAbiTy L.target a.fn.type.ret.ty = false ∧
       (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧ a.resDest = none
-  | .wait stk m => MemOKAt fl L m [] stk
+  | .wait stk m => MemOKAt fl vo L m [] stk
   | .wrong | .envWrong | .halted | .trapped => True
-  | .emit _ s => SInvAt fl L s
+  | .emit _ s => SInvAt fl vo L s
 
-/-- `SInvAt` without the floats slice. -/
-abbrev SInv := SInvAt false
+/-- `SInvAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+abbrev SInv := SInvAt false false
 
 /-- The received types of a unit's definitions' parameters slice as the
 declared ones, as floating types too (`Slice.checkFunction` at `true`). -/

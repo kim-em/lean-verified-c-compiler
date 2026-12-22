@@ -224,6 +224,13 @@ structure Image where
   /-- The bytes the units' objects may occupy: our pieces, and the
   extent of every object symbol the interface declares. -/
   visible : List (Nat × Nat)
+  /-- The objects a dynamic loader running before the program may write
+  (`EnvOp.loaderWrite`; ledger 195 T a; `C.Linked.loaderObjs` on the
+  source side), by label. Empty by default, and then the environment
+  performs neither loader operation (`Ops.loaderWrite`, `Ops.handoff`).
+  That is not that no loader runs (glibc's does): its other writes are
+  under the environment's other rules. -/
+  loaderObjs : List Label := []
 
 /-- `a` lies in one of the ranges `[lo, hi)`. -/
 def InRanges (rs : List (Nat × Nat)) (a : Nat) : Prop := ∃ r ∈ rs, r.1 ≤ a ∧ a < r.2
@@ -289,8 +296,8 @@ units declare without defining it and some unit uses, `F.objs`,
 unit's own `static int count;`, a global only foreign code names, or one
 our units declare but never use) contributes no visible extent under its
 own name: its bytes are private to the environment where `Private` holds
-of them (canonical, below `2 ^ 47`, and outside the `.text` hull
-`[codeLo, codeHi)`, the guard, the
+of them (canonical, below `2 ^ 47`, and outside the code, the `.text`
+hull of each loaded object, the guard, the
 stack, our pieces, every other visible extent, such as a declared and
 used alias's at the same address, and every live recorded allocation),
 so the environment may change those bytes unlisted (PR 21's sixth
@@ -363,7 +370,7 @@ documentation): canonical, outside the code, the guard and the stack,
 outside the bytes the units' objects may occupy, and outside every live
 allocation of the environment. -/
 def Private (I : Image) (heap : Heap) (a : Nat) : Prop :=
-  a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
+  a < 2 ^ 47 ∧ ¬ I.base.InCode a ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
     ¬ InRanges I.visible a ∧ ¬ InRanges heap a
 
 /-- The stack bytes the environment may change unlisted while it has
@@ -399,7 +406,13 @@ byte; an allocation of `n` bytes at `a` names mapped bytes none of which
 is the image's read-only data (`X64.Image.ReadOnlyAt`: an allocation the
 C library hands out, such as `malloc`'s, is writable storage, C17
 7.22.3p1), and is recorded; a free of `a` ends the recorded allocation at
-`a`, if any; an output or input of a byte touches no memory. The image's
+`a`, if any; an output or input of a byte touches no memory; a loader
+write (`EnvOp.loaderWrite`) of a listed object `s` (`Image.loaderObjs`)
+at offset `off` writes the mapped byte at `s`'s address in the link
+(`Image.addr`) plus `off` (whether the loader may still write it, and
+the byte, is the C semantics' to judge:
+`C.Mem.EnvOps`, `C.Mem.EnvBadOps`); the handoff (`EnvOp.handoff`),
+only with a nonempty list, touches no memory, one entry of the list as in the source. The image's
 read-only data (`Linked.toImage`) is the hull of its `.rodata` pieces,
 one range, when there are `.rodata` pieces, and the `PT_GNU_RELRO`
 ranges the link keeps (`Linked.relro`; docs/design/CODE-MODELS.md, D5),
@@ -419,6 +432,17 @@ inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap
   | free {m h a ops m' h'} : Ops I m (unrecord a h) ops m' h' → Ops I m h (.free a :: ops) m' h'
   | output {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.output fd v :: ops) m' h'
   | input {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.input fd v :: ops) m' h'
+  | loaderWrite {m h s off v ops m' h' p} : s ∈ I.loaderObjs → I.base.addr s = some p → (byte m (p.toBitVec.toNat + off)).isSome →
+      Ops I (m.insert (BitVec.ofNat 64 (p.toBitVec.toNat + off)) (UInt8.ofBitVec v)) h ops m' h' →
+      Ops I m h (.loaderWrite s off v :: ops) m' h'
+  /-- The handoff (`EnvOp.handoff`): a marker in a response's operation
+  list that changes no memory or heap, only in an image that lists loader
+  data objects (`Image.loaderObjs`). Nothing here ties it to the
+  executable's entry or limits it to once in a list: that timing is the
+  loader premise's (docs/TRUST.md, *The dynamic loader*), and that the
+  corresponding source and target responses carry it for a nonempty list
+  is the joint theorem's obligation. -/
+  | handoff {m h ops m' h'} : I.loaderObjs ≠ [] → Ops I m h ops m' h' → Ops I m h (.handoff :: ops) m' h'
 
 /-- Memory after the environment had control, changing the stack below
 `bound` (the steps pass `envBound`: the free stack and a pending call
@@ -477,7 +501,7 @@ does every callback of a library function (`qsort`'s of our comparator).
 No instruction of ours lies there (they are in the code range), so
 reaching it is only ever a return (`retOut`). -/
 def EnvCode (I : Image) (a : Nat) : Prop :=
-  a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
+  a < 2 ^ 47 ∧ ¬ I.base.InCode a ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
     ¬ InRanges I.visible a
 
 
@@ -659,7 +683,7 @@ def guardMin : Nat := 4096
 loader assumption of the open process): no foreign function symbol lies
 in our code (`extOutside`); the functions our units call are at distinct
 addresses (`extInj`); the foreign code lies inside the code range
-(`foreignInCode`), so a return address of the environment in the image
+(`foreignInCode`: each foreign `.text` piece inside one code range), so a return address of the environment in the image
 is outside the guard, the stack and the data; and the guard is at least
 `guardMin` bytes (`guard`). -/
 structure Boundary (I : Image) : Prop where
@@ -667,7 +691,7 @@ structure Boundary (I : Image) : Prop where
   /-- Two functions our units call are at different addresses. Foreign
   aliases at one address that no unit names are allowed. -/
   extInj : ∀ g ∈ I.extNames, ∀ g' ∈ I.extNames, ∀ pc, I.base.addr g = some pc → I.base.addr g' = some pc → g = g'
-  foreignInCode : ∀ r ∈ I.foreignCode, I.base.codeLo ≤ r.1 ∧ r.2 ≤ I.base.codeHi
+  foreignInCode : ∀ r ∈ I.foreignCode, ∃ c ∈ I.base.code, c.1 ≤ r.1 ∧ r.2 ≤ c.2
   /-- The guard below the stack is at least `guardMin` bytes, so that a
   function's stack probe (the prologue's, every `guardMin` bytes of its
   frame) cannot step over it (the spike's `hguard`). -/
@@ -839,9 +863,8 @@ call out's witness `sp` (`C.RetBreach`, which reads no older call), is
 executable's footprint keeps its whole stack, as before: its stack is
 the process's own from startup, and the planned closed corollary calls
 `main` silently (`CStep.boot`), a call no held range records. Then the
-`.text` hull (`Image.codeLo`,
-`codeHi`: the hull of every linked `.text` piece, ours and foreign,
-`Link.Linked.hull`), our
+code (`Image.code`: for each loaded object, the hull of its linked
+`.text` pieces, ours and foreign, `Link.Linked.hulls`), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
 of every object symbol the symbol table keeps (`objRanges`, the
 symbol's address and size: the declared extent of a sized foreign
@@ -880,7 +903,7 @@ original's provenance, and the guarantee ends where a later use needs
 it (PR 21's seventh review;
 docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
-  (st.stackLo - 16 ≤ x ∧ x < (if L.profile = .lib then st.stackLo else st.top)) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
+  (st.stackLo - 16 ≤ x ∧ x < (if L.profile = .lib then st.stackLo else st.top)) ∨ InRanges (L.hulls .text) x ∨
     InRanges (ourRanges L ++ objRanges L fun _ => true) x
 
 /-! ## The interface of linked C units -/
