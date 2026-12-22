@@ -119,6 +119,7 @@ def tagOf : Problem → String
   | .commonDynamic .. => "commonDynamic" | .commonCopy .. => "commonCopy" | .commonEntry .. => "commonEntry"
   | .link (.badCommon _) => "badCommon" | .visibility .. => "visibility" | .arity .. => "arity"
   | .sseArity .. => "sseArity" | .declsFit .. => "declsFit" | .objsFit .. => "objsFit"
+  | .foreignExtSyms .. => "foreignExtSyms"
   | p => s!"other: {p}"
 
 def tags (ps : List Problem) : List String := ps.map tagOf
@@ -851,6 +852,82 @@ theorem legacy_gate : True := by
   run_tac (expectEq (gate false 1) ["arity"])
   run_tac (expectEq (gate true 0) ["commonEntry"])
   run_tac (expectEq (gate true 1) ["arity", "commonEntry"])
+  trivial
+
+/-! ## A foreign component's external names (`Component.extSyms`) -/
+
+/-- `b.o` with two undefined references, `puts` (global) and `gw` (weak),
+a local undefined row and a global definition beside its weak `x`. -/
+def bExtObj : InputObj :=
+  { bObj with syms := bObj.syms ++
+    [{ index := 2, name := "puts", bind := 1, type := 0, vis := 0, place := .undef, size := 0 },
+     { index := 3, name := "lu", bind := 0, type := 0, vis := 0, place := .undef, size := 0 },
+     { index := 4, name := "gw", bind := 2, type := 0, vis := 0, place := .undef, size := 0 },
+     { index := 5, name := "puts", bind := 1, type := 0, vis := 0, place := .undef, size := 0 },
+     { index := 6, name := "gd", bind := 1, type := 1, vis := 0, place := .section 2 0, size := 0 }] }
+
+def extWit : InputWitness := { cWit with inputs := [aObj, bExtObj, sObj] }
+
+/-- The image of the fixture with a retained relocation of `.text` at the
+foreign address `0x401001` naming the undefined global `ext`, and one
+naming the local `loc`; one of `.data` at `0x403000`, `b.o`'s evidence
+piece, naming `ev`; and one of an unallocated section naming `dbg`. -/
+def extFile : Elf.File :=
+  { cF with
+    symbols := cF.symbols ++
+      [{ index := 3, name := "ext", value := 0, size := 0, bind := 1, type := 0, shndx := 0 },
+       { index := 4, name := "loc", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+       { index := 5, name := "ev", value := 0, size := 0, bind := 1, type := 0, shndx := 0 },
+       { index := 6, name := "dbg", value := 0, size := 0, bind := 1, type := 0, shndx := 0 }]
+    sections := cSecs ++ [{ sec0 with index := 4, name := ".debug_info", type := 1, size := 0x10 }]
+    relocs :=
+      [{ index := 5, name := ".rela.text", target := 1,
+         relocs := [{ offset := 0x401001, type := 2, sym := 3, addend := -4 },
+                    { offset := 0x401005, type := 2, sym := 4, addend := -4 },
+                    { offset := 0x401009, type := 2, sym := 3, addend := -4 }] },
+       { index := 6, name := ".rela.data", target := 2, relocs := [{ offset := 0x403000, type := 1, sym := 5, addend := 0 }] },
+       { index := 7, name := ".rela.debug_info", target := 4, relocs := [{ offset := 0, type := 1, sym := 6, addend := 0 }] }] }
+
+/-- The foreign components of the fixture's model, with their external names. -/
+def extModel (w : InputWitness) (f : Elf.File := cFile) : Option (List (List Label) × List Label) :=
+  match commonStage f cRaw [aUnit] [] envRetL [] (focusOf [aUnit] [aRep] (canonWitness w)) [aRep] with
+  | .ok (_, M) => some (M.evs.map (·.extSyms), M.opq.extSyms)
+  | .error _ => none
+
+/-- **The external names are read from the inputs and the image**: `b.o`'s
+evidence component lists its non-local undefined rows, each once (`puts`,
+`gw`; not the local `lu`, not its definitions); the opaque component
+lists the non-local names the retained relocations of allocated sections
+name outside our pieces and the evidence pieces (`ext`, once; not the
+local `loc`, not `ev`, at `b.o`'s piece, not the debug section's `dbg`).
+The check still accepts. -/
+theorem extSyms_read : True := by
+  run_tac (expectEq (inputExtSyms bExtObj) ["puts", "gw"])
+  run_tac (expectEq (tags (run extWit)) [])
+  run_tac (expectEq (extModel extWit) (some ([["puts", "gw"]], [])))
+  run_tac (expectEq (tags (run extWit (f := extFile))) [])
+  run_tac (expectEq (extModel extWit extFile) (some ([["puts", "gw"]], ["ext"])))
+  -- The legacy check's reader: our pieces' ranges and the component's own
+  -- definitions are left out.
+  run_tac (expectEq (imageExtSyms extFile #[] []) ["ext", "ev"])
+  run_tac (expectEq (imageExtSyms extFile #[(0x401000, 0x401004)] []) ["ext", "ev"])
+  run_tac (expectEq (imageExtSyms extFile #[(0x401000, 0x401010)] []) ["ev"])
+  run_tac (expectEq (imageExtSyms extFile #[] ["ext"]) ["ev"])
+  trivial
+
+/-- A foreign component with no pieces, definitions or external names. -/
+def extC : Component := { foreign := true, pieces := [], defs := [], relro := [] }
+
+/-- **The external names are checked against the input**: a component of
+`b.o` listing other names, fewer, or none is refused (`foreignExtSyms`),
+and one listing exactly its input's is not. -/
+theorem extSyms_checked : True := by
+  run_tac (expectEq (extSymsProblems [(bExtObj, { extC with extSyms := ["puts", "gw"] })]) [])
+  run_tac (expectEq (extSymsProblems [(bExtObj, { extC with extSyms := ["puts", "gw", "__libc"] })])
+    [.foreignExtSyms "b.o" ["puts", "gw", "__libc"] ["puts", "gw"]])
+  run_tac (expectEq (tags (extSymsProblems [(bExtObj, { extC with extSyms := ["puts"] }), (bExtObj, extC)]))
+    ["foreignExtSyms", "foreignExtSyms"])
+  run_tac (expectEq (extSymsProblems [(bObj, extC)]) [])
   trivial
 
 end VerifiedCC.Target.ImageCommonsTests

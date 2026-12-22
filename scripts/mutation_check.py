@@ -20019,12 +20019,12 @@ MUTATIONS += [
     dict(id="d5-model-relro",
          what="modelWith: the foreign component carries none of the file's RELRO ranges",
          file=IMGCHECK,
-         hunks=[("      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }", "      defs := fdefs, relro := [] }")],
+         hunks=[("      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi,\n      extSyms", "      defs := fdefs, relro := [],\n      extSyms")],
          test=(IMGTESTS, "model_relro")),
     dict(id="d5-model-nonempty",
          what="modelWith: the foreign component carries the file's empty RELRO ranges too",
          file=IMGCHECK,
-         hunks=[("      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }", "      defs := fdefs, relro := relroRanges f }")],
+         hunks=[("      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi,\n      extSyms", "      defs := fdefs, relro := relroRanges f,\n      extSyms")],
          test=(IMGTESTS, "model_relro")),
     dict(id="d5-model-dropped",
          what="modelWith: a RELRO range the link dropped is not refused",
@@ -24263,6 +24263,32 @@ MUTATIONS += [
          hunks=[("  | .compoundLit .. | .stmtExpr .. | .bitField .. | .vlaSizeof ..",
                  "  | .compoundLit .. | .stmtExpr .. | .vlaSizeof ..")],
          test=(UNION_ADMIT_TESTS, "ua_covered")),
+]
+
+# A foreign component's external names (`Component.extSyms`): the readers
+# that fill them from an input and from the image, and the check of an
+# evidence component's against its input (docs/design/MUTATIONS.md,
+# *Foreign components' external names*).
+IMGCOMMONS = "VerifiedCC/Target/ImageCommons.lean"
+IMGCOMMONS_TESTS = "VerifiedCC/Target/ImageCommonsTests.lean"
+MUTATIONS += [
+    dict(id="ic-extsyms-reader-empty",
+         what="modelCommons: an evidence component lists no external names, not its input's",
+         file=IMGCOMMONS,
+         hunks=[("    { foreign := true, relro := [], extSyms := inputExtSyms o,",
+                 "    { foreign := true, relro := [], extSyms := [],")],
+         test=(IMGCOMMONS_TESTS, "extSyms_read")),
+    dict(id="ic-extsyms-unchecked",
+         what="extSymsProblems: a component's external names are not compared with its input's",
+         file=IMGCOMMONS,
+         hunks=[("    if c.extSyms == want then none else some (.foreignExtSyms o.name c.extSyms want)",
+                 "    if true then none else some (.foreignExtSyms o.name c.extSyms want)")],
+         test=(IMGCOMMONS_TESTS, "extSyms_checked")),
+    dict(id="ic-extsyms-image-ours",
+         what="imageExtSyms: a relocation in our pieces counts as a foreign reference",
+         file=IMGCHECK,
+         hunks=[("    if inRanges excl r.offset then none\n", "    if false then none\n")],
+         test=(IMGCOMMONS_TESTS, "extSyms_read")),
 ]
 
 # --- ledger 195 T a: the loader's writes ---
