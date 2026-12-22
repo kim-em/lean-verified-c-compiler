@@ -1740,7 +1740,6 @@ def gnuFoldAt (pre e : String) : Option (Option (String × Nat × Nat)) :=
     ((match c with
       | .alignofFunction => "alignof-function"
       | .alignofAssign => "alignof-assign"
-      | .stmtExprDecl => "stmt-expr-decl"
       | .stmtExprAttr => "stmt-expr-attr"), q.line, q.col))
 
 /-- `gnuFoldAt`'s code for each operand of `es`. -/
@@ -1853,18 +1852,18 @@ theorem gnu_fold_alignof_assign : True := by
     (extKw ++ " static typedef int")).1.toList.filterMap (fun t => match t.kind with
       | .kw k => some (GnuFold.Scan.linkageKw k) | _ => none) == [true, false, false, false]
 
-/-- Issue #980, `driver.stmt-expr-decl`: a statement expression whose last
-block item is a declaration GCC skips (a typedef, a tag declaration, a
-function's, also through a function typedef or `typeof`, one with the
-storage class of external linkage), after an expression statement, in the
-operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC: the
-expression's type; the pinned frontend: `void`) is refused, past null
-statements, through `__extension__` and nested in another; with the
-declaration first, with a last declaration of an object (which GCC does
-not skip: `void` for both), after a statement other than an expression
-statement, or with no expression statement, it is not. Each value was
-compared with GCC 11's. `({ (void)1; typedef int T; })` and `({ 1L; int
-(x); })` are right (both `void`) but refused. -/
+/-- Issue #1135, `driver.stmt-expr-decl` retired: a statement expression
+whose last block item is a declaration GCC skips (a typedef, a tag
+declaration, a function's, also through a function typedef or `typeof`,
+one with the storage class of external linkage), after an expression
+statement, in the operand of `sizeof`, an alignof, `typeof` or
+`_Generic`, which the frontend at `a467f1b8` typed `void`, is no
+longer refused: the pinned frontend gives it GCC's type (each value
+compared with GCC 11's and 14's, #1135's probe;
+tests/intake/driver-accept/stmt-expr-decl.c runs them). Nor is any of the
+shapes the scan admitted before, nor one ending in an attribute
+statement after such a declaration (`void` for both; not
+`driver.stmt-expr-attr`'s). -/
 theorem gnu_fold_stmt_expr_decl : True := by
   run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; typedef int T; }))",
     "sizeof ({ 1L; typedef int T; })", "sizeof (({ 1L; struct S; }))", "sizeof (({ 1L; int g(void); }))",
@@ -1887,7 +1886,7 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ 1L; __attribute__(()); typedef int T; }))",
     "sizeof (({ 1L; typedef int T; __attribute__((assume(1))); }))",
     "sizeof (({ 1L; typedef int T; __attribute__((unused, fallthrough)); }))",
-    "sizeof (({ 1L; typedef int T; __attribute__((fallthrough)); }))"] (some "stmt-expr-decl")) true
+    "sizeof (({ 1L; typedef int T; __attribute__((fallthrough)); }))"] none) true
   run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; int x; }))", "sizeof (({ 1L; int x = 2; }))",
     "sizeof (({ 1L; _Static_assert(1, \"\"); }))", "sizeof (({ typedef int T; 1L; }))",
     "sizeof (({ typedef int T; }))", "sizeof (({ 1L; static int z; }))", "sizeof (({ 1L; int g(void), x; }))",
@@ -1897,11 +1896,11 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ 1L; { } }))", "sizeof (({ 1L; int x; x; }))", "sizeof (({ 1L; do { } while (0); typedef int T; }))",
     "sizeof (({ 1L; F *g; }))", "sizeof (({ 1L; L y; }))", "sizeof (({ 1L; _Atomic L y; }))",
     "sizeof (({ 1L; _Atomic(L) y; }))"] none) true
-  -- A last expression statement naming a member, tag or parameter of a
-  -- file-scope typedef declaration is an expression statement.
-  run_tac expectEq (gnuFoldAll gfPreNames ["sizeof (({ 1L; value; }))", "sizeof (({ 1L; fd; }))",
-    "sizeof (({ 1L; tg; }))"] none) true
-  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some (some ("stmt-expr-decl", 2, 33)))
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some none)
+  -- A declaration-only operand before an attribute witness: the scan
+  -- still reaches the second, under `driver.stmt-expr-attr`.
+  run_tac expectEq (gnuFoldAt "" ("sizeof (({ 1L; typedef int T; })) + " ++
+    "sizeof (({ 1L; __attribute__((fallthrough)); }))")) (some (some ("stmt-expr-attr", 2, 69)))
   trivial
 
 /-- Issue #997, `driver.stmt-expr-attr`: a statement expression that ends
@@ -5320,6 +5319,12 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
   | .error e => e == "an AST record of another version than this lean-cc's (6)" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1.0}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
+-- `source.reads` as the writer prints it: each read once, sorted, even
+-- when the host reader lists one twice (the frontend's cache hides that
+-- from tests/driver/ast-record.sh); the reader refuses a repeat.
+#guard Driver.AstRecord.readsJson (some ["z.h", "a.h", "z.h"]) ==
+  LeanCFrontend.Json.arr #[.str "a.h", .str "z.h"]
+#guard Driver.AstRecord.readsCanonical ["a.h", "z.h"] && !Driver.AstRecord.readsCanonical ["a.h", "a.h"]
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":6,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with

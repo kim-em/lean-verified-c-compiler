@@ -29,7 +29,7 @@ its contract (`main_spec`). The steps:
 
 Up to the print loop the body makes no event: those steps are silent
 segments (`Exec`). No term of `sorted`, `serialSum` or `fingerprint` is
-evaluated: they are kept as names, and only the facts of `Text.lean`
+evaluated: they are kept as names, and only the facts of `Math.lean`
 are used of them.
 -/
 
