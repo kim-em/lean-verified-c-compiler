@@ -1466,6 +1466,21 @@ theorem va_arg_vol_arg_ub :
       (SemTestsVarargs.get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
       (by decide) (.blk rfl) rfl (by simp) rfl hl) hb hv (by vinslice)
 
+/-- **`VaArgLoad` is the rules' read** (a guard on its copied premises):
+each `va_arg` step (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
+`vaArgSseOvf`) makes the read `VaArgLoad` describes, at the same chunk,
+block, offset and memory after the load, `m₂`, which the step's result
+then stores the moved cursor into. -/
+theorem vaArgLoad_of_red {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m r m'}
+    (h : Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m r m') :
+    ∃ c bq oq m₂ v, VaArgLoad X m p ty c bq oq m₂ ∧ r = .val v fp ∧ ∃ b off bs, m' = m₂.setAt b off bs := by
+  cases h with
+  | vaArgReg h1 h2 h3 h4 h5 h6 => exact ⟨_, _, _, _, _, .reg h1 h2 h3 h4 h5 h6, rfl, _, _, _, rfl⟩
+  | vaArgOvf h1 h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, _, _, _, _, .ovf h1 h2 h3 h4 h5 h6 h7 h8 h9, rfl, _, _, _, rfl⟩
+  | vaArgSse h1 h2 h3 h4 h5 h6 => exact ⟨_, _, _, _, _, .sse h1 h2 h3 h4 h5 h6, rfl, _, _, _, rfl⟩
+  | vaArgSseOvf h1 h2 h3 h4 h5 h6 => exact ⟨_, _, _, _, _, .sseOvf h1 h2 h3 h4 h5 h6, rfl, _, _, _, rfl⟩
+  | @pendLift _ _ _ i _ _ _ _ hk => rcases i with _ | _ <;> cases hk
+
 /-! ### Whole structures and unions -/
 
 /-- `volatile struct pt` (entry 0 of `SemTestsStructAbi.L`'s table). -/
