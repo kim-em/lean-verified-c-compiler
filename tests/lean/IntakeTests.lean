@@ -2511,7 +2511,7 @@ private def seComma (l : Expr) : Expr := ex (.comma (toVoidF l false) seV) voidQ
 (`checkSEShell`) is checked as any other: a conversion to `void` marked
 `fenvAccess` is refused (`slice.fenv`), as the outer cast and as the
 comma's left operand, and so is a left `sizeof` whose result type is
-volatile (`slice.type`). A left `sizeof` whose operand had a size
+volatile (`slice.volatile`, the operand of `(void)` with a volatile part). A left `sizeof` whose operand had a size
 expression the frontend dropped (`erasedVM`) is not in the view's comma
 form, so the ordinary path refuses it (`slice.vla`) and the statement
 expression (`slice.expr`). The unmarked forms are admitted. -/
@@ -2519,7 +2519,7 @@ theorem stmt_expr_stmt_shell_checked :
     idsOf (check (inBody #[.expr seV, .expr (toVoidF seV false), .expr (seComma (ex (.sizeofType intQ 4 false) ulQ))])) = [] ∧
       idsOf (check (inBody #[.expr (toVoidF seV true)])) = ["slice.fenv"] ∧
       idsOf (check (inBody #[.expr (ex (.comma (toVoidF (ex (.sizeofType intQ 4 false) ulQ) true) seV) voidQ)])) = ["slice.fenv"] ∧
-      idsOf (check (inBody #[.expr (seComma (ex (.sizeofType intQ 4 false) (.mk (.int .ulong) { volatile := true } none)))])) = ["slice.type"] ∧
+      idsOf (check (inBody #[.expr (seComma (ex (.sizeofType intQ 4 false) (.mk (.int .ulong) { volatile := true } none)))])) = ["slice.volatile"] ∧
       idsOf (check (inBody #[.expr (seComma (ex (.sizeofType intQ 4 true) ulQ))])) = ["slice.vla", "slice.expr"] := by
   decide +kernel
 
@@ -2727,7 +2727,7 @@ theorem qualified_types :
   int f(char *q, int *restrict r, const int k) { const int z = 3; char *const w = q; *r = z; return len(q) + len(w) + k; }" ==
   some []
 -- `volatile` stays outside, and so does a structure with a `const` member.
-#guard ids? "int f(volatile int *p) { return *p; }" == some ["slice.type", "slice.type", "slice.type"]
+#guard ids? "int f(volatile int *p) { return *p; }" == some ["slice.type", "slice.type", "slice.volatile"]
 #guard (ids? "struct s { const int a; int b; }; int f(struct s *p) { return p->b; }").map (·.contains "slice.member") ==
   some true
 -- The slice forgets qualifiers, so the qualifier constraints are the
@@ -2918,7 +2918,7 @@ private def idsPerm? (src : String) : Option (List String) :=
 #guard ((ids23? "void f(void) { volatile typeof(nullptr) x = nullptr; (void)x; }").map
   (·.contains "slice.type")) == some true
 #guard ((ids23? "void f(void) { volatile typeof(nullptr) a[2] = {}; (void)a; }").map
-  (·.contains "slice.type")) == some true
+  (·.contains "slice.volatile")) == some true
 -- The floating-environment pragmas in a function body (`Step.pragmaS` has
 -- no step for them).
 #guard ids? "int f(void) {\n#pragma STDC FENV_ACCESS ON\n  return 0; }" == some ["slice.pragma"]
@@ -5425,10 +5425,12 @@ private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
     (·.contains ("slice.expr", "a compound assignment computed in type 'double _Complex', outside integer arithmetic and floating + - * /")) ==
   some true
 
--- A genuinely type-changing conversion with an endpoint outside the slice
--- is still `slice.pun`, beside the type checks' refusals.
-#guard (ids? (puns ++ "struct T { char d; int j; }; struct T *h(void); int f(void) { return ((volatile struct S *)h())->c; }")).map
-    (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (true, true)
+-- A member access through a conversion to a pointer to a volatile
+-- structure is refused as an operand with a volatile part
+-- (`slice.volatile`, `ExprNode.volForbidden?`) before the conversion is
+-- judged a pun.
+#guard ids? (puns ++ "struct T { char d; int j; }; struct T *h(void); int f(void) { return ((volatile struct S *)h())->c; }") ==
+  some ["slice.volatile"]
 
 -- The array shapes the tracker credits to aggregates (#1034), with the
 -- types the tracker reads: an incomplete or zero-length array of pointers
@@ -5447,13 +5449,12 @@ private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
     (·.contains ("slice.init", "an initialiser of a subobject of type 'pointer to array of double' is outside the slice")) == some true
 #guard ids? "int f(void) { struct S { double (*p)[1]; } s = {0}; return s.p == 0; }" == some []
 
--- The chain is followed through a `void *` hop (no `slice.pun`), while an
--- intermediate conversion to `char *` is judged on its own (`slice.pun`);
--- both units are refused by the type checks.
-#guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)(void *)&s)->c; }")).map
-    (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (false, true)
-#guard (ids? (puns ++ "struct S *h(void); int f(void) { return ((const volatile struct S *)(char *)h())->c; }")).map
-    (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (true, true)
+-- A member access through a conversion to a pointer to a volatile
+-- structure, through a `void *` or a `char *` hop: refused as an operand
+-- with a volatile part (`slice.volatile`) before any pun is judged.
+#guard ids? (puns ++ "int f(void) { return ((const volatile struct S *)(void *)&s)->c; }") == some ["slice.volatile"]
+#guard ids? (puns ++ "struct S *h(void); int f(void) { return ((const volatile struct S *)(char *)h())->c; }") ==
+  some ["slice.volatile"]
 
 -- Below the pointer and array layers `CType.same` decides: qualifiers
 -- inside a function's parameter, or inside an atomic type, still count.
