@@ -1902,8 +1902,8 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
     else ExprNode.volForbidden? n
   | .bitField _ _ _ => some ("slice.expr", "bit-fields are outside the slice")
   -- `va_start` and `va_end` are in the slice (varargs-defs PR 1b), on the
-  -- objects `checkVaUses` allows; `va_copy` is not (docs/C-SEMANTICS.md,
-  -- c17-167).
+  -- objects `checkVaUses` allows, and `va_arg` (PR 2) at the operands and
+  -- types it allows; `va_copy` is not (docs/C-SEMANTICS.md, c17-167).
   | .builtin .vaCopy .. => some ("slice.expr", "va_copy is outside the slice")
   | .builtin .vaArgPack .. | .builtin .vaArgPackLen .. =>
     some ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice")
@@ -1923,7 +1923,6 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   -- driver's profile refuses them first (`frontendProfile`).
   | .builtin (.alloca ..) .. =>
     some ("slice.builtin", "__builtin_alloca and its variants are outside the slice")
-  | .vaArg _ => some ("slice.expr", "va_arg is outside the slice")
   | .compoundLit _ _ => some ("slice.expr", "compound literals are outside the slice")
   | .stmtExpr _ _ _ => some ("slice.expr", "a statement expression is outside the slice, except one at statement position with no objects and no value")
   | .vlaSizeof .. => some ("slice.vla", "sizeof of a variable length array is outside the slice")
@@ -6795,6 +6794,59 @@ def vaPlaceMsg : String :=
 def vaOperandMsg : String :=
   "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice"
 
+/-- `va_arg`'s operand (varargs-defs PR 2): a pointer to the built-in
+`va_list` structure (`C.isVaListParam`: what `ap` decays to, or a
+`va_list` parameter, or `*pap` for a `va_list *pap`), neither `const`
+nor `volatile`. The semantics takes any pointer to one (`Red.vaArgReg`
+... `Red.vaArgSseOvf`); a qualified structure is a completeness limit. -/
+def vaArgOperandOk (cs : Array Composite) (e : Expr) : Bool :=
+  match e.ty.ty with
+  | .pointer el => C.isVaListParam cs (.pointer el) && !el.quals.const && !el.quals.volatile
+  | _ => false
+
+/-- `Slice.checkVaUses`'s message for `va_arg`'s operand. -/
+def vaArgOperandMsg : String :=
+  "a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice"
+
+/-- `Slice.checkVaUses`'s messages for `va_arg`'s type. -/
+def vaArgFloatMsg : String :=
+  "a va_arg of type float is outside the slice (a float argument arrives promoted to double, C17 6.5.2.2p7)"
+def vaArgPromotedMsg : String :=
+  "a va_arg of type _Bool, char or short is outside the slice (such an argument arrives promoted to int, C17 6.5.2.2p7)"
+def vaArgWideMsg : String :=
+  "a va_arg of a type of more than one eightbyte (__int128, long double, a complex type) is outside the slice"
+def vaArgAggMsg : String :=
+  "a va_arg of a structure or union type is outside the slice"
+def vaArgOtherMsg : String :=
+  "a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice"
+
+/-- The types `va_arg` reads in the slice (varargs-defs PR 2): one
+eightbyte of the INTEGER class after the default argument promotions
+(`int`, `long`, `long long`, their unsigned types, a pointer), or
+`double` (the SSE class); otherwise the refusal's message. A completeness
+limit: the semantics reads every type `C.vaClass` classifies. -/
+def vaArgTyMsg? : CType → Option String
+  | .int .int | .int .uint | .int .long | .int .ulong | .int .llong | .int .ullong | .pointer _
+  | .float .double => none
+  | .float .float => some vaArgFloatMsg
+  | .int .bool | .int .char | .int .schar | .int .uchar | .int .short | .int .ushort => some vaArgPromotedMsg
+  | .int .int128 | .int .uint128 | .float .longDouble | .complex _ => some vaArgWideMsg
+  | .composite _ => some vaArgAggMsg
+  | _ => some vaArgOtherMsg
+
+/-- A type `va_arg` reads in the slice (`vaArgTyMsg?`). -/
+def vaArgTyOk (t : CType) : Bool := (vaArgTyMsg? t).isNone
+
+/-- The checks of a `va_arg` node of type `ty`: its operand
+(`vaArgOperandOk`) and its type (`vaArgTyMsg?`), each with its own
+diagnostic at the node's location. -/
+def vaArgAt (cs : Array Composite) (ty : QualType) (loc : SrcPos) : ExprNode → Result
+  | .vaArg e => (if vaArgOperandOk cs e then ok else reject "slice.expr" loc vaArgOperandMsg) ++
+      (match vaArgTyMsg? ty.ty with
+       | some msg => reject "slice.expr" loc msg
+       | none => ok)
+  | _ => ok
+
 mutual
 /-- The restriction on `va_start` and `va_end` over an expression
 (`root`: the whole of an expression statement), one diagnostic per
@@ -6806,7 +6858,7 @@ initialiser is misplaced, the statement expression's own statements
 included (`vaStmt`); any refusal of the enclosing construct itself is
 another check's, at its location. -/
 def vaExpr (cs : Array Composite) (root : Bool) : Expr → Result
-  | .mk node _ _ loc => vaNode cs root loc node
+  | .mk node ty _ loc => vaArgAt cs ty loc node ++ vaNode cs root loc node
 
 def vaNode (cs : Array Composite) (root : Bool) (loc : SrcPos) : ExprNode → Result
   | .builtin b args nm fe =>
@@ -6910,8 +6962,8 @@ def Stmt.listFoldFull (g : Bool → Expr → Result) : List Stmt → Result
   termination_by structural x => x
 end
 
-/-- The restriction on `va_start` and `va_end`, over a definition's body
-(`checkVaFull`). -/
+/-- The restriction on `va_start` and `va_end`, and the checks of
+`va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`). -/
 def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
   | some b => Stmt.foldFull (checkVaFull p.composites) b.body
