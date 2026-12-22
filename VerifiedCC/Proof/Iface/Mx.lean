@@ -339,18 +339,45 @@ theorem declExt_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     rw [hsym, h] at this
     cases this
 
+/-- A lowered declaration whose type has no size is of an array of
+unknown length (`Lower.global`, #1207). -/
+theorem global_inc {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) (hn : C.objSize T cs g.type.ty = none) :
+    (C.incElemSize T cs g.type.ty).isSome = true := by
+  unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := VerifiedCC.Proof.Lower.bind_ok h
+  obtain ⟨sz, hsz, -⟩ := VerifiedCC.Proof.Lower.bind_ok h
+  have hs := VerifiedCC.Proof.Lower.liftOpt_ok hsz
+  rw [hn] at hs
+  simp only [Option.none_or] at hs
+  split at hs
+  · rename_i hc
+    simp only [Bool.and_eq_true] at hc
+    exact hc.2
+  · cases hs
+
+/-- An array of unknown length has no size. -/
+theorem objSize_of_inc {T : Target} {cs : Array Composite} {t : CType} {e : Nat}
+    (h : C.incElemSize T cs t = some e) : C.objSize T cs t = none := by
+  unfold C.incElemSize at h
+  split at h
+  · simp [C.objSize, C.scalarSize]
+  · cases h
+
 theorem objDecl_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un →
       y ∈ un.globals → y.init = none → y.name.internal = false →
       (∀ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[u']? = some un' →
         y' ∈ un'.globals → y'.name = y.name → y'.init = none) →
-      (y.name.name, y.size, y.align) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).objs := by
+      (y.name.name, y.size, y.align) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).objs ∨
+        (y.size = 0 ∧ (∃ e, (y.name.name, e) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).incs) ∧
+          (y.name.name, y.align) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).objAligns) := by
   intro u un y hu hy hi hint hall
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
   rcases global_of_mem (lower_ok hlow).2.2 (mem_globals_ms hy) with ⟨g, hg, hk, hgy⟩ | ⟨d, -, rfl⟩
   rotate_left
   · simp [Lower.strGlobal] at hi
-  obtain ⟨hn, -, hal, -⟩ := global_ok hgy
+  obtain ⟨hn, hsz, hal, -⟩ := global_ok hgy
   rw [hn] at hint hall
   have hlk := refOf_internal.1 hint
   have hs : (srcL ps).syms.contains ⟨none, g.symbol⟩ = true := by
@@ -370,26 +397,152 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     have := hall u' _ y' (ms_get_of hU') (globals_ms_mem hy') (by rw [hn'', hlk', hn', hlk])
     rw [this] at hini'
     exact absurd (hini'.2 hst) (by simp)
-  -- No unit defines it: its used declaration has a size (`C.Linked.WF.envSized`).
-  have hsz : C.objSize Target.x86_64_linux P.composites g.type.ty = some y.size := by
+  rcases hsz with hsz | ⟨hnone, hdecl, h0⟩
+  · -- A declaration that gives the object a size.
+    left
+    simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.objsOf, List.mem_filterMap, List.mem_flatMap]
+    refine ⟨P, List.mem_of_getElem? hP, g, hg, ?_⟩
+    rw [hlk, hnd, hs]
+    show (if true = true then _ else none) = _
+    rw [if_pos rfl]
+    show (C.objSize Target.x86_64_linux P.composites g.type.ty).map _ = _
+    rw [hsz, hn, hal]
+    rfl
+  · -- `T a[];` (#1207): its used declaration is in `incs`, its alignment in `objAligns`.
+    right
+    obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp (global_inc hgy hnone)
+    refine ⟨h0, ⟨e, ?_⟩, ?_⟩
+    · simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.incsOf, List.mem_filterMap, List.mem_flatMap]
+      refine ⟨P, List.mem_of_getElem? hP, g, hg, ?_⟩
+      have hk' : (g.status != .declaration || (C.usedSyms P).contains g.symbol) = true := hk
+      rw [hlk, hnd, hs, hk']
+      show (if true = true then _ else none) = _
+      rw [if_pos rfl]
+      show (C.incElemSize Target.x86_64_linux P.composites g.type.ty).map _ = _
+      rw [he, hn]
+      rfl
+    · simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.objAlignsOf, List.mem_filterMap,
+        List.mem_flatMap]
+      refine ⟨P, List.mem_of_getElem? hP, g, hg, ?_⟩
+      rw [hlk, hnd, hs, hnone]
+      show (if true = true then _ else none) = _
+      rw [if_pos rfl, hn, hal]
+      rfl
+
+/-- **Every used declaration of an array of unknown length of the
+interface has its alignment listed** (`Open.incsOf`, `Open.objAlignsOf`:
+its type has no size), so the interface declares it (`Iface.declares`). -/
+theorem incAligns_of :
+    ∀ x ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).incs,
+      ∃ al, (x.1, al) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).objAligns := by
+  intro x hx
+  simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.incsOf, List.mem_filterMap,
+    List.mem_flatMap] at hx
+  obtain ⟨P, hP, g, hg, hx⟩ := hx
+  split at hx
+  · rename_i hc
+    obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.mp hx
+    refine ⟨g.align, ?_⟩
+    simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.objAlignsOf, List.mem_filterMap,
+      List.mem_flatMap]
+    refine ⟨P, hP, g, hg, ?_⟩
+    simp only [Bool.and_eq_true] at hc
+    obtain ⟨⟨⟨h1, h2⟩, h3⟩, -⟩ := hc
+    rw [h1, h2, h3, objSize_of_inc he]
+    rfl
+  · cases hx
+
+/-- **No unit defines an object of the interface's `incs`** (`Open.incsOf`
+keeps objects with no definition, `C.Linked.objDefs`). -/
+theorem incNoDef_of (hl : ps.mapM lower = .ok lcs) :
+    ∀ x ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).incs,
+      ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un →
+        y ∈ un.globals → y.name.internal = false → y.name.name = x.1 → y.init = none := by
+  intro x hx u un y hu hy hint hname
+  simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.incsOf, List.mem_filterMap,
+    List.mem_flatMap] at hx
+  obtain ⟨P₀, -, g₀, -, hx⟩ := hx
+  split at hx
+  case isFalse => cases hx
+  rename_i hc
+  obtain ⟨e, -, rfl⟩ := Option.map_eq_some_iff.mp hx
+  simp only [Bool.and_eq_true] at hc
+  have hnd : (srcL ps).objDefs ⟨none, g₀.symbol⟩ = [] := List.isEmpty_iff.1 hc.1.1.2
+  obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
+  rcases global_of_mem (lower_ok hlow).2.2 (mem_globals_ms hy) with ⟨g, hg, -, hgy⟩ | ⟨d, -, rfl⟩
+  rotate_left
+  · simp [Lower.strGlobal] at hint
+  obtain ⟨hn, -, -, hini⟩ := global_ok hgy
+  rw [hn] at hint hname
+  have hlk := refOf_internal.1 hint
+  cases hi : y.init with
+  | none => rfl
+  | some _ =>
+    exfalso
+    have hst := hini.1 (by rw [hi]; rfl)
     have hd := mem_objDecls hP hg
-    simp only [C.symOf, hlk] at hd
-    have hu : (srcL ps).DeclUsed (u, g) := by
-      unfold kept at hk
-      rcases Bool.or_eq_true_iff.1 hk with h | h
-      · exact .inl (fun he => by rw [he] at h; exact absurd h (by decide))
-      · exact .inr ⟨P, hP, List.contains_iff_mem.1 h⟩
-    have := hwf.envSized _ (List.contains_iff_mem.1 hs) hnd (u, g) hd hu
-    rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at this
-    exact global_size hgy this
-  simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.objsOf, List.mem_filterMap, List.mem_flatMap]
-  refine ⟨P, List.mem_of_getElem? hP, g, hg, ?_⟩
-  rw [hlk, hnd, hs]
-  show (if true = true then _ else none) = _
-  rw [if_pos rfl]
-  show (C.objSize Target.x86_64_linux P.composites g.type.ty).map _ = _
-  rw [hsz, hn, hal]
-  rfl
+    have hdef := objDefs_of hd hst (noCommon_of_lower hlow hg hst)
+    simp only [C.symOf, hlk, ite_true] at hdef
+    have : g.symbol = g₀.symbol := by simpa [refOf, hlk] using hname
+    rw [this, hnd] at hdef
+    cases hdef
+
+/-- **The interface's objects of one label have one size**
+(`Open.objsOf`, `C.Linked.WF.sameSize`). -/
+theorem objsSize_of (hwf : (srcL ps).WF) :
+    ∀ (l : _root_.Label) (n n' al al' : Nat), (l, n, al) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).objs →
+      (l, n', al') ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).objs → n = n' := by
+  have key : ∀ (l : _root_.Label) (n al : Nat), (l, n, al) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).objs →
+      ⟨none, l⟩ ∈ (srcL ps).syms ∧ ∃ d ∈ (srcL ps).objDecls ⟨none, l⟩,
+        C.objSize (srcL ps).target ((srcL ps).comps d.1) d.2.type.ty = some n := by
+    intro l n al h
+    simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.objsOf, List.mem_filterMap,
+      List.mem_flatMap] at h
+    obtain ⟨P, hP, g, hg, h⟩ := h
+    split at h
+    case isFalse => cases h
+    rename_i hc
+    obtain ⟨m, hm, he⟩ := Option.map_eq_some_iff.mp h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, -⟩ := he
+    simp only [Bool.and_eq_true] at hc
+    have hlk : g.linkage = .external := by
+      have := hc.1.1; revert this; cases g.linkage <;> decide
+    obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hP
+    have hd := mem_objDecls (ps := ps) hu hg
+    simp only [C.symOf, hlk, ite_true] at hd
+    refine ⟨List.contains_iff_mem.1 hc.2, _, hd, ?_⟩
+    rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hu]
+    exact hm
+  intro l n n' al al' h h'
+  obtain ⟨hs, d, hd, hn⟩ := key l n al h
+  obtain ⟨-, d', hd', hn'⟩ := key l n' al' h'
+  exact hwf.sameSize _ hs _ hd _ hd' _ _ hn hn'
+
+/-- **Every object of the interface's `incs` is a lowered global**
+(`Open.incsOf` lists declarations the lowering keeps, `kept`). -/
+theorem incLowered_of (hl : ps.mapM lower = .ok lcs) :
+    ∀ x ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).incs,
+      ∃ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un ∧
+        y ∈ un.globals ∧ Cfg.symOfRef u y.name = ⟨none, x.1⟩ := by
+  intro x hx
+  simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.incsOf, List.mem_filterMap,
+    List.mem_flatMap] at hx
+  obtain ⟨P, hP, g, hg, hx⟩ := hx
+  split at hx
+  case isFalse => cases hx
+  rename_i hc
+  obtain ⟨e, -, rfl⟩ := Option.map_eq_some_iff.mp hx
+  simp only [Bool.and_eq_true] at hc
+  have hlk : g.linkage = .external := by
+    have := hc.1.1.1; revert this; cases g.linkage <;> decide
+  obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hP
+  obtain ⟨U, hU, hlow⟩ := lower_get_left hl hu
+  obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hc.2
+  obtain ⟨hn, -, -, -⟩ := global_ok hgy
+  refine ⟨u, _, y, ms_get_of hU, globals_ms_mem hy, ?_⟩
+  rw [hn, cfg_symOfRef_refOf]
+  simp [C.symOf, hlk]
 
 theorem objLocalDef_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un →
@@ -598,6 +751,10 @@ theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
   callDecl := callDecl_of he hlen
   declExt := declExt_of hl hwf
   objDecl := objDecl_of hl hwf
+  incAligns := incAligns_of
+  incNoDef := incNoDef_of hl
+  objsSize := objsSize_of hwf
+  incLowered := incLowered_of hl
   objLocalDef := objLocalDef_of hl hwf
   sameSize := sameSize_of hl hwf
   alignDiv := alignDiv_of hl hwf he hlen

@@ -112,9 +112,15 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List R
           | some _ => exact absurd ⟨u', un', y', hu', hy', hn', by simp [h']⟩ hex)
         have hsu : (Cfg.symOfRef u x.name).unit = none := by simp [Cfg.symOfRef, hint]
         have hsn : (Cfg.symOfRef u x.name).name = x.name.name := by simp [Cfg.symOfRef, hint]
-        obtain ⟨h0, a', ha', hal'⟩ := declObj_placed hld.declsFit hm
-        rw [symAddr_ext hsu, hsn, ha'] at ha
-        cases ha
-        exact ⟨h0, hal'.1⟩
+        rcases hm with hm | ⟨-, -, hal⟩
+        · obtain ⟨h0, a', ha', hal'⟩ := declObj_placed hld.declsFit hm
+          rw [symAddr_ext hsu, hsn, ha'] at ha
+          cases ha
+          exact ⟨h0, hal'.1⟩
+        · -- `T a[];` (#1207): its alignment is in `objAligns`.
+          obtain ⟨h0, a', ha', hmod⟩ := objAlign_placed hld.declsFit hal
+          rw [symAddr_ext hsu, hsn, ha'] at ha
+          cases ha
+          exact ⟨h0, hmod⟩
 
 end VerifiedCC.Proof.Emit

@@ -269,8 +269,10 @@ theorem defLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
 (1) an object unit `u` defines, its label starting a run of `n` bytes
 in our non-text piece `p`; (2) a function unit `u` defines, its label
 starting a run of a byte in our `.text` piece `p`; (3) a foreign object
-the units declare (`F.objs`, with the declarations' size `n`); (4) a
-foreign function the units declare (`F.extNames`), of size `1`. -/
+the units declare, of its effective extent (`Open.effObjs`: the
+declarations' size `n`, or, for an object only the image sizes, its
+selected symbol's, #1207); (4) a foreign function the units declare
+(`F.extNames`), of size `1`. -/
 def SymClass (os : List Opts) (ms : List Mx.Unit) (L : Link.Linked) (F : Open.Iface) (s : C.Sym) (n a : Nat) :
     Prop :=
   (∃ (u : Nat) (un : Mx.Unit) (y : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) (p : Link.Piece),
@@ -281,7 +283,7 @@ def SymClass (os : List Opts) (ms : List Mx.Unit) (L : Link.Linked) (F : Open.If
       ms[u]? = some un ∧ fn ∈ un.funcs ∧ s = Cfg.symOfRef u fn.name ∧ n = 1 ∧
       LabelRunIn L (symLabel (optsOf os u) fn.name) 1 p ∧ p.foreign = false ∧ p.kind = .text ∧
       symNat L (symLabel (optsOf os u) fn.name) = some a) ∨
-  (∃ al, s.unit = none ∧ (s.name, n, al) ∈ F.objs ∧ Open.addrNat L s.name = some a) ∨
+  (s.unit = none ∧ (s.name, n) ∈ Open.effObjs L F ∧ Open.addrNat L s.name = some a) ∨
   (s.unit = none ∧ n = 1 ∧ s.name ∈ F.extNames ∧ Open.addrNat L s.name = some a)
 
 theorem mx_symsOf_mem {ms : List Mx.Unit} {s : C.Sym} {n : Nat} (h : (s, n) ∈ Mx.symsOf ms) :
@@ -353,9 +355,16 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
-    (hI : IfaceMx os ms F) {s : C.Sym} {n : Nat} (h : (s, n) ∈ Mx.symsOf ms) :
+    (hI : IfaceMx os ms F) {s : C.Sym} {n : Nat} (h : (s, n) ∈ Mx.symsOf ms ++ (Emit.layout L objs st F).ext) :
     ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass os ms L F s n a := by
   have hwf := hld.link.wf
+  rcases List.mem_append.mp h with h | h
+  rotate_left
+  · -- An extent only the image gives (#1207).
+    obtain ⟨l, e, rfl, -, hlk⟩ := Emit.mem_layout_ext.mp h
+    have hm := mem_of_lookup_eq hlk
+    obtain ⟨a, ha, -⟩ := effObj_placed hld.declsFit hm
+    exact ⟨a, by rw [symAddr_ext rfl]; exact ha, .inr (.inr (.inl ⟨rfl, hm, ha⟩))⟩
   obtain ⟨u, un, hu, hcase⟩ := mx_symsOf_mem h
   rcases hcase with ⟨y, hy, rfl, rfl, hyp⟩ | ⟨d, hd, rfl, rfl⟩ | ⟨fn, hfn, rfl, rfl⟩
   · cases hi : y.init with
@@ -382,8 +391,12 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
             | some _ => exact absurd ⟨u', un', y', hu', hy', hn', by simp [h']⟩ hex)
           have hsu : (Cfg.symOfRef u y.name).unit = none := by simp [Cfg.symOfRef, hint]
           have hsn : (Cfg.symOfRef u y.name).name = y.name.name := by simp [Cfg.symOfRef, hint]
+          rcases hm with hm | ⟨h0, -⟩
+          rotate_left
+          · rw [h0] at hyp; simp [hi] at hyp
           obtain ⟨-, a, ha, -⟩ := declObj_placed hld.declsFit hm
-          refine ⟨a, by rw [symAddr_ext hsu, hsn, ha], .inr (.inr (.inl ⟨y.align, hsu, by rw [hsn]; exact hm, by rw [hsn]; exact ha⟩))⟩
+          refine ⟨a, by rw [symAddr_ext hsu, hsn, ha],
+            .inr (.inr (.inl ⟨hsu, by rw [hsn]; exact mem_effObjs_of_objs hm, by rw [hsn]; exact ha⟩))⟩
   · have hint := hI.declExt u un d hu hd
     cases hfd : Mx.findDef ms (Cfg.symOfRef u d.name) with
     | some p =>
@@ -426,10 +439,10 @@ theorem fun_bounds {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = t
   obtain ⟨⟨p, hp, h1, h2, -, h3, h4⟩, -⟩ := declFun_placed h (List.mem_append_left _ hg) ha
   exact ⟨p, hp, h1, h2, h3, h4⟩
 
-theorem obj_bounds {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true) {l : _root_.Label} {n al : Nat}
-    (hm : (l, n, al) ∈ F.objs) {a : Nat} (ha : Open.addrNat L l = some a) :
+theorem obj_bounds {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true) {l : _root_.Label} {n : Nat}
+    (hm : (l, n) ∈ Open.effObjs L F) {a : Nat} (ha : Open.addrNat L l = some a) :
     ∃ p ∈ L.pieces, p.foreign = true ∧ p.kind ≠ .text ∧ p.base ≤ a ∧ a + n ≤ p.hi := by
-  obtain ⟨-, a', ha', -, ⟨p, hp, h1, h2, h3, h4⟩, -⟩ := declObj_placed h hm
+  obtain ⟨a', ha', p, hp, h1, h2, h3, h4⟩ := effObj_placed h hm
   rw [ha] at ha'; cases ha'
   exact ⟨p, hp, h1, h2, h3, h4⟩
 
@@ -438,7 +451,7 @@ theorem symClass_piece {os : List Opts} {ms : List Mx.Unit} {L : Link.Linked} {F
     (hwf : L.wfErrors = []) (hfit : Open.declsFit L F = true) {s : C.Sym} {n a : Nat}
     (h : SymClass os ms L F s n a) : ∃ p ∈ L.pieces, p.base ≤ a ∧ a + n ≤ p.hi := by
   rcases h with ⟨u, un, y, items, p, -, -, -, -, -, hrun, -, -, ha⟩ | ⟨u, un, fn, p, -, -, -, rfl, hrun, -, -, ha⟩ |
-    ⟨al, -, hm, ha⟩ | ⟨-, rfl, hm, ha⟩
+    ⟨-, hm, ha⟩ | ⟨-, rfl, hm, ha⟩
   · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun ha; exact ⟨p, hp, h1, h2⟩
   · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun ha; exact ⟨p, hp, h1, h2⟩
   · obtain ⟨p, hp, -, -, h1, h2⟩ := obj_bounds hfit hm ha; exact ⟨p, hp, h1, h2⟩
@@ -460,8 +473,10 @@ theorem symClass_at (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fu
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
-    (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) {s : C.Sym} {n a : Nat} (h : (s, n) ∈ Bridge.symsOf gs)
+    (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) {s : C.Sym} {n a : Nat}
+    (h : (s, n) ∈ (Emit.layout L objs st F).syms gs)
     (ha : (Emit.layout L objs st F).symAddr s = some a) : SymClass os ((Select.selUnits O gs).map prepare) L F s n a := by
+  unfold Bridge.FlatLayout.syms at h
   rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h
   obtain ⟨a', ha', hc⟩ := symClass_of he hl hb hbs hf hL hld hI h
   rw [ha] at ha'; cases ha'
@@ -474,8 +489,10 @@ theorem symAddr_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
-    ∀ s n, (s, n) ∈ Bridge.symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st F).symAddr s).isSome := by
+    ∀ s n, (s, n) ∈ (Emit.layout L objs st F).syms gs → s ∈ Cfg.syms gs →
+      ((Emit.layout L objs st F).symAddr s).isSome := by
   intro s n h _
+  unfold Bridge.FlatLayout.syms at h
   rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h
   obtain ⟨a, ha, -⟩ := symClass_of (st := st) he hl hb hbs hf hL hld hI h
   rw [ha]; rfl
@@ -488,32 +505,86 @@ theorem symBounds_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (f
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
-    ∀ s n a, (s, n) ∈ Bridge.symsOf gs → (Emit.layout L objs st F).symAddr s = some a → 0 < a ∧
+    ∀ s n a, (s, n) ∈ (Emit.layout L objs st F).syms gs → (Emit.layout L objs st F).symAddr s = some a → 0 < a ∧
       a + n ≤ C.Mem.addrBound ∧ (a + n + 16 ≤ st.stackLo ∨ st.top ≤ a) := by
   intro s n a h ha
   obtain ⟨p, hp, h1, h2⟩ := symClass_piece hld.link.wf hld.declsFit (symClass_at he hl hb hbs hf hL hld hI h ha)
   exact inPiece_bounds hld hp h1 h2
 
+/-- An effective extent of a label `F.objs` lists is the size `F.objs`
+gives it (`effObjs` takes an `F.incs` label's symbol size only when
+`F.objs` has no entry of it). -/
+theorem effObjs_objs {L : Link.Linked} {F : Open.Iface} {l : _root_.Label} {n m al : Nat}
+    (hs : ∀ (l : _root_.Label) (n n' al al' : Nat), (l, n, al) ∈ F.objs → (l, n', al') ∈ F.objs → n = n')
+    (h : (Open.effObjs L F).lookup l = some n) (ho : (l, m, al) ∈ F.objs) : n = m := by
+  rcases mem_effObjs (mem_of_lookup_eq h) with ⟨al', ho'⟩ | ⟨-, -, hno, -⟩
+  · exact hs _ _ _ _ _ ho' ho
+  · have : F.objs.any (·.1 == l) = true := List.any_eq_true.2 ⟨_, ho, by simp⟩
+    rw [hno] at this; cases this
+
+theorem symOfRef_eq_none {u : Nat} {r : SymRef} {l : String} (h : Cfg.symOfRef u r = ⟨none, l⟩) :
+    r.internal = false ∧ r.name = l := by
+  unfold Cfg.symOfRef at h
+  split at h
+  · cases h
+  · simp only [C.Sym.mk.injEq, true_and] at h
+    exact ⟨by simpa using ‹¬r.internal = true›, h⟩
+
 /-- **`LayoutGaps.oneSize`**: the entries of one symbol have one size
 (`IfaceMx.sameSize` for objects; declarations and functions have size
-`1`, and no symbol is both, `IfaceMx.oneKind`). -/
+`1`, and no symbol is both, `IfaceMx.oneKind`). An object of `F.incs`
+(the layout's `ext`) is defined by no unit (`IfaceMx.incNoDef`), so a
+lowered global of it with a positive size is an object of `F.objs`
+(`IfaceMx.objDecl`), whose size is its effective extent
+(`IfaceMx.objsSize`); it is no function (`IfaceMx.incLowered`,
+`IfaceMx.oneKind`). -/
 theorem oneSize_of (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
-    ∀ s n n', (s, n) ∈ Bridge.symsOf gs → (s, n') ∈ Bridge.symsOf gs → n = n' := by
+    ∀ s n n', (s, n) ∈ (Emit.layout L objs st F).syms gs → (s, n') ∈ (Emit.layout L objs st F).syms gs → n = n' := by
+  have base : ∀ s n n', (s, n) ∈ Bridge.symsOf gs → (s, n') ∈ Bridge.symsOf gs → n = n' := by
+    intro s n n' h h'
+    rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h h'
+    obtain ⟨u, un, hu, hc⟩ := mx_symsOf_mem h
+    obtain ⟨u', un', hu', hc'⟩ := mx_symsOf_mem h'
+    rcases hc with ⟨y, hy, hs, rfl, hyp⟩ | ⟨d, hd, hs, rfl⟩ | ⟨fn, hfn, hs, rfl⟩ <;>
+      rcases hc' with ⟨y', hy', hs', rfl, hyp'⟩ | ⟨d', hd', hs', rfl⟩ | ⟨fn', hfn', hs', rfl⟩
+    · exact hI.sameSize u u' un un' y y' hu hu' hy hy' hyp hyp' (hs.symm.trans hs')
+    · exact absurd (hs.symm.trans hs') (hI.oneKind u u' un un' y d'.name hu hu' hy (.inl (List.mem_map_of_mem hd')))
+    · exact absurd (hs.symm.trans hs') (hI.oneKind u u' un un' y fn'.name hu hu' hy (.inr (List.mem_map_of_mem hfn')))
+    · exact absurd (hs'.symm.trans hs) (hI.oneKind u' u un' un y' d.name hu' hu hy' (.inl (List.mem_map_of_mem hd)))
+    · rfl
+    · rfl
+    · exact absurd (hs'.symm.trans hs) (hI.oneKind u' u un' un y' fn.name hu' hu hy' (.inr (List.mem_map_of_mem hfn)))
+    · rfl
+    · rfl
+  have mixed : ∀ s n n', (s, n) ∈ Bridge.symsOf gs → (s, n') ∈ (Emit.layout L objs st F).ext → n = n' := by
+    intro s n n' h h'
+    obtain ⟨l, e, rfl, he, hlk⟩ := Emit.mem_layout_ext.mp h'
+    rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h
+    obtain ⟨u, un, hu, hc⟩ := mx_symsOf_mem h
+    obtain ⟨u₀, un₀, y₀, hu₀, hy₀, hs₀⟩ := hI.incLowered _ he
+    rcases hc with ⟨y, hy, hs, rfl, hyp⟩ | ⟨d, hd, hs, rfl⟩ | ⟨fn, hfn, hs, rfl⟩
+    · obtain ⟨hint, hname⟩ := symOfRef_eq_none hs.symm
+      have hi := hI.incNoDef _ he u un y hu hy hint hname
+      rcases hyp with hyp | hyp
+      · rw [hi] at hyp; cases hyp
+      rcases hI.objDecl u un y hu hy hi hint (fun u' un' y' hu' hy' hn =>
+          hI.incNoDef _ he u' un' y' hu' hy' (hn ▸ hint) (hn ▸ hname)) with ho | ⟨h0, -⟩
+      · rw [hname] at ho
+        exact (effObjs_objs hI.objsSize hlk ho).symm
+      · omega
+    · exact absurd (hs₀.trans hs) (hI.oneKind u₀ u un₀ un y₀ d.name hu₀ hu hy₀ (.inl (List.mem_map_of_mem hd)))
+    · exact absurd (hs₀.trans hs) (hI.oneKind u₀ u un₀ un y₀ fn.name hu₀ hu hy₀ (.inr (List.mem_map_of_mem hfn)))
   intro s n n' h h'
-  rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h h'
-  obtain ⟨u, un, hu, hc⟩ := mx_symsOf_mem h
-  obtain ⟨u', un', hu', hc'⟩ := mx_symsOf_mem h'
-  rcases hc with ⟨y, hy, hs, rfl, hyp⟩ | ⟨d, hd, hs, rfl⟩ | ⟨fn, hfn, hs, rfl⟩ <;>
-    rcases hc' with ⟨y', hy', hs', rfl, hyp'⟩ | ⟨d', hd', hs', rfl⟩ | ⟨fn', hfn', hs', rfl⟩
-  · exact hI.sameSize u u' un un' y y' hu hu' hy hy' hyp hyp' (hs.symm.trans hs')
-  · exact absurd (hs.symm.trans hs') (hI.oneKind u u' un un' y d'.name hu hu' hy (.inl (List.mem_map_of_mem hd')))
-  · exact absurd (hs.symm.trans hs') (hI.oneKind u u' un un' y fn'.name hu hu' hy (.inr (List.mem_map_of_mem hfn')))
-  · exact absurd (hs'.symm.trans hs) (hI.oneKind u' u un' un y' d.name hu' hu hy' (.inl (List.mem_map_of_mem hd)))
-  · rfl
-  · rfl
-  · exact absurd (hs'.symm.trans hs) (hI.oneKind u' u un' un y' fn.name hu' hu hy' (.inr (List.mem_map_of_mem hfn)))
-  · rfl
-  · rfl
+  rcases List.mem_append.1 h with h | h <;> rcases List.mem_append.1 h' with h' | h'
+  · exact base s n n' h h'
+  · exact mixed s n n' h h'
+  · exact (mixed s n' n h' h).symm
+  · obtain ⟨l, e, rfl, -, hlk⟩ := Emit.mem_layout_ext.mp h
+    obtain ⟨l', e', he', -, hlk'⟩ := Emit.mem_layout_ext.mp h'
+    simp only [C.Sym.mk.injEq, true_and] at he'
+    subst he'
+    rw [hlk] at hlk'
+    exact Option.some.inj hlk'
 
 end fields
 
@@ -563,7 +634,8 @@ theorem disjoint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fu
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
-    ∀ s n s' n' a a', (s, n) ∈ Bridge.symsOf gs → (s', n') ∈ Bridge.symsOf gs → s ≠ s' →
+    ∀ s n s' n' a a', (s, n) ∈ (Emit.layout L objs st F).syms gs → (s', n') ∈ (Emit.layout L objs st F).syms gs →
+      s ≠ s' →
       (Emit.layout L objs st F).symAddr s = some a → (Emit.layout L objs st F).symAddr s' = some a' →
       ¬ Bridge.Meets a n a' n' := by
   intro s n s' n' a a' h h' hne ha ha'
@@ -572,9 +644,9 @@ theorem disjoint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fu
   have hc := symClass_at he hl hb hbs hf hL hld hI h ha
   have hc' := symClass_at he hl hb hbs hf hL hld hI h' ha'
   rcases hc with ⟨u, un, y, items, p, hu, hy, hi, rfl, -, hrun, hpf, hpk, hsa⟩ |
-      ⟨u, un, fn, p, hu, hfn, rfl, rfl, hrun, hpf, hpk, hsa⟩ | ⟨al, hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩ <;>
+      ⟨u, un, fn, p, hu, hfn, rfl, rfl, hrun, hpf, hpk, hsa⟩ | ⟨hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩ <;>
     rcases hc' with ⟨u', un', y', items', p', hu', hy', hi', rfl, -, hrun', hpf', hpk', hsa'⟩ |
-      ⟨u', un', fn', p', hu', hfn', rfl, rfl, hrun', hpf', hpk', hsa'⟩ | ⟨al', hsu', hm', hsa'⟩ | ⟨hsu', rfl, hm', hsa'⟩
+      ⟨u', un', fn', p', hu', hfn', rfl, rfl, hrun', hpf', hpk', hsa'⟩ | ⟨hsu', hm', hsa'⟩ | ⟨hsu', rfl, hm', hsa'⟩
   -- ours and ours
   · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inr ⟨y, hy, items, hi, rfl⟩) (.inr ⟨y', hy', items', hi', rfl⟩)
       hne hrun hrun' hsa hsa'
@@ -606,7 +678,7 @@ theorem disjoint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fu
     exact pieces_meets hwf hq hp (.inl (by rw [hpf', hqf]; decide)) h3 h4 h1 h2
   -- foreign objects
   · have hn : s.name ≠ s'.name := fun hn => hne (sym_eq_of_ext hsu hsu' hn)
-    have := declObjs_disjoint hfit hm hm' hn hsa hsa'
+    have := effObjs_disjoint hfit hm hm' hn hsa hsa'
     unfold Bridge.Meets; omega
   · obtain ⟨q, hq, -, hqk, h3, h4⟩ := obj_bounds hfit hm hsa
     obtain ⟨q', hq', -, hqk', h5, h6⟩ := fun_bounds hfit hm' hsa'
@@ -636,14 +708,31 @@ end disjoint
 /-! ## The units' symbols in the footprint -/
 
 theorem objsFit_le {L : Link.Linked} {F : Open.Iface} (h : Open.objsFit L F = true) {l : _root_.Label}
-    {n al : Nat} (hm : (l, n, al) ∈ F.objs) {d : Link.SymDef} (hd : d ∈ L.symbols) (hn : d.name = l)
-    (hfn : d.func = false) : n ≤ d.size := by
+    {n al : Nat} (hm : (l, n, al) ∈ F.objs) {m : Nat} (hs : Open.symSize L l = some m) : n ≤ m := by
   unfold Open.objsFit at h
   simp only [List.all_eq_true] at h
-  have := h _ hm d hd
-  simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, hn, not_true_eq_false, false_or, hfn, Bool.false_eq_true,
-    decide_eq_true_eq] at this
-  exact this
+  have := h _ hm
+  rw [hs] at this
+  simpa using this
+
+/-- **An effective extent lies in its symbol's**: the selected object
+symbol of a declared object is at least the declared size (`objsFit`);
+an object only the image sizes has its symbol's size; and the interface
+declares either (`Iface.declares`, given that every object of `F.incs`
+has an alignment in `F.objAligns`). -/
+theorem effObj_row {L : Link.Linked} {F : Open.Iface} (hfit : Open.declsFit L F = true) (h : Open.objsFit L F = true)
+    (hia : ∀ x ∈ F.incs, ∃ al, (x.1, al) ∈ F.objAligns) {l : _root_.Label} {n : Nat}
+    (hm : (l, n) ∈ Open.effObjs L F) :
+    ∃ d ∈ L.symbols, d.name = l ∧ d.func = false ∧ n ≤ d.size ∧ F.declares l = true := by
+  rcases mem_effObjs hm with ⟨al, hm⟩ | ⟨e, hi, -, hs⟩
+  · obtain ⟨m, hs, hnm⟩ := objs_le_symSize hfit h hm
+    obtain ⟨d, hd, hdn, hdf, hds⟩ := symSize_row hs
+    exact ⟨d, hd, hdn, hdf, by omega, declares_of_mem hm⟩
+  · obtain ⟨d, hd, hdn, hdf, hds⟩ := symSize_row hs
+    obtain ⟨al, hal⟩ := hia _ hi
+    refine ⟨d, hd, hdn, hdf, by omega, ?_⟩
+    simp only [Open.Iface.declares, Bool.or_eq_true, List.any_eq_true, beq_iff_eq]
+    exact .inr ⟨_, hal, rfl⟩
 
 theorem symsOf_global {gs : List Cfg.Unit} {u : Nat} {g : Cfg.Unit} (hg : gs[u]? = some g) {y : Lc.Global}
     (hy : y ∈ g.globals) (hp : y.init.isSome = true ∨ 0 < y.size) : (Cfg.symOfRef u y.name, y.size) ∈ Bridge.symsOf gs := by
@@ -662,9 +751,10 @@ theorem inSym_of_owned {gs : List Cfg.Unit} {FL : Bridge.FlatLayout} {x : Nat} (
     (hs : ¬ (FL.stackLo - 16 ≤ x ∧ x < FL.stackLo)) : Bridge.InSym gs FL x := by
   rcases h with h | ⟨u, g, y, a, hg, hy, -, ha, h1, h2⟩ | ⟨u, f, hf, ha⟩
   · exact absurd h hs
-  · exact ⟨_, _, a, symsOf_global hg hy (.inr (by omega)), ha, h1, h2⟩
+  · exact ⟨_, _, a, Bridge.FlatLayout.mem_syms_of (symsOf_global hg hy (.inr (by omega))), ha, h1, h2⟩
   · obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
-    exact ⟨_, _, x, symsOf_func hg (List.mem_of_getElem? hfi), ha, Nat.le_refl _, Nat.lt_succ_self _⟩
+    exact ⟨_, _, x, Bridge.FlatLayout.mem_syms_of (symsOf_func hg (List.mem_of_getElem? hfi)), ha, Nat.le_refl _,
+      Nat.lt_succ_self _⟩
 
 section footprint
 
@@ -703,14 +793,12 @@ theorem symsInFootprint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).m
     · exact inSym_of_owned hx hs
     · exact hx
   rcases symClass_at he hl hb hbs hf hL hld hI h ha with ⟨u, un, y, items, p, -, -, -, -, -, hrun, hpf, -, hsa⟩ |
-      ⟨u, un, fn, p, -, -, -, rfl, hrun, hpf, -, hsa⟩ | ⟨al, hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩
+      ⟨u, un, fn, p, -, -, -, rfl, hrun, hpf, -, hsa⟩ | ⟨hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩
   · obtain ⟨hp, h3, h4⟩ := run_bounds hwf hrun hsa
     exact visible_ours hp hpf (by omega) (by omega)
   · obtain ⟨hp, h3, h4⟩ := run_bounds hwf hrun hsa
     exact visible_ours hp hpf (by omega) (by omega)
-  · obtain ⟨-, a', ha', -, -, d, hd, hdn, hdf⟩ := declObj_placed hld.declsFit hm
-    rw [hsa] at ha'; cases ha'
-    have hle := objsFit_le hld.objsFit hm hd hdn hdf
+  · obtain ⟨d, hd, hdn, hdf, hle, -⟩ := effObj_row hld.declsFit hld.objsFit hI.incAligns hm
     obtain ⟨pc, hpc, hpa⟩ := addrNat_some hsa
     refine .inr (.inr ⟨(pc.toBitVec.toNat, pc.toBitVec.toNat + d.size), List.mem_append_right _ ?_, by omega, by omega⟩)
     exact List.mem_filterMap.mpr ⟨d, hd, by simp [hdf, hdn, hpc]⟩

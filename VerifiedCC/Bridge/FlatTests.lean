@@ -1389,7 +1389,7 @@ theorem env_scribble_private_ok : EnvResp [unit1] FL1 [] 0x20000 m1 [] [] m4 := 
     · subst ha
       refine absurd ⟨by decide, by simp [FL1], ?_, fun ⟨_, h, _⟩ => by simp at h⟩ hp
       rintro ⟨s, n, b, hm, hb, h1, -⟩
-      simp only [symsOf, unit1, List.zipIdx, unitSymSizes] at hm
+      simp only [FlatLayout.syms, FL1, symsOf, unit1, List.zipIdx, unitSymSizes] at hm
       simp at hm
       rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
         simp [FL1, symOfRef, fFun, gFun, hFun, fSym, gSym, hSym] at hb <;> omega
