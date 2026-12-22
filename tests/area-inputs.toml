@@ -60,7 +60,10 @@
 #             true: the entry's result depends on lakefile.toml only
 #             through its parse, and not on the order of a library's
 #             `roots` (Lake's build tests membership by prefix over them
-#             and collects the modules sorted by name). Then, in `plan`,
+#             and collects the modules sorted by name). "Reads so as"
+#             below is that comparison: parsed, with tables' keys and
+#             arrays in their order and scalars typed, but each library's
+#             roots in any order. Then, in `plan`,
 #             a side's change to the file that reads so as the base's is
 #             not an input of the entry, provided the merge's file reads
 #             so as the other tip's and is one tip's very bytes, the
@@ -79,15 +82,20 @@
 #             read the repository's lakefile.toml through Lake loading
 #             the configuration (lake build; lake env in check-axioms.sh;
 #             statement-deps.sh's lake; lake query in intake-lean-h.py,
-#             in the intake area; run.sh's lean-cc preflight, in every
-#             area) and through tomllib (check-axioms.sh,
+#             in the intake area; run.sh's lean-cc preflight, asking
+#             Lake whether lean-cc is current, in every area), through
+#             the pinned frontend's probes for a lakefile.toml marking a
+#             package root (IncludeC.lean, Pinned.lean: presence only,
+#             which the exemption keeps), and through tomllib
+#             (check-axioms.sh,
 #             intake-lean-h.py, mutation_check.py and its test:
 #             executables' roots, requirements, libraries' roots as
 #             prefixes), none order-sensitive. Its text is read by the
 #             planner's own self-test in the scripts area (its inventory
 #             of trigger words; that area so has no flag), and by
-#             run.sh's preflight, which checks the checkout against its
-#             own commit (not one revision against another). Outside
+#             run.sh's --gate environment check (--gate --check-env),
+#             which compares the checkout with its own commit (not one
+#             revision with another). Outside
 #             every entry: audit.sh and its exe-imports.sh (standalone
 #             checks, not re-run on a merge; tomllib and lake env), the
 #             workflows' cache keys and daily-main.sh;
@@ -210,7 +218,8 @@ paths = ["**/*.md", "docs/**", "*", "scripts/doc_anchors.py"]
 # and under docs/ (`*.md`, `docs/**/*.md`): a Markdown file anywhere else
 # stays an input, as a directory inventory (a fixture directory, the
 # frozen kernel's, bench/embench's, the tracker's package samples) sees it. Every other non-Lean file stays an input (and
-# tests/run.sh always); a .lean file counts if it is in the closure.
+# tests/run.sh always; lakefile.toml as lakefile_parsed allows); a .lean
+# file counts if it is in the closure.
 
 [[area]]
 name = "fixtures"
