@@ -77,11 +77,11 @@ variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ
 
 /-- The typing of an overflow-checking builtin, at either flag: no
 floating node. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem ovf_node {fl : Bool} {o : OverflowOp} {args : Array Ast.Expr} {nm : String} {fe : Bool} {ty : QualType}
-    {ks : List C.RExpr} (ht : TRAt Y fl false (.op (.builtin (.overflow o) args nm fe) ty ks)) :
-    Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl = true :=
-  (tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl)).resolve_left fun h => by simp [Typed.fltNode] at h
+theorem ovf_node {vo : Bool} {fl : Bool} {o : OverflowOp} {args : Array Ast.Expr} {nm : String} {fe : Bool} {ty : QualType}
+    {ks : List C.RExpr} (ht : TRAt Y fl vo (.op (.builtin (.overflow o) args nm fe) ty ks)) :
+    Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo = true := by
+  obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op ht
+  exact node'_builtin hs
 
 /-- **The tail of an overflow-checking builtin**: a `set`, or the store. -/
 theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Expr} {ty : QualType} {x y : Int} {q : C.Ptr}

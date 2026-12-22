@@ -171,10 +171,9 @@ theorem argList_abi {fl : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : List 
   | false => exact argList_abi_false h hv
   | true => exact argList_abi_true h hv
 
--- vol := false: generalised by c-2a-iii-2c
-theorem call_argList {fl : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
-    (h : SrcTAt Y fl false (.mk (.call fn args fty gen) ty c l)) :
-    Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl = true := by
+theorem call_argList {fl vo : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
+    (h : SrcTAt Y fl vo (.mk (.call fn args fty gen) ty c l)) :
+    Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo = true := by
   cases fl with
   | false =>
     rcases h with h | h | h | h
