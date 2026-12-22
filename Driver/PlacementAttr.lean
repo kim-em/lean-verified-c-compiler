@@ -19,7 +19,8 @@ __attribute__((section(".bank")));`) is outside this module; after a
 `*` (`typedef int * __attribute__((section(".bank"))) P;`, which GCC
 rejects too) it is refused conservatively. It applies `common` and
 `nocommon` (`GlobalVar.common` records whether the result is a common
-symbol, which `[slice.global]` refuses). None of the four is kept when
+symbol; the intake admits a common definition but one of a `const` type,
+`[slice.const-common]`). None of the four is kept when
 written in the pointer part of a declarator, after a `*`: there the frontend's
 `declarator` keeps only `aligned`, while GCC can attach them to the
 declaration and honour most of them there

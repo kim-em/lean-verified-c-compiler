@@ -1281,16 +1281,34 @@ def copyIntoProblems (f : Elf.File) (L : Linked) : List Problem :=
       some (.commonCopy ((s.map (·.name)).getD s!"at {Elf.hex r.offset}"))
     else none)
 
+/-- **A foreign regular definition overriding a common of ours**: a
+name of ours (`ourCommonNames`) whose resolution in `L` is a regular
+definition of a foreign component (one past the units, `units.length ≤
+x.comp`). The check refuses it, a completeness limit
+(docs/COMPLETENESS.md): the statements read the source as the link
+resolves it (`Main.srcAt`), which makes such a common a declaration, and
+the interface the driver passes is that of the source with no common
+overridden (`CUnit.ifaceOfTagged`). -/
+def overrideProblems (L : Linked) (units : List CompiledUnit) : List Problem :=
+  (ourCommonNames units).filterMap fun n =>
+    match L.resolution n with
+    | some (.regular x) => if units.length ≤ x.comp then
+        some (.commonProvider n "a foreign regular definition overrides a common of ours, which the check refuses (docs/COMPLETENESS.md)")
+      else none
+    | _ => none
+
 /-- **The checks after the model** (section 5.2), as `checkFile` runs
-them, with the common alignments in the PIE rules (obligation (a)) and
-section 6's copy into an allocation. -/
+them, with the common alignments in the PIE rules (obligation (a)),
+section 6's copy into an allocation, and the refusal of a foreign
+override of a common of ours (`overrideProblems`). -/
 def postProblems (f : Elf.File) (R : RawImage) (L : Linked) (m : Std.HashMap Label Int64) (listing : String)
     (start : Option Label) (iface : Option Open.Iface) (protos contracts : List ForeignFn)
     (units : List CompiledUnit) (aligns : List (Label × Nat)) : List Problem :=
   (checkFast m L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast m L R listing ++
     imageProblemsFast m f R L start ++ arityProblems protos contracts ++ sseProblems contracts ++
     (match iface with | some F => ifaceProblems L F (addrOfMap m) | none => []) ++
-    pieProblemsFast m f L units iface aligns ++ sharedExportProblems (m[·]?) f L units ++ copyIntoProblems f L
+    pieProblemsFast m f L units iface aligns ++ sharedExportProblems (m[·]?) f L units ++ copyIntoProblems f L ++
+    overrideProblems L units
 
 /-- The stages up to phase 4: the evidence gathered, the model, the
 model-stage problems (empty), and phase 4 passed. -/
@@ -1617,10 +1635,11 @@ theorem postProblems_facts {f : Elf.File} {R : RawImage} {L : Linked} {listing :
     (h : postProblems f R L (labelMap L) listing start iface protos contracts units aligns = [])
     (hwf : L.wfErrors = [])
     (hca : ∀ n s a, L.resolution n = some (.commonStorage s a) → (n, a) ∈ aligns) :
-    ImageFacts f R L listing start iface protos contracts units ∧ copyIntoProblems f L = [] := by
+    ImageFacts f R L listing start iface protos contracts units ∧ copyIntoProblems f L = [] ∧
+      overrideProblems L units = [] := by
   unfold postProblems at h
   simp only [List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hrel⟩, hrb⟩, him⟩, har⟩, -⟩, hif⟩, hpie⟩, hsh⟩, hcopy⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hrel⟩, hrb⟩, him⟩, har⟩, -⟩, hif⟩, hpie⟩, hsh⟩, hcopy⟩, hov⟩ := h
   rw [checkFast_eq] at hc
   rw [relocProblemsFast_eq] at hrel
   rw [readBackProblemsFast_eq] at hrb
@@ -1643,7 +1662,18 @@ theorem postProblems_facts {f : Elf.File} {R : RawImage} {L : Linked} {listing :
     segmentProblems_nil hs, roSegmentProblems_nil hro, boundaryProblems_nil hb, exportProblems_nil hx,
     fun hsf => (hent hsf).1, fun hsf => (hent hsf).2.1, fun hsf => (hent hsf).2.2, zeroPieceProblems_nil hz,
     arityProblems_nil har, fun F hF => ifaceProblems_nil (addrOfMap_labelMap L) (by subst hF; exact hif),
-    by rwa [labelMap_get] at hsh, fun hp n s a hr => hpie0.2 hp _ (hca n s a hr)⟩, hcopy⟩
+    by rwa [labelMap_get] at hsh, fun hp n s a hr => hpie0.2 hp _ (hca n s a hr)⟩, hcopy, hov⟩
+
+/-- With no override problem, no name of ours resolves to a foreign
+regular definition. -/
+theorem overrideProblems_nil {L : Linked} {units : List CompiledUnit} (h : overrideProblems L units = []) :
+    ∀ n ∈ ourCommonNames units, ∀ x, L.resolution n = some (.regular x) → x.comp < units.length := by
+  intro n hn x hr
+  have := List.filterMap_eq_nil_iff.mp h n hn
+  simp only [hr] at this
+  revert this; split
+  · intro h; cases h
+  · rename_i hk; intro _; omega
 
 
 /-- **The witness's internal consistency** (section 5.7, `w.valid`), as
@@ -2238,7 +2268,10 @@ the association `g.assoc`, the one the inputs give; for each name of ours, `cont
 association), `storage` (`StorageFact`), each image row read being the
 parsed `.symtab`'s (`ImageRow`); and, for a foreign regular
 winner, `provider` (the model's provider is the row the witness selects
-by `InputDefId`) and `sized` (that row's `st_size` is positive). -/
+by `InputDefId`) and `sized` (that row's `st_size` is positive); and
+`notOverridden`: no name of ours resolves to a foreign regular
+definition (`overrideProblems`), so `provider` and `sized` hold
+vacuously, kept for when the check admits such a link. -/
 structure CommonEvidence (units : List CompiledUnit) (objs : List UnitObj) (f : Elf.File) (R : RawImage)
     (w : InputWitness) (g : Gathered) (L : Linked) : Prop where
   assoc : ∃ order, orderOf w.inputs w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
@@ -2252,6 +2285,7 @@ structure CommonEvidence (units : List CompiledUnit) (objs : List UnitObj) (f : 
     ∃ r, rowOfId g.assoc g.rows x = some r ∧ L.providerDef n = some r.toDef
   sized : ∀ n ∈ ourCommonNames units, ∀ x, L.resolution n = some (.regular x) → units.length ≤ x.comp →
     ∃ r, rowOfId g.assoc g.rows x = some r ∧ 0 < r.sym.size
+  notOverridden : ∀ n ∈ ourCommonNames units, ∀ x, L.resolution n = some (.regular x) → x.comp < units.length
 
 /-- **The dynamic refusals** of section 6 passed for `f` and `L`: `f` is
 not a shared object, no name of ours is in `.dynsym` or named by an
@@ -2376,14 +2410,14 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
       have hlink' : Link.linkWith M.commons (M.ours ++ M.foreign) envRet = .ok M.L := by
         have : M.cs = M.ours ++ M.foreign := by simp [CommonModel.cs, CommonModel.foreign]
         rw [← this, ← LinkWithFast.linkWithFast_apply]; exact hlink
-      obtain ⟨hif, hcopy⟩ := postProblems_facts h (linkWith_wf hlink') (fun _ _ _ hr => mem_commonAligns hr)
+      obtain ⟨hif, hcopy, hov⟩ := postProblems_facts h (linkWith_wf hlink') (fun _ _ _ hr => mem_commonAligns hr)
       unfold phase4Problems at h4
       have h4' := List.flatMap_eq_nil_iff.mp h4
       have hph : ∀ n ∈ ourCommonNames units, modelCanon M.L n = witnessCanon g.assoc g.rows n ∧
           StorageFact f R M.L units (focusOf units objs (canonWitness w)) g n := fun n hn =>
         phase4Name_nil (h4' n (hnames ▸ hn)) (gather_allocs hg n hn)
       refine ⟨f, R, M.ours, M.foreign, M.commons, M.L, g, M, rfl, hr, hours, hlink', hg, hm, rfl, rfl, rfl, rfl,
-        hif, ⟨hassoc, fun n hn => (hph n hn).1, fun n hn => (hph n hn).2, gather_imageRows hg, ?_, ?_⟩,
+        hif, ⟨hassoc, fun n hn => (hph n hn).1, fun n hn => (hph n hn).2, gather_imageRows hg, ?_, ?_, ?_⟩,
         ⟨(dynProblems_facts hdyn).1, (dynProblems_facts hdyn).2.1, (dynProblems_facts hdyn).2.2,
           copyIntoProblems_facts hcopy, hdyn, hcopy⟩, hv, hpre⟩
       · intro n hn x hres hk
@@ -2396,6 +2430,7 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
         unfold StorageFact at this; rw [hres] at this
         obtain ⟨r, _, _, _, _, _, _, hrow, -, -, -, -, -, -, -, hfor, -⟩ := this
         exact ⟨r, hrow, (hfor hk).2.2⟩
+      · exact overrideProblems_nil hov
   · simp [hd] at h
 
 

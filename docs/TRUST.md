@@ -618,8 +618,11 @@ is gone: *Totality's link conjunct*, below):
     (`itemsModel` passes over it). A local common is
     refused by `noLocalCommon`, and a weak one because its definition
     would have to be both weak (`SymDef.Models.binding`) and not
-    (`ObjModelsTests.weakCommon_rejected`). Our compiler emits no common
-    symbol, so its objects meet these vacuously;
+    (`ObjModelsTests.weakCommon_rejected`). Our compiler's objects carry
+    the proof of their model (`Obj.models`, `Emit.emitUnit_models`):
+    each common symbol is a common global's (`Emit.emitUnit_common`),
+    global, and labelled in no section (`commLabelFree`, which `emit`
+    checks);
   - each model section is the program section of the same index and
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
@@ -1031,9 +1034,13 @@ alignment specifiers across units). The premises:
   strongly, as `weakOfDefined` did, and admits a weak or common one. A
   unit's common request is not a strong contribution, so a strong
   foreign definition beside it is admitted: that is the override case
-  that `srcAt` resolves (`C.Linked.overrideCommons`). Today's compiled
-  units have no common definitions, so for them the refusal covers every
-  name they define. A function's arity is metadata: the count of its
+  that `srcAt` resolves (`C.Linked.overrideCommons`). Compiled units may
+  have common definitions (the intake refuses only one of a `const`
+  type, `slice.const-common`): the refusal covers every name they define
+  strongly, and a strong foreign definition of a name they leave common
+  is the override case, which the linked-image check refuses
+  (`ImageCommons.overrideProblems`, a completeness limit,
+  docs/COMPLETENESS.md). A function's arity is metadata: the count of its
   prototype's INTEGER-class parameters (pointers among them; SSE ones are
   counted apart), for a variadic one (`printf`) of its fixed parameters
   only, not the arguments a call passes (since issue #687, `Abi.AbiMatch` relates those;
@@ -1092,12 +1099,12 @@ checks for any foreign components (their commons included), asks of
 our components (`Links.Setting.oursOk`); the resolution, realiser and
 `SymbolValue` clauses are `LinkOk.realise`, `ObjectsApart` is
 `LinkOk.objects_apart`, and the contribution clause is
-`Links.Setting.contribs_perm`. The compiler refuses every common
-definition today (the slice refuses `common`,
-`Proof.Lower.SliceRefs.slice_noCommon`), so for its units `srcJ` and
-`srcAt` are `srcOf` (`srcAt_eq_srcOf`), their contributions are all
-strong, and every common allocation of such a link is a foreign-only
-common's. The proof reads `Link.linkWith` directly, not through its
+`Links.Setting.contribs_perm`. The compiler admits common definitions
+(the slice refuses only one of a `const` type, `slice.const-common`):
+the proof takes the units under the common rule (`Links.Setting.wf`,
+`(srcJ Target.x86_64_linux units).WF`), and each unit's common
+definition contributes a common request (`OursOk`'s `commonOk` and
+`commonNeed`). The proof reads `Link.linkWith` directly, not through its
 agreement with `Link.link`. What it leaves
 out: the conjunct is about the model's linker, not the system linker
 (`ld`) or the loader, which stay trusted as before; it asks nothing of
@@ -4484,7 +4491,10 @@ and renamed from there onto it, by the output directory's real path;
 docs/DRIVER.md, *The threat model*); a link or check that fails removes the staged file, so a
 rejected image is never published (and an existing output is left as
 it was, when the outputs the user asks for have distinct names). The post-link gate also checks that the compiled C units link
-as C (`C.Linked.WF`, the refinement theorem's premise), with a decision
+as C (`C.Linked.WF` of the units under the common rule,
+`CLinkCheck.linkedOf`, `srcJ`'s source: with no common overridden,
+which the image check asks, it is the refinement theorem's premise,
+`srcAt`'s), with a decision
 procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`; the gate's
 `problem` is `none` exactly when `wfCheck` holds, `problem_eq_none`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
@@ -4767,6 +4777,14 @@ only to a link with a common of ours (docs/design/COMMON-EVIDENCE.md,
 section 8). They are refusals of the check, not departures of the
 source semantics (decision 72, PLAN.md, is about those):
 
+* **a foreign override of a common of ours** (`overrideProblems`,
+  reported as `commonProvider`): a name of ours that the model resolves
+  to a regular definition of a foreign component is refused. The
+  statements read the resolved source, `srcAt`, in which such a common
+  is a retained declaration, while the interface the driver passes is
+  `Open.ifaceOf` of the units under the common rule
+  (`CUnit.ifaceOfTagged`); with no override the two sources agree
+  (`CommonEvidence.notOverridden`);
 * **sorted input-section statements** (`commonOrderUnknown`): the input
   order is read from every `SORT`-free input-section statement that
   lists every relevant occurrence (a covering statement); each must

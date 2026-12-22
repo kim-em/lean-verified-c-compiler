@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Std.Data.HashSet
 import VerifiedCCSpec.C.Program
+import VerifiedCCSpec.C.Commons
 import VerifiedCCSpec.Frontend.Slice
 -- Proved `@[csimp]` lemmas: the compiled calls of `Linked.syms` and `Linked.resolve` here run `SymsFast`'s.
 import VerifiedCC.C.SymsFast
@@ -1422,7 +1423,15 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
 /-- `coreProblemWith` with fresh reference sets. -/
 def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
 
-/-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
+/-- **The units `progs` linked as the totality statement reads them**:
+`Main.srcJ`'s linked source for x86-64 Linux, each unit with
+`Profile.base` (the link check reads no profile): the units, with each
+common definition of a name another unit defines strongly made a
+retained declaration (`C.Linked.dropShadowedCommons`). -/
+def linkedOf (progs : List Program) : Linked :=
+  ({ target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } : Linked).dropShadowedCommons
+
+/-- Why the units `progs` (as `linkedOf` links them) do
 not pass the link check (`wfCheck`), if they do not: they do not link
 (`wfCore`), or link but a declaration reaches an enumerated, complex or
 atomic member, outside the slice (`enumOK`); the message names the
@@ -1431,7 +1440,7 @@ the generic fallback name none; a thread-local initialiser's names the
 initialised object and the thread-local one). It is `none`
 exactly when `wfCheck` holds (`problem_eq_none`). -/
 def problem (progs : List Program) : Option String :=
-  let L : Linked := { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }
+  let L := linkedOf progs
   -- `wfCore` once (issue #111): its result decides which diagnosis runs,
   -- so that `symOK` is not run again when only the member-type guard
   -- (`enumUnitsOK`) fails.
@@ -1455,13 +1464,13 @@ theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none :=
   coreProblemWith_ne_none _ L
 
 theorem problem_eq_none (progs : List Program) :
-    problem progs = none ↔ wfCheck { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true := by
+    problem progs = none ↔ wfCheck (linkedOf progs) = true := by
   -- Through `wfCheckWith` unopened, so that `problem` follows any
   -- change to it.
   unfold problem
   simp only [wfCheck, wfCore]
-  generalize wfCoreWith (useSets _) { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = c
-  cases h : wfCheckWith c { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } <;>
+  generalize wfCoreWith (useSets _) (linkedOf progs) = c
+  cases h : wfCheckWith c (linkedOf progs) <;>
     cases c <;> simp [coreProblemWith_ne_none] <;> split <;> simp
 
 /-- Why the `main` the freestanding startup calls is not a checked `int
