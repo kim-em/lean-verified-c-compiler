@@ -959,6 +959,23 @@ def evidenceExtents (ident : Nat → Nat → String × String)
         s!"its section {sn} at {Elf.hex a} overlaps {o'}'s section {sn'} (of {n'}) at {Elf.hex a'}")
   pure (sorted.map fun (a, b, _) => (a, b), sorted.foldl (fun m (a, _, j, _) => m.insert a j) {})
 
+/-- **The external names of a foreign input** (`Component.extSyms` of
+its evidence component): the names of its non-local (not `STB_LOCAL`)
+undefined `.symtab` rows, each once, in the order of the table. Every
+non-local relocation target the input does not define is such a row,
+but a row may be named by no relocation (`ld -r -u n` writes one), so
+the list may hold names the input does not reference. -/
+def inputExtSyms (o : InputObj) : List Label :=
+  dedup ((o.syms.filter fun s => s.bind != Elf.STB_LOCAL && s.place == .undef).map (·.name))
+
+/-- **The external names of the components built from inputs, checked**:
+each pair's component lists exactly its input's (`inputExtSyms`), so a
+component cannot claim names other than its input's. -/
+def extSymsProblems (pairs : List (InputObj × Component)) : List Problem :=
+  pairs.filterMap fun (o, c) =>
+    let want := inputExtSyms o
+    if c.extSyms == want then none else some (.foreignExtSyms o.name c.extSyms want)
+
 /-- **The model of a link with commons** (section 5.2): the placed units,
 the evidence components, the opaque component (today's foreign pieces
 less our pieces and the reserved ranges, with today's definitions less
@@ -1021,7 +1038,7 @@ def modelCommons (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (cont
   let labelsAt := groupByK (fun (_, a) => a) ((fsyms.map (fun s => (s.name, s.value)) ++ envLabel).filterMap
     fun (l, v) => (pieceAt v).map ((l, v), ·))
   let evs : List Component := (evOccs.zip evPieces).zipIdx.map fun ((o, ps), j) =>
-    { foreign := true, relro := [],
+    { foreign := true, relro := [], extSyms := inputExtSyms o,
       defs := ((rowsByOcc.getD o.occ []).map WRow.toDef) ++ (symsAt.getD j []).map (fdef ·.1),
       pieces := ps.map fun (a, sz, kind, ls) =>
         opaquePiece kind a sz (sortByFast (·.2)
@@ -1033,13 +1050,15 @@ def modelCommons (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (cont
     { foreign := true,
       pieces := foreignPiecesFast R (ourPieces ++ reserved) (opSyms.map (fun s => (s.name, s.value)) ++
         envLabel.filter fun x => (evAt x.2).isNone),
-      defs := opSyms.map fdef, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }
+      defs := opSyms.map fdef, relro := (relroRanges f).filter fun (lo, hi) => lo < hi,
+      extSyms := imageExtSyms f (rangesOf (ourPieces ++ reserved)) (opSyms.map (·.name)) }
   let cs := ours ++ evs ++ [opq]
   let fdefs := fsyms.map fdef
   let funcs : Std.HashSet Label := Std.HashSet.ofList ((fdefs.filter (·.func)).map (·.name))
   let missing := contracts.filter (fun g => !funcs.contains g.name) |>.map (Problem.foreignMissing ·.name)
   let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
   let missing := foreignConflicts contracts ++ missing ++ contractProblems ours code contracts ++
+    extSymsProblems (evOccs.zip evs) ++
     visProblems syms units cs f.isShared localised f.isDynamic ++
     weakTies fsyms weakOurs ++
     -- Our names are phase 4's (`finalRowProblems`): left out of the scan

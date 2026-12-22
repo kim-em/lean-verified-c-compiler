@@ -27,11 +27,18 @@ static double norm2(const double *p, int n) {
 }
 
 int main(void) {
+#ifdef DNORM_REPEAT
+  /* bench/run.py's bench-sized build: DNORM_REPEAT repetitions. */
+  for (long rep = 0; rep < DNORM_REPEAT; rep++) {
+#endif
   int m = (int)(norm2(v, 6) * 100.0);
   putchar('0' + m / 1000 % 10);
   putchar('0' + m / 100 % 10);
   putchar('0' + m / 10 % 10);
   putchar('0' + m % 10);
   putchar('\n');
+#ifdef DNORM_REPEAT
+  }
+#endif
   return 0;
 }

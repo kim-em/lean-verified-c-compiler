@@ -355,9 +355,9 @@ theorem mR_init : C.InitMem SR mR := by
         subst hd; exact dX_facts.2.2.1
     · cases ‹bgR.isObject = true›
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "x"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "g"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "x"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "g"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
@@ -597,9 +597,9 @@ theorem mI_init : C.InitMem SR mI := by
     · exact .inl ⟨_, rfl⟩
     · cases ‹bgR.isObject = true›
   · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "x"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "g"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "x"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "g"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
   · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl

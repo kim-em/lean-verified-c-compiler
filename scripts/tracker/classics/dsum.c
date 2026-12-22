@@ -27,10 +27,17 @@ static double mean(void) {
 }
 
 int main(void) {
+#ifdef DSUM_REPEAT
+  /* bench/run.py's bench-sized build: DSUM_REPEAT repetitions. */
+  for (long rep = 0; rep < DSUM_REPEAT; rep++) {
+#endif
   int m = (int)(mean() * 100.0);
   putchar('0' + m / 100 % 10);
   putchar('0' + m / 10 % 10);
   putchar('0' + m % 10);
   putchar('\n');
+#ifdef DSUM_REPEAT
+  }
+#endif
   return 0;
 }
