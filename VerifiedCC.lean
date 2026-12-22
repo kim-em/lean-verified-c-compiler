@@ -391,6 +391,7 @@ import VerifiedCC.Proof.Lower.MatchTests
 import VerifiedCC.Proof.Lower.VolAccessTests
 import VerifiedCC.Proof.Lower.TInvTests
 import VerifiedCC.Proof.Lower.SInvAtTests
+import VerifiedCC.Proof.Progress.RetMemTests
 import VerifiedCC.Proof.Lower.MatchAtTests
 import VerifiedCC.Proof.Lower.StepAtTests
 import VerifiedCC.Proof.Lower.ExprStepAtTests
@@ -483,6 +484,7 @@ import VerifiedCC.Proof.CallSpec.EnvClosed
 import VerifiedCC.Proof.CallSpec.TopLevel
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
+import VerifiedCC.Proof.Progress.MemRes
 import VerifiedCC.Proof.Progress.VolKidsTests
 import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit

@@ -72,7 +72,7 @@ theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Progra
     (h₀ : InitMemUpTo { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
     ¬ Behaves (openLTS { target := Target.x86_64_linux, profile, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
   refine progress (fl := true) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
-    fun P hP => ?_⟩ h₀ tr
+    fun P hP => ?_, fun P hP => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
@@ -81,5 +81,7 @@ theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Progra
     exact ⟨(hi u hu d hd b hb p hp).1, fun _ => (hi u hu d hd b hb p hp).2⟩
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact hns u hu
+  · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
+    exact memRes_of_noSret (hns u hu)
 
 end VerifiedCC.C

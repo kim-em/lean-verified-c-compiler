@@ -114,7 +114,7 @@ with `void` (`Step.stmtExprVoid`), and `StateDesig` need not track it
 (c-2a-ii settled item 23). Admitting statement expressions with a value
 breaks this lemma, and with it `stateDesig_step`. -/
 theorem stmtVal_excluded {fl vo : Bool} {e k a stk m} : ¬ Progress.SInvAt fl vo L (.expr e .stmtVal k a stk m) := by
-  simp [Progress.SInvAt, Progress.GoodCAt]
+  simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt]
 
 /-- A call suspends its caller with a hole at the call's position, which
 has no root. -/

@@ -308,9 +308,13 @@ theorem objPos_step (hO : ObjsPos ps)
   | initVol _ hv =>
     -- No volatile object in the slice (`GoodC`).
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
-    rw [hc.2] at hv; cases hv
+    rw [(hc.resolve_right (fun h => nomatch h.1)).2] at hv; cases hv
   | retInternal => cases hm'; exact objPos_freeAll _ (hp _ rfl)
-  | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
+  | retOutMem _ _ _ _ _ _ hst hef hto hx =>
+    cases hm'
+    exact objPos_recordRet (objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbi hto
+      (objPos_exposeFrags hef (objPos_storeAgg hst (hp _ rfl))))))
+  | retOutMemMissing _ _ hx => cases hm'; exact objPos_recordRet (objPos_exposeClosure hx (objPos_freeAll _ (hp _ rfl)))
   | retOut _ _ hr hx => cases hm'; exact objPos_recordRet (objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl))))
   | extRet _ hops hv _ => cases hm'; exact objPos_popView (objPos_ofAbiRet hv (objPos_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv hr _ hb | callInVol _ ht _ hops hv hr _ hb =>
@@ -326,7 +330,7 @@ theorem objPos_step (hO : ObjsPos ps)
     simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
-    exact hc.elim
+    exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | alloca _ hb _ hpl =>
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
     · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
@@ -353,7 +357,7 @@ theorem objPos_step (hO : ObjsPos ps)
     have hs := hinv.sinv
     first
       | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
-      | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt] at hs; done)
       | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 

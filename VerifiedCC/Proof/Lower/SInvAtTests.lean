@@ -68,6 +68,7 @@ theorem dblUnit_unitsAt : Progress.UnitsAt true (srcL [dblUnit]) where
     simp only [dblFn, Option.some.injEq] at hb; subst hb
     simp [jumpBody] at hp
   noSret := dblUnit_noSret
+  memRes := fun P hP => Progress.memRes_of_noSret (dblUnit_noSret P hP)
 
 /-- And not at `false`. -/
 example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
@@ -153,7 +154,7 @@ example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k
 facts: its result type `double` passes the return clause. -/
 example {vo : Bool} {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true vo (srcL [dblUnit]) m [] []) :
     Progress.SInvAt true vo (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
-  ⟨hm, rfl, (fun c h => by cases h), rfl⟩
+  ⟨hm, .inl ⟨rfl, (fun c h => by cases h), rfl⟩⟩
 
 /-- A parameter `x` of declared type `t`, passed as `inc`. -/
 def param (inc t : QualType) : Param := { incoming := inc, var := { name := "x", type := t, align := 8, loc := pos0 } }
@@ -422,7 +423,7 @@ def gCall : Ast.Expr :=
 of the progress invariant (`NodeOK`'s call, `noAbiTy` of `double`
 being `false`), in an activation of `g`'s unit, where `g` resolves. -/
 example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
-  refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun x hx => by
+  refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun c hc => (by cases hc), fun x hx => by
     simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) ?_ (fun e h => by cases h)
     nofun
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; rfl
@@ -440,7 +441,7 @@ example {a : C.Act} {vf vx : C.Val} {fp₁ fp₂ : C.Footprint} :
     Progress.GR (srcL [gUnit]) a
       (.op (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy false) dblTy
         [.val vf fp₁, .val vx fp₂]) := by
-  refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun x hx => by
+  refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun c hc => (by cases hc), fun x hx => by
     simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
     nofun
   · intro x hx; simp only [Array.toList, List.mem_singleton] at hx; subst hx; rfl

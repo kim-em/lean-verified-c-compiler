@@ -110,8 +110,10 @@ theorem volOK_cases {T : Target} {n : ExprNode} {ty : QualType} (h : VolOK T n t
 slice (`NodeInSlice`, whose redexes are then `RedInSlice`), a call with
 no argument or result of a type without an ABI value (`noAbiTy`: a
 complex type, or a floating one of no ABI format; whose rules are
-`CallStep` and `Step.callUB`, `FltCallOut` being out of the domain)
-and with a `va_list` class and chunk for each argument (`vaClass`,
+`CallStep` and `Step.callUB`, `FltCallOut` being out of the domain),
+whose result is no structure or union (no definition entered by an
+internal call returns its result in memory, Quake Q5 C1b-ii-b; the
+typing refuses such calls), and with a `va_list` class and chunk for each argument (`vaClass`,
 `chunkOf`: so a call to a variadic definition is not `VaCallOut` for its
 trailing arguments' types), `__builtin_trap()` (`Step.trap`), a structure or union node of the
 unit's table `cs` (`AggOK`, `Step.exprAggUB`), or a volatile scalar load
@@ -121,6 +123,7 @@ def NodeOK (T : Target) (cs : Array Composite) (n : ExprNode) (ty : QualType) : 
   NodeInSlice T n ty ∨
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
+      (∀ c, fty.ret.ty ≠ .composite c) ∧
       ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T x.ty.ty).isSome) ∨
     (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs n ty ∨ VolOK T n ty
 
@@ -356,6 +359,12 @@ def vaBlocks (a : Act) : List BlockId :=
   | some vf => [vf.reg, vf.ovf]
   | none => []
 
+/-- A block of the function's own scope that no name of the activation
+binds, in an activation with a result object: the result slot
+(`BindRes`, Quake Q5 C1b-ii-b), which `Step.callIn` allocates before the
+parameters. -/
+def SlotBlock (a : Act) (b : BlockId) : Prop := a.resDest.isSome ∧ ∀ x, a.locals x ≠ some b
+
 /-- A continuation of the activation `a`, with the names `B` in scope at
 its top, typed at the flag `fl`. -/
 def GoodKAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) : List String → Cont → Prop
@@ -363,7 +372,7 @@ def GoodKAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) : List String → Co
   | B, .seq rest k => (∀ s ∈ rest, GoodSAt fl vo P a B s) ∧ GoodKAt fl vo P a B k
   | B, .endBlock bs k => ∃ xs B', B = xs ++ B' ∧ (∀ x ∈ xs, ∃ b ∈ bs, a.locals x = some b) ∧
       ((k = .stop ∧ xs = a.body.params.toList.map (·.var.name) ∧ B' = [] ∧
-          ∀ b ∈ bs, (∃ x ∈ xs, a.locals x = some b) ∨ b ∈ vaBlocks a) ∨ GoodKAt fl vo P a B' k)
+          ∀ b ∈ bs, (∃ x ∈ xs, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b) ∨ GoodKAt fl vo P a B' k)
   | B, .loopWhile c body k => GoodSAt fl vo P a B (.while c body) ∧ GoodKAt fl vo P a B k
   | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStepAt fl vo P a B ty st) ∧
       (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl vo P a B k
@@ -382,7 +391,10 @@ abbrev GoodK := GoodKAt false false
 
 /-- An expression context of the activation `a`, typed at the flag `fl`. -/
 def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
-  | .discard | .ret => True
+  | .discard => True
+  -- A return's value of a function whose result is returned in memory
+  -- takes the forms of `RetMemAt` instead.
+  | .ret => a.resDest = none
   | .ite t e => GoodSAt fl vo P a B t ∧ GoodSAt fl vo P a B e
   | .whileCond c body => GoodSAt fl vo P a B (.while c body)
   -- A volatile object's initialisation at `vol := true` (`Step.initVol`,
@@ -423,9 +435,11 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   defn : ∃ sym, L.funDefIn a.unit sym = some (a.fn, a.body)
   /-- Distinct locals have distinct blocks. -/
   inj : ∀ x y b, a.locals x = some b → a.locals y = some b → x = y
-  /-- It has no result object (`Act.resDest`): no function of the units
-  returns a structure (`InArgs.scalar_of_notComp`). -/
-  resDest : a.resDest = none
+  /-- It has a result object (`Act.resDest`) exactly when its function
+  returns its result in memory (`C.retInMem`; `InArgs`, Quake Q5
+  C1b-ii-b): a call in passes one then, and an internal call enters no
+  such function (`NodeOK`'s call). -/
+  resDest : a.resDest.isSome = retInMem L.target (L.comps a.unit) a.fn.type.ret.ty
   /-- Its variadic areas (`vaBlocks`) are blocks of the memory, and no
   local is bound to one: they are the function's own scope's, beside the
   parameters' (`GoodKAt`), and a block entered later is fresh. -/
@@ -470,6 +484,39 @@ abbrev MemOK := MemOKAt false false
 
 /-! ### The invariant -/
 
+/-- The facts of the return of a value `v` to the result object of an
+activation whose function returns its result in memory (`Step.retOutMem`
+and its fallbacks): its result type is returned in memory (`retInMem`),
+is laid out (`LaidOut`, for
+`PadStore`), with a size `n` and an alignment, and `v` is the bytes of
+such a structure, or the missing value of a function that reached its
+closing `}` (`Step.retOutMemMissing`). -/
+def RetMemOK (L : Linked) (a : Act) (v : Val) : Prop :=
+  retInMem L.target (L.comps a.unit) a.fn.type.ret.ty = true ∧ LaidOut L.target (L.comps a.unit) a.fn.type.ret.ty ∧
+    ∃ n al, objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n ∧
+      objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al ∧ (v = .void ∨ ∃ bs, v = .agg bs ∧ bs.length = n)
+
+/-- The runtime expressions of `return x;` in an activation whose result
+is returned in memory (`Typed.retMem`), from its start to its value: the
+lvalue conversion of the local `x`, unfolded (`Red.unfold`), its operand
+designating the object (`Red.var`), and the object's bytes
+(`Red.loadAgg`), as many as the result type's size. The object's type is
+the result type, not volatile. -/
+inductive RetMemE (L : Linked) (a : Act) : RExpr → Prop
+  | src {x xt xc xl cf fe rp t tc tl} : xt.ty = a.fn.type.ret.ty → xt.quals.volatile = false →
+      RetMemE L a (.src (.mk (.conv .lvalue (.mk (.var (.local x)) xt xc xl) cf fe rp) t tc tl))
+  | var {x xt xc xl cf fe rp t} : xt.ty = a.fn.type.ret.ty → xt.quals.volatile = false →
+      RetMemE L a (.op (.conv .lvalue (.mk (.var (.local x)) xt xc xl) cf fe rp) t [.src (.mk (.var (.local x)) xt xc xl)])
+  | loc {X cf fe rp t p fp} : X.ty.ty = a.fn.type.ret.ty → X.ty.quals.volatile = false →
+      RetMemE L a (.op (.conv .lvalue X cf fe rp) t [.loc p fp])
+  | val {bs fp n} : objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → bs.length = n →
+      RetMemE L a (.val (.agg bs) fp)
+
+/-- The return's expression context of an activation whose result is
+returned in memory, at a form of `RetMemE`. -/
+def RetMemAt (L : Linked) (a : Act) (e : RExpr) (c : ExprCont) : Prop :=
+  c = .ret ∧ a.resDest.isSome ∧ RetMemE L a e
+
 /-- **The progress invariant**, at the flag `fl` of the units' typing
 (`UnitsAt`): the statements and continuations typed at `fl`. -/
 def SInvAt (fl : Bool) (vo : Bool) (L : Linked) : State → Prop
@@ -477,9 +524,10 @@ def SInvAt (fl : Bool) (vo : Bool) (L : Linked) : State → Prop
       ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt fl vo P a B s ∧ (GoodKAt fl vo P a B k ∨ (k = .stop ∧ s = .null))
   | .expr e c k a stk m => MemOKAt fl vo L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt fl vo P a B e c) ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
-        GoodCAt fl vo L P a B c ∧ GoodKAt fl vo P a B k
-  | .ret _ k a stk m => MemOKAt fl vo L m k.scopes stk ∧ noAbiTy L.target a.fn.type.ret.ty = false ∧
-      (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧ a.resDest = none
+        (GoodCAt fl vo L P a B c ∨ RetMemAt L a e c) ∧ GoodKAt fl vo P a B k
+  | .ret v k a stk m => MemOKAt fl vo L m k.scopes stk ∧
+      ((noAbiTy L.target a.fn.type.ret.ty = false ∧ (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧ a.resDest = none) ∨
+        (a.resDest.isSome ∧ RetMemOK L a v))
   | .wait stk m => MemOKAt fl vo L m [] stk
   | .wrong | .envWrong | .halted | .trapped => True
   | .emit _ s => SInvAt fl vo L s
@@ -511,6 +559,18 @@ structure UnitsAt (fl : Bool) (L : Linked) : Prop where
   /-- No definition returns its result in memory (`C.NoSret`; from the
   intake, until Quake Q5 PR C1b-ii-b's fourth PR). -/
   noSret : ∀ P ∈ L.units, C.NoSret P
+  /-- A definition whose result is returned in memory (`C.retInMem`) has
+  a result type laid out (`LaidOut`), of a size and an alignment, with no
+  volatile part in any qualified version of it that is not itself
+  volatile (`VolIn`): the facts its return (`Step.retOutMem`) and the
+  lvalue conversion of `return x;` (`Red.loadAgg`) need. From the intake
+  (vacuously, `C.NoSret`, until Quake Q5 PR C1b-ii-b's fourth PR, whose
+  admission checks them). -/
+  memRes : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b →
+    retInMem L.target P.composites d.type.ret.ty = true →
+      LaidOut L.target P.composites d.type.ret.ty ∧ (objSize L.target P.composites d.type.ret.ty).isSome ∧
+        (objAlign L.target P.composites d.type.ret.ty).isSome ∧
+        ∀ q : QualType, q.ty = d.type.ret.ty → q.quals.volatile = false → ¬ VolIn P.composites q
 
 /-- `UnitsAt` without the floats slice. -/
 abbrev Units := UnitsAt false

@@ -72,7 +72,7 @@ theorem done_switch (hS : SettingAt fl ps us) {i S K a' stk' m' e body k a stk m
         obtain ⟨fs, t⟩ := p
         rw [hc] at hsr
         obtain ⟨Y, n₁, n₂, hp, ht⟩ := hsr
-        have hsz := Progress.pathGood_sized hact (Progress.selectCase_good hgc hc)
+        have hsz := Progress.pathGood_sized hact (Progress.selectCase_good (hgc.resolve_right (fun h => nomatch h.1)) hc)
         obtain ⟨a₂, m₂, k₂, heC, hr₂, hfn, hbd, hu, hm₂, hk₂⟩ :=
           enterR (L := srcL ps) hp ⟨hx.act.declTy, hok⟩ hr (fun xs h y hy => (hsz xs h y hy).imp fun _ h => h.1) hx.mem
             (LowKAt.endSwitch hk') hen
@@ -111,7 +111,7 @@ theorem done_switch (hS : SettingAt fl ps us) {i S K a' stk' m' e body k a stk m
         obtain ⟨fs, t⟩ := p
         rw [hc] at hsr
         obtain ⟨Y, n₁, n₂, hp, ht⟩ := hsr
-        have hsz := Progress.pathGood_sized hact (Progress.selectCase_good hgc hc)
+        have hsz := Progress.pathGood_sized hact (Progress.selectCase_good (hgc.resolve_right (fun h => nomatch h.1)) hc)
         have hnoC : ¬ ∃ a₂ m₂ k₂, C.Enter (srcL ps) a m fs (.endSwitch k) a₂ m₂ k₂ := by
           rintro ⟨a₂, m₂, k₂, heC⟩
           exact hno (enterR_c (K := .block K) hp ⟨hx.act.declTy, hok⟩ hx.mem heC)

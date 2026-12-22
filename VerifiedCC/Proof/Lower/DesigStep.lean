@@ -155,9 +155,14 @@ theorem memGrow_step (hV : ObjsNoVol ps)
   | initAggV _ _ _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initAgg hi)
   | initVol _ hv =>
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
-    rw [hc.2] at hv; cases hv
+    rw [(hc.resolve_right (fun h => nomatch h.1)).2] at hv; cases hv
   | retInternal => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
-  | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
+  | retOutMem _ _ _ _ _ _ hst hef hto hx =>
+    cases hm'
+    exact kp rfl (((((TyKeep.storeAgg hst).trans (TyKeep.exposeFrags hef)).trans (TyKeep.toAbi hto)).trans
+      (TyKeep.freeAll _ _)).trans ((TyKeep.exposeClosure hx).trans (TyKeep.of_blocks rfl)))
+  | retOutMemMissing _ _ hx =>
+    cases hm'; exact kp rfl (((TyKeep.freeAll _ _).trans (TyKeep.exposeClosure hx)).trans (TyKeep.of_blocks rfl))
   | retOut _ _ hr hx =>
     cases hm'; exact kp rfl ((((TyKeep.toAbiRet hr).trans (TyKeep.freeAll _ _)).trans (TyKeep.exposeClosure hx)).trans (TyKeep.of_blocks rfl))
   | extRet _ hops hv _ =>
@@ -180,7 +185,7 @@ theorem memGrow_step (hV : ObjsNoVol ps)
     simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
-    exact hc.elim
+    exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | alloca _ hb _ hpl =>
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
     · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
@@ -196,7 +201,7 @@ theorem memGrow_step (hV : ObjsNoVol ps)
     have hs := hinv.sinv
     first
       | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
-      | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt] at hs; done)
       | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
   | _ => first | (cases hm'; done) | (cases hm'; exact kp rfl (TyKeep.refl _)) |
     (split at hm' <;> (cases hm'; exact kp rfl (TyKeep.refl _)))
@@ -491,7 +496,7 @@ theorem stateLocals_step (hV : ObjsNoVol ps)
       first | exact .inr h | exact h
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
-    exact hc.elim
+    exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | alloca _ hb _ hpl =>
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
     · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
@@ -500,7 +505,7 @@ theorem stateLocals_step (hV : ObjsNoVol ps)
     have hs := hinv.sinv
     first
       | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
-      | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt] at hs; done)
       | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
   | _ =>
     first

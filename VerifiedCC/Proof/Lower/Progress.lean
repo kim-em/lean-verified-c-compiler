@@ -198,7 +198,7 @@ theorem wait_progress {stk' : List Lc.Frame} {m' : C.Mem} (hne : stk' ≠ []) :
   | .internal dst k a :: stk₀, _ => exact ⟨_, _, .exit_ (s := 0) trivial .nil⟩
 
 /-- **Progress of a matching state.** -/
-theorem ms_progress {vo : Bool} (hR : RetsOKAt fl ps)
+theorem ms_progress {vo : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
     {i t s₁} (hms : MSAt EM ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
@@ -211,7 +211,7 @@ theorem ms_progress {vo : Bool} (hR : RetsOKAt fl ps)
     · exact .inr (.inr (.inr (h _ _ _ _ _ rfl rfl)))
   | expr hA hX _ hc => exact .inr (.inr (.inr (lc_stmt_step (hcode hA hX hc))))
   | ret hA hk hrv hs hdc hm =>
-    exact (ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm) hinv.1.2.2.2).imp_right (Or.imp_right .inr)
+    exact (ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm) (hinv.retNoMem hU).2.2).imp_right (Or.imp_right .inr)
   | @wait _ _ _ stk' => exact .inr (.inr (.inr (wait_progress fun h => hf (by subst h; trivial))))
   | halted => exact absurd trivial hf
   | trapped => exact .inr (.inr (.inl rfl))
@@ -225,7 +225,7 @@ theorem rel_progress (F : ExprFactsAt fl) {ps us} [Profiles ps] (hS : SettingAt 
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
   · exact .inl hb
   · dsimp only at hlog; subst hlog
-    rcases ms_progress hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hinv hf with hb | hst | rfl | ⟨l, t', ht⟩
+    rcases ms_progress hS.units hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hinv hf with hb | hst | rfl | ⟨l, t', ht⟩
     · obtain ⟨v, hv, hu⟩ := hb
       exact .inl ⟨v, hs.trans hv, hu⟩
     · exact .inr (.inl ⟨_, hs, hst⟩)

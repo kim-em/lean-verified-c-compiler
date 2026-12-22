@@ -153,7 +153,8 @@ theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
   exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
-    fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb, fun P hP => SF.noSretAt hl hP⟩, hD, hR, hO, hwf,
+    fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb, fun P hP => SF.noSretAt hl hP,
+    fun P hP => Progress.memRes_of_noSret (SF.noSretAt hl hP)⟩, hD, hR, hO, hwf,
     ⟨objsNoVol_of_lower hl, bodiesPT_of_admit fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP)⟩⟩
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that

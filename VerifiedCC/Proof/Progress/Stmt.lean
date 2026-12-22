@@ -246,6 +246,33 @@ theorem GoodSAt.ret {e : Ast.Expr} (h : GoodSAt fl vo P a B (.ret (some e)))
     simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Bool.and_eq_true] at h₁
     exact ⟨h₁.1.1, by simpa [scS] using h₂, by simpa [stmtRefs, optRefs] using h₅⟩)
 
+/-- At a structure or union result, a good `return e;` returns a local
+`x` of the result type that is not volatile (`Typed.retMem`, the only
+typing of such a return: no slice type is a structure or union), in
+scope. -/
+theorem GoodSAt.retMem {e : Ast.Expr} (h : GoodSAt fl vo P a B (.ret (some e))) {cc : CompositeId}
+    (hr : a.fn.type.ret.ty = .composite cc) :
+    ∃ x xt xc xl cf fe rp t tc tl, e = .mk (.conv .lvalue (.mk (.var (.local x)) xt xc xl) cf fe rp) t tc tl ∧
+      xt.ty = a.fn.type.ret.ty ∧ xt.quals.volatile = false ∧ x ∈ B := by
+  obtain ⟨h₁, h₂, -, -, -, -⟩ := h
+  have hs : ∀ q : QualType, q.ty = .composite cc → Slice.QualType.slice? q = none ∧
+      Slice.QualType.sliceV? q = none ∧ Slice.QualType.flt? q = none := by
+    rintro ⟨t, q, w⟩ hq
+    simp only [QualType.ty] at hq; subst hq
+    simp [Slice.QualType.slice?, Slice.CType.slice?, Slice.QualType.sliceV?, Slice.CType.sliceV?,
+      Slice.QualType.flt?]
+  replace hs := hs _ hr
+  have hm : Typed.retMem (ctxOf P a) a.fn.type.ret e = true := by
+    cases fl <;> cases vo <;> simpa [Typed.stmt, hs.1, hs.2.1, hs.2.2] using h₁
+  simp only [scS] at h₂
+  unfold Typed.retMem at hm
+  split at hm
+  · rename_i x xt xc xl cf fe rp t tc tl
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hm
+    simp only [scE, scN, Bool.and_eq_true, decide_eq_true_eq] at h₂
+    exact ⟨x, xt, xc, xl, cf, fe, rp, t, tc, tl, rfl, hm.1.2, hm.1.1.2, h₂.2⟩
+  · cases hm
+
 theorem GoodSAt.ite {c : Ast.Expr} {t e : Stmt} (h : GoodSAt fl vo P a B (.ite c t e)) :
     (Typed.expr (ctxOf P a) c fl false vo = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧
       GoodSAt fl vo P a B t ∧ GoodSAt fl vo P a B e := by
@@ -415,33 +442,38 @@ theorem GoodSlotAt.congr {a' : Act} {ty : QualType} {sl : InitSlot} (hb : a'.bod
 /-- `GoodK` depends on the activation only through its function, its
 variadic areas (`Act.va`) and the bindings of the names in scope. -/
 theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (hv : a'.va = a.va) :
-    ∀ {B : List String} {k : Cont}, (∀ x ∈ B, a'.locals x = a.locals x) → GoodKAt fl vo P a B k → GoodKAt fl vo P a' B k
-  | _, .stop, _, h => h
-  | _, .seq _ k, hl, h => ⟨fun s hs => (h.1 s hs).congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
-  | _, .loopWhile _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
-  | _, .initRest _ _ _ k, hl, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
+    ∀ {B : List String} {k : Cont}, (∀ x ∈ B, a'.locals x = a.locals x) →
+      (∀ b ∈ k.scopes, SlotBlock a b → SlotBlock a' b) → GoodKAt fl vo P a B k → GoodKAt fl vo P a' B k
+  | _, .stop, _, _, h => h
+  | _, .seq _ k, hl, hs, h => ⟨fun s hs => (h.1 s hs).congr hb hf, GoodKAt.congr hb hf hv (k := k) hl hs h.2⟩
+  | _, .loopWhile _ _ k, hl, hs, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl hs h.2⟩
+  | _, .initRest _ _ _ k, hl, hs, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
     ⟨fun st hs => (h₁ st hs).congr hb, ⟨x, lv, hx, (hl x hx).trans hxb,
-      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf hv (k := k) hl h₃⟩
-  | _, .initSlots _ _ _ k, hl, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
+      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf hv (k := k) hl hs h₃⟩
+  | _, .initSlots _ _ _ k, hl, hs, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
     ⟨fun sl hs => (h₁ sl hs).congr hb, ⟨x, lv, hx, (hl x hx).trans hxb,
-      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf hv (k := k) hl h₃⟩
-  | _, .endBlock bs k, hl, ⟨xs, B', he, hxs, hk⟩ => by
+      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf hv (k := k) hl hs h₃⟩
+  | _, .endBlock bs k, hl, hs, ⟨xs, B', he, hxs, hk⟩ => by
     subst he
     exact ⟨xs, B', rfl, fun x hx => by rw [hl x (List.mem_append_left _ hx)]; exact hxs x hx,
       hk.imp (fun ⟨h₁, h₂, h₃, h₄⟩ => ⟨h₁, by rw [hb]; exact h₂, h₃, fun b hb' => by
-          rcases h₄ b hb' with ⟨x, hx, he⟩ | hva
+          rcases h₄ b hb' with ⟨x, hx, he⟩ | hva | hsl
           · exact .inl ⟨x, hx, by rw [hl x (List.mem_append_left _ hx)]; exact he⟩
-          · exact .inr (by unfold vaBlocks at *; rw [hv]; exact hva)⟩)
-        (GoodKAt.congr hb hf hv (k := k) (fun x hx => hl x (List.mem_append_right _ hx)))⟩
-  | _, .loopDo _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
-  | _, .loopFor _ _ _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
-  | _, .endSwitch k, hl, h => GoodKAt.congr hb hf hv (k := k) hl h
-  | _, .stmtExpr _ _ _ _ _ k, hl, ⟨h₁, h₂, h₃, h₄, h₅, hk⟩ => ⟨h₁, h₂, h₃, h₄, h₅, GoodKAt.congr hb hf hv (k := k) hl hk⟩
+          · exact .inr (.inl (by unfold vaBlocks at *; rw [hv]; exact hva))
+          · exact .inr (.inr (hs b (List.mem_append_left _ hb') hsl))⟩)
+        (GoodKAt.congr hb hf hv (k := k) (fun x hx => hl x (List.mem_append_right _ hx))
+          (fun b hb' => hs b (List.mem_append_right _ hb')))⟩
+  | _, .loopDo _ _ k, hl, hs, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl hs h.2⟩
+  | _, .loopFor _ _ _ _ k, hl, hs, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl hs h.2⟩
+  | _, .endSwitch k, hl, hs, h => GoodKAt.congr hb hf hv (k := k) hl hs h
+  | _, .stmtExpr _ _ _ _ _ k, hl, hs, ⟨h₁, h₂, h₃, h₄, h₅, hk⟩ =>
+    ⟨h₁, h₂, h₃, h₄, h₅, GoodKAt.congr hb hf hv (k := k) hl (fun b hb' => hs b (by subst h₁; exact hb')) hk⟩
 
 theorem GoodCAt.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.fn = a.fn)
-    (hl : ∀ x ∈ B, a'.locals x = a.locals x) (h : GoodCAt fl vo L P a B c) :
+    (hl : ∀ x ∈ B, a'.locals x = a.locals x) (hr : a'.resDest = a.resDest) (h : GoodCAt fl vo L P a B c) :
     GoodCAt fl vo L P a' B c := by
   cases c with
+  | ret => exact hr.trans h
   | ite => exact ⟨h.1.congr hb hf, h.2.congr hb hf⟩
   | whileCond | doCond | forCond | forStep | switchCond => exact GoodSAt.congr hb hf h
   | initHold =>
