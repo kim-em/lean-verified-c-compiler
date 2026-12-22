@@ -11,6 +11,7 @@ import TrackerTheorems.Writes
 import TrackerTheorems.Math.Decimal
 import TrackerTheorems.Decimal
 import TrackerTheorems.Says
+import TrackerTheorems.Stdio
 import TrackerTheorems.Place
 import TrackerTheorems.Logic.Bits
 import TrackerTheorems.Logic.Call
