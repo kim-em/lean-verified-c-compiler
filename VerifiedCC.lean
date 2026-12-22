@@ -88,6 +88,7 @@ import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.LinkWithFacts
 import VerifiedCC.Target.CommonEvidence
 import VerifiedCC.Target.LinkWithFast
+import VerifiedCC.Target.OpenFast
 import VerifiedCC.Target.LinkWithFastTests
 import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.AccessBytes
@@ -571,6 +572,7 @@ import VerifiedCC.C.SemTestsLinkAttrs
 import VerifiedCC.C.SemTestsCommon
 import VerifiedCC.C.SemTestsCommonAgree
 import VerifiedCC.C.ObjDefs
+import VerifiedCC.C.SymsFast
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.C.SemTestsLinkImages
 import VerifiedCC.C.VisErase
@@ -580,6 +582,7 @@ import VerifiedCC.Proof.Emit.LayoutVolTests
 import VerifiedCC.Proof.Emit.QuietInTests
 import VerifiedCC.Proof.Emit.QuietVolDepsTests
 import VerifiedCC.Proof.Lower.VolWholeTests
+import VerifiedCC.Proof.Lower.VolProgressTests
 import VerifiedCC.Proof.Lower.Admit
 import VerifiedCC.Proof.Lower.PathTyped
 import VerifiedCC.Proof.Lower.PathTypedState

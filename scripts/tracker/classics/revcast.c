@@ -31,6 +31,10 @@ static void reverse(char *s, int len) {
 static char text[] = "stressed desserts level drawer";
 
 int main(void) {
+#ifdef REVCAST_REPEAT
+  /* bench/run.py's bench-sized build: REVCAST_REPEAT repetitions. */
+  for (long rep = 0; rep < REVCAST_REPEAT; rep++) {
+#endif
   int i = 0, start = 0;
   for (;;) {
     if (text[i] == ' ' || text[i] == '\0') {
@@ -44,5 +48,8 @@ int main(void) {
   for (i = 0; text[i] != '\0'; i++)
     putchar(text[i]);
   putchar('\n');
+#ifdef REVCAST_REPEAT
+  }
+#endif
   return 0;
 }

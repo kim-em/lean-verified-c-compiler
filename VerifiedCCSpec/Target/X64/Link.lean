@@ -242,6 +242,25 @@ structure Component where
   `Linked.relroKept` for the ones the link keeps, and `X64.Loaded.readOnly`
   for their bounds, which the link does not check. -/
   relro : List (Nat × Nat)
+  /-- For a foreign component, metadata on the non-local symbol names
+  (global, weak or GNU-unique) its objects name and do not define. A
+  foreign component's pieces are opaque (labels and `Link.blank` bytes,
+  `LinkError.notOpaque`), so its `mentions` and `refs` are empty after a
+  successful link; this field keeps those names apart. What it holds is
+  its reader's: for a component built from one input object
+  (`ImageCommons.inputExtSyms`), that input's non-local undefined
+  symbol-table rows, checked against the input
+  (`ImageCommons.extSymsProblems`); for a component the linked-image
+  check builds from the image (`ImageCheck.imageExtSyms`), the
+  non-local names its retained relocations name, less the component's
+  `defs` (docs/TRUST.md, *A foreign component's external names*).
+  Default `[]`; for one of our units it is `[]` and unused (its pieces
+  give `mentions`). The link reads it nowhere, and no current
+  correctness statement uses a foreign component's value: it is for the
+  planned joint statement of an executable with `libc.so` (which
+  foreign objects name the loader's data objects, or a section's
+  `__start_`/`__stop_` bounds). -/
+  extSyms : List Label := []
 
 namespace Component
 
@@ -476,7 +495,8 @@ inductive LinkError where
   review). -/
   | modifier (base : Nat) (m : SymModifier) (name : Label)
   /-- An object one of our units may modify (`Component.writable`)
-  overlaps the `.rodata` hull (`Linked.toImage`):
+  meets the `.rodata` range of a loaded object (`Linked.readOnlyObjects`,
+  `Linked.hulls`, read-only in `Linked.toImage`):
   for instance a non-`const` declaration (C17 6.7.3p7 (N1570's p6),
   6.2.7p2) that a foreign `.rodata` definition satisfies, where a store the source permits
   would fault. A declaration of a `const` object is no entry: lowering
@@ -1105,6 +1125,25 @@ theorem Linked.relroKept_eq (rs : List (Nat × Nat)) (cs : List Component) (L : 
   unfold Linked.relroKept
   split <;> simp_all
 
+/-- **The objects our units may modify that lie in read-only data**
+(`LinkError.readOnlyObject`): those with an address `a` whose extent
+`[a, a + n)` is not entirely below or entirely above some `.rodata` range
+(`Linked.hulls .rodata`: one for each loaded object with `.rodata`
+pieces, as `Linked.toImage` maps them read-only). Not one hull over all
+the pieces: when two objects both have `.rodata`, the lower object's
+`.data` lies between the two ranges, and an object there passes this
+check (B(iv)a; the kept RELRO ranges are `Linked.relroKept`'s). With one
+loaded object the one range is `Linked.hull .rodata`. -/
+def Linked.readOnlyObjects (L : Linked) (cs : List Component) : List LinkError :=
+  if L.ofKind .rodata = [] then [] else
+    let ro := L.hulls .rodata
+    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
+      match L.addr l with
+      | some a =>
+        if ro.all fun r => a.toBitVec.toNat + n ≤ r.1 ∨ r.2 ≤ a.toBitVec.toNat then none
+        else some (LinkError.readOnlyObject l)
+      | none => none
+
 /-- **A label of no directive of `ds`** (PIC PR 5): underscores, one
 more than the lengths of all of `ds`'s labels together, so longer than
 each (`labelFrom_freshLabel`). A shared object's link takes it as its
@@ -1150,7 +1189,8 @@ stuck). The names are all those mentioned (`Component.mentions`), not
 only the undefined ones (`Component.refs`): a unit's call of a weak
 function it defines itself binds to the foreign winner when that
 definition loses (PR 18's third review). No object our units may modify
-overlaps the `.rodata` hull (`LinkError.readOnlyObject`). A link that
+meets the `.rodata` range of a loaded object (`Linked.readOnlyObjects`,
+`LinkError.readOnlyObject`). A link that
 succeeds keeps `Linked.relroKept` of the candidate ranges. Fails with
 every error found, including those of `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Except (List LinkError) Linked :=
@@ -1179,13 +1219,7 @@ def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Excep
     | some (i, d) =>
       if (cs[i]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l) else none
     | none => none
-  let roObj := if L.ofKind .rodata = [] then [] else
-    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
-      match L.addr l with
-      | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
-        else some (LinkError.readOnlyObject l)
-      | none => none
+  let roObj := L.readOnlyObjects cs
   let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
   -- No check above reads `relro`.
   if errs.isEmpty then
@@ -1403,13 +1437,7 @@ def linkWith (commons : List (Label × Nat)) (cs : List Component) (envRet : Lab
       if (cs[x.comp]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l)
       else none
     | none => none
-  let roObj := if L.ofKind .rodata = [] then [] else
-    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
-      match L.addr l with
-      | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
-        else some (LinkError.readOnlyObject l)
-      | none => none
+  let roObj := L.readOnlyObjects cs
   let errs := multi ++ undef ++ notLabel ++ twoLabels ++ baseErrs ++ noArity ++ L.wfErrors ++ env ++ roObj
   if errs.isEmpty then
     let relro := Linked.relroKept (Linked.relroCandidatesWith cs cps) cs L
