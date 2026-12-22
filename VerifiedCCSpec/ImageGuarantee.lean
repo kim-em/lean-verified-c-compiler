@@ -18,10 +18,12 @@ states them, and `scripts/main-unproved.txt` lists them as unproved.
 
 ## `ImageGuarantee`
 
-`ImageGuarantee units E L st s₀ specs` is about the image of the units
-`units` linked into `L` with the stack `st`, from the loaded state `s₀`,
-in the environment `E`, for the function specifications `specs` (a
-specification for some of the units' symbols). For one initial source
+`ImageGuarantee units foreign E L st s₀ specs` is about the image of the units
+`units`, linked with the foreign components `foreign` into `L` with the
+stack `st`, from the loaded state `s₀`, in the environment `E`, for the
+function specifications `specs` (a specification for some of the units'
+symbols). The source is the units as the link resolves them (`srcAt`),
+and the interface is its `Open.ifaceOf`, as in `SafeAt`. For one initial source
 state `c₀` that matches the image (`ImageStart`):
 
 * every machine behaviour is permitted by a source behaviour from `c₀`
@@ -147,91 +149,98 @@ def PermitsBy {α ε : Type} (R : α → List ε → Prop) (bt : Beh α) (bs : B
 contract within the machine events `tq`**: a source execution from `c₀`
 reaches a violation (`Beh.envBad`) after events that a chop of a prefix
 of `tq` extends. -/
-def EnvViolatedBy (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (st : Link.Linked.Stack)
+def EnvViolatedBy (units : List (Opts × Ast.Program)) (foreign : List Link.Component)
+    (E : C.EnvSpec) (L : Link.Linked) (st : Link.Linked.Stack)
     (c₀ : C.State × List C.Event) (tq : List Abi.X64Event) : Prop :=
-  ∃ tr, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ (.envBad tr) ∧
-    ∃ tt ts, tt <+: tq ∧ Chop (abiRel Target.x86_64_linux units L st) tt ts ∧ tr <+: ts
+  ∃ tr, Behaves (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ (.envBad tr) ∧
+    ∃ tt ts, tt <+: tq ∧ Chop (abiRel (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) L st) tt ts ∧ tr <+: ts
 
 /-- **The image guarantee** of the specifications `specs` for the units
 `units` linked into `L`, loaded at `s₀`, in the environment `E`. See the
 module documentation. -/
-def ImageGuarantee (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (st : Link.Linked.Stack)
+def ImageGuarantee (units : List (Opts × Ast.Program)) (foreign : List Link.Component)
+    (E : C.EnvSpec) (L : Link.Linked) (st : Link.Linked.Stack)
     (s₀ : MachineState) (specs : C.Sym → Option C.CallSpec) : Prop :=
-  ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
-    (∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
-      ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ bs ∧
-        PermitsBy (abiRel Target.x86_64_linux units L st) bt bs) ∧
-    ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
+  ∃ c₀, ImageStart units (srcAt Target.x86_64_linux units foreign) L s₀ c₀ ∧
+    (∀ bt, Behaves (Open.lts (Open.image L st (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))))) (Open.init s₀) bt →
+      ∃ bs, Behaves (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ bs ∧
+        PermitsBy (abiRel (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) L st) bt bs) ∧
+    ∀ bt, Behaves (Open.lts (Open.image L st (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))))) (Open.init s₀) bt →
       ∀ tp pc d lo top ops, bt.HasPrefix (tp ++ [.callIn pc d lo top ops]) →
-        EnvViolatedBy units E L st c₀ (tp ++ [.callIn pc d lo top ops]) ∨
+        EnvViolatedBy units foreign E L st c₀ (tp ++ [.callIn pc d lo top ops]) ∨
         ∃ ts c stk m fa args ops' lo' top' bt' bs,
-          Chop (abiRel Target.x86_64_linux units L st) tp ts ∧
-          Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ ts c ∧ c.1 = .wait stk m ∧
-          abiRel Target.x86_64_linux units L st (.callIn pc d lo top ops) [.callIn fa args ops' lo' top'] ∧
-          (∀ sym spec, specs sym = some spec → C.SymAddr (srcOf Target.x86_64_linux units) E m ops' sym fa →
-            C.CallInTotal (srcOf Target.x86_64_linux units) E spec stk m c.2 fa args ops' lo' top') ∧
+          Chop (abiRel (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) L st) tp ts ∧
+          Star (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ ts c ∧ c.1 = .wait stk m ∧
+          abiRel (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) L st (.callIn pc d lo top ops) [.callIn fa args ops' lo' top'] ∧
+          (∀ sym spec, specs sym = some spec → C.SymAddr (srcAt Target.x86_64_linux units foreign) E m ops' sym fa →
+            C.CallInTotal (srcAt Target.x86_64_linux units foreign) E spec stk m c.2 fa args ops' lo' top') ∧
           (stk = [] → ∃ sym spec, specs sym = some spec ∧
-            C.SymAddr (srcOf Target.x86_64_linux units) E m ops' sym fa) ∧
+            C.SymAddr (srcAt Target.x86_64_linux units foreign) E m ops' sym fa) ∧
           bt = prependBeh tp bt' ∧
-          Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c bs ∧
+          Behaves (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c bs ∧
           bs.HasPrefix [.callIn fa args ops' lo' top'] ∧
-          PermitsBy (abiRel Target.x86_64_linux units L st) bt' bs
+          PermitsBy (abiRel (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) L st) bt' bs
 
 /-- **Premise (b), startup**: every startup memory matching the image
 (`ImageMem`) has defined static initialisers under the image's placement
 (`C.StartupOK` of the pinned memory, `pin`), so no source start matching
 the image is `.wrong` (`ImageStart`). -/
-def StartupDefined (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) : Prop :=
-  ∀ m, C.InitMem (srcOf Target.x86_64_linux units) m → ImageMem Target.x86_64_linux units L s₀ m →
-    C.StartupOK (srcOf Target.x86_64_linux units) (pin Target.x86_64_linux units L m)
+def StartupDefined (units : List (Opts × Ast.Program)) (foreign : List Link.Component)
+    (L : Link.Linked) (s₀ : MachineState) : Prop :=
+  ∀ m, C.InitMem (srcAt Target.x86_64_linux units foreign) m → ImageMem units (srcAt Target.x86_64_linux units foreign) L s₀ m →
+    C.StartupOK (srcAt Target.x86_64_linux units foreign) (pin units (srcAt Target.x86_64_linux units foreign) L m)
 
 /-- A waiting configuration `(.wait stk m, log)` of the source, reachable
 from a source start matching the image, at which the environment's
 contract permits the call in `.callIn fa args ops lo top` in some
 outcome of its operations (`C.ContractOK`, the check the `callIn` steps
 make). -/
-def PermittedCallIn (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
+def PermittedCallIn (units : List (Opts × Ast.Program)) (foreign : List Link.Component)
+    (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
     (stk : List C.Frame) (m : C.Mem) (log : List C.Event) (fa : Nat) (args : List C.AbiVal) (ops : List C.EnvOp)
     (lo top : Nat) : Prop :=
-  ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
-    Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ log (.wait stk m, log) ∧ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧
-      C.ContractOK (srcOf Target.x86_64_linux units) E log m₁ stk (.callIn fa args ops lo top)
+  ∃ c₀, ImageStart units (srcAt Target.x86_64_linux units foreign) L s₀ c₀ ∧
+    Star (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ log (.wait stk m, log) ∧ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧
+      C.ContractOK (srcAt Target.x86_64_linux units foreign) E log m₁ stk (.callIn fa args ops lo top)
 
 /-- **Premise (c), admission**: every permitted call in
 (`PermittedCallIn`) meets the precondition and the scalar admission
 condition (`C.CallAdmits`) of each specification whose symbol it names
 at its address (`C.SymAddr`); and every one at the top level (no call
 pending) names a symbol with a specification. -/
-def Admits (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
+def Admits (units : List (Opts × Ast.Program)) (foreign : List Link.Component)
+    (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
     (specs : C.Sym → Option C.CallSpec) : Prop :=
-  ∀ stk m log fa args ops lo top, PermittedCallIn units E L s₀ stk m log fa args ops lo top →
-    (∀ sym spec, specs sym = some spec → C.SymAddr (srcOf Target.x86_64_linux units) E m ops sym fa →
+  ∀ stk m log fa args ops lo top, PermittedCallIn units foreign E L s₀ stk m log fa args ops lo top →
+    (∀ sym spec, specs sym = some spec → C.SymAddr (srcAt Target.x86_64_linux units foreign) E m ops sym fa →
       spec.pre ⟨C.Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ ∧
-        C.CallAdmits (srcOf Target.x86_64_linux units) E m fa args ops) ∧
-    (stk = [] → ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcOf Target.x86_64_linux units) E m ops sym fa)
+        C.CallAdmits (srcAt Target.x86_64_linux units foreign) E m fa args ops) ∧
+    (stk = [] → ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcAt Target.x86_64_linux units foreign) E m ops sym fa)
 
 /-- **Premise (d)**: no step of a source execution from a start matching
 the image is the environment's placement fallback (`C.EnvPlaceStep`, a
 step to undefined behaviour, `C.Step.envPlaceUB`). -/
-def NoEnvPlaceUB (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState) : Prop :=
-  ∀ c₀ t c l c', ImageStart Target.x86_64_linux units L s₀ c₀ →
-    Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ t c →
-    (C.openLTS (srcOf Target.x86_64_linux units) E).step c l c' →
-    (C.openLTS (srcOf Target.x86_64_linux units) E).ub c' → ¬ C.EnvPlaceStep E c l
+def NoEnvPlaceUB (units : List (Opts × Ast.Program)) (foreign : List Link.Component)
+    (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState) : Prop :=
+  ∀ c₀ t c l c', ImageStart units (srcAt Target.x86_64_linux units foreign) L s₀ c₀ →
+    Star (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ t c →
+    (C.openLTS (srcAt Target.x86_64_linux units foreign) E).step c l c' →
+    (C.openLTS (srcAt Target.x86_64_linux units foreign) E).ub c' → ¬ C.EnvPlaceStep E c l
 
 /-- **`CImplements.toImage`, its statement** (#240). See the module
 documentation. -/
 def ToImageStatement (compile : Compiler) : Prop :=
   ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
-    (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState)
+    (commons : List (Label × Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState)
     (specs : C.Sym → Option C.CallSpec),
-    LinkedFrom compile units bases foreign envRet L prof → (srcOf Target.x86_64_linux units).WF →
-    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux units) s₀ prof →
-    (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea x) →
+    LinkedFrom compile units bases commons foreign envRet L prof → (srcAt Target.x86_64_linux units foreign).WF →
+    let F := Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))
+    Open.LinkLoaded L st F s₀ prof →
+    (∀ x, Open.footprint L st F x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
-    (∀ sym spec, specs sym = some spec → C.CImplements (srcOf Target.x86_64_linux units) E sym spec) →
-    StartupDefined units L s₀ → Admits units E L s₀ specs → NoEnvPlaceUB units E L s₀ →
-    ImageGuarantee units E L st s₀ specs
+    (∀ sym spec, specs sym = some spec → C.CImplements (srcAt Target.x86_64_linux units foreign) E sym spec) →
+    StartupDefined units foreign L s₀ → Admits units foreign E L s₀ specs → NoEnvPlaceUB units foreign E L s₀ →
+    ImageGuarantee units foreign E L st s₀ specs
 
 /-- **The environment keeps the invariant `Inv`**: at every waiting
 configuration reachable from a source start matching the image whose
@@ -242,15 +251,16 @@ configuration, an `extRet` or a call in, is outside this clause), and
 every outcome of the operations of a call in that the contract permits
 in at least one outcome (`C.ContractOK`) satisfies it, before the call's
 arguments are decoded and bound. -/
-def EnvKeeps (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
+def EnvKeeps (units : List (Opts × Ast.Program)) (foreign : List Link.Component)
+    (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
     (Inv : C.Mem → Prop) : Prop :=
-  ∀ c₀ stk m log, ImageStart Target.x86_64_linux units L s₀ c₀ →
-    Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ log (.wait stk m, log) → Inv m →
-    (∀ ev c', (C.openLTS (srcOf Target.x86_64_linux units) E).step (.wait stk m, log) (some ev) c' →
+  ∀ c₀ stk m log, ImageStart units (srcAt Target.x86_64_linux units foreign) L s₀ c₀ →
+    Star (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ log (.wait stk m, log) → Inv m →
+    (∀ ev c', (C.openLTS (srcAt Target.x86_64_linux units foreign) E).step (.wait stk m, log) (some ev) c' →
       ∀ stk' m', c'.1 = .wait stk' m' → Inv m') ∧
     ∀ fa args ops lo top m₁,
       (∃ m₂, m.EnvOps (E.area log) ops m₂ ∧
-        C.ContractOK (srcOf Target.x86_64_linux units) E log m₂ stk (.callIn fa args ops lo top)) →
+        C.ContractOK (srcAt Target.x86_64_linux units foreign) E log m₂ stk (.callIn fa args ops lo top)) →
       m.EnvOps (E.area log) ops m₁ → Inv m₁
 
 /-- **Every entry is specified**: every permitted call in
@@ -259,10 +269,11 @@ a symbol with a specification at its address (`C.SymAddr`). The
 invariant-relative form asks it: only then does `C.KeepsInv`, which the
 proofs give, cover every return to the environment, an unproved
 callback's return being one that may break `Inv`. -/
-def EntriesSpecified (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
+def EntriesSpecified (units : List (Opts × Ast.Program)) (foreign : List Link.Component)
+    (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
     (specs : C.Sym → Option C.CallSpec) : Prop :=
-  ∀ stk m log fa args ops lo top, PermittedCallIn units E L s₀ stk m log fa args ops lo top →
-    ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcOf Target.x86_64_linux units) E m ops sym fa
+  ∀ stk m log fa args ops lo top, PermittedCallIn units foreign E L s₀ stk m log fa args ops lo top →
+    ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcAt Target.x86_64_linux units foreign) E m ops sym fa
 
 /-- **The invariant-relative form of `CImplements.toImage`, its
 statement**: as `ToImageStatement`, for proofs `C.CImplementsFrom`
@@ -273,17 +284,18 @@ configuration, callbacks included, names a symbol with a specification
 (`EntriesSpecified`). -/
 def ToImageFromStatement (compile : Compiler) : Prop :=
   ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
-    (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState)
+    (commons : List (Label × Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState)
     (specs : C.Sym → Option C.CallSpec) (Inv : C.Mem → Prop),
-    LinkedFrom compile units bases foreign envRet L prof → (srcOf Target.x86_64_linux units).WF →
-    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux units) s₀ prof →
-    (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea x) →
+    LinkedFrom compile units bases commons foreign envRet L prof → (srcAt Target.x86_64_linux units foreign).WF →
+    let F := Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))
+    Open.LinkLoaded L st F s₀ prof →
+    (∀ x, Open.footprint L st F x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
-    (∀ sym spec, specs sym = some spec → C.CImplementsFrom (srcOf Target.x86_64_linux units) E Inv sym spec) →
-    (∀ m, C.InitMem (srcOf Target.x86_64_linux units) m → ImageMem Target.x86_64_linux units L s₀ m →
-      Inv (pin Target.x86_64_linux units L m)) →
-    EnvKeeps units E L s₀ Inv → EntriesSpecified units E L s₀ specs →
-    StartupDefined units L s₀ → Admits units E L s₀ specs → NoEnvPlaceUB units E L s₀ →
-    ImageGuarantee units E L st s₀ specs
+    (∀ sym spec, specs sym = some spec → C.CImplementsFrom (srcAt Target.x86_64_linux units foreign) E Inv sym spec) →
+    (∀ m, C.InitMem (srcAt Target.x86_64_linux units foreign) m → ImageMem units (srcAt Target.x86_64_linux units foreign) L s₀ m →
+      Inv (pin units (srcAt Target.x86_64_linux units foreign) L m)) →
+    EnvKeeps units foreign E L s₀ Inv → EntriesSpecified units foreign E L s₀ specs →
+    StartupDefined units foreign L s₀ → Admits units foreign E L s₀ specs → NoEnvPlaceUB units foreign E L s₀ →
+    ImageGuarantee units foreign E L st s₀ specs
 
 end VerifiedCC.Main
