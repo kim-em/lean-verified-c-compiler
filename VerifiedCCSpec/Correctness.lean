@@ -775,7 +775,7 @@ executable and musl's `libc.so` (docs/design/MUSL-SHARED.md, section
 4.3; ledger 195, SQ2 (b)). Both images are compiled by `compile`. The
 process the loader starts is one link of both images' components, in
 lookup order, with each losing definition demoted (`Link.demoteLosers`).
-The source is the resolution of all the units across the two images
+The source is a resolution of all the units across the two images
 (`C.Linked.ResolvesIn`). That covers interposition: an executable's
 `malloc` serves `libc.so`'s calls.
 
@@ -783,7 +783,36 @@ The executable is linked PIE; a non-PIE dynamic link is refused, so there
 are no copy relocations.
 A name that both images define loses in `libc.so` and has no local
 reference there; any other program is refused (`C.Linked.ImagesOK`).
-Programs that call `dlopen` are not covered. -/
+A run that calls `dlopen` is not covered past the call.
+
+How the statement carries these:
+
+* **PIE.** The link model's executable profile (`Link.Profile.exe`)
+  already places every section at its link address plus one load bias,
+  as for a PIE. What makes the real executable a PIE (position-independent
+  code, no copy relocation) is the driver's link mode and the
+  linked-image check, which tie the real images to `P`; the model has
+  nothing more to say about it.
+* **The restriction** is the one premise `C.Linked.ImagesOK` on the
+  units. Its machine counterpart, that a losing image binds none of its
+  references to the name inside itself, is a fact about the compiler's
+  position-independent code and the real images, which the proof and the
+  linked-image check owe; it is not a premise.
+* **`dlopen`** (musl loads images at run time only through `dlopen`;
+  `dlsym` loads nothing, and musl has no `dlmopen`): the environment's
+  contract makes every call of `dlopen` undefined in the source, however
+  the call reaches it, so the refinement says nothing past it.
+* **The resolution.** Theorem 2's units have no linkage attributes, so
+  its source is one link and `C.openLTS (srcOf T units) E` has no choice
+  to make. These units have them (`libc.so`'s weak definitions and
+  aliases), and resolution chooses, at each call of an inline-only
+  function, between its inline and its external definition (C17
+  6.7.4p7). The interface the load premise reads (`ifaceOf`: the foreign
+  functions the units call, the objects they use) depends on that
+  choice, so the resolution is chosen first, as the compiler's own
+  choice, and the load premise and the refinement are about it. For the
+  same reason the premise that Theorem 2 states as `(srcOf T units).WF`
+  is stated of every resolution. -/
 
 /-- One image's inputs: its units with their options, the bases of their
 objects' sections (as `LinkedFrom`'s), and its foreign components. -/
@@ -856,21 +885,22 @@ target.** For the executable `exe` and `libc.so`'s inputs `lib`, compiled
 by `compile` and linked into the process `P` (`DynLinkedFrom`), the
 program admitted across the images (`C.Linked.ImagesOK`), with no
 executable definition of a name the loader reaches before the handoff
-(`Link.preHandoffData`), not calling `dlopen`, and every resolution of
-its units linking as C units: some resolution `L'` of the units across
+(`Link.preHandoffData`), and every resolution of its units linking as C
+units: some resolution `L'` of the units across
 the images (the compiler's choices of inline definitions) is such that,
-for every loaded state of `P`, the process refines the open semantics of
+for every environment under which a call of `dlopen` is undefined and
+every loaded state of `P`, the process refines the open semantics of
 `L'`, as Theorem 2 states it of one link (`RefinesAt`). -/
 def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (exe lib : DynImage) (envRet : Label) (P : Link.Linked),
     DynLinkedFrom compile exe lib envRet P →
     (srcOf T (dynUnits exe lib)).ImagesOK (dynImages exe lib) (dynEnv exe lib) →
     (∀ s ∈ Link.preHandoffData, s ∉ definedNames exe.units ∧ ∀ c ∈ exe.foreign, ∀ d ∈ c.defs, d.name ≠ s) →
-    "dlopen" ∉ foreignSyms (dynUnits exe lib) →
     (∀ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' → L'.WF) →
     ∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧
       ∀ (E : C.EnvSpec) (st : Link.Linked.Stack) (s₀ : MachineState),
         let R := resUnits (dynUnits exe lib) L'
+        (∀ std log args V, ¬ (E.contract "dlopen").pre std log args V) →
         Open.LinkLoaded P st (ifaceOf T R) s₀ .exe →
         (∀ x, Open.footprint P st (ifaceOf T R) x → E.imageArea x) →
         ∃ c₀, ImageStart T R P s₀ c₀ ∧
