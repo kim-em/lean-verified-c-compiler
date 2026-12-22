@@ -40,6 +40,8 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `astore` | `Mem.Store` (`AtomicStep.store`, `Mem.AStore`) |
 | `armw` | `Mem.Load` at `aChunk`, then `Mem.Store` (`AtomicStep.exchange`, `AtomicStep.rmw`, `Mem.ARmw`) |
 | `afence` | nothing (`AtomicStep.fence`) |
+| `vaStart` | `Mem.Resolve`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
+| `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setAt` of indeterminate bytes, `Mem.setLive` (`Red.vaEnd`) |
 
 An instruction other than a call or a volatile access with no step is
 undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
@@ -76,18 +78,32 @@ def fnChunk : Chunk → Chunk
 /-- The read of a `load` (`Instr.load`) at chunk `c`, the chunk of its IR
 type: a read that may pick (`Mem.LoadV`, which may pick an indeterminate
 (currently `.undef`) byte, `Mem.LoadChar`, `Mem.LoadV.wide`) for `char`, `Mem.Load` for
-`plain`, and for `fnPtr` a `Mem.Load` at `fnChunk c`: at the IR type
-`ptr` (`Chunk.ptr`) that is C's chunk of a pointer to a function type
-(`Chunk.fnPtr`, as `C.chunkOf` gives it), so its bytes are read as C
-reads them: a whole pointer's bytes as that pointer
-(`Mem.Decode.fnWhole`); other bytes that spell an integer once their
-fragments are revealed as the function exposed at that address if there
-is one, else the bare address (`Mem.Decode.fnInts`); and bytes that
-still spell none as `.mixed` (`Mem.Decode.fnIndet`). -/
+`plain`, and for `fnPtr` at the IR type `ptr` (`Chunk.ptr`) a
+`Mem.LoadV` at `Chunk.fnPtr`, C's chunk of a pointer to a function type
+(as `C.chunkOf` gives it), so its bytes are read as C reads them: an
+indeterminate byte of an object that is not `register`-like picked
+(`Mem.LoadV.wide`, since #839), then a whole pointer's bytes as that
+pointer (`Mem.Decode.fnWhole`); other bytes that spell an integer once
+their fragments are revealed as the function exposed at that address if
+there is one, else the bare address (`Mem.Decode.fnInts`); and bytes
+that still spell none as `.mixed` (`Mem.Decode.fnIndet`). The split is
+by the effective chunk `fnChunk c`: `Mem.LoadV` at `Chunk.fnPtr` (for `c`
+either pointer chunk), `Mem.Load` at any other (no lowered `load` makes
+one). A pick writes an integer byte, so its completed bytes are no whole
+pointer's and decode by `fnInts`, never `fnWhole`. -/
 def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
   | .char => Mem.LoadV
   | .plain => Mem.Load
-  | .fnPtr => fun m c => Mem.Load m (fnChunk c)
+  | .fnPtr => fun m c => match fnChunk c with
+    | .fnPtr => Mem.LoadV m .fnPtr
+    | c => Mem.Load m c
+
+/-- A marked read (`LoadKind.fnPtr`) is a `Mem.LoadV` at `Chunk.fnPtr` or
+a `Mem.Load` at its chunk. -/
+theorem LoadAt.fnPtr_cases {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+    (h : LoadAt .fnPtr m c al p b off m' v) : Mem.LoadV m .fnPtr al p b off m' v ∨ Mem.Load m c al p b off m' v := by
+  revert h
+  cases c <;> intro h <;> first | exact .inl h | exact .inr h
 
 /-- No bit of the `n` bytes at offset `off` of block `b` of `m` is
 volatile (`Block.VolBits`, of all eight bits of each byte: its declared
@@ -285,6 +301,19 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) → NoVolHit m bd od n → NoVolHit m bs os n →
       InstrStep X ρ (.copy d s n pad) m ρ
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (zeroPad pad (Mem.getBytes blks os n))))
+  /-- Expose the pointer fragments among the `n` bytes at `p`
+  (`C.Mem.ExposeFrags`, as `C.Step.retOutMem` does for the bytes it
+  stored): `p` normalises to a block offset of a live object, the `n`
+  bytes from it within the object, and their fragments are processed in
+  order, a live pointee's block exposed and a dead one's address
+  revealed. No byte changes. Where the operand is no such range, or the
+  exposure fails, there is no step; `C.Step.retOutMemShareUB` is the C
+  side's step to `.wrong` when the exposure, the conversion of the
+  address or the sharing closure has no witness. -/
+  | exposeFrags {p m pp b off sub blk m'} {n : Nat} : p.eval X ρ = some (.ptr pp) → m.norm pp = .blk b off sub →
+      m.blocks b = some blk → blk.alive = true → blk.isObject = true → off + n ≤ blk.size →
+      Mem.ExposeFrags m (Mem.getBytes blk off n) m' →
+      InstrStep X ρ (.exposeFrags p n) m ρ m'
   /-- `*d := *s` for 0 bytes, with `Red.memcpyZero`'s pointer validity
   checks and picks (the IR has no footprints: a C copy whose operands'
   accesses conflict is undefined, which the lowering proof handles,
@@ -368,6 +397,25 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       InstrStep X ρ (.armw op x p e al o fn) m (ρ.set ⟨_, x⟩ v) m₂
   /-- A fence (`C.AtomicStep.fence`): nothing, with one thread. -/
   | afence {o m} : InstrStep X ρ (.afence o) m ρ m
+  /-- `va_start` (`C.Red.vaStart`): in a variadic activation (`X.va`),
+  the `va_list` structure at `p`, a live writable object in bounds and
+  aligned (`Mem.Resolve`, as for a store), gets the bytes psABI §3.5.7
+  gives it (`vaListBytes`), and is marked started (`Mem.setLive`). As
+  `Red.vaStart`, no check of volatile bytes: the C semantics has a separate
+  undefined step for either builtin whose structure touches a volatile
+  object (`RedUB.volVa`, `VolTouch`), so the IR may step there. -/
+  | vaStart {p m q vf b off blk} : X.va = some vf → p.eval X ρ = some (.ptr q) →
+      m.Resolve (m.norm q) C.vaListSize 8 b off → m.blocks b = some blk → blk.WritableBytes off C.vaListSize →
+      InstrStep X ρ (.vaStart p) m ρ (((m.commit q true).setAt b off (C.vaListBytes vf)).setLive b off true)
+  /-- `va_end` (`C.Red.vaEnd`): the structure at `p`, a live writable
+  object, started and not ended since (`Mem.vaLive`) or with bytes that
+  read as a started `va_list` (`VaListGet`, `VaStarted`), gets
+  indeterminate bytes and loses its mark. -/
+  | vaEnd {p m q b off blk} : p.eval X ρ = some (.ptr q) →
+      m.Resolve (m.norm q) C.vaListSize 8 b off → m.blocks b = some blk → blk.WritableBytes off C.vaListSize →
+      (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, C.VaListGet m q b off m₁ gp ovf reg ∧ C.VaStarted ovf reg) →
+      InstrStep X ρ (.vaEnd p) m ρ
+        (((m.commit q true).setAt b off (List.replicate C.vaListSize .undef)).setLive b off false)
 
 /-- A value of IR type `t` that `C.VolAbi` may give an event value: an
 integer, a floating value of the type's format, or a pointer whose

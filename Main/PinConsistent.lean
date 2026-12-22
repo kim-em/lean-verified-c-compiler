@@ -138,7 +138,7 @@ theorem pin_placed {units : List (Opts × Ast.Program)} {bases : List (List Nat)
     exact ha'
   have hnext : m.next = (srcOf .x86_64_linux units).statics.length := hi.1
   have hsm := startMem_of hlw rfl hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev
-    (vols_correspond hp hb hbs hf hl hwf hld hm (volsCovered units))
+    (vols_correspond hp hb hbs hf hl hwf hld hm (volsCovered hwf))
   exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm), Bridge.StartMem.bounded hWF (startMem_pin hp hWF hsm)⟩
 
 /-- **The pinned startup memory has a consistent placement** (issue

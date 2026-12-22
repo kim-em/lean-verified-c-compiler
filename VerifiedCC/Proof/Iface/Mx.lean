@@ -555,7 +555,7 @@ units that retain nothing (as the compiler lowers them)
 (`Open.volsOf`; `Lower.global` refuses one, `global_noVol`). The chain
 no longer uses it: `Main.vols_in` and `Main.vols_correspond` are proved
 for any volatile entries of the lowered units' interface, each a lowered
-global of its own type's size (`volsOf_mem`); volatile part (c), c-2b-ii,
+global of its own type's size (`volsOf_mem`); volatile part (c), c-2c,
 lifts the refusal (issue #998). -/
 theorem vols_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) (tags : List String) :
     (VerifiedCC.Target.Open.ifaceOf (srcL ps) tags).vols = [] := by

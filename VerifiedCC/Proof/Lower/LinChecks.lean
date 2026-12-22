@@ -771,6 +771,11 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have := lowR_ok h (by typed_op ht)
     have hs := slotsLt_bitExpr hb (by simpa using this.2)
     simp_all
+  -- `Typed` refuses `va_start` and `va_end` (`bitBuiltinOk`), and must
+  -- while selection refuses their instructions (`scaleOkB`).
+  | _, _, _, _, _, _, .vaStart _, ht | _, _, _, _, _, _, .vaEnd _, ht => by
+    exfalso
+    rcases expr_node ht with h' | ⟨rfl, h'⟩ <;> simp [Typed.node', Typed.nodeF, Typed.bitBuiltinOk] at h'
   | _, _, _, _, _, _, .unreachable, ht => by simp_all
   | _, _, _, _, _, _, .trap, ht => ⟨fun st hst => by simp at hst; subst hst; trivial, fun _ h => by cases h⟩
   | _, _, _, _, _, _, .logNot h hc, ht => by
@@ -1011,14 +1016,13 @@ end exprs
 section stmts
 variable {N : Nat} {Y : Typed.Ctx}
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem condS_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n sc cv n'}
-    (h : CondSAt fl X c n sc cv n') (ht : Typed.expr Y c fl = true) :
-    sc.Every (IOk N) (COk N) (ROk N) ∧ SlotsLt N cv.2.2 := by
+theorem condS_ok {vo : Bool} {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n sc cv n'}
+    (h : CondSAt fl X c n sc cv n') (ht : Typed.expr Y c fl false vo = true) :
+    sc.Every (IOkAt vo N) (COk N) (ROk N) ∧ SlotsLt N cv.2.2 := by
   cases h with
   | mk hl hc =>
     have h1 := lowR_ok hN hl ht
-    have h2 := condR_ok (N := N) (vo := false) hc (by simp_all)
+    have h2 := condR_ok (N := N) (vo := vo) hc (by simp_all)
     exact ⟨every_seqList' (by simp_all), h2.2⟩
 
 theorem testS_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n sc n'}
@@ -1028,32 +1032,29 @@ theorem testS_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s →
     have := condS_ok hN hc ht
     simp_all
 
-theorem initStep_store_expr {fl : Bool} {ty path e} (h : Typed.initStep Y ty (.store path e) fl = true) :
-    Typed.expr Y e fl = true := by
+theorem initStep_store_expr {vo : Bool} {fl : Bool} {ty path e} (h : Typed.initStep Y ty (.store path e) fl false vo = true) :
+    Typed.expr Y e fl false vo = true := by
   cases fl <;> (revert h; simp only [Typed.initStep]; split <;> simp_all)
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem strSt_ok {sl : SlotId} (hs : sl < N) {off bs n cs n'} (h : StrSt sl off bs n cs n') : CodeOk N cs := by
+theorem strSt_ok {vo : Bool} {sl : SlotId} (hs : sl < N) {off bs n cs n'} (h : StrSt sl off bs n cs n') : CodeOkAt vo N cs := by
   induction h with
   | nil => simp [CodeOk]
   | cons _ _ ho _ ih =>
-    have h3 := offR_ok (N := N) (vo := false) ho (by simpa using hs)
+    have h3 := offR_ok (N := N) (vo := vo) ho (by simpa using hs)
     simp_all [constOf]
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem strFill_ok {sl : SlotId} (hs : sl < N) {o w count M n cs n'} (h : StrFill sl o w count M n cs n') :
-    CodeOk N cs := by
+theorem strFill_ok {vo : Bool} {sl : SlotId} (hs : sl < N) {o w count M n cs n'} (h : StrFill sl o w count M n cs n') :
+    CodeOkAt vo N cs := by
   cases h with
   | none => simp [CodeOk]
   | some _ ho hz =>
-    have h3 := offR_ok (N := N) (vo := false) ho (by simpa using hs)
-    have h4 := zeroL_ok (vo := false) hz h3.2
+    have h3 := offR_ok (N := N) (vo := vo) ho (by simpa using hs)
+    have h4 := zeroL_ok (vo := vo) hz h3.2
     simp_all
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem lowIs_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl ty} (hs : sl < N) :
+theorem lowIs_ok {vo : Bool} {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl ty} (hs : sl < N) :
     ∀ {steps n sts n'}, LowIsAt fl X sl ty steps n sts n' →
-      (∀ st ∈ steps, ∀ path e, st = .store path e → Typed.expr Y e fl = true) → CodeOk N sts
+      (∀ st ∈ steps, ∀ path e, st = .store path e → Typed.expr Y e fl false vo = true) → CodeOkAt vo N sts
   | _, _, _, _, .nil, _ => by simp
   | _, _, _, _, .cons hi his, ht => by
     have h2 := lowIs_ok hN hs his fun st hst => ht st (List.mem_cons_of_mem _ hst)
@@ -1061,19 +1062,19 @@ theorem lowIs_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s →
     cases hi with
     | store _ _ _ hl ho =>
       have h1 := lowR_ok hN hl (ht _ (List.mem_cons_self ..) _ _ rfl)
-      have h3 := offR_ok (N := N) (vo := false) ho (by simpa using hs)
+      have h3 := offR_ok (N := N) (vo := vo) ho (by simpa using hs)
       exact every_seqList' (by simp_all)
     | zero _ _ ho hz =>
-      have h3 := offR_ok (N := N) (vo := false) ho (by simpa using hs)
-      have h4 := zeroL_ok (vo := false) hz h3.2
+      have h3 := offR_ok (N := N) (vo := vo) ho (by simpa using hs)
+      have h4 := zeroL_ok (vo := vo) hz h3.2
       exact every_seqList' (by simp_all)
     | string _ _ hst hf =>
       exact every_seqList' (codeOk_append.2 ⟨strSt_ok hs hst, strFill_ok hs hf⟩)
   | _, _, _, _, .zrun _ _ _ _ ho hz his, ht => by
     have h2 := lowIs_ok hN hs his fun st hst => ht st (List.mem_cons_of_mem _ (List.mem_append_right _ hst))
     refine codeOk_cons.2 ⟨?_, h2⟩
-    have h3 := offR_ok (N := N) (vo := false) ho (by simpa using hs)
-    have h4 := zeroL_ok (vo := false) hz h3.2
+    have h3 := offR_ok (N := N) (vo := vo) ho (by simpa using hs)
+    have h4 := zeroL_ok (vo := vo) hz h3.2
     exact every_seqList' (by simp_all)
 
 theorem lowStep_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {step n st n'}

@@ -290,6 +290,6 @@ theorem ChunkR.loadAt {T : Target} {q : QualType} {c : C.Chunk} {t : Sty} {al' :
     exact load_bool_int (hl.load_of_nonPick rfl)
   · have hf : readKind T q = .fnPtr := by unfold readKind; rw [hacc]
     rw [hf]
-    exact hl.load_of_nonPick rfl
+    exact hl
 
 end VerifiedCC.Proof.Lower

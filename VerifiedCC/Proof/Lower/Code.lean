@@ -164,6 +164,14 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
       BitOps.bitExpr? b v = some r →
       LowRAt X fl (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
         (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- `__builtin_va_start(ap, ..)` (`Red.vaStart`): the pointer, then the
+  `vaStart` through it; no value. -/
+  | vaStart {fl e ty c l n code p n₁ nm fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
+      LowRAt X fl (.mk (.builtin .vaStart ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.vaStart p)]) none n₁
+  /-- `__builtin_va_end(ap)` (`Red.vaEnd`): the pointer, then the `vaEnd`
+  through it; no value. -/
+  | vaEnd {fl e ty c l n code p n₁ nm fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
+      LowRAt X fl (.mk (.builtin .vaEnd ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.vaEnd p)]) none n₁
   /-- `__builtin_unreachable()`: no code (C has no rule for it). -/
   | unreachable {fl ty c l n nm fe} : LowRAt X fl (.mk (.builtin .unreachable ⟨[]⟩ nm fe) ty c l) n [] none n
   /-- `__builtin_trap()`: the code `trap` (`C.Step.trap`), and no value. -/
@@ -266,7 +274,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
       LowLAt X fl lv n cl a n₁ → LowRAt X fl i n₁ ci (some vi) n₂ → C.alignOf X.T lv.ty.ty = some al →
       PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ →
       LowRAt X fl (.mk (.ptrCompoundAssign lv i sz sub) ty c l) n
-        (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .plain)] ++ cx ++ [.instr (.store a x al)])
+        (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .char)] ++ cx ++ [.instr (.store a x al)])
         (some ⟨.ptr, x⟩) n₃
   | incDec {fl pre inc lv k ct ty c l n cl a n₁ wl sl wc sc al fe} :
       LowLAt X fl lv n cl a n₁ → styOf? X.T lv.ty.ty fl = some (.int wl sl) → styOf? X.T ct.ty fl = some (.int wc sc) →
@@ -282,7 +290,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   | ptrIncDec {fl pre inc lv sz ty c l n cl a n₁ al} :
       LowLAt X fl lv n cl a n₁ → C.alignOf X.T lv.ty.ty = some al →
       LowRAt X fl (.mk (.ptrIncDec pre inc lv sz) ty c l) n
-        (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al .plain),
+        (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al .char),
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
@@ -319,7 +327,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
       PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → lv.ty.quals.volatile = true →
       volOk .ptr (readKind X.T lv.ty) = true →
       LowRAt X fl (.mk (.ptrCompoundAssign lv i sz sub) ty c l) n
-        (cl ++ ci ++ [.instr (.vload (⟨n₂⟩ : Temp .ptr) a al .plain)] ++ cx ++ [.instr (.vstore a x al)])
+        (cl ++ ci ++ [.instr (.vload (⟨n₂⟩ : Temp .ptr) a al .char)] ++ cx ++ [.instr (.vstore a x al)])
         (some ⟨.ptr, x⟩) n₃
   /-- `++`/`--` of a volatile integer lvalue (`C.VolRMW.incDec`). -/
   | vincDec {fl pre inc lv k ct ty c l n cl a n₁ wl sl wc sc al fe} :
@@ -338,7 +346,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
       LowLAt X fl lv n cl a n₁ → C.alignOf X.T lv.ty.ty = some al → lv.ty.quals.volatile = true →
       volOk .ptr (readKind X.T lv.ty) = true →
       LowRAt X fl (.mk (.ptrIncDec pre inc lv sz) ty c l) n
-        (cl ++ [.instr (.vload (⟨n₁⟩ : Temp .ptr) a al .plain),
+        (cl ++ [.instr (.vload (⟨n₁⟩ : Temp .ptr) a al .char),
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.vstore a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)

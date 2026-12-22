@@ -336,7 +336,7 @@ theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Brid
     cases i with
     | op i =>
       simp only [X64.Select.instExtra, Bool.and_eq_true] at hx
-      exact X64.Select.isAtomic_of_scaleOkB hx.1
+      exact X64.Select.flatRefused_of_scaleOkB hx.1
     | alloc | free => trivial
     | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
   · have hx := h.terms (l, blk) hb
@@ -704,8 +704,10 @@ address the layout gives the global's symbol (`volEntry_of`).
 `vols_correspond` needs the startup blocks' sizes (`startSize_of`),
 hence its later module. The lowering still
 refuses a volatile object of static storage duration
-(`Proof.Iface.global_noVol`); volatile part (c), c-2b-ii, lifts that
-(issue #998). -/
+(`Proof.Iface.global_noVol`); the gate that lifts that (volatile part
+(c), c-2c, issue #998) admits the shape `Compile.volScopeB` accepts,
+the one fact (`Proof.Iface.global_volScope`) that `Main.volsCovered`
+reads (c-2b-ii). -/
 
 /-- **A volatile byte of the layout is in a volatile global's extent**:
 for the pipeline's emitted units, linked and loaded with the units'
