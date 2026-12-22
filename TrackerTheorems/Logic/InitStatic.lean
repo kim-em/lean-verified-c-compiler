@@ -182,10 +182,10 @@ theorem wholePtr_head {blk : Block} {i : Nat} {p : Ptr} (hp : Mem.wholePtr (Mem.
   have := congrArg (·[0]?) hg
   simpa [Mem.getBytes] using this
 
-/-- **A pointer stored whole in a startup block points into the
-block of a symbol with external linkage (`s.unit = none`) or of one the
-environment owns** (`EnvBytes`), when no unit object's initialiser holds
-an address. That is not reachability by name: a loader data object has
+/-- **A pointer stored whole in a startup block has the provenance of
+the block of a symbol with external linkage (`s.unit = none`) or of one
+the environment owns** (`EnvBytes`; its offset may be one past the end,
+C17 6.5.6p8), when no unit object's initialiser holds an address. That is not reachability by name: a loader data object has
 external linkage and is no `ExportReach.sym` root. The units' objects and
 string literals hold integer bytes, and a function's block is too small
 to hold a pointer. -/
@@ -193,23 +193,23 @@ theorem initMem_word (hm : InitMem L m) (hna : noInitAddrs L = true) {b' : Nat} 
     (hb' : m.blocks b' = some blk') (hi : i + 8 ≤ blk'.size) (hp : Mem.wholePtr (Mem.getBytes blk' i 8) = some p)
     {b₀ : BlockId} (hpb : PtrBlock p b₀) :
     ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
-      ∃ o, p = .blk b₀ o := by
+      ∃ o s, p = .blk b₀ o s := by
   have h0 := wholePtr_head hp
   -- The environment's objects: a pointer only to a block of a symbol with no unit, or to its own.
   have envCase : blk'.owner = .env → blk'.isObject = true →
       ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
-        ∃ o, p = .blk b₀ o := by
+        ∃ o s, p = .blk b₀ o s := by
     intro hown hobj
     rcases hm.envBytes b' blk' hb' hown hobj i (by omega) with ⟨v, hv⟩ |
-        ⟨j, b'', off, tb, hj, hij, hj8, hg', htb, hown', -⟩
+        ⟨j, b'', off, s', tb, hj, hij, hj8, hg', htb, hown', -⟩
     · rw [hv] at h0; cases h0
-    · have hc : blk'.contents i = .frag (.blk b'' off) (i - j) := by
+    · have hc : blk'.contents i = .frag (.blk b'' off s') (i - j) := by
         have := congrArg (·[i - j]?) hg'
         simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range (show i - j < 8 by omega)] at this
         simpa [show j + (i - j) = i by omega] using this
       rw [hc] at h0; injection h0 with h0; subst h0
-      rcases hpb with ⟨o', ho'⟩ | ⟨_, _, _, ho', _⟩ <;> cases ho'
-      exact ⟨tb, htb, hown', _, rfl⟩
+      rcases hpb with ⟨o', _, ho'⟩ | ⟨_, _, _, _, ho', _⟩ <;> cases ho'
+      exact ⟨tb, htb, hown', _, _, rfl⟩
   -- Integer bytes, and `.undef` past them, are no fragment.
   have intCase : ∀ bs : List AByte, (∀ x ∈ bs, ∃ v, x = .int v) → blk'.contents i = bs.getD i .undef → False := by
     intro bs hbs hc
@@ -321,9 +321,9 @@ theorem memOK_initMem (hm : InitMem L m) (hna : noInitAddrs L = true) {cs : List
     fun c hc => ⟨(hcs c hc).1.mono hm.next, (hcs c hc).2.mono hm.next⟩,
     fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_⟩
   intro b blk i p hb hsh hi hp b₀ hpb
-  obtain ⟨tb, htb, -, o, rfl⟩ := initMem_word hm hna hb hi hp hpb
+  obtain ⟨tb, htb, -, o, s, rfl⟩ := initMem_word hm hna hb hi hp hpb
   exact ⟨tb, htb, (hm.sharedIff _ tb htb).2
-    (.word ((hm.sharedIff b blk hb).1 hsh) hb hi ⟨_, hp, .inl ⟨o, rfl⟩⟩)⟩
+    (.word ((hm.sharedIff b blk hb).1 hsh) hb hi ⟨_, hp, .inl ⟨o, s, rfl⟩⟩)⟩
 
 end
 

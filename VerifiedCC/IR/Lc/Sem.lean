@@ -100,7 +100,7 @@ structure Act where
   va : Option C.VaFrame := none
 
 /-- The evaluation context of an activation. -/
-def Act.ctx (us : List Unit) (a : Act) : Cfg.Ctx := { sym := resolve us a.unit, slot := a.slots }
+def Act.ctx (us : List Unit) (a : Act) : Cfg.Ctx := { sym := resolve us a.unit, slot := a.slots, va := a.va }
 
 /-- Store a call's result in its destination, if it has one. -/
 def Act.setDst (a : Act) : Option ATemp → Val → Act
@@ -508,7 +508,7 @@ inductive Step : State → Option Event → State → Prop
       (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
       Step (.stmt (.alloca x n) k a stk m) none
         (.stmt .skip (k.addBase (allocDyn m sz (.object true)).2)
-          { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0)) } stk
+          { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0 .whole)) } stk
           (allocDyn m sz (.object true)).1)
   /-- An undefined `alloca` (`C.Step.allocaUB`): the size is not an
   integer, or no placement can hold the block. -/

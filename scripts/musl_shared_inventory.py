@@ -62,6 +62,16 @@ environment may write these in its admitted runs, only before the handoff
 and subject to the memory model's checks (ledger 195, T a; the
 coordinator's ruling of 2026-12-22, (b)).
 
+With the image, `loader_data_objects_hidden` lists the loader data
+objects that `libc.so` does not export (no defined dynamic symbol, other
+than a hidden or internal one, lies in the object's definition, as the
+image's full symbol table gives it), and `loader_data_objects_exported`
+the rest, each with the dynamic symbols that export it (`exported_as`,
+its aliases such as `environ` included). Only a hidden one can be private:
+an exported object is the environment's to reach by its dynamic symbol
+(`dlsym`). A candidate the image's symbol table does not define as an
+object (a stripped image) is an input error.
+
 `loader_data_refs` lists every input the link selects outside the loader
 (the map's `.lo` objects, or without `--map` those under `obj/`, and the
 archive members the map's records show selected, such as `libgcc.a`'s
@@ -92,10 +102,12 @@ Two fields derive from it:
   `lean-cc`'s only when it carries a unit record note (`.note.vcc.unit`)
   and `lean-cc --check-ast-record=REC OBJ` accepts the AST record
   `OBJ.vcc-ast-record` beside it: the same check the image check relies
-  on (docs/DRIVER.md, `--check-ast-record`; Driver/AstRecord.lean), which
-  replays the unit's compilation from the record and requires the
-  object's digest and its note's hash, tag and level to be the replay's
-  (Driver/AstRecord.lean:605-606). An archive member or GCC startup object
+  on (docs/DRIVER.md, `--check-ast-record`; Driver/AstRecord.lean). It
+  makes separate comparisons: the object's SHA-256 and size against the
+  record's (Driver/AstRecord.lean:863-865); the record's unit, compiled
+  again, against the assembly digest the record names; and the object's
+  note's tag, level and assembly hash against that compilation
+  (Driver/AstRecord.lean:601-606). An archive member or GCC startup object
   is never shown. Without `--lean-cc LEAN_CC` no object is shown, so every
   entry is foreign. The joint theorem's premise that no foreign component
   but the loader names a listed object (#1304, OnlyLoaderNames) needs it
@@ -555,6 +567,33 @@ def lean_cc_checked(path, leancc):
     return r.returncode == 0
 
 
+def loader_data_exports(libc, names):
+    """The split of the loader data objects by the image: for each name,
+    the dynamic symbols of `libc.so` that are defined, not hidden or
+    internal, and whose address lies in the name's definition (its entry in
+    the image's full symbol table), so an alias such as `environ` counts.
+    Returns (hidden, exported): the names with no such dynamic symbol, and
+    for the others `dict(name, exported_as)`."""
+    full = {}
+    for x in symbols(libc):
+        if x["name"] in names and x["ndx"] not in ("UND", "ABS", "COM") and x["type"] == "OBJECT":
+            full.setdefault(x["name"], []).append(x)
+    missing = sorted(set(names) - set(full))
+    if missing:
+        raise InputError(f"{libc}: its symbol table defines no object {', '.join(missing)} (a stripped image?)")
+    dyn = [x for x in symbols(libc, dyn=True)
+           if x["ndx"] != "UND" and x["name"] and x["vis"] not in ("HIDDEN", "INTERNAL")]
+    hidden, exported = [], []
+    for n in sorted(names):
+        spans = [(x["value"], x["value"] + max(x["size"], 1)) for x in full[n]]
+        als = sorted({x["name"] for x in dyn if any(lo <= x["value"] < hi for lo, hi in spans)})
+        if als:
+            exported.append(dict(name=n, exported_as=als))
+        else:
+            hidden.append(n)
+    return hidden, exported
+
+
 def object_hits(path, names):
     check_object(path)
     return sorted({s["name"] for s in symbols(path)
@@ -658,6 +697,10 @@ def main(argv):
             img["exported_objects_unlisted"] = [n for n in img["dynsym"]["objects"] if n not in listed]
             rep["libc_so"] = img
         rep["pre_handoff"] = closure(build, los, listed)
+        if "libc_so" in rep:
+            hid, exp = loader_data_exports(libc, rep["pre_handoff"]["loader_data_objects"])
+            rep["pre_handoff"]["loader_data_objects_hidden"] = hid
+            rep["pre_handoff"]["loader_data_objects_exported"] = exp
         members = archive_members(opts["--map"], build) if "--map" in opts else []
         refs, foreign, planned = loader_data_refs(build, los, set(rep["pre_handoff"]["loader_data_objects"]),
                                                   members, opts.get("--lean-cc"),

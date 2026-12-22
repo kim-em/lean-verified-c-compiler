@@ -34,8 +34,13 @@ Checked on the stock shape, which passes:
   which is on no list;
 - a real `lean-cc` object with its AST record is checked
   (`lean_cc_checked`) and leaves the evidence field; it is foreign again
-  without `--lean-cc`, after an edit of its unit record note's level, with
-  another unit's record, and with no record;
+  without `--lean-cc`, once a byte of its note is edited (a modified
+  object, refused by the record's object digest, before the note's level
+  comparison), with another unit's record, and with no record;
+- the image splits the loader data objects into those it does not export
+  (`loader_data_objects_hidden`) and those it does, with their exporting
+  dynamic symbols (`loader_data_objects_exported`), a hidden object
+  exported only through an alias counting as exported;
 - a LOCAL symbol spelled like a loader data object is not a reference, and
   an archive member the link does not select is not scanned (controls);
 - the image report has the entry, program header fields with `p_paddr`,
@@ -81,6 +86,8 @@ Usage and input errors exit 2:
 - a missing image, or a relocatable object given as the image;
 - no image without `--no-libc`;
 - a compiler that locates no `crtbeginS.o`;
+- an image whose symbol table does not define a loader data object
+  (stripped);
 - a selected archive member the scan cannot read, and a loaded input that
   is neither a `.lo` object nor an archive.
 
@@ -335,6 +342,28 @@ try:
     check("a hidden object the loader writes is a loader data object; its own objects are not",
           rc == 0 and R(rep).get("pre_handoff", {}).get("loader_data_objects") == ["__environ", "__hidden_state"],
           (rc, err, R(rep).get("pre_handoff", {}).get("loader_data_objects")))
+    check("the image splits the loader data objects: the hidden one is not exported, the listed one is",
+          R(rep).get("pre_handoff", {}).get("loader_data_objects_hidden") == ["__hidden_state"]
+          and R(rep).get("pre_handoff", {}).get("loader_data_objects_exported")
+          == [dict(name="__environ", exported_as=["__environ"])], (rc, err, R(rep).get("pre_handoff")))
+    ali = dict(ldo)
+    ali["ldso/dynlink.c"] = (f"extern char **__environ; extern {HID} int __hidden_state; extern {HID} int __aliased; "
+                             "int helper(void); "
+                             "int __dls3(void) { __environ = 0; __hidden_state = 2; __aliased = 3; return helper(); }")
+    ali["src/internal/aliased.c"] = (f"{HID} int __aliased = 0; "
+                                     'extern int aliased __attribute__((weak, alias("__aliased")));')
+    alt = tree("loader-data-alias", ali, dlist="{\n__environ;\naliased;\nmalloc;\nfree;\n};\n")
+    rc, rep, err = run(alt, ["--map", os.path.join(alt, "libc.map")])
+    pre = R(rep).get("pre_handoff", {})
+    check("a hidden loader data object exported through an alias is exported, with the alias named",
+          rc == 0 and pre.get("loader_data_objects_hidden") == ["__hidden_state"]
+          and dict(name="__aliased", exported_as=["aliased"]) in pre.get("loader_data_objects_exported", []),
+          (rc, err, pre.get("loader_data_objects_hidden"), pre.get("loader_data_objects_exported")))
+    stripped = os.path.join(alt, "stripped.so")
+    sh(["strip", "--strip-all", "-o", stripped, os.path.join(alt, "lib", "libc.so")], "strip")
+    rc, rep, err = run(alt, ["--map", os.path.join(alt, "libc.map"), "--libc", stripped])
+    check("an image whose symbol table does not define a loader data object is an input error",
+          rc == 2 and "defines no object" in err, (rc, err))
     gone = os.path.join(work, "gone")
     shutil.copytree(stock, gone)
     gone_lo = os.path.join(gone, "obj", "src", "env", "helper.lo")

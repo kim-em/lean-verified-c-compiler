@@ -38,8 +38,9 @@ by.
   `ptrCellAt`, `readPtr`) or of an object or `void` pointer member
   (`ptrCellAt` at the member's location; there is no pointer-valued read
   of `*p` or of a function pointer member), the
-  decay of a named array of fixed length, or of a member array at
-  offset 0 of a named variable (`decayPtr`), pointer
+  decay of a named array, a member array at offset 0 of a named
+  variable, or a string literal, of a type with no run-time bound
+  (`decayPtr`), pointer
   arithmetic within its block, one past the end included (`addPtr`),
   `&e` when `locVal` computes `e`'s designator (not `&s.a[0]` for a
   member array at a nonzero offset), and a conversion between object pointer types, to and
@@ -56,8 +57,9 @@ by.
   started (`.src`), evaluated (`.val` of its value, an integer or a
   pointer, with some footprint of reads only; `PE` keeps only that
   property of the footprint, not which reads it has), a variable, a
-  `*p` or a member designated (`.loc` of its location), or a node with
-  its operands so.
+  `*p`, a member or a string literal designated (`.loc` of its
+  location; a literal's with the empty footprint), or a node with its
+  operands so.
   It may also hold of trees no evaluation reaches.
 * `W r`: the work left, which every step decreases.
 -/
@@ -204,9 +206,9 @@ instance (blk : Block) (n al : Nat) : Decidable (DecayOK blk n al) := by unfold 
 `k` bytes on from offset `off` of block `b`, within the object or one
 past its end. -/
 def addPtr (m : Mem) : Ptr → Int → Option Ptr
-  | .blk b off, k => match m.blocks b with
+  | .blk b off _, k => match m.blocks b with
     | some blk => if blk.alive = true ∧ blk.isObject = true ∧ off ≤ blk.size ∧ 0 ≤ (off : Int) + k ∧
-        (off : Int) + k ≤ blk.size then some (.blk b ((off : Int) + k).toNat) else none
+        (off : Int) + k ≤ blk.size then some (.blk b ((off : Int) + k).toNat .whole) else none
     | none => none
   | _, _ => none
 
@@ -233,7 +235,7 @@ array subobject, so element pointers into two rows of one matrix
 (`&a[1][0] - &a[0][0]` for `int a[2][3]`) have a difference here, the model's choice documented in docs/C-SEMANTICS.md
 (`Mem.SameObj`). -/
 def ptrDiffVal (T : Target) (m : Mem) (k : IntKind) (sz : Nat) : Ptr → Ptr → Option Int
-  | .blk b₁ o₁, .blk b₂ o₂ =>
+  | .blk b₁ o₁ _, .blk b₂ o₂ _ =>
     if b₁ = b₂ ∧ liveObjB m b₁ = true ∧ 0 < sz ∧ ((o₁ : Int) - o₂) % (sz : Int) = 0 ∧
         InRange T k (((o₁ : Int) - o₂) / sz) then some (((o₁ : Int) - o₂) / sz) else none
   | _, _ => none
@@ -256,18 +258,20 @@ the model's choice for C17 6.3.2.3p5), at a foreign call's pointer
 result (`OfAbi.ptr`), or at a pointer load of bytes other than a whole
 stored pointer (`Mem.Decode.ptrInts`). (Sketch; the definition is normative.) -/
 def memberPtr (X : Ctx) (m : Mem) (c : CompositeId) (i : Nat) : Ptr → Option Ptr
-  | .blk b off =>
+  | .blk b off _ =>
     match memberOf (X.L.comps X.act.unit) c i, compSize (X.L.comps X.act.unit) c with
     | some mb, some sz =>
-      if mb.offset ≤ sz ∧ (addPtr m (.blk b off) sz).isSome then some (.blk b (off + mb.offset)) else none
+      if mb.offset ≤ sz ∧ (addPtr m (.blk b off .whole) sz).isSome then some (.blk b (off + mb.offset) .whole) else none
     | _, _ => none
   | _ => none
 
-/-- **The pointer an array variable decays to** (`Red.arrayDecay`): the
-start of the variable's block, if the decay's check (`decayExtent`)
-accepts it: a named array variable (`.var`), or a member array at
-offset 0 of a named variable, such as `w.b` for a union `w` (C17
-6.3.2.1p3), the start of the variable's block; not a member array at
+/-- **The pointer an array designator decays to** (`Red.arrayDecay`,
+C17 6.3.2.1p3), for three designator forms: a named array variable
+(`.var`) or a member array at offset 0 of a named variable, such as
+`w.b` for a union `w`, decay to the start of the variable's block; a
+string literal (`.stringLit`, C17 6.4.5p6) to the start of the block
+the unit's startup gives it (`Red.stringLit`). The decay is checked by
+`DecayOK`, of the extent and alignment `decayExtent` supplies: not a member array at
 another offset or of another designator; and only an
 array of a size known at compile time (`runtimeArray`): the extent of a
 variable length array is read from memory. (Sketch; the definition is normative.) -/
@@ -276,7 +280,7 @@ def decayPtr (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
     if runtimeArray t.ty then none else
     match refBlock X r, decayExtent X.L X.act m (.mk (.var r) t .lvalue l) with
     | some b, (n, al) => match m.blocks b with
-      | some blk => if DecayOK blk n al then some (.blk b 0) else none
+      | some blk => if DecayOK blk n al then some (.blk b 0 .whole) else none
       | none => none
     | none, _ => none
   | .mk (.member (.mk (.var r) tv .lvalue lv) c i) t .lvalue l =>
@@ -284,7 +288,14 @@ def decayPtr (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
     match refBlock X r, decayExtent X.L X.act m (.mk (.member (.mk (.var r) tv .lvalue lv) c i) t .lvalue l) with
     | some b, (n, al) => match m.blocks b with
       | some blk =>
-        if memberPtr X m c i (.blk b 0) = some (.blk b 0) ∧ DecayOK blk n al then some (.blk b 0) else none
+        if memberPtr X m c i (.blk b 0 .whole) = some (.blk b 0 .whole) ∧ DecayOK blk n al then some (.blk b 0 .whole) else none
+      | none => none
+    | none, _ => none
+  | .mk (.stringLit s) t .lvalue l =>
+    if runtimeArray t.ty then none else
+    match X.L.strBlock X.act.unit s, decayExtent X.L X.act m (.mk (.stringLit s) t .lvalue l) with
+    | some b, (n, al) => match m.blocks b with
+      | some blk => if DecayOK blk n al then some (.blk b 0 .whole) else none
       | none => none
     | none, _ => none
   | _ => none
@@ -308,7 +319,7 @@ non-block pointer, of a pointer aligned for `q` only by its block's
 placement (revealed or forced) and not by the recorded alignment, and of
 a conversion from `void *`, which `Conv.ptrToPtr` accepts with no
 alignment check (`fromVoidPtr`, the model's exception to 6.3.2.3p7;
-docs/C-SEMANTICS.md, *Alignment*): `.blk b 2` of a live block of
+docs/C-SEMANTICS.md, *Alignment*): `.blk b 2 .whole` of a live block of
 recorded alignment 4, from `void *` to `unsigned *`, is one; and of the
 implicit removal of a qualifier from an operand of a comparison
 (`Red.convQualImplicit`, which keeps the pointer, aligned or not:
@@ -320,7 +331,7 @@ def castPtr (X : Ctx) (m : Mem) (src dst : CType) (p : Ptr) : Option Ptr :=
   | .pointer _, .pointer q =>
     if addsQuals src q then some p else
     match p with
-    | .blk b off => match m.blocks b with
+    | .blk b off _ => match m.blocks b with
       | some blk =>
         if blk.alive = true ∧ ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ off ∧
           ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align
@@ -353,13 +364,13 @@ def pureVal (X : Ctx) (m : Mem) : Ast.Expr → Option Int
   | .mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) _ _ _) _ _ _ =>
     if intTy t && volFree X (.mk (.deref p sb) t .lvalue l) then
       match ptrVal X m p, accessOf X.L.target t with
-      | some (.blk b off), some (.int n s, al) => cellValAt m b off n s al
+      | some (.blk b off _), some (.int n s, al) => cellValAt m b off n s al
       | _, _ => none
     else none
   | .mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) _ _ _) _ _ _ =>
     if intTy t && volFree X (.mk (.member e c i) t .lvalue l) then
       match locVal X m (.mk (.member e c i) t .lvalue l), accessOf X.L.target t with
-      | some (.blk b off), some (.int n s, al) => cellValAt m b off n s al
+      | some (.blk b off _), some (.int n s, al) => cellValAt m b off n s al
       | _, _ => none
     else none
   | .mk (.conv k e _ _ _) ty _ _ =>
@@ -401,7 +412,7 @@ def ptrVal (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
   | .mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) _ _ _) _ _ _ =>
     if ptrTy t && volFree X (.mk (.member e c i) t .lvalue l) then
       match locVal X m (.mk (.member e c i) t .lvalue l), accessOf X.L.target t with
-      | some (.blk b off), some (.ptr, al) => ptrCellAt m b off al
+      | some (.blk b off _), some (.ptr, al) => ptrCellAt m b off al
       | _, _ => none
     else none
   | .mk (.conv .arrayDecay a _ _ _) _ _ _ => decayPtr X m a
@@ -431,7 +442,7 @@ member of the structure or union such an lvalue designates
 access separately: a load by `ReadOK`, a store by `SlotAt` (`ReadOK` and
 a writable block). (Sketch; the definition is normative.) -/
 def locVal (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
-  | .mk (.var r) _ .lvalue _ => (refBlock X r).map fun b => .blk b 0
+  | .mk (.var r) _ .lvalue _ => (refBlock X r).map fun b => .blk b 0 .whole
   | .mk (.deref p _) _ .lvalue _ => ptrVal X m p
   | .mk (.member e c i) _ .lvalue _ =>
     match locVal X m e with
@@ -475,18 +486,21 @@ def Reads (fp : Footprint) : Prop := ∀ t ∈ fp, t.write = false
 with a value (an integer, `pureVal`, or a pointer, `ptrVal`), or a
 designator that designates: a variable that resolves to a block (whose
 cell need not hold a value: the left operand of an assignment is not
-read; a read is `readVal`/`cellVal`), or `*p` with `p` a pointer
-(whose object is checked by the read, `pureVal`). -/
+read; a read is `readVal`/`cellVal`), `*p` with `p` a pointer
+(whose object is checked by the read, `pureVal`), a member that
+`locVal` designates, or a string literal that the unit's `strBlock`
+finds. -/
 def Good (X : Ctx) (m : Mem) (e : Ast.Expr) : Prop :=
   (pureVal X m e).isSome ∨ (∃ r t l, e = .mk (.var r) t .lvalue l ∧ (refBlock X r).isSome) ∨
     (ptrVal X m e).isSome ∨ (∃ p sb t l, e = .mk (.deref p sb) t .lvalue l ∧ (ptrVal X m p).isSome) ∨
-    ∃ a c i t l, e = .mk (.member a c i) t .lvalue l ∧ (locVal X m e).isSome
+    (∃ a c i t l, e = .mk (.member a c i) t .lvalue l ∧ (locVal X m e).isSome) ∨
+    ∃ s t l, e = .mk (.stringLit s) t .lvalue l ∧ (X.L.strBlock X.act.unit s).isSome
 
 /-- **`r` is `e` partly evaluated** (module documentation). -/
 inductive PE (X : Ctx) (m : Mem) : Ast.Expr → RExpr → Prop
   | src {e} : Good X m e → PE X m e (.src e)
   | val {e v fp} : pureVal X m e = some v → Reads fp → PE X m e (.val (.int v) fp)
-  | loc {r t l b} : refBlock X r = some b → PE X m (.mk (.var r) t .lvalue l) (.loc (.blk b 0) [])
+  | loc {r t l b} : refBlock X r = some b → PE X m (.mk (.var r) t .lvalue l) (.loc (.blk b 0 .whole) [])
   | load {r t l cst fe rp ty cat loc k} : (pureVal X m (.mk (.conv .lvalue (.mk (.var r) t .lvalue l) cst fe rp) ty cat loc)).isSome →
       PE X m (.mk (.var r) t .lvalue l) k →
       PE X m (.mk (.conv .lvalue (.mk (.var r) t .lvalue l) cst fe rp) ty cat loc)
@@ -499,7 +513,7 @@ inductive PE (X : Ctx) (m : Mem) : Ast.Expr → RExpr → Prop
       PE X m e ke → PE X m (.mk (.conv k e cst fe rp) ty cat loc) (.op (.conv k e cst fe rp) ty [ke])
   /-- A pointer value. -/
   | ptr {e p fp} : ptrVal X m e = some p → Reads fp → PE X m e (.val (.ptr p) fp)
-  /-- An array variable decaying. -/
+  /-- An array variable, member or string literal decaying. -/
   | decay {a cst fe rp ty cat loc k} : (ptrVal X m (.mk (.conv .arrayDecay a cst fe rp) ty cat loc)).isSome →
       PE X m a k → PE X m (.mk (.conv .arrayDecay a cst fe rp) ty cat loc) (.op (.conv .arrayDecay a cst fe rp) ty [k])
   /-- Pointer arithmetic. -/
@@ -531,6 +545,8 @@ inductive PE (X : Ctx) (m : Mem) : Ast.Expr → RExpr → Prop
   /-- Pointer subtraction. -/
   | ptrDiff {a b sz ty cat loc ka kb} : (pureVal X m (.mk (.ptrDiff a b sz) ty cat loc)).isSome →
       PE X m a ka → PE X m b kb → PE X m (.mk (.ptrDiff a b sz) ty cat loc) (.op (.ptrDiff a b sz) ty [ka, kb])
+  /-- A string literal designated (`Red.stringLit`: its startup block). -/
+  | sloc {s t l b} : X.L.strBlock X.act.unit s = some b → PE X m (.mk (.stringLit s) t .lvalue l) (.loc (.blk b 0 .whole) [])
   /-- A member designated. -/
   | mloc {a c i t l q fp} : locVal X m (.mk (.member a c i) t .lvalue l) = some q → Reads fp →
       PE X m (.mk (.member a c i) t .lvalue l) (.loc q fp)
@@ -592,7 +608,7 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
       intTy e₁.ty = true ∧ ty.ty = .int k₂ ∧ pureVal X m e₁ = some x ∧ v = convInt X.L.target k₂ x) ∨
     (∃ p sb t l cst fe rp ty cat loc b off n s al,
       e = .mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe rp) ty cat loc ∧ intTy t = true ∧
-      volFree X (.mk (.deref p sb) t .lvalue l) = true ∧ ptrVal X m p = some (.blk b off) ∧
+      volFree X (.mk (.deref p sb) t .lvalue l) = true ∧ ptrVal X m p = some (.blk b off .whole) ∧
       accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
     (∃ op k a ty cat loc s w x, e = .mk (.unary op k a) ty cat loc ∧ intTy a.ty = true ∧
       arithIntOf k = some (s, w) ∧ pureVal X m a = some x ∧ intUnary op s w x = some v) ∨
@@ -602,7 +618,7 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
       ptrVal X m b = some q ∧ ptrDiffVal X.L.target m k sz p q = some v) ∨
     (∃ a c i t l cst fe rp ty cat loc b off n s al,
       e = .mk (.conv .lvalue (.mk (.member a c i) t .lvalue l) cst fe rp) ty cat loc ∧ intTy t = true ∧
-      volFree X (.mk (.member a c i) t .lvalue l) = true ∧ locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off) ∧
+      volFree X (.mk (.member a c i) t .lvalue l) = true ∧ locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off .whole) ∧
       accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
     (∃ t e₁ ty cat loc, ∃ k : Nat, e = .mk (.sizeofType t k e₁) ty cat loc ∧ v = k) := by
   unfold pureVal at h
@@ -614,7 +630,7 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at h
-      · rename_i b off n s al hp ha
+      · rename_i b off sb' n s al hp ha; cases sb'
         exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, p, sb, t, l, cst, fe, ty, cat, loc, b, off, n, s, al, rfl, hc.1, hc.2,
           hp, ha, h⟩)))))
       · cases h
@@ -624,7 +640,7 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at h
-      · rename_i b off n s al hp ha
+      · rename_i b off sb' n s al hp ha; cases sb'
         exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, a, c, i, t, l, cst, fe, ty, cat, loc, b, off, n,
           s, al, rfl, hc.1, hc.2, hp, ha, h⟩)))))))))
       · cases h
@@ -744,14 +760,14 @@ theorem pureVal_dload_inv {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : Qu
     {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {v : Int}
     (h : pureVal X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe rp) ty cat loc) = some v) :
     intTy t = true ∧ volFree X (.mk (.deref p sb) t .lvalue l) = true ∧ ∃ b off n s al,
-      ptrVal X m p = some (.blk b off) ∧ accessOf X.L.target t = some (.int n s, al) ∧
+      ptrVal X m p = some (.blk b off .whole) ∧ accessOf X.L.target t = some (.int n s, al) ∧
       cellValAt m b off n s al = some v := by
   simp only [pureVal] at h
   split at h
   · rename_i hc
     simp only [Bool.and_eq_true] at hc
     split at h
-    · rename_i b off n s al hp ha
+    · rename_i b off sb' n s al hp ha; cases sb'
       exact ⟨hc.1, hc.2, b, off, n, s, al, hp, ha, h⟩
     · cases h
   · cases h
@@ -787,11 +803,11 @@ theorem liveObjB_iff {m : Mem} {b : BlockId} : liveObjB m b = true ↔ m.isLiveO
 /-- A pointer difference with a value. -/
 theorem ptrDiffVal_some {T : Target} {m : Mem} {k : IntKind} {sz : Nat} {p q : Ptr} {v : Int}
     (h : ptrDiffVal T m k sz p q = some v) :
-    ∃ b o₁ o₂, p = .blk b o₁ ∧ q = .blk b o₂ ∧ m.isLiveObject b ∧ 0 < sz ∧ ((o₁ : Int) - o₂) % (sz : Int) = 0 ∧
+    ∃ b o₁ o₂, p = .blk b o₁ .whole ∧ q = .blk b o₂ .whole ∧ m.isLiveObject b ∧ 0 < sz ∧ ((o₁ : Int) - o₂) % (sz : Int) = 0 ∧
       InRange T k v ∧ v = ((o₁ : Int) - o₂) / sz := by
   unfold ptrDiffVal at h
   split at h
-  · rename_i b₁ o₁ b₂ o₂
+  · rename_i b₁ o₁ s₁ b₂ o₂ s₂; cases s₁; cases s₂
     split at h
     · rename_i hc
       obtain ⟨rfl, hl, hsz, hd, hr⟩ := hc
@@ -816,7 +832,7 @@ theorem dload_facts {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : QualType
     {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hv : (pureVal X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe rp) ty cat loc)).isSome) :
     intTy t = true ∧ volFree X (.mk (.deref p sb) t .lvalue l) = true ∧ ∃ b off n s al v,
-      ptrVal X m p = some (.blk b off) ∧ accessOf X.L.target t = some (.int n s, al) ∧
+      ptrVal X m p = some (.blk b off .whole) ∧ accessOf X.L.target t = some (.int n s, al) ∧
       cellValAt m b off n s al = some v := by
   obtain ⟨v, hv⟩ := isSome_iff.mp hv
   obtain ⟨hit, hvf, b, off, n, s, al, hp, ha, hc⟩ := pureVal_dload_inv hv
@@ -831,7 +847,7 @@ theorem ptrVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {p : Ptr} (h : ptrVal X 
       readPtr X m r t = some p) ∨
     (∃ a c i t l cst fe rp ty cat loc b off al,
       e = .mk (.conv .lvalue (.mk (.member a c i) t .lvalue l) cst fe rp) ty cat loc ∧ ptrTy t = true ∧
-      volFree X (.mk (.member a c i) t .lvalue l) = true ∧ locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off) ∧
+      volFree X (.mk (.member a c i) t .lvalue l) = true ∧ locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off .whole) ∧
       accessOf X.L.target t = some (.ptr, al) ∧ ptrCellAt m b off al = some p) ∨
     (∃ a cst fe rp ty cat loc q, e = .mk (.conv .pointerToPointer a cst fe rp) ty cat loc ∧ ptrVal X m a = some q ∧
       castPtr X m a.ty.ty ty.ty q = some p) ∨
@@ -846,7 +862,7 @@ theorem ptrVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {p : Ptr} (h : ptrVal X 
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at h
-      · rename_i b off al hq ha
+      · rename_i b off sb' al hq ha; cases sb'
         exact .inr (.inr (.inr (.inl ⟨_, a, c, i, t, l, cst, fe, ty, cat, loc, b, off, al, rfl, hc.1, hc.2, hq, ha, h⟩)))
       · cases h
     · cases h
@@ -903,11 +919,15 @@ theorem ptrVal_pload_inv {X : Ctx} {m : Mem} {r : VarRef} {t : QualType} {l : Sr
 theorem decayPtr_some {X : Ctx} {m : Mem} {a : Ast.Expr} {p : Ptr} (h : decayPtr X m a = some p) :
     (∃ r t l b blk, a = .mk (.var r) t .lvalue l ∧ runtimeArray t.ty = false ∧ refBlock X r = some b ∧
       m.blocks b = some blk ∧ DecayOK blk (decayExtent X.L X.act m a).1 (decayExtent X.L X.act m a).2 ∧
-      p = .blk b 0) ∨
+      p = .blk b 0 .whole) ∨
     (∃ r tv lv c i t l b blk, a = .mk (.member (.mk (.var r) tv .lvalue lv) c i) t .lvalue l ∧
-      runtimeArray t.ty = false ∧ refBlock X r = some b ∧ memberPtr X m c i (.blk b 0) = some (.blk b 0) ∧
+      runtimeArray t.ty = false ∧ refBlock X r = some b ∧ memberPtr X m c i (.blk b 0 .whole) = some (.blk b 0 .whole) ∧
       m.blocks b = some blk ∧ DecayOK blk (decayExtent X.L X.act m a).1 (decayExtent X.L X.act m a).2 ∧
-      p = .blk b 0) := by
+      p = .blk b 0 .whole) ∨
+    (∃ s t l b blk, a = .mk (.stringLit s) t .lvalue l ∧ runtimeArray t.ty = false ∧
+      X.L.strBlock X.act.unit s = some b ∧
+      m.blocks b = some blk ∧ DecayOK blk (decayExtent X.L X.act m a).1 (decayExtent X.L X.act m a).2 ∧
+      p = .blk b 0 .whole) := by
   unfold decayPtr at h
   split at h
   · rename_i r t l
@@ -936,16 +956,43 @@ theorem decayPtr_some {X : Ctx} {m : Mem} {a : Ast.Expr} {p : Ptr} (h : decayPtr
           split at h
           · rename_i hok
             cases h
-            exact .inr ⟨r, tv, lv, c, i, t, l, b, blk, rfl, by simpa using hrt, hb, hok.1, hblk,
-              by rw [hx]; exact hok.2, rfl⟩
+            exact .inr (.inl ⟨r, tv, lv, c, i, t, l, b, blk, rfl, by simpa using hrt, hb, hok.1, hblk,
+              by rw [hx]; exact hok.2, rfl⟩)
+          · cases h
+        · cases h
+      · cases h
+  · rename_i s t l
+    split at h
+    · cases h
+    · rename_i hrt
+      split at h
+      · rename_i b n al hb hx
+        split at h
+        · rename_i blk hblk
+          split at h
+          · rename_i hok
+            cases h
+            exact .inr (.inr ⟨s, t, l, b, blk, rfl, by simpa using hrt, hb, hblk, by rw [hx]; exact hok, rfl⟩)
           · cases h
         · cases h
       · cases h
   · cases h
 
+/-- **A string literal decays to the start of its block**
+(`Red.stringLit`, then `Red.arrayDecay`; C17 6.4.5p6, 6.3.2.1p3): the
+block the unit's startup gives the literal, when the decay's check
+(`DecayOK` for `decayExtent`) accepts it. -/
+theorem decayPtr_stringLit {X : Ctx} {m : Mem} {s : String} {t : QualType} {l : SrcPos} {b : BlockId} {blk : Block}
+    (hrt : runtimeArray t.ty = false) (hsb : X.L.strBlock X.act.unit s = some b) (hblk : m.blocks b = some blk)
+    (hok : DecayOK blk (decayExtent X.L X.act m (.mk (.stringLit s) t .lvalue l)).1
+      (decayExtent X.L X.act m (.mk (.stringLit s) t .lvalue l)).2) :
+    decayPtr X m (.mk (.stringLit s) t .lvalue l) = some (.blk b 0 .whole) := by
+  simp only [decayPtr, hrt, hsb, Bool.false_eq_true, ↓reduceIte]
+  simp [hblk, hok]
+
 theorem addPtr_some {m : Mem} {q p : Ptr} {k : Int} (h : addPtr m q k = some p) :
-    ∃ b off blk, q = .blk b off ∧ m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧
-      off ≤ blk.size ∧ 0 ≤ (off : Int) + k ∧ (off : Int) + k ≤ blk.size ∧ p = .blk b ((off : Int) + k).toNat := by
+    ∃ b off blk, q = .blk b off .whole ∧ m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧
+      off ≤ blk.size ∧ 0 ≤ (off : Int) + k ∧ (off : Int) + k ≤ blk.size ∧ p = .blk b ((off : Int) + k).toNat .whole := by
   cases q with
   | blk b off =>
     simp only [addPtr] at h
@@ -1188,7 +1235,7 @@ theorem locVal_member_inv {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {
 
 /-- The forms of an lvalue with a location. -/
 theorem locVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {q : Ptr} (h : locVal X m e = some q) :
-    (∃ r t l b, e = .mk (.var r) t .lvalue l ∧ refBlock X r = some b ∧ q = .blk b 0) ∨
+    (∃ r t l b, e = .mk (.var r) t .lvalue l ∧ refBlock X r = some b ∧ q = .blk b 0 .whole) ∨
     (∃ p sb t l, e = .mk (.deref p sb) t .lvalue l ∧ ptrVal X m p = some q) ∨
     (∃ a c i t l, e = .mk (.member a c i) t .lvalue l) := by
   unfold locVal at h
@@ -1206,12 +1253,13 @@ theorem good_of_locVal {X : Ctx} {m : Mem} {e : Ast.Expr} {q : Ptr} (h : locVal 
   rcases locVal_cases h with ⟨r, t, l, b, rfl, hb, -⟩ | ⟨p, sb, t, l, rfl, hp⟩ | ⟨a, c, i, t, l, rfl⟩
   · exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
   · exact .inr (.inr (.inr (.inl ⟨p, sb, t, l, rfl, by simp [hp]⟩)))
-  · exact .inr (.inr (.inr (.inr ⟨a, c, i, t, l, rfl, by simp [h]⟩)))
+  · exact .inr (.inr (.inr (.inr (.inl ⟨a, c, i, t, l, rfl, by simp [h]⟩))))
 
 /-- The steps of a source expression not yet started. -/
 theorem red_src {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) {r' : RExpr} {m' : Mem}
     (hr : Red X (.src e) m r' m') : m' = m ∧ PE X m e r' ∧ W r' < ew e := by
-  rcases hg with hv | ⟨r, t, l, rfl, hb⟩ | hpv | ⟨p, sb, t, l, rfl, hpv⟩ | ⟨a, c, i, t, l, rfl, hlv⟩
+  rcases hg with hv | ⟨r, t, l, rfl, hb⟩ | hpv | ⟨p, sb, t, l, rfl, hpv⟩ | ⟨a, c, i, t, l, rfl, hlv⟩ |
+    ⟨s, t, l, rfl, hsb⟩
   · obtain ⟨v, hv⟩ := isSome_iff.mp hv
     rcases pureVal_cases hv with ⟨ty, cat, loc, rfl⟩ | ⟨r, t, l, cst, fe, _, ty, cat, loc, rfl, hrv⟩ |
       ⟨o, k, a, b, fe, ty, cat, loc, s, w, x, y, rfl, hta, htb, hk, hx, hy, hxy⟩ |
@@ -1272,15 +1320,20 @@ theorem red_src {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) {r' : RExpr
       ⟨a, c, i, t, l, cst, fe, _, ty, cat, loc, b, off, al, rfl, -, -, hlv, -⟩ |
       ⟨a, cst, fe, _, ty, cat, loc, q', rfl, hq', -⟩ | ⟨a, ty, cat, loc, rfl, hlv⟩ |
       ⟨a, cst, fe, _, ty, cat, loc, rfl, hq', -⟩
-    · rcases decayPtr_some hd with ⟨r, t, l, b, blk, rfl, -, hb, -⟩ | ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -, hb, hmp, -⟩
+    · rcases decayPtr_some hd with ⟨r, t, l, b, blk, rfl, -, hb, -⟩ | ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -, hb, hmp, -⟩ |
+        ⟨s, t, l, b, blk, rfl, -, hb, -⟩
       · cases hr <;> simp_all [kidsOf, vmKids]
         rename_i es h; subst h
         exact ⟨.decay (by simp [hq]) (.src (.inr (.inl ⟨_, _, _, rfl, by simp [hb]⟩))), by simp [W, Wl, ew]⟩
-      · have hlv : locVal X m (.mk (.member (.mk (.var r) tv .lvalue lv) c i) t .lvalue l) = some (.blk b 0) := by
+      · have hlv : locVal X m (.mk (.member (.mk (.var r) tv .lvalue lv) c i) t .lvalue l) = some (.blk b 0 .whole) := by
           simp [locVal, hb, hmp]
         cases hr <;> simp_all [kidsOf, vmKids]
         rename_i es h; subst h
         exact ⟨.decay (by simp [hq]) (.src (good_of_locVal hlv)), by simp [W, Wl, ew]⟩
+      · cases hr <;> simp_all [kidsOf, vmKids]
+        rename_i es h; subst h
+        exact ⟨.decay (by simp [hq]) (.src (.inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl, by simp [hb]⟩)))))),
+          by simp [W, Wl, ew]⟩
     · cases hr <;> simp_all [kidsOf, vmKids]
       rename_i es h; subst h
       exact ⟨.ptrAdd (by simp [hq]) (.src (good_of_ptrVal hq')) (.src (good_of_pureVal hn)), by simp [W, Wl, ew]⟩
@@ -1310,15 +1363,30 @@ theorem red_src {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) {r' : RExpr
     cases hr <;> simp_all [kidsOf, vmKids]
     rename_i es h; subst h
     exact ⟨hpe, by simp [W, Wl, ew]⟩
+  · cases hr
+    all_goals first
+      | exact ⟨rfl, .sloc ‹_›, by simp [W, ew]⟩
+      | simp_all [kidsOf, vmKids]
 
 /-- The designator operand of a read. -/
 theorem PE.var_cases {X : Ctx} {m : Mem} {r : VarRef} {t : QualType} {l : SrcPos} {k : RExpr}
     (h : PE X m (.mk (.var r) t .lvalue l) k) :
-    k = .src (.mk (.var r) t .lvalue l) ∨ ∃ b, refBlock X r = some b ∧ k = .loc (.blk b 0) [] := by
+    k = .src (.mk (.var r) t .lvalue l) ∨ ∃ b, refBlock X r = some b ∧ k = .loc (.blk b 0 .whole) [] := by
   cases h with
   | src => exact .inl rfl
   | val hv => simp [pureVal] at hv
   | loc hb => exact .inr ⟨_, hb, rfl⟩
+  | ptr hp => simp [ptrVal] at hp
+
+/-- A string literal partly evaluated: not yet started, or designating
+its block (`Red.stringLit`). -/
+theorem PE.slit_cases {X : Ctx} {m : Mem} {s : String} {t : QualType} {l : SrcPos} {k : RExpr}
+    (h : PE X m (.mk (.stringLit s) t .lvalue l) k) :
+    k = .src (.mk (.stringLit s) t .lvalue l) ∨ ∃ b, X.L.strBlock X.act.unit s = some b ∧ k = .loc (.blk b 0 .whole) [] := by
+  cases h with
+  | src => exact .inl rfl
+  | val hv => simp [pureVal] at hv
+  | sloc hb => exact .inr ⟨_, hb, rfl⟩
   | ptr hp => simp [ptrVal] at hp
 
 /-- The designator operand of a read through a pointer. -/
@@ -1352,11 +1420,11 @@ theorem getElem_singleton_pend {k r : RExpr} {i : Nat} {st : PendStore} (h : [k]
     k = .pend st r := by
   cases i <;> simp at h; exact h
 
-theorem commitAdd_blk (m : Mem) (b off : Nat) (k : Int) : m.commitAdd (.blk b off) k = m := by
+theorem commitAdd_blk (m : Mem) (b off : Nat) (k : Int) : m.commitAdd (.blk b off .whole) k = m := by
   unfold Mem.commitAdd; split <;> simp [Mem.commit]
 
-theorem ptrAdd_blk_inv {m : Mem} {b off : Nat} {k : Int} {p : Ptr} (h : m.PtrAdd (.blk b off) k p) :
-    p = .blk b ((off : Int) + k).toNat := by
+theorem ptrAdd_blk_inv {m : Mem} {b off : Nat} {k : Int} {p : Ptr} (h : m.PtrAdd (.blk b off .whole) k p) :
+    p = .blk b ((off : Int) + k).toNat .whole := by
   cases h; rfl
 
 /-- The designator operand of a member access. -/
@@ -1379,7 +1447,7 @@ theorem red_decay {X : Ctx} {m : Mem} {a : Ast.Expr} {cst fe : Bool} {rp} {ty : 
   obtain ⟨p, hp⟩ := isSome_iff'.mp hv
   have hd : decayPtr X m a = some p := by simpa [ptrVal] using hp
   rcases decayPtr_some hd with ⟨r, t, l, b, blk, rfl, -, hb, -, -, rfl⟩ |
-    ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -, hb, hmp, -, -, rfl⟩
+    ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -, hb, hmp, -, -, rfl⟩ | ⟨s, t, l, b, blk, rfl, -, hb, -, -, rfl⟩
   · rcases hk.var_cases with rfl | ⟨b', hb', rfl⟩
     · cases hr <;> simp_all [liftThrough]
       rename_i h; cases (getElem_singleton_pend h)
@@ -1393,10 +1461,18 @@ theorem red_decay {X : Ctx} {m : Mem} {a : Ast.Expr} {cst fe : Bool} {rp} {ty : 
       rename_i h; cases (getElem_singleton_pend h)
     · cases hr <;> simp_all [liftThrough]
       rename_i h; cases (getElem_singleton_pend h)
-    · have hq' : q = .blk b 0 := by simp [locVal, hb, hmp] at hq; exact hq.symm
+    · have hq' : q = .blk b 0 .whole := by simp [locVal, hb, hmp] at hq; exact hq.symm
       subst hq'
       cases hr
       case arrayDecay => exact ⟨rfl, .ptr hp hfp, by simp [W]⟩
+      all_goals simp_all [storeLhs, liftThrough]
+      all_goals (rename_i h; cases (getElem_singleton_pend h))
+  · rcases hk.slit_cases with rfl | ⟨b', hb', rfl⟩
+    · cases hr <;> simp_all [liftThrough]
+      rename_i h; cases (getElem_singleton_pend h)
+    · rw [hb] at hb'; cases hb'
+      cases hr
+      case arrayDecay => exact ⟨rfl, .ptr hp reads_nil, by simp [W]⟩
       all_goals simp_all [storeLhs, liftThrough]
       all_goals (rename_i h; cases (getElem_singleton_pend h))
 
@@ -1466,21 +1542,30 @@ theorem locVal_vals {X : Ctx} {m : Mem} {e : Ast.Expr} {q : Ptr} (h : locVal X m
   rcases locVal_cases h with ⟨r, t, l, b, rfl, -, -⟩ | ⟨p, sb, t, l, rfl, -⟩ | ⟨a, c, i, t, l, rfl⟩ <;>
     simp [pureVal, ptrVal]
 
-/-- A designated lvalue's location. -/
-theorem PE.loc_inv {X : Ctx} {m : Mem} {e : Ast.Expr} {p : Ptr} {fp : Footprint} (h : PE X m e (.loc p fp)) :
+/-- A designated lvalue's location, for an lvalue other than a string
+literal (whose block `Red.stringLit` gives, `PE.slit_cases`; `locVal`
+has no case for it). -/
+theorem PE.loc_inv {X : Ctx} {m : Mem} {e : Ast.Expr} {p : Ptr} {fp : Footprint} (h : PE X m e (.loc p fp))
+    (he : ∀ s t l, e ≠ .mk (.stringLit s) t .lvalue l) :
     locVal X m e = some p ∧ Reads fp := by
   cases h with
   | loc hb => exact ⟨by simp [locVal, hb], reads_nil⟩
   | dloc hq hf => exact ⟨by simpa [locVal] using hq, hf⟩
   | mloc hq hf => exact ⟨hq, hf⟩
+  | sloc => exact (he _ _ _ rfl).elim
+
+/-- An lvalue `locVal` designates is not a string literal. -/
+theorem locVal_not_slit {X : Ctx} {m : Mem} {e : Ast.Expr} {q : Ptr} (h : locVal X m e = some q) :
+    ∀ s t l, e ≠ .mk (.stringLit s) t .lvalue l := by
+  rintro s t l rfl; simp [locVal] at h
 
 theorem memberPtr_some {X : Ctx} {m : Mem} {c : CompositeId} {i : Nat} {q p : Ptr} (h : memberPtr X m c i q = some p) :
-    ∃ b off mb sz blk, q = .blk b off ∧ memberOf (X.L.comps X.act.unit) c i = some mb ∧
+    ∃ b off mb sz blk, q = .blk b off .whole ∧ memberOf (X.L.comps X.act.unit) c i = some mb ∧
       compSize (X.L.comps X.act.unit) c = some sz ∧ mb.offset ≤ sz ∧ m.blocks b = some blk ∧ blk.alive = true ∧
-      blk.isObject = true ∧ off + sz ≤ blk.size ∧ p = .blk b (off + mb.offset) := by
+      blk.isObject = true ∧ off + sz ≤ blk.size ∧ p = .blk b (off + mb.offset) .whole := by
   unfold memberPtr at h
   split at h
-  · rename_i b off
+  · rename_i b off sb'; cases sb'
     split at h
     · rename_i mb sz hmb hsz
       split at h
@@ -1506,7 +1591,7 @@ theorem red_member {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : Nat
   obtain ⟨hpa, hpp⟩ := locVal_vals hq₀
   cases hr
   case member =>
-    obtain ⟨hl, hf⟩ := hk.loc_inv
+    obtain ⟨hl, hf⟩ := hk.loc_inv (locVal_not_slit hq₀)
     rw [hq₀] at hl; cases hl
     have hmb' := ‹memberOf (X.L.comps X.act.unit) c i = some _›
     rename_i hpa'
@@ -1591,7 +1676,7 @@ theorem red_addrOf {X : Ctx} {m : Mem} {a : Ast.Expr} {ty : QualType} {cat : Val
   have hl : locVal X m a = some p := by simpa [ptrVal] using hp
   cases hr
   case addrOf =>
-    obtain ⟨hl', hf⟩ := hk.loc_inv
+    obtain ⟨hl', hf⟩ := hk.loc_inv (locVal_not_slit hl)
     rw [hl] at hl'; cases hl'
     exact ⟨rfl, .ptr hp hf, by simp [W]⟩
   all_goals simp_all [storeLhs, liftThrough]
@@ -1615,8 +1700,15 @@ theorem ptrVal_cast {X : Ctx} {m : Mem} {e : Ast.Expr} {cst fe : Bool} {rp : Lis
     ptrVal X m (.mk (.conv .cast e cst fe rp) ty cat loc) = some p := by
   simp [ptrVal, hp, hc]
 
+/-- A conversion between pointer types that only adds qualifiers
+(`addsQuals`: `char *` to `const char *`, C17 6.3.2.3p2) keeps the
+pointer. -/
+theorem castPtr_of_addsQuals {X : Ctx} {m : Mem} {q₀ q : QualType} (p : Ptr) (h : addsQuals (.pointer q₀) q = true) :
+    castPtr X m (.pointer q₀) (.pointer q) p = some p := by
+  simp [castPtr, h]
+
 theorem castPtr_some {X : Ctx} {m : Mem} {src dst : CType} {p p' : Ptr} (h : castPtr X m src dst p = some p') :
-    p' = p ∧ (∃ q₀, src = .pointer q₀) ∧ ∃ q, dst = .pointer q ∧ (addsQuals src q = true ∨ ∃ b off blk, p = .blk b off ∧ m.blocks b = some blk ∧
+    p' = p ∧ (∃ q₀, src = .pointer q₀) ∧ ∃ q, dst = .pointer q ∧ (addsQuals src q = true ∨ ∃ b off blk, p = .blk b off .whole ∧ m.blocks b = some blk ∧
       blk.alive = true ∧ ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ off ∧
       ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) := by
   unfold castPtr at h
@@ -1625,7 +1717,7 @@ theorem castPtr_some {X : Ctx} {m : Mem} {src dst : CType} {p p' : Ptr} (h : cas
     split at h
     · rename_i ha; cases h; exact ⟨rfl, ⟨q₀, rfl⟩, q, rfl, .inl ha⟩
     · split at h
-      · rename_i b off
+      · rename_i b off sb'; cases sb'
         split at h
         · rename_i blk hb
           split at h
@@ -1703,7 +1795,7 @@ theorem red_ptrDiff {X : Ctx} {m : Mem} {a b : Ast.Expr} {sz : Nat} {ty : QualTy
     obtain ⟨hq', hfb⟩ := hb.ptr_inv
     rw [hp] at hp'; cases hp'
     rw [hq] at hq'; cases hq'
-    have hso : m.SameObj (.blk bk o₁) (.blk bk o₂) _ _ _ _ := ‹_›
+    have hso : m.SameObj (.blk bk o₁ .whole) (.blk bk o₂ .whole) _ _ _ _ := ‹_›
     cases hso
     exact ⟨rfl, .val hv (reads_append hfa hfb), by simp [W, Wl]⟩
   case pendLift => exact (getElem_pair_pend ha hb ‹_›).elim
@@ -1865,6 +1957,7 @@ theorem red_PE {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) {
   | logNot hv hk => exact red_op (.logNot hv hk) hr
   | ptrDiff hv ha hb => exact red_ptrDiff hv ha hb hr
   | mloc => cases hr
+  | sloc => cases hr
   | member hv hk => exact red_member hv hk hr
   | mload hv hk => exact red_mload hv hk hr
   | mpload hv hk => exact red_mpload hv hk hr
@@ -1904,7 +1997,7 @@ theorem ptrCellAt_dead {m : Mem} {b : BlockId} (h : DeadIn m b) (off al : Nat) :
   · rename_i blk hb; simp [ReadOK, h blk hb]
   · rfl
 
-theorem addPtr_dead {m : Mem} {b : BlockId} (h : DeadIn m b) (off : Nat) (k : Int) : addPtr m (.blk b off) k = none := by
+theorem addPtr_dead {m : Mem} {b : BlockId} (h : DeadIn m b) (off : Nat) (k : Int) : addPtr m (.blk b off .whole) k = none := by
   simp only [addPtr]; split
   · rename_i blk hb; simp [h blk hb]
   · rfl
@@ -1943,15 +2036,25 @@ theorem readPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (r : V
     · rfl
   · rfl
 
-/-- The decay of a variable of an array type of a size known at compile
-time does not read memory. -/
+/-- The extent and alignment `decayExtent` computes for a variable of an
+array type of a size known at compile time do not depend on memory (the
+decay itself still checks the block, `DecayOK`). -/
 theorem decayExtent_var (L : Linked) (a : Act) (m₁ m : Mem) {r : VarRef} {t : QualType} {l : SrcPos}
     (ht : runtimeArray t.ty = false) :
     decayExtent L a m₁ (.mk (.var r) t .lvalue l) = decayExtent L a m (.mk (.var r) t .lvalue l) := by
   simp [decayExtent, Ast.Expr.ty, ht]
 
+/-- The extent and alignment `decayExtent` computes for a string literal
+(an array of a size known at compile time) do not depend on memory; the
+decay itself still checks the literal's block (`DecayOK`), reading no
+object bytes. -/
+theorem decayExtent_slit (L : Linked) (a : Act) (m₁ m : Mem) {s : String} {t : QualType} {l : SrcPos}
+    (ht : runtimeArray t.ty = false) :
+    decayExtent L a m₁ (.mk (.stringLit s) t .lvalue l) = decayExtent L a m (.mk (.stringLit s) t .lvalue l) := by
+  simp [decayExtent, Ast.Expr.ty, ht]
+
 theorem addPtr_congr {m₁ m : Mem} {b : BlockId} (h : shapeOf m₁ b = shapeOf m b) (off : Nat) (k : Int) :
-    addPtr m₁ (.blk b off) k = addPtr m (.blk b off) k := by
+    addPtr m₁ (.blk b off .whole) k = addPtr m (.blk b off .whole) k := by
   rcases shapeOf_eq h with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, e1, e2, e3, e4, -, -⟩
   · simp [addPtr, h₁, h₂]
   · have hd : (blk₁.alive = true ∧ blk₁.isObject = true ∧ off ≤ blk₁.size ∧ 0 ≤ (off : Int) + k ∧
@@ -1971,8 +2074,9 @@ theorem memberPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (c :
     memberPtr X m₁ c i q = memberPtr X m c i q := by
   cases q <;> simp [memberPtr, addPtr_liveAlike h]
 
-/-- The decay of a member of an array type of a size known at compile
-time does not read memory. -/
+/-- The extent and alignment `decayExtent` computes for a member of an
+array type of a size known at compile time do not depend on memory (the
+decay itself still checks the block, `DecayOK`). -/
 theorem decayExtent_member (L : Linked) (a : Act) (m₁ m : Mem) {e : Ast.Expr} {c : CompositeId} {i : Nat}
     {t : QualType} {l : SrcPos} (ht : runtimeArray t.ty = false) :
     decayExtent L a m₁ (.mk (.member e c i) t .lvalue l) = decayExtent L a m (.mk (.member e c i) t .lvalue l) := by
@@ -2019,6 +2123,24 @@ theorem decayPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (a : 
         · have hd : DecayOK blk₁ n al = DecayOK blk n al := by simp [DecayOK, Block.isObject, e1, e2, e3, e4]
           simp only [h₁, h₂, hd]
       · rfl
+  · rename_i s t l
+    split
+    · rfl
+    · rename_i ht
+      rw [decayExtent_slit X.L X.act m₁ m (by simpa using ht)]
+      split
+      · rename_i b n al hb _
+        by_cases hd : DeadIn m₁ b ∧ DeadIn m b
+        · have e₁ : ∀ blk, m₁.blocks b = some blk → ¬ DecayOK blk n al := fun blk hb h' => by
+            simp [DecayOK, hd.1 blk hb] at h'
+          have e₂ : ∀ blk, m.blocks b = some blk → ¬ DecayOK blk n al := fun blk hb h' => by
+            simp [DecayOK, hd.2 blk hb] at h'
+          cases h₁ : m₁.blocks b <;> cases h₂ : m.blocks b <;> simp_all
+        rcases shapeOf_eq (h b hd) with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, e1, e2, e3, e4, -, -⟩
+        · simp [h₁, h₂]
+        · have hd : DecayOK blk₁ n al = DecayOK blk n al := by simp [DecayOK, Block.isObject, e1, e2, e3, e4]
+          simp only [h₁, h₂, hd]
+      · rfl
   · rfl
 
 theorem liveObjB_liveAlike {m₁ m : Mem} (h : LiveAlike m₁ m) (b : BlockId) : liveObjB m₁ b = liveObjB m b := by
@@ -2043,7 +2165,7 @@ theorem castPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (src d
   · split
     · rfl
     · split
-      · rename_i b off
+      · rename_i b off sb'; cases sb'
         by_cases hd : DeadIn m₁ b ∧ DeadIn m b
         · cases h₁ : m₁.blocks b <;> cases h₂ : m.blocks b
           · rfl
@@ -2089,14 +2211,16 @@ theorem PE.liveAlike {X : Ctx} {m' m : Mem} {e : Ast.Expr} {r : RExpr} (hp : PE 
   induction hp with
   | src hg =>
     refine .src ?_
-    rcases hg with hg | hg | hg | ⟨p, sb, t, l, rfl, hg⟩ | ⟨a, c, i, t, l, rfl, hg⟩
+    rcases hg with hg | hg | hg | ⟨p, sb, t, l, rfl, hg⟩ | ⟨a, c, i, t, l, rfl, hg⟩ | hg
     · exact .inl (by rw [hv]; exact hg)
     · exact .inr (.inl hg)
     · exact .inr (.inr (.inl (by rw [hq]; exact hg)))
     · exact .inr (.inr (.inr (.inl ⟨p, sb, t, l, rfl, by rw [hq]; exact hg⟩)))
-    · exact .inr (.inr (.inr (.inr ⟨a, c, i, t, l, rfl, by rw [hl]; exact hg⟩)))
+    · exact .inr (.inr (.inr (.inr (.inl ⟨a, c, i, t, l, rfl, by rw [hl]; exact hg⟩))))
+    · exact .inr (.inr (.inr (.inr (.inr hg))))
   | val hp hr => exact .val (by rw [hv]; exact hp) hr
   | loc hb => exact .loc hb
+  | sloc hb => exact .sloc hb
   | load hp _ ih => exact .load (by rw [hv]; exact hp) ih
   | pload hp _ ih => exact .pload (by rw [hq]; exact hp) ih
   | arith hp _ _ iha ihb => exact .arith (by rw [hv]; exact hp) iha ihb
@@ -2140,7 +2264,7 @@ theorem locVal_cellsEq {X : Ctx} {m₁ m : Mem} (h : CellsEq m₁ m) (e : Ast.Ex
 
 /-- A block that decays in `m` decays in a memory that reads it alike. -/
 theorem resolve_decay {m₁ m : Mem} {b : BlockId} {blk : Block} {n al : Nat} (hs : shapeOf m₁ b = shapeOf m b)
-    (hb : m.blocks b = some blk) (hok : DecayOK blk n al) : m₁.Resolve (.blk b 0) n al b 0 := by
+    (hb : m.blocks b = some blk) (hok : DecayOK blk n al) : m₁.Resolve (.blk b 0 .whole) n al b 0 := by
   rcases shapeOf_eq hs with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, -, -⟩
   · rw [hb] at h₂; cases h₂
   · rw [hb] at h₂; cases h₂
@@ -2149,7 +2273,7 @@ theorem resolve_decay {m₁ m : Mem} {b : BlockId} {blk : Block} {n al : Nat} (h
 
 /-- Pointer arithmetic within an object, in a memory that reads it alike. -/
 theorem ptrAdd_of_addPtr {m₁ m : Mem} {b : BlockId} {off : Nat} {k : Int} {p : Ptr} (hs : shapeOf m₁ b = shapeOf m b)
-    (h : addPtr m (.blk b off) k = some p) : m₁.PtrAdd (.blk b off) k p := by
+    (h : addPtr m (.blk b off .whole) k = some p) : m₁.PtrAdd (.blk b off .whole) k p := by
   obtain ⟨b', off', blk, he, hb, hal, hob, hoff, h0, h1, rfl⟩ := addPtr_some h
   cases he
   rcases shapeOf_eq hs with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, -, -⟩
@@ -2173,8 +2297,15 @@ theorem not_writeClash_reads {fp : Footprint} (hf : Reads fp) (t : Touch) : ¬ W
   rintro ⟨x, hx, hw, -⟩; simp [hf x hx] at hw
 
 theorem PE.var_done {X : Ctx} {m : Mem} {r : VarRef} {t : QualType} {l : SrcPos} {k : RExpr}
-    (h : PE X m (.mk (.var r) t .lvalue l) k) (hd : k.done.isSome) : ∃ b, refBlock X r = some b ∧ k = .loc (.blk b 0) [] := by
+    (h : PE X m (.mk (.var r) t .lvalue l) k) (hd : k.done.isSome) : ∃ b, refBlock X r = some b ∧ k = .loc (.blk b 0 .whole) [] := by
   rcases h.var_cases with rfl | h
+  · simp [RExpr.done] at hd
+  · exact h
+
+theorem PE.slit_done {X : Ctx} {m : Mem} {s : String} {t : QualType} {l : SrcPos} {k : RExpr}
+    (h : PE X m (.mk (.stringLit s) t .lvalue l) k) (hd : k.done.isSome) :
+    ∃ b, X.L.strBlock X.act.unit s = some b ∧ k = .loc (.blk b 0 .whole) [] := by
+  rcases h.slit_cases with rfl | h
   · simp [RExpr.done] at hd
   · exact h
 
@@ -2186,6 +2317,7 @@ theorem PE.done_val {X : Ctx} {m : Mem} {e : Ast.Expr} {k : RExpr} (h : PE X m e
   | ptr hp => obtain ⟨v, hv⟩ := isSome_iff.mp hv; exact (pureVal_ptrVal hv hp).elim
   | dloc => simp [pureVal] at hv
   | mloc => simp [pureVal] at hv
+  | sloc => simp [pureVal] at hv
   | _ => simp [RExpr.done] at hd
 
 theorem PE.done_ptr {X : Ctx} {m : Mem} {e : Ast.Expr} {k : RExpr} (h : PE X m e k) (hd : k.done.isSome)
@@ -2196,9 +2328,12 @@ theorem PE.done_ptr {X : Ctx} {m : Mem} {e : Ast.Expr} {k : RExpr} (h : PE X m e
   | loc => simp [ptrVal] at hv
   | dloc => simp [ptrVal] at hv
   | mloc => simp [ptrVal] at hv
+  | sloc => simp [ptrVal] at hv
   | _ => simp [RExpr.done] at hd
 
-/-- A partly evaluated lvalue, done, is designated. -/
+/-- A partly evaluated lvalue that `locVal` designates, done, is
+designated (a done string literal, which `locVal` does not designate, is
+`PE.slit_done`'s). -/
 theorem PE.done_loc {X : Ctx} {m : Mem} {e : Ast.Expr} {k : RExpr} (h : PE X m e k) (hd : k.done.isSome)
     (hl : (locVal X m e).isSome) : ∃ q fp, locVal X m e = some q ∧ Reads fp ∧ k = .loc q fp := by
   obtain ⟨q, hq⟩ := isSome_iff'.mp hl
@@ -2209,11 +2344,12 @@ theorem PE.done_loc {X : Ctx} {m : Mem} {e : Ast.Expr} {k : RExpr} (h : PE X m e
   | loc hb => exact ⟨_, _, by simp [locVal, hb], reads_nil, rfl⟩
   | dloc hp hf => exact ⟨_, _, by simpa [locVal] using hp, hf, rfl⟩
   | mloc hp hf => exact ⟨_, _, hp, hf, rfl⟩
+  | sloc => simp [locVal] at hq
   | _ => simp [RExpr.done] at hd
 
 theorem addPtr_of_le {m : Mem} {b : BlockId} {blk : Block} {off k : Nat} (hb : m.blocks b = some blk)
     (ha : blk.alive = true) (ho : blk.isObject = true) (hk : off + k ≤ blk.size) :
-    addPtr m (.blk b off) k = some (.blk b (off + k)) := by
+    addPtr m (.blk b off .whole) k = some (.blk b (off + k) .whole) := by
   simp only [addPtr, hb]
   split
   · congr 2
@@ -2227,6 +2363,7 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
   | src => simp [RedInSlice] at hs
   | val => simp [RedInSlice] at hs
   | loc => simp [RedInSlice] at hs
+  | sloc => simp [RedInSlice] at hs
   | @load r t l cst fe rp ty cat loc k hv hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
     have hrv : readVal _ _ _ _ = some v := hv
@@ -2269,7 +2406,7 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
     obtain ⟨p, hp⟩ := isSome_iff'.mp hv
     have hd : decayPtr X m a = some p := by simpa [ptrVal] using hp
     rcases decayPtr_some hd with ⟨r, t, l, b, blk, rfl, hrt, hb, hblk, hok, rfl⟩ |
-      ⟨r, tv, lv, c, i, t, l, b, blk, rfl, hrt, hb, hmp, hblk, hok, rfl⟩
+      ⟨r, tv, lv, c, i, t, l, b, blk, rfl, hrt, hb, hmp, hblk, hok, rfl⟩ | ⟨s, t, l, b, blk, rfl, hrt, hb, hblk, hok, rfl⟩
     · obtain ⟨b', hb', rfl⟩ := hk.var_done (hs.1 _ (by simp))
       rw [hb] at hb'; cases hb'
       rw [decayExtent_var X.L X.act m m₁ hrt] at hok
@@ -2279,11 +2416,16 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
       rcases hk.member_cases with rfl | ⟨ka, rfl, -⟩ | ⟨q, fp, hq, -, rfl⟩
       · simp [RExpr.done] at hd'
       · simp [RExpr.done] at hd'
-      · have hq' : q = .blk b 0 := by simp [locVal, hb, hmp] at hq; exact hq.symm
+      · have hq' : q = .blk b 0 .whole := by simp [locVal, hb, hmp] at hq; exact hq.symm
         subst hq'
         rw [decayExtent_member X.L X.act m m₁ hrt] at hok
         exact ⟨_, _, .arrayDecay (n := (decayExtent X.L X.act m₁ _).1) (al := (decayExtent X.L X.act m₁ _).2) rfl
           (resolve_decay (hce b) hblk hok)⟩
+    · obtain ⟨b', hb', rfl⟩ := hk.slit_done (hs.1 _ (by simp))
+      rw [hb] at hb'; cases hb'
+      rw [decayExtent_slit X.L X.act m m₁ hrt] at hok
+      exact ⟨_, _, .arrayDecay (n := (decayExtent X.L X.act m₁ _).1) (al := (decayExtent X.L X.act m₁ _).2) rfl
+        (resolve_decay (hce b) hblk hok)⟩
   | @ptrAdd a i sz sub ty cat loc ka ki hv ha hi =>
     obtain ⟨p, hp⟩ := isSome_iff'.mp hv
     obtain ⟨q, n, hq, hn, hadd⟩ := ptrVal_add_inv hp
@@ -2344,7 +2486,7 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at hv
-      · rename_i b off n s al hp ha
+      · rename_i b off sb' n s al hp ha; cases sb'
         obtain ⟨ik, htk, -, htv⟩ := intTy_ty hc.1
         obtain ⟨q, fp, hq, hf, rfl⟩ := hk.done_loc (hs.1 _ (by simp)) (by simp [hp])
         rw [hp] at hq; cases hq
@@ -2359,7 +2501,7 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at hp
-      · rename_i b off al hq ha
+      · rename_i b off sb' al hq ha; cases sb'
         obtain ⟨q', htq, htv⟩ := ptrTy_ty hc.1
         obtain ⟨q, fp, hq', hf, rfl⟩ := hk.done_loc (hs.1 _ (by simp)) (by simp [hq])
         rw [hq] at hq'; cases hq'
@@ -2399,10 +2541,12 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
 
 theorem cellsEq_refl (m : Mem) : CellsEq m m := fun _ => rfl
 
-/-- A source expression with a value, or a variable to designate, has a
-step. -/
+/-- A source expression satisfying `Good` (with a value, or a variable,
+`*p`, member or string literal, resolving in its unit, to designate)
+has a step. -/
 theorem src_red {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) : ∃ r', Red X (.src e) m r' m := by
-  rcases hg with hv | ⟨r, t, l, rfl, hb⟩ | hpv | ⟨p, sb, t, l, rfl, -⟩ | ⟨a, c, i, t, l, rfl, -⟩
+  rcases hg with hv | ⟨r, t, l, rfl, hb⟩ | hpv | ⟨p, sb, t, l, rfl, -⟩ | ⟨a, c, i, t, l, rfl, -⟩ |
+    ⟨s, t, l, rfl, hb⟩
   · obtain ⟨v, hv⟩ := isSome_iff.mp hv
     rcases pureVal_cases hv with ⟨ty, cat, loc, rfl⟩ | ⟨r, t, l, cst, fe, _, ty, cat, loc, rfl, -⟩ |
       ⟨o, k, a, b, fe, ty, cat, loc, -, -, -, -, rfl, -⟩ | ⟨o, k, a, b, fe, ty, cat, loc, -, -, rfl, -⟩ |
@@ -2427,6 +2571,8 @@ theorem src_red {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) : ∃ r', R
       ⟨_, _, _, _, _, _, _, _, rfl, -⟩ | ⟨_, _, _, _, rfl, -⟩ | ⟨_, _, _, _, _, _, _, rfl, -⟩ <;> exact ⟨_, .unfold rfl⟩
   · exact ⟨_, .unfold rfl⟩
   · exact ⟨_, .unfold rfl⟩
+  · obtain ⟨b, hb⟩ := isSome_iff'.mp hb
+    exact ⟨_, .stringLit hb⟩
 
 /-- A partly evaluated node is one of the slice's. -/
 theorem PE.slice {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType} {kids : List RExpr}
@@ -2480,7 +2626,7 @@ theorem PE.slice {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualTyp
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at hv
-      · rename_i b off n s al hp ha
+      · rename_i b off sb' n s al hp ha; cases sb'
         obtain ⟨_, _, _, htv⟩ := intTy_ty hc.1
         exact ⟨by simpa [Ast.Expr.ty] using htv, by simp [Ast.Expr.ty, ha]⟩
       · cases hv
@@ -2492,7 +2638,7 @@ theorem PE.slice {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualTyp
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at hp
-      · rename_i b off al hq ha
+      · rename_i b off sb' al hq ha; cases sb'
         obtain ⟨_, _, htv⟩ := ptrTy_ty hc.1
         exact ⟨by simpa [Ast.Expr.ty] using htv, by simp [Ast.Expr.ty, ha]⟩
       · cases hp
@@ -2523,6 +2669,7 @@ theorem exists_red {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e 
   | src hg => obtain ⟨r', hr⟩ := src_red hg; exact ⟨_, _, _, .here, ⟨_, .src hg⟩, hr⟩
   | val => simp [RExpr.done] at hd
   | loc => simp [RExpr.done] at hd
+  | sloc => simp [RExpr.done] at hd
   | @load r t l cst fe rp ty cat loc k hv hk ih =>
     cases hdk : k.done with
     | none =>
@@ -2773,6 +2920,7 @@ theorem PE.reads {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r)
   | logNot _ _ ih => simpa [RExpr.touched, touchedList] using ih
   | ptrDiff _ _ _ iha ihb => simpa [RExpr.touched, touchedList] using reads_append iha ihb
   | mloc _ hf => exact hf
+  | sloc => exact reads_nil
   | member _ _ ih => simpa [RExpr.touched, touchedList] using ih
   | mload _ _ ih => simpa [RExpr.touched, touchedList] using ih
   | mpload _ _ ih => simpa [RExpr.touched, touchedList] using ih
@@ -2887,7 +3035,7 @@ theorem mload_facts {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : Na
     {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hv : (pureVal X m (.mk (.conv .lvalue (.mk (.member a c i) t .lvalue l) cst fe rp) ty cat loc)).isSome) :
     intTy t = true ∧ volFree X (.mk (.member a c i) t .lvalue l) = true ∧ ∃ b off n s al v,
-      locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off) ∧ accessOf X.L.target t = some (.int n s, al) ∧
+      locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off .whole) ∧ accessOf X.L.target t = some (.int n s, al) ∧
       cellValAt m b off n s al = some v := by
   obtain ⟨v, hv⟩ := isSome_iff.mp hv
   simp only [pureVal] at hv
@@ -2895,7 +3043,7 @@ theorem mload_facts {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : Na
   · rename_i hc
     simp only [Bool.and_eq_true] at hc
     split at hv
-    · rename_i b off n s al hp ha
+    · rename_i b off sb' n s al hp ha; cases sb'
       exact ⟨hc.1, hc.2, b, off, n, s, al, v, hp, ha, hv⟩
     · cases hv
   · cases hv
@@ -2905,7 +3053,7 @@ theorem mpload_facts {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : N
     {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hv : (ptrVal X m (.mk (.conv .lvalue (.mk (.member a c i) t .lvalue l) cst fe rp) ty cat loc)).isSome) :
     ptrTy t = true ∧ volFree X (.mk (.member a c i) t .lvalue l) = true ∧ ∃ b off al q,
-      locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off) ∧ accessOf X.L.target t = some (.ptr, al) ∧
+      locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off .whole) ∧ accessOf X.L.target t = some (.ptr, al) ∧
       ptrCellAt m b off al = some q := by
   obtain ⟨p, hp⟩ := isSome_iff'.mp hv
   simp only [ptrVal] at hp
@@ -2913,7 +3061,7 @@ theorem mpload_facts {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : N
   · rename_i hc
     simp only [Bool.and_eq_true] at hc
     split at hp
-    · rename_i b off al hq ha
+    · rename_i b off sb' al hq ha; cases sb'
       exact ⟨hc.1, hc.2, b, off, al, p, hq, ha, hp⟩
     · cases hp
   · cases hp
@@ -2923,18 +3071,18 @@ variable's cell, an integer read through `*p`, or an integer or pointer
 read of a member. -/
 theorem PE.accessed_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) {p : Ptr} {t : QualType}
     {e' : Option Ast.Expr} (ha : accessed r = some (p, t, e')) :
-    (∃ rr ll b v, e' = some (.mk (.var rr) t .lvalue ll) ∧ p = .blk b 0 ∧ refBlock X rr = some b ∧
+    (∃ rr ll b v, e' = some (.mk (.var rr) t .lvalue ll) ∧ p = .blk b 0 .whole ∧ refBlock X rr = some b ∧
       readVal X m rr t = some v) ∨
-    (∃ q sb ll b off n s al v, e' = some (.mk (.deref q sb) t .lvalue ll) ∧ p = .blk b off ∧
+    (∃ q sb ll b off n s al v, e' = some (.mk (.deref q sb) t .lvalue ll) ∧ p = .blk b off .whole ∧
       volFree X (.mk (.deref q sb) t .lvalue ll) = true ∧ intTy t = true ∧
       accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
-    (∃ rr ll b al q, e' = some (.mk (.var rr) t .lvalue ll) ∧ p = .blk b 0 ∧ refBlock X rr = some b ∧
+    (∃ rr ll b al q, e' = some (.mk (.var rr) t .lvalue ll) ∧ p = .blk b 0 .whole ∧ refBlock X rr = some b ∧
       declVol X rr = false ∧ ptrTy t = true ∧ accessOf X.L.target t = some (.ptr, al) ∧
       ptrCellAt m b 0 al = some q) ∨
-    (∃ a c i ll b off n s al v, e' = some (.mk (.member a c i) t .lvalue ll) ∧ p = .blk b off ∧
+    (∃ a c i ll b off n s al v, e' = some (.mk (.member a c i) t .lvalue ll) ∧ p = .blk b off .whole ∧
       volFree X (.mk (.member a c i) t .lvalue ll) = true ∧ intTy t = true ∧
       accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
-    (∃ a c i ll b off al q, e' = some (.mk (.member a c i) t .lvalue ll) ∧ p = .blk b off ∧
+    (∃ a c i ll b off al q, e' = some (.mk (.member a c i) t .lvalue ll) ∧ p = .blk b off .whole ∧
       volFree X (.mk (.member a c i) t .lvalue ll) = true ∧ ptrTy t = true ∧
       accessOf X.L.target t = some (.ptr, al) ∧ ptrCellAt m b off al = some q) := by
   cases h with
