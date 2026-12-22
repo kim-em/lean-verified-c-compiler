@@ -183,7 +183,7 @@ theorem revealPtr {m m' : C.Mem} {q : C.Ptr} (h : RevealPtr m q m') : VolKeep m 
 theorem revealDead {m m' : C.Mem} {q : C.Ptr} (h : RevealDead m q m') : VolKeep m m' := by
   cases h with
   | known => exact refl _
-  | @fresh _ _ blk _ hb => exact update hb rfl
+  | @fresh _ _ _ blk _ hb => exact update hb rfl
   | none => exact refl _
   | other => exact refl _
 
