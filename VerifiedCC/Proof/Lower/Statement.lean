@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Syms
+import VerifiedCC.Proof.Lower.VolFree
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.Progress.Pres
 
@@ -18,8 +19,11 @@ contract violation after a prefix of its trace).
 The premises (see `CorrectStatement`) are those `Chain.refines` uses,
 through `Main.lower_correct_proved` (`Main/Compose.lean`): the units lower (`lower`
 decides the intake, `sourceCheck`; `LowersAt`, each unit retaining what
-`Profiles.retained` says, which is nothing for now: the startup memory's
-volatile facts take it, and the composition's units retain nothing), each unit is `Typed` and `Scoped`
+`Profiles.retained` says, which is nothing for the composition's units
+for now), the retained declarations have `RetainedOK`'s facts (a `Good`
+type, or a volatile part and a size: the startup memory's volatile facts
+take them, and neither the intake nor `Linked.WF` checks an unused
+declaration), each unit is `Typed` and `Scoped`
 (the intake checks both, and the pipeline again after lowering), the units link
 (`Linked.WF`), and `m₀` is a startup memory of the C sources up to
 recorded placement facts (`Proof.Progress.InitMemUpTo`: the statements'
@@ -44,7 +48,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 /-- **`Lower.correct`**, the statement. -/
 def CorrectStatement : Prop :=
   ∀ (ps : List Program) [Profiles ps] (lcs : List Lc.Unit) (E : C.EnvSpec) (m₀ : C.Mem),
-    LowersAt true (Profiles.retained ps) ps lcs → Profiles.retained ps = (fun _ => []) →
+    LowersAt true (Profiles.retained ps) ps lcs → RetainedOK (srcL ps) →
     (∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) →
     (srcL ps).WF → Proof.Progress.InitMemUpTo (srcL ps) m₀ →
     Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, [])
@@ -69,7 +73,7 @@ theorem chain_form (h : CorrectStatement) :
       Proof.Progress.InitMemUpTo (srcL (units.map (·.2))) m₀ →
       Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcL (units.map (·.2))) E) (.wait [] m₀, []) :=
   fun units lcs E m₀ hl ht hwf hm => h _ lcs E m₀
-    (lowersFrom_of_mapM (fun _ => rfl) (by rw [mapM_map']; exact hl)) rfl
+    (lowersFrom_of_mapM (fun _ => rfl) (by rw [mapM_map']; exact hl)) (RetainedOK.of_nil rfl)
     (fun p hp => by obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hp; exact ht u hu) hwf hm
 
 end VerifiedCC.Proof.Lower

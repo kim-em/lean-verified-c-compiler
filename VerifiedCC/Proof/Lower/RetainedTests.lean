@@ -20,6 +20,11 @@ for external declarations is no definition (C17 6.9.2p2).
     `one_lc_syms`), and `b` of unit 1 is block 2 on both sides
     (`one_resolve_b`, `one_resolve_b_eq`). Unit 1's lowering has the
     global `x` (`one_globals`).
+  - The retained `x` is an `int`, a `Good` type (`one_retainedOK`), and
+    the units link (`one_wf`). So the setting (`one_setting`), the
+    startup memory's object sizes (`one_objPos`) and the refinement
+    (`one_refines`, `correctAt` with `RetainedOK`) hold with the
+    retention.
   - When unit 0 retains `x` instead, `x` comes before `a`, and `a` is
     block 1 (`zero_statics`, `zero_resolve_a`).
   - When nothing is retained, the symbols are `a, b`, and `b` is block 1
@@ -88,6 +93,98 @@ theorem one_resolve_b_eq : Lc.resolve (lows R1) 1 (Lower.refOf "b" .external) = 
   resolve_refOfAt (T := Target.x86_64_linux) one_lowers (u := 1) rfl (by decide +kernel)
 
 theorem one_resolve_b_c : (srcL [U0, U1]).resolve 1 "b" = some 2 := by decide +kernel
+
+/-- The units' globals. -/
+theorem one_glob {u : Nat} {P : Program} (hP : (srcL [U0, U1]).units[u]? = some P) {g : GlobalVar}
+    (hg : g ∈ P.globals.toList) : g = gI "x" .declaration ∨ g = gI "a" .tentative ∨ g = gI "b" .tentative := by
+  rcases u with _ | _ | u <;> simp only [List.getElem?_cons_zero, List.getElem?_cons_succ,
+    List.getElem?_nil, reduceCtorEq, Option.some.injEq] at hP <;> subst hP <;>
+    simp only [U0, U1, List.mem_cons, List.not_mem_nil, or_false] at hg <;> rcases hg with rfl | rfl <;> simp
+
+/-- The units' globals are all `int`. -/
+theorem one_int {u : Nat} {P : Program} (hP : (srcL [U0, U1]).units[u]? = some P) {g : GlobalVar}
+    (hg : g ∈ P.globals.toList) : g.type = intTy := by
+  rcases one_glob hP hg with rfl | rfl | rfl <;> rfl
+
+/-- Each declaration of an object is an `int` of a unit with no composites. -/
+theorem one_decl {s : C.Sym} {d : Nat × GlobalVar} (hd : d ∈ (srcL [U0, U1]).objDecls s) :
+    d.2.type = intTy ∧ (srcL [U0, U1]).comps d.1 = #[] := by
+  obtain ⟨P, hP, hg⟩ := VolFree.objDecls_mem hd
+  refine ⟨one_int hP hg, ?_⟩
+  rw [CStep.comps_of_unit hP]
+  rcases hu : d.1 with _ | _ | u <;> rw [hu] at hP <;> simp only [List.getElem?_cons_zero,
+    List.getElem?_cons_succ, List.getElem?_nil, reduceCtorEq, Option.some.injEq] at hP <;> subst hP <;> rfl
+
+/-- The units declare no function. -/
+theorem one_noFun (s : C.Sym) : (srcL [U0, U1]).funDecls s = [] := by
+  unfold C.Linked.funDecls
+  rw [List.flatMap_eq_nil_iff]
+  intro ⟨u, P⟩ hu
+  have hP := VolFree.unitsOf_get' hu
+  rcases u with _ | _ | u <;> simp only [List.getElem?_cons_zero, List.getElem?_cons_succ,
+    List.getElem?_nil, reduceCtorEq, Option.some.injEq] at hP <;> subst hP <;> rfl
+
+/-- Nor define one. -/
+theorem one_noFunDef (s : C.Sym) : (srcL [U0, U1]).funDefs s = [] := by
+  unfold C.Linked.funDefs; rw [one_noFun]; rfl
+
+/-- The retained `x` has a `Good` type, `int` (`RetainedGood`), so
+`RetainedOK` holds for the retention. -/
+theorem one_retainedOK : RetainedOK (srcL [U0, U1]) :=
+  RetainedGood.ok fun _ _ hP _ hg _ => by
+    rw [one_int hP hg]
+    have hn : Frontend.Slice.CType.heldComp? intTy.ty = none := rfl
+    exact ⟨by decide, fun c h => by rw [hn] at h; cases h⟩
+
+/-- **The units link** (`C.Linked.WF`) with unit 1 retaining `x`. -/
+theorem one_wf : (srcL [U0, U1]).WF := by
+  have hs : (srcL [U0, U1]).syms = [⟨none, "a"⟩, ⟨none, "x"⟩, ⟨none, "b"⟩] := by decide +kernel
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  case refine_13 =>
+    intro u P hP g hg i hi
+    rcases one_glob hP hg with rfl | rfl | rfl <;> cases hi
+  case refine_20 =>
+    intro s _ d hd hc
+    obtain ⟨P, hP, hg⟩ := VolFree.objDecls_mem hd
+    rcases one_glob hP hg with h | h | h <;> rw [h] at hc <;> cases hc
+  · intro P hP; simp only [List.mem_cons, List.not_mem_nil, or_false] at hP; rcases hP with rfl | rfl <;> rfl
+  all_goals intro s hs'; rw [hs] at hs'; simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
+  all_goals rcases hs' with rfl | rfl | rfl
+  all_goals first | decide +kernel | skip
+  all_goals first
+    | (intro d hd; rw [one_noFun] at hd; cases hd)
+    | (intro d hd; rw [one_noFunDef] at hd; cases hd)
+    | (intro d hd d' hd'
+       obtain ⟨h1, -⟩ := one_decl hd
+       obtain ⟨h1', -⟩ := one_decl hd'
+       rw [h1, h1']
+       exact ⟨rfl, C.Linked.compatTy_none (by first | rfl | (unfold C.tyCompatIn; decide))⟩)
+    | (intro d hd d' hd' n n' h h'
+       obtain ⟨h1, h2⟩ := one_decl hd
+       obtain ⟨h1', h2'⟩ := one_decl hd'
+       rw [h1, h2] at h; rw [h1', h2'] at h'
+       exact Option.some.inj (h.symm.trans h'))
+    | (intro d hd _
+       obtain ⟨h1, h2⟩ := one_decl hd
+       unfold C.DeclTypeOK; rw [h1, h2]; first | rfl | decide)
+    | (intro d hd i hi
+       obtain ⟨hdecl, -⟩ := List.mem_filter.1 (VerifiedCC.C.mem_keepFirstCommon hd)
+       obtain ⟨P, hP, hg⟩ := VolFree.objDecls_mem hdecl
+       rcases one_glob hP hg with h | h | h <;> rw [h] at hi <;> cases hi)
+
+/-- **The object sizes of a startup memory, retaining** (`objPos_init`,
+with unit 1 retaining `x`). -/
+theorem one_objPos {m₀ : C.Mem} (hm : C.InitMem (srcL [U0, U1]) m₀) : CStep.ObjPos m₀ :=
+  objPos_init one_lowers (SF.lowerAt_units one_lowers) hm
+
+/-- **The setting at `true`, retaining** (`settingAt`). -/
+theorem one_setting : SettingAt true [U0, U1] (lows R1) := settingAt one_lowers one_wf
+
+/-- **The refinement, retaining** (`correctAt`, with `RetainedOK` for the
+retained `x`). -/
+theorem one_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [U0, U1]) m₀) :
+    Refines (Lc.lts (lows R1) E) (.wait [] m₀, []) (C.openLTS (srcL [U0, U1]) E) (.wait [] m₀, []) :=
+  correctAt one_lowers one_retainedOK one_wf (.of_initMem hm)
 
 /-! ### Unit 0 retains `x`, and nothing is retained -/
 

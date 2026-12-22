@@ -165,7 +165,7 @@ theorem cUnit_setting : SettingAt true [cUnit] cLcs := settingAt (lowersAt_iff_m
 unit, in any environment, the lowered unit refines it. -/
 theorem cUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
-  correctAt (lowersAt_iff_mapM.2 cUnit_lowers) rfl cUnit_wf (.of_initMem hm)
+  correctAt (lowersAt_iff_mapM.2 cUnit_lowers) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm)
 
 /-! ### Binding a floating parameter -/
 

@@ -23,8 +23,9 @@ objects the units allocate have no volatile bit (`C.TyNoVol`, of
 
 * `objsNoVol_of_lower`: the parameters and locals of every definition;
 * `novol_init_of`: every block of the startup memory (`IR.NoVolMem`),
-  for units that lower, retain nothing (`Profiles.retained`, for
-  `kept_decl`) and link (`Linked.WF`), from a valid `InitMem`,
+  for units that lower, whose retained declarations have `Good` types
+  (`Profiles.retained`, `RetainedGood`, for `kept_decl`) and that link
+  (`Linked.WF`), from a valid `InitMem`,
   given that an incomplete entry of a unit's composite table has no
   members (`hinc`). An object no unit defines takes the declared type of
   one declaration of it, used or not (`InitBlock.objEnv`), and the
@@ -460,13 +461,14 @@ theorem mem_funDecls {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? = so
   List.mem_flatMap.2 ⟨(u, P), mem_unitsOf hP _ _, List.mem_map.2 ⟨f, List.mem_filter.2 ⟨hf, decide_eq_true rfl⟩, rfl⟩⟩
 
 /-- **An object symbol of the link has a kept declaration**: one its unit
-defines, or declares and uses (`unitSyms`, from which `Linked.syms`
-comes; not a function's, `Linked.WF.oneKind`), for a link that retains
-nothing (`Linked.retained`, as `srcOf`). -/
-theorem kept_decl {L : Linked} (hwf : L.WF) (hr : L.retained = fun _ => []) {s : Sym} (hs : s ∈ L.syms)
+defines, or declares and uses, or retains (`Linked.retained`)
+(`unitSyms`, from which `Linked.syms` comes; not a function's,
+`Linked.WF.oneKind`). -/
+theorem kept_decl {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms)
     (hne : L.objDecls s ≠ []) :
     ∃ d₀ ∈ L.objDecls s, ∃ P, L.units[d₀.1]? = some P ∧ d₀.2 ∈ P.globals.toList ∧
-      (d₀.2.status != .declaration || (usedSyms P).contains d₀.2.symbol) = true := by
+      ((d₀.2.status != .declaration || (usedSyms P).contains d₀.2.symbol) = true ∨
+        (L.retained d₀.1).contains d₀.2.symbol = true) := by
   have hs' := hs
   unfold Linked.syms at hs'
   rw [Progress.mem_dedup] at hs'
@@ -476,7 +478,7 @@ theorem kept_decl {L : Linked} (hwf : L.WF) (hr : L.retained = fun _ => []) {s :
   rcases List.mem_append.1 hsu with h | h
   · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
     obtain ⟨hgm, hk⟩ := List.mem_filter.1 hg
-    simp only [hr, List.contains_nil, Bool.or_false] at hk
+    rw [Bool.or_eq_true] at hk
     exact ⟨(u, g), mem_objDecls hP hgm, P, hP, hgm, hk⟩
   · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
     have hfm := (List.mem_filter.1 hf).1
@@ -486,6 +488,41 @@ theorem kept_decl {L : Linked} (hwf : L.WF) (hr : L.retained = fun _ => []) {s :
       rw [h0] at this; cases this
 
 end VolFree
+
+/-- **The facts of the retained declarations** (`C.Linked.retained`):
+each global a unit retains has a `Good` type, or a volatile part and a
+size, as `Admit.globals` and `Linked.WF.objTypes` give a kept one. A
+retained entry is an unused declaration, which neither the intake nor
+`Linked.WF` checks, so these facts are taken: the commons rewrite
+retains the declarations its common definitions become
+(docs/design/COMMONS.md, section 3), and the definitions' checks give
+them. -/
+def RetainedOK (L : C.Linked) : Prop :=
+  ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
+    (WellTyped.Good P.composites g.type ∨ C.hasVolatile g.type = true) ∧
+      (C.hasVolatile g.type = true → ∃ n, C.objSize L.target (L.comps u) g.type.ty = some n)
+
+/-- **The retained declarations have `Good` types**: `RetainedOK`'s first
+case for each (`novol_init_of`, where no global has a volatile part). -/
+def RetainedGood (L : C.Linked) : Prop :=
+  ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
+    WellTyped.Good P.composites g.type
+
+/-- A link that retains nothing has `RetainedGood`. -/
+theorem RetainedGood.of_nil {L : C.Linked} (hr : L.retained = fun _ => []) : RetainedGood L := by
+  intro u P _ g _ hc
+  rw [hr] at hc; cases hc
+
+/-- `Good` types are `RetainedOK`'s first case, with no volatile part. -/
+theorem RetainedGood.ok {L : C.Linked} (h : RetainedGood L) : RetainedOK L := by
+  intro u P hP g hg hc
+  have hgood := h u P hP g hg hc
+  refine ⟨.inl hgood, fun hv => ?_⟩
+  rw [hgood.1] at hv; cases hv
+
+/-- A link that retains nothing has `RetainedOK`. -/
+theorem RetainedOK.of_nil {L : C.Linked} (hr : L.retained = fun _ => []) : RetainedOK L :=
+  (RetainedGood.of_nil hr).ok
 
 open VolFree in
 /-- **The objects of the definitions of units that lower have no
@@ -506,8 +543,8 @@ open VolFree in
 /-- **The startup memory's blocks have no volatile bit** (`NoVolMem`),
 for units that lower and link (`Linked.WF`, which gives the
 compatibility of an object's declarations across units, C17 6.2.7p2),
-from a valid startup memory (`InitMem`), for units that retain nothing
-(`Profiles.retained`, `kept_decl`), given that every incomplete
+from a valid startup memory (`InitMem`), for units whose retained
+declarations have `Good` types (`RetainedGood`, `kept_decl`), given that every incomplete
 entry of the units' composite tables has no members (`hinc`, taken
 explicitly; the intake gives it, `check_incompleteAt`). A function's block and the environment's own
 storage have no declared type (`InitBlock`, `EnvStatic`), and a string
@@ -516,7 +553,7 @@ global (`global_good`); an object no unit defines has the declared type
 of one of its declarations, used or not, each compatible with a kept
 one (`kept_decl`, `Linked.WF.sameObjType`, `noVolTy_compat`). -/
 theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
-    (hl : LowersAt fl (Profiles.retained ps) ps us) (hr : Profiles.retained ps = fun _ => [])
+    (hl : LowersAt fl (Profiles.retained ps) ps us) (hk : RetainedGood (srcL ps))
     (hwf : (srcL ps).WF) (hm : C.InitMem (srcL ps) m₀)
     (hinc : ∀ P ∈ ps, ∀ e ∈ P.composites.toList, e.complete = false → e.members = #[]) :
     IR.NoVolMem m₀ := by
@@ -541,9 +578,12 @@ theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
     | @objEnv u g _ hd0 _ _ _ _ _ _ _ hdt =>
       obtain ⟨d, hd, hdty, -⟩ := hdt
       rw [hdty]
-      obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hr hsym (List.ne_nil_of_mem hd0)
+      obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
       have hgood : WellTyped.Good ((srcL ps).comps d₀.1) d₀.2.type := by
-        rw [CStep.comps_of_unit hP₀]; exact global_good (inSlice_of_lowers hl hP₀) hg₀ hk₀
+        rw [CStep.comps_of_unit hP₀]
+        rcases hk₀ with hk₀ | hk₀
+        · exact global_good (inSlice_of_lowers hl hP₀) hg₀ hk₀
+        · exact hk _ _ hP₀ _ hg₀ hk₀
       obtain ⟨hcvr, R, hR, -, hty⟩ := hwf.sameObjType _ hsym d hd d₀ hd₀
       obtain ⟨P₁, hP₁, -⟩ := objDecls_mem hd
       have hq := congrArg Quals.volatile hcvr
