@@ -217,7 +217,6 @@ theorem ovf_tail {fl vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args
 
 /-- **The start of an overflow-checking builtin**: C catches up on the
 operands, then the tail with no `set` run. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem ovf_start {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a₂ a₃ : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat}
     {wa : Bits} {sa : Bool} {wb : Bits} {sb : Bool} {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)}
     {ep : Expr .ptr} {k : IntKind} {pq : QualType} {wk : Bits} {sk : Bool} {al : Nat} {es : List AExpr}

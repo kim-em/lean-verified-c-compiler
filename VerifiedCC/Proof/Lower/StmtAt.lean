@@ -68,7 +68,6 @@ the target from a state matched by `MSAt` at `fl` (at a statement, an
 expression, a return or the environment) is matched (`ReachAt fl`). The expression's steps are `exprMatch_step_all` and,
 at a call instruction, `exprMatch_call` then `call_reach`; the returns'
 and the environment's are `ret_step` and `wait_step`. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps))
     {E : C.EnvSpec} {log i t s₁ l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (h : Lc.Step us E log t l t') :

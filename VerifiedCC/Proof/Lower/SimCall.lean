@@ -332,7 +332,6 @@ theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (
   exact ⟨rfl, hk⟩
 
 /-- **The calls of `Lc`, from a ready call of C** (the calls of `stmtAt_reach`). -/
--- vol := false: generalised by c-2a-iii-2c
 theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) {i dst f sig args K a' stk' m' e c k a stk m l t'}
     (hms : MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
     (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hR : CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m)

@@ -35,7 +35,6 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 
 /-- **The call-node search**: an operand match whose remaining code
 starts with a call instruction has the call's operands ready in C. -/
--- vol := false: generalised by c-2a-iii-2c
 def CallSearchAt (fl : Bool) : Prop :=
   ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {vo : Bool} {E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
@@ -86,7 +85,6 @@ theorem fullR_head {G rt X c k r n tail B} (h : FullRAt fl G rt X c k r n tail B
 /-- **An expression statement's code has run, its continuation calls**:
 C catches up and discards the value, and the `null` statement it reaches
 matches the same target state; or C goes wrong. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem discard_handoff {vo : Bool} {i dst f sig args K a' stk' m' e k a stk m P X n r n'} (hS : SettingAt fl ps us)
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas (.instr (.call dst f sig args)) K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk')
@@ -109,7 +107,6 @@ theorem discard_handoff {vo : Bool} {i dst f sig args K a' stk' m' e k a stk m P
 
 /-- **`ExprFacts.call` for the expression match**, from the call-node
 search. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem exprMatch_call_of {vo : Bool} (hC : CallSearchAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))

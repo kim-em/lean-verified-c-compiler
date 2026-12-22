@@ -846,7 +846,6 @@ flag (`own_headOK`): each step of its `load` either advances in
 `MRAt true` or makes C go wrong (as when the read conflicts with an
 unsettled write in the designator's footprint, C17 6.5p2), and a `load`
 with no step makes C go wrong. -/
--- vol := false: generalised by c-2a-iii-2c
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m : C.Mem} {e ty k n p n₁ al cf fe}
     (henv : NodeEnv X G L a (.op (.conv .lvalue e cf fe []) ty [k]) m)
@@ -860,7 +859,6 @@ example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : 
 
 /-- `-x` of a floating operand whose code has run is a head at the flag
 through `own_headOK` (`head_fneg`). -/
--- vol := false: generalised by c-2a-iii-2c
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n₁}
     (henv : NodeEnv X G L a (.op (.unary .neg ak e) ty [k]) m)
@@ -975,7 +973,6 @@ example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.
 `own_headOK` at the flag: each step of the lowered `store` advances to a
 match whose result is the stored value `v` (C17 6.5.16p3), or C goes
 wrong. -/
--- vol := false: generalised by c-2a-iii-2c
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {lv rv ty kl kr n p n₁ v n₂ al}
     (henv : NodeEnv X G L a (.op (.assign lv rv) ty [kl, kr]) m)
@@ -990,7 +987,6 @@ example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : 
 temporary, through `own_headOK` at the flag: the `set` advances to a
 match whose result is that temporary, holding C's chosen value (C17
 6.5.15p4), or C goes wrong. -/
--- vol := false: generalised by c-2a-iii-2c
 example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {cnd x y ty fp kb n n₂ n₅ eb n₃ n₄}
     (henv : NodeEnv X G L a (.seqd (.cond cnd x y) ty fp kb) m)

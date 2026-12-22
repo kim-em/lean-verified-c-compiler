@@ -135,7 +135,6 @@ theorem head_of_ready' {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s 
       | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ hno
 
 /-- **`!e` at its operand's truth value.** -/
--- vol := false: generalised by c-2a-iii-2c
 theorem head_logNot {fl : Bool} {vo : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
     (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y fl vo (.op (.logNot e) ty [k]))
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
@@ -188,7 +187,6 @@ theorem head_toBoolReady {fl cf fe : Bool} {rp} {e ty w fp n cv n₂} (hr : Read
     exact valR_set (TyOK.int (by by_cases h0 : z = 0 <;> simp [h0, Sty.IntFits, Bits.n]))
 
 /-- **A conversion to `_Bool` at its operand's truth value.** -/
--- vol := false: generalised by c-2a-iii-2c
 theorem head_toBool {vo : Bool} {fl cf fe : Bool} {rp} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
     (hg : GR L a (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .toBool e cf fe rp) ty [k]))
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
@@ -226,7 +224,6 @@ include hA
 
 /-- **The copy of a `?:`'s chosen operand's value** into the node's
 temporary: C's `Red.valR`. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem head_condValRight {fl : Bool} {vo : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
     (hg : GR L a (.seqd (.cond cnd x y) ty fp kb))
     (ht : TRAt Y fl vo (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
@@ -249,7 +246,6 @@ theorem head_condValRight {fl : Bool} {vo : Bool} {cnd x y ty fp kb n n₂ t n�
 
 /-- **The truth value of the second operand of `&&` or `||`**: C's
 `Red.logR`. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem head_logRight {fl : Bool} {vo : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty fp kb))
     (ht : TRAt Y fl vo (.seqd nd ty fp kb))
     (hnd : (∃ x y, nd = .logAnd x y) ∨ ∃ x y, nd = .logOr x y) (hn : n ≤ n₂)
@@ -437,7 +433,6 @@ a labelled `Lc.Step.vol` when the access succeeds, else `Lc.Step.volUB`;
 `vol := false` by `tr_not_volHead`, and c-2a-iii-2c-2 matches it by
 `C.Step.vol`) has `HeadOKAt`**, at either flag (a member designator's
 address is `OwnLAt`'s, `ownL_step`). -/
--- vol := false: generalised by c-2a-iii-2c
 theorem own_headOK {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hg : GR L a k)
     (ht : TRAt Y fl vo k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
     (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl) :

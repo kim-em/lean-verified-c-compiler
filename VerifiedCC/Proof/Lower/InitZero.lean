@@ -598,7 +598,6 @@ theorem zero_cstep {vo : Bool} (hS : SettingAt fl ps us) {log : List C.Event} {a
 
 /-- **C's steps of a run of zero initialisations** (`ZRun`) of adjacent
 subobjects: one each, which together zero the bytes of the run. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem zrun_cstar {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty rest k a stk}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) :
     ∀ {off es zs K m blk}, ZRun X ty off es zs K → InvAt fl vo ps (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m) →

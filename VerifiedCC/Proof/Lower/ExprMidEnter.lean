@@ -386,7 +386,6 @@ variable {X : ECtx} {Y : Typed.Ctx} in
 /-- **A combined head's load**: the head's own code starts with the
 load, and each step of it gives C going wrong or the stage beginning
 (after C catches up on the operands); no step makes C go wrong. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a)
     (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y fl vo h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
     (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) :
@@ -574,7 +573,6 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
 /-- **The expression-step theorem** for the expression match, with every
 part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem exprMatch_step_all {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :

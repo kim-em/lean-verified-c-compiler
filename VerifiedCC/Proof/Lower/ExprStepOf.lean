@@ -215,7 +215,6 @@ a base whose object's lifetime has ended (6.2.4p2), a member outside
 the block, or a block too small for the aggregate (a 4-byte block as
 the base of an 8-byte structure); or C's catch-up on the operand goes
 wrong first. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
     {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl vo h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
@@ -294,7 +293,6 @@ wrong (for example by conflicting accesses, C17 6.5p2, an unscaled index failing
 A scaled displacement outside the modelled block is the later
 `ptrAdd`'s failure, not this seam's.
 `StepOutAt` also admits a handoff, which that proof never takes. -/
--- vol := false: generalised by c-2a-iii-2c
 def MidEnterAt (fl : Bool) : Prop :=
   ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {vo : Bool} {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n'
       tail Kx h n₀ c₀ r₀ n₀' tail₀},
@@ -449,7 +447,6 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
 /-- **The expression-step theorem** for the expression match, from its
 parts (`StepPartsAt`) and the seams of the combined redexes (`MidStepAt`,
 `MidEnterAt`, lane A21), at the flag `fl`. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
@@ -483,7 +480,6 @@ redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
 `exprMatch_step_all` discharges (`midStep_holds`, `midEnter_holds`),
 besides the theorem's own premises (the setting, the matched state, the
 invariant, and a target step from a statement `S` with `NotCall S`). -/
--- vol := false: generalised by c-2a-iii-2c
 theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))

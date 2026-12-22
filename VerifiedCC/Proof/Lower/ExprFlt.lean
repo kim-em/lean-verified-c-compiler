@@ -423,7 +423,6 @@ section
 variable (hA : AtomR X G L a)
 include hA
 
--- vol := false: generalised by c-2a-iii-2c
 theorem head_fneg {vo : Bool} {ak e ty k n f x n₁} (hg : GR L a (.op (.unary .neg ak e) ty [k]))
     (ht : TRAt Y true vo (.op (.unary .neg ak e) ty [k])) (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁)
     (hk : C.arithFltOf X.T ak = some f) :
@@ -436,7 +435,6 @@ theorem head_fneg {vo : Bool} {ak e ty k n f x n₁} (hg : GR L a (.op (.unary .
   exact HeadOKAt.instr rfl (fun ρ' m' hi => step_fneg hka hcu (hb.2.2 _ rfl) hi) (rb_temp (by omega)) (by omega)
     (step_fneg_stuck hn hka hcu)
 
--- vol := false: generalised by c-2a-iii-2c
 theorem head_farith {vo : Bool} {fe : Bool} {op ak x y ty ka kb n f ea n₁ eb n₂ o}
     (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb])) (ht : TRAt Y true vo (.op (.arith op ak x y fe) ty [ka, kb]))
     (ha : MRAt X G ρ m true ka n [] (some ⟨.flt f, ea⟩) n₁) (hb : MRAt X G ρ m true kb n₁ [] (some ⟨.flt f, eb⟩) n₂)
@@ -452,7 +450,6 @@ theorem head_farith {vo : Bool} {fe : Bool} {op ak x y ty ka kb n f ea n₁ eb n
     (fun ρ' m' hi => step_farith hn hka ho hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_farith_stuck hn hka ho hca hcb)
 
--- vol := false: generalised by c-2a-iii-2c
 theorem head_fcmp {vo : Bool} {fe : Bool} {op ck x y ty ka kb n f ea n₁ eb n₂}
     (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y true vo (.op (.cmp op ck x y fe) ty [ka, kb]))
     (ha : MRAt X G ρ m true ka n [] (some ⟨.flt f, ea⟩) n₁) (hb : MRAt X G ρ m true kb n₁ [] (some ⟨.flt f, eb⟩) n₂)
@@ -468,7 +465,6 @@ theorem head_fcmp {vo : Bool} {fe : Bool} {op ck x y ty ka kb n f ea n₁ eb n�
     (fun ρ' m' hi => step_fcmp hn hck hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_fcmp_stuck hn hck hca hcb)
 
--- vol := false: generalised by c-2a-iii-2c
 theorem head_fltConv {vo : Bool} {cf fe : Bool} {rp} {ck e ty k n v n₁ t st}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true vo (.op (.conv ck e cf fe rp) ty [k]))

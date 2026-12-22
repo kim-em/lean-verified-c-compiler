@@ -61,7 +61,6 @@ abbrev ZeroAggH := ZeroAggHAt false false
 lowered as one loop (`LowIs.zrun`): C zero-initialises each subobject of
 the run (`C.Step.initZero`, one step each), and the lowered loop runs to
 C's memory (`ZeroRunS`). -/
--- vol := false: generalised by c-2a-iii-2c
 def ZeroRunHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx}
     {P s b ty path zs rest k a stk m m' off sty kk es K co base n n₁ cs n₂},
@@ -148,7 +147,6 @@ theorem Reach.prepend_plus {EM : EMatch} {i i' : Nat} {log : List C.Event} {s₀
 
 /-- C's silent step to a statement state of smaller measure that matches
 the target state with any index. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem StmtIHAt.via_any {vo : Bool} {EM : EMatch} {n : Nat} (IH : StmtIHAt fl EM ps us E n) (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps))
     {log i i' S K a' stk' m' s₀ s k a stk m l t'}
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
@@ -166,7 +164,6 @@ theorem StmtIH.via_any {EM : EMatch} {n : Nat} (IH : StmtIH EM ps us E n) (hS : 
 
 /-- The remaining initialisation steps, in the slot whose instance is the
 object's block. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem init_case {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) (hcall : CallHAt fl (F.EM ps us) ps us E) (hZ : ZeroHAt fl ps us E)
     {n : Nat} (IH : StmtIHAt fl (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty steps k a stk m l t' P X s n₀ sts n₁ L B}
@@ -207,7 +204,6 @@ theorem init_case {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hU
 
 /-- **The declaration of an initialised object**, a structure or union
 or not (`C.Step.initAgg`, `C.Step.initS`). -/
--- vol := false: generalised by c-2a-iii-2c
 theorem init_any_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) (hZ : ZeroHAt fl ps us E) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
     {log i S K a' stk' m' x steps k a stk m l t' P X n₀ s lv sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
@@ -256,7 +252,6 @@ theorem init_any_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl ps us) (hU : P
 (`Frontend.Stmt.voidStmtExpr?`), lowered as its statements: C starts it
 silently, with no change of memory (`sePre_run`), to its statements
 before its frame, at the same target state; or goes wrong on the way. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem stmtExpr_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
     {log i S K a' stk' m' e k a stk m l t' P X body n₀ sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)

@@ -255,7 +255,6 @@ def NotCall (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
 
 /-- **What the assembly takes of the expression match**, of the lowering
 at the flag `fl` (`SettingAt fl`, `MSAt`, `InvAt fl`). -/
--- vol := false: generalised by c-2a-iii-2c
 structure ExprFactsAt (fl : Bool) where
   /-- The expression match, for the C units `ps` and their lowerings `us`. -/
   EM : List Program → List Lc.Unit → EMatch

@@ -38,7 +38,6 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- C catches up on an operand whose lowered code has run. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem done_cuD {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X n r n'}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n') : CU (srcL ps) a (a'.ctx us) a'.temps e m r := by
@@ -48,7 +47,6 @@ theorem done_cuD {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a
 
 /-- **An expression statement**: after a successful catch-up it hands
 off to the continuation; or C goes wrong. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem done_discard {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n r n' l t'}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e .discard k a stk m))
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n') (hk : LowKAt fl X k (cfg S K).1 (cfg S K).2) :
@@ -112,7 +110,6 @@ theorem ready_ftruth {f : C.FFmt} {x : Expr (.flt f)} {w : C.Val} {b : Bool}
 end
 
 /-- **A condition whose operand's code has run.** -/
--- vol := false: generalised by c-2a-iii-2c
 theorem done_cond {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X n r n' l t'}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hns : NoStutter S K) (hcond : IsCond c) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some r) n')
