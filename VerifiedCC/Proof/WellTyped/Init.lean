@@ -171,19 +171,31 @@ theorem subobject_flt {T : Target} {cs : Array Composite} {ty sty : QualType} {k
     simp only [QualType.ty] at hty; subst hty
     cases s <;> simp [C.subobject] at h
 
+/-- A pointer object has no subobject but itself. -/
+theorem subobject_ptr {T : Target} {cs : Array Composite} {ty sty : QualType} {p : QualType}
+    {path : List SubobjectStep} {off : Nat} (hty : ty.ty = .pointer p)
+    (h : C.subobject T cs ty path = some (off, sty)) : off = 0 ∧ sty = ty := by
+  cases path with
+  | nil => simp only [C.subobject, Option.some.injEq, Prod.mk.injEq] at h; exact ⟨h.1.symm, h.2.symm⟩
+  | cons s rest =>
+    obtain ⟨t, qs, w⟩ := ty
+    simp only [QualType.ty] at hty; subst hty
+    cases s <;> simp [C.subobject] at h
+
 theorem fits_of (hT : X.T = Target.x86_64_linux) {ty sty : QualType} {off : Nat}
     (h : Slice.initFits X.P.composites ty off sty = true) : Typed.fits X ty off sty = true := by
   unfold Typed.fits; rw [hT]; exact h
 
 /-- **`Typed.initStep` of a well-typed initialisation step of the slice**
-of an object of a `Good` type of the slice. -/
+of an object of a `Good` type of the slice, or of a pointer to volatile
+or to a function of the invariant at `true` (`ScalV`). -/
 theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc loc' : SrcPos} {ty : QualType}
     (hg : Good X.P.composites ty)
-    (hobj : ObjTy ty)
+    (hobj : ObjTy ty ∨ ScalV ty) (hnv : C.hasVolatile ty = false)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep loc st true).rejections.isEmpty = true)
     (hm : (Slice.compInitStep X.P.composites X.P.functions loc' ty st true).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true false true = true := by
-  simp only [Slice.compInitStep, hobj.hasVolatile, Bool.false_eq_true, ↓reduceIte] at hm
+  simp only [Slice.compInitStep, hnv, Bool.false_eq_true, ↓reduceIte] at hm
   cases st with
   | store path v =>
     simp only [Slice.compInitStepNV, rej_append, isEmpty_append] at hm
@@ -202,10 +214,18 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       simp only at hm1
       have hcond := ite_ok hm1
       simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.true_and] at hcond
-      have hcond : ((Slice.QualType.slice? sty).isSome = true ∨ (Slice.QualType.flt? sty).isSome = true) ∧
-          Slice.initFits X.P.composites ty off sty = true := by
-        rcases hcond with h | ⟨h1, h2⟩
-        · exact h
+      have hcond : (((Slice.QualType.sliceV? sty).isSome = true ∨ (Slice.QualType.flt? sty).isSome = true) ∧
+          ValTyV true sty) ∧ Typed.fits X ty off sty = true := by
+        rcases hcond with ⟨h, hf⟩ | ⟨h1, h2⟩
+        · refine ⟨⟨?_, ?_⟩, fits_of hT hf⟩
+          · rcases h with h | h
+            · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+              exact .inl (by simp [Lower.sliceV?_of_slice? hτ])
+            · exact .inr h
+          · rcases h with h | h
+            · exact .inl (.inr (.inl h))
+            · exact .inl (.inr (.inr h))
+        rcases hobj with hobj | hsc
         · rcases hobj with h | h | h
           · rw [Option.isNone_iff_eq_none.1 h1] at h; cases h
           · rw [Option.isNone_iff_eq_none.1 h2] at h; cases h
@@ -214,7 +234,14 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
             obtain ⟨hoff, hsty⟩ := subobject_flt (flt_parts hk).2.1 hsub
             subst hoff hsty
             obtain ⟨n, hn, -⟩ := flt_objSize (cs := X.P.composites) h
-            exact ⟨.inr h, by simp [Slice.initFits, hn]⟩
+            exact ⟨⟨.inr h, .inl (.inr (.inr h))⟩, fits_of hT (by simp [Slice.initFits, hn])⟩
+        · -- A pointer object of `ScalV` has no subobject but itself.
+          obtain ⟨p, hp⟩ := hsc.ptr
+          obtain ⟨hoff, hsty⟩ := subobject_ptr hp hsub
+          subst hoff hsty
+          obtain ⟨τ, hτ⟩ := hsc.sliceV
+          refine ⟨⟨.inl (by simp [hτ]), .inr ⟨rfl, hsc⟩⟩, ?_⟩
+          unfold Typed.fits; rw [hT, hp]; simp [C.objSize, C.scalarSize]
       cases hw with
       | store hok hv =>
         unfold StoreOK at hok
@@ -227,17 +254,13 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
           have hS' := subobject_pathType path.toList ty hsub hpt
           subst hS'
           obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨hc.2, hm2, fun s h => hr s (by simp [C.stepListRefs, h])⟩).1 hcat
-          have hpv : ValTy sty := by
-            rcases hcond.1 with h | h
-            · exact .inr (.inl h)
-            · exact .inr (.inr h)
-          rw [nonAtomic_val hpv] at hte
-          replace hvv := hvv.strict_erase hpv hte
-          have hsv : Typed.sameVal v.ty sty = true := by
-            simp only [Typed.sameVal, slice_eq_of_erase hvv.quals hpv.quals hte, flt_eq_of_erase hvv.fltTy hpv.fltTy hte,
-              beq_self_eq_true, Bool.and_self]
-          vo_simp [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.or_eq_true]
-          exact ⟨⟨⟨hcond.1, hve⟩, hsv⟩, fits_of hT hcond.2⟩
+          have hpv := hcond.1.2
+          rw [nonAtomic_valV hpv] at hte
+          have hsm := hvv.same hpv hte
+          have hsv : Typed.sameVal v.ty sty true = true := by
+            simp only [Typed.sameVal, hsm.1, hsm.2.1, beq_self_eq_true, Bool.and_self]
+          simp only [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.or_eq_true]
+          exact ⟨⟨⟨hcond.1.1, hve⟩, hsv⟩, hcond.2⟩
   | zero path =>
     simp only [Slice.compInitStepNV] at hm
     have hrow : Slice.rowsOnPath X.P.composites ty path.toList = false := by
