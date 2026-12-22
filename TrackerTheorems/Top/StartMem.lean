@@ -466,7 +466,9 @@ theorem startMem_init (hlo : L.loaderObjs = [] := by rfl) : InitMem L (startMem 
   · intro b blk hb
     rw [Linked.loaderDataOf_nil hlo b]
     rcases startMem_cases hb with ⟨s, -, rfl⟩ | ⟨x, -, -, rfl⟩
-    · unfold symBlock; split <;> rfl
+    · unfold symBlock; split
+      · rfl
+      · split <;> rfl
     · rfl
 
 /-- **A link of the startup class, with no loader data objects
