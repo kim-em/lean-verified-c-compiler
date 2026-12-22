@@ -335,7 +335,7 @@ theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Brid
     cases i with
     | op i =>
       simp only [X64.Select.instExtra, Bool.and_eq_true] at hx
-      exact X64.Select.flatRefused_of_scaleOkB hx.1
+      exact X64.Select.isAtomic_of_scaleOkB hx.1
     | alloc | free => trivial
     | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
   · have hx := h.terms (l, blk) hb
@@ -355,10 +355,11 @@ over the named parameters' received types from `(0, vaGpEnd, 0)`, each
 of the class of the parameter's lowered IR type (`Slice.checkFunction`:
 the received type is the declared one's slice or floating type,
 `Proof.Lower.vaClass_incoming`; `Proof.Lower.vaClass_of_styOf?`). -/
-theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBody} {fl : Bool} {fn : Lc.Func}
+theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBody} {fl vo fl' : Bool} {fn : Lc.Func}
     (hf : Lower.func Target.x86_64_linux P.view f b fl = .ok fn)
-    (htf : Frontend.Typed.func Target.x86_64_linux P f b fl = true)
-    (hinc : ∀ q ∈ b.params.toList, Frontend.Slice.QualType.slice? q.incoming = Frontend.Slice.QualType.slice? q.var.type ∧
+    (htf : Frontend.Typed.func Target.x86_64_linux P f b fl false vo = true)
+    (hinc : ∀ q ∈ b.params.toList, (Frontend.Slice.checkLocal f.name q.var fl').rejections.isEmpty = true ∧
+      Frontend.Slice.QualType.slice? q.incoming = Frontend.Slice.QualType.slice? q.var.type ∧
       (fl = true → Frontend.Slice.QualType.flt? q.incoming = Frontend.Slice.QualType.flt? q.var.type)) :
     ∀ v, fn.va = some v → v = fvaFixed fn.params := by
   intro v hv
@@ -378,7 +379,12 @@ theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBod
       obtain ⟨t₀, ht₀, hst⟩ := Proof.Lower.SF.func_param hf hq
       rw [hj] at ht₀; cases ht₀
       have hmem := List.mem_of_getElem? hq
-      rw [Proof.Lower.vaClass_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl q hmem)]
+      have hps : (Frontend.Slice.QualType.slice? q.var.type).isSome = true ∨
+          (fl = true ∧ (Frontend.Slice.QualType.flt? q.var.type).isSome = true) :=
+        (hpsl q hmem).imp_left fun h => by
+          obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+          rw [Proof.Lower.SF.slice_of_sliceAt_local (hinc q hmem).1 hτ]; rfl
+      rw [Proof.Lower.vaClass_incoming (hinc q hmem).2.1 (hinc q hmem).2.2 hps]
       exact Proof.Lower.vaClass_of_styOf? hst
     · cases h
   · cases h
@@ -392,10 +398,10 @@ theorem vaFix_of_lower {p : Ast.Program} {U : Lc.Unit} (h : lower p = .ok U) :
   obtain ⟨hsrc, ht, hunit⟩ := Proof.Lower.lower_ok h
   have hc := (Proof.Lower.SliceCheck.isEmpty_append.1 (Proof.Lower.SliceCheck.isEmpty_append.1 hsrc).1).1
   obtain ⟨f, hf, b, hb, hfb⟩ := Proof.Iface.funcsOf_mem_right (Proof.Lower.unit_funcs hunit) fn hfn
-  have htf : Frontend.Typed.func Target.x86_64_linux p f b true = true := by
+  have htf : Frontend.Typed.func Target.x86_64_linux p f b true false true = true := by
     have := ht.funcs f hf; rw [hb] at this; exact this
   exact func_vaFix hfb htf fun q hq =>
-    (Proof.Lower.SliceCheck.checkFunction_paramsAt hb (Proof.Lower.SliceCheck.check_functionAt hc hf (by simp [hb])) q hq).2
+    Proof.Lower.SliceCheck.checkFunction_paramsAt hb (Proof.Lower.SliceCheck.check_functionAt hc hf (by simp [hb])) q hq
 
 /-- The units of a pipeline after the passes keep the lowering's
 variadic offsets and parameters (`vaFix_of_lower`; the passes keep
@@ -688,12 +694,11 @@ is the lowered global's (`Proof.Iface.volsOf_mem`), and each
 range is its extent at its label's linked address, which is the
 address the layout gives the global's symbol (`volEntry_of`).
 `vols_correspond` needs the startup blocks' sizes (`startSize_of`),
-hence its later module. The lowering still
-refuses a volatile object of static storage duration
-(`Proof.Iface.global_noVol`); the gate that lifts that (volatile part
-(c), c-2c, issue #998) admits the shape `Compile.volScopeB` accepts,
-the one fact (`Proof.Iface.global_volScope`) that `Main.volsCovered`
-reads (c-2b-ii). -/
+hence its later module. The lowering admits a volatile object of
+static storage duration of the shape `Compile.volScopeB` accepts
+(volatile part (c), c-2c, issue #998) and refuses the rest, the one
+fact (`Proof.Iface.global_volScope`) that `Main.volsCovered` reads
+(c-2b-ii). -/
 
 /-- **A volatile byte of the layout is in a volatile global's extent**:
 for the pipeline's emitted units, linked and loaded with the units'
@@ -887,7 +892,7 @@ So the source the link resolves is the source as elaborated
 theorem noCommonDef_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) : ∀ u ∈ units, ∀ g ∈ u.2.globals.toList, g.isCommonDef = false := by
   intro u hu g hg
-  have hl : (units.map (·.2)).mapM (Proof.Lower.lowerAt true) = .ok lcs := by
+  have hl : (units.map (·.2)).mapM (Proof.Lower.lowerAt true · true) = .ok lcs := by
     rw [Proof.Lower.lowerAt_true, List.mapM_map]; exact hp.1
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hu
   have hs := Proof.Lower.VolFree.inSlice_of_lowers (Proof.Lower.lowersAt_iff_mapM.2 hl) (u := i) (P := units[i].2) (by simp [hi])
