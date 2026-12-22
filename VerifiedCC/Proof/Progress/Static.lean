@@ -102,6 +102,19 @@ theorem slice_notComp {q : QualType} (h : (Slice.QualType.slice? q).isSome = tru
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
   rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro c hc <;> cases hc
 
+/-- Nor is a slice type at the flag `vo` (`Slice.QualType.sliceV?` at
+`true`, which admits `volatile`). -/
+theorem sliceAt_notComp {vo : Bool} {q : QualType}
+    (h : ((match vo with | false => Slice.QualType.slice? q | true => Slice.QualType.sliceV? q)).isSome = true) :
+    ∀ c, q.ty ≠ .composite c := by
+  cases vo
+  · exact slice_notComp h
+  · obtain ⟨t, qs, w⟩ := q
+    intro c hc
+    change t = .composite c at hc
+    subst hc
+    simp [Slice.QualType.sliceV?, Slice.CType.sliceV?] at h
+
 /-- Nor of enumerated type. -/
 theorem slice_notEnum {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
     ∀ e, q.ty.nonAtomic ≠ .enum e := by

@@ -325,7 +325,6 @@ def GoodSAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (s
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
 /-- `GoodSAt` without the floats slice, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev GoodS := GoodSAt false false
 
 /-- A full expression of a statement expression at statement position
@@ -340,7 +339,6 @@ def GoodStepAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String)
   Typed.initStep (ctxOf P a) ty st fl false vo = true ∧ scStep B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
 /-- `GoodStepAt` without the floats slice, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev GoodStep := GoodStepAt false false
 
 /-- A slot of an initialisation whose values may be evaluated out of
@@ -379,7 +377,6 @@ def GoodKAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) : List String → Co
       (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl vo P a B k
 
 /-- `GoodKAt` without the floats slice, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev GoodK := GoodKAt false false
 
 /-- An expression context of the activation `a`, typed at the flag `fl`. -/
@@ -387,10 +384,11 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
   | .discard | .ret => True
   | .ite t e => GoodSAt fl vo P a B t ∧ GoodSAt fl vo P a B e
   | .whileCond c body => GoodSAt fl vo P a B (.while c body)
-  -- A volatile object's initialisation at `vol := true` (`Step.initVol`);
-  -- none at `vol := false`.
+  -- A volatile object's initialisation at `vol := true` (`Step.initVol`,
+  -- `Step.initVolUB`), not of a complex type, whose initialisation by a
+  -- value has no rule; none at `vol := false`.
   | .init _ _ ty => (accessOf L.target ty).isSome ∧
-      (match vo with | false => ty.quals.volatile = false | true => True)
+      (match vo with | false => ty.quals.volatile = false | true => ty.quals.volatile = true → ¬ IsCplx L.target ty.ty)
   | .doCond body c => GoodSAt fl vo P a B (.doWhile body c)
   | .forCond cond step body i | .forStep cond step body i => GoodSAt fl vo P a B (.for cond step body i)
   | .switchCond body => GoodSAt fl vo P a B body
@@ -404,7 +402,6 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
       ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty
 
 /-- `GoodCAt` without the floats slice, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev GoodC := GoodCAt false false
 
 /-! ### Activations, frames and scopes -/
@@ -436,7 +433,6 @@ def SuspOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) (e : RExpr) (c : Exp
     GoodCAt fl vo L P a B c ∧ GoodKAt fl vo P a B k
 
 /-- `SuspOKAt` without the floats slice, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev SuspOK := SuspOKAt false false
 
 def FrameOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) : Frame → Prop
@@ -445,7 +441,6 @@ def FrameOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) : Frame → Prop
   | .asm .. => False
 
 /-- `FrameOKAt` without the floats slice, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev FrameOK := FrameOKAt false false
 
 /-- The blocks a suspended activation frees when it returns. -/
@@ -465,7 +460,6 @@ def MemOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) (cur : List BlockId) 
   MInv m ∧ ScopesOK m (cur ++ stkScopes stk) ∧ ∀ f ∈ stk, FrameOKAt fl vo L m f
 
 /-- `MemOKAt` without the floats slice, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev MemOK := MemOKAt false false
 
 /-! ### The invariant -/
@@ -485,7 +479,6 @@ def SInvAt (fl : Bool) (vo : Bool) (L : Linked) : State → Prop
   | .emit _ s => SInvAt fl vo L s
 
 /-- `SInvAt` without the floats slice, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev SInv := SInvAt false false
 
 /-- The received types of a unit's definitions' parameters slice as the

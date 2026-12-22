@@ -210,7 +210,7 @@ example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : 
     {b : C.BlockId} {off : Nat} :
     Progress.GoodCAt false true L P a B (.init b off volParam.var.type) ∧
       ¬ Progress.GoodCAt false false L P a B (.init b off volParam.var.type) := by
-  refine ⟨⟨by rw [hT]; decide, trivial⟩, fun h => ?_⟩
+  refine ⟨⟨by rw [hT]; decide, fun _ h => by simp [volParam, C.IsCplx, QualType.ty] at h⟩, fun h => ?_⟩
   have h2 : volParam.var.type.quals.volatile = false := h.2
   revert h2; decide
 

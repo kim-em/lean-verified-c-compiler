@@ -36,23 +36,23 @@ the array it initialises, of `n` elements of an integer kind `k` of the
 slice, within the object, with no volatile part and not inside a
 volatile object, and the counts `C.Step.initString` asks for. -/
 theorem Typed.strStep_facts {X : Typed.Ctx} {ty : QualType} {path : Array SubobjectStep} {units : Array Nat}
-    {count : Nat} {fl : Bool} (h : Typed.initStep X ty (.string path units count) fl = true) :
+    {count : Nat} {fl vla vo : Bool} (h : Typed.initStep X ty (.string path units count) fl vla vo = true) :
     ∃ off sty k qs a n, C.subobject X.T X.P.composites ty path.toList = some (off, sty) ∧
       sty.ty = .array (.mk (.int k) qs a) (.fixed n) ∧ Slice.intKindOk k = true ∧ C.hasVolatile sty = false ∧
       C.volAbove X.P.composites ty path.toList = false ∧ count = min n units.size ∧ units.size ≤ n + 1 ∧
       Typed.fits X ty off sty = true := by
-  cases fl <;> simp only [Typed.initStep] at h <;> split at h <;> try cases h
-  all_goals
-    rename_i off sty hsub
-    simp only [Bool.and_eq_true] at h
-    obtain ⟨hf, ha⟩ := h
-    unfold Slice.strArrOk at ha
-    split at ha
-    · rename_i k qs a n hty
-      simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at ha
-      obtain ⟨⟨⟨⟨hk, hv⟩, hva⟩, hc⟩, hn⟩ := ha
-      exact ⟨off, sty, k, qs, a, n, hsub, hty, hk, hv, hva, hc, hn, hf⟩
-    · cases ha
+  simp only [Typed.initStep] at h
+  split at h <;> try cases h
+  rename_i off sty hsub
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hf, ha⟩ := h
+  unfold Slice.strArrOk at ha
+  split at ha
+  · rename_i k qs a n hty
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at ha
+    obtain ⟨⟨⟨⟨hk, hv⟩, hva⟩, hc⟩, hn⟩ := ha
+    exact ⟨off, sty, k, qs, a, n, hsub, hty, hk, hv, hva, hc, hn, hf⟩
+  · cases ha
 
 /-- `Typed.check` is `checkAt` at `vla := false` and `vol := false`: the
 language the compiler accepts has no volatile lvalue (c-2a-iii-0; the

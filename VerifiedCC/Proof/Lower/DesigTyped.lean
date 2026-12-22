@@ -59,7 +59,6 @@ theorem isPtrTy_of_cslice {vo : Bool} {qs w} {t : CType} {σ : Slice.Ty}
   case int k => cases vo <;> simp only [Slice.CType.slice?, Slice.CType.sliceV?] at h <;> split at h <;> cases h <;> rfl
   all_goals cases vo <;> simp [Slice.CType.slice?, Slice.CType.sliceV?] at h
 
--- vol := false: generalised by c-2a-iii-2 M3
 theorem isPtrTy_of_slice {vo : Bool} {q : QualType} {σ : Slice.Ty}
     (h : (match vo with | false => Slice.QualType.slice? q | true => Slice.QualType.sliceV? q) = some σ) :
     isPtrTy q = tyIsPtr σ := by
