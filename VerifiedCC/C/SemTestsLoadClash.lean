@@ -79,7 +79,7 @@ theorem exposeInts (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.map
 theorem resolveAt (blk : Block) (off : Nat) (hb : (mem1 blk).blocks 0 = some blk) (hl : blk.alive = true)
     (ho' : blk.isObject = true) (hs : off + 4 ≤ blk.size) (hal : 4 ∣ blk.align) (ho : 4 ∣ off) :
     (mem1 blk).Resolve (.blk 0 off .whole) 4 4 0 off :=
-  .blk hb hl .whole ho' hs (aligned_of _ _ _ off 4 hb hal ho)
+  .blk hb hl ho' hs (aligned_of _ _ _ off 4 hb hal ho)
 
 /-- The lvalue conversion of `volatile int` at offset 4 of block 0. -/
 def vLoad (fp : Footprint) : RExpr :=
@@ -340,12 +340,12 @@ theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         (kc := .int) rfl rfl rfl rfl rfl
         (.ofLoad (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
           (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)) rfl
-        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
         (by simp [WriteClash])),
     .exprStep (nc_wrap nc_val) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (.ptrAdd (noConflict_nil_left _) ?_),
     .exprStep (nc_one (nc_one nc_val)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref, ?_⟩
-  · exact .blk rfl rfl .whole rfl (by decide) (by decide) (by decide)
+  · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
   · refine .exprUB (r' := loadAt (.blk 0 0 .whole) incA0) (e' := loadAt (.blk 0 0 .whole) incA0) .here
       ⟨by simp [RExpr.done], rfl, rfl⟩ ?_
     rintro ⟨_, _, h₀⟩
@@ -395,7 +395,7 @@ theorem load_comma_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         (kc := .int) rfl rfl rfl rfl rfl
         (.ofLoad (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
           (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)) rfl
-        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
         (by simp [WriteClash])),
     .exprStep (nc_wrap (nc_one nc_val))
       (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
@@ -407,11 +407,11 @@ theorem load_comma_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
       (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
       (.valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)),
     .exprStep (nc_wrap nc_val) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
-      (.ptrAdd (noConflict_nil_left _) (.blk rfl rfl .whole rfl (by decide) (by decide) (by decide))),
+      (.ptrAdd (noConflict_nil_left _) (.blk rfl rfl rfl (by decide) (by decide) (by decide))),
     .exprStep (nc_one (nc_one nc_val)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref,
     .exprStep (nc_one nc_loc) (.of_plug (by rfl) .here)
       (.load (c := .int 4 true) (al := 4) rfl rfl
-        (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl
           (.int (ints := [1, 0, 0, 0]) (exposeInts _ [1, 0, 0, 0]) rfl)) (by simp))
         (by simp [WriteClash, Touch.Same, Footprint.settle, incA0]))⟩
 
@@ -480,7 +480,7 @@ theorem nullptr_load_settled_ok :
       [.loc (.blk 0 0 .whole) [⟨true, 0, 0, 8, true, false, false, .plain⟩]]) SemTestsSmallGaps.ptrObj
       (.val (.int 0) [⟨true, 0, 0, 8, true, false, false, .plain⟩, ⟨false, 0, 0, 8, false, false, false, .plain⟩])
       (SemTestsSmallGaps.ptrObj.commit (.blk 0 0 .whole) true) := by
-  refine .loadNullptr rfl rfl (.mk (blk := SemTestsSmallGaps.B0) (.blk rfl rfl .whole rfl (by decide)
+  refine .loadNullptr rfl rfl (.mk (blk := SemTestsSmallGaps.B0) (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])
   exact Mem.Decode.int (s := false) (n := 8) (ints := [0, 0, 0, 0, 0, 0, 0, 0])
     (exposeInts _ [0, 0, 0, 0, 0, 0, 0, 0]) rfl

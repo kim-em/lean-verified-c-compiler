@@ -704,10 +704,10 @@ theorem complexPart_lvalue (X : Ctx) (hX : X.L.target = T) :
     have h := (hc.1.1 0 _ rfl).1
     simp only [Mem.norm, Mem.locOf, Nat.add_zero]
     simpa [blk0] using h
-  exact ⟨.complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl .whole rfl rfl (by decide) (by decide) (by decide))
-      ha (.inl hal) (.blk (k := 8) (off := 0) .whole rfl rfl rfl (by decide) (by decide) (by decide)),
-    .complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl .whole rfl rfl (by decide) (by decide) (by decide))
-      ha (.inl hal) (.blk (k := 0) (off := 0) .whole rfl rfl rfl (by decide) (by decide) (by decide))⟩
+  exact ⟨.complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
+      ha (.inl hal) (.blk (k := 8) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)),
+    .complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
+      ha (.inl hal) (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))⟩
 
 def wLv : Ast.Expr := ex (.var (.local "w")) cfTy
 def fltQT : QualType := .mk (.float .float) {} none
@@ -725,15 +725,15 @@ theorem complexPart_lvalue_f32 (X : Ctx) (hX : X.L.target = T) :
   have ha : scalarAlign X.L.target wLv.ty.ty = some 4 := by rw [hX]; rfl
   have hal : (cObj (fixTy cfTy) 8).Aligned ((cObj (fixTy cfTy) 8).norm (.blk 0 0 .whole)) 4 := fun pl hc => by
     have h := (hc.1.1 0 _ rfl).1
-    simp only [Mem.norm, Mem.locOf, Nat.add_zero]
+    simp only [Mem.norm, Ptr.loc, Mem.locOf, Nat.add_zero]
     simp [blk0] at h
     omega
   have hq : (cObj (fixTy cfTy) 8).PtrAdd ((cObj (fixTy cfTy) 8).norm (.blk 0 0 .whole)) 8 (.blk 0 8 .whole) :=
-    .blk (off := 0) rfl .whole rfl rfl (by decide) (by decide) (by decide)
+    .blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)
   exact ⟨.complexPartLoc (f := .f32) rfl e hs hq ha (.inl hal)
-      (.blk (k := 4) (off := 0) .whole rfl rfl rfl (by decide) (by decide) (by decide)),
+      (.blk (k := 4) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)),
     .complexPartLoc (f := .f32) rfl e hs hq ha (.inl hal)
-      (.blk (k := 0) (off := 0) .whole rfl rfl rfl (by decide) (by decide) (by decide))⟩
+      (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))⟩
 
 /-- `&__real__ *p` with `p` at offset 4 of a 24-byte object aligned to 8
 (a `double _Complex *` not aligned for its type) is undefined, though
@@ -774,8 +774,8 @@ theorem complexPart_packed_member (X : Ctx) (hX : X.L.target = T) :
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
   have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
   have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
-  exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl .whole rfl rfl (by decide) (by decide) (by decide)) ha
-    (.inr rfl) (.blk (k := 0) (off := 1) .whole rfl rfl rfl (by decide) (by decide) (by decide))
+  exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
+    (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- `(const double _Complex *)&s.z` of that packed member is defined
 though the result is not aligned for `const double _Complex`: it only
@@ -815,8 +815,8 @@ theorem complexPart_packed_stmtExpr (X : Ctx) (hX : X.L.target = T) (loc : LeanC
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
   have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
   have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
-  exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl .whole rfl rfl (by decide) (by decide) (by decide)) ha
-    (.inr rfl) (.blk (k := 0) (off := 1) .whole rfl rfl rfl (by decide) (by decide) (by decide))
+  exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
+    (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- `&__real__ *&s.z`, the packed member of `complexPart_packed_member`
 through `*&`, is its address too, as GCC 14 gives it (`isMemberLv`; C11
@@ -828,8 +828,8 @@ theorem complexPart_packed_derefAddr (X : Ctx) (hX : X.L.target = T) :
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
   have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
   have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
-  exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl .whole rfl rfl (by decide) (by decide) (by decide)) ha
-    (.inr rfl) (.blk (k := 0) (off := 1) .whole rfl rfl rfl (by decide) (by decide) (by decide))
+  exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
+    (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- `__real__ *p` with `p` pointing to an 8-byte object (too small for a
 `double _Complex`) is undefined, though the real part would fit: `*p`
@@ -1579,7 +1579,7 @@ theorem vol_imag_read :
       (.f64 SemTestsVolatile.nanPat) := by
     rw [hb, ← hv]; exact .flt (SemTestsVolatile.exposeInts _ SemTestsVolatile.nanBytes) rfl
   exact .load (c := .flt .f64) (al := 8) (b := 0) (off := 8) (base := 16) rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl hd) (by simp)) (by simp [WriteClash])
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl hd) (by simp)) (by simp [WriteClash])
     (SemTestsVolatile.reveal16 (off := 8)) (.f64 rfl)
 
 /-- ... and a volatile store of `__imag__ z = 1.0` is one `VolStep.store`
@@ -1591,7 +1591,7 @@ theorem vol_imag_store (r : Ast.Expr) : ∃ m',
       (.vol true 24 (.mk 64 one64))
       (.val (.f64 one64) [⟨true, 0, 8, 8, false, false, true, .part⟩]) m' := by
   refine ⟨_, .store (c := .flt .f64) (al := 8) (b := 0) (off := 8) (base := 16) rfl rfl noConflict_nil
-    (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl)
     (by simp [WriteClash]) (.known rfl rfl rfl) (.f64 rfl)⟩
 
 /-- Revealing addresses in a one-block memory only fixes that block's
@@ -1616,7 +1616,7 @@ theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk)
   | dead hr _ ih =>
     subst hm
     cases hr with
-    | @fresh b _ _ a hb _ _ _ =>
+    | @fresh b _ _ _ a hb _ _ _ =>
       by_cases h0 : b = 0
       · subst h0
         simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
@@ -1636,7 +1636,7 @@ theorem cplx_access_one (ty : DeclTy) (o : Option Nat)
       ∃ m', m.Store (.cplx .f64) 8 (.blk 0 0 .whole) (.c64 one64 two64) 0 0 m' := by
   intro m
   have hres : Mem.Resolve m (m.norm (.blk 0 0 .whole)) (Chunk.cplx .f64).size 8 0 0 :=
-    .blk rfl rfl .whole rfl (Nat.le_refl 16) fun pl hc => by
+    .blk rfl rfl rfl (Nat.le_refl 16) fun pl hc => by
       have h := (hc.1.1 0 _ rfl).1
       simp only [Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
@@ -1941,7 +1941,7 @@ theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
       [.loc (.blk 0 0 .whole) []]) (cObj (fixTy cdTy) 16) (.val v [⟨false, 0, 0, 8, false, false, true, .part⟩]) m' := by
   have ha : accessOf X.L.target (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
   have hres : Mem.Resolve (cObj (fixTy cdTy) 16) ((cObj (fixTy cdTy) 16).norm (.blk 0 0 .whole)) (Chunk.flt .f64).size 8 0 0 :=
-    .blk rfl rfl .whole rfl (by decide) fun pl hc => by
+    .blk rfl rfl rfl (by decide) fun pl hc => by
       have h := (hc.1.1 0 _ rfl).1
       simp only [Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
@@ -1967,7 +1967,7 @@ theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
   have nc : ∀ t : Touch, ¬ WriteClash ([] ++ []) t := by rintro t ⟨x, hx, -⟩; simp at hx
   obtain ⟨m', hs⟩ := (cplx_access_one (fixTy cdTy) none).2
   have hres : Mem.Resolve (cObj (fixTy cdTy) 16) ((cObj (fixTy cdTy) 16).norm (.blk 0 0 .whole)) (Chunk.flt .f64).size 8 0 0 :=
-    .blk rfl rfl .whole rfl (by decide) fun pl hc => by
+    .blk rfl rfl rfl (by decide) fun pl hc => by
       have h := (hc.1.1 0 _ rfl).1
       simp only [Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
@@ -2016,10 +2016,10 @@ theorem cplx_imag_store_keeps_real :
     | cons b bs ih =>
       obtain ⟨v, rfl⟩ := h b (List.mem_cons_self ..)
       exact .other (fun _ _ h => by cases h) (ih fun b' hb => h b' (List.mem_cons_of_mem _ hb))
-  refine ⟨_, _, _, .mk (.blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide)))
+  refine ⟨_, _, _, .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide)))
       rfl (by writable_bytes) rfl,
-    .mk (.blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 8 8 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl,
-    _, .mk (.blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl
+    .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 8 8 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl,
+    _, .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl
       (.cplx (hnf _ _ (by decide +kernel)) rfl), by decide +kernel⟩
 
 /-- At the environment boundary a complex value is as a floating one
@@ -2521,7 +2521,7 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
         · exact absurd (h0.trans h1.symm) hne
         · simp [Mem.alloc, Mem.update, Mem.empty, h1] at hb'
       · simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
-  refine ⟨_, _, .cons rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl .whole rfl (Nat.le_of_ble_eq_true rfl) ?al) rfl rfl) .nil, ?_⟩
+  refine ⟨_, _, .cons rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (Nat.le_of_ble_eq_true rfl) ?al) rfl rfl) .nil, ?_⟩
   case al => intro pl hc; exact (hc.1.1 0 _ rfl).1
   have hx : ∀ (m : Mem) (ns : List (BitVec 8)), Mem.ExposeFrags m (ns.map .int) m := by
     intro m ns
@@ -2530,7 +2530,7 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
     | cons n ns ih => exact .other (b := .int n) (fun _ _ h => by cases h) ih
   have hv : cplxOfBytes .f64 (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 two64.toNat) = .c64 one64 two64 := by
     decide
-  refine .mk (.blk rfl rfl .whole rfl (Nat.le_of_ble_eq_true rfl) fun pl hc => (hc.1.1 0 _ rfl).1) rfl ?_
+  refine .mk (.blk rfl rfl rfl (Nat.le_of_ble_eq_true rfl) fun pl hc => (hc.1.1 0 _ rfl).1) rfl ?_
   rw [← hv]
   exact .cplx (by exact hx _ (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 two64.toNat)) rfl
 
@@ -2608,7 +2608,7 @@ theorem cplx_va_ret_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
     .here rfl (noConflict_nil3) rfl rfl rfl rfl rfl rfl (fun _ h => nomatch h) (Linked.compatTy_none (by decide))
     (.cons (.inl (Linked.compatTy_none rfl)) (.extra rfl)) (by simp [Passable, Val.Indet])
     (.cons (v := .int 1) rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inl rfl)) (by decide)⟩
-      (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of rfl (by decide) (by decide))) rfl rfl) .nil)
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of rfl (by decide) (by decide))) rfl rfl) .nil)
     rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inr rfl)) (by decide)⟩ rfl, rfl⟩
 
 /-- The activation of the variadic `f` above, entered (`cplx_va_ret_enters`). -/
@@ -2678,7 +2678,7 @@ of `call_va_long_double_out`. -/
 theorem cplx_va_arg_out :
     VaCallOut LV 0 SemTestsVarargs.mF #[exI (.intConst 1), .mk (.intConst 0) cdTy .rvalue default] fV
       [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.c64 one64 two64) []] :=
-  ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
+  ⟨_, _, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_n; ⟨a', SemTestsVarargs.mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 
@@ -2731,7 +2731,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
     (.internal (p := .blk 0 0 .whole) (b := 0) (u := 0) (sym := "cid") .here rfl noConflict_nil rfl rfl rfl rfl rfl rfl
       (Linked.compatTy_none (by decide))
       (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
-      (.cons (v := .c64 one64 two64) rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl .whole rfl (by decide) hal) rfl rfl) .nil))
+      (.cons (v := .c64 one64 two64) rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (by decide) hal) rfl rfl) .nil))
     (by simp [RExpr.rmwOpen, rmwOpenList, heldRead]), rfl⟩
 
 /-- A compound literal's store into a complex subobject is a write of a
@@ -2743,7 +2743,7 @@ theorem lit_cplx_store_whole :
       (SemTestsCompLit.litMem cdTy 16)
       (.op (SemTestsCompLit.litN ⟨[]⟩) cdTy [.val .void [⟨true, 0, 0, 16, true, false, false, .whole⟩]]) m' :=
   ⟨_, .litStore (c := .cplx .f64) (al := 8) rfl rfl rfl rfl rfl rfl
-    (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl rfl)
     SemTestsCompLit.slots_nil⟩
 
 /-- A compound literal's zero step over a complex subobject (the GNU

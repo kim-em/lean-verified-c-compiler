@@ -119,14 +119,14 @@ theorem copy_steps (m : Mem) (hp : m.blocks 0 = some pBlk) (hs : m.blocks 1 = so
   refine ⟨?_, ?_⟩
   · have := Red.loadAgg (X := X) (e := ubL) (cst := false) (fe := false) (rp := []) (ty := bTy) (p := .blk 0 0 .whole) (fp := [])
       (c := 0) (n := 1) (al := 1) rfl b_novol rfl rfl rfl
-      (.mk (.blk hp rfl .whole rfl (by decide) (aligned_one _ _)) hp) (fun _ _ ⟨_, hx, _⟩ => by cases hx)
+      (.mk (.blk hp rfl rfl (by decide) (aligned_one _ _)) hp) (fun _ _ ⟨_, hx, _⟩ => by cases hx)
     simpa [readUB, readFp, Mem.getBytes, pBlk, objN, Mem.commit] using this
   · have hst := Red.assignAgg (X := X) (l := outL) (r := .mk (.conv .lvalue ubL false false []) bTy .rvalue default)
       (ty := bTy) (p := .blk 1 0 .whole) (bs := [.frag (.blk 2 0 .whole) 0]) (bs' := [.frag (.blk 2 0 .whole) 0]) (f₁ := []) (f₂ := readFp)
       (c := 0) (n := 1) (al := 1) rfl b_novol rfl rfl rfl (VerifiedCC.C.SemTestsR1.noConflict_nil_left _)
       ⟨laidOut_flat rfl rfl, rfl, fun i _ _ h1 h2 => .inl ⟨by rw [h1] at h2; exact (Option.some.inj h2).symm,
         fun h => absurd h (b_nopad i)⟩⟩
-      (.mk (.blk hs rfl .whole rfl (by decide) (aligned_one _ _)) hs (by writable_bytes) rfl)
+      (.mk (.blk hs rfl rfl (by decide) (aligned_one _ _)) hs (by writable_bytes) rfl)
       (by
         intro t _ ⟨x, hx, hw, _⟩
         simp [readFp, aggTouches, aggBits] at hx

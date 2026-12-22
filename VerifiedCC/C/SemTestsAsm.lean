@@ -86,7 +86,7 @@ theorem revealMore_ty {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
     intro b blk hb
     obtain ⟨blk'', h1, h2⟩ := ih hb
     cases hr with
-    | @fresh b' _ _ _ hb' =>
+    | @fresh b' _ _ _ _ hb' =>
       by_cases hbb : b = b'
       · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at h1; subst h1; exact ⟨_, hb', h2⟩
       · exact ⟨blk'', by simpa [Mem.update, hbb] using h1, h2⟩
@@ -129,14 +129,14 @@ theorem placed {m : Mem} {b : BlockId} {bk : Block} {a : Nat} {pl : BlockId → 
 
 theorem aligned {m : Mem} {b : BlockId} {bk : Block} {a al : Nat} (hb : m.blocks b = some bk) (ha : bk.addr = some a)
     (hal : a % al = 0) : m.Aligned (.blk b 0 .whole) al := fun _ hc => by
-  simp only [Mem.locOf, placed hb ha hc.1]; exact hal
+  simp only [Mem.locOf, Ptr.loc, placed hb ha hc.1]; exact hal
 
 theorem exposeInts (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.map .int) m
   | [] => .nil
   | _ :: l => .other (fun _ _ h => by cases h) (exposeInts m l)
 
-theorem resolveX : (mem).Resolve (.blk 0 0 .whole) 4 4 0 0 := .blk rfl rfl .whole rfl (by decide) (aligned rfl rfl (by decide))
-theorem resolveY : (mem).Resolve (.blk 1 0 .whole) 4 4 1 0 := .blk rfl rfl .whole rfl (by decide) (aligned rfl rfl (by decide))
+theorem resolveX : (mem).Resolve (.blk 0 0 .whole) 4 4 0 0 := .blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))
+theorem resolveY : (mem).Resolve (.blk 1 0 .whole) 4 4 1 0 := .blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))
 
 /-- Every block of `mem` is placed. -/
 theorem mem_placed (x : Bool) (kd : BlockKind) : (mem x kd).AllPlaced := by
@@ -650,7 +650,7 @@ theorem asm_readonly_output_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
     | inMem h => exact absurd h (by decide)
 
 theorem resolveRO : (mem true (.object false)).Resolve (.blk 0 0 .whole) 4 4 0 0 :=
-  .blk rfl rfl .whole rfl (by decide) (aligned rfl rfl (by decide))
+  .blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))
 
 /-- **A read-only register output is undefined when it is stored**, not
 before (C11 6.7.3p6: the modification is undefined): `asm ("" :
@@ -945,7 +945,7 @@ theorem overlap_refused {m₀ : Mem} {items : List AsmItem} (hrm : Mem.RevealMor
     (h1 : items[1]? = some { output := true, rw := false, reg := true, ty := intTy, res := .loc (.blk 0 0 .whole) [], repr := false }) :
     False := by
   have hb0 := revealMore_keep hrm (b := 0) rfl rfl
-  have hr0 : Mem.Resolve m₀ (.blk 0 0 .whole) 4 4 0 0 := .blk hb0 rfl .whole rfl (by decide) (aligned hb0 rfl (by decide))
+  have hr0 : Mem.Resolve m₀ (.blk 0 0 .whole) 4 4 0 0 := .blk hb0 rfl rfl (by decide) (aligned hb0 rfl (by decide))
   have := hd 0 1 _ _ (.blk 0 0 .whole) [] (.blk 0 0 .whole) [] _ _ _ _ 0 0 0 0 (by decide) h0 h1 rfl rfl rfl rfl rfl rfl hr0 hr0
   simp [Chunk.size] at this; exact absurd this (by decide)
 
@@ -1391,7 +1391,7 @@ theorem asm_pre_placement_operand_enter (log : List Event) (k : Cont) (a : Act) 
   ⟨_, .asmEnter (rs := [.loc (.blk 0 0 .whole) []]) (xs := [[]]) (ws := []) rfl rfl (inMemOK _)
     (.step (.fresh rfl rfl rfl pmem_valid) .refl) (pmem_placed _)
     (.inMem (p := .blk 0 0 .whole) (fp := []) (n := 4) (al := 4) (b := 0) (off := 0) (base := 0x1008) rfl rfl rfl rfl
-      (.blk rfl rfl .whole rfl (by decide) (aligned rfl rfl (by decide))) (.mk (.known rfl rfl rfl) rfl) .nil)
+      (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) (.mk (.known rfl rfl rfl) rfl) .nil)
     (nc_reads (by simp [asmFootprints, asmItems, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, mkInfo])) ⟨_, rfl, rfl⟩⟩
 
@@ -1514,7 +1514,7 @@ theorem asm_frag_read_exposes :
       (m'.blocks 1).map (fun b => (b.exposed, b.shared)) = some (true, false) :=
   ⟨_, .read (b := 0) (base := 16) (.inl ⟨_, List.mem_singleton_self _, rfl, nofun, rfl, rfl, rfl, by decide, by decide⟩)
     (.fragLive (by simp [Mem.LivePtr, Mem.isAlive, fmem, blkAt, Mem.norm])
-      (.blk rfl (by decide) .whole (.mk (.known rfl rfl rfl) rfl)) .nil)
+      (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil)
     (.inl (by decide)) .none .nil, by decide⟩
 
 /-- **With `"memory"`, reading a pointer's byte shares its pointee**:
@@ -1526,7 +1526,7 @@ theorem asm_frag_read_shares :
   refine ⟨_, .read (b := 0) (base := 16)
     (.inl ⟨_, List.mem_singleton_self _, rfl, nofun, rfl, rfl, rfl, by decide, by decide⟩)
     (.fragLive (by simp [Mem.LivePtr, Mem.isAlive, fmem, blkAt, Mem.norm])
-      (.blk rfl (by decide) .whole (.mk (.known rfl rfl rfl) rfl)) .nil)
+      (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil)
     (.inl (by decide))
     (.memory (.step (.mk (b := 1) ?_ rfl rfl (.mk (.known rfl rfl rfl) rfl)) (.done ?_)))
     (.write (b := 1) (base := 32) (.inr ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, fun _ => (by writable_bytes)⟩) .nil)⟩
@@ -1584,7 +1584,7 @@ theorem revealMore_alive {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
   | dead hr _ ih =>
     intro b blk hb
     cases hr with
-    | @fresh b' _ _ _ hb' =>
+    | @fresh b' _ _ _ _ hb' =>
       by_cases hbb : b = b'
       · subst hbb; rw [hb] at hb'; cases hb'
         have h1 := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
@@ -1789,7 +1789,7 @@ theorem amem_placed : amem.AllPlaced := by
 
 /-- The operand designates `y`: a 4-byte access cannot be one past `x`. -/
 theorem resolveAmb : amem.Resolve (amem.norm (.amb 0 1 0 .whole)) 4 4 1 0 :=
-  show amem.Resolve (.amb 0 1 0 .whole) 4 4 1 0 from .amb rfl rfl rfl .whole (by decide) (aligned rfl rfl (by decide))
+  show amem.Resolve (.amb 0 1 0 .whole) 4 4 1 0 from .amb rfl rfl rfl (by decide) (aligned rfl rfl (by decide))
 
 /-- **A memory input resolves an ambiguous pointer**: `"m"(*p)` with `p`
 both one past `x` and at `y` passes `y`'s address (20), and the choice
@@ -1881,7 +1881,7 @@ theorem asm_dead_out_not_shared (log : List Event) (k : Cont) (a : Act) :
       exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩)
     .refl kmem_placed
     (.outMem (p := .blk 0 0 .whole) (fp := []) (n := 8) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl rfl rfl rfl
-      (.blk rfl rfl .whole rfl (by decide) (aligned rfl rfl (by decide))) rfl (by writable_bytes) (.mk (.known rfl rfl rfl) rfl) .nil)
+      (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) rfl (by writable_bytes) (.mk (.known rfl rfl rfl) rfl) .nil)
     (nc_reads (by simp [asmFootprints, asmItems, memOutMemInfo, mkInfo, RExpr.touched])) disj_nil
     (share_mem (by simp [asmMemory, memOutMemInfo, mkInfo])
       (.step (.mk (b := 0) ?_ rfl rfl (.mk (.known rfl rfl rfl) rfl)) (.done ?_))) trivial, by decide⟩
@@ -1926,7 +1926,7 @@ theorem asm_two_outputs (log : List Event) (k : Cont) (a : Act) :
     (share_none (by simp [asmMemory, xyInfo, mkInfo])) trivial⟩,
     ⟨_, .asmRet trivial .nil (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) .nil))
       (.cons rfl (.mk resolveX rfl (by writable_bytes) rfl) (.cons (b := 1) (off := 0) rfl
-        (.mk (blk := blkAt 32 (intBytes 5)) (.blk rfl rfl .whole rfl (by decide) (aligned rfl rfl (by decide))) rfl (by writable_bytes) rfl)
+        (.mk (blk := blkAt 32 (intBytes 5)) (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) rfl (by writable_bytes) rfl)
         .nil)), by decide, by decide⟩⟩
   · intro i j t u hij hi hj
     match i, j, hi, hj with
@@ -2031,7 +2031,7 @@ theorem asm_struct_mem_in (log : List Event) (k : Cont) (fn : FunctionDecl) (bod
         fun _ => ⟨⟨_, rfl, show 0 < 8 by decide⟩, rfl⟩⟩)
     .refl smem_placed
     (.inMem (p := .blk 0 0 .whole) (fp := []) (n := 8) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl rfl rfl
-      (.blk rfl rfl .whole rfl (by decide) (aligned rfl rfl (by decide))) (.mk (.known rfl rfl rfl) rfl) .nil)
+      (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) (.mk (.known rfl rfl rfl) rfl) .nil)
     (nc_reads (by simp [asmFootprints, asmItems, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, mkInfo])) trivial⟩
 

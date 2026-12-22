@@ -155,26 +155,26 @@ abbrev CharTo (q : QualType) (a : Nat) (m' : Mem) (v : Val) : Prop :=
 /-! ### Structures, unions, arrays of them, enumerated types -/
 
 theorem struct_conv_ok : CharTo sQT 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
-  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
+  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))
 
 theorem struct_conv_ub (m' : Mem) (v : Val) : ¬ CharTo sQT 2 m' v := by no_conv
 
 /-- `struct A16` asks its table entry's alignment, 16, not its member's. -/
 theorem aligned_struct_conv (m' : Mem) (v : Val) :
     ¬ CharTo a16SQT 8 m' v ∧ CharTo a16SQT 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
-  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))⟩
 
 /-- `struct S2` asks its alignment, 4, not its size, 8. -/
 theorem struct_size_conv_ok : CharTo s2QT 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
-  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
+  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))
 
 /-- A null pointer converts to a null pointer of any pointer type (C17
 6.3.2.3p4): address 0 is aligned for everything. -/
 theorem null_conv_ok : CharTo sQT 0 Mem.empty.bumpAmb (.ptr (.addr 0)) :=
-  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
+  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))
 
 theorem union_conv_ok : CharTo uQT 8 Mem.empty.bumpAmb (.ptr (.addr 8)) :=
-  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
+  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))
 
 theorem union_conv_ub (m' : Mem) (v : Val) : ¬ CharTo uQT 4 m' v := by no_conv
 
@@ -186,8 +186,8 @@ theorem struct_arr_conv_ub (m' : Mem) (v : Val) :
 theorem struct_arr_conv_ok :
     CharTo (.mk (.array sQT (.fixed 2)) {} none) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) ∧
       CharTo (.mk (.array (.mk (.array sQT (.fixed 2)) {} none) .incomplete) {} none) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
-  ⟨.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide)),
-   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+  ⟨.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide)),
+   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))⟩
 
 /-- `struct S (*)[][2]`, `struct S (*)[n][2]`: the innermost element's,
 through an unknown and a run-time length. -/
@@ -201,16 +201,16 @@ typedef's alignment, 32, at a fixed length, so 16 does not do. -/
 def rowA : QualType := .mk (.array intTy (.fixed 8)) { align := 32 } none
 theorem aligned_rows_conv (m' : Mem) (v : Val) : ¬ CharTo (.mk (.array rowA (.fixed 2)) {} none) 16 m' v ∧
     CharTo (.mk (.array rowA (.fixed 2)) {} none) 32 Mem.empty.bumpAmb (.ptr (.addr 32)) :=
-  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))⟩
 
 theorem enum_conv_ok : CharTo eQT 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
-  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
+  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))
 
 theorem enum_conv_ub (m' : Mem) (v : Val) : ¬ CharTo eQT 2 m' v := by no_conv
 
 /-- `enum F` asks its compatible type's alignment, 8. -/
 theorem enum_wide_conv (m' : Mem) (v : Val) : ¬ CharTo fQT 4 m' v ∧ CharTo fQT 8 Mem.empty.bumpAmb (.ptr (.addr 8)) :=
-  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))⟩
 
 /-! ### Types laid out only by the frontend: an atomic structure, `_Complex long double` -/
 
@@ -218,12 +218,12 @@ theorem enum_wide_conv (m' : Mem) (v : Val) : ¬ CharTo fQT 4 m' v ∧ CharTo fQ
 differ from `struct S2`'s 4). -/
 def atS2 : QualType := .mk (.atomic (.composite 3) 8 8) {} none
 theorem atomic_struct_conv (m' : Mem) (v : Val) : ¬ CharTo atS2 4 m' v ∧ CharTo atS2 8 Mem.empty.bumpAmb (.ptr (.addr 8)) :=
-  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))⟩
 
 /-- `_Complex long double`: 16. -/
 def cldQT : QualType := .mk (.complex .longDouble) {} none
 theorem complex_ld_conv (m' : Mem) (v : Val) : ¬ CharTo cldQT 8 m' v ∧ CharTo cldQT 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
-  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))⟩
 
 /-! ### An `aligned` typedef (#418) -/
 
@@ -231,14 +231,14 @@ theorem aligned_typedef_conv_ub (m' : Mem) (v : Val) : ¬ CharTo a16QT 4 m' v �
   ⟨by no_conv, by no_conv⟩
 
 theorem aligned_typedef_conv_ok : CharTo a16QT 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
-  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
+  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))
 
 /-- `typedef int A4[4] __attribute__((aligned(32)))` as the immediate
 pointee: a fixed array keeps its outer `Quals.align` (32, above `int`'s 4). -/
 def a32ArrQT : QualType := .mk (.array intTy (.fixed 4)) { align := 32 } none
 theorem aligned_arr_conv (m' : Mem) (v : Val) :
     ¬ CharTo a32ArrQT 16 m' v ∧ CharTo a32ArrQT 32 Mem.empty.bumpAmb (.ptr (.addr 32)) :=
-  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))⟩
 
 /-- `int * __attribute__((aligned(16)))`, the pointee of `(int *
 __attribute__((aligned(16))) *)p`: an `aligned` pointer declarator keeps
@@ -246,7 +246,7 @@ __attribute__((aligned(16))) *)p`: an `aligned` pointer declarator keeps
 def a16PQT : QualType := .mk (.pointer intTy) { align := 16 } none
 theorem aligned_ptr_conv (m' : Mem) (v : Val) :
     ¬ CharTo a16PQT 8 m' v ∧ CharTo a16PQT 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
-  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))⟩
 
 /-- From `void *` the `aligned(16)` typedef's alignment is not checked
 either (`fromVoidPtr` comes first): `(A *)v` at address 4 converts. -/
@@ -268,17 +268,17 @@ element's alignment too. -/
 theorem vla_unspec_conv (m' : Mem) (v : Val) :
     ¬ CharTo (.mk (.array sQT .unspecified) {} none) 2 m' v ∧
       CharTo (.mk (.array sQT .unspecified) {} none) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
-  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))⟩
 
 /-- ... and no more: the element's own alignment does, whatever the length. -/
 theorem vla_conv_ok :
     CharTo (vla sQT) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) ∧ CharTo (vla eQT) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) ∧
       CharTo (vla uQT) 8 Mem.empty.bumpAmb (.ptr (.addr 8)) ∧
       CharTo (vla (.mk (.array sQT (.fixed 2)) {} none)) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
-  ⟨.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide)),
-   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide)),
-   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide)),
-   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+  ⟨.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide)),
+   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide)),
+   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide)),
+   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))⟩
 
 /-! ### An incomplete structure -/
 
@@ -289,7 +289,7 @@ completion; where another unit completes the tag compatibly with an
 alignment above 1 (C17 6.2.7p1), 6.3.2.3p7 asks that alignment, and the
 model is more defined (the two-unit case: `incomplete_linked_conv`). -/
 theorem incomplete_conv_ok : CharTo iQT 1 Mem.empty.bumpAmb (.ptr (.addr 1)) :=
-  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
+  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))
 
 /-- An incomplete pointee that keeps `Quals.align := 16` (an AST case: the
 pinned frontend refuses an `aligned` typedef of an incomplete type) asks
@@ -297,7 +297,7 @@ pinned frontend refuses an `aligned` typedef of an incomplete type) asks
 theorem incomplete_aligned_conv (m' : Mem) (v : Val) :
     ¬ CharTo (.mk (.composite 2) { align := 16 } none) 8 m' v ∧
       CharTo (.mk (.composite 2) { align := 16 } none) 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
-  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))⟩
 
 /-! ### The exemptions come first -/
 
@@ -387,7 +387,7 @@ theorem red_revealed_conv_step :
     simp only [Mem.norm]
     intro pl hc
     have h := (hc.1.1 0 _ rfl).2.2.2 4096 rfl
-    simp only [Mem.locOf, h]
+    simp only [Mem.locOf, Ptr.loc, h]
     decide))))
 
 /-- Revealing more addresses keeps a revealed block. -/
@@ -427,7 +427,7 @@ theorem red_revealed_conv_defined (m : Mem) (hm : m.blocks 0 = some (blk0 (SemTe
       simp only [Mem.norm]
       intro pl hc
       have h := (hc.1.1 0 _ (revealed_keep hm₁ hm rfl)).2.2.2 4096 rfl
-      simp only [Mem.locOf, h]
+      simp only [Mem.locOf, Ptr.loc, h]
       decide))))⟩
   rintro (⟨_, hno⟩ | hub)
   · exact hno (hstep _ .refl)
@@ -457,7 +457,7 @@ it steps at address 2, where unit 1's has none. -/
 def ctxDecoy : Ctx := ⟨LCA, Act.start 0 default default⟩
 
 theorem red_decoy_conv_step : Red ctxDecoy (castS 2) Mem.empty.bumpAmb (.val (.ptr (.addr 2)) []) Mem.empty.bumpAmb :=
-  .conv (.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide)))
+  .conv (.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide)))
 
 /-- `(enum E *)p` for a `char *p` at address 4: in unit 1 (`enum E`,
 alignment 4) it steps; in unit 0, the decoy, whose enumeration entry 0
@@ -469,7 +469,7 @@ def castE (a : Nat) : RExpr :=
 theorem red_enum_unit :
     Red ctxCA (castE 4) Mem.empty.bumpAmb (.val (.ptr (.addr 4)) []) Mem.empty.bumpAmb ∧
       ¬ ∃ r' m', Red ctxDecoy (castE 4) Mem.empty.bumpAmb r' m' := by
-  refine ⟨.conv (.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))), ?_⟩
+  refine ⟨.conv (.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))), ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -559,7 +559,7 @@ def LInc : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.bas
 theorem incomplete_linked_conv :
     Red ⟨LInc, Act.start 0 default default⟩ (castS 2) Mem.empty.bumpAmb (.val (.ptr (.addr 2)) []) Mem.empty.bumpAmb ∧
       ¬ ∃ r' m', Red ⟨LInc, Act.start 1 default default⟩ (castS 2) Mem.empty.bumpAmb r' m' := by
-  refine ⟨.conv (.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))), ?_⟩
+  refine ⟨.conv (.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf, Ptr.loc]; decide))), ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)

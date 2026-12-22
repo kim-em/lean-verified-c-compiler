@@ -231,7 +231,7 @@ theorem revealMore_full {m₀ : Mem} : Mem.RevealMore mFullR m₀ → m₀ = mFu
   | dead hr _ ih =>
     intro he; subst he; apply ih
     cases hr with
-    | @fresh b _ _ _ hb hal _ _ =>
+    | @fresh b _ _ _ _ hb hal _ _ =>
       rcases b with _ | _ | b <;> simp [mFullR] at hb <;> subst hb <;> simp [fullBlk, oneBlk] at hal
     | _ => rfl
 
@@ -333,7 +333,7 @@ theorem mSh_no_reveal : ¬ ∃ m' a, mSh.Reveal 2 m' a := by
 
 /-- The object is reachable through the pointer stored whole in `ptrSh`. -/
 theorem mSh_reach (roots : List Val) : mSh.Reachable roots 2 :=
-  ⟨⟨oneBlk, rfl, rfl⟩, .inr (.inr ⟨1, ptrSh, 0, rfl, rfl, rfl, by decide, ⟨.blk 2 0 .whole, by decide, .inl ⟨0, rfl⟩⟩⟩)⟩
+  ⟨⟨oneBlk, rfl, rfl⟩, .inr (.inr ⟨1, ptrSh, 0, rfl, rfl, rfl, by decide, ⟨.blk 2 0 .whole, by decide, .inl ⟨0, _, rfl⟩⟩⟩)⟩
 
 /-- So what the environment can reach cannot all be shared. -/
 theorem mSh_no_closure (roots : List Val) : ¬ ∃ m₃, mSh.ExposeClosure roots m₃ := by
@@ -409,7 +409,7 @@ theorem mFr_may_read (v : BitVec 8) : Mem.ByteMayRead mFr (.frag (.blk 2 0 .whol
   · rcases hp with ⟨_, hp⟩ | ⟨_, _, hp⟩ <;> simp [Mem.norm] at hp
     obtain ⟨rfl, -⟩ := hp; simp [mFr] at hb; subst hb; simp [oneBlk, Mem.addrBound]; omega
   · apply BitVec.eq_of_toNat_eq
-    simp only [Mem.norm, locOf, Nat.add_zero]
+    simp only [Mem.norm, Ptr.loc, locOf, Nat.add_zero]
     rw [byte0_toNat]
     simp only [show (2 : BlockId) ≠ 0 by decide, show (2 : BlockId) ≠ 1 by decide, ite_false]
     omega
@@ -419,7 +419,7 @@ comparison on a block other than the fragment's. -/
 def mFrU : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some oneBlk
       else if b = 3 then some oneBlk else none, next := 4, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none,
-    ambRep := id, vaLive := fun _ _ => false, constraints := [⟨.blk 3 0 .whole, .addr (BitVec.ofNat 64 (2 ^ 48)), true⟩] }
+    ambRep := id, vaLive := fun _ _ => false, constraints := [⟨.blk 3 0, .addr (BitVec.ofNat 64 (2 ^ 48)), true⟩] }
 
 /-- See `Mem.ByteMayRead` (mutant `rf-bytemayread-own`). -/
 theorem mFrU_may_read (v : BitVec 8) : Mem.ByteMayRead mFrU (.frag (.blk 2 0 .whole) 0) v := by
@@ -432,20 +432,20 @@ theorem mFrU_may_read (v : BitVec 8) : Mem.ByteMayRead mFrU (.frag (.blk 2 0 .wh
   · rcases hp with ⟨_, hp⟩ | ⟨_, _, hp⟩ <;> simp [Mem.norm] at hp
     obtain ⟨rfl, -⟩ := hp; simp [mFrU] at hb; subst hb; simp [oneBlk, Mem.addrBound]; omega
   · apply BitVec.eq_of_toNat_eq
-    simp only [Mem.norm, locOf, Nat.add_zero]
+    simp only [Mem.norm, Ptr.loc, locOf, Nat.add_zero]
     rw [byte0_toNat]
     simp only [show (2 : BlockId) ≠ 0 by decide, show (2 : BlockId) ≠ 1 by decide, ite_false, ite_true]
     omega
 
 /-- `mFr` with a recorded comparison of block 2's start with `2 ^ 48 + 5`. -/
-def mFrC : Mem := { mFr with constraints := [⟨.blk 2 0 .whole, .addr (BitVec.ofNat 64 (2 ^ 48 + 5)), true⟩] }
+def mFrC : Mem := { mFr with constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 (2 ^ 48 + 5)), true⟩] }
 
 /-- See `Mem.ByteMayRead` and `mFrC_no_read`. -/
 theorem mFrC_split :
-    (∃ pl, Mem.Consistent mFrC pl ∧ (bytesOfInt 8 (locOf pl (mFrC.norm (.blk 2 0 .whole)))).getD 0 0 = 5) ∧
+    (∃ pl, Mem.Consistent mFrC pl ∧ (bytesOfInt 8 (locOf pl (mFrC.norm (.blk 2 0 .whole)).loc)).getD 0 0 = 5) ∧
     ∃ pl, (∀ b blk, mFrC.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧
       pl b + blk.size ≤ Mem.addrBound ∧ ∀ a, blk.addr = some a → pl b = a) ∧
-      (bytesOfInt 8 (locOf pl (mFrC.norm (.blk 2 0 .whole)))).getD 0 0 = 5 := by
+      (bytesOfInt 8 (locOf pl (mFrC.norm (.blk 2 0 .whole)).loc)).getD 0 0 = 5 := by
   refine ⟨⟨fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else 2 ^ 48 + 5,
     ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩, ?_⟩,
     fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else 256 + 5, fun b blk hb => ?_, ?_⟩
@@ -455,12 +455,12 @@ theorem mFrC_split :
       subst hb hb' <;> simp [bigSh, fragSh, ptrSh, oneBlk, Mem.addrBound]
   · simp [mFrC] at hc; subst hc; simp [locOf]
   · apply BitVec.eq_of_toNat_eq
-    simp only [Mem.norm, locOf, Nat.add_zero]
+    simp only [Mem.norm, Ptr.loc, locOf, Nat.add_zero]
     rw [byte0_toNat]; simp
   · rcases b with _ | _ | _ | b <;> simp [mFrC, mFr] at hb <;> subst hb <;>
       simp [bigSh, fragSh, ptrSh, oneBlk, Mem.addrBound]
   · apply BitVec.eq_of_toNat_eq
-    simp only [Mem.norm, locOf, Nat.add_zero]
+    simp only [Mem.norm, Ptr.loc, locOf, Nat.add_zero]
     rw [byte0_toNat]; simp
 
 /-- **No `Mem.ByteMayRead` against `mFrC`'s comparison** (mutant
@@ -468,7 +468,7 @@ theorem mFrC_split :
 theorem mFrC_no_read : ¬ Mem.ByteMayRead mFrC (.frag (.blk 2 0 .whole) 0) 5 := by
   rintro ⟨pl, -, hc, hown, -⟩
   have h := hc _ (List.mem_singleton_self _)
-  have h2 := hown 2 oneBlk rfl (.inl ⟨0, rfl⟩)
+  have h2 := hown 2 oneBlk rfl (.inl ⟨0, _, rfl⟩)
   simp [locOf] at h
   simp [oneBlk, Mem.addrBound] at h2
   omega
@@ -477,9 +477,9 @@ theorem mFrC_no_read : ¬ Mem.ByteMayRead mFrC (.frag (.blk 2 0 .whole) 0) 5 := 
 `rf-bytemayread-bound`). -/
 theorem mFr_no_read_high : ¬ Mem.ByteMayRead mFr (.frag (.blk 2 0 .whole) 6) 1 := by
   rintro ⟨pl, -, -, hown, hv⟩
-  have h2 := hown 2 oneBlk rfl (.inl ⟨0, rfl⟩)
+  have h2 := hown 2 oneBlk rfl (.inl ⟨0, _, rfl⟩)
   have hv' := congrArg BitVec.toNat hv
-  simp only [Mem.norm, locOf, Nat.add_zero] at hv'
+  simp only [Mem.norm, Ptr.loc, locOf, Nat.add_zero] at hv'
   simp [oneBlk, Mem.addrBound] at h2
   simp [bytesOfInt] at hv'
   omega
@@ -491,7 +491,7 @@ block below the bound gives for a fragment is one `Mem.ByteMayRead`
 allows. -/
 theorem byteMayRead_of_bounded {m : Mem} {pl : BlockId → Nat} (hc : Mem.Consistent m pl)
     (hb : Mem.Bounded m pl) : ∀ p (i : Nat),
-    Mem.ByteMayRead m (.frag p i) ((bytesOfInt 8 (locOf pl (m.norm p))).getD i 0) :=
+    Mem.ByteMayRead m (.frag p i) ((bytesOfInt 8 (locOf pl (m.norm p).loc)).getD i 0) :=
   fun _ _ => ⟨pl, fun b blk h => hc.1 b blk h, hc.2.2, fun b blk h _ => hb b blk h, rfl⟩
 
 /-- **Soundness** (see `Mem.ByteMayRead`). -/
@@ -501,8 +501,8 @@ theorem byteMayRead_sound {m : Mem} {p : Ptr} {i : Nat} {v : BitVec 8}
         ∀ a, blk.addr = some a → pl b = a) ∧
       (∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) ∧
       (∀ b blk, m.blocks b = some blk →
-        ((∃ off, m.norm p = .blk b off .whole) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j .whole) → pl b + blk.size ≤ Mem.addrBound) ∧
-      (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v := h
+        ((∃ off s, m.norm p = .blk b off s) ∨ ∃ b₁ j s, m.norm p = .amb b₁ b j s) → pl b + blk.size ≤ Mem.addrBound) ∧
+      (bytesOfInt 8 (locOf pl (m.norm p).loc)).getD i 0 = v := h
 
 /-- **Coverage** (see `Mem.ByteMayRead`, `Mem.EnvOps` and
 `Mem.EnvPlaceFail`). -/
@@ -517,8 +517,8 @@ theorem read_frag_covered {A : Nat → Prop} {m : Mem} {a : Nat} {b : BlockId} {
           ∀ a, blk.addr = some a → pl b = a) ∧
         (∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) ∧
         (∀ b blk, m.blocks b = some blk →
-          ((∃ off, m.norm p = .blk b off .whole) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j .whole) → pl b + blk.size ≤ Mem.addrBound) ∧
-        (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v)) :
+          ((∃ off s, m.norm p = .blk b off s) ∨ ∃ b₁ j s, m.norm p = .amb b₁ b j s) → pl b + blk.size ≤ Mem.addrBound) ∧
+        (bytesOfInt 8 (locOf pl (m.norm p).loc)).getD i 0 = v)) :
     (∃ m', m.EnvOps A [.read a v] m') ∨ m.EnvPlaceFail A [.read a v] := by
   rcases hv with ⟨m₁, hex, hby⟩ | ⟨hno, hmay⟩
   · rw [← hc] at hex hby
@@ -537,8 +537,8 @@ abbrev FragPlaced (m : Mem) (p : Ptr) (i : Nat) (v : BitVec 8) : Prop :=
       ∀ a, blk.addr = some a → pl b = a) ∧
     (∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) ∧
     (∀ b blk, m.blocks b = some blk →
-      ((∃ off, m.norm p = .blk b off .whole) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j .whole) → pl b + blk.size ≤ Mem.addrBound) ∧
-    (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
+      ((∃ off s, m.norm p = .blk b off s) ∨ ∃ b₁ j s, m.norm p = .amb b₁ b j s) → pl b + blk.size ≤ Mem.addrBound) ∧
+    (bytesOfInt 8 (locOf pl (m.norm p).loc)).getD i 0 = v
 
 /-- See `read_frag_classified`. -/
 abbrev FragReadable (m : Mem) (p : Ptr) (i : Nat) (v : BitVec 8) : Prop :=
@@ -761,7 +761,7 @@ theorem rcBad_no_closure {m m₃ : Mem} (h : RcBad m) (hc : m.ExposeClosure [] m
     · have := hd 2 _ ⟨⟨_, h2, rfl⟩, .inl ⟨_, h2, rfl⟩⟩ h2
       cases this
     · have := hd 3 _ ⟨⟨_, h3, rfl⟩, .inr (.inr ⟨2, _, 0, h2, rfl, rfl, by decide,
-        ⟨.blk 3 0 .whole, by decide, .inl ⟨0, rfl⟩⟩⟩)⟩ h3
+        ⟨.blk 3 0 .whole, by decide, .inl ⟨0, _, rfl⟩⟩⟩)⟩ h3
       simp [rcY] at this
   | step hs _ ih => intro h; exact ih (rcBad_step h hs)
 
@@ -771,7 +771,7 @@ def mRcX : Mem :=
 
 theorem rc_expose_ok : Mem.ExposeFrags mRc [.frag (.blk 2 0 .whole) 0] mRcX :=
   .fragLive ⟨rcX, rfl, rfl⟩
-    (.blk rfl (by decide) .whole (.mk (blk := { rcX with addr := some 8 }) (.fresh rfl rfl rfl rc_valid8) (by simp [Mem.update])))
+    (.blk rfl (by decide) (.mk (blk := { rcX with addr := some 8 }) (.fresh rfl rfl rfl rc_valid8) (by simp [Mem.update])))
     .nil
 
 theorem rcBad_mRcX : RcBad mRcX :=
@@ -785,7 +785,7 @@ theorem rc_expose {m₁ : Mem} (h : Mem.ExposeFrags mRc [.frag (.blk 2 0 .whole)
   | fragLive _ hp hrest =>
     simp only [Mem.norm] at hp
     cases hp with
-    | @blk _ _ _ a _ hb _ he =>
+    | @blk _ _ _ _ a _ hb _ he =>
       simp [mRc] at hb; subst hb
       cases he with
       | mk hr hb' =>
@@ -958,7 +958,7 @@ theorem env_read_expose_wrong_byte (log : List Event) (c : ExprCont) (k : Cont) 
       obtain ⟨pl, hpl, -, -, hv⟩ := hmay
       have h2 := (hpl 2 alBlk rfl).1
       have hv' := congrArg BitVec.toNat hv
-      simp only [Mem.norm, locOf, Nat.add_zero] at hv'
+      simp only [Mem.norm, Ptr.loc, locOf, Nat.add_zero] at hv'
       rw [byte0_toNat] at hv'
       simp [alBlk] at h2 hv'
       omega
@@ -1098,11 +1098,11 @@ theorem chBad_no_closure {m m₃ : Mem} (h : ChBad m) (hc : m.ExposeClosure [vCh
     intro h
     obtain ⟨-, -, ⟨e, s, h2⟩, h3, -, -⟩ := h
     cases s
-    · have := hd 2 _ ⟨⟨_, h2, rfl⟩, .inr (.inl ⟨vCh, List.mem_singleton_self _, .inl ⟨0, rfl⟩⟩)⟩ h2
+    · have := hd 2 _ ⟨⟨_, h2, rfl⟩, .inr (.inl ⟨vCh, List.mem_singleton_self _, .inl ⟨0, _, rfl⟩⟩)⟩ h2
       cases this
     · cases e <;>
       · have := hd 3 _ ⟨⟨_, h3, rfl⟩, .inr (.inr ⟨2, _, 0, h2, rfl, rfl, by decide,
-          ⟨.blk 3 0 .whole, by decide, .inl ⟨0, rfl⟩⟩⟩)⟩ h3
+          ⟨.blk 3 0 .whole, by decide, .inl ⟨0, _, rfl⟩⟩⟩)⟩ h3
         simp [chY] at this
   | step hs _ ih => intro h; exact ih (chBad_step h hs)
 
@@ -1114,7 +1114,7 @@ def chExposed (a : Nat) : Mem :=
 theorem ch_toAbi (a : Nat) (hv : mCh.ValidAddr 2 chX a) :
     ToAbiRet SemTests.L2 (SemTests.L2.comps actP.unit) (SemTests.L2.enums actP.unit) mCh
       actP.fn.type.ret.ty.nonAtomic vCh (chExposed a) (some (.mk 64 (BitVec.ofNat 64 (a + 0)))) :=
-  .val (.ptr ⟨chX, rfl, rfl⟩ (.blk rfl (by decide) .whole (.mk (blk := { chX with addr := some a }) (.fresh rfl rfl rfl hv) (by simp [Mem.update]))))
+  .val (.ptr ⟨chX, rfl, rfl⟩ (.blk rfl (by decide) (.mk (blk := { chX with addr := some a }) (.fresh rfl rfl rfl hv) (by simp [Mem.update]))))
 
 /-- **Returning `&x` from `mCh` is not `.wrong`, and is a step** (see
 `Step.retOutShareUB`; mutant `rf-retoutshare-demonic`). -/
@@ -1137,10 +1137,10 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
   have hr8 := ch_toAbi 8 (hv 8 (.inl rfl))
   -- The closure after `x` went to 8: share `x`, then `y` at 16.
   have hcl : ∃ m₃, (chExposed 8).ExposeClosure [vCh] m₃ := by
-    refine ⟨_, .step (.mk (b := 2) ⟨⟨_, rfl, rfl⟩, .inr (.inl ⟨vCh, List.mem_singleton_self _, .inl ⟨0, rfl⟩⟩)⟩ rfl rfl
+    refine ⟨_, .step (.mk (b := 2) ⟨⟨_, rfl, rfl⟩, .inr (.inl ⟨vCh, List.mem_singleton_self _, .inl ⟨0, _, rfl⟩⟩)⟩ rfl rfl
       (.mk (.known rfl rfl rfl) rfl)) (.step (.mk (b := 3) (blk := chY) ?_ rfl rfl
       (.mk (blk := { chY with addr := some 16 }) (.fresh (blk := chY) (a := 16) rfl rfl rfl ?_) rfl)) (.done ?_))⟩
-    · exact ⟨⟨_, rfl, rfl⟩, .inr (.inr ⟨2, _, 0, rfl, rfl, rfl, by decide, ⟨.blk 3 0 .whole, by decide, .inl ⟨0, rfl⟩⟩⟩)⟩
+    · exact ⟨⟨_, rfl, rfl⟩, .inr (.inr ⟨2, _, 0, rfl, rfl, rfl, by decide, ⟨.blk 3 0 .whole, by decide, .inl ⟨0, _, rfl⟩⟩⟩)⟩
     · refine ⟨by decide, by decide, by simp [chY, Mem.addrBound], fun b' blk' a' hne hb' ha' _ => ?_,
         plCh, hP (by simp [chExposed, Mem.update, mCh]) (by simp [chExposed, Mem.update, mCh]) ?_, rfl⟩
       · rcases b' with _ | _ | _ | _ | _ | b' <;> simp [chExposed, Mem.update, mCh] at hb' hne <;> subst hb' <;>

@@ -51,7 +51,7 @@ theorem undefs_exposeFrags (m : Mem) :
 theorem long_load_mixed :
     lMem.Load (.int 8 true) 1 (.blk 0 0 .whole) 0 0 lMem
       (.mixed [.undef, .undef, .undef, .undef, .undef, .undef, .undef, .undef]) :=
-  .mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+  .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
     (.indet (by simp) (by simp) (undefs_exposeFrags _) rfl)
 
 theorem pick8_bytes (a b c d e f g h : BitVec 8) :
@@ -64,7 +64,7 @@ theorem long_read_picks (a b c d e f g h : BitVec 8) :
     lMem.LoadV (.int 8 true) 1 (.blk 0 0 .whole) 0 0 (pick8Mem [a, b, c, d, e, f, g, h])
       (.int (intOfBytes true [a, b, c, d, e, f, g, h])) :=
   .wide (xs := [a, b, c, d, e, f, g, h]) rfl long_load_mixed rfl (.mk rfl rfl rfl ⟨0, by simp, rfl⟩)
-    (.mk (.blk rfl rfl .whole rfl (Nat.le_refl _) (fun _ _ => Nat.mod_one _)) rfl
+    (.mk (.blk rfl rfl rfl (Nat.le_refl _) (fun _ _ => Nat.mod_one _)) rfl
       (by show Mem.Decode _ _ (Mem.getBytes (Mem.setBytes lBlk 0
               (Mem.fillUndef (Mem.getBytes lBlk 0 8) [a, b, c, d, e, f, g, h])) 0 8) _ _
           rw [pick8_bytes]
@@ -160,7 +160,7 @@ theorem addR_no_step_at_max : ¬ ∃ r' m', Red ctxA addR (pick4Mem maxBytes) r'
 /-- **`x += 1` on a never-written `int x` is undefined** (`RedUB.picked`):
 in the execution that picks `INT_MAX` the sum overflows (C17 6.5p5). -/
 theorem addR_picked_ub : RedUB ctxA addR uMem :=
-  .picked (xs := maxBytes) .refl ⟨_, _, .int 4 true, 4, rfl, acc_int, rfl, rfl, .blk rfl rfl .whole rfl (by decide) aligned_u⟩
+  .picked (xs := maxBytes) .refl ⟨_, _, .int 4 true, 4, rfl, acc_int, rfl, rfl, .blk rfl rfl rfl (by decide) aligned_u⟩
     (.mk rfl rfl rfl ⟨0, by decide, rfl⟩) ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩
     addR_no_step_at_max
 
@@ -187,7 +187,7 @@ theorem incR_no_step_at_max : ¬ ∃ r' m', Red ctxA incR (pick4Mem maxBytes) r'
 /-- **`x++` on a never-written `int x` is undefined** (`RedUB.picked`),
 for the same pick. -/
 theorem incR_picked_ub : RedUB ctxA incR uMem :=
-  .picked (xs := maxBytes) .refl ⟨_, _, .int 4 true, 4, rfl, acc_int, rfl, rfl, .blk rfl rfl .whole rfl (by decide) aligned_u⟩
+  .picked (xs := maxBytes) .refl ⟨_, _, .int 4 true, 4, rfl, acc_int, rfl, rfl, .blk rfl rfl rfl (by decide) aligned_u⟩
     (.mk rfl rfl rfl ⟨0, by decide, rfl⟩) ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩
     incR_no_step_at_max
 
@@ -219,7 +219,7 @@ theorem vol_wide_read_picks (y : BitVec 8) :
   let mP := (mem 8 holey vI2).update 0
     (Mem.setBytes (blk 8 holey vI2) 4 (Mem.fillUndef (Mem.getBytes (blk 8 holey vI2) 4 4) [y, 0, 0, 0]))
   have hl : mP.Load (.int 4 true) 4 (.blk 0 4 .whole) 0 4 mP (.int (intOfBytes true [y, 0, 0, 0])) :=
-    .mk (.blk rfl rfl .whole rfl (Nat.le_refl _)
+    .mk (.blk rfl rfl rfl (Nat.le_refl _)
         (SemTestsVolatile.aligned0 (bk := Mem.setBytes (blk 8 holey vI2) 4
           (Mem.fillUndef (Mem.getBytes (blk 8 holey vI2) 4 4) [y, 0, 0, 0])) rfl rfl (by decide))) rfl
       (by change Mem.Decode mP (.int 4 true) ([y, 0, 0, 0].map .int) mP _

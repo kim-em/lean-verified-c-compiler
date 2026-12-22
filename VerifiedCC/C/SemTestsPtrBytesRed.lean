@@ -257,7 +257,7 @@ theorem committed_apart (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
       noConflict_nil2 (by
         rw [h0, h1]
         exact .known (a₁ := 0x1000) (a₂ := 0x1000) ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩
-          (by rintro b o₁ o₂ ⟨h₁, h₂⟩; cases h₁; cases h₂)
+          (by rintro b o₁ o₂ _ _ ⟨h₁, h₂⟩; cases h₁; cases h₂)
           (by simp [Mem.ptrAddr, Mem.commit, Mem.choiceOf, M2, qm, xBlk])
           (by simp [Mem.ptrAddr, Mem.commit, Mem.choiceOf, M2, qm, yBlk]))⟩⟩
   · cases h with
@@ -284,7 +284,7 @@ theorem link_load_then_sub (c : Nat → AByte) (r' : RExpr) (m'' : Mem) :
       (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true) (.int 0) ∧
       (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true).norm (.amb 2 0 0 .whole) = .blk 0 0 .whole ∧
       ¬ Red ctxA (decR (.amb 2 0 0 .whole) 1) (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true) r' m'' := by
-  refine ⟨.mk (.amb rfl rfl rfl .whole (by decide) (x_aligned _ true rfl)) rfl
+  refine ⟨.mk (.amb rfl rfl rfl (by decide) (x_aligned _ true rfl)) rfl
     (.int (ints := [0, 0, 0, 0])
       (.other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) <|
         .other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) .nil) rfl),

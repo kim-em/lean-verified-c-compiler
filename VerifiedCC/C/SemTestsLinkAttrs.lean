@@ -359,23 +359,23 @@ theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) 
   refine ⟨rfl, .deref, .funDecay, .callUB (Plug.here (r' := .val .void [])) ?_ ?_
     ⟨.inl ⟨fun t ht => by simp at ht, ?_, ?_⟩, ?_⟩ ?_
     (fun ⟨l, s, h⟩ => null_callee_no_call _ _ _ _ _ _ _ _ _ _ h) rfl⟩
-  · rintro ⟨p, vs, fps, b, blk, hv, -, hn, -⟩
+  · rintro ⟨p, vs, fps, b, _, blk, hv, -, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
-  · rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, -, hn, -⟩
+  · rintro ⟨p, vs, fps, b, _, blk, u, sym, d, body, hv, -, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
-  · rintro ⟨p, vs, fps, b, blk, sym, -, t, knr, hv, hn, -⟩
+  · rintro ⟨p, vs, fps, b, _, blk, sym, -, t, knr, hv, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
-  · refine ⟨?_, ?_⟩ <;> rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, hn, -⟩ <;>
+  · refine ⟨?_, ?_⟩ <;> rintro ⟨p, vs, fps, b, _, blk, u, sym, d, body, hv, hn, -⟩ <;>
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv <;>
     obtain ⟨⟨rfl, -⟩, -⟩ := hv <;>
     simp [Mem.norm] at hn
-  · rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, -, hn, -⟩
+  · rintro ⟨p, vs, fps, b, _, blk, u, sym, d, body, hv, -, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
@@ -3552,7 +3552,7 @@ theorem weak_p_starts_null :
   · by_cases hs : StartupOK LP' mP
     · exact ⟨(LP', .wait [] mP, []), ⟨⟨noInl, weak_p_ok, rfl⟩, lp'_wf, rfl, mP, mP_init, .inl ⟨hs, rfl⟩⟩, rfl⟩
     · exact ⟨(LP', .wrong, []), ⟨⟨noInl, weak_p_ok, rfl⟩, lp'_wf, rfl, mP, mP_init, .inr ⟨hs, rfl⟩⟩, rfl⟩
-  · refine ⟨_, .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide)
+  · refine ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide)
       (Nat.dvd_zero 8))) rfl (.ptrInts (m' := mP) rfl ?_ rfl ?_)⟩
     · iterate 8 (refine .other (fun p i h => by cases h) ?_)
       exact .nil

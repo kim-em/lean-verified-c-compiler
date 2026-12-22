@@ -193,7 +193,7 @@ def zeros16 : List (BitVec 8) := List.replicate 16 0
 theorem al16 : Mem.Aligned xObj (.blk 0 0 .whole) 16 := aligned_of _ _ _ 0 16 rfl (Nat.dvd_refl 16) (Nat.dvd_zero 16)
 
 theorem load_x : xObj.Load (.int 16 true) 16 (.blk 0 0 .whole) 0 0 xObj (.int 0) :=
-  .mk (.blk rfl rfl .whole rfl (by decide) al16) rfl (.int (ints := zeros16) (exposeInts _ zeros16) rfl)
+  .mk (.blk rfl rfl rfl (by decide) al16) rfl (.int (ints := zeros16) (exposeInts _ zeros16) rfl)
 
 /-- Every `__int128` read of the object is that one. -/
 theorem load_x_det {al b off m₁ x} (h : xObj.LoadV (.int 16 true) al (.blk 0 0 .whole) b off m₁ x) :
@@ -235,8 +235,8 @@ theorem fcompound_int128_step :
   refine ⟨_, .fcompound (a := .f64 0) (z := .f64 two64d) rfl rfl (compoundNC_nil _ _) (.ofLoad load_x (by simp))
     (.wideToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToWide (.inl rfl) rfl rfl rfl (by decide) (by decide +kernel))
-    (.mk (.blk rfl rfl .whole rfl (by decide) al16) rfl (by writable_bytes) rfl) (noClash _), ?_⟩
-  exact ⟨_, .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 16 rfl (Nat.dvd_refl 16) (Nat.dvd_zero 16))) rfl
+    (.mk (.blk rfl rfl rfl (by decide) al16) rfl (by writable_bytes) rfl) (noClash _), ?_⟩
+  exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 16 rfl (Nat.dvd_refl 16) (Nat.dvd_zero 16))) rfl
     (.int (ints := [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
       (exposeInts _ [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]) rfl)⟩
 
