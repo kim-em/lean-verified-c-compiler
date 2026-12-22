@@ -115,9 +115,10 @@ repeated), docs/BENCHMARKS.md, *Classics*. The index shows that
 workload's runtime ratios with the row, and the program page its runtime
 and size ratios, labelled with what sizes it (for example
 `bench-sized: -DSIEVE_N=12000000`), since they are of that build, not of
-the row's; a ratio from a file that records another build (or, for a
-runtime, other arguments or input) than the current table's is labelled
-as such, without the table's sizing. The workload is shown only with a
+the row's; a ratio from files that record another build (or, for a
+runtime, other arguments) than the current table's is labelled as such,
+without the table's sizing, and a runtime of another standard input
+than the table's is not compared. The workload is shown only with a
 collected row of its own source (the row's recorded unit). The theorem,
 if any, is the row's own build's. It is a data error (`generate.py`
 exits 1 and writes no page) when a `bench_sized` name is one

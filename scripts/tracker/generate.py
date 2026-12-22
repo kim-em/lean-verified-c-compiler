@@ -1043,6 +1043,12 @@ def load_bench_sized(path=None):
             raise DataError(f"{path}: {name}: bench_sized names a workload twice")
         if "bench" in q:
             raise DataError(f"{path}: {name}: has both bench and bench_sized")
+        if not (isinstance(q.get("root", ""), str) and isinstance(q.get("srcs", []), list)
+                and all(isinstance(x, str) for x in q.get("srcs", []))
+                and isinstance(q.get("args", []), list) and all(isinstance(x, str) for x in q.get("args", []))
+                and isinstance(q.get("stdin", ""), str)):
+            raise DataError(f"{path}: {name}: root, srcs, args or stdin is not of its type (a string, or a list "
+                            "of strings)")
         extra = sorted(k for k in q if k not in SIZED_ROW_KEYS and q[k] != [])
         if extra:
             raise DataError(f"{path}: {name}: its build is not its one source alone ({', '.join(extra)}), "
@@ -1058,14 +1064,16 @@ def load_bench_sized(path=None):
             if not own or [(root, os.path.normpath(rel)) for root, rel in w["srcs"]] != own:
                 raise DataError(f"{path}: {name}: bench_sized workload {x} is not a build of the row's own "
                                 "repository source")
+            # Sized by what sized_label names, on the workload's side:
+            # defines, arguments other than the row's, or a standard input
+            # other than the row's (another file, or repeated).
             st = w.get("stdin")
-            sized = (w.get("defs") or w.get("incs") or w.get("libs")
+            sized = (w.get("defs")
                      or (st and (st["repeat"] != 1 or st["file"][1] != q.get("stdin")))
-                     or (not st and q.get("stdin"))
                      or bench_run().recorded_args(w) != list(q.get("args", [])))
-            if not sized:
-                raise DataError(f"{path}: {name}: bench_sized workload {x} is the row's own build and run, "
-                                "not a bench-sized one")
+            if not sized or w.get("incs") or w.get("libs"):
+                raise DataError(f"{path}: {name}: bench_sized workload {x} is not the row's own build sized by "
+                                "defines, arguments or standard input alone")
             if x in owner:
                 raise DataError(f"{path}: {name}: bench_sized workload {x} is also {owner[x]}'s")
             owner[x] = name
@@ -1100,7 +1108,8 @@ def recorded_as_table(f, wl, timed):
     return not timed or (rec.get("args") == bench_run().recorded_args(w) and rec.get("stdin") == recipe_stdin(wl))
 
 
-OTHER_BUILD_LABEL = "bench-sized; a file records a build other than the current table's, so its sizing is not shown"
+OTHER_BUILD_LABEL = ("bench-sized; a file does not record the current table's build and run, so its sizing is "
+                     "not shown")
 
 
 def ratio_sized_label(bench, base, wl, timed):
@@ -2112,7 +2121,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
                 r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
                 mark = (grade_mark(ratio_grade(bench, ("lean-cc", "-O1"), base, w, timed), BENCH_FILES_ID)
                         if r is not None else "")
-                lab = (f'<br><span class="small">{esc(ratio_sized_label(bench, base, w, timed))}</span>'
+                lab = (f'<br><span class="small sized-label">{esc(ratio_sized_label(bench, base, w, timed))}</span>'
                        if r is not None and p.get("bench_sized") and not p.get("bench") else "")
                 cells.append(f'<td class="num">{ratio_link(r, name, BENCH_ID + "-" + w if w else BENCH_ID)}'
                              f'{mark}{lab}</td>')
@@ -2791,8 +2800,8 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
 def sized_row(p, sized):
     """Whether collected row P is the row SIZED (load_bench_sized) links
     bench-sized workloads to: of its name, no workload of its own (bench),
-    and built from those workloads' one repository source alone, as the
-    collection recorded it (record repo, its one unit that source)."""
+    record repo, and its one recorded unit those workloads' one repository
+    source."""
     ws = sized.get(p.get("name")) or []
     units = p.get("units")
     return (bool(ws) and not p.get("bench") and p.get("record") == "repo"

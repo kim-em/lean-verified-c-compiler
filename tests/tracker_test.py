@@ -6309,16 +6309,21 @@ try:
             ("twice", 'bench_sized = ["rgb", "rgb"]\n'), ("bench empty", 'bench_sized = ["rgb"]\nbench = []\n'),
             ("defs", 'bench_sized = ["rgb"]\ndefs = ["-DX=1"]\n'),
             ("repo_srcs", 'bench_sized = ["rgb"]\nrepo_srcs = ["scripts/tracker/classics/words.c"]\n'),
-            ("own build", 'bench_sized = ["rgb-plain"]\n'), ("two owners", 'bench_sized = ["rgb"]\n' + bs_two_))}
+            ("own build", 'bench_sized = ["rgb-plain"]\n'), ("two owners", 'bench_sized = ["rgb"]\n' + bs_two_),
+            ("row input", 'bench_sized = ["rgb-plain"]\nstdin = "scripts/tracker/classics/wc.input"\n'),
+            ("bad srcs", 'bench_sized = ["rgb"]\nargs = true\n'))}
     finally:
         gen.bench_run().WORKLOADS.remove(bs_plain_)
     check("bench_sized: a workload named twice or by two rows, a row with the key bench (even empty) or a "
-          "build other than its one source, and a workload that is the row's own build and run, are data errors",
+          "build other than its one source or operands not of their type, and a workload that is the row's own "
+          "build and run (an input of the row's alone sizes nothing), are data errors",
           "names a workload twice" in bs_err2_["twice"]
           and "has both bench and bench_sized" in bs_err2_["bench empty"]
           and "its build is not its one source alone (defs)" in bs_err2_["defs"]
           and "its build is not its one source alone (repo_srcs)" in bs_err2_["repo_srcs"]
-          and "is the row's own build and run" in bs_err2_["own build"]
+          and all("is not the row's own build sized by defines, arguments or standard input alone" in bs_err2_[k_]
+                  for k_ in ("own build", "row input"))
+          and "is not of its type" in bs_err2_["bad srcs"]
           and "bench_sized workload rgb is also rgb's" in bs_err2_["two owners"])
     # Attached only to a collected row of the workload's own source.
     check("bench_sized: a collected row whose recorded unit is another source, or that has a workload of its "
@@ -6331,6 +6336,8 @@ try:
     gen.generate(dict(results, programs=[bs_p_]), bs_bb_, ubs, rules, bs_def_, thms=bs_thms_)
     with open(os.path.join(bs_def_, "index.html"), encoding="utf-8") as f:
         bs_index_def_ = f.read()
+    with open(os.path.join(bs_def_, "p", "rgb.html"), encoding="utf-8") as f:
+        bs_page_def_ = f.read()
     bs_other_ = os.path.join(work, "bs-out-other")
     gen.generate(dict(results, programs=[dict(bs_p_, units=["scripts/tracker/classics/words.c"])]), bs_bb_, ubs,
                  rules, bs_other_, thms=bs_thms_, sized={"rgb": ["rgb"]})
@@ -6339,9 +6346,16 @@ try:
     check("bench_sized: without sized=, generate links programs.toml's bench-sized workloads (the index labels "
           "the ratio, the program page shows it); a row of another recorded unit shows none",
           "bench-sized: -DRGB_REPEAT=33000" in bs_index_def_ and "bench-measured-rgb" in bs_index_def_
-          and "2.00×" in bs_page_.split("Bench-sized workloads", 1)[-1]
+          and "2.00×" in bs_page_def_.split("Bench-sized workloads", 1)[-1]
+          and "rgb (bench-sized: -DRGB_REPEAT=33000)" in bs_page_def_
+          and '<span class="small sized-label">bench-sized: -DRGB_REPEAT=33000</span>' in bs_index_def_
           and "bench-sized: -DRGB_REPEAT=33000" not in bs_index_other_
           and "bench-measured-rgb" not in bs_index_other_)
+    with open(os.path.join(ROOT, "scripts", "tracker", "static", "tracker.css"), encoding="utf-8") as f:
+        bs_css_ = re.search(r"(?m)^\.sized-label \{([^}]*)\}", f.read())
+    check("tracker.css: a bench-sized ratio's label wraps in its ratio cell (the cells are nowrap)",
+          bs_css_ is not None and "white-space: normal" in bs_css_.group(1)
+          and "overflow-wrap: anywhere" in bs_css_.group(1) and "max-width" in bs_css_.group(1))
     # Files recording a build other than the current table's: the ratio is
     # labelled as such, without the table's sizing.
     bs_bb2_ = {k_: {kd_: [dict(f_, workloads=dict(f_["workloads"], rgb=dict(f_["workloads"]["rgb"],
