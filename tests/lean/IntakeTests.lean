@@ -4223,8 +4223,8 @@ unit's definition `g`, with as many arguments as parameters of
 compatible types, is accepted (an `int`, a `long`, none); with another
 number of arguments, an `int` for an `unsigned int` (an exception of
 C17 6.5.2.2p6, refused), or of a function the unit only declares, with
-an argument, it is not (with none, `int g(); ... g()`, it is,
-`Slice.unprotoDeclOk`); nor is a call through a prototype `int (char)` of a `char`
+an argument, it is not (with none, `int g(); ... g()`, it is: the
+declaration case of `unprotoCallOk`, which asks for no argument); nor is a call through a prototype `int (char)` of a `char`
 definition without one (`C.funCompat` of the declared types: `char`
 changes under the promotions), or through a type without a prototype
 that has a parameter list (the frontend gives it none), or through a

@@ -1477,8 +1477,10 @@ def visAttrs (P : Program) : List (String × Bool) :=
       f.attrs.visibility.map fun v => (f.symbol, v == .hidden) else none
 
 /-- Whether the lowered declaration of a function of type `t` fixes only
-a prefix of a call's parameters (`Lc.FuncDecl.variadic`): a variadic
-prototype's named ones, or, without a prototype, none. -/
+a prefix of a call's parameters (`Lc.FuncDecl.variadic`): for a variadic
+prototype, and for every type without a prototype. The prefix is the
+type's parameter list as lowered; for the declarations the slice admits
+without a prototype it is empty (`Slice.unprotoDeclOk`'s shape check). -/
 def declVariadic (t : FunType) : Bool := t.variadic || !t.prototyped
 
 /-- Lower a translation unit (with `floats`, the floats slice: `styOf?`). -/

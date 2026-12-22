@@ -4262,15 +4262,19 @@ prototyped, or of a function whose type is not (a K&R definition, or
 `T f() { ... }`). The two are different conditions: a call through a
 prototype, `int (*)(int)` pointing to `int f(x) int x;`, converts its
 arguments by the prototype (6.5.2.2p7) and must be compatible with the
-definition (p9); the slice refuses that indirect call. Such a call must be direct:
+definition (p9); this check refuses it when the caller's unit has the
+unprototyped declaration or pointer type (a caller whose unit declares
+`int f(int);` may call another unit's `int f(x) int x;` through a
+pointer, `call_sig_old`). A call without a prototype must be direct:
 of a function the unit only declares, without a prototype
 (`unprotoDeclOk`, which `checkFunction` asks of such a declaration),
 passing no argument, through a type without one, lowered at `T
 (void)`; or of a
 function the unit defines without a prototype (`fs`, its functions,
 whose merged type `d.type` is not prototyped; the slice keeps an
-unprototyped definition, of any linkage, `checkFunction`; a call through `int f();` of a later `int f(int x)
-{ ... }`, which C17 defines, is refused, a slice restriction), and the
+unprototyped definition, of any linkage, `checkFunction`; a call `f(1)`
+through `int f();` of a later `int f(int x) { ... }`, which C17 defines,
+is refused, a slice restriction), and the
 type it passes its arguments as (`callType`: for a type without a
 prototype, the arguments' types, which the frontend has given the
 default argument promotions) must be compatible (`C.funCompat`) with the

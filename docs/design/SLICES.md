@@ -1741,7 +1741,7 @@ direct call of such a definition, the function's type (merged over its
 declarations) having no prototype (`Slice.checkFunction`,
 `Slice.unprotoCallOk`, `slice.call`), or a call with no argument
 through a declaration `T f();` of a function the unit does not define
-(below). A call of a definition must pass as many
+(below). A call of a definition in the caller's unit must pass as many
 arguments as the definition has parameters, each of a type (after the
 default argument promotions, which the frontend applies) compatible with
 its parameter's declared type (`C.funCompat` of the call's type,
@@ -1770,7 +1770,11 @@ and the link checks every prototype of the symbol against the promoted
 parameter types (6.7.6.3p15, 6.2.7p2; `C.Linked.WF.knrProto`, the
 driver's link check). The call is lowered at the prototype's signature
 and the definition at its parameters' declared types, which C's check
-makes the same signature (`Proof.Lower.call_sig_old`). The environment
+makes the same signature (`Proof.Lower.call_sig_old`). A call with no
+argument through `T f();` converts nothing (no prototype, 6.5.2.2p7
+does not apply); C's `ArgsOK` asks the definition for no parameter
+(6.5.2.2p6), the call is lowered at `T (void)`, and so is the
+definition (`Proof.Lower.call_sig_noArg`). The environment
 calls in at the parameters' passed types (`C.Step.callIn`, `InArgs`),
 the declared ones in the slice. `tests/fixtures/knr-proto` calls a K&R
 definition and one with an empty list from another unit, and
@@ -1823,8 +1827,9 @@ Refused, with their C17 status:
   a union, or which is called with arguments: defined by C17 when the
   definition is compatible (6.7.6.3p15) and the promoted arguments
   match its parameters (6.5.2.2p6: the declared parameter types of a
-  prototyped definition, the promoted ones of an old-style one), a
-  slice restriction
+  prototyped definition, the promoted ones of an old-style one, which
+  also admits its two exceptions, as `f(1u)` for an `int x` whose value
+  `1` both types represent; below), a slice restriction
   (`unproto-ptr-result.c`, `char *name();`; `unproto.c`, `f(1)` through
   `int f();`; issue #1153 for calls with arguments through such a
   declaration);

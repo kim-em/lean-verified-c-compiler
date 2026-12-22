@@ -2292,6 +2292,14 @@ def halfDefined : C.Linked :=
     units := (halfLinked []).units ++
       [{ scaleUnit with functions := #[scaleDecl "half" (.mk (.ofType (.float .double)) [] false true) (some halfMain)] }] }
 
+/-- `static double half() { ... }`, called by `main`: an internal
+definition without a prototype gives no contract. -/
+def halfStatic : C.Linked :=
+  { halfLinked [] with
+    units := [{ scaleUnit with
+      functions := #[{ scaleDecl "half" (halfTy []) (some halfMain) with linkage := .internal },
+        scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some halfMain)] }] }
+
 theorem protos_sse_checked : True := by
   run_tac expectEq (protosOf scaleLinked) [scaleProto]
   run_tac expectEq (protosOf mixLinked) [{ name := "mix", arity := 1, sse := 1, sseRet := true }]
@@ -2300,6 +2308,7 @@ theorem protos_sse_checked : True := by
   run_tac expectEq (protosOf (halfLinked [] true)) []
   run_tac expectEq ((protosOf halfUnused).filter (·.name == "half")) []
   run_tac expectEq (protosOf halfDefined) []
+  run_tac expectEq (protosOf halfStatic) []
   trivial
 
 /-- `checkFile` reports the SSE bound's problems (`sseProblems`) once the

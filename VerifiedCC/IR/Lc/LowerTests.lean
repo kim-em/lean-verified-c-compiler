@@ -1350,9 +1350,10 @@ theorem align3_rejected_not_internal :
 #guard typedAfter "_Alignas(16) int a[1]; int f(void) { return a[0]; }" id = some true
 
 /-! Integration J: a used foreign declaration is prototyped, or has no
-parameter list and is not variadic (`int used();`, `Typed.check`), and a
-call's type of a foreign function is prototyped or passes no argument
-(`Typed.funTypeOk`, `Slice.unprotoCallOk`), for
+parameter list and is not variadic (`int used();`, `Typed.check`); a
+call through a source type without a prototype passes no argument
+(`Slice.unprotoCallOk`), and the call's type the lowering uses,
+`Slice.callType`, prototyped either way, is checked by `Typed.funTypeOk`; for
 `Proof.Lower.decls_proto` and `Proof.Common.extSigOK_of_extCallOK`.
 Dropping the prototype by hand from a declaration with a parameter makes
 the unit not `Typed`. (A direct call without a prototype of a static
@@ -1388,8 +1389,8 @@ def declsUnprotoVa (name : String) : Ast.Program :=
 
 /-- A used declaration is prototyped or has no parameter list and no
 ellipsis (`Typed.checkAt`): `int used();` is accepted, and the synthetic
-`int used(int)` and `int used(...)` without a prototype are not (unused,
-they are). -/
+`int used(int)` without a prototype is not (unused, it is); the
+ellipsis case is `typed_decl_unproto_va`'s. -/
 theorem typed_decl_proto :
     (Frontend.Typed.check declsProg, Frontend.Typed.check (declsUnproto "used"),
       Frontend.Typed.check (declsUnproto "unused"), Frontend.Typed.check (declsUnprotoParam "used"),
