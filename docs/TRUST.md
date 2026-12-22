@@ -3560,17 +3560,31 @@ executables*) passes the linked-image check when the reader
   docs/C-SEMANTICS.md, *Linking*, *The loader's writes*). The acceptance
   this section describes does not use it. When the units are a C library
   the loader runs before the program (musl 1.2.5's `libc.so`),
-  `C.Linked.loaderObjs` lists the objects the loader may write: its
-  inventory's `loader_data_objects`, a conservative list of candidates
-  (docs/design/MUSL-SHARED.md), of which the pinned `ldso/dynlink.c`
-  writes `__environ` in every run that reaches the store,
-  `__malloc_replaced` only when lookup binds a replacement `malloc`, and
-  only reads `__libc_version`, which is `const`. The premise on the
-  loader is that each byte it stores into one of those objects is one
+  `C.Linked.loaderObjs` lists the objects the loader may write: the ones
+  `libc.so` does not export among its inventory's `loader_data_objects`,
+  a conservative list of candidates (`loader_data_objects_hidden`,
+  docs/design/MUSL-SHARED.md), of which the pinned `ldso/dynlink.c`
+  writes `__malloc_replaced` only when lookup binds a replacement
+  `malloc` and only reads `__libc_version`, which is `const`. An
+  exported candidate is not listed: `__environ`, which `libc.so` exports
+  (also as `environ`) and `dlsym` returns, is shared from startup
+  (`C.ExportReach.sym`), so the loader's store to it, in every run that
+  reaches the store, is an ordinary environment write of a shared
+  object. The premise on the loader is that each byte it stores into one
+  of the listed objects is one
   listed environment operation `C.EnvOp.loaderWrite` of an integer byte
   (a multi-byte store is one operation per byte), and that in a run that
   reaches the executable's entry it performs `C.EnvOp.handoff` exactly
-  once, before that transfer (`CRTJMP`), and no `loaderWrite` after it. A
+  once, before that transfer (`CRTJMP`), and no `loaderWrite` after it.
+  Before the handoff, checked libc runs while the loader has not yet
+  applied every relocation (musl relocates the executable after
+  `load_deps`, during which the bootstrap `calloc` runs). The contract
+  trusts that at each call into checked code before the handoff, and at
+  each loader operation, the real process agrees with the modelled
+  loaded state (`Open.LinkLoaded`, every relocation applied) on every
+  byte and register that checked code reads before the handoff; apart
+  from the listed operations, the loader writes no storage that checked
+  code reads. A
   run in which the loader exits first (`_exit(127)` at dynlink.c:2048)
   never reaches the entry. In the source a loader write after the
   handoff, a second handoff, a handoff in a link with no list
@@ -3586,10 +3600,21 @@ executables*) passes the linked-image check when the reader
   changes no memory or heap, so corresponding source and target
   responses can carry the same marker. That they do for a nonempty list,
   at the time the premise gives the handoff, is the joint theorem's
-  obligation. The mechanism takes effect only once the hidden-visibility
-  objects of the joint link are private at startup, which B's statement
-  PR provides (#1304): today every external-linkage startup object,
-  every listed one included, is shared (`C.ExportReach.sym`). The
+  obligation. `C.ExportReach.sym` no longer makes a loader data object a
+  startup root (#1304; `SemTestsLoader.listed_private_at_startup`), so a
+  listed object is private at startup unless a block the environment
+  reaches at startup holds a pointer to it (`C.ExportReach.word`) or the
+  environment owns it (`.env`); the joint theorem's premise that no
+  foreign component but the loader names a listed object (OnlyLoaderNames)
+  rules out a foreign block holding such a pointer, and a checked unit's
+  pointer leaves the object shared, as C17 requires. The environment
+  writes a private listed object only by the loader's writes before the
+  handoff, until a boundary crossing finds it reachable and shares it
+  (`C.Mem.ExposeClosure`). OnlyLoaderNames is checked on the
+  `lean-cc`-built `libc.so` (MUSL-SH-6), pending until it exists: the musl
+  inventory's fail-closed `pre_handoff.loader_data_foreign_refs` must be
+  empty there, with every selected input scanned; on the pinned gcc build
+  all 47 of its entries are foreign (docs/design/MUSL-SHARED.md). The
   theorems so far take images that list no object
   (`Open.Image.loaderObjs = []`, `Emit.EnvAgree.noLoader`), so their
   loader cases are empty; the bridge for a nonempty list is the joint

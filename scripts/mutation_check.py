@@ -24310,6 +24310,12 @@ MUTATIONS += [
          hunks=[("  | handoff {m m' ops} : m.loaderOn = true → m.handedOff = false → EnvOps A",
                  "  | handoff {m m' ops} : m.handedOff = false → EnvOps A")],
          test=(C_TESTS_LOADER, "handoff_without_list_bad")),
+    dict(id="listed-shared-at-startup",
+         what="ExportReach.sym: the environment reaches a loader data object by its symbol at startup",
+         file="VerifiedCCSpec/C/Program.lean",
+         hunks=[("  | sym {b s} : L.syms[b]? = some s → s.unit = none → L.loaderDataOf b = none → ExportReach L m b",
+                 "  | sym {b s} : L.syms[b]? = some s → s.unit = none → ExportReach L m b")],
+         test=(C_TESTS_LOADER, "listed_private_at_startup")),
 ]
 
 if __name__ == "__main__":
