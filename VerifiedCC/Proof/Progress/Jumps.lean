@@ -252,7 +252,7 @@ theorem keptPart_jk {a : Act} {keep : List BlockId} : ∀ {fs : List PathFrame} 
 
 /-- **A `goto`'s kept part** keeps the jump invariant, the rest of its
 path too. -/
-theorem goto_jk (hU : UnitsAt fl L) {l : String} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
+theorem goto_jk (hU : UnitsAt fl vo L) {l : String} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
     {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
     (hs : SInvAt fl vo L (.stmt (.goto l) k a stk m)) (hseek : seek (.label l) a.body.body = some (fs, t))
     (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) : JK k₁ ∧ JPath k₁.inBrk k₁.inLoop rest t := by
@@ -281,7 +281,7 @@ theorem JF.recordEv {stk : List Frame} (h : ∀ f ∈ stk, JF f) (ev : Event) : 
   | .asm .. :: _, h => exact ((h _ (List.mem_cons_self ..)) : False).elim
 
 /-- A function of the units has its jumps inside loops. -/
-theorem fun_jumps (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+theorem fun_jumps (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) : Typed.jumps false false body.body = true := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -289,7 +289,7 @@ theorem fun_jumps (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl
   exact func_jumps (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
 
 /-- Preservation of the jump invariant from a state of `SInvGR`. -/
-theorem JInv.step_gr (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s')
+theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s')
     (hs : SInvGR fl vo L s) (hj : JInv s) : JInv s' := by
   cases h with
   | nullSeq => exact ⟨hj.2.1.1 _ (List.mem_cons_self ..), ⟨fun s hs => hj.2.1.1 s (List.mem_cons_of_mem _ hs),
@@ -385,7 +385,9 @@ theorem JInv.step_gr (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : 
   | atomicUB | atomicVolUB | atomicUBSome => trivial
   | call _ hc =>
     cases hc with
+    -- vol := false: generalised by c-2a-iii-2d
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv
+    -- vol := false: generalised by c-2a-iii-2d
     | internalVa _ _ _ _ _ _ _ hdef =>
       rw [def_noVolParam hU hdef]
       exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumps hU hdef, trivial, fun f hf => by
@@ -450,6 +452,7 @@ theorem JInv.step_gr (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : 
   | callIn _ ht =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumps hU hdef, trivial, JF.recordEv hj _⟩
+  -- vol := false: generalised by c-2a-iii-2d
   | callInVol _ ht _ _ _ hv =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     rw [def_noVolParam hU hdef] at hv; cases hv
@@ -492,7 +495,7 @@ theorem seStmtListOk_jumps {brk lp : Bool} : ∀ {ss : List Stmt}, seStmtListOk 
 end
 
 /-- **Preservation** of the jump invariant. -/
-theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s')
+theorem JInv.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s')
     (hs : SInvAt fl vo L s) (hj : JInv s) : JInv s' := by
   cases s with
   | expr e c k a stk m =>
@@ -507,9 +510,8 @@ theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Opt
 
 /-- Every state reachable from one satisfying both invariants satisfies
 them. -/
--- vol := false: generalised by c-2a-iii-2b-1
-theorem SJInvAt.star (hU : UnitsAt fl L) {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
-    (hs : SInvAt fl false L s.1 ∧ JInv s.1) : SInvAt fl false L s'.1 ∧ JInv s'.1 := by
+theorem SJInvAt.star (hU : UnitsAt fl vo L) {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
+    (hs : SInvAt fl vo L s.1 ∧ JInv s.1) : SInvAt fl vo L s'.1 ∧ JInv s'.1 := by
   induction h with
   | refl => exact hs
   | step h₁ _ ih => exact ih ⟨SInvAt.step hU h₁.1 hs.1, JInv.step hU h₁.1 hs.1 hs.2⟩

@@ -247,6 +247,31 @@ theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Boo
       exact ⟨beq_iff_eq.1 hc.1.1, fun _ => hfk _ _ hc.1.2⟩
     · simp [reject_ne] at h2
 
+/-- **A parameter's received type is its declared type up to typedef
+names and qualifiers** (`CType.erase`), at the flag `fl`: the passing
+check of `checkFunction`. -/
+theorem checkFunction_paramsErase {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
+    (h : (checkFunction es f fl).rejections.isEmpty = true) :
+    ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase := by
+  simp only [checkFunction, hb, rej_append, isEmpty_append] at h
+  obtain ⟨-, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h
+  rw [← Array.foldl_toList] at hps
+  intro p hp
+  have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
+  simp only [rej_append, isEmpty_append] at this
+  have h2 := this.1.2
+  cases fl with
+  | false =>
+    simp only at h2
+    split at h2
+    · rename_i hc; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact hc.2
+    · simp [reject_ne] at h2
+  | true =>
+    simp only at h2
+    split at h2
+    · rename_i hc; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact hc.2
+    · simp [reject_ne] at h2
+
 /-- The alignment `checkLocal` admits for an object of the slice, at
 either flag. -/
 theorem check_align_object {fl : Bool} {fn : String} {v : LocalVar} {t : Ty} {n : Nat}
@@ -297,14 +322,16 @@ theorem checkFunction_incoming {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Boo
 
 /-- **A unit of the slice has `Progress.IncomingOK`** (unfolded here):
 its definitions' parameters are received at types that slice as the
-declared ones, as floating types too (`checkFunction` at `true`). -/
+declared ones, as floating types too, and are the declared ones up to
+typedef names and qualifiers (`checkFunction` at `true`). -/
 theorem incomingOK_of_inSlice {p : Program} (h : InSlice p) :
     ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
-      QualType.slice? q.incoming = QualType.slice? q.var.type ∧ QualType.flt? q.incoming = QualType.flt? q.var.type := by
+      QualType.slice? q.incoming = QualType.slice? q.var.type ∧ QualType.flt? q.incoming = QualType.flt? q.var.type ∧
+        q.incoming.ty.erase = q.var.type.ty.erase := by
   intro f hf b hb q hq
   have hc := check_functionAt (fl := true) h hf (by simp [hb])
   have := checkFunction_paramsAt hb hc q hq
-  exact ⟨this.2.1, this.2.2 rfl⟩
+  exact ⟨this.2.1, this.2.2 rfl, checkFunction_paramsErase hb hc q hq⟩
 
 /-- A slice type's size, with any table. -/
 theorem slice_objSize {q : QualType} {t : Ty} (h : QualType.slice? q = some t) (cs : Array Composite) (es : Array EnumInfo) :
