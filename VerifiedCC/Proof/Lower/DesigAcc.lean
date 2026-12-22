@@ -391,8 +391,9 @@ theorem volAccessOf_of_accessOf {T : Target} {t : QualType} {c al} (h : C.access
   · exact h
 
 /-- The typing facts of a redex in a context. -/
-theorem TRAt.of_plug {fl : Bool} {Y : Frontend.Typed.Ctx} {e r r' e' : C.RExpr} (hp : Plug e r r' e') (h : TRAt Y fl e) :
-    TRAt Y fl r := by
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem TRAt.of_plug {fl : Bool} {Y : Frontend.Typed.Ctx} {e r r' e' : C.RExpr} (hp : Plug e r r' e') (h : TRAt Y fl false e) :
+    TRAt Y fl false r := by
   induction hp with
   | here => exact h
   | kid hi _ ih => cases h with | op _ hk => exact ih (hk _ (List.mem_of_getElem? hi))
@@ -475,8 +476,9 @@ theorem addrObjP_sub : ∀ (q : Ast.Expr) {pd : Option QualType} {e : Ast.Expr},
 section
 open VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem node'_builtin {fl : Bool} {Y : Typed.Ctx} {o args nm fe ty c l}
-    (h : SrcTAt Y fl (.mk (.builtin (.overflow o) args nm fe) ty c l)) :
+    (h : SrcTAt Y fl false (.mk (.builtin (.overflow o) args nm fe) ty c l)) :
     Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false false = true := by
   rcases h with h | h | h | h
   · cases fl
@@ -488,8 +490,9 @@ theorem node'_builtin {fl : Bool} {Y : Typed.Ctx} {o args nm fe ty c l}
   · simp [Typed.callee] at h
   · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem srcT_ovf_ptr {fl : Bool} {Y : Typed.Ctx} {o args nm fe ty c l q}
-    (h : SrcTAt Y fl (.mk (.builtin (.overflow o) args nm fe) ty c l)) (hq : args.toList[2]? = some q) :
+    (h : SrcTAt Y fl false (.mk (.builtin (.overflow o) args nm fe) ty c l)) (hq : args.toList[2]? = some q) :
     isPtrTy q.ty = true := by
   have h' := node'_builtin h
   rcases args with ⟨_ | ⟨a, _ | ⟨b, _ | ⟨p, _ | ⟨x, xs⟩⟩⟩⟩⟩
@@ -508,8 +511,9 @@ theorem memcpyPtrOk_ptr {d : Ast.Expr} (h : Typed.memcpyPtrOk d = true) : isPtrT
   · simp only [Typed.qIsVoidPtr, Bool.and_eq_true] at h; exact fromVoidPtr_ptr h.1.2
   · cases h
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem node'_memcpy {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l}
-    (h : SrcTAt Y fl (.mk (.builtin .memcpy args nm fe) ty c l)) :
+    (h : SrcTAt Y fl false (.mk (.builtin .memcpy args nm fe) ty c l)) :
     Typed.node' Y ty (.builtin .memcpy args nm fe) fl false false = true := by
   rcases h with h | h | h | h
   · cases fl
@@ -521,8 +525,9 @@ theorem node'_memcpy {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l}
   · simp [Typed.callee] at h
   · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem srcT_memcpy_ptr {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l q} {i : Nat}
-    (h : SrcTAt Y fl (.mk (.builtin .memcpy args nm fe) ty c l)) (hi : i < 2) (hq : args.toList[i]? = some q) :
+    (h : SrcTAt Y fl false (.mk (.builtin .memcpy args nm fe) ty c l)) (hi : i < 2) (hq : args.toList[i]? = some q) :
     isPtrTy q.ty = true := by
   have h' := node'_memcpy h
   obtain ⟨as⟩ := args
@@ -541,7 +546,8 @@ theorem srcT_memcpy_ptr {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l q} {i : N
   | _ :: _ :: _ :: _ :: _, h', _ => simp [Typed.node'] at h'
 
 
-theorem srcT_vmKids {fl : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y fl (.mk n ty c l))
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem srcT_vmKids {fl : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y fl false (.mk n ty c l))
     (hk : C.vmKids n = some es) : False := by
   cases n <;> simp [C.vmKids] at hk <;>
     rcases h with h | h | h | h <;> cases fl <;>
@@ -550,8 +556,9 @@ theorem srcT_vmKids {fl : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y fl (
 /-- **The designator of a pointer operand**: its object (`addrObj`)
 is rooted where the operand is (`addrObj_root`), so in the operand's
 value's block (D2). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem ptr_facts {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {m : C.Mem} {q e : Ast.Expr}
-    {p : C.Ptr} {fp n al b off} (hK : KidOK L a q (.val (.ptr p) fp)) (hsq : SrcTAt Y fl q)
+    {p : C.Ptr} {fp n al b off} (hK : KidOK L a q (.val (.ptr p) fp)) (hsq : SrcTAt Y fl false q)
     (hpq : isPtrTy q.ty = true) (hptq : ExprPT L a.unit q) (hq' : addrObj q = some e)
     (hres : m.Resolve (m.norm p) n al b off) :
     ExprPT L a.unit e ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
@@ -566,9 +573,10 @@ theorem ptr_facts {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {m : C.
 /-- **The designator of an ordinary access**, at a redex with D2,
 `PathTyped` and the typing facts: its `PathTyped`, and its root's block
 is the accessed one. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem accessed_facts {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {m : C.Mem} {r : C.RExpr}
     {p : C.Ptr} {t : QualType} {e : Ast.Expr} {n al b off}
-    (hd : DesigOK L a r) (hpt : RPT L a.unit r) (ht : TRAt Y fl r) (hacc : C.accessed r = some (p, t, some e))
+    (hd : DesigOK L a r) (hpt : RPT L a.unit r) (ht : TRAt Y fl false r) (hacc : C.accessed r = some (p, t, some e))
     (hres : m.Resolve (m.norm p) n al b off) :
     ExprPT L a.unit e ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
   rcases accessed_loc hacc with ⟨n', ty, fp, ks, es, rfl, hk⟩ | ⟨o, args, nm, fe, ty, k₁, k₂, fp, q, rfl, hq, hq'⟩
@@ -618,10 +626,11 @@ ordinary access that hits a volatile byte touches an object defined
 (`volTouch_of_hit`, `volTouchAgg_of`, with `volAggAt_of_hit`), and by
 the designation where it does (`hN_scalar`, `hN_agg`), so its redex is
 undefined (`RedUB.volObj`, `volAgg`, `volCopy`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem volAcc_redex {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {r : C.RExpr} {m : C.Mem}
     {P : Program} (hwf : (srcL ps).WF) (hD : VolDeclOK m) (hG : GlobalTys (srcL ps) m) (hS : VolSyms (srcL ps) m)
     (hA : ActNoVol m a) (hd : DesigOK (srcL ps) a r) (hpt : RPT (srcL ps) a.unit r) (hP : ps[a.unit]? = some P)
-    (ht : TRAt (actY P a) fl r) {b off n} (ho : OrdAccess ⟨srcL ps, a⟩ r m b off n)
+    (ht : TRAt (actY P a) fl false r) {b off n} (ho : OrdAccess ⟨srcL ps, a⟩ r m b off n)
     (hu : ¬ C.RedUB ⟨srcL ps, a⟩ r m) : IR.NoVolHit m b off n := by
   refine Classical.byContradiction fun hh => hu ?_
   obtain ⟨blk, hblk, hv⟩ := hit_bits hh
@@ -707,10 +716,11 @@ statement expression's form, in a memory with D1, `GlobalTys`,
 well-formed link. The facts hold at each redex C reaches
 (`desig_redex`, `pt_rstar`, `RStar.tr`, `TyKeep.rstar`); a statement
 expression's redexes access nothing (`SEOk`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem volAccAt_of {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {e : C.RExpr} {m : C.Mem}
     (hwf : (srcL ps).WF) (hD : VolDeclOK m) (hG : GlobalTys (srcL ps) m) (hS : VolSyms (srcL ps) m)
     (hA : ActNoVol m a) (hd : DesigOK (srcL ps) a e) (hpt : RPT (srcL ps) a.unit e)
-    (ht : (∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl e) ∨ SEForm e) : VolAccAt (srcL ps) a e m := by
+    (ht : (∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl false e) ∨ SEForm e) : VolAccAt (srcL ps) a e m := by
   intro K r m' hK hs b off n ho hu
   have hk := TyKeep.rstar hs
   rcases ht with ⟨P, hP, ht⟩ | hse
