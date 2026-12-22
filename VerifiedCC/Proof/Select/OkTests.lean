@@ -202,20 +202,20 @@ function with a static slot instead passes. -/
 
 def ret7 : Cfg.Term := .ret (some ⟨_, .const (s := true) (w := .b32) 7⟩)
 
-def dynBody : List Cfg.Inst := [.dynAlloc 1 (.const 16), .free [1]]
+def dynBody : List Cfg.Inst := [.dynAlloc 1 (.const 16) [.const 16], .free [1]]
 
-def dynFn16 : Cfg.Func := { fn1 dynBody ret7 with dyns := [⟨1⟩] }
+def dynFn16 : Cfg.Func := { fn1 dynBody ret7 with dyns := [{ id := 1 }] }
 
 theorem dyn_shape_refused :
     ShapeExtra.check (unitOf dynFn16) = false ∧
       FuncExtra.check { dynFn16 with dyns := [] } = false ∧
-      FuncExtra.check { fn1 [.free [1]] ret7 with dyns := [⟨1⟩] } = false ∧
+      FuncExtra.check { fn1 [.free [1]] ret7 with dyns := [{ id := 1 }] } = false ∧
       ShapeExtra.check (unitOf (fn1 [.alloc [0], .free [0]] ret7)) = true := by decide
 
 /-- Each dynamic form alone, in an otherwise static function with no
 dynamic declaration: a `dynAlloc`, an `alloca`, a `ptrAddDyn`, a
 `ptrDiffDyn`, and a return with a nonempty `first`. -/
-def dynAllocOnly : Cfg.Func := fn1 [.dynAlloc 1 (.const 16)] ret7
+def dynAllocOnly : Cfg.Func := fn1 [.dynAlloc 1 (.const 16) [.const 16]] ret7
 def allocaOnly : Cfg.Func := fn1 [.alloca ⟨1⟩ (.const 16)] ret7
 def ptrAddDynOnly : Cfg.Func :=
   fn1 [.op (.ptrAddDyn ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) false (.const 4))] ret7
@@ -240,7 +240,7 @@ its `dynAlloc`), until milestone 9's PR 4b; it admits the dynamic
 pointer operations (PR 4a), which selection still refuses. -/
 theorem dyn_forms_not_progOk :
     ¬ Bridge.ProgOk [unitOf dynAllocOnly] ∧ ¬ Bridge.ProgOk [unitOf allocaOnly] ∧
-      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1⟩] }] ∧
+      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [{ id := 1 }] }] ∧
       Bridge.StaticFn ptrAddDynOnly ∧ Bridge.StaticFn ptrDiffDynOnly := by
   refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_, ?_⟩ <;>
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.flatRefused, IR.Instr.isVa, dynAllocOnly, allocaOnly,

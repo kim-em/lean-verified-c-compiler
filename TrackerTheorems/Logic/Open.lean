@@ -30,6 +30,7 @@ theorem silent_node {log : List Event} {s s' : State} (h : Step L E log s none s
   | envWrong => cases h
   | halted => cases h
   | trapped => cases h
+  | refused => cases h
   | wait stk m =>
     cases stk with
     | nil => cases h

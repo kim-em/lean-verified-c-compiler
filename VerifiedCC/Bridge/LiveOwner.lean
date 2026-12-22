@@ -378,11 +378,12 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
       show Good _ (_ ++ stkLive (_ :: _))
       rw [stkLive_cons]
       exact hg'.append ((h.mono hk).mono hk')
+    | placeRefused => exact good_nil _
     | _ =>
-      rename_i hta _ hec
+      rename_i hta _ hec hrs
       show Good _ (stkLive (_ :: _))
       rw [stkLive_cons]
-      exact h.mono (((OwnK.toAbiList hta).trans (OwnK.ofGrow (exposeClosure_grow hec))).trans (OwnK.ofGrow (Grow.pushView _)))
+      exact h.mono (((OwnK.toAbiList hta).trans (OwnK.ofGrow ((exposeClosure_grow hec).trans (revealShared_grow hrs)))).trans (OwnK.ofGrow (Grow.pushView _)))
   | callUB => exact good_nil _
   | alloc hal =>
     obtain ⟨hk, hg⟩ := allocSlots hal
@@ -390,9 +391,9 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
     rw [List.append_assoc]
     exact hg.append (h.mono hk)
   | allocUB => exact good_nil _
-  | @dynAlloc s n body term a stk m sz d _ _ _ =>
+  | @dynAlloc s n dims body term a stk m sz d ds t _ _ _ _ _ =>
     show Good _ ([_] ++ (a.live ++ stkLive stk))
-    exact (good_alloc m (C.vlaBytes sz) DynDecl.align .untyped (.object true)).append
+    exact (good_alloc m (C.vlaBytes sz) DynDecl.align _ (.object true)).append
       (h.mono (OwnK.alloc _ _ _ _ _ _))
   | dynAllocUB => exact good_nil _
   | @alloca x n body term a stk m sz _ _ =>
@@ -428,13 +429,14 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
     simp only [liveOf, setDst_live] at hx
     exact List.mem_append_right _ hx
   | retIndetUB => exact good_nil _
-  | retOut _ _ hta hec =>
+  | retOut _ _ hta hec hrs =>
     refine Good.sub ?_ (h.mono (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans
-      ((OwnK.ofGrow (exposeClosure_grow hec)).trans (OwnK.ofGrow (Grow.recordRet _)))))
+      ((OwnK.ofGrow ((exposeClosure_grow hec).trans (revealShared_grow hrs))).trans (OwnK.ofGrow (Grow.recordRet _)))))
     intro x hx
     simp only [liveOf, stkLive_recordEv] at hx
     exact List.mem_append_right _ hx
   | retOutUB => exact good_nil _
+  | retOutRefused => exact good_nil _
   | retUB => exact good_nil _
   | trap => exact good_nil _
   | extRet hops hor =>
