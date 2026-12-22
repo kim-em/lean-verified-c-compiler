@@ -11420,7 +11420,23 @@ the model rather than of 6.2.7p1, so `struct S { char tag; char data[];
 (`compat_flexible_layout`); where no declaration links the two but a
 call through a pointer converted between function types naming them
 would, in one unit or across two, `slice.fnptr-twin` refuses the
-function types (*The decision-72 refusals*). The alignment of an aligned typedef
+function types (*The decision-72 refusals*). Decision 52's
+designation keeps one declared view of a composite's trailing arrays,
+each unit's own (docs/design/SUBOBJECT-PTR.md, section 3.8, *One
+declared view*), and its intake refuses the programs where two views
+could differ: a linked program in which two `CompMatch`-matched
+declarations state a trailing array with different lengths or
+flexibility (`char c[]` against `char c[1]`, which `compat_flexible`
+admits), one whose units have different `-fstrict-flex-arrays` levels,
+and an object the environment defines (`objEnv`) whose composite has
+a `const` or `volatile` member. These are completeness limits of the
+intake, not departures of these semantics, and no decision-72 row.
+Today `Slice.compOk` (`hasFlexibleArray`) refuses every structure with
+a flexible array member and `Slice.memberOk` every qualified member, so
+no admitted program reaches them; the lift of each (#1067's
+flexible-array lift and the qualified-member lift) carries the
+obligation to keep these refusals, while an `objEnv` composite with
+unqualified members, a trailing array included, stays admitted. The alignment of an aligned typedef
 (`typedef int AI __attribute__((aligned(8)))`, which the frontend
 records with the qualifiers, `Quals.align`) is no qualifier and takes no
 part (`qtCompatIn` and `Linked.WF.sameObjType` compare `Quals.cvr`): `AI
