@@ -462,7 +462,7 @@ theorem ptrToInt_exists (hI : MemInv ta m f) {p : Ptr} {t : Nat} (hp : PtrTgt ta
     rw [hb] at hb₀; cases hb₀
     obtain ⟨a', m', hta', hE, hI', hg, blk', hb', hadd, -, hal'⟩ := hI.expose_exists hb hal
     rw [hta] at hta'; cases hta'
-    exact ⟨m', .blk hb hoff .whole hE, hI', hg, by simp [Mem.ptrAddr, hb', hal', hadd]⟩
+    exact ⟨m', .blk hb hoff hE, hI', hg, by simp [Mem.ptrAddr, hb', hal', hadd]⟩
   | addr a =>
     have hp : t = a.toNat := hp
     refine ⟨m, ?_, hI, Grow.refl m, by simp [Mem.ptrAddr, hp]⟩
@@ -504,8 +504,8 @@ theorem revealDead_exists (hI : MemInv ta m f) {p : Ptr} (hl : ¬ Mem.LivePtr m 
           · subst hbb; rw [Mem.update_self] at h; cases h
             exact absurd (hI.exposed b' blk hb he) (by simp [hadd])
           · rw [Mem.update_ne _ _ hbb] at h; exact hI.exposed b' blk' h he
-  | addr a => exact ⟨m, .other (by intro b off h; cases h), hI, Grow.refl m⟩
-  | amb b₁ b₂ i => exact ⟨m, .other (by intro b off h; cases h), hI, Grow.refl m⟩
+  | addr a => exact ⟨m, .other (by intro b off _ h; cases h), hI, Grow.refl m⟩
+  | amb b₁ b₂ i => exact ⟨m, .other (by intro b off _ h; cases h), hI, Grow.refl m⟩
 
 /-- Reading pointer fragments as integers: the source can expose every
 live fragment's block at its target address. -/

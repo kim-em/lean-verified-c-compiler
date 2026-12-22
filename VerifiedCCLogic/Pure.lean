@@ -206,7 +206,7 @@ past its end. -/
 def addPtr (m : Mem) : Ptr → Int → Option Ptr
   | .blk b off _, k => match m.blocks b with
     | some blk => if blk.alive = true ∧ blk.isObject = true ∧ off ≤ blk.size ∧ 0 ≤ (off : Int) + k ∧
-        (off : Int) + k ≤ blk.size then some (.blk b ((off : Int) + k) .whole.toNat) else none
+        (off : Int) + k ≤ blk.size then some (.blk b ((off : Int) + k).toNat .whole) else none
     | none => none
   | _, _ => none
 
@@ -614,7 +614,7 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at h
-      · rename_i b off n s al hp ha
+      · rename_i b off sb' n s al hp ha; cases sb'
         exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, p, sb, t, l, cst, fe, ty, cat, loc, b, off, n, s, al, rfl, hc.1, hc.2,
           hp, ha, h⟩)))))
       · cases h
@@ -624,7 +624,7 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at h
-      · rename_i b off n s al hp ha
+      · rename_i b off sb' n s al hp ha; cases sb'
         exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, a, c, i, t, l, cst, fe, ty, cat, loc, b, off, n,
           s, al, rfl, hc.1, hc.2, hp, ha, h⟩)))))))))
       · cases h
@@ -751,7 +751,7 @@ theorem pureVal_dload_inv {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : Qu
   · rename_i hc
     simp only [Bool.and_eq_true] at hc
     split at h
-    · rename_i b off n s al hp ha
+    · rename_i b off sb' n s al hp ha; cases sb'
       exact ⟨hc.1, hc.2, b, off, n, s, al, hp, ha, h⟩
     · cases h
   · cases h
@@ -791,7 +791,7 @@ theorem ptrDiffVal_some {T : Target} {m : Mem} {k : IntKind} {sz : Nat} {p q : P
       InRange T k v ∧ v = ((o₁ : Int) - o₂) / sz := by
   unfold ptrDiffVal at h
   split at h
-  · rename_i b₁ o₁ b₂ o₂
+  · rename_i b₁ o₁ s₁ b₂ o₂ s₂; cases s₁; cases s₂
     split at h
     · rename_i hc
       obtain ⟨rfl, hl, hsz, hd, hr⟩ := hc
@@ -846,7 +846,7 @@ theorem ptrVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {p : Ptr} (h : ptrVal X 
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at h
-      · rename_i b off al hq ha
+      · rename_i b off sb' al hq ha; cases sb'
         exact .inr (.inr (.inr (.inl ⟨_, a, c, i, t, l, cst, fe, ty, cat, loc, b, off, al, rfl, hc.1, hc.2, hq, ha, h⟩)))
       · cases h
     · cases h
@@ -945,7 +945,7 @@ theorem decayPtr_some {X : Ctx} {m : Mem} {a : Ast.Expr} {p : Ptr} (h : decayPtr
 
 theorem addPtr_some {m : Mem} {q p : Ptr} {k : Int} (h : addPtr m q k = some p) :
     ∃ b off blk, q = .blk b off .whole ∧ m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧
-      off ≤ blk.size ∧ 0 ≤ (off : Int) + k ∧ (off : Int) + k ≤ blk.size ∧ p = .blk b ((off : Int) + k) .whole.toNat := by
+      off ≤ blk.size ∧ 0 ≤ (off : Int) + k ∧ (off : Int) + k ≤ blk.size ∧ p = .blk b ((off : Int) + k).toNat .whole := by
   cases q with
   | blk b off =>
     simp only [addPtr] at h
@@ -1356,7 +1356,7 @@ theorem commitAdd_blk (m : Mem) (b off : Nat) (k : Int) : m.commitAdd (.blk b of
   unfold Mem.commitAdd; split <;> simp [Mem.commit]
 
 theorem ptrAdd_blk_inv {m : Mem} {b off : Nat} {k : Int} {p : Ptr} (h : m.PtrAdd (.blk b off .whole) k p) :
-    p = .blk b ((off : Int) + k) .whole.toNat := by
+    p = .blk b ((off : Int) + k).toNat .whole := by
   cases h; rfl
 
 /-- The designator operand of a member access. -/
@@ -1480,7 +1480,7 @@ theorem memberPtr_some {X : Ctx} {m : Mem} {c : CompositeId} {i : Nat} {q p : Pt
       blk.isObject = true ∧ off + sz ≤ blk.size ∧ p = .blk b (off + mb.offset) .whole := by
   unfold memberPtr at h
   split at h
-  · rename_i b off
+  · rename_i b off sb'; cases sb'
     split at h
     · rename_i mb sz hmb hsz
       split at h
@@ -1625,7 +1625,7 @@ theorem castPtr_some {X : Ctx} {m : Mem} {src dst : CType} {p p' : Ptr} (h : cas
     split at h
     · rename_i ha; cases h; exact ⟨rfl, ⟨q₀, rfl⟩, q, rfl, .inl ha⟩
     · split at h
-      · rename_i b off
+      · rename_i b off sb'; cases sb'
         split at h
         · rename_i blk hb
           split at h
@@ -2043,7 +2043,7 @@ theorem castPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (src d
   · split
     · rfl
     · split
-      · rename_i b off
+      · rename_i b off sb'; cases sb'
         by_cases hd : DeadIn m₁ b ∧ DeadIn m b
         · cases h₁ : m₁.blocks b <;> cases h₂ : m.blocks b
           · rfl
@@ -2144,7 +2144,7 @@ theorem resolve_decay {m₁ m : Mem} {b : BlockId} {blk : Block} {n al : Nat} (h
   rcases shapeOf_eq hs with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, -, -⟩
   · rw [hb] at h₂; cases h₂
   · rw [hb] at h₂; cases h₂
-    refine .blk h₁ (by rw [e3]; exact hok.1) .whole (by simpa [Block.isObject, e4] using hok.2.1)
+    refine .blk h₁ (by rw [e3]; exact hok.1) (by simpa [Block.isObject, e4] using hok.2.1)
       (by rw [e1]; simpa using hok.2.2.1) (aligned_at h₁ (by rw [e2]; exact hok.2.2.2) (Nat.dvd_zero _))
 
 /-- Pointer arithmetic within an object, in a memory that reads it alike. -/
@@ -2155,7 +2155,7 @@ theorem ptrAdd_of_addPtr {m₁ m : Mem} {b : BlockId} {off : Nat} {k : Int} {p :
   rcases shapeOf_eq hs with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, -, -⟩
   · rw [hb] at h₂; cases h₂
   · rw [hb] at h₂; cases h₂
-    exact .blk h₁ (by rw [e3]; exact hal) .whole (by simpa [Block.isObject, e4] using hob) (by rw [e1]; exact hoff) h0
+    exact .blk h₁ (by rw [e3]; exact hal) (by simpa [Block.isObject, e4] using hob) (by rw [e1]; exact hoff) h0
       (by rw [e1]; exact h1)
 
 /-! ### Progress -/
@@ -2344,7 +2344,7 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at hv
-      · rename_i b off n s al hp ha
+      · rename_i b off sb' n s al hp ha; cases sb'
         obtain ⟨ik, htk, -, htv⟩ := intTy_ty hc.1
         obtain ⟨q, fp, hq, hf, rfl⟩ := hk.done_loc (hs.1 _ (by simp)) (by simp [hp])
         rw [hp] at hq; cases hq
@@ -2359,7 +2359,7 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at hp
-      · rename_i b off al hq ha
+      · rename_i b off sb' al hq ha; cases sb'
         obtain ⟨q', htq, htv⟩ := ptrTy_ty hc.1
         obtain ⟨q, fp, hq', hf, rfl⟩ := hk.done_loc (hs.1 _ (by simp)) (by simp [hq])
         rw [hq] at hq'; cases hq'
@@ -2480,7 +2480,7 @@ theorem PE.slice {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualTyp
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at hv
-      · rename_i b off n s al hp ha
+      · rename_i b off sb' n s al hp ha; cases sb'
         obtain ⟨_, _, _, htv⟩ := intTy_ty hc.1
         exact ⟨by simpa [Ast.Expr.ty] using htv, by simp [Ast.Expr.ty, ha]⟩
       · cases hv
@@ -2492,7 +2492,7 @@ theorem PE.slice {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualTyp
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       split at hp
-      · rename_i b off al hq ha
+      · rename_i b off sb' al hq ha; cases sb'
         obtain ⟨_, _, htv⟩ := ptrTy_ty hc.1
         exact ⟨by simpa [Ast.Expr.ty] using htv, by simp [Ast.Expr.ty, ha]⟩
       · cases hp
@@ -2895,7 +2895,7 @@ theorem mload_facts {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : Na
   · rename_i hc
     simp only [Bool.and_eq_true] at hc
     split at hv
-    · rename_i b off n s al hp ha
+    · rename_i b off sb' n s al hp ha; cases sb'
       exact ⟨hc.1, hc.2, b, off, n, s, al, v, hp, ha, hv⟩
     · cases hv
   · cases hv
@@ -2913,7 +2913,7 @@ theorem mpload_facts {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : N
   · rename_i hc
     simp only [Bool.and_eq_true] at hc
     split at hp
-    · rename_i b off al hq ha
+    · rename_i b off sb' al hq ha; cases sb'
       exact ⟨hc.1, hc.2, b, off, al, p, hq, ha, hp⟩
     · cases hp
   · cases hp

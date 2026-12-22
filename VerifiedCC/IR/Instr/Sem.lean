@@ -486,7 +486,7 @@ inductive BindParams (decls : List SlotDecl) (dt : LeanCFrontend.Ast.QualType �
   | nil {σ m} : BindParams decls dt σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : slotDecl decls s = some d →
       (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1 pl) →
-      (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0) v
+      (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0 .whole) v
         (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0 m₂ →
       BindParams decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2) m₂ ps vs σ' m' bs →
       BindParams decls dt σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 :: bs)

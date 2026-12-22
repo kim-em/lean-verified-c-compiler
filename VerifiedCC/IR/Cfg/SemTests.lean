@@ -260,7 +260,7 @@ theorem retOut_local_exposed (E : EnvSpec) :
       subst hb'; rfl
     · simp [act, Mem.freeAll, Mem.free, Mem.update, exposedObj, mem1, Mem.alloc, Mem.empty, h] at hb'
   refine ⟨_, .retOut (by intro _ _ _ _ _ h; cases h) rfl
-    (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) .whole (.mk (.known hb rfl rfl) hb))))
+    (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb))))
     (.done fun b blk hr _ => ?_) fun _ b blk' _ ⟨hb', ha, _⟩ => by simp [hdead b blk' hb'] at ha⟩
   obtain ⟨⟨blk', hb', ha⟩, -⟩ := hr
   simp [hdead b blk' hb'] at ha
@@ -462,7 +462,7 @@ theorem call_va_named_enters (E : EnvSpec) :
     simp only [Mem.locOf]
     exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_of_mod_eq_zero h) (Nat.dvd_zero 4))
   have hbind : BindParams gVaI 0 (fun _ => none) memGH gVaI.params [.int 5] _ _ [2] :=
-    .cons (d := slotI) rfl ⟨pl, hpl⟩ (.mk (.blk hb2 rfl .whole rfl (by decide) hal) hb2 rfl) .nil
+    .cons (d := slotI) rfl ⟨pl, hpl⟩ (.mk (.blk hb2 rfl rfl (by decide) hal) hb2 rfl) .nil
   refine ⟨_, _, .call (.internal (p := .blk 1 0 .whole) (b := 1) (vs := [.int 5]) (u := 0) (sym := "g") (fn := gVaI)
     (eb := blkRet none) ?_ rfl rfl rfl rfl rfl rfl
     ⟨by simp [gVaI, gFn, voidSig], rfl, rfl, rfl, .nil, rfl⟩
@@ -1121,7 +1121,7 @@ theorem retOut_first_dynamic (E : EnvSpec) :
       (m3Out.blocks 1).bind (·.died) = some 3 ∧ (m3Out.blocks 2).bind (·.died) = some 4 := by
   have hb : memOut.blocks 1 = some blkV := rfl
   refine ⟨.retOut (v := .ptr (.blk 1 0 .whole)) (m₁ := memOut.update 1 { blkV with exposed := true }) (fun _ _ _ _ _ h => by cases h)
-    rfl (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) .whole (.mk (.known hb rfl rfl) hb)))) (.done fun b blk hr hb' => ?_) ?_,
+    rfl (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb)))) (.done fun b blk hr hb' => ?_) ?_,
     ?_, ?_, ?_, by decide, by decide⟩
   · obtain ⟨⟨blk', hb'', ha⟩, -⟩ := hr
     rcases m3Out_blocks b blk hb' with ⟨rfl, rfl⟩ | hd
@@ -1165,7 +1165,7 @@ theorem retOut_reveal_dynamic (E : EnvSpec) :
           (.ret none) caller] m₃.recordRet) ∧
       (m₃.blocks 0).map (fun b => (b.addr, b.exposed, b.alive)) = some (some 16, true, false) := by
   refine ⟨_, .retOut (v := .ptr (.blk 0 0 .whole)) (fun _ _ _ _ _ h => by cases h) rfl
-    (.val (.ptr ⟨_, rfl, rfl⟩ (.blk rfl (by decide) .whole (.mk (.fresh rfl rfl rfl
+    (.val (.ptr ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.fresh rfl rfl rfl
       ⟨by decide, by decide, by simp [C.vlaBytes, Mem.addrBound],
         fun b' _ _ hne hb _ _ => by simp [mU, allocDyn, Mem.alloc, Mem.update, Mem.empty, hne] at hb,
         ⟨_, Mem.placement_of_bounded (allocDyn_consistent 4 _ (by decide)) mU_bounded, rfl⟩⟩) rfl))))
