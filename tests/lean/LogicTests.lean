@@ -2360,11 +2360,11 @@ example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
                           ∃ (ty' : LeanCFrontend.Ast.QualType),
                             VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn args fty' gen) ty kids =
                               VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn' #[] fty gen') ty'
-                                [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.C.Ptr.blk bg 0)) []]) →
+                                [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.C.Ptr.blk bg 0 .whole)) []]) →
                 (∀ (fn : LeanCFrontend.Ast.Expr) (gen : Bool) (ty : LeanCFrontend.Ast.QualType) (e' : VerifiedCC.C.RExpr),
                     VerifiedCC.C.Plug r
                         (VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn #[] fty gen) ty
-                          [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.C.Ptr.blk bg 0)) []])
+                          [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.C.Ptr.blk bg 0 .whole)) []])
                         (VerifiedCC.C.RExpr.hole []) e' →
                       (∃ (e'' : VerifiedCC.C.RExpr),
                           VerifiedCC.C.PlugRet e' (VerifiedCC.C.RExpr.hole []) (VerifiedCC.C.RExpr.val w []) e'') ∧

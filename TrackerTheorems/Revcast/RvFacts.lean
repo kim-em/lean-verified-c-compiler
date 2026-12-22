@@ -241,7 +241,7 @@ theorem ptrVal_ptrSub {X : Ctx} {m : Mem} {p i : Ast.Expr} {sz : Nat} {pt : Qual
     {b : BlockId} {off : Nat} {k : Int} {blk : Block} (hp : ptrVal X m p = some (.blk b off .whole))
     (hi : pureVal X m i = some k) (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
     (hoff : off ≤ blk.size) (h0 : 0 ≤ (off : Int) - k * sz) (hle : (off : Int) - k * sz ≤ blk.size) :
-    ptrVal X m (.mk (.ptrAdd p i sz true) pt cat l) = some (.blk b ((off : Int) - k * sz) .whole.toNat) := by
+    ptrVal X m (.mk (.ptrAdd p i sz true) pt cat l) = some (.blk b ((off : Int) - k * sz).toNat .whole) := by
   simp only [ptrVal, hp, hi]
   simp only [addPtr, hblk, hal, hobj, hoff, ite_true, Int.neg_mul, true_and]
   rw [ite_eq_left ⟨by omega, by omega⟩]

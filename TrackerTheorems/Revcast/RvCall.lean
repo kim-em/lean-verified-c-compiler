@@ -78,7 +78,7 @@ theorem exec_rvCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {u
   have hc₂ : L.CompatTy a.unit u (.int .int) (.int .int) := by rw [ha]; exact hL.argCompatI
   obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
   refine exec_readyN_internal notAsm_discard hav hint ⟨_, .internal .here hvk'
-    (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]) hblk hal hkd hL.defn rvDecl_variadic
+    (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]; rfl) hblk hal hkd hL.defn rvDecl_variadic
     (by rw [ha, rvDecl_type]; exact hL.compat) (by rw [hty, rvBody_incoming]; exact .cons (.inl hc₁) (.cons (.inl hc₂) .nil))
     (by
       intro w hw
