@@ -210,7 +210,7 @@ theorem instances_eq {a : Cfg.Act} {ss : List SlotId} {bs : List BlockId} (hm : 
 
 /-- The `Cfg` activation of an `Lc` activation. -/
 def cact (a : Lc.Act) (live : List BlockId) : Cfg.Act :=
-  { unit := a.unit, fn := lineariseFunc a.fn, slots := a.slots, live, temps := a.temps }
+  { unit := a.unit, fn := lineariseFunc a.fn, slots := a.slots, live, temps := a.temps, va := a.va }
 
 theorem ctx_cact (us : List Lc.Unit) (a : Lc.Act) (live : List BlockId) :
     (cact a live).ctx (us.map linearise) = a.ctx us := by
@@ -232,7 +232,7 @@ theorem callInTarget_iff {m : Mem} {fa : Nat} {u : Nat} {fn : Cfg.Func} :
     Cfg.CallInTarget (us.map linearise) m fa u fn ↔ ∃ lf, fn = lineariseFunc lf ∧ Lc.CallInTarget us m fa u lf := by
   simp only [Cfg.CallInTarget, Lc.CallInTarget, funcIn_linearise, Option.map_eq_some_iff]
   constructor
-  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, lf, h6, rfl⟩; exact ⟨lf, rfl, b, blk, f, h1, h2, h3, h4, h5, h6⟩
-  · rintro ⟨lf, rfl, b, blk, f, h1, h2, h3, h4, h5, h6⟩; exact ⟨b, blk, f, h1, h2, h3, h4, h5, lf, h6, rfl⟩
+  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, ⟨lf, h6, rfl⟩, h7⟩; exact ⟨lf, rfl, b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩
+  · rintro ⟨lf, rfl, b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩; exact ⟨b, blk, f, h1, h2, h3, h4, h5, ⟨lf, h6, rfl⟩, h7⟩
 
 end VerifiedCC.Compile.Linearise

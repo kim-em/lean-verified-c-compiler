@@ -5,6 +5,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 import VerifiedCC.C.SemTestsRetMem
 import VerifiedCC.C.SemTestsStructAbi
 import VerifiedCC.C.RevealSharedFacts
+import VerifiedCC.C.WritableFacts
 import VerifiedCCSpec.C.MInv
 
 /-!
@@ -66,13 +67,13 @@ pointer to block 3. -/
 def savedH : Block :=
   { size := 1, align := 1, contents := fun _ => .frag (.blk 3 0) 0, alive := true, addr := some 0x2000,
     exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit,
-    volatile := [], ty := .unknown }
+    ty := .unknown }
 
 /-- `huge`: dead, with no address. It fits (`Block.Fits`), but with
 its alignment and size the one bounded address is 64, `s`'s. -/
 def hugeH : Block :=
   { size := Mem.addrBound - 64, align := 64, contents := fun _ => .int 0, alive := false, addr := none,
-    exposed := false, born := 0, died := some 1, kind := .object true, owner := .unit, volatile := [],
+    exposed := false, born := 0, died := some 1, kind := .object true, owner := .unit,
     ty := .unknown }
 
 /-- `small`: dead, 4 bytes, with no address. -/
@@ -83,7 +84,7 @@ def smallH : Block := { hugeH with size := 4, align := 4 }
 def memD (r : Option Block) (d : Block) : Mem :=
   { blocks := fun b => if b = 0 then some sBlk else if b = 1 then r else if b = 2 then some savedH
       else if b = 3 then some d else none,
-    next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, handoffViews := [] }
 
 /-- The memory of the refused return, before the store. -/
 def mH : Mem := memD (some bufBlk) hugeH
@@ -337,7 +338,7 @@ theorem aligned_buf {m : Mem} (hb : m.blocks 1 = some bufBlk) : m.Aligned (.blk 
 /-- The store of the result into `bufBlk`. -/
 theorem store_bs24 {m : Mem} (hb : m.blocks 1 = some bufBlk) :
     m.StoreAgg 24 8 (.blk 1 0) bs24 1 0 (m.update 1 bufStored) :=
-  .mk (.blk hb rfl rfl (by decide) (aligned_buf hb)) hb rfl rfl
+  .mk (.blk hb rfl rfl (by decide) (aligned_buf hb)) hb (Block.writableBytes_of_constFree rfl rfl 0 24) rfl
 
 /-- And it is the only store. -/
 theorem store_inv {m m₁ : Mem} {bs : List AByte} {b off : Nat} (hb : m.blocks 1 = some bufBlk)
@@ -448,7 +449,7 @@ theorem retMem_only_refused {E : EnvSpec} {log : List Event} {m : Mem} (hm : Lik
   | retOutMemGone _ hd _ hn hal hne =>
     rw [resDest_aS] at hd; cases hd
     rw [objSize_t] at hn; cases hn; rw [objAlign_t] at hal; cases hal
-    exact absurd ⟨1, 0, bufBlk, .blk hb rfl rfl (by decide) (aligned_buf hb), hb, rfl⟩ hne
+    exact absurd ⟨1, 0, bufBlk, .blk hb rfl rfl (by decide) (aligned_buf hb), hb, (Block.writableBytes_of_constFree rfl rfl 0 24)⟩ hne
 
 /-- **The missing-result return state is refused too**
 (`Step.retOutMemMissingRefused`): the state that falling through to the

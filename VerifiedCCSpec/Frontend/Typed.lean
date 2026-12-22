@@ -38,7 +38,9 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   them (see it), the left operand's type for an assignment's right operand
   and result, the function type's parameter types for a call's arguments
   and its result type for the call, whose function type is compatible
-  with the callee's declaration in the unit (`calleeCompat`); a compound assignment converts by
+  with the callee's declaration in the unit for a named callee, and is
+  the pointee's, of at most `Slice.maxCallArgs` parameters, for a call
+  through a function pointer (`calleeCompat`); a compound assignment converts by
   the conversions C17 6.5.16.2p3 makes (`compoundConv`);
 * `__builtin_memcpy`'s pointers are pointers of the slice converted to
   `void *` and `const void *`, and its size a constant from 0 to 4096
@@ -53,7 +55,7 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   another pointer type has the node but not the type;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (see `lvalue`); a call
-  is to a named function;
+  is to a named function or through a pointer to a function (fn-ptr F3a);
 * an expression used for its value has a value (a slice type, not
   `void`), including the operand of a null pointer constant; a `void`
   expression has no value: a `void` `?:` has `void` operands, a `void`
@@ -87,6 +89,16 @@ namespace VerifiedCC.Frontend.Typed
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Frontend.Slice (Ty QualType.slice? QualType.flt? QualType.object? isVoidTy callType)
 
+/-! The slice view at the flag `vol` (`Slice.QualType.sliceAt? vol q`)
+is written out below as its `match`, `match vol with | false =>
+QualType.slice? q | true => Slice.QualType.sliceV? q`, so that at `vol :=
+false` every equation of the definitions reduces to `QualType.slice? q` by
+`simp`'s `match` reduction: the facts of `Typed` at `vol := false` are
+those it had before the flag. (Not a macro or a definition: a macro of
+this module would run while its tests elaborate, which the mutation
+check refuses, and a definition would stand between the proofs' rewrites
+and `slice?`.) -/
+
 /-- The context of a function body: the target, the unit, and the types
 of the function's objects. -/
 structure Ctx where
@@ -97,40 +109,56 @@ structure Ctx where
 /-- The type of the object `x` of the function. -/
 def Ctx.varTy (X : Ctx) (x : String) : Option QualType := (X.vars.find? (·.name == x)).map (·.type)
 
-/-- The slice type of an expression. -/
-def tyOf (e : Expr) : Option Ty := QualType.slice? e.ty
+/-- The slice type of an expression (with `vol`, volatile types too:
+`Slice.QualType.sliceAt?`). -/
+def tyOf (e : Expr) (vol : Bool := false) : Option Ty := (match vol with | false => QualType.slice? e.ty | true => Slice.QualType.sliceV? e.ty)
 
 /-- `e` has the slice type `int`. -/
-def isInt (e : Expr) : Bool := tyOf e == some (.int .int)
+def isInt (e : Expr) (vol : Bool := false) : Bool := tyOf e vol == some (.int .int)
 
-/-- `e` has a slice pointer type (to a slice type, or to a structure or
-union). -/
-def isPtr (e : Expr) : Bool :=
-  match tyOf e with
+/-- `e` has a slice pointer type to an object (to a slice type, or to a
+structure or union) or to `void`, not to a function (C17 6.3.2.3p1 keeps
+the two apart): pointer arithmetic, relational
+comparisons and the conversions to object pointers and integers are of
+object pointers only (fn-ptr F3a; a conversion between two function
+pointers is `isFnPtrE`'s arm, fn-ptr F3b-i). A null pointer constant
+converted to a function pointer, and a function pointer converted to
+`_Bool`, have their own rules (C17 6.3.2.3p3, 6.3.1.2p1). -/
+def isPtr (e : Expr) (vol : Bool := false) : Bool :=
+  match tyOf e vol with
+  | some (.ptr (.fn _ _)) => false
   | some (.ptr _) => true
   | _ => false
+
+/-- `e` has a slice pointer type to a function (`Slice.Ty.fn`, fn-ptr
+F3a). -/
+def isFnPtrE (e : Expr) : Bool := (tyOf e).any Slice.Ty.isFnPtr
 
 /-- `e` has a slice type (it has a value that is a scalar). -/
-def isScalar (e : Expr) : Bool := (tyOf e).isSome
+def isScalar (e : Expr) (vol : Bool := false) : Bool := (tyOf e vol).isSome
 
-def qIsInt (q : QualType) : Bool := QualType.slice? q == some (.int .int)
+def qIsInt (q : QualType) (vol : Bool := false) : Bool := (match vol with | false => QualType.slice? q | true => Slice.QualType.sliceV? q) == some (.int .int)
 
-def qIsPtr (q : QualType) : Bool :=
-  match QualType.slice? q with
+def qIsPtr (q : QualType) (vol : Bool := false) : Bool :=
+  match (match vol with | false => QualType.slice? q | true => Slice.QualType.sliceV? q) with
+  | some (.ptr (.fn _ _)) => false
   | some (.ptr _) => true
   | _ => false
 
+/-- `q` is a slice pointer type to a function (fn-ptr F3a). -/
+def qIsFnPtr (q : QualType) : Bool := (QualType.slice? q).any Slice.Ty.isFnPtr
+
 /-- `q` is an integer type of the slice. -/
-def qIsIntTy (q : QualType) : Bool :=
-  match QualType.slice? q with
+def qIsIntTy (q : QualType) (vol : Bool := false) : Bool :=
+  match (match vol with | false => QualType.slice? q | true => Slice.QualType.sliceV? q) with
   | some (.int _) => true
   | _ => false
 
 /-- `e` has an integer type of the slice. -/
-def isIntTy (e : Expr) : Bool := qIsIntTy e.ty
+def isIntTy (e : Expr) (vol : Bool := false) : Bool := qIsIntTy e.ty vol
 
-/-- `q` is `_Bool`. -/
-def qIsBool (q : QualType) : Bool := QualType.slice? q == some (.int .bool)
+/-- `q` is `_Bool` (with `vol`, a `volatile _Bool` too). -/
+def qIsBool (q : QualType) (vol : Bool := false) : Bool := (match vol with | false => QualType.slice? q | true => Slice.QualType.sliceV? q) == some (.int .bool)
 
 /-- The arithmetic kind of an integer type: signed or unsigned, at its
 width (the frontend's `ArithKind` of an operation performed in it). -/
@@ -158,22 +186,22 @@ def cmpOk (k : CmpKind) : Option Ty → Bool
 /-- The right operand of `op` against the left one: of the same type,
 except for a shift, whose right operand has its own promoted integer type
 (C17 6.5.7p3). -/
-def rightOk (op : ArithOp) (a b : Expr) : Bool :=
+def rightOk (op : ArithOp) (a b : Expr) (vol : Bool := false) : Bool :=
   match op with
-  | .shl | .shr => isIntTy b
-  | _ => tyOf b == tyOf a
+  | .shl | .shr => isIntTy b vol
+  | _ => tyOf b vol == tyOf a vol
 
 /-- The right operand of a compound assignment `l op= r` computed in
 `ct`: of type `ct`, except for a shift (`rightOk`). -/
-def rightOkC (op : ArithOp) (r : Expr) (ct : QualType) : Bool :=
+def rightOkC (op : ArithOp) (r : Expr) (ct : QualType) (vol : Bool := false) : Bool :=
   match op with
-  | .shl | .shr => isIntTy r
-  | _ => tyOf r == QualType.slice? ct
+  | .shl | .shr => isIntTy r vol
+  | _ => tyOf r vol == (match vol with | false => QualType.slice? ct | true => Slice.QualType.sliceV? ct)
 
 /-- An integer constant is a value of its integer type (C17 6.4.4.1p5:
 the type of a constant is one that can represent it). -/
-def constOk (ty : QualType) (v : Int) : Bool :=
-  match QualType.slice? ty with
+def constOk (ty : QualType) (v : Int) (vol : Bool := false) : Bool :=
+  match (match vol with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) with
   | some (.int k) => decide (VerifiedCC.C.InRange Target.x86_64_linux k v)
   | _ => false
 
@@ -190,6 +218,13 @@ back as if by assignment (6.5.16.1p2). Never `toBool` or a pointer
 conversion: the lowering converts both by `convTo`. -/
 def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
   (toCompute == .usualArith || toCompute == .intPromotion) && fromCompute == .assign
+
+/-- A parameter or result type of a function the slice has: a slice
+type (`Slice.checkTy`; a pointer to a function included, since fn-ptr
+F3b-i, whose value crosses the ABI boundary marked, `Sig.fnParams`,
+`Sig.fnRet`). -/
+def sigTyOk (q : QualType) (vol : Bool := false) : Bool :=
+  ((match vol with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)).isSome
 
 /-- A function type of `Typed`: not variadic and prototyped, its
 parameters and result slice types (or `void`; floating ones too with
@@ -218,13 +253,12 @@ call's and whose result is the call's
 (`Proof.Common.extSigOK_of_extCallOK`, `Lc.DeclSigOK`). Variadic
 definitions have a semantics (`CallStep.internalVa`) that the progress
 proofs do not cover yet. -/
-def funTypeOk (f : FunType) : (floats : Bool := false) → Bool
-  | false => !f.variadic && f.prototyped && f.params.all (fun q => (QualType.slice? q).isSome) &&
-    ((QualType.slice? f.ret).isSome || isVoidTy f.ret)
+def funTypeOk (f : FunType) : (floats : Bool := false) → (vol : Bool := false) → Bool
+  | false, vo => !f.variadic && f.prototyped && f.params.all (sigTyOk · vo) && (sigTyOk f.ret vo || isVoidTy f.ret)
   -- With `floats`, also floating parameters and results (`flt?`).
-  | true => !f.variadic && f.prototyped &&
-    f.params.all (fun q => (QualType.slice? q).isSome || (QualType.flt? q).isSome) &&
-    ((QualType.slice? f.ret).isSome || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
+  | true, vo => !f.variadic && f.prototyped &&
+    f.params.all (fun q => sigTyOk q vo || (QualType.flt? q).isSome) &&
+    (sigTyOk f.ret vo || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
 
 /-- A call passes as many arguments as the type it passes them as has
 parameters (`Slice.callType`: for a variadic type, at least its named
@@ -240,10 +274,17 @@ def callArity (fty : FunType) (args : Array Expr) : Bool :=
 
 /-- The result type of a function type, as an expression's: the call has
 it. -/
-def retMatches (f : FunType) (ty : QualType) : (floats : Bool := false) → Bool
-  | false => QualType.slice? f.ret == QualType.slice? ty && isVoidTy f.ret == isVoidTy ty
-  | true => QualType.slice? f.ret == QualType.slice? ty && QualType.flt? f.ret == QualType.flt? ty &&
+def retMatches (f : FunType) (ty : QualType) : (floats : Bool := false) → (vol : Bool := false) → Bool
+  | false, vo => (match vo with | false => QualType.slice? f.ret | true => Slice.QualType.sliceV? f.ret) == (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) && isVoidTy f.ret == isVoidTy ty
+  | true, vo => (match vo with | false => QualType.slice? f.ret | true => Slice.QualType.sliceV? f.ret) == (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) && QualType.flt? f.ret == QualType.flt? ty &&
       isVoidTy f.ret == isVoidTy ty
+
+/-- The slice type of a pointer to the function type `fty`, if it is a
+pointer to a function of the slice (`Slice.Ty.fn`). -/
+def fnPtrTo (fty : FunType) : Option Slice.Ty :=
+  match Slice.CType.slice? (.pointer (.mk (.function fty) {} none)) with
+  | some (.ptr (.fn r ps)) => some (.ptr (.fn r ps))
+  | _ => none
 
 /-- The function type a call is made through is compatible with the
 callee's declaration in the unit (C17 6.5.2.2p2: the arguments agree
@@ -265,7 +306,18 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
     match X.P.functions.toList.find? (·.symbol == f) with
     | some d => C.funCompat d.type fty
     | none => false
-  | _ => false
+  -- A call through a pointer to a function (fn-ptr F3a): the call's type
+  -- is the pointee's (`fnPtrTo`), which the frontend calls through, with
+  -- at most `Slice.maxCallArgs` (22) parameters, the slice's bound on a
+  -- call's arguments; `Bounds` caps every call's type at the same 22
+  -- INTEGER parameters (`Bounds.maxParams`). The equality is of the slice types
+  -- (`Slice.Ty`), which drop qualifiers (`QualType.slice?` forgets the
+  -- slice's: `F` and `F const` project alike, as do `int (*)(const int
+  -- *)` and `int (*)(int *)`); the exact pointee signature, up to the
+  -- frontend's type erasure, is the frontend judgement's (its `CallOK`,
+  -- C17 6.5.2.2p9, 6.7.3p10, 6.7.6.3p15), which `WellTyped` gives.
+  | fn => (fnPtrTo fty).isSome && QualType.slice? fn.ty == fnPtrTo fty &&
+      decide (fty.params.length ≤ Slice.maxCallArgs)
 
 /-- The member `i` of the structure or union `c` of the unit exists, at
 an offset below `2 ^ 62` (the lowering adds it to the address of the
@@ -309,13 +361,6 @@ the pointer operands and the result of `__builtin_memcpy` (lean-c-frontend
 `docs/AST.md`, *Builtins*). -/
 def qIsVoidPtr (q : QualType) : Bool := q.quals.isNone && VerifiedCC.C.fromVoidPtr q.ty
 
-/-- A pointer operand of `__builtin_memcpy`: a conversion to `void *` or
-`const void *`, as the frontend gives every one (its operand is a
-pointer of the slice, `node'`). -/
-def memcpyPtrOk : Expr → Bool
-  | .mk (.conv .pointerToPointer ..) ty _ _ => qIsVoidPtr ty
-  | _ => false
-
 /-! ### The variably modified views (`vla := true`)
 
 The typing facts of the VLA statements and nodes and of pointers to
@@ -337,6 +382,14 @@ def vtyOf (e : Expr) : Option Ty := Slice.QualType.vmSlice? e.ty
 def isVPtr (e : Expr) : Bool :=
   match vtyOf e with
   | some (.ptr _) => true
+  | _ => false
+
+/-- A pointer operand of `__builtin_memcpy`: a conversion to `void *` or
+`const void *`, as the frontend gives every one, of a pointer of the
+slice at the strict views (`isPtr` at `vol := false`, or `isVPtr`: not a
+pointer to a volatile object, whatever the flag `vol`). -/
+def memcpyPtrOk : Expr → Bool
+  | .mk (.conv .pointerToPointer e ..) ty _ _ => qIsVoidPtr ty && (isPtr e || isVPtr e)
   | _ => false
 
 /-- `q` is a pointer type of the slice, with the variably modified views. -/
@@ -403,8 +456,8 @@ def fltConstOk (ty : QualType) : FloatBits → Bool
 
 /-- The value type of an expression, with `floats`: the same slice type,
 or the same floating type. -/
-def sameVal (a b : QualType) : Bool :=
-  QualType.slice? a == QualType.slice? b && QualType.flt? a == QualType.flt? b
+def sameVal (a b : QualType) (vol : Bool := false) : Bool :=
+  (match vol with | false => QualType.slice? a | true => Slice.QualType.sliceV? a) == (match vol with | false => QualType.slice? b | true => Slice.QualType.sliceV? b) && QualType.flt? a == QualType.flt? b
 
 /-- With `floats`, the node is one of the floats slice's (`nodeF`): a
 floating constant, or a node with a floating type or a floating operand
@@ -429,9 +482,9 @@ mutual
 /-- The typing facts of an expression (the node at its type). With
 `floats`, those of the floats slice (`nodeF`) for its nodes
 (`fltNode`). -/
-def expr (X : Ctx) : Expr → (floats : Bool := false) → (vla : Bool := false) → Bool
-  | .mk node ty _ _, false, vl => node' X ty node false vl
-  | .mk node ty _ _, true, vl => if fltNode ty node then nodeF X ty node vl else node' X ty node true vl
+def expr (X : Ctx) : Expr → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
+  | .mk node ty _ _, false, vl, vo => node' X ty node false vl vo
+  | .mk node ty _ _, true, vl, vo => if fltNode ty node then nodeF X ty node vl vo else node' X ty node true vl vo
 
 /-- The typing facts of the floats slice, for its floating operands and
 results (`floats := true`; their operands are checked with `floats`):
@@ -451,144 +504,164 @@ results (`floats := true`; their operands are checked with `floats`):
   operand of the computation type, the conversions to it and back by
   the usual arithmetic conversions and as if by assignment, and the
   lvalue's type. -/
-def nodeF (X : Ctx) (ty : QualType) : ExprNode → (vla : Bool := false) → Bool
-  | .floatConst v, _ => fltConstOk ty v
-  | .conv .lvalue e _ _ _, vl => lvalue X e true vl && isFlt e && QualType.flt? ty == fltOf e
-  | .conv .toBool e _ _ _, vl => expr X e true vl && isFlt e && qIsBool ty
-  | .conv k e _ _ _, vl => expr X e true vl && Slice.fltConvOk k e.ty ty
-  | .unary .neg k e, vl => expr X e true vl && isFlt e && fltArithOk k (fltOf e) && QualType.flt? ty == fltOf e
-  | .logNot e, vl => expr X e true vl && isFlt e && qIsInt ty
-  | .arith op k a b _, vl => Slice.fltOp op && fltArithOk k (fltOf a) && expr X a true vl && expr X b true vl &&
+def nodeF (X : Ctx) (ty : QualType) : ExprNode → (vla : Bool := false) → (vol : Bool := false) → Bool
+  | .floatConst v, _, _ => fltConstOk ty v
+  | .conv .lvalue e _ _ _, vl, vo => lvalue X e true vl vo && isFlt e && QualType.flt? ty == fltOf e
+  | .conv .toBool e _ _ _, vl, vo => expr X e true vl vo && isFlt e && qIsBool ty vo
+  | .conv k e _ _ _, vl, vo => expr X e true vl vo && Slice.fltConvOk k e.ty ty
+  | .unary .neg k e, vl, vo => expr X e true vl vo && isFlt e && fltArithOk k (fltOf e) && QualType.flt? ty == fltOf e
+  | .logNot e, vl, vo => expr X e true vl vo && isFlt e && qIsInt ty vo
+  | .arith op k a b _, vl, vo => Slice.fltOp op && fltArithOk k (fltOf a) && expr X a true vl vo && expr X b true vl vo &&
       isFlt a && fltOf b == fltOf a && QualType.flt? ty == fltOf a
-  | .cmp _ k a b _, vl => fltCmpOk k (fltOf a) && expr X a true vl && expr X b true vl &&
-      isFlt a && fltOf b == fltOf a && qIsInt ty
-  | .logAnd a b, vl | .logOr a b, vl => expr X a true vl && expr X b true vl && (isScalar a || isFlt a) &&
-      (isScalar b || isFlt b) && qIsInt ty
-  | .cond c a b, vl => expr X c true vl && (isScalar c || isFlt c) && expr X a true vl && expr X b true vl &&
+  | .cmp _ k a b _, vl, vo => fltCmpOk k (fltOf a) && expr X a true vl vo && expr X b true vl vo &&
+      isFlt a && fltOf b == fltOf a && qIsInt ty vo
+  | .logAnd a b, vl, vo | .logOr a b, vl, vo => expr X a true vl vo && expr X b true vl vo && (isScalar a vo || isFlt a) &&
+      (isScalar b vo || isFlt b) && qIsInt ty vo
+  | .cond c a b, vl, vo => expr X c true vl vo && (isScalar c vo || isFlt c) && expr X a true vl vo && expr X b true vl vo &&
       (isVoidTy ty && isVoidTy a.ty && isVoidTy b.ty ||
-        (QualType.slice? ty).isSome && tyOf a == QualType.slice? ty && tyOf b == QualType.slice? ty ||
+        ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty)).isSome && tyOf a vo == (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) && tyOf b vo == (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) ||
         (QualType.flt? ty).isSome && fltOf a == QualType.flt? ty && fltOf b == QualType.flt? ty)
-  | .comma a b, vl => expr X a true vl && expr X b true vl && (QualType.flt? ty).isSome && fltOf b == QualType.flt? ty
-  | .assign l r, vl => lvalue X l true vl && isFlt l && expr X r true vl && fltOf r == fltOf l && QualType.flt? ty == fltOf l
-  | .compoundAssign op k l r ct c₁ c₂ _, vl => Slice.fltOp op && fltArithOk k (QualType.flt? ct) &&
-      lvalue X l true vl && (isIntTy l && !qIsBool l.ty || isFlt l) && expr X r true vl &&
-      fltOf r == QualType.flt? ct && sameVal ty l.ty && c₁ == .usualArith && c₂ == .assign
-  | .incDec _ _ l k ct _, vl => lvalue X l true vl && isFlt l && QualType.flt? ct == fltOf l &&
+  | .comma a b, vl, vo => expr X a true vl vo && expr X b true vl vo && (QualType.flt? ty).isSome && fltOf b == QualType.flt? ty
+  | .assign l r, vl, vo => lvalue X l true vl vo && isFlt l && expr X r true vl vo && fltOf r == fltOf l && QualType.flt? ty == fltOf l
+  | .compoundAssign op k l r ct c₁ c₂ _, vl, vo => Slice.fltOp op && fltArithOk k (QualType.flt? ct) &&
+      lvalue X l true vl vo && (isIntTy l && !qIsBool l.ty || isFlt l) && expr X r true vl vo &&
+      fltOf r == QualType.flt? ct && sameVal ty l.ty vo && c₁ == .usualArith && c₂ == .assign
+  | .incDec _ _ l k ct _, vl, vo => lvalue X l true vl vo && isFlt l && QualType.flt? ct == fltOf l &&
       fltArithOk k (fltOf l) && QualType.flt? ty == fltOf l
-  | _, _ => false
+  | _, _, _ => false
 
-def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → (vla : Bool := false) → Bool
-  | .intConst v, _, _ => qIsIntTy ty && constOk ty v
+def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
+  | .intConst v, _, _, vo => qIsIntTy ty vo && constOk ty v vo
   -- `sizeof` and `_Alignof` of a type that is not a variable length array:
   -- integer constants (C17 6.5.3.4p2, p3), of type `size_t`.
-  | .sizeofType _ v _, _, _ | .alignofType _ v _, _, _ => qIsIntTy ty && constOk ty v
-  | .conv .lvalue e _ _ _, fl, false => lvalue X e fl && isScalar e && QualType.slice? ty == tyOf e
+  | .sizeofType _ v _, _, _, vo | .alignofType _ v _, _, _, vo => qIsIntTy ty vo && constOk ty v vo
+  | .conv .lvalue e _ _ _, fl, false, vo => lvalue X e fl false vo && isScalar e vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf e vo
   -- With `vla`, the variably modified views (`vtyOf`), here and below:
   -- a pointer to a variable length array is a value (`int (*p)[n]`).
-  | .conv .lvalue e _ _ _, fl, true => lvalue X e fl true && (vtyOf e).isSome && Slice.QualType.vmSlice? ty == vtyOf e
-  | .conv .arrayDecay e _ _ _, fl, false => lvalue X e fl && qIsPtr ty
+  | .conv .lvalue e _ _ _, fl, true, vo => lvalue X e fl true vo && (vtyOf e).isSome && Slice.QualType.vmSlice? ty == vtyOf e
+  | .conv .arrayDecay e _ _ _, fl, false, vo => lvalue X e fl false vo && qIsPtr ty vo
   -- The decay of a variable length array, to a pointer to its first
   -- element, a fixed row or a run-time one (C17 6.3.2.1p3).
-  | .conv .arrayDecay e _ _ _, fl, true => lvalue X e fl true && qIsVPtr ty
-  | .conv .toVoid e _ _ _, fl, vl => expr X e fl vl && isVoidTy ty
+  | .conv .arrayDecay e _ _ _, fl, true, vo => lvalue X e fl true vo && qIsVPtr ty
+  -- A function designator's decay (C17 6.3.2.1p4; fn-ptr F3a): a
+  -- function the unit declares, or `*p` of a pointer to a function, to a
+  -- pointer to its type, a pointer to a function of the slice. (Not with
+  -- `vla` until the VLA lift.)
+  | .conv .functionDecay e _ _ _, fl, false, vo => lvalue X e fl false vo && fnDesignator e &&
+      qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty)
+  | .conv .toVoid e _ _ _, fl, vl, vo => expr X e fl vl vo && isVoidTy ty
   -- A null pointer constant is an integer constant expression or such an
   -- expression cast to `void *` (C17 6.3.2.3p3), never a `void`
   -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
-  | .conv .nullToPointer e _ _ _, fl, false => expr X e fl && isScalar e && qIsPtr ty
-  | .conv .nullToPointer e _ _ _, fl, true => expr X e fl true && isScalar e && qIsVPtr ty
+  | .conv .nullToPointer e _ _ _, fl, false, vo => expr X e fl false vo && isScalar e vo && (qIsPtr ty vo || qIsFnPtr ty)
+  | .conv .nullToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isScalar e vo && qIsVPtr ty
   -- To a pointer of the slice (`void *` and `const void *` included,
   -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
   -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
-  | .conv .pointerToPointer e _ _ _, fl, false => expr X e fl && isPtr e && (qIsPtr ty || qIsVoidPtr ty)
-  | .conv .pointerToPointer e _ _ _, fl, true => expr X e fl true && isVPtr e && (qIsVPtr ty || qIsVoidPtr ty)
+  -- Or between two pointers to functions (C17 6.3.2.3p8, fn-ptr F3b-i).
+  | .conv .pointerToPointer e _ _ _, fl, false, vo => expr X e fl false vo &&
+      (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e && qIsFnPtr ty)
+  | .conv .pointerToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isVPtr e && (qIsVPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
-  | .conv .toBool e _ _ _, fl, vl => expr X e fl vl && isScalar e && qIsBool ty
+  | .conv .toBool e _ _ _, fl, vl, vo => expr X e fl vl vo && isScalar e vo && qIsBool ty vo
   -- A pointer to an object type of the slice to an integer type other
   -- than `_Bool` (C17 6.3.2.3p6), and an integer to such a pointer
   -- (6.3.2.3p5); `Slice.ptrToIntConv`, `Slice.intToPtrConv`.
-  | .conv .pointerToInt e _ _ _, fl, vl => expr X e fl vl && isPtr e && (qIsIntTy ty && !qIsBool ty)
-  | .conv .intToPointer e _ _ _, fl, vl => expr X e fl vl && isIntTy e && qIsPtr ty
+  | .conv .pointerToInt e _ _ _, fl, vl, vo => expr X e fl vl vo && isPtr e vo && (qIsIntTy ty vo && !qIsBool ty vo)
+  | .conv .intToPointer e _ _ _, fl, vl, vo => expr X e fl vl vo && isIntTy e vo && qIsPtr ty vo
   -- Between integer types, never to `_Bool` (whose conversion is
   -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`); or
   -- a cast of a pointer to its own type (`Slice.identityPtrCast`, #808:
   -- `C.Conv.castPtr`, the value unchanged).
   -- (Split on `vla`, so that the equation at `vla := false` keeps only
   -- the conditions of the arms above at `false`.)
-  | .conv k e _ _ _, fl, false => intConv k && expr X e fl &&
-      ((isIntTy e && (qIsIntTy ty && !qIsBool ty)) || Slice.identityPtrCast k e.ty ty)
-  | .conv k e _ _ _, fl, true => intConv k && expr X e fl true &&
-      ((isIntTy e && (qIsIntTy ty && !qIsBool ty)) || Slice.identityPtrCast k e.ty ty)
-  | .unary _ k e, fl, vl => arithOk k (tyOf e) && expr X e fl vl && isIntTy e && QualType.slice? ty == tyOf e
-  | .logNot e, fl, vl => expr X e fl vl && isScalar e && qIsInt ty
-  | .arith op k a b _, fl, vl => arithOk k (tyOf a) && expr X a fl vl && expr X b fl vl && isIntTy a && rightOk op a b &&
-      QualType.slice? ty == tyOf a
-  | .cmp _ .pointer a b _, fl, false => expr X a fl && expr X b fl && isPtr a && isPtr b && qIsInt ty
-  | .cmp _ .pointer a b _, fl, true => expr X a fl true && expr X b fl true && isVPtr a && isVPtr b && qIsInt ty
-  | .cmp _ k a b _, fl, false => cmpOk k (tyOf a) && expr X a fl && expr X b fl &&
-      isIntTy a && tyOf b == tyOf a && qIsInt ty
-  | .cmp _ k a b _, fl, true => cmpOk k (tyOf a) && expr X a fl true && expr X b fl true &&
-      isIntTy a && tyOf b == tyOf a && qIsInt ty
+  | .conv k e _ _ _, fl, false, vo => intConv k && expr X e fl false vo &&
+      ((isIntTy e vo && (qIsIntTy ty vo && !qIsBool ty vo)) || Slice.identityPtrCast k e.ty ty)
+  | .conv k e _ _ _, fl, true, vo => intConv k && expr X e fl true vo &&
+      ((isIntTy e vo && (qIsIntTy ty vo && !qIsBool ty vo)) || Slice.identityPtrCast k e.ty ty)
+  | .unary _ k e, fl, vl, vo => arithOk k (tyOf e vo) && expr X e fl vl vo && isIntTy e vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf e vo
+  | .logNot e, fl, vl, vo => expr X e fl vl vo && isScalar e vo && qIsInt ty vo
+  | .arith op k a b _, fl, vl, vo => arithOk k (tyOf a vo) && expr X a fl vl vo && expr X b fl vl vo && isIntTy a vo && rightOk op a b vo &&
+      (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf a vo
+  -- Pointers to functions compare for equality only (C17 6.5.9p2;
+  -- 6.5.8p2 asks object types for the relational operators).
+  | .cmp op .pointer a b _, fl, false, vo => expr X a fl false vo && expr X b fl false vo &&
+      (isPtr a vo && isPtr b vo || (op == .eq || op == .ne) && isFnPtrE a && isFnPtrE b) && qIsInt ty vo
+  | .cmp _ .pointer a b _, fl, true, vo => expr X a fl true vo && expr X b fl true vo && isVPtr a && isVPtr b && qIsInt ty vo
+  | .cmp _ k a b _, fl, false, vo => cmpOk k (tyOf a vo) && expr X a fl false vo && expr X b fl false vo &&
+      isIntTy a vo && tyOf b vo == tyOf a vo && qIsInt ty vo
+  | .cmp _ k a b _, fl, true, vo => cmpOk k (tyOf a vo) && expr X a fl true vo && expr X b fl true vo &&
+      isIntTy a vo && tyOf b vo == tyOf a vo && qIsInt ty vo
   -- A positive element size: an index of 64 bits that does not fit
   -- `ptrdiff_t` then moves the pointer out of every object (C17 6.5.6p8).
-  | .ptrAdd p i sz _, fl, vl => expr X p fl vl && expr X i fl vl && isPtr p && isIntTy i && qIsPtr ty && decide (0 < sz)
+  | .ptrAdd p i sz _, fl, vl, vo => expr X p fl vl vo && expr X i fl vl vo && isPtr p vo && isIntTy i vo && qIsPtr ty vo && decide (0 < sz)
   -- Pointer subtraction (C17 6.5.6p9): two pointers of the slice, the
   -- result `ptrdiff_t` (`long` on x86-64, the lowering's `Sty.offset`), a
   -- positive element size below `2 ^ 63` (`Slice.ptrDiffScaleOk`, which
   -- selection's `ptrDiff` rule needs).
-  | .ptrDiff a b sz, fl, vl => expr X a fl vl && expr X b fl vl && isPtr a && isPtr b &&
-      QualType.slice? ty == some (.int .long) && decide (0 < sz) && Slice.ptrDiffScaleOk sz
-  | .logAnd a b, fl, vl | .logOr a b, fl, vl => expr X a fl vl && expr X b fl vl && isScalar a && isScalar b && qIsInt ty
+  | .ptrDiff a b sz, fl, vl, vo => expr X a fl vl vo && expr X b fl vl vo && isPtr a vo && isPtr b vo &&
+      (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == some (.int .long) && decide (0 < sz) && Slice.ptrDiffScaleOk sz
+  | .logAnd a b, fl, vl, vo | .logOr a b, fl, vl, vo => expr X a fl vl vo && expr X b fl vl vo && isScalar a vo && isScalar b vo && qIsInt ty vo
   -- A `void` conditional has `void` operands (C17 6.5.15p3: a `void`
   -- operand pairs only with another; p5: the result is `void` then, and
   -- only then), so that it has no value.
-  | .cond c a b, fl, vl => expr X c fl vl && isScalar c && expr X a fl vl && expr X b fl vl &&
+  | .cond c a b, fl, vl, vo => expr X c fl vl vo && isScalar c vo && expr X a fl vl vo && expr X b fl vl vo &&
       (isVoidTy ty && isVoidTy a.ty && isVoidTy b.ty ||
-        (QualType.slice? ty).isSome && tyOf a == QualType.slice? ty && tyOf b == QualType.slice? ty)
+        ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty)).isSome && tyOf a vo == (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) && tyOf b vo == (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty))
   -- A comma has the type of its right operand (C17 6.5.17p2), so a `void`
   -- comma has a `void` right operand and no value.
-  | .comma a b, fl, vl => expr X a fl vl && expr X b fl vl &&
-      (isVoidTy ty && isVoidTy b.ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
-  | .addrOf e, fl, vl => lvalue X e fl vl && qIsPtr ty
+  | .comma a b, fl, vl, vo => expr X a fl vl vo && expr X b fl vl vo &&
+      (isVoidTy ty && isVoidTy b.ty || ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty)).isSome && tyOf b vo == (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty))
+  -- Or of a function designator (`&f`, `&*fp`; C17 6.5.3.2p3, fn-ptr
+  -- F3b-i), to a pointer to a function of its slice type, as its decay
+  -- is. Neither arm checks the exact C type (the first takes any result
+  -- `qIsPtr` recognises, a slice object pointer or `void *`; `Slice.Ty`
+  -- forgets pointee qualifiers): the slice check and the frontend's
+  -- typing (`WellTyped`) do. With `vla`, the object arm alone.
+  | .addrOf e, fl, false, vo => lvalue X e fl false vo &&
+      (qIsPtr ty vo || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty))
+  | .addrOf e, fl, true, vo => lvalue X e fl true vo && qIsPtr ty vo
   -- A structure assignment (`aggAssignOk`): `r` is the lvalue conversion
   -- of a designator, typed as one, not as a value.
-  | .assign l r, fl, false => lvalue X l fl && (isScalar l && expr X r fl && tyOf r == tyOf l && QualType.slice? ty == tyOf l ||
-      aggAssignOk X l r ty fl)
-  | .assign l r, fl, true => lvalue X l fl true && ((vtyOf l).isSome && expr X r fl true && vtyOf r == vtyOf l &&
-      Slice.QualType.vmSlice? ty == vtyOf l || aggAssignOk X l r ty fl true)
-  | .compoundAssign op k l r ct c₁ c₂ _, fl, vl => arithOk k (QualType.slice? ct) && lvalue X l fl vl && isIntTy l &&
-      expr X r fl vl && rightOkC op r ct && qIsIntTy ct && QualType.slice? ty == tyOf l &&
-      (compoundConv c₁ c₂ && !qIsBool l.ty)
-  | .ptrCompoundAssign l i sz _, fl, vl => lvalue X l fl vl && isPtr l && expr X i fl vl && isIntTy i &&
-      QualType.slice? ty == tyOf l && decide (0 < sz)
-  | .incDec _ _ l k ct _, fl, vl => arithOk k (QualType.slice? ct) && lvalue X l fl vl && isIntTy l && qIsIntTy ct &&
-      (QualType.slice? ty == tyOf l && !qIsBool l.ty)
-  | .ptrIncDec _ _ l _, fl, vl => lvalue X l fl vl && isPtr l && QualType.slice? ty == tyOf l
+  | .assign l r, fl, false, vo => lvalue X l fl false vo && (isScalar l vo && expr X r fl false vo && tyOf r vo == tyOf l vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo ||
+      aggAssignOk X l r ty fl false vo)
+  | .assign l r, fl, true, vo => lvalue X l fl true vo && ((vtyOf l).isSome && expr X r fl true vo && vtyOf r == vtyOf l &&
+      Slice.QualType.vmSlice? ty == vtyOf l || aggAssignOk X l r ty fl true vo)
+  | .compoundAssign op k l r ct c₁ c₂ _, fl, vl, vo => arithOk k ((match vo with | false => QualType.slice? ct | true => Slice.QualType.sliceV? ct)) && lvalue X l fl vl vo && isIntTy l vo &&
+      expr X r fl vl vo && rightOkC op r ct vo && qIsIntTy ct vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo &&
+      (compoundConv c₁ c₂ && !qIsBool l.ty vo)
+  | .ptrCompoundAssign l i sz _, fl, vl, vo => lvalue X l fl vl vo && isPtr l vo && expr X i fl vl vo && isIntTy i vo &&
+      (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo && decide (0 < sz)
+  | .incDec _ _ l k ct _, fl, vl, vo => arithOk k ((match vo with | false => QualType.slice? ct | true => Slice.QualType.sliceV? ct)) && lvalue X l fl vl vo && isIntTy l vo && qIsIntTy ct vo &&
+      ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo && !qIsBool l.ty vo)
+  | .ptrIncDec _ _ l _, fl, vl, vo => lvalue X l fl vl vo && isPtr l vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo
   -- A call through a variadic type is typed at the type it passes its
   -- arguments as (`callType`: the trailing ones at their own types); so is
   -- a call without a prototype (all of them), whose callee's definition
   -- takes those types (`Slice.unprotoCallOk`).
-  | .call fn args fty _, fl, false => callee X fn && funTypeOk (callType fty args) fl && retMatches fty ty fl &&
-      callArity fty args && argList X args.toList (callType fty args).params fl &&
+  | .call fn args fty _, fl, false, vo => (callee X fn || (expr X fn fl false vo && isFnPtrE fn)) &&
+      funTypeOk (callType fty args) fl vo && retMatches fty ty fl vo &&
+      callArity fty args && argList X args.toList (callType fty args).params fl false vo &&
       (calleeCompat X fty fn && Slice.unprotoCallOk X.P.functions fn fty args)
   -- With `vla`, a call through a type with variably modified parameters
   -- (`int (*)[*]`), its arguments at their views (`argList`).
-  | .call fn args fty _, fl, true => callee X fn && funTypeOkV (callType fty args) fl && retMatches fty ty fl &&
-      callArity fty args && argList X args.toList (callType fty args).params fl true &&
+  | .call fn args fty _, fl, true, vo => callee X fn && funTypeOkV (callType fty args) fl && retMatches fty ty fl vo &&
+      callArity fty args && argList X args.toList (callType fty args).params fl true vo &&
       (calleeCompat X fty fn && Slice.unprotoCallOk X.P.functions fn fty args)
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
-  | .builtin b ⟨[e]⟩ _ _, fl, vl => expr X e fl vl && bitBuiltinOk b (tyOf e) (QualType.slice? ty)
-  | .builtin b ⟨[]⟩ _ _, _, _ => (b == .unreachable || b == .trap) && isVoidTy ty
+  | .builtin b ⟨[e]⟩ _ _, fl, vl, vo => expr X e fl vl vo && bitBuiltinOk b (tyOf e vo) ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty))
+  | .builtin b ⟨[]⟩ _ _, _, _, _ => (b == .unreachable || b == .trap) && isVoidTy ty
   -- An overflow-checking addition, subtraction or multiplication
   -- (`C.Red.overflow`): two integer operands and a
   -- pointer to a non-volatile integer type of the slice (`ovfTargetOk`),
   -- of type `_Bool`.
-  | .builtin (.overflow _) ⟨[a, b, p]⟩ _ _, fl, vl => expr X a fl vl && expr X b fl vl && expr X p fl vl && isIntTy a &&
-      isIntTy b && isPtr p && ovfTargetOk [a, b, p] && qIsBool ty
+  | .builtin (.overflow _) ⟨[a, b, p]⟩ _ _, fl, vl, vo => expr X a fl vl vo && expr X b fl vl vo && expr X p fl vl vo && isIntTy a vo &&
+      isIntTy b vo && isPtr p vo && ovfTargetOk [a, b, p] && qIsBool ty vo
   -- `__builtin_memcpy(d, s, n)` (`C.Red.memcpy`): two pointers of the
   -- slice converted to `void *` and `const void *` (`memcpyPtrOk`), and a
   -- constant size from 0 to 4096 (`Slice.memcpyLen?`), of type `void *`.
-  | .builtin .memcpy ⟨[d, s, n]⟩ _ _, fl, vl => expr X d fl vl && expr X s fl vl && expr X n fl vl && memcpyPtrOk d &&
+  | .builtin .memcpy ⟨[d, s, n]⟩ _ _, fl, vl, vo => expr X d fl vl vo && expr X s fl vl vo && expr X n fl vl vo && memcpyPtrOk d &&
       memcpyPtrOk s && (Slice.memcpyLen? n).isSome && qIsVoidPtr ty
   -- With `vla`, the VLA nodes (lean-c-frontend docs/AST.md, *Variably
   -- modified types*): a canonical size and a stride are `size_t` rvalues
@@ -601,22 +674,29 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- a structure or union of the same type; the pointer arithmetic is on a pointer to a
   -- variable length array (`isVPtr`), as `ptrAdd`, `ptrDiff`,
   -- `ptrCompoundAssign` and `ptrIncDec` are on other pointers.
-  | .vlaSizeof _ sz, fl, true => expr X sz fl true && qIsSizeT X.T sz.ty && qIsSizeT X.T ty
-  | .vlaBoundExpr b sz rest, fl, true => (X.varTy b).any (qIsSizeT X.T) && expr X sz fl true &&
-      qIsPromoted sz.ty && expr X rest fl true &&
+  | .vlaSizeof _ sz, fl, true, vo => expr X sz fl true vo && qIsSizeT X.T sz.ty && qIsSizeT X.T ty
+  | .vlaBoundExpr b sz rest, fl, true, vo => (X.varTy b).any (qIsSizeT X.T) && expr X sz fl true vo &&
+      qIsPromoted sz.ty && expr X rest fl true vo &&
       (isVoidTy ty && isVoidTy rest.ty ||
         (Slice.QualType.vmSlice? ty).isSome && Slice.QualType.vmSlice? ty == Slice.QualType.vmSlice? rest.ty ||
         (QualType.flt? ty).isSome && QualType.flt? ty == QualType.flt? rest.ty ||
         (Slice.QualType.compObject? ty).isSome && ty.ty == rest.ty.ty)
-  | .vmPtrAdd p i sz _, fl, true => expr X p fl true && expr X i fl true && expr X sz fl true && isVPtr p &&
-      isIntTy i && qIsSizeT X.T sz.ty && Slice.QualType.vmSlice? ty == vtyOf p
-  | .vmPtrDiff a b sz, fl, true => expr X a fl true && expr X b fl true && expr X sz fl true && isVPtr a &&
-      isVPtr b && qIsSizeT X.T sz.ty && QualType.slice? ty == some (.int .long)
-  | .vmPtrCompoundAssign l i sz _, fl, true => lvalue X l fl true && isVPtr l && expr X i fl true && isIntTy i &&
-      expr X sz fl true && qIsSizeT X.T sz.ty && Slice.QualType.vmSlice? ty == vtyOf l
-  | .vmPtrIncDec _ _ l sz, fl, true => lvalue X l fl true && isVPtr l && expr X sz fl true &&
+  | .vmPtrAdd p i sz _, fl, true, vo => expr X p fl true vo && expr X i fl true vo && expr X sz fl true vo && isVPtr p &&
+      isIntTy i vo && qIsSizeT X.T sz.ty && Slice.QualType.vmSlice? ty == vtyOf p
+  | .vmPtrDiff a b sz, fl, true, vo => expr X a fl true vo && expr X b fl true vo && expr X sz fl true vo && isVPtr a &&
+      isVPtr b && qIsSizeT X.T sz.ty && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == some (.int .long)
+  | .vmPtrCompoundAssign l i sz _, fl, true, vo => lvalue X l fl true vo && isVPtr l && expr X i fl true vo && isIntTy i vo &&
+      expr X sz fl true vo && qIsSizeT X.T sz.ty && Slice.QualType.vmSlice? ty == vtyOf l
+  | .vmPtrIncDec _ _ l sz, fl, true, vo => lvalue X l fl true vo && isVPtr l && expr X sz fl true vo &&
       qIsSizeT X.T sz.ty && Slice.QualType.vmSlice? ty == vtyOf l
-  | _, _, _ => false
+  | _, _, _, _ => false
+
+/-- A function designator (C17 6.5.1p2, 6.5.3.2p4): a name, or a
+dereference. Which name, and the dereferenced pointer's type, `lvalue`
+and `node'` check. -/
+def fnDesignator : Expr → Bool
+  | .mk (.var (.global _ none)) _ _ _ | .mk (.deref _ _) _ _ _ => true
+  | _ => false
 
 /-- A structure assignment `l = r` (`C.Red.loadAgg` of `r`, then
 `C.Red.assignAgg`), as the slice has it (`Slice.aggAssignShape`,
@@ -626,27 +706,30 @@ conversion of a designator `e` of that type, and neither designator is
 volatile. Its value has no slice type: the slice admits it only where
 the value is discarded, and `Typed` asks a value of a slice type
 everywhere else. -/
-def aggAssignOk (X : Ctx) (l r : Expr) (ty : QualType) (fl : Bool) (vla : Bool := false) : Bool :=
+def aggAssignOk (X : Ctx) (l r : Expr) (ty : QualType) (fl : Bool) (vla : Bool := false) (vol : Bool := false) : Bool :=
   match r with
   | .mk (.conv .lvalue e _ _ _) rty _ _ =>
     match l.ty.ty with
-    | .composite c => lvalue X e fl vla && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites c
+    | .composite c => lvalue X e fl vla vol && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites c
     | _ => false
   | _ => false
 
 /-- A designator the lowering takes the address of. -/
-def lvalue (X : Ctx) : Expr → (floats : Bool := false) → (vla : Bool := false) → Bool
-  | .mk (.var (.local x)) _ _ _, _, _ => (X.varTy x).isSome
-  | .mk (.var (.global s none)) _ _ _, _, _ => (C.declLinkage X.P s).isSome
+def lvalue (X : Ctx) : Expr → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
+  | .mk (.var (.local x)) _ _ _, _, _, _ => (X.varTy x).isSome
+  | .mk (.var (.global s none)) _ _ _, _, _, _ => (C.declLinkage X.P s).isSome
   -- A string literal of the unit (`C.Red.stringLit`), whose symbol no
   -- declaration of the unit takes (`C.Linked.resolve`).
-  | .mk (.stringLit s) _ _ _, _, _ => (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s)
-  | .mk (.deref e _) _ _ _, fl, false => expr X e fl && isPtr e
+  | .mk (.stringLit s) _ _ _, _, _, _ => (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s)
+  -- A pointer to a function designates the function (C17 6.5.3.2p4),
+  -- which decays again (`fnDesignator`) or is the operand of `&` in
+  -- `&*fp`, which suppresses the decay (6.3.2.1p4, 6.5.3.2p3).
+  | .mk (.deref e _) _ _ _, fl, false, vo => expr X e fl false vo && (isPtr e vo || isFnPtrE e)
   -- With `vla`, also through a pointer to a variable length array (`*p`
   -- for `int (*p)[n]`: a row of the array, `isVPtr`).
-  | .mk (.deref e _) _ _ _, fl, true => expr X e fl true && isVPtr e
-  | .mk (.member e c i) _ _ _, fl, vl => lvalue X e fl vl && decide (e.cat = .lvalue) && memberOk X c i
-  | _, _, _ => false
+  | .mk (.deref e _) _ _ _, fl, true, vo => expr X e fl true vo && isVPtr e
+  | .mk (.member e c i) _ _ _, fl, vl, vo => lvalue X e fl vl vo && decide (e.cat = .lvalue) && memberOk X c i
+  | _, _, _, _ => false
 
 /-- The callee of a call: a named function the unit declares. -/
 def callee (X : Ctx) : Expr → Bool
@@ -655,17 +738,17 @@ def callee (X : Ctx) : Expr → Bool
 
 /-- The arguments of a call, each of its parameter's type (with
 `floats`, also of its floating type). -/
-def argList (X : Ctx) : List Expr → List QualType → (floats : Bool := false) → (vla : Bool := false) → Bool
-  | [], [], _, _ => true
-  | e :: es, q :: qs, false, false => expr X e && tyOf e == QualType.slice? q && (QualType.slice? q).isSome && argList X es qs
-  | e :: es, q :: qs, true, false => expr X e true && sameVal e.ty q &&
-      ((QualType.slice? q).isSome || (QualType.flt? q).isSome) && argList X es qs true
+def argList (X : Ctx) : List Expr → List QualType → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
+  | [], [], _, _, _ => true
+  | e :: es, q :: qs, false, false, vo => expr X e false false vo && tyOf e vo == (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q) && ((match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)).isSome && argList X es qs false false vo
+  | e :: es, q :: qs, true, false, vo => expr X e true false vo && sameVal e.ty q vo &&
+      (((match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)).isSome || (QualType.flt? q).isSome) && argList X es qs true false vo
   -- With `vla`, at the variably modified views (`sameValV`): the two views
   -- of a parameter (`[*]` and `[n]`) agree, the bound erased (C17
   -- 6.7.6.2p6, 6.7.6.3p15).
-  | e :: es, q :: qs, fl, true => expr X e fl true && sameValV e.ty q &&
-      ((Slice.QualType.vmSlice? q).isSome || fl && (QualType.flt? q).isSome) && argList X es qs fl true
-  | _, _, _, _ => false
+  | e :: es, q :: qs, fl, true, vo => expr X e fl true vo && sameValV e.ty q &&
+      ((Slice.QualType.vmSlice? q).isSome || fl && (QualType.flt? q).isSome) && argList X es qs fl true vo
+  | _, _, _, _, _ => false
 end
 
 /-- The subobject at offset `off`, of type `sty`, lies within the object
@@ -685,27 +768,27 @@ for a volatile-qualified object and `Slice.checkCompObj` for an
 aggregate with a volatile member); a string step's array is
 `fits` and admitted by `Slice.strArrOk` (see there; for the semantic
 rule see `C.Step.initString`). -/
-def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) → (vla : Bool := false) → Bool
-  | .store path e, false, false => match C.subobject X.T X.P.composites ty path.toList with
-    | some (off, sty) => (QualType.slice? sty).isSome && expr X e && tyOf e == QualType.slice? sty &&
+def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
+  | .store path e, false, false, vo => match C.subobject X.T X.P.composites ty path.toList with
+    | some (off, sty) => ((match vo with | false => QualType.slice? sty | true => Slice.QualType.sliceV? sty)).isSome && expr X e false false vo && tyOf e vo == (match vo with | false => QualType.slice? sty | true => Slice.QualType.sliceV? sty) &&
         fits X ty off sty
     | none => false
   -- With `floats`, also a store of a floating value into a floating subobject.
-  | .store path e, true, false => match C.subobject X.T X.P.composites ty path.toList with
-    | some (off, sty) => ((QualType.slice? sty).isSome || (QualType.flt? sty).isSome) && expr X e true &&
-        sameVal e.ty sty && fits X ty off sty
+  | .store path e, true, false, vo => match C.subobject X.T X.P.composites ty path.toList with
+    | some (off, sty) => (((match vo with | false => QualType.slice? sty | true => Slice.QualType.sliceV? sty)).isSome || (QualType.flt? sty).isSome) && expr X e true false vo &&
+        sameVal e.ty sty vo && fits X ty off sty
     | none => false
   -- With `vla`, also a store of a pointer to a variable length array
   -- (`int (*p)[n] = a;`), at the variably modified views.
-  | .store path e, fl, true => match C.subobject X.T X.P.composites ty path.toList with
+  | .store path e, fl, true, vo => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => ((Slice.QualType.vmSlice? sty).isSome || fl && (QualType.flt? sty).isSome) &&
-        expr X e fl true && sameValV e.ty sty && fits X ty off sty
+        expr X e fl true vo && sameValV e.ty sty && fits X ty off sty
     | none => false
-  | .zero path, _, _ => match C.subobject X.T X.P.composites ty path.toList with
+  | .zero path, _, _, _ => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => fits X ty off sty && !C.hasVolatile sty
     | none => false
   -- An array initialised from a string literal (`C.Step.initString`).
-  | .string path units count, _, _ => match C.subobject X.T X.P.composites ty path.toList with
+  | .string path units count, _, _, _ => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => fits X ty off sty && Slice.strArrOk X.P.composites ty path sty units count
     | none => false
 
@@ -775,46 +858,52 @@ def vlaAllocs : Stmt → List String
   | _ => []
 
 mutual
-/-- The typing facts of a statement of a function with result type `ret`. -/
-def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla : Bool := false) → Bool
-  | .expr e, fl, vl => expr X e fl vl
-  | .init x steps, fl, vl => match X.varTy x with
-    | some ty => (C.initPre ty steps).all (initStep X ty · fl vl)
+/-- The typing facts of a statement of a function with result type `ret`.
+A statement expression at statement position (`Stmt.voidStmtExpr?`) has
+those of its statements, which are of the forms it may have
+(`seStmtsOk`). -/
+def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
+  | .expr e, fl, vl, vo =>
+    match _h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => seStmtsOk body && stmts X ret body fl vl vo
+    | none => expr X e fl vl vo
+  | .init x steps, fl, vl, vo => match X.varTy x with
+    | some ty => (C.initPre ty steps).all (initStep X ty · fl vl vo)
     | none => false
-  | .block xs body, fl, vl => xs.toList.all (fun x => (X.varTy x).isSome) && stmts X ret body fl vl
-  | .ite c t e, false, vl => expr X c false vl && isScalar c && stmt X ret t false vl && stmt X ret e false vl
-  | .while c b, false, vl => expr X c false vl && isScalar c && stmt X ret b false vl
-  | .doWhile b c, false, vl => expr X c false vl && isScalar c && stmt X ret b false vl
-  | .for c st b _, false, vl =>
+  | .block xs body, fl, vl, vo => xs.toList.all (fun x => (X.varTy x).isSome) && stmts X ret body fl vl vo
+  | .ite c t e, false, vl, vo => expr X c false vl vo && isScalar c vo && stmt X ret t false vl vo && stmt X ret e false vl vo
+  | .while c b, false, vl, vo => expr X c false vl vo && isScalar c vo && stmt X ret b false vl vo
+  | .doWhile b c, false, vl, vo => expr X c false vl vo && isScalar c vo && stmt X ret b false vl vo
+  | .for c st b _, false, vl, vo =>
     (match c with
-      | some c => expr X c false vl && isScalar c
+      | some c => expr X c false vl vo && isScalar c vo
       | none => true) &&
     (match st with
-      | some e => expr X e false vl
-      | none => true) && stmt X ret b false vl
+      | some e => expr X e false vl vo
+      | none => true) && stmt X ret b false vl vo
   -- With `floats`, a controlling expression may be floating (C17
   -- 6.8.4.1p1, 6.8.5p2: a scalar type), and a function return a
   -- floating value.
-  | .ite c t e, true, vl => expr X c true vl && (isScalar c || isFlt c) && stmt X ret t true vl && stmt X ret e true vl
-  | .while c b, true, vl => expr X c true vl && (isScalar c || isFlt c) && stmt X ret b true vl
-  | .doWhile b c, true, vl => expr X c true vl && (isScalar c || isFlt c) && stmt X ret b true vl
-  | .for c st b _, true, vl =>
+  | .ite c t e, true, vl, vo => expr X c true vl vo && (isScalar c vo || isFlt c) && stmt X ret t true vl vo && stmt X ret e true vl vo
+  | .while c b, true, vl, vo => expr X c true vl vo && (isScalar c vo || isFlt c) && stmt X ret b true vl vo
+  | .doWhile b c, true, vl, vo => expr X c true vl vo && (isScalar c vo || isFlt c) && stmt X ret b true vl vo
+  | .for c st b _, true, vl, vo =>
     (match c with
-      | some c => expr X c true vl && (isScalar c || isFlt c)
+      | some c => expr X c true vl vo && (isScalar c vo || isFlt c)
       | none => true) &&
     (match st with
-      | some e => expr X e true vl
-      | none => true) && stmt X ret b true vl
-  | .break, _, _ | .continue, _, _ => true
-  | .ret (some e), false, vl => expr X e false vl && (QualType.slice? ret).isSome && tyOf e == QualType.slice? ret
-  | .ret (some e), true, vl => expr X e true vl && ((QualType.slice? ret).isSome || (QualType.flt? ret).isSome) &&
-      sameVal e.ty ret
-  | .ret none, _, _ => isVoidTy ret
-  | .null, _, _ => true
-  | .switch e b, fl, vl => expr X e fl vl && isIntTy e && stmt X ret b fl vl &&
-      (caseRanges b).all fun r => constOk e.ty r.1 && constOk e.ty r.2
-  | .case _ _ s, fl, vl | .default s, fl, vl | .label _ s, fl, vl => stmt X ret s fl vl
-  | .goto _, _, _ => true
+      | some e => expr X e true vl vo
+      | none => true) && stmt X ret b true vl vo
+  | .break, _, _, _ | .continue, _, _, _ => true
+  | .ret (some e), false, vl, vo => expr X e false vl vo && ((match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)).isSome && tyOf e vo == (match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)
+  | .ret (some e), true, vl, vo => expr X e true vl vo && (((match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)).isSome || (QualType.flt? ret).isSome) &&
+      sameVal e.ty ret vo
+  | .ret none, _, _, _ => isVoidTy ret
+  | .null, _, _, _ => true
+  | .switch e b, fl, vl, vo => expr X e fl vl vo && isIntTy e vo && stmt X ret b fl vl vo &&
+      (caseRanges b).all fun r => constOk e.ty r.1 vo && constOk e.ty r.2 vo
+  | .case _ _ s, fl, vl, vo | .default s, fl, vl, vo | .label _ s, fl, vl, vo => stmt X ret s fl vl vo
+  | .goto _, _, _, _ => true
   -- With `vla`, the VLA statements (lean-c-frontend docs/AST.md,
   -- *Variably modified types*): a declarator's bound, of a promoted
   -- integer type, stored in a `size_t` object of the function (as for
@@ -827,23 +916,27 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla
   -- (`isVmObj`): an object of the function, and a global of no linkage,
   -- lifted from the block and defined, whose type is the marker's with
   -- its variable dimensions erased (`vmBacks`).
-  | .vlaBound b sz, fl, true => (X.varTy b).any (qIsSizeT X.T) && expr X sz fl true && qIsPromoted sz.ty
-  | .vlaAlloc a sz al, fl, true => (X.vars.find? (·.name == a)).any (fun v =>
-      (Slice.QualType.vlaObject? v.type).isSome && v.align == al) && expr X sz fl true && qIsSizeT X.T sz.ty
-  | .vlaFree xs, _, true => xs.toList.all (isVlaObj X)
-  | .vlaExit xs j, fl, true => xs.toList.all (isVlaObj X) && isJump j && stmt X ret j fl true
-  | .vmDecl x, _, true => (X.varTy x).any isVmObj
-  | .vmStatic g ty, _, true => isVmObj ty && (X.P.globals.toList.find? (·.symbol == g)).any fun v =>
+  | .vlaBound b sz, fl, true, vo => (X.varTy b).any (qIsSizeT X.T) && expr X sz fl true vo && qIsPromoted sz.ty
+  | .vlaAlloc a sz al, fl, true, vo => (X.vars.find? (·.name == a)).any (fun v =>
+      (Slice.QualType.vlaObject? v.type).isSome && v.align == al) && expr X sz fl true vo && qIsSizeT X.T sz.ty
+  | .vlaFree xs, _, true, _ => xs.toList.all (isVlaObj X)
+  | .vlaExit xs j, fl, true, vo => xs.toList.all (isVlaObj X) && isJump j && stmt X ret j fl true vo
+  | .vmDecl x, _, true, _ => (X.varTy x).any isVmObj
+  | .vmStatic g ty, _, true, _ => isVmObj ty && (X.P.globals.toList.find? (·.symbol == g)).any fun v =>
       v.linkage == .none && v.status != .declaration && vmBacks ty v.type
-  | .vlaBound .., _, _ | .vlaAlloc .., _, _ | .vlaFree _, _, _ | .vlaExit .., _, _ | .vmDecl _, _, _
-  | .vmStatic .., _, _ | .asm .., _, _ | .pragma _, _, _ | .computedGoto _, _, _ => false
+  | .vlaBound .., _, _, _ | .vlaAlloc .., _, _, _ | .vlaFree _, _, _, _ | .vlaExit .., _, _, _ | .vmDecl _, _, _, _
+  | .vmStatic .., _, _, _ | .asm .., _, _, _ | .pragma _, _, _, _ | .computedGoto _, _, _, _ => false
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
-def stmts (X : Ctx) (ret : QualType) : Array Stmt → (floats : Bool := false) → (vla : Bool := false) → Bool
-  | ⟨ss⟩, fl, vl => stmtList X ret ss fl vl
+def stmts (X : Ctx) (ret : QualType) : Array Stmt → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
+  | ⟨ss⟩, fl, vl, vo => stmtList X ret ss fl vl vo
+  termination_by ss => sizeOf ss
 
-def stmtList (X : Ctx) (ret : QualType) : List Stmt → (floats : Bool := false) → (vla : Bool := false) → Bool
-  | [], _, _ => true
-  | s :: ss, fl, vl => stmt X ret s fl vl && stmtList X ret ss fl vl
+def stmtList (X : Ctx) (ret : QualType) : List Stmt → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
+  | [], _, _, _ => true
+  | s :: ss, fl, vl, vo => stmt X ret s fl vl vo && stmtList X ret ss fl vl vo
+  termination_by ss => sizeOf ss
 end
 
 mutual
@@ -908,7 +1001,10 @@ whenever the statement runs (the C semantics binds a block's objects on
 entry, `AllocLocals`, and has no rule for a variable without one; the
 lowering names its slot). -/
 def stmtScoped (inScope : List String) : Stmt → (vla : Bool := false) → Bool
-  | .expr e, _ => exprScoped inScope e
+  | .expr e, vl =>
+    match _h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => stmtArrScoped inScope body vl
+    | none => exprScoped inScope e
   | .init x steps, _ => x ∈ inScope && steps.toList.all fun
       | .store _ e => exprScoped inScope e
       | _ => true
@@ -939,14 +1035,18 @@ def stmtScoped (inScope : List String) : Stmt → (vla : Bool := false) → Bool
   | .vmStatic .., true => true
   | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _ | .asm .., _
   | .pragma _, _ | .computedGoto _, _ => false
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def stmtArrScoped (inScope : List String) : Array Stmt → (vla : Bool := false) → Bool
   | ⟨ss⟩, vl => stmtListScoped inScope ss vl
+  termination_by ss => sizeOf ss
 
 def stmtListScoped (inScope : List String) : List Stmt → (vla : Bool := false) → Bool
   | [], _ => true
   | s :: ss, false => stmtScoped inScope s && stmtListScoped inScope ss
   | s :: ss, true => stmtScoped inScope s true && stmtListScoped (inScope ++ vlaAllocs s) ss true
+  termination_by ss => sizeOf ss
 end
 
 mutual
@@ -1034,36 +1134,36 @@ it is, would need the argument's value to be 0 or 1 for, a fact about
 C's values of type `_Bool` that the proof does not track
 (docs/C-SEMANTICS.md, *Known restrictions*). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
-    (floats : Bool := false) → (vla : Bool := false) → Bool
-  | false, false =>
+    (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
+  | false, false, vo =>
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let X : Ctx := { T, P, vars }
-    b.params.toList.all (fun p => !qIsBool p.var.type) &&
+    b.params.toList.all (fun p => !qIsBool p.var.type vo) &&
     (vars.map (·.name)).Nodup &&
     vars.all (fun v => (C.objSize T P.composites v.type.ty).isSome && 0 < v.align &&
       (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
-    b.params.toList.all (fun p => (QualType.slice? p.var.type).isSome) &&
-    b.params.toList.map (fun p => QualType.slice? p.var.type) == (Slice.defType f b).params.map QualType.slice? &&
-    funTypeOk (Slice.defType f b) &&
+    b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome) &&
+    b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
+    funTypeOk (Slice.defType f b) false vo &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
-    stmt X f.type.ret b.body &&
+    stmt X f.type.ret b.body false false vo &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
     jumps false false b.body && labelsOk b.body
   -- With `floats`, also floating parameters, of the same floating types
   -- as the function type's.
-  | true, false =>
+  | true, false, vo =>
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let X : Ctx := { T, P, vars }
-    b.params.toList.all (fun p => !qIsBool p.var.type) &&
+    b.params.toList.all (fun p => !qIsBool p.var.type vo) &&
     (vars.map (·.name)).Nodup &&
     vars.all (fun v => (C.objSize T P.composites v.type.ty).isSome && 0 < v.align &&
       (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
-    b.params.toList.all (fun p => (QualType.slice? p.var.type).isSome || (QualType.flt? p.var.type).isSome) &&
-    b.params.toList.map (fun p => QualType.slice? p.var.type) == (Slice.defType f b).params.map QualType.slice? &&
+    b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome || (QualType.flt? p.var.type).isSome) &&
+    b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
-    funTypeOk (Slice.defType f b) true &&
+    funTypeOk (Slice.defType f b) true vo &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
-    stmt X f.type.ret b.body true &&
+    stmt X f.type.ret b.body true false vo &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
     jumps false false b.body && labelsOk b.body
   -- With `vla`, the variably modified views of the parameters
@@ -1072,7 +1172,9 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
   -- 6.7.6.2p4; the allocation, `vlaAlloc`, gives it), only an alignment
   -- the frame keeps, and is declared by its allocation, in no block's
   -- list (lean-c-frontend docs/AST.md, *Variably modified types*).
-  | fl, true =>
+  -- `vol` is not combined with `vla`: at `vla := true` the function is
+  -- checked at `vol := false` (the variably modified views are strict).
+  | fl, true, _ =>
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let X : Ctx := { T, P, vars }
     let bv := blockVars b.body
@@ -1095,10 +1197,10 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
 /-- A function type with a signature of the slice: its parameters and
 result slice types (or `void`), so that the lowering gives it a signature
 (`Lower.sigOf?`). (`funTypeOk` also asks a prototype.) -/
-def sliceSig (f : FunType) : (floats : Bool := false) → Bool
-  | false => f.params.all (fun q => (QualType.slice? q).isSome) && ((QualType.slice? f.ret).isSome || isVoidTy f.ret)
-  | true => f.params.all (fun q => (QualType.slice? q).isSome || (QualType.flt? q).isSome) &&
-      ((QualType.slice? f.ret).isSome || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
+def sliceSig (f : FunType) : (floats : Bool := false) → (vol : Bool := false) → Bool
+  | false, vo => f.params.all (sigTyOk · vo) && (sigTyOk f.ret vo || isVoidTy f.ret)
+  | true, vo => f.params.all (fun q => sigTyOk q vo || (QualType.flt? q).isSome) &&
+      (sigTyOk f.ret vo || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
 
 /-- Every function declaration the unit uses (`C.usedSyms`, as
 `Lower.unit` keeps it in the lowered unit's `decls`) and does not define
@@ -1108,8 +1210,8 @@ a function the environment defines is then a declaration of the lowered
 units (`Bridge.StartBlock.size`, `func`). `Slice` checks the
 declarations its own references reach; this states it for the C
 semantics' notion of use. -/
-def usedDeclsOk (p : Program) (floats : Bool := false) : Bool :=
-  p.functions.toList.all fun f => f.body.isSome || !(C.usedSyms p).contains f.symbol || sliceSig f.type floats
+def usedDeclsOk (p : Program) (floats : Bool := false) (vol : Bool := false) : Bool :=
+  p.functions.toList.all fun f => f.body.isSome || !(C.usedSyms p).contains f.symbol || sliceSig f.type floats vol
 
 /-- **`Typed`**, with or without the floats slice (`floats`; `nodeF`):
 the functions the unit defines have distinct symbols,
@@ -1130,21 +1232,33 @@ state it, so it is not a typing fact; PR 21's fourth review.) An unused declarat
 may have a type without a size here, `C.objSize` being `none` (a
 `long double` object declared and not defined, whose type has no format
 in the model and so no `C.objSize` on `x86_64_linux`, though
-`C.layoutSize` gives it 16, or an array of unknown length). -/
-def checkAt (floats : Bool) (p : Program) (vla : Bool := false) : Bool :=
+`C.layoutSize` gives it 16, or an array of unknown length).
+With `vol` (volatile part (c), c-2a-iii-0), the slice types of the
+typing facts are `Slice.QualType.sliceV?`'s, which admit `volatile`
+(`sliceAt? vol`): a volatile lvalue of an integer or pointer type is
+typed, read, stored and read-modify-written, and a refusal of `_Bool`
+(`qIsBool`) refuses a `volatile _Bool` too. The floating types, the
+variably modified views, `memcpy`'s pointers, the overflow builtins'
+targets, structure and union assignment, and the left operand of a
+compound assignment computed in a floating type (`x += 1.0` on a
+`volatile int`: `Red.fcompound` reads and writes a nonvolatile object,
+and `C.VolRMWRedex` computes in an integer type) stay strict. `vol` is not
+combined with `vla`: at `vla := true` the functions and the used
+declarations are checked at `vol := false`. `check` pins `vol := false`. -/
+def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := false) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
   (p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol).all
     (fun g => (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·)) &&
   p.functions.toList.all (fun f => match f.body with
-    | some b => func Target.x86_64_linux p f b floats vla
+    | some b => func Target.x86_64_linux p f b floats vla vol
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&
-  usedDeclsOk p floats
+  usedDeclsOk p floats (vol && !vla)
 
 /-- **The typing facts of the language the compiler accepts**: `checkAt`
 with the floats slice. With `Slice.check`, the one place the floats
 flag is pinned: the compiler compiles floating code since #692's S3b
-(docs/design/FLOATS.md, section 16). -/
+(docs/design/FLOATS.md, section 16). `vla` and `vol` are `false`. -/
 def check (p : Program) : Bool := checkAt true p
 
 end VerifiedCC.Frontend.Typed

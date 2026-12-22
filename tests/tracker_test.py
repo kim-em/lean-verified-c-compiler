@@ -62,8 +62,8 @@ DEMOS = {
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("bytetype", "provenance"), ("trace", "varargs-defs"), ("inssort", "aggregates"),
-        ("rpn", "fn-ptr"), ("powkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
+        ("membyte", "provenance"), ("trace", "varargs-defs"), ("tagsort", "aggregates"),
+        ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
         ("cursor", "d72-sequencing"), ("popcount", "pic"),
@@ -76,19 +76,26 @@ DEMOS = {
 # regression that refuses one again is seen (times: stack arguments;
 # ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755;
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
-# pointer back to a structure pointer, #755 PR 3; mandel: double scalars,
+# pointer back to a structure pointer, #755 PR 3; rpn: function pointers,
+# fn-ptr F3a; qsort: a function-pointer parameter, fn-ptr F3b-i; visit: a
+# function pointer taking a pointer to a structure, fn-ptr F3b-ii; mandel:
+# double scalars,
 # #692's S3b; gcdkr: static K&R definitions, the functions unblocker's PR B;
+# powkr: external K&R definitions, the functions unblocker's definitions
+# without a prototype at any linkage;
 # dsum: arrays of double and pointers to them, #869; dnorm: qualified
-# floating types, #870; heapsort: structure assignment, #771; revcast:
+# floating types, #870; heapsort: structure assignment, #771; inssort:
+# assignment of a structure with padding, #1162; revcast:
 # identity pointer casts, #808, which retired void-ptr; digits: an element
 # of a named array and another variable around a call, d72-sequencing S1;
 # endian: a union member's address passed to a parameter the callee only
 # dereferences, d72-unions U2; dprint: a trailing double of a variadic
 # call, #868; bytes: a byte view of an integer variable, #361 P1; isqrt
 # and crc32: their sources without the options of their demos, isqrt-fp
-# and crc32-g3, which took those roles over).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "dnorm", "heapsort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32"]
+# and crc32-g3, which took those roles over; bytetype: a byte member read
+# through a cast, #599 C2).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
+           "isqrt", "crc32", "bytetype"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -280,6 +287,9 @@ check("compile_cmd: every compiler gets -std=gnu17",
 
 # --- generate.py: classification ----------------------------------------------
 ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+check("classify: slice.stmt-expr and a refused statement expression are gnu-ext",
+      gen.classify("slice.stmt-expr", "a statement expression at statement position is in the slice only if ...", rules) == "gnu-ext"
+      and gen.classify("slice.expr", "a statement expression is outside the slice, except one at statement position with no objects and no value", rules) == "gnu-ext")
 check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")
@@ -300,9 +310,13 @@ check("classify: a call without a prototype outside the slice is functions",
                    "match in number and type is outside the slice", rules) == "functions"
       and gen.classify("slice.call", "a call without a prototype of 'f', whose merged type has one (a later prototype "
                        "or prototype-form definition), is outside the slice: the slice keeps calls without a prototype "
-                       "to static definitions without one; to bring the call in, declare a prototype compatible with the definition "
-                       "before the call, under which each argument must convert to its parameter's type as by assignment",
+                       "to definitions of the unit without one; to bring the call in, declare a prototype compatible with the "
+                       "definition before the call, under which each argument converts to its parameter's type as by "
+                       "assignment",
                        rules) == "functions")
+check("classify: a call without a prototype through a function pointer is fn-ptr, not functions",
+      gen.classify("slice.call", "a call without a prototype through a pointer to a function type (not a direct call "
+                   "of a named function) is outside the slice", rules) == "fn-ptr")
 # A located bounds.size diagnostic is an implementation-limit failure for
 # the collector (collect.BUG_CODE), so it is no refusal reason, whatever its
 # rule (unclassified) says; bounds.params, a refusal, is not one.
@@ -335,6 +349,8 @@ check("classify: a qualified type is refused for what is not const",
 check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size refusal (unclassified)",
       gen.classify("slice.pun", "a type-changing pointer conversion used inline for an access", rules)
       == "provenance"
+      and gen.classify("slice.pun-unseq", "an expression with a designation through a type-changing pointer conversion", rules)
+      == "provenance"
       and gen.classify("slice.expr", "a pointer conversion of a conditional whose arms the semantics classifies "
                        "differently (one a member access, the other a possible representation access) is "
                        "outside the slice", rules) == "provenance"
@@ -345,6 +361,35 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
       and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
                        "function' is outside the slice (only between pointer types of the slice, 'void *' "
                        "included)", rules) == "unclassified")
+# A structure assignment out of place (Slice.checkAggPlaced) names "a
+# builtin" and "a volatile read" among what it refuses; it is aggregates,
+# not builtins (Quake, pr_cmds.c) or volatile. The builtins rule itself
+# must not fit it, nor another slice.expr message that only says
+# "builtin" (so reverting that rule's pattern alone fails here, though the
+# aggregates rule before it would still catch the structure assignment).
+# The builtin messages are as real C source produces them: the
+# structure assignment and the floating builtins from the corpus
+# (sqlite3.c, glibc-libm s_fabs.c), the two __builtin_memcpy refusals from
+# tests/intake/reject/memcpy-large.c and memcpy-value.c.
+AGG_PLACED_ = ("a structure assignment inside a larger expression (other than on a path of comma operands and "
+               "casts to void from the full expression's root), or with an operand holding a store, a call, a "
+               "builtin or a volatile read: its whole store and read could be unsequenced with another access to "
+               "the structure's bytes, which the semantics treats as a conflict where C17 may not "
+               "(docs/C-SEMANTICS.md, decision 72)")
+BUILTINS_RULES_ = [r for r in rules if r["unblocker"] == "builtins" and gen.rule_codes(r) == ("slice.expr",)]
+check("classify: slice.expr's builtin rule takes builtins only, not a structure assignment's mention of one",
+      len(BUILTINS_RULES_) == 1
+      and not gen.fits(BUILTINS_RULES_[0], "slice.expr", AGG_PLACED_)
+      and not gen.fits(BUILTINS_RULES_[0], "slice.expr", "an operand holding a builtin is outside the slice")
+      and gen.classify("slice.expr", "an operand holding a builtin is outside the slice", rules) != "builtins"
+      and gen.classify_all("slice.expr", AGG_PLACED_, rules) == ["aggregates"]
+      and gen.classify_all("slice.expr", "the size of __builtin_memcpy must be an integer literal (possibly cast) "
+                           "or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the "
+                           "slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, "
+                           "are refused", rules) == ["builtins"]
+      and gen.classify_all("slice.expr", "the value of __builtin_memcpy is used; the slice admits it only where its "
+                           "value is discarded (as a statement, or cast to void)", rules) == ["builtins"]
+      and gen.classify_all("slice.expr", "the floating builtins are outside the slice", rules) == ["builtins"])
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
 # double is floats, double _Complex complex (not floats, which its
 # 'double' would match), __int128 and long double unsupported (PLAN.md,
@@ -643,12 +688,181 @@ check("unblockers.toml: strings is retired",
       "strings" not in ubs and all(r_["unblocker"] != "strings" for r_ in rules))
 check("classify: a literal's object clashing with an assembler name (slice.string) is names",
       gen.classify("slice.string", "a string literal object clashes with a name or another literal of the unit, "
-                   "is empty, has code units the compiler does not emit, is not named `.str.N`, or has "
+                   "is empty, has code units the compiler does not emit, is not named `.str.owner.N`, or has "
                    "`2 ^ 32` code units or more", rules) == "names")
 check("classify: an object named as a literal ('.str.0', names.symbol) is names",
       gen.classify("names.symbol", "the symbol '.str.0' is not an identifier the slice takes", rules) == "names")
+check("classify: a may_alias type (slice.may-alias, and slice.type of a may_alias cast target) is attributes",
+      gen.classify("slice.may-alias", "'g' has a may_alias type, outside the slice", rules) == "attributes"
+      and gen.classify("slice.may-alias", "the structure or union 'S' is defined with may_alias, outside the slice",
+                       rules) == "attributes"
+      and gen.classify("slice.type", "the type 'may_alias int' is outside the slice", rules) == "attributes")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
+check("classify: fn-ptr's refusals (F5, a member of a type outside the slice) are fn-ptr",
+      ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to a function type' to 'unsigned long', "
+          "from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside "
+          "the slice until fn-ptr F5") == ["fn-ptr"]
+      and ca_("slice.type", "parameter 1 has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', "
+              "which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"]
+      and ca_("slice.type", "parameter 1 has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside "
+              "the slice") == ["fn-ptr"]
+      and ca_("slice.type", "the lvalue conversion has type 'pointer to a function type', "
+              "a pointer to a function type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"]
+      and ca_("slice.type", "'&' has type 'pointer to pointer to a function type', which holds a pointer to a "
+              "function type: the pointer it holds points to a variadic function type, outside the slice (a call "
+              "through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"]
+      and ca_("slice.type", "the function-to-pointer decay has type 'pointer to a function type', "
+              "a pointer to a function type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"])
+check("classify: the twin refusal (slice.fnptr-twin, fn-ptr F3b-ii) is fn-ptr's",
+      ca_("slice.fnptr-twin", "an expression has type 'pointer to a function type', whose function type names "
+          "'struct S' (defined at t.c:15:3), and the unit has another structure or union, 'struct S' (defined at "
+          "t.c:12:1), of the same tag and kind or, untagged, of the same member names, offsets and bit-field "
+          "layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call "
+          "through a pointer converted between function types naming the two may be defined in C17 where the "
+          "semantics, which compares them as distinct types when this unit is the home of the function's "
+          "definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision "
+          "72; docs/C-SEMANTICS.md, the home of an external definition)") == ["fn-ptr"])
+check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
+      "operand so converted, are gnu-ext",
+      ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
+          "between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer "
+          "alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, of assignment, "
+          "6.5.16.1p1, equality, 6.5.9p2, or a conditional's operands, 6.5.15p3; of any "
+          "other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, "
+          "J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ["gnu-ext"]
+      and ca_("slice.conv", "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (C17 "
+              "defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; the argument's implicit conversion violates "
+              "a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1; of any other value it is no C17 "
+              "conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the "
+              "slice; to copy the pointer itself, pass its address ('&fp')") == ["gnu-ext"])
+check("classify: a pointer to a qualified function type is gnu-ext alone",
+      ca_("slice.type", "'p' in 'main' has type 'pointer to const a function type', a pointer to a function type: it "
+          "points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type "
+          "undefined)") == ["gnu-ext"])
+# The messages below are lean-cc's own, captured from small C examples
+# (fn-ptr F3a's sixth review): `(void *)0 == p`; `F a[2][2];` and
+# `F (*pa)[2];` (since #778 admitted those, the messages of the incomplete
+# `extern F a[][2];` and `F (*pa)[];`, which still give them;
+# tests/intake/accept/fnptr-arrays2d.c is the fixed-array
+# control); `int (* volatile p)() = 0;`; a call through `int (*q)()`;
+# and `volatile F p` called.
+check("classify: a qualified function type reached through a conversion between function pointer types or a "
+      "structure member is gnu-ext alone, as the type itself is",
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to const a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)), is outside the slice") == ["gnu-ext"] and
+      ca_('slice.type', "the lvalue conversion has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ["gnu-ext"])
+check("classify: a qualified function type nested in a signature or a member is gnu-ext alone; beside a "
+      "variadic reason, both are credited",
+      ca_('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to const a function type', which holds a pointer to a function type outside the slice, where it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ['gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its result has type 'pointer to const a function type', which holds a pointer to a function type outside the slice, where it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ['gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined); and it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ['fn-ptr', 'gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined); and its parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ['fn-ptr', 'gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ['gnu-ext'])
+check("classify (round 5): a conversion to or from an unprototyped pointer type is functions alone, a variadic one "
+      "fn-ptr; 'v == f' for a 'void *' v is gnu-ext; a pointer to an array of function "
+      "pointers in a structure is aggregates",
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)), is outside the slice") == ['functions'] and
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the source type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)), is outside the slice") == ['functions'] and
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)), is outside the slice") == ['fn-ptr'] and
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to void', between a pointer to a function and a pointer to an object or to void (no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ['gnu-ext'] and
+      ca_('slice.member', 'a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside) is outside the slice') == ['aggregates'] and
+      ca_('slice.type', 'pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)') == ['aggregates'])
+check("classify: an array of arrays of, or a pointer to an array of, function pointers whose function type is "
+      "the slice's is aggregates, not fn-ptr; an unprototyped one keeps its other blockers",
+      ca_("slice.type", "the global 'a' has type 'array of array of pointer to a function type', which holds a "
+          "pointer to a function type: outside the slice, though its function type is the slice's") == ["aggregates"]
+      and ca_("slice.type", "the global 'p' has type 'pointer to array of pointer to a function type', which "
+              "holds a pointer to a function type: outside the slice, though its function type is the slice's") == ["aggregates"]
+      and ca_("slice.type", "the local 'p' has type 'volatile pointer to a function type', a pointer to a "
+              "function type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the "
+              "slice (unprototyped function types are the functions entry's)") == ["functions", "volatile"])
+check("classify: an unprototyped function pointer is functions alone; a fn-ptr whose function type is the "
+      "slice's is not fn-ptr",
+      ca_("slice.type", "the called pointer has type 'pointer to a function type () returning int', a pointer to a "
+          "function type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice "
+          "(unprototyped function types are the functions entry's)") == ["functions"]
+      and "fn-ptr" not in ca_("slice.type", "the called pointer has type 'volatile pointer to a function type "
+                              "(int) returning int', a pointer to a function type: outside the slice, though its "
+                              "function type is the slice's"))
+check("classify: '&*' of a call returning a function pointer (#908, c17-162) is fn-ptr's alone",
+      ca_("slice.expr", "'&*' of an operand that may be a function call's result, a pointer to a function "
+          "(a call, unconverted, as the operand, a comma's right operand or a conditional's arm, whether or not that arm is evaluated), is outside the slice until the "
+          "semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no "
+          "value to dereference, defined when the value is discarded, 6.9.1p12; #908)") == ["fn-ptr"])
+check("classify: a conversion between two function pointer types, one outside the slice, is fn-ptr's, not void-ptr's",
+      ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to 'pointer "
+          "to a function type', between two pointers to function types, one of them a function type outside the "
+          "slice, is outside the slice") == ["fn-ptr"])
+# Codex round 11 on #782, from the checker's own diagnostics: a signature
+# whose only reason is an array's shape (an unknown length) is the
+# aggregates entry's, not fn-ptr's, in a type and at a cast endpoint; with
+# a variadic reason besides, fn-ptr is credited too.
+_shape_ = ("its parameter 1 has type 'pointer to array of {}', an array, or a pointer to one, of a shape outside "
+           "the slice (only arrays of fixed, positive lengths in every dimension)")
+check("classify: a function-pointer signature refused only for an array's shape is aggregates' alone",
+      ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+          + _shape_.format("pointer to a function type")) == ["aggregates"]
+      and ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+              + _shape_.format("int")) == ["aggregates"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to "
+              "'pointer to a function type', between two pointers to function types, one of them a function type "
+              "outside the slice (the target type: " + _shape_.format("int") + "), is outside the slice") == ["aggregates"]
+      and ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+              + _shape_.format("int") + "; and its parameter 2 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr", "aggregates"])
+# Codex round 12 on #782, from the checker's own diagnostics: an array's
+# shape or element type behind more pointers, in a result, in a nested
+# signature and in a member is not fn-ptr's; with a variadic reason besides,
+# fn-ptr is credited too; '&*' of a call returning an object pointer is
+# refused with the function-pointer one (#908).
+_r12_ = [
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its result has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of volatile int', an array, or a pointer to one, whose element type is outside the slice", ["volatile", "aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension); and its parameter 2 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)", ["fn-ptr", "aggregates"]),
+    ('slice.expr', "'&*' of an operand that may be a function call's result, a pointer (a call, unconverted, as the operand, a comma's right operand or a conditional's arm, whether or not that arm is evaluated), is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)", ["fn-ptr"]),
+]
+check("classify: round 12's array-shape, element-type, nested, member and '&*' diagnostics credit their own owners",
+      all(ca_(c_, m_) == e_ for c_, m_, e_ in _r12_))
+# Codex round 13 on #782, from the checker's own diagnostics: a volatile
+# pointer before an array is not an element's reason (the generic
+# signature reason, with volatile beside it), and a member holding such a
+# pointer credits the quoted leaf type's owners too (volatile, attributes;
+# aggregates by the quoted-type rule's over-attribution, #814; not floats,
+# whose `also` rule #1016 removed, float and double being in the slice).
+_r13_ = [
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to volatile pointer to array of int', and the function's signature holds a type outside the slice", ['fn-ptr', 'volatile', 'aggregates']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to volatile int', and the function's signature holds a type outside the slice", ['fn-ptr', 'volatile']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of volatile int', an array, or a pointer to one, whose element type is outside the slice", ['volatile', 'aggregates']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of double', an array, or a pointer to one, whose element type is outside the slice", ['aggregates']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'double', and the function's signature holds a type outside the slice", ['fn-ptr']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to aligned(16) int', and the function's signature holds a type outside the slice", ['fn-ptr', 'attributes']),
+]
+check("classify: round 13's qualified pointer before an array, and a member's quoted leaf types, credit their own owners",
+      all(ca_(c_, m_) == e_ for c_, m_, e_ in _r13_))
+# Codex round 4 on #782, from the checker's own diagnostics: a pointer to
+# a function of the slice refused for a qualifier or an array of arrays is
+# not fn-ptr's; independent signature blockers are all credited; an
+# unprototyped member is functions' alone, as a free-standing one is.
+_onlyty = ("outside the slice (only the integer types other than __int128, pointers to slice types and to "
+           "structures and unions, structures and unions, and one-dimensional arrays of them, const or not, not "
+           "volatile), though its function type is the slice's")
+_unp = ("it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped "
+        "function types are the functions entry's)")
+check("classify: a function pointer refused for a qualifier or an array of arrays, its function type the slice's, "
+      "is not fn-ptr's; independent signature blockers each count; an unprototyped member is functions'",
+      ca_("slice.type", "the global '…' has type 'volatile pointer to a function type', " + _onlyty) == ["volatile"]
+      and ca_("slice.type", "the global '…' has type 'array of array of pointer to a function type', " + _onlyty)
+      == ["aggregates"]
+      and ca_("slice.type", "the global '…' has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the "
+              "slice, where " + _unp + "; and its parameter 2 has type 'pointer to a function type', which "
+              "holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice") == ["fn-ptr", "functions"]
+      and ca_("slice.type", "the lvalue conversion has type 'pointer to a function type', a pointer to a function "
+              "type: " + _unp) == ["functions"])
 check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
@@ -1457,8 +1671,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; rpn, fn-ptr F3a; qsort, fn-ptr F3b-i; visit, fn-ptr F3b-ii; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; powkr, its definitions at any linkage; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"), ("visit", "visit.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1467,7 +1681,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, dsum, dnorm, revcast, digits, endian and dprint classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, powkr, dsum, dnorm, revcast, digits, endian, dprint and bytes classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1602,7 +1816,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "gcdkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -4816,6 +5030,28 @@ try:
           == ["lean-cc: part (as of sizeof), which is discarded [driver.folded-rem]"]
           # A whole located refusal before another stays separate.
           and collect.join_refusals(["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_]) == ["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_])
+    # The function-address refusals (Driver/FnAddr.lean) are located too:
+    # a `#line` name holding `:12:3: ` stays the file, and one split by a
+    # newline joins its refusal.
+    fa_ = (":20:7: the address of 'f', a function with external linkage, taken in a PIC compile (-fpic or -fPIC) "
+           "is outside the verified subset (...); to compile it, ..., or compile as a PIE (-fPIE, or the host "
+           "compiler's default where that is PIE) rather than with -fpic; a shared library's function's address needs "
+           "the GOT, which lean-cc does not emit yet (#859) [driver.fn-addr-pic]")
+    fn_ = (":20:7: the address of 'f', a function with external linkage this unit only declares, taken in a "
+           "non-PIE compile (...), is outside the verified subset (...) a PIE takes a shared library's function's "
+           "address through the GOT, which lean-cc does not emit yet (#859) [driver.fn-addr-nopie]")
+    fa_r = collect.driver_refusal("lean-cc: generated:12:3: section.c" + fa_)
+    fn_r = collect.driver_refusal("lean-cc: generated:12:3: section.c" + fn_)
+    fa_j = collect.join_refusals(["lean-cc: generated", "part.c" + fa_])
+    fn_j = collect.join_refusals(["lean-cc: generated", "part.c" + fn_])
+    check("driver_refusal and join_refusals: the function-address refusals are located refusals",
+          fa_r["file"] == "generated:12:3: section.c" and fa_r["line"] == 20 and fa_r["code"] == "driver.fn-addr-pic"
+          and fn_r["file"] == "generated:12:3: section.c" and fn_r["code"] == "driver.fn-addr-nopie"
+          and fa_j == ["lean-cc: generated\npart.c" + fa_] and fn_j == ["lean-cc: generated\npart.c" + fn_]
+          and collect.driver_refusal(fa_j[0])["file"] == "generated\npart.c"
+          # (Their endings alone, a name's fragment, are no refusal.)
+          and collect.join_refusals(["lean-cc: x which lean-cc does not emit yet (#859) [driver.fn-addr-pic]", "lean-cc: b.c" + fa_])
+          == ["lean-cc: x which lean-cc does not emit yet (#859) [driver.fn-addr-pic]\nlean-cc: b.c" + fa_])
     jm_ = collect.join_refusals(["lean-cc: first", "part (as of sizeof), which is discarded [driver.folded-rem]", "lean-cc: other.c" + loc_])
     check("join_refusals: a located refusal's ending without a location in the middle of a name is no end",
           jm_ == ["lean-cc: first\npart (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc: other.c" + loc_])
@@ -5069,6 +5305,63 @@ try:
     check("collect: a lean-cc link that reports a panic has failed, even with an executable; the panic is kept",
           r26["link"] == "failed" and r26["status"] == "link-failed" and "run" not in r26
           and any("PANIC at X.y" in x for x in c26["programs"][0]["other_errors"]))
+    # A lean-cc link refused by the non-PIE guard (Driver/FnAddr.lean,
+    # linkNoPieRefusal): a refusal with its code, credited to pic.
+    nopie_ = ("lean-cc: wc.c:5:3: the address of 'putchar', a function with external linkage no lean-cc C unit of "
+              "the link defines, taken by a unit linked into a non-PIE executable (-no-pie), is outside the verified "
+              "subset (...) a PIE takes a shared library's function's address through the GOT, which lean-cc does not "
+              "emit yet (#859) [driver.fn-addr-nopie]")
+    _, c41 = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                         f'echo "{nopie_}" >&2; exit 1\n', "c41.json")
+    p41 = c41["programs"][0]
+    r41 = p41["results"]["lean-cc"]["-O1"]
+    d41 = [d for d in p41.get("diagnostics", []) if d.get("code") == "driver.fn-addr-nopie"]
+    check("collect: a lean-cc link that ends in a coded driver refusal (the non-PIE guard) is a refusal, its code kept and credited to pic",
+          r41["link"] == "failed" and r41["status"] == "refused" and len(d41) == 1 and d41[0].get("line") == 5
+          and not any(nopie_ in x for x in p41.get("other_errors", []))
+          and set(gen.reasons(p41, gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))[1]))
+          == {"pic"})
+    # ... and one whose location a `#line` name holding a newline split
+    # (C17 6.10.4): the refusal read from the joined record, and neither
+    # piece kept under the other messages.
+    nopie2_ = nopie_.replace("lean-cc: wc.c:5:3: ", "", 1)
+    _, c42 = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                         f'echo "lean-cc: generated" >&2; echo "part.c:5:3: {nopie2_}" >&2; exit 1\n', "c42.json")
+    p42 = c42["programs"][0]
+    d42 = [d for d in p42.get("diagnostics", []) if d.get("code") == "driver.fn-addr-nopie"]
+    check("collect: a link refusal a #line name split over lines is one refusal, and no piece of it is another message",
+          p42["results"]["lean-cc"]["-O1"]["status"] == "refused" and len(d42) == 1 and d42[0].get("line") == 5
+          and not any("generated" in x or "part.c:5:3" in x for x in p42.get("other_errors", [])))
+    # ... and one whose second piece looks like a panic (`#line 5
+    # "generated\nPANIC: worker.c"`): the record is read first, so it is
+    # still the refusal, not a failure of the link.
+    _, c43 = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                         f'echo "lean-cc: generated" >&2; echo "PANIC: worker.c:5:3: {nopie2_}" >&2; exit 1\n',
+                         "c43.json")
+    p43 = c43["programs"][0]
+    d43 = [d for d in p43.get("diagnostics", []) if d.get("code") == "driver.fn-addr-nopie"]
+    check("collect: a split link refusal whose second piece looks like a panic is still the refusal",
+          p43["results"]["lean-cc"]["-O1"]["status"] == "refused" and len(d43) == 1
+          and not any("worker.c" in x for x in p43.get("other_errors", [])))
+    # A replayed unit's failure the link wraps, quoting another code (an
+    # overflow refusal, or a nested hidden-library one): a failed link,
+    # not a refusal, and the failure kept among the other messages
+    # (fn-ptr F3a's twenty-sixth review).
+    for tag, quoted in (("overflow", "lean-cc: wc.c: an arithmetic overflow check is outside the verified subset "
+                                     "(...) [driver.overflow]"),
+                        ("hidden", "lean-cc: wc.c: memset would be hidden (...) [driver.hidden-library]"),
+                        ("nopie", "lean-cc: wc.c:5:3: the address of 'putchar', a function with external linkage this "
+                                  "unit only declares, taken in a non-PIE compile, is outside the verified subset "
+                                  "(...) [driver.fn-addr-nopie]")):
+        wrapped = f"lean-cc: wc: the unit wc.c (compiled in /x) cannot be recompiled for the linked-image check: {quoted}"
+        _, cw = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                            f'echo "{wrapped}" >&2; exit 1\n', f"cw-{tag}.json")
+        pw = cw["programs"][0]
+        rw = pw["results"]["lean-cc"]["-O1"]
+        check(f"collect: a link that wraps a replayed unit's quoted [{tag}] refusal has failed, not refused, the failure kept",
+              rw["link"] == "failed" and rw["status"] == "link-failed"
+              and not [x for x in pw.get("diagnostics", []) if x.get("unit") == "link"]
+              and any("cannot be recompiled" in x for x in pw.get("other_errors", [])))
     # An executable that removes itself: the checked run passes, the first timed run cannot start.
     gone = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
             'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
@@ -5471,7 +5764,7 @@ for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
                 uses_[(rel_, u_)] = uses_.get((rel_, u_), 0) + 1
 refusal_src_ = open(os.path.join(ROOT, "Driver", "Refusal.lean"), encoding="utf-8").read()
 code_names_ = dict(re.findall(r'^  \| \.([A-Za-z]+) => "([a-z0-9-]+)"$', refusal_src_, re.M))
-# The refusal codes (13, used at 17 sites): where each code is used, and how
+# The refusal codes (14, used at 20 sites): where each code is used, and how
 # often.
 USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "overflowCheck"): 1,
@@ -5485,7 +5778,9 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "alignofAssign"): 1,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprDecl"): 1,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprAttr"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1}
+         (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1,
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 2,
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrNoPie"): 2}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),
@@ -5494,7 +5789,8 @@ check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
                                         "hiddenSysdef": "hidden-sysdef", "alignofFunction": "alignof-function",
                                         "alignofAssign": "alignof-assign", "stmtExprDecl": "stmt-expr-decl",
-                                        "stmtExprAttr": "stmt-expr-attr", "alignofComma": "alignof-comma"}
+                                        "stmtExprAttr": "stmt-expr-attr", "alignofComma": "alignof-comma",
+                                        "fnAddrPic": "fn-addr-pic", "fnAddrNoPie": "fn-addr-nopie"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
       and f'{PHRASE_}{{after}} [driver.{{code.name}}]"' in refusal_src_)
@@ -5506,7 +5802,8 @@ DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "dr
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
              "driver.hidden-sysdef": "pic", "driver.alignof-function": "gnu-ext",
              "driver.alignof-assign": "gnu-ext", "driver.stmt-expr-decl": "gnu-ext", "driver.stmt-expr-attr": "gnu-ext",
-             "driver.alignof-comma": "driver"}
+             "driver.alignof-comma": "driver",
+             "driver.fn-addr-pic": "pic", "driver.fn-addr-nopie": "pic"}
 
 
 def dcode_rule_ok_(c_):
@@ -5629,6 +5926,16 @@ else:
                   + ("" if kd_ else f": {kr_.stderr[-300:]!r}"),
                   kr_.returncode == 1 and bool(kd_)
                   and all(gen.classify(d_["code"], d_["message"], rules_d_) == "functions" for d_ in kd_))
+            # And the refusal of a call without a prototype through a
+            # function pointer (knr-indirect.c, Slice.unprotoIndirectMsg)
+            # is classified fn-ptr, as its slice.expr refusal is.
+            ki_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "tests", "intake", "reject", "knr-indirect.c")],
+                                 capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=ltmp_))
+            kid_ = [d_ for d_ in collect.parse_diagnostics(ki_.stderr, lean=True)[0] if d_["code"] == "slice.call"]
+            check("demos through lean-cc: knr-indirect.c's slice.call refusal, as lean-cc prints it, is classified fn-ptr"
+                  + ("" if kid_ else f": {ki_.stderr[-300:]!r}"),
+                  ki_.returncode == 1 and bool(kid_)
+                  and all(gen.classify(d_["code"], d_["message"], rules_d_) == "fn-ptr" for d_ in kid_))
             nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])
             check("demos through lean-cc: every unblocker but those with no_demo is some program's only blocker"
                   + ("" if not nowit_ else f" (none for: {nowit_})"), not nowit_)
@@ -6186,6 +6493,8 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.conv", PCONV_.format("pointer to double _Complex", "pointer to void")) == ["complex"]
       and ca_("slice.conv", "a cast of 'pointer to char' to its own type (an identity pointer cast) is outside "
               "the slice") == ["unclassified"]
+      and ca_("slice.conv", "a cast of 'pointer to a function type' to its own type (an identity cast of a pointer "
+              "to a function) is outside the slice (#808 admits the identity casts of object pointers only) until a later stage of fn-ptr F3b (#712)") == ["fn-ptr"]
       and ca_("slice.init", SUBINIT_.format("pointer to a function type")) == ["fn-ptr"]
       and ca_("slice.init", SUBINIT_.format("double")) == ["floats"]
       and ca_("slice.init", SUBINIT_.format("long double")) == ["unsupported"]

@@ -178,7 +178,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       · exact .inl h
       · exact .inr (.inl (List.mem_append_right _ (by rw [stkLive_cons]; exact h)))
       · exact .inr (.inr h)
-  have hro : Avoids ta' m' (readOnlyB gs FL) kindWritable := by
+  have hro : Avoids ta' m' (readOnlyB gs FL) wSel := by
     intro b blk a i hb hal ho hw hta hi
     cases hm : m.blocks b with
     | none =>
@@ -220,7 +220,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     | some blk₀ =>
       have := hold b blk₀ hm
       rw [hb] at this; cases this
-      exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, hext.ta_eq b (by simp [hm]), id⟩
+      exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, rfl, hext.ta_eq b (by simp [hm]), id⟩
   exact
     { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨rfl, rfl, hI', hsr.ext hext, hact, hstk,
@@ -258,8 +258,9 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
   rw [hfev] at hfev''; cases hfev''
   obtain ⟨m₁', hT', hI₁, hg₁⟩ := toAbiList_exists hM hlr (toAbiList_shape hT)
   obtain ⟨m₂', hX, hI₂, hg₂⟩ := hI₁.exposeClosure_exists vs
-  obtain ⟨m₃', hRS, hI₃, hg₃⟩ := hI₂.revealShared_exists _ rfl
-  have hg := (hg₁.trans hg₂).trans hg₃
+  obtain ⟨m₃₀, hRS, hI₃₀, hg₃₀⟩ := hI₂.revealShared_exists _ rfl
+  have hI₃ := hI₃₀.pushView
+  have hg := ((hg₁.trans hg₂).trans hg₃₀).trans (Grow.pushView m₃₀)
   have he := hg.memExt ta
   have hk' := Keeps.ofGrow hg
   have hlen' : (fvs.map FVal.abi).length = vs.length := by
@@ -268,15 +269,15 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     simp only [List.length_map, ← this, hlen, Nat.min_self]
   have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m)
       (some (.extCall sym (fvs.map FVal.abi) (outWit FL fa.sp)))
-      (.wait (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk) m₃') :=
+      (.wait (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk) m₃₀.pushView) :=
     Step.call (CallStep.external hc hev hn hb hal hk hx hT' hlen' hX hRS)
-  have hstk : StackRel FL ta m₃' (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)
+  have hstk : StackRel FL ta m₃₀.pushView (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)
       (.pending fa dst sig.ret sym body term :: fstk) := by
     have h := StackRel.pending (f := sym) (args := fvs.map FVal.abi) (hist := []) (ret := sig.abiRet) (dst := dst)
       (body := body) (term := term) (ha.keeps he hk') (hs.keeps he hk')
     rwa [Sig.abiRet_ty] at h
   have hnest' : Nested FL (.pending fa dst sig.ret sym body term :: fstk) := ⟨hfits, hnest⟩
-  have hown' : StackOwn FL ta m₃' (stkLive (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk))
+  have hown' : StackOwn FL ta m₃₀.pushView (stkLive (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk))
       (callsOf FL (some (outWit FL fa.sp)) fa.base fstk) := by
     rw [stkLive_cons]
     exact (stackOwn_grow hown hg).weaken (callsOf_out_sub (fits_stackLo hfits) hwf.top.1)
@@ -318,15 +319,23 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
     by_cases hex : ∃ l s', CallStep instrSem gs log ca dst g sig args body term stk m l s'
     · obtain ⟨ls, s', hcs⟩ := hex
       cases hcs with
-      | @internal p vs b blk u x fn σ m' bs eb hc hev hn hb hal hk hfi' hsig hind hbp hent =>
+      | @internal p vs b blk u x fn σ m' bs eb va bva m'' hc hev hn hb hal hk hfi' hsig hind hbp hva hent =>
         obtain ⟨sym, hres, fn₀, hfd, hfi₀⟩ := callee_sym hwf hM hsr ha hI.fn hc hn hb hk
         rw [hfi'] at hfi₀; cases hfi₀
+        -- No function of the units is variadic (`ProgOk.plain`, until
+        -- varargs-defs 1a-ii): the entry is the plain one.
+        have hpl := hok.plain u fn (findDef_mem hfd)
+        rw [hpl, sigFits_none] at hsig
+        rw [hpl, namedArgs_none] at hbp
+        rw [hpl] at hva
+        cases hva
         obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
         have hfev' : fa.evalList FL args = some fvs := hfev
         obtain ⟨fl, hfr, -⟩ := hwf.frame u fn (findDef_mem hfd)
         have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
             (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') :=
-          Step.call (CallStep.internal hc hev hn hb hal hk hfi' hsig hind hbp hent)
+          Step.call (CallStep.internal hc hev hn hb hal hk hfi' (by rw [hpl, sigFits_none]; exact hsig) hind
+            (by rw [hpl, namedArgs_none]; exact hbp) (by rw [hpl]; exact .plain) hent)
         have hent' : fn.blocks.lookup fn.entry = some eb := hent
         cases hst with
         | call hcall =>

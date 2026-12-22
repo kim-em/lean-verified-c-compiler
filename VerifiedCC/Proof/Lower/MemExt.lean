@@ -63,13 +63,21 @@ theorem MemEq.trans {m₁ m₂ m₃ : Mem} (h₁ : MemEq m₁ m₂) (h₂ : MemE
 theorem MemEq.bindExt {mC mL : Mem} (h : MemEq mC mL) (sym u t knr) : MemEq (mC.bindExt sym u t knr) mL := by
   unfold MemEq at *; rw [← h]; rfl
 
+/-- Pushing or popping a view at a handoff (#699) on both sides keeps
+`MemEq`. -/
+theorem MemEq.pushView {mC mL : Mem} (h : MemEq mC mL) : MemEq mC.pushView mL.pushView := by
+  unfold MemEq at *; rw [← h]; rfl
+
+theorem MemEq.popView {mC mL : Mem} (h : MemEq mC mL) : MemEq mC.popView mL.popView := by
+  unfold MemEq at *; rw [← h]; rfl
+
 /-! ### The operations, with other external definitions -/
 
 variable (d : String → Option (Nat × Ast.FunType × Bool))
 
 theorem update_ext (m : Mem) (b blk) : (m.update b blk).withExt d = (m.withExt d).update b blk := rfl
-theorem alloc_ext (m : Mem) (n al ty v k o rl) :
-    ((m.alloc n al ty v k o rl).1.withExt d, (m.alloc n al ty v k o rl).2) = (m.withExt d).alloc n al ty v k o rl := rfl
+theorem alloc_ext (m : Mem) (n al ty k o rl) :
+    ((m.alloc n al ty k o rl).1.withExt d, (m.alloc n al ty k o rl).2) = (m.withExt d).alloc n al ty k o rl := rfl
 theorem free_ext (m : Mem) (b blk) : (m.free b blk).withExt d = (m.withExt d).free b blk := rfl
 theorem bumpAmb_ext (m : Mem) : m.bumpAmb.withExt d = (m.withExt d).bumpAmb := rfl
 theorem commit_ext (m : Mem) (p s) : (m.commit p s).withExt d = (m.withExt d).commit p s := by

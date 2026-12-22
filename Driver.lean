@@ -2,6 +2,7 @@ import Driver.Args
 import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
+import Driver.CommonEvidence
 import Driver.AstRecord
 import Driver.Sha256
 import Driver.Pins

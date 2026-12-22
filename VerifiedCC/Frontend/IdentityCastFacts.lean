@@ -37,6 +37,15 @@ theorem identityPtrCast_spec {k : ConvKind} {s d : QualType} (h : Slice.identity
     rcases o₁ with _ | a <;> rcases o₂ with _ | b <;> simp
     intro h; exact h.symm
 
+/-- An identity pointer cast is not of a pointer to a function (fn-ptr
+F3a). -/
+theorem identityPtrCast_notFn {k : ConvKind} {s d : QualType} (h : Slice.identityPtrCast k s d = true) :
+    ∀ r ps, Slice.QualType.slice? s ≠ some (.ptr (.fn r ps)) := by
+  intro r ps hs
+  unfold Slice.identityPtrCast at h
+  rw [hs] at h
+  simp at h
+
 /-- An identity pointer cast is never of another kind than `cast`. -/
 theorem identityPtrCast_cast {k : ConvKind} {s d : QualType} (hk : k ≠ .cast) :
     Slice.identityPtrCast k s d = false := by

@@ -87,8 +87,8 @@ theorem funBlocks_setBytes {m : Mem} (hp : FunBlocks L m) {b : BlockId} {blk : B
     (off : Nat) (bs : List AByte) : FunBlocks L (m.update b (setBytes blk off bs)) :=
   funBlocks_update hp fun uo x hk => hp b blk hb uo x hk
 
-theorem funBlocks_alloc {m : Mem} (hp : FunBlocks L m) {n al ty v k o} {rl : Bool} (hk : NotFn k) :
-    FunBlocks L (m.alloc n al ty v k o rl).1 := by
+theorem funBlocks_alloc {m : Mem} (hp : FunBlocks L m) {n al ty k o} {rl : Bool} (hk : NotFn k) :
+    FunBlocks L (m.alloc n al ty k o rl).1 := by
   intro b blk hb uo x hk'
   rw [alloc_blocks] at hb
   split at hb
@@ -224,6 +224,10 @@ theorem funBlocks_commitAdd {m : Mem} (hp : FunBlocks L m) (p : Ptr) (k : Int) :
 theorem funBlocks_bumpAmb {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.bumpAmb := hp
 
 theorem funBlocks_bindExt {m : Mem} (hp : FunBlocks L m) (sym h t knr) : FunBlocks L (m.bindExt sym h t knr) := hp
+
+theorem funBlocks_pushView {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.pushView := hp
+
+theorem funBlocks_popView {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.popView := hp
 
 theorem funBlocks_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) (hp : FunBlocks L m) : FunBlocks L m' := by
   cases h with
