@@ -80,8 +80,8 @@ theorem loadAt_readKind {T : Target} {q : QualType} {c : C.Chunk} {al al' : Nat}
   unfold readKind at h
   rw [hacc] at h
   match c, h with
-  | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h => exact h
-  | .int 0 _, h | .bool, h | .ptr, h | .fnPtr, h => exact .ofNonPick h rfl
+  | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h | .ptr, h | .fnPtr, h => exact h
+  | .int 0 _, h | .bool, h => exact .ofNonPick h rfl
 
 /-- The C read of a lowered read is the `load`'s step (`loadAt_readKind`). -/
 theorem readKind_loadAt {T : Target} {q : QualType} {c : C.Chunk} {al al' : Nat} {m m' : C.Mem} {p : C.Ptr}
@@ -90,8 +90,8 @@ theorem readKind_loadAt {T : Target} {q : QualType} {c : C.Chunk} {al al' : Nat}
   unfold readKind
   rw [hacc]
   match c, h with
-  | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h => exact h
-  | .int 0 _, h | .bool, h | .ptr, h | .fnPtr, h => exact h.load_of_nonPick rfl
+  | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h | .ptr, h | .fnPtr, h => exact h
+  | .int 0 _, h | .bool, h => exact h.load_of_nonPick rfl
 
 /-- A value of lowered type `t`: an integer-typed one is not a pointer
 or a floating value, and an integer in range of the type
