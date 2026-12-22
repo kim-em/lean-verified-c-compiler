@@ -8304,9 +8304,11 @@ never silent (`vol_add_not_silent`).
   the GNU `int += pointer` form (`intPtrAddAssign`) has a rule for a
   non-volatile integer object only (`Red.intPtrAdd`, *Small constructs*):
   its volatile form, which would make events, has none. The intake refuses every volatile read-modify-write
-  (*What the intake admits*, above), so no accepted program has one: the
-  lowering has no case for it, and its proofs rely on that refusal
-  (`GR.not_volRMW`).
+  (*What the intake admits*, above), so no accepted program has one. The
+  GNU `int += pointer` form has no lowering case; the integer and pointer
+  read-modify-writes do (their volatile instructions included), but the
+  lowering's simulation of a volatile one is not done (iii-3), and the
+  proofs rely on the refusal (`GR.not_volRMW`).
 
 ## Atomics (`Atomic.lean`, `AtomicStep`, milestone 9)
 
@@ -17274,7 +17276,7 @@ refusal.
   `volAbove`, and they have no rule. The intake refuses volatile
   structures and unions, so no compiled program has such an
   initialiser. The fix for scalar members, in PR 3, is for `initStore`
-  and `initZero` to take the inherited qualifier. *Less defined than the profile's planned inherited-qualifier rule (docs/design/C17-PROFILE.md, init-inherited-vol; C17 6.7.3p7 leaves what constitutes a volatile access implementation-defined, and docs/PROFILE.md records no event yet for a volatile structure's initialisation): kept out by* `slice.type` and `slice.volatile` (tests/intake/reject/struct-volatile-member.c, volatile-struct-init.c; issue #289).
+  and `initZero` to take the inherited qualifier. *Less defined than the profile's planned inherited-qualifier rule (docs/design/C17-PROFILE.md, init-inherited-vol; C17 6.7.3p8, N1570's p7, leaves what constitutes a volatile access implementation-defined, and docs/PROFILE.md records no event yet for a volatile structure's initialisation): kept out by* `slice.type` and `slice.volatile` (tests/intake/reject/struct-volatile-member.c, volatile-struct-init.c; issue #289).
 * A conversion from `void *` is not checked for alignment (`c17-4`).
   A pointer to `T` not aligned for `T` (an implementation-defined
   integer conversion, bytes, the environment or an unchecked conversion

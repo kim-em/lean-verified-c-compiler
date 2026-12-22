@@ -2045,11 +2045,8 @@ try:
     G_ = ("only the integer types other than __int128, pointers to slice types and to structures and unions, "
           "structures and unions, and one-dimensional arrays of them, const or not, not volatile")
     demo_diags_ = {
-        "ticks": [("slice.type", f"a variable has type 'volatile unsigned char', outside the slice ({G_})")]
-        + [("slice.type", f"the global '{g_}' has type 'volatile unsigned char', outside the slice ({G_})")
-           for g_ in ("status", "data")]
-        + [("bounds.volatile", f"the global '{g_}' has a volatile part, which the compiler does not lower "
-                               "yet (milestone 4, volatile part (c))") for g_ in ("status", "data")],
+        "vcount": [("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the "
+                                      "slice (a volatile read-modify-write)")],
         "vfilter": [("slice.abi", "the function 'keep' has a parameter or result outside the ABI relation's "
                                   "domain (such as a va_list parameter), outside the slice")],
         "mandel": [("slice.type", f"'{v_}' in '{fn_}' has type 'double', outside the slice ({G_})")
@@ -2072,7 +2069,7 @@ try:
     # Their witnesses (mandel was floats' demo before #692's S3b; its old
     # refusals still classify so; listsort, void-ptr's before #221, left
     # with void-ptr's retirement, #808).
-    fix_wit_ = dict(ticks="volatile",
+    fix_wit_ = dict(vcount="volatile",
                     vfilter="abi-domain", mandel="floats")
     dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in fix_wit_])
     dfpp_, _, _ = gen.analyse(dfx_, wubs_, wrules_)

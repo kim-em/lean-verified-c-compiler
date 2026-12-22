@@ -1892,6 +1892,14 @@ theorem bounds_volatile_shapes :
       boundsOf (unitG #[mkGlob "e" (.mk (.float .double) { volatile := true } none) .declaration] #[])) =
       ([], [], ["bounds.volatile"], ["bounds.volatile"], []) := by
   decide +kernel
+-- From the source (the frontend's elaboration): a used `extern`
+-- declaration's volatile shape is checked, an unused one's is not; a
+-- volatile pointer and an array of them are shapes the lowering admits
+-- (the slice refuses them for their type, `Slice.volObjTy`).
+#guard (elab? "extern volatile double v; double f(void) { return v; }").map boundsOf == some ["bounds.volatile"]
+#guard (elab? "extern volatile double v; int f(void) { return 0; }").map boundsOf == some []
+#guard (elab? "int x; int *volatile p = &x; int *volatile q[2]; int *f(void) { return q[1] ? p : q[0]; }").map boundsOf == some []
+
 -- An unused declaration is no object of the unit: its size is not checked.
 theorem bounds_unused_decl_accepted :
     boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62)) .declaration] #[]) = [] := by

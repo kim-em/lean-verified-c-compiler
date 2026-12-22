@@ -106,10 +106,12 @@ global, it added no undefined behaviour to an accepted program because
 no memory the lowering's simulation met had a volatile bit (`NoVolMem`:
 the startup memory of units that lower and link, `Linked.WF`, from a
 valid `InitMem`; and each step, `InvAt.novol`; volatile part (c),
-c-1c-ii). Since c-2c admits volatile globals, the startup memory has
-volatile bits (`DesigMem.volDeclOK_init`'s), and each ordinary load or
-store the lowering emits must miss them: `NoVolHit` of that access, an
-obligation of the access, not of the whole memory. -/
+c-1c-ii). Since c-2c admits volatile globals, the startup memory of a
+program with one has volatile bits (its declared blocks classified by
+`DesigMem.volDeclOK_init`; the admitted shapes' bits covered by
+`Main.volsCoveredAt_of_volScope`), and each ordinary load or store the
+lowering emits must miss them: `NoVolHit` of that access, an obligation
+of the access, not of the whole memory. -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
   ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
 
@@ -120,10 +122,12 @@ theorem NoVolHit.of_none {m : Mem} {b : BlockId} {off n : Nat}
   exact h blk hb j k hv
 
 /-- No bit of any block of `m` is volatile (`Block.VolatileAt`, of the
-block's declared type). The lowering's proof keeps it of the C memories
-its simulation meets (`InvAt.novol`), from a startup memory with no
-volatile bit; the bridge only carries Cfg's `NoVolHit` premises
-through the steps it rebuilds. -/
+block's declared type): the memory-wide property that gives every
+`NoVolHit` (`NoVolHit.of_none`). The lowering's invariant no longer
+carries it (the former `InvAt.novol`): since c-2c a startup memory may
+have volatile bits, and the simulation discharges `NoVolHit` per
+access; the bridge only carries Cfg's `NoVolHit` premises through the
+steps it rebuilds. -/
 def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
 
 /-- A declared type with no volatile bit (`C.VolatileAt`), in an

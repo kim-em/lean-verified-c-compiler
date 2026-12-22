@@ -1285,8 +1285,13 @@ indexed (`Slice.volObjTy`, `Slice.ExprNode.volForbidden?`). The flip
 lands once no `generalised by c-2a-iii-2` pin is left in VerifiedCC
 other than the `generalised by c-2a-iii-2d` labels (iii-2d lifts the
 volatile-parameter and local-initialiser completeness limits, which this
-flip keeps), and once a concrete program with a volatile global that the
-lowering accepts shows the volatile proofs are not vacuous. -/
+flip keeps); once c-2a-iii-2e (the lowering's totality at `vol := true`),
+c-2a-iii-2f (`vol` threaded through `lowerAt` and `sourceCheckAt`) and
+the strict function-pointer views of `Slice.QualType.sliceV?` and
+`elemV?` (#1405) are in; and once a concrete program with a volatile
+global that the flipped lowering accepts shows the volatile proofs are
+not vacuous (an `envBad_step`, `callIn_step`, `callInUB_step` or
+`wait_step` instance, #1380, or iii-2c-2's load simulation). -/
 def check (p : Program) : Bool := checkAt true p false true
 
 end VerifiedCC.Frontend.Typed

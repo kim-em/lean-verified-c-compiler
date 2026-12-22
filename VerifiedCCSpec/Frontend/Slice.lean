@@ -4643,9 +4643,12 @@ the refusal of an initialiser of an object with a volatile part. -/
 def compInitStep (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   -- The initialisation of an automatic object with a volatile part, any
   -- step, is refused here as well as by `checkLocal` (a completeness limit
-  -- of c-2c's first flip; in the project's profile its stores are
-  -- volatile accesses: what an access is is implementation-defined, C17
-  -- 6.7.3p8, N1570's p7). So `compInitStepNV`'s `.store` exemption is only for a type
+  -- of c-2c's first flip). For a volatile scalar or array of scalars, the
+  -- profile makes its initialisation's stores volatile accesses (what an
+  -- access is is implementation-defined, C17 6.7.3p8, N1570's p7); a
+  -- structure or union's members do not inherit the qualifier in the
+  -- model yet (C-SEMANTICS, the inherited-qualifier entry), and are
+  -- refused here all the same. So `compInitStepNV`'s `.store` exemption is only for a type
   -- with no volatile part that `checkObjTy` refuses: the one caller,
   -- `compStmt`'s `.init`, initialises a local, whose type `checkLocal`
   -- checks.

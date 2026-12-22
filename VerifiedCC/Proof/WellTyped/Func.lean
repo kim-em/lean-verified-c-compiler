@@ -499,8 +499,10 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
 a well-typed unit of the slice has the typing facts at `vol := true`
 (`Typed.checkAt true p false true`), whose views admit the volatile
 objects the slice admits (`Slice.volObjTy`) and pointers to them from
-their decay (`VolPtrTy`). At `vol := false` they do not hold once the
-slice admits volatile objects. -/
+their decay (`VolPtrTy`). At `vol := false` they do not hold in general
+once the slice admits volatile accesses: `volatile int v; int f(void) {
+return v; }` is in the slice, but its read is not typed at `vol := false`
+(a unit that declares `v` and never accesses it can still be). -/
 theorem typedAt_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p) :
     Typed.checkAt true p false true = true :=
   typedAt_of_funcs hw hs fun _ hf _ hb => func_of hw hs hf hb

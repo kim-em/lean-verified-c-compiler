@@ -157,10 +157,20 @@ theorem vol_rest_reported : True := by
     -- The initialiser of an automatic one: its step's diagnostics too.
     expectEq (verdict "void f(void) { volatile long double v[1] = {}; }").1
       ["slice.volatile", "slice.type", "slice.volatile", "slice.init"]
-    -- Controls: the type without its qualifiers is the slice's.
-    for s in ["void (*volatile p)(void);", "volatile _Bool m[2][3];", "int x; int *volatile p = &x;",
-        "void f(void) { volatile int x; }", "void f(void) { volatile int x = 1; }"] do
-      expectEq (s, (verdict s).1.all (· == "slice.volatile")) (s, true)
+    -- An array of arrays' initialiser steps (a `.store` and a `.string`),
+    -- refused as an ordinary one's too.
+    expectEq (verdict "void f(void) { volatile int a[2][2] = {{1}}; }").1
+      ["slice.volatile", "slice.volatile", "slice.init", "slice.volatile", "slice.init", "slice.volatile", "slice.init"]
+    expectEq (refusedWith "void f(void) { volatile int a[2][2] = {{1}}; }" "an initialiser of an array of arrays is outside the slice") true
+    expectEq (verdict "void f(void) { volatile char a[2][4] = {\"ab\", \"cd\"}; }").1
+      ["slice.volatile", "slice.volatile", "slice.init", "slice.volatile", "slice.init"]
+    expectEq (refusedWith "void f(void) { volatile char a[2][4] = {\"ab\", \"cd\"}; }" "a string initialiser into or through an array of arrays is outside the slice") true
+    -- Controls: the type without its qualifiers is the slice's, so the
+    -- volatile refusals are the only ones.
+    for (s, ids) in [("void (*volatile p)(void);", ["slice.volatile"]), ("volatile _Bool m[2][3];", ["slice.volatile"]),
+        ("int x; int *volatile p = &x;", ["slice.volatile"]), ("void f(void) { volatile int x; }", ["slice.volatile"]),
+        ("void f(void) { volatile int x = 1; }", ["slice.volatile", "slice.volatile"])] do
+      expectEq (s, (verdict s).1) (s, ids)
   trivial
 
 /-- A read-modify-write of a volatile lvalue: refused by the slice
