@@ -123,7 +123,8 @@ none, SSA destruction's (`Proof.Destruct.correct`) `Mx.Ok` of each
 allocated unit (`Alloc.unit_ok`); emission's (lane E, `Proof.Emit.emitCorrect`)
 are `Mx.Ok` of each allocated unit (`Select.ok_of_cfgOk`, kept by
 allocation and destruction, `Destruct.prepare_ok`) and the
-interface (`iface_lower`).
+interface (`iface_lower`, and `commEnv_lower` for the commons, vacuous
+while the lowered units have none).
 
 **Totality is generic in the schedule too** (docs/design/OPT.md,
 section 2.4). `total_of_passes`, `Main/Total.lean` and `Main/Links.lean`
