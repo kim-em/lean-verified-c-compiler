@@ -87,6 +87,7 @@ import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.LinkWithFacts
 import VerifiedCC.Target.CommonEvidence
 import VerifiedCC.Target.LinkWithFast
+import VerifiedCC.Target.OpenFast
 import VerifiedCC.Target.LinkWithFastTests
 import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.AccessBytes
@@ -570,6 +571,7 @@ import VerifiedCC.C.SemTestsLinkAttrs
 import VerifiedCC.C.SemTestsCommon
 import VerifiedCC.C.SemTestsCommonAgree
 import VerifiedCC.C.ObjDefs
+import VerifiedCC.C.SymsFast
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.C.SemTestsLinkImages
 import VerifiedCC.C.VisErase
