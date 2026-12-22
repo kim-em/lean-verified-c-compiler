@@ -140,9 +140,10 @@ structure Image where
   /-- The label of the return address the environment pushes. -/
   envRet : Label
   /-- Executable code: the ranges `[lo, hi)` for each `(lo, hi)`, one per
-  loaded object with code (a dynamically linked process has the
-  executable's `.text` and a shared library's, with data of one object
-  between them; a single static link has one range). -/
+  loaded object with `.text` (a dynamically linked process has the
+  executable's `.text` and a shared library's, and data may lie between
+  them; a single static link has one range, or none when it has no
+  `.text`). -/
   code : List (Nat × Nat)
   /-- The guard `[guardLo, stackLo)` is unmapped; the stack is
   `[stackLo, top)`. -/
@@ -368,9 +369,10 @@ the initial machine state `s₀`, which the loader establishes: the code is
 not data (no byte of any code range is mapped), the code ranges are
 pairwise disjoint, the guard
 `[guardLo, stackLo)` is unmapped, the stack `[stackLo, top)` is mapped, the
-code lies outside the guard and the stack (every code range and
-`[guardLo, top)` are disjoint, so no instruction is fetched from the
-guard), the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the last byte
+code lies outside the guard and the stack (for every code range
+`[lo, hi)`, `hi ≤ guardLo` or `top ≤ lo`: endpoint order, so an empty
+range inside `[guardLo, top)` fails it too; no instruction is fetched
+from the guard), the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the last byte
 of the address space is unmapped, the code and the stack lie below
 `2 ^ 64`, and every read-only range (`Image.readOnly`) lies in the
 canonical lower half (below `2 ^ 47`, as `Canonical` asks of every mapped

@@ -80,8 +80,10 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   whose loaded objects interleave (a foreign object's `.text` on both
   sides of ours) is refused by `imageRunProblems` and through
   `imageProblems` and `imageProblemsFast` (`Link.Linked.imageErrors`, the
-  `images` part of `Link.LinkLoaded`); the fixture passes, and so do
-  200000 pieces of one object without stack growth; the section order
+  `images` part of `Link.LinkLoaded`); the one-object fixture's run check
+  is empty, and so is that of 200000 pieces of one object, with no stack
+  growth and no layout problem among the aggregate check's (the other
+  problems of that synthetic list are not inspected); the section order
   binds only within one object, and overlap still takes precedence;
 * `boundary_fixture`, `boundary_alias`, `boundary_envret`,
   `boundary_exec`: two externals at one address, an external at the
@@ -613,7 +615,7 @@ theorem layout_why : True := by
   trivial
 
 /-- The section order holds within one loaded object only
-(`Piece.image`): our object's `.data` followed by a disjoint `.text`
+(`Piece.image`): one object's (foreign) `.data` followed by a disjoint `.text`
 piece of another object is no layout diagnostic; moved inside the
 `.data` piece, the `.text` piece is still refused, as an overlap. -/
 theorem layout_why_images : True := by
@@ -2140,7 +2142,8 @@ def interleaveL : Linked :=
 (`imageRunProblems`, the `images` part of `Link.LinkLoaded`): the foreign
 object's second `.text` piece, after our `.text`, is refused at its
 address, by `imageRunProblems` and through both `imageProblems` and the
-driver's `imageProblemsFast`. The fixture, one object, passes. -/
+driver's `imageProblemsFast`. The one-object fixture's run check is
+empty. -/
 theorem image_runs_checked : True := by
   run_tac expectEq (imageRunProblems fixtureL) []
   run_tac expectEq (imageRunProblems interleaveL) [.layout 0x3000

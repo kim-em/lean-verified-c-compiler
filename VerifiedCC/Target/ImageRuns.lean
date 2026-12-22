@@ -3,11 +3,15 @@ import VerifiedCCSpec.Target.X64.Link
 /-!
 # The loaded objects' runs (`Linked.imageErrors`)
 
-What `Link.Linked.imageErrors = []` gives: in address order, the pieces
-of each loaded object (`Piece.image`) form one run (`Runs`), so of two
-objects all the pieces of one come before all those of the other
-(`runs_apart`). A link whose pieces are all of one object, a static link
-(`Link.link`'s pieces of object `0`), meets it (`imageErrors_of_const`).
+What `Link.Linked.imageErrors = []` gives: in the order of `pieces`, the
+pieces of each loaded object (`Piece.image`) form one run (`Runs`), so of
+two objects all the pieces of one come before all those of the other
+(`runs_apart`). That order is address order only when the list is sorted
+(`wfErrors`' order check, or a sorted input): `[A@0x1000, A@0x3000,
+B@0x2000]` has no run error in list order. A link whose pieces are all of
+one object meets it (`imageErrors_of_const`), as today's one-image
+construction does (`Link.link` of components of object `0`; `Link.link`
+itself accepts components of other objects).
 -/
 
 namespace VerifiedCC.Target.ImageRuns

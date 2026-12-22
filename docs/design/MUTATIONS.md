@@ -1124,8 +1124,6 @@ loaded).
 | `link-undef` | Link | an undefined reference is no error | LinkTests `undefined_ref` |
 | `link-overlap` | Link | `wfErrors`: pieces may overlap (bases ordered only) | LinkTests `pieces_overlap` |
 | `link-rank` | Link | `wfErrors`: no section order | LinkTests `data_before_text` |
-| `link-image-runs` | Link | `imageErrors`: no run check, so a loaded object's pieces may resume after another object's | LinkTests `images_interleaved` |
-| `link-image-hull` | Link | `toImage`: one `.text` hull over every loaded object (the single code range before multi-image code), so data between two objects' code is in the code range | LinkTests `two_image_code` |
 | `link-dup-local` | Link | `wfErrors`: a label may be defined twice | LinkTests `dup_local` |
 | `link-instr-data` | Link | `wfErrors`: an instruction may sit outside `.text` | LinkTests `instr_in_data` |
 | `link-env-ret` | Link | `envRet` need not be in foreign code | LinkTests `env_not_foreign` |
@@ -1148,6 +1146,14 @@ once with `scripts/mutation_check.py -j 4`, 4/4 killed):
 | `link-env-ret-any` | Link | no profile asks for the return label | LinkTests `env_not_foreign` |
 | `link-lib-exports` | Link | `toImageAs`: a `lib` image exports the link's functions (`Boundary.envAddr` then requires a resolvable return label) | LinkTests `lib_exports_none` |
 | `link-exe-exports` | Link | `toImageAs`: no image exports anything | LinkTests `exe_exports` |
+
+Code as one range per loaded object (#1291, 2026-12-22, not in the runs
+above; each run once with `scripts/mutation_check.py -j 4`, 2/2 killed):
+
+| Mutation | File | Change | Named test |
+|---|---|---|---|
+| `link-image-runs` | Link | `imageErrors`: no run check, so a loaded object's pieces may resume after another object's | LinkTests `images_interleaved` |
+| `link-image-hull` | Link | `toImage`: one `.text` hull over every loaded object (the single code range before multi-image code), so data between two objects' code is in the code range | LinkTests `two_image_code` |
 
 ### PR 10, first review: linking
 

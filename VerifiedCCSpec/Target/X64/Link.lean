@@ -929,7 +929,9 @@ object's piece. The objects' numbers are their load order, not their
 address order: a library may lie below the executable. `Link.link`
 does not ask it (its components' pieces may carry any objects); the
 loader assumption does (`LinkLoaded.images`), and the linked-image
-check refuses a link that fails it. -/
+check refuses a supplied linked model that fails it (the driver today
+builds its model from one ELF file; it does not yet combine an
+executable with its libraries). -/
 def imageErrors : List LinkError := runErrors [] [] L.pieces
 
 /-- The loader's stack: the guard `[guardLo, stackLo)` and the stack

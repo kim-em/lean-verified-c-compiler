@@ -85,7 +85,8 @@ An `Image` gives the laid-out executable, the external functions and their
 integer-argument counts (at most six in the spike), the exported
 functions, the label `envRet` of the environment's return address, the
 code ranges `Image.code`, a list of half-open ranges `[lo, hi)`, one per
-loaded object with code (a single-image link has one; execute permission: a
+loaded object with `.text` (a single-image link has one, or none without
+`.text`; data may lie between two ranges; execute permission: a
 fetch span `[lower, upper)` may execute when `lo ≤ lower ≤ upper ≤ hi` for
 one range `[lo, hi)` of the list, as unsigned addresses, so a span that
 crosses from one range into another is refused, and so a span that wraps around `2^64` is refused; a
@@ -138,8 +139,9 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   (an empty range too, so an empty range inside another is refused).
 - **Guard:** no byte of `[guardLo, stackLo)` is mapped.
 - **Stack:** every byte of `[stackLo, top)` is mapped, and `top < 2^64`.
-- **Code outside the guard and stack:** every code range `[lo, hi)` and
-  `[guardLo, top)` are disjoint (`hi ≤ guardLo` or `top ≤ lo`), so
+- **Code outside the guard and stack:** for every code range `[lo, hi)`,
+  `hi ≤ guardLo` or `top ≤ lo` (endpoint order: an empty range inside
+  `[guardLo, top)` fails it too), so
   execute permission never covers a guard byte and no stack access is
   excused as exhaustion at an address the image maps as code.
 - **Last byte:** the byte at `2^64 - 1` is not mapped (no access wraps
@@ -758,9 +760,11 @@ libraries in lookup order, as `C.LinkImages` numbers images), whatever
 their addresses, so a library may lie below the executable
 (`lib_below_exe`). In address order the pieces of each object form one
 run: once a run of an object ends, no later piece is of it
-(`images_interleaved`; the linked-image check refuses such an image,
-`ImageCheck.imageRunProblems`, through `imageProblems` and the driver's
-`imageProblemsFast`, `image_runs_checked`). A static link,
+(`images_interleaved`; the linked-image check refuses a supplied linked
+model that fails it, `ImageCheck.imageRunProblems`, through
+`imageProblems` and the driver's `imageProblemsFast`,
+`image_runs_checked`; the driver today builds its model from one ELF
+file and does not yet combine an executable with its libraries). A static link,
 all of object `0`, meets it (`ImageRuns.imageErrors_of_image0`).
 
 **Well-formedness** (`Linked.wfErrors`, part of the loader assumption):
