@@ -201,7 +201,8 @@ A declaration of another unit compatible with a type that
 unit's tables (`C.typedSize`; an array of unknown or variable length,
 compatible by 6.7.6.2p6, has none), has the same shape: arrays of the
 same fixed lengths, to the same depth, of compatible scalars. A
-compatible scalar is the same integer or a pointer type, or an
+compatible scalar is the same non-enumerated integer type (`.int`) or a
+compatible pointer type, or an
 enumerated type whose compatible integer type is the integer (C17
 6.7.2.2p4, `Linked.enumInt`), which `objSize` does not size and
 `Compile.coversB` refuses. So the declarations' coverage is proved here

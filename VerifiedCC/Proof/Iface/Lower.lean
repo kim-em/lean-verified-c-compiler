@@ -120,8 +120,8 @@ theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Gl
 
 
 /-- **A lowered object's volatile part is of the admitted shape**
-(`Compile.volScopeB` at `constCoverFuel`: integer and pointer scalars,
-and arrays of fixed length of them): the one fact of the lowering's gate
+(`Compile.volScopeB` at `constCoverFuel`: non-enumerated integer
+(`.int`) and pointer scalars, and arrays of fixed length of them): the one fact of the lowering's gate
 on volatile globals that `Main.volsCovered` reads. The gate
 (c-2c) asks `volScopeB constCoverFuel` of the type of each object with a
 volatile part it admits. -/

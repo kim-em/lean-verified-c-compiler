@@ -56,15 +56,16 @@ def constCovered (T : Target) (cs : Array Composite) (t : QualType) : Bool :=
 
 /-- **The shape of the volatile objects the lowering may admit**
 (volatile part (c), c-2b-ii): a type whose array spine (arrays of fixed
-length, to any depth within `fuel`) ends in a scalar of an integer or a
-pointer type. It looks at the spine and the scalar's constructor only,
+length, to any depth within `fuel`) ends in a scalar of a
+non-enumerated integer type (`.int`) or a pointer type. It looks at the spine and the scalar's constructor only,
 not at qualifiers (it accepts a plain `int`; that the object has a
 volatile part is `C.hasVolatile`'s, asked separately) nor at a
 pointer's target. Every bit of such a type has a leaf whatever the
 composite table (`Proof.Lower.VolWhole.hasLeaf_of_compat_volScope`), and
 a declaration of another unit compatible with it that has a size has the
-same spine, its scalars the same integer or pointer type or an
-enumerated type compatible with the integer (C17 6.7.2.2p4), so the
+same spine, its scalars the same integer type, a compatible pointer type
+(C17 6.7.6.1p2), or an enumerated type compatible with the integer (C17
+6.7.2.2p4), so the
 startup block of such an object with a volatile part is volatile
 throughout (`Main.volsCoveredAt_of_volScope`). It refuses a structure or
 union (with a volatile part or not: a volatile union whose members are

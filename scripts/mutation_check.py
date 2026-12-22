@@ -8381,7 +8381,7 @@ EVAL_EXEMPT = {
     ("tests/lean/LogicTests.lean", 1373, "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
-    ("tests/lean/VolsTests.lean", 116, "run_cmd do"):
+    ("tests/lean/VolsTests.lean", 121, "run_cmd do"):
         "walks the constants the chain's volatile-range facts reach, and throws if one misses a lemma it "
         "should use or a removed refusal lemma is still there; adds no declaration",
 }
