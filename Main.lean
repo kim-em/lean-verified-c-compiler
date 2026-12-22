@@ -13,3 +13,6 @@ import Main.Theorems
 import Main.Hardening
 import Main.Handoff
 import Main.PinConsistent
+import Main.ImageSafe
+import Main.ToImage
+import Main.ToImageFrom

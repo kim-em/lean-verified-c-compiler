@@ -68,7 +68,9 @@ theorem uses_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) :
   cases i with
   | op i => simp only [rwInst, Inst.uses, instrUses_renI]; rfl
   | alloc _ | free _ => rfl
-  | dynAlloc _ e | alloca _ e => simp only [rwInst, Inst.uses, exprVars_renE]; rfl
+  | dynAlloc _ e dims =>
+    simp only [rwInst, Inst.uses, exprVars_renE, List.flatMap_map, List.map_append, List.map_flatMap]; rfl
+  | alloca _ e => simp only [rwInst, Inst.uses, exprVars_renE]; rfl
 
 theorem defs_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) :
     (rwInst N σ n i).defs = i.defs.map fun y => verT N y (if y.1.isFlt then 0 else defK n) := by
@@ -78,7 +80,7 @@ theorem defs_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) :
     cases instrDef i with
     | none => rfl
     | some y => simp [rmap, dRen, verT]
-  | alloc _ | free _ | dynAlloc _ _ => rfl
+  | alloc _ | free _ | dynAlloc _ _ _ => rfl
   | alloca x e => rfl
 
 /-- The environment before position `i` of a body. -/
@@ -166,7 +168,7 @@ theorem get_updEnv_mem {σ : Env} {n : Nat} {i : Inst} {y : ATemp} (h : y ∈ i.
       subst this
       simp only [updEnv, hd]
       rw [get_insert_self, hf]; rfl
-  | alloc _ | free _ | dynAlloc _ _ => cases h
+  | alloc _ | free _ | dynAlloc _ _ _ => cases h
   | alloca x e =>
     simp only [Inst.defs, List.mem_singleton] at h
     subst h

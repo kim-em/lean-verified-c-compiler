@@ -151,7 +151,7 @@ example {ps us} [Profiles ps] (hR : RetsOKAt true ps)
       CodeOK a'.fn code B)
     {E i t s} (h : RelAt (exprMatchAt true us) ps us true true E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
-      (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' :=
+      (Lc.lts us E).fault t ∨ (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' :=
   rel_progress hR hcode h hf
 
 /-- The environment's step at `true`, from the setting. -/

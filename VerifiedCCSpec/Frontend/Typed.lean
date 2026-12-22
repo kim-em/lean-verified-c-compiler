@@ -243,11 +243,14 @@ argument count (as `callArity` here). `Slice.callType` always
 has a prototype, even for a call through a type without one (whose
 `callType` lists the arguments' promoted types), so the lowered call's
 signature is always a prototype's; a call through a source type without
-a prototype is a direct call of a definition of the unit, or a direct
-call with no arguments of a function the unit only declares
-(`Slice.unprotoCallOk`; the proofs' `CallTarget`, so that an external
-call's source type `fty` is prototyped or the call passes no argument,
-`call_reach`). For
+a prototype is a direct call of a definition of the unit, a direct
+call with no arguments of a function the unit only declares, or, since
+fn-ptr F3e, a call through a pointer whose arguments are pointers to
+object types or to `void` (`Slice.unprotoCallOk`,
+`Slice.unprotoIndirectOk`; the proofs' `CallTarget`, so that an external
+call's source type `fty` is prototyped, or the call passes no argument,
+or is such a call through a pointer, `call_reach`, and, for the last,
+`call_sig_ptr` and `extSigOK_of_extCallOK_ptr`). For
 an external call, C's check of it against the environment's
 definition gives every lowered declaration the call's signature, or, for a
 variadic declaration, a signature whose parameters are a prefix of the
@@ -669,6 +672,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .call fn args fty _, fl, true, vo => callee X fn && funTypeOkV (callType fty args) fl && retMatches fty ty fl vo &&
       callArity fty args && argList X args.toList (callType fty args).params fl true vo &&
       (calleeCompat X fty fn && Slice.unprotoCallOk X.P.functions fn fty args)
+  -- `va_start(ap, parmN)` and `va_end(ap)` (`C.Red.vaStart`,
+  -- `C.Red.vaEnd`), of type `void`: the one operand `ap` decayed, a
+  -- pointer of the slice (`Slice.checkVaUses` restricts its form).
+  | .builtin .vaStart ⟨[e]⟩ _ _, fl, vl, vo | .builtin .vaEnd ⟨[e]⟩ _ _, fl, vl, vo =>
+      expr X e fl vl vo && isPtr e vo && isVoidTy ty
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
   | .builtin b ⟨[e]⟩ _ _, fl, vl, vo => expr X e fl vl vo && bitBuiltinOk b (tyOf e vo) ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty))

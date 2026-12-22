@@ -149,12 +149,31 @@ theorem isyms_irSyms {i : IR.Instr} (h : Proof.Lower.ISyms G i) (hc : IRNotCall 
     | exact fun g hg => absurd hg List.not_mem_nil
     | exact hc.elim
 
-theorem selInstr_syms (opt : List Rules.Rule) (i : IR.Instr) (h : Proof.Lower.ISyms G i) (hc : IRNotCall i) (k : Nat) :
-    MxSyms G (selInstr opt i k).1 := by
+theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : Proof.Lower.ISyms G i)
+    (hc : IRNotCall i) (k : Nat) : MxSyms G (selInstr opt va i k).1 := by
   have hnc : ∀ dst f sig args, i ≠ .call dst f sig args := by
     rintro _ _ _ _ rfl; exact hc
+  by_cases hva : i.isVa = true
+  · cases i with
+    | vaStart p =>
+      rw [selInstr_vaStart]
+      rcases va with _ | ⟨gp, fp, o⟩
+      · exact MxSyms.nil
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h)
+      refine (MxSyms.of_codeIn ha.1).append ?_
+      generalize (selAddr (ET opt) p k).2.1 = a at ha ⊢
+      have e : ∀ d, Mx.Addr.refSyms { a with disp := d } = a.refSyms := fun _ => rfl
+      intro x hx
+      simp only [Rules.vaStartCode, List.mem_cons, List.not_mem_nil, or_false] at hx
+      refine ⟨fun g hg => ?_, by rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;> trivial⟩
+      rw [instrSyms_eq] at hg
+      rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp only [Mx.Instr.refSyms, Mx.Opnd.refSyms, e, List.append_nil] at hg <;>
+        first | exact ha.2.2 g hg | simp [Mx.Addr.refSyms] at hg
+    | vaEnd p => rw [selInstr_vaEnd]; exact MxSyms.nil
+    | _ => simp [IR.Instr.isVa] at hva
   cases hv : Cfg.isVol i
-  · rw [selInstr_tile opt hnc hv]
+  · rw [selInstr_tile opt va hnc hv (by simpa using hva)]
     exact MxSyms.of_codeIn (tileInstr_in opt i ⟨fun _ _ => trivial, isyms_irSyms h hc⟩ k)
   · cases i with
     | vload x p al q =>
@@ -377,13 +396,14 @@ an instruction `BI`, a dynamic allocation's size good symbols (milestone
 def InstGood (p : Ast.Program) : Cfg.Inst → Prop
   | .op i => BI p i
   | .alloc _ | .free _ => True
-  | .dynAlloc _ n | .alloca _ n => ESyms (SymGood p (C.usedSyms p)) n
+  | .dynAlloc _ n dims => ESyms (SymGood p (C.usedSyms p)) n ∧ ∀ e ∈ dims, ESyms (SymGood p (C.usedSyms p)) e
+  | .alloca _ n => ESyms (SymGood p (C.usedSyms p)) n
 
 theorem InstGood.of_every {i : Cfg.Inst} (h : Linearise.InstEvery (BI p) i) : InstGood p i := by
   cases i with
   | op i => exact h
   | alloc _ | free _ => trivial
-  | dynAlloc _ _ | alloca _ _ => exact h.elim
+  | dynAlloc _ _ _ | alloca _ _ => exact h.elim
 
 /-- What every block of the middle end's output satisfies. -/
 def BlockGood (p : Ast.Program) (ret : Option Sty) (b : Cfg.Block) : Prop :=
@@ -436,7 +456,11 @@ theorem instGood_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : InstG
     obtain ⟨⟨hs, hc⟩, hk⟩ := h
     exact ⟨⟨(isyms_renI _ _ i).2 hs, callK_renI _ _ hc⟩, by rw [Proof.Ssa.sigOk_renI]; exact hk⟩
   | alloc _ | free _ => trivial
-  | dynAlloc _ e | alloca _ e => exact (esyms_renE _ e).2 h
+  | dynAlloc _ e dims =>
+    refine ⟨(esyms_renE _ e).2 h.1, fun x hx => ?_⟩
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hx
+    exact (esyms_renE _ y).2 (h.2 y hy)
+  | alloca _ e => exact (esyms_renE _ e).2 h
 
 /-- SSA renaming keeps `InstEvery` (which excludes the dynamic
 allocations), for callers that need it rather than `InstGood`. -/
@@ -447,7 +471,7 @@ theorem instEvery_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : Line
     obtain ⟨⟨hs, hc⟩, hk⟩ := h
     exact ⟨⟨(isyms_renI _ _ i).2 hs, callK_renI _ _ hc⟩, by rw [Proof.Ssa.sigOk_renI]; exact hk⟩
   | alloc _ | free _ => trivial
-  | dynAlloc _ _ | alloca _ _ => exact h.elim
+  | dynAlloc _ _ _ | alloca _ _ => exact h.elim
 
 theorem argsGood_rwEdge (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) {e : Cfg.Edge}
     (h : ArgsGood p e.args) : ArgsGood p (rwEdge N phi σ e).args := by
@@ -612,11 +636,14 @@ theorem refs_of_inst (fn : SymRef) {i : Cfg.Inst} (h : InstGood p i) :
     simp only [instRefs, List.mem_map] at hk
     obtain ⟨s, -, rfl⟩ := hk
     trivial
-  | dynAlloc s n =>
+  | dynAlloc s n dims =>
     intro k hk
     rcases List.mem_cons.1 hk with rfl | hk
     · trivial
-    · exact (esyms_iff_refs fn n).1 h k hk
+    · rcases List.mem_append.1 hk with hk | hk
+      · exact (esyms_iff_refs fn n).1 h.1 k hk
+      · obtain ⟨e, he, hk⟩ := List.mem_flatMap.1 hk
+        exact (esyms_iff_refs fn e).1 (h.2 e he) k hk
   | alloca _ n => exact (esyms_iff_refs fn n).1 h
 
 theorem inst_of_refs (fn : SymRef) {i : Cfg.Inst} (hr : ∀ k ∈ instRefs fn i, KeyGood p k)
@@ -624,7 +651,10 @@ theorem inst_of_refs (fn : SymRef) {i : Cfg.Inst} (hr : ∀ k ∈ instRefs fn i,
   cases i with
   | op i => exact bi_of_refs fn hr hc
   | alloc _ | free _ => trivial
-  | dynAlloc _ n => exact (esyms_iff_refs fn n).2 fun k hk => hr k (List.mem_cons_of_mem _ hk)
+  | dynAlloc _ n dims =>
+    exact ⟨(esyms_iff_refs fn n).2 fun k hk => hr k (List.mem_cons_of_mem _ (List.mem_append_left _ hk)),
+      fun e he => (esyms_iff_refs fn e).2 fun k hk =>
+        hr k (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨e, he, hk⟩)))⟩
   | alloca _ n => exact (esyms_iff_refs fn n).2 hr
 
 theorem refs_of_term (fn : SymRef) {ret : Option Sty} {t : Cfg.Term} (h : TermGood p ret t) :
@@ -706,9 +736,9 @@ end
 
 section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
-variable {p : Ast.Program} {opt : List Rules.Rule}
+variable {p : Ast.Program} {opt : List Rules.Rule} {va : VaOffs}
 
-theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt i k).1, MGood p (C.usedSyms p) x := by
+theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt va i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | call dst f sig args =>
     cases f with
@@ -750,13 +780,13 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
       · cases sig.ret <;> rfl
       · exact hft
   | _ =>
-    exact mGood_of_syms (selInstr_syms opt _ h.1.1 trivial k)
+    exact mGood_of_syms (selInstr_syms opt va _ h.1.1 trivial k)
 
 theorem selInst_good {i : Cfg.Inst} (h : InstGood p i) (k : Nat) :
-    ∀ x ∈ (selInst opt i k).1, MGood p (C.usedSyms p) x := by
+    ∀ x ∈ (selInst opt va i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | op i => exact selInstr_good h k
-  | alloc _ | free _ | dynAlloc _ _ | alloca _ _ => intro x hx; exact nomatch hx
+  | alloc _ | free _ | dynAlloc _ _ _ | alloca _ _ => intro x hx; exact nomatch hx
 
 /-- An edge without arguments: no code. -/
 theorem selEdge_nil (T : Rules.ETiler) {e : Cfg.Edge} (h : e.args = []) (k : Nat) : (selEdge T e k).1 = [] := by
@@ -800,7 +830,7 @@ end
 
 section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
-variable {p : Ast.Program} {q : Lc.Unit} {opt : List Rules.Rule}
+variable {p : Ast.Program} {q : Lc.Unit} {opt : List Rules.Rule} {va : VaOffs}
 
 theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p (C.usedSyms p) x := by
   intro x hx
@@ -810,7 +840,7 @@ theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p 
   · exact ⟨by simp [instrSyms, opndSyms, addrSyms], trivial⟩
 
 theorem selBody_good : ∀ {is : List Cfg.Inst}, (∀ i ∈ is, InstGood p i) → ∀ k,
-    ∀ x ∈ (selBody opt is k).1, MGood p (C.usedSyms p) x
+    ∀ x ∈ (selBody opt va is k).1, MGood p (C.usedSyms p) x
   | [], _, k => by simp [selBody_nil]
   | i :: is, h, k => by
     rw [selBody_cons]
@@ -820,11 +850,11 @@ theorem selBody_good : ∀ {is : List Cfg.Inst}, (∀ i ∈ is, InstGood p i) �
     · exact selBody_good (fun j hj => h j (List.mem_cons_of_mem _ hj)) _ x hx
 
 theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b) (k : Nat) :
-    (∀ x ∈ (selBlock opt b k).1.body, MGood p (C.usedSyms p) x) ∧
-      (∀ g ∈ termSyms (selBlock opt b k).1.term, SymGood p (C.usedSyms p) g) ∧
-      (∀ w r, (selBlock opt b k).1.term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
+    (∀ x ∈ (selBlock opt va b k).1.body, MGood p (C.usedSyms p) x) ∧
+      (∀ g ∈ termSyms (selBlock opt va b k).1.term, SymGood p (C.usedSyms p) g) ∧
+      (∀ w r, (selBlock opt va b k).1.term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
   obtain ⟨hi, ht⟩ := h
-  have := selTerm_good (opt := opt) ht (selBody opt b.body k).2
+  have := selTerm_good (opt := opt) ht (selBody opt va b.body k).2
   refine ⟨?_, this.2.1, this.2.2⟩
   rw [selBlock_body]
   intro x hx
@@ -849,10 +879,10 @@ theorem select_good {g : Cfg.Unit} (hg : ∀ fn ∈ g.funcs, ∀ lb ∈ fn.block
   rcases hlb with rfl | hlb
   · exact ⟨entryBlock_good _, by simp [entryBlock, termSyms], by simp [entryBlock, Backend.X64.retWidthOk]⟩
   · obtain ⟨l, mb⟩ := lb
-    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks opt hlb
-    have := selBlock_good (opt := opt) (hb _ hlb') k
+    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks opt fn.va hlb
+    have := selBlock_good (opt := opt) (va := fn.va) (hb _ hlb') k
     refine ⟨this.1, this.2.1, ?_⟩
-    cases hterm : (selBlock opt b k).1.term with
+    cases hterm : (selBlock opt fn.va b k).1.term with
     | ret v =>
       cases v with
       | some v =>
