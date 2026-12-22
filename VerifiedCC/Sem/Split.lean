@@ -8,16 +8,25 @@ import VerifiedCCSpec.Sem.MatchSim
 /-!
 # Splitting traces, executions and behaviours at a finite prefix
 
-Generic lemmas for the proof of `ToImageStatement` (#240 S3). A chop of
-`a ++ b` is a chop of `a` followed by one of `b` (`chop_append_inv`); a
-finite execution over `p ++ e :: q` passes through a step labelled `e`
-after `p` (`star_split`); `prependBeh` composes and undoes
-(`prependBeh_append`, `hasPrefix_prepend_inv`); a behaviour `p ++ [e]`
-followed by `b` is a finite execution over `p`, a step labelled `e`, and
-then `b` (`behaves_split`, for every kind of behaviour, an infinite
-execution split with `InfExec.shift`), and the converse
-(`behaves_prepend`); and `Beh.SameBy` and `Beh.HasPrefixBy` split at a
-finite target prefix (`sameBy_split`, `hasPrefixBy_split`).
+Generic lemmas for the proof of `ToImageStatement` (#240 S3).
+
+* A chop of `a ++ b` is a chop of `a` followed by one of `b`
+  (`chop_append_inv`).
+* A finite execution over `p ++ e :: q` passes through a step labelled
+  `e` after `p` (`star_split`).
+* `prependBeh` composes (`prependBeh_append`) and is undone
+  (`hasPrefix_prepend_inv`).
+* A behaviour `prependBeh (p ++ [e]) b` is a finite execution over `p`,
+  then a step labelled `e`, then `b` (`behaves_split`, in all eight
+  cases of `Behaves`). The seven finite-trace cases, silent divergence
+  included, split their finite execution with `star_split`; the
+  reactive case splits its infinite execution with `InfExec.shift`. The
+  converse is `behaves_prepend`.
+* `Beh.SameBy` splits at a finite target prefix `tp` into a chop of `tp`
+  and a match of the rest (`sameBy_split`). `Beh.HasPrefixBy` either
+  covers the source prefix within a chop of some prefix of `tp`, or
+  factors it into a chop of all of `tp` followed by a prefix matched by
+  the rest (`hasPrefixBy_split`).
 -/
 
 namespace VerifiedCC.Sem
