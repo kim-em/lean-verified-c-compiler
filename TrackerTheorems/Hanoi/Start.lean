@@ -209,7 +209,7 @@ theorem exportReach_ge (hm : InitMem (linked o) m) {b : Nat} (h : ExportReach (l
       rw [htb] at htb'; cases htb'
       rw [hst.owner] at ho; cases ho
   induction h with
-  | sym hs hu => exact named (hm.blocks _ _ hs).choose_spec.1 (.inl ⟨_, hs, hu⟩)
+  | sym hs hu _ => exact named (hm.blocks _ _ hs).choose_spec.1 (.inl ⟨_, hs, hu⟩)
   | env hb ho => exact named hb (.inr ho)
   | @word b b' blk' i _ hb' hi hw ih =>
     obtain ⟨p, hp, hpb⟩ := hw
@@ -252,7 +252,7 @@ theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ 
     · obtain ⟨tb, htb, hn⟩ := envStatic_word hm hb hst hi hp hpb
       refine ⟨tb, htb, (hm.sharedIff _ tb htb).2 ?_⟩
       rcases hn with ⟨s, hs, hu⟩ | ho
-      · exact .sym hs hu
+      · exact .sym hs hu (Linked.loaderDataOf_nil rfl _)
       · exact .env htb ho
   · intro b blk i p k hb hobj hsh hi hc b₀ hpb
     rcases init_block hm hb with ⟨h2, -⟩ | ⟨-, -, -, -, hfn⟩ | ⟨-, hst⟩
@@ -261,7 +261,7 @@ theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ 
     · obtain ⟨tb, htb, hn⟩ := envStatic_frag hm hb hst hi hc hpb
       have hts : tb.shared = true := (hm.sharedIff _ tb htb).2 (by
         rcases hn with ⟨s, hs, hu⟩ | ho
-        · exact .sym hs hu
+        · exact .sym hs hu (Linked.loaderDataOf_nil rfl _)
         · exact .env htb ho)
       exact ⟨tb, htb, hts, by rw [hm.revealed _ tb htb]; exact hts⟩
 

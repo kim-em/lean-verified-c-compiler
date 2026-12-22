@@ -23,7 +23,7 @@ namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
-variable {L : Linked} {E : EnvSpec} {fl : Bool}
+variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool}
 
 /-- A subobject lies inside its object (`Typed.fits`). -/
 theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.fits X ty off sty = true)
@@ -37,8 +37,7 @@ theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.
   · cases h
 
 /-- **Progress** of a state satisfying the invariant. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs : SInvAt fl false L s) (hj : JInv s) :
+theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs : SInvAt fl vo L s) (hj : JInv s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
       (openLTS L E).trap (s, log) ∨ (openLTS L E).fault (s, log) ∨ ∃ l s', Step L E log s l s' := by
   cases s with
@@ -134,10 +133,22 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
           · exact ⟨_, _, .retV fun h => absurd h hv⟩
         | init b off ty =>
           obtain ⟨⟨c', al⟩, hca⟩ := Option.isSome_iff_exists.1 (show (accessOf L.target ty).isSome = true from hc.1)
-          by_cases hst : ∃ m', m.Initialise c' al (.blk b off .whole) v b off m'
-          · obtain ⟨m', hst⟩ := hst
-            exact ⟨_, _, .initV hca hc.2 hst⟩
-          · exact ⟨_, _, .initUB hca hst⟩
+          cases hvol : ty.quals.volatile
+          · by_cases hst : ∃ m', m.Initialise c' al (.blk b off .whole) v b off m'
+            · obtain ⟨m', hst⟩ := hst
+              exact ⟨_, _, .initV hca hvol hst⟩
+            · exact ⟨_, _, .initUB hca hst⟩
+          · -- A volatile object's initialisation (`vol := true`).
+            have hcx : ¬ IsCplx L.target ty.ty := by
+              cases vo
+              · have h2 : ty.quals.volatile = false := hc.2
+                rw [hvol] at h2; cases h2
+              · exact hc.2 hvol
+            by_cases hst : ∃ m₁ base m₂ m₃ av, m.Initialise c' al (.blk b off .whole) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
+                VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av
+            · obtain ⟨m₁, base, m₂, m₃, av, h₁, h₂, h₃⟩ := hst
+              exact ⟨_, _, .initVol hca hvol h₁ h₂ h₃⟩
+            · exact ⟨_, _, .initVolUB hca hvol hcx hst⟩
         | stmtVal => exact hc.elim
         | asmOp => exact hc.elim
         | initBF _ _ _ _ => exact hc.elim
@@ -226,11 +237,11 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
             cases fl <;> simp only [Typed.initStep] at h₁ <;> split at h₁
             · rename_i off sty hsub
               exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (slice_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
+                (fun c hc => absurd hc (sliceAt_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
             · rename_i off sty hsub
               exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (param_notComp (by
+                (fun c hc => absurd hc (sliceAtFlt_notComp (by
                   simp only [Bool.and_eq_true, Bool.or_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
           | zero path =>
@@ -289,11 +300,11 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
             cases fl <;> simp only [Typed.initStep] at h₁ <;> split at h₁
             · rename_i off sty hsub
               exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (slice_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
+                (fun c hc => absurd hc (sliceAt_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
             · rename_i off sty hsub
               exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (param_notComp (by
+                (fun c hc => absurd hc (sliceAtFlt_notComp (by
                   simp only [Bool.and_eq_true, Bool.or_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
     | «break» =>
@@ -317,7 +328,6 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
         by_cases hen : ∃ a' m' k', Enter L a m rest k₁ a' m' k'
         · obtain ⟨a', m', k', hen⟩ := hen
           exact ⟨_, _, .gotoS hseek hkp hall hen⟩
-        · obtain ⟨B₁, -, hp₁, -, -⟩ := goto_kept hU hm hact hP hk hseek hkp
-          exact ⟨_, _, .gotoUB hseek hkp hall (pathGood_sized hact hp₁) hen⟩
+        · exact ⟨_, _, .gotoUB hseek hkp hall (goto_sized hU hm hact hP hk hseek hkp) hen⟩
 
 end VerifiedCC.Proof.Progress
