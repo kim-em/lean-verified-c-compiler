@@ -431,7 +431,8 @@ def CombinedHead : C.RExpr → Prop
 
 /-- **Every head matched by `OwnAt` other than a combined redex,
 `__builtin_trap()` (`s ≠ .trap`) and a volatile access (`hvl`: its step is
-a labelled one, `Lc.Step.vol`, which `exprCode_step` matches by
+a labelled one, `Lc.Step.vol`; `exprCode_step` excludes it at
+`vol := false` by `tr_not_volHead`, and c-2a-iii-2c-2 matches it by
 `C.Step.vol`) has `HeadOKAt`**, at either flag (a member designator's
 address is `OwnLAt`'s, `ownL_step`). -/
 -- vol := false: generalised by c-2a-iii-2c

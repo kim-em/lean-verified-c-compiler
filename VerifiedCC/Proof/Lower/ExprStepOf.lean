@@ -89,7 +89,8 @@ def VolHead (k : C.RExpr) (c : List St) : Prop :=
         ∀ q, ty.ty ≠ .composite q) ∨
       ∃ lv rv ty kl kr, k = .op (.assign lv rv) ty [kl, kr] ∧ lv.ty.quals.volatile = true)
 
-/-- **A head's own code starts with an instruction or an `ite`**, or is
+/-- **A head's own code starts with a non-volatile instruction or an
+`ite`** (`HeadOf`), or is
 the `trap` of `__builtin_trap()`, or is a volatile access's
 (`VolHead`); at either flag. -/
 theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n') :
@@ -310,10 +311,11 @@ abbrev MidEnter := MidEnterAt false
 
 /-! ### The volatile heads, at `vol := false` -/
 
-/-- At `vol := false`, a typed source expression is not a volatile load
-(`typed_not_volNode`), a designator or a callee (whose nodes are not
-lvalue conversions), or a structure's right operand (its type is not a
-value's, `hc`). -/
+/-- At `vol := false`, a volatile lvalue conversion whose result is not
+composite (`hc`) has no `SrcTAt`: not as a typed expression
+(`typed_not_volNode`); the designator and callee alternatives are
+ruled out by the outer node, which is no designator or callee node;
+and `AggSrcT` by the result type, which is not composite. -/
 -- vol := false: generalised by c-2a-iii-2c
 theorem srcT_not_vload {Y : Typed.Ctx} {fl : Bool} {e : Ast.Expr} {cf fe rp ty c l}
     (ht : SrcTAt Y fl false (.mk (.conv .lvalue e cf fe rp) ty c l)) (hc : ∀ k, ty.ty ≠ .composite k)
@@ -408,7 +410,8 @@ theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : Setti
     rcases RStar.trap (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs with hp | hb
     · exact .inl (.inr ⟨0, _, .inl hp, .inl .trapped⟩)
     · exact .inl (.inl hb)
-  · -- A volatile access: no typed node at `vol := false`.
+  · -- A volatile access: no typed node at `vol := false` (`tr_not_volHead`);
+    -- c-2a-iii-2c-2 replaces this by the labelled step (`C.Step.vol`).
     -- vol := false: generalised by c-2a-iii-2c
     exact (tr_not_volHead hth hvh).elim
   obtain ⟨s, rest, rfl, hsh⟩ := hho.cons

@@ -120,7 +120,7 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
     obtain ⟨t₁, log₁⟩ := t'
     obtain ⟨hst, hl⟩ := hst
     dsimp only at hst hl; subst hl
-    exact RelAt.reach hS hS.units h fun s₁ hms hinv => msAt_reach hS hms hinv hst
+    exact RelAt.reach hS.objs hS.novol hS.units h fun s₁ hms hinv => msAt_reach hS hms hinv hst
 
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes

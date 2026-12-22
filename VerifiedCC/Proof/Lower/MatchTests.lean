@@ -911,6 +911,45 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty
   · cases hk
   · cases hc; cases hv
 
+/-- A volatile `int` read, its lvalue's code run (`OwnAt.vload`): its
+own code is the one `vload` into the node's temporary, classified as a
+volatile head (`VolHead`, not `HeadOf`), and the match's result is that
+temporary (C17 6.3.2.1p2, 5.1.2.3p6). -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType} {k n a n₁ al}
+    {cf fe : Bool} {rp} (hl : MLAt X G ρ m true k n [] a n₁) (hs : styOf? X.T ty.ty true = some (.int .b32 true))
+    (hal : C.alignOf X.T e.ty.ty = some al) (hv : e.ty.quals.volatile = true)
+    (hk : volOk (.int .b32 true) (readKind X.T e.ty) = true) :
+    VolHead (.op (.conv .lvalue e cf fe rp) ty [k])
+        [.instr (.vload (⟨n₁⟩ : Temp (.int .b32 true)) a al (readKind X.T e.ty))] ∧
+      MRAt X G ρ m true (.op (.conv .lvalue e cf fe rp) ty [k]) n
+        [.instr (.vload (⟨n₁⟩ : Temp (.int .b32 true)) a al (readKind X.T e.ty))]
+        (some ⟨.int .b32 true, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
+  have ho : OwnAt X G ρ m true _ _ _ _ _ := .vload (cf := cf) (fe := fe) (rp := rp) hl hs hal hv hk
+  refine ⟨?_, ho.toMR⟩
+  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h
+  · simp [HeadOf, CodeHead, Cfg.isVol] at h
+  · cases hk'
+  · exact h
+
+/-- A volatile `int` assignment, both operands' code run
+(`OwnAt.vstore`): its own code is the one `vstore` of the right
+operand's value, a volatile head (`VolHead`), and the match's result
+is that value, the assignment's value (C17 6.5.16p3). -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {lv rv : Ast.Expr} {ty : QualType}
+    {kl kr n a n₁ v n₂ al} (hl : MLAt X G ρ m true kl n [] a n₁)
+    (hs : styOf? X.T lv.ty.ty true = some (.int .b32 true))
+    (hr : MRAt X G ρ m true kr n₁ [] (some ⟨.int .b32 true, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al)
+    (hv : lv.ty.quals.volatile = true) (hk : volOk (.int .b32 true) (readKind X.T lv.ty) = true) :
+    VolHead (.op (.assign lv rv) ty [kl, kr]) [.instr (.vstore a v al)] ∧
+      MRAt X G ρ m true (.op (.assign lv rv) ty [kl, kr]) n [.instr (.vstore a v al)]
+        (some ⟨.int .b32 true, v⟩) n₂ := by
+  have ho : OwnAt X G ρ m true (.op (.assign lv rv) ty [kl, kr]) _ _ _ _ := .vstore hl hs hr hal hv hk
+  refine ⟨?_, ho.toMR⟩
+  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h
+  · simp [HeadOf, CodeHead, Cfg.isVol] at h
+  · cases hk'
+  · exact h
+
 /-- `d = v` of a `double` `d`, its operands evaluated with no access
 between them: the lowered `store` is C's `Red.assign` to the same
 memory, so C stores the lowered value, and the assignment's value is

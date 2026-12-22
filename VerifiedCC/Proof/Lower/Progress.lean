@@ -217,8 +217,8 @@ theorem ms_progress {vo : Bool} (hR : RetsOKAt fl ps)
   | trapped => exact .inr (.inr (.inl rfl))
 
 /-- **The target's progress** (`BSim.progress` of `bsimAt`). -/
-theorem rel_progress (F : ExprFactsAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {i t s}
-    (h : RelAt (F.EM ps us) ps us fl false E i t s) (hf : ¬ (Lc.lts us E).final t) :
+theorem rel_progress (F : ExprFactsAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us) {vo : Bool} {E : C.EnvSpec} {i t s}
+    (h : RelAt (F.EM ps us) ps us fl vo E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
   obtain ⟨t, log⟩ := t
