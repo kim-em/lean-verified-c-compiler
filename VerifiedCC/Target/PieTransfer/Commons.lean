@@ -200,7 +200,8 @@ theorem roObjErrsL_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fit
     | some a =>
       rw [ha] at hx'
       dsimp only at hx'
-      simp only [Option.map_some, (addr_nat hwf hβ ha).2.1]
+      simp only [Option.map_some, (addr_nat hwf hβ ha).2.1, linked_writableSize]
+      generalize L.writableSize l n = n at hx' ⊢
       have hC : a.toBitVec.toNat + n ≤ (L.hull SecKind.rodata).fst ∨
           (L.hull SecKind.rodata).snd ≤ a.toBitVec.toNat := by
         apply Classical.byContradiction; intro hc; simp only [hc, ↓reduceIte] at hx'; cases hx'

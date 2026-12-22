@@ -96,10 +96,10 @@ theorem ourMentions_rebase (L : Linked) (β : Nat) : Open.ourMentionsOf (L.rebas
   simp only [Open.ourMentionsOf, linked_pieces, List.filter_map, List.flatMap_map, Function.comp_def,
     piece_foreign, piece_mentions]
 
-theorem symSize_rebase (L : Linked) (β : Nat) : Open.symSize (L.rebase β) = Open.symSize L := by
+@[simp] theorem symSize_rebase (L : Linked) (β : Nat) : Open.symSize (L.rebase β) = Open.symSize L := by
   funext l; simp [Open.symSize, linked_symbols]
 
-theorem effObjs_rebase (L : Linked) (β : Nat) (F : Open.Iface) : Open.effObjs (L.rebase β) F = Open.effObjs L F := by
+@[simp] theorem effObjs_rebase (L : Linked) (β : Nat) (F : Open.Iface) : Open.effObjs (L.rebase β) F = Open.effObjs L F := by
   simp [Open.effObjs, symSize_rebase]
 
 theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L)

@@ -389,7 +389,7 @@ every range such an object meets). -/
 theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
     (h : Link.link cs envRet prof = .ok L) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
     {l : Kraken.Label} {n : Nat} (hw : (l, n) ∈ c.writable) {a : Int64} (ha : L.addr l = some a)
-    (st : Link.Linked.Stack) {y : Nat} (hy1 : a.toBitVec.toNat ≤ y) (hy2 : y < a.toBitVec.toNat + n) :
+    (st : Link.Linked.Stack) {y : Nat} (hy1 : a.toBitVec.toNat ≤ y) (hy2 : y < a.toBitVec.toNat + L.writableSize l n) :
     ¬ (L.toImage st).ReadOnlyAt y := by
   have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
       (if b then Except.ok x else Except.error e) = Except.ok L → b ∧ x = L := by
@@ -402,6 +402,7 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
   simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
   have hro := he.2
   subst hL
+  dsimp only [Link.Linked.writableSize, Link.Linked.objSymSize] at hy2
   have hmem : (l, n) ∈ (cs.filter (!·.foreign)).flatMap Link.Component.writable := List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩
   rw [relro_set_addr] at ha
   rintro ⟨r, hr, h1, h2⟩
@@ -413,7 +414,7 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
     have := hro (l, n) hmem
     simp only [ha] at this
     split at this
-    · omega
+    · dsimp only [Link.Linked.writableSize, Link.Linked.objSymSize] at *; omega
     · cases this
   · -- A kept range meets no object our units may modify
     -- (`Linked.relroKept`).
@@ -421,10 +422,10 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
     obtain ⟨-, hk⟩ := List.mem_filter.mp hr
     simp only [List.all_eq_true] at hk
     rw [Link.Linked.writableExtents_eq] at hk
-    have := hk (a.toBitVec.toNat, a.toBitVec.toNat + n)
+    have := hk (a.toBitVec.toNat, a.toBitVec.toNat + Link.Linked.writableSize _ l n)
       (List.mem_filterMap.mpr ⟨(l, n), hmem, by rw [Option.map_eq_some_iff]; exact ⟨a, ha, rfl⟩⟩)
     simp only [Bool.or_eq_true, decide_eq_true_eq] at this
-    omega
+    dsimp only [Link.Linked.writableSize, Link.Linked.objSymSize] at *; omega
 
 theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : obj.writable = (emitUnit o u alloc).writable := by
@@ -593,7 +594,8 @@ theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} 
         rw [emit_writable heo]
         simp only [emitUnit, List.mem_map, List.mem_filter]
         exact ⟨g, ⟨hg, by simp [hgro]⟩, rfl⟩
-      exact link_writable_not_readOnly hL (List.mem_of_getElem? hc) rfl hw ha st hcov.1 hcov.2 hro
+      exact link_writable_not_readOnly hL (List.mem_of_getElem? hc) rfl hw ha st hcov.1
+        (Nat.lt_of_lt_of_le hcov.2 (Nat.add_le_add_left (Nat.le_max_left _ _) _)) hro
   · -- the environment's live allocations
     simp only [Bool.and_eq_false_iff]
     left

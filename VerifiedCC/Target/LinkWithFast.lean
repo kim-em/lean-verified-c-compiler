@@ -668,7 +668,7 @@ def roObjFast (L : Linked) (cs : List Component) : List LinkError :=
     ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       match idx[l]? with
       | some a =>
-        if a.toBitVec.toNat + n ≤ h.1 ∨ h.2 ≤ a.toBitVec.toNat then none
+        if a.toBitVec.toNat + L.writableSize l n ≤ h.1 ∨ h.2 ≤ a.toBitVec.toNat then none
         else some (LinkError.readOnlyObject l)
       | none => none
 

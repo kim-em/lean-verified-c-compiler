@@ -77,6 +77,8 @@ variable (β : Nat)
 @[simp] theorem linked_exported (L : Linked) : (L.rebase β).exported = L.exported := rfl
 @[simp] theorem linked_envRet (L : Linked) : (L.rebase β).envRet = L.envRet := rfl
 @[simp] theorem linked_symbols (L : Linked) : (L.rebase β).symbols = L.symbols := rfl
+
+@[simp] theorem linked_writableSize (L : Linked) : (L.rebase β).writableSize = L.writableSize := rfl
 @[simp] theorem comp_relro (c : Component) : (c.rebase β).relro = c.relro.map (rebaseRange β) := rfl
 @[simp] theorem linked_relro (L : Linked) : (L.rebase β).relro = L.relro.map (rebaseRange β) := rfl
 @[simp] theorem linked_commonPieces (L : Linked) :

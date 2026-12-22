@@ -476,7 +476,9 @@ inductive LinkError where
   review). -/
   | modifier (base : Nat) (m : SymModifier) (name : Label)
   /-- An object one of our units may modify (`Component.writable`)
-  overlaps the `.rodata` hull (`Linked.toImage`):
+  overlaps the `.rodata` hull (`Linked.toImage`), by the larger of its
+  size and its selected symbol's (`Linked.writableSize`, so an
+  `extern int a[];` of size 0 counts its definition's bytes):
   for instance a non-`const` declaration (C17 6.7.3p7 (N1570's p6),
   6.2.7p2) that a foreign `.rodata` definition satisfies, where a store the source permits
   would fault. A declaration of a `const` object is no entry: lowering
@@ -1031,10 +1033,25 @@ theorem Linked.pieceIndex_eq :
     · simp [h, Linked.labelIndex, blank, Piece.size]
     · simp [h, Linked.labelIndex, Piece.size]
 
-/-- The extents `[a, a + n)` in `L` of the objects our units may modify
-(`Component.writable`), those with an address (`Linked.addr`, read off
-one index of the labels of `L`'s pieces, `pieceIndex`;
-`writableExtents_eq`). -/
+/-- The size of the object symbol `L` selects for the label `l`: the
+`.size` of the first row of `l` in the symbol table (`Linked.symbols`),
+if that row is an object's; `none` if there is no row or it is a
+function's (as `Open.symSize`). -/
+def Linked.objSymSize (L : Linked) (l : Label) : Option Nat :=
+  (L.symbols.find? (·.name == l)).bind fun d => if d.func then none else some d.size
+
+/-- The extent the link checks of an object our units may modify, with
+label `l` and our size `n` (`Component.writable`): the larger of `n`
+and the size of its selected object symbol (`objSymSize`). A unit's
+`extern int a[];` gives size 0, and the bytes a store to it may reach
+are those of the foreign definition (issue #1207). -/
+def Linked.writableSize (L : Linked) (l : Label) (n : Nat) : Nat :=
+  max n ((L.objSymSize l).getD 0)
+
+/-- The extents `[a, a + m)` in `L` of the objects our units may modify
+(`Component.writable`; `m` is `writableSize`), those with an address
+(`Linked.addr`, read off one index of the labels of `L`'s pieces,
+`pieceIndex`; `writableExtents_eq`). -/
 def Linked.writableExtents (L : Linked) (cs : List Component) : List (Nat × Nat) :=
   match (cs.filter (!·.foreign)).flatMap Component.writable with
   | [] => []
@@ -1042,11 +1059,11 @@ def Linked.writableExtents (L : Linked) (cs : List Component) : List (Nat × Nat
     let idx := match L.pieces with
       | [] => ∅
       | p :: ps => Linked.pieceIndex ∅ (Int64.ofNat p.base) p.base (p :: ps)
-    ws.filterMap fun (l, n) => idx[l]?.map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n)
+    ws.filterMap fun (l, n) => idx[l]?.map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + L.writableSize l n)
 
 theorem Linked.writableExtents_eq (L : Linked) (cs : List Component) :
     L.writableExtents cs = ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
-      (L.addr l).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n) := by
+      (L.addr l).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + L.writableSize l n) := by
   unfold Linked.writableExtents
   generalize (cs.filter (!·.foreign)).flatMap Component.writable = ws
   cases ws with
@@ -1150,7 +1167,8 @@ stuck). The names are all those mentioned (`Component.mentions`), not
 only the undefined ones (`Component.refs`): a unit's call of a weak
 function it defines itself binds to the foreign winner when that
 definition loses (PR 18's third review). No object our units may modify
-overlaps the `.rodata` hull (`LinkError.readOnlyObject`). A link that
+overlaps the `.rodata` hull (`LinkError.readOnlyObject`), by the extent
+of its selected symbol where that is larger (`Linked.writableSize`). A link that
 succeeds keeps `Linked.relroKept` of the candidate ranges. Fails with
 every error found, including those of `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Except (List LinkError) Linked :=
@@ -1183,7 +1201,7 @@ def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Excep
     ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       match L.addr l with
       | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
+        if a.toBitVec.toNat + L.writableSize l n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
         else some (LinkError.readOnlyObject l)
       | none => none
   let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
@@ -1407,7 +1425,7 @@ def linkWith (commons : List (Label × Nat)) (cs : List Component) (envRet : Lab
     ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       match L.addr l with
       | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
+        if a.toBitVec.toNat + L.writableSize l n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
         else some (LinkError.readOnlyObject l)
       | none => none
   let errs := multi ++ undef ++ notLabel ++ twoLabels ++ baseErrs ++ noArity ++ L.wfErrors ++ env ++ roObj
