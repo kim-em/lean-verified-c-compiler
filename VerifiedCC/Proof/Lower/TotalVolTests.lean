@@ -79,13 +79,13 @@ theorem vBody_erase : ∀ q ∈ vBody.params.toList, q.incoming.ty.erase = q.var
 its volatile loads and stores, lowers, at either floats flag, to a
 function that passes its checks. -/
 theorem vol_func_ok (fl : Bool) :
-    ∃ fn, Lower.func Target.x86_64_linux vUnit vF vBody fl = .ok fn ∧ fn.check = true :=
+    ∃ fn, Lower.func Target.x86_64_linux vUnit.view vF vBody fl = .ok fn ∧ fn.check = true :=
   (func_ok (vo := true) (vF_typed fl) vBody_erase).imp fun _ h => ⟨h.1, h.2.1⟩
 
 -- The lowered body, at either floats flag: the store to and the read of
 -- `v` are a `vstore` and a `vload` at `&v`, those through `p` at `p`'s
 -- value (`acc`, `LowerTestsVolatile`).
-#guard [false, true].map (fun fl => match Lower.func Target.x86_64_linux vUnit vF vBody fl with
+#guard [false, true].map (fun fl => match Lower.func Target.x86_64_linux vUnit.view vF vBody fl with
   | .ok fn => acc fn.body | .error _ => []) =
   List.replicate 2 ["scope []", "vstore i32 @&v 3:i32 al4", "t0 := load ptr @&slot0 al8 char",
     "t1 := vload i32 @&v al4 char", "vstore i32 @t0 t1 al4", "t2 := load ptr @&slot0 al8 char", "t3 := vload i32 @t2 al4 char", "ret t3", "end"]
@@ -113,10 +113,10 @@ theorem sF_refused (fl : Bool) : Frontend.Typed.func Target.x86_64_linux sUnit s
   cases fl <;> decide +kernel
 
 theorem vol_store_ok (fl : Bool) :
-    ∃ fn, Lower.func Target.x86_64_linux sUnit sF sBody fl = .ok fn ∧ fn.check = true :=
+    ∃ fn, Lower.func Target.x86_64_linux sUnit.view sF sBody fl = .ok fn ∧ fn.check = true :=
   (func_ok (vo := true) (sF_typed fl) (by decide +kernel)).imp fun _ h => ⟨h.1, h.2.1⟩
 
-#guard [false, true].map (fun fl => match Lower.func Target.x86_64_linux sUnit sF sBody fl with
+#guard [false, true].map (fun fl => match Lower.func Target.x86_64_linux sUnit.view sF sBody fl with
   | .ok fn => acc fn.body | .error _ => []) = List.replicate 2 ["scope []", "vstore i32 @&v 3:i32 al4", "end"]
 
 /-! ### A variadic definition
@@ -141,10 +141,10 @@ theorem aF_refused (fl : Bool) : Frontend.Typed.func Target.x86_64_linux aUnit a
   cases fl <;> decide +kernel
 
 theorem vol_va_ok (fl : Bool) :
-    ∃ fn, Lower.func Target.x86_64_linux aUnit aF aBody fl = .ok fn ∧ fn.check = true :=
+    ∃ fn, Lower.func Target.x86_64_linux aUnit.view aF aBody fl = .ok fn ∧ fn.check = true :=
   (func_ok (vo := true) (aF_typed fl) (by decide +kernel)).imp fun _ h => ⟨h.1, h.2.1⟩
 
-#guard [false, true].map (fun fl => match Lower.func Target.x86_64_linux aUnit aF aBody fl with
+#guard [false, true].map (fun fl => match Lower.func Target.x86_64_linux aUnit.view aF aBody fl with
   | .ok fn => fn.va | .error _ => none) = [some (8, 48, 0), some (8, 48, 0)]
 
 end VerifiedCC.Proof.Lower.TotalVolTests
