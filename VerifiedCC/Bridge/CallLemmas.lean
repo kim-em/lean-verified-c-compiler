@@ -364,7 +364,8 @@ theorem isFuncSym_mem {s : C.Sym} (h : isFuncSym gs s = true) : (s, 1) ∈ symsO
 theorem funcSym_addr_inj (hwf : FL.WF gs) {s s' : C.Sym} {t : Nat} (hs : isFuncSym gs s = true)
     (hs' : isFuncSym gs s' = true) (ha : FL.symAddr s = some t) (ha' : FL.symAddr s' = some t) : s = s' := by
   apply Classical.byContradiction; intro hne
-  exact hwf.disjoint s 1 s' 1 t t (isFuncSym_mem hs) (isFuncSym_mem hs') hne ha ha' ⟨by omega, by omega⟩
+  exact hwf.disjoint s 1 s' 1 t t (FlatLayout.mem_syms_of (isFuncSym_mem hs)) (FlatLayout.mem_syms_of (isFuncSym_mem hs'))
+    hne ha ha' ⟨by omega, by omega⟩
 
 theorem find_funcSym (hwf : FL.WF gs) {s : C.Sym} {t : Nat} (hs : isFuncSym gs s = true)
     (ha : FL.symAddr s = some t) :
@@ -862,7 +863,7 @@ theorem readOnlyB_stack (hwf : FL.WF gs) {x : Nat} (h1 : FL.stackLo ≤ x) (h2 :
   have hmem : (symOfRef u y.name, y.size) ∈ symsOf gs := by
     simp only [symsOf, List.mem_flatMap]
     exact ⟨(g, u), hm, mem_unitSymSizes_global hy (.inr (by omega))⟩
-  have hout := (hwf.sym _ _ _ hmem ha).2.2
+  have hout := (hwf.sym _ _ _ (FlatLayout.mem_syms_of hmem) ha).2.2
   omega
 
 /-! ### Functions -/

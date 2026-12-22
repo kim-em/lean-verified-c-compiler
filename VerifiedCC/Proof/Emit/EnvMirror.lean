@@ -59,7 +59,7 @@ documentation; a hypothesis, owed by the link). -/
 structure EnvAgree (E : ECtx) : Prop where
   stackLo : E.FL.stackLo = E.I.base.stackLo
   top : E.FL.top = E.I.base.top
-  priv : ∀ h x, Open.Private E.I h x → E.FL.Private (Mx.symsOf E.P) h x
+  priv : ∀ h x, Open.Private E.I h x → E.FL.Private (Mx.symsOf E.P ++ E.FL.ext) h x
 
 /-! ## The source's environment keeps its stack mapped -/
 
@@ -310,7 +310,7 @@ theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h hs :
     (hres : ∀ y, R y = true → E.I.base.guardLo ≤ y ∧ y < E.I.base.top)
     (hF : ∀ x, R x = false → Ft x → Fm x) (hFP : ∀ x, R x = false → Fm x → ¬ Ft x → ¬ Open.Private E.I h x)
     (hsc : TScribble E.I h Ft M M₁) (hA : WaitAgree E R Fm M m) :
-    Bridge.Flat.Scribble (E.FL.Private (Mx.symsOf E.P) hs) Fm m
+    Bridge.Flat.Scribble (E.FL.Private (Mx.symsOf E.P ++ E.FL.ext) hs) Fm m
         (fun x => if R x = true then m x else byte M₁ x) ∧
       (∀ x, R x = false → byte M₁ x = (fun x => if R x = true then m x else byte M₁ x) x) ∧
       (∀ y, R y = true → ¬ Ft y → byte M₁ y = byte M y) := by

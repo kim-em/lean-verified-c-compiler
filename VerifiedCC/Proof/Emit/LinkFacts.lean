@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.PlacedLink
+import VerifiedCC.Proof.Emit.ForeignPlace
 import VerifiedCC.Proof.Emit.SimCallIn
 
 /-!
@@ -560,7 +561,8 @@ theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} 
     {F : Open.Iface} {pl : Placement} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
-    (hld : X64.Loaded (L.toImageAs prof st) s₀) : StoreWritable (ctxOf os ms al objs L st F pl) := by
+    (hlo : Open.LinkLoaded L st F s₀ prof) : StoreWritable (ctxOf os ms al objs L st F pl) := by
+  have hld := hlo.link.loaded
   intro h y hH hro
   unfold Mx.writable
   simp only [Bool.or_eq_false_iff]
@@ -577,7 +579,7 @@ theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} 
     have hu : ms[i]? = some un := by simpa [ctxOf] using List.mem_zipIdx_iff_getElem?.mp hz
     obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl i un hu
     obtain ⟨b, -, hc⟩ := comps_get (foreign := foreign) hb ho
-    simp only [ctxOf, Emit.layout] at hcov
+    simp only [ctxOf, Emit.layout, Bridge.FlatLayout.covExt] at hcov
     cases hsn : Emit.symName objs (Cfg.symOfRef i g.name) with
     | none => rw [hsn] at hcov; simp [Bridge.Flat.covers] at hcov
     | some n =>
@@ -588,14 +590,38 @@ theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} 
     | none => rw [ha] at hcov; simp [Bridge.Flat.covers] at hcov
     | some a =>
       rw [ha] at hcov
-      simp only [Option.map_some, Bridge.Flat.covers, Bool.and_eq_true, decide_eq_true_eq] at hcov
       have hw : (symLabel (optsOf os i) g.name, g.size) ∈ (o.component b).writable := by
         show _ ∈ o.writable
         rw [emit_writable heo]
         simp only [emitUnit, List.mem_map, List.mem_filter]
         exact ⟨g, ⟨hg, by simp [hgro]⟩, rfl⟩
-      exact link_writable_not_readOnly hL (List.mem_of_getElem? hc) rfl hw ha st hcov.1
-        (Nat.lt_of_lt_of_le hcov.2 (Nat.add_le_add_left (Nat.le_max_left _ _) _)) hro
+      -- The byte is in `g`'s extent, or in its layout extent (`FlatLayout.ext`,
+      -- #1207), which the link checks by the larger of the two
+      -- (`Link.Linked.writableSize`).
+      suffices hy : a.toBitVec.toNat ≤ y ∧ y < a.toBitVec.toNat + L.writableSize (symLabel (optsOf os i) g.name) g.size from
+        link_writable_not_readOnly hL (List.mem_of_getElem? hc) rfl hw ha st hy.1 hy.2 hro
+      simp only [Option.map_some, Bridge.Flat.covers, Bool.or_eq_true, Bool.and_eq_true,
+        decide_eq_true_eq, List.any_eq_true, beq_iff_eq] at hcov
+      rcases hcov with hcov | ⟨⟨s', n'⟩, hm, hs', hcov⟩
+      · exact ⟨hcov.1, Nat.lt_of_lt_of_le hcov.2 (Nat.add_le_add_left (Nat.le_max_left _ _) _)⟩
+      · obtain ⟨l, e, rfl, -, hlk⟩ := Emit.mem_extOf.mp hm
+        have hint : g.name.internal = false := by
+          cases hgi : g.name.internal
+          · rfl
+          · simp [Cfg.symOfRef, hgi] at hs'
+        have hlab : symLabel (optsOf os i) g.name = l := by
+          simp [Cfg.symOfRef, hint] at hs'; simp [symLabel, hint, hs']
+        rw [hlab]
+        have hle : n' ≤ L.writableSize l g.size := by
+          rcases mem_effObjs (mem_of_lookup_eq hlk) with ⟨al', hmo⟩ | ⟨-, -, -, hsz⟩
+          · obtain ⟨m, hsz, hnm⟩ := objs_le_symSize hlo.declsFit hlo.objsFit hmo
+            unfold Link.Linked.writableSize
+            rw [← Emit.symSize_eq_objSymSize, hsz]
+            exact Nat.le_trans hnm (Nat.le_max_right _ _)
+          · unfold Link.Linked.writableSize
+            rw [← Emit.symSize_eq_objSymSize, hsz]
+            exact Nat.le_max_right _ _
+        omega
   · -- the environment's live allocations
     simp only [Bool.and_eq_false_iff]
     left

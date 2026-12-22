@@ -1175,7 +1175,8 @@ theorem callInTarget_find (hwf : FL.WF gs) (hn : FuncSymsUnique gs) {ta : TA} {m
   obtain ⟨h3, h4⟩ := findByAddr_spec hf
   have hs : symOfRef u fn.name = symOfRef u' fn'.name := by
     apply Classical.byContradiction; intro hne
-    exact hwf.disjoint _ 1 _ 1 fa fa (func_mem_symsOf h1) (func_mem_symsOf h3) hne h2 h4 ⟨by omega, by omega⟩
+    exact hwf.disjoint _ 1 _ 1 fa fa (FlatLayout.mem_syms_of (func_mem_symsOf h1))
+      (FlatLayout.mem_syms_of (func_mem_symsOf h3)) hne h2 h4 ⟨by omega, by omega⟩
   have := inj_of_nodup_map hn h1 h3 hs
   cases this; exact ⟨rfl, rfl⟩
 
@@ -1260,7 +1261,7 @@ theorem readOnly_out (hwf : FL.WF gs) {x : Nat} (h : readOnlyB gs FL x = true) :
     have hs : (Cfg.symOfRef u y.name, y.size) ∈ symsOf gs := by
       unfold symsOf; simp only [List.mem_flatMap]
       exact ⟨(g, u), hm, mem_unitSymSizes_global hy (.inr (by omega))⟩
-    have hout := (hwf.sym _ _ _ hs hb).2.2
+    have hout := (hwf.sym _ _ _ (FlatLayout.mem_syms_of hs) hb).2.2
     omega
   · simp
 

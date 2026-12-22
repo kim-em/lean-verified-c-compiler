@@ -955,8 +955,10 @@ structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases
   (`Image.visible`). For the units' functions and objects this follows
   from the placement (their labels are in our pieces); for a declared
   foreign object it needs its `.size` in the symbol table to be at least
-  one byte. -/
-  symsCovered : ∀ (sym : C.Sym) (n b : Nat), (sym, n) ∈ Mx.symsOf ms → (Emit.layout L objs st F).symAddr sym = some b →
+  one byte. The extents only the image gives (`Bridge.FlatLayout.ext`,
+#1207) count too. -/
+  symsCovered : ∀ (sym : C.Sym) (n b : Nat), (sym, n) ∈ Mx.symsOf ms ++ (Emit.layout L objs st F).ext →
+    (Emit.layout L objs st F).symAddr sym = some b →
     ∀ x, b ≤ x → x < b + n →
       (L.toImage st).InCode x ∨ Open.InRanges (Open.image L st F).visible x ∨
         ((L.toImage st).guardLo ≤ x ∧ x < (L.toImage st).top)
