@@ -66,9 +66,12 @@ theorem stmtAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : Setting
 
 /-- **The steps of a matching state at the flag `fl`**: every step of
 the target from a state matched by `MSAt` at `fl` (at a statement, an
-expression, a return or the environment) is matched (`ReachAt fl`). The expression's steps are `exprMatch_step_all` and,
-at a call instruction, `exprMatch_call` then `call_reach`; the returns'
-and the environment's are `ret_step` and `wait_step`. -/
+expression, the entry of a definition whose result is returned in
+memory, a return or the environment), with the source invariant and the
+target's `LcRes`, is matched (`ReachAt fl`). The expression's steps are
+`exprMatch_step_all` and, at a call instruction, `exprMatch_call` then
+`call_reach`; the entry's are `entry_reach`; the returns' and the
+environment's are `ret_step` and `wait_step`. -/
 theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps))
     {E : C.EnvSpec} {log i t s₁ l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (hlr : LcRes t)

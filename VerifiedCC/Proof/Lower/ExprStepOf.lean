@@ -717,7 +717,8 @@ flag `fl`: the proof components left are the two seams of the combined
 redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
 `exprMatch_step_all` discharges (`midStep_holds`, `midEnter_holds`),
 besides the theorem's own premises (the setting, the matched state, the
-invariant, and a target step from a statement `S` with `NotCall S`). -/
+source invariant, the target invariant `LcRes`, and a target step from a
+statement `S` with `NotCall S`). -/
 theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))

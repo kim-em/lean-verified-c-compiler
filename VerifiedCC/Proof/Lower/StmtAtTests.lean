@@ -95,8 +95,8 @@ example :
   ⟨exprFactsAt true, fun _ _ => rfl⟩
 
 /-- **The steps of every matched state at `true`**: from the setting,
-the match, the invariant and the target's step, with no separate `CodeOK`
-premise. -/
+the match, the source invariant, the target's `LcRes` and the target's
+step, with no separate `CodeOK` premise. -/
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hU : Progress.UnitsAt true vo (srcL ps))
     {E log i t s₁ l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i t s₁) (hinv : InvAt true vo ps s₁) (hlr : LcRes t)
@@ -104,7 +104,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hU : Prog
     ReachAt true (exprMatchAt true us) ps us E i (s₁, log) l t' :=
   msAt_reach hS hU hms hinv hlr h
 
-/-- The steps of every matched state at `false` too. -/
+/-- The steps of every matched state at `false` too (with `LcRes`). -/
 example {ps us} [Profiles ps] (hS : Setting ps us) {E log i t s₁ l t'}
     (hms : MS (exprMatch us) ps us i t s₁) (hinv : Inv ps s₁) (hlr : LcRes t) (h : Lc.Step us E log t l t') :
     Reach (exprMatch us) ps us E i (s₁, log) l t' :=

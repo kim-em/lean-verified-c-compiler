@@ -12,16 +12,17 @@ import VerifiedCC.Proof.Lower.SimAlloc
 C activation `a`'s function, of unit `P` (`ps[a.unit]`): the same unit,
 the lowered definition (`Lower.func`), the current slot instances the
 blocks of the C activation's objects (`SlotR`), and the slot
-declarations describing the C function's objects (`SlotsOK`). The
-temporaries are unconstrained here; the expression match (`MR`) says
-what they hold.
+declarations describing the C function's objects (`SlotsOK`). Of the
+temporaries it says only that, when the C activation has a result
+object, `resTemp` holds its address (`ActRAt.resVal`); the expression
+match (`MR`) says what the others hold.
 
 * `ActR.atomR`: a related activation gives the expression match's
   evaluation context its atoms (`AtomR`): slots are the C locals
   (`SlotR`), symbols resolve to the C semantics' blocks (`resolve_refOf`).
 * `ActR` survives what the lowered code does to an activation other
   than entering and leaving scopes: setting temporaries (`ActRAt.temps`,
-  `ActRAt.setDst`), and a scope's allocation where the C block's allocation
+  `ActRAt.setDst`, keeping `resTemp` when there is a result object), and a scope's allocation where the C block's allocation
   binds the same blocks (`ActRAt.alloc`, from `block_step`).
 * **Entry** (`bindParams_lc`, `bindParams_c`): binding the parameters
   of a lowered function allocates and stores what the C semantics'
@@ -115,8 +116,8 @@ theorem ActRAt.temps {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (ρ : Cfg.T
     ActRAt fl ps us P a { a' with temps := ρ } :=
   ⟨hr.prog, hr.unit, hr.fn, hr.slots, hr.ok, hr.va, hr.res, fun p h => (hρ p h).trans (hr.resVal p h)⟩
 
-/-- So does storing a call's result, in a destination other than
-`resTemp` in an activation with a result object. -/
+/-- So does storing a call's result, in an activation with a result
+object in a destination whose index is not `resTemp`'s. -/
 theorem ActRAt.setDst {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (dst : Option ATemp) (v : C.Val)
     (hd : ∀ p, a.resDest = some p → ∀ d ∈ dst, d.2.idx ≠ Lower.resTemp.idx) :
     ActRAt fl ps us P a (a'.setDst dst v) := by
@@ -372,7 +373,8 @@ theorem getBytes_setBytes_ptr (blk : C.Block) (p : C.Ptr) :
 /-- **The entry load of the result slot** (`Lower.funcMem`'s
 `load resTemp (slot s)`): from a memory whose block `b`, the slot's
 current instance, is a live object of a pointer's size and alignment
-holding the bytes of `p`, the load has a step, and every step sets
+holding the bytes of `p`, with no recorded volatile bits (`NoVolHit`),
+the load has a step, and every step sets
 `resTemp` to `p` and keeps the memory (a block pointer commits nothing,
 `Decode.ptrWhole` reads the bytes back as they are). -/
 theorem resLoad_step {X : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {s : SlotId} {b : C.BlockId} {blk : C.Block}

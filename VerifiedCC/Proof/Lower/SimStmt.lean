@@ -87,9 +87,10 @@ theorem zeroS_next {i N S K a' stk' m' b ty steps k a stk m log l t' P X s n₀ 
 
 /-- **The steps of the entry of a definition whose result is returned in
 memory** (`MSAt.entry`) are matched by no C step: the sequence leads to
-the load, and the load, which reads the result object's address into
-`resTemp` and keeps the memory, to the lowered body (`MSAt.stmt`), each
-at a smaller index. -/
+the load (with `.seq bd Kb` as continuation), and the load, which reads
+the result object's address into `resTemp` and keeps the memory, to
+`.skip` in `.seq bd Kb`, already in the body's relation (`MSAt.stmt`),
+each at a smaller index. -/
 theorem entry_reach {i S K a' stk' m' s k a stk m log l t' P X p sl al bd Kb}
     (hp : a.resDest = some p) (hA : ActRAt fl ps us P a { a' with temps := a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p) })
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)

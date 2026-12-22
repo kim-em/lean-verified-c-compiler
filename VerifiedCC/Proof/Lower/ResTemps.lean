@@ -227,16 +227,20 @@ body loads `resTemp` and then runs code that sets no `resTemp`. -/
 def MemBody (fn : Lc.Func) : Prop :=
   ∃ s al bd, fn.body = .seq (.instr (.load resTemp (.slot s) al .plain)) bd ∧ resTemp.idx ∉ stWrites bd
 
-/-- The code `S` in `K` of an activation of `fn` with temporaries `ρ`
-sets no `resTemp`, but for the entry load, which is `S` or the first
-statement of `S`, before which `resTemp` is not set (`.undef`). -/
+/-- When `fn` is `MemBody`, the continuation `K` of an activation of `fn`
+with temporaries `ρ` sets no `resTemp`, and either `S` sets none or
+`resTemp` is `.undef` and `S` is the function's body or a plain load of
+`resTemp` from a slot. (On reachable runs that load is the body's own
+entry load, by `Act.start` and the sequence step; the predicate does not
+say so.) -/
 def ActRes (fn : Lc.Func) (ρ : Cfg.Temps) (S : St) (K : Lc.Cont) : Prop :=
   MemBody fn → resTemp.idx ∉ contWrites K ∧
     (resTemp.idx ∉ stWrites S ∨ (ρ ⟨.ptr, resTemp⟩ = .undef ∧
       (S = fn.body ∨ ∃ s al, S = .instr (.load resTemp (.slot s) al .plain))))
 
-/-- A suspended caller of `fn`: the rest of its code, and the destination
-of the call's result, set no `resTemp`. -/
+/-- A suspended caller whose own function is `fn`: when `fn` is
+`MemBody`, the rest of its code, and the destination of the call's
+result, set no `resTemp`. -/
 def FrameRes (fn : Lc.Func) (dst : Option ATemp) (k : Lc.Cont) : Prop :=
   MemBody fn → resTemp.idx ∉ contWrites k ∧ ∀ d ∈ dst, d.2.idx ≠ resTemp.idx
 
@@ -455,8 +459,8 @@ theorem framesRes_recordEv : ∀ {stk : List Lc.Frame} (ev : C.Event), FramesRes
 theorem setDst_fn (a : Lc.Act) (dst : Option ATemp) (v : C.Val) : (a.setDst dst v).fn = a.fn := by
   cases dst <;> rfl
 
-/-- Storing a call's result in a destination other than `resTemp` keeps
-`resTemp`. -/
+/-- Storing a call's result in a destination whose index is not
+`resTemp`'s keeps `resTemp`. -/
 theorem setDst_resTemp {a : Lc.Act} {dst : Option ATemp} (h : ∀ d ∈ dst, d.2.idx ≠ resTemp.idx) (v) :
     (a.setDst dst v).temps ⟨.ptr, resTemp⟩ = a.temps ⟨.ptr, resTemp⟩ := by
   cases dst with
@@ -486,8 +490,9 @@ theorem ActRes.seq {fn ρ s₁ s₂ K} (h : ActRes fn ρ (.seq s₁ s₂) K) : A
     exact ⟨by simp [contWrites, hr, hk], .inr ⟨hu, .inr ⟨s, al, rfl⟩⟩⟩
   · cases hs
 
-/-- The caller of a call keeps the invariant as a frame: the call is not
-the entry load, so its destination is not `resTemp`. -/
+/-- The caller of a call keeps the invariant as a frame: when its function
+is `MemBody`, the call is not the entry load, so its destination's index
+is not `resTemp`'s. -/
 theorem ActRes.call {fn : Lc.Func} {ρ dst f sig args K} (h : ActRes fn ρ (.instr (.call dst f sig args)) K) :
     FrameRes fn dst K := fun hm => by
   obtain ⟨hk, hs | ⟨-, hs | ⟨s, al, hs⟩⟩⟩ := h hm

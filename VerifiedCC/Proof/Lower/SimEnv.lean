@@ -908,7 +908,11 @@ the arguments as `Lc` does and binds the parameters as `Lc` does; the
 activations, and the function bodies with their continuations, match.
 Where the contract of the pending call (or the top-level caller's)
 forbids the call (`C.ContractOK`, which `Lc` checks only at top level),
-C's environment breaks its contract instead (`C.Step.envBad`). -/
+C's environment breaks its contract instead (`C.Step.envBad`); where C
+rejects an argument `Lc` accepts (an invalid `_Bool` value) or, for a
+result returned in memory, the destination (`InArgs.mem`: unresolved,
+too few writable bytes, misaligned or volatile), it does so too
+(`.envWrong`). -/
 theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops lo top u fn m₁ m₂ vs σ' m₃ bs}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
@@ -1014,9 +1018,11 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
             (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat, flatS]) (memEq_withExt _ _)) hbd
             (.inl ⟨rfl, rfl⟩) hL.1 hL.2 (Nat.le_refl _) (hs.recordEv _) ((hdc _).recordEv _), hinv'⟩)⟩
 
-/-- A callback whose parameters cannot be placed, in `Lc`, cannot be in
-C either; or C's environment breaks its contract (`C.ContractOK`), or,
-for a result returned in memory, passes no object to return it in. -/
+/-- A callback whose parameters (or hidden result slot) cannot be placed,
+in `Lc`, cannot be in C either (`.wrong`); or C's environment breaks its
+contract (`C.ContractOK`) or passes an argument C cannot decode, or, for
+a result returned in memory, a destination C rejects (unresolved, too
+few writable bytes, misaligned or volatile). -/
 theorem callInUB_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops lo top u fn m₁ m₂ vs}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
@@ -1054,8 +1060,10 @@ theorem callInUB_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
       obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb (fun t => declTy_of_func hP hf t) (by rw [hcs]; exact hok.entry.params)
         (entryIds hok.entry.params hv')
       exact hno ⟨σ', m₃.withExt m₂.extDefs, bs, by simpa using hb'.ext m₂.extDefs⟩
-    · -- A result returned in memory: as `callIn_step`'s, C binds the
-      -- result slot and the parameters exactly when `Lc` does.
+    · -- A result returned in memory: once C has decoded the arguments
+      -- and accepted the destination, from the same decoded memory and
+      -- values C binds the result slot and the parameters exactly when
+      -- `Lc` does.
       have hok := hok.2 hrm
       obtain ⟨c, hcc⟩ := C.comp_of_retInMem hrm
       have hrm' : C.retInMem (srcL ps).target ((srcL ps).comps u) d.type.ret.ty = true := by rw [hcs]; exact hrm

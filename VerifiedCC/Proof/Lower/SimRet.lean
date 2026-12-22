@@ -164,9 +164,9 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     cases v <;> simp_all [C.Passable, C.Val.Indet]
 
 /-- A returning activation of the units has no result object: the units
-return no result in memory (`UnitsAt.noSret`; the lowering of such
-returns exists behind the `sret` switch, PR C1b-ii-b 2c proves its Lower
-simulation and PR 4 admits them), and the activation runs one of their
+return no result in memory (`UnitsAt.noSret`; `Lower.func` lowers such
+definitions by `funcMem`, intake refuses them, PR C1b-ii-b 2c-ii-b proves
+the Lower simulation of their returns and PR 4 admits them), and the activation runs one of their
 definitions (`ActsOK`). -/
 theorem InvAt.retNoMem {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) {v k a stk m}
     (hinv : InvAt fl vo ps (.ret v k a stk m)) :

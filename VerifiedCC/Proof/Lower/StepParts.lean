@@ -356,12 +356,13 @@ structure ExprAtAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (i : Nat)
   stk : StkRAt (exprMatchAt fl us) ps us fl stk stk'
   dst : DstChain a'.fn.sig.ret stk'
   mem : MemEq m m'
-  /-- The code sets no `resTemp` but at an entry load (`ActRes`, the
-  statement part of `LcRes`). -/
+  /-- When the function is `MemBody`, the code sets no `resTemp` but at
+  an entry load (`ActRes`, the statement part of `LcRes`). -/
   res : ActRes a'.fn a'.temps S K
 
 /-- The activation after a target step that keeps the stack is related
-(`ActRAt.temps`): the step keeps `resTemp` (`ActRAt.stepStk_resTemp`). -/
+(`ActRAt.temps`): when the C activation has a result object, the step
+keeps `resTemp` (`ActRAt.stepStk_resTemp`). -/
 theorem ExprAtAt.stepAct {fl ps us i S K a' stk' m' a stk m P X} [Profiles ps] (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X)
     {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {l S' K' ρ m''}
     (hst : Lc.Step us' E log (.stmt S K a' stk' m') l (.stmt S' K' { a' with temps := ρ } stk' m'')) :
