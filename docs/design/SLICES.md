@@ -249,7 +249,15 @@ but for the volatile objects of static storage c-2c admits
 (docs/C-SEMANTICS.md, *Volatile accesses*, *What the intake admits*;
 tests/intake/accept/volatile-objects.c): pointers to volatile objects
 (`volatile void *` and `const volatile void *`: VoidPtrTests
-`voidptr_qualified`), and `volatile` floating types (#1004). Since #870 `const` and `restrict` floating types are
+`voidptr_qualified`), and `volatile` floating types (#1004). The
+completeness limits of c-2c's first flip, each a refusal
+(`slice.volatile`; lifting tracked by #1370): automatic volatile
+objects and volatile parameters, and their initialisers
+(`Slice.checkLocal`, `Slice.compInitStep`); every use of a volatile
+array's decay other than indexing it, its controlling expression or its
+discarded value, comparisons of it included
+(`Slice.ExprNode.volForbidden?`); and a read-modify-write (compound
+assignment, `++`, `--`) or `&` of an object with a volatile part. Since #870 `const` and `restrict` floating types are
 in, as the integer ones are (`Slice.QualType.flt?`, `elem?` and
 `object?` take `sliceQuals`); a `const` floating member is refused as
 every `const` member is.

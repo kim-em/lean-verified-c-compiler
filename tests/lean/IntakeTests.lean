@@ -5431,6 +5431,11 @@ private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
 -- judged a pun.
 #guard ids? (puns ++ "struct T { char d; int j; }; struct T *h(void); int f(void) { return ((volatile struct S *)h())->c; }") ==
   some ["slice.volatile"]
+-- Its non-volatile twin, an endpoint outside the slice by a GNU aligned
+-- typedef: a genuinely type-changing conversion with an endpoint outside
+-- the slice is still `slice.pun`, beside the type checks' refusals.
+#guard (ids? (puns ++ "struct T { char d; int j; }; struct T *h(void); typedef struct S __attribute__((aligned(16))) AS; int f(void) { return ((AS *)h())->c; }")).map
+    (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (true, true)
 
 -- The array shapes the tracker credits to aggregates (#1034), with the
 -- types the tracker reads: an incomplete or zero-length array of pointers
@@ -5455,6 +5460,14 @@ private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
 #guard ids? (puns ++ "int f(void) { return ((const volatile struct S *)(void *)&s)->c; }") == some ["slice.volatile"]
 #guard ids? (puns ++ "struct S *h(void); int f(void) { return ((const volatile struct S *)(char *)h())->c; }") ==
   some ["slice.volatile"]
+-- Their non-volatile twins (an aligned-typedef endpoint): the chain is
+-- followed through a `void *` hop (no `slice.pun`), while an intermediate
+-- conversion to `char *` is judged on its own (`slice.pun`); both units
+-- are refused by the type checks.
+#guard (ids? (puns ++ "typedef struct S __attribute__((aligned(16))) AS; int f(void) { return ((AS *)(void *)&s)->c; }")).map
+    (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (false, true)
+#guard (ids? (puns ++ "typedef struct S __attribute__((aligned(16))) AS; struct S *h(void); int f(void) { return ((AS *)(char *)h())->c; }")).map
+    (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (true, true)
 
 -- Below the pointer and array layers `CType.same` decides: qualifiers
 -- inside a function's parameter, or inside an atomic type, still count.

@@ -8039,15 +8039,18 @@ domain):
   (`CType.slice?` admits no volatile pointee), and the address of an
   object with a volatile part, a conversion of a pointer to one to
   another pointer (cast or implicit, `void *` included) or to an
-  integer, and a `__builtin_memcpy` operand that is one are refused
+  integer, and a `__builtin_memcpy` operand that is one, or is converted
+  to one, are refused
   (`Slice.ExprNode.volForbidden?`, `Slice.checkMemcpyPtr`, and
   `Typed.node'`'s conversions and `addrOf`), as is any other operand
   with a volatile part or that is a pointer to an object with one: a
   volatile object is only read, assigned to or decayed, and its decay
   only indexed (the operand of `*`, the pointer operand of pointer
   arithmetic), or a statement's controlling expression or discarded
-  value, never compared, tested by `!`, `&&`, `||` or `?:`, stored,
-  passed, returned or converted (`Slice.ExprNode.volForbidden?`;
+  value, never compared (`==`, `<` and the others: comparisons of a
+  volatile decay are a completeness limit), tested by `!`, `&&`, `||`
+  or `?:`, stored, passed, returned, converted or a builtin's argument
+  (`Slice.ExprNode.volForbidden?`;
   `vol_decay_uses_refused`, `vol_decay_conv_refused`,
   `vol_ptr_types_refused`);
 * an automatic object or a parameter with a volatile part, and an
