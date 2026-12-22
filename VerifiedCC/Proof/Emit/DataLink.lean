@@ -6,6 +6,7 @@ import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Proof.Emit.Data
 import VerifiedCC.Proof.Emit.Total
 import VerifiedCC.Proof.Emit.Run
+import VerifiedCC.Target.ImageRuns
 
 /-!
 # Emission: the data of a linked image (`Emit.data`)
@@ -622,10 +623,9 @@ theorem globalKind_rodata_iff (g : Lc.Global) (items : Array LeanCFrontend.Ast.D
   · simp only [Bool.not_true, Bool.and_false, Bool.false_eq_true, ite_false, and_false, iff_false]
     split <;> simp
 
-/-- The pieces' order: each ends before the next starts, in the order of
-the loaded objects, and in section order within one object. -/
-def PieceLe (p q : Link.Piece) : Prop :=
-  p.hi ≤ q.base ∧ p.image ≤ q.image ∧ (p.image = q.image → p.kind.rank ≤ q.kind.rank)
+/-- The pieces' order: each ends before the next starts (the section
+order within one loaded object is `ImageRuns.RankLe`). -/
+def PieceLe (p q : Link.Piece) : Prop := p.hi ≤ q.base
 
 theorem pairwise_of_adj : ∀ l : List Link.Piece,
     (∀ x ∈ l.zip l.tail, PieceLe x.1 x.2) → l.Pairwise PieceLe
@@ -641,16 +641,26 @@ theorem pairwise_of_adj : ∀ l : List Link.Piece,
     · exact hpq
     · have hqr := List.rel_of_pairwise_cons hq hr
       have : q.base ≤ q.hi := Nat.le_add_right _ _
-      obtain ⟨h1, h2, h3⟩ := hpq
-      obtain ⟨h1', h2', h3'⟩ := hqr
-      refine ⟨by omega, by omega, fun he => ?_⟩
-      have hpq' : p.image = q.image := by omega
-      exact Nat.le_trans (h3 hpq') (h3' (by omega))
+      unfold PieceLe at hpq hqr ⊢
+      omega
 
 theorem wf_sorted {L : Link.Linked} (h : L.wfErrors = []) : L.pieces.Pairwise PieceLe := by
   unfold Link.Linked.wfErrors at h
   simp only [List.append_eq_nil_iff] at h
   apply pairwise_of_adj
+  intro x hx
+  have := List.filterMap_eq_nil_iff.mp h.1.1.1.1.1.1 x hx
+  split at this
+  · rename_i hc; exact hc.1
+  · cases this
+
+/-- **Section order within each loaded object**, of every two pieces of a
+well-formed link whose objects do not interleave. -/
+theorem wf_ranked {L : Link.Linked} (h : L.wfErrors = []) (hi : L.imageErrors = []) :
+    L.pieces.Pairwise Target.ImageRuns.RankLe := by
+  refine Target.ImageRuns.pairwise_ranked _ (Target.ImageRuns.runs_of_images hi) ?_
+  unfold Link.Linked.wfErrors at h
+  simp only [List.append_eq_nil_iff] at h
   intro x hx
   have := List.filterMap_eq_nil_iff.mp h.1.1.1.1.1.1 x hx
   split at this
@@ -670,7 +680,7 @@ theorem hi_le_last : ∀ (l : List Link.Piece) (d : Link.Piece), l.Pairwise Piec
     rcases hx with rfl | hx
     · have hlast : (z :: zs).getLast?.getD d ∈ z :: zs := by
         rw [List.getLast?_eq_some_getLast (by simp)]; exact List.getLast_mem _
-      have h1 := (List.rel_of_pairwise_cons hp hlast).1
+      have h1 : (_ : Nat) ≤ _ := List.rel_of_pairwise_cons hp hlast
       have h2 : ((z :: zs).getLast?.getD d).base ≤ ((z :: zs).getLast?.getD d).hi := Nat.le_add_right _ _
       omega
     · exact hi_le_last (z :: zs) d (List.Pairwise.of_cons hp) x (by simpa using hx)
@@ -704,7 +714,7 @@ theorem in_hull {q : Link.Piece} {qs : List Link.Piece} (hs : (q :: qs).Pairwise
   · simp only [List.mem_cons] at hx
     rcases hx with rfl | hx
     · exact Nat.le_refl _
-    · have h3 := (List.rel_of_pairwise_cons hs hx).1
+    · have h3 : (_ : Nat) ≤ _ := List.rel_of_pairwise_cons hs hx
       have h4 : q.base ≤ q.hi := Nat.le_add_right _ _
       omega
   · have := hi_le_last (q :: qs) q hs x hx
@@ -756,18 +766,27 @@ theorem piece_in_hulls {L : Link.Linked} (h : L.wfErrors = []) {p : Link.Piece} 
   rw [hof] at hm hs
   exact ⟨_, mem_hulls.mpr ⟨_, q, qs, hof, rfl⟩, in_hull hs hm⟩
 
-/-- In a well-formed linked program, a piece of a lower-numbered loaded
-object ends before one of a higher-numbered one starts. -/
-theorem before_of_image_lt {L : Link.Linked} (h : L.wfErrors = []) {x y : Link.Piece} (hx : x ∈ L.pieces)
-    (hy : y ∈ L.pieces) (hxy : x.image < y.image) : x.hi ≤ y.base := by
-  rcases pairwise_total (wf_sorted h) hx hy with rfl | hle | hle
-  · omega
-  · exact hle.1
-  · have := hle.2.1; omega
+/-- **Two loaded objects are apart** in a well-formed linked program whose
+objects do not interleave: every piece of one ends before every piece of
+the other starts. -/
+theorem images_apart {L : Link.Linked} (h : L.wfErrors = []) (hi : L.imageErrors = []) {i j : Nat}
+    (hij : i ≠ j) :
+    (∀ x ∈ L.pieces, x.image = i → ∀ y ∈ L.pieces, y.image = j → x.hi ≤ y.base) ∨
+      (∀ x ∈ L.pieces, x.image = j → ∀ y ∈ L.pieces, y.image = i → x.hi ≤ y.base) := by
+  have hs := wf_sorted h
+  have go : ∀ {i j : Nat}, Target.ImageRuns.Before L.pieces i j →
+      ∀ x ∈ L.pieces, x.image = i → ∀ y ∈ L.pieces, y.image = j → x.hi ≤ y.base := by
+    rintro i j ⟨A, B, hAB, hA, hB⟩ x hx hxi y hy hyj
+    rw [hAB] at hs
+    exact (List.pairwise_append.mp hs).2.2 x (hA x hx hxi) y (hB y hy hyj)
+  rcases Target.ImageRuns.runs_apart _ (Target.ImageRuns.runs_of_images hi) hij with hb | hb
+  · exact Or.inl (go hb)
+  · exact Or.inr (go hb)
 
-/-- **The ranges of a kind are disjoint** in a well-formed linked program:
-those of different loaded objects do not meet. -/
-theorem hulls_disjoint {L : Link.Linked} (h : L.wfErrors = []) (k : Link.SecKind) :
+/-- **The ranges of a kind are disjoint** in a well-formed linked program
+whose loaded objects do not interleave: those of different objects do
+not meet. -/
+theorem hulls_disjoint {L : Link.Linked} (h : L.wfErrors = []) (hi : L.imageErrors = []) (k : Link.SecKind) :
     (L.hulls k).Pairwise fun r r' => r.2 ≤ r'.1 ∨ r'.2 ≤ r.1 := by
   have hnd : L.images.Pairwise (· ≠ ·) := eraseDups_nodup _
   unfold Link.Linked.hulls
@@ -785,9 +804,9 @@ theorem hulls_disjoint {L : Link.Linked} (h : L.wfErrors = []) (k : Link.SecKind
   have hf := mem_ofKindIn.mp (hq ▸ (List.mem_cons_self : q ∈ q :: qs))
   have hl' := mem_ofKindIn.mp (hq' ▸ last_mem q' qs')
   have hf' := mem_ofKindIn.mp (hq' ▸ (List.mem_cons_self : q' ∈ q' :: qs'))
-  rcases Nat.lt_or_gt_of_ne hij with hlt | hlt
-  · exact Or.inl (before_of_image_lt h hl.1 hf'.1 (by omega))
-  · exact Or.inr (before_of_image_lt h hl'.1 hf.1 (by omega))
+  rcases images_apart h hi hij with H | H
+  · exact Or.inl (H _ hl.1 hl.2.1 _ hf'.1 hf'.2.1)
+  · exact Or.inr (H _ hl'.1 hl'.2.1 _ hf.1 hf.2.1)
 
 /-- In a well-formed linked program, every range of a kind lies inside
 the hull of all its pieces (`Linked.hull`). -/
@@ -817,10 +836,11 @@ theorem rodata_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linke
   obtain ⟨r, hr, h3, h4⟩ := piece_in_hulls h hp hk
   exact ⟨r, List.mem_append_left _ hr, by omega, by omega⟩
 
-/-- **Writable data**: in a well-formed linked program, no byte of a
+/-- **Writable data**: in a well-formed linked program whose loaded
+objects do not interleave, no byte of a
 `.data` or `.bss` piece outside the kept ranges (`Linked.relro`) is
 read-only in its image. -/
-theorem data_not_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linked.Stack) {p : Link.Piece}
+theorem data_not_readOnly {L : Link.Linked} (h : L.wfErrors = []) (hi : L.imageErrors = []) (st : Link.Linked.Stack) {p : Link.Piece}
     (hp : p ∈ L.pieces) (hk : p.kind = .data ∨ p.kind = .bss) {a : Nat} (h1 : p.base ≤ a) (h2 : a < p.hi)
     (hrel : ∀ r ∈ L.relro, a < r.1 ∨ r.2 ≤ a) :
     ¬ (L.toImage st).ReadOnlyAt a := by
@@ -834,13 +854,14 @@ theorem data_not_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Lin
   simp only at hr1 hr2
   have hrank : ∀ x y : Link.Piece, x.kind = .rodata → (y.kind = .data ∨ y.kind = .bss) → ¬ y.kind.rank ≤ x.kind.rank := by
     intro x y hx hy; rcases hy with hy | hy <;> simp [hx, hy, Link.SecKind.rank]
-  rcases pairwise_total (wf_sorted h) hl.1 hp with heq | hle | hle
-  · rw [heq] at hl; rcases hk with hk | hk <;> rw [hk] at hl <;> cases hl.2.2
-  · have := hle.1; omega
-  · by_cases him : p.image = i
-    · exact hrank _ _ hl.2.2 hk (hle.2.2 (by rw [him, hl.2.1]))
-    · have := before_of_image_lt h hp hf.1 (by have := hle.2.1; omega)
-      omega
+  by_cases him : p.image = i
+  · rcases pairwise_total (wf_ranked h hi) hl.1 hp with heq | hle | hle
+    · rw [heq] at hl; rcases hk with hk | hk <;> rw [hk] at hl <;> cases hl.2.2
+    · have := hle.1; omega
+    · exact hrank _ _ hl.2.2 hk (hle.2 (by rw [him, hl.2.1]))
+  · rcases images_apart h hi (Ne.symm him) with H | H
+    · have := H _ hl.1 hl.2.1 p hp rfl; omega
+    · have := H p hp rfl q hf.1 hf.2.1; omega
 
 
 /-! ## Resolving the address words -/
@@ -1024,7 +1045,7 @@ theorem layout_split : ∀ (ps : List Link.Piece) (pos : Nat), ps.Pairwise Piece
       simp only [List.flatMap_cons] at hn
       have hn' := (List.nodup_append.mp hn)
       obtain ⟨X, Y, hXY, hsz, hX⟩ := layout_split qs q.hi (List.Pairwise.of_cons hs)
-        (fun r hr => (List.rel_of_pairwise_cons hs (List.mem_of_mem_head? hr)).1) hn'.2.1 p hp l hl
+        (fun r hr => List.rel_of_pairwise_cons hs (List.mem_of_mem_head? hr)) hn'.2.1 p hp l hl
       refine ⟨(if pos < q.base then [Link.blank (q.base - pos)] else []) ++ q.dirs ++ X, Y, ?_, ?_, ?_⟩
       · rw [hXY]; simp
       · rw [sizeOf_append, sizeOf_append, sizeOf_gap _ _ hq]

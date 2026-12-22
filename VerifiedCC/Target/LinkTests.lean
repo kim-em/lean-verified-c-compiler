@@ -384,8 +384,9 @@ def twoImageL : Linked where
 /-- **One code range per loaded object** (`Linked.toImage`, `hulls`): the
 executable's data between the two objects' code is in no code range, and
 the library's `.rodata` is its own read-only range. The link is well
-formed: the section order applies within each object only. -/
-theorem two_image_code : twoImageL.wfErrors = [] ∧
+formed (the section order applies within each object only) and its
+objects do not interleave. -/
+theorem two_image_code : twoImageL.wfErrors = [] ∧ twoImageL.imageErrors = [] ∧
     (twoImageL.toImage st).code = [(0x401000, 0x401001), (0x7f0000, 0x7f0010)] ∧
     (twoImageL.toImage st).readOnly = [(0x7f1000, 0x7f1008)] := by
   decide +kernel
@@ -397,10 +398,27 @@ def interleavedL : Linked :=
     { foreign := true, kind := .text, base := 0x402000, dirs := [blank 16], image := 1 },
     { foreign := false, kind := .data, base := 0x403000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }
 
-/-- **Interleaved loaded objects are refused** (`Linked.wfErrors`: the
-objects are numbered in address order), so no object's code range spans
-another object's pieces. -/
-theorem images_interleaved : interleavedL.wfErrors = [.layout 0x403000] := by
+/-- **Interleaved loaded objects are refused** (`Linked.imageErrors`; the
+loader assumption asks it, `LinkLoaded.images`), so no object's code
+range spans another object's pieces. `wfErrors` does not ask it. -/
+theorem images_interleaved : interleavedL.wfErrors = [] ∧ interleavedL.imageErrors = [.layout 0x403000] := by
+  decide +kernel
+
+/-- A shared library (object 1: `.text`, `.rodata`) mapped below the
+executable (object 0: `.text`, `.data`): the objects are numbered in load
+order, not address order. -/
+def libBelowL : Linked :=
+  { twoImageL with pieces := [{ foreign := true, kind := .text, base := 0x200000, dirs := [blank 16], image := 1 },
+    { foreign := true, kind := .rodata, base := 0x201000, dirs := [blank 8], image := 1 },
+    { foreign := false, kind := .text, base := 0x401000, dirs := [⟨.instr retI, 1⟩] },
+    { foreign := false, kind := .data, base := 0x403000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }
+
+/-- **A library below the executable is well formed**, its objects do not
+interleave, and its code is two ranges, the library's first (`hulls`, in
+the order of the objects' first pieces). -/
+theorem lib_below_exe : libBelowL.wfErrors = [] ∧ libBelowL.imageErrors = [] ∧
+    (libBelowL.toImage st).code = [(0x200000, 0x200010), (0x401000, 0x401001)] ∧
+    (libBelowL.toImage st).readOnly = [(0x201000, 0x201008)] := by
   decide +kernel
 
 /-- `.text` and `.rodata` share a rank (`SecKind.rank`; issue #244,
@@ -846,7 +864,8 @@ the fixture, data sections and all. -/
 theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
   have hc := ld_code
   have hs : ldI.guardLo = 0x10000 ∧ ldI.stackLo = 0x11000 ∧ ldI.top = 0x11010 := ⟨rfl, rfl, rfl⟩
-  refine ⟨by decide +kernel, ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
+  refine ⟨by decide +kernel, by decide +kernel,
+    ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
     fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, fun r hr => .inr ?_, by decide, ld_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩, fixture_initMem,
     by decide +kernel⟩
   · rw [hc.1, List.mem_singleton] at hr; subst hr
@@ -925,7 +944,7 @@ theorem lib_loaded : LinkLoaded libL ldSt ldState .lib := by
       entryFetch := fun _ hf => nomatch hf.1 }
   rw [libL_eq]
   have h := fixture_loaded
-  exact ⟨h.wf, { h.loaded with boundary := hb }, { h.init with }, h.pieces⟩
+  exact ⟨h.wf, h.images, { h.loaded with boundary := hb }, { h.init with }, h.pieces⟩
 
 /-! ### The pieces lie above 0 and apart from the stack (integration round 3) -/
 

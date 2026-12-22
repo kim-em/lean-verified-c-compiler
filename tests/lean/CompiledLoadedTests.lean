@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Correctness
+import VerifiedCC.Target.ImageRuns
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Proof.Emit.SimCall
 import VerifiedCC.Target.AbiClassify
@@ -452,7 +453,8 @@ theorem toImageAs_exe (L : Linked) (st : Linked.Stack) : L.toImageAs .exe st = L
 
 /-- **The compiled link is loaded** (`Link.LinkLoaded`). -/
 theorem cc_link_loaded : Link.LinkLoaded ccL' ccSt ccState := by
-  refine ⟨by decide +kernel, (toImageAs_exe ccL' ccSt).symm ▸ cc_image_loaded,
+  refine ⟨by decide +kernel, VerifiedCC.Target.ImageRuns.imageErrors_of_image0 (by decide +kernel),
+    (toImageAs_exe ccL' ccSt).symm ▸ cc_image_loaded,
     ⟨fun p hp hk => ?_, fun p hp _ hk => ?_, fun p hp _ hk => ?_⟩, by decide +kernel⟩
   all_goals
     simp only [ccL', List.mem_cons, List.not_mem_nil, or_false] at hp

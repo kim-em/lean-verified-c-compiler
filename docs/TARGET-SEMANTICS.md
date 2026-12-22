@@ -748,11 +748,21 @@ pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).
 
+**Loaded objects** (`Linked.imageErrors`, the loader assumption's
+`LinkLoaded.images`; not checked by `Link.link`): `Piece.image` numbers
+the loaded objects in load order (`0` the executable, then the shared
+libraries in lookup order, as `C.LinkImages` numbers images), whatever
+their addresses, so a library may lie below the executable
+(`lib_below_exe`). In address order the pieces of each object form one
+run: once a run of an object ends, no later piece is of it
+(`images_interleaved`; the linked-image check refuses such an image,
+`ImageCheck.imageRunProblems`, `image_runs_checked`). A static link,
+all of object `0`, meets it (`ImageRuns.imageErrors_of_image0`).
+
 **Well-formedness** (`Linked.wfErrors`, part of the loader assumption):
 each piece, empty or not, starts at or after the previous one's
-exclusive end, and the pieces come in object order (`Piece.image`: the loaded objects are
-numbered in address order and do not interleave, so each object's hull
-holds only its own pieces) and, within one object, in section order (`SecKind.rank`:
+exclusive end, and the pieces of one loaded object (`Piece.image`) consecutive in address
+order come in section order (`SecKind.rank`:
 `.text` and `.rodata` share a rank, so their pieces may come in any
 order, interleaved too, then `.data`, `.bss`; the image check still
 refuses any non-executable section meeting the code range,

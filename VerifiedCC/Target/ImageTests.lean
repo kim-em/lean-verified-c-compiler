@@ -76,6 +76,10 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   half of `Link.LinkLoaded.pieces`), and so is a foreign function declared
   with another arity than the units' prototype (`arityProblems`, through
   `ifaceProblems`); the fixture and an agreeing declaration pass;
+* `image_runs_checked`: a link whose loaded objects interleave (a
+  foreign object's `.text` on both sides of ours) is refused
+  (`imageRunProblems`, `Link.Linked.imageErrors`, the `images` part of
+  `Link.LinkLoaded`); the fixture passes;
 * `boundary_fixture`, `boundary_alias`, `boundary_envret`,
   `boundary_exec`: two externals at one address, an external at the
   environment's return label, or one at a non-executable address, are
@@ -2108,6 +2112,25 @@ def zeroL : Linked := { fixtureL with pieces := opaquePiece .text 0 14 [] :: fix
 theorem zero_piece_checked : True := by
   run_tac expectEq (zeroPieceProblems fixtureL) []
   run_tac expectEq (zeroPieceProblems zeroL) [.pieceAtZero true 14]
+  trivial
+
+/-! ### Interleaved loaded objects -/
+
+/-- A foreign object (object 1) whose `.text` lies on both sides of our
+`.text` (object 0): `0x1000` and `0x3000` around `0x2000`. -/
+def interleaveL : Linked :=
+  { fixtureL with pieces := [{ opaquePiece .text 0x1000 16 [] with image := 1 },
+    { foreign := false, kind := .text, base := 0x2000, dirs := [blank 16] },
+    { opaquePiece .text 0x3000 16 [] with image := 1 }] }
+
+/-- **The linked-image check refuses interleaved loaded objects**
+(`imageRunProblems`, part of `imageProblems`; the `images` part of
+`Link.LinkLoaded`): the foreign object's second `.text` piece, after our
+`.text`, is refused at its address. The fixture, one object, passes. -/
+theorem image_runs_checked : True := by
+  run_tac expectEq (imageRunProblems fixtureL) []
+  run_tac expectEq (imageRunProblems interleaveL) [.layout 0x3000
+    "a piece of a loaded object after another object's pieces: the loaded objects interleave"]
   trivial
 
 /-- `int get(void);` in our units: the declaration `get:0` agrees with the

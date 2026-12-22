@@ -870,13 +870,12 @@ _Alignas(4) int g[6];` in another unit passes the intake and the link
 check: inside the totality domain (docs/C-SEMANTICS.md, the note on
 alignment specifiers across units). The premises:
 - `Placed`: one base per object and per section, every two pieces of
-  the link (the objects' sections and the foreign pieces) apart, in
-  loaded-object order (`Piece.image`) and in section order, all below `2 ^ 47` (`Link.Linked.wfErrors`' `layout`
+  the link (the objects' sections and the foreign pieces) apart and in
+  section order, all below `2 ^ 47` (`Link.Linked.wfErrors`' `layout`
   and `tooHigh`). `Apart p q` reads `p` as the piece earlier in the
   link's list, which the linker's stable sort places first at equal
-  bases. It asks a little more than the `layout` check: the check
-  compares section ranks only within one loaded object, `Apart` across
-  objects too (for our compiled objects, all in object 0, the two agree). It does not ask
+  bases, so it implies what the `layout` check asks (which compares
+  section ranks only within one loaded object, `Piece.image`). It does not ask
   for aligned bases: `Link.link` does not check alignment (the driver's
   `LinkCheck.alignErrors` does, and the refinement statement's
   `LinkedFrom`, which asks every section's base to be a multiple of its
@@ -2946,7 +2945,14 @@ is the hull of `.text`, the read-only data the hull of `.rodata` and the
 image, all the nonempty ranges of the header a dynamic loader applies, *What the open target semantics assumes of the
 environment* above), the stack the loader's
 (`Linked.Stack`). Its loader assumption `LinkLoaded`
-adds to `Loaded` that the link is well formed (`Linked.wfErrors = []`)
+adds to `Loaded` that the link is well formed (`Linked.wfErrors = []`),
+that its loaded objects do not interleave (`images`, `Linked.imageErrors
+= []`: in address order the pieces of each object, `Piece.image`, form
+one run; `Link.link` does not check it, as its components' pieces may
+carry any objects. A link all of whose pieces are of object `0`, every
+static link of our fixtures, meets it, `ImageRuns.imageErrors_of_image0`
+in `Target/ImageRuns.lean`; the linked-image check refuses an image that
+fails it, `ImageCheck.imageRunProblems`, `imageErrors_of_imageProblems`)
 and that the initial data memory is the linked program's (`InitMem`:
 every byte of a piece outside `.text` mapped, our units' `.rodata` and
 `.data` holding their resolved directives' bytes, our `.bss` zero;
@@ -2974,7 +2980,8 @@ decoder and `objdump` share it. `objdump` and that reader are trusted
 not to accept a wrong instruction in the same way as the encoder.
 `checkFile_nil` (`Target/ImageCheck.lean`) gives, for a file passing the
 check, that its linked program is the `model` of the units, the
-well-formedness and `InitMem` parts of `LinkLoaded`, the unmapped code
+well-formedness and `InitMem` parts of `LinkLoaded` (and, from its
+`imageProblems`, the `images` part, `imageErrors_of_imageProblems`), the unmapped code
 (by sections and by segments), the boundary's address facts
 (`Boundary.extAddr`, `extInj`, `extRet`), in an executable the entry
 point (a shared object's is not validated; its exports pass

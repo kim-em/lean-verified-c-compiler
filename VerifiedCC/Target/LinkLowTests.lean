@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.ImageRuns
 
 /-!
 # A linked program with `.rodata` below its code is loaded (issue #244)
@@ -292,7 +293,8 @@ the fixture, data sections and all. -/
 theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
   have hc := ld_code
   have hs : ldI.guardLo = 0x10000 ∧ ldI.stackLo = 0x11000 ∧ ldI.top = 0x11010 := ⟨rfl, rfl, rfl⟩
-  refine ⟨by decide +kernel, ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
+  refine ⟨by decide +kernel, VerifiedCC.Target.ImageRuns.imageErrors_of_image0 (by decide +kernel),
+    ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
     fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, fun r hr => .inr ?_, by decide, ld_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩, fixture_initMem,
     by decide +kernel⟩
   · rw [hc.1, List.mem_singleton] at hr; subst hr

@@ -1124,7 +1124,7 @@ loaded).
 | `link-undef` | Link | an undefined reference is no error | LinkTests `undefined_ref` |
 | `link-overlap` | Link | `wfErrors`: pieces may overlap (bases ordered only) | LinkTests `pieces_overlap` |
 | `link-rank` | Link | `wfErrors`: no section order | LinkTests `data_before_text` |
-| `link-image-order` | Link | `wfErrors`: no loaded-object order, so an object's pieces may interleave with another's | LinkTests `images_interleaved` |
+| `link-image-runs` | Link | `imageErrors`: no run check, so a loaded object's pieces may resume after another object's | LinkTests `images_interleaved` |
 | `link-image-hull` | Link | `toImage`: one `.text` hull over every loaded object (the single code range before multi-image code), so data between two objects' code is in the code range | LinkTests `two_image_code` |
 | `link-dup-local` | Link | `wfErrors`: a label may be defined twice | LinkTests `dup_local` |
 | `link-instr-data` | Link | `wfErrors`: an instruction may sit outside `.text` | LinkTests `instr_in_data` |

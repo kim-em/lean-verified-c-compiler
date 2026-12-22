@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.ImageRuns
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedCC.Proof.Emit.Instr
 import VerifiedCC.Proof.Emit.Exec
@@ -113,7 +114,8 @@ theorem id_boundary : X64.Boundary idI :=
 theorem id_link_loaded : Link.LinkLoaded idL ldSt idState := by
   have hc := id_code
   have hs : idI.guardLo = 0x10000 ∧ idI.stackLo = 0x11000 ∧ idI.top = 0x11010 := ⟨rfl, rfl, rfl⟩
-  refine ⟨by decide +kernel, ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
+  refine ⟨by decide +kernel, VerifiedCC.Target.ImageRuns.imageErrors_of_image0 (by decide +kernel),
+    ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
     fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, fun r hr => .inr ?_, by decide, id_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩,
     ⟨fun p hp hk => ?_, fun p hp _ hk => ?_, fun p hp _ hk => ?_⟩, by decide +kernel⟩
   · rw [hc.1, List.mem_singleton] at hr; subst hr
@@ -426,7 +428,8 @@ theorem tc_boundary : X64.Boundary tcI where
 theorem tc_link_loaded : Link.LinkLoaded tcL ldSt idState := by
   have hc := tc_code
   have hs : tcI.guardLo = 0x10000 ∧ tcI.stackLo = 0x11000 ∧ tcI.top = 0x11010 := ⟨rfl, rfl, rfl⟩
-  refine ⟨by decide +kernel, ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
+  refine ⟨by decide +kernel, VerifiedCC.Target.ImageRuns.imageErrors_of_image0 (by decide +kernel),
+    ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
     fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, fun r hr => .inr ?_, by decide, tc_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩,
     ⟨fun p hp hk => ?_, fun p hp _ hk => ?_, fun p hp _ hk => ?_⟩, by decide +kernel⟩
   · rw [hc.1, List.mem_singleton] at hr; subst hr

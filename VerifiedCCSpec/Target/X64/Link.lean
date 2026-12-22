@@ -126,9 +126,11 @@ structure Piece where
   /-- The load address of its first byte. -/
   base : Nat
   dirs : List SDir
-  /-- The loaded object (the executable, or a shared library) the piece
-  belongs to. The objects are numbered in address order
-  (`Linked.wfErrors`); a static link is the one object `0`. -/
+  /-- The loaded object the piece belongs to, by load order: `0` is the
+  executable, then the shared libraries in lookup order (as
+  `C.LinkImages` numbers images), whatever their addresses. Each
+  object's pieces form one run (`Linked.imageErrors`); a static link is
+  the one object `0`. -/
   image : Nat := 0
 
 namespace Piece
@@ -764,8 +766,8 @@ def hull (k : SecKind) : Nat × Nat :=
   | [] => (0, 0)
   | p :: ps => (p.base, (ps.getLast?.getD p).hi)
 
-/-- The loaded objects of the link (`Piece.image`), each once, in address
-order. -/
+/-- The loaded objects of the link (`Piece.image`), each once, in the
+order of their first pieces. -/
 def images : List Nat := (L.pieces.map (·.image)).eraseDups
 
 /-- The pieces of one output section of the loaded object `i`. -/
@@ -779,8 +781,9 @@ def hullIn (i : Nat) (k : SecKind) : Option (Nat × Nat) :=
   | p :: ps => some (p.base, (ps.getLast?.getD p).hi)
 
 /-- The ranges an output section spans, one per loaded object with pieces
-of it (`hullIn`), in address order: no range spans the gap between two
-objects. -/
+of it (`hullIn`), in the order of the objects' first pieces: no range
+spans the gap between two objects whose pieces form runs
+(`imageErrors`). -/
 def hulls (k : SecKind) : List (Nat × Nat) := L.images.filterMap (L.hullIn · k)
 
 /-- **The link model** (the asm library's `LinkModel`) of a non-PIC static
@@ -860,10 +863,9 @@ def dirBytes (d : SDir) (a : Nat) : Option (List UInt8) :=
 
 /-- **Well-formedness of a linked program** (decidable; `[]` when well
 formed): of each two consecutive pieces, the first ends at or before
-the second's base (address order, no overlap), its loaded object
-(`Piece.image`) is at most the second's (the objects are numbered in
-address order, so the pieces of each form one run and no two objects
-interleave), and, when both belong to one object, its kind's
+the second's base (address order, no overlap), and, when both belong to
+one loaded object (`Piece.image`; that the pieces of each object form one
+run is `imageErrors`, a separate check), its kind's
 `SecKind.rank` is at most the second's (`.text` and `.rodata`, of one
 rank, then `.data`, `.bss`; the kinds of pieces, not ELF output
 sections: a foreign `.init` or `.plt` gives `.text` pieces), each
@@ -879,7 +881,7 @@ INTEGER-class parameters), and no directive uses a relocation modifier (`sym@MOD
 PLT or TLS, and `Linked.exe` resolves none; PR 10's third review). -/
 def wfErrors : List LinkError :=
   let order := (L.pieces.zip L.pieces.tail).filterMap fun (p, q) =>
-    if p.hi ≤ q.base ∧ p.image ≤ q.image ∧ (p.image = q.image → p.kind.rank ≤ q.kind.rank) then none
+    if p.hi ≤ q.base ∧ (p.image = q.image → p.kind.rank ≤ q.kind.rank) then none
     else some (LinkError.layout q.base)
   let high := if L.pieces.all (·.hi ≤ 2 ^ 47) then [] else [LinkError.tooHigh]
   let labels := L.pieces.flatMap Piece.labels
@@ -903,6 +905,28 @@ def wfErrors : List LinkError :=
   let mods := L.pieces.flatMap fun p =>
     p.dirs.flatMap fun d => (Directive.symMods d.directive).map fun (m, l) => LinkError.modifier p.base m l
   order ++ high ++ dups ++ content ++ opq ++ arity ++ mods
+
+/-- `imageErrors` of the pieces after those whose loaded objects' runs
+are `done`: of each two consecutive pieces of different objects, the
+second's object has no earlier run. -/
+def runErrors (done : List Nat) : List Piece → List LinkError
+  | p :: q :: ps =>
+    (if p.image ≠ q.image ∧ q.image ∈ done then [LinkError.layout q.base] else []) ++
+      runErrors (if p.image = q.image then done else p.image :: done) (q :: ps)
+  | _ => []
+
+/-- **The loaded objects do not interleave** (decidable; `[]` when they
+do not): in address order, the pieces of each loaded object
+(`Piece.image`) form one run, so once a run of an object ends no later
+piece belongs to it. With `wfErrors`' order check (section order between
+consecutive pieces of one object), each object's pieces are in section
+order, and the `.text` range of each object (`hulls`) holds no other
+object's piece. The objects' numbers are their load order, not their
+address order: a library may lie below the executable. `Link.link`
+does not ask it (its components' pieces may carry any objects); the
+loader assumption does (`LinkLoaded.images`), and the linked-image
+check refuses a link that fails it. -/
+def imageErrors : List LinkError := runErrors [] L.pieces
 
 /-- The loader's stack: the guard `[guardLo, stackLo)` and the stack
 `[stackLo, top)`. -/
@@ -1416,7 +1440,8 @@ structure InitMem (L : Linked) (mem : Nat → Option (BitVec 8)) : Prop where
   zero : ∀ p ∈ L.pieces, p.foreign = false → p.kind = .bss → ∀ a, p.base ≤ a → a < p.hi → mem a = some 0
 
 /-- **The loader assumption for a linked program** of profile `prof`
-(`Profile`, an executable by default): it is well formed, the
+(`Profile`, an executable by default): it is well formed, its loaded
+objects do not interleave, the
 loader assumption of its image holds (`X64.Loaded` of `Linked.toImageAs`: code unmapped as data,
 guard unmapped, stack mapped, read-only data outside the stack, the
 boundary's addresses), and the initial data memory is the linked
@@ -1426,6 +1451,9 @@ bytes of a produced image (`check_initMem`); mapping those bytes is the
 loader's part (docs/TRUST.md). -/
 structure LinkLoaded (L : Linked) (st : Linked.Stack) (s₀ : MachineState) (prof : Profile := .exe) : Prop where
   wf : L.wfErrors = []
+  /-- The loaded objects do not interleave (`Linked.imageErrors`). A
+  static link, whose pieces are all of object `0`, meets it. -/
+  images : L.imageErrors = []
   loaded : Loaded (L.toImageAs prof st) s₀
   init : InitMem L (byte s₀.data.dmem)
   /-- **The program's pieces lie above address 0 and apart from the

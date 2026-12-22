@@ -836,17 +836,15 @@ def pieceWhat (R : RawImage) (p : Piece) : String :=
 `Linked.wfErrors`): of the pieces `ps` in address order (one stable sort,
 `sortByFast`, which is `sortBy`, `sortByFast_eq`),
 each adjacent pair the check refuses, in order, with why: whether they
-overlap, are out of the order of the loaded objects (`Piece.image`), or
-are out of the section order (`SecKind.rank`: `.text` and
-`.rodata`, in any order, then `.data`, then `.bss`). -/
+overlap or, of one loaded object (`Piece.image`), are out of the section
+order (`SecKind.rank`: `.text` and `.rodata`, in any order, then
+`.data`, then `.bss`). -/
 def layoutPairs (R : RawImage) (ps : List Piece) : List (Nat × String) :=
   let sorted := sortByFast (·.base) ps
   (sorted.zip sorted.tail).filterMap fun (p, q) =>
-    if p.hi ≤ q.base && p.image ≤ q.image && (p.image != q.image || p.kind.rank ≤ q.kind.rank) then none
+    if p.hi ≤ q.base && (p.image != q.image || p.kind.rank ≤ q.kind.rank) then none
     else if q.base < p.hi && q.size == 0 then some (q.base, s!"{pieceWhat R q}, empty, starts inside {pieceWhat R p}")
     else if q.base < p.hi then some (q.base, s!"{pieceWhat R q} overlaps {pieceWhat R p}")
-    else if q.image < p.image then
-      some (q.base, s!"{pieceWhat R q} comes after {pieceWhat R p}, of a later loaded object")
     else some (q.base, s!"{pieceWhat R q} comes after {pieceWhat R p}, against the model's section order (.text and .rodata, then .data, then .bss)")
 
 /-- `linkProblems` from the failing pairs `bad` not yet used. -/
@@ -1717,6 +1715,18 @@ theorem callTargetProblemsFast_eq (L : Linked) : callTargetProblemsFast L = call
     rw [ha, hf, addrsOf_withAddrs]
   · next hb => exact (callTargetProblems_of_not_hasBranches (by simpa using hb)).symm
 
+/-- **The loaded objects do not interleave** (`Linked.imageErrors`, the
+`images` part of `Link.LinkLoaded`): a piece of an object after another
+object's pieces, its object having an earlier run, is refused at its
+address. -/
+def imageRunProblems (L : Linked) : List Problem :=
+  L.imageErrors.map fun e => match e with
+    | .layout b => .layout b "a piece of a loaded object after another object's pieces: the loaded objects interleave"
+    | e => .link e
+
+theorem imageRunProblems_nil {L : Linked} (h : imageRunProblems L = []) : L.imageErrors = [] :=
+  List.map_eq_nil_iff.mp h
+
 /-- **No piece of the program at address 0** (PR 21's third review): the
 static half of `Link.LinkLoaded.pieces` (the loader maps nothing at 0,
 psABI §3.3.4). An image linked with `ld -Ttext=0` puts the startup code's
@@ -2521,7 +2531,15 @@ types are checked in `model`, which knows the winners). -/
 def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
     entryProblemsOf f R L start ++ exportProblems L ++ callTargetProblemsFast L ++
-    zeroPieceProblems L ++ dynamicProblems f L
+    zeroPieceProblems L ++ imageRunProblems L ++ dynamicProblems f L
+
+/-- **A checked image's loaded objects do not interleave**: the `images`
+part of `Link.LinkLoaded` (`imageRunProblems_nil`). -/
+theorem imageErrors_of_imageProblems {f : Elf.File} {R : RawImage} {L : Linked} {start : Option Label}
+    (h : imageProblems f R L start = []) : L.imageErrors = [] := by
+  unfold imageProblems at h
+  simp only [List.append_eq_nil_iff] at h
+  exact imageRunProblems_nil h.1.2
 
 /-- `imageProblems` with the labels' addresses looked up in `m`
 (`labelMap L`, issue #116) by the boundary's, the exports' and the
@@ -2532,7 +2550,8 @@ def imageProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (R : RawImage
     (start : Option Label) : List Problem :=
   boundaryProblemsWith (fun l => m[l]?) L R ++ segmentProblems f L ++ roSegmentProblems f L ++
     entryProblemsOf f R L start ++ exportProblemsWith (fun l => m[l]?) L ++
-    callTargetProblemsFast L ++ zeroPieceProblems L ++ dynamicProblemsWith (fun l => m[l]?) f L
+    callTargetProblemsFast L ++ zeroPieceProblems L ++ imageRunProblems L ++
+    dynamicProblemsWith (fun l => m[l]?) f L
 
 theorem imageProblemsFast_eq (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) :
     imageProblemsFast (labelMap L) f R L start = imageProblems f R L start := by
@@ -3289,7 +3308,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         have him' := him
         unfold imageProblems at him'
         simp only [List.append_eq_nil_iff] at him'
-        obtain ⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩ := him'
+        obtain ⟨⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩, -⟩ := him'
         have hent := fun (hsf : f.isShared = false) =>
           entryProblems_nil (by simpa only [entryProblemsOf, hsf, Bool.false_eq_true, ite_false] using he)
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, hpie, link_wf hl,

@@ -616,7 +616,7 @@ theorem noArityFast_eq (cs : List Component) : noArityFast (LinkIndex.build cs) 
 (`dupLabelsFast`) in place of `take`/`contains`. -/
 def wfErrorsFast (L : Linked) : List LinkError :=
   let order := (L.pieces.zip L.pieces.tail).filterMap fun (p, q) =>
-    if p.hi ≤ q.base ∧ p.image ≤ q.image ∧ (p.image = q.image → p.kind.rank ≤ q.kind.rank) then none
+    if p.hi ≤ q.base ∧ (p.image = q.image → p.kind.rank ≤ q.kind.rank) then none
     else some (LinkError.layout q.base)
   let high := if L.pieces.all (·.hi ≤ 2 ^ 47) then [] else [LinkError.tooHigh]
   let labels := L.pieces.flatMap Piece.labels
