@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Unit
+import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # The statement invariant, statement by statement
@@ -243,11 +244,12 @@ theorem GoodSAt.expr {e : Ast.Expr} (h : GoodSAt fl false P a B (.expr e)) (hn :
   exact ⟨by rwa [typed_stmt_expr_none hn] at h₁, by rwa [scS_expr_none hn] at h₂, by simpa [stmtRefs] using h₅⟩
 
 -- vol := false: generalised by c-2a-iii-2 M3
-theorem GoodSAt.ret {e : Ast.Expr} (h : GoodSAt fl false P a B (.ret (some e))) :
+theorem GoodSAt.ret {e : Ast.Expr} (h : GoodSAt fl false P a B (.ret (some e)))
+    (hr : ∀ c, a.fn.type.ret.ty ≠ .composite c) :
     Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
   cases fl <;> (
-    simp only [Typed.stmt, Bool.and_eq_true] at h₁
+    simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Bool.and_eq_true] at h₁
     exact ⟨h₁.1.1, by simpa [scS] using h₂, by simpa [stmtRefs, optRefs] using h₅⟩)
 
 -- vol := false: generalised by c-2a-iii-2 M3

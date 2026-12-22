@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCCSpec.Frontend.Typed
 
 /-!
 # Results returned in memory, excluded for the units
@@ -119,5 +120,26 @@ theorem inShapes_of_notComp {L : Linked} {u : Nat} {d : FunctionDecl} {body : Fu
     inShapes L u d body =
       body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) := by
   simp [inShapes, retInMem_of_notComp hc]
+
+/-- `Typed.retMem`, the typing of `return x;` for a result returned in
+memory, holds for no function whose result is no structure or union. -/
+theorem typed_retMem_of_notComp {X : Frontend.Typed.Ctx} {ret : QualType} {e : Expr}
+    (h : ∀ c, ret.ty ≠ .composite c) : Frontend.Typed.retMem X ret e = false := by
+  unfold Frontend.Typed.retMem
+  split
+  · simp [retInMem_of_notComp h]
+  · rfl
+
+/-- `Typed.retMem` holds of no operand that is no structure or union. -/
+theorem typed_retMem_of_eNotComp {X : Frontend.Typed.Ctx} {ret : QualType} {e : Expr}
+    (h : ∀ c, e.ty.ty ≠ .composite c) : Frontend.Typed.retMem X ret e = false := by
+  unfold Frontend.Typed.retMem
+  split
+  · rename_i t _ _
+    simp only [Expr.ty] at h
+    cases hb : (t.ty == ret.ty)
+    · simp
+    · rw [← beq_iff_eq.mp hb, retInMem_of_notComp h]; simp
+  · rfl
 
 end VerifiedCC.C

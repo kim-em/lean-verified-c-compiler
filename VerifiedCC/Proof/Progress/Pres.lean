@@ -776,7 +776,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | retSome =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
-    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.ret
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hg.ret (act_retNotComp hU hact))
     exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, trivial, hk⟩
   -- Expressions.
   | exprStep _ hp hred =>

@@ -318,7 +318,9 @@ theorem stmt_reach (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallH
         | retSome _ hl => exact retSome_run F hS hcall ih hA hX hV hl hk hc hm hi hstk hd hle hinv h
         | retMem hty _ _ _ =>
           obtain ⟨_, _, ht, -⟩ := hinv.typed.1
-          exact absurd hty (ret_notComp_of_typedAt ht _)
+          have hRet : ∀ k, a.fn.type.ret.ty ≠ .composite k := by
+            have := sigOf?_notComp (func_inv hA.fn).2.1; rwa [Frontend.Slice.defType_ret] at this
+          exact absurd hty (ret_notComp_of_typedAt ht hRet _)
         | retNone => exact retNone_run hA hk (by simpa [flatS] using hc) hm hstk hd hst h
         | null => exact null_run hS ih hA hX hV hk (by simpa [flatS] using hc) hm hi hstk hd hle hinv hst h
         | switch hv hb => exact switch_run F hS hcall ih hA hX hV hv hb hk hc hm hi hstk hd hle hinv h

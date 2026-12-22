@@ -49,16 +49,19 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
   obtain ⟨_, _, _, hc, -⟩ := hinv'
   have h := hc e rfl
   have hT : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
+  have hRet : ∀ k, a.fn.type.ret.ty ≠ .composite k := by
+    have := sigOf?_notComp (func_inv hA.fn).2.1; rwa [Frontend.Slice.defType_ret] at this
   cases fl with
   | false =>
-    simp only [Typed.stmt, Bool.and_eq_true, beq_iff_eq] at h
+    simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨he, hs⟩, hty⟩ := h
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
     have hsig := sigOf?_ret (func_inv hA.fn).2.1 (by rw [Frontend.Slice.defType_ret]; exact hτ)
     obtain ⟨v, rfl, hv⟩ := lowR_valOk hT e hl he τ (hty.trans hτ)
     rw [hsig]; exact ⟨congrArg some hv, rfl⟩
   | true =>
-    simp only [Typed.stmt, Bool.and_eq_true, Bool.or_eq_true, Typed.sameVal, beq_iff_eq, fltKind_beq] at h
+    simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, Bool.or_eq_true,
+      Typed.sameVal, beq_iff_eq, fltKind_beq] at h
     obtain ⟨⟨he, hs⟩, hsl, hfl⟩ := h
     have hok := valOkT_congr hsl.symm hfl.symm (lowR_valOkT hT e hl he)
     have hsig := sigOf?_ret_of (func_inv hA.fn).2.1

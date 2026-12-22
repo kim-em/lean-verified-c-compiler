@@ -938,8 +938,8 @@ theorem stmtArrRefs_toList (a : Array Ast.Stmt) : C.stmtArrRefs a = C.stmtListRe
 
 /-- **The lowered code of a `Typed` statement** names only good symbols
 and makes only good calls, at either flag `fl`. -/
-theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} {st n st' n'}
-    (h : LowSAt fl X st n st' n') :
+theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) (hRet : ∀ k, ret.ty ≠ .composite k)
+    {fl : Bool} {X : SCtx} {st n st' n'} (h : LowSAt fl X st n st' n') :
     X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl = true → (∀ x ∈ C.stmtRefs st, x ∈ S) →
       st'.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) := by
   apply LowSAt.rec
@@ -1015,13 +1015,13 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} 
   case brk => intros; trivial
   case cont => intros; trivial
   case retSome =>
-    intro X e n code r n₁ _ hR hE _ ht hr
+    intro X e n code r n₁ hne hR hE _ ht hr
     subst hE
-    have := lowR_good hT hY hR (stmt_ret ht) hr
+    have := lowR_good hT hY hR (stmt_ret ht hne) hr
     exact ⟨CodeGood.seq this.1, this.2⟩
   case retMem =>
     intro X v xt xc xl fc fe rp ty c l k n code a n₁ m hty _ _ _ _ _ ht _
-    exact absurd hty (ret_notComp_of_typedAt ht _)
+    exact absurd hty (ret_notComp_of_typedAt ht hRet _)
   case retNone => intros; exact RGood.none
   case null => intros; trivial
   case switch =>

@@ -395,7 +395,8 @@ recognises it: a result type of the first slice (`slice?`), `void`,
 and, with the flag, a floating result type that `flt?` recognises. -/
 def RetOk (fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
   (∀ τ, Slice.QualType.slice? ret = some τ → sret = some (sty τ)) ∧ (Slice.isVoidTy ret = true → sret = none) ∧
-    (fl = true → ∀ k, Slice.QualType.flt? ret = some k → sret = some (.flt (fmtOf k)))
+    (fl = true → ∀ k, Slice.QualType.flt? ret = some k → sret = some (.flt (fmtOf k))) ∧
+    ∀ k, ret.ty ≠ .composite k
 
 /-- The `exit`s of `break` and `continue` in the context `X` leave only
 enclosing `block`s, `loop`s and `switch`es at depth `d`. -/
@@ -560,20 +561,24 @@ theorem seArrOk_facts {ss : Array Ast.Stmt} (h : seStmtsOk ss = true) :
   exact ⟨h₁, h₂, h₃, fun b c => h₄ b c, by simpa [Typed.blockVarsArr] using Progress.seStmtListOk_blockVars h,
     by simpa [Typed.gotoNamesArr] using Progress.seStmtListOk_gotoNames h⟩
 
-/-- The operand of a typed `return e;` is of a slice or
-floating type, so no structure or union (`Lower.retMem` is not taken). -/
+/-- The operand of a typed `return e;` of a function whose result is no
+structure or union is of a slice or floating type, so no structure or
+union either (`Lower.retMem` is not taken). -/
 theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl : Bool}
-    (h : Typed.stmt Y ret (.ret (some e)) fl = true) : ∀ k, e.ty.ty ≠ .composite k := by
+    (h : Typed.stmt Y ret (.ret (some e)) fl = true) (hr : ∀ k, ret.ty ≠ .composite k) :
+    ∀ k, e.ty.ty ≠ .composite k := by
   intro k hk
   have h1 : Slice.QualType.slice? e.ty = none := slice_comp hk
   have h2 : Slice.QualType.flt? e.ty = none := by
     revert hk; generalize e.ty = q; obtain ⟨t, q, a⟩ := q
     intro hk; simp only [QualType.ty] at hk; subst hk; rfl
   cases fl
-  · simp only [Typed.stmt, Typed.tyOf, h1, Bool.and_eq_true, beq_iff_eq] at h
+  · simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Typed.tyOf, h1, Bool.and_eq_true,
+      beq_iff_eq] at h
     obtain ⟨⟨-, hs⟩, he⟩ := h
     rw [← he] at hs; cases hs
-  · simp only [Typed.stmt, Typed.sameVal, h1, h2, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+  · simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Typed.sameVal, h1, h2, Bool.and_eq_true,
+      Bool.or_eq_true, beq_iff_eq] at h
     obtain ⟨⟨-, hs⟩, he, hf⟩ := h
     have he' : Slice.QualType.slice? ret = none := he.symm
     have hf' : Slice.QualType.flt? ret = none := by
@@ -792,13 +797,15 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     -- flag, of a floating type.
     have hsucc : Succ (rvalue X.E e fl) (fun r => ∃ v', r = some v' ∧ some v'.1 = sret) := by
       cases fl
-      · simp only [Typed.stmt, Bool.and_eq_true, and_assoc, beq_iff_eq] at h
+      · simp only [Typed.stmt, C.typed_retMem_of_notComp hr.2.2.2, Bool.or_false, Bool.and_eq_true, and_assoc,
+          beq_iff_eq] at h
         obtain ⟨he, hs, hte⟩ := h
         obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
         exact Succ.mono (rvalue_succ hc.E e he) fun r hv => by
           obtain ⟨v', rfl, hv'⟩ := hv τ (hte.trans hτ)
           exact ⟨v', rfl, by rw [hv', hr.1 τ hτ]⟩
-      · simp only [Typed.stmt, Typed.sameVal, Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h
+      · simp only [Typed.stmt, C.typed_retMem_of_notComp hr.2.2.2, Bool.or_false, Typed.sameVal, Bool.and_eq_true,
+          Bool.or_eq_true, and_assoc, beq_iff_eq] at h
         obtain ⟨he, hs, hts, htf⟩ := h
         rcases hs with hs | hf
         · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
@@ -809,8 +816,8 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
           exact Succ.mono (rvalue_succT hc.E e he) fun r hv => by
             obtain ⟨v', rfl, hv'⟩ := hv.2 k ((fltKind_beq.mp htf).trans hk)
             rw [(flt_sty ((fltKind_beq.mp htf).trans hk)).1] at hv'
-            exact ⟨v', rfl, by rw [← hv', hr.2.2 rfl k hk]⟩
-    have hnc := ret_notComp_of_typed h
+            exact ⟨v', rfl, by rw [← hv', hr.2.2.1 rfl k hk]⟩
+    have hnc := ret_notComp_of_typed h hr.2.2.2
     rw [stmt]
     split
     · exact absurd ‹_› (hnc _)

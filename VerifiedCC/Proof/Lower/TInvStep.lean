@@ -371,6 +371,41 @@ def SESpecial : C.State → Prop
   | .stmt .null (.stmtExpr ..) _ _ _ => True
   | _ => False
 
+
+/-- A function type the typing admits returns no structure or union (at
+either flag and either `vol`). -/
+theorem funTypeOk_notComp {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk f fl vo = true) :
+    ∀ c, f.ret.ty ≠ .composite c := by
+  intro c hc
+  have h1 := sliceAt_comp (vo := vo) hc
+  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? f.ret | true => Slice.QualType.sliceV? f.ret) =
+      Slice.QualType.sliceAt? v f.ret := by intro v; cases v <;> rfl
+  have h2 : Slice.QualType.flt? f.ret = none := by
+    revert hc; generalize f.ret = q; obtain ⟨t, q, a⟩ := q
+    intro hc; simp only [QualType.ty] at hc; subst hc; rfl
+  have h3 : Slice.isVoidTy f.ret = false := by
+    revert hc; generalize f.ret = q; obtain ⟨t, q, a⟩ := q
+    intro hc; simp only [QualType.ty] at hc; subst hc; rfl
+  have h1' := hs vo ▸ h1
+  cases fl <;> cases vo <;> simp_all [Typed.funTypeOk, Typed.sigTyOk]
+
+/-- The function of an activation of the units, whose definitions the
+typing admits, returns no structure or union. -/
+theorem act_retNotComp_typed (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) {a : C.Act} {m : C.Mem}
+    (h : Progress.ActOK (srcL ps) a m) : ∀ c, a.fn.type.ret.ty ≠ .composite c := by
+  obtain ⟨sym, hdef⟩ := h.defn
+  obtain ⟨P, hP⟩ := Progress.funDefIn_unit hdef
+  obtain ⟨hd, hb⟩ := Progress.funDefIn_mem hP hdef
+  have hPm : P ∈ ps := List.mem_of_getElem? hP
+  have hc := hT P hPm
+  simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at hc
+  have hf := hc.1.2 a.fn hd
+  rw [hb] at hf
+  have hft : Typed.funTypeOk (Slice.namedType (Slice.defType a.fn a.body)) fl vo = true := by
+    cases fl <;> simp only [Typed.func, Bool.and_eq_true] at hf <;> exact hf.1.1.1.1.1.2.1
+  have := funTypeOk_notComp hft
+  rwa [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at this
+
 /-- The progress invariant's expression is good (`Progress.GR`) when the
 typing invariant's is typed. -/
 theorem gr_of_typed {L : C.Linked} {fl' : Bool} {P : Program} {a : C.Act} {B : List String} {Y : Typed.Ctx} {e : C.RExpr} {c : C.ExprCont}
@@ -591,10 +626,13 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       (enter_same hen), hs.2⟩
   | retNone => exact hs.2
   | retSome =>
-    exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => by
-      have h₂ := h₁
-      cases fl <;> cases vo <;> simp only [Typed.stmt, Bool.and_eq_true] at h₁ <;>
-        exact ⟨.src (.inl h₁.1.1), fun _ he => by cases he; exact h₂, h⟩, hs.2⟩
+    have hrc := act_retNotComp_typed hT hsi.2.1
+    obtain ⟨P, hP, h₁, h⟩ := hs.1
+    have h₂ := h₁
+    refine ⟨⟨P, hP, ?_⟩, hs.2⟩
+    cases fl <;> cases vo <;>
+      simp only [Typed.stmt, C.typed_retMem_of_notComp hrc, Bool.or_false, Bool.and_eq_true] at h₁ <;>
+      exact ⟨.src (.inl h₁.1.1), fun _ he => by cases he; exact h₂, h⟩
   | exprStep _ hp hr =>
     obtain ⟨⟨P, hP, ht, hc, hk⟩, hf⟩ := hs
     exact ⟨⟨P, hP, RStepA.tr ⟨_, _, hp, hr⟩ ht, hc.notSrc (RStepA.notSrc ⟨_, _, hp, hr⟩ ht), hk⟩, hf⟩

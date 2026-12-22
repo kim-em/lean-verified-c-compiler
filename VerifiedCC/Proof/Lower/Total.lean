@@ -74,7 +74,7 @@ theorem sigOf?_void {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigO
 guarded return checks (`RetOk`). -/
 theorem retOk_sig {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig) :
     RetOk fl f.ret sig.ret := by
-  refine ⟨fun τ hτ => ?_, sigOf?_void h, fun _ k hk => ?_⟩
+  refine ⟨fun τ hτ => ?_, sigOf?_void h, fun _ k hk => ?_, sigOf?_notComp h⟩
   · have hv : f.ret.ty ≠ .void := fun hv => by rw [slice_voidTy hv] at hτ; cases hτ
     rw [sigOf?_ret_of h hv, styOf?_sliceFl hτ]
   · have hv : f.ret.ty ≠ .void := by rw [flt?_ty hk]; nofun

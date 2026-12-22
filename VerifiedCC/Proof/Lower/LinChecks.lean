@@ -1092,11 +1092,14 @@ theorem stmts_toList {X : Typed.Ctx} {ret : QualType} {fl : Bool} (b : Array Ast
     Typed.stmts X ret b fl = Typed.stmtList X ret b.toList fl := by
   cases b; rw [Typed.stmts]
 
-theorem stmt_ret {fl : Bool} {ret e} (h : Typed.stmt Y ret (.ret (some e)) fl = true) : Typed.expr Y e fl = true := by
-  cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact h.1.1
+theorem stmt_ret {fl : Bool} {ret e} (h : Typed.stmt Y ret (.ret (some e)) fl = true)
+    (he : ∀ k, e.ty.ty ≠ .composite k) : Typed.expr Y e fl = true := by
+  cases fl <;> simp only [Typed.stmt, C.typed_retMem_of_eNotComp he, Bool.or_false, Bool.and_eq_true] at h <;>
+    exact h.1.1
 
 mutual
-theorem lowS_ok {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowSAt fl X st n s n' →
+theorem lowS_ok {fl : Bool} {ret : QualType} (hRet : ∀ k, ret.ty ≠ .composite k) :
+    ∀ {X : SCtx} {st n s n'}, LowSAt fl X st n s n' →
     (∀ x s, X.E.slotOf x = some s → s < N) → Typed.stmt Y ret st fl = true → s.Every (IOk N) (COk N) (ROk N)
   | _, _, _, _, _, .expr hl, hN, ht => by
     rw [Typed.stmt] at ht
@@ -1109,7 +1112,7 @@ theorem lowS_ok {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowSA
     · next body' hv' =>
       rw [hv] at hv'; cases hv'
       simp only [Bool.and_eq_true, stmts_toList] at ht
-      exact every_seqList' (lowSL_ok hl hN ht.2)
+      exact every_seqList' (lowSL_ok hRet hl hN ht.2)
     · next hn => rw [hv] at hn; cases hn
   | _, _, _, _, _, .init hsl _ his, hN, ht => by
     simp only [Typed.stmt] at ht
@@ -1119,32 +1122,32 @@ theorem lowS_ok {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowSA
     · cases ht
   | _, _, _, _, _, .block _ hl, hN, ht => by
     simp only [Typed.stmt, Bool.and_eq_true, stmts_toList] at ht
-    exact every_seqList' (lowSL_ok hl hN ht.2)
+    exact every_seqList' (lowSL_ok hRet hl hN ht.2)
   | _, _, _, _, _, .ite hc ht' he, hN, ht => by
     have hh := stmt_ite ht
     have h1 := condS_ok hN hc hh.1
-    exact ⟨h1.1, h1.2, lowS_ok ht' hN hh.2.1, lowS_ok he hN hh.2.2⟩
+    exact ⟨h1.1, h1.2, lowS_ok hRet ht' hN hh.2.1, lowS_ok hRet he hN hh.2.2⟩
   | _, _, _, _, _, .while hc hb, hN, ht => by
     have hh := stmt_while ht
-    have hb' := lowS_ok hb hN hh.2.2
+    have hb' := lowS_ok hRet hb hN hh.2.2
     exact ⟨testS_ok hN hc hh.1, hb'⟩
   | _, _, _, _, _, .doWhile hb hc, hN, ht => by
     have hh := stmt_doWhile ht
-    have hb' := lowS_ok hb hN hh.2.2
+    have hb' := lowS_ok hRet hb hN hh.2.2
     exact ⟨hb', testS_ok hN hc hh.1⟩
   | _, _, _, _, _, .forTest hc hb hs, hN, ht => by
     have hh := stmt_for ht
-    have hb' := lowS_ok hb hN hh.2.2
+    have hb' := lowS_ok hRet hb hN hh.2.2
     exact ⟨testS_ok hN hc (hh.1 _ rfl).1, hb', lowStep_ok hN hs hh.2.1⟩
   | _, _, _, _, _, .forNone hb hs, hN, ht => by
     have hh := stmt_for ht
-    have hb' := lowS_ok hb hN hh.2.2
+    have hb' := lowS_ok hRet hb hN hh.2.2
     exact ⟨trivial, hb', lowStep_ok hN hs hh.2.1⟩
   | _, _, _, _, _, .brk _, _, _ => trivial
   | _, _, _, _, _, .cont _, _, _ => trivial
-  | _, _, _, _, _, .retMem hty _ _ _, _, ht => absurd hty (ret_notComp_of_typedAt ht _)
-  | _, _, _, _, _, .retSome _ hl, hN, ht => by
-    have := lowR_ok hN hl (stmt_ret ht)
+  | _, _, _, _, _, .retMem hty _ _ _, _, ht => absurd hty (ret_notComp_of_typedAt ht hRet _)
+  | _, _, _, _, _, .retSome hne hl, hN, ht => by
+    have := lowR_ok hN hl (stmt_ret ht hne)
     exact ⟨every_seqList' this.1, this.2⟩
   | _, _, _, _, _, .retNone, _, _ => by simp
   | _, _, _, _, _, .null, _, _ => trivial
@@ -1156,18 +1159,19 @@ theorem lowS_ok {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowSA
       have hx := h1.2 _ rfl
       exact ⟨every_seqList' h1.1, ⟨by simpa [COk, SlotsLt, exprSlots] using hx,
         fun lo hi => by simpa [COk, SlotsLt, exprSlots, Compile.Linearise.caseTest] using hx⟩,
-        lowS_ok hb hN ht.1.2⟩
+        lowS_ok hRet hb hN ht.1.2⟩
   | _, _, _, _, _, .case hb, hN, ht | _, _, _, _, _, .dflt hb, hN, ht | _, _, _, _, _, .label _ hb, hN, ht => by
-    have := lowS_ok hb hN (by simpa [Typed.stmt] using ht)
+    have := lowS_ok hRet hb hN (by simpa [Typed.stmt] using ht)
     exact this
   | _, _, _, _, _, .goto _, _, _ => trivial
 
-theorem lowSL_ok {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {ss n sts n'}, LowSLAt fl X ss n sts n' →
+theorem lowSL_ok {fl : Bool} {ret : QualType} (hRet : ∀ k, ret.ty ≠ .composite k) :
+    ∀ {X : SCtx} {ss n sts n'}, LowSLAt fl X ss n sts n' →
     (∀ x s, X.E.slotOf x = some s → s < N) → Typed.stmtList Y ret ss fl = true → CodeOk N sts
   | _, _, _, _, _, .nil, _, _ => by simp
   | _, _, _, _, _, .cons h hs, hN, ht => by
     simp only [Typed.stmtList, Bool.and_eq_true] at ht
-    exact codeOk_cons.2 ⟨lowS_ok h hN ht.1, lowSL_ok hs hN ht.2⟩
+    exact codeOk_cons.2 ⟨lowS_ok hRet h hN ht.1, lowSL_ok hRet hs hN ht.2⟩
 end
 
 end stmts
@@ -1203,8 +1207,10 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
   obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true] at htf
+  have hRet : ∀ k, f.type.ret.ty ≠ .composite k := by
+    have := sigOf?_notComp (func_inv hfn).2.1; rwa [Frontend.Slice.defType_ret] at this
   have h1 := lowS_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
-    hl (fun x s hs => slotOf_lt hs) htf.1.1.1.2
+    hRet hl (fun x s hs => slotOf_lt hs) htf.1.1.1.2
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)

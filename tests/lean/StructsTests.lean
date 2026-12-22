@@ -130,6 +130,36 @@ def sretIntake : Bool :=
   ids? "struct s { long a, b, c; } g; struct s f(void) { return g; }" == some ["slice.type", "slice.type"] &&
     !accepted "struct s { long a, b, c; } g; struct s f(void) { return g; }"
 #guard sretIntake
+
+/-- The typing facts (`Typed.stmt`) of the body of definition `f`, with
+the definition's objects, without the slice's other checks. -/
+def typedBody? (src : String) : Option Bool :=
+  (elab? src).bind fun p => (p.functions.toList.find? (fun d => d.name == "f" && d.body.isSome)).bind fun d =>
+    d.body.map fun b => Typed.stmt { P := p, vars := b.params.toList.map (·.var) ++ b.locals.toList } d.type.ret b.body
+
+/-- **`return x;` of a structure returned in memory** (Quake Q5 PR
+C1b-ii-b, `Typed.retMem`): the typing admits it for `x` an automatic,
+non-volatile object of the result type. The slice still refuses the
+definition (its result type), so no compiled program changes. -/
+def sretLocal : String :=
+  "struct s { long a, b, c; }; struct s f(void) { struct s v; v.a = 1; v.b = 2; v.c = 3; return v; }"
+#guard typedBody? sretLocal == some true
+#guard (ids? sretLocal).map (·.contains "slice.type") == some true
+#guard !accepted sretLocal
+-- A parameter object of the result type is an automatic object too.
+#guard typedBody? "struct s { long a, b, c; }; struct s f(struct s v) { return v; }" == some true
+-- Any other operand is refused (#1359): through a pointer, a global, a
+-- block-scope static, a member.
+#guard typedBody? "struct s { long a, b, c; }; struct s f(struct s *p) { return *p; }" == some false
+#guard typedBody? "struct s { long a, b, c; } g; struct s f(void) { return g; }" == some false
+#guard typedBody? "struct s { long a, b, c; }; struct s f(void) { static struct s v; return v; }" == some false
+#guard typedBody? "struct s { long a, b, c; }; struct t { struct s m; }; struct s f(void) { struct t w; \
+    w.m.a = 1; w.m.b = 2; w.m.c = 3; return w.m; }" == some false
+-- A volatile object, a result in registers (16 bytes) and a union are
+-- refused.
+#guard typedBody? "struct s { long a, b, c; }; struct s f(void) { volatile struct s v; return v; }" == some false
+#guard typedBody? "struct s { long a, b; }; struct s f(void) { struct s v; v.a = 1; v.b = 2; return v; }" == some false
+#guard typedBody? "union u { long a[3]; }; union u f(void) { union u v; v.a[0] = 1; return v; }" == some false
 #guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice.expr"]
 #guard ids? "struct s { int n; int a[]; } g;" == some ["slice.type"]
 -- A flexible array member of rows is refused too (`compShallowOk`), so the

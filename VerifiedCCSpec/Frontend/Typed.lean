@@ -862,6 +862,18 @@ def vlaAllocs : Stmt → List String
   | .case _ _ s | .default s | .label _ s => vlaAllocs s
   | _ => []
 
+/-- `return x;` of a structure result returned in memory (`C.retInMem`,
+psABI §3.2.3; Quake Q5 PR C1b-ii-b): the value of `x`, an automatic
+object of the function, not volatile, of the result's type. It is the
+only return of a structure the typing admits (#1359). The lvalue
+conversion has the unqualified type (C17 6.3.2.1p2), and the return
+converts to it (6.8.6.4p3). -/
+def retMem (X : Ctx) (ret : QualType) : Expr → Bool
+  | .mk (.conv .lvalue (.mk (.var (.local x)) xt _ _) _ _ _) t _ _ =>
+    C.retInMem X.T X.P.composites ret.ty && X.varTy x == some xt && !xt.quals.volatile &&
+      xt.ty == ret.ty && t.ty == ret.ty
+  | _ => false
+
 mutual
 /-- The typing facts of a statement of a function with result type `ret`.
 A statement expression at statement position (`Stmt.voidStmtExpr?`) has
@@ -900,9 +912,10 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla
       | some e => expr X e true vl vo
       | none => true) && stmt X ret b true vl vo
   | .break, _, _, _ | .continue, _, _, _ => true
-  | .ret (some e), false, vl, vo => expr X e false vl vo && ((match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)).isSome && tyOf e vo == (match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)
-  | .ret (some e), true, vl, vo => expr X e true vl vo && (((match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)).isSome || (QualType.flt? ret).isSome) &&
-      sameVal e.ty ret vo
+  | .ret (some e), false, vl, vo => (expr X e false vl vo && ((match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)).isSome && tyOf e vo == (match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)) ||
+      retMem X ret e
+  | .ret (some e), true, vl, vo => (expr X e true vl vo && (((match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)).isSome || (QualType.flt? ret).isSome) &&
+      sameVal e.ty ret vo) || retMem X ret e
   | .ret none, _, _, _ => isVoidTy ret
   | .null, _, _, _ => true
   | .switch e b, fl, vl, vo => expr X e fl vl vo && isIntTy e vo && stmt X ret b fl vl vo &&

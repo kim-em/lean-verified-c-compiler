@@ -278,14 +278,14 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
           simp only [Typed.sameVal, slice_eq_of_erase hvv.quals hrv.quals hte,
             flt_eq_of_erase hvv.fltTy hrv.fltTy hte, beq_self_eq_true, Bool.and_self]
         simp only [Typed.stmt, Bool.and_eq_true, Bool.or_eq_true]
-        exact ⟨⟨hex, .inl h⟩, hsv⟩
+        exact .inl ⟨⟨hex, .inl h⟩, hsv⟩
       · have hrv : ValTy ret := .inr (.inr h)
         rw [nonAtomic_val hrv] at hte
         have hsv : Typed.sameVal e.ty ret = true := by
           simp only [Typed.sameVal, slice_eq_of_erase hvv.quals hrv.quals hte,
             flt_eq_of_erase hvv.fltTy hrv.fltTy hte, beq_self_eq_true, Bool.and_self]
         simp only [Typed.stmt, Bool.and_eq_true, Bool.or_eq_true]
-        exact ⟨⟨hex, .inr h⟩, hsv⟩
+        exact .inl ⟨⟨hex, .inr h⟩, hsv⟩
       · rw [(void_quals h).2] at hte
         exact absurd (erase_eq_void hte) hne
   | .ret none, Γ, _, _, _, hR, hw, _, _, _ => by
