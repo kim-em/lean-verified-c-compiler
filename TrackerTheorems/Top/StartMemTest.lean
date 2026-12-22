@@ -21,7 +21,7 @@ open VerifiedCC VerifiedCC.Main LeanCFrontend
 
 theorem rgb_startupClass (o : Compile.Opts) :
     Common.StartupClass (srcOf Target.x86_64_linux [(o, Rgb.program)]) :=
-  have h : startupCheck ⟨Target.x86_64_linux, [Rgb.program], fun _ => C.Profile.base, fun _ => []⟩ = true := by decide
+  have h : startupCheck { target := Target.x86_64_linux, units := [Rgb.program], profile := fun _ => C.Profile.base } = true := by decide
   startupClass_of_check h
 
 end TrackerTheorems.Top

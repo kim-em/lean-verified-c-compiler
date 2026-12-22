@@ -292,24 +292,26 @@ theorem fillUndef_getElem {bs : List AByte} {xs : List (BitVec 8)} (hl : xs.leng
         have := ih hl i (by simpa using hi)
         cases a <;> simpa [C.Mem.fillUndef] using this
 
-/-- **A wide read's pick** (`Mem.LoadV.wide`): a read at a wide chunk
-(`Chunk.wide`) of bytes of an object that is not `register`-like, one
-of which at least is indeterminate, picks the flat bytes for them, which
-keeps the memories related, and then reads the bytes, which spell the
-flat word. -/
-theorem MemInv.loadAt_wide (hI : MemInv ta m f) {t : Sty} {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId}
+/-- **A wide read's pick** (`Mem.LoadV.wide`), at any wide chunk `c`
+(`Chunk.wide`: since #839 the pointer chunks too): a read of bytes of an
+object that is not `register`-like, one of which at least is
+indeterminate, picks the flat bytes for them, which keeps the memories
+related, and then reads the bytes, which spell the flat word. The
+proof makes the returned `Mem.Load` from the memory with the pick made
+(`m₂`); the statement leaves `m₂` unrelated to the `LoadV`'s pick. -/
+theorem MemInv.loadV_wide_gen (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId}
     {off : Nat} {m₁ : Mem} {v₁ : Val} {ws : List (BitVec 8)} (hp : PtrTgt ta m p tt)
-    (hL₁ : Mem.Load m (Cfg.chunkOf t) al p b off m₁ v₁) (hread : readBytes f tt (Cfg.chunkOf t).size = some ws)
-    (hw : (Cfg.chunkOf t).wide = true)
+    (hL₁ : Mem.Load m c al p b off m₁ v₁) (hread : readBytes f tt c.size = some ws)
+    (hw : c.wide = true)
     (hpk : ∃ blk, m.blocks b = some blk ∧ blk.regLike = false ∧
-      ∃ i, i < (Cfg.chunkOf t).size ∧ blk.contents (off + i) = .undef) :
-    ∃ m' v, LoadAt .char m (Cfg.chunkOf t) al p b off m' v ∧ MemInv ta m' f ∧ MemExt ta ta m m' ∧
-      Keeps m m' ∧ TRel ta m' t v (ofBytes t.width ws) := by
+      ∃ i, i < c.size ∧ blk.contents (off + i) = .undef) :
+    ∃ m' v m₂, Mem.LoadV m c al p b off m' v ∧ Mem.Load m₂ c al p b off m' v ∧ MemInv ta m' f ∧
+      MemExt ta ta m m' ∧ Keeps m m' ∧ ValRel ta m' (8 * c.size) v (ofBytes (8 * c.size) ws) := by
   obtain ⟨blk₀, a₀, hb₀, hal, ho, hta, hoff, rfl⟩ := hI.load_loc hp hL₁
   obtain ⟨blk, hb, hreg, i₀, hi₀, hu₀⟩ := hpk
   have e : blk = blk₀ := Option.some.inj (hb.symm.trans hb₀)
   subst e
-  have hR : m.Resolve (m.norm p) (Cfg.chunkOf t).size al b off := by cases hL₁ with | mk hR _ _ => exact hR
+  have hR : m.Resolve (m.norm p) c.size al b off := by cases hL₁ with | mk hR _ _ => exact hR
   obtain ⟨hwl, hws⟩ := readBytes_spec hread
   have hgl : (Mem.getBytes blk off ws.length).length = ws.length := by simp [Mem.getBytes]
   have hfl : (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws).length = ws.length :=
@@ -330,7 +332,7 @@ theorem MemInv.loadAt_wide (hI : MemInv ta m f) {t : Sty} {al : Nat} {p : Ptr} {
     · split
       · rename_i hj
         obtain ⟨hj₁, hj₂⟩ := hj
-        have hi : j - (a₀ + off) < (Cfg.chunkOf t).size := by rw [← hwl]; omega
+        have hi : j - (a₀ + off) < c.size := by rw [← hwl]; omega
         have e := hws (j - (a₀ + off)) hi
         rw [show a₀ + off + (j - (a₀ + off)) = j by omega] at e
         rw [e, List.getElem?_eq_getElem]
@@ -341,12 +343,55 @@ theorem MemInv.loadAt_wide (hI : MemInv ta m f) {t : Sty} {al : Nat} {p : Ptr} {
   have hRP := C.Mem.resolve_update_setBytes hb off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws) hR
   rw [← C.Mem.norm_update_setBytes hb off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws) p] at hRP
   obtain ⟨ws', hread', m', v, hL', hI', hext, hk, hv⟩ :=
-    hIP.load_res (chunk_ne_bool t) (hextP.ptrTgt hp) hRP (blk := Mem.setBytes blk off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws)) (by simp [Mem.update])
+    hIP.load_res hcb (hextP.ptrTgt hp) hRP (blk := Mem.setBytes blk off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws)) (by simp [Mem.update])
   rw [hread] at hread'; cases hread'
   have hpick : C.Mem.PickAt m b off ws
       (m.update b (Mem.setBytes blk off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws))) :=
     .mk hb hal hreg ⟨i₀, by rw [hwl]; exact hi₀, hu₀⟩
-  exact ⟨m', v, Mem.LoadV.wide hw hL₁ hwl hpick hL', hI', hextP.trans hext, hkP.trans hk, load_trel hL' hv⟩
+  exact ⟨m', v, _, Mem.LoadV.wide hw hL₁ hwl hpick hL', hL', hI', hextP.trans hext, hkP.trans hk, hv⟩
+
+/-- **A scalar read at a chunk other than a character's**
+(`Mem.LoadV` at `c`): whenever the source can make it, the flat machine
+reads the bytes at the pointer's target address, and the source can make
+it with a value related to the word they spell, the value being a
+`Mem.Load`'s (from `m`, or, after a pick, from the memory with the
+flat bytes picked, `MemInv.loadV_wide_gen`; the statement does not
+relate `m₂` to the pick). -/
+theorem MemInv.loadV_nonchar (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) (hc1 : ∀ s, c ≠ .int 1 s)
+    {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId} {off : Nat} {m₀ : Mem} {v₀ : Val} (hp : PtrTgt ta m p tt)
+    (hL : Mem.LoadV m c al p b off m₀ v₀) :
+    ∃ ws, readBytes f tt c.size = some ws ∧
+      ∃ m' v m₂, Mem.LoadV m c al p b off m' v ∧ Mem.Load m₂ c al p b off m' v ∧ MemInv ta m' f ∧
+        MemExt ta ta m m' ∧ Keeps m m' ∧ ValRel ta m' (8 * c.size) v (ofBytes (8 * c.size) ws) := by
+  obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
+  obtain ⟨ws, hread, m', v, hL', hI', hext, hk, hv⟩ := hI.load hcb hp hL₁
+  refine ⟨ws, hread, ?_⟩
+  by_cases hnp : Mem.NoPick m c b off v
+  · exact ⟨m', v, m, Mem.LoadV.ofNoPick hL' hnp, hL', hI', hext, hk, hv⟩
+  have hw : c.wide = true := Classical.byContradiction fun hw =>
+    hnp ⟨fun s e => absurd e (hc1 s), fun e => absurd e hw⟩
+  obtain ⟨blk, hb⟩ : ∃ blk, m.blocks b = some blk := by cases hL' with | mk _ hb _ => exact ⟨_, hb⟩
+  have hpk : ∃ blk, m.blocks b = some blk ∧ blk.regLike = false ∧
+      ∃ i, i < c.size ∧ blk.contents (off + i) = .undef := by
+    refine ⟨blk, hb, ?_, ?_⟩
+    · cases hr : blk.regLike
+      · rfl
+      · exact (hnp ⟨fun s e => absurd e (hc1 s), fun _ _ => ⟨blk, hb, .inl hr⟩⟩).elim
+    · exact Classical.byContradiction fun hne => hnp ⟨fun s e => absurd e (hc1 s), fun _ _ =>
+        ⟨blk, hb, .inr fun i hi hu => hne ⟨i, hi, hu⟩⟩⟩
+  exact hI.loadV_wide_gen hcb hp hL' hread hw hpk
+
+/-- **A wide read's pick** at the chunk of an IR type (`MemInv.loadV_wide_gen`). -/
+theorem MemInv.loadAt_wide (hI : MemInv ta m f) {t : Sty} {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId}
+    {off : Nat} {m₁ : Mem} {v₁ : Val} {ws : List (BitVec 8)} (hp : PtrTgt ta m p tt)
+    (hL₁ : Mem.Load m (Cfg.chunkOf t) al p b off m₁ v₁) (hread : readBytes f tt (Cfg.chunkOf t).size = some ws)
+    (hw : (Cfg.chunkOf t).wide = true)
+    (hpk : ∃ blk, m.blocks b = some blk ∧ blk.regLike = false ∧
+      ∃ i, i < (Cfg.chunkOf t).size ∧ blk.contents (off + i) = .undef) :
+    ∃ m' v, LoadAt .char m (Cfg.chunkOf t) al p b off m' v ∧ MemInv ta m' f ∧ MemExt ta ta m m' ∧
+      Keeps m m' ∧ TRel ta m' t v (ofBytes t.width ws) := by
+  obtain ⟨m', v, m₂, hLV, hL', hI', hext, hk, hv⟩ := hI.loadV_wide_gen (chunk_ne_bool t) hp hL₁ hread hw hpk
+  exact ⟨m', v, hLV, hI', hext, hk, load_trel hL' hv⟩
 
 /-- **A flagged load** (`LoadAt`): whenever the source can make it, the
 flat machine reads the bytes at the pointer's target address, and the
@@ -360,16 +405,22 @@ theorem MemInv.loadAt (hI : MemInv ta m f) {t : Sty} {ch : LoadKind} {al : Nat} 
         TRel ta m' t v (ofBytes t.width ws) := by
   cases ch
   case fnPtr =>
-    obtain ⟨ws, hread, m', v, hL', hI', hext, hk, hv⟩ := hI.load (fnChunk_ne_bool t) hp hL
-    rw [fnChunk_size] at hread hv
-    refine ⟨ws, hread, m', v, hL', hI', hext, hk, ?_⟩
     cases t with
     | ptr =>
-      refine ⟨hv, fun i e => ?_, fun _ _ => rfl, ?_⟩
+      have hL : Mem.LoadV m .fnPtr al p b off m₀ v₀ := hL
+      obtain ⟨ws, hread, m', v, m₂, hLV, hL', hI', hext, hk, hv⟩ :=
+        hI.loadV_nonchar (c := .fnPtr) (by decide) (by intro s h; cases h) hp hL
+      refine ⟨ws, hread, m', v, hLV, hI', hext, hk, ⟨hv, fun i e => ?_, fun _ _ => rfl, ?_⟩⟩
       · subst e; rcases load_fn_val hL' with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
       · rcases load_fn_val hL' with ⟨_, h⟩ | ⟨_, h⟩ <;> subst h <;> trivial
-    | int w s' => exact load_trel (t := .int w s') hL' hv
-    | flt fm => cases fm <;> exact load_trel hL' hv
+    | int w s' =>
+      have hL : Mem.Load m (Cfg.chunkOf (.int w s')) al p b off m₀ v₀ := hL
+      obtain ⟨ws, hread, m', v, hL', hI', hext, hk, hv⟩ := hI.load (chunk_ne_bool _) hp hL
+      exact ⟨ws, hread, m', v, hL', hI', hext, hk, load_trel (t := .int w s') hL' hv⟩
+    | flt fm =>
+      have hL : Mem.Load m (Cfg.chunkOf (.flt fm)) al p b off m₀ v₀ := hL
+      obtain ⟨ws, hread, m', v, hL', hI', hext, hk, hv⟩ := hI.load (chunk_ne_bool _) hp hL
+      exact ⟨ws, hread, m', v, hL', hI', hext, hk, load_trel hL' hv⟩
   case plain =>
     obtain ⟨ws, hread, m', v, hL', hI', hext, hk, hv⟩ := hI.load (chunk_ne_bool t) hp hL
     exact ⟨ws, hread, m', v, hL', hI', hext, hk, load_trel hL' hv⟩
@@ -761,7 +812,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     (hW : Avoids ta m W wSel)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
-    {i : Instr} (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    {i : Instr} (hat : i.flatRefused = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
@@ -771,6 +822,22 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨xv, hx, hr⟩ := ev e he
     exact ⟨_, m, a.temps.set x xv, f, by simp [Cfg.FAct.instr, Cfg.FAct.eval, hx], .set he, hI,
       MemExt.refl _ _, Keeps.refl _, hρ.set x hr⟩
+  | @exposeFrags p _ pp b off _ blk _ n hp hn hb hal ho hsz _ =>
+    -- The flat machine changes nothing; the source exposes the fragments
+    -- at their target addresses (`MemInv.exposeFrags_exists`).
+    have hwf : ∀ q j, (.frag q j : AByte) ∈ Mem.getBytes blk off n → ∃ t, PtrTgt ta m q t := by
+      intro q j hq
+      obtain ⟨i, hi, he⟩ := List.getElem_of_mem hq
+      have hi' : i < n := by simpa [Mem.getBytes] using hi
+      obtain ⟨a₀, hta, -⟩ := hI.placed b blk hb
+      obtain ⟨w, -, hrel⟩ := hI.contents b blk a₀ (off + i) hb hal ho hta (by omega)
+      have : (Mem.getBytes blk off n)[i] = blk.contents (off + i) := by simp [Mem.getBytes]
+      rw [← this, he] at hrel
+      obtain ⟨-, t, ht, -⟩ := hrel
+      exact ⟨t, ht⟩
+    obtain ⟨m', hE, hI', hg', -⟩ := hI.exposeFrags_exists _ hwf
+    exact ⟨ρ, m', a.temps, f, by simp [Cfg.FAct.instr], .exposeFrags hp hn hb hal ho hsz hE, hI',
+      hg'.memExt ta, Keeps.ofGrow hg', hρ.ext (hg'.memExt ta)⟩
   | @load t x p al ch _ q b off m' v hp hL hnv =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
@@ -781,8 +848,12 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       · exact hI.load_loc htt hL
       · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
         exact hI.load_loc htt hL₁
-      · have := hI.load_loc htt hL
-        rwa [fnChunk_size] at this
+      · cases t with
+        | ptr =>
+          obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad (show Mem.LoadV m .fnPtr _ _ _ _ _ _ from hL)
+          exact hI.load_loc (c := .fnPtr) htt hL₁
+        | int w s => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.int w s)) _ _ _ _ _ _ from hL)
+        | flt fm => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.flt fm)) _ _ _ _ _ _ from hL)
     obtain ⟨ws, hread, m'', v', hL', hI', hext, hk, hv⟩ := hI.loadAt htt hL
     have htouch := hR.touches hb hal ho rfl hta hoff
     have hvt := hV.touches hb hal ho hta hoff hnv
@@ -1090,7 +1161,10 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     rfl
   -- The atomic operations: excluded (`hat`, from `ProgOk.static`) until
   -- docs/design/ATOMICS.md's PR A2.
-  | aload | astore | armw | afence => simp [Instr.isAtomic] at hat
+  | aload | astore | armw | afence => simp [Instr.flatRefused, Instr.isAtomic] at hat
+  -- The varargs builtins: excluded (`hat`, from `ProgOk.static`) until
+  -- varargs-defs PR 1b-ii.
+  | vaStart | vaEnd => simp [Instr.flatRefused, Instr.isAtomic, Instr.isVa] at hat
 
 /-! ### Volatile accesses (volatile part (c)) -/
 
@@ -1160,8 +1234,12 @@ theorem vol_instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.
       · exact hI.load_loc htt hL
       · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
         exact hI.load_loc htt hL₁
-      · have := hI.load_loc htt hL
-        rwa [fnChunk_size] at this
+      · cases t with
+        | ptr =>
+          obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad (show Mem.LoadV m .fnPtr _ _ _ _ _ _ from hL)
+          exact hI.load_loc (c := .fnPtr) htt hL₁
+        | int w s => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.int w s)) _ _ _ _ _ _ from hL)
+        | flt fm => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.flt fm)) _ _ _ _ _ _ from hL)
     obtain ⟨ws, hread, m'', v', hL', hI', hext, hk, hv⟩ := hI.loadAt htt hL
     have htouch := hR.touches hb hal ho rfl hta hoff
     obtain ⟨blk', hb', -, -, hal', -⟩ := hk.kept b blk hb

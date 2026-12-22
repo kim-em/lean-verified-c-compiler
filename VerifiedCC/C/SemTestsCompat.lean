@@ -37,7 +37,10 @@ Enumerated types across units are tested in `SemTestsSmallGaps.lean`
 * a refusal: an old-style definition with an `_Atomic short` parameter
   does not link with a prototype, though the types are compatible
   (`knr_atomic_unlinkable`, `Linked.WF.knrProto`);
-* the same cases within one unit (`tyCompat`): `compat_same_unit`.
+* the same cases within one unit (`tyCompat`): `compat_same_unit`;
+* a call with no argument through `int f();`: `compat_unproto_noarg`
+  (compatible with `int f(int)` and undefined at the call, not
+  compatible with `int f(int, ...)`).
 -/
 
 namespace VerifiedCC.C.SemTestsCompat
@@ -377,5 +380,19 @@ theorem compat_same_unit :
       funCompat (.mk intTy [.mk (.atomic (.int .short) 2 2) {} none] false true) (.mk intTy [] false false) = false ∧
       funCompat (.mk intTy [.mk atomicInt {} none] false true) (.mk intTy [] false false) = true := by
   decide
+
+/-- **A call with no argument through `int f();` of a definition with a
+parameter** (C17 6.5.2.2p6): `int f()` is compatible with `int f(int)`
+(6.7.6.3p15), so such units link, but the call has no
+`CallStep.internal` (no `ArgsOK` for no argument against one
+parameter, variadic or not) and is undefined (`Step.callUB`). A
+variadic `int f(int, ...)` is not compatible with `int f()` in either
+order (6.7.6.3p15), so those units do not link. -/
+theorem compat_unproto_noarg :
+    funCompat (.mk intTy [] false false) (.mk intTy [.mk (.int .int) {} none] false true) = true ∧
+      funCompat (.mk intTy [] false false) (.mk intTy [.mk (.int .int) {} none] true true) = false ∧
+      funCompat (.mk intTy [.mk (.int .int) {} none] true true) (.mk intTy [] false false) = false ∧
+      ∀ T compat exc v, ¬ ArgsOK T compat exc v [] [.int .int] [] := by
+  refine ⟨by decide, by decide, by decide, fun _ _ _ _ h => nomatch h⟩
 
 end VerifiedCC.C.SemTestsCompat

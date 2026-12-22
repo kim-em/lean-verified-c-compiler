@@ -735,6 +735,7 @@ forced `p` unbound). -/
 theorem atom : AtomR ctxP Gp L ap where
   T := rfl
   LT := rfl
+  va := rfl
   slot x s h := by
     simp only [ctxP] at h
     split at h
@@ -835,7 +836,7 @@ theorem wf_nil : (srcL ([] : List Program)).WF := by
   constructor <;> first | (simp [syms_nil]; done) | decide
 
 example (a : Act) : VolAccAt (srcL []) a (.val .void []) memN :=
-  volAccAt_of (fl := false) wf_nil (fun b blk _ hb _ => .inl (memN_noVol b blk hb))
+  volAccAt_of (fl := false) (vo := false) wf_nil (fun b blk _ hb _ => .inl (memN_noVol b blk hb))
     (fun b s h => by simp [syms_nil] at h) (fun b blk hb ⟨j, k, hv⟩ => absurd hv (memN_noVol b blk hb j k))
     (fun _ b _ blk hb j k => memN_noVol b blk hb j k) trivial trivial (.inr (.inr (.inr ⟨[], rfl⟩)))
 
