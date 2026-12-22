@@ -1499,8 +1499,11 @@ open VerifiedCC.C.SemTestsStructAbi (eComp)
 char c;`, with `enum E` an incomplete entry, `enumE`), bytes 5 to 7
 padding, though with its enumerated member of no size it has no layout
 here (`LaidOut`): a structure whose layout the model does not compute
-(#1294 round 6 P3-1). Since E1b, a structure whose members are complete
-is laid out, so the example takes an incomplete entry. -/
+(#1294 round 6 P3-1). Since E1b no valid C17 structure lacks a layout:
+`layoutSize` sizes every complete member type, an enumerated one as its
+compatible integer type. So the example takes an incomplete entry, which
+a valid program cannot have as a member (C17 6.7.2.1p3); it pins the
+semantics' no-layout path, not a C17 program. -/
 def eQ : QualType := .mk (.composite 11) {} none
 
 /-- `int f(struct e)`. -/
