@@ -4266,8 +4266,10 @@ need no promotion, 6.5.2.2p6). C makes the call undefined unless it
 reaches a definition, or the environment's function, whose type is
 compatible with the call's (6.5.2.2p9) and whose parameters the
 arguments agree with (6.5.2.2p6, `C.ArgsOK`): as many of them, each of a
-compatible type, or, for an old-style definition, a pointer to a
-character type or `void` for another (`C.ArgExc`). Each such parameter
+compatible type, or, for a definition whose type has no prototype
+(including after composition with a visible declaration, 6.2.7p3-p4;
+the model's `knr` flag), a pointer to a character type or `void` for
+another (`C.ArgExc`). Each such parameter
 is a pointer to an object type or to `void`, so the call's signature
 (`callType`, the arguments' types) is the definition's. An integer
 argument is refused (a completeness limit): for an old-style
@@ -4337,7 +4339,7 @@ whose callee is not a named function (through a pointer to a function
 type without one, fn-ptr F3e) that `unprotoIndirectOk` does not take:
 the tracker credits it to function pointers. -/
 def unprotoIndirectMsg : String :=
-  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void: an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e)"
+  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void: an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e)"
 
 /-- The general refusal of `checkUnprotoCall`. -/
 def unprotoMsg : String :=
@@ -5954,18 +5956,36 @@ def compDesc (cs : Array Composite) (c : Nat) : String :=
     name ++ at_
   | none => "a structure or union"
 
+/-- The function type a call through a pointer to a function type
+without a prototype is made at (`callType`: its arguments' types), when
+it names an entry satisfying `bad`, as the type of a pointer to it, with
+the call's position. The callee's type names none of the arguments'
+entries, so without this the definition the call reaches, entered at its
+own parameter types (`unprotoCallOk`), could be one naming an entry's
+twin, as for a call through a converted pointer. A direct call is
+checked at the callee's declaration (`twinHits`, `calleeDirect`). -/
+def callTwin? (bad : Nat → Bool) (loc : SrcPos) : ExprNode → Option (SrcPos × String × QualType)
+  | .call f args fty _ =>
+    if fty.prototyped || calleeDirect f then none else
+    let q : QualType := .mk (.pointer (.mk (.function (callType fty args)) {} none)) {} none
+    (QualType.fnTwin? bad false q).map fun _ =>
+      (loc, "a call through a pointer to a function type without a prototype, made at its arguments' types,", q)
+  | _ => none
+
 mutual
 /-- The first subexpression whose type holds a function type naming an
-entry satisfying `bad` (`QualType.fnTwin?`), with its position and type;
-not a direct call's callee (`calleeDirect`), whose type is the
-declaration's. Compound literals and statement expressions are refused
-by `checkExpr`. -/
-def Expr.twin? (bad : Nat → Bool) : Expr → Option (SrcPos × QualType)
+entry satisfying `bad` (`QualType.fnTwin?`), with its position and type,
+or, for a call through a pointer to a function type without a
+prototype, whose arguments' types name one (`callTwin?`); not a direct
+call's callee (`calleeDirect`), whose type is the declaration's.
+Compound literals and statement expressions are refused by
+`checkExpr`. -/
+def Expr.twin? (bad : Nat → Bool) : Expr → Option (SrcPos × String × QualType)
   | .mk n ty _ loc =>
-    ((QualType.fnTwin? bad false ty).map fun _ => (loc, ty)) <|> ExprNode.twin? bad n
+    ((QualType.fnTwin? bad false ty).map fun _ => (loc, "an expression", ty)) <|> callTwin? bad loc n <|> ExprNode.twin? bad n
   termination_by structural x => x
 
-def ExprNode.twin? (bad : Nat → Bool) : ExprNode → Option (SrcPos × QualType)
+def ExprNode.twin? (bad : Nat → Bool) : ExprNode → Option (SrcPos × String × QualType)
   | .call f args _ _ => (if calleeDirect f then none else Expr.twin? bad f) <|> Expr.listTwin? bad args.toList
   | .builtin _ args _ _ => Expr.listTwin? bad args.toList
   | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
@@ -5984,7 +6004,7 @@ def ExprNode.twin? (bad : Nat → Bool) : ExprNode → Option (SrcPos × QualTyp
   | .labelAddr .. => none
   termination_by structural x => x
 
-def Expr.listTwin? (bad : Nat → Bool) : List Expr → Option (SrcPos × QualType)
+def Expr.listTwin? (bad : Nat → Bool) : List Expr → Option (SrcPos × String × QualType)
   | [] => none
   | e :: es => Expr.twin? bad e <|> Expr.listTwin? bad es
   termination_by structural x => x
@@ -6009,7 +6029,7 @@ def siteHit (bad : Nat → Bool) (loc : SrcPos) (what : String) (q : QualType) :
 subexpression. -/
 def twinFull (bad : Nat → Bool) (e : Expr) : Array TwinHit :=
   match Expr.twin? bad e with
-  | some (loc, q) => siteHit bad loc "an expression" q
+  | some (loc, what, q) => siteHit bad loc what q
   | none => #[]
 
 mutual
@@ -6270,11 +6290,15 @@ typed (`Typed.func`, at `defType`). The two are compatible (6.7.6.3p15),
 and compatible types of the slice's signatures agree on their slice
 types but for a function type without a prototype against one with
 (`void g(void (*)(int)); void g(void (*cb)()) { ... }`), whose slice
-types differ: such a definition is refused (a completeness limit). -/
+types differ: such a definition is refused (a completeness limit). A
+parameter whose declared type is neither a slice type nor a floating one
+(`volatile int`, an over-aligned typedef) is refused for that type by the
+parameter's own checks, and not here as well. -/
 def checkProtoParams (f : FunctionDecl) (b : FunctionBody) : Result :=
   if !f.type.prototyped then ok
   else if (b.params.toList.zip f.type.params).all (fun (pa, q) =>
-      QualType.slice? pa.var.type == QualType.slice? q && decide (QualType.flt? pa.var.type = QualType.flt? q)) then ok
+      (QualType.slice? pa.var.type == QualType.slice? q && decide (QualType.flt? pa.var.type = QualType.flt? q)) ||
+        ((QualType.slice? pa.var.type).isNone && (QualType.flt? pa.var.type).isNone)) then ok
   else reject "slice.function" f.loc
     s!"a parameter of the function '{f.name}' is declared with a type whose function types differ in having a prototype from those of the function's type (compatible, C17 6.7.6.3p15, but with different slice types), outside the slice (fn-ptr F3e)"
 

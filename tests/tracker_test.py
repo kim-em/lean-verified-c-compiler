@@ -758,6 +758,13 @@ check("classify: the twin refusal (slice.fnptr-twin, fn-ptr F3b-ii) is fn-ptr's"
           "semantics, which compares them as distinct types when this unit is the home of the function's "
           "definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision "
           "72; docs/C-SEMANTICS.md, the home of an external definition)") == ["fn-ptr"])
+check("classify: a prototyped definition's parameter differing in having a prototype (fn-ptr F3e's N2) is "
+      "fn-ptr; another slice.function refusal stays functions",
+      ca_("slice.function", "a parameter of the function 'g' is declared with a type whose function types differ "
+          "in having a prototype from those of the function's type (compatible, C17 6.7.6.3p15, but with different "
+          "slice types), outside the slice (fn-ptr F3e)") == ["fn-ptr"]
+      and ca_("slice.function", "the function 'f' has a parameter of type 'volatile int', outside the slice")
+      == ["functions"])
 check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
       "operand so converted, are gnu-ext",
       ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "

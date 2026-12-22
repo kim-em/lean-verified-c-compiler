@@ -227,6 +227,52 @@ theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : Str
 
 /-! ### The parameters -/
 
+theorem not_compat_agg {T : Target} {P : Program} {a t : CType} (hc : Compatible T P a t)
+    (ht : (Slice.CType.slice? t).isSome = true) (ha : (∃ e n, a = .array e n) ∨ ∃ c, a = .composite c) : False := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 ht
+  rcases ha with ⟨e, n, rfl⟩ | ⟨c, rfl⟩ <;> rcases Lower.ctype_slice hτ with ⟨k, -, rfl, -⟩ | ⟨q, τ', rfl, -⟩ <;>
+    cases hc <;> simp_all [CType.erase]
+
+/-- A parameter whose passed type is compatible with its prototype's, a
+type of the slice's signatures, and is its declared object type up to
+typedef names, has a declared type that is a slice type or a floating one
+(so `Slice.checkProtoParams` compares it with its prototype's). -/
+theorem param_sig {T : Target} {P : Program} {a : CType} {q v : QualType} (hc : Compatible T P a q.ty)
+    (hq : ParTy q) (he : a.erase = v.ty.erase) (hobj : ObjTy v) :
+    (Slice.QualType.slice? v).isSome = true ∨ (Slice.QualType.flt? v).isSome = true := by
+  unfold ParTy at hq
+  rcases Bool.or_eq_true_iff.1 hq with hq | hq
+  · rcases hobj with h | h | h
+    rotate_left 2
+    · exact .inr h
+    all_goals
+      refine .inl ?_
+      have hq' := Typed.sigTyOk_slice hq
+      obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hq'
+      obtain ⟨tq, qsq, wq, rfl, -, htq⟩ := Lower.slice_ty hτ
+      have htq' : (Slice.CType.slice? tq).isSome = true := by simp [htq]
+      obtain ⟨tv, qv, wv⟩ := v
+      simp only [QualType.ty] at he hc
+      cases tv
+      case array e len =>
+        refine (not_compat_agg hc htq' ?_).elim
+        cases a <;> first | exact .inl ⟨_, _, rfl⟩ | exact .inr ⟨_, rfl⟩ | simp [CType.erase] at he
+      case composite c =>
+        refine (not_compat_agg hc htq' ?_).elim
+        cases a <;> first | exact .inl ⟨_, _, rfl⟩ | exact .inr ⟨_, rfl⟩ | simp [CType.erase] at he
+      all_goals
+        first
+        | (simp [Slice.QualType.object?, Slice.QualType.compObject?] at h; done)
+        | simpa [Slice.QualType.object?, Slice.QualType.compObject?] using h
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hq
+    have hqt := (flt_parts hk).2.1
+    rw [hqt] at hc
+    have hae : a.erase = .float k := by cases hc with | same h => exact h
+    have hve : v.ty.erase = q.ty.erase := by rw [← he, hae, hqt]; rfl
+    refine .inr ?_
+    rw [flt_eq_of_erase hobj.fltTy (fun k' h => by rw [hqt] at h; cases h; exact hk) hve, hk]
+    rfl
+
 theorem map_eq_of_zip {α β γ : Type} {f : α → γ} {g : β → γ} :
     ∀ {l₁ : List α} {l₂ : List β}, l₁.length = l₂.length → (∀ x ∈ l₁.zip l₂, f x.1 = g x.2) → l₁.map f = l₂.map g
   | [], [], _, _ => rfl
@@ -329,8 +375,23 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       -- Its parameters' declared types have its type's slice types
       -- (`Slice.checkProtoParams`): compatible types (C17 6.7.6.3p15),
       -- which may differ in a nested function type's prototype (fn-ptr F3e).
-      have hz := Lower.SliceCheck.check_protoParamsAt (fl := true) hs hf hb hpro
-      have hlen := (hpar.1 hpro).1
+      have hz₀ := Lower.SliceCheck.check_protoParamsAt (fl := true) hs hf hb hpro
+      obtain ⟨hlen, hcompat⟩ := hpar.1 hpro
+      have hk : b.knr = false := by simpa [hpro] using hknr
+      -- Each declared type is a slice type or a floating one
+      -- (`param_sig`), so the check compared it with its prototype's.
+      have hz : ∀ x ∈ b.params.toList.zip f.type.params, Slice.QualType.slice? x.1.var.type = Slice.QualType.slice? x.2 ∧
+          Slice.QualType.flt? x.1.var.type = Slice.QualType.flt? x.2 := by
+        intro x hx
+        rcases hz₀ x hx with h | ⟨h1, h2⟩
+        · exact h
+        · have hpa := List.of_mem_zip hx
+          have he : x.1.incoming.ty.erase = x.1.var.type.ty.erase := by
+            have := (hpar.2 x.1 hpa.1).2; rw [hk] at this; exact this.1
+          rcases param_sig (hcompat x hx) (hsig.1 x.2 hpa.2) he
+            (hok x.1.var (List.mem_append_left _ (List.mem_map_of_mem hpa.1))).1 with h | h
+          · rw [h1] at h; cases h
+          · rw [h2] at h; cases h
       have hmap := map_eq_of_zip (f := fun pa : Param => Slice.QualType.slice? pa.var.type)
         (g := Slice.QualType.slice?) (by simpa using hlen) fun x hx => (hz x hx).1
       have hfmap := map_eq_of_zip (f := fun pa : Param => Slice.QualType.flt? pa.var.type)

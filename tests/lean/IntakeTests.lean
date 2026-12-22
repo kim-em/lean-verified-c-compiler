@@ -3910,8 +3910,10 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard ids? "int (*p)(int (*)()); int h(void) { return 0; }" == some []
 #guard anyMsg? "int (*p)(int (*)(float)); int h(void) { return 0; }" "has type 'float'" == some true
 -- Every parameter outside the slice is named, in either order.
-#guard anyMsg? "struct S; int (*p)(int (*)(int, ...), struct S *); int h(void) { return 0; }" "variadic" == some true
-#guard anyMsg? "struct S; int (*p)(struct S *, int (*)(int, ...)); int h(void) { return 0; }" "variadic" == some true
+#guard anyMsg? "int (*p)(int (*)(int, ...), float); int h(void) { return 0; }" "variadic" == some true
+#guard anyMsg? "int (*p)(int (*)(int, ...), float); int h(void) { return 0; }" "has type 'float'" == some true
+#guard anyMsg? "int (*p)(float, int (*)(int, ...)); int h(void) { return 0; }" "variadic" == some true
+#guard anyMsg? "int (*p)(float, int (*)(int, ...)); int h(void) { return 0; }" "has type 'float'" == some true
 -- A structure with a member of an unprototyped function pointer type is
 -- in the slice, and since fn-ptr F3e so is a use of the member.
 #guard ids? "struct S { int (*f)(); int n; }; int h(struct S *s) { return s->n; }" == some []
@@ -4032,6 +4034,13 @@ theorem fnptr_twin_expr :
 -- A cast to a function type naming a block-scope twin (fncast-blockstruct.c),
 -- with other members too.
 #guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ((void (*)(struct S *))f)(&t); }" == some ["slice.fnptr-twin"]
+-- A call through a pointer to a function type without a prototype
+-- (fn-ptr F3e, `callTwin?`) passing a block-scope twin: its type names
+-- no entry, the arguments' types do; with no twin, admitted.
+#guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S { long b; } t = {0}; void (*p)() = getp(); p(&t); }" == some ["slice.fnptr-twin"]
+#guard anyMsg? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S { long b; } t = {0}; void (*p)() = getp(); p(&t); }"
+  "a call through a pointer to a function type without a prototype, made at its arguments' types," == some true
+#guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S t = {0}; void (*p)() = getp(); p(&t); }" == some []
 -- Untagged twins: the converted pointer's type, an object's type.
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); int use(B *b) { return ((int (*)(B *))get)(b); }" == some ["slice.fnptr-twin"]
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); int use(B *b) { int (*g)(B *) = 0; (void)g; return 0; }" == some ["slice.fnptr-twin", "slice.fnptr-twin", "slice.fnptr-twin"]
@@ -4314,36 +4323,61 @@ theorem unproto_indirect_checked :
     [true, true, true, true, false, false, false, false, true] := by
   decide +kernel
 
+/-- **The twin walk of a call through `int (*)()`** (`Slice.callTwin?`):
+with a `struct S *` argument (entry 0), the call's type at its
+arguments (`callType`) names entry 0, which the callee's type does not;
+with entry 0 not twinned, nothing is found. -/
+theorem fnptr_twin_unproto_call :
+    ((Expr.twin? (fun c => c == 0) (.mk (.call pE #[argOf sPtrQ] unprotoTy false) intQ .rvalue (at_ "t.c"))).isSome,
+      (Expr.twin? (fun c => c == 1) (.mk (.call pE #[argOf sPtrQ] unprotoTy false) intQ .rvalue (at_ "t.c"))).isSome) =
+    (true, false) := by
+  decide +kernel
+
 /-- **A pointer to a function type without a prototype is a slice type**
 when the type lists no parameter (`T (*)()`), not when it lists some, as
-only an old-style definition's type does (`CType.slice?`; `fnSigWhy`'s
-reason). -/
+only an old-style definition's type does (`CType.slice?`, and
+`CType.vmSlice?` alike; `fnSigWhy`'s reason). -/
 theorem unproto_ptr_slice :
     ((QualType.slice? fpQ).isSome, (QualType.slice? fppQ).isSome,
-      (QualType.slice? (.mk (.pointer (.mk (.function (.mk intQ [intQ] false false)) {} none)) {} none)).isSome) =
-    (true, true, false) := by
+      (QualType.slice? (.mk (.pointer (.mk (.function (.mk intQ [intQ] false false)) {} none)) {} none)).isSome,
+      (QualType.vmSlice? fpQ).isSome,
+      (QualType.vmSlice? (.mk (.pointer (.mk (.function (.mk intQ [intQ] false false)) {} none)) {} none)).isSome) =
+    (true, true, false, true, false) := by
   decide +kernel
 
 #guard ((fnSigWhy 4 (.mk intQ [intQ] false false)).splitOn "without a prototype that lists").length > 1
 #guard ((fnSigWhy 4 unprotoTy).splitOn "without a prototype").length == 1
 
-/-- `void g(void (*)(int));` then `void g(cb) { }` with `cb` declared
-with the parameter type `q`: the function's type is the prototyped one. -/
+/-- `void g(void (*)(int));` then `void g(q cb) { }`, a definition with
+a prototype whose parameter `cb` is declared with the type `q`: the
+function's type is the prototyped one. -/
 private def mergedFn (q : QualType) : FunctionDecl :=
   let fpi : QualType := .mk (.pointer (.mk (.function (.mk (.mk .void {} none) [intQ] false true)) {} none)) {} none
   { mkFn "g" "t.c" .external [] #[] ret0 with
     type := .mk (.mk .void {} none) [fpi] false true,
     body := some { params := #[knrParam "cb" q], locals := #[], knr := false, body := ret0 } }
 
+/-- `void (*)()`. -/
+private def vfpQ : QualType :=
+  .mk (.pointer (.mk (.function (.mk (.mk .void {} none) [] false false)) {} none)) {} none
+
 /-- **A definition whose parameter's type differs in having a prototype
 from its function type's** (`void g(void (*)(int)); void g(void (*cb)())
 { }`: compatible, C17 6.7.6.3p15, with different slice types) is refused
 (`Slice.checkProtoParams`); with the same parameter type it is not. -/
 theorem unproto_param_merge_checked :
-    (idsOf (checkProtoParams (mergedFn fpQ) ((mergedFn fpQ).body.getD default)).rejections,
+    (idsOf (checkProtoParams (mergedFn vfpQ) ((mergedFn vfpQ).body.getD default)).rejections,
       idsOf (checkProtoParams (mergedFn (mergedFn fpQ).type.params.head!) ((mergedFn (mergedFn fpQ).type.params.head!).body.getD default)).rejections) =
     (["slice.function"], []) := by
   decide +kernel
+
+-- A parameter declared with a type outside the slice for another reason
+-- (a qualifier, an attribute) is refused by its own checks, not as
+-- differing in having a prototype (`checkProtoParams`).
+#guard anyMsg? "void f(volatile int p) { (void)p; }" "differ in having a prototype" == some false
+#guard anyMsg? "void f(volatile double p) { (void)p; }" "differ in having a prototype" == some false
+#guard anyMsg? "typedef int A __attribute__((aligned(8))); void f(A p) { (void)p; }" "differ in having a prototype" == some false
+#guard anyMsg? "void g(void (*)(int)); void g(void (*cb)()) { (void)cb; }" "differ in having a prototype" == some true
 
 /-- `static int g(a) float a; { return 0; }`, `a` passed as a `double`. -/
 private def knrFltFn : FunctionDecl :=

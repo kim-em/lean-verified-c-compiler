@@ -3,8 +3,9 @@
    which the unit calls through a pointer to a function type without a
    prototype with a `void *` argument and with a `char *` one, and a
    prototyped one it calls the same way with `int *` arguments, each
-   reached through a function returning a pointer to it. */
-static int ext_klen(s) char *s; { int n = 0; while (s[n]) n++; return n; }
-static long ext_diff(int *a, int *b) { return a - b; }
+   reached through a function returning a pointer to it (and called
+   directly by the unit, which declares both). */
+int ext_klen(s) char *s; { int n = 0; while (s[n]) n++; return n; }
+long ext_diff(int *a, int *b) { return a - b; }
 int (*ext_klen_ptr(void))(char *s) { return ext_klen; }
 long (*ext_diff_ptr(void))(int *a, int *b) { return ext_diff; }

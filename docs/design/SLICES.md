@@ -1748,7 +1748,8 @@ signature check holds (`Proof.Lower.call_sig_ptr`,
 
 * integer, floating and function pointer arguments are refused. C17
   6.5.2.2p6 defines a call that passes an `int` for an old-style
-  definition's `unsigned int`, and the IR's signatures record
+  definition's `unsigned int`, and the reverse, when the value is
+  representable in both types, and the IR's signatures record
   signedness, so lifting this means relaxing that comparison (#1341);
 * a prototyped definition whose parameter's declared type differs from
   its function type's in a nested function type's prototype (`void
@@ -1758,8 +1759,9 @@ signature check holds (`Proof.Lower.call_sig_ptr`,
 
 Quake's net_main.c keeps its poll procedures as `void (*procedure)()`.
 Its call `pp->procedure(pp->arg)` to a procedure defined `(void)` is
-undefined (6.5.2.2p6), and the semantics makes it go `wrong`
-(`SemTestsFnPtr.extra_arg_not_ok`). Fixtures:
+undefined (6.5.2.2p6): C's argument check refuses it
+(`SemTestsFnPtr.extra_arg_not_ok`), so no call step makes it and it
+goes `wrong` (`Step.callUB`). Fixtures:
 `tests/intake/accept/fnptr-unproto.c` (with its foreign component) and
 `tests/intake/reject/fnptr-unproto-*.c`; IntakeTests
 `unproto_indirect_checked`, `unproto_ptr_slice` and

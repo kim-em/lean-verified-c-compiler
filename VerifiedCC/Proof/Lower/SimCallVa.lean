@@ -394,10 +394,13 @@ theorem callDefOK_va {d : FunctionDecl} {fty : FunType} {cargs : Array Expr} (h 
   · have := VerifiedCC.Proof.Common.funCompat_variadic hc (by simp) (by simp)
     simp [hv] at this
 
-/-- **A call into a variadic definition is into one with a prototype**,
-whichever way the call reaches it (`Slice.CallDefOK`, through a
-prototype into an old-style one, or without one through a pointer): a variadic definition `Typed.func`
-accepts has one (`Typed.func_variadicProto`). -/
+/-- **A call into a variadic definition is into one with a prototype**:
+every variadic definition `Typed.func` accepts has one
+(`Typed.func_variadicProto`), whichever of the intake's call shapes
+(`Slice.CallDefOK`, through a prototype into an old-style one, or
+without one through a pointer) is assumed; a call without a prototype
+into it is then excluded by the compatibility argument that follows
+(C17 6.5.2.2p6, 6.7.6.3p15). -/
 theorem callTarget_va {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
     {cargs : Array Expr}
     (h : Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true) ∨

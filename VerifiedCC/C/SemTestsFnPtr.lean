@@ -562,8 +562,10 @@ passes one argument to a function defined with none, which 6.5.2.2p6
 makes undefined. C's check of a call's arguments (`ArgsOK`) refuses it,
 so no call step makes it (`CallStep.internal`, `CallStep.external`) and
 it goes `wrong` (`Step.callUB`). A pointer argument that a parameter of
-the same type takes, or (to an old-style definition) a `char *` for a
-`void *`, is defined: `ArgsOK` takes it. -/
+the same type takes, or (to an old-style definition) a `void *` argument
+for a `char *` parameter, meets the argument check: `ArgsOK` takes it,
+so such a call is defined when the rest of it is (the callee's type
+compatible with the call's, 6.5.2.2p9). -/
 
 /-- `void ()`, a function type without a prototype. -/
 def voidUnproto : FunType := .mk (.mk .void {} none) [] false false

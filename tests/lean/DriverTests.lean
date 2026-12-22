@@ -3064,6 +3064,14 @@ theorem link_twins : True := by
   run_tac do expectEq (links? [← linkUnit "twin-plain-a", ← linkUnit "twin-call"]) (some false)
   run_tac do expectEq (links? [← linkUnit "twin-get",
     "struct S { int a; }; int (*get_f(void))(void); int g(struct S *s) { return ((int (*)(struct S *))get_f())(s); }"]) (some true)
+  -- A call through a pointer to a function type without a prototype
+  -- (fn-ptr F3e), whose arguments' types (`Slice.callType`) name the
+  -- unit's twin while the callee's type names none: refused; the same
+  -- call with twin-get.c's own `struct S`, linked.
+  run_tac do expectEq (links? [← linkUnit "twin-get",
+    "struct S { long b; }; int (*get_f(void))(void); int g(void) { struct S s = { 0 }; return ((int (*)())get_f())(&s); }"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "twin-get",
+    "struct S { int a; }; int (*get_f(void))(void); int g(void) { struct S s = { 0 }; return ((int (*)())get_f())(&s); }"]) (some true)
   run_tac expectEq (links? ["typedef struct { int n; char d[]; } A; A *pa; int ga(void) { return pa != 0; }",
     "typedef struct { int n; char d[8]; } B; B b = { 1 }; int ga(void); int gb(void) { return b.n + ga(); }"]) (some true)
   -- Untagged twins of other member types (`ldiv_t`- and `lldiv_t`-shaped);
