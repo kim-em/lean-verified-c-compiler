@@ -476,7 +476,10 @@ inductive LinkError where
   review). -/
   | modifier (base : Nat) (m : SymModifier) (name : Label)
   /-- An object one of our units may modify (`Component.writable`)
-  overlaps the `.rodata` hull (`Linked.toImage`), by the larger of its
+  overlaps the span of the `.rodata` pieces (`Linked.hull`, from the
+  first piece to the end of the last; with the pieces in address order,
+  `wfErrors`, it holds each object's read-only `.rodata` range of the
+  image, `Linked.hulls`, `Linked.toImage`), by the larger of its
   size and its selected symbol's (`Linked.writableSize`, so a
   non-defining `int a[];` of size 0 counts its definition's bytes):
   for instance a non-`const` declaration (C17 6.7.3p7 (N1570's p6),

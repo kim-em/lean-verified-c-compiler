@@ -38,8 +38,8 @@ theorem visible_of_ours {p : Link.Piece} (hp : p ∈ L.pieces) (hpf : p.foreign 
     h1, h2⟩
 
 /-- **`LinkGaps.symsCovered`**: our objects and functions lie in our
-pieces, a declared foreign object, or one only the image sizes (the
-layout's `ext`, #1207), in its symbol's extent (`declsFit`, `objsFit`,
+pieces, a declared foreign object, or the effective extent of one
+declared `T a[];` (the layout's `ext`, #1207), in its symbol's extent (`declsFit`, `objsFit`,
 `effObj_row`), a declared foreign function (one byte) in a foreign `.text`
 piece, so in the code. -/
 theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)

@@ -1025,12 +1025,21 @@ theorem writable_foreign_rodata_relro_rejected :
     errors (link [unitW [("table", 4)], { libcRO with relro := [(0x402100, 0x402104)] }] envRetL) = [.readOnlyObject "table"] := by
   decide +kernel
 
+/-- A foreign `.rodata` piece defining the object `table` (4 bytes),
+below our unit's `.rodata`: `table` starts the `.rodata` hull. -/
+def libcROLow : Component :=
+  { libc with
+    pieces := libc.pieces ++ [opaquePiece .rodata 0x401ff0 4 [("table", 0)]]
+    defs := libc.defs ++ [{ name := "table", func := false, size := 4 }] }
+
 /-- **A non-defining `int table[];` of ours (size 0) is checked by its
 definition's extent** (`Linked.writableSize`, issue #1207): a foreign
 `.rodata` definition of it does not link (a foreign `.data` one does,
-`relro_over_inc_writable_dropped`). -/
+`relro_over_inc_writable_dropped`). `table` starts the `.rodata` hull, so
+the extent `[a, a + 0)` would end at the hull's start and pass; its
+definition's 4 bytes overlap the hull. -/
 theorem writable_inc_foreign_rodata_rejected :
-    errors (link [unitW [("table", 0)], libcRO] envRetL) = [.readOnlyObject "table"] := by
+    errors (link [unitW [("table", 0)], libcROLow] envRetL) = [.readOnlyObject "table"] := by
   decide +kernel
 
 /-- A foreign component's entries are not checked (they are no units of

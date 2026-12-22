@@ -3599,11 +3599,19 @@ MUTATIONS += [
     dict(id="link-e6-readonly-object",
          what="link: an object our unit may modify may overlap the read-only data",
          file=LINK,
-         hunks=[("        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none\n"
+         hunks=[("        if a.toBitVec.toNat + L.writableSize l n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none\n"
                  "        else some (LinkError.readOnlyObject l)\n      | none => none\n  let errs := multi ++ undef ++ notLabel ++ noArity",
                  "        if True then none\n"
                  "        else some (LinkError.readOnlyObject l)\n      | none => none\n  let errs := multi ++ undef ++ notLabel ++ noArity")],
          test=(LINKTESTS, "writable_in_rodata_rejected")),
+    dict(id="link-e6-readonly-inc",
+         what="link: a writable entry's extent is its own size, not its selected symbol's (#1207)",
+         file=LINK,
+         hunks=[("        if a.toBitVec.toNat + L.writableSize l n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none\n"
+                 "        else some (LinkError.readOnlyObject l)\n      | none => none\n  let errs := multi ++ undef ++ notLabel ++ noArity",
+                 "        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none\n"
+                 "        else some (LinkError.readOnlyObject l)\n      | none => none\n  let errs := multi ++ undef ++ notLabel ++ noArity")],
+         test=(LINKTESTS, "writable_inc_foreign_rodata_rejected")),
 ]
 
 

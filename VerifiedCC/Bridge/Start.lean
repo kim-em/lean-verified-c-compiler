@@ -74,7 +74,7 @@ structure StartBlock (gs : List IR.Cfg.Unit) (FL : FlatLayout) (s : C.Sym) (blk 
   born : blk.born = 0
   died : blk.died = none
   /-- Its size is the symbol's size in the layout's list (`FlatLayout.syms`:
-  the units' sizes, or for an object only the image sizes, the layout's
+  the units' sizes, or for an object declared `T a[];`, its effective
   extent, `FlatLayout.ext`). -/
   size : (s, blk.size) ∈ FL.syms gs
   pos : 0 < blk.size
@@ -94,7 +94,7 @@ structure StartBlock (gs : List IR.Cfg.Unit) (FL : FlatLayout) (s : C.Sym) (blk 
   `const` at every bit) is no initialised read-only object of the units,
   and some object of the units for its symbol is not read-only (so its
   bytes lie in a writable section): one with an initialiser, of
-  positive size, or, for an object only the image sizes, of the layout's
+  positive size, or, for an object declared `T a[];`, with an effective
   extent (`FlatLayout.ext`). -/
   writable : wSel blk = true →
     (∀ u g y, gs[u]? = some g → y ∈ g.globals → y.init.isSome → symOfRef u y.name = s → y.readOnly = false) ∧

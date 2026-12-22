@@ -123,10 +123,12 @@ structure FlatLayout where
   source in `Mx` included (`Mx.vexec`); the volatile access itself is
   not. -/
   vols : List (Nat × Nat)
-  /-- The extents the units do not give: each object every unit declares
-  as an array of unknown length (`T a[];`, a lowered declaration of size
-  0, which has no entry in `symsOf`), with the size of the object
-  symbol the link selects for it (`Target.Open.effObjs`, issue #1207). -/
+  /-- The extents of the objects some unit declares, and uses, as an
+  array of unknown length (`T a[];`, a lowered declaration of size 0,
+  which has no entry in `symsOf`), each with its effective extent
+  (`Target.Open.effObjs`, issue #1207): the size another declaration
+  gives it (a used `int a[];` beside another unit's `int a[3];` has 12),
+  else the size of the object symbol the link selects for it. -/
   ext : List (C.Sym × Nat) := []
 
 /-- The byte at `x` lies in one of the layout's volatile ranges
@@ -157,7 +159,7 @@ def symsOf (gs : List Cfg.Unit) : List (C.Sym × Nat) :=
   gs.zipIdx.flatMap fun (g, u) => unitSymSizes u g
 
 /-- Every extent the layout knows: the units' symbols (`symsOf`) and the
-extents of the objects only the image sizes (`FlatLayout.ext`). -/
+effective extents of the objects declared `T a[];` (`FlatLayout.ext`). -/
 def FlatLayout.syms (FL : FlatLayout) (gs : List Cfg.Unit) : List (C.Sym × Nat) :=
   symsOf gs ++ FL.ext
 
@@ -318,7 +320,8 @@ theorem FrameLayout.WF.slot8 {fl : FrameLayout} {f : Cfg.Func} (h : fl.WF f) :
   wrapping, outside the stack and the 16 bytes below it;
 * distinct symbols have disjoint ranges, and one symbol has one size;
 * these speak of every extent the layout knows (`FlatLayout.syms`: the
-  units' symbols, and the extents only the image gives, `FlatLayout.ext`);
+  units' symbols, and the effective extents of the objects declared
+  `T a[];`, `FlatLayout.ext`);
 * every volatile byte (`FlatLayout.vols`) lies in a symbol's extent.
 
 The units' own facts that the layout relies on (slots of positive size,
