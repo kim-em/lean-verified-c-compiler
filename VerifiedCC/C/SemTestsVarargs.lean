@@ -1864,8 +1864,10 @@ layout (`vaLayout`), and an otherwise valid call to a definition in the
 linked units passing one is outside the domain (`VaCallOut`'s type-only
 clause, `call_va_enum_out`). `va_arg(ap, enum E)` is outside the slice
 (`NodeInSlice`). The two layouts read no enum table (`#[]`) on this
-ground. (A source argument of enumerated type is first promoted, C17
-6.5.2.2p7; the intake refuses that promotion today, enum-variadic-arg.c.) -/
+ground. (The pinned frontend converts a source argument of enumerated
+type to the integer kind it computes for the default argument
+promotions, C17 6.5.2.2p7 and 6.3.1.1p2, and the intake refuses that
+conversion today, enum-variadic-arg.c.) -/
 theorem enum_va_paths (es : Array EnumInfo) (id u gp fo o : Nat) (v : Val) :
     vaClass T (.enum id) = none ∧ vaLayout T gp fo o (vaArgsOf u [.enum id] [v]) = none ∧
       ¬ NodeInSlice T es (.vaArg apE) (.mk (.enum id) {} none) :=
@@ -2344,9 +2346,10 @@ theorem call_va_nullptr_out :
 
 
 /-- **So is an argument of enumerated type** (`enum_va_paths`): `f(1, x)`
-with `x` of type `enum E` (entry 0) passed as is, its value an `int`.
-The call is otherwise valid (its named parameter binds), so it is
-outside the domain by the type alone, not undefined. -/
+with `x` of type `enum E` (entry 0) passed as is, its value an `int`, to
+the synthetic definition `fdV`. The callee is compatible and its named
+parameter binds, so the call is outside the domain by the argument's
+type alone, not undefined. -/
 theorem call_va_enum_out :
     VaCallOut LV 0 mF #[exI (.intConst 1), .mk (.intConst 0) (.mk (.enum 0) {} none) .rvalue default] fV
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 0) []] :=
