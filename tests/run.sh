@@ -7865,13 +7865,21 @@ rm -r "$lscr"
 # these bytes.
 if ! (cd "$root" && lake --no-build build StdioRenderFixtureTests > "$out/stdio-render-lake.log" 2>&1); then
   fail "libc: StdioRenderFixtureTests is not built on the current fixtures (lake --no-build build StdioRenderFixtureTests fails); run lake build"
-elif gcc -O0 -w -o "$out/stdio-render" "$root/tests/lean/stdio-render.c" > "$out/stdio-render-cc.log" 2>&1 \
-   && "$out/stdio-render" > "$out/stdio-render.bin" 2> "$out/stdio-render.err" \
-   && od -An -v -tx1 "$out/stdio-render.bin" | tr -d ' \n' > "$out/stdio-render.hex" \
-   && tr -d '\n' < "$root/tests/lean/stdio-render.out" > "$out/stdio-render.want" \
-   && cmp -s "$out/stdio-render.hex" "$out/stdio-render.want"; then
-  pass "libc: printf's rendering (Libc.Fmt.render) is glibc's on tests/lean/StdioRender.lean's cases"
-else fail "libc: printf's rendering differs from glibc's, or the program did not build or run: $(tail -3 "$out/stdio-render-cc.log") $(cmp "$out/stdio-render.hex" "$out/stdio-render.want" 2>&1 | head -1)"; fi
+elif ! gcc -O0 -w -o "$out/stdio-render" "$root/tests/lean/stdio-render.c" > "$out/stdio-render-cc.log" 2>&1; then
+  fail "libc: tests/lean/stdio-render.c does not build with gcc: $(tail -3 "$out/stdio-render-cc.log")"
+elif ! "$out/stdio-render" > "$out/stdio-render.bin" 2> "$out/stdio-render.err"; then
+  fail "libc: the stdio-render program exits with a failure: $(tail -3 "$out/stdio-render.err")"
+elif ! { od -An -v -tx1 "$out/stdio-render.bin" | tr -d ' \n' > "$out/stdio-render.hex"; } \
+     || ! tr -d '\n' < "$root/tests/lean/stdio-render.out" > "$out/stdio-render.want"; then
+  fail "libc: cannot put the stdio-render output or tests/lean/stdio-render.out in hexadecimal to compare"
+else
+  cmp -s "$out/stdio-render.hex" "$out/stdio-render.want"; crc=$?
+  if [ "$crc" -eq 0 ]; then
+    pass "libc: printf's rendering (Libc.Fmt.render) is glibc's on tests/lean/StdioRender.lean's cases"
+  elif [ "$crc" -eq 1 ]; then
+    fail "libc: printf's rendering differs from glibc's: $(cmp "$out/stdio-render.hex" "$out/stdio-render.want" 2>&1 | head -1)"
+  else fail "libc: cannot compare the stdio-render output with tests/lean/stdio-render.out (cmp exit $crc)"; fi
+fi
 fi # libc
 
 if area link-image; then
