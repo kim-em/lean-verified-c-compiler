@@ -940,18 +940,18 @@ tree on a cache hit just as after a download.
 `bench/results/` holds one matched set of results files (our own
 measurements, not third-party material), written by `bench/run-all.sh`
 (*Re-running the results set*) on the shared development host, not the
-pinned machine. It was taken on 2026-12-22 between 12:11 and 13:14 AEDT,
-under protocol version 5, at commit `db0f5e252` (clean). The host is an
+pinned machine. It was taken on 2026-12-22 between 17:28 and 18:29 AEDT,
+under protocol version 5, at commit `29d2c3a78` (clean). The host is an
 AMD EPYC 9R14 with 192 CPUs, Amazon Linux 2023.12.20261219 and kernel
 `6.12.120-145.220`. Every run was pinned to CPU 8 under the memory cap.
 The host was shared with other work: the one-minute load average was
-between 61 and 109 at each configuration's start and end. Each file
+between 45 and 135 at each configuration's start and end. Each file
 records the host (`host.note`), so the tracker marks every ratio from
 the set † and says where it was measured, and `compare.py --targets`
-gives no verdict on it. The numbers are indicative only: in most files
-between 6 and 22 of the 39 workloads are noisy (spread over 5%). The
-set is one protocol version, with the same input fingerprints, commit
-and machine (`tests/bench-smoke.sh` checks it; a later edit of
+gives no verdict on it. The numbers are indicative only: in each timed
+file between 10 and 19 of the 63 workloads are noisy (spread over 5%).
+The set is one protocol version, with the same input fingerprints,
+commit and machine (`tests/bench-smoke.sh` checks it; a later edit of
 `tests/MANIFEST` leaves the set matched, but makes `compare.py --targets`
 report stale fingerprints).
 
@@ -961,28 +961,31 @@ report stale fingerprints).
 - `clang-O0.json` to `clang-O3.json`: `clang-20 --no-default-config` at
   each level, full runs.
 - `lean-cc-O1.json`: this commit's `lean-cc -O1`. It builds, runs and
-  checks 32 of the 39 workloads: `embench-md5sum` and `embench-tarfind`;
+  checks 56 of the 63 workloads: `embench-md5sum` and `embench-tarfind`;
   `bg-nbody`, `bg-mandelbrot`, `bg-fasta` and `bg-binarytrees`; the seven
-  classics; and the nineteen library workloads. It refuses the other seven
-  workloads (CoreMark, `embench-depthconv`, `bg-fannkuchredux`,
-  `bg-spectralnorm`, SQLite and the two Lua workloads) and the
-  compile-time experiment, and these are recorded as failures.
+  classics timed as they are and the 24 bench-sized ones; and the
+  nineteen library workloads. It refuses the other seven workloads
+  (CoreMark, `embench-depthconv`, `bg-fannkuchredux`, `bg-spectralnorm`,
+  SQLite and the two Lua workloads) and the compile-time experiment, and
+  these are recorded as failures.
 - `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt` and
   `lean-cc-O1-vs-gcc-O1.txt`: `compare.py` output. The last is run with
   `--targets`, which gives no verdict, as it must for this host.
 
 Against `gcc -O1`, `lean-cc -O1`'s runtime geometric mean over the six
-target workloads it compiles is 3.92x, the worst `bg-nbody` at 9.68x. On
-the classics it runs at 1.64x (`gcdkr`) to 7.72x (`collatz`), and on the
-libraries at 2.69x (`bcon-md2`) to 20.3x (`tiny-aes`). The sanity check,
-`gcc -O0` against `gcc -O1`: every output check passes under both, the
-runtime geometric mean over the targets' suite is 1.79x (13 workloads,
-worst 3.43x), and `-O0` compiles `sqlite3.c` in 0.36x the time. `gcc -Os`
-against `gcc -O1`: total loadable size 0.92x, object `.text` 0.72x.
+target workloads it compiles is 3.96x, the worst `bg-nbody` at 9.92x. On
+the classics timed as they are it runs at 1.71x (`gcdkr`) to 7.77x
+(`collatz`), on the bench-sized classics at 1.00x (`times`) to 9.54x
+(`digits`; geometric mean 3.19x), and on the libraries at 3.21x
+(`bcon-md2`) to 21.4x (`tiny-aes`). The sanity check, `gcc -O0` against
+`gcc -O1`: every output check passes under both, the runtime geometric
+mean over the targets' suite is 1.79x (13 workloads, worst 3.38x), and
+`-O0` compiles `sqlite3.c` in 0.38x the time. `gcc -Os` against `gcc
+-O1`: total loadable size 0.92x, object `.text` 0.72x.
 
-The pinned machine's protocol-5 sample of 2026-12-19 (commit
-`a961f855e`, before the library workloads) was replaced by this set. It
-remains in the repository's history.
+The previous set (commit `db0f5e252`, before the bench-sized classics)
+and the pinned machine's protocol-5 sample of 2026-12-19 remain in the
+repository's history.
 
 ## TODO
 
