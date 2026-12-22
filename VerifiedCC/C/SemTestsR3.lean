@@ -32,7 +32,8 @@ mutation (docs/design/MUTATIONS.md, *PR 10 review 3, C semantics*):
 * `const` automatic objects (6.7.3p6): `const_local_readonly`,
   `const_param_readonly` (`Block.ConstAt` of the declared type), `const_local_init_ok`
   (`Step.initV`, `Mem.Initialise`);
-* the type of `main` at closing (5.1.2.2.1): `ptr_main_not_booted`
+* the type of `main` at closing (5.1.2.2.1): `ptr_main_not_booted`,
+  `va_main_not_booted`
   (`MainDef`);
 * placements are not angelic (TS 6010): `compound_placement_ub`
   (`RedUB.placed`, `Mem.RevealMore`).
@@ -342,6 +343,31 @@ theorem ptr_main_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : Funct
     cases hdef
     cases hret
 
+/-! ### The type of `main` at closing: a variadic `main`
+
+A synthetic declaration isolating `MainDef`'s variadic conjunct: no named
+parameters (which C17 6.7.6p1 needs before an ellipsis, so no source has
+it), returning `int`, marked variadic. -/
+
+def vaMain : FunctionDecl := { fd "main" .external .external (some mainRet0) with type := .mk intTy [] true true }
+
+def unitVM : Program := { unitPM with functions := #[vaMain] }
+
+def LVM : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitVM] }
+
+/-- A variadic `main` is not one of the hosted forms (C17 5.1.2.2.1p1):
+the runtime does not boot it (`MainDef`'s `variadic = false`), so the
+intake refuses it (`Slice.checkFunction`, varargs-defs PR 1a;
+tests/intake/reject/variadic-main.c) rather than admit a program with no
+behaviour. -/
+theorem va_main_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) : ¬ MainDef LVM m u d body := by
+  rintro ⟨-, -, -, -, -, hdef, -, -, hva⟩
+  match u, hdef with
+  | 0, hdef =>
+    simp only [Linked.funDefIn, LVM, unitVM, unitPM] at hdef
+    cases hdef
+    cases hva
+
 /-! ### Placements are not angelic: `x += 4` on an `int` holding a pointer's low byte -/
 
 /-- `int x` (block 0): its low byte is the low byte of a pointer to the
@@ -440,6 +466,18 @@ theorem compound_placement_ub :
       have : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) lx.ty = some (.int 4 true, 4) := rfl
       rw [this] at hacc; cases hacc
       cases hl with
+      | wide _ hl₁ _ hp _ =>
+        cases hl₁ with
+        | mk hr _ _ =>
+          cases hr
+          cases hp with
+          | mk hb _ _ hex =>
+            obtain ⟨i, -, hu⟩ := hex
+            simp only [Mem.update] at hb
+            simp [fragMem] at hb; subst hb
+            simp only [fragBlk] at hu
+            split at hu; · cases hu
+            split at hu <;> cases hu
       | other _ hl =>
       cases hl with
       | mk hr hb hd =>

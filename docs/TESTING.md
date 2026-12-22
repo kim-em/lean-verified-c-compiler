@@ -1076,8 +1076,11 @@ compiler under test, and with lean-cc's checked link
 
 Floats, aggregates, unions, packed types, the rest of varargs
 (aggregate arguments, calls of more than 22 INTEGER or eight SSE
-arguments, and variadic definitions; `long double` stays outside by the
-slice's policy, PLAN.md; the varargs test above
+arguments, and the varargs builtins in variadic definitions, with the
+forwarding tests of PR 1b, #1242; variadic definitions themselves are
+admitted since varargs-defs PR 1a, tests/intake/accept/va-overflow.c;
+`long double` stays outside by the slice's policy, PLAN.md; the outbound
+varargs test above
 covers integer, pointer and `double` arguments, INTEGER ones in
 registers and on the stack) and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.
@@ -1436,7 +1439,8 @@ prototype); CMake identifies lean-cc as an unknown compiler
 compiler-specific flags (no `-MD` dependency files, no `-fPIC`) until the
 slice covers that file.
 
-**The pinned real projects** (`tests/MANIFEST`, kind tool): expat 2.6.4
+**The pinned real projects** (`tests/MANIFEST`, kind tool, except zlib,
+which is kind bench as the input of a benchmark workload too): expat 2.6.4
 (Autoconf and Libtool, MIT), zlib 1.3.1 (CMake, Zlib) and inih r58 (Meson,
 BSD-3-Clause), built when `bench/fetch.sh expat zlib inih` has fetched them
 (the nightly `long` job does; CI does not). Each is configured and built

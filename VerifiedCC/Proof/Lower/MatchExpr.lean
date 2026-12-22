@@ -80,9 +80,8 @@ theorem loadAt_readKind {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q 
   unfold readKind at h
   rw [hacc] at h
   match c, h with
-  | .int 1 _, h => exact h
-  | .int 0 _, h | .int (_ + 2) _, h | .bool, h | .ptr, h | .fnPtr, h | .flt _, h | .cplx _, h =>
-    exact .ofNonChar h (by intro _ e; cases e)
+  | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h => exact h
+  | .int 0 _, h | .bool, h | .ptr, h | .fnPtr, h => exact .ofNonPick h rfl
 
 /-- The C read of a lowered read is the `load`'s step (`loadAt_readKind`). -/
 theorem readKind_loadAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {c : C.Chunk} {al al' : Nat} {m m' : C.Mem} {p : C.Ptr}
@@ -91,9 +90,8 @@ theorem readKind_loadAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q 
   unfold readKind
   rw [hacc]
   match c, h with
-  | .int 1 _, h => exact h
-  | .int 0 _, h | .int (_ + 2) _, h | .bool, h | .ptr, h | .fnPtr, h | .flt _, h | .cplx _, h =>
-    exact h.load_of_nonChar (by intro _ e; cases e)
+  | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h => exact h
+  | .int 0 _, h | .bool, h | .ptr, h | .fnPtr, h => exact h.load_of_nonPick rfl
 
 /-- A value of lowered type `t`: an integer-typed one is not a pointer
 or a floating value, and an integer in range of the type
@@ -164,10 +162,11 @@ theorem load_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} 
           (fun _ _ hz => by split at hz <;> cases hz), fun _ _ hz => by split at hz <;> cases hz⟩
 
 /-- A value read at a lowered type (`C.Mem.LoadV`) has the shape of the
-type: a pick is an integer of one byte (`load_tyOK`). -/
+type: a character pick is an integer of one byte, a wide pick a value of
+its chunk (`load_tyOK`). -/
 theorem loadV_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C.Val}
     (h : m.LoadV (Cfg.chunkOf t) al q b off m' v) : TyOK t v := by
-  rcases C.Mem.loadV_cases h with ⟨h, -⟩ | ⟨s, _, _, x, hc, -, -, -, -, -, rfl⟩
+  rcases C.Mem.loadV_cases h with ⟨h, -⟩ | ⟨s, _, _, x, hc, -, -, -, -, -, rfl⟩ | h
   · exact load_tyOK h
   · cases t with
     | int w s' =>
@@ -176,6 +175,8 @@ theorem loadV_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat}
       exact TyOK.int (intOfBytes_fits (w := w) (ints := [x]) (by rw [hw]; rfl))
     | ptr => cases hc
     | flt => cases hc
+  · obtain ⟨_, _, _, _, -, -, -, -, hl⟩ := h
+    exact load_tyOK hl
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
 an operand with no result has the value `.void` (a `void` one: `Typed`
@@ -513,13 +514,13 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
       sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = none → ArgsTy fl args.toList vs →
       CalleeOf X fn callee →
-      MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee { sig with vaTys := vaTysOf fty args } vs)]) none n₂
+      MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)]) none n₂
   | callVal {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig t} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
       sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = some t → ArgsTy fl args.toList vs →
       CalleeOf X fn callee →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n
-        (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee { sig with vaTys := vaTysOf fty args } vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
+        (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
 
 /-- A runtime designator, against the lowered code still to run for its
 address `a`. -/

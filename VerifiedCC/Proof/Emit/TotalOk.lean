@@ -1130,7 +1130,7 @@ theorem funcItems_cfi (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
         ∃ r o', (r, o') ∈ c.fr.saves ∧ it = .cfi (.offset (dwarfReg r) (-(o' : Int))) := by
       intro it h
       simp only [prologueCfi, List.mem_append, List.mem_flatMap] at h
-      rcases h with ((h | ⟨⟨r, o'⟩, hro, h⟩) | h) | h
+      rcases h with (((h | ⟨⟨r, o'⟩, hro, h⟩) | h) | h) | h
       · rcases growCfi_mem _ 8 _ h with h | ⟨x, hx, rfl⟩
         · exact .inl h
         · exact .inr (.inl ⟨x, by omega, rfl⟩)
@@ -1138,6 +1138,7 @@ theorem funcItems_cfi (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
         · obtain ⟨d, -, rfl⟩ := mem_krItems h; exact .inl ⟨d, rfl⟩
         · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
           exact .inr (.inr ⟨r, o', hro, h⟩)
+      · obtain ⟨d, -, rfl⟩ := mem_krItems h; exact .inl ⟨d, rfl⟩
       · obtain ⟨d, -, rfl⟩ := mem_krItems h; exact .inl ⟨d, rfl⟩
       · obtain ⟨d, -, rfl⟩ := mem_krItems h; exact .inl ⟨d, rfl⟩
     have hepi : ∀ it ∈ epilogueCfi c, (∃ d, it = .kraken d) ∨

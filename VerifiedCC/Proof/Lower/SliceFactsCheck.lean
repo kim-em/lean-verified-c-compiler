@@ -2,7 +2,11 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.Total
+import VerifiedCC.Proof.Lower.Stmt
+import VerifiedCC.Proof.Lower.Syms
+import VerifiedCCSpec.Frontend.Bounds
+import VerifiedCC.Frontend.TypedFacts
+import VerifiedCC.Proof.CStep.Size
 
 /-!
 # The first slice's facts: what `Slice.check` says of definitions
@@ -11,10 +15,8 @@ import VerifiedCC.Proof.Lower.Total
 extracts from an empty list of rejections what the facts of the first
 slice (`SliceFacts.lean`) take of each function definition:
 
-* `checkFunction_facts`: it is not variadic; each parameter is an object
-  of the slice with its natural alignment, passed with a type of the
-  same slice type as its declared one; each local is an object of the
-  slice with its alignment;
+* `checkFunction_paramsAt`: each parameter is an object of the slice,
+  passed with a type of the same slice type as its declared one;
 * `object_size`: an object type of the slice has a positive size.
 
 Owner: lane A (`Lower.correct`).
@@ -134,32 +136,6 @@ theorem compObject_sizeOf {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType}
   · rename_i heq; cases heq; rfl
   · cases h
 
-/-- **The facts of a definition** that `checkFunction` checks. -/
-theorem checkFunction_facts {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
-    (h : (checkFunction es f).rejections.isEmpty = true) :
-    f.type.variadic = false ∧
-      (∀ p ∈ b.params.toList, (checkLocal f.name p.var).rejections.isEmpty = true ∧
-        QualType.slice? p.incoming = QualType.slice? p.var.type) ∧
-      ∀ v ∈ b.locals.toList, (checkLocal f.name v).rejections.isEmpty = true := by
-  simp only [checkFunction, hb, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨-, -⟩, hv⟩, -⟩, -⟩, ⟨⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩⟩ := h
-  refine ⟨?_, ?_, ?_⟩
-  · cases hvar : f.type.variadic with
-    | false => rfl
-    | true => simp [hvar, hb, reject_ne] at hv
-  · rw [← Array.foldl_toList] at hps
-    intro p hp
-    have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
-    simp only [rej_append, isEmpty_append] at this
-    replace this : _ ∧ _ := ⟨this.1.1.1.2, this.1.2⟩
-    refine ⟨this.1, ?_⟩
-    have h2 := this.2
-    split at h2
-    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact beq_iff_eq.1 hc.1
-    · simp [reject_ne] at h2
-  · rw [← Array.foldl_toList] at hls
-    exact (foldl_empty _ (fun v => (checkLocal f.name v).rejections) (fun acc v => rfl) _ _ hls).2
-
 /-- **No incomplete entry with members** in a unit the intake accepts
 (`Slice.checkIncomplete`): an incomplete structure or union of its table
 lists no members. -/
@@ -213,7 +189,7 @@ theorem check_functionAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty =
 /-- `check_covered` at the flag `fl` of the floats slice. -/
 theorem check_coveredAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
-    C.DefCovered Target.x86_64_linux p.composites p.enums f.type b = true := by
+    C.DefCovered Target.x86_64_linux p.composites p.enums (namedType f.type) b = true := by
   have h₁ := (check_functionAt' h hf (by simp [hb])).2
   simp only [checkCovered, hb] at h₁
   split at h₁
@@ -236,12 +212,11 @@ theorem check_function {p : Program} (h : (checkAt false p).isEmpty = true) {f :
 relation's domain (`check_coveredAt` at `false`). -/
 theorem check_covered {p : Program} (h : (checkAt false p).isEmpty = true) {f : FunctionDecl} {b : FunctionBody}
     (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
-    C.DefCovered Target.x86_64_linux p.composites p.enums f.type b = true :=
+    C.DefCovered Target.x86_64_linux p.composites p.enums (namedType f.type) b = true :=
   check_coveredAt h hf hb
 
 /-- **The facts of a definition's parameters** that `checkFunction`
-checks, at the flag `fl` (not its refusal of a variadic definition,
-which no proof reads): with `floats`, a parameter's received type has
+checks, at the flag `fl`: with `floats`, a parameter's received type has
 also the declared type's floating type. -/
 theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
     (h : (checkFunction es f fl).rejections.isEmpty = true) :

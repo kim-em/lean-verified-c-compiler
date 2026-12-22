@@ -2152,6 +2152,16 @@ theorem asm_vol_rmw_read_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) 
       | incDec _ hacc _ _ _ hl =>
         cases hacc
         cases hl with
+        | wide _ hl₁ _ hp _ =>
+          cases hl₁ with
+          | mk hr _ _ =>
+            cases hr
+            cases hp with
+            | mk hb _ _ hex =>
+              obtain ⟨i, -, hu⟩ := hex
+              simp only [SemTestsVolatile.mem, ↓reduceIte, Option.some.injEq] at hb
+              subst hb
+              simp only [SemTestsVolatile.blk, SemTestsVolatile.seven] at hu; split at hu <;> cases hu
         | other _ hl =>
         cases hl with
         | mk hres =>

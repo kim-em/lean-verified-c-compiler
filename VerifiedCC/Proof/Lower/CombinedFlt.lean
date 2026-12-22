@@ -660,7 +660,7 @@ load has no completion, so C's redex with it is undefined
 theorem fincStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target (L.enums A.unit) l.ty = some (.flt f, al)) (hk : C.arithFltOf L.target k = some f)
-    (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.Load (.flt f) al p b off m₁ x)
+    (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.LoadV (.flt f) al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₁ a)
     (h : FIncStage ρ n₁ a al f inc x cs ρ') (hc : cs = .instr i :: cs')
     (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') (hnv : IR.NoVolHit m₁ b off (C.Chunk.flt f).size) :
@@ -688,7 +688,7 @@ loaded one for a postfix one. -/
 theorem fincStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₂ : C.Mem}
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target (L.enums A.unit) l.ty = some (.flt f, al)) (hk : C.arithFltOf L.target k = some f)
-    (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.Load (.flt f) al p b off m₁ x)
+    (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.LoadV (.flt f) al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₁ a)
     (h : FIncStage ρ n₁ a al f inc x cs ρ') (hc : cs = [.instr i]) (hst : InstrStep G ρ' i m₁ ρ'' m₂) :
     (ρ'' = ρ' ∧ ∃ v, ValR G ρ' v (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) ∧
@@ -713,7 +713,7 @@ theorem fincStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₂ 
         obtain ⟨rfl, rfl⟩ := store_resolve hs' hst
         refine .inl ⟨rfl, if pre then r else x, ?_, C.Red.fincDec hv hacc hk hl hfa hst hwc⟩
         cases pre
-        · refine ⟨?_, load_tyOK (t := .flt f) hl⟩
+        · refine ⟨?_, loadV_tyOK (t := .flt f) hl⟩
           show (Expr.temp (⟨n₁⟩ : Temp (.flt f))).eval G _ = _
           rw [eval_temp_set_ne (by omega), eval_temp_set]; rfl
         · exact ⟨by simp [Expr.eval, Cfg.Temps.set], tyOK_fltArith hfa⟩

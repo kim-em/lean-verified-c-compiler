@@ -64,16 +64,16 @@ theorem envBound_window {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : Li
         Mx.stkReserved stk y = true := by
   cases h with
   | nil => exact ⟨Nat.le_refl _, fun y _ h1 h2 => absurd h2 (Nat.not_lt.mpr h1)⟩
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hv0 hh hr =>
     rw [bound_ext, envBound_pend hok hco hsp, hsp]
-    exact ⟨Nat.le_add_right _ _, fun y _ h1 h2 => stkReserved_window hok hco h1 h2⟩
+    exact ⟨Nat.le_add_right _ _, fun y _ h1 h2 => stkReserved_window hok hco hv0 h1 h2⟩
 
 /-- A compiled pending call's window is whole (`envBound_pend`). -/
 theorem Pend.envBound_eq {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {sv : Saved} {ra : BitVec 64}
     {dest : Open.Dest} {ctl : List Open.Ctl} (h : Pend E M stk (.ext sv ra dest :: ctl)) :
     Open.envBound E.I (.ext sv ra dest :: ctl) = sv.rsp.toNat + 8 + Open.argWindow := by
   cases h with
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr => exact envBound_pend hok hco hsp
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hv0 hh hr => exact envBound_pend hok hco hsp
 
 /-- **`WaitFrames`**, for a guard below the stack. -/
 theorem waitFrames {E : ECtx} (hg : E.I.base.guardLo ≤ E.I.base.stackLo) : WaitFrames E := by
@@ -108,7 +108,7 @@ theorem Pend.win_lo {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List O
     E.I.base.stackLo ≤ y := by
   cases h with
   | nil => simp [Mx.pendSps, Bridge.Flat.inWindows] at hy
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hv0 hh hr =>
     simp only [Mx.pendSps, Bridge.Flat.inWindows, List.any_cons, List.any_eq_true, Bool.or_eq_true,
       Bridge.Flat.inWindow, Bool.and_eq_true, decide_eq_true_eq] at hy
     have hlo := hok.frameIn.1
@@ -126,7 +126,7 @@ theorem Pend.bound_win {E : ECtx} (hEA : EnvAgree E) {M : DataMem} {stk : List M
   have hab := Pend.reserved_above h
   cases h with
   | nil => simp only [Open.bound, Open.envBound] at h1 h2; omega
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hv0 hh hr =>
     have hlo := hok.frameIn.1
     have htop := (hab y (hres y (by rw [bound_ext, hsp] at h1; omega) h1 h2)).2.2
     rw [envBound_pend hok hco hsp] at h2
@@ -142,7 +142,7 @@ theorem Pend.bound_le_top {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : 
     (h : Pend E M stk ctl) : Open.bound E.I ctl ≤ E.I.base.top := by
   cases h with
   | nil => exact Nat.le_refl _
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hv0 hh hr =>
     rw [bound_ext, hsp]
     have := sp_le_ra hok; have := hok.frameIn.2.2.1
     omega
@@ -198,7 +198,7 @@ theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   | @extRet _ _ _ _ _ _ _ M' h' _ henv hd1 hholds hrsp hdf =>
   rw [Pend.envBound_eq hpend] at henv
   cases hpend with
-  | @pending c ret is t stk' _ l k _ _ _ hok hcs hra hsp' hco hh hr =>
+  | @pending c ret is t stk' _ l k _ _ _ hok hcs hra hsp' hco hv0 hh hr =>
   have hsp2 : sp = sv.rsp.toNat + 8 := by rw [hsp]; rfl
   subst hsp2
   have hV := hP.valid
@@ -264,7 +264,7 @@ theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     simp only [Mx.stkReserved, Bool.or_eq_false_iff, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hx ⊢
     exact ⟨⟨hx.1, by rw [halign]; omega⟩, hx.2⟩
   have hcw : c.sp + Open.argWindow ≤ c.base - 8 := by have := sp_le_ra hok; omega
-  refine ⟨⟨?_, ?_, (Rest.base_le hr : c.base ≤ chainTop c.base stk'), by rw [hEA.stackLo]; exact hin.1⟩, hdf, ?_, l, bb, k + 1, hbb, his, htt, hk',
+  refine ⟨⟨?_, ?_, (Rest.base_le hr : c.base ≤ chainTop c.base stk'), by rw [hEA.stackLo]; exact hin.1, hv0⟩, hdf, ?_, l, bb, k + 1, hbb, his, htt, hk',
     .inr (.inr ?_)⟩
   · rw [hheap]; exact (Bridge.Flat.heapDrop_sublist _ _ _).trans (heapAfter_sublist ops hsub)
   · intro x hx h1 h2

@@ -143,7 +143,19 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
 * the snapshot at a return to the environment (`SnapAt`) agrees with
   the memory outside the free stack `[stackLo, sp)` and the reserved
   bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
-  it may disagree: `snapAt_free_any`, `snapAt_reserved_any`.
+  it may disagree: `snapAt_free_any`, `snapAt_reserved_any`;
+* a variadic callee (varargs-defs 1a-ii): the environment may read its
+  overflow area at the caller's stack pointer and its register save area
+  while it waits on a call out (`va_ovf_env_read_unreserved`), and does,
+  after the call that records the area (`va_ovf_env_read_run`); the
+  entry's layout from the fixed offsets `fvaFixed` puts INTEGER trailing
+  arguments past the INTEGER registers in the overflow area from the
+  fixed overflow cursor (`.ovf 0`, `.ovf 8`, ... with no named stack
+  parameter, `.ovf 8` on after one: `va_overflow_after_named_stack`) and
+  `double`s in the FP slots (`va_overflow_layout`), with their
+  little-endian bytes (`va_overflow_bytes`), and a concrete `FVaEntry`
+  writes both areas (`va_entry_example`), every entry the arguments'
+  bytes (`va_entry_every`).
 -/
 
 namespace VerifiedCC.Bridge.FlatTests
@@ -306,7 +318,7 @@ base `0x20000`, slot offset 12), loads it back and returns it. -/
 theorem slot_roundtrip : ∃ m, Star (flatLTS [unit1] FL1) (flatInit FL1 m1)
     [.callIn 0x1000 [] [] 0x10000 0x20000, .retOut (some (.mk 32 42)) m] (.wait [] m 0x20000 []) := by
   apply Exists.intro
-  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl (envResp_nil _ _ _ _)
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl rfl (envResp_nil _ _ _ _)
     rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
   refine Star.silent .alloc ?_
   refine Star.silent (.instr rfl) ?_
@@ -349,7 +361,7 @@ SSE bits come out (`ofAbi`, `bindParams`, the load, `FVal.abi`). -/
 theorem flt_param_roundtrip : ∃ m, Star (flatLTS [unitK] FLK) (flatInit FLK m1)
     [.callIn 0x1000 [.sse 32 sNaN32] [] 0x10000 0x20000, .retOut (some (.sse 32 sNaN32)) m] (.wait [] m 0x20000 []) := by
   apply Exists.intro
-  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl rfl
     ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
     rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
   refine Star.silent (.instr rfl) ?_
@@ -400,7 +412,7 @@ theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC
       .extRet (some (.sse 64 0x7FF8000000000042)) [], .retOut (some (.sse 64 0x7FF8000000000042)) m]
     (.wait [] m 0x20000 []) := by
   apply Exists.intro
-  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl rfl
     ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
     rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
   refine Star.event (.call (.external (s := ⟨none, "e2"⟩)
@@ -418,7 +430,7 @@ theorem flt_ext_call_resume : ∃ a m, Star (flatLTS [unitC] FLC) (flatInit FLC 
     (.run a [] cBlock.term [] m) ∧ a.base = 0x20000 ∧ a.sp = 0x1FFF0 := by
   apply Exists.intro; apply Exists.intro
   refine ⟨?_, ?_, ?_⟩
-  · refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
+  · refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl rfl
       ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
       rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
     refine Star.event (.call (.external (s := ⟨none, "e2"⟩)
@@ -428,7 +440,7 @@ theorem flt_ext_call_resume : ∃ a m, Star (flatLTS [unitC] FLC) (flatInit FLC 
   all_goals rfl
 
 /-- The activation of `g` at frame base `0x20000`. -/
-def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16, []⟩
+def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16, [], 0⟩
 
 /-- `g`'s activation with a 128-byte outgoing area below its slot and
 return address, as a frame of a function that calls out: the pending
@@ -488,7 +500,7 @@ theorem load_unmapped_wrong : Star (flatLTS [unit1] FL1)
 /-- A call in with the stack pointer 16 bytes above the stack's bottom
 cannot hold `f`'s 32-byte frame: the probe faults. -/
 theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [] 0x10000 0x10010)) .fault :=
-  .callInFault (sp' := 0x10010) notInternal_nil rfl (envResp_nil _ _ _ _) rfl
+  .callInFault (sp' := 0x10010) notInternal_nil rfl rfl (envResp_nil _ _ _ _) rfl
     ⟨by decide, by decide, by decide⟩ rfl (by decide)
 
 /-- A call in that leaves exactly `f`'s 32-byte frame above the stack's
@@ -496,18 +508,75 @@ bottom does not fault: `f` runs at frame base `0x10020` with stack
 pointer `0x10000`, saving the environment's bound `0x20000`. -/
 theorem callIn_low_ok_not_fault : (∃ m', (flatLTS [unit1] FL1).step (flatInit FL1 m1)
     (some (.callIn 0x1000 [] [] 0x10000 0x10020))
-    (.run ⟨0, fFun, frame32, 0x10020, 0x20000, FTemps.zero, [], 0x10000, []⟩ fBody fTerm [] m')) ∧
+    (.run ⟨0, fFun, frame32, 0x10020, 0x20000, FTemps.zero, [], 0x10000, [], 0⟩ fBody fTerm [] m')) ∧
     ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [] 0x10000 0x10020)) .fault := by
   refine ⟨⟨_, .callIn (sp' := 0x10020) (sp := 0x20000) (h := []) (u := 0) (fn := fFun) (fl := frame32)
-    notInternal_nil rfl (envResp_nil _ _ _ _)
+    notInternal_nil rfl rfl (envResp_nil _ _ _ _)
     rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl⟩, fun h => ?_⟩
   cases h with
-  | callInFault _ hf _ _ _ hfr hlt =>
+  | callInFault _ hf _ _ _ _ hfr hlt =>
     rw [show findByAddr [unit1] FL1 0x1000 = some (0, fFun) from rfl] at hf
     cases hf
     rw [show FL1.frame (symOfRef 0 fFun.name) = some frame32 from rfl] at hfr
     cases hfr
     exact absurd hlt (by decide)
+
+/-- A caller suspended at a call into a variadic function (varargs-defs
+1a-ii), with a 128-byte outgoing area and an aligned stack pointer
+`0x1FF60`, where the callee's overflow area of `n` bytes is
+(`FAct.vaOut`). -/
+def vaCaller (n : Nat) : FAct :=
+  { gAct with
+    fl := { size := 0xA0, outArea := 128, slotOff := fun s => if s = 0 then some 12 else none }
+    sp := 0x20000 - 0xA0
+    vaOut := n }
+
+/-- The variadic callee, an IR function with no named parameters (so the
+fixed offsets `fvaFixed []`), no slots and an empty body, whose frame base is its caller's
+aligned stack pointer, waiting on a call out: a 320-byte frame, its
+register save area at offset `0xC0` (`[0x1FEA0, 0x1FF50)`) and its own
+128-byte outgoing area at the bottom (`[0x1FE20, 0x1FEA0)`), disjoint as
+`FrameLayout.WF.va` asks (`0xC0 % 16 = 0`, `176 + 16 ≤ 0xC0`,
+`0xC0 + 128 ≤ 0x140`). -/
+def vaCallee : FAct :=
+  { gAct with
+    fn := { gFun with va := some (fvaFixed []), slots := [], blocks := [(0, { params := [], body := [], term := .ret none })] }
+    fl := { size := 0x140, outArea := 128, slotOff := fun _ => none, vaOff := some 0xC0 }
+    base := 0x1FF60
+    callerSp := 0x1FF60
+    sp := 0x1FF60 - 0x140 }
+
+/-- The same callee, not variadic (the control). -/
+def plainCallee : FAct := { vaCallee with fn := { vaCallee.fn with va := none } }
+
+/-- The call stack of `vaCallee` waiting on a call out, suspended in a
+caller recording an overflow area of `n` bytes. -/
+def vaStk (c : FAct) (n : Nat) : List FFrame :=
+  [.pending c none none "e" [] (.ret none), .internal (vaCaller n) none [] (.ret none)]
+
+/-- **A variadic callee's overflow area is not reserved from the
+environment** (the predicate checked is `envReserved`; the read itself,
+through the call that records the area, is `va_ovf_env_read_run`): while
+the callee waits on a call out (`vprintf` reading its `va_list`, say), the
+area's bytes at the caller's stack pointer are not reserved, where the
+same byte of a caller recording no area is; nor are the bytes of the
+callee's register save area, first to last, which lie outside the pending
+call's argument window: the same bytes of the callee as a function that
+is not variadic are reserved, as is the byte just above the area,
+`0x1FF50`, padding below the callee's return-address header (which starts
+at `0x1FF58`). -/
+theorem va_ovf_env_read_unreserved :
+    vaCallee.fl.size % 16 = 0 ∧ 0xC0 % 16 = 0 ∧ C.vaRegSaveSize + 16 ≤ 0xC0 ∧ 0xC0 + 128 ≤ vaCallee.fl.size ∧
+      envReserved FL1 (vaStk vaCallee 8) 0x1FF60 = false ∧
+      envReserved FL1 (vaStk vaCallee 8) (0x1FF60 + 7) = false ∧
+      envReserved FL1 (vaStk vaCallee 8) (0x1FF60 + 8) = true ∧
+      envReserved FL1 (vaStk vaCallee 0) 0x1FF60 = true ∧
+      envReserved FL1 (vaStk vaCallee 8) (0x1FF60 - 0xC0) = false ∧
+      envReserved FL1 (vaStk vaCallee 8) (0x1FF60 - 0xC0 + C.vaRegSaveSize - 1) = false ∧
+      envReserved FL1 (vaStk plainCallee 8) (0x1FF60 - 0xC0) = true ∧
+      envReserved FL1 (vaStk plainCallee 8) (0x1FF60 - 0xC0 + C.vaRegSaveSize - 1) = true ∧
+      envReserved FL1 (vaStk vaCallee 8) (0x1FF60 - 0xC0 + C.vaRegSaveSize) = true := by
+  decide
 
 /-- At a wait state during a call from `g`, the environment reads `g`'s
 return address: a contract violation. -/
@@ -552,7 +621,7 @@ theorem env_alloc_stack_bad :
     (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [.alloc 0xFFF0 16] 0x10000 0x20000)) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
-    exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m1, scribble_refl _ _ _, .allocBad ⟨0, by decide, Or.inl (by decide)⟩⟩⟩)
+    exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr (.inr ⟨_, _, rfl, rfl, rfl⟩)), Or.inl ⟨m1, scribble_refl _ _ _, .allocBad ⟨0, by decide, Or.inl (by decide)⟩⟩⟩)
 
 /-- Mapped memory the units do not own may hold an environment object. -/
 def m2 : FMem := fun a => if 0x8000 ≤ a ∧ a < 0x20000 then some 0 else none
@@ -563,7 +632,7 @@ rejected (a read of `0xFFF0`, just below the stack and so not private,
 which holds 0, seeing 1) the response is impossible: no violation. -/
 theorem callIn_unknown_bad :
     (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [] 0x10000 0x20000)) .envWrong :=
-  .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m2, envResp_nil _ _ _ _, rfl⟩)⟩
+  .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr (.inr ⟨_, _, rfl, rfl, rfl⟩)), Or.inr (Or.inl ⟨m2, envResp_nil _ _ _ _, rfl⟩)⟩
 
 theorem callIn_unknown_impossible :
     ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [.read 0xFFF0 1] 0x10000 0x20000)) .envWrong := by
@@ -573,7 +642,7 @@ theorem callIn_unknown_impossible :
     have hm : ∀ m₁, Scribble (FL1.Private (symsOf [unit1]) []) (EnvFree FL1.stackLo FL1.top FL1.top (pendSps []) []) m2 m₁ →
         m₁ 0xFFF0 = some 0 :=
       fun m₁ he => ((he 0xFFF0).2 (by simp [EnvFree, below, FL1, inWindows, pendSps]) (fun hp => hp.2.1 (by simp [FL1]))).trans (by simp [m2])
-    obtain ⟨-, -, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
+    obtain ⟨-, -, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
     · cases hb with
       | readBad h => rcases h with h | h
                      · simp [envReserved, stackReserved] at h
@@ -581,6 +650,7 @@ theorem callIn_unknown_impossible :
       | read _ h => rw [hm mh he] at h; cases h
     · cases ho with
       | read _ h => rw [hm mh he] at h; cases h
+    · cases hf
     · cases hf
 
 theorem env_alloc_heap_ok : EnvResp [unit1] FL1 [] 0x20000 m2 [] [.alloc 0x8000 16] m2 := by
@@ -653,17 +723,17 @@ theorem envStep_needs_pending (s : FState) : ¬ (flatLTS [unit1] FL1).step (flat
 which no unit defines, the call in is a contract violation. -/
 theorem callIn_decl_addr_bad :
     (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1030 [] [] 0x10000 0x20000)) .envWrong :=
-  .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m1, envResp_nil _ _ _ _, rfl⟩)⟩
+  .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr (.inr ⟨_, _, rfl, rfl, rfl⟩)), Or.inr (Or.inl ⟨m1, envResp_nil _ _ _ _, rfl⟩)⟩
 
 /-- `h`'s activation at frame base `0x20000`. -/
-def hAct : FAct := ⟨0, hFun, { size := 16, outArea := 0, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16, []⟩
+def hAct : FAct := ⟨0, hFun, { size := 16, outArea := 0, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16, [], 0⟩
 
 /-- `h` calls `f`: `f`'s frame base is `frameBase` of `h`'s stack pointer. -/
 theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody hTerm [] m1)
-    none (.run ⟨0, fFun, frame32, 0x20000 - 16, 0x20000 - 16, FTemps.zero, [], 0x20000 - 16 - 32, []⟩ fBody fTerm
+    none (.run ⟨0, fFun, frame32, 0x20000 - 16, 0x20000 - 16, FTemps.zero, [], 0x20000 - 16 - 32, [], 0⟩ fBody fTerm
       [.internal hAct (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
   ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl rfl rfl rfl
-    (by decide) rfl rfl)⟩
+    (by decide) (Nat.zero_le _) .plain rfl rfl)⟩
 
 /-- `f` returns into `h`, which resumes with its own stack pointer
 `0x1FFF0`, not `f`'s. -/
@@ -672,7 +742,7 @@ theorem internal_return_sp : ∃ a m, Star (flatLTS [unit1] FL1) (.run hAct hBod
   apply Exists.intro; apply Exists.intro
   refine ⟨?_, ?_, ?_⟩
   · refine Star.silent (.call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl
-      rfl rfl rfl (by decide) rfl rfl)) ?_
+      rfl rfl rfl (by decide) (Nat.zero_le _) .plain rfl rfl)) ?_
     refine Star.silent .alloc ?_
     refine Star.silent (.instr rfl) ?_
     refine Star.silent (.instr rfl) ?_
@@ -723,14 +793,14 @@ theorem env_write_readonly_bad :
     (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.write 0x9000 1] 0x10000 0x20000)) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
-    exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m3, scribble_refl _ _ _, .writeBad (Or.inr (Or.inl (by decide)))⟩⟩)
+    exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr (.inr ⟨_, _, rfl, rfl, rfl⟩)), Or.inl ⟨m3, scribble_refl _ _ _, .writeBad (Or.inr (Or.inl (by decide)))⟩⟩)
 
 /-- The environment reading unmapped memory breaks its contract. -/
 theorem env_read_unmapped_bad :
     (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.read 0x100 0] 0x10000 0x20000)) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
-    exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m3, scribble_refl _ _ _, .readBad (Or.inr (by decide))⟩⟩)
+    exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr (.inr ⟨_, _, rfl, rfl, rfl⟩)), Or.inl ⟨m3, scribble_refl _ _ _, .readBad (Or.inr (by decide))⟩⟩)
 
 /-! ### Writable bytes -/
 
@@ -1487,7 +1557,7 @@ def szT : Temp .size := ⟨3⟩
 /-- `dFun`'s activation at frame base `base`, stack pointer `base - 32`,
 the size temporary holding `n`. -/
 def dActAt (base O : Nat) (n : BitVec 64) : FAct :=
-  ⟨0, dFun, frameD O, base, base, FTemps.zero.set szT n, [], base - 32, []⟩
+  ⟨0, dFun, frameD O, base, base, FTemps.zero.set szT n, [], base - 32, [], 0⟩
 
 /-- At the stack's top, with no outgoing area. -/
 def dAct (n : BitVec 64) : FAct := dActAt 0x20000 0 n
@@ -2139,7 +2209,7 @@ theorem header_sizes : gDyn.headerSize = 16 ∧ gFun.headerSize = 8 ∧ gDyn.cal
   decide
 
 theorem flG_wf {f : Func} (hs : f.slots = [slot0]) (hc : f.callsOut = false) {o : Nat} (h1 : 4 + f.headerSize ≤ o)
-    (h2 : o + 0 ≤ 32) (h3 : o % 4 = 0) (hh : f.headerSize ≤ 32) : (flG o 0).WF f where
+    (h2 : o + 0 ≤ 32) (h3 : o % 4 = 0) (hh : f.headerSize ≤ 32) (hv : f.va = none := by decide) : (flG o 0).WF f where
   size16 := by show 32 % 16 = 0; decide
   slot d hd := by
     rw [hs, List.mem_singleton] at hd; subst hd
@@ -2151,6 +2221,7 @@ theorem flG_wf {f : Func} (hs : f.slots = [slot0]) (hc : f.callsOut = false) {o 
   outHeader := by show 0 + f.headerSize ≤ 32; omega
   outSlots d hd o' ho := by
     rw [hs, List.mem_singleton] at hd; subst hd; cases ho; exact h2
+  va h := by rw [hv] at h; cases h
 
 /-- **No slot of a dynamic function occupies its saved `%rbp`**: a slot
 `[B - 20, B - 16)`, immediately below the header, is accepted, and one at
@@ -2182,6 +2253,7 @@ theorem out_area_ok : (flH 144 128).WF hFun where
   outCalls _ := rfl
   outHeader := by show 128 + hFun.headerSize ≤ 144; rw [show hFun.headerSize = 8 by decide]; decide
   outSlots d hd := by simp [hFun] at hd
+  va h := absurd h (by decide)
 
 theorem out_area_over_header_bad : ¬ (flH 128 128).WF hFun := fun h => by
   have := h.outHeader; rw [show hFun.headerSize = 8 by decide] at this; exact absurd this (by decide)
@@ -2202,7 +2274,7 @@ def gCall : Func := { gFun with blocks := [(0, { params := [], body := [hCallE],
 theorem gCall_calls : gCall.callsOut = true ∧ gCall.headerSize = 8 := by decide
 
 theorem flS_wf {f : Func} (hs : f.slots = [slot0]) (hh : f.headerSize = 8) {o : Nat} (h1 : 12 ≤ o) (h2 : o + 128 ≤ 144)
-    (h3 : o % 4 = 0) : (flS o).WF f where
+    (h3 : o % 4 = 0) (hv : f.va = none := by decide) : (flS o).WF f where
   size16 := by show 144 % 16 = 0; decide
   slot d hd := by
     rw [hs, List.mem_singleton] at hd; subst hd
@@ -2214,6 +2286,7 @@ theorem flS_wf {f : Func} (hs : f.slots = [slot0]) (hh : f.headerSize = 8) {o : 
   outHeader := by show 128 + f.headerSize ≤ 144; rw [hh]; decide
   outSlots d hd o' ho := by
     rw [hs, List.mem_singleton] at hd; subst hd; cases ho; exact h2
+  va h := by rw [hv] at h; cases h
 
 /-- **A static slot lies above the outgoing area**: with a 128-byte area
 in a 144-byte frame, a 4-byte slot at offset 16, just above the area, is
@@ -2279,7 +2352,7 @@ theorem extRet_keeps_sp : ∃ a m, (flatLTS [unit1] FL1).step
   ⟨_, _, .extRet ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩ rfl rfl, rfl⟩
 
 /-- A callee of `hActD`, with frame `[0x1FF20, 0x1FF40)`. -/
-def fActD : FAct := ⟨0, fFun, frame32, 0x1FF40, 0x1FF48, FTemps.zero, [], 0x1FF20, []⟩
+def fActD : FAct := ⟨0, fFun, frame32, 0x1FF40, 0x1FF48, FTemps.zero, [], 0x1FF20, [], 0⟩
 
 def ret3 : Term := .ret (some ⟨.cint, Expr.const (w := .b32) (s := true) 3⟩)
 
@@ -2292,14 +2365,60 @@ theorem retInternal_keeps_sp :
   ⟨⟨_, _, .retInternal (r := some ⟨.cint, 3⟩) rfl rfl (frameMem_refl _ _ _) rfl, rfl⟩,
     ⟨_, _, .retInternalMissing (t := .cint) (x := 3) rfl (frameMem_refl _ _ _) rfl, rfl⟩⟩
 
+/-- `hActD` suspended at a call into a variadic function that put 8
+bytes of overflow area at its aligned stack pointer (`FAct.vaOut`). -/
+def stkDVa : List FFrame := [.internal { hActD with vaOut := 8 } (some ⟨.cint, ti 0⟩) [] hTerm]
+
+/-- **A return releases the caller's overflow area** (varargs-defs
+1a-ii): before the callee returns, the 8 bytes at `frameBase 0x1FF48`
+are the caller's overflow area (`FAct.inOut`), outside its reserved
+bytes; both internal returns, with a value and with none of the
+function's type (`retInternalMissing`), resume the caller with
+`vaOut = 0`, so those bytes are no longer the area. -/
+theorem retInternal_clears_vaOut :
+    ({ hActD with vaOut := 8 } : FAct).inOut 0x1FF40 = true ∧
+    (∃ a m, (flatLTS [unit1] FL1).step (.run fActD [] ret3 stkDVa m1) none (.run a [] hTerm [] m) ∧
+      a.vaOut = 0 ∧ a.inOut 0x1FF40 = false) ∧
+    ∃ a m, (flatLTS [unit1] FL1).step (.run fActD [] (.ret none) stkDVa m1) none (.run a [] hTerm [] m) ∧
+      a.vaOut = 0 ∧ a.inOut 0x1FF40 = false :=
+  ⟨by decide, ⟨_, _, .retInternal (r := some ⟨.cint, 3⟩) rfl rfl (frameMem_refl _ _ _) rfl, rfl, by decide⟩,
+    ⟨_, _, .retInternalMissing (t := .cint) (x := 3) rfl (frameMem_refl _ _ _) rfl, rfl, by decide⟩⟩
+
+/-- `h` with the aligned stored pointer `0x1FF40`, suspended at a call
+into a variadic function whose 8-byte overflow area is at
+`frameBase 0x1FF40 = 0x1FF40`, inside `h`'s frame `[0x1FF40, 0x20000)`;
+the callee `fActA` has its frame below it. -/
+def hActA : FAct := { hAct with sp := 0x1FF40 }
+
+def fActA : FAct := ⟨0, fFun, frame32, 0x1FF40, 0x1FF40, FTemps.zero, [], 0x1FF20, [], 0⟩
+
+def stkAVa : List FFrame := [.internal { hActA with vaOut := 8 } (some ⟨.cint, ti 0⟩) [] hTerm]
+
+/-- **A return restores the reservation of the caller's overflow area**
+(varargs-defs 1a-ii): while the variadic callee runs, the byte
+`0x1FF40`, in the caller's frame, is the caller's overflow area and not
+reserved (`runReserved`: not the callee's, and the caller's only
+through `FAct.inOut`); after either internal
+return, with a value or with none (`retInternalMissing`), the resumed
+caller has `vaOut = 0` and the same byte is a reserved byte of its
+frame again. -/
+theorem retInternal_restores_reserved :
+    runReserved fActA stkAVa 0x1FF40 = false ∧
+    (∃ a m, (flatLTS [unit1] FL1).step (.run fActA [] ret3 stkAVa m1) none (.run a [] hTerm [] m) ∧
+      a.vaOut = 0 ∧ a.reserved 0x1FF40 = true) ∧
+    ∃ a m, (flatLTS [unit1] FL1).step (.run fActA [] (.ret none) stkAVa m1) none (.run a [] hTerm [] m) ∧
+      a.vaOut = 0 ∧ a.reserved 0x1FF40 = true :=
+  ⟨by decide, ⟨_, _, .retInternal (r := some ⟨.cint, 3⟩) rfl rfl (frameMem_refl _ _ _) rfl, rfl, by decide⟩,
+    ⟨_, _, .retInternalMissing (t := .cint) (x := 3) rfl (frameMem_refl _ _ _) rfl, rfl, by decide⟩⟩
+
 /-- `h` with the unaligned stored pointer `0x10028` calls `f`: `f`'s frame
 base is `frameBase 0x10028 = 0x10020`, the lowest that holds its frame,
 with saved bound `0x10028` and stack pointer `0x10000` ... -/
 theorem internal_call_unaligned : ∃ m', (flatLTS [unit1] FL1).step (.run { hAct with sp := 0x10028 } hBody hTerm [] m1)
-    none (.run ⟨0, fFun, frame32, 0x10020, 0x10028, FTemps.zero, [], 0x10000, []⟩ fBody fTerm
+    none (.run ⟨0, fFun, frame32, 0x10020, 0x10028, FTemps.zero, [], 0x10000, [], 0⟩ fBody fTerm
       [.internal { hAct with sp := 0x10028 } (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
   ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := { hAct with sp := 0x10028 }) (s := fSym) (fl := frame32)
-    rfl rfl rfl rfl rfl (by decide) rfl rfl)⟩
+    rfl rfl rfl rfl rfl (by decide) (Nat.zero_le _) .plain rfl rfl)⟩
 
 /-- ... and at `0x1001F`, whose aligned base `0x10010` cannot hold it, the
 call faults. -/
@@ -2406,5 +2525,395 @@ def padExp : List (Option (BitVec 8)) :=
   some ((List.range 16).map fun i => some (BitVec.ofNat 8 (0x30 + i)))
 #guard (padRun (Expr.sym ⟨"v", false⟩) (Expr.sym ⟨"v", false⟩)).map (fun m => (List.range 16).map (fun i => m (0x9030 + i))) =
   some padExp
+
+/-! ### The variadic entry's layout past the argument registers (varargs-defs 1a-ii) -/
+
+/-- An `int` argument of the flat semantics. -/
+def vaI (n : Nat) : FVal := ⟨.int .b32 true, BitVec.ofNat 32 n⟩
+/-- A `double` argument (its bits). -/
+def vaD (b : Nat) : FVal := ⟨.flt .f64, BitVec.ofNat 64 b⟩
+/-- Named parameters: `n` `int`s, then `k` `double`s. -/
+def vaPs (n k : Nat) : List (SlotId × Sty) :=
+  (List.range n).map (fun i => (i, .int .b32 true)) ++ (List.range k).map (fun i => (n + i, .flt .f64))
+/-- Trailing arguments: seven `int`s, then two `double`s. -/
+def vaTrail : List FVal := (List.range 7).map (fun i => vaI (i + 1)) ++ [vaD 0x3FF0000000000000, vaD 0x4000000000000000]
+
+/-- **The overflow area past the argument registers**, the flat entry's
+layout (`fvaLayout`) from the fixed offsets `fvaFixed` records
+(`ProgOk.vaFix`). For `f(int, ...)` (offsets `(8, 48, 0)`) called with
+seven trailing `int`s and two `double`s, the first five `int`s go in the
+register save area's GP slots 8 to 40, the sixth and seventh to the
+overflow area at `.ovf 0` and `.ovf 8`, and the `double`s to the FP
+slots `.reg 48` and `.reg 64`; the area is 16 bytes (`fvaSize`). For
+six named `int`s and a named `double` (offsets `(48, 64, 0)`) every
+trailing `int` is past the sixth INTEGER argument, at `.ovf 0` to
+`.ovf 48`, the `double`s at `.reg 64` and `.reg 80`, and the area is 56
+bytes. A function that is not variadic has none. -/
+theorem va_overflow_layout :
+    fvaFixed (vaPs 1 0) = (8, 48, 0) ∧
+      (fvaLayout 8 48 0 vaTrail).1.map (·.1) =
+        [.reg 8, .reg 16, .reg 24, .reg 32, .reg 40, .ovf 0, .ovf 8, .reg 48, .reg 64] ∧
+      fvaSize (some (fvaFixed (vaPs 1 0))) vaTrail = 16 ∧
+      fvaFixed (vaPs 6 1) = (48, 64, 0) ∧
+      (fvaLayout 48 64 0 vaTrail).1.map (·.1) =
+        [.ovf 0, .ovf 8, .ovf 16, .ovf 24, .ovf 32, .ovf 40, .ovf 48, .reg 64, .reg 80] ∧
+      fvaSize (some (fvaFixed (vaPs 6 1))) vaTrail = 56 ∧
+      fvaSize none vaTrail = 0 := by
+  decide
+
+/-- **Trailing arguments past a named stack parameter**: for seven named
+`int`s and a named `double` (`vaPs 7 1`), the seventh named `int` is past
+the six INTEGER registers, in the overflow area's first eightbyte
+(`C.vaNext` places it at `.ovf 0`, psABI §3.2.3; the prologue loads it
+from there, `EmitTests.stackParams_seventh`), so the fixed overflow
+cursor is 8 (`fvaFixed` is `(48, 64, 8)`), and the trailing arguments
+`1`, `1.0` and `2` go to `.ovf 8`, `.reg 64` and `.ovf 16`, an area of
+24 bytes: the layout starts at the recorded cursor, not at 0. -/
+theorem va_overflow_after_named_stack :
+    (C.vaNext 48 48 0 (.int 1)).1 = .ovf 0 ∧ fvaFixed (vaPs 7 1) = (48, 64, 8) ∧
+      (fvaLayout 48 64 8 [vaI 1, vaD 0x3FF0000000000000, vaI 2]).1.map (·.1) = [.ovf 8, .reg 64, .ovf 16] ∧
+      fvaSize (some (fvaFixed (vaPs 7 1))) [vaI 1, vaD 0x3FF0000000000000, vaI 2] = 24 := by
+  decide
+
+/-- An `int` slot holds its four little-endian bytes and a `double`'s
+its eight (`fvaLayout`, `bytesOf`): the seventh trailing `int` of
+`f(int, ...)`, 7, at `.ovf 8`, and the first `double`, 1.0, at
+`.reg 48`. -/
+theorem va_overflow_bytes :
+    (fvaLayout 8 48 0 vaTrail).1[6]? = some (.ovf 8, [7, 0, 0, 0]) ∧
+      (fvaLayout 8 48 0 vaTrail).1[7]? = some (.reg 48, [0, 0, 0, 0, 0, 0, 0xF0, 0x3F]) := by
+  decide
+
+/-- The memory before `va_entry_example`'s entry: `m1`, with `0xAA` in
+every byte of the register save area and of the overflow area, so that
+what the entry writes differs from what was there. -/
+def mVa : FMem := fun a =>
+  if (0x1FF60 - 0xC0 ≤ a ∧ a < 0x1FF60 - 0xC0 + 176) ∨ (0x1FF60 ≤ a ∧ a < 0x1FF60 + 16) then some 0xAA else m1 a
+
+/-- The register save area `va_entry_example` writes: `vaTrail`'s first
+five `int`s at GP offsets 8 to 40 and its `double`s, 1.0 and 2.0, at FP
+offsets 48 and 64; zero elsewhere. -/
+def vaRb : List (BitVec 8) := (List.range 176).map fun i =>
+  if i = 8 then 1 else if i = 16 then 2 else if i = 24 then 3 else if i = 32 then 4 else if i = 40 then 5
+  else if i = 54 then 0xF0 else if i = 55 then 0x3F else if i = 71 then 0x40 else 0
+
+/-- The overflow area: the sixth and seventh `int`s, at 0 and 8. -/
+def vaOb : List (BitVec 8) := [6, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0]
+
+/-- **A concrete flat variadic entry** (`FVaEntry.va`): `f(int, ...)`,
+offsets `(8, 48, 0)`, with its register save area at offset `0xC0` below
+the frame base `0x1FF60`, entered with `vaTrail` (seven `int`s and two
+`double`s), exists: the witness, `vaRb` and `vaOb` written, holds the
+payload, the sixth and seventh `int`s, 6 and 7, in the overflow area at
+`0x1FF60` and `0x1FF68`, the first `int`, 1, at GP offset 8 of the save
+area, and the first `double`'s top byte `0x3F` at FP offset 48 + 7, where
+the memory before held `0xAA`; and the zero at GP offset 7, a byte no
+argument occupies, is this witness's filler (another entry may leave any
+byte there). That every entry holds the payload is
+`va_entry_every`. -/
+theorem va_entry_example :
+    ∃ m₂, FVaEntry vaCallee.fl 0x1FF60 (some (8, 48, 0)) vaTrail mVa m₂ ∧
+      mVa 0x1FF60 = some 0xAA ∧ mVa (0x1FF60 + 8) = some 0xAA ∧ mVa (0x1FF60 - 0xC0 + 8) = some 0xAA ∧
+      mVa (0x1FF60 - 0xC0 + 55) = some 0xAA ∧
+      m₂ 0x1FF60 = some 6 ∧ m₂ (0x1FF60 + 8) = some 7 ∧ m₂ (0x1FF60 - 0xC0 + 8) = some 1 ∧
+      m₂ (0x1FF60 - 0xC0 + 55) = some 0x3F ∧ m₂ (0x1FF60 - 0xC0 + 7) = some 0 := by
+  have hslots : ∀ x ∈ (fvaLayout 8 48 0 vaTrail).1, FVaSlotIn vaRb vaOb x.1 x.2 := by
+    have hl : (fvaLayout 8 48 0 vaTrail).1 =
+        [(.reg 8, [1, 0, 0, 0]), (.reg 16, [2, 0, 0, 0]), (.reg 24, [3, 0, 0, 0]), (.reg 32, [4, 0, 0, 0]),
+         (.reg 40, [5, 0, 0, 0]), (.ovf 0, [6, 0, 0, 0]), (.ovf 8, [7, 0, 0, 0]),
+         (.reg 48, [0, 0, 0, 0, 0, 0, 0xF0, 0x3F]), (.reg 64, [0, 0, 0, 0, 0, 0, 0, 0x40])] := by decide
+    rw [hl]
+    intro x hx
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
+    rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> (simp only [FVaSlotIn]; decide)
+  have hw : ∀ (m : FMem) (a : Nat) (bs : List (BitVec 8)),
+      ((List.range bs.length).all fun i => (m (a + i)).isSome) = true →
+      writeBytes m a bs = some fun j => if a ≤ j ∧ j < a + bs.length then bs[j - a]? else m j := by
+    intro m a bs h; unfold writeBytes; simp only [h, ite_true]
+  refine ⟨_, .va rfl (by decide +kernel) (by decide +kernel) hslots (hw _ _ _ (by decide +kernel))
+    (hw _ _ _ (by decide +kernel)), by decide, by decide, by decide, by decide, by decide +kernel, by decide +kernel, by decide +kernel,
+    by decide +kernel, by decide +kernel⟩
+
+/-- What `writeBytes` leaves at each address. -/
+theorem writeBytes_at {m m' : FMem} {a : Nat} {bs : List (BitVec 8)} (h : writeBytes m a bs = some m') (j : Nat) :
+    m' j = if a ≤ j ∧ j < a + bs.length then bs[j - a]? else m j := by
+  unfold writeBytes at h
+  split at h
+  · cases h; rfl
+  · cases h
+
+/-- **Every entry holds the payload** (`va_entry_example`'s, for every
+memory `FVaEntry` allows, not only its witness): the slots' bytes are
+the arguments' (`FVaSlotIn`) and the writes put them in place. -/
+theorem va_entry_every (m₂ : FMem) (h : FVaEntry vaCallee.fl 0x1FF60 (some (8, 48, 0)) vaTrail mVa m₂) :
+    m₂ 0x1FF60 = some 6 ∧ m₂ (0x1FF60 + 8) = some 7 ∧ m₂ (0x1FF60 - 0xC0 + 8) = some 1 ∧
+      m₂ (0x1FF60 - 0xC0 + 55) = some 0x3F := by
+  cases h with
+  | va hr hrb hob hsl h1 h2 =>
+    rename_i r rb ob m₁
+    have hr' : r = 0xC0 := by simp [vaCallee] at hr; omega
+    subst hr'
+    have hl : (fvaLayout 8 48 0 vaTrail).1 =
+        [(.reg 8, [1, 0, 0, 0]), (.reg 16, [2, 0, 0, 0]), (.reg 24, [3, 0, 0, 0]), (.reg 32, [4, 0, 0, 0]),
+         (.reg 40, [5, 0, 0, 0]), (.ovf 0, [6, 0, 0, 0]), (.ovf 8, [7, 0, 0, 0]),
+         (.reg 48, [0, 0, 0, 0, 0, 0, 0xF0, 0x3F]), (.reg 64, [0, 0, 0, 0, 0, 0, 0, 0x40])] := by decide
+    have hob' : ob.length = 16 := by rw [hob]; decide
+    have hrb' : rb.length = 176 := hrb
+    have s6 := hsl (.ovf 0, [6, 0, 0, 0]) (by rw [hl]; simp)
+    have s7 := hsl (.ovf 8, [7, 0, 0, 0]) (by rw [hl]; simp)
+    have s1 := hsl (.reg 8, [1, 0, 0, 0]) (by rw [hl]; simp)
+    have sd := hsl (.reg 48, [0, 0, 0, 0, 0, 0, 0xF0, 0x3F]) (by rw [hl]; simp)
+    simp only [FVaSlotIn] at s6 s7 s1 sd
+    have o0 := s6 0 (by decide)
+    have o8 := s7 0 (by decide)
+    have r8 := s1 0 (by decide)
+    have r55 := sd 7 (by decide)
+    simp only [Nat.add_zero, List.getElem_cons_zero] at o0 o8 r8
+    simp only [show 48 + 7 = 55 from rfl] at r55
+    refine ⟨?_, ?_, ?_, ?_⟩
+    · rw [writeBytes_at h2, if_pos (by omega)]; simpa using o0
+    · rw [writeBytes_at h2, if_pos (by omega)]; simpa using o8
+    · rw [writeBytes_at h2, if_neg (by omega), writeBytes_at h1, if_pos (by omega)]; simpa using r8
+    · rw [writeBytes_at h2, if_neg (by omega), writeBytes_at h1, if_pos (by omega)]; simpa using r55
+
+/-- **The caps bound the overflow area by the outgoing area**
+(`Emit.callArgsOk`: at most 22 INTEGER arguments; `Proof.Emit.va_osz_le`):
+for `f(int, ...)`, 21 trailing `int`s, the most the caps allow, put five
+in the register save area and 16 in an overflow area of 128 bytes, the
+caller's `argWindow`; a 22nd, the call `callArgsOk` refuses
+(`EmitTests.callArgsOk_int_caps`), would need 136. The machine
+semantics' size `Cfg.avaSize` is the same over the ABI values
+(`avaSize_abi`). -/
+theorem va_overflow_caps :
+    fvaSize (some (fvaFixed (vaPs 1 0))) ((List.range 21).map (fun i => vaI i)) = argWindow ∧
+      argWindow < fvaSize (some (fvaFixed (vaPs 1 0))) ((List.range 22).map (fun i => vaI i)) := by
+  decide
+
+/-! ### The overflow area read through the call that records it -/
+
+/-- `void e0(void)`, external. -/
+def e0Sig : Sig := { params := [], ret := none }
+
+/-- `void vf(int n, ...) { e0(); }`, `n` in slot 0, the fixed offsets of
+one named `int` (`fvaFixed`, `(8, 48, 0)`). -/
+def vfFun : Func where
+  name := { name := "vf" }
+  sig := { params := [.cint], ret := none }
+  slots := [slot0]
+  params := [(0, .cint)]
+  va := some (8, 48, 0)
+  entry := 0
+  blocks := [(0, { params := [], body := [.op (.call none (.direct ⟨"e0", false⟩) e0Sig [])], term := .ret none })]
+
+/-- The call `vf(1, 2, 3, 4, 5, 6, 7)`: through `void (int, ...)`, the
+trailing `int`s past the named one. -/
+def vfCallSig : Sig :=
+  { params := List.replicate 7 .cint, ret := none, va := true, vaTys := List.replicate 6 (.int .int) }
+
+def vfCall : Inst :=
+  .op (.call none (.direct ⟨"vf", false⟩) vfCallSig
+    ((List.range 7).map fun (i : Nat) => ⟨.cint, Expr.const (w := .b32) (s := true) (BitVec.ofNat 32 (i + 1))⟩))
+
+/-- `void cv(void) { vf(1, 2, 3, 4, 5, 6, 7); }`. -/
+def cvFun : Func where
+  name := { name := "cv" }
+  sig := { params := [], ret := none }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := [vfCall], term := .ret none })]
+
+def unitVa : Cfg.Unit where
+  target := "x86_64-linux-gnu"
+  globals := []
+  decls := [⟨⟨"e0", false⟩, e0Sig, false⟩]
+  funcs := [cvFun, vfFun]
+
+/-- `cv`'s frame: 160 bytes, its 128-byte outgoing area at the bottom. -/
+def cvFl : FrameLayout := { size := 0xA0, outArea := 128, slotOff := fun _ => none }
+
+/-- `vf`'s frame: 320 bytes, `n` at offset 12, the register save area
+at `0xC0` (`[B - 0xC0, B - 0x10)`), its own outgoing area at the bottom,
+disjoint as `FrameLayout.WF.va` asks. -/
+def vfFl : FrameLayout :=
+  { size := 0x140, outArea := 128, slotOff := fun s => if s = 0 then some 12 else none, vaOff := some 0xC0 }
+
+def FLVa : FlatLayout where
+  symAddr s := if s = ⟨none, "cv"⟩ then some 0x1000 else if s = ⟨none, "vf"⟩ then some 0x1010 else
+    if s = ⟨none, "e0"⟩ then some 0x1030 else none
+  frame s := if s = ⟨none, "cv"⟩ then some cvFl else if s = ⟨none, "vf"⟩ then some vfFl else none
+  stackLo := 0x10000
+  top := 0x20000
+  vols := []
+
+/-- `cv` running at frame base `0x20000`, its stack pointer `0x1FF60`. -/
+def cvAct : FAct := ⟨0, cvFun, cvFl, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 0xA0, [], 0⟩
+
+/-- `vf` entered from `cv`, at frame base `0x1FF60` (`cv`'s stack
+pointer). -/
+def vfAct : FAct := ⟨0, vfFun, vfFl, 0x1FF60, 0x1FF60, FTemps.zero, [], 0x1FF60 - 0x140, [], 0⟩
+
+/-- The trailing values of `vf(1, ..., 7)`, past the named `1`. -/
+def vfArgs : List FVal := (List.range 7).map fun i => vaI (i + 1)
+
+/-- The register save area the entry writes: 2 to 6 at GP offsets 8 to
+40, zero elsewhere. -/
+def vfRb : List (BitVec 8) := (List.range 176).map fun i =>
+  if i = 8 then 2 else if i = 16 then 3 else if i = 24 then 4 else if i = 32 then 5 else if i = 40 then 6 else 0
+
+/-- The overflow area: the sixth trailing `int`, 7. -/
+def vfOb : List (BitVec 8) := [7, 0, 0, 0, 0, 0, 0, 0]
+
+def vfMR : FMem := fun j =>
+  if 0x1FF60 - 0xC0 ≤ j ∧ j < 0x1FF60 - 0xC0 + vfRb.length then vfRb[j - (0x1FF60 - 0xC0)]? else m1 j
+def vfMO : FMem := fun j => if 0x1FF60 ≤ j ∧ j < 0x1FF60 + vfOb.length then vfOb[j - 0x1FF60]? else vfMR j
+/-- After the entry and `n`'s binding (1 at `0x1FF60 - 12`). -/
+def vfMB : FMem := fun j =>
+  if 0x1FF54 ≤ j ∧ j < 0x1FF54 + (bytesOf (vaI 1).2 ((vaI 1).1.width / 8)).length then
+    (bytesOf (vaI 1).2 ((vaI 1).1.width / 8))[j - 0x1FF54]? else vfMO j
+
+/-- The stack while `vf` waits on `e0`. -/
+def vfWait : List FFrame :=
+  [.pending vfAct none none "e0" [] (.ret none), .internal { cvAct with vaOut := 8 } none [] (.ret none)]
+
+/-- **The environment reads a variadic callee's overflow area, reached
+through the call that records it**: `cv` calls `vf(1, ..., 7)`
+(`FCallStep.internal`: the variadic entry writes the register save area
+and puts the sixth trailing `int`, 7, in the overflow area at `cv`'s
+stack pointer `0x1FF60`, and `cv`'s suspended activation records the
+area's 8 bytes, `vaOut`); `vf` calls `e0` (`FCallStep.external`); and the
+environment's return reads the overflow area's first byte, 7, as an
+admissible operation (`FStep.extRet`: the byte is not reserved,
+`envReserved`), where the same read with the caller recording no area
+is reserved. -/
+theorem va_ovf_env_read_run :
+    FStep [unitVa] FLVa (.run cvAct [vfCall] (.ret none) [] m1) none
+        (.run vfAct [.op (.call none (.direct ⟨"e0", false⟩) e0Sig [])] (.ret none)
+          [.internal { cvAct with vaOut := 8 } none [] (.ret none)] vfMB) ∧
+      vfMB 0x1FF60 = some 7 ∧ m1 0x1FF60 = some 0 ∧
+      FStep [unitVa] FLVa
+        (.run vfAct [.op (.call none (.direct ⟨"e0", false⟩) e0Sig [])] (.ret none)
+          [.internal { cvAct with vaOut := 8 } none [] (.ret none)] vfMB)
+        (some (.extCall "e0" [] (min (vfAct.sp + argWindow) FLVa.top)))
+        (.wait vfWait vfMB vfAct.sp vfAct.heap) ∧
+      (∃ s, FStep [unitVa] FLVa (.wait vfWait vfMB vfAct.sp vfAct.heap) (some (.extRet none [.read 0x1FF60 7])) s) ∧
+      envReserved FLVa vfWait 0x1FF60 = false ∧
+      envReserved FLVa [.pending vfAct none none "e0" [] (.ret none), .internal cvAct none [] (.ret none)]
+        0x1FF60 = true := by
+  have hw : ∀ (m : FMem) (a : Nat) (bs : List (BitVec 8)),
+      ((List.range bs.length).all fun i => (m (a + i)).isSome) = true →
+      writeBytes m a bs = some fun j => if a ≤ j ∧ j < a + bs.length then bs[j - a]? else m j := by
+    intro m a bs h; unfold writeBytes; simp only [h, ite_true]
+  have hslots : ∀ x ∈ (fvaLayout 8 48 0 (vfArgs.drop 1)).1, FVaSlotIn vfRb vfOb x.1 x.2 := by
+    have hl : (fvaLayout 8 48 0 (vfArgs.drop 1)).1 =
+        [(.reg 8, [2, 0, 0, 0]), (.reg 16, [3, 0, 0, 0]), (.reg 24, [4, 0, 0, 0]), (.reg 32, [5, 0, 0, 0]),
+         (.reg 40, [6, 0, 0, 0]), (.ovf 0, [7, 0, 0, 0])] := by decide
+    rw [hl]
+    intro x hx
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
+    rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;> (simp only [FVaSlotIn]; decide)
+  have hentry : FVaEntry vfFl 0x1FF60 (some (8, 48, 0)) (vfArgs.drop 1) m1 vfMO :=
+    .va rfl (by decide +kernel) (by decide +kernel) hslots (hw _ _ _ (by decide +kernel)) (hw _ _ _ (by decide +kernel))
+  have hbind : bindParams (slotAddrAt vfFl 0x1FF60) vfMO vfFun.params
+      (namedArgs (some (8, 48, 0)) 1 vfArgs) = some vfMB := by
+    have h1 := hw vfMO 0x1FF54 (bytesOf (vaI 1).2 ((vaI 1).1.width / 8)) (by decide +kernel)
+    show bindParams (slotAddrAt vfFl 0x1FF60) vfMO [(0, .cint)] [vaI 1] = some vfMB
+    unfold bindParams
+    rw [if_pos (show (vaI 1).1 = Sty.cint from rfl), show slotAddrAt vfFl 0x1FF60 0 = some 0x1FF54 from rfl]
+    simp only [Option.bind_eq_bind, Option.bind_some, h1]
+    rfl
+  have hfb : frameBase cvAct.sp = 0x1FF60 := by decide
+  have hentry' : FVaEntry vfFl (frameBase cvAct.sp) vfFun.va (vfArgs.drop vfFun.params.length) m1 vfMO := by
+    rw [hfb]; exact hentry
+  have hbind' : bindParams (slotAddrAt vfFl (frameBase cvAct.sp)) vfMO vfFun.params
+      (namedArgs vfFun.va vfFun.params.length vfArgs) = some vfMB := by
+    rw [hfb]; exact hbind
+  refine ⟨.call (.internal (a := cvAct) (m := m1) (s := ⟨none, "vf"⟩) (u := 0) (fn := vfFun) (fl := vfFl)
+      (vs := vfArgs) rfl rfl ?_ rfl rfl (by decide +kernel) (by decide +kernel) hentry' hbind' rfl), by decide, by decide,
+    .call (.external (s := ⟨none, "e0"⟩) (vs := []) rfl rfl rfl
+      (by intro ds hds d hd _; simp [unitVa] at hds; subst hds; simp at hd; subst hd; rfl) rfl),
+    ⟨_, .extRet ⟨_, _, scribble_refl _ _ _, .read (by decide) (by decide) .nil, scribble_refl _ _ _⟩ rfl rfl⟩,
+    by decide, by decide⟩
+  have hfit : VaTyFits (.int .int) .cint := by
+    intro k ch hk hc
+    rw [show C.vaClass LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 1) from rfl] at hk
+    rw [show C.chunkOf LeanCFrontend.Target.x86_64_linux #[] (.int .int) = some (.int 4 true) from rfl] at hc
+    cases hk; cases hc; exact ⟨rfl, rfl⟩
+  simp only [SigFits, vfFun, vfCallSig]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals first
+    | exact .cons hfit (.cons hfit (.cons hfit (.cons hfit (.cons hfit (.cons hfit .nil)))))
+    | trivial | rfl | decide | simp
+
+
+/-! ### The overflow area against the caller's argument window, at the step -/
+
+/-- The call `vf(1, ..., n)` through `void (int, ...)`: one named `int`
+and `n - 1` trailing ones. -/
+def vfCallSigN (n : Nat) : Sig :=
+  { params := List.replicate n .cint, ret := none, va := true, vaTys := List.replicate (n - 1) (.int .int) }
+
+def vfCallN (n : Nat) : Inst :=
+  .op (.call none (.direct ⟨"vf", false⟩) (vfCallSigN n)
+    ((List.range n).map fun (i : Nat) => ⟨.cint, Expr.const (w := .b32) (s := true) (BitVec.ofNat 32 (i + 1))⟩))
+
+theorem vaTysFit_ints (n : Nat) : VaTysFit (List.replicate n (.int .int)) (List.replicate n .cint) := by
+  have hfit : VaTyFits (.int .int) .cint := by
+    intro k ch hk hc
+    rw [show C.vaClass LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 1) from rfl] at hk
+    rw [show C.chunkOf LeanCFrontend.Target.x86_64_linux #[] (.int .int) = some (.int 4 true) from rfl] at hc
+    cases hk; cases hc; exact ⟨rfl, rfl⟩
+  induction n with
+  | zero => exact .nil
+  | succ n ih => exact .cons hfit ih
+
+theorem sigFits_vfN (n : Nat) (hn : 0 < n) : SigFits vfFun.va vfFun.sig (vfCallSigN n) := by
+  obtain ⟨k, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
+  simp only [SigFits, vfFun, vfCallSigN]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals first
+    | exact ⟨List.replicate k .cint, by simp [List.replicate_succ]⟩
+    | simpa [List.replicate_succ] using vaTysFit_ints k
+    | trivial | rfl | decide | simp
+
+/-- **A variadic call whose overflow area exceeds the argument window
+faults, with ample stack** (`FCallStep.fault`'s second disjunct): `cv`
+calls `vf(1, ..., 23)`, 22 trailing `int`s, five in the register save
+area and 17 in an overflow area of 136 bytes, over `argWindow`'s 128,
+while `vf`'s frame fits far above the guard (`frameBase 0x1FF60` against
+`stackLo + 0x140`), so the fault is the window's. -/
+theorem va_call_window_fault :
+    FStep [unitVa] FLVa (.run cvAct [vfCallN 23] (.ret none) [] m1) none .fault ∧
+      FLVa.stackLo + vfFl.size ≤ frameBase cvAct.sp ∧
+      argWindow < fvaSize vfFun.va (((List.range 23).map fun i => vaI (i + 1)).drop 1) :=
+  ⟨.call (.fault (a := cvAct) (s := ⟨none, "vf"⟩) (u := 0) (fn := vfFun) (fl := vfFl)
+      (vs := (List.range 23).map fun i => vaI (i + 1)) rfl rfl (sigFits_vfN 23 (by decide)) rfl rfl
+      (Or.inr (by decide))),
+    by decide, by decide⟩
+
+/-- **At 128 bytes the same call does not fault** (the control): with 21
+trailing `int`s the overflow area is exactly `argWindow`, and with the
+same ample stack neither of `FCallStep.fault`'s disjuncts holds, so the
+only call step is the entry (`FCallStep.internal`, whose window premise
+`fvaSize ≤ argWindow` holds). -/
+theorem va_call_window_fits :
+    ¬ FCallStep [unitVa] FLVa cvAct none (.direct ⟨"vf", false⟩) (vfCallSigN 22)
+      ((List.range 22).map fun (i : Nat) => ⟨.cint, Expr.const (w := .b32) (s := true) (BitVec.ofNat 32 (i + 1))⟩)
+      [] (.ret none) [] m1 none .fault ∧
+      fvaSize vfFun.va (((List.range 22).map fun i => vaI (i + 1)).drop 1) = argWindow := by
+  refine ⟨fun h => ?_, by decide⟩
+  cases h with
+  | fault hr hf _ he hfr hor =>
+    rw [show resolveCallee [unitVa] FLVa cvAct (.direct ⟨"vf", false⟩) = some ⟨none, "vf"⟩ from rfl] at hr
+    cases hr
+    rw [show findDef [unitVa] ⟨none, "vf"⟩ = some (0, vfFun) from rfl] at hf
+    cases hf
+    rw [show cvAct.evalList FLVa ((List.range 22).map fun (i : Nat) =>
+        (⟨.cint, Expr.const (w := .b32) (s := true) (BitVec.ofNat 32 (i + 1))⟩ : AExpr)) =
+        some ((List.range 22).map fun i => vaI (i + 1)) from by decide] at he
+    cases he
+    rw [show FLVa.frame (symOfRef 0 vfFun.name) = some vfFl from rfl] at hfr
+    cases hfr
+    revert hor; decide
 
 end VerifiedCC.Bridge.FlatTests

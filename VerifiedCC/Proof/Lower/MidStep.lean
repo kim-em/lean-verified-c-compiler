@@ -204,8 +204,8 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
         rw [he] at hmC
         exact .inl ⟨hr, .fincDec hv hacc hk hs hl ha hra hn₀ hst' hmC⟩
     · exact fincStage_stuck hw hpos hv hacc₁ hk₁ hs₁ hl ha hra hst rfl (instrStuck_memEq hm hn)
-        ((hva.here (.scalar rfl hv hacc₁ (resolve_of_load hl)
+        ((hva.here (.scalar rfl hv hacc₁ (resolve_of_loadV hl)
           ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
-            hv, by rw [hacc₁]; rfl, .inr hs₁⟩) hu).keep (VolKeep.load hl))
+            hv, by rw [hacc₁]; rfl, .inr hs₁⟩) hu).keep (VolKeep.loadV hl))
 
 end VerifiedCC.Proof.Lower

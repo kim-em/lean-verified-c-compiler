@@ -256,7 +256,7 @@ def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop 
   ∃ s ln d fty args, f = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
     Frontend.Slice.CallDefOK d fty args ∧
-      sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some { sig with vaTys := [] } ∧
+      sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
     Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
 
 /-- What an indirect call's signature satisfies (fn-ptr F2, F3a): it is
@@ -264,7 +264,7 @@ the signature of `Slice.callType fty args` for a function type `fty`,
 with at most `Slice.maxCallArgs` parameters, its trailing arguments' C
 types aside (`Sig.vaTys`). -/
 def IndKey (sig : Sig) : Prop :=
-  ∃ fty args, sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) = some { sig with vaTys := [] } ∧
+  ∃ fty args, sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) = some { sig with vaTys := [], va := false } ∧
     (Frontend.Slice.callType fty args).params.length ≤ Frontend.Slice.maxCallArgs
 
 /-- A call is direct, of a callee and signature `CallKey` takes, or
@@ -742,7 +742,7 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
     · exact hpre x hx
     · rw [List.mem_singleton] at hx; subst hx
       simp only [IR.Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at hok
-      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, { sig with vaTys := [] }, rfl, hl, hu, hd, hc, hpr,
+      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, { sig with vaTys := [], va := false }, rfl, hl, hu, hd, hc, hpr,
         hsig, har, ?_, ?_,
         ?_, ?_, ?_⟩
       · rw [selArgs_w, ← hok.1, List.map_map]; rfl
@@ -868,7 +868,7 @@ end
 /-! ### `unitChecks`, clause by clause -/
 
 theorem unitChecks_intro {m : Mx.Unit} {secs : List ObjSection}
-    (hp : ∀ f ∈ m.funcs, regsFit f.pflt = true)
+    (hp : ∀ f ∈ m.funcs, regsFit f.pflt = true) (hv : ∀ f ∈ m.funcs, vaFixedOk f = true)
     (hr : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, (∀ i ∈ lb.2.body, callResolved m i = true) ∧ retWidthOk f lb.2.term = true)
     (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true)
     (ha : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true)
@@ -877,7 +877,7 @@ theorem unitChecks_intro {m : Mx.Unit} {secs : List ObjSection}
     (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true) :
     unitChecks m secs = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true]
-  exact ⟨⟨⟨⟨⟨fun f hf => ⟨hp f hf, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
+  exact ⟨⟨⟨⟨⟨fun f hf => ⟨⟨hp f hf, hv f hf⟩, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
     by simpa [List.all_eq_true] using hd⟩, ha⟩, hdc⟩, hg⟩, hc⟩
 
 end VerifiedCC.Proof.Emit

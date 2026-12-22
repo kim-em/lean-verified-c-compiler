@@ -230,10 +230,10 @@ theorem load {m m' : C.Mem} {c al p b off v} (h : m.Load c al p b off m' v) : Vo
   | mk _ _ hd => exact (commit m p true).trans (decode hd)
 
 theorem loadV {m m' : C.Mem} {c al p b off v} (h : m.LoadV c al p b off m' v) : VolKeep m m' := by
-  rcases loadV_cases h with ⟨h, -⟩ | ⟨_, _, _, _, rfl, hl, hb, -, hu, rfl, -⟩
+  rcases loadV_frame h with h | ⟨_, _, _, _, hl, hb₀, rfl, -⟩ | ⟨_, _, _, _, _, -, hbw, -, hlw⟩
   · exact load h
-  · obtain ⟨-, hb₀⟩ := pick_mem hl hb hu
-    exact (load hl).trans (setBytes hb₀ _ _)
+  · exact (load hl).trans (setBytes hb₀ _ _)
+  · exact (setBytes hbw _ _).trans (load hlw)
 
 end VolKeep
 
@@ -255,8 +255,9 @@ theorem resolve_of_load {m m' : C.Mem} {c al p b off v} (h : m.Load c al p b off
 
 theorem resolve_of_loadV {m m' : C.Mem} {c al p b off v} (h : m.LoadV c al p b off m' v) :
     m.Resolve (m.norm p) c.size al b off := by
-  rcases loadV_cases h with ⟨h, -⟩ | ⟨_, _, _, _, rfl, hl, -, -, -, rfl, -⟩
+  rcases loadV_frame h with h | ⟨_, _, _, _, hl, -, rfl, -⟩ | ⟨_, _, _, _, _, hl, -, -, -⟩
   · exact resolve_of_load h
+  · exact resolve_of_load hl
   · exact resolve_of_load hl
 
 theorem resolve_of_store {m m' : C.Mem} {c al p v b off} (h : m.Store c al p v b off m') :

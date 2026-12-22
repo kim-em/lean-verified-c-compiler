@@ -25,11 +25,11 @@ namespace VerifiedCC.Spike.CodegenProof
 open VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Spike VerifiedCC.Spike.Codegen
 open Kraken (WellFormedLayout Layout)
 
-/-- The `k`-th directive lies inside the code, its extent computed on
-natural numbers (as `Fetch` requires). -/
+/-- The `k`-th directive lies inside one code range, its extent computed
+on natural numbers (as `Fetch` requires). -/
 def InCode (I : Image) (prog : Program) [l : WellFormedLayout prog] (k : Nat) : Prop :=
-  I.codeLo ≤ (prog.toExecutable.addrOf k).toBitVec.toNat ∧
-    (prog.toExecutable.addrOf k).toBitVec.toNat + l.size k ≤ I.codeHi
+  ∃ r ∈ I.code, r.1 ≤ (prog.toExecutable.addrOf k).toBitVec.toNat ∧
+    (prog.toExecutable.addrOf k).toBitVec.toNat + l.size k ≤ r.2
 
 /-- At the address of an instruction inside the code, the image's
 directives may be fetched. The directives before the instruction at its
@@ -43,7 +43,10 @@ theorem fetch_at {I : Image} {prog : Program} [l : WellFormedLayout prog] (hexe 
   obtain ⟨pre, hpre, hzpre⟩ := Kraken.Program.directivesAtAddress_addrOf prog hd hz
   refine ⟨⟨_, by rw [hpre]; exact List.mem_append_right _ (List.mem_singleton_self _), ⟨i, rfl⟩, hz⟩,
     fun c hc _ hi => instrs_sized_at hd hz hc hi, fun c hc hni => ?_,
-    fun c hc => ⟨hr.1, Nat.le_trans (Nat.add_le_add_left (size_le_at hd hz hc) _) hr.2⟩⟩
+    fun c hc => ?_⟩
+  rotate_left
+  · obtain ⟨r, hrm, h1, h2⟩ := hr
+    exact ⟨r, hrm, h1, Nat.le_trans (Nat.add_le_add_left (size_le_at hd hz hc) _) h2⟩
   rcases List.mem_append.mp (hpre ▸ hc) with hc' | hc'
   · obtain ⟨m, d, hm, rfl, hmz⟩ := Kraken.Program.mem_of_zeroSizePrefix hpre hzpre hc'
     exact fun s p next jmp => @inert_of_size_zero _ _ I.exe.labels I.exe.resolver _ _ hm hmz s p next jmp

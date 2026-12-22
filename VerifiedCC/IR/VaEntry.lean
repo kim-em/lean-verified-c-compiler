@@ -66,15 +66,88 @@ def namedArgs {α : Type} (va : Option (Nat × Nat × Nat)) (n : Nat) (vs : List
 
 @[simp] theorem namedArgs_none {α : Type} (n : Nat) (vs : List α) : namedArgs none n vs = vs := rfl
 
+theorem namedArgs_map {α β : Type} (f : α → β) (va : Option (Nat × Nat × Nat)) (n : Nat) (vs : List α) :
+    namedArgs va n (vs.map f) = (namedArgs va n vs).map f := by
+  unfold namedArgs; split <;> simp [List.map_take]
+
+/-- The psABI class an argument of IR type `t` is passed in, as the flat
+semantics and `Mx` lay a variadic argument out (varargs-defs 1a-ii): SSE
+for a floating type, otherwise one INTEGER eightbyte (every IR integer
+type and the pointer type are at most 8 bytes). -/
+def vaClassOfSty (t : Sty) : VaClass := if t.isFlt then .sse else .int 1
+
+/-- The chunk `ch` stores a value of IR type `t` as its `t.width / 8`
+little-endian bytes: an integer chunk of the type's size (`_Bool`'s of
+one byte), a pointer's (to a function's too), or the float's own. -/
+def VaChunkFits : C.Chunk → Sty → Prop
+  | .int n _, .int w _ => n = w.bytes
+  | .bool, .int w _ => w.bytes = 1
+  | .ptr, .ptr | .fnPtr, .ptr => True
+  | .flt f, .flt f' => f = f'
+  | _, _ => False
+
+/-- **A trailing argument's C type fits the IR type it is passed at**
+(varargs-defs 1a-ii): where C lays it out (`C.vaClass` and `C.chunkOf`
+both defined), its class is the one the flat semantics gives the IR type
+(`vaClassOfSty`) and its chunk stores the IR type's bytes
+(`VaChunkFits`). -/
+def VaTyFits (c : CType) (t : Sty) : Prop :=
+  ∀ k ch, vaClass LeanCFrontend.Target.x86_64_linux c = some k →
+    chunkOf LeanCFrontend.Target.x86_64_linux #[] c = some ch → k = vaClassOfSty t ∧ VaChunkFits ch t
+
+/-- The cursors (`gp_offset`, `fp_offset`, overflow offset) past
+parameters of IR types `ts`, placed as `vaNext` places arguments of
+their classes (`vaClassOfSty`), from `gp`, `fp` and `o`. -/
+def fvaFix : Nat → Nat → Nat → List Sty → Nat × Nat × Nat
+  | gp, fp, o, [] => (gp, fp, o)
+  | gp, fp, o, t :: ts =>
+    fvaFix (vaNext gp fp o (vaClassOfSty t)).2.1 (vaNext gp fp o (vaClassOfSty t)).2.2.1
+      (vaNext gp fp o (vaClassOfSty t)).2.2.2 ts
+
+/-- **A variadic function's initial offsets, from its parameters' IR
+types** (`Bridge.ProgOk.vaFix`): `vaNext` over their classes from
+`(0, vaGpEnd, 0)`, as `C.vaFixed` computes them from the named
+parameters' C types (Lower's `vaOf`), and as a caller passing every
+argument the external way places them. -/
+def fvaFixed (ps : List (SlotId × Sty)) : Nat × Nat × Nat := fvaFix 0 vaGpEnd 0 (ps.map (·.2))
+
+/-- The SSE cursor only grows. -/
+theorem fvaFix_fp : ∀ (gp fp o : Nat) (ts : List Sty), fp ≤ (fvaFix gp fp o ts).2.1
+  | _, _, _, [] => Nat.le_refl _
+  | gp, fp, o, t :: ts => by
+    simp only [fvaFix]
+    refine Nat.le_trans ?_ (fvaFix_fp _ _ _ ts)
+    unfold vaNext vaClassOfSty
+    split <;> (try split) <;> simp_all <;> omega
+
+/-- The SSE cursor of a variadic function's offsets is past the INTEGER
+registers' bytes. -/
+theorem fvaFixed_fp (ps : List (SlotId × Sty)) : vaGpEnd ≤ (fvaFixed ps).2.1 := fvaFix_fp _ _ _ _
+
+/-- `VaTyFits` pointwise: the trailing arguments' C types against the
+trailing parameters' IR types, as many of each. -/
+inductive VaTysFit : List CType → List Sty → Prop
+  | nil : VaTysFit [] []
+  | cons {c t cs ts} : VaTyFits c t → VaTysFit cs ts → VaTysFit (c :: cs) (t :: ts)
+
 /-- **A call's signature fits the function it enters.** For a function
 that is not variadic, the call has its signature (`sig = fsig`, as
 before); for a variadic one, the call's starts with the function's
 parameters and their marks and has its result (as `Lc.DeclSigOK` for a
-variadic declaration). -/
+variadic declaration), and its trailing arguments' C types
+(`Sig.vaTys`) are the trailing parameters', one each, at the IR types
+they are passed at (`VaTysFit`, varargs-defs 1a-ii): so the entry lays
+out the values the call passes, as the flat semantics lays out their
+bits; and the call is through a variadic prototype (`Sig.va`), so its
+caller keeps the outgoing area the overflow area lies in. A call through
+a prototype with another number of named parameters, or through a type
+that is not variadic, does not fit (C17 6.5.2.2p9 with 6.7.6.3p15 makes
+it undefined). -/
 def SigFits (va : Option (Nat × Nat × Nat)) (fsig sig : Sig) : Prop :=
   if va.isSome then
     fsig.params <+: sig.params ∧ fsig.ret = sig.ret ∧
-      fsig.fnParams = sig.fnParams.take fsig.params.length ∧ fsig.fnRet = sig.fnRet
+      fsig.fnParams = sig.fnParams.take fsig.params.length ∧ fsig.fnRet = sig.fnRet ∧
+      VaTysFit sig.vaTys (sig.params.drop fsig.params.length) ∧ sig.va = true
   else fsig = sig
 
 @[simp] theorem sigFits_none (fsig sig : Sig) : SigFits none fsig sig ↔ fsig = sig := by
@@ -88,8 +161,19 @@ theorem SigFits.ret {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigF
 theorem SigFits.fnRet {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigFits va fsig sig) :
     fsig.fnRet = sig.fnRet := by
   unfold SigFits at h; split at h
-  · exact h.2.2.2
+  · exact h.2.2.2.1
   · rw [h]
+
+/-- A variadic entry's trailing types are the trailing parameters'. -/
+theorem SigFits.vaTys {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigFits va fsig sig)
+    (hv : va.isSome = true) : VaTysFit sig.vaTys (sig.params.drop fsig.params.length) := by
+  unfold SigFits at h; simp only [hv, ↓reduceIte] at h; exact h.2.2.2.2.1
+
+/-- A variadic entry is through a variadic prototype (`Sig.va`): its
+caller keeps its outgoing area, where the overflow area lies. -/
+theorem SigFits.va {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigFits va fsig sig)
+    (hv : va.isSome = true) : sig.va = true := by
+  unfold SigFits at h; simp only [hv, ↓reduceIte] at h; exact h.2.2.2.2.2
 
 theorem SigFits.params {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigFits va fsig sig) :
     fsig.params <+: sig.params := by

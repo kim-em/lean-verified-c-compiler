@@ -85,12 +85,13 @@ theorem func_paramTy {T : Target} {p : Program} {d : FunctionDecl} {b : Function
   · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
     exact fun q hq => h.1.1.1.1.1.1.1.1.2 q hq
 
-/-- The type a definition `Typed.func` accepts is entered at
-(`Slice.defType`: its own type, or, without a prototype, its result and
-declared parameter types) passes `funTypeOk` at the same flag. -/
+/-- The named-parameter type (`Slice.namedType`) of the type a
+definition `Typed.func` accepts is entered at (`Slice.defType`: its own
+type, or, without a prototype, its result and declared parameter types)
+passes `funTypeOk` at the same flag. -/
 theorem func_funType {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
-    (h : Typed.func T p d b fl = true) : Typed.funTypeOk (Slice.defType d b) fl = true := by
-  cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.1.1.2
+    (h : Typed.func T p d b fl = true) : Typed.funTypeOk (Slice.namedType (Slice.defType d b)) fl = true := by
+  cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.1.1.2.1
 
 theorem param_notComp {q : QualType}
     (h : (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
@@ -131,7 +132,7 @@ theorem def_retNoAbi (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionD
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   rw [hU.target]
   have h := (funType_noAbiAt (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)).1
-  rwa [Frontend.Slice.defType_ret] at h
+  rwa [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at h
 
 theorem def_retNotComp (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) : ∀ c, d.type.ret.ty ≠ .composite c := by
@@ -139,7 +140,7 @@ theorem def_retNotComp (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : Functio
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   have h := (funType_noAbiAt (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)).2
-  rwa [Frontend.Slice.defType_ret] at h
+  rwa [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at h
 
 /-- No function of the units has a parameter of structure or union type. -/
 theorem units_paramsNotComp (hU : UnitsAt fl L) : ParamsNotComp L := by
@@ -179,7 +180,7 @@ theorem def_retNotCompNA (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : Funct
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   have h := funType_retNotCompNA (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)
-  rwa [Frontend.Slice.defType_ret] at h
+  rwa [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at h
 
 /-- The received type of a parameter of a definition of the units is of
 the slice, or floating at `true`: it has a `va_list` class. -/
@@ -783,7 +784,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm', hkp⟩ := hm.pres (red_pres hred)
     obtain ⟨hr, hr'⟩ := plugRed_GR hp he
     have h₁ := hp.holes; have h₃ := hp.holes_zero hh; have h₂ := red_holes hred h₃
-    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' (red_GR hred hr)), by omega, ?_, hc, hk⟩
+    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' (red_GR hred hr) (red_isLv hred) (red_notLv hred)), by omega, ?_, hc, hk⟩
     rcases hl with hl | hl
     · exact .inl hl
     · exact .inr (plugRed_notLv hp hl (red_notLv hred))
@@ -812,7 +813,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     cases hc with
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv _ => rw [def_noVolParam hU hdef] at hv; cases hv
     | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hbind _ _ hc _ =>
-      have hsusp := suspend hp hP hact he hh hl hgc hk
+      have hsusp := suspend hp hP hact he hh hl hgc hk nofun
       have hm₁ : MemOKAt fl false L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
           fun f hf => by
@@ -822,7 +823,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
       rw [def_noVolParam hU hdef]
       exact enter_funVa hU hdef hm₁ hbind hc
     | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hbind =>
-      have hsusp := suspend hp hP hact he hh hl hgc hk
+      have hsusp := suspend hp hP hact he hh hl hgc hk nofun
       have hm₁ : MemOKAt fl false L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
           fun f hf => by
@@ -831,7 +832,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
             · exact hm.2.2 f hf⟩
       exact enter_fun hU hdef hm₁ hbind
     | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl =>
-      have hsusp := suspend hp hP hact he hh hl hgc hk
+      have hsusp := suspend hp hP hact he hh hl hgc hk nofun
       obtain ⟨hm', hkp⟩ := hm.pres ((((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _ _)).trans (pushView_pres _))
       exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
         fun f hf => by

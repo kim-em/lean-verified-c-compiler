@@ -472,7 +472,7 @@ def bodyP (src : String) : Option String := do
 store, each on the previous one's temporary, all of `int`'s signed
 32-bit type (C17 6.5.16.2p3, 6.3.1.8). -/
 def nAdd (sl c t : Nat) : String :=
-  s!"t{t}:i32 := load slot {sl} @4; t{t+1}:i32 := conv<i32>(t{t}:i32); " ++
+  s!"t{t}:i32 := load char slot {sl} @4; t{t+1}:i32 := conv<i32>(t{t}:i32); " ++
     s!"t{t+2}:i32 := add(t{t+1}:i32, {c}:i32); t{t+3}:i32 := conv<i32>(t{t+2}:i32); " ++
     s!"store<i32> slot {sl} t{t+3}:i32 @4"
 
@@ -480,20 +480,20 @@ def nAdd (sl c t : Nat) : String :=
 temporary `t`: its binary64 load, then an `ite` on its `ftruth` that
 leaves the loop (`exit 0`) when it is false (C17 6.8.5p4). -/
 def fTest (sl t : Nat) : String :=
-  s!"t{t}:f64 := load slot {sl} @8; if ftruth(t{t}:f64) " ++ "{skip} else {exit 0}"
+  s!"t{t}:f64 := load char slot {sl} @8; if ftruth(t{t}:f64) " ++ "{skip} else {exit 0}"
 
 /-- The start of the `switch` fixtures' lowered bodies: `double d = 0;`
 (slot `1`), `int n = 0;` (slot `2`), then the load of `x` (slot `0`),
 the `switch`'s selector. -/
 def pro : String :=
-  "t0:f64 := itof<f64>(0:i32); init<f64> slot 1 t0:f64 @8; init<i32> slot 2 0:i32 @4; t1:i32 := load slot 0 @4"
+  "t0:f64 := itof<f64>(0:i32); init<f64> slot 1 t0:f64 @8; init<i32> slot 2 0:i32 @4; t1:i32 := load char slot 0 @4"
 
 /- A floating condition: `if (d)` loads `d` and branches on the `ftruth`
 of that same binary64 temporary, `return 1` in its `then` arm and
 nothing in its `else` arm; `while (d)` tests it first in the loop, and
 leaves the loop when it is false. -/
 #guard bodyP ifSrc = some ("scope [0] {t0:f64 := itof<f64>(1:i32); init<f64> slot 0 t0:f64 @8; " ++
-  "t1:f64 := load slot 0 @8; if ftruth(t1:f64) {skip; ret 1:i32} else {skip}; skip; ret 0:i32}")
+  "t1:f64 := load char slot 0 @8; if ftruth(t1:f64) {skip; ret 1:i32} else {skip}; skip; ret 0:i32}")
 #guard bodyP whileSrc = some ("scope [0] {t0:f64 := itof<f64>(1:i32); init<f64> slot 0 t0:f64 @8; loop {" ++
   fTest 0 1 ++ "; block {t2:f64 := itof<f64>(0:i32); store<f64> slot 0 t2:f64 @8}}; skip; ret 0:i32}")
 #guard bodyP initSrc = some "scope [0] {init<f64> slot 0 0x3ff0000000000000:f64 @8; skip; ret 0:i32}"
@@ -597,7 +597,7 @@ def swSrc : String :=
 def swLoop : String := "loop {" ++ fTest 1 2 ++ "; block {scope [] {case 1 [1, 1] {" ++ nAdd 2 10 3 ++ "}}}}"
 
 #guard bodyP swSrc = some ("scope [1, 2] {" ++ pro ++ "; switch t1:i32 {scope [] {case 0 [0, 0] {skip; ret 0:i32}; " ++
-  swLoop ++ "}}; t7:i32 := load slot 2 @4; ret t7:i32}")
+  swLoop ++ "}}; t7:i32 := load char slot 2 @4; ret t7:i32}")
 
 /- `switch (x)` on `1` jumps into the loop's body, past its floating test,
 in C (a `while` frame, of the condition `d` and the loop's body) and in
@@ -683,7 +683,7 @@ def forLoop : String :=
   "loop {" ++ fTest 1 2 ++ "; block {scope [] {case 0 [1, 1] {" ++ nAdd 2 10 3 ++ "}}}; " ++ nAdd 2 1 7 ++ "}"
 
 #guard bodyP forSrc = some ("scope [1, 2] {" ++ pro ++ "; switch t1:i32 {scope [] {" ++ forLoop ++
-  "}}; t11:i32 := load slot 2 @4; ret t11:i32}")
+  "}}; t11:i32 := load char slot 2 @4; ret t11:i32}")
 
 /- `switch (x)` on `1` jumps into the `for`'s body, past its test, in C (a
 `for` frame, with its condition `d`, its step `n++` and its body) and in
@@ -710,7 +710,7 @@ def doSrc : String :=
 def doLoop : String := "loop {block {scope [] {case 0 [1, 1] {" ++ nAdd 2 10 2 ++ "}}}; " ++ fTest 1 6 ++ "}"
 
 #guard bodyP doSrc = some ("scope [1, 2] {" ++ pro ++ "; switch t1:i32 {scope [] {" ++ doLoop ++
-  "}}; t7:i32 := load slot 2 @4; ret t7:i32}")
+  "}}; t7:i32 := load char slot 2 @4; ret t7:i32}")
 
 /- `switch (x)` on `1` jumps into the `do`'s body, in C (a `do` frame, of
 the body and the condition `d`) and in the lowering (`PathRAt.loopDo`:
@@ -737,20 +737,20 @@ def forNoneSrc : String :=
 /-- The body's `case`: the binary64 load of `d`, its comparison with
 `1.5` (`0x3FF8000000000000`), and `return 1` in the `then` arm only. -/
 def forNoneCase : String :=
-  "case 0 [1, 1] {t2:f64 := load slot 1 @8; t3:i32 := fcmp gt(t2:f64, 0x3ff8000000000000:f64); " ++
+  "case 0 [1, 1] {t2:f64 := load char slot 1 @8; t3:i32 := fcmp gt(t2:f64, 0x3ff8000000000000:f64); " ++
     "if t3:i32 {skip; ret 1:i32} else {skip}}"
 
 /-- The step `d += 1.0`: the load of `d`, its conversion to the
 computation type, `farith .add` of `1.0` (`0x3FF0000000000000`), the
 conversion back and the store, all binary64 (C17 6.5.16.2p3, 6.3.1.8). -/
 def fStep : String :=
-  "t4:f64 := load slot 1 @8; t5:f64 := fconv(t4:f64); t6:f64 := farith add(t5:f64, 0x3ff0000000000000:f64); " ++
+  "t4:f64 := load char slot 1 @8; t5:f64 := fconv(t4:f64); t6:f64 := farith add(t5:f64, 0x3ff0000000000000:f64); " ++
     "t7:f64 := fconv(t6:f64); store<f64> slot 1 t7:f64 @8"
 
 def forNoneLoop : String := "loop {skip; block {scope [] {" ++ forNoneCase ++ "}}; " ++ fStep ++ "}"
 
 #guard bodyP forNoneSrc = some ("scope [1] {t0:f64 := itof<f64>(0:i32); init<f64> slot 1 t0:f64 @8; " ++
-  "t1:i32 := load slot 0 @4; switch t1:i32 {scope [] {" ++ forNoneLoop ++ "}}; skip; ret 0:i32}")
+  "t1:i32 := load char slot 0 @4; switch t1:i32 {scope [] {" ++ forNoneLoop ++ "}}; skip; ret 0:i32}")
 
 /- `switch (x)` on `1` jumps into the body (C: a `for` frame with no
 condition and the step `d += 1.0`; lowered: `PathRAt.loopForNone`, the
@@ -786,7 +786,7 @@ def ifSwSrc : String :=
 /-- The lowered `if (++d)`: `++d` (load, `farith .add` of `1.0`, store)
 before the `ite` on its result, inside the `switch`'s body. -/
 def ifSwBody : String :=
-  "t2:f64 := load slot 1 @8; t3:f64 := farith add(t2:f64, 0x3ff0000000000000:f64); store<f64> slot 1 t3:f64 @8; " ++
+  "t2:f64 := load char slot 1 @8; t3:f64 := farith add(t2:f64, 0x3ff0000000000000:f64); store<f64> slot 1 t3:f64 @8; " ++
     "if ftruth(t3:f64) {scope [] {case 0 [1, 1] {" ++ nAdd 2 10 4 ++ "}}} else {scope [] {case 1 [2, 2] {" ++
     nAdd 2 20 8 ++ "}}}"
 
@@ -796,7 +796,7 @@ def ifSwBody : String :=
 code or of the `ite`, and the targets are exactly `n += 10` and
 `n += 20`, so `++d` runs neither before the jump nor after it. -/
 #guard bodyP ifSwSrc = some ("scope [1, 2] {" ++ pro ++ "; switch t1:i32 {scope [] {" ++ ifSwBody ++
-  "}}; t12:i32 := load slot 2 @4; ret t12:i32}")
+  "}}; t12:i32 := load char slot 2 @4; ret t12:i32}")
 #guard paths ifSwSrc 1 = some (some (["block []", "seq []", "block []", "seq []"], "case [1, 1] {n add= 10;}"),
   some (["scope []", "scope []"], "case 0 [1, 1] {" ++ nAdd 2 10 4 ++ "}"))
 #guard paths ifSwSrc 2 = some (some (["block []", "seq []", "block []", "seq []"], "case [2, 2] {n add= 20;}"),
@@ -823,7 +823,7 @@ def fselSrc' : String :=
 just before it (C17 6.3.1.4p1, 6.8.4.2p5: selection on the converted
 value). -/
 def fselBody (d : String) : String :=
-  "scope [1] {init<f64> slot 1 " ++ d ++ ":f64 @8; t0:f64 := load slot 1 @8; " ++
+  "scope [1] {init<f64> slot 1 " ++ d ++ ":f64 @8; t0:f64 := load char slot 1 @8; " ++
     "t1:f64 := farith add(t0:f64, 0x3ff0000000000000:f64); t2:i32 := ftoi<i32>(t1:f64); " ++
     "switch t2:i32 {scope [] {case 0 [1, 1] {skip; ret 1:i32}; default 1 {skip; ret 0:i32}}}}"
 
@@ -962,10 +962,10 @@ p19: the order of the initialisation). For the `float` member: byte `4`,
 the binary32 bits of `1.5f` (`0x3FC00000`), alignment `4`. -/
 #guard bodyP memSrc = some ("scope [0] {" ++ zeroFill 0 16 ++ "; init<i32> slot 0 2:i32 @4; " ++
   "t2:ptr := ptrAdd slot 0 8:i64 *1 whole none; init<f64> t2:ptr 0x3ff8000000000000:f64 @8; " ++
-  "t3:ptr := ptrAdd slot 0 0:i64 *1 whole (some 16); t4:i32 := load t3:ptr @4; ret t4:i32}")
+  "t3:ptr := ptrAdd slot 0 0:i64 *1 whole (some 16); t4:i32 := load char t3:ptr @4; ret t4:i32}")
 #guard bodyP memFSrc = some ("scope [0] {" ++ zeroFill 0 8 ++ "; init<i32> slot 0 2:i32 @4; " ++
   "t2:ptr := ptrAdd slot 0 4:i64 *1 whole none; init<f32> t2:ptr 0x3fc00000:f32 @4; " ++
-  "t3:ptr := ptrAdd slot 0 0:i64 *1 whole (some 8); t4:i32 := load t3:ptr @4; ret t4:i32}")
+  "t3:ptr := ptrAdd slot 0 0:i64 *1 whole (some 8); t4:i32 := load char t3:ptr @4; ret t4:i32}")
 
 /-- **A computed floating member, read back**: the `float` member is
 initialised from `a + 1.5f` and returned. -/
@@ -979,8 +979,8 @@ def memASrc : String :=
 byte; and the `return` gives the binary32 load from byte `4` (C17
 6.7.9p11, p17; 6.5.2.3p3; 6.8.6.4p3). -/
 #guard bodyP memASrc = some ("scope [1] {" ++ zeroFill 1 8 ++ "; init<i32> slot 1 2:i32 @4; " ++
-  "t2:f32 := load slot 0 @4; t3:f32 := farith add(t2:f32, 0x3fc00000:f32); " ++
+  "t2:f32 := load char slot 0 @4; t3:f32 := farith add(t2:f32, 0x3fc00000:f32); " ++
   "t4:ptr := ptrAdd slot 1 4:i64 *1 whole none; init<f32> t4:ptr t3:f32 @4; " ++
-  "t5:ptr := ptrAdd slot 1 4:i64 *1 whole (some 8); t6:f32 := load t5:ptr @4; ret t6:f32}")
+  "t5:ptr := ptrAdd slot 1 4:i64 *1 whole (some 8); t6:f32 := load char t5:ptr @4; ret t6:f32}")
 
 end VerifiedCC.Proof.Lower.ExprStepAtTests

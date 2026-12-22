@@ -149,6 +149,10 @@ theorem load_clash_ub :
     | load _ hacc hl hc =>
       cases hacc
       cases hl with
+      | wide _ hl _ _ _ =>
+        cases hl with
+        | mk hr _ _ => cases hr with
+          | blk => exact hc (by unfold WriteClash Touch.Same; decide)
       | other _ hl =>
       cases hl with
       | mk hr _ _ => cases hr with
@@ -216,6 +220,10 @@ theorem vol_load_clash_ub {a : Act} :
   | load _ hacc hl hc =>
     cases hacc
     cases hl with
+    | wide _ hl _ _ _ =>
+      cases hl with
+      | mk hr _ _ => cases hr with
+        | blk => exact hc (by unfold WriteClash Touch.Same; decide)
     | other _ hl =>
     cases hl with
     | mk hr _ _ => cases hr with
@@ -348,6 +356,10 @@ theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
     | load _ hacc hl hc =>
       cases hacc
       cases hl with
+      | wide _ hl _ _ _ =>
+        cases hl with
+        | mk hr _ _ => cases hr with
+          | blk => exact hc (by unfold WriteClash Touch.Same; decide)
       | other _ hl =>
       cases hl with
       | mk hr _ _ => cases hr with

@@ -257,6 +257,7 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
       fun b blk hb _ hown => absurd hown (h.notHeap b blk hb)⟩
   calls := rfl
   room := ⟨trivial, fun _ _ _ _ _ h => by cases h⟩
+  va := trivial
 
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
 semantics refines the block semantics from related startup states, in

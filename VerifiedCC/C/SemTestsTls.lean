@@ -927,7 +927,7 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     exact hno ⟨_, _, .addrOf⟩
   · cases hub with
     | ptrToIntRange => cases h
-    | picked _ hr => cases h <;> simp [RedReadsChar, readTarget] at hr
+    | picked _ hr => cases h <;> simp [RedReadsPick, readTarget] at hr
     | fcompoundBack => cases h
     | nullptrAccess hn _ _ => cases h <;> cases hn
     | bfFcompoundBack => cases h
@@ -1133,7 +1133,7 @@ theorem tls_read_main_instance (a : Act) :
     Red ⟨LT, a⟩ (.op (.conv .lvalue xVar false false []) intTy [.loc (.blk 0 0) []]) mX
       (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mX := by
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-    (.other (by simp) (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_)) (by simp [WriteClash])
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_) (by simp)) (by simp [WriteClash])
   · simp only [Mem.locOf, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl, bytes_x]; exact .int (exposeInts _ [3, 0, 0, 0]) rfl
 
@@ -1152,7 +1152,7 @@ theorem f_reads_x :
   refine .step (.kid (i := 0) rfl .here) (.globalVar (b := 0) (by decide)) ?_
   refine .step .here ?_ .refl
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-    (.other (by simp) (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_)) (by simp [WriteClash])
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_) (by simp)) (by simp [WriteClash])
   · simp only [Mem.locOf, (hc.1.1 0 _ rfl).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl,
       show Mem.getBytes (vBlk 4 4 16 (fun i => bytes3.getD i .undef) (.object true) (LV.declTy 0 (gv "x" .external .definition true init3).type)) 0 4 =
@@ -1278,7 +1278,7 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
   have h0 : (mXL.free 1 locBlk).recordRet.blocks 0 = some xBlk := rfl
   refine ⟨h0, ⟨_, rfl, rfl⟩, ?_⟩
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-    (.other (by simp) (.mk (.blk h0 rfl rfl (by decide) fun pl hc => ?_) h0 ?_)) (by simp [WriteClash])
+    (.ofLoad (.mk (.blk h0 rfl rfl (by decide) fun pl hc => ?_) h0 ?_) (by simp)) (by simp [WriteClash])
   · simp only [Mem.locOf, (hc.1.1 0 xBlk h0).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl, bytes_x]; exact .int (exposeInts _ [3, 0, 0, 0]) rfl
 
@@ -1454,7 +1454,7 @@ theorem atexit_reads_main_tls :
   · simp only [Mem.locOf, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
   · unfold WriteClash Touch.Same; decide
   · refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-      (.other (by simp) (.mk (.blk hb rfl rfl (by decide) fun pl hc => ?_) hb ?_)) (by simp [WriteClash])
+      (.ofLoad (.mk (.blk hb rfl rfl (by decide) fun pl hc => ?_) hb ?_) (by simp)) (by simp [WriteClash])
     · simp only [Mem.locOf, (hc.1.1 0 xBlk7 hb).2.2.2 16 rfl]
     · rw [show (Chunk.int 4 true).size = 4 from rfl,
         show Mem.getBytes xBlk7 0 4 = ([7, 0, 0, 0] : List (BitVec 8)).map .int from rfl]
@@ -1930,7 +1930,7 @@ theorem other_thread_read :
   simp only [Prod.mk.injEq] at he
   obtain ⟨hbytes, hal, hsz, hal', hk⟩ := he
   refine .load (c := .int 4 true) (al := 4) (b := 4) (off := 0) rfl rfl
-    (.other (by simp) (.mk (.blk hb hal' (by simp [Block.isObject, hk]) (by rw [hsz]; decide) fun pl hc => ?_) hb ?_)) (by simp [WriteClash])
+    (.ofLoad (.mk (.blk hb hal' (by simp [Block.isObject, hk]) (by rw [hsz]; decide) fun pl hc => ?_) hb ?_) (by simp)) (by simp [WriteClash])
   · have := (hc.1.1 4 blk hb).1
     rw [hal] at this
     simpa [Mem.locOf] using this

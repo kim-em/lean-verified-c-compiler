@@ -3318,7 +3318,7 @@ theorem pend_huge_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : List
       obtain ⟨_, hb', ha'⟩ := alive_revealMore ‹Mem.RevealMore _ _› nBack_live rfl
       exact ‹¬ ∃ _ _, _› ⟨_, _, Red.pendFire hb' ha'⟩
     all_goals first
-      | (simp_all [RedReadsChar, readTarget, accessed, bfAccessed, vaAccessed]; done)
+      | (simp_all [RedReadsPick, readTarget, accessed, bfAccessed, vaAccessed]; done)
       | (cases ‹NullptrRedex _›; done)
       | (cases ‹BFRedex _ _ _›; done)
   all_goals first

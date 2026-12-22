@@ -64,8 +64,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   defines, of any linkage, whose parameters the default argument promotions leave
   unchanged, called directly when called without a prototype:
   `checkFunction`, `unprotoCallOk`), take
-  slice types and return a slice type or `void`; they may be variadic, but a variadic function is only
-  declared and called, not defined (`checkFunction`). Nothing else: not `__int128`
+  slice types and return a slice type or `void`; they may be variadic, and a variadic function may be
+  declared, called and defined (`checkFunction`; the varargs builtins stay
+  refused, `checkExpr`). Nothing else: not `__int128`
   or `unsigned __int128`, no
   pointer to `volatile void`, no array of arrays of structures or unions as an object's own type and no pointer to an array of them
   (a structure or union member of such a type is carried by its enclosing
@@ -1038,9 +1039,9 @@ def checkSigTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   else checkTy loc what q floats
 
 /-- Check a function type: slice parameters and a slice or `void` result.
-It may be variadic (`...`): a variadic function may be declared and
-called (the varargs calls slice, docs/design/SLICES.md), but not defined
-(`checkFunction`). It need not be prototyped: a function without a
+It may be variadic (`...`): a variadic function may be declared,
+called (the varargs calls slice, docs/design/SLICES.md) and defined
+(varargs-defs PR 1a; the varargs builtins stay refused, `checkExpr`). It need not be prototyped: a function without a
 prototype is kept to a definition of the unit (`checkFunction`),
 and a call through such a type to the definition's parameters
 (`checkUnprotoCall`). -/
@@ -1085,6 +1086,15 @@ declaration). The lowering gives the definition its signature
 (`Lower.func`). -/
 def defType (f : FunctionDecl) (b : FunctionBody) : FunType :=
   if f.type.prototyped then f.type else .mk f.type.ret (b.params.toList.map (·.var.type)) f.type.variadic true
+
+/-- **The named-parameter type** of a function type: the type without
+its `...` (C17 6.7.6.3p9), the result and the named parameters a
+variadic definition binds as a non-variadic one would
+(`C.CallStep.internalVa` binds them by `C.BindParams`, as
+`C.CallStep.internal` does). For a type that is not variadic, the type
+itself (`namedType_of_not_variadic`). `Typed.func` types a definition
+at it, and `checkCovered` asks `C.DefCovered` of it. -/
+def namedType (f : FunType) : FunType := .mk f.ret f.params false f.prototyped
 
 /-! ## Expressions and statements -/
 
@@ -2974,9 +2984,11 @@ always 0 in the semantics, though C17 also allows the unspecified value
 1 (6.2.6.1p3-p5, 6.3.2.1p2: `&s.b` takes the address), a defined
 execution. In an array of scalars, which gets no prefill
 (`Step.initS`), it holds an indeterminate value until then, whose rules
-(docs/C-SEMANTICS.md `c17-147`: a use that needs its value is undefined
-where C17 gives an unspecified value; a character read picks a byte,
-`Mem.LoadChar.pick`, whose use is defined) the intake does not rely on,
+(docs/C-SEMANTICS.md `c17-147`, lifted by #574: outside a
+`register`-like block a read at a chunk that picks, `Chunk.picks`,
+picks the indeterminate bytes, `Mem.LoadChar.pick`, `Mem.LoadV.wide`,
+and a use of the value picked meets only its own checks; a pointer
+element still reads `mixed`) the intake does not rely on,
 for any element type. So
 every value naming `x` that may read or modify an object is refused, by
 a syntactic test and conservatively, unless
@@ -3779,15 +3791,14 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
   (if f.type.prototyped || f.body.isSome then ok else
     reject "slice.function" f.loc
       s!"function '{f.name}' has no prototype; the slice needs prototypes, except for functions the unit defines") ++
-  -- A variadic definition (its own message, so that the software
-  -- tracker tells it from a call, #335): defining variadic functions,
-  -- `va_start` and `va_arg`, is a later slice; calling them is in.
+  -- A variadic definition is in the slice (varargs-defs PR 1a): its
+  -- named parameters are bound as a non-variadic definition's, and its
+  -- variadic arguments laid out as `C.CallStep.internalVa` lays them out;
+  -- the varargs builtins that read them stay refused (`checkExpr`).
   -- A function declared with a qualified function type (`const FT f;`,
   -- `FunctionDecl.typeQuals`, lean-c-frontend#384): undefined in C17
   -- (6.7.3p9), and GCC reads `const` and `volatile` there as attributes.
-  (if f.type.variadic && (f.body.isSome || f.definition != .none) then
-    reject "slice.function" f.loc s!"{what} has a variadic definition; variadic definitions are a later slice"
-   else if f.typeQuals != {} then
+  (if f.typeQuals != {} then
     reject "slice.function" f.loc s!"{what} is declared with a qualified function type (C17 6.7.3p9), outside the slice"
    else ok) ++
   -- `aligned(N)` on any declaration of the function (the frontend keeps the
@@ -3807,6 +3818,20 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
     -- one (`int f(int); int f(x) int x; { ... }`), it is not.
     (if b.knr && f.type.prototyped then
       reject "slice.function" f.loc s!"{what} has a K&R definition and a prototype, outside the slice"
+     else ok) ++
+    -- A variadic definition has a prototype: an identifier list has no
+    -- ellipsis (the syntax of C17 6.7.6p1), so a frontend type
+    -- that marks one variadic is not C's (`Typed.func` asks it too).
+    -- A variadic `main` is a form C17 5.1.2.2.1p1 leaves to the
+    -- implementation; closing boots none (`C.MainDef`), so it is refused
+    -- rather than admitted with no behaviour, conservatively for every
+    -- variadic definition with the C name or symbol `main` (a static one,
+    -- or one whose C name and symbol differ, included); a declaration
+    -- without a body is not checked here.
+    (if f.type.variadic && !f.type.prototyped then
+      reject "slice.function" f.loc s!"{what} is a variadic definition without a prototype, outside the slice"
+     else if f.type.variadic && (f.name == "main" || f.symbol == "main") then
+      reject "slice.function" f.loc s!"{what} is a variadic definition with the C name or symbol 'main', which the slice refuses for any variadic definition (a variadic main is a form C17 5.1.2.2.1p1 leaves to the implementation), outside the slice"
      else ok) ++
     -- Without a prototype, the parameters' declared types are the type
     -- the definition is entered at (`defType`), which `checkFunType` did
@@ -4561,8 +4586,9 @@ them, declared without an initialiser (`.init x #[]`). Reaching the
 declaration either zeroes it (`C.Step.initAgg`, which the compiler
 takes) or makes every byte indeterminate (`C.Step.initIndet`, C17
 6.7.9p10). On the second path, its bytes hold `.undef` until a store
-writes them or a scalar character lvalue load picks them
-(`C.Mem.LoadChar.pick` installs the byte it picks; a member of a
+writes them or a scalar lvalue load at a chunk that picks
+(`C.Chunk.picks`) picks them (`C.Mem.LoadChar.pick` and, since #574,
+`C.Mem.LoadV.wide` install the bytes they pick; a member of a
 structure value, `C.Red.memberVal`, and a bit-field read take no pick).
 While a byte still holds `.undef`:
 * a scalar character lvalue load of it picks an unspecified one, as C17 has it (a
@@ -4571,14 +4597,12 @@ While a byte still holds `.undef`:
   enclosing object's block), whose character member read loads
   `.undef` (docs/C-SEMANTICS.md, `c17-146`): such an object is refused
   here;
-* a union's other member reads the bytes beyond the member stored that
-  still hold `.undef` as indeterminate (6.2.6.1p7 makes them
-  unspecified; bytes an earlier store wrote keep their values): a
-  multi-byte integer access (`C.Chunk.int n s` with `n > 1`; an
-  enumerated type has no load rule, `C.chunkOf`) or a pointer access
-  decodes them to `mixed`, a
-  one-byte `_Bool` one to `undef` (a character one picks,
-  `C.Mem.LoadChar`): an object that holds a union by value, at any depth
+* the bytes of a union beyond the member stored still hold `.undef`
+  (6.2.6.1p7 makes them unspecified; bytes an earlier store wrote keep
+  their values), and another member's read of them gives, by chunk: a
+  pointer access `mixed`, a one-byte `_Bool` one `undef`, a character
+  one a pick (`C.Mem.LoadChar`), and since #574 a multi-byte integer or
+  a floating one a pick (`C.Chunk.wide`, `C.Mem.LoadV.wide`): an object that holds a union by value, at any depth
   (`deepAll`), is refused here, unless every member of the union covers
   all of it (`unionFull`: then every member store writes every byte, so
   no such bytes exist, and a member read before any store is the
@@ -4586,15 +4610,13 @@ While a byte still holds `.undef`:
   for which the table lacks a by-value entry (`deepAll` fails too;
   completeness is `checkCompObj`'s);
 * a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
-  a character, `_Bool` or enumerated type), or a floating read
+  a character or `_Bool` type), or a floating read
   (`C.Chunk.flt`, since #692's S3b, of a floating member or, since #869,
   of an element of its floating array member), of a member any of whose
-  bytes still holds `.undef` gives `mixed`, whose use that needs a determinate value
-  (arithmetic, a comparison, a branch, passing or returning it) is
-  undefined where C17 gives an unspecified value (a copy into an object of
-  the same type that is not volatile, or a discard, is not): docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,
-  for members as for scalars; an object pointer member's read gives
-  `mixed` too (`C.Mem.Decode.ptrIndet`), under the general restriction on
+  bytes still holds `.undef` picks those bytes (`C.Mem.LoadV.wide`;
+  docs/C-SEMANTICS.md, `c17-147`, lifted by #574), for members as for
+  scalars, as C17 gives an unspecified value; an object pointer member's read
+  does not pick and gives `mixed` (`C.Mem.Decode.ptrIndet`), under the general restriction on
   using an indeterminate value (*Not yet kept out*, *Using an
   indeterminate value*), as for a pointer scalar.
 Stores to ordinary scalar members write only their member's bytes
@@ -6212,15 +6234,20 @@ The rest of the slice already rejects most of these by itself
 both refusals); this rejects the rest, such as a `va_list` parameter
 (`C.isVaListParam`). The slice also refuses some of what `DefCovered`
 covers (complete enumerated results, as their compatible integer type,
-C17 6.7.2.2p4; atomics). -/
+C17 6.7.2.2p4; atomics).
+
+A variadic definition is checked at its named-parameter type
+(`namedType`), as if its `...` were absent: the environment cannot call
+it whatever this check says, since `C.CallInTarget` asks a definition
+that is not variadic (`d.type.variadic = false`), so a call in to it is
+the no-target violation, and only the units' calls (`C.CallStep.internalVa`)
+enter it; its named parameters must still be covered, as a covered
+definition's are (varargs-defs PR 1a). -/
 def checkCovered (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
-  | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums f.type b then ok else
-      reject "slice.abi" f.loc (match f.type with
-        | .mk _ _ true _ =>
-          s!"the function '{f.name}' is variadic, and a variadic definition is outside the ABI relation's domain, outside the slice"
-        | _ =>
-          s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice")
+  | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums (namedType f.type) b then ok else
+      reject "slice.abi" f.loc
+        s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice"
   | none => ok
 
 /-- The checks of the definitions of a unit (`checkGlobal`,

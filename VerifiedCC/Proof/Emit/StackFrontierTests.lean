@@ -54,7 +54,7 @@ def exe : Executable := { startAddr := 0x1000, program := prog }
 
 def base : X64.Image :=
   { exe := exe, extArity := fun _ => none, exported := fun _ => False, envRet := "envRet",
-    codeLo := 0x1000, codeHi := 0x2000, guardLo := 0x10000, stackLo := 0x11000, top := 2 ^ 47,
+    code := [(0x1000, 0x2000)], guardLo := 0x10000, stackLo := 0x11000, top := 2 ^ 47,
     readOnly := [] }
 
 def img : Open.Image :=
@@ -82,11 +82,11 @@ theorem dirsAt (k : Nat) (hk : k < 5) : exe.directivesAtAddress (exe.addrOf k) =
 theorem ov : exeTotal img.base.exe < 2 ^ 64 := by decide
 
 theorem fetchAt : ∀ k, k < 5 → Fetch img.base (img.base.exe.addrOf k)
-  | 0, _ => fetch_of_single (dirsAt 0 (by decide)) rfl (by decide) (by decide) (by decide)
-  | 1, _ => fetch_of_single (dirsAt 1 (by decide)) rfl (by decide) (by decide) (by decide)
-  | 2, _ => fetch_of_single (dirsAt 2 (by decide)) rfl (by decide) (by decide) (by decide)
-  | 3, _ => fetch_of_single (dirsAt 3 (by decide)) rfl (by decide) (by decide) (by decide)
-  | 4, _ => fetch_of_single (dirsAt 4 (by decide)) rfl (by decide) (by decide) (by decide)
+  | 0, _ => fetch_of_single (dirsAt 0 (by decide)) rfl (by decide) (List.mem_singleton_self _) (by decide) (by decide)
+  | 1, _ => fetch_of_single (dirsAt 1 (by decide)) rfl (by decide) (List.mem_singleton_self _) (by decide) (by decide)
+  | 2, _ => fetch_of_single (dirsAt 2 (by decide)) rfl (by decide) (List.mem_singleton_self _) (by decide) (by decide)
+  | 3, _ => fetch_of_single (dirsAt 3 (by decide)) rfl (by decide) (List.mem_singleton_self _) (by decide) (by decide)
+  | 4, _ => fetch_of_single (dirsAt 4 (by decide)) rfl (by decide) (List.mem_singleton_self _) (by decide) (by decide)
 
 theorem ourAt : ∀ k, k < 5 → Open.OurCode img (img.base.exe.addrOf k)
   | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ =>

@@ -155,6 +155,21 @@ theorem mem_addrs {size : Nat} {contents : Nat → AByte} {ty : DeclTy} :
   · cases h; rfl
   · cases h
 
+/-- A memory of one block none of whose bytes is `.undef` has no pick
+(`Mem.PickAt` needs an `.undef` byte). -/
+theorem mem_noPick {size : Nat} {contents : Nat → AByte} {ty : DeclTy} (hc : ∀ i, contents i ≠ .undef)
+    {b off : Nat} {xs : List (BitVec 8)} {m₀ : Mem} (hp : (mem size contents ty).PickAt b off xs m₀) : False := by
+  cases hp with
+  | mk hb _ _ hex =>
+    obtain ⟨i, -, hu⟩ := hex
+    simp only [mem] at hb
+    split at hb
+    · cases hb; exact hc _ hu
+    · cases hb
+
+theorem seven_def : ∀ i, seven i ≠ .undef := by intro i; simp only [seven]; split <;> simp
+theorem zeros_def : ∀ i, zeros i ≠ .undef := by intro i; simp [zeros]
+
 /-- A value has no conflict: it has no node. -/
 theorem noConflict_val {v : Val} {fp : Footprint} : ¬ ExprConflict (.val v fp) := by
   rintro ⟨_, _, _, _, _, hp, -⟩; cases hp
@@ -190,6 +205,7 @@ theorem vol_add_only (evs : List Event) (r' : RExpr) (m' : Mem) (h : VolRMW T #[
   | compound _ hacc _ hl _ ha hc₁ hk ha' hc₂ _ _ hb =>
     cases hacc
     cases hl with
+    | wide _ _ _ hp _ => exact (mem_noPick (by first | exact seven_def | exact zeros_def) hp).elim
     | other _ hl =>
     cases hl with
     | mk hres hbk hd =>
@@ -370,6 +386,7 @@ theorem vol_add_comma_ub (evs : List Event) (r' : RExpr) (m' : Mem) :
   | compound _ hacc hnc hl =>
     cases hacc
     cases hl with
+    | wide _ _ _ hp _ => exact (mem_noPick (by first | exact seven_def | exact zeros_def) hp).elim
     | other _ hl =>
     cases hl with
     | mk hres _ _ =>
@@ -400,6 +417,7 @@ theorem vol_add_overflow_no_step : ¬ ∃ evs r' m', VolRMW T #[] P (vadd intMax
   | compound _ hacc _ hl _ _ hc₁ hk ha' =>
     cases hacc
     cases hl with
+    | wide _ _ _ hp _ => exact (mem_noPick (by first | exact seven_def | exact zeros_def) hp).elim
     | other _ hl =>
     cases hl with
     | mk hres hbk hd =>
@@ -448,12 +466,13 @@ theorem vol_add_overflow_has_read (E : EnvSpec) (log : List Event) (a : Act) (k 
   | volRMWUB _ hp hr hm he =>
     cases hp with
     | here =>
-      rcases hm with hm | ⟨-, hc, -⟩
+      rcases hm with hm | ⟨hrm, -, hpk⟩
       · cases revealMore_fixed mem_addrs hm
         rcases he with ⟨_, _, rfl⟩ | ⟨hn, -⟩
         · rfl
         · exact absurd ⟨_, .mk rfl rfl (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl)⟩ hn
-      · obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht; cases ha
+      · cases revealMore_fixed mem_addrs hrm
+        exact (mem_noPick seven_def hpk).elim
     | @kid _ _ _ i _ _ _ _ hk hp =>
       exfalso
       match i, hk with
@@ -635,6 +654,7 @@ theorem vol_add_misaligned_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Co
     have : accessOf T #[] vintTy = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
     cases hl with
+    | wide _ _ _ hp _ => exact (mem_noPick (by first | exact seven_def | exact zeros_def) hp).elim
     | other _ hl =>
     cases hl with
     | mk hres =>
@@ -775,6 +795,7 @@ theorem vol_rmw_read_conflict_no_write (E : EnvSpec) (log : List Event) (a : Act
           | incDec _ hacc _ _ _ hl =>
             cases hacc
             cases hl with
+            | wide _ _ _ hp _ => exact (mem_noPick (by first | exact seven_def | exact zeros_def) hp).elim
             | other _ hl =>
             cases hl with
             | mk hres =>
@@ -830,6 +851,7 @@ theorem vol_rmw_conflict_at_position (E : EnvSpec) (log : List Event) (a : Act) 
           | incDec _ hacc _ _ _ hl =>
             cases hacc
             cases hl with
+            | wide _ _ _ hp _ => exact (mem_noPick (by first | exact seven_def | exact zeros_def) hp).elim
             | other _ hl =>
             cases hl with
             | mk hres =>
@@ -1080,13 +1102,14 @@ theorem sadd_no_step_at25 : ¬ ∃ evs r' m', VolRMW T #[] P sadd (bmemAt 25 scT
   cases h with
   | compound _ hacc _ hl _ _ hc₁ hk ha' =>
     cases hacc
-    rcases Mem.loadV_cases hl with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩
+    rcases Mem.loadV_cases hl with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩ | ⟨_, _, _, _, hw, -⟩
     rotate_left
     · cases hl₀ with
       | mk hres _ _ =>
         cases hres
         simp only [bmemAt, bmem, Mem.update, ↓reduceIte, Option.some.injEq, show (0 : Nat) ≠ 1 from by decide] at hb
         subst hb; simp [bBlk0] at hu
+    · exact absurd hw (by decide)
     cases hl with
     | mk hres hbk hd =>
       cases hres
@@ -1177,13 +1200,14 @@ theorem sadd_no_step_pick1 : ¬ ∃ evs r' m', VolRMW T #[] P sadd (upick 1 vsc8
   cases h with
   | compound _ hacc _ hl _ _ hc₁ hk ha' =>
     cases hacc
-    rcases Mem.loadV_cases hl with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩
+    rcases Mem.loadV_cases hl with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩ | ⟨_, _, _, _, hw, -⟩
     rotate_left
     · cases hl₀ with
       | mk hres _ _ =>
         cases hres
         simp only [upick, Mem.update, ↓reduceIte, Option.some.injEq] at hb
         subst hb; simp [Mem.setBytes] at hu
+    · exact absurd hw (by decide)
     cases hl with
     | mk hres hbk hd =>
       cases hres
@@ -1207,8 +1231,9 @@ theorem sadd_pick_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr sadd .discard k a [] (mem 8 undefs vsc8)) none (.emit [.vol false 16 (.mk 8 1)] .wrong) :=
   .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
     ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩
-    (.pick (x := 1) .refl ⟨_, _, true, 1, rfl, rfl, .blk rfl rfl rfl (by simp [blk, Chunk.size]) (fun _ _ => Nat.mod_one _)⟩
-      (.mk rfl rfl rfl rfl))
+    (.pick (xs := [1]) .refl ⟨_, _, .int 1 true, 1, rfl, rfl, rfl, rfl,
+        .blk rfl rfl rfl (by simp [blk, Chunk.size]) (fun _ _ => Nat.mod_one _)⟩
+      (.mk rfl rfl rfl ⟨0, by decide, rfl⟩))
     (.inl ⟨_, .mk rfl rfl (.ofLoad upick_load (by simp)) (.known (blk := Mem.setBytes (blk 8 undefs vsc8) 0 [.int 1])
       (by simp [upick, Mem.update, Mem.commit]) rfl rfl) (.int rfl), rfl⟩)
     sadd_no_step_pick1
@@ -1306,7 +1331,9 @@ theorem sadd_steps_of {m : Mem} (hl : m.LoadV (.int 1 true) 1 (.blk 0 0) 0 0 (up
 /-- The read of `upick x`'s `c` as a `signed char` is `x`'s value. -/
 theorem upick_loadV_inv {x : BitVec 8} {m₁ : Mem} {v : Val} {b off : Nat}
     (h : (upick x vsc8).LoadV (.int 1 true) 1 (.blk 0 0) b off m₁ v) : v = .int (intOfBytes true [x]) := by
-  rcases Mem.loadV_cases h with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩
+  rcases Mem.loadV_cases h with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩ | ⟨_, _, _, _, hw, -⟩
+  rotate_right
+  · exact absurd hw (by decide)
   · cases hl with
     | mk hres hbk hd =>
       cases hres
@@ -1360,11 +1387,17 @@ theorem sadd_no_read0_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
         | reveal hm =>
           obtain rfl := revealMore_fixed mem_addrs hm
           exact hn (sadd_steps_of (undefs_pick true 0))
-        | @pick m₀ b off x m₁ hm hc hpk =>
+        | @pick m₀ b off xs m₁ hm hc hpk =>
           obtain rfl := revealMore_fixed mem_addrs hm
-          obtain ⟨t, p, s, al, ht', -, hres⟩ := hc
+          obtain ⟨t, p, c, al, ht', hac, -, hsz, hres⟩ := hc
           simp only [readTarget, sadd, Option.some.injEq, Prod.mk.injEq] at ht'
-          obtain ⟨-, rfl⟩ := ht'
+          obtain ⟨rfl, rfl⟩ := ht'
+          cases hac
+          change 1 = _ at hsz
+          rcases xs with _ | ⟨x, _ | ⟨_, _⟩⟩
+          · simp at hsz
+          rotate_left
+          · simp at hsz
           cases hres
           cases hpk with
           | @mk blk hb _ _ _ =>
@@ -1383,7 +1416,7 @@ theorem sadd_no_read0_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
                 decide
               subst hx
               exact hn (sadd_steps_of (.ofLoad (.mk (blk := Mem.setBytes (blk 8 undefs vsc8) 0 [.int 0]) (upick_resolve 0)
-                (by simp [upick, Mem.update])
+                rfl
                 (show Mem.Decode _ (.int 1 true) [.int 0] _ _ from .int (.other (fun _ _ h => by cases h) .nil) rfl))
                 (by simp)))
     · cases hevs0
@@ -1570,8 +1603,8 @@ theorem vm_ptr_add_conflict (a : Act) (r' : RExpr) (m' : Mem) :
       cases hr with
       | blk hb₀ =>
         simp [memR] at hb; subst hb
-        exact hnc.2 ⟨_, List.mem_singleton_self _, wrP, by simp [wrP],
-          ⟨rfl, .inl ⟨rfl, rfl, by simp [wrP]⟩⟩, .inr rfl⟩
+        exact hnc.2 ⟨_, List.mem_singleton_self _, wrP, by simp [wrP, show touchKind Chunk.ptr (lv ptrTy) = .plain from rfl],
+          ⟨rfl, .inl ⟨rfl, rfl, by simp [wrP, show touchKind Chunk.ptr (lv ptrTy) = .plain from rfl]⟩⟩, .inr rfl⟩
 
 /-- Of a `volatile` pointer, `p += 3` out of `x` has no volatile step
 (`VolRMW.vmPtrCompound`, `Mem.PtrAdd`) ... -/

@@ -69,12 +69,6 @@ theorem Typed.funcs (h : Typed p) : ∀ f ∈ p.functions.toList, (match f.body 
 theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p true = true := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true] at h; exact h.2
 
-/-- A function `Typed.func` accepts is not variadic (`Typed.funTypeOk`). -/
-theorem Typed.func_noVariadic {T : Target} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func T p d body = true) : d.type.variadic = false := by
-  simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
-  exact (Slice.defType_variadic d body).symm.trans h.1.1.1.1.1.2.1.1.1
-
 /-- A function `Typed.func` accepts has no volatile parameter (they are
 of slice types, which are not `volatile`). -/
 theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBody}
@@ -110,24 +104,14 @@ theorem TypedAt.funcs {fl : Bool} (h : TypedAt fl p) : ∀ f ∈ p.functions.toL
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) = true := by
   simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
 
-/-- `Typed.func_noVariadic` at either flag. -/
-theorem Typed.func_noVariadicAt {fl : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func T p d body fl = true) : d.type.variadic = false := by
-  cases fl
-  · exact Typed.func_noVariadic h
-  · simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
-    exact (Slice.defType_variadic d body).symm.trans h.1.1.1.1.1.2.1.1.1
-
 /-- **A variadic definition `Typed.func` accepts has a prototype** (C17
-6.7.6.3: an identifier list has no ellipsis). The simulation of a call
-into a variadic definition reads it (`Proof.Lower.lc_of_c`,
-`Proof.Lower.call_reach`), not `func_noVariadicAt`, so it survives the
-acceptance of variadic definitions (varargs-defs 1a-ii), which must
-check it. Today it holds as no definition `Typed.func` accepts is
-variadic. -/
+6.7.6p1: a function declarator with an identifier list has no ellipsis;
+`Typed.func` asks it). -/
 theorem Typed.func_variadicProto {fl : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed.func T p d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
-  rw [Typed.func_noVariadicAt h] at hv; cases hv
+  cases hp : d.type.prototyped
+  · cases fl <;> simp [Typed.func, hv, hp] at h
+  · rfl
 
 /-- A floating type of the slice is not `volatile` (`QualType.flt?`
 asks the slice's qualifiers, `sliceQuals`). -/

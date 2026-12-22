@@ -148,7 +148,7 @@ whose result goes to the temporary `n₂` after the operands'
   | call {fl fn args fty gen ty kf ks n callee n₁ vs n₂ sig dst r n'} : MCalleeAt X G ρ m fl kf n [] callee n₁ →
       MArgsAt X G ρ m fl ks n₁ [] vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → CallRes sig dst n₂ r n' →
       ArgsTy fl args.toList vs → CalleeOf X fn callee →
-      OwnAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n [.instr (.call dst callee { sig with vaTys := vaTysOf fty args } vs)] r n'
+      OwnAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n [.instr (.call dst callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)] r n'
   -- The floats slice (`fl = true`; `MRAt`'s floating constructors, their
   -- operands' code all run).
   /-- A conversion involving a floating type: its `FltConvR` statement. -/
@@ -1006,17 +1006,18 @@ theorem assignAgg_unfold {lv e cf fe rp rty c' l' ty kl}
   have hkid : C.kidsOf (.conv .lvalue e cf fe rp) = some [e] := rfl
   have hgr : GE L a (.mk (.conv .lvalue e cf fe rp) rty c' l') := gr_src (gr_kid hg (by simp))
   have htr : SrcTAt Y fl false (.mk (.conv .lvalue e cf fe rp) rty c' l') := tr_src (tr_kid ht (by simp))
-  obtain ⟨hn, hes, hseq⟩ := ge_node hgr hkid
   have hg' : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
       [kl, .op (.conv .lvalue e cf fe rp) rty [.src e]]) := by
     cases hg with
-    | op h1 h2 h3 _ =>
+    | op h1 h2 h3 _ h5 =>
+      have hu : C.Red ⟨L, a⟩ (.src (.mk (.conv .lvalue e cf fe rp) rty c' l')) C.Mem.empty (.op (.conv .lvalue e cf fe rp) rty [.src e]) C.Mem.empty :=
+        .unfold hkid
       refine .op h1 h2 (fun x hx => ?_) (fun _ _ h => by cases h)
+        fun hv => by simpa using VolKids.set (i := 1) (h5 hv) rfl (red_isLv hu) (red_notLv hu)
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
       rcases hx with rfl | rfl
       · exact h3 _ (by simp)
-      · exact .op hn hseq (fun y hy => by simp at hy; subst hy; exact .src (hes e (by simp)))
-          (fun _ _ h => by cases h)
+      · exact red_GR hu (.src hgr)
   have ht' : TRAt Y fl false (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
       [kl, .op (.conv .lvalue e cf fe rp) rty [.src e]]) := by
     refine .op (tr_op ht).1 fun x hx => ?_
@@ -1062,11 +1063,9 @@ theorem dec_unfold {nd ty c l es lo code P} (hk : C.kidsOf nd = some es) (hg : G
     (d : GR L a (.op nd ty (es.map .src)) → TRAt Y fl false (.op nd ty (es.map .src)) →
       DecompAt L a X G Y ρ m fl (.op nd ty (es.map .src)) lo code P) :
     DecompAt L a X G Y ρ m fl (.src (.mk nd ty c l)) lo code P := by
-  obtain ⟨hn, hes, hseq⟩ := ge_node hg hk
-  refine DecompAt.pre (.single (RStep.red (C.Red.unfold hk))) (d (.op hn hseq (fun k hk' => ?_) fun _ _ h => by subst h; simp [C.kidsOf, C.builtinKids] at hk; subst hk; rfl)
+  refine DecompAt.pre (.single (RStep.red (C.Red.unfold hk))) (d (red_GR (m := m) (m' := m) (C.Red.unfold hk) (.src hg))
     (.op ⟨c, l, ht⟩ fun k hk' => ?_))
-  · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'; exact .src (hes e he)
-  · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'; exact .src (srcT_kids ht hk e he)
+  obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'; exact .src (srcT_kids ht hk e he)
 
 theorem argList_typed {Y : Typed.Ctx} :
     ∀ {fl : Bool} {es : List Ast.Expr} {qs}, Typed.argList Y es qs fl = true → ∀ e ∈ es, Typed.expr Y e fl = true

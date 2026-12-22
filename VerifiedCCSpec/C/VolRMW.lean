@@ -124,14 +124,14 @@ inductive VolRMW (T : Target) (es : Array EnumInfo) (P : Program) : RExpr → Me
         (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₇
   | ptrCompound {l i sub ty p n f₁ f₂ m al b off m₁ q base m₂ m₃ av₁ q' m₄ m₅ av₂} {sz : Nat} :
       l.ty.quals.volatile = true → accessOf T es l.ty = some (.ptr, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ f₂ →
+      CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
       m₃.PtrAdd (m₃.norm q) ((if sub then -n else n) * sz) q' →
       (m₃.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₄ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
       VolRMW T es P (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
         [.vol false (base + off) av₁, .vol true (base + off) av₂]
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₅
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₅
   | incDec {pre inc l k ct fe ty p fp m c al b off m₁ x base m₂ m₃ av₁ kl kc s w r m₄ m₅ av₂} :
       l.ty.quals.volatile = true → accessOf T es l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc →
       arithIntOf k = some (s, w) →
@@ -148,22 +148,22 @@ inductive VolRMW (T : Target) (es : Array EnumInfo) (P : Program) : RExpr → Me
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
       m₃.PtrAdd (m₃.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₃.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₄ →
-      ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
+      ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
       VolRMW T es P (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
         [.vol false (base + off) av₁, .vol true (base + off) av₂]
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₅
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₅
   /-- As `ptrCompound`, on a pointer to a variable length array, scaled by
   the element size computed at run time (`Red.vmPtrCompound`). -/
   | vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ q base m₂ m₃ av₁ q' m₄ m₅ av₂} :
       l.ty.quals.volatile = true → accessOf T es l.ty = some (.ptr, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ f₂ →
+      CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
       m₃.PtrAdd (m₃.norm q) ((if sub then -n else n) * sz) q' →
       (m₃.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₄ →
-      ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
+      ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
       VolRMW T es P (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m
         [.vol false (base + off) av₁, .vol true (base + off) av₂]
-        (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₅
+        (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₅
   /-- As `ptrIncDec`, on a pointer to a variable length array
   (`Red.vmPtrIncDec`). -/
   | vmPtrIncDec {pre inc l e ty p sz fp f₃ m al b off m₁ q base m₂ m₃ av₁ q' m₄ m₅ av₂} :
@@ -171,9 +171,9 @@ inductive VolRMW (T : Target) (es : Array EnumInfo) (P : Program) : RExpr → Me
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
       m₃.PtrAdd (m₃.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₃.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₄ →
-      ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
+      ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
       VolRMW T es P (.op (.vmPtrIncDec pre inc l e) ty [.loc p fp, .val (.int sz) f₃]) m
         [.vol false (base + off) av₁, .vol true (base + off) av₂]
-        (.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₅
+        (.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₅
 
 end VerifiedCC.C

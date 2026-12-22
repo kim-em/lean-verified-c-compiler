@@ -1929,8 +1929,9 @@ theorem cplx_load_touch (X : Ctx) (hX : X.L.target = T) :
     ∃ v m', Red X (.op (.conv .lvalue zLv false false []) cdTy [.loc (.blk 0 0) []]) (cObj (fixTy cdTy) 16)
       (.val v [⟨false, 0, 0, 16, false, false, false, .whole⟩]) m' := by
   have ha : accessOf X.L.target (X.L.enums X.act.unit) zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
-  obtain ⟨m', v, hl, -⟩ := (cplx_access_one (fixTy cdTy) none).1
-  exact ⟨v, m', .load rfl ha (.other (by simp) hl) (fun ⟨_, h, _⟩ => by cases h)⟩
+  obtain ⟨m', v, hl, hni⟩ := (cplx_access_one (fixTy cdTy) none).1
+  exact ⟨v, m', .load rfl ha (.other (by simp) hl fun _ hi => absurd hi hni)
+    (fun ⟨_, h, _⟩ => by cases h)⟩
 
 /-- A read of `__real__ z` records an access of a part (`part`), which
 conflicts with an access of the whole object (`part_conflicts`) and not
@@ -1949,7 +1950,7 @@ theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
     induction l with
     | nil => exact .nil
     | cons _ l ih => exact .other (fun _ _ h => by cases h) ih
-  exact ⟨_, _, .load rfl ha (.other (by simp) (.mk hres rfl (.flt (hx (List.range 8)) rfl))) (fun ⟨_, h, _⟩ => by cases h)⟩
+  exact ⟨_, _, .load rfl ha (SemTestsFltCompound.ldv (by simp) (.mk hres rfl (.flt (hx (List.range 8)) rfl))) (fun ⟨_, h, _⟩ => by cases h)⟩
 
 /-- A store to a whole `double _Complex` records a write of the whole
 object, and a store to `__real__ z` a write of a part: the footprints
@@ -1992,12 +1993,12 @@ theorem cplx_part_update_touches :
   obtain ⟨m', hs⟩ := SemTestsFltCompound.store_d SemTestsFltCompound.onePt5d
   obtain ⟨m'', hs'⟩ := SemTestsFltCompound.store_d SemTestsFltCompound.one64
   exact ⟨⟨m', .fcompound (a := .f64 0) (z := .f64 SemTestsFltCompound.onePt5d) rfl rfl
-      (SemTestsFltCompound.compoundNC_nil _ _) (.other (by simp) SemTestsFltCompound.load_d)
+      (SemTestsFltCompound.compoundNC_nil _ _) (SemTestsFltCompound.ldv (by simp) SemTestsFltCompound.load_d)
       (.fltToFlt (.inl rfl) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _))) rfl
       (.f64 rfl (by decide +kernel))
       (.fltToFlt (.inr (.inl rfl)) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _))) hs
       (nc _ _ rfl)⟩,
-    ⟨m'', .fincDec (r := .f64 SemTestsFltCompound.one64) rfl rfl rfl SemTestsFltCompound.load_d
+    ⟨m'', .fincDec (r := .f64 SemTestsFltCompound.one64) rfl rfl rfl (SemTestsFltCompound.ldv (by simp) SemTestsFltCompound.load_d)
       (.f64 rfl (by decide +kernel)) hs' (nc _ _ rfl)⟩⟩
 
 /-- `__imag__ z = 3.0` (or the store of `(__imag__ z)++`, `Red.fincDec`) on

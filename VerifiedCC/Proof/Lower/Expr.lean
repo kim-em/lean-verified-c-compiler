@@ -677,17 +677,41 @@ theorem sigOf?_vaTys {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf
     · cases hr : styOf? T f.ret.ty fl <;> simp [hr] at h
       cases h; rfl
 
+/-- A function type's signature is not a call's through a variadic
+prototype (`Sig.va`). -/
+theorem sigOf?_va {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) : s.va = false := by
+  unfold sigOf? at h
+  cases hp : f.params.mapM fun q => styOf? T q.ty fl with
+  | none => simp [hp] at h
+  | some ps =>
+    simp only [hp, Option.bind_eq_bind, Option.bind_some] at h
+    split at h
+    · cases h; rfl
+    · cases hr : styOf? T f.ret.ty fl <;> simp [hr] at h
+      cases h; rfl
+
 /-- A call's signature with its trailing argument types dropped is the
 signature of the function type it passes its arguments at. -/
 theorem sigOf?_call {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s)
-    (tys : List CType) : sigOf? T f fl = some { ({ s with vaTys := tys } : Sig) with vaTys := [] } := by
+    (tys : List CType) (b : Bool) :
+    sigOf? T f fl = some { ({ s with vaTys := tys, va := b } : Sig) with vaTys := [], va := false } := by
   have hv := sigOf?_vaTys h
-  rw [h]; cases s; simp only at hv; subst hv; rfl
+  have hb := sigOf?_va h
+  rw [h]; cases s; simp only at hv hb; subst hv hb; rfl
 
 /-- A signature that records no trailing argument type is itself with
 none recorded. -/
-theorem sig_noVa {s : Sig} (h : s.vaTys = []) : ({ s with vaTys := [] } : Sig) = s := by
-  cases s; simp only at h; subst h; rfl
+theorem sig_noVa {s : Sig} (h : s.vaTys = []) (h' : s.va = false) : ({ s with vaTys := [], va := false } : Sig) = s := by
+  cases s; simp only at h h'; subst h h'; rfl
+
+/-- A call through a type that is not a variadic prototype is not marked
+as one (`Sig.va`). -/
+theorem vaCallOf_false {fty : FunType} (h : fty.prototyped = true → fty.variadic = false) :
+    vaCallOf fty = false := by
+  unfold vaCallOf
+  cases hp : fty.prototyped
+  · rfl
+  · rw [h hp]; rfl
 
 /-- A call through a type that is not a variadic prototype records no
 trailing argument type. -/
