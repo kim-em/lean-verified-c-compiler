@@ -2041,19 +2041,57 @@ def volAdd (k : IntKind) : Ast.Expr :=
   .mk (.compoundAssign .add (.signed 32) (volDeref k) (.mk (.intConst 256) intTy .rvalue pos0) intTy .usualArith .assign false)
     (.mk (.int k) {} none) .rvalue pos0
 
-/-- **A volatile read-modify-write is refused at every `vol`** (the
-first flip's completeness limit): `(*p)++` and `*p += 256` on a
-`volatile int` or a `volatile _Bool`, at `vol := true` and at `vol :=
-false`; the `volatile int` read `*p` is typed at `vol := true`, the
-control. -/
-theorem typed_vol_rmw_refused :
-    (Frontend.Typed.expr (ctxVol .int) (volInc .int) false false true = false ∧
-      Frontend.Typed.expr (ctxVol .bool) (volInc .bool) false false true = false) ∧
-    (Frontend.Typed.expr (ctxVol .int) (volAdd .int) false false true = false ∧
-      Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) false false true = false) ∧
-    (Frontend.Typed.expr (ctxVol .int) (volInc .int) = false ∧ Frontend.Typed.expr (ctxVol .int) (volAdd .int) = false) ∧
-    (Frontend.Typed.expr (ctxVol .bool) (volInc .bool) = false ∧ Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) = false) ∧
-    Frontend.Typed.lvalue (ctxVol .int) (volDeref .int) false false true = true := by
+/-- **A volatile compound assignment is refused at every `vol`** (the
+first flip's completeness limit, `Typed.node'`'s `!l.ty.quals.volatile`):
+`*p += 256` on a `volatile int` or a `volatile _Bool`, at `vol := true`
+and at `vol := false`; the `volatile int` read `*p` is typed at `vol :=
+true`, the control. -/
+theorem typed_vol_compound_refused :
+    Frontend.Typed.expr (ctxVol .int) (volAdd .int) false false true = false ∧
+      Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) false false true = false ∧
+      Frontend.Typed.expr (ctxVol .int) (volAdd .int) = false ∧
+      Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) = false ∧
+      Frontend.Typed.lvalue (ctxVol .int) (volDeref .int) false false true = true := by
+  decide
+
+/-- **A volatile `++` is refused at every `vol`**, as
+`typed_vol_compound_refused`: `(*p)++` on a `volatile int` or a
+`volatile _Bool`. -/
+theorem typed_vol_incdec_refused :
+    Frontend.Typed.expr (ctxVol .int) (volInc .int) false false true = false ∧
+      Frontend.Typed.expr (ctxVol .bool) (volInc .bool) false false true = false ∧
+      Frontend.Typed.expr (ctxVol .int) (volInc .int) = false ∧
+      Frontend.Typed.expr (ctxVol .bool) (volInc .bool) = false ∧
+      Frontend.Typed.lvalue (ctxVol .int) (volDeref .int) false false true = true := by
+  decide
+
+/-- A pointer object `p` of type `int *` qualified by `q`, the function
+whose only object it is, and `p += 1` and `p++` on it, as the frontend
+gives them. -/
+def qIntPtrTy (q : Ast.Quals) : Ast.QualType := .mk (.pointer intTy) q none
+def ctxPtrObj (q : Ast.Quals) : Frontend.Typed.Ctx :=
+  { P := default, vars := [{ name := "p", type := qIntPtrTy q, align := 8, loc := pos0 }] }
+def ptrObj (q : Ast.Quals) : Ast.Expr := .mk (.var (.local "p")) (qIntPtrTy q) .lvalue pos0
+def ptrAddTo (q : Ast.Quals) : Ast.Expr :=
+  .mk (.ptrCompoundAssign (ptrObj q) (.mk (.intConst 1) intTy .rvalue pos0) 4 false) (qIntPtrTy {}) .rvalue pos0
+def ptrInc (q : Ast.Quals) : Ast.Expr := .mk (.ptrIncDec false true (ptrObj q) 4) (qIntPtrTy {}) .rvalue pos0
+
+/-- **A volatile pointer object's `p += 1` is refused at every `vol`**
+(`ptrCompoundAssign`), and the ordinary pointer's is typed at both. -/
+theorem typed_vol_ptrcompound_refused :
+    Frontend.Typed.expr (ctxPtrObj { volatile := true }) (ptrAddTo { volatile := true }) false false true = false ∧
+      Frontend.Typed.expr (ctxPtrObj { volatile := true }) (ptrAddTo { volatile := true }) = false ∧
+      Frontend.Typed.expr (ctxPtrObj {}) (ptrAddTo {}) false false true = true ∧
+      Frontend.Typed.expr (ctxPtrObj {}) (ptrAddTo {}) = true := by
+  decide
+
+/-- **A volatile pointer object's `p++` is refused at every `vol`**
+(`ptrIncDec`), and the ordinary pointer's is typed at both. -/
+theorem typed_vol_ptrincdec_refused :
+    Frontend.Typed.expr (ctxPtrObj { volatile := true }) (ptrInc { volatile := true }) false false true = false ∧
+      Frontend.Typed.expr (ctxPtrObj { volatile := true }) (ptrInc { volatile := true }) = false ∧
+      Frontend.Typed.expr (ctxPtrObj {}) (ptrInc {}) false false true = true ∧
+      Frontend.Typed.expr (ctxPtrObj {}) (ptrInc {}) = true := by
   decide
 
 /-- `*p += 1.0` for `p` a pointer to `q`, computed in `double`, as the
