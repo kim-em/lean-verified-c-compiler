@@ -1843,6 +1843,11 @@ foreign `.rodata` `y` passes, `rwMain` is rejected with
 compiled unit's side (`Obj.component`'s writable list) has a block
 since PR 21's first review (below).
 
+Lane E6 per loaded object (B(iv)a): mutation `link-roobj-one-hull`
+(VerifiedCCSpec/Target/X64/Link.lean, `Linked.readOnlyObjects` against
+one `.rodata` hull over all loaded objects) is killed by LinkTests
+`two_object_writable_links`.
+
 ## Milestone 3, lane A22: a call's type is its callee's declaration's
 
 `Typed` asks a call's function type to be compatible with the unit's
