@@ -238,8 +238,8 @@ structure OvfTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (o : OverflowOp) (x y : Int) (q
 expressions: their slice types (`ValOk`), and with the flag also their
 floating types (`FltOk`). -/
 def ArgsTy : Bool → List Ast.Expr → List AExpr → Prop
-  | false, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args vs
-  | true, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v) ∧ FltOk e.ty (some v)) args vs
+  | false, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt true e.ty (some v)) args vs
+  | true, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt true e.ty (some v) ∧ FltOk e.ty (some v)) args vs
 
 section
 variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem)
@@ -257,7 +257,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MRAt fl (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   -- Nodes with one operand.
   | load {fl e ty k n code a n₁ t al cf fe rp} : MLAt fl k n code a n₁ → styOf? X.T ty.ty fl = some t →
-      C.alignOf X.T e.ty.ty = some al →
+      C.alignOf X.T e.ty.ty = some al → e.ty.quals.volatile = false →
       MRAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | arrayDecay {fl e ty k n code a n₁ cf fe rp} : MLAt fl k n code a n₁ →
@@ -327,7 +327,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MRAt fl (.op (.cmp op ck a b fe) ty [ka, kb]) n
         (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb))]) (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | ptrAdd {fl p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} : MRAt fl kp n cp (some ⟨.ptr, vp⟩) n₁ →
-      MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cp ki → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOk i.ty (some vi) →
+      MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cp ki → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOkAt true i.ty (some vi) →
       MRAt fl (.op (.ptrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cx) (some ⟨.ptr, x⟩) n₃
   | ptrAddTail {fl p i sz sub ty q f₁ j f₂ n n₀ vp code x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ →
       ReadsBelow n₀ vp → PtrTail G ρ vp sz j sub code x → n₀ ≤ n₃ → WritesIn n₀ n₃ code → ReadsBelow n₃ x →
@@ -400,8 +400,20 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | addrOf {fl e ty k n code a n₁} : MLAt fl k n code a n₁ → MRAt fl (.op (.addrOf e) ty [k]) n code (some ⟨.ptr, a⟩) n₁
   -- Stores.
   | assign {fl lv rv ty kl kr n cl a n₁ t cr v n₂ al} : MLAt fl kl n cl a n₁ → styOf? X.T lv.ty.ty fl = some t →
-      MRAt fl kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr → C.alignOf X.T lv.ty.ty = some al →
+      MRAt fl kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr → C.alignOf X.T lv.ty.ty = some al → lv.ty.quals.volatile = false →
       MRAt fl (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.store a v al)]) (some ⟨t, v⟩) n₂
+  /-- A read through a volatile lvalue (`LowRAt.vload`), its designator
+  unfolded: the designator's code, then the `vload` (`C.VolStep.load`). -/
+  | vload {fl e ty k n code a n₁ t al cf fe rp} : MLAt fl k n code a n₁ → styOf? X.T ty.ty fl = some t →
+      C.alignOf X.T e.ty.ty = some al → e.ty.quals.volatile = true → volOk t (readKind X.T e.ty) = true →
+      MRAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (code ++ [.instr (.vload (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))])
+        (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- A simple assignment to a volatile lvalue (`LowRAt.vassign`), unfolded:
+  the operands' code, left to right, then the `vstore` (`C.VolStep.store`). -/
+  | vassign {fl lv rv ty kl kr n cl a n₁ t cr v n₂ al} : MLAt fl kl n cl a n₁ → styOf? X.T lv.ty.ty fl = some t →
+      MRAt fl kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr → C.alignOf X.T lv.ty.ty = some al → lv.ty.quals.volatile = true →
+      volOk t (readKind X.T lv.ty) = true →
+      MRAt fl (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.vstore a v al)]) (some ⟨t, v⟩) n₂
   /-- A structure assignment `lv = e` (`LowRAt.assignAgg`), its right
   operand not yet unfolded: the left designator, then the right one's
   code, then the `copy`. -/
@@ -430,7 +442,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
         (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | ptrCompound {fl lv i sz sub ty kl ki n cl a n₁ ci vi n₂ al cx x n₃} :
       MLAt fl kl n cl a n₁ → MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cl ki → C.alignOf X.T lv.ty.ty = some al →
-      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOk i.ty (some vi) →
+      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOkAt true i.ty (some vi) →
       MRAt fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
         (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .char)] ++ cx ++ [.instr (.store a x al)])
         (some ⟨.ptr, x⟩) n₃
@@ -482,7 +494,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | fltConv {ck e ty k n code v n₁ t st cf fe rp} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
       MRAt true k n code (some v) n₁ → styOf? X.T ty.ty true = some t → ty.ty ≠ .int .bool →
-      FltConvR v t n₁ st → ValOk e.ty (some v) ∧ FltOk e.ty (some v) →
+      FltConvR v t n₁ st → ValOkAt true e.ty (some v) ∧ FltOk e.ty (some v) →
       MRAt true (.op (.conv ck e cf fe rp) ty [k]) n (code ++ [st]) (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | fneg {ak e ty k n code f x n₁} : MRAt true k n code (some ⟨.flt f, x⟩) n₁ → C.arithFltOf X.T ak = some f →
       MRAt true (.op (.unary .neg ak e) ty [k]) n
@@ -623,6 +635,7 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .ovfTail .., hc, _ | _, _, _, _, _, .memcpy .., hc, _
   | _, _, _, _, _, .vaStart .., hc, _ | _, _, _, _, _, .vaEnd .., hc, _
   | _, _, _, _, _, .assignAgg .., hc, _ | _, _, _, _, _, .assignAggOp .., hc, _
+  | _, _, _, _, _, .vload .., hc, _ | _, _, _, _, _, .vassign .., hc, _
   | _, _, _, _, _, .fltConv .., hc, _ | _, _, _, _, _, .fneg .., hc, _ | _, _, _, _, _, .farith .., hc, _
   | _, _, _, _, _, .fcmp .., hc, _ | _, _, _, _, _, .fcompound .., hc, _ | _, _, _, _, _, .fincDec .., hc, _ => by
     simp at hc
@@ -657,7 +670,7 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
   | _, _, _, _, _, .val _ hr hn => ⟨hn, .nil, hr⟩
   | _, _, _, _, _, .trap => ⟨Nat.le_refl _, fun c hc i hi => by simp_all [stWrites], .none⟩
   | _, _, _, _, _, .valSet _ _ h₁ h₂ => ⟨by omega, .set h₁ h₂, .some (.temp h₂)⟩
-  | _, _, _, _, _, .load h _ _ => by
+  | _, _, _, _, _, .load h _ _ _ | _, _, _, _, _, .vload h _ _ _ _ => by
     obtain ⟨h₁, h₂, h₃⟩ := MLAt.bounds h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
   | _, _, _, _, _, .arrayDecay h | _, _, _, _, _, .funDecay h | _, _, _, _, _, .addrOf h => by
@@ -761,7 +774,7 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
   | _, _, _, _, _, .commaRight hn hb => by
     obtain ⟨h₄, h₅, h₆⟩ := MRAt.bounds hb
     exact ⟨by omega, h₅.mono (by omega) (by omega), h₆⟩
-  | _, _, _, _, _, .assign hl _ hr _ _ => by
+  | _, _, _, _, _, .assign hl _ hr _ _ _ | _, _, _, _, _, .vassign hl _ hr _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
     obtain ⟨h₄, h₅, h₆⟩ := MRAt.bounds hr
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
