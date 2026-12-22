@@ -69,11 +69,11 @@ theorem placed {m : Mem} {b : BlockId} {bk : Block} {a : Nat} {pl : BlockId → 
 `al` if `al` divides `16 + off`. -/
 theorem aligned0 {m : Mem} {bk : Block} {off al : Nat} (hb : m.blocks 0 = some bk) (ha : bk.addr = some 16)
     (hal : (16 + off) % al = 0) : m.Aligned (.blk 0 off .whole) al := fun _ hc => by
-  simp only [Mem.locOf, placed hb ha hc.1]; exact hal
+  simp only [Mem.locOf, Ptr.loc, placed hb ha hc.1]; exact hal
 
 theorem resolve4 {size : Nat} {contents : Nat → AByte} {ty : DeclTy} (hs : 8 ≤ size) :
     (mem size contents ty).Resolve (.blk 0 4 .whole) 4 4 0 4 :=
-  .blk rfl rfl .whole rfl (by simp [blk]; omega) (aligned0 rfl rfl (by decide))
+  .blk rfl rfl rfl (by simp [blk]; omega) (aligned0 rfl rfl (by decide))
 
 theorem reveal16 {size : Nat} {contents : Nat → AByte} {ty : DeclTy} {off : Nat} :
     ((mem size contents ty).commit (.blk 0 off .whole) true).Reveal 0 (mem size contents ty) 16 :=
@@ -168,7 +168,7 @@ theorem vol_char_pick (x : BitVec 8) :
       (.val (.int (intOfBytes false [x])) fp) ((mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 4 [.int x])) ∧
     (((mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 4 [.int x])).blocks 0).map (·.contents 4) = some (.int x) :=
   ⟨_, .load (c := .int 1 false) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
-    (.char (.pick (.mk (.blk rfl rfl .whole rfl (by simp [blk, Chunk.size]) (aligned0 rfl rfl (by decide))) rfl
+    (.char (.pick (.mk (.blk rfl rfl rfl (by simp [blk, Chunk.size]) (aligned0 rfl rfl (by decide))) rfl
       (.indet (by simp [Mem.getBytes, blk, undefs]) (by simp [Mem.getBytes, blk, undefs])
         (.other (fun _ _ h => by simp [Mem.getBytes, blk, undefs, Chunk.size] at h) .nil) rfl)) rfl rfl rfl))
     (by simp [WriteClash])
@@ -231,10 +231,10 @@ theorem vol_read_ptr_provenance :
     ∃ m', VolStep L pload memP (.vol false 16 (.mk 64 32)) (.val (.ptr (.blk 1 0 .whole)) [⟨false, 0, 0, 8, false, false, false, .plain⟩]) m' ∧
       ∃ m'' v, m'.Load (.int 4 true) 4 (.blk 1 0 .whole) 1 0 m'' v := by
   refine ⟨_, .load (c := .ptr) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))) (by simp)) (by simp [WriteClash])
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))) (by simp)) (by simp [WriteClash])
     (.known rfl rfl rfl) (.ptr (show memP.LivePtr (.blk 1 0 .whole) from ⟨_, rfl, rfl⟩) (.blk (.known rfl rfl rfl)) rfl), ?_⟩
-  refine ⟨_, _, .mk (.blk rfl rfl .whole rfl (by decide) fun pl hc => ?_) rfl (.int (exposeInts _ [0, 0, 0, 0]) rfl)⟩
-  simp only [Mem.locOf, placed (b := 1) rfl rfl hc.1]
+  refine ⟨_, _, .mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl (.int (exposeInts _ [0, 0, 0, 0]) rfl)⟩
+  simp only [Mem.locOf, Ptr.loc, placed (b := 1) rfl rfl hc.1]
 
 /-! #### A volatile `double` read
 
@@ -258,7 +258,7 @@ theorem vol_read_double :
       (mem 8 nanD (SemTests.fixTy vdblTy)) (.f64 nanPat) := by
     rw [hb, ← hv]; exact .flt (exposeInts _ nanBytes) rfl
   exact .load (c := .flt .f64) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned0 rfl rfl (by decide))) rfl hd) (by simp)) (by simp [WriteClash]) (reveal16 (off := 0)) (.f64 rfl)
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl hd) (by simp)) (by simp [WriteClash]) (reveal16 (off := 0)) (.f64 rfl)
 
 /-! #### Volatile pointer accesses do not expose
 
@@ -404,7 +404,7 @@ theorem vol_ptr_store_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep 
 theorem vol_ptr_store_event : ∃ m', VolStep L pstore memP (.vol true 16 (.mk 64 32))
     (.val (.ptr (.blk 1 0 .whole)) [⟨true, 0, 0, 8, false, false, false, .plain⟩]) m' := by
   refine ⟨_, .store (c := .ptr) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl ?_
-    (.mk (.blk rfl rfl .whole rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) ?_ (.known rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) ?_ (.known rfl rfl rfl)
     (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl)⟩
   · rintro i j f g - hf hg ⟨x, hx, -⟩
     match i, hf with
@@ -434,7 +434,7 @@ theorem vol_ptr_init_event (E : EnvSpec) (log : List Event) (a : Act) (k : Cont)
     ∃ m', Step L E log (.expr (.val (.ptr (.blk 1 0 .whole)) []) (.init 0 0 vptrTy) k a [] memP)
       (some (.vol true 16 (.mk 64 32))) (.stmt .null k a [] m') :=
   ⟨_, .initVol (c := .ptr) (al := 8) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl .whole rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl) (.known rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl) (.known rfl rfl rfl)
     (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl)⟩
 
 /-! #### Placement-dependent undefined behaviour
@@ -543,12 +543,12 @@ low byte is 0, makes `v` read 0. -/
 theorem vol_bool_some_placement : ∃ ev r' m', VolStep L vbload bmem ev r' m' := by
   have hd : Mem.Decode (bmem.commit (.blk 0 0 .whole) true) .bool (Mem.getBytes bBlk0 0 1)
       ((bmemAt 0x1000).update 1 { bBlk1 with addr := some 0x1000, exposed := true }) (.int 0) := by
-    refine .bool (v := 0) (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) .whole (.mk (bmem_reveal 0x1000 (by decide) (by decide))
+    refine .bool (v := 0) (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (bmem_reveal 0x1000 (by decide) (by decide))
       rfl)) .nil) ?_ (by decide)
     simp [Mem.getBytes, bBlk0, Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, bmemAt]
     decide
   exact ⟨_, _, _, .load (c := .bool) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hd) (by simp)) (by simp [WriteClash]) (.known rfl rfl rfl) (.int rfl)⟩
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hd) (by simp)) (by simp [WriteClash]) (.known rfl rfl rfl) (.int rfl)⟩
 
 /-- **Another has none:** block 1 at `0x1002`, whose low byte is 2, a
 non-value representation of `_Bool`. -/
@@ -806,7 +806,7 @@ theorem vol_comma_order (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) (.valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)),
     .vol (noConflict_le1 _ (by decide)) .here
       (.store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl nc2
-        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl)
+        (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl)
         (by unfold WriteClash Touch.Same; decide) (.known rfl rfl rfl) (.int rfl))⟩
 
 /-! ### Initialisation -/
@@ -1069,8 +1069,8 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
       Step L E log (.stmt .null (.initRest 1 vintTy [] bodyEnd) a₁ [] m₂) none (.stmt .null bodyEnd a₁ [] m₂) ∧
       Step L E log (.stmt .null bodyEnd a₁ [] m₂) none
         (.stmt bodyV.body (.seq [] (.endBlock [] (.endBlock [0, 1] .stop))) a₁ [] m₂) := by
-  refine ⟨_, _, _, .cons rfl rfl ⟨pl2, ?c1⟩ (.mk (.blk rfl rfl .whole rfl (by vdecide) ?al1) rfl rfl)
-      (.cons rfl rfl ⟨pl2, ?c2⟩ (.mk (.blk rfl rfl .whole rfl (by vdecide) ?al2) rfl rfl) .nil),
+  refine ⟨_, _, _, .cons rfl rfl ⟨pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl)
+      (.cons rfl rfl ⟨pl2, ?c2⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al2) rfl rfl) .nil),
     fun bk h => by injection h with h; subst h; rfl, .block .nil, .nullSeq, .initS (b := 1) (lv := pVol.var) rfl rfl (.inl rfl),
     .initStore rfl (fun _ h => nomatch h),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
@@ -1078,8 +1078,8 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.load (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl
-        (.ofLoad (.mk (.blk rfl rfl .whole rfl (by vdecide) ?al3) rfl (.int (ints := [7, 0, 0, 0]) (exposeInts _ [7, 0, 0, 0]) rfl)) (by simp)) (by simp [WriteClash])),
-    .initVol (c := .int 4 true) (al := 4) (base := 32) rfl rfl (.mk (.blk rfl rfl .whole rfl (by vdecide) ?al4) rfl rfl)
+        (.ofLoad (.mk (.blk rfl rfl rfl (by vdecide) ?al3) rfl (.int (ints := [7, 0, 0, 0]) (exposeInts _ [7, 0, 0, 0]) rfl)) (by simp)) (by simp [WriteClash])),
+    .initVol (c := .int 4 true) (al := 4) (base := 32) rfl rfl (.mk (.blk rfl rfl rfl (by vdecide) ?al4) rfl rfl)
       (.fresh rfl rfl rfl ⟨by vdecide, by vdecide, by vdecide, ?disj, pl2, ?c3, rfl⟩) (.int rfl),
     .initNil, .nullSeq⟩
   case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
@@ -1112,7 +1112,7 @@ stores the four bytes of `-0.0f`, the sign bit set. -/
 theorem float_param_bind (d : FunctionDecl) (body : FunctionBody) :
     ∃ a₁ m₁, BindParams L (Act.start 0 d body) Mem.empty [pFlt] [.f32 negZ32] a₁ m₁ [0] ∧
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0, 0x80] : List (BitVec 8)).map .int := by
-  refine ⟨_, _, .cons rfl rfl ⟨pl2, ?c1⟩ (.mk (.blk rfl rfl .whole rfl (by vdecide) ?al1) rfl rfl) .nil,
+  refine ⟨_, _, .cons rfl rfl ⟨pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
   case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine consistent2 (fun b bk h => ?_) (by decide) rfl
@@ -1133,7 +1133,7 @@ theorem knr_float_bind_of (u : Nat) (d : FunctionDecl) (body : FunctionBody) (a 
     ∃ a₁ m₁, BindParams L (Act.start u d body) Mem.empty [pKnrFlt] [.f64 a] a₁ m₁ [0] ∧
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 4 = (bytesOfInt 4 r.toNat).map .int := by
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨pl2, ?c1⟩ rfl rfl
-    (by decide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl .whole rfl (by dsimp only; decide) ?al1) rfl rfl) .nil,
+    (by decide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl rfl (by dsimp only; decide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
   case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine consistent2 (fun b bk h => ?_) (by decide) rfl
@@ -1157,7 +1157,7 @@ theorem knr_volatile_float_bind (d : FunctionDecl) (body : FunctionBody) (a : Bi
     ∃ a₁ m₁, BindParams L (Act.start 0 d body) Mem.empty [pKnrVFlt] [.f64 a] a₁ m₁ [0] ∧
       ∀ bk, m₁.blocks 0 = some bk → bk.VolatileAt 0 0 ∧ bk.VolatileAt 3 7 := by
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨pl2, ?c1⟩ rfl rfl
-    (by decide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl .whole rfl (by vdecide) ?al1) rfl rfl) .nil,
+    (by decide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by
       injection h with h; subst h
       exact ⟨Block.volatileAt_of_ty (blk' := { blk 4 with ty := L.declTy 0 pKnrVFlt.var.type }) rfl rfl
@@ -1234,7 +1234,7 @@ theorem knr_float_bind_linked :
     ∃ a₁ m₁, BindParams LK (Act.start 0 knrDecl knrBody) mK [pKnrFlt] [.f64 d2p24p1] a₁ m₁ [1] ∧
       ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 0x4B800000) rfl rfl ⟨plK, ?c1⟩ rfl rfl
-    (by decide) rfl rfl (.f64f32 (by decide +kernel)) (.mk (.blk rfl rfl .whole rfl (by decide) ?al1) rfl rfl) .nil,
+    (by decide) rfl rfl (.f64f32 (by decide +kernel)) (.mk (.blk rfl rfl rfl (by decide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
   case al1 => intro pl hc; exact (hc.1.1 1 _ rfl).1
   refine consistent2 (fun b bk h => ?_) (by decide) rfl
@@ -1461,7 +1461,7 @@ theorem castRead_star (t : QualType) :
                 (.step (.kid (i := 0) rfl .here) .deref .refl)))))))
 
 theorem castRead_resolve (t : QualType) : (vMem t).Resolve (.blk 0 0 .whole) 4 4 0 0 :=
-  .blk rfl rfl .whole rfl (by simp [vBlk, blk]) (aligned0 rfl rfl (by decide))
+  .blk rfl rfl rfl (by simp [vBlk, blk]) (aligned0 rfl rfl (by decide))
 
 theorem castRead_decode : Mem.Decode ((vMem intTy).commit (.blk 0 0 .whole) true) (.int 4 true) (Mem.getBytes (vBlk intTy) 0 4)
     (vMem intTy) (.int 7) := by
@@ -1503,7 +1503,7 @@ def charTy : QualType := .mk (.int .char) {} none
 def cload : RExpr := .op (.conv .lvalue (lv charTy) false false []) charTy [.loc (.blk 0 4 .whole) []]
 
 theorem vol_obj_char_read_ub (a : Act) : RedUB ⟨L, a⟩ cload (mem 8 seven vI2) :=
-  .volObj (c := .int 1 true) (al := 1) rfl rfl (fun h => h) rfl (.blk rfl rfl .whole rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
+  .volObj (c := .int 1 true) (al := 1) rfl rfl (fun h => h) rfl (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 /-- **The volatile read of the volatile object is not undefined**: its
@@ -1616,7 +1616,7 @@ def memS : Mem :=
 /-- **`*(int *)&x.v` is undefined** (`RedUB.volObj`): the access touches
 `v`'s bytes. -/
 theorem vol_member_nonvol_read_ub (a : Act) : RedUB ⟨L, a⟩ nload memS :=
-  .volObj rfl rfl (fun h => h) rfl (.blk rfl rfl .whole rfl (by vdecide) (aligned0 rfl rfl (by vdecide))) rfl
+  .volObj rfl rfl (fun h => h) rfl (.blk rfl rfl rfl (by vdecide) (aligned0 rfl rfl (by vdecide))) rfl
     (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
@@ -2609,7 +2609,7 @@ plain `int x` (`memN`, no volatile byte). -/
 theorem vol_read_plain_object :
     VolStep L vload memN (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) memN :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned0 rfl rfl (by decide))) rfl
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl
       (show Mem.Decode _ _ (([7, 0, 0, 0] : List (BitVec 8)).map .int) _ _ from .int (exposeInts _ [7, 0, 0, 0]) rfl)) (by simp))
     (by simp [WriteClash]) (.known rfl rfl rfl) (.int rfl)
 
@@ -2638,7 +2638,7 @@ def vP : DeclTy := SemTests.fixTy vptrTy
 
 /-- A pointer at block 0, offset 0: 8 bytes, aligned to 8. -/
 theorem resolve0 : (mem 8 seven vP).Resolve (.blk 0 0 .whole) 8 8 0 0 :=
-  .blk rfl rfl .whole rfl (by decide) (aligned0 rfl rfl (by decide))
+  .blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))
 
 /-- `*(int **)&vp += 1` for `int *volatile vp`. -/
 def ptrCompR : RExpr := .op (.ptrCompoundAssign (lv ptrTy) (rv intTy) 4 false) ptrTy [.loc (.blk 0 0 .whole) [], .val (.int 1) []]
