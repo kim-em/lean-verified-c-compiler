@@ -2214,14 +2214,21 @@ def fnVoidPtrTy : Ast.QualType :=
 function, so `void (*volatile)(void)`, and a pointer to one, have no slice
 type at either flag, while the non-volatile `void (*)(void)` keeps its
 type at both (the lowering makes no volatile access of a pointer to a
-function: `Lower.volOk`). -/
+function: `Lower.volOk`). A volatile object pointer to a function
+pointer, `void (**volatile)(void)`, keeps its type at `vol := true`: the
+refusal is of the volatile function pointer object only. -/
 theorem sliceV_volFnPtr_refused :
     Frontend.Slice.QualType.sliceAt? true volFnPtrTy = none ∧
       Frontend.Slice.QualType.elemAt? true volFnPtrTy = none ∧
       Frontend.Slice.QualType.sliceAt? true (.mk (.pointer volFnPtrTy) {} none) = none ∧
+      Frontend.Slice.QualType.sliceAt? false volFnPtrTy = none ∧
+      Frontend.Slice.QualType.sliceAt? false (.mk (.pointer volFnPtrTy) {} none) = none ∧
       (Frontend.Slice.QualType.sliceAt? true fnVoidPtrTy).isSome = true ∧
       Frontend.Slice.QualType.sliceAt? true fnVoidPtrTy =
-        Frontend.Slice.QualType.sliceAt? false fnVoidPtrTy := by
+        Frontend.Slice.QualType.sliceAt? false fnVoidPtrTy ∧
+      (Frontend.Slice.QualType.elemAt? true fnVoidPtrTy).isSome = true ∧
+      (Frontend.Slice.QualType.sliceAt? true (.mk (.pointer fnVoidPtrTy) {} none)).isSome = true ∧
+      (Frontend.Slice.QualType.sliceAt? true (.mk (.pointer fnVoidPtrTy) { volatile := true } none)).isSome = true := by
   decide
 
 -- The read of `fp` alone, refused at every flag, against the same read,
@@ -2230,6 +2237,20 @@ theorem sliceV_volFnPtr_refused :
 #guard typedFlags "void g(void){} void (* volatile fp)(void) = g; int main(void){ void (*q)(void) = fp; return q == 0; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "void g(void){} void (* fp)(void) = g; int main(void){ void (*q)(void) = fp; return q == 0; }" = some [true, true, true, true, true, true, true, true]
 #guard typedFlags "void g(void){} void (* fp)(void) = g; int main(void){ fp(); fp = g; return 0; }" = some [true, true, false, false, true, true, false, false]
+-- A store alone to the volatile function pointer object, refused at every
+-- flag, against the same store to a non-volatile one; a volatile object
+-- pointer to a function pointer, typed at `vol := true`; an array of
+-- function pointers behind a pointer to volatile, refused at every flag,
+-- against the non-volatile array; and a volatile function pointer
+-- parameter the body never reads, refused at every flag (its entry is a
+-- read), against the non-volatile parameter.
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; int main(void){ fp = 0; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void g(void){} void (* fp)(void) = g; int main(void){ fp = 0; return 0; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "typedef void (*F)(void); int f(F *volatile slot) { return slot == 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "typedef void (*F)(void); typedef F A[2][3]; int f(volatile A *p) { return (*p)[1][2] == 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "typedef void (*F)(void); typedef F A[2][3]; int f(A *p) { return (*p)[1][2] == 0; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "typedef void (*F)(void); void f(volatile F cb) { (void)0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "typedef void (*F)(void); void f(F cb) { (void)0; }" = some [true, true, true, true, true, true, true, true]
 -- After fn-ptr F3b-i's merge with the flag: its arms refuse the volatile
 -- object at every flag too, as above. `&g` stored to it (the
 -- `&f` arm), a function-pointer argument read from it (a parameter of a
@@ -2240,6 +2261,13 @@ theorem sliceV_volFnPtr_refused :
 #guard typedFlags "void g(void){} void (* volatile fp)(void) = g; void run(void (*cb)(void)) { cb(); } int main(void){ run(fp); return 0; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int h(int x) { return x; } int (* volatile fp)(int) = h; int main(void){ long (*q)(long) = (long (*)(long))fp; return q == 0; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "void g(void){} void (* volatile fp)(void) = g; int main(void){ (&*fp)(); return 0; }" = some [false, false, false, false, false, false, false, false]
+-- The `&g` store alone, refused, and the four forms of a non-volatile
+-- function pointer object, typed at `vol := true` as at `vol := false`.
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = &g; int main(void){ fp = &g; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void g(void){} void (* fp)(void) = &g; int main(void){ fp = &g; return 0; }" = some [true, true, false, false, true, true, false, false]
+#guard typedFlags "void g(void){} void (* fp)(void) = g; void run(void (*cb)(void)) { cb(); } int main(void){ run(fp); return 0; }" = some [true, true, false, false, true, true, false, false]
+#guard typedFlags "int h(int x) { return x; } int (* fp)(int) = h; int main(void){ long (*q)(long) = (long (*)(long))fp; return q == 0; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "void g(void){} void (* fp)(void) = g; int main(void){ (&*fp)(); return 0; }" = some [true, true, false, false, true, true, false, false]
 
 /-- **Each access to a volatile function pointer object is a volatile
 access** (c-2a-iii-0, with fn-ptr F3a): the C semantics judges the read

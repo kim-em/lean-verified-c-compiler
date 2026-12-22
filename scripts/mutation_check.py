@@ -2507,8 +2507,8 @@ MUTATIONS += [
                  "  -- completeness limit of `vol` (#1370).\n  | .mk t q _ => if sliceQualsAt true q then")],
          test=(LOWER_TESTS, "sliceV_volFnPtr_refused")),
     dict(id="slice-elemV-volfnptr",
-         what="Slice.QualType.elemV?: a pointer to a volatile pointer to a function is admitted at vol := true "
-              "(the lowering refuses its access, Lower.volOk)",
+         what="Slice.QualType.elemV?: a volatile pointer to a function is admitted in the element view at vol := true, "
+              "so a pointer to one has a type (the lowering refuses a volatile access of the pointee, Lower.volOk)",
          file=SLICE,
          hunks=[("  -- Not `volatile` on a pointer to a function, as in `QualType.sliceV?`.\n  | .mk t q _ => if sliceQualsAt (volOkTy t) q then",
                  "  -- Not `volatile` on a pointer to a function, as in `QualType.sliceV?`.\n  | .mk t q _ => if sliceQualsAt true q then")],
