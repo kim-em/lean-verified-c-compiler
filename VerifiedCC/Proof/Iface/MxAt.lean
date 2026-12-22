@@ -28,7 +28,8 @@ declaration (`EntryRw`), whose symbol `S` retains. `srcAt` is one, with
 rewritten entries (`LinkRw.mem_objDecls`, `LinkRw.objDecls_inv`), its
 symbols include every kept entry's (`LinkRw.mem_syms_glob`), and its
 functions are the units' (`LinkRw.funDecls_inv`). `IfaceMx` holds at
-every well-formed rewritten link (`ifaceMx_rw`).
+every well-formed rewritten link of the lowered units, given their
+successful emission (`ifaceMx_rw`).
 
 **`CommEnv`** reads how `srcAt` resolves a common, from the link's
 contributions (`Main.inputContributions`), given, for `env`, that each
@@ -38,15 +39,18 @@ name has at most one strong contribution (`OneStrong`,
 * `env`: a foreign strong regular definition of a name with a common of
   ours is the name's one strong contribution, so the name is overridden
   (`objDefs_nil_at`): every common of it is a declaration, and a strong
-  definition of ours would be a second strong contribution. The
-  interface then lists every external global of the name as an object
-  of the environment.
+  definition of ours would be a second strong contribution. `objsOf`
+  then lists each sized external entry of the name as an object of the
+  environment; `CommEnv.env` reads it for the lowered globals, which have
+  a size.
 * `storageAlign`: with no foreign strong regular definition and no
-  stored object of the symbol, the name is neither shadowed (a strong
-  definition of ours is stored) nor overridden (the resolution is the
-  commons' storage, `strong_of_resolution`), so the common is kept
-  (`srcAtRw_keep`) and `WF.alignDef` divides its alignment by every
-  declaration's.
+  stored object of the symbol, the name is not shadowed (a strong
+  definition of ours is stored). Nor is it overridden: with a common
+  request present, a regular winner is a strong contribution
+  (`strong_of_resolution`), and a foreign strong one would be a foreign
+  regular non-weak row, which the premise excludes. So the common is kept
+  (`srcAtRw_keep`), and the resolved source's `WF` (`alignDef`, through
+  `objDef_align`) divides its alignment by every declaration's.
 
 Without foreign components `srcAt` is `srcJ` (`srcAt_nil`), itself a
 rewritten link (`linkRw_srcJ`).
@@ -64,9 +68,11 @@ open VerifiedCC.Proof.Emit (IfaceMx optsOf mx_funcsOf_mem unitChecks_of unitChec
 
 /-! ### The rewritten link -/
 
-/-- **A rewrite of the global entries** that keeps every field but the
-status and the `common` mark, and changes an entry only by making a
-common definition a declaration that is not common. -/
+/-- **A rewrite of the global entries** that keeps the symbol, the
+linkage, the type, the alignment and the initialiser of every entry (the
+fields the interface reads), and changes an entry, if at all, only from a
+common definition (`isCommonDef`) to a declaration that is not common.
+The other fields of a changed entry are unconstrained. -/
 structure EntryRw (f : GlobalVar → GlobalVar) : Prop where
   symbol : ∀ g, (f g).symbol = g.symbol
   linkage : ∀ g, (f g).linkage = g.linkage
@@ -756,8 +762,10 @@ theorem oneKind_at (hl : ps.mapM lower = .ok lcs) (hS : LinkRw ps S ρ) (hwf : S
 /-- **`IfaceMx` at a rewritten link** (`LinkRw`): of the lowered units
 after the middle end and the passes, selected and allocated, with the
 interface of a link `S` of their sources with some commons made
-retained declarations, from `S`'s well-formedness. No fact that the
-intake refuses commons is read. -/
+retained declarations, from the lowering, the successful emission with
+one option per unit (`he`, `hlen`: `callDecl` and the alignments'
+positivity read the emission checks) and `S`'s well-formedness. No fact
+that the intake refuses commons is read. -/
 theorem ifaceMx_rw (hl : ps.mapM lower = .ok lcs) (hS : LinkRw ps S ρ)
     (he : (os.zip ((Select.selUnits O (middles os lcs)).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
     (hlen : os.length = ((Select.selUnits O (middles os lcs)).map prepare).length) (hwf : S.WF) (tags : List String) :
@@ -799,8 +807,8 @@ theorem rewriteCommon_of_mem {N : List String} {g : GlobalVar} (hc : g.isCommonD
   rw [hc, show N.contains g.symbol = true from List.contains_iff_mem.2 h]
   rfl
 
-/-- A common definition of a name a foreign regular definition provides
-is a declaration at `srcAt`. -/
+/-- A common definition of a name in `Main.overriddenCommons` (whose
+resolution is a foreign regular winner) is a declaration at `srcAt`. -/
 theorem srcAtRw_decl {g : GlobalVar} (hc : g.isCommonDef = true) (hn : g.symbol ∈ Main.overriddenCommons units foreign) :
     (srcAtRw units foreign g).status = .declaration := by
   unfold srcAtRw
@@ -856,8 +864,8 @@ theorem mem_shadowed {n : String} (h : n ∈ (Main.srcOf Target.x86_64_linux uni
   · revert h2; cases g.linkage <;> intro h <;> first | rfl | cases h
   · revert h3; cases g.status <;> intro h <;> first | exact absurd h (by decide) | exact fun h' => by cases h'
 
-/-- The strong contributions of a name, as `expectedResolution` filters
-them, are the `hos` premise's. -/
+/-- The resolver's two successive filters (`expectedResolution`: by name,
+then strong) are the one conjunctive filter of `OneStrong`. -/
 theorem strong_filter (cs : List (Target.Link.InputDefId × Target.Link.Contribution)) (n : String) :
     (cs.filter (·.2.name == n)).filter (·.2.form == .strong) =
       cs.filter fun x => x.2.name == n && x.2.form == .strong := by
@@ -937,9 +945,11 @@ theorem commonDef_of_isComm {T : Target} {cs : Array Composite} {g : GlobalVar} 
   simp only [isComm, Bool.and_eq_true] at hc
   exact hc.1.1
 
-/-- No unit defines a name strongly that a foreign regular definition
-provides, and the name has a common: the name is overridden, and
-`srcAt` defines no object of it. -/
+/-- A name with a common of ours and a foreign regular non-weak
+definition, under `OneStrong`: the foreign row is the name's one strong
+contribution, so the name is overridden, and `srcAt` defines no object
+of it (a strong definition of ours would be a second strong
+contribution). -/
 theorem objDefs_nil_at (hos : OneStrong units foreign) {u' : Nat} {P' : Ast.Program}
     (hP' : (units.map (·.2))[u']? = some P') {g0 : GlobalVar} (hg0 : g0 ∈ P'.globals.toList)
     (hc0 : g0.isCommonDef = true) {c : Target.Link.Component} (hcf : c ∈ foreign) {d : Target.Link.SymDef}
