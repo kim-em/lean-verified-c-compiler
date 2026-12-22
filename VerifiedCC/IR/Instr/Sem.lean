@@ -294,7 +294,7 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   exposure fails, there is no step; `C.Step.retOutMemShareUB` is the C
   side's step to `.wrong` when the exposure, the conversion of the
   address or the sharing closure has no witness. -/
-  | exposeFrags {p m pp b off blk m'} {n : Nat} : p.eval X ρ = some (.ptr pp) → m.norm pp = .blk b off →
+  | exposeFrags {p m pp b off sub blk m'} {n : Nat} : p.eval X ρ = some (.ptr pp) → m.norm pp = .blk b off sub →
       m.blocks b = some blk → blk.alive = true → blk.isObject = true → off + n ≤ blk.size →
       Mem.ExposeFrags m (Mem.getBytes blk off n) m' →
       InstrStep X ρ (.exposeFrags p n) m ρ m'

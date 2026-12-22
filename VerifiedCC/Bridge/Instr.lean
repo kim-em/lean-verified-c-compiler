@@ -771,7 +771,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨xv, hx, hr⟩ := ev e he
     exact ⟨_, m, a.temps.set x xv, f, by simp [Cfg.FAct.instr, Cfg.FAct.eval, hx], .set he, hI,
       MemExt.refl _ _, Keeps.refl _, hρ.set x hr⟩
-  | @exposeFrags p _ pp b off blk _ n hp hn hb hal ho hsz _ =>
+  | @exposeFrags p _ pp b off _ blk _ n hp hn hb hal ho hsz _ =>
     -- The flat machine changes nothing; the source exposes the fragments
     -- at their target addresses (`MemInv.exposeFrags_exists`).
     have hwf : ∀ q j, (.frag q j : AByte) ∈ Mem.getBytes blk off n → ∃ t, PtrTgt ta m q t := by

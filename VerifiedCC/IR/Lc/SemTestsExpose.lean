@@ -27,7 +27,7 @@ open VerifiedCC.IR VerifiedCC.C VerifiedCC.IR.Lc VerifiedCC.IR.Lc.SemTests
 /-- The 16 bytes of `int a[4]` (`arr`, every byte indeterminate) are
 exposed: no fragment among them, so the memory is unchanged. -/
 theorem expose_arr : InstrStep ctxArr ρ₀ (.exposeFrags (.slot 0) 16) memArr ρ₀ memArr :=
-  .exposeFrags (pp := .blk 0 0) (b := 0) (off := 0) (blk := arr) rfl rfl rfl rfl rfl (by decide)
+  .exposeFrags (pp := .blk 0 0 .whole) (b := 0) (off := 0) (blk := arr) rfl rfl rfl rfl rfl (by decide)
     (by
       show Mem.ExposeFrags memArr (Mem.getBytes arr 0 16) memArr
       simp only [Mem.getBytes, arr]
