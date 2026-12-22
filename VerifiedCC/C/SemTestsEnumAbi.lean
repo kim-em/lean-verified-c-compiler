@@ -617,7 +617,7 @@ theorem cb_cross_unit_not_ub (E : EnvSpec) {m args kids p fps b blk}
     (hk : blk.kind = .function (some 1) "cb") :
     IntEnumCall L2e 0 m args uTy kids ∧ ¬ CallUBGuard L2e E log 0 m args uTy kids := by
   have hx : IntEnumCall L2e 0 m args uTy kids := by
-    refine ⟨p, [.int 1], fps, b, blk, 1, "cb", cbDecl, cbBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
+    refine ⟨p, [.int 1], fps, b, .whole, blk, 1, "cb", cbDecl, cbBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
       ⟨cbBody.params[0], by simp [cbBody], 0, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
       simp only [List.mem_singleton] at hv'
@@ -639,7 +639,7 @@ theorem cb_noproto_not_ub (E : EnvSpec) {m args kids p fps b blk}
     (hk : blk.kind = .function (some 1) "cb") :
     IntEnumCall L2e 1 m args npTy kids ∧ ¬ CallUBGuard L2e E log 1 m args npTy kids := by
   have hx : IntEnumCall L2e 1 m args npTy kids := by
-    refine ⟨p, [.int 1], fps, b, blk, 1, "cb", cbDecl, cbBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
+    refine ⟨p, [.int 1], fps, b, .whole, blk, 1, "cb", cbDecl, cbBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
       ⟨cbBody.params[0], by simp [cbBody], 0, rfl⟩, enum_fun_compat.2.2.2.1, ?_⟩
     · intro v hv'
       simp only [List.mem_singleton] at hv'
@@ -662,7 +662,7 @@ theorem cbk_knr_not_ub (E : EnvSpec) {m args kids p fps b blk}
     (hk : blk.kind = .function (some 1) "cbk") :
     IntEnumCall L2e 1 m args uTy kids ∧ ¬ CallUBGuard L2e E log 1 m args uTy kids := by
   have hx : IntEnumCall L2e 1 m args uTy kids := by
-    refine ⟨p, [.int 1], fps, b, blk, 1, "cbk", cbkDecl, cbkBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
+    refine ⟨p, [.int 1], fps, b, .whole, blk, 1, "cbk", cbkDecl, cbkBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
       ⟨cbkBody.params[0], by simp [cbkBody], 0, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
       simp only [List.mem_singleton] at hv'
@@ -706,7 +706,7 @@ theorem cba_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
     EnumParams cbaBody ∧ IntEnumCall L2a 1 m args cbaTy kids ∧ ¬ CallUBGuard L2a E log 1 m args cbaTy kids := by
   have he : EnumParams cbaBody := ⟨cbaBody.params[0], by simp [cbaBody], 0, rfl⟩
   have hx : IntEnumCall L2a 1 m args cbaTy kids := by
-    refine ⟨p, [.int 1, .int 1], fps, b, blk, 1, "cba", cbaDecl, cbaBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
+    refine ⟨p, [.int 1, .int 1], fps, b, .whole, blk, 1, "cba", cbaDecl, cbaBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
       he, Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
       simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hv'
@@ -761,7 +761,7 @@ theorem cbka_knr_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
     (hk : blk.kind = .function (some 1) "cbka") :
     IntEnumCall L2b 1 m args npTy kids ∧ ¬ CallUBGuard L2b E log 1 m args npTy kids := by
   have hx : IntEnumCall L2b 1 m args npTy kids :=
-    ⟨p, [.int 1], fps, b, blk, 1, "cbka", cbkaDecl, cbkaBody, hv, hnc, hn, hb, hal,
+    ⟨p, [.int 1], fps, b, .whole, blk, 1, "cbka", cbkaDecl, cbkaBody, hv, hnc, hn, hb, hal,
       fun v hv' => by
         simp only [List.mem_singleton] at hv'
         subst hv'
@@ -788,7 +788,7 @@ theorem int_enum_incompat_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids p 
     (hi : ¬ L.CompatTy u u₀ (.function d.type) (.function fty)) :
     CallUBGuard L E log u₀ m args fty kids := by
   refine ⟨.inr ?_, ?_⟩
-  · rintro ⟨p', vs', fps', b', blk', hv', -, hn', hb', -, -, h⟩
+  · rintro ⟨p', vs', fps', b', _, blk', hv', -, hn', hb', -, -, h⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
@@ -797,7 +797,7 @@ theorem int_enum_incompat_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids p 
     · rw [hkind] at hk'; cases hk'
       rw [hd] at hd'; cases hd'
       exact hi hc'
-  · rintro ⟨p', vs', fps', b', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, h, -⟩
+  · rintro ⟨p', vs', fps', b', _, blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, h, -⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
@@ -818,7 +818,7 @@ theorem int_enum_arity_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids p fps
     (hps : body.params.toList ≠ []) :
     CallUBGuard L E log u₀ m args fty kids := by
   refine ⟨.inr ?_, ?_⟩
-  · rintro ⟨p', vs', fps', b', blk', hv', -, hn', hb', -, -, h⟩
+  · rintro ⟨p', vs', fps', b', _, blk', hv', -, hn', hb', -, -, h⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
@@ -827,7 +827,7 @@ theorem int_enum_arity_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids p fps
     · rw [hkind] at hk'; cases hk'
       rw [hd] at hd'; cases hd'
       exact hps (List.map_eq_nil_iff.mp (argsOK_nil ha))
-  · rintro ⟨p', vs', fps', b', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
+  · rintro ⟨p', vs', fps', b', _, blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
@@ -858,7 +858,7 @@ theorem cbkm_knr_mixed_ub (E : EnvSpec) {m args kids p fps b blk z}
   have hx : ∀ v, ¬ ArgExc T (.float .double) (.int .int) v := by
     rintro v (⟨_, _, _, (⟨h, -⟩ | ⟨h, -⟩), -⟩ | ⟨h, -⟩) <;> cases h
   refine ⟨.inr ?_, ?_⟩
-  · rintro ⟨p', vs', fps', b', blk', hv', -, hn', hb', -, -, h⟩
+  · rintro ⟨p', vs', fps', b', _, blk', hv', -, hn', hb', -, -, h⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
@@ -872,7 +872,7 @@ theorem cbkm_knr_mixed_ub (E : EnvSpec) {m args kids p fps b blk z}
         | cons h _ => rcases h with h | ⟨-, h⟩
                       · exact hc h
                       · exact hx _ h
-  · rintro ⟨p', vs', fps', b', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
+  · rintro ⟨p', vs', fps', b', _, blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
@@ -907,7 +907,7 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
     · cases h₁; cases h₂; cases hcu
     · cases h
   refine ⟨fun hv => ?_, fun hv => ⟨.inr ?_, ?_⟩⟩
-  · refine int_enum_param_not_ub log L2e E ⟨p, [.int 1], fps, b, blk, 1, "cbk", cbkDecl, cbkBody, hv, hnc, hn, hb,
+  · refine int_enum_param_not_ub log L2e E ⟨p, [.int 1], fps, b, .whole, blk, 1, "cbk", cbkDecl, cbkBody, hv, hnc, hn, hb,
       hal, ?_, hk, rfl, ⟨cbkBody.params[0], by simp [cbkBody], 0, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
       simp only [List.mem_singleton] at hv'
@@ -915,7 +915,7 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
       exact ⟨by simp, by simp [Passable, Val.Indet]⟩
     · rw [hargs, hp]
       exact .cons (.inr ⟨rfl, .inl ⟨.int, .uint, 1, .inl ⟨rfl, rfl⟩, rfl, rfl, by decide, by decide⟩⟩) .nil
-  · rintro ⟨p', vs', fps', b', blk', hv', -, hn', hb', -, -, h⟩
+  · rintro ⟨p', vs', fps', b', _, blk', hv', -, hn', hb', -, -, h⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
@@ -928,7 +928,7 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
       | cons h _ => rcases h with h | ⟨-, h⟩
                     · exact hc h
                     · exact hx h
-  · rintro ⟨p', vs', fps', b', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
+  · rintro ⟨p', vs', fps', b', _, blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
@@ -955,7 +955,7 @@ theorem cb_noproto_double_ub (E : EnvSpec) {m args kids p fps b blk x}
     rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
   have hp : cbBody.params.toList.map (·.incoming.ty) = [.enum 0] := rfl
   refine ⟨.inr ?_, ?_⟩
-  · rintro ⟨p', vs', fps', b', blk', hv', -, hn', hb', -, -, h⟩
+  · rintro ⟨p', vs', fps', b', _, blk', hv', -, hn', hb', -, -, h⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
@@ -968,7 +968,7 @@ theorem cb_noproto_double_ub (E : EnvSpec) {m args kids p fps b blk x}
       | cons h _ => rcases h with h | ⟨h, -⟩
                     · exact hc h
                     · cases h
-  · rintro ⟨p', vs', fps', b', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
+  · rintro ⟨p', vs', fps', b', _, blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
@@ -989,10 +989,10 @@ theorem int_enum_param_missing_ub (L : Linked) (E : EnvSpec) {u₀ m args fty ki
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hvoid : .void ∈ vs) :
     CallUBGuard L E log u₀ m args fty kids := by
   refine ⟨.inr ?_, ?_⟩
-  · rintro ⟨p', vs', fps', -, -, hv', -, -, -, -, hpass, -⟩
+  · rintro ⟨p', vs', fps', -, _, -, hv', -, -, -, -, hpass, -⟩
     rw [hv] at hv'; cases hv'
     exact (hpass _ hvoid).1 rfl
-  · rintro ⟨p', vs', fps', -, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
+  · rintro ⟨p', vs', fps', -, _, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
     rw [hv] at hv'; cases hv'
     exact (hpass _ hvoid).1 rfl
 
@@ -1004,10 +1004,10 @@ theorem int_enum_param_unpassable_ub (L : Linked) (E : EnvSpec) {u₀ m args fty
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hin : v ∈ vs) (hnp : ¬ Passable m v) :
     CallUBGuard L E log u₀ m args fty kids := by
   refine ⟨.inr ?_, ?_⟩
-  · rintro ⟨p', vs', fps', -, -, hv', -, -, -, -, hpass, -⟩
+  · rintro ⟨p', vs', fps', -, _, -, hv', -, -, -, -, hpass, -⟩
     rw [hv] at hv'; cases hv'
     exact hnp (hpass _ hin).2
-  · rintro ⟨p', vs', fps', -, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
+  · rintro ⟨p', vs', fps', -, _, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
     rw [hv] at hv'; cases hv'
     exact hnp (hpass _ hin).2
 

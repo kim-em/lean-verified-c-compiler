@@ -194,7 +194,7 @@ theorem getBytes_at {m : Mem} {b : BlockId} {blk : Block} (h : m.blocks b = some
 theorem aligned_addr {m : Mem} {b : BlockId} {blk : Block} {off al a : Nat} (hb : m.blocks b = some blk)
     (ha : blk.addr = some a) (h : al ∣ a + off) : m.Aligned (.blk b off .whole) al := by
   intro pl ⟨hc, _⟩
-  simp only [Mem.locOf]
+  simp only [Mem.locOf, Ptr.loc]
   rw [(hc.1 b blk hb).2.2.2 a ha]
   exact Nat.mod_eq_zero_of_dvd h
 
@@ -996,7 +996,7 @@ theorem getFp_of {M : Mem} {blk : Block} (l : List (BitVec 8)) (f : Nat) (po pr 
 
 theorem ptrAdd_of {M : Mem} {b : BlockId} {blk : Block} (k : Nat) (hb : M.blocks b = some blk)
     (hk : blk.alive = true ∧ blk.isObject = true) (hs : k ≤ blk.size) : M.PtrAdd (.blk b 0 .whole) k (.blk b k .whole) := by
-  have h := Mem.PtrAdd.blk (off := 0) (k := k) hb hk.1 hk.2 (Nat.zero_le _) (by omega) (by omega)
+  have h := Mem.PtrAdd.blk (off := 0) (s := .whole) (k := k) hb hk.1 hk.2 (Nat.zero_le _) (by omega) (by omega)
   simpa using h
 
 /-- **`va_start` sets `ap`** to the first variadic argument. -/
@@ -1170,8 +1170,8 @@ through the whole pointers it holds (`reg_save_area` at 16 to `R`,
 them, and the environment reads the arguments from the bytes: no rule
 of its own is needed to hand a `va_list` to an external function. -/
 theorem va_list_shares_areas : apShared.Reachable [] 1 ∧ apShared.Reachable [] 2 :=
-  ⟨⟨⟨_, rfl, rfl⟩, .inr (.inr ⟨0, _, 16, rfl, rfl, rfl, by decide, .blk 1 0 .whole, by decide, .inl ⟨0, rfl⟩⟩)⟩,
-   ⟨⟨_, rfl, rfl⟩, .inr (.inr ⟨0, _, 8, rfl, rfl, rfl, by decide, .blk 2 0 .whole, by decide, .inl ⟨0, rfl⟩⟩)⟩⟩
+  ⟨⟨⟨_, rfl, rfl⟩, .inr (.inr ⟨0, _, 16, rfl, rfl, rfl, by decide, .blk 1 0 .whole, by decide, .inl ⟨0, _, rfl⟩⟩)⟩,
+   ⟨⟨_, rfl, rfl⟩, .inr (.inr ⟨0, _, 8, rfl, rfl, rfl, by decide, .blk 2 0 .whole, by decide, .inl ⟨0, _, rfl⟩⟩)⟩⟩
 
 /-- `ap` at `gp_offset` 8 over a register save area (1) that is the
 environment's, holding the `int` 5 at 8 and no slot record: a `va_list`
@@ -2001,7 +2001,7 @@ policy, `noAbiTy`). A `double` one has one (`layout_double_reg`). -/
 theorem call_va_long_double_out :
     VaCallOut LV 0 mF #[exI (.intConst 1), .mk (.intConst 0) ldblTy .rvalue default] fV
       [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] :=
-  ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
+  ⟨_, _, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 
@@ -2035,7 +2035,7 @@ theorem vaCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a s
   | callUB hp _ hnv _ => cases hs; exact hnv (hout _ _ _ _ _ _ _ _ hp)
   | callPreUB hp hk _ hn hb _ hkd =>
     cases hs
-    obtain ⟨_, _, _, _, _, _, _, _, _, hk', -, hn', hb', -, -, hkd', -⟩ := hout _ _ _ _ _ _ _ _ hp
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, hk', -, hn', hb', -, -, hkd', -⟩ := hout _ _ _ _ _ _ _ _ hp
     rw [hk] at hk'; cases hk'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
@@ -2172,7 +2172,7 @@ it (`CallStep.internalVa` asks another result type). Here `f(1, 5)` for
 theorem call_va_struct_ret_out :
     VaCallOut LVS 0 mF #[exI (.intConst 1), exI (.intConst 5)] fS
       [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.int 5) []] :=
-  ⟨_, _, _, _, _, 0, "f", fdS, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
+  ⟨_, _, _, _, _, _, 0, "f", fdS, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, compat_fS, .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     bind_nS, .inl ⟨0, rfl⟩⟩
 
@@ -2183,7 +2183,7 @@ theorem vaCallOut_binds {L' : Linked} {u₀ : Nat} {m : Mem} {args : Array Ast.E
     (h : VaCallOut L' u₀ m args fty kids) :
     ∃ p vs fps u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ L'.funDefIn u sym = some (d, body) ∧
       ∃ a' m' bs, BindParams L' (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs :=
-  let ⟨p, vs, fps, _, _, u, sym, d, body, hk, _, _, _, _, _, _, hd, _, _, _, hb, _⟩ := h
+  let ⟨p, vs, fps, _, _, _, u, sym, d, body, hk, _, _, _, _, _, _, hd, _, _, _, hb, _⟩ := h
   ⟨p, vs, fps, u, sym, d, body, hk, hd, hb⟩
 
 /-- **A missing value is not outside the domain** (`VaCallOut`): with
@@ -2194,7 +2194,7 @@ domain. -/
 theorem call_va_missing_not_out :
     ¬ VaCallOut LV 0 mF #[exI (.intConst 1), .mk (.intConst 0) dblTy .rvalue default] fV
       [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val .void []] := by
-  rintro ⟨_, vs, _, _, _, _, _, _, _, hk, -, -, -, -, hv, -⟩
+  rintro ⟨_, vs, _, _, _, _, _, _, _, _, hk, -, -, -, -, hv, -⟩
   cases hk
   exact (hv .void (by simp)).2 rfl
 
@@ -2209,7 +2209,7 @@ theorem call_va_scalars_not_out :
         .mk (.intConst 0) (.mk (.pointer intTy) {} none) .rvalue default] fV
       [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.int 5) [], .val (.f64 0x4000000000000000) [],
         .val (.ptr (.blk 0 0 .whole)) []] := by
-  rintro ⟨_, vs, _, _, _, _, _, d, body, hk, -, hn, hb, -, -, hkd, hd, -, -, -, -, hor⟩
+  rintro ⟨_, vs, _, _, _, _, _, _, d, body, hk, -, hn, hb, -, -, hkd, hd, -, -, -, -, hor⟩
   cases hk
   simp [mF, Mem.norm] at hn hb
   obtain ⟨rfl, rfl⟩ := hb
@@ -2233,7 +2233,7 @@ domain. -/
 theorem call_va_value_mismatch_not_out :
     ¬ VaCallOut LV 0 mF #[exI (.intConst 1), exI (.intConst 5)] fV
       [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] := by
-  rintro ⟨_, vs, _, _, _, _, _, d, body, hk, -, hn, hb, -, -, hkd, hd, -, -, -, -, hor⟩
+  rintro ⟨_, vs, _, _, _, _, _, _, d, body, hk, -, hn, hb, -, -, hkd, hd, -, -, -, -, hor⟩
   cases hk
   simp [mF, Mem.norm] at hn hb
   obtain ⟨rfl, rfl⟩ := hb
@@ -2314,7 +2314,7 @@ domain** (`VaCallOut`), not undefined, with only integer arguments. -/
 theorem call_va_aapcs64_out :
     VaCallOut LVA 0 mF #[exI (.intConst 1), exI (.intConst 5)] fV
       [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.int 5) []] :=
-  ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
+  ⟨_, _, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     bind_nA, .inr (.inr (by decide))⟩
 
@@ -2324,7 +2324,7 @@ which `vaWords` does not lay out). -/
 theorem call_va_nullptr_out :
     VaCallOut LV 0 mF #[exI (.intConst 1), .mk (.intConst 0) (.mk .nullptr {} none) .rvalue default] fV
       [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.int 0) []] :=
-  ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
+  ⟨_, _, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 

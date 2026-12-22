@@ -171,7 +171,7 @@ block the closure then shares, being exposed (`Reachable`). -/
 theorem read_shares : Mem.ReadOK m₀ 128 64 m₂ := by
   refine ⟨1, bufBlk, 128, m₀.update 0 { fBlk with exposed := true },
     ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, ?_, .inl rfl, ?_⟩
-  · refine .fragLive ⟨fBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) .whole (.mk (.known rfl rfl rfl) rfl)) .nil
+  · refine .fragLive ⟨fBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) (.mk (.known rfl rfl rfl) rfl)) .nil
   · refine .step (.mk (b := 0) ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
     have hm : (m₀.update 0 { fBlk with exposed := true }).update 0
         { fBlk with exposed := true, shared := true } = m₂ := by
