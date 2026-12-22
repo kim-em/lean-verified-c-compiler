@@ -90,6 +90,28 @@ theorem deref_unfold (m : Mem) :
       [.src (.mk (.conv .lvalue pv false false []) (.mk (.pointer vintTy) {} none) .rvalue default)]) :=
   red_isLv (X := X) (m := m) (m' := m) (r := .src dv) (.unfold (n := dv.node) rfl) (IsLv.src .deref)
 
+/-- `*f()`: a call under the indirection is no designator, and the
+indirection keeps the shape when the call is replaced by its result
+(`plugRet_isLv`, the `PlugRet.kid` path of a call's return). -/
+theorem deref_call_ret {fn : Ast.Expr} {args : Array Ast.Expr} {fty : Ast.FunType} {gen : Bool} {ty : QualType}
+    {kids : List RExpr} {v : Val} {de : Ast.Expr} :
+    IsLv (.op (.deref de false) vintTy [.val v []]) :=
+  plugRet_isLv (e := .op (.deref de false) vintTy [.op (.call fn args fty gen) ty kids])
+    (r := .op (.call fn args fty gen) ty kids) (.kid (i := 0) rfl .here) .deref nofun
+
+/-- The call's argument stepping under the indirection keeps the shape
+(`plug_isLv`, the `Plug.kid` path). -/
+theorem deref_call_arg {fn : Ast.Expr} {args : Array Ast.Expr} {fty : Ast.FunType} {gen : Bool} {ty : QualType}
+    {de : Ast.Expr} (m : Mem) :
+    IsLv (.op (.deref de false) vintTy [.op (.call fn args fty gen) ty [.loc (.blk 0 0) []]]) :=
+  plug_isLv (e := .op (.deref de false) vintTy [.op (.call fn args fty gen) ty [.src xv]]) (r := .src xv)
+    (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) .deref (red_isLv (xv_red m))
+
+/-- A pending store over the lvalue: its operand's step under the store
+keeps the shape (`Plug.pend`), and a load of it is of the shape. -/
+theorem pend_kids (st) (m : Mem) : VolKids load [.pend st (.loc (.blk 0 0) [])] :=
+  plug_isLv (.pend .here) (IsLv.pend (IsLv.src .var)) (red_isLv (xv_red m))
+
 /-- A value is not of the shape: a load whose operand evaluated to one has
 no `VolKids`. -/
 theorem not_kids_val : ¬ VolKids load [.val (.int 5) []] := nofun
