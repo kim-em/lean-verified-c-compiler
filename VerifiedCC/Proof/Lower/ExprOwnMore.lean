@@ -377,6 +377,7 @@ theorem VaHeadAt.toMR {fl : Bool} {k n c r n'} (h : VaHeadAt X G ρ m fl k n c r
   cases h with
   | start h => simpa using MRAt.vaStart h
   | end_ h => simpa using MRAt.vaEnd h
+  | arg hs hok h => simpa using MRAt.vaArg hs hok h
 
 /-- **A head matches its own code.** -/
 theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') : MRAt X G ρ m fl k n c r n' := by
