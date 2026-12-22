@@ -55,11 +55,13 @@ inductive EnvOp where
   Only a listed object, and only before the handoff (`Block.loaderData`,
   `Mem.handedOff`). -/
   | loaderWrite (sym : String) (off : Nat) (v : BitVec 8)
-  /-- **The handoff** (ledger 195 T a): the dynamic loader transfers
-  control to the executable's entry. It happens once, before the
-  transfer; no loader write follows it (`Mem.handedOff`,
-  `Mem.EnvOps.handoff`), and a second one breaks the environment's
-  contract (`Mem.EnvBadOps.handoffBad`). -/
+  /-- **The handoff** (ledger 195 T a): the marker that the dynamic
+  loader is about to transfer control to the executable's entry. Only
+  in a link that lists loader data objects (`Mem.loaderOn`,
+  `Linked.loaderObjs`); no loader write follows it
+  (`Mem.handedOff`, `Mem.EnvOps.handoff`), and a second one, or one
+  in a link with no list, breaks the environment's contract
+  (`Mem.EnvBadOps.handoffBad`). -/
   | handoff
   -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
   /-- The environment starts a thread of execution (C11 5.1.2.4p1):
@@ -338,7 +340,7 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
       EnvOps A (m.update b (setBytes blk off [.int v])) ops m' → EnvOps A m (.loaderWrite s off v :: ops) m'
   /-- The handoff (`EnvOp.handoff`), the first one: it sets the flag
   and changes nothing else. -/
-  | handoff {m m' ops} : m.handedOff = false → EnvOps A { m with handedOff := true } ops m' →
+  | handoff {m m' ops} : m.loaderOn = true → m.handedOff = false → EnvOps A { m with handedOff := true } ops m' →
       EnvOps A m (.handoff :: ops) m'
 
 /-- The environment's operations break its contract: see the
@@ -380,8 +382,8 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
       blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →
       EnvBadOps A (m.update b (setBytes blk off [.int v])) ops → EnvBadOps A m (.loaderWrite s off v :: ops)
   /-- A second handoff (`EnvOp.handoff`). -/
-  | handoffBad {m ops} : m.handedOff = true → EnvBadOps A m (.handoff :: ops)
-  | handoff {m ops} : m.handedOff = false → EnvBadOps A { m with handedOff := true } ops →
+  | handoffBad {m ops} : m.loaderOn = false ∨ m.handedOff = true → EnvBadOps A m (.handoff :: ops)
+  | handoff {m ops} : m.loaderOn = true → m.handedOff = false → EnvBadOps A { m with handedOff := true } ops →
       EnvBadOps A m (.handoff :: ops)
   -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
   /-- Starting a thread is never permitted (`EnvOp.threadStart`): the
@@ -421,7 +423,7 @@ inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
   | loaderWrite {m s off v ops b blk} : m.handedOff = false → m.blocks b = some blk →
       blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →
       EnvPlaceFail A (m.update b (setBytes blk off [.int v])) ops → EnvPlaceFail A m (.loaderWrite s off v :: ops)
-  | handoff {m ops} : m.handedOff = false → EnvPlaceFail A { m with handedOff := true } ops →
+  | handoff {m ops} : m.loaderOn = true → m.handedOff = false → EnvPlaceFail A { m with handedOff := true } ops →
       EnvPlaceFail A m (.handoff :: ops)
 
 /-- **The memory as an `asm` block's contract sees it**: `m` with the definitions

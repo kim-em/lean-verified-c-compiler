@@ -409,7 +409,7 @@ theorem exportReach_iff {b : Nat} : ExportReach L (startMem L) b ↔ ∃ s, L.sy
 theorem startMem_init (hlo : L.loaderObjs = [] := by rfl) : InitMem L (startMem L) := by
   have hlen := hc.2.2.2.2
   refine ⟨Nat.le_refl _, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
-    ⟨_, consistent_stride _ ?_ rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, rfl⟩
+    ⟨_, consistent_stride _ ?_ rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, rfl, by simp [hlo]⟩
   · intro b s hs
     obtain ⟨h1, h2, h3, -, -⟩ := symBlock_alive L b s
     exact ⟨_, startMem_sym hs, symBlock_init hwf hc (List.mem_of_getElem? hs), h1, h2, h3⟩

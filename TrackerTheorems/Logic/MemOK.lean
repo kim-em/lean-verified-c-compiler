@@ -326,7 +326,7 @@ theorem envOps_aux {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m op
         exact hback blk₀ hb₀ hs₀
       · obtain ⟨blk₀, hb₀, hs₀⟩ := hwd b' blk' i p hb' hsh hi hp b₀ hpb
         exact hback blk₀ hb₀ hs₀
-  | handoff _ _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+  | handoff _ _ _ ih => exact ih (fun op hop => hr op (by simp [hop]))
 
 /-- **The environment's operations that read nothing.** -/
 theorem envOps (h : MemOK m) {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m ops m')

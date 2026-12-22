@@ -447,6 +447,10 @@ structure Mem where
   loader write is permitted (`Mem.EnvOps.loaderWrite`). `false` at
   startup (`InitMem.handedOff`). -/
   handedOff : Bool := false
+  /-- **The link lists loader data objects** (`Linked.loaderObjs`,
+  `InitMem.loaderOn`): only then is the loader's handoff permitted
+  (`Mem.EnvOps.handoff`). Never changed. -/
+  loaderOn : Bool := false
 
 namespace Mem
 

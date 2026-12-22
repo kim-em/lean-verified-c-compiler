@@ -199,8 +199,7 @@ bytes the units own; `W`: bytes the environment may not write, the
 units' read-only objects). A read sees the mapped byte, as left by the
 earlier writes; a write hits a mapped, writable byte; an allocation
 covers mapped bytes; a free changes nothing in flat memory; input and
-output, and the loader's handoff, do not touch memory (as
-`C.Mem.EnvOps`). -/
+output do not touch memory (as `C.Mem.EnvOps`). -/
 inductive EnvOps (R O W : Nat → Prop) : FMem → List C.EnvOp → FMem → Prop
   | nil {m} : EnvOps R O W m [] m
   | read {m m' a v ops} : ¬ R a → m a = some v → EnvOps R O W m ops m' → EnvOps R O W m (.read a v :: ops) m'
@@ -211,7 +210,6 @@ inductive EnvOps (R O W : Nat → Prop) : FMem → List C.EnvOp → FMem → Pro
   | free {m m' a ops} : EnvOps R O W m ops m' → EnvOps R O W m (.free a :: ops) m'
   | output {m m' fd v ops} : EnvOps R O W m ops m' → EnvOps R O W m (.output fd v :: ops) m'
   | input {m m' fd v ops} : EnvOps R O W m ops m' → EnvOps R O W m (.input fd v :: ops) m'
-  | handoff {m m' ops} : EnvOps R O W m ops m' → EnvOps R O W m (.handoff :: ops) m'
 
 /-- The environment's operations break its contract: the first
 operation that reads a reserved or unmapped byte, writes a reserved,
@@ -230,6 +228,5 @@ inductive EnvBadOps (R O W : Nat → Prop) : FMem → List C.EnvOp → Prop
   | free {m a ops} : EnvBadOps R O W m ops → EnvBadOps R O W m (.free a :: ops)
   | output {m fd v ops} : EnvBadOps R O W m ops → EnvBadOps R O W m (.output fd v :: ops)
   | input {m fd v ops} : EnvBadOps R O W m ops → EnvBadOps R O W m (.input fd v :: ops)
-  | handoff {m ops} : EnvBadOps R O W m ops → EnvBadOps R O W m (.handoff :: ops)
 
 end VerifiedCC.Bridge.Flat

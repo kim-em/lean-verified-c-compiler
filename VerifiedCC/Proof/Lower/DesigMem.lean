@@ -513,7 +513,7 @@ theorem envOps_grow {A} {m m' : C.Mem} {ops} (h : EnvOps A m ops m') (hw : MInv 
     have := TyKeep.setBytes hb off [.int v]
     obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.loaderWrite h0 hb hd ha ho hwb .nil) hw).1
     exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
-  | handoff _ _ ih => exact ih ⟨hw.bounded, hw.died, hw.consistent⟩
+  | handoff _ _ _ ih => exact ih ⟨hw.bounded, hw.died, hw.consistent⟩
   | output _ ih => exact ih hw
   | input _ ih => exact ih hw
 

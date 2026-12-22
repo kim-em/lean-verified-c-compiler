@@ -44,8 +44,9 @@ structure Linked where
   *Linking*): the external symbols of the units' objects that a dynamic
   loader running before the program writes (`EnvOp.loaderWrite`,
   `Block.loaderData`), for musl 1.2.5's `libc.so` its inventory's
-  `loader_data_objects`. None by default: a program that no loader runs
-  before. -/
+  `loader_data_objects`. Empty by default, and then the environment
+  performs no loader operation (`EnvOp.loaderWrite`, `EnvOp.handoff`;
+  `Mem.loaderOn`): every link without a list keeps its traces. -/
   loaderObjs : List String := []
 
 /-- The composite table of unit `u` (its structures and unions, which
@@ -879,6 +880,9 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   loaderData : ∀ b blk, m.blocks b = some blk → blk.loaderData = L.loaderDataOf b
   /-- The loader has not handed control to the program yet (`EnvOp.handoff`). -/
   handedOff : m.handedOff = false
+  /-- The loader's operations are on exactly when the link lists a loader
+  data object (`Linked.loaderObjs`). -/
+  loaderOn : m.loaderOn = !L.loaderObjs.isEmpty
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

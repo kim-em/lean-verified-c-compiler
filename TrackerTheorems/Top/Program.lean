@@ -246,7 +246,7 @@ theorem envOps_fn_back {m m' : Mem} {ops : List EnvOp} (he : m.EnvOps A ops m') 
       simp only [setBytes] at hk
       simp [Block.isWritable, hk] at hw
     · simpa [Mem.update, hne] using hb'
-  | handoff _ _ ih => exact ih (fun op hop => hr op (by simp [hop])) ⟨hw.bounded, hw.died, hw.consistent⟩ hb
+  | handoff _ _ _ ih => exact ih (fun op hop => hr op (by simp [hop])) ⟨hw.bounded, hw.died, hw.consistent⟩ hb
 
 omit F ho in
 /-- A function block of a startup memory is a symbol's, of size 1. -/

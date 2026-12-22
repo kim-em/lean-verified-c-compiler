@@ -375,7 +375,6 @@ theorem envOps_isSome {R O W : Nat → Prop} {f f' : FMem} {ops : List EnvOp} (h
   | free _ ih => exact ih
   | output _ ih => exact ih
   | input _ ih => exact ih
-  | handoff _ ih => exact ih
 
 theorem actRel_env {ta ta' : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa)
     (he : MemExt ta ta' m m') (hp : Persist m m')
@@ -922,7 +921,7 @@ theorem badOps_head {A : Nat → Prop} {m : Mem} {op : EnvOp} {ops : List EnvOp}
   | loaderWriteBad h => exact .loaderWriteBad h
   | loaderWrite _ _ _ _ _ _ h => cases h
   | handoffBad h => exact .handoffBad h
-  | handoff _ h => cases h
+  | handoff _ _ h => cases h
 
 theorem badOps_step {A : Nat → Prop} {m m₁ : Mem} {op : EnvOp} {ops : List EnvOp} (h : m.EnvOps A [op] m₁)
     (hb : m₁.EnvBadOps A ops) : m.EnvBadOps A (op :: ops) := by
@@ -934,7 +933,7 @@ theorem badOps_step {A : Nat → Prop} {m m₁ : Mem} {op : EnvOp} {ops : List E
   | output h => cases h; exact .output hb
   | input h => cases h; exact .input hb
   | loaderWrite h0 hbk hd hal ho hw h => cases h; exact .loaderWrite h0 hbk hd hal ho hw hb
-  | handoff h0 h => cases h; exact .handoff h0 hb
+  | handoff hl h0 h => cases h; exact .handoff hl h0 hb
 
 /-- **Rejected operations**: an operation sequence the flat environment
 may not make is a contract violation of the source, given that no live
@@ -998,11 +997,6 @@ theorem wEnvBadOps {R W : Nat → Bool} {A O Q : Nat → Prop}
   | input _ ih =>
     intro ta m hI hc hR hW
     exact .input (ih hI hc hR hW)
-  | handoff _ ih =>
-    intro ta m hI hc hR hW
-    cases h0 : m.handedOff
-    · exact .handoff h0 (ih hI.handedOff hc hR hW)
-    · exact .handoffBad h0
   | @free f₀ a ops _ ih =>
     intro ta m hI hc hR hW
     rcases wEnvOps hI hc hQ (Flat.EnvOps.free (R := fun x => R x = true) (O := O) (W := fun x => W x = true) (a := a) .nil)

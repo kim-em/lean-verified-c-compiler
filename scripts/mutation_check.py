@@ -24097,6 +24097,12 @@ MUTATIONS += [
                  "      blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →\n"
                  "      EnvOps A")],
          test=(C_TESTS_LOADER, "loader_write_after_handoff")),
+    dict(id="handoff-without-loader",
+         what="EnvOps.handoff: a link with no loader data objects may hand off",
+         file="VerifiedCCSpec/C/Env.lean",
+         hunks=[("  | handoff {m m' ops} : m.loaderOn = true → m.handedOff = false → EnvOps A",
+                 "  | handoff {m m' ops} : m.handedOff = false → EnvOps A")],
+         test=(C_TESTS_LOADER, "handoff_without_list_bad")),
 ]
 
 if __name__ == "__main__":

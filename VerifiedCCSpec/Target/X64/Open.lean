@@ -409,8 +409,8 @@ write (`EnvOp.loaderWrite`) of a listed object `s` (`Image.loaderObjs`)
 at offset `off` writes the mapped byte at `s`'s address in the link
 (`Image.addr`) plus `off` (whether the loader may still write it, and
 the byte, is the C semantics' to judge:
-`C.Mem.EnvOps`, `C.Mem.EnvBadOps`); the handoff (`EnvOp.handoff`)
-touches no memory, one entry of the list as in the source. The image's
+`C.Mem.EnvOps`, `C.Mem.EnvBadOps`); the handoff (`EnvOp.handoff`),
+only with a nonempty list, touches no memory, one entry of the list as in the source. The image's
 read-only data (`Linked.toImage`) is the hull of its `.rodata` pieces,
 one range, when there are `.rodata` pieces, and the `PT_GNU_RELRO`
 ranges the link keeps (`Linked.relro`; docs/design/CODE-MODELS.md, D5),
@@ -434,8 +434,9 @@ inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap
       Ops I (m.insert (BitVec.ofNat 64 (p.toBitVec.toNat + off)) (UInt8.ofBitVec v)) h ops m' h' →
       Ops I m h (.loaderWrite s off v :: ops) m' h'
   /-- The handoff (`EnvOp.handoff`) changes no machine state: it marks
-  in the trace when the loader transfers control. -/
-  | handoff {m h ops m' h'} : Ops I m h ops m' h' → Ops I m h (.handoff :: ops) m' h'
+  in the trace when the loader transfers control, only in an image that
+  lists loader data objects (`Image.loaderObjs`). -/
+  | handoff {m h ops m' h'} : I.loaderObjs ≠ [] → Ops I m h ops m' h' → Ops I m h (.handoff :: ops) m' h'
 
 /-- Memory after the environment had control, changing the stack below
 `bound` (the steps pass `envBound`: the free stack and a pending call

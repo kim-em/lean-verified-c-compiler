@@ -3470,10 +3470,18 @@ executables*) passes the linked-image check when the reader
   before its transfer to the executable's entry, and makes no
   `loaderWrite` after it. In the source a loader write after the
   handoff, a second handoff, and a write to an object not listed are the
-  environment's violation (`C.Mem.EnvBadOps`). The target's `Open.Ops`
+  environment's violation (`C.Mem.EnvBadOps`). A link with no list (every
+  link so far) permits no handoff either (`C.Mem.loaderOn`, which
+  `C.InitMem.loaderOn` sets exactly when the list is nonempty), so its
+  traces are unchanged. The target's `Open.Ops`
   matches each of the two operations with one entry of its own
-  (`Open.Ops.loaderWrite`, `Open.Ops.handoff`), so the source and target
-  runs agree on when the handoff happens. The theorems so far take images
+  (`Open.Ops.loaderWrite`, `Open.Ops.handoff`, the handoff only when
+  `Open.Image.loaderObjs` is nonempty), so the source and target
+  runs agree on when the handoff happens. The mechanism takes effect
+  only once the hidden-visibility objects of the joint link are private
+  at startup, which B's statement PR provides (#1304): today every
+  external-linkage startup object, every listed one included, is
+  shared (`C.ExportReach.sym`). The theorems so far take images
   that list no object (`Open.Image.loaderObjs = []`,
   `Emit.EnvAgree.noLoader`), so their loader-write case is empty; the
   bridge for a nonempty list is the joint theorem's, not yet proved.

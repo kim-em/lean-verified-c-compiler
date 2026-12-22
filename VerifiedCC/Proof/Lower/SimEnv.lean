@@ -134,7 +134,7 @@ theorem objPos_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : ObjPo
     rw [alloc_blocks] at hb; simp only [↓reduceIte, Option.some.injEq] at hb; subst hb; exact hn
   | free _ _ _ _ _ ih => exact ih (objPos_free hp)
   | @loaderWrite m _ _ _ _ _ b blk _ hb _ _ _ _ _ ih => exact ih (objPos_update hp fun hal hob => hp _ blk hb hal hob)
-  | handoff _ _ ih => exact ih hp
+  | handoff _ _ _ ih => exact ih hp
   | output _ ih => exact ih hp
   | input _ ih => exact ih hp
 

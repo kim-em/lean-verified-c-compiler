@@ -95,7 +95,6 @@ theorem envOps_isSome {R O W : Nat → Prop} :
   | _, _, _, .free h => envOps_isSome h
   | _, _, _, .output h => envOps_isSome h
   | _, _, _, .input h => envOps_isSome h
-  | _, _, _, .handoff h => envOps_isSome h
 
 theorem scribble_stackMapped {E : ECtx} (hEA : EnvAgree E) {syms : List (C.Sym × Nat)} {h : Bridge.Flat.Heap}
     {F : Nat → Prop} {m m' : Mx.FMem} (hs : Bridge.Flat.Scribble (E.FL.Private syms h) F m m')
@@ -156,7 +155,7 @@ theorem ops_heap {I : Open.Image} : ∀ {M : DataMem} {h : Open.Heap} {ops : Lis
   | _, _, _, _, _, .output hops => by rw [ops_heap hops]; rfl
   | _, _, _, _, _, .input hops => by rw [ops_heap hops]; rfl
   | _, _, _, _, _, .loaderWrite _ _ _ hops => by rw [ops_heap hops]; rfl
-  | _, _, _, _, _, .handoff hops => by rw [ops_heap hops]; rfl
+  | _, _, _, _, _, .handoff _ hops => by rw [ops_heap hops]; rfl
 
 /-! ## The source's live allocations: a sublist of the target's -/
 
@@ -274,10 +273,7 @@ theorem ops_mirror {I : Open.Image} (hL : I.loaderObjs = []) (R W : Nat → Bool
     · exact .inl ⟨m₂, .input h1, h2, h3, h4⟩
     · exact .inr (.input hb)
   | _, _, _, _, _, .loaderWrite hs _ _ _, _, _, _ => by rw [hL] at hs; cases hs
-  | M, h, _, _, _, .handoff hops, m, hA, hR => by
-    rcases ops_mirror hL R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
-    · exact .inl ⟨m₂, .handoff h1, h2, h3, h4⟩
-    · exact .inr (.handoff hb)
+  | _, _, _, _, _, .handoff hl _, _, _, _ => absurd hL hl
 
 /-- The open process's unlisted changes while the environment has
 control, over a free stack `F` (the bytes it may change unlisted): `F`'s bytes

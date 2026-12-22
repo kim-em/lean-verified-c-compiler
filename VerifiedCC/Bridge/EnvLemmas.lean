@@ -110,13 +110,6 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
     rcases ih hI hc with h | ⟨ta', m', haw, hI', hle, hc', hp, hn, hH'⟩
     · exact Or.inl (.input h)
     · exact Or.inr ⟨ta', m', .input haw, hI', hle, hc', hp, hn, hH'⟩
-  | handoff _ ih =>
-    cases h0 : m.handedOff
-    · rcases ih hI.handedOff hc with h | ⟨ta', m', haw, hI', hle, hc', hp, hn, hH'⟩
-      · exact Or.inl (.handoff h0 h)
-      · refine Or.inr ⟨ta', m', .handoff h0 haw, hI', ⟨hle.ta_eq, hle.blk⟩, hc', by cases hp; constructor <;> assumption, hn,
-          fun gs FL H hg hH => hH' gs FL H hg (by cases hH; constructor <;> assumption)⟩
-    · exact Or.inl (.handoffBad h0)
   | @read f₀ f₁ a v ops _ hv _ ih =>
     by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base
     · obtain ⟨b, blk, base, he⟩ := hex

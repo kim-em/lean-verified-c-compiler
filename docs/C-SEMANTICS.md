@@ -11244,7 +11244,7 @@ intake refuses the declaration after that pin.
 
 **The loader's writes** (ledger 195 T a; `Linked.loaderObjs`,
 `Block.loaderData`, `EnvOp.loaderWrite`, `EnvOp.handoff`,
-`Mem.handedOff`). When the units are a C library that a dynamic loader
+`Mem.handedOff`, `Mem.loaderOn`). When the units are a C library that a dynamic loader
 runs before the program (musl 1.2.5's `libc.so`: `ldso/dynlink.c` sets
 `__malloc_replaced` and the other objects its inventory lists as
 `loader_data_objects`), the loader writes some of the units' objects
@@ -11262,7 +11262,13 @@ before its transfer to the executable's entry, sets `Mem.handedOff`
 the environment's violation (`Mem.EnvBadOps.loaderWriteBad`), and so is
 a second handoff (`Mem.EnvBadOps.handoffBad`), a write to an object the
 list does not name, and a write to a `const` one (musl's
-`__libc_version`). No C17 row: the loader runs outside the C program,
+`__libc_version`). A handoff is permitted only in a link whose list is
+nonempty (`Mem.loaderOn`, set at startup exactly then, `InitMem.loaderOn`);
+in any other link it is the environment's violation too, so the traces
+of a link with no list are unchanged. The mechanism takes effect only
+once hidden-visibility objects are private at startup (#1304): today
+every startup object with external linkage, every listed one included,
+is shared (`ExportReach.sym`). No C17 row: the loader runs outside the C program,
 before it starts, and the units' meaning of each listed object starts
 from the bytes the loader leaves, so no program becomes more defined.
 The target's `Open.Ops` has one entry for each of the two operations

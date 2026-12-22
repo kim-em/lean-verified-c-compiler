@@ -42,7 +42,7 @@ theorem not_envPlaceFail {A : Nat → Prop} {m : Mem} {ops : List EnvOp} (hr : L
   | output _ ih => exact ih fun op hop => hr op (by simp [hop])
   | input _ ih => exact ih fun op hop => hr op (by simp [hop])
   | loaderWrite _ _ _ _ _ _ _ ih => exact ih fun op hop => hr op (by simp [hop])
-  | handoff _ _ ih => exact ih fun op hop => hr op (by simp [hop])
+  | handoff _ _ _ ih => exact ih fun op hop => hr op (by simp [hop])
 
 /-- **The environment's operations that read nothing keep the units'
 blocks** that are not writable (the functions' blocks) or not shared (a
@@ -96,7 +96,7 @@ theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.E
       · exact absurd hwr.1 (by simp [hw'])
       · rw [hw'.2] at hd; cases hd
     simp [Mem.update, hne, hb']
-  | handoff _ _ ih =>
+  | handoff _ _ _ ih =>
     obtain ⟨hk, hn, hx⟩ := ih (fun op hop => hr op (by simp [hop])) ⟨hw.bounded, hw.died, hw.consistent⟩
     exact ⟨hk, hn, hx⟩
 
@@ -162,7 +162,7 @@ theorem envOps_fnBlock {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : 
       simp only [Block.isWritable, Block.isObject, hk']
       split <;> simp
     · exact ⟨blk₁, by simpa [Mem.update, e] using hb₁, hk, hsh⟩
-  | handoff _ _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+  | handoff _ _ _ ih => exact ih (fun op hop => hr op (by simp [hop]))
 
 section
 variable {L : Linked} {E : EnvSpec}

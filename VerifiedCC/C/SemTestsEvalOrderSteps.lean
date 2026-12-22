@@ -171,7 +171,7 @@ theorem m0_init : InitMem LW m0 := by
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_,
     fun b blk h => by
       rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> exact (Linked.loaderDataOf_nil rfl _).symm,
-    rfl⟩
+    rfl, rfl⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | _ | b

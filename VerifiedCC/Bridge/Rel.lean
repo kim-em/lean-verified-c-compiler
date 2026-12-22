@@ -120,11 +120,6 @@ theorem MemInv.pushView {ta : TA} {m : Mem} {f : FMem} (h : MemInv ta m f) : Mem
 theorem MemInv.popView {ta : TA} {m : Mem} {f : FMem} (h : MemInv ta m f) : MemInv ta m.popView f := by
   cases h; constructor <;> assumption
 
-/-- The loader's handoff (`C.EnvOp.handoff`) keeps `MemInv`. -/
-theorem MemInv.handedOff {ta : TA} {m : Mem} {f : FMem} (h : MemInv ta m f) :
-    MemInv ta { m with handedOff := true } f := by
-  cases h; constructor <;> assumption
-
 /-! ### Extending the memory -/
 
 /-- `m'` extends `m`, with target addresses `ta'` extending `ta`: existing

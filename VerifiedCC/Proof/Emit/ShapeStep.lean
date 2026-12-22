@@ -73,7 +73,7 @@ theorem ops_shape {I : Open.Image} {m : DataMem} {hp : Open.Heap} {ops : List Ve
     exact hH r (hsub hp hr) x h1 h2
   | output _ ih => exact ih
   | input _ ih => exact ih
-  | handoff _ ih => exact ih
+  | handoff _ _ ih => exact ih
   | @loaderWrite m _ s off v _ _ _ p _ _ hm _ ih =>
     generalize p.toBitVec.toNat + off = a at hm ih ⊢
     refine ⟨SameDom.trans (fun k => ?_) ih.1, ih.2⟩
