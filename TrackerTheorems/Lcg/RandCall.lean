@@ -69,7 +69,7 @@ theorem callStep_rand (hL : RandLink L u br bn) (ha : a.unit = u) {pl : BlockId 
     (hs : s < 2 ^ 32) {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {fn : Ast.Expr} {args : Array Ast.Expr}
     {gen : Bool} {ty : QualType} {kids : List RExpr} {x e' : RExpr} {fps : List Footprint}
     (hplug : Plug e (.op (.call fn args rFty gen) ty kids) x e')
-    (hv : valsOf kids = some (.ptr (.blk br 0) :: [.int r, .int (s : Int)], fps))
+    (hv : valsOf kids = some (.ptr (.blk br 0 .whole) :: [.int r, .int (s : Int)], fps))
     (hfps : ∀ f ∈ fps, Reads f) (hty : args.toList.map (·.ty.ty) = [.int .int, .int .uint]) :
     ∃ st, CallStep L E log e c k a stk m none st := by
   obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hplug (.hole fps.flatten)
