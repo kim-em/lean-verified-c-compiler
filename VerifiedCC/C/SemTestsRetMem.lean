@@ -27,7 +27,11 @@ c; }` whose body is a bare return (a Lean body: C17 6.8.6.4p1 forbids
 * **The definition is covered, and takes the address first**
   (`s_covered`, `s_inShapes`).
 * **A call in with a good address enters `s` with the object as its
-  result object** (`good_callIn`).
+  result object**, after binding the result slot (`BindRes`), which the
+  body's exit frees (`good_callIn`); **the slot is private and its
+  binding leaves the object as it was** (`slot_private`); **a call in
+  whose slot cannot be placed is `Step.callInUB`**, as one whose
+  parameter cannot be placed (`slot_unplaced_ub`).
 * **A bad address is the environment's violation** (`bad_no_inArgs`,
   `bad_envViolation`, `bad_envWrong`): no object at the address, so no
   arguments for the call in (`InArgs`), so `EnvViolation`, so
@@ -148,16 +152,109 @@ theorem buf_only_cand (b : BlockId) (blk : Block) (a : Nat) : Mem.Cand mGood 409
     · exact h1
     · simp [mGood, mem, h0, h1] at hb
 
+/-- The type of `s`'s result slot (`BindRes`): `struct t *`. -/
+def slotDecl : DeclTy := LS.declTy 0 (resSlotTy sF)
+
+/-- `mGood` (after the address's decoding) with the result slot
+allocated: block 2, of 8 bytes. -/
+def mSlot : Mem := (mGood.bumpAmb.alloc 8 8 slotDecl (.object true) .unit false).1
+
+/-- A placement of `mSlot`: `s` at 64, the object at 4096, the slot at
+8192. -/
+def plSlot : BlockId → Nat := fun b => if b = 0 then 64 else if b = 1 then 4096 else 8192
+
+theorem slot_consistent : mSlot.Consistent plSlot := by
+  have hcase : ∀ x : Nat, x = 0 ∨ x = 1 ∨ x = 2 ∨ (x ≠ 0 ∧ x ≠ 1 ∧ x ≠ 2) := fun x => by omega
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
+    simp [mSlot, Mem.alloc, Mem.update, Mem.bumpAmb, mGood, mem] at hc⟩
+  · rcases hcase b with rfl | rfl | rfl | ⟨h0, h1, h2⟩ <;>
+      simp [mSlot, Mem.alloc, Mem.update, Mem.bumpAmb, mGood, mem, *] at hb <;> subst hb <;>
+      exact Block.placed_of_le (by decide) (by decide) (by decide) (by simp [sBlk, bufBlk, plSlot])
+  · rcases hcase b with rfl | rfl | rfl | ⟨h0, h1, h2⟩ <;>
+      rcases hcase b' with rfl | rfl | rfl | ⟨h0', h1', h2'⟩ <;>
+      simp [mSlot, Mem.alloc, Mem.update, Mem.bumpAmb, mGood, mem, *] at hb hb' hne <;>
+      subst hb hb' <;> simp [plSlot, sBlk, bufBlk]
+
 /-- **A call in with the object's address enters `s`, with the object
-as its result object** (`InArgs.mem`). -/
-theorem good_callIn :
+as its result object** (`InArgs.mem`), **after binding the result slot**
+(`BindRes`): the slot, block 2, is the one block the body's exit frees. -/
+theorem good_callIn : ∃ m₃,
     Step LS EnvSpec.any log (.wait [] mGood) (some (.callIn 64 [.mk 64 4096] [] 0 0))
-      (.stmt sBody.body (.endBlock [] .stop) aS (recordEv [] (.callIn 64 [.mk 64 4096] [] 0 0)) mGood.bumpAmb) :=
-  .callIn trivial target_good s_covered .nil
+      (.stmt sBody.body (.endBlock [2] .stop) aS (recordEv [] (.callIn 64 [.mk 64 4096] [] 0 0)) m₃) := by
+  apply Exists.intro
+  exact .callIn (by exact trivial) target_good s_covered .nil
     (.mem (by decide) (.ptr (fun _ h => nomatch h) (.one (v := 4096) buf_cand buf_only_cand)) rfl rfl
       (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl (by writable_bytes)
       (by rintro ⟨_, _, -, -, -, h⟩; simp [Block.VolatileAt, bufBlk] at h) .nil)
+    (.some (n := 8) rfl rfl ⟨plSlot, slot_consistent⟩
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl))
     rfl .nil (Mem.not_envMeets_zero _ _)
+
+/-- **The result slot is private, and its binding leaves the result
+object as it was**: whatever `BindRes` binds for `s` in `mGood`, after
+the address's decoding, is block 2 alone, owned by the units and not
+exposed, and block 1 (the environment's object) is unchanged. -/
+theorem slot_private {m₂ : Mem} {rs : List BlockId} (h : BindRes LS aS mGood.bumpAmb (some (.blk 1 0 .whole)) m₂ rs) :
+    rs = [2] ∧ (m₂.blocks 2).map (·.owner) = some .unit ∧ (m₂.blocks 2).map (·.exposed) = some false ∧
+      m₂.blocks 1 = mGood.blocks 1 := by
+  cases h with
+  | some _ _ _ hi =>
+    cases hi with
+    | mk _ hb _ =>
+      simp only [Mem.alloc, Mem.update, Mem.bumpAmb, mGood, mem, ↓reduceIte, Option.some.injEq] at hb
+      subst hb
+      refine ⟨rfl, ?_, ?_, ?_⟩ <;> simp [Mem.update, Mem.commit, Mem.setBytes, Mem.alloc, Mem.bumpAmb, mGood, mem]
+
+/-! ### A result slot that cannot be placed -/
+
+/-- A function block at 8192, of which `mClash` has two. -/
+def clashBlk : Block := { sBlk with addr := some 8192, kind := .function none "x" }
+/-- `mGood` with two blocks both recorded at 8192: no placement places
+both, so none places the result slot either. -/
+def mClash : Mem := { mem (fun b => if b = 0 then some sBlk else if b = 1 then some bufBlk
+  else if b = 2 then some clashBlk else if b = 3 then some clashBlk else none) with next := 4 }
+
+theorem target_clash : CallInTarget LS mClash 64 0 sF sBody := ⟨0, _, "s", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem clash_cand : Mem.Cand mClash 4096 1 bufBlk 4096 := ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+
+theorem clash_only_cand (b : BlockId) (blk : Block) (a : Nat) : Mem.Cand mClash 4096 b blk a → b = 1 := by
+  rintro ⟨hb, -, ho, -⟩
+  have hcase : ∀ x : Nat, x = 0 ∨ x = 1 ∨ x = 2 ∨ x = 3 ∨ (x ≠ 0 ∧ x ≠ 1 ∧ x ≠ 2 ∧ x ≠ 3) := fun x => by omega
+  rcases hcase b with rfl | rfl | rfl | rfl | ⟨h0, h1, h2, h3⟩
+  · simp only [mClash, mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [sBlk, Block.isObject] at ho
+  · rfl
+  · simp [mClash, mem] at hb; subst hb; simp [clashBlk, sBlk, Block.isObject] at ho
+  · simp [mClash, mem] at hb; subst hb; simp [clashBlk, sBlk, Block.isObject] at ho
+  · simp [mClash, mem, h0, h1, h2, h3] at hb
+
+theorem clash_inArgs : InArgs LS mClash 0 sF sBody [.mk 64 4096] mClash.bumpAmb [] (some (.blk 1 0 .whole)) :=
+  .mem (by decide) (.ptr (fun _ h => nomatch h) (.one (v := 4096) clash_cand clash_only_cand)) rfl rfl
+    (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl (by writable_bytes)
+    (by rintro ⟨_, _, -, -, -, h⟩; simp [Block.VolatileAt, bufBlk] at h) .nil
+
+/-- No result slot can be placed in `mClash`. -/
+theorem clash_no_slot {m₂ : Mem} {rs : List BlockId} :
+    ¬ BindRes LS (Act.startIn 0 sF sBody (some (.blk 1 0 .whole))) mClash.bumpAmb (some (.blk 1 0 .whole)) m₂ rs := by
+  intro h
+  cases h with
+  | some _ _ hpl _ =>
+    obtain ⟨pl, hc⟩ := hpl
+    have p2 := (hc.1 2 clashBlk rfl).2.2.2 8192 rfl
+    have p3 := (hc.1 3 clashBlk rfl).2.2.2 8192 rfl
+    have d := hc.2.1 2 3 clashBlk clashBlk (by decide) rfl rfl (by simp [Mem.lifetimesOverlap, clashBlk, sBlk])
+      (by simp [Mem.lifetimesOverlap, clashBlk, sBlk])
+    simp only [clashBlk, sBlk] at d
+    omega
+
+/-- **A call in whose result slot cannot be placed is `Step.callInUB`**,
+as one whose parameter cannot be placed is (restriction 1 (b);
+docs/C-SEMANTICS.md, the result slot): `s` has no parameters, so the
+slot is what fails. -/
+theorem slot_unplaced_ub :
+    Step LS EnvSpec.any log (.wait [] mClash) (some (.callIn 64 [.mk 64 4096] [] 0 0)) .wrong :=
+  .callInUB trivial target_clash s_covered .nil clash_inArgs
+    (fun ⟨_, _, _, _, _, h, _⟩ => clash_no_slot h) (Mem.not_envMeets_zero _ _)
 
 /-! ### A bad address -/
 

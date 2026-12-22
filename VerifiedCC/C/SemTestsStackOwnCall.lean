@@ -68,7 +68,7 @@ theorem callIn_callable_envWrong :
         (.stmt SemTestsR2.hBody.body (.endBlock [] .stop) (Act.start 0 SemTestsR2.hF SemTestsR2.hBody) [] hcMem) := by
   refine ⟨.envBad (.inr ⟨_, .nil, .inr ⟨0, SemTestsR2.hF, SemTestsR2.hBody, hcMem_target, by decide, rfl⟩,
       .inr (.inr (.inr hcMem_meets))⟩), fun s h => ?_,
-    Step.callIn (bs := []) trivial hcMem_target (by decide) .nil (.scalar rfl .nil) rfl .nil hcMem_below⟩
+    Step.callIn (rs := []) (bs := []) trivial hcMem_target (by decide) .nil (.scalar rfl .nil) .none rfl .nil hcMem_below⟩
   cases h
   all_goals try rfl
   case envPlaceUB => rename_i hf _ he _ _; simp only [envRespOps, Option.some.injEq] at he; subst he; cases hf

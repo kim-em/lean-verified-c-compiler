@@ -3001,6 +3001,41 @@ destination's padding through a character type is defined. Indeterminate member 
   side, scalar `float` and `double` arguments and results are SSE values
   (`ToAbi.f32`, `ToAbi.f64`); a `long double` one is outside the domain
   (`noAbiTy`, `FltCallOut`).
+* <a id="c17-175"></a>**The result slot (`BindRes`, Quake Q5 PR C1b,
+  Q1 (a)).** A call in to a definition whose result `retInMem` puts in
+  memory binds, before the parameters, one more automatic object of the
+  activation: the result slot, of 8 bytes, the type of a pointer to the
+  result type (`resSlotTy`), initialised with the address the call
+  passed first (`InArgs.mem`), as a parameter is with its argument
+  (`BindParams`). The body's exit frees it with the parameters
+  (`Step.callIn`, `.endBlock`). It is the storage of the hidden pointer,
+  which the compiled code keeps for the return. *An allowance of the
+  model: it adds or removes no defined behaviour of the C program and
+  changes no observable event, except through placement exhaustion,
+  which restriction 1 (b) covers as for every automatic object.* The
+  slot is no object of the source: no name binds it (`Act.locals`), no
+  declaration lists it and no rule reads it; the result's destination
+  stays `Act.resDest`. It starts private (`Owner.unit`, not exposed);
+  storing the address in it exposes neither the slot nor the result
+  object, and the sharing closure scans the bytes of shared blocks only,
+  so no view (`SharedView`, `envView`'s masked bytes) or snapshot shows
+  it while the placement of the observed blocks is fixed. What it does
+  change: the memory's `next` and `clock`, the lifetime history (a block
+  born at entry and dead at the exit, `Block.born`, `Block.died`), and
+  the set of consistent placements, which must also fit the slot: a
+  call in whose slot cannot be placed is `Step.callInUB`, as for a
+  parameter, and a later placement that fails only because of the
+  slot's 8 bytes takes that rule's own resource fallback, as one a
+  parameter's or a local's bytes make fail does (*Restrictions*, 1 (b);
+  `SemTestsRetMem.slot_unplaced_ub`). A trusted `asm` statement's
+  precondition, which can see private blocks (`envView`), could see it;
+  the slice admits no `asm` statement (`slice.asm`). A
+  definition with a structure or union result is called in only from the
+  environment until PR C2 admits calls with such results in the units
+  (docs/TRUST.md). The slice admits only `return x;` there, `x` an
+  automatic, non-volatile object of the function of exactly the result
+  type, a parameter included; a return of any other expression is
+  refused, a completeness limit (PR C1b-ii; issue #1359).
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).

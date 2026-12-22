@@ -167,14 +167,14 @@ theorem memGrow_step (hV : ObjsNoVol ps)
     cases hm'
     obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl)
     exact ⟨_, rfl, h₁.trans (TyKeep.ofAbiRet hv).grow, h₂.trans (TyKeep.ofAbiRet hv).nvBack⟩
-  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
+  | callIn _ ht _ hops hv hr _ hb | callInVol _ ht _ hops hv hr _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'
     obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl)
     have hk := TyKeep.inArgs hv
-    obtain ⟨h₃, h₄, -⟩ := bindParams_grow hb (hV.params hdef)
-      (inArgs_pres hv ((envOps_pres hops) (hw _ rfl)).1).1
-    exact ⟨_, rfl, (h₁.trans hk.grow).trans h₃, (h₂.trans hk.nvBack).trans h₄⟩
+    obtain ⟨g₁, g₂, -, hw₂⟩ := bindRes_grow hr (inArgs_pres hv ((envOps_pres hops) (hw _ rfl)).1).1
+    obtain ⟨h₃, h₄, -⟩ := bindParams_grow hb (hV.params hdef) hw₂
+    exact ⟨_, rfl, (h₁.trans hk.grow).trans (g₁.trans h₃), (h₂.trans hk.nvBack).trans (g₂.trans h₄)⟩
   | envStep _ hops => cases hm'; obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
   | emitCons | emitNil => exact kp hm' (TyKeep.refl _)
   | gotoLeave => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
@@ -470,18 +470,21 @@ theorem stateLocals_step (hV : ObjsNoVol ps)
         grind
       · simp only [stActs, List.map_cons, frameAct, List.mem_cons] at h ⊢
         grind
-  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
+  | callIn _ ht _ hops hv hr _ hb | callInVol _ ht _ hops hv hr _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
-    obtain ⟨-, -, hn, -⟩ := bindParams_grow hb (hV.params hdef) (inArgs_pres hv ((envOps_pres hops) hw).1).1
-    refine known_of hn (fun b hb' => ?_) (fun a₀ ha₀ x b hx => ?_)
+    obtain ⟨-, -, hr₁, hw₂⟩ := bindRes_grow hr (inArgs_pres hv ((envOps_pres hops) hw).1).1
+    obtain ⟨-, hnv, hn, -⟩ := bindParams_grow hb (hV.params hdef) hw₂
+    have hn' : LocalNoVolAt _ (_ ++ _) := fun b hb' =>
+      (List.mem_append.1 hb').elim (fun h => (hr₁ b h).back hnv) (hn b)
+    refine known_of hn' (fun b hb' => ?_) (fun a₀ ha₀ x b hx => ?_)
     · simp only [stLocals, contInits, C.Cont.scopes, recordEv_stkLocals, List.mem_append, List.append_nil] at hb' ⊢
       grind
     · simp only [stActs, recordEv_acts, List.mem_cons] at ha₀
       rcases ha₀ with rfl | ha₀
       · rcases bindParams_locals hb x b hx with h | h
         · simp [C.Act.startIn, C.Act.start] at h
-        · exact .inr (.inl h)
+        · exact .inr (.inl (List.mem_append_right _ h))
       · exact .inl ⟨a₀, by simpa [stActs] using ha₀, x, hx⟩
   | retInternal | extRet =>
     refine known_of (new := []) (fun _ h => by cases h) (fun b hb => .inl ?_) (acts_sub fun a h => ?_)

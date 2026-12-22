@@ -1729,8 +1729,8 @@ theorem asm_callback_linked (log : List Event) (ins : List (Option AbiVal)) (rs 
     Step SemTestsR4.LS .any log (.wait [.asm addMemInfo ins [] rs ds k a] SemTestsR4.mS) (some (.callIn 64 [] [] 0 0))
       (.stmt SemTestsR1.mainRet0.body (.endBlock [] .stop) (Act.start 0 SemTestsR4.sF SemTestsR1.mainRet0)
         [.asm addMemInfo ins [.callIn 64 [] [] 0 0] rs ds k a] SemTestsR4.mS) :=
-  .callIn ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], nofun⟩ ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _)
+  .callIn (rs := []) ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], nofun⟩ ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    (by decide) .nil (.scalar rfl .nil) .none rfl .nil (Mem.not_envMeets_zero _ _)
 
 /-- **A block may trap** (`asm volatile ("ud2")`): the process ends
 abnormally, as at `__builtin_trap()`, when the contract allows it

@@ -1739,6 +1739,21 @@ assumes of the other code in the process:
     units there (a local whose address they gave the environment) can
     still be the destination when it meets `C.InArgs.mem`.
 
+  The callee keeps the address in an automatic object of its
+  activation, the result slot (`C.BindRes`, bound before the
+  parameters, freed at the body's exit; docs/C-SEMANTICS.md,
+  [the result slot](C-SEMANTICS.md#c17-175)): an unobservable 8-byte
+  object, which changes no observable event and no defined behaviour
+  except through placement exhaustion, which restriction 1 (b) covers as
+  for every automatic object (a slot that cannot be placed is
+  `C.Step.callInUB`, as a parameter); it changes the memory's `next`,
+  `clock` and lifetime history, and narrows the set of consistent
+  bounded placements in the same way. A definition with a structure or
+  union result is called in only from the environment until PR C2: the
+  slice refuses every call with such a result in the units, direct or
+  through a pointer, so the units' own callers of one (Quake's
+  `trace_t` callers among them) need C2.
+
   A return with a value can have no step when the store has no padding
   layout (#972); PR C1b closes that before the slice admits structure
   results. The slice admits no such definition yet, so the premise
