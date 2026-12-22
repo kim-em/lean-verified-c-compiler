@@ -175,4 +175,28 @@ not use it. -/
 def NoSret (P : Program) : Prop :=
   ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → retInMem Target.x86_64_linux P.composites d.type.ret.ty = false
 
+/-! ### Steps that keep the result object -/
+
+/-- Allocating a block's objects keeps the activation's result object. -/
+theorem allocLocals_resDest {L : Linked} {a : Act} {m : Mem} {xs : List String} {a' : Act} {m' : Mem}
+    {bs : List BlockId} (h : AllocLocals L a m xs a' m' bs) : a'.resDest = a.resDest := by
+  induction h with
+  | nil => rfl
+  | cons _ _ _ _ ih => exact ih
+
+/-- So does entering the blocks on a jump's path. -/
+theorem enter_resDest {L : Linked} {a : Act} {m : Mem} {fs : List PathFrame} {k : Cont} {a' : Act}
+    {m' : Mem} {k' : Cont} (h : Enter L a m fs k a' m' k') : a'.resDest = a.resDest := by
+  induction h with
+  | nil => rfl
+  | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih => exact ih
+  | block ha _ ih => exact ih.trans (allocLocals_resDest ha)
+
+/-- So does binding parameters. -/
+theorem bindParams_resDest {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs : List Val} {a' : Act} {m' : Mem}
+    {bs : List BlockId} (h : BindParams L a m ps vs a' m' bs) : a'.resDest = a.resDest := by
+  induction h with
+  | nil => rfl
+  | cons _ _ _ _ _ ih | consFlt _ _ _ _ _ _ _ _ _ _ _ ih | consAgg _ _ _ _ _ _ _ _ ih => exact ih
+
 end VerifiedCC.C

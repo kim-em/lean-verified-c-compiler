@@ -212,35 +212,16 @@ theorem intCallee_of_wait {a : Act} : ∀ {stk : List Frame}, WaitInt stk → In
   | .internal .. :: _, h => h.elim
   | .pending .. :: _, h | .asm .. :: _, h | [], h => h
 
-theorem resDest_allocLocals {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :
-    a'.resDest = a.resDest := by
-  induction h with
-  | nil => rfl
-  | cons _ _ _ _ ih => exact ih
-
-theorem resDest_bindParams {a a' : Act} {m m' : Mem} {ps vs bs} (h : BindParams L a m ps vs a' m' bs) :
-    a'.resDest = a.resDest := by
-  induction h with
-  | nil => rfl
-  | cons _ _ _ _ _ ih => exact ih
-  | consFlt _ _ _ _ _ _ _ _ _ _ _ ih => exact ih
-  | consAgg _ _ _ _ _ _ _ _ ih => exact ih
-
-theorem resDest_enter {a a' : Act} {m m' : Mem} {fs k k'} (h : Enter L a m fs k a' m' k') :
-    a'.resDest = a.resDest :=
-  Proof.CStep.Enter.allocs (P := fun a₁ _ => a₁.resDest = a.resDest)
-    (fun h ha => (resDest_allocLocals h).trans ha) h rfl
-
 /-- **Every step keeps `IntRes`.** -/
 theorem IntRes.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option Event}
     (h : Step L E log s l s') (hs : IntRes s) : IntRes s' := by
   cases h with
-  | block hal => exact intCallee_congr (resDest_allocLocals hal) hs
+  | block hal => exact intCallee_congr (C.allocLocals_resDest hal) hs
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ _ hb
     | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
-      exact ⟨(resDest_bindParams hb).trans rfl, hs⟩
+      exact ⟨(C.bindParams_resDest hb).trans rfl, hs⟩
     | external => exact hs
   | retInternal => exact hs.2
   | retOut hn | retOutMem hn | retOutMemMissing hn => exact waitInt_recordEv _ (waitInt_of hn hs)
@@ -248,10 +229,10 @@ theorem IntRes.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | volRMW => exact intCallee_recordEvs _ hs
   | extRet => exact hs
   | callIn _ _ _ _ _ _ _ hb | callInVol _ _ _ _ _ _ _ hb =>
-    exact intCallee_recordEv _ (intCallee_congr (resDest_bindParams hb) (intCallee_of_wait hs))
+    exact intCallee_recordEv _ (intCallee_congr (C.bindParams_resDest hb) (intCallee_of_wait hs))
   | envStep => exact hs
-  | gotoS _ _ _ hen | switchV _ hen | gotoInS _ _ _ hen => exact intCallee_congr (resDest_enter hen) hs
-  | stmtExprS _ _ hal => exact intCallee_congr (resDest_allocLocals hal) hs
+  | gotoS _ _ _ hen | switchV _ hen | gotoInS _ _ _ hen => exact intCallee_congr (C.enter_resDest hen) hs
+  | stmtExprS _ _ hal => exact intCallee_congr (C.allocLocals_resDest hal) hs
   | asmEnter | asmS0 => exact intCallee_recordEv _ hs
   | asmRet => exact intCallee_recordEv _ hs
   | asmStep => exact hs

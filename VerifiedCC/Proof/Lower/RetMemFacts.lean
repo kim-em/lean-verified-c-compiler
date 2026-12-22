@@ -111,13 +111,6 @@ theorem pk_exposeFrags {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') 
   | fragDead _ h _ ih => exact (pk_revealDead h).trans ih
   | other _ _ ih => exact ih
 
-theorem pk_exposeClosure {roots} {m m' : Mem} (h : ExposeClosure roots m m') : PickKeep m m' := by
-  induction h with
-  | done => exact PickKeep.refl _
-  | step h _ ih =>
-    cases h with
-    | mk _ _ _ h => exact (pk_share h).trans ih
-
 /-! ### A pointer resolved for good -/
 
 /-- `p` normalises to offset `off` of block `b` in every memory that

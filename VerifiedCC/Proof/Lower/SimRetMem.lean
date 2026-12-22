@@ -235,9 +235,8 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt 
   obtain ⟨hrim, ⟨vt, hvt, hvty⟩, htyr⟩ := typed_retMem_facts (typed_retMem_of_comp hg.1 hcc)
   have hsm : a.resDest.isSome := by rw [← hA.res]; exact hrim
   obtain ⟨p, hp⟩ := Option.isSome_iff_exists.1 hsm
-  obtain ⟨hlo, -, hal₀, hnv⟩ := Progress.act_memRes hU hact hsm
+  obtain ⟨hlo, -, hal₀, hnv, hcopy⟩ := Progress.act_memFacts hU hact hsm
   obtain ⟨al, hal⟩ := Option.isSome_iff_exists.1 hal₀
-  have hcopy := Progress.act_memCopy hU hact hsm
   rw [hX] at hsz
   have hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some sz := by
     rw [hcs, ← htyr]; exact hsz

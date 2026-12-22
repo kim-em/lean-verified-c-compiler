@@ -302,34 +302,38 @@ theorem act_retNotComp (hU : UnitsAt fl vo L) {a : Act} {m : Mem} (h : ActOK L a
   have ⟨_, hdef⟩ := h.defn
   def_retNotComp hU hdef (.inl (h.notMem hn))
 
+/-- **The result facts of an activation with a result object**: those
+of its definition (`MemResOK`, from `UnitsAt.memRes`), at the
+activation's unit. -/
+theorem act_memFacts (hU : UnitsAt fl vo L) {a : Act} {m : Mem} (h : ActOK L a m) (hs : a.resDest.isSome) :
+    LaidOut L.target (L.comps a.unit) a.fn.type.ret.ty ∧ (objSize L.target (L.comps a.unit) a.fn.type.ret.ty).isSome ∧
+      (objAlign L.target (L.comps a.unit) a.fn.type.ret.ty).isSome ∧
+      (∀ q : QualType, q.ty = a.fn.type.ret.ty → q.quals.volatile = false → ¬ VolIn (L.comps a.unit) q) ∧
+      Slice.copyTyOk (L.comps a.unit) ((L.comps a.unit).size + 1) a.fn.type.ret.ty = true := by
+  obtain ⟨_, hdef⟩ := h.defn
+  obtain ⟨P, hP⟩ := funDefIn_unit hdef
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  have hr := h.resDest
+  rw [hs, comps_of_unit hP] at hr
+  rw [comps_of_unit hP]
+  exact hU.memRes P (List.mem_of_getElem? hP) _ hd _ hbd hr.symm
+
 /-- The result type of an activation with a result object is laid out,
 with a size and an alignment, and no non-volatile view of it has a
-volatile member (`UnitsAt.memRes`). -/
+volatile member (`act_memFacts`). -/
 theorem act_memRes (hU : UnitsAt fl vo L) {a : Act} {m : Mem} (h : ActOK L a m) (hs : a.resDest.isSome) :
     LaidOut L.target (L.comps a.unit) a.fn.type.ret.ty ∧ (objSize L.target (L.comps a.unit) a.fn.type.ret.ty).isSome ∧
       (objAlign L.target (L.comps a.unit) a.fn.type.ret.ty).isSome ∧
-      ∀ q : QualType, q.ty = a.fn.type.ret.ty → q.quals.volatile = false → ¬ VolIn (L.comps a.unit) q := by
-  obtain ⟨_, hdef⟩ := h.defn
-  obtain ⟨P, hP⟩ := funDefIn_unit hdef
-  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  have hr := h.resDest
-  rw [hs, comps_of_unit hP] at hr
-  rw [comps_of_unit hP]
-  have := hU.memRes P (List.mem_of_getElem? hP) _ hd _ hbd hr.symm
-  exact ⟨this.1, this.2.1, this.2.2.1, this.2.2.2.1⟩
+      ∀ q : QualType, q.ty = a.fn.type.ret.ty → q.quals.volatile = false → ¬ VolIn (L.comps a.unit) q :=
+  have h := act_memFacts hU h hs
+  ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1⟩
 
-/-- The result type of an activation with a result object is of the
-types a structure assignment of the slice copies (`Slice.copyTyOk`,
-`UnitsAt.memRes`). -/
+/-- The result type of an activation with a result object satisfies the
+type predicate the Lower proof's padding argument uses
+(`Slice.copyTyOk`, `act_memFacts`). -/
 theorem act_memCopy (hU : UnitsAt fl vo L) {a : Act} {m : Mem} (h : ActOK L a m) (hs : a.resDest.isSome) :
-    Slice.copyTyOk (L.comps a.unit) ((L.comps a.unit).size + 1) a.fn.type.ret.ty = true := by
-  obtain ⟨_, hdef⟩ := h.defn
-  obtain ⟨P, hP⟩ := funDefIn_unit hdef
-  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  have hr := h.resDest
-  rw [hs, comps_of_unit hP] at hr
-  rw [comps_of_unit hP]
-  exact (hU.memRes P (List.mem_of_getElem? hP) _ hd _ hbd hr.symm).2.2.2.2
+    Slice.copyTyOk (L.comps a.unit) ((L.comps a.unit).size + 1) a.fn.type.ret.ty = true :=
+  (act_memFacts hU h hs).2.2.2.2
 
 /-- The `.ret` clause of `SInvAt` for a return with value `v`, given
 that `v` is `.void` or has as many bytes as the result type's size when

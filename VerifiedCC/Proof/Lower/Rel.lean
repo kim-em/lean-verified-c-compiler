@@ -278,22 +278,6 @@ theorem InvAt.resNoVolHit {vo : Bool} {fl : Bool} {ps : List Program} [Profiles 
     (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
   (h.resDests m rfl).1.noVolHit hp hn hpos hr
 
-/-- `InvAt.resNoVolHit` at an expression state. -/
-theorem InvAt.resNoVolHit_expr {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
-    (h : InvAt fl vo ps (.expr e c k a stk m)) {p : C.Ptr} {n al : Nat} {b : C.BlockId} {off : Nat}
-    (hp : a.resDest = some p)
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
-    (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
-  (h.resDests m rfl).1.noVolHit hp hn hpos hr
-
-/-- `InvAt.resNoVolHit` at a statement state. -/
-theorem InvAt.resNoVolHit_stmt {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {s k a stk m}
-    (h : InvAt fl vo ps (.stmt s k a stk m)) {p : C.Ptr} {n al : Nat} {b : C.BlockId} {off : Nat}
-    (hp : a.resDest = some p)
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
-    (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
-  (h.resDests m rfl).1.noVolHit hp hn hpos hr
-
 /-! ### `resTemp` in an activation with a result object -/
 
 /-- A related activation with a result object runs a body lowered by

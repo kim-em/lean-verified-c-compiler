@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimStmtCtl
+import VerifiedCC.Proof.Lower.RetTy
 
 /-!
 # Step lemmas: statements that start a full expression
@@ -123,10 +124,7 @@ activation with no result object: its function's result is none either
 theorem InvAt.retNone_of_val {vo : Bool} {ex k a stk m} (hinv : InvAt fl vo ps (.stmt (.ret (some ex)) k a stk m))
     (hnc : ∀ k, ex.ty.ty ≠ .composite k) : a.resDest = none := by
   obtain ⟨⟨_, _, ht, -⟩, -⟩ := hinv.typed
-  have hRet : ∀ k, a.fn.type.ret.ty ≠ .composite k := fun k hk => by
-    obtain ⟨_, _, _, _, _, _, _, ty, _, _, rfl, -, -, hty⟩ := retMem_shape (typed_retMem_of_comp ht hk)
-    exact hnc k (hty.trans hk)
-  have hr := C.retInMem_of_notComp (T := (srcL ps).target) (cs := (srcL ps).comps a.unit) hRet
+  have hr := C.retInMem_of_notComp (T := (srcL ps).target) (cs := (srcL ps).comps a.unit) (ret_notComp_of_val ht hnc)
   have h := hinv.sinv.2.1.resDest
   rw [hr] at h
   cases hd : a.resDest with
