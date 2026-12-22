@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Heapsort.SiftSpec
 import TrackerTheorems.Logic.Internal
-import TrackerTheorems.Heapsort.Heap
+import TrackerTheorems.Heapsort.Math
 
 /-!
 # A call of `sift`

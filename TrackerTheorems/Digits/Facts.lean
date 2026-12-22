@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Digits.Body
-import TrackerTheorems.Digits.Output
+import TrackerTheorems.Digits.Model
 import TrackerTheorems.Logic.Params
 import TrackerTheorems.Logic.Statics
 import TrackerTheorems.Logic.MemOK

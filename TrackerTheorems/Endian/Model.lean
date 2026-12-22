@@ -2,24 +2,26 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Hex
+import TrackerTheorems.Math.Hex
 
 /-!
-# endian: the output the program is meant to write
+# endian: the model
 
 The specification of `endian.c` in Lean, with no reference to how the C
-code computes it. `byteAt v k` is byte `k` of the 64-bit `v` stored
+code computes it and no C semantics (docs/design/TRACKER-THEOREMS.md,
+section 10.1). `byteAt v k` is byte `k` of the 64-bit `v` stored
 low byte first (x86-64's layout), `hex2 c` a byte's two hexadecimal
 digits, `line0` the bytes of `0x0102030405060708` in memory order, two
 digits each. `wordOf i` is `i * 0x9e3779b97f4a7c15` modulo `2 ^ 64`,
 `sumBytes v` `sum_bytes`'s checksum of `v`'s bytes, from byte 7 down to
 byte 0, `s * 31 + c` modulo `2 ^ 32`, and `totalTo n` the sum of the
 first `n` checksums modulo `2 ^ 32`. `output` is line 0, a newline,
-`totalTo 1000`'s 8 hexadecimal digits and a newline.
+`totalTo 1000`'s 8 hexadecimal digits and a newline; `outputS` is it
+as a string, the form `Top.Facts` takes.
 
-The statements state one fact about it, its line 0 (`output_line0`),
-proved by computation on `line0` alone: the total, 1000 checksums, is
-never evaluated.
+The statements state one fact about it, its line 0 (`output_line0`,
+`TrackerTheorems/Endian/Math.lean`), proved by computation on `line0`
+alone: the total, 1000 checksums, is never evaluated.
 -/
 
 namespace TrackerTheorems.Endian
@@ -63,44 +65,10 @@ def totalTo : Nat → Nat
 /-- **The output the program is meant to write** (module documentation). -/
 def output : List Char := line0 ++ ['\n'] ++ (hex8 (totalTo 1000) ++ ['\n'])
 
-theorem line0_eq : line0 = "0807060504030201".toList := by decide +kernel
+/-- `output` as a string, the form `Top.Facts` takes. -/
+def outputS : String := String.ofList output
 
-/-- **Line 0 of `output`** is `0807060504030201`: x86-64 stores
-`0x0102030405060708` low byte first. -/
-theorem output_line0 : Piece '\n' 0 "0807060504030201" output := by
-  unfold Piece output
-  rw [line0_eq, List.append_assoc]
-  rw [show ['\n'] ++ (hex8 (totalTo 1000) ++ ['\n']) = '\n' :: (hex8 (totalTo 1000) ++ ['\n']) from rfl]
-  rw [List.splitOn_append_cons_self_of_not_mem (by decide)]
-  rfl
-
-theorem bytes_append {a b : List Char} (ha : Bytes a) (hb : Bytes b) : Bytes (a ++ b) := by
-  intro ch hch
-  rcases List.mem_append.1 hch with h | h
-  · exact ha ch h
-  · exact hb ch h
-
-theorem hexDigit_lt (d : Nat) : (hexDigit d).toNat < 256 := by
-  unfold hexDigit
-  by_cases h : d < 16
-  · have : ∀ d, d < 16 → (hexChars.getD d '0').toNat < 256 := by decide
-    exact this d h
-  · have e : hexChars.getD d '0' = '0' := by
-      simp only [List.getD_eq_getElem?_getD]
-      rw [List.getElem?_eq_none (by simp [hexChars]; omega)]; rfl
-    rw [e]; decide
-
-theorem hex8_bytes (v : Nat) : Bytes (hex8 v) := by
-  intro ch h
-  simp only [hex8, hexText, List.mem_map] at h
-  obtain ⟨_, -, rfl⟩ := h
-  exact hexDigit_lt _
-
-/-- `output`'s characters are bytes. -/
-theorem output_bytes : Bytes output := by
-  refine bytes_append (bytes_append ?_ ?_) (bytes_append (hex8_bytes _) ?_)
-  · rw [line0_eq]; unfold Bytes; decide
-  · unfold Bytes; decide
-  · unfold Bytes; decide
+/-- `outputS`'s characters are `output`'s. -/
+theorem outputS_toList : outputS.toList = output := String.toList_ofList
 
 end TrackerTheorems.Endian

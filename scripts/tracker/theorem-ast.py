@@ -24,7 +24,11 @@ preprocessor read (a header of macros only, as glibc's features.h, is
 not among them), so a host can match the list and still give another
 unit: the check then fails, and names this as a possible cause.
 
-  theorem-ast.py [--lean-cc PATH] [--check] [PROGRAM...]
+  theorem-ast.py [--lean-cc PATH] [--check [--gate]] [PROGRAM...]
+
+--gate, on the merge gate's host, makes a missing prerequisite (this
+host's system headers are not those a module lists) a FAIL, reported as
+such.
 
 With --check, nothing is written: each module is compared with what
 would be written, and the result is one line per row, PASS, FAIL (the
@@ -59,7 +63,6 @@ import tempfile
 sys.dont_write_bytecode = True  # read-only in --check: no caches in the checkout
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "scripts", "tracker"))
-import tomlsubset  # noqa: E402
 import theoremrows  # noqa: E402
 
 THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
@@ -96,6 +99,24 @@ REPO_KEYS = {"name", "title", "kind", "record", "root", "srcs", "link", "run", "
              "args", "stdin", "unset_env", "inputs"}
 
 
+def one_line(text):
+    """TEXT with each line break written `\\uXXXX`: a verdict is one line,
+    whatever a path or name in it holds."""
+    return "".join(f"\\u{ord(c):04x}" if c in LINE_BREAKS else c for c in text)
+
+
+def say(kind, program, msg):
+    """Print the verdict KIND (PASS, FAIL or SKIP) of PROGRAM: one line."""
+    print(f"{kind} {one_line(program)}: {one_line(msg)}")
+
+
+def transcript(text):
+    """lean-cc's output, to stderr, each line indented, outside the verdict
+    stream (no line of it starts a verdict)."""
+    for x in text.splitlines():
+        print(f"  | {x}", file=sys.stderr)
+
+
 def repo_source(name, p):
     """The source of a programs.toml row that is a classic of one source of
     this repository (kind "classic", record "repo", one entry of srcs,
@@ -111,6 +132,12 @@ def repo_source(name, p):
     src = os.path.normpath(os.path.join(p["root"], srcs[0])) if srcs[0] else ""
     if not src or src == "." or os.path.isabs(src) or src == ".." or src.startswith("../"):
         raise InputError(f"{name}: its source {src!r} is not in this repository")
+    # A `..` is applied by the kernel after the symbolic links before it
+    # (`link/../p.c` opens p.c beside link's target), not lexically: a
+    # spelling with one would name, normalized, another file than the one
+    # collect.py compiles.
+    if ".." in os.path.join(p["root"], srcs[0]).split("/"):
+        raise InputError(f"{name}: its source {os.path.join(p['root'], srcs[0])!r} has a '..' component")
     return src
 
 
@@ -121,9 +148,7 @@ def load_rows():
     (repo_source)."""
     try:
         rows = theoremrows.load(THEOREMS, PROGRAMS)
-        with open(PROGRAMS, encoding="utf-8") as f:
-            progs = {p.get("name"): p for p in tomlsubset.loads(f.read()).get("program", [])
-                     if isinstance(p, dict) and isinstance(p.get("name"), str)}
+        progs = theoremrows.programs(PROGRAMS)
     except (OSError, UnicodeDecodeError, ValueError, AttributeError) as e:
         raise InputError(str(e)) from e
     br = load_module("bench_run", os.path.join(REPO, "bench", "run.py"))
@@ -131,18 +156,20 @@ def load_rows():
     out = []
     for r in rows:
         p = progs.get(r["program"])
+        # A generation step (gen, gen_srcs) is not supported for a theorem's
+        # program yet: the row's own FAIL, the other rows still checked.
+        if p is not None and (p.get("gen") or p.get("gen_srcs")):
+            out.append(dict(r, unsupported=f"{r['program']}: a generation step (gen, gen_srcs) is not supported for"
+                                           " a theorem's program yet"))
+            continue
         if p is not None and "bench" not in p:
             out.append(dict(r, src=repo_source(r["program"], p), defs=[]))
             continue
-        bench = p.get("bench") if p is not None else None
-        if not (isinstance(bench, list) and len(bench) == 1 and isinstance(bench[0], str) and bench[0] in ws):
-            raise InputError(f"{r['program']}: not a program of programs.toml built from one bench workload"
-                             " or from one source of this repository")
-        w = ws[p["bench"][0]]
-        srcs = w["srcs"]
-        if len(srcs) != 1 or srcs[0][0] != "repo" or w.get("incs") or w.get("flags_str"):
-            raise InputError(f"{r['program']}: its workload is not one source of this repository with defines only")
-        out.append(dict(r, src=srcs[0][1], defs=list(w.get("defs", []))))
+        try:
+            src, defs = theoremrows.workload_recipe(r["program"], p if p is not None else {}, ws)
+        except ValueError as e:
+            raise InputError(str(e)) from e
+        out.append(dict(r, src=src, defs=defs))
     return out
 
 
@@ -203,7 +230,17 @@ def elaborate(row, lean_cc):
     """(document, [(sha256, header)], command, source sha256) of the row's
     program. The source is hashed before and after the compile, and a
     change between the two is refused: the digest is of the bytes the
-    compile read."""
+    compile read. A source that resolves to a fetched record's file (a
+    symbolic link into the bench cache, say) is refused: it is no
+    source of this repository."""
+    if fetched(row["src"]):
+        raise RuntimeError(f"{row['src']}: the source resolves to a fetched record's file (under the bench cache),"
+                           " which is no source of this repository")
+    repo_real = os.path.realpath(REPO)
+    src_real = os.path.realpath(walk(row["src"])[1])
+    if os.path.commonpath([src_real, repo_real]) != repo_real:
+        raise RuntimeError(f"{row['src']}: the source resolves outside the repository ({src_real}), so it is no"
+                           " source of this repository")
     src_sha = sha256_file(os.path.join(REPO, row["src"]))
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
         rec = os.path.join(d, "unit.rec.json")
@@ -213,17 +250,29 @@ def elaborate(row, lean_cc):
                "-fvcc-ast-record=" + rec]
         p = subprocess.run(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if p.returncode != 0:
-            raise RuntimeError(f"lean-cc failed (exit status {p.returncode}):\n{p.stdout}")
+            transcript(p.stdout)
+            raise RuntimeError(f"lean-cc failed (exit status {p.returncode}; its output is on stderr)")
         # A bug line or a panic is a failure whatever the exit status, as
         # the tracker counts it (collect.py).
         co = load_module("tracker_collect", os.path.join(REPO, "scripts", "tracker", "collect.py"))
         if co.failure_in(co.join_refusals(co.lines_of(p.stdout), row["src"])):
-            raise RuntimeError(f"lean-cc failed (a bug line or panic, exit status 0):\n{p.stdout}")
+            transcript(p.stdout)
+            raise RuntimeError("lean-cc failed (a bug line or panic, exit status 0; its output is on stderr)")
+        # A compile that exits 0 and writes no object, or an empty one, has
+        # not compiled (collect.py counts it an error): its record is no unit's.
+        obj = os.path.join(d, "unit.o")
+        if not os.path.isfile(obj) or os.path.getsize(obj) == 0:
+            transcript(p.stdout)
+            raise RuntimeError("lean-cc exited 0 but wrote no object, or an empty one (its output is on stderr)")
         with open(rec, encoding="utf-8") as f:
             r = json.load(f)
     doc = r["unit"]["document"]
     if hashlib.sha256(doc.encode("utf-8")).hexdigest() != r["unit"]["sha256"]:
         raise RuntimeError("the record's unit document does not have the record's digest")
+    from_cache = fetched_reads(r)
+    if from_cache:
+        raise RuntimeError(f"{row['src']}: a source of this repository that includes a fetched record's file"
+                           f" ({', '.join(from_cache)}) is not supported for a theorem's program yet")
     inputs = r["intakeInputs"]
     if inputs.get("kind") != "system-files":
         raise RuntimeError(f"unexpected intake inputs: {inputs.get('kind')}")
@@ -240,9 +289,76 @@ def elaborate(row, lean_cc):
     return doc, headers, command_of(row), src_sha
 
 
+# The metadata a module's doc comment shows (the command, the source's and
+# the headers' paths) is escaped so that it can neither close nor open a
+# Lean block comment, nor break a line: theoremrows.comment, read back by
+# theoremrows.uncomment (generate.py's reader too).
+LINE_BREAKS = theoremrows.LINE_BREAKS
+comment = theoremrows.comment
+uncomment = theoremrows.uncomment
+
+
+def fetched_reads(r):
+    """The files the record's preprocessing read (`source.reads`) that are
+    a fetched record's: under the repository's `.cache/bench` or the
+    configured bench cache ($BENCH_CACHE, an empty value meaning unset),
+    by any spelling (a relative name is the compile's, from the
+    repository's root). A unit that reads one holds third-party text
+    (C17 5.1.1.1p1, 6.10.2p3), whether or not its tokens come from a
+    system file, so it is no committed module's. RuntimeError if the
+    record has no read list."""
+    reads = (r.get("source") or {}).get("reads")
+    if not (isinstance(reads, list) and all(isinstance(x, str) for x in reads)):
+        raise RuntimeError("the record has no list of the files its preprocessing read (source.reads)")
+    return sorted({x for x in reads if fetched(x)})
+
+
+def cache_roots():
+    """The bench caches, resolved: the repository's `.cache/bench` and the
+    configured one ($BENCH_CACHE, an empty value meaning unset)."""
+    return {os.path.realpath(os.path.join(REPO, ".cache", "bench")),
+            os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))}
+
+
+_BENCH_RUN = []
+
+
+def bench_run():
+    """bench/run.py, loaded once."""
+    if not _BENCH_RUN:
+        _BENCH_RUN.append(load_module("bench_run", os.path.join(REPO, "bench", "run.py")))
+    return _BENCH_RUN[0]
+
+
+def walk(path):
+    """(the names the kernel passes through opening `path`, a relative one
+    from the repository's root, and the path it ends at): bench/run.py's
+    kernel_names, which visits each component in turn, then each
+    component of a symbolic link's target, relative to the directory
+    reached, before going on."""
+    return bench_run().kernel_names(os.path.join(REPO, path))
+
+
+def fetched(path):
+    """Whether `path` (a relative one from the repository's root) is a
+    fetched record's file: among the names the kernel passes through to
+    open it (walk: every component of every symbolic link's target
+    included, so a link outside the cache to a link inside one is seen),
+    one inside a bench cache that is a symbolic link (a record directory,
+    a directory under one, or the file itself, pointing anywhere:
+    bench/run.py's compile_input_records refuses such a name too, fetch.sh
+    never creating one); or the path it ends at is in a cache."""
+    caches = cache_roots()
+
+    def inside(p, strict=True):
+        return any((p != c or not strict) and os.path.commonpath([p, c]) == c for c in caches)
+    names, end = walk(path)
+    return any(inside(n) and os.path.islink(n) for n in names) or inside(os.path.realpath(end), strict=False)
+
+
 def module_text(row, doc, headers, command, src_sha):
     title = row["program"]
-    hl = "\n".join(f"    {h}  {p}" for h, p in headers)
+    hl = "\n".join(f"    {h}  {comment(p)}" for h, p in headers)
     return f"""/-
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
@@ -256,11 +372,11 @@ Written by `scripts/tracker/theorem-ast.py` (docs/TRACKER.md, *Theorems*),
 and checked by the `theorems` area of `tests/run.sh`. `program` is the
 post-intake unit that
 
-    {command}
+    {comment(command)}
 
 compiles, run from the repository's root, from the source
 
-Source: {src_sha}  {row["src"]}
+Source: {src_sha}  {comment(row["src"])}
 Document: {hashlib.sha256(doc.encode("utf-8")).hexdigest()}
 
 the unit document of its AST
@@ -307,7 +423,7 @@ def listed_headers(text):
     got = [HEADER_LINE.match(x) for x in block]
     if len(got) != n or not all(got):
         return None
-    out = [(m.group(1), m.group(2)) for m in got]
+    out = [(m.group(1), uncomment(m.group(2))) for m in got]
     if len({p for _, p in out}) != n or not all(os.path.isabs(p) for _, p in out):
         return None
     return out
@@ -368,7 +484,7 @@ def unchanged(r, path, old, src_sha):
     except (OSError, UnicodeDecodeError):
         same = False
     if not same:
-        print(f"FAIL {r['program']}: {r['ast']} or {r['src']} changed during the check (run it again)")
+        say("FAIL", r["program"], f"{r['ast']} or {r['src']} changed during the check (run it again)")
     return same
 
 
@@ -376,8 +492,12 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--lean-cc", default=os.path.join(REPO, ".lake", "build", "bin", "lean-cc"))
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--gate", action="store_true",
+                    help="the merge gate's host: a missing prerequisite is a FAIL")
     ap.add_argument("programs", nargs="*")
     a = ap.parse_args(argv)
+    if a.gate and not a.check:
+        ap.error("--gate goes with --check")
     # An explicit path is the caller's, not the checkout's (the compile runs
     # in the repository's root); a bare name is looked up on PATH.
     if os.sep in a.lean_cc:
@@ -395,18 +515,22 @@ def main(argv):
     rows = [r for r in rows if not a.programs or r["program"] in a.programs]
     status = 0
     for r in rows:
+        if "unsupported" in r:
+            say("FAIL", r["program"], f"{r['unsupported']}")
+            status = max(status, 1)
+            continue
         path = os.path.join(REPO, r["ast"])
         if a.check:
             try:
                 with open(path, encoding="utf-8") as f:
                     old = f.read()
             except (OSError, UnicodeDecodeError) as e:
-                print(f"FAIL {r['program']}: cannot read {r['ast']}: {e}")
+                say("FAIL", r["program"], f"cannot read {r['ast']}: {e}")
                 status = max(status, 1)
                 continue
             listed = listed_headers(old)
             if listed is None:
-                print(f"FAIL {r['program']}: {r['ast']} has no well-formed list of system headers"
+                say("FAIL", r["program"], f"{r['ast']} has no well-formed list of system headers"
                       f" (regenerate it with scripts/tracker/theorem-ast.py)")
                 status = max(status, 1)
                 continue
@@ -415,16 +539,16 @@ def main(argv):
             try:
                 src_now = sha256_file(os.path.join(REPO, r["src"]))
             except OSError as e:
-                print(f"FAIL {r['program']}: cannot read {r['src']}: {e}")
+                say("FAIL", r["program"], f"cannot read {r['src']}: {e}")
                 status = max(status, 1)
                 continue
             why = document_ok(old)
             if why is not None:
-                print(f"FAIL {r['program']}: {r['ast']} {why} (regenerate it with scripts/tracker/theorem-ast.py)")
+                say("FAIL", r["program"], f"{r['ast']} {why} (regenerate it with scripts/tracker/theorem-ast.py)")
                 status = max(status, 1)
                 continue
             if skeleton(old) != skeleton(module_text(r, "", listed, command_of(r), src_now)):
-                print(f"FAIL {r['program']}: {r['ast']} is not the module of this row's program, command"
+                say("FAIL", r["program"], f"{r['ast']} is not the module of this row's program, command"
                       f" ({command_of(r)}) and namespace (regenerate it with scripts/tracker/theorem-ast.py)")
                 status = max(status, 1)
                 continue
@@ -439,13 +563,19 @@ def main(argv):
                 if not unchanged(r, path, old, src_now):
                     status = max(status, 1)
                     continue
-                print(f"SKIP {r['program']}: this host's system headers are not those {r['ast']} lists"
-                      f" ({', '.join(diff)}), so its program cannot be reproduced here")
+                why = (f"this host's system headers are not those {r['ast']} lists ({', '.join(diff)}), so its"
+                       " program cannot be reproduced here")
+                if a.gate:
+                    # The merge gate checks every row: a missing prerequisite fails.
+                    say("FAIL", r["program"], f"a missing prerequisite: {why}")
+                    status = max(status, 1)
+                else:
+                    say("SKIP", r["program"], f"{why}")
                 continue
         try:
             doc, headers, command, src_sha = elaborate(r, a.lean_cc)
         except (RuntimeError, OSError, KeyError, ValueError) as e:
-            print(f"FAIL {r['program']}: {e}")
+            say("FAIL", r["program"], f"{e}")
             status = max(status, 1)
             continue
         text = module_text(r, doc, headers, command, src_sha)
@@ -453,9 +583,9 @@ def main(argv):
             if text == old and not unchanged(r, path, old, src_now):
                 status = max(status, 1)
             elif text == old:
-                print(f"PASS {r['program']}: {r['ast']} is the unit lean-cc compiles")
+                say("PASS", r["program"], f"{r['ast']} is the unit lean-cc compiles")
             else:
-                print(f"FAIL {r['program']}: {r['ast']} is not the unit lean-cc compiles now"
+                say("FAIL", r["program"], f"{r['ast']} is not the unit lean-cc compiles now"
                       f" (regenerate it with scripts/tracker/theorem-ast.py, then fix the proofs; a host"
                       f" header outside the list, one of macros only, or another selection of headers, as"
                       f" of another GCC's, can also cause this)")
