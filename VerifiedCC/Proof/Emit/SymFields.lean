@@ -360,7 +360,7 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
   have hwf := hld.link.wf
   rcases List.mem_append.mp h with h | h
   rotate_left
-  · -- An extent only the image gives (#1207).
+  · -- The effective extent of an object declared `T a[];` (#1207).
     obtain ⟨l, e, rfl, -, hlk⟩ := Emit.mem_layout_ext.mp h
     have hm := mem_of_lookup_eq hlk
     obtain ⟨a, ha, -⟩ := effObj_placed hld.declsFit hm

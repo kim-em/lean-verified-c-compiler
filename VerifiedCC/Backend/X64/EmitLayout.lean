@@ -29,7 +29,8 @@ unknown length (`Bridge.FlatLayout.ext`): each label of `F.incs`, by its
 symbol of external linkage, with its effective extent
 (`Target.Open.effObjs`): the declared size if some declaration gives one
 (`F.objs`, which counts unused declarations too), else the size of its
-selected object symbol (`Target.Open.symSize`). -/
+selected object symbol (`Target.Open.symSize`). A used `int a[];` beside
+another unit's `int a[3];` has the extent 12, the declared size. -/
 def Emit.extOf (L : Link.Linked) (F : Target.Open.Iface) : List (C.Sym × Nat) :=
   F.incs.filterMap fun (l, _) => ((Target.Open.effObjs L F).lookup l).map (⟨none, l⟩, ·)
 
