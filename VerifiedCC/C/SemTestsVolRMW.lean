@@ -564,6 +564,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
       rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [bfAccessed, vadd, addN] at ha
     | volVa ha =>
       rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [vaAccessed, vadd, addN] at ha
+    | volVaArg => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | volAgg ha _ _ hc =>
       rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [accessed, vadd, addN] at ha
       obtain ⟨-, rfl, -⟩ := ha
