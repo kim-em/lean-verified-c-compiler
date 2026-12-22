@@ -932,18 +932,27 @@ program has:
   name);
 * **its statements** (`Spec.lean`): the C theorem, that for every choice
   of options of the units (`Common.UnitOpts`: C17, distinct unit tags) the
-  link is well formed, the world fits it (`Common.WorldFits`: `putchar`
-  only, no `stdin`, `int main(void)` defined once, and a link whose
-  startup the proofs construct, `Common.StartupClass`), the fact is not
+  link is well formed, the world fits it (`Common.WorldFits`: the
+  output functions `putchar`, `printf`, `puts` and `fputs` only, with
+  glibc's types, `Common.LibFits`, and in a world with `fputs` glibc's
+  object `stdout`, which the units declare and do not define; no
+  `stdin`, `int main(void)` defined once, and a link whose startup the
+  proofs construct, `Common.StartupClass`, an object no unit defines
+  being the environment's), the fact is not
   vacuous (`Common.Realizable`: some execution calls `main` in and
   returns with no failed output call), and in the open semantics of the
   units (`C.openLTS`), from every initial state whose symbol addresses
   `syms` are the startup memory's (`Common.SymsAt`), in the world's
-  environment (`Common.envOf`: `putchar`'s contract, every other function
-  unconstrained, and a hosted program's top-level caller that calls in
-  only at `main`'s address, `Libc.hostedTopAt`;
-  `VerifiedCCSpec/C/Libc.lean`, trusted), no execution has undefined
-  behaviour, every library call is to `putchar` (`Common.CallsOK`), and
+  environment (`Common.envOf`: the contracts of the functions the world
+  lists, every other function unconstrained, and a hosted program's
+  top-level caller that calls in only at `main`'s address,
+  `Libc.hostedTopAt`, or with `fputs` `Libc.hostedTopS`, which also
+  writes no byte of `stdout`; `VerifiedCCSpec/C/Libc.lean` and
+  `VerifiedCCSpec/C/Libc/Stdio.lean`, trusted), no execution has undefined
+  behaviour, every library call is to a function the world lists, with
+  the conditions its contract cannot see (`Common.CallsOK`: argument
+  types compatible with glibc's, `printf`'s promoted to its conversions',
+  no volatile string, a rendering of at most `INT_MAX` bytes), and
   every behaviour `Common.Says` the fact: the bytes the responses of the
   output calls wrote to `stdout` (`Common.written`, cut at the first
   response that reports an error, `Common.OutFailed`) have the property
@@ -1025,7 +1034,21 @@ program has:
   startup or in `exit`'s processing, its handlers and its flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets
   the environment idle in one for ever, a behaviour the fact allows); the program is called
-  in at `main`'s address, which `SymsAt` ties to `main`'s block;
+  in at `main`'s address, which `SymsAt` ties to `main`'s block. The
+  stdio contracts (`printf` with the formats of `Libc.Fmt.parse`: the
+  conversions `%d %ld %u %lu %s %c` with an optional width and `%%`,
+  literal ASCII otherwise; `puts`; `fputs` to `stdout`) inherit these
+  premises, and add: each call returns, after at most finitely many
+  partial responses (`envStep`s), each writing at least one byte, and
+  the reads a call makes are reported with its next output or with its
+  return; the strings a call reads are bounded by the block its pointer
+  designates, not the member; a format outside the subset, a `%s`
+  string not designated by its pointer, or an `fputs` stream other than
+  `stdout`'s value is a call the theorem shows the program does not
+  make; and in a world with `fputs`, the units may read the object
+  `stdout`, which then holds the library's own open stream of byte or no
+  orientation, whose control object the units do not use, and whose
+  buffer is not modeled memory;
 * **its proofs**: the full description first, `Common.Outcome {}` of the
   program's whole output (fib's `c_run` and `machine_run`: the run, the
   call in, a segment of calls of `putchar` whose pieces are the output's
