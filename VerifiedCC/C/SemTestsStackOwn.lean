@@ -28,6 +28,20 @@ caller's objects on the same stack*):
   return, `exit` and `abort`, `alloc_frames_ret_envBad`,
   `alloc_frames_exit_abort`.
 
+* (d) the boundary fixtures of docs/design/CODE-MODELS.md, section 10:
+  a live buffer in the caller's red zone, under an otherwise valid return
+  slot, makes a call in the environment's violation
+  (`callIn_redZone_envBad`); the host may announce a stack argument in a
+  pending call out's argument window (`window_not_held`) and call back
+  below it (`window_callback_ok`, `winLog`, `window_active`), but a return
+  that leaves it live breaks the return (`window_ret_breach`,
+  `window_ret_envBad`, `window_ret_only_envWrong`), one that ends it
+  resumes (`window_ret_free_step`), and only the window decides it
+  (`window_cutoff`); a callback's frames are held while it runs and free
+  once it returns (`reuse_held_then_free`), and a second callback over a
+  buffer announced there is the environment's violation
+  (`reuse_callIn_envBad`).
+
 And one that is not: an announcement of the caller's own frame, above
 the call's `top`, which meets neither the call's range nor the stack the
 call holds (`callIn_above_ok`, `area_above`; and one below its low end,
@@ -423,5 +437,136 @@ theorem area_above :
   · exact h
   · simp [outLog, inLog, activeCalls, ActiveCall.next] at hc
     subst hc; simp [ActiveCall.Holds] at hh
+
+/-! ### (d) The boundary fixtures of docs/design/CODE-MODELS.md, section 10 -/
+
+/-- **A live buffer in the caller's red zone.** A call in whose top is
+the caller's pre-call `%rsp`, `0x8000`, has its return slot at
+`[0x7ff8, 0x8000)`. A live buffer at `[0x7f90, 0x7fa0)` is in the
+128-byte red zone below `0x8000`, under the slot but not in it. The
+machine's call in checks only the slot's place, not the live
+allocations (`Target.OpenTests.callIn_redZone_taken`). The source
+refuses the call in: the buffer meets the call's range, so the call in
+is the environment's violation. -/
+theorem callIn_redZone_envBad :
+    (bufMem 0x7f90).EnvMeets 0x7000 0x8000 ∧
+      EnvViolation L0 .any [] [] (bufMem 0x7f90) (.callIn 64 [] [] 0x7000 0x8000) := by
+  have hm : (bufMem 0x7f90).EnvMeets 0x7000 0x8000 :=
+    ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
+  refine ⟨hm, .inr ⟨_, .nil, .inl ?_, .inr (.inr (.inr hm))⟩⟩
+  rintro ⟨u, d, body, b, blk, f, hb, -, -, -, hk, -⟩
+  by_cases h0 : b = 0
+  · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at hk
+  · simp [bufMem, h0] at hb
+
+/-- **The host announces a stack argument of a pending call out.** In
+`outLog` the call out's witness is `0x7c00`, which is `rsp + 8 + argWindow`
+for its `%rsp` `0x7b78` (`Target.AbiTests.outWitness_stackArg_fixture`). Its
+outgoing argument window `[0x7b80, 0x7c00)`, below the witness, is not
+held while the call waits, so the host may announce the bytes at
+`[0x7b80, 0x7b90)` that hold the call's first stack argument. -/
+theorem window_not_held : ∀ i, i < 16 → ¬ EnvSpec.any.area outLog (0x7b80 + i) := by
+  intro i hi
+  rintro (h | ⟨c, hc, hh⟩)
+  · exact h
+  · simp [outLog, inLog, activeCalls, ActiveCall.next] at hc
+    subst hc; simp [ActiveCall.Holds] at hh; omega
+
+/-- ... a callback below it, its top at `0x7a00`, may run while the
+announcement is live ... -/
+theorem window_callback_ok : ¬ (bufMem 0x7b80).EnvMeets 0x7000 0x7a00 := by
+  rintro ⟨b, blk, a, hb, -, -, ha, -, -, h, -⟩
+  by_cases h0 : b = 0
+  · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
+  · simp [bufMem, h0] at hb
+
+/-- The trace after the announcement and the callback: the outer call
+waits again with its witness. -/
+def winLog : List Event :=
+  outLog ++ [.envStep [.alloc 0x7b80 16], .callIn 64 [] [] 0x7000 0x7a00, .retOut none fun _ => none]
+
+theorem window_active : activeCalls winLog = [⟨0x7000, 0x8000, some 0x7c00⟩] := rfl
+
+/-- ... and a return that leaves the announcement live breaks the
+return ... -/
+theorem window_ret_breach : RetBreach winLog (bufMem 0x7b80) := by
+  show (bufMem 0x7b80).EnvMeets 0x7000 0x7c00
+  exact ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
+
+/-- ... so that return is the environment's violation, and every step on
+it is `envWrong` ... -/
+theorem window_ret_envBad :
+    EnvViolation SemTests.L2 .any winLog [gFrame] (bufMem 0x7b80) (.extRet (some (.mk 32 0)) []) :=
+  ⟨rfl, .inr ⟨_, .nil, .inr (.inr (.inr window_ret_breach))⟩⟩
+
+theorem window_ret_only_envWrong (s : State)
+    (h : Step SemTests.L2 .any winLog (.wait [gFrame] (bufMem 0x7b80)) (some (.extRet (some (.mk 32 0)) [])) s) :
+    s = .envWrong := by
+  cases h
+  all_goals try rfl
+  case extRet => rename_i hbr _ _ hops _; cases hops; exact absurd window_ret_breach hbr
+  case extRetNoreturnUB => rename_i hbr _ _ hops _; cases hops; exact absurd window_ret_breach hbr
+  case envPlaceUB => rename_i hf _ he _ _; simp only [envRespOps, Option.some.injEq] at he; subst he; cases hf
+
+/-- ... while the return that ends it (`.free`) resumes the caller. -/
+theorem window_ret_free_step :
+    Step SemTests.L2 .any winLog (.wait [gFrame] (bufMem 0x7b80)) (some (.extRet (some (.mk 32 0)) [.free 0x7b80]))
+      (.expr (.val (.int 0) (Footprint.settleCall [])) .discard .stop SemTests.actA []
+        (Mem.free (bufMem 0x7b80) 0 (bufBlk 0x7b80)).popView) := by
+  refine .extRet trivial (.free rfl rfl rfl rfl .nil) (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here ?_
+  show ¬ (Mem.free (bufMem 0x7b80) 0 (bufBlk 0x7b80)).EnvMeets 0x7000 0x7c00
+  rintro ⟨b, blk, a, hb, hal, -⟩
+  by_cases h0 : b = 0
+  · subst h0; simp only [Mem.free, Mem.update, ite_eq_left] at hb; cases hb; simp at hal
+  · simp [Mem.free, Mem.update, bufMem, h0] at hb
+
+/-- **Only the window decides it.** With the witness at the return
+slot's end, `rsp + 8` (`0x7b80`), instead of `rsp + 8 + argWindow`, the
+announcement would lie above the witness, and the return that leaves
+it live would be no breach. The resumed code would then write its next
+call's stack arguments over a live buffer. -/
+theorem window_cutoff : ¬ (bufMem 0x7b80).EnvMeets 0x7000 0x7b80 := by
+  rintro ⟨b, blk, a, hb, -, -, ha, -, -, h, -⟩
+  by_cases h0 : b = 0
+  · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
+  · simp [bufMem, h0] at hb
+
+/-- The trace of a callback during `outLog`'s call out, its stack
+`[0x7000, 0x7a00)`, while it runs ... -/
+def cbRunLog : List Event := outLog ++ [.callIn 64 [] [] 0x7000 0x7a00]
+
+/-- ... and after it returned. -/
+def cbLog : List Event := cbRunLog ++ [.retOut none fun _ => none]
+
+/-- **A callback, then reuse of its addresses.** While the callback runs
+it holds its frames' bytes, `0x7900` among them, so the host may not
+announce a buffer there. After it returns they are the host's again, and
+it may announce `[0x7900, 0x7910)`. -/
+theorem reuse_held_then_free :
+    EnvSpec.any.area cbRunLog 0x7900 ∧ ∀ i, i < 16 → ¬ EnvSpec.any.area cbLog (0x7900 + i) := by
+  refine ⟨.inr ⟨⟨0x7000, 0x7a00, none⟩, by simp [cbRunLog, outLog, inLog, activeCalls, ActiveCall.next],
+    by decide, by decide⟩, fun i hi => ?_⟩
+  rintro (h | ⟨c, hc, hh⟩)
+  · exact h
+  · simp [cbLog, cbRunLog, outLog, inLog, activeCalls, ActiveCall.next] at hc
+    subst hc; simp [ActiveCall.Holds] at hh; omega
+
+/-- ... and a second callback over the same addresses, with that buffer
+live, is the environment's violation (the step, with a callable target:
+`SemTestsStackOwnCall.reuse_callable_envWrong`), while one whose top is
+at the buffer's start does not meet it. -/
+theorem reuse_callIn_envBad :
+    EnvViolation L0 .any cbLog [] (bufMem 0x7900) (.callIn 64 [] [] 0x7000 0x7a00) ∧
+      ¬ (bufMem 0x7900).EnvMeets 0x7000 0x7900 := by
+  refine ⟨.inr ⟨_, .nil, .inl ?_, .inr (.inr (.inr
+    ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩))⟩, ?_⟩
+  · rintro ⟨u, d, body, b, blk, f, hb, -, -, -, hk, -⟩
+    by_cases h0 : b = 0
+    · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at hk
+    · simp [bufMem, h0] at hb
+  · rintro ⟨b, blk, a, hb, -, -, ha, -, -, h, -⟩
+    by_cases h0 : b = 0
+    · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
+    · simp [bufMem, h0] at hb
 
 end VerifiedCC.C.SemTestsStackOwn
