@@ -60,11 +60,6 @@ inductive RefusalCode where
   result, which the pinned frontend may fold to a value other than GCC's
   (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
   | alignofAssign
-  /-- A statement expression whose last block item may be a declaration
-  GCC skips, in an operand whose type is observed (`sizeof`, an alignof,
-  `typeof`, `_Generic`), which the pinned frontend types `void`
-  (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
-  | stmtExprDecl
   /-- A statement expression that ends in an attribute statement after an
   expression statement, in an operand whose type is observed, which the
   pinned frontend types as the expression, where GCC gives `void`
@@ -91,7 +86,6 @@ def RefusalCode.name : RefusalCode → String
   | .fnAddrNoPie => "fn-addr-nopie"
   | .alignofFunction => "alignof-function"
   | .alignofAssign => "alignof-assign"
-  | .stmtExprDecl => "stmt-expr-decl"
   | .stmtExprAttr => "stmt-expr-attr"
   | .alignofComma => "alignof-comma"
 

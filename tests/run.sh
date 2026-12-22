@@ -4982,8 +4982,8 @@ if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" 
 else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # Every file in driver-reject/ is refused by the driver's own check after
 # elaboration (Driver/Refusal.lean), for the code its `expect:` line
-# names. Issue #980's (driver.alignof-function, driver.alignof-assign,
-# driver.stmt-expr-decl) and issue #997's (driver.stmt-expr-attr) are
+# names. Issue #980's (driver.alignof-function, driver.alignof-assign)
+# and issue #997's (driver.stmt-expr-attr) are
 # refused at their one line marked
 # `/* trigger */` and by nothing else (exit 1, one refusal line, then the
 # summary); as gcc's program it exits 0, its trigger asserting GCC's value
@@ -4994,7 +4994,7 @@ else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 for f in "$root"/tests/intake/driver-reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-decl|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
+  case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
   if [ "$strict" = 0 ]; then
     loc=$f
     if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
@@ -5022,8 +5022,9 @@ for f in "$root"/tests/intake/driver-reject/*.c; do
 done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names, recorded rather than computed:
-# GCC 14's where the host's gcc (11) refuses the program, and GCC's
-# otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that
+# GCC 14's where the host's gcc (11) refuses the program or differs
+# (stmt-expr-decl.c: assume(1), which GCC 11 ignores, gives it 32), and
+# GCC's otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that
 # have several C names of one symbol, as glibc's <signal.h> under
 # -std=c17 does by its redirections, and use __builtin_constant_p are no
 # longer refused for it (lean-c-frontend#382, fixed in the pin); a
