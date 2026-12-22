@@ -1134,7 +1134,7 @@ comparison with 0 that the lowered entry, which stores the argument as
 it is, would need the argument's value to be 0 or 1 for, a fact about
 C's values of type `_Bool` that the proof does not track
 (docs/C-SEMANTICS.md, *Known restrictions*). A variadic definition has a
-prototype (an identifier list has no ellipsis, C17 6.7.6.3p3), which a
+prototype (an identifier list has no ellipsis, C17 6.7.6p1), which a
 frontend type need not say, so it is asked here (`Slice.checkFunction`
 refuses the rest). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :

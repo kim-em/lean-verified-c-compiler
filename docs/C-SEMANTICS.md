@@ -331,8 +331,10 @@ that only occupies storage), `volatile` floating types (#1004) and the
 floating builtins stay refused, and of the trailing arguments of a
 variadic call only a `double` one is in, since #868, a `float` one
 reaching the call promoted to it (an automatic initialisation through an
-array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), variadic definitions in the intake (the
-semantics has their rules: *Variadic functions*; direct calls of
+array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), the varargs builtins in the intake
+(`va_start`, `va_arg`, `va_copy`, `va_end`; the semantics has their
+rules: *Variadic functions*; variadic definitions are in the slice since
+varargs-defs PR 1a, and direct calls of
 variadic functions are in the slice, with at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart, the SSE ones named
 parameters and, since #868, `double` trailing arguments, `slice.call`,
@@ -643,7 +645,7 @@ rule*), apart from the character read below:
   environment-owned area takes `Red.vaArgReg`'s `VaEnvArea` arm, which
   asks for neither, 7.16.1.1p2), defined
   here though undefined in C17 (7.16.1.3p2), a
-  refinement (variadic definitions are outside the slice).
+  refinement (the varargs builtins are outside the slice).
   Reads that are not the scalar character read:
   * a `_Bool` read (on this target every byte but 0 and 1 is a
     non-value representation of `_Bool`, System V AMD64 ABI §3.1.2; C17
@@ -12819,8 +12821,10 @@ rest of the process:
   main() { ... }`) and `int main(int argc, char *argv[])` or equivalent
   (*The program's arguments*); no ellipsis, and the return type `int`, so
   `int *main(void)` is not booted, `ptr_main_not_booted`, and its return
-  is never an `exit` with a 64-bit status. Only closing restricts `main`:
-  in open units it is an ordinary function.
+  is never an `exit` with a 64-bit status. Only closing restricts `main`,
+  apart from the intake's refusal of a variadic one in any unit
+  (`Slice.checkFunction`, varargs-defs PR 1a; `va_main_not_booted`): in
+  open units it is an ordinary function.
   Returning `v` from
   `main` is calling `exit(v)` (5.1.2.2.3: "equivalent to calling the
   `exit` function with the value returned"): the event `extCall "exit"
@@ -18050,7 +18054,8 @@ bank's order, a `long double` argument outside the domain, and the variadic mism
 `SemTestsVarargsFrontend.lean` checks the frontend's `va_list`
 structure, the macros' nodes, the default argument promotions, the
 rejection of `va_start` outside a variadic function, and that the intake
-refuses variadic definitions.
+and `Typed.func` admit a variadic definition and refuse one without a
+prototype.
 
 `VerifiedCC/C/SemTestsAsm.lean` covers inline assembly (*Inline
 assembly*): the operands' order and their conflicts, what a block
