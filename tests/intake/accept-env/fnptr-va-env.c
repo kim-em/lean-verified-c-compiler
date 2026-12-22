@@ -44,3 +44,14 @@ long gmix(double x, const char *fmt, ...) {
   return r;
 }
 long (*ggetmix(void))(double, const char *, ...) { return gmix; }
+/* A `void` variadic function, Quake's print's type: it records its
+   arguments' fold, read back by glogged. */
+static long logged;
+void glog(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  logged = logged * 1000 + fold(fmt, ap, 13, 2);
+  va_end(ap);
+}
+void (*ggetlog(void))(const char *, ...) { return glog; }
+long glogged(void) { return logged; }

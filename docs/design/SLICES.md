@@ -1516,10 +1516,15 @@ so `int (*)(int, ...)` and `int (*)(int)` are different types of the
 slice, as they are not compatible (6.7.6.3p15); `TyList` is the type of
 parameter lists only. A conversion between the two is C17's (6.3.2.3p8)
 and admitted, as between any two function pointer types of the slice; a
-call through the converted pointer is undefined (6.5.2.2p9), as the
-semantics has it: `CallStep.internal` asks a non-variadic definition,
-`internalVa` a call type compatible with the variadic definition's
-(`SemTestsFnPtr.va_def_nonva_call_no_step`). A call through a pointer to
+call through the converted pointer is undefined (6.5.2.2p9). For a
+definition of the units the semantics has it so: `CallStep.internal`
+asks a non-variadic definition and a compatible call type, `internalVa`
+a variadic definition and a call type compatible with it
+(`SemTestsFnPtr.va_def_nonva_call_no_step`, `nonva_def_va_call_no_step`).
+For a function of the environment the call type is checked against the
+type the units declare it with, its contract's, or an earlier call's
+(`ExtCallOK`), so a foreign function with none of these is not caught,
+as for any call through a converted function pointer. A call through a pointer to
 a variadic function passes its trailing arguments as a direct variadic
 call does (`Slice.checkVaArgs`, for "a pointer to a variadic function":
 after the default argument promotions, 6.5.2.2p7, each of a scalar type
@@ -1543,7 +1548,8 @@ class SSE (since F3c, all in `%xmm0`-`%xmm7`); through a variadic one
 has at most 22 INTEGER and 8 SSE arguments, counted apart; `Bounds` caps every
 call's type at 22 INTEGER parameters (`Bounds.maxParams`, stack
 arguments since #776) and 8 SSE ones, counted apart, so 22 `int`s and a
-`double` pass `Bounds` and are refused for a call through a pointer.
+`double`, all named, pass `Bounds` and are refused for a call through a
+pointer (as trailing arguments of a variadic one they pass).
 Admitted:
 
 * a function designator decaying to its address, as a value (C17
@@ -1776,7 +1782,10 @@ refusal of the call) and LowerTests `typed_fnptr_callee_sse`. F3d's:
 callees reading their named parameters only, the varargs builtins being
 outside the slice) and `fnptr-va-env.c` (gcc's variadic functions,
 reading their trailing arguments with `va_arg`, through pointers the
-foreign side returns: Quake's shape), both also at -O1; the IntakeTests
+foreign side returns, chosen at run time and called with a format and
+its values, a `void` one too, as Quake's `print`; the unit also calls
+each target directly, so that the linked model has its block,
+c17-151), both also at -O1; the IntakeTests
 theorems `fnptr_va_types`, `fnptr_callee_va`, `fnptr_callee_va_more` and
 `fnptr_callee_va_msg`, LowerTests `typed_fnptr_callee_va`, and
 `SemTestsFnPtr.va_def_nonva_call_no_step`; the reject fixtures that

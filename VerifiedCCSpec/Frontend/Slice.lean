@@ -938,7 +938,7 @@ def fnSigWhy : Nat → FunType → String
   -- tracker credits to fn-ptr, as every nested signature's leaf reason
   -- but the functions entry's unprototyped one is).
   | 0, _ => "its signature nests function types deeper than this message follows, and the function's signature holds a type outside the slice"
-  | n + 1, .mk ret ps variadic prototyped =>
+  | n + 1, .mk ret ps _ prototyped =>
     -- The reasons `fnRet?` and `QualType.sliceParams?` refuse a part.
     let why (what : String) (param : Bool) (q : QualType) : Option String :=
       match sigPart? q (QualType.slice? q) with
@@ -2605,17 +2605,20 @@ structure or union (`C.VarAggs`); and the call passes, at the types of
 `maxSseArgs` of class SSE (its floating ones, named and trailing, with
 the floats flag). The count diagnostics name the call's `callee`: a
 named function's by default, or, for a call through a pointer (fn-ptr
-F3d), "a pointer to a variadic function"; a trailing argument's name
-`name`. -/
+F3d), "a pointer to a variadic function"; they say what they count
+(`intCount` charges every argument but a `float` or `double` to the
+INTEGER limit, one of a type outside the slice included, which has its
+own refusal). `name` labels the callee in a trailing argument's
+diagnostic ("a variadic argument of 'name'"). -/
 def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) (floats : Bool := false)
     (callee : String := s!"the variadic function '{name}'") : Result :=
   if fty.variadic then
     (if intCount (callType fty args).params ≤ maxCallArgs then ok else
       reject "slice.call" loc
-        s!"a call of {callee} passes {intCount (callType fty args).params} arguments of class INTEGER; the slice passes at most {maxCallArgs}") ++
+        s!"a call of {callee} passes {intCount (callType fty args).params} arguments counted as of class INTEGER (every argument but a float or double); the slice passes at most {maxCallArgs}") ++
     (if sseCount (callType fty args).params ≤ maxSseArgs then ok else
       reject "slice.call" loc
-        s!"a call of {callee} passes {sseCount (callType fty args).params} arguments of class SSE; the slice passes at most {maxSseArgs}, all in registers") ++
+        s!"a call of {callee} passes {sseCount (callType fty args).params} arguments counted as of class SSE (its float and double ones); the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
       (fun acc a => acc ++ if CType.fnPtrHeld a.ty.ty then checkTy loc s!"a variadic argument of '{name}'" a.ty
         else checkVaArgTy loc name a.ty floats) ok
@@ -2652,7 +2655,7 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
   -- checked at the flag (`checkFunType`), at most `maxSseArgs` (8) of the
   -- parameters of class SSE. `Bounds` caps every call's type at 22
   -- INTEGER and 8 SSE parameters counted apart (`Bounds.maxParams`), so
-  -- 22 `int`s and a `double` pass `Bounds` and are refused here. Since
+  -- 22 named `int`s and a named `double` pass `Bounds` and are refused here. Since
   -- fn-ptr F3d the type may be variadic: its trailing arguments are
   -- checked as a direct variadic call's, at most `maxCallArgs` INTEGER
   -- and `maxSseArgs` SSE arguments of the call type counted apart

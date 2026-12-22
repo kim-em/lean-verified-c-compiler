@@ -74,7 +74,8 @@ definition to a non-variadic function type (fn-ptr F3d: both are types
 of the slice, and the conversion is C17's, 6.3.2.3p8), for example
 `((void (*)(char *))print)("x")` with `void print(char *, ...)`, is
 undefined (6.5.2.2p9: the types are not compatible, 6.7.6.3p15):
-`va_def_nonva_call_no_step`.
+`va_def_nonva_call_no_step`, and `nonva_def_va_call_no_step` the other
+direction (a call through a variadic type to a non-variadic definition).
 
 c17-162 (#908), `&*` of a call reaching its closing brace:
 `void_deref_no_step`. An imported function's body address (c17-151,
@@ -170,6 +171,51 @@ theorem va_def_nonva_call_no_step {L : Linked} {E : EnvSpec} {log : List Event} 
     obtain ⟨rfl, rfl⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
     rw [compat_fun_variadic hC hdv hdp] at hfv; cases hfv
+  | external hP hV _ hN hB _ hK =>
+    obtain ⟨rfl, -⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK
+
+/-- A prototyped function type compatible with one that is not variadic
+is not variadic (C17 6.7.6.3p15; `funCompatIn`). -/
+theorem compat_fun_not_variadic {L : Linked} {u₁ u₂ : Nat} {f g : FunType}
+    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.variadic = false) (hg : g.prototyped = true) :
+    g.variadic = false := by
+  obtain ⟨R, -, -, h⟩ := h
+  simp only [tyCompatIn] at h
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', ps', v', p'⟩ := g
+  simp only [FunType.prototyped, FunType.variadic] at hf hg ⊢
+  subst hf hg
+  cases p <;> simp_all [funCompatIn]
+
+/-- **A call through a variadic function type to a non-variadic
+definition has no call step** (fn-ptr F3d, the other direction of
+`va_def_nonva_call_no_step`): as after `(void (*)(char *, ...))f` for
+`void f(char *)`. `internal` asks a call type compatible with `d`'s,
+which a variadic prototyped one is not (C17 6.7.6.3p15), `internalVa` a
+variadic definition, and `external` a block of no unit: the call is
+undefined (6.5.2.2p9). -/
+theorem nonva_def_va_call_no_step {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
+    {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
+    {ty : QualType} {q : Ptr} {fp} {rest : List (Val × Footprint)} {b blk u sym d body sz}
+    (hq : m.norm q = .blk b 0 sz) (hb : m.blocks b = some blk) (hk : blk.kind = .function (some u) sym)
+    (hd : L.funDefIn u sym = some (d, body)) (hdv : d.type.variadic = false)
+    (hfv : fty.variadic = true) (hfp : fty.prototyped = true) :
+    ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty (callKids q fp rest)) c k act stk m l s := by
+  rintro ⟨l, s, h⟩
+  cases h with
+  | internal hP hV _ hN hB _ hK hD _ hC =>
+    obtain ⟨rfl, rfl⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
+    rw [compat_fun_not_variadic hC hdv hfp] at hfv; cases hfv
+  | internalVol hP hV _ hN hB _ hK hD _ hC =>
+    obtain ⟨rfl, rfl⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
+    rw [compat_fun_not_variadic hC hdv hfp] at hfv; cases hfv
+  | internalVa hP hV _ hN hB _ hK hD hvar =>
+    obtain ⟨rfl, -⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
+    rw [hdv] at hvar; cases hvar
   | external hP hV _ hN hB _ hK =>
     obtain ⟨rfl, -⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK

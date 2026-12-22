@@ -6,7 +6,8 @@
    pointer chosen at run time between two definitions; a seventh named
    parameter, the first on the stack, below trailing INTEGER arguments
    (psABI §3.2.3); eight SSE arguments, named and trailing; 22 arguments
-   in all; a named `double` among the INTEGER ones; such a pointer as a
+   in all; a named `double` among the INTEGER ones; a `void` one chosen
+   at run time, its callee's writes observed; such a pointer as a
    parameter, a result and a structure member; equality of two pointers
    to one function obtained apart (6.5.9p6); and a conversion to another
    function pointer type and back before the call (6.3.2.3p8). */
@@ -18,6 +19,9 @@ static long vseven(long a, long b, long c, long d, long e, long f, long g, ...) 
   return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g;
 }
 static int vone(int a, ...) { return a + 1; }
+static int seen;
+static void vlog(int a, ...) { seen = seen * 10 + a; }
+static void vlog5(int a, ...) { seen = seen * 10 + a + 5; }
 static long (*pickv(int i))(int, double, int, ...) { return i ? va2 : va1; }
 static long callv(long (*p)(int, double, int, ...), int x) { return p(x, 0.5, x + 1, 9, 9.0); }
 struct hooks { int (*one)(int, ...); long (*fix)(int, double, int, ...); };
@@ -38,12 +42,17 @@ int main(void) {
   int (*o)(int, ...) = &vone;
   struct hooks h = { vone, va1 };
   void (*erased)(void);
+  void (*lg)(int, ...);
   for (i = 0; i < 2; i++) {
     p = pickv(i);
     put(p(3, 2.5, 7));
     put(p(3, 2.5, 7, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
     put(p(4, 0.25, 5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0));
+    lg = i ? vlog5 : vlog;
+    lg(i + 1, 2.0, "s");
+    lg(3);
   }
+  put(seen);
   put(s7(1, 2, 3, 4, 5, 6, 7, 99L, 98L, 97L, 1.5));
   put(s7(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22));
   put(o(41) + o(1, 2, 3) + h.one(10, "x") + h.fix(1, 1.0, 1, &i));

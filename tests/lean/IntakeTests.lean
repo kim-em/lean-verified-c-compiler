@@ -3542,7 +3542,7 @@ theorem variadic_per_class :
 -- `double` only): 21 trailing `int`s after the fixed one and a `long double`
 -- make 23, so the count's refusal and the type's both come.
 #guard ((checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push ld0) true).rejections.toList.map
-      fun r => (r.id, decide ((r.message.splitOn "passes 23 arguments of class INTEGER").length > 1))) ==
+      fun r => (r.id, decide ((r.message.splitOn "passes 23 arguments counted as of class INTEGER").length > 1))) ==
       [("slice.call", true), ("slice.type", false)]
 
 /-- Both ceilings at once (#868): one fixed `int`, 21 trailing `int`s and
@@ -3830,12 +3830,32 @@ theorem fnptr_callee_va_more :
     (["slice.call"], ["slice.type"], ["slice.type"], ["slice.call", "slice.call"]) := by
   decide +kernel
 
+/-- Through a pointer to a variadic function (fn-ptr F3d) the call's
+bounds are per class: 22 INTEGER (one named, 21 trailing) and 8 SSE
+arguments, 30 in all, pass. The indirect call's own total bounds the
+named parameters, across classes: 22 named `int`s and a named `double`
+are `slice.call`, the same `double` trailing passes. -/
+theorem fnptr_callee_va_classes :
+    (vids vt (#[i0] ++ Array.replicate 21 i0 ++ Array.replicate 8 d0) true,
+      vids (.mk intQ (List.replicate 22 intQ ++ [dblQ]) true true) (Array.replicate 22 i0 ++ #[d0]) true,
+      vids (.mk intQ (List.replicate 22 intQ) true true) (Array.replicate 22 i0 ++ #[d0]) true) =
+    ([], ["slice.call"], []) := by
+  decide +kernel
+
+/-- `CType.vmSlice?` (the variably modified view) keeps the `, ...` as
+`CType.slice?` does (fn-ptr F3d). -/
+theorem fnptr_va_vm :
+    CType.vmSlice? (fnPtrQ (.mk intQ [intQ] true true)).ty =
+        some (.ptr (.fn (.int .int) (.cons (.int .int) .va))) ∧
+      CType.vmSlice? (fnPtrQ (fnTy [intQ])).ty = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) := by
+  decide +kernel
+
 /-- The message of a trailing-argument bound through a pointer names the
 pointer, not a function. -/
 theorem fnptr_callee_va_msg :
     ((checkCallee (at_ "t.c") (fnPtrE (.mk intQ [intQ] true true)) (.mk intQ [intQ] true true)
         (Array.replicate 23 i0)).rejections.toList.map (·.message)) =
-      ["a call of a pointer to a variadic function passes 23 arguments of class INTEGER; the slice passes at most 22"] := by
+      ["a call of a pointer to a variadic function passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at most 22"] := by
   decide +kernel
 
 /-- A pointer to a variadic function type is a type of the slice distinct
@@ -3960,8 +3980,8 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "int f(int, long double); int (*g(void))(int) { return (int (*)(int))f; }" "no C17 conversion" == some false
 -- Members of function pointer types outside the slice, of either kind,
 -- beside one of a two-dimensional array of them of the slice (`Ty.arr`).
-#guard ids? "struct S { int (*v)(int, ...); int (*(*u)[])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
-#guard ids? "struct S { int (*v)(int, ...); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
+#guard ids? "struct S { int (*v)(int, long double); int (*(*u)[])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
+#guard ids? "struct S { int (*v)(int, long double); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
 #guard ids? "struct S { int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->u[1][0](s->n); }" == some []
 -- The address of a function-pointer member, and a call through it.
 #guard ids? "typedef int (*F)(int); struct S { F f; }; int g(int x) { return x; } int h(void) { struct S s = {0}; s.f = g; F *p = &s.f; return (*p)(1); }" == some []
@@ -4220,7 +4240,7 @@ constant (`nullToPointer`, C17 6.3.2.3p3). -/
 #guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return ((const void *)0) == fp; }").map
   (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
 -- An identity cast of a refused function pointer type keeps its reason.
-#guard (msgs? "typedef int (*V)(int, ...); V p; void g(void) { (void)(V)p; }").map
+#guard (msgs? "typedef int (*V)(int, long double); V p; void g(void) { (void)(V)p; }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
 -- An identity cast of a slice function pointer type, which #808 left
 -- refused, as fn-ptr F3b-i (#782) does: its message names the later
@@ -4228,7 +4248,7 @@ constant (`nullToPointer`, C17 6.3.2.3p3). -/
 #guard (msgs? "typedef int (*F)(int); static int f(int x) { return x; } F p; int main(void) { p = (F)f; return p(0); }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function) is outside the slice (#808 admits the identity casts of object pointers only) until a later stage of fn-ptr F3b (#712)")) == some true
 -- Up to typedef spelling (C17 6.7.8p3), as the frontend classifies it.
-#guard (msgs? "typedef int T; typedef int (*V)(T, ...); typedef int (*W)(int, ...); V p; void g(void) { (void)(W)p; }").map
+#guard (msgs? "typedef int T; typedef int (*V)(T, long double); typedef int (*W)(int, long double); V p; void g(void) { (void)(W)p; }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
 -- A pointer to a qualified function type says so (C17 6.7.3p9), not
 -- that its function type is the slice's.
@@ -4241,7 +4261,7 @@ constant (`nullToPointer`, C17 6.3.2.3p3). -/
 /-! A refused type does not hide its operation's reason (`refusedOpWhy`,
 `checkNoVoidArith` on the raw type), and every signature type at fault is
 named (`fnPtrTyMsg`). -/
-#guard (msgs? "int (*p)(int, ...); int main(void) { (void)(p + 1); p++; return 0; }").map
+#guard (msgs? "int (*p)(int, long double); int main(void) { (void)(p + 1); p++; return 0; }").map
   (fun ms => (ms.filter (holds · "arithmetic on a pointer to a function (a GNU extension)")).length == 2) == some true
 -- And on a pointer of an admitted function-pointer type (`Ty.fn`), each
 -- form refused alone (C17 6.5.6p2-3, 6.5.16.2p1 ask an object pointer;
@@ -4311,7 +4331,7 @@ initialised, assigned, compared, as a conditional's arm and cast;
 -- At file scope, and to a function pointer type refused for another
 -- reason (`refusedOpWhy`), the same diagnostic.
 #guard ["typedef int (*F)(int); static F p = (void *)(void *)0; int main(void) { return p != 0; }",
-    "typedef int (*V)(int, ...); int main(void) { V p = (void *)(void *)0; return p != 0; }"].all
+    "typedef int (*V)(int, long double); int main(void) { V p = (void *)(void *)0; return p != 0; }"].all
   fun src => (msgs? src).map
     (fun ms => ms.any (fun m => holds m "between a pointer to a function and a pointer to an object or to void" && holds m "J.5.7")) == some true
 #guard ["F p = (void *)0;", "F p = 0;", "F p = f; if (p == (void *)0) return 1;", "F p = c ? f : (void *)0;",

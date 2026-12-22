@@ -3,18 +3,29 @@
    arguments after the default argument promotions; psABI §3.2.3, §3.5.7:
    %al the number of vector registers used), to foreign functions
    compiled by gcc that read their trailing arguments with va_arg
-   (accept-env/fnptr-va-env.c), Quake's host_cmd.c shape: a pointer
-   `print` chosen at run time between two printers and called with a
-   format and its values. The calls pass INTEGER arguments past the six
-   registers (on the stack), `double`s up to the eight vector registers
-   (the slice's bound on SSE arguments, Slice.maxSseArgs), a `float`
-   and a `char` promoted (6.5.2.2p6), and pointers. Each value is
-   weighted by its position, so a lost or misplaced one changes the
-   output. */
+   (accept-env/fnptr-va-env.c). What it shares with Quake's host_cmd.c
+   (`void (*print)(char *fmt, ...)`, set to one of two printers and
+   called): a pointer to a variadic function chosen at run time, called
+   with a format and its values, and a `void` one. The pointers are
+   received from the foreign side; the unit also calls each target
+   directly, so the linked model has its block (a foreign function the
+   units do not refer to has none, docs/C-SEMANTICS.md c17-151). The
+   calls pass INTEGER arguments past the six registers (on the stack),
+   `double`s up to the eight vector registers (the slice's bound on SSE
+   arguments, Slice.maxSseArgs), a `float` and a `char` promoted
+   (6.5.2.2p6), and pointers. Each value of a call is weighted by its
+   position and the values of a call differ, so a lost value or two
+   swapped ones change the output. */
 int putchar(int c);
 
 long (*gpick(int i))(const char *, ...);
 long (*ggetmix(void))(double, const char *, ...);
+void (*ggetlog(void))(const char *, ...);
+long gsumA(const char *fmt, ...);
+long gsumB(const char *fmt, ...);
+long gmix(double x, const char *fmt, ...);
+void glog(const char *fmt, ...);
+long glogged(void);
 
 static void put(long v) {
   char b[24];
@@ -43,13 +54,27 @@ int main(void) {
     put(print("idlp", 3, 2.5, 7L, "z"));
     put(print("iiiiiiii", 1, 2, 3, 4, 5, 6, 7, 8));
     put(print("dddddddd", 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0) % 1000003);
-    put(print("didi", f, (int)c, 0.125, c) % 1000003);
+    put(print("didi", f, 3, 0.125, c) % 1000003);
     put(print(""));
+    /* 22 INTEGER (the format and 21 ints) and 8 SSE arguments, 30 in
+       all: the bounds are per class (Slice.checkVaArgs). */
+    put(print("iiiiiiiiiiiiiiiiiiiiidddddddd", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+              19, 20, 21, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0) % 1000003);
   }
   o.print = gpick(0);
   o.tag = 4;
   put(o.print("i", o.tag) + run(o.print, 5) + run(gpick(1), 2));
   put(mix(1.5, "ddddddd", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0) % 1000003);
   put(mix(0.5, "liilii", 9L, 8, 7, 6L, 5, 4));
+  {
+    void (*log)(const char *, ...) = ggetlog();
+    log("il", 6, 5L);
+    log("d", 0.25);
+    put(glogged());
+  }
+  /* The direct calls that give the targets their blocks. */
+  put(gsumA("i", 1) + gsumB("i", 1) + gmix(1.0, "") );
+  glog("");
+  put(glogged());
   return 0;
 }

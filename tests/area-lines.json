@@ -2250,7 +2250,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "a73bef33a2a4bbaaaac9af0fda50198f2630bc14bd6f988ee51529e0e8f2c7d0",
+  "digest": "d63ef022e071a441c743df5559a15d09cc8b7a26a9ed01c374597b68fc8cecd3",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2652,7 +2652,8 @@
    "# builtin's site, not only by the file's slice.expr: va-copy-env.c's",
    "# va_copy (line 13, beside its va_end on line 14), and va-end-bytes.c's",
    "for c in \"va-copy-env.c|13 14\" \"va-end-bytes.c|23 24\"; do",
-   "# fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and"
+   "# fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and",
+   "# return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

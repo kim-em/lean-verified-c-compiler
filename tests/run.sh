@@ -5425,9 +5425,9 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # 1a): it is refused at its va_start, line 9, and not at the definition,
 # line 7. From the loop's run.
 for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has type 'long double', outside the slice" \
-         "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice passes at most 8, all in registers" \
+         "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments counted as of class SSE (its float and double ones); the slice passes at most 8, all in registers" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
+         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at most 22" \
          "variadic:9:slice.expr:the varargs builtins are outside the slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
@@ -5443,7 +5443,7 @@ else fail "intake: variadic.c: a refusal at the definition, line 7: $(grep -F --
 # '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
 # function type outside the slice, Slice.checkFunType and the parameter
 # object's check): each is asserted at its own line, or, for fnptr-sig-ldouble's
-# two at line 9, by its own message fragment (the signature check's and
+# two at line 10, by its own message fragment (the signature check's and
 # the parameter object's), so that dropping either one fails. From the
 # loop's run.
 dc="'&*' of an operand that may be a function call's result"
@@ -5512,20 +5512,20 @@ if "$cc" "$lu/twin-plain-a.c" "$lu/twin-plain-b.c" -o "$tx/plain" 2>"$tx/plain.e
   pass "link check: twins no function type names link (twin-plain-a.c, twin-plain-b.c print 3)"
 else fail "link check: twin-plain-a.c with twin-plain-b.c: $(head -3 "$tx/plain.err")"; fi
 # A use of a member of a function pointer type outside the slice (a
-# pointer to a variadic function type) is refused by type at the node
+# pointer to a function type with a `long double` parameter; a variadic
+# one until fn-ptr F3d) is refused by type at the node
 # using it (F3b-i settled item 21), with the reason the tracker routes to
 # fn-ptr (scripts/tracker/unblockers.toml): each fixture's node and
 # line. From the loop's run.
-vr="a pointer to a function type: it points to a variadic function type"
 for t in "fnptr-member:11:the lvalue conversion has type" "fnptr-member-addr:9:'&' has type" \
          "fnptr-member-assign:7:an assignment has type" "fnptr-member-call:8:the called pointer has type" \
          "fnptr-member-init-auto:9:the lvalue conversion has type" "fnptr-member-init-nested:9:the function-to-pointer decay has type" \
          "fnptr-member-arr:11:the function-to-pointer decay has type"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}; e="$out/reject-$n.c.err"
   f="$root/tests/intake/reject/$n.c"
-  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "[slice.type]" | grep -F -- "$msg" | has -F -- "points to a variadic function type"; then
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "[slice.type]" | grep -F -- "$msg" | has -F -- "its parameter 2 has type 'long double'"; then
     pass "intake: $n.c is refused by type at line $ln: $msg ... (slice.type)"
-  else fail "intake: $n.c: expected at line $ln: $msg ... points to a variadic function type [slice.type]; got: $(head -3 "$e" 2>/dev/null)"; fi
+  else fail "intake: $n.c: expected at line $ln: $msg ... its parameter 2 has type 'long double' [slice.type]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 # main declared _Noreturn (C17 6.7.4p4): refused by its own message, at
 # the definition, from the loop's run; and with GNU's noreturn attribute,
