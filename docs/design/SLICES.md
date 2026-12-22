@@ -101,7 +101,8 @@ model*).
   `defaultArgPromotion` between integer types (`Slice.checkConv`, with
   the same meaning, `convInt`), which the frontend makes for the
   arguments of a call without a prototype (in the slice for a
-  definition of the unit: *Functions without a prototype*, below) and the
+  definition of the unit, and without arguments through a declaration
+  `T f();`: *Functions without a prototype*, below) and the
   trailing arguments of a variadic call (6.5.2.2p6, p7; in the slice
   since *Calls of variadic functions*, below).
 * Arithmetic, comparisons, compound assignment and `++`/`--` are in the
@@ -1574,8 +1575,11 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   decay has (6.5.3.2p3, 6.3.2.1p4), and `&*fp`, which is `fp` (6.5.3.2p3:
   `&` and `*` cancel, so `&*z` of a null `z` is `z`; the model evaluates
   the `*` rather than cancel it, which gives the same value for a pointer,
-  but no step for one whose load gives `mixed`, `Mem.Decode.fnIndet`, where C17's
-  `(void)&*p` is `(void)p`: docs/C-SEMANTICS.md, c17-155, #839; and
+  but no step for a `mixed` value, `Mem.Decode.fnIndet`, where C17's
+  `(void)&*p` is `(void)p`; since #839 the lvalue read of a pointer with
+  a `.undef` byte picks it, except in a block the model marks
+  `register`-like (`Block.regLike`; docs/C-SEMANTICS.md, c17-155, c17-146
+  for how that approximates C17 6.3.2.1p2); and
   `&*` of a call, or of a comma or conditional whose value may be one's,
   is refused, `slice.expr`, whatever the pointer type, an object
   pointer's included (`Slice.derefCallCheck`), since a call reaching its
@@ -1738,7 +1742,9 @@ linkage (static ones since PR B, external ones since the definitions PR
 that followed), and a call through a type without a prototype when it is a
 direct call of such a definition, the function's type (merged over its
 declarations) having no prototype (`Slice.checkFunction`,
-`Slice.unprotoCallOk`, `slice.call`). The call must pass as many
+`Slice.unprotoCallOk`, `slice.call`), or a call with no argument
+through a declaration `T f();` of a function the unit does not define
+(below). A call of a definition in the caller's unit must pass as many
 arguments as the definition has parameters, each of a type (after the
 default argument promotions, which the frontend applies) compatible with
 its parameter's declared type (`C.funCompat` of the call's type,
@@ -1757,7 +1763,8 @@ and `powkr.c` compile.
 
 Another unit, or the environment, may call an external definition
 without a prototype. Another unit of the program calls it through a
-prototype (a declaration without one is refused, below), which converts
+prototype, or with no argument through `T f();` (below; with
+arguments, a declaration without a prototype is refused), the prototype converting
 the arguments to its parameter types (6.5.2.2p7). C checks the call
 against the definition: the converted arguments must agree with the
 parameters' passed types, without the exceptions of 6.5.2.2p6, which
@@ -1766,7 +1773,11 @@ and the link checks every prototype of the symbol against the promoted
 parameter types (6.7.6.3p15, 6.2.7p2; `C.Linked.WF.knrProto`, the
 driver's link check). The call is lowered at the prototype's signature
 and the definition at its parameters' declared types, which C's check
-makes the same signature (`Proof.Lower.call_sig_old`). The environment
+makes the same signature (`Proof.Lower.call_sig_old`). A call with no
+argument through `T f();` converts nothing (no prototype, 6.5.2.2p7
+does not apply); C's `ArgsOK` asks the definition for no parameter
+(6.5.2.2p6), the call is lowered at `T (void)`, and so is the
+definition (`Proof.Lower.call_sig_noArg`). The environment
 calls in at the parameters' passed types (`C.Step.callIn`, `InArgs`),
 the declared ones in the slice. `tests/fixtures/knr-proto` calls a K&R
 definition and one with an empty list from another unit, and
@@ -1775,15 +1786,56 @@ f(int);` against `int f() { ... }`, `int g(long);` against a K&R `int`
 parameter). `int main() { ... }` and a K&R `main(argc, argv)` are taken
 (`tests/intake/accept/main-empty.c`, `accept-libc/main-knr.c`).
 
+A declaration without a prototype of a function the unit does not
+define is admitted when its result is `void` or a scalar the
+signature checks take that is not a pointer: a supported integer type,
+`float` or `double` (`Slice.unprotoDeclOk`, `checkFunType`; `void ping();
+int get(); double half();`), and a direct call through it when it passes
+no argument (`Slice.unprotoCallOk`). For a definition, in another unit
+or the environment, compatible with the declaration (6.7.6.3p15, 6.2.7p2;
+otherwise the call is undefined by 6.5.2.2p9), C17 6.5.2.2p6 defines that
+call exactly when the definition has no parameter and no ellipsis, which
+C checks (`C.ArgsOK`, `C.ExtTypeOK`): another
+unit's `int f(int x) { ... }` is compatible with `int f()` (6.7.6.3p15),
+so the units link, and the call has no `CallStep.internal` and is
+undefined (`Step.callUB`); a variadic `int f(int x, ...)` is not
+compatible, and the units do not link (`SemTestsCompat.compat_unproto_noarg`,
+`DriverTests.link_compat_c17`). The call is
+lowered at `T (void)`, the signature of its call type, and the
+declaration as a variadic one with no fixed parameter
+(`Lower.declVariadic`), which fixes only the result, so another unit's
+prototype `T (void)` and the image check's contract (`ImageCheck.protosOf`,
+arity 0) agree with it. An evaluated expression that keeps the
+function's address, a pointer to its type without a prototype, is
+refused by the pointer-type checks (`slice.type`, `unproto-addr.c` and,
+through unary `&`, `unproto-addr-amp.c`). A program in which one unit
+calls an external `f` through `int f();` and another through `int
+f(int)`, the environment defining `f` as `int f(int x)`, gets two
+contracts and the image check refuses it, a completeness limit: C17
+defines that program as long as the call through `int f();` never runs
+(the prototyped call is defined, and the two declarations are
+compatible with the definition, 6.7.6.3p15, 6.2.7p2). Tests: `tests/intake/accept/unproto-noarg.c`
+(with its environment unit, run against gcc),
+`IntakeTests.unproto_decl_result_checked` and
+`ImageTests.protos_sse_checked`.
+
 Refused, with their C17 status:
 
 * a function without a prototype that the unit uses and does not
-  define: external (another unit or the environment defines it, and the
-  slice lowers such a call by a prototype; an unused declaration,
+  define, beyond the declarations above: external
+  (another unit or the environment defines it; an unused declaration,
   `int unused();`, skips this intake prototype check, though it still
   takes part in the link's compatibility check when its symbol is in
-  the program, C17 6.2.7p2): defined by C17, a slice restriction
-  (`unproto.c`; issue #1153 for calls through such a declaration);
+  the program, C17 6.2.7p2), whose result is a pointer, a structure or
+  a union, or which is called with arguments: defined by C17 when the
+  definition is compatible (6.7.6.3p15) and the promoted arguments
+  match its parameters (6.5.2.2p6: the declared parameter types of a
+  prototyped definition, the promoted ones of an old-style one, which
+  also admits its two exceptions, as `f(1u)` for an `int x` whose value
+  `1` both types represent; below), a slice restriction
+  (`unproto-ptr-result.c`, `char *name();`; `unproto.c`, `f(1)` through
+  `int f();`; issue #1153 for calls with arguments through such a
+  declaration);
   static: not C17 (6.9p3, a constraint: the unit must define an
   internal-linkage identifier it uses), refused by `checkStaticDecl`
   too;
@@ -1792,7 +1844,15 @@ Refused, with their C17 status:
   when the promoted arguments are compatible with the parameters
   (6.5.2.2p6, the definition's type including a prototype, so neither
   exception applies; `f(1L)` is undefined), refused either way, a slice
-  restriction (`knr-later-proto.c`);
+  restriction (`knr-later-proto.c`); so is a call with no argument
+  through `int f();` of a function the unit only declares, whose entry
+  the frontend merges with a prototype declared elsewhere: later
+  (`int f(void);` after the call, `unproto-later-proto.c`; 6.2.7p4 gives
+  the composite type at that declaration, the call seeing `int f()`) or
+  in a disjoint block (`extern int f(void);` in another function, out of
+  the call's scope, 6.2.1p4). With a compatible definition C17 defines
+  the call; the slice refuses it on the merged entry, a completeness
+  limit;
 * a parameter the promotions change (`static int f(x) char x; { ... }`,
   `short`, `float`): a call whose promoted argument matches the
   promoted parameter type (`f(3)` for a `char` or `short` parameter,
