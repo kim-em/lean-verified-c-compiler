@@ -222,9 +222,11 @@ structure Sig where
 chunk (`Mem.Load`); `char`, a read that may pick an indeterminate byte
 (`Mem.LoadV`): a read through a character type, which the IR type alone
 does not tell apart from a `_Bool`'s, or at a wide chunk (an integer
-type wider than a byte, `float`, `double`, `Chunk.wide`), which the
+type wider than a byte, `float`, `double`, an object pointer since
+#839, `Chunk.wide`), which the
 IR type alone does not tell apart from a plain read at its chunk; `fnPtr`, a read of a pointer
-to a function type, at `fnChunk` of its chunk, which is C's
+to a function type, at `fnChunk` of its chunk (a `Mem.LoadV`, which
+picks first since #839), which is C's
 function-pointer chunk for the IR type `ptr` and its own chunk for any
 other type (`Chunk.fnPtr`: a
 whole pointer's bytes read as that pointer, `Mem.Decode.fnWhole`; other

@@ -84,8 +84,11 @@ indeterminate byte of an object that is not `register`-like picked
 pointer (`Mem.Decode.fnWhole`); other bytes that spell an integer once
 their fragments are revealed as the function exposed at that address if
 there is one, else the bare address (`Mem.Decode.fnInts`); and bytes
-that still spell none as `.mixed` (`Mem.Decode.fnIndet`). At another
-chunk (no lowered `load` makes one) it is `Mem.Load` at `fnChunk c`. -/
+that still spell none as `.mixed` (`Mem.Decode.fnIndet`). The split is
+by the effective chunk `fnChunk c`: `Mem.LoadV` at `Chunk.fnPtr` (for `c`
+either pointer chunk), `Mem.Load` at any other (no lowered `load` makes
+one). A pick writes an integer byte, so its completed bytes are no whole
+pointer's and decode by `fnInts`, never `fnWhole`. -/
 def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
   | .char => Mem.LoadV
   | .plain => Mem.Load

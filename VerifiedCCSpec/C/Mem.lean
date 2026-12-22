@@ -260,7 +260,8 @@ pointer to an object type (`.ptr`) and one to a function type
 a pointer value, the model's policy (docs/C-SEMANTICS.md, *Pointer
 representations* under `c17-147`: the x86-64 psABI's pointer is an
 eight-byte word, and GCC documents no trap representation of a pointer
-type); the value a completed pattern
+type; that none traps, non-canonical words included, is the policy
+itself, not a guarantee of either); the value a completed pattern
 represents is its decode's (`Decode.ptrInts`, `Decode.fnInts`: the
 integer-to-pointer conversion of the address it spells, nothing
 exposed). `_Bool` (a byte other than 0 or 1 is a non-value

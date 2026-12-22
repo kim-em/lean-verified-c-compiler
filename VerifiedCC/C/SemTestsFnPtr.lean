@@ -304,7 +304,8 @@ def iBytes : List AByte := .undef :: (List.range 7).map (fun i => (.frag (.addr 
 theorem iBytes_encode : (Mem.encode .fnPtr (.ptr (.addr 0))).map (fun bs => .undef :: bs.tail) = some iBytes := by
   decide
 
-/-- **They load as `mixed`** (`Mem.Decode.fnIndet`): the null pointer's
+/-- **They decode as `mixed`** (`Mem.Decode.fnIndet`; the raw decode,
+which a `register`-like block's read still gives): the null pointer's
 fragments revealed (an address, nothing to reveal), and no integer for
 the indeterminate byte. -/
 theorem indet_load : Mem.Decode wMem .fnPtr iBytes wMem (.mixed (iBytes.map wMem.intAByte)) := by
@@ -341,7 +342,8 @@ theorem indet_eq_no_step {X : Ctx} {a b : Ast.Expr} {fe : Bool} {ty : QualType} 
 /-- **Nor `*p` in `(void)&*p`** (fn-ptr F3b-i admits `&*p`): the
 dereference needs a pointer (`Red.deref`), where C17 6.5.3.2p3 cancels
 `&` and `*`, so that `(void)&*p` is `(void)p`, which discards the value
-(c17-155; #839's choice rule must cover the cancellation). -/
+(c17-155: a control for a `mixed` value; since #839 the lvalue read of
+these bytes picks, so `&*p` meets a pointer). -/
 theorem indet_addr_deref_no_step {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {f : Footprint} {m : Mem} :
     ¬ ∃ r m', Red X (.op (.deref e sb) ty [.val (.mixed (iBytes.map wMem.intAByte)) f]) m r m' := by
   rintro ⟨r, m', h⟩
@@ -475,7 +477,9 @@ function-pointer parameters, results and variadic arguments): the
 type, so neither has a call of a foreign function (`ToAbiList`, a
 fixed or an unread variadic argument, `sink(1, p)`) nor a return to the
 environment (`ToAbiRet`). C17 passes the unspecified value, possibly the
-null pointer the bytes held (6.5.2.2p4, 6.8.6.4p3). #839 flips them. -/
+null pointer the bytes held (6.5.2.2p4, 6.8.6.4p3). These are controls
+for a `mixed` value: since #839 the lvalue read of the bytes picks and
+gives a pointer (SemTestsPtrIndet's `fn_loadV_null`). -/
 
 /-- **Not passable** (`Passable`: an indeterminate value): an internal
 call's argument or a return into the units. -/

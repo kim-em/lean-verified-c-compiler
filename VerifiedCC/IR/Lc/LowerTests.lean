@@ -2311,7 +2311,8 @@ pointer to a function is marked in the signature (`Sig.fnParams`,
 #guard bodyTagsAny "int *g(int **q) { return *q; }" "g" =
   ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr char", "ret value", "end"]
 -- Only the immediate pointee counts (C17 6.7.6.1): a pointer to a pointer
--- to a function is read plain, the pointer it points to marked.
+-- to a function is read as an object pointer (`char`, since #839), the
+-- pointer it points to marked `fnptr`.
 #guard bodyTagsAny "typedef int (*FP)(void); FP g(FP *p) { return *p; }" "g" =
   ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr fnptr", "ret value", "end"]
 

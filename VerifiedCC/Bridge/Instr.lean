@@ -296,8 +296,9 @@ theorem fillUndef_getElem {bs : List AByte} {xs : List (BitVec 8)} (hl : xs.leng
 (`Chunk.wide`: since #839 the pointer chunks too): a read of bytes of an
 object that is not `register`-like, one of which at least is
 indeterminate, picks the flat bytes for them, which keeps the memories
-related, and then reads the bytes (`Mem.Load` from the memory with the
-pick made, `m₂`), which spell the flat word. -/
+related, and then reads the bytes, which spell the flat word. The
+proof makes the returned `Mem.Load` from the memory with the pick made
+(`m₂`); the statement leaves `m₂` unrelated to the `LoadV`'s pick. -/
 theorem MemInv.loadV_wide_gen (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId}
     {off : Nat} {m₁ : Mem} {v₁ : Val} {ws : List (BitVec 8)} (hp : PtrTgt ta m p tt)
     (hL₁ : Mem.Load m c al p b off m₁ v₁) (hread : readBytes f tt c.size = some ws)
@@ -354,7 +355,8 @@ theorem MemInv.loadV_wide_gen (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .boo
 reads the bytes at the pointer's target address, and the source can make
 it with a value related to the word they spell, the value being a
 `Mem.Load`'s (from `m`, or, after a pick, from the memory with the
-flat bytes picked, `MemInv.loadV_wide_gen`). -/
+flat bytes picked, `MemInv.loadV_wide_gen`; the statement does not
+relate `m₂` to the pick). -/
 theorem MemInv.loadV_nonchar (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) (hc1 : ∀ s, c ≠ .int 1 s)
     {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId} {off : Nat} {m₀ : Mem} {v₀ : Val} (hp : PtrTgt ta m p tt)
     (hL : Mem.LoadV m c al p b off m₀ v₀) :

@@ -21,21 +21,22 @@ where 6.5.9p6 defines the comparison (docs/C-SEMANTICS.md, `c17-155`,
 * since #839 the lvalue read picks (`Mem.LoadV.wide`: `Chunk.ptr` and
   `Chunk.fnPtr` are wide, the model's policy that every 64-bit pattern
   is a pointer value): `loadV_not_mixed`, at either pointer chunk, no
-  read gives `mixed`; `loadV_addr`, every completion reads the bare
-  address its bytes spell; `loadV_null` and `loadV_one`, the completions
+  read gives `mixed`; `loadV_addr`, every completion reads a bare
+  address (no object has one in this fixture); `loadV_null`,
+  `fn_loadV_null` and `loadV_one`, the completions
   that read the null pointer and the address 1 (the kept bytes keeping
   their value whatever is picked for them). `regLike_loadV_mixed` is
-  the control: in a `register`-like block the read does not pick and
-  gives `mixed`;
+  the control, with `regLike_loadV_only_mixed`: in a block marked
+  `register`-like the read does not pick and gives `mixed` only;
 * `ambA_read`, `ambA_reread`, `ambA_copy`: where the completion spells an
   address two exposed objects share, the read converts it to an
   ambiguous pointer with a fresh id; a reread converts again with
   another, and a typed copy keeps the id;
-* the uses C17 defines then step: `addr_eq_null_steps` (`q == 0` and
-  `q != 0`, for every completion, `1` for the null pointer's and `0` for
-  any other), `addr_truth` (`if (q)`, `!q`, `(_Bool)q`) and
-  `addr_passable` (an internal call's argument, a return into the
-  units);
+* the uses C17 defines then have what they need: `addr_eq_null_steps`
+  (`q == 0` steps for every completion, to `1` for the null pointer's and
+  `0` for any other; `q != 0` to the opposite), `addr_truth` (the truth
+  value `if (q)` and `!q` use) and `addr_passable` (`Passable`, which an
+  internal call's argument and a return into the units need);
 * the uses of a `mixed` value still have no step, now controls for a
   read that does not pick: `indet_eq_no_step`, `indet_truth`,
   `indet_toBool`, `indet_addr_deref_no_step`, `indet_ptr_conv_no_step`,
@@ -264,6 +265,39 @@ theorem loadV_null : qMem.LoadV .ptr 1 (.blk 0 0 .whole) 0 0 qMem0.bumpAmb (.ptr
     · have : BitVec.ofNat 64 (natOfBytes (List.replicate 8 (0 : BitVec 8))) = 0 := by decide
       rw [this]; exact .none qMem0_noCand
 
+/-- **And at the function pointer chunk** (`Mem.Decode.fnInts`,
+`Mem.IntToFunPtr.none`: no function is at address 0): `F p = 0;` with
+the same bytes reads the null pointer, so `p == 0` can compare equal
+(6.3.2.3p3-4, 6.5.9p6). -/
+theorem fn_loadV_null : qMem.LoadV .fnPtr 1 (.blk 0 0 .whole) 0 0 qMem0 (.ptr (.addr 0)) := by
+  refine .wide (m₁ := qMem) (v₁ := qVal qMem) (xs := List.replicate 8 0) rfl
+    (.mk (.blk (blk := qBlk) rfl rfl rfl (by decide) fun _ _ => Nat.mod_one _) rfl ?_) rfl
+    (.mk rfl rfl rfl ⟨0, by decide, rfl⟩) ?_
+  · show Mem.Decode qMem .fnPtr (Mem.getBytes qBlk 0 8) qMem (qVal qMem)
+    rw [qBlk_bytes]
+    refine Mem.Decode.fnIndet qBytes_not_whole ?_ (qBytes_no_ints qMem)
+    have hl : Mem.LivePtr qMem (qMem.norm (.addr 0)) := trivial
+    have hr : Mem.RevealPtr qMem (qMem.norm (.addr 0)) qMem := .addr
+    simp only [qBytes, List.range, List.range.loop, List.map]
+    exact .other (by intro p i h; cases h) <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <|
+      .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr .nil
+  · refine .mk (blk := Mem.setBytes qBlk 0 (Mem.fillUndef (Mem.getBytes qBlk 0 8) (List.replicate 8 0)))
+      (.blk (blk := Mem.setBytes qBlk 0 (Mem.fillUndef (Mem.getBytes qBlk 0 8) (List.replicate 8 0)))
+      (by simp [Mem.update]) rfl rfl (by simp [Mem.setBytes, qBlk, Chunk.size]) fun _ _ => Nat.mod_one _)
+      (by simp [Mem.update]) ?_
+    show Mem.Decode qMem0 .fnPtr (Mem.getBytes (Mem.setBytes qBlk 0 (Mem.fillUndef (Mem.getBytes qBlk 0 8) (List.replicate 8 0))) 0 8) qMem0 (.ptr (.addr 0))
+    rw [qBlk_bytes, qBlk_set_bytes _ (by rw [show List.replicate 8 (0 : BitVec 8) = 0 :: List.replicate 7 0 from rfl, fill_qBytes rfl]; rfl)]
+    refine Mem.Decode.fnInts (ints := List.replicate 8 0) (by decide) qMem0_reveal ?_ ?_
+    · rw [show List.replicate 8 (0 : BitVec 8) = 0 :: List.replicate 7 0 from rfl, fill_qBytes rfl]
+      simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.ptrAddr, List.range, List.range.loop, bytesOfInt]
+    · have : BitVec.ofNat 64 (natOfBytes (List.replicate 8 (0 : BitVec 8))) = 0 := by decide
+      rw [this]
+      refine .none fun b ⟨blk, hb, _, ho, _⟩ => ?_
+      simp only [qMem0, Mem.update] at hb
+      split at hb
+      · cases hb; simp [Mem.setBytes, qBlk, Block.isObject] at ho
+      · simp_all [qMem]
+
 /-- A reveal of bytes whose fragments are all of bare addresses changes
 nothing (`Mem.RevealPtr.addr`; such a fragment is always live). -/
 theorem revealFrags_addrs {m m' : Mem} {bs : List AByte}
@@ -297,10 +331,9 @@ theorem qSet_noCand (bs : List AByte) (v : Nat) :
   · simp_all [qMem]
 
 /-- **Every completion reads a pointer**: whichever byte the read picks,
-the lvalue conversion of `q` (`Mem.LoadV` at `Chunk.ptr`) gives the bare
-address the completed bytes spell (`Mem.Decode.ptrInts`,
-`Mem.IntToPtr.none`: no object has an address in `qMem`), never `mixed`
-or `.undef`. With `loadV_null` and `loadV_one` below, the address
+the lvalue conversion of `q` (`Mem.LoadV` at `Chunk.ptr`) gives a bare
+address (`Mem.Decode.ptrInts`, `Mem.IntToPtr.none`: no object has an
+address in `qMem`), never `mixed` or `.undef`. With `loadV_null` and `loadV_one` below, the address
 depends on the completion, as the unspecified value does in C17
 (3.19.3). -/
 theorem loadV_addr {al b off : Nat} {m' : Mem} {v : Val}
@@ -482,9 +515,9 @@ theorem addr_truth (m : Mem) (a : BitVec 64) : truth m (.ptr (.addr a)) = some (
 argument, a return into the units. -/
 theorem addr_passable (m : Mem) (a : BitVec 64) : Passable m (.ptr (.addr a)) := trivial
 
-/-- **The `register` control**: in a block that is `register`-like (no
-address taken, 6.3.2.1p2) the read does not pick, and gives `mixed`, as
-before #839. -/
+/-- **The `register` control**: in a block marked `register`-like
+(`Block.regLike`, which the source classification `regLikeIn` sets; C17
+6.3.2.1p2) the read does not pick, and gives `mixed`, as before #839. -/
 def qBlkR : Block := { qBlk with regLike := true }
 
 def qMemR : Mem := { qMem with blocks := fun b => if b = 0 then some qBlkR else none }
@@ -496,6 +529,29 @@ theorem regLike_loadV_mixed : qMemR.LoadV .ptr 1 (.blk 0 0 .whole) 0 0 qMemR (.m
   show Mem.Decode qMemR .ptr (Mem.getBytes qBlkR 0 8) qMemR _
   have : Mem.getBytes qBlkR 0 8 = qBytes := qBlk_bytes
   rw [this]; exact indet_load qMemR
+
+theorem qMemR_holds : HoldsQ qMemR (.blk 0 0 .whole) := by
+  intro al b off blk hr hb
+  cases hr with
+  | blk hb' _ _ _ _ =>
+    simp only [qMemR] at hb; cases hb
+    simp [Mem.getBytes, qBlkR, qBlk, qBytes, List.range, List.range.loop]
+
+/-- **And it gives `mixed` only**, at either pointer chunk: no read of the
+`register`-like block picks (`Mem.PickAt` needs `regLike = false`) or
+gives a determinate value. -/
+theorem regLike_loadV_only_mixed {c : Chunk} (hc : c = .ptr ∨ c = .fnPtr) {al b off : Nat} {m' : Mem} {v : Val}
+    (h : qMemR.LoadV c al (.blk 0 0 .whole) b off m' v) : ∃ bs, v = .mixed bs := by
+  cases h with
+  | char => rcases hc with h | h <;> cases h
+  | wide _ _ _ hpk _ =>
+    cases hpk with
+    | mk hb _ hr _ =>
+      simp only [qMemR] at hb
+      split at hb
+      · cases hb; cases hr
+      · cases hb
+  | other _ hl _ => exact load_only_mixed hc qMemR_holds hl
 
 /-- **`q == 0` on it has no step** (nor `q != 0`), where C17 compares the
 null pointer the copy may have left (6.5.9p6). -/
