@@ -305,7 +305,7 @@ abbrev iP (T : Target) : PendStore := incPend S.bx S.n (S.wI T)
 /-- The assignment's pending store. -/
 abbrev aP : PendStore := asgLPend S.bo S.off S.bs
 /-- The object assigned. -/
-abbrev q : Ptr := .blk S.bo S.off
+abbrev q : Ptr := .blk S.bo S.off .whole
 /-- The memory after `I`'s store. -/
 abbrev mS (T : Target) (m : Mem) : Mem := storeMem m S.bx S.n (S.wI T)
 
@@ -314,8 +314,8 @@ end IAS
 /-- **The premises of `*(O + I) = R`** (module documentation). -/
 structure IAS.OK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
   inc : Inc ⟨L, a⟩ m S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl
-  ptr : ptrVal ⟨L, a⟩ m S.O = some (.blk S.bo S.o0)
-  add : addPtr m (.blk S.bo S.o0) ((if S.sub then -S.vI L.target else S.vI L.target) * S.sz) = some S.q
+  ptr : ptrVal ⟨L, a⟩ m S.O = some (.blk S.bo S.o0 .whole)
+  add : addPtr m (.blk S.bo S.o0 .whole) ((if S.sub then -S.vI L.target else S.vI L.target) * S.sz) = some S.q
   ne : S.bo ≠ S.bx
   vol : volFree ⟨L, a⟩ S.Lx = true
   acc : accessOf L.target (L.enums a.unit) S.tL = some (S.c, S.alA)
@@ -539,7 +539,7 @@ variable {L : Linked} {a : Act} {m : Mem} {S : IAS}
 
 /-- The value of `O`, once evaluated. -/
 theorem IAS.OK.o_done (hS : S.OK L a m) {kO : RExpr} (hO : PE ⟨L, a⟩ m S.O kO) (hd : kO.done.isSome) :
-    ∃ fp, Reads fp ∧ kO = .val (.ptr (.blk S.bo S.o0)) fp := by
+    ∃ fp, Reads fp ∧ kO = .val (.ptr (.blk S.bo S.o0 .whole)) fp := by
   obtain ⟨q, fp, hq, hf, rfl⟩ := hO.done_ptr hd (by simp [hS.ptr])
   rw [hS.ptr] at hq; cases hq; exact ⟨fp, hf, rfl⟩
 

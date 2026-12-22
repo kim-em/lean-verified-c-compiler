@@ -207,26 +207,26 @@ theorem rvBody_params : ∃ p₁ p₂, rvBody.params.toList = [p₁, p₂] ∧ P
 /-- The memory at `reverse`'s entry from the caller's `m`, for the call
 `reverse(text + o, n)`. -/
 abbrev rvEntry (L : Linked) (u : Nat) (m : Mem) (o : Nat) (n : Int) : Mem :=
-  pushArgs (L.declTy u) m rvBody.params.toList [.ptr (.blk 0 o), .int n]
+  pushArgs (L.declTy u) m rvBody.params.toList [.ptr (.blk 0 o .whole), .int n]
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem rvArgs_fit (o : Nat) {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31) :
-    ArgsFit L.target rvBody.params.toList [.ptr (.blk 0 o), .int n] := by
+    ArgsFit L.target rvBody.params.toList [.ptr (.blk 0 o .whole), .int n] := by
   obtain ⟨p₁, p₂, he, h₁, h₂⟩ := rvBody_params
   rw [he, hT]; exact .ptr h₁ (.int h₂ (by simp only [Fits, ↓reduceIte]; omega) .nil)
 
 /-- The facts of the entry memory the proof uses. -/
 theorem rvEntry_facts (m : Mem) (o : Nat) {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31) :
     Pushed m (rvEntry L u m o n) 2 ∧ (rvEntry L u m o n).next = m.next + 2 ∧
-      ptrCellAt (rvEntry L u m o n) m.next 0 8 = some (.blk 0 o) ∧
+      ptrCellAt (rvEntry L u m o n) m.next 0 8 = some (.blk 0 o .whole) ∧
       cellVal (rvEntry L u m o n) (m.next + 1) 4 true 4 = some n := by
   have hf := rvArgs_fit hT o h0 h1
   refine ⟨pushArgs_pushed hf m, pushArgs_next hf m, by simpa using (pushArgs_ptr hf m 0 (by simp) rfl).1, ?_⟩
   obtain ⟨p₁, p₂, he, h₁, h₂⟩ := rvBody_params
-  have hf' : ArgsFit L.target [p₁, p₂] [.ptr (.blk 0 o), .int n] := he ▸ hf
+  have hf' : ArgsFit L.target [p₁, p₂] [.ptr (.blk 0 o .whole), .int n] := he ▸ hf
   have h₂' : IntParam L.target p₂ 4 true := hT ▸ h₂
   have := pushArgs_cell (dt := L.declTy u) hf' m 1 (by simp) (x := n) rfl (n := 4) (sg := true) h₂'
   simp only [rvEntry, he]
@@ -238,10 +238,10 @@ end
 /-- The pointer `k` elements of `sz` bytes back from one into a live
 object (C17 6.5.6p8), within it or one past its end. -/
 theorem ptrVal_ptrSub {X : Ctx} {m : Mem} {p i : Ast.Expr} {sz : Nat} {pt : QualType} {cat : ValueCat} {l : SrcPos}
-    {b : BlockId} {off : Nat} {k : Int} {blk : Block} (hp : ptrVal X m p = some (.blk b off))
+    {b : BlockId} {off : Nat} {k : Int} {blk : Block} (hp : ptrVal X m p = some (.blk b off .whole))
     (hi : pureVal X m i = some k) (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
     (hoff : off ≤ blk.size) (h0 : 0 ≤ (off : Int) - k * sz) (hle : (off : Int) - k * sz ≤ blk.size) :
-    ptrVal X m (.mk (.ptrAdd p i sz true) pt cat l) = some (.blk b ((off : Int) - k * sz).toNat) := by
+    ptrVal X m (.mk (.ptrAdd p i sz true) pt cat l) = some (.blk b ((off : Int) - k * sz).toNat .whole) := by
   simp only [ptrVal, hp, hi]
   simp only [addPtr, hblk, hal, hobj, hoff, ite_true, Int.neg_mul, true_and]
   rw [ite_eq_left ⟨by omega, by omega⟩]
@@ -277,9 +277,9 @@ theorem pv_castS {q : Ptr} (hq : ptrCellAt M b 0 8 = some q) (l : List SrcPos) :
 
 /-- **`(char *)s + len - 1`**, `s` at offset `o` of `text`'s block and
 `len` holding `n ≥ 1`, `o + n ≤ 31`: the pointer to byte `o + n - 1`. -/
-theorem pv_hiE (htx : TxBlk M) {o n : Nat} (hq : ptrCellAt M b 0 8 = some (.blk 0 o))
+theorem pv_hiE (htx : TxBlk M) {o n : Nat} (hq : ptrCellAt M b 0 8 = some (.blk 0 o .whole))
     (hn : cellVal M (b + 1) 4 true 4 = some (n : Int)) (h1 : 1 ≤ n) (h31 : o + n ≤ 31) (lc ll : List SrcPos)
-    (a c d : SrcPos) : ptrVal ⟨L, A⟩ M (hiE lc ll a c d) = some (.blk 0 (o + n - 1)) := by
+    (a c d : SrcPos) : ptrVal ⟨L, A⟩ M (hiE lc ll a c d) = some (.blk 0 (o + n - 1) .whole) := by
   obtain ⟨blk, hb, ha, hk, hs, -, -⟩ := htx
   have hobj : blk.isObject = true := by simp [Block.isObject, hk]
   have h₁ := ptrVal_ptrAdd (sz := 1) (pt := tPC) (cat := .rvalue) (l := a) (pv_castS hT hA hq lc)
@@ -291,8 +291,8 @@ theorem pv_hiE (htx : TxBlk M) {o n : Nat} (hq : ptrCellAt M b 0 8 = some (.blk 
 
 /-- **`lo < hi`** of two pointers into `text`'s block: the comparison of
 their offsets (C17 6.5.8p5). -/
-theorem cv_loLtHi (htx : TxBlk M) {p q : Nat} (hp : ptrCellAt M (b + 2) 0 8 = some (.blk 0 p))
-    (hq : ptrCellAt M (b + 3) 0 8 = some (.blk 0 q)) (l : List SrcPos) :
+theorem cv_loLtHi (htx : TxBlk M) {p q : Nat} (hp : ptrCellAt M (b + 2) 0 8 = some (.blk 0 p .whole))
+    (hq : ptrCellAt M (b + 3) 0 8 = some (.blk 0 q .whole)) (l : List SrcPos) :
     condVal ⟨L, A⟩ M (loLtHi l) = some (if p < q then 1 else 0) := by
   obtain ⟨blk, hb, ha, hk, -⟩ := htx
   rw [condVal_ptrRel (.inl rfl) (pv_rdP hT hA (by simp [rvNames]) hA.lo hp _ _)
@@ -307,14 +307,14 @@ theorem volFree_star {x : String} (l : List SrcPos) : volFree ⟨L, A⟩ (starLv
 /-- **`*x`**, read, `x` a pointer local holding the pointer to byte `p`
 of `text`'s block. -/
 theorem pv_star {x : String} (hx : x ∈ rvNames) {bx : BlockId} (hbx : A.locals x = some bx) {p : Nat}
-    (hq : ptrCellAt M bx 0 8 = some (.blk 0 p)) (l : List SrcPos) :
+    (hq : ptrCellAt M bx 0 8 = some (.blk 0 p .whole)) (l : List SrcPos) :
     pureVal ⟨L, A⟩ M (starRd x l) = cellValAt M 0 p 1 true 1 :=
   pureVal_derefInt rfl (volFree_star [l[0]!, l[1]!, l[2]!]) (pv_rdP hT hA hx hbx hq _ _) (access_char hT)
 
 /-- `*x`, as an lvalue: byte `p` of `text`'s block. -/
 theorem lv_star {x : String} (hx : x ∈ rvNames) {bx : BlockId} (hbx : A.locals x = some bx) {p : Nat}
-    (hq : ptrCellAt M bx 0 8 = some (.blk 0 p)) (l : List SrcPos) :
-    locVal ⟨L, A⟩ M (starLv x l) = some (.blk 0 p) := by
+    (hq : ptrCellAt M bx 0 8 = some (.blk 0 p .whole)) (l : List SrcPos) :
+    locVal ⟨L, A⟩ M (starLv x l) = some (.blk 0 p .whole) := by
   rw [locVal_deref]; exact pv_rdP hT hA hx hbx hq _ _
 end
 
@@ -349,9 +349,9 @@ theorem TxBlk.alive {m : Mem} (h : TxBlk m) : m.isAlive 0 := by
 value at `x` changed. -/
 theorem TxHas.write {m : Mem} {f : Nat → Int} (h : TxHas m f) (htx : TxBlk m) {x : Nat} (hx : x < 31) {v : Int}
     (hv : -128 ≤ v ∧ v < 128) :
-    TxHas (setMem m 0 x ((bytesOfInt 1 v).map VerifiedCC.Spike.AByte.int)) (fun y => if y = x then v else f y) := by
+    TxHas (setMem m 0 x ((bytesOfInt 1 v).map VerifiedCC.C.AByte.int)) (fun y => if y = x then v else f y) := by
   intro y hy
-  have hbs : ((bytesOfInt 1 v).map VerifiedCC.Spike.AByte.int).length = 1 := by simp [bytesOfInt]
+  have hbs : ((bytesOfInt 1 v).map VerifiedCC.C.AByte.int).length = 1 := by simp [bytesOfInt]
   by_cases e : y = x
   · subst e
     rw [cellValAt_setMem_self (htx.slot hx).readAt]

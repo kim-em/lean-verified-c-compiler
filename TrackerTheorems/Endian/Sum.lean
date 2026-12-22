@@ -67,7 +67,7 @@ abbrev sbBAct (u : Nat) (b : BlockId) : Act := bindFrom (sbAct u b) ["s"] (b + 2
 
 /-- The memory at `sum_bytes`'s entry from the caller's `m`. -/
 abbrev sbEntry (L : Linked) (u : Nat) (m : Mem) (bw : BlockId) : Mem :=
-  pushArgs (L.declTy u) m sbBody.params.toList [.ptr (.blk bw 0), .int 8]
+  pushArgs (L.declTy u) m sbBody.params.toList [.ptr (.blk bw 0 .whole), .int 8]
 
 /-- `sum_bytes`'s local `x`. -/
 def sbLV (x : String) : LocalVar := ((Act.start 0 sbDecl sbBody).localVar x).get!
@@ -129,7 +129,7 @@ theorem sumFrom_lt (v : Nat) : ∀ j, sumFrom v j < 2 ^ 32
 caller's bytes and `k` holding `i < 8`: `sumStep s (byteAt v i)`. -/
 theorem pureVal_step {L : Linked} {u : Nat} {b : BlockId} {M : Mem} (hT : L.target = Target.x86_64_linux)
     {s v i : Nat} {bw : BlockId} (hs : cellVal M (b + 2) 4 false 4 = some (s : Int)) (hs32 : s < 2 ^ 32)
-    (hp : ptrCellAt M b 0 8 = some (.blk bw 0)) (hk : cellVal M (b + 1) 4 true 4 = some (i : Int)) (hi : i < 8)
+    (hp : ptrCellAt M b 0 8 = some (.blk bw 0 .whole)) (hk : cellVal M (b + 1) 4 true 4 = some (i : Int)) (hi : i < 8)
     (hD : ByteBlock bw v M) :
     pureVal ⟨L, sbBAct u b⟩ M (match sbWhile with
       | .while _ (.expr (.mk (.assign _ r) _ _ _)) => r
@@ -140,7 +140,7 @@ theorem pureVal_step {L : Linked} {u : Nat} {b : BlockId} {M : Mem} (hT : L.targ
       false false []) tU .rvalue (ps 24 9 160)) = some (s : Int) :=
     pureVal_rdInt rfl (sbB_declVol (by simp)) (by simp [refBlock, sbB_s]) (access_tU hT) hs
   have hpp : ptrVal ⟨L, sbBAct u b⟩ M (.mk (.conv .lvalue (.mk (.var (.local "p")) tPcUC .lvalue (ps 24 19 170))
-      false false []) tPcUC .rvalue (ps 24 19 170)) = some (.blk bw 0) :=
+      false false []) tPcUC .rvalue (ps 24 19 170)) = some (.blk bw 0 .whole) :=
     ptrVal_rdLocal rfl (sbB_declVol (by simp)) (by simp [refBlock, sbB_p]) (access_tPcUC hT) hp
   have hrk : pureVal ⟨L, sbBAct u b⟩ M (.mk (.conv .lvalue (.mk (.var (.local "k")) tI .lvalue (ps 24 21 172))
       false false []) tI .rvalue (ps 24 21 172)) = some (i : Int) :=
@@ -150,7 +150,7 @@ theorem pureVal_step {L : Linked} {u : Nat} {b : BlockId} {M : Mem} (hT : L.targ
   have hpa' : ptrVal ⟨L, sbBAct u b⟩ M (.mk (.ptrAdd (.mk (.conv .lvalue (.mk (.var (.local "p")) tPcUC .lvalue
       (ps 24 19 170)) false false []) tPcUC .rvalue (ps 24 19 170)) (.mk (.conv .lvalue (.mk (.var (.local "k")) tI
       .lvalue (ps 24 21 172)) false false []) tI .rvalue (ps 24 21 172)) 1 false) tPcUC .rvalue (ps 24 20 171)) =
-      some (.blk bw i) := by
+      some (.blk bw i .whole) := by
     rw [hpa]; congr 2; bomega
   have hby : pureVal ⟨L, sbBAct u b⟩ M (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .lvalue
       (.mk (.var (.local "p")) tPcUC .lvalue (ps 24 19 170)) false false []) tPcUC .rvalue (ps 24 19 170))
@@ -173,20 +173,20 @@ section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem sbArgs_fit (bw : BlockId) : ArgsFit L.target sbBody.params.toList [.ptr (.blk bw 0), .int 8] := by
+theorem sbArgs_fit (bw : BlockId) : ArgsFit L.target sbBody.params.toList [.ptr (.blk bw 0 .whole), .int 8] := by
   obtain ⟨p₁, p₂, he, h₁, h₂⟩ := sbBody_params
   rw [he, hT]; exact .ptr h₁ (.int h₂ (by simp [Fits]) .nil)
 
 /-- The facts of the entry memory the proof uses. -/
 theorem sbEntry_facts (m : Mem) (bw : BlockId) :
     Pushed m (sbEntry L u m bw) 2 ∧ (sbEntry L u m bw).next = m.next + 2 ∧
-      ptrCellAt (sbEntry L u m bw) m.next 0 8 = some (.blk bw 0) ∧
+      ptrCellAt (sbEntry L u m bw) m.next 0 8 = some (.blk bw 0 .whole) ∧
       cellVal (sbEntry L u m bw) (m.next + 1) 4 true 4 = some 8 := by
   have hf := sbArgs_fit hT bw
   refine ⟨pushArgs_pushed hf m, pushArgs_next hf m, ?_, ?_⟩
   · simpa using (pushArgs_ptr (dt := L.declTy u) hf m 0 (by simp) rfl).1
   · obtain ⟨p₁, p₂, he, h₁, h₂⟩ := sbBody_params
-    have hf' : ArgsFit L.target [p₁, p₂] [.ptr (.blk bw 0), .int 8] := he ▸ hf
+    have hf' : ArgsFit L.target [p₁, p₂] [.ptr (.blk bw 0 .whole), .int 8] := he ▸ hf
     have h₂' : IntParam L.target p₂ 4 true := hT ▸ h₂
     have := pushArgs_cell (dt := L.declTy u) hf' m 1 (by simp) (x := 8) rfl (n := 4) (sg := true) h₂'
     simp only [sbEntry, he]
@@ -202,7 +202,7 @@ structure SbFrame (m : Mem) (bw : BlockId) (v j : Nat) (E M : Mem) : Prop where
   pM : Pushed E M 1
   okE : MemOK E
   ok : MemOK M
-  cp : ptrCellAt M m.next 0 8 = some (.blk bw 0)
+  cp : ptrCellAt M m.next 0 8 = some (.blk bw 0 .whole)
   cs : cellVal M (m.next + 2) 4 false 4 = some (sumFrom v j : Int)
 
 section
@@ -282,7 +282,7 @@ theorem sb_loop (hT : L.target = Target.x86_64_linux) {m : Mem} {bw : BlockId} {
       rw [← hM₁, cellVal_storeMem' (cellAt_of_cellVal hkc), (sbLV_k_int hT).wrap (by simp only [Fits, ↓reduceIte]; bomega)]
     have hcs₁ : cellVal M₁ (m.next + 2) 4 false 4 = some (sumFrom v j : Int) := by
       rw [cellVal_eqB (hb₁ _ (by bomega))]; exact hF.cs
-    have hcp₁ : ptrCellAt M₁ m.next 0 8 = some (.blk bw 0) := by
+    have hcp₁ : ptrCellAt M₁ m.next 0 8 = some (.blk bw 0 .whole) := by
       rw [ptrCellAt_eqB (hb₁ _ (by bomega))]; exact hF.cp
     have hD₁ : ByteBlock bw v M₁ := hD.of_blocks ((hb₁ _ (by bomega)).trans (hF.old hbw))
     have hst := pureVal_step (u := u) hT hcs₁ (sumFrom_lt v j) hcp₁ hck₁ (by bomega) hD₁
@@ -381,13 +381,13 @@ section
 variable {L : Linked} {E : EnvSpec} {u bs bw v : Nat} {log : List Event} {a : Act} {m : Mem}
 
 theorem bindParams_sb (hT : L.target = Target.x86_64_linux) {pl : BlockId → Nat} {X : Nat} (hs : CallSlot m pl X) :
-    BindParams L (Act.start u sbDecl sbBody) m sbBody.params.toList [.ptr (.blk bw 0), .int 8] (sbAct u m.next)
+    BindParams L (Act.start u sbDecl sbBody) m sbBody.params.toList [.ptr (.blk bw 0 .whole), .int 8] (sbAct u m.next)
       (sbEntry L u m bw) (List.range' m.next 2) := by
   have := bindParams_args (sbArgs_fit hT bw) (a := Act.start u sbDecl sbBody) hs
   rwa [sbBody_names] at this
 
 theorem bindParams_sb_inv (hT : L.target = Target.x86_64_linux) {a' : Act} {m' : Mem} {bs' : List BlockId}
-    (h : BindParams L (Act.start u sbDecl sbBody) m sbBody.params.toList [.ptr (.blk bw 0), .int 8] a' m' bs') :
+    (h : BindParams L (Act.start u sbDecl sbBody) m sbBody.params.toList [.ptr (.blk bw 0 .whole), .int 8] a' m' bs') :
     bs' = List.range' m.next 2 ∧ a' = sbAct u m.next ∧ m' = sbEntry L u m bw := by
   have := bindParams_args_inv (sbArgs_fit hT bw) h
   rwa [sbBody_names] at this
@@ -397,7 +397,7 @@ theorem callStep_sb (hL : SbLink L u) (ha : a.unit = u) {pl : BlockId → Nat} {
     (hs : CallSlot m pl X) (hI : SbInv u bs bw v m) {r : RExpr} {c : ExprCont} {k : Cont}
     {stk : List Frame} {fn : Ast.Expr} {args : Array Ast.Expr} {gen : Bool} {ty : QualType} {kids : List RExpr}
     {x e' : RExpr} {fps : List Footprint} (hplug : Plug r (.op (.call fn args sbFty gen) ty kids) x e')
-    (hv : valsOf kids = some (.ptr (.blk bs 0) :: [.ptr (.blk bw 0), .int 8], fps))
+    (hv : valsOf kids = some (.ptr (.blk bs 0 .whole) :: [.ptr (.blk bw 0 .whole), .int 8], fps))
     (hfps : ∀ f ∈ fps, Reads f) (hty : args.toList.map (·.ty.ty) = [tPcUC.ty, .int .int]) :
     ∃ s, CallStep L E log r c k a stk m none s := by
   obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hplug (.hole fps.flatten)
@@ -420,7 +420,7 @@ variable [E.PreTrue]
 generic callee interface says (`CalleeSpec`). -/
 theorem sbCallee (hL : SbLink L u) (log : List Event) (ha : a.unit = u) {es : Array Ast.Expr}
     (hty : es.toList.map (·.ty.ty) = [tPcUC.ty, .int .int]) :
-    CalleeSpec L E log a (SbInv u bs bw v) bs es sbFty [.ptr (.blk bw 0), .int 8] (.int ((sumBytes v : Nat) : Int)) where
+    CalleeSpec L E log a (SbInv u bs bw v) bs es sbFty [.ptr (.blk bw 0 .whole), .int 8] (.int ((sumBytes v : Nat) : Int)) where
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'

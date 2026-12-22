@@ -145,7 +145,7 @@ theorem main_spec : MainSpecOK := by
     (volFree_isLinkE63 hL.unit _ lk) rfl (access_tI' hT) hs₁ rfl
   refine reach_of_rule (exec_assignLStmt ha₁) hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
   -- `pool[N - 1].v.num = 42;`
-  generalize hM₇ : setMem M₆ bpool (16 * 63) ((bytesOfInt 4 0).map VerifiedCC.Spike.AByte.int) = M₇
+  generalize hM₇ : setMem M₆ bpool (16 * 63) ((bytesOfInt 4 0).map VerifiedCC.C.AByte.int) = M₇
   have hi₇ : CInv L E u bpool bs bp bc N b 63 M₇ := hM₇ ▸ hi₆.setPool _ _
   have h63' : pureVal (mX L u b) M₇ (n1E ln') = some ((63 : Nat) : Int) := pv_n1E ln'
   have hs₂ : SlotAt M₇ bpool (16 * 63 + 8) 8 8 :=
@@ -153,7 +153,7 @@ theorem main_spec : MainSpecOK := by
   have ha₂ := asgL_int (loc_numE hT hpr hcm hr₀ hi₇.pool h63' (by omega) lnn) (volFree_numE63 hL.unit _ lnn) rfl
     (access_tL hT) hs₂ (pv_cvL hT (.inl rfl) (v := 42) (by decide) (by decide) n₁ n₂)
   refine reach_of_rule (exec_assignLStmt ha₂) hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
-  generalize hM₈ : setMem M₇ bpool (16 * 63 + 8) ((bytesOfInt 8 42).map VerifiedCC.Spike.AByte.int) = M₈
+  generalize hM₈ : setMem M₇ bpool (16 * 63 + 8) ((bytesOfInt 8 42).map VerifiedCC.C.AByte.int) = M₈
   have hi₈ : CInv L E u bpool bs bp bc N b 63 M₈ := hM₈ ▸ hi₇.setPool _ _
   have hch₈ : Chain bpool M₈ := by rw [← hM₈, ← hM₇]; exact Chain.of_stores hl₆ hi₆.pool
   -- The second loop.

@@ -38,7 +38,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 /-! ### The table's memory -/
 
 /-- The bytes of the `unsigned` `tableE k`. -/
-def tblBytes (k : Nat) : List AByte := (bytesOfInt 4 (tableE k : Int)).map VerifiedCC.Spike.AByte.int
+def tblBytes (k : Nat) : List AByte := (bytesOfInt 4 (tableE k : Int)).map VerifiedCC.C.AByte.int
 
 /-- **`m` with the first `j` entries of the table written** in block
 `bt`, entry `k` at byte `4 k`. -/
@@ -195,9 +195,9 @@ theorem ptrVal_tblAdd {L : Linked} {a : Act} {M : Mem} (hT : L.target = Target.x
     (hres : L.resolve a.unit "table" = some bt) (hA : ArrBlk bt 1024 M) {e : Ast.Expr} {j : Nat}
     (he : pureVal ⟨L, a⟩ M e = some (j : Int)) (hj : j < 256) (l : List SrcPos) :
     ptrVal ⟨L, a⟩ M (.mk (.ptrAdd (decayG "table" tTbl tPU l[0]! l[1]!) e 4 false) tPU .rvalue l[2]!) =
-      some (.blk bt (4 * j)) := by
+      some (.blk bt (4 * j) .whole) := by
   obtain ⟨blk, hb, hok, hs⟩ := hA.decay (n' := 1024) (al := 4) (Nat.le_refl _) (by decide)
-  have hd : ptrVal ⟨L, a⟩ M (decayG "table" tTbl tPU l[0]! l[1]!) = some (.blk bt 0) :=
+  have hd : ptrVal ⟨L, a⟩ M (decayG "table" tTbl tPU l[0]! l[1]!) = some (.blk bt 0 .whole) :=
     ptrVal_decay rfl hres hb (by rw [decayExtent_tbl hT]; exact ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩)
   rw [ptrVal_ptrAdd hd he hb hok.1 hok.2.1 (Nat.zero_le _) (by omega) (by rw [hs]; omega)]
   congr 2; omega
@@ -209,7 +209,7 @@ theorem asgL_tbl {L : Linked} {u : Nat} {b : BlockId} {M : Mem} (hT : L.target =
     {j v : Nat} (hi : cellVal M b 4 false 4 = some (j : Int)) (hj : j < 256)
     (hc : cellVal M (b + 2) 4 false 4 = some (v : Int)) (lt : List SrcPos) :
     AsgL ⟨L, mtA u b⟩ M (tblAt (rdV "i" tU lt[4]! lt[5]!) lt) (rdV "c" tU lt[6]! lt[7]!) bt (4 * j) (.int 4 false) 4
-      (.int (v : Int)) ((bytesOfInt 4 (v : Int)).map VerifiedCC.Spike.AByte.int) := by
+      (.int (v : Int)) ((bytesOfInt 4 (v : Int)).map VerifiedCC.C.AByte.int) := by
   refine asgL_int ?_ (volFree_globalElem (g := staticDef "table") hu rfl rfl rfl rfl) rfl (access_tU hT)
     (hA.slot (by decide) (by omega) (by decide) (Nat.dvd_mul_right 4 j) (by decide)) (pv_mtC hT hc _ _)
   rw [locVal_deref]
@@ -362,7 +362,7 @@ theorem mt_outer (hL : CLink L E u I) {m : Mem} (hbt : I.tbl < m.next) (hA : Arr
     refine exec_assignLStmt (asgL_tbl hT hL.unit hL.rTbl hAM hF₃.ci hj256 hc₃ lt) ?_
     refine exec_nullSeqEnd (exec_nullEnd0 ?_)
     -- `i++`
-    generalize hM₄ : setMem M₃ I.tbl (4 * j) ((bytesOfInt 4 (tableE j : Int)).map VerifiedCC.Spike.AByte.int) = M₄
+    generalize hM₄ : setMem M₃ I.tbl (4 * j) ((bytesOfInt 4 (tableE j : Int)).map VerifiedCC.C.AByte.int) = M₄
     have hp₄ : Pushed (tblMem I.tbl m (j + 1)) M₄ 3 := by
       rw [← hM₄]; exact hF₃.pushed.setMem (by rw [tblMem_next]; exact hbt) _ _
     have hok₄ : MemOK M₄ := by rw [← hM₄]; exact hF₃.ok.setMem hAM.shared _ _
@@ -483,10 +483,10 @@ theorem exec_mtCall (hL : CLink L E u I) {a : Act} (ha : a.unit = u) {m : Mem} (
     simp [Mem.norm] at hnorm; subst hnorm
     rw [hblk] at hb'; cases hb'
     exact ⟨u, "make_table", mtDecl, mtBody, hkd, hL.defnMt, mtDecl_variadic, mtBody_hasVolParam⟩
-  have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk I.mt 0)) [] :: kas) = some ([.ptr (.blk I.mt 0)], [] :: fps) := by
+  have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk I.mt 0 .whole)) [] :: kas) = some ([.ptr (.blk I.mt 0 .whole)], [] :: fps) := by
     simp [VerifiedCC.C.valsOf, hvk]
   refine exec_readyN_internal notAsm_discard hav hint ⟨_, .internal .here hvk'
-    (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]) hblk hal hkd hL.defnMt mtDecl_variadic
+    (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]; rfl) hblk hal hkd hL.defnMt mtDecl_variadic
     (by rw [ha, mtDecl_type]; exact hL.compatMt) (by rw [show mtBody.params.toList = [] from mtBody_params]; exact .nil)
     (by intro w hw; simp at hw) mtBody_hasVolParam (by rw [mtBody_params]; exact .nil)⟩ ?_
   intro st hst

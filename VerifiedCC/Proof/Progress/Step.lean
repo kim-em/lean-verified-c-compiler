@@ -129,7 +129,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
           · exact ⟨_, _, .retV fun h => absurd h hv⟩
         | init b off ty =>
           obtain ⟨⟨c', al⟩, hca⟩ := Option.isSome_iff_exists.1 (show (accessOf L.target (L.enums a.unit) ty).isSome = true from hc.1)
-          by_cases hst : ∃ m', m.Initialise c' al (.blk b off) v b off m'
+          by_cases hst : ∃ m', m.Initialise c' al (.blk b off .whole) v b off m'
           · obtain ⟨m', hst⟩ := hst
             exact ⟨_, _, .initV hca hc.2 hst⟩
           · exact ⟨_, _, .initUB hca hst⟩

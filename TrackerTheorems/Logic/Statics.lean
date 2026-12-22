@@ -34,7 +34,7 @@ open VerifiedCC.C VerifiedCC.C.Mem
 
 /-- The bytes `storeMem` writes. -/
 abbrev storeBlk (blk : Block) (n : Nat) (v : Int) : Block :=
-  Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+  Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
 
 theorem storeMem_blocks (m : Mem) (b : BlockId) (n : Nat) (v : Int) (b' : BlockId) :
     (storeMem m b n v).blocks b' = if b' = b then (m.blocks b).map (storeBlk · n v) else m.blocks b' := by
