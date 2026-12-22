@@ -869,11 +869,12 @@ hidden-bit-only lookup.
 **Refused under musl's loader: copy relocations** (MUSL-SH-3). With
 `--check-image=FILE --loader=musl`, an `R_X86_64_COPY` is refused
 (`Elf.File.dynamicErrors`; `ElfTests.dyn_musl_copy`). musl applies it,
-copying from the first definition after the executable, but the reader
-does not check that provider. This is the musl profile's rule
-(docs/design/MUSL-SHARED.md, the PIE ruling), not a requirement of musl:
-non-PIC code that reads a library's object gets one from GNU ld, and the
-check refuses it. Lifting it is I14.
+copying from the first eligible definition its lookup finds after the
+executable, but the reader does not check that provider. This is the
+musl profile's rule (docs/design/MUSL-SHARED.md, the PIE ruling), not a
+requirement of musl: by default (without `-z nocopyreloc`) GNU ld gives
+non-PIC code that reads a library's object one, and the check refuses
+it. Lifting it is I14.
 
 **Refused under musl's loader: lookups the reader's walk would treat
 otherwise** (MUSL-SH-3). With `--check-image=FILE --loader=musl`, a
@@ -883,9 +884,10 @@ symbol's name, musl's lookup in that file (the name's first entry, if
 `find_sym2` accepts it) and the reader's glibc walk find different
 entries, or the first entry is undefined with a nonzero value
 (`Elf.File.muslLookupDiffers`; `ElfTests.dyn_musl_lookup`,
-`ElfTests.dyn_musl_hash`). An absolute export of value 0, an indirect
-function, a local entry or an ineligible entry before an eligible one of
-the same name are examples; musl can load such files. Lifting the
+`ElfTests.dyn_musl_hash`). Examples, each as the name's first entry in
+its hash chain: an absolute export of value 0, an indirect function or
+a local entry, or any entry musl does not accept followed by one the
+reader's walk takes. musl can load such files. Lifting the
 restriction is I3 and MUSL-SH-5, a model of musl's lookup.
 
 ## Refusals kept for agreement with GCC

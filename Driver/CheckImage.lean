@@ -58,7 +58,8 @@ check only: `--loader-only` parses them and checks none.
 executable must name musl's interpreter `/lib/ld-musl-x86_64.so.1`
 (`Elf.Loader.interp`), and a dynamically linked file is refused with a
 version table or count, an `R_X86_64_COPY`, no `DT_GNU_HASH` or `DT_HASH`
-table, or a name musl's lookup finds otherwise than the reader's walk
+table, a name musl's lookup finds otherwise than the reader's walk, or
+a name whose first entry is undefined with a nonzero value
 (`Elf.File.dynamicErrors`, `Elf.File.muslLookupDiffers`; docs/TRUST.md,
 *musl's dynamic loader*). The option chooses which loader's facts apply;
 the file never does.

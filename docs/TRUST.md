@@ -4197,13 +4197,16 @@ MUSL-SH-3:
   - a file with neither `DT_GNU_HASH` nor `DT_HASH` (musl's lookup reads
     the SysV table unconditionally when there is no GNU one, `:255`,
     `:320–325`, and looks names up before the handoff);
-  - any file in which musl's lookup and the reader's walk differ
+  - any file in which musl's lookup and the reader's walk differ, or in
+    which a name's first entry is undefined with a nonzero value
     (`Elf.File.muslLookupDiffers`).
 
 A static file has no interpreter, and the mode changes nothing for it.
 
 The reader's candidate walk of a file's own lookup table (`lookupWalk`)
-models glibc's `do_lookup_x` in that file. It classifies a PIE's self-relocations
+follows glibc's `do_lookup_x` in that file as far as its type-and-value
+filter (`lookupCandidate`) goes; binding, visibility and versions are
+left to the reader's other checks and to premises. It classifies a PIE's self-relocations
 (`selfObjects`) and a shared object's exports
 (`ImageCheck.sharedExportProblems`). glibc passes over an entry its
 `check_match` skips and goes on in the same chain. musl's `gnu_lookup`
@@ -4234,9 +4237,10 @@ refuses or agrees with musl:
   diagnostic gives glibc's reason; musl adds the object's base to it
   (`laddr`). `--loader-only` makes no export-address check and so gives
   no export verdict.
-- A writable dynamic section in a PIE, and a writable one for
-  `DT_DEBUG`, are required, and musl writes only `DT_DEBUG` there
-  (*Writes*).
+- A writable dynamic section is required in every `ET_DYN` file (a PIE
+  or a shared object: a writable loadable segment and `PF_W` on
+  `PT_DYNAMIC`) and, with `DT_DEBUG`, in an `ET_EXEC` (a writable
+  loadable segment). musl writes only `DT_DEBUG` there (*Writes*).
 - Foreign TLS is passive: dynamic TLS symbols and the TLS relocation
   types are refused, and no checked piece relies on the TLS template's
   contents. The template (`.tdata`) is read into the raw image as
@@ -4247,8 +4251,10 @@ refuses or agrees with musl:
   most one. That the `mprotect` succeeds is a premise: musl goes on when
   it fails with `ENOSYS` (*Protection*).
 - The `DT_HASH` and `DT_GNU_HASH` reading agrees. Both prefer the GNU
-  table, and both compare the hash's top 31 bits and read the Bloom word
-  `(h / 64) mod n` for a power-of-two `n`, which the reader requires.
+  table. In it both compare the hash's top 31 bits and read the Bloom
+  word `(h / 64) mod n` for a power-of-two `n`, which the reader
+  requires. In the SysV table both follow the chain from the name's
+  bucket, comparing names, until index 0.
 
 The reader does not model which object an import binds to in either
 loader. Its verdict treats an imported function or object as the

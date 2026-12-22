@@ -58,7 +58,8 @@ section-name table, a symbol table with a local and two global symbols.
   loader is the mode's: glibc's or musl's interpreter, each refusing the
   other's), `dyn_musl_versions` (version tables and counts refused
   under musl's loader), `dyn_musl_lookup` (musl's lookup against the
-  reader's walk), `dyn_musl_hash` (a lookup table required under
+  reader's walk), `dyn_musl_lookup_verdict` (its refusal's verdict),
+  `dyn_musl_hash` (a lookup table required under
   musl's loader), `dyn_musl_copy` (copy relocations refused under
   musl's loader), `dyn_lazy_musl` (`-z now` as the profile's rule
   under musl's loader), `dyn_interp_mapped_musl` (the mapped name
@@ -916,8 +917,9 @@ bytes), with `lkF`'s `DT_HASH` and `DT_GNU_HASH` tables (no version
 table: musl's loader refuses them) and `environ`'s `R_X86_64_GLOB_DAT`
 for `dynF`'s copy relocation, which musl's loader refuses
 (`dyn_musl_copy`). -/
-def dynMusl (tags : List (Nat × Nat) := dynTagsOk) (sections : List Elf.Section := dynSections) (dynRel : Elf.Reloc := { copy5 with type := 6 }) : Elf.File :=
-  let f := dynF (bytes := ⟨(pad (dynBytes Elf.Loader.musl.interp).toList 0x210 ++ lkBytes).toArray⟩) (interpSz := 25)
+def dynMusl (tags : List (Nat × Nat) := dynTagsOk) (sections : List Elf.Section := dynSections) (dynRel : Elf.Reloc := { copy5 with type := 6 })
+    (tables : List UInt8 := lkBytes) : Elf.File :=
+  let f := dynF (bytes := ⟨(pad (dynBytes Elf.Loader.musl.interp).toList 0x210 ++ tables).toArray⟩) (interpSz := 25)
     (tags := tags ++ [(4, 0x400210), (0x6ffffef5, 0x400228)]) (sections := sections ++ lkSections.take 2) (dynRel := dynRel)
   { f with segments := f.segments.map fun g => if g.type == Elf.PT_LOAD then { g with filesz := 0x278, memsz := 0x278 } else g }
 
@@ -948,6 +950,10 @@ theorem dyn_musl_versions : True := by
   run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version" 0x6fffffff 2 0x400200 6]))) (some (.dynamic muslVersionMsg))
   run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version_r" 0x6ffffffe 2 0x400200 16]))) (some (.dynamic muslVersionMsg))
   run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version_d" 0x6ffffffd 2 0x400200 16]))) (some (.dynamic muslVersionMsg))
+  -- Unallocated version sections too.
+  run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version" 0x6fffffff 0 0 6]))) (some (.dynamic muslVersionMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version_r" 0x6ffffffe 0 0 16]))) (some (.dynamic muslVersionMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version_d" 0x6ffffffd 0 0 16]))) (some (.dynamic muslVersionMsg))
   run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6fffffff, 1)]))) (some (.dynamic muslVersionMsg))
   run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6fffffff, 0)]))) (some (.dynamic muslVersionMsg))
   run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6ffffffd, 1)]))) (some (.dynamic muslVersionMsg))
@@ -1924,7 +1930,8 @@ def envBloom : Nat := (1 <<< (envHash % 64)) ||| (1 <<< ((envHash >>> 6) % 64))
 its chain word is its hash, ending the chain, and the Bloom filter has
 its bits. -/
 def lkFind (glast : Nat := envHash ||| 1) (bloomw : Nat := envBloom) (hash : List Nat := [1, 3, 1, 0, 2, 0])
-    (gfirst : Nat := 2) : List UInt8 := lkBytes (gfirst := gfirst) (glast := glast) (bloomw := bloomw) (hash := hash)
+    (gfirst : Nat := 2) (gbucket : Nat := 1) : List UInt8 :=
+  lkBytes (gfirst := gfirst) (glast := glast) (bloomw := bloomw) (hash := hash) (gbucket := gbucket)
 
 /-- `lkF` (`dynF` with its lookup tables) as `pieF` makes a PIE, with
 `environ` an object of binding `bind` (global), defined in section
@@ -1941,8 +1948,9 @@ def pieG (dynRel : Elf.Reloc := abs64Self) (shndx : Nat := 6) (bind : Nat := 1) 
 /-- `pieG` with symbol 1 (first on both chains) renamed `environ`, with
 `st_value` `value` and type `type`, and the GNU chain word `gfirst` for
 it; with only `DT_HASH` when `sysv`. -/
-def pieTwin (value type : Nat) (sysv : Bool) (gfirst : Nat := envHash - envHash % 2) (shndx : Nat := 6) : Elf.File :=
-  let f := pieG (bytes := lkFind (gfirst := gfirst))
+def pieTwin (value type : Nat) (sysv : Bool) (gfirst : Nat := envHash - envHash % 2) (shndx : Nat := 6)
+    (gbucket : Nat := 1) : Elf.File :=
+  let f := pieG (bytes := lkFind (gfirst := gfirst) (gbucket := gbucket))
   { f with
     dynsyms := f.dynsyms.map fun d => if d.index == 1 then { d with name := "environ", value, type, shndx } else d
     dynamic := if sysv then f.dynamic.filter (·.1 != 0x6ffffef5) else f.dynamic }
@@ -2041,16 +2049,22 @@ theorem lookup_bloom_word : True := by
   run_tac expectEq ((gnu4 [envBloom, 0, 0, 0]).lookupStart (some (true, gnu4Sec)) "environ") none
   trivial
 
-/-- **musl's lookup against the reader's walk** (MUSL-SH-3;
-`File.muslLookupDiffers`): `pieG`'s names are found alike (the control),
-and so is a first `environ` entry both accept. A first entry the reader
-passes over and musl stops at (`st_value` 0, a section symbol), an
-absolute one of value 0 (glibc's match, not musl's), an indirect
-function (likewise) and a local one (glibc's walk takes it, musl's
-`OK_BINDS` does not) each make a difference. An undefined first entry of
-nonzero value (musl's match for some relocations only) is reported as
-such (`true`), even where both walks pass over it. `dynamicErrors .musl`
-refuses each. -/
+/-- **musl's lookup against the reader's walk** (MUSL-SH-3), as
+`File.muslLookupDiffers` reports it: `pieG`'s names are found alike (the
+control), and so is a first `environ` entry both accept. A first entry
+the reader passes over and musl stops at (`st_value` 0, a section
+symbol), an absolute one of value 0 (glibc's match, not musl's), an
+indirect function (likewise) and a local one (glibc's walk takes it,
+musl's `OK_BINDS` does not) each make a difference. An undefined first
+entry of nonzero value is reported as such (`true`), even where both
+walks pass over it (a section symbol). The GNU table is the one walked
+when both are there: with `DT_GNU_HASH`'s bucket past an ineligible twin
+that `DT_HASH`'s chain reaches first, the walks agree, and without
+`DT_GNU_HASH` they differ. (`pieG` has version tables, so the verdict,
+`dynamicErrors .musl`, is `dyn_musl_lookup_verdict`'s, on `dynMusl`.) -/
+def muslUndefMsg : String :=
+  "dynamic symbol environ: its first entry of that name is undefined with a nonzero value, which musl's lookup (find_sym2) accepts for some relocations when its other tests pass (the shape is refused under musl's loader until I3/MUSL-SH-5 models musl's lookup)"
+
 theorem dyn_musl_lookup : True := by
   -- A local first entry glibc's walk takes and musl's `OK_BINDS` does not.
   run_tac expectEq (Elf.File.muslLookupDiffers { pieTwin 0x400100 1 true with dynsyms := (pieTwin 0x400100 1 true).dynsyms.map fun (d : Elf.Symbol) => if d.index == 1 then { d with bind := 0 } else d }) (some ("environ", false))
@@ -2067,6 +2081,29 @@ theorem dyn_musl_lookup : True := by
   run_tac expectEq (pieTwin 0 1 true (shndx := 0xfff1)).muslLookupDiffers (some ("environ", false))
   run_tac expectEq (Elf.File.muslLookupDiffers { pieG with dynsyms := (pieG).dynsyms.map fun (d : Elf.Symbol) => if d.index == 2 then { d with type := 10 } else d }) (some ("environ", false))
   run_tac expectEq (Elf.File.muslLookupDiffers { pieTwin 0x400100 1 true with dynsyms := (pieTwin 0x400100 1 true).dynsyms.map fun (d : Elf.Symbol) => if d.index == 1 then { d with shndx := 0 } else d }) (some ("environ", true))
+  -- GNU preferred: its bucket starts at the eligible entry, past the twin
+  -- of value 0 that the SysV chain reaches first.
+  run_tac expectEq (pieTwin 0 1 false (gbucket := 2)).muslLookupDiffers none
+  run_tac expectEq (pieTwin 0 1 true (gbucket := 2)).muslLookupDiffers (some ("environ", false))
+  trivial
+
+/-- `dynMusl` with `pieTwin`'s tables, whose chains reach entry 1 and
+then `environ` (entry 2), with entry 1 an undefined `environ` of value
+`0x400300` and type `type`. -/
+def dynMuslUndef (type : Nat) : Elf.File :=
+  let f := dynMusl (tables := lkFind (gfirst := envHash - envHash % 2))
+  { f with dynsyms := f.dynsyms.map fun d => if d.index == 1 then { d with name := "environ", value := 0x400300, type } else d }
+
+/-- The verdict under musl's loader (`dynamicErrors .musl`) on `dynMusl`,
+which has no version table: a first `environ` entry, undefined, with a
+nonzero value as a canonical PLT address would have, is refused for that
+reason, and so is the same entry as a section symbol (which musl's
+`OK_TYPES` never accepts: the refusal is of the shape); `dynMusl` with
+the same tables and no such entry passes. -/
+theorem dyn_musl_lookup_verdict : True := by
+  run_tac expectEq (dynErrL .musl (dynMuslUndef 2)) (some (.dynamic muslUndefMsg))
+  run_tac expectEq (dynErrL .musl (dynMuslUndef 3)) (some (.dynamic muslUndefMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (tables := lkFind (gfirst := envHash - envHash % 2)))) none
   trivial
 
 /-- `selfObjects`, which walks each bucket once for all its names

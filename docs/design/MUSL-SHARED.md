@@ -1258,12 +1258,13 @@ several PRs).
    the stage-wise writes.
 3. **MUSL-SH-3 (M, TRUSTED): musl's loader facts** (T-L1) and the
    interpreter path (I11) in `Elf.lean`, with the run harness's
-   content-hash and launch-mode checks. In two PRs: the facts, in
-   docs/TRUST.md, *musl's dynamic loader*; then the reader's musl
+   content-hash and launch-mode checks. In three PRs: the facts, in
+   docs/TRUST.md, *musl's dynamic loader* (D1); then the reader's musl
    interpreter path and its refusals under musl's loader (version tables
-   and counts, `R_X86_64_COPY`, a file without a lookup table, and a
-   name musl's lookup finds otherwise than the reader's walk; D2a); then
-   the run guard (D2b). The coordinator approves each, as it approves
+   and counts, `R_X86_64_COPY`, a file without a lookup table, a name
+   musl's lookup finds otherwise than the reader's walk, and a name whose
+   first entry is undefined with a nonzero value; D2a); then the run
+   guard (D2b). The coordinator approves each, as it approves
    TRUST.md content and trusted diffs that leave Correctness.lean's text
    unchanged.
 4. **The GOT slice (L, milestone 6, #859)**: function addresses in PIC
