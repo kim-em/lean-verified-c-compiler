@@ -24193,6 +24193,27 @@ MUTATIONS += [
          test=(UNION_ADMIT_TESTS, "ua_covered")),
 ]
 
+# --- ledger 195 T a: the loader's writes ---
+C_TESTS_LOADER = "VerifiedCC/C/SemTestsLoader.lean"
+MUTATIONS += [
+    dict(id="loader-write-after-handoff",
+         what="EnvOps.loaderWrite: the loader may write its objects after the handoff",
+         file="VerifiedCCSpec/C/Env.lean",
+         hunks=[("  | loaderWrite {m m' s off v ops b blk} : m.handedOff = false → m.blocks b = some blk →\n"
+                 "      blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →\n"
+                 "      EnvOps A",
+                 "  | loaderWrite {m m' s off v ops b blk} : m.blocks b = some blk →\n"
+                 "      blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →\n"
+                 "      EnvOps A")],
+         test=(C_TESTS_LOADER, "loader_write_after_handoff")),
+    dict(id="handoff-without-loader",
+         what="EnvOps.handoff: a link with no loader data objects may hand off",
+         file="VerifiedCCSpec/C/Env.lean",
+         hunks=[("  | handoff {m m' ops} : m.loaderOn = true → m.handedOff = false → EnvOps A",
+                 "  | handoff {m m' ops} : m.handedOff = false → EnvOps A")],
+         test=(C_TESTS_LOADER, "handoff_without_list_bad")),
+]
+
 if __name__ == "__main__":
     install_stop_handlers()
     sys.exit(exit_status(main, sys.argv[1:]))

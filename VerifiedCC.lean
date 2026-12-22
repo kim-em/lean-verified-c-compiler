@@ -1,6 +1,7 @@
 import VerifiedCCSpec
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsLoader
 import VerifiedCC.C.SemTestsEdition
 import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
