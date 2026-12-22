@@ -56,7 +56,7 @@ VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subse
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
     "dfold": ("dfold.c", "floats"),
-    "ticks": ("ticks.c", "volatile"),
+    "vcount": ("vcount.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
     # Demos of an option, whose source another row builds without it.
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
@@ -95,13 +95,15 @@ DEMOS = {
 # and crc32-g3, which took those roles over; bytetype: a byte member read
 # through a cast, #599 C2; trace-va: a variadic definition called with
 # trailing arguments, varargs-defs PR 1a, which took trace.c's construct
-# over from the library-unit demo, vsum.c the demo now).
+# over from the library-unit demo, vsum.c the demo now; ticks: static
+# volatile objects read and stored, c-2c's first flip, vcount.c, a
+# volatile read-modify-write, the demo now).
 # Former demos that are library units (compiled with -c, neither linked
 # nor run): trace.c, varargs-defs' demo before PR 1a admitted its
 # variadic definition.
 LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype", "trace-va"]
+           "isqrt", "crc32", "bytetype", "trace-va", "ticks"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -330,6 +332,9 @@ check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* 
       and gen.classify("bounds.volatile", "x", rules) == "volatile"
       and gen.classify("slice.function", "the function 'f' is a variadic definition without a prototype, outside "
                        "the slice", rules) == "functions")
+check("classify: c-2c's slice.volatile refusals are volatile",
+      gen.classify("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the slice "
+                   "(a volatile read-modify-write)", rules) == "volatile")
 check("classify: a call without a prototype outside the slice is functions",
       gen.classify("slice.call", "a call without a prototype (of a function declared without one, or through a type "
                    "without one) that is not a direct call of a definition of the unit whose parameters its arguments "
@@ -1862,7 +1867,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype",
-                                      "trace-va", "trace"]:
+                                      "trace-va", "trace", "ticks"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             # (A row with bench is always linked.)

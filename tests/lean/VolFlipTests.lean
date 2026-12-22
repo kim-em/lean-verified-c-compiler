@@ -96,6 +96,7 @@ theorem vol_objects_admitted : True := by
     "volatile int x; void f(void) { x; }",
     "volatile int x; int f(int y) { return y = x; }",
     "volatile int x; volatile int y; void f(void) { x = y = 1; }",
+    "int a[2]; volatile int v; int f(void) { return a[v]++; }",
     "volatile int a[2]; void f(void) { a; }",
     "volatile int a[2]; int f(void) { if (a) return 1; while (a) break; do break; while (a); for (; a; ) break; return 0; }"]
   trivial
@@ -234,6 +235,59 @@ theorem vol_shapes_refused : True := by
     expectEq ((verdict "extern volatile int a[]; int f(void) { return a[0]; }").1.contains "slice.volatile") true
     expectEq ((verdict "volatile double d; double f(void) { return d; }").1.take 1) ["slice.volatile"]
     expectEq (verdict "volatile double d; double f(void) { return d; }").2.1 ["bounds.volatile"]
+    -- A volatile union and enumerated object, `__int128`, a complex and
+    -- an atomic one (`Slice.volObjTy`'s other shapes).
+    for s in ["union U { int a; }; volatile union U u; int f(void) { return u.a; }",
+        "enum E { A }; volatile enum E e; int f(void) { return e; }",
+        "volatile __int128 w; int f(void) { return (int)w; }",
+        "volatile _Complex double z; int f(void) { return 0; }",
+        "volatile _Atomic int t; int f(void) { return 0; }"] do
+      expectEq (s, (verdict s).1.contains "slice.volatile") (s, true)
+    -- `volObjTy` asks every array length to be positive (C17 6.7.6.2p1).
+    expectEq (Slice.volObjTy (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 0)) {} none)) false
+    expectEq (Slice.volObjTy (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 1)) {} none)) true
+  trivial
+
+/-- An under-aligned volatile object (GNU `aligned` below its element's
+alignment, which GCC honours): refused by `checkAlign`, which checks a
+volatile object as its unqualified shape (`QualType.unVol`), at file
+scope, as an array and as a static local, as it refuses the ordinary
+ones; the element's own alignment and an array's 16 stay in. -/
+theorem vol_align_refused : True := by
+  run_tac do
+    for s in ["char pad = 1; volatile int x __attribute__((aligned(1))) = 7; int main(void) { return x + pad; }",
+        "char pad = 1; volatile int x[2] __attribute__((aligned(1))) = {7, 8}; int main(void) { return x[1] + pad; }",
+        "int main(void) { static char pad = 1; static volatile int x __attribute__((aligned(1))) = 7; return x + pad; }",
+        "volatile int x __attribute__((aligned(2))); void f(void) { x = 1; }"] do
+      expectEq (s, (verdict s).1) (s, ["slice.align"])
+    admitted ["volatile int x __attribute__((aligned(4))); int f(void) { return x; }",
+      "volatile int a[4] __attribute__((aligned(16))); int f(void) { return a[1]; }"]
+  trivial
+
+/-- A member access rooted at a global with a volatile part
+(`Slice.checkVolMembers`): refused, also where another check refuses the
+program first (a volatile structure, `volObjTy`; a conversion of the
+address or decay of a volatile object, `ExprNode.volForbidden?`), so no
+well-typed admitted program has one; a member access rooted at an
+ordinary global stays in. -/
+theorem vol_member_root_refused : True := by
+  run_tac do
+    for s in ["struct S { int a; }; volatile struct S s; int f(void) { return s.a; }",
+        "struct S { int a; }; volatile int x; int f(void) { return ((struct S *)&x)->a; }",
+        "struct S { int a; }; volatile int v[2]; int f(void) { return ((struct S *)v)->a; }"] do
+      expectEq (s, (verdict s).1.contains "slice.volatile") (s, true)
+      expectEq (s, refusedWith s "rooted at the global") (s, true)
+    admitted ["struct S { int a; }; struct S s; volatile int v; int f(void) { return s.a + v; }"]
+  trivial
+
+/-- The public predicates at the flip's flag: `Typed.check` and
+`TypedAt true` (`Typed.checkAt true p false true`) type a volatile read
+and store. Fails if the flip is reverted. -/
+theorem vol_public_typed : True := by
+  run_tac do
+    match parse "volatile int v; int main(void) { v = 3; return v; }" with
+    | .error e => throwError e
+    | .ok p => expectEq (Typed.check p) true
   trivial
 
 end VerifiedCC.VolFlipTests

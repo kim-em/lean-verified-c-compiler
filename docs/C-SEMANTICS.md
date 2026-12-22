@@ -8065,6 +8065,18 @@ domain):
   completes the access, where the semantics has no volatile access of
   such a pointer and goes `wrong` (`VolAbi`, `Step.volUB`; *Restrictions
   of the supported domain*, 2), so it is kept out;
+* a member access whose operand is rooted at a global with a volatile
+  part (`Slice.checkVolMembers`, `slice.volatile`;
+  `vol_member_root_refused`): no well-typed admitted program has one (a
+  volatile object of the slice has no member, and the conversions that
+  would reach one through another type are refused); the refusal gives
+  the proofs' member typing (`Admit.paths`);
+* a volatile object whose GNU `aligned` attribute lowers its alignment
+  below its type's, as for an ordinary object (`Slice.checkAlign`, which
+  checks it with `volatile` dropped, `QualType.unVol`, `slice.align`;
+  `vol_align_refused`, tests/intake/reject/volatile-underaligned.c):
+  GCC honours it, and its accesses would be misaligned in the semantics
+  (`C.accessOf`);
 * a volatile structure or union, a volatile pointer to a function, an
   array of unknown length, and a volatile enumerated, floating, complex or
   atomic object (`slice.volatile`; `bounds.volatile` where the lowering

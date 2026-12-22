@@ -110,7 +110,7 @@ one is accepted here, and by `lowerAt`. -/
 def sourceCheckAt (fl : Bool) (p : Program) : Except CompileError Unit :=
   let rs := sourceRejectionsAt fl p
   if rs.isEmpty then
-    if Frontend.Typed.checkAt fl p && Proof.Progress.Scoped.check p then .ok ()
+    if Frontend.Typed.checkAt fl p false true && Proof.Progress.Scoped.check p then .ok ()
     else .error (.internal "lower" "the unit does not have the facts of Typed and Scoped")
   else .error (.rejected rs)
 
@@ -119,7 +119,7 @@ predicates, `TypedAt` and `Scoped`. -/
 theorem sourceCheckAt_of {fl : Bool} {p : Program} (hr : (sourceRejectionsAt fl p).isEmpty = true)
     (ht : Frontend.TypedAt fl p) (hs : Proof.Progress.Scoped p) : sourceCheckAt fl p = .ok () := by
   unfold sourceCheckAt
-  simp only [hr, ite_true, show Frontend.Typed.checkAt fl p = true from ht,
+  simp only [hr, ite_true, show Frontend.Typed.checkAt fl p false true = true from ht,
     show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
 theorem sourceCheckAt_true : sourceCheckAt true = sourceCheck := rfl

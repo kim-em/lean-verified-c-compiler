@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanCFrontend.Ast.Program
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.Frontend.StmtExpr
+import VerifiedCCSpec.Frontend.MemberRoots
 
 /-!
 # Frontend intake: the first slice
@@ -1050,6 +1051,14 @@ def volObjTy : QualType → Bool
   | .mk (.array e (.fixed n)) q _ => sliceQualsAt true q && decide (0 < n) && volObjTy e
   | .mk (.int k) q _ => sliceQualsAt true q && intKindOk k
   | _ => false
+
+/-- A type with `volatile` dropped from its qualifiers and its array
+elements' (to any depth), for `checkAlign`: a volatile object of the
+slice (`volObjTy`) is then an object type of the slice
+(`QualType.object?`). -/
+def QualType.unVol : QualType → QualType
+  | .mk (.array e n) q w => .mk (.array (QualType.unVol e) n) { q with volatile := false } w
+  | .mk t q w => .mk t { q with volatile := false } w
 
 /-- `q` is a pointer to a type with a volatile part (`C.hasVolatile`: a
 volatile object, structure or union, or an array of them). -/
@@ -3603,8 +3612,14 @@ at least 16 bytes, 16 (which GCC gives such arrays, and so does the
 frontend, System V AMD64 ABI §3.1.2): no `_Alignas` or `aligned` beyond
 it. A structure or union, or an array of them, has an alignment of at
 most 16 (its table entry's, or an `_Alignas` up to 16: the alignment of
-the stack frame, which the lowering's slots keep). -/
+the stack frame, which the lowering's slots keep). A type with a
+volatile part is checked with `volatile` dropped (`QualType.unVol`), so
+a volatile object of the slice (`volObjTy`) is checked as the object
+type it then is: a GNU `aligned` below its element's alignment would
+leave its accesses misaligned in the semantics (`C.accessOf`), where GCC
+honours it. -/
 def checkAlign (loc : SrcPos) (what : String) (q : QualType) (align : Nat) (floats : Bool := false) : Result :=
+  let q := if VerifiedCC.C.hasVolatile q then QualType.unVol q else q
   match QualType.object? q with
   | some (t, n) =>
     if align == t.size || (n > 1 && t.size * n ≥ 16 && align == 16) then ok else
@@ -3852,7 +3867,7 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   -- limit of c-2c's first flip (volatile part (c); a static local is a
   -- global, `checkGlobal`).
   (if VerifiedCC.C.hasVolatile v.type then
-    reject "slice.volatile" v.loc s!"{what} has type '{QualType.show v.type}', with a volatile part: automatic volatile objects and volatile parameters are outside the slice (a static or file-scope volatile object of an integer type (`_Bool` included), or a fixed-length array of these, is in it)"
+    reject "slice.volatile" v.loc s!"{what} has type '{QualType.show v.type}', with a volatile part: automatic volatile objects and volatile parameters are outside the slice (a static or file-scope volatile object of an integer type other than __int128 (`_Bool` included), or an array of fixed, positive lengths of these, is in it)"
    else checkObjTy v.loc what v.type floats) ++ checkAlign v.loc what v.type v.align floats
 
 /-- **`_Noreturn` functions** (C17 6.7.4p8; GNU's `noreturn` attribute,
@@ -6400,6 +6415,31 @@ def defsCheck (floats : Bool) (p : Program) : Result :=
   let usedAll := C.usedSyms p ++ defs₀.refs.toList
   defs₀ ++ p.functions.toList.foldl (fun acc f => acc ++ checkStaticDecl usedAll f) ok
 
+/-- A member access of a definition's body whose operand is rooted
+(`rootL`) at a global whose declaration in the unit has a volatile part
+(c-2c, a completeness limit). A volatile object of the slice has no
+member (`volObjTy`), and the conversions that would reach one through
+another type are refused (`ExprNode.volForbidden?`), so no well-typed
+admitted program has one; the refusal states it for the proofs'
+`MemberTyped`. -/
+def volMemberRoot (p : Program) (e : Expr) : Result :=
+  match rootL e with
+  | some (.global s _) =>
+    match p.globals.toList.find? (·.symbol == s) with
+    | some g =>
+      if VerifiedCC.C.hasVolatile g.type then
+        reject "slice.volatile" e.loc s!"a member access of an object rooted at the global '{g.name}', which has a volatile part, is outside the slice"
+      else ok
+    | none => ok
+  | _ => ok
+
+/-- `volMemberRoot` at every member access of every definition's body
+(`stmtMems`). -/
+def checkVolMembers (p : Program) : Result :=
+  p.functions.toList.foldl (fun acc f => match f.body with
+    | some b => (stmtMems b.body).foldl (fun acc e => acc ++ volMemberRoot p e) acc
+    | none => acc) ok
+
 /-- Every reason the translation unit is outside the slice: those of
 the unit's globals and functions in their order, after those of its
 file-scope `asm` statements and its `_Noreturn` functions
@@ -6454,7 +6494,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections) ++
-    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections
+    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections ++ (checkVolMembers p).rejections
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` with the floats slice. This is the one place the slice's

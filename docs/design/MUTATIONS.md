@@ -3535,6 +3535,8 @@ sixth review of PR #142).
 | `c2c-slice-voldecay` | Frontend/Slice | Slice: a volatile array's decay is not admitted | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 | `c2c-slice-volobjty-int` | Frontend/Slice | Slice: a volatile integer is not a volatile object of the slice | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 | `c2c-slice-volobjty-ptr` | Frontend/Slice | Slice: a volatile pointer to an object of the slice is a volatile object of the slice | tests/lean/VolFlipTests `vol_ptr_objects_refused` | KILLED (2026-12-22) |
+| `c2c-slice-align-unvol` | Frontend/Slice | Slice: checkAlign checks a volatile object as given (any alignment up to 16) | tests/lean/VolFlipTests `vol_align_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volmembers` | Frontend/Slice | Slice: a member access rooted at a global with a volatile part is not refused | tests/lean/VolFlipTests `vol_member_root_refused` | KILLED (2026-12-22) |
 | `c2c-slice-checkobjtyv` | Frontend/Slice | Slice: an object type with a volatile part is checked as an ordinary one | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 | `c2c-slice-checklocal` | Frontend/Slice | Slice: an automatic object or parameter with a volatile part is checked as an ordinary one | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-22) |
 | `c2c-slice-compinit` | Frontend/Slice | Slice: an initialiser of an automatic object with a volatile part is not refused | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-22) |

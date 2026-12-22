@@ -159,6 +159,7 @@ theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : Str
   have hal := h1.2
   split at hobj
   · simp [reject_ne] at hobj
+  rename_i hvf
   unfold Slice.checkObjTy at hobj
   cases ho : Slice.QualType.object? v.type with
   | some tn =>
@@ -166,6 +167,7 @@ theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : Str
     obtain ⟨hg, hd⟩ := good_of_object (cs := cs) ho
     obtain ⟨hn, hs⟩ := object_size ho
     unfold Slice.checkAlign at hal
+    simp only [hvf, Bool.false_eq_true, ↓reduceIte] at hal
     rw [ho] at hal
     have hal := ite_ok hal
     simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hal
@@ -193,6 +195,7 @@ theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : Str
         have hfs : (Slice.QualType.flt? v.type).isSome = true := by simp [hfk]
         obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) hfs
         unfold Slice.checkAlign at hal
+        simp only [hvf, Bool.false_eq_true, ↓reduceIte] at hal
         rw [ho] at hal
         simp only at hal
         rw [hfk] at hal
@@ -503,7 +506,8 @@ theorem typedAt_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (h
   typedAt_of_funcs hw hs fun _ hf _ hb => func_of hw hs hf hb
 
 /-- **`Typed` from `WellTyped` and the slice**: a well-typed unit of the
-slice is `Typed` (`typedAt_of` at `vol := false`). -/
+slice is `Typed` (`typedAt_of`, at `vol := true` since c-2c's first
+flip). -/
 theorem typed_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p) : Typed p :=
   typedAt_of hw hs
 

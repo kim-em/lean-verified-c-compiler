@@ -14,7 +14,7 @@ Issue #28: totality against the frontend's judgement
 (`TotalWTStatement`) owes `WellTyped ∧ InSlice ∧ Bounds ∧ Names → Typed ∧
 Scoped`. This file proves the conjuncts of `Typed.checkAt true p false
 vo` about the unit as a whole, at either flag `vol` (`typedAt_of_funcs`;
-`typed_of_funcs` at `vol := false`), leaving the facts of each function
+`typed_of_funcs` at `vol := true`, `Typed`), leaving the facts of each function
 definition (`Typed.func`, which `func_of` proves) as the premise:
 
 * the functions have distinct symbols (`WellTyped.symbolsUnique`);
@@ -66,7 +66,7 @@ theorem check_comps {p : Program} (h : InSlice p) :
     (checkComps p (fun s => (defsOf true p).refs.toList.contains s) true).rejections.isEmpty = true := by
   unfold InSlice check checkAt at h
   simp only [isEmpty_append] at h
-  exact h.1.1.1.2
+  exact h.1.1.1.1.2
 
 /-- An object the unit defines, or declares and uses, passes the slice's
 checks of objects: `checkGlobal` (by the definitions' part, or by the
@@ -356,9 +356,10 @@ theorem typedAt_of_funcs {vo : Bool} {p : Program} (hw : Check.WellTyped Target.
         exact Or.inr (by simp [used_decl_prototyped (fl := true) hs hmem hu' hb])
       · exact Or.inl (by simpa using hu)
 
-/-- `typedAt_of_funcs` at `vol := false`: `Typed`. -/
+/-- `typedAt_of_funcs` at `vol := true` (`Typed.check`'s flag since
+c-2c's first flip): `Typed`. -/
 theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : InSlice p)
-    (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b true = true) :
+    (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b true false true = true) :
     Typed p :=
   typedAt_of_funcs hw hs hf
 

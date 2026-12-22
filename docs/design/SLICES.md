@@ -256,7 +256,8 @@ objects and volatile parameters, and their initialisers
 (`Slice.checkLocal`, `Slice.compInitStep`); volatile objects of pointer
 type (`Slice.volObjTy`: one read after its pointee died, or assigned a
 dangling pointer, has no volatile access in the semantics, where C17
-completes it); every use of a volatile
+completes it); a member access rooted at a global with a volatile part
+(`Slice.checkVolMembers`); every use of a volatile
 array's decay other than indexing it, its controlling expression or its
 discarded value, comparisons of it included
 (`Slice.ExprNode.volForbidden?`); and a read-modify-write (compound
