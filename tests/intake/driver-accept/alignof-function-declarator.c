@@ -1,0 +1,17 @@
+/* Accepted (original work, Apache-2.0); issues #980, #1417 and #1135.
+   The former strict witness of driver.alignof-function for an aligned
+   attribute inside a parenthesised declarator, where GCC ignores it: GCC
+   11 and 14 give 1 for __alignof__(g) and 2 for __alignof__(*g) +
+   __alignof__(*&g). The lean-c-frontend at d4fe3bf7 applied the
+   attribute and folded them to 32 and 64; the pinned one ignores it, as
+   GCC does (lean-c-frontend#543), so the function is not aligned above 1
+   and the driver's scan (Driver/GnuFold.lean) admits the queries. Each
+   check sets a bit of the status when its value is not GCC's: the
+   declarator's aligned(32) (bits 0 and 1), and aligned(1) (bits 2 and 3).
+   expect-exit: 0 */
+void (__attribute__((aligned(32))) g)(void);
+void (__attribute__((aligned(1))) h)(void);
+int main(void) {
+  return (__alignof__(g) != 1) | (__alignof__(*g) + __alignof__(*&g) != 2) << 1
+    | (__alignof__(h) != 1) << 2 | (__alignof__(*h) + __alignof__(*&h) != 2) << 3;
+}
