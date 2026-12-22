@@ -18,6 +18,16 @@ namespace VerifiedCC.C.Mem
     funext b; cases m.blocks b <;> simp
   simp only [Mem.withAddrs, h]
 
+/-- No address chosen could be a placement wherever the memory has a
+consistent one (`Mem.ShapeAddrs`, #1132). -/
+theorem shapeAddrs_none {m : Mem} (h : ∃ pl, m.Consistent pl) : m.ShapeAddrs (fun _ => none) := by
+  obtain ⟨pl, hc⟩ := h
+  exact ⟨pl, hc, fun _ _ h => by cases h⟩
+
+/-- Whether addresses could be a placement does not depend on `extDefs`. -/
+@[simp] theorem shapeAddrs_extDefs (m : Mem) (d) (f) :
+    Mem.ShapeAddrs { m with extDefs := d } f ↔ m.ShapeAddrs f := Iff.rfl
+
 /-- Choosing addresses leaves every pointer's resolution alone. -/
 @[simp] theorem norm_withAddrs (m : Mem) (f) (p : Ptr) : (m.withAddrs f).norm p = m.norm p := by
   have hs : ∀ b, (m.withAddrs f).blockSize b = m.blockSize b := fun b => by
@@ -176,9 +186,9 @@ namespace VerifiedCC.C
 /-- A preparation is its own shape, with no address chosen
 (`ExtPrepShape`, #1132). -/
 theorem ExtPrep.shape {L : Linked} {u : Nat} {m : Mem} {ts : List LeanCFrontend.Ast.CType} {vs : List Val}
-    (h : ExtPrep L u m ts vs) : ExtPrepShape L u m ts vs := by
+    (hc : ∃ pl, m.Consistent pl) (h : ExtPrep L u m ts vs) : ExtPrepShape L u m ts vs := by
   obtain ⟨m₁, abis, m₂, -, h1, h2, h3, -⟩ := h
-  exact ⟨fun _ => none, m₁, abis, m₂, by rwa [Mem.withAddrs_none], h2, h3⟩
+  exact ⟨fun _ => none, m₁, abis, m₂, Mem.shapeAddrs_none hc, by rwa [Mem.withAddrs_none], h2, h3⟩
 
 /-- A conversion at `m` is one at `m` with no address chosen. -/
 theorem ToAbiRet.withAddrs_none {L : Linked} {cs es} {m m₁ : Mem} {t v r}

@@ -92,17 +92,19 @@ def mainArgs (body : FunctionBody) (args : ProgArgs) (argv : BlockId) : List Val
 /-- **The placement-free shape of the return of `v` from `main`**
 (#1132, as `ExtPrepShape` for a call): the conversion of the value
 (`ToAbiRet`) and the sharing (`ExposeClosure`) with some addresses
-chosen (`Mem.withAddrs`). A refused return without it (one refused by
+recorded (`Mem.withAddrs`) that could be a placement but for the bound
+(`Mem.ShapeAddrs`). A refused return without it (one refused by
 another rule, such as `Step.retOutMemMissingRefused`) is not judged at
 the completions (`CStep.mainRetCompUB`): it stays refused. -/
 def ExitShape (L : Linked) (v : Val) (k : Cont) (a : Act) (m₀ : Mem) : Prop :=
-  ∃ f m₁ r m₂, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m₀.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+  ∃ f m₁ r m₂, m₀.ShapeAddrs f ∧ ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m₀.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
     (m₁.freeAll k.scopes).ExposeClosure [v] m₂
 
 /-- **The precondition of `exit`'s contract holds at some completion**
 at the return of `v` from `main` (#1132, as `ExtPreSome` for a call):
-at some shape of the return's preparation (the conversion and the
-sharing with some addresses chosen, `Mem.withAddrs`), with the value as
+at some shape of the return's preparation (`ExitShape`: the conversion
+and the sharing with some addresses recorded, `Mem.withAddrs`, that
+could be a placement, `Mem.ShapeAddrs`), with the value as
 `Mem.argView` presents it there and some completion of the shared view
 (`Mem.viewCompletion`, which agrees with the shared view of the memory
 after sharing on every resolved byte). A return from `main` refused for
@@ -110,7 +112,7 @@ want of a placement (`Step.retOutRefused`) is the refusal where this
 holds (`CStep.step`) and undefined where it does not
 (`CStep.mainRetCompUB`), at a return with a shape (`ExitShape`). -/
 def ExitPreSome (L : Linked) (E : EnvSpec) (log : List Event) (v : Val) (k : Cont) (a : Act) (m₀ : Mem) : Prop :=
-  ∃ f m₁ r m₂ c, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m₀.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+  ∃ f m₁ r m₂ c, m₀.ShapeAddrs f ∧ ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m₀.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
     (m₁.freeAll k.scopes).ExposeClosure [v] m₂ ∧
     (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) [m₂.argView v]
       (m₂.viewCompletion c)

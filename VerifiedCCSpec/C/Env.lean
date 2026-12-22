@@ -581,15 +581,18 @@ def sharedView (m : Mem) : SharedView where
     off + 24 ≤ B.size ∧ ∀ uo x, B.kind ≠ .function uo x
 
 /-- **A completion of `m`'s shared view** (#1132): the shared view
-(`sharedView`) with the byte `c a` at every address `a` whose byte is
-a fragment not yet resolved (`Mem.UnresolvedAt`), and nothing else
-changed. A completion agrees with `m`'s shared view on every resolved
-byte, and on the blocks and `va_list` records; at the unresolved bytes
-it takes any value, as some resolution of them (`Mem.RevealShared`)
-might give. A contract's precondition that fails at every completion
-fails at every placement (`Step.callPreCompUB`); one that holds at some
-completion is refused where no resolution exists
-(`CallStep.placeRefused`). -/
+(`sharedView`) in which every address `a` whose byte is an unresolved
+fragment (`Mem.UnresolvedAt`) also reads as the byte `c a` (the byte
+relation is the disjunction of the view's and that one); its blocks and
+`va_list` records are the view's. Where no two shared objects overlap,
+as at a shape whose addresses could be a placement (`Mem.ShapeAddrs`),
+an address holds at most one shared byte, so a completion agrees with
+the view on every resolved byte and gives each unresolved one the value
+`c a`, any byte, whether or not a resolution (`Mem.RevealShared`) could
+give it. A call whose contract's precondition fails at every completion
+of every shape is undefined (`Step.callPreCompUB`); one whose
+precondition holds at some completion is refused where no resolution
+exists (`CallStep.placeRefused`). -/
 def viewCompletion (m : Mem) (c : Nat → BitVec 8) : SharedView :=
   { m.sharedView with byte := fun a v => m.sharedView.byte a v ∨ (m.UnresolvedAt a ∧ v = c a) }
 

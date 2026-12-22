@@ -392,7 +392,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         | volWrong hv _ => cases hv
         | dynFault h => simp [FAct.dynSize] at h
         | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
-      | placeRefused hc hev hn hb hal hk hx hT hlen hX _ =>
+      | placeRefused hc hev hn hb hal hk hx _ hT hlen hX _ =>
         obtain ⟨sym, hres, hfd, hu, hname⟩ := callee_sym hwf hM hsr ha hI.fn hc hn hb hk
         obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
         have hfev' : fa.evalList FL args = some fvs := hfev

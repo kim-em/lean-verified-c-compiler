@@ -685,4 +685,36 @@ theorem argView_pad :
     rfl
   · rw [hres, bndDead_intByte1]
 
+/-- **The completions' exposure leaves the padding alone, as the
+conversion does** (`argFragsAt`, #1294 round 1; C17 6.2.6.1p6): of
+`ptBs`, as `struct pt`, it exposes fragment 0 of `&local`, in `x`'s
+byte 4, and not fragment 1, in padding byte 1, which the first clause
+of `ExtPreOK` exposes (`argFrags`, #1302). -/
+theorem argFragsAt_pad :
+    .frag (.blk 2 0) 0 ∈ argFragsAt T cs2 [.composite 0] [.agg ptBs] ∧
+      .frag (.blk 2 0) 1 ∉ argFragsAt T cs2 [.composite 0] [.agg ptBs] ∧
+      .frag (.blk 2 0) 1 ∈ argFrags [.agg ptBs] := by
+  have hl : LaidOut T cs2 (.composite 0) := laidOut_flat rfl rfl
+  refine ⟨?_, ?_, by simp [argFrags, ptBs]⟩
+  · simp only [argFragsAt, List.append_nil, List.mem_filterMap]
+    exact ⟨(.frag (.blk 2 0) 0, 4), List.mem_zipIdx_iff_getElem?.mpr (by simp [ptBs]),
+      by simp [hl, pad_at_padding.2]⟩
+  · simp only [argFragsAt, List.append_nil, List.mem_filterMap, not_exists, not_and]
+    intro xi hxi hsome
+    obtain ⟨x, i⟩ := xi
+    split at hsome
+    · rename_i hk
+      cases hsome
+      have hj := List.mem_zipIdx_iff_getElem?.mp hxi
+      rcases i with _ | _ | _ | _ | _ | i
+      · simp [ptBs] at hj
+      · exact hk.2 pad_at_padding.1
+      · simp [ptBs] at hj
+      · simp [ptBs] at hj
+      · simp [ptBs] at hj
+      · simp [ptBs] at hj
+        have := List.mem_of_getElem? hj
+        simp at this
+    · cases hsome
+
 end VerifiedCC.C.SemTestsRevealShared

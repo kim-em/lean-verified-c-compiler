@@ -20616,6 +20616,28 @@ MUTATIONS += [
          hunks=[("none .refused → ExitShape L v k a m₀ →",
                  "none .refused → True →")],
          test=(C_TESTS_COMPLETION, "main_noshape_not_wrong")),
+    dict(id="c2c-presome-shapeaddrs",
+         what="ExtPreSome: the shape's addresses need not be a placement (no Mem.ShapeAddrs), so a block it "
+              "places may overlap another and a completion read the other's byte",
+         file=C_STEP,
+         hunks=[("  ∃ f m₁ abis m₂ c, m.ShapeAddrs f ∧ ToAbiList",
+                 "  ∃ f m₁ abis m₂ c, True ∧ ToAbiList")],
+         test=(C_TESTS_COMPLETION, "buf_no_presome")),
+    dict(id="c2c-argfragsat-pad",
+         what="argFragsAt: the completions' exposure includes the padding's fragments (no ¬ PadAt condition)",
+         file=C_STEP,
+         hunks=[("if LaidOut T cs t ∧ ¬ PadAt T cs t xi.2 then some xi.1 else none",
+                 "if LaidOut T cs t then some xi.1 else none")],
+         test=(REVEAL_TESTS, "argFragsAt_pad")),
+    dict(id="c2c-retout-refused-share",
+         what="Step.retOutRefused: a return is refused without the sharing of its placement-free shape "
+              "(the conversion kept)",
+         file=C_STEP,
+         hunks=[("      (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →\n"
+                 "      (¬ ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧",
+                 "      ((m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∨ True) →\n"
+                 "      (¬ ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧")],
+         test=(C_TESTS_DEEP, "ret_noshare_not_refused")),
     dict(id="c2b-argview-pad",
          what="Mem.argViewAt: a padding byte of an aggregate argument is resolved too (no ¬ PadAt condition)",
          file=C_ENV,

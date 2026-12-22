@@ -901,6 +901,21 @@ def argFrags : List Val → List AByte
   | .agg bs :: vs => bs ++ argFrags vs
   | _ :: vs => argFrags vs
 
+open Classical in
+/-- The bytes of the structure and union arguments among `vs`, of the
+types `ts`, that their conversion keeps as they are (`ToAbi.agg`): the
+bytes of a laid-out type (`LaidOut`) but its padding (`PadAt`), which
+`PadStore` makes integer bytes, so that no pointer fragment there is
+exposed (C17 6.2.6.1p6, 6.5.2.2p4). A type with no layout here
+contributes none, as `Mem.argViewAt` resolves none of its bytes. -/
+noncomputable def argFragsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) :
+    List CType → List Val → List AByte
+  | t :: ts, .agg bs :: vs =>
+      bs.zipIdx.filterMap (fun xi => if LaidOut T cs t ∧ ¬ PadAt T cs t xi.2 then some xi.1 else none) ++
+        argFragsAt T cs ts vs
+  | _ :: ts, _ :: vs => argFragsAt T cs ts vs
+  | _, _ => []
+
 /-- The precondition of the contract of the environment's function
 `sym` holds for a call from unit `u₀` with arguments `vs` in `m`, as the
 calls that `CallStep.external` cannot make judge it (`FltCallOut`,
@@ -911,19 +926,24 @@ exposure and sharing may choose (`ExposeFrags`, `ExposeClosure`), as
 `Step.callPreUB` makes the call undefined at each placement at which it
 fails. The shared bytes' fragments are resolved first
 (`Mem.RevealShared`) and the arguments, of the types `ts`, presented by
-`Mem.argViewsAt`, as `CallStep.external` presents them. Where the
-exposure and sharing hold with some addresses chosen (`Mem.withAddrs`)
-but no outcome resolves (no `Mem.RevealShared`), the precondition is
-judged at the completions of the view instead (#1132, as `ExtPreSome`):
-it must hold at some completion (`Mem.viewCompletion`) of some such
-outcome, and fails, undefined, only if it fails at every one. -/
+`Mem.argViewsAt`, as `CallStep.external` presents them. Where no
+outcome resolves (no `Mem.RevealShared`) but the exposure and sharing
+hold with some addresses chosen that could be a placement but for the
+bound (`Mem.withAddrs`, `Mem.ShapeAddrs`), the exposure there leaving
+the padding alone as the conversion does (`argFragsAt`), the
+precondition is judged at the completions of the view instead (#1132,
+as `ExtPreSome`): it must hold at some completion
+(`Mem.viewCompletion`) of some such outcome, and fails, undefined, only
+if it fails at every one. -/
 def ExtPreOK (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
   (∀ m₁ m₂ m₃, m.ExposeFrags (argFrags vs) m₁ → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
     (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₃.histView log))
       (m₃.argViewsAt L.target (L.comps u₀) ts vs) m₃.sharedView) ∧
-  ((∃ f m₁ m₂, (m.withAddrs f).ExposeFrags (argFrags vs) m₁ ∧ m₁.ExposeClosure vs m₂) →
+  ((∃ f m₁ m₂, m.ShapeAddrs f ∧ (m.withAddrs f).ExposeFrags (argFragsAt L.target (L.comps u₀) ts vs) m₁ ∧
+      m₁.ExposeClosure vs m₂) →
     (¬ ∃ m₁ m₂ m₃, m.ExposeFrags (argFrags vs) m₁ ∧ m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃) →
-    ∃ f m₁ m₂ c, (m.withAddrs f).ExposeFrags (argFrags vs) m₁ ∧ m₁.ExposeClosure vs m₂ ∧
+    ∃ f m₁ m₂ c, m.ShapeAddrs f ∧ (m.withAddrs f).ExposeFrags (argFragsAt L.target (L.comps u₀) ts vs) m₁ ∧
+      m₁.ExposeClosure vs m₂ ∧
       (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₂.histView log))
         (m₂.argViewsAt L.target (L.comps u₀) ts vs) (m₂.viewCompletion c))
 
@@ -936,27 +956,32 @@ def ExtPrep (u₀ : Nat) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
     m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃
 
 /-- **The placement-free shape of `ExtPrep`** (#1132): the conversion
-and the sharing at `m` with some addresses chosen (`Mem.withAddrs`),
-where every block they reveal already has one, so that only the
-operands can make them fail. A call whose shape fails is undefined
-(`Step.callUB`); one whose shape holds but whose preparation at `m`
-does not is refused (`CallStep.placeRefused`), or undefined where its
-contract's precondition fails at every completion (`Step.callPreCompUB`). -/
+and the sharing at `m` with some addresses recorded (`Mem.withAddrs`),
+a choice that could be a placement but for the bound
+(`Mem.ShapeAddrs`); where it gives every block they reveal an address,
+only the operands can make them fail. Of the calls that
+`CallStep.external` would otherwise make, one with no shape is
+undefined (`Step.callUB`), and one whose shape holds but whose
+preparation at `m` does not is refused where its contract's
+precondition holds at some completion (`ExtPreSome`,
+`CallStep.placeRefused`) and undefined where it fails at every one
+(`Step.callPreCompUB`). -/
 def ExtPrepShape (u₀ : Nat) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
-  ∃ f m₁ abis m₂, ToAbiList L.target (L.comps u₀) (L.enums u₀) (m.withAddrs f) (ts.zip vs) m₁ abis ∧
+  ∃ f m₁ abis m₂, m.ShapeAddrs f ∧ ToAbiList L.target (L.comps u₀) (L.enums u₀) (m.withAddrs f) (ts.zip vs) m₁ abis ∧
     abis.length = vs.length ∧ m₁.ExposeClosure vs m₂
 
 /-- **The precondition of `sym`'s contract holds at some completion**
-(#1132): at some shape of the call's preparation (`ExtPrepShape`), with
-the arguments as `Mem.argViewsAt` presents them there and some
-completion of the shared view (`Mem.viewCompletion`: it agrees with the
-shared view of the memory after sharing, `m₂`, on every resolved byte,
-and gives each unresolved one some value). A call whose preparation
+(#1132): at some shape of the call's preparation (`ExtPrepShape`, at
+addresses that could be a placement, `Mem.ShapeAddrs`), with the
+arguments as `Mem.argViewsAt` presents them there and some completion
+of the shared view (`Mem.viewCompletion`: it agrees with the shared
+view of the memory after sharing, `m₂`, on every resolved byte, and
+gives each unresolved one some value). A call whose preparation
 fails for want of a placement is refused where this holds
 (`CallStep.placeRefused`) and undefined where it does not
 (`Step.callPreCompUB`). -/
 def ExtPreSome (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
-  ∃ f m₁ abis m₂ c, ToAbiList L.target (L.comps u₀) (L.enums u₀) (m.withAddrs f) (ts.zip vs) m₁ abis ∧
+  ∃ f m₁ abis m₂ c, m.ShapeAddrs f ∧ ToAbiList L.target (L.comps u₀) (L.enums u₀) (m.withAddrs f) (ts.zip vs) m₁ abis ∧
     abis.length = vs.length ∧ m₁.ExposeClosure vs m₂ ∧
     (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₂.histView log))
       (m₂.argViewsAt L.target (L.comps u₀) ts vs) (m₂.viewCompletion c)
@@ -2292,6 +2317,7 @@ inductive Step : State → Option Event → State → Prop
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
       m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
+  -- The retOut* rules' `Mem.withAddrs` choices carry no `Mem.ShapeAddrs`: no contract is consulted; an unconstrained shape only widens source behaviour.
   /-- The placement refusal of `Step.retOut` (issue #309;
   docs/C-SEMANTICS.md, *Restrictions*, 1): the return's preparation (the
   value's conversion, the sharing and the resolution of the shared
@@ -2382,9 +2408,12 @@ inductive Step : State → Option Event → State → Prop
       Step (.ret .void k a stk m) none .wrong
   /-- `retOutMem`'s exposure of the stored pointer fragments, conversion
   of the address and sharing closure fail at every choice of addresses
-  (`Mem.withAddrs`; #1132): a fault of the stored value (a fragment of a
-  live pointer past its block's end, `PtrInBlock`), not of the
-  placement, so undefined, as `retOutShareUB`. -/
+  (`Mem.withAddrs`; #1132): a fault of the operands, not of the
+  placement, so undefined, as `retOutShareUB`. The exposure fails at a
+  fragment of a live pointer past its block's end (`PtrInBlock`), the
+  conversion of the result object's address as `ToAbi.ptr` does, and the
+  closure where what the value and the environment reach cannot be
+  shared at any choice (infinitely many reachable blocks). -/
   | retOutMemShareUB {v k a stk m p bs bs' n al b off m₁} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →

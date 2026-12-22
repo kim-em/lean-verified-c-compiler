@@ -1271,24 +1271,44 @@ inductive RevealShared : Mem → Mem → Prop
       RevealShared m m₂
 
 /-- `m` with the address `f b` recorded for each block `b` that has
-none (`Block.addr`), every other field as in `m`: a choice of addresses
-that asks nothing of them (no `ValidAddr`, `DeadAddr` or `Placement`).
-A handover's preparation at such a memory is its **placement-free
-shape** (#1132; `Step.retOut`, `CallStep.external`, `ExtPrepShape`):
-every block the preparation reveals already has an address there, so
-only its operand checks can fail (`LivePtr`, `PtrToInt`'s offset check,
-the types' sizes and layouts). Where the shape holds but the
-preparation at `m` itself does not, only the placement is missing, a
-resource limit (`State.refused`); where the shape fails, the operands
-are at fault (undefined). -/
+none (`Block.addr`) and for which `f b` is some address, every other
+field as in `m`. `withAddrs` itself asks nothing of the addresses (no
+`ValidAddr`, `DeadAddr` or `Placement`); the call's and `main`'s
+return's shapes take it at a choice that could be a placement but for
+the bound (`ShapeAddrs`), the open returns' at any choice. A handover's
+preparation at such a memory is its **placement-free shape** (#1132;
+`Step.retOut`, `CallStep.external`, `ExtPrepShape`): where `f` gives an
+address to every block the preparation reveals, only its operand checks
+can fail there (`LivePtr`, `PtrToInt`'s offset check, the types' sizes
+and layouts), and where it gives none to a block, the preparation may
+still reveal it as at `m`. Where some shape holds but the preparation
+at `m` itself does not, only the placement is missing, a resource limit
+(`State.refused`, or undefined where a contract's precondition fails at
+every completion, `Step.callPreCompUB`); where no shape holds, the
+operands are at fault (undefined). -/
 def withAddrs (m : Mem) (f : BlockId → Option Nat) : Mem :=
   { m with blocks := fun b => (m.blocks b).map fun blk => { blk with addr := blk.addr <|> f b } }
 
+/-- **The addresses `f` chooses could be a placement** (#1132): they
+agree with some consistent placement of `m` (`Consistent`: aligned,
+nonzero, disjoint for blocks whose lifetimes overlap, and agreeing with
+every recorded address and pointer comparison), only not necessarily a
+bounded one (`Bounded`). The placement-free shape (`withAddrs`) of a
+call or of `main`'s return is taken at such a choice, so that a block it places shares no address with
+another and a view at it is one a placement could give, the address
+bound alone set aside. -/
+def ShapeAddrs (m : Mem) (f : BlockId → Option Nat) : Prop :=
+  ∃ pl, Consistent m pl ∧ ∀ b a, f b = some a → pl b = a
+
 /-- Address `a` is in a live object shared with the environment
-(`SharedAt`) whose byte there is a fragment of a pointer with no
-address yet (`intByte` has no value for it): a byte the shared view
-(`sharedView`) masks only for want of a placement (`SharedResolved`,
-`RevealShared`; #1132). -/
+(`SharedAt`) whose byte there is a pointer fragment with no integer
+value (`intByte` is `none`): mostly a fragment of a pointer into a
+block with no address yet, which a resolution (`RevealShared`) would
+place, but also one of an ambiguous pointer whose choice is not made
+(`.amb`, which no resolution places; #1295) or of a pointer into a block
+that is not there. The shared view (`sharedView`) masks each such byte,
+and a completion of the view (`viewCompletion`) gives it any
+value (#1132). -/
 def UnresolvedAt (m : Mem) (a : Nat) : Prop :=
   ∃ b blk base p i, m.SharedAt a b blk base ∧ blk.contents (a - base) = .frag p i ∧ intByte m (.frag p i) = none
 

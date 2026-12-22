@@ -52,6 +52,9 @@ theorem MemEq.of_withExt (m : Mem) (d d') : MemEq (m.withExt d) (m.withExt d') :
 
 theorem MemEq.blocks {mC mL : Mem} (h : MemEq mC mL) : mC.blocks = mL.blocks := by rw [← h]; rfl
 
+theorem MemEq.shapeAddrs {mC mL : Mem} (h : MemEq mC mL) (f) : mC.ShapeAddrs f ↔ mL.ShapeAddrs f := by
+  rw [← h]; exact Iff.rfl
+
 /-- The shared view has no `extDefs` (`Mem.sharedView`). -/
 theorem MemEq.sharedView {mC mL : Mem} (h : MemEq mC mL) : mC.sharedView = mL.sharedView := by rw [← h]; rfl
 

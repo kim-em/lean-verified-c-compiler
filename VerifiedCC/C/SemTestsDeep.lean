@@ -429,6 +429,40 @@ theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
         | int _ =>
           refine InfUnshared.no_closure hcl ⟨0, fun b _ => ⟨_, rfl, rfl, rfl, rfl⟩⟩
 
+/-- **... and only refused** (#1132): from `mSh`, that return has no
+other step, so it is not undefined (`Step.retOutShareUB` and
+`Step.retOutUB` need the shape to fail, `Step.retOut` the sharing at
+`mSh` itself). -/
+theorem ret_out_share_only_refused {E : EnvSpec} {log : List Event} {l : Option Event} {s' : State}
+    (h : Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mSh) l s') : l = none ∧ s' = .refused := by
+  cases h with
+  | retOutRefused => exact ⟨rfl, rfl⟩
+  | retOut _ _ hto hcl =>
+    cases hto with
+    | val h =>
+      cases h with
+      | int _ => exact absurd ⟨_, by simpa [Cont.scopes, Mem.freeAll] using hcl⟩ (mSh_no_closure _)
+  | retOutUB _ _ _ _ hno => exact absurd ⟨fun _ => none, _, _, .val (.int rfl)⟩ hno
+  | retOutShareUB _ _ _ _ hno =>
+    obtain ⟨m₃, hcl⟩ := mSh_fill_closure
+    exact absurd ⟨fun _ => some 1, _, _, m₃, .val (.int rfl), by simpa [Cont.scopes, Mem.freeAll] using hcl⟩ hno
+  | retNoreturnUB hn => exact absurd hn (by unfold Linked.NoreturnFn; decide)
+  | retOutMem _ hd | retOutMemRefused _ hd | retOutMemShareUB _ hd | retOutMemGone _ hd => exact nomatch hd
+
+/-- **A return whose sharing closure fails at every choice of addresses
+is not refused** (#1132): the return of `ret_out_share_ub`, whose value
+converts, has no placement-free shape (`Step.retOutRefused`'s sharing). -/
+theorem ret_noshare_not_refused (E : EnvSpec) (log : List Event) :
+    ¬ Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mInf) none .refused := by
+  intro h
+  cases h with
+  | retOutRefused _ _ hto hcl =>
+    cases hto with
+    | val h =>
+      cases h with
+      | int _ => exact InfUnshared.no_closure hcl ⟨0, fun b _ => ⟨_, rfl, rfl, rfl, rfl⟩⟩
+  | retOutMemRefused _ hd => exact nomatch hd
+
 /-- **A return whose value converts at no choice of addresses is not
 refused** (#1132): returning an indeterminate `int` from `mSh` has no
 placement-free shape (`Mem.withAddrs`), so it is not a placement

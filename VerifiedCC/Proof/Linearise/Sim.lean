@@ -639,10 +639,10 @@ theorem callStep_cfg (hok : ∀ U ∈ us, OkD U) {a : Lc.Act} {k : Lc.Cont} {dst
     rw [ctx_cact] at h1 h2
     rw [decls_linearise] at hx
     exact ⟨_, _, .wait (.cons (.pending hck hds hk hLR hax hsuf) hs), .external h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h8 h9 h10 h11⟩
-  | @placeRefused p vs b blk sym _ _ _ _ h1 h2 h3 h4 h5 h6 hx h8 h9 h10 h11 =>
+  | @placeRefused p vs b blk sym _ _ _ _ h1 h2 h3 h4 h5 h6 hx hsa h8 h9 h10 h11 =>
     rw [ctx_cact] at h1 h2
     rw [decls_linearise] at hx
-    exact ⟨_, _, .refused, .placeRefused h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h8 h9 h10 h11⟩
+    exact ⟨_, _, .refused, .placeRefused h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx hsa h8 h9 h10 h11⟩
 
 /-- The `Lc` call of an activation is a `Cfg` call of its linearisation. -/
 theorem callStep_lc (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {dst f sig args body term L}
@@ -660,10 +660,10 @@ theorem callStep_lc (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {ds
     obtain ⟨p, blk, rfl, h3a, h3b, h3c, h3d⟩ := h3
     rw [← ctx_cact us a L] at h1 h2
     exact ⟨_, .external h1 h2 h3a h3b h3c h3d (by rw [decls_linearise]; exact hx) h5 h6 h7 h8⟩
-  | placeRefused h1 h2 h3 hx h5 h6 h7 h8 =>
+  | placeRefused h1 h2 h3 hx hsa h5 h6 h7 h8 =>
     obtain ⟨p, blk, rfl, h3a, h3b, h3c, h3d⟩ := h3
     rw [← ctx_cact us a L] at h1 h2
-    exact ⟨_, .placeRefused h1 h2 h3a h3b h3c h3d (by rw [decls_linearise]; exact hx) h5 h6 h7 h8⟩
+    exact ⟨_, .placeRefused h1 h2 h3a h3b h3c h3d (by rw [decls_linearise]; exact hx) hsa h5 h6 h7 h8⟩
 
 theorem not_toAbi_undef {m t m' x} : ¬ Cfg.ToAbi m t .undef m' x := by
   intro h; cases h

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsDeep
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsRetMemRefused
+import VerifiedCCSpec.C.Libc.Stdio
 
 /-!
 # Tests: a contract's precondition where no resolution exists (#1132 (iii))
@@ -14,8 +15,12 @@ Definitions-only tests of the completions of a call's shared view
 for want of a placement (`ExtPrepShape` holds, `ExtPrep` does not), it is
 refused (`CallStep.placeRefused`) if its contract's precondition holds at
 some completion (`ExtPreSome`) and undefined (`Step.callPreCompUB`) if
-it fails at every one. `scripts/mutation-check.sh` checks that each
-rejects its mutation (docs/design/MUTATIONS.md, *#1132 (iii)*):
+it fails at every one. `scripts/mutation-check.sh` checks that
+`call_completion_not_refused`, `call_noshape_not_refused`,
+`main_noshape_not_wrong` and `buf_no_presome` each reject their mutation
+(docs/design/MUTATIONS.md, *#36's snapshot part*, the `c2c-` rows; the
+two mutants that invert `CallStep.placeRefused` and `Step.callPreCompUB`
+are #1290's):
 
 * `call_completion_refused`: the precondition reads only a shared byte
   that is a fragment of an unplaceable block's pointer, and holds at a
@@ -32,9 +37,19 @@ rejects its mutation (docs/design/MUTATIONS.md, *#1132 (iii)*):
   clause applies only where none exists);
 * `main_ret_comp_ub`: `main`'s return refused for want of a placement,
   `exit`'s precondition failing at every completion: undefined
-  (`CStep.mainRetCompUB`); `main_noshape_refused`,
-  `main_noshape_not_wrong`: one refused without a placement-free shape
-  (`ExitShape`) stays refused.
+  (`CStep.mainRetCompUB`); `main_ret_byte_refused`,
+  `main_ret_byte_not_wrong`: `exit`'s precondition reading the byte the
+  placement gives, which a shape makes what it asks: refused and not
+  undefined; `main_noshape_refused`, `main_noshape_not_wrong`: a direct
+  test of the closing relation at a return state, of a `long double`
+  function, refused without a placement-free shape (`ExitShape`): it
+  stays refused;
+* `buf_no_presome`: the shapes' addresses could be a placement
+  (`Mem.ShapeAddrs`), so a block a shape places overlaps no other, and
+  an unterminated buffer has no string at any completion;
+* `mixed_amb_unresolved`: where one shared fragment's placement fails,
+  an ambiguous pointer's fragment is unresolved too, and the completions
+  fill it.
 -/
 
 namespace VerifiedCC.C.SemTestsCompletion
@@ -46,14 +61,18 @@ variable (log : List Event)
 
 /-! ### The fixture -/
 
-/-- The environment's `f`, revealed and shared. -/
-def fBlkE : Block := blk0 .untyped 1 1 (.function none "f") .env (some 16) true
+/-- The environment's `f`, revealed at `2 ^ 47 - 9` and shared. -/
+def fBlkE : Block := blk0 .untyped 1 1 (.function none "f") .env (some (Mem.addrBound - 9)) true
+
+/-- `SemTestsDeep.bigSh`, one byte shorter (from 1 to `2 ^ 47 - 9`), so
+that `f` fits after it. -/
+def bigShF : Block := { bigSh with size := Mem.addrBound - 10 }
 
 /-- `SemTestsDeep.mFr` (a shared byte at `2 ^ 47 - 8` that is a fragment
 of a pointer to block 2, a live object no address fits) with `f` as
-block 3. -/
+block 3, between the filler and the byte. -/
 def mFrF : Mem :=
-  { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some oneBlk
+  { blocks := fun b => if b = 0 then some bigShF else if b = 1 then some fragSh else if b = 2 then some oneBlk
       else if b = 3 then some fBlkE else none, next := 4, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -64,10 +83,28 @@ theorem mFrF_no_reveal : ¬ ∃ m' a, mFrF.Reveal 2 m' a := by
   | fresh hb _ _ hv =>
     simp [mFrF] at hb; subst hb
     obtain ⟨-, h0, h1, hd, -⟩ := hv
-    have e0 := hd 0 bigSh 1 (by decide) rfl rfl trivial
+    have e0 := hd 0 bigShF 1 (by decide) rfl rfl trivial
     have e1 := hd 1 fragSh (Mem.addrBound - 8) (by decide) rfl rfl trivial
-    simp [bigSh, fragSh, ptrSh, oneBlk, Mem.addrBound] at h1 e0 e1
+    have e3 := hd 3 fBlkE (Mem.addrBound - 9) (by decide) rfl rfl trivial
+    simp [bigShF, bigSh, fragSh, ptrSh, oneBlk, fBlkE, blk0, Mem.addrBound] at h1 e0 e1 e3
     omega
+
+/-- A placement of `mFrF` but for the bound: block 2 past it. -/
+def plF (b : BlockId) : Nat :=
+  if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else if b = 2 then Mem.addrBound else Mem.addrBound - 9
+
+/-- **`mFrF` is consistent** (`Mem.Consistent`): its blocks are disjoint,
+`f` included, and so is block 2 past the bound. -/
+theorem mFrF_consistent : mFrF.Consistent plF := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mFrF] at hc⟩
+  · rcases b with _ | _ | _ | _ | b <;> simp [mFrF] at hb <;> subst hb <;>
+      simp [plF, bigShF, bigSh, fragSh, ptrSh, oneBlk, fBlkE, blk0, Block.Fits, Mem.addrBound]
+  · rcases b with _ | _ | _ | _ | b <;> simp [mFrF] at hb <;> subst hb <;>
+      rcases b' with _ | _ | _ | _ | b' <;> simp [mFrF] at hb' <;> subst hb' <;>
+      simp_all [plF, bigShF, bigSh, fragSh, ptrSh, oneBlk, fBlkE, blk0, Mem.addrBound]
+
+/-- So choosing no address could be a placement (`Mem.ShapeAddrs`). -/
+theorem mFrF_shapeAddrs : mFrF.ShapeAddrs fun _ => none := Mem.shapeAddrs_none ⟨_, mFrF_consistent⟩
 
 /-- The shared byte, at any choice of addresses. -/
 theorem mFrF_shared_at (f : BlockId → Option Nat) :
@@ -83,12 +120,12 @@ theorem mFrF_reach_shared (f : BlockId → Option Nat) {b : BlockId} {blk : Bloc
     blk.shared = true := by
   obtain ⟨-, hx⟩ := hr
   rcases b with _ | _ | _ | _ | b <;> simp [mFrF, Mem.withAddrs] at hb <;> subst hb <;>
-    simp [bigSh, fragSh, ptrSh, fBlkE, blk0] <;> try simp at hb
+    simp [bigShF, bigSh, fragSh, ptrSh, fBlkE, blk0] <;> try simp at hb
   rcases hx with ⟨blk', hb', hex⟩ | ⟨v, hv, -⟩ | ⟨b', blk', i, hb', -, hsh', hsz, p, hw, -⟩
   · simp [mFrF, Mem.withAddrs, oneBlk] at hb'; subst hb'; simp at hex
   · simp at hv
   · rcases b' with _ | _ | _ | _ | b' <;> simp [mFrF, Mem.withAddrs] at hb' <;> subst hb'
-    · simp [Mem.getBytes, bigSh, Mem.wholePtr, List.range_succ] at hw
+    · simp [Mem.getBytes, bigShF, bigSh, Mem.wholePtr, List.range_succ] at hw
     · simp [fragSh, ptrSh] at hsz; subst hsz
       simp [Mem.getBytes, fragSh, Mem.wholePtr, List.range_succ] at hw
     · simp [oneBlk] at hsh'
@@ -109,7 +146,7 @@ theorem mFrF_closure_eq (f : BlockId → Option Nat) {m₂ : Mem} (h : (mFrF.wit
 theorem mFrF_sharedFrag {p : Ptr} (h : mFrF.SharedFrag p) : p = .blk 2 0 := by
   obtain ⟨a, b, blk, base, i, ⟨hb, -, hob, hsh, -, -, -⟩, hc⟩ := h
   rcases b with _ | _ | _ | _ | b <;> simp [mFrF] at hb <;> subst hb
-  · simp [bigSh] at hc
+  · simp [bigShF, bigSh] at hc
   · simp only [fragSh] at hc; split at hc <;> cases hc; rfl
   · simp [oneBlk] at hsh
   · simp [fBlkE, blk0, Block.isObject] at hob
@@ -147,7 +184,7 @@ theorem mFrF_no_prep (u₀ : Nat) : ¬ ExtPrep LO u₀ mFrF [] [] := fun ⟨m₁
 
 /-- ... but its placement-free shape holds. -/
 theorem mFrF_shape (u₀ : Nat) : ExtPrepShape LO u₀ mFrF [] [] :=
-  ⟨fun _ => none, _, [], _, .nil, rfl, mFrF_closure_done _⟩
+  ⟨fun _ => none, _, [], _, mFrF_shapeAddrs, .nil, rfl, mFrF_closure_done _⟩
 
 /-- The call `f()` is to the environment's `int f(void)`. -/
 theorem mFrF_callOK (E : EnvSpec) (hE : (E.contract "f").type = none) (u : Nat) (hu : u = 0) :
@@ -176,7 +213,8 @@ theorem call_completion_refused (c : ExprCont) (k : Cont) (a : Act) (ha : a.unit
     (mFrF_callOK _ rfl _ ha) rfl ?_ ?_ (mFrF_no_prep _)
   · exact noConflict_empty _ (by simp)
   · exact fun ⟨_, ht, _⟩ => by simp at ht
-  · exact ⟨fun _ => none, _, [], _, fun _ => 7, .nil, rfl, mFrF_closure_done _, .inr ⟨mFrF_unresolved, rfl⟩⟩
+  · exact ⟨fun _ => none, _, [], _, fun _ => 7, mFrF_shapeAddrs, .nil, rfl, mFrF_closure_done _,
+      .inr ⟨mFrF_unresolved, rfl⟩⟩
 
 /-! ### Undefined: the precondition fails at every completion -/
 
@@ -189,7 +227,7 @@ def maskSpec : EnvSpec :=
 /-- At every shape of the call, every completion has a byte at
 `2 ^ 47 - 8`. -/
 theorem mFrF_no_presome (u₀ : Nat) : ¬ ExtPreSome LO maskSpec log u₀ "f" mFrF [] [] := by
-  rintro ⟨f, m₁, abis, m₂, c, hto, -, hcl, hpre⟩
+  rintro ⟨f, m₁, abis, m₂, c, -, hto, -, hcl, hpre⟩
   cases hto
   obtain rfl := mFrF_closure_eq f hcl
   simp only [maskSpec, ↓reduceIte] at hpre
@@ -251,7 +289,7 @@ theorem call_noshape_not_refused (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Ac
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
       obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
-      obtain ⟨f, m₁, abis, m₂, c, hto, -, hcl, -⟩ := hsome
+      obtain ⟨f, m₁, abis, m₂, c, -, hto, -, hcl, -⟩ := hsome
       cases hto
       exact InfUnshared.no_closure hcl ⟨1, fun (b : Nat) (hb : 1 ≤ b) => ⟨{ oneBlk with exposed := true, addr := f b },
         by simp [mInfF, Mem.withAddrs, show b ≠ 0 by omega, oneBlk], rfl, rfl, rfl⟩⟩
@@ -282,17 +320,87 @@ theorem extPreOK_of_resolved {L : Linked} {E : EnvSpec} {u₀ : Nat} {sym : Stri
 def noExit : EnvSpec :=
   { contract := fun f => if f = "exit" then { pre := fun _ _ _ _ => False } else Contract.any }
 
+/-- `mSh`'s block 2 at `x`, the other blocks as they are. -/
+def fAt (x : Nat) : BlockId → Option Nat := fun b => if b = 2 then some x else none
+
+/-- A placement of `mSh` but for the bound, block 2 at `x`. -/
+def plAt (x : Nat) (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else x
+
+/-- **Block 2 at any address past the bound could be a placement of
+`mSh`** but for the bound (`Mem.ShapeAddrs`). -/
+theorem mSh_shapeAt (x : Nat) (hx : Mem.addrBound ≤ x) : mSh.ShapeAddrs (fAt x) := by
+  refine ⟨plAt x, ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mSh] at hc⟩,
+    fun b a h => ?_⟩
+  · rcases b with _ | _ | _ | b <;> simp [mSh] at hb <;> subst hb <;>
+      simp [plAt, bigSh, ptrSh, oneBlk, Block.Fits, Mem.addrBound] at hx ⊢ <;> omega
+  · rcases b with _ | _ | _ | b <;> simp [mSh] at hb <;> subst hb <;>
+      rcases b' with _ | _ | _ | b' <;> simp [mSh] at hb' <;> subst hb' <;>
+      simp_all [plAt, bigSh, ptrSh, oneBlk, Mem.addrBound] <;> omega
+  · by_cases hb : b = 2 <;> simp [fAt, hb] at h
+    subst hb; simp [plAt, h]
+
+theorem mSh_reachAt (x : Nat) : (mSh.withAddrs (fAt x)).Reachable [.int 0] 2 :=
+  ⟨⟨{ oneBlk with addr := some x }, rfl, rfl⟩,
+    .inr (.inr ⟨1, ptrSh, 0, rfl, rfl, rfl, by decide, ⟨.blk 2 0, by decide, .inl ⟨0, rfl⟩⟩⟩)⟩
+
+/-- With block 2 at `x`, the return's sharing shares it. -/
+theorem mSh_fillAt_closure (x : Nat) :
+    (mSh.withAddrs (fAt x)).ExposeClosure [.int 0]
+      ((mSh.withAddrs (fAt x)).update 2 { oneBlk with addr := some x, exposed := true, shared := true }) :=
+  .step (.mk (b := 2) (mSh_reachAt x) rfl rfl (.mk (.known rfl rfl rfl) rfl)) (.done fun b blk _ hb => by
+    rcases b with _ | _ | _ | b <;> simp [mSh, Mem.withAddrs, Mem.update, bigSh, ptrSh, oneBlk, fAt] at hb <;>
+      subst hb <;> rfl)
+
 /-- **A return from `main` refused for want of a placement, where
 `exit`'s precondition fails at every completion, is undefined**
 (`CStep.mainRetCompUB`, #1132 (iii)): `SemTestsDeep.ret_out_share_refused`'s
-return, closed. -/
+return, closed, its shape placing block 2 past the bound. -/
 theorem main_ret_comp_ub :
     CStep SemTests.L2 noExit (.run (.ret (.int 0) .stop SemTests.actA [] mSh) log) none (.run .wrong log) :=
   .mainRetCompUB (ret_out_share_refused _ _)
-    (by
-      obtain ⟨m₃, hcl⟩ := mSh_fill_closure
-      exact ⟨fun _ => some 1, _, _, m₃, .val (.int rfl), by simpa [Cont.scopes, Mem.freeAll] using hcl⟩)
-    fun ⟨_, _, _, _, _, _, _, h⟩ => by simp [noExit] at h
+    ⟨fAt Mem.addrBound, _, _, _, mSh_shapeAt _ (Nat.le_refl _), .val (.int rfl),
+      by simpa [Cont.scopes, Mem.freeAll] using mSh_fillAt_closure _⟩
+    fun ⟨_, _, _, _, _, _, _, _, h⟩ => by simp [noExit] at h
+
+/-- `exit` requires the shared byte at `2 ^ 47 - 8` to be 7: the first
+byte of the pointer to block 2 that `mSh`'s `ptrSh` holds. -/
+def byteExit : EnvSpec :=
+  { contract := fun f => if f = "exit" then { pre := fun _ _ _ V => V.byte (Mem.addrBound - 8) 7 } else Contract.any }
+
+/-- At the shape placing block 2 at `2 ^ 47 + 7`, that byte is 7. -/
+theorem mSh_exitPreSome : ExitPreSome SemTests.L2 byteExit log (.int 0) .stop SemTests.actA mSh := by
+  refine ⟨fAt (Mem.addrBound + 7), _, _, _, fun _ => 0, mSh_shapeAt _ (by simp [Mem.addrBound]), .val (.int rfl),
+    by simpa [Cont.scopes, Mem.freeAll] using mSh_fillAt_closure _, ?_⟩
+  simp only [byteExit, ↓reduceIte]
+  refine .inl ⟨1, ptrSh, Mem.addrBound - 8,
+    ⟨by simp [Mem.update, Mem.withAddrs, mSh, ptrSh], rfl, rfl, rfl, rfl, Nat.le_refl _, by simp [ptrSh, Mem.addrBound]⟩, ?_⟩
+  simp [Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, ptrSh, oneBlk]
+  decide
+
+/-- **A return from `main` refused for want of a placement, where
+`exit`'s precondition holds at some completion, stays refused**
+(`CStep.step`, #1132 (iii)): `exit` reads the byte the placement of
+block 2 gives, which a shape past the bound makes 7. -/
+theorem main_ret_byte_refused :
+    CStep SemTests.L2 byteExit (.run (.ret (.int 0) .stop SemTests.actA [] mSh) log) none (.run .refused log) := by
+  have h := CStep.step (log := log) (l := none) (ret_out_share_refused byteExit log) (by simp)
+    (fun _ _ _ _ _ _ h => by cases h) (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
+    (fun _ _ _ h => by cases h) (fun _ _ _ _ he _ _ => by cases he; exact mSh_exitPreSome log)
+  simpa using h
+
+/-- **... and is not undefined** (`CStep.mainRetCompUB` needs the
+precondition to fail at every completion, `ExitPreSome`). -/
+theorem main_ret_byte_not_wrong :
+    ¬ CStep SemTests.L2 byteExit (.run (.ret (.int 0) .stop SemTests.actA [] mSh) log) none (.run .wrong log) := by
+  intro h
+  generalize ht : CState.run .wrong log = t at h
+  cases h with
+  | step hs =>
+    injection ht with h1
+    subst h1
+    exact nomatch (ret_out_share_only_refused hs).2
+  | mainRetUB hs => exact nomatch (ret_out_share_only_refused hs).1
+  | mainRetCompUB _ _ hno => exact hno (mSh_exitPreSome log)
 
 /-- `SemTestsRetMem`'s `s`, declared to return a `long double`, with its
 result object: the missing value of such a function has no ABI value
@@ -303,7 +411,7 @@ def aL : Act := Act.startIn 0 sFL SemTestsRetMem.sBody (some (.blk 1 0))
 
 /-- So a missing-value return from it has no placement-free shape. -/
 theorem aL_no_shape (k : Cont) (m : Mem) : ¬ ExitShape SemTestsRetMem.LS .void k aL m :=
-  fun ⟨_, _, _, _, hto, _⟩ => by
+  fun ⟨_, _, _, _, _, hto, _⟩ => by
     change ToAbiRet _ _ _ _ (.float .longDouble) _ _ _ at hto
     cases hto with
     | val h => cases h
@@ -330,9 +438,11 @@ theorem retL_only_refused {E : EnvSpec} {log : List Event} {l : Option Event} {s
   | retOutMemGone _ _ hv => exact absurd rfl hv
 
 open SemTestsRetMemRefused in
-/-- **A return from `main` refused without a placement-free shape stays
-refused** (#1132): the missing-value return of `aL` from `mH` is
-forwarded to `State.refused` (`CStep.step`: `ExitShape` fails), ... -/
+/-- **A return refused without a placement-free shape stays refused**
+(#1132), a direct test of the closing relation at a return state (not
+one `MainDef` boots, which returns an `int`): the missing-value return
+of `aL`, a `long double` function, from `mH` is forwarded to
+`State.refused` (`CStep.step`: `ExitShape` fails), ... -/
 theorem main_noshape_refused (E : EnvSpec) :
     CStep SemTestsRetMem.LS E (.run (.ret .void .stop aL [] mH) log) none (.run .refused log) := by
   have h := CStep.step (log := log) (l := none)
@@ -357,5 +467,259 @@ theorem main_noshape_not_wrong (E : EnvSpec) :
     exact nomatch (retL_only_refused hs).2
   | mainRetUB hs => exact nomatch (retL_only_refused hs).1
   | mainRetCompUB _ hsh => exact aL_no_shape _ _ hsh
+
+/-! ### No completion at overlapping addresses (#1294, Codex round 1)
+
+`f(buf)` for a one-byte `buf` holding `'X'`, no string, that no address
+within the bound fits, where `f` requires a string at its argument as
+`puts` does (`Libc.StrAt`). A shape that put `buf` over the shared
+zero-filled object would find a terminator there, and the call would be
+refused. The shapes' addresses could be a placement but for the bound
+(`Mem.ShapeAddrs`), so `buf` lies past the bound, alone, and no
+completion holds a string at it: the call is undefined
+(`Step.callPreCompUB`), not refused. -/
+
+/-- A shared zero-filled object from 1 to `2 ^ 47 - 1`. -/
+def fillZ : Block := blk0 .untyped (Mem.addrBound - 2) 1 (.object true) .unit (some 1) true
+/-- The environment's `f`, at `2 ^ 47 - 1`. -/
+def fBuf : Block := blk0 .untyped 1 1 (.function none "f") .env (some (Mem.addrBound - 1)) true
+/-- `buf`: one byte `'X'`, live, private, with no address. -/
+def bufX : Block := blk0 .untyped 1 1 (.object true) .unit none false (.int 88)
+
+def mBuf : Mem :=
+  { blocks := fun b => if b = 0 then some fillZ else if b = 1 then some fBuf else if b = 2 then some bufX else none,
+    next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id,
+    vaLive := fun _ _ => false }
+
+/-- `f` requires a string at its one argument (`Libc.StrAt`). -/
+def strSpec : EnvSpec :=
+  { contract := fun g => if g = "f" then { pre := fun _ _ args V => ∃ p s, args = [.ptr p] ∧ Libc.StrAt V p s }
+      else Contract.any }
+
+def bufArgs : List Val := [.ptr (.blk 2 0)]
+def bufTys : List CType := [.pointer intTy]
+
+/-- A block's address, contents, size, liveness and kind. -/
+def fields (x : Block) := (x.addr, x.contents, x.size, x.alive, x.kind)
+
+/-- The blocks of `m` are those of `W` but for their exposure and
+sharing. -/
+def SameAs (W m : Mem) : Prop := ∀ b, (m.blocks b).map fields = (W.blocks b).map fields
+
+theorem SameAs.update {W m : Mem} (h : SameAs W m) {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)
+    (hf : fields blk' = fields blk) : SameAs W (m.update b blk') := by
+  intro b'
+  by_cases hb' : b' = b
+  · subst hb'; rw [← h b', hb]; simp [Mem.update, hf]
+  · simp only [Mem.update, hb', ↓reduceIte]; exact h b'
+
+theorem SameAs.get {W m : Mem} (h : SameAs W m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
+    ∃ blkW, W.blocks b = some blkW ∧ fields blk = fields blkW := by
+  have := h b
+  rw [hb] at this
+  cases hW : W.blocks b with
+  | none => rw [hW] at this; cases this
+  | some blkW => rw [hW] at this; exact ⟨blkW, rfl, Option.some.inj this⟩
+
+/-- Where every block of `W` has an address, a reveal changes nothing. -/
+theorem SameAs.reveal {W m m' : Mem} (h : SameAs W m) (hall : ∀ b blk, W.blocks b = some blk → blk.addr.isSome)
+    {b : BlockId} {a : Nat} (hr : m.Reveal b m' a) : m' = m := by
+  cases hr with
+  | known => rfl
+  | fresh hb _ hn _ =>
+    obtain ⟨blkW, hW, hf⟩ := h.get hb
+    have := hall b blkW hW
+    simp only [fields, Prod.mk.injEq] at hf
+    rw [← hf.1, hn] at this
+    cases this
+
+/-- So a sharing closure keeps the blocks. -/
+theorem SameAs.closure {W m m' : Mem} {roots : List Val} (h : SameAs W m)
+    (hall : ∀ b blk, W.blocks b = some blk → blk.addr.isSome) (hc : m.ExposeClosure roots m') : SameAs W m' := by
+  revert h
+  induction hc with
+  | done => exact id
+  | step hs _ ih =>
+    intro h
+    cases hs with
+    | mk _ _ _ hsh =>
+      cases hsh with
+      | mk hr hb' =>
+        obtain rfl := h.reveal hall hr
+        exact ih (h.update hb' rfl)
+
+/-- `mBuf`'s blocks at a choice of addresses. -/
+theorem mBuf_withAddrs (f : BlockId → Option Nat) (b : BlockId) :
+    (mBuf.withAddrs f).blocks b = if b = 0 then some fillZ else if b = 1 then some fBuf
+      else if b = 2 then some { bufX with addr := f 2 } else none := by
+  rcases b with _ | _ | _ | b <;> simp [mBuf, Mem.withAddrs, fillZ, fBuf, bufX, blk0]
+
+/-- **Where the shapes' addresses could be a placement, no completion
+holds a string at `buf`** (#1294): the conversion reveals `buf` at the
+address the shape gives it, which lies past the bound, since a
+placement keeps it apart from the zero-filled object and from `f`; the
+only shared object there is `buf`, whose byte is `'X'`. -/
+theorem buf_no_presome (u₀ : Nat) : ¬ ExtPreSome LO strSpec log u₀ "f" mBuf bufTys bufArgs := by
+  rintro ⟨f, m₁, abis, m₂, c, ⟨pl, hc, hpl⟩, hto, -, hcl, hpre⟩
+  -- The conversion: `f` gives `buf` an address `x`.
+  obtain ⟨x, hx, hs₁⟩ : ∃ x, f 2 = some x ∧ SameAs (mBuf.withAddrs f) m₁ := by
+    cases hto with
+    | cons ht hrest =>
+      cases hrest
+      cases ht with
+      | ptr _ hpi =>
+        cases hpi with
+        | blk hb _ he =>
+          cases he with
+          | mk hr hb' =>
+            cases hr with
+            | known hb2 _ ha =>
+              exact ⟨_, by rw [mBuf_withAddrs] at hb2; simp at hb2; subst hb2; exact ha,
+                SameAs.update (fun _ => rfl) hb' rfl⟩
+            | fresh hb2 _ hn hv =>
+              exfalso
+              rw [mBuf_withAddrs] at hb2; simp at hb2; subst hb2
+              obtain ⟨-, h0, h1, hd, -⟩ := hv
+              have e0 := hd 0 fillZ 1 (by decide) (by rw [mBuf_withAddrs]; rfl) rfl trivial
+              have e1 := hd 1 fBuf (Mem.addrBound - 1) (by decide) (by rw [mBuf_withAddrs]; rfl) rfl trivial
+              simp [fillZ, fBuf, bufX, blk0, Mem.addrBound] at h1 e0 e1
+              omega
+  have hall : ∀ b blk, (mBuf.withAddrs f).blocks b = some blk → blk.addr.isSome := by
+    intro b blk hb
+    rw [mBuf_withAddrs] at hb
+    rcases b with _ | _ | _ | b <;> simp at hb <;> subst hb <;> simp [fillZ, fBuf, blk0, hx]
+  have hs₂ := hs₁.closure hall hcl
+  -- `x` is past the bound.
+  have hpx : pl 2 = x := hpl 2 x hx
+  have hp0 : pl 0 = 1 := (hc.1 0 fillZ rfl).2.2.2 1 rfl
+  have hp1 : pl 1 = Mem.addrBound - 1 := (hc.1 1 fBuf rfl).2.2.2 _ rfl
+  have hpos := (hc.1 2 bufX rfl).2.1
+  have d0 := hc.2.1 2 0 bufX fillZ (by decide) rfl rfl trivial trivial
+  have d1 := hc.2.1 2 1 bufX fBuf (by decide) rfl rfl trivial trivial
+  simp only [hpx, hp0, hp1, bufX, fillZ, fBuf, blk0, Mem.addrBound] at d0 d1 hpos
+  have hxb : Mem.addrBound ≤ x := by simp only [Mem.addrBound]; omega
+  -- The argument designates `buf` alone, one byte at `x`.
+  simp only [strSpec, ↓reduceIte] at hpre
+  obtain ⟨p, s, hargs, a, B, hpa, hB, -, hle, hlt, hbytes⟩ := hpre
+  simp [Mem.argViewsAt, Mem.argViewAt, Mem.argView, bufTys, bufArgs] at hargs
+  subst hargs
+  cases hb2 : m₂.blocks 2 with
+  | none => simp [Mem.ptrView, Mem.norm, Mem.shBlock?, hb2] at hB
+  | some blk2 =>
+    obtain ⟨blkW, hW, hf⟩ := hs₂.get hb2
+    rw [mBuf_withAddrs] at hW; simp at hW; subst hW
+    simp only [fields, Prod.mk.injEq] at hf
+    obtain ⟨ha2, hc2, hz2, -, -⟩ := hf
+    simp only [bufX, blk0] at ha2 hc2 hz2
+    rw [hx] at ha2
+    simp [Mem.ptrView, Mem.norm, Mem.shBlock?, hb2, ha2, hz2] at hB hpa
+    obtain ⟨-, rfl⟩ := hB
+    obtain ⟨-, rfl⟩ := hpa
+    simp at hle hlt
+    have hs0 : s = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst hs0
+    -- So `f` needs a zero byte at `x`, which no shared object there holds.
+    have hz := hbytes.2
+    simp only [List.length_nil, Nat.add_zero] at hz
+    rcases hz with ⟨b, blk, base, ⟨hb, -, -, -, hab, hbl, hbu⟩, hib⟩ | ⟨⟨b, blk, base, q, i, ⟨hb, -⟩, hci, -⟩, -⟩
+    · obtain ⟨blkW, hW, hf⟩ := hs₂.get hb
+      simp only [fields, Prod.mk.injEq] at hf
+      obtain ⟨hfa, hfc, hfz, -, -⟩ := hf
+      rw [mBuf_withAddrs] at hW
+      rcases b with _ | _ | _ | b <;> simp at hW <;> subst hW
+      · simp [fillZ, blk0] at hfa hfz; rw [hfa] at hab; cases hab; rw [hfz] at hbu
+        simp [Mem.addrBound] at hbu hxb; omega
+      · simp [fBuf, blk0] at hfa hfz; rw [hfa] at hab; cases hab; rw [hfz] at hbu
+        simp [Mem.addrBound] at hbu hxb; omega
+      · rw [hfc] at hib; simp [bufX, blk0, Mem.intByte] at hib
+    · obtain ⟨blkW, hW, hf⟩ := hs₂.get hb
+      simp only [fields, Prod.mk.injEq] at hf
+      obtain ⟨-, hfc, -, -, -⟩ := hf
+      rw [mBuf_withAddrs] at hW
+      rcases b with _ | _ | _ | b <;> simp at hW <;> subst hW <;> rw [hfc] at hci <;>
+        simp [fillZ, fBuf, bufX, blk0] at hci
+
+/-! ### The completions fill an ambiguous fragment too where another fails
+
+`mFrF` with a second shared byte, at `2 ^ 47 - 7`, a fragment of an
+ambiguous pointer (`.amb 2 4 0`) whose candidates are both live and
+unplaced: no resolution exists, for the first byte's sake, and the
+second is unresolved too (`Mem.UnresolvedAt`), so a completion gives it
+any byte (C-SEMANTICS `c17-1137-2`, #1295). -/
+
+def fragMix : Block :=
+  { ptrSh with contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else if i = 1 then .frag (.amb 2 4 0) 0 else .int 0 }
+
+def mMix : Mem :=
+  { mFrF with blocks := fun b => if b = 1 then some fragMix else if b = 4 then some oneBlk else mFrF.blocks b, next := 5 }
+
+theorem mMix_norm : mMix.norm (.amb 2 4 0) = .amb 2 4 0 := by
+  simp [Mem.norm, Mem.choiceOf, Mem.aliveB, mMix, mFrF, oneBlk]
+
+theorem mMix_sharedFrag {p : Ptr} (h : mMix.SharedFrag p) : p = .blk 2 0 ∨ p = .amb 2 4 0 := by
+  obtain ⟨a, b, blk, base, i, ⟨hb, -, hob, hsh, -, -, -⟩, hc⟩ := h
+  rcases b with _ | _ | _ | _ | _ | b <;> simp [mMix, mFrF] at hb <;> subst hb
+  · simp [bigShF, bigSh] at hc
+  · simp only [fragMix] at hc; split at hc
+    · cases hc; exact .inl rfl
+    · split at hc
+      · cases hc; exact .inr rfl
+      · cases hc
+  · simp [oneBlk] at hsh
+  · simp [fBlkE, blk0, Block.isObject] at hob
+  · simp [oneBlk] at hsh
+
+theorem mMix_no_reveal : ¬ ∃ m' a, mMix.Reveal 2 m' a := by
+  rintro ⟨m', a, h⟩
+  cases h with
+  | known hb _ ha => simp [mMix, mFrF] at hb; subst hb; cases ha
+  | fresh hb _ _ hv =>
+    simp [mMix, mFrF] at hb; subst hb
+    obtain ⟨-, h0, h1, hd, -⟩ := hv
+    have e0 := hd 0 bigShF 1 (by decide) rfl rfl trivial
+    have e1 := hd 1 fragMix (Mem.addrBound - 8) (by decide) rfl rfl trivial
+    have e3 := hd 3 fBlkE (Mem.addrBound - 9) (by decide) rfl rfl trivial
+    simp [bigShF, bigSh, fragMix, ptrSh, oneBlk, fBlkE, blk0, Mem.addrBound] at h1 e0 e1 e3
+    omega
+
+theorem mMix_shared_at : mMix.SharedAt (Mem.addrBound - 8) 1 fragMix (Mem.addrBound - 8) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by simp [fragMix, ptrSh, Mem.addrBound]⟩
+
+theorem mMix_no_resolve {m m' : Mem} (h : m.RevealShared m') : m = mMix → False := by
+  induction h with
+  | done hr =>
+    intro he; subst he
+    have := hr (.blk 2 0) ⟨_, _, _, _, 0, mMix_shared_at, by simp [fragMix]⟩ 2 0 oneBlk rfl rfl
+    simp [oneBlk] at this
+  | step hf hdd _ ih =>
+    intro he; subst he
+    rcases mMix_sharedFrag hf with rfl | rfl
+    · change Mem.RevealDead mMix (.blk 2 0) _ at hdd
+      cases hdd with
+      | known hb hal => simp [mMix, mFrF] at hb; subst hb; simp [oneBlk] at hal
+      | fresh hb hal => simp [mMix, mFrF] at hb; subst hb; simp [oneBlk] at hal
+      | none hb => simp [mMix, mFrF] at hb
+      | other hne => exact absurd rfl (hne _ _)
+    · rw [mMix_norm] at hdd
+      cases hdd with
+      | other => exact ih rfl
+  | live hf hq hv _ =>
+    intro he; subst he
+    rcases mMix_sharedFrag hf with rfl | rfl
+    · cases hq; exact mMix_no_reveal ⟨_, _, hv⟩
+    · rw [mMix_norm] at hq; cases hq
+
+/-- **No resolution of `mMix` exists**, and the ambiguous fragment's
+byte is unresolved at the choice of no address: in the mixed case, the
+completions fill it too (#1294, round 1). -/
+theorem mixed_amb_unresolved :
+    (¬ ∃ m', mMix.RevealShared m') ∧ (mMix.withAddrs fun _ => none).UnresolvedAt (Mem.addrBound - 7) := by
+  refine ⟨?_, ⟨1, fragMix, Mem.addrBound - 8, .amb 2 4 0, 0, ?_, ?_, ?_⟩⟩
+  · rintro ⟨m', h⟩
+    exact mMix_no_resolve h rfl
+  · simpa using (show mMix.SharedAt (Mem.addrBound - 7) 1 fragMix (Mem.addrBound - 8) from
+      ⟨rfl, rfl, rfl, rfl, rfl, by simp [Mem.addrBound], by simp [fragMix, ptrSh, Mem.addrBound]⟩)
+  · simp [fragMix, Mem.addrBound]
+  · simp [Mem.intByte, Mem.fragAddr, Mem.ptrAddr, Mem.norm, Mem.choiceOf, Mem.aliveB, mMix, mFrF, oneBlk]
 
 end VerifiedCC.C.SemTestsCompletion

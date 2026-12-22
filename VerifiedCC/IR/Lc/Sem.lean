@@ -311,12 +311,14 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
       CallStep log a k stk m (.call dst f sig args) (some (.extCall sym abis w))
         (.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₃.pushView)
   /-- `C.CallStep.placeRefused`: the preparation's placement-free shape
-  (at `m` with some addresses chosen, `Mem.withAddrs`) holds, the
-  preparation at `m` does not. -/
+  (at `m` with some addresses chosen that could be a placement,
+  `Mem.withAddrs`, `Mem.ShapeAddrs`) holds, the preparation at `m` does
+  not. -/
   | placeRefused {a k stk m dst f sig args v vs b sym f' m₁ abis m₂} :
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
       CalleeBlock m v b (.function none sym) → ExtSigOK (us.map (·.decls)) sym sig →
+      m.ShapeAddrs f' →
       Cfg.ToAbiList (m.withAddrs f') ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       (¬ ∃ m₁ abis m₂ m₃, Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis ∧ abis.length = vs.length ∧

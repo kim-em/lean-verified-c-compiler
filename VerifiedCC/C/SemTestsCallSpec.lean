@@ -31,13 +31,14 @@ holds either way).
 * undefined behaviour is rejected: `hN_unsafe` (a `_Noreturn` `h`
   returns: `CallInTotal.safe`);
 * a return that could share only with a placement the memory lacks is
-  refused, not undefined: `h_share_refused` (in a memory where the
-  environment reaches a private block with no placement,
-  `Step.retOutRefused`, which `CallInTotal.safe` admits); `CallInTotal` excuses it at an entry whose operations
-  cannot be placed (`Step.envPlaceUB`), though `CImplementsFrom`'s
-  permission premise, which needs an outcome of the operations (#237),
-  admits no such entry; within an admitted invocation it arises at a
-  callback (`ep_nested`);
+  refused, not undefined: `h_share_refused`, `h_share_not_wrong` (in a
+  memory where the environment reaches a private block with no
+  placement, `Step.retOutRefused`, which `CallInTotal.safe` admits);
+* the environment's placement exception: `CallInTotal` excuses an entry
+  whose operations cannot be placed (`Step.envPlaceUB`), though
+  `CImplementsFrom`'s permission premise, which needs an outcome of the
+  operations (#237), admits no such entry; within an admitted invocation
+  it arises at a callback (`ep_nested`);
 * a stuck call is rejected: `q_stuck_rejected` (a body reaching a pragma
   of the floating-point environment: `CallInTotal.noStuck`);
 * a broken invariant is rejected: `h_breaks_priv` (`h`'s return shares
@@ -949,6 +950,20 @@ theorem h_share_refused :
     (by simpa [Cont.scopes, Mem.freeAll] using hcl) fun ⟨_, _, m₃, _, h₁, hx, _⟩ => by
       obtain ⟨rfl, rfl⟩ := toAbiRet7.mp h₁
       exact no_expose_huge (by simpa [Cont.scopes, Mem.freeAll] using hx), by simp⟩
+
+/-- **... and not undefined** (#1132): with an address chosen for the huge
+block the return converts and shares, so neither `Step.retOutUB` nor
+`Step.retOutShareUB` applies. -/
+theorem h_share_not_wrong :
+    ¬ S.step (.ret (.int 7) (.endBlock [] .stop) hAct [] (hMem2 hugeBlk), [hCall]) none (.wrong, [hCall]) := by
+  rintro ⟨h, -⟩
+  cases h
+  case retOutMemShareUB => exact nomatch ‹Val.int 7 = Val.agg _›
+  case retOutUB h => exact absurd ⟨_, _, _, (toAbiRet7.mpr ⟨rfl, rfl⟩).withAddrs_none⟩ h
+  case retOutShareUB h =>
+    obtain ⟨m₃, hcl⟩ := huge_fill_closure
+    exact h ⟨fun _ => some 128, _, _, m₃, toAbiRet7.mpr ⟨rfl, rfl⟩, by simpa [Cont.scopes, Mem.freeAll] using hcl⟩
+  case retNoreturnUB h => exact absurd h h_not_noreturn
 
 /-! ### The clauses of the placement exception
 
