@@ -51,6 +51,32 @@ theorem Decode.ext {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : Decode (m.wi
   | fnInts h1 h2 h3 h4 => exact .fnInts h1 (h2.ext d) h3 (h4.ext d)
   | fnIndet h1 h2 h3 => exact .fnIndet h1 (h2.ext d) h3
 
+theorem setAt_withExt (m : Mem) (b off : Nat) (bs : List AByte) :
+    (m.setAt b off bs).withExt d = (m.withExt d).setAt b off bs := by
+  unfold Mem.setAt
+  cases h : m.blocks b with
+  | none => simp only [show (m.withExt d).blocks b = none from h]
+  | some blk => simp only [show (m.withExt d).blocks b = some blk from h]; rfl
+
+theorem setLive_withExt (m : Mem) (b off : Nat) (x : Bool) :
+    (m.setLive b off x).withExt d = (m.withExt d).setLive b off x := rfl
+
+theorem _root_.VerifiedCC.C.VaPtrField.ext {m m' : Mem} {bs q} (h : VaPtrField m bs m' q) : VaPtrField (m.withExt d) bs (m'.withExt d) q := by
+  cases h with
+  | dec h1 => exact .dec (h1.ext d)
+  | none h1 =>
+    refine .none fun m'' q' h' => h1 (m''.withExt m.extDefs) q' ?_
+    have := h'.ext m.extDefs
+    simpa using this
+
+theorem _root_.VerifiedCC.C.VaListGet.ext {m m' : Mem} {p b off gp ovf reg} (h : VaListGet m p b off m' gp ovf reg) :
+    VaListGet (m.withExt d) p b off (m'.withExt d) gp ovf reg := by
+  cases h with
+  | mk h1 h2 h3 h4 h5 =>
+    refine .mk (h1.ext d) h2 ?_ (h4.ext d) (h5.ext d)
+    have := h3.ext d
+    rwa [commit_ext] at this
+
 theorem Load.ext {m m' : Mem} {c al p b off v} (h : Load m c al p b off m' v) :
     Load (m.withExt d) c al p b off (m'.withExt d) v := by
   cases h with
@@ -154,12 +180,22 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     exact .copyZero h1 h2 (h3.ext d fun _ _ => ZeroDst.ext_iff d) (h4.ext d fun _ _ => ZeroArg.ext_iff d)
   | farith h1 h2 h3 => exact .farith h1 h2 h3
   | fconv h1 h2 => exact .fconv h1 h2
+  | exposeFrags h1 h2 h3 h4 h5 h6 h7 => exact .exposeFrags h1 h2 h3 h4 h5 h6 (h7.ext d)
   | ptrAddDyn h1 h2 h3 h4 => rw [commitAdd_ext]; exact .ptrAddDyn h1 h2 h3 (h4.ext d)
   | ptrDiffDyn h1 h2 h3 h4 h5 h6 h7 => exact .ptrDiffDyn h1 h2 h3 (h4.ext d) h5 h6 h7
   | aload h1 h2 h3 => exact .aload h1 (h2.ext d) h3
   | astore h1 h2 h3 h4 => exact .astore h1 h2 (h3.ext d) h4
   | armw h1 h2 h3 h4 h5 h6 => exact .armw h1 h2 (h3.ext d) h4 (h5.ext d) h6
   | afence => exact .afence
+  | vaStart h1 h2 h3 h4 h5 =>
+    rw [setLive_withExt, setAt_withExt, commit_ext]
+    exact .vaStart h1 h2 (h3.ext d) h4 h5
+  | vaEnd h1 h2 h3 h4 h5 =>
+    rw [setLive_withExt, setAt_withExt, commit_ext]
+    refine .vaEnd h1 (h2.ext d) h3 h4 ?_
+    rcases h5 with h5 | ⟨m₁, gp, ovf, reg, hg, hs⟩
+    · exact .inl h5
+    · exact .inr ⟨_, gp, ovf, reg, hg.ext d, hs⟩
 
 /-- The lowered memory's instruction step, from the C memory equal to it
 but for `extDefs`. -/
