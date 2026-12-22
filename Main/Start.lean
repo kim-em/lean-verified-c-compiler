@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Main.Compose
+import Main.EnvExt
 
 /-!
 # The startup memory of a loaded linked image (`bridge_init`, in pieces)
@@ -30,7 +31,8 @@ them:
    `StartShape` (one block per entry of `C.Linked.statics`, the symbols
 and then the units' string literals, none of the environment's own
    static storage; a revealed address is the layout's; an object of the
-   environment holds the loaded bytes as integers).
+   environment holds the loaded bytes as integers, and one no
+   declaration sizes has a layout extent of its size).
 2. `StartBlocksPiece`: such an `m` is a `Bridge.StartMem` of the
    units after the passes (`middles`) under the layout.
 3. `DataImagePiece`: if each flattened relocation of its static
@@ -72,12 +74,18 @@ for the layout `FL` and the loaded flat memory `f₀`, beyond `C.InitMem`:
 * a revealed address is the static object's address in the layout;
 * each byte of an object of the environment (an object the units declare
   and no unit defines) is mapped at the symbol's address, and the block
-  holds it as an integer (`C.EnvBytes` allows it). -/
+  holds it as an integer (`C.EnvBytes` allows it);
+* an object of the environment that no declaration gives a size (every
+  unit declares it `T a[];`) has a layout extent of its block's size
+  (`Bridge.FlatLayout.ext`: under `Emit.layout`, the size of the object
+  symbol the link selects for its label; issue #1207). -/
 structure StartShape (S : C.Linked) (FL : Bridge.FlatLayout) (f₀ : X64.Mx.FMem) (m : C.Mem) : Prop where
   next : m.next = S.statics.length
   revealed : ∀ b s blk a, S.statics[b]? = some s → m.blocks b = some blk → blk.addr = some a → FL.symAddr s = some a
   envBytes : ∀ b s blk, S.syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
     ∀ i, i < blk.size → ∃ a w, FL.symAddr s = some a ∧ f₀ (a + i) = some w ∧ blk.contents i = .int w
+  envExt : ∀ b s blk, S.syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
+    (S.objDecls s).findSome? (fun d => C.objSize S.target (S.comps d.1) d.2.type.ty) = none → (s, blk.size) ∈ FL.ext
 
 /-- **Piece 1**: a startup memory of the source of the shape
 `StartShape`. -/
@@ -203,14 +211,71 @@ theorem startMem_pin {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {
 (`ImageMem`, the statements' `ImageStart`). -/
 theorem imageMem_of_shape {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState} {m : C.Mem}
+    (hm : C.InitMem (srcOf .x86_64_linux units) m)
     (hsh : StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) m) :
     ImageMem .x86_64_linux units L s₀ m := by
   rw [ImageMem]
-  refine ⟨hsh.next, fun b s blk a hs hb ha => symAddr_label hp (hsh.revealed b s blk a hs hb ha), ?_⟩
-  intro b s blk hs hb ho hob i hi
-  obtain ⟨a, w, ha, hw, hc⟩ := hsh.envBytes b s blk hs hb ho hob i hi
-  obtain ⟨l, hl, hla⟩ := symAddr_label hp ha
-  exact ⟨l, a, w, hl, hla, hw, hc⟩
+  refine ⟨hsh.next, fun b s blk a hs hb ha => symAddr_label hp (hsh.revealed b s blk a hs hb ha), ?_, ?_⟩
+  · intro b s blk hs hb ho hob i hi
+    obtain ⟨a, w, ha, hw, hc⟩ := hsh.envBytes b s blk hs hb ho hob i hi
+    obtain ⟨l, hl, hla⟩ := symAddr_label hp ha
+    exact ⟨l, a, w, hl, hla, hw, hc⟩
+  · intro b s blk hs hb ho hob
+    obtain ⟨blk', hb', hib, -⟩ := hm.blocks b s hs
+    rw [hb] at hb'; cases hb'
+    cases hf : ((srcOf .x86_64_linux units).objDecls s).findSome? (fun d =>
+        C.objSize (srcOf .x86_64_linux units).target ((srcOf .x86_64_linux units).comps d.1) d.2.type.ty) with
+    | some n =>
+      -- A declaration gives the size: the block's (`C.InitBlock.objEnv`).
+      obtain ⟨d, hd, hn⟩ := List.exists_of_findSome?_eq_some hf
+      cases hib with
+      | fnUnit _ _ hown _ _ => rw [hown] at ho; cases ho
+      | fnEnv _ _ hk _ _ _ => simp [C.Block.isObject, hk] at hob
+      | objUnit _ _ _ _ _ _ hown _ => rw [hown] at ho; cases ho
+      | objEnv _ _ hsizes _ _ _ _ _ hpos _ =>
+        obtain ⟨a, w, ha, -, -⟩ := hsh.envBytes b s blk hs hb ho hob 0 hpos
+        obtain ⟨l, hl, -⟩ := symAddr_label hp ha
+        exact ⟨l, hl, hsizes d hd n hn⟩
+    | none =>
+      -- None does: the layout's extent, the selected symbol's size.
+      obtain ⟨l, rfl, d, hd, hfn, hsz⟩ := EnvExt.ext_symbol hf (hsh.envExt b s blk hs hb ho hob hf)
+      exact ⟨l, rfl, d, hd, hfn, hsz⟩
+
+/-- **The layout extent of an object whose used declaration has no
+size** (an array of unknown length, issue #1207), in a startup memory of
+the shape `StartShape`: the size of its block. When a declaration gives
+the object a size, the interface records it (`Open.objsOf`) and the
+layout's extent is that size (`EnvExt.ext_of_sized`); when none does,
+`StartShape.envExt`. -/
+theorem ext_of_shape {S : C.Linked} {tags : List String} {L : Link.Linked} {objs : List X64.Obj}
+    {st : Link.Linked.Stack} {f₀ : X64.Mx.FMem} {m : C.Mem} (hwf : S.WF) (hm : C.InitMem S m)
+    (hsh : StartShape S (X64.Emit.layout L objs st (Open.ifaceOf S tags)) f₀ m) :
+    ∀ b s blk, S.syms[b]? = some s → m.blocks b = some blk → S.objDefs s = [] → ∀ d ∈ S.objDecls s, S.DeclUsed d →
+      C.objSize S.target (S.comps d.1) d.2.type.ty = none →
+      (s, blk.size) ∈ (X64.Emit.layout L objs st (Open.ifaceOf S tags)).ext := by
+  intro b s blk hs hb hdefs d hd hu hn
+  have hsm := List.mem_of_getElem? hs
+  obtain ⟨blk', hb', hib, -⟩ := hm.blocks b s hs
+  rw [hb] at hb'; cases hb'
+  have hfd : S.funDecls s = [] := by
+    rcases hwf.oneKind s hsm with h | h
+    · rw [h] at hd; cases hd
+    · exact h
+  have hfdefs : S.funDefs s = [] := by unfold C.Linked.funDefs; rw [hfd]; rfl
+  cases hib with
+  | fnUnit hd' _ _ _ _ => rw [hfdefs] at hd'; cases hd'
+  | fnEnv hdecl _ _ _ _ _ => exact absurd hfd hdecl
+  | objUnit hd' _ _ _ _ _ _ _ => rw [hdefs] at hd'; cases hd'
+  | objEnv _ _ hsizes _ _ _ hk ho _ _ =>
+    obtain ⟨e, he⟩ : ∃ e, C.incElemSize S.target (S.comps d.1) d.2.type.ty = some e := by
+      rcases hwf.objTypes s hsm d hd hu with h | h
+      · rw [hn] at h; cases h
+      · exact Option.isSome_iff_exists.1 h
+    cases hf : (S.objDecls s).findSome? (fun d => C.objSize S.target (S.comps d.1) d.2.type.ty) with
+    | some n' =>
+      obtain ⟨d', hd', hn'⟩ := List.exists_of_findSome?_eq_some hf
+      exact EnvExt.ext_of_sized hwf hsm hdefs hd hu he hd' hn' hsizes
+    | none => exact hsh.envExt b s blk hs hb ho (by simp [C.Block.isObject, hk]) hf
 
 /-- **`bridge_init` from the three pieces.** -/
 theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : DataImagePiece) :
@@ -226,7 +291,7 @@ theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : 
   intro prof units lcs objs bases foreign envRet L st s₀ hp hb hbs hal hf hl hwf hld
   have hP : StartPremises prof units lcs objs bases foreign envRet L st s₀ := ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
   obtain ⟨m, hm₀, hsh⟩ := h1 prof units lcs objs bases foreign envRet L st s₀ hP
-  refine ⟨m, hm₀, imageMem_of_shape hp hsh, fun hok => ?_⟩
+  refine ⟨m, hm₀, imageMem_of_shape hp hm₀ hsh, fun hok => ?_⟩
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf

@@ -16,7 +16,9 @@ function the units define (`Lower.unit`'s `funcs`) or a used declaration
 an object's block has its type's size, which every lowered declaration
 or definition of it has (`Lower.global`; an object the environment
 defines has the size of every declaration of it with one, and `Typed`
-gives every one a size).
+gives a used one a positive size). A used declaration with no size is
+of an array of unknown length (issue #1207), and its block's size is a
+layout extent (`Bridge.FlatLayout.ext`, `Bridge.FlatLayout.syms`).
 -/
 
 -- The chain is generic in the schedule: no proof here may unfold it.
@@ -150,19 +152,25 @@ theorem mem_funDefs {s : C.Sym} {u : Nat} {f : FunctionDecl} {b : FunctionBody}
   exact List.mem_filterMap.2 ⟨(u, f), h, by simp [hb]⟩
 
 /-- **The size of a startup block**, for lowered `Typed` units that link
-(`C.Linked.WF`). -/
-theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
+(`C.Linked.WF`): the symbol's size in the units after the passes, or,
+for an object no unit defines whose used declaration has no size (an
+array of unknown length, issue #1207), a layout extent of it
+(`Bridge.FlatLayout.ext`), which `hext` gives. -/
+theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) {FL : Bridge.FlatLayout} :
     ∀ s ∈ (srcL ps).syms, ∀ blk, C.InitBlock (srcL ps) s blk →
-      (s, blk.size) ∈ Bridge.symsOf (middles os lcs) := by
-  intro s hs blk hib
+      ((srcL ps).objDefs s = [] → ∀ d ∈ (srcL ps).objDecls s, (srcL ps).DeclUsed d →
+        C.objSize (srcL ps).target ((srcL ps).comps d.1) d.2.type.ty = none → (s, blk.size) ∈ FL.ext) →
+      (s, blk.size) ∈ FL.syms (middles os lcs) := by
+  intro s hs blk hib hext
   cases hib with
   | fnUnit hd _ _ hsize =>
     rw [hsize]
     obtain ⟨hfd, hb⟩ := funDefs_inv (hd ▸ List.mem_singleton_self _)
     obtain ⟨P, hP, hf, rfl⟩ := funDecls_inv hfd
-    exact func_symsOf hl hP hf hb
+    exact Bridge.FlatLayout.mem_syms_of (func_symsOf hl hP hf hb)
   | fnEnv hdecl hdefs _ _ hsize =>
     rw [hsize]
+    refine Bridge.FlatLayout.mem_syms_of ?_
     obtain ⟨u, P, hP, ⟨g, hg, -, rfl⟩ | ⟨f, hf, hk, rfl⟩⟩ := sym_source hs
     · exfalso
       rcases hwf.oneKind _ hs with h | h
@@ -181,23 +189,27 @@ theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     obtain ⟨hdecl, hst⟩ := objDefs_mem (hd ▸ List.mem_singleton_self _)
     obtain ⟨P, hP, hg, rfl⟩ := objDecls_inv hdecl
     rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at hsz
-    exact global_symsOf hl hP hg (kept_of_def hst) hsz (.inl hst)
+    exact Bridge.FlatLayout.mem_syms_of (global_symsOf hl hP hg (kept_of_def hst) hsz (.inl hst))
   | objEnv hmem hdefs hsizes =>
     obtain ⟨u, P, hP, ⟨g, hg, hk, rfl⟩ | ⟨f, hf, -, rfl⟩⟩ := sym_source hs
     · obtain ⟨U, -, hlow⟩ := lower_get_left hl hP
       have ht := (lower_ok hlow).2.1
-      -- No unit defines it: its used declaration has a size (`C.Linked.WF.envSized`).
       have hu : (srcL ps).DeclUsed (u, g) := by
         unfold kept at hk
         rcases Bool.or_eq_true_iff.1 hk with h | h
         · exact .inl (fun he => by rw [he] at h; exact absurd h (by decide))
         · exact .inr ⟨P, hP, List.contains_iff_mem.1 h⟩
-      have hes := hwf.envSized _ hs hdefs (u, g) (mem_objDecls hP hg) hu
-      rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at hes
-      obtain ⟨n, hn, hpos⟩ := (Option.any_eq_true _ _).1
-        (VerifiedCC.Frontend.TypedAt.globalSize_sized (fl := true) ht hg hk hes)
-      rw [hsizes _ (mem_objDecls hP hg) n (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hn)]
-      exact global_symsOf hl hP hg hk hn (.inr (by simpa using hpos))
+      cases hes : C.objSize Target.x86_64_linux P.composites g.type.ty with
+      | none =>
+        -- An array of unknown length: the layout's extent.
+        exact List.mem_append_right _ (hext hdefs _ (mem_objDecls hP hg) hu
+          (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hes))
+      | some n =>
+        -- Its used declaration has a size, positive, the block's, and is lowered.
+        obtain ⟨n', hn, hpos⟩ := (Option.any_eq_true _ _).1
+          (VerifiedCC.Frontend.TypedAt.globalSize_sized (fl := true) ht hg hk (by rw [hes]; rfl))
+        rw [hsizes _ (mem_objDecls hP hg) n' (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hn)]
+        exact Bridge.FlatLayout.mem_syms_of (global_symsOf hl hP hg hk hn (.inr (by simpa using hpos)))
     · exfalso
       rcases hwf.oneKind _ hs with h | h
       · rw [h] at hmem; cases hmem
@@ -207,12 +219,17 @@ end
 
 /-- **`startSize`**: under the premises of `bridge_init`, the startup
 block of every symbol of the linked source has the symbol's size in the
-units after the passes (`Bridge.symsOf`). -/
+layout (`Bridge.FlatLayout.syms`), given the layout extent of an object
+whose used declaration has no size. -/
 theorem startSize : ∀ (prof : VerifiedCC.Target.Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    StartPremises prof units lcs objs bases foreign envRet L st s₀ →
+    StartPremises prof units lcs objs bases foreign envRet L st s₀ → ∀ {FL : Bridge.FlatLayout},
     ∀ s ∈ (srcOf .x86_64_linux units).syms, ∀ blk, C.InitBlock (srcOf .x86_64_linux units) s blk →
-      (s, blk.size) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
-  intro prof units lcs objs bases foreign envRet L st s₀ hP
+      ((srcOf .x86_64_linux units).objDefs s = [] → ∀ d ∈ (srcOf .x86_64_linux units).objDecls s,
+        (srcOf .x86_64_linux units).DeclUsed d →
+        C.objSize (srcOf .x86_64_linux units).target ((srcOf .x86_64_linux units).comps d.1) d.2.type.ty = none →
+        (s, blk.size) ∈ FL.ext) →
+      (s, blk.size) ∈ FL.syms (middles (units.map (·.1)) lcs) := by
+  intro prof units lcs objs bases foreign envRet L st s₀ hP FL
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hP.1.1
   exact startSize_of hl hP.2.2.2.2.2.2.1
 

@@ -236,10 +236,12 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     {b : C.BlockId} {s : C.Sym} (hbs : (srcL ps).syms[b]? = some s) {blk : C.Block}
     (hb : m₀.blocks b = some blk) (hib : C.InitBlock (srcL ps) s blk) (halive : blk.alive = true)
     (hborn : blk.born = 0) (hdied : blk.died = none)
-    (hvol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255)) :
+    (hvol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255))
+    (hext : (srcL ps).objDefs s = [] → ∀ d ∈ (srcL ps).objDecls s, (srcL ps).DeclUsed d →
+      C.objSize (srcL ps).target ((srcL ps).comps d.1) d.2.type.ty = none → (s, blk.size) ∈ FL.ext) :
     Bridge.StartBlock (middles os lcs) FL s blk := by
   have hs : s ∈ (srcL ps).syms := List.mem_of_getElem? hbs
-  have hsize := startSize_of (os := os) hl hwf s hs blk hib
+  have hsize := startSize_of (os := os) hl hwf s hs blk hib hext
   have hrevealed : ∀ a, blk.addr = some a → FL.symAddr s = some a := fun a ha => hrev b s blk a hbs hb ha
   have hexposed : blk.exposed = true → blk.addr.isSome := by
     intro he
@@ -405,10 +407,11 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
         rcases hwf.oneKind _ hs with h | h
         · rw [h] at hmem; cases hmem
         · have := mem_funDecls hP hf; rw [hfs, h] at this; cases this
-    -- One of its used declarations, lowered with the block's size: no unit
-    -- defines it, so it has a size (`C.Linked.WF.envSized`), the block's.
+    -- One of its used declarations, lowered: with a size, the block's, so
+    -- positive; with none (an array of unknown length, issue #1207), the
+    -- object has a layout extent, the block's size (`hext`).
     have hobjp : ∃ u G y, (middles os lcs)[u]? = some G ∧ y ∈ G.globals ∧ Cfg.symOfRef u y.name = s ∧
-        0 < y.size := by
+        (0 < y.size ∨ ∃ n, (s, n) ∈ FL.ext) := by
       obtain ⟨u', P, hP, ⟨g', hg', hk', hgs⟩ | ⟨f, hf, -, hfs⟩⟩ := sym_source hs
       · obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
         obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg' hk'
@@ -420,12 +423,14 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
           rcases Bool.or_eq_true_iff.1 hk' with h | h
           · exact .inl (fun he => by rw [he] at h; exact absurd h (by decide))
           · exact .inr ⟨P, hP, List.contains_iff_mem.1 h⟩
-        have hes := hwf.envSized _ hs hdefs _ hd hu
-        rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at hes
-        have hsz := Proof.Iface.global_size hgy hes
-        have := hsizes _ hd _ (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hsz)
-        exact ⟨u', _, y, gs_get hU, (middleAt_globals _ U).symm ▸ hy,
-          by rw [hname, cfg_symOfRef_refOf, hgs], by omega⟩
+        refine ⟨u', _, y, gs_get hU, (middleAt_globals _ U).symm ▸ hy, by rw [hname, cfg_symOfRef_refOf, hgs], ?_⟩
+        cases hes : C.objSize Target.x86_64_linux P.composites g'.type.ty with
+        | none =>
+          exact .inr ⟨_, hext hdefs _ hd hu (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hes)⟩
+        | some n =>
+          have hsz := Proof.Iface.global_size hgy (by rw [hes]; rfl)
+          have := hsizes _ hd _ (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hsz)
+          exact .inl (by omega)
       · exfalso
         rcases hwf.oneKind _ hs with h | h
         · rw [h] at hmem; cases hmem
@@ -501,7 +506,10 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     (hrev : ∀ b s blk a, (srcL ps).statics[b]? = some s → m₀.blocks b = some blk → blk.addr = some a →
       FL.symAddr s = some a)
     (hvc : ∀ b s blk a i, (srcL ps).statics[b]? = some s → m₀.blocks b = some blk → FL.symAddr s = some a →
-      i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255)) :
+      i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255))
+    (hext : ∀ b s blk, (srcL ps).syms[b]? = some s → m₀.blocks b = some blk → (srcL ps).objDefs s = [] →
+      ∀ d ∈ (srcL ps).objDecls s, (srcL ps).DeclUsed d →
+      C.objSize (srcL ps).target ((srcL ps).comps d.1) d.2.type.ty = none → (s, blk.size) ∈ FL.ext) :
     Bridge.StartMem (middles os lcs) FL m₀ where
   next := by rw [syms_eq hl]; exact hnext
   clock := hm.clock
@@ -515,7 +523,7 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       obtain ⟨blk, hb, hib, ha, hbo, hd⟩ := hm.blocks b s hsy
       exact ⟨blk, hb, startBlock_of hl hwf hT hU' halign hm
         (fun b s blk a hs => hrev b s blk a (Proof.Lower.statics_getElem?_syms hs)) hsy hb hib ha hbo hd
-        (fun a i => hvc b s blk a i (Proof.Lower.statics_getElem?_syms hsy) hb)⟩
+        (fun a i => hvc b s blk a i (Proof.Lower.statics_getElem?_syms hsy) hb) (hext b s blk hsy hb)⟩
     | none =>
       rw [Proof.Lower.statics_lit hsy] at hsb
       obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hsb
@@ -547,6 +555,6 @@ theorem startBlocksPiece : StartBlocksPiece := by
   have hI := iface_lower units lcs objs hp hwf
   exact startMem_of hl hwf hT (funcSymsUnique_of_pipeline hp hwf)
     (Proof.Emit.globalAlign_of he hlen hb hbs hal hL hld hI) hm₀ hsh.next hsh.revealed
-    (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered units))
+    (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered units)) (ext_of_shape hwf hm₀ hsh)
 
 end VerifiedCC.Main
