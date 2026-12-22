@@ -321,7 +321,7 @@ is `volatile` or its innermost elements are; and then, when `T` has a
 size in the unit (`typeSize`), a designation that is not `volatile` is
 an array or element whose instance `[lo, h)` is exactly its own size
 (the position fact, c-2a-ii settled item 30), so all of its bytes are
-volatile (`volRanges_typeSize`). -/
+volatile (`volRangesWith_typeSize`). -/
 def NInv (X : Ctx) (T : QualType) (o : QualType × Bool × Bool × (Nat → Option (Nat × Option Nat))) : Prop :=
   (o.1.quals.volatile = true → o.2.1 = true) ∧ (hasVolatile T = true → o.2.1 = true ∨ (arrayQuals o.1).volatile = true) ∧
   (hasVolatile T = true → (typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) T).isSome = true → o.2.1 = false → ∀ off lo hi, o.2.2.2 off = some (lo, hi) →

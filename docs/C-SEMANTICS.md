@@ -2712,7 +2712,7 @@ objects first requires tying that block's size to the image's symbol
 size in `ImageMem`, a change to VerifiedCCSpec/Correctness.lean, with the
 loader assumption's matching fit (`Open.LinkLoaded`). Arrays of variable
 length are the VLA slice's.
-<a id="c17-168"></a>*No longer less defined than C17 (6.2.7p2, 6.7.2.2p4):* `objSize` sizes a complete enumerated type as its compatible integer type (`scalarSize`, `enumKind`), so `InitBlock.objEnv` fixes the block of an object no unit defines, declared only as `extern enum E a[4];` with `E` compatible with `unsigned int`, at 16 bytes, and `a[3]` is accessible ([#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987); `enum_env_block_size`); the item is withdrawn. An enumerated type is still no type of the slice (`slice.type`, `CType.slice?`).
+<a id="c17-168"></a>*No longer less defined than C17 (6.2.7p2, 6.7.2.2p4):* `objSize` sizes a complete enumerated type as its compatible integer type (`scalarSize`, `enumKind`), so `InitBlock.objEnv` fixes the block of an object no unit defines, declared only as `extern enum E a[4];` with `E` compatible with `unsigned int`, at 16 bytes, so the bytes 12 to 15 of `a[3]` are in the block and offset 16 is its end ([#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987); `enum_env_block_size`); the item is withdrawn. An enumerated type is still no type of the slice (`slice.type`, `CType.slice?`).
 
 Semantics tests: `VerifiedCC/C/SemTestsMultidim.lean`; the link check of
 such globals: `link_check_multidim` (tests/lean/DriverTests); the

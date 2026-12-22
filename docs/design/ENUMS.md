@@ -110,9 +110,10 @@ What is missing (#416's survey, still accurate):
 7. **The lowering maps enums to integers** (`styOf? T es`). The proof
    uses transport lemmas in `VerifiedCC/` (untrusted). Section 6.
 8. **No frontend request is needed.** Section 7.
-9. **No new C-SEMANTICS row is added.** `c17-168` is retired. The scope
-   of the existing less-defined row `c17-147` grows to multi-byte enum
-   reads (section 3.4; a ruling is asked in section 11). Section 8.
+9. **No new C-SEMANTICS row is added.** `c17-168` is retired. The
+   existing less-defined row `c17-147` is not widened to enums: #574
+   makes a multi-byte indeterminate read give an unspecified value
+   (section 11, question 4, ledger 196). Section 8.
 
 ## 3. The spec types
 
@@ -130,7 +131,7 @@ with a `.enum e` arm that is the compatible type's arm when
 | `chunkOf`, `accessOf` | `T` | `T es` |
 | `NodeInSlice`, `RedInSlice` | `T` | `T es`: their access cases go through `accessOf`, their conversion cases through `ConvInSlice` |
 | `ConvInSlice` | `T` | `T es`: its own integer and `toBool` arms (section 3.5); it does not use `accessOf` |
-| `vaClass`, `vaWords`, `vaFixed`, `vaLayout` | `T` | `T es` in E1a (with `NodeInSlice.vaArg`'s use); the enum behaviour in E5 |
+| `vaClass`, `vaWords`, `vaFixed`, `vaLayout` | `T` | unthreaded, reading `#[]` (an enum has no `vaClass`, so its variadic paths stay outside the domain); threaded, with the enum behaviour, in E5 |
 
 Write `enumKind es e : Option IntKind` once (EnumFloat's `enumCompat`)
 in Layout.lean or a module below it (Value.lean imports Mem.lean, which
@@ -184,7 +185,9 @@ type's layout is its table entry's (6.7.2.2p4).
 `objSize T cs es (.enum e)` is `(T.intLayout k).size` for the compatible
 kind `k` of a complete entry. Arrays of enums follow from the existing
 array arm. On x86-64, `enum E { A }; extern enum E a[4];` (`E`
-compatible with `unsigned int`) is 16 bytes, aligned to 4; with
+compatible with `unsigned int`) is 16 bytes, its type aligned to 4
+(the frontend records the object's alignment as 16, the AMD64 rule for
+arrays of 16 bytes or more); with
 `enum __attribute__((packed)) E { A }` it is 4 bytes, aligned to 1. An incomplete enum, GCC's forward declaration
 `enum E;` never completed (ISO C rules it out, 6.7.2.3p3), has no size.
 
@@ -210,12 +213,12 @@ The rules in question are these:
   the sign bit and the rest are value bits, in two's complement on the
   target (6.2.6.2p1–p2), so `0xff` is −1. Either way every pattern is a
   value and there is no trap representation, so the read gives an
-  unspecified value. E2a pins one byte decoded both ways.
+  unspecified value. E5 pins one byte decoded both ways (ruling 5).
   The model's choices within that latitude are the character types'
   (docs/design/CHOICE-ORACLE.md): the first pick is written into memory,
   so later reads agree, where C17 lets two reads of a still-indeterminate
   byte differ; and `LoadChar.regLike` gives `.undef`, whose later use is
-  undefined, for the 6.3.2.1p2 case. E2a tests a repeated read and a
+  undefined, for the 6.3.2.1p2 case. E5 tests a repeated read and a
   foreign read before the load, as for `unsigned char`.
 - **Multi-byte enums.** A multi-byte enum reads an indeterminate byte as
   `mixed`, as its compatible type does. That is `c17-147`, an existing
@@ -224,9 +227,10 @@ The rules in question are these:
   type, `_Bool` or an enumerated type"). So after E2a,
   `enum E e; g(&e); return (unsigned)e;`, with a `g` that writes
   nothing, can be undefined where C17 gives an unspecified value, as for
-  `unsigned int`. E2a widens the row's scope (load, compound assignment
-  and `++`/`--`) and E3 admits it as its compatible type is admitted
-  today; that disposition is question 4 of section 11.
+  `unsigned int`. Question 4 of section 11 settles it (ledger 196): the
+  row is not widened; #574 makes such a read give an unspecified value
+  through the shared multi-byte read, and E3a admits multi-byte enum
+  reads of possibly-indeterminate storage only once #574 has landed.
 - **Access across types.** 6.5p7 permits an access through a type
   compatible with the effective type (so an `unsigned int` lvalue may
   access an `enum E` object whose compatible type it is), through the
@@ -238,13 +242,14 @@ The rules in question are these:
   falls under `c17-3` like any other non-character integer lvalue, not
   under the character permission.
 
-So the chunk is right. There is one obligation: **E2a's site table
+So the chunk is right. There is one obligation, E5's with the rest of
+the one-byte case (ruling 5): **its site table
 lists every intake predicate by what it checks** — a one-byte chunk
 (which must count a packed enum, as the semantics does) or a character
 *type* (which must not, where a C rule singles out character types, as
 7.16.1.1p2's `void *`/character-pointer exception does). `RedReadsChar`
 already goes through `accessOf`. The intake predicates to classify
-include `wideChunk`, `varView` and `pun2` (`slice.pun-unseq`). E2a pins
+include `wideChunk`, `varView` and `pun2` (`slice.pun-unseq`). E5 pins
 a one-byte enum access through a converted pointer.
 
 **Volatile enums.** Once `chunkOf` has the enum arm, `volatile enum E e
@@ -316,8 +321,9 @@ does, even though the intake refuses volatile globals today.
 Once `accessOf` and `sizeOf` have the enum arm, `BindParams.cons` can
 bind an enumerated parameter. Its entry conversion `entryVal` matches
 raw `.int` declared types, so it takes `intKindIn` too: for
-`int f(x) enum E x; { return x; }` with a packed unsigned-byte `E`, an
-old-style call passing `300` binds `44` (6.5.2.2p6, 6.9.1p10).
+`int f(x) enum E x; { return x; }` with `E` compatible with `unsigned
+int`, an old-style call passing `-1` binds `4294967295` (6.5.2.2p6,
+6.9.1p10).
 
 `EnumParams` and `IntEnumCall` are then narrowed, not deleted outright:
 `EnumParams` looks through `_Atomic`, and an `_Atomic enum E` parameter
@@ -368,11 +374,12 @@ These pin both checks after the lowering has erased the distinction.
   stay stuck and refused until then, as now (`bf_enum_not_redex`).
 - One-byte enums (a GCC `packed` enum compatible with `unsigned char`
   or `signed char`, section 3.4): their sizes are E1b's like any
-  other's, but accesses to them, and so their admission, stay refused
-  until E5 (ruling 5). This is a completeness limit, not a lack of
+  other's (so they take size-based steps such as zero initialisation),
+  but their ordinary typed loads and stores, and their intake
+  admission, stay refused until E5 (ruling 5). This is a completeness limit, not a lack of
   definition.
-- Not deferred: GNU enumerators outside `int` (`constantsHaveEnumType`
-  without a fixed underlying type, #844 item 5) are admitted in E3 with
+- Deferred to E3b, not E5: GNU enumerators outside `int` (`constantsHaveEnumType`
+  without a fixed underlying type, #844 item 5) are admitted in E3b, after E4 (ruling 6), with
   GCC 14's typing (section 11, ruling 2).
 
 ## 4. `Typed` and `Slice`
@@ -457,8 +464,8 @@ a value conversion with an enumerated side (`intPromotion`,
 today; an enum lvalue conversion is a load, whose `readKind` comes from
 the enum-aware access (so a one-byte enum's load is a character read
 that can pick); a cast of an enum to `void` evaluates and discards; a
-pointer/enum cast uses the pointer conversion instructions. E3 tests a
-packed load whose byte is picked, beside a value conversion. A slot's declared type stays the C type
+pointer/enum cast uses the pointer conversion instructions. E3a tests a
+value conversion; a packed load whose byte is picked is E5's (ruling 5). A slot's declared type stays the C type
 (`ObjTables.declTy` already carries `enums`), so the IR's blocks have the
 same `Block.ty` as the source's.
 
@@ -526,7 +533,7 @@ request to lean-c-frontend is needed for E1–E4**:
   `Param.incoming` and its binding (section 3.6).
 - Inside its own definition a GNU enumerator outside `int` can have a
   provisional integer type before the constants become enum-typed
-  (`Elab/Types.lean`); E3's wide-enum tests read the elaborated types.
+  (`Elab/Types.lean`); E3b's wide-enum tests read the elaborated types.
 - `incDec` and `compoundAssign` carry their computation type. An
   enumeration constant is `intConst` of type `int`, or of the enum where
   `constantsHaveEnumType` holds. `_Generic` is resolved by the frontend.
@@ -548,8 +555,7 @@ session through the coordinator.
   compatible type (6.7.2.2p4, implementation-defined, already recorded
   as the frontend's `EnumInfo.compatible`). The departures are existing
   ones: `c17-3` (6.5p7) covers enum lvalues as it does any lvalue;
-  `c17-147`'s scope is widened to multi-byte enum reads in E2a (section
-  3.4, question 4); the enum compatibility restriction of *Type
+  `c17-147` is not widened (section 3.4, question 4: #574 instead); the enum compatibility restriction of *Type
   compatibility* stays; and the extensions below (GNU wide enumerators,
   C23 `bool`-backed enums) are recorded where they are admitted.
   `c17-168` is retired in E1b, by the anchor convention (section 5).
@@ -559,7 +565,7 @@ session through the coordinator.
   restriction table; `docs/design/SLICES.md` and `docs/PROFILE.md`'s
   slice lists; and the comment of `scripts/tracker/classics/lights.c`
   (E3).
-- GNU enumerators outside `int` violate the constraint of 6.7.2.2p2. E3
+- GNU enumerators outside `int` violate the constraint of 6.7.2.2p2. E3b
   records GCC 14's typing of them (section 11, ruling 2) in a
   C-SEMANTICS sentence beside ledger 191's GCC 14 choice and a TRUST.md
   line, with tests against gcc 14.
@@ -590,25 +596,42 @@ session through the coordinator.
 | **E0** | no (DOC) | this note | none |
 | **E1a** | yes, mechanical | thread `es` through the table in 3.1, no `.enum` arm; all callers and proofs; behaviour unchanged | E0 ruling |
 | **E1b** | yes | the `.enum` arms of the size and alignment functions; `typedSize`/`nameSize` defer to them; `Linked.WF`, `InitBlock`, StartMem, Open.lean on the one query; #987's test; retire `c17-168` | E1a |
-| **E2a** | yes | `chunkOf`/`accessOf` arms; loads and stores; the one-byte case (3.4) with its predicate audit; volatile enum events or their exclusion; `c17-147`'s scope; `incDec` and the other `= .int k` sites; site table and SemTests | E1b |
-| **E2b** | yes | `Conv` and `ConvInSlice` through `intKindIn`, `toBool`'s domain, the `bool`-backed destination, pointer/enum casts; delete EnumFloat.lean and `convEnumFlt`/`RedUB.enumFlt`; SemTests | E1a (parallel with E2a) |
-| **E2c** | yes | `BindParams` and `entryVal` for enumerated parameters (K&R too); narrow `EnumParams`/`IntEnumCall` to atomic enums; `DefCovered` for callbacks; colliding-index test | E2a |
-| **E3** | partly (Slice, Typed) | `CType.slice? es`; `styOf? T es`; the lowering; the transport lemmas and proof; intake admits scalar enums, arrays of them, parameters and results; frontend-boundary tests; GNU enumerators outside `int` with GCC 14's typing and its C-SEMANTICS/TRUST lines and gcc 14 tests; `lights` in; tracker rules | E2a–c |
-| **E4** | partly | enumerated members: `layoutSize`/`LaidOut`/`PadStore` with `es`, `memberOk`, `checkLinkReach` and `CLinkCheck.enumOK` narrowed to their non-enum conditions (complex, atomic, `_Bool`-held, enum bit-fields stay refused); aggregate copies with enum members; Quake's member sites | E3 |
-| **E5** | yes, each | `va_arg` of an enum (with variadic definitions), `_Atomic enum`, enum bit-fields; each with its own refusal until then | E3; the owning milestone |
+| **E2a** | yes | `chunkOf`/`accessOf` arms; loads and stores of multi-byte enums (one-byte ones stay refused, ruling 5); volatile enum events or their exclusion; the #574 witness (question 4); `incDec` and the other `= .int k` sites; site table and SemTests | E1b |
+| **E2b** | yes | `Conv` and `ConvInSlice` through `intKindIn`, `toBool`'s domain, the `bool`-backed destination, pointer/enum casts; delete EnumFloat.lean and `convEnumFlt`/`RedUB.enumFlt`; SemTests | E1b (parallel with E2a) |
+| **E2c** | yes | `BindParams` and `entryVal` for enumerated parameters (K&R too); narrow `EnumParams`/`IntEnumCall` to atomic enums; `DefCovered` for callbacks; colliding-index test | E2a, E2b |
+| **E3a** | partly (Slice, Typed) | `CType.slice? es`; `styOf? T es`; the lowering; the transport lemmas and proof; intake admits scalar enums (not one-byte ones), arrays of them, parameters and results; frontend-boundary tests; `lights` in; tracker rules | E2a–c |
+| **E4** | partly | enumerated members: `layoutSize`/`LaidOut`/`PadStore` with `es`, `memberOk`, `checkLinkReach` and `CLinkCheck.enumOK` narrowed to their non-enum conditions (complex, atomic, `_Bool`-held, enum bit-fields stay refused); aggregate copies with enum members; Quake's member sites | E3a |
+| **E3b** | partly | GNU enumerators outside `int` with GCC 14's typing (ruling 2), its C-SEMANTICS/TRUST lines and gcc 14 tests | E4 |
+| **E5** | yes, each | one-byte enums' loads, stores and admission (3.4, with its predicate audit and pins); `va_arg` of an enum (with variadic definitions), `_Atomic enum`, enum bit-fields; each with its own refusal until then | E3a; the owning milestone |
+
+Test depth deferred from E1b's review (round 1), each to the stage that
+exercises the path:
+
+- E2a: an enum local's allocation, live and indeterminate, on ordinary
+  block entry and on a jump into its block, and local array alignment
+  just below and at the 16-byte threshold; non-volatile and volatile
+  enum zero initialisation stepped from nonzero bytes (exact offset,
+  four bytes changed, neighbours kept; the volatile event, a split array
+  and the no-placement fallback); a unit-owned enum startup block
+  (`InitBlock.objUnit`: owner, declared type, size, initialiser bytes,
+  an implicitly zeroed last element); a negative `initOKB` fixture (a
+  shortened flattened initialiser); asm `m`/`=m`/`+m` operands of an
+  aligned enum lvalue, an invalid lvalue and a register-output control.
+- E4: `LaidOut` and `PadStore` constructed for a structure with an enum
+  member, with distinct enum, byte-member and padding contents.
 
 E1a is the collision risk. It is prepared now and lands in one go
 right after #782 and #1141 merge: rebased then, with the coordinator told
 before the push, so that the other trusted PRs touching Step.lean and
-Expr.lean are held for that window. E1b and E2b can run in parallel
-after it. Each trusted PR's token diff goes to
+Expr.lean are held for that window. After E1b, E2a and E2b run in
+parallel (ruling 6). Each trusted PR's token diff goes to
 Kim through the coordinator before its push. None of E1–E5 touches
 Correctness.lean's statement text. `Intake`, `srcOf` and `WF` are named
 there and their definitions change, but their text does not. If one
 does need a change, I stop and ask.
 
 Estimate (proof-time guesses, unverified): E1a one day, E1b one day,
-E2a–c two days, E3 three to four days, E4 two days.
+E2a–c two days, E3a three to four days, E4 two days, E3b one day.
 
 ## 11. Rulings
 
@@ -622,7 +645,7 @@ The coordinator's rulings on this note's three questions (22 Dec 2026):
    values follow GCC 14, not GCC 11.5. Such a unit's constants have the
    enumerated type (`constantsHaveEnumType`), so `sizeof LOW` for `enum {
    LOW = 0, HIGH = 1ULL << 40 }` is 8, as GCC 14 gives (GCC 11.5 gives
-   4). E3 adds a docs/C-SEMANTICS.md line and a TRUST.md line recording
+   4). E3b adds a docs/C-SEMANTICS.md line and a TRUST.md line recording
    the choice, and tests whose expected values are checked against
    gcc 14. The tests must tell the enum type from its compatible integer
    type, which `sizeof` and a conversion cannot: `_Generic(LOW, enum W:
@@ -640,7 +663,7 @@ The coordinator's rulings on this note's three questions (22 Dec 2026):
 Each semantic PR (E1b, E2a–c, E3, E4, E5) carries the affected-rules
 table and tests that fail on the old rules (section 6).
 
-Open, from review round 1:
+From review round 1:
 
 4. **`c17-147` and enums** (section 3.4). After E2a, a multi-byte enum's
    indeterminate read is `mixed`, as its compatible type's is, but the
@@ -648,12 +671,20 @@ Open, from review round 1:
    enumerated types in E2a (loads, compound assignment, `++`/`--`), and
    let E3 admit such reads as `unsigned int`'s are admitted today
    ("not yet kept out", #574), rather than add a refusal for enums only.
+   **Ruled (ledger 196, Kim):** the row is not widened. #574 is fixed
+   instead: a multi-byte indeterminate read picks an unspecified value,
+   as `Mem.LoadChar.pick` does for a character read. E2a pins the
+   witness as "today: mixed; after #574: defined", and E3a does not admit
+   multi-byte enum reads of possibly-indeterminate storage until #574
+   lands.
 
 Rulings on the stage plan (22 Dec 2026, the coordinator):
 
 5. **One-byte enums move to E5.** Packed enums whose compatible type is
-   one byte stay refused through E2a–E4, and their accesses (section
-   3.4, with its predicate audit) land in E5. A completeness limit.
+   one byte have their sizes from E1b, but their ordinary typed loads
+   and stores and their intake admission stay refused through E2a–E4,
+   and land in E5 (section 3.4, with its predicate audit). A
+   completeness limit.
 6. **E3b.** GNU enumerators outside `int` (ruling 2, ledger 191) are
    split out of E3 into E3b, which lands after E4. The order is E1b,
    then E2a and E2b in parallel, E2c, E3a, E4, E3b; E5 is not on

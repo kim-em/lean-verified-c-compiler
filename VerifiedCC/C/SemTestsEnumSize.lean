@@ -12,18 +12,23 @@ size and alignment of its compatible integer type (C17 6.7.2.2p4), read
 from the unit's enum table (`enumKind`); an incomplete one, or an entry
 the table lacks, has none:
 
-* `enum_objSize_uint`, `enum_objSize_uchar`, `enum_objSize_none`: the
-  size and alignment of `enum E` compatible with `unsigned int` (4, 4),
-  of one compatible with `unsigned char` (1, 1), and none for an
-  incomplete entry or a missing one; an array of four has 16 bytes;
-* `enum_volRanges_compatible`, `enum_volRanges_mismatch`: a `volatile
-  enum E` and a `volatile unsigned int` have the same volatile bytes (as
-  `Linked.WF.commons` compares them), and a non-volatile `unsigned int`
-  has none;
+* `enum_objSize_uint`, `enum_objSize_uchar`, `enum_objSize_short`,
+  `enum_objSize_none`: the size and alignment of `enum E` compatible with
+  `unsigned int` (4, 4; an array of four: 16, 4), of a packed one
+  compatible with `unsigned char` (1, 1) or `short` (2, 2), and neither
+  for an incomplete entry, an index past the table, or an empty table;
+* `enum_volRanges_compatible`, `enum_volRanges_mismatch`,
+  `enum_volRanges_member`: a `volatile enum E` and a `volatile unsigned
+  int` have the same volatile bytes (as `Linked.WF.commons` compares
+  them), alone and as a member before a `long` (its own four bytes, where
+  with no table entry the fallback covers the eight up to the next
+  member); a non-volatile `unsigned int` or member has none;
 * `enum_env_block_size` (#987, docs/C-SEMANTICS.md `c17-168`
-  withdrawn): the environment's block of `extern enum E a[4];` has
-  exactly 16 bytes (`InitBlock.objEnv`), so `a[3]` is inside it and
-  `a + 4` is one past its end.
+  withdrawn): the environment's block of `extern enum E a[4];` (object
+  alignment 16, the AMD64 rule for arrays of 16 bytes or more, as the
+  frontend records it) has exactly 16 bytes and that alignment
+  (`InitBlock.objEnv`), so the bytes 12 to 15 of `a[3]` are inside it
+  and offset 16 (`a + 4`) is its end.
 -/
 
 namespace VerifiedCC.C.SemTests.EnumSize
@@ -40,18 +45,26 @@ def eC : EnumInfo := { eU with tag := some "P", compatible := .uchar, enumerator
 /-- The incomplete `enum I`. -/
 def eI : EnumInfo := { eU with tag := some "I", enumerators := #[], complete := false }
 
-def es : Array EnumInfo := #[eU, eC, eI]
+/-- A packed `enum S { L = -129, H = 127 }`, compatible with `short`. -/
+def eS : EnumInfo := { eU with tag := some "S", compatible := .short, enumerators := #[("L", -129), ("H", 127)] }
+
+def es : Array EnumInfo := #[eU, eC, eI, eS]
 
 theorem enum_objSize_uint :
     objSize T #[] es (.enum 0) = some 4 ∧ objAlign T #[] es (.enum 0) = some 4 ∧
-      objSize T #[] es (.array (.mk (.enum 0) {} none) (.fixed 4)) = some 16 := by decide
+      objSize T #[] es (.array (.mk (.enum 0) {} none) (.fixed 4)) = some 16 ∧
+      objAlign T #[] es (.array (.mk (.enum 0) {} none) (.fixed 4)) = some 4 := by decide
 
 theorem enum_objSize_uchar : objSize T #[] es (.enum 1) = some 1 ∧ objAlign T #[] es (.enum 1) = some 1 := by
   decide
 
+theorem enum_objSize_short : objSize T #[] es (.enum 3) = some 2 ∧ objAlign T #[] es (.enum 3) = some 2 := by
+  decide
+
 theorem enum_objSize_none :
     objSize T #[] es (.enum 2) = none ∧ objAlign T #[] es (.enum 2) = none ∧
-      objSize T #[] es (.enum 3) = none ∧ objSize T #[] #[] (.enum 0) = none := by decide
+      objSize T #[] es (.enum 4) = none ∧ objAlign T #[] es (.enum 4) = none ∧
+      objSize T #[] #[] (.enum 0) = none ∧ objAlign T #[] #[] (.enum 0) = none := by decide
 
 theorem enum_volRanges_compatible :
     volRanges T #[] es 4 (.mk (.enum 0) { volatile := true } none) = [(0, 4)] ∧
@@ -59,9 +72,33 @@ theorem enum_volRanges_compatible :
 
 theorem enum_volRanges_mismatch : volRanges T #[] #[] 4 (.mk (.int .uint) {} none) = [] := by decide
 
+/-- `struct { volatile enum E e; long next; }`, and its non-volatile control. -/
+def veComp (v : Bool) : Composite :=
+  { tag := none, isUnion := false, size := 16, align := 8, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "e", type := .mk (.enum 0) { volatile := v } none, offset := 0, align := 4 },
+      { name := some "next", type := .mk (.int .long) {} none, offset := 8, align := 8 }] }
+
+/-- `struct { volatile unsigned int u; long next; }`. -/
+def vuComp : Composite :=
+  { veComp true with members := #[{ name := some "u", type := .mk (.int .uint) { volatile := true } none, offset := 0, align := 4 },
+      { name := some "next", type := .mk (.int .long) {} none, offset := 8, align := 8 }] }
+
+/-- A sized volatile enum member covers its own four bytes, as a `volatile
+unsigned int` member does; with no table entry (the fallback for an
+unsized member) it covers the bytes up to the next member; a
+non-volatile one covers none. An array of three sized volatile enums
+covers its twelve bytes. -/
+theorem enum_volRanges_member :
+    volRanges T #[veComp true] es 16 (.mk (.composite 0) {} none) = [(0, 4)] ∧
+      volRanges T #[vuComp] #[] 16 (.mk (.composite 0) {} none) = [(0, 4)] ∧
+      volRanges T #[veComp true] #[] 16 (.mk (.composite 0) {} none) = [(0, 8)] ∧
+      volRanges T #[veComp false] es 16 (.mk (.composite 0) {} none) = [] ∧
+      volRanges T #[] es 12 (.mk (.array (.mk (.enum 0) { volatile := true } none) (.fixed 3)) {} none) = [(0, 12)] := by
+  decide
+
 /-- `extern enum E a[4];`, of the environment. -/
 def gA : GlobalVar :=
-  { gv "a" .external .declaration with type := .mk (.array (.mk (.enum 0) {} none) (.fixed 4)) {} none }
+  { gv "a" .external .declaration with type := .mk (.array (.mk (.enum 0) {} none) (.fixed 4)) {} none, align := 16 }
 
 def unitA : Program where
   target := "x86_64-linux"
@@ -74,7 +111,7 @@ def unitA : Program where
 def LA : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitA] }
 
 theorem enum_env_block_size (blk : Block) (h : InitBlock LA ⟨none, "a"⟩ blk) :
-    blk.size = 16 ∧ 3 * 4 + 4 ≤ blk.size ∧ ¬ 4 * 4 < blk.size := by
+    blk.size = 16 ∧ blk.align = 16 ∧ 3 * 4 + 4 ≤ blk.size ∧ ¬ 4 * 4 < blk.size := by
   have hd : LA.objDecls ⟨none, "a"⟩ = [(0, gA)] := rfl
   have hd0 : LA.objDefs ⟨none, "a"⟩ = [] := rfl
   have hf : LA.funDefs ⟨none, "a"⟩ = [] := rfl
@@ -83,8 +120,10 @@ theorem enum_env_block_size (blk : Block) (h : InitBlock LA ⟨none, "a"⟩ blk)
   | fnUnit h => rw [hf] at h; cases h
   | fnEnv hne => exact absurd hfd hne
   | objUnit hdef => rw [hd0] at hdef; cases hdef
-  | objEnv _ _ hsz =>
+  | objEnv hmem _ hsz hal =>
     have : blk.size = 16 := hsz (0, gA) (by rw [hd]; simp) 16 (by decide)
-    omega
+    rw [hd, List.mem_singleton] at hmem
+    obtain ⟨-, rfl⟩ := Prod.mk.inj hmem
+    exact ⟨this, hal, by omega, by omega⟩
 
 end VerifiedCC.C.SemTests.EnumSize
