@@ -90,7 +90,7 @@ theorem load_pair {m : Mem} {al off b' off' : Nat} {m' : Mem} {v : Val} (hb : m.
 
 theorem pair_load (off : Nat) (ho : off = 0 ∨ off = 4) :
     pMem.Load (.int 4 true) 4 (.blk 0 off .whole) 0 off pMem (.int (intOfBytes true [5, 0, 0, 0])) := by
-  refine .mk (.blk rfl rfl .whole rfl (by rcases ho with rfl | rfl <;> decide)
+  refine .mk (.blk rfl rfl rfl (by rcases ho with rfl | rfl <;> decide)
     (SemTestsR1.aligned_of _ _ _ off 4 rfl (Nat.dvd_refl 4) (by rcases ho with rfl | rfl <;> decide))) rfl ?_
   show (pMem.commit _ true).Decode _ (Mem.getBytes pairBlk off _) pMem _
   rw [pair_bytes _ ho]

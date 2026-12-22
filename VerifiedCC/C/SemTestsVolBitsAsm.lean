@@ -33,7 +33,7 @@ def xMem (t : QualType) : Mem :=
     next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem x_resolve (t : QualType) : (xMem t).Resolve (.blk 0 0 .whole) 4 4 0 0 :=
-  .blk rfl rfl .whole rfl (Nat.le_refl _) (SemTestsAsm.aligned rfl rfl (by decide))
+  .blk rfl rfl rfl (Nat.le_refl _) (SemTestsAsm.aligned rfl rfl (by decide))
 
 /-- The block's end, with the register output `1`, stored to `x`. -/
 def waitX (t : QualType) (k : Cont) (a : Act) : State :=
