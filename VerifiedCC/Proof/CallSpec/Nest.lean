@@ -61,7 +61,7 @@ def Nest (d : Nat) : State → Prop
   | .stmt _ _ _ stk _ | .expr _ _ _ _ stk _ | .ret _ _ _ stk _ => d = hand stk + 1
   | .wait stk _ => d = hand stk ∧ CallerStack stk
   | .emit evs s => (∀ e ∈ evs, Neutral e) ∧ Nest d s
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
 
 theorem hand_recordEv (stk : List Frame) (ev : Event) : hand (recordEv stk ev) = hand stk := by
   induction stk with

@@ -947,7 +947,8 @@ design note before its first PR*.
   premise, which the gate establishes for every unit it lets through
   under the flag. 7a (landed, #879) records the effective setting in
   both notes (`UnitRecord.Record.stackClash`, format `vcc-unit-6`, since
-  D1b3a `vcc-unit-7`, since D1b3b `vcc-unit-8`;
+  D1b3a `vcc-unit-7`, since D1b3b `vcc-unit-8`, and in every later
+  format, `vcc-unit-9` today;
   `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and in the AST record
   (`config.codegen.stackClashProtection`), and reconstructs it on replay
   (`replayDriverOptions`; `AstRecord.stackClashOf` for the AST records
@@ -1561,8 +1562,10 @@ sketched:
   under `CI`; the hosted workflow installs it (it also serves P2b2).
   *Status:* implemented (`Driver/Flags.lean`, `classifyG`,
   `positiveModifiers`; `Driver/Build.lean`, `verifiedUnhonoured`,
-  `debugAsmArgs`; the unit record's format `vcc-unit-7` and the AST
-  record's version 5, since D1b3b `vcc-unit-8` and version 6; tests/debug/run.sh, the `debug` area, and the
+  `debugAsmArgs`; introduced in the unit record's format `vcc-unit-7`
+  and the AST record's version 5, D1b3b's `vcc-unit-8` and version 6
+  adding the maps, and carried by every later format, `vcc-unit-9` and
+  version 7 today; tests/debug/run.sh, the `debug` area, and the
   `unwind` area's `-g` case). `Compile.Opts.debugLines` is read by
   emission directly (`Backend.X64.lineTbl`); D1b2's `Mx.Unit.lines` is
   gone. The `gdb` tests and the Meson exit
@@ -1680,8 +1683,8 @@ sketched:
   wins, and it is applied once; GCC maps the compilation directory
   too. The maps are a field of the theorem options
   (`Compile.Opts.debugPrefixMap`, `[]` at level 0) and so part of the
-  unit's identity, and the unit records (`vcc-unit-8`) and AST records
-  (version 6) carry them and the mapped compilation directory. Under
+  unit's identity, and the unit records (since `vcc-unit-8`; `vcc-unit-9`
+  today) and AST records (since version 6; 7 today) carry them and the mapped compilation directory. Under
   DWARF 5 the driver writes `.file 0 "<directory>" "<unit name>"` (Q2
   (a)), before the printed program rather than after the note (with
   `as` 2.41 a `.file 0` after the numbered `.file` directives rewrites
