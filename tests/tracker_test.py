@@ -5784,7 +5784,6 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3,
          (os.path.join("Driver", "Frontend.lean"), "alignofFunction"): 1,
          (os.path.join("Driver", "Frontend.lean"), "alignofAssign"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "stmtExprDecl"): 1,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprAttr"): 1,
          (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1,
          (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 2,
@@ -5796,7 +5795,7 @@ check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose
                                         "foldedRem": "folded-rem", "boolInit": "bool-init",
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
                                         "hiddenSysdef": "hidden-sysdef", "alignofFunction": "alignof-function",
-                                        "alignofAssign": "alignof-assign", "stmtExprDecl": "stmt-expr-decl",
+                                        "alignofAssign": "alignof-assign",
                                         "stmtExprAttr": "stmt-expr-attr", "alignofComma": "alignof-comma",
                                         "fnAddrPic": "fn-addr-pic", "fnAddrNoPie": "fn-addr-nopie"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
@@ -5809,7 +5808,7 @@ dcodes_ = {"driver." + c_ for c_ in collect.DRIVER_REFUSAL_CODES}
 DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "driver.folded-rem": "driver",
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
              "driver.hidden-sysdef": "pic", "driver.alignof-function": "gnu-ext",
-             "driver.alignof-assign": "gnu-ext", "driver.stmt-expr-decl": "gnu-ext", "driver.stmt-expr-attr": "gnu-ext",
+             "driver.alignof-assign": "gnu-ext", "driver.stmt-expr-attr": "gnu-ext",
              "driver.alignof-comma": "driver",
              "driver.fn-addr-pic": "pic", "driver.fn-addr-nopie": "pic"}
 
@@ -5832,7 +5831,7 @@ check("unblockers.toml: each driver code is named by its own rule, under its unb
 fe_src_ = open(os.path.join(ROOT, "Driver", "Frontend.lean"), encoding="utf-8").read()
 gf_ok_ = True
 for ctor_, code_ in (("alignofFunction", "alignof-function"), ("alignofAssign", "alignof-assign"),
-                     ("stmtExprDecl", "stmt-expr-decl"), ("stmtExprAttr", "stmt-expr-attr")):
+                     ("stmtExprAttr", "stmt-expr-attr")):
     m_ = re.search(r'subsetRefusal \.' + ctor_ + r' \(toString pos\) "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)"\)', fe_src_)
     if m_ is None:
         gf_ok_ = False

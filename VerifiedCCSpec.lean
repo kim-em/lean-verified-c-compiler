@@ -46,6 +46,7 @@ import VerifiedCCSpec.Target.X64.Event
 import VerifiedCCSpec.Target.X64.Abi
 import VerifiedCCSpec.Frontend.StmtExpr
 import VerifiedCCSpec.Frontend.Slice
+import VerifiedCCSpec.Frontend.UnionAdmit
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
