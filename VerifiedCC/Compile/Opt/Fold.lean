@@ -63,6 +63,7 @@ def mapInstr : Instr → Instr
   | .intToPtr x e => .intToPtr x (k _ e)
   | .ptrTruth x p => .ptrTruth x (k _ p)
   | .copy d s n pad => .copy (k _ d) (k _ s) n pad
+  | .exposeFrags p n => .exposeFrags (k _ p) n
   | .call dst f sig args => .call dst (mapCallee k f) sig (mapArgs k args)
   | .farith x op a b => .farith x op (k _ a) (k _ b)
   | .fconv x a => .fconv x (k _ a)
@@ -74,6 +75,8 @@ def mapInstr : Instr → Instr
   | .astore p v al o => .astore (k _ p) (k _ v) al o
   | .armw op x p v al o fn => .armw op x (k _ p) (k _ v) al o fn
   | .afence o => .afence o
+  | .vaStart p => .vaStart (k _ p)
+  | .vaEnd p => .vaEnd (k _ p)
 
 def mapInst : Inst → Inst
   | .op i => .op (mapInstr k i)
@@ -182,7 +185,7 @@ def exprSize : {t : Sty} → Expr t → Nat
 def argsSize (args : List AExpr) : Nat := (args.map fun a => exprSize a.2).sum
 
 def instrSize : Instr → Nat
-  | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e | .vload _ e _ _ => exprSize e
+  | .set _ e | .load _ e _ _ | .exposeFrags e _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e | .vload _ e _ _ => exprSize e
   | .store p v _ | .init p v _ | .vstore p v _ => exprSize p + exprSize v
   | .ptrAdd _ p n _ _ => exprSize p + exprSize n
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ _ | .farith _ _ p q => exprSize p + exprSize q
@@ -193,6 +196,7 @@ def instrSize : Instr → Nat
   | .aload _ p _ _ _ => exprSize p
   | .astore p v _ _ | .armw _ _ p v _ _ _ => exprSize p + exprSize v
   | .afence _ => 0
+  | .vaStart p | .vaEnd p => exprSize p
 
 def instSize : Inst → Nat
   | .op i => instrSize i

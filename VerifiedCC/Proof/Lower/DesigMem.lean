@@ -101,7 +101,7 @@ theorem revealPtr {m m' : C.Mem} {q : C.Ptr} (h : RevealPtr m q m') : TyKeep m m
 theorem revealDead {m m' : C.Mem} {q : C.Ptr} (h : RevealDead m q m') : TyKeep m m' := by
   cases h with
   | known => exact refl _
-  | @fresh _ _ blk _ hb => exact update hb rfl rfl
+  | @fresh _ _ _ blk _ hb => exact update hb rfl rfl
   | none => exact refl _
   | other => exact refl _
 
@@ -511,6 +511,11 @@ theorem envOps_grow {A} {m m' : C.Mem} {ops} (h : EnvOps A m ops m') (hw : MInv 
     have := TyKeep.free hb
     obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.free hb h1 h2 h3 .nil) hw).1
     exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
+  | @loaderWrite m _ _ off v _ b blk h0 hb hd ha ho hwb hops ih =>
+    have := TyKeep.setBytes hb off [.int v]
+    obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.loaderWrite h0 hb hd ha ho hwb .nil) hw).1
+    exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
+  | handoff _ _ _ ih => exact ih ⟨hw.bounded, hw.died, hw.consistent⟩
   | output _ ih => exact ih hw
   | input _ ih => exact ih hw
 

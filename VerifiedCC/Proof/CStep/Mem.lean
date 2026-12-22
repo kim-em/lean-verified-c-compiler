@@ -425,7 +425,7 @@ theorem revealDead_pres {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : Pres m 
   | known => exact Pres.refl m
   | none => exact Pres.refl m
   | other => exact Pres.refl m
-  | @fresh b _ blk a hb hal hna hv =>
+  | @fresh b _ _ blk a hb hal hna hv =>
     intro hw
     obtain ⟨-, -, hlt, pl, ⟨hc, -⟩, hpl⟩ := hv
     have hS : Shape m (m.update b { blk with addr := some a }) :=
@@ -554,7 +554,7 @@ theorem storeAgg_pres {m m' : Mem} {n al : Nat} {p : Ptr} {bs : List AByte} {b :
       (pres_update (blk := blk) (blk' := setBytes blk off bs) (by rw [commit_blocks]; exact hb) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
 
 theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) {p : Ptr} {a : Nat}
-    (h : m.ptrAddr p = some a) : locOf pl p = a := by
+    (h : m.ptrAddr p = some a) : locOf pl p.loc = a := by
   cases p with
   | blk b off =>
     simp only [ptrAddr] at h
@@ -565,7 +565,7 @@ theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
         | none => rw [ha] at h; cases h
         | some a' =>
           rw [ha] at h; cases h
-          simp only [locOf]; rw [(hc.1 b blk hb).2.2.2 a' ha]
+          simp only [Ptr.loc, locOf]; rw [(hc.1 b blk hb).2.2.2 a' ha]
       · cases h
     · cases h
   | addr a' => simp only [ptrAddr, Option.some.injEq] at h; exact h
@@ -581,12 +581,12 @@ theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
 /-- In a memory with `MInv`, every pointer equality outcome (`PtrEq`)
 is that of some placement that counts. -/
 theorem ptrEq_place {m : Mem} (hw : MInv m) {p q : Ptr} {r : Bool} (h : PtrEq m p q r) :
-    ∃ pl, Placement m pl ∧ decide (locOf pl p = locOf pl q) = r := by
+    ∃ pl, Placement m pl ∧ decide (locOf pl p.loc = locOf pl q.loc) = r := by
   obtain ⟨pl, hc⟩ := placement_of_consistent hw.consistent
   cases h with
   | @sameBlock b o₁ o₂ _ =>
     refine ⟨pl, hc, ?_⟩
-    simp only [locOf, Nat.add_left_cancel_iff]
+    simp only [Ptr.loc, locOf, Nat.add_left_cancel_iff]
     by_cases h : o₁ = o₂ <;> simp [h]
   | @known _ _ a₁ a₂ _ _ _ h₁ h₂ =>
     refine ⟨pl, hc, ?_⟩
@@ -594,7 +594,7 @@ theorem ptrEq_place {m : Mem} (hw : MInv m) {p q : Ptr} {r : Bool} (h : PtrEq m 
     by_cases h : a₁ = a₂ <;> simp [h]
   | unknownNe _ _ _ _ hna =>
     refine ⟨pl, hc, ?_⟩
-    cases hd : decide (locOf pl p = locOf pl q)
+    cases hd : decide (locOf pl p.loc = locOf pl q.loc)
     · rfl
     · exact absurd ⟨pl, hc, hd⟩ hna
   | unknownMay _ _ _ _ _ hpw => exact hpw
@@ -774,6 +774,11 @@ theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvO
     · rw [hne hbb]; exact ha
   | output _ ih => exact ih
   | input _ ih => exact ih
+  | loaderWrite _ hb _ _ _ _ _ ih =>
+    exact (pres_update (blk' := setBytes _ _ _) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans ih
+  | @handoff m _ _ _ _ _ ih =>
+    have h₀ : Pres m { m with handedOff := true } := fun hw => ⟨⟨hw.bounded, hw.died, hw.consistent⟩, (Pres.refl m hw).2⟩
+    exact h₀.trans ih
 
 /-! ### Values crossing the boundary -/
 
@@ -851,6 +856,9 @@ theorem envOps_widen {A A' : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : 
   | free hb ha ho hadr _ ih => exact ih.elim (fun h => .inl (.free hb ha ho hadr h)) (fun h => .inr (.free hb ha ho hadr h))
   | output _ ih => exact ih.elim (fun h => .inl (.output h)) (fun h => .inr (.output h))
   | input _ ih => exact ih.elim (fun h => .inl (.input h)) (fun h => .inr (.input h))
+  | loaderWrite h0 hb hd ha ho hw _ ih =>
+    exact ih.elim (fun h => .inl (.loaderWrite h0 hb hd ha ho hw h)) (fun h => .inr (.loaderWrite h0 hb hd ha ho hw h))
+  | handoff hl h0 _ ih => exact ih.elim (fun h => .inl (.handoff hl h0 h)) (fun h => .inr (.handoff hl h0 h))
 
 /-- Operations permitted over an area are permitted over a smaller one. -/
 theorem envOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m m' : Mem} {ops : List EnvOp}
@@ -863,6 +871,8 @@ theorem envOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m m' : Mem
   | free hb ha ho hadr _ ih => exact .free hb ha ho hadr ih
   | output _ ih => exact .output ih
   | input _ ih => exact .input ih
+  | loaderWrite h0 hb hd ha ho hw _ ih => exact .loaderWrite h0 hb hd ha ho hw ih
+  | handoff hl h0 _ ih => exact .handoff hl h0 ih
 
 /-- Operations with no allocation that are permitted over one area are
 permitted, with the same outcome, over any other. -/
@@ -876,6 +886,8 @@ theorem envOps_noAlloc {A A' : Nat → Prop} {m m' : Mem} {ops : List EnvOp}
   | free hb ha ho hadr _ ih => exact .free hb ha ho hadr (ih fun a n h => hn a n (by simp [h]))
   | output _ ih => exact .output (ih fun a n h => hn a n (by simp [h]))
   | input _ ih => exact .input (ih fun a n h => hn a n (by simp [h]))
+  | loaderWrite h0 hb hd ha ho hw _ ih => exact .loaderWrite h0 hb hd ha ho hw (ih fun a n h => hn a n (by simp [h]))
+  | handoff hl h0 _ ih => exact .handoff hl h0 (ih fun a n h => hn a n (by simp [h]))
 
 
 /-- Operations that break the contract over an area break it over a
@@ -903,6 +915,10 @@ theorem envBadOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m : Mem
   | input _ ih => exact .input ih
   | threadStart => exact .threadStart
   | threadExit => exact .threadExit
+  | loaderWriteBad h => exact .loaderWriteBad h
+  | handoffBad h => exact .handoffBad h
+  | loaderWrite h0 hb hd ha ho hw _ ih => exact .loaderWrite h0 hb hd ha ho hw ih
+  | handoff hl h0 _ ih => exact .handoff hl h0 ih
 
 /-- Recording a return's mask (`Mem.recordRet`, #699) keeps `MInv`: it
 changes only `retMasks` and `handoffViews`, on which `MInv` does not depend. -/

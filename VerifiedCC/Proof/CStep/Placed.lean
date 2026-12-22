@@ -55,7 +55,8 @@ theorem mem_ext {m n : Mem} (h₁ : m.blocks = n.blocks) (h₂ : m.next = n.next
     (h₄ : m.ambChoice = n.ambChoice) (h₅ : m.ambNext = n.ambNext) (h₆ : m.constraints = n.constraints)
     (h₇ : m.extDefs = n.extDefs) (h₈ : m.vaSlots = n.vaSlots) (h₉ : m.vaLive = n.vaLive)
     (h₁₀ : m.ambRep = n.ambRep) (h₁₁ : m.retMasks = n.retMasks)
-    (h₁₂ : m.handoffViews = n.handoffViews) : m = n := by
+    (h₁₂ : m.handoffViews = n.handoffViews) (h₁₃ : m.handedOff = n.handedOff := by rfl)
+    (h₁₄ : m.loaderOn = n.loaderOn := by rfl) : m = n := by
   cases m; cases n; simp_all
 
 
@@ -245,7 +246,7 @@ theorem revealMore_resolve {m m₀ : Mem} (h : RevealMore m m₀) {p : Ptr} {n a
       exact resolve_setAddr hb hn hva.2.2.1 hva.2.2.2.2 hr
   | dead hd _ ih =>
     cases hd with
-    | @fresh _ _ blk a hb _ hn hda =>
+    | @fresh _ _ _ blk a hb _ hn hda =>
       apply ih
       rw [norm_setAddr hb]
       exact resolve_setAddr hb hn hda.2.2.1 hda.2.2.2 hr
@@ -460,12 +461,12 @@ theorem revealDead_more {M M' N : Mem} {q : Ptr} (h : RevealDead M q M') (hp : P
     obtain ⟨blk', hb', hq⟩ := hp.fwd hb
     obtain ⟨-, -, e3, e4, -, -⟩ := place_eq hq
     exact ⟨N, .known hb' (e3 ▸ hal) (e4 ▸ ha), hp, fun _ => rfl⟩
-  | @fresh b _ blk _ hb hal hna hv =>
+  | @fresh b _ _ blk _ hb hal hna hv =>
     obtain ⟨blk', hb', hq⟩ := hp.fwd hb
     obtain ⟨-, -, e3, e4, -, -⟩ := place_eq hq
     exact ⟨_, .fresh hb' (e3 ▸ hal) (e4 ▸ hna) (hp.deadAddr hq hv), hp.update b (blkPlace_addr hq _),
       fun X => fillAddr_update_addr N X hb' _⟩
-  | @none b _ hb =>
+  | @none b _ _ hb =>
     have e := hp.blocks b
     rw [hb] at e
     exact ⟨N, .none (by cases h' : N.blocks b <;> simp_all), hp, fun _ => rfl⟩
@@ -592,7 +593,7 @@ theorem revealPtr_fill {M M' M₁ : Mem} {q : Ptr} (h : RevealPtr M q M') (hk : 
 theorem revealDead_fill {M M' M₁ : Mem} {q : Ptr} (h : RevealDead M q M') (hk : AddrKeep M' M₁) :
     fillAddr M' M₁ = fillAddr M M₁ ∧ ∀ N', RevealDead (fillAddr M M₁) q N' → N' = fillAddr M M₁ := by
   cases h with
-  | @known b _ blk a hb hal ha =>
+  | @known b _ _ blk a hb hal ha =>
     have ha₁ : addrAt M₁ b = some a := hk _ _ (by simp [addrAt, hb, ha])
     refine ⟨rfl, fun N' h' => ?_⟩
     have hF := fillAddr_some (X := M₁) hb
@@ -601,7 +602,7 @@ theorem revealDead_fill {M M' M₁ : Mem} {q : Ptr} (h : RevealDead M q M') (hk 
     | fresh hb' _ hna => rw [hF] at hb'; cases hb'; rw [ha₁] at hna; cases hna
     | none hb' => rw [hF] at hb'
     | other => rfl
-  | @fresh b _ blk a hb hal hna hv =>
+  | @fresh b _ _ blk a hb hal hna hv =>
     have ha₁ : addrAt M₁ b = some a := hk _ _ (by rw [addrAt_update]; simp)
     refine ⟨fillAddr_update_addr M M₁ hb _, fun N' h' => ?_⟩
     have hF := fillAddr_some (X := M₁) hb
@@ -610,7 +611,7 @@ theorem revealDead_fill {M M' M₁ : Mem} {q : Ptr} (h : RevealDead M q M') (hk 
     | fresh hb' _ hna' => rw [hF] at hb'; cases hb'; rw [ha₁] at hna'; cases hna'
     | none hb' => rw [hF] at hb'
     | other => rfl
-  | @none b _ hb =>
+  | @none b _ _ hb =>
     refine ⟨rfl, fun N' h' => ?_⟩
     have hF : (fillAddr M M₁).blocks b = none := by rw [fillAddr_blocks, hb]; rfl
     cases h' with
@@ -622,7 +623,7 @@ theorem revealDead_fill {M M' M₁ : Mem} {q : Ptr} (h : RevealDead M q M') (hk 
     refine ⟨rfl, fun N' h' => ?_⟩
     cases h' with
     | other => rfl
-    | _ => exact absurd rfl (hne _ _)
+    | _ => exact absurd rfl (hne _ _ _)
 
 theorem exposeFrags_fill {M M₁ : Mem} {bs : List AByte} (h : ExposeFrags M bs M₁) :
     ∀ N₁, ExposeFrags (fillAddr M M₁) bs N₁ → N₁ = M₁ := by
@@ -782,7 +783,7 @@ theorem objPos_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') (hp : O
   | known => exact hp
   | none => exact hp
   | other => exact hp
-  | @fresh b _ blk _ hb =>
+  | @fresh b _ _ blk _ hb =>
     intro b' blk' hb' hal hob
     rw [update_blocks] at hb'
     split at hb'

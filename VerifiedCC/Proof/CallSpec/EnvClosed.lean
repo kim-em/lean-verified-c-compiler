@@ -141,7 +141,7 @@ names (`Mem.PtrBlock`; with both candidates dead it names the lower
 one, `Mem.norm`'s structural fallback, though it designates no live
 object: `Mem.Reachable` asks for liveness separately). -/
 theorem ptrBlock_amb {m : Mem} {b₁ b₂ b₀ : BlockId} {i : Nat} (hci : m.choiceOf i = none) :
-    Mem.PtrBlock (m.norm (.amb b₁ b₂ i)) b₀ ↔
+    Mem.PtrBlock (m.norm (.amb b₁ b₂ i .whole)) b₀ ↔
       (b₀ = b₂ ∧ m.aliveB b₂ = true) ∨ (b₀ = b₁ ∧ (m.aliveB b₁ = true ∨ m.aliveB b₂ = false)) := by
   simp only [Mem.norm, hci]
   cases h1 : m.aliveB b₁ <;> cases h2 : m.aliveB b₂ <;> simp [Mem.PtrBlock] <;> grind
@@ -232,6 +232,8 @@ theorem envClosed_envOps {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h :
   | free _ _ _ _ _ ih => exact fun hc => ih (envClosed_free hc)
   | output _ ih => exact ih
   | input _ ih => exact ih
+  | loaderWrite _ hb _ _ _ _ _ ih => exact fun hc => ih (envClosed_setInt hb hc)
+  | handoff _ _ _ ih => exact ih
 
 /-- The operations of an `asm` block that may access memory beyond its
 operands (`mem = true`: `asmMemory` at the steps) keep `EnvClosed`. (A

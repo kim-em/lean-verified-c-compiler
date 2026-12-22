@@ -903,9 +903,9 @@ theorem bindParams_sim {u : Nat} (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0
       have hk₀ := Kept.alloc hI d.size d.align (fn.tables.declTy u d.type) (.object true) .unit (rl := false)
       have hblk₀ : (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1.blocks m.next = some (newBlock m d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false) := by
         simp [alloc_blocks]
-      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1 (.blk m.next 0) (base - o) :=
+      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1 (.blk m.next 0 .whole) (base - o) :=
         ⟨_, base - o, hblk₀, by simp [extTa], Nat.zero_le _, rfl⟩
-      have hS' : Mem.Initialise (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1 (Cfg.chunkOf t') d.align (.blk m.next 0) v m.next 0 m₂ := by
+      have hS' : Mem.Initialise (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1 (Cfg.chunkOf t') d.align (.blk m.next 0 .whole) v m.next 0 m₂ := by
         simpa using hS
       obtain ⟨f₁', hw', hI₂, hext₂⟩ := hI₀.init_n (chunk_ne_bool t') (width_eq t') hp (hv.ext hext₀).1 hS'
       rw [chunk_size] at hw'
@@ -1009,6 +1009,10 @@ theorem badOps_head {A : Nat → Prop} {m : Mem} {op : EnvOp} {ops : List EnvOp}
   | input h => cases h
   | threadStart => exact .threadStart
   | threadExit => exact .threadExit
+  | loaderWriteBad h => exact .loaderWriteBad h
+  | loaderWrite _ _ _ _ _ _ h => cases h
+  | handoffBad h => exact .handoffBad h
+  | handoff _ _ h => cases h
 
 theorem badOps_step {A : Nat → Prop} {m m₁ : Mem} {op : EnvOp} {ops : List EnvOp} (h : m.EnvOps A [op] m₁)
     (hb : m₁.EnvBadOps A ops) : m.EnvBadOps A (op :: ops) := by
@@ -1019,6 +1023,8 @@ theorem badOps_step {A : Nat → Prop} {m m₁ : Mem} {op : EnvOp} {ops : List E
   | free hb' hal hown hadd h => cases h; exact .free hb' hal hown hadd hb
   | output h => cases h; exact .output hb
   | input h => cases h; exact .input hb
+  | loaderWrite h0 hbk hd hal ho hw h => cases h; exact .loaderWrite h0 hbk hd hal ho hw hb
+  | handoff hl h0 h => cases h; exact .handoff hl h0 hb
 
 /-- **Rejected operations**: an operation sequence the flat environment
 may not make is a contract violation of the source, given that no live

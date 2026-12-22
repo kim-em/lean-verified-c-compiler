@@ -178,7 +178,7 @@ def actF : Act :=
 def ctxF : Ctx := ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }, actF⟩
 
 /-- The copy of 4 bytes, its operands evaluated. -/
-def copyR (n : ExprNode) : RExpr := .op n voidPT [.val (.ptr (.blk 1 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 4) []]
+def copyR (n : ExprNode) : RExpr := .op n voidPT [.val (.ptr (.blk 1 0 .whole)) [], .val (.ptr (.blk 0 0 .whole)) [], .val (.int 4) []]
 
 theorem copyR_no_conflict (n : ExprNode) : ¬ ExprConflict (copyR n) := by
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, -, hi, hj, x, hx, -⟩
@@ -196,13 +196,13 @@ theorem copyR_no_conflict (n : ExprNode) : ¬ ExprConflict (copyR n) := by
 theorem copy_v_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     Step ctxF.L E log (.expr (copyR nodeV) c k actF stk SemTestsMemcpy.mcMem) none .wrong :=
   .exprUBSome (r' := .hole []) (e' := .hole []) .here
-    (.volCopy (q := .blk 1 0) (by decide) (.inl ⟨rfl, rfl⟩)
+    (.volCopy (q := .blk 1 0 .whole) (by decide) (.inl ⟨rfl, rfl⟩)
       (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (.inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩))
 
 /-- **The elaborated copy to `d` takes its step.** -/
 theorem copy_d_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     Step ctxF.L E log (.expr (copyR nodeD) c k actF stk SemTestsMemcpy.mcMem) none
-      (.expr (.val (.ptr (.blk 1 0)) []) c k actF stk (SemTestsMemcpy.copied SemTestsMemcpy.mcMem 0 0 4)) :=
+      (.expr (.val (.ptr (.blk 1 0 .whole)) []) c k actF stk (SemTestsMemcpy.copied SemTestsMemcpy.mcMem 0 0 4)) :=
   .exprStep (r := copyR nodeD) (copyR_no_conflict _) (show PlugRet _ _ _ _ from .here)
     (.memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
       (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)))
@@ -225,7 +225,7 @@ theorem revealMore_same {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
   | dead hr _ ih =>
     intro b blk hb
     cases hr with
-    | @fresh b' _ _ _ hb' =>
+    | @fresh b' _ _ _ _ hb' =>
       by_cases hbb : b = b'
       · subst hbb; rw [hb] at hb'; cases hb'
         obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
@@ -360,10 +360,10 @@ def pLv (x : String) : Ast.Expr := .mk (.var (.local x)) intPT .lvalue default
 def ptrBytes (q : Ptr) : List AByte := (List.range 8).map fun i => .frag q i
 
 /-- After `p = (int *)&v`: `p`'s block, its bytes written. -/
-def memPa : Mem := (memP.commit (.blk 3 0) true).update 3 (Mem.setBytes ptrBlk 0 (ptrBytes (.blk 1 0)))
+def memPa : Mem := (memP.commit (.blk 3 0 .whole) true).update 3 (Mem.setBytes ptrBlk 0 (ptrBytes (.blk 1 0 .whole)))
 
 /-- After `q = &d` too. -/
-def memPb : Mem := (memPa.commit (.blk 4 0) true).update 4 (Mem.setBytes ptrBlk 0 (ptrBytes (.blk 2 0)))
+def memPb : Mem := (memPa.commit (.blk 4 0 .whole) true).update 4 (Mem.setBytes ptrBlk 0 (ptrBytes (.blk 2 0 .whole)))
 
 theorem noConflict_nil2 : NoConflict [[], []] := by
   rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
@@ -372,8 +372,8 @@ theorem noConflict_nil2 : NoConflict [[], []] := by
 operand evaluated to `v`'s block) stores it whole into `p`, and `q = &d`
 `d`'s into `q`. -/
 theorem assign_ptrs (rp rq : Ast.Expr) :
-    (∃ r', Red ctxF (.op (.assign (pLv "p") rp) intPT [.loc (.blk 3 0) [], .val (.ptr (.blk 1 0)) []]) memP r' memPa) ∧
-    ∃ r', Red ctxF (.op (.assign (pLv "q") rq) intPT [.loc (.blk 4 0) [], .val (.ptr (.blk 2 0)) []]) memPa r' memPb :=
+    (∃ r', Red ctxF (.op (.assign (pLv "p") rp) intPT [.loc (.blk 3 0 .whole) [], .val (.ptr (.blk 1 0 .whole)) []]) memP r' memPa) ∧
+    ∃ r', Red ctxF (.op (.assign (pLv "q") rq) intPT [.loc (.blk 4 0 .whole) [], .val (.ptr (.blk 2 0 .whole)) []]) memPa r' memPb :=
   ⟨⟨_, .assign rfl rfl noConflict_nil2
       (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memP 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
         rfl (by writable_bytes) rfl)
@@ -386,10 +386,10 @@ theorem assign_ptrs (rp rq : Ast.Expr) :
 /-- **Reading `p` and `q` gives back the pointers to `v` and `d`**, with
 their provenance (`Decode.ptrWhole`). -/
 theorem load_ptrs :
-    (∃ fp, Red ctxF (.op (.conv .lvalue (pLv "p") false false []) intPT [.loc (.blk 3 0) []]) memPb
-      (.val (.ptr (.blk 1 0)) fp) memPb) ∧
-    ∃ fp, Red ctxF (.op (.conv .lvalue (pLv "q") false false []) intPT [.loc (.blk 4 0) []]) memPb
-      (.val (.ptr (.blk 2 0)) fp) memPb :=
+    (∃ fp, Red ctxF (.op (.conv .lvalue (pLv "p") false false []) intPT [.loc (.blk 3 0 .whole) []]) memPb
+      (.val (.ptr (.blk 1 0 .whole)) fp) memPb) ∧
+    ∃ fp, Red ctxF (.op (.conv .lvalue (pLv "q") false false []) intPT [.loc (.blk 4 0 .whole) []]) memPb
+      (.val (.ptr (.blk 2 0 .whole)) fp) memPb :=
   ⟨⟨_, .load rfl rfl
       (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
         rfl (.ptrWhole (by decide))) (by simp))
@@ -403,7 +403,7 @@ theorem load_ptrs :
 `dst`, its operands evaluated. -/
 def copyP (dst : Ast.Expr) (b : Nat) : RExpr :=
   .op (.builtin .memcpy #[dst, addrArg "s" intT cvoidPT 0 false, countArg 0] "__builtin_memcpy" false) voidPT
-    [.val (.ptr (.blk b 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 4) []]
+    [.val (.ptr (.blk b 0 .whole)) [], .val (.ptr (.blk 0 0 .whole)) [], .val (.int 4) []]
 
 /-- **The copy through `p` then goes wrong**: whatever its operand, when
 it designates nothing (as `frontend_memcpy_ptr_local` finds of `p`), the
@@ -412,7 +412,7 @@ volatile bits of `v`'s declared type (`RedUB.volCopy`, by the bits). -/
 theorem copy_ptr_wrong (dst : Ast.Expr) (h : addrObj dst = none) (E : EnvSpec) (log : List Event) (c : ExprCont)
     (k : Cont) (stk : List Frame) : Step ctxF.L E log (.expr (copyP dst 1) c k actF stk memPb) none .wrong :=
   .exprUBSome (r' := .hole []) (e' := .hole []) .here
-    (.volCopy (q := .blk 1 0) (by decide) (.inl ⟨rfl, rfl⟩)
+    (.volCopy (q := .blk 1 0 .whole) (by decide) (.inl ⟨rfl, rfl⟩)
       (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl
       (by
         show VolTouch _ ((some dst).bind addrObj) _ _ _ _
@@ -479,5 +479,115 @@ theorem copy_ptr_plain_not_ub (dst : Ast.Expr) (h : addrObj dst = none) : ¬ Red
         have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) k intT = [] := fun _ => rfl
         simp only [h0] at hr
         cases hr
+
+
+/-! ### A union's volatile array, designated whole (#1296)
+
+The frontend's operands that `docs/C-SEMANTICS.md` c17-1296-1 lists,
+elaborated from source, with the designation `VolTouch` is given for
+each (`namedObj` of the lvalue for a compare-exchange's `*expected`,
+`AtomicUBSome.volExpected`, an `asm` read-write output, `Step.asmVolUB`,
+and a compound assignment's left operand, `RedUB.earlyVolObj`; of
+`addrObj` of the operand for a `__builtin_memcpy` source,
+`RedUB.volCopy`, and an overflow builtin's result, `accessed` for
+`RedUB.volObj`). -/
+
+def srcUA : String :=
+  "union U { int a[2]; volatile int v[2]; }; union W { volatile int v[2][2]; int a[2][2]; }; " ++
+  "struct S { volatile int v[2]; int s; }; " ++
+  "union U3 { struct S s; int b[3]; }; " ++
+  "void f(void) { union U u; union W w; struct S t; union U3 u3; volatile union U u4; " ++
+  "unsigned char x = 0; int d[2]; " ++
+  "__atomic_compare_exchange_n(&x, (unsigned char *)&u.v, 1, 0, 5, 5); " ++
+  "__asm__(\"\" : \"+r\"(*(unsigned char *)&u.v)); " ++
+  "__builtin_memcpy(d, (const void *)w.v[1], 8); " ++
+  "__builtin_add_overflow(1, 2, (unsigned char *)&u.v); " ++
+  "*(unsigned char *)&u.v += 1; " ++
+  "__builtin_memcpy(d, (const void *)u3.s.v, 8); " ++
+  "__builtin_memcpy(d, (const void *)u4.v, 8); " ++
+  "__atomic_compare_exchange_n(&x, (unsigned char *)&t.v, 1, 0, 5, 5); }"
+
+/-- The judged operands of `f`'s statements, in order, with the
+designation each rule hands `VolTouch`. -/
+def judgedUA (ss : Array Stmt) : List (Option Ast.Expr) :=
+  ss.toList.flatMap fun
+    | .expr e =>
+      let rec go : Ast.Expr → List (Option Ast.Expr)
+        | .mk (.conv _ e' _ _ _) _ _ _ => go e'
+        | .mk (.atomicCompareExchange _ ex _ _ _ _ _ _) _ _ _ => [some ex]
+        | .mk (.builtin .memcpy args _ _) _ _ _ => [(args.toList[1]?).bind addrObj]
+        | .mk (.builtin (.overflow _) args _ _) _ _ _ => [(args.toList[2]?).bind addrObj]
+        | .mk n _ _ _ => (compoundLhs n).toList.map some
+      go e
+    | .asm _ outs _ => outs.toList.map some
+    | _ => []
+
+/-- For each judged operand: the designated object's own volatility
+(`namedObj`), its bytes, and whether those bytes of the block of the
+local it is in, of the local's declared type, hold no volatile bit
+(`Block.noVolBitsB`, so `VolTouch` finds none: its first disjunct needs
+the volatility, its second a volatile bit in the bytes) or a volatile
+bit (`Block.volAtB`). -/
+def judgeUA : Except String (List (Bool × Nat × Nat × Option Bool)) := do
+  let p ← match parse srcUA with
+    | .ok p => pure p
+    | .error ids => throw s!"rejected: {ids}"
+  let (d, body) ← match p.functions.toList.find? (·.name == "f") with
+    | some d => match d.body with
+      | some b => pure (d, b)
+      | none => throw "no body"
+    | none => throw "no function f"
+  let ss ← match body.body with
+    | .block _ ss => pure ss
+    | _ => throw "no block"
+  let L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
+  let X : Ctx := ⟨L, Act.start 0 d body⟩
+  (judgedUA ss).mapM fun e => do
+    let rec root : Ast.Expr → Option String
+      | .mk (.var (.local x)) _ _ _ => some x
+      | .mk (.member e _ _) _ _ _ => root e
+      | .mk (.deref (.mk (.ptrAdd q _ _ _) _ _ _) _) _ _ _ => rootP q
+      | .mk (.deref q _) _ _ _ => rootP q
+      | _ => none
+    , rootP : Ast.Expr → Option String
+      | .mk (.conv _ q _ _ _) _ _ _ => rootP q
+      | .mk (.addrOf q) _ _ _ => root q
+      | .mk (.ptrAdd q _ _ _) _ _ _ => rootP q
+      | q => root q
+    match e.bind (namedObj X), e.bind root with
+    | some (_, v, _, loc), some x =>
+      match loc 0, loc 8, X.act.localVar x with
+      | some (lo, some hi), _, some lv | none, some (lo, some hi), some lv =>
+        let blk : VerifiedCC.C.Block :=
+          { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+            born := 0, died := none, kind := .object true, owner := .unit, ty := L.declTy 0 lv.type }
+        let bits := if blk.noVolBitsB lo (hi - lo) (fun _ => 255) then some false
+          else if (List.range (hi - lo)).any (fun i => (List.range 8).any (blk.volAtB (lo + i))) then some true else none
+        pure (v, lo, hi, bits)
+      | _, _, _ => throw s!"no bytes for '{x}'"
+    | _, _ => throw "an operand designates no local"
+
+/-- **A compare-exchange's `*expected`, an `asm` read-write output and a
+copy source that designate a union's volatile array whole touch no
+volatile bit** (pins today's behaviour; see #1296): `(unsigned char
+*)&u.v` as `expected` and `"+r"(*(unsigned char *)&u.v)` designate the
+array `u.v`, bytes 0 to 8, with no volatility, and `u.a` covers those
+bytes; `(const void *)w.v[1]` designates the row `w.v[1]`, bytes 8 to
+16, likewise, and so do the overflow builtin's result `(unsigned char
+*)&u.v` and the left operand of `*(unsigned char *)&u.v += 1`. So does
+a copy from `(const void *)u3.s.v` of a structure `s`
+with a volatile array member in `union { struct S s; int b[3]; } u3`.
+In `volatile union U u4`, `u4.v` is volatile and so are its bits. The same `expected` into the structure `t`, whose `t.v`
+no other member covers, meets a volatile bit. -/
+theorem frontend_union_vol_array_designations : True := by
+  run_tac do
+    match judgeUA with
+    | .ok r =>
+      unless r == [(false, 0, 8, some false), (false, 0, 8, some false), (false, 8, 16, some false),
+          (false, 0, 8, some false), (false, 0, 8, some false),
+          (false, 0, 8, some false), (true, 0, 8, some true),
+          (false, 0, 8, some true)] do throwError m!"got {r}"
+    | .error e => throwError m!"{e}"
+  trivial
 
 end VerifiedCC.C.SemTestsVolCopyFrontend

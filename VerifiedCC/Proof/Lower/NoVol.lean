@@ -107,7 +107,7 @@ theorem noVolMem_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') (hp : N
 
 theorem noVolMem_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') (hp : NoVolMem m) : NoVolMem m' := by
   cases h with
-  | @fresh _ _ blk _ hb => exact noVolMem_update hp (hp _ blk hb)
+  | @fresh _ _ _ blk _ hb => exact noVolMem_update hp (hp _ blk hb)
   | _ => exact hp
 
 theorem noVolMem_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : NoVolMem m) :
@@ -169,6 +169,8 @@ theorem noVolMem_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : NoV
   | @free m _ _ _ b blk hb _ _ _ _ ih => exact ih (noVolMem_free hp (hp _ blk hb))
   | output _ ih => exact ih hp
   | input _ ih => exact ih hp
+  | @loaderWrite m _ _ _ _ _ b blk _ hb _ _ _ _ _ ih => exact ih (noVolMem_update hp (hp _ blk hb))
+  | handoff _ _ _ ih => exact ih hp
 
 theorem noVolMem_ofAbi {T : Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) (hp : NoVolMem m) :
     NoVolMem m' := by

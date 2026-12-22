@@ -45,6 +45,26 @@ inductive EnvOp where
   | free (a : Nat)
   | output (fd : Nat) (v : BitVec 8)
   | input (fd : Nat) (v : BitVec 8)
+  /-- **The dynamic loader stores the byte `v` at offset `off` of the
+  object `sym`** (ledger 195 T a; docs/C-SEMANTICS.md, *Linking*): a
+  loader that runs before the program (musl's `ldso/dynlink.c`, outside
+  the guarantee) writes objects of the units that their code reads
+  (`__malloc_replaced = 1`, dynlink.c:2055, when lookup binds a
+  replacement `malloc`). The object is named by its external symbol, not
+  by an address: the operation needs no earlier reveal of the address,
+  and leaves the block's address, exposure and sharing as they were
+  (`Mem.EnvOps.loaderWrite`). Only a listed object, and only before the
+  handoff (`Block.loaderData`, `Mem.handedOff`). -/
+  | loaderWrite (sym : String) (off : Nat) (v : BitVec 8)
+  /-- **The handoff** (ledger 195 T a): a marker in the environment's
+  operations, which by the loader premise (docs/TRUST.md, *The dynamic
+  loader*) the dynamic loader performs once, before it transfers control
+  to the executable's entry. Permitted only in a link that lists loader
+  data objects (`Mem.loaderOn`, `Linked.loaderObjs`), and only once; no
+  loader write follows it (`Mem.handedOff`, `Mem.EnvOps.handoff`). One in
+  a link with no list, and a second one, break the environment's
+  contract (`Mem.EnvBadOps.handoffBad`). -/
+  | handoff
   -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
   /-- The environment starts a thread of execution (C11 5.1.2.4p1):
   `thrd_create` or `pthread_create` succeeding, or a thread of a foreign
@@ -308,6 +328,26 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
       EnvOps A (m.free b blk) ops m' → EnvOps A m (.free a :: ops) m'
   | output {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.output fd v :: ops) m'
   | input {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.input fd v :: ops) m'
+  /-- A loader write (`EnvOp.loaderWrite`): before the handoff
+  (`Mem.handedOff`), an integer byte into a live block that is the
+  loader's data object `s` (`Block.loaderData`), inside it and
+  modifiable. Unlike `write`, the block need not be shared with the
+  environment (no `SharedAt`), and the write leaves the block's address,
+  exposure and sharing as they were. A pointer the loader stores is therefore
+  stored as integer bytes, as every byte the environment writes is: a unit's read
+  of them decodes as any integer bytes do (`Mem.IntToPtr`, the model's rule
+  after TS 6010; C17 6.3.2.3p5 leaves the conversion
+  implementation-defined), to a pointer into a block live and exposed at
+  the read (a listed object may be from startup), or one with empty
+  provenance. -/
+  | loaderWrite {m m' s off v ops b blk} : m.handedOff = false → m.blocks b = some blk →
+      blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →
+      EnvOps A (m.update b (setBytes blk off [.int v])) ops m' → EnvOps A m (.loaderWrite s off v :: ops) m'
+  /-- The handoff (`EnvOp.handoff`), the first one, in a link that lists
+  loader data objects (`Mem.loaderOn`): it sets the flag and changes
+  nothing else. -/
+  | handoff {m m' ops} : m.loaderOn = true → m.handedOff = false → EnvOps A { m with handedOff := true } ops m' →
+      EnvOps A m (.handoff :: ops) m'
 
 /-- The environment's operations break its contract: see the
 constructors. -/
@@ -338,6 +378,20 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
       EnvBadOps A (m.free b blk) ops → EnvBadOps A m (.free a :: ops)
   | output {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.output fd v :: ops)
   | input {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.input fd v :: ops)
+  /-- A loader write (`EnvOp.loaderWrite`) after the handoff, or to no
+  live block that is the loader's data object `s` and has the byte, or
+  to a byte that may not be modified (a `const` object's). -/
+  | loaderWriteBad {m s off v ops} : (m.handedOff = true ∨ ∀ b blk, m.blocks b = some blk →
+        blk.loaderData = some s → ¬ (blk.alive ∧ off < blk.size ∧ blk.WritableBytes off 1)) →
+      EnvBadOps A m (.loaderWrite s off v :: ops)
+  | loaderWrite {m s off v ops b blk} : m.handedOff = false → m.blocks b = some blk →
+      blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →
+      EnvBadOps A (m.update b (setBytes blk off [.int v])) ops → EnvBadOps A m (.loaderWrite s off v :: ops)
+  /-- A handoff (`EnvOp.handoff`) in a link that lists no loader data
+  object (`Mem.loaderOn`), or a second one (`Mem.handedOff`). -/
+  | handoffBad {m ops} : m.loaderOn = false ∨ m.handedOff = true → EnvBadOps A m (.handoff :: ops)
+  | handoff {m ops} : m.loaderOn = true → m.handedOff = false → EnvBadOps A { m with handedOff := true } ops →
+      EnvBadOps A m (.handoff :: ops)
   -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
   /-- Starting a thread is never permitted (`EnvOp.threadStart`): the
   single-threaded semantics cannot give the new thread its instances of
@@ -373,6 +427,11 @@ inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
       EnvPlaceFail A (m.free b blk) ops → EnvPlaceFail A m (.free a :: ops)
   | output {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.output fd v :: ops)
   | input {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.input fd v :: ops)
+  | loaderWrite {m s off v ops b blk} : m.handedOff = false → m.blocks b = some blk →
+      blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →
+      EnvPlaceFail A (m.update b (setBytes blk off [.int v])) ops → EnvPlaceFail A m (.loaderWrite s off v :: ops)
+  | handoff {m ops} : m.loaderOn = true → m.handedOff = false → EnvPlaceFail A { m with handedOff := true } ops →
+      EnvPlaceFail A m (.handoff :: ops)
 
 /-- **The memory as an `asm` block's contract sees it**: `m` with the definitions
 the execution's external calls fixed (`Mem.extDefs`) erased. They are
@@ -512,12 +571,12 @@ address only through a live shared block (`shBlock?`), or with no
 provenance. -/
 def ptrView (m : Mem) (p : Ptr) : PtrView :=
   { addr := match m.norm p with
-      | .blk b o => (m.shBlock? b).map (·.base + o)
-      | .amb _ b₂ _ => (m.shBlock? b₂).map (·.base)
+      | .blk b o _ => (m.shBlock? b).map (·.base + o)
+      | .amb _ b₂ _ _ => (m.shBlock? b₂).map (·.base)
       | .addr a => some a.toNat,
     blocks := match m.norm p with
-      | .blk b _ => (m.shBlock? b).toList
-      | .amb b₁ b₂ _ => (m.shBlock? b₁).toList ++ (m.shBlock? b₂).toList
+      | .blk b _ _ => (m.shBlock? b).toList
+      | .amb b₁ b₂ _ _ => (m.shBlock? b₁).toList ++ (m.shBlock? b₂).toList
       | .addr _ => [] }
 
 /-- A byte as a contract sees it (`ByteView`). -/

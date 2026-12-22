@@ -47,16 +47,16 @@ structure MemOK (m : Mem) : Prop where
 theorem ptrBlock_of_norm {m : Mem} {p : Ptr} {b : BlockId} (h : PtrBlock (m.norm p) b) : PtrBlock p b := by
   cases p with
   | amb b₁ b₂ i =>
-    refine .inr ⟨b₁, b₂, i, rfl, ?_⟩
+    refine .inr ⟨b₁, b₂, i, _, rfl, ?_⟩
     simp only [Mem.norm] at h
     split at h
-    · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
-    · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
+    · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
+    · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
     · split at h
       · split at h
-        · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, hb⟩ <;> cases ho; exact hb
-        · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
-      · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
+        · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, hb⟩ <;> cases ho; exact hb
+        · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
+      · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
   | _ => simpa [Mem.norm] using h
 
 namespace MemOK
@@ -293,6 +293,40 @@ theorem envOps_aux {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m op
         exact hback blk₀ hb₀ hs₀
   | output _ ih => exact ih (fun op hop => hr op (by simp [hop]))
   | input _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+  | @loaderWrite m₀ _ sy off v ops b blk _ hb _ _ _ _ _ ih =>
+    intro hfr hcl hcons hex hwd
+    refine ih (fun op hop => hr op (by simp [hop])) ?_ ?_ (fun c hc => hcons c (by simpa [Mem.update] using hc)) ?_ ?_
+    · intro b' hle
+      have hne : b' ≠ b := fun e => by subst e; rw [hfr _ hle] at hb; cases hb
+      simp [Mem.update, hne, hfr b' hle]
+    · intro b' blk' d hb' hd
+      simp only [Mem.update] at hb' ⊢
+      split at hb'
+      · next e => subst e; cases hb'; exact hcl b' blk d hb hd
+      · exact hcl b' blk' d hb' hd
+    · intro b' blk' hb' he'
+      simp only [Mem.update] at hb'
+      split at hb'
+      · next e => subst e; cases hb'; exact hex b' blk hb he'
+      · exact hex b' blk' hb' he'
+    · intro b' blk' i p hb' hsh hi hp b₀ hpb
+      have hback : ∀ blk₀, m₀.blocks b₀ = some blk₀ → blk₀.shared = true →
+          ∃ blk₁, (m₀.update b (Mem.setBytes blk off [.int v])).blocks b₀ = some blk₁ ∧ blk₁.shared = true := by
+        intro blk₀ hb₀ hs₀
+        by_cases e : b₀ = b
+        · subst e; rw [hb] at hb₀; obtain rfl := Option.some.inj hb₀
+          exact ⟨Mem.setBytes blk off [.int v], by simp [Mem.update], hs₀⟩
+        · exact ⟨blk₀, by simp [Mem.update, e, hb₀], hs₀⟩
+      simp only [Mem.update] at hb'
+      split at hb'
+      · next e =>
+        subst e; cases hb'
+        obtain ⟨blk₀, hb₀, hs₀⟩ := hwd b' blk i p hb hsh hi
+          (by rw [← VerifiedCC.Proof.CallSpec.getBytes_setInt hp]; exact hp) b₀ hpb
+        exact hback blk₀ hb₀ hs₀
+      · obtain ⟨blk₀, hb₀, hs₀⟩ := hwd b' blk' i p hb' hsh hi hp b₀ hpb
+        exact hback blk₀ hb₀ hs₀
+  | handoff _ _ _ ih => exact ih (fun op hop => hr op (by simp [hop]))
 
 /-- **The environment's operations that read nothing.** -/
 theorem envOps (h : MemOK m) {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m ops m')

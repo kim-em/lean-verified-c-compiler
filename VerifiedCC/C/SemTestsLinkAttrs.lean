@@ -359,23 +359,23 @@ theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) 
   refine ⟨rfl, .deref, .funDecay, .callUB (Plug.here (r' := .val .void [])) ?_ ?_
     ⟨.inl ⟨fun t ht => by simp at ht, ?_, ?_⟩, ?_⟩ ?_
     (fun ⟨l, s, h⟩ => null_callee_no_call _ _ _ _ _ _ _ _ _ _ h) rfl⟩
-  · rintro ⟨p, vs, fps, b, blk, hv, -, hn, -⟩
+  · rintro ⟨p, vs, fps, b, _, blk, hv, -, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
-  · rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, -, hn, -⟩
+  · rintro ⟨p, vs, fps, b, _, blk, u, sym, d, body, hv, -, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
-  · rintro ⟨p, vs, fps, b, blk, sym, -, t, knr, hv, hn, -⟩
+  · rintro ⟨p, vs, fps, b, _, blk, sym, -, t, knr, hv, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
-  · refine ⟨?_, ?_⟩ <;> rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, hn, -⟩ <;>
+  · refine ⟨?_, ?_⟩ <;> rintro ⟨p, vs, fps, b, _, blk, u, sym, d, body, hv, hn, -⟩ <;>
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv <;>
     obtain ⟨⟨rfl, -⟩, -⟩ := hv <;>
     simp [Mem.norm] at hn
-  · rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, -, hn, -⟩
+  · rintro ⟨p, vs, fps, b, _, blk, u, sym, d, body, hv, -, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
@@ -3518,7 +3518,11 @@ theorem mP_init : InitMem LP' mP := by
     intro b blk hb
     rcases b with _ | b <;> simp [mP, mP₀, pBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_,
+    fun b blk h => by
+      rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;>
+        exact (Linked.loaderDataOf_nil (by unfold LP' Linked.resolveWith; split <;> rfl) _).symm,
+    rfl, rfl⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
@@ -3547,7 +3551,7 @@ which belongs with the executable stepper), only that the memory is
 built and holds the null pointer. -/
 theorem weak_p_starts_null :
     (∃ c, openInitA (undefEnv "w") LP c ∧ c.1 = LP') ∧ LP'.blockOf ⟨none, "p"⟩ = some 0 ∧
-      ∃ m', mP.Load .ptr 8 (.blk 0 0) 0 0 m' (.ptr (.addr 0)) := by
+      ∃ m', mP.Load .ptr 8 (.blk 0 0 .whole) 0 0 m' (.ptr (.addr 0)) := by
   refine ⟨?_, by decide, ?_⟩
   · by_cases hs : StartupOK LP' mP
     · exact ⟨(LP', .wait [] mP, []), ⟨⟨noInl, weak_p_ok, rfl⟩, lp'_wf, rfl, mP, mP_init, .inl ⟨hs, rfl⟩⟩, rfl⟩
@@ -3780,10 +3784,13 @@ theorem startMem_grid (L : Linked) (hl : L.syms.length < 999) : SemTestsMainArgv
   split at ha <;> simp_all
 
 theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDefs s = [(u, f, body)])
-    (hstr : L.strs = []) (hl : L.syms.length < 999) : InitMem L (startMem L) := by
+    (hstr : L.strs = []) (hl : L.syms.length < 999) (hlo : L.loaderObjs = []) : InitMem L (startMem L) := by
   refine ⟨by simp [startMem, startMem₀, hstr], rfl, ?_, fun i x h => by simp [hstr] at h, ?_, ?_, ?_, ?_, ?_, ?_,
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩,
-    fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
+    fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, fun b blk h => by
+      simp only [startMem, startMem₀, Option.map_eq_some_iff] at h
+      obtain ⟨s, -, rfl⟩ := h
+      exact (Linked.loaderDataOf_nil hlo b).symm, rfl, by rw [hlo]; rfl⟩
   · intro b s h
     obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)
     exact ⟨symBlk L b s, by simp [startMem, startMem₀, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl, rfl, rfl, rfl⟩
@@ -3851,7 +3858,7 @@ theorem mix_boots (E : EnvSpec) (ch : LinkChoice) (hch : ch = allInl ∨ ch = no
   have hs : StartupOK (LMix.resolveWith LinkEnv.plain ch) (argMem (LMix.resolveWith LinkEnv.plain ch)) :=
     ⟨fun s hs d hd => by simp [ho s hs] at hd, fun s hs d hd => by simp [ho s hs] at hd⟩
   refine ⟨⟨rfl, by decide, by decide, ⟨ch, mix_ok ch hch, rfl⟩, mix_links ch hch, _, [],
-    startMem_init (LMix.resolveWith LinkEnv.plain ch) hf hstr (by omega), by unfold ProgArgs.OK; decide,
+    startMem_init (LMix.resolveWith LinkEnv.plain ch) hf hstr (by omega) (by rcases hch with rfl | rfl <;> rfl), by unfold ProgArgs.OK; decide,
     ⟨_, _, hm⟩, rfl⟩, ?_⟩
   rcases hch with rfl | rfl
   all_goals

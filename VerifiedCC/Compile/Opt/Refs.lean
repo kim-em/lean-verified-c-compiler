@@ -62,6 +62,7 @@ def instrRefs (fn : SymRef) : Instr → List RefKey
   | .intToPtr _ e => exprRefs fn e
   | .ptrTruth _ p => exprRefs fn p
   | .copy d s _ _ => exprRefs fn d ++ exprRefs fn s
+  | .exposeFrags p _ => exprRefs fn p
   | .call _ (.direct f) sig args => .call (some f) sig :: args.flatMap fun a => exprRefs fn a.2
   | .call _ (.indirect p) sig args => .call none sig :: exprRefs fn p ++ args.flatMap fun a => exprRefs fn a.2
   | .farith _ _ a b => exprRefs fn a ++ exprRefs fn b
@@ -73,6 +74,7 @@ def instrRefs (fn : SymRef) : Instr → List RefKey
   | .aload _ p _ _ _ => exprRefs fn p
   | .astore p v _ _ | .armw _ _ p v _ _ _ => exprRefs fn p ++ exprRefs fn v
   | .afence _ => []
+  | .vaStart p | .vaEnd p => exprRefs fn p
 
 /-- The references of a block instruction: `alloc`, `free` and
 `dynAlloc` name slots; `dynAlloc` and `alloca` their size's
