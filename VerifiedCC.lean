@@ -478,6 +478,7 @@ import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.C.SemTestsRetMem
+import VerifiedCC.C.SemTestsRetMemShare
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
 import VerifiedCC.Proof.CallSpec.EnvClosed
