@@ -277,6 +277,58 @@ theorem ext_of_shape {S : C.Linked} {tags : List String} {L : Link.Linked} {objs
       exact EnvExt.ext_of_sized hwf hsm hdefs hd hu he hd' hn' hsizes
     | none => exact hsh.envExt b s blk hs hb ho (by simp [C.Block.isObject, hk]) hf
 
+/-- **The layout extent of an object whose used declaration has no
+size**, in a startup memory that matches the image (`ImageMem`): the size
+of its block. When a declaration gives the object a size, as
+`ext_of_shape`; when none does, `ImageMem` gives the block the size of
+the object symbol the link selects for its label, which is the
+object's effective extent (`Open.effObjs`), so a layout extent. -/
+theorem ext_of_imageMem {units : List (Opts × Ast.Program)} {L : Link.Linked} {objs : List X64.Obj}
+    {st : Link.Linked.Stack} {s₀ : MachineState} {m : C.Mem} (hwf : (srcOf .x86_64_linux units).WF)
+    (hm : C.InitMem (srcOf .x86_64_linux units) m) (hi : ImageMem .x86_64_linux units L s₀ m) :
+    ∀ b s blk, (srcOf .x86_64_linux units).syms[b]? = some s → m.blocks b = some blk →
+      (srcOf .x86_64_linux units).objDefs s = [] → ∀ d ∈ (srcOf .x86_64_linux units).objDecls s,
+      (srcOf .x86_64_linux units).DeclUsed d →
+      C.objSize (srcOf .x86_64_linux units).target ((srcOf .x86_64_linux units).comps d.1) d.2.type.ty = none →
+      (s, blk.size) ∈ (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).ext := by
+  intro b s blk hs hb hdefs d hd hu hn
+  have hsm := List.mem_of_getElem? hs
+  obtain ⟨blk', hb', hib, -⟩ := hm.blocks b s hs
+  rw [hb] at hb'; cases hb'
+  have hfd : (srcOf .x86_64_linux units).funDecls s = [] := by
+    rcases hwf.oneKind s hsm with h | h
+    · rw [h] at hd; cases hd
+    · exact h
+  have hfdefs : (srcOf .x86_64_linux units).funDefs s = [] := by unfold C.Linked.funDefs; rw [hfd]; rfl
+  cases hib with
+  | fnUnit hd' _ _ _ _ => rw [hfdefs] at hd'; cases hd'
+  | fnEnv hdecl _ _ _ _ _ => exact absurd hfd hdecl
+  | objUnit hd' _ _ _ _ _ _ _ => rw [hdefs] at hd'; cases hd'
+  | objEnv _ _ hsizes _ _ _ hk ho _ _ =>
+    obtain ⟨e, he⟩ : ∃ e, C.incElemSize (srcOf .x86_64_linux units).target
+        ((srcOf .x86_64_linux units).comps d.1) d.2.type.ty = some e := by
+      rcases hwf.objTypes s hsm d hd hu with h | h
+      · rw [hn] at h; cases h
+      · exact Option.isSome_iff_exists.1 h
+    cases hf : ((srcOf .x86_64_linux units).objDecls s).findSome? (fun d =>
+        C.objSize (srcOf .x86_64_linux units).target ((srcOf .x86_64_linux units).comps d.1) d.2.type.ty) with
+    | some n' =>
+      obtain ⟨d', hd', hn'⟩ := List.exists_of_findSome?_eq_some hf
+      exact EnvExt.ext_of_sized hwf hsm hdefs hd hu he hd' hn' hsizes
+    | none =>
+      have h4 := hi.2.2.2 b s blk hs hb ho (by simp [C.Block.isObject, hk])
+      rw [hf] at h4
+      obtain ⟨l, hl, d', hfind, hfunc, hsz⟩ := h4
+      obtain ⟨-, rfl⟩ := EnvExt.env_external hwf hsm hdefs hd
+      cases hl
+      have hss : Open.symSize L d.2.symbol = some blk.size := by
+        unfold Open.symSize; rw [hfind, hsz]; simp [hfunc]
+      have hinc := EnvExt.incsOf_of_decl hwf hsm hdefs hd hu he
+      have ho' := EnvExt.objs_none (S := srcOf .x86_64_linux units) (l := d.2.symbol)
+        (fun d hd => List.findSome?_eq_none_iff.1 hf d hd)
+      exact X64.Emit.mem_layout_ext.2 ⟨d.2.symbol, e, rfl, hinc,
+        EnvExt.effObjs_lookup_inc (F := ifaceOf .x86_64_linux units) ho' hinc hss⟩
+
 /-- **`bridge_init` from the three pieces.** -/
 theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : DataImagePiece) :
     ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,

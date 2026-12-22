@@ -489,7 +489,7 @@ theorem startBlock_lit (hl : ps.mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
     fun _ => .inl ⟨x.1, _, _, hG, hy', rfl, rfl⟩, (fun hw => by simp [Bridge.wSel, Bridge.kindWritable, hS.kind] at hw), ?_,
     (by rw [hS.owner]; decide), fun _ _ => ⟨x.1, _, _, hG, hy', rfl⟩, hvol⟩
   · rw [hS.size]
-    exact lit_symsOf hl rfl hx
+    exact Bridge.FlatLayout.mem_syms_of (lit_symsOf hl rfl hx)
   · intro a ha
     rw [hS.align]
     exact (halign x.1 _ _ hG hy' a ha).2
@@ -555,6 +555,6 @@ theorem startBlocksPiece : StartBlocksPiece := by
   have hI := iface_lower units lcs objs hp hwf
   exact startMem_of hl hwf hT (funcSymsUnique_of_pipeline hp hwf)
     (Proof.Emit.globalAlign_of he hlen hb hbs hal hL hld hI) hm₀ hsh.next hsh.revealed
-    (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered units)) (ext_of_shape hwf hm₀ hsh)
+    (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered units) (ext_of_shape hwf hm₀ hsh)) (ext_of_shape hwf hm₀ hsh)
 
 end VerifiedCC.Main

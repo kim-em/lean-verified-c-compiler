@@ -723,7 +723,7 @@ theorem volEntry_of {prof : Link.Profile} {units : List (Opts × Ast.Program)} {
   -- Its address.
   have hm' := hmem
   rw [← X64.Select.symsOf_selUnits (O := rulesOf (units.map (·.1))), ← Proof.Destruct.symsOf_prepare] at hm'
-  obtain ⟨a, ha, -⟩ := Proof.Emit.symClass_of (st := st) he hlen hb hbs hf hL hld hI hm'
+  obtain ⟨a, ha, -⟩ := Proof.Emit.symClass_of (st := st) he hlen hb hbs hf hL hld hI (List.mem_append_left _ hm')
   refine ⟨u, P, U, g, y, a, hP, hU, hg, hv, hk, hgy, hy, hmem, ha, ?_⟩
   -- The layout's address is the label's.
   have hu : u < lcs.length := (List.getElem?_eq_some_iff.1 hU).1

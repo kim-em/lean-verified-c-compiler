@@ -115,20 +115,21 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   -- A revealed address is the layout's: every startup block's symbol (a
   -- symbol or a string literal, `C.Linked.statics`) has a layout address,
   -- which is its label's address in the link.
+  have hext := ext_of_imageMem (objs := objs) (st := st) hwf hm hi
   have hrev : ∀ b s blk a, (srcOf .x86_64_linux units).statics[b]? = some s → m.blocks b = some blk →
       blk.addr = some a → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a := by
     intro b s blk a hbs' hblk ha
     have hmem : s ∈ IR.Cfg.syms (middles (units.map (·.1)) lcs) := by rw [syms_eq hlw]; exact List.mem_of_getElem? hbs'
-    obtain ⟨n, hn⟩ : ∃ n, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
+    obtain ⟨n, hn⟩ : ∃ n, (s, n) ∈ (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).syms (middles (units.map (·.1)) lcs) := by
       cases hsy : (srcOf .x86_64_linux units).syms[b]? with
       | some s' =>
         rw [Proof.Lower.statics_getElem?_syms hsy] at hbs'; cases hbs'
-        obtain ⟨blk', -, hib, -⟩ := hm.blocks b s hsy
-        exact ⟨_, startSize_of hlw hwf s (List.mem_of_getElem? hsy) blk' hib⟩
+        obtain ⟨blk', hblk', hib, -⟩ := hm.blocks b s hsy
+        exact ⟨_, startSize_of hlw hwf s (List.mem_of_getElem? hsy) blk' hib (hext b s blk' hsy hblk')⟩
       | none =>
         rw [Proof.Lower.statics_lit hsy] at hbs'
         obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hbs'
-        exact ⟨_, lit_symsOf hlw rfl (List.mem_of_getElem? hx)⟩
+        exact ⟨_, Bridge.FlatLayout.mem_syms_of (lit_symsOf hlw rfl (List.mem_of_getElem? hx))⟩
     obtain ⟨a', ha'⟩ := Option.isSome_iff_exists.1 (hWF.symAddr s n hn hmem)
     obtain ⟨l', hl', hla'⟩ := symAddr_label hp ha'
     obtain ⟨l, hl0, hla⟩ := hi.2.1 b s blk a hbs' hblk ha
@@ -137,7 +138,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
     exact ha'
   have hnext : m.next = (srcOf .x86_64_linux units).statics.length := hi.1
   have hsm := startMem_of hlw hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev
-    (vols_correspond hp hb hbs hf hl hwf hld hm (volsCovered units))
+    (vols_correspond hp hb hbs hf hl hwf hld hm (volsCovered units) hext) hext
   exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm)⟩
 
 /-- **Every initial state of `ImageStart` is undefined behaviour from
