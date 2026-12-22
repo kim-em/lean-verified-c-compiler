@@ -74,7 +74,8 @@ theorem symsAt_of_imageStart {os : List Compile.Opts} (hmain : (⟨none, "main"�
     SymsAt (linkOf units os) {} c₀ (fun s => (Open.addrNat L s).getD 0) := by
   obtain ⟨-, -, m, hm, hi, hst⟩ := hs
   intro m' hm' s hs'
-  simp only [World.names, List.mem_singleton] at hs'; subst hs'
+  replace hs' : s = "main" := by simpa [World.names] using hs'
+  subst hs'
   have hc : c₀.1 = .wait [] (pin Target.x86_64_linux (os.zip units) L m) := by
     rcases hst with ⟨-, h⟩ | ⟨-, h⟩
     · exact h
