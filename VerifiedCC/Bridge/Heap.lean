@@ -34,7 +34,7 @@ theorem writableB_mono {H : Heap} {x : Nat} (h : writableB gs FL [] x = true) : 
   simp only [inHeap, List.any_nil, Bool.false_and, Bool.or_false] at h
   rw [h, Bool.true_or]
 
-theorem inSym_of_any {x : Nat} (h : ((symsOf gs).any fun (s, n) => covers (FL.symAddr s) n x) = true) :
+theorem inSym_of_any {x : Nat} (h : ((FL.syms gs).any fun (s, n) => covers (FL.symAddr s) n x) = true) :
     InSym gs FL x := by
   obtain ⟨⟨s, n⟩, hm, hc⟩ := List.any_eq_true.1 h
   cases hb : FL.symAddr s with
@@ -58,7 +58,7 @@ theorem HeapInv.writable {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m 
     have hs := h.apart b blk x hb hal hown hta i hi
     simp only [writableB, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true']
     refine .inr ⟨inHeap_of_mem hr (by omega) (by omega), ?_⟩
-    cases hc : ((symsOf gs).any fun (s, n) => covers (FL.symAddr s) n (x + i))
+    cases hc : ((FL.syms gs).any fun (s, n) => covers (FL.symAddr s) n (x + i))
     · rfl
     · exact absurd (inSym_of_any hc) hs
   · exact writableB_mono (h.homeW b blk x hb hal ho hw hown hta i hi)
@@ -66,7 +66,7 @@ theorem HeapInv.writable {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m 
 /-- A live object's bytes are not private to the environment. -/
 theorem HeapInv.notPrivate {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m H) {b : BlockId}
     {blk : C.Block} {x i : Nat} (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true)
-    (hta : ta b = some x) (hi : i < blk.size) : ¬ FL.Private (symsOf gs) H (x + i) := by
+    (hta : ta b = some x) (hi : i < blk.size) : ¬ FL.Private (FL.syms gs) H (x + i) := by
   rintro ⟨-, hst, hsym, hr⟩
   by_cases hown : blk.owner = .envHeap
   · exact hr ⟨_, h.recorded b blk x hb hal hown hta, by simp, by omega⟩

@@ -79,8 +79,8 @@ theorem readOnly_selUnits : Mx.readOnly (selUnits O gs) FL = Cfg.readOnlyB gs FL
 
 theorem writable_selUnits (h : Flat.Heap) : Mx.writable (selUnits O gs) FL h = Cfg.writableB gs FL h := by
   funext x
-  simp only [Mx.writable, Cfg.writableB, symsOf_selUnits, zipIdx_selUnits, selectWith, List.any_map,
-    Function.comp_def]
+  simp only [Mx.writable, Cfg.writableB, FlatLayout.syms, symsOf_selUnits, zipIdx_selUnits, selectWith,
+    List.any_map, Function.comp_def]
 
 theorem symAt_selUnits (x : Nat) :
     Mx.symAt (selUnits O gs) FL x =

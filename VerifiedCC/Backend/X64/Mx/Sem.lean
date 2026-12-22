@@ -481,8 +481,8 @@ units' read-only data, code) is not known to be writable, and the
 machine may fault there: a store to it is undefined. -/
 def writable (h : Heap) (x : Nat) : Bool :=
   decide (FL.stackLo ≤ x ∧ x < FL.top) ||
-    (P.zipIdx.any fun (u, i) => u.globals.any fun g => !g.readOnly && covers (FL.symAddr (Cfg.symOfRef i g.name)) g.size x) ||
-    (inHeap h x && !(symsOf P).any fun (s, n) => covers (FL.symAddr s) n x)
+    (P.zipIdx.any fun (u, i) => u.globals.any fun g => !g.readOnly && FL.covExt (Cfg.symOfRef i g.name) g.size x) ||
+    (inHeap h x && !(symsOf P ++ FL.ext).any fun (s, n) => covers (FL.symAddr s) n x)
 
 /-- The value of the base of a memory operand. -/
 def baseVal (a : Act) : Base → Option (BitVec 64)
@@ -689,12 +689,12 @@ changes again, to the free stack and private bytes as the operations
 left its allocations (as `Cfg.EnvResp`). The units' memory is not
 protected from allocation here (`EnvOps`'s owned bytes are none). -/
 def EnvResp (stk : List Frame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) (m' : FMem) : Prop :=
-  ∃ m₁ m₂, Scribble (FL.Private (symsOf P) h) (O.free stk sp h) m m₁ ∧
+  ∃ m₁ m₂, Scribble (FL.Private (symsOf P ++ FL.ext) h) (O.free stk sp h) m m₁ ∧
     EnvOps (fun x => envReserved FL stk x = true) (fun _ => False) (fun x => readOnly P FL x = true) m₁ ops m₂ ∧
-    Scribble (FL.Private (symsOf P) (heapAfter h ops)) (O.free stk sp (heapAfter h ops)) m₂ m'
+    Scribble (FL.Private (symsOf P ++ FL.ext) (heapAfter h ops)) (O.free stk sp (heapAfter h ops)) m₂ m'
 
 def EnvRespBad (stk : List Frame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) : Prop :=
-  ∃ m₁, Scribble (FL.Private (symsOf P) h) (O.free stk sp h) m m₁ ∧
+  ∃ m₁, Scribble (FL.Private (symsOf P ++ FL.ext) h) (O.free stk sp h) m m₁ ∧
     EnvBadOps (fun x => envReserved FL stk x = true) (fun _ => False) (fun x => readOnly P FL x = true) m₁ ops
 
 /-- The shape rule for a call in (as `Cfg.FCallInShape`): where no

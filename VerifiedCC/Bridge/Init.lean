@@ -91,7 +91,7 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   funcs : FunInv genv gs FL ta m₀
   /-- Every block is of its symbol's size in the layout's list (so it lies
   in the symbol's extent, which is not private to the environment). -/
-  symSize : ∀ b blk, m₀.blocks b = some blk → ∃ s, genv s = some b ∧ (s, blk.size) ∈ symsOf gs
+  symSize : ∀ b blk, m₀.blocks b = some blk → ∃ s, genv s = some b ∧ (s, blk.size) ∈ FL.syms gs
   /-- No block is an allocation of the environment yet. -/
   notHeap : ∀ b blk, m₀.blocks b = some blk → blk.owner ≠ .envHeap
   /-- A writable object (`wSel`) is writable in the flat machine (a

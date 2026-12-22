@@ -569,7 +569,7 @@ theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame}
     {H : Heap} {C : List ActiveCall} (hI : MemInv ta m f) (hst : StackRel FL ta m stk fstk)
     (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk) (hr : PendRoom fstk) (hown : StackOwn FL ta m (stkLive stk) C)
     (hH : HeapInv gs FL ta m H) (hv : VaOutStk m stk fstk)
-    (hm : Scribble (FL.Private (symsOf gs) H) (EnvFree FL.stackLo FL.top sp (pendSps fstk) H) f f') :
+    (hm : Scribble (FL.Private (FL.syms gs) H) (EnvFree FL.stackLo FL.top sp (pendSps fstk) H) f f') :
     MemInv ta m f' := by
   apply hI.fmem
   intro b blk a i hb hal ho hta hi
@@ -598,7 +598,7 @@ theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame}
 /-- The environment's unlisted changes keep the mapping of the stack and
 the 16 bytes below it. -/
 theorem scribble_stack {H : Heap} {F : Nat → Prop} {f f' : FMem}
-    (hm : Scribble (FL.Private (symsOf gs) H) F f f') {j : Nat} (h1 : FL.stackLo - 16 ≤ j)
+    (hm : Scribble (FL.Private (FL.syms gs) H) F f f') {j : Nat} (h1 : FL.stackLo - 16 ≤ j)
     (h2 : j < FL.top) : (f' j).isSome = (f j).isSome := by
   by_cases hj : F j
   · exact (hm j).1 hj

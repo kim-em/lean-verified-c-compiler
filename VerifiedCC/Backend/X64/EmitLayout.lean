@@ -24,13 +24,14 @@ is the link model's (`Link.Linked.objSymSize`, which sizes the extents
 `Link.link`'s read-only checks take, `Link.Linked.writableSize`). -/
 theorem Emit.symSize_eq_objSymSize (L : Link.Linked) : Target.Open.symSize L = L.objSymSize := rfl
 
-/-- The layout's extents of the objects every unit declares as arrays of
-unknown length (`Bridge.FlatLayout.ext`): each such object of `F.incs`
-with no entry in `F.objs`, by its symbol of external linkage, with the
-size of its selected object symbol (`Target.Open.symSize`; the
-second part of `Target.Open.effObjs`). -/
+/-- The layout's extents of the objects some unit declares as an array of
+unknown length (`Bridge.FlatLayout.ext`): each label of `F.incs`, by its
+symbol of external linkage, with its effective extent
+(`Target.Open.effObjs`): the declared size if some declaration gives one
+(`F.objs`, which counts unused declarations too), else the size of its
+selected object symbol (`Target.Open.symSize`). -/
 def Emit.extOf (L : Link.Linked) (F : Target.Open.Iface) : List (C.Sym × Nat) :=
-  F.incs.filterMap fun (l, _) => if F.objs.any (·.1 == l) then none else (Target.Open.symSize L l).map (⟨none, l⟩, ·)
+  F.incs.filterMap fun (l, _) => ((Target.Open.effObjs L F).lookup l).map (⟨none, l⟩, ·)
 
 /-- The flat layout of a linked program built from emitted units, loaded
 with interface `F`: symbols at their linked addresses, each function's
@@ -49,24 +50,20 @@ def Emit.layout (L : Link.Linked) (objs : List Obj) (st : Link.Linked.Stack) (F 
   ext := Emit.extOf L F
 
 theorem Emit.mem_extOf {L : Link.Linked} {F : Target.Open.Iface} {s : C.Sym} {n : Nat} :
-    (s, n) ∈ Emit.extOf L F ↔ ∃ l e, s = ⟨none, l⟩ ∧ (l, e) ∈ F.incs ∧ F.objs.any (·.1 == l) = false ∧
-      Target.Open.symSize L l = some n := by
+    (s, n) ∈ Emit.extOf L F ↔ ∃ l e, s = ⟨none, l⟩ ∧ (l, e) ∈ F.incs ∧
+      (Target.Open.effObjs L F).lookup l = some n := by
   unfold Emit.extOf
-  simp only [List.mem_filterMap]
+  simp only [List.mem_filterMap, Option.map_eq_some_iff, Prod.mk.injEq]
   constructor
-  · rintro ⟨⟨l, e⟩, hm, h⟩
-    by_cases ho : F.objs.any (·.1 == l) = true
-    · simp [ho] at h
-    · simp only [ho, Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff, Prod.mk.injEq] at h
-      obtain ⟨m, hm', rfl, rfl⟩ := h
-      exact ⟨l, e, rfl, hm, Bool.eq_false_iff.2 ho, hm'⟩
-  · rintro ⟨l, e, rfl, hm, ho, hs⟩
-    exact ⟨(l, e), hm, by simp [ho, hs]⟩
+  · rintro ⟨⟨l, e⟩, hm, m, hl, rfl, rfl⟩
+    exact ⟨l, e, rfl, hm, hl⟩
+  · rintro ⟨l, e, rfl, hm, hl⟩
+    exact ⟨(l, e), hm, n, hl, rfl, rfl⟩
 
 theorem Emit.mem_layout_ext {L : Link.Linked} {objs : List Obj} {st : Link.Linked.Stack} {F : Target.Open.Iface}
     {s : C.Sym} {n : Nat} :
     (s, n) ∈ (Emit.layout L objs st F).ext ↔ ∃ l e, s = ⟨none, l⟩ ∧ (l, e) ∈ F.incs ∧
-      F.objs.any (·.1 == l) = false ∧ Target.Open.symSize L l = some n :=
+      (Target.Open.effObjs L F).lookup l = some n :=
   Emit.mem_extOf
 
 end VerifiedCC.Backend.X64
