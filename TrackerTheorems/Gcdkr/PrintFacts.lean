@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Gcdkr.PrintBody
 import TrackerTheorems.Logic.Params
-import TrackerTheorems.Common
+import TrackerTheorems.Env
 
 /-!
 # Facts about `print_ulong`'s definition
