@@ -1009,6 +1009,10 @@ theorem badOps_head {A : Nat → Prop} {m : Mem} {op : EnvOp} {ops : List EnvOp}
   | input h => cases h
   | threadStart => exact .threadStart
   | threadExit => exact .threadExit
+  | loaderWriteBad h => exact .loaderWriteBad h
+  | loaderWrite _ _ _ _ _ _ h => cases h
+  | handoffBad h => exact .handoffBad h
+  | handoff _ _ h => cases h
 
 theorem badOps_step {A : Nat → Prop} {m m₁ : Mem} {op : EnvOp} {ops : List EnvOp} (h : m.EnvOps A [op] m₁)
     (hb : m₁.EnvBadOps A ops) : m.EnvBadOps A (op :: ops) := by
@@ -1019,6 +1023,8 @@ theorem badOps_step {A : Nat → Prop} {m m₁ : Mem} {op : EnvOp} {ops : List E
   | free hb' hal hown hadd h => cases h; exact .free hb' hal hown hadd hb
   | output h => cases h; exact .output hb
   | input h => cases h; exact .input hb
+  | loaderWrite h0 hbk hd hal ho hw h => cases h; exact .loaderWrite h0 hbk hd hal ho hw hb
+  | handoff hl h0 h => cases h; exact .handoff hl h0 hb
 
 /-- **Rejected operations**: an operation sequence the flat environment
 may not make is a contract violation of the source, given that no live

@@ -224,6 +224,13 @@ structure Image where
   /-- The bytes the units' objects may occupy: our pieces, and the
   extent of every object symbol the interface declares. -/
   visible : List (Nat × Nat)
+  /-- The objects a dynamic loader running before the program may write
+  (`EnvOp.loaderWrite`; ledger 195 T a; `C.Linked.loaderObjs` on the
+  source side), by label. Empty by default, and then the environment
+  performs neither loader operation (`Ops.loaderWrite`, `Ops.handoff`).
+  That is not that no loader runs (glibc's does): its other writes are
+  under the environment's other rules. -/
+  loaderObjs : List Label := []
 
 /-- `a` lies in one of the ranges `[lo, hi)`. -/
 def InRanges (rs : List (Nat × Nat)) (a : Nat) : Prop := ∃ r ∈ rs, r.1 ≤ a ∧ a < r.2
@@ -399,7 +406,13 @@ byte; an allocation of `n` bytes at `a` names mapped bytes none of which
 is the image's read-only data (`X64.Image.ReadOnlyAt`: an allocation the
 C library hands out, such as `malloc`'s, is writable storage, C17
 7.22.3p1), and is recorded; a free of `a` ends the recorded allocation at
-`a`, if any; an output or input of a byte touches no memory. The image's
+`a`, if any; an output or input of a byte touches no memory; a loader
+write (`EnvOp.loaderWrite`) of a listed object `s` (`Image.loaderObjs`)
+at offset `off` writes the mapped byte at `s`'s address in the link
+(`Image.addr`) plus `off` (whether the loader may still write it, and
+the byte, is the C semantics' to judge:
+`C.Mem.EnvOps`, `C.Mem.EnvBadOps`); the handoff (`EnvOp.handoff`),
+only with a nonempty list, touches no memory, one entry of the list as in the source. The image's
 read-only data (`Linked.toImage`) is the hull of its `.rodata` pieces,
 one range, when there are `.rodata` pieces, and the `PT_GNU_RELRO`
 ranges the link keeps (`Linked.relro`; docs/design/CODE-MODELS.md, D5),
@@ -419,6 +432,17 @@ inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap
   | free {m h a ops m' h'} : Ops I m (unrecord a h) ops m' h' → Ops I m h (.free a :: ops) m' h'
   | output {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.output fd v :: ops) m' h'
   | input {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.input fd v :: ops) m' h'
+  | loaderWrite {m h s off v ops m' h' p} : s ∈ I.loaderObjs → I.base.addr s = some p → (byte m (p.toBitVec.toNat + off)).isSome →
+      Ops I (m.insert (BitVec.ofNat 64 (p.toBitVec.toNat + off)) (UInt8.ofBitVec v)) h ops m' h' →
+      Ops I m h (.loaderWrite s off v :: ops) m' h'
+  /-- The handoff (`EnvOp.handoff`): a marker in a response's operation
+  list that changes no memory or heap, only in an image that lists loader
+  data objects (`Image.loaderObjs`). Nothing here ties it to the
+  executable's entry or limits it to once in a list: that timing is the
+  loader premise's (docs/TRUST.md, *The dynamic loader*), and that the
+  corresponding source and target responses carry it for a nonempty list
+  is the joint theorem's obligation. -/
+  | handoff {m h ops m' h'} : I.loaderObjs ≠ [] → Ops I m h ops m' h' → Ops I m h (.handoff :: ops) m' h'
 
 /-- Memory after the environment had control, changing the stack below
 `bound` (the steps pass `envBound`: the free stack and a pending call
