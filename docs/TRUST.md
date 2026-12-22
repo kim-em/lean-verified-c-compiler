@@ -169,13 +169,12 @@ C source, one trusts:
   `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
   the pointee of a pointer assignment's result, to the outer type's
   alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
-  GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`);
-  and a statement expression whose body ends in a declaration that
-  defines no object (a typedef, `extern int x;`, a prototype, a tag) has
-  type `void`, so that its `sizeof` is 1 (`sizeof (({ 1L; typedef int
-  T; }))`, GCC gives 8, skipping the declaration; a result-type
-  difference, which also changes `__alignof__` and a `_Generic`
-  selection on it; `driver.stmt-expr-decl`). These scans are guards
+  GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`).
+  A third, a statement expression whose body ends in a declaration that
+  defines no object (`sizeof (({ 1L; typedef int T; }))`, which the
+  frontend typed `void` at `a467f1b8`), is folded as GCC does at the
+  current pin `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its
+  refusal (`driver.stmt-expr-decl`) is lifted (#1135). These scans are guards
   outside the verified specification, not a check the theorems rely on:
   for a unit they admit, this bullet's trust in the frontend's
   elaboration stands as before (and the driver's trusted data flow,
