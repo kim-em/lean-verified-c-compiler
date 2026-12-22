@@ -16,7 +16,7 @@ sets).
 
 * **Admitted**: objects of static storage duration with a volatile part,
   of the shapes `Slice.volObjTy` and `Bounds.volShape` admit (integer
-  scalars, `_Bool` among them, fixed arrays of them), at file scope, `extern`, and as a static local;
+  scalars other than `_Bool`, fixed arrays of them), at file scope, `extern`, and as a static local;
   their reads and stores; a volatile array's elements, through its decay
   and pointer arithmetic on it (`Slice.volDecay`), in one and two
   dimensions; a volatile read as a right operand or as the designator of
@@ -63,7 +63,7 @@ def verdict (src : String) (floats : Bool := true) : List String × List String 
   match parse src with
   | .error e => ([e], [], false)
   | .ok p => ((Slice.checkAt floats p).toList.map (·.id), (Bounds.check p).toList.map (·.id),
-      Typed.checkAt true p false true)
+      Typed.checkAt floats p false true)
 
 /-- Whether a slice refusal of a program has a message containing `m`. -/
 def refusedWith (src m : String) : Bool :=
@@ -83,7 +83,6 @@ theorem vol_objects_admitted : True := by
     "volatile int a[2]; int f(int i) { a[i] = 3; return a[0] + *(a + 1); }",
     "volatile unsigned char m[2][3]; int f(void) { m[1][2] = 1; return m[0][1]; }",
     "volatile int a[2][2]; int f(void) { return *a[1]; }",
-    "volatile _Bool b; int f(void) { b = 1; return b; }",
     "int f(void) { static volatile int s; s = 2; return s; }",
     "const volatile long c = 7; long f(void) { return c; }",
     "int f(void) { static volatile int v = 2; int x = 1; return x += v; }",
@@ -117,6 +116,21 @@ theorem vol_ptr_objects_refused : True := by
       let ids := (verdict s).1
       expectEq (s, !ids.isEmpty && ids.all (· == "slice.volatile")) (s, true)
       expectEq (s, refusedWith s "outside the slice's volatile objects") (s, true)
+  trivial
+
+/-- A volatile `_Bool` object (round 3's C17 witness: an indeterminate
+`_Bool` read through an address and stored to it, 6.7.9p10, 3.19.2-3,
+6.5.16.1p2): refused by the slice (`Slice.volObjTy` has no `_Bool`),
+scalar, array and static local; other volatile integer kinds stay in. -/
+theorem vol_bool_objects_refused : True := by
+  run_tac do
+    for s in ["volatile _Bool v; int main(void) { _Bool x; _Bool *p = &x; v = *p; return 0; }",
+        "volatile _Bool b; int f(void) { b = 1; return b; }",
+        "volatile _Bool a[2]; int f(void) { a[1] = 1; return a[0]; }",
+        "int f(void) { static volatile _Bool s; return s; }"] do
+      expectEq (s, (verdict s).1.contains "slice.volatile") (s, true)
+      expectEq (s, refusedWith s "outside the slice's volatile objects") (s, true)
+    admitted ["volatile unsigned char c; volatile signed char d; volatile unsigned long long e; int f(void) { c = 1; d = 2; e = 3; return c + d + (int)e; }"]
   trivial
 
 /-- A read-modify-write of a volatile lvalue: refused by the slice
@@ -279,6 +293,10 @@ theorem vol_member_root_refused : True := by
       expectEq (s, refusedWith s "rooted at the global") (s, true)
     admitted ["struct S { int a; }; struct S s; volatile int v; int f(void) { return s.a + v; }"]
   trivial
+
+/-- `TypedAt` is at the flip's flag (fails if it is reverted to
+`vol := false`). -/
+example : TypedAt = fun fl p => Typed.checkAt fl p false true = true := rfl
 
 /-- The public predicates at the flip's flag: `Typed.check` and
 `TypedAt true` (`Typed.checkAt true p false true`) type a volatile read

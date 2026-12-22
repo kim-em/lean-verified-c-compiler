@@ -190,7 +190,7 @@ def checkGlobal (p : Program) (g : GlobalVar) : Array Rejection :=
   if g.status != .declaration || (VerifiedCC.C.usedSyms p).contains g.symbol then
     (if VerifiedCC.C.hasVolatile g.type && !volShape volShapeFuel g.type then
       #[{ id := "bounds.volatile", loc := some g.loc,
-          message := s!"the global '{g.name}' has a volatile part of a shape the compiler does not lower (only volatile integer and pointer scalars and arrays of fixed length of them, below 256 levels)" }]
+          message := s!"the global '{g.name}' has a volatile part of a shape the compiler does not lower (only volatile non-enumerated integer and pointer scalars and arrays of fixed length of them, at most 255 array levels)" }]
      else #[]) ++
     (if (VerifiedCC.C.objSize Target.x86_64_linux p.composites g.type.ty).all (· < maxObjSize) then #[] else
       #[{ id := "bounds.size", loc := some g.loc,

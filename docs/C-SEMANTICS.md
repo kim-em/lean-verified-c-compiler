@@ -8016,11 +8016,9 @@ read-modify-write instruction may make both events).
 <a id="volatile-intake"></a>**What the intake admits (volatile part (c), c-2c's first flip).** The
 intake admits objects with a volatile part of static storage duration
 (at file scope, `extern`, and `static` locals) of a volatile integer
-type of the slice (`_Bool` included; a `volatile _Bool` read of a byte
-other than 0 or 1 is undefined, `Step.volUB`,
-`SemTestsVolatile.vol_bool_byte2_ub`), and arrays of fixed, positive
-length of them (`Slice.volObjTy`; the compiler lowers these shapes and
-volatile pointers, `Bounds.volShape`, the lowering's gate
+type of the slice other than `_Bool`, and arrays of fixed, positive
+length of them (`Slice.volObjTy`; the compiler lowers these shapes,
+volatile `_Bool` and volatile pointers, `Bounds.volShape`, the lowering's gate
 `Compile.volScopeB`; tests
 `tests/lean/VolFlipTests.lean`, tests/intake/accept/volatile-objects.c,
 and the two-unit tests/intake/accept/volatile-kill.c, whose flag a
@@ -8077,6 +8075,17 @@ domain):
   `vol_align_refused`, tests/intake/reject/volatile-underaligned.c):
   GCC honours it, and its accesses would be misaligned in the semantics
   (`C.accessOf`);
+* a volatile `_Bool` object (`Slice.volObjTy`, `slice.volatile`;
+  `vol_bool_objects_refused`). Assigned an indeterminate `_Bool` read
+  through an address (`_Bool x; _Bool *p = &x; v = *p;`, where 6.3.2.1p2
+  does not apply), it may in C17 receive an unspecified valid value
+  (6.7.9p10, 3.19.2–3.19.3, 6.5.16.1p2). The model's `_Bool` read gives
+  `.undef` instead (`Mem.LoadV` picks no `_Bool` value; *Using an
+  indeterminate value*), which no volatile store carries (`VolAbi`,
+  `Step.volUB`), so the object is kept out. The semantics of a volatile
+  `_Bool`, whose read of a byte other than 0 or 1 is undefined
+  (`Step.volUB`, `SemTestsVolatile.vol_bool_byte2_ub`, 6.2.6.1p5), is
+  unchanged;
 * a volatile structure or union, a volatile pointer to a function, an
   array of unknown length, and a volatile enumerated, floating, complex or
   atomic object (`slice.volatile`; `bounds.volatile` where the lowering
@@ -13952,7 +13961,8 @@ justified*):
    to, initialising or read from a volatile object (`VolStep`,
    `VolRMW`, `Step.initVolUB`, which make it an ABI value, `VolAbi`; for
    a dangling pointer, kept out by the intake's refusal of volatile
-   pointer objects, *What the intake admits*), or as an
+   pointer objects, and for an indeterminate `_Bool`, of volatile
+   `_Bool` objects, *What the intake admits*), or as an
    input of an `asm` block or the value of a read-write register output
    (`AsmArgs`, `asm_indet_input_ub`). C passes such values
    on (6.2.4p2 makes the pointer indeterminate, not its passing

@@ -246,7 +246,7 @@ theorem head_ptrToInt {fl cf fe : Bool} {rp} {e ty k n p n₁ w s} (hT : X.T = L
     rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) with ⟨-, -, h⟩ | h
     · simp (config := { decide := true }) [Typed.nodeF, Slice.fltConvOk] at h
     · simp only [Typed.node', Bool.and_eq_true] at h
-      obtain ⟨k', hk'⟩ := slice_intTy h.2.1
+      obtain ⟨k', hk'⟩ := slice_intTy h.1.2.1
       obtain ⟨t, qs, w', hq, -, ht'⟩ := slice_ty hk'
       subst hq
       rcases ctype_slice ht' with ⟨k'', -, rfl, he⟩ | ⟨_, _, -, he⟩

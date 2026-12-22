@@ -382,7 +382,7 @@ theorem res_addrOf (hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat}
     (hw : ExprWT Γ (.mk (.addrOf x) ty c loc)) (hs : SOk X (.mk (.addrOf x) ty c loc))
     (ih : ExprWT Γ x → SOk X x → Res true X x)
     (ihp : ∀ p sb, x.node = .deref p sb → ExprWT Γ p → SOk X p → Res true X p) : Res true X (.mk (.addrOf x) ty c loc) := by
-  replace ih := fun hw hs' => (ih hw hs').strictIn hs (by simp [freeOps, Slice.ExprNode.volOperands, C.kidsOf])
+  replace ih := fun hw hs' => (ih hw hs').strictIn hs (by simp [freeOps])
   have hxnv := (volFree_nonvol (SOk.free hs (hn := fun _ h => by cases h) x (by simp [freeOps]))).1
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
@@ -758,7 +758,7 @@ theorem res_assign (_hS : Setting Γ X) {l r : Expr} {ty : QualType} {c : ValueC
     (hw : ExprWT Γ (.mk (.assign l r) ty c loc)) (hs : SOk X (.mk (.assign l r) ty c loc))
     (ihl : ExprWT Γ l → SOk X l → Res true X l) (ihr : ExprWT Γ r → SOk X r → Res true X r) :
     Res true X (.mk (.assign l r) ty c loc) := by
-  replace ihr := fun hw hs' => (ihr hw hs').strictIn hs (by simp [freeOps, Slice.ExprNode.volOperands, C.kidsOf])
+  replace ihr := fun hw hs' => (ihr hw hs').strictIn hs (by simp [freeOps])
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -1080,15 +1080,12 @@ theorem volObjTy_sizeOf {P : Program} : ∀ {q : QualType} {n : Nat}, Slice.volO
   | .mk (.int k) _ _, n, h, hs => by
     simp only [QualType.ty, sizeOfTy, Option.some.injEq] at hs
     subst hs; cases k <;> first | decide | simp_all [Slice.volObjTy, Slice.intKindOk]
-  | .mk (.pointer _) _ _, n, _, hs => by
-    simp only [QualType.ty, sizeOfTy, Option.some.injEq] at hs
-    subst hs; decide
   | .mk (.array _ .incomplete) _ _, _, h, _ | .mk (.array _ (.variable _)) _ _, _, h, _
   | .mk (.array _ .unspecified) _ _, _, h, _
   | .mk .void _ _, _, h, _ | .mk (.enum _) _ _, _, h, _ | .mk (.float _) _ _, _, h, _
   | .mk (.complex _) _ _, _, h, _
   | .mk (.function _) _ _, _, h, _ | .mk (.composite _) _ _, _, h, _ | .mk .nullptr _ _, _, h, _
-  | .mk (.atomic ..) _ _, _, h, _ => by simp [Slice.volObjTy] at h
+  | .mk (.pointer _) _ _, _, h, _ | .mk (.atomic ..) _ _, _, h, _ => by simp [Slice.volObjTy] at h
 
 /-- Pointer arithmetic on a pointer to a volatile object has a positive
 element size. -/

@@ -1038,18 +1038,20 @@ other pointer to an object with a volatile part stays refused (#1190
 an address (`&`) and as a conversion's operand (`ExprNode.volForbidden?`). -/
 
 /-- **A volatile object type of the slice** (c-2c): an integer type of the
-slice (`intKindOk`, `_Bool` included), or an array of a fixed, positive
+slice (`intKindOk`) other than `_Bool`, or an array of a fixed, positive
 length of such types, to any depth. Each level has the slice's
-qualifiers with `volatile` admitted (`sliceQualsAt true`). No pointer
-(a completeness limit: a volatile pointer object read after its pointee
-died, or one assigned a dangling pointer, would have no volatile access
-in the semantics, `VolAbi`, where C17 completes it; docs/C-SEMANTICS.md,
-*Restrictions of the supported domain*, 2), no structure or union, and
-no enumerated, floating, complex or atomic type. Whether the type has a
+qualifiers with `volatile` admitted (`sliceQualsAt true`). No pointer and
+no `_Bool` (completeness limits: a volatile pointer object assigned a
+dangling pointer or read after its pointee died, and a volatile `_Bool`
+assigned an indeterminate `_Bool` read through an address, would have no
+volatile access in the semantics, `VolAbi`, where C17 allows an execution
+that completes it, the value being possibly an unspecified valid one;
+docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 2), no
+structure or union, and no enumerated, floating, complex or atomic type. Whether the type has a
 volatile part is `C.hasVolatile`'s, asked separately (`checkObjTyV`). -/
 def volObjTy : QualType → Bool
   | .mk (.array e (.fixed n)) q _ => sliceQualsAt true q && decide (0 < n) && volObjTy e
-  | .mk (.int k) q _ => sliceQualsAt true q && intKindOk k
+  | .mk (.int k) q _ => sliceQualsAt true q && intKindOk k && k != .bool
   | _ => false
 
 /-- A type with `volatile` dropped from its qualifiers and its array
@@ -1073,7 +1075,7 @@ def checkObjTyV (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := 
   if VerifiedCC.C.hasVolatile q then
     if volObjTy q then ok else
       reject "slice.volatile" loc
-        s!"{what} has type '{QualType.show q}', outside the slice's volatile objects (only volatile integer types other than __int128, and arrays of fixed, positive lengths of them)"
+        s!"{what} has type '{QualType.show q}', outside the slice's volatile objects (only volatile integer types other than _Bool, __int128 and the enumerated types, not realigned by a GNU aligned attribute, and arrays of fixed, positive lengths of them)"
   else checkObjTy loc what q floats
 
 /-- A parameter or argument type of a function without a prototype (a
@@ -3867,7 +3869,7 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   -- limit of c-2c's first flip (volatile part (c); a static local is a
   -- global, `checkGlobal`).
   (if VerifiedCC.C.hasVolatile v.type then
-    reject "slice.volatile" v.loc s!"{what} has type '{QualType.show v.type}', with a volatile part: automatic volatile objects and volatile parameters are outside the slice (a static or file-scope volatile object of an integer type other than __int128 (`_Bool` included), or an array of fixed, positive lengths of these, is in it)"
+    reject "slice.volatile" v.loc s!"{what} has type '{QualType.show v.type}', with a volatile part: automatic volatile objects and volatile parameters are outside the slice (only an object of static storage duration with a volatile part can be in it, subject to the checks of its type, alignment and declaration)"
    else checkObjTy v.loc what v.type floats) ++ checkAlign v.loc what v.type v.align floats
 
 /-- **`_Noreturn` functions** (C17 6.7.4p8; GNU's `noreturn` attribute,

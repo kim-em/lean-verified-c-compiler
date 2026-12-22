@@ -186,12 +186,11 @@ theorem volObjTy_pos {cs : Array Composite} : ∀ {q : QualType}, Slice.volObjTy
   | .mk (.int k) _ _, h => by
     simp only [Slice.volObjTy, Bool.and_eq_true] at h
     cases k <;> simp_all [intKindOk, QualType.ty, C.objSize, C.scalarSize] <;> decide
-  | .mk (.pointer _) _ _, _ => ⟨_, by simp [QualType.ty, C.objSize, C.scalarSize]; rfl, by decide⟩
   | .mk (.array _ .incomplete) _ _, h | .mk (.array _ (.variable _)) _ _, h
   | .mk (.array _ .unspecified) _ _, h
   | .mk .void _ _, h | .mk (.enum _) _ _, h | .mk (.float _) _ _, h | .mk (.complex _) _ _, h
   | .mk (.function _) _ _, h | .mk (.composite _) _ _, h | .mk .nullptr _ _, h
-  | .mk (.atomic ..) _ _, h => by simp [Slice.volObjTy] at h
+  | .mk (.pointer _) _ _, h | .mk (.atomic ..) _ _, h => by simp [Slice.volObjTy] at h
 
 /-- **An object the slice checks has a type of positive size.** -/
 theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} (h1 : (checkGlobal g true).rejections.isEmpty = true)
