@@ -372,7 +372,7 @@ theorem two_units : True := by
       -- Without `w`'s definition (`defines`), or with it in `.rodata` (`writable`), they are not fit.
       expectEq (decide (ForeignFor units (env2.drop 1) "__vcc_env_ret")) false
       let roW : Link.Component :=
-        ⟨true, [Link.opaquePiece .rodata 0x580000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], [], []⟩
+        ⟨true, [Link.opaquePiece .rodata 0x580000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], [], [], []⟩
       expectEq (decide (ForeignFor units (roW :: env2.drop 1) "__vcc_env_ret")) false
       expectEq (decide (Placed objs bases env2)) true
       match Link.link (placedComps objs bases ++ env2) "__vcc_env_ret" with

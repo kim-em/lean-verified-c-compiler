@@ -753,7 +753,7 @@ theorem LV_initMem : InitMem LV mV := by
   · intro b blk hb
     obtain ⟨hlt, -, hsh, -⟩ := mV_blocks b blk hb
     rw [hsh]
-    refine ⟨fun _ => .sym (s := ⟨none, ["x", "g", "q", "f"][b]'(by simpa using hlt)⟩) ?_ rfl, fun _ => rfl⟩
+    refine ⟨fun _ => .sym (s := ⟨none, ["x", "g", "q", "f"][b]'(by simpa using hlt)⟩) ?_ rfl (Linked.loaderDataOf_nil rfl _), fun _ => rfl⟩
     rw [LV_syms]
     match b, hlt with
     | 0, _ | 1, _ | 2, _ | 3, _ => rfl
@@ -1019,7 +1019,7 @@ and writes the main thread's instance as any exported object. -/
 theorem exported_tls_shared (m : Mem) (hm : InitMem LT m) :
     ∃ blk, m.blocks 0 = some blk ∧ blk.shared = true ∧ blk.exposed = true ∧ blk.addr.isSome := by
   obtain ⟨blk, hb, -⟩ := hm.blocks 0 ⟨none, "x"⟩ (by decide)
-  have hs : blk.shared = true := (hm.sharedIff 0 blk hb).2 (.sym (s := ⟨none, "x"⟩) (by decide) rfl)
+  have hs : blk.shared = true := (hm.sharedIff 0 blk hb).2 (.sym (s := ⟨none, "x"⟩) (by decide) rfl (Linked.loaderDataOf_nil rfl _))
   exact ⟨blk, hb, hs, by rw [hm.exposedShared 0 blk hb, hs], by rw [hm.revealed 0 blk hb, hs]⟩
 
 /-- An object of the environment holding a whole pointer to block `b`. -/

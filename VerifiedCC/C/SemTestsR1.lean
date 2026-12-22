@@ -162,6 +162,7 @@ theorem ptr_incdec_clash_ub (m' : Mem) (r' : RExpr) :
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrIncDec _ _ hl _ _ hcl =>
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -1051,8 +1052,8 @@ theorem env_static_startup : InitMem LE mE := by
     · cases ‹bm.isObject = true›
     · exact .inl ⟨_, rfl⟩
   · rcases mE_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl, fun _ => rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _), fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _), fun _ => rfl⟩
     · exact ⟨fun _ => .env (blk := bx) rfl rfl, fun _ => rfl⟩
   · rcases mE_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mE_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl

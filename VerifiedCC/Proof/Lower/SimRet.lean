@@ -119,13 +119,11 @@ theorem _root_.VerifiedCC.C.Mem.MemEq.freeAll {mC mL : C.Mem} (hm : MemEq mC mL)
     rw [freeAll_ext]
   exact ⟨h₁, by rw [h₁]; exact memEq_withExt _ _⟩
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem ret_objPos {v k a stk} {m : C.Mem} (hinv : InvAt fl false ps (.ret v k a stk m)) : ObjPos m := hinv.2 m rfl
+theorem ret_objPos {vo : Bool} {v k a stk} {m : C.Mem} (hinv : InvAt fl vo ps (.ret v k a stk m)) : ObjPos m := hinv.2 m rfl
 
 /-- A suspended frame of the progress invariant has its call hole. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem internal_hole {L : C.Linked} {m : C.Mem} {cur e c k a stk}
-    (h : Progress.MemOKAt fl false L m cur (.internal e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
+theorem internal_hole {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
+    (h : Progress.MemOKAt fl vo L m cur (.internal e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
   obtain ⟨-, -, hf⟩ := h
   obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
   exact hole_plug e (by omega)
@@ -133,7 +131,7 @@ theorem internal_hole {L : C.Linked} {m : C.Mem} {cur e c k a stk}
 /-! ### The steps -/
 
 /-- **Returning into a caller of the units.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem retInternal_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesInt EM)
     {i v k a stk m K a' dst K' a'' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m))
@@ -166,7 +164,7 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     cases v <;> simp_all [C.Passable, C.Val.Indet]
 
 /-- **Returning to the environment.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ m₄ sn}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl false ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
@@ -225,9 +223,8 @@ theorem retOutRefused_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol 
 /-- A value `Lc` cannot pass to the environment at any choice of
 addresses (no `Cfg.ToAbiRet` at any `withAddrs`): C cannot either, and
 goes wrong. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem retOutUB_step (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
-    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl false ps (.ret v k a stk m))
+theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hno : ¬ ∃ f m₁ r, Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v m₁ r) :
     MatchedAt EM ps us fl E log (.ret v k a stk m) none .wrong := by
@@ -244,7 +241,7 @@ theorem retOutUB_step (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
 
 /-- **Returns.** Every step of a matching returning `Lc` state is
 matched. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem ret_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
     {i v k a stk m K a' stk' m' l t'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl false ps (.ret v k a stk m))
