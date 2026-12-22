@@ -96,7 +96,7 @@ def nextAt (N : NodeShape) (m : Mem) (b : BlockId) : Option Ptr := ptrCellAt m b
 each its block and key, the last one's `next` being `q`. -/
 def LSeg (N : NodeShape) (m : Mem) : Ptr → List (BlockId × Int) → Ptr → Prop
   | p, [], q => p = q
-  | p, (b, k) :: ns, q => p = .blk b 0 ∧ NodeBlk N m b ∧ keyAt N m b = some k ∧
+  | p, (b, k) :: ns, q => p = .blk b 0 .whole ∧ NodeBlk N m b ∧ keyAt N m b = some k ∧
       ∃ p', nextAt N m b = some p' ∧ LSeg N m p' ns q
 
 /-- **A null-terminated list** from `p` of the nodes `ns`. -/
@@ -157,7 +157,7 @@ theorem LSeg.append {p q r : Ptr} {ns ns' : List (BlockId × Int)} (h : LSeg N m
 /-- **A list's head**: null exactly when the list is empty, else its
 first node's start. -/
 theorem ListAt.head {p : Ptr} {ns : List (BlockId × Int)} (h : ListAt N m p ns) :
-    (ns = [] ∧ p = .addr 0) ∨ ∃ b k ns', ns = (b, k) :: ns' ∧ p = .blk b 0 := by
+    (ns = [] ∧ p = .addr 0) ∨ ∃ b k ns', ns = (b, k) :: ns' ∧ p = .blk b 0 .whole := by
   cases ns with
   | nil => exact .inl ⟨rfl, h⟩
   | cons n ns => obtain ⟨b, k⟩ := n; exact .inr ⟨b, k, ns, rfl, h.1⟩
@@ -333,7 +333,7 @@ theorem NodeBlk.setMem {b' : BlockId} (h : NodeBlk N m b) (off : Nat) (bs : List
 node, with its key, then the segment, which does not contain it. -/
 theorem LSeg.cons_setNext (hw : N.WF) (hn : NodeBlk N m b) {k : Int} (hk : keyAt N m b = some k)
     {r q : Ptr} {ns : List (BlockId × Int)} (hb : b ∉ cellsOf ns) (hl : LSeg N m r ns q) :
-    LSeg N (storePtrMem m b N.nextOff r) (.blk b 0) ((b, k) :: ns) q :=
+    LSeg N (storePtrMem m b N.nextOff r) (.blk b 0 .whole) ((b, k) :: ns) q :=
   ⟨rfl, hn.setMem _ _, by rw [keyAt_setNext hw]; exact hk, r, nextAt_setNext hw hn r, hl.setMem_not_mem hb _ _⟩
 
 end

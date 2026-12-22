@@ -17,8 +17,12 @@ sample theorem's `P` is one fact about what the program writes,
 value. Each program's statements (`CSpec`, `MachineSpec` in
 `TrackerTheorems/*/Spec.lean`) are these applied to its units, its
 world and its fact, which `scripts/tracker/theorem-proofs.py` checks: so
-these definitions, `Common`, `Text` and the contracts are what a reader
-of any sample theorem trusts, with the fact the page shows.
+these definitions, `Common`, `Text`, `Exposes` and the contracts are what
+a reader of any sample theorem trusts, with the fact the page shows. For
+a program that may expose a block (`Exposes`), the C theorem's universal
+conjuncts range over the waiting startups that leave room for it
+(`Headroom`, section 3.5) and over every `.wrong` one, which the
+condition does not exclude.
 
 Beside safety and the fact, the C theorem states that the link is well
 formed, that the world fits the program (`WorldFits`), that the fact is
@@ -79,11 +83,11 @@ structure CallSite where
 step from it, with all of that rule's premises (`VerifiedCCSpec/C/Step.lean`),
 and the step's own (`Step.call`). -/
 inductive ExtCallAt (L : Linked) (E : EnvSpec) : State × List Event → CallSite → Prop
-  | mk {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂ log} :
+  | mk {e c k a stk m fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ log} :
       ¬ ExprConflict e → e.rmwOpen = false →
       Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
-      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      m.norm p = .blk b 0 sb → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →
@@ -100,7 +104,7 @@ second candidate), points into the live block `b`, which holds the
 bytes of `s`, each non-zero, and then a 0 byte, from `o` on, inside the
 block (the semantics' block bound, section 4.1, rule 4). -/
 def StrIn (m : Mem) (p : Ptr) (s : List (BitVec 8)) (b : BlockId) (blk : Block) (o : Nat) : Prop :=
-  (m.norm p = .blk b o ∨ ∃ b₁ i, m.norm p = .amb b₁ b i ∧ o = 0) ∧ m.blocks b = some blk ∧ blk.alive = true ∧
+  ((∃ sb, m.norm p = .blk b o sb) ∨ ∃ b₁ i sb, m.norm p = .amb b₁ b i sb ∧ o = 0) ∧ m.blocks b = some blk ∧ blk.alive = true ∧
     o + s.length < blk.size ∧ (∀ i (h : i < s.length), s[i] ≠ 0 ∧ Mem.intByte m (blk.contents (o + i)) = some s[i]) ∧
     Mem.intByte m (blk.contents (o + s.length)) = some 0
 
@@ -287,14 +291,48 @@ def Returns (W : World) (tr : List Event) : Prop :=
   match W.start with
   | .main => ∃ pre v sn, tr = pre ++ [.retOut v sn]
 
+/-- **The startup memory `m` leaves address space for the exposures**
+(section 3.5): some placement of all its blocks that is consistent
+(`Mem.Consistent`, its recorded comparisons included) and below the
+address-space bound (`Mem.Bounded`) leaves a window of `startStride`
+bytes, aligned to `startStride`, at a positive address and ending at or
+below `Mem.addrBound`, that meets none of its blocks. It is a witness
+about the startup only. A block the units allocate later (an automatic
+object of `main`) has no address until a step reveals it (an exposure,
+`Mem.Reveal.fresh`, among others), and the window is room where such a
+block, if its size, alignment and recorded comparisons allow, can be
+placed then; that the steps before keep enough room (an environment's
+allocation keeps some bounded placement when there was one,
+`Mem.KeepsBound`, not necessarily the window) is each row's proof
+obligation. A real
+startup has such a placement: the modelled blocks (the program's
+objects, functions and string literals, and the library objects it
+uses) sit at their load addresses below `2 ^ 47`, and those of a link of
+the startup class number fewer than `2 ^ 26`, each of at most
+`startStride` bytes, which leave a free window by counting. For the
+corollary's initial states the machine image's own layout gives it
+(`Top.imageStart_headroom`). -/
+def Headroom (m : Mem) : Prop :=
+  ∃ pl a, Mem.Consistent m pl ∧ Mem.Bounded m pl ∧ 0 < a ∧ a % startStride = 0 ∧ a + startStride ≤ Mem.addrBound ∧
+    ∀ b blk, m.blocks b = some blk → pl b + blk.size ≤ a ∨ a + startStride ≤ pl b
+
+/-- **The initial state `c₀` leaves address space for the exposures**:
+its startup memory, if it has one, has `Headroom` (at a `.wrong` start it
+holds vacuously, as `SymsAt` does). -/
+def StartHeadroom (c₀ : State × List Event) : Prop :=
+  ∀ m, c₀.1 = .wait [] m → Headroom m
+
 /-- **The fact is not vacuous** (section 3.3): for some image area,
-startup and symbol addresses fitting it, some execution makes the
-world's entry and returns to the top level (`Returns`, with the
-environment in control and nothing pending), with no failed output
-call (`OutFailed`). -/
+startup and symbol addresses fitting it (and, for a program that may
+expose a block, `Exposes`, a startup that leaves room for its exposures,
+`StartHeadroom`, as the universal conjuncts ask), some execution makes
+the world's entry and returns to the top level (`Returns`, with the
+environment in control and nothing pending), with no failed output call
+(`OutFailed`). -/
 def Realizable (S : C.Linked) (W : World) : Prop :=
   ∃ (A : Nat → Prop) (c₀ : State × List Event) (syms : String → Nat) (tr : List Event) (c : State × List Event),
-    C.openInit S c₀ ∧ SymsAt S W c₀ syms ∧ Star (C.openLTS S (envOf W S syms A)) c₀ tr c ∧
+    C.openInit S c₀ ∧ SymsAt S W c₀ syms ∧ (Exposes S = true → StartHeadroom c₀) ∧
+      Star (C.openLTS S (envOf W S syms A)) c₀ tr c ∧
       (∃ m, c.1 = .wait [] m) ∧ Returns W tr ∧ ¬ OutFailed tr
 
 /-! ### The statements -/
@@ -303,13 +341,17 @@ def Realizable (S : C.Linked) (W : World) : Prop :=
 (`UnitOpts`): the link is well formed, the world fits it, the fact is
 not vacuous (`Realizable`), and for every image area `A`, from every
 initial state of the open semantics with the world's symbols at `syms`
-(`SymsAt`), no execution has undefined behaviour, the library calls are
-the world's (`CallsOK`), and every behaviour has the property `P`. -/
+(`SymsAt`) and, for a program that may expose a block (`Exposes`), with
+room for its exposures (`StartHeadroom`, section 3.5, which a `.wrong`
+start meets vacuously), no execution has
+undefined behaviour, the library calls are the world's (`CallsOK`), and
+every behaviour has the property `P`. -/
 def CSpecOf (units : List Ast.Program) (W : World) (P : Beh C.Event → Prop) : Prop :=
   ∀ (os : List Compile.Opts), UnitOpts os units →
     (linkOf units os).WF ∧ WorldFits (linkOf units os) W ∧ Realizable (linkOf units os) W ∧
       ∀ (A : Nat → Prop) (c₀ : C.State × List C.Event) (syms : String → Nat),
         C.openInit (linkOf units os) c₀ → SymsAt (linkOf units os) W c₀ syms →
+          (Exposes (linkOf units os) = true → StartHeadroom c₀) →
           Safe (C.openLTS (linkOf units os) (envOf W (linkOf units os) syms A)) c₀ ∧
             CallsOK (linkOf units os) W syms A c₀ ∧
             ∀ b, Behaves (C.openLTS (linkOf units os) (envOf W (linkOf units os) syms A)) c₀ b → P b

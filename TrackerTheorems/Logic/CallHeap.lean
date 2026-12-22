@@ -51,7 +51,7 @@ structure CalleeSpecH (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (I
       d.type.variadic = false ∧ hasVolParam body = false
   step : ∀ {m : Mem} {r : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {fn : Ast.Expr} {gen : Bool}
     {ty : QualType} {kas : List RExpr} {x e' : RExpr}, MemOK m → I m →
-    Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) x e' → ArgVals kas vs →
+    Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0 .whole)) [] :: kas)) x e' → ArgVals kas vs →
     ∃ s, CallStep L E log r c k a stk m none s
   ret : ∀ {Q : State → Prop} {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {blk : Block}
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} {a' : Act} {m' : Mem} {bs : List BlockId},
@@ -83,9 +83,9 @@ theorem CalleeSpecH.exec (hs : CalleeSpecH L E log a I R bg es fty vs) {Q : Stat
     {c : ExprCont} {k : Cont} {stk : List Frame} {m : Mem} (hok : MemOK m) (hI : I m)
     (hpos : ∀ fn args fty' gen ty kids x e', Plug r (.op (.call fn args fty' gen) ty kids) x e' →
       (∀ kd ∈ kids, kd.done.isSome) → ∃ fn' gen' ty' kas, ArgVals kas vs ∧
-        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0)) [] :: kas))
+        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0 .whole)) [] :: kas))
     (hk : ∀ fn gen ty kas f e', ArgVals kas vs →
-      Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) (.hole f) e' → Reads f →
+      Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0 .whole)) [] :: kas)) (.hole f) e' → Reads f →
       (∀ w, ∃ fp e'', PlugRet e' (.hole fp) (.val w fp.settleCall) e'') ∧
       ∀ w M fp e'', R m w M → MemOK M → PlugRet e' (.hole fp) (.val w fp.settleCall) e'' →
         Exec L E log Q (.expr e'' c k a stk M))

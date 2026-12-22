@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Common
 import TrackerTheorems.Statements
+import TrackerTheorems.Exposes
 import TrackerTheorems.Embed
 import TrackerTheorems.Run
 import TrackerTheorems.Env
@@ -80,6 +81,7 @@ import TrackerTheorems.Top.Startup
 import TrackerTheorems.Top.Transfer
 import TrackerTheorems.Top.Program
 import TrackerTheorems.Top.StartMem
+import TrackerTheorems.Top.Headroom
 import TrackerTheorems.Top.StartMemTest
 import TrackerTheorems.Top.MainFitsTest
 import TrackerTheorems.Top.StartupClassTest

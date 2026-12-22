@@ -9,6 +9,7 @@ import VerifiedCCSpec.C.AbiDomain
 import VerifiedCCSpec.C.LinkAttrs
 import VerifiedCCSpec.Sem.Behaviour
 import TrackerTheorems.Text
+import TrackerTheorems.Exposes
 
 /-!
 # The world and the written text of the sample theorems
@@ -20,7 +21,8 @@ program is started. `envOf W S syms A` is that environment for the linked
 program `S`: each function of `W.libc` gets its contract
 (`LibFn.contract?`), every other external function is unconstrained
 (`Contract.any`), the top-level caller is the world's (for `.main`,
-`Libc.hostedTopAt` with `main`'s address, `syms "main"`), and the image
+`Libc.hostedTopAt` with `main`'s address, `syms "main"`, under
+`Libc.noEntryAlloc` when `Exposes S`), and the image
 area is `A`. `syms` gives the addresses of the symbols the world's
 contracts recognise (`World.names`), and the statements tie it to the
 program (`SymsAt`). `WorldFits` says the world fits the program.
@@ -149,13 +151,17 @@ with `syms` the addresses of `W.names` and the image area `A`: each
 function of `W.libc` has its contract, every other external function
 `Contract.any`, and the top-level caller is the world's start: for
 `.main`, `Libc.hostedTopAt` at `main`'s address, or in a world with
-`fputs` `Libc.hostedTopS`, which also writes no byte of `stdout`. -/
+`fputs` `Libc.hostedTopS`, which also writes no byte of `stdout`; for a
+program that may expose a block (`Exposes`), that caller with no
+allocation in its call in (`Libc.noEntryAlloc`; section 3.5). -/
 def envOf (W : World) (S : C.Linked) (syms : String → Nat) (A : Nat → Prop) : EnvSpec where
   contract f := ((LibFn.ofName? f).bind (·.contract? W S syms)).getD Contract.any
   topLevel :=
     match W.start with
-    | .main => if LibFn.fputs ∈ W.libc then Libc.hostedTopS (syms "main") (syms "stdout")
-      else Libc.hostedTopAt (syms "main")
+    | .main =>
+      let T := if LibFn.fputs ∈ W.libc then Libc.hostedTopS (syms "main") (syms "stdout")
+        else Libc.hostedTopAt (syms "main")
+      if Exposes S then Libc.noEntryAlloc T else T
   imageArea := A
 
 /-- **`main` is defined as the hosted start `.main` calls it**: exactly
