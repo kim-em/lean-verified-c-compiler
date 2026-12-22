@@ -141,7 +141,10 @@ theorem cUnit_wf : (srcL [cUnit]).WF := by
   have hff : (srcL [cUnit]).funDecls ⟨none, "f"⟩ = [(0, cF)] := rfl
   have hfdg : (srcL [cUnit]).funDefs ⟨none, "g"⟩ = [] := rfl
   have hfdf : (srcL [cUnit]).funDefs ⟨none, "f"⟩ = [(0, cF, cBody)] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun u hu u' hu' => by
+    obtain rfl : u = 0 := by simpa using hu
+    obtain rfl : u' = 0 := by simpa using hu'
+    rfl⟩
   case tlsNoRef =>
     intro u P hP g hg
     rcases u with _ | u <;> simp only [List.getElem?_cons_zero, List.getElem?_cons_succ,

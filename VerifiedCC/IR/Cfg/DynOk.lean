@@ -135,11 +135,12 @@ variable (isD : SlotId → Bool) (fn : SymRef)
 def usesOk (S us : List SlotId) : Bool := us.all fun s => !isD s || S.contains s
 
 /-- The slots an instruction's operands name: an ordinary instruction's,
-a `dynAlloc`'s or an `alloca`'s size's; the operands of `alloc` and
+a `dynAlloc`'s size's and dimensions', an `alloca`'s size's; the operands of `alloc` and
 `free` are not uses. -/
 def instUses : Inst → List SlotId
   | .op i => slotsOf (instrRefs fn i)
-  | .dynAlloc _ n | .alloca _ n => slotsOf (exprRefs fn n)
+  | .dynAlloc _ n dims => slotsOf (exprRefs fn n ++ dims.flatMap (exprRefs fn))
+  | .alloca _ n => slotsOf (exprRefs fn n)
   | .alloc _ | .free _ => []
 
 /-- The slots a terminator's operands and edges' arguments name (a
@@ -161,7 +162,7 @@ def instStep (S : List SlotId) (i : Inst) : Option (List SlotId) :=
     | .free ss =>
       let ds := ss.filter isD
       if ds.isPrefixOf S then some (S.drop ds.length) else none
-    | .dynAlloc s _ => if S.contains s then none else some (s :: S)
+    | .dynAlloc s _ _ => if S.contains s then none else some (s :: S)
     | .alloca .. => if S.isEmpty then some S else none
   else none
 

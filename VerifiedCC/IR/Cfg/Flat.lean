@@ -335,7 +335,7 @@ def FAct.eval (FL : FlatLayout) (a : FAct) {t : Sty} (e : Expr t) : Option (BitV
 fails to); none for any other instruction, and for a `dynAlloc` of an
 undeclared slot, which has no step, as in the block semantics. -/
 def FAct.dynSize (FL : FlatLayout) (a : FAct) : Inst → Option (Option (BitVec 64))
-  | .dynAlloc s n => if a.isDynSlot s then some (a.eval FL n) else none
+  | .dynAlloc s n _ => if a.isDynSlot s then some (a.eval FL n) else none
   | .alloca _ n => some (a.eval FL n)
   | _ => none
 
@@ -873,10 +873,12 @@ inductive FStep : FState → Option C.Event → FState → Prop
   evaluates to (`vlaBytes`), below the stack pointer: with `N` the size
   rounded up to 16 and `O` the frame's outgoing area, the block is
   `[sp - N, sp - N + vlaBytes)`, and the stack pointer becomes `sp - N -
-  O`, the old one its mark (docs/design/VLA.md section 4.4). -/
-  | dynAlloc {a s n body term stk m v} : a.isDynSlot s = true → a.eval FL n = some v →
+  O`, the old one its mark (docs/design/VLA.md section 4.4). The
+  dimensions `dims` are not read: they give the block semantics' block
+  its declared type (ruling Q-D), and flat memory has none. -/
+  | dynAlloc {a s n dims body term stk m v} : a.isDynSlot s = true → a.eval FL n = some v →
       16 + C.vlaBytes v.toNat ≤ C.Mem.addrBound → FL.stackLo + dynRound (C.vlaBytes v.toNat) + a.fl.outArea ≤ a.sp →
-      FStep (.run a (.dynAlloc s n :: body) term stk m) none
+      FStep (.run a (.dynAlloc s n dims :: body) term stk m) none
         (.run { a with sp := a.sp - dynRound (C.vlaBytes v.toNat) - a.fl.outArea,
                        dyn := ⟨some s, a.sp - dynRound (C.vlaBytes v.toNat), C.vlaBytes v.toNat, a.sp⟩ :: a.dyn }
           body term stk m)
