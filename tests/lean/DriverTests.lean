@@ -402,7 +402,8 @@ prototyped `get` keeps its own. A call through a pointer with no
 argument and a direct call with arguments of a prototyped function do
 not count; a dormant call through a local pointer does, and so does one
 in either unit order, inside a direct call's argument or an automatic
-initialiser, or passing a `double`. A compatible prototype `void ping(int *);`
+initialiser, or passing a `double`, or through a pointer to a type without a prototype
+(`void (*)()`, fn-ptr F3e, #1356; witness 3). A compatible prototype `void ping(int *);`
 used in another unit still gives `ping` its own contract. A withheld
 `ping` is refused when no contract names it, even where the lowered code
 does not mention it (`goto l; ping(); l:`), and not when a prototype or
@@ -429,6 +430,7 @@ theorem foreign_unproto_arity : True := by
   run_tac expectEq (missOfSrc [upPing ++ upGet ++ "int main(void) { int x = 0; if (x) ping(); get()(&x); return x; }",
     "void ping(int *p);\nint use(void) { int x = 0; ping(&x); return x; }"]) (some [])
   run_tac expectEq (missOfSrc [upPing ++ "int main(void) { ping(); return 0; }"]) (some [])
+  run_tac expectEq (foreignOfSrc [upPing ++ "typedef void (*U)();\nU getu(void);\nint main(void) { int x = 0; ping(); getu()(&x); return x; }"]) (some [{ name := "getu", arity := 0 }])
   trivial
 
 /-- The verified backend's refusals (`verifiedRefusal`): its frames are
