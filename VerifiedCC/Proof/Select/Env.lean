@@ -168,6 +168,15 @@ theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' :
   case copy =>
     obtain ⟨_, _, _, _, m₁, hm, m₂, hz, -, rfl⟩ := h
     exact (copyBytes_dom hm).trans (zeroBytes_dom hz)
+  case vaStart =>
+    obtain ⟨_, _, _, _, _, _, h⟩ := h
+    split at h
+    · simp only [Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨m₁, hm, -, rfl⟩ := h
+      exact storeBytes_dom hm
+    · cases h
+  case vaEnd =>
+    obtain ⟨-, rfl⟩ := h; exact .refl _
   all_goals
     first
     | (cases h; done)

@@ -105,6 +105,12 @@ theorem revealDead {m m' : C.Mem} {q : C.Ptr} (h : RevealDead m q m') : TyKeep m
   | none => exact refl _
   | other => exact refl _
 
+theorem revealShared {m m' : C.Mem} (h : RevealShared m m') : TyKeep m m' := by
+  induction h with
+  | done => exact refl _
+  | step _ hd _ ih => exact (revealDead hd).trans ih
+  | live _ _ hr _ ih => exact (reveal hr).trans ih
+
 theorem revealFrags {m m' : C.Mem} {bs : List C.AByte} (h : RevealFrags m bs m') : TyKeep m m' := by
   induction h with
   | nil => exact refl _
@@ -334,7 +340,7 @@ theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKe
   | litBFIndet _ _ _ _ _ _ _ hw => exact bfWrite hw
   | litZeroBF _ _ _ _ _ hw => exact bfWrite hw
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl))
-  | vaEnd => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl))
+  | vaEnd => exact (commit _ _ _).trans (of_blocks rfl)
   | vaCopy _ hg => exact (vaListGet hg).trans ((commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl)))
   | vaArgReg _ _ hg _ _ hl => exact (vaListGet hg).trans ((commitAdd _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ _ hl => exact (vaListGet hg).trans ((commit _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
@@ -621,8 +627,7 @@ open VolFree in
 /-- **D1 at startup** (`VolDeclOK`), for units each of which `Admit`s
 and that link (`Linked.WF`) and retain nothing (`Linked.retained`, as
 `srcOf`: a declaration a commons rewrite retains could give a startup
-block with no kept declaration), from a valid startup memory (`InitMem`), as
-`novol_init_of`: a function's block and the environment's own storage
+block with no kept declaration), from a valid startup memory (`InitMem`): a function's block and the environment's own storage
 have no declared type, a string literal's is an array of characters; a
 unit's object is a kept global (`Admit.globals`); an object no unit
 defines has the declared type of one of its declarations, compatible

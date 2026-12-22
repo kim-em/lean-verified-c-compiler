@@ -227,7 +227,18 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
       simp only [FAct.instr, ev p (fun u hu => by simp [instrUses, hu]), ev q (fun u hu => by simp [instrUses, hu]),
         ev st (fun u hu => by simp [instrUses, hu]), hv, hw, hz, Option.bind_eq_bind, Option.bind_some, h0,
         ↓reduceIte]; rfl
-  | call | vload | vstore | aload | astore | armw | afence | vaStart | vaEnd => simp [FAct.instr] at h
+  | call | vload | vstore | aload | astore | armw | afence => simp [FAct.instr] at h
+  | vaStart p =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨⟨gp, fp, o⟩, hva, r, hr, v, hv, hw, m₁, hm, rfl, rfl⟩ := h
+    refine ⟨e₂, ?_, by simpa [instrDef] using hA⟩
+    simp only [FAct.instr, ev p (fun u hu => by simpa [instrUses] using hu), hv, hva, hr, hw, ↓reduceIte,
+      Option.bind_eq_bind, Option.bind_some, hm]; rfl
+  | vaEnd p =>
+    simp only [FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨e₂, rfl, by simpa [instrDef] using hA⟩
   | farith x op p q =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
@@ -655,7 +666,8 @@ theorem StkEq.topSome {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') {r : Op
 theorem dynSize_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S fa.temps e₂) {i : Cfg.Inst}
     (hS : ∀ v ∈ i.uses, v ∈ S) : ({ fa with temps := e₂ } : FAct).dynSize FL i = fa.dynSize FL i := by
   cases i with
-  | dynAlloc s n => simp only [Cfg.FAct.dynSize, eval_live hA (e := n) hS]; rfl
+  | dynAlloc s n dims =>
+    simp only [Cfg.FAct.dynSize, eval_live hA (e := n) fun v hv => hS v (List.mem_append_left _ hv)]; rfl
   | alloca x n => simp only [Cfg.FAct.dynSize, eval_live hA (e := n) hS]
   | _ => rfl
 
@@ -677,11 +689,11 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       exact ⟨_, .freeDyn h1 h2 h3 hm, .run ⟨t, rfl, hAg.mono fun _ => slot_liveAt rfl⟩ hk⟩
-  | @dynAlloc a sl n body term stk m v hs he hdom hfit =>
+  | @dynAlloc a sl n dims body term stk m v hs he hdom hfit =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
-      exact ⟨_, .dynAlloc hs ((eval_live hAg fun x hx => uses_liveAt (i := .dynAlloc sl n) hx).trans he) hdom hfit,
+      exact ⟨_, .dynAlloc hs ((eval_live hAg fun x hx => uses_liveAt (i := .dynAlloc sl n dims) (List.mem_append_left _ hx)).trans he) hdom hfit,
         .run ⟨t, rfl, hAg.mono fun _ => slot_liveAt rfl⟩ hk⟩
   | @alloca a x n body term stk m v he hdom hfit =>
     cases hS with

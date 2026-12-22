@@ -19,3 +19,5 @@ Main.Theorems VerifiedCC.Main.compile_safe VerifiedCC.Main.SafeStatement
 Main.Theorems VerifiedCC.Main.compile_total VerifiedCC.Main.TotalIntakeStatement
 Main.Theorems VerifiedCC.Main.compile_total_wt VerifiedCC.Main.TotalWTStatement
 Main.Hardening VerifiedCC.Main.compile_stackFrontier VerifiedCC.Main.StackFrontierStatement
+Main.ToImage VerifiedCC.Main.compile_toImage VerifiedCC.Main.ToImageStatement
+Main.ToImageFrom VerifiedCC.Main.compile_toImageFrom VerifiedCC.Main.ToImageFromStatement
