@@ -20,14 +20,17 @@ concrete links (#1260). Fixtures:
   it (of one or of two that do), and no contract when no unit does;
 * `LibFits`, decided: an opaque `FILE` at another index (accepted), and
   refusals: `stdout` defined, unused (no symbol), `const`, `volatile`,
-  `restrict`, `_Thread_local`, of another type, a function named
-  `stdout` in another unit beside the accepted object, and no `struct
-  _IO_FILE` (each one condition changed); an incompatible completed
+  `restrict`, `_Thread_local`, of another type, and a function named
+  `stdout` in another unit beside the accepted object (each one
+  condition changed); no `struct _IO_FILE` (no home, its absence
+  asserted, and so no compatible declaration either); an incompatible completed
   `struct _IO_FILE` in either link order, in a unit declaring both
   `fputs` and `stdout`, only `stdout`, or only `fputs`;
 * `ArgTysAgree`: a stream argument of a unit's own completed `struct
-  _IO_FILE *` (refused) and of an opaque one (accepted), on call sites
-  (a world in which the first passes `LibFits` waits on #1283);
+  _IO_FILE *` and a first argument of another type (refused) and of an
+  opaque one (accepted), on synthetic call sites (the indirect call
+  through a non-prototype pointer, in a world that passes `LibFits`, is
+  not constructed);
 * `ConvTy` and `PrintfOK`: same-width and signedness mismatches, the
   character pointers `%s` accepts and the volatile one it refuses, the
   `INT_MAX` bound of the rendering exactly at and just above it
@@ -144,6 +147,13 @@ example (syms : String → Nat) :
 example (syms : String → Nat) :
     (LibFn.fputs.contract? wF (link [uNone, uFile]) syms).map (·.type) = some (some (1, fputsAt 1)) := by
   simp [LibFn.contract?, wF, rebase_second]
+-- With two units that host it, the installed type is the first's, in either order.
+example (syms : String → Nat) :
+    (LibFn.fputs.contract? wF (link [uFile, uFile0]) syms).map (·.type) = some (some (0, fputsAt 1)) := by
+  simp [LibFn.contract?, wF, rebase_first]
+example (syms : String → Nat) :
+    (LibFn.fputs.contract? wF (link [uFile0, uFile]) syms).map (·.type) = some (some (0, fputsAt 0)) := by
+  simp [LibFn.contract?, wF, rebase_first']
 -- The installed contract is `Libc.fputs` at `stdout`'s address.
 example (syms : String → Nat) :
     LibFn.fputs.contract? wF (link [uFile]) syms = some { Libc.fputs (syms "stdout") with type := some (0, fputsAt 1) } := by
@@ -244,6 +254,13 @@ example (act : Act) (m : Mem) : ¬ ArgTysAgree (link [uFile]) .fputs (callSite 0
   intro h
   obtain ⟨a, ha, -⟩ := h _ rfl 1 _ rfl
   simp [callSite] at ha
+-- A first argument of another type (`int *`), with a valid stream: refused.
+example (act : Act) (m : Mem) : ¬ ArgTysAgree (link [uFile]) .fputs (callSite 0 act m [.pointer intT, (fileP 1).ty]) := by
+  intro h
+  obtain ⟨a, ha, hc⟩ := h _ rfl 0 _ rfl
+  simp only [callSite, List.getElem?_cons_zero, Option.some.injEq] at ha
+  subst ha
+  revert hc; dsimp only [callSite]; decide
 -- A stream argument of another pointer type (`int *`): refused.
 example (act : Act) (m : Mem) : ¬ ArgTysAgree (link [uFile]) .fputs (callSite 0 act m [ccharP.ty, .pointer intT]) := by
   intro h
@@ -373,7 +390,7 @@ end Printf
 -- `printf`'s clause is `PrintfOK`; `fputs`'s asks `ArgTysAgree` and the string's volatility.
 example (W : World) (S : C.Linked) (syms : String → Nat) (cs : CallSite) :
     LibFn.printf.callClause W S syms cs ↔ PrintfOK S cs := Iff.rfl
-example (W : World) (S : C.Linked) (syms : String → Nat) (act : Act) (m : Mem) :
+example (W : World) (syms : String → Nat) (act : Act) (m : Mem) :
     ¬ LibFn.fputs.callClause W (link [uFile]) syms (callSite 0 act m [ccharP.ty]) := fun h => by
   obtain ⟨a, ha, -⟩ := h.1 _ rfl 1 _ rfl
   simp [callSite] at ha
@@ -595,7 +612,7 @@ theorem named_s : (namedAt0 (memb 1) == some (false, true, some (0, some 1), [])
 example : ¬ blkU.VolBits 0 1 (fun _ => 255) := Block.not_volBits_of_noVolBitsB (by decide +kernel)
 
 /-- **Through `(const char *)&u.v` the empty string's terminator is a volatile object** (C17
-6.7.3p7, 5.1.2.3p6), judged by designation. -/
+6.7.3p7 (N1570's p6), 5.1.2.3p6), judged by designation. -/
 theorem volTouch_v : VolTouch XV (some (memb 0)) blkU 0 1 (fun _ => 255) := by
   obtain ⟨t, pk, loc, hn, hl, hloc, -⟩ := named_of named_v
   unfold VolTouch
@@ -628,7 +645,8 @@ theorem strNonVol_s : StrNonVol XV memV (.blk 0 0) (some (castM 1)) := by
 example : ¬ StrNonVol XV memV (.blk 1 0) none := fun h =>
   h _ _ _ _ strIn_t (Block.volBits_255 0 (Nat.le_refl 0) (by decide) (by decide +kernel))
 
-/-- A call of `fn` from unit 0 with the arguments `args` and their expressions `exprs`. -/
+/-- A synthetic call record of `fn` from unit 0 with the arguments `args` and their expressions
+`exprs`: the fields the volatility clauses read (its function and argument types are not `fn`'s). -/
 def site (fn : String) (exprs : List Ast.Expr) (args : List Val) : CallSite :=
   ⟨0, actV, fn, fputsAt 0, exprs, [ccharP.ty, ccharP.ty], args, memV, []⟩
 
@@ -675,9 +693,9 @@ theorem printf_s_vol_refused : ¬ PrintfOK LV (printfSite fmtE (castM 0)) := fun
   exact not_strNonVol_v this
 
 -- and with `(const char *)&u.v` as the format's expression and `(const char *)&u.s` as the
--- string's, the call is accepted: neither check reads the other's expression. (A synthetic
--- pairing: the format's value points to block 2, which `&u.v` does not designate, so the format is
--- judged by its bytes; it tells the format's lookup, `exprs[0]`, from the string's, `exprs[1]`.)
+-- string's, the call is accepted (a synthetic pairing: the format's value points to block 2, which
+-- `&u.v` does not designate, so the format is judged by its bytes). With the refusal above it pins
+-- the `%s` lookup, `exprs[1]`; the format's, `exprs[0]`, is pinned by the empty-format refusal below.
 theorem printf_ok_split : PrintfOK LV (printfSite (castM 0) (castM 1)) := by
   intro p vs ha
   simp only [printfSite, site, List.cons.injEq, Val.ptr.injEq] at ha
@@ -746,8 +764,9 @@ def blkUA : Block := { blkT 2 uaTy (fun _ => .int 0) with ty := tyUA }
 /-- **Pins today's behaviour; see #1296.** The empty string's terminator, read through
 `(const char *)ua.v`, is judged not volatile: `namedObj` gives the array member no qualifier of its
 own (it is on the elements), its volatile range `[(0, 2)]` needs the block's bits too
-(`Block.VolBits`), and `s` covers the bytes, so the union's bytes have none. C17 6.7.3p7 arguably
-makes the access undefined; the semantics is more defined there, a row #1296 adds. -/
+(`Block.VolBits`), and `s` covers the bytes, so the union's bytes have none. C17 6.7.3p7
+(N1570's p6) arguably makes the access undefined; the semantics is more defined there, a row #1296
+adds. -/
 theorem volTouch_array_member_today : ¬ VolTouch XVA (some membA) blkUA 0 1 (fun _ => 255) := by
   have hvb : ¬ blkUA.VolBits 0 1 (fun _ => 255) := Block.not_volBits_of_noVolBitsB (by decide +kernel)
   have hn : ((namedObj XVA membA).map fun x =>

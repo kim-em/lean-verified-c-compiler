@@ -319,9 +319,9 @@ example : (Libc.putcharS 200).allowed .c17 [] [.mk 32 65] [] viewAB viewAB
   ⟨65, rfl, 65, _, rfl, fun op hop => by simp at hop; rcases hop with rfl | rfl <;> simp [StdoutRange],
     Or.inl ⟨by decide, by decide⟩⟩
 
-/-- `stdout`'s value 0x1000 at 200 (little-endian), `"hi"` at 104. -/
+/-- `stdout`'s value 0x1000 at 200 (little-endian), a byte of other storage at 208, `"hi"` at 104. -/
 def viewOut : SharedView := viewOf (fun B => B = blkB) fun x =>
-  if x = 201 then some 0x10 else if 200 ≤ x ∧ x < 208 then some 0 else bytesAB x
+  if x = 201 then some 0x10 else if 200 ≤ x ∧ x < 208 then some 0 else if x = 208 then some 9 else bytesAB x
 
 -- `fputs` to `stdout`'s value passes `pre`'s stream check; with another stream it fails `pre`.
 example : (Libc.fputs 200).pre .c17 [] [.ptr { addr := some 104, blocks := [blkB] }, .ptr { addr := some 0x1000, blocks := [] }]
@@ -420,7 +420,9 @@ example (s : List (BitVec 8)) : ¬ StrAt viewCDE { addr := some 300, blocks := [
 
 /-- The format block at 0, of `n` bytes and a terminator; `"hi"` at 10 (block `s`, 3 bytes); and
 `h i` at 20 (block `u`, 2 bytes) with a 0 at 22, outside it: an unterminated string; and block `t`
-(8 and 9, no bytes) ending where `s` starts. The fixtures' formats are shorter than 10 bytes, so the format's bytes do not reach `s`'s. -/
+(8 and 9, no bytes) ending where `s` starts. The byte just past the format's terminator, the one at
+13 just past `s`'s, and those of 200 to 208 read as 1, so a read refused there is refused by its
+address, not for having no byte. The fixtures' formats are shorter than 10 bytes, so the format's bytes do not reach `s`'s. -/
 def blkF (n : Nat) : ShBlock := { base := 0, size := n + 1, kind := .object true .unit }
 def blkS : ShBlock := { base := 10, size := 3, kind := .object true .unit }
 def blkU : ShBlock := { base := 20, size := 2, kind := .object true .unit }
@@ -429,6 +431,7 @@ def blkT8 : ShBlock := { base := 8, size := 2, kind := .object true .unit }
 
 def bytesP (fmt : List (BitVec 8)) (x : Nat) : Option (BitVec 8) :=
   if x < fmt.length then fmt[x]? else if x = fmt.length then some 0
+  else if x = fmt.length + 1 ∨ x = 13 ∨ (200 ≤ x ∧ x ≤ 208) then some 1
   else if x = 10 ∨ x = 20 then some (Fmt.b 'h') else if x = 11 ∨ x = 21 then some (Fmt.b 'i')
   else if x = 12 ∨ x = 22 then some 0 else none
 
@@ -792,6 +795,15 @@ example : ¬ (Libc.fputs 200).allowed .c17 [] [.mk 64 104, .mk 64 0x1000] hist2 
   rw [fputs_allowed_iff]
   rintro ⟨-, -, h⟩
   revert h; decide
+-- After `h`: a step writing `i` is accepted; `EOF` with `h` written again is refused (it would
+-- fit were the earlier output dropped).
+example : (Libc.fputs 200).allowed .c17 [] [.mk 64 104, .mk 64 0x1000] [.envStep [.output 1 (Fmt.b 'h')]] viewOut viewOut
+    (.envStep [.output 1 (Fmt.b 'i')]) :=
+  (fputs_allowed_iff _ _).2 ⟨outOps_of (by simp), by simp [outs], by decide⟩
+example : ¬ (Libc.fputs 200).allowed .c17 [] [.mk 64 104, .mk 64 0x1000] [.envStep [.output 1 (Fmt.b 'h')]] viewOut viewOut
+    (.extRet (some (.mk 32 eof)) [.output 1 (Fmt.b 'h')]) := by
+  rw [fputs_allowed_iff]
+  rintro ⟨-, ⟨h, -⟩ | ⟨h, -⟩⟩ <;> revert h <;> decide
 
 /-- A stream value other than `stdout`'s fails `WordAt` at a byte where it differs. -/
 theorem not_word (x : BitVec 64) (i : Nat) (hi : i < 8) (h : viewOut.byte (200 + i) (x.extractLsb' (8 * i) 8) → False) :
@@ -918,8 +930,8 @@ example (L : Linked) (E : EnvSpec) (hE : E.contract "puts" = Libc.puts none) (lo
   simp only [ContractOK, hE, Event.erase] at hok
   obtain ⟨_, -, s, -, -, hne, -⟩ := hok
   exact hne rfl
--- With an output too, the same read is allowed: the handoff view holds the string, so the read-only
--- response above is refused for having no output alone.
+-- With the first output too, at an empty history, the same read is allowed: the handoff view holds
+-- the string, so the read-only response above is refused for having no output alone.
 example (L : Linked) (E : EnvSpec) (hE : E.contract "puts" = Libc.puts none) (log : List Event)
     (rt : LeanCFrontend.Ast.QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) :
     ContractOK L E log memHi (.pending "puts" putsArgs [] rt e c k a :: stk)
@@ -932,7 +944,7 @@ example (L : Linked) (E : EnvSpec) (hE : E.contract "puts" = Libc.puts none) (lo
   · exact Or.inr ⟨104, _, rfl, Or.inl ⟨by decide, by decide⟩⟩
   · exact Or.inl ⟨_, rfl⟩
 -- The same response reading a byte that disagrees with memory (`x`) is no violation, and its
--- operations have no result: the semantics has no step for it.
+-- operations have no result (`EnvOps`), which the semantics' environment steps need.
 example (L : Linked) (E : EnvSpec) (log hist : List Event)
     (rt : LeanCFrontend.Ast.QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) :
     ¬ EnvViolation L E log (.pending "puts" putsArgs hist rt e c k a :: stk) memHi (.envStep [.read 104 (Fmt.b 'x')]) ∧

@@ -53,7 +53,8 @@ theorem env_object_index :
   refine ⟨h0, ?_, by decide, by decide, by decide⟩
   show (if 0 < LEnv.syms.length then (LEnv.syms[0]?).map (symBlock LEnv 0)
     else (LEnv.strs[0 - LEnv.syms.length]?).map (strBlk LEnv)) = _
-  rw [if_pos (by decide), h0]
+  have hl : 0 < LEnv.syms.length := by decide
+  simp only [hl, ↓reduceIte, h0]
   rfl
 
 theorem env_object_block :
@@ -153,8 +154,8 @@ theorem env_two_decls_admitted : StartupClass (LTwo 8 4) := startupClass_of_chec
 theorem env_two_decls_same_admitted : StartupClass (LTwo 4 4) := startupClass_of_check (by decide)
 
 /-- A complete first declaration followed by one that asks for more alignment (a plain one, then
-`_Alignas(8)`) is refused: the block, aligned as the first asks, need not meet the second's
-alignment. -/
+`_Alignas(8)`) is refused: the block's recorded alignment is the first declaration's (4), and the
+second's (8) must divide it. -/
 theorem env_two_decls_more_aligned_refused : ¬ StartupClass (LTwo 4 8) := fun h => by
   obtain ⟨-, d, hd, n, -, -, -, -, -, hall⟩ := h.1 ⟨none, "counter"⟩ (by decide) (by decide) (by decide)
   have he : ((LTwo 4 8).objDecls ⟨none, "counter"⟩).head? = some (0, envAl 4) := rfl

@@ -7886,8 +7886,10 @@ if ! (cd "$root" && lake --no-build build StdioRenderFixtureTests > "$out/stdio-
   fail "libc: StdioRenderFixtureTests is not built on the current fixtures (lake --no-build build StdioRenderFixtureTests fails); run lake build"
 elif ! gcc -std=c17 -dM -E -x c -include stdio.h /dev/null > "$out/stdio-render-macros.txt" 2> "$out/stdio-render-glibc.log"; then
   fail "libc: cannot preprocess <stdio.h> with gcc to tell its C library: $(tail -2 "$out/stdio-render-glibc.log" | tr '\n' ' ')"
-elif ! grep -q '^#define __GLIBC__ ' "$out/stdio-render-macros.txt"; then
+elif { grep -q '^#define __GLIBC__ ' "$out/stdio-render-macros.txt"; grc=$?; [ "$grc" -eq 1 ]; }; then
   echo "SKIP libc: printf's rendering against glibc: this host's gcc builds against a C library that is not glibc (its <stdio.h> defines no __GLIBC__), so its output is not glibc's reference"
+elif [ "$grc" -ne 0 ]; then
+  fail "libc: cannot read gcc's <stdio.h> macros to tell its C library (grep exit $grc)"
 elif ! printf '#include <stdio.h>\n#include <gnu/libc-version.h>\nint main(void) { return puts(gnu_get_libc_version()) < 0; }\n' > "$out/stdio-render-glibc.c" \
      || ! gcc -std=c17 -o "$out/stdio-render-glibc" "$out/stdio-render-glibc.c" > "$out/stdio-render-glibc.log" 2>&1 \
      || ! "$out/stdio-render-glibc" > "$out/stdio-render-glibc.out" 2>> "$out/stdio-render-glibc.log" \
