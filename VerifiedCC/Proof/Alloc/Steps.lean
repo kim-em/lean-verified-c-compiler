@@ -55,13 +55,14 @@ theorem sr_call {a' a : Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term
     {term' : Mx.Term} {ret : Option (Bits × Bool × Option VReg)} {stk' stk : List Frame} {m : FMem}
     (hrun : RunRel S a' code' term' a (i :: is) term) (hstk : StkRel S stk' stk)
     (hdefs : i.defs = (ret.bind (·.2.2)).toList) (hcopy : i.copy = none)
-    {u : Nat} {fn : Func} {fr : Bridge.FrameLayout} {b : Block} (hb : fn.block fn.entry = some b) (ρ' : Regs) :
+    {u : Nat} {fn : Func} {fr : Bridge.FrameLayout} {b : Block} (hb : fn.block fn.entry = some b) (ρ' : Regs) (n : Nat) :
     SR S (.run (enter u (renF S fn) fr (frameBase a'.sp) 0 ρ' a'.heap) (b.rename (S fn)).body (b.rename (S fn)).term
-        (.internal a' (ret.map fun p => (p.1, p.2.1, p.2.2.map (S a.fn))) (is.map (Mx.Instr.rename (S a.fn))) term' :: stk') m)
+        (.internal { a' with vaOut := n } (ret.map fun p => (p.1, p.2.1, p.2.2.map (S a.fn))) (is.map (Mx.Instr.rename (S a.fn))) term' :: stk') m)
       (.run (enter u fn fr (frameBase a.sp) 0 (fun v => ρ' (S fn v)) a.heap) b.body b.term
-        (.internal a ret is term :: stk) m) := by
-  refine .run ⟨Same.ofFn rfl rfl (by simp [enter, hrun.same.sp]) rfl rfl (by simp [enter, hrun.same.heap]), rfl,
-    ⟨fn.entry, b, [], hb, rfl, rfl⟩, rfl, rfl, fun v _ => rfl⟩ (.cons (.internal (susp_call hrun hdefs hcopy)) hstk)
+        (.internal { a with vaOut := n } ret is term :: stk) m) := by
+  refine .run ⟨Same.ofFn rfl rfl (by simp [enter, hrun.same.sp]) rfl rfl (by simp [enter, hrun.same.heap]) rfl, rfl,
+    ⟨fn.entry, b, [], hb, rfl, rfl⟩, rfl, rfl, fun v _ => rfl⟩
+    (.cons (.internal (susp_call (hrun.withVa n) hdefs hcopy)) hstk)
 
 /-- The related states at a call to a function outside the units. -/
 theorem sr_ext {a' a : Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {code' : List Mx.Instr}
@@ -118,7 +119,8 @@ theorem runRel_resume {c' c : Act} {ret' ret : Option (Bits × Bool × Option VR
     (hr : ∀ x ∈ liveBefore c.fn (liveIn c.fn) is t, ρ' (S c.fn x) = ρ x) :
     RunRel S { c' with regs := ρ', heap := h' } is' t' { c with regs := ρ, heap := h } is t := by
   obtain ⟨l, b, pre, i, hb, hbody, hterm, _, _⟩ := hs.pos
-  exact ⟨⟨hs.same.unit, hs.same.base, hs.same.frame, hs.same.outSP, hh, hs.same.slots, hs.same.sig⟩, hs.fn,
+  exact ⟨⟨hs.same.unit, hs.same.base, hs.same.frame, hs.same.outSP, hh, hs.same.slots, hs.same.sig, hs.same.va,
+    hs.same.vaOut⟩, hs.fn,
     ⟨l, b, pre ++ [i], hb, by simp [hbody], hterm⟩, hs.ecode, hs.eterm, hr⟩
 
 /-- The value returned by the renamed callee is the original's. -/
