@@ -1123,6 +1123,112 @@ theorem commEnv_at (hl : (units.map (·.2)).mapM lower = .ok lcs) (hos : OneStro
 
 end CommEnvAt
 
+/-! ### A common `srcAt` keeps resolves to the commons' storage -/
+
+section KeptCommon
+variable {units : List (Opts × Ast.Program)} {foreign : List Target.Link.Component}
+
+theorem mem_shadowed_of {u0 u2 : Nat} {P0 P2 : Ast.Program} (hP0 : (units.map (·.2))[u0]? = some P0)
+    (hP2 : (units.map (·.2))[u2]? = some P2) {g0 g2 : GlobalVar} (hg0 : g0 ∈ P0.globals.toList)
+    (hc0 : g0.isCommonDef = true) (hg2 : g2 ∈ P2.globals.toList) (hn : g2.symbol = g0.symbol)
+    (hlk : g2.linkage = .external) (hst : g2.status ≠ .declaration) (hc2 : g2.isCommonDef = false) :
+    g0.symbol ∈ (Main.srcOf Target.x86_64_linux units).shadowedCommons := by
+  unfold C.Linked.shadowedCommons
+  refine List.mem_eraseDups.2 (List.mem_filter.2 ⟨?_, ?_⟩)
+  · exact List.mem_flatMap.2 ⟨P0, List.mem_of_getElem? hP0,
+      List.mem_map.2 ⟨g0, List.mem_filter.2 ⟨hg0, hc0⟩, rfl⟩⟩
+  · refine List.any_eq_true.2 ⟨P2, List.mem_of_getElem? hP2, ?_⟩
+    rw [Array.any_eq_true']
+    refine ⟨g2, Array.mem_toList_iff.1 hg2, ?_⟩
+    have h3 : (g2.status != .declaration) = true := by
+      revert hst; cases g2.status <;> intro h <;> first | rfl | exact absurd rfl h
+    simp [hn, hlk, hc2, h3] <;> rfl
+
+/-- **A common `srcAt` keeps resolves to the commons' storage**: a common
+definition that `srcAt` defines, neither shadowed by a strong definition
+of ours nor overridden by a foreign one, under `OneStrong` and the
+resolved source's well-formedness (`WF.oneKind`: no function of the
+name). -/
+theorem commonStorage_at (hos : OneStrong units foreign) (hwf : (Main.srcAt Target.x86_64_linux units foreign).WF)
+    {s : C.Sym} {x : Nat × GlobalVar} (hx : x ∈ (Main.srcAt Target.x86_64_linux units foreign).objDefs s)
+    (hc : x.2.isCommonDef = true) :
+    ∃ sz al, Target.Link.expectedResolution (Main.inputContributions units foreign) x.2.symbol =
+      some (.commonStorage sz al) := by
+  have hS := linkRw_srcAt units foreign
+  obtain ⟨hx, hst⟩ := C.Linked.mem_objDefs hx
+  obtain ⟨u, g'⟩ := x
+  obtain ⟨P, g, hP, hg, rfl, hs⟩ := hS.objDecls_inv hx
+  dsimp only at hc hst ⊢
+  have hρ : srcAtRw units foreign g = g := by
+    rcases hS.rw.keep g with e | ⟨-, hd, -⟩
+    · exact e
+    · exact absurd hd (tentative_of_commonDef hc)
+  rw [hρ] at hc hst hx ⊢
+  have hlk := ext_of_commonDef hc
+  have hsym : C.symOf u g.symbol g.linkage = ⟨none, g.symbol⟩ := by simp [C.symOf, hlk]
+  have hns : g.symbol ∉ (Main.srcOf Target.x86_64_linux units).shadowedCommons := by
+    intro h
+    have e : srcAtRw units foreign g = _ := congrArg (C.rewriteCommon (Main.overriddenCommons units foreign))
+      (rewriteCommon_of_mem hc h)
+    have := (entryRw_rewriteCommon (Main.overriddenCommons units foreign)).status_decl
+      (g := { g with status := .declaration, common := false }) rfl
+    rw [← e, hρ] at this
+    exact hst (congrArg GlobalVar.status this)
+  have hno : g.symbol ∉ Main.overriddenCommons units foreign := fun h => by
+    have := srcAtRw_decl (units := units) (foreign := foreign) hc h
+    rw [hρ] at this; exact hst this
+  obtain ⟨o0, hP0⟩ := get_units hP
+  obtain ⟨xid0, -, hm0⟩ := mem_contrib_glob (foreign := foreign) hP0 hg hlk hst
+  obtain ⟨sz, a, hca⟩ := globContrib_common (P := P) hc
+  have hm0f : (xid0, globContrib P g) ∈ (Main.inputContributions units foreign).filter (·.2.name == g.symbol) :=
+    List.mem_filter.2 ⟨hm0, by simp [globContrib]⟩
+  unfold Target.Link.expectedResolution
+  simp only
+  rw [strong_filter]
+  split
+  · next d c' h =>
+    exfalso
+    have hm : (d, c') ∈ (Main.inputContributions units foreign).filter
+        fun x => x.2.name == g.symbol && x.2.form == .strong := by rw [h]; exact List.mem_singleton_self _
+    obtain ⟨hm, hp⟩ := List.mem_filter.1 hm
+    simp only [Bool.and_eq_true, beq_iff_eq] at hp
+    rcases contrib_inv hm with ⟨hlt, hsrc⟩ | ⟨hge, -⟩
+    · obtain ⟨o2, P2, hu2, h2⟩ := source_strong hsrc hp.2
+      have hP2 : (units.map (·.2))[d.comp]? = some P2 := by simp [List.getElem?_map, hu2]
+      rcases h2 with ⟨g2, hg2, hlk2, hst2, hc2, hn2⟩ | ⟨f, hf, hlkf, -, hnf⟩
+      · exact hns (mem_shadowed_of hP hP2 hg hc hg2 (hn2.trans hp.1) hlk2 hst2 hc2)
+      · have hs' := hS.mem_syms_glob hP hg (kept_of_def hst)
+        rw [hsym] at hs'
+        have h1 := hS.mem_objDecls hP hg
+        have h2 := hS.mem_funDecls hP2 hf
+        rw [hsym] at h1
+        have : C.symOf d.comp f.symbol f.linkage = ⟨none, g.symbol⟩ := by
+          simp [C.symOf, hlkf, hnf, hp.1]
+        rw [this] at h2
+        rcases hwf.oneKind _ hs' with h0 | h0
+        · rw [h0] at h1; cases h1
+        · rw [h0] at h2; cases h2
+    · have hr : Target.Link.expectedResolution (Main.inputContributions units foreign) g.symbol = some (.regular d) := by
+        unfold Target.Link.expectedResolution; simp only; rw [strong_filter, h]
+      exact hno (mem_overridden.2 ⟨mem_commonNames hP hg hc, by rw [hr]; simpa using hge⟩)
+  · next a1 a2 rest h =>
+    exfalso
+    have := hos g.symbol
+    rw [h] at this
+    simp at this
+  · split
+    · next hrq =>
+      exfalso
+      have : (sz, a) ∈ Target.Link.commonRequests ((Main.inputContributions units foreign).filter (·.2.name == g.symbol)) := by
+        unfold Target.Link.commonRequests
+        refine List.mem_filterMap.2 ⟨_, hm0f, ?_⟩
+        dsimp only
+        rw [hca]
+      rw [hrq] at this; cases this
+    · exact ⟨_, _, rfl⟩
+
+end KeptCommon
+
 /-! ### Without foreign components: `srcJ` -/
 
 section Nil
