@@ -97,7 +97,7 @@
   ]
  },
  "bench/run.py": {
-  "digest": "2e5f861b495f8aef221e5b3ead76d6c5fe8517244946619eb20a1aa504d0c112",
+  "digest": "4bb77bdd195c7c5d7dabceaf8d53de32eb72ed1052684f1263404ead744e6b02",
   "none": [
    "# bench/run.py: build and run the benchmark suite with one compiler and one",
    "# file. Run it through bench/run.sh (which runs Python with -I). The",
@@ -127,10 +127,8 @@
    "# Target mode: CoreMark under its run rules (README.md \"Run Rules\"): the",
    "EMB_HARNESS = [(\"repo\", \"bench/embench/harness.c\")]",
    "# this repository's own sources, docs/TRACKER.md): no manifest record",
-   "WORKLOADS = [\ndict(name=\"coremark\", suite=\"CoreMark\", record=\"coremark\",\nsrcs=CM_SRCS, incs=CM_INCS, defs=[\"-DPERFORMANCE_RUN=1\"],\nflags_str=True, libs=[\"-lrt\"],\nargs=[\"0x0\", \"0x0\", \"0x66\", str(CM_ITERATIONS), \"7\", \"1\", \"2000\"],\ncheck=dict(CM_CHECK, value=CM_CRCFINAL),\nvalidate=dict(defs=[\"-DVALIDATION_RUN=1\"],\nargs=[\"0x3415\", \"0x3415\", \"0x66\", \"2000\", \"7\", \"1\", \"2000\"],\ncheck=CM_CHECK)),\ndict(name=\"embench-md5sum\", suite=\"Embench-IoT\", record=\"embench-iot\",\nsrcs=[(\"cache\", f\"{EMB}/md5sum/md5.c\")] + EMB_HARNESS, incs=EMB_INCS,\ndefs=[\"-DGLOBAL_SCALE_FACTOR=3000\"], args=[],\ncheck=dict(require=[r\"(?m)^embench: verified \"], value=r\"(?m)^(embench: .*)$\")),\ndict(name=\"embench-tarfind\", suite=\"Embench-IoT\", record=\"embench-iot\",\nsrcs=[(\"cache\", f\"{EMB}/tarfind/tarfind.c\")] + EMB_HARNESS, incs=EMB_INCS,\ndefs=[\"-DGLOBAL_SCALE_FACTOR=3000\"], args=[],\ncheck=dict(require=[r\"(?m)^embench: verified \"], value=r\"(?m)^(embench: .*)$\")),\ndict(name=\"embench-depthconv\", suite=\"Embench-IoT\", record=\"embench-iot\",\nsrcs=[(\"cache\", f\"{EMB}/depthconv/depthconv.c\")] + EMB_HARNESS, incs=EMB_INCS,\ndefs=[\"-DGLOBAL_SCALE_FACTOR=500\"], args=[],\ncheck=dict(require=[r\"(?m)^embench: verified \"], value=r\"(?m)^(embench: .*)$\")),\ndict(name=\"bg-nbody\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/nbody/nbody.gcc\")], libs=[\"-lm\"],\nargs=[\"7000000\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"1000\"], file=f\"{BG_REF}/nbody-output.txt\")),\ndict(name=\"bg-fannkuchredux\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/fannkuchredux/fannkuchredux.gcc\")],\nargs=[\"10\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"7\"], file=f\"{BG_REF}/fannkuchredux-output.txt\")),\ndict(name=\"bg-spectralnorm\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/spectralnorm/spectralnorm.gcc-8.gcc\")], libs=[\"-lm\"],\nargs=[\"1800\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"100\"], file=f\"{BG_REF}/spectralnorm-output.txt\")),\ndict(name=\"bg-mandelbrot\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/mandelbrot/mandelbrot.gcc-8.gcc\")],\nargs=[\"2800\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"200\"], file=f\"{BG_REF}/mandelbrot-output.txt\")),\ndict(name=\"bg-fasta\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/fasta/fasta.gcc\")],\nargs=[\"2500000\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"1000\"], file=f\"{BG_REF}/fasta-output.txt\")),\ndict(name=\"bg-binarytrees\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/binarytrees/binarytrees.gcc\")], libs=[\"-lm\"],\nargs=[\"16\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"10\"], file=f\"{BG_REF}/binarytrees-output.txt\")),\ndict(name=\"sqlite-speedtest1\", suite=\"SQLite\", record=\"sqlite\",\nsrcs=[(\"cache\", f\"{SQ_AMALG}/sqlite3.c\"),\n(\"cache\", \"sqlite/unpacked/sqlite-src-3550000/test/speedtest1.c\")],\nincs=[(\"cache\", SQ_AMALG)], defs=SQ_DEFS, libs=[\"-lm\"],\nargs=[\"--verify\", \"--memdb\", \"--size\", \"25\"],\ncheck=dict(require=[r\"(?m)^\\s+TOTAL\\.+\"],\nvalue=r\"(?m)^Verification Hash: (.*\\S)\\s*$\")),\ndict(name=\"lua-tables\", suite=\"Lua\", record=\"lua\", **LUA,\nargs=[(\"repo\", \"bench/lua/tables.lua\"), \"4\"], check=dict(value=\"sha256\")),\ndict(name=\"lua-objects\", suite=\"Lua\", record=\"lua\", **LUA,\nargs=[(\"repo\", \"bench/lua/objects.lua\"), \"2\"], check=dict(value=\"sha256\")),\n# fib(0) to fib(38), one per line: the last is fib(38) = 39088169.\ndict(name=\"fib\", suite=\"Classics\", record=\"repo\", targets=False,\nsrcs=[(\"repo\", f\"{CLASSICS}/fib.c\")], defs=[\"-DFIB_MAX=38\"], args=[],\ncheck=dict(require=[r\"\\A0\\n1\\n1\\n2\\n3\\n5\\n\", r\"\\n24157817\\n39088169\\n\\Z\"],\nvalue=\"sha256\")),\n# 27 discs: 2^27 - 1 = 134217727 moves, then the checksum of the moves.\ndict(name=\"hanoi\", suite=\"Classics\", record=\"repo\", targets=False,\nsrcs=[(\"repo\", f\"{CLASSICS}/hanoi.c\")], defs=[\"-DDISCS=27\"], args=[],\ncheck=dict(require=[r\"\\A134217727 [0-9]+\\n\\Z\"], value=\"sha256\")),\n]",
    "\"\"\"Whether workload NAME is in the suite the PLAN's targets are over\n(PLAN.md, *Testing* item 9: CoreMark, Embench-IoT, Benchmarks Game,\nSQLite, Lua). A workload with targets=False (the classics) is measured\nand reported like any other, but takes no part in the targets' geometric\nmeans, worst ratio or exclusions (docs/BENCHMARKS.md, *Targets*). A\nname this table does not have counts as in the suite, so that it is\nnever left out of a summary unnoticed.\"\"\"",
    "\"\"\"{workload: {args, build_id}} of a target-mode run of the full suite.\ncompare.py --targets checks results files against this.\"\"\"",
-   "REPO_INPUTS = [\"bench/embench/harness.c\", \"bench/embench/support.h\",\n\"bench/lua/objects.lua\", \"bench/lua/tables.lua\",\nf\"{CLASSICS}/fib.c\", f\"{CLASSICS}/hanoi.c\"]",
    "return os.path.abspath(os.environ.get(\"BENCH_MANIFEST\", os.path.join(REPO, \"tests\", \"MANIFEST\")))",
    "\"\"\"Run bench/fetch.sh --verify-only --kind=bench on exactly these\nmanifest records; its diagnostics go to stderr. True if all verify.\"\"\"",
    "\"\"\"The manifest records owning the cached files that the compiler\nargument --compile-input=ARG names; raises InputRefused for an input\nthe rules below refuse. An argument that is not an option names one\npath, from the caller's directory only: compile_input_arg passes it to\nthe compiler absolute, so the build directory plays no part. It is\nnever split at \"=\": a filename may contain one. Only an option\n(starting with \"-\") with a \"=\" is read as OPTION=VALUE, and VALUE is\nread as a path from the caller's directory and from the build\ndirectory bdir, where the compiler runs and the value is passed\nunchanged; bdir must exist when this runs (main creates it first), or\na bdir-relative VALUE would be skipped as missing.\n\nEach candidate is checked as named (joined to its base, nothing\nresolved) and, for the argument the compiler receives, as resolved by\ncompile_input_arg; under every name the kernel passes through when it\nopens it (kernel_names) and the path it ends at. Two conservative\nrules (twenty-fourth review), no attempt at resolution:\n- a name inside the bench cache (below $BENCH_CACHE) that is a\nsymlink is refused: fetch.sh never creates one (archives hold no\nsymlinks, and record directories must be real directories), so a\nfile reached through one is not a verified file;\n- a name inside the resolved target of a manifest record directory\nthat is a symlink is refused (fetch.sh refuses such a record too).\nOnly manifest record names count: another symlink below the cache\n(e.g. $BENCH_CACHE/results) confers no ownership.\nOtherwise a name or end inside the cache belongs to the record named\nby its first component below the cache (fetch.sh keeps record R in\n$BENCH_CACHE/R) and must verify like any other used record; one the\nmanifest does not have (e.g. build/) is refused by fetch.sh, so a\nfile in the cache that is not a listed, verified file of a record is\nnever compiled. Paths outside the cache (fixture overrides,\nrepository files) need no cache at all.\"\"\"",
@@ -151,8 +149,17 @@
    "print(f\"run.sh: {e}\", file=sys.stderr)",
    "print(\"run.sh: benchmark inputs missing or corrupt, or a used record is not \"\nf\"kind: bench (records {', '.join(records)}); run bench/fetch.sh\", file=sys.stderr)",
    "print(f\"run.sh: cannot run {a.cc}: {e}\", file=sys.stderr)",
-   "results = dict(\nschema=SCHEMA, tag=a.tag,\ndate=datetime.datetime.now(datetime.timezone.utc).strftime(\"%Y-%m-%dT%H:%M:%SZ\"),\ncc=a.cc, cc_argv=b.cc, cc_resolved=b.cc[0], cc_version=ver[0] if ver else \"unknown\",\ncflags=a.cflags, ldflags=b.ldflags,\nhost=host_info(a.cpu if a.cpu >= 0 else None),\nprotocol=dict(version=PROTOCOL_VERSION, mode=a.mode,\nmetric=\"wall-clock seconds of the whole process\", statistic=\"median\",\nreps=a.reps, warmup=a.warmup, size_only=a.size_only,\nworkloads=\"all\" if not (a.workloads or a.compile_time_only)\nelse [w[\"name\"] for w in sel],\ncompile_reps=a.compile_reps, compile_input=a.compile_input,\n# run.sh verified the inputs against this manifest\n# (BENCH_MANIFEST overrides it only in the tests).\nmanifest=os.environ.get(\"BENCH_MANIFEST\", \"tests/MANIFEST\"),\ninputs=input_fingerprints(),\nunset_env=list(UNSET_ENV),\ndoc=\"docs/BENCHMARKS.md\"),\nworkloads={}, failures={})",
-   "print(f\"warning: the host was not idle ({idle}); \"\n\"these numbers are not protocol-grade (docs/BENCHMARKS.md)\", file=sys.stderr)"
+   "print(f\"warning: the host was not idle ({idle}); \"\n\"these numbers are not protocol-grade (docs/BENCHMARKS.md)\", file=sys.stderr)",
+   "\"\"\"The REPO_INPUTS that workload W's build and run read, as far as this\ntable says, on which the tracker compares two results files\n(scripts/tracker/generate.py workload_repo_inputs): W's repository\nsources and arguments, the REPO_INPUTS in a repository include\ndirectory of W, the headers among them beside a repository source\n(which it can include as \"...\"), and the REPO_INPUTS beside a\nrepository argument (a Lua script may load its siblings).\"\"\"",
+   "\"\"\"Where the run comes from: the checkout's commit (None if REPO is not\nthe top of a git checkout), whether its tracked files had local changes, and,\nunder GitHub Actions, the workflow run's URL (else None). The tracker\nshows them beside the numbers (docs/TRACKER.md).\"\"\"",
+   "# time the loader, not the code (docs/BENCHMARKS.md, *Classics*).",
+   "# tracker row it is the build of (scripts/tracker/programs.toml). The",
+   "REPO_INPUTS = [\"bench/embench/harness.c\", \"bench/embench/support.h\",\n\"bench/lua/objects.lua\", \"bench/lua/tables.lua\",\nf\"{CLASSICS}/fib.c\", f\"{CLASSICS}/hanoi.c\", f\"{LIBS}/bench_lib.h\"] + \\\n[f\"{CLASSICS}/{c}.c\" for c in CLASSIC_WORKLOADS] + [f\"{LIBS}/{lib[0]}.c\" for lib in LIBRARIES]",
+   "WORKLOADS = [\ndict(name=\"coremark\", suite=\"CoreMark\", record=\"coremark\",\nsrcs=CM_SRCS, incs=CM_INCS, defs=[\"-DPERFORMANCE_RUN=1\"],\nflags_str=True, libs=[\"-lrt\"],\nargs=[\"0x0\", \"0x0\", \"0x66\", str(CM_ITERATIONS), \"7\", \"1\", \"2000\"],\ncheck=dict(CM_CHECK, value=CM_CRCFINAL),\nvalidate=dict(defs=[\"-DVALIDATION_RUN=1\"],\nargs=[\"0x3415\", \"0x3415\", \"0x66\", \"2000\", \"7\", \"1\", \"2000\"],\ncheck=CM_CHECK)),\ndict(name=\"embench-md5sum\", suite=\"Embench-IoT\", record=\"embench-iot\",\nsrcs=[(\"cache\", f\"{EMB}/md5sum/md5.c\")] + EMB_HARNESS, incs=EMB_INCS,\ndefs=[\"-DGLOBAL_SCALE_FACTOR=3000\"], args=[],\ncheck=dict(require=[r\"(?m)^embench: verified \"], value=r\"(?m)^(embench: .*)$\")),\ndict(name=\"embench-tarfind\", suite=\"Embench-IoT\", record=\"embench-iot\",\nsrcs=[(\"cache\", f\"{EMB}/tarfind/tarfind.c\")] + EMB_HARNESS, incs=EMB_INCS,\ndefs=[\"-DGLOBAL_SCALE_FACTOR=3000\"], args=[],\ncheck=dict(require=[r\"(?m)^embench: verified \"], value=r\"(?m)^(embench: .*)$\")),\ndict(name=\"embench-depthconv\", suite=\"Embench-IoT\", record=\"embench-iot\",\nsrcs=[(\"cache\", f\"{EMB}/depthconv/depthconv.c\")] + EMB_HARNESS, incs=EMB_INCS,\ndefs=[\"-DGLOBAL_SCALE_FACTOR=500\"], args=[],\ncheck=dict(require=[r\"(?m)^embench: verified \"], value=r\"(?m)^(embench: .*)$\")),\ndict(name=\"bg-nbody\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/nbody/nbody.gcc\")], libs=[\"-lm\"],\nargs=[\"7000000\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"1000\"], file=f\"{BG_REF}/nbody-output.txt\")),\ndict(name=\"bg-fannkuchredux\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/fannkuchredux/fannkuchredux.gcc\")],\nargs=[\"10\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"7\"], file=f\"{BG_REF}/fannkuchredux-output.txt\")),\ndict(name=\"bg-spectralnorm\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/spectralnorm/spectralnorm.gcc-8.gcc\")], libs=[\"-lm\"],\nargs=[\"1800\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"100\"], file=f\"{BG_REF}/spectralnorm-output.txt\")),\ndict(name=\"bg-mandelbrot\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/mandelbrot/mandelbrot.gcc-8.gcc\")],\nargs=[\"2800\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"200\"], file=f\"{BG_REF}/mandelbrot-output.txt\")),\ndict(name=\"bg-fasta\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/fasta/fasta.gcc\")],\nargs=[\"2500000\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"1000\"], file=f\"{BG_REF}/fasta-output.txt\")),\ndict(name=\"bg-binarytrees\", suite=\"Benchmarks Game\", record=\"benchmarksgame\",\nsrcs=[(\"cache\", f\"{BG}/binarytrees/binarytrees.gcc\")], libs=[\"-lm\"],\nargs=[\"16\"], check=dict(value=\"sha256\"),\nreference=dict(args=[\"10\"], file=f\"{BG_REF}/binarytrees-output.txt\")),\ndict(name=\"sqlite-speedtest1\", suite=\"SQLite\", record=\"sqlite\",\nsrcs=[(\"cache\", f\"{SQ_AMALG}/sqlite3.c\"),\n(\"cache\", \"sqlite/unpacked/sqlite-src-3550000/test/speedtest1.c\")],\nincs=[(\"cache\", SQ_AMALG)], defs=SQ_DEFS, libs=[\"-lm\"],\nargs=[\"--verify\", \"--memdb\", \"--size\", \"25\"],\ncheck=dict(require=[r\"(?m)^\\s+TOTAL\\.+\"],\nvalue=r\"(?m)^Verification Hash: (.*\\S)\\s*$\")),\ndict(name=\"lua-tables\", suite=\"Lua\", record=\"lua\", **LUA,\nargs=[(\"repo\", \"bench/lua/tables.lua\"), \"4\"], check=dict(value=\"sha256\")),\ndict(name=\"lua-objects\", suite=\"Lua\", record=\"lua\", **LUA,\nargs=[(\"repo\", \"bench/lua/objects.lua\"), \"2\"], check=dict(value=\"sha256\")),\n# fib(0) to fib(38), one per line: the last is fib(38) = 39088169.\ndict(name=\"fib\", suite=\"Classics\", record=\"repo\", targets=False,\nsrcs=[(\"repo\", f\"{CLASSICS}/fib.c\")], defs=[\"-DFIB_MAX=38\"], args=[],\ncheck=dict(require=[r\"\\A0\\n1\\n1\\n2\\n3\\n5\\n\", r\"\\n24157817\\n39088169\\n\\Z\"],\nvalue=\"sha256\")),\n# 27 discs: 2^27 - 1 = 134217727 moves, then the checksum of the moves.\ndict(name=\"hanoi\", suite=\"Classics\", record=\"repo\", targets=False,\nsrcs=[(\"repo\", f\"{CLASSICS}/hanoi.c\")], defs=[\"-DDISCS=27\"], args=[],\ncheck=dict(require=[r\"\\A134217727 [0-9]+\\n\\Z\"], value=\"sha256\")),\n] + [\n# The other classics lean-cc compiles whose run is more than process\n# start-up (CLASSIC_WORKLOADS): each as the tracker builds and runs it,\n# unchanged, its whole output checked (sha256).\ndict(name=name, suite=\"Classics\", record=\"repo\", targets=False,\nsrcs=[(\"repo\", f\"{CLASSICS}/{name}.c\")], args=[], check=dict(value=\"sha256\"))\nfor name in CLASSIC_WORKLOADS\n] + [\n# The library workloads (suite Libraries, docs/BENCHMARKS.md): one of\n# the tracker's library rows each, run through its driver in\n# bench/libs/ (ours), BENCH_PASSES passes over a 64 KiB buffer after\n# the known-answer checks. Not in the targets' suite.\ndict(name=name, suite=\"Libraries\", record=record, targets=False,\nsrcs=[(\"cache\", f\"{root}/{s}\") for s in srcs] + [(\"repo\", f\"{LIBS}/{name}.c\")],\nincs=[(\"cache\", root)], defs=[f\"-DBENCH_PASSES={passes}\"] + defs, args=[],\ncheck=dict(require=[LIB_OUTPUT], value=\"sha256\"))\nfor name, record, root, srcs, defs, passes in LIBRARIES\n]",
+   "ap.add_argument(\"--host-note\", metavar=\"TEXT\",\nhelp=\"what the host is, recorded as host.note (bench/run-all.sh: the shared \"\n\"development host, not the pinned machine); the tracker shows it\")",
+   "raise Failure(f\"source directory {d} holds headers or directories a quoted #include could read \"\nf\"that are not fingerprinted (bench/run.py REPO_INPUTS): {bad}\")",
+   "raise Failure(f\"{src} includes \\\"{n}\\\" ({rel}), which workload {w['name']} is not \"\nf\"compared on (bench/run.py compared_inputs)\")",
+   "results = dict(\nschema=SCHEMA, tag=a.tag,\ndate=datetime.datetime.now(datetime.timezone.utc).strftime(\"%Y-%m-%dT%H:%M:%SZ\"),\ncc=a.cc, cc_argv=b.cc, cc_resolved=b.cc[0], cc_version=ver[0] if ver else \"unknown\",\ncflags=a.cflags, ldflags=b.ldflags,\nhost=dict(host_info(a.cpu if a.cpu >= 0 else None), **({\"note\": a.host_note} if a.host_note else {})),\nsource=source_info(),\nprotocol=dict(version=PROTOCOL_VERSION, mode=a.mode,\nmetric=\"wall-clock seconds of the whole process\", statistic=\"median\",\nreps=a.reps, warmup=a.warmup, size_only=a.size_only,\nworkloads=\"all\" if not (a.workloads or a.compile_time_only)\nelse [w[\"name\"] for w in sel],\ncompile_reps=a.compile_reps, compile_input=a.compile_input,\n# run.sh verified the inputs against this manifest\n# (BENCH_MANIFEST overrides it only in the tests).\nmanifest=os.environ.get(\"BENCH_MANIFEST\", \"tests/MANIFEST\"),\ninputs=input_fingerprints(),\nunset_env=UNSET_ENV + RUN_UNSET_ENV + SEARCH_UNSET_ENV,\ndoc=\"docs/BENCHMARKS.md\"),\nworkloads={}, failures={})"
   ],
   "script:bench/fetch.sh": [
    "cmd = [os.path.join(REPO, \"bench\", \"fetch.sh\"), \"--verify-only\", \"--kind=bench\", \"--\", *records]"
@@ -482,7 +489,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "f2a544271e0b1415d5fa2245d0fbb6063c60a535f21646513d00eaad31ff0917",
+  "digest": "a8b1fb920b1a11407fb64e0abb384e092ee3aab3da0b13bbc7534cf9cf5f2c73",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -519,7 +526,6 @@
    "pass \"run.sh refuses a checksum mismatch in a used record\"",
    "else fail \"run.sh checksum mismatch: wrong diagnostic: $(tail -2 \"$t/sum.log\")\"; fi",
    "# results record that run.py cleared them.",
-   "pass \"run.sh clears CCC_OVERRIDE_OPTIONS, CL and _CL_ for every compiler call, and records them\"",
    "else fail \"run.sh CCC_OVERRIDE_OPTIONS: $(cat \"$t/envcc.seen\" 2>/dev/null | head -2) $(tail -2 \"$t/envcc.log\")\"; fi",
    "pass \"run.sh probes the compiler's version with the run's --no-default-config\"",
    "else fail \"run.sh --no-default-config version probe: $(tail -2 \"$t/cfgcc.log\")\"; fi",
@@ -534,10 +540,8 @@
    "workloads=\"all\", compile_reps=3, compile_input=None, manifest=\"tests/MANIFEST\",",
    "inputs=run.input_fingerprints(os.path.join(sys.argv[1], \"tests/MANIFEST\")))",
    "write(\"repoinput\", lambda e: e[\"protocol\"][\"inputs\"][\"repo\"].update({\"bench/lua/tables.lua\": \"0\" * 64}))",
-   "# fingerprints cover all of tests/MANIFEST, so after an edit there that",
    "# The committed results are one matched set (docs/BENCHMARKS.md, *Sample",
    "py -c 'import glob, json, os, re, sys",
-   "g1host = json.load(open(os.path.join(sys.argv[1], \"bench/results/gcc-O1.json\")))[\"host\"]",
    "cat > \"$fx/tests/difftest/gen_slice.py\" <<'PY'",
    "import sys",
    "stub icelc 'echo \"lean-cc: x.c: internal compiler error in lower: oops (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)\" >&2; exit 1'",
@@ -580,7 +584,55 @@
    "# The median of the timed runs, under a controlled clock (measure.py's",
    "import sys, time",
    "import math, sys",
-   "for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/intake/driver-reject/w.c tests/build-systems/common/z.c; do"
+   "for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/intake/driver-reject/w.c tests/build-systems/common/z.c; do",
+   "#     and compare.py, with stub compilers, lake and systemd-run on PATH.",
+   "#     tests/bench_workloads_test.py's output is one result.",
+   "# (each other's, not this checkout's: a later tests/MANIFEST edit leaves",
+   "# --- bench/run-all.sh, in a git checkout of its own beside a stub run.sh",
+   "# --host-note is recorded as host.note (bench/run-all.sh's shared-host",
+   "# --no-default-config, every workload of bench/run.py's table measured",
+   "# Each variable run.py removes (bench/run.py UNSET_ENV, RUN_UNSET_ENV and",
+   "# RA_RC, recording RA_MSG as a failure; its input fingerprints are run.py's,",
+   "# SEARCH_UNSET_ENV), set in the parent; the wrapper, a child of run.py",
+   "# The checked-in baseline (bench/run-all.sh's, from the shared development",
+   "# The host fields the tracker compares (generate.py RUNTIME_HOST_KEYS), each recorded.",
+   "# compare.py: the pins, and a report (no verdict with --targets, exit 2).",
+   "# host alone: every problem compare.py --targets names is one of the",
+   "# host: docs/BENCHMARKS.md, *Sample results*) gets no verdict, and for its",
+   "# it could a real one's; run.py removes it, so the probe must too.",
+   "# later tests/MANIFEST edit), and \"not the dedicated pinned instance\" is",
+   "# pinned CPU, each recording run-all.sh's host note (the shared",
+   "# results*), as bench/run-all.sh writes it: exactly the documented files,",
+   "# run.py: the variables run.py removes from the compilers' environment, and",
+   "# run.sh: logs its arguments; writes --out as a run of the checkout would",
+   "# the set matched; compare.py --targets reports stale fingerprints) of",
+   "NOTE = \"the shared development host, not the pinned machine (bench/run-all.sh)\"",
+   "[ \"$pt_rc\" -eq 0 ] && [ \"$pt_n\" -eq 10 ] && pass \"tests/bench_workloads_test.py ran all 10 checks\" \\\n|| fail \"tests/bench_workloads_test.py (rc=$pt_rc, $pt_n checks): $(printf '%s\\n' \"$pt_out\" | tail -n 3)\"",
+   "[ $ok -eq 1 ] && pass \"run-all.sh: a bad --cpu or --out, or an unknown argument, is refused before anything runs\" \\\n|| fail \"run-all.sh: bad arguments\"",
+   "[ $ok -eq 1 ] && pass \"run-all.sh: a failed baseline, lean-cc above exit 1 or with a failed check, another GCC or Clang, inputs other than the checkout's, or local changes change nothing (every file's bytes) and leave no scratch\" \\\n|| fail \"run-all.sh: refused runs:$why\"",
+   "[ $rc -eq 0 ] && [ \"$got_cmds\" = \"$want_cmds\" ] && [ \"$n_note\" -eq 10 ] \\\n&& [ \"$(ls \"$ra/out\" | grep -c '\\.json$')\" -eq 10 ] && [ \"$(ls \"$ra/out\" | grep -c '\\.txt$')\" -eq 3 ] \\\n&& [ ! -e \"$ra/out/zz-gcc-O1.json\" ] && [ ! -e \"$ra/out/old.txt\" ] && grep -q keep \"$ra/out/codegen-baseline.tsv\" \\\n&& grep -q \"^lake build lean-cc$\" \"$ra/log\" && ! grep -q \"^manifest \" \"$ra/log\" \\\n&& [ \"$(grep -c \"^cap --user --scope -q -p MemoryMax=32G -p MemorySwapMax=0 \" \"$ra/log\")\" -eq 11 ] \\\n&& grep -q \"lean-cc-O1.json --targets\" \"$ra/out/lean-cc-O1-vs-gcc-O1.txt\" \\\n&& [ -z \"$(ls -A \"$ra/out\" | grep '^\\.')\" ] \\\n&& pass \"run-all.sh: lean-cc built, the ten configurations in order each capped and pinned with the host note and no BENCH_MANIFEST, the Clang probed without CCC_OVERRIDE_OPTIONS, three reports; the set replaces every .json and .txt (a stale one included), other files kept\" \\\n|| fail \"run-all.sh: full run (rc=$rc): $(tail -n 3 \"$ra/stderr\")\"",
+   "[ $rc -eq 0 ] && grep -q \"Measures the whole results set\" \"$ra/help\" \\\n&& pass \"run-all.sh --help by its relative path, with CDPATH set\" || fail \"run-all.sh --help with CDPATH (rc=$rc)\"",
+   "[ $rc -eq 0 ] && grep -q '\"compile failed (1): x\"' \"$ra/out/lean-cc-O1.json\" \\\n&& pass \"run-all.sh: lean-cc's exit 1 with compile refusals recorded is accepted\" \\\n|| fail \"run-all.sh: lean-cc exit 1 (rc=$rc): $(tail -n 2 \"$ra/stderr\")\"",
+   "assert a[\"host\"][\"note\"] == \"the test host\" and \"note\" not in b[\"host\"]' \"$t/note.json\" \"$t/unused.json\" \\\n&& pass \"run.sh --host-note: recorded as host.note, and absent without it\" \\\n|| fail \"run.sh --host-note: $(tail -2 \"$t/note.log\")\"",
+   "assert not bad and want == names, (bad, sorted(want ^ names))' \"$root\" \\\n&& pass \"bench/results: one matched set from bench/run-all.sh (protocol, inputs, commit, machine, host note; gcc files the pinned GCC 14, clang files the pinned Clang 20)\" \\\n|| fail \"bench/results: the committed results are not one matched set\"",
+   "bad.append(n + \": a lean-cc failure that is not a compile refusal (run-all.sh publishes only those)\")",
+   "bad.append(n + \": not the host note of bench/run-all.sh, a pinned CPU and a machine\")",
+   "cat > \"$ra/repo/bench/compare.py\" <<'PY'",
+   "cat > \"$ra/repo/bench/run.py\" <<'PY'",
+   "cat > \"$ra/repo/bench/run.sh\" <<'SH'",
+   "echo dirty >> \"$ra/repo/bench/run.sh\"",
+   "echo stale > \"$ra/out/zz-gcc-O1.json\"; echo stale > \"$ra/out/old.txt\"; echo keep > \"$ra/out/codegen-baseline.tsv\"",
+   "got_cmds=$(grep \"^run-all-\" \"$ra/log\" | sed 's/ --cpu 5 --host-note the shared development host, not the pinned machine (bench\\/run-all.sh) --tag run-all-[a-zA-Z0-9-]* --out .*$//')",
+   "if [ $rc -eq 2 ] && py -c 'import re, sys",
+   "import run",
+   "n_note=$(grep \"^run-all-\" \"$ra/log\" | grep -c -- \" --cpu 5 --host-note the shared development host, not the pinned machine (bench/run-all.sh) --tag run-all-\" || true)",
+   "pass \"compare.py --targets: the checked-in baseline gets no verdict for its host (the shared development host) alone\"",
+   "pass \"run.sh removes Clang's override variables, Lua's startup variables and GCC's search-path variables (a poisoning CPATH set in the parent) from every child, and records them\"",
+   "printf '#!/bin/sh\\necho \"lake $*\" >> \"$RA_LOG\"\\n' > \"$ra/bin/lake\"",
+   "python3 -I -c 'import json, os, subprocess, sys",
+   "ra_git checkout -q -- bench/run.sh",
+   "ra_run() { # RA_FAIL RA_RC ARGS...: run-all.sh's exit status; its log in $ra/log",
+   "return {\"repo\": {\"bench/run.sh\": \"f\"}}"
   ],
   "script:bench/fetch.sh": [
    "printf 'x\\n' >> \"$u/a.c\";                 expect_refused \"edited extracted source (archive unchanged)\"",
@@ -711,15 +763,12 @@
    "py bench/compare.py \"$t/proto-O1.json\" \"$t/proto-targetfail.json\" --targets --json \"$t/ctf.json\" > \"$t/ctf.txt\"; rc=$?",
    "[ $rc -eq 1 ] && grep -q \"FAIL  no excluded workloads\" \"$t/ctf.txt\" && json_has \"$t/ctf.json\" '\"bg-fasta\" in d[\"excluded\"]' \\\n&& pass \"compare.py --targets: a failed workload of the targets' suite still fails the targets\" \\\n|| fail \"compare.py --targets with a failed target workload (rc=$rc)\"",
    "py bench/compare.py \"$res/gcc-O1.json\" \"$res/gcc-O1.json\" --targets > \"$t/cpub.txt\"; rc=$?",
-   "pass \"compare.py --targets: the checked-in gcc -O1 baseline, unmodified, is protocol-grade\"",
-   "pass \"compare.py --targets: the checked-in baseline is protocol-grade except for stale input fingerprints\"",
    "else fail \"compare.py --targets on the checked-in baseline (rc=$rc): $(grep '^  - ' \"$t/cpub.txt\" | head -3)\"; fi",
    "py bench/compare.py \"$t/proto-O1.json\" \"$t/proto-endload.json\" --targets > \"$t/cel.txt\"; rc=$?",
    "[ $rc -eq 0 ] && grep -q \"PASS  runtime geomean\" \"$t/cel.txt\" \\\n&& pass \"compare.py --targets: an end load of 1.9 (the benchmark's own process) is still protocol-grade\" \\\n|| fail \"compare.py --targets with end load 1.9 (rc=$rc)\"",
    "py bench/compare.py \"$res/gcc-O0.json\" \"$res/gcc-O0.json\" --targets > \"$t/c00.txt\"; rc=$?",
    "[ $rc -eq 2 ] && ! grep -q \"PASS\" \"$t/c00.txt\" && pass \"compare.py --targets: checked-in -O0 against itself gets no verdict\" \\\n|| fail \"compare.py --targets: checked-in -O0 (rc=$rc)\"",
-   "py bench/compare.py \"$res/gcc-O1.json\" \"$res/gcc-O0.json\" > /dev/null \\\n&& pass \"compare.py: informal ratios without --targets\" || fail \"compare.py informal\"",
-   "# checkout's: a later tests/MANIFEST edit leaves the set matched; compare.py"
+   "py bench/compare.py \"$res/gcc-O1.json\" \"$res/gcc-O0.json\" > /dev/null \\\n&& pass \"compare.py: informal ratios without --targets\" || fail \"compare.py informal\""
   ],
   "script:bench/micro/measure.py": [
    "import measure"
@@ -782,7 +831,6 @@
    "if BENCH_MANIFEST=\"$t/MANIFEST-kind\" bench/run.sh --cc gcc --workloads coremark --mode smoke --cpu -1 \\\n--reps 1 --warmup 0 --out \"$rel/kind.json\" > \"$t/kind.log\" 2>&1; then",
    "if bench/run.sh --cc gcc --workloads coremark --mode smoke --cpu -1 --reps 1 --warmup 0 \\\n--out \"$rel/sum.json\" > \"$t/sum.log\" 2>&1; then fail \"run.sh must refuse a checksum mismatch in a used record\"",
    "bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 --out \"$rel/unused.json\" > \"$t/unused.log\" 2>&1 \\\n&& pass \"run.sh verifies only the records it uses\" || fail \"run.sh unused record: $(tail -2 \"$t/unused.log\")\"",
-   "if CCC_OVERRIDE_OPTIONS=O3 CL=/O2 _CL_=-O3 bench/run.sh --cc \"$t/bin/envcc\" -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 \\\n--warmup 0 --out \"$rel/envcc.json\" > \"$t/envcc.log\" 2>&1 && [ ! -e \"$t/envcc.seen\" ] \\\n&& json_has \"$t/envcc.json\" 'd[\"protocol\"][\"unset_env\"] == [\"CCC_OVERRIDE_OPTIONS\", \"CL\", \"_CL_\"] and d[\"workloads\"][\"coremark\"]'; then",
    "if bench/run.sh --cc \"$t/bin/cfgcc\" --no-default-config -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 --compile-reps 0 \\\n--warmup 0 --out \"$rel/cfgcc.json\" > \"$t/cfgcc.log\" 2>&1 \\\n&& json_has \"$t/cfgcc.json\" 'd[\"cc_version\"] == \"clang version 18.1.8\" and d[\"workloads\"][\"coremark\"]'; then",
    "bench/run.sh --cc \"$rel/bin/mycc\" -O1 --compile-time-only --compile-reps 1 --cpu -1 \\\n--out \"$rel/relcc.json\" > \"$t/relcc.log\" 2>&1 \\\n&& json_has \"$t/relcc.json\" '\"sqlite3.c\" in d[\"compile_time\"]' \\\n&& pass \"relative --cc path\" || fail \"relative --cc path: $(tail -3 \"$t/relcc.log\")\"",
    "bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 \\\n--out \"$rel/relcache.json\" > \"$t/relcache.log\" 2>&1 \\\n&& json_has \"$t/relcache.json\" '\"sqlite3.c\" in d[\"compile_time\"]' \\\n&& pass \"relative BENCH_CACHE\" || fail \"relative BENCH_CACHE: $(tail -3 \"$t/relcache.log\")\"",
@@ -791,7 +839,9 @@
    "FAKE_COREMARK=$1 bench/run.sh --cc gcc -O1 --workloads coremark --mode \"$2\" --reps 1 --warmup 0 \\\n--cpu -1 --out \"$rel/cm-$1-$2.json\" > \"$t/cm.log\" 2>&1",
    "FAKE_COREMARK=val-short BENCH_MANIFEST=\"$t/MANIFEST-size\" bench/run.sh --cc gcc -O0 --size-only --cpu -1 --out \"$rel/size.json\" > /dev/null 2>&1",
    "bench/run.sh --cc gcc -O0 --cpu -1 --reps 1 --warmup 0 --compile-reps 1 --out \"$rel/full.json\" > /dev/null 2>&1",
-   "BENCH_CACHE=\"$t/nocache\" ci_run \"$rel/src/pkg/a.c\" ci-outside \\\n&& json_has \"$t/ci-outside.json\" \"\\\"$rel/src/pkg/a.c\\\" in d[\\\"compile_time\\\"]\" \\\n&& pass \"--compile-input outside the cache needs no cache\" \\\n|| fail \"--compile-input outside the cache: $(tail -3 \"$t/ci-outside.log\")\""
+   "BENCH_CACHE=\"$t/nocache\" ci_run \"$rel/src/pkg/a.c\" ci-outside \\\n&& json_has \"$t/ci-outside.json\" \"\\\"$rel/src/pkg/a.c\\\" in d[\\\"compile_time\\\"]\" \\\n&& pass \"--compile-input outside the cache needs no cache\" \\\n|| fail \"--compile-input outside the cache: $(tail -3 \"$t/ci-outside.log\")\"",
+   "bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 --host-note \"the test host\" \\\n--out \"$rel/note.json\" > \"$t/note.log\" 2>&1 \\\n&& py -c 'import json, sys",
+   "if CCC_OVERRIDE_OPTIONS=O3 CL=/O2 _CL_=-O3 LUA_INIT=\"error('x')\" LUA_INIT_5_4=\"error('x')\" \\\nCPATH=\"$t/cpath-poison\" C_INCLUDE_PATH=\"$t/cpath-poison\" CPLUS_INCLUDE_PATH=\"$t/cpath-poison\" \\\nOBJC_INCLUDE_PATH=\"$t/cpath-poison\" LIBRARY_PATH=\"$t/cpath-poison\" GCC_EXEC_PREFIX=\"$t/cpath-poison/\" \\\nCOMPILER_PATH=\"$t/cpath-poison\" DEPENDENCIES_OUTPUT=\"$t/cpath-poison/deps\" SUNPRO_DEPENDENCIES=\"$t/cpath-poison/deps2\" \\\nbench/run.sh --cc \"$t/bin/envcc\" -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 \\\n--warmup 0 --out \"$rel/envcc.json\" > \"$t/envcc.log\" 2>&1 && [ ! -e \"$t/envcc.seen\" ] \\\n&& [ ! -e \"$t/cpath-poison/deps\" ] && [ ! -e \"$t/cpath-poison/deps2\" ] \\\n&& json_has \"$t/envcc.json\" 'd[\"protocol\"][\"unset_env\"] == [\"CCC_OVERRIDE_OPTIONS\", \"CL\", \"_CL_\", \"LUA_INIT\", \"LUA_INIT_5_4\", \"CPATH\", \"C_INCLUDE_PATH\", \"CPLUS_INCLUDE_PATH\", \"OBJC_INCLUDE_PATH\", \"LIBRARY_PATH\", \"GCC_EXEC_PREFIX\", \"COMPILER_PATH\", \"DEPENDENCIES_OUTPUT\", \"SUNPRO_DEPENDENCIES\"] and d[\"workloads\"][\"coremark\"]'; then"
   ],
   "script:scripts/codegen-baseline.sh target:lean-cc": [
    "rc=0; bash scripts/codegen-baseline.sh --corpus \"$rc_\" --seeds 0 --reps 1 --out \"$rc_/t.tsv\" 2> \"$rc_/err\" || rc=$?"
@@ -813,6 +863,17 @@
   ],
   "target:lean-cc script:bench/run.sh": [
    "bench/run.sh --cc .lake/build/bin/lean-cc -O1 --compile-time-only --compile-reps 2 --cpu -1 \\\n--compile-input=tests/fixtures/two-unit/a.c --out \"$rel/perpass.json\" > \"$t/perpass.log\" 2>&1"
+  ],
+  "script:bench/run-all.sh": [
+   "PATH=\"$ra/bin:$PATH\" BENCH_CACHE=\"$ra/cache\" RA_LOG=\"$ra/log\" RA_FAIL=\"$f\" RA_RC=\"$r\" \\\nCCC_OVERRIDE_OPTIONS=x BENCH_MANIFEST=\"$ra/elsewhere\" \"$ra/repo/bench/run-all.sh\" \"$@\" > \"$ra/stdout\" 2> \"$ra/stderr\" || rc=$?",
+   "chmod +x \"$ra/repo/bench/run.sh\" \"$ra/repo/bench/run-all.sh\" \"$ra/bin/\"*",
+   "cp \"$root/bench/run-all.sh\" \"$ra/repo/bench/\"",
+   "env \"${envs[@]}\" PATH=\"$ra/bin:$PATH\" BENCH_CACHE=\"$ra/cache\" RA_LOG=\"$ra/log\" RA_FAIL=\"$1\" RA_RC=\"$2\" \\\n\"$ra/repo/bench/run-all.sh\" --out \"$ra/out\" > \"$ra/stdout\" 2> \"$ra/stderr\" || rc=$?",
+   "ra_fail \"inputs other than the checkout's\" \"input fingerprints are not the checkout's\" RA_INPUTS='{\"repo\": {\"bench/run.sh\": \"g\"}}' -- \"\" 0",
+   "rc=0; (cd \"$ra/repo\" && CDPATH=. bash bench/run-all.sh --help > \"$ra/help\" 2>&1) || rc=$?"
+  ],
+  "script:tests/bench_workloads_test.py": [
+   "pt_rc=0; pt_out=$(py \"$root/tests/bench_workloads_test.py\" \"$t/pinned\" 2>&1) || pt_rc=$?"
   ]
  },
  "tests/build-systems/lean-cc-wrap.sh": {
@@ -826,7 +887,7 @@
   ]
  },
  "tests/build-systems/lib.sh": {
-  "digest": "51d153ce01013a715eca79232caaaa63ca1294dc11bb54f0d6bd0c1890998fb9",
+  "digest": "6b8bff010b70e84b40f3ffa429bf5c8dbb4d69a20b385b0bf71755aa59e67bdc",
   "none": [
    "# Helpers of tests/build-systems/run.sh, sourced by it and by",
    "# tests/build-systems/selftest.sh (which tests them). The caller sets",
@@ -851,10 +912,11 @@
    "want=$(awk -v p=\"$3\" '$1 == \"select:\" && $3 == p {print $2}' \"$root/tests/MANIFEST\" | head -1)",
    "# removed: run.sh and selftest.sh call it before their completion trailer",
    "# finish_results NAME OUTDIR: the end of run.sh and selftest.sh: the logs",
-   "# failure, not a skip: nightly.yml's long job requires both (toy alone is a"
+   "# failure, not a skip: nightly.yml's long job requires both (toy alone is a",
+   "# of the zlib-adler32 benchmark workload (docs/BENCHMARKS.md, Libraries)."
   ],
   "script:bench/fetch.sh": [
-   "BENCH_CACHE=\"$2\" BENCH_MANIFEST=\"$root/tests/MANIFEST\" \"$root/bench/fetch.sh\" --verify-only --kind=tool \"$1\""
+   "BENCH_CACHE=\"$2\" BENCH_MANIFEST=\"$root/tests/MANIFEST\" \"$root/bench/fetch.sh\" --verify-only --kind=\"$kind\" \"$1\""
   ],
   "script:tests/build-systems/lean-cc-wrap.sh": [
    "wrap=\"$here/lean-cc-wrap.sh\""
@@ -971,7 +1033,7 @@
   ]
  },
  "tests/build-systems/selftest.sh": {
-  "digest": "c84d79b2918d401c22c09b46fd387ea57e187cd4ba0b2253b6a056463f47de28",
+  "digest": "57b990bf88039fba37ceee2508ae0a13806ff8221e01c2d23c38405abfaa2428",
   "none": [
    "# Self-tests of the build-system harness (tests/build-systems/run.sh and",
    "# lib.sh, and lean-cc-wrap.sh), run by tests/run.sh: the regression",
@@ -1024,22 +1086,23 @@
    "g=$(log_reasons \"$D/c.log\" '^difftest: corpus: excluded by tests/MANIFEST: ')",
    "printf 'case a.c\\nreason caf\\351\\nexit 1\\n' > \"$D/latin1.log\"",
    "g=$(log_reasons \"$D/latin1.log\"); [ \"$g\" = 'case a.c | reason caf\\xe9 | exit 1' ] \\\n&& ok \"log_reasons: a byte that is not UTF-8 is shown as \\\\xNN, and its line kept\" || bad \"log_reasons: latin1: $(one \"$g\")\"",
-   "printf '[zlib]\\nkind: tool\\nupstream: x\\nrevision: x\\nlicence: x\\nlicence-evidence: x\\nredistributed: x\\nused-by: x\\nfetch: %s zlib-1.3.1.tar.gz https://invalid.example/zlib.tar.gz\\nunpack: zlib-1.3.1.tar.gz\\n' \"$sum\" > \"$fk/MANIFEST\"",
-   "else ok \"verify_record checks against tests/MANIFEST, not BENCH_MANIFEST (a tampered tree is refused)\"; fi",
    "else bad \"the overriding manifest's control: fetch.sh does not accept the fake tree\"; fi",
    "[ \"$rc\" -eq 0 ] && [ \"$(grep -c '^SKIP ' \"$out/r1.log\")\" -eq 6 ] && ok \"run.sh: parts not run are skips when nothing is required\" \\\n|| bad \"run.sh: nothing required: exit $rc, $(grep -c '^SKIP ' \"$out/r1.log\") skips\"",
    "[ \"$rc\" -ne 0 ] && [ \"$(grep -c '^FAIL .*required' \"$out/r2.log\")\" -eq 3 ] && [ \"$(grep -c '^SKIP ' \"$out/r2.log\")\" -eq 3 ] \\\n&& ok \"run.sh: BUILD_SYSTEMS_REQUIRE=toy fails the three toy projects when they do not run\" \\\n|| bad \"run.sh: REQUIRE=toy: exit $rc, $(grep -c '^FAIL' \"$out/r2.log\") failures\"",
    "[ \"$rc\" -ne 0 ] && [ \"$(grep -c '^FAIL .*required' \"$out/r3.log\")\" -eq 3 ] \\\n&& ok \"run.sh: BUILD_SYSTEMS_REQUIRE=real fails the pinned projects when they are not fetched\" \\\n|| bad \"run.sh: REQUIRE=real: exit $rc: $(grep '^FAIL\\|^SKIP' \"$out/r3.log\" | head -3 | tr '\\n' ' ')\"",
    "# The completion trailer tests/run.sh checks (#773): each result line adds",
    "# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the",
-   "# The caller's requirements (nightly.yml's long job sets them) are for"
+   "# The caller's requirements (nightly.yml's long job sets them) are for",
+   "else ok \"verify_record checks against tests/MANIFEST, not BENCH_MANIFEST (a tampered tree is refused, for its contents)\"; fi",
+   "printf '[zlib]\\nkind: bench\\nupstream: x\\nrevision: x\\nlicence: x\\nlicence-evidence: x\\nredistributed: x\\nused-by: x\\nfetch: %s zlib-1.3.1.tar.gz https://invalid.example/zlib.tar.gz\\nunpack: zlib-1.3.1.tar.gz\\n' \"$sum\" > \"$fk/MANIFEST\""
   ],
   "script:tests/build-systems/lean-cc-wrap.sh target:lean-cc": [
    "inv emptyout; \"$wrap\" -c \"$out/empty.c\" -o \"$out/empty.o\" 2>/dev/null && grep -q . \"$I\"/inv.*.out \\\n&& ok \"lean-cc-wrap.sh accepts lean-cc's empty object (a unit that defines nothing)\" || bad \"lean-cc-wrap.sh refused lean-cc's empty object\""
   ],
   "script:bench/fetch.sh": [
-   "if BENCH_MANIFEST=\"$fk/MANIFEST\" verify_record zlib \"$fcache\" > /dev/null 2>&1; then",
-   "if BENCH_CACHE=\"$fcache\" BENCH_MANIFEST=\"$fk/MANIFEST\" \"$root/bench/fetch.sh\" --verify-only --kind=tool zlib > /dev/null 2>&1; then"
+   "if BENCH_CACHE=\"$fcache\" BENCH_MANIFEST=\"$fk/MANIFEST\" \"$root/bench/fetch.sh\" --verify-only --kind=bench zlib > /dev/null 2>&1; then",
+   "if BENCH_MANIFEST=\"$fk/MANIFEST\" verify_record zlib \"$fcache\" > \"$out/vr-zlib.log\" 2>&1; then",
+   "if [ -n \"${BENCH_CACHE:-}\" ] && [ -d \"$BENCH_CACHE/zlib/unpacked\" ] \\\n&& \"$root/bench/fetch.sh\" --verify-only --kind=bench zlib > /dev/null 2>&1; then"
   ],
   "script:tests/build-systems/lib.sh": [
    ". \"$here/lib.sh\""
@@ -2960,6 +3023,74 @@
    "import struct",
    "import sys",
    "print(f\"commons-patch.py: {src}: {rows} .symtab rows named {name}, not one\", file=sys.stderr)"
+  ]
+ },
+ "bench/run-all.sh": {
+  "digest": "45800768b514c6573518a874b3e72bfb6afb651886d8171b5079d77afb782ec4",
+  "none": [
+   "#   .txt file of DIR (other files stay). Run bench/fetch.sh first;",
+   "#   Each run.sh runs under a memory cap (systemd-run, MemoryMax=32G, no",
+   "#   docs/BENCHMARKS.md, *Re-running the results set*) on this host, one",
+   "#   first), and gcc14-gcc -Os sizes only; then the compare.py reports.",
+   "# (bench/compare.py PINNED_GCC, PINNED_CLANG), probed as run.py probes them.",
+   "# NAME, then run.sh's arguments.",
+   "# The checkout's own tests/MANIFEST (BENCH_MANIFEST is the tests' override).",
+   "# bench/run-all.sh [--out DIR] [--cpu N]",
+   "# run.py removes UNSET_ENV from the compilers' environment; so does the probe.",
+   "*) echo \"run-all.sh: unknown argument '$1' (see --help)\" >&2; exit 2 ;;",
+   "--cpu) [[ ${2-} =~ ^[0-9]+$ ]] || { echo \"run-all.sh: --cpu needs a CPU number\" >&2; exit 2; }; cpu=$2; shift 2 ;;",
+   "--out) [ $# -ge 2 ] || { echo \"run-all.sh: --out needs a directory\" >&2; exit 2; }; out=$2; shift 2 ;;",
+   "[ \"$(banner clang-20 --no-default-config)\" = \"$pin_clang\" ] || die \"clang-20 is not the pinned '$pin_clang' (docs/BENCHMARKS.md, *The baseline compilers and flags*)\"",
+   "[ \"$(banner gcc14-gcc)\" = \"$pin_gcc\" ] || die \"gcc14-gcc is not the pinned '$pin_gcc' (docs/BENCHMARKS.md, *The baseline compilers and flags*)\"",
+   "command -v systemd-run > /dev/null || { echo \"run-all.sh: systemd-run not found (the memory cap needs it)\" >&2; exit 2; }",
+   "die() { echo \"run-all.sh: $*\" >&2; exit 1; }",
+   "echo \"run-all.sh: wrote $(cd -- \"$out\" && ls ./*.json ./*.txt | wc -l) files to $out, measured at ${head:0:12}\" >&2",
+   "note=\"the shared development host, not the pinned machine (bench/run-all.sh)\"",
+   "python3 -I -c 'import glob, json, os, sys",
+   "{ [ $rc -le 2 ] && grep -q \"^targets\" \"$new/lean-cc-O1-vs-gcc-O1.txt\"; } || die \"compare.py --targets failed (exit $rc)\""
+  ],
+  "target:lean-cc": [
+   "(cd -- \"$repo\" && LEAN_NUM_THREADS=${LEAN_NUM_THREADS:-16} capped lake build lean-cc)",
+   "export PATH=\"$repo/.lake/build/bin:$PATH\""
+  ],
+  "script:bench/run.sh": [
+   "capped \"$here/run.sh\" $args --cpu \"$cpu\" --host-note \"$note\" --tag \"run-all-$name\" \\\n--out \"$new/$name.json\" || rc=$?"
+  ],
+  "script:bench/run.py": [
+   "import run"
+  ],
+  "script:bench/compare.py script:bench/run.py": [
+   "pins=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import compare, run"
+  ],
+  "script:bench/compare.py": [
+   "python3 -I \"$here/compare.py\" \"$new/gcc-O1.json\" \"$new/gcc-O0.json\" > \"$new/gcc-O0-vs-O1.txt\" || die \"compare.py failed\"",
+   "python3 -I \"$here/compare.py\" \"$new/gcc-O1.json\" \"$new/gcc-Os-size.json\" > \"$new/gcc-Os-vs-O1-size.txt\" || die \"compare.py failed\"",
+   "rc=0; python3 -I \"$here/compare.py\" \"$new/gcc-O1.json\" \"$new/lean-cc-O1.json\" --targets > \"$new/lean-cc-O1-vs-gcc-O1.txt\" || rc=$?"
+  ]
+ },
+ "tests/bench_workloads_test.py": {
+  "digest": "1ce85d157dd3aa84d612105c2eb87d5da9844cf592090ba2f18a4ed8bad9a316",
+  "none": [
+   "\"\"\"tests/bench_workloads_test.py SCRATCH: the library workloads' table\n(bench/run.py LIBRARIES), the classics timed as they are\n(CLASSIC_WORKLOADS), the include guards, and the results files' source\n(bench/run.py source_info), without a compiler or the network\n(--host-note and bench/run-all.sh are tested in tests/bench-smoke.sh). Run by\ntests/bench-smoke.sh, which turns each \"PASS: ...\" or \"FAIL: ...\" line\ninto one result.\"\"\"",
+   "check(\"library workloads: nineteen, each named after its row, outside the targets, its driver bench/libs/<name>.c \"\n\"last among its sources and a repository input, with an expected value, from a record of kind bench\",\nlen(libs) == 19 == len(run.LIBRARIES)\nand all(w[\"targets\"] is False and not run.in_targets(w[\"name\"])\nand w[\"srcs\"][-1] == (\"repo\", f\"bench/libs/{w['name']}.c\")\nand f\"bench/libs/{w['name']}.c\" in run.REPO_INPUTS\nand os.path.isfile(os.path.join(ROOT, \"bench\", \"libs\", w[\"name\"] + \".c\"))\nand w[\"name\"] in exp and re.fullmatch(r\"[0-9a-f]{64}\", exp[w[\"name\"]])\nand any(d.startswith(\"-DBENCH_PASSES=\") for d in w[\"defs\"])\nand re.search(rf\"(?ms)^\\[{re.escape(w['record'])}\\]\\nkind: bench$\", manifest)\nfor w in libs)\nand \"bench/libs/bench_lib.h\" in run.REPO_INPUTS\nand sorted(os.listdir(os.path.join(ROOT, \"bench\", \"libs\")))\n== sorted([w[\"name\"] + \".c\" for w in libs] + [\"bench_lib.h\"]))",
+   "check(\"run.py source: the commit, whether the tracked files were clean, and the workflow run under GitHub Actions\",\nsi == dict(commit=git_head(repo), clean=True, run=\"https://github.com/o/r/actions/runs/42\")\nand si2 == dict(commit=git_head(repo), clean=False, run=None)\nand si3 == dict(commit=None, clean=None, run=None) and si4 == dict(commit=None, clean=None, run=None))",
+   "check(\"run.py: a header or directory beside a repository source that is not fingerprinted is refused (a quoted \"\n\"#include searches there first); other files there are not\",\nqs_ok and qs_ok2 and qs_hdr and qs_dir and qs_cls and qs_gch)",
+   "check(\"run.py: a quoted #include inside a repository header the workload is compared on is checked too \"\n\"(another directory's header: refused; a system header: not checked)\",\nnot qh('#include \"../embench/support.h\"\\n') and qh(\"#include <stdint.h>\\n\"))",
+   "check(\"run.py: a quoted #include of a repository file beside the source must be one the workload is compared on \"\n\"(a header of its directory: yes; another directory's, or a .c file: no; one not beside it: not checked)\",\nqi('#include \"bench_lib.h\"\\n#include \"aes.h\"\\n') and not qi(' #  include \"../embench/support.h\"\\n')\nand not qi('#include \"bcon-md5.c\"\\n') and qi('#include <stdio.h>\\n'))",
+   "import argparse as _ap",
+   "import hashlib as _hl",
+   "import json",
+   "import os",
+   "import re",
+   "import subprocess",
+   "import sys",
+   "manifest = open(os.path.join(ROOT, \"tests\", \"MANIFEST\"), encoding=\"utf-8\").read()",
+   "programs = open(os.path.join(ROOT, \"scripts\", \"tracker\", \"programs.toml\"), encoding=\"utf-8\").read()",
+   "with open(os.path.join(qs, \"bench\", \"libs\", \"bcon-aes.c\"), \"w\") as f:",
+   "with open(os.path.join(qs, \"bench\", \"libs\", \"bench_lib.h\"), \"w\") as f:"
+  ],
+  "script:bench/run.py": [
+   "import run  # noqa: E402"
   ]
  }
 }
