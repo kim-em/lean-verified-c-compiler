@@ -25,7 +25,7 @@ area_list=(
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py"
-  "tracker: tests/tracker_test.py"
+  "tracker: tests/tracker_test.py, tests/externals_test.py (external proofs: externals.toml, their records, the page's status, scripts/tracker/external-check.py on local fixture repositories)"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
   "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc"
   "link-image: tests/link-image.sh"
@@ -8169,7 +8169,7 @@ sh_got=$(passes=0 fails=0
 if [ "$sh_got" = "0 1" ] && [ "$(cat "$out/sub-harness/read-error.out")" = "FAIL case read-error: its log $out/sub-harness/read-error.log could not be read (grep exit 2; the harness's exit 0)" ]
 then pass "sub_harness: a log whose read fails after the file checks is a failure"
 else fail "sub_harness: a log read error: adds $sh_got (want 0 1): $(head -c 300 "$out/sub-harness/read-error.out")"; fi
-# Each of the eight sub-harnesses' runs is checked by sub_harness with its
+# Each of the nine sub-harnesses' runs is checked by sub_harness with its
 # trailer name, on the next line, and its log is not read otherwise.
 if python3 -I -X utf8 - "$root/tests/run.sh" <<'PY'
 import re, sys
@@ -8178,12 +8178,13 @@ want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"),
         "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
         "difftest/quick.sh": ("difftest", "difftest-quick.log"), "abi/quick.sh": ("abi", "abi-quick.log"),
         "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log"),
-        "musl_shared_inventory_test.py": ("musl-shared-inventory-test", "musl-shared-inventory-test.log")}
+        "musl_shared_inventory_test.py": ("musl-shared-inventory-test", "musl-shared-inventory-test.log"),
+        "externals_test.py": ("externals", "externals-test.log")}
 for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
 PY
-then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest, ABI, intake-lean-h and musl-shared-inventory unit-test runs are each checked by it"
+then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest, ABI, intake-lean-h, musl-shared-inventory and external-proofs unit-test runs are each checked by it"
 else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 # With a TAG, each replayed line is relabelled "PASS TAG: ...", and only that.
 printf '%s\n' "PASS a" "# note" "SKIP b" "FAIL c" "tagged: 3 results" > "$out/sub-harness/tag.log"
@@ -8346,6 +8347,11 @@ if area tracker; then
 # --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
 VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
 sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
+# The external proofs (docs/design/EXTERNAL-PROOFS.md): the table, the
+# records, the page's status and the checker, on local fixture
+# repositories built with the pinned toolchain (no network).
+python3 -I "$root/tests/externals_test.py" > "$out/externals-test.log" 2>&1; xrc=$?
+sub_harness "external proofs unit tests" externals "$out/externals-test.log" "$xrc"
 fi # tracker
 
 if area theorems; then

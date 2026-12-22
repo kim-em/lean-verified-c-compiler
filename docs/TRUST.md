@@ -1290,7 +1290,20 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   `main-statements.txt` (so the statement proved is the one tracked), and
   every statement there is proved or listed in `scripts/main-unproved.txt`
   (intentionally unproved: the schema `TotalStatement`), and then not
-  proved; self-tested.
+  proved, or listed in `scripts/main-external.txt` (a theorem of it in
+  another repository, at a pinned commit of this one;
+  docs/design/EXTERNAL-PROOFS.md); self-tested. Such a statement is
+  *checked externally by the tracker* when
+  `scripts/tracker/external-check.py`'s record of it is current (the
+  theorem's type is exactly the statement, its axioms the standard three,
+  and the statement's listing in that build is this revision's golden
+  file); otherwise (stale, failed or unchecked) it counts as unproved,
+  and it is never counted with this repository's own proofs. The check
+  builds the other repository, which runs its code: it catches honest
+  mistakes and drift, but a hostile external build could forge the
+  results it checks (the environment, the axioms, the listing), so an
+  external theorem is only as trustworthy as the repository that proves
+  it.
 - **What the statements mean.** Each main theorem's statement is
   committed in `tests/statement-deps/<theorem>.txt` as a fingerprint of
   the theorem's own type (never its proof), followed by the

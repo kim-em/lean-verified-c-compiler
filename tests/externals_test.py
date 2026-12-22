@@ -1,0 +1,393 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Lean FRO, LLC.
+"""Tests of the external proofs (docs/design/EXTERNAL-PROOFS.md; run by
+tests/run.sh in the tracker area): scripts/tracker/externalrows.py's checks
+of externals.toml and of the check records, the page's status and
+rendering (generate.py), and scripts/tracker/external-check.py against
+local fixture repositories: a stand-in for this repository (a package
+`lvccfx` with one statement, `Stmt.Main : Prop`, and its golden file) and a
+proof repository whose commits each prove it, or fail to, one way. The
+fixtures are built with the pinned toolchain, outside the artifact cache
+(they are throwaway). Nothing is fetched from the network.
+Prints one PASS/FAIL line per test; exits non-zero if any fails.
+Usage: python3 -I tests/externals_test.py"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
+import externalrows  # noqa: E402
+import generate as gen  # noqa: E402
+
+fails = 0
+nresults = 0  # for the completion trailer tests/run.sh checks
+
+
+def check(name, ok, detail=""):
+    global fails, nresults
+    nresults += 1
+    if ok:
+        print(f"PASS externals: {name}")
+    else:
+        fails += 1
+        print(f"FAIL externals: {name}{(': ' + detail) if detail else ''}")
+
+
+work = tempfile.mkdtemp(prefix="externals-test.", dir=os.environ.get("TMPDIR") or "/var/tmp")
+PROGRAMS = os.path.join(ROOT, "scripts", "tracker", "programs.toml")
+C40 = "0123456789abcdef0123456789abcdef01234567"
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
+def toml_row(**kw):
+    row = dict(name="nauty-canon", statement="Stmt.Main", statement_module="Stmt",
+               summary="the statement holds", programs=["hello"], repo="https://github.com/o/proof",
+               commit=C40, theorem="Proof.t", theorem_module="Proof", theorem_file="Proof.lean",
+               licence="Apache-2.0")
+    row.update(kw)
+    out = ["[[external]]"]
+    for k, v in row.items():
+        if v is None:
+            continue
+        if isinstance(v, list):
+            out.append(f"{k} = [" + ", ".join(json.dumps(x) for x in v) + "]")
+        else:
+            out.append(f"{k} = {json.dumps(v)}")
+    return "\n".join(out) + "\n"
+
+
+stmts_list = write(os.path.join(work, "lists", "statements.txt"), "# s\nStmt Stmt.Main\nStmt Stmt.Other\n")
+ext_list = write(os.path.join(work, "lists", "external.txt"), "Stmt Stmt.Main\n")
+
+
+def load_text(text, ext=ext_list, stmts=stmts_list):
+    return externalrows.load(os.path.join(work, "x.toml"), PROGRAMS, ext, stmts, text=text)
+
+
+def refused(name, text, want, **kw):
+    try:
+        load_text(text, **kw)
+    except ValueError as e:
+        check(f"schema: {name} is refused", want in str(e), f"reason {e!r}, want {want!r}")
+        return
+    check(f"schema: {name} is refused", False, "accepted")
+
+
+# --- Schema.
+rows = load_text(toml_row())
+check("schema: a well-formed row is accepted", len(rows) == 1 and rows[0]["programs"] == ["hello"])
+check("schema: an empty table with an empty list is accepted",
+      load_text("# none\n", ext=write(os.path.join(work, "lists", "empty.txt"), "# none\n")) == [])
+refused("a missing key", toml_row(licence=None), "missing keys ['licence']")
+refused("an unknown key", toml_row() + 'proofs = "x"\n', "unknown keys ['proofs']")
+refused("another table", "[[theorem]]\nprogram = \"hello\"\n", "only [[external]] tables")
+refused("a bad name", toml_row(name="Nauty_Canon"), "name must be")
+refused("a statement that is no Lean name", toml_row(statement="Stmt..Main"), "is not a Lean name")
+refused("a long summary", toml_row(summary="x" * 121), "summary must be")
+refused("a summary with a newline", toml_row(summary="a\nb"), "summary must be")
+refused("no programs", toml_row(programs=[]), "programs must be")
+refused("a program twice", toml_row(programs=["hello", "hello"]), "programs must be")
+refused("an unknown program", toml_row(programs=["no-such-program"]), "is not in")
+refused("a repository not on GitHub", toml_row(repo="https://gitlab.com/o/r"), "repo must be")
+refused("a repository URL ending .git", toml_row(repo="https://github.com/o/r.git"), "repo must be")
+refused("an http repository URL", toml_row(repo="http://github.com/o/r"), "repo must be")
+refused("a branch name for the commit", toml_row(commit="main"), "branch or tag")
+refused("an abbreviated commit", toml_row(commit=C40[:12]), "branch or tag")
+refused("an upper-case commit", toml_row(commit=C40.upper()), "branch or tag")
+refused("an absolute theorem_file", toml_row(theorem_file="/etc/Proof.lean"), "theorem_file")
+refused("a theorem_file outside the repository", toml_row(theorem_file="../Proof.lean"), "theorem_file")
+refused("a licence with spaces", toml_row(licence="Apache 2.0"), "licence")
+refused("two rows of one name", toml_row() + toml_row(statement="Stmt.Other"), "two rows have this name")
+refused("two rows of one statement", toml_row() + toml_row(name="other"), "two rows prove Stmt.Main")
+refused("a row not in the external list", toml_row() + toml_row(name="other", statement="Stmt.Other"),
+        "the row proving Stmt.Other (Stmt) is not listed in")
+refused("a listed statement with no row", toml_row(),
+        "which no row", ext=write(os.path.join(work, "lists", "ext2.txt"), "Stmt Stmt.Main\nStmt Stmt.Other\n"))
+refused("a row whose module is not the list's", toml_row(statement_module="Other"), "which no row")
+refused("an external statement that is no statement", toml_row(), "does not list",
+        stmts=write(os.path.join(work, "lists", "stmts2.txt"), "Stmt Stmt.Other\n"))
+refused("an external list naming a statement twice", toml_row(), "listed twice",
+        ext=write(os.path.join(work, "lists", "ext3.txt"), "Stmt Stmt.Main\nStmt Stmt.Main\n"))
+check("schema: the repository's own table and records are valid",
+      subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "externalrows.py"), "--check"],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
+
+# --- Records.
+REC = {"repo": "https://github.com/o/proof", "commit": C40, "theorem": "Proof.t", "statement": "Stmt.Main",
+       "lvcc_commit": "f" * 40, "toolchain": "leanprover/lean4:v4.38.0-rc2", "checked_at": "2026-12-22T01:02:03Z",
+       "verdict": "proved", "reason": None, "axioms": ["propext"], "statement_listing_sha256": "a" * 64,
+       "kernel_rechecked": False}
+
+
+def rec_refused(name, want, **kw):
+    r = dict(REC, **kw)
+    try:
+        externalrows.check_record("r", r)
+    except ValueError as e:
+        check(f"records: {name} is refused", want in str(e), f"reason {e!r}")
+        return
+    check(f"records: {name} is refused", False, "accepted")
+
+
+externalrows.check_record("r", REC)
+check("records: a proved record is accepted", True)
+externalrows.check_record("r", dict(REC, verdict="failed", reason="the build failed", statement_listing_sha256=None,
+                                    axioms=[]))
+check("records: a failed record is accepted", True)
+rec_refused("a proved record with a reason", "no reason", reason="x")
+rec_refused("a proved record with sorryAx", "axioms are within", axioms=["propext", "sorryAx"])
+rec_refused("unsorted axioms", "sorted", axioms=["propext", "Quot.sound"])
+rec_refused("a proved record without its listing digest", "listing digest", statement_listing_sha256=None)
+rec_refused("a failed record without a reason", "one-line reason", verdict="failed")
+rec_refused("a failed record that was kernel-rechecked", "not kernel-rechecked", verdict="failed", reason="x",
+            kernel_rechecked=True)
+rec_refused("an unknown verdict", "verdict must be", verdict="maybe")
+rec_refused("a local time", "checked_at", checked_at="2026-12-22T12:02:03+11:00")
+rec_refused("an impossible date", "checked_at", checked_at="2026-02-30T01:02:03Z")
+rec_refused("an extra key", "exactly the keys", status="current")
+rpath = write(os.path.join(work, "r.json"), json.dumps({"other": REC}))
+try:
+    externalrows.load_results(rpath, rows)
+    check("records: a record of no row is refused", False, "accepted")
+except ValueError as e:
+    check("records: a record of no row is refused", "has no row of" in str(e), str(e))
+check("records: no records file is no records",
+      externalrows.load_results(os.path.join(work, "none.json"), rows) == {})
+
+# --- Status.
+G = b"# listing\nStmt.Main statement 00 Stmt\n"
+GREC = dict(REC, statement_listing_sha256=externalrows.listing_sha256(G))
+e0 = rows[0]
+check("status: a proved record of this revision's listing is current",
+      externalrows.status(e0, GREC, G)[0] == "current")
+check("status: a proved record of an earlier listing is stale",
+      externalrows.status(e0, GREC, G + b"True inductive 11 Init.Prelude\n")[0] == "stale")
+check("status: a proved record with no golden file is stale", externalrows.status(e0, GREC, None)[0] == "stale")
+check("status: a failed record is failed, with its reason",
+      externalrows.status(e0, dict(GREC, verdict="failed", reason="R"), G) == ("failed", "R"))
+check("status: no record is unchecked", externalrows.status(e0, None, G)[0] == "unchecked")
+check("status: a record of another commit is unchecked",
+      externalrows.status(e0, dict(GREC, commit="1" * 40), G)[0] == "unchecked")
+check("status: a record of another theorem is unchecked",
+      externalrows.status(e0, dict(GREC, theorem="Proof.u"), G)[0] == "unchecked")
+
+# --- Page.
+def item(status_, rec=GREC, **kw):
+    e = dict(e0, **kw)
+    st, why = externalrows.status(e, rec, G if status_ != "stale" else G + b"x")
+    return dict(e, record=rec, status=st, why=why, golden_rev="c" * 40)
+
+
+cur = item("current")
+idx = gen.theorem_cell(None, {}, gen.REPO_URL, ext=[cur])
+check("page: the index cell shows the external theorem, linked at its commit, current",
+      "the statement holds" in idx and f'href="https://github.com/o/proof/blob/{C40}/Proof.lean"' in idx
+      and 'bg-success">checked externally by the tracker' in idx and "checked 20" not in idx)
+pg = gen.theorem_cell(None, {}, gen.REPO_URL, page=True, ext=[cur])
+check("page: the program page shows when and against which lvcc commit, and the axioms",
+      "against lvcc <code>ffffffffffff</code>" in pg and "<code>propext</code>" in pg and "AE" in pg
+      and "licence Apache-2.0" in pg)
+st_ = gen.theorem_cell(None, {}, gen.REPO_URL, page=True, ext=[item("stale")])
+check("page: a stale record says the listing changed", 'bg-warning">stale' in st_ and "changed after" in st_)
+fl_ = gen.theorem_cell(None, {}, gen.REPO_URL, page=True,
+                       ext=[item("failed", rec=dict(GREC, verdict="failed", reason="the <b>build</b> failed",
+                                                     axioms=[], statement_listing_sha256=None))])
+check("page: a failed record shows its reason, escaped",
+      'bg-error">failed' in fl_ and "the &lt;b&gt;build&lt;/b&gt; failed" in fl_ and "<b>" not in fl_)
+un_ = gen.theorem_cell(None, {}, gen.REPO_URL, page=True, ext=[item("unchecked", rec=None)])
+check("page: no record is unchecked, with no check date", ">unchecked" in un_ and "checked 20" not in un_)
+esc_ = gen.theorem_cell(None, {}, gen.REPO_URL, ext=[item("current", summary="a <script> b")])
+check("page: the summary is escaped", "&lt;script&gt;" in esc_ and "<script>" not in esc_)
+check("page: no external theorem and no theorem is a dash", gen.theorem_cell(None, {}, gen.REPO_URL) == "<td>—</td>")
+check("page: a current theorem is 'checked externally by the tracker', never just 'proved'",
+      ">checked externally by the tracker<" in idx and ">current<" not in idx and ">proved<" not in idx)
+for st_name_ in ("stale", "failed", "unchecked"):
+    check(f"page: a {st_name_} theorem's chip says it counts as unproved",
+          f">{st_name_}: counted as unproved<" in {"stale": st_, "failed": fl_, "unchecked": un_}[st_name_])
+check("counts: only current counts as checked; stale, failed and unchecked count as unproved",
+      externalrows.counts(["current", "stale", "failed", "unchecked", "current"]) == (2, 3)
+      and externalrows.counts([]) == (0, 0))
+ix_ = gen.index_html({"programs": [], "compilers": {}}, {}, {}, {}, {}, {}, gen.REPO_URL, {},
+                     {"hello": [cur, item("stale", name="b")], "fib": [cur]})
+check("page: the index counts only current externals as checked, the rest as unproved, once each",
+      ">1 checked externally by the tracker<" in ix_ and ">1 external, counted as unproved<" in ix_)
+ix0_ = gen.index_html({"programs": [], "compilers": {}}, {}, {}, {}, {}, {}, gen.REPO_URL, {},
+                      {"hello": [item("failed", rec=dict(GREC, verdict="failed", reason="R", axioms=[],
+                                                          statement_listing_sha256=None))]})
+check("page: a failed external is not counted as checked",
+      ">0 checked externally by the tracker<" in ix0_ and ">1 external, counted as unproved<" in ix0_)
+check("page: times are Sydney time", gen.aedt("2026-12-22T01:02:03Z") in ("2026-12-22 12:02 AEDT",
+                                                                         "2026-12-22 01:02 UTC"))
+
+# --- The checker, against fixture repositories.
+TOOLCHAIN = open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8").read().strip()
+env = dict(os.environ, LAKE_ARTIFACT_CACHE="false", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+           GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+
+
+def sh(*cmd, cwd):
+    p = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if p.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd)}: {p.stdout[-2000:]}")
+    return p.stdout.strip()
+
+
+def commit(repo, msg):
+    sh("git", "add", "-A", cwd=repo)
+    sh("git", "commit", "-qm", msg, cwd=repo)
+    return sh("git", "rev-parse", "HEAD", cwd=repo)
+
+
+S = os.path.join(work, "lvccfx")
+S2 = os.path.join(work, "lvccfx-fork")
+P = os.path.join(work, "proof")
+try:
+    os.makedirs(S)
+    sh("git", "init", "-q", "-b", "main", cwd=S)
+    write(os.path.join(S, "lean-toolchain"), TOOLCHAIN + "\n")
+    write(os.path.join(S, ".gitignore"), ".lake\n")
+    write(os.path.join(S, "lakefile.toml"), 'name = "lvccfx"\ndefaultTargets = ["Stmt"]\n\n[[lean_lib]]\nname = "Stmt"\n')
+    write(os.path.join(S, "Stmt.lean"), "def Stmt.Main : Prop := True\ndef Stmt.Other : Prop := False\n")
+    write(os.path.join(S, "tests", "statement-deps", "elided.txt"), "# none\n")
+    commit(S, "statement")
+    sh("lake", "build", "Stmt", cwd=S)
+    sh("lake", "env", "lean", "--run", os.path.join(ROOT, "scripts", "StatementDeps.lean"),
+       os.path.join(work, "golden"), "Stmt", "--elide=" + os.path.join(S, "tests", "statement-deps", "elided.txt"),
+       "Stmt.Main", cwd=S)
+    shutil.copy(os.path.join(work, "golden", "Stmt.Main.txt"), os.path.join(S, "tests", "statement-deps"))
+    Y = commit(S, "golden")
+    sh("git", "checkout", "-q", "-b", "side", cwd=S)
+    write(os.path.join(S, "Stmt.lean"), "def Stmt.Main : Prop := True\ndef Stmt.Other : Prop := False\n-- side\n")
+    Z = commit(S, "side")
+    sh("git", "checkout", "-q", "main", cwd=S)
+    sh("git", "clone", "-q", S, S2, cwd=work)
+    os.makedirs(P)
+    sh("git", "init", "-q", "-b", "main", cwd=P)
+    ready = True
+except (OSError, RuntimeError) as e:
+    check("checker: the fixture repositories are made", False, str(e)[-500:])
+    ready = False
+
+
+def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=()):
+    """A commit of the proof repository: Proof.lean is `proof`; the
+    manifest pins lvccfx at `url` (S), `rev` (Y)."""
+    url, rev = url or S, rev or Y
+    for f in ("lakefile.lean", "Stmt.lean"):
+        if os.path.exists(os.path.join(P, f)):
+            os.remove(os.path.join(P, f))
+    write(os.path.join(P, "lean-toolchain"), (toolchain or TOOLCHAIN) + "\n")
+    write(os.path.join(P, ".gitignore"), ".lake\n")
+    write(os.path.join(P, "lakefile.toml"),
+          f'name = "proof"\n\n[[require]]\nname = "lvccfx"\ngit = "{url}"\nrev = "{rev}"\n\n'
+          '[[lean_lib]]\nname = "Proof"\n' + (extra or {}).pop("lakefile+", ""))
+    man = {"version": "1.3.0", "packagesDir": ".lake/packages",
+           "packages": [{"url": url, "type": "git", "subDir": None, "scope": "", "rev": rev, "name": "lvccfx",
+                         "manifestFile": "lake-manifest.json", "inputRev": rev, "inherited": False,
+                         "configFile": "lakefile.toml"}],
+           "name": "proof", "lakeDir": ".lake", "fixedToolchain": False}
+    write(os.path.join(P, "lake-manifest.json"), json.dumps(man, indent=1) + "\n")
+    write(os.path.join(P, "Proof.lean"), proof)
+    for f, t in (extra or {}).items():
+        write(os.path.join(P, f), t)
+    for f in drop:
+        os.remove(os.path.join(P, f))
+    return commit(P, "variant")
+
+
+GOOD = "import Stmt\ntheorem Proof.t : Stmt.Main := trivial\n"
+
+
+def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, **row):
+    """Run the checker on a row of commit `sha` (with the external and
+    statement lists `lists`, if given); it must exit `want_rc` and print
+    `want` (its verdict line, or its error)."""
+    d = os.path.join(work, "c-" + name.replace(" ", "-")[:40])
+    os.makedirs(d, exist_ok=True)
+    t = write(os.path.join(d, "externals.toml"), toml_row(commit=sha, **row))
+    res = os.path.join(d, "results.json")
+    p = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "external-check.py"),
+                        "nauty-canon", "--externals", t, "--programs", PROGRAMS, "--external-list", lists[0] or ext_list,
+                        "--statements", lists[1] or stmts_list, "--results", res, "--lvcc-root", S, "--lvcc-url", S,
+                        "--lvcc-ref", "main", "--clone-from", P, "--scratch", os.path.join(work, "scratch"),
+                        "-j", str(jobs_), "--timeout", "600"],
+                       env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    ok = p.returncode == want_rc and want in p.stdout
+    check(f"checker: {name}", ok, f"exit {p.returncode}, output {p.stdout.strip()[-400:]!r}")
+    try:
+        with open(res, encoding="utf-8") as f:
+            return json.load(f).get("nauty-canon")
+    except OSError:
+        return None
+
+
+if ready:
+    try:
+        g_sha = variant(GOOD)
+        rec = run_check("a theorem of exactly the statement checks, and is current", g_sha, 0, "checks; current")
+        check("checker: its record is valid, pins lvcc and has the standard axioms only",
+              rec is not None and rec["lvcc_commit"] == Y and rec["toolchain"] == TOOLCHAIN
+              and rec["axioms"] == [] and rec["verdict"] == "proved"
+              and externalrows.status(dict(e0, commit=g_sha), rec,
+                                      open(os.path.join(S, "tests", "statement-deps", "Stmt.Main.txt"), "rb").read())[0]
+              == "current")
+        if rec is not None:
+            golden2 = open(os.path.join(S, "tests", "statement-deps", "Stmt.Main.txt"), "rb").read().replace(
+                b"True inductive", b"True  inductive")
+            check("checker: the record is stale against a changed listing",
+                  externalrows.status(dict(e0, commit=g_sha), rec, golden2)[0] == "stale")
+        sha = variant("import Stmt\ntheorem Proof.t : True := trivial\n")
+        run_check("a theorem of the unfolded statement is refused", sha, 1, "is not exactly the constant Stmt.Main")
+        sha = variant("import Stmt\ntheorem Proof.t : Stmt.Main := by sorry\n")
+        run_check("a theorem proved with sorry is refused", sha, 1, "non-standard axiom sorryAx")
+        sha = variant("import Stmt\naxiom Proof.ax : Stmt.Main\ntheorem Proof.t : Stmt.Main := Proof.ax\n")
+        run_check("a theorem proved with a new axiom is refused", sha, 1, "non-standard axiom Proof.ax")
+        sha = variant("import Stmt\ntheorem Proof.u : Stmt.Main := trivial\n")
+        run_check("a missing theorem is refused", sha, 1, "Proof.t not found")
+        sha = variant("import Stmt\ntheorem Proof.t : Stmt.Other → Stmt.Main := fun _ => trivial\n")
+        run_check("a theorem with a hypothesis is refused", sha, 1, "is not exactly the constant")
+        sha = variant(GOOD)
+        run_check("a statement module the row misnames is refused", sha, 1, "is declared in", statement_module="Proof",
+                  lists=(write(os.path.join(work, "lists", "ext-proof.txt"), "Proof Stmt.Main\n"),
+                         write(os.path.join(work, "lists", "stmts-proof.txt"), "Proof Stmt.Main\n")))
+        sha = variant(GOOD, extra={"Stmt.lean": "def Stmt.Main : Prop := False → False\n",
+                                   "lakefile+": 'roots = ["Proof", "Stmt"]\n'})
+        run_check("a proof repository that shadows the statement's module is refused", sha, 1,
+                  "lake build Proof failed")
+        sha = variant('import Stmt\n#eval IO.FS.writeFile ".lake/packages/lvccfx/Stmt.lean" '
+                      '"def Stmt.Main : Prop := True\\ndef Stmt.Other : Prop := False\\n-- edited\\n"\n'
+                      "theorem Proof.t : Stmt.Main := trivial\n")
+        run_check("a build that edits the pinned dependency is refused", sha, 1, "was modified")
+        sha = variant(GOOD, url=S2)
+        run_check("a manifest pinning another URL is refused", sha, 1, "has 0 packages of")
+        sha = variant(GOOD, rev=Z)
+        run_check("a pin that is not an ancestor of main is refused", sha, 1, "is not an ancestor of main")
+        sha = variant(GOOD, rev="e" * 40)
+        run_check("a pin that is no commit of lvcc is refused", sha, 1, "is not a commit of lvcc")
+        sha = variant(GOOD, toolchain="leanprover/lean4:v4.0.0")
+        run_check("a toolchain other than the pin's is refused", sha, 1, "is not lvcc")
+        sha = variant(GOOD, extra={"lakefile.lean": "import Lake\nopen Lake DSL\npackage proof\n"})
+        run_check("a lakefile.lean is refused", sha, 1, "has a lakefile.lean")
+        sha = variant(GOOD, drop=("lake-manifest.json",))
+        run_check("a repository with no manifest is refused", sha, 1, "no lake-manifest.json")
+        run_check("a theorem_file that is not in the commit is refused", g_sha, 1, "is not a file of the commit",
+                  theorem_file="Missing.lean")
+        run_check("a commit not in the repository is refused", "d" * 40, 1, "is not a commit of")
+        run_check("a branch name for the commit is refused before any check", "main", 2, "branch or tag")
+        run_check("more than 8 build threads is refused", g_sha, 2, "-j must be 1 to 8", jobs_=9)
+    except (OSError, RuntimeError) as e:
+        check("checker: the fixture variants are made", False, str(e)[-500:])
+
+shutil.rmtree(work, ignore_errors=True)
+print(f"externals: {nresults} results")
+sys.exit(1 if fails else 0)

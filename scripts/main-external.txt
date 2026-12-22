@@ -1,0 +1,9 @@
+# The statements of scripts/main-statements.txt that are proved in another
+# repository, one per line as "MODULE NAME" (docs/design/EXTERNAL-PROOFS.md):
+# exactly the statements of scripts/tracker/externals.toml's rows. Read by
+# scripts/check-axioms.sh, which refuses an entry that is not a statement,
+# or is also proved here (scripts/main-proved.txt) or listed as unproved
+# (scripts/main-unproved.txt), and a row of externals.toml not listed here.
+# Whether the external proof checks, and is of the statement as it is now,
+# is scripts/tracker/external-check.py's record and the page's status, not
+# this list's.
