@@ -347,6 +347,7 @@ import VerifiedCC.Proof.Select.Terms
 import VerifiedCC.Proof.Select.Vol
 import VerifiedCC.Proof.Select.Correct
 import VerifiedCC.Bridge.Instr
+import VerifiedCC.Bridge.VaArg
 import VerifiedCC.Bridge.State
 import VerifiedCC.IR.Cfg.Lts
 import VerifiedCC.Proof.Linearise.Static
