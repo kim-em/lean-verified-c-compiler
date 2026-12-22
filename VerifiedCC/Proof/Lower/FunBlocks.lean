@@ -120,6 +120,11 @@ theorem funBlocks_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') (hp 
   | @fresh _ _ _ blk _ hb => exact funBlocks_update hp fun uo x hk => hp _ blk hb uo x hk
   | _ => exact hp
 
+theorem funBlocks_revealShared {m m' : Mem} (h : RevealShared m m') (hp : FunBlocks L m) : FunBlocks L m' := by
+  induction h with
+  | done => exact hp
+  | step _ hd _ ih => exact ih (funBlocks_revealDead hd hp)
+
 theorem funBlocks_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : FunBlocks L m) : FunBlocks L m' := by
   induction h with
   | nil => exact hp

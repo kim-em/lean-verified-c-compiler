@@ -209,7 +209,9 @@ def excluded : List Name := [
   ``Step.stmtExprEnd, ``Step.stmtExprVal, ``Step.stmtExprLoc, ``Step.stmtExprVoid, ``Step.gotoInLeave,
   ``Step.gotoInS, ``Step.asmS, ``Step.asmNext, ``Step.asmEnter, ``Step.asmS0, ``Step.asmRet, ``Step.asmStep,
   ``Step.asmIdle, ``Step.asmTrap, ``Step.asmBad, ``Step.volRMW, ``Step.initIndet, ``Step.initNullptr,
-  ``Step.pragmaS, ``Step.call, ``CStep.boot, ``CStep.mainRet]
+  ``Step.pragmaS, ``Step.call, ``CStep.boot, ``CStep.mainRet,
+  -- The placement refusal at a return (C2b), with or without a result object: a fault, `State.refused`, not UB.
+  ``Step.retOutRefused, ``Step.retOutMemRefused, ``Step.retOutMemMissingRefused]
 
 /-- Whether a constructor's target, reduced, names `State.wrong`; the
 binders in it whose type mentions `State` or `CState` (states it passes

@@ -298,8 +298,9 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
       cases hm'
       exact objPos_vaInstall (objPos_alloc (objPos_alloc (objPos_bindParams hb (hO.params hdef) (hp _ rfl))
         (by decide)) (Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_max_right _ _))) _ _ _
-    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
-      cases hm'; exact objPos_pushView (objPos_bindExt (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl))) _ _ _ _)
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
+      cases hm'; exact objPos_pushView (objPos_bindExt (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl)))) _ _ _ _)
+    | placeRefused => cases hm'
   | initV _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
@@ -310,8 +311,9 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
     rw [hc.init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
   | retInternal => cases hm'; exact objPos_freeAll _ (hp _ rfl)
-  | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
-  | retOut _ _ hr hx => cases hm'; exact objPos_recordRet (objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl))))
+  | retOutMem _ h | retOutMemMissing _ h | retOutMemRefused _ h | retOutMemMissingRefused _ h =>
+    exact nomatch hinv.1.2.2.2.symm.trans h
+  | retOut _ _ hr hx hrs => cases hm'; exact objPos_recordRet (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl)))))
   | extRet _ hops hv _ => cases hm'; exact objPos_popView (objPos_ofAbiRet hv (objPos_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht

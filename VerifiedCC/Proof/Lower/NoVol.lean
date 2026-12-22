@@ -151,6 +151,11 @@ theorem noVolMem_exposeClosure {roots} {m m' : Mem} (h : ExposeClosure roots m m
     cases h with
     | mk _ _ _ h => exact ih (noVolMem_share h hp)
 
+theorem noVolMem_revealShared {m m' : Mem} (h : RevealShared m m') (hp : NoVolMem m) : NoVolMem m' := by
+  induction h with
+  | done => exact hp
+  | step _ hd _ ih => exact ih (noVolMem_revealDead hd hp)
+
 theorem noVolMem_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : NoVolMem m) : NoVolMem m' := by
   obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
   exact noVolMem_exposeClosure h4 (noVolMem_exposeFrags h2 hp)

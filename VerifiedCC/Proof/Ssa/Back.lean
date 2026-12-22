@@ -383,13 +383,20 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
         | internal hsu =>
           rw [h.retVal_eq] at hv
           exact .inl ⟨_, 0, .retIndetUB hv hind, .wrong⟩
-    | retOut hni hv hab hex hsn =>
+    | retOut hni hv hab hex hrs hsn =>
       have := h.nil_inv; subst this
       obtain ⟨r, rfl, rfl⟩ := h.ret_inv
       rw [h.retVal_eq] at hv
       rw [h.same.fn] at hab
       rw [h.retFrees_eq] at hex
-      exact .inl ⟨_, 0, .retOut ((notInternal_rel hs).mp hni) hv hab hex hsn, .wait (recordEv_rel hs _)⟩
+      exact .inl ⟨_, 0, .retOut ((notInternal_rel hs).mp hni) hv hab hex hrs hsn, .wait (recordEv_rel hs _)⟩
+    | retOutRefused hni hv hab hex hno =>
+      have := h.nil_inv; subst this
+      obtain ⟨r, rfl, rfl⟩ := h.ret_inv
+      rw [h.retVal_eq] at hv
+      rw [h.same.fn] at hab
+      rw [h.retFrees_eq] at hex
+      exact .inl ⟨_, 0, .retOutRefused ((notInternal_rel hs).mp hni) hv hab hex hno, .refused⟩
     | retOutUB hni hv hno =>
       have := h.nil_inv; subst this
       obtain ⟨r, rfl, rfl⟩ := h.ret_inv
@@ -448,5 +455,6 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
   | envWrong => cases ht
   | halted => cases ht
   | trapped => cases ht
+  | refused => cases ht
 
 end VerifiedCC.Proof.Ssa

@@ -84,13 +84,13 @@ def waitDepth : List Frame → Nat
 views at the last handoffs (`Mem.handoffViews`) as its stack has
 pending external calls and `asm` blocks (`waitDepth`), plus the
 top-level caller's. The state inside a `State.emit` is the one judged. A
-state with no memory (`wrong`, `envWrong`, `halted`, `trapped`) is
+state with no memory (`wrong`, `envWrong`, `halted`, `trapped`, `refused`) is
 aligned. -/
 def HandoffAligned : State → Prop
   | .stmt _ _ _ stk m | .expr _ _ _ _ stk m | .ret _ _ _ stk m | .wait stk m =>
     m.handoffViews.length = waitDepth stk + 1
   | .emit _ s => HandoffAligned s
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
 
 theorem callStep_handoffAligned {L : Linked} {E : EnvSpec} {log e c k a stk m l s}
     (h : CallStep L E log e c k a stk m l s) (ha : m.handoffViews.length = waitDepth stk + 1) :

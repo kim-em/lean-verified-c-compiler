@@ -42,7 +42,7 @@ elab "hv_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.hv_reveal, `VerifiedCC.Proof.CStep.hv_expose, `VerifiedCC.Proof.CStep.hv_share,
     `VerifiedCC.Proof.CStep.hv_ptrToInt, `VerifiedCC.Proof.CStep.hv_sameObj, `VerifiedCC.Proof.CStep.hv_zeroPick,
     `VerifiedCC.Proof.CStep.hv_revealDead, `VerifiedCC.Proof.CStep.hv_exposeFrags, `VerifiedCC.Proof.CStep.hv_revealPtr,
-    `VerifiedCC.Proof.CStep.hv_revealFrags, `VerifiedCC.Proof.CStep.hv_decode, `VerifiedCC.Proof.CStep.hv_load,
+    `VerifiedCC.Proof.CStep.hv_revealFrags, `VerifiedCC.Proof.CStep.hv_revealShared, `VerifiedCC.Proof.CStep.hv_decode, `VerifiedCC.Proof.CStep.hv_load,
     `VerifiedCC.Proof.CStep.hv_loadChar, `VerifiedCC.Proof.CStep.hv_pickAt, `VerifiedCC.Proof.CStep.hv_loadV,
     `VerifiedCC.Proof.CStep.hv_store, `VerifiedCC.Proof.CStep.hv_initialise, `VerifiedCC.Proof.CStep.hv_loadAgg,
     `VerifiedCC.Proof.CStep.hv_storeAgg, `VerifiedCC.Proof.CStep.hv_initAgg,
@@ -141,6 +141,8 @@ theorem hv_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') : m'.handoffV
 theorem hv_revealPtr {m m' : Mem} {p} (h : RevealPtr m p m') : m'.handoffViews = m.handoffViews := by
   cases h <;> hv_sat <;> hv_close
 theorem hv_revealFrags {m m' : Mem} {bs} (h : RevealFrags m bs m') : m'.handoffViews = m.handoffViews := by
+  induction h <;> hv_sat <;> hv_close
+theorem hv_revealShared {m m' : Mem} (h : RevealShared m m') : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
 theorem hv_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : m'.handoffViews = m.handoffViews := by
   cases h <;> hv_sat <;> hv_close

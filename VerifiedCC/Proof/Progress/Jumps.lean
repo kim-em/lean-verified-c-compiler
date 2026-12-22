@@ -69,7 +69,7 @@ def JInv : State → Prop
   | .stmt s k _ stk _ => Typed.jumps k.inBrk k.inLoop s = true ∧ JK k ∧ ∀ f ∈ stk, JF f
   | .expr _ c k _ stk _ => JC k.inBrk k.inLoop c ∧ JK k ∧ ∀ f ∈ stk, JF f
   | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, JF f
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => JInv s
 
 theorem jumps_null {brk lp : Bool} : Typed.jumps brk lp .null = true := by simp [Typed.jumps]
@@ -385,6 +385,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | atomicUB | atomicVolUB | atomicUBSome => trivial
   | call _ hc =>
     cases hc with
+    | placeRefused => trivial
     -- vol := false: generalised by c-2a-iii-2d
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv
     -- vol := false: generalised by c-2a-iii-2d
@@ -439,7 +440,8 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | retIndetUB => trivial
   | retOut | retOutMem | retOutMemMissing => exact JF.recordEv hj _
   | initZeroVolUB | initZeroBFUB | envPlaceUB => trivial
-  | retOutUB | retOutShareUB | retOutMemShareUB | retOutMemMissingShareUB | retOutMemGone => trivial
+  | retOutUB | retOutShareUB | retOutRefused | retOutMemRefused | retOutMemMissingRefused | retOutMemShareUB
+    | retOutMemMissingShareUB | retOutMemGone => trivial
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
   | asmS | asmS0 => simp [SInvGR, SInvAt, GoodSAt, Typed.stmt] at hs
   | asmNext | asmEnter => simp [SInvGR, GoodCAt] at hs

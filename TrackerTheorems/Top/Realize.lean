@@ -149,8 +149,8 @@ theorem step_extCall_zero {s s' : State} {f : String} {abis : List AbiVal} {sp :
   cases h with
   | call hc hcs hr =>
     cases hcs with
-    | external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ =>
-      exact .call hc (.external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄) hr
+    | external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅ =>
+      exact .call hc (.external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅) hr
   | vol _ _ hv => exact absurd rfl ((volStep_plain hv).2 _ _ _)
   | atomicVol _ _ hv => exact absurd rfl ((atomicVolStep_plain hv).2 _ _ _)
   | emitCons => exact absurd rfl (hne _ _)
@@ -354,7 +354,7 @@ theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizabl
   have hrs : (openLTS (linkOf units os) (envW units os syms A)).step (.ret (.int 0) k a [] m₂, [.callIn (gridAddr b) [] [] 0 0] ++ evs)
       (some (.retOut (some (.mk 32 0)) sn)) (.wait [] (m₂.freeAll k.scopes).recordRet,
         [.callIn (gridAddr b) [] [] 0 0] ++ evs ++ [.retOut (some (.mk 32 0)) sn]) :=
-    ⟨.retOut (fun _ _ _ _ _ h => nomatch h) hd hta hxc hsn, rfl⟩
+    ⟨.retOut (fun _ _ _ _ _ h => nomatch h) hd hta hxc (.done hok₂.sharedResolved) hsn, rfl⟩
   refine ⟨A, (.wait [] (startMem (linkOf units os)), []), syms, _, _,
     ⟨hwf, rfl, _, hm, .inl ⟨F.startupOK os ho _, rfl⟩⟩, ?_, ?_,
     Star.step ⟨hs₁, rfl⟩ (hst.trans (Star.single hrs)), ⟨_, rfl⟩, ?_, ?_⟩

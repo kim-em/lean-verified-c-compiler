@@ -38,7 +38,7 @@ theorem Good.symm {L L' : Linked} {B : Nat} : ∀ {s : State}, Good L L' B s →
     ⟨hA.symm, hnr.symm, hc, hN⟩
   | .emit _ s, h => Good.symm (s := s) h
   | .wait .., h => h
-  | .wrong, h | .envWrong, h | .halted, h | .trapped, h => h
+  | .wrong, h | .envWrong, h | .halted, h | .trapped, h | .refused, h => h
 
 open Lean Elab Tactic Meta in
 /-- The candidate tactics for a goal whose relation is `hd`: its

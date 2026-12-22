@@ -117,7 +117,7 @@ theorem ExtCallAt.step {L : Linked} {E : EnvSpec} {c : State × List Event} {cs 
     (h : ExtCallAt L E c cs) :
     ∃ abis stk m, (openLTS L E).step c (some (.extCall cs.sym abis 0)) (.wait stk m, c.2 ++ [.extCall cs.sym abis 0]) := by
   cases h with
-  | mk hconf hrmw hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc =>
-    exact ⟨_, _, _, .call hconf (.external hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc (sp := 0)) hrmw, rfl⟩
+  | mk hconf hrmw hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs =>
+    exact ⟨_, _, _, .call hconf (.external hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs (sp := 0)) hrmw, rfl⟩
 
 end TrackerTheorems.Top

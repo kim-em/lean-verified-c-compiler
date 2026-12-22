@@ -36,7 +36,7 @@ def _root_.VerifiedCC.C.Frame.act : Frame → Act
 def ActsOK (L : Linked) : State → Prop
   | .stmt _ _ a stk _ | .expr _ _ _ a stk _ | .ret _ _ a stk _ => ActIn L a ∧ ∀ f ∈ stk, ActIn L f.act
   | .wait stk _ => ∀ f ∈ stk, ActIn L f.act
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => ActsOK L s
 
 variable {L : Linked}
@@ -95,6 +95,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | block hal => exact ⟨hs.1.allocLocals hal, hs.2⟩
   | call _ hc =>
     cases hc with
+    | placeRefused => trivial
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       refine ⟨(actIn_start hdef).bindParams hb, fun f hf => ?_⟩
       simp only [List.mem_cons] at hf

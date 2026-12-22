@@ -151,8 +151,11 @@ theorem memGrow_step (hV : ObjsNoVol ps)
       obtain ⟨h₁, h₂, -, hw'⟩ := bindParams_grow hb (hV.params hdef) (hw _ rfl)
       obtain ⟨h₃, h₄, -, -⟩ := vaEntry_grow hw' hc
       exact ⟨_, rfl, h₁.trans h₃, h₂.trans h₄⟩
-    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
-      cases hm'; exact kp rfl (((TyKeep.toAbiList ht).trans (TyKeep.exposeClosure hx)).trans (TyKeep.of_blocks rfl))
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
+      cases hm'
+      exact kp rfl ((((TyKeep.toAbiList ht).trans (TyKeep.exposeClosure hx)).trans (TyKeep.revealShared hrs)).trans
+        (TyKeep.of_blocks rfl))
+    | placeRefused => cases hm'
   | initV _ _ hi => cases hm'; exact kp rfl (TyKeep.initialise hi)
   | initNullptr _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initialise hi)
   | initIndet _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
@@ -162,9 +165,13 @@ theorem memGrow_step (hV : ObjsNoVol ps)
     obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
     rw [hc.init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
   | retInternal => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
-  | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
-  | retOut _ _ hr hx =>
-    cases hm'; exact kp rfl ((((TyKeep.toAbiRet hr).trans (TyKeep.freeAll _ _)).trans (TyKeep.exposeClosure hx)).trans (TyKeep.of_blocks rfl))
+  | retOutMem _ h | retOutMemMissing _ h | retOutMemRefused _ h | retOutMemMissingRefused _ h =>
+    exact nomatch hinv.1.2.2.2.symm.trans h
+  | retOut _ _ hr hx hrs =>
+    cases hm'
+    exact kp rfl (((((TyKeep.toAbiRet hr).trans (TyKeep.freeAll _ _)).trans (TyKeep.exposeClosure hx)).trans
+      (TyKeep.revealShared hrs)).trans (TyKeep.of_blocks rfl))
+  | retOutRefused => cases hm'
   | extRet _ hops hv _ =>
     cases hm'
     obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl)
@@ -267,7 +274,7 @@ theorem stateLocals_iff : ∀ {s : C.State},
             fun f hf x b hx => h b (.inr ⟨_, .inr ⟨f, hf, rfl⟩, x, hx⟩)⟩
         | exact ⟨fun b hb => h b (.inl hb), fun f hf x b hx => h b (.inr ⟨_, ⟨f, hf, rfl⟩, x, hx⟩)⟩
   | .emit _ s => by simpa [StateLocals, memOf, Known, stLocals, stActs] using stateLocals_iff (s := s)
-  | .wrong | .envWrong | .halted | .trapped => by simp [StateLocals, memOf]
+  | .wrong | .envWrong | .halted | .trapped | .refused => by simp [StateLocals, memOf]
 
 /-- A step's blocks are covered: each listed block of `s'`, and each
 block an activation of `s'` names, is listed in `s`, named by an
@@ -468,6 +475,7 @@ theorem stateLocals_step (hV : ObjsNoVol ps)
         grind
       · simp only [stActs, List.map_cons, frameAct, List.mem_cons] at h ⊢
         grind
+    | placeRefused => simp [memOf] at hm'
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'

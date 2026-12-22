@@ -63,8 +63,8 @@ theorem external_pushes {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k
     (h : CallStep L E log e c k a stk m (some (.extCall sym abis sp)) (.wait (fr :: stk') m')) :
     m'.handoffViews = m'.sharedView :: m.handoffViews := by
   cases h with
-  | external _ _ _ _ _ _ _ _ _ _ _ hta _ hcl =>
-    simp [hv_exposeClosure hcl, hv_toAbiList hta]
+  | external _ _ _ _ _ _ _ _ _ _ _ hta _ hcl hrs =>
+    simp [hv_revealShared hrs, hv_exposeClosure hcl, hv_toAbiList hta]
 
 /-- **The external call's return pops the view its call pushed.** -/
 theorem extRet_pops {L : Linked} {E : EnvSpec} {f : String} {args : List AbiVal} {hist : List Event}
@@ -118,10 +118,10 @@ theorem retOut_records {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : Act}
     (h : Step L E log (.ret v k a stk m) (some (.retOut r s)) (.wait stk' m')) :
     m'.handoffViews = m'.sharedView :: m.handoffViews.tail := by
   cases h with
-  | retOut _ _ hta hcl _ => (simp [Mem.recordRet, hv_exposeClosure hcl, hv_toAbiRet hta]) <;> rfl
-  | retOutMem _ _ _ _ _ _ hst hef hta hcl _ =>
-    (simp [Mem.recordRet, hv_exposeClosure hcl, hv_toAbi hta, hv_exposeFrags hef, hv_storeAgg hst]) <;> rfl
-  | retOutMemMissing _ _ hcl _ => (simp [Mem.recordRet, hv_exposeClosure hcl]) <;> rfl
+  | retOut _ _ hta hcl hrs _ => (simp [Mem.recordRet, hv_revealShared hrs, hv_exposeClosure hcl, hv_toAbiRet hta]) <;> rfl
+  | retOutMem _ _ _ _ _ _ hst hef hta hcl hrs _ =>
+    (simp [Mem.recordRet, hv_revealShared hrs, hv_exposeClosure hcl, hv_toAbi hta, hv_exposeFrags hef, hv_storeAgg hst]) <;> rfl
+  | retOutMemMissing _ _ hcl hrs _ => (simp [Mem.recordRet, hv_revealShared hrs, hv_exposeClosure hcl]) <;> rfl
 
 /-- **The startup memory holds the one top-level view**, the memory's
 own (`InitMem.handoffViews`). -/

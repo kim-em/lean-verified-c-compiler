@@ -235,7 +235,7 @@ theorem reach_putc (hH : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a : 
     hH.resolvePc) hv _ .src) hP₀ ?_
   rintro _ ⟨fpa, -, rfl⟩
   refine reach_putchar hW hH.contract hH.noret notAsm_discard hpc rfl
-    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hP₀ ?_ ?_
+    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hok.sharedResolved hP₀ ?_ ?_
   · intro sp
     rw [List.append_assoc, ← hx]
     exact hP _ (by rw [hout']; exact (WritesPre.call hw).append _)

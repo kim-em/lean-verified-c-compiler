@@ -2254,6 +2254,7 @@ example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
                                     [LeanCFrontend.Ast.QualType.ty (LeanCFrontend.Ast.Expr.ty e)] [VerifiedCC.C.Val.int v] h
                                     t' knr) →
                             VerifiedCC.C.Mem.EnvClosed m →
+                            VerifiedCC.C.Mem.SharedResolved m →
                               P log →
                                 (∀ (sp : Nat),
                                     P

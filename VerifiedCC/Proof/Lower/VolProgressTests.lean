@@ -85,7 +85,9 @@ theorem vState_steps (E : C.EnvSpec) (log : List C.Event) : ∃ l s', C.Step LD 
   · cases h
   · cases h
   · cases h
-  · exact h
+  · rcases h with h | h
+    · cases h
+    · exact h
 
 /-- `v` holding 7 reads 7, with the event of address 20, in this
 activation (`VolStep` asks only the target). -/

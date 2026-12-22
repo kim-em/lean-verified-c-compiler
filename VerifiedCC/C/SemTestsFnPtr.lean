@@ -177,7 +177,7 @@ theorem va_def_nonva_call_no_step {L : Linked} {E : EnvSpec} {log : List Event} 
     obtain ⟨rfl, rfl⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
     rw [compat_fun_variadic hC hdv hdp] at hfv; cases hfv
-  | external hP hV _ hN hB _ hK =>
+  | external hP hV _ hN hB _ hK | placeRefused hP hV _ hN hB _ hK =>
     obtain ⟨rfl, -⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK
 
@@ -222,7 +222,7 @@ theorem nonva_def_va_call_no_step {L : Linked} {E : EnvSpec} {log : List Event} 
     obtain ⟨rfl, -⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
     rw [hdv] at hvar; cases hvar
-  | external hP hV _ hN hB _ hK =>
+  | external hP hV _ hN hB _ hK | placeRefused hP hV _ hN hB _ hK =>
     obtain ⟨rfl, -⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK
 

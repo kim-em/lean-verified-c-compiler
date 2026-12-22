@@ -203,7 +203,7 @@ theorem ph_spec (hL : CLink L E u I) {P : List Event → Prop} {W Q : State × L
     (show refBlock ⟨L, phA u m.next⟩ (.global "putchar" none) = some I.pc from hL.rPc) (v := 10) rfl _ .src) hPa ?_
   rintro _ ⟨fpa', -, rfl⟩
   refine reach_putchar hW hL.contract hL.noret notAsm_discard hi.pc rfl
-    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi.ext.callOK hd₀ rfl _) hi.ok.envClosed hPa ?_ ?_
+    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi.ext.callOK hd₀ rfl _) hi.ok.envClosed hi.ok.sharedResolved hPa ?_ ?_
   · intro sp
     rw [List.append_assoc, ← charArg_nl]
     exact hP _ (by rw [← phText_eq]; simpa using WritesPre.call (ch := '\n') (sp := sp) hw₁)

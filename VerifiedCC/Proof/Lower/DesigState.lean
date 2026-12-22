@@ -120,7 +120,9 @@ theorem stmtVal_excluded {fl vo : Bool} {e k a stk m} : ¬ Progress.SInvAt fl vo
 has no root. -/
 theorem desig_call {E log e c k stk m l s} (h : CallStep L E log e c k a stk m l s) (hd : DesigOK L a e)
     (hf : ∀ f ∈ stk, FrameDesig L f) : StateDesig L s := by
-  cases h <;>
+  cases h with
+  | placeRefused => simp [StateDesig]
+  | _ =>
     (simp only [StateDesig, FrameDesig, List.mem_cons, forall_eq_or_imp]
      refine ⟨(desig_plug ‹Plug _ _ _ _› (desig_unrooted (fun _ _ => not_rootAt_call) ?_) hd).1, hf⟩
      trivial)
