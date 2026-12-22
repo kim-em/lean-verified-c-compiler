@@ -20,12 +20,20 @@ definition can be found by other images' lookups and its own image's
 references bind to it locally, and a
 default-visibility export's references can bind locally too, under
 `-Bsymbolic-functions`. The joint theorem's admission
-of the units (`C.Linked.ImagesOK`) asks of such a name that each image
-defining it exports it, with default visibility and no common entry; it
-does not check that a losing image binds none of its references to the
-name inside itself. That is a fact about the compiler's
-position-independent code and the real images, which the proof and the
-linked-image check owe. Given it, the link only has to demote each
+of the units (`C.Linked.ImagesOK`) asks of such a name, when the units
+of two images define it, that each image whose units define it exports
+it, with every entry of default visibility and none common
+(`ImagesOK.shared`). That is about the checked definitions only. A
+foreign definition is admitted only where no unit of another image
+defines the name (`ImagesOK.foreignOne`); two foreign definitions of
+one name in the two images pass the admission and each image's own
+check (`imageOwnOK`), and the link demotes the later one like any
+other. Their visibility and binding are the real images', which the
+linked-image check owes. The admission does not check that a losing
+image binds none of its references to the name inside itself. That is
+a fact about the compiler's position-independent code and the real
+images, which the proof and the linked-image check owe. Given it, the
+link only has to demote each
 losing definition to weak (`demoteLosers`). Resolution then keeps the
 earliest image's definition, as `C.Linked.demoteLosers` does on the
 source side.
@@ -106,8 +114,11 @@ admits `$` in an identifier only as an implementation-defined character
 (6.4.2.1p1), which GCC accepts, and any assembler name may hold it, so the spelling does not keep the qualified names apart from the
 images' own: the joint theorem's premise `Main.DynNamesFresh` refuses
 an image with a name containing `$`, a completeness limit. Every label
-of the compiler's namespace (`Main.Reserved`) holds a `.`, which no
-qualified name of a C symbol does. -/
+of the compiler's namespace (`Main.Reserved`) holds a `.`.
+Qualification adds no `.` and keeps any `.` already in the spelling, so
+a qualified name stays outside that namespace only for spellings with
+no `.`: the symbols of entities with linkage, which `C.symLinkOK`
+accepts. A foreign component's name is not subject to that check. -/
 def qualName (i : Nat) (s : Label) : Label := s ++ "$" ++ toString i
 
 /-- A directive with its labels renamed by `f`: a label it defines, and

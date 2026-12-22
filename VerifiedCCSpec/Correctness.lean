@@ -893,6 +893,21 @@ How the statement carries these:
   executable link check, which is to reject an `R_X86_64_COPY` in a PIE
   too (MUSL-SHARED.md, section 7, MUSL-SH-2; the current executable
   check, `VerifiedCC/Target/Elf.lean`, admits one).
+  The fixtures place the executable near `0x401000` and `libc.so` near
+  `0x7f0000000000` (`VerifiedCC/Compile/DynLoadedTests.lean`), farther
+  apart than a 32-bit displacement reaches. Emission writes a call as
+  `call f` (`rel32`, `Backend/X64/Seq.lean`), and the link model
+  computes its target as the label's full address, so the model admits
+  a direct call between the images that the real encoding cannot hold.
+  `Link.link` refuses a relocation modifier (`f@PLT`,
+  `LinkError.modifier`). In the real images such a call goes through a
+  PLT stub and a GOT slot, foreign bytes; replayed instruction by
+  instruction in `Open`, that transit would look like an external call,
+  where the joint source has a call between checked units. The checked
+  representation or projection of that transit, with its relocation
+  width and actual target, and a real cross-image call fixture are the
+  PIC step's acceptance item (MUSL-SHARED.md, the obligations after
+  T-S5).
 * **The restriction** is the one premise `C.Linked.ImagesOK` on the
   units. Its machine counterpart, that a losing image binds none of its
   references to the name inside itself, is a fact about the compiler's
@@ -963,8 +978,8 @@ How the statement carries these:
   `calloc` before the loader may set it). The loader's contract
   (docs/TRUST.md, *The dynamic loader*) relates that real startup to the
   open trace; under it, the modelled observations of those calls and
-  writes (calls in, loader writes, the handoff) are part of the open
-  trace. The joint source lists the hidden objects the loader names
+  writes (calls in, loader writes, and the handoff marker when it is
+  represented, below) are part of the open trace. The joint source lists the hidden objects the loader names
   directly (`dynSrc`, `Link.loaderDataObjs`, a conservative list of
   candidates), under their joint names (`dynLoaderObjs`: qualified, being
   private). The source's environment operations judge a loader write
@@ -1001,7 +1016,15 @@ How the statement carries these:
   The inventory script, which counts as foreign every object without a
   valid record of a `lean-cc` compile, scans its selected libc, CRT and
   archive inputs of the `lean-cc`-built `libc.so` (MUSL-SH-6) against the
-  candidate spellings; that scan is pending until the build exists. It
+  candidate spellings; that scan is pending until the build exists. The
+  scan and `OnlyLoaderNames` are not interchangeable. The scan reads a
+  larger candidate set (`__environ` included) over its own selected
+  inputs; the premise reads the fixed list `Link.loaderDataObjs` over
+  the foreign components of the joint inputs, less `ldso`. So a hit of
+  the scan need not falsify the premise, and an empty scan, with its
+  inputs complete, is sufficient evidence for the premise only on
+  components that are the authenticated per-object components of both
+  images (MUSL-SHARED.md, the `libc.so` check's acceptance item). It
   does not establish `OnlyLoaderNames` over an arbitrary executable's
   selected foreign inputs, which the application of the theorem checks
   (MUSL-SHARED.md, the application's acceptance item). In plain words:
@@ -1016,7 +1039,14 @@ How the statement carries these:
   before it transfers to the executable's entry, writes none of the
   listed objects after it, and leaves the process as the modelled loaded
   state says on everything checked code reads before it, is the loader's
-  contract, not a premise.
+  contract, not a premise. That contract is about the real loader. The
+  trace carries the handoff only as a marker (`C.EnvOp.handoff`,
+  `Open.Ops.handoff`) in the operation list of an environment response
+  at a boundary, a return to checked code or a call in; the foreign
+  transfer to the executable's entry is no event of its own. So the
+  marker is represented only when the list is nonempty, in a response
+  at a boundary after the real handoff, and a run that reaches no boundary
+  after the handoff has no marker in its trace.
 * **RELRO.** With per-object foreign components (`DynImage`), a
   `PT_GNU_RELRO` range that spans several input objects is not
   represented in the joint link: `Link.link`'s candidates
@@ -1027,7 +1057,17 @@ How the statement carries these:
   check's obligation (MUSL-SH-5, MUSL-SHARED.md's obligations list)
   refuses a writable extent of a checked unit that overlaps its image's
   `PT_GNU_RELRO`, so every writable checked object lies outside each
-  image's RELRO. Foreign writes are the environment's.
+  image's RELRO. A checked store can also reach a foreign object through
+  a declaration: the executable's file-scope declaration of `int x`
+  with the external storage-class specifier, no unit defining `x`, and
+  `x` in `libc.so`'s foreign data. A unit's writable extents
+  (`Link.Component.writable`) include its declarations, so the check
+  compares each one at its resolved provider's address with the
+  provider image's RELRO range as musl rounds it, a foreign provider
+  included, not only the extents defined in the consuming image. C17
+  6.7.3p6 excludes modifying an object defined `const`; it does not
+  exclude a store to a mutable object that ELF placed in RELRO. Foreign
+  writes are the environment's.
 * **The modelled footprint and the real run.** The statement has two
   premises on the loaded state: that it is a loaded state of `P` for the
   load interface (`Open.LinkLoaded` with `dynIface`), and that its
@@ -1038,7 +1078,25 @@ How the statement carries these:
   until the modelled run begins, leaves such a state is the missing
   startup/run connection, to be supplied by the loader's contract and
   the real images' checks. The loader's work before that point is not in
-  the trace.
+  the trace. That connection is owed against the evolving state, not one
+  snapshot. Before the handoff the loader calls checked code in a state
+  that its own earlier writes changed: musl's stage 2b (`__dls2b`,
+  `ldso/dynlink.c`) stores `libc.tls_size` (`libc` is the listed hidden
+  `__libc`) and then calls `__copy_tls` (`src/env/__init_tls.c`) on the
+  loader's `builtin_tls`, and `__copy_tls` reads `libc.tls_size`. A fully
+  relocated initial `.bss` and the state after those writes differ, so
+  each boundary before the handoff must agree with the modelled state as
+  it is at that boundary. The kernel's `argv`, `envp` and auxiliary
+  vector are storage that checked code reads through pointers (C17
+  5.1.2.2.1p2 for the hosted `argv` strings). The startup memory has no
+  block for them (`ImageMem`: no block of the environment's own static
+  storage), and an announcement of them inside the executable's modelled
+  stack interval breaks the footprint premise (`Open.footprint` holds
+  the whole stack). How the stack boundary is chosen, how those objects
+  are represented or announced, and a first-call fixture that reaches
+  checked code with neither an environment violation nor source
+  undefined behaviour are owed by the startup bridge (MUSL-SHARED.md,
+  the obligations after T-S5).
 * **Loading inside foreign code.** A restriction on the real runs to
   which the result applies, not a premise of the statement. In plain
   words: no foreign code loads an image at run time other than through a
@@ -1046,7 +1104,21 @@ How the statement carries these:
   cannot see a load that foreign code starts on its own. musl's loader
   implements `dlopen` (`ldso/dynlink.c`), so it loads images after the
   handoff when `dlopen` is called; its startup path, the work it does
-  before the handoff, starts no load after the handoff. -/
+  before the handoff, starts no load after the handoff.
+* **Hosted startup.** Joining the images makes `main` reachable by
+  address once its block is shared; it does not change the type check
+  at the call. musl 1.2.5's `libc_start_main_stage2`
+  (`src/env/__libc_start_main.c`) calls `main` through a pointer of type
+  `int (*)(int, char **, char **)`. When that caller is a checked unit,
+  a `main` defined as `int main(void)` or `int main(int, char **)`, both
+  hosted forms (C17 5.1.2.2.1p1), has a type not compatible with that
+  one (6.7.6.3p15), so the call is undefined (6.5.2.2p9) and the source
+  run ends before `main` is entered. When that caller is foreign, the
+  call of `main` is a call in from the environment at the ABI, a
+  different route. Either route needs the hosted startup adapter of
+  MUSL-SHARED.md, section 4.3, with a test for each supported `main`
+  form. The application of the theorem states which route it uses
+  (MUSL-SHARED.md, the application's acceptance item). -/
 
 /-- One image's inputs: its units with their options, the bases of their
 objects' sections (as `LinkedFrom`'s), its foreign components, and the
@@ -1067,9 +1139,16 @@ components are, so that its external names (`Link.Component.extSyms`)
 are that object's, which the check authenticates (for `libc.so`, the
 MUSL-SH-5 check; docs/TRUST.md, *A foreign component's external
 names*). The image check's merged foreign component, whose `extSyms`
-are lossy, is not one. A `PT_GNU_RELRO` range that spans several such
-components is not represented in the joint link (module documentation,
-*RELRO*). -/
+are lossy, is not one. Some bytes of a real image come from no input
+object: the linker creates them (the pinned `libc.so` has `.plt`,
+`.got` and `.got.plt`). The check is to represent them as a residual
+opaque component, as the commons check adds one beside its per-input
+evidence components (`VerifiedCC/Target/ImageCommons.lean`),
+authenticated against the image, and to keep it out of the input
+references that `OnlyLoaderNames` and `dynEnv.bounds` read
+(MUSL-SHARED.md, the `libc.so` check's acceptance item). A
+`PT_GNU_RELRO` range that spans several such components is not
+represented in the joint link (module documentation, *RELRO*). -/
 structure DynImage where
   units : List (Opts × Ast.Program)
   bases : List (List Nat)
@@ -1210,9 +1289,13 @@ def DynImage.names (img : DynImage) : List String :=
   img.foreign.flatMap (fun c => c.labels ++ c.mentions ++ c.extSyms ++ c.defs.map (·.name)) ++ img.exports
 
 /-- **No name of either image is spelt as a qualified one could be**: none
-holds a `$` (`Link.qualName`). So the joint spelling is one-to-one on
-the names of the two images, and a qualified name is none of theirs: no
-reference of one image reaches another's private definition through it.
+holds a `$` (`Link.qualName`). So within each image the joint spelling
+is one-to-one on its names, and a qualified name is none of the raw
+names of either image and none of the other image's qualified names
+(they end in `$0` and `$1`): no reference of one image reaches another's
+private definition through it. Across the images the spelling is not
+one-to-one, by design: an executable and `libc.so` that both export `f`
+both keep the spelling `f`, which is how interposition binds.
 A label that the compiler makes for an object (none holds a `$`, but the
 statement does not ask) and that equals a qualified name would be a
 second label of the link, which `Link.link` refuses
@@ -1225,7 +1308,8 @@ def DynNamesFresh (exe lib : DynImage) : Prop :=
 /-- **No unit of either image has an inline-only definition**: a
 definition with `inline` and external linkage whose unit has no
 external definition of the function (C17 6.7.4p7), or a `gnu_inline`
-one written `extern inline` (`Ast.FunctionDef.inlineOnly`). Every
+one declared with both `inline` and the external storage-class
+specifier (`Ast.FunctionDef.inlineOnly`). Every
 admitted resolution of such units is then the one calling no inline
 copy, so the interface the run reads (`ifaceOf T R`) is the load
 interface the premises read (`dynIface`;
@@ -1364,10 +1448,15 @@ code, and the source then treats the object as shared. A component names
 symbols; a component is one input object, `DynImage`), or when it
 defines it. The inventory script scans its selected libc, CRT and
 archive inputs of the `lean-cc`-built `libc.so` (MUSL-SH-6) against the
-candidate spellings, pending until that build exists. That scan does not
-establish this premise over an arbitrary executable's selected foreign
-inputs, which the application of the theorem checks (MUSL-SHARED.md,
-the application's acceptance item). It reads the
+candidate spellings, pending until that build exists. The scan is not
+this premise: it reads a larger candidate set (`__environ` included)
+over its own selected inputs, so a hit need not falsify the premise, and
+an empty scan with complete inputs is sufficient evidence for it only on
+components that are the authenticated per-object components of both
+images (MUSL-SHARED.md, the `libc.so` check's acceptance item). That
+scan does not establish this premise over an arbitrary executable's
+selected foreign inputs, which the application of the theorem checks
+(MUSL-SHARED.md, the application's acceptance item). It reads the
 names as written: a mention by a component of `libc.so` is one of the
 joint name, and a mention by one of the executable's, which does not
 reach `libc.so`'s private object, is refused too. -/
@@ -1425,7 +1514,14 @@ open semantics of `L'` listing them (`dynSrc`), from a joint initial
 state (`DynImageStart`), as Theorem 2 states it of one link
 (`RefinesAt`). The loaded state is a premise: the statement does not
 connect it to process entry (module documentation, *The modelled
-footprint and the real run*). -/
+footprint and the real run*). Nor does it make the startup's call of
+`main` a valid C call: with a checked `libc_start_main_stage2`, a
+`main` defined in either hosted form (C17 5.1.2.2.1p1) is called
+through the type `int (*)(int, char **, char **)`, compatible with
+neither, so the call is undefined (6.5.2.2p9), and the application needs the hosted startup adapter (module documentation,
+*Hosted startup*). The premise `ImagesOK` is implied by the existence of
+an admitted well-formed resolution (`C.Linked.ResolvesIn` includes it);
+it is stated separately so that the admission is visible. -/
 def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (exe lib : DynImage) (ldso : List Link.Component) (envRet : Label) (P : Link.Linked),
     (∀ c ∈ ldso, c ∈ lib.foreign) →

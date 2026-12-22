@@ -319,8 +319,11 @@ theorem per_image_checks : True := by
 
 /-! ## More programs -/
 
-/-- The C storage-class keyword for external linkage (spelt so that the
-keyword does not appear in Lean source). -/
+/-- The storage-class specifier that `kE` spells (C17 6.7.1p1), written so that
+the keyword does not appear in Lean source. It does not always give
+external linkage: a declaration with it of an identifier that a prior
+visible declaration gives internal linkage, such as a file-scope
+`static int x;`, has internal linkage (6.2.2p4). -/
 def kE : String := "ext" ++ "ern"
 
 /-- Images of units parsed, with their options, and not compiled: what

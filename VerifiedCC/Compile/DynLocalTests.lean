@@ -53,8 +53,14 @@ since the kernel cannot evaluate the compiler. Three are compiled by
 `DynLinkTests` checks the rest of the premises on its program. The
 helpers here are defined here: `dynLink` mirrors `DynLinkTests.dynLink`,
 and `imagesOKOn` evaluates `ImagesOK`'s clauses over a given list of
-names, as `DynPremiseChecks.imagesOKClauses` does over the names the
-units give an entry; `exported_init_refused` uses the latter.
+names, written out again with no proof that it agrees with `ImagesOK`.
+The admissions of the joint names (in `local_crt_names`,
+`exported_interposes` and `hidden_listed_is_local`) and
+`exported_init_refused` use `DynPremiseChecks.imagesOKClauses`, which
+`DynPremiseChecks.imagesOKB_iff` ties to `ImagesOK`. The raw controls
+(the names as written, every name exported, `rawImages` and `rawEnv`)
+use `imagesOKOn`: they are a synthetic check of the clauses on a
+descriptor the statement does not read, not the admission.
 -/
 
 namespace VerifiedCC.Compile.DynLocalTests
@@ -251,7 +257,8 @@ theorem local_crt_names : True := by
     -- why `$`: resolution's spelling check (`ResolveOK.symSpell`) accepts it, not `@`
     expectEq (C.symLinkOK .external (qualName 1 "_init"), C.symLinkOK .external "_init@1") (true, false)
     let N (src : C.Linked) (fs : List Component) := names src fs
-    -- as written: `foreignOne` refuses, and so does resolution: `crti`'s strong
+    -- as written, a synthetic check (`imagesOKOn` on `rawImages`, not the admission):
+    -- `foreignOne` refuses, and so does resolution: `crti`'s strong
     -- `_init` meets the library's strong stand-in (`ResolveOK.envStrong`;
     -- musl's own `_init` is a weak alias)
     let raw := Main.srcOf T (exe.units ++ lib.units)
@@ -262,7 +269,7 @@ theorem local_crt_names : True := by
     let src := Main.srcOf T (Main.dynUnits exe lib)
     let D := Main.dynImages exe lib
     let LE := Main.dynEnv exe lib
-    expectEq (imagesOKOn D LE src (N src (Main.dynForeign exe lib)) [0, 1]) (List.replicate 7 true)
+    expectEq (DynPremiseChecks.imagesOKClauses D LE src [0, 1]) (List.replicate 7 true)
     expectEq ((N src (Main.dynForeign exe lib)).all fun s => !(LE.undefined s && LE.overrides s)) true
     expectEq (src.units.all fun P => P.functions.toList.all fun f => C.symLinkOK f.linkage f.symbol) true
     let L' := resolved src D LE
@@ -341,8 +348,11 @@ theorem exported_init_refused : True := by
 
 /-! ## The domain restrictions refuse -/
 
-/-- The C storage-class keyword for external linkage (spelt so that the
-keyword does not appear in Lean source). -/
+/-- The storage-class specifier that `kE` spells (C17 6.7.1p1), written so that
+the keyword does not appear in Lean source. It does not always give
+external linkage: a declaration with it of an identifier that a prior
+visible declaration gives internal linkage, such as a file-scope
+`static int x;`, has internal linkage (6.2.2p4). -/
 def kE : String := "ext" ++ "ern"
 
 /-- A foreign component with definitions and no pieces. -/
@@ -389,8 +399,8 @@ theorem refused_fresh_extSyms : True := by
 file-scope declaration has `inline` and no storage-class specifier, is
 an inline definition, which provides no external definition of `f`. The
 images are parsed, not compiled or linked. The control, the same unit
-with a declaration of `f` with the external storage-class keyword
-(`kE`) added, makes the definition external, and the premise holds. -/
+with a declaration of `f` with the storage-class specifier `kE`
+added, makes the definition external, and the premise holds. -/
 theorem refused_inline : True := by
   run_tac do
     let (exe, lib) ← srcImages crtExe "inline int f(void) { return 1; } int g(void) { return f(); }" [startC] []
@@ -415,7 +425,7 @@ theorem exported_interposes : True := by
     let src := Main.srcOf T (Main.dynUnits exe lib)
     let D := Main.dynImages exe lib
     let LE := Main.dynEnv exe lib
-    expectEq (imagesOKOn D LE src (names src (Main.dynForeign exe lib)) [0, 1]) (List.replicate 7 true)
+    expectEq (DynPremiseChecks.imagesOKClauses D LE src [0, 1]) (List.replicate 7 true)
     let L' := resolved src D LE
     expectEq (funDefUnits L' "f", funDefUnits L' "g") ([0], [1])
     let some P := dynLink exe lib (exe.ren 0 envRetL) | throwError "dynLink: none"
@@ -438,13 +448,14 @@ theorem hidden_listed_is_local : True := by
     let (exe, lib) ← images hidExe hidLib [startC] ["h"] ["g", "h"]
     expectEq (decide (Main.DynNamesFresh exe lib)) true
     expectEq (lib.hidden "h", lib.exported "h", lib.ren 1 "h", exe.ren 0 "h") (true, false, "h$1", "h")
-    -- as written (every name exported), the shared hidden `h` is refused (`ImagesOK.shared`)
+    -- as written (every name exported), a synthetic check (`imagesOKOn` on `rawImages`,
+    -- not the admission): the shared hidden `h` fails the `shared` clause
     let raw := Main.srcOf T (exe.units ++ lib.units)
     expectEq ((imagesOKOn (rawImages exe lib) (rawEnv exe lib) raw (names raw []) [0, 1])[1]?) (some false)
     let src := Main.srcOf T (Main.dynUnits exe lib)
     let D := Main.dynImages exe lib
     let LE := Main.dynEnv exe lib
-    expectEq (imagesOKOn D LE src (names src (Main.dynForeign exe lib)) [0, 1]) (List.replicate 7 true)
+    expectEq (DynPremiseChecks.imagesOKClauses D LE src [0, 1]) (List.replicate 7 true)
     let L' := resolved src D LE
     expectEq (funDefUnits L' "h", funDefUnits L' "h$1", funDefUnits L' "g") ([0], [1], [1])
     let some P := dynLink exe lib (exe.ren 0 envRetL) | throwError "dynLink: none"

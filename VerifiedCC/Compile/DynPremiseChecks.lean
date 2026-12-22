@@ -12,14 +12,26 @@ Boolean checks of two source-side premises of `Main.RefinesDynAt`,
 `C.Linked.ImagesOK` and the well-formed admitted resolution (`∃ L',
 ResolvesIn … L' ∧ L'.WF`), each with a kernel proof that it implies the
 statement's proposition, generic over the units, as
-`DynLinkTests.dynLink_sound` is for `DynLinkedFrom`. The other
-source-side premises are not checked here: `DynNamesFresh` and
-`DynNoInlineOnly` are proved of their program by the witness
-(`DynWitnessTests.w_fresh`, `w_noInline`), separately, and
-`PreHandoffFree` and `OnlyLoaderNames` likewise.
-`DynLinkTests` evaluates them on the compiled program in `run_tac`; the
+`DynLinkTests.dynLink_sound` is for `DynLinkedFrom`. `DynLinkTests`
+evaluates these two checks on its compiled program in `run_tac`; the
 kernel cannot evaluate the frontend or the compiler, so what ties the
-evaluation to the propositions is these lemmas.
+evaluation to the propositions is these lemmas. The other source-side
+premises are not checked here. Where each is tested:
+
+* `DynNamesFresh`: proved of the witness program
+  (`DynWitnessTests.w_fresh`), and decided in `run_tac` on the
+  `DynLocalTests` fixtures, with the negatives `refused_fresh` and
+  `refused_fresh_extSyms`.
+* `DynNoInlineOnly`: proved of the witness program
+  (`DynWitnessTests.w_noInline`), and decided in `run_tac` in
+  `DynLocalTests.refused_inline`, a negative with a control.
+* `PreHandoffFree`: proved of the witness program
+  (`DynWitnessTests.w_prehandoff`), and decided on the compiled program
+  of `DynLinkTests`.
+* `OnlyLoaderNames`: proved of the witness program
+  (`DynWitnessTests.w_onlyLoader`), with the negative
+  `DynWitnessTests.extSyms_loaderName_refused` and the `ldso` exemption
+  `DynWitnessTests.ldso_exempt`.
 
 * `imagesOKB` decides `C.Linked.ImagesOK` (`imagesOKB_iff`, both
   directions, so a `false` is a refusal), given a list of image numbers

@@ -8,8 +8,13 @@ import VerifiedCC.Compile.DynLinkTests
 # Theorem 2D's premises hold together (draft evidence, partial)
 
 One two-image program, written as an AST in Lean, for which the kernel
-proves every premise of `Main.RefinesDynAt` that does not need the
-compiler, on the same terms (`witness_premises`):
+proves the outer premises of `Main.RefinesDynAt`, those before its
+conclusion's `∃ L'`, other than `DynLinkedFrom` (`witness_premises`):
+`ldso` among the library's foreign components, `DynNamesFresh`,
+`DynNoInlineOnly`, `ImagesOK`, `PreHandoffFree`, `OnlyLoaderNames` and
+the well-formed admitted resolution. The premises inside the
+conclusion (the environment conditions on `dlopen` and `dlsym`,
+`Open.LinkLoaded` and the footprint) are not proved here. The program:
 
 * the executable: `int f(void) { return 1; }` and `int main(void) {
   return 0; }`, exporting `f` and `main`, with a foreign component
@@ -99,8 +104,11 @@ theorem w_onlyLoader : Main.OnlyLoaderNames wExe wLib [ldC] := by
 /-- **The source premises' check holds**, evaluated by the kernel. -/
 theorem w_src : DynPremiseChecks.dynSrcOK T wExe wLib = true := by decide +kernel
 
-/-- **Every premise of `Main.RefinesDynAt` on one program**, for the
-process `P` that `dynLink` computes. -/
+/-- **The outer premises of `Main.RefinesDynAt` on one program**, for
+the process `P` that `dynLink` computes: those before the conclusion's
+`∃ L'`, with `DynLinkedFrom` from the evaluated link. Not the
+environment conditions, `Open.LinkLoaded` or the footprint, which are
+antecedents inside the conclusion. -/
 theorem witness_premises {P : Linked} (h : dynLink wExe wLib wRet = some P) :
     (∀ c ∈ [ldC], c ∈ wLib.foreign) ∧
     Main.DynLinkedFrom compileObj wExe wLib wRet P ∧ Main.DynNamesFresh wExe wLib ∧
