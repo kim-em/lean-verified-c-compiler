@@ -1157,6 +1157,58 @@ if fixture fn ffn; then
   else fail "compile: frozen fn-addr: $(cat fn1.log fn2.log | head -3)"; fi
 else fail "fixture: the fn-addr package does not elaborate: $(tail -2 ffn.fx.log)"; fi
 
+# #358's VLA routes (docs/design/VLA.md, section 3.4; docs/C-SEMANTICS.md,
+# *`__builtin_expect`'s erased call boundary and dropped hint*). The
+# pinned frontend keeps a `__builtin_expect` whose operand has a side
+# effect, the hint (evaluated first) or the value, as a statement
+# expression, and a producer run without the driver's profile leaves it
+# in the frozen AST. The slice refuses it at the builtin's line
+# (slice.expr), so no VLA route reaches the model, and nothing is written.
+# The bound setter's route (no VLA object) is refused by that alone; the
+# VLA element and the `alloca` beside a live VLA also meet slice.vla until
+# 7b lifts it, which leaves this refusal.
+mkpkg xs; cat > xs/src/m.c <<'C'
+int main(void) {
+  int x = 0, n = 1;
+  (void)__builtin_expect(x, ((void)sizeof(int[n++]), 1L));
+  return n;
+}
+C
+mkpkg xe; cat > xe/src/m.c <<'C'
+int f(int n) {
+  int a[n];
+  a[0] = 1;
+  a[0] = __builtin_expect(a[0]++, 1L);
+  return a[0];
+}
+C
+mkpkg xa; cat > xa/src/m.c <<'C'
+int k;
+void use(void *p) { k += p != 0; }
+int f(int n) {
+  long x = 0;
+  int a[n];
+  a[0] = 1;
+  (void)__builtin_expect(x, (use(__builtin_alloca(8)), 0L));
+  return a[0] + k;
+}
+C
+xre=": error: a statement expression is outside the slice, except one at statement position with no objects and no value \\[slice\\.expr\\]$"
+for c in "xs|3|the VLA bound setter in the hint" "xe|4|the VLA element through the boundary" "xa|7|the alloca in the hint beside a live VLA"; do
+  d=${c%%|*}; r=${c#*|}; l=${r%%|*}; what=${r#*|}
+  if fixture "$d" "f$d"; then
+    rm -f "$d.o"
+    frozen "$d" "f$d" pkg "$d.o" -fPIE > "$d.log" 2>&1; st=$?
+    if [ "$st" = 1 ] && [ ! -e "$d.o" ] && [ ! -e "$d.o.vcc.json" ] && has -E -- "src/m\\.c:$l:[0-9]+$xre" < "$d.log"; then
+      pass "refuse: #358, $what: the kept __builtin_expect is slice.expr at line $l, nothing written"
+    else fail "refuse: #358, $what: $(head -3 "$d.log")"; fi
+  else fail "fixture: the #358 package $d does not elaborate: $(tail -2 "f$d.fx.log")"; fi
+done
+# The bound setter's is its only refusal.
+has -F -- "src/m.c (frozen): outside the slice (1 reason above)" < xs.log \
+  && pass "refuse: #358, the VLA bound setter in the hint is refused by slice.expr alone" \
+  || fail "refuse: #358, bound setter: other refusals: $(head -3 xs.log)"
+
 echo "frozen-ast: $passes passed, $fails failed"
 wc -c < "$results" > /dev/null || { echo "FAIL the result counter $results cannot be read"; exit 2; }
 echo "frozen-ast: $(wc -c < "$results" | tr -d ' ') results"

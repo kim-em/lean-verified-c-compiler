@@ -1774,7 +1774,7 @@
   ]
  },
  "tests/driver/frozen-ast.sh": {
-  "digest": "bba2ed115eb7fb6ed9be316f9e451aa0283ba31a33384651d327463f10a9503f",
+  "digest": "39c764bcb28d8c85c7bc96fbc428b81b99c2555e9d2d774cea6da9e96d694ebd",
   "none": [
    "# lean-cc --compile-frozen (docs/DRIVER.md, *Frozen units*;",
    "# docs/LVCC-COMPILE.md, *Frozen units*; issue #242): a program elaborated",
@@ -2260,7 +2260,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "f761eecc8cbe437950fe518f3d49697e461c57d2431b45a934c23acbcfed6775",
+  "digest": "10b3d8c5a226927aa3c78cf31a07727af4e4d42c155c1398b951544b92842857",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2661,7 +2661,9 @@
    "# The keep-outs of c17-167 and of va_end's bytes (docs/C-SEMANTICS.md,",
    "# builtin's site, not only by the file's slice.expr: va-copy-env.c's",
    "# va_copy (line 13, beside its va_end on line 14), and va-end-bytes.c's",
-   "for c in \"va-copy-env.c|13 14\" \"va-end-bytes.c|23 24\"; do"
+   "for c in \"va-copy-env.c|13 14\" \"va-end-bytes.c|23 24\"; do",
+   "# fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and",
+   "# return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
