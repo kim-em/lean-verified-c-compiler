@@ -1116,10 +1116,7 @@ that musl's lookup would find otherwise than the reader's walk
 (`Elf.Loader`, `Elf.File.dynamicErrors`; docs/TRUST.md, *musl's dynamic
 loader*; docs/COMPLETENESS.md). The option, never the file, chooses which
 loader's trusted facts apply; `--emit-unit` refuses it. `--check-image`
-checks the image and exits. Recording an ordinary interpreter launch of
-the image is a separate invocation of `scripts/musl_run_guard.py`, which
-checks the interpreter's identity by content hash and runs the program
-by its interpreter in a private mount namespace.
+checks the image and exits; it does not run it.
 
 **Shared objects** (milestone 6, PIC PR 6b; docs/design/CODE-MODELS.md,
 section 10, D1). `-shared` links a shared object of C units compiled in

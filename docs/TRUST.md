@@ -4173,10 +4173,10 @@ runs (docs/design/MUSL-SHARED.md, T-L1 and I11). Some of them are checked
 already: the reader's checks of `PT_INTERP`, `PT_PHDR` and `DT_DEBUG`
 (*The dynamic loader* above) and the musl inventory's pre-handoff binding
 check (MUSL-SH-2). MUSL-SH-3 adds the reader's musl mode (the
-interpreter path and four refusals, below) and the run
-harness's identity guard (`scripts/musl_run_guard.py`). Each other check
-named below is named with the later step that owns it. Until those land,
-no image's full musl profile is checked.
+interpreter path and four refusals, below). Its follow-up PR adds the run
+harness's identity guard, and each other check named below is named with
+the later step that owns it. Until those land, no image's full musl
+profile is checked.
 
 The driver chooses the reader's loader by its mode (`lean-cc
 --check-image=FILE --loader=musl`, `Elf.Loader`), never by the file. The
@@ -4309,26 +4309,13 @@ they extend this section when they do. Theorem 2D keeps its two images.
     both loaders find it by walking the table.
 - **Identity.** The file the kernel maps at the `PT_INTERP` path is the
   checked `libc.so`, and its bytes do not change while the run uses them.
-  - The run harness's guard (`scripts/musl_run_guard.py`, I11)
-    establishes the path's contents. It runs the executable in an
+  - The run harness's guard will establish the path's contents
+    (MUSL-SH-3's follow-up, I11). It runs the executable in an
     unprivileged user and mount namespace of its own, in which an overlay
     places the checked `libc.so` at `/lib/ld-musl-x86_64.so.1`. It hashes
-    `libc.so`, its private copy and the file visible at that path inside
-    the namespace before the launch, and never modifies the host's `/lib`
-    (`tests/musl_run_guard_test.py`).
-    - It opens the executable by the pathname given, as `execve` resolves
-      it, reads it once through that open file, and runs a private
-      snapshot of those bytes. It reads their `PT_INTERP`, `PT_DYNAMIC`
-      and `DT_NEEDED` names as musl reads the loaded image, at their
-      virtual addresses through the loadable segments' file contents.
-    - A run counts as launched when the helper in the namespace reports
-      that its checks passed and its `execve` did not return. A run whose
-      process ends by a signal is recorded as unconfirmed, because the
-      signal may have come before the `execve`.
-    - The guard is the subreaper of the run's process tree. When the
-      program's process ends, it kills and reaps any descendant left, so
-      the namespace ends with the run, before the backing files are
-      removed. Such a run, and a cancelled one, is no evidence.
+    the file visible at that path inside the namespace before the launch,
+    tears the namespace down itself afterwards, and never modifies the
+    host's `/lib`.
   - What is trusted is that no process writes the overlay's backing file
     between the hash and the end of the run, an in-place rewrite
     included. The guard gives the run a backing file of its own, outside
@@ -4351,8 +4338,8 @@ they extend this section when they do. Theorem 2D keeps its two images.
     So the search paths select nothing. These are `DT_RPATH`,
     `DT_RUNPATH`, `$ORIGIN`, `LD_LIBRARY_PATH`, and the path file
     `<prefix>/etc/ld-musl-x86_64.path`, which musl locates relative to
-    its own name (`:1127–1156`). The guard requires the `DT_NEEDED` list to
-    name `libc.so` and only reserved names.
+    its own name (`:1127–1156`). The guard will require every `DT_NEEDED`
+    name to be a reserved name.
   - A run that starts the loader as a command (`ld-musl-x86_64.so.1
     ./t.exe`, the reference runs of MUSL-SHARED.md section 2) is outside
     this section. In that branch (`:1862–1912`):
@@ -4405,10 +4392,6 @@ they extend this section when they do. Theorem 2D keeps its two images.
 
   In each of these runs the executable's entry is never reached, so the
   run is not a successful startup and is not evidence for the theorem.
-  The guard's record does not tell these runs apart: its `evidence`
-  says that the checked executable was launched by the checked
-  interpreter, not that startup succeeded. Theorem 2D's other premises
-  need their own evidence.
   It can still have run checked `libc.so` code before failing: the
   bootstrap calls, and the diagnostic's own `vdprintf`.
 - **Lookup.** This covers the relocations of the final pass (stage 3)
