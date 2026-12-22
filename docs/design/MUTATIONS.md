@@ -8778,6 +8778,27 @@ first; these mutate the record routes. Registered and run once on the PR.
 | `drv-flex-profile-missing` | Driver/AstRecord | AstRecord.profileJson: the profile has no trailing-array member, so a record's profile, which has one, is no profile profileOf? reads | tests/lean/DriverTests `flex_profile_record` | not measured |
 | `drv-flex-replay-level` | Driver/CUnit | CUnit.replayDriverOptions: a separately compiled unit is replayed at level 0, not at its unit record's level | tests/lean/DriverTests `unit_records` | not measured |
 
+## The intake's `va_arg` (varargs-defs PR 2)
+
+The checks `Slice.checkVaUses` runs on each `va_arg` (`Slice.vaArgAt`:
+the operand, `vaArgOperandOk`; the type, `vaArgTyMsg?`; and the
+decision-72 refusal of a type naming a structure or union,
+`CType.namesComp`, `slice.va-arg-comp`) and `Typed`'s `vaArg` arms.
+Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `va-arg-float-in` | Slice | vaArgTyMsg?: a va_arg of float is in the slice | LowerTests `va_arg_ty_msgs` | not measured |
+| `va-arg-short-in` | Slice | vaArgTyMsg?: a va_arg of short is in the slice | LowerTests `va_arg_ty_msgs` | not measured |
+| `va-arg-names-ptr` | Slice | CType.namesComp: a pointer to a structure names none | LowerTests `va_arg_names_comp` | not measured |
+| `va-arg-names-fn` | Slice | CType.namesComp: a function type's parameters name none | LowerTests `va_arg_names_comp` | not measured |
+| `va-arg-comp-unchecked` | Slice | vaArgAt: a va_arg type naming a structure or union is not refused | LowerTests `va_arg_at` | not measured |
+| `va-arg-operand-volatile` | Slice | vaArgOperandOk: a pointer to a volatile va_list structure is in the slice | LowerTests `va_arg_at` | not measured |
+| `va-arg-operand-any` | Slice | vaArgOperandOk: any pointer is a va_list operand | LowerTests `va_arg_at` | not measured |
+| `va-arg-unchecked` | Slice | vaExpr: va_arg's checks are not run | LowerTests `va_arg_at` | not measured |
+| `va-arg-typed-ty` | Typed | node': a va_arg of any integer type of the slice is typed | LowerTests `va_arg_typed` | not measured |
+| `va-arg-typed-float` | Typed | nodeF: a va_arg of float is typed | LowerTests `va_arg_typed` | not measured |
+
 ## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
 
 The pair classifier of `VerifiedCCSpec/Frontend/UnionAdmit.lean`

@@ -1410,9 +1410,61 @@ theorem va_vol_long_double_not_ub :
   cases h with
   | placed _ hs => cases hs.2.2.1
   | volVa _ _ _ _ hs => cases hs.2.2.1
+  | volVaArg _ _ _ hs => cases hs.2.2.1
   | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | _ => (try cases ‹BFRedex _ _›) <;>
     simp_all [NullptrRedex, accessed, bfAccessed, SemTestsVarargs.argR]
+
+/-- `static volatile long g`'s type. -/
+def vgDeclTy : DeclTy :=
+  .declared { target := T, unit := 0, comps := #[], enums := #[], type := .mk (.int .long) { volatile := true } none }
+
+/-- An ordinary `va_list` (block 0) whose structure is `apBytes gp 0`,
+with `reg_save_area` and `overflow_arg_area` at the starts of blocks 1
+and 2, each a `volatile long`. -/
+def vgMem (gp : Nat) : Mem :=
+  Mem.setAt
+    { blocks := fun b => if b = 0 then some (SemTestsVarargs.blkOf SemTestsVarargs.vaListTy 24 8 16) else
+        if b = 1 ∨ b = 2 then some (SemTestsVarargs.blkOf vgDeclTy 8 8 (64 + 16 * b)) else none,
+      next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id,
+      vaLive := fun _ _ => false }
+    0 0 (SemTestsVarargs.apBytes gp 0)
+
+theorem vg_vol (gp b : Nat) (hb : b = 1 ∨ b = 2) :
+    ∃ blk, (vgMem gp).blocks b = some blk ∧ VolTouch SemTestsVarargs.X none blk 0 8 (fun _ => 255) := by
+  rcases hb with rfl | rfl <;>
+    exact ⟨_, rfl, Block.volBits_255 0 (Nat.le_refl _) (by decide) (by decide +kernel)⟩
+
+/-- The argument load of `va_arg(ap, long)` at block `b`'s start, the
+bytes being indeterminate. -/
+theorem vg_load : (∃ v, (vgMem 0).Load (.int 8 true) 8 (.blk 1 0 .whole) 1 0 (vgMem 0) v) ∧
+    ∃ v, (vgMem 48).Load (.int 8 true) 8 (.blk 2 0 .whole) 2 0 (vgMem 48) v :=
+  ⟨⟨_, .mk (SemTestsVarargs.resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+      (.indet (by decide) (by decide) (SemTestsVarargs.noFrags _ _ (by decide)) (by decide))⟩,
+   ⟨_, .mk (SemTestsVarargs.resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+      (.indet (by decide) (by decide) (SemTestsVarargs.noFrags _ _ (by decide)) (by decide))⟩⟩
+
+/-- **`va_arg` reading a volatile object as its argument is undefined**
+(C17 7.16.1.1p2, 6.7.3p6; `RedUB.volVaArg`), on both paths: from the
+register save area, which the list points at `g` (`gp_offset` 0), and
+from the overflow area, which it points at another `volatile long`
+(`gp_offset` 48, the registers used up). The list itself is an ordinary
+object, so `RedUB.volVa` does not apply. -/
+theorem va_arg_vol_arg_ub :
+    RedUB SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.longTy SemTestsVarargs.ap) (vgMem 0) ∧
+    RedUB SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.longTy SemTestsVarargs.ap) (vgMem 48) := by
+  constructor
+  · obtain ⟨blk, hb, hv⟩ := vg_vol 0 1 (.inl rfl)
+    obtain ⟨v, hl⟩ := vg_load.1
+    refine .volVaArg (.reg (w := 1) (v := v) rfl rfl
+      (SemTestsVarargs.get_ap 0 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
+      (by decide) (SemTestsVarargs.ptrAdd_of 0 rfl ⟨rfl, rfl⟩ (by decide)) ?_) hb hv (by vinslice)
+    rw [SemTestsVarargs.commitAdd_blk]; exact hl
+  · obtain ⟨blk, hb, hv⟩ := vg_vol 48 2 (.inr rfl)
+    obtain ⟨v, hl⟩ := vg_load.2
+    exact .volVaArg (.ovf (w := 1) (v := v) rfl rfl
+      (SemTestsVarargs.get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
+      (by decide) (.blk rfl) rfl (by simp) rfl hl) hb hv (by vinslice)
 
 /-! ### Whole structures and unions -/
 
