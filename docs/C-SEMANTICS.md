@@ -7945,16 +7945,15 @@ designates, it is defined here, more defined than C17, in seven cases:
   unless an object containing it is volatile. Its bytes are then judged
   by their bits (`Block.VolBits`), and a bit is volatile only when every
   leaf covering it is (`Block.VolatileAt`). `uw.a` covers each byte of
-  `uw.v`, and a shorter non-volatile member makes the bytes beyond it
-  representation leaves of the union (`Leaf.unionRepr`, as in
-  [c17-1048-5](#c17-1048-5)), so for `union { int a; volatile int v[2];
-  } u` too no byte of `u.v` is a volatile bit. So `VolTouch` finds
+  `uw.v`, so no byte of `uw.v` is a volatile bit: `VolTouch` finds
   nothing, and the access is not undefined on volatility grounds (its
   other premises, such as a copy's operands not overlapping, 7.24.2.1p2,
   or a list having been started, still apply). The same holds for an
   array row (`u.v[1]` of a union member `volatile int v[2][2]`), and for a
-  structure's volatile array member in such a union. In a `volatile`
-  union, or where no other member covers the bytes (a structure's member
+  structure's volatile array member in such a union (`u3.s.v` of `union
+  { struct S s; int b[3]; } u3` with `struct S { volatile int v[2]; int
+  s; }`; both `frontend_union_vol_array_designations`). In a `volatile`
+  union (`u4.v` of `volatile union U u4`, there too), or where no other member covers the bytes (a structure's member
   `sva.v` of `struct { volatile int v[2]; int s; } sva`), the bits are
   volatile and the access is undefined
   (`memcpy_struct_vol_array_member`). This reaches every check that is
@@ -7970,7 +7969,8 @@ designates, it is defined here, more defined than C17, in seven cases:
     overflow builtin's result operand `(unsigned char *)&uw.v`
     (`accessed`), compare-exchange's expected operand
     (`AtomicUBSome.volExpected`), and an `asm` statement's read-write
-    register output (`Step.asmVolUB`);
+    register output (`Step.asmVolUB`; these four, elaborated from source,
+    `frontend_union_vol_array_designations`);
   - the `va_list` operand of `va_start`, `va_end`, `va_arg` and either
     operand of `va_copy`, when it is a union's volatile `va_list`
     member, under the model's reading of the macros as non-volatile
