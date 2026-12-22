@@ -1118,7 +1118,8 @@ nothing of alignments), is now `Bounds`'s (`bounds.align`). The parts
 (issue #28): `WellTyped ∧ InSlice → Typed`
 (`Proof.WellTyped.typed_of`). The conjuncts of `Typed` about the unit as
 a whole (`typed_of_funcs`: distinct symbols, positive sizes of the
-objects it defines or uses, the prototypes and slice signatures of the
+objects it defines or uses, the prototypes, or for `T f();` the absence
+of a parameter list and an ellipsis, and slice signatures of the
 declarations it uses) come from `WellTyped` and `InSlice`; the facts of
 each function definition (`Typed.func`, `func_of`) from its
 `FunctionBodyWT` and the slice's checks of it: the objects' types, sizes
@@ -1141,7 +1142,8 @@ own (`Slice.checkCallee`), is a case of the call's: it is compatible
 with the unit's declaration, `C.funCompat`, from the judgement's
 `Compatible` when the declaration and the call's type both have a
 prototype, and otherwise, for a direct call without a prototype of a
-definition of the unit, from `Slice.unprotoCallOk`
+definition of the unit, or one with no argument of a declaration without
+a prototype (`Slice.unprotoDeclOk`), from `Slice.unprotoCallOk`
 (`Slice.unprotoCall_compat`; `res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
