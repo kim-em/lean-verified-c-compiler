@@ -1064,6 +1064,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
   -- The dynamic loader the image is checked for (`--loader=`, `Elf.Loader`):
   -- the mode chooses it, never the file.
   let mut loader : VerifiedCC.Target.Elf.Loader := .glibc
+  let mut loaderGiven := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
   let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
   let mut registryUnits := false
@@ -1106,6 +1107,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
     else if let some v := valueOf "--start=" a then start := some (if v.isEmpty then none else some v)
     else if a == "--loader-only" then loaderOnly := true
     else if let some v := valueOf "--loader=" a then
+      loaderGiven := true
       if v == "glibc" then loader := .glibc
       else if v == "musl" then loader := .musl
       else return ← fail s!"lean-cc: --loader={v}: the loader is glibc or musl"
@@ -1120,6 +1122,8 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
   -- a C unit would be compiled for nothing (#187's twenty-third review).
   if emit.isSome && !cUnits.isEmpty then
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
+  if emit.isSome && loaderGiven then
+    return ← fail "lean-cc: --loader= is an option of --check-image, not of --emit-unit"
   -- The frozen units are the image's own (their notes, replayed from
   -- their AST records), and the certificate covers exactly those: given
   -- units, the loader's view alone and `--emit-unit` are other modes.

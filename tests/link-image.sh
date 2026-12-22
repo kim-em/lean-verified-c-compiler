@@ -671,6 +671,12 @@ pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
   && ld -pie --no-dynamic-linker -z now --emit-relocs "$out/start.o" "$out/sp.o" -o "$out/staticpie" \
   && ld -pie -z now -z relro --emit-relocs --dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/start.o" "$out/sp.o" -o "$out/muslpie" \
   && gcc -pie -fpie -Wl,-z,now,-z,relro,--dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/dyn.c" -o "$out/muslpie-glibcver" \
+  && printf 'long labs(long a) { return a < 0 ? -a : a; }\n' > "$out/musl-stub.c" && mkdir -p "$out/musl-stub" \
+  && gcc -shared -nodefaultlibs -fPIC -Wl,-z,now,-soname,libc.so "$out/musl-stub.c" -o "$out/musl-stub/libc.so" \
+  && printf 'long labs(long);\nint main(void) { return (int)labs(-3); }\n' > "$out/muslimp.c" \
+  && "$cc" -c "$out/muslimp.c" -o "$out/muslimp.o" \
+  && ld -pie -z now -z relro --emit-relocs --dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/start.o" "$out/muslimp.o" \
+       -L"$out/musl-stub" -lc -o "$out/muslimp" \
   && as "$out/movabs.s" -o "$out/movabs.o" && pie "$out/sp.o" "$out/movabs.o" -o "$out/textrel" 2>/dev/null \
   || fail "link the PIEs"
 checka() { "$cc" --check-image="$1" --c-unit="$fxa/a.c" --c-unit="$fxa/b.c" --foreign=putchar:1 "${@:2}"; }
@@ -1123,8 +1129,19 @@ reject "a musl-interpreter PIE under --loader=glibc" "the program interpreter is
   "$cc" --check-image="$out/muslpie" --loader-only --loader=glibc
 reject "a glibc PIE under --loader=musl" "the program interpreter is not /lib/ld-musl-x86_64.so.1" \
   "$cc" --check-image="$out/dyn-pie-now" --loader-only --loader=musl
-reject "version tables under --loader=musl" "a version table (DT_VERSYM, DT_VERNEED or DT_VERDEF, or its section) under musl's loader" \
+reject "version tables under --loader=musl" "a version table or count (DT_VERSYM, DT_VERNEED, DT_VERNEEDNUM, DT_VERDEF or DT_VERDEFNUM, or a version section) under musl's loader" \
   "$cc" --check-image="$out/muslpie-glibcver" --loader-only --loader=musl
+# A musl-interpreter PIE that needs libc.so (a stand-in shared object of
+# that soname, unversioned) and imports labs from it: the full check
+# passes under --loader=musl, and the default refuses its interpreter.
+if readelf -dW "$out/muslimp" | grep -qF 'Shared library: [libc.so]' \
+    && "$cc" --check-image="$out/muslimp" --c-unit="$out/muslimp.c" --loader=musl 2>"$out/err"; then
+  pass "a musl-interpreter PIE needing libc.so, an import from it: passes under --loader=musl"
+else fail "the musl-interpreter PIE needing libc.so must pass under --loader=musl: $(head -3 "$out/err")"; fi
+reject "a musl-interpreter PIE needing libc.so under the default loader" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" \
+  "$cc" --check-image="$out/muslimp" --c-unit="$out/muslimp.c"
+reject "--loader= with --emit-unit" "--loader= is an option of --check-image, not of --emit-unit" \
+  "$cc" --emit-unit=demo --loader=musl -o "$out/eu-loader.s"
 reject "an unknown --loader" "--loader=uclibc: the loader is glibc or musl" \
   "$cc" --check-image="$out/muslpie" --loader-only --loader=uclibc
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
@@ -1283,6 +1300,17 @@ if solink lib plain $B && sosyms plain --dyn-syms "$so/plain.dyn" \
        grep -qE 'FUNC +GLOBAL +DEFAULT +[0-9]+ add$' "$so/plain.dyn" \
   && premise "plain.so: twice a global function of .dynsym" grep -qE 'FUNC +GLOBAL +DEFAULT +[0-9]+ twice$' "$so/plain.dyn"; then
   acceptso "two exports (gcc -shared -z now -Bsymbolic-functions)" plain lib
+fi
+# Under musl's loader (MUSL-SH-3): plain.so has glibc's version tables
+# (its libc.so.6's), refused; the same link without the default
+# libraries has none, and passes.
+versioned() { readelf -dW "$so/$1.so" | has -E 'VERSYM|VERNEED|VERDEF'; }
+unversioned() { ! versioned "$1"; }
+if premise "plain.so: version tables" versioned plain; then
+  reject "shared object: version tables under --loader=musl" "a version table or count" checkso plain lib --loader=musl
+fi
+if solink lib nodef $B -nodefaultlibs && premise "nodef.so: no version table" unversioned nodef; then
+  acceptso "unversioned, under --loader=musl" nodef lib --loader=musl
 fi
 if solink lib soname $B -Wl,-soname,libfoo.so.1 \
   && premise "soname.so: DT_SONAME libfoo.so.1" soname_is soname libfoo.so.1; then

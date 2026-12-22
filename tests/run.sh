@@ -7850,8 +7850,8 @@ sh_got=$(passes=0 fails=0
 if [ "$sh_got" = "0 1" ] && [ "$(cat "$out/sub-harness/read-error.out")" = "FAIL case read-error: its log $out/sub-harness/read-error.log could not be read (grep exit 2; the harness's exit 0)" ]
 then pass "sub_harness: a log whose read fails after the file checks is a failure"
 else fail "sub_harness: a log read error: adds $sh_got (want 0 1): $(head -c 300 "$out/sub-harness/read-error.out")"; fi
-# Each of the eight sub-harnesses' runs is checked by sub_harness with its
-# trailer name, on the next line, and its log is not read otherwise.
+# Each sub-harness run in the table below is checked by sub_harness with
+# its trailer name, on the next line, and its log is not read otherwise.
 if python3 -I -X utf8 - "$root/tests/run.sh" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()
@@ -7865,7 +7865,7 @@ for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
 PY
-then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest, ABI, intake-lean-h and musl-shared-inventory unit-test runs are each checked by it"
+then pass "sub_harness: each sub-harness run of the self-test's table is checked by it"
 else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 # With a TAG, each replayed line is relabelled "PASS TAG: ...", and only that.
 printf '%s\n' "PASS a" "# note" "SKIP b" "FAIL c" "tagged: 3 results" > "$out/sub-harness/tag.log"

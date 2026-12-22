@@ -370,9 +370,9 @@ environment, and the loader's behaviour as trusted facts: the loader
 applies every relocation before `e_entry` and binds eagerly, and the
 only other bytes of the image it writes are its own metadata
 (`DT_DEBUG`, and on the PIE path its adjustments to the dynamic pointer
-tags), and so on. The reader fixes the interpreter to glibc's
-`/lib64/ld-linux-x86-64.so.2` (`Elf.interpreter`,
-`VerifiedCC/Target/Elf.lean:776`), and the premises are glibc 2.34's
+tags), and so on. In the glibc lane the reader fixes the interpreter to glibc's
+`/lib64/ld-linux-x86-64.so.2` (`Elf.Loader.glibc.interp`,
+`VerifiedCC/Target/Elf.lean`), and the premises are glibc 2.34's
 (`LD_PROFILE` and `LD_AUDIT` unset, glibc's version rules). A shared
 object's statement (the `.lib` profile, PIC PR 5; TRUST.md, *Shared
 objects*) starts after the loader has relocated the library and applied
@@ -727,7 +727,7 @@ specification*); "specification" is `VerifiedCCSpec`.
 
 * **I11. The interpreter.** `PT_INTERP` is the profile's installed
   loader path, which the profile passes to the linker (section 3),
-  instead of `Elf.interpreter`'s glibc path. The run harness launches
+  instead of the glibc lane's path (`Elf.Loader.glibc.interp`). The run harness launches
   the executable by its interpreter, not with the loader as a command,
   and verifies before each run that the file at the `PT_INTERP` path is
   the checked `libc.so` (by content hash). A run that uses the loader as

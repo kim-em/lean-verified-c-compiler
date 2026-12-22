@@ -1091,16 +1091,18 @@ PR 21's fifth and tenth reviews). `--check-image
 order of the `--c-unit`s), so a link with one file given twice is
 checked as it was linked.
 
-**The loader** (MUSL-SH-3). `--check-image --loader=musl` checks a
-dynamically linked image for musl 1.2.5's loader rather than glibc's,
-the default (`--loader=glibc`): the file must name musl's interpreter
-`/lib/ld-musl-x86_64.so.1`, and a version table is refused
-(`Elf.Loader`, `Elf.File.dynamicErrors`; docs/TRUST.md, *musl's dynamic
-loader*; docs/COMPLETENESS.md). The option, never the file, chooses which
-loader's trusted facts apply. A run of such an image goes through
-`scripts/musl_run_guard.py`, which checks the interpreter's identity by
-content hash and runs the program by its interpreter in a private mount
-namespace.
+**The loader** (MUSL-SH-3). `--check-image=FILE --loader=musl` checks
+a dynamically linked image for musl 1.2.5's loader rather than glibc's,
+the default (`--loader=glibc`): a dynamically linked executable must name
+musl's interpreter `/lib/ld-musl-x86_64.so.1`, and in an executable or a
+shared object a version table or count is refused (`Elf.Loader`,
+`Elf.File.dynamicErrors`; docs/TRUST.md, *musl's dynamic loader*;
+docs/COMPLETENESS.md). The option, never the file, chooses which
+loader's trusted facts apply; `--emit-unit` refuses it. `--check-image`
+checks the image and exits. Recording an ordinary interpreter launch of
+the image is a separate invocation of `scripts/musl_run_guard.py`, which
+checks the interpreter's identity by content hash and runs the program
+by its interpreter in a private mount namespace.
 
 **Shared objects** (milestone 6, PIC PR 6b; docs/design/CODE-MODELS.md,
 section 10, D1). `-shared` links a shared object of C units compiled in

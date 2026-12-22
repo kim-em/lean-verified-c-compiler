@@ -56,8 +56,10 @@ section-name table, a symbol table with a local and two global symbols.
 * Lane D, dynamically linked executables (`dynF`): `dyn_ok`, `dyn_lazy`
   (eager binding required), `dyn_interp`, `dyn_interp_loader` (the
   loader is the mode's: glibc's or musl's interpreter, each refusing the
-  other's), `dyn_musl_versions` (version tables refused under musl's
-  loader), `dyn_tables` (the dynamic
+  other's), `dyn_musl_versions` (version tables and counts refused
+  under musl's loader), `dyn_lazy_musl` (`-z now` as the profile's rule
+  under musl's loader), `dyn_interp_mapped_musl` (the mapped name
+  compared under musl's loader too), `dyn_tables` (the dynamic
   section's tables are the reader's), `dyn_relocs`, `plt_symbols` and
   `plt_got` (the PLT entries as the library's functions, the GOT's lazy
   stubs), `dyn_meta`, and `dyn_problems` (`ImageCheck.dynamicProblems`).
@@ -647,11 +649,12 @@ theorem dyn_interp_loader : True := by
   trivial
 
 def muslVersionMsg : String :=
-  "a version table (DT_VERSYM, DT_VERNEED or DT_VERDEF, or its section) under musl's loader, which ignores version names"
+  "a version table or count (DT_VERSYM, DT_VERNEED, DT_VERNEEDNUM, DT_VERDEF or DT_VERDEFNUM, or a version section) under musl's loader, which ignores version names"
 
 /-- musl's lookup ignores version names, so under its loader any version
-table is refused, by its tag or by its section alone (a completeness
-restriction, docs/COMPLETENESS.md). -/
+table is refused, by its tag, by its count alone (`DT_VERNEEDNUM` or
+`DT_VERDEFNUM` without its table, of count 1 or 0) or by its section
+alone (a completeness restriction, docs/COMPLETENESS.md). -/
 theorem dyn_musl_versions : True := by
   run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6ffffff0, 0x400128)]))) (some (.dynamic muslVersionMsg))
   run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6ffffffe, 0x400128), (0x6fffffff, 1)]))) (some (.dynamic muslVersionMsg))
@@ -659,6 +662,25 @@ theorem dyn_musl_versions : True := by
   run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version" 0x6fffffff 2 0x400200 6]))) (some (.dynamic muslVersionMsg))
   run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version_r" 0x6ffffffe 2 0x400200 16]))) (some (.dynamic muslVersionMsg))
   run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version_d" 0x6ffffffd 2 0x400200 16]))) (some (.dynamic muslVersionMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6fffffff, 1)]))) (some (.dynamic muslVersionMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6fffffff, 0)]))) (some (.dynamic muslVersionMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6ffffffd, 1)]))) (some (.dynamic muslVersionMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6ffffffd, 0)]))) (some (.dynamic muslVersionMsg))
+  trivial
+
+/-- Under musl's loader the profile still requires `-z now`, and says so
+as the profile's rule (musl's loader binds every relocation at startup);
+glibc's message is unchanged. -/
+theorem dyn_lazy_musl : True := by
+  run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk.filter (·.1 != 30)))) (some (.dynamic "no -z now (DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW): the checker's profile requires it, though musl's loader binds every relocation at startup"))
+  run_tac expectEq (dynErrL .glibc (dynF (tags := dynTagsOk.filter (·.1 != 30)))) (some (.dynamic "lazy binding: link with -z now (DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW)"))
+  trivial
+
+/-- Under musl's loader, the interpreter's name in the file is
+`Loader.musl.interp` but `PT_INTERP`'s `p_vaddr` maps other bytes (the
+PLT's, at `0x400040`): the second comparison refuses it. -/
+theorem dyn_interp_mapped_musl : True := by
+  run_tac expectEq (dynErrL .musl { dynMusl with segments := dynMusl.segments.map fun g => if g.type == Elf.PT_INTERP then { g with vaddr := 0x400040 } else g }) (some (.dynamic "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr"))
   trivial
 
 /-- The loader's tables are the reader's: `DT_SYMTAB` elsewhere,
@@ -1283,6 +1305,7 @@ refuses overlaps, `DT_JMPREL` as `DT_RELA`'s tail included (PR 21's
 tenth review; `dyn_rela_tail`). -/
 theorem dyn_rela_layout : True := by
   run_tac expectEq (dynErr (dynF (tags := relaTags 7 0x400158 0))) (some (.dynamic layoutMsg))
+  run_tac expectEq (dynErrL .musl (dynF (bytes := dynBytes Elf.Loader.musl.interp) (interpSz := 25) (tags := relaTags 7 0x400158 0))) (some (.dynamic "DT_RELA and DT_JMPREL: a layout the checker's profile refuses (a table empty at the end of or inside the other, or the tables overlapping, DT_JMPREL as DT_RELA's tail included; glibc's loader may merge or skip such tables, musl's applies the two ranges apart)"))
   run_tac expectEq (dynErr (dynF (tags := relaTags 7 0x400148 0))) (some (.dynamic layoutMsg))
   run_tac expectEq (dynErr (dynF (tags := relaTags 23 0x400178 0))) (some (.dynamic layoutMsg))
   run_tac expectEq ([(0x158, 0, 0x140, 24), (0x148, 0, 0x140, 24), (0x160, 24, 0x178, 0), (0x160, 24, 0x168, 0),

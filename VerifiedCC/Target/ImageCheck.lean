@@ -2962,7 +2962,7 @@ def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Lin
       else none
     else if d.shndx == Elf.SHN_ABS then
       if (d.isGlobal || d.bind == Elf.STB_GNU_UNIQUE) && Elf.File.lookupCandidate d then
-        some (.sharedExport d.name "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which the load bias does not move (refused by the checker's profile)")
+        some (.sharedExport d.name "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which glibc's loader does not move by the load bias (refused by the checker's profile, for either loader)")
       else none
     else if !inOurs d.value then
       -- Outside our pieces, a name of our definitions glibc's lookup

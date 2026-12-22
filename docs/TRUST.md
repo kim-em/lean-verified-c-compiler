@@ -4117,12 +4117,29 @@ named below is named with the later step that owns it. Until those land,
 no image's full musl profile is checked.
 
 The driver chooses the reader's loader by its mode (`lean-cc
---check-image --loader=musl`, `Elf.Loader`), never by the file. Each
+--check-image=FILE --loader=musl`, `Elf.Loader`), never by the file. Each
 image is therefore under exactly one of two sections: this one, or the
 glibc lane above (*The dynamic loader*, *Position-independent
 executables*, *Shared objects*). Neither relies on the other's facts.
-The image check's verdict theorems (`ImageCheck.checkFile_nil`,
-`ImageCommons.checkFileCommons_nil`) hold for either loader.
+What the mode selects, as of MUSL-SH-3:
+- the interpreter a dynamically linked executable must name
+  (`Elf.Loader.interp`), in both of the reader's comparisons of
+  `PT_INTERP`;
+- under musl's loader, the refusal of version tables and counts in
+  `Elf.File.dynamicErrors`.
+
+A static file has no interpreter, and the mode changes nothing for it.
+Every other check is the same under both loaders. That includes the
+glibc-modelled ones: the lookup walk that classifies a PIE's
+self-relocations and a shared object's exports, which skips an
+ineligible entry where musl's `find_sym2` would move to the next object
+(`:255`, `:312`), and the copy-relocation and startup-binding checks.
+Under musl's loader these are the reader's restrictions, and the musl
+facts that would justify their verdicts belong to the later steps named
+below (I3 and MUSL-SH-5, I12 and MUSL-SH-7). The image check's verdict
+theorems (`ImageCheck.checkFile_nil`, `ImageCommons.checkFileCommons_nil`)
+hold for either loader: they are facts about the checker and its model
+under the selected loader, not about musl's process.
 
 The loader is musl 1.2.5's (`ldso/dlstart.c` and `ldso/dynlink.c` of the
 pinned sources; a line number `:N` below is `dynlink.c`'s). In musl the
@@ -4181,6 +4198,11 @@ they extend this section when they do. Theorem 2D keeps its two images.
     `libc.so`, its private copy and the file visible at that path inside
     the namespace before the launch, ends the namespace with the run, and
     never modifies the host's `/lib` (`tests/musl_run_guard_test.py`).
+    It runs a private snapshot of the executable, the bytes whose
+    `PT_INTERP` and `DT_NEEDED` it checked, resolved as the kernel
+    resolves the path. A run counts as launched only when the helper in
+    the namespace reports that its checks passed and its `execve` did
+    not fail.
   - What is trusted is that no process writes the overlay's backing file
     between the hash and the end of the run, an in-place rewrite
     included. The guard gives the run a backing file of its own, outside
@@ -4242,7 +4264,8 @@ they extend this section when they do. Theorem 2D keeps its two images.
   run-time `dlopen` with `RTLD_LAZY` (`prepare_lazy`, `:2079–2095`, used
   at `:2182`), and Theorem 2D's environment never satisfies `dlopen`.
   The profile still links with `-z now` (MUSL-SHARED.md, section 3), but
-  musl's startup does not depend on it.
+  musl's startup does not depend on it: under `--loader=musl` the reader's
+  refusal of a link without it gives the profile as the reason.
 
   Failures before the transfer:
   - Until stage 3 installs `error_impl` (`:1828`), `error` is
@@ -4256,6 +4279,10 @@ they extend this section when they do. Theorem 2D keeps its two images.
 
   In each of these runs the executable's entry is never reached, so the
   run is not a successful startup and is not evidence for the theorem.
+  The guard's record does not tell these runs apart: its `evidence`
+  says that the checked executable was launched by the checked
+  interpreter, not that startup succeeded. Theorem 2D's other premises
+  need their own evidence.
   It can still have run checked `libc.so` code before failing: the
   bootstrap calls, and the diagnostic's own `vdprintf`.
 - **Lookup.** This covers the relocations of the final pass (stage 3)

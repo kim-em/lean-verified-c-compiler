@@ -651,10 +651,16 @@ def hasDst (s : String) : Bool :=
 /-! ## The loader's view -/
 
 /-- The dynamic loader an image is checked for. The driver's mode chooses
-it (`lean-cc --check-image --loader=musl`), never the file, so each
-accepted image is under exactly one loader's facts in docs/TRUST.md:
-glibc's (*The dynamic loader* and the sections after it) or musl 1.2.5's
-(*musl's dynamic loader*). -/
+it (`lean-cc --check-image=FILE --loader=musl`), never the file. It
+selects the interpreter a dynamically linked executable must name
+(`Loader.interp`) and, under musl's, the refusal of version tables in
+`File.dynamicErrors`; a static file has no interpreter, and the loader
+changes nothing for it. The other checks are the same for both loaders,
+glibc-modelled ones included (the lookup walk that classifies a PIE's
+self-relocations and a shared object's exports): under musl's loader
+they are conservative restrictions where they agree, and the facts that
+would justify them for musl are later steps' (docs/TRUST.md, *musl's
+dynamic loader*). -/
 inductive Loader where
   /-- glibc's `ld.so`, the psABI's interpreter. -/
   | glibc
@@ -1211,7 +1217,8 @@ def tlsErrors : R Unit := do
 /-! ### Position-independent executables (milestone 6)
 
 docs/design/CODE-MODELS.md, section 4. A PIE is an `ET_DYN` file with
-the psABI's interpreter and `DF_1_PIE`; the kernel loads it at a bias
+a program interpreter and `DF_1_PIE`; the reader requires the loader's
+(`Loader.interp`: the psABI's under glibc's loader); the kernel loads it at a bias
 `β` it chooses (`BiasOk`) and the dynamic loader writes the run-time
 value of every bias relocation (`biasRelocs`) into its field before
 `e_entry` (docs/TRUST.md, *The dynamic loader*). `toRawImage` reads it
@@ -1979,9 +1986,9 @@ def dynamicErrors (ld : Loader := .glibc) : R Unit := do
   -- dynamic loader*, *Lookup*; a completeness restriction,
   -- docs/COMPLETENESS.md).
   if ld == .musl then
-    if [0x6ffffff0, 0x6ffffffe, 0x6ffffffc].any (f.tag · |>.isSome) ||
+    if [0x6ffffff0, 0x6ffffffe, 0x6fffffff, 0x6ffffffc, 0x6ffffffd].any (f.tag · |>.isSome) ||
         f.sections.any (fun s => [SHT_GNU_VERSYM, SHT_GNU_VERNEED, SHT_GNU_VERDEF].contains s.type) then
-      throw (.dynamic "a version table (DT_VERSYM, DT_VERNEED or DT_VERDEF, or its section) under musl's loader, which ignores version names")
+      throw (.dynamic "a version table or count (DT_VERSYM, DT_VERNEED, DT_VERNEEDNUM, DT_VERDEF or DT_VERDEFNUM, or a version section) under musl's loader, which ignores version names")
   -- The loader reads the dynamic section where `PT_DYNAMIC` says.
   unless ds.alloc && dg.vaddr == ds.addr && dg.filesz == ds.size do
     throw (.dynamic "PT_DYNAMIC is not the dynamic section")
@@ -2033,7 +2040,8 @@ def dynamicErrors (ld : Loader := .glibc) : R Unit := do
   unless f.relaCountOk do
     throw (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")
   unless (f.tag 24).isSome || flags &&& 8 != 0 || flags1 &&& 1 != 0 do
-    throw (.dynamic "lazy binding: link with -z now (DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW)")
+    throw (.dynamic (if ld == .musl then "no -z now (DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW): the checker's profile requires it, though musl's loader binds every relocation at startup"
+      else "lazy binding: link with -z now (DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW)"))
   -- The tables the loader reads are the reader's.
   let some strs := f.sections[st.link]? | throw (.dynamic "the dynamic symbol table has no string table")
   unless f.tag 6 == some st.addr && f.tag 11 == some 24 do throw (.dynamic "DT_SYMTAB is not the dynamic symbol table")
@@ -2118,7 +2126,8 @@ def dynamicErrors (ld : Loader := .glibc) : R Unit := do
   -- (`relaLayoutOk`; PR 21's ninth review).
   if let (some r, some rs, some j, some js) := (f.tag 7, f.tag 8, f.tag 23, f.tag 2) then
     unless relaLayoutOk r rs j js do
-      throw (.dynamic "DT_RELA and DT_JMPREL: a layout the loader may merge or skip (a table empty at the end of or inside the other, or the tables overlapping, DT_JMPREL as DT_RELA's tail included)")
+      throw (.dynamic (if ld == .musl then "DT_RELA and DT_JMPREL: a layout the checker's profile refuses (a table empty at the end of or inside the other, or the tables overlapping, DT_JMPREL as DT_RELA's tail included; glibc's loader may merge or skip such tables, musl's applies the two ranges apart)"
+        else "DT_RELA and DT_JMPREL: a layout the loader may merge or skip (a table empty at the end of or inside the other, or the tables overlapping, DT_JMPREL as DT_RELA's tail included)"))
   for (a, n) in named do
     unless n == 0 || (f.dynRelaAt a n).length == 1 do throw (.dynamic s!"the relocation table at {hex a} is no dynamic relocation section")
     for rs in f.dynRelaAt a n do
