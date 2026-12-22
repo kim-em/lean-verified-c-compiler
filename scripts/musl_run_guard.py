@@ -14,40 +14,47 @@ Usage:
       --sha256=HEX --exe-sha256=EXEHEX [--record=FILE]
       [--library-path=DIRS] [--cwd=DIR] [--loader-arg=ARG]... -- EXE [ARG...]
 
-HEX is the SHA-256 of the `libc.so` the image check passed, and EXEHEX
-that of the executable it passed (the caller hashes the files it
-checked, for example with `sha256sum`; each is 64 hexadecimal digits).
-The guard does not check images: `lean-cc --check-image=FILE
---loader=musl` does. It admits only the executable whose bytes have
-SHA-256 EXEHEX, so the file it runs is the checked image; its reading of
+HEX and EXEHEX (each 64 hexadecimal digits) are digests the caller
+supplies: HEX that of the `libc.so` the profile checked, EXEHEX that of
+the executable `lean-cc --check-image=FILE --loader=musl` accepted (the
+caller hashes the files it checked, for example with `sha256sum`). That
+they are those files' digests is the caller's premise: the guard does
+not check images, and compares the files it reads with the digests
+given. It admits only the executable whose bytes have SHA-256 EXEHEX, so
+under that premise the file it runs is the checked image; its reading of
 the ELF file below is a consistency check of that image, not a check of
 an arbitrary file.
 
-The launch contract. The guard's record is evidence only under three
+The launch contract. The guard's record is evidence only under five
 premises, which it does not establish (docs/TRUST.md, *musl's dynamic
 loader*, *Identity*): procfs is mounted at `/proc`; the run is not
-cancelled; and the program leaves no descendant running when its own
-process ends. What the guard does when a premise fails is described
-below (it refuses without procfs, and records a cancelled run, or one
-whose descendants it found, as no evidence), but that handling is not
+cancelled; the program leaves no descendant running when its own
+process ends; the host's resolution of `/lib` does not change during the
+run; and the caller makes one attempt at a time per record destination.
+What the guard does when one of the first three fails is described below
+(it refuses without procfs, and records a cancelled run, or one in whose
+tree it found another process, as no evidence), but that handling is not
 part of the contract.
 
 The ordinary launch (the default, `--mode=interp`), before the run:
 1. EXE is opened by its pathname as given (the kernel's resolution: a
    trailing `/` or a missing directory fails as `execve` would), must be
    a regular file the caller may execute, and is read once through that
-   open file. Its bytes must have SHA-256 EXEHEX and must be a 64-bit little-endian x86-64 ELF file,
-   read as musl reads the loaded image: the program headers inside a
+   open file. Its bytes must have SHA-256 EXEHEX and must be a 64-bit
+   little-endian x86-64 ELF file, read as the kernel and musl read it:
+   the program headers inside a
    loadable segment's file contents; one `PT_INTERP` naming exactly
-   `/lib/ld-musl-x86_64.so.1` (`Elf.Loader.musl`'s path) in the file and,
-   when its `p_vaddr` is nonzero, at that address; `PT_DYNAMIC`'s
+   `/lib/ld-musl-x86_64.so.1` (`Elf.Loader.musl`'s path) at its file
+   offset (the kernel's read) and, when its `p_vaddr` is nonzero, the
+   same string at that address (musl's read); `PT_DYNAMIC`'s
    entries read at its `p_vaddr` through the loadable segments, ending
    with `DT_NULL` inside it; the whole `DT_STRTAB` table mapped from the
    file. Its `DT_NEEDED` list must name exactly `libc.so`, beside which it
    may name only other names musl resolves to itself (`lib` + one of
    `c.`, `pthread.`, `rt.`, `m.`, `dl.`, `util.`, `xnet.` + any suffix,
    or exactly the name musl gives itself, the mapped `PT_INTERP` string:
-   `ldso/dynlink.c`, `load_library`, `:1855`);
+   `ldso/dynlink.c`, `load_library`, `:1072–1105` for the reserved
+   names, `:1855` for musl's own name);
 2. LIBC_SO, opened, a regular file and read once, has SHA-256 HEX;
 3. a scratch directory of this run's own (under `$TMPDIR`, else
    `/var/tmp`, as an absolute path) receives a read-only copy of LIBC_SO
@@ -62,10 +69,14 @@ The ordinary launch (the default, `--mode=interp`), before the run:
    interpreter the overlaid file. The program's environment is the
    caller's, read from `/proc/self/environ` (the guard's environment as
    it was started, before Python's locale coercion; without procfs the
-   guard refuses), with `LD_PRELOAD` removed and `LD_LIBRARY_PATH`
+   guard refuses) as a mapping: an entry without `=` is dropped, a name
+   given twice keeps its last value, and an entry with an empty name is
+   refused; with `LD_PRELOAD` removed and `LD_LIBRARY_PATH`
    removed, or set to DIRS (`--library-path`, the profile's directories),
    which only the program sees. `SIGPIPE` and `SIGXFSZ` are restored to
-   their default disposition, which Python had set to ignored.
+   their default disposition, which Python had set to ignored, and so is
+   `SIGCHLD` (the guard resets it at its start, so that its children's
+   statuses are not lost to an inherited `SIG_IGN`).
 Within the namespace the program runs as uid 0 of the user namespace
 (`-r`: the overlay mount needs the namespace's capabilities, which an
 exec under another uid drops), which the record says. The program sees
@@ -73,17 +84,21 @@ its snapshot's path as its executable's (`/proc/self/exe`), not EXE's.
 
 The helper inside the namespace reports to the guard through a
 close-on-exec pipe: that its checks passed, then either nothing (the pipe
-closes) or why the `execve` failed. A setup, `chdir` or `execve` failure
+closes) or why the `execve` failed (any exception from it). A setup,
+`chdir` or `execve` failure
 is recorded as not launched. A run whose process ends by a signal is
 recorded as `launched: null`: the signal may have come between the report
 and the `execve`, so the launch is not confirmed and the run is no
 evidence.
 
 The guard is the process tree's subreaper (`PR_SET_CHILD_SUBREAPER`).
-When the program's process ends, any descendant left is killed and
-reaped before the scratch directory is removed, so the namespace and its
-mounts end with the run, never visible outside it; the host's `/lib` is
-never modified. A run that left descendants is no evidence. `SIGTERM`,
+When the program's process ends, every process left in its tree is
+killed (a running one) or reaped (one that has already exited, a
+zombie, too) before the scratch directory is removed, so the namespace
+and its mounts end with the run, never visible outside it; the host's
+`/lib` is never modified. A run in whose tree any process was left,
+running or exited, is no evidence (`descendants_killed`): a conservative
+count, since an exited child left unreaped breaks no premise. `SIGTERM`,
 `SIGINT`, `SIGHUP` and `SIGQUIT` sent to the guard are passed to the
 program; the guard then waits for the process tree as above, and the run
 is recorded as cancelled, no evidence.
@@ -96,7 +111,8 @@ the hash of the file invoked.
 
 The record (`--record`, JSON) gives the mode, the executable's path (the
 file opened) and SHA-256 (with the one given), its interpreter and `DT_NEEDED` names, the
-hashes, the environment pins, the loader arguments, the uid the program
+hashes, the environment pins (`ld_library_path` null when it is
+removed), the loader arguments, the uid the program
 ran as, whether the program was launched, its exit status and whether
 the run is evidence (`evidence`: an ordinary launch of these bytes by
 this interpreter happened, the process tree ended with the program, and
@@ -105,8 +121,12 @@ their own evidence, and musl can still exit with 127 before the
 executable's entry). Its destination is read from the arguments before
 any other check, and it must not be an input of the run; a failure
 record is written there before anything else (an argument error
-included), so a stale record of an earlier run never survives a new
-attempt, and replaced atomically by the final one. The exit status of
+included), and replaced atomically by the final one: so a record of an
+earlier run does not survive an attempt whose first write succeeds (if
+that write fails, the guard exits 2 and says so, and the earlier record
+may remain). With one attempt at a time per destination (a premise),
+the record there after the guard exits is that attempt's. An empty
+`--record=` or `--cwd=` is refused. The exit status of
 the guard is the program's (128 + N for signal N), or 2 when an argument,
 a check, the setup or the launch fails, with the reason on standard error
 and in the record (`launched: false`, `error`); the record tells that
@@ -276,23 +296,27 @@ def check_exe(data):
         raise GuardError(f"DT_NEEDED {needed} does not name libc.so")
     others = [n for n in needed if not resolves_to_self(n, self_name)]
     if others:
-        raise GuardError(f"DT_NEEDED names {others}, which musl would open as files")
+        raise GuardError(f"DT_NEEDED names {others}, which do not resolve to musl itself (only libc.so and the names musl reserves for itself are admitted)")
     return INTERP, needed
 
 
-def caller_env():
-    """The environment the guard was started with. CPython's locale
-    coercion (PEP 538) may have added `LC_CTYPE` to `os.environ`; the
-    process's initial environment block does not have it."""
-    try:
-        with open("/proc/self/environ", "rb") as f:
-            raw = f.read()
-    except OSError as e:
-        raise GuardError(f"/proc/self/environ cannot be read ({e.strerror}): the caller's environment is not known")
+def caller_env(raw=None):
+    """The environment the guard was started with (or the block RAW).
+    CPython's locale coercion (PEP 538) may have added `LC_CTYPE` to
+    `os.environ`; the process's initial environment block does not have
+    it."""
+    if raw is None:
+        try:
+            with open("/proc/self/environ", "rb") as f:
+                raw = f.read()
+        except OSError as e:
+            raise GuardError(f"/proc/self/environ cannot be read ({e.strerror}): the caller's environment is not known")
     env = {}
     for item in raw.split(b"\0"):
         k, eq, v = item.partition(b"=")
         if eq:
+            if not k:
+                raise GuardError("the caller's environment has an entry with an empty name, which execve cannot pass")
             env[os.fsdecode(k)] = os.fsdecode(v)
     return env
 
@@ -349,8 +373,8 @@ def inside(argv):
     report(f"ok {got}")
     try:
         os.execve(snapshot, exe, env)
-    except OSError as e:
-        report(f"error execve: {e}")
+    except BaseException as e:  # every failure of the exec, not only OSError
+        report(f"error execve: {e!r}")
         os._exit(2)
 
 
@@ -368,15 +392,18 @@ def prescan(args):
             record = a[len("--record="):]
         elif a.startswith("--libc="):
             libc = a[len("--libc="):]
-    if not record:
+    if record is None:
         return None
+    if not record:
+        raise GuardError("--record= names no file")
+    target = record_target(record)
     for p in (libc, exe):
         try:
-            if p and os.path.exists(record) and os.path.samefile(record, p):
+            if p and os.path.exists(target) and os.path.samefile(target, p):
                 raise GuardError(f"the record {record} is the run's input {p}")
         except OSError:
             pass
-    return record
+    return target
 
 
 def parse(args):
@@ -403,6 +430,8 @@ def parse(args):
         opts[key] = opts[key].lower()
         if len(opts[key]) != 64 or any(c not in "0123456789abcdef" for c in opts[key]):
             raise GuardError(f"--{key.replace('_', '-')}={opts[key]} is not 64 hexadecimal digits")
+    if opts["cwd"] == "":
+        raise GuardError("--cwd= names no directory")
     if opts["mode"] == "interp" and opts["loader_args"]:
         raise GuardError("--loader-arg is for --mode=command only")
     return opts, args[1:]
@@ -414,10 +443,11 @@ def record_target(path):
     parent, name = os.path.split(path)
     if not name:
         raise GuardError(f"the record {path} names a directory")
-    parent = os.path.realpath(parent or ".")
-    if not os.path.isdir(parent):
+    # As the kernel resolves the spelling given (`missing/..` fails), then
+    # once more to an absolute path for the temporary file and the rename.
+    if not os.path.isdir(parent or "."):
         raise GuardError(f"the record {path}: its directory does not exist")
-    return os.path.join(parent, name)
+    return os.path.join(os.path.realpath(parent or "."), name)
 
 
 def publish(target, rec):
@@ -445,8 +475,8 @@ def children(pid):
     for d in os.listdir("/proc"):
         if d.isdigit():
             try:
-                with open(f"/proc/{d}/stat") as f:
-                    fields = f.read().rsplit(")", 1)[1].split()
+                with open(f"/proc/{d}/stat", "rb") as f:
+                    fields = f.read().rsplit(b")", 1)[1].split()
             except OSError:
                 continue
             if int(fields[1]) == pid:
@@ -504,7 +534,7 @@ def run(opts, exe, rec):
     want = opts["sha256"]
     rec.update({"mode": opts["mode"], "args": exe[1:], "libc_sha256_expected": want,
                 "exe_sha256_expected": opts["exe_sha256"],
-                "ld_preload": "unset", "ld_library_path": opts["library_path"] if opts["library_path"] is not None else "unset",
+                "ld_preload": "unset", "ld_library_path": opts["library_path"],
                 "loader_args": opts["loader_args"]})
     libc, rec["libc"] = read_input(opts["libc"], "the libc")
     rec["libc_sha256"] = digest(libc)
@@ -598,6 +628,9 @@ def run(opts, exe, rec):
 
 
 def main(argv):
+    # An inherited SIGCHLD=SIG_IGN would let the kernel reap the guard's
+    # children, losing their exit status (a failed mount would read as 0).
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     if argv[:1] == ["--_inside"]:
         inside(argv[1:])
         return 2
@@ -606,12 +639,11 @@ def main(argv):
     try:
         record = prescan(argv)
         if record:
-            target = record_target(record)
             try:
-                publish(target, rec)
+                publish(record, rec)
             except OSError as e:
-                target = None
                 raise GuardError(f"the record {record} cannot be written: {e.strerror}")
+            target = record
         opts, exe = parse(list(argv))
         rec = run(opts, exe, rec)
     except (GuardError, OSError) as e:
@@ -629,7 +661,7 @@ def main(argv):
             publish(target, rec)
         except OSError as e:
             sys.stderr.write(f"musl_run_guard: the record {target} cannot be written ({e.strerror}); "
-                             f"the program's status was {rec['status']}; the record left is the failure record\n")
+                             f"the program's status was {rec['status']}\n")
             return 2
     return rec["status"]
 

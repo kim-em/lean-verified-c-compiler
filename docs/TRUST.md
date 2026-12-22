@@ -4321,22 +4321,31 @@ they extend this section when they do. Theorem 2D keeps its two images.
       --loader=musl` accepted (`--exe-sha256`), as `libc.so`'s must
       (`--sha256`). It opens the executable by the pathname given, as
       `execve` resolves it, reads it once through that open file, and
-      runs a private snapshot of those bytes. It reads their `PT_INTERP`, `PT_DYNAMIC`
-      and `DT_NEEDED` names as musl reads the loaded image, at their
-      virtual addresses through the loadable segments' file contents.
+      runs a private snapshot of those bytes. It reads `PT_INTERP`'s name
+      at its file offset, as the kernel does, and compares it with the
+      string at its `p_vaddr` when that is nonzero, as musl reads it; it
+      reads `PT_DYNAMIC` and the `DT_NEEDED` names as musl reads the
+      loaded image, at their virtual addresses through the loadable
+      segments' file contents.
     - A run counts as launched when the helper in the namespace reports
       that its checks passed and its `execve` did not return. A run whose
       process ends by a signal is recorded as unconfirmed, because the
       signal may have come before the `execve`.
-    - The launch contract is three premises, which the guard does not
-      establish: procfs is mounted at `/proc`, the run is not cancelled,
-      and the program leaves no descendant running when its own process
-      ends. A run that breaks one is outside this section. The guard
-      refuses to run without procfs. It is the subreaper of the run's
-      process tree: when the program's process ends, it kills and reaps
-      any descendant it finds, and it passes `SIGTERM`, `SIGINT`,
-      `SIGHUP` and `SIGQUIT` to the program. It records such a run, and
-      a cancelled one, as no evidence.
+    - The launch contract is five premises, which the guard does not
+      establish: procfs is mounted at `/proc`; the run is not cancelled;
+      the program leaves no descendant running when its own process
+      ends; the host's resolution of `/lib` does not change during the
+      run (the overlay is mounted on the directory `/lib` resolved to
+      when the helper hashed the interpreter, and the kernel resolves
+      the path again at the `execve`); and the caller makes one attempt
+      at a time per record destination. A run that breaks one is outside
+      this section. The guard refuses to run without procfs. It is the
+      subreaper of the run's process tree: when the program's process
+      ends, it kills each process left running and reaps each left
+      exited, and it passes `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT`
+      to the program. It records a run in whose tree it found any such
+      process (an exited one included, conservatively), and a cancelled
+      one, as no evidence.
   - What is trusted is that no process writes the overlay's backing file
     between the hash and the end of the run, an in-place rewrite
     included. The guard gives the run a backing file of its own, outside
@@ -4413,10 +4422,11 @@ they extend this section when they do. Theorem 2D keeps its two images.
 
   In each of these runs the executable's entry is never reached, so the
   run is not a successful startup and is not evidence for the theorem.
-  The guard's record does not tell these runs apart: its `evidence`
-  says that the checked executable was launched by the checked
-  interpreter, not that startup succeeded. Theorem 2D's other premises
-  need their own evidence.
+  The guard's record does not show whether the executable's entry was
+  reached: its `evidence` says that the checked executable was launched
+  by the checked interpreter, and its `status` that the run ended with
+  127, say, or by a signal (`launched: null`), not that startup
+  succeeded. Theorem 2D's other premises need their own evidence.
   It can still have run checked `libc.so` code before failing: the
   bootstrap calls, and the diagnostic's own `vdprintf`.
 - **Lookup.** This covers the relocations of the final pass (stage 3)

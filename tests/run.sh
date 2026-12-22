@@ -8343,7 +8343,7 @@ python3 -I "$root/tests/musl_shared_inventory_test.py" > "$out/musl-shared-inven
 sub_harness "musl-shared-inventory unit tests" musl-shared-inventory-test "$out/musl-shared-inventory-test.log" "$msrc"
 # The musl run guard (scripts/musl_run_guard.py, docs/TRUST.md, *musl's
 # dynamic loader*, *Identity*; MUSL-SH-3), on a stand-in interpreter and
-# libc.so the host's as and ld build.
+# libc.so the host's gcc, as and ld build.
 python3 -I "$root/tests/musl_run_guard_test.py" > "$out/musl-run-guard-test.log" 2>&1; mrgrc=$?
 sub_harness "musl-run-guard unit tests" musl-run-guard-test "$out/musl-run-guard-test.log" "$mrgrc"
 fi # scripts

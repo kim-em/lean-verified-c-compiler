@@ -233,14 +233,21 @@ run through the loader as a command (`ld-musl-x86_64.so.1 ./t.exe`,
 which bypasses the executable's `PT_INTERP`), all five pass, which is
 the reference run (MUSL.md's K13 for the static one). The reference
 path under `/lib` is not writable here, so the ordinary interpreter
-launch was first measured through the run guard (MUSL-SH-3,
-`scripts/musl_run_guard.py`, 2026-12-22): an unprivileged user and mount
-namespace with an overlay that places the hash-checked `libc.so` at
-`/lib/ld-musl-x86_64.so.1`. A `musl-gcc -pie -fPIE -Wl,-z,now` program
-(`PT_INTERP` `/lib/ld-musl-x86_64.so.1`, `DT_NEEDED` `libc.so` only),
-launched by its interpreter against the gcc-built `libc.so` of this
-build, printed its output and returned its status (3); the host's
-`/lib` was unchanged. The five tests have not yet been run that way. What each test needs:
+launch was first measured through the run guard, as a smoke run of the
+guard (MUSL-SH-3, `scripts/musl_run_guard.py`, 2026-12-22): an
+unprivileged user and mount namespace with an overlay that places the
+hash-checked `libc.so` at `/lib/ld-musl-x86_64.so.1`. A `musl-gcc -pie
+-fPIE -Wl,-z,now` program (`PT_INTERP` `/lib/ld-musl-x86_64.so.1`,
+`DT_NEEDED` `libc.so` only), launched by its interpreter against the
+gcc-built `libc.so` of this build (`--libc=` that file, `--sha256=` and
+`--exe-sha256=` the two files' digests), printed its output and returned
+its status (3), with `evidence` true in its record; the host's `/lib`
+was unchanged. Neither image was checked: the smoke run says nothing of
+image acceptance, and this build's `libc.so` lacks the eager-binding tag
+the reader requires. The five tests have not been run that way: the
+guard refuses `functional/tls_align` (its executable needs another
+library at startup), and the other four load a DSO after the entry,
+outside Theorem 2D's application. What each test needs:
 
 | Test | Its executable | Its DSO |
 |---|---|---|
