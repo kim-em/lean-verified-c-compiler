@@ -261,7 +261,7 @@ def bxR : C.Block :=
 
 /-- `p`, the environment's, at `0x2000`, holding the whole pointer `&x`. -/
 def bpR : C.Block :=
-  { size := 8, align := 8, contents := fun i => if i < 8 then .frag (.blk 0 0) i else .undef, alive := true,
+  { size := 8, align := 8, contents := fun i => if i < 8 then .frag (.blk 0 0 .whole) i else .undef, alive := true,
     addr := some 8192, exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env,
     ty := SR.declTy dP.1 dP.2.type }
 
@@ -341,7 +341,7 @@ theorem mR_init : C.InitMem SR mR := by
   · intro i hi
     rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · exact .inl ⟨_, rfl⟩
-    · refine .inr ⟨0, 0, 0, bxR, Nat.zero_le _, by simpa [bpR] using hi, Nat.le_refl _, ?_, rfl,
+    · refine .inr ⟨0, 0, 0, .whole, bxR, Nat.zero_le _, by simpa [bpR] using hi, Nat.le_refl _, ?_, rfl,
         .inl ⟨⟨none, "x"⟩, by rw [sr_syms]; rfl, rfl⟩, by decide, ?_⟩
       · simp [C.Mem.getBytes, bpR, List.range, List.range.loop]
       · intro s hs d hd
@@ -378,12 +378,12 @@ theorem resolve_p : SR.resolve 0 "p" = some 1 := by decide +kernel
 theorem resolve_x : SR.resolve 0 "x" = some 0 := by decide +kernel
 
 /-- The load of `p` gives the pointer to `x`'s block, with its provenance. -/
-theorem load_p : mR.Load .ptr 8 (.blk 1 0) 1 0 mR (.ptr (.blk 0 0)) :=
+theorem load_p : mR.Load .ptr 8 (.blk 1 0 .whole) 1 0 mR (.ptr (.blk 0 0 .whole)) :=
   .mk (.blk rfl rfl rfl (by decide) (VerifiedCC.C.SemTestsAtomics.al8 rfl rfl)) rfl
     (.ptrWhole (by simp [C.Mem.wholePtr, C.Mem.getBytes, bpR, C.Chunk.size, List.range, List.range.loop]))
 
 /-- The load of `*p`, an `int` in block 0, gives the environment's bytes of `7`. -/
-theorem load_x : mR.Load (.int 4 true) 4 (.blk 0 0) 0 0 mR (.int (C.intOfBytes true (C.bytesOfInt 4 7))) :=
+theorem load_x : mR.Load (.int 4 true) 4 (.blk 0 0 .whole) 0 0 mR (.int (C.intOfBytes true (C.bytesOfInt 4 7))) :=
   .mk (.blk rfl rfl rfl (by decide) (VerifiedCC.C.SemTestsAtomics.al4 rfl rfl)) rfl
     (.int (VerifiedCC.C.SemTestsCompoundCall.exposeInts _ (C.bytesOfInt 4 7)) rfl)
 
@@ -444,7 +444,7 @@ designates block 0 (`Red.deref`) and its load gives 7 (`Red.load`,
 `Step.retOut`): the trace is the call and the return of the 32-bit
 `int` 7 (`g_returns_seven`). -/
 
-theorem load_x7 : mR.Load (.int 4 true) 4 (.blk 0 0) 0 0 mR (.int 7) := seven ▸ load_x
+theorem load_x7 : mR.Load (.int 4 true) 4 (.blk 0 0 .whole) 0 0 mR (.int 7) := seven ▸ load_x
 
 theorem mR_minv : C.MInv mR :=
   ⟨mR_init.noOther, fun b blk hb _ => by
@@ -625,7 +625,7 @@ theorem cand_only (cs : List C.PlaceCon) (b : C.BlockId) (blk : C.Block) (a : Na
 /-- **The load of `p` decodes the image bytes as an integer and gives the
 pointer to `x`'s block** (`Decode.ptrInts`, `IntToPtr.one`). -/
 theorem loadI_p (cs : List C.PlaceCon) :
-    (mIc cs).Load .ptr 8 (.blk 1 0) 1 0 (mIc cs).bumpAmb (.ptr (.blk 0 0)) := by
+    (mIc cs).Load .ptr 8 (.blk 1 0 .whole) 1 0 (mIc cs).bumpAmb (.ptr (.blk 0 0 .whole)) := by
   have hbs : C.Mem.getBytes bpI 0 C.Chunk.ptr.size = (C.bytesOfInt 8 4096).map .int := by decide
   have hv : (BitVec.ofNat 64 (C.natOfBytes (C.bytesOfInt 8 4096))).toNat = 4096 := by decide
   have h := C.Mem.Decode.ptrInts (m := mIc cs) (m' := mIc cs) (bs := C.Mem.getBytes bpI 0 C.Chunk.ptr.size)
@@ -637,7 +637,7 @@ theorem loadI_p (cs : List C.PlaceCon) :
   exact .mk (.blk rfl rfl rfl (by decide) (VerifiedCC.C.SemTestsAtomics.al8 rfl rfl)) rfl h
 
 theorem loadI_x7 (cs : List C.PlaceCon) :
-    (mIc cs).bumpAmb.Load (.int 4 true) 4 (.blk 0 0) 0 0 (mIc cs).bumpAmb (.int 7) :=
+    (mIc cs).bumpAmb.Load (.int 4 true) 4 (.blk 0 0 .whole) 0 0 (mIc cs).bumpAmb (.int 7) :=
   seven ▸ .mk (.blk rfl rfl rfl (by decide) (VerifiedCC.C.SemTestsAtomics.al4 rfl rfl)) rfl
     (.int (VerifiedCC.C.SemTestsCompoundCall.exposeInts _ (C.bytesOfInt 4 7)) rfl)
 
