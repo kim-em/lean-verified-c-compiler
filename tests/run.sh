@@ -691,6 +691,64 @@ if gcc -O0 -c "$cm/foreign-strong.c" -o "$o/foreign-strong.o" 2>"$o/fs.err"; the
     && pass "commons: a foreign strong definition overriding a common of ours is refused by the check" \
     || fail "commons: the override's refusal: $(head -3 "$o/override.err")"; fi
 else fail "commons: gcc -c foreign-strong.c (test setup): $(head -3 "$o/fs.err")"; fi
+# -fcommon (Q7 PR 5, #1055): two units' tentative definitions of g are
+# common symbols (.comm), which the checked link merges, and which run.
+cm_run "-fcommon: two units' tentative definitions of g, the image checked, run" tent -fcommon "$cm/tent-a.c" "$cm/tent-b.c"
+"$cc" --emit-c-unit="$cm/tent-a.c" -fcommon -o "$o/tent-a.s" 2>"$o/tent-a-s.err" && has -x -E '[[:space:]]*\.comm[[:space:]]+g,[[:space:]]*4,[[:space:]]*4' < "$o/tent-a.s" \
+  && pass "commons: --emit-c-unit -fcommon emits a tentative definition as .comm g, 4, 4" \
+  || fail "commons: --emit-c-unit -fcommon: $(grep -m2 -E 'comm|g:' "$o/tent-a.s" 2>/dev/null; head -2 "$o/tent-a-s.err")"
+"$cc" --emit-c-unit="$cm/tent-a.c" -o "$o/tent-a-nc.s" 2>"$o/tent-a-nc.err" && ! has -E '\.comm' < "$o/tent-a-nc.s" \
+  && pass "commons: --emit-c-unit without -fcommon emits no .comm (-fno-common, the default)" \
+  || fail "commons: --emit-c-unit, the default: $(head -2 "$o/tent-a-nc.err")"
+"$cc" --emit-c-unit="$cm/tent-nocommon.c" -fcommon -o "$o/tent-nc.s" 2>"$o/tent-nc.err" \
+  && has -x -E '[[:space:]]*\.comm[[:space:]]+g,[[:space:]]*4,[[:space:]]*4' < "$o/tent-nc.s" && ! has -E '\.comm[[:space:]]+h,' < "$o/tent-nc.s" \
+  && pass "commons: under -fcommon a nocommon tentative definition stays an ordinary definition" \
+  || fail "commons: -fcommon with nocommon: $(grep -m2 comm "$o/tent-nc.s" 2>/dev/null; head -2 "$o/tent-nc.err")"
+# The last of -fcommon and -fno-common given wins.
+"$cc" --emit-c-unit="$cm/tent-a.c" -fcommon -fno-common -o "$o/tent-last.s" 2>"$o/tent-last.err" && ! has -E '\.comm' < "$o/tent-last.s" \
+  && pass "commons: -fcommon -fno-common: the last given wins (no .comm)" || fail "commons: -fcommon -fno-common: $(head -2 "$o/tent-last.err")"
+# Without -fcommon the two tentative definitions are two definitions of g
+# (C17 6.9p5), which the link refuses.
+rm -f "$o/tent-nc"
+"$cc" "$cm/tent-a.c" "$cm/tent-b.c" -o "$o/tent-nc" 2>"$o/tent-nc-link.err"; st=$?
+if [ "$st" != 0 ] && [ ! -e "$o/tent-nc" ]; then pass "commons: without -fcommon two tentative definitions of g do not link"
+else fail "commons: without -fcommon the tentative definitions linked (exit $st)"; fi
+# Units compiled apart, one with -fcommon and one with -fno-common: each
+# unit's record keeps its own flag, so the driver's checked link, and a
+# standalone check from the records of gcc's link of the same objects
+# (with its link map, which a check of commons needs), replay each unit as
+# compiled; --check-image's --c-unit replays all its units under the flag
+# given, which must be the units' own.
+if "$cc" -fcommon -c "$cm/tent-a.c" -o "$o/tent-a.o" 2>"$o/ta.err" && "$cc" -fcommon -c "$cm/tent-b.c" -o "$o/tent-b.o" 2>"$o/tb.err" \
+   && "$cc" -fno-common -c "$cm/tent-strong.c" -o "$o/tent-s.o" 2>"$o/ts.err"; then
+  if "$cc" -fvcc-require-image-check "$o/tent-a.o" "$o/tent-s.o" -o "$o/tent-mixed" 2>"$o/tent-mixed.err" && [ ! -s "$o/tent-mixed.err" ] \
+     && "$o/tent-mixed"; then
+    pass "commons: a -fcommon unit beside a -fno-common unit with g's strong definition, the image checked, run"
+  else fail "commons: the mixed -fcommon/-fno-common link: $(head -3 "$o/tent-mixed.err")"; fi
+  if gcc -Wl,-z,now "$o/tent-a.o" "$o/tent-s.o" -o "$o/tent-gm" -Wl,-Map="$o/tent-gm.map" 2>"$o/tent-gm.err"; then
+    "$cc" --check-image="$o/tent-gm" --link-map="$o/tent-gm.map" > "$o/tent-gm.chk" 2>&1 && [ ! -s "$o/tent-gm.chk" ] \
+      && pass "commons: gcc's mixed -fcommon/-fno-common link passes --check-image from its unit records" \
+      || fail "commons: --check-image of gcc's mixed link: $(head -3 "$o/tent-gm.chk")"
+  else fail "commons: gcc's mixed link (test setup): $(head -3 "$o/tent-gm.err")"; fi
+  if gcc -Wl,-z,now "$o/tent-a.o" "$o/tent-b.o" -o "$o/tent-g" -Wl,-Map="$o/tent-g.map" 2>"$o/tent-g.err"; then
+    "$cc" --check-image="$o/tent-g" --link-map="$o/tent-g.map" -fcommon --c-unit="$cm/tent-a.c" --c-unit="$cm/tent-b.c" > "$o/tent-cu.chk" 2>&1 \
+      && [ ! -s "$o/tent-cu.chk" ] && pass "commons: --check-image --c-unit -fcommon replays the -fcommon units and passes" \
+      || fail "commons: --check-image --c-unit -fcommon: $(head -3 "$o/tent-cu.chk")"
+    "$cc" --check-image="$o/tent-g" --link-map="$o/tent-g.map" --c-unit="$cm/tent-a.c" --c-unit="$cm/tent-b.c" > "$o/tent-cu0.chk" 2>&1; st=$?
+    [ "$st" = 1 ] && has -F "the declarations of 'g' do not agree" < "$o/tent-cu0.chk" \
+      && pass "commons: --check-image --c-unit without -fcommon refuses the image of -fcommon units" \
+      || fail "commons: --check-image --c-unit without -fcommon: exit $st, $(head -3 "$o/tent-cu0.chk")"
+  else fail "commons: gcc's link of the -fcommon units (test setup): $(head -3 "$o/tent-g.err")"; fi
+else fail "commons: lean-cc -c of the -fcommon fixtures: $(head -3 "$o/ta.err" "$o/tb.err" "$o/ts.err" 2>/dev/null)"; fi
+# Forwarded to the preprocessor, -fcommon and -fno-common are refused (a
+# completeness limit, docs/DRIVER.md): GCC's cc1 would act on them and
+# lean-cc's frontend would not see them.
+for fw in "-Wp,-fcommon" "-Wp,-fno-common" "-Xpreprocessor -fcommon" "-Xpreprocessor -fno-common"; do
+  # shellcheck disable=SC2086
+  "$cc" $fw -c "$cm/tent-a.c" -o "$o/fw.o" 2>"$o/fw.err"; st=$?
+  [ "$st" = 1 ] && has -F "is not supported: forwarded to the preprocessor" < "$o/fw.err" \
+    && pass "commons: $fw is refused" || fail "commons: $fw: exit $st, $(head -2 "$o/fw.err")"
+done
 fi # fixtures
 # The remaining tests use the two-unit fixture.
 fx="$root/tests/fixtures/two-unit"

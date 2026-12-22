@@ -487,6 +487,12 @@ where
                     cppFwd := o.cppFwd ++ ((dropS a 4).splitOn ",").toArray.map (·, a) }
     else if a == "-nostdinc" || a == "-undef" || a == "-trigraphs" then
       next { o with cppArgs := o.cppArgs.push a }
+    -- Whether external tentative definitions are common symbols, the last
+    -- given winning: a frontend option (`LeanCFrontend.Options.fcommon`,
+    -- `frontendOptions`), kept with the preprocessor arguments so that the
+    -- unit record carries it and the replay compiles under it.
+    else if a == "-fcommon" || a == "-fno-common" then
+      next { o with cppArgs := o.cppArgs.push a }
     else if a == "-Xpreprocessor" then
       needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v], cppFwd := o.cppFwd.push (v, s!"-Xpreprocessor {v}") }
     else if a == "-traditional" || a == "-traditional-cpp" || a == "-ansi" then

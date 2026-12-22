@@ -191,7 +191,7 @@ rejected -gsplit-dwarf
 
 echo "# code generation (-f)"
 for f in -fpie -fPIE -fpic -fPIC -fno-pie -fno-PIE -fno-pic -fno-PIC -ffunction-sections -fdata-sections \
-         -fvisibility=hidden -fvisibility=default -fno-common -fno-builtin -fno-builtin-memcpy \
+         -fvisibility=hidden -fvisibility=default -fno-common -fcommon -fno-builtin -fno-builtin-memcpy \
          -ffreestanding -fno-plt -fno-semantic-interposition -fasynchronous-unwind-tables \
          -fno-asynchronous-unwind-tables -fexceptions -fno-ident -ffile-prefix-map=/a=/b \
          -fdebug-prefix-map=/a=/b -fmacro-prefix-map=/a=/b -fno-stack-protector \
@@ -209,7 +209,7 @@ for f in "-fPIC -fpie" "-fpie -fPIC" "-fPIE -fpic" "-fpic -fPIE" "-fPIC -fno-PIC
 done
 same_as_gcc "-ffile-prefix-map reaches the assembler's debug info" -c -g -ffile-prefix-map="$work"=/src main.S -o m.o
 for f in -fwrapv -ftrapv -fno-strict-overflow -fwrapv-pointer -funsigned-char -fshort-enums \
-         -fshort-wchar -fpack-struct -fcommon -fno-delete-null-pointer-checks -fgnu89-inline \
+         -fshort-wchar -fpack-struct -fno-delete-null-pointer-checks -fgnu89-inline \
          -fms-extensions -fopenmp -fstack-protector -fstack-protector-strong \
          -fstack-protector-all -fcf-protection -fcf-protection=full \
          -fsanitize=address -fsanitize=undefined -fprofile-arcs -fprofile-generate -pg --coverage \
@@ -493,14 +493,15 @@ if (cd "$work" && "$cc" -fstack-clash-protection -c scm.c -o scm.o && "$cc" -fvc
 else fail "-fstack-clash-protection recording and replay: $(tail -2 "$out/scm.log")"; fi
 # Both spellings on the explicit-source route (a flag-off image, checked
 # with -fno-stack-clash-protection), and a stack-clash flag without
-# --c-unit refused (the frontend options apply to --c-unit only).
+# --c-unit refused (the frontend options apply to --c-unit only), as
+# -fcommon and -fno-common are.
 rm -f "$work/scm0"
 if (cd "$work" && "$cc" -fvcc-require-image-check scm0.o -o scm0 && "$cc" --check-image=scm0 -fno-stack-clash-protection --c-unit=scm.c) > "$out/scm0.log" 2>&1; then
   pass "--check-image --c-unit takes -fno-stack-clash-protection"
 else fail "--check-image --c-unit -fno-stack-clash-protection: $(tail -2 "$out/scm0.log")"; fi
-for f in -fstack-clash-protection -fno-stack-clash-protection; do
+for f in -fstack-clash-protection -fno-stack-clash-protection -fcommon -fno-common; do
   if (cd "$work" && "$cc" --check-image=scm0 "$f") > "$out/scm0.log" 2>&1; then fail "--check-image $f without --c-unit accepted"
-  elif grep -qF -- "-f[no-]stack-clash-protection) apply to --c-unit only" "$out/scm0.log"; then pass "--check-image $f without --c-unit is refused"
+  elif grep -qF -- "-f[no-]stack-clash-protection and -f[no-]common) apply to --c-unit only" "$out/scm0.log"; then pass "--check-image $f without --c-unit is refused"
   else fail "--check-image $f without --c-unit: $(tail -1 "$out/scm0.log")"; fi
 done
 

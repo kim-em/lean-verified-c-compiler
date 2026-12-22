@@ -12431,7 +12431,8 @@ them, which the semantics does not model.
 
 **`common`**: *Common symbols*, under *Linking*. The AST records which
 tentative definitions are common, not the compiler flag; `lean-cc`
-accepts only `-fno-common` (docs/DRIVER.md), and that other units are
+accepts `-fno-common`, the default, and `-fcommon` (docs/DRIVER.md),
+which sets the frontend's rule for each unit, and that other units are
 elaborated as their objects are compiled is a requirement on the
 inputs, not a check.
 

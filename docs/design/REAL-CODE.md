@@ -1041,7 +1041,7 @@ Required test cases:
   fetch step (`.github/workflows/tracker.yml`). A row compiles each
   source with the tracker's flags and the row's `defs` and `incs`
   (`scripts/tracker/programs.toml`); the collector records option
-  refusals too (Quake's `-fcommon` row), so RC-3 to RC-5 leave the
+  refusals too (as it did Quake's `-fcommon` before Q7 PR 5), so RC-3 to RC-5 leave the
   survey flags `lean-cc` refuses (4.1) out of their `lean-cc`
   invocations; a project
   whose units need different flags is several rows. RC-3's tests: the

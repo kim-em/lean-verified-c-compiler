@@ -103,7 +103,21 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard (msg ["-fwrapv-pointer", "x.c"]).startsWith "lean-cc: '-fwrapv-pointer' is not supported: it makes pointer addition and subtraction wrap"
 #guard (cg ["-fno-wrapv-pointer", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
 #guard rejected ["-funsigned-char", "x.c"]
-#guard rejected ["-fcommon", "x.c"]
+-- `-fcommon` and `-fno-common`, the last given: frontend options
+-- (`frontendOptions`), kept with the preprocessor arguments (so the unit
+-- record carries them), and refused forwarded to the preprocessor, either
+-- of them (a completeness limit: docs/DRIVER.md).
+#guard ((ok ["-fcommon", "x.c"]).bind (frontendOptions · |>.toOption)).map (·.fcommon) == some true
+#guard ((ok ["-fcommon", "-fno-common", "x.c"]).bind (frontendOptions · |>.toOption)).map (·.fcommon) == some false
+#guard ((ok ["-fno-common", "-fcommon", "x.c"]).bind (frontendOptions · |>.toOption)).map (·.fcommon) == some true
+#guard ((ok ["-fno-common", "x.c"]).bind (frontendOptions · |>.toOption)).map (·.fcommon) == some false
+#guard ((ok ["x.c"]).bind (frontendOptions · |>.toOption)).map (·.fcommon) == some false
+#guard (ok ["-fcommon", "x.c"]).map (·.cppArgs) == some #["-fcommon"]
+#guard rejected ["-Wp,-fcommon", "x.c"]
+#guard rejected ["-Wp,-fno-common", "x.c"]
+#guard rejected ["-Xpreprocessor", "-fcommon", "x.c"]
+#guard rejected ["-Xpreprocessor", "-fno-common", "x.c"]
+#guard (msg ["-Wp,-fno-common", "x.c"]).startsWith "lean-cc: '-Wp,-fno-common' is not supported: forwarded to the preprocessor"
 #guard rejected ["-m32", "x.c"]
 #guard rejected ["-march=native", "x.c"]
 #guard rejected ["-mavx2", "x.c"]
