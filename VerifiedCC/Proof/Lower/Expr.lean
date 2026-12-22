@@ -187,11 +187,10 @@ theorem elem_ne_fn {q : QualType} {r : Slice.Ty} {ps : Slice.TyList} :
     · rcases ctype_slice h with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
     · cases h
 
-/-- A slice type is a pointer to a function exactly when its slice type
-is one (`Slice.Ty.isFnPtr`, fn-ptr F3a). -/
-theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    isFnPtr q.ty = τ.isFnPtr := by
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+/-- A slice `CType` is a pointer to a function exactly when its slice
+type is one (`Slice.Ty.isFnPtr`, fn-ptr F3a). -/
+theorem isFnPtr_ctypeSlice {t : CType} {τ : Slice.Ty} (ht : Slice.CType.slice? t = some τ) :
+    isFnPtr t = τ.isFnPtr := by
   rcases ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
   · rfl
   · rcases ptr_slice ht with ⟨c, qs', w', rfl, h'⟩ | ⟨qs', w', rfl, h'⟩ | ⟨τ'', h1, h'⟩ | ⟨f, qs', w', r, ps, rfl, h'⟩
@@ -206,6 +205,13 @@ theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? 
       | _ =>
         cases t'' <;> first | rfl | exact absurd rfl (hnf _)
     · cases h'; rfl
+
+/-- A slice type is a pointer to a function exactly when its slice type
+is one (`Slice.Ty.isFnPtr`, fn-ptr F3a). -/
+theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
+    isFnPtr q.ty = τ.isFnPtr := by
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+  exact isFnPtr_ctypeSlice ht
 
 /-- A type holding no pointer to a function (`Slice.CType.fnPtrHeld`)
 is no pointer to a function. -/
