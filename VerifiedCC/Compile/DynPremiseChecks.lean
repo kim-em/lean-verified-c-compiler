@@ -860,9 +860,10 @@ theorem resolveOKB_sound {LE : LinkEnv} {L : Linked} {ch : LinkChoice} {N : List
 section Dyn
 open VerifiedCC.Main
 
-/-- The names the foreign components of both images define. -/
+/-- The names the foreign components of both images define, on the
+joint names (`dynForeign`). -/
 def foreignNames (exe lib : DynImage) : List String :=
-  (exe.foreign ++ lib.foreign).flatMap fun c => c.defs.map (·.name)
+  (dynForeign exe lib).flatMap fun c => c.defs.map (·.name)
 
 /-- **`dynEnv` never both leaves undefined and overrides a name.** -/
 theorem dynEnv_env (exe lib : DynImage) :

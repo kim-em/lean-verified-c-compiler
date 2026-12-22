@@ -203,14 +203,19 @@ def basesFrom (o : Backend.X64.Object) (base : Nat) : List Nat :=
 def exeSrc : String := "int x = 5; int f(void) { return 1; } int main(void) { return f() + x; }"
 def libSrc : String := "int y = 7; int f(void) { return 2; } int g(void) { return f() + y; }"
 
+/-- **Image `img` exporting every name it has** (`DynImage.names`), so
+that no name is qualified: the fixtures here test binding across the
+images, and `DynLocalTests` tests the image-local names. -/
+def exportAll (img : Main.DynImage) : Main.DynImage := { img with exports := img.names }
+
 /-- The two images, the library's sections from `libBase`. -/
 def images (libBase : Nat) : IO (Main.DynImage × Main.DynImage × Backend.X64.Object × Backend.X64.Object) := do
   let pe ← parse exeSrc
   let pl ← parse libSrc
   let oe ← compile "e1" pe
   let ol ← compile "l1" pl
-  let exe : Main.DynImage := { units := [(opts "e1", pe)], bases := [basesFrom oe 0x401000], foreign := [startC] }
-  let lib : Main.DynImage := { units := [(opts "l1", pl)], bases := [basesFrom ol libBase], foreign := [] }
+  let exe := exportAll { units := [(opts "e1", pe)], bases := [basesFrom oe 0x401000], foreign := [startC], exports := [] }
+  let lib := exportAll { units := [(opts "l1", pl)], bases := [basesFrom ol libBase], foreign := [], exports := [] }
   return (exe, lib, oe, ol)
 
 def T : LeanCFrontend.Target := LeanCFrontend.Target.x86_64_linux
@@ -304,7 +309,8 @@ the source premises and the interface read. -/
 def unitsOnly (es ls : List String) (exeF libF : List Component) : IO (Main.DynImage × Main.DynImage) := do
   let eu ← es.zipIdx.mapM fun (s, k) => do pure (opts s!"e{k}", ← parse s)
   let lu ← ls.zipIdx.mapM fun (s, k) => do pure (opts s!"l{k}", ← parse s)
-  return ({ units := eu, bases := [], foreign := startC :: exeF }, { units := lu, bases := [], foreign := libF })
+  return (exportAll { units := eu, bases := [], foreign := startC :: exeF, exports := [] },
+    exportAll { units := lu, bases := [], foreign := libF, exports := [] })
 
 /-- Images of units compiled, each object's sections from its base. -/
 def build (es ls : List (String × Nat)) (exeF libF : List Component) :
@@ -319,7 +325,8 @@ def build (es ls : List (String × Nat)) (exeF libF : List Component) :
       return (acc.1 ++ [(opts tag, p)], acc.2.1 ++ [o], acc.2.2 ++ [basesFrom o b])) ([], [], [])
   let (eu, eo, eb) ← comp "e" es
   let (lu, lo, lb) ← comp "l" ls
-  return ({ units := eu, bases := eb, foreign := startC :: exeF }, { units := lu, bases := lb, foreign := libF }, eo, lo)
+  return (exportAll { units := eu, bases := eb, foreign := startC :: exeF, exports := [] },
+    exportAll { units := lu, bases := lb, foreign := libF, exports := [] }, eo, lo)
 
 /-- **The units resolved** as the statement resolves them for the load
 interface (`Main.extChoice`), compiled, at the bases above. -/
@@ -441,9 +448,10 @@ theorem refused_common : True := by
 
 /-- **`ImagesOK` refuses**, clause by clause (`(sorted, shared,
 crossRef, loserOne, aliasLoser, envOne, foreignOne)`; a refusal of
-`imagesOKB` is one of `ImagesOK`, `DynPremiseChecks.not_imagesOK`):
-`shared`, a hidden `f` in the library that the executable also
-defines; `crossRef`, a hidden declaration in the executable of the
+`imagesOKB` is one of `ImagesOK`, `DynPremiseChecks.not_imagesOK`).
+A hidden `f` in the library that the executable also defines is no
+refusal: the library's `f` is local to it (`f$1`, `DynImage.ren`), so
+`shared` holds. `crossRef`, a hidden declaration in the executable of the
 library's `g`; `loserOne`, two strong `f` in the losing library;
 `aliasLoser`, an alias in the library of its losing `f`; `envOne` and
 `foreignOne`, a foreign strong `f` of the library with `f` defined in
@@ -454,7 +462,7 @@ theorem refused_imagesOK : True := by
   run_tac do
     let hid := "__attribute__((visibility(\"hidden\")))"
     let (exe, lib) ← unitsOnly [exeSrc] [hid ++ " int f(void) { return 2; } int g(void) { return f(); }"] [] []
-    expectEq (clauses exe lib) [true, false, true, true, true, true, true]
+    expectEq (clauses exe lib) [true, true, true, true, true, true, true]
     let (exe, lib) ← unitsOnly [kE ++ " " ++ hid ++ " int g(void); int main(void) { return g(); }"]
       ["int g(void) { return 2; }"] [] []
     expectEq (clauses exe lib) [true, true, false, true, true, true, true]
