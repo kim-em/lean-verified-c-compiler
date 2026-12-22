@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Expr.Flat
+import VerifiedCC.IR.VaEntry
 import VerifiedCC.Bridge.Layout
 import VerifiedCC.Bridge.FlatMem
 import VerifiedCCSpec.Sem.Behaviour
@@ -118,7 +119,12 @@ stack pointer `sp` (docs/design/VLA.md section 4.4), which calls,
 returns and the reserved bytes read, and its live dynamic blocks `dyn`,
 newest first. Entry (`FCallStep.internal`, `FStep.callIn`) sets `sp` to
 `base - fl.size` and `dyn` to `[]` (`FAct.SpStatic`); only `dynAlloc`,
-`alloca` and the release of dynamic slots change them. -/
+`alloca` and the release of dynamic slots change them. `vaOut` is the
+size of the overflow area of the variadic call the activation is
+suspended at (varargs-defs 1a-ii): the callee's overflow area is
+`[frameBase sp, frameBase sp + vaOut)`, at the bottom of this frame's
+outgoing area, and is no reserved byte while the call is in progress; 0
+otherwise. -/
 structure FAct where
   unit : Nat
   fn : Func
@@ -129,6 +135,7 @@ structure FAct where
   heap : Heap
   sp : Nat
   dyn : List FDyn
+  vaOut : Nat := 0
 
 /-- The activation has no live dynamic block, and its stack pointer is
 the static frame's floor. -/
@@ -166,14 +173,33 @@ def FAct.inSlot (a : FAct) (x : Nat) : Bool :=
 dynamic blocks. -/
 def FAct.inDyn (a : FAct) (x : Nat) : Bool := a.dyn.any fun e => decide (e.addr ≤ x ∧ x < e.addr + e.size)
 
+/-- Address `x` lies in the register save area of a variadic activation
+(varargs-defs 1a-ii): the `C.vaRegSaveSize` bytes at the frame offset
+`vaOff` (`FrameLayout.vaOff`). -/
+def FAct.inVa (a : FAct) (x : Nat) : Bool :=
+  a.fn.va.isSome && match a.fl.vaOff with
+    | some r => decide (a.base - r ≤ x ∧ x < a.base - r + C.vaRegSaveSize)
+    | none => false
+
+/-- Address `x` lies in the overflow area of the variadic call the
+activation is suspended at (`FAct.vaOut`). -/
+def FAct.inOut (a : FAct) (x : Nat) : Bool := decide (frameBase a.sp ≤ x ∧ x < frameBase a.sp + a.vaOut)
+
 /-- Address `x` is a reserved byte of the activation's frame: between its
 stack pointer and its base, in no static slot and no live dynamic block's
 extent (the dynamic rounding padding and outgoing areas are reserved,
-docs/design/VLA.md section 4.4). -/
-def FAct.reserved (a : FAct) (x : Nat) : Bool := decide (a.sp ≤ x ∧ x < a.base) && !a.inSlot x && !a.inDyn x
+docs/design/VLA.md section 4.4), and in neither its register save area
+nor the overflow area of the variadic call it is suspended at, which are
+the variadic entry's blocks (varargs-defs 1a-ii). -/
+def FAct.reserved (a : FAct) (x : Nat) : Bool :=
+  decide (a.sp ≤ x ∧ x < a.base) && !a.inSlot x && !a.inDyn x && !a.inVa x && !a.inOut x
+
+/-- A reserved byte lies in the frame, between the stack pointer and the base. -/
+theorem FAct.reserved_bounds {a : FAct} {z : Nat} (h : a.reserved z = true) : a.sp ≤ z ∧ z < a.base := by
+  simp only [FAct.reserved, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
 
 theorem FAct.reserved_static {a : FAct} (h : a.dyn = []) (x : Nat) :
-    a.reserved x = (decide (a.sp ≤ x ∧ x < a.base) && !a.inSlot x) := by
+    a.reserved x = (decide (a.sp ≤ x ∧ x < a.base) && !a.inSlot x && !a.inVa x && !a.inOut x) := by
   simp [FAct.reserved, FAct.inDyn, h]
 
 /-- Call-stack frames: a caller suspended at an internal call, or at a
@@ -622,6 +648,130 @@ def EnvRespBad (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) (ops : List 
   ∃ m₁, Scribble (FL.Private (symsOf gs) h) (EnvFree FL.stackLo FL.top sp (pendSps stk) h) m m₁ ∧
     EnvBadOps (fun x => envReserved FL stk x = true) (Owned gs FL) (fun x => readOnlyB gs FL x = true) m₁ ops
 
+/-! ### The variadic entry (varargs-defs 1a-ii) -/
+
+/-- The layout of a variadic entry's trailing arguments, after the
+register save area's bytes up to `gp` and `fp` and the `o` stack bytes
+the named parameters take: each argument's place and bytes, as
+`C.vaLayout` lays them out, with the class of the argument's IR type
+(`IR.vaClassOfSty`: SSE for a floating type, one INTEGER eightbyte
+otherwise) and its `width / 8` little-endian bytes; and the overflow
+area's size. (`IR.SigFits` relates the call's trailing C types to these
+IR types, `IR.VaTysFit`.) -/
+def fvaLayout : Nat → Nat → Nat → List FVal → List (C.VaPlace × List (BitVec 8)) × Nat
+  | _, _, o, [] => ([], o)
+  | gp, fp, o, v :: vs =>
+    let (pl, gp', fp', o') := C.vaNext gp fp o (vaClassOfSty v.1)
+    let (r, n) := fvaLayout gp' fp' o' vs
+    ((pl, bytesOf v.2 (v.1.width / 8)) :: r, n)
+
+/-- The size of the overflow area of an entry of a function with
+variadic offsets `va` and trailing arguments `vs`: the layout's, at least
+one byte, as the block semantics allocates it (`IR.vaAlloc`); 0 for a
+function that is not variadic. -/
+def fvaSize : Option (Nat × Nat × Nat) → List FVal → Nat
+  | some (gp, fp, o), vs => max (fvaLayout gp fp o vs).2 1
+  | none, _ => 0
+
+/-- A slot's bytes `bs` at its place `pl`, in the register save area's
+bytes `rb` or the overflow area's `ob`. -/
+def FVaSlotIn (rb ob : List (BitVec 8)) : C.VaPlace → List (BitVec 8) → Prop
+  | .reg off, bs => ∀ i (h : i < bs.length), rb[off + i]? = some bs[i]
+  | .ovf off, bs => ∀ i (h : i < bs.length), ob[off + i]? = some bs[i]
+
+/-- **The flat variadic entry** of a function with variadic offsets `va`
+and frame layout `fl`, entered with frame base `B` and trailing
+arguments `vs`, before its named parameters are bound (`FCallStep.internal`
+passes its memory to `bindParams`): nothing for a
+function that is not variadic; for a variadic one, the register save
+area's `C.vaRegSaveSize` bytes at `B - r` (`fl.vaOff = some r`) and the
+overflow area's `fvaSize` bytes at `B`, the caller's aligned stack
+pointer (the bottom of its outgoing area), are written: the arguments'
+bytes where `fvaLayout` places them, anything elsewhere (as the block
+semantics leaves those bytes indeterminate). -/
+inductive FVaEntry (fl : FrameLayout) (B : Nat) : Option (Nat × Nat × Nat) → List FVal → FMem → FMem → Prop
+  | plain {vs m} : FVaEntry fl B none vs m m
+  | va {gp fp o vs m r rb ob m₁ m₂} : fl.vaOff = some r → rb.length = C.vaRegSaveSize →
+      ob.length = fvaSize (some (gp, fp, o)) vs →
+      (∀ x ∈ (fvaLayout gp fp o vs).1, FVaSlotIn rb ob x.1 x.2) →
+      writeBytes m (B - r) rb = some m₁ → writeBytes m₁ B ob = some m₂ →
+      FVaEntry fl B (some (gp, fp, o)) vs m m₂
+
+/-- The psABI class of an ABI value as a trailing argument of a variadic
+call (as `IR.vaClassOfSty` of its type): SSE for a value of class SSE,
+one INTEGER eightbyte otherwise (the machine's arguments are of the
+first two shapes, `Backend.X64.Mx.abiArgs`). -/
+def abiVaClass : C.AbiVal → C.VaClass
+  | .sse .. => .sse
+  | _ => .int 1
+
+/-- The bytes of an ABI value as a trailing argument: its width's
+`w / 8` little-endian bytes (none for the shapes no machine argument
+has). -/
+def abiVaBytes : C.AbiVal → List (BitVec 8)
+  | .mk w v => bytesOf v (w / 8)
+  | .sse w v => bytesOf v (w / 8)
+  | _ => []
+
+/-- `fvaLayout` over ABI values (the machine semantics' variadic entry,
+`Backend.X64.Mx`): the same places and bytes as the flat values'
+(`avaLayout_abi`). -/
+def avaLayout : Nat → Nat → Nat → List C.AbiVal → List (C.VaPlace × List (BitVec 8)) × Nat
+  | _, _, o, [] => ([], o)
+  | gp, fp, o, v :: vs =>
+    let (pl, gp', fp', o') := C.vaNext gp fp o (abiVaClass v)
+    let (r, n) := avaLayout gp' fp' o' vs
+    ((pl, abiVaBytes v) :: r, n)
+
+/-- `fvaSize` over ABI values. -/
+def avaSize : Option (Nat × Nat × Nat) → List C.AbiVal → Nat
+  | some (gp, fp, o), vs => max (avaLayout gp fp o vs).2 1
+  | none, _ => 0
+
+theorem avaLayout_abi (gp fp o : Nat) (vs : List FVal) :
+    avaLayout gp fp o (vs.map FVal.abi) = fvaLayout gp fp o vs := by
+  induction vs generalizing gp fp o with
+  | nil => rfl
+  | cons v vs ih =>
+    obtain ⟨t, x⟩ := v
+    have hc : abiVaClass (FVal.abi ⟨t, x⟩) = vaClassOfSty t ∧
+        abiVaBytes (FVal.abi ⟨t, x⟩) = bytesOf x (t.width / 8) := by
+      cases t <;> exact ⟨rfl, rfl⟩
+    simp only [List.map_cons, avaLayout, fvaLayout, hc.1, hc.2, ih]
+
+theorem avaSize_abi (va : Option (Nat × Nat × Nat)) (vs : List FVal) :
+    avaSize va (vs.map FVal.abi) = fvaSize va vs := by
+  rcases va with _ | ⟨gp, fp, o⟩
+  · rfl
+  · simp only [avaSize, fvaSize, avaLayout_abi]
+
+/-- `FVaEntry` over ABI values (the machine semantics' variadic entry):
+`FVaEntry` of the flat values whose ABI values they are
+(`aVaEntry_abi`). -/
+inductive AVaEntry (fl : FrameLayout) (B : Nat) : Option (Nat × Nat × Nat) → List C.AbiVal → FMem → FMem → Prop
+  | plain {vs m} : AVaEntry fl B none vs m m
+  | va {gp fp o vs m r rb ob m₁ m₂} : fl.vaOff = some r → rb.length = C.vaRegSaveSize →
+      ob.length = avaSize (some (gp, fp, o)) vs →
+      (∀ x ∈ (avaLayout gp fp o vs).1, FVaSlotIn rb ob x.1 x.2) →
+      writeBytes m (B - r) rb = some m₁ → writeBytes m₁ B ob = some m₂ →
+      AVaEntry fl B (some (gp, fp, o)) vs m m₂
+
+theorem aVaEntry_abi {fl : FrameLayout} {B : Nat} {va : Option (Nat × Nat × Nat)} {vs : List FVal} {m m' : FMem} :
+    AVaEntry fl B va (vs.map FVal.abi) m m' ↔ FVaEntry fl B va vs m m' := by
+  constructor
+  · intro h
+    cases h with
+    | plain => exact .plain
+    | va h1 h2 h3 h4 h5 h6 =>
+      rw [avaSize_abi] at h3; rw [avaLayout_abi] at h4
+      exact .va h1 h2 h3 h4 h5 h6
+  · intro h
+    cases h with
+    | plain => exact .plain
+    | va h1 h2 h3 h4 h5 h6 =>
+      rw [← avaSize_abi] at h3; rw [← avaLayout_abi] at h4
+      exact .va h1 h2 h3 h4 h5 h6
+
 /-- A call instruction whose operands are evaluated: into a function the
 units define (its frame below the aligned stack pointer), a fault if
 that frame would reach the guard, or an external call (whose signature
@@ -630,19 +780,33 @@ for a variadic declaration, it starts with the declaration's parameters
 and has its result, as in the block semantics). -/
 inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr → List Inst → Term → List FFrame → FMem →
     Option C.Event → FState → Prop
-  | internal {a dst f sig args rest term stk m s u fn fl vs m' blk} :
-      resolveCallee gs FL a f = some s → findDef gs s = some (u, fn) → fn.sig = sig →
+  /-- Into a function of the units whose signature fits the call's
+  (`IR.SigFits`: equal, or for a variadic function, the call's starts
+  with its parameters and fits the trailing types): for a variadic
+  callee the variadic entry (`FVaEntry`), whose overflow area must fit
+  in the caller's argument window, then the named parameters bound in
+  the callee's frame (`IR.namedArgs`), in the machine's order (the
+  caller's arguments and the callee's register spills, then its
+  parameter stores); the caller records the area's size
+  (`FAct.vaOut`). -/
+  | internal {a dst f sig args rest term stk m s u fn fl vs m' m'' blk} :
+      resolveCallee gs FL a f = some s → findDef gs s = some (u, fn) → SigFits fn.va fn.sig sig →
       a.evalList FL args = some vs → FL.frame (symOfRef u fn.name) = some fl →
-      FL.stackLo + fl.size ≤ frameBase a.sp →
-      bindParams (slotAddrAt fl (frameBase a.sp)) m fn.params vs = some m' →
+      FL.stackLo + fl.size ≤ frameBase a.sp → fvaSize fn.va (vs.drop fn.params.length) ≤ argWindow →
+      FVaEntry fl (frameBase a.sp) fn.va (vs.drop fn.params.length) m m' →
+      bindParams (slotAddrAt fl (frameBase a.sp)) m' fn.params (namedArgs fn.va fn.params.length vs) = some m'' →
       fn.blocks.lookup fn.entry = some blk →
       FCallStep a dst f sig args rest term stk m none
-        (.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero, a.heap, frameBase a.sp - fl.size, []⟩ blk.body blk.term
-          (.internal a dst rest term :: stk) m')
+        (.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero, a.heap, frameBase a.sp - fl.size, [], 0⟩ blk.body blk.term
+          (.internal { a with vaOut := fvaSize fn.va (vs.drop fn.params.length) } dst rest term :: stk) m'')
+  /-- The callee's frame would reach the guard, or a variadic callee's
+  overflow area would not fit in the caller's argument window (an
+  outgoing-area limit: the emitted code never makes such a call,
+  `Emit.callArgsOk`). -/
   | fault {a dst f sig args rest term stk m s u fn fl vs} :
-      resolveCallee gs FL a f = some s → findDef gs s = some (u, fn) → fn.sig = sig →
+      resolveCallee gs FL a f = some s → findDef gs s = some (u, fn) → SigFits fn.va fn.sig sig →
       a.evalList FL args = some vs → FL.frame (symOfRef u fn.name) = some fl →
-      frameBase a.sp < FL.stackLo + fl.size →
+      frameBase a.sp < FL.stackLo + fl.size ∨ argWindow < fvaSize fn.va (vs.drop fn.params.length) →
       FCallStep a dst f sig args rest term stk m none .fault
   | external {a dst f sig args rest term stk m s vs} :
       resolveCallee gs FL a f = some s → findDef gs s = none → s.unit = none →
@@ -651,26 +815,32 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
         (.wait (.pending a dst sig.ret s.name rest term :: stk) m a.sp a.heap)
 
 /-- The shape rule for a call in (as `Cfg.CallInShape`): where no
-function is, any arguments; at a function, its parameters' shapes. -/
+function the environment may call is (none, or a variadic one, as
+`Cfg.CallInTarget`), any arguments; at a function, its parameters'
+shapes. -/
 def FCallInShape (fa : Nat) (args : List C.AbiVal) : Prop :=
-  findByAddr gs FL fa = none ∨
-    ∃ u fn, findByAddr gs FL fa = some (u, fn) ∧ ArgsFit (fn.params.map (·.2)) args
+  findByAddr gs FL fa = none ∨ (∃ u fn, findByAddr gs FL fa = some (u, fn) ∧ fn.va.isSome) ∨
+    ∃ u fn, findByAddr gs FL fa = some (u, fn) ∧ fn.va = none ∧ ArgsFit (fn.params.map (·.2)) args
 
 /-- The environment breaks its contract: a return to a pending external
 call, or a call in outside an internal call, whose first impermissible
 operation touches reserved bytes or allocates over the units' memory, or
 whose values do not have the types' widths, or operations during a
 pending external call (`envStep`) whose first impermissible operation
-does; or a call in at an address where the units define no function, after permitted operations (operations that are
+does; or a call in at an address where the units define no function or a variadic one (which `Cfg.CallInTarget`
+refuses), after permitted operations (operations that are
 neither permitted nor impermissible, such as a read that disagrees with
 memory, make the response impossible, as in the block semantics); or an `exit` or `abort` whose operations are
 impermissible. A response without the shapes of the pending call's
-result or the callee's parameters is none (`RetFits`, `FCallInShape`). -/
+result is none (`RetFits`), and so is a call in without the shapes of
+the parameters of a function it can enter (`FCallInShape`); at no
+function or a variadic one, a call in of any shape is a violation. -/
 def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet r ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧ RetFits ret r ∧
       (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ ofAbiRet ret r = none))
   | .callIn fa args ops _ _ => NotInternal stk ∧ FCallInShape gs FL fa args ∧
       (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ findByAddr gs FL fa = none) ∨
+        (∃ u fn m', findByAddr gs FL fa = some (u, fn) ∧ EnvResp gs FL stk sp m h ops m' ∧ fn.va.isSome) ∨
         ∃ u fn m', findByAddr gs FL fa = some (u, fn) ∧ EnvResp gs FL stk sp m h ops m' ∧
           ofAbiList (fn.params.map (·.2)) args = none)
   | .exit _ ops | .abort ops => EnvRespBad gs FL stk sp m h ops
@@ -763,7 +933,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r →
       (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' → setDst c.temps dst r = some temps →
       FStep (.run a [] (.ret v first) (.internal c dst rest term :: stk) m) none
-        (.run { c with temps, heap := a.heap } rest term stk m')
+        (.run { c with temps, heap := a.heap, vaOut := 0 } rest term stk m')
   /-- Returning to the environment, which resumes with the free-stack
   bound it had when it called in (`callerSp`); the event carries the
   memory at the return (`SnapAt`). -/
@@ -781,7 +951,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
   | retInternalMissing {a t x stk m m' c dst rest term temps first} : a.fn.sig.ret = some t →
       FrameMem a.sp a.base m m' → setDst c.temps dst (some ⟨t, x⟩) = some temps →
       FStep (.run a [] (.ret none first) (.internal c dst rest term :: stk) m) none
-        (.run { c with temps, heap := a.heap } rest term stk m')
+        (.run { c with temps, heap := a.heap, vaOut := 0 } rest term stk m')
   /-- ... and to the environment. -/
   | retOutMissing {a t x stk m m' s first} : NotInternal stk → a.fn.sig.ret = some t → FrameMem a.sp a.base m m' →
       SnapAt FL stk a.callerSp a.heap m' s →
@@ -815,15 +985,15 @@ inductive FStep : FState → Option C.Event → FState → Prop
   (`heapDrop`; in the block semantics a live one is the environment's
   violation, `C.Mem.EnvMeets`). -/
   | callIn {stk m sp h sp' f args ops u fn m₁ vs fl m' blk} : NotInternal stk →
-      findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
+      findByAddr gs FL f = some (u, fn) → fn.va = none → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → FL.stackLo + fl.size ≤ sp' →
       bindParams (slotAddrAt fl sp') m₁ fn.params vs = some m' → fn.blocks.lookup fn.entry = some blk →
       FStep (.wait stk m sp h) (some (.callIn f args ops FL.stackLo sp'))
-        (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter h ops), sp' - fl.size, []⟩ blk.body blk.term stk m')
+        (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter h ops), sp' - fl.size, [], 0⟩ blk.body blk.term stk m')
   /-- The environment calls in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h sp' f args ops u fn m₁ vs fl} : NotInternal stk →
-      findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
+      findByAddr gs FL f = some (u, fn) → fn.va = none → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → sp' < FL.stackLo + fl.size →
       FStep (.wait stk m sp h) (some (.callIn f args ops FL.stackLo sp')) .fault

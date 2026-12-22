@@ -151,9 +151,11 @@ def CallsOK (FL : FlatLayout) (log : List Event) (t : FState) : Prop :=
 /-- The activation's frame keeps its bottom `argWindow` bytes free of
 slots, below its return address (`FrameLayout.WF.out`, for a function
 that may call out): while its call out is pending they are the
-environment's (`Flat.inWindow`). -/
+environment's (`Flat.inWindow`). A variadic function's register save
+area lies above them too (`FrameLayout.WF.va`). -/
 def _root_.VerifiedCC.IR.Cfg.FAct.Room (a : FAct) : Prop :=
-  argWindow + 8 ≤ a.fl.size ∧ ∀ d ∈ a.fn.slots, ∀ o, a.fl.slotOff d.id = some o → o + argWindow ≤ a.fl.size
+  argWindow + 8 ≤ a.fl.size ∧ (∀ d ∈ a.fn.slots, ∀ o, a.fl.slotOff d.id = some o → o + argWindow ≤ a.fl.size) ∧
+    (a.fn.va.isSome = true → ∀ r, a.fl.vaOff = some r → r + argWindow ≤ a.fl.size)
 
 /-- Every pending call's activation has room for the argument window. -/
 def PendRoom : List FFrame → Prop
@@ -169,8 +171,33 @@ def StkRoom : FState → Prop
   | .wait stk _ _ _ => PendRoom stk ∧ NotInternal stk
   | _ => True
 
-/-- Every live block is outside the stack, or one of the live slot
-instances `L`, or an allocation of the environment (a stack buffer it
+/-- **The overflow area of a variadic activation lies in its caller's
+recorded one** (varargs-defs 1a-ii, `Cfg.FAct.vaOut`): the activation
+`a` (flat `fa`) is entered by an internal call, from the frame on top of
+`fstk`, whose aligned stack pointer is `fa`'s frame base and whose
+recorded overflow area holds `a`'s, inside its outgoing area, below
+its frame base. (A call in
+enters no variadic function, `Cfg.CallInTarget`.) -/
+def VaOutAt (m : Mem) (a : Cfg.Act) (fa : FAct) : List FFrame → Prop
+  | .internal c .. :: _ => ∀ vf, a.va = some vf →
+      ∃ blk, m.blocks vf.ovf = some blk ∧ frameBase c.sp = fa.base ∧ blk.size ≤ c.vaOut ∧
+        fa.base + blk.size ≤ c.base ∧ fa.base + blk.size ≤ c.sp + c.fl.outArea
+  | _ => a.va = none
+
+/-- `VaOutAt` for every suspended activation. -/
+def VaOutStk (m : Mem) : List Cfg.Frame → List FFrame → Prop
+  | fr :: stk, ffr :: fstk => VaOutAt m (frameAct fr) (fframeAct ffr) fstk ∧ VaOutStk m stk fstk
+  | _, _ => True
+
+/-- `VaOutAt` for every activation of a state. -/
+def VaOK : FState → Cfg.State → Prop
+  | .run fa _ _ fstk _, .run _ _ a stk m => VaOutAt m a fa fstk ∧ VaOutStk m stk fstk
+  | .wait fstk _ _ _, .wait stk m => VaOutStk m stk fstk
+  | _, _ => True
+
+/-- Every live block is outside the stack, or one of the live blocks
+`L` (the live slot instances, and the register save areas and overflow
+areas of variadic activations, varargs-defs 1a-ii), or an allocation of the environment (a stack buffer it
 announced) at or above the stack's bottom, of positive size, outside the stack every call
 in progress `C` holds (`C.ActiveCall.Holds`). -/
 def StackOwn (FL : FlatLayout) (ta : TA) (m : Mem) (L : List BlockId) (C : List ActiveCall) : Prop :=
@@ -296,17 +323,20 @@ not, and it places every slot instance, which `MemInv` asks to be of
 positive size. (The lowering produces such units; COMPILER-ARCH.md 3.3.)
 Until milestone 9's PR 4b, also no dynamic allocation form (`static`:
 no declared dynamic slot, no `dynAlloc` or `alloca`, no return with a
-nonempty `first`). PR 4b discharges it. Until varargs-defs 1a-ii, also
-no variadic function (`plain`: the flat machine has no arm for a
-variadic entry yet; `Main.progOk_of_pipeline` discharges it from the
-slice's refusal of variadic definitions, `Proof.Lower.vaOf_typed`). -/
+nonempty `first`). PR 4b discharges it. And a variadic function's
+initial offsets are those of its parameters' types (`vaFix`, as the
+lowering computes them: `Main.vaFix_of_pipeline`). -/
 structure ProgOk (gs : List Cfg.Unit) : Prop where
   ok : ∀ g ∈ gs, Cfg.Ok g
   slotPos : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ d ∈ fn.slots, 0 < d.size
   calls : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → ∀ i ∈ blk.body, CallTyped i
   rets : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → RetTyped fn blk.term
   static : StaticProg gs
-  plain : ∀ u fn, (u, fn) ∈ funcsOf gs → fn.va = none
+  /-- A variadic function's initial offsets are its parameters'
+  (`IR.fvaFixed`, as Lower's `vaOf` computes them from the C types):
+  the variadic slots' places then do not overlap (`IR.fvaFixed_fp`), and
+  are where a caller passing the arguments the external way puts them. -/
+  vaFix : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ v, fn.va = some v → v = fvaFixed fn.params
 
 /-- The code of a running activation has no dynamic allocation form
 (`ProgOk.static`). -/
@@ -388,5 +418,8 @@ structure Inv (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) 
   /-- Every pending call has room for its argument window; the
   environment has control only between calls of the units. -/
   room : StkRoom t
+  /-- Each variadic activation's overflow area lies in its caller's
+  recorded one (`VaOK`). -/
+  va : VaOK t s
 
 end VerifiedCC.Bridge
