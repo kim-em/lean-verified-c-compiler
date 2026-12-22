@@ -557,6 +557,47 @@ def foldDyn : Func :=
       f.blocks.any (·.2.body.any fun | .op (.ptrToInt _ (.slot 1)) => true | _ => false) &&
       f.blocks.any (·.2.body.any fun | .free [1] => true | _ => false) && checkFunc f && DynOk.check f
 
+/-- The temporary the first `dynAlloc` of `f` reads its one dimension
+from. -/
+def dimTemp (f : Func) : Option Nat :=
+  f.blocks.findSome? fun lb => lb.2.body.findSome? fun | .dynAlloc _ _ [.temp x] => some x.idx | _ => none
+
+/-- The first `dynAlloc`'s dimensions of `f`, printed. -/
+def dimsExpr (f : Func) : Option String :=
+  f.blocks.findSome? fun lb => lb.2.body.findSome? fun | .dynAlloc _ _ ds => some (reprStr ds) | _ => none
+
+-- A dimension read from a temporary that only the dimension uses,
+-- defined in the predecessor: temporary 3 is set in block 0 (the entry,
+-- a loop's head) and read only by the `dynAlloc`'s dimension in block 2
+-- (whose size is the constant 8). Temporary 3 is live into block 2, and
+-- SSA renames the dimension's use with the `set`'s definition, the
+-- renamed temporary live into block 2 in its place; the output is
+-- accepted.
+def ssaDim : Func :=
+  fn [1] [(0, ⟨[], [.op (.set (tsz 3) n8)], jmp 2⟩),
+    (2, ⟨[], [.dynAlloc 1 n8 [.temp (tsz 3)], .op (.ptrToInt (tsz 4) (.slot 1)), .free [1]],
+      .branch (.const 1 : Expr .cint) ⟨0, []⟩ ⟨1, []⟩⟩), (1, ⟨[], [], ret⟩)]
+
+#guard let g := Compile.Ssa.func ssaDim
+  accepts ssaDim && Compile.Ssa.ok ssaDim && dimTemp ssaDim == some 3 && sizeTemp ssaDim == none &&
+    (liveIn ssaDim 2).contains ⟨.size, tsz 3⟩ &&
+    (match dimTemp g, setTemp g with
+      | some d, some x => d == x && d != 3 && (liveIn g 2).contains ⟨.size, tsz d⟩ && !(liveIn g 2).contains ⟨.size, tsz 3⟩
+      | _, _ => false) &&
+    checkFunc g && DynOk.check g
+
+-- A constant size and a foldable dimension `2 + 6`: folding rewrites the
+-- dimension to 8 (reported as a change) and leaves the size.
+def foldDim : Func :=
+  fn [1] [(0, ⟨[], [.dynAlloc 1 (.const 3) [(.bin .add (.const 2) (.const 6))], .op (.ptrToInt (tsz 4) (.slot 1)), .free [1]], ret⟩)]
+
+#guard let g := Opt.fold.unit (unitOf [foldDim])
+  accepts foldDim && dimsExpr foldDim != some (reprStr [n8]) &&
+    (Opt.fold.apply (unitOf [foldDim])).2 == ("fold", 1, 0, 0) &&
+    g.funcs.map dimsExpr == [some (reprStr [n8])] &&
+    g.funcs.map sizeExpr == [some (reprStr (.const 3 : Expr .size))] &&
+    g.funcs.all fun f => checkFunc f && DynOk.check f
+
 /-- The first `alloca` of `f`: its destination and the temporary its size
 is read from. -/
 def allocaOps (f : Func) : Option (Nat × Option Nat) :=

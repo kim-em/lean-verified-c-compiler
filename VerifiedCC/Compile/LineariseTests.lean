@@ -37,10 +37,10 @@ entry block (`entryState`): the death order of
 `break` with one merged `free` (`lin_loop_merged_free`), two zero-byte
 arrays live at once (`lin_zero_twice`), a `const` array's typed block
 and the store into it refused (`lin_const_vla`), a plain store into a
-`volatile` array refused (`lin_volatile_vla`), a return under two arrays, a static local and
-`alloca` blocks (`lin_ret_death_order`), an array's scope ending by
+`volatile` array refused (`lin_volatile_vla`), a return under two
+arrays, a fixed-size automatic local (C17 6.2.4p6) and `alloca` blocks (`lin_ret_death_order`), an array's scope ending by
 fallthrough before an `alloca` (`lin_fallthrough_free`), a `goto` out of
-an array's and a static local's scope into another scope
+an array's and a fixed-size automatic local's scope into another scope
 (`lin_goto_dyn`), a `switch` inside an array's scope dispatching to a
 `case`, to the `default`, and past the `switch`
 (`lin_switch_dyn_case`, `lin_switch_dyn_default`,
@@ -545,7 +545,8 @@ alignment 16, `object true`, of the declared type its template
 instantiated with the dimension `[2]` gives, `const int[2]` (C's
 `vlaTy`, ruling Q-D). So the store into it is undefined in the IR, as
 in C (C17 6.7.3p6): the block's bits are `const` (`Block.ConstAt`), so
-`Mem.Store`'s writability fails, and the store has no step (`opUB`). -/
+`Mem.Store`'s writability fails, so the ordinary store rule cannot fire
+and `opUB` takes the step to `.wrong`. -/
 -- C's pin: a store through a cast pointer into it is undefined (`C.SemTestsVla.vla_const_cast_store_ub`).
 theorem lin_const_vla (E : EnvSpec) :
     constFn.check = true ∧ constFn.DynScoped ∧
@@ -594,19 +595,23 @@ def volFn : Lc.Func :=
 
 /-- The `volatile` array's block: its 8 bytes, of the declared type
 `volatile int[2]` (C's `vlaTy`, ruling Q-D). So a plain store into it is
-undefined in the IR, as an ordinary access to a volatile object is in C
-(C17 6.7.3p7): the store's bytes hit volatile bits (`NoVolHit` fails),
-and the store has no step (`opUB`). -/
+undefined in the IR, as in C an access to a volatile object through a
+non-volatile-qualified lvalue is (C17 6.7.3p6, N1570 numbering; p7 in
+N2176): the store's bytes hit volatile bits (`NoVolHit` fails), so the
+ordinary store rule cannot fire and `opUB` takes the step to `.wrong`. -/
 -- C's pin: the block's bits are volatile (`C.SemTestsVla.vla_alloc_volatile_bits`).
 theorem lin_volatile_vla (E : EnvSpec) :
     volFn.check = true ∧ volFn.DynScoped ∧
+    (lineariseFunc volFn).blocks = [(0, blk [.dynAlloc 6 (sz 8) [sz 2], .op st6] (.ret none [6]))] ∧
+    entryState volFn stkL Mem.empty =
+      some (.run [.dynAlloc 6 (sz 8) [sz 2], .op st6] (.ret none [6]) (startAct volFn) stkL Mem.empty) ∧
     ∃ a₁ m₁, Cfg.Step instrSem [] E [] (.run [.dynAlloc 6 (sz 8) [sz 2], .op st6] (.ret none [6]) (startAct volFn) stkL Mem.empty)
         none (.run [.op st6] (.ret none [6]) a₁ stkL m₁) ∧
       a₁.slots 6 = some 0 ∧
       (m₁.blocks 0).map (fun b => (b.size, b.align, b.kind, b.ty)) =
         some (8, 16, .object true, ({} : ObjTables).declTy 0 vint2) ∧
       Cfg.Step instrSem [] E [] (.run [.op st6] (.ret none [6]) a₁ stkL m₁) none .wrong := by
-  refine ⟨by decide, by decide, _, _,
+  refine ⟨by decide, by decide, rfl, rfl, _, _,
     .dynAlloc (sz := 8) (d := { id := 6, type := vintN }) (by decide) rfl rfl rfl
       ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     rfl, rfl, .opUB rfl rfl ?_⟩
@@ -633,7 +638,7 @@ def retCode : List Cfg.Inst :=
 
 /-- `p = alloca(4); q = alloca(4); int a[2]; int b[2]; { int x;
 b[0] = 5; return b[0]; }`: slots 8 and 9 are `a` and `b`, slot 0 the
-static local `x`. It runs from `mem1`, whose block 0 is an object of
+fixed-size automatic local `x`. It runs from `mem1`, whose block 0 is an object of
 neither activation, which the return must leave alone. -/
 def retFn : Lc.Func :=
   { dynFn (.seq (.alloca xp (sz 4)) (.seq (.alloca xq (sz 4)) (.seq (.dynAlloc 8 (sz 8) [sz 8]) (.seq (.dynAlloc 9 (sz 8) [sz 8])
@@ -643,7 +648,7 @@ def retFn : Lc.Func :=
 
 /-- `retFn` reads the live element `b[0]` (5) and returns it into the
 caller's destination; the return frees `b` (block 4, at clock 6), then
-`a` (block 3, at 7), then the static local `x` (block 5, at 8), although
+`a` (block 3, at 7), then the fixed-size automatic local `x` (block 5, at 8), although
 it is the newest, then the `alloca` blocks in allocation order (1 and
 2, at 9 and 10), and leaves block 0 alive. -/
 theorem lin_ret_death_order (E : EnvSpec) :

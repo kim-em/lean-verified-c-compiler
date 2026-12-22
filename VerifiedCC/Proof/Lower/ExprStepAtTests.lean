@@ -377,10 +377,14 @@ def ppS : Lc.Stmt → String
   | .goto l path => s!"goto {l} {path}"
   | .switch e b => s!"switch {ppE e} {br (ppS b)}"
   | .trap => "trap"
-  | .dynAlloc sl n _ => s!"dynAlloc {sl} {ppE n}"
+  | .dynAlloc sl n dims => s!"dynAlloc {sl} {ppE n} [{", ".intercalate (dims.map ppE)}]"
   | .dynFree ss => s!"dynFree {ss}"
   | .dynExit ss j => s!"dynExit {ss} {br (ppS j)}"
   | .alloca x n => s!"t{x.idx}:ptr := alloca {ppE n}"
+
+-- The printer keeps the dimensions, in order: `[2, 3]` and `[3, 2]`
+-- print apart.
+#guard ppS (.dynAlloc 1 (.const 24) [.const 2, .const 3]) != ppS (.dynAlloc 1 (.const 24) [.const 3, .const 2])
 
 /-- A lowered path frame, with its payload. -/
 def ppF : Lc.PathFrame → String

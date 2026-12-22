@@ -473,19 +473,23 @@ inductive Step : State → Option Event → State → Prop
   /-- The lifetime of a dynamic slot's new instance begins (C11 6.2.4p7,
   `C.Step.vlaAllocV`): a block of `vlaBytes n` bytes at 16, indeterminate,
   `object true`, of the declared type the slot's template instantiated
-  with the evaluated dimensions gives (`dynSnap`, C's `vlaTy`; ruling
-  Q-D), `n` its exact size (`allocDyn`), which the activation now gives to `s`. -/
+  with the evaluated dimensions gives (`dynSnap`; ruling Q-D; C's
+  `vlaTy` where the tables and unit are the C unit's and the dimensions
+  the saved bounds of every hole the template has, `DynDecl`), `n` its
+  exact size (`allocDyn`), which the activation now gives to `s`. -/
   | dynAlloc {s n dims k a stk m sz d ds t} : n.eval (a.ctx us) a.temps = some (.int sz) → dynDecl a.fn.dyns s = some d →
       evalDims (Expr.eval (a.ctx us) a.temps) dims = some ds → dynSnap a.fn.tables d.type ds sz = some t →
       (∃ pl, Mem.Consistent (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1 pl) →
       Step (.stmt (.dynAlloc s n dims) k a stk m) none
         (.stmt .skip k { a with slots := a.slots.bind s (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 } stk
           (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1)
-  /-- An undefined dynamic allocation of a declared slot
-  (`C.Step.vlaAllocUB`): the size is not an integer (an indeterminate
-  value, or none), a dimension is not, the dimensions do not
-  instantiate the template to a type of exactly that size, or no
-  placement can hold the block (explicit
+  /-- An undefined dynamic allocation of a declared slot (as
+  `C.Step.vlaAllocUB`, but the IR's own checks: C's asks `VlaSizeKnown`,
+  so where C's exact size is unknown its allocation is stuck): the size
+  or a dimension evaluates to no value or to one that is not an integer
+  (an indeterminate value), the dimensions do not instantiate the
+  template to a type of exactly that size, or no placement can hold the
+  block (explicit
   restriction, docs/C-SEMANTICS.md, *Restrictions*, 1 (a)). The
   declaration comes first: an undeclared slot has no step, whatever the
   size. -/

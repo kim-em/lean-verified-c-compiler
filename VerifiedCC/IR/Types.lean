@@ -161,10 +161,11 @@ def ObjTables.prog (tb : ObjTables) : LeanCFrontend.Ast.Program :=
   { target := "", composites := tb.comps, enums := tb.enums, globals := #[], functions := #[], strings := #[] }
 
 /-- The exact size of the type `t` in the tables `tb`, in the frontend's
-layout (`sizeOfTy`): for an instantiated template, C's `vlaExact` of
-the declared type, whose saved bounds the instance's constant lengths
-are (`vlaExact` multiplies the array lengths, as `sizeOfTy` does
-for constant ones, down to `sizeOfTy` of the element). -/
+layout (`sizeOfTy`): for a template instantiated with the saved bounds
+(every hole `dynInstLens` traverses, see `DynDecl`) in the activation's
+unit's tables, C's `vlaExact` of the declared type (`vlaExact`
+multiplies the array lengths, as `sizeOfTy` does for constant ones,
+down to `sizeOfTy` of the element). -/
 def ObjTables.exact (tb : ObjTables) (t : LeanCFrontend.Ast.QualType) : Option Nat :=
   LeanCFrontend.Check.sizeOfTy tb.target tb.prog t.ty
 
@@ -199,9 +200,14 @@ or `_Alignas`, which V10 leaves out of the admitted slice), and its
 block is `object true`, as C's. Its `type` is the declared type's
 template, with the variable lengths as holes (ruling Q-D): an
 allocation instantiates it with its evaluated dimensions (`dynSnap`)
-and installs the instance as the block's declared type, C's `vlaTy`,
-so which of its bytes may be modified (`const`) and which are volatile
-are the instance's, as in C. A function keeps its dynamic slots apart
+and installs the instance as the block's declared type, so which of its
+bytes may be modified (`const`) and which are volatile are the
+instance's. The instance is C's `vlaTy` of the declaration, and the
+block C's, when the function's tables and unit are the C unit's and the
+dimensions supply the saved bound of every hole `dynInstLens` traverses,
+holes that do not affect the byte size included (`int (*a[m])[n]`'s
+`n`): C's `VlaSizeOk` alone fixes only the size-relevant bounds. The
+lowering of VLA objects establishes that (docs/design/VLA.md, PR 3). A function keeps its dynamic slots apart
 from its static ones (`Lc.Func.dyns`, `Cfg.Func.dyns`). -/
 structure DynDecl where
   id : SlotId

@@ -97,12 +97,14 @@ inductive Stmt where
   /-- A new instance of the dynamic slot `s` (`Func.dyns`) of
   `vlaBytes n` bytes (C's `vlaAllocV`): indeterminate, aligned to 16,
   of the declared type the slot's template instantiated with the
-  evaluated dimensions `dims` gives (`DynDecl.type`, `dynSnap`, C's
-  `vlaTy`; ruling Q-D), `n` its exact size. For a declared `s` it is
-  undefined where `n` or a dimension is not an integer, the dimensions do
-  not fit the template or `n` is not the instance's exact size, or no
-  placement holds the new block (`vlaAllocUB`); an undeclared `s` has no
-  step at all, whatever `n`. -/
+  evaluated dimensions `dims` gives (`DynDecl.type`, `dynSnap`; ruling
+  Q-D; C's `vlaTy` where `dims` are the saved bounds of every hole the
+  template has, `DynDecl`), `n` its exact size. For a declared `s` it
+  is undefined where `n` or a dimension evaluates to no value or to one
+  that is not an integer, the dimensions do not fit the template or `n`
+  is not the instance's exact size, or no placement holds the new block
+  (the IR's checks; C's `vlaAllocUB` asks `VlaSizeKnown`); an undeclared
+  `s` has no step at all, whatever `n`. -/
   | dynAlloc (s : SlotId) (n : Expr .size) (dims : List (Expr .size))
   /-- The end of the current instances of the dynamic slots `ss`, in
   order (C's `vlaFreeS`). -/

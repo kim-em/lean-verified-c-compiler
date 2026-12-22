@@ -1943,6 +1943,23 @@ theorem lc_dynAlloc_fail_size (E : EnvSpec) (k : Cont) (m : Mem) (l : Option Eve
     | dynAlloc _ hd _ _ _ => cases hd
     | dynAllocUB hd _ => cases hd
 
+/-- A valid size with a dimension that is indeterminate (`.undef`) or
+does not evaluate (`1 / 0`, the production evaluator, `szFail_eval`): a
+declared dynamic allocation is undefined (`evalDims` fails); an
+undeclared slot has no step, even then. -/
+theorem lc_dynAlloc_bad_dim (E : EnvSpec) (k : Cont) (m : Mem) (l : Option Event) (s' : State) :
+    Step [] E [] (.stmt (.dynAlloc 3 (szc 4) [.temp ⟨0⟩]) k aDyn [] m) none .wrong ∧
+      Step [] E [] (.stmt (.dynAlloc 3 (szc 4) [szFail]) k aDyn [] m) none .wrong ∧
+      ¬ Step [] E [] (.stmt (.dynAlloc 5 (szc 4) [.temp ⟨0⟩]) k aDyn [] m) l s' ∧
+      ¬ Step [] E [] (.stmt (.dynAlloc 5 (szc 4) [szFail]) k aDyn [] m) l s' := by
+  refine ⟨.dynAllocUB (d := { id := 3 }) rfl fun ⟨_, _, _, _, h, _⟩ => ?_,
+    .dynAllocUB (d := { id := 3 }) rfl fun ⟨_, _, _, _, h, _⟩ => ?_, fun h => ?_, fun h => ?_⟩
+  · cases h
+  · simp only [evalDims, szFail_eval] at h; cases h
+  all_goals cases h with
+    | dynAlloc _ hd _ _ _ => cases hd
+    | dynAllocUB hd _ => cases hd
+
 /-- A block no placement can hold (`2 ^ 64 - 1` bytes) is undefined, for
 `dynAlloc` and `alloca` alike. -/
 theorem lc_unplaceable_ub (E : EnvSpec) (k : Cont) (m : Mem) :

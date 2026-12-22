@@ -799,8 +799,9 @@ def cintK (k : Nat) : LeanCFrontend.Ast.QualType :=
 `unsigned char[n]`. -/
 def dT (n : Nat) : C.DeclTy := ({} : ObjTables).declTy 0 (DynDecl.bytesOf n)
 
-/-- A function with the slots of `fn`, the dynamic slots 3, 4 and 6
-(byte arrays, `DynDecl.bytes`, so writable, `.object true`). -/
+/-- A function with the slots of `fn` and the dynamic slots 3 and 4, of
+the byte template (`DynDecl.bytes`, `unsigned char[•]`), and 6, of the
+template `const int[•]` (`cintN`, as `dynAlloc_typed` asserts). -/
 def dynFn : Func := { fn intSig [(0, blkRet none)] with dyns := [{ id := 3 }, { id := 4 }, { id := 6, type := cintN }] }
 
 /-- A one-block memory made by `allocDyn` from the empty memory, placed at 16. -/
@@ -990,6 +991,22 @@ theorem dynAlloc_fail_size (E : EnvSpec) (m : Mem) (l : Option Event) (s' : Stat
   refine ⟨.dynAllocUB (d := { id := 3 }) rfl fun ⟨_, _, _, h, _⟩ => ?_, fun h => ?_⟩
   · cases h
   · cases h with
+    | dynAlloc _ hd _ _ _ => cases hd
+    | dynAllocUB hd _ => cases hd
+
+/-- A valid size with a dimension that is indeterminate (`.undef`) or
+does not evaluate (`1 / 0`): a declared dynamic allocation is undefined
+(`evalDims` fails); an undeclared one has no step, even then. -/
+theorem dynAlloc_bad_dim (E : EnvSpec) (m : Mem) (l : Option Event) (s' : State) :
+    Step R [] E [] (.run [.dynAlloc 3 (sz 4) [.temp ⟨0⟩]] (.ret none) (act dynFn Temps.init) [] m) none .wrong ∧
+      Step R [] E [] (.run [.dynAlloc 3 (sz 4) [szFail]] (.ret none) (act dynFn Temps.init) [] m) none .wrong ∧
+      ¬ Step R [] E [] (.run [.dynAlloc 5 (sz 4) [.temp ⟨0⟩]] (.ret none) (act dynFn Temps.init) [] m) l s' ∧
+      ¬ Step R [] E [] (.run [.dynAlloc 5 (sz 4) [szFail]] (.ret none) (act dynFn Temps.init) [] m) l s' := by
+  refine ⟨.dynAllocUB (d := { id := 3 }) rfl fun ⟨_, _, _, _, h, _⟩ => ?_,
+    .dynAllocUB (d := { id := 3 }) rfl fun ⟨_, _, _, _, h, _⟩ => ?_, fun h => ?_, fun h => ?_⟩
+  · cases h
+  · cases h
+  all_goals cases h with
     | dynAlloc _ hd _ _ _ => cases hd
     | dynAllocUB hd _ => cases hd
 

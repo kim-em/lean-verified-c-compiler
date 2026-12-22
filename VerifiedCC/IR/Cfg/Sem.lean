@@ -400,8 +400,10 @@ beyond its declared type's, of kind `kind` and declared type `ty`, and
 its identifier: the allocation of `Step.alloca` (`allocaAlign`, a
 writable object, with no declared type, `ty`'s default `untyped`) and of
 C's `vlaAllocV` (at `vlaAlign`'s 16, `object true` as there, with the
-declared type `vlaTy` instantiates, which a dynamic slot's allocation
-passes: `DynDecl.type` instantiated by `dynSnap`, ruling Q-D).
+declared type `vlaTy` instantiates; a dynamic slot's allocation passes
+`DynDecl.type` instantiated by `dynSnap`, ruling Q-D, which is that
+type where the tables and unit are the C unit's and the dimensions the
+saved bound of every traversed hole, `DynDecl`).
 Milestone 9 (docs/design/VLA.md sections 4.1 and 4.2), shared by `Lc`
 and `Cfg`. -/
 def _root_.VerifiedCC.IR.allocDyn (m : Mem) (n : Int) (kind : C.BlockKind) (ty : C.DeclTy := .untyped) : Mem × BlockId :=
@@ -416,8 +418,10 @@ allocation, for its alignment (`vlaAlign`) of 16 and no volatile bytes
 beyond its type's, declared type included: a dynamic slot's allocation
 installs the template's instance (`dynSnap`) with its function's tables
 (`ObjTables.declTy`), so where the instance is C's `vlaTy` of the
-declaration and the tables are the unit's, the two blocks are equal,
-`Block.ty` included (ruling Q-D). -/
+declaration (`ht`: the tables and unit the C unit's, the dimensions the
+saved bound of every hole `dynInstLens` traverses, `DynDecl`; C's
+`VlaSizeOk` alone fixes only the size-relevant bounds), the two blocks
+are equal, `Block.ty` included (ruling Q-D). -/
 theorem _root_.VerifiedCC.IR.allocDyn_vla (m : Mem) (n : Int) (al : Nat) (h : C.vlaAlign al = 16) (w : Bool)
     {tb : ObjTables} {u : Nat} {t : LeanCFrontend.Ast.QualType} {ty : C.DeclTy} (ht : tb.declTy u t = ty) :
     IR.allocDyn m n (.object w) (tb.declTy u t) = m.alloc (C.vlaBytes n) (C.vlaAlign al) ty (.object w) .unit false := by
@@ -657,10 +661,13 @@ inductive Step : State → Option Event → State → Prop
           { a with slots := setSlot a.slots s (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2,
                    live := (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 :: a.live }
           stk (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1)
-  /-- A dynamic allocation of a declared slot whose size or a dimension
-  is not an integer, whose dimensions do not instantiate the template to
-  a type of exactly that size (`dynSnap`), or whose block no placement
-  can hold, is undefined (as C's `vlaAllocUB`). An undeclared slot
+  /-- A dynamic allocation of a declared slot is undefined where its size
+  or a dimension evaluates to no value (`none`) or to one that is not an
+  integer (an indeterminate `.undef`, say), where its dimensions do not
+  instantiate the template to a type of exactly that size (`dynSnap`),
+  or where no placement can hold its block. This is the IR's own check:
+  C's `vlaAllocUB` asks `VlaSizeKnown`, so where C's exact size is
+  unknown its allocation is stuck, not undefined. An undeclared slot
   (`Func.dynDecl` none) has neither this step nor `dynAlloc`: it is
   stuck, whatever the size. -/
   | dynAllocUB {s n dims body term a stk m d} : a.fn.dynDecl s = some d →

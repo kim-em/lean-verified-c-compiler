@@ -1806,6 +1806,17 @@ theorem size_eval_fails_wrong :
     (flatLTS [unit1] FL1).step (.run (dAct 0) [.alloca ⟨1⟩ divZero] fTerm [] m1) none .wrong :=
   ⟨.dynWrong (.inl rfl), .dynWrong (.inl rfl)⟩
 
+/-- The flat rule does not read the dimensions (flat memory has no
+types): `dynAlloc 1 24 [1 / 0]` allocates as the size alone says, 24
+bytes at `0x1FFC0`, the stack pointer moved by 32 (`dynRound`), though
+its dimension fails to evaluate (where `Cfg`'s block rule is undefined,
+`Cfg.SemTests.dynAlloc_bad_dim`). -/
+theorem dims_erased :
+    (flatLTS [unit1] FL1).step (.run (dAct 24) [.dynAlloc 1 (.temp szT) [divZero]] fTerm [] m1) none
+      (.run { dAct 24 with sp := 0x1FFC0, dyn := [⟨some 1, 0x1FFC0, 24, 0x1FFE0⟩] } [] fTerm [] m1) ∧
+    (dAct 24).sp - 0x1FFC0 = 32 :=
+  ⟨.dynAlloc (v := 24) rfl rfl (by decide) (by decide), rfl⟩
+
 /-- A `dynAlloc` of the undeclared slot 3 has no step, whether its size
 fits, is outside the domain, or fails to evaluate. -/
 theorem undeclared_slot_no_step : ∀ l s',
