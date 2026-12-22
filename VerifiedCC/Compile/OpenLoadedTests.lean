@@ -72,8 +72,8 @@ theorem byte_idMem (a : Nat) : byte idMem a = if 0x11000 ≤ a ∧ a < 0x11000 +
 theorem idMem_none (a : Nat) (h : a < 0x11000 ∨ 0x11010 ≤ a) : byte idMem a = none := by
   rw [byte_idMem, ite_f' (by omega)]
 
-theorem id_code : idI.codeLo = 0x401000 ∧ idI.codeHi = 0x401001 ∧ idI.readOnly = [] := by
-  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+theorem id_code : idI.code = [(0x401000, 0x401001)] ∧ idI.readOnly = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
 
 theorem id_addr_f : idL.addr "f" = some (Int64.ofNat 0x401000) := by decide +kernel
 
@@ -113,28 +113,28 @@ theorem id_boundary : X64.Boundary idI :=
 theorem id_link_loaded : Link.LinkLoaded idL ldSt idState := by
   have hc := id_code
   have hs : idI.guardLo = 0x10000 ∧ idI.stackLo = 0x11000 ∧ idI.top = 0x11010 := ⟨rfl, rfl, rfl⟩
-  refine ⟨by decide +kernel, ⟨fun a h1 h2 => ?_, ?_, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    .inr ?_, by decide, id_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩,
+  refine ⟨by decide +kernel, ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
+    fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, fun r hr => .inr ?_, by decide, id_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩,
     ⟨fun p hp hk => ?_, fun p hp _ hk => ?_, fun p hp _ hk => ?_⟩, by decide +kernel⟩
-  · rw [hc.1] at h1; rw [hc.2.1] at h2
+  · rw [hc.1, List.mem_singleton] at hr; subst hr
     exact idMem_none a (by omega)
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · rw [hs.1] at h1; rw [hs.2.1] at h2
     exact idMem_none a (by omega)
   · rw [hs.2.1] at h1; rw [hs.2.2] at h2
     show (byte idMem a).isSome
     rw [byte_idMem, ite_t' (by omega)]; rfl
   · exact idMem_none _ (by omega)
-  · rw [hc.1]; decide
+  · rw [hc.1, List.mem_singleton] at hr; subst hr; decide
   · decide +kernel
   · intro d hd l hl
     have : (idL.exe.program.all fun d => (Directive.usedLabels d.directive).all fun l => (idL.addr l).isSome) = true := by
       decide +kernel
     have := List.all_eq_true.mp (List.all_eq_true.mp this d hd) l hl
     rw [id_addr]; exact this
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · exact idMem_none a (by omega)
-  · rw [hc.2.2] at hr; cases hr
+  · rw [hc.2] at hr; cases hr
   all_goals
     simp only [idL, List.mem_cons, List.not_mem_nil, or_false] at hp
     subst hp; first | exact absurd rfl hk | exact absurd hk (by decide)
@@ -213,7 +213,7 @@ theorem ret_out : Out (OI.base.perms d1.dmem) (Executable.step OI.base.exe s1 .d
   have hcan : OI.base.canExec ⟨s1.pc, OI.base.exe.addrOf (1 + 1)⟩ := by
     rw [show 1 + 1 = 2 from rfl, h2]
     show idI.canExec _
-    unfold Image.canExec; rw [id_code.1, id_code.2.1]; decide
+    unfold Image.canExec; rw [id_code.1]; decide
   have hw := letI := OI.base.exe.labels
     wp_ret (I := OI.base) (s := s1.data) (F := fun _ => False) (Q := (· = s2))
       (next := fun d' => .done ⟨d', OI.base.exe.addrOf (1 + 1)⟩) (jmp := fun pc d' => .done ⟨d', pc⟩)
@@ -345,8 +345,8 @@ def tcF : Open.Iface := { extNames := ["g"], objs := [], objAligns := [], vols :
 
 abbrev tcI : Image := tcL.toImageAs .exe ldSt
 
-theorem tc_code : tcI.codeLo = 0x401000 ∧ tcI.codeHi = 0x401020 ∧ tcI.readOnly = [] := by
-  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+theorem tc_code : tcI.code = [(0x401000, 0x401020)] ∧ tcI.readOnly = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
 
 theorem tc_addrs : tcL.addr "f" = some (Int64.ofNat 0x401000) ∧ tcL.addr "g" = some (Int64.ofNat 0x401010) ∧
     tcL.addr envRetL = none := by
@@ -394,7 +394,7 @@ theorem tc_fetch : Fetch tcI (Int64.ofNat 0x401000) := by
     · intro _ _ _ _; rfl
     · exact absurd rfl (hn jmpG)
   · rw [he, tc_at] at hd
-    rw [tc_code.1, tc_code.2.1]
+    rw [tc_code.1]
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
     rcases hd with rfl | rfl <;> decide
 
@@ -410,7 +410,7 @@ theorem tc_boundary : X64.Boundary tcI where
     rw [tc_intercepted h] at hd
     exact tc_stub d hd i
   inCode pc h := by
-    rw [tc_code.1, tc_code.2.1, tc_intercepted h]; decide
+    unfold Image.InCode; rw [tc_code.1, tc_intercepted h]; decide
   arity g n h := by obtain ⟨-, rfl⟩ := tc_ext_some h; decide
   extInj g g' n n' pc h h' _ _ := by rw [(tc_ext_some h).1, (tc_ext_some h').1]
   extRet g n pc h ha := by
@@ -426,28 +426,28 @@ theorem tc_boundary : X64.Boundary tcI where
 theorem tc_link_loaded : Link.LinkLoaded tcL ldSt idState := by
   have hc := tc_code
   have hs : tcI.guardLo = 0x10000 ∧ tcI.stackLo = 0x11000 ∧ tcI.top = 0x11010 := ⟨rfl, rfl, rfl⟩
-  refine ⟨by decide +kernel, ⟨fun a h1 h2 => ?_, ?_, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    .inr ?_, by decide, tc_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩,
+  refine ⟨by decide +kernel, ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
+    fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, fun r hr => .inr ?_, by decide, tc_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩,
     ⟨fun p hp hk => ?_, fun p hp _ hk => ?_, fun p hp _ hk => ?_⟩, by decide +kernel⟩
-  · rw [hc.1] at h1; rw [hc.2.1] at h2
+  · rw [hc.1, List.mem_singleton] at hr; subst hr
     exact idMem_none a (by omega)
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · rw [hs.1] at h1; rw [hs.2.1] at h2
     exact idMem_none a (by omega)
   · rw [hs.2.1] at h1; rw [hs.2.2] at h2
     show (byte idMem a).isSome
     rw [byte_idMem, ite_t' (by omega)]; rfl
   · exact idMem_none _ (by omega)
-  · rw [hc.1]; decide
+  · rw [hc.1, List.mem_singleton] at hr; subst hr; decide
   · decide +kernel
   · intro d hd l hl
     have : (tcL.exe.program.all fun d => (Directive.usedLabels d.directive).all fun l => (tcL.addr l).isSome) = true := by
       decide +kernel
     have := List.all_eq_true.mp (List.all_eq_true.mp this d hd) l hl
     rw [tc_addr]; exact this
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · exact idMem_none a (by omega)
-  · rw [hc.2.2] at hr; cases hr
+  · rw [hc.2] at hr; cases hr
   all_goals
     simp only [tcL, List.mem_cons, List.not_mem_nil, or_false] at hp
     rcases hp with rfl | rfl <;> first | exact absurd rfl hk | exact absurd hk (by decide)
@@ -479,8 +479,7 @@ theorem tc_loaded : Open.LinkLoaded tcL ldSt tcF idState where
         rw [ti_foreignCode] at hr
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
         subst hr
-        rw [show TI.base.codeLo = tcI.codeLo from rfl, show TI.base.codeHi = tcI.codeHi from rfl, tc_code.1,
-          tc_code.2.1]
+        rw [show TI.base.code = tcI.code from rfl, tc_code.1]
         decide
       guard := by decide }
   objsFit := by decide +kernel
@@ -524,7 +523,7 @@ theorem jmp_out : Out (TI.base.perms d1.dmem) (Executable.step TI.base.exe s1 .d
   have hcan : TI.base.canExec ⟨s1.pc, TI.base.exe.addrOf (1 + 1)⟩ := by
     rw [show 1 + 1 = 2 from rfl, h2]
     show tcI.canExec _
-    unfold Image.canExec; rw [tc_code.1, tc_code.2.1]; decide
+    unfold Image.canExec; rw [tc_code.1]; decide
   have hl : TI.base.exe.labels.label? "g" = some (Int64.ofNat 0x401010) := (tcL.addr_eq "g").trans tc_addrs.2.1
   have hw : letI := TI.base.exe.labels; letI := TI.base.exe.resolver
       WpF (F := fun _ => False) (Q := (· = t2)) TI.base s1.data.dmem

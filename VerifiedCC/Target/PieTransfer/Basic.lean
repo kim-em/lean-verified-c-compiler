@@ -62,6 +62,7 @@ variable (β : Nat)
 @[simp] theorem piece_dirs (p : Piece) : (p.rebase β).dirs = p.dirs := rfl
 @[simp] theorem piece_kind (p : Piece) : (p.rebase β).kind = p.kind := rfl
 @[simp] theorem piece_foreign (p : Piece) : (p.rebase β).foreign = p.foreign := rfl
+@[simp] theorem piece_image (p : Piece) : (p.rebase β).image = p.image := rfl
 @[simp] theorem piece_size (p : Piece) : (p.rebase β).size = p.size := rfl
 @[simp] theorem piece_hi (p : Piece) : (p.rebase β).hi = p.hi + β := by
   simp only [Piece.hi, piece_base, piece_size]; omega
@@ -310,6 +311,31 @@ theorem hull (L : Linked) (k : SecKind) :
   | cons p ps =>
     simp only [List.map_cons, reduceCtorEq, ite_false, piece_base, List.getLast?_map]
     cases ps.getLast? <;> simp
+
+theorem images (L : Linked) : (L.rebase β).images = L.images := by
+  simp [Linked.images, Linked.rebase, Function.comp_def]
+
+theorem ofKindIn (L : Linked) (i : Nat) (k : SecKind) :
+    (L.rebase β).ofKindIn i k = (L.ofKindIn i k).map (·.rebase β) := by
+  simp [Linked.ofKindIn, Linked.rebase, List.filter_map, Function.comp_def]
+
+theorem hullIn (L : Linked) (i : Nat) (k : SecKind) :
+    (L.rebase β).hullIn i k = (L.hullIn i k).map (rebaseRange β) := by
+  unfold Linked.hullIn
+  rw [ofKindIn]
+  cases L.ofKindIn i k with
+  | nil => rfl
+  | cons p ps =>
+    simp only [List.map_cons, piece_base, List.getLast?_map, Option.map_some, rebaseRange]
+    cases ps.getLast? <;> simp
+
+/-- **The code ranges move by `β`**, one by one. -/
+theorem hulls (L : Linked) (k : SecKind) : (L.rebase β).hulls k = (L.hulls k).map (rebaseRange β) := by
+  unfold Linked.hulls
+  rw [images, List.map_filterMap]
+  congr 1
+  funext i
+  rw [hullIn]
 
 end Rebase
 

@@ -466,8 +466,8 @@ theorem instr_ne_foreignRet {I : Open.Image} {k : Nat} {i : _} {ra : BitVec 64} 
   subst heq
   rcases hra with ⟨h, -⟩ | ⟨⟨-, hc, -⟩, -⟩
   · exact hfor h
-  · obtain ⟨c, -, -, hsz, hlo, hhi⟩ := hat.at_
-    exact hc ⟨hlo, by omega⟩
+  · obtain ⟨c, -, -, hsz, r, hr, hlo, hhi⟩ := hat.at_
+    exact hc ⟨r, hr, hlo, by omega⟩
 
 theorem sized_length (c : Code) : (sized c).length = c.length := List.length_map ..
 

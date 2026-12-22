@@ -63,7 +63,7 @@ docs/TARGET-SEMANTICS.md, *Linked programs*.
 
 A single unit is the special case of one text piece holding the unit's
 code, its stubs and the environment's return stub (`Linked.single`,
-`single_exe`, `single_codeLo`, ...; `Spike/LinkedSingle.lean` restates
+`single_exe`, `single_code`, ...; `Spike/LinkedSingle.lean` restates
 `compile_correct` for it).
 
 Out of scope for milestone 3, with their hooks: the GOT, the PLT and TLS
@@ -126,6 +126,10 @@ structure Piece where
   /-- The load address of its first byte. -/
   base : Nat
   dirs : List SDir
+  /-- The loaded object (the executable, or a shared library) the piece
+  belongs to. The objects are numbered in address order
+  (`Linked.wfErrors`); a static link is the one object `0`. -/
+  image : Nat := 0
 
 namespace Piece
 
@@ -760,6 +764,25 @@ def hull (k : SecKind) : Nat × Nat :=
   | [] => (0, 0)
   | p :: ps => (p.base, (ps.getLast?.getD p).hi)
 
+/-- The loaded objects of the link (`Piece.image`), each once, in address
+order. -/
+def images : List Nat := (L.pieces.map (·.image)).eraseDups
+
+/-- The pieces of one output section of the loaded object `i`. -/
+def ofKindIn (i : Nat) (k : SecKind) : List Piece := L.pieces.filter fun p => p.image == i && p.kind == k
+
+/-- The address range an output section of the loaded object `i` spans,
+from its first piece to the end of its last (none without pieces). -/
+def hullIn (i : Nat) (k : SecKind) : Option (Nat × Nat) :=
+  match L.ofKindIn i k with
+  | [] => none
+  | p :: ps => some (p.base, (ps.getLast?.getD p).hi)
+
+/-- The ranges an output section spans, one per loaded object with pieces
+of it (`hullIn`), in address order: no range spans the gap between two
+objects. -/
+def hulls (k : SecKind) : List (Nat × Nat) := L.images.filterMap (L.hullIn · k)
+
 /-- **The link model** (the asm library's `LinkModel`) of a non-PIC static
 link: nothing is indirect (no name is preemptible at run time: the link
 unit is the whole executable), every name binds to the address of its
@@ -837,7 +860,10 @@ def dirBytes (d : SDir) (a : Nat) : Option (List UInt8) :=
 
 /-- **Well-formedness of a linked program** (decidable; `[]` when well
 formed): of each two consecutive pieces, the first ends at or before
-the second's base (address order, no overlap) and its kind's
+the second's base (address order, no overlap), its loaded object
+(`Piece.image`) is at most the second's (the objects are numbered in
+address order, so the pieces of each form one run and no two objects
+interleave), and, when both belong to one object, its kind's
 `SecKind.rank` is at most the second's (`.text` and `.rodata`, of one
 rank, then `.data`, `.bss`; the kinds of pieces, not ELF output
 sections: a foreign `.init` or `.plt` gives `.text` pieces), each
@@ -853,7 +879,8 @@ INTEGER-class parameters), and no directive uses a relocation modifier (`sym@MOD
 PLT or TLS, and `Linked.exe` resolves none; PR 10's third review). -/
 def wfErrors : List LinkError :=
   let order := (L.pieces.zip L.pieces.tail).filterMap fun (p, q) =>
-    if p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank then none else some (LinkError.layout q.base)
+    if p.hi ≤ q.base ∧ p.image ≤ q.image ∧ (p.image = q.image → p.kind.rank ≤ q.kind.rank) then none
+    else some (LinkError.layout q.base)
   let high := if L.pieces.all (·.hi ≤ 2 ^ 47) then [] else [LinkError.tooHigh]
   let labels := L.pieces.flatMap Piece.labels
   let dups := (labels.zipIdx.filter fun (l, i) => (labels.take i).contains l).map (LinkError.duplicateLabel ·.1)
@@ -886,21 +913,21 @@ structure Stack where
 
 /-- **The process image of a linked program**: its executable, the
 foreign functions our units call as the boundary's externals, our
-exported functions, the environment's return label, the `.text` range as
-the code, the `.rodata` range as read-only data (the hull of the
-`.rodata` pieces, gaps included: docs/C-SEMANTICS.md, *Restrictions*,
-12), with `relro`, and the loader's stack. -/
+exported functions, the environment's return label, the `.text` range of
+each loaded object as the code (`hulls`), the `.rodata` range of each as
+read-only data (the hull of its `.rodata` pieces, gaps included:
+docs/C-SEMANTICS.md, *Restrictions*, 12), with `relro`, and the loader's
+stack. -/
 def toImage (st : Stack) : Image where
   exe := L.exe
   extArity g := L.externs.lookup g
   exported f := f ∈ L.exported
   envRet := L.envRet
-  codeLo := (L.hull .text).1
-  codeHi := (L.hull .text).2
+  code := L.hulls .text
   guardLo := st.guardLo
   stackLo := st.stackLo
   top := st.top
-  readOnly := (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ L.relro
+  readOnly := L.hulls .rodata ++ L.relro
 
 /-- **The process image of a linked program of profile `prof`**
 (`Profile`): `toImage`, with no exported function for a shared object.
@@ -1450,10 +1477,9 @@ theorem single_size (code : Program) [l : Kraken.WellFormedLayout code] :
 /-- The single unit's code range is its code. -/
 theorem single_code (code : Program) [l : Kraken.WellFormedLayout code] (externs : List (Label × Nat))
     (exported : List Label) (envRet : Label) (st : Linked.Stack) :
-    ((Linked.single code externs exported envRet).toImage st).codeLo = l.start.toBitVec.toNat ∧
-      ((Linked.single code externs exported envRet).toImage st).codeHi =
-        l.start.toBitVec.toNat + Kraken.Program.size code :=
-  ⟨rfl, congrArg (l.start.toBitVec.toNat + ·) (single_size code)⟩
+    ((Linked.single code externs exported envRet).toImage st).code =
+      [(l.start.toBitVec.toNat, l.start.toBitVec.toNat + Kraken.Program.size code)] :=
+  congrArg (fun n => [(l.start.toBitVec.toNat, l.start.toBitVec.toNat + n)]) (single_size code)
 
 /-- The single unit has no read-only data. -/
 theorem single_readOnly (code : Program) [Kraken.WellFormedLayout code] (externs : List (Label × Nat))

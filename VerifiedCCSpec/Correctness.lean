@@ -493,21 +493,25 @@ def placedComps (objs : List Backend.X64.Object) (bases : List (List Nat)) : Lis
   (objs.zip bases).map fun (o, b) => o.component b
 
 /-- Two placed pieces, `p` before `q` in the link's order, are apart:
-the one the linker places first ends before the other starts, and is of
-a section of the same rank or an earlier one: `.text` and `.rodata` (one
-rank, in either order), then `.data`, then `.bss` (`SecKind.rank`). The linker sorts the pieces by base,
-stably (`Link.sortBy`), so at equal bases `p` comes first. -/
+the one the linker places first ends before the other starts, belongs to
+the same loaded object (`Piece.image`) or an earlier-numbered one, and is
+of a section of the same rank or an earlier one: `.text` and `.rodata`
+(one rank, in either order), then `.data`, then `.bss` (`SecKind.rank`).
+Stricter than the check, which compares the ranks of two pieces of one
+loaded object only. The linker sorts the pieces by base, stably
+(`Link.sortBy`), so at equal bases `p` comes first. -/
 def Apart (p q : Link.Piece) : Prop :=
-  (p.base ≤ q.base → p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank) ∧
-    (q.base < p.base → q.hi ≤ p.base ∧ q.kind.rank ≤ p.kind.rank)
+  (p.base ≤ q.base → p.hi ≤ q.base ∧ p.image ≤ q.image ∧ p.kind.rank ≤ q.kind.rank) ∧
+    (q.base < p.base → q.hi ≤ p.base ∧ q.image ≤ p.image ∧ q.kind.rank ≤ p.kind.rank)
 
 /-- **A placement of the objects** at `bases` beside the foreign
 components: one base per object and one per section of each, and every
 two pieces of the link (the objects' sections and the foreign
 components' pieces) apart, ending in the canonical lower half (at most
 `2 ^ 47`). It is the layout the model's linker checks
-(`Link.Linked.wfErrors`: `layout`, `tooHigh`); the static linker
-chooses one. -/
+(`Link.Linked.wfErrors`: `layout`, `tooHigh`), with the section ranks
+compared across loaded objects too (`Apart`); the static linker chooses
+one. -/
 def Placed (objs : List Backend.X64.Object) (bases : List (List Nat)) (foreign : List Link.Component) : Prop :=
   bases.length = objs.length ∧
     (∀ (i : Nat) (o : Backend.X64.Object) (b : List Nat), objs[i]? = some o → bases[i]? = some b →

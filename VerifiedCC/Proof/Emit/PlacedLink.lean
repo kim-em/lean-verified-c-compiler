@@ -848,27 +848,8 @@ theorem wf_high {L : Link.Linked} (h : L.wfErrors = []) : ∀ p ∈ L.pieces, p.
   intro p hp; simpa using List.all_eq_true.mp hhigh p hp
 
 theorem text_hull {L : Link.Linked} (h : L.wfErrors = []) {p : Link.Piece} (hp : p ∈ L.pieces)
-    (hk : p.kind = .text) : (L.hull .text).1 ≤ p.base ∧ p.hi ≤ (L.hull .text).2 := by
-  have hs : (L.ofKind .text).Pairwise PieceLe := (wf_sorted h).filter _
-  have hm : p ∈ L.ofKind .text := List.mem_filter.mpr ⟨hp, by simp [hk]⟩
-  unfold Link.Linked.hull
-  revert hs hm
-  cases L.ofKind .text with
-  | nil => intro _ hm; cases hm
-  | cons q qs =>
-    intro hs hm
-    refine ⟨?_, ?_⟩
-    · simp only [List.mem_cons] at hm
-      rcases hm with rfl | hm
-      · exact Nat.le_refl _
-      · have h3 := (List.rel_of_pairwise_cons hs hm).1
-        have h4 : q.base ≤ q.hi := Nat.le_add_right _ _
-        simp only; omega
-    · have := hi_le_last (q :: qs) q hs p hm
-      have hl : (q :: qs).getLast?.getD q = qs.getLast?.getD q := by
-        cases qs <;> simp [List.getLast?_cons_cons]
-      rw [hl] at this
-      exact this
+    (hk : p.kind = .text) : ∃ r ∈ L.hulls .text, r.1 ≤ p.base ∧ p.hi ≤ r.2 :=
+  piece_in_hulls h hp hk
 
 /-- The `m`-th directive of a placed function: its index, its address and
 the next one, inside its piece. -/
@@ -976,7 +957,7 @@ structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases
   one byte. -/
   symsCovered : ∀ (sym : C.Sym) (n b : Nat), (sym, n) ∈ Mx.symsOf ms → (Emit.layout L objs st F).symAddr sym = some b →
     ∀ x, b ≤ x → x < b + n →
-      ((L.toImage st).codeLo ≤ x ∧ x < (L.toImage st).codeHi) ∨ Open.InRanges (Open.image L st F).visible x ∨
+      (L.toImage st).InCode x ∨ Open.InRanges (Open.image L st F).visible x ∨
         ((L.toImage st).guardLo ≤ x ∧ x < (L.toImage st).top)
 
 theorem mem_layoutFrom : ∀ (ps : List Link.Piece) (pos : Nat) (c : Link.SDir), c ∈ Link.Linked.layoutFrom pos ps →
@@ -1050,17 +1031,17 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   obtain ⟨p, a, hp, hpf, hpk, hcp, hk, ha, ha', h1, h2⟩ := funcAt_dir h hu' hf hc
   have hz : 0 < c.size := hS.instrSized p hp c hcp i hi
   have hhi := wf_high hwf p hp
-  have hhull := text_hull hwf hp hpk
+  obtain ⟨r, hr, hhull⟩ := text_hull hwf hp hpk
   have hat : (Int64.ofNat a).toBitVec.toNat = a := toNat_ofNat_lt (by omega)
   have hat' : (Int64.ofNat (a + c.size)).toBitVec.toNat = a + c.size := toNat_ofNat_lt (by omega)
   have hk' : (L.toImage st).exe.program[entryOf L os ms al u fi + m]? = some c := hk
-  refine ⟨⟨⟨c, hk', hi, hz, ?_, ?_⟩, ?_⟩, ?_, ?_⟩
-  · show (L.hull .text).1 ≤ (L.exe.addrOf _).toBitVec.toNat
+  refine ⟨⟨⟨c, hk', hi, hz, r, hr, ?_, ?_⟩, r, hr, ?_⟩, ?_, ?_⟩
+  · show r.1 ≤ (L.exe.addrOf _).toBitVec.toNat
     rw [ha, hat]; omega
-  · show (L.exe.addrOf _).toBitVec.toNat + c.size ≤ (L.hull .text).2
+  · show (L.exe.addrOf _).toBitVec.toNat + c.size ≤ r.2
     rw [ha, hat]; omega
-  · show (L.hull .text).1 ≤ (L.exe.addrOf _).toBitVec.toNat ∧ (L.exe.addrOf _).toBitVec.toNat ≤
-      (L.exe.addrOf _).toBitVec.toNat ∧ (L.exe.addrOf _).toBitVec.toNat ≤ (L.hull .text).2
+  · show r.1 ≤ (L.exe.addrOf _).toBitVec.toNat ∧ (L.exe.addrOf _).toBitVec.toNat ≤
+      (L.exe.addrOf _).toBitVec.toNat ∧ (L.exe.addrOf _).toBitVec.toNat ≤ r.2
     rw [ha, ha', hat, hat']; omega
   · refine ⟨(p.base, p.hi), ?_, ?_, ?_⟩
     · simp only [E, ctxOf, Open.image, Open.ourTextOf, List.mem_map, List.mem_filter, Bool.and_eq_true,

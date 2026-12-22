@@ -547,7 +547,7 @@ test is the only thing standing between that bug and the semantics.
 | `x64-first-unmapped` | X64 | `FirstUnmappedInGuard`: earlier bytes need not be mapped | Guard `load_below_guard_stuck` | TargetTests |
 | `x64-guard-lo` | X64 | `FirstUnmappedInGuard`: no lower bound `guardLo` | TargetTests `unmapped_below_guard` | CodegenProof/Steps |
 | `x64-fault-kind` | X64 | `GuardFault`: every fault kind | TargetTests `only_unmapped_faults` | none |
-| `x64-exec-hi` | X64 | `Image.canExec` (`Image.perms` until review 14): exec bound `codeHi` dropped | TargetTests `exec_refuses_past_codeHi` | CodegenProof/Compile |
+| `x64-exec-hi` | X64 | `Image.canExec` (`Image.perms` until review 14): exec upper bound (the code range's end, `codeHi` before multi-image code) dropped | TargetTests `exec_refuses_past_codeHi` | CodegenProof/Compile |
 | `x64-exec-wrap` | X64 | `Image.canExec` (`Image.perms` until review 14): exec span may wrap (`lower ≤ upper` dropped) | TargetTests `exec_refuses_wrap` | CodegenProof/Compile |
 
 Seventh review, target side (`scripts/mutation-check.sh -j 4 --full` on
@@ -1124,6 +1124,8 @@ loaded).
 | `link-undef` | Link | an undefined reference is no error | LinkTests `undefined_ref` |
 | `link-overlap` | Link | `wfErrors`: pieces may overlap (bases ordered only) | LinkTests `pieces_overlap` |
 | `link-rank` | Link | `wfErrors`: no section order | LinkTests `data_before_text` |
+| `link-image-order` | Link | `wfErrors`: no loaded-object order, so an object's pieces may interleave with another's | LinkTests `images_interleaved` |
+| `link-image-hull` | Link | `toImage`: one `.text` hull over every loaded object (the single code range before multi-image code), so data between two objects' code is in the code range | LinkTests `two_image_code` |
 | `link-dup-local` | Link | `wfErrors`: a label may be defined twice | LinkTests `dup_local` |
 | `link-instr-data` | Link | `wfErrors`: an instruction may sit outside `.text` | LinkTests `instr_in_data` |
 | `link-env-ret` | Link | `envRet` need not be in foreign code | LinkTests `env_not_foreign` |

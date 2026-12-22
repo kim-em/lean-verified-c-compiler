@@ -167,6 +167,9 @@ theorem erase_base (cs : List Link.Component) (i : Nat) (p : Link.Piece) (c : Li
 theorem erase_kind (cs : List Link.Component) (i : Nat) (p : Link.Piece) (c : Link.Component) :
     (Link.erase cs i p c).kind = p.kind := rfl
 
+theorem erase_image (cs : List Link.Component) (i : Nat) (p : Link.Piece) (c : Link.Component) :
+    (Link.erase cs i p c).image = p.image := rfl
+
 theorem erase_foreign (cs : List Link.Component) (i : Nat) (p : Link.Piece) (c : Link.Component) :
     (Link.erase cs i p c).foreign = c.foreign := rfl
 
@@ -558,10 +561,11 @@ theorem mem_placedPieces {cs : List Link.Component} {q : Link.Piece} :
     exact ⟨(c, i), List.mem_zipIdx_iff_getElem?.mpr (by simpa using hc), p, hp, rfl⟩
 
 /-- What `Apart` reads of a piece. -/
-def pkey (p : Link.Piece) : Nat × Nat × Nat := (p.base, p.hi, p.kind.rank)
+def pkey (p : Link.Piece) : Nat × Nat × Nat × Nat := (p.base, p.hi, p.image, p.kind.rank)
 
-def KApart (x y : Nat × Nat × Nat) : Prop :=
-  (x.1 ≤ y.1 → x.2.1 ≤ y.1 ∧ x.2.2 ≤ y.2.2) ∧ (y.1 < x.1 → y.2.1 ≤ x.1 ∧ y.2.2 ≤ x.2.2)
+def KApart (x y : Nat × Nat × Nat × Nat) : Prop :=
+  (x.1 ≤ y.1 → x.2.1 ≤ y.1 ∧ x.2.2.1 ≤ y.2.2.1 ∧ x.2.2.2 ≤ y.2.2.2) ∧
+    (y.1 < x.1 → y.2.1 ≤ x.1 ∧ y.2.2.1 ≤ x.2.2.1 ∧ y.2.2.2 ≤ x.2.2.2)
 
 theorem pairwise_apart_iff (l : List Link.Piece) : l.Pairwise Apart ↔ (l.map pkey).Pairwise KApart := by
   rw [List.pairwise_map]; rfl
@@ -575,7 +579,7 @@ theorem placed_keys (cs : List Link.Component) :
     rw [List.map_map]
     apply List.map_congr_left
     intro p _
-    simp only [Function.comp_apply, pkey, erase_base, erase_hi, erase_kind]
+    simp only [Function.comp_apply, pkey, erase_base, erase_hi, erase_kind, erase_image]
   simp only [this]
   rw [flatMap_fst (fun c : Link.Component => c.pieces.map pkey), List.zipIdx_map_fst]
 
@@ -584,9 +588,10 @@ theorem placed_apart {cs : List Link.Component} (h : (cs.flatMap (·.pieces)).Pa
   rw [pairwise_apart_iff, placed_keys, ← pairwise_apart_iff]; exact h
 
 
-/-- What the `order` check of `Link.Linked.wfErrors` asks of two pieces,
-the first placed first. -/
-def Sep (p q : Link.Piece) : Prop := p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank
+/-- What `Apart` asks of two pieces, the first placed first: the `order`
+check of `Link.Linked.wfErrors`, with the ranks compared across loaded
+objects too. -/
+def Sep (p q : Link.Piece) : Prop := p.hi ≤ q.base ∧ p.image ≤ q.image ∧ p.kind.rank ≤ q.kind.rank
 
 theorem insertBy_sep (x : Link.Piece) : ∀ ys : List Link.Piece, ys.Pairwise (fun a b => a.base ≤ b.base) →
     ys.Pairwise Sep → (∀ y ∈ ys, Apart x y) → (Link.insertBy (·.base) x ys).Pairwise Sep
@@ -747,7 +752,7 @@ theorem wf_of (hO : OursOk units ours) (hF : ForeignFor units foreign envRet pro
     intro ⟨x, y⟩ hxy
     have hle := rel_of_zip_tail hsorted hxy
     have hA : Sep x y := rel_of_zip_tail hSA hxy
-    simp [hA.1, hA.2]
+    simp [hA.1, hA.2.1, hA.2.2]
   case high =>
     rw [ite_eq_left]
     apply List.all_eq_true.mpr
@@ -802,6 +807,7 @@ theorem wf_of (hO : OursOk units ours) (hF : ForeignFor units foreign envRet pro
 /-- **Our modifiable objects are after the `.rodata` hull**: at a
 `.data` or `.bss` piece of the link. -/
 theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof)
+    (hap : ((ours ++ foreign).flatMap (·.pieces)).Pairwise Apart)
     (L : Link.Linked) (hp : L.pieces = Link.sortBy (·.base) (placedPieces (ours ++ foreign)))
     (hwf : L.wfErrors = []) {c : Link.Component} (hc : c ∈ ours) {x : Label × Nat} (hx : x ∈ c.writable)
     {a : Int64} (ha : L.addr x.1 = some a) : (L.hull .rodata).2 ≤ a.toBitVec.toNat := by
@@ -865,10 +871,11 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign e
     unfold Link.Linked.ofKind at hz
     obtain ⟨hzm, hzk⟩ := List.mem_filter.mp hz
     have hzk : (rs.getLast?.getD r).kind = .rodata := by simpa using hzk
-    rcases pairwise_total (wf_sorted hwf) hzm hq with he | hle | hle
+    have hSA : L.pieces.Pairwise Sep := hp ▸ sortBy_sep _ (placed_apart hap)
+    rcases pairwise_total hSA hzm hq with he | hle | hle
     · rw [he] at hzk; rcases hqk with h | h <;> rw [h] at hzk <;> cases hzk
     · have := hle.1; omega
-    · have := hle.2
+    · have := hle.2.2
       rw [hzk] at this
       rcases hqk with h | h <;> rw [h] at this <;> simp [Link.SecKind.rank] at this
 
@@ -1040,7 +1047,7 @@ theorem link_ok {units : List (Opts × LeanCFrontend.Ast.Program)} {ours foreign
         · simp [hF.isForeign c h] at hnf
       split
       · rename_i a ha
-        rw [ite_eq_left (Or.inr (writable_after hO hF _ rfl (wf_of hO hF hhi hap _ rfl (externs_le hO hF _)) hco hxc ha))]
+        rw [ite_eq_left (Or.inr (writable_after hO hF hap _ rfl (wf_of hO hF hhi hap _ rfl (externs_le hO hF _)) hco hxc ha))]
       · rfl
 
 end VerifiedCC.Main.LinkOk

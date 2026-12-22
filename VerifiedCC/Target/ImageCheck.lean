@@ -836,14 +836,17 @@ def pieceWhat (R : RawImage) (p : Piece) : String :=
 `Linked.wfErrors`): of the pieces `ps` in address order (one stable sort,
 `sortByFast`, which is `sortBy`, `sortByFast_eq`),
 each adjacent pair the check refuses, in order, with why: whether they
-overlap or are out of the section order (`SecKind.rank`: `.text` and
+overlap, are out of the order of the loaded objects (`Piece.image`), or
+are out of the section order (`SecKind.rank`: `.text` and
 `.rodata`, in any order, then `.data`, then `.bss`). -/
 def layoutPairs (R : RawImage) (ps : List Piece) : List (Nat × String) :=
   let sorted := sortByFast (·.base) ps
   (sorted.zip sorted.tail).filterMap fun (p, q) =>
-    if p.hi ≤ q.base && p.kind.rank ≤ q.kind.rank then none
+    if p.hi ≤ q.base && p.image ≤ q.image && (p.image != q.image || p.kind.rank ≤ q.kind.rank) then none
     else if q.base < p.hi && q.size == 0 then some (q.base, s!"{pieceWhat R q}, empty, starts inside {pieceWhat R p}")
     else if q.base < p.hi then some (q.base, s!"{pieceWhat R q} overlaps {pieceWhat R p}")
+    else if q.image < p.image then
+      some (q.base, s!"{pieceWhat R q} comes after {pieceWhat R p}, of a later loaded object")
     else some (q.base, s!"{pieceWhat R q} comes after {pieceWhat R p}, against the model's section order (.text and .rodata, then .data, then .bss)")
 
 /-- `linkProblems` from the failing pairs `bad` not yet used. -/
@@ -1486,20 +1489,20 @@ def sharedStartProblems : Option Label → List Problem
 def entryProblemsOf (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   if f.isShared then sharedStartProblems start else entryProblems f.definedSymbols R L f.header.entry start
 
-/-- `fetchOk` of the directives `ds` at `pc`, in the code range `hull`. -/
-def fetchOkOn (hull : Nat × Nat) (ds : List SDir) (pc : Int64) : Bool :=
+/-- `fetchOk` of the directives `ds` at `pc`, in the code ranges `code`. -/
+def fetchOkOn (code : List (Nat × Nat)) (ds : List SDir) (pc : Int64) : Bool :=
   ds.any (fun d => match d.directive with | .instr _ => 0 < d.size | _ => false) && ds.all fun d =>
     (match d.directive with
       | .instr _ => 0 < d.size | .label _ => true | .byteArray arr => arr.isEmpty | _ => false) &&
-      hull.1 ≤ pc.toBitVec.toNat && pc.toBitVec.toNat + d.size ≤ hull.2
+      code.any fun r => r.1 ≤ pc.toBitVec.toNat && pc.toBitVec.toNat + d.size ≤ r.2
 
 /-- **The directives at `pc` may be fetched**, checked: one is an
 instruction of positive size, every instruction there has a positive
 size, every other directive there is a label or empty data (the erased
 label of a preempted definition, `Link.erase`: an export may share its
 address with a losing weak alias; PR 18's third review), and each lies
-in the model's code range. Implies `X64.Fetch` (`fetchOk_spec`). -/
-def fetchOk (L : Linked) (pc : Int64) : Bool := fetchOkOn (L.hull .text) (L.exe.directivesAtAddress pc) pc
+in one of the model's code ranges. Implies `X64.Fetch` (`fetchOk_spec`). -/
+def fetchOk (L : Linked) (pc : Int64) : Bool := fetchOkOn (L.hulls .text) (L.exe.directivesAtAddress pc) pc
 
 /-- **Our exported functions are fetchable** (`X64.Boundary.entryFetch`):
 each has an address where `fetchOk` holds. A label at the end of a piece
@@ -1693,20 +1696,20 @@ def callTargetProblemsFast (L : Linked) : List Problem :=
     let ws := addressed L
     let labels := ofFirst (labelsAt ws)
     let starts := ofFirst (startsAt ws)
-    let hull := L.hull .text
-    callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)
+    let code := L.hulls .text
+    callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn code (starts[pc]?.getD []) pc)
       fun p => addrsOf p.base p.dirs
   else []
 
 theorem fastFetch_eq (L : Linked) (pc : Int64) :
-    fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc = fetchOk L pc := by
+    fetchOkOn (L.hulls .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc = fetchOk L pc := by
   rw [ofFirst_get, startsAt_find]
   rfl
 
 /-- **`callTargetProblemsFast` is `callTargetProblems`.** -/
 theorem callTargetProblemsFast_eq (L : Linked) : callTargetProblemsFast L = callTargetProblems L := by
   have ha : (fun l => (ofFirst (labelsAt L.exe.withAddresses))[l]?) = L.addr := funext (fastAddr_eq L)
-  have hf : (fun pc => fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc) =
+  have hf : (fun pc => fetchOkOn (L.hulls .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc) =
       fetchOk L := funext (fastFetch_eq L)
   unfold callTargetProblemsFast
   split
@@ -3151,10 +3154,10 @@ theorem fetchOk_spec {L : Linked} {pc : Int64} (h : fetchOk L pc = true) (st : L
   refine ⟨⟨d, by rw [he]; exact hd, ?_⟩, fun d' hd' i hi' => ?_, fun d' hd' hn => ?_, fun d' hd' => ?_⟩
   · revert hi; cases hdd : d.directive <;> simp_all
   · rw [he] at hd'
-    have := (hall d' hd').1.1
+    have := (hall d' hd').1
     rw [hi'] at this; simpa using this
   · rw [he] at hd'
-    have := (hall d' hd').1.1
+    have := (hall d' hd').1
     revert this hn
     cases hdd : d'.directive with
     | label l => intro _ _ s p next jmp; rfl
@@ -3165,8 +3168,8 @@ theorem fetchOk_spec {L : Linked} {pc : Int64} (h : fetchOk L pc = true) (st : L
     | _ => intro _ h; simp at h
   · rw [he] at hd'
     have := hall d' hd'
-    simp only [decide_eq_true_eq] at this
-    exact ⟨this.1.2, this.2⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at this
+    exact this.2
 
 /-- `exportProblems`: every exported function has an address the model
 can fetch at (`X64.Boundary.entryFetch`). -/

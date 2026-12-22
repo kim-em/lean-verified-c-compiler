@@ -139,9 +139,11 @@ structure Image where
   exported : Label → Prop
   /-- The label of the return address the environment pushes. -/
   envRet : Label
-  /-- Executable code: `[codeLo, codeHi)`. -/
-  codeLo : Nat
-  codeHi : Nat
+  /-- Executable code: the ranges `[lo, hi)` for each `(lo, hi)`, one per
+  loaded object with code (a dynamically linked process has the
+  executable's `.text` and a shared library's, with data of one object
+  between them; a single static link has one range). -/
+  code : List (Nat × Nat)
   /-- The guard `[guardLo, stackLo)` is unmapped; the stack is
   `[stackLo, top)`. -/
   guardLo : Nat
@@ -156,19 +158,26 @@ structure Image where
 
 def Image.addr (I : Image) (l : Label) : Option Int64 := I.exe.labels.label? l
 
+/-- The address `a` lies in one of the image's code ranges. -/
+def Image.InCode (I : Image) (a : Nat) : Prop := ∃ r ∈ I.code, r.1 ≤ a ∧ a < r.2
+
+instance (I : Image) (a : Nat) : Decidable (I.InCode a) :=
+  inferInstanceAs (Decidable (∃ r ∈ I.code, r.1 ≤ a ∧ a < r.2))
+
 /-- The byte at an address, if mapped. -/
 def byte (m : DataMem) (a : Nat) : Option (BitVec 8) :=
   if a < 2 ^ 64 then (m.get? (BitVec.ofNat 64 a)).map (·.toBitVec) else none
 
 /-- Execute permission covers the code: a fetch span `[lower, upper)` may
-execute when, as unsigned addresses, `codeLo ≤ lower ≤ upper ≤ codeHi`
-(so a span that wraps around the address space is refused). Kraken's span
+execute when, as unsigned addresses, `lo ≤ lower ≤ upper ≤ hi` for one
+code range `[lo, hi)` (so a span that wraps around the address space is
+refused, and so is one that runs from one code range into another). Kraken's span
 ends modulo `2 ^ 64`, so the permission alone cannot see a directive whose
 size wraps all the way round; `Fetch` checks the directive's own extent
 before a step consults it. -/
 def Image.canExec (I : Image) (span : Std.Rco Int64) : Prop :=
-  I.codeLo ≤ span.lower.toBitVec.toNat ∧ span.lower.toBitVec.toNat ≤ span.upper.toBitVec.toNat ∧
-    span.upper.toBitVec.toNat ≤ I.codeHi
+  ∃ r ∈ I.code, r.1 ≤ span.lower.toBitVec.toNat ∧ span.lower.toBitVec.toNat ≤ span.upper.toBitVec.toNat ∧
+    span.upper.toBitVec.toNat ≤ r.2
 
 /-- Every byte of the span `[lower, upper)` (unsigned addresses, `upper ≤
 2 ^ 64`) is mapped in `m`. -/
@@ -220,8 +229,8 @@ def Inert (I : Image) (d : Directive) : Prop :=
 /-- **The directives at `pc` may be fetched.** One of them is an
 instruction with a size, every instruction among them has a size, every
 other directive among them is inert as Kraken runs it (`Inert`), and each
-lies inside the code, its extent computed on natural numbers: `codeLo ≤ pc`
-and `pc + size ≤ codeHi`.
+lies inside one code range `[lo, hi)`, its extent computed on natural
+numbers: `lo ≤ pc` and `pc + size ≤ hi`.
 
 The sized directive must be an instruction (the thirteenth review). Kraken
 runs a label, or empty data, by moving on to `pc + size`, so at an address
@@ -249,14 +258,14 @@ so the last is the sized instruction and each other one runs before it.
 Kraken checks execute permission with the span's end computed modulo
 `2 ^ 64`, so a directive whose size is a nonzero multiple of `2 ^ 64` also
 has the empty span `[pc, pc)` and its step returns to `pc`. With the
-extent check (`codeHi < 2 ^ 64` by `Loaded.codeHi`) every directive at
+extent check (every range's `hi < 2 ^ 64` by `Loaded.codeHi`) every directive at
 `pc` is shorter than `2 ^ 64`, so its span does not wrap and is the one
 `Image.canExec` checks. -/
 def Fetch (I : Image) (pc : Int64) : Prop :=
   (∃ d ∈ I.exe.directivesAtAddress pc, (∃ i, d.directive = .instr i) ∧ 0 < d.size) ∧
     (∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive = .instr i → 0 < d.size) ∧
     (∀ d ∈ I.exe.directivesAtAddress pc, (∀ i, d.directive ≠ .instr i) → Inert I d.directive) ∧
-    ∀ d ∈ I.exe.directivesAtAddress pc, I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat + d.size ≤ I.codeHi
+    ∀ d ∈ I.exe.directivesAtAddress pc, ∃ r ∈ I.code, r.1 ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat + d.size ≤ r.2
 
 /-- The label at `pc`, if it is one the boundary intercepts. -/
 def Intercepted (I : Image) (pc : Int64) : Prop :=
@@ -281,7 +290,7 @@ every exported function's label is at an address whose directives may be
 fetched (`entryFetch`), so the unit's first step after `callIn` is one of
 `exec`, `guard`, `hwFault` or `unimpl`, not a stuck state.
 
-An intercepted address lies inside the code `[codeLo, codeHi)`
+An intercepted address lies inside the code (one of its ranges)
 (`inCode`; twenty-third review), where the loader puts the boundary's
 stubs: so a jump to mapped data (or to any other address outside the
 code), which execute permission refuses, is never intercepted by
@@ -297,7 +306,7 @@ argument registers, so a call to an external of greater arity would have
 no step (twenty-second review). -/
 structure Boundary (I : Image) : Prop where
   stub : ∀ pc, Intercepted I pc → ∀ d ∈ I.exe.directivesAtAddress pc, ∀ i, d.directive ≠ .instr i
-  inCode : ∀ pc, Intercepted I pc → I.codeLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.codeHi
+  inCode : ∀ pc, Intercepted I pc → I.InCode pc.toBitVec.toNat
   arity : ∀ g n, I.extArity g = some n → n ≤ 6
   extInj : ∀ g g' n n' pc, I.extArity g = some n → I.extArity g' = some n' →
     I.addr g = some pc → I.addr g' = some pc → g = g'
@@ -343,7 +352,8 @@ def LabelsResolve (I : Image) : Prop :=
 review): x86-64 in 48-bit mode faults (`#GP`) on an access or fetch at a
 non-canonical address, which Kraken's flat 64-bit memory does not model.
 User space is the lower canonical half `[0, 2 ^ 47)`, so the loader puts
-the code and the stack there (`codeHi ≤ 2 ^ 47`, `top ≤ 2 ^ 47`, and so
+the code and the stack there (every code range's `hi ≤ 2 ^ 47`,
+`top ≤ 2 ^ 47`, and so
 the guard, below `stackLo ≤ top`) and maps no byte at or above `2 ^ 47`.
 No step maps a byte (`Target/Loaded.lean`), so in every reachable state an
 access touching a non-canonical byte is refused (`Loaded.canonical_star`),
@@ -351,13 +361,14 @@ so it faults (`failHw`, or `fault` only if its first unmapped byte is in
 the guard) and never completes, and a `pc` at or above `2 ^ 47` fails
 `Fetch` and is stuck: where the hardware faults, the model never continues. -/
 def Canonical (I : Image) (m : DataMem) : Prop :=
-  I.codeHi ≤ 2 ^ 47 ∧ I.top ≤ 2 ^ 47 ∧ ∀ a, 2 ^ 47 ≤ a → byte m a = none
+  (∀ r ∈ I.code, r.2 ≤ 2 ^ 47) ∧ I.top ≤ 2 ^ 47 ∧ ∀ a, 2 ^ 47 ≤ a → byte m a = none
 
 /-- **The loader assumption.** The facts the target semantics assumes of
 the initial machine state `s₀`, which the loader establishes: the code is
-not data (no byte of `[codeLo, codeHi)` is mapped), the guard
+not data (no byte of any code range is mapped), the code ranges are
+pairwise disjoint, the guard
 `[guardLo, stackLo)` is unmapped, the stack `[stackLo, top)` is mapped, the
-code lies outside the guard and the stack (`[codeLo, codeHi)` and
+code lies outside the guard and the stack (every code range and
 `[guardLo, top)` are disjoint, so no instruction is fetched from the
 guard), the bounds are ordered (`guardLo ≤ stackLo ≤ top`), the last byte
 of the address space is unmapped, the code and the stack lie below
@@ -381,8 +392,8 @@ program's executable is its pieces in address order (`Link.Linked.exe`);
 only an instruction does work when fetched (`Fetch` asks, of the group
 of directives at `pc`, for an instruction of positive size, every
 instruction of positive size, every other directive inert, and every
-directive's extent inside the code range; data bytes are data memory). Until PR 10's first review `extent` bounded it by `codeHi`; until
-issue #244 it also asked `codeLo ≤` its start, which no lld link with
+directive's extent inside one code range; data bytes are data memory). Until PR 10's first review `extent` bounded it by the code's end; until
+issue #244 it also asked the code's start `≤` its start, which no lld link with
 `.rodata` below `.text` satisfies. Every label the
 executable references resolves (`labels`, `LabelsResolve`; twenty-fifth
 review); and the code, the stack and every mapped byte lie in the
@@ -392,13 +403,15 @@ twenty-fifth review); and the stack's bounds `stackLo` and `top` are multiples o
 Nothing maps a byte later (`Step.unmapped` in `Target/Loaded.lean`), so
 the code stays out of data memory. -/
 structure Loaded (I : Image) (s₀ : MachineState) : Prop where
-  code : ∀ a, I.codeLo ≤ a → a < I.codeHi → byte s₀.data.dmem a = none
-  codeHi : I.codeHi < 2 ^ 64
+  code : ∀ r ∈ I.code, ∀ a, r.1 ≤ a → a < r.2 → byte s₀.data.dmem a = none
+  codeHi : ∀ r ∈ I.code, r.2 < 2 ^ 64
+  /-- The code ranges are pairwise disjoint. -/
+  codeDisjoint : I.code.Pairwise fun r r' => r.2 ≤ r'.1 ∨ r'.2 ≤ r.1
   guard : ∀ a, I.guardLo ≤ a → a < I.stackLo → byte s₀.data.dmem a = none
   stack : ∀ a, I.stackLo ≤ a → a < I.top → (byte s₀.data.dmem a).isSome
   top : I.top < 2 ^ 64
   last : byte s₀.data.dmem (2 ^ 64 - 1) = none
-  codeSep : I.codeHi ≤ I.guardLo ∨ I.top ≤ I.codeLo
+  codeSep : ∀ r ∈ I.code, r.2 ≤ I.guardLo ∨ I.top ≤ r.1
   order : I.guardLo ≤ I.stackLo ∧ I.stackLo ≤ I.top
   boundary : Boundary I
   extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47

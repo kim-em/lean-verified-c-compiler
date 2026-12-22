@@ -93,8 +93,7 @@ def fixImage (P : Prog) (out : Output) [WellFormedLayout out.code] : Image where
   extArity := fun g => out.externs.lookup g
   exported := fun f => ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true
   envRet := Codegen.envRet
-  codeLo := 0x1000
-  codeHi := 0x8000
+  code := [(0x1000, 0x8000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x20000
@@ -106,7 +105,7 @@ theorem fix_good {P : Prog} {ga : String → Option Nat} {out : Output} (hc : co
   obtain ⟨_, hS⟩ := setup_of_compile (l := l)
     (L := { stackLo := 0x11000, globalAddr := ga, overhead := out.frame }) hc
     (I := fixImage P out) rfl (fun _ => rfl) (fun _ => Iff.rfl) rfl
-    ⟨by rw [hstart]; simp only [fixImage]; omega, by rw [hstart]; simp only [fixImage]; omega, by simp only [fixImage]; omega⟩
+    ⟨(0x1000, 0x8000), List.mem_singleton_self _, by rw [hstart]; decide, by rw [hstart]; show 0x1000 + _ ≤ 0x8000; omega, by decide⟩
     (by simp only [fixImage, guardSize]; omega) (by simp only [fixImage]; omega) (fun _ => rfl) rfl rfl rfl
   exact hS.good
 
@@ -117,7 +116,7 @@ theorem fix_boundary {P : Prog} {ga : String → Option Nat} {out : Output} (hc 
     (hstart : l.start.toBitVec.toNat = 0x1000) (hsize : Kraken.Program.size out.code ≤ 0x7000) :
     Boundary (fixImage P out) :=
   boundary_of_compile hc rfl (fun _ => rfl) (fun _ => Iff.rfl) rfl
-    ⟨by rw [hstart]; simp only [fixImage]; omega, by rw [hstart]; simp only [fixImage]; omega, by simp only [fixImage]; omega⟩
+    ⟨(0x1000, 0x8000), List.mem_singleton_self _, by rw [hstart]; decide, by rw [hstart]; show 0x1000 + _ ≤ 0x8000; omega, by decide⟩
 
 /-- The executable's extent lies in the canonical lower half, in the
 image of a compiled fixture (`extent_of_compile`). -/
@@ -125,8 +124,8 @@ theorem fix_extent {P : Prog} {out : Output} [l : WellFormedLayout out.code]
     (hstart : l.start.toBitVec.toNat = 0x1000) (hsize : Kraken.Program.size out.code ≤ 0x7000) :
     (fixImage P out).exe.startAddr.toBitVec.toNat + ((fixImage P out).exe.program.map (·.size)).sum ≤
       2 ^ 47 :=
-  extent_of_compile rfl ⟨by rw [hstart]; simp only [fixImage]; omega, by rw [hstart]; simp only [fixImage]; omega⟩
-    (by simp only [fixImage]; omega)
+  extent_of_compile rfl ⟨(0x1000, 0x8000), List.mem_singleton_self _, by rw [hstart]; decide, by rw [hstart]; show 0x1000 + _ ≤ 0x8000; omega⟩
+    (fun r hr => by simp only [fixImage, List.mem_singleton] at hr; subst hr; decide)
 
 /-- The boundary as the interpreter sees it. -/
 def fixBnd (P : Prog) (out : Output) : ABnd where
@@ -534,12 +533,13 @@ instance globLayout : WellFormedLayout globOut.code where
 outside the code, the guard and the stack. -/
 theorem glob_loaded : Loaded (fixImage globF globOut) globState := by
   have hb := byte_globState
-  refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    Or.inl (by decide), by decide, fix_boundary globOut_ok (by decide) (by decide +kernel),
+  refine ⟨fun r hr a h1 h2 => ?_, by decide, by simp only [fixImage]; exact List.pairwise_singleton _ _,
+    fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, by decide, by decide, fix_boundary globOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile globOut_ok rfl,
     ⟨by decide, by decide, fun a h => ?_⟩,
     (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
   all_goals try simp only [fixImage] at *
+  all_goals try (simp only [List.mem_singleton] at hr; subst hr; simp only at h1 h2)
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -650,12 +650,13 @@ instance shareLayout : WellFormedLayout shareOut.code where
 /-- The loader assumption holds of `shareState`. -/
 theorem share_loaded : Loaded (fixImage shareF shareOut) shareState := by
   have hb := byte_shareState
-  refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    Or.inl (by decide), by decide, fix_boundary shareOut_ok (by decide) (by decide +kernel),
+  refine ⟨fun r hr a h1 h2 => ?_, by decide, by simp only [fixImage]; exact List.pairwise_singleton _ _,
+    fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, by decide, by decide, fix_boundary shareOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile shareOut_ok rfl,
     ⟨by decide, by decide, fun a h => ?_⟩,
     (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
   all_goals try simp only [fixImage] at *
+  all_goals try (simp only [List.mem_singleton] at hr; subst hr; simp only at h1 h2)
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
@@ -907,7 +908,8 @@ theorem share_spike_correct (fm : FloatModel) :
   have hsize : Kraken.Program.size shareOut.code ≤ 0x7000 := by decide +kernel
   have hs : shareLayout.start.toBitVec.toNat = 0x1000 := by decide
   exact EndToEnd.spike_correct (l := shareLayout) fm hc (fixImage shareF shareOut) rfl (fun _ => rfl)
-    (fun _ => Iff.rfl) rfl (by rw [hs]; simp only [fixImage]; omega) (by simp only [fixImage, guardSize]; omega) rfl
+    (fun _ => Iff.rfl) rfl ⟨(0x1000, 0x8000), List.mem_singleton_self _, by rw [hs]; decide, by rw [hs]; show 0x1000 + _ ≤ 0x8000; omega⟩
+    (by simp only [fixImage, guardSize]; omega) rfl
     shareFlat rfl rfl rfl shareState share_loaded _ (fun _ => rfl) _ _ _ (share_initRel fm)
 
 /-! ### Short and empty initializers
@@ -985,12 +987,13 @@ instance shortLayout : WellFormedLayout shortOut.code where
 /-- The loader assumption holds of `shortState`. -/
 theorem short_loaded : Loaded (fixImage shortF shortOut) shortState := by
   have hb := byte_shortState
-  refine ⟨fun a h1 h2 => ?_, by decide, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    Or.inl (by decide), by decide, fix_boundary shortOut_ok (by decide) (by decide +kernel),
+  refine ⟨fun r hr a h1 h2 => ?_, by decide, by simp only [fixImage]; exact List.pairwise_singleton _ _,
+    fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, by decide, by decide, fix_boundary shortOut_ok (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile shortOut_ok rfl,
     ⟨by decide, by decide, fun a h => ?_⟩,
     (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
   all_goals try simp only [fixImage] at *
+  all_goals try (simp only [List.mem_singleton] at hr; subst hr; simp only at h1 h2)
   all_goals rw [hb]; simp only [stackF]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]
   · rw [ite_f (by omega), ite_f (by omega), ite_f (by omega)]

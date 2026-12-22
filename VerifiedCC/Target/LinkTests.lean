@@ -153,10 +153,10 @@ theorem fixture_addrs :
 def st : Linked.Stack := ⟨0x10000, 0x11000, 0x20000⟩
 
 theorem fixture_image :
-    (fixtureL.toImage st).codeLo = 0x401000 ∧ (fixtureL.toImage st).codeHi = 0x401020 ∧
+    (fixtureL.toImage st).code = [(0x401000, 0x401020)] ∧
       (fixtureL.toImage st).readOnly = [(0x402000, 0x402003)] ∧
       (fixtureL.toImage st).extArity "helper" = some 1 := by
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
 
 /-! ### The check -/
 
@@ -365,6 +365,44 @@ theorem data_before_text : errors (link [{ unitA with pieces := unitA.pieces ++
     [.layout 0x401000] := by
   decide +kernel
 
+/-! ### Two loaded objects (`Piece.image`) -/
+
+/-- An executable (object 0: `.text`, then `.data`) and a shared library
+above it (object 1: `.text`, then `.rodata`): each object's pieces in
+section order, the library's code after the executable's data. -/
+def twoImageL : Linked where
+  pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.instr retI, 1⟩] },
+    { foreign := false, kind := .data, base := 0x403000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] },
+    { foreign := true, kind := .text, base := 0x7f0000, dirs := [blank 16], image := 1 },
+    { foreign := true, kind := .rodata, base := 0x7f1000, dirs := [blank 8], image := 1 }]
+  externs := []
+  exported := []
+  envRet := envRetL
+  relro := []
+  profile := .exe
+
+/-- **One code range per loaded object** (`Linked.toImage`, `hulls`): the
+executable's data between the two objects' code is in no code range, and
+the library's `.rodata` is its own read-only range. The link is well
+formed: the section order applies within each object only. -/
+theorem two_image_code : twoImageL.wfErrors = [] ∧
+    (twoImageL.toImage st).code = [(0x401000, 0x401001), (0x7f0000, 0x7f0010)] ∧
+    (twoImageL.toImage st).readOnly = [(0x7f1000, 0x7f1008)] := by
+  decide +kernel
+
+/-- The executable's `.data` after the library's `.text`: the objects'
+pieces interleave. -/
+def interleavedL : Linked :=
+  { twoImageL with pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.instr retI, 1⟩] },
+    { foreign := true, kind := .text, base := 0x402000, dirs := [blank 16], image := 1 },
+    { foreign := false, kind := .data, base := 0x403000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }
+
+/-- **Interleaved loaded objects are refused** (`Linked.wfErrors`: the
+objects are numbered in address order), so no object's code range spans
+another object's pieces. -/
+theorem images_interleaved : interleavedL.wfErrors = [.layout 0x403000] := by
+  decide +kernel
+
 /-- `.text` and `.rodata` share a rank (`SecKind.rank`; issue #244,
 ledger 86): a `.rodata` piece below the code, as lld places it, links,
 and so does a `.text` piece after `.rodata`; that an image has no
@@ -433,7 +471,7 @@ so a read of it is permitted, but a write is refused (`Image.perms`). -/
 theorem rodata_write_refused :
     ((fixtureL.toImage st).perms roMem).read ⟨⟨0x402000, by decide⟩, ⟨0x402001, by decide⟩⟩ ∧
       ¬ ((fixtureL.toImage st).perms roMem).write ⟨⟨0x402000, by decide⟩, ⟨0x402001, by decide⟩⟩ := by
-  have hro := fixture_image.2.2.1
+  have hro := fixture_image.2.1
   refine ⟨fun a h1 h2 => ?_, fun h => ?_⟩
   · have : a = 0x402000 := by simp at h1 h2; omega
     subst this
@@ -744,8 +782,8 @@ theorem ld_at :
 theorem ld_main_at : fixtureL.exe.directivesAtAddress (Int64.ofNat 0x401000) = [⟨.label "main", 0⟩, ⟨.instr callI, 5⟩] := by
   rw [dirsAt_eq, sized_eta (dirsAt fixtureL.exe _), ld_at.2.2.1, ld_at.2.2.2]; rfl
 
-theorem ld_code : ldI.codeLo = 0x401000 ∧ ldI.codeHi = 0x401020 ∧ ldI.readOnly = [(0x402000, 0x402003)] :=
-  ⟨fixture_image.1, fixture_image.2.1, fixture_image.2.2.1⟩
+theorem ld_code : ldI.code = [(0x401000, 0x401020)] ∧ ldI.readOnly = [(0x402000, 0x402003)] :=
+  ⟨fixture_image.1, fixture_image.2.1⟩
 
 theorem ld_fetch : Fetch ldI (Int64.ofNat 0x401000) := by
   have he : ldI.exe = fixtureL.exe := rfl
@@ -762,7 +800,7 @@ theorem ld_fetch : Fetch ldI (Int64.ofNat 0x401000) := by
     · intro _ _ _ _; rfl
     · exact absurd rfl (hn callI)
   · rw [he, ld_main_at] at hd
-    rw [ld_code.1, ld_code.2.1]
+    rw [ld_code.1]
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
     rcases hd with rfl | rfl <;> decide
 
@@ -780,7 +818,7 @@ theorem ld_boundary : Boundary ldI where
       intro hd
       rcases ns with _ | ⟨n₁, _ | ⟨n₂, ns⟩⟩ <;> simp at hd <;> rcases hd with rfl | rfl <;> cases hi
   inCode pc h := by
-    rw [ld_code.1, ld_code.2.1]
+    unfold Image.InCode; rw [ld_code.1]
     rcases ld_intercepted h with rfl | rfl <;> decide
   arity g n h := by obtain ⟨-, rfl⟩ := ld_ext_some h; decide
   extInj g g' n n' pc h h' _ _ := by rw [(ld_ext_some h).1, (ld_ext_some h').1]
@@ -808,28 +846,28 @@ the fixture, data sections and all. -/
 theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
   have hc := ld_code
   have hs : ldI.guardLo = 0x10000 ∧ ldI.stackLo = 0x11000 ∧ ldI.top = 0x11010 := ⟨rfl, rfl, rfl⟩
-  refine ⟨by decide +kernel, ⟨fun a h1 h2 => ?_, ?_, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    .inr ?_, by decide, ld_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩, fixture_initMem,
+  refine ⟨by decide +kernel, ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
+    fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, fun r hr => .inr ?_, by decide, ld_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩, fixture_initMem,
     by decide +kernel⟩
-  · rw [hc.1] at h1; rw [hc.2.1] at h2
+  · rw [hc.1, List.mem_singleton] at hr; subst hr
     exact ldMem_none a (by omega) (by omega) (by omega) (by omega)
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · rw [hs.1] at h1; rw [hs.2.1] at h2
     exact ldMem_none a (by omega) (by omega) (by omega) (by omega)
   · rw [hs.2.1] at h1; rw [hs.2.2] at h2
     show (byte ldMem a).isSome
     rw [byte_ldMem, ite_f' (by omega), ite_t' (by omega)]; rfl
   · exact ldMem_none _ (by omega) (by omega) (by omega) (by omega)
-  · rw [hc.1]; decide
+  · rw [hc.1, List.mem_singleton] at hr; subst hr; decide
   · decide +kernel
   · intro d hd l hl
     have : (fixtureL.exe.program.all fun d => (Directive.usedLabels d.directive).all fun l => (fixtureL.addr l).isSome) = true := by
       decide +kernel
     have := List.all_eq_true.mp (List.all_eq_true.mp this d hd) l hl
     rw [ld_addr]; exact this
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · exact ldMem_none a (by omega) (by omega) (by omega) (by omega)
-  · rw [hc.2.2] at hr
+  · rw [hc.2] at hr
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
     subst hr; decide
 
@@ -892,7 +930,7 @@ theorem lib_loaded : LinkLoaded libL ldSt ldState .lib := by
 /-! ### The pieces lie above 0 and apart from the stack (integration round 3) -/
 
 /-- The fixture with an empty data piece of ours at address 0. -/
-def atZeroL : Linked := { fixtureL with pieces := ⟨false, .data, 0, []⟩ :: fixtureL.pieces }
+def atZeroL : Linked := { fixtureL with pieces := { foreign := false, kind := .data, base := 0, dirs := [] } :: fixtureL.pieces }
 
 /-- **A piece at address 0 is not loaded** (`LinkLoaded.pieces`; the
 psABI's null page). -/
@@ -901,7 +939,7 @@ theorem atZero_not_loaded (s₀ : MachineState) : ¬ LinkLoaded atZeroL ldSt s�
   revert this; decide
 
 /-- The fixture with 16 bytes of data of ours at the bottom of the stack. -/
-def onStackL : Linked := { fixtureL with pieces := ⟨false, .data, 0x11000, [blank 16]⟩ :: fixtureL.pieces }
+def onStackL : Linked := { fixtureL with pieces := { foreign := false, kind := .data, base := 0x11000, dirs := [blank 16] } :: fixtureL.pieces }
 
 /-- **A piece overlapping the stack is not loaded** (`LinkLoaded.pieces`:
 the program's segments and the stack are apart). -/
