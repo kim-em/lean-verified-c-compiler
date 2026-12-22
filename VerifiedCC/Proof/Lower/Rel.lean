@@ -116,6 +116,42 @@ inductive ZeroRunS (G : Cfg.Ctx) (tgt : List St × Lc.Cont) (mC : C.Mem) :
           ZeroRunS G tgt mC N S' K' ρ' mL') →
       ZeroRunS G tgt mC (N + 1) S K ρ mL
 
+/-- **A silent run of lowered code before the lowering of a statement**
+(`StRAt.pre`): from `S` in `K` with the temporaries `ρ` and the memory
+`mL`, in the evaluation context `G`, the state has a step, every step is
+silent and keeps the activation but for its temporaries, and leads to a
+shorter run, or, for the last step, to the target `tgt` (`cfg`) with the
+memory `mC` but for `extDefs`. The fuel bounds `meas`. -/
+inductive PreRun (G : Cfg.Ctx) (tgt : List St × Lc.Cont) (mC : C.Mem) :
+    Nat → St → Lc.Cont → Cfg.Temps → C.Mem → Prop
+  | last {N S K ρ mL} : meas S K ≤ N + 1 →
+      (∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
+        a.ctx us = G → a.temps = ρ → ∃ l t, Lc.Step us E log (.stmt S K a stk mL) l t) →
+      (∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
+        a.ctx us = G → a.temps = ρ → ∀ l t, Lc.Step us E log (.stmt S K a stk mL) l t →
+          l = none ∧ ∃ S' K' ρ' mL', t = .stmt S' K' { a with temps := ρ' } stk mL' ∧ cfg S' K' = tgt ∧
+            MemEq mC mL' ∧ meas S' K' ≤ N) →
+      PreRun G tgt mC (N + 1) S K ρ mL
+  | step {N S K ρ mL} : meas S K ≤ N + 1 →
+      (∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
+        a.ctx us = G → a.temps = ρ → ∃ l t, Lc.Step us E log (.stmt S K a stk mL) l t) →
+      (∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
+        a.ctx us = G → a.temps = ρ → ∀ l t, Lc.Step us E log (.stmt S K a stk mL) l t →
+          l = none ∧ ∃ S' K' ρ' mL', t = .stmt S' K' { a with temps := ρ' } stk mL') →
+      (∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
+        a.ctx us = G → a.temps = ρ → ∀ l S' K' ρ' mL',
+          Lc.Step us E log (.stmt S K a stk mL) l (.stmt S' K' { a with temps := ρ' } stk mL') →
+          PreRun G tgt mC N S' K' ρ' mL') →
+      PreRun G tgt mC (N + 1) S K ρ mL
+
+theorem PreRun.meas_le {G tgt mC N S K ρ mL} (h : PreRun G tgt mC N S K ρ mL) : meas S K ≤ N := by
+  cases h <;> assumption
+
+theorem PreRun.hasStep {G tgt mC N S K ρ mL} (h : PreRun G tgt mC N S K ρ mL) :
+    ∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
+      a.ctx us = G → a.temps = ρ → ∃ l t, Lc.Step us E log (.stmt S K a stk mL) l t := by
+  cases h <;> assumption
+
 theorem ZeroRunS.meas_le {G tgt mC N S K ρ mL} (h : ZeroRunS G tgt mC N S K ρ mL) : meas S K ≤ N := by
   cases h <;> assumption
 
@@ -153,6 +189,12 @@ inductive StRAt (fl : Bool) (G : Cfg.Ctx) (ρ : Cfg.Temps) (X : SCtx) : Nat → 
   | zeroS {i b ty steps k m s n sts n₁ L B N S K m'} : G.slot s = some b → LowIsAt fl X s ty steps n sts n₁ →
       LowKAt fl X k L B → ZeroRunS G (sts.flatMap flatS ++ L, B) m N S K ρ m' → N ≤ i →
       StRAt fl G ρ X i .null (.initRest b ty steps k) m S K m'
+  /-- `Lc` runs silently, reaching C's memory, to the lowering of `s`
+  (`PreRun`, of fuel at most the index): the entry load of `resTemp`
+  of a definition whose result is returned in memory (`Lower.funcMem`),
+  before its body (Quake Q5 PR C1b-ii-b 2c-ii-a). -/
+  | pre {i s k m n S₀ n' L B N S K m'} : LowSAt fl X s n S₀ n' → LowKAt fl X k L B →
+      PreRun G (flatS S₀ ++ L, B) m N S K ρ m' → N ≤ i → StRAt fl G ρ X i s k m S K m'
 
 /-- `StRAt` without the floats slice. -/
 abbrev StR := StRAt false

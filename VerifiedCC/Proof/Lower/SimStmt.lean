@@ -85,6 +85,27 @@ theorem zeroS_next {i N S K a' stk' m' b ty steps k a stk m log l t' P X s n₀ 
   exact ⟨rfl, reach_stay (.stmt (hA.temps ρ') hX hV (.zeroS hb his hk hz (Nat.le_refl _)) hz.meas_le hstk hd)
     (by omega)⟩
 
+/-- **A step of the silent run before the lowering of a statement**
+(`StRAt.pre`, `PreRun`: the entry load of a memory-result definition) is
+matched by no C step, with the smaller fuel as the index: the run goes
+on (`StRAt.pre`) or has reached the lowering (`StRAt.run`). -/
+theorem pre_next {i N S K a' stk' m' s k a stk m log l t' P X n₀ S₀ n₁ L B}
+    (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hs : LowSAt fl X s n₀ S₀ n₁) (hk : LowKAt fl X k L B)
+    (hz : PreRun (a'.ctx us) (flatS S₀ ++ L, B) m N S K a'.temps m') (hN : N ≤ i)
+    (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    l = none ∧ ReachAt fl EM ps us E i (.stmt s k a stk m, log) l t' := by
+  cases hz with
+  | last _ _ hall =>
+    obtain ⟨rfl, S', K', ρ', mL', rfl, hc, hm, hle⟩ := hall us E log a' stk' rfl rfl _ _ h
+    exact ⟨rfl, reach_stay (.stmt (hA.temps ρ') hX hV (.run hs hk hc hm) hle hstk hd) (by omega)⟩
+  | step _ _ hform hnext =>
+    obtain ⟨rfl, S', K', ρ', mL', rfl⟩ := hform us E log a' stk' rfl rfl _ _ h
+    have hz' := hnext us E log a' stk' rfl rfl _ _ _ _ _ h
+    exact ⟨rfl, reach_stay (.stmt (hA.temps ρ') hX hV (.pre hs hk hz' (Nat.le_refl _)) hz'.meas_le hstk hd)
+      (by omega)⟩
+
 /-- A stuttering step of the target. -/
 def Stutter (S : St) (K : Lc.Cont) : Prop := (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')
 
@@ -106,6 +127,7 @@ theorem stmt_stutter {i S K a' stk' m' s k a stk m log l t'}
         obtain ⟨rfl, S', K', rfl, hc, hm⟩ := hsc
         exact ⟨rfl, reach_stay (.stmt hA hX hV (.init hb his hk (hc.trans hc') hm') (Nat.le_refl _) hstk hd)
           (by omega)⟩
+    | pre hs hk hz hN => exact pre_next hA hX hV hs hk hz hN hstk hd h
     | run h1 h2 h3 h4 =>
       obtain ⟨rfl, S', K', rfl, hc, hm⟩ := hsc
       exact ⟨rfl, reach_stay (.stmt hA hX hV (.run h1 h2 (hc.trans h3) h4) (Nat.le_refl _) hstk hd) (by omega)⟩
