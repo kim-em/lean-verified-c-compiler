@@ -23,49 +23,45 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
   - A volatile lvalue conversion or simple assignment is a volatile access (`VolOK`, through `volOK_facts`).
   - A read-modify-write is of a non-volatile lvalue, by the refusal of volatile read-modify-writes at every `vol` (`Typed.node'`, #1346), so `NodeOK` need not admit a volatile one.
   It has no pins left.
-- c-2a-iii-2c: fully generic preservation, and volatile load and store simulation (the `OwnAt.vload`/`vstore` heads), replacing every load/store dismissal. Includes the load simulation part of the cstep test. Its pins are the lowering invariant's and simulation's sites, whose generalisation needs the volatile lowering heads:
-  - `Lower/Assemble.lean`: `RelAt.reach`.
-  - `Lower/CallCatchUp.lean`: `MCalleeAt.catchUp`, `MArgsAt.catchUp`.
-  - `Lower/CallSearch.lean`: `callSearch`, `exprMatch_call`.
-  - `Lower/CatchUp.lean`: `intConst_valR`, `sizeofType_valR`, `alignofType_valR`, `LowRAt.catchUp`, `LowLAt.catchUp`, `MRAt.catchUp`, `MLAt.catchUp`.
-  - `Lower/DesigStep.lean`: `memGrow_step`, `volDeclOK_step`, `globalTys_step`, `volSyms_step`, `stateLocals_step`.
-  - `Lower/ExprAggCopy.lean`: `copy_aggSteps`, `copy_aggHeadOp`, `copy_aggHead`.
-  - `Lower/ExprCall.lean`: `CallSearchAt`, `discard_handoff`, `exprMatch_call_of`.
-  - `Lower/ExprDecomp.lean`: `DecompAt`, `DecompAt.own`, `DecompAt.ownL`, `dec_load`, `dec_oneR`, `dec_oneL`, `dec_twoG`, `DRAt`, `DLAt`, `DCAt`, `dec_toVoid`, `dec_nullPtr`, `dec_ptrToInt`, `dec_intToPtr`, `dec_convInt`, `dec_unary`, `dec_builtin`, `dec_vaStart`, `dec_vaEnd`, `dec_logNot`, `dec_toBool`, `dec_arith`, `dec_cmpPtr`, `dec_cmpInt`, `dec_ptrAdd`, `dec_ptrDiff`, `dec_assign`, `dec_compound`, `ptrCompound_idx`, `ptrCompound_idx_valOk`, `dec_ptrCompound`, `dec_incDec`, `dec_ptrIncDec`, `dec_logAnd`, `dec_logOr`, `dec_condVoid`, `dec_condVal`, `dec_fltConv`, `dec_fneg`, `dec_farith`, `dec_fcmp`, `dec_fcompound`, `dec_fincDec`, `dec_comma`, `dec_call`, `dec_ovf`, `dec_copy`, `dec_assignAggOp`, `assignAgg_unfold`, `dec_assignAgg`, `call_args_typed`, `srcT_not_vload`, `srcT_not_vassign`, `tr_not_volOK`, `LowRAt.decomp`, `LowLAt.decomp`, `CalleeRAt.decomp`, `LowArgsAt.decomp`, `dec_seqd`, `dec_ptrAddTail`, `MRAt.decomp`, `MLAt.decomp`, `MCalleeAt.decomp`, `MArgsAt.decomp`, 2 examples.
-  - `Lower/ExprDone.lean`: `InvAt.cu`, `InvAt.decomp`.
-  - `Lower/ExprDoneCond.lean`: `done_cuD`, `done_discard`, `done_cond`.
-  - `Lower/ExprFacts.lean`: `ExprFactsAt`.
-  - `Lower/ExprFlt.lean`: `conv_src_ty`, `itof_src`, `head_fneg`, `head_farith`, `head_fcmp`, `head_fltConv`.
-  - `Lower/ExprInit.lean`: `done_init`.
-  - `Lower/ExprMemcpy.lean`: `copy_start`.
-  - `Lower/ExprMid.lean`: `midStep`.
-  - `Lower/ExprMidEnter.lean`: `own_enter`, `exprMatch_step_all`.
-  - `Lower/ExprOverflow.lean`: `ovf_start`.
-  - `Lower/ExprOwn.lean`: `srcT_expr`, `tr_node`, `tr_nodeFl`, `head_unary`, `head_builtin`, `head_arith`, `head_convInt`, `head_ptrToInt`, `head_ptrDiff`, `head_cmpPtr`, `head_cmpInt`, `head_load`, `head_assign`, `head_intToPtr`, `head_steps`, 2 examples.
-  - `Lower/ExprOwnMore.lean`: `head_logNot`, `head_toBool`, `head_condValRight`, `head_logRight`, `own_headOK`.
-  - `Lower/ExprPtrConv.lean`: `ptrConv_conv`.
-  - `Lower/ExprRet.lean`: `fullRet_step`.
-  - `Lower/ExprStepAtTests.lean`: 1 example.
-  - `Lower/ExprStepOf.lean`: `ownL_step`, `MidEnterAt`, `exprCode_step`, `exprMatch_step_of`, `exprMatch_step`.
-  - `Lower/ExprSwitch.lean`: `done_switch`.
-  - `Lower/ExprVa.lean`: `va_startHead`, `va_endHead`.
-  - `Lower/InitString.lean`: `stmtFacts_stmt_of_call`.
-  - `Lower/InitZero.lean`: `zrun_cstar`.
-  - `Lower/InvStep.lean`: `objPos_step`, `InvAt.cstep`, `InvAt.star`.
-  - `Lower/LowRTy.lean`: `lowR_valOk`, `lowR_valOkT`.
-  - `Lower/MatchTests.lean`: 5 examples.
-  - `Lower/Rel.lean`: `RelAt`, `MatchedAt`, `RelAt.step`.
-  - `Lower/SimCall.lean`: `call_reach`.
-  - `Lower/SimEnv.lean`: `funBlocks_step`, `InvAt.step`, `envIdle_step`, `envStep_step`, `exit_step`, `abort_step`, `extRet_step`, `callIn_step`, `wait_step`.
-  - `Lower/SimRet.lean`: `retInternal_step`, `retOut_step`, `ret_step`.
-  - `Lower/SimStmtCtl.lean`: `StmtIHAt`, `StmtIHAt.via`, `null_run`.
-  - `Lower/SimStmtExpr.lean`: `CallHAt`, `expr_dispatch`, `start_stay`, `expr_run`, `ite_run`, `retSome_run`, `switch_run`, `while_run`, `forTest_run`, `null_ahead`.
-  - `Lower/SimStmtInit.lean`: `init_run`, `initNil_init`, `initStore_init`.
-  - `Lower/SimStmtMain.lean`: `ZeroRunHAt`, `ZeroHAt`, `StmtIHAt.via_any`, `init_case`, `init_any_run`, `stmtExpr_run`, `stmtFacts_stmt`.
-  - `Lower/StepParts.lean`: `HeadStepsAt`, `StepPartsAt`, `MidStepAt`.
-  - `Lower/StepPartsProof.lean`: `done_forStep`, `done_step`.
-  - `Lower/StmtAt.lean`: `stmtAt_reach`, `msAt_reach`.
-  - `Lower/StmtAtTests.lean`: 6 examples.
+- c-2a-iii-2c: fully generic preservation, and volatile load and store simulation (the `OwnAt.vload`/`vstore` heads), replacing every load/store dismissal. Includes the load simulation part of the cstep test. In two PRs.
+  - iii-2c-1: the invariant's steps are stated generic in `vol` (`InvAt.step`, `InvAt.cstep`, `InvAt.star`, `objPos_step`, `funBlocks_step`, `memGrow_step`, `volDeclOK_step`, `globalTys_step`, `volSyms_step`, `stateLocals_step`, the environment and return steps, `RelAt`, `MatchedAt`, `RelAt.step`, `RelAt.reach`, `rel_progress`). Four of the environment and callback steps (`envBad_step`, `callIn_step`, `callInUB_step`, `wait_step`) still take the pipeline's lowering (`lowerAt`), which refuses units that use or define volatile globals until c-2c, so they are vacuous at `vol := true` for those units until then; the other environment steps take no lowering. The runtime match and the heads gain the volatile load and store (`MRAt.vload`, `MRAt.vassign`, `OwnAt.vload`, `OwnAt.vstore`), and `LowRAt.decomp` has arms for the lowered `vload`/`vstore` (`dec_vload`, `dec_vassign`) in place of dismissals; their typing premise is still pinned at `vol := false`, so they are reached only once iii-2c-2 threads `vol` through the decomposition. The ordinary `load` and `store` (`LowRAt`, `MRAt`, `OwnAt`) carry the lvalue's non-volatility, a fact of the code the lowering emits (`ldInstr`/`stInstr`, whose plain access is the non-volatile branch), so the ordinary load and store heads no longer dismiss a volatile access by `vol := false` typing. The one dismissal left of the volatile heads is `exprCode_step`'s (`tr_not_volHead`).
+  - iii-2c-2: the volatile heads' step: a successful access (`Lc.Step.vol` matched by `C.Step.vol`, with the same event), a failed one (`Lc.Step.volUB`, an invalid or null address, matched by C's `Step.volUB`), and C's silent failure on conflicting accesses (C17 6.5p2); every remaining pin generic, and the cstep load simulation test. Its pins are the lowering invariant's and simulation's sites, whose generalisation needs the volatile lowering heads:
+    - `Lower/CallCatchUp.lean`: `MCalleeAt.catchUp`, `MArgsAt.catchUp`.
+    - `Lower/CallSearch.lean`: `callSearch`, `exprMatch_call`.
+    - `Lower/CatchUp.lean`: `intConst_valR`, `sizeofType_valR`, `alignofType_valR`, `LowRAt.catchUp`, `LowLAt.catchUp`, `MRAt.catchUp`, `MLAt.catchUp`.
+    - `Lower/ExprAggCopy.lean`: `copy_aggSteps`, `copy_aggHeadOp`, `copy_aggHead`.
+    - `Lower/ExprCall.lean`: `CallSearchAt`, `discard_handoff`, `exprMatch_call_of`.
+    - `Lower/ExprDecomp.lean`: `DecompAt`, `DecompAt.own`, `DecompAt.ownL`, `dec_load`, `dec_vload`, `dec_oneR`, `dec_oneL`, `dec_twoG`, `DRAt`, `DLAt`, `DCAt`, `dec_toVoid`, `dec_nullPtr`, `dec_ptrToInt`, `dec_intToPtr`, `dec_convInt`, `dec_unary`, `dec_builtin`, `dec_vaStart`, `dec_vaEnd`, `dec_logNot`, `dec_toBool`, `dec_arith`, `dec_cmpPtr`, `dec_cmpInt`, `dec_ptrAdd`, `dec_ptrDiff`, `dec_assign`, `dec_vassign`, `dec_compound`, `ptrCompound_idx`, `ptrCompound_idx_valOk`, `dec_ptrCompound`, `dec_incDec`, `dec_ptrIncDec`, `dec_logAnd`, `dec_logOr`, `dec_condVoid`, `dec_condVal`, `dec_fltConv`, `dec_fneg`, `dec_farith`, `dec_fcmp`, `dec_fcompound`, `dec_fincDec`, `dec_comma`, `dec_call`, `dec_ovf`, `dec_copy`, `dec_assignAggOp`, `assignAgg_unfold`, `dec_assignAgg`, `call_args_typed`, `LowRAt.decomp`, `LowLAt.decomp`, `CalleeRAt.decomp`, `LowArgsAt.decomp`, `dec_seqd`, `dec_ptrAddTail`, `MRAt.decomp`, `MLAt.decomp`, `MCalleeAt.decomp`, `MArgsAt.decomp`.
+    - `Lower/ExprDone.lean`: `InvAt.cu`, `InvAt.decomp`.
+    - `Lower/ExprDoneCond.lean`: `done_cuD`, `done_discard`, `done_cond`.
+    - `Lower/ExprFacts.lean`: `ExprFactsAt`.
+    - `Lower/ExprFlt.lean`: `conv_src_ty`, `itof_src`, `head_fneg`, `head_farith`, `head_fcmp`, `head_fltConv`.
+    - `Lower/ExprInit.lean`: `done_init`.
+    - `Lower/ExprMemcpy.lean`: `copy_start`.
+    - `Lower/ExprMid.lean`: `midStep`.
+    - `Lower/ExprMidEnter.lean`: `own_enter`, `exprMatch_step_all`.
+    - `Lower/ExprOverflow.lean`: `ovf_start`.
+    - `Lower/ExprOwn.lean`: `srcT_expr`, `tr_node`, `tr_nodeFl`, `head_unary`, `head_builtin`, `head_arith`, `head_convInt`, `head_ptrToInt`, `head_ptrDiff`, `head_cmpPtr`, `head_cmpInt`, `head_load`, `head_assign`, `head_intToPtr`, `head_steps`.
+    - `Lower/ExprOwnMore.lean`: `head_logNot`, `head_toBool`, `head_condValRight`, `head_logRight`, `own_headOK`.
+    - `Lower/ExprPtrConv.lean`: `ptrConv_conv`.
+    - `Lower/ExprRet.lean`: `fullRet_step`.
+    - `Lower/ExprStepAtTests.lean`: 1 example.
+    - `Lower/ExprStepOf.lean`: `ownL_step`, `MidEnterAt`, `srcT_not_vload`, `srcT_not_vassign`, `tr_not_volHead`, `exprCode_step` (its signature and its volatile-head arm), `exprMatch_step_of`, `exprMatch_step`.
+    - `Lower/ExprSwitch.lean`: `done_switch`.
+    - `Lower/ExprVa.lean`: `va_startHead`, `va_endHead`.
+    - `Lower/InitString.lean`: `stmtFacts_stmt_of_call`.
+    - `Lower/InitZero.lean`: `zrun_cstar`.
+    - `Lower/LowRTy.lean`: `lowR_valOk`, `lowR_valOkT`.
+    - `Lower/MatchTests.lean`: 5 examples.
+    - `Lower/SimCall.lean`: `call_reach`.
+    - `Lower/SimStmtCtl.lean`: `StmtIHAt`, `StmtIHAt.via`, `null_run`.
+    - `Lower/SimStmtExpr.lean`: `CallHAt`, `expr_dispatch`, `start_stay`, `expr_run`, `ite_run`, `retSome_run`, `switch_run`, `while_run`, `forTest_run`, `null_ahead`.
+    - `Lower/SimStmtInit.lean`: `init_run`, `initNil_init`, `initStore_init`.
+    - `Lower/SimStmtMain.lean`: `ZeroRunHAt`, `ZeroHAt`, `StmtIHAt.via_any`, `init_case`, `init_any_run`, `stmtExpr_run`, `stmtFacts_stmt`.
+    - `Lower/StepParts.lean`: `HeadStepsAt`, `StepPartsAt`, `MidStepAt`.
+    - `Lower/StepPartsProof.lean`: `done_forStep`, `done_step`.
+    - `Lower/StmtAt.lean`: `stmtAt_reach`, `msAt_reach`.
+    - `Lower/StmtAtTests.lean`: 6 examples.
 - c-2a-iii-2d: a volatile scalar automatic initialisation lowers to `vstore`; volatile parameters get their entry writes. A `const volatile` initialisation is refused.
 - c-2a-iii-3: volatile read-modify-writes: `GR` admits them, with their operand shapes (`VolRMWRedex`); progress through `Step.volRMW`/`volRMWUB`; the `volRMW` cases of preservation made real (Pres, Jumps, and the memory facts of the lowering invariant); their lowering simulation; the read-modify-write parts of the cstep test, progress and simulation. A second flip then lifts the refusal of volatile read-modify-writes.
 - c-2b-ii: `Main.volsCovered` proved for volatile globals rather than from `global_noVol`.

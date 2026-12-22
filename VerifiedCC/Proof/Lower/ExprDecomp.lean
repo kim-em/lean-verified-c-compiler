@@ -57,7 +57,7 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
   | valSet {fl v fp n t x n'} {e : Expr t} : e.eval G ρ = some v → TyOK t v → n ≤ x → x < n' →
       OwnAt fl (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   | load {fl e ty k n a n₁ t al cf fe rp} : MLAt X G ρ m fl k n [] a n₁ → styOf? X.T ty.ty fl = some t →
-      C.alignOf X.T e.ty.ty = some al →
+      C.alignOf X.T e.ty.ty = some al → e.ty.quals.volatile = false →
       OwnAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | ptrToInt {fl e ty k n p n₁ w s cf fe rp} : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some (.int w s) →
       OwnAt fl (.op (.conv .pointerToInt e cf fe rp) ty [k]) n [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)]
@@ -116,8 +116,20 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
       MRAt X G ρ m fl kb n₅ [] (some ⟨t, eb⟩) n₃ →
       OwnAt fl (.seqd (.cond cnd x y) ty fp kb) n [.instr (.set (⟨n₂⟩ : Temp t) eb)] (some ⟨t, .temp ⟨n₂⟩⟩) n₄
   | assign {fl lv rv ty kl kr n a n₁ t v n₂ al} : MLAt X G ρ m fl kl n [] a n₁ → styOf? X.T lv.ty.ty fl = some t →
-      MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂ → C.alignOf X.T lv.ty.ty = some al →
+      MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂ → C.alignOf X.T lv.ty.ty = some al → lv.ty.quals.volatile = false →
       OwnAt fl (.op (.assign lv rv) ty [kl, kr]) n [.instr (.store a v al)] (some ⟨t, v⟩) n₂
+  /-- A read through a volatile lvalue, its designator's code run: its own
+  statement is the `vload` (`C.VolStep.load`). -/
+  | vload {fl e ty k n a n₁ t al cf fe rp} : MLAt X G ρ m fl k n [] a n₁ → styOf? X.T ty.ty fl = some t →
+      C.alignOf X.T e.ty.ty = some al → e.ty.quals.volatile = true → volOk t (readKind X.T e.ty) = true →
+      OwnAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n [.instr (.vload (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))]
+        (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- A simple assignment to a volatile lvalue, its operands' code run: its
+  own statement is the `vstore` (`C.VolStep.store`). -/
+  | vstore {fl lv rv ty kl kr n a n₁ t v n₂ al} : MLAt X G ρ m fl kl n [] a n₁ → styOf? X.T lv.ty.ty fl = some t →
+      MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂ → C.alignOf X.T lv.ty.ty = some al → lv.ty.quals.volatile = true →
+      volOk t (readKind X.T lv.ty) = true →
+      OwnAt fl (.op (.assign lv rv) ty [kl, kr]) n [.instr (.vstore a v al)] (some ⟨t, v⟩) n₂
   | compound {fl op ak lv rv ct tc fc ty kl kr n a n₁ vr n₂ wl sl wc sc al er fe} :
       MLAt X G ρ m fl kl n [] a n₁ → MRAt X G ρ m fl kr n₁ [] (some vr) n₂ → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
       styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
@@ -413,12 +425,26 @@ variable {lo : Nat}
 
 -- vol := false: generalised by c-2a-iii-2c
 theorem dec_load {cf fe : Bool} {rp} {e ty k n cl p n₁ t al} (hl : MLAt X G ρ m fl k n cl p n₁) (hs : styOf? X.T ty.ty fl = some t)
-    (hal : C.alignOf X.T e.ty.ty = some al) (d : cl ≠ [] → GR L a k → TRAt Y fl false k → DecompAt L a X G Y ρ m fl k n cl (MLPAt X G fl n p n₁))
+    (hal : C.alignOf X.T e.ty.ty = some al) (hv : e.ty.quals.volatile = false)
+    (d : cl ≠ [] → GR L a k → TRAt Y fl false k → DecompAt L a X G Y ρ m fl k n cl (MLPAt X G fl n p n₁))
     (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k])) (ht : TRAt Y fl false (.op (.conv .lvalue e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (cl ++ [.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))])
       (MRPAt X G fl n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_one (isCtx_one _ _) (Nat.le_refl _) (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
-    (fun _ _ _ _ h _ => MRAt.load h hs hal) (fun h0 => by subst h0; exact DecompAt.own (.load hl hs hal) hg ht)
+    (fun _ _ _ _ h _ => MRAt.load h hs hal hv) (fun h0 => by subst h0; exact DecompAt.own (.load hl hs hal hv) hg ht)
+
+/-- A read through a volatile lvalue: as `dec_load`, with the `vload` head. -/
+-- vol := false: generalised by c-2a-iii-2c
+theorem dec_vload {cf fe : Bool} {rp} {e ty k n cl p n₁ t al} (hl : MLAt X G ρ m fl k n cl p n₁)
+    (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al) (hv : e.ty.quals.volatile = true)
+    (hk : volOk t (readKind X.T e.ty) = true)
+    (d : cl ≠ [] → GR L a k → TRAt Y fl false k → DecompAt L a X G Y ρ m fl k n cl (MLPAt X G fl n p n₁))
+    (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k])) (ht : TRAt Y fl false (.op (.conv .lvalue e cf fe rp) ty [k])) :
+    DecompAt L a X G Y ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (cl ++ [.instr (.vload (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))])
+      (MRPAt X G fl n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
+  dec_one (isCtx_one _ _) (Nat.le_refl _) (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
+    (fun _ _ _ _ h _ => MRAt.vload h hs hal hv hk)
+    (fun h0 => by subst h0; exact DecompAt.own (.vload hl hs hal hv hk) hg ht)
 
 theorem dec_passL {vo : Bool} {nd ty k n cl p n₁ r} (hc : cl ≠ [])
     (d : cl ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl k n cl (MLPAt X G fl n p n₁))
@@ -645,14 +671,28 @@ theorem dec_ptrDiff {x y sz ty ka kb n ca pa n₁ cb pb n₂} (ha : MRAt X G ρ 
 -- vol := false: generalised by c-2a-iii-2c
 theorem dec_assign {lv rv ty kl kr n cl p n₁ t cr v n₂ al} (hl : MLAt X G ρ m fl kl n cl p n₁)
     (hs : styOf? X.T lv.ty.ty fl = some t) (hr : MRAt X G ρ m fl kr n₁ cr (some ⟨t, v⟩) n₂) (hq : Seq2 cl kr)
-    (hal : C.alignOf X.T lv.ty.ty = some al)
+    (hal : C.alignOf X.T lv.ty.ty = some al) (hv : lv.ty.quals.volatile = false)
     (da : DLAt L a X G Y ρ m fl kl n cl p n₁) (db : DRAt L a X G Y ρ m fl kr n₁ cr (some ⟨t, v⟩) n₂)
     (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl false (.op (.assign lv rv) ty [kl, kr])) :
     DecompAt L a X G Y ρ m fl (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.store p v al)])
       (MRPAt X G fl n (some ⟨t, v⟩) n₂) :=
-  dec_twoG hq (MLAt.bounds hl).1 da db (fun _ _ _ _ hsrc h _ => .assign h hs (hr.src_any hsrc) (.inr hsrc) hal)
-    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MRAt.assign (MLAt.done hl rfl hag) hs h (.inl rfl) hal)
-    (fun h0 h1 => by subst h0 h1; exact .assign hl hs hr hal) hg ht
+  dec_twoG hq (MLAt.bounds hl).1 da db (fun _ _ _ _ hsrc h _ => .assign h hs (hr.src_any hsrc) (.inr hsrc) hal hv)
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MRAt.assign (MLAt.done hl rfl hag) hs h (.inl rfl) hal hv)
+    (fun h0 h1 => by subst h0 h1; exact .assign hl hs hr hal hv) hg ht
+
+/-- A simple assignment to a volatile lvalue: as `dec_assign`, with the
+`vstore` head. -/
+-- vol := false: generalised by c-2a-iii-2c
+theorem dec_vassign {lv rv ty kl kr n cl p n₁ t cr v n₂ al} (hl : MLAt X G ρ m fl kl n cl p n₁)
+    (hs : styOf? X.T lv.ty.ty fl = some t) (hr : MRAt X G ρ m fl kr n₁ cr (some ⟨t, v⟩) n₂) (hq : Seq2 cl kr)
+    (hal : C.alignOf X.T lv.ty.ty = some al) (hv : lv.ty.quals.volatile = true) (hk : volOk t (readKind X.T lv.ty) = true)
+    (da : DLAt L a X G Y ρ m fl kl n cl p n₁) (db : DRAt L a X G Y ρ m fl kr n₁ cr (some ⟨t, v⟩) n₂)
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl false (.op (.assign lv rv) ty [kl, kr])) :
+    DecompAt L a X G Y ρ m fl (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.vstore p v al)])
+      (MRPAt X G fl n (some ⟨t, v⟩) n₂) :=
+  dec_twoG hq (MLAt.bounds hl).1 da db (fun _ _ _ _ hsrc h _ => .vassign h hs (hr.src_any hsrc) (.inr hsrc) hal hv hk)
+    (fun _ _ _ _ h0 h hag => by subst h0; simpa using MRAt.vassign (MLAt.done hl rfl hag) hs h (.inl rfl) hal hv hk)
+    (fun h0 h1 => by subst h0 h1; exact .vstore hl hs hr hal hv hk) hg ht
 
 -- vol := false: generalised by c-2a-iii-2c
 theorem dec_compound {fe : Bool} {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr vr n₂ wl sl wc sc al er}
@@ -1141,48 +1181,6 @@ theorem LowArgs.toM {fl : Bool} {ρ' : Cfg.Temps} {m' : C.Mem} :
 theorem all_src (es : List Ast.Expr) : ∀ k ∈ es.map C.RExpr.src, IsSrc k := fun k hk => by
   obtain ⟨e, -, rfl⟩ := List.mem_map.1 hk; exact ⟨e, rfl⟩
 
-/-- At `vol := false`, a typed source expression is not a volatile load
-(`typed_not_volNode`), a designator or a callee (whose nodes are not
-lvalue conversions), or a structure's right operand (its type is not a
-value's, `hc`). The pin of `LowRAt.decomp`'s `vload` arm, which iii-2c
-replaces by the `OwnAt.vload` head. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem srcT_not_vload {Y : Typed.Ctx} {fl : Bool} {e : Ast.Expr} {cf fe rp ty c l}
-    (ht : SrcTAt Y fl false (.mk (.conv .lvalue e cf fe rp) ty c l)) (hc : ∀ k, ty.ty ≠ .composite k)
-    (hv : e.ty.quals.volatile = true) : False := by
-  rcases ht with ht | ht | ht | ⟨_, _, _, _, _, _, _, k, he, hk, -⟩
-  · exact typed_not_volNode ht hv
-  · cases fl <;> simp [Typed.lvalue] at ht
-  · simp [Typed.callee] at ht
-  · simp only [Ast.Expr.mk.injEq] at he
-    exact hc k (he.2.1 ▸ hk)
-
-/-- The same for a volatile assignment: the pin of `LowRAt.decomp`'s
-`vassign` arm, which iii-2c replaces by the `OwnAt.vstore` head. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem srcT_not_vassign {Y : Typed.Ctx} {fl : Bool} {lv rv : Ast.Expr} {ty c l}
-    (ht : SrcTAt Y fl false (.mk (.assign lv rv) ty c l)) (hv : lv.ty.quals.volatile = true) : False := by
-  rcases ht with ht | ht | ht | ⟨_, _, _, _, _, _, _, _, he, -⟩
-  · exact typed_not_volNode ht hv
-  · cases fl <;> simp [Typed.lvalue] at ht
-  · simp [Typed.callee] at ht
-  · simp at he
-
-/-- At `vol := false`, a typed node is not a volatile load or
-assignment (`VolOK`): the pin of the ordinary load and store heads, which
-iii-2c replaces by the `OwnAt.vload`/`vstore` heads. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem tr_not_volOK {T : Target} {Y : Typed.Ctx} {fl : Bool} {nd ty ks} (ht : TRAt Y fl false (.op nd ty ks))
-    (hc : ∀ e cf fe rp, nd = .conv .lvalue e cf fe rp → ∀ k, ty.ty ≠ .composite k := by
-      intro _ _ _ _ h; cases h) : ¬ VolOK T nd ty := by
-  intro hv
-  cases ht with
-  | op hst _ =>
-    obtain ⟨c, l, hst⟩ := hst
-    rcases volOK_cases hv with ⟨e, cf, fe, rp, rfl⟩ | ⟨lv, rv, rfl⟩
-    · exact srcT_not_vload hst (hc _ _ _ _ rfl) hv.1
-    · exact srcT_not_vassign hst hv.1
-
 /-! ### Source operands -/
 
 section
@@ -1198,15 +1196,16 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
     DecompAt L a X G Y ρ m fl (.src e) n code (MRPAt X G fl n r n')
   | _, _, _, _, _, _, .intConst _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .sizeofType _, hc, _, _ | _, _, _, _, _, _, .alignofType _, hc, _, _ => absurd rfl hc
-  -- vol := false: generalised by c-2a-iii-2c
-  | _, _, _, _, _, _, .vload _ hs _ hw _, _, _, ht => (srcT_not_vload ht (styOf?_noComp hs) hw).elim
-  -- vol := false: generalised by c-2a-iii-2c
-  | _, _, _, _, _, _, .vassign _ _ _ _ hw _, _, _, ht => (srcT_not_vassign ht hw).elim
+  | _, _, _, _, _, _, .vload hl hs hal hv hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_vload (.src hl) hs hal hv hk (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, .vassign hl hs hr hal hv hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_vassign (.src hl) hs (.src hr) (.inr ⟨_, rfl⟩) hal hv hk (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3))
+      (fun h1 h2 h3 => LowRAt.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .vcompound _ _ _ _ _ _ _ hw, _, hg, _ | _, _, _, _, _, _, .vptrCompound _ _ _ _ hw _, _, hg, _
   | _, _, _, _, _, _, .vincDec _ _ _ _ _ hw, _, hg, _ | _, _, _, _, _, _, .vptrIncDec _ _ hw _, _, hg, _ =>
     (ge_not_volRMWNode hg hw).elim
-  | _, _, _, _, _, _, .load hl hs hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_load (.src hl) hs hal (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, .load hl hs hal hv, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_load (.src hl) hs hal hv (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .arrayDecay hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_passL hc (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .arrayDecay h) gg tt
   | _, _, _, _, _, _, .funDecay hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
@@ -1269,8 +1268,8 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
   | _, _, _, _, _, _, .comma ha hb, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_comma hA (.src ha) hb hc (fun h1 h2 h3 => LowRAt.decomp ha h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowRAt.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, _, .assign hl hs hr hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_assign (.src hl) hs (.src hr) (.inr ⟨_, rfl⟩) hal (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3))
+  | _, _, _, _, _, _, .assign hl hs hr hal hv, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_assign (.src hl) hs (.src hr) (.inr ⟨_, rfl⟩) hal hv (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowRAt.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .compound hl hr h₁ h₂ hal hk har, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_compound (.src hl) (.src hr) (.inr ⟨_, rfl⟩) h₁ h₂ hal hk har
@@ -1416,8 +1415,10 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowRAt.decomp hA h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .val _ _ _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .valSet hv hty hx hx', _, hg, ht => DecompAt.own (.valSet hv hty hx hx') hg ht
-  | _, _, _, _, _, _, .load hl hs hal, _, hg, ht =>
-    dec_load hl hs hal (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) hg ht
+  | _, _, _, _, _, _, .load hl hs hal hv, _, hg, ht =>
+    dec_load hl hs hal hv (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) hg ht
+  | _, _, _, _, _, _, .vload hl hs hal hv hk, _, hg, ht =>
+    dec_vload hl hs hal hv hk (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) hg ht
   | _, _, _, _, _, _, .arrayDecay hl, hc, hg, ht =>
     dec_passL hc (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) (fun _ _ _ _ h => .arrayDecay h) hg ht
   | _, _, _, _, _, _, .funDecay hl, hc, hg, ht =>
@@ -1486,8 +1487,10 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
     (dec_seqd (own := []) hn (fun h1 h2 h3 => MRAt.decomp hb h1 h2 h3)
       (fun _ _ _ _ h => by simpa using MRAt.commaRight hn h)
       (fun h0 => absurd h0 hc) (by simpa using hc) hg ht).code (by simp)
-  | _, _, _, _, _, _, .assign hl hs hr hq hal, _, hg, ht =>
-    dec_assign hl hs hr hq hal (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) (fun h1 h2 h3 => MRAt.decomp hr h1 h2 h3) hg ht
+  | _, _, _, _, _, _, .assign hl hs hr hq hal hv, _, hg, ht =>
+    dec_assign hl hs hr hq hal hv (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) (fun h1 h2 h3 => MRAt.decomp hr h1 h2 h3) hg ht
+  | _, _, _, _, _, _, .vassign hl hs hr hq hal hv hk, _, hg, ht =>
+    dec_vassign hl hs hr hq hal hv hk (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) (fun h1 h2 h3 => MRAt.decomp hr h1 h2 h3) hg ht
   | _, _, _, _, _, _, .compound hl hr hq h₁ h₂ hal hk har, _, hg, ht =>
     dec_compound hl hr hq h₁ h₂ hal hk har (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3)
       (fun h1 h2 h3 => MRAt.decomp hr h1 h2 h3) hg ht

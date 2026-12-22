@@ -64,7 +64,7 @@ def CodeHead : St → Prop
 section
 variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-/-- A list of statements starting with an instruction or an `ite`. -/
+/-- A list of statements starting with a non-volatile instruction or an `ite`. -/
 def HeadOf : List St → Prop
   | s :: _ => CodeHead s
   | [] => False
@@ -80,11 +80,25 @@ theorem headOf_setsFrom (n : Nat) (es : List AExpr) (i : Instr) (hv : Cfg.isVol 
   | nil => exact hv
   | cons e es => obtain ⟨t, e⟩ := e; first | exact rfl | exact trivial
 
-/-- **A head's own code starts with an instruction or an `ite`**, or is
-the `trap` of `__builtin_trap()`; at either flag. -/
+/-- A head of a volatile access (`OwnAt.vload`, `vstore`): its own code is
+the one volatile instruction, a `vload` of a volatile lvalue conversion
+or a `vstore` of a simple assignment to a volatile lvalue. -/
+def VolHead (k : C.RExpr) (c : List St) : Prop :=
+  ∃ i, c = [.instr i] ∧ Cfg.isVol i = true ∧
+    ((∃ e cf fe rp ty kid, k = .op (.conv .lvalue e cf fe rp) ty [kid] ∧ e.ty.quals.volatile = true ∧
+        (∀ q, ty.ty ≠ .composite q) ∧ ∃ t, ∃ x : Temp t, ∃ p al rk, i = .vload x p al rk) ∨
+      ∃ lv rv ty kl kr, k = .op (.assign lv rv) ty [kl, kr] ∧ lv.ty.quals.volatile = true ∧
+        ∃ t p, ∃ v : Expr t, ∃ al, i = .vstore p v al)
+
+/-- **A head's own code starts with a non-volatile instruction or an
+`ite`** (`HeadOf`), or is
+the `trap` of `__builtin_trap()`, or is a volatile access's
+(`VolHead`); at either flag. -/
 theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n') :
-    HeadOf c ∨ ∃ ty nm fe, k = .op (.builtin .trap ⟨[]⟩ nm fe) ty [] ∧ c = [.trap] := by
+    HeadOf c ∨ (∃ ty nm fe, k = .op (.builtin .trap ⟨[]⟩ nm fe) ty [] ∧ c = [.trap]) ∨ VolHead k c := by
   cases ho with
+  | vload _ hs _ hv => exact .inr (.inr ⟨_, rfl, rfl, .inl ⟨_, _, _, _, _, _, rfl, hv, styOf?_noComp hs, _, _, _, _, _, rfl⟩⟩)
+  | vstore _ _ _ _ hv => exact .inr (.inr ⟨_, rfl, rfl, .inr ⟨_, _, _, _, _, rfl, hv, _, _, _, _, rfl⟩⟩)
   | cond h =>
     left
     cases h with
@@ -100,7 +114,7 @@ theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n'
   | va h => left; cases h <;> first | exact rfl | exact trivial
   | logNot _ hc | toBool _ hc => left; cases hc <;> first | exact rfl | exact trivial
   | logRight _ _ _ hsb => left; cases hsb <;> first | exact rfl | exact trivial
-  | trap => exact .inr ⟨_, _, _, rfl, rfl⟩
+  | trap => exact .inr (.inl ⟨_, _, _, rfl, rfl⟩)
   | fltConv _ _ _ _ hst _ => left; cases hst <;> first | exact rfl | exact trivial
   | _ => left; first | exact rfl | exact trivial
 
@@ -297,6 +311,48 @@ def MidEnterAt (fl : Bool) : Prop :=
 /-- `MidEnterAt` without the floats slice. -/
 abbrev MidEnter := MidEnterAt false
 
+/-! ### The volatile heads, at `vol := false` -/
+
+/-- At `vol := false`, a volatile lvalue conversion whose result is not
+composite (`hc`) has no `SrcTAt`: not as a typed expression
+(`typed_not_volNode`); the designator and callee alternatives are
+ruled out by the outer node, which is no designator or callee node;
+and `AggSrcT` by the result type, which is not composite. -/
+-- vol := false: generalised by c-2a-iii-2c
+theorem srcT_not_vload {Y : Typed.Ctx} {fl : Bool} {e : Ast.Expr} {cf fe rp ty c l}
+    (ht : SrcTAt Y fl false (.mk (.conv .lvalue e cf fe rp) ty c l)) (hc : ∀ k, ty.ty ≠ .composite k)
+    (hv : e.ty.quals.volatile = true) : False := by
+  rcases ht with ht | ht | ht | ⟨_, _, _, _, _, _, _, k, he, hk, -⟩
+  · exact typed_not_volNode ht hv
+  · cases fl <;> simp [Typed.lvalue] at ht
+  · simp [Typed.callee] at ht
+  · simp only [Ast.Expr.mk.injEq] at he
+    exact hc k (he.2.1 ▸ hk)
+
+/-- The same for a volatile assignment. -/
+-- vol := false: generalised by c-2a-iii-2c
+theorem srcT_not_vassign {Y : Typed.Ctx} {fl : Bool} {lv rv : Ast.Expr} {ty c l}
+    (ht : SrcTAt Y fl false (.mk (.assign lv rv) ty c l)) (hv : lv.ty.quals.volatile = true) : False := by
+  rcases ht with ht | ht | ht | ⟨_, _, _, _, _, _, _, _, he, -⟩
+  · exact typed_not_volNode ht hv
+  · cases fl <;> simp [Typed.lvalue] at ht
+  · simp [Typed.callee] at ht
+  · simp at he
+
+/-- At `vol := false`, a typed node is no volatile head (`VolHead`): the
+one dismissal left of the volatile heads, in `exprCode_step`, which
+iii-2c-2 replaces by their simulation: a successful access
+(`Lc.Step.vol`, by `C.Step.vol` with the same event) and a failed one
+(`Lc.Step.volUB`, by C's `Step.volUB` or C going wrong). -/
+-- vol := false: generalised by c-2a-iii-2c
+theorem tr_not_volHead {Y : Typed.Ctx} {fl : Bool} {k : C.RExpr} {c : List St} (ht : TRAt Y fl false k)
+    (hv : VolHead k c) : False := by
+  obtain ⟨_, -, -, ⟨e, cf, fe, rp, ty, kid, rfl, hv, hc, -⟩ | ⟨lv, rv, ty, kl, kr, rfl, hv, -⟩⟩ := hv
+  · cases ht with
+    | op hst _ => obtain ⟨_, _, hst⟩ := hst; exact srcT_not_vload hst hc hv
+  · cases ht with
+    | op hst _ => obtain ⟨_, _, hst⟩ := hst; exact srcT_not_vassign hst hv
+
 /-! ### A step of an operand's code -/
 
 section
@@ -348,7 +404,7 @@ theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : Setti
     simp [cfg, hK₁]
   by_cases hcomb : CombinedHead h
   · exact hEnter hS hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
-  rcases ho.headOf with hho | ⟨ty, nm, fe, rfl, rfl⟩
+  rcases ho.headOf with hho | ⟨ty, nm, fe, rfl, rfl⟩ | hvh
   rotate_left
   · -- `__builtin_trap()`: the target traps, and C traps too, or silently
     -- goes wrong on conflicting accesses (`RStar.trap`; C17 6.5p2).
@@ -358,13 +414,18 @@ theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : Setti
     rcases RStar.trap (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs with hp | hb
     · exact .inl (.inr ⟨0, _, .inl hp, .inl .trapped⟩)
     · exact .inl (.inl hb)
+  · -- A volatile access: no typed node at `vol := false` (`tr_not_volHead`);
+    -- c-2a-iii-2c-2 replaces this by the simulation of both `Lc.Step.vol`
+    -- and `Lc.Step.volUB`.
+    -- vol := false: generalised by c-2a-iii-2c
+    exact (tr_not_volHead hth hvh).elim
   obtain ⟨s, rest, rfl, hsh⟩ := hho.cons
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a h m :=
     ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl,
       (hinv.volAcc.star hrs).ctx hK⟩
-  have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh)
+  have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
   rotate_left

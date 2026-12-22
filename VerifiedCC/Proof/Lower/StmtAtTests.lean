@@ -130,14 +130,36 @@ example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i dst f sig arg
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt true false ps (.ret v k a stk m)) (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
-    MatchedAt (exprMatchAt true us) ps us true E log (.ret v k a stk m) l t' :=
+    MatchedAt (exprMatchAt true us) ps us true false E log (.ret v k a stk m) l t' :=
   ret_step hS.units hS.novol hS.rets (exprMatch_resumesInt us) hms hinv h
+
+/-- A return's step at `vol := true`: `ret_step` from unit typing,
+invariant and result at the volatile flag, none of them from the
+setting's flags-off typing. -/
+example {ps us} [Profiles ps] (hU : Progress.UnitsAt true true (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt true ps)
+    {E log i v k a stk m K a' stk' m' l t'}
+    (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
+    (hinv : InvAt true true ps (.ret v k a stk m)) (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
+    MatchedAt (exprMatchAt true us) ps us true true E log (.ret v k a stk m) l t' :=
+  ret_step hU hV hR (exprMatch_resumesInt us) hms hinv h
+
+/-- The target's progress at `vol := true`: `rel_progress` from the
+return facts and code legality alone, with no setting (so no flags-off
+typing or lowering). -/
+example {ps us} [Profiles ps] (hR : RetsOKAt true ps)
+    (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt true ps us P a a' →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → (exprMatchAt true us).cur X e c k a m mL code B a' →
+      CodeOK a'.fn code B)
+    {E i t s} (h : RelAt (exprMatchAt true us) ps us true true E i t s) (hf : ¬ (Lc.lts us E).final t) :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
+      (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' :=
+  rel_progress hR hcode h hf
 
 /-- The environment's step at `true`, from the setting. -/
 -- vol := false: generalised by c-2a-iii-2c
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i stk m stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true false ps (.wait stk m))
-    (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true E log (.wait stk m) l t' :=
+    (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true false E log (.wait stk m) l t' :=
   wait_step hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) hms hinv h
 
 /-- The zero initialisations at `true`, from the setting alone. -/
