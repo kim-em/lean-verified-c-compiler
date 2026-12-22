@@ -92,6 +92,8 @@ def Instr.tag : Instr → String
   | .astore (t := t) .. => s!"astore {reprStr t}"
   | .armw (t := t) op .. => s!"armw {reprStr op} {reprStr t}"
   | .afence o => s!"afence {reprStr o}"
+  | .vaStart _ => "vaStart"
+  | .vaEnd _ => "vaEnd"
 
 def tags : Lc.Stmt → List String
   | .skip => []
@@ -2459,5 +2461,19 @@ def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × Li
 #guard extSigsVa "int pick(int, ...); int g(int a) { return pick(a); }" "pick" "g" =
   let s : Sig := { params := [.cint], ret := some .cint, fnParams := [false] }
   some ([s], [s], [(true, [])])
+
+/-! ### `va_start` and `va_end` (varargs-defs PR 1b-i)
+
+The lowering emits a `vaStart` and a `vaEnd` through the pointer `ap`
+decays to (`Red.vaStart`, `Red.vaEnd`), in order: the unchecked lowering
+(`bodyTagsAny`, `Lower.unit`) emits both, and until PR 1b-ii the source
+predicates refuse each builtin at its own site (`slice.expr`, twice), so
+`Compile.lower` rejects the fixture. -/
+
+def vaSrc : String :=
+  "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return n; }"
+
+#guard (bodyTagsAny vaSrc "f").filter (fun (t : String) => t == "vaStart" || t == "vaEnd") = ["vaStart", "vaEnd"]
+#guard rejections vaSrc = ["slice.expr", "slice.expr"]
 
 end VerifiedCC.IR.Lc.LowerTests
