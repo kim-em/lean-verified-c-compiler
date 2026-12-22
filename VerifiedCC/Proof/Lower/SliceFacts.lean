@@ -287,7 +287,7 @@ theorem defSlice {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.ma
   have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
   have hps := checkFunction_paramsAt hb (check_functionAt hc hd (by simp [hb]))
   have htf : Typed.func Target.x86_64_linux P d body fl = true := by
-    have := ht.funcs d hd; rw [hb] at this; exact this
+    have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   obtain ⟨hnb, hnames, hsz, hpsl⟩ := typedFunc_facts htf
   refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, Progress.func_funType htf, typedFunc_pmap htf⟩
   · obtain ⟨hloc, hinc, hfi⟩ := hps p hp
@@ -371,7 +371,7 @@ theorem defObjsPos {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨-, ht, -⟩ := lowerAt_ok hU
   have htf : Typed.func Target.x86_64_linux P d body fl = true := by
-    have := ht.funcs d hd; rw [hb] at this; exact this
+    have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   obtain ⟨-, -, hsz, -⟩ := typedFunc_facts htf
   intro v hv n hn
   have := hsz v hv
