@@ -818,12 +818,20 @@ How the statement carries these:
   to make. These units have them (`libc.so`'s weak definitions and
   aliases), and resolution chooses, at each call of an inline-only
   function, between its inline and its external definition (C17
-  6.7.4p7). The interface the load premise reads (`ifaceOf`: the foreign
-  functions the units call, the objects they use) depends on that
-  choice, so the resolution is chosen first, as the compiler's own
-  choice, and the load premise and the refinement are about it. For the
-  same reason the premise that Theorem 2 states as `(srcOf T units).WF`
-  is stated of every resolution. -/
+  6.7.4p7). That choice is the compiler's, so the resolution is chosen
+  first and the refinement is about it. The load premise and the
+  footprint read the interface of the units as written
+  (`ifaceOf T (dynUnits exe lib)`), not of the chosen resolution, so the
+  choice cannot make the load premise impossible; that the chosen
+  resolution's interface agrees with it is the proof's. The premise that
+  Theorem 2 states as `(srcOf T units).WF` is here that some admitted
+  resolution is well formed (the units as written are not: they define
+  `f` twice), and the chosen one must be too.
+* **Loading inside foreign code.** The run assumption, in plain words: no
+  foreign code loads an image at run time other than through a call of
+  `dlopen` that the units make. The environment's contracts cannot see a
+  load that foreign code starts on its own; the loader's documented job
+  in musl starts none after the handoff. -/
 
 /-- One image's inputs: its units with their options, the bases of their
 objects' sections (as `LinkedFrom`'s), and its foreign components. -/
@@ -852,7 +860,7 @@ nor a foreign component defines it; a foreign strong definition
 overrides; a foreign reference to a section bound `__start_n` or
 `__stop_n` asks for the bounds of `n`. -/
 def dynEnv (exe lib : DynImage) : C.LinkEnv where
-  undefined s := !(definedNames (dynUnits exe lib)).contains s &&
+  undefined s := !(dynUnits exe lib).any (fun u => C.definesExt u.2 s) &&
     !(exe.foreign ++ lib.foreign).any fun c => c.defs.any (·.name == s)
   overrides s := (exe.foreign ++ lib.foreign).any fun c => c.defs.any fun d => d.name == s && !d.weak
   bounds n := (exe.foreign ++ lib.foreign).any fun c =>
@@ -875,7 +883,9 @@ def BasesFit (objs : List Backend.X64.Object) (bases : List (List Nat)) : Prop :
 
 /-- **The joint link of compiled images.** Every unit of both images
 compiles by `compile`; the objects are placed at their images' bases;
-and the executable's objects, its foreign components, `libc.so`'s
+each image's own components bind each name once (`Link.imageOwnOK`) and
+no common request meets a definition in the other image
+(`Link.noCommonAcross`); and the executable's objects, its foreign components, `libc.so`'s
 objects and its foreign components, in that order, with each losing
 definition demoted (`Link.demoteLosers`), link as an executable
 (`Link.link`) into `P`, the process. -/
@@ -884,6 +894,10 @@ def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P 
     lib.units.mapM (fun u => compile u.1 u.2) = .ok objsL ∧
     BasesFit objsE exe.bases ∧ BasesFit objsL lib.bases ∧
     (∀ c ∈ exe.foreign ++ lib.foreign, c.foreign = true) ∧
+    Link.imageOwnOK (placedComps objsE exe.bases ++ exe.foreign) = true ∧
+    Link.imageOwnOK (placedComps objsL lib.bases ++ lib.foreign) = true ∧
+    Link.noCommonAcross (placedComps objsE exe.bases ++ exe.foreign)
+      (placedComps objsL lib.bases ++ lib.foreign) = true ∧
     Link.link (Link.demoteLosers (dynCompImage exe)
       (placedComps objsE exe.bases ++ exe.foreign ++ placedComps objsL lib.bases ++ lib.foreign)) envRet .exe = .ok P
 
@@ -907,16 +921,17 @@ def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (exe lib : DynImage) (envRet : Label) (P : Link.Linked),
     DynLinkedFrom compile exe lib envRet P →
     (srcOf T (dynUnits exe lib)).ImagesOK (dynImages exe lib) (dynEnv exe lib) →
-    (∀ s ∈ Link.preHandoffData, s ∉ definedNames exe.units ∧ ∀ c ∈ exe.foreign, ∀ d ∈ c.defs, d.name ≠ s) →
-    (∀ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' → L'.WF) →
-    ∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧
+    (∀ s ∈ Link.preHandoffData, (exe.units.any fun u => C.definesExt u.2 s) = false ∧
+      ∀ c ∈ exe.foreign, ∀ d ∈ c.defs, d.name ≠ s) →
+    (∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧ L'.WF) →
+    ∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧ L'.WF ∧
       ∀ (E : C.EnvSpec) (st : Link.Linked.Stack) (s₀ : MachineState),
         let R := resUnits (dynUnits exe lib) L'
         (∀ std log args V, ¬ (E.contract "dlopen").pre std log args V) →
         (∀ std log args V, (E.contract "dlsym").pre std log args V →
           args.head? = some (.ptr { addr := some 0, blocks := [] })) →
-        Open.LinkLoaded P st (ifaceOf T R) s₀ .exe →
-        (∀ x, Open.footprint P st (ifaceOf T R) x → E.imageArea x) →
+        Open.LinkLoaded P st (ifaceOf T (dynUnits exe lib)) s₀ .exe →
+        (∀ x, Open.footprint P st (ifaceOf T (dynUnits exe lib)) x → E.imageArea x) →
         ∃ c₀, ImageStart T R P s₀ c₀ ∧
           RefinesBy (abiRel T R P st) (Open.lts (Open.image P st (ifaceOf T R))) (Open.init s₀)
             (C.openLTS (srcOf T R) E) c₀
