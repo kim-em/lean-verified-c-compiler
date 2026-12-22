@@ -22,6 +22,13 @@ state of the derivation, so at `Done`, or waiting at the top level
 state (a breach, with an event); an infinite one stays for ever in a
 call of `putchar` (the environment idling), since a silent step at the
 top level does not exist and every step adds at most one event.
+
+In any world `W` (`outcome_of_reachAt`): the waiting states are at the
+top level (`TopAt`) or in a pending call of a function of `W.libc`
+(`CallW`, the trace ending inside that call, after its partial
+responses), and the derivation ends at `W`'s run (`DoneAt`); every
+behaviour then has the outcome `Common.Outcome W out`. The `putchar`
+form is its corollary.
 -/
 
 namespace TrackerTheorems.Top
