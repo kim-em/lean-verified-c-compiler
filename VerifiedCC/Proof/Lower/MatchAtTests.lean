@@ -97,6 +97,7 @@ theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblF
   slots := fun x s hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx
   ok := ⟨fun x _ s hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx,
     fun x s _ hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx⟩
+  va := rfl
 
 /-- `return 1.0;` typed at the flag. -/
 -- vol := false: generalised by c-2a-iii-2 M3

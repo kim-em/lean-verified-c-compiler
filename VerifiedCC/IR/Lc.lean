@@ -436,7 +436,7 @@ def _root_.VerifiedCC.IR.Callee.temps : Callee → List (Nat × Sty)
 /-- The slots an instruction names. -/
 def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .set _ e => e.slotRefs
-  | .load _ p _ _ | .ptrToInt _ p | .ptrTruth _ p => p.slotRefs
+  | .load _ p _ _ | .ptrToInt _ p | .ptrTruth _ p | .exposeFrags p _ => p.slotRefs
   | .store p v _ | .init p v _ => p.slotRefs ++ v.slotRefs
   | .ptrAdd _ p k _ _ => p.slotRefs ++ k.slotRefs
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ _ => p.slotRefs ++ q.slotRefs
@@ -451,6 +451,7 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .aload _ p _ _ _ => p.slotRefs
   | .astore p v _ _ | .armw _ _ p v _ _ _ => p.slotRefs ++ v.slotRefs
   | .afence _ => []
+  | .vaStart p | .vaEnd p => p.slotRefs
 
 /-- The temporaries an instruction reads or writes, with their types. -/
 def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
@@ -464,6 +465,7 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .intToPtr x e => (x.idx, .ptr) :: e.temps
   | .ptrTruth x p => (x.idx, .cint) :: p.temps
   | .copy d s _ _ => d.temps ++ s.temps
+  | .exposeFrags p _ => p.temps
   | .call dst f _ args => (dst.map fun d => (d.2.idx, d.1)).toList ++ f.temps ++ args.flatMap (·.2.temps)
   | .farith (f := f) x _ a b => (x.idx, .flt f) :: a.temps ++ b.temps
   | .fconv (f' := f') x a => (x.idx, .flt f') :: a.temps
@@ -475,6 +477,7 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .astore p v _ _ => p.temps ++ v.temps
   | .armw (t := t) _ x p v _ _ _ => (x.idx, t) :: p.temps ++ v.temps
   | .afence _ => []
+  | .vaStart p | .vaEnd p => p.temps
 
 /-- A call agrees with its signature: the arguments have the parameter
 types, the destination (if any) the result type. -/
