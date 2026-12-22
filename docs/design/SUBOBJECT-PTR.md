@@ -262,7 +262,7 @@ The three combinations the rules produce:
 |---|---|---|---|
 | `none` | `none` | the whole block, nothing designated | an integer round trip or one through integer-valued character bytes (section 3.6), the environment, `malloc`, a static or thread-local initialiser (R5), an array of zero-size elements (section 3.8) |
 | `some r` | `some d` | an enforced range `r` and a designation `d`; when `d` is not fresh, `r` is the range of the array or object `d` gives the bound by (`PtrSub.Coherent` below), and a fresh `d` (case (b) of section 3.2) keeps its base's range | the roots, member selection and decay through a bounded base, a bounded pointer's upward conversion along 6.7.2.1p15, p16, and an exact round trip, by its identity evidence (section 3.5) |
-| `none` | `some d` | widened, designation kept | a conversion to a character type or `void *` (R1), or to another type that is not along the designation (Q1), or upward from a widened pointer or through an array's element 0, and every case 2 conversion of a widened pointer (section 3.5); a member selection or decay through a widened base whose designation resolves (the resolved designation is kept: ledger 188 G a); a member selection through a whole base, or a member selection or decay through a widened base whose designation does not resolve, which makes a fresh root (an *unbounded* designation, `top = none`, section 3; ruling Q-K); the decay of a whole base with no designation is case (c)'s and stays in the first row |
+| `none` | `some d` | widened, designation kept | a conversion to a character type or `void *` (R1), or to another type that is not along the designation (Q1), or upward from a widened pointer or through an array's element 0, and every case 2 conversion of a widened pointer whose designation is present (section 3.5); a member selection or decay through a widened base whose designation resolves (the resolved designation is kept: ledger 188 G a); a member selection through a whole base, or a member selection or decay through a widened base whose designation does not resolve, which makes a fresh root (an *unbounded* designation, `top = none`, section 3; ruling Q-K); the decay of a whole base with no designation is case (c)'s and stays in the first row |
 
 The first two combinations have `ev = none`. A widened pointer has
 identity evidence only as the value of a conversion of a bounded object
@@ -1035,7 +1035,10 @@ separately. Both routes are in S2b's obligations and corpus list.
   undefined; through a widened base, item 1 gives the block's bound, so
   for `struct { int z[0]; int tail[2]; } s` at level 3, `*q` for `q`
   the round trip of `&s.z` through `unsigned char *` decays widened and
-  `+ 1` is formed (S2b pins both). An empty flexible array member
+  `+ 1` is formed (S2b pins both, and asserts right after the widened
+  decay the resolved `z` path, elements mode and the absent bound, since
+  `+ 1` would also succeed through case (c); the bounded empty-range
+  control and the intake refusal stay). An empty flexible array member
   resolves (it is an object, at its offset), and item 2 applies to it,
   before the fresh case. For a variably modified `T`, `R`
   matches only if its dimensions, as the designation's snapshot records
@@ -1165,7 +1168,7 @@ then formed, as today: more defined than the reading of 6.3.2.3p7 under
 which `q` is `&s` itself: a formation beyond a scalar member's one-past
 position, section 4.3's K1d, under c17-14 as widened by ledger 194. The bounded control is the same selections through `&s`:
 `&s.x` is bounded by `[0, 4)` and `s.a` by `[4, 12)`. S2a pins the
-metadata of a newly selected scalar and a newly decayed row through
+metadata of a newly selected scalar and a newly decayed member array through
 each base, and S2b pins the verdicts beside Q-K's block-level
 fixtures, with an initialised `int tail` appended to `struct S` and
 `a[0]` initialised too, so that the block-only rule reads initialised
@@ -1604,11 +1607,14 @@ while its value keeps it). `ev` carries that knowledge:
   block's size for the root), not matched as open. This is the one
   recording predicate: a fixed `[n]` treated as flexible-like is
   compared with `n`, as case 2 reads it, so at
-
   level 0 `(void *)&f.a` for `struct F { long n; int a[1]; } f`
   records for `int (*)[1]` whatever `a`'s modeled extent, and for
   `extern int a[];` defined `int a[3]`, `(void *)(int (*)[3])&a`
-  records and `(void *)(int (*)[2])&a` does not; S2b pins both. For `union U { struct F { long n; int
+  records and `(void *)(int (*)[2])&a` does not. S2b pins both on a
+  constructed C state and a constructed IR input, since the source link
+  excludes the route today (`Linked.WF.objTypes` rejects the used
+  unsized declaration and the slice refuses its address); those source
+  refusals are pinned separately. For `union U { struct F { long n; int
   a[]; } f; int raw[4]; } u`, whose `u.f.a` extent holds two `int`s,
   `(void *)p` for `int (*p)[1] = &u.f.a` records nothing and for `int
   (*p)[2] = &u.f.a` records, S2b asserting `ev` right after each
@@ -2237,10 +2243,10 @@ item 2, and the zero-size precedence).
 
   A record of the older format, or with the field missing or out of
   range, is refused, never defaulted (the manifest's documented default
-  aside). S2a pins the refusal of a mixed-profile link (units at levels
-  0 and 3, below) after replay, both from AST records and from
-  separately compiled objects, and the refusals of a missing field and
-  of level 4.
+  aside). S2a pins the link-time refusal of a mixed-profile link
+  (units at levels 0 and 3, *One declared view* below) after replay,
+  both from AST records and from separately compiled objects, and the
+  refusals of a missing field and of level 4.
 
   The copies must also agree, since two levels can give identical
   assembly and different bounds. Source replay (`AstRecord.checkSource`)
@@ -2252,14 +2258,30 @@ item 2, and the zero-size precedence).
 - **One declared view** *(ruling of 22 Dec on the round-53
   checkpoint)*. Every unit sees a composite's trailing arrays as its own
   declaration gives them, and intake refuses the programs in which two
-  such views could differ. This is a completeness limit (decision 72),
-  recorded in C-SEMANTICS:
-  - a linked program in which two declarations of a composite (one
-    `CompMatch` class across units) state a trailing array with
-    different lengths or flexibility (`[]` against `[n]`, `[0]` against
-    `[1]`), checked at the link where the units' tables meet;
+  such views could differ. This is a completeness limit (decision 72);
+  S2a records it in C-SEMANTICS with its checks, and the later lifts
+  keep their entries and tests:
+  - a linked program with a pair of complete declarations of
+    corresponding composites, in different units, that the link's
+    compatibility relation relates (the pairs `Linked.stepMap`
+    translates between, `CompMatch` and `arrayLenCompat` at each
+    member) and that state a trailing array with different lengths or
+    flexibility. The check is pairwise, over every such pair, not over
+    classes, since compatibility is not transitive here: `char a[]`
+    matches both `char a[1]` and `char a[2]`, which do not match each
+    other. It runs at the link where the units' tables meet. S2a pins a
+    same-layout `[]` against `[1]` pair (`struct F { long n; char tag;
+    char a[]; }` and `char a[1]`, both 16 bytes), which passes today's
+    compatibility check and fails the new one, beside the `[1]` against
+    `[2]` control, which today's `arrayLenCompat` already refuses;
   - a linked program whose units have different `flexArrays` levels,
-    checked with the profile copies above;
+    by a cross-unit equality check over the replayed units' levels at
+    the link (`Linked.WF.flexLevel`), whose single level the linked C
+    context and the IR's program input carry (section 7's simulation
+    assumes it). The per-unit copy checks above stay separate: S2a's
+    mixed-level fixture passes every per-unit check (A at level 0 with
+    matching AST and ELF records, B at level 3 with its own) before it
+    asserts the link refusal, beside the mismatched-copy fixtures;
   - an `objEnv` block whose composite has a `const` or `volatile` member
     (today's `memberOk` already refuses every such member; the refusal
     stays when the qualified-member lift lands, for `objEnv` tails).
@@ -2948,7 +2970,10 @@ Then, in this order:
    data[1]; } s` beside `unsigned char bytes[16]`, an element-anchored
    read of `g.s.data[0]` through a non-volatile lvalue is refused (N8)
    under both startup choices, beside the same read under an
-   unqualified `g`; S4 pins the pair.
+   unqualified `g`; S4 pins the pair as a regression control (3d's
+   `VolatileAt` fallback refuses it too) and asserts the translated
+   element path and its inherited `volatile` under both startup
+   choices.
 
    **Flexible tails, by case** *(sweep, round 33)*. A flexible tail's
    element witnesses (`famElem`, `trailElem`) count in case 1
@@ -2970,7 +2995,11 @@ Then, in this order:
    char raw[16]`, `((unsigned char *)&u.f)[10]` is anchored at `u.f`
    and refused (N8), while `((unsigned char *)u.f.a)[1]`, the same byte
    through a widened view whose designation names the array, is outside
-   its anchor and keeps 3d's result; S4 pins the two. Row 9 has a fresh-root control whose layout endpoint,
+   its anchor and keeps 3d's result; S4 pins the two with both
+   character pointers saved before the accesses (so 3d's syntactic
+   recovery of `u.f` cannot supply the verdict), the unqualified `raw`
+   alternative kept, asserting that 3d accepts both saved-pointer
+   accesses and S4 refuses only the one anchored at `u.f`. Row 9 has a fresh-root control whose layout endpoint,
    inherited bound and block end are at three different offsets: a byte
    between the first two reaches case 2, and one between the last two
    fails the range check. S4 pins every row (struct `F` as above,
@@ -3266,18 +3295,20 @@ What the IR needs (section 7 gives the proofs):
        reads the snapshot the allocation recorded, not the current
        operand.
 
-     S2a pins the incomplete extern root at C level: an array declared
-     `extern int a[];` in the accessing unit and completed as `int a[3]`
-     in another unit (6.2.7p3, 6.7.6.2p6), decayed in the accessing
-     unit, asserting the bound, the path of `a[2]` and no designated
-     object at one past. The lowering needs `objSize` for each
-     used global and refuses the incomplete declaration today, so the IR
-     and flat parts use constructed linked inputs, and a separate test
-     keeps the existing lowering refusal; lowering the route is not part
-     of this design.
+     S2a pins the incomplete extern root on a constructed C state: an
+     array declared `extern int a[];` in the accessing unit and
+     completed as `int a[3]` in another unit (6.2.7p3, 6.7.6.2p6),
+     decayed in the accessing unit, asserting the bound, the path of
+     `a[2]` and no designated object at one past. The source link
+     excludes the route today (`Linked.WF.objTypes` rejects the used
+     unsized declaration, the slice refuses its address, and the
+     lowering needs `objSize` for each used global), so the C, IR and
+     flat parts use constructed linked inputs, and separate tests keep
+     those source refusals; lifting them is not part of this design.
 
    `Func.tables` (3b) supplies the tables, and the program supplies the
-   unit correspondence of section 3.2 and each unit's `flexArrays`.
+   unit correspondence of section 3.2 and its one checked `flexArrays`
+   level (section 3.8).
 2. The IR's block semantics uses the same `Mem.PtrAdd` and `Mem.Resolve`
    as C, so S2b's bounds hold in the IR from S2b on. S2b repairs the IR's
    proofs in the same PR. There is no separate IR enforcement PR.
@@ -3601,8 +3632,10 @@ Each PR that adds new undefined behaviour runs the corpus gate of section
 | S4 | the qualifier checks by designation (N7, N8), as a conjunct beside 3c's and 3d's unchanged checks (ruling Q-C; the `namedObj` family's deletion is #1078); the IR's per-access obligations for case 1's added refusals only | ~100 added | ~800 | M-L |
 
 **The intake lifts** are not part of this design *(coordinator ruling at
-the round-6 pause)*. `PtrSub` leaves the intake unchanged: every
-refusal of section 1 stays in place. The routes the intake already
+the round-6 pause)*. Every refusal of section 1 stays in place, and
+`PtrSub` lifts none; S2a adds only the checks of section 3.8's *One
+declared view* (ruling of 22 Dec), so the statement of the round-6
+pause that the intake is unchanged is historical. The routes the intake already
 admits keep their semantics' changes as sections 4.1 and 4.2 list them:
 pointers from foreign code (#885's remaining run-time-row entry, #1061) and the forms the
 refusals do not match (D1 to D3, D5). Lifting the refusals, with the invariant lemma that an
@@ -3649,7 +3682,7 @@ pre-read) pass to the PR that lowers each route. The index:
 | a prototyped call through a pointer produced from a K&R definition in its defining unit, `int (*fp)(char *) = f; fp(&c[0])` | section 3, *The context of a rule* | `slice.type` (the decay) and `slice.conv` (kr1.c) |
 | a call through an unprototyped function pointer type, `int (*fp)() = f; fp(&c[0])`, in the defining unit or a separate caller (the two-unit prototyped route is admitted and pinned end to end) | section 3, *The context of a rule* | `slice.type` and `checkUnprotoCall`'s `slice.call` (kr2.c, kr3.c) |
 | a bounded character pointer passed unconverted to a K&R `void *` parameter, and an old-style `_Atomic(char *)` parameter | section 3 | `unprotoCallOk` |
-| the incomplete `extern int a[]` root completed in another unit | section 6 | the lowering's `objSize` refusal |
+| the incomplete `extern int a[]` root completed in another unit, and its open-root evidence fixtures | sections 3.5, 6 | `Linked.WF.objTypes`, the slice's refusal of the address, and the lowering's `objSize` refusal; the C verdicts on constructed states and constructed IR |
 | the padded sole-member `_Alignas(8) char a[1]` foreign object | section 2.2 | the composite-member alignment check (`compOk`) |
 | the character round trips `(unsigned char *)(union U *)&u.c` against `u.i` and `u.f`, and their saved-ancestor and zero-offset controls | section 5.1 | `slice.union-addr` |
 | `va_arg`, compare-exchange, `memberVal` and asm decodes | section 3.6 | no lowering (`.asm`, no `Instr` for the others); operation-level IR pins with the lowering PRs |
@@ -3664,7 +3697,7 @@ pre-read) pass to the PR that lowers each route. The index:
 | the value-producing GNU statement expression `((int *)({ (void *)&s.x; }))[1]` | section 3.5 | `slice.expr`; the C verdict (widened) only, as there is no IR operation for it |
 | K4a's standalone formations `(void)(u.in.f.a + 1)` and `(void)(u.in.f.a + 3)`, at the default level and at level 3 | section 4.3, K4a | `slice.union-addr` (the decay under `.ptrAdd`); the C and constructed-IR arithmetic verdicts pinned separately |
 | the explicit cast-and-add on `__builtin_memcpy`'s result, `(int *)__builtin_memcpy(&s.a[1], &src, sizeof src) + 2` | section 3.7 | an IntakeTests guard for that spelling, beside `memcpy_value_discarded`; the C and constructed-IR verdicts |
-| a linked program whose declarations of a composite's trailing array differ in length or flexibility (`[]` against `[1]`), and one whose units have different `flexArrays` levels | section 3.8, *One declared view* | the link-time declared-view check and the profile-copy check (new, S2a), beside today's `compShallowOk` for ISO `[]`; the agreeing two-unit control is admitted |
+| a linked program whose declarations of a composite's trailing array differ in length or flexibility (`[]` against `[1]`), and one whose units have different `flexArrays` levels | section 3.8, *One declared view* | the link-time pairwise declared-view check and the link-time level equality check, `Linked.WF.flexLevel` (new, S2a), beside today's `compShallowOk` for ISO `[]`; the agreeing two-unit control is admitted |
 | D1, D2, D3, D5 and D7 | section 4.2 | `slice.union-addr`, `slice.union-unseq` |
 | an `objEnv` block whose composite has a `const` or `volatile` member | section 3.8, *One declared view* | `memberOk` (today), kept for `objEnv` composites by the qualified-member lift; the unqualified foreign tail (`extern client_state_t cl`-shaped) is admitted |
 
@@ -4245,8 +4278,10 @@ Ruled at the round-20 checkpoint:
   and `objEnv` composites with qualified members. It replaces the
   per-step `Des.flex` records, the selection-against-definition split
   of the ruling on #1254 (option b) and the `objEnv` per-element
-  witness drop, and it is recorded in C-SEMANTICS as a completeness
-  limit with its obligation on the ISO `[]` and qualified-member lifts.
+  witness drop. C-SEMANTICS records it as a completeness limit with its
+  obligation on the ISO `[]` and qualified-member lifts (#1288); S2a
+  records the checks it adds, and the later lifts keep their entries
+  and tests.
 
 Ledger 188, block G, option a (Kim, 2026-12-21):
 
@@ -4287,7 +4322,9 @@ Items 3 and 4 amend this design. Where they conflict, they supersede:
   designation left a stale volatile anchor for S4);
 - the bounds of fresh roots: a fresh root's member selections and decays
   (case (b) included) keep the base's bound (`Des.fresh`), except the
-  decay of an empty flexible member, which is sticky with no bound.
+  decay of an empty flexible member, which is sticky with no bound, and
+  the zero-size-element rule, which takes precedence and gives
+  `PtrSub.whole` (section 3.8: a bounded fresh view of `int a[2][0]`).
 
 Ruled at the round-36 checkpoint (narrowing (b)): identity evidence is
 recorded only by a conversion to a `void` pointer type, and kept only
@@ -4341,4 +4378,4 @@ operative there. Within a linked
 program the declarations agree, so the stop round's widening to a
 defining declaration's flexible member has no case left: the programs
 where it applied are refused at intake (section 8.2), a completeness
-limit recorded in C-SEMANTICS.
+limit (C-SEMANTICS, #1288; S2a records its checks).
