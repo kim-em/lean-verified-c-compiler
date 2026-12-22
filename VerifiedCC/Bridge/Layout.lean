@@ -123,6 +123,11 @@ structure FlatLayout where
   source in `Mx` included (`Mx.vexec`); the volatile access itself is
   not. -/
   vols : List (Nat × Nat)
+  /-- The extents the units do not give: each object every unit declares
+  as an array of unknown length (`T a[];`, a lowered declaration of size
+  0, which has no entry in `symsOf`), with the size of the object
+  symbol the link selects for it (`Target.Open.effObjs`, issue #1207). -/
+  ext : List (C.Sym × Nat) := []
 
 /-- The byte at `x` lies in one of the layout's volatile ranges
 (`FlatLayout.vols`). -/
@@ -150,6 +155,19 @@ theorem mem_unitSymSizes_global {u : Nat} {g : Cfg.Unit} {y : Lc.Global} (hy : y
 a symbol with external linkage included). -/
 def symsOf (gs : List Cfg.Unit) : List (C.Sym × Nat) :=
   gs.zipIdx.flatMap fun (g, u) => unitSymSizes u g
+
+/-- Every extent the layout knows: the units' symbols (`symsOf`) and the
+extents of the objects only the image sizes (`FlatLayout.ext`). -/
+def FlatLayout.syms (FL : FlatLayout) (gs : List Cfg.Unit) : List (C.Sym × Nat) :=
+  symsOf gs ++ FL.ext
+
+theorem FlatLayout.mem_syms_of {FL : FlatLayout} {gs : List Cfg.Unit} {s : C.Sym} {n : Nat}
+    (h : (s, n) ∈ symsOf gs) : (s, n) ∈ FL.syms gs := List.mem_append_left _ h
+
+/-- The bytes of the symbol `s`'s extent of the declaration size `n`, or
+of its layout extent (`FlatLayout.ext`): `x` is in one of them. -/
+def FlatLayout.covExt (FL : FlatLayout) (s : C.Sym) (n x : Nat) : Bool :=
+  Flat.covers (FL.symAddr s) n x || FL.ext.any fun (s', n') => s' == s && Flat.covers (FL.symAddr s) n' x
 
 /-- The function definitions of the units, with their unit. -/
 def funcsOf (gs : List Cfg.Unit) : List (Nat × Cfg.Func) :=
@@ -299,6 +317,8 @@ theorem FrameLayout.WF.slot8 {fl : FrameLayout} {f : Cfg.Func} (h : fl.WF f) :
   address is aligned (objects to their alignment), positive, not
   wrapping, outside the stack and the 16 bytes below it;
 * distinct symbols have disjoint ranges, and one symbol has one size;
+* these speak of every extent the layout knows (`FlatLayout.syms`: the
+  units' symbols, and the extents only the image gives, `FlatLayout.ext`);
 * every volatile byte (`FlatLayout.vols`) lies in a symbol's extent.
 
 The units' own facts that the layout relies on (slots of positive size,
@@ -313,13 +333,13 @@ structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
   /-- Every symbol the units reference (`Cfg.syms`: the startup memory's
   blocks, `C.unitSyms`) has an address. An unused declaration need not
   (C11 6.9p5: it needs no definition, so the link may not place it). -/
-  symAddr : ∀ s n, (s, n) ∈ symsOf gs → s ∈ IR.Cfg.syms gs → (FL.symAddr s).isSome
+  symAddr : ∀ s n, (s, n) ∈ FL.syms gs → s ∈ IR.Cfg.syms gs → (FL.symAddr s).isSome
   /-- A symbol with an address is placed positive, not wrapping, outside
   the stack and the 16 bytes below it. -/
-  sym : ∀ s n a, (s, n) ∈ symsOf gs → FL.symAddr s = some a → 0 < a ∧ a + n ≤ C.Mem.addrBound ∧
+  sym : ∀ s n a, (s, n) ∈ FL.syms gs → FL.symAddr s = some a → 0 < a ∧ a + n ≤ C.Mem.addrBound ∧
     (a + n + 16 ≤ FL.stackLo ∨ FL.top ≤ a)
-  oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
-  disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
+  oneSize : ∀ s n n', (s, n) ∈ FL.syms gs → (s, n') ∈ FL.syms gs → n = n'
+  disjoint : ∀ s n s' n' a a', (s, n) ∈ FL.syms gs → (s', n') ∈ FL.syms gs → s ≠ s' →
     FL.symAddr s = some a → FL.symAddr s' = some a' → ¬ Meets a n a' n'
   /-- Every volatile byte of the layout lies in the extent of a symbol of
   the units (so, by `sym`, outside the stack and the 16 bytes below it).
@@ -331,7 +351,7 @@ structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
   `EnvResp` accepts an allocation over mapped bytes of a symbol; the
   Bridge excludes them by a separate invariant of the environment
   (`ImageAreaOK`, maintained as `HeapInv`). -/
-  vols : ∀ x, FL.volB x = true → ∃ s n a, (s, n) ∈ symsOf gs ∧ FL.symAddr s = some a ∧ a ≤ x ∧ x < a + n
+  vols : ∀ x, FL.volB x = true → ∃ s n a, (s, n) ∈ FL.syms gs ∧ FL.symAddr s = some a ∧ a ≤ x ∧ x < a + n
 
 /-- No volatile byte of the layout is in the stack or the 16 bytes below it. -/
 theorem FlatLayout.WF.volB_stack {FL : FlatLayout} {gs : List Cfg.Unit} (hwf : FL.WF gs) {x : Nat}

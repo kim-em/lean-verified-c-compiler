@@ -73,11 +73,4 @@ theorem Linked.WF.used_sized_of_volatile {L : Linked} (hwf : L.WF) {s : Sym} (hs
       rw [ht, incElemSize_of he hn]; rfl
     rw [hwf.volSized s hs d hd hu hi] at hv; cases hv
 
-/-- A used declaration of an object no unit defines has a size
-(`Linked.WF.envSized`). -/
-theorem Linked.WF.used_sized_of_env {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms)
-    (hdefs : L.objDefs s = []) {d : Nat × GlobalVar} (hd : d ∈ L.objDecls s) (hu : L.DeclUsed d) :
-    ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n :=
-  Option.isSome_iff_exists.1 (hwf.envSized s hs hdefs d hd hu)
-
 end VerifiedCC.C
