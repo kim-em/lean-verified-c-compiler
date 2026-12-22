@@ -195,7 +195,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 subobject, and the target's store and any address calculation, still
 to run, follow
 (`StRAt.zero`); or the initialisation is undefined. -/
-theorem done_init {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
+theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
     {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}
     {n₁ : Nat} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat} {sts : List St} {n₃ : Nat} {k' : C.Cont}
     {L : List St} {B : Lc.Cont}

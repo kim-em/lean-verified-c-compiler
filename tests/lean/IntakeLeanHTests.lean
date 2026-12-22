@@ -72,6 +72,7 @@ def checkD72Arr (p : Program) (used : String → Bool) : Result :=
     match f.body with
     | some b => acc ++ d72Stmt p.composites (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok ++
+  p.functions.foldl (fun acc f => acc ++ checkRedeclShape f) ok ++
   checkTwins p used
 
 /-- `Slice.checkComps` over the arrays. -/

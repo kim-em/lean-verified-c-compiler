@@ -1334,7 +1334,7 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
     cases i with
     | op i => exact this.1.2.1 s hs
     | alloc _ | free _ => simp [instSlots] at hs
-    | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
+    | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
   · cases hb : b.term with
     | jump e =>
       rw [hb] at ht hs; simp only [TermEvery] at ht
@@ -1416,7 +1416,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
       cases i with
       | op i => simp only [instExtra, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩
       | alloc _ | free _ => rfl
-      | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
+      | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
     · have := (hb lb hlb).2.2
       cases hterm : lb.2.term with
       | branch c t f =>
@@ -1440,7 +1440,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
       cases i with
       | op i => exact this.2
       | alloc _ | free _ => rfl
-      | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
+      | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
     · have := (hb lb hlb).2.2
       cases hterm : lb.2.term with
       | ret v =>

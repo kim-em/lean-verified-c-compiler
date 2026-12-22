@@ -113,7 +113,7 @@ def tags : Lc.Stmt → List String
   | .goto l _ => [s!"goto {l}"]
   | .switch _ b => ["switch"] ++ tags b ++ ["end"]
   | .trap => ["trap"]
-  | .dynAlloc s _ => [s!"dynAlloc {s}"]
+  | .dynAlloc s _ _ => [s!"dynAlloc {s}"]
   | .dynFree ss => [s!"dynFree {ss}"]
   | .dynExit ss j => [s!"dynExit {ss}"] ++ tags j
   | .alloca .. => ["alloca"]

@@ -7,13 +7,20 @@ import LeanCFrontend.Frontend
 /-!
 # GNU `__alignof__` of an expression with a comma
 
-The pinned lean-c-frontend (`a467f1b8`) folds GNU `__alignof__` of an
-expression from the alignment the pointer it dereferences may have
-(lean-c-frontend#356, `Elab/Alignof.lean`, `ptrAlignAt`), and of a comma
-expression it reads the right operand only: with `long *p` and
-`int tick(void)`, `__alignof__(*(char *)(tick(), p))` folds to 8, where
-GCC 11 and 14 and the pin before (`9d5795b4`) give 1, the alignment of
-`char` (PR #978, review round 3). The value is a GNU extension's (the
+The lean-c-frontend folds GNU `__alignof__` of an expression from the
+alignment the pointer it dereferences may have (lean-c-frontend#356,
+`Elab/Alignof.lean`, `ptrAlignAt`). The earlier pin `a467f1b8` read only
+the right operand of a comma expression: with `long *p` and `int
+tick(void)`, `__alignof__(*(char *)(tick(), p))` folded to 8, where GCC
+11 and 14 and the pin before (`9d5795b4`) give 1, the alignment of
+`char` (PR #978, review round 3). The current pin `d4fe3bf7` looks at
+the left operand and gives 1 there, but takes a compound literal with a
+constant initialiser for an operand without side effects
+(`__alignof__(*(char *)((int){0}, p))` is 8, lean-c-frontend#542), and
+folds a compound assignment from its pointer without looking at its
+offset, so a comma with a side effect there is lost
+(`__alignof__(*(char *)(p += (i++, 0)))` is 8, lean-c-frontend#541);
+GCC 14 gives 1 for both (#1417). The value is a GNU extension's (the
 expression form of `__alignof__` is beyond C17 6.5.3.4p1), and the fold
 leaves an integer constant in the elaborated program, so the slice cannot
 see it.

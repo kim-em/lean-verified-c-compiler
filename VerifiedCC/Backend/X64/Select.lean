@@ -477,7 +477,7 @@ def termTemps : Cfg.Term → List (Nat × Sty)
 def instTemps : Cfg.Inst → List (Nat × Sty)
   | .op i => i.temps
   | .alloc _ | .free _ => []
-  | .dynAlloc _ n => n.temps
+  | .dynAlloc _ n dims => n.temps ++ dims.flatMap (·.temps)
   | .alloca x n => (x.idx, .ptr) :: n.temps
 
 /-- The temporaries a block mentions: its parameters, its instructions'
