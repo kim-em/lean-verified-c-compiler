@@ -64,8 +64,9 @@ theorem objPos_toAbiRet {L : C.Linked} {cs es} {m m' : C.Mem} {t v r} (h : C.ToA
 /-! ### Hypotheses -/
 
 /-- The C result type of every function the units lower lowers to its
-lowering's, at the flag `fl` (`RetTyRAt fl`; a fact of the first slice,
-which has no function returning a function pointer). It holds at either
+lowering's, at the flag `fl` (`RetTyRAt fl`, through `AbiTyRAt`, a
+pointer to a function included since fn-ptr F3b-i, its result marked
+as one by `Sig.fnRet`; a fact of the slice). It holds at either
 flag of every list of units (`retsOKAt`). -/
 def RetsOKAt (fl : Bool) (ps : List Program) : Prop :=
   ∀ (u : Nat) P d body fn, ps[u]? = some P →

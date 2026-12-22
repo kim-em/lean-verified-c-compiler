@@ -112,6 +112,16 @@ class Config:
     def runtime_srcs(self):
         return [RT_C] if self.runtime == "gen" else []
 
+    def link_libs(self):
+        """Libraries every link of a corpus program ends with: the math
+        library, a separate archive on glibc, which the hosted library's
+        <math.h> functions (C17 7.12) need. The reference, gcc -O0, folds a
+        call with a constant argument (c-testsuite's 00174.c: `sin(2)`)
+        and links without it; clang -O0, the init guard where gcc has no
+        -ftrivial-auto-var-init, and the compiler under test call `sin`,
+        and do not. The generated programs call no library function."""
+        return ["-lm"] if self.runtime == "none" else []
+
     def runtime_objs(self):
         """rt.c compiled once by gcc -O0 (it is never compiled by the
         compiler under test)."""
@@ -127,15 +137,17 @@ class Config:
         return [o]
 
     def lexical_allow(self):
-        """The lexical fallback checks the first slice: an opt-in feature
-        (fnptr) is generated but never allowed into it, though the real
-        intake admits local function pointers since fn-ptr F3a (not a
-        function-pointer parameter, which waits for F3b); the integer types (ints), the byte swaps and
-        bit counts (bits), __builtin_memcpy (memcpy), the qualifiers
-        const and restrict (const), void * (voidptr) and char and
-        unsigned char arrays initialised from string literals, with
-        sizeof of a literal (strinit), are in it."""
-        return tuple(f for f in ("ints", "bits", "memcpy", "const", "voidptr", "strinit") if f in self.features)
+        """The lexical fallback approximates the real check for the
+        generated forms (it is lexical: `int (*p)() = g;` passes its
+        fnptr allowance and fails intake, see the reducer guard below):
+        the integer types (ints), the byte swaps and bit counts (bits),
+        __builtin_memcpy (memcpy), the qualifiers const and restrict
+        (const), void * (voidptr), char and unsigned char arrays
+        initialised from string literals, with sizeof of a literal
+        (strinit), and function pointers, parameters included (fnptr,
+        since fn-ptr F3b-i), are in it."""
+        return tuple(f for f in ("ints", "bits", "memcpy", "const", "voidptr", "strinit", "fnptr")
+                     if f in self.features)
 
     def lexical_unreducible(self):
         """Why a case of this run cannot be reduced under the lexical
@@ -149,8 +161,11 @@ class Config:
         a +voidptr case is reduced under the real slice check only. So is
         a +strinit case: the strinit allowance admits its forms in
         contexts the intake refuses (see `check_slice.strinit_ok`; a
-        `sizeof LIT` call in an array bound, a declaration jumped over)."""
-        for f in ("voidptr", "strinit"):
+        `sizeof LIT` call in an array bound, a declaration jumped over).
+        So is a +fnptr case: the fnptr allowance admits an unprototyped
+        pointer type, `int (*p)() = g;`, which C17 allows (6.7.6.3p15)
+        and the intake refuses (`Slice.Ty.fn` is prototyped)."""
+        for f in ("voidptr", "strinit", "fnptr"):
             if self.slice_argv is None and f in self.features:
                 return f"a +{f} case is reduced only under the real slice check (lean-cc -fsyntax-only)"
         return None
@@ -754,7 +769,8 @@ def classify(src, cfg, work, want=None, oracle=None):
         if bad:
             return {"class": "cut-compile-fail", "why": "compiler under test: " + bad, **res}
         return {"class": "compile-only", **res}
-    st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [ref_o] + rt_objs + ["-o", ref_exe], timeout=120)
+    st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [ref_o] + rt_objs + cfg.link_libs() + ["-o", ref_exe],
+                             timeout=120)
     if st != 0:
         return {"class": "invalid", "why": "reference does not link: " + harness.decode(err)}
     ref = observe(ref_exe, cfg.timeout, merge=merge)
@@ -770,7 +786,8 @@ def classify(src, cfg, work, want=None, oracle=None):
     cut = cut_del = None
     if cut_compiled:
         cut_exe = os.path.join(work, "cut")
-        st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [cut_o] + rt_objs + ["-o", cut_exe], timeout=120)
+        st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [cut_o] + rt_objs + cfg.link_libs() + ["-o", cut_exe],
+                                 timeout=120)
         if st != 0:
             res["cut_link"] = {"status": st, "stderr": harness.decode(err)}
             if want not in (None, "cut-link-fail"):
@@ -785,7 +802,7 @@ def classify(src, cfg, work, want=None, oracle=None):
         if cfg.deliver:
             del_exe = os.path.join(work, "cut-delivered")
             st, _, err = harness.run(cfg.cut + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + [src] + rt_objs
-                                     + ["-o", del_exe], timeout=max(120, cfg.timeout))
+                                     + cfg.link_libs() + ["-o", del_exe], timeout=max(120, cfg.timeout))
             if st != 0 or not os.path.exists(del_exe):
                 res["cut_deliver"] = {"status": st, "stderr": harness.decode(err)}
             else:
@@ -831,7 +848,8 @@ def classify(src, cfg, work, want=None, oracle=None):
         for init in ("pattern", "zero"):
             exe = os.path.join(work, "init-" + init)
             st, _, err = harness.run(cfg.init_guard + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD
-                                     + [f"-ftrivial-auto-var-init={init}", "-w", src, "-o", exe], timeout=120)
+                                     + [f"-ftrivial-auto-var-init={init}", "-w", src] + cfg.link_libs() + ["-o", exe],
+                                     timeout=120)
             if st != 0:
                 return {"class": "invalid", "why": f"init guard ({init}) build fails: " + harness.decode(err), **res}
             pair = [observe(exe, cfg.timeout, merge=merge) for _ in range(2)]
@@ -853,7 +871,7 @@ def classify(src, cfg, work, want=None, oracle=None):
     for name, argv in ([] if uninit else cfg.sanitizers):
         exe = os.path.join(work, "san-" + name)
         st, _, err = harness.run(argv + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + ["-w", src]
-                                 + cfg.runtime_srcs() + ["-o", exe], timeout=180)
+                                 + cfg.runtime_srcs() + cfg.link_libs() + ["-o", exe], timeout=180)
         if st != 0:
             return {"class": "invalid", "why": f"{name} build fails: " + harness.decode(err)}
         o = observe(exe, cfg.timeout * 4, env=harness.sanitizer_env(), merge=merge)

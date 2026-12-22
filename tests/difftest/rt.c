@@ -14,10 +14,10 @@
        caches a global across an external call is caught;
      - dt_call_unit calls back into the unit through its named function
        dt_unit_cb (every generated unit defines it), so recursion can pass
-       through the environment without function pointers, which the
-       first slice excludes;
+       through the environment without function pointers (the default
+       features generate none);
      - dt_apply calls back into the unit through a function pointer (only
-       for the opt-in feature fnptr, outside the slice);
+       for the opt-in feature fnptr, in the slice since fn-ptr F3b-i);
      - dt_finish prints the checksum, and its result is the exit status.
    Only the first DT_PRINT_LIMIT values are printed, so that a long run
    does not produce megabytes of output; every value reaches the
