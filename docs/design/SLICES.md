@@ -437,7 +437,7 @@ expression, or on a path from its root through successive comma
 operands and casts to `void`, as in `(0, (void)(x = y));`, where
 a comma whose right operand is a structure assignment has the structure's type (6.5.17p2) and is refused by its type, `slice.type`, so `(0, x = y);` and `(void)(0, x = y);` are refused; with
 operands holding no store, call (whatever its body does), builtin (even
-a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a store in a dropped hint argument is lost, #358): `Slice.checkAggPlaced`,
+a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and one with a store in its hint is a statement expression, refused, #358): `Slice.checkAggPlaced`,
 so that no access is unsequenced with its whole store and no write with
 its whole read; other reads of its operands may be unsequenced with that
 read, as in C17 without conflict), of a
