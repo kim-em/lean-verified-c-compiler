@@ -63,8 +63,9 @@ def level (O : ObjType) (n : Nat) : Nat → List Item
 /-- **Completeness of the walk.** Every subobject is in the level of its
 path's length. -/
 theorem mem_level {O : ObjType} {n : Nat} {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals}
-    (h : Sub O n p o t q) : (o, t, q) ∈ level O n p.length := by
+    (h : Sub .empty O n p o t q) : (o, t, q) ∈ level O n p.length := by
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => simp [level]
   | @member p o c qc w q d i mb _ hd hm hbf ih =>
     simp only [List.length_append, List.length_singleton, level, List.mem_flatMap]
@@ -98,7 +99,7 @@ theorem level_nil {O : ObjType} {n D : Nat} (h : level O n D = []) : ∀ m, leve
 
 /-- Below an empty level, every subobject is in an earlier one. -/
 theorem sub_lt {O : ObjType} {n D : Nat} (hD : level O n D = []) {p : List SubobjectStep} {o : Nat}
-    {t : QualType} {q : Quals} (h : Sub O n p o t q) : p.length < D ∧ (o, t, q) ∈ level O n p.length := by
+    {t : QualType} {q : Quals} (h : Sub .empty O n p o t q) : p.length < D ∧ (o, t, q) ∈ level O n p.length := by
   have hm := mem_level h
   refine ⟨Nat.lt_of_not_le fun hc => ?_, hm⟩
   obtain ⟨m, hm'⟩ := Nat.exists_eq_add_of_le hc
@@ -159,10 +160,10 @@ def allLeafB (P : Quals → Bool) (O : ObjType) (n j k D : Nat) : Bool :=
 
 /-- **Soundness of `allLeafB`.** -/
 theorem leaf_of_allLeafB {P : Quals → Bool} {O : ObjType} {n j k D : Nat} (h : allLeafB P O n j k D = true)
-    {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals} (hl : Leaf O n j k p o t q) : P q = true := by
+    {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals} (hl : Leaf .empty O n j k p o t q) : P q = true := by
   simp only [allLeafB, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨hD, hall⟩, htail⟩ := h
-  have chk : ∀ {p o t q}, Sub O n p o t q → leafOK P O j k (o, t, q) = true := fun hs =>
+  have chk : ∀ {p o t q}, Sub .empty O n p o t q → leafOK P O j k (o, t, q) = true := fun hs =>
     let ⟨hlt, hm⟩ := sub_lt hD hs
     hall _ hlt _ hm
   cases hl with
@@ -210,13 +211,13 @@ theorem leaf_of_allLeafB {P : Quals → Bool} {O : ObjType} {n j k D : Nat} (h :
 
 /-- A bit some leaf holds is volatile when every leaf holding it is, as
 checked. -/
-theorem volatileAt_of_allLeafB {O : ObjType} {n j k D : Nat} (hl : HasLeaf O n j k)
-    (h : allLeafB (·.volatile) O n j k D = true) : VolatileAt O n j k :=
+theorem volatileAt_of_allLeafB {O : ObjType} {n j k D : Nat} (hl : HasLeaf .empty O n j k)
+    (h : allLeafB (·.volatile) O n j k D = true) : VolatileAt .empty O n j k :=
   ⟨hl, fun _ _ _ _ hl' => leaf_of_allLeafB h hl'⟩
 
 /-- A bit no leaf of which is volatile, as checked, is not volatile. -/
 theorem not_volatileAt_of_allLeafB {O : ObjType} {n j k D : Nat}
-    (h : allLeafB (!·.volatile) O n j k D = true) : ¬ VolatileAt O n j k := by
+    (h : allLeafB (!·.volatile) O n j k D = true) : ¬ VolatileAt .empty O n j k := by
   rintro ⟨⟨p, o, t, q, hl⟩, hall⟩
   have h1 := leaf_of_allLeafB h hl
   rw [hall p o t q hl] at h1
@@ -224,7 +225,7 @@ theorem not_volatileAt_of_allLeafB {O : ObjType} {n j k D : Nat}
 
 /-- A bit held by a leaf that is not volatile is not volatile. -/
 theorem not_volatileAt_of_leaf {O : ObjType} {n j k : Nat} {p : List SubobjectStep} {o : Nat} {t : QualType}
-    {q : Quals} (hl : Leaf O n j k p o t q) (hq : q.volatile = false) : ¬ VolatileAt O n j k := by
+    {q : Quals} (hl : Leaf .empty O n j k p o t q) (hq : q.volatile = false) : ¬ VolatileAt .empty O n j k := by
   rintro ⟨-, hall⟩
   rw [hall p o t q hl] at hq
   cases hq
@@ -264,12 +265,12 @@ def plevel (O : ObjType) : Nat → List PItem
 
 /-- **Soundness of the walk.** -/
 theorem sub_of_plevel {O : ObjType} {n : Nat} :
-    ∀ {d : Nat} {it : PItem}, it ∈ plevel O d → Sub O n it.1 it.2.1 it.2.2.1 it.2.2.2
+    ∀ {d : Nat} {it : PItem}, it ∈ plevel O d → Sub .empty O n it.1 it.2.1 it.2.2.1 it.2.2.2
   | 0, it, h => by simp only [plevel, List.mem_singleton] at h; subst h; exact Sub.self
   | d + 1, it, h => by
     simp only [plevel, List.mem_flatMap] at h
     obtain ⟨⟨p, o, ⟨ty, qt, w⟩, q⟩, hpar, hit⟩ := h
-    have hs : Sub O n p o (.mk ty qt w) q := sub_of_plevel hpar
+    have hs : Sub .empty O n p o (.mk ty qt w) q := sub_of_plevel hpar
     cases ty with
     | composite c =>
       simp only [pchildren] at hit
@@ -319,10 +320,10 @@ def exLeafB (P : Quals → Bool) (O : ObjType) (j k D : Nat) : Bool :=
   (List.range (D + 1)).any fun d => (plevel O d).any (scalarLeafAt P O j k)
 
 theorem leaf_of_exLeafB {P : Quals → Bool} {O : ObjType} {n j k D : Nat} (h : exLeafB P O j k D = true) :
-    ∃ p o t q, Leaf O n j k p o t q ∧ P q = true := by
+    ∃ p o t q, Leaf .empty O n j k p o t q ∧ P q = true := by
   simp only [exLeafB, List.any_eq_true, List.mem_range] at h
   obtain ⟨d, -, ⟨p, o, t, q⟩, hm, hl⟩ := h
-  have hs : Sub O n p o t q := sub_of_plevel hm
+  have hs : Sub .empty O n p o t q := sub_of_plevel hm
   simp only [scalarLeafAt, Bool.and_eq_true] at hl
   obtain ⟨⟨hsc, hsz⟩, hP⟩ := hl
   split at hsz
@@ -395,7 +396,7 @@ theorem _root_.VerifiedCC.C.Block.not_volatileAt_of_noVolAtB {blk : Block} {j k 
 
 /-- A leaf is of one of a byte's 8 bits. -/
 theorem leaf_k_lt {O : ObjType} {n j k : Nat} {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals}
-    (h : Leaf O n j k p o t q) : k < 8 := by
+    (h : Leaf .empty O n j k p o t q) : k < 8 := by
   cases h <;> assumption
 
 /-- No bit past a byte's 8 is volatile. -/
@@ -514,11 +515,12 @@ private theorem member_of_noVolIn {cs : Array Composite} {f c : Nat} {d : Compos
     have := h mb (Array.mem_toList_iff.2 (Array.mem_of_getElem? hm))
     exact ⟨this.1, f, this.2⟩
 
-private theorem sub_volFree {O : ObjType} (hO : volFreeO O = true) {n p o t q} (h : Sub O n p o t q) :
+private theorem sub_volFree {O : ObjType} (hO : volFreeO O = true) {n p o t q} (h : Sub .empty O n p o t q) :
     noVolDeep t = true ∧ q.volatile = false ∧ ∃ f, noVolIn O.comps f (QualType.compOf t) = true := by
   simp only [volFreeO, Bool.and_eq_true] at hO
   obtain ⟨ht, hc⟩ := hO
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact ⟨ht, quals_of_noVolDeep ht, _, hc⟩
   | member _ hd hm _ ih =>
     obtain ⟨-, hq, f, hf⟩ := ih
@@ -532,7 +534,7 @@ private theorem sub_volFree {O : ObjType} (hO : volFreeO O = true) {n p o t q} (
     simp only [Quals.union, quals_of_noVolDeep he.2, hq, Bool.or_self]
 
 /-- No bit of an object of a `volFreeO` type is volatile. -/
-theorem not_volatileAt_of_volFree {O : ObjType} (hO : volFreeO O = true) (n j k : Nat) : ¬ VolatileAt O n j k := by
+theorem not_volatileAt_of_volFree {O : ObjType} (hO : volFreeO O = true) (n j k : Nat) : ¬ VolatileAt .empty O n j k := by
   rintro ⟨⟨p, o, t, q, hl⟩, hall⟩
   have hq := hall p o t q hl
   have hq' : q.volatile = false := by
@@ -589,7 +591,7 @@ def allSubB (P : Item → Bool) (O : ObjType) (n D : Nat) : Bool :=
   (level O n D).isEmpty && (List.range D).all fun d => (level O n d).all P
 
 theorem sub_of_allSubB {P : Item → Bool} {O : ObjType} {n D : Nat} (h : allSubB P O n D = true)
-    {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals} (hs : Sub O n p o t q) : P (o, t, q) = true := by
+    {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals} (hs : Sub .empty O n p o t q) : P (o, t, q) = true := by
   simp only [allSubB, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true, List.mem_range] at h
   obtain ⟨hD, hall⟩ := h
   obtain ⟨hlt, hm⟩ := sub_lt hD hs
@@ -601,7 +603,7 @@ def exSubB (P : Item → Bool) (O : ObjType) (D : Nat) : Bool :=
   (List.range D).any fun d => (plevel O d).any fun it => P it.2
 
 theorem sub_of_exSubB {P : Item → Bool} {O : ObjType} {D : Nat} (n : Nat) (h : exSubB P O D = true) :
-    ∃ p o t q, Sub O n p o t q ∧ P (o, t, q) = true := by
+    ∃ p o t q, Sub .empty O n p o t q ∧ P (o, t, q) = true := by
   simp only [exSubB, List.any_eq_true, List.mem_range] at h
   obtain ⟨d, -, it, hit, hp⟩ := h
   exact ⟨_, _, _, _, sub_of_plevel hit, hp⟩
@@ -651,7 +653,7 @@ private theorem aggAtB_of {O : ObjType} {off n o : Nat} {t : QualType} {q : Qual
 
 /-- An exact candidate, as the walk finds it. -/
 theorem exact_of_exSubB {O : ObjType} {sz off n D : Nat} {v : Bool} (h : exSubB (aggAtVB O off n v) O D = true) :
-    ∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n ∧ q.volatile = v := by
+    ∃ p q t' c, Sub .empty O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n ∧ q.volatile = v := by
   obtain ⟨p, o, ⟨ty, qt, w⟩, q, hs, he⟩ := sub_of_exSubB sz h
   simp only [aggAtVB, aggAtB, Bool.and_eq_true, beq_iff_eq, Option.isSome_iff_exists] at he
   obtain ⟨⟨⟨rfl, c, hc⟩, hsz⟩, hv⟩ := he
@@ -667,8 +669,8 @@ theorem exact_of_exSubB {O : ObjType} {sz off n D : Nat} {v : Bool} (h : exSubB 
 and every one volatile. -/
 theorem aggExact {O : ObjType} {sz off n : Nat} (D : Nat) (hex : exSubB (aggAtVB O off n true) O D = true)
     (hall : allSubB (notAggAtOrVolB O off n) O sz D = true) :
-    (∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
-      ∀ p q t' c, Sub O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true := by
+    (∃ p q t' c, Sub .empty O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      ∀ p q t' c, Sub .empty O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true := by
   obtain ⟨p, q, t', c, hs, hc, hsz, -⟩ := exact_of_exSubB (sz := sz) hex
   refine ⟨⟨p, q, t', c, hs, hc, hsz⟩, fun p q t' c hs hc hsz => ?_⟩
   have h := sub_of_allSubB hall hs
@@ -676,7 +678,7 @@ theorem aggExact {O : ObjType} {sz off n : Nat} (D : Nat) (hex : exSubB (aggAtVB
 
 /-- No exact candidate, by the walk. -/
 theorem noAggAt {O : ObjType} {sz off n : Nat} (D : Nat) (h : allSubB (notAggAtB O off n) O sz D = true) :
-    ¬ ∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n := by
+    ¬ ∃ p q t' c, Sub .empty O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n := by
   rintro ⟨p, q, t', c, hs, hc, hsz⟩
   have h1 := sub_of_allSubB h hs
   simp [notAggAtB, aggAtB_of (q := q) hc hsz rfl] at h1
@@ -685,9 +687,9 @@ theorem noAggAt {O : ObjType} {sz off n : Nat} (D : Nat) (h : allSubB (notAggAtB
 a subobject containing the access, and every one volatile. -/
 theorem aggContain {O : ObjType} {sz off n : Nat} (D : Nat) (hno : allSubB (notAggAtB O off n) O sz D = true)
     (hex : exSubB (containsB O off n true) O D = true) (hall : allSubB (notContainsOrVolB O off n) O sz D = true) :
-    (¬ ∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
-      (∃ p o q t' s, Sub O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
-      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true := by
+    (¬ ∃ p q t' c, Sub .empty O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      (∃ p o q t' s, Sub .empty O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
+      ∀ p o q t' s, Sub .empty O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true := by
   refine ⟨noAggAt D hno, ?_, fun p o q t' s hs hsz h1 h2 => ?_⟩
   · obtain ⟨p, o, t', q, hs, he⟩ := sub_of_exSubB sz hex
     simp only [containsB] at he
@@ -703,11 +705,11 @@ theorem aggContain {O : ObjType} {sz off n : Nat} (D : Nat) (hno : allSubB (notA
 /-- A non-volatile exact candidate, by the walk: neither case of
 `Block.VolAggAt` holds. -/
 theorem notAggExact {O : ObjType} {sz off n : Nat} (D : Nat) (hex : exSubB (aggAtVB O off n false) O D = true) :
-    ¬ (((∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
-      ∀ p q t' c, Sub O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true) ∨
-    ((¬ ∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
-      (∃ p o q t' s, Sub O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
-      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true)) := by
+    ¬ (((∃ p q t' c, Sub .empty O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      ∀ p q t' c, Sub .empty O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true) ∨
+    ((¬ ∃ p q t' c, Sub .empty O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      (∃ p o q t' s, Sub .empty O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
+      ∀ p o q t' s, Sub .empty O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true)) := by
   obtain ⟨p, q, t', c, hs, hc, hsz, hv⟩ := exact_of_exSubB (sz := sz) hex
   rintro (⟨-, hall⟩ | ⟨hno, -⟩)
   · simp [hall p q t' c hs hc hsz] at hv
@@ -717,11 +719,11 @@ theorem notAggExact {O : ObjType} {sz off n : Nat} (D : Nat) (hex : exSubB (aggA
 access, by the walk: neither case of `Block.VolAggAt` holds. -/
 theorem notAggContain {O : ObjType} {sz off n : Nat} (D : Nat) (hno : allSubB (notAggAtB O off n) O sz D = true)
     (hex : exSubB (containsB O off n false) O D = true) :
-    ¬ (((∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
-      ∀ p q t' c, Sub O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true) ∨
-    ((¬ ∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
-      (∃ p o q t' s, Sub O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
-      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true)) := by
+    ¬ (((∃ p q t' c, Sub .empty O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      ∀ p q t' c, Sub .empty O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true) ∨
+    ((¬ ∃ p q t' c, Sub .empty O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      (∃ p o q t' s, Sub .empty O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
+      ∀ p o q t' s, Sub .empty O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true)) := by
   obtain ⟨p, o, t', q, hs, he⟩ := sub_of_exSubB sz hex
   simp only [containsB] at he
   split at he
@@ -736,11 +738,11 @@ theorem notAggContain {O : ObjType} {sz off n : Nat} (D : Nat) (hno : allSubB (n
 walk: neither case of `Block.VolAggAt` holds. -/
 theorem notAggNone {O : ObjType} {sz off n : Nat} (D : Nat) (hno : allSubB (notAggAtB O off n) O sz D = true)
     (hnc : allSubB (notContainsB O off n) O sz D = true) :
-    ¬ (((∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
-      ∀ p q t' c, Sub O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true) ∨
-    ((¬ ∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
-      (∃ p o q t' s, Sub O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
-      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true)) := by
+    ¬ (((∃ p q t' c, Sub .empty O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      ∀ p q t' c, Sub .empty O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true) ∨
+    ((¬ ∃ p q t' c, Sub .empty O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      (∃ p o q t' s, Sub .empty O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
+      ∀ p o q t' s, Sub .empty O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true)) := by
   rintro (⟨hex, -⟩ | ⟨-, ⟨p, o, q, t', s, hs, hsz, h1, h2⟩, -⟩)
   · exact noAggAt D hno hex
   · have h := sub_of_allSubB hnc hs

@@ -390,6 +390,20 @@ records the pick for `i`'s class: under its representative `Mem.ambRep i`,
 read by `Mem.choiceOf`, so identifiers that `Mem.link` joined pick
 alike).
 
+A block or ambiguous pointer also carries the subobject part of its
+provenance (`PtrSub`, `C/Ptr.lean`: a bound, a designation and identity
+evidence; docs/design/SUBOBJECT-PTR.md, section 2.2), and
+`C/PtrSub.lean` defines the functions that compute it at a root, a
+member selection, an array decay, a bit-field designator, a complex
+part, a pointer conversion and a typed reload (section 3). No rule
+calls them yet (the first part of slice S2a): every pointer the
+semantics makes has `PtrSub.whole`, no rule reads a `PtrSub`, and no
+program's semantics changes. The layout relations `Sub` and `Leaf`
+(`Layout.lean`) take a policy of flexible-like trailing arrays
+(`FlexPolicy`, with `Sub.trailElem`; section 3.8); every rule passes
+`FlexPolicy.empty`, under which they have exactly the witnesses they
+had before (`Proof.CStep.sub_empty_iff`, `leaf_empty_iff`).
+
 Generalisations of the spike, each needed by C:
 
 * **Per-block alignment** (`Block.align`). The spike aligned every block

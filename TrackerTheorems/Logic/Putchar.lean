@@ -123,7 +123,7 @@ theorem toAbiList_ints {T : Target} {cs : Array Composite} {es : Array EnumInfo}
 environment, called with integer arguments of integer types. -/
 def CallsExternal (m : Mem) (r : RExpr) : Prop :=
   ∀ fn args fty gen ty kids x e' p vs fps b blk, Plug r (.op (.call fn args fty gen) ty kids) x e' →
-    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 .whole → m.blocks b = some blk →
+    valsOf kids = some (.ptr p :: vs, fps) → (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk →
     (∃ sym, blk.kind = .function none sym) ∧ (∀ v ∈ vs, ∃ x, v = .int x) ∧
       ∀ tv ∈ (args.toList.map (·.ty.ty)).zip vs, (∃ ik, tv.1 = .int ik) ∧ ∃ x, tv.2 = .int x
 
@@ -140,16 +140,16 @@ theorem callStep_external {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
       l = some (.extCall sym abis sp) ∧ s = .wait (.pending sym abis [] fty.ret e' c k a :: stk) (m.bindExt sym h t knr).pushView := by
   cases hs with
   | internal hp hv _ hn hb _ hk =>
-    obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'
   | internalVol hp hv _ hn hb _ hk =>
-    obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'
   | internalVa hp hv _ hn hb _ hk =>
-    obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'
   | external hp hv _ hn hb _ _ _ _ _ _ hta _ hcl' =>
-    obtain ⟨-, hvs, hints⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    obtain ⟨-, hvs, hints⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     have e₁ := toAbiList_ints hints hta; subst e₁
     have e₂ := exposeClosure_ints hvs hcl hcl'; subst e₂
     exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, hta, rfl, rfl⟩

@@ -129,7 +129,7 @@ def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → ∀ j k, �
 object of any size; storage with no declared type, or with one not
 available, has none (`Block.VolatileAt`). -/
 def NoVolTy : C.DeclTy → Prop
-  | .declared O => ∀ n j k, ¬ C.VolatileAt O n j k
+  | .declared O => ∀ n j k, ¬ C.VolatileAt .empty O n j k
   | .untyped | .unknown => True
 
 /-- A block of a declared type with no volatile bit has none. -/
@@ -488,7 +488,7 @@ def instrSem : Cfg.InstrSem where
 pointer to the start of a live function block (C11 6.5.2.2p1,
 6.3.2.3p8), as the C semantics' `CallStep` requires. -/
 def CalleeBlock (m : Mem) (v : Val) (b : BlockId) (kind : BlockKind) : Prop :=
-  ∃ p blk, v = .ptr p ∧ m.norm p = .blk b 0 .whole ∧ m.blocks b = some blk ∧ blk.alive ∧ blk.kind = kind
+  ∃ p blk, v = .ptr p ∧ (∃ s, m.norm p = .blk b 0 s) ∧ m.blocks b = some blk ∧ blk.alive ∧ blk.kind = kind
 
 /-- The current instances of a function's slots. -/
 abbrev Slots := SlotId → Option BlockId

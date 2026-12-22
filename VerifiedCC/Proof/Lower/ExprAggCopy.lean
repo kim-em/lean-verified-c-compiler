@@ -96,12 +96,12 @@ theorem resolve_commit {m : C.Mem} {q p : C.Ptr} {n al : Nat} {b : C.BlockId} {o
   have hal : (m.commit q true).aliveB = m.aliveB := by funext x; simp only [C.Mem.aliveB, hb]
   have hsz : (m.commit q true).blockSize = m.blockSize := by funext x; simp only [C.Mem.blockSize, hb]
   cases p with
-  | amb b₁ b₂ i =>
+  | amb b₁ b₂ i s =>
     rcases choiceOf_commit m q i with h | ⟨h0, h1⟩
-    · have : (m.commit q true).norm (.amb b₁ b₂ i .whole) = m.norm (.amb b₁ b₂ i .whole) := by
+    · have : (m.commit q true).norm (.amb b₁ b₂ i s) = m.norm (.amb b₁ b₂ i s) := by
         simp only [C.Mem.norm, h, hal, hsz]
       rw [this]; exact resolve_congr hb ha
-    · have : (m.commit q true).norm (.amb b₁ b₂ i .whole) = .blk b₂ 0 .whole := by simp only [C.Mem.norm, h1]
+    · have : (m.commit q true).norm (.amb b₁ b₂ i s) = .blk b₂ 0 s := by simp only [C.Mem.norm, h1]
       rw [this, resolve_congr hb ha]
       simp only [C.Mem.norm, h0]
       by_cases h2 : m.aliveB b₂ = true

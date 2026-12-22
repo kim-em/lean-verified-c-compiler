@@ -387,9 +387,10 @@ flat machine resolves. -/
 theorem callee_sym (hwf : FL.WF gs) {f : FMem} (hI : MemInv ta m f) (hsr : SymRel gs FL ta m) {ca : Cfg.Act}
     {fa : FAct} (ha : ActRel FL ta m ca fa) (hfun : FunInv (genvOf gs) gs FL ta m) {g : Callee} {p : Ptr}
     {b : BlockId} {blk : C.Block} {uo : Option Nat} {x : String}
-    (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p)) (hn : m.norm p = .blk b 0 .whole)
+    (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p)) (hn : ∃ s, m.norm p = .blk b 0 s)
     (hb : m.blocks b = some blk) (hk : blk.kind = .function uo x) :
     ∃ s, resolveCallee gs FL fa g = some s ∧ FunKindOK gs s uo x := by
+  obtain ⟨_, hn⟩ := hn
   obtain ⟨-, -, s, hg, hta, hfs, hok⟩ := hfun b blk uo x hb hk
   refine ⟨s, ?_, hok⟩
   cases g with

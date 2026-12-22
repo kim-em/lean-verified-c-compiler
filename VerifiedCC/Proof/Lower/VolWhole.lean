@@ -119,8 +119,9 @@ theorem hasVolatile_of_compat {R : Nat → Nat → Bool} {E : EnumCmp} {a b : Qu
 
 /-- A subobject's own `volatile` is among its inherited qualifiers. -/
 theorem sub_quals_volatile {O : ObjType} {n : Nat} {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals}
-    (h : Sub O n p o t q) : t.quals.volatile = true → q.volatile = true := by
+    (h : Sub .empty O n p o t q) : t.quals.volatile = true → q.volatile = true := by
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact id
   | member => intro h; simp [Quals.union, h]
   | elem => intro h; simp [Quals.union, h]
@@ -131,9 +132,10 @@ theorem sub_quals_volatile {O : ObjType} {n : Nat} {p : List SubobjectStep} {o :
 subobject is volatile by its inherited qualifiers, or is an array of a
 type with a volatile part. -/
 theorem sub_volatile {O : ObjType} {n : Nat} (hv : hasVolatile O.type = true) {p : List SubobjectStep}
-    {o : Nat} {t : QualType} {q : Quals} (h : Sub O n p o t q) :
+    {o : Nat} {t : QualType} {q : Quals} (h : Sub .empty O n p o t q) :
     q.volatile = true ∨ ((∃ e l, t.ty = .array e l) ∧ hasVolatile t = true) := by
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self =>
     rcases ht : O.type with ⟨ty, qs, w⟩
     rw [ht] at hv
@@ -164,7 +166,7 @@ theorem sub_volatile {O : ObjType} {n : Nat} (hv : hasVolatile O.type = true) {p
 bytes (no reserved byte of a type of no bytes, `Leaf.tail`), is volatile. -/
 theorem leaf_volatile {O : ObjType} {n j k : Nat} (hv : hasVolatile O.type = true)
     (h0 : O.size O.type.ty ≠ some 0) {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals}
-    (h : Leaf O n j k p o t q) : q.volatile = true := by
+    (h : Leaf .empty O n j k p o t q) : q.volatile = true := by
   cases h with
   | scalar hs hnc hna =>
     rcases sub_volatile hv hs with h | ⟨⟨e, l, he⟩, -⟩
@@ -186,7 +188,7 @@ every leaf is volatile (`leaf_volatile`; the object has some bytes, so no
 reserved byte of a type of no bytes). -/
 theorem volatileAt_of_coversB {O : ObjType} {n j k : Nat} (hv : hasVolatile O.type = true)
     (hc : Compile.coversB O.target O.comps Compile.constCoverFuel O.type = true)
-    (hsz : objSize O.target O.comps O.type.ty = some n) (hj : j < n) (hk : k < 8) : VolatileAt O n j k := by
+    (hsz : objSize O.target O.comps O.type.ty = some n) (hj : j < n) (hk : k < 8) : VolatileAt .empty O n j k := by
   refine ⟨Proof.CStep.hasLeaf_of_coversB rfl rfl Compile.constCoverFuel hc Sub.self hsz j k (Nat.zero_le _)
     (by omega) hk, fun p o t q hl => leaf_volatile hv ?_ hl⟩
   have := Proof.CStep.typedSize_of_objSize (es := O.enums) _ hsz
@@ -280,11 +282,11 @@ is in an element, a scalar's (an integer, a pointer, an enumerated type)
 is its own leaf. -/
 theorem hasLeaf_of_compat_volScope {O : ObjType} {n : Nat} {R : Nat → Nat → Bool} {E : EnumCmp} :
     (f : Nat) → {a b : QualType} → Compile.volScopeB f a = true → tyCompatIn R E a.ty b.ty = true →
-      {p : List SubobjectStep} → {o : Nat} → {q : Quals} → Sub O n p o b q → {s : Nat} →
-      O.size b.ty = some s → ∀ j k, o ≤ j → j < o + s → k < 8 → HasLeaf O n j k
+      {p : List SubobjectStep} → {o : Nat} → {q : Quals} → Sub .empty O n p o b q → {s : Nat} →
+      O.size b.ty = some s → ∀ j k, o ≤ j → j < o + s → k < 8 → HasLeaf .empty O n j k
   | 0, _, _, h, _, _, _, _, _, _, _, _, _, _, _, _ => by simp [Compile.volScopeB] at h
   | f + 1, ⟨ta, qa, wa⟩, ⟨tb, qb, wb⟩, h, hc, p, o, q, hs, s, hsz, j, k, hoj, hjs, hk => by
-    have hscalar : (∀ c, tb ≠ .composite c) → (∀ e l, tb ≠ .array e l) → HasLeaf O n j k := fun hnc hna =>
+    have hscalar : (∀ c, tb ≠ .composite c) → (∀ e l, tb ≠ .array e l) → HasLeaf .empty O n j k := fun hnc hna =>
       ⟨_, _, _, _, Leaf.scalar hs hnc hna hsz hoj hjs hk⟩
     simp only [QualType.ty] at hc hsz
     cases ta with
@@ -339,7 +341,7 @@ section's note. -/
 theorem volatileAt_of_volScope {O : ObjType} {R : Nat → Nat → Bool} {E : EnumCmp} {a : QualType} {n j k : Nat}
     (ha : Compile.volScopeB Compile.constCoverFuel a = true) (hc : tyCompatIn R E a.ty O.type.ty = true)
     (hv : hasVolatile O.type = true) (hsz : O.size O.type.ty = some n) (hj : j < n) (hk : k < 8) :
-    VolatileAt O n j k :=
+    VolatileAt .empty O n j k :=
   ⟨hasLeaf_of_compat_volScope Compile.constCoverFuel ha hc Sub.self hsz j k (Nat.zero_le _) (by omega) hk,
     fun _ _ _ _ hl => leaf_volatile hv (by rw [hsz]; intro h; cases h; omega) hl⟩
 

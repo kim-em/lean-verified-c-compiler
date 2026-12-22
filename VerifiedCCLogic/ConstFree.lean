@@ -136,11 +136,12 @@ private theorem member_of_compNoConst {cs : Array Composite} {f c : Nat} {d : Co
 /-- Along a subobject of a `constFree` type: its type is not `const` at
 any array depth, its inherited qualifiers not `const`, and the
 composites it contains pass `compNoConst`. -/
-private theorem sub_constFree (hO : objConstFree O = true) {n p o t q} (h : Sub O n p o t q) :
+private theorem sub_constFree (hO : objConstFree O = true) {n p o t q} (h : Sub .empty O n p o t q) :
     qtNoConst t = true ∧ q.const = false ∧ ∃ f, compNoConst O.comps f (qtComp t) = true := by
   simp only [objConstFree, Bool.and_eq_true] at hO
   obtain ⟨ht, hc⟩ := hO
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact ⟨ht, qtNoConst_quals ht, _, hc⟩
   | member _ hd hm _ ih =>
     obtain ⟨-, hq, f, hf⟩ := ih
@@ -154,7 +155,7 @@ private theorem sub_constFree (hO : objConstFree O = true) {n p o t q} (h : Sub 
     simp only [Quals.union, qtNoConst_quals he.2, hq, Bool.or_self]
 
 /-- No bit of an object of a `constFree` type is `const`. -/
-theorem not_constAt_of_constFree (hO : objConstFree O = true) (n j k : Nat) : ¬ C.ConstAt O n j k := by
+theorem not_constAt_of_constFree (hO : objConstFree O = true) (n j k : Nat) : ¬ C.ConstAt .empty O n j k := by
   rintro ⟨⟨p, o, t, q, hl⟩, hall⟩
   have hq := hall p o t q hl
   have hq' : q.const = false := by

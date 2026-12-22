@@ -143,14 +143,14 @@ block, as an environment object's can be, says nothing past the block);
 never in storage with no declared type, nor where the type is unknown. -/
 def Block.ConstAt (blk : Block) (j k : Nat) : Prop :=
   match blk.ty with
-  | .declared O => j < blk.size ∧ C.ConstAt O blk.size j k
+  | .declared O => j < blk.size ∧ C.ConstAt .empty O blk.size j k
   | .untyped | .unknown => False
 
 /-- Bit `k` of byte `j` of the block is volatile (`C.VolatileAt` of its
 declared type), for a byte of the block; never without a declared type. -/
 def Block.VolatileAt (blk : Block) (j k : Nat) : Prop :=
   match blk.ty with
-  | .declared O => j < blk.size ∧ C.VolatileAt O blk.size j k
+  | .declared O => j < blk.size ∧ C.VolatileAt .empty O blk.size j k
   | .untyped | .unknown => False
 
 /-- Some bit `mask j` of a byte `j` in `[off, off + n)` of the block is
@@ -164,7 +164,7 @@ def Block.VolBits (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :
 declared type), for a byte of the block; never without a declared type. -/
 def Block.AtomicAt (blk : Block) (j : Nat) : Prop :=
   match blk.ty with
-  | .declared O => j < blk.size ∧ C.AtomicAt O blk.size j
+  | .declared O => j < blk.size ∧ C.AtomicAt .empty O blk.size j
   | .untyped | .unknown => False
 
 /-- Bit `k` of byte `j` of the block lies in the memory location
@@ -172,7 +172,7 @@ designated by `path` (`C.MemLoc` of its declared type), for a byte of
 the block; none is known without a declared type. -/
 def Block.MemLoc (blk : Block) (path : List LeanCFrontend.Ast.SubobjectStep) (j k : Nat) : Prop :=
   match blk.ty with
-  | .declared O => j < blk.size ∧ C.MemLoc O blk.size path j k
+  | .declared O => j < blk.size ∧ C.MemLoc .empty O blk.size path j k
   | .untyped | .unknown => False
 
 /-- The block is storage that may be written: an object of kind `object

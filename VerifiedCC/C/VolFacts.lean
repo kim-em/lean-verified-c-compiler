@@ -27,7 +27,7 @@ open LeanCFrontend LeanCFrontend.Ast
 /-- No object of type `t`, with the composite table `cs`, has a volatile
 bit (`VolatileAt`, at any size), whatever its target, unit and enumerated types. -/
 def TyNoVol (cs : Array Composite) (t : QualType) : Prop :=
-  ∀ T u es n j k, ¬ VolatileAt { target := T, unit := u, comps := cs, enums := es, type := t } n j k
+  ∀ T u es n j k, ¬ VolatileAt .empty { target := T, unit := u, comps := cs, enums := es, type := t } n j k
 
 namespace VolFree
 
@@ -57,7 +57,7 @@ include hG hv ht
 /-- Along a subobject of such a type (`noVolTy_nil`): its type has
 `hasVolatile = false`, its inherited qualifiers are not `volatile`, and
 its top-level structures and unions are in `G`. -/
-theorem sub_noVol {O : ObjType} (hO : O.comps = cs) (hOt : O.type = t) {n p o t' q} (h : Sub O n p o t' q) :
+theorem sub_noVol {O : ObjType} (hO : O.comps = cs) (hOt : O.type = t) {n p o t' q} (h : Sub .empty O n p o t' q) :
     hasVolatile t' = false ∧ q.volatile = false ∧ ∀ c ∈ topComps t', G c := by
   subst hO hOt
   induction h with
@@ -69,7 +69,7 @@ theorem sub_noVol {O : ObjType} (hO : O.comps = cs) (hOt : O.type = t) {n p o t'
     have hmv := hG'.2 mb hmem
     exact ⟨hmv, by simp [Quals.union, hasVolatile_quals hmv, hq],
       fun c' hc' => hG'.1 c' (List.mem_flatMap.2 ⟨mb, hmem, hc'⟩)⟩
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih | trailElem _ _ _ _ ih =>
     obtain ⟨hh, hq, hc⟩ := ih
     obtain ⟨-, he⟩ := hasVolatile_array hh
     exact ⟨he, by simp [Quals.union, hasVolatile_quals he, hq], fun c hc' => hc c (by simpa [topComps] using hc')⟩
@@ -129,7 +129,7 @@ object or one of its members. -/
 theorem flat_sub (hO : O.type = .mk (.composite c) qs w) (hd : O.comps[c]? = some d)
     (hflat : ∀ mb ∈ d.members, mb.bitField = none ∧ (∀ c', mb.type.ty ≠ .composite c') ∧
       ∀ e l, mb.type.ty ≠ .array e l)
-    {n p o t q} (h : Sub O n p o t q) :
+    {n p o t q} (h : Sub .empty O n p o t q) :
     (o = 0 ∧ t = O.type ∧ q = O.type.quals) ∨
       ∃ (i : Nat) (mb : Member), d.members[i]? = some mb ∧ o = mb.offset ∧ t = mb.type ∧
         q = mb.type.quals.union O.type.quals := by
@@ -141,7 +141,7 @@ theorem flat_sub (hO : O.type = .mk (.composite c) qs w) (hd : O.comps[c]? = som
       rw [hd] at hd'; cases hd'
       exact .inr ⟨i, mb, hm, by omega, rfl, by rw [hO]⟩
     · exact absurd (congrArg QualType.ty ht).symm ((hflat mb' (Array.mem_of_getElem? hm')).2.1 c')
-  | elem hs _ _ ih | famElem hs _ _ _ ih | famElemIn _ _ _ hs _ _ _ _ ih =>
+  | elem hs _ _ ih | famElem hs _ _ _ ih | famElemIn _ _ _ hs _ _ _ _ ih | trailElem hs _ _ _ ih =>
     rcases ih with ⟨-, ht, -⟩ | ⟨i', mb', hm', -, ht, -⟩
     · rw [hO] at ht; cases ht
     · exact absurd (congrArg QualType.ty ht).symm ((hflat mb' (Array.mem_of_getElem? hm')).2.2 _ _)
@@ -156,10 +156,10 @@ theorem flat_volatileAt (hO : O.type = .mk (.composite c) qs w) (hd : O.comps[c]
     (hj1 : mb.offset ≤ j) (hj2 : j < mb.offset + s) (hk : k < 8)
     (hown : ∀ i' mb' s', d.members[i']? = some mb' → O.size mb'.type.ty = some s' → mb'.offset ≤ j →
       j < mb'.offset + s' → i' = i)
-    (hv : (mb.type.quals.union qs).volatile = true) : VolatileAt O n j k := by
+    (hv : (mb.type.quals.union qs).volatile = true) : VolatileAt .empty O n j k := by
   have hmem := Array.mem_of_getElem? hm
-  have hself : Sub O n [] 0 (.mk (.composite c) qs w) qs := by
-    have := Sub.self (O := O) (n := n); rw [hO] at this; exact this
+  have hself : Sub .empty O n [] 0 (.mk (.composite c) qs w) qs := by
+    have := Sub.self (fx := .empty) (O := O) (n := n); rw [hO] at this; exact this
   have hsub := Sub.member hself hd hm (hflat mb hmem).1
   refine ⟨⟨_, _, _, _, Leaf.scalar hsub (hflat mb hmem).2.1 (hflat mb hmem).2.2 hs (by omega) (by omega) hk⟩,
     fun p o t q hl => ?_⟩
@@ -195,9 +195,9 @@ theorem flat_not_volatileAt (hO : O.type = .mk (.composite c) qs w) (hd : O.comp
     {n i j k s : Nat} {mb : Member} (hm : d.members[i]? = some mb) (hbf : mb.bitField = none)
     (hc : ∀ c', mb.type.ty ≠ .composite c') (ha : ∀ e l, mb.type.ty ≠ .array e l)
     (hs : O.size mb.type.ty = some s) (hj1 : mb.offset ≤ j) (hj2 : j < mb.offset + s) (hk : k < 8)
-    (hv : (mb.type.quals.union qs).volatile = false) : ¬ VolatileAt O n j k := by
-  have hself : Sub O n [] 0 (.mk (.composite c) qs w) qs := by
-    have := Sub.self (O := O) (n := n); rw [hO] at this; exact this
+    (hv : (mb.type.quals.union qs).volatile = false) : ¬ VolatileAt .empty O n j k := by
+  have hself : Sub .empty O n [] 0 (.mk (.composite c) qs w) qs := by
+    have := Sub.self (fx := .empty) (O := O) (n := n); rw [hO] at this; exact this
   have hl := Leaf.scalar (j := j) (Sub.member hself hd hm hbf) hc ha hs (by omega) (by omega) hk
   rintro ⟨-, hall⟩
   have := hall _ _ _ _ hl

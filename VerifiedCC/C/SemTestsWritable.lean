@@ -62,11 +62,12 @@ variable {O : ObjType} {c : Nat} {qO : Quals} {w : Option String} {d : Composite
 scalars: itself, and those members. -/
 theorem sub_struct1 (hO : O.type = .mk (.composite c) qO w) (hd : O.comps[c]? = some d)
     (hm : ScalarMembers d)
-    {n p o t q} (h : Sub O n p o t q) :
+    {n p o t q} (h : Sub .empty O n p o t q) :
     (p = [] ∧ o = 0 ∧ t = O.type ∧ q = O.type.quals) ∨
       ∃ i mb, d.members[i]? = some mb ∧ mb.bitField = none ∧ p = [.member c i] ∧ o = mb.offset ∧
         t = mb.type ∧ q = mb.type.quals.union qO := by
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact .inl ⟨rfl, rfl, rfl, rfl⟩
   | member _ hd' hmb hbf ih =>
     rcases ih with ⟨rfl, rfl, ht, hq⟩ | ⟨i, mb, hmb', hbf', -, -, ht, -⟩
@@ -83,9 +84,9 @@ there. -/
 theorem leaf_of_member (hO : O.type = .mk (.composite c) qO w) (hd : O.comps[c]? = some d)
     (hm : ScalarMembers d)
     {n i j k : Nat} {mb : Member} (hmb : d.members[i]? = some mb) (hb : memberHasBit O mb j k) (hk : k < 8) :
-    ∃ p o, Leaf O n j k p o mb.type (mb.type.quals.union qO) := by
-  have h0 : Sub O n [] 0 (.mk (.composite c) qO w) qO := by
-    have := @Sub.self O n; rw [hO] at this; exact this
+    ∃ p o, Leaf .empty O n j k p o mb.type (mb.type.quals.union qO) := by
+  have h0 : Sub .empty O n [] 0 (.mk (.composite c) qO w) qO := by
+    have := @Sub.self .empty O n; rw [hO] at this; exact this
   unfold memberHasBit at hb
   cases hbf : mb.bitField with
   | none =>
@@ -100,7 +101,7 @@ theorem leaf_of_member (hO : O.type = .mk (.composite c) qO w) (hd : O.comps[c]?
 theorem not_constAt_member (hO : O.type = .mk (.composite c) qO w) (hd : O.comps[c]? = some d)
     (hm : ScalarMembers d)
     {n i j k : Nat} {mb : Member} (hmb : d.members[i]? = some mb) (hb : memberHasBit O mb j k) (hk : k < 8)
-    (hq : (mb.type.quals.union qO).const = false) : ¬ C.ConstAt O n j k := by
+    (hq : (mb.type.quals.union qO).const = false) : ¬ C.ConstAt .empty O n j k := by
   rintro ⟨-, hall⟩
   obtain ⟨p, o, hl⟩ := leaf_of_member hO hd hm hmb hb hk (n := n)
   rw [hall _ _ _ _ hl] at hq; cases hq
@@ -112,7 +113,7 @@ theorem constAt_members (hO : O.type = .mk (.composite c) qO w) (hd : O.comps[c]
     (hu : d.isUnion = false) (hz : O.size O.type.ty ≠ some 0)
     {n j k : Nat} (hex : ∃ (i : Nat) (mb : Member), d.members[i]? = some mb ∧ memberHasBit O mb j k) (hk : k < 8)
     (hcov : ∀ (i : Nat) (mb : Member), d.members[i]? = some mb → memberHasBit O mb j k → (mb.type.quals.union qO).const = true) :
-    C.ConstAt O n j k := by
+    C.ConstAt .empty O n j k := by
   obtain ⟨i₀, mb₀, hmb₀, hb₀⟩ := hex
   obtain ⟨p, o, hl⟩ := leaf_of_member hO hd hm hmb₀ hb₀ hk (n := n)
   refine ⟨⟨_, _, _, _, hl⟩, fun p o t q hl => ?_⟩
@@ -198,12 +199,12 @@ def wblk (O : ObjType) (size : Nat) (align : Nat := 4) : Block :=
     died := none, kind := .object true, owner := .unit, ty := .declared O }
 
 theorem wblk_constAt {O : ObjType} {size align j k : Nat} :
-    (wblk O size align).ConstAt j k ↔ j < size ∧ C.ConstAt O size j k := Iff.rfl
+    (wblk O size align).ConstAt j k ↔ j < size ∧ C.ConstAt .empty O size j k := Iff.rfl
 
 /-! ### 1. A structure with a `const` member -/
 
 /-- Bytes 4 to 7 of `struct S1`, `b`, are `const`. -/
-theorem s1_b_const {n j k : Nat} (hj1 : 4 ≤ j) (hj2 : j < 8) (hk : k < 8) : C.ConstAt (wobj 0) n j k := by
+theorem s1_b_const {n j k : Nat} (hj1 : 4 ≤ j) (hj2 : j < 8) (hk : k < 8) : C.ConstAt .empty (wobj 0) n j k := by
   refine constAt_members (d := s1Comp) rfl rfl (wobj_scalars 0 _ rfl) rfl (by decide +kernel)
     ⟨1, s1B, rfl, 4, by decide +kernel, hj1, by simpa [s1B] using hj2⟩ hk ?_
   intro i mb hmb hb
@@ -218,7 +219,7 @@ theorem s1_b_const {n j k : Nat} (hj1 : 4 ≤ j) (hj2 : j < 8) (hk : k < 8) : C.
   · rfl
 
 /-- Bytes 0 to 3 of `struct S1`, `a`, are not. -/
-theorem s1_a_not_const {n j k : Nat} (hj : j < 4) (hk : k < 8) : ¬ C.ConstAt (wobj 0) n j k :=
+theorem s1_a_not_const {n j k : Nat} (hj : j < 4) (hk : k < 8) : ¬ C.ConstAt .empty (wobj 0) n j k :=
   not_constAt_member (d := s1Comp) (i := 0) (mb := s1A) rfl rfl (wobj_scalars 0 _ rfl) rfl
     ⟨4, by decide +kernel, Nat.zero_le _, by simpa [s1A] using hj⟩ hk rfl
 

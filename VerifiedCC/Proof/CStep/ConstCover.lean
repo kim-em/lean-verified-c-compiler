@@ -22,8 +22,9 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Compile
 
 /-- A subobject's own `const` is among its inherited qualifiers. -/
 theorem sub_quals_const {O : ObjType} {n : Nat} {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals}
-    (h : Sub O n p o t q) : t.quals.const = true → q.const = true := by
+    (h : Sub .empty O n p o t q) : t.quals.const = true → q.const = true := by
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact id
   | member => intro h; simp [Quals.union, h]
   | elem => intro h; simp [Quals.union, h]
@@ -33,9 +34,10 @@ theorem sub_quals_const {O : ObjType} {n : Nat} {p : List SubobjectStep} {o : Na
 /-- In an object of a `const` type, every subobject is `const` by its
 inherited qualifiers, or is an array of a `const` type. -/
 theorem sub_const {O : ObjType} {n : Nat} (hc : constObj O.type = true) {p : List SubobjectStep} {o : Nat}
-    {t : QualType} {q : Quals} (h : Sub O n p o t q) :
+    {t : QualType} {q : Quals} (h : Sub .empty O n p o t q) :
     q.const = true ∨ ((∃ e l, t.ty = .array e l) ∧ constObj t = true) := by
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self =>
     rcases ht : O.type with ⟨ty, qs, w⟩
     rw [ht] at hc
@@ -75,7 +77,7 @@ theorem arrayQuals_const : (t : QualType) → constObj t = true → (arrayQuals 
 
 /-- Every leaf of an object of a `const` type is `const`. -/
 theorem leaf_const {O : ObjType} {n j k : Nat} (hc : constObj O.type = true) {p : List SubobjectStep} {o : Nat}
-    {t : QualType} {q : Quals} (h : Leaf O n j k p o t q) : q.const = true := by
+    {t : QualType} {q : Quals} (h : Leaf .empty O n j k p o t q) : q.const = true := by
   cases h with
   | scalar hs hnc hna =>
     rcases sub_const hc hs with h | ⟨⟨e, l, he⟩, -⟩
@@ -119,7 +121,7 @@ theorem objSize_of_coversB {T : Target} {cs : Array Composite} :
 accepts has a leaf. -/
 theorem hasLeaf_of_coversB {O : ObjType} {n : Nat} {T : Target} {cs : Array Composite} (hT : O.target = T) (hcs : O.comps = cs) :
     (f : Nat) → {t : QualType} → coversB T cs f t = true → {p : List SubobjectStep} → {o : Nat} → {q : Quals} →
-      Sub O n p o t q → {s : Nat} → objSize T cs t.ty = some s → ∀ j k, o ≤ j → j < o + s → k < 8 → HasLeaf O n j k
+      Sub .empty O n p o t q → {s : Nat} → objSize T cs t.ty = some s → ∀ j k, o ≤ j → j < o + s → k < 8 → HasLeaf .empty O n j k
   | 0, _, h, _, _, _, _, _, _, _, _, _, _, _ => by simp [coversB] at h
   | f + 1, ⟨ty, qt, w⟩, h, p, o, q, hs, s, hsz, j, k, hoj, hjs, hk => by
     have hsize : ∀ {t : CType} {s : Nat}, objSize T cs t = some s → O.size t = some s := fun h' => by
@@ -137,7 +139,7 @@ theorem hasLeaf_of_coversB {O : ObjType} {n : Nat} {T : Target} {cs : Array Comp
         have hd' : O.comps[c]? = some d := by rw [hcs]; exact hd
         -- A member holding the bit gives a leaf: a bit-field its own, any
         -- other member one of its type's.
-        have hmem : ∀ mb ∈ d.members, memberHasBit O mb (j - o) k → HasLeaf O n j k := by
+        have hmem : ∀ mb ∈ d.members, memberHasBit O mb (j - o) k → HasLeaf .empty O n j k := by
           intro mb hmb hh
           obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hmb
           have hget : d.members[i]? = some d.members[i] := Array.getElem?_eq_getElem hi
@@ -199,7 +201,7 @@ theorem hasLeaf_of_coversB {O : ObjType} {n : Nat} {T : Target} {cs : Array Comp
 whose type it accepts is `const` (`C.ConstAt`). -/
 theorem constAt_of_constCovered {O : ObjType} {n : Nat} (h : constCovered O.target O.comps O.type = true)
     (hsz : objSize O.target O.comps O.type.ty = some n) {j k : Nat} (hj : j < n) (hk : k < 8) :
-    ConstAt O n j k := by
+    ConstAt .empty O n j k := by
   simp only [constCovered, Bool.and_eq_true] at h
   refine ⟨hasLeaf_of_coversB rfl rfl constCoverFuel h.2 Sub.self hsz j k (Nat.zero_le _) (by omega) hk, ?_⟩
   intro p o t q hl

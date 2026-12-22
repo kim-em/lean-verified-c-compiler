@@ -554,6 +554,8 @@ import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.C.SemTestsTyped
+import VerifiedCC.C.SemTestsPtrSub
+import VerifiedCC.Proof.CStep.SubFlex
 import VerifiedCC.C.SemTestsVla
 import VerifiedCC.C.SemTestsVlaFrontend
 import VerifiedCC.C.SemTestsEnumAbi

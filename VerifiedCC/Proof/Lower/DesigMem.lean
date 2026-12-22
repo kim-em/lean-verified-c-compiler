@@ -383,7 +383,7 @@ theorem VolDeclOK.keep {m m' : C.Mem} (h : VolDeclOK m) (hk : TyKeep m m') : Vol
 /-- D1 after allocating a block whose declared type has no volatile bit
 or a volatile part. -/
 theorem VolDeclOK.alloc {m : C.Mem} (h : VolDeclOK m) {n al t k o} {rl : Bool}
-    (ht : ∀ O, t = .declared O → (∀ j k, ¬ C.VolatileAt O n j k) ∨ hasVolatile O.type = true) :
+    (ht : ∀ O, t = .declared O → (∀ j k, ¬ C.VolatileAt .empty O n j k) ∨ hasVolatile O.type = true) :
     VolDeclOK (m.alloc n al t k o rl).1 := by
   intro b blk O hb hty
   rw [alloc_blocks] at hb

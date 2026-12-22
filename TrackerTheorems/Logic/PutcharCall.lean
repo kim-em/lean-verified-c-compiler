@@ -89,20 +89,20 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
     | internal hp hv _ hn hb' _ hk =>
       rcases ready1_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
       simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
-      simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+      simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
     | internalVol hp hv _ hn hb' _ hk =>
       rcases ready1_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
       simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
-      simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+      simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
     | internalVa hp hv _ hn hb' _ hk =>
       rcases ready1_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
       simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
-      simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+      simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
     | external hp hv _ hn hb' _ hk hx _ _ _ hta' _ hxc' =>
       rcases ready1_plug hp with ⟨he, rfl⟩ | ⟨w, fp, he⟩
       · cases he
         simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
-        simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+        simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
         have e₁ := toAbiList_ints (fun tv htv => by
           simp [hety] at htv; subst htv; exact ⟨⟨_, rfl⟩, _, rfl⟩) hta'
         subst e₁
