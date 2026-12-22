@@ -23,14 +23,11 @@ A pointer-to-integer conversion is defined only if every address the
 conversion may give is representable (`InstrStep.ptrToInt`), so the flat
 placement's address is too.
 
-`va_end` leaves the flat memory unchanged; the source's indeterminate
-bytes refine it (`MemInv.vaEnd`). `va_start` is a store of the
-`va_list` bytes: the source's (`C.vaListBytes`) and the flat ones
-(`Cfg.fvaListBytes`) are related (`vaListBytes_rel`) through what the
-activation relation gives of the variadic frame (`VaTgts`, from
-`VaAt`), and the source's memory after it keeps the invariant
-(`MemInv.vaSet`); `instr_sim` still excludes it, as the flat store
-refuses volatile bytes where the block rule does not (`hvs`).
+`va_start` is a store of the `va_list` bytes: the source's
+(`C.vaListBytes`) and the flat ones (`Cfg.fvaListBytes`) are related
+(`vaListBytes_rel`) through what the activation relation gives of the
+variadic frame (`VaTgts`, from `VaAt`). `va_end` leaves the flat memory
+unchanged; the source's indeterminate bytes refine it (`MemInv.vaEnd`).
 
 Owner: lane C.
 -/
@@ -907,8 +904,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     (hW : Avoids ta m W wSel)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
-    (hva : VaTgts ta m X a) {i : Instr} (hat : i.isAtomic = false) (hvs : ∀ p, i ≠ .vaStart p)
-    {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    (hva : VaTgts ta m X a) {i : Instr} (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
@@ -1238,10 +1234,28 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
   -- The atomic operations: excluded (`hat`, from `ProgOk.static`) until
   -- docs/design/ATOMICS.md's PR A2.
   | aload | astore | armw | afence => simp [Instr.isAtomic] at hat
-  -- `va_start`: excluded (`hvs`, from `ProgOk.static`). The flat store
-  -- refuses the layout's volatile bytes (`Cfg.ordReserved`), and the block
-  -- rule has no `NoVolHit` premise for it (`IR.InstrStep.vaStart`).
-  | vaStart => exact absurd rfl (hvs _)
+  -- `va_start`: a store of the related `va_list` bytes (`vaListBytes_rel`).
+  | @vaStart p _ q vf b off blk hvf hp hres hb hwr hnv =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨r, hfv, hr, hO, hRp⟩ := hva vf hvf
+    obtain ⟨a₀, hal, ho, hta, hoff, rfl⟩ := hI.va_loc htt hres hb
+    obtain ⟨hl, hrel⟩ := vaListBytes_rel hO hRp
+    have hl24 : (Cfg.fvaListBytes vf.gp vf.fp (a.base + vf.ovfOff) (a.base - r)).length = C.vaListSize := by
+      simp [Cfg.fvaListBytes, length_bytesOf, C.vaListSize]
+    obtain ⟨f', hw⟩ := hI.va_write hb hal ho hta hoff hl24
+    have hlb : (C.vaListBytes vf).length = C.vaListSize := hl.symm.trans hl24
+    obtain ⟨hI', hext, hk⟩ := hI.vaSet (q := q) hb hal ho hta hl (by rw [hlb]; exact hoff) hrel true
+      (writeBytes_eq hw)
+    have hR' := hR.touches hb hal ho rfl hta hoff
+    have hvt := hV.touches hb hal ho hta hoff hnv
+    have hW' := hW.touchesW hb hal ho hwr hta hoff
+    refine ⟨ρ, _, a.temps, f', ?_, .vaStart hvf hp hres hb hwr hnv, hI', hext, hk, hρ.ext hext⟩
+    simp only [Cfg.FAct.instr, hfv, hr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some,
+      ofNat_toNat hlt, Cfg.storeBytes, hl24, touches_or, hR', hvt, hW', Bool.or_false,
+      Bool.false_eq_true, ↓reduceIte, hw]
+    rfl
   -- `va_end`: indeterminate bytes in the source, nothing in the flat memory.
   | @vaEnd p _ q b off blk hp hres hb hwr hlive =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp

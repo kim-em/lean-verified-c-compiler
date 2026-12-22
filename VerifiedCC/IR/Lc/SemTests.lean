@@ -2525,6 +2525,9 @@ theorem lc_vaStart_vaEnd :
         (((memVaStarted.commit (.blk 0 0 .whole) true).setAt 0 0 (List.replicate vaListSize .undef)).setLive 0 0 false) := by
   have hst : InstrStep ctxVa ρVa (.vaStart (.temp ⟨1⟩)) memVaObj ρVa memVaStarted :=
     .vaStart rfl (by decide) memVaObj_resolve (by simp [memVaObj]) vaObj_writable
+      (NoVolHit.of_none fun blk h j k hv => by
+        simp only [memVaObj, ↓reduceIte, Option.some.injEq] at h; subst h
+        simp [Block.VolatileAt, vaObj] at hv)
   have hlive : memVaStarted.vaLive 0 0 = true := by simp [memVaStarted, Mem.setLive]
   refine ⟨hst, hlive, ?_⟩
   have hb : memVaStarted.blocks 0 = some (Mem.setBytes vaObj 0 (vaListBytes vfT)) := by
@@ -2569,8 +2572,8 @@ theorem lc_vaEnd_unstarted :
 /-- The varargs builtins are told apart (`Instr.isVa`), which selection
 reads, through `Instr.flatRefused`, to refuse them until varargs-defs
 PR 1b-ii (`Proof.Select.OkTests.va_refused`); the flat semantics runs
-them (`Bridge.FlatTests.vaStart_writes`, `Bridge.FlatTests.vaEnd_noop`),
-and the bridge's `StaticInst` excludes `vaStart` only. -/
+them (`Bridge.FlatTests.vaStart_writes`, `Bridge.FlatTests.vaEnd_noop`)
+and the bridge's `StaticInst` reads only `Instr.isAtomic`. -/
 theorem lc_va_isVa :
     (Instr.vaStart (.temp ⟨1⟩)).isVa = true ∧ (Instr.vaStart (.temp ⟨1⟩)).isAtomic = false ∧
     (Instr.vaStart (.temp ⟨1⟩)).flatRefused = true ∧

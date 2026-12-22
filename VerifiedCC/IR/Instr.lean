@@ -173,8 +173,7 @@ def Instr.isAtomic : Instr → Bool
 
 /-- The instruction is a varargs builtin (`vaStart`, `vaEnd`), which
 selection refuses until varargs-defs PR 1b-ii (the flat semantics runs
-them; the bridge covers `vaEnd`, and its premise still excludes
-`vaStart`, `Bridge.StaticInst`). -/
+them, and the bridge covers them). -/
 def Instr.isVa : Instr → Bool
   | .vaStart _ | .vaEnd _ => true
   | _ => false
@@ -185,8 +184,7 @@ the flat semantics does not run yet (`FAct.instr` gives it no action, so
 `FStep.instrWrong` steps it to `.wrong`) and the bridge's premise
 excludes (`Bridge.StaticInst`, `Bridge.OpsStatic`, by `Instr.isAtomic`),
 or a varargs builtin (until varargs-defs PR 1b-ii), which the flat
-semantics runs (the bridge covers `vaEnd`; `Bridge.StaticInst`
-excludes `vaStart`). -/
+semantics runs and the bridge covers. -/
 def Instr.flatRefused (i : Instr) : Bool := i.isAtomic || i.isVa
 
 /-- The instruction is one of milestone 9's dynamic forms (`ptrAddDyn`,

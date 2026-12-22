@@ -186,9 +186,9 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
   | astore h1 h2 h3 h4 => exact .astore h1 h2 (h3.ext d) h4
   | armw h1 h2 h3 h4 h5 h6 => exact .armw h1 h2 (h3.ext d) h4 (h5.ext d) h6
   | afence => exact .afence
-  | vaStart h1 h2 h3 h4 h5 =>
+  | vaStart h1 h2 h3 h4 h5 h6 =>
     rw [setLive_withExt, setAt_withExt, commit_ext]
-    exact .vaStart h1 h2 (h3.ext d) h4 h5
+    exact .vaStart h1 h2 (h3.ext d) h4 h5 h6
   | vaEnd h1 h2 h3 h4 h5 =>
     rw [setLive_withExt, setAt_withExt, commit_ext]
     refine .vaEnd h1 (h2.ext d) h3 h4 ?_
