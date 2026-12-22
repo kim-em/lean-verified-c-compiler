@@ -1455,9 +1455,10 @@ atomic member, outside the slice (`enumOK`); the message names the
 first symbol at fault where its check has one (a target mismatch and
 the generic fallback name none; a thread-local initialiser's names the
 initialised object and the thread-local one; units at different levels
-are named by `names`, in the order of `units`, else by their position).
+are named by `names`, in the order of `units`, each a name and a tag
+that tells apart two units of one name, else by their position).
 It is `none` exactly when `wfCheck` holds (`problem_eq_none`). -/
-def problem (units : List (Profile × Program)) (names : List String := []) : Option String :=
+def problem (units : List (Profile × Program)) (names : List (String × String) := []) : Option String :=
   let L := linkedOf units
   -- `wfCore` once (issue #111): its result decides which diagnosis runs,
   -- so that `symOK` is not run again when only the member-type guard
@@ -1467,7 +1468,9 @@ def problem (units : List (Profile × Program)) (names : List String := []) : Op
   let core := wfCoreWith U L
   if wfCheckWith core L then none
   else if core then some (if enumUnitsOK L then twinProblem L else enumProblem L)
-  else coreProblemWith U L fun u => names[u]?.getD s!"unit {u + 1}"
+  else coreProblemWith U L fun u => match names[u]? with
+    | some (n, t) => if (names.filter (·.1 == n)).length > 1 then s!"{n} (tag {t})" else n
+    | none => s!"unit {u + 1}"
 
 theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Linked)
     (name : Nat → String) : coreProblemWith U L name ≠ none := by
@@ -1481,7 +1484,7 @@ theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Li
 theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none :=
   coreProblemWith_ne_none _ L _
 
-theorem problem_eq_none (units : List (Profile × Program)) (names : List String) :
+theorem problem_eq_none (units : List (Profile × Program)) (names : List (String × String)) :
     problem units names = none ↔ wfCheck (linkedOf units) = true := by
   -- Through `wfCheckWith` unopened, so that `problem` follows any
   -- change to it.

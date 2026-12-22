@@ -199,11 +199,13 @@ bit-field's was before lean-c-frontend#276; the pinned codec keeps it)
 would have the identity of another. Equivalently, a
 consumer can decode the record's `unit.document` and compare it with its
 own program structurally. For example, a unit tagged `t`
-at PIE and PIC levels 0 under C17, compiled with the default
-visibility at `O0` without `-g`, whose document is `D` has the identity
+at PIE and PIC levels 0 under C17 at trailing-array level 0, compiled
+with the default visibility at `O0` without `-g`, whose document is `D`
+has the identity
 `{"unit":"D","opts":{"unitTag":"t","profile":{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined","std":"c17","flexArrays":0},"codeModel":"nonPic","hiddenDefault":false,"optLevel":"O0","debugLines":false,"debugPrefixMap":[]}}`
 (with `D` escaped as a JSON string), and the same unit compiled under
-`-std=c99` has `"std":"c99"` in its place.
+`-std=c99` has `"std":"c99"` in its place, and under
+`-fstrict-flex-arrays=3` `"flexArrays":3`.
 Provenance is left out: the pre-intake AST and `intakeInputs`, which the
 check replays the pruning of (check 5), what the tag is derived from, the
 PIE and PIC levels beyond their code model (PIC levels 1 and 2 contribute the same code model, `pic`), the `codegen` settings other than `pie`, `pic`, `visibility` (as `hiddenDefault`), `optLevel`, `debugLevel` (as `debugLines`) and `debugPrefixMap`, how the record was produced (`producer`,
@@ -754,7 +756,8 @@ ones keep their source replay.
 
 (version 2 since a profile names its trailing-array level,
 `flexArrays`, which version 1's did not; a certificate of another
-version is refused before its units are read), its members exactly
+version is refused after its JSON is parsed and checked for repeated
+members, before its units' programs and profiles are decoded), its members exactly
 these, in this order, each unit's `program` a
 program in the frontend's canonical encoding (a JSON string: the text of
 `Ast.JsonCodec.encodeChecked`, decoding to a program that reads back as

@@ -134,8 +134,10 @@ docs/C-SEMANTICS.md, *Linking*, *The profile of each unit*). The main
 theorems relate each unit to its source semantics under that profile
 (`Main.srcOf`). The edition (`std`) is, for a source compile, the one `-std=` selects
 (a frozen unit's is its manifest dialect's, *Frozen units*; *Dialect* below): `c99` for the C99 modes, `c17` for the C11, C17 and
-C18 modes and without `-std=`. Each choice field has one
-value today, the most defined one the semantics supports, so a flag
+C18 modes and without `-std=`. The trailing-array level (`flexArrays`)
+is the last `-fstrict-flex-arrays` spelling's, 0 with none (below), and
+is the one field a checked link's units must share. Each of the five
+choice fields has one value today, the most defined one the semantics supports, so a flag
 either selects it or requests a less defined semantics, which the
 compiler meets by refinement: the output is one of the behaviours the
 requested semantics allows.
@@ -903,8 +905,8 @@ alias-free unit under `pie` and `nonPic`). Inputs that can change the
 unit, the profile or the tag include a `-D` or a
 `-std=` the compile had (`--emit-c-unit` takes neither, and compiles
 under C17's profile, `C.Profile.base`, at trailing-array level 0: it
-takes no `-fstrict-flex-arrays` either, and writes no note, so it has no
-level to reproduce), other headers or include-path
+takes no `-fstrict-flex-arrays` either, and its assembly carries no
+unit note, which would name the level), other headers or include-path
 variables (`CPATH`, `C_INCLUDE_PATH`), another spelling of the source
 path (`__FILE__`, C17 6.10.8.1), any other translation-time input
 (*Determinism*, docs/LVCC-COMPILE.md), or a suffixed tag (the second of a

@@ -589,6 +589,47 @@ else fail "-fstrict-flex-arrays: --check-image --c-unit spellings: $(tail -2 "$o
 if (cd "$work" && "$cc" --check-image=fxab3 -fstrict-flex-arrays=9 --c-unit=fxa.c --c-unit=fxb.c) > "$out/fxcu9.log" 2>&1; then fail "--check-image --c-unit -fstrict-flex-arrays=9 accepted"
 elif grep -qF -- "lean-cc: invalid argument to '-fstrict-flex-arrays=9': the level of -fstrict-flex-arrays= is 0, 1, 2 or 3" "$out/fxcu9.log"; then pass "--check-image --c-unit -fstrict-flex-arrays=9 is refused by the level parser"
 else fail "--check-image --c-unit -fstrict-flex-arrays=9: $(tail -1 "$out/fxcu9.log")"; fi
+# The discarded level-0 unit beside kept units at levels 0 and 3: the
+# kept pair is still refused, by the checked link and by --check-image
+# of a host link.
+rm -f "$work/fxdm" "$work/fxdmh"
+if (cd "$work" && "$cc" -fvcc-require-image-check -Wl,--gc-sections fxd.o fxa.o fxb.o -o fxdm) > "$out/fxdm.log" 2>&1; then fail "-fstrict-flex-arrays: kept units at levels 0 and 3 beside a discarded unit accepted"
+elif grep -qF -- "$fxmix" "$out/fxdm.log" && grep -qF "discarded unit fxd.c " "$out/fxdm.log" && [ ! -e "$work/fxdm" ]; then pass "-fstrict-flex-arrays: kept units at levels 0 and 3 beside a discarded unit are refused by the checked link"
+else fail "-fstrict-flex-arrays: the discarded unit beside a mixed pair: $(tail -1 "$out/fxdm.log")"; fi
+if ! (cd "$work" && gcc -Wl,--gc-sections -Wl,-z,now fxd.o fxa.o fxb.o -o fxdmh) > "$out/fxdmh.log" 2>&1; then fail "-fstrict-flex-arrays: the host link of fxd.o, fxa.o and fxb.o: $(tail -1 "$out/fxdmh.log")"
+elif (cd "$work" && "$cc" --check-image=fxdmh) > "$out/fxdmh.log" 2>&1; then fail "-fstrict-flex-arrays: --check-image of a mixed pair beside a discarded unit accepted"
+elif grep -qF -- "$fxmix" "$out/fxdmh.log" && grep -qF "discarded unit fxd.c " "$out/fxdmh.log"; then pass "-fstrict-flex-arrays: --check-image of a host link of a mixed pair beside a discarded unit refuses the pair"
+else fail "-fstrict-flex-arrays: --check-image of the mixed pair beside a discarded unit: $(tail -2 "$out/fxdmh.log")"; fi
+# A level-3 definition in an archive: a level-0 source that uses it is
+# refused (the selected member replayed at its level); one that does not
+# links checked (the unused member's level not compared).
+printf 'int main(void) { return 0; }\n' > "$work/fxm.c"
+rm -f "$work/libfx3.a" "$work/fxar1" "$work/fxar2"
+if ! (cd "$work" && ar rcs libfx3.a fxa3.o) > "$out/fxar.log" 2>&1; then fail "-fstrict-flex-arrays: the archive of fxa3.o: $(tail -1 "$out/fxar.log")"
+else
+  if (cd "$work" && "$cc" -fvcc-require-image-check fxb.c libfx3.a -o fxar1) > "$out/fxar1.log" 2>&1; then fail "-fstrict-flex-arrays: a level-0 source using a level-3 archive member accepted"
+  elif grep -qF -- "the C units do not link: the units are compiled at different trailing-array levels (-fstrict-flex-arrays): fxb.c at level 0 and fxa.c at level 3" "$out/fxar1.log" && [ ! -e "$work/fxar1" ]; then
+    pass "-fstrict-flex-arrays: a level-0 source using a level-3 archive member is refused"
+  else fail "-fstrict-flex-arrays: the selected archive member: $(tail -1 "$out/fxar1.log")"; fi
+  if (cd "$work" && "$cc" -fvcc-require-image-check fxm.c libfx3.a -o fxar2 && ./fxar2) > "$out/fxar2.log" 2>&1; then
+    pass "-fstrict-flex-arrays: a level-0 source beside an unused level-3 archive member links checked"
+  else fail "-fstrict-flex-arrays: the unused archive member: $(tail -1 "$out/fxar2.log")"; fi
+fi
+# Two units of one path, compiled in two directories at levels 0 and 3:
+# the diagnosis tells them apart by their tags.
+mkdir -p "$work/fxd1" "$work/fxd2" && cp "$work/fxa.c" "$work/fxd1/unit.c" && cp "$work/fxb.c" "$work/fxd2/unit.c"
+rm -f "$work/fxuu"
+if ! (cd "$work/fxd1" && "$cc" -c unit.c -o ../fxu1.o && cd ../fxd2 && "$cc" -fstrict-flex-arrays=3 -c unit.c -o ../fxu2.o) > "$out/fxuu.log" 2>&1; then fail "-fstrict-flex-arrays: the two unit.c objects: $(tail -1 "$out/fxuu.log")"
+elif (cd "$work" && "$cc" -fvcc-require-image-check fxu1.o fxu2.o -o fxuu) > "$out/fxuu.log" 2>&1; then fail "-fstrict-flex-arrays: two unit.c at levels 0 and 3 linked"
+elif grep -qE -- "-fstrict-flex-arrays\): unit\.c \(tag unit_[0-9a-f]+\) at level 0 and unit\.c \(tag unit_[0-9a-f]+\) at level 3; " "$out/fxuu.log" && [ ! -e "$work/fxuu" ]; then
+  pass "-fstrict-flex-arrays: two units of one path at levels 0 and 3 are refused, each named with its tag"
+else fail "-fstrict-flex-arrays: two units of one path: $(tail -1 "$out/fxuu.log")"; fi
+# Not passed to the host preprocessor (GCC 11 has no such flag): -E's
+# command plan has no -fstrict-flex-arrays, and -E runs.
+if (cd "$work" && "$cc" -### -E -fstrict-flex-arrays=3 fxa.c) > "$out/fxE.log" 2>&1 && grep -q '^ "gcc" "-E" ' "$out/fxE.log" && ! grep -q 'strict-flex' "$out/fxE.log" \
+   && (cd "$work" && "$cc" -E -fstrict-flex-arrays=3 fxa.c) > "$out/fxE.i" 2>&1 && grep -qF 'int g(void) { return 1; }' "$out/fxE.i"; then
+  pass "-fstrict-flex-arrays: -E's host command has no -fstrict-flex-arrays, and -E runs"
+else fail "-fstrict-flex-arrays: -E: $(tail -2 "$out/fxE.log")"; fi
 for v in 4 -1 x; do
   if (cd "$work" && "$cc" "-fstrict-flex-arrays=$v" -c fxa.c -o fxa4.o) > "$out/fx4.log" 2>&1; then fail "-fstrict-flex-arrays=$v accepted"
   elif grep -qF -- "the level of -fstrict-flex-arrays= is 0, 1, 2 or 3" "$out/fx4.log"; then pass "-fstrict-flex-arrays=$v is refused"

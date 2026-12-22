@@ -590,6 +590,14 @@ theorem tagOf_distinct : True := by
       [("a.c", "O2", some 2, true), ("b.c", "O3", some 2, true), ("c.c", "Os", some 2, true),
         ("d.c", "O0", some 2, true), ("e.c", "Og", some 2, true)]
     | .error _ => false)
+-- The trailing-array level is one of the common options: a nonzero level
+-- reaches every `--c-unit`, whatever level each is compiled at, and the
+-- standalone check takes the flag as a frontend option (`frontendArg`).
+#guard (match Driver.parse ((["-fPIE", "-fstrict-flex-arrays=2", "-O2", "--c-unit=a.c", "-O0", "--c-unit=b.c"].filter CheckImage.frontendArg)) with
+    | .ok o => (CheckImage.cUnitOptions o (CheckImage.cUnitLevels ["--check-image=i", "-fstrict-flex-arrays=2", "-O2", "--c-unit=a.c",
+        "-O0", "--c-unit=b.c"]).1).toList.map (fun (v, ov) => (v, optLevelName ov.codegen.optLevel, ov.cProfile.flexArrays.val)) ==
+      [("a.c", "O2", 2), ("b.c", "O0", 2)]
+    | .error _ => false)
 
 /-! The standalone check replays the frontend options of `--c-unit`s
 (`CheckImage.frontendArg`, PR 21's fourth review): `-DVAL=2` and the
@@ -3009,10 +3017,13 @@ theorem flex_level_link : True := by
   run_tac (expectEq (flexLink? 0 0, flexLink? 3 3, (flexLink? 1 2).map Option.isSome) (some none, some none, some true))
   -- Named by the caller's names, in the units' order (a unit past the
   -- names by its position).
-  run_tac (expectEq ((flexUnits.mapM elabUnit?).map fun ps => CLinkCheck.problem ([flexProfile 0, flexProfile 3].zip ps) ["a.c", "b.o"]) (some (some
+  run_tac (expectEq ((flexUnits.mapM elabUnit?).map fun ps => CLinkCheck.problem ([flexProfile 0, flexProfile 3].zip ps) [("a.c", "ta"), ("b.o", "tb")]) (some (some
     "the units are compiled at different trailing-array levels (-fstrict-flex-arrays): a.c at level 0 and b.o at level 3; a link of units at different levels is refused, a completeness limit (C.Linked.WF.flexLevel)")))
-  run_tac (expectEq ((flexUnits.mapM elabUnit?).map fun ps => CLinkCheck.problem ([flexProfile 0, flexProfile 3].zip ps) ["a.c"]) (some (some
+  run_tac (expectEq ((flexUnits.mapM elabUnit?).map fun ps => CLinkCheck.problem ([flexProfile 0, flexProfile 3].zip ps) [("a.c", "ta")]) (some (some
     "the units are compiled at different trailing-array levels (-fstrict-flex-arrays): a.c at level 0 and unit 2 at level 3; a link of units at different levels is refused, a completeness limit (C.Linked.WF.flexLevel)")))
+  -- Two units of one name are told apart by their tags.
+  run_tac (expectEq ((flexUnits.mapM elabUnit?).map fun ps => CLinkCheck.problem ([flexProfile 0, flexProfile 3].zip ps) [("unit.c", "ta"), ("unit.c", "tb")]) (some (some
+    "the units are compiled at different trailing-array levels (-fstrict-flex-arrays): unit.c (tag ta) at level 0 and unit.c (tag tb) at level 3; a link of units at different levels is refused, a completeness limit (C.Linked.WF.flexLevel)")))
   trivial
 
 -- `flexLevelB` decides `C.Linked.WF.flexLevel` (`flexLevelB_sound`), and

@@ -1375,7 +1375,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         -- `C.Linked.WF` allows. So it refuses only a conflict among the
         -- C units themselves, or a member type of their declarations
         -- that the slice refuses (`enumUnitsOK`).
-        let wf := ((CLinkCheck.problem ((srcProfiles.toList.map (·.1)).zip (srcs.toList.map (·.1))) (srcProfiles.toList.map (·.2))).map (s!"the C units do not link: " ++ ·)).toList
+        let wf := ((CLinkCheck.problem ((srcProfiles.toList.map (·.1)).zip (srcs.toList.map (·.1))) ((srcProfiles.toList.map (·.2)).zip (srcs.toList.map (·.2)))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
           envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
           (snap.map (·, scratch)) commons))

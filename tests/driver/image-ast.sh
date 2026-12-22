@@ -217,6 +217,11 @@ refused "certificate: an extra unit is refused" "the image kept 2 frozen units (
 cert c-c99.json a.o.vcc.json:c99 b.o.vcc.json
 refused "certificate: another profile (C99 for a C17 unit) is refused" "is compiled under another profile than the certificate's unit 1" ce4.log \
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c-c99.json
+# The trailing-array level is compared too: a certificate naming level 3
+# for the level-0 frozen unit a is refused.
+tamper c.json c-fx3.json 'r["units"][0]["profile"]["flexArrays"]=3'
+refused "certificate: another trailing-array level (3 for a level-0 unit) is refused" "is compiled under another profile than the certificate's unit 1" ce4f.log \
+  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c-fx3.json
 # A changed post-intake unit with identical bytes: b3 adds an unused
 # declaration, which changes its unit but not its assembly, so its note is
 # the image's; the certificate of the old program is refused.

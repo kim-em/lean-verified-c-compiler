@@ -109,7 +109,8 @@ def refusesAnother (key : String → String) : Option Bool := do
 #guard match ImageCert.parse "{\"format\":null,\"version\":2,\"units\":[]}" with
   | .error e => (e.splitOn "certificate's `format` is not a string").length == 2 | .ok _ => false
 -- A version-1 certificate (its profiles without the trailing-array
--- level) is refused by its version, before its units are read.
+-- level) is refused by its version, before its programs and profiles
+-- are decoded (after the JSON and its repeated members are checked).
 #guard (do
     let a ← p1
     let doc ← (Frozen.roundTrip "p" a).toOption
@@ -121,6 +122,19 @@ def refusesAnother (key : String → String) : Option Bool := do
       | .error e => (e.splitOn "of another version than this lean-cc's (2)").length == 2
       | .ok _ => false) &&
       (ImageCert.parse (text 2 (AstRecord.profileJson (C.Profile.ofStd .c17)))).toOption.map (·.length) == some 1) == some true
+-- A version-2 certificate whose profile lacks only the trailing-array
+-- level, or names level 4, is refused by its profile.
+#guard (do
+    let a ← p1
+    let doc ← (Frozen.roundTrip "p" a).toOption
+    let base := #[("aliasing", Json.str "unchecked"), ("restrict", .str "ignored"), ("fpContract", .str "off"),
+      ("loops", .str "preserved"), ("overflow", .str "undefined"), ("std", .str "c17")]
+    let text (prof : Json) := (Json.obj #[("format", .str "vcc-image-certificate"), ("version", .num 2),
+      ("units", .arr #[.obj #[("program", .str doc), ("profile", prof)]])]).render
+    return [Json.obj base, .obj (base.push ("flexArrays", .num 4))].all fun prof =>
+      match ImageCert.parse (text prof) with
+      | .error e => (e.splitOn "unit 1's profile is not one").length == 2
+      | .ok _ => false) == some true
 -- A unit whose profile is not one lean-cc compiles under.
 #guard (do
     let a ← p1

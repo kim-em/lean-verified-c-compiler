@@ -119,8 +119,9 @@ def Profile.ofStd (std : Std) : Profile :=
   { aliasing := .unchecked, restrict := .ignored, fpContract := .off, loops := .preserved,
     overflow := .undefined, std, flexArrays := 0 }
 
-/-- The profile with today's choices at C11/17 (`Profile.ofStd .c17`):
-what a unit compiled with no `-std` gets, and what `Main.srcOf` gives
+/-- The profile with today's choices at C11/17 (`Profile.ofStd .c17`), at
+trailing-array level 0: what a unit compiled with neither `-std` nor
+`-fstrict-flex-arrays` gets, and what `Main.srcOf` gives
 a unit index past its list (`Linked.profile` is otherwise a supplied
 function, defined at every index). -/
 def Profile.base : Profile := Profile.ofStd .c17

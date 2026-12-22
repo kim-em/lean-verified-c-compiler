@@ -8575,7 +8575,8 @@ their copies must agree (`--check-ast-record`), a replayed unit is
 compiled at its unit record's level, and a checked link or image refuses
 kept C units at different levels; the explicit-source image check
 (`--c-unit=`) compiles every source at its own command line's one level,
-and the assembly-only `--emit-c-unit` has no level (it writes no note)
+and the assembly-only `--emit-c-unit` compiles at level 0, its assembly
+carrying no unit note
 (docs/design/SUBOBJECT-PTR.md, section 3.8). The
 link's level check (`CLinkCheck.flexLevelB`) is proved sound and used by
 `wfCore_sound`, so a mutation dropping it is rejected by that proof

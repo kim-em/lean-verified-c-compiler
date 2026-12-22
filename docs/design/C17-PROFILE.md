@@ -134,7 +134,9 @@ DR 431, not N1570's values).
 ### 3.2 Where it lives in the semantics
 
 The profile is per unit (GCC's flags are per translation unit, and a
-link may mix units compiled with different flags):
+link may mix units compiled with different flags, but for the
+trailing-array level, which S2a-0 of #1037 added: a link's units share
+one, `Linked.WF.flexLevel`):
 
 ```lean
 structure Linked where

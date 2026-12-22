@@ -55,8 +55,9 @@ visibility became a theorem input (`Opts.hiddenDefault`, #245); 4 since
 the proof identity names the optimisation level too
 (`config.codegen.optLevel`, `identity`, #424), which version 3's left
 as provenance, and a frozen unit is compiled and replayed at it. A
-record of another version is refused (`producerOf`) before its other
-fields are read; no older version is read compatibly (greenfield), and
+record of another version is refused (`producerOf`) after its JSON is
+parsed and checked for repeated members and its `format` read, and
+before its producer and other fields are read; no older version is read compatibly (greenfield), and
 version 4 also required the PIC fields, as every later version does,
 7 too (`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
 unit's has no `source`). 5 since the debug settings are recorded

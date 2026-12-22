@@ -46,7 +46,9 @@ def formatName : String := "vcc-image-certificate"
 /-- The certificate's `version`: 2 since each unit's profile names its
 trailing-array level (`AstRecord.profileJson`, `C.Profile.flexArrays`;
 S2a of #1037), which version 1's did not. A certificate of another
-version is refused (`parse`) before its units are read. -/
+version is refused (`parse`) after its JSON is parsed and checked for
+repeated members, and before its units' programs and profiles are
+decoded. -/
 def formatVersion : Nat := 2
 
 /-- One unit of a certificate: its program's canonical text, the program
