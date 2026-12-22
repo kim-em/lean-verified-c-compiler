@@ -186,7 +186,7 @@ structure ExeGood (I : Image) : Prop where
 inside the code (its extent computed on natural numbers), and executable. -/
 structure InstrAt (I : Image) (k : Nat) (i : Instr) : Prop where
   at_ : ∃ c, I.exe.program[k]? = some c ∧ c.directive = .instr i ∧ 0 < c.size ∧
-    I.codeLo ≤ (I.exe.addrOf k).toBitVec.toNat ∧ (I.exe.addrOf k).toBitVec.toNat + c.size ≤ I.codeHi
+    ∃ r ∈ I.code, r.1 ≤ (I.exe.addrOf k).toBitVec.toNat ∧ (I.exe.addrOf k).toBitVec.toNat + c.size ≤ r.2
   exec : I.canExec ⟨I.exe.addrOf k, I.exe.addrOf (k + 1)⟩
 
 variable {I : Image}
@@ -236,7 +236,7 @@ theorem instrs_at (hG : ExeGood I) {k : Nat} {c : Kraken.Sized Directive} {i : I
 /-- At the address of an instruction inside the code, the image's
 directives may be fetched. -/
 theorem fetch_at (hG : ExeGood I) {k : Nat} {i : Instr} (h : InstrAt I k i) : Fetch I (I.exe.addrOf k) := by
-  obtain ⟨c, hc, hi, hz, hlo, hhi⟩ := h.at_
+  obtain ⟨c, hc, hi, hz, r, hr, hlo, hhi⟩ := h.at_
   obtain ⟨pre, hpre, hz'⟩ := dirsAt_addrOf hG.ov hc hz
   refine ⟨⟨c, by rw [hpre]; exact List.mem_append_right _ (List.mem_singleton_self _), ⟨i, hi⟩, hz⟩,
     fun d hd i' hi' => ?_, fun d hd hni => ?_, fun d hd => ?_⟩
@@ -250,8 +250,8 @@ theorem fetch_at (hG : ExeGood I) {k : Nat} {i : Instr} (h : InstrAt I k i) : Fe
     · rw [List.mem_singleton] at h; subst h; exact absurd hi (hni i)
   · rw [hpre] at hd
     rcases List.mem_append.mp hd with h | h
-    · exact ⟨hlo, by rw [(hz' d h).2]; omega⟩
-    · rw [List.mem_singleton] at h; subst h; exact ⟨hlo, hhi⟩
+    · exact ⟨r, hr, hlo, by rw [(hz' d h).2]; omega⟩
+    · rw [List.mem_singleton] at h; subst h; exact ⟨r, hr, hlo, hhi⟩
 
 /-- An instruction that is a stack instruction makes its address a stack
 access. -/

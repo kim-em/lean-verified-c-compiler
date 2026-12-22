@@ -75,7 +75,7 @@ theorem runs_label {I : Image} {prog : Program} [l : WellFormedLayout prog] {ctl
 
 theorem tiny_good : Good tinyImage tinyCode := by
   obtain ⟨_, hS⟩ := setup_of_compile (l := tinyLayout) (L := tinyFlat) tiny_ok (I := tinyImage) rfl tiny_ext
-    tiny_exp rfl ⟨tiny_code.1, tiny_code.2, by decide⟩ tiny_guard (by decide) (fun _ => rfl) rfl rfl rfl
+    tiny_exp rfl (by obtain ⟨r, hr, h1, h2⟩ := tiny_code; exact ⟨r, hr, h1, h2, by simp [tinyImage] at hr; subst hr; decide⟩) tiny_guard (by decide) (fun _ => rfl) rfl rfl rfl
   exact hS.good
 
 /-- The address of `envRet`, which the environment pushes as the return
@@ -228,8 +228,7 @@ def extImage : Image where
   extArity := fun g => if g = "g" then some 0 else none
   exported := fun f => f = "main"
   envRet := Codegen.envRet
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x20000
@@ -262,7 +261,7 @@ theorem ext_good : Good extImage extCode := by
   have hstart : extLayout.start.toBitVec.toNat = 0x1000 := by decide
   have hsize : Kraken.Program.size extOut.code ≤ 0x1000 := by decide +kernel
   obtain ⟨_, hS⟩ := setup_of_compile (l := extLayout) (L := extFlat) ext_ok (I := extImage) rfl hext hexp rfl
-    ⟨by rw [hstart]; simp only [extImage]; omega, by rw [hstart]; simp only [extImage]; omega, by decide⟩
+    ⟨(0x1000, 0x2000), by simp [extImage], by rw [hstart]; decide, by rw [hstart]; omega, by decide⟩
     (by simp only [extImage, guardSize]; omega) (by decide) (fun _ => rfl) rfl rfl rfl
   exact hS.good
 
