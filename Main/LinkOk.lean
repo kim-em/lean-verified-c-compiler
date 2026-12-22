@@ -2327,6 +2327,22 @@ theorem common_storage_of {cs : List Link.Component} {L : Link.Linked}
     | regular => exact absurd hfm hdf
     | common a' => exact ⟨c', hc', by simpa using hnf, d', hd'c, a', hdn, hfm, e.symm⟩
 
+
+/-- **The loaded bytes of our common storage are zero**: in a successful
+`linkWith`, a common request of ours whose name resolves to common
+storage has an address `b` (`Proof.Emit.symNat`), and the loader's
+initial memory (`Link.InitMem`) holds zero at each of its bytes. The
+storage is a nonforeign `.bss` piece (`common_storage_of`). -/
+theorem common_zero {cs : List Link.Component} {L : Link.Linked} {mem : Nat → Option (BitVec 8)}
+    (h : Link.linkWith commons cs envRet prof = .ok L) (hI : Link.InitMem L mem) {i : Nat} {c : Link.Component}
+    (hc : cs[i]? = some c) (hf : c.foreign = false) {d : Link.SymDef} (hd : d ∈ c.defs) {a : Nat}
+    (hform : d.form = .common a) {s al : Nat} (hr : L.resolution d.name = some (.commonStorage s al)) :
+    ∃ b, Proof.Emit.symNat L d.name = some b ∧ ∀ j, j < d.size → mem (b + j) = some 0 := by
+  obtain ⟨b, hb, -, -, hle, -, -, hp⟩ := common_storage_of h hc hf hd hform hr
+  refine ⟨b, hb, fun j hj => hI.zero _ hp rfl rfl _ (Nat.le_add_right _ _) ?_⟩
+  show b + j < b + Proof.Emit.sizeOf [⟨.label d.name, 0⟩, Link.blank (Link.ourCommonSize cs d.name)]
+  simp [Proof.Emit.sizeOf, Link.blank]
+  omega
 end link
 
 end VerifiedCC.Main.LinkOk
