@@ -76,8 +76,9 @@
 #             --manifest override), not joined: it is a claim about the
 #             scripts the merge runs. An entry whose scripts read the
 #             file's text, or the order of a library's roots (a check
-#             that they stay sorted, say), or run `lake lint` or
-#             `lake shake` (which take that order), must not have it.
+#             that they stay sorted, say), or run Lake's builtin `lint`
+#             or `shake` on the default targets (which take that order),
+#             must not have it.
 #             Audit, 22 Dec 2026. The checks and areas this plans for
 #             read the repository's lakefile.toml through Lake loading
 #             the configuration (lake build; lake env in check-axioms.sh;
@@ -90,12 +91,14 @@
 #             (check-axioms.sh,
 #             intake-lean-h.py, mutation_check.py and its test:
 #             executables' roots, requirements, libraries' roots as
-#             prefixes), none order-sensitive. Its text is read by the
+#             prefixes), none of which depends on the order of a
+#             library's roots (other arrays and keys still compare in
+#             order). Its text is read by the
 #             planner's own self-test in the scripts area (its inventory
 #             of trigger words; that area so has no flag), and by
-#             run.sh's --gate environment check (--gate --check-env),
-#             which compares the checkout with its own commit (not one
-#             revision with another). Outside
+#             run.sh's --gate environment check (both --gate --check-env
+#             and --gate --only), which compares the checkout with its
+#             own commit (not one revision with another). Outside
 #             every entry: audit.sh and its exe-imports.sh (standalone
 #             checks, not re-run on a merge; tomllib and lake env), the
 #             workflows' cache keys and daily-main.sh;
