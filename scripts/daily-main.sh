@@ -15,7 +15,7 @@
 #    MemoryMax=64G (no swap) and 32 CPUs (CPUQuota; LEAN_NUM_THREADS=32,
 #    as this Lake has no -j), with a clean environment, files of at most
 #    10 GiB and each step under a timeout: c-testsuite and actionlint
-#    fetched as CI fetches them, lake build, the checks of /var/tmp/gate.sh
+#    fetched at their tests/MANIFEST pins (bench/fetch.sh), lake build, the checks of /var/tmp/gate.sh
 #    (statement-deps, check-axioms, audit, spec-imports, pipefail-lint, the
 #    mutation-check and tracker unit tests) and tests/run.sh with every
 #    area. A failed build skips the rest. The scope is stopped afterwards,
