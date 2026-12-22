@@ -3922,6 +3922,13 @@ MUTATIONS += [
          hunks=[("  | .callIn fa args ops lo top => fa = fm ∧ hostedTop log V₀ V (.callIn fa args ops lo top)",
                  "  | .callIn fa args ops lo top => hostedTop log V₀ V (.callIn fa args ops lo top)")],
          test=("VerifiedCC/C/SemTestsHostedTopAt.lean", "at_helper_envBad")),
+    dict(id="noentryalloc-allocs",
+         what="Libc.noEntryAlloc: the call in's operations may allocate, so the startup can take the "
+              "address-space window an exposure of main's automatic object needs",
+         file="VerifiedCCSpec/C/Libc.lean",
+         hunks=[("  | .callIn fa args ops lo top => T log V₀ V (.callIn fa args ops lo top) ∧ NoAllocs ops",
+                 "  | .callIn fa args ops lo top => T log V₀ V (.callIn fa args ops lo top)")],
+         test=("VerifiedCC/C/SemTestsHostedTopAt.lean", "noEntry_alloc_refused")),
     dict(id="extret-decode-before-ops",
          what="Step.extRet: the result is decoded in the memory before the environment's operations, so a "
               "pointer to the storage a foreign function announces has no provenance",

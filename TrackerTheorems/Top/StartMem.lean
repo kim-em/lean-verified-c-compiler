@@ -405,6 +405,22 @@ theorem exportReach_ext {b : Nat} (h : ExportReach L (startMem L) b) : ∃ s, L.
 theorem exportReach_iff {b : Nat} : ExportReach L (startMem L) b ↔ ∃ s, L.syms[b]? = some s ∧ s.unit = none :=
   ⟨exportReach_ext hwf hc, fun ⟨_, hs, hu⟩ => .sym hs hu⟩
 
+/-- **`startMem L`'s blocks are on the grid**: fewer than `2 ^ 26`, each
+of at most `startStride` bytes with an alignment dividing it, and a
+revealed one at its `gridAddr`. -/
+theorem startMem_grid : ∀ b blk, (startMem L).blocks b = some blk → b < 2 ^ 26 ∧ blk.size ≤ startStride ∧
+    startStride % blk.align = 0 ∧ ∀ a, blk.addr = some a → a = gridAddr b := by
+  have hlen := hc.2.2.2.2
+  intro (b : Nat) blk hb
+  rcases startMem_cases hb with ⟨s, hs, rfl⟩ | ⟨x, hb', hx, rfl⟩
+  · have hlt := (List.getElem?_eq_some_iff.1 hs).1
+    have hsm : s ∈ L.syms := List.mem_of_getElem? hs
+    refine ⟨show b < 67108864 by omega, (symBlock_bound hwf hc hsm).1, (symBlock_bound hwf hc hsm).2, fun a ha => ?_⟩
+    · rw [symBlock_addr] at ha; split at ha <;> simp_all
+  · have hlt := (List.getElem?_eq_some_iff.1 hx).1
+    have hmem := List.mem_of_getElem? hx
+    exact ⟨show b < 67108864 by omega, (hc.2.2.2.1 x hmem).1, (hc.2.2.2.1 x hmem).2, fun a ha => by cases ha⟩
+
 /-- **`startMem L` is a startup memory of `L`.** -/
 theorem startMem_init : InitMem L (startMem L) := by
   have hlen := hc.2.2.2.2
@@ -446,15 +462,7 @@ theorem startMem_init : InitMem L (startMem L) := by
     rcases startMem_cases hb with ⟨s, -, rfl⟩ | ⟨x, -, -, rfl⟩
     · rw [symBlock_addr, symBlock_shared]; cases s.unit <;> rfl
     · rfl
-  · intro (b : Nat) blk hb
-    rcases startMem_cases hb with ⟨s, hs, rfl⟩ | ⟨x, hb', hx, rfl⟩
-    · have hlt := (List.getElem?_eq_some_iff.1 hs).1
-      have hsm : s ∈ L.syms := List.mem_of_getElem? hs
-      refine ⟨show b < 67108864 by omega, (symBlock_bound hwf hc hsm).1, (symBlock_bound hwf hc hsm).2, fun a ha => ?_⟩
-      · rw [symBlock_addr] at ha; split at ha <;> simp_all
-    · have hlt := (List.getElem?_eq_some_iff.1 hx).1
-      have hmem := List.mem_of_getElem? hx
-      exact ⟨show b < 67108864 by omega, (hc.2.2.2.1 x hmem).1, (hc.2.2.2.1 x hmem).2, fun a ha => by cases ha⟩
+  · exact startMem_grid hwf hc
   · intro b blk hb
     rcases startMem_cases hb with ⟨s, -, rfl⟩ | ⟨x, -, -, rfl⟩
     · exact (symBlock_alive L b s).2.2.2.1

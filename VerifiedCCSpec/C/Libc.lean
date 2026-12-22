@@ -24,6 +24,9 @@ definitions as part of their statements.
   `fm`, which is a parameter: a statement that installs it ties `fm` to
   `main`'s block (5.1.2.2.1p1: the function called at program startup is
   named `main`).
+* `noEntryAlloc T`, the caller `T` with no allocation in its call in,
+  for the programs whose sample theorems reserve address space for an
+  exposure (docs/design/TRACKER-THEOREMS.md, section 3.5).
 -/
 
 namespace VerifiedCC.C.Libc
@@ -265,5 +268,40 @@ either wait. -/
 def hostedTopAt (fm : Nat) (log : List Event) (V₀ V : SharedView) : Event → Prop
   | .callIn fa args ops lo top => fa = fm ∧ hostedTop log V₀ V (.callIn fa args ops lo top)
   | ev => hostedTop log V₀ V ev
+
+/-- No operation of `ops` is an allocation (`EnvOp.alloc`): the
+environment announces no storage. -/
+def NoAllocs (ops : List EnvOp) : Prop := ∀ op ∈ ops, ∀ a n, op ≠ .alloc a n
+
+/-- **A top-level caller whose call in allocates nothing**: the caller
+`T` (`hostedTopAt fm`, or `hostedTopS fm so`), with no `EnvOp.alloc` in
+the operations of a call in (`NoAllocs`); its other responses (the
+`.exit` after the return, with whatever operations `T` admits there) are
+`T`'s.
+
+*Why* (docs/design/TRACKER-THEOREMS.md, section 3.5): a block the units
+allocate after the entry (an automatic object of `main`) gets an address
+only when it is exposed (`Mem.Reveal.fresh`), and an allocation of the
+environment's keeps a bounded placement only of the blocks that exist
+when it is made (`Mem.KeepsBound`). So an allocation in the call in could
+take the address-space interval that a later exposure of such a block
+needs, and the exposure is then undefined (`Step.callUB`). A sample
+theorem whose program exposes a block (`TrackerTheorems.Common.Exposes`)
+quantifies over startups that leave such an interval
+(`TrackerTheorems.Common.Headroom`), with this caller, so that the call in
+cannot take it.
+
+*Premise on the environment.* glibc's startup (`_start`,
+`__libc_start_main`) announces no storage to the units before `main`: its
+own allocations are its private state, which no operation lists, and
+storage the units can reach at startup is the environment's static
+storage of the startup memory (`C.EnvStatic`), not an allocation. A
+startup that announces storage in its call in is outside this contract,
+so the guarantee ends there (the response is the environment's violation
+when its operations are admissible, `EnvViolation`). -/
+def noEntryAlloc (T : List Event → SharedView → SharedView → Event → Prop) (log : List Event)
+    (V₀ V : SharedView) : Event → Prop
+  | .callIn fa args ops lo top => T log V₀ V (.callIn fa args ops lo top) ∧ NoAllocs ops
+  | ev => T log V₀ V ev
 
 end VerifiedCC.C.Libc

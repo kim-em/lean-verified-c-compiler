@@ -281,14 +281,41 @@ def Returns (W : World) (tr : List Event) : Prop :=
   match W.start with
   | .main => ∃ pre v sn, tr = pre ++ [.retOut v sn]
 
+/-- **The startup memory `m` leaves address space for the exposures**
+(section 3.5): some placement of all its blocks that is consistent
+(`Mem.Consistent`, its recorded comparisons included) and below the
+address-space bound (`Mem.Bounded`) leaves a window of `startStride`
+bytes, aligned to `startStride`, positive and below `Mem.addrBound`,
+that meets none of its blocks. A block the units allocate later (an
+automatic object of `main`) has no address until it is exposed
+(`Mem.Reveal.fresh`), so the window is where such a block can still be
+placed when it is; and the bounded placement is what the blocks of the
+startup itself are placed by, which the environment's allocations keep
+(`Mem.KeepsBound`). A real startup has one: the program's and the
+library's objects sit at their load addresses below `2 ^ 47`, and only a few
+MiB of that space are mapped. For the corollary's initial states
+the machine image's own layout gives it (`Top.imageStart_headroom`). -/
+def Headroom (m : Mem) : Prop :=
+  ∃ pl a, Mem.Consistent m pl ∧ Mem.Bounded m pl ∧ 0 < a ∧ a % startStride = 0 ∧ a + startStride ≤ Mem.addrBound ∧
+    ∀ b blk, m.blocks b = some blk → pl b + blk.size ≤ a ∨ a + startStride ≤ pl b
+
+/-- **The initial state `c₀` leaves address space for the exposures**:
+its startup memory, if it has one, has `Headroom` (at a `.wrong` start it
+holds vacuously, as `SymsAt` does). -/
+def StartHeadroom (c₀ : State × List Event) : Prop :=
+  ∀ m, c₀.1 = .wait [] m → Headroom m
+
 /-- **The fact is not vacuous** (section 3.3): for some image area,
-startup and symbol addresses fitting it, some execution makes the
-world's entry and returns to the top level (`Returns`, with the
-environment in control and nothing pending), with no failed output
-call (`OutFailed`). -/
+startup and symbol addresses fitting it (and, for a program that may
+expose a block, `Exposes`, a startup that leaves room for its exposures,
+`StartHeadroom`, as the universal conjuncts ask), some execution makes
+the world's entry and returns to the top level (`Returns`, with the
+environment in control and nothing pending), with no failed output call
+(`OutFailed`). -/
 def Realizable (S : C.Linked) (W : World) : Prop :=
   ∃ (A : Nat → Prop) (c₀ : State × List Event) (syms : String → Nat) (tr : List Event) (c : State × List Event),
-    C.openInit S c₀ ∧ SymsAt S W c₀ syms ∧ Star (C.openLTS S (envOf W S syms A)) c₀ tr c ∧
+    C.openInit S c₀ ∧ SymsAt S W c₀ syms ∧ (Exposes S = true → StartHeadroom c₀) ∧
+      Star (C.openLTS S (envOf W S syms A)) c₀ tr c ∧
       (∃ m, c.1 = .wait [] m) ∧ Returns W tr ∧ ¬ OutFailed tr
 
 /-! ### The statements -/
@@ -297,13 +324,16 @@ def Realizable (S : C.Linked) (W : World) : Prop :=
 (`UnitOpts`): the link is well formed, the world fits it, the fact is
 not vacuous (`Realizable`), and for every image area `A`, from every
 initial state of the open semantics with the world's symbols at `syms`
-(`SymsAt`), no execution has undefined behaviour, the library calls are
-the world's (`CallsOK`), and every behaviour has the property `P`. -/
+(`SymsAt`) and, for a program that may expose a block (`Exposes`), with
+room for its exposures (`StartHeadroom`, section 3.5), no execution has
+undefined behaviour, the library calls are the world's (`CallsOK`), and
+every behaviour has the property `P`. -/
 def CSpecOf (units : List Ast.Program) (W : World) (P : Beh C.Event → Prop) : Prop :=
   ∀ (os : List Compile.Opts), UnitOpts os units →
     (linkOf units os).WF ∧ WorldFits (linkOf units os) W ∧ Realizable (linkOf units os) W ∧
       ∀ (A : Nat → Prop) (c₀ : C.State × List C.Event) (syms : String → Nat),
         C.openInit (linkOf units os) c₀ → SymsAt (linkOf units os) W c₀ syms →
+          (Exposes (linkOf units os) = true → StartHeadroom c₀) →
           Safe (C.openLTS (linkOf units os) (envOf W (linkOf units os) syms A)) c₀ ∧
             CallsOK (linkOf units os) W syms A c₀ ∧
             ∀ b, Behaves (C.openLTS (linkOf units os) (envOf W (linkOf units os) syms A)) c₀ b → P b

@@ -1110,8 +1110,8 @@ row's `file` whose value is, as written, the generic statement of its
 place applied to the row's unit, its world and a fact, the same for both
 (`Common.CSpecOf [M.program] W FACT`, then `Common.MachineSpecOf …`
 with the same arguments, `TrackerTheorems/Statements.lean`: those,
-`Common`, the contracts, the world and the fact are what a reader
-trusts), with `program` the row's `ast` module's and `W` the row's `world`
+`Common`, `TrackerTheorems/Exposes.lean`, the contracts, the world and
+the fact are what a reader trusts), with `program` the row's `ast` module's and `W` the row's `world`
 module's `world` (or `{}`), whose start is `.main` and whose `libc` is
 the row's (that it fits the unit, `Common.WorldFits`, is a conjunct the
 proof proves); FACT is `Common.Says W (Common.Piece SEP K S)` or

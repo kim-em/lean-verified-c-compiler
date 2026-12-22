@@ -9,6 +9,7 @@ import VerifiedCCSpec.C.AbiDomain
 import VerifiedCCSpec.C.LinkAttrs
 import VerifiedCCSpec.Sem.Behaviour
 import TrackerTheorems.Text
+import TrackerTheorems.Exposes
 
 /-!
 # The world and the written text of the sample theorems
@@ -149,13 +150,17 @@ with `syms` the addresses of `W.names` and the image area `A`: each
 function of `W.libc` has its contract, every other external function
 `Contract.any`, and the top-level caller is the world's start: for
 `.main`, `Libc.hostedTopAt` at `main`'s address, or in a world with
-`fputs` `Libc.hostedTopS`, which also writes no byte of `stdout`. -/
+`fputs` `Libc.hostedTopS`, which also writes no byte of `stdout`; for a
+program that may expose a block (`Exposes`), that caller with no
+allocation in its call in (`Libc.noEntryAlloc`; section 3.5). -/
 def envOf (W : World) (S : C.Linked) (syms : String → Nat) (A : Nat → Prop) : EnvSpec where
   contract f := ((LibFn.ofName? f).bind (·.contract? W S syms)).getD Contract.any
   topLevel :=
     match W.start with
-    | .main => if LibFn.fputs ∈ W.libc then Libc.hostedTopS (syms "main") (syms "stdout")
-      else Libc.hostedTopAt (syms "main")
+    | .main =>
+      let T := if LibFn.fputs ∈ W.libc then Libc.hostedTopS (syms "main") (syms "stdout")
+        else Libc.hostedTopAt (syms "main")
+      if Exposes S then Libc.noEntryAlloc T else T
   imageArea := A
 
 /-- **`main` is defined as the hosted start `.main` calls it**: exactly

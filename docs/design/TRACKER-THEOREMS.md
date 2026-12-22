@@ -598,7 +598,33 @@ fact. Two repairs are implementable:
   `Exits` holds), and the same case in `Outcome`.
 
 Kim chose the headroom premise (section 13, Q5 a); the semantics change
-is recorded here as the alternative not taken. Exposure also happens inside a unit, at a
+is recorded here as the alternative not taken.
+
+**As implemented** (the headroom PR). The premise is `Common.Headroom m`
+(`TrackerTheorems/Statements.lean`): some placement of all the startup
+blocks that is consistent and bounded (`Mem.Consistent`, `Mem.Bounded`)
+leaves a window of `startStride` bytes, aligned to `startStride`, below
+`Mem.addrBound`, that meets none of them. `CSpecOf`'s universal conjuncts
+and `Realizable`'s witness take it, as `StartHeadroom c₀`, when the
+program may expose a block (`Common.Exposes`, `TrackerTheorems/Exposes.lean`:
+a pointer-to-integer conversion, or a pointer argument to a function the
+units do not define; a syntactic test, whose miss makes a row unprovable
+and whose false hit makes a theorem weaker, never false). For those
+programs `envOf` installs `Libc.noEntryAlloc` over the world's caller
+(`hostedTopAt`, or `hostedTopS` with `fputs`), which refuses an
+`EnvOp.alloc` in the call in. Fib, hanoi, rgb and ptrdiff are not
+selected (`tests/lean/ExposesTests.lean`). The machine statement gains no
+premise: every `Main.ImageStart` state has `Headroom` by counting
+(`Top.imageStart_headroom`, `TrackerTheorems/Top/Headroom.lean`): its
+memory has no block of the environment's static storage (`ImageMem`), the
+image's placement of the startup blocks is bounded (`Main.pin_placed`),
+and `StartupClass` (in `WorldFits`) gives fewer than `2 ^ 26` blocks of
+at most `startStride` bytes, which meet at most `2 ^ 27 - 2` of the
+`2 ^ 27 - 1` aligned windows above 0. So the last cost bullet's
+machine-statement premise is not needed. A real startup satisfies the
+premise: its objects are at their load addresses below `2 ^ 47`, with
+nearly all of that space unmapped, and glibc's startup announces no
+storage to the units before `main`. Exposure also happens inside a unit, at a
 pointer-to-integer conversion (`Mem.PtrToInt.blk`, C17 6.3.2.3p6,
 7.20.1.4): arena converts its private static `arena_words` to
 `uintptr_t`, so arena depends on the answer too, though `putchar` is its
