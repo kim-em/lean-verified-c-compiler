@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Gcdkr.MainCalls
-import TrackerTheorems.Gcdkr.Output
+import TrackerTheorems.Gcdkr.Math
 
 /-!
 # `main`'s first loop: the table

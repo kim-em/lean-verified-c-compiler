@@ -84,6 +84,8 @@ keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","u
 assert list(r) == keys, list(r)
 assert open("fnv1a.rec","rb").read().endswith(b"}\n"), "no final newline"
 assert r["format"] == "vcc-ast-record" and r["version"] == 6
+# The FNV fixture includes no file: the preprocessor read none.
+assert r["source"]["reads"] == [], r["source"]["reads"]
 assert (r["config"]["codegen"]["debugLevel"], r["config"]["codegen"]["dwarfVersion"]) == (0, 0)
 assert r["config"]["codegen"]["debugPrefixMap"] == [] and r["source"]["compDir"] == ""
 assert r["producer"]["input"] == "c-source" and r["ast"]["encoding"] == "cfrontend/ast"
@@ -166,6 +168,34 @@ if "$cc" -c fnv1a_std.c -o fnv1a_std.o -fvcc-ast-record=fnv1a_std.rec > c3.log 2
    && py 'import json; r = json.load(open("fnv1a_std.rec")); assert any(f.endswith("stdint.h") for f in r["intakeInputs"]["systemFiles"])'; then
   pass "check: a unit including <stdint.h>, with its system files recorded"
 else fail "check: unit with <stdint.h> ($(tail -2 c3.log k3.log))"; fi
+# The files the preprocessor read: the system header among them, sorted,
+# each once, the main file not.
+if py 'import json; r = json.load(open("fnv1a_std.rec")); rs = r["source"]["reads"]; assert any(f.endswith("stdint.h") for f in rs), rs; assert rs == sorted(set(rs)), rs; assert not any(f.endswith("fnv1a_std.c") for f in rs), rs'; then
+  pass "record: the files the preprocessor read (source.reads)"
+else fail "record: source.reads of the unit with <stdint.h>"; fi
+# A quoted header holding macros only: the preprocessor read it, so it is
+# in source.reads, but no token of the unit comes from a system file of
+# it, so it is not in intakeInputs.systemFiles (the two lists differ:
+# reads are files opened, C17 6.10.2p3; systemFiles are tokens' files).
+printf '#define MQ_K 7u\n' > mq.h
+# Read twice (it has no guard) and after a header named later in order
+# (zq.h before aq.h): the list holds each file once, sorted.
+printf '#define ZQ 1\n' > zq.h; printf '#define AQ 1\n' > aq.h
+printf '#include "zq.h"\n#include "mq.h"\n#include "mq.h"\n#include "aq.h"\nunsigned mq(void) { return MQ_K + ZQ + AQ; }\n' > mq.c
+if "$cc" -c mq.c -o mq.o -fvcc-ast-record=mq.rec > c5.log 2>&1 \
+   && py 'import json; r = json.load(open("mq.rec")); rs = r["source"]["reads"]; sf = r["intakeInputs"]["systemFiles"]; q = [f for f in rs if f.endswith(("mq.h", "zq.h", "aq.h"))]; assert len(q) == 3 and q == sorted(q) and q[0].endswith("aq.h") and q[2].endswith("zq.h"), rs; assert rs == sorted(set(rs)), rs; assert not any(f.endswith(("mq.h", "zq.h", "aq.h")) for f in sf), sf'; then
+  pass "record: quoted headers of macros only are in source.reads, each once (one read twice) and sorted (one read later named earlier), not in intakeInputs.systemFiles"
+else fail "record: quoted headers of macros only ($(tail -2 c5.log))"; fi
+# Found by the system search (lean-cc takes no -isystem with C input
+# yet): <stdbool.h>, a header of macros only, read, so in source.reads,
+# but not in intakeInputs.systemFiles, beside <stdint.h>, whose
+# declaration the unit uses, so in both (both are system headers by
+# their search; only the one tokens come from is listed).
+printf '#include <stdbool.h>\n#include <stdint.h>\nuint32_t sm(void) { return true; }\n' > sm.c
+if "$cc" -c sm.c -o sm.o -fvcc-ast-record=sm.rec > c7.log 2>&1 \
+   && py 'import json; r = json.load(open("sm.rec")); rs = r["source"]["reads"]; sf = r["intakeInputs"]["systemFiles"]; assert any(f.endswith("/stdbool.h") for f in rs) and any(f.endswith("/stdint.h") for f in rs), rs; assert any(f.endswith("int.h") or "/bits/" in f for f in sf), sf; assert not any(f.endswith("/stdbool.h") for f in sf), sf'; then
+  pass "record: a system header of macros only (<stdbool.h>) is in source.reads, not systemFiles; one whose declaration is used (<stdint.h>) is read and gives system files"
+else fail "record: system headers of macros only and of declarations ($(tail -2 c7.log))"; fi
 # A unit whose system header has unused definitions (glibc's static inline
 # byte swaps): the intake prunes them, so the elaborated AST is not the
 # unit, and the check replays the pruning.
@@ -441,6 +471,16 @@ refused_by "another pin" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r[
 refused_by "the right object digest with another size" "the object is not the one the record names" fnv1a.rec fnv1a.o 'r["object"]["size"] += 1'
 refused_by "a unit document not in canonical form (digest right)" "unit document is not the canonical encoding" fnv1a.rec fnv1a.o 'd = json.dumps(json.loads(r["unit"]["document"]), indent=1); r["unit"]["document"] = d; r["unit"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
 refused_by "intake inputs of another kind" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "origins"'
+# The files read: null (the host preprocessor) is a form the check takes;
+# a list not sorted, repeating a name or of another type is refused.
+refused_by "files read not sorted" "not sorted, each once" fnv1a_std.rec fnv1a_std.o 'r["source"]["reads"] = ["b.h", "a.h"]'
+refused_by "a file read twice" "not sorted, each once" fnv1a_std.rec fnv1a_std.o 'r["source"]["reads"] = ["a.h", "a.h"]'
+refused_by "files read of another type" "files the preprocessor read are not" fnv1a_std.rec fnv1a_std.o 'r["source"]["reads"] = [1]'
+refused_by "files read missing" "no member 'source.reads'" fnv1a_std.rec fnv1a_std.o 'del r["source"]["reads"]'
+if mutate fnv1a_std.rec nullreads.rec 'r["source"]["reads"] = None' \
+   && "$cc" --check-ast-record=nullreads.rec fnv1a_std.o > k4.log 2>&1; then
+  pass "check: files read null (the host preprocessor) is accepted"
+else fail "check: files read null refused ($(tail -2 k4.log))"; fi
 refused_by "a code-generation setting of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["functionSections"] = "yes"'
 refused_by "a dataSections of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["dataSections"] = "yes"'
 refused_by "an optLevel that is not one of its spellings" "optimisation level is not one this lean-cc compiles at" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["optLevel"] = "O4"'

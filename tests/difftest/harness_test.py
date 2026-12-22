@@ -1195,6 +1195,15 @@ def run(d):
                                init_guard=guard)
         r = difftest.classify(pid, cfgp, os.path.join(d, "w-pid"))
         t("corpus: a program whose output varies run to run (getpid) is not uninit-dependent", r["class"] == "agree")
+        # c-testsuite's 00174.c: a call of <math.h>'s sin that gcc -O0 does
+        # not fold (a volatile argument) links only with -lm, on every path.
+        mth = wfile("libm.c", "#include <math.h>\n#include <stdio.h>\n"
+                    "int main(void) { volatile double x = 2; printf(\"%.6f\\n\", sin(x)); return 0; }\n")
+        cfgm = difftest.Config(["gcc"], frozenset(), "small", 10, [], None, d, runtime="none", deliver=True,
+                               init_guard=guard, slice_argv=[script(d, "slice-all", "exit 0\n")])
+        r = difftest.classify(mth, cfgm, os.path.join(d, "w-libm"))
+        t("corpus: a program calling a <math.h> function links with the math library on every path "
+          f"(class {r['class']}: {r.get('why', '')[:200]})", r["class"] == "agree")
     else:
         skip("init guard (no compiler with -ftrivial-auto-var-init)")
 
