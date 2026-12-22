@@ -190,7 +190,7 @@ end
 
 /-- **The own code of `&&`, `||` and `?:`**, at either flag. -/
 theorem cond_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => CondHeadAt X G ρ m fl) := by
-  intro L a X G Y ρ m k n s rest r n' henv hg ht hh
+  intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | logAnd hmr hcr hy hsb =>
