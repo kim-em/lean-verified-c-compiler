@@ -55,7 +55,7 @@ def unitsE : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines 
 theorem srcOf_unitsE : Main.srcOf .x86_64_linux unitsE = SemTestsR1.LE := by
   -- The one unit's profile is `Profile.base`, and so is that of an index past it.
   simp only [Main.srcOf, SemTestsR1.LE, C.Linked.mk.injEq, true_and]
-  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl⟩
+  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl, trivial⟩
 
 /-- `mE`, with the environment's private block, is a startup memory of
 the source but matches no loaded image. -/
@@ -90,7 +90,7 @@ def unitsU : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines 
 theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := by
   -- The one unit's profile is `Profile.base`, and so is that of an index past it.
   simp only [Main.srcOf, SemTestsR1.LU, C.Linked.mk.injEq, true_and]
-  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl⟩
+  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl, trivial⟩
 
 /-- `main`'s block, at its link address. -/
 def bMain : Block :=
@@ -125,7 +125,11 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
     revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    rw [Linked.loaderDataOf_nil rfl b]; revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    rfl, rfl⟩
   · rw [syms_U] at h
     match b, h with
     | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
@@ -537,7 +541,11 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
     revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    rw [Linked.loaderDataOf_nil rfl b]; revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    rfl, rfl⟩
   · rw [syms_Y] at h
     match b, h with
     | 0, h =>

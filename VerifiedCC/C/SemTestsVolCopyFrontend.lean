@@ -480,4 +480,114 @@ theorem copy_ptr_plain_not_ub (dst : Ast.Expr) (h : addrObj dst = none) : ¬ Red
         simp only [h0] at hr
         cases hr
 
+
+/-! ### A union's volatile array, designated whole (#1296)
+
+The frontend's operands that `docs/C-SEMANTICS.md` c17-1296-1 lists,
+elaborated from source, with the designation `VolTouch` is given for
+each (`namedObj` of the lvalue for a compare-exchange's `*expected`,
+`AtomicUBSome.volExpected`, an `asm` read-write output, `Step.asmVolUB`,
+and a compound assignment's left operand, `RedUB.earlyVolObj`; of
+`addrObj` of the operand for a `__builtin_memcpy` source,
+`RedUB.volCopy`, and an overflow builtin's result, `accessed` for
+`RedUB.volObj`). -/
+
+def srcUA : String :=
+  "union U { int a[2]; volatile int v[2]; }; union W { volatile int v[2][2]; int a[2][2]; }; " ++
+  "struct S { volatile int v[2]; int s; }; " ++
+  "union U3 { struct S s; int b[3]; }; " ++
+  "void f(void) { union U u; union W w; struct S t; union U3 u3; volatile union U u4; " ++
+  "unsigned char x = 0; int d[2]; " ++
+  "__atomic_compare_exchange_n(&x, (unsigned char *)&u.v, 1, 0, 5, 5); " ++
+  "__asm__(\"\" : \"+r\"(*(unsigned char *)&u.v)); " ++
+  "__builtin_memcpy(d, (const void *)w.v[1], 8); " ++
+  "__builtin_add_overflow(1, 2, (unsigned char *)&u.v); " ++
+  "*(unsigned char *)&u.v += 1; " ++
+  "__builtin_memcpy(d, (const void *)u3.s.v, 8); " ++
+  "__builtin_memcpy(d, (const void *)u4.v, 8); " ++
+  "__atomic_compare_exchange_n(&x, (unsigned char *)&t.v, 1, 0, 5, 5); }"
+
+/-- The judged operands of `f`'s statements, in order, with the
+designation each rule hands `VolTouch`. -/
+def judgedUA (ss : Array Stmt) : List (Option Ast.Expr) :=
+  ss.toList.flatMap fun
+    | .expr e =>
+      let rec go : Ast.Expr → List (Option Ast.Expr)
+        | .mk (.conv _ e' _ _ _) _ _ _ => go e'
+        | .mk (.atomicCompareExchange _ ex _ _ _ _ _ _) _ _ _ => [some ex]
+        | .mk (.builtin .memcpy args _ _) _ _ _ => [(args.toList[1]?).bind addrObj]
+        | .mk (.builtin (.overflow _) args _ _) _ _ _ => [(args.toList[2]?).bind addrObj]
+        | .mk n _ _ _ => (compoundLhs n).toList.map some
+      go e
+    | .asm _ outs _ => outs.toList.map some
+    | _ => []
+
+/-- For each judged operand: the designated object's own volatility
+(`namedObj`), its bytes, and whether those bytes of the block of the
+local it is in, of the local's declared type, hold no volatile bit
+(`Block.noVolBitsB`, so `VolTouch` finds none: its first disjunct needs
+the volatility, its second a volatile bit in the bytes) or a volatile
+bit (`Block.volAtB`). -/
+def judgeUA : Except String (List (Bool × Nat × Nat × Option Bool)) := do
+  let p ← match parse srcUA with
+    | .ok p => pure p
+    | .error ids => throw s!"rejected: {ids}"
+  let (d, body) ← match p.functions.toList.find? (·.name == "f") with
+    | some d => match d.body with
+      | some b => pure (d, b)
+      | none => throw "no body"
+    | none => throw "no function f"
+  let ss ← match body.body with
+    | .block _ ss => pure ss
+    | _ => throw "no block"
+  let L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
+  let X : Ctx := ⟨L, Act.start 0 d body⟩
+  (judgedUA ss).mapM fun e => do
+    let rec root : Ast.Expr → Option String
+      | .mk (.var (.local x)) _ _ _ => some x
+      | .mk (.member e _ _) _ _ _ => root e
+      | .mk (.deref (.mk (.ptrAdd q _ _ _) _ _ _) _) _ _ _ => rootP q
+      | .mk (.deref q _) _ _ _ => rootP q
+      | _ => none
+    , rootP : Ast.Expr → Option String
+      | .mk (.conv _ q _ _ _) _ _ _ => rootP q
+      | .mk (.addrOf q) _ _ _ => root q
+      | .mk (.ptrAdd q _ _ _) _ _ _ => rootP q
+      | q => root q
+    match e.bind (namedObj X), e.bind root with
+    | some (_, v, _, loc), some x =>
+      match loc 0, loc 8, X.act.localVar x with
+      | some (lo, some hi), _, some lv | none, some (lo, some hi), some lv =>
+        let blk : VerifiedCC.C.Block :=
+          { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+            born := 0, died := none, kind := .object true, owner := .unit, ty := L.declTy 0 lv.type }
+        let bits := if blk.noVolBitsB lo (hi - lo) (fun _ => 255) then some false
+          else if (List.range (hi - lo)).any (fun i => (List.range 8).any (blk.volAtB (lo + i))) then some true else none
+        pure (v, lo, hi, bits)
+      | _, _, _ => throw s!"no bytes for '{x}'"
+    | _, _ => throw "an operand designates no local"
+
+/-- **A compare-exchange's `*expected`, an `asm` read-write output and a
+copy source that designate a union's volatile array whole touch no
+volatile bit** (pins today's behaviour; see #1296): `(unsigned char
+*)&u.v` as `expected` and `"+r"(*(unsigned char *)&u.v)` designate the
+array `u.v`, bytes 0 to 8, with no volatility, and `u.a` covers those
+bytes; `(const void *)w.v[1]` designates the row `w.v[1]`, bytes 8 to
+16, likewise, and so do the overflow builtin's result `(unsigned char
+*)&u.v` and the left operand of `*(unsigned char *)&u.v += 1`. So does
+a copy from `(const void *)u3.s.v` of a structure `s`
+with a volatile array member in `union { struct S s; int b[3]; } u3`.
+In `volatile union U u4`, `u4.v` is volatile and so are its bits. The same `expected` into the structure `t`, whose `t.v`
+no other member covers, meets a volatile bit. -/
+theorem frontend_union_vol_array_designations : True := by
+  run_tac do
+    match judgeUA with
+    | .ok r =>
+      unless r == [(false, 0, 8, some false), (false, 0, 8, some false), (false, 8, 16, some false),
+          (false, 0, 8, some false), (false, 0, 8, some false),
+          (false, 0, 8, some false), (true, 0, 8, some true),
+          (false, 0, 8, some true)] do throwError m!"got {r}"
+    | .error e => throwError m!"{e}"
+  trivial
+
 end VerifiedCC.C.SemTestsVolCopyFrontend

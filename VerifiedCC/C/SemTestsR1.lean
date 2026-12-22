@@ -1021,7 +1021,11 @@ theorem env_static_startup : InitMem LE mE := by
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
     revert hb; simp only [mE, mE₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [mE, mE₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
+    rfl, rfl⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
