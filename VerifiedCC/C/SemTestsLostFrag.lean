@@ -522,17 +522,16 @@ theorem bnd_read_only (v : BitVec 8) (m' : Mem) (h : Mem.ReadOK bndDead 0x1010 v
 theorem bnd_read_other : ¬ ∃ m', Mem.ReadOK bndDead 0x1010 0x35 m' :=
   fun ⟨_, h⟩ => absurd (bnd_read_only _ _ h) (by decide)
 
-/-! ### The interim at a return's snapshot (`c17-143`, until C2b)
+/-! ### The raw snapshot predicate (`c17-143`)
 
-A return's snapshot (`Mem.SnapOK`) reveals nothing, so a shared byte
-holding the fragment of a pointer to an object that died before any
-address was revealed for it may be any byte there: `Mem.intByte` has no
-address to take it from. This is the known gap between the two PRs of
-the indeterminate-read fix's C2 that docs/C-SEMANTICS.md records under
-`c17-143`; the second PR (C2b) closes it. The test checks the raw
-predicate: if C2b changes `SnapOK`, it fails; if C2b instead reveals in
-`Step.retOut` before `SnapOK`, C2b must replace it with a return-level
-assertion. -/
+`Mem.SnapOK` itself reveals nothing, so in a memory where a shared byte
+holds the fragment of a pointer to an object that died before any
+address was revealed for it, the predicate allows any byte there:
+`Mem.intByte` has no address to take it from. A return never takes its
+snapshot of such a memory: since C2b, `Step.retOut` first resolves the
+shared bytes' dead fragments (`Mem.RevealShared`), and the
+return-level assertion is `SemTestsRevealShared`'s. This test pins the
+raw predicate, which C2b leaves unchanged. -/
 
 /-- `bndDead` with `local` never placed (its block as `bndDead` has it,
 death timestamp included, with no address and not exposed, as a block
@@ -542,7 +541,8 @@ def bndDeadU : Mem :=
       if b = 2 then (bndDead.blocks 2).map ({ · with addr := none, exposed := false })
       else bndDead.blocks b }
 
-/-- **The interim**: a snapshot of `bndDeadU` may give `saved` any byte. -/
+/-- **The raw predicate**: a snapshot of `bndDeadU`, unresolved, may give
+`saved` any byte. -/
 theorem snap_unplaced_any (v : BitVec 8) : bndDeadU.SnapOK (fun a => if a = 0x1010 then some v else none) := by
   rintro a b blk base ⟨hb, hal, -, hsh, hadr, h1, h2⟩
   have hb1 : b = 1 := by
@@ -561,7 +561,7 @@ theorem snap_unplaced_any (v : BitVec 8) : bndDeadU.SnapOK (fun a => if a = 0x10
   have : bndDeadU.intByte (savedShared.contents (0x1010 - 0x1010)) = none := by decide +kernel
   rw [this] at hw; cases hw
 
-/-! ### A byte of a live pointer in shared memory (`c17-1137-2`, the live case of `c17-143`)
+/-! ### A byte of a live pointer in shared memory (the live case of `c17-143`)
 
 `int x = 0; int *p = &x; __builtin_memcpy(&saved, &p, 1); host(&saved);`
 with `x` still live: C17 gives `saved` the determinate first byte of
@@ -569,9 +569,12 @@ with `x` still live: C17 gives `saved` the determinate first byte of
 pointer, so nothing makes `x` reachable (`Mem.Reachable`'s `WordReach`
 needs eight bytes in order), and a block no read placed has no address.
 `saved` is shared and placed; `x` (block 2) is live with no address. The
-shared view masks the byte, so an external precondition that asks for
-it is false (a call goes `wrong` by `Step.callPreUB`), and a return's
-snapshot may give it any byte. -/
+raw predicates at this memory mask the byte: its shared view has none
+(`live_view_masked`) and a snapshot of it may give any byte
+(`live_snap_any`). A handover does not judge them there: it first
+places `x` (`Mem.RevealShared.live`, #1132), so the view a precondition
+sees and the return's snapshot give the byte its value
+(`SemTestsRevealShared.bndLive_reveal_every`). -/
 
 /-- `saved`, shared and placed at `0x1010`, holding the first fragment of
 `&x`, and `x` (block 2) live, never placed nor exposed. -/

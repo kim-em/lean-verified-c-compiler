@@ -47,10 +47,11 @@ scalar access through a non-volatile lvalue (`accessed`: a lvalue
 conversion, an assignment, a compound assignment, an increment or
 decrement; at the bytes `Mem.Load` and `Mem.Store` resolve), a whole
 read or store of a structure or union with no volatile part through a
-non-volatile lvalue (`Red.loadAgg`, `Red.assignAgg`), and either operand
-of `__builtin_memcpy`. Each constructor restates the premises of the
-`RedUB` rule for that access (`RedUB.volObj`, `RedUB.volAgg`,
-`RedUB.volCopy`) other than the touch itself.
+non-volatile lvalue (`Red.loadAgg`, `Red.assignAgg`), either operand
+of `__builtin_memcpy`, and the structure `va_start` stores. Each
+constructor restates the premises of the `RedUB` rule for that access
+(`RedUB.volObj`, `RedUB.volAgg`, `RedUB.volCopy`, `RedUB.volVa`) other
+than the touch itself.
 
 The obligation this states, for volatile part (c), c-2a-ii (once the
 units may define volatile objects of static storage duration): in a
@@ -74,6 +75,10 @@ inductive OrdAccess (X : C.Ctx) (r : C.RExpr) (m : C.Mem) : C.BlockId → Nat �
   | copy {args nm fe ty d s fd fs fn q b off} {n : Int} :
       r = .op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn] →
       0 < n.toNat → (q = d ∨ q = s) → m.Resolve (m.norm q) n.toNat 1 b off → OrdAccess X r m b off n.toNat
+  /-- `va_start`'s store of the structure (`Red.vaStart`, `RedUB.volVa`;
+  varargs-defs PR 1b). -/
+  | va {args nm fe ty p fp b off} : r = .op (.builtin .vaStart args nm fe) ty [.val (.ptr p) fp] →
+      m.Resolve (m.norm p) vaListSize 8 b off → RedInSlice X.L.target (X.L.enums X.act.unit) r → OrdAccess X r m b off vaListSize
 
 /-- **The access-level fact**, of the expression `x` in memory `m` (of
 activation `a` of the linked program `L`): every ordinary access

@@ -3526,7 +3526,31 @@ sixth review of PR #142).
 | `m4vb-instrlabels-size` | Target/X64/Link | instrLabels: a sized label before an instruction kept | OpenVolTests `own_vols` | not measured |
 | `m4vb-component-vols` | Target/X64/Obj | component: the object's table dropped | OpenVolTests `component_vols` | not measured |
 | `m4vb-outa-read` | Target/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
-| `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object not refused | tests/lean/IntakeTests `bounds_volatile_rejected` | not measured |
+| `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object outside `volShape` not refused | tests/lean/IntakeTests `bounds_volatile_shapes` | KILLED (2026-12-22) |
+| `c2c-bounds-volshape-int` | Frontend/Bounds | volShape: a volatile integer scalar not a lowered shape | tests/lean/IntakeTests `bounds_volatile_shapes` | KILLED (2026-12-22) |
+| `c2c-bounds-volshape-other` | Frontend/Bounds | volShape: any other scalar a lowered shape | tests/lean/IntakeTests `bounds_volatile_shapes` | KILLED (2026-12-22) |
+| `c2c-typed-ptrptr-src` | Frontend/Typed | Typed: a pointerToPointer conversion of a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
+| `c2c-typed-ptrptr-dst` | Frontend/Typed | Typed: a pointerToPointer conversion to a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_to_volptr_refused` | KILLED (2026-12-22) |
+| `c2c-typed-ptrint` | Frontend/Typed | Typed: a pointerToInt conversion of a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
+| `c2c-typed-addrof` | Frontend/Typed | Typed: the address of an object with a volatile part is typed | tests/lean/VolFlipTests `vol_addr_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volforbidden-rmw` | Frontend/Slice | Slice: a read-modify-write of a volatile lvalue is not refused as a form | tests/lean/VolFlipTests `vol_rmw_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volforbidden-addrof` | Frontend/Slice | Slice: the address of an object with a volatile part is not refused | tests/lean/VolFlipTests `vol_addr_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volforbidden-conv` | Frontend/Slice | Slice: `volFreeOperand` drops its `volPointee` conjunct, so the operand checks that use it (`volOperands`' default arm, assignment's right operand, pointer arithmetic's integer operand) admit a volatile array's decay | tests/lean/VolFlipTests `vol_decay_uses_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volforbidden-read` | Frontend/Slice | Slice: `volForbidden?`'s default arm no longer checks its operands (the read-modify-write, address-of and other explicit arms still do) | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
+| `c2c-slice-voldecay` | Frontend/Slice | Slice: a volatile array's decay is not admitted | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
+| `c2c-slice-volobjty-int` | Frontend/Slice | Slice: a volatile integer is not a volatile object of the slice | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
+| `c2c-slice-volobjty-bool` | Frontend/Slice | Slice: a volatile _Bool is a volatile object of the slice | tests/lean/VolFlipTests `vol_bool_objects_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volobjty-ptr` | Frontend/Slice | Slice: a volatile pointer to an object of the slice is a volatile object of the slice | tests/lean/VolFlipTests `vol_ptr_objects_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volrest-global` | Frontend/Slice | Slice: a refused volatile global or designator has no diagnostic of its type without the volatile qualifiers | tests/lean/VolFlipTests `vol_rest_reported` | KILLED (2026-12-22) |
+| `c2c-slice-volrest-local` | Frontend/Slice | Slice: a refused volatile local has no diagnostic of its type without the volatile qualifiers | tests/lean/VolFlipTests `vol_rest_reported` | KILLED (2026-12-22) |
+| `c2c-slice-volrest-init` | Frontend/Slice | Slice: a refused volatile local's initialiser has no diagnostic of its step without the volatile qualifiers | tests/lean/VolFlipTests `vol_rest_reported` | KILLED (2026-12-22) |
+| `c2c-slice-align-unvol` | Frontend/Slice | Slice: checkAlign checks a volatile object as given (any alignment up to 16) | tests/lean/VolFlipTests `vol_align_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volmembers` | Frontend/Slice | Slice: a member access rooted at a global with a volatile part is not refused | tests/lean/VolFlipTests `vol_member_root_refused` | KILLED (2026-12-22) |
+| `c2c-slice-checkobjtyv` | Frontend/Slice | Slice: an object type with a volatile part is checked as an ordinary one | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
+| `c2c-slice-checklocal` | Frontend/Slice | Slice: an automatic object or parameter with a volatile part is checked as an ordinary one | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-22) |
+| `c2c-slice-compinit` | Frontend/Slice | Slice: an initialiser of an automatic object with a volatile part is not refused | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-22) |
+| `c2c-slice-memcpy` | Frontend/Slice | Slice: a __builtin_memcpy operand that is a pointer to a volatile object is admitted | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
+| `c2c-slice-arraydecay` | Frontend/Slice | Slice: a volatile array's decay is checked as an ordinary one | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 
 ## Linkage attributes and inline-only definitions: symbol resolution (semantics first)
 
@@ -3866,7 +3890,12 @@ the flexible-array flag (*The last gaps of type compatibility*):
 `atom-vainexact-atomic`, of the same constructor, with them), and
 `ok_enum_ptr`, `ok_aligned_ptr`, `ok_struct_enum_ptr`,
 `ok_struct_aligned_member_ptr`, `ok_flexible_ptr` and
-`ok_atomic_flexible_ptr` hold by `Linked.CompatTy`.
+`ok_atomic_flexible_ptr` hold by `Linked.CompatTy`. #1378 retargeted
+`va-end-poison` (formerly `va-end-noop`) and `va-end-unlive` to
+`va_end_step` and `va_end_live` (`scripts/mutation_check.py
+va-end-poison va-end-unlive`: 2/2 killed by their named test; the
+*Also rejected by* column, not measured, is whether other tests also
+reject them).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3879,7 +3908,7 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-exc-qual` | C/Varargs | isCharPtr: a pointer to a qualified character type counts (C23) | C/SemTestsVarargs `not_ok_cchar_void` | not measured |
 | `va-exc-align` | C/Varargs | isCharPtr, isVoidPtr: an aligned typedef's alignment counts as a qualifier | C/SemTestsVarargs `ok_aligned_char_void` | not measured |
 | `va-start-frame` | C/Expr | Red.vaStart: steps outside a variadic function | C/SemTestsVarargs `va_start_nonvariadic_no_step` | not measured |
-| `va-end-noop` | C/Expr | Red.vaEnd: the `va_list` stays usable | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
+| `va-end-poison` | C/Expr | Red.vaEnd: the `va_list`'s bytes become indeterminate instead of kept (c17-1378-1) | C/SemTestsVarargs `va_end_step` | not measured |
 | `va-copy-bytes` | C/Expr | Red.vaCopy: `dest` becomes indeterminate instead of a copy | C/SemTestsVarargs `va_copy_same` | not measured |
 | `va-arg-reg-slot` | C/Expr | Red.vaArgReg: a register slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
 | `va-arg-reg-type` | C/Expr | Red.vaArgReg: no type check | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
@@ -3913,7 +3942,7 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-end-started` | C/Expr | Red.vaEnd: a never-started list (two null pointers) may be ended | C/SemTestsVarargs `va_end_null_no_step` | not measured |
 | `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
 | `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
-| `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
+| `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_end_live` | not measured |
 | `va-start-live` | C/Expr | Red.vaStart: the va_list is not recorded as initialised | C/SemTestsVarargs `va_start_sets` | not measured |
 | `va-copy-live` | C/Expr | Red.vaCopy: dest is not recorded as initialised | C/SemTestsVarargs `va_copy_same` | not measured |
 | `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
@@ -5667,6 +5696,36 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
 | `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
 
+## Function pointers to types without a prototype (fn-ptr F3e, #1356)
+
+Registered on the PR: `scripts/mutation_check_test.py` checks that each
+hunk applies exactly once. `extcall-exc-always`,
+`extcall-exc-untyped-only`, `unproto-decl-addr-ok` and
+`unproto-callee-unwalked` were run once on the PR
+(`scripts/mutation_check.py -j 4`, without the artifact cache): 4/4 killed by their named tests. The other kills have not been run (the
+merge policy runs mutations weekly on the hosted runner, never on the
+merge path), so for them each "Killed by" entry is the test the mutant
+is meant to fail, not a verified kill.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `unproto-ptr-params` | Frontend/Slice | CType.slice?: a pointer to a function type without a prototype that lists parameter types is a slice type | tests/lean/IntakeTests `unproto_ptr_slice` | not measured |
+| `unproto-ind-fnptr-arg` | Frontend/Slice | unprotoPtrArg: a call without a prototype through a pointer may pass a pointer to a function | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `unproto-ind-any-arg` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass any argument | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `unproto-ind-unbounded` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass more than `maxCallArgs` arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `unproto-ind-params` | Frontend/Slice | unprotoCallOk: a call through a pointer to a type without a prototype is accepted whatever its arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `proto-params-unchecked` | Frontend/Slice | checkProtoParams: a definition's parameter may have another slice type than its function type's | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
+| `proto-params-exempt-all` | Frontend/Slice | checkProtoParams: the declared-side exemption replaced by `true`, so every pair is exempt | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
+| `unproto-call-twin-unchecked` | Frontend/Slice | callTwin?: the arguments' types of a call through a pointer to a function type without a prototype are not checked for twins | tests/lean/IntakeTests `fnptr_twin_unproto_call` | not measured |
+| `unproto-ind-count-msg` | Frontend/Slice | checkUnprotoCall: a call through a pointer refused only for its number of arguments gets the type restriction's message | tests/lean/IntakeTests `unproto_indirect_count_msg` | not measured |
+| `redecl-shape-params` | Frontend/Slice | checkRedeclShape: a definition's parameter may differ from its composite type's in having a prototype | tests/lean/IntakeTests `redecl_shape_checked` | not measured |
+| `redecl-shape-result` | Frontend/Slice | checkRedeclShape: a definition returning a pointer to a function may have other declarations | tests/lean/IntakeTests `redecl_shape_checked` | not measured |
+| `extcall-untyped-knr` | C/Step | ExtCallOK: without a contract type, a call is checked as for the old-style status the first call recorded, not as for an old-style definition | C/SemTestsExtDef `ext_knr_after_proto` | not measured |
+| `unproto-decl-addr-ok` | Frontend/Slice | unprotoDeclAddr: the address of a function the unit only declares without a prototype is admitted (the merge with #1349) | tests/lean/IntakeTests `unproto_decl_addr_checked` | not measured |
+| `unproto-callee-unwalked` | Frontend/Slice | compNode: the callee of a call that is not direct is not walked, so an address it takes is not checked | tests/lean/IntakeTests `unproto_callee_walked` | not measured |
+| `extcall-exc-always` | C/Step | ExtCallOK: a call without a prototype always takes the old-style exceptions, also against an exact prototyped contract | C/SemTestsExtDef `ext_klen_exact_proto_refuses` | not measured |
+| `extcall-exc-untyped-only` | C/Step | ExtCallOK: a call without a prototype takes the old-style exceptions only without a contract type, not for an exact old-style contract | C/SemTestsExtDef `ext_klen_exact_knr_takes` | not measured |
+
 ## Deferred stores and early reads
 
 `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd`,
@@ -6388,6 +6447,65 @@ withdrawn.
 | `c17-gone-writable` | C/Step | Step.retOutMemGone: a result object with a const bit is no violation (stuck return) | C/SemTestsRetMem `const_gone_envWrong` | not measured |
 | `q5-gone-wrong` | C/Step | Step.retOutMemGone: undefined, not the environment's violation | C/SemTestsRetMem `gone_envWrong` | not measured |
 
+## Quake Q5 PR C1a-ii: a call out whose result is returned in memory
+
+The rules mutated here are `C.CallStep.external`,
+`C.CallStep.externalMem` and `C.CallStep.placeMemRefused`, `C.RetShape`, `C.ExtRetVal`, `C.Step.extRet`,
+`C.Step.extRetNoreturnUB`, `C.EnvViolation`, `C.EnvRespOK` and
+`C.SigCovered`; see their definitions. The fifteen mutations below are
+not yet run (the weekly hosted run takes them); each changes a rule one
+assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` or
+`VerifiedCC/C/SemTestsHandoff.lean` is meant to reject. The trackers'
+`ExtCallAt.mem` has none: `TrackerTheorems/` is outside the mutations'
+scope (*Scope*), and `ExtCallAt.of_step` does not build without it.
+
+The same PR re-anchored 23 mutations whose hunks quoted text it changed,
+with the same named targets:
+
+* `c-callext-defined`, `flt-ext-ret`, `c-r4-pre-log`,
+  `c-237-pre-after-share` and `m4sv-extcall-unit` quoted premises
+  `CallStep.externalMem` and `CallStep.placeMemRefused` repeat; they mutate `CallStep.external` only,
+  their hunks widened to text only it has.
+* `c-contract-extret`, `extret-decode-before-ops`, `cc-extret-bycall`,
+  `cc-extret-plugret`, `c-extret-guard`, `h699-extret-pop` and
+  `h699-extret-last` quote `Step.extRet`, which reads the result with
+  `ExtRetVal` and resumes with no temporary.
+* `atom-extret-nonatomic` and `m4sv-extret-step-unit` mutate
+  `ExtRetVal`'s read of a result in registers, the `OfAbiRet` that
+  `Step.extRet`, `EnvViolation` and `EnvRespOK` now share.
+  `m4sv-envviolation-extret-unit` reads `EnvViolation`'s result as an
+  activation of unit 0's (`{ a with unit := 0 }`), and
+  `c1-envviol-extret-conv` and `rf-envresp-decode` drop the
+  `ExtRetVal` clause.
+* `c1-retshape-val` and `c1-retshape-unit` quote `RetShape`'s shape,
+  which asks INTEGER 64 bits for a result returned in memory;
+  `c1-retshape-unit` reads both the `retInMem` test and the shape with
+  unit 0's tables.
+* `m50-sig-proto` quotes `SigCovered`, which covers a call out whose
+  result is returned in memory.
+* `sg-noreturn-ext-abi`, `atom-noreturn-nonatomic` and
+  `ea-noreturn-enums` quote `Step.extRetNoreturnUB`, which reads the
+  result with `ExtRetVal`; the last two put back an `OfAbiRet` read with
+  the mutated type or table.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `q5-ext-retinmem` | C/Step | CallStep.external: a result returned in memory with no temporary | C/SemTestsCallOutMem `call_out_mem` | not measured |
+| `q5-extmem-dest` | C/Step | CallStep.externalMem: the pending frame does not keep the temporary | C/SemTestsCallOutMem `call_out_mem` | not measured |
+| `q5-retshape-mem` | C/Step | RetShape: a result returned in memory answered in the result type's shape | C/SemTestsCallOutMem `retShape_mem` | not measured |
+| `q5-extretval-ofabiret` | C/Step | ExtRetVal: a result returned in memory read as OfAbiRet reads it | C/SemTestsCallOutMem `extRetVal_reads` | not measured |
+| `q5-extretval-nofree` | C/Step | ExtRetVal: the temporary not freed | C/SemTestsCallOutMem `extRetVal_frees` | not measured |
+| `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its temporary | C/SemTestsCallOutMem `extRet_outDest` | not measured |
+| `q5-noreturn-extretval` | C/Step | Step.extRetNoreturnUB: the result read as OfAbiRet reads it | C/SemTestsCallOutMem `noreturn_mem_ret_ub` | not measured |
+| `q5-sig-outbound-mem` | C/AbiDomain | SigCovered: a call out with a result returned in memory not covered | C/SemTestsCallOutMem `sig_outbound_mem` | not measured |
+| `q5-envviol-ofabiret` | C/Step | EnvViolation: a return checked as OfAbiRet reads it | C/SemTestsCallOutMem `mem_ret_no_violation` | not measured |
+| `q5-respok-ofabiret` | C/Step | EnvRespOK: a return admitted only as OfAbiRet reads it | C/SemTestsCallOutMem `mem_ret_respOK` | not measured |
+| `q5-placemem-refused` | C/Step | CallStep.placeMemRefused: an unplaceable temporary undefined, not refused | C/SemTestsCallOutMem `call_mem_refused` | not measured |
+| `q5-placemem-noplace` | C/Step | CallStep.placeMemRefused: refused where the temporary can be placed | C/SemTestsCallOutMem `call_mem_refused` | not measured |
+| `q5-extmem-untyped` | C/Step | CallStep.externalMem: the temporary has the result's declared type, so the callee cannot write a `const` member's bytes, and a `volatile` member keeps the temporary from being a callback's result object | C/SemTestsCallOutMem `call_out_mem_untyped` | not measured |
+| `q5-extmem-push` | C/Step | CallStep.externalMem: the call out pushes no view | C/SemTestsHandoff `external_pushes` | not measured |
+| `q5-placemem-pre` | C/Step | CallStep.placeMemRefused: refused whether or not the precondition holds | C/SemTestsCallOutMem `refused_needs_pre` | not measured |
+
 ## #440 PR 3b: conversions between pointers and integers
 
 The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,
@@ -7080,8 +7198,8 @@ redundant branches themselves is a proposed trusted simplification,
 | `rf-asmplace-ub` | C/Step | Step.asmPlaceUB: an asm block whose live objects cannot all be placed is never undefined | C/SemTestsDeep `asm_place_ub` | not measured |
 | `rf-asmplace-itemsok` | C/Step | Step.asmPlaceUB without AsmItemsOK: an asm block with an operand AsmItemsOK refuses is undefined when its objects cannot all be placed | C/SemTestsDeep `asm_place_refused_not_ub` | not measured |
 | `rf-asmplace-apart` | C/Asm | AsmOutsApart with the outputs' alignments for 1 in its two Mem.Resolve premises | C/SemTestsVolCases `asm_place_overlap_not_ub` | not measured |
-| `rf-retoutshare-ub` | C/Step | Step.retOutShareUB: a return to the environment whose reachable objects cannot be shared is never undefined | C/SemTestsDeep `ret_out_share_ub` | not measured |
-| `rf-retoutshare-demonic` | C/Step | Step.retOutShareUB: a return is undefined when some conversion is followed by no closure, though another is | C/SemTestsDeep `ret_choice_not_ub` | not measured |
+| `rf-retoutshare-ub` | C/Step | Step.retOutShareUB: a return to the environment whose reachable objects cannot be shared at any choice of addresses is never undefined | C/SemTestsDeep `ret_out_share_ub` | not measured |
+| `rf-retoutshare-demonic` | C/Step | Step.retOutShareUB: a return is undefined when some conversion at some choice of addresses is followed by no closure, though another is | C/SemTestsDeep `ret_choice_not_ub` | not measured |
 | `rf-envplace-ub` | C/Step | Step.envPlaceUB: an environment response that needs an address the units have no room for is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |
 | `rf-fits-align` | C/Mem | Block.Fits: the fresh-block bound drops the alignment term (size ≤ bound, not align + size ≤ bound); the positive-alignment and revealed-address checks stay | C/SemTestsPlacement `fits_exact` | not measured |
 | `rf-initzerobf-ub` | C/Step | Step.initZeroBFUB: a bit-field zero step whose write cannot reveal a kept fragment's block is never undefined | C/SemTestsBitfields `bf_zero_place_ub` | not measured |
@@ -7216,6 +7334,23 @@ links and lean-cc's own.
 | `snap-retout-premise` | C/Step | Step.retOut: the snapshot need not agree with the memory (no `Mem.SnapOK` premise) | C/SemTestsTls `main_return_snapshot` | not measured |
 | `snap-values` | C/Mem | Mem.SnapOK: a shared byte need only be mapped, to any value | C/SemTestsTls `main_return_snapshot` | not measured |
 | `snap-mapped` | C/Mem | Mem.SnapOK: a shared byte may be unmapped in the snapshot | C/SemTestsTls `main_return_snapshot` | not measured |
+| `c2b-retout-no-reveal` | C/Step | Step.retOut: the resolution of the shared bytes' dead fragments is discarded (snapshot, mask and record at `m₃`, before it) | C/SemTestsStructAbi `retOut_agg_step` | not measured |
+| `c2b-refused-not-fault` | C/Step | openLTS: `State.refused` is not a fault | C/SemTestsRevealShared `huge_return_fault` | not measured |
+| `c2b-retout-refused-wrong` | C/Step | Step.retOutRefused: a return whose shared dead fragments cannot be resolved is undefined (`.wrong`, not `.refused`) | C/SemTestsRevealShared `huge_return_refused` | not measured |
+| `c2c-retout-refused-shape` | C/Step | Step.retOutRefused: a return is refused without its placement-free shape (no conversion and sharing at some choice of addresses) | C/SemTestsDeep `ret_undef_not_refused` | not measured |
+| `c2c-placerefused-presome` | C/Step | CallStep.placeRefused: a call is refused without its contract's precondition at some completion of the view (no `ExtPreSome` premise) | C/SemTestsCompletion `call_completion_not_refused` | not measured |
+| `c2c-presome-shape` | C/Step | ExtPreSome: the precondition is judged at a completion without the call's sharing (no placement-free shape) | C/SemTestsCompletion `call_noshape_not_refused` | not measured |
+| `c2c-mainretcompub-shape` | C/Closed | CStep.mainRetCompUB: main's refused return is undefined where exit's precondition fails at every completion, also without a placement-free shape (no `ExitShape` premise) | C/SemTestsCompletion `main_noshape_not_wrong` | not measured |
+| `c2c-presome-shapeaddrs` | C/Step | ExtPreSome: the shape's addresses need not be a placement (no `Mem.ShapeAddrs`), so a block it places may overlap another and a completion read the other's byte | C/SemTestsCompletion `buf_no_presome` | not measured |
+| `c2c-argfragsat-pad` | C/Step | argFragsAt: the completions' exposure includes the padding's fragments (no `¬ PadAt` condition) | C/SemTestsRevealShared `argFragsAt_pad` | not measured |
+| `c2c-argfragsat-nolayout` | C/Step | argFragsAt: a structure argument with no layout (`LaidOut` fails) contributes no bytes to the completions' exposure (`ExposeFrags`), so its fragments are not exposed there | C/SemTestsRevealShared `argFragsAt_noLayout` | not measured |
+| `c2c-unresolved-undef` | C/Mem | Mem.UnresolvedAt: the completions fill only pointer fragments with no integer value, not indeterminate (`.undef`) shared bytes | C/SemTestsCompletion `mFrF_undef_at` (so `undef_str_refused`) | not measured |
+| `c2c-argfill-undef` | C/Env | Mem.argViewFill: the completions' argument views fill only padding, not an aggregate argument's indeterminate bytes | C/SemTestsCompletion `bc_presome` (so `bc_refused`, `bc_preOK`) | not measured |
+| `c2c-argfill-pad` | C/Env | Mem.argViewFill: the completions' argument views fill only indeterminate bytes, not a structure argument's known padding | C/SemTestsCompletion `pt_presome` | not measured |
+| `c2c-argfill-nolayout` | C/Env | Mem.argViewFill: a structure argument with no layout keeps every byte's view at the completions (no byte may take another value) | C/SemTestsCompletion `e_preOK` (so `e_callReady`, `e_fltCallOut`) | not measured |
+| `c2c-retout-refused-share` | C/Step | Step.retOutRefused: a return is refused without the sharing of its placement-free shape (the conversion kept) | C/SemTestsDeep `ret_noshare_not_refused` | not measured |
+| `c2b-argview-pad` | C/Env | Mem.argViewAt: a padding byte of an aggregate argument is resolved too (no `¬ PadAt` condition) | C/SemTestsRevealShared `argView_pad` | not measured |
+| `c2b-shared-resolved-alive` | C/Mem | Mem.SharedResolved: only live pointees need an address, so a shared fragment of a dead block with none counts as resolved | C/RevealSharedFacts `RevealShared.eq_of_resolved` | not measured |
 | `snap-open-label` | Target/X64/Open | Step.retOut: the return's snapshot is empty, not the data memory | OpenTests `retOut_at_ra` | not measured |
 | `open-retout-df` | Target/X64/Open | Step.retOut: the direction flag need not be clear | OpenTests `retOut_needs_df_clear` | not measured |
 | `open-retout-saved` | Target/X64/Open | Step.retOut: the saved registers need not be restored | OpenTests `retOut_needs_saved` | not measured |
@@ -8126,6 +8261,8 @@ code, so it has no mutations here: its tests are `DriverTests
 noreturn_attrs` (the scanner), `DriverTests noreturn_builtins` (the
 built-in table, explicit spellings included), `DriverTests
 noreturn_bare_name` (names without a following `(`), `DriverTests
+noreturn_shadowed` (names that a parameter or automatic object
+shadows), `DriverTests
 noreturn_queries` (feature queries) and the `tests/run.sh` intake
 cases.
 
@@ -8591,8 +8728,12 @@ killed by the scan's case in tests/lean/DriverTests.lean. The
 function-address scans were tested through the driver's entry points
 (tests/run.sh, tests/driver/frozen-ast.sh, the differential harness),
 but no Lean declaration tested them directly, so `fn_addr_scans` was
-added for their mutations. The scans of `Driver/GnuFold.lean` get their mutations once the
-change in flight there has landed. Registered and run once on the PR.
+added for their mutations. The table's mutations were registered
+and run once on the PR that added this section, except
+`drv-fnaddr-inline-only` and `drv-fnaddr-unbound`, added with PR #1336
+and run there. The scans of `Driver/GnuFold.lean`
+(`driver.alignof-function`, `driver.alignof-assign`, kept by #1135's
+PR 2) have no registered mutation yet.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -8605,12 +8746,36 @@ change in flight there has landed. Registered and run once on the PR.
 | `drv-placement-noinit` | Driver/PlacementAttr | PlacementAttr.refused?: a written `noinit` attribute is not refused (the table, and so the query refusal, unchanged) | tests/lean/DriverTests `placement_attrs` | not measured |
 | `drv-noreturn-conflict-pure` | Driver/NoreturnAttr | NoreturnAttr.scan: a written `pure` attribute is not taken to conflict with `noreturn` (`conflicting`, and so the feature-query answers, unchanged) | tests/lean/DriverTests `noreturn_attrs` | not measured |
 | `drv-noreturn-builtins` | Driver/NoreturnAttr | NoreturnAttr.builtinRefusals: a noreturn function named as a GCC built-in with a conflicting attribute is not refused | tests/lean/DriverTests `noreturn_builtins` | not measured |
+| `drv-noreturn-shadow-any` | Driver/NoreturnAttr | NoreturnAttr.scan: when the unit lists any resolved position, an identifier of a function with the flag is taken as shadowed at any nonzero offset unique among the name's identifiers, not only at a listed one | tests/lean/DriverTests `noreturn_shadowed` | not measured |
+| `drv-noreturn-shadow-offset0` | Driver/NoreturnAttr | NoreturnAttr.scan: the nonzero-offset requirement is dropped, so a listed position at offset 0 (unique among the name's identifiers) is taken as shadowed | tests/lean/DriverTests `noreturn_shadowed` | not measured |
 | `drv-vis-gnu-spelling` | Driver/VisAttr | VisAttr.visEntry: the `__visibility__` spelling is not a visibility attribute | tests/lean/DriverTests `visibility_attr_guard` | not measured |
 | `drv-fnaddr-direct-callee` | Driver/FnAddr | FnAddr.nodeAddrs: the callee of a direct call counts as an address taken | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-static` | Driver/FnAddr | FnAddr.externalFns: a static function counts as one with external linkage | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-declared-only` | Driver/FnAddr | FnAddr.externalFns: a function with external linkage that the unit defines counts as one it only declares | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: the address items of a defined global's flattened initialiser are not found (an automatic object's are, by the body walk) | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-inline-only` | Driver/FnAddr | FnAddr.definedFns: an inline definition alone, which emits no symbol, counts as a definition | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-unbound` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a definition the image does not bind in the executable (bound) still counts | tests/lean/DriverTests `fn_addr_scans` | not measured |
+
+## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
+
+The routes covered: the unit record and the AST record carry the level,
+their copies must agree (`--check-ast-record`), a replayed unit is
+compiled at its unit record's level, and a checked link or image refuses
+kept C units at different levels; the explicit-source image check
+(`--c-unit=`) compiles every source at its own command line's one level,
+and the assembly-only `--emit-c-unit` compiles at level 0, its assembly
+carrying no unit note
+(docs/design/SUBOBJECT-PTR.md, section 3.8). The
+link's level check (`CLinkCheck.flexLevelB`) is proved sound and used by
+`wfCore_sound`, so a mutation dropping it is rejected by that proof
+first; these mutate the record routes. Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `drv-flex-check-source` | Driver/AstRecord | AstRecord.checkSource: the AST record's trailing-array level need not be the object's unit record's | tests/lean/DriverTests `flex_record_levels` | not measured |
+| `drv-flex-profile-missing` | Driver/AstRecord | AstRecord.profileJson: the profile has no trailing-array member, so a record's profile, which has one, is no profile profileOf? reads | tests/lean/DriverTests `flex_profile_record` | not measured |
+| `drv-flex-replay-level` | Driver/CUnit | CUnit.replayDriverOptions: a separately compiled unit is replayed at level 0, not at its unit record's level | tests/lean/DriverTests `unit_records` | not measured |
 
 ## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
 

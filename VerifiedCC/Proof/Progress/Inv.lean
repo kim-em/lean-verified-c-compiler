@@ -128,6 +128,7 @@ def NodeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (n : ExprNo
   NodeInSlice T es n ty ∨
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
+      (∀ c, fty.ret.ty ≠ .composite c) ∧
       ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T es x.ty.ty).isSome) ∨
     (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs es n ty ∨ VolOK T es n ty
 
@@ -438,6 +439,9 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   /-- It has no result object (`Act.resDest`): no function of the units
   returns a structure (`InArgs.scalar_of_notComp`). -/
   resDest : a.resDest = none
+  /-- No call out of it has a pending result temporary
+  (`Act.outDest`): no function the units call returns a structure. -/
+  outDest : a.outDest = none
   /-- Its variadic areas (`vaBlocks`) are blocks of the memory, and no
   local is bound to one: they are the function's own scope's, beside the
   parameters' (`GoodKAt`), and a block entered later is fresh. -/
@@ -493,7 +497,7 @@ def SInvAt (fl : Bool) (vo : Bool) (L : Linked) : State → Prop
   | .ret _ k a stk m => MemOKAt fl vo L m k.scopes stk ∧ noAbiTy L.target a.fn.type.ret.ty = false ∧
       (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧ a.resDest = none
   | .wait stk m => MemOKAt fl vo L m [] stk
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => SInvAt fl vo L s
 
 /-- `SInvAt` without the floats slice, at `vol := false`. -/

@@ -10,6 +10,7 @@ import VerifiedCCSpec.Frontend.Slice
 import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 import VerifiedCC.C.SemTestsTlsTactics
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # Thread-local storage in the C semantics
@@ -247,7 +248,7 @@ theorem LP_wf_but_noAddr
     rcases hg with rfl | rfl
     · simp [gv] at hi
     · simp only [pAddrT, gv, Option.some.injEq] at hi; subst hi; simp [staticInitRefs] at hsym
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => rfl⟩
   · intro P hP; simp only [LP, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs] at hs'
   all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
@@ -307,7 +308,7 @@ theorem LB_wf_but_noRef
   have hodt : LB.objDefs ⟨none, "t"⟩ = [] := rfl
   have hft : LB.funDecls ⟨none, "t"⟩ = [] := rfl
   have hfdt : LB.funDefs ⟨none, "t"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => rfl⟩
   · intro P hP; simp only [LB, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs] at hs'
   all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
@@ -518,7 +519,7 @@ theorem LV_wf : LV.WF := by
         rcases hg' with rfl | rfl | rfl <;> simp_all [gv, qAddrG]
     · simp only [unitV1, unitOf, List.mem_cons, List.not_mem_nil, or_false] at hg
       subst hg; simp [gv] at hi
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => rfl⟩
   · intro P hP
     simp only [LV, List.mem_cons, List.not_mem_nil, or_false] at hP
     rcases hP with rfl | rfl <;> rfl
@@ -1165,6 +1166,23 @@ theorem f_reads_x :
 
 /-! ### Lifetime -/
 
+/-- A memory all of whose blocks have addresses has its shared bytes'
+fragments resolved (`Mem.SharedResolved`: there are none to resolve). -/
+private theorem sharedResolved_of_allAlive {m : Mem} (h : ∀ b blk, m.blocks b = some blk → blk.addr.isSome = true) :
+    m.SharedResolved := fun _ _ b _ _ blk _ hb => h b blk hb
+
+/-- A memory whose shared blocks hold no fragment is resolved. -/
+private theorem sharedResolved_of_sharedNoFrag {m : Mem}
+    (h : ∀ b blk, m.blocks b = some blk → blk.shared = true → ∀ i p j, blk.contents i ≠ .frag p j) :
+    m.SharedResolved :=
+  Mem.sharedResolved_of_noFrag fun _ ⟨_, b, blk, _, _, ⟨hb, _, _, hs, _⟩, hc⟩ => h b blk hb hs _ _ _ hc
+
+private theorem mX_resolved : mX.SharedResolved :=
+  sharedResolved_of_allAlive fun b blk hb => by
+    simp only [mX] at hb; split at hb
+    · cases hb; rfl
+    · cases hb
+
 /-- **Returning from `main` leaves the main thread's instances alive**:
 the step that returns `main`'s value to the environment (`Step.retOut`;
 `CStep.mainRet` then calls `exit` from the memory it gives) frees only
@@ -1176,7 +1194,7 @@ theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : 
     m.blocks 0 = some xBlk := by
   cases h with
   | retOutMem _ _ hv => cases hv
-  | retOut _ _ hr hc _ =>
+  | retOut _ _ hr hc hrs _ =>
     have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mX t (.int 0) m₁ r' → m₁ = mX := by
       intro cs es t m₁ r' h'
       cases h' with
@@ -1187,7 +1205,7 @@ theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : 
           | int _ => rfl
     rw [hm₁ _ _ _ _ _ hr] at hc
     cases hc with
-    | done _ => rfl
+    | done _ => obtain rfl := hrs.eq_of_resolved mX_resolved; rfl
     | step hs _ =>
       rcases hs with ⟨-, hb, hsh, -⟩
       simp only [Cont.scopes, Mem.freeAll, mX] at hb
@@ -1203,7 +1221,7 @@ theorem main_return_snapshot (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : S
     (h : Step LT E log (.ret (.int 0) .stop a [] mX) (some (.retOut r sn)) s') : sn 16 = some 3 := by
   cases h with
   | retOutMem _ _ hv => cases hv
-  | retOut _ _ hr hc hsn =>
+  | retOut _ _ hr hc hrs hsn =>
     have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mX t (.int 0) m₁ r' → m₁ = mX := by
       intro cs es t m₁ r' h'
       cases h' with
@@ -1215,6 +1233,7 @@ theorem main_return_snapshot (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : S
     rw [hm₁ _ _ _ _ _ hr] at hc
     cases hc with
     | done _ =>
+      obtain rfl := hrs.eq_of_resolved mX_resolved
       obtain ⟨v, hv, hw⟩ := hsn 16 0 xBlk 16 ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
       rw [hv, hw 3 rfl]
     | step hs _ =>
@@ -1236,6 +1255,17 @@ def mXL : Mem :=
   { blocks := fun b => if b = 0 then some xBlk else if b = 1 then some locBlk else none, next := 2, clock := 2, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
+private theorem mXL_free_resolved : (mXL.free 1 locBlk).SharedResolved :=
+  sharedResolved_of_sharedNoFrag fun b blk hb hs i p j => by
+    simp only [Mem.free, Mem.update, mXL] at hb
+    split at hb
+    · cases hb; cases hs
+    · split at hb
+      · cases hb
+        simp only [xBlk, bytes3]
+        rcases i with _ | _ | _ | _ | i <;> simp
+      · cases hb
+
 /-- **`main`'s return ends its automatic objects, not its thread's
 instances** (6.2.4p4, p5): returning from inside a block of `main` that
 holds an automatic object (block 1, `Cont.endBlock`) frees that object
@@ -1251,7 +1281,7 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
   have hm : m = (mXL.free 1 locBlk).recordRet := by
     cases h with
     | retOutMem _ _ hv => cases hv
-    | retOut _ _ hr hc _ =>
+    | retOut _ _ hr hc hrs _ =>
       have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mXL t (.int 0) m₁ r' → m₁ = mXL := by
         intro cs es t m₁ r' h'
         cases h' with
@@ -1263,7 +1293,7 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
       simp only [Cont.scopes, List.append_nil] at hr hc
       rw [hm₁ _ _ _ _ _ hr, hfree] at hc
       cases hc with
-      | done _ => rfl
+      | done _ => obtain rfl := hrs.eq_of_resolved mXL_free_resolved; rfl
       | step hs _ =>
         cases hs with
         | @mk b _ _ hreach hb hsh _ =>
@@ -1354,13 +1384,20 @@ def snap7 : Snapshot := fun y => if y = 16 then some 7 else if 17 ≤ y ∧ y < 
 `snap7` is the snapshot, `h`'s function block needing no byte. -/
 theorem main_ret_step7 (E : EnvSpec) (log : List Event) :
     Step LH E log (.ret (.int 0) .stop aMain [] mH7) (some (.retOut (some (.mk 32 0)) snap7)) (.wait [] mH7.recordRet) := by
-  refine .retOut (s := snap7) (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl)) (.done fun b blk _ hb' => ?_) ?_
+  refine .retOut (s := snap7) (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl)) (.done fun b blk _ hb' => ?_)
+    (.done (sharedResolved_of_allAlive fun b blk hb => ?_)) ?_
   · simp only [Cont.scopes, Mem.freeAll, mH7, mH3, Mem.update] at hb'
     split at hb'
     · cases hb'; rfl
     · split at hb'
       · cases hb'; rfl
       · cases hb'
+  · simp only [Cont.scopes, Mem.freeAll, mH7, mH3, Mem.update] at hb
+    split at hb
+    · cases hb; rfl
+    · split at hb
+      · cases hb; rfl
+      · cases hb
   · rintro y b blk base ⟨hb, -, hobj, -, had, hge, hlt⟩
     simp only [mH7, mH3, Mem.update] at hb
     split at hb
@@ -1453,7 +1490,7 @@ theorem atexit_reads_main_tls :
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0] 0], rfl⟩)
         ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _))
       (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
-      (fun _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
+      (fun _ _ _ h' => by cases h') (fun _ _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
       fun h => absurd (h rfl) regH_not_failed⟩
   · simp only [Mem.locOf, Ptr.loc, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
   · unfold WriteClash Touch.Same; decide
@@ -2053,8 +2090,9 @@ environment's executions being labelled faithfully. -/
 theorem thread_create_unannounced_any (args : List AbiVal) (hist : List Event)
     (k : Cont) (a : Act) (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LV EnvSpec.any log (.wait [.pending "pthread_create" args hist intTy (.hole []) .discard k a] m)
-      (some (.extRet (some (.mk 32 0)) [])) (.expr (.val (.int 0) (Footprint.settleCall [])) .discard k a [] m.popView) :=
-  .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
+      (some (.extRet (some (.mk 32 0)) []))
+        (.expr (.val (.int 0) (Footprint.settleCall [])) .discard k { a with outDest := none } [] m.popView) :=
+  .extRet trivial .nil (OfAbiRet.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
 
 /-- **Ending the main thread before the process** (`thrd_exit` from
 `main`, C17 7.26.5.5p5) is a contract violation too: the semantics' main

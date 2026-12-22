@@ -793,7 +793,7 @@ theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | allocaUB _ hp _ _ _ => cases hp
   | callUB hp => cases hp
-  | callPreUB hp => cases hp
+  | callPreUB hp | callPreCompUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
@@ -860,7 +860,7 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | allocaUB _ hp _ _ _ => cases hp
   | callUB hp => cases hp
-  | callPreUB hp => cases hp
+  | callPreUB hp | callPreCompUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
@@ -944,7 +944,7 @@ theorem asm_place_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : 
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | allocaUB _ hp _ _ _ => cases hp
   | callUB hp => cases hp
-  | callPreUB hp => cases hp
+  | callPreUB hp | callPreCompUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
@@ -1071,7 +1071,7 @@ theorem asm_vol_overlap_placed_not_ub (log : List Event) (k : Cont) (a : Act) (s
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | allocaUB _ hp _ _ _ => cases hp
   | callUB hp => cases hp
-  | callPreUB hp => cases hp
+  | callPreUB hp | callPreCompUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
@@ -1120,7 +1120,7 @@ theorem asm_vol_mixed_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | allocaUB _ hp _ _ _ => cases hp
   | callUB hp => cases hp
-  | callPreUB hp => cases hp
+  | callPreUB hp | callPreCompUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu

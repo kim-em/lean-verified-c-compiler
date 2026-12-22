@@ -598,6 +598,66 @@ def argView (m : Mem) : Val → ArgView
   | .c64 re im => .c64 re im
   | .agg bs => .agg (bs.map m.byteView)
 
+/-- A byte of an argument as the precondition of an external call sees
+it (`argViewAt`): as `byteView`, except that a fragment of a pointer into
+a dead block whose byte resolves (`intByte`) is that integer byte, with
+no provenance (part C2b of the indeterminate-read fix). -/
+def byteViewRes (m : Mem) (x : AByte) : ByteView :=
+  match x with
+  | .frag p i => match m.norm p, intByte m (.frag p i) with
+    | .blk b _ _, some v => if m.aliveB b then .frag (m.ptrView p) i else .int v
+    | _, _ => .frag (m.ptrView p) i
+  | x => m.byteView x
+
+open Classical in
+/-- An argument of type `t` as the precondition of an external call
+sees it (`CallStep.external`, `ExtPreOK`'s first clause): as `argView`,
+except that a byte of a structure or union that the argument must
+preserve (one of a laid-out type, `LaidOut`, not padding, `PadAt`) is
+`byteViewRes`'s. Padding keeps `byteView`'s, as `PadStore` may replace
+it (C17 6.2.6.1p6), and an indeterminate byte stays `.undef`, which the
+conversion may pass as any byte (C-SEMANTICS `c17-1312`, #1312; the
+completions fill both, `argViewFill`). -/
+noncomputable def argViewAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
+    (t : LeanCFrontend.Ast.CType) : Val → ArgView
+  | .agg bs => .agg (bs.mapIdx fun i x =>
+      if LaidOut T cs es t ∧ ¬ PadAt T cs es t i then m.byteViewRes x else m.byteView x)
+  | v => m.argView v
+
+/-- The arguments `vs`, of the types `ts`, as `argViewAt` presents them. -/
+noncomputable def argViewsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
+    (ts : List LeanCFrontend.Ast.CType) (vs : List Val) : List ArgView :=
+  (ts.zip vs).map fun tv => m.argViewAt T cs es tv.1 tv.2
+
+open Classical in
+/-- **An argument of type `t` at a completion** (#1294 round 4): as
+`argViewAt`, except where its conversion may pass a byte of a structure
+or union argument as a byte other than its own view. Of a laid-out type
+(`LaidOut`), each indeterminate byte (`.undef`, which `AbiBytes` may
+pass as any byte, C17 6.2.6.1p4-6, 6.5.2.2p4) and each byte of padding
+(`PadStore`, 6.2.6.1p6; a pointer fragment there included) is the byte
+`d i` (0 for `none`); every other byte is `byteViewRes`'s, so a
+fragment keeps its view, with its provenance, but for the integer byte
+of a fragment of a dead pointee with a recorded address. Of a type with
+no layout here, whose padding is not known, each byte is `.int v` where
+`d i = some v` and `byteViewRes`'s where it is `none`: every view the
+conversion could give it is admitted (#1294 round 5). The completions
+of the argument views, as `viewCompletion` is of the shared view; the
+view at a resolution (`argViewAt`) does not fill them (#1312). -/
+noncomputable def argViewFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
+    (d : Nat → Option (BitVec 8)) (t : LeanCFrontend.Ast.CType) : Val → ArgView
+  | .agg bs => .agg (bs.mapIdx fun i x =>
+      if LaidOut T cs es t then
+        if x = .undef ∨ PadAt T cs es t i then .int ((d i).getD 0) else m.byteViewRes x
+      else (d i).elim (m.byteViewRes x) .int)
+  | v => m.argView v
+
+/-- The arguments `vs`, of the types `ts`, as `argViewFill` presents
+them, the `k`-th with the bytes `d k`. -/
+noncomputable def argViewsFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
+    (d : Nat → Nat → Option (BitVec 8)) (ts : List LeanCFrontend.Ast.CType) (vs : List Val) : List ArgView :=
+  (ts.zip vs).zipIdx.map fun tvk => m.argViewFill T cs es (d tvk.2) tvk.1.1 tvk.1.2
+
 /-- **The shared view of `m`** (`SharedView`): its live shared blocks
 and their bytes, masked where the source has no integer value, and the
 `va_list` records of those blocks, all by address. -/
@@ -609,6 +669,38 @@ def sharedView (m : Mem) : SharedView where
     off < B.size ∧ ∀ uo x, B.kind ≠ .function uo x
   vaLive a := ∃ b B off, m.shBlock? b = some B ∧ a = B.base + off ∧ m.vaLive b off = true ∧
     off + 24 ≤ B.size ∧ ∀ uo x, B.kind ≠ .function uo x
+
+/-- **A completion of `m`'s shared view** (#1132): the shared view
+(`sharedView`) in which every address `a` whose shared byte has no
+integer value, an unresolved fragment or an indeterminate byte
+(`Mem.UnresolvedAt`), also reads as the byte `c a` (the byte
+relation is the disjunction of the view's and that one); its blocks and
+`va_list` records are the view's. Where no two shared objects overlap,
+as at a shape whose addresses could be a placement (`Mem.ShapeAddrs`),
+an address holds at most one shared byte, so a completion agrees with
+the view on every resolved byte and gives each unresolved one the value
+`c a`, any byte, whether or not a resolution (`Mem.RevealShared`) could
+give it. An indeterminate byte is filled too, though the view at a
+resolution masks it (`Step.callPreUB`, less defined than C17, #1294
+round 3): a completion adds the observation of `c a` at such a byte and
+removes none, so for a precondition that requires a value there the
+completions are the more defined of the two (one that requires the byte
+to stay masked may hold at the view and at no completion). The
+arguments' views at a completion fill an aggregate argument's
+indeterminate bytes and known padding likewise, and every byte of one
+with no layout may take a value (`Mem.argViewsFill`).
+Of the calls whose preparation fails at the memory itself but whose
+placement-free shape holds (`ExtPrepShape`), and that meet the rules'
+other premises (among them a compatible callee with an ABI value for
+every argument and the result, `noAbiTy`, and no aggregate passed to
+a variadic parameter list, `VarAggs`), one whose contract's
+precondition fails at every completion of every shape is undefined
+(`Step.callPreCompUB`), and one whose precondition holds at some
+completion is refused (`CallStep.placeRefused`); a call whose
+preparation succeeds is judged at the shared view as usual
+(`Step.callPreUB`). -/
+def viewCompletion (m : Mem) (c : Nat → BitVec 8) : SharedView :=
+  { m.sharedView with byte := fun a v => m.sharedView.byte a v ∨ (m.UnresolvedAt a ∧ v = c a) }
 
 /-- The shared view does not depend on `extDefs`. -/
 @[simp] theorem sharedView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
@@ -838,7 +930,8 @@ structure Contract where
   prototype may then pass an argument of the corresponding signed or
   unsigned type, or a `char *` for a `void *`, with a value both types
   represent (C11 6.5.2.2p6, `ArgExc`), as to a K&R definition of the
-  units. Meaningful only with `type`. -/
+  units. Meaningful only with `type`: without one a call is checked as
+  for an old-style definition (`ExtCallOK`, docs/C-SEMANTICS.md c17-46). -/
   knr : Bool := false
   /-- The units' precondition on a call (`pre std log args V`): given the
   trace of the execution before the call (`log`, as for `allowed`: a

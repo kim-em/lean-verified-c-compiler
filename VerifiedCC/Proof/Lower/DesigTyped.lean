@@ -178,7 +178,7 @@ theorem ptrAt_of_srcT {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Exp
         refine ⟨?_, ptrAt_of_srcT p (srcT_kid (srcT_kid h rfl) rfl)⟩
         rcases h with h | h | h | h
         · cases fl <;> simp [Typed.expr, Typed.node', Typed.fltNode, Typed.lvalue] at h <;>
-            exact h.1.2.elim isPtrTy_of_isPtr isPtrTy_of_isFnPtrE
+            exact h.1.1.2.elim isPtrTy_of_isPtr isPtrTy_of_isFnPtrE
         · simp [Typed.lvalue] at h
         · simp [Typed.callee] at h
         · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsCallInVis
+import VerifiedCC.C.RevealSharedFacts
 import VerifiedCCSpec.C.Libc
 
 /-!
@@ -470,11 +471,12 @@ theorem pre_private_before_share (std : Std) (v : Val) :
   exact absurd hsh (by decide)
 
 /-- **At the call, after sharing, it is**: `strlen(buf)` is made (with
-`buf` block 7), its precondition judged on the memory `m₂` after the call
-has shared the argument's block (`CallStep.external`), in which the
-buffer is a live shared object, whatever the memory `m` before. -/
+`buf` block 7), its precondition judged on the memory `m₃` after the call
+has shared the argument's block and resolved the shared bytes' dead
+fragments (`CallStep.external`), in which the buffer is a live shared
+object, whatever the memory `m` before. -/
 theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
-    {m m₁ m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
+    {m m₁ m₂ m₃ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
     {kids : List RExpr} {p : Ptr} {fps : List Footprint} {b : BlockId} {blk : Block} {h : Nat} {t : FunType}
     {knr : Bool} {abis : List AbiVal}
     (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
@@ -484,10 +486,19 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
     (hr : noAbiTy L.target fty.ret.ty = false) (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)))
     (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip [.ptr (.blk 7 0 .whole)])
       m₁ abis)
-    (hl : abis.length = 1) (hcl : m₁.ExposeClosure [.ptr (.blk 7 0 .whole)] m₂) (h7 : m₂.blocks 7 = some strBlk) :
+    (hl : abis.length = 1) (hcl : m₁.ExposeClosure [.ptr (.blk 7 0 .whole)] m₂) (hrs : m₂.RevealShared m₃)
+    (h7 : m₂.blocks 7 = some strBlk)
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false) :
     CallStep L strlenE log e c k a stk m (some (.extCall "strlen" abis 0))
-      (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₂.bindExt "strlen" h t knr).pushView) := by
-  refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl
+      (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₃.bindExt "strlen" h t knr).pushView) := by
+  refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl hrs hrm
+  have h7 : m₃.blocks 7 = some strBlk := hrs.blocks_live h7 rfl rfl
+  obtain ⟨t', ts, hts⟩ : ∃ t' ts, args.toList.map (·.ty.ty) = t' :: ts := by
+    cases hts : args.toList.map (·.ty.ty) with
+    | nil => rw [hts, List.zip_nil_left] at hta; cases hta; simp at hl
+    | cons t' ts => exact ⟨t', ts, rfl⟩
+  rw [hts]
+  simp only [Mem.argViewsAt, List.zip_cons_cons, List.zip_nil_right, List.map_cons, List.map_nil, Mem.argViewAt]
   refine ⟨_, 0x1000, 2, ⟨0x1000, 3, .object true .unit⟩, rfl, ?_, ?_, by decide, by decide, strlen_two h7⟩
   · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, Block.shKind, fxBytes, fixTy, h7, strBlk, bytesBlk, blk0] <;> decide
   · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, h7, strBlk, bytesBlk, blk0, Block.shKind, fxBytes, fixTy] <;> decide
@@ -533,13 +544,44 @@ theorem agg_frag_exposed {m₁ : Mem} (h : aggMem.ExposeFrags [.frag (.blk 0 0 .
 
 /-- **`pre` is judged after the structure's fragments are exposed**: at
 every outcome, `x` is shared, and `aggC` holds. -/
-theorem agg_pre_ok (L : Linked) (u₀ : Nat) : ExtPreOK L aggE log u₀ "f" aggMem aggArgs := by
-  intro m₁ m₂ h1 h2
+theorem agg_pre_ok (L : Linked) (u₀ : Nat) (ts : List CType) : ExtPreOK L aggE log u₀ "f" aggMem ts aggArgs := by
+  refine ⟨?_, fun _ hno => absurd ?_ hno⟩
+  rotate_left
+  · -- A resolution exists, so the completions' clause does not apply:
+    -- `x` placed at 0x1000, the fragment exposes it, the closure shares it
+    -- and no shared byte is a fragment.
+    let xA : Block := { aggX with addr := some 0x1000 }
+    have hb0 : aggMem.blocks 0 = some aggX := rfl
+    have hv : Mem.ValidAddr aggMem 0 aggX 0x1000 :=
+      ⟨by decide, by decide, by simp [aggX, blk0, Mem.addrBound],
+        fun b' _ _ hne hb' _ _ => by simp [mem1, hne] at hb',
+        ⟨_, Mem.placement_of_bounded (consistent_one aggX 0x1000 (by decide) (by decide)
+          (by simp [aggX, blk0, Mem.addrBound]) (by simp [aggX, blk0]))
+          (fun b blk hb => by
+            by_cases h0 : b = 0
+            · subst h0; simp [mem1] at hb; subst hb; simp [aggX, blk0, Mem.addrBound]
+            · simp [mem1, h0] at hb), rfl⟩⟩
+    have hb1 : (aggMem.update 0 xA).blocks 0 = some xA := by simp [Mem.update]
+    refine ⟨_, _, _,
+      .fragLive (by simp [Mem.LivePtr, Mem.norm, Mem.isAlive, mem1, aggX, blk0])
+        (.blk hb0 (by simp [aggX, blk0]) (.mk (.fresh hb0 rfl rfl hv) hb1)) .nil,
+      .step (.mk (b := 0) ⟨⟨_, by simp [Mem.update]; rfl, rfl⟩, .inl ⟨_, by simp [Mem.update]; rfl, rfl⟩⟩
+        (by simp [Mem.update]; rfl) rfl (.mk (.known (by simp [Mem.update]; rfl) rfl rfl) (by simp [Mem.update]; rfl)))
+        (.done fun b blk _ hb' => ?_), .done fun p hf => ?_⟩
+    · by_cases h0 : b = 0
+      · subst h0; simp [Mem.update] at hb'; subst hb'; rfl
+      · simp [Mem.update, mem1, h0] at hb'
+    · obtain ⟨a, b, blk, base, i, ⟨hb, -⟩, hc⟩ := hf
+      by_cases h0 : b = 0
+      · subst h0; simp [Mem.update] at hb; subst hb; simp [xA, aggX, blk0] at hc
+      · simp [Mem.update, mem1, h0] at hb
+  intro m₁ m₂ m₃ h1 h2 h3
   obtain ⟨blk, a, hb, hal, hex, ha⟩ := agg_frag_exposed (by simpa [argFrags, aggArgs] using h1)
   obtain ⟨blk', hb', hal', hex', ha', -⟩ := (SemTestsCallInVis.keeps_exposeClosure h2).2 0 blk a hb hal hex ha
   have hsh := SemTestsCallInVis.exposeClosure_final h2 0 blk' ⟨⟨blk', hb', hal'⟩, .inl ⟨blk', hb', hex'⟩⟩ hb'
-  show ∃ B, m₂.sharedView.blocks B
-  exact ⟨⟨a, blk'.size, blk'.shKind⟩, 0, by simp [Mem.shBlock?, hb', hal', hsh, ha']⟩
+  have hb'' := h3.blocks_live hb' hal' (by simp [ha'])
+  show ∃ B, m₃.sharedView.blocks B
+  exact ⟨⟨a, blk'.size, blk'.shKind⟩, 0, by simp [Mem.shBlock?, hb'', hal', hsh, ha']⟩
 
 /-- ... and only then (the regression of the review): sharing alone,
 from the call's memory, has an outcome, the memory itself, where `x`

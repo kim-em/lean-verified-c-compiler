@@ -85,7 +85,8 @@ def instrDef : Instr → Option ATemp
 def Inst.uses : Inst → List ATemp
   | .op i => instrUses i
   | .alloc _ | .free _ => []
-  | .dynAlloc _ n | .alloca _ n => exprVars n
+  | .dynAlloc _ n dims => exprVars n ++ dims.flatMap exprVars
+  | .alloca _ n => exprVars n
 
 def Inst.defs : Inst → List ATemp
   | .op i => (instrDef i).toList

@@ -618,8 +618,9 @@ def castStoreCV : RExpr :=
 its lvalue is not `const`, since `Mem.Store` checks the block's declared
 type (`Block.ConstAt`, `vla_alloc_const_readonly`), not the lvalue's;
 the redex is of the slice, so the step is `Step.exprUB`'s, to `.wrong`.
-The IR gives the same block no type (`Compile.LineariseTests.lin_const_vla`):
-C's semantics is where this is undefined. -/
+The IR's typed dynamic slot rejects the corresponding store to its
+first element too (`Compile.LineariseTests.lin_const_vla`, a `const
+int[2]` there). -/
 theorem vla_const_cast_store_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr castStoreCV c k actV stk mCV) none .wrong := by
   obtain ⟨-, blk, hb, hc⟩ := vla_alloc_const_readonly log E [] k stk
@@ -2608,6 +2609,7 @@ theorem alloca_placeable_not_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
   case call hc => cases hc <;> rcases allocE_plug ‹Plug _ _ _ _› with h | h <;> cases h
   case callUB hp _ _ _ _ _ => rcases allocE_plug hp with h | h <;> cases h
   case callPreUB => rcases allocE_plug ‹Plug _ _ _ _› with h | h <;> cases h
+  case callPreCompUB => rcases allocE_plug ‹Plug _ _ _ _› with h | h <;> cases h
   case stmtExprUB hp _ _ _ => rcases allocE_plug hp with h | h <;> cases h
   case exprAggUB hp hagg _ _ =>
     rcases allocE_plug hp with h | h <;> cases h
