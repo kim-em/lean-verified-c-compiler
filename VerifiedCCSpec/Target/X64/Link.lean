@@ -477,8 +477,8 @@ inductive LinkError where
   | modifier (base : Nat) (m : SymModifier) (name : Label)
   /-- An object one of our units may modify (`Component.writable`)
   overlaps the `.rodata` hull (`Linked.toImage`), by the larger of its
-  size and its selected symbol's (`Linked.writableSize`, so an
-  `extern int a[];` of size 0 counts its definition's bytes):
+  size and its selected symbol's (`Linked.writableSize`, so a
+  non-defining `int a[];` of size 0 counts its definition's bytes):
   for instance a non-`const` declaration (C17 6.7.3p7 (N1570's p6),
   6.2.7p2) that a foreign `.rodata` definition satisfies, where a store the source permits
   would fault. A declaration of a `const` object is no entry: lowering
@@ -1043,7 +1043,7 @@ def Linked.objSymSize (L : Linked) (l : Label) : Option Nat :=
 /-- The extent the link checks of an object our units may modify, with
 label `l` and our size `n` (`Component.writable`): the larger of `n`
 and the size of its selected object symbol (`objSymSize`). A unit's
-`extern int a[];` gives size 0, and the bytes a store to it may reach
+non-defining `int a[];` gives size 0, and the bytes a store to it may reach
 are those of the foreign definition (issue #1207). -/
 def Linked.writableSize (L : Linked) (l : Label) (n : Nat) : Nat :=
   max n ((L.objSymSize l).getD 0)
