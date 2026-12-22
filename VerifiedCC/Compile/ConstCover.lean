@@ -54,4 +54,24 @@ placed read-only. -/
 def constCovered (T : Target) (cs : Array Composite) (t : QualType) : Bool :=
   constObj t && coversB T cs constCoverFuel t
 
+/-- **The volatile objects the lowering may admit** (volatile part (c),
+c-2b-ii): a type whose volatile part is a scalar of an integer or a
+pointer type, or an array of fixed length of such types, to a depth of
+`fuel`. Its every bit has a leaf whatever the composite table
+(`Proof.Lower.VolWhole.volatileAt_of_volScope`), and a declaration of
+another unit compatible with it is of the same shape, so the startup
+block of such an object is volatile throughout (`Main.volsCovered`). It
+refuses a structure or union (with a volatile part or not: a volatile
+union whose members are all unnamed bit-fields has bytes with no leaf),
+an array of unknown or variable length, an enumerated, floating, complex
+or atomic type, and a nesting deeper than `fuel`. The lowering's gate on
+a global with a volatile part (`Lower.global`, `C.hasVolatile`) asks this
+of its type at `constCoverFuel` (`Proof.Iface.global_volScope`). -/
+def volScopeB : Nat → QualType → Bool
+  | 0, _ => false
+  | f + 1, .mk (.array e (.fixed _)) _ _ => volScopeB f e
+  | _ + 1, .mk (.int _) _ _ => true
+  | _ + 1, .mk (.pointer _) _ _ => true
+  | _ + 1, _ => false
+
 end VerifiedCC.Compile

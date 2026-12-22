@@ -26,11 +26,16 @@ type's size) and the link (`Main.volEntry_of`), whatever the entries.
   project's modules (`VerifiedCC.*` and `Main.*`, `opaque` bodies
   included), and `Main.ifaceOf_vols` is gone. Positive controls that the
   walk follows imported modules: `vols_in` reaches `volEntry_of` and
-  `Proof.Iface.volsOf_mem`, `vols_correspond` reaches `volHit_initBlock`
-  and `Proof.CStep.hasLeaf_of_coversB`, and the lowering theorem
-  `Proof.Lower.lower_lcOk` reaches the lowering's refusal
-  (`Proof.Iface.global_noVol`, which the pipeline's totality proof still
-  uses through it until c-2b-ii; the four roots above do not). Negative
+  `Proof.Iface.volsOf_mem`, `vols_correspond` reaches `volHit_initBlock`,
+  and the lowering theorem `Proof.Lower.lower_lcOk` reaches the
+  lowering's refusal (`Proof.Iface.global_noVol`, which the pipeline's
+  totality proof still uses through it until c-2c; the four roots above
+  do not). The coverage of the volatile objects (c-2b-ii):
+  `volsCoveredAt_of_volScope` reaches no `global_noVol` and reaches the
+  shape lemmas (`VolWhole.volatileAt_of_volScope`,
+  `hasLeaf_of_compat_volScope`, `typedSize_of_compat_volScope`), and
+  `volsCovered` reaches it and the gate's one fact
+  (`Proof.Iface.global_volScope`, proved from the refusal until c-2c). Negative
   controls: a theorem built from `vols_of`, directly or only through an
   `opaque` body, is refused, and so is an imported module's `opaque`
   declaration built from it (`VolWholeTests.hidesVolsOf`).
@@ -46,7 +51,7 @@ type's size) and the link (`Main.volEntry_of`), whatever the entries.
   a function a one-byte extent. No unit compiles a volatile global yet
   (the lowering refuses one), so the whole of `volEntry_of`'s chain, from
   the pipeline, has no concrete instance with a nonempty range until
-  c-2b-ii.
+  c-2c.
 * **An internal symbol's range** (evaluated, `#guard`: emission's checked
   objects do not reduce in the kernel): two emitted units, tagged `a`
   and `b`, each defining an internal `k`, linked; the range of `b.k` is
@@ -54,8 +59,12 @@ type's size) and the link (`Main.volEntry_of`), whatever the entries.
 * **The startup blocks** (`volHit_initBlock`) on a well-formed link
   (`wfCheck_sound`): every byte of any startup block of an object defined
   in one unit and declared volatile in another, and of one no unit
-  defines, is volatile (`Block.VolBits`), the coverage of the symbols'
-  declarations (`coversB`) decided.
+  defines, is volatile (`Block.VolBits`), from the admitted shape
+  (`volScopeB`) of one declaration (`volsCoveredAt_of_volScope`); and so
+  is every byte of the block of an object declared `volatile unsigned
+  int x[2]` in one unit and, unused, `volatile enum E x[2]` in another
+  (an enumerated type `coversB` refuses). `volScopeB`'s accepted and
+  refused shapes are decided, the depth bound at 255 and 256.
 -/
 
 namespace VerifiedCC.VolsTests
@@ -124,8 +133,16 @@ theorem viaOpaque : hidesVolsOf = hidesVolsOf := rfl
 run_cmd do
   checkDeps ``Main.volEntry_of emptiness
   checkDeps ``Main.vols_in emptiness [``Main.volEntry_of, ``Proof.Iface.volsOf_mem]
-  checkDeps ``Main.vols_correspond emptiness [``Main.volHit_initBlock, ``Proof.CStep.hasLeaf_of_coversB]
+  checkDeps ``Main.vols_correspond emptiness [``Main.volHit_initBlock]
   checkDeps ``Main.volHit_initBlock emptiness
+  -- The coverage of the admitted volatile objects comes from their shape
+  -- (`volScopeB`) and the link's compatibility, not the lowering's refusal
+  -- of every volatile global: only `global_volScope`, the gate's one fact
+  -- (proved from that refusal until c-2c's gate), reaches it.
+  checkDeps ``Main.volsCoveredAt_of_volScope (``Proof.Iface.global_noVol :: emptiness)
+    [``Proof.Lower.VolWhole.volatileAt_of_volScope, ``Proof.Lower.VolWhole.hasLeaf_of_compat_volScope,
+      ``Proof.Lower.VolWhole.typedSize_of_compat_volScope]
+  checkDeps ``Main.volsCovered emptiness [``Main.volsCoveredAt_of_volScope, ``Proof.Iface.global_volScope]
   if (← getEnv).contains `VerifiedCC.Main.ifaceOf_vols then throwError "Main.ifaceOf_vols is still there"
   rejects ``usesVolsOf emptiness
     "VerifiedCC.VolsTests.usesVolsOf depends on VerifiedCC.Proof.Iface.vols_of"
@@ -251,19 +268,102 @@ open VerifiedCC.Target.OpenVolTests (gv volIntTy) in
 /-- Every byte of a startup block of `r` (defined in unit 0) is volatile, from unit 1's declaration. -/
 theorem r_block {blk : C.Block} (hib : C.InitBlock rS ⟨none, "r"⟩ blk) {i : Nat} (hi : i < blk.size) :
     blk.VolBits i 1 (fun _ => 255) :=
-  Main.volHit_initBlock rS_wf (by decide +kernel) hib
-    (Proof.Lower.VolFree.mem_objDecls (u := 1) (P := rS.units[1]) rfl (List.mem_of_getElem? (i := 0) rfl))
-    (by decide) (by decide +kernel) hi
+  have hd := Proof.Lower.VolFree.mem_objDecls (u := 1) (P := rS.units[1]) rfl (List.mem_of_getElem? (i := 0) rfl)
+  Main.volHit_initBlock rS_wf (by decide +kernel) hib hd
+    (Main.volsCoveredAt_of_volScope rS_wf (by decide +kernel) hd (by decide) (by decide)) hi
 
 open VerifiedCC.Target.OpenVolTests (gv volIntTy) in
 /-- Every byte of a startup block of `e` (no unit defines it) is volatile. -/
 theorem e_block {blk : C.Block} (hib : C.InitBlock rS ⟨none, "e"⟩ blk) {i : Nat} (hi : i < blk.size) :
     blk.VolBits i 1 (fun _ => 255) :=
-  Main.volHit_initBlock rS_wf (by decide +kernel) hib
-    (Proof.Lower.VolFree.mem_objDecls (u := 0) (P := rS.units[0]) rfl (List.mem_of_getElem? (i := 1) rfl))
-    (by decide) (by decide +kernel) hi
+  have hd := Proof.Lower.VolFree.mem_objDecls (u := 0) (P := rS.units[0]) rfl (List.mem_of_getElem? (i := 1) rfl)
+  Main.volHit_initBlock rS_wf (by decide +kernel) hib hd
+    (Main.volsCoveredAt_of_volScope rS_wf (by decide +kernel) hd (by decide) (by decide)) hi
 
 /-- The two branches are the ones exercised: `r` has a definition, `e` none. -/
 theorem rS_defs : (rS.objDefs ⟨none, "r"⟩).length = 1 ∧ rS.objDefs ⟨none, "e"⟩ = [] := by decide +kernel
+
+/-! ### A compatible declaration of an enumerated type (`volsCoveredAt_of_volScope`)
+
+Unit 0 declares `extern volatile unsigned int x[2];` and uses it
+(`volatile unsigned int *p = x;`); unit 1 declares `extern volatile enum
+E x[2];`, which it does not use, for a complete `enum E` whose compatible
+integer type is `unsigned int` (C17 6.7.2.2p4). No unit defines `x`, so
+its startup block may have unit 1's type (`InitBlock.objEnv`), which no
+check of unit 1 sees and `Compile.coversB` refuses (an enumerated
+scalar has no `objSize`); every byte of it is still volatile, from unit
+0's admitted type (`volScopeB`) and the declarations' compatibility. -/
+
+/-- `volatile unsigned int`, and an array of two of them. -/
+def volUIntTy : LeanCFrontend.Ast.QualType := .mk (.int .uint) { volatile := true } none
+def volUIntArr : LeanCFrontend.Ast.QualType := .mk (.array volUIntTy (.fixed 2)) {} none
+/-- `volatile enum E`, `enum E` entry 0 of unit 1's table, and an array of two. -/
+def volEnumArr : LeanCFrontend.Ast.QualType := .mk (.array (.mk (.enum 0) { volatile := true } none) (.fixed 2)) {} none
+
+/-- `enum E { A };`, complete, of compatible type `unsigned int`. -/
+def enumE : LeanCFrontend.Ast.EnumInfo :=
+  { tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }
+
+open VerifiedCC.Target.OpenVolTests (gv) in
+def eS : C.Linked :=
+  { target := LeanCFrontend.Target.x86_64_linux,
+    profile := fun _ => VerifiedCC.C.Profile.base,
+    units := [{ VerifiedCC.Target.OpenTests.prog #[] with globals := #[gv "x" volUIntArr .external .declaration,
+        { gv "p" (.mk (.pointer volUIntTy) {} none) .external .definition with
+          init := some { typed := .zero, flat := #[.addr "x" 0] } }] },
+      { VerifiedCC.Target.OpenTests.prog #[] with
+        enums := #[enumE],
+        globals := #[gv "x" volEnumArr .external .declaration] }] }
+
+theorem eS_wf : eS.WF := Driver.CLinkCheck.wfCheck_sound (by decide +kernel)
+
+/-- Unit 1's declaration has a size (its unit's enum table gives `E` one)
+and `coversB` refuses it: the case `volsCoveredAt_of_volScope` covers
+beyond `coversB`. -/
+example : (C.typedSize eS.target (eS.comps 1) (eS.enums 1) volEnumArr.ty).isSome = true ∧
+    Compile.coversB eS.target (eS.comps 1) Compile.constCoverFuel volEnumArr = false := by decide +kernel
+
+/-- Every byte of a startup block of `x`, whichever declaration's type it has, is volatile. -/
+theorem x_block {blk : C.Block} (hib : C.InitBlock eS ⟨none, "x"⟩ blk) {i : Nat} (hi : i < blk.size) :
+    blk.VolBits i 1 (fun _ => 255) :=
+  have hd := Proof.Lower.VolFree.mem_objDecls (u := 0) (P := eS.units[0]) rfl (List.mem_of_getElem? (i := 0) rfl)
+  Main.volHit_initBlock eS_wf (by decide +kernel) hib hd
+    (Main.volsCoveredAt_of_volScope eS_wf (by decide +kernel) hd (by decide) (by decide)) hi
+
+/-- The enumerated declaration is the one whose type the block of the
+environment's object may have: `x` has no definition, and both its
+declarations have a size. -/
+example : eS.objDefs ⟨none, "x"⟩ = [] := by decide +kernel
+
+/-! ### What `volScopeB` admits
+
+Accepted: an integer and a pointer scalar (`int * volatile`), arrays of
+fixed length of them, arrays of arrays. Refused: a structure or union
+(here a union whose only member is an unnamed bit-field, which has bytes
+with no leaf, and a structure: neither shape is in the c-2c scope), an
+array of unknown length (`volatile int a[]`), an enumerated, floating
+and atomic scalar, and a nesting of arrays deeper than `constCoverFuel`. -/
+
+open VerifiedCC.Target.OpenVolTests (volIntTy volArrTy) in
+example : Compile.volScopeB Compile.constCoverFuel volIntTy = true ∧
+    Compile.volScopeB Compile.constCoverFuel volArrTy = true ∧
+    Compile.volScopeB Compile.constCoverFuel (.mk (.array volArrTy (.fixed 3)) {} none) = true ∧
+    Compile.volScopeB Compile.constCoverFuel (.mk (.pointer (.mk (.int .int) {} none)) { volatile := true } none) = true := by
+  decide
+
+/-- `n` nested arrays of one element around `volatile int`. -/
+def nest : Nat → LeanCFrontend.Ast.QualType
+  | 0 => .mk (.int .int) { volatile := true } none
+  | n + 1 => .mk (.array (nest n) (.fixed 1)) {} none
+
+open VerifiedCC.Target.OpenVolTests (volIntTy) in
+example : Compile.volScopeB Compile.constCoverFuel (.mk (.composite 0) { volatile := true } none) = false ∧
+    Compile.volScopeB Compile.constCoverFuel (.mk (.array volIntTy .incomplete) {} none) = false ∧
+    Compile.volScopeB Compile.constCoverFuel (.mk (.enum 0) { volatile := true } none) = false ∧
+    Compile.volScopeB Compile.constCoverFuel (.mk (.float .double) { volatile := true } none) = false ∧
+    Compile.volScopeB Compile.constCoverFuel (.mk (.atomic (.int .int) 4 4) { volatile := true } none) = false ∧
+    Compile.volScopeB Compile.constCoverFuel (nest 255) = true ∧
+    Compile.volScopeB Compile.constCoverFuel (nest 256) = false := by
+  decide +kernel
 
 end VerifiedCC.VolsTests
