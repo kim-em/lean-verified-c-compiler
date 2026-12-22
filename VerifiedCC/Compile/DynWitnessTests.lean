@@ -151,4 +151,19 @@ theorem extSyms_bounds :
       (Main.dynEnv wExe wLib).bounds "hooks" = false := by
   decide +kernel
 
+/-! ## A weak tie between a foreign and a checked definition is refused -/
+
+/-- A component (`foreign` as given) with one weak definition of `f`. -/
+def weakF (foreign : Bool) : Component :=
+  { relro := [], foreign, pieces := [], defs := [{ name := "f", weak := true }] }
+
+/-- **`imageOwnOK` refuses a weak `f` both in a foreign component and in
+one of our units** (Theorem 2D review, round 3, P2.2): `ld` may keep the
+foreign one where the joint link and the source keep ours. A weak `f` in
+only one of the two kinds, and two foreign weak `f`, are admitted. -/
+theorem weak_tie_refused :
+    imageOwnOK [weakF false, weakF true] = false ∧ imageOwnOK [weakF true, weakF false] = false ∧
+      imageOwnOK [weakF false] = true ∧ imageOwnOK [weakF true, weakF true] = true := by
+  decide +kernel
+
 end VerifiedCC.Compile.DynWitnessTests

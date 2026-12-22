@@ -80,11 +80,18 @@ otherwise reach no `multiplyDefined`. A common request (`-fcommon`'s
 tentative definition, C17 6.9.2p2) is refused in the joint link, a
 completeness limit: `Link.link` gives a common no storage of its own
 (`LinkError.defNotLabel`), and binding across images has no rule for
-commons. -/
+commons. Nor does a name have both a weak definition in a foreign
+component and a weak definition in one of our units: the image's static
+link may choose the foreign one (`ld` takes the first weak definition it
+reads), where the joint link, with our components first, and the source,
+where no weak definition overrides, keep ours. The linked-image check
+refuses the same tie (`ImageCheck.weakTies`); here it is a completeness
+limit. -/
 def imageOwnOK (cs : List Component) : Bool :=
   let ds := cs.flatMap (·.defs)
   let strong := (ds.filter fun d => !d.weak).map (·.name)
-  strong.Nodup && ds.all fun d => d.form == .regular
+  let weakIn (f : Bool) := ((cs.filter (·.foreign == f)).flatMap (·.defs)).filter (·.weak) |>.map (·.name)
+  strong.Nodup && ds.all (fun d => d.form == .regular) && (weakIn true).all fun s => !(weakIn false).contains s
 
 /-- **The image-qualified spelling** of image `i`'s name `s`, which `i`
 defines and does not export: `s$i`. The joint link uses it on both
