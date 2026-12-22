@@ -7359,7 +7359,18 @@ the whole `va_list` object, all 24 bytes, whichever fields its rule
 reads or writes (C17 7.16.1.1p2: `va_arg` modifies `ap`), so one whose
 list overlaps an object defined `volatile` is undefined even where the
 rule leaves those bytes alone, as an SSE `va_arg` leaves `gp_offset`
-(`RedUB.volVa`, *Volatile accesses*).
+(`RedUB.volVa`, *Volatile accesses*). `va_arg` also reads the argument,
+as a non-volatile object of type `T` (7.16.1.1p2), so a read whose slot,
+the `c.size` bytes at the chunk of `T` that the register save area or
+the overflow area gives (`VaArgLoad`), touches an object defined
+`volatile` is undefined too (6.7.3p6; `RedUB.volVaArg`): a
+`reg_save_area` and `gp_offset` written so that their sum is the address
+of a `static volatile long g` (say `(char *)&g - 8` and 8), then
+`va_arg(ap, long)`, or an `overflow_arg_area` pointed at `g` with the
+registers used up, reads `g` through a non-volatile lvalue
+(`va_arg_vol_arg_ub`, C/SemTestsVolCases.lean; the compiled read of a
+slot is an ordinary load, as GCC's, which the target refuses on volatile
+bytes).
 
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use
@@ -7875,14 +7886,17 @@ member is no volatile candidate, `agg_vol_flex_not_ub`), and for an assignment o
 type with a known layout (`LaidOut`, as `AggNodeIn`; another stays a
 refusal, `agg_vol_unlaid_not_ub`), `RedUB.volAgg`, `agg_vol_ub`; the `va_list` structure that
 `va_start`, `va_end`, `va_copy` and `va_arg` read and write as a
-non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`),
+non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`,
+and the argument `va_arg` reads as a non-volatile object of its type,
+`RedUB.volVaArg`, `VaArgLoad`),
 and it is undefined, whether or not it is otherwise defined, when it
 touches an object defined `volatile` (`VolTouch`). For an `asm`
 statement's register output, see `AsmArgs`, `Step.asmVolUB` and
 `Step.asmRetVolUB` (a memory operand is accessed by the block itself). Only an access the semantics covers is so judged, each
 rule by its own check: an ordinary access (`RedUB.volObj`) when its node
 is of `RedInSlice` or it is a `nullptr_t` access; a `va_list` access
-(`volVa`) when its node is of `RedInSlice`; a bit-field access
+(`volVa`) and a `va_arg`'s argument read (`volVaArg`) when the node
+is of `RedInSlice`; a bit-field access
 (`volBitField`) when it is a `BFRedex`; a whole structure or union copy
 (`volAgg`), which no scalar chunk makes a `RedInSlice` node, when its
 type has no volatile part and, for an assignment, a known layout
