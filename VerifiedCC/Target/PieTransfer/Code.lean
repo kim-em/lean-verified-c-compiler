@@ -377,17 +377,6 @@ theorem exports_at {L : Linked} {β : Nat} (hwf : L.wfErrors = []) (hβ : Rebase
     directivesAt_add _ (Rebase.exe_program β L) (Rebase.exe_start β L hne) pc
   have hnat := Rebase.addr_nat hwf hβ hpc
   obtain ⟨F1, F2, F3, F4⟩ := F
-  -- The code range is nonempty: an instruction of positive size fetches.
-  have htext : L.ofKind .text ≠ [] := by
-    intro h
-    obtain ⟨d, hdm, -, hpos⟩ := F1
-    have := (F4 d hdm).2
-    have h0 : (L.toImage st).codeHi = 0 := by simp [Linked.toImage, Linked.hull, h]
-    omega
-  have hlo : ((L.rebase β).toImage st).codeLo = (L.toImage st).codeLo + β := by
-    simp [Linked.toImage, Rebase.hull, htext]
-  have hhi : ((L.rebase β).toImage st).codeHi = (L.toImage st).codeHi + β := by
-    simp [Linked.toImage, Rebase.hull, htext]
   unfold Fetch
   rw [hd]
   refine ⟨F1, F2, fun d hdm hni => ?_, fun d hdm => ?_⟩
@@ -395,9 +384,11 @@ theorem exports_at {L : Linked} {β : Nat} (hwf : L.wfErrors = []) (hβ : Rebase
     have := F3 d hdm hni s p next jmp
     rw [← this]
     exact interp_indep d.directive (fun i h => hni i h) s p next jmp
-  · rw [hlo, hhi, hnat.2.1]
-    have := F4 d hdm
-    omega
+  · obtain ⟨r, hr, h1, h2⟩ := F4 d hdm
+    refine ⟨rebaseRange β r, ?_, ?_⟩
+    · show _ ∈ (L.rebase β).hulls .text
+      rw [Rebase.hulls]; exact List.mem_map_of_mem hr
+    · rw [hnat.2.1]; simp only [rebaseRange]; omega
 
 end Code
 

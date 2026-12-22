@@ -95,6 +95,7 @@ import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
+import VerifiedCC.Target.ImageRuns
 import VerifiedCC.Target.ImageOpaque
 import VerifiedCC.Target.ImageCommons
 import VerifiedCC.Target.PieTransfer
