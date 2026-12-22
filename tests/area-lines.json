@@ -2187,7 +2187,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "10bfe62d2d0cfec260392736bccf52b5ef8a69e17019a65a44ad26251d942a3f",
+  "digest": "5b580d44baa0122d643f93d255b9e9b1691b1fab1eb584419cf861d25e5603e2",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2563,7 +2563,6 @@
    "# for the check above), and the lake on PATH by its physical path and",
    "lv=$(cd \"$root\" && lake --version 2> /dev/null) || exit 1",
    "printf 'lake %q %q\\n' \"$lk\" \"$lv\"",
-   "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported\"",
    "# fn-ptr (scripts/tracker/unblockers.toml): each fixture's node and",
    "# libgrab.so is also c17-151's referenced-import witness (fn-ptr F3a's",
    "# of an empty array), else positive; qsort.c nests one call and sorts",
@@ -2587,7 +2586,8 @@
    "if cmp -s \"$root/.github/workflows/nightly.yml\" \"$out/nightly-edited.yml\"; then wf_rc=2; wf_out=\"the edit changed nothing\"",
    "lb=\"      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows).\"",
    "sed -e \"$edit\" \"$root/.github/workflows/nightly.yml\" > \"$out/nightly-edited.yml\"",
-   "wf_rc=0; wf_out=$(python3 -I \"$out/same-setup.py\" \"$root/.github/workflows/ci.yml\" \"$root/.github/workflows/nightly.yml\" \"$lb\" \"$le\" 2>&1) || wf_rc=$?"
+   "wf_rc=0; wf_out=$(python3 -I \"$out/same-setup.py\" \"$root/.github/workflows/ci.yml\" \"$root/.github/workflows/nightly.yml\" \"$lb\" \"$le\" 2>&1) || wf_rc=$?",
+   "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
