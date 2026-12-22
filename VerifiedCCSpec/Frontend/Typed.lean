@@ -1296,8 +1296,13 @@ c-2a-iii-2f (`vol` threaded through `lowerAt` and `sourceCheckAt`) and
 the strict function-pointer views of `Slice.QualType.sliceV?` and
 `elemV?` (#1405) are in; and once a concrete program with a volatile
 global that the flipped lowering accepts shows the volatile proofs are
-not vacuous (an `envBad_step`, `callIn_step`, `callInUB_step` or
-`wait_step` instance, #1380, or iii-2c-2's load simulation). -/
+not vacuous: `SettingVolTests`' unit
+`volatile int v; int f(void) { v = 3; return v; }`, which the intake
+refuses at `vol := false`, lowers at `vol := true` to a volatile store
+and load of `v`, links, and has the whole simulation (`rUnit_refines`,
+by `correctAt`); at any state of the simulation whose redex is its read
+of `v`, the lowering's invariant puts the read in `v`'s block
+(`rRead_block`). -/
 def check (p : Program) : Bool := checkAt true p false true
 
 end VerifiedCC.Frontend.Typed
