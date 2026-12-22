@@ -287,6 +287,19 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) → NoVolHit m bd od n → NoVolHit m bs os n →
       InstrStep X ρ (.copy d s n pad) m ρ
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (zeroPad pad (Mem.getBytes blks os n))))
+  /-- Expose the pointer fragments among the `n` bytes at `p`
+  (`C.Mem.ExposeFrags`, as `C.Step.retOutMem` does for the bytes it
+  stored): `p` normalises to a block offset of a live object, the `n`
+  bytes from it within the object, and their fragments are processed in
+  order, a live pointee's block exposed and a dead one's address
+  revealed. No byte changes. Where the operand is no such range, or the
+  exposure fails, there is no step; `C.Step.retOutMemShareUB` is the C
+  side's step to `.wrong` when the exposure, the conversion of the
+  address or the sharing closure has no witness. -/
+  | exposeFrags {p m pp b off sub blk m'} {n : Nat} : p.eval X ρ = some (.ptr pp) → m.norm pp = .blk b off sub →
+      m.blocks b = some blk → blk.alive = true → blk.isObject = true → off + n ≤ blk.size →
+      Mem.ExposeFrags m (Mem.getBytes blk off n) m' →
+      InstrStep X ρ (.exposeFrags p n) m ρ m'
   /-- `*d := *s` for 0 bytes, with `Red.memcpyZero`'s pointer validity
   checks and picks (the IR has no footprints: a C copy whose operands'
   accesses conflict is undefined, which the lowering proof handles,

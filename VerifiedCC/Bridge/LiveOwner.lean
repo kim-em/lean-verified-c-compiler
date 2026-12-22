@@ -198,6 +198,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
     refine ((commit m pd true).trans (commit _ ps true)).trans ?_
     exact update (by rw [commit_blocks, commit_blocks]; exact hbd) (by rfl)
   | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
+  | exposeFrags _ _ _ _ _ _ hE => exact ofGrow (exposeFrags_grow hE)
   | farith => exact refl _
   | fconv => exact refl _
 
@@ -222,6 +223,8 @@ theorem envOps {A : Nat → Prop} {m : Mem} {ops : List EnvOp} {m' : Mem} (h : M
   | free hb _ _ _ _ ih => exact (free hb).trans ih
   | output _ ih => exact ih
   | input _ ih => exact ih
+  | loaderWrite _ hb _ _ _ _ _ ih => exact (update hb (by rfl)).trans ih
+  | @handoff m _ _ _ _ _ ih => exact (ofEq (m := m) (m' := { m with handedOff := true }) rfl rfl).trans ih
 
 theorem toAbiList {m : Mem} {tvs : List (Sty × Val)} {m' : Mem} {as : List AbiVal} (h : ToAbiList m tvs m' as) :
     OwnK m m' := by

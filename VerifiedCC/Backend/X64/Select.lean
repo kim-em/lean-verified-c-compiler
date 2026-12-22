@@ -252,6 +252,7 @@ def selInstr (opt : List Rule) (va : VaOffs) : IR.Instr → Nat → List Mx.Inst
   | .vaStart p, k => (fixedFor .vaStart).lower (ET opt) (p, va) k
   | .vaEnd _, k => (fixedFor .vaEnd).lower (ET opt) () k
   | .ptrAddDyn .., k | .ptrDiffDyn .., k | .aload .., k | .astore .., k | .armw .., k | .afence _, k => (fixedFor .dyn).lower (ET opt) () k
+  | .exposeFrags .., k => (fixedFor .expose).lower (ET opt) () k
   | i, k => tileInstr opt i k
 
 /-- The tile of a block instruction: slot lifetimes by their fixed rules

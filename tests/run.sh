@@ -8543,13 +8543,44 @@ rm -r "$lscr"
 # copy) writes what the Lean renderer's committed record says, byte for byte
 # (the record is in hexadecimal, one case to a line; the output is put in
 # hexadecimal to compare).
+# The reference is glibc's only on a host whose gcc builds against glibc
+# (its <stdio.h> defines __GLIBC__): elsewhere (a musl sysroot, say) the
+# check is a SKIP, not a PASS labelled glibc's; a failure to tell, or a
+# glibc whose gnu_get_libc_version probe fails, is a FAIL. The program is built as C17
+# with format type errors refused, signedness included (-Wformat-signedness;
+# C17 7.21.6.1p9: an argument of the wrong
+# type would be undefined, so the bytes would not be defined C's), only the
+# surplus-argument warning off (the case with an extra argument is
+# deliberate, p2); a copy with an int passed for %u must be refused for that
+# argument's type (gcc's diagnostic, in the C locale).
 # The Lean side first: StdioRenderFixtureTests, whose trace has both
 # fixtures (lakefile.toml), is up to date with them, so its #guards ran on
 # these bytes.
+# The flags of the strict build (C17 mode, format type errors refused,
+# signedness included, the surplus-argument warning alone off).
+srflags="-std=c17 -O0 -Wformat -Wformat-signedness -Werror=format -Werror=format-signedness -Wno-format-extra-args"
 if ! (cd "$root" && lake --no-build build StdioRenderFixtureTests > "$out/stdio-render-lake.log" 2>&1); then
   fail "libc: StdioRenderFixtureTests is not built on the current fixtures (lake --no-build build StdioRenderFixtureTests fails); run lake build"
-elif ! gcc -O0 -w -o "$out/stdio-render" "$root/tests/lean/stdio-render.c" > "$out/stdio-render-cc.log" 2>&1; then
-  fail "libc: tests/lean/stdio-render.c does not build with gcc: $(tail -3 "$out/stdio-render-cc.log")"
+elif ! gcc -std=c17 -dM -E -x c -include stdio.h /dev/null > "$out/stdio-render-macros.txt" 2> "$out/stdio-render-glibc.log"; then
+  fail "libc: cannot preprocess <stdio.h> with gcc to tell its C library: $(tail -2 "$out/stdio-render-glibc.log" | tr '\n' ' ')"
+elif { grep -q '^#define __GLIBC__ ' "$out/stdio-render-macros.txt"; grc=$?; [ "$grc" -eq 1 ]; }; then
+  echo "SKIP libc: printf's rendering against glibc: this host's gcc builds against a C library that is not glibc (its <stdio.h> defines no __GLIBC__), so its output is not glibc's reference"
+elif [ "$grc" -ne 0 ]; then
+  fail "libc: cannot read gcc's <stdio.h> macros to tell its C library (grep exit $grc)"
+elif ! printf '#include <stdio.h>\n#include <gnu/libc-version.h>\nint main(void) { return puts(gnu_get_libc_version()) < 0; }\n' > "$out/stdio-render-glibc.c" \
+     || ! gcc -std=c17 -o "$out/stdio-render-glibc" "$out/stdio-render-glibc.c" > "$out/stdio-render-glibc.log" 2>&1 \
+     || ! "$out/stdio-render-glibc" > "$out/stdio-render-glibc.out" 2>> "$out/stdio-render-glibc.log" \
+     || ! grep -qE '^[0-9]+\.[0-9]+' "$out/stdio-render-glibc.out"; then
+  fail "libc: gcc's <stdio.h> defines __GLIBC__, but the gnu_get_libc_version probe does not build, run or print a version: $(tail -2 "$out/stdio-render-glibc.log" | tr '\n' ' ')"
+elif ! gcc $srflags -o "$out/stdio-render" "$root/tests/lean/stdio-render.c" > "$out/stdio-render-cc.log" 2>&1; then
+  fail "libc: tests/lean/stdio-render.c does not build with gcc $srflags: $(tail -3 "$out/stdio-render-cc.log")"
+elif ! sed 's/(unsigned)(7u)/(int)(7)/' "$root/tests/lean/stdio-render.c" > "$out/stdio-render-badarg.c" \
+     || cmp -s "$out/stdio-render-badarg.c" "$root/tests/lean/stdio-render.c"; then
+  fail "libc: cannot make the stdio-render copy with an int argument for %u"
+elif LC_ALL=C gcc $srflags -fsyntax-only "$out/stdio-render-badarg.c" > "$out/stdio-render-badarg.log" 2>&1; then
+  fail "libc: gcc $srflags accepts the stdio-render copy with an int argument for %u (C17 7.21.6.1p9): its signedness check is off"
+elif ! grep -qF "expects argument of type 'unsigned int', but argument" "$out/stdio-render-badarg.log"; then
+  fail "libc: the stdio-render copy with an int argument for %u is refused, but not for that argument's type: $(tail -3 "$out/stdio-render-badarg.log")"
 elif ! "$out/stdio-render" > "$out/stdio-render.bin" 2> "$out/stdio-render.err"; then
   fail "libc: the stdio-render program exits with a failure: $(tail -3 "$out/stdio-render.err")"
 elif ! { od -An -v -tx1 "$out/stdio-render.bin" | tr -d ' \n' > "$out/stdio-render.hex"; } \
@@ -8558,7 +8589,7 @@ elif ! { od -An -v -tx1 "$out/stdio-render.bin" | tr -d ' \n' > "$out/stdio-rend
 else
   cmp -s "$out/stdio-render.hex" "$out/stdio-render.want"; crc=$?
   if [ "$crc" -eq 0 ]; then
-    pass "libc: printf's rendering (Libc.Fmt.render) is glibc's on tests/lean/StdioRender.lean's cases"
+    pass "libc: printf's rendering (Libc.Fmt.render) is glibc's ($(head -1 "$out/stdio-render-glibc.out")) on tests/lean/StdioRender.lean's cases, built as C17 with format type errors refused (an int for %u is)"
   elif [ "$crc" -eq 1 ]; then
     fail "libc: printf's rendering differs from glibc's: $(cmp "$out/stdio-render.hex" "$out/stdio-render.want" 2>&1 | head -1)"
   else fail "libc: cannot compare the stdio-render output with tests/lean/stdio-render.out (cmp exit $crc)"; fi

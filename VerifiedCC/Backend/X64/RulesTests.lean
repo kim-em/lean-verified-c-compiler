@@ -78,8 +78,12 @@ theorem sigs_complete_instr (i : IR.Instr) : sigOf i ∈ Sigs.all := by
   | @vload t _ _ _ _ | @vstore t _ _ _ =>
     rcases t with ⟨w, s⟩ | _ | f <;> (try cases w) <;> (try cases s) <;> (try cases f) <;> simp only [sigOf] <;>
       exact mem_fixed (by decide)
-  | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence | vaStart | vaEnd => (try simp only [sigOf]); exact mem_fixed (by decide)
+  | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence | vaStart | vaEnd | exposeFrags => (try simp only [sigOf]); exact mem_fixed (by decide)
   | _ => exact mem_table (table_complete _)
+
+/-- The exposure's signature is its own fixed one (no code), not another
+registered fixed signature. -/
+theorem sig_expose (p : Expr .ptr) (n : Nat) : sigOf (IR.Instr.exposeFrags p n) = .fixed .expose := rfl
 
 theorem sigs_complete_inst (i : Cfg.Inst) : sigOf i ∈ Sigs.all := by
   cases i with
