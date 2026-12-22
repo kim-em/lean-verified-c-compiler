@@ -9,6 +9,8 @@ import Std.Async.System
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Target.ImageCheck
 import VerifiedCCSpec.Target.X64.Open
+-- Proved `@[csimp]` lemmas: the compiled `Open.ifaceOf` below runs `OpenFast.ifaceOfFast`.
+import VerifiedCC.Target.OpenFast
 
 /-!
 # A C file through the verified pipeline

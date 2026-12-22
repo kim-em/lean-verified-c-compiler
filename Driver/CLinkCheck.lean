@@ -5,6 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Std.Data.HashSet
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.Frontend.Slice
+-- Proved `@[csimp]` lemmas: the compiled `Linked.syms`, `blockOf` and `resolve` here are `SymsFast`'s.
+import VerifiedCC.C.SymsFast
 import Std.Data.TreeSet.Lemmas
 import Std.Data.TreeMap
 
