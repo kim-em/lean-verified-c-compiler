@@ -188,6 +188,9 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
     | copyZero hd hs h1 h2 =>
       exact ⟨_, .copyZero (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hd)
         (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2, rfl, rfl⟩
+  | exposeFrags p n =>
+    cases h with
+    | exposeFrags hp h1 h2 h3 h4 h5 h6 => exact ⟨_, .exposeFrags (by rw [← eval_ren hu]; exact hp) h1 h2 h3 h4 h5 h6, rfl, rfl⟩
   | call => cases h
   | farith x op a b =>
     simp only [instrUses, List.mem_append] at hu
@@ -276,6 +279,7 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .copyZero (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hd)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2, rfl, rfl⟩
+  | exposeFrags hp h1 h2 h3 h4 h5 h6 => exact ⟨_, .exposeFrags (by rw [eval_ren hu]; exact hp) h1 h2 h3 h4 h5 h6, rfl, rfl⟩
   | farith ha hb hr =>
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .farith (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact ha)

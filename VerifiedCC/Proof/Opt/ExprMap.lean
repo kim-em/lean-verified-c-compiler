@@ -120,6 +120,7 @@ theorem exec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ρ' : Temps
       | (apply InstrStep.ptrTruth <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.copy <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.copyZero <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.exposeFrags <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.farith <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.fconv <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.ptrAddDyn <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))

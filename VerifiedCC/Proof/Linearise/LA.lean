@@ -182,6 +182,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
     refine ((commit m pd true).trans (commit _ ps true)).trans ?_
     exact update (by rw [OwnK.commit_blocks, OwnK.commit_blocks]; exact hbd) (by rfl) (by rfl) (by rfl)
   | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
+  | exposeFrags _ _ _ _ _ _ hE => exact ofGrow (exposeFrags_grow hE)
   | farith => exact refl _
   | fconv => exact refl _
 
