@@ -519,11 +519,10 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 
 /-- **`ZeroSubH`**, given that the blocks of a state's scopes are objects
 (`ScopeObjs`). -/
--- vol := false: generalised by c-2a-iii-2c
-theorem zeroH_of_obj (hS : SettingAt fl ps us)
-    (hobj : ∀ {b ty path rest k a stk m}, InvAt fl false ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →
+theorem zeroH_of_obj {vo : Bool} (hS : SettingAt fl ps us)
+    (hobj : ∀ {b ty path rest k a stk m}, InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →
       ∀ b' ∈ k.scopes, ∀ blk, m.blocks b' = some blk → blk.isObject = true) :
-    ZeroSubHAt fl ps us E := by
+    ZeroSubHAt fl vo ps us E := by
   intro log a' X P s b ty path rest k a stk m m' off sty kk es co base n n₁ cs n₂ hA hX hb hinv hm hsub hz ho hzr
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
@@ -665,7 +664,7 @@ theorem zeroRunH (hS : SettingAt fl ps us) : ZeroRunHAt fl ps us E := by
 /-- **The start of the initialisation of a structure or union**
 (`ZeroAggH`): C zeroes its block, of the object's size, and the lowered
 zeroing of the whole object runs to the same memory. -/
-theorem zeroAggH (hS : SettingAt fl ps us) : ZeroAggHAt fl ps us E := by
+theorem zeroAggH {vo : Bool} (hS : SettingAt fl ps us) : ZeroAggHAt fl vo ps us E := by
   intro log a' X P s b x lv steps k a stk m m' kk es co base n n₁ cs n₂ hA hX hV hslot hb hlv hinv hco hm hz ho hzr
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm

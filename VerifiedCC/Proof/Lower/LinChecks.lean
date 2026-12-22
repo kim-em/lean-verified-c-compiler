@@ -1027,8 +1027,8 @@ theorem testS_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s →
     have := condS_ok hN hc ht
     simp_all
 
-theorem initStep_store_expr {fl : Bool} {ty path e} (h : Typed.initStep Y ty (.store path e) fl = true) :
-    Typed.expr Y e fl = true := by
+theorem initStep_store_expr {vo : Bool} {fl : Bool} {ty path e} (h : Typed.initStep Y ty (.store path e) fl false vo = true) :
+    Typed.expr Y e fl false vo = true := by
   cases fl <;> (revert h; simp only [Typed.initStep]; split <;> simp_all)
 
 theorem strSt_ok {vo : Bool} {sl : SlotId} (hs : sl < N) {off bs n cs n'} (h : StrSt sl off bs n cs n') : CodeOkAt vo N cs := by

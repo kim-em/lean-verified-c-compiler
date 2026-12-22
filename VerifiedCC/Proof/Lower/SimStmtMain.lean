@@ -28,11 +28,10 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- **The start of a zero initialisation**: C zero-initialises the
 subobject (`C.Step.initZero`); for the lowered code of the step and its
 run see `OffR`, `ZeroL` and `ZeroRunS`. -/
--- vol := false: generalised by c-2a-iii-2c
-def ZeroSubHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+def ZeroSubHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P s b ty path rest k a stk m m' off sty kk es co base n n₁ cs n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
-    InvAt fl false ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) → MemEq m m' →
+    InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) → MemEq m m' →
     C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → ZeroSize X.E.T X.E.P.composites sty kk es →
     OffR (.slot s) off n co base n₁ → ZeroL base es kk n₁ cs n₂ →
     ∃ m₂, C.Step (srcL ps) E log (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
@@ -40,24 +39,23 @@ def ZeroSubHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit)
       ∀ code B S K, cfg S K = (co ++ cs ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
 /-- `ZeroSubHAt` without the floats slice. -/
-abbrev ZeroSubH := ZeroSubHAt false
+abbrev ZeroSubH := ZeroSubHAt false false
 
 /-- **The start of the initialisation of a structure or union**: C
 zeroes the whole object (`C.Step.initAgg`), and the lowered zeroing of it
 (`C.initPre`) runs to C's memory (`ZeroRunS`). -/
--- vol := false: generalised by c-2a-iii-2c
-def ZeroAggHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+def ZeroAggHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P s b x lv steps k a stk m m' kk es co base n n₁ cs n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     (a'.ctx us).slot s = some b → a.locals x = some b → X.vars.find? (·.name == x) = some lv →
-    InvAt fl false ps (.stmt (.init x steps) k a stk m) → C.holdsComp lv.type.ty = true → MemEq m m' →
+    InvAt fl vo ps (.stmt (.init x steps) k a stk m) → C.holdsComp lv.type.ty = true → MemEq m m' →
     ZeroSize X.E.T X.E.P.composites lv.type kk es → OffR (.slot s) 0 n co base n₁ → ZeroL base es kk n₁ cs n₂ →
     ∃ m₂, C.Step (srcL ps) E log (.stmt (.init x steps) k a stk m) none
       (.stmt .null (.initRest b lv.type steps.toList k) a stk m₂) ∧
       ∀ code B S K, cfg S K = (co ++ cs ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
 /-- `ZeroAggHAt` without the floats slice. -/
-abbrev ZeroAggH := ZeroAggHAt false
+abbrev ZeroAggH := ZeroAggHAt false false
 
 /-- **The start of a run of zero initialisations** of adjacent subobjects
 lowered as one loop (`LowIs.zrun`): C zero-initialises each subobject of
@@ -82,12 +80,11 @@ abbrev ZeroRunH := ZeroRunHAt false
 /-- **The start of a string step** (the strings slice): C initialises the
 array from the literal's units (`C.Step.initString`); for the lowered
 code of the step and its run see `StrSt`, `StrFill` and `ZeroRunS`. -/
--- vol := false: generalised by c-2a-iii-2c
-def StrHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+def StrHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx}
     {P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
-    InvAt fl false ps (.stmt .null (.initRest b ty (.string path units count :: rest) k) a stk m) → MemEq m m' →
+    InvAt fl vo ps (.stmt .null (.initRest b ty (.string path units count :: rest) k) a stk m) → MemEq m m' →
     C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → strArr? sty.ty = some (kk, N) →
     StrSt s off (strData (C.unitSize X.E.T kk) units count) n cs n₁ →
     StrFill s (off + count * C.unitSize X.E.T kk) (C.unitSize X.E.T kk) count N n₁ cf n₂ →
@@ -96,7 +93,7 @@ def StrHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E 
       ∀ code B S K, cfg S K = (cs ++ cf ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
 /-- `StrHAt` without the floats slice. -/
-abbrev StrH := StrHAt false
+abbrev StrH := StrHAt false false
 
 /-- The zero initialisations: of a subobject, the whole-object prefill
 (see `ZeroAggH` and `C.holdsComp`), and of a run of adjacent
@@ -104,7 +101,7 @@ subobjects; and the
 string steps, whose lowering ends in a zero fill when elements remain
 after the copied units (C17 6.7.9p21). -/
 def ZeroHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
-  ZeroSubHAt fl ps us E ∧ ZeroAggHAt fl ps us E ∧ ZeroRunHAt fl ps us E ∧ StrHAt fl ps us E
+  ZeroSubHAt fl false ps us E ∧ ZeroAggHAt fl false ps us E ∧ ZeroRunHAt fl ps us E ∧ StrHAt fl false ps us E
 
 /-- `ZeroHAt` without the floats slice. -/
 abbrev ZeroH := ZeroHAt false
@@ -281,8 +278,8 @@ theorem stmtExpr_run {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : Stm
     · rw [hc, flatS_seqList]; simp [flatS]
   · exact .inl ⟨s₂, by simpa using h₀.trans h₂, hb⟩
 
--- vol := false: generalised by c-2a-iii-2c
-theorem not_typed_of {s k a stk m} (hinv : InvAt fl false ps (.stmt s k a stk m)) (hs : ∀ Y ret, Frontend.Typed.stmt Y ret s fl = false) :
+theorem not_typed_of {vo : Bool} {s k a stk m} (hinv : InvAt fl vo ps (.stmt s k a stk m))
+    (hs : ∀ Y ret, Frontend.Typed.stmt Y ret s fl false vo = false) :
     False := by
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
   have h1 := hg.1; rw [hs] at h1; cases h1
