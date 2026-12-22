@@ -3526,7 +3526,31 @@ sixth review of PR #142).
 | `m4vb-instrlabels-size` | Target/X64/Link | instrLabels: a sized label before an instruction kept | OpenVolTests `own_vols` | not measured |
 | `m4vb-component-vols` | Target/X64/Obj | component: the object's table dropped | OpenVolTests `component_vols` | not measured |
 | `m4vb-outa-read` | Target/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
-| `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object not refused | tests/lean/IntakeTests `bounds_volatile_rejected` | not measured |
+| `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object outside `volShape` not refused | tests/lean/IntakeTests `bounds_volatile_shapes` | KILLED (2026-12-22) |
+| `c2c-bounds-volshape-int` | Frontend/Bounds | volShape: a volatile integer scalar not a lowered shape | tests/lean/IntakeTests `bounds_volatile_shapes` | KILLED (2026-12-22) |
+| `c2c-bounds-volshape-other` | Frontend/Bounds | volShape: any other scalar a lowered shape | tests/lean/IntakeTests `bounds_volatile_shapes` | KILLED (2026-12-22) |
+| `c2c-typed-ptrptr-src` | Frontend/Typed | Typed: a pointerToPointer conversion of a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
+| `c2c-typed-ptrptr-dst` | Frontend/Typed | Typed: a pointerToPointer conversion to a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_to_volptr_refused` | KILLED (2026-12-22) |
+| `c2c-typed-ptrint` | Frontend/Typed | Typed: a pointerToInt conversion of a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
+| `c2c-typed-addrof` | Frontend/Typed | Typed: the address of an object with a volatile part is typed | tests/lean/VolFlipTests `vol_addr_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volforbidden-rmw` | Frontend/Slice | Slice: a read-modify-write of a volatile lvalue is not refused as a form | tests/lean/VolFlipTests `vol_rmw_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volforbidden-addrof` | Frontend/Slice | Slice: the address of an object with a volatile part is not refused | tests/lean/VolFlipTests `vol_addr_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volforbidden-conv` | Frontend/Slice | Slice: `volFreeOperand` drops its `volPointee` conjunct, so the operand checks that use it (`volOperands`' default arm, assignment's right operand, pointer arithmetic's integer operand) admit a volatile array's decay | tests/lean/VolFlipTests `vol_decay_uses_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volforbidden-read` | Frontend/Slice | Slice: `volForbidden?`'s default arm no longer checks its operands (the read-modify-write, address-of and other explicit arms still do) | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
+| `c2c-slice-voldecay` | Frontend/Slice | Slice: a volatile array's decay is not admitted | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
+| `c2c-slice-volobjty-int` | Frontend/Slice | Slice: a volatile integer is not a volatile object of the slice | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
+| `c2c-slice-volobjty-bool` | Frontend/Slice | Slice: a volatile _Bool is a volatile object of the slice | tests/lean/VolFlipTests `vol_bool_objects_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volobjty-ptr` | Frontend/Slice | Slice: a volatile pointer to an object of the slice is a volatile object of the slice | tests/lean/VolFlipTests `vol_ptr_objects_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volrest-global` | Frontend/Slice | Slice: a refused volatile global or designator has no diagnostic of its type without the volatile qualifiers | tests/lean/VolFlipTests `vol_rest_reported` | KILLED (2026-12-22) |
+| `c2c-slice-volrest-local` | Frontend/Slice | Slice: a refused volatile local has no diagnostic of its type without the volatile qualifiers | tests/lean/VolFlipTests `vol_rest_reported` | KILLED (2026-12-22) |
+| `c2c-slice-volrest-init` | Frontend/Slice | Slice: a refused volatile local's initialiser has no diagnostic of its step without the volatile qualifiers | tests/lean/VolFlipTests `vol_rest_reported` | KILLED (2026-12-22) |
+| `c2c-slice-align-unvol` | Frontend/Slice | Slice: checkAlign checks a volatile object as given (any alignment up to 16) | tests/lean/VolFlipTests `vol_align_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volmembers` | Frontend/Slice | Slice: a member access rooted at a global with a volatile part is not refused | tests/lean/VolFlipTests `vol_member_root_refused` | KILLED (2026-12-22) |
+| `c2c-slice-checkobjtyv` | Frontend/Slice | Slice: an object type with a volatile part is checked as an ordinary one | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
+| `c2c-slice-checklocal` | Frontend/Slice | Slice: an automatic object or parameter with a volatile part is checked as an ordinary one | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-22) |
+| `c2c-slice-compinit` | Frontend/Slice | Slice: an initialiser of an automatic object with a volatile part is not refused | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-22) |
+| `c2c-slice-memcpy` | Frontend/Slice | Slice: a __builtin_memcpy operand that is a pointer to a volatile object is admitted | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
+| `c2c-slice-arraydecay` | Frontend/Slice | Slice: a volatile array's decay is checked as an ordinary one | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 
 ## Linkage attributes and inline-only definitions: symbol resolution (semantics first)
 
@@ -3866,7 +3890,12 @@ the flexible-array flag (*The last gaps of type compatibility*):
 `atom-vainexact-atomic`, of the same constructor, with them), and
 `ok_enum_ptr`, `ok_aligned_ptr`, `ok_struct_enum_ptr`,
 `ok_struct_aligned_member_ptr`, `ok_flexible_ptr` and
-`ok_atomic_flexible_ptr` hold by `Linked.CompatTy`.
+`ok_atomic_flexible_ptr` hold by `Linked.CompatTy`. #1378 retargeted
+`va-end-poison` (formerly `va-end-noop`) and `va-end-unlive` to
+`va_end_step` and `va_end_live` (`scripts/mutation_check.py
+va-end-poison va-end-unlive`: 2/2 killed by their named test; the
+*Also rejected by* column, not measured, is whether other tests also
+reject them).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3879,7 +3908,7 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-exc-qual` | C/Varargs | isCharPtr: a pointer to a qualified character type counts (C23) | C/SemTestsVarargs `not_ok_cchar_void` | not measured |
 | `va-exc-align` | C/Varargs | isCharPtr, isVoidPtr: an aligned typedef's alignment counts as a qualifier | C/SemTestsVarargs `ok_aligned_char_void` | not measured |
 | `va-start-frame` | C/Expr | Red.vaStart: steps outside a variadic function | C/SemTestsVarargs `va_start_nonvariadic_no_step` | not measured |
-| `va-end-noop` | C/Expr | Red.vaEnd: the `va_list` stays usable | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
+| `va-end-poison` | C/Expr | Red.vaEnd: the `va_list`'s bytes become indeterminate instead of kept (c17-1378-1) | C/SemTestsVarargs `va_end_step` | not measured |
 | `va-copy-bytes` | C/Expr | Red.vaCopy: `dest` becomes indeterminate instead of a copy | C/SemTestsVarargs `va_copy_same` | not measured |
 | `va-arg-reg-slot` | C/Expr | Red.vaArgReg: a register slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
 | `va-arg-reg-type` | C/Expr | Red.vaArgReg: no type check | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
@@ -3913,7 +3942,7 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-end-started` | C/Expr | Red.vaEnd: a never-started list (two null pointers) may be ended | C/SemTestsVarargs `va_end_null_no_step` | not measured |
 | `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
 | `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
-| `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
+| `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_end_live` | not measured |
 | `va-start-live` | C/Expr | Red.vaStart: the va_list is not recorded as initialised | C/SemTestsVarargs `va_start_sets` | not measured |
 | `va-copy-live` | C/Expr | Red.vaCopy: dest is not recorded as initialised | C/SemTestsVarargs `va_copy_same` | not measured |
 | `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
@@ -5666,6 +5695,36 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `extdef-byval-complete` | C/Step | ExtDefOK: by-value parameters need not be complete | C/SemTestsExtDef `ext_def_incomplete_param` | not measured |
 | `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
 | `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
+
+## Function pointers to types without a prototype (fn-ptr F3e, #1356)
+
+Registered on the PR: `scripts/mutation_check_test.py` checks that each
+hunk applies exactly once. `extcall-exc-always`,
+`extcall-exc-untyped-only`, `unproto-decl-addr-ok` and
+`unproto-callee-unwalked` were run once on the PR
+(`scripts/mutation_check.py -j 4`, without the artifact cache): 4/4 killed by their named tests. The other kills have not been run (the
+merge policy runs mutations weekly on the hosted runner, never on the
+merge path), so for them each "Killed by" entry is the test the mutant
+is meant to fail, not a verified kill.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `unproto-ptr-params` | Frontend/Slice | CType.slice?: a pointer to a function type without a prototype that lists parameter types is a slice type | tests/lean/IntakeTests `unproto_ptr_slice` | not measured |
+| `unproto-ind-fnptr-arg` | Frontend/Slice | unprotoPtrArg: a call without a prototype through a pointer may pass a pointer to a function | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `unproto-ind-any-arg` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass any argument | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `unproto-ind-unbounded` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass more than `maxCallArgs` arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `unproto-ind-params` | Frontend/Slice | unprotoCallOk: a call through a pointer to a type without a prototype is accepted whatever its arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `proto-params-unchecked` | Frontend/Slice | checkProtoParams: a definition's parameter may have another slice type than its function type's | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
+| `proto-params-exempt-all` | Frontend/Slice | checkProtoParams: the declared-side exemption replaced by `true`, so every pair is exempt | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
+| `unproto-call-twin-unchecked` | Frontend/Slice | callTwin?: the arguments' types of a call through a pointer to a function type without a prototype are not checked for twins | tests/lean/IntakeTests `fnptr_twin_unproto_call` | not measured |
+| `unproto-ind-count-msg` | Frontend/Slice | checkUnprotoCall: a call through a pointer refused only for its number of arguments gets the type restriction's message | tests/lean/IntakeTests `unproto_indirect_count_msg` | not measured |
+| `redecl-shape-params` | Frontend/Slice | checkRedeclShape: a definition's parameter may differ from its composite type's in having a prototype | tests/lean/IntakeTests `redecl_shape_checked` | not measured |
+| `redecl-shape-result` | Frontend/Slice | checkRedeclShape: a definition returning a pointer to a function may have other declarations | tests/lean/IntakeTests `redecl_shape_checked` | not measured |
+| `extcall-untyped-knr` | C/Step | ExtCallOK: without a contract type, a call is checked as for the old-style status the first call recorded, not as for an old-style definition | C/SemTestsExtDef `ext_knr_after_proto` | not measured |
+| `unproto-decl-addr-ok` | Frontend/Slice | unprotoDeclAddr: the address of a function the unit only declares without a prototype is admitted (the merge with #1349) | tests/lean/IntakeTests `unproto_decl_addr_checked` | not measured |
+| `unproto-callee-unwalked` | Frontend/Slice | compNode: the callee of a call that is not direct is not walked, so an address it takes is not checked | tests/lean/IntakeTests `unproto_callee_walked` | not measured |
+| `extcall-exc-always` | C/Step | ExtCallOK: a call without a prototype always takes the old-style exceptions, also against an exact prototyped contract | C/SemTestsExtDef `ext_klen_exact_proto_refuses` | not measured |
+| `extcall-exc-untyped-only` | C/Step | ExtCallOK: a call without a prototype takes the old-style exceptions only without a contract type, not for an exact old-style contract | C/SemTestsExtDef `ext_klen_exact_knr_takes` | not measured |
 
 ## Deferred stores and early reads
 

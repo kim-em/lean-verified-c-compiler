@@ -1529,6 +1529,30 @@ if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-n
    && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
   pass "shared: a non-PIE build takes the address of a function a unit of the link defines, checked"
 else fail "shared: non-PIE fa-init.c or fa-cross.o with fa-def.c: $(head -3 "$shd/err")"; fi
+# The address of a function the unit only declares without a prototype
+# (`void ping();`, #1349's declaration) is refused at the intake
+# (Slice.unprotoDeclAddr, slice.function), even linked -fPIE -no-pie with
+# a lean-cc unit that defines it; the direct zero-argument call of the
+# same declaration, linked so with `void ping(void)` and with `void
+# ping()`, runs as gcc's program (-std=gnu17: under C23, gcc's default
+# from GCC 15, `void ping();` would be a prototype).
+printf 'int putchar(int);\nvoid ping();\nvoid (*fp)(void);\nint main(void) { fp = (void (*)(void))ping; fp(); return putchar(10) != 10; }\n' > "$shd/fa-unproto.c"
+printf 'int putchar(int);\nvoid ping();\nint main(void) { ping(); ping(); return putchar(10) != 10; }\n' > "$shd/fa-unproto-call.c"
+printf 'int putchar(int);\nvoid ping(void) { putchar(112); }\n' > "$shd/fa-unproto-def.c"
+printf 'int putchar(int);\nvoid ping() { putchar(113); }\n' > "$shd/fa-unproto-knr.c"
+rm -f "$shd/fa-up"
+if rej1 scc -fPIE -no-pie "$shd/fa-unproto.c" "$shd/fa-unproto-def.c" -o "$shd/fa-up" 2>"$shd/err" && [ ! -e "$shd/fa-up" ] \
+   && has -F -- "$shd/fa-unproto.c:4:" < "$shd/err" && has -F -- "[slice.function]" < "$shd/err"; then
+  pass "shared: the address of a function declared without a prototype is refused at the intake (slice.function), -fPIE -no-pie"
+else fail "shared: -fPIE -no-pie fa-unproto.c: $(head -3 "$shd/err")"; fi
+for d in def knr; do
+  rm -f "$shd/fa-up-gcc" "$shd/fa-up"
+  if gcc -std=gnu17 -w "$shd/fa-unproto-call.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up-gcc" && "$shd/fa-up-gcc" > "$shd/fa-up-gcc.out" \
+     && scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-unproto-call.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up" 2>"$shd/err" \
+     && "$shd/fa-up" > "$shd/fa-up.out" && cmp -s "$shd/fa-up-gcc.out" "$shd/fa-up.out"; then
+    pass "shared: the direct zero-argument call of a function declared without a prototype, defined by fa-unproto-$d.c, runs as gcc's"
+  else fail "shared: fa-unproto-call.c with fa-unproto-$d.c: $(head -3 "$shd/err")"; fi
+done
 rm -f "$shd/fa-np" "$shd/fa-cross.o"
 if scc -fno-pie -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
    && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
@@ -5402,48 +5426,87 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
    && ! has -F -- "[profile.alloca]" < "$e"; then
   pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
-# The keep-outs of c17-167 and of va_end's bytes (docs/C-SEMANTICS.md,
-# Variadic functions; varargs-defs PR 1a) are each pinned at their own
-# builtin's site, not only by the file's slice.expr: va-copy-env.c's
-# va_copy (line 13, beside its va_end on line 14), and va-end-bytes.c's
-# va_end (line 24, beside its va_start on line 23), with no other refusal
-# (its byte copy and member read are admitted: accept/va-list-bytes.c).
-vb_re=": error: the varargs builtins are outside the slice \\[slice\\.expr\\]$"
-for c in "va-copy-env.c|13 14" "va-end-bytes.c|23 24"; do
-  n=${c%%|*}; lines=${c#*|}; e="$out/reject-$n.err"
-  ok=1; for l in $lines; do has -E -- "$n:$l:[0-9]+$vb_re" 2>/dev/null < "$e" || ok=0; done
-  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
-     && [ "$(grep -c ': error: ' "$e")" = 2 ]; then
-    pass "intake: $n is refused at each of its varargs builtins (lines $lines), and for nothing else"
-  else fail "intake: $n: expected slice.expr at lines $lines and no other refusal; $(head -3 "$e" 2>/dev/null)"; fi
+# The keep-out of c17-167 (docs/C-SEMANTICS.md, Variadic functions;
+# varargs-defs PRs 1a and 1b) is pinned at its own site, not only by the
+# file's slice.expr: va-copy-env.c's va_copy (line 14), with no other
+# refusal (its va_end on line 15 is admitted).
+vc_re=": error: va_copy is outside the slice \\[slice\\.expr\\]$"
+for c in "va-copy-env.c|14:$vc_re|1"; do
+  n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; cnt=${rest#*|}
+  e="$out/reject-$n.err"
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null < "$e" \
+     && [ "$(grep -c ': error: ' "$e")" = "$cnt" ]; then
+    pass "intake: $n is refused at its pinned site, and for nothing else"
+  else fail "intake: $n: expected its pinned slice.expr refusal and no other; $(head -3 "$e" 2>/dev/null)"; fi
+done
+# A va_list's cursor state is its 24 bytes (#1378; C/SemTestsVarargs.lean,
+# va_arg_memcpy_copy and va_arg_other_function): GCC's va_arg on a byte
+# copy of a started list, and through a va_list * in another function,
+# reads the first trailing argument, 5, as the model's does, at -O0 and
+# -O2. (lean-cc refuses va_arg, Slice.checkExpr, so only gcc runs these.)
+vs="$out/va-state"; mkdir -p "$vs"
+cat > "$vs/memcpy.c" <<'VAEOF'
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+static int f(int n, ...) {
+  va_list ap, aq;
+  va_start(ap, n);
+  memcpy(aq, ap, sizeof ap);
+  int x = va_arg(aq, int);
+  va_end(ap);
+  return x;
+}
+int main(void) { printf("%d\n", f(1, 5, 7L, -1)); return 0; }
+VAEOF
+cat > "$vs/ptr.c" <<'VAEOF'
+#include <stdarg.h>
+#include <stdio.h>
+static int get(va_list *p) { return va_arg(*p, int); }
+static int f(int n, ...) {
+  va_list ap;
+  va_start(ap, n);
+  int x = get(&ap);
+  va_end(ap);
+  return x;
+}
+int main(void) { printf("%d\n", f(1, 5, 7L, -1)); return 0; }
+VAEOF
+for t in memcpy ptr; do
+  for O in -O0 -O2; do
+    if gcc $O "$vs/$t.c" -o "$vs/$t$O" 2>"$vs/$t$O.err" && vo=$("$vs/$t$O") && [ "$vo" = 5 ]; then
+      pass "intake: va-state: gcc $O's va_arg ($t) reads 5, as the model's (C/SemTestsVarargs)"
+    else fail "intake: va-state: gcc $O's va_arg ($t) does not read 5: $(head -3 "$vs/$t$O.err")"; fi
+  done
 done
 # The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
-# c-2a-iii-0): volatile-bool-compound.c, -incdec.c and -param.c each carry
-# the _Bool refusal and, beside it, the refusal of the volatile lvalue
-# ('*') or parameter ('b') at its own type; their controls,
-# volatile-int-rmw.c and volatile-int-param.c, carry the same subject's
-# refusal at 'volatile int' and none of the three _Bool refusals.
+# c-2a-iii-0): volatile-bool-param.c carries the _Bool refusal and,
+# beside it, the refusal of the volatile parameter ('b'); its control,
+# volatile-int-param.c, carries the parameter's refusal at 'volatile int'
+# and none of the _Bool refusals. Since c-2c a volatile read-modify-write
+# is refused as a form (Slice.ExprNode.volForbidden?, slice.volatile, a
+# completeness limit), before its operands' checks: volatile-bool-compound.c,
+# -incdec.c and their control volatile-int-rmw.c carry that refusal at
+# each update and none of the _Bool refusals.
 vb_cmp="a compound assignment to a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_inc="'\\+\\+' or '--' of a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_par="a _Bool parameter of the function 'f' is outside the slice \\[slice\\.type\\]$"
-vt_tail=", outside the slice .*\\[slice\\.type\\]$"
-for c in "volatile-bool-compound.c|$vb_cmp|'\\*' has type 'volatile _Bool'" \
-         "volatile-bool-incdec.c|$vb_inc|'\\*' has type 'volatile _Bool'" \
-         "volatile-bool-param.c|$vb_par|'b' in 'f' has type 'volatile _Bool'"; do
-  n=${c%%|*}; rest=${c#*|}; re=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
-  if [ -f "$e" ] && has -E -- "$n:5:[0-9]+: error: $re" < "$e" && has -E -- "$n:5:[0-9]+: error: $vt" < "$e"; then
-    pass "intake: $n carries the _Bool refusal and the volatile type's"
-  else fail "intake: $n: expected the _Bool refusal and the volatile type's; $(head -3 "$e" 2>/dev/null)"; fi
-done
-# volatile-int-rmw.c's two lvalues, '*p += 256' and '(*p)++', at columns
-# 27 and 39, each carry the refusal.
-for c in "volatile-int-rmw.c|27 39|'\\*' has type 'volatile int'" "volatile-int-param.c|[0-9]+|'b' in 'f' has type 'volatile int'"; do
-  n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
+vp_tail=", with a volatile part: .*\\[slice\\.volatile\\]$"
+vr_msg="a compound assignment, '\\+\\+' or '--' of a volatile object is outside the slice .*\\[slice\\.volatile\\]$"
+e="$out/reject-volatile-bool-param.c.err"
+if [ -f "$e" ] && has -E -- "volatile-bool-param.c:5:[0-9]+: error: $vb_par" < "$e" \
+   && has -E -- "volatile-bool-param.c:5:[0-9]+: error: 'b' in 'f' has type 'volatile _Bool'$vp_tail" < "$e"; then
+  pass "intake: volatile-bool-param.c carries the _Bool refusal and the volatile parameter's"
+else fail "intake: volatile-bool-param.c: expected the _Bool refusal and the volatile parameter's; $(head -3 "$e" 2>/dev/null)"; fi
+# The columns of each update ('+=' and '++'), and of volatile-int-param.c's 'b'.
+for c in "volatile-bool-compound.c|32|$vr_msg" "volatile-bool-incdec.c|33|$vr_msg" "volatile-int-rmw.c|30 42|$vr_msg" \
+         "volatile-int-param.c|20|'b' in 'f' has type 'volatile int'$vp_tail"; do
+  n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}; e="$out/reject-$n.err"
   ok=1; for col in $cols; do has -E -- "$n:5:$col: error: $vt" 2>/dev/null < "$e" || ok=0; done
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
      && ! has -E -- "$vb_cmp|$vb_inc|$vb_par" < "$e"; then
-    pass "intake: $n is refused for the volatile type, with no _Bool refusal"
-  else fail "intake: $n: expected the volatile type's refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
+    pass "intake: $n is refused for its volatile update or parameter, with no _Bool refusal"
+  else fail "intake: $n: expected the volatile refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
 done
 # extern-incomplete-array.c's three refusals (#1107): the decay of `a`
 # (slice.conv) and its type (slice.type) at the use, and the declaration
@@ -5575,13 +5638,13 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # Calls of variadic functions (issue #687): each refusal is the variadic
 # call's own (Slice.checkVaArgs), at the call, beside whatever else the
 # unit gives. variadic.c's definition is in the slice (varargs-defs PR
-# 1a): it is refused at its va_start, line 9, and not at the definition,
-# line 7. From the loop's run.
+# 1a), and so are its va_start and va_end (PR 1b): it is refused at its
+# va_arg, line 10, and not at the definition, line 7. From the loop's run.
 for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has type 'long double', outside the slice" \
          "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments counted as of class SSE (its float and double ones); the slice passes at most 8, all in registers" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
          "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at most 22" \
-         "variadic:9:slice.expr:the varargs builtins are outside the slice"; do
+         "variadic:10:slice.expr:va_arg is outside the slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
@@ -5589,9 +5652,9 @@ for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has 
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 f="$root/tests/intake/reject/variadic.c"; e="$out/reject-variadic.c.err"
-if [ -f "$e" ] && ! has -F -- "$f:7:" < "$e"; then
-  pass "intake: variadic.c's variadic definition (line 7) is not refused"
-else fail "intake: variadic.c: a refusal at the definition, line 7: $(grep -F -- "$f:7:" "$e" 2>/dev/null | head -3)"; fi
+if [ -f "$e" ] && ! has -F -- "$f:7:" < "$e" && [ "$(grep -c ': error: ' "$e")" = 1 ]; then
+  pass "intake: variadic.c's only refusal is its va_arg's (line 10): its definition, va_start and va_end are not refused"
+else fail "intake: variadic.c: a refusal other than the va_arg's: $(grep -v -F -- "$f:10:" "$e" 2>/dev/null | head -3)"; fi
 # Fixtures with two refusals of one ID, each its own witness (#908's
 # '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
 # function type outside the slice, Slice.checkFunType and the parameter
@@ -5989,17 +6052,29 @@ for t in "long double:compare-long-double" "__int128:compare-int128" "double _Co
        END { exit !ok }' "$e"; then pass "intake: a refused comparison of $ty names its operand type"
   else fail "intake: a refused comparison of $ty: expected its operand type named, got: $(grep -F -- '[slice.expr]' "$e" | head -2)"; fi
 done
-# The string step's refusal is at the declaration (line 8), not at the
+# The initialiser's refusal is at the declaration (line 8), not at the
 # statement before it (line 7): from the loop's run, rejected (status 1,
-# the driver's summary last), each [slice.init] at line 8.
+# the driver's summary last), exactly two [slice.volatile], both at line 8
+# (since c-2c the automatic volatile object and its initialiser,
+# Slice.checkLocal and Slice.compInitStep, one each).
 e="$out/reject-string-init-volatile.c.err"
-if [ -f "$e" ] && grep -E -- '\[slice\.init\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
+if [ -f "$e" ] && grep -E -- '\[slice\.volatile\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
    && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
         { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
-        END { exit !(n > 0 && !bad) }' "$out/s2.err" \
+        END { exit !(n == 2 && !bad) }' "$out/s2.err" \
+   && grep -c -F -- 'automatic volatile objects and volatile parameters' "$out/s2.err" | has -Fx 1 \
+   && grep -c -F -- 'an initialiser of an automatic object of type' "$out/s2.err" | has -Fx 1 \
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
-  pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
-else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+  pass "intake: string-init-volatile.c's two slice.volatile, the object's and its initialiser's, are reported at the declaration's line"
+else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),
+# at the call (line 12): the volatile array itself is in the slice.
+e="$out/reject-memcpy-volatile-dst.c.err"
+if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
+   && has -F -- "memcpy-volatile-dst.c:12:" < "$e" \
+   && has -F -- "a __builtin_memcpy operand that is, or is converted to, a pointer to a volatile object is outside the slice (pointers to volatile objects) [slice.volatile]" < "$e"; then
+  pass "intake: memcpy-volatile-dst.c is refused for its operand alone"
+else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 "$e" 2>/dev/null)"; fi
 # fnptr-qual-call.c's global declaration gives a slice.type of its own;
 # the call `p(1)` (line 9) must give one too, naming the qualified
 # function type (fn-ptr F3a's seventeenth review): since LeanCFrontend

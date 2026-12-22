@@ -930,7 +930,8 @@ structure Contract where
   prototype may then pass an argument of the corresponding signed or
   unsigned type, or a `char *` for a `void *`, with a value both types
   represent (C11 6.5.2.2p6, `ArgExc`), as to a K&R definition of the
-  units. Meaningful only with `type`. -/
+  units. Meaningful only with `type`: without one a call is checked as
+  for an old-style definition (`ExtCallOK`, docs/C-SEMANTICS.md c17-46). -/
   knr : Bool := false
   /-- The units' precondition on a call (`pre std log args V`): given the
   trace of the execution before the call (`log`, as for `allowed`: a

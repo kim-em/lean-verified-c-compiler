@@ -2930,16 +2930,75 @@ theorem va_call_window_fits :
     cases hfr
     revert hor; decide
 
-/-! ### The varargs builtins (interim, varargs-defs PR 1b-i)
+/-! ### The varargs builtins (varargs-defs PR 1b-ii)
 
-Until PR 1b-ii, `vaStart` and `vaEnd` have a flat step, to `.wrong`
-(`FAct.instr` gives them none), and `Bridge.ProgOk.static` excludes them
-(`StaticInst`, `Instr.flatRefused`; `Proof.Select.OkTests.va_not_progOk`). -/
+`va_end` is a flat no-op; `va_start` in an activation of a function that
+is not variadic has no flat result, so it steps to `.wrong`. -/
 
-theorem va_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr)
+theorem vaEnd_noop (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr)
     (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
-    FStep gs FL (.run a (.op (.vaStart p) :: b) t stk m) none .wrong ∧
-      FStep gs FL (.run a (.op (.vaEnd p) :: b) t stk m) none .wrong :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
+    FStep gs FL (.run a (.op (.vaEnd p) :: b) t stk m) none (.run { a with temps := a.temps } b t stk m) :=
+  .instr rfl
+
+theorem vaStart_not_variadic_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr)
+    (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) (hva : a.fn.va = none) :
+    FStep gs FL (.run a (.op (.vaStart p) :: b) t stk m) none .wrong :=
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl (by simp [FAct.instr, hva])
+
+/-- `va_start` in a variadic activation (`vaCallee`: offsets
+`fvaFixed [] = (0, 48, 0)`, frame base `0x1FF60`, register save area at
+offset `0xC0`), with temporary 1 holding `0x9030`, stores the 24
+`va_list` bytes there (`fvaListBytes`): `gp_offset` 0, `fp_offset` 48,
+`overflow_arg_area` the frame base `0x1FF60`, `reg_save_area`
+`0x1FEA0`, little-endian. -/
+def vaStartRun : Option FMem :=
+  (Cfg.FAct.instr FLV0 { vaCallee with temps := vaCallee.temps.set (⟨1⟩ : Temp .ptr) 0x9030 }
+    (fun _ => false) (fun _ => false) mC (.vaStart (.temp ⟨1⟩))).map (·.2)
+
+theorem vaStart_writes :
+    vaStartRun.map (fun m => (List.range 24).map fun i => m (0x9030 + i)) =
+      some ((fvaListBytes 0 48 0x1FF60 0x1FEA0).map some) ∧
+    fvaListBytes 0 48 0x1FF60 0x1FEA0 =
+      [0, 0, 0, 0, 0x30, 0, 0, 0, 0x60, 0xFF, 0x01, 0, 0, 0, 0, 0, 0xA0, 0xFE, 0x01, 0, 0, 0, 0, 0] := by
+  decide
+
+/-- `va_start` at the address in temporary 1, over a memory mapped
+everywhere, with the masks `R` and `W`, in `a`. -/
+def vaStartAt (a : FAct) (x : BitVec 64) (R W : Nat → Bool) : Option FMem :=
+  (Cfg.FAct.instr FLV0 { a with temps := a.temps.set (⟨1⟩ : Temp .ptr) x } R W (fun _ => some 0)
+    (.vaStart (.temp ⟨1⟩))).map (·.2)
+
+/-- **The boundaries of `va_start`'s store**: the 24 bytes ending at
+`2^64` are written, one byte further is undefined (no wrap); a variadic
+activation without a register save area (`vaOff = none`) is undefined;
+and a reserved or unwritable last byte refuses the whole store. -/
+theorem vaStart_bounds :
+    (vaStartAt vaCallee (BitVec.ofNat 64 (2 ^ 64 - 24)) (fun _ => false) (fun _ => false)).isSome = true ∧
+    (vaStartAt vaCallee (BitVec.ofNat 64 (2 ^ 64 - 23)) (fun _ => false) (fun _ => false)).isSome = false ∧
+    (vaStartAt { vaCallee with fl := { vaCallee.fl with vaOff := none } } 0x9030 (fun _ => false) (fun _ => false)).isSome = false ∧
+    (vaStartAt vaCallee 0x9030 (fun j => j == 0x9030 + 23) (fun _ => false)).isSome = false ∧
+    (vaStartAt vaCallee 0x9030 (fun _ => false) (fun j => j == 0x9030 + 23)).isSome = false ∧
+    (vaStartAt vaCallee 0x9030 (fun j => j == 0x9030 + 24) (fun j => j == 0x9030 - 1)).isSome = true := by
+  decide
+
+/-- **An unmapped last byte refuses the store**, with both masks clear:
+the memory maps every address but `0x9030 + 23`. -/
+theorem vaStart_unmapped :
+    ((Cfg.FAct.instr FLV0 { vaCallee with temps := vaCallee.temps.set (⟨1⟩ : Temp .ptr) 0x9030 }
+      (fun _ => false) (fun _ => false) (fun j => if j == 0x9030 + 23 then none else some 0)
+      (.vaStart (.temp ⟨1⟩))).map (·.2)).isSome = false ∧
+    (vaStartAt vaCallee 0x9030 (fun _ => false) (fun _ => false)).isSome = true := by
+  decide
+
+/-- **A named stack parameter moves `overflow_arg_area`**: for seven
+named `int`s (`vaPs 7 0`, offsets `(48, 48, 8)`: six in registers, one
+on the stack, psABI §3.5.7), `va_start` stores `gp_offset` 48 and an
+`overflow_arg_area` 8 past the frame base, `0x1FF68`, not the base. -/
+theorem vaStart_stack_named :
+    fvaFixed (vaPs 7 0) = (48, 48, 8) ∧
+    (vaStartAt { vaCallee with fn := { vaCallee.fn with va := some (fvaFixed (vaPs 7 0)) } } 0x9030
+        (fun _ => false) (fun _ => false)).map (fun m => (List.range 24).map fun i => m (0x9030 + i)) =
+      some ((fvaListBytes 48 48 0x1FF68 0x1FEA0).map some) := by
+  decide
 
 end VerifiedCC.Bridge.FlatTests

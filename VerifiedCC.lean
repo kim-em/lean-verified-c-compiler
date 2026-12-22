@@ -400,6 +400,7 @@ import VerifiedCC.Proof.Lower.StmtAt
 import VerifiedCC.Proof.Lower.StmtAtTests
 import VerifiedCC.Proof.Lower.ClosedAtTests
 import VerifiedCC.Proof.Lower.TotalVolTests
+import VerifiedCC.Proof.Lower.SettingVolTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -593,7 +594,6 @@ import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Emit.LayoutVolTests
 import VerifiedCC.Proof.Emit.QuietInTests
-import VerifiedCC.Proof.Emit.QuietVolDepsTests
 import VerifiedCC.Proof.Lower.VolWholeTests
 import VerifiedCC.Proof.Lower.VolProgressTests
 import VerifiedCC.Proof.Lower.VolCStepTests

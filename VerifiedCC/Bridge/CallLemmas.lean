@@ -92,7 +92,8 @@ theorem live_loc {ca : Cfg.Act} {fa : FAct} (h : ActRel FL ta m ca fa) (hfs : fa
     · omega
     · rw [hsz]; omega
   · subst hR
-    obtain ⟨r, blkR, -, hfv, hr, hR, -, -, hRs, hRt, -⟩ := h.va vf hvf
+    obtain ⟨r, blkR, -, hfv', hr, hR, -, -, hRs, hRt, -⟩ := h.va vf hvf
+    have hfv : fa.fn.va.isSome = true := by rw [hfv']; rfl
     rw [hblk] at hR; cases hR
     rw [hx] at hRt; cases hRt
     obtain ⟨r', hr', -, h1, h2, -⟩ := hwf.va hfv
@@ -106,7 +107,7 @@ theorem live_loc {ca : Cfg.Act} {fa : FAct} (h : ActRel FL ta m ca fa) (hfs : fa
     obtain ⟨r, -, blkO, -, -, -, -, -, -, -, hO, -, -, hOs, hOt, -⟩ := h.va vf hvf
     rw [hblk] at hO; cases hO
     rw [hx] at hOt; cases hOt
-    exact .inr ⟨vf, hvf, rfl, rfl, hOs⟩
+    exact .inr ⟨vf, hvf, rfl, rfl, hOs.2⟩
 
 /-! ### The stack -/
 
