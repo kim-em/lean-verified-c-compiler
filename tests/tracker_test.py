@@ -896,11 +896,11 @@ check("classify: a function pointer refused for a qualifier or an array of array
               "holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice") == ["fn-ptr", "functions"]
       and ca_("slice.type", "the lvalue conversion has type 'pointer to a function type', a pointer to a function "
               "type: " + _unp) == ["functions"])
-check("classify: va_arg, va_copy and the va_start/va_end restrictions are varargs-defs",
+check("classify: va_arg, va_copy and the va_start/va_end placement and operand limits are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "va_copy is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "a va_start or va_end other than as an expression statement of its own is outside the slice", rules) == "varargs-defs"
-      and gen.classify("slice.expr", "the va_list object '…', which va_start or va_end names, is used other than by va_start, va_end or as an argument for a va_list parameter, outside the slice", rules) == "varargs-defs")
+      and gen.classify("slice.expr", "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice", rules) == "varargs-defs")
 # A definition outside the ABI relation's domain (slice.abi,
 # Slice.checkCovered) is abi-domain. varargs-defs PR 1a admits variadic
 # definitions and drops the "is variadic" rule: a slice.abi refusal whose

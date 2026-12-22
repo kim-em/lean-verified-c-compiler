@@ -3,7 +3,7 @@
    (Slice.checkVaUses, slice.expr; the va_list parameter is also
    slice.abi). A defined C17 execution would
    need va_end paired with va_start or va_copy in the same function
-   (7.16p3, 7.16.1.3p2); va-end-bytes.c has that form (original work,
+   (7.16p3, 7.16.1.3p2); accept/va-end-bytes.c has that form (original work,
    Apache-2.0; decision 72).
    expect: slice.expr */
 #include <stdarg.h>

@@ -366,9 +366,11 @@ theorem load_slot_direct : (selInstr [] none (.load (ti 0) (.slot 3) 4 .plain) 0
 
 /-! ### The varargs builtins (varargs PR 1b-ii)
 
-`va_start` is selected from the function's variadic offsets (here 16
-bytes of general registers and 64 bytes of SSE registers already used,
-and named stack arguments ending 32 bytes into the incoming area): two
+`va_start` is selected from the function's variadic offsets (a
+synthetic triple, `gp_offset` 16, two INTEGER registers' worth of the
+48-byte general area used; `fp_offset` 64, the first 16 bytes of the
+SSE area used; and named stack arguments ending 32 bytes into the
+incoming area; no single call need give all three): two
 32-bit stores of the offsets, then the overflow-area and
 register-save-area addresses, each made by a `lea` from its base into a
 scratch register and stored with 64 bits. In a function that is not

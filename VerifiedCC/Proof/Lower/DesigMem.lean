@@ -334,7 +334,7 @@ theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKe
   | litBFIndet _ _ _ _ _ _ _ hw => exact bfWrite hw
   | litZeroBF _ _ _ _ _ hw => exact bfWrite hw
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl))
-  | vaEnd => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl))
+  | vaEnd => exact (commit _ _ _).trans (of_blocks rfl)
   | vaCopy _ hg => exact (vaListGet hg).trans ((commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl)))
   | vaArgReg _ _ hg _ _ hl => exact (vaListGet hg).trans ((commitAdd _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ _ hl => exact (vaListGet hg).trans ((commit _ _ _).trans ((load hl).trans (setAt _ _ _ _)))

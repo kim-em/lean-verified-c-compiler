@@ -1055,9 +1055,10 @@ def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed
 Calls, the lifetime instructions, the terminators (SSA.md 6.2), the
 volatile accesses and the varargs builtins: a fixed lowering per
 signature, parametric in the expression tiler, which lowers their
-operand expressions. Their soundness is a simulation-step lemma each (a
-call suspends the frame, a terminator transfers control, a volatile
-access is a labelled step; none is a straight-line `Mx.execs` run):
+operand expressions. The soundness of the calls, terminators and
+volatile accesses is a simulation-step lemma each (a call suspends the
+frame, a terminator transfers control, a volatile access is a labelled
+step; none of these is a straight-line `Mx.execs` run):
 `item_call` (`Proof/Select/Calls.lean`), `item_jump`, `item_branch`,
 `item_ret`, `item_trap` (`Proof/Select/Terms.lean`), `item_vol`
 (`Proof/Select/Vol.lean`), and the erasure of `alloc`, `free` and

@@ -5247,27 +5247,58 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
    && ! has -F -- "[profile.alloca]" < "$e"; then
   pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
-# The keep-outs of c17-167 and of va_end's bytes (docs/C-SEMANTICS.md,
-# Variadic functions; varargs-defs PRs 1a and 1b) are each pinned at
-# their own site, not only by the file's slice.expr: va-copy-env.c's
-# va_copy (line 14: va_copy, and the use there of the list its va_end
-# on line 15 names), and va-end-bytes.c's byte copy of the ended list
-# (line 28; its va_start and va_end on lines 25 and 26 are admitted),
-# with no other refusal.
+# The keep-out of c17-167 (docs/C-SEMANTICS.md, Variadic functions;
+# varargs-defs PRs 1a and 1b) is pinned at its own site, not only by the
+# file's slice.expr: va-copy-env.c's va_copy (line 14), with no other
+# refusal (its va_end on line 15 is admitted).
 vc_re=": error: va_copy is outside the slice \\[slice\\.expr\\]$"
-vu_re=": error: the va_list object '[^']*', which va_start or va_end names, is used other than by va_start, va_end or as an argument for a va_list parameter, outside the slice \\[slice\\.expr\\]$"
-for c in "va-copy-env.c|14:$vc_re|14:$vu_re|2" "va-end-bytes.c|28:$vu_re||1"; do
-  n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; rest=${rest#*|}; r2=${rest%%|*}; cnt=${rest#*|}
+for c in "va-copy-env.c|14:$vc_re|1"; do
+  n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; cnt=${rest#*|}
   e="$out/reject-$n.err"
-  ok=1
-  for r in "$r1" "$r2"; do
-    [ -z "$r" ] && continue
-    has -E -- "$n:${r%%:*}:[0-9]+${r#*:}" 2>/dev/null < "$e" || ok=0
-  done
-  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null < "$e" \
      && [ "$(grep -c ': error: ' "$e")" = "$cnt" ]; then
     pass "intake: $n is refused at its pinned site, and for nothing else"
-  else fail "intake: $n: expected its pinned slice.expr refusals and no other; $(head -3 "$e" 2>/dev/null)"; fi
+  else fail "intake: $n: expected its pinned slice.expr refusal and no other; $(head -3 "$e" 2>/dev/null)"; fi
+done
+# A va_list's state is its 24 bytes (#1378; C/SemTestsVarargs.lean,
+# va_arg_memcpy_copy and va_arg_other_function): GCC's va_arg on a byte
+# copy of a started list, and through a va_list * in another function,
+# reads the first trailing argument, 5, as the model's does, at -O0 and
+# -O2. (lean-cc refuses va_arg, Slice.checkExpr, so only gcc runs these.)
+vs="$out/va-state"; mkdir -p "$vs"
+cat > "$vs/memcpy.c" <<'VAEOF'
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+static int f(int n, ...) {
+  va_list ap, aq;
+  va_start(ap, n);
+  memcpy(aq, ap, sizeof ap);
+  int x = va_arg(aq, int);
+  va_end(ap);
+  return x;
+}
+int main(void) { printf("%d\n", f(1, 5, 7L, -1)); return 0; }
+VAEOF
+cat > "$vs/ptr.c" <<'VAEOF'
+#include <stdarg.h>
+#include <stdio.h>
+static int get(va_list *p) { return va_arg(*p, int); }
+static int f(int n, ...) {
+  va_list ap;
+  va_start(ap, n);
+  int x = get(&ap);
+  va_end(ap);
+  return x;
+}
+int main(void) { printf("%d\n", f(1, 5, 7L, -1)); return 0; }
+VAEOF
+for t in memcpy ptr; do
+  for O in -O0 -O2; do
+    if gcc $O "$vs/$t.c" -o "$vs/$t$O" 2>"$vs/$t$O.err" && [ "$("$vs/$t$O")" = 5 ]; then
+      pass "intake: va-state: gcc $O's va_arg ($t) reads 5, as the model's (C/SemTestsVarargs)"
+    else fail "intake: va-state: gcc $O's va_arg ($t) does not read 5: $(head -3 "$vs/$t$O.err")"; fi
+  done
 done
 # The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
 # c-2a-iii-0): volatile-bool-compound.c, -incdec.c and -param.c each carry
@@ -5440,9 +5471,9 @@ for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has 
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 f="$root/tests/intake/reject/variadic.c"; e="$out/reject-variadic.c.err"
-if [ -f "$e" ] && ! has -F -- "$f:7:" < "$e"; then
-  pass "intake: variadic.c's variadic definition (line 7) is not refused"
-else fail "intake: variadic.c: a refusal at the definition, line 7: $(grep -F -- "$f:7:" "$e" 2>/dev/null | head -3)"; fi
+if [ -f "$e" ] && ! has -F -- "$f:7:" < "$e" && [ "$(grep -c ': error: ' "$e")" = 1 ]; then
+  pass "intake: variadic.c's only refusal is its va_arg's (line 10): its definition, va_start and va_end are not refused"
+else fail "intake: variadic.c: a refusal other than the va_arg's: $(grep -v -F -- "$f:10:" "$e" 2>/dev/null | head -3)"; fi
 # Fixtures with two refusals of one ID, each its own witness (#908's
 # '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
 # variadic function type, Slice.checkFunType and the parameter object's

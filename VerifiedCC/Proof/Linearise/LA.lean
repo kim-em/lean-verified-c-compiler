@@ -174,7 +174,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | armw _ _ hL _ hS => exact (load hL).trans (store hS)
   | afence => exact refl _
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
-  | vaEnd => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
+  | vaEnd => exact (commit _ _ _).trans (ofEq rfl rfl)
   | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
   | intToPtr => exact ofEq rfl rfl
   | ptrTruth => exact refl _

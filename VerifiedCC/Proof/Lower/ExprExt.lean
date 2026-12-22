@@ -190,7 +190,7 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     rw [setLive_withExt, setAt_withExt, commit_ext]
     exact .vaStart h1 h2 (h3.ext d) h4 h5 h6
   | vaEnd h1 h2 h3 h4 h5 =>
-    rw [setLive_withExt, setAt_withExt, commit_ext]
+    rw [setLive_withExt, commit_ext]
     refine .vaEnd h1 (h2.ext d) h3 h4 ?_
     rcases h5 with h5 | ⟨m₁, gp, ovf, reg, hg, hs⟩
     · exact .inl h5

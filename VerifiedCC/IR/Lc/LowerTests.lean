@@ -2394,14 +2394,22 @@ def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × Li
 
 The lowering emits a `vaStart` and a `vaEnd` through the pointer `ap`
 decays to (`Red.vaStart`, `Red.vaEnd`), in order (`bodyTagsAny`,
-`Lower.unit`), and the source predicates admit them on an automatic
-`va_list` object (`Slice.checkVaUses`). -/
+`Lower.unit`), and the source predicates admit them in an expression
+statement of their own on an automatic `va_list` object
+(`Slice.checkVaUses`); the object is otherwise used as any object is. -/
+
+/-- The source lowers through the checked entry point (`lower`), with
+neither a rejection nor an internal error. -/
+def vaLowers (src : String) : Bool :=
+  match lowerSrc src with
+  | .ok _ => true
+  | .error _ => false
 
 def vaSrc : String :=
   "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return n; }"
 
 #guard (bodyTagsAny vaSrc "f").filter (fun (t : String) => t == "vaStart" || t == "vaEnd") = ["vaStart", "vaEnd"]
-#guard rejections vaSrc = []
+#guard vaLowers vaSrc
 
 /-- The diagnostics' messages, for pinning which `Slice.checkVaUses` check refuses. -/
 def rejectionMsgs (src : String) : List String :=
@@ -2412,34 +2420,47 @@ def rejectionMsgs (src : String) : List String :=
     | _ => []
 
 def vaPre : String :=
-  "int vprintf(const char*, __builtin_va_list); "
+  "int vprintf(const char*, __builtin_va_list); void *echo(__builtin_va_list); "
 
-/-- `Slice.checkVaUses`'s message for an object named by `va_start` or `va_end` used otherwise. -/
-def vaUseMsg (x : String) : String :=
-  s!"the va_list object '{x}', which va_start or va_end names, is used other than by va_start, va_end or as an argument for a va_list parameter, outside the slice"
+/-- `Slice.checkVaUses`'s placement message. -/
+def vaPlaceMsg : String :=
+  "a va_start or va_end other than as an expression statement of its own is outside the slice"
 
--- Forwarding the list to a `va_list` parameter is admitted (Quake's shape).
-#guard rejections (vaPre ++ "int f(char *fmt, ...) { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); return 0; }") = []
--- A return of `ap`, or of a pointer derived from it, is refused.
-#guard rejectionMsgs (vaPre ++ "void *f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return ap; }") = [vaUseMsg "ap"]
-#guard rejectionMsgs (vaPre ++ "void *f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return ap + 0; }") = [vaUseMsg "ap"]
-#guard rejectionMsgs (vaPre ++ "void *f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return &ap[0]; }") = [vaUseMsg "ap"]
--- `sizeof ap` is admitted: its operand is not evaluated (C17 6.5.3.4p2) and
--- the frontend folds it to the constant 24, so no byte of `ap` is read.
-#guard rejections (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int k = sizeof ap; __builtin_va_end(ap); return k; }") = []
--- `va_start` on a `va_list` local of a nested block is admitted, also in a loop body.
-#guard rejections (vaPre ++ "int f(char *fmt, ...) { { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } return 0; }") = []
-#guard rejections (vaPre ++ "int f(char *fmt, ...) { for (int i = 0; i < 2; i++) { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } return 0; }") = []
--- Its use after the block's scope ends can only go through a pointer the
--- block saved, and saving one is refused, before or after `va_start`.
-#guard rejectionMsgs (vaPre ++ "int f(char *fmt, ...) { void *p; { __builtin_va_list ap; __builtin_va_start(ap, fmt); p = ap; } vprintf(fmt, p); return 0; }") = [vaUseMsg "ap"]
-#guard rejectionMsgs (vaPre ++ "int f(char *fmt, ...) { void *p; { __builtin_va_list ap; p = ap; __builtin_va_start(ap, fmt); __builtin_va_end(ap); } return p != 0; }") = [vaUseMsg "ap"]
--- A sibling block's unrelated `ap` is not restricted.
-#guard rejections (vaPre ++ "int f(char *fmt, ...) { { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } { int ap = 3; return ap; } }") = []
--- Passing `ap` for a trailing argument of a variadic function, a comma
--- operand, and a static object are refused.
-#guard rejectionMsgs (vaPre ++ "int g(int, ...); int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); g(1, ap); __builtin_va_end(ap); return n; }") = [vaUseMsg "ap"]
-#guard (rejections (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n), n++; __builtin_va_end(ap); return n; }")).contains "slice.expr"
-#guard (rejections (vaPre ++ "int f(int n, ...) { static __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return 0; }")).contains "slice.expr"
+/-- `Slice.checkVaUses`'s operand message. -/
+def vaOperandMsg : String :=
+  "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice"
+
+-- Forwarding the list to a `va_list` parameter is admitted (Quake's shape),
+-- and so is a read through a foreign function's alias of it after
+-- `va_end`: `va_end` keeps the bytes (docs/C-SEMANTICS.md, c17-1378-1).
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); return 0; }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); void *alias = echo(ap); __builtin_va_end(ap); void *saved; __builtin_memcpy(&saved, (unsigned char *)alias + 16, sizeof saved); return saved != 0; }")
+-- The object is used as any object is: returned, copied, read, saved for
+-- use after its block, passed for a variadic argument.
+#guard vaLowers (vaPre ++ "void *f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return ap; }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_list c; __builtin_memcpy(c, ap, sizeof ap); __builtin_va_end(ap); return c[0].gp_offset; }")
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { void *p; { __builtin_va_list ap; __builtin_va_start(ap, fmt); p = ap; } return p != 0; }")
+#guard vaLowers (vaPre ++ "int g(int, ...); int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); g(1, ap); __builtin_va_end(ap); return n; }")
+-- `sizeof ap` is the constant 24 (C17 6.5.3.4p2: not evaluated).
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int k = sizeof ap; __builtin_va_end(ap); return k; }")
+#guard (bodyTagsAny (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int k = sizeof ap; __builtin_va_end(ap); return k; }") "f").filter
+  (fun (t : String) => t == "load") = []
+-- A `va_list` local of a nested block or a loop body, and a `va_start` in a
+-- `for` initialiser (an expression statement once desugared).
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } return 0; }")
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { for (int i = 0; i < 2; i++) { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } return 0; }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; for (__builtin_va_start(ap, n); n; n--) ; __builtin_va_end(ap); return n; }")
+-- Placement: an operand (comma, cast to `void`), a `for` step, or inside a
+-- statement expression, is refused, with the placement message.
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n), n++; __builtin_va_end(ap); return n; }") = [vaPlaceMsg]
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; (void)__builtin_va_start(ap, n); __builtin_va_end(ap); return n; }") = [vaPlaceMsg]
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); for (; n; __builtin_va_end(ap)) n = 0; return n; }") = [vaPlaceMsg]
+#guard (rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; ({ for (; n; __builtin_va_start(ap, n)) n = 0; ; }); __builtin_va_end(ap); return n; }")).contains vaPlaceMsg
+#guard (rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); ({ __builtin_va_end(ap); ; }); return n; }")).contains vaPlaceMsg
+-- Operand: a static, `const` or member `va_list`, with the operand message
+-- at both builtins.
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { static __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return 0; }") = [vaOperandMsg, vaOperandMsg]
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { const __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return 0; }") = [vaOperandMsg, vaOperandMsg]
+#guard rejectionMsgs (vaPre ++ "struct s { __builtin_va_list ap; }; int f(int n, ...) { struct s x; __builtin_va_start(x.ap, n); __builtin_va_end(x.ap); return n; }") = [vaOperandMsg, vaOperandMsg]
 
 end VerifiedCC.IR.Lc.LowerTests

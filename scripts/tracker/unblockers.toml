@@ -85,7 +85,7 @@ issues = [692, 1036]
 
 [[unblocker]]
 id = "varargs-defs"
-title = "Variadic function definitions (va_arg, va_copy, va_list uses)"
+title = "Variadic function definitions (va_arg, va_copy)"
 order = 20
 plan = "milestones"
 milestone = "4 (varargs)"

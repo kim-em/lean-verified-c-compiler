@@ -384,13 +384,13 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       InstrStep X ρ (.vaStart p) m ρ (((m.commit q true).setAt b off (C.vaListBytes vf)).setLive b off true)
   /-- `va_end` (`C.Red.vaEnd`): the structure at `p`, a live writable
   object, started and not ended since (`Mem.vaLive`) or with bytes that
-  read as a started `va_list` (`VaListGet`, `VaStarted`), gets
-  indeterminate bytes and loses its mark. -/
+  read as a started `va_list` (`VaListGet`, `VaStarted`), keeps its
+  bytes and loses its mark. -/
   | vaEnd {p m q b off blk} : p.eval X ρ = some (.ptr q) →
       m.Resolve (m.norm q) C.vaListSize 8 b off → m.blocks b = some blk → blk.WritableBytes off C.vaListSize →
       (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, C.VaListGet m q b off m₁ gp ovf reg ∧ C.VaStarted ovf reg) →
       InstrStep X ρ (.vaEnd p) m ρ
-        (((m.commit q true).setAt b off (List.replicate C.vaListSize .undef)).setLive b off false)
+        ((m.commit q true).setLive b off false)
 
 /-- A value of IR type `t` that `C.VolAbi` may give an event value: an
 integer, a floating value of the type's format, or a pointer whose

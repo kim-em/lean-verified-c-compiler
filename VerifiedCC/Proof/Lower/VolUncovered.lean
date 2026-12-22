@@ -9,8 +9,10 @@ import VerifiedCC.Proof.Lower.VolTyped
 
 Volatile part (c), c-2a-iii-2 (coordinator ruling Q3; issue #1225):
 c-2a-ii's `OrdAccess`, and so `VolAccAt`, does not cover bit-field
-accesses (`C.BFTouch`, `C.RedUB.volBitField`), `va_list` accesses
-(`C.vaAccessed`, `C.RedUB.volVa`) and the stores of a compound literal
+accesses (`C.BFTouch`, `C.RedUB.volBitField`), the `va_list` accesses of
+`va_arg`, `va_copy` and `va_end` (`C.vaAccessed`, `C.RedUB.volVa`;
+`va_start`'s store is covered since varargs-defs PR 1b-ii,
+`OrdAccess.va`, and `va_end` writes no byte) and the stores of a compound literal
 (`C.Red.litStore`, `litStoreBF`). They stay refused at `vol := true`:
 `Typed` types no bit-field member, compound literal, `va_arg` or
 `va_copy` node at any flag (`typed_not_uncovered`,

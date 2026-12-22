@@ -27,7 +27,7 @@ placement's address is too.
 (`C.vaListBytes`) and the flat ones (`Cfg.fvaListBytes`) are related
 (`vaListBytes_rel`) through what the activation relation gives of the
 variadic frame (`VaTgts`, from `VaAt`). `va_end` leaves the flat memory
-unchanged; the source's indeterminate bytes refine it (`MemInv.vaEnd`).
+unchanged, as the source keeps the bytes and clears only the mark (`MemInv.vaEnd`).
 
 Owner: lane C.
 -/
@@ -805,7 +805,7 @@ theorem MemInv.va_write (hI : MemInv ta m f) {b : BlockId} {blk : Block} {a off 
   obtain ⟨x, hx, -⟩ := hI.contents b blk a (off + i) hb hal ho hta (by omega)
   rw [← Nat.add_assoc] at hx; rw [hx]; rfl
 
-/-- The source memory after a `va_list` write (`va_start`'s, `va_end`'s):
+/-- The source memory after `va_start`'s `va_list` write:
 the commit, the bytes, the mark. -/
 theorem vaSet_eq {q : Ptr} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (off : Nat)
     (bs : List AByte) (x : Bool) :
@@ -814,7 +814,7 @@ theorem vaSet_eq {q : Ptr} {b : BlockId} {blk : Block} (hb : m.blocks b = some b
   have hbc : (m.commit q true).blocks b = some blk := by simpa using hb
   unfold Mem.setAt; rw [hbc]
 
-/-- **`va_start`'s and `va_end`'s memory.** Writing bytes related to the
+/-- **`va_start`'s memory.** Writing bytes related to the
 flat ones to a `va_list` structure of a live object, and marking it,
 keeps the invariant. -/
 theorem MemInv.vaSet (hI : MemInv ta m f) {q : Ptr} {b : BlockId} {blk : Block} {a off : Nat}
@@ -838,24 +838,14 @@ theorem MemInv.vaSet (hI : MemInv ta m f) {q : Ptr} {b : BlockId} {blk : Block} 
     (hlec.trans hu).trans (MemExt.ofBlocks rfl),
     ((Keeps.ofBlocks (by simp)).trans (Keeps.setBytes hbc off bs)).trans (Keeps.ofBlocks rfl)⟩
 
-/-- `va_end`'s memory: indeterminate bytes in the source, the flat memory
-unchanged. -/
-theorem MemInv.vaEnd (hI : MemInv ta m f) {q : Ptr} {b : BlockId} {blk : Block} {a off : Nat}
-    (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true) (hta : ta b = some a)
-    (hoff : off + C.vaListSize ≤ blk.size) :
-    MemInv ta (((m.commit q true).setAt b off (List.replicate C.vaListSize .undef)).setLive b off false) f ∧
-      MemExt ta ta m (((m.commit q true).setAt b off (List.replicate C.vaListSize .undef)).setLive b off false) ∧
-      Keeps m (((m.commit q true).setAt b off (List.replicate C.vaListSize .undef)).setLive b off false) := by
-  obtain ⟨ws, hread⟩ := hI.read_some hb hal ho hta hoff
-  obtain ⟨hl, hall⟩ := readBytes_spec hread
-  refine hI.vaSet hb hal ho hta (by simpa using hl) (by simpa using hoff) (fun i hi => by simp [ByteRel]) false
-    fun j => ?_
-  split
-  · rename_i hj
-    have := hall (j - (a + off)) (by omega)
-    rw [show a + off + (j - (a + off)) = j by omega] at this
-    rw [this, List.getElem?_eq_getElem]
-  · rfl
+/-- `va_end`'s memory: the mark cleared in the source, the bytes kept,
+and the flat memory unchanged. -/
+theorem MemInv.vaEnd (hI : MemInv ta m f) (q : Ptr) (b : BlockId) (off : Nat) :
+    MemInv ta ((m.commit q true).setLive b off false) f ∧
+      MemExt ta ta m ((m.commit q true).setLive b off false) ∧
+      Keeps m ((m.commit q true).setLive b off false) :=
+  ⟨(hI.commit q true).setLive b off false, MemExt.ofBlocks (by simp [Mem.setLive]),
+    Keeps.ofBlocks (by simp [Mem.setLive])⟩
 
 /-- What `va_start` reads of a variadic activation (`VaAt`): the
 function's variadic offsets are the frame's, and the two areas'
@@ -1261,12 +1251,11 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       ofNat_toNat hlt, Cfg.storeBytes, hl24, touches_or, hR', hvt, hW', Bool.or_false,
       Bool.false_eq_true, ↓reduceIte, hw, h64]
     rfl
-  -- `va_end`: indeterminate bytes in the source, nothing in the flat memory.
+  -- `va_end`: the mark cleared in the source, nothing in the flat memory.
   | @vaEnd p _ q b off blk hp hres hb hwr hlive =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
-    obtain ⟨a₀, hal, ho, hta, hoff, rfl⟩ := hI.va_loc htt hres hb
-    obtain ⟨hI', hext, hk⟩ := hI.vaEnd (q := q) hb hal ho hta hoff
+    obtain ⟨hI', hext, hk⟩ := hI.vaEnd q b off
     exact ⟨ρ, _, a.temps, f, rfl, .vaEnd hp hres hb hwr hlive, hI', hext, hk, hρ.ext hext⟩
 
 /-! ### Volatile accesses (volatile part (c)) -/
