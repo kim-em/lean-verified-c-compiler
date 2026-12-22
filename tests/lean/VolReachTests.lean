@@ -14,20 +14,25 @@ from any startup memory, and that at any state with the invariant whose
 redex is the read of `v`, the read is in `v`'s block (`rRead_block`).
 This module discharges both hypotheses:
 
-- **A startup memory exists** (`initMem_exists`): `Main.startMem_spec`
+- **A startup memory exists** (`initMem_exists`):
+  `VerifiedCC.Main.StartBuild.startMem_spec` (from `Main.StartMem`)
   at the unit's facts (`blockFacts`, from `rUnit_wf`) and at a concrete
-  layout, `v` at 16 and `f` at 32 (`FL`, `addrFacts`).
+  layout, `v` at 16 and `f` at 32 (`FL`, `addrFacts`). Its
+  initialisers are defined (`startupOK`), so it is an initial state of
+  the open semantics (`openInit_exists`).
 - **The read is reached** (`reach`): from any startup memory, in the
   most general environment, the call in of `f` (`Step.callIn`) runs
   through the volatile store of 3 (`Step.vol`, `VolStep.store`) to the
   state whose redex is the read of `v`, with the trace of the call in
-  and the store at `v`'s address (`trR`).
+  and the store at `v`'s address (`trR`). The read then steps
+  (`VolStep.load`), reading 3 with the 32-bit read event at that address
+  (`reach_load`).
 - There the lowering's invariant holds (`invAt_init`, `InvAt.star`),
   so `rRead_block` applies (`read_reached`), and with the existence of a
   startup memory and `rUnit_refines` the instance needs no hypothesis
   (`read_reached_closed`).
 
-It imports `Main` (for `startMem_spec`), so it is a test module, not
+It imports `Main.StartMem` (for `startMem_spec`), so it is a test module, not
 part of `VerifiedCC`.
 -/
 
@@ -107,7 +112,6 @@ theorem addrFacts : AddrFacts S FL f₀ where
     intro b b' s s' a a' hne hs hs' ha ha'
     rw [statics] at hs hs'
     have h0 : stSize S 0 = 4 := by rw [stSize_sym (s := sv) (by rw [syms]; rfl), symSize_v]
-    have h1 : stSize S 1 = 1 := by rw [stSize_sym (s := sf) (by rw [syms]; rfl), symSize_f]
     match b, b', hs, hs' with
     | 0, 0, _, _ => exact absurd rfl hne
     | 1, 1, _, _ => exact absurd rfl hne
@@ -120,6 +124,26 @@ theorem addrFacts : AddrFacts S FL f₀ where
 /-- **A startup memory of the unit exists** (`startMem_spec`). -/
 theorem initMem_exists : ∃ m₀, C.InitMem S m₀ :=
   ⟨_, (startMem_spec blockFacts addrFacts).1⟩
+
+/-- The unit's static initialisers are defined in every memory
+(`C.StartupOK`): its one object, `v`, has no initialiser. -/
+theorem startupOK (m : C.Mem) : C.StartupOK S m := by
+  have h : ∀ s ∈ S.syms, ∀ d ∈ S.objDefs s, d.2.init = none := by
+    intro s hs d hd
+    rw [syms] at hs
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+    rcases hs with rfl | rfl
+    · rw [oDv] at hd; simp only [List.mem_singleton] at hd; subst hd; rfl
+    · rw [oDf] at hd; cases hd
+  refine ⟨fun s hs d hd i hi => ?_, fun s hs d hd i hi => ?_⟩ <;> rw [h s hs d hd] at hi <;> cases hi
+
+/-- **The startup memory is an initial state of the open semantics**
+(`C.openInit`, not its undefined case): the unit links, and the
+memory of `initMem_exists` is a startup memory whose initialisers are
+defined. -/
+theorem openInit_exists : ∃ m₀, C.InitMem S m₀ ∧ C.openInit S (.wait [] m₀, []) :=
+  ⟨_, (startMem_spec blockFacts addrFacts).1,
+    rUnit_wf, rfl, _, (startMem_spec blockFacts addrFacts).1, .inl ⟨startupOK _, rfl⟩⟩
 
 /-! ### The run to the read -/
 
@@ -182,11 +206,28 @@ theorem st {log : List C.Event} {s s' : C.State} {l : Option C.Event} (h : C.Ste
 `fa`, then the volatile store of 3 (32 bits) at `v`'s address `a₀`. -/
 abbrev trR (fa a₀ : Nat) : List C.Event := [.callIn fa [] [] 0 0, .vol true a₀ (.mk 32 (BitVec.ofInt 32 3))]
 
-/-- **From any startup memory, the environment's call of `f` reaches the
-read of `v`**, through the volatile store of 3 at `v`'s address. -/
-theorem reach {m₀ : C.Mem} (hm : C.InitMem S m₀) :
+/-- An integer byte list exposes nothing. -/
+theorem exposeFrags_ints (m : C.Mem) : ∀ ws : List (BitVec 8), C.Mem.ExposeFrags m (ws.map .int) m
+  | [] => .nil
+  | _ :: ws => .other (fun _ _ h => by cases h) (exposeFrags_ints m ws)
+
+/-- An integer byte list reads as its bytes. -/
+theorem intBytes_ints (m : C.Mem) : ∀ ws : List (BitVec 8), C.Mem.intBytes m (ws.map .int) = some ws
+  | [] => rfl
+  | w :: ws => by
+    have := intBytes_ints m ws
+    simp only [C.Mem.intBytes, List.map_cons, List.mapM_cons, C.Mem.intByte] at this ⊢
+    rw [this]; rfl
+
+theorem dec3 : C.intOfBytes true (C.bytesOfInt 4 3) = 3 := by decide
+
+/-- The run to the read and, from there, the read's step: the volatile
+load of `v` reads 3, with the 32-bit read event at `v`'s address. -/
+theorem reach_step {m₀ : C.Mem} (hm : C.InitMem S m₀) :
     ∃ fa a₀ log m, (∃ blk, m₀.blocks 0 = some blk ∧ blk.addr = some a₀) ∧
-      Star (C.openLTS S C.EnvSpec.any) (.wait [] m₀, []) (trR fa a₀) (.expr readR .ret kR aF [] m, log) := by
+      Star (C.openLTS S C.EnvSpec.any) (.wait [] m₀, []) (trR fa a₀) (.expr readR .ret kR aF [] m, log) ∧
+      ∃ fp, C.Step S C.EnvSpec.any log (.expr readR .ret kR aF [] m)
+        (some (.vol false a₀ (.mk 32 (BitVec.ofInt 32 3)))) (.expr (.val (.int 3) fp) .ret kR aF [] m) := by
   obtain ⟨blk₁, hb₁, hi₁, hal₁, -, -⟩ := hm.blocks 1 sf sf_get
   obtain ⟨hsh₁, fa, hfa⟩ := shared_of hm sf_get rfl hb₁
   have hk₁ : blk₁.kind = .function (some 0) "f" := by
@@ -277,8 +318,45 @@ theorem reach {m₀ : C.Mem} (hm : C.InitMem S m₀) :
   have h13 : ∀ log, C.Step S E log (.expr (.op (.conv .lvalue gv false false []) iT [.src gv]) .ret kR aF [] m₁) none
       (.expr readR .ret kR aF [] m₁) := fun _ =>
     .exprStep (noConflict_flat _ _ _ (by simp)) (plugRed rfl (.kid (i := 0) rfl .here)) (.globalVar resolve_v)
+  have hal₁ : C.Mem.Aligned m₁ (.blk 0 0 .whole) 4 := by
+    intro pl hpl
+    have := (hpl.1.1 0 _ hb₀').1
+    simp only [C.Mem.setBytes] at this
+    rw [hali₀] at this
+    simpa [C.Mem.locOf, C.Ptr.loc] using this
+  have hgb : C.Mem.getBytes (C.Mem.setBytes blk₀ 0 bs) 0 (C.Chunk.int 4 true).size = (C.bytesOfInt 4 3).map .int := rfl
+  have hld : m₁.LoadV (.int 4 true) 4 (.blk 0 0 .whole) 0 0 m₁ (.int (C.intOfBytes true (C.bytesOfInt 4 3))) :=
+    .other (fun _ h => by simp at h)
+      (.mk (.blk hb₀' hal₀ (by simp [C.Block.isObject, C.Mem.setBytes, hkd₀]) (by simp [C.Chunk.size, C.Mem.setBytes, hsz₀]) hal₁)
+        hb₀' (hgb ▸ .int (exposeFrags_ints _ _) (intBytes_ints _ _)))
+      (fun _ h => by simp [C.Val.Indet] at h)
+  have hrev₁ : m₁.Reveal 0 m₁ a₀ := .known hb₀' hal₀ ha₀
+  have hload : ∀ log, ∃ fp, C.Step S E log (.expr readR .ret kR aF [] m₁)
+      (some (.vol false a₀ (.mk 32 (BitVec.ofInt 32 3)))) (.expr (.val (.int 3) fp) .ret kR aF [] m₁) := by
+    intro log
+    rw [← dec3]
+    exact ⟨_, .vol (noConflict_flat _ _ _ (by simp)) .here
+      (.load rfl rfl hld (by rintro ⟨x, hx, -⟩; cases hx) hrev₁ (C.VolAbi.int (T := S.target) (k := .int) (n := 4) (by decide +kernel)))⟩
   exact ⟨fa, a₀, _, _, ⟨blk₀, hb₀, ha₀⟩, st hcall (st (h2 _) (st (h3 _) (st (h4 _) (st (h5 _) (st (h6 _) (st (h7 _) (st (h8 _)
-    (st (h9 _) (st (h10 _) (st (h11 _) (st (h12 _) (st (h13 _) (.refl _)))))))))))))⟩
+    (st (h9 _) (st (h10 _) (st (h11 _) (st (h12 _) (st (h13 _) (.refl _))))))))))))), hload _⟩
+
+/-- **From any startup memory, the environment's call of `f` reaches the
+read of `v`**, through the volatile store of 3 at `v`'s address. -/
+theorem reach {m₀ : C.Mem} (hm : C.InitMem S m₀) :
+    ∃ fa a₀ log m, (∃ blk, m₀.blocks 0 = some blk ∧ blk.addr = some a₀) ∧
+      Star (C.openLTS S C.EnvSpec.any) (.wait [] m₀, []) (trR fa a₀) (.expr readR .ret kR aF [] m, log) := by
+  obtain ⟨fa, a₀, log, m, ha, h, -⟩ := reach_step hm
+  exact ⟨fa, a₀, log, m, ha, h⟩
+
+/-- **The read itself**: from any startup memory the run goes on through
+the volatile load of `v` (`VolStep.load`), which reads 3 at `v`'s
+address, the 32-bit read event after the store's. -/
+theorem reach_load {m₀ : C.Mem} (hm : C.InitMem S m₀) :
+    ∃ fa a₀ log m fp, (∃ blk, m₀.blocks 0 = some blk ∧ blk.addr = some a₀) ∧
+      Star (C.openLTS S C.EnvSpec.any) (.wait [] m₀, [])
+        (trR fa a₀ ++ [.vol false a₀ (.mk 32 (BitVec.ofInt 32 3))]) (.expr (.val (.int 3) fp) .ret kR aF [] m, log) := by
+  obtain ⟨fa, a₀, log, m, ha, h, fp, hs⟩ := reach_step hm
+  exact ⟨fa, a₀, _, m, fp, ha, h.trans (st hs (.refl _))⟩
 
 open VerifiedCC.Compile.Lower in
 /-- The lowering's invariant at the initial state, as `refinesAt` builds it. -/
@@ -314,16 +392,17 @@ theorem read_reached {m₀ : C.Mem} (hm : C.InitMem S m₀) :
   exact ⟨fa, a₀, log, m, ha, h, hs, hb⟩
 
 /-- **The non-vacuity instance, unconditional**: a startup memory of
-the unit exists (`initMem_exists`, from `startMem_spec`), and from it
-the run reaches the read of `v` in `v`'s block, where the refinement
+the unit exists (`openInit_exists`, from `startMem_spec`), an initial
+state of the open semantics, and from it the run reaches the read of `v`
+in `v`'s block, where the refinement
 `rUnit_refines` holds. -/
 theorem read_reached_closed :
-    ∃ m₀, C.InitMem S m₀ ∧
+    ∃ m₀, C.InitMem S m₀ ∧ C.openInit S (.wait [] m₀, []) ∧
       (∀ E, Refines (Lc.lts rLcs E) (.wait [] m₀, []) (C.openLTS S E) (.wait [] m₀, [])) ∧
       ∃ fa a₀ log m, (∃ blk, m₀.blocks 0 = some blk ∧ blk.addr = some a₀) ∧
         Star (C.openLTS S C.EnvSpec.any) (.wait [] m₀, []) (trR fa a₀) (.expr readR .ret kR aF [] m, log) ∧
         S.syms[0]? = some sv ∧ ∃ blk, m.blocks 0 = some blk ∧ ∃ blk₀, C.InitBlock S sv blk₀ ∧ blk.ty = blk₀.ty := by
-  obtain ⟨m₀, hm⟩ := initMem_exists
-  exact ⟨m₀, hm, fun E => rUnit_refines E m₀ hm, read_reached hm⟩
+  obtain ⟨m₀, hm, hi⟩ := openInit_exists
+  exact ⟨m₀, hm, hi, fun E => rUnit_refines E m₀ hm, read_reached hm⟩
 
 end VerifiedCC.VolReachTests
