@@ -43,8 +43,11 @@ done <<<"$pkgs"
 [ "${#dep_args[@]}" -gt 0 ] || { echo "spec-imports: lake-manifest.json lists no package" >&2; exit 2; }
 own_arg="--own=.lake/build/lib/lean:VerifiedCCSpec"
 status=0
-mapfile -t files < <(spec_files)
-[ "${#files[@]}" -gt 0 ] || { echo "spec-imports: no file under VerifiedCCSpec/" >&2; exit 2; }
+# find's status checked (a process substitution's is lost): a directory
+# it cannot read is a refusal, not a shorter list.
+list=$(spec_files) || { echo "spec-imports: cannot list VerifiedCCSpec/" >&2; exit 2; }
+[ -n "$list" ] || { echo "spec-imports: no file under VerifiedCCSpec/" >&2; exit 2; }
+mapfile -t files <<< "$list"
 mods=(VerifiedCCSpec)
 for f in "${files[@]}"; do mods+=("$(mod_of "$f")"); done
 LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]}" >/dev/null 2>&1 || { echo "spec-imports: the specification does not build" >&2; exit 2; }
@@ -65,9 +68,9 @@ printf 'import VerifiedCC.IR.Types\n' > "$scratch/src/SpecProbe/Direct.lean"
 printf 'import SpecProbe.Direct\n' > "$scratch/src/SpecProbe/Trans.lean"
 printf 'import VerifiedCCSpec.C.Mem\n' > "$scratch/src/SpecProbe/Ok.lean"
 printf 'def newRootThing : Nat := 0\n' > "$scratch/src/NewRoot/Thing.lean"
-printf 'import TrackerTheorems.Common\n' > "$scratch/src/SpecProbe/Thm.lean"
+printf 'import TrackerTheorems.Text\n' > "$scratch/src/SpecProbe/Thm.lean"
 printf 'import NewRoot.Thing\nimport VerifiedCCSpec.C.Mem\n' > "$scratch/src/SpecProbe/Unknown.lean"
-LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.IR.Types VerifiedCCSpec.C.Mem TrackerTheorems.Common >/dev/null 2>&1 || { echo "FAIL spec-imports selftest: the probes' imports do not build"; exit 1; }
+LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.IR.Types VerifiedCCSpec.C.Mem TrackerTheorems.Text >/dev/null 2>&1 || { echo "FAIL spec-imports selftest: the probes' imports do not build"; exit 1; }
 probe_build() { # MODULE: compile scratch/src/MODULE.lean into scratch/lib
   local f=${1//.//}
   mkdir -p "$(dirname "$scratch/lib/$f")"
@@ -99,7 +102,7 @@ selftest "the ownership check refuses a module whose owner is undeclared" reject
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH"; export LEAN_PATH; shift; exec lean --run "$@"' sh "$scratch/lib" \
     scripts/SpecImports.lean "${dep_args[@]}" "$own_arg" SpecProbe.Ok
 selftest "the compiler's ownership check refuses an import of the sample theorems" reject \
-  "the compiler's import closure contains TrackerTheorems.Common, which is not the compiler's" \
+  "the compiler's import closure contains TrackerTheorems.Text, which is not the compiler's" \
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH"; export LEAN_PATH; shift; exec lean --run "$@"' sh "$scratch/lib" \
     scripts/SpecImports.lean "${dep_args[@]}" "$compiler_own" "--what=the compiler" "--own=$scratch/lib:SpecProbe" SpecProbe.Thm
 selftest "the root check refuses a module the root does not import" reject 'VerifiedCCSpec does not import SpecProbe.Ok' \
