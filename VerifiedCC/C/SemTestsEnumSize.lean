@@ -54,12 +54,15 @@ def es : Array EnumInfo := #[eU, eC, eI, eS]
 theorem enum_objSize_uint :
     objSize T #[] es (.enum 0) = some 4 ∧ objAlign T #[] es (.enum 0) = some 4 ∧
       objSize T #[] es (.array (.mk (.enum 0) {} none) (.fixed 4)) = some 16 ∧
-      objAlign T #[] es (.array (.mk (.enum 0) {} none) (.fixed 4)) = some 4 := by decide
+      objAlign T #[] es (.array (.mk (.enum 0) {} none) (.fixed 4)) = some 4 ∧
+      sizeOf T es (.enum 0) = some 4 ∧ alignOf T es (.enum 0) = some 4 := by decide
 
-theorem enum_objSize_uchar : objSize T #[] es (.enum 1) = some 1 ∧ objAlign T #[] es (.enum 1) = some 1 := by
+theorem enum_objSize_uchar : objSize T #[] es (.enum 1) = some 1 ∧ objAlign T #[] es (.enum 1) = some 1 ∧
+    sizeOf T es (.enum 1) = some 1 ∧ alignOf T es (.enum 1) = some 1 := by
   decide
 
-theorem enum_objSize_short : objSize T #[] es (.enum 3) = some 2 ∧ objAlign T #[] es (.enum 3) = some 2 := by
+theorem enum_objSize_short : objSize T #[] es (.enum 3) = some 2 ∧ objAlign T #[] es (.enum 3) = some 2 ∧
+    sizeOf T es (.enum 3) = some 2 ∧ alignOf T es (.enum 3) = some 2 := by
   decide
 
 theorem enum_objSize_none :
@@ -67,11 +70,11 @@ theorem enum_objSize_none :
       objSize T #[] es (.enum 4) = none ∧ objAlign T #[] es (.enum 4) = none ∧
       objSize T #[] #[] (.enum 0) = none ∧ objAlign T #[] #[] (.enum 0) = none := by decide
 
+/-- A control: a scalar's volatile bytes come from its qualifier and the
+size it is given, so this holds with any table. -/
 theorem enum_volRanges_compatible :
     volRanges T #[] es 4 (.mk (.enum 0) { volatile := true } none) = [(0, 4)] ∧
       volRanges T #[] #[] 4 (.mk (.int .uint) { volatile := true } none) = [(0, 4)] := by decide
-
-theorem enum_volRanges_mismatch : volRanges T #[] #[] 4 (.mk (.int .uint) {} none) = [] := by decide
 
 /-- `struct { volatile enum E e; long next; }`, and its non-volatile control. -/
 def veComp (v : Bool) : Composite :=
@@ -79,22 +82,39 @@ def veComp (v : Bool) : Composite :=
     members := #[{ name := some "e", type := .mk (.enum 0) { volatile := v } none, offset := 0, align := 4 },
       { name := some "next", type := .mk (.int .long) {} none, offset := 8, align := 8 }] }
 
-/-- `struct { volatile unsigned int u; long next; }`. -/
+/-- `struct { volatile unsigned int e; long next; }`. -/
 def vuComp : Composite :=
-  { veComp true with members := #[{ name := some "u", type := .mk (.int .uint) { volatile := true } none, offset := 0, align := 4 },
+  { veComp true with members := #[{ name := some "e", type := .mk (.int .uint) { volatile := true } none, offset := 0, align := 4 },
       { name := some "next", type := .mk (.int .long) {} none, offset := 8, align := 8 }] }
+
+/-- A mismatch: a non-volatile `enum E` member and a `volatile unsigned
+int` one at the same place have different volatile bytes. -/
+theorem enum_volRanges_mismatch :
+    volRanges T #[veComp false] es 16 (.mk (.composite 0) {} none) ≠
+      volRanges T #[vuComp] es 16 (.mk (.composite 0) {} none) := by decide
+
+/-- `volatile enum E`. -/
+def veTy : QualType := .mk (.enum 0) { volatile := true } none
+
+/-- `struct { volatile enum E a[3]; long next; }`. -/
+def vaComp : Composite :=
+  { tag := none, isUnion := false, size := 24, align := 8, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "a", type := .mk (.array veTy (.fixed 3)) {} none, offset := 0, align := 4 },
+      { name := some "next", type := .mk (.int .long) {} none, offset := 16, align := 8 }] }
 
 /-- A sized volatile enum member covers its own four bytes, as a `volatile
 unsigned int` member does; with no table entry (the fallback for an
 unsized member) it covers the bytes up to the next member; a
 non-volatile one covers none. An array of three sized volatile enums
-covers its twelve bytes. -/
+before a `long` at offset 16 covers its twelve bytes, where the fallback
+for unsized elements covers the sixteen up to the `long`. -/
 theorem enum_volRanges_member :
     volRanges T #[veComp true] es 16 (.mk (.composite 0) {} none) = [(0, 4)] ∧
       volRanges T #[vuComp] #[] 16 (.mk (.composite 0) {} none) = [(0, 4)] ∧
       volRanges T #[veComp true] #[] 16 (.mk (.composite 0) {} none) = [(0, 8)] ∧
       volRanges T #[veComp false] es 16 (.mk (.composite 0) {} none) = [] ∧
-      volRanges T #[] es 12 (.mk (.array (.mk (.enum 0) { volatile := true } none) (.fixed 3)) {} none) = [(0, 12)] := by
+      volRanges T #[vaComp] es 24 (.mk (.composite 0) {} none) = [(0, 12)] ∧
+      volRanges T #[vaComp] #[] 24 (.mk (.composite 0) {} none) = [(0, 16)] := by
   decide
 
 /-- `extern enum E a[4];`, of the environment. -/
