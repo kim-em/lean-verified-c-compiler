@@ -252,10 +252,11 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
     | .error e => return .error e
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
-  -- The profile of the options (`Codegen.profile`): the edition of
-  -- their `-std=`, and choices that have one value each, which every
-  -- accepted flag selects, so the standalone check derives the semantic
-  -- profile from the dialect alone. The unit it reconstructs still
+  -- The profile of the options (`Options.cProfile`): the edition of
+  -- their `-std=` and the trailing-array level of their
+  -- `-fstrict-flex-arrays`, the two inputs it varies with, the other
+  -- choices having one value each, so the standalone check derives the
+  -- semantic profile from those two. The unit it reconstructs still
   -- depends on the preprocessing flags (`-D`, `-U`, `-I`, ...) and the
   -- PIE and PIC levels (`pieMacros`), which it must be given as at the compile.
   -- The optimisation level is the one given (`o.codegen.optLevel`).

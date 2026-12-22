@@ -1034,10 +1034,10 @@ theorem env_startup_no_tls_ptr (m : Mem) (blk : Block) (hg : m.blocks 1 = some b
     (hgo : blk.isObject = true) :
     ¬ EnvBytes LT m (envPtrBlk 0) ∧ EnvBytes LT m (envPtrBlk 1) := by
   have hs : LT.syms = [⟨none, "x"⟩, ⟨none, "g"⟩, ⟨none, "main"⟩] := by decide
-  refine ⟨fun he => ?_, fun i hi => .inr ⟨0, 1, 0, .whole, blk, Nat.zero_le _, by simp [envPtrBlk] at hi; omega,
+  refine ⟨fun he => ?_, fun i hi => .inr ⟨0, 1, 0, blk, Nat.zero_le _, by simp [envPtrBlk] at hi; omega,
     by decide, by simp [Mem.getBytes, envPtrBlk], hg, .inl ⟨_, by rw [hs]; rfl, rfl⟩,
     by simp [hgo], fun s h d hd => ?_⟩⟩
-  · rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, sb, tb, hj, -, -, hb, -, -, -, hn⟩
+  · rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, tb, hj, -, -, hb, -, -, -, hn⟩
     · cases hv
     · have hj0 : j = 0 := by omega
       subst hj0
@@ -1978,7 +1978,7 @@ foreign object's startup bytes may point to it (`EnvBytes`, whose
 theorem env_startup_no_env_tls_ptr (m : Mem) : ¬ EnvBytes LE m (envPtrBlk 0) := by
   have hs : LE.syms = [⟨none, "e"⟩, ⟨none, "f"⟩] := by decide
   intro he
-  rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, sb, tb, hj, -, -, hb, -, -, -, hn⟩
+  rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, tb, hj, -, -, hb, -, -, -, hn⟩
   · cases hv
   · have hj0 : j = 0 := by omega
     subst hj0

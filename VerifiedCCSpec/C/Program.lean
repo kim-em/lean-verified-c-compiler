@@ -805,8 +805,9 @@ def EnvStatic (blk : Block) : Prop :=
 
 /-- The startup bytes of an object of the environment (an external
 object, or its own static storage, `EnvStatic`): each an integer it
-chose, or one of the eight fragments, in order, of a pointer stored whole
-(a foreign definition `int (*p)(void) = f;` or `int *q = &y;` holds the
+chose, or one of the eight fragments, in order, of a pointer stored whole,
+with no subobject metadata (`PtrSub.whole`: foreign code gives a block and
+an offset, not a subobject; docs/design/SUBOBJECT-PTR.md §11) (a foreign definition `int (*p)(void) = f;` or `int *q = &y;` holds the
 relocated address of `f` or `y`, which keeps its provenance, as PLAN.md's
 provenance model asks: `ExportReach.word` then shares the block, and the
 units can call `p()` through it). The pointer is to a block the
@@ -823,8 +824,8 @@ duration, so a pointer to one is admitted whatever the environment's
 own declaration of it was. -/
 def EnvBytes (L : Linked) (m : Mem) (blk : Block) : Prop :=
   ∀ i, i < blk.size → (∃ v, blk.contents i = .int v) ∨
-    ∃ j b off s tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧
-      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off s) k : AByte)) ∧
+    ∃ j b off tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧
+      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off .whole) k : AByte)) ∧
       m.blocks b = some tb ∧ ((∃ s, L.syms[b]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
       (if tb.isObject then off ≤ tb.size else off = 0) ∧
       -- Thread-local storage: no startup pointer to an instance.

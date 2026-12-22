@@ -40,8 +40,9 @@ metadata in `C/PtrSub.lean`: `PCtx`, `Des.resolve`, `Des.boundOf`,
 `Des.extentOf`, `Des.flexEnd`, `Ev.agrees`, `PtrSub.root`,
 `PtrSub.member`, `PtrSub.bfDes`, `PtrSub.decay`, `PtrSub.complexPart`,
 `PtrSub.conv` and `PtrSub.reload`, docs/design/SUBOBJECT-PTR.md,
-sections 2.1 and 3, which no rule calls yet, so every pointer the
-semantics makes has `PtrSub.whole`), the milestone-2 spike's memory and language
+sections 2.1 and 3; every pointer the semantics makes has
+`PtrSub.whole` because no rule calls them yet and the startup and ABI
+inputs, `EnvBytes` and `Mem.IntToPtr`, supply only whole pointers), the milestone-2 spike's memory and language
 (`Spike/Mem.lean` and `Spike/Lang.lean`, whose `Event` and `Access` are
 the events of the milestone-2 machine, `Machine.lean`'s `lts`, and of
 `Link.lean`), the x86-64 target model

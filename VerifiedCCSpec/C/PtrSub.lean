@@ -19,9 +19,12 @@ program: everything else is an explicit argument, in the context record
 (section 3.2, *Metadata construction is total*): where a case condition
 of the final rules fails, the result is `PtrSub.whole`.
 
-No rule calls these functions yet (slice S2a's first part): every
-pointer the semantics makes has `PtrSub.whole`, and no check reads a
-`PtrSub`.
+No rule calls these functions yet (slice S2a's first part), and every
+pointer that enters the semantics from outside is whole (`EnvBytes`,
+`Mem.IntToPtr`): so every pointer the semantics makes has
+`PtrSub.whole`. The existing structural checks of stored fragments
+(`Mem.wholePtr`, `Mem.WordReach`, `heldBytes`) compare whole
+pointers, subs included, and so only whole subs.
 -/
 
 namespace VerifiedCC.C
@@ -72,24 +75,27 @@ def unqTy : QualType → CType
   | .mk t _ _ => t
 
 /-- The array lengths of a type, outermost first, through its array
-element and pointer pointee types: a constant length as itself, a
+element, pointer pointee, atomic base and function return types (as
+`snapLens` and `SameShape` traverse them): a constant length as itself, a
 run-time one as the next entry of the evaluated dimension vector `ds`
 (`none` when it has none), and `[]` and `[*]` as `none` (SUBOBJECT-PTR
 section 3, *The context of a rule*). The second component is what is
 left of `ds`. -/
-def lensGo : QualType → List (Option Nat) → List (Option Nat) × List (Option Nat)
-  | .mk (.array e len) _ _, ds =>
+def lensGo : CType → List (Option Nat) → List (Option Nat) × List (Option Nat)
+  | .array (.mk e _ _) len, ds =>
     let (l, ds) := match len with
       | .fixed n => (some n, ds)
       | .variable _ => (ds.head?.join, ds.tail)
       | _ => (none, ds)
     let (ls, ds) := lensGo e ds
     (l :: ls, ds)
-  | .mk (.pointer e) _ _, ds => lensGo e ds
+  | .pointer (.mk e _ _), ds => lensGo e ds
+  | .atomic e _ _, ds => lensGo e ds
+  | .function (.mk (.mk e _ _) _ _ _), ds => lensGo e ds
   | _, ds => ([], ds)
 
 /-- The array lengths of `t` under the dimension vector `ds` (`lensGo`). -/
-def lensOf (ds : List (Option Nat)) (t : QualType) : List (Option Nat) := (lensGo t ds).1
+def lensOf (ds : List (Option Nat)) (t : QualType) : List (Option Nat) := (lensGo t.ty ds).1
 
 /-- Lengths compared as conversion case 2 and resolution compare them
 (SUBOBJECT-PTR sections 3.2, 3.5): equal position by position, an
@@ -113,20 +119,27 @@ def lensEv (ts es : List (Option Nat)) : Bool :=
 3.1): every run-time length the dimension vector `ds` evaluates
 replaced by that constant, in `lensGo`'s order; a length it does not
 evaluate is kept as it is. -/
-def snapGo : QualType → List (Option Nat) → QualType × List (Option Nat)
-  | .mk (.array e len) q w, ds =>
+def snapGo : CType → List (Option Nat) → CType × List (Option Nat)
+  | .array (.mk e q w) len, ds =>
     let (len', ds) := match len with
       | .variable b => ((ds.head?.join.map ArrayLen.fixed).getD (.variable b), ds.tail)
       | l => (l, ds)
     let (e', ds) := snapGo e ds
-    (.mk (.array e' len') q w, ds)
-  | .mk (.pointer e) q w, ds =>
+    (.array (.mk e' q w) len', ds)
+  | .pointer (.mk e q w), ds =>
     let (e', ds) := snapGo e ds
-    (.mk (.pointer e') q w, ds)
+    (.pointer (.mk e' q w), ds)
+  | .atomic e sz al, ds =>
+    let (e', ds) := snapGo e ds
+    (.atomic e' sz al, ds)
+  | .function (.mk (.mk e q w) ps v pr), ds =>
+    let (e', ds) := snapGo e ds
+    (.function (.mk (.mk e' q w) ps v pr), ds)
   | t, ds => (t, ds)
 
 /-- `t`'s snapshot under the context's dimension vector. -/
-def PCtx.snap (ctx : PCtx) (t : QualType) : QualType := (snapGo t ctx.dims).1
+def PCtx.snap (ctx : PCtx) : QualType → QualType
+  | .mk t q w => .mk (snapGo t ctx.dims).1 q w
 
 /-- The type `t` of unit `u`, with dimension vector `dt`, matches `t'`
 of unit `u'`, with `dt'`: compatible, qualifiers aside, with the lengths
@@ -161,16 +174,37 @@ def PCtx.fx (ctx : PCtx) (d : Des) : FlexPolicy := .ofLevel ctx.flexArrays (ctx.
 
 /-- The flexible endpoint, in the block, of the array at path `p` of
 `d`'s root view: the end of the innermost union on `p` that contains it,
-otherwise `d.lim`, clipped to `d.lim` (SUBOBJECT-PTR sections 3 and
-3.8; C17 6.7.2.1p18, ruling R2.4). -/
+otherwise `d.lim`, clipped to `d.lim`: the model's endpoint (ruling
+R2.4, SUBOBJECT-PTR sections 3 and 3.8), not one C17 6.7.2.1p18
+prescribes. -/
 def Des.flexEnd (ctx : PCtx) (d : Des) (p : List SubobjectStep) : Nat :=
   d.«at» + flexEndAt (ctx.obj d) (d.lim - d.«at») p
+
+/-- The subobject at path `p` from the subobject `st` (offset, type) of
+`O`, by `stepAt?`: no element index is checked. -/
+def walkAt (O : ObjType) (st : Nat × QualType) : List SubobjectStep → Option (Nat × QualType)
+  | [] => some st
+  | s :: rest => (stepAt? O st s).bind fun st' => walkAt O st' rest
+
+/-- The end, in the block, of the structure or union of which the member
+at path `p` of `d`'s root view is a member, for a path of two or more
+steps; `d.lim` otherwise (`Sub.famElem`, `Sub.famElemIn`). -/
+def Des.memberEnd (ctx : PCtx) (d : Des) (p : List SubobjectStep) : Nat :=
+  if p.length ≤ 1 then d.lim
+  else match p.getLast?, walkAt (ctx.obj d) (d.«at», d.ty) p.dropLast with
+    | some (.member c _), some (o, _) => match (ctx.comps d.unit)[c]? with
+      | some dc => min d.lim (o + dc.size)
+      | none => d.lim
+    | _, _ => d.lim
 
 /-- The element size and the number of elements of an array object `A`
 of `d`'s root view: for a flexible-like array, the whole elements below
 its flexible endpoint, whatever its declared length (SUBOBJECT-PTR
-section 3.8); otherwise its constant length, and for another length the
-whole elements below `d.lim`. -/
+section 3.8); otherwise its constant length, as far as whole elements
+fit below `d.lim` (a fresh view's span ends there); for another length
+the whole elements below `d.lim`, and for a member of a structure below
+the root, below that structure's end (`Des.memberEnd`, as `Sub.famElemIn`
+has it). An inferred count of elements of size 0 is 0. -/
 def Des.elemsOf (ctx : PCtx) (d : Des) (A : DObj) : Option (Nat × Nat) :=
   match A.ty with
   | .mk (.array e len) _ _ =>
@@ -178,8 +212,8 @@ def Des.elemsOf (ctx : PCtx) (d : Des) (A : DObj) : Option (Nat × Nat) :=
       let fit (hi : Nat) := if sz = 0 then 0 else (hi - A.off) / sz
       (sz, if (ctx.fx d).flex A.path then fit (d.flexEnd ctx A.path)
            else match len with
-             | .fixed k => k
-             | _ => fit d.lim)
+             | .fixed k => if sz = 0 then k else min k (fit d.lim)
+             | _ => fit (d.memberEnd ctx A.path))
   | _ => none
 
 /-- The object at path `p` of `d`'s root view (the function form of
@@ -242,24 +276,23 @@ def Des.up (ctx : PCtx) (d : Des) : List SubobjectStep → DObj → Bool → Lis
       | none => []
 
 /-- The ancestors of `B`, an object `d` designates, at its address
-(`Des.up`); for the real part of a complex object, that object first,
-reached as an array's element 0 is (C17 6.2.5p13). -/
+(`Des.up`). A part of a complex object has none: it is no member and no
+element (C17 6.2.5p13 gives the complex object a representation, not a
+path to its parts). -/
 def Des.ancestorsOf (ctx : PCtx) (d : Des) (B : DObj) : List (DObj × Bool) :=
-  if d.part && !d.elems then
-    match d.objAt? ctx d.path with
-    | some A => if A.off = B.off then (A, false) :: d.up ctx A.path.reverse A false else []
-    | none => []
-  else d.up ctx B.path.reverse B true
+  if d.part && !d.elems then [] else d.up ctx B.path.reverse B true
 
 /-- The descendants of the object `A` of type `t` at its address
 (SUBOBJECT-PTR section 3, *Resolution*, candidates 3): the initial
 member of a structure, every member of a union, and element 0 of an
-array, recursively; `rec` continues below a member. -/
+array of elements of positive size (in one of size 0 every element is
+at the address, so none is the one), recursively; `rec` continues below
+a member. -/
 def Des.downIn (ctx : PCtx) (d : Des) (rec : DObj → List DObj) (A : DObj) : CType → List DObj
   | .array (.mk t q w) _ =>
     match d.elemsOf ctx A with
-    | some (_, n) =>
-      if 0 < n then
+    | some (sz, n) =>
+      if 0 < sz ∧ 0 < n then
         let E : DObj := ⟨A.path ++ [.element 0], A.off, .mk t q w⟩
         E :: Des.downIn ctx d rec E t
       else []
@@ -476,15 +509,15 @@ the first case that applies:
   member), by `d.top` when it is fresh, and widened when the base is;
 * (b) a bounded base at `off` within its bound: a fresh view over the
   array's span, `[off, off + ext)` for a complete type (which must fit
-  in the bound) and to the bound's end for an incomplete one, keeping the
-  base's bound; when the extent cannot be computed, `s` without evidence;
+  in the bound) and to the bound's end for an incomplete one (its
+  qualifiers kept), keeping the base's bound; when the extent cannot be computed, `s` without evidence;
 * (c) a whole or widened base: with a designation, a fresh unbounded
   view to the block's end, otherwise `PtrSub.whole`; when the extent
   cannot be computed, `s` without evidence.
 A case condition that fails gives `PtrSub.whole`. -/
 def PtrSub.decay (ctx : PCtx) (s : PtrSub) (off : Nat) (aty : QualType) : PtrSub :=
   match ctx.snap aty with
-  | .mk (.array e len) _ _ =>
+  | .mk (.array e len) qa wa =>
     if s.des.any (·.sticky ctx) then ⟨none, s.des, none⟩
     else if ctx.size ctx.unit e = some 0 then .whole
     else
@@ -507,7 +540,7 @@ def PtrSub.decay (ctx : PCtx) (s : PtrSub) (off : Nat) (aty : QualType) : PtrSub
         let span (hi : Nat) : Option (Nat × QualType) := match len, esz with
           | .fixed n, some z => some (off + n * z, ctx.snap aty)
           | .incomplete, some z =>
-            if z = 0 then none else some (hi, .mk (.array e (.fixed ((hi - off) / z))) {} none)
+            if z = 0 then none else some (hi, .mk (.array e (.fixed ((hi - off) / z))) qa wa)
           | _, _ => none
         let view (lim : Nat) (t : QualType) (top : Option Bound) : Des :=
           ⟨off, lim, ctx.unit, t, [], true, false, top, false, true⟩
@@ -528,16 +561,24 @@ def PtrSub.decay (ctx : PCtx) (s : PtrSub) (off : Nat) (aty : QualType) : PtrSub
 
 /-- `PtrSub.complexPart` (SUBOBJECT-PTR section 3.2, *Complex parts*; GNU
 `__real__` and `__imag__`, C17 6.2.5p13): the metadata of a part of a
-designator of complex type `zt` at `off` with metadata `s`. The bound is
-kept; the designation is the complex object it resolves to, in object
-mode, or failing that a fresh root over the complex object, to the end
-of the base's bound; it has `part := true`. -/
+designator of complex type `zt` at `off` with metadata `s`. A complex
+object that does not fit within the base's bound (the block's, for an
+unbounded base) gives `PtrSub.whole`. Otherwise the bound is kept; the
+designation is the complex object it resolves to, in object mode, or
+failing that a fresh root over the complex object, to the end of the
+base's bound; it has `part := true`, and `chr` as the base's
+designation has it (`false` without one). -/
 def PtrSub.complexPart (ctx : PCtx) (s : PtrSub) (off : Nat) (zt : QualType) : PtrSub :=
-  let d' := (s.des.bind fun d => (d.resolve ctx off zt).map fun R =>
-      { d with path := R.path, elems := false, part := true }).getD
-    ⟨off, (s.bound.getD ⟨0, ctx.blockSize⟩).hi, ctx.unit, ctx.snap zt, [], false, false, s.bound,
-      true, true⟩
-  ⟨s.bound, some d', none⟩
+  let r := s.bound.getD ⟨0, ctx.blockSize⟩
+  match ctx.size ctx.unit zt with
+  | some z =>
+    if r.lo ≤ off ∧ off + z ≤ r.hi then
+      let d' := (s.des.bind fun d => (d.resolve ctx off zt).map fun R =>
+          { d with path := R.path, elems := false, part := true }).getD
+        ⟨off, r.hi, ctx.unit, ctx.snap zt, [], false, s.des.any (·.chr), s.bound, true, true⟩
+      ⟨s.bound, some d', none⟩
+    else .whole
+  | none => .whole
 
 /-! ### Conversions and reloads -/
 
@@ -620,7 +661,9 @@ with `T` qualifiers aside (lengths by case 2's comparison), or `off` is
 the one-past position of the designation (in object mode, of `d`'s
 object; in elements mode, of its array; for a part pointer, of the
 complex object) with `T` compatible with that object's, element's or
-part's type. -/
+part's type. In object mode the one-past position of an incomplete or
+flexible-like array is that of its elements (`Des.arrBound`; section
+3.8). -/
 def Des.sameType (ctx : PCtx) (d : Des) (off : Nat) (T : QualType) : Bool :=
   let m (t : QualType) := ctx.tyMatch ctx.unit T ctx.dims d.unit t []
   ((d.objAtOff? ctx off).any fun B => m B.ty) ||
@@ -633,7 +676,13 @@ def Des.sameType (ctx : PCtx) (d : Des) (off : Nat) (T : QualType) : Bool :=
       else if d.part then match A.ty, ctx.size d.unit A.ty with
         | .mk (.complex k) q _, some z => off == A.off + z && m (.mk (.float k) q none)
         | _, _ => false
-      else (ctx.size d.unit A.ty).any fun z => off == A.off + z && m A.ty
+      else
+        let endAt : Option Nat := match A.ty with
+          | .mk (.array _ len) _ _ =>
+            if (ctx.fx d).flex A.path || !(len matches .fixed _) then (d.arrBound ctx A).map (·.hi)
+            else (ctx.size d.unit A.ty).map (A.off + ·)
+          | _ => (ctx.size d.unit A.ty).map (A.off + ·)
+        endAt.any fun e => off == e && m A.ty
 
 /-- `PtrSub.reload` (SUBOBJECT-PTR section 3.6, *The reload type*; C17
 6.2.5p28, 6.2.6.1p4): the metadata of a pointer at `off` with metadata

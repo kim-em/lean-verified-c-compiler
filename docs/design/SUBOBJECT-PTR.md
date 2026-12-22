@@ -1071,9 +1071,13 @@ separately. Both routes are in S2b's obligations and corpus list.
     takes conversion case 4, which finds no `int[3]`, widens and keeps
     the designation, the model's choice (6.3.2.3p7 gives the conversion's
     alignment condition and the round trip's equality);
-  - a captured pointer to `int[3]` reaching `int (*p)[n]` with `n == 4`,
-    a mismatch C17 leaves undefined (6.7.6.2p6), takes the same case
-    (a).
+  - a captured pointer to `int[3]` reaching `int (*p)[n]` with `n == 4`
+    takes the same case (a). Where it arrives by assignment or
+    initialisation, which require compatible pointed-to types (6.5.16.1p1,
+    6.7.9p11), the unequal evaluated lengths make that operation
+    undefined (6.7.6.2p6); where it arrives by an explicit cast, the cast
+    itself imposes no compatibility requirement (6.3.2.3p7), and any
+    undefined behaviour is that of a later access through `p`.
 
   So for `int a[2] = {7, 8}; int (*p)[] = &a;`, `(*(int (*)[3])p)[0]`
   returns 7, as do `int (*q)[3]; (*(q = p))[0]` and `(*(int
@@ -2292,8 +2296,10 @@ item 2, and the zero-size precedence).
   checkpoint)*. Every unit sees a composite's trailing arrays as its own
   declaration gives them, and intake refuses the programs in which two
   such views could differ. This is a completeness limit (decision 72);
-  S2a records it in C-SEMANTICS with its checks, and the later lifts
-  keep their entries and tests:
+  S2a records it in C-SEMANTICS with its checks (the pairwise
+  declaration check `Linked.WF.declView` and its fixtures land in S2a's
+  second PR; the level check `Linked.WF.flexLevel` is S2a-0's), and
+  the later lifts keep their entries and tests:
   - a linked program with a pair of complete declarations of
     corresponding composites, in different units, that the link's
     compatibility relation relates (the pairs `Linked.stepMap`
@@ -4051,8 +4057,14 @@ switch-on PRs of S2a, P5 and P6; coordinator, 22 Dec): every rule that
 compares or encodes `Ptr` values must be shown not to depend on the sub.
 That means `==` and `!=` (`Mem.PtrEq`, `Mem.observe`), relational comparison,
 pointer-to-integer conversion, the pointer bytes stored in memory
-(`AByte.frag`, `encode`, `wholePtr`, `Decode.ptrInts`), `memcmp`, and any
-use of `Ptr`'s derived `DecidableEq` or `=`.
+(`AByte.frag`, `encode`, `wholePtr`, `Decode.ptrInts`), the object and
+function decode dispatches (`Decode.ptrWhole`, `Decode.fnWhole`), the
+reachability of a stored word (`Mem.WordReach`), the held-pointer check
+(`heldBytes`), `memcmp`, and any use of `Ptr`'s derived `DecidableEq` or
+`=`. The rules that bring pointers in from outside are part of it: the
+foreign startup fragments (`EnvBytes`, which asks for `PtrSub.whole`),
+the initialiser relocations, `argv`, and the ABI inputs through
+`Mem.IntToPtr` each supply only `.whole` subs.
 For each one, either the rule reads the location only (`Ptr.loc`), or the
 dependence is the intended one (`wholePtr`'s common sub). In P1 every
 reachable sub is `.whole`, so `Ptr`'s equality is equality of locations

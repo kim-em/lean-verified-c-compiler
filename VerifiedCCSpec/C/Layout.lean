@@ -365,7 +365,9 @@ def stepAt? (O : ObjType) : Nat × QualType → SubobjectStep → Option (Nat ×
 /-- The flexible endpoint of the array at path `p` of an object of type
 `O.type` and `n` bytes (SUBOBJECT-PTR sections 3 and 3.8, `Des.flexEnd`):
 the end of the innermost union on `p` that contains the array, clipped
-to `n`, and `n` when there is none (C17 6.7.2.1p18; ruling R2.4). -/
+to `n`, and `n` when there is none. The endpoint is the model's choice
+(ruling R2.4, SUBOBJECT-PTR section 3.8); C17 6.7.2.1p18 specifies only
+an ISO flexible member's replacement array. -/
 def flexEndAt (O : ObjType) (n : Nat) (p : List SubobjectStep) : Nat :=
   go (0, O.type) n p
 where
@@ -438,10 +440,15 @@ structure larger than the object (with `struct { long n; char a[]; }` in
 9 bytes, `a[0]` is a stored, accessible element here; there it may only
 have its address formed), as GCC's layout of the member gives it. A
 structure with a flexible array member that is itself a member of a
-union (6.7.2.1p3 allows it) has no elements past its own size here (a
-model choice: docs/design/C17-PROFILE.md, section 4.3), so no union's
-representation leaf competes with them; those within its size are
-elements (6.7.2.1p18's replacement array fits there).
+union (6.7.2.1p3 allows it) has no `famElemIn` elements past its own
+size (a model choice: docs/design/C17-PROFILE.md, section 4.3), so no
+union's representation leaf competes with them; those within its size
+are elements (6.7.2.1p18's replacement array fits there). Under a
+policy that lists the member's path, `trailElem` gives it elements up to
+the union's end, so a byte there can have both a `trailElem` element
+and a leaf of the union or the structure: an access judges it by the
+element's leaves when it designates the element, and by its anchor
+aggregate's leaves otherwise (SUBOBJECT-PTR section 5.2).
 An atomic structure or union is a subobject whose members are not
 (6.5.2.3p5). The policy `fx` lists the array paths treated as
 flexible-like (`Sub.trailElem`, docs/design/SUBOBJECT-PTR.md, section
@@ -462,12 +469,15 @@ inductive Sub (fx : FlexPolicy) (O : ObjType) (n : Nat) : List SubobjectStep →
       O.size e.ty = some sz → o + (i + 1) * sz ≤ n → o + (i + 1) * sz ≤ o' + d.size →
       Sub fx O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
   /-- An element of a flexible-like array, one whose path the policy
-  lists, that fits below the array's flexible endpoint (`flexEndAt`: the
-  innermost enclosing union's end, or the object's), past the declared
-  length included, inheriting the array's qualifiers like `famElem`
-  (SUBOBJECT-PTR section 3.8; C17 6.7.2.1p18, ruling R2.4). -/
+  lists, of positive size (elements of size 0 have no count to fit:
+  only `elem`'s declared ones), that fits below the array's flexible
+  endpoint (`flexEndAt`: the innermost enclosing union's end, or the
+  object's), past the declared length included, inheriting the array's
+  qualifiers like `famElem` (the model's endpoint: ruling R2.4 and
+  SUBOBJECT-PTR section 3.8, a reading of C17 6.7.2.1p18 for
+  flexible-like members). -/
   | trailElem {p o e len qa w q i sz} : Sub fx O n p o (.mk (.array e len) qa w) q → fx.flex p = true →
-      O.size e.ty = some sz → o + (i + 1) * sz ≤ flexEndAt O n p →
+      O.size e.ty = some sz → 0 < sz → o + (i + 1) * sz ≤ flexEndAt O n p →
       Sub fx O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
 
 /-- The view a padding or representation leaf has: an `unsigned char`

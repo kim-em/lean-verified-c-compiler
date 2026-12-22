@@ -96,11 +96,39 @@ theorem foreign_fnptr_bytes :
   have hs : LFP.syms = [⟨none, "f"⟩] := by decide
   have hg : Mem.getBytes pBlk 0 8 = (List.range 8).map (fun k => (.frag (.blk 0 0 .whole) k : AByte)) := by
     simp [Mem.getBytes, pBlk]
-  refine ⟨fun i hi => .inr ⟨0, 0, 0, .whole, fBlk, Nat.zero_le _, by simp [pBlk, blk0] at hi; omega, by decide, hg, rfl,
+  refine ⟨fun i hi => .inr ⟨0, 0, 0, fBlk, Nat.zero_le _, by simp [pBlk, blk0] at hi; omega, by decide, hg, rfl,
     .inl ⟨_, by rw [hs]; rfl, rfl⟩, by decide, fun s h d hd => ?_⟩, .fnWhole (by rw [hg]; decide)⟩
   rw [hs] at h; cases h
   have : LFP.objDecls ⟨none, "f"⟩ = [] := by decide
   rw [this] at hd; cases hd
+
+/-- `p` holding the fragments of a pointer to `f` with subobject metadata `s`. -/
+def pBlkS (s : PtrSub) : Block := { pBlk with contents := fun i => .frag (.blk 0 0 s) i }
+
+def mFPS (s : PtrSub) : Mem :=
+  { mFP with blocks := fun b => if b = 0 then some fBlk else if b = 1 then some (pBlkS s) else none }
+
+/-- **Foreign startup pointers carry no subobject metadata** (`EnvBytes`,
+docs/design/SUBOBJECT-PTR.md §11): the fragments of a pointer to the
+same location as `foreign_fnptr_bytes`'s, but with a sub other than
+`PtrSub.whole`, are no startup bytes of the environment. -/
+theorem foreign_sub_bytes_excluded (s : PtrSub) (hs : s ≠ .whole) : ¬ EnvBytes LFP (mFPS s) (pBlkS s) := by
+  intro h
+  rcases h 0 (by show 0 < 8; decide) with ⟨v, hv⟩ | ⟨j, b, off, tb, hj, -, -, hg, -⟩
+  · simp [pBlkS] at hv
+  · obtain rfl : j = 0 := by omega
+    have := congrArg (·[0]?) hg
+    simp [Mem.getBytes, pBlkS] at this
+    exact hs this.2.2
+
+theorem foreign_bound_bytes_excluded : ¬ EnvBytes LFP (mFPS ⟨some ⟨0, 8⟩, none, none⟩) (pBlkS ⟨some ⟨0, 8⟩, none, none⟩) :=
+  foreign_sub_bytes_excluded _ (by simp [PtrSub.whole])
+
+theorem foreign_des_bytes_excluded : ¬ EnvBytes LFP (mFPS ⟨none, some default, none⟩) (pBlkS ⟨none, some default, none⟩) :=
+  foreign_sub_bytes_excluded _ (by simp [PtrSub.whole])
+
+theorem foreign_ev_bytes_excluded : ¬ EnvBytes LFP (mFPS ⟨none, none, some default⟩) (pBlkS ⟨none, none, some default⟩) :=
+  foreign_sub_bytes_excluded _ (by simp [PtrSub.whole])
 
 /-- Integer bytes as a list of abstract bytes reveal nothing. -/
 theorem revealFrags_ints (m : Mem) : ∀ ws : List (BitVec 8), Mem.RevealFrags m (ws.map .int) m

@@ -1844,9 +1844,18 @@ MUTATIONS += [
          what="EnvBytes: a foreign static initialiser holds only integer bytes, so int (*p)(void) = f; "
               "in a foreign unit gives no callable pointer",
          file=C_PROG,
-         hunks=[("    ∃ j b off s tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧",
-                 "    False ∧ ∃ j b off s tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧")],
+         hunks=[("    ∃ j b off tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧",
+                 "    False ∧ ∃ j b off tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧")],
          test=(C_TESTS_R4, "foreign_fnptr_bytes")),
+    dict(id="c-ptrsub-env-whole",
+         what="EnvBytes: a foreign startup pointer may carry any subobject metadata, "
+              "not only PtrSub.whole (SUBOBJECT-PTR section 11)",
+         file=C_PROG,
+         hunks=[("    ∃ j b off tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧\n"
+                 "      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off .whole) k : AByte)) ∧",
+                 "    ∃ j b off tb, ∃ s : PtrSub, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧\n"
+                 "      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off s) k : AByte)) ∧")],
+         test=(C_TESTS_R4, "foreign_sub_bytes_excluded")),
     dict(id="c-r4-fn-ints",
          what="Decode.fnInts: integer bytes read as a function pointer find objects only (as IntToPtr), "
               "so a callback the environment stored cannot be called",

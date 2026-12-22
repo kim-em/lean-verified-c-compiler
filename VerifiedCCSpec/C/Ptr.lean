@@ -23,9 +23,15 @@ over (`Bound`), how an lvalue chain designated its object (`Des`) and
 its identity evidence (`Ev`) (SUBOBJECT-PTR section 2.2, slice S2a).
 The types they mention are the frontend's (`QualType`, with its
 `DecidableEq` from `Check/WellTyped.lean`, and `SubobjectStep`). The
-constructors that compute them are in `C/PtrSub.lean`; no rule calls
-them yet, so every pointer the semantics makes has `PtrSub.whole`.
-Recorded comparisons are over locations.
+constructors that compute them are in `C/PtrSub.lean`. Every pointer
+the semantics makes has `PtrSub.whole`, for two reasons: no rule calls
+those constructors yet, and every pointer that enters from outside is
+whole (a foreign startup fragment, `EnvBytes`; an initialiser's
+relocation; `argv`; a pointer from integer bytes or an ABI value,
+`Mem.IntToPtr`). The sub is still part of a pointer's structural
+equality, so `Mem.wholePtr`, `Mem.WordReach` and `heldBytes`
+would tell apart fragments of pointers with different subs if any were
+present. Recorded comparisons are over locations.
 -/
 
 namespace VerifiedCC.C

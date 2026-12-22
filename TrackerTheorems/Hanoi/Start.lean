@@ -169,9 +169,9 @@ theorem envStatic_word (hm : InitMem (linked o) m) {b : Nat} {blk : Block} (hb :
   have h0 : blk.contents i = .frag p 0 := by
     have := congrArg (·[0]?) hg
     simpa [Mem.getBytes] using this
-  rcases hbytes i (by omega) with ⟨v, hv⟩ | ⟨j, b', off, s', tb, hj, hij, hj8, hg', htb, hown', -⟩
+  rcases hbytes i (by omega) with ⟨v, hv⟩ | ⟨j, b', off, tb, hj, hij, hj8, hg', htb, hown', -⟩
   · rw [hv] at h0; cases h0
-  · have hc : blk.contents i = .frag (.blk b' off s') (i - j) := by
+  · have hc : blk.contents i = .frag (.blk b' off .whole) (i - j) := by
       have := congrArg (·[i - j]?) hg'
       simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range (show i - j < 8 by omega)] at this
       simpa [show j + (i - j) = i by omega] using this

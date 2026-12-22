@@ -395,9 +395,16 @@ provenance (`PtrSub`, `C/Ptr.lean`: a bound, a designation and identity
 evidence; docs/design/SUBOBJECT-PTR.md, section 2.2), and
 `C/PtrSub.lean` defines the functions that compute it at a root, a
 member selection, an array decay, a bit-field designator, a complex
-part, a pointer conversion and a typed reload (section 3). No rule
-calls them yet (the first part of slice S2a): every pointer the
-semantics makes has `PtrSub.whole`, no rule reads a `PtrSub`, and no
+part, a pointer conversion and a typed reload (section 3). Every
+pointer the semantics makes has `PtrSub.whole`, on two conditions: no
+rule calls those functions yet (the first part of slice S2a), and every
+pointer that enters from outside is whole, the environment's startup
+fragments (`EnvBytes` asks for `PtrSub.whole`), an initialiser's
+relocations, `argv`, and a pointer from integer bytes or an ABI value
+(`Mem.IntToPtr`). No rule computes with a sub; the sub is part of a
+pointer's structural equality, so the fragment checks `Mem.wholePtr`,
+`Mem.WordReach` and `heldBytes` compare it, which with only
+whole subs is the comparison of locations they made before. So no
 program's semantics changes. The layout relations `Sub` and `Leaf`
 (`Layout.lean`) take a policy of flexible-like trailing arrays
 (`FlexPolicy`, with `Sub.trailElem`; section 3.8); every rule passes
@@ -11498,12 +11505,15 @@ declared view*), and the programs where two views could differ are to
 be refused: a linked program whose units have different
 `-fstrict-flex-arrays` levels, refused now at link time, after the
 units' replay and the discard of whole units (`Linked.WF.flexLevel`,
-which the link check decides, `CLinkCheck.flexLevelB`); and, as
-obligations of the later lifts below, one in which two
-`CompMatch`-matched declarations state a trailing array with different
-lengths or flexibility (`char c[]` against `char c[1]`, which
-`compat_flexible` admits), and an object the environment defines
-(`objEnv`) whose composite has a `const` or `volatile` member. These
+which the link check decides, `CLinkCheck.flexLevelB`); one in which
+two `CompMatch`-matched declarations state a trailing array with
+different lengths or flexibility (`char c[]` against `char c[1]`, which
+`compat_flexible` admits), to be refused by a pairwise link check,
+`Linked.WF.declView`, in the second PR of slice S2a (SUBOBJECT-PTR
+section 3.8), which today's `flexLevelB` does not do, since it compares
+levels, not member declarations; and, as an obligation of the later
+lifts below, an object the environment defines (`objEnv`) whose
+composite has a `const` or `volatile` member. These
 are admission limits, not departures of these semantics, and no
 decision-72 row.
 Today `Slice.compOk` (`hasFlexibleArray`) refuses every structure with
