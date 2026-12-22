@@ -512,12 +512,12 @@ address only through a live shared block (`shBlock?`), or with no
 provenance. -/
 def ptrView (m : Mem) (p : Ptr) : PtrView :=
   { addr := match m.norm p with
-      | .blk b o => (m.shBlock? b).map (·.base + o)
-      | .amb _ b₂ _ => (m.shBlock? b₂).map (·.base)
+      | .blk b o _ => (m.shBlock? b).map (·.base + o)
+      | .amb _ b₂ _ _ => (m.shBlock? b₂).map (·.base)
       | .addr a => some a.toNat,
     blocks := match m.norm p with
-      | .blk b _ => (m.shBlock? b).toList
-      | .amb b₁ b₂ _ => (m.shBlock? b₁).toList ++ (m.shBlock? b₂).toList
+      | .blk b _ _ => (m.shBlock? b).toList
+      | .amb b₁ b₂ _ _ => (m.shBlock? b₁).toList ++ (m.shBlock? b₂).toList
       | .addr _ => [] }
 
 /-- A byte as a contract sees it (`ByteView`). -/
@@ -546,7 +546,7 @@ no provenance (part C2b of the indeterminate-read fix). -/
 def byteViewRes (m : Mem) (x : AByte) : ByteView :=
   match x with
   | .frag p i => match m.norm p, intByte m (.frag p i) with
-    | .blk b _, some v => if m.aliveB b then .frag (m.ptrView p) i else .int v
+    | .blk b _ _, some v => if m.aliveB b then .frag (m.ptrView p) i else .int v
     | _, _ => .frag (m.ptrView p) i
   | x => m.byteView x
 

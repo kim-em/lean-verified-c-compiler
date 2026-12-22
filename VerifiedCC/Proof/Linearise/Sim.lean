@@ -1523,7 +1523,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
           rcases hbb with hbb | rfl
           · exact hax y b hy (by rw [hkb]; simpa [Lc.Cont.scopes] using hbb)
           · exact absurd (hbnd y _ hy) (Nat.lt_irrefl _)
-        exact Goal.step (Rel.run (a := { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0)) })
+        exact Goal.step (Rel.run (a := { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0 .whole)) })
           (k := k.addBase (allocDyn m sz (.object true)).2) (t := kt)
           (L := k.scopes ++ [(allocDyn m sz (.object true)).2]) hck hds
           (SI.skip (hk.addBase _)) hLR' hax' hsuf.tail hstk) (.alloca h1 h2)

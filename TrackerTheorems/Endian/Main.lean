@@ -170,7 +170,7 @@ theorem main_spec (hL : SbLink L u) (hH : HexLink L E u bc bh) (hC : L.comps u =
     (show pureVal ⟨L, mA u b⟩ R₂ (.mk (.intConst 72623859790382856) tUL .rvalue (ps 34 9 319)) =
       some ((word0 : Nat) : Int) from rfl))) hP₀ ?_
   generalize hM₆ : VerifiedCC.Logic.setMem R₂ b 0 ((bytesOfInt 8 ((word0 : Nat) : Int)).map
-    VerifiedCC.Spike.AByte.int) = M₆
+    VerifiedCC.C.AByte.int) = M₆
   have hwb₆ : WBytes M₆ b word0 := fun k hk => by
     rw [← hM₆]; exact cellValAt_setMem_byte hW₅.cw (by decide) hk
   have hW₆ : MInv L E u bs bc bh N b M₆ := by rw [← hM₆]; exact hW₅.setMem hlt (Nat.le_refl _) (by bomega) _ _

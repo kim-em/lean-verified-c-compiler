@@ -353,8 +353,8 @@ theorem item_ret_missing {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.T
         | @internal optc kc c' fc dst _ rest fterm' hc hbody hfd =>
           obtain ⟨x, temps, htemps, hregs⟩ := missing_regs hfd (hset fc dst rest fterm' _ rfl) hρ hc.on.regs
           refine ⟨_, _, Plus.single' (l := none) (Cfg.FStep.retInternalMissing ht (hfm hfm') htemps),
-            R.rs <| R.bnd (opt := optc) (k := kc) (a := { cc with regs := _, heap := a.heap }) ?_⟩
-          exact { code := rfl, term := rfl, act := hc.updateH hregs hB.act.heap, body := hbody, srel := hrest,
+            R.rs <| R.bnd (opt := optc) (k := kc) (a := { cc with regs := _, heap := a.heap, vaOut := 0 }) ?_⟩
+          exact { code := rfl, term := rfl, act := (hc.updateH hregs hB.act.heap).withVa 0, body := hbody, srel := hrest,
                   sinv := hsi.2, ainv := hsi.1, out := hout, mem := hB.mem.dom (frameMem_dom hfm') }
     | retOut _ hv _ => rw [hv rfl] at hat; cases hat
     | @retOutMissing _ t₂ y _ _ m2 _ hni ht₂ hfm' hsn =>
@@ -425,8 +425,8 @@ theorem item_ret {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {st
           obtain ⟨temps, htemps⟩ := Option.isSome_iff_exists.mp hs'
           have hregs := ret_regs hfd hret hfl htemps hρ hc.on.regs
           refine ⟨_, _, Plus.single' (l := none) (Cfg.FStep.retInternal hr hsig (hfm hfm') htemps),
-            R.rs <| R.bnd (opt := optc) (k := kc) (a := { cc with regs := _, heap := a.heap }) ?_⟩
-          exact { code := rfl, term := rfl, act := hc.updateH hregs hA.heap, body := hbody, srel := hrest,
+            R.rs <| R.bnd (opt := optc) (k := kc) (a := { cc with regs := _, heap := a.heap, vaOut := 0 }) ?_⟩
+          exact { code := rfl, term := rfl, act := (hc.updateH hregs hA.heap).withVa 0, body := hbody, srel := hrest,
                   sinv := hsi.2, ainv := hsi.1, out := hout, mem := hB.mem.dom (frameMem_dom hfm') }
     | retOutMissing _ ht _ => rw [hvoid rfl] at ht; cases ht
     | @retOut _ _ _ _ m2 _ hni _ hfm' hsn =>

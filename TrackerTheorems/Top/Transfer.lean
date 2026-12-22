@@ -48,10 +48,41 @@ theorem envOf_contract (S : Linked) (syms : String → Nat) (A : Nat → Prop) (
         exact absurd hm hne
       · rfl
 
+/-- The world `{}`'s top-level caller for the link `S`, entering at
+`fm`: `hostedTopAt fm`, with no allocation in the call in when `S` may
+expose a block (`Exposes`, `Libc.noEntryAlloc`). -/
+def hostedW (S : Linked) (fm : Nat) : List Event → SharedView → SharedView → Event → Prop :=
+  if Exposes S = true then Libc.noEntryAlloc (Libc.hostedTopAt fm) else Libc.hostedTopAt fm
+
+theorem hostedW_callIn {S : Linked} {fm : Nat} {log : List Event} {V₀ V : SharedView} {fa : Nat}
+    {args : List AbiVal} {ops : List EnvOp} {lo top : Nat} :
+    hostedW S fm log V₀ V (.callIn fa args ops lo top) ↔
+      Libc.hostedTopAt fm log V₀ V (.callIn fa args ops lo top) ∧ (Exposes S = true → Libc.NoAllocs ops) := by
+  unfold hostedW
+  by_cases h : Exposes S = true
+  · simp [h, Libc.noEntryAlloc]
+  · simp [h]
+
+theorem hostedW_exit {S : Linked} {fm : Nat} {log : List Event} {V₀ V : SharedView} {s : BitVec 32}
+    {ops : List EnvOp} : hostedW S fm log V₀ V (.exit s ops) ↔ Libc.hostedTopAt fm log V₀ V (.exit s ops) := by
+  unfold hostedW; split <;> rfl
+
+theorem hostedW_abort {S : Linked} {fm : Nat} {log : List Event} {V₀ V : SharedView} {ops : List EnvOp} :
+    hostedW S fm log V₀ V (.abort ops) ↔ Libc.hostedTopAt fm log V₀ V (.abort ops) := by
+  unfold hostedW; split <;> rfl
+
+/-- `hostedW` admits only what `hostedTopAt` admits. -/
+theorem hostedW_imp {S : Linked} {fm : Nat} {log : List Event} {V₀ V : SharedView} {ev : Event}
+    (h : hostedW S fm log V₀ V ev) : Libc.hostedTopAt fm log V₀ V ev := by
+  unfold hostedW at h
+  split at h
+  · cases ev <;> first | exact h.1 | exact h
+  · exact h
+
 /-- **The world `{}`'s environment is `env A` with the address-fixed
-top-level caller.** -/
+top-level caller** (`hostedW`). -/
 theorem envOf_eq (S : Linked) (syms : String → Nat) (A : Nat → Prop) :
-    envOf {} S syms A = envWith (env A).contract (env A).asm A (Libc.hostedTopAt (syms "main")) := by
+    envOf {} S syms A = envWith (env A).contract (env A).asm A (hostedW S (syms "main")) := by
   have : (envOf {} S syms A).contract = (env A).contract := funext (envOf_contract S syms A)
   rw [← this]; rfl
 

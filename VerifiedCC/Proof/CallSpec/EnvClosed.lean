@@ -141,7 +141,7 @@ names (`Mem.PtrBlock`; with both candidates dead it names the lower
 one, `Mem.norm`'s structural fallback, though it designates no live
 object: `Mem.Reachable` asks for liveness separately). -/
 theorem ptrBlock_amb {m : Mem} {b₁ b₂ b₀ : BlockId} {i : Nat} (hci : m.choiceOf i = none) :
-    Mem.PtrBlock (m.norm (.amb b₁ b₂ i)) b₀ ↔
+    Mem.PtrBlock (m.norm (.amb b₁ b₂ i .whole)) b₀ ↔
       (b₀ = b₂ ∧ m.aliveB b₂ = true) ∨ (b₀ = b₁ ∧ (m.aliveB b₁ = true ∨ m.aliveB b₂ = false)) := by
   simp only [Mem.norm, hci]
   cases h1 : m.aliveB b₁ <;> cases h2 : m.aliveB b₂ <;> simp [Mem.PtrBlock] <;> grind
@@ -224,7 +224,7 @@ never reachable. -/
 theorem envClosed_revealDead {m m' : Mem} {p : Ptr} (hr : Mem.RevealDead m p m') (h : m.EnvClosed) :
     m'.EnvClosed := by
   cases hr with
-  | @fresh b off blk a hb hal hadd _ =>
+  | @fresh b off _ blk a hb hal hadd _ =>
     intro b₀ blk₀ hR hb₀
     have hB : ∀ b', b' ≠ b → (m.update b { blk with addr := some a }).blocks b' = m.blocks b' :=
       fun b' e => by simp [Mem.update, e]

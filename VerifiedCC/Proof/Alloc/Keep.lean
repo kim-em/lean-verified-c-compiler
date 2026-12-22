@@ -28,6 +28,7 @@ open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.
 
 @[simp] theorem func_name (f : Func) : (Regalloc.func f).name = f.name := rfl
 @[simp] theorem func_sig (f : Func) : (Regalloc.func f).sig = f.sig := rfl
+@[simp] theorem func_va (f : Func) : (Regalloc.func f).va = f.va := rfl
 @[simp] theorem func_slots (f : Func) : (Regalloc.func f).slots = f.slots := rfl
 @[simp] theorem func_entry (f : Func) : (Regalloc.func f).entry = f.entry := rfl
 @[simp] theorem func_params_fst (f : Func) : (Regalloc.func f).params.map (·.1) = f.params.map (·.1) := by
@@ -139,6 +140,6 @@ theorem unitChecks_unit (m : Mx.Unit) (secs : List ObjSection) :
     fun _ => rfl
   simp only [unit_funcs, unit_decls, unit_globals, List.all_map, Function.comp_def, hf, func_params_length,
     Block.rename, callResolved_rename, callDeclared_rename, callArgsOk_rename, retWidthOk_rename, func_sig,
-    Func.pflt]
+    Func.pflt, vaFixedOk, func_va]
 
 end VerifiedCC.Proof.Alloc

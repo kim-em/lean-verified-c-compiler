@@ -61,7 +61,7 @@ def tmpBlk : Block :=
 def mT : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some tmpBlk else none
 
 /-- An activation of unit 0 with the temporary pending. -/
-def aT : Act := { Act.startIn 0 sF sBody none with outDest := some (.blk 1 0) }
+def aT : Act := { Act.startIn 0 sF sBody none with outDest := some (.blk 1 0 .whole) }
 
 /-! ### Coverage -/
 
@@ -90,7 +90,7 @@ theorem call_out_mem {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Ac
     {l : Option Event} {sym : String} {abis : List AbiVal} {hist : List Event} {rt : QualType} {e' : RExpr}
     {c' : ExprCont} {k' : Cont} {a' : Act} {stk' : List Frame} {m' : Mem} (ha : a.unit = 0) (hrt : rt.ty = .composite 0)
     (hs : CallStep LS E log e c k a stk m l (.wait (.pending sym abis hist rt e' c' k' a' :: stk') m')) :
-    ∃ bt r₀ rest, a'.outDest = some (.blk bt 0) ∧ abis = r₀ :: rest := by
+    ∃ bt r₀ rest, a'.outDest = some (.blk bt 0 .whole) ∧ abis = r₀ :: rest := by
   cases hs with
   | external _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
     rw [ha, hrt] at hr; exact absurd hr (by decide)
@@ -117,7 +117,7 @@ theorem not_retShape_agg (f : String) (args : List AbiVal) (e : RExpr) (c : Expr
 
 /-! ### The result -/
 
-theorem tmp_resolve : Mem.Resolve mT (mT.norm (.blk 1 0)) 24 8 1 0 :=
+theorem tmp_resolve : Mem.Resolve mT (mT.norm (.blk 1 0 .whole)) 24 8 1 0 :=
   .blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))
 
 /-- **The result is read from the temporary.** -/
@@ -281,8 +281,8 @@ theorem temp_unplaceable {m : Mem} {w : BlockId} (hw : m.blocks w = some wallBlk
     {n : Nat} (hn : 0 < n) (al : Nat) (t : DeclTy) (T : Target) (cs : Array Composite) (es : Array EnumInfo)
     (q : QualType) :
     ¬ ∃ m₄ r₀ m₅, ToAbi T cs es (m.alloc n al t (.object true) .unit false).1 (.pointer q)
-        (.ptr (.blk (m.alloc n al t (.object true) .unit false).2 0)) m₄ r₀ ∧
-      m₄.ExposeClosure [.ptr (.blk (m.alloc n al t (.object true) .unit false).2 0)] m₅ := by
+        (.ptr (.blk (m.alloc n al t (.object true) .unit false).2 0 .whole)) m₄ r₀ ∧
+      m₄.ExposeClosure [.ptr (.blk (m.alloc n al t (.object true) .unit false).2 0 .whole)] m₅ := by
   rintro ⟨m₄, r₀, m₅, hta, -⟩
   cases hta with
   | ptr _ hpi =>
@@ -305,11 +305,11 @@ theorem temp_unplaceable {m : Mem} {w : BlockId} (hw : m.blocks w = some wallBlk
 (`CallStep.placeMemRefused`): a call from unit 0 with a `struct t`
 result, its arguments shared and resolved to a memory with `wall`. -/
 theorem call_mem_refused {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
-    {fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} {m₃ : Mem} {w : BlockId}
+    {fn args fty gen ty kids e' p vs fps b s blk sym h t knr m₁ abis m₂} {m₃ : Mem} {w : BlockId}
     (ha : a.unit = 0) (hrt : fty.ret.ty = .composite 0)
     (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
-    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
+    (hn : m.norm p = .blk b 0 s) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK LS E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr)
     (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)))
     (hpre : (E.contract sym).pre (LS.profile a.unit).std (Event.eraseLog (m₃.histView log))

@@ -102,12 +102,12 @@ theorem MInv.storeMem (h : MInv L E u b M) {c : BlockId} (h1 : b ≤ c) (h2 : c 
     MInv L E u b (VerifiedCC.Logic.storeMem M c n v) := by
   rw [storeMem_eq_setMem]
   have hb := h.lt
-  have hne : ∀ c', c' ≠ c → (VerifiedCC.Logic.setMem M c 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)).blocks c' = M.blocks c' :=
+  have hne : ∀ c', c' ≠ c → (VerifiedCC.Logic.setMem M c 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)).blocks c' = M.blocks c' :=
     fun c' e => setMem_blocks_ne e
   obtain ⟨blk, hb₁, ha, hk⟩ := h.pc
   obtain ⟨blk', hb₂, ha', hk'⟩ := h.rv
   have hc' : ∀ c', ∀ {n' al}, CellAt M c' n' al →
-      CellAt (VerifiedCC.Logic.setMem M c 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) c' n' al := fun c' n' al hc => by
+      CellAt (VerifiedCC.Logic.setMem M c 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) c' n' al := fun c' n' al hc => by
     by_cases e : c' = c
     · subst e; exact cellAt_setMem hc
     · exact cellAt_eqB (hne c' e) hc
@@ -128,7 +128,7 @@ theorem MInv.storeMem (h : MInv L E u b M) {c : BlockId} (h1 : b ≤ c) (h2 : c 
         cases hb₀ : M.blocks c' with
         | none => rw [setMem_none hb₀] at hb'; cases hb'
         | some blk₀ =>
-          obtain ⟨blk'', hb'', -, hs⟩ := setMem_flags hb₀ 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+          obtain ⟨blk'', hb'', -, hs⟩ := setMem_flags hb₀ 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
           rw [hb'] at hb''; cases hb''; rw [hs]; exact h.priv _ h1' h2' blk₀ hb₀
       · exact h.priv c' h1' h2' blk (by rw [← hne c' e]; exact hb') }
 

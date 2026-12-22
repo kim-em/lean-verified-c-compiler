@@ -81,16 +81,16 @@ theorem RevealShared.eq_of_resolved {m m' : Mem} (hr : m.RevealShared m') (h : m
       | known => rfl
       | none => rfl
       | other => rfl
-      | @fresh b off blk a hb hal hna _ =>
-        have := h p hf b off blk hq hb
+      | @fresh b off sb blk a hb hal hna _ =>
+        have := h p hf b off sb blk hq hb
         rw [hna] at this; cases this
     subst e; exact ih h
-  | @live m m₁ m₂ p b off a hf hq hv _ ih =>
+  | @live m m₁ m₂ p b off sb a hf hq hv _ ih =>
     have e : m₁ = m := by
       cases hv with
       | known => rfl
       | @fresh blk _ hb _ hna _ =>
-        have := h p hf b off blk hq hb
+        have := h p hf b off sb blk hq hb
         rw [hna] at this; cases this
     subst e; exact ih h
 
@@ -108,7 +108,7 @@ theorem sharedResolved_of_noShared {m : Mem} (h : ∀ b blk, m.blocks b = some b
 theorem RevealDead.blocks_live {m m' : Mem} {q : Ptr} (h : RevealDead m q m') {b : BlockId} {blk : Block}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) : m'.blocks b = some blk := by
   cases h with
-  | @fresh b₀ _ blk₀ _ hb₀ hal₀ =>
+  | @fresh b₀ _ _ blk₀ _ hb₀ hal₀ =>
     have hne : b ≠ b₀ := by rintro rfl; rw [hb] at hb₀; cases hb₀; rw [hal] at hal₀; cases hal₀
     simp only [update, if_neg hne]; exact hb
   | _ => exact hb
@@ -161,7 +161,7 @@ theorem RevealShared.blocks_addr {m m' : Mem} (h : m.RevealShared m') {b : Block
     have : ∃ ad, m₁.blocks b = some { blk with addr := ad } ∧ (blk.addr.isSome = true → ad = blk.addr) := by
       generalize m.norm p = q at hd
       cases hd with
-      | @fresh b₀ _ blk₀ a₀ hb₀ _ hna₀ _ =>
+      | @fresh b₀ _ _ blk₀ a₀ hb₀ _ hna₀ _ =>
         by_cases hbe : b = b₀
         · subst hbe; rw [hb] at hb₀; cases hb₀
           exact ⟨some a₀, by simp [update], fun h => by rw [hna₀] at h; cases h⟩

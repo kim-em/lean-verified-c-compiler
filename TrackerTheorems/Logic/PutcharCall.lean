@@ -76,7 +76,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
         (.wait (.pending "putchar" [.mk 32 (BitVec.ofInt 32 v)] [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
           (m.bindExt "putchar" h t' knr).pushView) := by
     intro h t' knr hx
-    refine .external .here rfl noConflict_nil_pair (by simp [Mem.norm]) hb hal hkd
+    refine .external .here rfl noConflict_nil_pair (by simp [Mem.norm]; rfl) hb hal hkd
       hx hna ?_ (by rw [hE]; trivial) hta rfl hxc (.done hres) hrm (sp := 0)
     rintro ⟨t', ht', cc, rfl⟩
     have := List.mem_of_mem_drop ht'

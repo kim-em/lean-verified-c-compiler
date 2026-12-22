@@ -91,7 +91,7 @@ theorem flag_write_eq {A : Nat → Prop} {m₁} (h : flagMemR.EnvOps A opsF m₁
 /-- Every block of `flagSetR` has its address, so its shared bytes need
 no resolution at the return (`Mem.SharedResolved`). -/
 theorem flagSetR_resolved : flagSetR.SharedResolved := by
-  intro _ _ b _ blk _ hb
+  intro _ _ b _ _ blk _ hb
   by_cases h1 : b = 1
   · subst h1; simp [flagSetR, Mem.update] at hb; subst hb; simp [Mem.setBytes, flagBlk, blk0]
   · have hb' : (hMem2 flagBlk).blocks b = some blk := by

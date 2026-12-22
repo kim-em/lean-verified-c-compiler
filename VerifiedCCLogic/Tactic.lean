@@ -145,7 +145,7 @@ open Lean Meta Elab Tactic
 with `BlockId` unfolded (an abbreviation of `Nat` that `omega` does not
 see through). -/
 macro "c_disch" : tactic => `(tactic| first | assumption | rfl | decide | (simp [*]; done) |
-  (simp only [VerifiedCC.Spike.BlockId] at *; omega))
+  (simp only [VerifiedCC.C.BlockId] at *; omega))
 
 namespace CExec
 

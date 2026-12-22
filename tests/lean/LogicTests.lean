@@ -440,11 +440,11 @@ theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_l
     rfl
   simp only [aV] at hx
   have hok0 : DecayOK blk 0 4 := ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩
-  have hd : ptrVal ⟨L, a⟩ m (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44)) = some (.blk b 0) := by
+  have hd : ptrVal ⟨L, a⟩ m (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44)) = some (.blk b 0 .whole) := by
     simp [ptrVal, decayPtr, aV, refBlock, hres, hx, hb, hok0]
     rfl
   have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44))
-      (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8) := by
+      (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8 .whole) := by
     have := hok.2.2.1
     simp [ptrVal.eq_5, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
     omega
@@ -590,7 +590,7 @@ theorem rdP_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_
 /-- `*p` reads the integer where `p` points. -/
 theorem derefP_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp b off : Nat}
     {v : Int} (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
-    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hc : cellValAt m b off 4 true 4 = some v) :
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off .whole)) (hc : cellValAt m b off 4 true 4 = some v) :
     pureVal ⟨L, a⟩ m derefPE = some v := by
   have hv : volFree ⟨L, a⟩ (.mk (.deref rdP false) tInt .lvalue (posU 24)) = true := by
     simp [volFree, namedObj, ptrObj, rdP]
@@ -604,7 +604,7 @@ its screening admits (`ptrVarShape`). -/
 theorem derefP_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
     {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp b off : Nat} {v : Int}
     (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
-    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hc : cellValAt m b off 4 true 4 = some v) :
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off .whole)) (hc : cellValAt m b off 4 true 4 = some v) :
     Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some derefPE)) k a stk m) := by
   have hv := derefP_val hT hbp hd hp hc
   c_exec
@@ -641,8 +641,8 @@ theorem ptrRd_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_6
 /-- `p != e` for two pointers into one live block: their offsets differ. -/
 theorem neE_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp be b o oe : Nat}
     (hbp : a.locals "p" = some bp) (hbe : a.locals "e" = some be) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
-    (hde : declVol ⟨L, a⟩ (.local "e") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
-    (he : ptrCellAt m be 0 8 = some (.blk b oe)) (hal : m.isAlive b) :
+    (hde : declVol ⟨L, a⟩ (.local "e") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o .whole))
+    (he : ptrCellAt m be 0 8 = some (.blk b oe .whole)) (hal : m.isAlive b) :
     condVal ⟨L, a⟩ m neE = some (if o = oe then 0 else 1) := by
   have hl : m.aliveB b = true := aliveB_iff.mpr hal
   have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
@@ -653,15 +653,15 @@ theorem neE_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_
 comparison may depend on the placement, `Mem.PtrEq.unknownMay`). -/
 theorem neE_none {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp be b b' o oe : Nat}
     (hbp : a.locals "p" = some bp) (hbe : a.locals "e" = some be) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
-    (hde : declVol ⟨L, a⟩ (.local "e") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
-    (he : ptrCellAt m be 0 8 = some (.blk b' oe)) (hb : b ≠ b') :
+    (hde : declVol ⟨L, a⟩ (.local "e") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o .whole))
+    (he : ptrCellAt m be 0 8 = some (.blk b' oe .whole)) (hb : b ≠ b') :
     condVal ⟨L, a⟩ m neE = none := by
   simp [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, hb]
 
 /-- `*p != v`. -/
 theorem neV_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp b o : Nat} {x v : Int}
     (hbp : a.locals "p" = some bp) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
-    (hp : ptrCellAt m bp 0 8 = some (.blk b o)) (hx : cellValAt m b o 4 true 4 = some x)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b o .whole)) (hx : cellValAt m b o 4 true 4 = some x)
     (hv : readVal ⟨L, a⟩ m (.local "v") tInt = some v) :
     pureVal ⟨L, a⟩ m neV = some (if x = v then 0 else 1) := by
   have hvf : volFree ⟨L, a⟩ (.mk (.deref (ptrRd "p" 50) false) tInt .lvalue (posU 49)) = true := by
@@ -683,7 +683,7 @@ theorem neV_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_
 theorem findC_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp be b o oe : Nat}
     {x v : Int} (hbp : a.locals "p" = some bp) (hbe : a.locals "e" = some be)
     (hdp : declVol ⟨L, a⟩ (.local "p") = false) (hde : declVol ⟨L, a⟩ (.local "e") = false)
-    (hp : ptrCellAt m bp 0 8 = some (.blk b o)) (he : ptrCellAt m be 0 8 = some (.blk b oe)) (hal : m.isAlive b)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b o .whole)) (he : ptrCellAt m be 0 8 = some (.blk b oe .whole)) (hal : m.isAlive b)
     (hx : o ≠ oe → cellValAt m b o 4 true 4 = some x) (hv : readVal ⟨L, a⟩ m (.local "v") tInt = some v) :
     condVal ⟨L, a⟩ m findC = some (if o = oe then 0 else if x = v then 0 else 1) := by
   have hn := neE_val hT hbp hbe hdp hde hp he hal
@@ -712,8 +712,8 @@ returns 1 (`exec_retC_auto`). -/
 theorem retNe_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
     {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
     (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
-    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
-    (hq : ptrCellAt m bq 0 8 = some (.blk b (o + 4))) (hal : m.isAlive b) :
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o .whole))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b (o + 4) .whole)) (hal : m.isAlive b) :
     Exec L E log (fun st => ∃ m', st = .ret (.int 1) k a stk m')
       (.stmt (.ret (some retNe)) k a stk m) := by
   have hv : condVal ⟨L, a⟩ m retNe = some 1 := by
@@ -751,8 +751,8 @@ increment skipped: the memory returned in only observes the first
 theorem andInc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
     {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
     (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
-    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
-    (hq : ptrCellAt m bq 0 8 = some (.blk b o)) (hal : m.isAlive b) :
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o .whole))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o .whole)) (hal : m.isAlive b) :
     Exec L E log (fun st => ∃ m', Observed m m' ∧ st = .ret (.int 0) k a stk m')
       (.stmt (.ret (some andInc)) k a stk m) := by
   have hv : condVal ⟨L, a⟩ m andInc = some 0 := by
@@ -767,8 +767,8 @@ increment skipped (the memory only observed, as for `&&`). -/
 theorem orInc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
     {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
     (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
-    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
-    (hq : ptrCellAt m bq 0 8 = some (.blk b o)) (hal : m.isAlive b) :
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o .whole))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o .whole)) (hal : m.isAlive b) :
     Exec L E log (fun st => ∃ m', Observed m m' ∧ st = .ret (.int 1) k a stk m')
       (.stmt (.ret (some orInc)) k a stk m) := by
   have hv : condVal ⟨L, a⟩ m orInc = some 1 := by
@@ -782,7 +782,7 @@ theorem orInc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
 theorem notOr_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp bq b o₁ o₂ : Nat}
     {n : Int} (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq)
     (hdp : declVol ⟨L, a⟩ (.local "p") = false) (hdq : declVol ⟨L, a⟩ (.local "q") = false)
-    (hp : ptrCellAt m bp 0 8 = some (.blk b o₁)) (hq : ptrCellAt m bq 0 8 = some (.blk b o₂)) (hal : m.isAlive b)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b o₁ .whole)) (hq : ptrCellAt m bq 0 8 = some (.blk b o₂ .whole)) (hal : m.isAlive b)
     (hn : o₁ ≠ o₂ → readVal ⟨L, a⟩ m (.local "n") tInt = some n) :
     condVal ⟨L, a⟩ m notOr = some (if o₁ = o₂ then 0 else if n = 0 then 1 else 0) := by
   have hl : m.aliveB b = true := aliveB_iff.mpr hal
@@ -799,8 +799,8 @@ whatever `n` (`c_exec` through `!` and `||`). -/
 theorem notOr_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
     {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
     (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
-    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
-    (hq : ptrCellAt m bq 0 8 = some (.blk b o)) (hal : m.isAlive b) :
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o .whole))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o .whole)) (hal : m.isAlive b) :
     Exec L E log (fun st => ∃ m', st = .ret (.int 0) k a stk m') (.stmt (.ret (some notOr)) k a stk m) := by
   have hv : condVal ⟨L, a⟩ m notOr = some 0 := by
     simpa using notOr_val (n := 0) hT hbp hbq hdp hdq hp hq hal (fun h => absurd rfl h)
@@ -822,8 +822,8 @@ def subPQ : Expr := .mk (.ptrDiff (ptrRd "p" 33) (ptrRd "q" 37) 4) tLong .rvalue
 `int`s apart, is that number. -/
 theorem subPQ_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp bq b o₁ o₂ : Nat}
     (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
-    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o₁))
-    (hq : ptrCellAt m bq 0 8 = some (.blk b o₂)) (hl : m.isLiveObject b) (hd : ((o₁ : Int) - o₂) % 4 = 0)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o₁ .whole))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o₂ .whole)) (hl : m.isLiveObject b) (hd : ((o₁ : Int) - o₂) % 4 = 0)
     (hr : InRange L.target .long (((o₁ : Int) - o₂) / 4)) :
     pureVal ⟨L, a⟩ m subPQ = some (((o₁ : Int) - o₂) / 4) := by
   have hty : tLong.ty = .int .long := rfl
@@ -833,8 +833,8 @@ theorem subPQ_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_6
 /-- Pointers into different blocks have no difference (C17 6.5.6p9). -/
 theorem subPQ_none {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp bq b b' o₁ o₂ : Nat}
     (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
-    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o₁))
-    (hq : ptrCellAt m bq 0 8 = some (.blk b' o₂)) (hb : b ≠ b') :
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o₁ .whole))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b' o₂ .whole)) (hb : b ≠ b') :
     pureVal ⟨L, a⟩ m subPQ = none := by
   have hty : tLong.ty = .int .long := rfl
   simp [subPQ, hty, pureVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, ptrDiffVal, hb]
@@ -843,13 +843,13 @@ theorem subPQ_none {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_
 object (C17 6.2.4p2), a byte distance no multiple of the element size,
 and a quotient outside the result type (C17 6.5.6p9). -/
 example {m : Mem} {b : BlockId} (hd : liveObjB m b = false) :
-    ptrDiffVal .x86_64_linux m .long 4 (.blk b 8) (.blk b 0) = none := by
+    ptrDiffVal .x86_64_linux m .long 4 (.blk b 8 .whole) (.blk b 0 .whole) = none := by
   simp [ptrDiffVal, hd]
 
-example {m : Mem} {b : BlockId} : ptrDiffVal .x86_64_linux m .long 4 (.blk b 2) (.blk b 0) = none := by
+example {m : Mem} {b : BlockId} : ptrDiffVal .x86_64_linux m .long 4 (.blk b 2 .whole) (.blk b 0 .whole) = none := by
   simp [ptrDiffVal]
 
-example {m : Mem} {b : BlockId} : ptrDiffVal .x86_64_linux m .long 1 (.blk b (2 ^ 63)) (.blk b 0) = none := by
+example {m : Mem} {b : BlockId} : ptrDiffVal .x86_64_linux m .long 1 (.blk b (2 ^ 63) .whole) (.blk b 0 .whole) = none := by
   have : ¬ InRange .x86_64_linux .long ((((2 ^ 63 : Nat) : Int) - ((0 : Nat) : Int)) / ((1 : Nat) : Int)) := by
     decide
   simp only [ptrDiffVal, ite_eq_right_iff]
@@ -860,8 +860,8 @@ returns 2. -/
 theorem subPQ_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
     {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
     (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
-    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b (o + 8)))
-    (hq : ptrCellAt m bq 0 8 = some (.blk b o)) (hl : m.isLiveObject b) :
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b (o + 8) .whole))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o .whole)) (hl : m.isLiveObject b) :
     Exec L E log (fun st => st = .ret (.int 2) k a stk m) (.stmt (.ret (some subPQ)) k a stk m) := by
   have h2 : (((o + 8 : Nat) : Int) - (o : Nat)) / 4 = 2 := by omega
   have hr : InRange L.target .long ((((o + 8 : Nat) : Int) - (o : Nat)) / 4) := by
@@ -1152,14 +1152,14 @@ def tIntArr4 : QualType := .mk (.array tInt (.fixed 4)) {} none
 def mT : Mem := (Mem.empty.alloc 16 4 (LW.declTy 0 tIntArr4) (.object true) .unit false).1
 def mP₀ : Mem := (mT.alloc 8 8 (LW.declTy 0 tIntPtr) (.object true) .unit false).1
 /-- `p = &t[0]`. -/
-def mP : Mem := storePtrMem mP₀ 1 0 (.blk 0 0)
+def mP : Mem := storePtrMem mP₀ 1 0 (.blk 0 0 .whole)
 
 theorem mP₀_slot : SlotAt mP₀ 1 0 8 8 :=
   slotAt_of_cellAt (cellAt_alloc (m := mT) (size := 8) (align := 8) (ty := LW.declTy 0 tIntPtr) (owner := .unit)
     (rl := false) (n := 8) (al := 8) (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl))
 
 /-- A stored pointer reads back. -/
-theorem mP_cell : ptrCellAt mP 1 0 8 = some (.blk 0 0) := ptrCellAt_storePtrMem mP₀_slot.readAt _
+theorem mP_cell : ptrCellAt mP 1 0 8 = some (.blk 0 0 .whole) := ptrCellAt_storePtrMem mP₀_slot.readAt _
 
 /-- A pointer slot not yet set (its bytes `.undef`, `Decode.ptrIndet`)
 holds no pointer `readPtr` reads. -/
@@ -1170,17 +1170,17 @@ whole pointer's fragments only. -/
 example : readPtr ⟨LW, aP⟩ (storeMem mP₀ 1 8 0) (.local "p") tIntPtr = none := by decide
 
 /-- A store into another block keeps the pointer's cell. -/
-example (n : Nat) (v : Int) : ptrCellAt (storeMem mP 0 n v) 1 0 8 = some (.blk 0 0) := by
+example (n : Nat) (v : Int) : ptrCellAt (storeMem mP 0 n v) 1 0 8 = some (.blk 0 0 .whole) := by
   rw [ptrCellAt_storeMem_ne (by decide)]; exact mP_cell
 
 /-- `p++` moves `p` by one `int`, within `t`. -/
-theorem mP_add : addPtr mP (.blk 0 0) (incBy true 4) = some (.blk 0 4) := by decide
+theorem mP_add : addPtr mP (.blk 0 0 .whole) (incBy true 4) = some (.blk 0 4 .whole) := by decide
 
 /-- `p++;` on `p`, its premises met: every execution stores `&t[1]`, which
 then reads back. -/
 example {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} :
-    Exec LW E log (fun st => st = .stmt .null k aP stk (storePtrMem mP 1 0 (.blk 0 4)) ∧
-        ptrCellAt (storePtrMem mP 1 0 (.blk 0 4)) 1 0 8 = some (.blk 0 4))
+    Exec LW E log (fun st => st = .stmt .null k aP stk (storePtrMem mP 1 0 (.blk 0 4 .whole)) ∧
+        ptrCellAt (storePtrMem mP 1 0 (.blk 0 4 .whole)) 1 0 8 = some (.blk 0 4 .whole))
       (.stmt (.expr (.mk (.ptrIncDec false true (.mk (.var (.local "p")) tIntPtr .lvalue (pos 1)) 4) tIntPtr .rvalue
         (pos 2))) k aP stk mP) := by
   have hslot : SlotAt mP 1 0 8 8 := by unfold mP; exact slotAt_storePtrMem mP₀_slot
@@ -1558,7 +1558,7 @@ example {Q : State → Prop} {t e : Stmt} (hv : (pureVal ⟨L, a⟩ m (rdU "n" t
 /-- A memory with `n` more records of the same same-block comparison. -/
 def chainObs : Nat → Mem → Mem
   | 0, m => m
-  | n + 1, m => (chainObs n m).observe (.blk 0 0) (.blk 0 0) true
+  | n + 1, m => (chainObs n m).observe (.blk 0 0 .whole) (.blk 0 0 .whole) true
 
 set_option maxRecDepth 128 in
 /-- An observation whose two memories are only told apart by a deep
@@ -2222,7 +2222,7 @@ example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
       {log : List VerifiedCC.C.Event} {a : VerifiedCC.C.Act} {m : VerifiedCC.C.Mem} {r : LeanCFrontend.Ast.VarRef}
       {t : LeanCFrontend.Ast.QualType} {lv : LeanCFrontend.SrcPos} {pT : LeanCFrontend.Ast.QualType}
       {lf : LeanCFrontend.SrcPos} {e : LeanCFrontend.Ast.Expr} {fty : LeanCFrontend.Ast.FunType} {gen : Bool}
-      {ty : LeanCFrontend.Ast.QualType} {bf : VerifiedCC.Spike.BlockId} {v : Int} {fpa : VerifiedCC.C.Footprint}
+      {ty : LeanCFrontend.Ast.QualType} {bf : VerifiedCC.C.BlockId} {v : Int} {fpa : VerifiedCC.C.Footprint}
       {c : VerifiedCC.C.ExprCont} {kk : VerifiedCC.C.Cont} {stk : List VerifiedCC.C.Frame} [VerifiedCC.C.EnvSpec.PreTrue E]
       {P : List VerifiedCC.C.Event → Prop} {W Q : VerifiedCC.C.State × List VerifiedCC.C.Event → Prop},
       (∀ (c : VerifiedCC.C.State × List VerifiedCC.C.Event), VerifiedCC.Logic.PutW c → W c) →
@@ -2344,7 +2344,7 @@ example : ∀ {L : VerifiedCC.C.Linked} {a : VerifiedCC.C.Act} {m : VerifiedCC.C
 
 example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
       {log : List VerifiedCC.C.Event} {a : VerifiedCC.C.Act} {I : VerifiedCC.C.Mem → Prop}
-      {R : VerifiedCC.C.Mem → VerifiedCC.C.Mem → Prop} {bg : VerifiedCC.Spike.BlockId} {fty : LeanCFrontend.Ast.FunType}
+      {R : VerifiedCC.C.Mem → VerifiedCC.C.Mem → Prop} {bg : VerifiedCC.C.BlockId} {fty : LeanCFrontend.Ast.FunType}
       {w : VerifiedCC.C.Val},
       VerifiedCC.Logic.CalleeSpecR L E log a I R bg #[] fty [] w →
         ∀ {Q : VerifiedCC.C.State → Prop} {r : VerifiedCC.C.RExpr} {c : VerifiedCC.C.ExprCont} {k : VerifiedCC.C.Cont}
@@ -2362,11 +2362,11 @@ example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
                           ∃ (ty' : LeanCFrontend.Ast.QualType),
                             VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn args fty' gen) ty kids =
                               VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn' #[] fty gen') ty'
-                                [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.Spike.Ptr.blk bg 0)) []]) →
+                                [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.C.Ptr.blk bg 0 .whole)) []]) →
                 (∀ (fn : LeanCFrontend.Ast.Expr) (gen : Bool) (ty : LeanCFrontend.Ast.QualType) (e' : VerifiedCC.C.RExpr),
                     VerifiedCC.C.Plug r
                         (VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn #[] fty gen) ty
-                          [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.Spike.Ptr.blk bg 0)) []])
+                          [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.C.Ptr.blk bg 0 .whole)) []])
                         (VerifiedCC.C.RExpr.hole []) e' →
                       (∃ (e'' : VerifiedCC.C.RExpr),
                           VerifiedCC.C.PlugRet e' (VerifiedCC.C.RExpr.hole []) (VerifiedCC.C.RExpr.val w []) e'') ∧
@@ -2417,8 +2417,8 @@ theorem chRd_val (hT : L.target = Target.x86_64_linux) {x : String} {c : Nat} {b
 /-- `lo < hi` for two pointers into one live object: their offsets compared. -/
 theorem ltE_val (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ : Nat} (hbl : a.locals "lo" = some bl)
     (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
-    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
-    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hlo : m.isLiveObject b) :
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁ .whole))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂ .whole)) (hlo : m.isLiveObject b) :
     condVal ⟨L, a⟩ m ltE = some (if o₁ < o₂ then 1 else 0) := by
   rw [ltE, condVal_ptrRel (.inl rfl) (chRd_val hT hbl hdl hl) (chRd_val hT hbh hdh hh) hlo]
   by_cases h : o₁ < o₂ <;> simp [cmpNum, h]
@@ -2427,8 +2427,8 @@ theorem ltE_val (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ : Nat} 
 6.5.8p5 leaves their relational comparison undefined). -/
 theorem ltE_none (hT : L.target = Target.x86_64_linux) {bl bh b b' o₁ o₂ : Nat} (hbl : a.locals "lo" = some bl)
     (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
-    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
-    (hh : ptrCellAt m bh 0 8 = some (.blk b' o₂)) (hb : b ≠ b') :
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁ .whole))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b' o₂ .whole)) (hb : b ≠ b') :
     condVal ⟨L, a⟩ m ltE = none := by
   simp [ltE, condVal, ptrRelVal, chRd_val hT hbl hdl hl, chRd_val hT hbh hdh hh, hb]
 
@@ -2441,7 +2441,7 @@ with `o`. -/
 theorem relE_val (hT : L.target = Target.x86_64_linux) {o : CmpOp} {x y : String} {bx byk b ox oy : Nat}
     (ho : o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge) (hbx : a.locals x = some bx) (hby : a.locals y = some byk)
     (hdx : declVol ⟨L, a⟩ (.local x) = false) (hdy : declVol ⟨L, a⟩ (.local y) = false)
-    (hx : ptrCellAt m bx 0 8 = some (.blk b ox)) (hy : ptrCellAt m byk 0 8 = some (.blk b oy))
+    (hx : ptrCellAt m bx 0 8 = some (.blk b ox .whole)) (hy : ptrCellAt m byk 0 8 = some (.blk b oy .whole))
     (hlo : m.isLiveObject b) :
     condVal ⟨L, a⟩ m (relE o x y) = some (if cmpNum o (ox : Int) (oy : Int) then 1 else 0) :=
   condVal_ptrRel ho (chRd_val hT hbx hdx hx) (chRd_val hT hby hdy hy) hlo
@@ -2454,14 +2454,14 @@ include hT hbl hbh hdl hdh hlo
 
 /-- `hi > lo`, the operands reversed, `lo` the start of a 4-byte array and
 `hi` its end (one past its last element, C17 6.5.8p5): true. -/
-example (hl : ptrCellAt m bl 0 8 = some (.blk b 0)) (hh : ptrCellAt m bh 0 8 = some (.blk b 4)) :
+example (hl : ptrCellAt m bl 0 8 = some (.blk b 0 .whole)) (hh : ptrCellAt m bh 0 8 = some (.blk b 4 .whole)) :
     condVal ⟨L, a⟩ m (relE .gt "hi" "lo") = some 1 := by
   rw [relE_val hT (.inr (.inl rfl)) hbh hbl hdh hdl hh hl hlo]; decide
 
 /-- `lo <= hi` and `lo >= hi` for two equal one-past pointers of a 4-byte
 array are true, `lo < hi` and `lo > hi` false: the non-strict operators
 are not the strict ones (C17 6.5.8p5, p6). -/
-example (hl : ptrCellAt m bl 0 8 = some (.blk b 4)) (hh : ptrCellAt m bh 0 8 = some (.blk b 4)) :
+example (hl : ptrCellAt m bl 0 8 = some (.blk b 4 .whole)) (hh : ptrCellAt m bh 0 8 = some (.blk b 4 .whole)) :
     condVal ⟨L, a⟩ m (relE .le "lo" "hi") = some 1 ∧ condVal ⟨L, a⟩ m (relE .ge "lo" "hi") = some 1 ∧
       condVal ⟨L, a⟩ m (relE .lt "lo" "hi") = some 0 ∧ condVal ⟨L, a⟩ m (relE .gt "lo" "hi") = some 0 := by
   refine ⟨?_, ?_, ?_, ?_⟩
@@ -2476,8 +2476,8 @@ end RelOps
 the object's lifetime has ended). -/
 theorem ltE_none_dead (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ : Nat} {blk : Block}
     (hbl : a.locals "lo" = some bl) (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
-    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
-    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hb : m.blocks b = some blk) (hd : blk.alive = false) :
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁ .whole))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂ .whole)) (hb : m.blocks b = some blk) (hd : blk.alive = false) :
     condVal ⟨L, a⟩ m ltE = none := by
   simp [ltE, condVal, ptrRelVal, chRd_val hT hbl hdl hl, chRd_val hT hbh hdh hh, liveObjB, hb, hd]
 
@@ -2485,8 +2485,8 @@ theorem ltE_none_dead (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ :
 outside `condVal` (C17 6.5.8p2: relational operands point to objects). -/
 theorem ltE_none_fn (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ : Nat} {blk : Block}
     (hbl : a.locals "lo" = some bl) (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
-    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
-    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hb : m.blocks b = some blk) (hn : blk.isObject = false) :
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁ .whole))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂ .whole)) (hb : m.blocks b = some blk) (hn : blk.isObject = false) :
     condVal ⟨L, a⟩ m ltE = none := by
   simp [ltE, condVal, ptrRelVal, chRd_val hT hbl hdl hl, chRd_val hT hbh hdh hh, liveObjB, hb, hn]
 
@@ -2501,15 +2501,15 @@ theorem ltE_none_null (hT : L.target = Target.x86_64_linux) {bl bh : Nat} {q : P
 /-- `ptrRelVal` has no value for an operator other than the four relational
 ones: `==` of two equal pointers into a live object is `condVal`'s
 `Red.ptrEq` branch, not this one. -/
-example {b : BlockId} : ptrRelVal m .eq (some (.blk b 0)) (some (.blk b 0)) = none := by
+example {b : BlockId} : ptrRelVal m .eq (some (.blk b 0 .whole)) (some (.blk b 0 .whole)) = none := by
   simp [ptrRelVal]
 
 /-- **The step of `lo < hi` records nothing**: from its two operands'
 values, the comparison leaves the memory as it is. -/
 example (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ : Nat} (hbl : a.locals "lo" = some bl)
     (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
-    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
-    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hlo : m.isLiveObject b) {kl kh r' : RExpr} {m' : Mem}
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁ .whole))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂ .whole)) (hlo : m.isLiveObject b) {kl kh r' : RExpr} {m' : Mem}
     (hkl : PE ⟨L, a⟩ m (rdU "lo" tPCh 1) kl) (hkh : PE ⟨L, a⟩ m (rdU "hi" tPCh 2) kh)
     (hr : Red ⟨L, a⟩ (.op (.cmp .lt .pointer (rdU "lo" tPCh 1) (rdU "hi" tPCh 2) false) tInt [kl, kh]) m r' m') :
     m' = m :=
@@ -2519,8 +2519,8 @@ example (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ : Nat} (hbl : a
 below `hi`, in the same memory (a relational comparison records nothing). -/
 example (hT : L.target = Target.x86_64_linux) {body : Stmt} {bl bh b o₁ o₂ : Nat} (hbl : a.locals "lo" = some bl)
     (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
-    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
-    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hlo : m.isLiveObject b) (h12 : o₁ < o₂)
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁ .whole))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂ .whole)) (hlo : m.isLiveObject b) (h12 : o₁ < o₂)
     (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt body (.loopWhile ltE body k) a stk m')) :
     Exec L E log Q (.stmt (.while ltE body) k a stk m) :=
   exec_whileC (ltE_val hT hbl hbh hdl hdh hl hh hlo) (fun m' ho _ => ht m' ho)
@@ -2737,7 +2737,7 @@ lvalue conversion. -/
 def asgTS : Stmt := .expr (.mk (.assign tL (.mk (.conv .lvalue sL false false []) tRec .rvalue (pos 7))) tRec .rvalue (pos 5))
 
 /-- `{3, 5}`'s bytes. -/
-def sBytes : List AByte := ((bytesOfInt 4 3) ++ (bytesOfInt 4 5)).map VerifiedCC.Spike.AByte.int
+def sBytes : List AByte := ((bytesOfInt 4 3) ++ (bytesOfInt 4 5)).map VerifiedCC.C.AByte.int
 def mR₀ : Mem :=
   ((Mem.empty.alloc 8 4 (LR.declTy 0 tRec) (.object true) .unit false).1.alloc 8 4 (LR.declTy 0 tRec)
     (.object true) .unit false).1
@@ -2923,14 +2923,14 @@ def wMem (c : CompositeId) (i : Nat) : Expr := .mk (.member (wV c) c i) tUC8 .lv
 
 theorem member_decay_zero {X : Ctx} {m : Mem} {c : CompositeId} {i : Nat} {b : BlockId} {blk : Block} {n al : Nat}
     (hr : refBlock X (.local "w") = some b) (hx : decayExtent X.L X.act m (wMem c i) = (n, al))
-    (hb : m.blocks b = some blk) (hm : memberPtr X m c i (.blk b 0) = some (.blk b 0)) (hok : DecayOK blk n al) :
-    ptrVal X m (.mk (.conv .arrayDecay (wMem c i) false false []) tUCP .rvalue (posA 2)) = some (.blk b 0) := by
+    (hb : m.blocks b = some blk) (hm : memberPtr X m c i (.blk b 0 .whole) = some (.blk b 0 .whole)) (hok : DecayOK blk n al) :
+    ptrVal X m (.mk (.conv .arrayDecay (wMem c i) false false []) tUCP .rvalue (posA 2)) = some (.blk b 0 .whole) := by
   simp only [wMem, wV, tUC8] at hx
   simp [ptrVal, decayPtr, wMem, wV, hr, hx, hb, hm, hok, runtimeArray, tUC8, QualType.ty, lenRuntime]
 
 theorem member_decay_nonzero {X : Ctx} {m : Mem} {c : CompositeId} {i : Nat} {b : BlockId} {blk : Block} {o : Nat}
     (ho : o ≠ 0) (hr : refBlock X (.local "w") = some b) (hb : m.blocks b = some blk)
-    (hm : memberPtr X m c i (.blk b 0) = some (.blk b o)) :
+    (hm : memberPtr X m c i (.blk b 0 .whole) = some (.blk b o .whole)) :
     ptrVal X m (.mk (.conv .arrayDecay (wMem c i) false false []) tUCP .rvalue (posA 2)) = none := by
   simp [ptrVal, decayPtr, wMem, wV, hr, hb, hm, ho, runtimeArray, tUC8, QualType.ty, lenRuntime]
 

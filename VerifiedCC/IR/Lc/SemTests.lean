@@ -319,16 +319,16 @@ theorem declTy_noVol {blk : Block} {t : LeanCFrontend.Ast.QualType} (h : blk.ty 
 def ctxArr : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none }
 
 /-- Temporary 1 holds `&a[1]`. -/
-abbrev ρ₁ : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4))
+abbrev ρ₁ : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))
 
 def off (v : Int) : Expr .offset := .const (BitVec.ofInt 64 v)
 
 /-- `&a[0] + 2` on `int a[4]` is `a + 8` (C11 6.5.6p8: scaled by the
 element size). -/
 theorem lc_ptrAdd_scaled :
-    InstrStep ctxArr ρ₀ (.ptrAdd ⟨1⟩ (.slot 0) (off 2) 4 none) memArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) memArr := by
+    InstrStep ctxArr ρ₀ (.ptrAdd ⟨1⟩ (.slot 0) (off 2) 4 none) memArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))) memArr := by
   have h := InstrStep.ptrAdd (X := ctxArr) (ρ := ρ₀) (x := ⟨1⟩) (p := .slot 0) (k := off 2) (scale := 4) (whole := none)
-    (m := memArr) (q := .blk 0 0) (n := 2) (q' := .blk 0 8) (by decide) (by decide) (fun _ h => by cases h)
+    (m := memArr) (q := .blk 0 0 .whole) (n := 2) (q' := .blk 0 8 .whole) (by decide) (by decide) (fun _ h => by cases h)
     (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
   exact h
 
@@ -343,7 +343,7 @@ def memAmb : Mem :=
   { blocks := fun b => if b = 0 then some arr else if b = 1 then some arrInt else none,
     next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))
+abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0 .whole))
 
 /-- The `ptrAdd` of a member at offset 0 of a 16-byte structure
 (`whole = some 16`) through the ambiguous pointer has no step, as
@@ -354,10 +354,10 @@ theorem lc_ptrAdd_member_small :
   rintro ⟨ρ', m', h⟩
   cases h with
   | ptrAdd hp _ hw _ =>
-    have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
+    have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0 .whole)) := by decide
     rw [e] at hp; cases hp
     obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
-    have hn : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr, arrInt]
+    have hn : memAmb.norm (.amb 0 1 0 .whole) = .amb 0 1 0 .whole := by simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr, arrInt]
     rw [hn] at hq
     cases hq with
     | ambUp hb _ _ h₂ => simp [memAmb] at hb; subst hb; simp [arrInt] at h₂
@@ -385,14 +385,14 @@ theorem lc_ptrAdd_member_negative :
 it, as `Red.member` does; a plain `+ 0` leaves it unresolved. -/
 theorem lc_ptrAdd_member_commits :
     InstrStep ctxArr ρAmb (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 (some 16)) memAmb2
-      (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0))) (memAmb2.commitAdd (.amb 0 1 0) 16) ∧
-    (memAmb2.commitAdd (.amb 0 1 0) 16).ambChoice 0 = some true ∧
+      (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0 .whole))) (memAmb2.commitAdd (.amb 0 1 0 .whole) 16) ∧
+    (memAmb2.commitAdd (.amb 0 1 0 .whole) 16).ambChoice 0 = some true ∧
     InstrStep ctxArr ρAmb (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 none) memAmb2
-      (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0))) memAmb2 := by
-  have hn : memAmb2.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb2, Mem.aliveB, arr]
-  have hz : memAmb2.PtrAdd (memAmb2.norm (.amb 0 1 0)) (0 * (1 : Nat)) (.amb 0 1 0) := by
+      (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0 .whole))) memAmb2 := by
+  have hn : memAmb2.norm (.amb 0 1 0 .whole) = .amb 0 1 0 .whole := by simp [Mem.norm, Mem.choiceOf, memAmb2, Mem.aliveB, arr]
+  have hz : memAmb2.PtrAdd (memAmb2.norm (.amb 0 1 0 .whole)) (0 * (1 : Nat)) (.amb 0 1 0 .whole) := by
     rw [hn]; exact .ambZero ⟨arr, by simp [memAmb2], rfl⟩
-  have hp : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
+  have hp : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0 .whole)) := by decide
   have hk : (off 0).eval ctxArr ρAmb = some (.int 0) := by decide
   refine ⟨?_, by simp [Mem.commitAdd, Mem.commit, Mem.choiceOf, memAmb2], ?_⟩
   · have h := InstrStep.ptrAdd (x := ⟨2⟩) (whole := some 16) hp hk
@@ -420,17 +420,17 @@ def irM (ch : Nat → Option Bool) : Mem :=
     next := 3, clock := 3, retMasks := [], handoffViews := [], ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
     ambRep := fun k => if k = 3 then 2 else k, vaLive := fun _ _ => false }
 
-/-- Temporaries 1, 2, 4 and 5 holding `.amb 0 1 0`, `.amb 0 1 1`,
-`.amb 1 2 2` and `.amb 1 2 3`. -/
+/-- Temporaries 1, 2, 4 and 5 holding `.amb 0 1 0 .whole`, `.amb 0 1 1 .whole`,
+`.amb 1 2 2 .whole` and `.amb 1 2 3 .whole`. -/
 abbrev ρI : Cfg.Temps :=
-  ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 1))
-    |>.set ⟨.ptr, ⟨4⟩⟩ (.ptr (.amb 1 2 2))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.amb 1 2 3))
+  ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0 .whole))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 1 .whole))
+    |>.set ⟨.ptr, ⟨4⟩⟩ (.ptr (.amb 1 2 2 .whole))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.amb 1 2 3 .whole))
 
 theorem ρI_eval :
-    (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρI = some (.ptr (.amb 0 1 0)) ∧
-      (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρI = some (.ptr (.amb 0 1 1)) ∧
-      (Expr.temp (t := .ptr) ⟨4⟩).eval ctxArr ρI = some (.ptr (.amb 1 2 2)) ∧
-      (Expr.temp (t := .ptr) ⟨5⟩).eval ctxArr ρI = some (.ptr (.amb 1 2 3)) := by decide
+    (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρI = some (.ptr (.amb 0 1 0 .whole)) ∧
+      (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρI = some (.ptr (.amb 0 1 1 .whole)) ∧
+      (Expr.temp (t := .ptr) ⟨4⟩).eval ctxArr ρI = some (.ptr (.amb 1 2 2 .whole)) ∧
+      (Expr.temp (t := .ptr) ⟨5⟩).eval ctxArr ρI = some (.ptr (.amb 1 2 3 .whole)) := by decide
 
 theorem irM_live (ch : Nat → Option Bool) (b : BlockId) (hb : b = 0 ∨ b = 1 ∨ b = 2) : (irM ch).isLiveObject b := by
   rcases hb with rfl | rfl | rfl <;> exact ⟨_, rfl, rfl, rfl⟩
@@ -448,13 +448,13 @@ theorem lc_amb_link :
       (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1)) ((irM fun _ => none).link 0 1) ∧
     InstrStep ctxArr ρI (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) (irM fun _ => none)
       (ρI.set ⟨.offset, ⟨3⟩⟩ (.int 0)) ((irM fun _ => none).link 0 1) ∧
-    (((irM fun _ => none).link 0 1).commit (.amb 0 1 1) true).choiceOf 0 = some true ∧
-    (((irM fun _ => none).link 0 1).commit (.amb 0 1 0) false).choiceOf 1 = some false := by
-  have hs : (irM fun _ => none).SameObj ((irM fun _ => none).norm (.amb 0 1 0)) ((irM fun _ => none).norm (.amb 0 1 1))
+    (((irM fun _ => none).link 0 1).commit (.amb 0 1 1 .whole) true).choiceOf 0 = some true ∧
+    (((irM fun _ => none).link 0 1).commit (.amb 0 1 0 .whole) false).choiceOf 1 = some false := by
+  have hs : (irM fun _ => none).SameObj ((irM fun _ => none).norm (.amb 0 1 0 .whole)) ((irM fun _ => none).norm (.amb 0 1 1 .whole))
       ((irM fun _ => none).link 0 1) 1 0 0 := by
-    have h0 : (irM fun _ => none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+    have h0 : (irM fun _ => none).norm (.amb 0 1 0 .whole) = .amb 0 1 0 .whole := by
       simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
-    have h1 : (irM fun _ => none).norm (.amb 0 1 1) = .amb 0 1 1 := by
+    have h1 : (irM fun _ => none).norm (.amb 0 1 1 .whole) = .amb 0 1 1 .whole := by
       simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
     rw [h0, h1]; exact .ambLink (by decide) rfl rfl (irM_live _ 1 (by simp))
   refine ⟨.ptrRel (o₁ := 0) (o₂ := 0) (by decide) ρI_eval.1 ρI_eval.2.1 hs,
@@ -462,23 +462,23 @@ theorem lc_amb_link :
     .ptrDiff (o₁ := 0) (o₂ := 0) ρI_eval.1 ρI_eval.2.1 hs (by decide) (by decide) (by decide),
     by simp [Mem.link, Mem.commit, Mem.choiceOf, irM], by simp [Mem.link, Mem.commit, Mem.choiceOf, irM]⟩
 
-/-- **The crossed rule in IR**: the start of block 1 (`.amb 0 1 0`) minus
-one past it (`.amb 1 2 2`, linked to 3) is `-4` elements of 4 bytes, and
+/-- **The crossed rule in IR**: the start of block 1 (`.amb 0 1 0 .whole`) minus
+one past it (`.amb 1 2 2 .whole`, linked to 3) is `-4` elements of 4 bytes, and
 the step commits both classes to block 1, the alias 3 included
 (`Mem.SameObj.ambUpLow`). -/
 theorem lc_amb_crossed :
     InstrStep ctxArr ρI (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨4⟩) 4) (irM fun _ => none)
       (ρI.set ⟨.offset, ⟨3⟩⟩ (.int (-4)))
-      (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false) ∧
-    (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false).choiceOf 0 = some true ∧
-    (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false).choiceOf 2 = some false ∧
-    (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false).choiceOf 3 = some false := by
-  have h0 : (irM fun _ => none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+      (((irM fun _ => none).commit (.amb 0 1 0 .whole) true).commit (.amb 1 2 2 .whole) false) ∧
+    (((irM fun _ => none).commit (.amb 0 1 0 .whole) true).commit (.amb 1 2 2 .whole) false).choiceOf 0 = some true ∧
+    (((irM fun _ => none).commit (.amb 0 1 0 .whole) true).commit (.amb 1 2 2 .whole) false).choiceOf 2 = some false ∧
+    (((irM fun _ => none).commit (.amb 0 1 0 .whole) true).commit (.amb 1 2 2 .whole) false).choiceOf 3 = some false := by
+  have h0 : (irM fun _ => none).norm (.amb 0 1 0 .whole) = .amb 0 1 0 .whole := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
-  have h4 : (irM fun _ => none).norm (.amb 1 2 2) = .amb 1 2 2 := by
+  have h4 : (irM fun _ => none).norm (.amb 1 2 2 .whole) = .amb 1 2 2 .whole := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
-  have hs : (irM fun _ => none).SameObj ((irM fun _ => none).norm (.amb 0 1 0)) ((irM fun _ => none).norm (.amb 1 2 2))
-      (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false) 1 0 16 := by
+  have hs : (irM fun _ => none).SameObj ((irM fun _ => none).norm (.amb 0 1 0 .whole)) ((irM fun _ => none).norm (.amb 1 2 2 .whole))
+      (((irM fun _ => none).commit (.amb 0 1 0 .whole) true).commit (.amb 1 2 2 .whole) false) 1 0 16 := by
     rw [h0, h4]; exact .ambUpLow (by decide) rfl rfl (by decide) (irM_live _ 1 (by simp))
   refine ⟨.ptrDiff (o₁ := 0) (o₂ := 16) ρI_eval.1 ρI_eval.2.2.1 hs (by decide) (by decide) (by decide), ?_, ?_, ?_⟩ <;>
     simp [Mem.commit, Mem.choiceOf, irM]
@@ -489,15 +489,15 @@ memory committing both classes to block 1 (`ambUpLow`, `ambLowUp`). -/
 theorem lc_amb_crossed_rel :
     InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨4⟩)) (irM fun _ => none)
       (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1))
-      (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false) ∧
+      (((irM fun _ => none).commit (.amb 0 1 0 .whole) true).commit (.amb 1 2 2 .whole) false) ∧
     InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨4⟩) (.temp ⟨1⟩)) (irM fun _ => none)
       (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 0))
-      (((irM fun _ => none).commit (.amb 1 2 2) false).commit (.amb 0 1 0) true) ∧
-    (((irM fun _ => none).commit (.amb 1 2 2) false).commit (.amb 0 1 0) true).choiceOf 0 = some true ∧
-    (((irM fun _ => none).commit (.amb 1 2 2) false).commit (.amb 0 1 0) true).choiceOf 3 = some false := by
-  have h0 : (irM fun _ => none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+      (((irM fun _ => none).commit (.amb 1 2 2 .whole) false).commit (.amb 0 1 0 .whole) true) ∧
+    (((irM fun _ => none).commit (.amb 1 2 2 .whole) false).commit (.amb 0 1 0 .whole) true).choiceOf 0 = some true ∧
+    (((irM fun _ => none).commit (.amb 1 2 2 .whole) false).commit (.amb 0 1 0 .whole) true).choiceOf 3 = some false := by
+  have h0 : (irM fun _ => none).norm (.amb 0 1 0 .whole) = .amb 0 1 0 .whole := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
-  have h4 : (irM fun _ => none).norm (.amb 1 2 2) = .amb 1 2 2 := by
+  have h4 : (irM fun _ => none).norm (.amb 1 2 2 .whole) = .amb 1 2 2 .whole := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
   refine ⟨.ptrRel (o₁ := 0) (o₂ := 16) (by decide) ρI_eval.1 ρI_eval.2.2.1
       (by rw [h0, h4]; exact .ambUpLow (by decide) rfl rfl (by decide) (irM_live _ 1 (by simp))),
@@ -527,17 +527,17 @@ theorem lc_amb_apart (ρ' : Cfg.Temps) (m' : Mem) :
       cases hs
 
 /-- **Aliases already committed, in IR**: with the class of 2 and 3
-committed to block 1 (one past it), `.amb 0 1 0 < .amb 1 2 3` is 1 and
+committed to block 1 (one past it), `.amb 0 1 0 .whole < .amb 1 2 3 .whole` is 1 and
 commits 0 to block 1; committed to block 2, the pair has no step. -/
 theorem lc_amb_alias :
     InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨5⟩)) (irM fun k => if k = 2 then some false else none)
-      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1)) ((irM fun k => if k = 2 then some false else none).commit (.amb 0 1 0) true) ∧
+      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1)) ((irM fun k => if k = 2 then some false else none).commit (.amb 0 1 0 .whole) true) ∧
     ¬ ∃ ρ' m', InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨5⟩))
       (irM fun k => if k = 2 then some true else none) ρ' m' := by
   constructor
-  · have h0 : (irM fun k => if k = 2 then some false else none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+  · have h0 : (irM fun k => if k = 2 then some false else none).norm (.amb 0 1 0 .whole) = .amb 0 1 0 .whole := by
       simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
-    have h5 : (irM fun k => if k = 2 then some false else none).norm (.amb 1 2 3) = .blk 1 16 := by
+    have h5 : (irM fun k => if k = 2 then some false else none).norm (.amb 1 2 3 .whole) = .blk 1 16 .whole := by
       simp [Mem.norm, Mem.choiceOf, Mem.blockSize, irM, blkAt, arr]
     exact .ptrRel (o₁ := 0) (o₂ := 16) (by decide) ρI_eval.1 ρI_eval.2.2.2
       (by rw [h0, h5]; exact .ambSecond (irM_live _ 1 (by simp)))
@@ -549,7 +549,7 @@ theorem lc_amb_alias :
       simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr] at hs
       cases hs
 
-/-- `irM` with block 0 read-only: `.amb 0 1 0` is a valid destination of
+/-- `irM` with block 0 read-only: `.amb 0 1 0 .whole` is a valid destination of
 an empty copy only at the start of block 1. -/
 def blkRO : Block := { blkAt 0x100 with kind := .object false }
 
@@ -558,22 +558,22 @@ abbrev irZ : Mem :=
     blocks := (fun b => if b = 0 then some blkRO else (irM fun _ => none).blocks b) }
 
 /-- **`copyZero` takes the pick `Red.memcpyZero` takes**, in every step:
-`*p := *p` for 0 bytes with `p` the ambiguity `.amb 0 1 0` between the
+`*p := *p` for 0 bytes with `p` the ambiguity `.amb 0 1 0 .whole` between the
 read-only block 0 and the writable block 1 records the upper choice for
 the destination (`Mem.ZeroPick.hi`), and the rule's premises normalise
 the source after it (`InstrStep.copyZero`); the theorem shows that the
 copy steps and that every step records exactly the upper choice. -/
 theorem lc_copyZero_pick :
-    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZ ρI (irZ.commit (.amb 0 1 0) true) ∧
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZ ρI (irZ.commit (.amb 0 1 0 .whole) true) ∧
       ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZ ρ' m' →
-        m' = irZ.commit (.amb 0 1 0) true := by
-  have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
+        m' = irZ.commit (.amb 0 1 0 .whole) true := by
+  have hn : irZ.norm (.amb 0 1 0 .whole) = .amb 0 1 0 .whole := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
-  have h1 : (irZ.commit (.amb 0 1 0) true).norm (.amb 0 1 0) = .blk 1 0 := by
+  have h1 : (irZ.commit (.amb 0 1 0 .whole) true).norm (.amb 0 1 0 .whole) = .blk 1 0 .whole := by
     simp [Mem.norm, Mem.commit, Mem.choiceOf, irM]
-  have bad : ¬ Mem.ZeroDst irZ (.amb 0 1 0) 0 := fun ⟨_, _, hb, hw⟩ => by
+  have bad : ¬ Mem.ZeroDst irZ (.amb 0 1 0 .whole) 0 := fun ⟨_, _, hb, hw⟩ => by
     simp at hb; subst hb; simp [blkRO, Block.isWritable] at hw
-  have ok : Mem.ZeroDst irZ (.amb 0 1 0) 1 := ⟨.ambHi rfl rfl rfl, _, rfl, by zero_dst⟩
+  have ok : Mem.ZeroDst irZ (.amb 0 1 0 .whole) 1 := ⟨.ambHi rfl rfl rfl, _, rfl, by zero_dst⟩
   refine ⟨.copyZero ρI_eval.1 ρI_eval.1 (by rw [hn]; exact .hi bad ok)
     (by rw [h1]; exact .blk (.blk rfl rfl rfl (by decide))), fun ρ' m' h => ?_⟩
   cases h with
@@ -586,29 +586,29 @@ theorem lc_copyZero_pick :
     | lo h₁ => exact absurd h₁ bad
     | hi => rw [h1] at hZs; cases hZs; rfl
 
-/-- `irM` with block 1 read-only: `.amb 0 1 0` is a valid destination of
+/-- `irM` with block 1 read-only: `.amb 0 1 0 .whole` is a valid destination of
 an empty copy only just past block 0. -/
 abbrev irZlo : Mem :=
   { irM (fun _ => none) with
     blocks := (fun b => if b = 1 then some { blkAt 0x110 with kind := .object false } else (irM fun _ => none).blocks b) }
 
 /-- **`copyZero` takes the lower pick too**, in every step: `*p := *p`
-for 0 bytes with `p` the ambiguity `.amb 0 1 0` between the writable
+for 0 bytes with `p` the ambiguity `.amb 0 1 0 .whole` between the writable
 block 0 and the read-only block 1 records the lower choice for the
 destination (`Mem.ZeroPick.lo`), and the source, normalised after it, is
 just past block 0, a valid source under the model's one-past reading
 (`memcpy_zero_same_amb_lo`). -/
 theorem lc_copyZero_pick_lo :
-    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZlo ρI (irZlo.commit (.amb 0 1 0) false) ∧
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZlo ρI (irZlo.commit (.amb 0 1 0 .whole) false) ∧
       ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZlo ρ' m' →
-        m' = irZlo.commit (.amb 0 1 0) false := by
-  have hn : irZlo.norm (.amb 0 1 0) = .amb 0 1 0 := by
+        m' = irZlo.commit (.amb 0 1 0 .whole) false := by
+  have hn : irZlo.norm (.amb 0 1 0 .whole) = .amb 0 1 0 .whole := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
-  have h1 : (irZlo.commit (.amb 0 1 0) false).norm (.amb 0 1 0) = .blk 0 16 := by
+  have h1 : (irZlo.commit (.amb 0 1 0 .whole) false).norm (.amb 0 1 0 .whole) = .blk 0 16 .whole := by
     simp [Mem.norm, Mem.commit, Mem.choiceOf, Mem.blockSize, irM, blkAt, arr]
-  have bad : ¬ Mem.ZeroDst irZlo (.amb 0 1 0) 1 := fun ⟨_, _, hb, hw⟩ => by
+  have bad : ¬ Mem.ZeroDst irZlo (.amb 0 1 0 .whole) 1 := fun ⟨_, _, hb, hw⟩ => by
     simp at hb; subst hb; simp [Block.isWritable] at hw
-  have ok : Mem.ZeroDst irZlo (.amb 0 1 0) 0 := ⟨.ambLo rfl rfl rfl, _, rfl, by zero_dst⟩
+  have ok : Mem.ZeroDst irZlo (.amb 0 1 0 .whole) 0 := ⟨.ambLo rfl rfl rfl, _, rfl, by zero_dst⟩
   refine ⟨.copyZero ρI_eval.1 ρI_eval.1 (by rw [hn]; exact .lo ok bad)
     (by rw [h1]; exact .blk (.blk (blk := blkAt 0x100) rfl rfl rfl (by decide))), fun ρ' m' h => ?_⟩
   cases h with
@@ -622,22 +622,22 @@ theorem lc_copyZero_pick_lo :
     | hi h _ => exact absurd ok h
 
 /-- **`copyZero`'s source needs no writability**, in every step: `*q :=
-*p` for 0 bytes with the destination `q` the ambiguity `.amb 1 2 2`
+*p` for 0 bytes with the destination `q` the ambiguity `.amb 1 2 2 .whole`
 between the writable blocks 1 and 2 and the source `p` the ambiguity
-`.amb 0 1 0` between the read-only block 0 and the writable block 1:
+`.amb 0 1 0 .whole` between the read-only block 0 and the writable block 1:
 both are valid under both candidates, so neither is picked and the
 memory is unchanged (`Red.memcpyZero`, `memcpy_zero_src_keeps_amb`). -/
 theorem lc_copyZero_src_keeps :
     InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ ρI irZ ∧
       ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ ρ' m' → m' = irZ := by
-  have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
+  have hn : irZ.norm (.amb 0 1 0 .whole) = .amb 0 1 0 .whole := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
-  have h4 : irZ.norm (.amb 1 2 2) = .amb 1 2 2 := by
+  have h4 : irZ.norm (.amb 1 2 2 .whole) = .amb 1 2 2 .whole := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
-  have d1 : Mem.ZeroDst irZ (.amb 1 2 2) 1 := ⟨.ambLo rfl rfl rfl, _, rfl, by zero_dst⟩
-  have d2 : Mem.ZeroDst irZ (.amb 1 2 2) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, by zero_dst⟩
-  have s0 : Mem.ZeroArg irZ (.amb 0 1 0) 0 := .ambLo rfl rfl rfl
-  have s1 : Mem.ZeroArg irZ (.amb 0 1 0) 1 := .ambHi rfl rfl rfl
+  have d1 : Mem.ZeroDst irZ (.amb 1 2 2 .whole) 1 := ⟨.ambLo rfl rfl rfl, _, rfl, by zero_dst⟩
+  have d2 : Mem.ZeroDst irZ (.amb 1 2 2 .whole) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, by zero_dst⟩
+  have s0 : Mem.ZeroArg irZ (.amb 0 1 0 .whole) 0 := .ambLo rfl rfl rfl
+  have s1 : Mem.ZeroArg irZ (.amb 0 1 0 .whole) 1 := .ambHi rfl rfl rfl
   refine ⟨.copyZero ρI_eval.2.2.1 ρI_eval.1 (by rw [h4]; exact .both (b := 1) d1 d2 (.inl rfl))
     (by rw [hn]; exact .both (b := 0) s0 s1 (.inl rfl)), fun ρ' m' h => ?_⟩
   cases h with
@@ -661,24 +661,24 @@ abbrev irZ2 : Mem :=
 
 /-- **`copyZero` takes a source whose candidates are both read-only**,
 in every step: `*q := *p` for 0 bytes with the destination `q`
-`.amb 1 2 2` (valid only at the start of the writable block 2, so its
-upper choice is recorded) and the source `p` `.amb 0 1 0` between the
+`.amb 1 2 2 .whole` (valid only at the start of the writable block 2, so its
+upper choice is recorded) and the source `p` `.amb 0 1 0 .whole` between the
 read-only blocks 0 and 1, valid under both and left unpicked
 (`memcpy_zero_src_keeps_amb` for a C step, `memcpy_zero_src_two_ro` for
 every step). -/
 theorem lc_copyZero_src_readonly :
-    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ2 ρI (irZ2.commit (.amb 1 2 2) true) ∧
+    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ2 ρI (irZ2.commit (.amb 1 2 2 .whole) true) ∧
       ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ2 ρ' m' →
-        m' = irZ2.commit (.amb 1 2 2) true := by
-  have h4 : irZ2.norm (.amb 1 2 2) = .amb 1 2 2 := by
+        m' = irZ2.commit (.amb 1 2 2 .whole) true := by
+  have h4 : irZ2.norm (.amb 1 2 2 .whole) = .amb 1 2 2 .whole := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
-  have hn : (irZ2.commit (.amb 1 2 2) true).norm (.amb 0 1 0) = .amb 0 1 0 := by
+  have hn : (irZ2.commit (.amb 1 2 2 .whole) true).norm (.amb 0 1 0 .whole) = .amb 0 1 0 .whole := by
     simp [Mem.norm, Mem.commit, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
-  have bad : ¬ Mem.ZeroDst irZ2 (.amb 1 2 2) 1 := fun ⟨_, _, hb, hw⟩ => by
+  have bad : ¬ Mem.ZeroDst irZ2 (.amb 1 2 2 .whole) 1 := fun ⟨_, _, hb, hw⟩ => by
     simp at hb; subst hb; simp [Block.isWritable] at hw
-  have ok : Mem.ZeroDst irZ2 (.amb 1 2 2) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, by zero_dst⟩
-  have s0 : Mem.ZeroArg (irZ2.commit (.amb 1 2 2) true) (.amb 0 1 0) 0 := .ambLo rfl rfl rfl
-  have s1 : Mem.ZeroArg (irZ2.commit (.amb 1 2 2) true) (.amb 0 1 0) 1 := .ambHi rfl rfl rfl
+  have ok : Mem.ZeroDst irZ2 (.amb 1 2 2 .whole) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, by zero_dst⟩
+  have s0 : Mem.ZeroArg (irZ2.commit (.amb 1 2 2 .whole) true) (.amb 0 1 0 .whole) 0 := .ambLo rfl rfl rfl
+  have s1 : Mem.ZeroArg (irZ2.commit (.amb 1 2 2 .whole) true) (.amb 0 1 0 .whole) 1 := .ambHi rfl rfl rfl
   refine ⟨.copyZero ρI_eval.2.2.1 ρI_eval.1 (by rw [h4]; exact .hi bad ok)
     (by rw [hn]; exact .both (b := 0) s0 s1 (.inl rfl)), fun ρ' m' h => ?_⟩
   cases h with
@@ -711,21 +711,21 @@ theorem lc_ptrAdd_member_beyond :
 /-- A pointer one past the end of block 0 (temporary 1): plus 0 has a
 step as plain arithmetic, but none as the address of a member of a
 16-byte structure, which does not fit there. -/
-abbrev ρPast : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 16))
+abbrev ρPast : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 16 .whole))
 
 theorem lc_ptrAdd_member_one_past :
     InstrStep ctxArr ρPast (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 none) memArr
-      (ρPast.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 16))) memArr ∧
+      (ρPast.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 16 .whole))) memArr ∧
     ¬ ∃ ρ' m', InstrStep ctxArr ρPast (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 (some 16)) memArr ρ' m' := by
   refine ⟨?_, ?_⟩
   · have h := InstrStep.ptrAdd (X := ctxArr) (ρ := ρPast) (x := ⟨2⟩) (p := .temp ⟨1⟩) (k := off 0) (scale := 1)
-      (whole := none) (m := memArr) (q := .blk 0 16) (n := 0) (q' := .blk 0 16) (by decide) (by decide)
+      (whole := none) (m := memArr) (q := .blk 0 16 .whole) (n := 0) (q' := .blk 0 16 .whole) (by decide) (by decide)
       (fun _ h => by cases h) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
     exact h
   · rintro ⟨ρ', m', h⟩
     cases h with
     | ptrAdd hp _ hw _ =>
-      have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρPast = some (.ptr (.blk 0 16)) := by decide
+      have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρPast = some (.ptr (.blk 0 16 .whole)) := by decide
       rw [e] at hp; cases hp
       obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
       cases hq with
@@ -741,7 +741,7 @@ theorem lc_ptrAdd_member_zero_size :
 
 /-- The ambiguous pointer of `memAmb2` already committed to the block
 before it (one past its end). -/
-def memAmb2Lo : Mem := memAmb2.commit (.amb 0 1 0) false
+def memAmb2Lo : Mem := memAmb2.commit (.amb 0 1 0 .whole) false
 
 /-- Once committed to the earlier block, the ambiguous pointer is one
 past its end, and a member `ptrAdd` at offset 0 has no step, although a
@@ -753,10 +753,10 @@ theorem lc_ptrAdd_member_committed_lo :
   rintro ⟨ρ', m', h⟩
   cases h with
   | ptrAdd hp _ hw _ =>
-    have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
+    have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0 .whole)) := by decide
     rw [e] at hp; cases hp
     obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
-    have hn : memAmb2Lo.norm (.amb 0 1 0) = .blk 0 16 := by
+    have hn : memAmb2Lo.norm (.amb 0 1 0 .whole) = .blk 0 16 .whole := by
       simp [Mem.norm, Mem.choiceOf, memAmb2Lo, Mem.commit, memAmb2, Mem.blockSize, arr]
     rw [hn] at hq
     cases hq with
@@ -767,9 +767,9 @@ array member, at offset `whole`): `&a[0] + 16` with `whole = some 16`
 steps to one past the 16-byte block. -/
 theorem lc_ptrAdd_member_at_size :
     InstrStep ctxArr ρ₀ (.ptrAdd ⟨2⟩ (.slot 0) (off 16) 1 (some 16)) memArr
-      (ρ₀.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 16))) memArr := by
+      (ρ₀.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 16 .whole))) memArr := by
   have h := InstrStep.ptrAdd (X := ctxArr) (ρ := ρ₀) (x := ⟨2⟩) (p := .slot 0) (k := off 16) (scale := 1)
-    (whole := some 16) (m := memArr) (q := .blk 0 0) (n := 16) (q' := .blk 0 16) (by decide) (by decide)
+    (whole := some 16) (m := memArr) (q := .blk 0 0 .whole) (n := 16) (q' := .blk 0 16 .whole) (by decide) (by decide)
     (fun _ h => by
       cases h
       exact ⟨by decide, ⟨_, .blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide)⟩,
@@ -779,11 +779,11 @@ theorem lc_ptrAdd_member_at_size :
 
 /-- Every consistent placement puts block 0 of `memArr` at a multiple of
 4. -/
-theorem memArr_aligned (o : Nat) (h : 4 ∣ o) : Mem.Aligned memArr (.blk 0 o) 4 := by
+theorem memArr_aligned (o : Nat) (h : 4 ∣ o) : Mem.Aligned memArr (.blk 0 o .whole) 4 := by
   intro pl ⟨hc, _⟩
   have := (hc.1 0 arr (by simp [memArr])).1
   simp only [arr] at this
-  simp only [Mem.locOf]
+  simp only [Ptr.loc, Mem.locOf]
   omega
 
 /-- `memArr` after storing `int 7` at `a[1]`. -/
@@ -794,18 +794,18 @@ def memArr' : Mem := memArr.update 0 (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .
 theorem lc_store_load :
     InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memArr ρ₁ memArr' ∧
     ∃ v, InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v) memArr' ∧ v = .int 7 := by
-  refine ⟨.store (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
+  refine ⟨.store (q := .blk 0 4 .whole) (v := .int 7) (by decide) (by decide)
     (.mk (blk := arr) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (memArr_aligned 4 (by decide)))
       (by simp [memArr]) (by writable_bytes) rfl) (.of_none fun blk h => by simp [memArr] at h; subst h; exact fun j k => declTy_noVol rfl j k), ?_⟩
   have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
     simp [memArr', Mem.update]
-  have hal : Mem.Aligned memArr' (.blk 0 4) 4 := by
+  have hal : Mem.Aligned memArr' (.blk 0 4 .whole) 4 := by
     intro pl ⟨hc, _⟩
     have := (hc.1 0 _ hb).1
     simp only [Mem.setBytes, arr] at this
-    simp only [Mem.locOf]
+    simp only [Ptr.loc, Mem.locOf]
     omega
-  refine ⟨_, .load (q := .blk 0 4) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_))
+  refine ⟨_, .load (q := .blk 0 4 .whole) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_))
     (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k), ?_⟩
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
@@ -835,13 +835,13 @@ theorem lc_init_const :
     InstrStep ctxArr ρ₁ (.init (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memC ρ₁
       (memC.update 0 (Mem.setBytes arrC 4 ((bytesOfInt 4 7).map .int))) ∧
     ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memC ρ' m' := by
-  have hal : Mem.Aligned memC (.blk 0 4) 4 := by
+  have hal : Mem.Aligned memC (.blk 0 4 .whole) 4 := by
     intro pl ⟨hc, _⟩
     have := (hc.1 0 arrC (by simp [memC])).1
     simp only [arrC, arr] at this
-    simp only [Mem.locOf]
+    simp only [Ptr.loc, Mem.locOf]
     omega
-  refine ⟨.init (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
+  refine ⟨.init (q := .blk 0 4 .whole) (v := .int 7) (by decide) (by decide)
     (.mk (blk := arrC) (.blk (blk := arrC) (by simp [memC]) rfl rfl (by decide) hal) (by simp [memC]) rfl)
     (s := 0) rfl (.of_none fun blk h => by simp [memC] at h; subst h; exact fun j k => declTy_noVol rfl j k), ?_⟩
   rintro ⟨ρ', m', h⟩
@@ -851,7 +851,7 @@ theorem lc_init_const :
     cases hp
     cases hs with
     | mk hr hb hw _ =>
-      have : memC.norm (.blk 0 4) = .blk 0 4 := rfl
+      have : memC.norm (.blk 0 4 .whole) = .blk 0 4 .whole := rfl
       rw [this] at hr
       cases hr with
       | blk hb' =>
@@ -1019,7 +1019,7 @@ def obj (addr : Option Nat) : Block :=
 def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Temporary 1 holds a pointer to block 0. -/
-abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
+abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))
 
 theorem memObj_consistent (a : Nat) (h₁ : a % 4 = 0) (h₂ : 0 < a) (h₃ : a + 4 ≤ Mem.addrBound) :
     Mem.Consistent (memObj none) (fun _ => a) := by
@@ -1043,7 +1043,7 @@ theorem lc_ptrToInt_high_placement_ub :
   rintro ⟨_, _, h⟩
   cases h with
   | ptrToInt hev _ _ hall =>
-    have h1 : Expr.eval ctx ρp (Expr.temp (⟨1⟩ : Temp .ptr)) = some (.ptr (.blk 0 0)) := by decide
+    have h1 : Expr.eval ctx ρp (Expr.temp (⟨1⟩ : Temp .ptr)) = some (.ptr (.blk 0 0 .whole)) := by decide
     rw [h1] at hev; cases hev
     have hp := hall _ _ (.blk (b := 0) (off := 0) (a := 4294967296) rfl (by decide)
       (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide,
@@ -1059,7 +1059,7 @@ theorem lc_ptrToInt_high_placement_ub :
 theorem lc_ptrToInt_placed :
     ∃ m', InstrStep ctx ρp (.ptrToInt (⟨2⟩ : Temp .cint) (.temp ⟨1⟩)) (memObj (some 8))
       (ρp.set ⟨_, (⟨2⟩ : Temp .cint)⟩ (.int 8)) m' := by
-  refine ⟨_, .ptrToInt (pv := .blk 0 0) (a := BitVec.ofNat 64 (8 + 0)) (by decide) (by simp [Mem.LivePtr, Mem.norm, Mem.isAlive, memObj, obj])
+  refine ⟨_, .ptrToInt (pv := .blk 0 0 .whole) (a := BitVec.ofNat 64 (8 + 0)) (by decide) (by simp [Mem.LivePtr, Mem.norm, Mem.isAlive, memObj, obj])
     (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) ?_⟩
   intro m'' a' h
   cases h with
@@ -1153,15 +1153,15 @@ theorem lc_volVal_int : VolVal memArr (.int .b8 true) (.int (-1)) memArr 0xff �
 
 /-- A pointer's are its address, its block revealed: `&a[1]` with `a`
 at `0x1000` is `0x1004`, not the block's `0x1000`. -/
-theorem lc_volVal_ptr : VolVal memArrA .ptr (.ptr (.blk 0 4)) memArrA 0x1004 :=
-  .ptr (p := .blk 0 4) (by simp [Mem.norm, Mem.LivePtr, Mem.isAlive, memArrA, memArr, Mem.update, arr])
+theorem lc_volVal_ptr : VolVal memArrA .ptr (.ptr (.blk 0 4 .whole)) memArrA 0x1004 :=
+  .ptr (p := .blk 0 4 .whole) (by simp [Mem.norm, Mem.LivePtr, Mem.isAlive, memArrA, memArr, Mem.update, arr])
     (by simpa [Mem.norm] using Mem.RevealPtr.blk (.known (blk := { arr with addr := some 0x1000 })
       (by simp [memArrA, memArr, Mem.update]) rfl rfl))
     (by simp [Mem.norm, Mem.ptrAddr, memArrA, memArr, Mem.update, arr])
 
 /-- ... and only those bits, with no other memory: `indet` does not
 apply to a live pointer. -/
-theorem lc_volVal_ptr_only (m' : Mem) (x : BitVec 64) (h : VolVal memArrA .ptr (.ptr (.blk 0 4)) m' x) :
+theorem lc_volVal_ptr_only (m' : Mem) (x : BitVec 64) (h : VolVal memArrA .ptr (.ptr (.blk 0 4 .whole)) m' x) :
     m' = memArrA ∧ x = 0x1004 := by
   cases h with
   | ptr _ hr ha =>
@@ -1189,10 +1189,10 @@ theorem lc_volVal_null : VolVal memArr .ptr (.ptr (.addr 0)) memArr 0 ∧
 /-- An unplaced block is placed by the event's reveal: `&a[1]` with `a`
 not yet placed has the bits `0x1004` with `a` placed at `0x1000`, and
 `a` stays unexposed (the reveal is not an exposure). -/
-theorem lc_volVal_ptr_fresh : VolVal memArr .ptr (.ptr (.blk 0 4))
+theorem lc_volVal_ptr_fresh : VolVal memArr .ptr (.ptr (.blk 0 4 .whole))
       (memArr.update 0 { arr with addr := some 0x1000 }) 0x1004 ∧
     ((memArr.update 0 { arr with addr := some 0x1000 }).blocks 0).map (·.exposed) = some false := by
-  refine ⟨.ptr (p := .blk 0 4) (by simp [Mem.norm, Mem.LivePtr, Mem.isAlive, memArr, arr])
+  refine ⟨.ptr (p := .blk 0 4 .whole) (by simp [Mem.norm, Mem.LivePtr, Mem.isAlive, memArr, arr])
     (by simpa [Mem.norm] using Mem.RevealPtr.blk (Mem.Reveal.fresh (m := memArr) (b := 0) (blk := arr) (a := 0x1000) rfl rfl rfl
       ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' _ _ => (by
         have h0 : memArr.blocks b' = none := ite_eq_right_iff.2 fun h => absurd h hne
@@ -1203,7 +1203,7 @@ theorem lc_volVal_ptr_fresh : VolVal memArr .ptr (.ptr (.blk 0 4))
 
 /-- Every result of that event value leaves `a` unexposed: no rule of
 `VolVal` exposes the block it reveals. -/
-theorem lc_volVal_ptr_unexposed (m' : Mem) (x : BitVec 64) (h : VolVal memArr .ptr (.ptr (.blk 0 4)) m' x) :
+theorem lc_volVal_ptr_unexposed (m' : Mem) (x : BitVec 64) (h : VolVal memArr .ptr (.ptr (.blk 0 4 .whole)) m' x) :
     (m'.blocks 0).map (·.exposed) = some false := by
   cases h with
   | ptr _ hr _ =>
@@ -1229,7 +1229,7 @@ plus the offset (C17 6.5.16.1p2, 6.7.3p7). -/
 theorem lc_vstore_event :
     VolInstrStep ctxArr ρ₁ (.vstore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memArr
       (.vol true (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7))) ρ₁ (memArr'.update 0 { arr7 with addr := some 0x1000 }) := by
-  refine .store (q := .blk 0 4) (v := .int 7) (b := 0) (off := 4) (by decide) (by decide)
+  refine .store (q := .blk 0 4 .whole) (v := .int 7) (b := 0) (off := 4) (by decide) (by decide)
     (.mk (blk := arr) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (memArr_aligned 4 (by decide)))
       (by simp [memArr]) (by writable_bytes) rfl)
     (Mem.Reveal.fresh (m := memArr') (b := 0) (blk := arr7) (a := 0x1000) (by simp [memArr', Mem.update, arr7]) rfl rfl
@@ -1270,7 +1270,7 @@ theorem lc_vstore_ro_none : ¬ ∃ ev ρ' m', VolInstrStep ctxArr ρ₁ vsRO mem
     cases hp
     cases hs with
     | mk hr hb hw _ =>
-      have : memRO.norm (.blk 0 4) = .blk 0 4 := rfl
+      have : memRO.norm (.blk 0 4 .whole) = .blk 0 4 .whole := rfl
       rw [this] at hr
       cases hr with
       | blk hb' =>
@@ -1407,11 +1407,11 @@ def arrV : Block :=
 
 def memV : Mem := { memArr with blocks := fun b => if b = 0 then some arrV else none }
 
-theorem memV_aligned (off : Nat) (h : off % 4 = 0) : Mem.Aligned memV (.blk 0 off) 4 := by
+theorem memV_aligned (off : Nat) (h : off % 4 = 0) : Mem.Aligned memV (.blk 0 off .whole) 4 := by
   intro pl ⟨hc, _⟩
   have := (hc.1 0 arrV (by simp [memV])).1
   simp only [arrV, Mem.setBytes, arr] at this
-  simp only [Mem.locOf]
+  simp only [Ptr.loc, Mem.locOf]
   omega
 
 /-- The ordinary load of the second word, which is volatile, has no step. -/
@@ -1420,7 +1420,7 @@ theorem lc_load_volatile_stuck :
   rintro ⟨_, _, h⟩
   cases h with
   | load he hl hnv =>
-    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4 .whole)) := by decide
     rw [hq] at he; cases he
     cases hl with
     | mk hr _ _ =>
@@ -1429,9 +1429,9 @@ theorem lc_load_volatile_stuck :
 
 /-- The ordinary load of its neighbour, the first word, steps, reading `7`. -/
 theorem lc_load_beside_volatile :
-    ∃ v, InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memV (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0)) |>.set ⟨.cint, ⟨2⟩⟩ v) memV ∧ v = .int 7 := by
+    ∃ v, InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memV (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole)) |>.set ⟨.cint, ⟨2⟩⟩ v) memV ∧ v = .int 7 := by
   have hb : memV.blocks 0 = some arrV := by simp [memV]
-  refine ⟨_, .load (q := .blk 0 0) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) ?_, ?_⟩
+  refine ⟨_, .load (q := .blk 0 0 .whole) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) ?_, ?_⟩
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
   · rfl
@@ -1444,11 +1444,11 @@ theorem lc_load_beside_volatile :
 the volatile word's, has no step: the whole span is checked, not its
 first byte. -/
 theorem lc_load_wide_volatile_stuck :
-    ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (.load (t := .int .b64 true) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memV ρ' m' := by
+    ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) (.load (t := .int .b64 true) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memV ρ' m' := by
   rintro ⟨_, _, h⟩
   cases h with
   | load he hl hnv =>
-    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) = some (.ptr (.blk 0 0)) := by decide
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) = some (.ptr (.blk 0 0 .whole)) := by decide
     rw [hq] at he; cases he
     cases hl with
     | mk hr _ _ =>
@@ -1461,7 +1461,7 @@ theorem lc_store_volatile_stuck :
   rintro ⟨_, _, h⟩
   cases h with
   | store he _ hst hnv =>
-    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4 .whole)) := by decide
     rw [hq] at he; cases he
     cases hst with
     | mk hr _ _ _ =>
@@ -1475,7 +1475,7 @@ theorem lc_init_volatile_stuck :
   rintro ⟨_, _, h⟩
   cases h with
   | init he _ hi _ hnv =>
-    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4 .whole)) := by decide
     rw [hq] at he; cases he
     cases hi with
     | mk hr _ _ =>
@@ -1484,7 +1484,7 @@ theorem lc_init_volatile_stuck :
 
 /-- Temporaries 1 and 3 hold `&a[0]` and `&a[1]`: the first word,
 ordinary, and the second, volatile. -/
-abbrev ρcp : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))).set ⟨.ptr, ⟨3⟩⟩ (.ptr (.blk 0 4))
+abbrev ρcp : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))).set ⟨.ptr, ⟨3⟩⟩ (.ptr (.blk 0 4 .whole))
 
 /-- **A copy from the volatile word to the ordinary one has no step**,
 stopped by its source's `NoVolHit`: the destination's holds. -/
@@ -1494,7 +1494,7 @@ theorem lc_copy_from_volatile_stuck :
   · rintro ⟨_, _, h⟩
     cases h with
     | copy _ _ hd hs _ hrs _ _ _ _ _ hnvs =>
-      have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4)) := by decide
+      have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4 .whole)) := by decide
       rw [hq] at hs; cases hs
       cases hrs
       exact hnvs arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
@@ -1509,7 +1509,7 @@ theorem lc_copy_to_volatile_stuck :
   rintro ⟨_, _, h⟩
   cases h with
   | copy _ _ hd hs hrd _ _ _ _ _ hnvd _ =>
-    have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4)) := by decide
+    have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4 .whole)) := by decide
     rw [hq] at hd; cases hd
     cases hrd
     exact hnvd arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
@@ -1517,8 +1517,8 @@ theorem lc_copy_to_volatile_stuck :
 /-- The store and the initialisation would otherwise step: the second
 word is writable, in bounds and aligned, so only `NoVolHit` stops them. -/
 theorem lc_volatile_word_otherwise_ok :
-    memV.Store (Cfg.chunkOf .cint) 4 (.blk 0 4) (.int 7) 0 4 (memV.update 0 (Mem.setBytes arrV 4 ((bytesOfInt 4 7).map .int))) ∧
-    memV.Initialise (Cfg.chunkOf .cint) 4 (.blk 0 4) (.int 7) 0 4 (memV.update 0 (Mem.setBytes arrV 4 ((bytesOfInt 4 7).map .int))) := by
+    memV.Store (Cfg.chunkOf .cint) 4 (.blk 0 4 .whole) (.int 7) 0 4 (memV.update 0 (Mem.setBytes arrV 4 ((bytesOfInt 4 7).map .int))) ∧
+    memV.Initialise (Cfg.chunkOf .cint) 4 (.blk 0 4 .whole) (.int 7) 0 4 (memV.update 0 (Mem.setBytes arrV 4 ((bytesOfInt 4 7).map .int))) := by
   have hb : memV.blocks 0 = some arrV := by simp [memV]
   exact ⟨.mk (.blk hb rfl rfl (by decide) (memV_aligned 4 rfl)) hb (by writable_bytes) rfl, .mk (.blk hb rfl rfl (by decide) (memV_aligned 4 rfl)) hb rfl⟩
 
@@ -1526,11 +1526,11 @@ theorem lc_volatile_word_otherwise_ok :
 and last bytes are ordinary and whose middle covers the volatile word,
 has no step. -/
 theorem lc_load_interior_volatile_stuck :
-    ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 2))) (.load (t := .int .b64 true) ⟨2⟩ (.temp ⟨1⟩) 1 .plain) memV ρ' m' := by
+    ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 2 .whole))) (.load (t := .int .b64 true) ⟨2⟩ (.temp ⟨1⟩) 1 .plain) memV ρ' m' := by
   rintro ⟨_, _, h⟩
   cases h with
   | load he hl hnv =>
-    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 2))) = some (.ptr (.blk 0 2)) := by decide
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 2 .whole))) = some (.ptr (.blk 0 2 .whole)) := by decide
     rw [hq] at he; cases he
     cases hl with
     | mk hr _ _ =>
@@ -1540,9 +1540,9 @@ theorem lc_load_interior_volatile_stuck :
 /-- The ordinary load of the third word, just past the volatile one,
 steps, reading `7`. -/
 theorem lc_load_after_volatile :
-    ∃ v, InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memV (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8)) |>.set ⟨.cint, ⟨2⟩⟩ v) memV ∧ v = .int 7 := by
+    ∃ v, InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))) (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memV (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole)) |>.set ⟨.cint, ⟨2⟩⟩ v) memV ∧ v = .int 7 := by
   have hb : memV.blocks 0 = some arrV := by simp [memV]
-  refine ⟨_, .load (q := .blk 0 8) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) (memV_aligned 8 rfl)) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) ?_, ?_⟩
+  refine ⟨_, .load (q := .blk 0 8 .whole) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) (memV_aligned 8 rfl)) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) ?_, ?_⟩
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
   · rfl
@@ -1563,7 +1563,7 @@ theorem lc_store_partial_volatile_stuck :
   rintro ⟨_, _, h⟩
   cases h with
   | store he _ hst hnv =>
-    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4 .whole)) := by decide
     rw [hq] at he; cases he
     cases hst with
     | mk hr _ _ _ =>
@@ -1576,7 +1576,7 @@ theorem lc_init_partial_volatile_stuck :
   rintro ⟨_, _, h⟩
   cases h with
   | init he _ hi _ hnv =>
-    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4 .whole)) := by decide
     rw [hq] at he; cases he
     cases hi with
     | mk hr _ _ =>
@@ -1586,22 +1586,22 @@ theorem lc_init_partial_volatile_stuck :
 /-- Those two would otherwise step: their `Mem.Store` and
 `Mem.Initialise` premises hold. -/
 theorem lc_partial_word_otherwise_ok :
-    memV5.Store (Cfg.chunkOf .cint) 4 (.blk 0 4) (.int 7) 0 4 (memV5.update 0 (Mem.setBytes arrV5 4 ((bytesOfInt 4 7).map .int))) ∧
-    memV5.Initialise (Cfg.chunkOf .cint) 4 (.blk 0 4) (.int 7) 0 4 (memV5.update 0 (Mem.setBytes arrV5 4 ((bytesOfInt 4 7).map .int))) := by
+    memV5.Store (Cfg.chunkOf .cint) 4 (.blk 0 4 .whole) (.int 7) 0 4 (memV5.update 0 (Mem.setBytes arrV5 4 ((bytesOfInt 4 7).map .int))) ∧
+    memV5.Initialise (Cfg.chunkOf .cint) 4 (.blk 0 4 .whole) (.int 7) 0 4 (memV5.update 0 (Mem.setBytes arrV5 4 ((bytesOfInt 4 7).map .int))) := by
   have hb : memV5.blocks 0 = some arrV5 := by simp [memV5]
-  have hal : Mem.Aligned memV5 (.blk 0 4) 4 := by
+  have hal : Mem.Aligned memV5 (.blk 0 4 .whole) 4 := by
     intro pl ⟨hc, _⟩
     have := (hc.1 0 arrV5 hb).1
     simp only [arrV5, arr] at this
-    simp only [Mem.locOf]
+    simp only [Ptr.loc, Mem.locOf]
     omega
   exact ⟨.mk (.blk hb rfl rfl (by decide) hal) hb (by writable_bytes) rfl, .mk (.blk hb rfl rfl (by decide) hal) hb rfl⟩
 
-/-- A read through `.blk b₀ o₀` resolves to block `b₀` at `o₀`, for each
+/-- A read through `.blk b₀ o₀ .whole` resolves to block `b₀` at `o₀`, for each
 load kind. -/
 theorem loadAt_blk {ch : LoadKind} {m : Mem} {c : Chunk} {al b₀ o₀ b off : Nat} {m' : Mem} {v : Val}
-    (h : LoadAt ch m c al (.blk b₀ o₀) b off m' v) : b = b₀ ∧ off = o₀ := by
-  have hl : ∀ {c m' v}, Mem.Load m c al (.blk b₀ o₀) b off m' v → b = b₀ ∧ off = o₀ := by
+    (h : LoadAt ch m c al (.blk b₀ o₀ .whole) b off m' v) : b = b₀ ∧ off = o₀ := by
+  have hl : ∀ {c m' v}, Mem.Load m c al (.blk b₀ o₀ .whole) b off m' v → b = b₀ ∧ off = o₀ := by
     intro _ _ _ h; cases h with | mk hr _ _ => cases hr; exact ⟨rfl, rfl⟩
   cases ch with
   | plain => exact hl h
@@ -1609,6 +1609,7 @@ theorem loadAt_blk {ch : LoadKind} {m : Mem} {c : Chunk} {al b₀ o₀ b off : N
   | char =>
     cases h with
     | other _ h => exact hl h
+    | wide _ h => exact hl h
     | char h =>
       cases h with
       | load h _ => exact hl h
@@ -1621,8 +1622,8 @@ offset 0, which reaches into the volatile word, has no step, though its
 read alone is defined (`Mem.Decode.fnIndet`: the bytes are neither a
 whole pointer nor all determinate). -/
 theorem lc_load_fnPtr_volatile_stuck :
-    LoadAt .fnPtr memV (Cfg.chunkOf .ptr) 4 (.blk 0 0) 0 0 memV (.mixed ((Mem.getBytes arrV 0 8).map memV.intAByte)) ∧
-    ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memV ρ' m' := by
+    LoadAt .fnPtr memV (Cfg.chunkOf .ptr) 4 (.blk 0 0 .whole) 0 0 memV (.mixed ((Mem.getBytes arrV 0 8).map memV.intAByte)) ∧
+    ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memV ρ' m' := by
   have hb : memV.blocks 0 = some arrV := by simp [memV]
   refine ⟨Mem.Load.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb (.fnIndet ?_ ?_ ?_), ?_⟩
   · decide
@@ -1631,7 +1632,7 @@ theorem lc_load_fnPtr_volatile_stuck :
   · rintro ⟨_, _, h⟩
     cases h with
     | load he hl hnv =>
-      have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) = some (.ptr (.blk 0 0)) := by decide
+      have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) = some (.ptr (.blk 0 0 .whole)) := by decide
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
       exact hnv arrV hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
@@ -1647,11 +1648,11 @@ def memV5c : Mem := { memArr with blocks := fun b => if b = 0 then some arrV5c e
 holds a determinate `0`, has no step, though its read alone is defined
 (`Mem.LoadChar.load`); the character load of byte 4 beside it steps. -/
 theorem lc_load_char_volatile_stuck :
-    LoadAt .char memV5c (Cfg.chunkOf (.int .b8 true)) 1 (.blk 0 5) 0 5 memV5c (.int 0) ∧
-    ¬ (∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .char) memV5c ρ' m') ∧
-    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .char) memV5c ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4))).set ⟨.int .b8 true, ⟨2⟩⟩ (.int 7)) memV5c := by
+    LoadAt .char memV5c (Cfg.chunkOf (.int .b8 true)) 1 (.blk 0 5 .whole) 0 5 memV5c (.int 0) ∧
+    ¬ (∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .char) memV5c ρ' m') ∧
+    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .char) memV5c ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))).set ⟨.int .b8 true, ⟨2⟩⟩ (.int 7)) memV5c := by
   have hb : memV5c.blocks 0 = some arrV5c := by simp [memV5c]
-  have hal : ∀ o, Mem.Aligned memV5c (.blk 0 o) 1 := by
+  have hal : ∀ o, Mem.Aligned memV5c (.blk 0 o .whole) 1 := by
     intro o pl ⟨hc, _⟩
     simp only [Mem.locOf]
     omega
@@ -1659,11 +1660,11 @@ theorem lc_load_char_volatile_stuck :
   · rintro ⟨_, _, h⟩
     cases h with
     | load he hl hnv =>
-      have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5))) = some (.ptr (.blk 0 5)) := by decide
+      have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5 .whole))) = some (.ptr (.blk 0 5 .whole)) := by decide
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
       exact hnv arrV5c hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨5, by decide, by decide, by decide⟩)
-  · refine .load (q := .blk 0 4) (by decide) (.char (.load (Mem.Load.mk (.blk hb rfl rfl (by decide) (hal 4)) hb (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by decide))) ?_
+  · refine .load (q := .blk 0 4 .whole) (by decide) (.char (.load (Mem.Load.mk (.blk hb rfl rfl (by decide) (hal 4)) hb (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by decide))) ?_
     intro blk h
     rw [hb] at h; cases h
     exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
@@ -1672,28 +1673,28 @@ theorem lc_load_char_volatile_stuck :
 `memV` (which holds `7`), disjoint from its volatile word, step: the check is of the access's
 bytes, not of the whole block. -/
 theorem lc_store_init_beside_volatile :
-    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (.store (.temp (t := .ptr) ⟨1⟩) (ci 9) 4) memV (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (memV.update 0 (Mem.setBytes arrV 0 ((bytesOfInt 4 9).map .int))) ∧
-    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (.init (.temp (t := .ptr) ⟨1⟩) (ci 9) 4) memV (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (memV.update 0 (Mem.setBytes arrV 0 ((bytesOfInt 4 9).map .int))) := by
+    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) (.store (.temp (t := .ptr) ⟨1⟩) (ci 9) 4) memV (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) (memV.update 0 (Mem.setBytes arrV 0 ((bytesOfInt 4 9).map .int))) ∧
+    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) (.init (.temp (t := .ptr) ⟨1⟩) (ci 9) 4) memV (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) (memV.update 0 (Mem.setBytes arrV 0 ((bytesOfInt 4 9).map .int))) := by
   have hb : memV.blocks 0 = some arrV := by simp [memV]
   have hnv : NoVolHit memV 0 0 4 := by
     intro blk h
     rw [hb] at h; cases h
     exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
-  exact ⟨.store (q := .blk 0 0) (v := .int 9) (by decide) (by decide) (.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb (by writable_bytes) rfl) hnv,
-    .init (q := .blk 0 0) (v := .int 9) (s := 0) (by decide) (by decide) (.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb rfl) rfl hnv⟩
+  exact ⟨.store (q := .blk 0 0 .whole) (v := .int 9) (by decide) (by decide) (.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb (by writable_bytes) rfl) hnv,
+    .init (q := .blk 0 0 .whole) (v := .int 9) (s := 0) (by decide) (by decide) (.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb rfl) rfl hnv⟩
 
 /-- The ordinary 4-byte load of the second word of `memV5c`, which holds
 a determinate `7` and whose byte 5 is volatile, has no step, though its
 read alone is defined. -/
 theorem lc_load_determinate_volatile_stuck :
-    LoadAt .plain memV5c (Cfg.chunkOf .cint) 4 (.blk 0 4) 0 4 memV5c (.int 7) ∧
+    LoadAt .plain memV5c (Cfg.chunkOf .cint) 4 (.blk 0 4 .whole) 0 4 memV5c (.int 7) ∧
     ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memV5c ρ' m' := by
   have hb : memV5c.blocks 0 = some arrV5c := by simp [memV5c]
-  have hal : Mem.Aligned memV5c (.blk 0 4) 4 := by
+  have hal : Mem.Aligned memV5c (.blk 0 4 .whole) 4 := by
     intro pl ⟨hc, _⟩
     have := (hc.1 0 arrV5c hb).1
     simp only [arrV5c, Mem.setBytes, arr] at this
-    simp only [Mem.locOf]
+    simp only [Ptr.loc, Mem.locOf]
     omega
   refine ⟨Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ rfl), ?_⟩
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
@@ -1701,7 +1702,7 @@ theorem lc_load_determinate_volatile_stuck :
   · rintro ⟨_, _, h⟩
     cases h with
     | load he hl hnv =>
-      have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+      have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4 .whole)) := by decide
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
       exact hnv arrV5c hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨5, by decide, by decide, by decide⟩)
@@ -1710,10 +1711,10 @@ theorem lc_load_determinate_volatile_stuck :
 whose read alone picks a value and writes it back (`LoadChar.pick`),
 has no step. -/
 theorem lc_load_char_pick_volatile_stuck :
-    LoadAt .char memV5 (Cfg.chunkOf (.int .b8 true)) 1 (.blk 0 5) 0 5 (memV5.update 0 (Mem.setBytes arrV5 5 [.int 0])) (.int (intOfBytes true [0])) ∧
-    ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .char) memV5 ρ' m' := by
+    LoadAt .char memV5 (Cfg.chunkOf (.int .b8 true)) 1 (.blk 0 5 .whole) 0 5 (memV5.update 0 (Mem.setBytes arrV5 5 [.int 0])) (.int (intOfBytes true [0])) ∧
+    ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .char) memV5 ρ' m' := by
   have hb : memV5.blocks 0 = some arrV5 := by simp [memV5]
-  have hal : Mem.Aligned memV5 (.blk 0 5) 1 := by
+  have hal : Mem.Aligned memV5 (.blk 0 5 .whole) 1 := by
     intro pl ⟨hc, _⟩
     simp only [Mem.locOf]
     omega
@@ -1722,13 +1723,13 @@ theorem lc_load_char_pick_volatile_stuck :
   · rintro ⟨_, _, h⟩
     cases h with
     | load he hl hnv =>
-      have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5))) = some (.ptr (.blk 0 5)) := by decide
+      have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5 .whole))) = some (.ptr (.blk 0 5 .whole)) := by decide
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
       exact hnv arrV5 hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨5, by decide, by decide, by decide⟩)
 
 /-- The eight bytes of the pointer `&a[0]`. -/
-def frs : List AByte := (List.range 8).map fun i => (.frag (.blk 0 0) i : AByte)
+def frs : List AByte := (List.range 8).map fun i => (.frag (.blk 0 0 .whole) i : AByte)
 
 /-- `arr` holding a whole pointer in each of its two 8-byte halves,
 declared of type `bytesObj` with byte 4 (in the first) volatile. -/
@@ -1737,30 +1738,30 @@ def arrFp : Block :=
 
 def memFp : Mem := { memArr with blocks := fun b => if b = 0 then some arrFp else none }
 
-theorem memFp_aligned (off : Nat) (h : off % 4 = 0) : Mem.Aligned memFp (.blk 0 off) 4 := by
+theorem memFp_aligned (off : Nat) (h : off % 4 = 0) : Mem.Aligned memFp (.blk 0 off .whole) 4 := by
   intro pl ⟨hc, _⟩
   have := (hc.1 0 arrFp (by simp [memFp])).1
   simp only [arrFp, Mem.setBytes, arr] at this
-  simp only [Mem.locOf]
+  simp only [Ptr.loc, Mem.locOf]
   omega
 
 /-- A `.fnPtr` load of the whole pointer in the first half, which holds
 the volatile byte 4, has no step, though its read alone is defined
 (`Mem.Decode.fnWhole`); the same load of the second half steps. -/
 theorem lc_load_fnPtr_whole_volatile :
-    LoadAt .fnPtr memFp (Cfg.chunkOf .ptr) 4 (.blk 0 0) 0 0 memFp (.ptr (.blk 0 0)) ∧
-    (¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memFp ρ' m') ∧
-    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memFp ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0))) memFp := by
+    LoadAt .fnPtr memFp (Cfg.chunkOf .ptr) 4 (.blk 0 0 .whole) 0 0 memFp (.ptr (.blk 0 0 .whole)) ∧
+    (¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memFp ρ' m') ∧
+    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memFp ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0 .whole))) memFp := by
   have hb : memFp.blocks 0 = some arrFp := by simp [memFp]
   refine ⟨Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 0 rfl)) hb (.fnWhole (by decide +kernel)), ?_, ?_⟩
   · rintro ⟨_, _, h⟩
     cases h with
     | load he hl hnv =>
-      have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) = some (.ptr (.blk 0 0)) := by decide
+      have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) = some (.ptr (.blk 0 0 .whole)) := by decide
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
       exact hnv arrFp hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
-  · refine .load (q := .blk 0 8) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 8 rfl)) hb (.fnWhole (by decide +kernel))) ?_
+  · refine .load (q := .blk 0 8 .whole) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 8 rfl)) hb (.fnWhole (by decide +kernel))) ?_
     intro blk h
     rw [hb] at h; cases h
     exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
@@ -1844,7 +1845,7 @@ so it dies last, when the activation returns. -/
 theorem lc_alloca (E : EnvSpec) :
     Step [] E [] (.stmt (.alloca ⟨5⟩ (szc 4)) (.scope [2] (.block (.scope [1] .stop))) aDyn [] Mem.empty) none
       (.stmt .skip (.scope [2] (.block (.scope [1, 0] .stop)))
-        { aDyn with temps := aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 0 0)) } [] (allocDyn Mem.empty 4 (.object true)).1) ∧
+        { aDyn with temps := aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 0 0 .whole)) } [] (allocDyn Mem.empty 4 (.object true)).1) ∧
     (Cont.scope [2] (.block (.scope [1, 0] .stop))).scopes = [2, 1, 0] :=
   ⟨.alloca (sz := 4) (by decide) ⟨_, Cfg.SemTests.allocDyn_consistent 4 _ (by decide)⟩, rfl⟩
 
@@ -1861,15 +1862,15 @@ the array: no step. (The C token `0xFFFFFFFF` itself has type `unsigned
 int` on this target, C17 6.4.4.1p5; no conversion is involved here.) -/
 theorem lc_ptrAddDyn_unsigned_index :
     (∃ m', InstrStep ctxArr ρ₁ (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) (BitVec.allOnes 32)) false (szc 4))
-      memArr (ρ₁.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0))) m') ∧
+      memArr (ρ₁.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0 .whole))) m') ∧
     ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (.const (s := false) (w := .b32) (BitVec.allOnes 32)) false (szc 4))
       memArr ρ' m' := by
-  refine ⟨⟨_, InstrStep.ptrAddDyn (q := .blk 0 4) (n := -1) (sz := 4) (by decide) (by decide) (by decide)
+  refine ⟨⟨_, InstrStep.ptrAddDyn (q := .blk 0 4 .whole) (n := -1) (sz := 4) (by decide) (by decide) (by decide)
     (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))⟩, ?_⟩
   rintro ⟨ρ', m', h⟩
   cases h with
   | ptrAddDyn hp hk hs hadd =>
-    have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4 .whole)) := by decide
     have e2 : (Expr.const (s := false) (w := .b32) (BitVec.allOnes 32)).eval ctxArr ρ₁ = some (.int 4294967295) := by decide
     have e3 : (szc 4).eval ctxArr ρ₁ = some (.int 4) := by decide
     rw [e1] at hp; rw [e2] at hk; rw [e3] at hs
@@ -1881,19 +1882,19 @@ theorem lc_ptrAddDyn_unsigned_index :
 by nothing, whatever the index. -/
 theorem lc_ptrAddDyn_zero_stride :
     ∃ m', InstrStep ctxArr ρ₁ (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 3) false (.bin .mul (szc (2 ^ 63)) (szc 2)))
-      memArr (ρ₁.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 4))) m' :=
-  ⟨_, InstrStep.ptrAddDyn (q := .blk 0 4) (n := 3) (sz := 0) (by decide) (by decide) (by decide)
+      memArr (ρ₁.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 4 .whole))) m' :=
+  ⟨_, InstrStep.ptrAddDyn (q := .blk 0 4 .whole) (n := 3) (sz := 0) (by decide) (by decide) (by decide)
     (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))⟩
 
 /-- `sub`: `&a[2] - 1` with the stride 4 is `&a[1]`. -/
 theorem lc_ptrAddDyn_sub :
-    ∃ m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 1) true (szc 4))
-      memArr ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 4))) m' :=
-  ⟨_, InstrStep.ptrAddDyn (q := .blk 0 8) (n := 1) (sz := 4) (by decide) (by decide) (by decide)
+    ∃ m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))) (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 1) true (szc 4))
+      memArr ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 4 .whole))) m' :=
+  ⟨_, InstrStep.ptrAddDyn (q := .blk 0 8 .whole) (n := 1) (sz := 4) (by decide) (by decide) (by decide)
     (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))⟩
 
 /-- Temporaries 1 and 2 hold `&a[2]` and `&a[0]`. -/
-abbrev ρ₂ : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0))
+abbrev ρ₂ : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0 .whole))
 
 theorem memArr_live : memArr.isLiveObject 0 := ⟨arr, by simp [memArr], rfl, rfl⟩
 
@@ -1904,8 +1905,8 @@ theorem lc_ptrDiffDyn :
     InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (szc 4)) memArr (ρ₂.set ⟨.offset, ⟨3⟩⟩ (.int 2)) memArr ∧
     ¬ (∃ ρ' m', InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (szc 3)) memArr ρ' m') ∧
     ¬ (∃ ρ' m', InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (szc 0)) memArr ρ' m') := by
-  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 8)) := by decide
-  have e2 : (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 0)) := by decide
+  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 8 .whole)) := by decide
+  have e2 : (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 0 .whole)) := by decide
   refine ⟨InstrStep.ptrDiffDyn (o₁ := 8) (o₂ := 0) (sz := 4) e1 e2 (by decide) (.blk memArr_live) (by decide) (by decide)
     (by decide), ?_, ?_⟩ <;> rintro ⟨ρ', m', h⟩ <;> cases h with
   | ptrDiffDyn hp hq hs hso hpos hmod _ =>
@@ -2007,15 +2008,15 @@ then the `alloca` blocks, 4 and 5) before the return. -/
 theorem lc_alloca_zero_fallthrough (E : EnvSpec) :
     ∃ m', Step [] E [] (.stmt (.alloca ⟨5⟩ (szc 0)) (.seq (.alloca ⟨5⟩ (szc 0)) (.scope [0] .stop)) aDyn [] Cfg.SemTests.mem1)
         none (.stmt .skip (.seq (.alloca ⟨5⟩ (szc 0)) (.scope [0, 1] .stop))
-          { aDyn with temps := aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0)) } [] Cfg.SemTests.mZ1) ∧
-      Step [] E [] (.stmt (.alloca ⟨5⟩ (szc 0)) (.scope [0, 1] .stop) { aDyn with temps := aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0)) } []
+          { aDyn with temps := aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0 .whole)) } [] Cfg.SemTests.mZ1) ∧
+      Step [] E [] (.stmt (.alloca ⟨5⟩ (szc 0)) (.scope [0, 1] .stop) { aDyn with temps := aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0 .whole)) } []
           Cfg.SemTests.mZ1) none
         (.stmt .skip (.scope [0, 1, 2] .stop)
-          { aDyn with temps := (aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 2 0)) } [] Cfg.SemTests.mZ2) ∧
+          { aDyn with temps := (aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0 .whole))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 2 0 .whole)) } [] Cfg.SemTests.mZ2) ∧
       Step [] E [] (.stmt .skip (.scope [0, 1, 2] .stop)
-          { aDyn with temps := (aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 2 0)) } [] Cfg.SemTests.mZ2)
+          { aDyn with temps := (aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0 .whole))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 2 0 .whole)) } [] Cfg.SemTests.mZ2)
         none (.stmt .skip .stop
-          { aDyn with temps := (aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 2 0)) } [] m') ∧
+          { aDyn with temps := (aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0 .whole))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 2 0 .whole)) } [] m') ∧
       (Cfg.SemTests.mZ2.blocks 1).map (fun b => (b.size, b.alive)) = some (1, true) ∧
       (Cfg.SemTests.mZ2.blocks 2).map (fun b => (b.size, b.alive)) = some (1, true) ∧
       (m'.blocks 0).bind (·.died) = some 3 ∧ (m'.blocks 1).bind (·.died) = some 4 ∧ (m'.blocks 2).bind (·.died) = some 5 :=
@@ -2033,7 +2034,7 @@ theorem lc_ptrAddDyn_exact_product :
   rintro ⟨ρ', m', h⟩
   cases h with
   | ptrAddDyn hp hk hs hadd =>
-    have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4 .whole)) := by decide
     have e2 : (szc (2 ^ 63)).eval ctxArr ρ₁ = some (.int (2 ^ 63)) := by decide
     have e3 : (szc 2).eval ctxArr ρ₁ = some (.int 2) := by decide
     rw [e1] at hp; rw [e2] at hk; rw [e3] at hs
@@ -2041,7 +2042,7 @@ theorem lc_ptrAddDyn_exact_product :
     cases hadd with
     | blk hb _ _ _ _ h₂ => simp [memArr] at hb; subst hb; simp [arr] at h₂
 
-theorem memAmb_norm : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by
+theorem memAmb_norm : memAmb.norm (.amb 0 1 0 .whole) = .amb 0 1 0 .whole := by
   simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr, arrInt]
 
 /-- Through the pointer ambiguous between one past block 0 and the start
@@ -2049,9 +2050,9 @@ of block 1, `+ 1` at the stride 2 is 2 bytes into block 1, and commits
 the pointer's class to block 1 (`commitAdd`, as C's `vmPtrAdd`). -/
 theorem lc_ptrAddDyn_commits :
     InstrStep ctxArr ρAmb (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 1) false (szc 2)) memAmb
-      (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 2))) (memAmb.commitAdd (.amb 0 1 0) 2) ∧
-    (memAmb.commitAdd (.amb 0 1 0) 2).ambChoice 0 = some true :=
-  ⟨InstrStep.ptrAddDyn (q := .amb 0 1 0) (n := 1) (sz := 2) (by decide) (by decide) (by decide)
+      (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 2 .whole))) (memAmb.commitAdd (.amb 0 1 0 .whole) 2) ∧
+    (memAmb.commitAdd (.amb 0 1 0 .whole) 2).ambChoice 0 = some true :=
+  ⟨InstrStep.ptrAddDyn (q := .amb 0 1 0 .whole) (n := 1) (sz := 2) (by decide) (by decide) (by decide)
     (by rw [memAmb_norm]; exact .ambUp (blk := arrInt) (by simp [memAmb]) rfl (by decide) (by decide)),
     by simp [Mem.commitAdd, Mem.commit, Mem.choiceOf, memAmb]⟩
 
@@ -2061,8 +2062,8 @@ is `-2`. -/
 theorem lc_ptrDiffDyn_zero_reversed :
     ¬ (∃ ρ' m', InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) (szc 0)) memArr ρ' m') ∧
     InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨2⟩) (.temp ⟨1⟩) (szc 4)) memArr (ρ₂.set ⟨.offset, ⟨3⟩⟩ (.int (-2))) memArr := by
-  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 8)) := by decide
-  have e2 : (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 0)) := by decide
+  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 8 .whole)) := by decide
+  have e2 : (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 0 .whole)) := by decide
   refine ⟨?_, InstrStep.ptrDiffDyn (o₁ := 0) (o₂ := 8) (sz := 4) e2 e1 (by decide) (.blk memArr_live) (by decide)
     (by decide) (by decide)⟩
   rintro ⟨ρ', m', h⟩
@@ -2073,7 +2074,7 @@ theorem lc_ptrDiffDyn_zero_reversed :
 
 /-- Temporary 1 ambiguous between blocks 0 and 1 of `memAmb`, temporary
 2 at byte 4 of block 1. -/
-abbrev ρAmb2 : Cfg.Temps := ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 4))
+abbrev ρAmb2 : Cfg.Temps := ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 4 .whole))
 
 theorem memAmb_live1 : memAmb.isLiveObject 1 := ⟨arrInt, by simp [memAmb], rfl, rfl⟩
 
@@ -2082,8 +2083,8 @@ resolves it to the start of block 1 (`SameObj.ambSecond`, the memory
 committed): `(0 - 4) / 4 = -1`. -/
 theorem lc_ptrDiffDyn_commits :
     InstrStep ctxArr ρAmb2 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (szc 4)) memAmb
-      (ρAmb2.set ⟨.offset, ⟨3⟩⟩ (.int (-1))) (memAmb.commit (.amb 0 1 0) true) :=
-  InstrStep.ptrDiffDyn (pv := .amb 0 1 0) (qv := .blk 1 4) (o₁ := 0) (o₂ := 4) (sz := 4) (bk := 1) (by decide) (by decide) (by decide)
+      (ρAmb2.set ⟨.offset, ⟨3⟩⟩ (.int (-1))) (memAmb.commit (.amb 0 1 0 .whole) true) :=
+  InstrStep.ptrDiffDyn (pv := .amb 0 1 0 .whole) (qv := .blk 1 4 .whole) (o₁ := 0) (o₂ := 4) (sz := 4) (bk := 1) (by decide) (by decide) (by decide)
     (by rw [memAmb_norm]; exact .ambSecond memAmb_live1) (by decide) (by decide) (by decide)
 
 /-! #### Milestone 9: the wrapped return, rebinding, failed sizes and pointer ranges -/
@@ -2154,7 +2155,7 @@ theorem lc_dynAlloc_rebinds (E : EnvSpec) (k : Cont) :
 
 /-- Temporaries 1 and 2 at byte 2 of the distinct live blocks 0 and 1 of
 `memAmb`. -/
-abbrev ρDist : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 2))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 2))
+abbrev ρDist : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 2 .whole))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 2 .whole))
 
 /-- Equal offsets in distinct objects have no difference (C17 6.5.6p9):
 no step, although the byte difference would be 0. -/
@@ -2163,8 +2164,8 @@ theorem lc_ptrDiffDyn_distinct :
   rintro ⟨ρ', m', h⟩
   cases h with
   | ptrDiffDyn hp hq _ hso _ _ _ =>
-    have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρDist = some (.ptr (.blk 0 2)) := by decide
-    have e2 : (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρDist = some (.ptr (.blk 1 2)) := by decide
+    have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρDist = some (.ptr (.blk 0 2 .whole)) := by decide
+    have e2 : (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρDist = some (.ptr (.blk 1 2 .whole)) := by decide
     rw [e1] at hp; rw [e2] at hq
     cases hp; cases hq
     cases hso
@@ -2177,7 +2178,7 @@ def memBig : Mem := { memArr with blocks := fun b => if b = 0 then some { arr wi
 theorem memBig_live : memBig.isLiveObject 0 := ⟨_, rfl, rfl, rfl⟩
 
 /-- Temporaries 1 and 2 at the end and the start of `memBig`'s block. -/
-abbrev ρBig : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 (2 ^ 63)))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0))
+abbrev ρBig : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 (2 ^ 63) .whole))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0 .whole))
 
 /-- At the stride 1, the difference `2 ^ 63` is beyond `ptrdiff_t`: no
 step (C17 6.5.6p9); the reversed difference, `-2 ^ 63`, fits. -/
@@ -2185,8 +2186,8 @@ theorem lc_ptrDiffDyn_range :
     ¬ (∃ ρ' m', InstrStep ctxArr ρBig (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (szc 1)) memBig ρ' m') ∧
     InstrStep ctxArr ρBig (.ptrDiffDyn ⟨3⟩ (.temp ⟨2⟩) (.temp ⟨1⟩) (szc 1)) memBig
       (ρBig.set ⟨.offset, ⟨3⟩⟩ (.int (-2 ^ 63))) memBig := by
-  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρBig = some (.ptr (.blk 0 (2 ^ 63))) := by decide
-  have e2 : (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρBig = some (.ptr (.blk 0 0)) := by decide
+  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρBig = some (.ptr (.blk 0 (2 ^ 63) .whole)) := by decide
+  have e2 : (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρBig = some (.ptr (.blk 0 0 .whole)) := by decide
   have e3 : (szc 1).eval ctxArr ρBig = some (.int 1) := by decide
   refine ⟨?_, ?_⟩
   · rintro ⟨ρ', m', h⟩
@@ -2207,16 +2208,16 @@ ambiguous, the memory unchanged (`PtrAdd.ambZero`, no commitment); every
 step does so. -/
 theorem lc_ptrAddDyn_zero_amb :
     InstrStep ctxArr ρAmb (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 3) false (szc 0)) memAmb
-      (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0))) memAmb ∧
+      (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0 .whole))) memAmb ∧
     ∀ ρ' m', InstrStep ctxArr ρAmb (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 3) false (szc 0)) memAmb ρ' m' →
-      ρ' = ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0)) ∧ m' = memAmb := by
-  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
+      ρ' = ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0 .whole)) ∧ m' = memAmb := by
+  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0 .whole)) := by decide
   have e2 : (ci 3).eval ctxArr ρAmb = some (.int 3) := by decide
   have e3 : (szc 0).eval ctxArr ρAmb = some (.int 0) := by decide
   have ez : (if false = true then -(3 : Int) else 3) * 0 = 0 := by decide
   refine ⟨?_, fun ρ' m' h => ?_⟩
-  · have h := InstrStep.ptrAddDyn (X := ctxArr) (ρ := ρAmb) (x := ⟨2⟩) (sub := false) (m := memAmb) (q := .amb 0 1 0)
-      (n := 3) (sz := 0) (q' := .amb 0 1 0) e1 e2 e3
+  · have h := InstrStep.ptrAddDyn (X := ctxArr) (ρ := ρAmb) (x := ⟨2⟩) (sub := false) (m := memAmb) (q := .amb 0 1 0 .whole)
+      (n := 3) (sz := 0) (q' := .amb 0 1 0 .whole) e1 e2 e3
       (by rw [memAmb_norm, ez]; exact .ambZero ⟨_, rfl, rfl⟩)
     simpa only [ez, Mem.commitAdd, ↓reduceIte] using h
   · cases h with
@@ -2276,27 +2277,27 @@ theorem lc_fits_boundary (E : EnvSpec) (k : Cont) :
     simp only [C.vlaBytes, Mem.addrBound, DynDecl.align] at this; omega
 
 /-- Temporary 1 one past the end of `a` (`&a[4]`). -/
-abbrev ρEnd : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 16))
+abbrev ρEnd : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 16 .whole))
 
 /-- A zero displacement (index 3 at the stride 0) from the live one-past
 pointer `&a[4]` keeps it (C17 6.5.6p8: one past the end is in range),
 though from null it has no step (`lc_ptrAddDyn_null`). -/
 theorem lc_ptrAddDyn_zero_end :
     InstrStep ctxArr ρEnd (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 3) false (szc 0)) memArr
-      (ρEnd.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 16))) memArr := by
+      (ρEnd.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 16 .whole))) memArr := by
   have h := InstrStep.ptrAddDyn (X := ctxArr) (ρ := ρEnd) (x := ⟨2⟩) (p := .temp ⟨1⟩) (k := ci 3) (sub := false) (stride := szc 0)
-    (m := memArr) (q := .blk 0 16) (n := 3) (sz := 0) (by decide) (by decide) (by decide)
+    (m := memArr) (q := .blk 0 16 .whole) (n := 3) (sz := 0) (by decide) (by decide) (by decide)
     (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
   simpa [Mem.commitAdd] using h
 
 /-- Pointer minus integer at a zero stride (`sub`, `&a[2] - 1 * 0`)
 gives the live `p` back with the memory unchanged, as for addition. -/
 theorem lc_ptrAddDyn_sub_zero :
-    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 1) true (szc 0)) memArr
-      ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 8))) memArr := by
-  have h := InstrStep.ptrAddDyn (X := ctxArr) (ρ := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) (x := ⟨2⟩)
+    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))) (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 1) true (szc 0)) memArr
+      ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 8 .whole))) memArr := by
+  have h := InstrStep.ptrAddDyn (X := ctxArr) (ρ := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))) (x := ⟨2⟩)
     (p := .temp ⟨1⟩) (k := ci 1) (sub := true) (stride := szc 0)
-    (m := memArr) (q := .blk 0 8) (n := 1) (sz := 0) (by decide) (by decide) (by decide)
+    (m := memArr) (q := .blk 0 8 .whole) (n := 1) (sz := 0) (by decide) (by decide) (by decide)
     (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
   simpa [Mem.commitAdd] using h
 
@@ -2304,7 +2305,7 @@ theorem lc_ptrAddDyn_sub_zero :
 `size_t` value, positive, not the negative `ptrdiff_t` of its bits. -/
 theorem lc_ptrDiffDyn_big_stride :
     InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) (szc (2 ^ 63))) memArr (ρ₂.set ⟨.offset, ⟨3⟩⟩ (.int 0)) memArr := by
-  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 8)) := by decide
+  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 8 .whole)) := by decide
   have h := InstrStep.ptrDiffDyn (X := ctxArr) (ρ := ρ₂) (x := ⟨3⟩) (stride := szc (2 ^ 63)) (o₁ := 8) (o₂ := 8)
     (sz := 2 ^ 63) e1 e1 (by decide) (.blk memArr_live) (by decide) (by decide) (by decide)
   simpa using h
@@ -2339,7 +2340,7 @@ theorem cfg_ret_combined (E : EnvSpec) :
         (.run [] (.ret none) (Cfg.SemTests.caller.setDst (some ⟨_, tC⟩) (.int 7)) [] m') ∧
       (m'.blocks 1).bind (·.died) = some 3 ∧ (m'.blocks 2).bind (·.died) = some 4 ∧
       (m'.blocks 0).bind (·.died) = some 5 := by
-  have hal : ∀ (m : Mem) (b : BlockId), Mem.Aligned m (.blk b 0) 1 := fun _ _ _ _ => Nat.mod_one _
+  have hal : ∀ (m : Mem) (b : BlockId), Mem.Aligned m (.blk b 0 .whole) 1 := fun _ _ _ _ => Nat.mod_one _
   refine ⟨_, _, _, _, _, _,
     .alloca (sz := 1) rfl ⟨_, Cfg.SemTests.consistent_spread (Cfg.SemTests.spread_empty.allocDyn (by decide) _)⟩,
     .dynAlloc (sz := 1) (d := ⟨3⟩) rfl rfl
@@ -2347,9 +2348,9 @@ theorem cfg_ret_combined (E : EnvSpec) :
     .alloc (.cons rfl ⟨_, Cfg.SemTests.consistent_spread
       (((Cfg.SemTests.spread_empty.allocDyn (by decide) _).allocDyn (by decide) _).alloc (by decide) (by decide)
         (by decide) _ _ _ _)⟩ .nil),
-    .op rfl rfl (InstrStep.store (q := .blk 1 0) (v := .int 7) rfl rfl
+    .op rfl rfl (InstrStep.store (q := .blk 1 0 .whole) (v := .int 7) rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl (by writable_bytes) rfl) (.of_none fun _ h => by injection h with h; subst h; exact fun _ _ h => h)),
-    .op rfl rfl (InstrStep.load (q := .blk 1 0) rfl
+    .op rfl rfl (InstrStep.load (q := .blk 1 0 .whole) rfl
       (Mem.Load.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl))
       (.of_none fun _ h => by injection h with h; subst h; exact fun _ _ h => h)),
     .retInternal rfl (by simp [Val.Indet]), ?_, ?_, ?_⟩ <;> decide
@@ -2386,8 +2387,8 @@ theorem lc_armw_apply :
     ARmwOp.and.apply .cint (.int (-1)) (.int 5) = some (.int 5) ∧
     ARmwOp.or.apply .cint (.int 8) (.int 5) = some (.int 13) ∧
     ARmwOp.xor.apply .cint (.int (-1)) (.int 5) = some (.int (-6)) ∧
-    ARmwOp.xchg.apply .ptr (.ptr (.blk 0 0)) (.ptr (.blk 0 4)) = some (.ptr (.blk 0 4)) ∧
-    ARmwOp.add.apply .ptr (.ptr (.blk 0 0)) (.ptr (.blk 0 4)) = none ∧
+    ARmwOp.xchg.apply .ptr (.ptr (.blk 0 0 .whole)) (.ptr (.blk 0 4 .whole)) = some (.ptr (.blk 0 4 .whole)) ∧
+    ARmwOp.add.apply .ptr (.ptr (.blk 0 0 .whole)) (.ptr (.blk 0 4 .whole)) = none ∧
     ARmwOp.add.apply .cint .undef (.int 1) = none := by
   refine ⟨?_, ?_, ?_, ?_, ?_, rfl, rfl, rfl⟩ <;> decide
 
@@ -2400,13 +2401,13 @@ theorem lc_armw_add :
         ((bytesOfInt 4 12).map .int))) := by
   have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
     simp [memArr', Mem.update]
-  have hal : Mem.Aligned memArr' (.blk 0 4) 4 := by
+  have hal : Mem.Aligned memArr' (.blk 0 4 .whole) 4 := by
     intro pl ⟨hc, _⟩
     have := (hc.1 0 _ hb).1
     simp only [Mem.setBytes, arr] at this
-    simp only [Mem.locOf]
+    simp only [Ptr.loc, Mem.locOf]
     omega
-  refine .armw (q := .blk 0 4) (y := .int 5) (v := .int 7) (z := .int 12) (by decide) (by decide)
+  refine .armw (q := .blk 0 4 .whole) (y := .int 5) (v := .int 7) (z := .int 12) (by decide) (by decide)
     (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) (by decide)
     (.mk (blk := Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) (.blk hb rfl rfl (by decide) hal) hb
       (by writable_bytes) rfl)

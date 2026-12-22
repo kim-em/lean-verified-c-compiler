@@ -374,10 +374,9 @@ theorem stackRW_of_loaded {I : X64.Image} {s₀ : MachineState} (hld : X64.Loade
   omega
 
 /-- The read-only ranges of a link with its RELRO ranges set to `r` (as
-`Link.link` sets them on success): the `.rodata` hull, if any, then `r`. -/
+`Link.link` sets them on success): the `.rodata` ranges, then `r`. -/
 theorem relro_set_readOnly (L : Link.Linked) (r : List (Nat × Nat)) (e : Kraken.Label) (st : Link.Linked.Stack) :
-    (({ L with relro := r, envRet := e } : Link.Linked).toImage st).readOnly =
-      (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ r := rfl
+    (({ L with relro := r, envRet := e } : Link.Linked).toImage st).readOnly = L.hulls .rodata ++ r := rfl
 
 /-- Setting the RELRO ranges and the return label moves no label. -/
 theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (e l : Kraken.Label) :
@@ -409,17 +408,13 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
   rw [relro_set_readOnly] at hr
   simp only [List.mem_append] at hr
   rcases hr with hr | hr
-  · split at hr
-    · simp at hr
-    · rename_i hne
-      simp only [List.mem_singleton] at hr
-      subst hr
-      simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
-      have := hro (l, n) hmem
-      simp only [ha] at this
-      split at this
-      · omega
-      · cases this
+  · obtain ⟨hne, hs1, hs2⟩ := hulls_sub_hull he.1.1.2 hr
+    simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
+    have := hro (l, n) hmem
+    simp only [ha] at this
+    split at this
+    · omega
+    · cases this
   · -- A kept range meets no object our units may modify
     -- (`Linked.relroKept`).
     rw [Link.Linked.relroKept_eq] at hr

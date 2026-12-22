@@ -280,17 +280,16 @@ theorem entry_before_stubs (hc : compile P ga = .ok out) {f : String} {fn : Func
 /-- With the code laid out inside the image's code range, every directive
 lies inside the code (`InCode`). -/
 theorem inCode_of {I : Image}
-    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi ∧
-      I.codeHi < 2 ^ 64) {k : Nat} (hk : k < out.code.length) : InCode I out.code k := by
-  obtain ⟨h1, h2, h3⟩ := hcode
+    (hcode : ∃ r ∈ I.code, r.1 ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ r.2 ∧
+      r.2 < 2 ^ 64) {k : Nat} (hk : k < out.code.length) : InCode I out.code k := by
+  obtain ⟨r, hr, h1, h2, h3⟩ := hcode
   have hlt : l.start.toBitVec.toNat + Kraken.Program.size out.code < 2 ^ 64 := by omega
   have hle := out.code.toExecutable.sizeBefore_le (k + 1)
   rw [Kraken.Program.map_size_toExecutable_eq] at hle
   have hsucc := out.code.toExecutable.sizeBefore_succ (n := k)
     (c := {directive := out.code[k], size := l.size k}) (by simp [Kraken.Layout.apply_getElem?, hk])
   dsimp only at hsucc
-  show I.codeLo ≤ (out.code.toExecutable.addrOf k).toBitVec.toNat ∧
-    (out.code.toExecutable.addrOf k).toBitVec.toNat + l.size k ≤ I.codeHi
+  refine ⟨r, hr, ?_⟩
   rw [toNat_addrOf hlt]
   omega
 
@@ -350,8 +349,8 @@ theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
     (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
     (henv : I.envRet = envRet)
-    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi ∧
-      I.codeHi < 2 ^ 64) : Boundary I := by
+    (hcode : ∃ r ∈ I.code, r.1 ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ r.2 ∧
+      r.2 < 2 ^ 64) : Boundary I := by
   obtain ⟨codes, n', -, -, hext', -, -, hnames⟩ := compile_ok hc
   have hnd := exts_nodup hc
   have hmemx : ∀ g n, I.extArity g = some n → g ∈ out.externs.map (·.1) ++ [envRet] := fun g n h => by
@@ -379,11 +378,10 @@ theorem boundary_of_compile (hc : compile P ga = .ok out) {I : Image}
   · obtain ⟨g, hg, hgpc⟩ := hint pc hpc
     obtain ⟨j, hj, hj1⟩ := stub_of_mem hc hg
     rw [haddr hj, ← label_pc hj] at hgpc
-    have hin' := inCode_of hcode (lt_length hj1)
-    unfold InCode at hin'
-    rw [Option.some.inj hgpc] at hin'
+    obtain ⟨r, hr, h1, h2⟩ := inCode_of hcode (lt_length hj1)
+    rw [Option.some.inj hgpc] at h1 h2
     have hsz := size_stub hj1
-    omega
+    exact ⟨r, hr, h1, by omega⟩
   · rw [hext] at hg
     exact externs_le hc (mem_of_lookup hg)
   · obtain ⟨j, hj, hj1⟩ := stub_of_mem hc (hmemx g n hg)
@@ -432,11 +430,12 @@ the whole extent, which lies in the canonical lower half with the code
 (`hcan`). -/
 theorem extent_of_compile {prog : Program} [l : WellFormedLayout prog] {I : Image}
     (hexe : I.exe = prog.toExecutable)
-    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size prog ≤ I.codeHi)
-    (hcan : I.codeHi ≤ 2 ^ 47) :
+    (hcode : ∃ r ∈ I.code, r.1 ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size prog ≤ r.2)
+    (hcan : ∀ r ∈ I.code, r.2 ≤ 2 ^ 47) :
     I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47 := by
   rw [hexe, Kraken.Program.map_size_toExecutable_eq]
-  exact Nat.le_trans hcode.2 hcan
+  obtain ⟨r, hr, -, h2⟩ := hcode
+  exact Nat.le_trans h2 (hcan r hr)
 
 /-! ### Every label the code references resolves (twenty-fifth review) -/
 
@@ -718,8 +717,8 @@ theorem setup_of_compile (hc : compile P ga = .ok out) {I : Image} {L : Flat.Lay
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
     (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
     (henv : I.envRet = envRet)
-    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi ∧
-      I.codeHi < 2 ^ 64)
+    (hcode : ∃ r ∈ I.code, r.1 ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ r.2 ∧
+      r.2 < 2 ^ 64)
     (hguard : I.guardLo + guardSize ≤ I.stackLo) (htop : I.top < 2 ^ 64)
     (hov : ∀ f, L.overhead f = out.frame f) (hsl : L.stackLo = I.stackLo) (hga : L.globalAddr = ga)
     (hro : I.readOnly = []) :
@@ -744,15 +743,16 @@ theorem setup_of_compile (hc : compile P ga = .ok out) {I : Image} {L : Flat.Lay
     fun g n h => by rw [hext]; exact lookup_of_mem hnd h, fun g n h => (hstub g n h).elim fun j hj => ⟨j, hj.1⟩,
     fun g g' n n' hg hg' h => ?_, by rw [henv]; exact haddr hje, fun g n hg h => ?_, hexp⟩
   · exact inCode_of hcode hk
-  · obtain ⟨h1, h2, h3⟩ := hcode
+  · obtain ⟨r, hr, h1, h2, h3⟩ := hcode
     have hlt : l.start.toBitVec.toNat + Kraken.Program.size out.code < 2 ^ 64 := by omega
     have hle := out.code.toExecutable.sizeBefore_le (k + 1)
     rw [Kraken.Program.map_size_toExecutable_eq] at hle
     have hmono := out.code.toExecutable.sizeBefore_mono (j := k) (k := k + 1) (by omega)
-    show I.codeLo ≤ (out.code.toExecutable.addrOf k).toBitVec.toNat ∧
+    refine ⟨r, hr, ?_⟩
+    show r.1 ≤ (out.code.toExecutable.addrOf k).toBitVec.toNat ∧
       (out.code.toExecutable.addrOf k).toBitVec.toNat ≤
         (out.code.toExecutable.addrOf k + Int64.ofNat (l.size k)).toBitVec.toNat ∧
-      (out.code.toExecutable.addrOf k + Int64.ofNat (l.size k)).toBitVec.toNat ≤ I.codeHi
+      (out.code.toExecutable.addrOf k + Int64.ofNat (l.size k)).toBitVec.toNat ≤ r.2
     rw [next_pc (List.getElem?_eq_getElem hk), toNat_addrOf hlt, toNat_addrOf hlt]
     omega
   · obtain ⟨g, j, hj, hj1, hpc⟩ := hint _ hi

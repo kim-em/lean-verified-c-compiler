@@ -225,7 +225,7 @@ theorem enter_ptrCompound {fl : Bool} {lv i sz sub ty q f₁ yv f₂ n₀ a' al 
   refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
   · obtain ⟨hsC, hmC⟩ := hs.memEq hm
     obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
-    by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off lv, .plain⟩ f₂
+    by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off lv, C.touchKind .ptr lv⟩ f₂
     · exact .inr ⟨_, .refl, .ptrCompound hv hacc hnc hl hq hra hn₀
         (ptrCompound_start (a := a') (al := al) (x := x) (m₁ := mL'.withExt m.extDefs) hx hye hek hf) hmC
         ⟨cx, rfl⟩ hxr (by omega)⟩
@@ -321,7 +321,7 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
   refine ⟨fun ρ' mL' hst => ?_, fun hn => ?_⟩
   · obtain ⟨hsC, hmC⟩ := hst.memEq hm
     obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
-    exact .inr ⟨_, .refl, .fincDec hv hacc hk hs ((loadAt_readKind hacc hl).load_of_nonChar (by simp)) hq hra hn₀ .s₁ hmC⟩
+    exact .inr ⟨_, .refl, .fincDec hv hacc hk hs (loadAt_readKind hacc hl) hq hra hn₀ .s₁ hmC⟩
   · have hns : C.NodeInSlice L.target (.incDec pre inc lv ak ct fe) ty := by
       rw [hT]; exact ⟨hv, by rw [hacc]; rfl, .inr hs⟩
     have hacc₀ := hacc
@@ -335,8 +335,8 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
     | incDec _ _ _ _ hk' => cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk' hk
     | fincDec _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc (C.Mem.LoadV.other (c := .flt f) (by simp) hl'))
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_load hl') (inSlice1 rfl hns)) hu)⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
 
 /-! ### At the head -/
 

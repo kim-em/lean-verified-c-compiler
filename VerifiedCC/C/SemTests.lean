@@ -348,7 +348,7 @@ theorem add_block_internal (m : Mem) (hm : InitMem L2 m) :
 `add(40, 2)`, its operands evaluated, is silent (no `extCall`). -/
 theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c : ExprCont) (k : Cont)
     (stk : List Frame) (l : Option Event) (s' : State) :
-    Step L2 E log (.expr (.op callNode intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []])
+    Step L2 E log (.expr (.op callNode intTy [.val (.ptr (.blk 2 0 .whole)) [], .val (.int 40) [], .val (.int 2) []])
       c k a stk m) l s' → l = none := by
   intro h
   obtain ⟨blk, hb, hk⟩ := add_block_internal m hm
@@ -365,7 +365,7 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
       | here =>
         simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
         obtain ⟨⟨rfl, -⟩, -⟩ := hv
-        simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+        simp only [Mem.norm, VerifiedCC.C.Ptr.blk.injEq] at hn
         obtain ⟨rfl, -⟩ := hn
         rw [hb] at hb'; cases hb'; rw [hk] at hk'; cases hk'
       | kid hi hp' =>
@@ -450,7 +450,7 @@ def intObj : Mem := mem1 (blk0 (fxInts 2) 8 4 (.object true) .unit none false)
 
 /-- An `int` access at offset 1 is misaligned in a placement (the block
 at 8), so it is undefined (C11 6.3.2.3p7). -/
-theorem misaligned_int_ub (b off : Nat) : ¬ Mem.Resolve intObj (.blk 0 1) 4 4 b off := by
+theorem misaligned_int_ub (b off : Nat) : ¬ Mem.Resolve intObj (.blk 0 1 .whole) 4 4 b off := by
   intro h
   cases h with
   | blk _ _ _ _ hal =>
@@ -458,14 +458,14 @@ theorem misaligned_int_ub (b off : Nat) : ¬ Mem.Resolve intObj (.blk 0 1) 4 4 b
     simp [Mem.locOf] at this
 
 /-- A byte access at offset 1 is aligned in every placement. -/
-theorem byte_access_unaligned_ok : Mem.Resolve intObj (.blk 0 1) 1 1 0 1 :=
+theorem byte_access_unaligned_ok : Mem.Resolve intObj (.blk 0 1 .whole) 1 1 0 1 :=
   .blk (blk := blk0 (fxInts 2) 8 4 (.object true) .unit none false) rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)
 
 /-- Storing to read-only storage (an object of kind `object false`, as
 the environment's read-only storage or a string literal's block is) is
 undefined (C11 6.7.3p6, 6.4.5p7). -/
 theorem store_readonly_ub (b off : Nat) (m' : Mem) :
-    ¬ Mem.Store (mem1 (blk0 fxCInt 4 4 (.object false) .unit none false)) (.int 4 true) 4 (.blk 0 0) (.int 1) b off m' := by
+    ¬ Mem.Store (mem1 (blk0 fxCInt 4 4 (.object false) .unit none false)) (.int 4 true) 4 (.blk 0 0 .whole) (.int 1) b off m' := by
   intro h
   cases h with
   | mk hr hb hw _ =>
@@ -488,7 +488,7 @@ def highObj : Mem := mem1 (blk0 fxInt 4 4 (.object true) .unit (some 4294967296)
 /-- Converting a pointer whose address does not fit `int` to `int` is
 undefined (C11 6.3.2.3p6): no conversion. -/
 theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
-    ¬ Conv T P highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0)) m' v := by
+    ¬ Conv T P highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0 .whole)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -516,8 +516,8 @@ def twoObjs : Mem :=
 
 /-- `&x < &y` for distinct objects is undefined (C11 6.5.8p5); within
 one object it is defined. -/
-theorem relcmp_distinct_ub : (¬ ∃ m' b o₁ o₂, Mem.SameObj twoObjs (.blk 0 0) (.blk 1 0) m' b o₁ o₂) ∧
-    Mem.SameObj twoObjs (.blk 0 0) (.blk 0 4) twoObjs 0 0 4 := by
+theorem relcmp_distinct_ub : (¬ ∃ m' b o₁ o₂, Mem.SameObj twoObjs (.blk 0 0 .whole) (.blk 1 0 .whole) m' b o₁ o₂) ∧
+    Mem.SameObj twoObjs (.blk 0 0 .whole) (.blk 0 4 .whole) twoObjs 0 0 4 := by
   refine ⟨(fun ⟨m', b, o₁, o₂, h⟩ => by cases h), .blk ⟨_, rfl, rfl, rfl⟩⟩
 
 /-- Branching on a partly indeterminate value is undefined; on an integer
@@ -569,10 +569,10 @@ def assignNode : ExprNode := .assign (ex (.var (.local "i"))) (ex (.intConst 0))
 /-- `i = i++` (C11 6.5p2, 6.5.16p3): the store of the assignment and
 the side effect of `i++` on `i` are unsequenced, so there is no step. -/
 theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]])
+    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0 .whole) [], .val (.int 5) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]])
       intObj r' m' := by
   -- No step to a value; so none that defers the store (`Red.defer`).
-  suffices H : ∀ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5)
+  suffices H : ∀ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0 .whole) [], .val (.int 5)
       [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]]) intObj r' m' →
       (∀ st e, r' ≠ .pend st e) → False by
     intro h

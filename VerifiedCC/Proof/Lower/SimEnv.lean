@@ -200,13 +200,19 @@ slice: the ABI types of its parameters (as the
 caller passes them) lower to the lowered parameters' types
 (`AbiTyRAt fl`: at `true`, a floating type to its floating IR type), its
 parameters are bound as the lowering binds them (`ParamOK`), have
-positive sizes, and it is in the ABI relation's domain (`DefCovered`). -/
+positive sizes, and, if it is not variadic, it is in the ABI relation's
+domain (`DefCovered`; `InSlice` checks a variadic one at its
+named-parameter type, `Slice.namedType`, and the environment calls in
+to no variadic definition, `callInTarget_variadic`). -/
 structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
   abi : Pw (AbiTyRAt fl Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
   entry : EntryOK Target.x86_64_linux P d body fn
   pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n
-  /-- It is in the ABI relation's domain (`slice.abi`). -/
-  covered : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true
+  /-- It is in the ABI relation's domain (`slice.abi`), unless it is
+  variadic: `Slice.checkCovered` asks it of the named-parameter type
+  (`Slice.namedType`), and the environment calls in to no variadic
+  definition (`C.CallInTarget`). -/
+  covered : d.type.variadic = false → C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true
   /-- `Lc` reads its parameters from the ABI as C reads them: marked where
   the type the caller passes is a pointer to a function (`abiOf`). -/
   marks : fn.abiParams = abiOfs (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
@@ -340,14 +346,19 @@ theorem retShape_c {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc
           rw [if_neg (by rw [retTyR_retInMem hr']; decide), hsh]; exact congrArg some h
         | some (.unread ..), hnu, _ => exact absurd rfl (hnu _ _)
 
-/-- A definition the lowering accepts is covered, with the linked
-program's tables. -/
+/-- The environment calls in to no variadic definition (`C.CallInTarget`). -/
+theorem callInTarget_variadic {L : C.Linked} {m : C.Mem} {fa u : Nat} {d : FunctionDecl} {body : FunctionBody}
+    (h : C.CallInTarget L m fa u d body) : d.type.variadic = false := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, h⟩ := h; exact h
+
+/-- A definition the lowering accepts that is not variadic is covered,
+with the linked program's tables. -/
 theorem DefOKAt.covered_src {fl : Bool} {ps : List Program} [Profiles ps] {u : Nat} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    {fn : Lc.Func} (hP : ps[u]? = some P) (h : DefOKAt fl P d body fn) :
+    {fn : Lc.Func} (hP : ps[u]? = some P) (h : DefOKAt fl P d body fn) (hv : d.type.variadic = false) :
     C.DefCovered (srcL ps).target ((srcL ps).comps u) ((srcL ps).enums u) d.type body = true := by
   have hc : (srcL ps).comps u = P.composites := by simp [C.Linked.comps, hP]
   have he : (srcL ps).enums u = P.enums := by simp [C.Linked.enums, hP]
-  rw [hc, he]; exact h.covered
+  rw [hc, he]; exact h.covered hv
 
 /-- The parameters' shapes of a definition the lowering accepts, as C
 reads them, are its lowering's. -/
@@ -599,7 +610,7 @@ theorem callInShape_c (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
   rcases h with hno | ⟨u, fn, ht, hfit⟩
   · exact .inl (noTarget_c hl hm hno)
   · obtain ⟨P, d, body, hP, ht', -, hok⟩ := callInTarget_lc hl hD hm ht
-    exact .inr ⟨u, d, body, ht', hok.covered_src hP, by rw [C.inShapes_of_notComp hok.retNotComp]; exact hok.shapes hfit⟩
+    exact .inr ⟨u, d, body, ht', hok.covered_src hP (callInTarget_variadic ht'), by rw [C.inShapes_of_notComp hok.retNotComp]; exact hok.shapes hfit⟩
 
 
 /-- `Lc.ContractOK` sees the memory only through the shared views (at
@@ -842,7 +853,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hl
     obtain ⟨a', hb', hA, hbody⟩ := actR_entry (us := us) hP hf hok.entry (entryIds hok.entry.params hv') (hb.ext m.extDefs)
     have hnv : C.hasVolParam body = false := by
       obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht'; exact Progress.def_noVolParam hU hdef
-    have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP) hops'
+    have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP (callInTarget_variadic ht')) hops'
       (.of_notComp hok.retNotComp (by rw [hok.incoming_nonAtomic]; exact hv')) hnv hb' (fun h => hbr ((envMeets_withExt _ _ _ _).1 h))
     obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf
     refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
@@ -879,7 +890,7 @@ theorem callInUB_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
         fun ⟨_, _, _, h₃⟩ => noReadList_none hno (by
           have h₃ := (h₃.scalar_of_notComp hok.retNotComp).1; rw [hok.incoming_nonAtomic] at h₃; exact h₃)⟩))⟩),
         .inr (.inl rfl)⟩
-    refine ⟨_, .callInUB (L := srcL ps) hc ht' (hok.covered_src hP) hops'
+    refine ⟨_, .callInUB (L := srcL ps) hc ht' (hok.covered_src hP (callInTarget_variadic ht')) hops'
       (.of_notComp hok.retNotComp (by rw [hok.incoming_nonAtomic]; exact hv')) ?_ (fun h => hbr ((envMeets_withExt _ _ _ _).1 h)), .inl rfl⟩
     rintro ⟨a', m₃, bs, hb⟩
     rw [C.Act.startIn_none] at hb

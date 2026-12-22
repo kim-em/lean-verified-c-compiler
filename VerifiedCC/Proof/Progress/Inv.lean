@@ -20,7 +20,12 @@ first slice (`SInv`), from which `C.progress` follows:
   operand, evaluated or not, is too; the current full expression has no
   call hole and each suspended one exactly one (`RExpr.holes`); a full
   expression whose value is used, not discarded, is not a designator
-  (`NotLv`);
+  (`NotLv`); the operands of a volatile access (`VolOK`) evaluate to a
+  designator and, for an assignment, a value (`VolKids`: `IsLv`,
+  `NotLv`), the shape `VolStep` and `Step.volUB` ask. `NodeOK` does not
+  admit volatile accesses yet (iii-2b), so that premise constrains no
+  reachable state until then; its preservation (`red_isLv`,
+  `plug_GR`) is proved for any volatile access;
 * **statements** (`GoodS`), **continuations** (`GoodK`) and **expression
   contexts** (`GoodC`): the typing facts of `Typed`, scoping (`scS`)
   with the names in scope `B`, block names fresh for `B`, and the globals
@@ -109,36 +114,6 @@ def seqRest : ExprNode → List Ast.Expr
   | .vlaBoundExpr _ _ r => [r]
   | _ => []
 
-/-- A source expression every part of which has a rule: locals bound in
-`a`, globals resolved in `a`'s unit, nodes `NodeOK`. -/
-inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
-  | localVar {x ty cat loc} : (a.locals x).isSome → GE L a (.mk (.var (.local x)) ty cat loc)
-  | globalVar {s ty cat loc} : (L.resolve a.unit s).isSome → GE L a (.mk (.var (.global s)) ty cat loc)
-  /-- A string literal of `a`'s unit (`Red.stringLit`). -/
-  | stringLit {s ty cat loc} : (L.strBlock a.unit s).isSome → GE L a (.mk (.stringLit s) ty cat loc)
-  | intConst {v ty cat loc} : GE L a (.mk (.intConst v) ty cat loc)
-  /-- A floating constant of a format of the target, whose bits are a
-  value of it (`Red.floatConst`). -/
-  | floatConst {n ty cat loc fk f v} : ty.ty = .float fk → fltFmt L.target fk = some f → fltConst f n = some v →
-      GE L a (.mk (.floatConst n) ty cat loc)
-  | sizeofType {t v e ty cat loc} : GE L a (.mk (.sizeofType t v e) ty cat loc)
-  | alignofType {t v e ty cat loc} : GE L a (.mk (.alignofType t v e) ty cat loc)
-  | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ es, GE L a e) →
-      (∀ e ∈ seqRest n, GE L a e) → GE L a (.mk n ty cat loc)
-
-/-- A runtime expression every part of which has a rule. -/
-inductive GR (L : Linked) (a : Act) : RExpr → Prop
-  | src {e} : GE L a e → GR L a (.src e)
-  | val {v fp} : GR L a (.val v fp)
-  | loc {p fp} : GR L a (.loc p fp)
-  | hole {fp} : GR L a (.hole fp)
-  | op {n ty kids} : NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
-      (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → GR L a (.op n ty kids)
-  /-- A sequenced operator's remaining operand; not a compound literal's
-  store being evaluated (`Red.litPick`), whose literal has no rule here. -/
-  | seqd {n ty fp r} : (∀ x st, n ≠ .compoundLit x st) → GR L a r → GR L a (.seqd n ty fp r)
-  | pend {st r} : GR L a r → GR L a (.pend st r)
-
 /-- A runtime expression that does not evaluate to a designator: not a
 designator, a variable, an indirection, a member access or a compound
 literal. -/
@@ -162,6 +137,136 @@ def NotLv : RExpr → Prop
   | .op (.vlaBoundExpr ..) _ _ => False
   | .seqd (.vlaBoundExpr ..) _ _ _ => False
   | _ => True
+
+/-! ### The operands of a volatile access (iii-2b-0)
+
+`VolStep` and `Step.volUB` apply to a volatile access only once its
+lvalue operand is a designator (`.loc`) and, for an assignment, its
+right operand a value (`VolRedex`): unlike an access of the slice
+(`RedInSlice`, `Step.exprUB`), one whose evaluated operands have another
+shape has no rule. `GE` and `GR` therefore ask of a volatile access
+(`VolOK`) that its lvalue operand evaluates only to a designator
+(`IsLv`) and an assignment's right operand never to one (`NotLv`):
+`VolKids`. -/
+
+/-- A volatile access of a scalar: the lvalue conversion of a
+volatile-qualified lvalue, or a simple assignment to one, of the
+lvalue's type, at a type with an access (`accessOf`) that is not complex
+(`VolRedex`). -/
+def VolOK (T : Target) : ExprNode → QualType → Prop
+  | .conv .lvalue e _ _ _, ty =>
+      e.ty.quals.volatile = true ∧ ty.ty = e.ty.ty ∧ (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
+  | .assign l _, ty =>
+      l.ty.quals.volatile = true ∧ ty.ty = l.ty.ty ∧ (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
+  | _, _ => False
+
+theorem volOK_cases {T : Target} {n : ExprNode} {ty : QualType} (h : VolOK T n ty) :
+    (∃ e cf fe rp, n = .conv .lvalue e cf fe rp) ∨ ∃ l r, n = .assign l r := by
+  unfold VolOK at h
+  split at h
+  · exact .inl ⟨_, _, _, _, rfl⟩
+  · exact .inr ⟨_, _, rfl⟩
+  · exact h.elim
+
+/-- A source expression that evaluates only to a designator, or goes
+wrong: a variable, a string literal, an indirection, or a member or
+complex part of one. -/
+inductive LvSrc : Ast.Expr → Prop
+  | var {v ty cat loc} : LvSrc (.mk (.var v) ty cat loc)
+  | stringLit {s ty cat loc} : LvSrc (.mk (.stringLit s) ty cat loc)
+  | deref {e sb ty cat loc} : LvSrc (.mk (.deref e sb) ty cat loc)
+  | member {e c i ty cat loc} : LvSrc e → LvSrc (.mk (.member e c i) ty cat loc)
+  | complexPart {im e ty cat loc} : LvSrc e → LvSrc (.mk (.complexPart im e) ty cat loc)
+
+/-- A runtime expression that evaluates only to a designator, or goes
+wrong (`red_isLv`, `IsLv.done`). -/
+inductive IsLv : RExpr → Prop
+  | loc {p fp} : IsLv (.loc p fp)
+  | src {e} : LvSrc e → IsLv (.src e)
+  | deref {e sb ty kids} : IsLv (.op (.deref e sb) ty kids)
+  | member {e c i ty k} : IsLv k → IsLv (.op (.member e c i) ty [k])
+  | complexPart {im e ty k} : IsLv k → IsLv (.op (.complexPart im e) ty [k])
+  | pend {st r} : IsLv r → IsLv (.pend st r)
+
+/-- The operands of a volatile access (`VolOK`): its lvalue's evaluates
+only to a designator (`IsLv`), an assignment's right operand never to
+one (`NotLv`). -/
+def VolKids : ExprNode → List RExpr → Prop
+  | .conv .lvalue _ _ _ _, [k] => IsLv k
+  | .assign _ _, [l, r] => IsLv l ∧ NotLv r
+  | _, _ => False
+
+theorem IsLv.done {k : RExpr} (h : IsLv k) (hd : k.done.isSome) : ∃ p fp, k = .loc p fp := by
+  cases h <;> simp_all [RExpr.done]
+
+theorem IsLv.of_pend {st} {r : RExpr} (h : IsLv (.pend st r)) : IsLv r := by
+  cases h; assumption
+
+/-- The operands of a volatile access keep their shape when one of them
+steps. -/
+theorem VolKids.set {n : ExprNode} {kids : List RExpr} {i : Nat} {k k' : RExpr} (h : VolKids n kids)
+    (hi : kids[i]? = some k) (hl : IsLv k → IsLv k') (hn : NotLv k → NotLv k') : VolKids n (kids.set i k') := by
+  unfold VolKids at h
+  split at h
+  · cases i with
+    | zero => simp at hi; subst hi; simpa [VolKids] using hl h
+    | succ i => simp at hi
+  · cases i with
+    | zero => simp at hi; subst hi; simpa [VolKids] using And.intro (hl h.1) h.2
+    | succ i =>
+      cases i with
+      | zero => simp at hi; subst hi; simpa [VolKids] using And.intro h.1 (hn h.2)
+      | succ i => simp at hi
+  · exact h.elim
+
+/-- A source expression every part of which has a rule: locals bound in
+`a`, globals resolved in `a`'s unit, nodes `NodeOK`. -/
+inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
+  | localVar {x ty cat loc} : (a.locals x).isSome → GE L a (.mk (.var (.local x)) ty cat loc)
+  | globalVar {s ty cat loc} : (L.resolve a.unit s).isSome → GE L a (.mk (.var (.global s)) ty cat loc)
+  /-- A string literal of `a`'s unit (`Red.stringLit`). -/
+  | stringLit {s ty cat loc} : (L.strBlock a.unit s).isSome → GE L a (.mk (.stringLit s) ty cat loc)
+  | intConst {v ty cat loc} : GE L a (.mk (.intConst v) ty cat loc)
+  /-- A floating constant of a format of the target, whose bits are a
+  value of it (`Red.floatConst`). -/
+  | floatConst {n ty cat loc fk f v} : ty.ty = .float fk → fltFmt L.target fk = some f → fltConst f n = some v →
+      GE L a (.mk (.floatConst n) ty cat loc)
+  | sizeofType {t v e ty cat loc} : GE L a (.mk (.sizeofType t v e) ty cat loc)
+  | alignofType {t v e ty cat loc} : GE L a (.mk (.alignofType t v e) ty cat loc)
+  | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ es, GE L a e) →
+      (∀ e ∈ seqRest n, GE L a e) → (VolOK L.target n ty → VolKids n (es.map .src)) → GE L a (.mk n ty cat loc)
+
+/-- No node of `NodeOK` is a volatile access (`VolOK`), until iii-2b
+admits them (and removes this lemma): the static facts (`Static.lean`)
+build `GE.node` at `NodeOK` nodes with it. -/
+theorem nodeOK_not_volOK {T : Target} {cs : Array Composite} {n : ExprNode} {ty : QualType} (hn : NodeOK T cs n ty) :
+    ¬ VolOK T n ty := by
+  intro hv
+  have hvol := hv
+  rcases volOK_cases hv with ⟨e, cf, fe, rp, rfl⟩ | ⟨l, r, rfl⟩ <;>
+    rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩ | hn <;>
+    simp_all [VolOK, NodeInSlice, AggOK]
+
+/-- `GE.node` at a node of `NodeOK`, not a volatile access
+(`nodeOK_not_volOK`). -/
+theorem GE.node' {L : Linked} {a : Act} {n ty cat loc es} (hk : kidsOf n = some es)
+    (hn : NodeOK L.target (L.comps a.unit) n ty) (hes : ∀ e ∈ es, GE L a e) (hseq : ∀ e ∈ seqRest n, GE L a e) :
+    GE L a (.mk n ty cat loc) :=
+  .node hk hn hes hseq fun hv => (nodeOK_not_volOK hn hv).elim
+
+/-- A runtime expression every part of which has a rule. -/
+inductive GR (L : Linked) (a : Act) : RExpr → Prop
+  | src {e} : GE L a e → GR L a (.src e)
+  | val {v fp} : GR L a (.val v fp)
+  | loc {p fp} : GR L a (.loc p fp)
+  | hole {fp} : GR L a (.hole fp)
+  | op {n ty kids} : NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
+      (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → (VolOK L.target n ty → VolKids n kids) → GR L a (.op n ty kids)
+  /-- A sequenced operator's remaining operand; not a compound literal's
+  store being evaluated (`Red.litPick`), whose literal has no rule here. -/
+  | seqd {n ty fp r} : (∀ x st, n ≠ .compoundLit x st) → GR L a r → GR L a (.seqd n ty fp r)
+  | pend {st r} : GR L a r → GR L a (.pend st r)
+
 
 /-! ### Statements, continuations and expression contexts -/
 
