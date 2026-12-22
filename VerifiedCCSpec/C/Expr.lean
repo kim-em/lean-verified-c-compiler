@@ -3973,9 +3973,11 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   type `T` (C17 7.16.1.1p2), so that is an access through a non-volatile
   lvalue (6.7.3p6), as for `volVa`'s structure: a `reg_save_area` and
   `gp_offset` written so that their sum is the address of a `static
-  volatile long g`, then `va_arg(ap, long)`, reads `g`. Only where the
-  rules apply (`RedInSlice`). -/
-  | volVaArg {ap ty p fp m c bq oq m₂ blk} : VaArgLoad X m p ty c bq oq m₂ →
+  volatile long g`, then `va_arg(ap, long)`, reads `g`. The read is
+  judged at some placement of the addresses it reveals (`Mem.RevealMore`,
+  as `placed`: the placement is the implementation's choice). Only where
+  the rules apply (`RedInSlice`). -/
+  | volVaArg {ap ty p fp m m₁ c bq oq m₂ blk} : Mem.RevealMore m m₁ → VaArgLoad X m₁ p ty c bq oq m₂ →
       m₂.blocks bq = some blk → VolTouch X none blk oq c.size (fun _ => 255) →
       RedInSlice X.L.target (.op (.vaArg ap) ty [.val (.ptr p) fp]) →
       RedUB X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m

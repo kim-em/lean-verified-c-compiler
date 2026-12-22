@@ -7362,7 +7362,8 @@ rule leaves those bytes alone, as an SSE `va_arg` leaves `gp_offset`
 (`RedUB.volVa`, *Volatile accesses*). `va_arg` also reads the argument,
 as a non-volatile object of type `T` (7.16.1.1p2), so a read whose slot,
 the `c.size` bytes at the chunk of `T` that the register save area or
-the overflow area gives (`VaArgLoad`), touches an object defined
+the overflow area gives (`VaArgLoad`), at some placement of the
+addresses the reads reveal (as `RedUB.placed`), touches an object defined
 `volatile` is undefined too (6.7.3p6; `RedUB.volVaArg`): a
 `reg_save_area` and `gp_offset` written so that their sum is the address
 of a `static volatile long g` (say `(char *)&g - 8` and 8), then
