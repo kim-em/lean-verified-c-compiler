@@ -71,7 +71,7 @@ makes it at the call's node (`C.CallStep.internal`,
 `C.CallStep.internalVol`). -/
 def CInt (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty : FunType) (vp : C.Val)
     (vs : List C.Val) (fps : List C.Footprint) : Prop :=
-  ∃ p b blk u sym d body a'' m'' bs, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
+  ∃ p b blk u sym d body a'' m'' bs, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 .whole ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
     d.type.variadic = false ∧ L.CompatTy u a.unit (.function d.type) (.function fty) ∧
     C.ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (cargs.toList.map (·.ty.ty))
@@ -84,7 +84,7 @@ the first arguments, the rest laid out (`C.vaLayout`) in two areas that
 have a placement. -/
 def CIntVa (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty : FunType) (vp : C.Val)
     (vs : List C.Val) (fps : List C.Footprint) : Prop :=
-  ∃ p b blk u sym d body a'' m'' bs gp fo o lay osz, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
+  ∃ p b blk u sym d body a'' m'' bs gp fo o lay osz, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 .whole ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
     d.type.variadic = true ∧ L.CompatTy u a.unit (.function d.type) (.function fty) ∧
     C.ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (cargs.toList.map (·.ty.ty))
@@ -100,7 +100,7 @@ def CIntVa (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty 
 /-- A call to the environment, as C makes it at the call's node. -/
 def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr)
     (fty : FunType) (vp : C.Val) (vs : List C.Val) (fps : List C.Footprint) : Prop :=
-  ∃ p b blk sym h t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
+  ∃ p b blk sym h t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 .whole ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
     C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile a.unit).std (C.Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView ∧
     C.ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
@@ -216,11 +216,11 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     (hvt : sig.vaTys = vaTysOf fty cargs) (hvb : sig.va = vaCallOf fty)
     (hft : Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true) {Y : Typed.Ctx}
     (hal : Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl = true)
-    (hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+    (hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
       blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
       Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true) ∨
         (fty.prototyped = false ∧ Frontend.Slice.unprotoIndirectOk fty cargs = true))
-    (hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+    (hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
       blk.kind = .function none sym → fty.prototyped = true ∨
         (fty.prototyped = false ∧ Frontend.Slice.unprotoIndirectOk fty cargs = true))
     (hua : a'.unit = a.unit) (hsnap : ∀ x ∈ cargs.toList, C.snapLens a m₁ x.ty.ty = x.ty.ty)
@@ -338,7 +338,7 @@ theorem plus_of_star_step {σ ε} {L : LTS σ ε} {a b c : σ} {l : Option ε} (
     Plus L a l.toList c := by
   simpa using h₁.trans_plus (Plus.step h₂ (.refl _))
 
-theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (hn : m₁.norm p = .blk b 0)
+theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (hn : m₁.norm p = .blk b 0 .whole)
     (hb : m₁.blocks b = some blk) (h : CalleeBlock m' (.ptr p) b' kind) : b' = b ∧ blk.kind = kind := by
   obtain ⟨p', blk', hp, hn', hb', -, hk⟩ := h
   injection hp with hp; subst hp
@@ -371,11 +371,11 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   -- or without one at pointer arguments (fn-ptr F3e;
   -- `Slice.unprotoCallOk`), and C's checks of it fix its signature
   -- (`call_sig`, `call_sig_old`, `call_sig_ptr`).
-  obtain ⟨hcd, hcx⟩ : (∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+  obtain ⟨hcd, hcx⟩ : (∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
       blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
       Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true) ∨
         (fty.prototyped = false ∧ Frontend.Slice.unprotoIndirectOk fty cargs = true)) ∧
-      (∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+      (∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
       blk.kind = .function none sym → fty.prototyped = true ∨
         (fty.prototyped = false ∧ Frontend.Slice.unprotoIndirectOk fty cargs = true)) := by
     cases hg : directOf fn with
@@ -395,11 +395,11 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       have hP₀ := hA.prog
       rw [hP] at hP₀; cases hP₀
       have hsym := (hA.atomR hS.lower).sym g ln hln
-      obtain ⟨bg, hres, hvpe⟩ : ∃ bg, (srcL ps).resolve a.unit g = some bg ∧ C.Val.ptr (.blk bg 0) = vp := by
+      obtain ⟨bg, hres, hvpe⟩ : ∃ bg, (srcL ps).resolve a.unit g = some bg ∧ C.Val.ptr (.blk bg 0 .whole) = vp := by
         simp only [Cfg.calleeVal, hsym, Option.map_eq_some_iff] at hcv
         exact hcv
       have hfb : FunBlocks (srcL ps) m₁ := hinv₁.funs m₁ rfl
-      have hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+      have hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
           blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
           Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true) ∨
             (fty.prototyped = false ∧ Frontend.Slice.unprotoIndirectOk fty cargs = true) := by
@@ -415,7 +415,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
           · exact .inl (.inl ⟨hdp, hfp⟩)
         · obtain ⟨rfl, -⟩ := hA' b₀ hb₀
           exact .inl (.inr ⟨b₀, hb₀, hc⟩)
-      have hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+      have hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
           blk.kind = .function none sym → fty.prototyped = true ∨
             (fty.prototyped = false ∧ Frontend.Slice.unprotoIndirectOk fty cargs = true) := by
         intro p b blk sym hvp hn hb hk

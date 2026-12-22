@@ -58,15 +58,15 @@ variable {L : Linked} {E : EnvSpec} {u bc bb bd : Nat} {log : List Event} {a : A
 at the next two blocks. -/
 theorem bindParams_ck (hT : L.target = Target.x86_64_linux) {pl : BlockId → Nat} {X : Nat}
     (hs : CallSlot m pl X) :
-    BindParams L (Act.start u ckDecl ckBody) m ckBody.params.toList [.ptr (.blk bd 0), .int 6] (ckAct u m.next)
+    BindParams L (Act.start u ckDecl ckBody) m ckBody.params.toList [.ptr (.blk bd 0 .whole), .int 6] (ckAct u m.next)
       (ckEntry L u m bd) (List.range' m.next 2) := by
   have := bindParams_args (ckArgs_fit hT bd) (a := Act.start u ckDecl ckBody) hs
   rwa [ckBody_names] at this
 
-/-- For the call `checksum(recs, 6)` (the arguments `.blk bd 0` and `6`), the
+/-- For the call `checksum(recs, 6)` (the arguments `.blk bd 0 .whole` and `6`), the
 only binding of `checksum`'s parameters is `bindParams_ck`'s. -/
 theorem bindParams_ck_inv (hT : L.target = Target.x86_64_linux) {a' : Act} {m' : Mem} {bs' : List BlockId}
-    (h : BindParams L (Act.start u ckDecl ckBody) m ckBody.params.toList [.ptr (.blk bd 0), .int 6] a' m' bs') :
+    (h : BindParams L (Act.start u ckDecl ckBody) m ckBody.params.toList [.ptr (.blk bd 0 .whole), .int 6] a' m' bs') :
     bs' = List.range' m.next 2 ∧ a' = ckAct u m.next ∧ m' = ckEntry L u m bd := by
   have := bindParams_args_inv (ckArgs_fit hT bd) h
   rwa [ckBody_names] at this
@@ -82,7 +82,7 @@ theorem callStep_ck (hL : CkLink L u bb) (ha : a.unit = u) {pl : BlockId → Nat
     (hs : CallSlot m pl X) (hI : CkInv u bc bb bd m) {r : RExpr} {c : ExprCont} {k : Cont}
     {stk : List Frame} {fn : Ast.Expr} {args : Array Ast.Expr} {gen : Bool} {ty : QualType} {kids : List RExpr}
     {x e' : RExpr} {fps : List Footprint} (hplug : Plug r (.op (.call fn args ckFty gen) ty kids) x e')
-    (hv : valsOf kids = some (.ptr (.blk bc 0) :: [.ptr (.blk bd 0), .int 6], fps))
+    (hv : valsOf kids = some (.ptr (.blk bc 0 .whole) :: [.ptr (.blk bd 0 .whole), .int 6], fps))
     (hfps : ∀ f ∈ fps, Reads f) (hty : args.toList.map (·.ty.ty) = [tPcR.ty, .int .int]) :
     ∃ s, CallStep L E log r c k a stk m none s := by
   obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hplug (.hole fps.flatten)
@@ -108,7 +108,7 @@ struct rec *` and `int` whose values are the pointer to the start of
 `recs`'s block and `6`, from a memory with `CkInv`. -/
 theorem ckCallee (hL : CkLink L u bb) (log : List Event) (ha : a.unit = u) {es : Array Ast.Expr}
     (hty : es.toList.map (·.ty.ty) = [tPcR.ty, .int .int]) :
-    CalleeSpec L E log a (CkInv u bc bb bd) bc es ckFty [.ptr (.blk bd 0), .int 6] (.int ((sumTo 6 : Nat) : Int)) where
+    CalleeSpec L E log a (CkInv u bc bb bd) bc es ckFty [.ptr (.blk bd 0 .whole), .int 6] (.int ((sumTo 6 : Nat) : Int)) where
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'
