@@ -260,6 +260,14 @@ theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f
     · cases hst
     · exact writeBytes_isSome hst hx
   case call => simp [FAct.instr] at h
+  case vaStart =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, _, -, -, f₁, hst, -, rfl⟩ := h
+    unfold storeBytes at hst
+    split at hst
+    · cases hst
+    · exact writeBytes_isSome hst hx
   case copy =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h

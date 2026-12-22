@@ -39,7 +39,7 @@ def sevenSpec : CallSpec where
 theorem h_body (E : EnvSpec) : BodyRetOK LH E sevenSpec 0 hF hBody 4 := by
   intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ _ _ _ _ _ _ hb
   cases hb
-  exact exec_ret (x := 7) rfl (.done ⟨7, _, rfl, rfl, fun _ _ => rfl⟩)
+  exact exec_ret (x := 7) rfl (.done ⟨7, _, rfl, rfl, fun _ _ _ _ => rfl⟩)
 
 theorem h_retFacts : RetFacts LH (Act.start 0 hF hBody) 4 := by
   refine ⟨rfl, ?_, .int, rfl, rfl⟩

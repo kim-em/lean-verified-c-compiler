@@ -68,7 +68,7 @@ theorem checkNode_of {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
            · simp_all
            · rename_i hc _ _ _
              simp only [Bool.or_eq_true, not_or] at hc
-             split at h <;> simp [hc.2, reject_ne] at h)
+             split at h <;> simp [hc.1.2, reject_ne] at h)
 
 /-- A conversion the slice admits is not an integer conversion kind of a
 pointer. -/
@@ -136,8 +136,10 @@ theorem memcpyPtr_form {loc : SrcPos} {a : Expr} (h : (Slice.checkMemcpyPtr loc 
   · split at h
     · simp [reject_ne] at h
     · split at h
-      · exact ⟨_, _, _, _, _, _, _, rfl, h⟩
       · simp [reject_ne] at h
+      · split at h
+        · exact ⟨_, _, _, _, _, _, _, rfl, h⟩
+        · simp [reject_ne] at h
   · simp [reject_ne] at h
 
 /-- `scN` of a builtin the slice checks, from `scE` of its operands and

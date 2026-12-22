@@ -904,6 +904,11 @@ structure Act where
   the units start included (`Act.start`), whose return passes the value
   as it is (`Step.retInternal`). -/
   resDest : Option Ptr := none
+  /-- While a call out from this activation to a function whose result
+  is returned in memory (`retInMem`) is pending, the temporary the call
+  passed for the result (`CallStep.externalMem`); `Step.extRet` reads
+  the result from it and sets this back to `none`. -/
+  outDest : Option Ptr := none
 
 /-- The declaration of an automatic object of the activation. -/
 def Act.localVar (a : Act) (x : String) : Option LocalVar :=
@@ -2333,15 +2338,21 @@ format has no rule). -/
   passed to a function that applies `va_arg` to it, it is to be passed to
   `va_end`, 7.16p3), or hold bytes that read as a `va_list` (`VaListGet`
   and `VaStarted`: a copy of one's bytes, a refinement); otherwise, as for one never
-  initialised, the behaviour is undefined (7.16.1.3p2). Its bytes become
-  indeterminate, so a later `va_arg` or `va_end`
-  on it, without a new `va_start` or `va_copy`, is undefined while its
-  bytes stay so (7.16.1.3p2: `va_end` may modify `ap` so that it is no
-  longer usable; character reads that pick each byte can rebuild a
-  usable list, a refinement, docs/C-SEMANTICS.md, *`va_end` and its read
-  consequences*, anchor `va-end-reads`). GCC's `va_end`
-  changes nothing; making the bytes indeterminate is the choice 7.16.1.3p2
-  allows. A function that returns without its `va_end` (undefined,
+  initialised, the behaviour is undefined (7.16.1.3p2). Its bytes stay
+  as they were, as GCC's `va_end` leaves them: the step clears the mark
+  and commits `p`'s resolution (`Mem.commit`, which may record an
+  ambiguous pointer's choice), and changes no byte. 7.16.1.3p2 lets `va_end` modify `ap` so that it is no longer
+  usable, and keeping the bytes is more defined than C17, which leaves
+  what a later read of them gives unstated (docs/C-SEMANTICS.md, anchor
+  `c17-1378-1`). A later `va_end`, `va_arg` or `va_copy` without a new
+  `va_start` or `va_copy` then applies its own rule to the memory as it
+  is then, as to any other: reading the bytes as a list (`VaListGet`, or
+  `VaListGetFp` for the SSE class) is a premise of `va_arg` and
+  `va_copy`, not their only one, and one of `va_end`'s two alternatives,
+  the other a set mark (with its object's resolution and writable bytes
+  either way). A `va_arg` also needs a next argument in a unit's area
+  (7.16.1.1p2; a slot of an environment's area may still be read,
+  `VaEnvArea`, docs/C-SEMANTICS.md, c17-55). A refinement. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
   `va_end` in another function than its `va_start`'s (7.16.1p1 asks the
   same one), as `Mem.vaLive` is by location, not by activation, for a
@@ -2353,7 +2364,7 @@ format has no rule). -/
       (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, VaListGet m p b off m₁ gp ovf reg ∧ VaStarted ovf reg) →
       X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaEnd args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
-        (((m.commit p true).setAt b off (List.replicate vaListSize .undef)).setLive b off false)
+        ((m.commit p true).setLive b off false)
   /-- `va_copy(dest, src)` (C11 7.16.1.2): `src` must hold bytes that
   read as a `va_list` (`VaListGet`: `gp_offset` an integer, and each
   pointer member a pointer or never written); otherwise, as for an

@@ -45,6 +45,38 @@ theorem Slice.callType_of_not_variadic {fty : FunType} (h : fty.variadic = false
     (args : Array Expr) : Slice.callType fty args = fty := by
   simp [Slice.callType, h, hp]
 
+/-- A call through a type without a prototype that lists no parameters
+(fn-ptr F3e, `Slice.unprotoIndirectOk`) passes its arguments at their
+own types. -/
+theorem Slice.callType_params_unproto {fty : FunType} (hp : fty.prototyped = false) (hn : fty.params = [])
+    (args : Array Expr) : (Slice.callType fty args).params = args.toList.map (·.ty) := by
+  simp only [Slice.callType, hp, hn, Bool.not_false, Bool.or_true, ↓reduceIte, List.length_nil, List.drop_zero,
+    List.nil_append]
+  rfl
+
+/-- An argument `Slice.unprotoPtrArg` takes is a pointer to an object
+type or to `void`. -/
+theorem Slice.unprotoPtrArg_ptr {q : QualType} (h : Slice.unprotoPtrArg q = true) :
+    ∃ t q' w, q.ty = .pointer (.mk t q' w) ∧ ∀ f, t ≠ .function f := by
+  obtain ⟨c, qs, w⟩ := q
+  cases c with
+  | pointer p =>
+    obtain ⟨t, q', w'⟩ := p
+    cases t <;> simp_all [Slice.unprotoPtrArg, QualType.ty]
+  | _ => simp [Slice.unprotoPtrArg, QualType.ty] at h
+
+/-- What `Slice.unprotoIndirectOk` gives: not variadic, no listed
+parameters, at most `Slice.maxCallArgs` arguments, each a pointer to an
+object type or to `void`. -/
+theorem Slice.unprotoIndirectOk_facts {fty : FunType} {args : Array Expr}
+    (h : Slice.unprotoIndirectOk fty args = true) :
+    fty.variadic = false ∧ fty.params = [] ∧ args.size ≤ Slice.maxCallArgs ∧
+      ∀ a ∈ args.toList, ∃ t q w, a.ty.ty = .pointer (.mk t q w) ∧ ∀ f, t ≠ .function f := by
+  simp only [Slice.unprotoIndirectOk, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff,
+    decide_eq_true_eq, Array.all_eq_true_iff_forall_mem] at h
+  obtain ⟨⟨⟨hv, hn⟩, hs⟩, ha⟩ := h
+  exact ⟨hv, hn, hs, fun a hma => Slice.unprotoPtrArg_ptr (ha a (Array.mem_toList_iff.1 hma))⟩
+
 /-! ### The type a definition is entered at (`Slice.defType`) -/
 
 @[simp] theorem Slice.defType_variadic (f : FunctionDecl) (b : FunctionBody) :
