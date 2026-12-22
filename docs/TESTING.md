@@ -1076,8 +1076,11 @@ compiler under test, and with lean-cc's checked link
 
 Floats, aggregates, unions, packed types, the rest of varargs
 (aggregate arguments, calls of more than 22 INTEGER or eight SSE
-arguments, and variadic definitions; `long double` stays outside by the
-slice's policy, PLAN.md; the varargs test above
+arguments, and the varargs builtins in variadic definitions, with the
+forwarding tests of PR 1b, #1242; variadic definitions themselves are
+admitted since varargs-defs PR 1a, tests/intake/accept/va-overflow.c;
+`long double` stays outside by the slice's policy, PLAN.md; the outbound
+varargs test above
 covers integer, pointer and `double` arguments, INTEGER ones in
 registers and on the stack) and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.

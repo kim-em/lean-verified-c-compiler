@@ -240,10 +240,12 @@ theorem intake_refuses_variadic_unproto : True := by
         throwError "marked: Typed.func accepts"
   trivial
 
-/-- **A variadic `main` is refused** (`Slice.checkFunction`,
-`slice.function`): C17 5.1.2.2.1p1 leaves its form to the
-implementation, and closing does not boot it
-(`SemTestsR3.va_main_not_booted`). The control, the same definition
+/-- **A variadic definition named `main` is refused**
+(`Slice.checkFunction`, `slice.function`): C17 5.1.2.2.1p1 leaves the
+form to the implementation, and closing does not boot it
+(`SemTestsR3.va_main_not_booted`). Refused by C name, an external or a
+static definition, and by assembler symbol (`entry` labelled `main`);
+not a declaration without a body. The control, the same definition
 under another name, is admitted. -/
 theorem intake_refuses_variadic_main : True := by
   run_tac do
@@ -251,12 +253,22 @@ theorem intake_refuses_variadic_main : True := by
       match parse src with
       | .error ids => throwError m!"rejected by the frontend: {ids}"
       | .ok p => pure ((VerifiedCC.Frontend.Slice.check p).toList.map fun r => (r.id, r.message))
+    let refused := fun (r : List (String × String)) => r.any (fun (i, msg) => i == "slice.function" &&
+        (msg.splitOn "is a variadic definition with the C name or symbol 'main', which the slice refuses for any variadic definition").length > 1)
     let c ← ids "int mainx(int argc, ...) { return argc - 1; }"
     unless c.isEmpty do throwError m!"control: intake {c}"
+    -- The C name: an external definition, and a static one (no hosted
+    -- entry, refused all the same).
     let r ← ids "int main(int argc, ...) { return argc - 1; }"
-    unless r.any (fun (i, msg) => i == "slice.function" &&
-        (msg.splitOn "has the C name or symbol 'main', which the slice refuses for any variadic function").length > 1) do
-      throwError m!"main: intake {r}"
+    unless refused r do throwError m!"main: intake {r}"
+    let r ← ids "static int main(int argc, ...) { return argc - 1; } int g(void) { return main(1); }"
+    unless refused r do throwError m!"static main: intake {r}"
+    -- The assembler symbol: another C name whose symbol is `main`.
+    let r ← ids "int entry(int argc, ...) __asm__(\"main\"); int entry(int argc, ...) { return argc - 1; }"
+    unless refused r do throwError m!"entry __asm__(main): intake {r}"
+    -- A declaration without a body is not refused by this check.
+    let r ← ids "int main(int, ...); int g(void) { return main(1, 2); }"
+    if refused r then throwError m!"declaration: intake {r}"
   trivial
 
 /-- Seven named `long`s, then the variadic `long`s 8 and 9, using only

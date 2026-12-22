@@ -1327,9 +1327,12 @@ units) and, since varargs-defs PR 1a, variadic definitions (*Variadic
 definitions*, below), not definitions with a `va_list` parameter or
 the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`); a
 `va_list` object itself is accepted, and so are ordinary accesses to
-it (reading or assigning `ap[0].gp_offset`, copying its bytes through
-the decayed pointer; `&ap`, a pointer to an array of structures, is
-refused by its type); only the cursor builtins are refused. The design is ABI-MATCH.md 9: a
+its members and bytes (reading or assigning `ap[0].gp_offset`, copying
+its bytes through the decayed pointer, tests/intake/accept/va-list-bytes.c),
+within the limits above: a `va_list` parameter is refused (`slice.abi`),
+and so is `&ap`, a pointer to an array of structures, by its type
+(an array operand of `&` does not decay, C17 6.3.2.1p3), besides the cursor
+builtins. The design is ABI-MATCH.md 9: a
 variadic call is lowered as an ordinary call at its own signature,
 `Slice.callType fty args`, the fixed parameters followed by the
 trailing arguments' types (the frontend has already promoted them,
@@ -1412,8 +1415,11 @@ varargs builtins (`varargs-defs`).
 
 `Slice.checkFunction` admits a prototyped variadic definition, and
 `Slice.checkCovered` asks `C.DefCovered` of its named-parameter type,
-`Slice.namedType`; `Typed.funTypeOk` types the definition at that type
-(`variadic_definition_accepted`, tests/lean/IntakeTests.lean). The C
+`Slice.namedType`; `Typed.func` types the definition at that type
+(`Typed.funTypeOk`, and `Typed.funTypeOkV` in its variable-length arm):
+`variadic_definition_accepted` (tests/lean/IntakeTests.lean) checks the
+intake's verdict, and `intake_admits_variadic`
+(C/SemTestsVarargsFrontend.lean) `Typed.func`'s, in each of its arms. The C
 semantics enters it by `C.CallStep.internalVa`, which binds the named
 parameters as `C.CallStep.internal` does and lays out the trailing
 arguments in the psABI's register save area R and overflow area O

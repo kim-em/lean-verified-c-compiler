@@ -621,12 +621,12 @@ unblocker = "unclassified"
 # _Noreturn function whose assembler symbol is 'main' (an intake
 # restriction: closedInitA refuses such an entry), refused by
 # design (Slice.checkNoreturn), not further function forms; and a
-# variadic function with the C name or symbol 'main' (varargs-defs PR 1a:
+# variadic definition with the C name or symbol 'main' (varargs-defs PR 1a:
 # a variadic main is an implementation-defined form closing does not
 # boot, Slice.checkFunction).
 [[rule]]
 code = "slice.function"
-match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'|has the C name or symbol 'main', which the slice refuses for any variadic function"
+match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'|is a variadic definition with the C name or symbol 'main', which the slice refuses for any variadic definition"
 unblocker = "unsupported"
 
 [[rule]]

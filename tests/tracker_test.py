@@ -96,6 +96,10 @@ DEMOS = {
 # through a cast, #599 C2; trace-va: a variadic definition called with
 # trailing arguments, varargs-defs PR 1a, which took trace.c's construct
 # over from the library-unit demo, vsum.c the demo now).
+# Former demos that are library units (compiled with -c, neither linked
+# nor run): trace.c, varargs-defs' demo before PR 1a admitted its
+# variadic definition.
+LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
            "isqrt", "crc32", "bytetype", "trace-va"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
@@ -614,8 +618,8 @@ def vrs_(*ds):
     return sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                    diagnostics=[dict(code=c_, message=m_, file=f_, line=l_, col=k_)
                                                 for c_, m_, f_, l_, k_ in ds]), rules))
-VM_ = ("the function '{}' is variadic and has the C name or symbol 'main', which the slice refuses for any variadic "
-       "function (a variadic main is a form C17 5.1.2.2.1p1 leaves to the implementation), outside the slice")
+VM_ = ("the function '{}' is a variadic definition with the C name or symbol 'main', which the slice refuses for any "
+       "variadic definition (a variadic main is a form C17 5.1.2.2.1p1 leaves to the implementation), outside the slice")
 check("classify: a variadic main (Slice.checkFunction, varargs-defs PR 1a) is unsupported, not functions",
       gen.classify_all("slice.function", VM_.format("main"), rules) == ["unsupported"])
 check("reasons: an unprototyped variadic definition is functions; a slice.abi refusal, even one saying "
@@ -6425,7 +6429,7 @@ else:
             os.makedirs(ltmp_)
             lr_ = procgroup.run_group([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
                                        "--lean-cc", lean_cc_, "--gcc", "gcc", "--clang", "none", "--levels=-O1",
-                                       "--run-reps", "1", "--only", ",".join(list(DEMOS) + LEAN_OK), "--out", lout_],
+                                       "--run-reps", "1", "--only", ",".join(list(DEMOS) + LEAN_OK + LEAN_LIB_OK), "--out", lout_],
                                       3600, input=None, text=True, tmpdir=ltmp_,
                                       taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT},
                                       env=dict(os.environ, TMPDIR=ltmp_))
@@ -6448,12 +6452,16 @@ else:
                       if got_.get(n_, ("missing",))[0] != "ok" or runs_.get(n_) != "same"}
             check("demos through lean-cc: the former demos lean-cc now compiles still compile at -O1 and run as gcc's"
                   + ("" if not notok_ else f": {notok_}"), not notok_)
+            libbad_ = {n_: (got_.get(n_), runs_.get(n_)) for n_ in LEAN_LIB_OK
+                       if got_.get(n_, ("missing",))[0] != "ok" or runs_.get(n_) is not None}
+            check("demos through lean-cc: the former library-unit demos (trace.c) compile at -O1 with their "
+                  "compile-only settings, not run" + ("" if not libbad_ else f": {libbad_}"), not libbad_)
             badw_ = {p_["name"]: p_.get("witness") for p_ in lres_["programs"]
                      if p_.get("witness") != DEMOS.get(p_["name"], (None, None))[1]}
             check("demos through lean-cc: each collected row carries its declared witness"
                   + ("" if not badw_ else f": {badw_}"), not badw_)
             check("demos through lean-cc: each is refused at -O1 for its witness alone"
-                  + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(list(DEMOS) + LEAN_OK))
+                  + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(list(DEMOS) + LEAN_OK + LEAN_LIB_OK))
             # The general refusal of a call without a prototype, as lean-cc
             # prints it (knr-arity.c), is classified functions: a change of
             # its text cannot move such refusals to unclassified unseen.

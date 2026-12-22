@@ -1300,10 +1300,13 @@ environment to a variadic definition stays the no-target violation
   before `bindParams`.
 - `Mx` does the same over `C.AbiVal` (`Cfg.AVaEntry`, `avaLayout`,
   `avaSize`; `aVaEntry_abi`, `avaLayout_abi`). The call rule records O's
-  size in the caller's activation (`vaOut`), and `Act.reserved` leaves R
-  and O out of the bytes it keeps the environment off (`inVa`, `inOut`;
-  `FlatTests.va_ovf_env_read_unreserved`), so an environment access there
-  is no flat violation; whether the C semantics allows it is a separate
+  size in the caller's activation (`vaOut`), and the reservations leave R
+  and O out of the bytes they keep the environment off (`FAct.reserved`
+  in the flat semantics, `Act.reserved` in Mx; `inVa`, `inOut`): the
+  exceptions remove the reservation check on those bytes, so an
+  environment access there is no violation of it (`FlatTests`:
+  `va_ovf_env_read_unreserved` for the flag, `va_ovf_env_read_run` for a
+  read of a mapped O byte with the value the event reports); whether the C semantics allows it is a separate
   matter (`Mem.ReadOK` asks `SharedAt`, and in PR 1a nothing, no
   `va_start`, publishes R or O); `callVaBad` lets a direct call (`.call`) of a
   variadic callee go wrong from a caller without a direct call through a
@@ -1328,9 +1331,12 @@ environment to a variadic definition stays the no-target violation
 
 Tests: `va_overflow_layout`, `va_overflow_after_named_stack`,
 `va_overflow_caps`, `va_entry_example`, `va_entry_every`,
-`va_ovf_env_read_unreserved` and `va_ovf_env_read_run`
-(Bridge/FlatTests.lean), `callArgsOk_int_caps` and `unitChecks_vaFixed`
-(Backend/X64/EmitTests.lean), and
+`va_ovf_env_read_unreserved`, `va_ovf_env_read_run`,
+`va_call_window_fault`, `va_call_window_fits` and
+`retInternal_restores_reserved` (Bridge/FlatTests.lean),
+`callInt_window_fault` (Backend/X64/Mx/SemTests.lean),
+`callArgsOk_int_caps`, `unitChecks_vaFixed` and
+`unitChecks_vaFixed_cursors` (Backend/X64/EmitTests.lean), and
 `tests/intake/accept/va-overflow.c`, compared with GCC: a callee with
 named `int`, `double`, `int` parameters, called with twelve more INTEGER
 arguments, eight of them in O, and seven more `double`s.
