@@ -812,7 +812,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     (hW : Avoids ta m W wSel)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
-    {i : Instr} (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    {i : Instr} (hat : i.flatRefused = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
@@ -822,6 +822,22 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨xv, hx, hr⟩ := ev e he
     exact ⟨_, m, a.temps.set x xv, f, by simp [Cfg.FAct.instr, Cfg.FAct.eval, hx], .set he, hI,
       MemExt.refl _ _, Keeps.refl _, hρ.set x hr⟩
+  | @exposeFrags p _ pp b off _ blk _ n hp hn hb hal ho hsz _ =>
+    -- The flat machine changes nothing; the source exposes the fragments
+    -- at their target addresses (`MemInv.exposeFrags_exists`).
+    have hwf : ∀ q j, (.frag q j : AByte) ∈ Mem.getBytes blk off n → ∃ t, PtrTgt ta m q t := by
+      intro q j hq
+      obtain ⟨i, hi, he⟩ := List.getElem_of_mem hq
+      have hi' : i < n := by simpa [Mem.getBytes] using hi
+      obtain ⟨a₀, hta, -⟩ := hI.placed b blk hb
+      obtain ⟨w, -, hrel⟩ := hI.contents b blk a₀ (off + i) hb hal ho hta (by omega)
+      have : (Mem.getBytes blk off n)[i] = blk.contents (off + i) := by simp [Mem.getBytes]
+      rw [← this, he] at hrel
+      obtain ⟨-, t, ht, -⟩ := hrel
+      exact ⟨t, ht⟩
+    obtain ⟨m', hE, hI', hg', -⟩ := hI.exposeFrags_exists _ hwf
+    exact ⟨ρ, m', a.temps, f, by simp [Cfg.FAct.instr], .exposeFrags hp hn hb hal ho hsz hE, hI',
+      hg'.memExt ta, Keeps.ofGrow hg', hρ.ext (hg'.memExt ta)⟩
   | @load t x p al ch _ q b off m' v hp hL hnv =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
@@ -1145,7 +1161,10 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     rfl
   -- The atomic operations: excluded (`hat`, from `ProgOk.static`) until
   -- docs/design/ATOMICS.md's PR A2.
-  | aload | astore | armw | afence => simp [Instr.isAtomic] at hat
+  | aload | astore | armw | afence => simp [Instr.flatRefused, Instr.isAtomic] at hat
+  -- The varargs builtins: excluded (`hat`, from `ProgOk.static`) until
+  -- varargs-defs PR 1b-ii.
+  | vaStart | vaEnd => simp [Instr.flatRefused, Instr.isAtomic, Instr.isVa] at hat
 
 /-! ### Volatile accesses (volatile part (c)) -/
 

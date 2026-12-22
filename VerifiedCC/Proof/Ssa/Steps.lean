@@ -222,7 +222,7 @@ theorem pre_edge {f : Func} (hok : ok f = true) {l : Label} {b : Block} (hb : (p
   · exact old hb
 
 theorem Same.ctx {gs : List Cfg.Unit} {a' a : Act} (h : Same a' a) : a'.ctx (gs.map ssa) = a.ctx gs := by
-  simp [Act.ctx, resolve_ssa, h.unit, h.slots]
+  simp [Act.ctx, resolve_ssa, h.unit, h.slots, h.va]
 
 namespace RunAt
 

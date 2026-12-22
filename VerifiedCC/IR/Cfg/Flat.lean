@@ -528,6 +528,9 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let m' ← copyBytes R W dv sv n m
       let m'' ← zeroBytes R W dv pad m'
       pure (a.temps, m'')
+  /- Exposure changes no byte: the machine does nothing for it (the block
+  rule, `IR.InstrStep.exposeFrags`, records the exposure). -/
+  | .exposeFrags .. => pure (a.temps, m)
   | .call .. => none
   | @Instr.farith f x op p q => do
       let v ← a.eval FL p
@@ -560,6 +563,10 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   until PR A2, so they step to `.wrong` (`FStep.instrWrong`).
   `Bridge.ProgOk.static` excludes them until then. -/
   | .aload .. | .astore .. | .armw .. | .afence _ => none
+  /- The varargs builtins (varargs-defs PR 1b): refused until PR 1b-ii,
+  so they step to `.wrong` (`FStep.instrWrong`). `Bridge.ProgOk.static`
+  excludes them until then. -/
+  | .vaStart _ | .vaEnd _ => none
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or
@@ -898,9 +905,11 @@ inductive FStep : FState → Option C.Event → FState → Prop
   | instr {a i body term stk m temps m'} :
       a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = some (temps, m') →
       FStep (.run a (.op i :: body) term stk m) none (.run { a with temps } body term stk m')
-  /-- An undefined instruction (an undefined integer operation, an access
-  to reserved, volatile (`ordReserved`) or unmapped bytes, a store to a
-  byte not known to be writable, `writableB`). -/
+  /-- An instruction the flat machine does not run: an undefined one (an
+  undefined integer operation, an access to reserved, volatile
+  (`ordReserved`) or unmapped bytes, a store to a byte not known to be
+  writable, `writableB`), or one it refuses for now (the atomic
+  operations and the varargs builtins, `Instr.flatRefused`). -/
   | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) → isVol i = false →
       a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = none →
       FStep (.run a (.op i :: body) term stk m) none .wrong
