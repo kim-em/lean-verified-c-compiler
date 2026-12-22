@@ -4321,10 +4321,11 @@ prototyped, or of a function whose type is not (a K&R definition, or
 `T f() { ... }`). The two are different conditions: a call through a
 prototype, `int (*)(int)` pointing to `int f(x) int x;`, converts its
 arguments by the prototype (6.5.2.2p7) and must be compatible with the
-definition (p9); this check refuses it when the caller's unit has the
-unprototyped declaration or pointer type (a caller whose unit declares
-`int f(int);` may call another unit's `int f(x) int x;` through a
-pointer, `call_sig_old`). A call without a prototype must be direct:
+definition (p9); this check does not ask anything of it (a call
+through `int (*)(int)` pointing to the unit's own `int f(x) int x;`
+passes, and so does one in another unit declaring `int f(int);`,
+`call_sig_old`). A call without a prototype is either direct or
+through a pointer. A direct call, by the function's C name, is
 of a function the unit only declares, without a prototype
 (`unprotoDeclOk`, which `checkFunction` asks of such a declaration),
 passing no argument, through a type without one, lowered at `T
@@ -4359,9 +4360,10 @@ representable in both; two pointers, each to a character type or to
 `void *`) is refused. A direct call's type is also compatible with
 the callee's declared type (`C.funCompat`, as `Typed.calleeCompat`
 asks), and, without a prototype, has no parameter list (as the frontend
-gives it, docs/AST.md). A call that is not direct, through a pointer to
-a function type without a prototype, is `unprotoIndirectOk`'s (fn-ptr
-F3e). A call through a prototype of a function declared with one is
+gives it, docs/AST.md). A call through a pointer to a function type
+without a prototype, which is not direct, is checked by
+`unprotoIndirectOk` instead, with no reference to the unit's functions
+(fn-ptr F3e). A call through a prototype of a function declared with one is
 not checked here.
 -/
 def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : Array Expr) : Bool :=
@@ -4391,9 +4393,11 @@ not fn-ptr F3e's restriction on their types. -/
 def unprotoIndirectCountMsg (n : Nat) : String :=
   s!"a call without a prototype through a pointer to a function type that passes {n} arguments, more than the {maxCallArgs} a call passes (6 in registers, up to 16 on the stack), is outside the slice"
 
-/-- The general refusal of `checkUnprotoCall`. -/
+/-- The refusal of `checkUnprotoCall` for a direct call: the call names
+the function, so the rules for a call through a pointer
+(`unprotoIndirectMsg`) do not apply to it. -/
 def unprotoMsg : String :=
-  "a call without a prototype (of a function declared without one, or through a type without one) is outside the slice unless it is a direct call, by the function's own C name, either of a definition of the unit whose parameters its arguments match in number and type, or with no arguments of a function the unit only declares"
+  "this direct call without a prototype is outside the slice: a direct call without a prototype, by the function's own C name, is in the slice only of a definition of the unit whose parameters its arguments match in number and type, or with no arguments of a function the unit only declares"
 
 /-- The refusal of a call without a prototype that `unprotoCallOk`
 does not take, naming the merged-prototype restriction when that is the

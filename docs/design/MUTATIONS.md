@@ -5670,10 +5670,10 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 ## Function pointers to types without a prototype (fn-ptr F3e, #1356)
 
 Registered on the PR: `scripts/mutation_check_test.py` checks that each
-hunk applies exactly once. `extcall-exc-always` and
-`extcall-exc-untyped-only` were run once on the PR
-(`scripts/mutation_check.py -j 4`, without the artifact cache): 2/2
-killed by their named tests. The other kills have not been run (the
+hunk applies exactly once. `extcall-exc-always`,
+`extcall-exc-untyped-only`, `unproto-decl-addr-ok` and
+`unproto-callee-unwalked` were run once on the PR
+(`scripts/mutation_check.py -j 4`, without the artifact cache): 4/4 killed by their named tests. The other kills have not been run (the
 merge policy runs mutations weekly on the hosted runner, never on the
 merge path), so for them each "Killed by" entry is the test the mutant
 is meant to fail, not a verified kill.
@@ -5693,6 +5693,7 @@ is meant to fail, not a verified kill.
 | `redecl-shape-result` | Frontend/Slice | checkRedeclShape: a definition returning a pointer to a function may have other declarations | tests/lean/IntakeTests `redecl_shape_checked` | not measured |
 | `extcall-untyped-knr` | C/Step | ExtCallOK: without a contract type, a call is checked as for the old-style status the first call recorded, not as for an old-style definition | C/SemTestsExtDef `ext_knr_after_proto` | not measured |
 | `unproto-decl-addr-ok` | Frontend/Slice | unprotoDeclAddr: the address of a function the unit only declares without a prototype is admitted (the merge with #1349) | tests/lean/IntakeTests `unproto_decl_addr_checked` | not measured |
+| `unproto-callee-unwalked` | Frontend/Slice | compNode: the callee of a call that is not direct is not walked, so an address it takes is not checked | tests/lean/IntakeTests `unproto_callee_walked` | not measured |
 | `extcall-exc-always` | C/Step | ExtCallOK: a call without a prototype always takes the old-style exceptions, also against an exact prototyped contract | C/SemTestsExtDef `ext_klen_exact_proto_refuses` | not measured |
 | `extcall-exc-untyped-only` | C/Step | ExtCallOK: a call without a prototype takes the old-style exceptions only without a contract type, not for an exact old-style contract | C/SemTestsExtDef `ext_klen_exact_knr_takes` | not measured |
 

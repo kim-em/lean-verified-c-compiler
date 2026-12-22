@@ -1874,9 +1874,13 @@ a direct callee (decayed, through unary `&`, in a static initialiser),
 is refused (`Slice.unprotoDeclAddr`, `slice.function`, `unproto-addr.c`
 and `unproto-addr-amp.c`): since fn-ptr F3e (#1356) a pointer to a type
 without a prototype is a slice type, and a call through it may pass
-arguments, of which the declaration and the arity-0 contract say
-nothing (with only `void ping();`, `void (*gp)() = ping; gp(&x)` is
-defined for a foreign `void ping(int *)`). A program in which one unit
+arguments. The declaration leaves the parameters open (C17
+6.7.6.3p14), while the image check's contract asserts arity 0, which
+only the unit's own direct calls bear out (with only `void ping();`,
+`void (*gp)() = ping; gp(&x)` is defined for a foreign `void ping(int
+*)`). The refusal covers the addresses the unit takes; a pointer to the
+same function that foreign code supplies is outside it, a gap of the
+image check's inference filed separately. A program in which one unit
 calls an external `f` through `int f();` and another through `int
 f(int)`, the environment defining `f` as `int f(int x)`, gets two
 contracts and the image check refuses it, a completeness limit: C17

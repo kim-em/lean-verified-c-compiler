@@ -2965,8 +2965,9 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
       have hsf : SOk X fn := hs.child hfe (by simpa [hd] using hc.1.2) (fun s h => by simp [C.exprRefs, C.nodeRefs, h])
       obtain ⟨hfne, -⟩ := (ihf hfn hsf).1 hfc
       obtain ⟨hpt, hnv⟩ := fnPtrTo_of hq hfnty
-      -- Its type has a prototype (`Slice.unprotoCallOk` of a callee that
-      -- is not a named function).
+      -- Its type has a prototype, or has none and its arguments are
+      -- `Slice.unprotoIndirectOk`'s (`Slice.unprotoCallOk` of a callee
+      -- that is not a named function, fn-ptr F3e).
       have hpro' : fty.prototyped = true ∨ Slice.unprotoIndirectOk fty args = true := by
         have huc := ite_ok hc.1.1
         unfold Slice.unprotoCallOk at huc

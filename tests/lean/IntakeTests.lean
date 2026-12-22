@@ -4378,6 +4378,20 @@ theorem unproto_decl_addr_checked :
     (["slice.function"], [], [], []) := by
   decide +kernel
 
+/-- **The callee of a call that is not direct is walked**
+(`Slice.compNode`'s `.call` arm): `(&g)()`, with `int g();` declared and
+not defined, takes the address `unprotoDeclAddr` refuses, though the
+call itself, through `int (*)()` with no argument, is in the slice; the
+direct call `g()` is not walked and passes. -/
+theorem unproto_callee_walked :
+    (idsOf (compExpr #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
+        (.call (.mk (.addrOf (.mk (.var (.global "g" none)) intQ .lvalue (at_ "t.c"))) fpQ .rvalue (at_ "t.c"))
+          #[] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections,
+      idsOf (compExpr #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
+        (.call vaFn #[] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections) =
+    (["slice.function"], []) := by
+  decide +kernel
+
 -- The address of a function the unit only declares without a prototype
 -- (`void ping();`, `Slice.unprotoDeclOk`, #1349) is refused wherever it
 -- is not a direct callee (`Slice.unprotoDeclAddr`, `slice.function`):
@@ -4389,6 +4403,21 @@ theorem unproto_decl_addr_checked :
 #guard ids? "void ping(); void (*fp)(void); int main(void) { fp = (void (*)(void))&ping; return 0; }" == some ["slice.function"]
 #guard ids? "void ping(); int main(void) { void (*gp)() = ping; int x = 5; gp(&x); return 0; }" == some ["slice.function"]
 #guard ids? "void ping(); static void (*gp)() = ping; int main(void) { return gp != 0; }" == some ["slice.function"]
+-- Callee wrappers are not direct calls: `(&ping)()`, `(*ping)()`,
+-- `(&*ping)()`, and comma and conditional callees take the address;
+-- `(ping)()` is the direct call. So do a block-scope static initialiser
+-- and a selected `_Generic` arm; `sizeof &ping` and an unselected arm
+-- evaluate nothing (C17 6.5.3.4p2, 6.5.1.1p3) and are admitted.
+#guard ids? "void ping(); int main(void) { (&ping)(); return 0; }" == some ["slice.function"]
+#guard ids? "void ping(); int main(void) { (*ping)(); return 0; }" == some ["slice.function"]
+#guard ids? "void ping(); int main(void) { (&*ping)(); return 0; }" == some ["slice.function"]
+#guard ids? "void ping(); int main(void) { (0, ping)(); return 0; }" == some ["slice.function"]
+#guard ids? "void ping(); int main(void) { int c = 1; (c ? ping : ping)(); return 0; }" == some ["slice.function", "slice.function"]
+#guard ids? "void ping(); int main(void) { static void (*gp)() = ping; return gp != 0; }" == some ["slice.function"]
+#guard ids? "void ping(); int main(void) { void (*gp)() = _Generic(0, int: ping); return gp != 0; }" == some ["slice.function"]
+#guard ids? "void ping(); int main(void) { (ping)(); return 0; }" == some []
+#guard ids? "void ping(); int main(void) { return sizeof &ping != sizeof(void (*)(void)); }" == some []
+#guard ids? "void ping(); int main(void) { return _Generic(0, int: 0, long: ping); }" == some []
 -- Through an `__asm__` label: a reference is by symbol (`VarRef.global`'s
 -- first field, lean-c-frontend Ast/Expr.lean), as `unprotoDeclAddr` and
 -- `unprotoCallOk` look it up, so the label does not hide the declaration.

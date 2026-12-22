@@ -331,10 +331,10 @@ check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* 
       and gen.classify("slice.function", "the function 'f' is a variadic definition without a prototype, outside "
                        "the slice", rules) == "functions")
 check("classify: a call without a prototype outside the slice is functions",
-      gen.classify("slice.call", "a call without a prototype (of a function declared without one, or through a type "
-                   "without one) is outside the slice unless it is a direct call, by the function's own C name, either "
-                   "of a definition of the unit whose parameters its arguments match in number and type, or with no "
-                   "arguments of a function the unit only declares", rules) == "functions"
+      gen.classify("slice.call", "this direct call without a prototype is outside the slice: a direct call without a "
+                   "prototype, by the function's own C name, is in the slice only of a definition of the unit whose "
+                   "parameters its arguments match in number and type, or with no arguments of a function the unit "
+                   "only declares", rules) == "functions"
       and gen.classify("slice.call", "a call without a prototype of 'f', whose merged type has one (a later prototype "
                        "or prototype-form definition), is outside the slice: the slice keeps calls without a prototype "
                        "to definitions of the unit without one, and calls with no arguments through a declaration without one "

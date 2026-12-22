@@ -618,11 +618,12 @@ unblocker = "fn-ptr"
 # parameters, nor a direct call with no arguments of a function the unit
 # only declares without one (Slice.unprotoCallOk; "a call without a
 # prototype of 'f', whose merged
-# type has one" for the merged-prototype restriction): the functions
-# unblocker's remaining forms.
+# type has one" for the merged-prototype restriction; "this direct call
+# without a prototype" for the rest): the functions unblocker's
+# remaining forms.
 [[rule]]
 code = "slice.call"
-match = "\\ba call without a prototype\\b"
+match = "\\b(?:a|this direct) call without a prototype\\b"
 unblocker = "functions"
 
 # A call through a pointer to a function with more than 22 parameters
