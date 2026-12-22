@@ -689,7 +689,14 @@ intercepts it. Well-formedness enforces it (`notOpaque`, PR 10's first
 review): a foreign piece holding anything but labels and empty
 `byteArray`s does not link, so no foreign instruction, which the
 linked-image check never compares with the image, can be fetched
-(`foreign_instr`).
+(`foreign_instr`). Since a foreign piece holds no reference, a foreign
+component's `mentions` and `refs` are empty; metadata on the non-local
+names its objects name and do not define is kept apart, in
+`Component.extSyms` (default `[]`), filled by the rule of the reader that
+built the component (docs/TRUST.md, *A foreign component's external
+names*). No step reads it, and no current correctness statement uses a
+foreign component's value: it is for the planned joint statement of an
+executable with `libc.so`.
 
 **One base per section** (lane E6). `Obj.component o bases` places the
 `i`-th section of a compiled unit at `bases[i]` and drops the sections
@@ -916,7 +923,12 @@ it grants no execute, and each after being read as any section
 pieces placed at their anchor labels' addresses in the symbol table, every
 other part of an allocated section an opaque foreign piece labelled with
 the image's global and weak symbols in it, the declared foreign functions'
-arities, linked by `link` (well formed: no relocation modifier, an arity
+arities, and as its external names (`Component.extSyms`, whose value
+for this merged component no correctness statement uses, now or in the
+planned joint statement with `libc.so`; docs/TRUST.md, *A foreign
+component's external names*) the non-local
+symbols the image's retained relocations of allocated sections name
+outside our pieces, less its own definitions, linked by `link` (well formed: no relocation modifier, an arity
 for every foreign function our units refer to); plus every retained
 relocation in our pieces a static kind, and every one of our instructions
 read back from the image by the asm library's decoder and by `objdump`

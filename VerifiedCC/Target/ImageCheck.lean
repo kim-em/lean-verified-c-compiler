@@ -489,6 +489,10 @@ inductive Problem where
   | commonInputForm (input : String) (name : Label) (why : String)
   /-- Unit `unit`'s input cannot be shown to be its object (`why`). -/
   | commonUnitInput (unit : String) (why : String)
+  /-- The foreign component of the input `input` lists the external names
+`got` (`Component.extSyms`), not the input's own, `want`
+(`ImageCommons.inputExtSyms`). -/
+  | foreignExtSyms (input : String) (got want : List Label)
   /-- The section of a regular row of `name` in `input` is not placed
   once, at its size (`why`). -/
   | commonInputSection (input : String) (name : Label) (why : String)
@@ -618,6 +622,8 @@ instance : ToString Problem where
     | .commonOrderUnknown w => s!"link with our commons: the input order cannot be identified: {w}"
     | .commonInputForm i n w => s!"common {n}: the input {i} has a row of it the check does not admit: {w}"
     | .commonUnitInput u w => s!"unit {u}: its input in the link cannot be shown to be its object: {w}"
+    | .foreignExtSyms i g w =>
+      s!"the foreign component of the input {i} lists the external names {g}, and its symbol table names {w}"
     | .commonInputSection i n w => s!"common {n}: the section of its row in {i}: {w}"
     | .commonAllocation n w => s!"common {n}: its allocation is not witnessed: {w}"
     | .commonAssigned n => s!"common {n}: a script assignment of the link sets it"
@@ -1251,6 +1257,63 @@ def relroRanges (f : Elf.File) : List (Nat × Nat) :=
     let hi := (g.vaddr + g.memsz) / 4096 * 4096
     (lo, hi)
 
+/-- The ranges `[base, hi)` of the pieces `ps` that are nonempty, sorted
+by start and merged where they meet or overlap: disjoint and increasing,
+for `inRanges`. -/
+def rangesOf (ps : List Piece) : Array (Nat × Nat) :=
+  (sortByFast (·.1) ((ps.map fun p => (p.base, p.hi)).filter fun (b, h) => b < h)).foldl
+    (fun acc (b, h) =>
+      match acc.back? with
+      | some (b', h') => if b ≤ h' then acc.pop.push (b', max h h') else acc.push (b, h)
+      | none => acc.push (b, h)) #[]
+
+/-- The last range of `a` starting at or below `v`, by bisection: of the
+indices `[lo, hi)` still open, every one below `lo` starts at or below
+`v` and every one from `hi` above it; each step closes at least one, so
+`fuel` at least `hi - lo` suffices. -/
+def lastAtOrBelow (a : Array (Nat × Nat)) (v : Nat) : Nat → Nat → Nat → Option (Nat × Nat)
+  | 0, lo, _ => if lo = 0 then none else a[lo - 1]?
+  | fuel + 1, lo, hi =>
+    if lo < hi then
+      let mid := (lo + hi) / 2
+      match a[mid]? with
+      | some (b, _) => if b ≤ v then lastAtOrBelow a v fuel (mid + 1) hi else lastAtOrBelow a v fuel lo mid
+      | none => lastAtOrBelow a v fuel lo mid
+    else if lo = 0 then none else a[lo - 1]?
+
+/-- `v` lies in one of the ranges `a` (as `rangesOf` makes them): in the
+last one starting at or below it, the only one that can hold it. -/
+def inRanges (a : Array (Nat × Nat)) (v : Nat) : Bool :=
+  match lastAtOrBelow a v a.size 0 a.size with
+  | some (b, h) => b ≤ v && v < h
+  | none => false
+
+/-- **The external names of an image's foreign part** (`Component.extSyms`
+of the foreign component `modelWith` builds, and of the opaque component of
+`ImageCommons.modelCommons`): the names of the non-local symbols (not
+`STB_LOCAL`, not entry 0, not unnamed) of the image's `.symtab` that a
+retained relocation (`ld --emit-relocs`) of an allocated section names at
+an address outside the ranges `excl` (our pieces; for the opaque component
+also the evidence pieces and the common allocations, whose components are
+built from their inputs), less the names `own` (the component's
+definitions); each once, in the order the file lists the relocations.
+Debug and other unallocated sections' relocations are left out: they are
+no reference the program makes. A symbol whose binding the link made
+`STB_LOCAL` (as GNU ld may do for a hidden definition) is not listed, and an
+image linked without `--emit-relocs` has no retained relocation, so none
+is. No current theorem reads it. -/
+def imageExtSyms (f : Elf.File) (excl : Array (Nat × Nat)) (own : List Label) : List Label :=
+  let syms : Std.HashMap Nat Elf.Symbol := f.symbols.foldl (fun m s => m.insert s.index s) {}
+  let ownSet : Std.HashSet Label := Std.HashSet.ofList own
+  let ext (s : Elf.Symbol) : Bool :=
+    s.index != 0 && s.bind != Elf.STB_LOCAL && s.name != "" && !ownSet.contains s.name
+  let allocRel (rs : Elf.RelocSection) : Bool := (f.sections[rs.target]?).any (·.alloc)
+  let targets := ((f.relocs.filter allocRel).flatMap (·.relocs)).filterMap fun r =>
+    if inRanges excl r.offset then none
+    else (syms[r.sym]?).bind fun s => if ext s then some s.name else none
+  (targets.foldl (fun (p : Std.HashSet Label × List Label) n =>
+    if p.1.contains n then p else (p.1.insert n, n :: p.2)) ({}, [])).2.reverse
+
 /-- `model` with the foreign pieces built by `fp` (`foreignPieces`, or
 `foreignPiecesFast`, equal to it), linked by `lk` (`Link.link`; the
 tests also run it with `linkWith []` on the same components, the
@@ -1312,7 +1375,8 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
     | _ => throw [Problem.envRetMissing envRet]
   let fc : Component :=
     { foreign := true, pieces := fp R ourPieces (fsyms.map (fun s => (s.name, s.value)) ++ envLabel),
-      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }
+      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi,
+      extSyms := imageExtSyms f (rangesOf ourPieces) (fdefs.map (·.name)) }
   let missing := foreign.filter (fun g => !fdefs.any fun d => d.name == g.name && d.func)
     |>.map (Problem.foreignMissing ·.name)
   -- Every foreign label in code our units refer to (a call's or jump's
@@ -2812,37 +2876,6 @@ theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {addr : Label → Option
     cases h' : declsFitFast (Open.addrNat L) L F
     · rw [h'] at h2; simp at h2
     · rfl
-
-/-- The ranges `[base, hi)` of the pieces `ps` that are nonempty, sorted
-by start and merged where they meet or overlap: disjoint and increasing,
-for `inRanges`. -/
-def rangesOf (ps : List Piece) : Array (Nat × Nat) :=
-  (sortByFast (·.1) ((ps.map fun p => (p.base, p.hi)).filter fun (b, h) => b < h)).foldl
-    (fun acc (b, h) =>
-      match acc.back? with
-      | some (b', h') => if b ≤ h' then acc.pop.push (b', max h h') else acc.push (b, h)
-      | none => acc.push (b, h)) #[]
-
-/-- The last range of `a` starting at or below `v`, by bisection: of the
-indices `[lo, hi)` still open, every one below `lo` starts at or below
-`v` and every one from `hi` above it; each step closes at least one, so
-`fuel` at least `hi - lo` suffices. -/
-def lastAtOrBelow (a : Array (Nat × Nat)) (v : Nat) : Nat → Nat → Nat → Option (Nat × Nat)
-  | 0, lo, _ => if lo = 0 then none else a[lo - 1]?
-  | fuel + 1, lo, hi =>
-    if lo < hi then
-      let mid := (lo + hi) / 2
-      match a[mid]? with
-      | some (b, _) => if b ≤ v then lastAtOrBelow a v fuel (mid + 1) hi else lastAtOrBelow a v fuel lo mid
-      | none => lastAtOrBelow a v fuel lo mid
-    else if lo = 0 then none else a[lo - 1]?
-
-/-- `v` lies in one of the ranges `a` (as `rangesOf` makes them): in the
-last one starting at or below it, the only one that can hold it. -/
-def inRanges (a : Array (Nat × Nat)) (v : Nat) : Bool :=
-  match lastAtOrBelow a v a.size 0 a.size with
-  | some (b, h) => b ≤ v && v < h
-  | none => false
 
 /-- **A shared object's exports** (docs/design/CODE-MODELS.md, section
 10; none for an executable). Each dynamic symbol (`.dynsym`, not entry
