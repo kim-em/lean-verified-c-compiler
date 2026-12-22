@@ -95,7 +95,7 @@ def mem2 : Mem :=
 
 theorem aligned_at {m : Mem} {b : BlockId} {bk : Block} {off al a : Nat} (hb : m.blocks b = some bk)
     (ha : bk.addr = some a) (hal : (a + off) % al = 0) : m.Aligned (.blk b off .whole) al := fun _ hc => by
-  simp only [Mem.locOf, SemTestsVolatile.placed hb ha hc.1]; exact hal
+  simp only [Ptr.loc, Mem.locOf, SemTestsVolatile.placed hb ha hc.1]; exact hal
 
 /-- Three empty footprints do not conflict. -/
 theorem noConflict_nil3 : NoConflict [([] : Footprint), [], []] := by
@@ -121,7 +121,7 @@ theorem mem2_hit0 : ¬ IR.NoVolHit mem2 0 4 4 :=
 abbrev ρpq (p q : Ptr) : Cfg.Temps := (Cfg.Temps.init.set ⟨.ptr, ⟨1⟩⟩ (.ptr p)).set ⟨.ptr, ⟨2⟩⟩ (.ptr q)
 
 theorem plain_load : mem2.Load (.int 4 true) 4 (.blk 1 4 .whole) 1 4 mem2 (.int 7) :=
-  .mk (.blk rfl rfl .whole rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl
+  .mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl
     (.int (exposeInts _ [7, 0, 0, 0]) rfl)
 
 /-- **The ordinary load from block 1 steps**, reading `7`, its
@@ -152,7 +152,7 @@ def Gs : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 
 example : ZeroRun Gs (ρpq (.blk 1 4 .whole) (.blk 1 4 .whole)) mem2 [.instr (.init (t := .cint) (.temp ⟨1⟩) (.const 1) 4)]
     ((mem2.commit (.blk 1 4 .whole) true).update 1 (Mem.setBytes plainB 4 ((bytesOfInt 4 1).map .int))) :=
   zeroRun_init (s := 0) (x := .int 1) rfl (C.Mem.MemEq.refl _) (by decide) (by decide)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl rfl) mem2_local
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl rfl) mem2_local
 
 /-- **A zero fill of the local** (`zgood_zero`, as `Step.initZero`'s
 lowered `init` of an `int`): its no-volatile premise from `LocalNoVol`. -/
@@ -204,7 +204,7 @@ theorem lc_nload_memN_steps :
     InstrStep G (ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (.load (t := .cint) ⟨3⟩ (.temp ⟨1⟩) 4 (readKind T intTy)) memN
       ((ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)).set ⟨.cint, ⟨3⟩⟩ (.int 7)) memN :=
   .load (q := .blk 0 4 .whole) (by decide)
-    (Mem.LoadV.ofNonChar (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl
+    (Mem.LoadV.ofNonChar (.mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl
       (.int (exposeInts _ [7, 0, 0, 0]) rfl)) (fun _ h => by cases h))
     (LocalNoVol.hit (b := 0) (fun blk h => by
       simp only [memN, ↓reduceIte, Option.some.injEq] at h; subst h
@@ -416,7 +416,7 @@ theorem aggOK_read {rp : List ConvKind} : Progress.AggOK La.target (La.comps aa.
   ⟨rfl, novol_flat rfl rfl rfl rfl, ⟨7, rfl⟩, rfl⟩
 
 theorem aMem_resolve0 : aMem.Resolve (aMem.norm (.blk 0 0 .whole)) 8 4 0 0 :=
-  .blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of aMem 0 _ 0 4 rfl (by decide) (Nat.dvd_zero 4))
+  .blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of aMem 0 _ 0 4 rfl (by decide) (Nat.dvd_zero 4))
 
 /-- **C's read of the volatile structure steps** (`Red.loadAgg`) ... -/
 theorem red_aLoad : ∃ r m', Red ⟨La, aa⟩ (.op (.conv .lvalue aLv false false []) aTy [.loc (.blk 0 0 .whole) []]) aMem r m' :=
@@ -424,7 +424,7 @@ theorem red_aLoad : ∃ r m', Red ⟨La, aa⟩ (.op (.conv .lvalue aLv false fal
     simp [WriteClash] at h)⟩
 
 theorem aMem_resolve1 : aMem.Resolve (aMem.norm (.blk 1 0 .whole)) 8 4 1 0 :=
-  .blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of aMem 1 _ 0 4 rfl (by decide) (Nat.dvd_zero 4))
+  .blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of aMem 1 _ 0 4 rfl (by decide) (Nat.dvd_zero 4))
 
 /-- The value and footprint of the whole read of the plain structure:
 its bytes, with the read's bits and bytes (`Red.loadAgg`). -/
@@ -534,10 +534,10 @@ stuck on a hit, only `RedUB` makes the redex go wrong. -/
 theorem red_memcpy_both (a : Act) :
     (∃ r m', Red ⟨L, a⟩ (cpR (.blk 0 4 .whole) (.blk 1 4 .whole) 4) mem2 r m') ∧
       ∃ r m', Red ⟨L, a⟩ (cpR (.blk 1 4 .whole) (.blk 0 4 .whole) 4) mem2 r m' :=
-  ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide)))
-      (.blk rfl rfl .whole rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl (by writable_bytes) rfl (.inl (by decide))⟩,
-    ⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide)))
-      (.blk rfl rfl .whole rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl (by writable_bytes) rfl (.inl (by decide))⟩⟩
+  ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide)))
+      (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl (by writable_bytes) rfl (.inl (by decide))⟩,
+    ⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide)))
+      (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl (by writable_bytes) rfl (.inl (by decide))⟩⟩
 
 /-! ### A zero-length copy needs no witness -/
 
@@ -553,14 +553,14 @@ zero-length argument (`ZeroArg`) and the destination's writability
 (`ZeroDst`), no `NoVolHit`. -/
 theorem lc_copy_zero_volatile :
     InstrStep G (ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 0 []) mem2 (ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) mem2 :=
-  .copyZero (pd := .blk 0 4 .whole) (ps := .blk 0 4 .whole) (by decide) (by decide) (.blk ⟨.blk rfl rfl .whole rfl (by decide), _, rfl, by zero_dst⟩) (.blk (.blk rfl rfl .whole rfl (by decide)))
+  .copyZero (pd := .blk 0 4 .whole) (ps := .blk 0 4 .whole) (by decide) (by decide) (.blk ⟨.blk rfl rfl rfl (by decide), _, rfl, by zero_dst⟩) (.blk (.blk rfl rfl rfl (by decide)))
 
 
 /-- **C's zero-length copy steps too** (`Red.memcpyZero`), at the same
 volatile pointers, leaving the memory as it is. -/
 theorem red_memcpyZero_volatile (a : Act) :
     Red ⟨L, a⟩ (cpR (.blk 0 4 .whole) (.blk 0 4 .whole) 0) mem2 (.val (.ptr (.blk 0 4 .whole)) ([] ++ [] ++ [] : Footprint).settleCall) mem2 :=
-  .memcpyZero noConflict_nil3 (by decide) (.blk ⟨.blk rfl rfl .whole rfl (by decide), _, rfl, by zero_dst⟩) (.blk (.blk rfl rfl .whole rfl (by decide)))
+  .memcpyZero noConflict_nil3 (by decide) (.blk ⟨.blk rfl rfl rfl (by decide), _, rfl, by zero_dst⟩) (.blk (.blk rfl rfl rfl (by decide)))
 
 theorem copyLen0 : (BitVec.ofInt 64 0).toNat = 0 := by decide
 
@@ -601,7 +601,7 @@ theorem memU_local : LocalNoVol memU 1 := fun blk h => by
 theorem pick_load (x : BitVec 8) :
     memU.LoadV (.int 1 false) 1 (.blk 1 0 .whole) 1 0 (memU.update 1 (Mem.setBytes plainU 0 [.int x]))
       (.int (intOfBytes false [x])) :=
-  .char (.pick (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl
+  .char (.pick (.mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl
     (.indet (by decide) (by decide) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl)
 
 /-- The read changes block 1: its first byte is no longer indeterminate. -/
@@ -618,7 +618,7 @@ theorem store_after_pick (x : BitVec 8) :
   have hb : (memU.update 1 (Mem.setBytes plainU 0 [.int x])).blocks 1 = some (Mem.setBytes plainU 0 [.int x]) := by
     simp [Mem.update]
   exact ⟨_, .store (q := .blk 1 0 .whole) (by decide) rfl
-    (.mk (.blk hb rfl .whole rfl (by simp [Mem.setBytes, plainU, plainB, SemTestsVolatile.blk, Cfg.chunkOf]; decide) (aligned_at (b := 1) hb rfl (by decide))) hb
+    (.mk (.blk hb rfl rfl (by simp [Mem.setBytes, plainU, plainB, SemTestsVolatile.blk, Cfg.chunkOf]; decide) (aligned_at (b := 1) hb rfl (by decide))) hb
       (show plainU.WritableBytes 0 1 by writable_bytes) rfl)
     ((memU_local.hit 0 1).keep (VolKeep.loadV (pick_load x)))⟩
 
@@ -640,7 +640,7 @@ theorem dead_load : Mem.Load ownDeadU (.int 1 false) 1 (.blk 0 0 .whole) 0 0 (ow
     .int (ints := [0x34]) (.fragDead (i := 0) (notLive_dead ownDeadU_blocks2 rfl)
       (.fresh ownDeadU_blocks2 rfl rfl ownU_deadAddr) .nil)
       (by rw [ownPlaced_intBytes]; decide)
-  exact .mk (.blk rfl rfl .whole rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl hd
+  exact .mk (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl hd
 
 /-- The read places block 2: it had no address, and has one after. -/
 theorem dead_load_places : ownDeadU.blocks 2 = some deadU ∧ deadU.addr = none ∧
