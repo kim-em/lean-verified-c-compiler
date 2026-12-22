@@ -6,7 +6,7 @@ import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.VolChecks
 import VerifiedCC.C.WritableFacts
-import VerifiedCC.Proof.CStep.RetMem
+import VerifiedCC.Proof.CStep.ResDestSteps
 
 /-!
 # Tests: a structure result returned in memory (Quake Q5 PR C1a-i)

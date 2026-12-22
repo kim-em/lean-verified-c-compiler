@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimAlloc
-import VerifiedCC.Proof.CStep.RetMem
+import VerifiedCC.Proof.CStep.ResDestSteps
 
 /-!
 # The match relation, activations
