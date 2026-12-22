@@ -113,8 +113,9 @@ root = "LineRows"
 # fixture libraries below. The roots are one per line, each with a
 # trailing comma, and kept sorted (byte order, as `LC_ALL=C sort`): a PR
 # adding a root inserts a line of its own at its place, so two PRs adding
-# roots conflict only when their names are adjacent. Lake's build
-# ignores the order (it collects a library's modules sorted by name).
+# roots conflict only when they insert into the same gap. Lake's build
+# ignores the order (it sorts the roots by module name before following
+# their imports).
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
