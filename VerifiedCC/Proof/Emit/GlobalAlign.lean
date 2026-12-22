@@ -14,13 +14,16 @@ is at a multiple of `2 ^ Nat.log2 g.align` from its section's base
 (`global_run`), that is `g.align` (`unitChecks`' `globalAlignOk`), which
 divides the section's alignment (`secAlign_dvd`), a divisor of the
 section's base (the statements' `BasesAligned`). A common (`isComm`)
-is at its storage's base, a multiple of its alignment
-(`LinkOut.commonRes`), or at the preempting definition: a stored object,
-or a foreign object of `F` with the common's alignment (`CommEnv`). A
-declaration of an
-object some unit defines has an alignment dividing the definition's
-(`IfaceMx.alignDiv`, C17 6.2.7p2); a foreign object's address is a
-multiple of its declarations' alignment (`Open.declsFit`).
+is at the preempting definition, a stored object (whose alignment a
+declaration's divides, `IfaceMx.alignDiv`, C17 6.7.5p8), or a foreign
+object of `F` (each declaration of the name has its own row,
+`CommEnv.env`, which the loader checks, `Open.declsFit`); or, with
+neither, at its storage's base, a multiple of the common's alignment
+(`LinkOut.commonRes`), which every declaration's divides
+(`CommEnv.storageAlign`). A declaration of an object some unit stores
+has an alignment dividing the definition's (`IfaceMx.alignDiv`); a
+foreign object's address is a multiple of its declarations' alignment
+(`Open.declsFit`).
 -/
 
 namespace VerifiedCC.Proof.Emit
@@ -93,13 +96,14 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List R
       y ∈ un'.globals → stored y = some items → Cfg.symOfRef u x.name = Cfg.symOfRef u' y.name →
       0 < x.align ∧ a % x.align = 0 := by
     intro u' un' y items hu' hy hs hsym
-    have hi : y.init.isSome := by
+    have hnc : isComm y = false := by
       cases hc : isComm y with
-      | false => rw [← stored_of_not_comm hc, hs]; rfl
+      | false => rfl
       | true => simp [stored, hc] at hs
+    have hi : y.init.isSome := by rw [← stored_of_not_comm hnc, hs]; rfl
     rw [hsym, ourObj_symAddr he hl hu' hy hs] at ha
     have h1 := ourObj_aligned he hl hb hbs hal hL hwf hu' hy hs ha
-    have h2 := hI.alignDiv u u' _ un' x y hu hu' hx' hy hsym hi
+    have h2 := hI.alignDiv u u' _ un' x y hu hu' hx' hy hsym hi hnc
     exact ⟨h2.1, Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h2.2 (Nat.dvd_of_mod_eq_zero h1.2))⟩
   -- A definition `y` (unit `u'`) of `x`'s symbol: stored, or a common.
   have viaDef : ∀ u' un' (y : Lc.Global) items, ((Select.selUnits O gs).map prepare)[u']? = some un' → y ∈ un'.globals →
@@ -108,20 +112,29 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List R
     cases hc : isComm y with
     | false => exact viaStored u' un' y items hu' hy ((stored_of_not_comm hc).trans hi) hsym
     | true =>
-      have h2 := hI.alignDiv u u' _ un' x y hu hu' hx' hy hsym (by simp [hi])
-      have hdiv : a % y.align = 0 → 0 < x.align ∧ a % x.align = 0 := fun hy' =>
-        ⟨h2.1, Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h2.2 (Nat.dvd_of_mod_eq_zero hy'))⟩
+      have hyi := isComm_external hc
+      have hxi : x.name.internal = false := by
+        cases h' : x.name.internal
+        · rfl
+        · simp [Cfg.symOfRef, h', hyi] at hsym
+      have hnm : x.name.name = y.name.name := by
+        have := congrArg C.Sym.name hsym
+        simpa [Cfg.symOfRef, hxi, hyi] using this
       obtain ⟨a', ha', -, hk⟩ := comm_class (st := st) he hl hb hbs hL hld hI hce hu' hy hc
       rw [hsym, ha'] at ha; cases ha
-      rcases hk with ⟨u'', un'', y', items', hu'', hy', hs', hsym'⟩ | hm | ⟨hal', -⟩
+      rcases hk with ⟨u'', un'', y', items', hu'', hy', hs', hsym'⟩ | ⟨hfr, -⟩ | ⟨hal', -, hnf, hno⟩
       · exact viaStored u'' un'' y' items' hu'' hy' hs' (hsym.trans hsym')
-      · have hsu : (Cfg.symOfRef u' y.name).unit = none := by simp [Cfg.symOfRef, isComm_external hc]
-        have hsn : (Cfg.symOfRef u' y.name).name = y.name.name := by simp [Cfg.symOfRef, isComm_external hc]
-        obtain ⟨-, a'', ha'', hal''⟩ := declObj_placed hld.declsFit hm
-        rw [symAddr_ext hsu, hsn, ha''] at ha'
+      · -- the environment's object: `x`'s own row, which the loader checks
+        have hm := hce.env u _ x hu hx' hxi ⟨u', un', y, hu', hy, hc, hnm.symm⟩ (by rw [hnm]; exact hfr)
+        have hsu : (Cfg.symOfRef u x.name).unit = none := by simp [Cfg.symOfRef, hxi]
+        have hsn : (Cfg.symOfRef u x.name).name = x.name.name := by simp [Cfg.symOfRef, hxi]
+        obtain ⟨h0, a'', ha'', hal''⟩ := declObj_placed hld.declsFit hm
+        rw [← hsym, symAddr_ext hsu, hsn, ha''] at ha'
         cases ha'
-        exact hdiv hal''.1
-      · exact hdiv hal'
+        exact ⟨h0, hal''.1⟩
+      · -- common storage: its alignment, a multiple of every declaration's
+        have h2 := hce.storageAlign u u' _ un' x y hu hu' hx' hy hc hsym hnf hno
+        exact ⟨h2.1, Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h2.2 (Nat.dvd_of_mod_eq_zero hal'))⟩
   cases hi : x.init with
   | some items => exact viaDef u _ x items hu hx' hi rfl
   | none =>

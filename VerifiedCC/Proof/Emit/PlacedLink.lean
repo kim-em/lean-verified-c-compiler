@@ -943,7 +943,7 @@ sizes (`PiecesPlaceable`, `piecesPlaceable_of`), and every section placed
 remains:
 
 * `symsCovered` holds of the units' functions and defined objects (their
-  labels are in our pieces) but not of every declared symbol: a declared
+  labels are in our pieces, or a common's in its storage piece) but not of every declared symbol: a declared
   function whose label is foreign data without a symbol definition, or
   lies at the end of the code, and a declared object whose foreign
   definition is smaller than the declaration (`Open.objsFit` checks this

@@ -148,7 +148,7 @@ theorem out_commonRes {L : Linked} (h : linkWith [("x", 0x405000)] cs envRetL = 
     ∃ b o, b % 4 = 0 ∧ 4 ≤ o ∧
       ({ foreign := false, kind := .bss, base := b, dirs := [⟨.label "x", 0⟩, blank o] } : Piece) ∈ L.pieces := by
   rcases (out h).commonRes 0 _ rfl rfl (comm "x" 4 4) (by simp [ourC]) 4 rfl with
-    ⟨j, c', d', hc', hd', hn, hr, hw⟩ | ⟨b, o, hb, ho, hp⟩
+    ⟨j, c', d', hc', hd', hn, hr, hw⟩ | ⟨-, b, o, hb, ho, hp⟩
   · exact (no_strong_x hc' hd' hn hr hw).elim
   · exact ⟨b, o, hb, ho, hp⟩
 
@@ -218,6 +218,31 @@ theorem preempted {L : Linked} (h : linkWith [] csStrong envRetL = .ok L) :
   · rw [preempted_link.2.2.2.1] at hmem
     cases hmem
 
+/-- **`LinkOut.commonRes` of our preempted common `x`**: the preempting
+row it finds is the foreign definition (component `2`), and the storage
+branch is impossible, a strong regular row of `x` existing. -/
+theorem preempted_commonRes {L : Linked} (h : linkWith [] csStrong envRetL = .ok L) :
+    ∃ (j : Nat) (c' : Component) (d' : SymDef), csStrong[j]? = some c' ∧ d' ∈ c'.defs ∧ d'.name = "x" ∧
+      d'.form = .regular ∧ d'.weak = false ∧ j = 2 ∧ d' = { name := "x", func := false, size := 4 } := by
+  rcases (linkOut_of_linkWith h strong').commonRes 0 _ rfl rfl (comm "x" 4 4) (by simp [ourW, ourC]) 4 rfl with
+    ⟨j, c', d', hc', hd', hn, hr, hw⟩ | ⟨hns, -⟩
+  · refine ⟨j, c', d', hc', hd', hn, hr, hw, ?_⟩
+    rcases j with _ | _ | _ | j
+    · simp only [csStrong, List.getElem?_cons_zero, Option.some.injEq] at hc'
+      subst hc'
+      simp only [ourW, ourC, comm, List.mem_cons, List.not_mem_nil, or_false] at hd'
+      rcases hd' with rfl | rfl <;> revert hn hr <;> decide
+    · simp only [csStrong, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hc'
+      subst hc'
+      simp only [libc, List.mem_cons, List.not_mem_nil, or_false] at hd'
+      rcases hd' with rfl | rfl <;> revert hn <;> decide
+    · simp only [csStrong, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hc'
+      subst hc'
+      simp only [strongObj, fc, List.mem_singleton] at hd'
+      exact ⟨rfl, hd'⟩
+    · simp [csStrong] at hc'
+  · exact (hns ⟨2, _, _, rfl, List.mem_singleton_self _, rfl, rfl, rfl⟩).elim
+
 /-- **Our common stays writable when preempted**: our unit lists `x` as
 writable (`LinkOut.writable`), so none of the foreign definition's 4
 bytes at `0x403000` is read-only in the image. -/
@@ -257,6 +282,31 @@ theorem preemptedOurs_link :
       addrOf (linkWith [] csOurs envRetL) "x" = some 0x402000 ∧ commonResolved csOurs = [] ∧
       commonsOf (linkWith [] csOurs envRetL) = [] := by
   refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- **`LinkOut.commonRes` of our common `x` preempted by our own
+definition**: the row it finds is our other unit's (component `1`), and
+the storage branch is impossible. -/
+theorem preemptedOurs_commonRes {L : Linked} (h : linkWith [] csOurs envRetL = .ok L) :
+    ∃ (j : Nat) (c' : Component) (d' : SymDef), csOurs[j]? = some c' ∧ d' ∈ c'.defs ∧ d'.name = "x" ∧
+      d'.form = .regular ∧ d'.weak = false ∧ j = 1 ∧ d' = { name := "x", func := false, size := 4 } := by
+  rcases (linkOut_of_linkWith h strongOurs).commonRes 0 _ rfl rfl (comm "x" 4 4) (by simp [ourC]) 4 rfl with
+    ⟨j, c', d', hc', hd', hn, hr, hw⟩ | ⟨hns, -⟩
+  · refine ⟨j, c', d', hc', hd', hn, hr, hw, ?_⟩
+    rcases j with _ | _ | _ | j
+    · simp only [csOurs, List.getElem?_cons_zero, Option.some.injEq] at hc'
+      subst hc'
+      simp only [ourC, comm, List.mem_cons, List.not_mem_nil, or_false] at hd'
+      rcases hd' with rfl | rfl <;> revert hn hr <;> decide
+    · simp only [csOurs, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hc'
+      subst hc'
+      simp only [ourX, List.mem_singleton] at hd'
+      exact ⟨rfl, hd'⟩
+    · simp only [csOurs, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hc'
+      subst hc'
+      simp only [libc, List.mem_cons, List.not_mem_nil, or_false] at hd'
+      rcases hd' with rfl | rfl <;> revert hn <;> decide
+    · simp [csOurs] at hc'
+  · exact (hns ⟨1, _, _, rfl, List.mem_singleton_self _, rfl, rfl, rfl⟩).elim
 
 /-- **Our own strong definition preempts our common**: `ourCommon_resolves`
 on the successful link finds our other unit's row (component `1`) as the

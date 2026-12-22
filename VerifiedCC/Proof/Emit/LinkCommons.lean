@@ -27,14 +27,16 @@ components' pieces:
   for our extent `o`, `0 < o ≤ s` (`ourCommonSize_le`);
 * when `o < s`, the foreign tail `[b + o, b + s)` is a common piece too.
 
-Here:
+In LinkOut.lean:
 * `ourCommon_resolves`: a common request of ours is preempted by a
   strong regular definition of the name (ours or foreign), the link's
   resolution and provider (`LinkWithOut.strong_resolution`), or the name
   resolves to common storage (the link's resolution) whose piece of our extent, at least the
   request's size (`le_ourCommonSize`), is a common piece at its aligned
   base;
-* `commonPiece_mem` places a common piece among the link's pieces;
+* `commonPiece_mem` places a common piece among the link's pieces.
+
+Here:
 * `ourCommon_run` makes its label start a run of `o` bytes in it
   (`LabelRunIn`), so the emission proofs' run lemmas (`labelRun_addr`)
   give its address, `b`.

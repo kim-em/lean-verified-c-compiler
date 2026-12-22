@@ -13,13 +13,15 @@ few facts of the link of our components with foreign ones: that it is
 well formed, that our pieces are in it unerased, that every nonforeign
 piece of it is one of ours or one of its common pieces
 (`Linked.commonPieces`), that a nonforeign common piece is a blank
-`.bss` piece labelled at its base, and that no object our units may
-modify is read-only in the image. `LinkOut cs L` collects them. Both
-`Link.link` (`linkOut_of_link`, which has no common pieces) and
-`Link.linkWith commons` (`linkOut_of_linkWith`) give it, for any foreign
-components (commons included), when our components' definition rows
-are nonweak (`OursStrong`: regular, or a common request), as an emitted
-unit's are (`oursStrong_compsOf`). For a successful `linkWith`, a
+`.bss` piece labelled at its base, that no object our units may
+modify is read-only in the image, and that each of our common requests
+has a strong regular row of its name or a placed storage piece
+(`commonRes`). `LinkOut cs L` collects them. `Link.link`
+(`linkOut_of_link`, which has no common pieces) gives it when our
+components' definition rows are regular; `Link.linkWith commons`
+(`linkOut_of_linkWith`) when they are nonweak (`OursStrong`: regular,
+or a common request), as an emitted unit's are (`oursStrong_compsOf`);
+both for any foreign components (commons included). For a successful `linkWith`, a
 nonforeign common piece is the linker's storage of our extent of a
 common allocation (`ourCommon_piece`). The proofs of
 `linkOut_of_linkWith` read `linkWith` directly, not through the
@@ -153,9 +155,10 @@ def ourPieces (cs : List Link.Component) : List Link.Piece :=
 components is in it unerased, with its multiplicity (`sub`); every
 nonforeign piece of it is one of ours or one of its common pieces
 (`only`, `Linked.commonPieces`); its nonforeign common pieces are
-blank `.bss` pieces each labelled at its base (`common`); and no byte of
+blank `.bss` pieces each labelled at its base (`common`); no byte of
 an object a nonforeign component may modify is read-only in the image
-(`writable`). That a nonforeign common piece is the storage of our
+(`writable`); and each common request of a nonforeign component has a
+strong regular row of its name or a storage piece (`commonRes`). That a nonforeign common piece is the storage of our
 extent of a common allocation holds of a successful `linkWith`
 (`linkOut_of_linkWith`, `ourCommon_piece`), not of every such `L`. -/
 structure LinkOut (cs : List Link.Component) (L : Link.Linked) : Prop where
@@ -171,16 +174,20 @@ structure LinkOut (cs : List Link.Component) (L : Link.Linked) : Prop where
   writable : ∀ c ∈ cs, c.foreign = false → ∀ {l : Kraken.Label} {n : Nat}, (l, n) ∈ c.writable →
     ∀ {a : Int64}, L.addr l = some a → ∀ (st : Link.Linked.Stack) {y : Nat},
       a.toBitVec.toNat ≤ y → y < a.toBitVec.toNat + n → ¬ (L.toImage st).ReadOnlyAt y
-  /-- A common request (`.comm`) of a nonforeign component is preempted
-  by a strong regular row of its name, or has storage of at least its
-  size in the link: a nonforeign blank `.bss` piece labelled with the
-  name at its base, a multiple of the request's alignment
+  /-- A common request (`.comm`) of a nonforeign component: a strong
+  regular row of its name exists, or, with none, the link has a
+  nonforeign blank `.bss` piece of at least the request's size labelled
+  with the name at its base, a multiple of the request's alignment. For
+  a successful `linkWith`, the row is the name's resolution and
+  provider, and the piece a common piece of its storage
   (`ourCommon_resolves`). -/
   commonRes : ∀ (i : Nat) (c : Link.Component), cs[i]? = some c → c.foreign = false →
     ∀ d ∈ c.defs, ∀ al, d.form = .common al →
       (∃ (j : Nat) (c' : Link.Component) (d' : Link.SymDef), cs[j]? = some c' ∧ d' ∈ c'.defs ∧
         d'.name = d.name ∧ d'.form = .regular ∧ d'.weak = false) ∨
-      (∃ b o, b % al = 0 ∧ d.size ≤ o ∧
+      ((¬ ∃ (j : Nat) (c' : Link.Component) (d' : Link.SymDef), cs[j]? = some c' ∧ d' ∈ c'.defs ∧
+          d'.name = d.name ∧ d'.form = .regular ∧ d'.weak = false) ∧
+        ∃ b o, b % al = 0 ∧ d.size ≤ o ∧
         ({ foreign := false, kind := .bss, base := b, dirs := [⟨.label d.name, 0⟩, Link.blank o] } : Link.Piece) ∈
           L.pieces)
 
@@ -272,7 +279,8 @@ theorem writable_of_kept {cs : List Link.Component} {L0 : Link.Linked} (cands : 
     omega
 
 /-- **`Link.link` gives `LinkOut`** of components whose nonforeign ones
-have nonweak definitions. -/
+have nonweak definitions, all regular (`hreg`: `Link.link` gives no
+common storage, so `commonRes` holds only with no common request). -/
 theorem linkOut_of_link {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
     (h : Link.link cs envRet prof = .ok L) (hs : ∀ c ∈ cs, c.foreign = false → ∀ d ∈ c.defs, d.weak = false)
     (hreg : ∀ c ∈ cs, c.foreign = false → ∀ d ∈ c.defs, d.form = .regular) :
@@ -767,9 +775,12 @@ theorem linkOut_of_linkWith {commons : List (Kraken.Label × Nat)} {cs : List Li
       exact he.1.1.2
     exact writable_of_kept _ _ hwf hro hc hf hw ha st hy1 hy2
   · intro i c hc hf d hd al hform
+    by_cases hs : ∃ (j : Nat) (c' : Link.Component) (d' : Link.SymDef), cs[j]? = some c' ∧ d' ∈ c'.defs ∧
+        d'.name = d.name ∧ d'.form = .regular ∧ d'.weak = false
+    · exact .inl hs
     rcases ourCommon_resolves h hc hf hd hform with ⟨j, c', d', -, hc', hd', hn, hr, hw, -⟩ |
         ⟨-, -, b, -, -, -, -, hal, hle, -, hq⟩
-    · exact .inl ⟨j, c', d', hc', hd', hn, hr, hw⟩
-    · exact .inr ⟨b, _, hal, hle, commonPiece_mem h hq⟩
+    · exact (hs ⟨j, c', d', hc', hd', hn, hr, hw⟩).elim
+    · exact .inr ⟨hs, b, _, hal, hle, commonPiece_mem h hq⟩
 
 end VerifiedCC.Proof.Emit

@@ -986,6 +986,11 @@ well-formedness says of the units' declarations); the proofs take `F := ifaceOfS
 (`Main.iface_lower`, `Main/Compose.lean`, which is `Proof.Iface.ifaceMx`), which keeps the C functions'
 names, the declared functions' prototypes (intake rejects functions
 without one, `Slice.checkFunType`) and the objects' sizes and alignments.
+`CommEnv ms foreign F` states what `F` gives the units' commons
+(`isComm`, issue #1077) by how the link resolves them: the rows of a
+name a foreign definition preempts, and the alignments under common
+storage. The chain discharges it as `Main.commEnv_lower`, vacuously
+while the lowered units have no commons.
 -/
 
 /-- **The interface `F` against the selected units `ms`** (options
@@ -1026,35 +1031,54 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
       y'.init = none) →
     (y.name.name, y.size, y.align) ∈ F.objs
   /-- An object of internal linkage a unit declares is defined in the unit
-  (C11 6.9.2p2: its first declaration, `static`, is a tentative
-  definition). -/
+  (C17 6.9.2p2: a declaration such as `static int x;` with no
+  initializer is a tentative definition). -/
   objLocalDef : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals →
     y.name.internal = true → ∃ y' ∈ un.globals, y'.name = y.name ∧ y'.init.isSome
-  /-- The declarations of one object have one size (`C.Linked.WF.sameObjType`). -/
+  /-- The declarations of one object have one size (`C.Linked.WF.sameSize`). -/
   sameSize : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.size = y'.size
-  /-- Every declaration's alignment is positive and divides the
-  definition's (`C.Linked.WF.alignDef`). -/
+  /-- Every declaration's alignment is positive and divides a stored
+  definition's (`C.Linked.WF.alignDef`; a common, `isComm`, is not one
+  here: whether it is the definition depends on the link, `CommEnv`). -/
   alignDiv : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome →
-    0 < y.align ∧ y.align ∣ y'.align
+    isComm y' = false → 0 < y.align ∧ y.align ∣ y'.align
   /-- No symbol is an object of one unit and a function of another
   (`C.Linked.WF.oneKind`). -/
   oneKind : ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) →
     Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r
 
-/-- **The commons the environment provides** (issue #1077): a common
-global of a unit (`isComm`) whose name a foreign component defines by a
-strong regular row, which the link resolves it to (a strong regular row
-preempts a common), is an object of `F`, with the common's size and
-alignment. The source the refinement statements read makes it the
-environment's object (`overriddenCommons`, `C.Linked.overrideCommons`);
-`F` depends on the foreign components only through this. -/
-def CommEnv (ms : List Mx.Unit) (foreign : List Link.Component) (F : Open.Iface) : Prop :=
-  ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals → isComm y = true →
-    (∃ c ∈ foreign, ∃ d ∈ c.defs, d.name = y.name.name ∧ d.form = .regular ∧ d.weak = false) →
-    (y.name.name, y.size, y.align) ∈ F.objs
+/-- **The interface of the units' commons** (issue #1077), for the
+foreign components `foreign`: what `F` and the units' declarations
+give a name some unit has a common of (`isComm`), by which definition
+the link resolves it to. In a successful `linkWith` a strong regular row
+of the name preempts the commons; with none, the commons share one
+common storage. For `F = ifaceOf (srcAt ..)`, whose source rewrites
+each common a foreign regular definition provides into a declaration
+(`overriddenCommons`, `C.Linked.overrideCommons`), and each common our
+own definition shadows (`srcJ`), these are the source's facts. -/
+structure CommEnv (ms : List Mx.Unit) (foreign : List Link.Component) (F : Open.Iface) : Prop where
+  /-- A foreign strong regular definition of the name: every external
+  global of the units of the name, a common or a declaration, is an
+  object of `F` with its own size and alignment (the environment's
+  object, every declaration of which the loader checks, `declsFit`). -/
+  env : ∀ (u : Nat) (un : Mx.Unit) (x : Lc.Global), ms[u]? = some un → x ∈ un.globals → x.name.internal = false →
+    (∃ (u' : Nat) (un' : Mx.Unit) (y : Lc.Global), ms[u']? = some un' ∧ y ∈ un'.globals ∧ isComm y = true ∧
+      y.name.name = x.name.name) →
+    (∃ c ∈ foreign, ∃ d ∈ c.defs, d.name = x.name.name ∧ d.form = .regular ∧ d.weak = false) →
+    (x.name.name, x.size, x.align) ∈ F.objs
+  /-- No strong regular definition of the name, foreign or stored by a
+  unit: the commons are the definition, and every global of the units
+  of the name has a positive alignment dividing the commons'
+  (`C.Linked.WF.alignDef` and `WF.commons` over the source). -/
+  storageAlign : ∀ (u u' : Nat) (un un' : Mx.Unit) (x y : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
+    x ∈ un.globals → y ∈ un'.globals → isComm y = true → Cfg.symOfRef u x.name = Cfg.symOfRef u' y.name →
+    (¬ ∃ c ∈ foreign, ∃ d ∈ c.defs, d.name = y.name.name ∧ d.form = .regular ∧ d.weak = false) →
+    (∀ (u'' : Nat) (un'' : Mx.Unit) (y' : Lc.Global), ms[u'']? = some un'' → y' ∈ un''.globals →
+      Cfg.symOfRef u'' y'.name = Cfg.symOfRef u' y.name → (stored y').isNone) →
+    0 < x.align ∧ x.align ∣ y.align
 
 /-- **`Emit.correct`, its statement** (the former chain field `emit_correct` without the
 `WF` conjunct, for the units `ms` with options `os`): the units
