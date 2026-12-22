@@ -905,12 +905,12 @@ open Classical in
 /-- The bytes of the structure and union arguments among `vs`, of the
 types `ts`, that their conversion keeps as they are (`ToAbi.agg`): the
 bytes of a laid-out type (`LaidOut`) but its padding (`PadAt`), which
-`PadStore` makes integer bytes, so that no pointer fragment there is
-exposed (C17 6.2.6.1p6, 6.5.2.2p4). A type with no layout here
-contributes all its bytes, as `argFrags` does: where the padding is not
-known none is left out, so that no pointee such an argument reaches is
-kept unshared (the call is outside the domain, `CallUBGuard`, and must
-not become undefined by the exposure). -/
+`PadStore` makes integer bytes: the two agree in exposing no pointer
+fragment in padding (C17 6.2.6.1p6, 6.5.2.2p4). A type with no layout
+here contributes all its bytes, as `argFrags` does: where the padding is
+not known none is left out of the exposure (whether the exposure and
+the sharing then succeed is `ExposeFrags`' and `ExposeClosure`'s; such a
+call is outside the domain, `CallUBGuard`). -/
 noncomputable def argFragsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) :
     List CType → List Val → List AByte
   | t :: ts, .agg bs :: vs =>
@@ -933,7 +933,8 @@ fails. The shared bytes' fragments are resolved first
 outcome resolves (no `Mem.RevealShared`) but the exposure and sharing
 hold with some addresses chosen that could be a placement but for the
 bound (`Mem.withAddrs`, `Mem.ShapeAddrs`), the exposure there leaving
-the padding alone as the conversion does (`argFragsAt`), the
+the fragments in known padding alone, which the conversion replaces
+(`argFragsAt`, `PadStore`), the
 precondition is judged at the completions of the view instead (#1132,
 as `ExtPreSome`): it must hold at some completion
 (`Mem.viewCompletion`) of some such outcome, and fails, undefined, only

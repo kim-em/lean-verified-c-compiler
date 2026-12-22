@@ -201,7 +201,10 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   (`Step.retOutRefused`) and the precondition of `exit`'s contract fails
   at every completion of the view at every shape (`ExitPreSome` does not
   hold; #1132), where the return has a shape (`ExitShape`): undefined,
-  as the explicit call would be (`Step.callPreCompUB`). -/
+  by the check analogous to an explicit call's (`Step.callPreCompUB`),
+  judged at the view after the return, with `main`'s scopes freed
+  (`Mem.freeAll`), where an explicit `exit` inside `main` would still
+  see its automatic objects live (C17 5.1.2.2.3p1). -/
   | mainRetCompUB {v k a m₀ log} : Step L E log (.ret v k a [] m₀) none .refused → ExitShape L v k a m₀ →
       ¬ ExitPreSome L E log v k a m₀ →
       CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)

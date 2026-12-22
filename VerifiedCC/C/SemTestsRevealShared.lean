@@ -720,9 +720,8 @@ theorem argFragsAt_pad :
 /-- **A structure argument with no layout keeps all its bytes in the
 completions' exposure** (#1294 round 2): with no padding known (here no
 composite table entry, so not `LaidOut`), `argFragsAt` leaves out
-nothing, as `argFrags`, so the pointee of its pointer member is shared
-at the completions and the call, outside the domain, is not made
-undefined by `ExtPreOK`. -/
+nothing: its byte list is `argFrags`' (whether its exposure and
+sharing then succeed is not shown here). -/
 theorem argFragsAt_noLayout :
     argFragsAt T #[] [.composite 0] [.agg ptBs] = argFrags [.agg ptBs] := by
   have hn : ¬ LaidOut T #[] (.composite 0) := by

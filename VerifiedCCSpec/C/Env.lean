@@ -581,15 +581,18 @@ def sharedView (m : Mem) : SharedView where
     off + 24 ≤ B.size ∧ ∀ uo x, B.kind ≠ .function uo x
 
 /-- **A completion of `m`'s shared view** (#1132): the shared view
-(`sharedView`) in which every address `a` whose byte is an unresolved
-fragment (`Mem.UnresolvedAt`) also reads as the byte `c a` (the byte
+(`sharedView`) in which every address `a` whose shared byte has no
+integer value, an unresolved fragment or an indeterminate byte
+(`Mem.UnresolvedAt`), also reads as the byte `c a` (the byte
 relation is the disjunction of the view's and that one); its blocks and
 `va_list` records are the view's. Where no two shared objects overlap,
 as at a shape whose addresses could be a placement (`Mem.ShapeAddrs`),
 an address holds at most one shared byte, so a completion agrees with
 the view on every resolved byte and gives each unresolved one the value
 `c a`, any byte, whether or not a resolution (`Mem.RevealShared`) could
-give it. Of the calls whose preparation fails at the memory itself but
+give it. An indeterminate byte is filled too, though the view at a
+resolution masks it (`Step.callPreUB`, less defined than C17, #1294
+round 3): the completions are the more defined of the two. Of the calls whose preparation fails at the memory itself but
 whose placement-free shape holds (`ExtPrepShape`), one whose contract's
 precondition fails at every completion of every shape is undefined
 (`Step.callPreCompUB`), and one whose precondition holds at some

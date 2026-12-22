@@ -6,6 +6,7 @@ import VerifiedCC.C.SemTestsDeep
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsRetMemRefused
 import VerifiedCCSpec.C.Libc.Stdio
+import VerifiedCC.C.SemTestsFloat
 
 /-!
 # Tests: a contract's precondition where no resolution exists (#1132 (iii))
@@ -51,7 +52,13 @@ are #1290's):
   not refused;
 * `mixed_amb_unresolved`: where one shared fragment's placement fails,
   no resolution exists and an ambiguous pointer's fragment is
-  unresolved too (`Mem.UnresolvedAt`), a byte the completions fill.
+  unresolved too (`Mem.UnresolvedAt`), a byte the completions fill;
+* `undef_str_refused`, `undef_str_not_wrong`: an indeterminate shared
+  byte is filled too, so a call asking a string there is refused, not
+  undefined; `undef_str_preOK`, `undef_str_ld_not_wrong`: for a call
+  `FltCallOut` exempts, `ExtPreOK` holds and the call is not undefined;
+* `main_ret_comp_not_refused`: `main`'s return undefined at every
+  completion is not also refused.
 -/
 
 namespace VerifiedCC.C.SemTestsCompletion
@@ -176,7 +183,7 @@ theorem mFrF_no_resolve : ¬ ∃ m', mFrF.RevealShared m' := by
 
 /-- The byte is unresolved at the choice of no address. -/
 theorem mFrF_unresolved : (mFrF.withAddrs fun _ => none).UnresolvedAt (Mem.addrBound - 8) :=
-  ⟨1, fragSh, _, .blk 2 0, 0, mFrF_shared_at _, by simp [fragSh], by simp [Mem.intByte, Mem.fragAddr, Mem.norm, mFrF, oneBlk]⟩
+  ⟨1, fragSh, _, mFrF_shared_at _, by simp [fragSh, Mem.intByte, Mem.fragAddr, Mem.norm, mFrF, oneBlk]⟩
 
 /-- So the call's preparation fails. -/
 theorem mFrF_no_prep (u₀ : Nat) : ¬ ExtPrep LO u₀ mFrF [] [] := fun ⟨m₁, abis, m₂, m₃, hto, _, hcl, hrs⟩ => by
@@ -235,7 +242,7 @@ theorem mFrF_no_presome (u₀ : Nat) : ¬ ExtPreSome LO maskSpec log u₀ "f" mF
   simp only [maskSpec, ↓reduceIte] at hpre
   cases hb : (mFrF.withAddrs f).intByte (.frag (.blk 2 0) 0) with
   | some v => exact hpre v (.inl ⟨1, fragSh, _, mFrF_shared_at f, by simpa [fragSh] using hb⟩)
-  | none => exact hpre (c _) (.inr ⟨⟨1, fragSh, _, .blk 2 0, 0, mFrF_shared_at f, by simp [fragSh], hb⟩, rfl⟩)
+  | none => exact hpre (c _) (.inr ⟨⟨1, fragSh, _, mFrF_shared_at f, by simpa [fragSh] using hb⟩, rfl⟩)
 
 /-- **A call whose preparation fails for want of a placement and whose
 precondition fails at every completion is undefined**
@@ -482,7 +489,7 @@ completion holds a string at it (`buf_no_presome`): the call, to the
 declared `int f(int *)` (`LB`), is undefined (`Step.callPreCompUB`,
 `buf_call_ub`), not refused (`buf_call_not_refused`). -/
 
-/-- A shared zero-filled object from 1 to `2 ^ 47 - 1`. -/
+/-- A shared zero-filled object at `[1, 2 ^ 47 - 1)`. -/
 def fillZ : Block := blk0 .untyped (Mem.addrBound - 2) 1 (.object true) .unit (some 1) true
 /-- The environment's `f`, at `2 ^ 47 - 1`. -/
 def fBuf : Block := blk0 .untyped 1 1 (.function none "f") .env (some (Mem.addrBound - 1)) true
@@ -644,7 +651,7 @@ theorem buf_no_presome (u₀ : Nat) : ¬ ExtPreSome LB strSpec log u₀ "f" mBuf
     -- So `f` needs a zero byte at `x`, which no shared object there holds.
     have hz := hbytes.2
     simp only [List.length_nil, Nat.add_zero] at hz
-    rcases hz with ⟨b, blk, base, ⟨hb, -, -, -, hab, hbl, hbu⟩, hib⟩ | ⟨⟨b, blk, base, q, i, ⟨hb, -⟩, hci, -⟩, -⟩
+    rcases hz with ⟨b, blk, base, ⟨hb, -, -, -, hab, hbl, hbu⟩, hib⟩ | ⟨⟨b, blk, base, ⟨hb, -⟩, hci⟩, -⟩
     · obtain ⟨blkW, hW, hf⟩ := hs₂.get hb
       simp only [fields, Prod.mk.injEq] at hf
       obtain ⟨hfa, hfc, hfz, -, -⟩ := hf
@@ -660,7 +667,7 @@ theorem buf_no_presome (u₀ : Nat) : ¬ ExtPreSome LB strSpec log u₀ "f" mBuf
       obtain ⟨-, hfc, -, -, -⟩ := hf
       rw [mBuf_withAddrs] at hW
       rcases b with _ | _ | _ | b <;> simp at hW <;> subst hW <;> rw [hfc] at hci <;>
-        simp [fillZ, fBuf, bufX, blk0] at hci
+        simp [fillZ, fBuf, bufX, blk0, Mem.intByte] at hci
 
 /-- A placement of `mBuf` but for the bound, `buf` at `2 ^ 47`. -/
 def plB (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then Mem.addrBound - 1 else Mem.addrBound
@@ -845,12 +852,257 @@ byte is unresolved at the choice of no address: in the mixed case, it
 is a byte the completions fill (#1294, round 1). -/
 theorem mixed_amb_unresolved :
     (¬ ∃ m', mMix.RevealShared m') ∧ (mMix.withAddrs fun _ => none).UnresolvedAt (Mem.addrBound - 7) := by
-  refine ⟨?_, ⟨1, fragMix, Mem.addrBound - 8, .amb 2 4 0, 0, ?_, ?_, ?_⟩⟩
+  refine ⟨?_, ⟨1, fragMix, Mem.addrBound - 8, ?_, ?_⟩⟩
   · rintro ⟨m', h⟩
     exact mMix_no_resolve h rfl
   · simpa using (show mMix.SharedAt (Mem.addrBound - 7) 1 fragMix (Mem.addrBound - 8) from
       ⟨rfl, rfl, rfl, rfl, rfl, by simp [Mem.addrBound], by simp [fragMix, ptrSh, Mem.addrBound]⟩)
-  · simp [fragMix, Mem.addrBound]
-  · simp [Mem.intByte, Mem.fragAddr, Mem.ptrAddr, Mem.norm, Mem.choiceOf, Mem.aliveB, mMix, mFrF, oneBlk]
+  · have : Mem.addrBound - 7 - (Mem.addrBound - 8) = 1 := by simp [Mem.addrBound]
+    simp only [Mem.withAddrs, mMix, this]
+    simp [fragMix, Mem.intByte, Mem.fragAddr, Mem.ptrAddr, Mem.norm, Mem.choiceOf, Mem.aliveB, mMix, mFrF, oneBlk]
+
+/-! ### An indeterminate shared byte is filled too (#1294, Codex round 3)
+
+`mFrF`'s shared filler holds `.undef` bytes, which a character read may
+read as any byte (C17 6.2.6.1p4-6; `Mem.ReadOK`). Where no resolution
+exists (the unrelated fragment at `2 ^ 47 - 8`), the completions fill
+them (`Mem.UnresolvedAt`), so a precondition that asks a string there
+holds at some completion: a call out is refused, not undefined, and a
+call that `FltCallOut` exempts (a `long double` result) stays outside the
+domain, not undefined (`ExtPreOK`). The view at a resolution still masks
+such a byte (`Step.callPreUB`, C-SEMANTICS `c17-1312`, #1312). -/
+
+/-- `f` requires a string at address 1. -/
+def strOneSpec : EnvSpec :=
+  { contract := fun g => if g = "f" then { pre := fun _ _ _ V => ∃ s, Libc.BytesAt V 1 s } else Contract.any }
+
+/-- Address 1, the first byte of the shared filler, holds `.undef`: no
+integer value, so the completions fill it (`Mem.UnresolvedAt`, #1294
+round 3). -/
+theorem mFrF_undef_at (f : BlockId → Option Nat) : (mFrF.withAddrs f).UnresolvedAt 1 :=
+  ⟨0, { bigShF with addr := some 1 }, 1,
+    ⟨by simp [mFrF, Mem.withAddrs, bigShF, bigSh], rfl, rfl, rfl, rfl, Nat.le_refl _,
+      by simp [bigShF, bigSh, Mem.addrBound]⟩, by simp [bigShF, bigSh, Mem.intByte]⟩
+
+/-- The completion giving it 0 has an empty string at 1. -/
+theorem undef_str_presome (u₀ : Nat) : ExtPreSome LO strOneSpec log u₀ "f" mFrF [] [] :=
+  ⟨fun _ => none, _, [], _, fun _ => 0, mFrF_shapeAddrs, .nil, rfl, mFrF_closure_done _,
+    by simp only [strOneSpec, ↓reduceIte]; exact ⟨[], fun i h => absurd h (by simp), .inr ⟨mFrF_undef_at _, rfl⟩⟩⟩
+
+/-- **A call whose precondition reads a string at an indeterminate
+shared byte is refused, not undefined, where an unrelated fragment
+cannot be placed** (#1294 round 3): `f()` from `mFrF`, where `f` asks,
+as `puts` does of its argument (`Libc.StrAt`, through `Libc.BytesAt`),
+for a string at 1, whose byte is `.undef`: a character read gives it
+some byte (C17 6.2.6.1p4-6), and the completion giving it 0 meets the
+precondition (an empty string, 7.1.1p1). -/
+theorem undef_str_refused (c : ExprCont) (k : Cont) (a : Act) (ha : a.unit = 0) (stk : List Frame) :
+    CallStep LO strOneSpec log (.op callF intTy [.val (.ptr (.blk 3 0)) []]) c k a stk mFrF none .refused := by
+  refine .placeRefused (sym := "f") (h := 0) (t := voidFty) (knr := false) .here rfl ?_ rfl rfl rfl rfl
+    (mFrF_callOK _ rfl _ ha) rfl ?_ (undef_str_presome log _) (mFrF_no_prep _)
+  · exact noConflict_empty _ (by simp)
+  · exact fun ⟨_, ht, _⟩ => by simp at ht
+
+/-- **... and has no step to `.wrong`**: neither `Step.callPreCompUB`
+(the precondition holds at a completion), nor `Step.callPreUB` (no
+resolution), nor `Step.callUB` (the call has a step), nor any other
+rule, outside an `asm` operand. -/
+theorem undef_str_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+    (k : Cont) (a : Act) (ha : a.unit = 0) (stk : List Frame) :
+    ¬ Step LO strOneSpec log (.expr (.op callF intTy [.val (.ptr (.blk 3 0)) []]) c k a stk mFrF) none .wrong := by
+  have kidv : ∀ {i : Nat} {q : RExpr}, [RExpr.val (.ptr (.blk 3 0)) []][i]? = some q →
+      q = .val (.ptr (.blk 3 0)) [] := fun h => by
+    have := List.mem_of_getElem? h; simp at this; exact this
+  intro h
+  generalize hs : State.expr (.op callF intTy [.val (.ptr (.blk 3 0)) []]) c k a stk mFrF = s at h
+  generalize hw : State.wrong = w at h
+  cases h with
+  | callUB hp _ _ _ _ hno =>
+    cases hs
+    cases hp with
+    | here => exact hno ⟨_, _, undef_str_refused log _ _ _ ha _⟩
+    | kid hi hp' => rename_i i _ _; match i, hi with | 0, hi => cases hi; cases hp'
+  | callPreUB hp hv _ hn hb _ hk _ _ _ _ _ hto _ hcl hrs =>
+    cases hs
+    cases hp with
+    | here =>
+      simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+      obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
+      exact mFrF_no_prep 0 ⟨_, _, _, _, ha ▸ hto, by cases hto; rfl, hcl, hrs⟩
+    | kid hi hp' => rename_i i _ _; match i, hi with | 0, hi => cases hi; cases hp'
+  | callPreCompUB hp hv _ hn hb _ hk _ _ _ _ _ _ hno =>
+    cases hs
+    cases hp with
+    | here =>
+      simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+      obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
+      simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+      obtain ⟨rfl, -⟩ := hn
+      simp [mFrF] at hb
+      subst hb
+      simp only [fBlkE, blk0, BlockKind.function.injEq, true_and] at hk
+      subst hk
+      exact hno (undef_str_presome log _)
+    | kid hi hp' => rename_i i _ _; match i, hi with | 0, hi => cases hi; cases hp'
+  | call _ hcs => subst hw; cases hcs
+  | asmConflictUB | asmUB | asmVolUB | asmPlaceUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | exprUB hp hin _ =>
+    cases hs
+    cases hp with
+    | here => exact absurd hin.2 (by simp [NodeInSlice, callF])
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'; simp [RedInSlice] at hin
+  | exprUBSome hp hu =>
+    cases hs
+    cases hp with
+    | here =>
+      cases hu <;> first | (rename_i hb _ _; cases hb; done) | (simp_all [RedInSlice, NodeInSlice, callF, accessed, bfAccessed, vaAccessed, NullptrRedex])
+    | kid hi hp' =>
+      obtain rfl := kidv hi; cases hp'
+      cases hu <;> first | (rename_i hb _ _; cases hb; done) | (simp_all [RedInSlice, accessed, bfAccessed, vaAccessed, NullptrRedex])
+  | exprConflictUB hx =>
+    cases hs
+    obtain ⟨_, _, _, _, _, hp, hk⟩ := hx
+    cases hp with
+    | here =>
+      obtain ⟨_, _, ki, _, -, hi, -, x, hx', -⟩ := hk.of_unseq
+      obtain rfl := kidv hi
+      cases hx'
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'
+  | volUB hp hvr _ _ =>
+    cases hs
+    cases hp with
+    | here => simp [VolRedex, callF] at hvr
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'; simp [VolRedex] at hvr
+  | atomicUB hp har _ _ _ _ | atomicVolUB hp har _ _ _ _ =>
+    cases hs
+    cases hp with
+    | here => simp [AtomicRedex, AtomicNodeIn, callF] at har
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'; simp [AtomicRedex] at har
+  | atomicUBSome hp hu _ =>
+    cases hs
+    cases hp with
+    | here => cases hu
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'; cases hu
+  | exprAggUB hp _ hn _ _ =>
+    cases hs
+    cases hp with
+    | here => simp [AggNodeIn, callF] at hn
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'
+  | allocaUB _ hp _ _ _ =>
+    cases hs
+    cases hp with
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'
+  | stmtExprUB _ hp _ _ _ =>
+    cases hs
+    cases hp with
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'
+  | _ => first | (cases hs; done) | (cases hw; done)
+
+/-- `long double`. -/
+def ldQ : QualType := .mk (.float .longDouble) {} none
+
+/-- `long double f(void)`. -/
+def ldFty : FunType := .mk ldQ [] false true
+
+/-- `long double f(void);` -/
+def unitLd : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[{ fd "f" .external .none none with type := ldFty }]
+
+def LLd : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitLd] }
+
+/-- `f()`, through `long double (*)(void)`. -/
+def callLd : ExprNode := .call (ex (.var (.global "f"))) #[] ldFty false
+
+/-- The call `f()` is to the environment's `long double f(void)`. -/
+theorem mFrF_callOK_ld (E : EnvSpec) (hE : (E.contract "f").type = none) (u : Nat) (hu : u = 0) :
+    ExtCallOK LLd E mFrF u "f" ldFty [] [] 0 ldFty false := by
+  subst hu
+  refine ⟨⟨by decide, rfl, by decide, ?_, ?_⟩, fun d hd => by simp [mFrF] at hd, Linked.compatBy_none (by decide),
+    fun _ => .nil⟩
+  · intro _ _ h; rw [hE] at h; cases h
+  · intro d hd
+    have : LLd.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := ldFty })] := rfl
+    rw [this] at hd; simp at hd; subst hd; exact Linked.compatBy_none (by decide)
+
+/-- **`ExtPreOK` holds** for `f()` from `mFrF`: no resolution exists, and
+the completion that gives the indeterminate byte at 1 the value 0 has
+an empty string there. -/
+theorem undef_str_preOK (u₀ : Nat) : ExtPreOK LLd strOneSpec log u₀ "f" mFrF [] [] := by
+  refine ⟨fun m₁ m₂ m₃ hx hcl hrs => ?_, fun _ _ => ⟨fun _ => none, _, _, fun _ => 0, mFrF_shapeAddrs, .nil,
+    mFrF_closure_done _, ?_⟩⟩
+  · cases hx
+    obtain rfl := mFrF_closure_eq (fun _ => none) (by simpa using hcl)
+    exact absurd ⟨m₃, by simpa using hrs⟩ mFrF_no_resolve
+  · simp only [strOneSpec, ↓reduceIte]
+    exact ⟨[], fun i h => absurd h (by simp), .inr ⟨mFrF_undef_at _, rfl⟩⟩
+
+/-- So the call is outside the domain (`FltCallOut`: a `long double`
+result). -/
+theorem undef_str_fltCallOut (u₀ : Nat) (hu : u₀ = 0) :
+    FltCallOut LLd strOneSpec log u₀ mFrF #[] ldFty [.val (.ptr (.blk 3 0)) []] :=
+  ⟨.blk 3 0, [], [[]], 3, fBlkE, rfl, noConflict_empty _ (by simp), rfl, rfl, rfl, fun _ h => by simp at h,
+    "f", 0, ldFty, false, rfl, mFrF_callOK_ld _ rfl _ hu, undef_str_preOK log _, .inr rfl⟩
+
+/-- **... and not undefined** (`SemTestsFloat.fltCallOut_no_ub`). -/
+theorem undef_str_ld_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+    (k : Cont) (a : Act) (ha : a.unit = 0) (stk : List Frame) :
+    ¬ Step LLd strOneSpec log (.expr (.op callLd ldQ [.val (.ptr (.blk 3 0)) []]) c k a stk mFrF) none .wrong := by
+  have kidv : ∀ {i : Nat} {q : RExpr}, [RExpr.val (.ptr (.blk 3 0)) []][i]? = some q →
+      q = .val (.ptr (.blk 3 0)) [] := fun h => by
+    have := List.mem_of_getElem? h; simp at this; exact this
+  refine SemTestsFloat.fltCallOut_no_ub LLd strOneSpec log (fun _ _ h => by cases h) hasm
+    (fun r r' e' hp => ?_) (fun n ty kids r' e' hp => ?_) (fun n ty kids r' e' hp hn => ?_)
+    (fun fn args fty gen ty kids r' e' hp => ?_) (fun b args nm fe ty kids r' e' hp => ?_)
+    (fun xs body v ty cat loc r' e' hp => ?_) (fun r r' e' hp => ?_)
+  · cases hp with
+    | here =>
+      refine ⟨fun h => absurd h.2 (by simp [NodeInSlice, callLd]), fun hu => ?_, fun h => by simp [VolRedex, callLd] at h⟩
+      cases hu <;> first | (rename_i hb _ _; cases hb; done) | (simp_all [RedInSlice, NodeInSlice, callLd, accessed, bfAccessed, vaAccessed, NullptrRedex])
+    | kid hi hp' =>
+      obtain rfl := kidv hi; cases hp'
+      refine ⟨fun h => by simp [RedInSlice] at h, fun hu => ?_, fun h => by simp [VolRedex] at h⟩
+      cases hu <;> first | (rename_i hb _ _; cases hb; done) | (simp_all [RedInSlice, accessed, bfAccessed, vaAccessed, NullptrRedex])
+  · rintro ⟨_, _, ki, _, -, hi, -, x, hx', -⟩
+    cases hp with
+    | here => obtain rfl := kidv hi; cases hx'
+    | kid hi' hp' => obtain rfl := kidv hi'; cases hp'
+  · cases hp with
+    | here => simp [AggNodeIn, callLd] at hn
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'
+  · cases hp with
+    | here => exact undef_str_fltCallOut log _ ha
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'
+  · cases hp with
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'
+  · cases hp with
+    | kid hi hp' => obtain rfl := kidv hi; cases hp'
+  · cases hp with
+    | here => exact ⟨fun h => by simp [AtomicRedex, AtomicNodeIn, callLd] at h, fun h => by cases h⟩
+    | kid hi hp' =>
+      obtain rfl := kidv hi; cases hp'
+      exact ⟨fun h => by simp [AtomicRedex] at h, fun h => by cases h⟩
+
+/-- **`main_ret_comp_ub`'s return is not refused** (#1294 round 3):
+`CStep.step` forwards a shaped refusal only where `ExitPreSome` holds,
+and `noExit`'s precondition holds at no completion. -/
+theorem main_ret_comp_not_refused :
+    ¬ CStep SemTests.L2 noExit (.run (.ret (.int 0) .stop SemTests.actA [] mSh) log) none (.run .refused log) := by
+  intro h
+  generalize ht : CState.run .refused log = t at h
+  cases h with
+  | step hs _ _ _ _ hex =>
+    injection ht with h1
+    subst h1
+    obtain ⟨_, _, _, _, _, _, _, _, hpre⟩ := hex _ _ _ _ rfl rfl
+      ⟨fAt Mem.addrBound, _, _, _, mSh_shapeAt _ (Nat.le_refl _), .val (.int rfl),
+        by simpa [Cont.scopes, Mem.freeAll] using mSh_fillAt_closure _⟩
+    simp [noExit] at hpre
+  | mainRetUB => cases ht
+  | mainRetCompUB => cases ht
 
 end VerifiedCC.C.SemTestsCompletion

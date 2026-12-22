@@ -20635,6 +20635,13 @@ MUTATIONS += [
          hunks=[("if LaidOut T cs t ∧ PadAt T cs t xi.2 then none else some xi.1",
                  "if LaidOut T cs t ∧ ¬ PadAt T cs t xi.2 then some xi.1 else none")],
          test=(REVEAL_TESTS, "argFragsAt_noLayout")),
+    dict(id="c2c-unresolved-undef",
+         what="Mem.UnresolvedAt: only pointer fragments are filled by the completions, not indeterminate (.undef) bytes",
+         file=C_MEM,
+         hunks=[("  ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = none",
+                 "  ∃ b blk base, m.SharedAt a b blk base ∧ (∃ p i, blk.contents (a - base) = .frag p i) ∧\n"
+                 "    intByte m (blk.contents (a - base)) = none")],
+         test=(C_TESTS_COMPLETION, "mFrF_undef_at")),
     dict(id="c2c-retout-refused-share",
          what="Step.retOutRefused: a return is refused without the sharing of its placement-free shape "
               "(the conversion kept)",
