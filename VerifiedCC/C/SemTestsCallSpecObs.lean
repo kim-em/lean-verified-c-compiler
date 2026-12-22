@@ -88,17 +88,17 @@ theorem flag_write_eq {A : Nat → Prop} {m₁} (h : flagMemR.EnvOps A opsF m₁
     · cases ha; simp [hBlk, blk0] at hlt
     · cases ha; rfl
 
-/-- Every block of `flagSetR` is alive, so its shared bytes need no
-resolution at the return (`Mem.SharedResolved`). -/
+/-- Every block of `flagSetR` has its address, so its shared bytes need
+no resolution at the return (`Mem.SharedResolved`). -/
 theorem flagSetR_resolved : flagSetR.SharedResolved := by
-  intro _ _ b _ _ blk _ hb hal
+  intro _ _ b _ _ blk _ hb
   by_cases h1 : b = 1
-  · subst h1; simp [flagSetR, Mem.update] at hb; subst hb; simp [Mem.setBytes, flagBlk, blk0] at hal
+  · subst h1; simp [flagSetR, Mem.update] at hb; subst hb; simp [Mem.setBytes, flagBlk, blk0]
   · have hb' : (hMem2 flagBlk).blocks b = some blk := by
       simpa [flagSetR, flagMemR, Mem.update, Mem.recordRet, h1] using hb
     rcases hMem2_block hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · simp [hBlk, blk0] at hal
-    · simp [flagBlk, blk0] at hal
+    · simp [hBlk, blk0]
+    · simp [flagBlk, blk0]
 
 /-- **A specification of the entry, memory and trace holds of `h`**
 (`CallInTotal.ret`: the entry's trace, operations and memory before

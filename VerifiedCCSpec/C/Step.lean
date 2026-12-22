@@ -392,7 +392,7 @@ inductive State where
   observable as `Beh.trap`. -/
   | trapped
   /-- The units refused to go on at a handover to the environment: the
-  shared bytes' dead fragments cannot all be resolved (`Mem.RevealShared`,
+  shared bytes' fragments cannot all be resolved (`Mem.RevealShared`,
   `Step.retOutRefused`, `CallStep.placeRefused`; issue #309). A resource
   limit, not undefined behaviour: the open and closed semantics classify
   it as a fault (`LTS.fault`), which `Safe` does not count and which
@@ -909,7 +909,7 @@ exposed (`argFrags`, as `ToAbi.agg` exposes them; here also those in
 padding) and the arguments' blocks are shared, at every outcome that
 exposure and sharing may choose (`ExposeFrags`, `ExposeClosure`), as
 `Step.callPreUB` makes the call undefined at each placement at which it
-fails. The shared bytes' dead fragments are resolved first
+fails. The shared bytes' fragments are resolved first
 (`Mem.RevealShared`) and the arguments, of the types `ts`, presented by
 `Mem.argViewsAt`, as `CallStep.external` presents them. -/
 def ExtPreOK (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
@@ -1199,7 +1199,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   everything reachable from them is shared (`ExposeClosure`, from `m₁`
   to `m₂`); the precondition of its contract, given the trace so far,
   the arguments and the shared view of `m₂`, the memory after that
-  sharing and after the shared bytes' dead fragments are resolved
+  sharing and after the shared bytes' fragments are resolved
   (`Mem.RevealShared`, from `m₂` to `m₃`, the memory the call continues
   from; where none can be, `CallStep.placeRefused`), with the arguments as
   `Mem.argViewsAt` presents them (`Mem.sharedView`, without that record), holds
@@ -1224,8 +1224,9 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
         (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView)
   /-- The placement refusal of `CallStep.external` (issue #309;
   docs/C-SEMANTICS.md, *Restrictions*, 1): after the arguments are
-  converted and shared, the shared bytes' dead fragments cannot all be
-  resolved (`Mem.RevealShared`: no address `Mem.DeadAddr` allows). A
+  converted and shared, the shared bytes' fragments cannot all be
+  resolved (`Mem.RevealShared`: no address `Mem.DeadAddr` allows for a
+  dead pointee, or `Mem.ValidAddr` for a live one, #1132). A
   resource limit, not undefined behaviour of C17: a silent step to
   `State.refused`, a fault. Otherwise as `CallStep.external`, without the
   precondition. A call step, so that `Step.callUB` does not apply. -/
@@ -2216,17 +2217,17 @@ inductive Step : State → Option Event → State → Prop
   the innermost pending frame's history receives the event with its snapshot
   restricted to them (`Snapshot.restrict`), as the contracts see the
   trace (`Mem.histView`); the trace keeps the full snapshot. The
-  snapshot is taken after the shared bytes' dead fragments are resolved
+  snapshot is taken after the shared bytes' fragments are resolved
   (`Mem.RevealShared`, from `m₃` to `m₄`, the memory the environment
-  then has; where no resolution of all the shared dead fragments
+  then has; where no resolution of all the shared fragments
   exists, `Step.retOutRefused`). -/
   | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
       m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
   /-- The placement refusal of `Step.retOut` (issue #309;
-  docs/C-SEMANTICS.md, *Restrictions*, 1): the shared bytes' dead
-  fragments cannot all be resolved (`Mem.RevealShared`). A resource
+  docs/C-SEMANTICS.md, *Restrictions*, 1): the shared bytes' fragments
+  cannot all be resolved (`Mem.RevealShared`). A resource
   limit, not undefined behaviour of C17: a silent step to
   `State.refused`, a fault. -/
   | retOutRefused {v k a stk m m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →
@@ -2254,9 +2255,9 @@ inductive Step : State → Option Event → State → Prop
   `retOut`, whose event this is. Sketch; the premises are normative. For
   the snapshot of a stored pointer fragment whose pointee has died, see
   docs/C-SEMANTICS.md, `c17-143` and `c17-144`; as for `retOut`, the
-  snapshot is taken after the shared bytes' dead fragments are resolved
+  snapshot is taken after the shared bytes' fragments are resolved
   (`Mem.RevealShared`, from `m₃` to `m₄`; where no resolution of all
-  the shared dead fragments exists, `Step.retOutMemRefused`). -/
+  the shared fragments exists, `Step.retOutMemRefused`). -/
   | retOutMem {v k a stk m p bs bs' n al b off m₁ m₁' m₂ r m₃ m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →

@@ -102,7 +102,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsR2
 /-- A memory whose blocks all have addresses has its shared bytes' dead
 fragments resolved. -/
 private theorem sharedResolved_of_placed {m : Mem} (h : m.AllPlaced) : m.SharedResolved :=
-  fun _ _ b _ _ blk _ hb _ => h b blk hb
+  fun _ _ b _ _ blk _ hb => h b blk hb
 
 /-- Revealing a dead block's address changes only that block's address. -/
 private theorem revealDead_cases {m m' : Mem} {q : Ptr} (h : Mem.RevealDead m q m') :
@@ -110,15 +110,6 @@ private theorem revealDead_cases {m m' : Mem} {q : Ptr} (h : Mem.RevealDead m q 
   cases h with
   | fresh hb hal _ _ => exact .inr ⟨_, _, _, hb, hal, rfl⟩
   | _ => exact .inl rfl
-
-/-- Giving a dead block an address keeps every live block. -/
-private theorem update_addr_live {m : Mem} {b : BlockId} {blk : Block} {a : Nat} (hb : m.blocks b = some blk)
-    (hal : blk.alive = false) {b' : BlockId} {blk' : Block}
-    (h : (m.update b { blk with addr := some a }).blocks b' = some blk') (hal' : blk'.alive = true) :
-    m.blocks b' = some blk' := by
-  by_cases e : b' = b
-  · subst e; simp [Mem.update] at h; subst h; simp [hal] at hal'
-  · simpa [Mem.update, e] using h
 
 /-- Giving a block an address keeps `norm`. -/
 private theorem update_addr_norm {m : Mem} {b : BlockId} {blk : Block} {a : Nat} (hb : m.blocks b = some blk)
@@ -135,28 +126,43 @@ private theorem update_addr_norm {m : Mem} {b : BlockId} {blk : Block} {a : Nat}
   | amb b₁ b₂ i => simp only [Mem.norm, hA, hS]; rfl
   | _ => rfl
 
-/-- Giving a dead block an address keeps the baseline invariant. -/
+/-- Giving a block an address keeps the baseline invariant: reachability
+reads no address. -/
 private theorem envClosed_update_addr {m : Mem} {b : BlockId} {blk : Block} {a : Nat} (hb : m.blocks b = some blk)
-    (hal : blk.alive = false) (hi : m.EnvClosed) : (m.update b { blk with addr := some a }).EnvClosed := by
-  intro b₀ blk₀ hr hb₀
-  obtain ⟨⟨blk₁, hb₁, ha₁⟩, hr'⟩ := hr
-  rw [hb₀] at hb₁; cases hb₁
-  have hb₀' := update_addr_live hb hal hb₀ ha₁
-  refine hi b₀ blk₀ ⟨⟨blk₀, hb₀', ha₁⟩, ?_⟩ hb₀'
-  rcases hr' with ⟨blk₂, hb₂, he⟩ | ⟨v, hv, _⟩ | ⟨b', blk', i, hb', hal', hsh, hsz, p, hw, hp⟩
-  · rw [hb₀] at hb₂; cases hb₂; exact .inl ⟨_, hb₀', he⟩
+    (hi : m.EnvClosed) : (m.update b { blk with addr := some a }).EnvClosed := by
+  have hB : ∀ b' x, (m.update b { blk with addr := some a }).blocks b' = some x →
+      ∃ y, m.blocks b' = some y ∧ x = { y with addr := x.addr } := by
+    intro b' x hx
+    by_cases e : b' = b
+    · subst e; simp [Mem.update] at hx; subst hx; exact ⟨blk, hb, rfl⟩
+    · simp only [Mem.update, if_neg e] at hx; exact ⟨x, hx, rfl⟩
+  intro b₀ blk₀ hR hb₀
+  obtain ⟨y, hy, hye⟩ := hB b₀ blk₀ hb₀
+  obtain ⟨⟨x, hx, hxa⟩, hr⟩ := hR
+  rw [hb₀] at hx; cases hx
+  have hsh : blk₀.shared = y.shared := by rw [hye]
+  rw [hsh]
+  refine hi b₀ y ⟨⟨y, hy, by rw [← hxa, hye]⟩, ?_⟩ hy
+  rcases hr with ⟨z, hz, hze⟩ | ⟨v, hv, _⟩ | ⟨b', blk', i, hb', ha', hs', hw, p, hp, hpb⟩
+  · rw [hb₀] at hz; cases hz; exact .inl ⟨y, hy, by rw [← hze, hye]⟩
   · simp at hv
-  · exact .inr (.inr ⟨b', blk', i, update_addr_live hb hal hb' hal', hal', hsh, hsz, p, hw,
-      by rwa [update_addr_norm hb] at hp⟩)
+  · obtain ⟨y', hy', hye'⟩ := hB b' blk' hb'
+    refine .inr (.inr ⟨b', y', i, hy', by rw [← ha', hye'], by rw [← hs', hye'], by rw [hye'] at hw; exact hw,
+      p, ?_, by rwa [update_addr_norm hb] at hpb⟩)
+    rw [hye'] at hp; exact hp
 
-/-- Resolving the shared dead fragments keeps the baseline invariant. -/
+/-- Resolving the shared fragments keeps the baseline invariant. -/
 private theorem envClosed_revealShared {m m' : Mem} (h : m.RevealShared m') (hi : m.EnvClosed) : m'.EnvClosed := by
   induction h with
   | done => exact hi
   | step _ hd _ ih =>
-    rcases revealDead_cases hd with rfl | ⟨b, blk, a, hb, hal, rfl⟩
+    rcases revealDead_cases hd with rfl | ⟨b, blk, a, hb, -, rfl⟩
     · exact ih hi
-    · exact ih (envClosed_update_addr hb hal hi)
+    · exact ih (envClosed_update_addr hb hi)
+  | live _ _ hv _ ih =>
+    cases hv with
+    | known => exact ih hi
+    | fresh hb _ _ _ => exact ih (envClosed_update_addr hb hi)
 
 /-! ### The invocation's extent -/
 
@@ -1172,8 +1178,8 @@ def FlagZero (m : Mem) : Prop := ∃ blk, m.blocks 1 = some blk ∧ blk.contents
 theorem flagMem_closed : Mem.EnvClosed (hMem2 flagBlk) := fun b blk _ hb => by
   rcases hMem2_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
-/-- Resolving the shared dead fragments keeps `FlagZero`: it changes
-only dead blocks' addresses. -/
+/-- Resolving the shared fragments keeps `FlagZero`: it changes only
+blocks' addresses. -/
 private theorem flagZero_revealShared {m m' : Mem} (h : m.RevealShared m') (hf : FlagZero m) : FlagZero m' := by
   induction h with
   | done => exact hf
@@ -1181,6 +1187,15 @@ private theorem flagZero_revealShared {m m' : Mem} (h : m.RevealShared m') (hf :
     rcases revealDead_cases hd with rfl | ⟨b, blk, a, hb, -, rfl⟩
     · exact ih hf
     · apply ih
+      obtain ⟨blk₁, hb₁, hc⟩ := hf
+      by_cases e : (1 : BlockId) = b
+      · subst e; rw [hb] at hb₁; cases hb₁; exact ⟨{ blk with addr := some a }, by simp [Mem.update], hc⟩
+      · exact ⟨blk₁, by simp [Mem.update, e, hb₁], hc⟩
+  | @live _ _ _ _ b _ _ a _ _ hv _ ih =>
+    cases hv with
+    | known => exact ih hf
+    | @fresh blk _ hb _ _ _ =>
+      apply ih
       obtain ⟨blk₁, hb₁, hc⟩ := hf
       by_cases e : (1 : BlockId) = b
       · subst e; rw [hb] at hb₁; cases hb₁; exact ⟨{ blk with addr := some a }, by simp [Mem.update], hc⟩

@@ -236,10 +236,52 @@ theorem envClosed_revealDead {m m' : Mem} {p : Ptr} (hr : Mem.RevealDead m p m')
       simp [Mem.update] at hb; subst hb; simp [hal] at ha
   | _ => exact h
 
+/-- Giving a block an address keeps `EnvClosed`: reachability reads no
+address. -/
+theorem envClosed_update_addr {m : Mem} {b : BlockId} {blk : Block} {a : Nat} (hb : m.blocks b = some blk)
+    (h : m.EnvClosed) : (m.update b { blk with addr := some a }).EnvClosed := by
+  let m' := m.update b { blk with addr := some a }
+  -- Each block of `m'` is `m`'s but for its address.
+  have hB : ∀ b' x, m'.blocks b' = some x → ∃ y, m.blocks b' = some y ∧ x = { y with addr := x.addr } := by
+    intro b' x hx
+    by_cases e : b' = b
+    · subst e; simp [m', Mem.update] at hx; subst hx; exact ⟨blk, hb, rfl⟩
+    · simp only [m', Mem.update, if_neg e] at hx; exact ⟨x, hx, rfl⟩
+  have hA : ∀ b', m'.aliveB b' = m.aliveB b' := by
+    intro b'; by_cases e : b' = b
+    · subst e; simp [m', Mem.update, Mem.aliveB, hb]
+    · simp [m', Mem.update, Mem.aliveB, e]
+  have hS : ∀ b', m'.blockSize b' = m.blockSize b' := by
+    intro b'; by_cases e : b' = b
+    · subst e; simp [m', Mem.update, Mem.blockSize, hb]
+    · simp [m', Mem.update, Mem.blockSize, e]
+  have hN : ∀ p, m'.norm p = m.norm p := by
+    intro p; cases p with
+    | amb b₁ b₂ i => simp only [Mem.norm, hA, hS]; rfl
+    | _ => rfl
+  intro b₀ blk₀ hR hb₀
+  obtain ⟨y, hy, hye⟩ := hB b₀ blk₀ hb₀
+  obtain ⟨⟨x, hx, hxa⟩, hr⟩ := hR
+  rw [hb₀] at hx; cases hx
+  have hsh : blk₀.shared = y.shared := by rw [hye]
+  rw [hsh]
+  refine h b₀ y ⟨⟨y, hy, by rw [← hxa, hye]⟩, ?_⟩ hy
+  rcases hr with ⟨z, hz, hze⟩ | ⟨v, hv, _⟩ | ⟨b', blk', i, hb', ha', hs', hi, p, hp, hpb⟩
+  · rw [hb₀] at hz; cases hz; exact .inl ⟨y, hy, by rw [← hze, hye]⟩
+  · simp at hv
+  · obtain ⟨y', hy', hye'⟩ := hB b' blk' hb'
+    refine .inr (.inr ⟨b', y', i, hy', by rw [← ha', hye'], by rw [← hs', hye'], by rw [hye'] at hi; exact hi,
+      p, ?_, by rwa [hN] at hpb⟩)
+    rw [hye'] at hp; exact hp
+
 theorem envClosed_revealShared {m m' : Mem} (hr : Mem.RevealShared m m') (h : m.EnvClosed) : m'.EnvClosed := by
   induction hr with
   | done => exact h
   | step _ hd _ ih => exact ih (envClosed_revealDead hd h)
+  | live _ _ hv _ ih =>
+    cases hv with
+    | known => exact ih h
+    | fresh hb _ _ _ => exact ih (envClosed_update_addr hb h)
 
 /-- The environment's operations keep `EnvClosed`. -/
 theorem envClosed_envOps {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : Mem.EnvOps A m ops m') :

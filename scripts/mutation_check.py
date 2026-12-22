@@ -20728,8 +20728,8 @@ MUTATIONS += [
          what="Mem.SharedResolved: only live pointees need an address, so a shared fragment of a dead block "
               "with none counts as resolved",
          file=C_MEM,
-         hunks=[("    blk.alive = false → blk.addr.isSome = true",
-                 "    blk.alive = true → blk.addr.isSome = true")],
+         hunks=[("m.blocks b = some blk →\n    blk.addr.isSome = true",
+                 "m.blocks b = some blk →\n    blk.alive = true → blk.addr.isSome = true")],
          test=("VerifiedCC/C/RevealSharedFacts.lean", "RevealShared.eq_of_resolved")),
 ]
 

@@ -238,7 +238,7 @@ theorem huge_no_reveal {m : Mem} (hm : LikeR m hugeH) : ¬ ∃ m', m.RevealShare
   rintro ⟨m', h⟩
   cases h with
   | done hres =>
-    have := hres _ (likeR_sharedFrag_mk hm) 3 0 .whole hugeH rfl hm.b3 rfl
+    have := hres _ (likeR_sharedFrag_mk hm) 3 0 .whole hugeH rfl hm.b3
     simp [hugeH] at this
   | step hf hd _ =>
     obtain rfl := likeR_sharedFrag hm rfl hf
@@ -254,11 +254,17 @@ theorem huge_no_reveal {m : Mem} (hm : LikeR m hugeH) : ¬ ∃ m', m.RevealShare
       have := hc.2.1 3 0 hugeH sBlk (by decide) hm.b3 hm.b0 trivial (by simp [Mem.lifetimesOverlap, sBlk, hugeH])
       simp [hugeH, sBlk, Mem.addrBound] at hal hle this
       omega
+  | live hf hq hv _ =>
+    obtain rfl := likeR_sharedFrag hm rfl hf
+    cases hq
+    cases hv with
+    | known hb hal => rw [hm.b3] at hb; cases hb; simp [hugeH] at hal
+    | fresh hb hal => rw [hm.b3] at hb; cases hb; simp [hugeH] at hal
 
 /-- Such a memory with block 3 placed is resolved. -/
 theorem likeR_resolved {m : Mem} {d : Block} (hm : LikeR m d) (hd : d.alive = false) (ha : d.addr.isSome = true) :
     m.SharedResolved := by
-  intro p hp b off _ blk hn hb _
+  intro p hp b off _ blk hn hb
   obtain rfl := likeR_sharedFrag hm hd hp
   cases hn
   rw [hm.b3] at hb; cases hb; exact ha
@@ -269,7 +275,7 @@ theorem small_reveal_every {m m₄ : Mem} (hm : LikeR m smallH) (h : m.RevealSha
     ∃ a, m.DeadAddr 3 smallH a ∧ m₄ = m.update 3 { smallH with addr := some a } := by
   cases h with
   | done hr =>
-    have := hr _ (likeR_sharedFrag_mk hm) 3 0 .whole smallH rfl hm.b3 rfl
+    have := hr _ (likeR_sharedFrag_mk hm) 3 0 .whole smallH rfl hm.b3
     simp [smallH, hugeH] at this
   | step hf hd hr =>
     obtain rfl := likeR_sharedFrag hm rfl hf
@@ -281,6 +287,12 @@ theorem small_reveal_every {m m₄ : Mem} (hm : LikeR m smallH) (h : m.RevealSha
     | fresh hb _ _ hv =>
       rw [hm.b3] at hb; cases hb
       exact ⟨_, hv, hr.eq_of_resolved (likeR_resolved (likeR_update3 hm) rfl rfl)⟩
+  | live hf hq hv _ =>
+    obtain rfl := likeR_sharedFrag hm rfl hf
+    cases hq
+    cases hv with
+    | known hb hal => rw [hm.b3] at hb; cases hb; simp [smallH, hugeH] at hal
+    | fresh hb hal => rw [hm.b3] at hb; cases hb; simp [smallH, hugeH] at hal
 
 /-- In such a memory with `small` placed at `a`, every snapshot gives
 `saved` the low byte of `a`. -/

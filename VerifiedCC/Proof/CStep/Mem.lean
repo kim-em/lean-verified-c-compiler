@@ -447,6 +447,7 @@ theorem revealShared_pres {m m' : Mem} (h : RevealShared m m') : Pres m m' := by
   induction h with
   | done => exact Pres.refl _
   | step _ hr _ ih => exact (revealDead_pres hr).trans ih
+  | live _ _ hv _ ih => exact (reveal_pres hv).trans ih
 
 theorem exposeFrags_pres {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : Pres m m' := by
   induction h with

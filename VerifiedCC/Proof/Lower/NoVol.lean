@@ -155,6 +155,7 @@ theorem noVolMem_revealShared {m m' : Mem} (h : RevealShared m m') (hp : NoVolMe
   induction h with
   | done => exact hp
   | step _ hd _ ih => exact ih (noVolMem_revealDead hd hp)
+  | live _ _ hr _ ih => exact ih (noVolMem_reveal hr hp)
 
 theorem noVolMem_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : NoVolMem m) : NoVolMem m' := by
   obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h

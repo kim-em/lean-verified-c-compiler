@@ -125,6 +125,7 @@ theorem Mem.RevealShared.va {m m' : Mem} (h : RevealShared m m') : m'.vaSlots = 
   induction h with
   | done => rfl
   | step _ h₁ _ ih => rw [ih, h₁.va]
+  | live _ _ h₁ _ ih => rw [ih, h₁.va]
 theorem VaPtrField.va {m m' : Mem} {bs q} (h : VaPtrField m bs m' q) : m'.vaSlots = m.vaSlots := by
   cases h with
   | dec h₁ => exact h₁.va

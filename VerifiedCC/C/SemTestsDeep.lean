@@ -1136,7 +1136,7 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
       · show Mem.Consistent mCh plBad; ch_cases
   have hr8 := ch_toAbi 8 (hv 8 (.inl rfl))
   -- The closure after `x` went to 8: share `x`, then `y` at 16.
-  -- Its result's one shared fragment points to the live `y`: nothing to resolve.
+  -- Its result's one shared fragment points to `y`, which has its address 16.
   have hcl : ∃ m₃, (chExposed 8).ExposeClosure [vCh] m₃ ∧ m₃.SharedResolved := by
     refine ⟨_, .step (.mk (b := 2) ⟨⟨_, rfl, rfl⟩, .inr (.inl ⟨vCh, List.mem_singleton_self _, .inl ⟨0, _, rfl⟩⟩)⟩ rfl rfl
       (.mk (.known rfl rfl rfl) rfl)) (.step (.mk (b := 3) (blk := chY) ?_ rfl rfl
@@ -1153,13 +1153,13 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
         | rfl
         | (obtain ⟨blk', hb', hal⟩ := hrb.1
            simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chZ] at hal)
-    · rintro p ⟨a, b, blk, base, i, ⟨hb, hal, -⟩, hc⟩ b' off _ blk' hn hb' hd
+    · rintro p ⟨a, b, blk, base, i, ⟨hb, hal, -⟩, hc⟩ b' off _ blk' hn hb'
       rcases b with _ | _ | _ | _ | _ | b <;> simp [chExposed, Mem.update, mCh] at hb <;> subst hb <;>
         simp [chL, chH, chX, chY, chZ] at hc hal
       obtain ⟨rfl, -⟩ := hc
       dsimp only [Mem.norm] at hn
       cases hn
-      simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chY] at hd
+      simp [chExposed, Mem.update, mCh] at hb'; subst hb'; rfl
   have hw : VerifiedCC.C.MInv mCh :=
     ⟨fun b hb => by
       rcases b with _ | _ | _ | _ | _ | b
