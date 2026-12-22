@@ -340,7 +340,7 @@ theorem defIncomingFlAt {fl : Bool} {ps : List Program} {R : Nat → List String
 definition of a unit that lowers are the declared ones up to typedef
 names and qualifiers (`Slice.checkFunction`'s passing check):
 `Progress.UnitsAt.incomingTy`. -/
-theorem defIncomingTyAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
+theorem defIncomingTyAt {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl R ps us)
     {P : Program} (hP : P ∈ ps) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {body : FunctionBody}
     (hb : d.body = some body) : ∀ p ∈ body.params.toList, p.incoming.ty.erase = p.var.type.ty.erase := by
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP

@@ -560,8 +560,8 @@ theorem autoNoVol_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InS
 
 open VolFree in
 /-- So for every unit that lowers. -/
-theorem autoNoVol_of_lower {fl : Bool} {ps : List Program} {us : List Lc.Unit}
-    (hl : ps.mapM (lowerAt fl) = .ok us) : ∀ P ∈ ps, Progress.AutoNoVol Target.x86_64_linux P := by
+theorem autoNoVol_of_lower {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
+    (hl : LowersAt fl R ps us) : ∀ P ∈ ps, Progress.AutoNoVol Target.x86_64_linux P := by
   intro P hP
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
   exact autoNoVol_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
