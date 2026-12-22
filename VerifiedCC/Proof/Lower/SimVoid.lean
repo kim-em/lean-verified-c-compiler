@@ -160,6 +160,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {vo : Bool} :
   | _, _, _, _, _, _, .condVoid .., _, _ => rfl
   | _, _, _, _, _, _, .callVoid .., _, _ => rfl
   | _, _, _, _, _, _, .unreachable, _, _ => rfl
+  | _, _, _, _, _, _, .vaStart _, _, _ | _, _, _, _, _, _, .vaEnd _, _, _ => rfl
   | _, _, _, _, _, _, .trap, _, _ => rfl
   | _, _, _, _, _, _, .assignAgg .., _, _ => rfl
   | _, _, _, _, _, _, .assign .., ht, hv => by
