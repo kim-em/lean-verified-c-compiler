@@ -1902,11 +1902,12 @@ the ordinary controls. -/
 #guard typedFlags "void f(volatile int *p) { *p = *p + 256; }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "void f(int *p) { *p += 256; (*p)++; --*p; (*p)--; }" = some [true, true, true, true, true, true, true, true]
 #guard typedFlags "_Bool f(volatile _Bool *p) { *p = 1; return *p; }" = some [false, true, false, false, false, true, false, false]
--- A refusal of `_Bool` reads a `volatile _Bool` as `_Bool` at `vol :=
--- true` (`qIsBool` at `sliceAt? vol`): its compound assignment, `++` and
--- `--` (`node'`), and a `volatile _Bool` parameter (`func`), against
--- the `volatile int` controls above and here; its floating compound
--- assignment is refused as any volatile one is (below).
+-- A `volatile _Bool`'s compound assignment, `++` and `--` are refused,
+-- as every volatile read-modify-write is (above), and `qIsBool` (at
+-- `sliceAt? vol`) refuses them besides; a `volatile _Bool` parameter is
+-- refused by `qIsBool` alone (`func`), against the `volatile int`
+-- parameter control here; its floating compound assignment is refused as
+-- any volatile one is (below).
 #guard typedFlags "void f(volatile _Bool *p) { *p += 256; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "void f(volatile _Bool *p) { (*p)++; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "void f(volatile _Bool *p) { --*p; }" = some [false, false, false, false, false, false, false, false]
@@ -1926,6 +1927,12 @@ the ordinary controls. -/
 -- In `float` too (C17 6.3.1.8p1), against the ordinary control.
 #guard typedFlags "int main(void) { static volatile int x = 0; x += 1.0f; return 0; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int main(void) { static int x = 0; x += 1.0f; return 0; }" = some [false, false, false, false, true, true, true, true]
+-- A volatile floating `++` and `--` (`nodeF`'s `incDec`: `isFlt l` at
+-- the strict view; `Red.fincDec` is nonvolatile), against the ordinary
+-- `double` control, typed with the floats slice.
+#guard typedFlags "int main(void) { static volatile double d = 0; d++; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int main(void) { static volatile double d = 0; --d; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int main(void) { static double d = 0; d++; --d; return 0; }" = some [false, false, false, false, true, true, true, true]
 #guard typedFlags "void f(int *p, double d) { *p += d; }" = some [false, false, false, false, true, true, true, true]
 #guard typedFlags "double f(volatile int *p, double d) { return *p + d; }" = some [false, false, false, false, false, true, false, false]
 #guard typedFlags "int f(volatile _Bool b) { return b; }" = some [false, false, false, false, false, false, false, false]
@@ -1945,9 +1952,10 @@ def castBoolTy (src : String) : Option Ast.QualType :=
 #guard castBoolTy "" = none
 -- A volatile pointer object, compound-assigned, incremented or
 -- decremented (`ptrCompoundAssign`, `ptrIncDec`); a direct volatile
--- object and a volatile array element, updated (C17 6.5.16.2p3,
--- 6.5.2.4p2, 6.5.3.1p2): each refused at every flag. The controls: the
--- same objects read and stored, typed at `vol := true`; a non-volatile
+-- object and a volatile array element, updated (C17 6.5.16.2p3, prefix
+-- 6.5.3.1p2-3, postfix 6.5.2.4p2-3): each refused at every flag. The
+-- controls: the same objects read and stored directly (`p = p + 1`,
+-- `x = x | 2`, `a[1] = a[1] + 1`), typed at `vol := true`; a non-volatile
 -- pointer to a volatile object, incremented (its lvalue is not volatile),
 -- typed at `vol := true`; the ordinary object, typed at every flag. In a
 -- VLA bound the volatile `++` is refused, and the ordinary one is typed
@@ -1988,10 +1996,10 @@ def castBoolTy (src : String) : Option Ast.QualType :=
 #guard typedFlags "int f(void) { static int x = 1; ({ if (1) ++x; }); return 0; }" = some [true, true, true, true, true, true, true, true]
 -- A volatile read as a call's argument (`argList`), and a call whose
 -- signature has pointers to volatile (C17 6.3.2.1p2, 6.5.2.2p2, p5,
--- p7); volatile reads and stores in a `for` condition, step and body, a
--- `do` body and condition, a `switch` condition and labelled body, an `if`
--- condition and both arms, and a `while` condition and body; a `--` in a
--- `for` step is refused, at every flag.
+-- p7); volatile reads in a `for`, `do`, `while` and `if` condition and
+-- in a `switch` condition and labelled body, and volatile stores in a
+-- `for` step, a `do` and a `while` body and both arms of an `if`; a `--`
+-- in a `for` step is refused, at every flag.
 #guard typedFlags "int g(int); int f(void) { static volatile int v = 1; return g(v); }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "volatile int *g(volatile int *); volatile int *f(volatile int *p) { return g(p); }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "int f(void) { static volatile int v = 2; for (; v; v = v - 1) { do { v = v - 1; } while (v); } return 0; }" = some [false, true, false, false, false, true, false, false]
@@ -2044,8 +2052,9 @@ def volAdd (k : IntKind) : Ast.Expr :=
 /-- **A volatile compound assignment is refused at every `vol`** (the
 first flip's completeness limit, `Typed.node'`'s `!l.ty.quals.volatile`):
 `*p += 256` on a `volatile int` or a `volatile _Bool`, at `vol := true`
-and at `vol := false`; the `volatile int` read `*p` is typed at `vol :=
-true`, the control. -/
+and at `vol := false`; the `volatile int` designator `*p` is typed as an
+lvalue at `vol := true`, the control (its read is `return *p`'s
+`typedFlags` guard). -/
 theorem typed_vol_compound_refused :
     Frontend.Typed.expr (ctxVol .int) (volAdd .int) false false true = false ∧
       Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) false false true = false ∧

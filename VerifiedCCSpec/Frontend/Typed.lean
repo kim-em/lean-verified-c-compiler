@@ -1246,9 +1246,11 @@ typing facts are `Slice.QualType.sliceV?`'s, which admit `volatile`
 (`sliceAt? vol`): a volatile lvalue of an integer or pointer type is
 typed, read and stored, and a refusal of `_Bool` (`qIsBool`) refuses a
 `volatile _Bool` too. A volatile lvalue is not read-modify-written (a
-compound assignment, `++` or `--`, C17 6.5.16.2p3, 6.5.2.4p2), at any
-`vol`: a completeness limit, lifted with the lowering's simulation of
-`C.VolRMW`. The floating types, the
+compound assignment, C17 6.5.16.2p3, or a prefix or postfix `++` or
+`--`, 6.5.3.1p2-3, 6.5.2.4p2-3), at any `vol`: a completeness limit of
+the first flip of `vol` (c-2c), which stays through iii-3 (the
+lowering's simulation of `C.VolRMW`) and is lifted by a second flip
+after it. The floating types, the
 variably modified views, `memcpy`'s pointers, the overflow builtins'
 targets, structure and union assignment, and the left operand of a
 compound assignment computed in a floating type (`x += 1.0` on a

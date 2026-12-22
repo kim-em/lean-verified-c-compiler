@@ -984,8 +984,9 @@ theorem isPointerTy_of_elemSize {T : Target} {P : Program} {t : CType} {sz : Nat
     (h : ptrElemSize T P t = some sz) : isPointerTy t = true := by
   cases t <;> simp_all [ptrElemSize, isPointerTy]
 
-/-- A slice type is not volatile: the read-modify-write arms' last
-conjunct (`Typed.node'`). -/
+/-- A type the strict `Slice.QualType.slice?` recognises is not volatile
+(`sliceQuals`; `sliceV?` admits a volatile one): the read-modify-write
+arms' last conjunct (`Typed.node'`). -/
 theorem nonvol_of_slice {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
     (!q.quals.volatile) = true := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
