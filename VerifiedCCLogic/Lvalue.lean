@@ -79,12 +79,12 @@ theorem memberPtr_blk {c : CompositeId} {i : Nat} {b : BlockId} {off : Nat} {mb 
     {blk : Block} (hmb : memberOf (X.L.comps X.act.unit) c i = some mb)
     (hsz : compSize (X.L.comps X.act.unit) c = some sz) (hle : mb.offset ≤ sz) (hblk : m.blocks b = some blk)
     (hal : blk.alive = true) (hobj : blk.isObject = true) (hin : off + sz ≤ blk.size) :
-    memberPtr X m c i (.blk b off) = some (.blk b (off + mb.offset)) := by
+    memberPtr X m c i (.blk b off .whole) = some (.blk b (off + mb.offset) .whole) := by
   simp [memberPtr, hmb, hsz, hle, addPtr_of_le hblk hal hobj hin]
 
 /-- The location of a variable: its block, at offset 0. -/
 theorem locVal_var {r : VarRef} {t : QualType} {l : SrcPos} {b : BlockId} (hb : refBlock X r = some b) :
-    locVal X m (.mk (.var r) t .lvalue l) = some (.blk b 0) := by
+    locVal X m (.mk (.var r) t .lvalue l) = some (.blk b 0 .whole) := by
   simp [locVal, hb]
 
 /-- The designator `*p` computes: the value of `p` (`Red.deref`), which
@@ -109,7 +109,7 @@ after a pointer was stored into an overlapping union member, C17
 theorem pureVal_memberInt {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool} {rp}
     {ty : QualType} {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat}
     (ht : intTy t = true) (hv : volFree X (.mk (.member e c i) t .lvalue l) = true)
-    (hl : locVal X m (.mk (.member e c i) t .lvalue l) = some (.blk b off))
+    (hl : locVal X m (.mk (.member e c i) t .lvalue l) = some (.blk b off .whole))
     (hacc : accessOf X.L.target t = some (.int n s, al)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) f₁ f₂ rp) ty cat l') =
       cellValAt m b off n s al := by
@@ -126,7 +126,7 @@ are not covered: `C.Step` reads them by
 theorem ptrVal_memberPtr {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool} {rp}
     {ty : QualType} {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off al : Nat}
     (ht : ptrTy t = true) (hv : volFree X (.mk (.member e c i) t .lvalue l) = true)
-    (hl : locVal X m (.mk (.member e c i) t .lvalue l) = some (.blk b off))
+    (hl : locVal X m (.mk (.member e c i) t .lvalue l) = some (.blk b off .whole))
     (hacc : accessOf X.L.target t = some (.ptr, al)) :
     ptrVal X m (.mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) f₁ f₂ rp) ty cat l') = ptrCellAt m b off al := by
   rw [ptrVal.eq_2]
@@ -161,7 +161,7 @@ not covered. (Sketch; the definition is normative.) -/
 theorem castPtr_aligned {q₀ q : QualType} {b : BlockId} {off : Nat} {blk : Block} (hblk : m.blocks b = some blk)
     (hal : blk.alive = true) (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ off)
     (hba : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) :
-    castPtr X m (.pointer q₀) (.pointer q) (.blk b off) = some (.blk b off) := by
+    castPtr X m (.pointer q₀) (.pointer q) (.blk b off .whole) = some (.blk b off .whole) := by
   simp only [castPtr]
   split <;> simp [hblk, hal, hoff, hba]
 

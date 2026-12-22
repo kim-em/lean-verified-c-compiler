@@ -232,17 +232,17 @@ def rowDecay : ExprNode := .conv .arrayDecay rowLv false false []
 /-- `a[i] + j`, scaled by an `int`'s size. -/
 def elemAdd : ExprNode := .ptrAdd (.mk rowDecay ptrTy .rvalue default) (ex (.intConst 0)) 4 false
 
-def rowR (n : Int) (p : Ptr := .blk 0 0) : RExpr := .op rowAdd rowPtrTy [.val (.ptr p) [], .val (.int n) []]
+def rowR (n : Int) (p : Ptr := .blk 0 0 .whole) : RExpr := .op rowAdd rowPtrTy [.val (.ptr p) [], .val (.int n) []]
 def decayR (p : Ptr) : RExpr := .op rowDecay ptrTy [.loc p []]
 def elemR (p : Ptr) (n : Int) : RExpr := .op elemAdd ptrTy [.val (.ptr p) [], .val (.int n) []]
 
-theorem aligned_mat (off : Nat) (h : 4 ∣ off) : Mem.Aligned matObj (.blk 0 off) 4 :=
+theorem aligned_mat (off : Nat) (h : 4 ∣ off) : Mem.Aligned matObj (.blk 0 off .whole) 4 :=
   aligned_of _ 0 _ off 4 rfl (by decide) h
 
 /-- **`a + 1` is the second row**, 12 bytes in, and `a + 2` one past the
 last (C11 6.5.6p8). -/
-theorem row_add : Red ctxA (rowR 1) matObj (.val (.ptr (.blk 0 12)) []) matObj ∧
-    Red ctxA (rowR 2) matObj (.val (.ptr (.blk 0 24)) []) matObj :=
+theorem row_add : Red ctxA (rowR 1) matObj (.val (.ptr (.blk 0 12 .whole)) []) matObj ∧
+    Red ctxA (rowR 2) matObj (.val (.ptr (.blk 0 24 .whole)) []) matObj :=
   ⟨.ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide))⟩
 
@@ -258,7 +258,7 @@ theorem row_add_oob_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (rowR 3) matObj r' 
 /-- **`a[1]` decays to `&a[1][0]`**: the row `*(a + 1)` is in bounds for
 its 12 bytes and aligned for `int`, so it designates an array, and its
 pointer has its address. -/
-theorem row_decay : Red ctxA (decayR (.blk 0 12)) matObj (.val (.ptr (.blk 0 12)) []) matObj :=
+theorem row_decay : Red ctxA (decayR (.blk 0 12 .whole)) matObj (.val (.ptr (.blk 0 12 .whole)) []) matObj :=
   .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 12 (by decide)))
 
 /-- **`a[2]`, one past the last row, decays**, and so does a designator
@@ -271,22 +271,22 @@ result of `a + 2` is not the operand of an evaluated `*`; 6.5.3.2p4:
 docs/C-SEMANTICS.md, `c17-160`); `a[2][0]` is still undefined, as its
 access is checked. A designator 28 bytes in, beyond one past the end,
 does not decay. -/
-theorem row_decay_one_past : Red ctxA (decayR (.blk 0 24)) matObj (.val (.ptr (.blk 0 24)) []) matObj ∧
-    Red ctxA (decayR (.blk 0 16)) matObj (.val (.ptr (.blk 0 16)) []) matObj :=
+theorem row_decay_one_past : Red ctxA (decayR (.blk 0 24 .whole)) matObj (.val (.ptr (.blk 0 24 .whole)) []) matObj ∧
+    Red ctxA (decayR (.blk 0 16 .whole)) matObj (.val (.ptr (.blk 0 16 .whole)) []) matObj :=
   ⟨.arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 24 (by decide))),
     .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 16 (by decide)))⟩
 
 /-- **`a[2][0]` read is undefined**, although `a[2]` decays: the load of
 the `int` 24 bytes into `a`, one past its end, has no 4 bytes there
 (`Mem.Load`; C17 6.5.6p8, 6.3.2.1p2). -/
-theorem row_one_past_load_ub : ¬ ∃ b off m' v, matObj.Load (.int 4 true) 4 (.blk 0 24) b off m' v := by
+theorem row_one_past_load_ub : ¬ ∃ b off m' v, matObj.Load (.int 4 true) 4 (.blk 0 24 .whole) b off m' v := by
   rintro ⟨b, off, m', v, h⟩
   cases h with
   | mk hr =>
     cases hr with
     | blk hb _ _ hsz => simp [matObj, mem1] at hb; subst hb; simp [blk0, Chunk.size] at hsz
 
-theorem row_decay_past_one_past_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (decayR (.blk 0 28)) matObj r' m' := by
+theorem row_decay_past_one_past_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (decayR (.blk 0 28 .whole)) matObj r' m' := by
   intro h
   cases h with
   | defer hs => cases hs
@@ -328,7 +328,7 @@ the decay with the pointer already in hand, after the foreign handoff
 (the result's decoding, `OfAbi.ptr`, is the ABI's for any object
 pointer or `void *` result). -/
 theorem flex_row_decay :
-    Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexObj (.val (.ptr (.blk 0 8)) []) flexObj :=
+    Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8 .whole) []]) flexObj (.val (.ptr (.blk 0 8 .whole)) []) flexObj :=
   .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ 0 _ 8 4 rfl (by decide) (by decide)))
 
 /-- `s`'s block, exposed at 4096 (announced to the environment), and no
@@ -342,12 +342,12 @@ of `s`'s block, and its `*p` decays there to that pointer (C17
 6.7.2.1p18). -/
 theorem flex_row_decay_from_abi :
     OfAbi ctxA.L.target #[] #[] flexExp (.pointer row1) (.mk 64 (BitVec.ofNat 64 4104)) flexExp.bumpAmb
-        (.ptr (.blk 0 8)) ∧
-      Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexExp.bumpAmb (.val (.ptr (.blk 0 8)) [])
+        (.ptr (.blk 0 8 .whole)) ∧
+      Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8 .whole) []]) flexExp.bumpAmb (.val (.ptr (.blk 0 8 .whole)) [])
         flexExp.bumpAmb := by
   have hc : Mem.Cand flexExp (BitVec.ofNat 64 4104).toNat 0 (blk0 .unknown 8 8 (.object true) .env (some 4096) true) 4096 :=
     ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
-  have hi : flexExp.IntToPtr (BitVec.ofNat 64 4104) (.blk 0 ((BitVec.ofNat 64 4104).toNat - 4096)) :=
+  have hi : flexExp.IntToPtr (BitVec.ofNat 64 4104) (.blk 0 ((BitVec.ofNat 64 4104).toNat - 4096) .whole) :=
     .one hc fun b' blk' a' h => by
       obtain ⟨hb, -⟩ := h
       by_cases hne : b' = 0
@@ -374,7 +374,7 @@ theorem decay_commits_nothing {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p 
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
 
 /-- Two live object blocks, `a` (block 0, 8 bytes) and `b` (block 1, a
-24-byte `int [2][3]`), and the pointer `.amb 0 1 5` both one past `a` and
+24-byte `int [2][3]`), and the pointer `.amb 0 1 5 .whole` both one past `a` and
 the start of `b`, with no recorded choice: a state after `Mem.IntToPtr`
 has issued identifier 5 (`ambNext` is past it), as for a foreign `int
 (*row(void))[3]`'s result `b` (its decay, `&b[0]`) where `a` ends at `b`. -/
@@ -392,7 +392,7 @@ smaller than a row), the
 result is the same ambiguous pointer, and the memory is unchanged, no
 choice recorded (C17 6.3.2.1p3). -/
 theorem amb_row_decay :
-    Red ctxA (decayR (.amb 0 1 5)) twoObj (.val (.ptr (.amb 0 1 5)) []) twoObj :=
+    Red ctxA (decayR (.amb 0 1 5 .whole)) twoObj (.val (.ptr (.amb 0 1 5 .whole)) []) twoObj :=
   .arrayDecay rfl (.amb rfl rfl rfl (by decide) (aligned_of _ 1 _ 0 4 rfl (by decide) (by decide)))
 
 /-- **`&a[2]` is defined, one past the last row** (C17 6.5.3.2p3: `&*E`
@@ -402,13 +402,13 @@ pointer back; no decay is evaluated (`frontend_index`: the frontend gives
 `&a[2]` as `&*(a + 2)` with no row decay, and `&a[2][0]` with one, which
 `row_decay_one_past` steps). -/
 theorem row_addr_one_past :
-    Red ctxA (.op rowLv.node row3 [.val (.ptr (.blk 0 24)) []]) matObj (.loc (.blk 0 24) []) matObj ∧
-      Red ctxA (.op (.addrOf rowLv) rowPtrTy [.loc (.blk 0 24) []]) matObj (.val (.ptr (.blk 0 24)) []) matObj :=
+    Red ctxA (.op rowLv.node row3 [.val (.ptr (.blk 0 24 .whole)) []]) matObj (.loc (.blk 0 24 .whole) []) matObj ∧
+      Red ctxA (.op (.addrOf rowLv) rowPtrTy [.loc (.blk 0 24 .whole) []]) matObj (.val (.ptr (.blk 0 24 .whole)) []) matObj :=
   ⟨.deref, .addrOf⟩
 
 /-- **`a[1][2]`** is the `int` 20 bytes in: the row's pointer plus 2
 `int`s. -/
-theorem elem_add : Red ctxA (elemR (.blk 0 12) 2) matObj (.val (.ptr (.blk 0 20)) []) matObj :=
+theorem elem_add : Red ctxA (elemR (.blk 0 12 .whole) 2) matObj (.val (.ptr (.blk 0 20 .whole)) []) matObj :=
   .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- **Model choice: the bound of `a[0] + j` is the whole of `a`**
@@ -422,10 +422,10 @@ pointer, undefined in C) is `&a[1][1]`, and `a[1] + 3` one past the end
 of `a`; `a[1] + 4` is undefined. More defined than C: it restricts only
 the compiler. -/
 theorem row_overrun_whole_object (r' : RExpr) (m' : Mem) :
-    Red ctxA (elemR (.blk 0 0) 3) matObj (.val (.ptr (.blk 0 12)) []) matObj ∧
-      Red ctxA (elemR (.blk 0 0) 4) matObj (.val (.ptr (.blk 0 16)) []) matObj ∧
-      Red ctxA (elemR (.blk 0 12) 3) matObj (.val (.ptr (.blk 0 24)) []) matObj ∧
-      ¬ Red ctxA (elemR (.blk 0 12) 4) matObj r' m' := by
+    Red ctxA (elemR (.blk 0 0 .whole) 3) matObj (.val (.ptr (.blk 0 12 .whole)) []) matObj ∧
+      Red ctxA (elemR (.blk 0 0 .whole) 4) matObj (.val (.ptr (.blk 0 16 .whole)) []) matObj ∧
+      Red ctxA (elemR (.blk 0 12 .whole) 3) matObj (.val (.ptr (.blk 0 24 .whole)) []) matObj ∧
+      ¬ Red ctxA (elemR (.blk 0 12 .whole) 4) matObj r' m' := by
   refine ⟨.ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)), fun h => ?_⟩
@@ -445,8 +445,8 @@ theorem matObj_live : matObj.isLiveObject 0 := ⟨_, rfl, rfl, rfl⟩
 two pointers 4 bytes apart are no whole number of rows apart, which is
 undefined. -/
 theorem row_diff (r' : RExpr) (m' : Mem) :
-    Red ctxA (diffR (.blk 0 12) (.blk 0 0)) matObj (.val (.int 1) []) matObj ∧
-      ¬ Red ctxA (diffR (.blk 0 4) (.blk 0 0)) matObj r' m' := by
+    Red ctxA (diffR (.blk 0 12 .whole) (.blk 0 0 .whole)) matObj (.val (.int 1) []) matObj ∧
+      ¬ Red ctxA (diffR (.blk 0 4 .whole) (.blk 0 0 .whole)) matObj r' m' := by
   refine ⟨.ptrDiff (k := .long) (sz := 12) (o₁ := 12) (o₂ := 0) noConflict_nil2 (.blk matObj_live) (by decide) (by decide) rfl (by decide), fun h => ?_⟩
   cases h with
   | vmStride hk => simp_all [vmStride, diffNode]
@@ -487,9 +487,9 @@ has `(int (*)[][3])((char *)&a + 1)` (an array of unknown length is
 aligned as its element); the conversions of `&a` itself and of
 `(char *)&a + 4` (aligned for `int`, not for the block's 16) do. -/
 theorem cast_mat_ptr_align (dst : CType) (hd : dst = matPtrTy ∨ dst = .pointer incMat) (m' : Mem) (v : Val) :
-    Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 0)) matObj (.ptr (.blk 0 0)) ∧
-      Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 4)) matObj (.ptr (.blk 0 4)) ∧
-      ¬ Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 1)) m' v := by
+    Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 0 .whole)) matObj (.ptr (.blk 0 0 .whole)) ∧
+      Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 4 .whole)) matObj (.ptr (.blk 0 4 .whole)) ∧
+      ¬ Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 1 .whole)) m' v := by
   rcases hd with rfl | rfl
   all_goals
     refine ⟨.ptrToPtr rfl (.inr (.inr (aligned_mat 0 (by decide)))), .ptrToPtr rfl (.inr (.inr (aligned_mat 4 (by decide)))),
@@ -913,7 +913,7 @@ value (a witness, not `InitExprsOK`, which quantifies over every
 evaluation). More defined than C17 6.5.6p8 (docs/C-SEMANTICS.md,
 `c17-160`). -/
 theorem static_row_one_past_decays :
-    ∃ fp m', RedStar (staticCtx LQ 0) (.src qExpr) matObj (.val (.ptr (.blk 0 24)) fp) m' := by
+    ∃ fp m', RedStar (staticCtx LQ 0) (.src qExpr) matObj (.val (.ptr (.blk 0 24 .whole)) fp) m' := by
   have hres : LQ.resolve 0 "a" = some 0 := by decide
   have hb : matObj.blocks 0 = some (blk0 (fixTy mat) 24 16 (.object true) .unit none false) := rfl
   exact ⟨_, _,

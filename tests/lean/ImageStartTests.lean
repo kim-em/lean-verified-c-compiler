@@ -283,7 +283,7 @@ a startup memory. -/
 def mAB : Mem := { blocks := fun b => if b < 2 then some blkI else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Without the image's placement, `b` may be right after `a` or apart. -/
-theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) true ∧ Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) false := by
+theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4 .whole) (.blk 1 0 .whole) true ∧ Mem.PlaceWith mAB (.blk 0 4 .whole) (.blk 1 0 .whole) false := by
   have hcase : ∀ b blk, mAB.blocks b = some blk → b < 2 ∧ blk = blkI := fun b blk h => by
     by_cases hb : b < 2
     · simp [mAB, hb] at h; exact ⟨hb, h.symm⟩
@@ -318,7 +318,7 @@ theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) true ∧ Mem.P
 /-- **With the image's placement, `&a + 1 == &b` is the image's
 outcome**: no placement of the pinned memory (whatever the memory) puts
 `b` anywhere but right after `a`. -/
-theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin .x86_64_linux unitsAB abL m) (.blk 0 4) (.blk 1 0) false := by
+theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin .x86_64_linux unitsAB abL m) (.blk 0 4 .whole) (.blk 1 0 .whole) false := by
   rintro ⟨pl, ⟨⟨_, _, hc⟩, _⟩, h⟩
   have hp : ∀ c ∈ Main.pins .x86_64_linux unitsAB abL, decide (Mem.locOf pl c.p = Mem.locOf pl c.q) = c.eq := by
     intro c hc'
@@ -341,7 +341,7 @@ theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin .x86_64_li
   have e := of_decide_eq_false h
   rw [l0, a0] at e0
   rw [l1, a1] at e1
-  rw [l4, l1] at e
+  simp only [Ptr.loc] at e; rw [l4, l1] at e
   omega
 
 /-- **The initial states with the environment in control have the
@@ -352,7 +352,7 @@ a `.wrong` start has no memory). This rules out the other outcome; it
 does not by itself show that a placement giving `true` exists. -/
 theorem image_start_pinned (s₀ : MachineState) (c : State × List Event)
     (h : Main.ImageStart .x86_64_linux unitsAB abL s₀ c) (m : Mem) (hc : c.1 = .wait [] m) :
-    ¬ Mem.PlaceWith m (.blk 0 4) (.blk 1 0) false := by
+    ¬ Mem.PlaceWith m (.blk 0 4 .whole) (.blk 1 0 .whole) false := by
   obtain ⟨-, -, m₀, -, -, hs⟩ := h
   rcases hs with ⟨-, h⟩ | ⟨-, h⟩ <;> rw [h] at hc
   · injection hc with _ hm; subst hm; exact pinned_image_placement m₀

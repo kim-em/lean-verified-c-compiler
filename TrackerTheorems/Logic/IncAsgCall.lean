@@ -562,8 +562,8 @@ theorem CalleeSpecR.exec0 (hs : CalleeSpecR L E log a I R bg #[] fty [] w) {Q : 
     {c : ExprCont} {k : Cont} {stk : List Frame} {m : Mem} (hok : MemOK m) (hI : I m)
     (hpos : ∀ fn args fty' gen ty kids x e', Plug r (.op (.call fn args fty' gen) ty kids) x e' →
       (∀ kd ∈ kids, kd.done.isSome) → ∃ fn' gen' ty',
-        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' #[] fty gen') ty' [.val (.ptr (.blk bg 0)) []])
-    (hk : ∀ fn gen ty e', Plug r (.op (.call fn #[] fty gen) ty [.val (.ptr (.blk bg 0)) []]) (.hole []) e' →
+        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' #[] fty gen') ty' [.val (.ptr (.blk bg 0 .whole)) []])
+    (hk : ∀ fn gen ty e', Plug r (.op (.call fn #[] fty gen) ty [.val (.ptr (.blk bg 0 .whole)) []]) (.hole []) e' →
       (∃ e'', PlugRet e' (.hole []) (.val w []) e'') ∧
       ∀ M fp e'', R m M → MemOK M → PlugRet e' (.hole fp) (.val w fp.settleCall) e'' →
         Exec L E log Q (.expr e'' c k a stk M))
