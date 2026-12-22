@@ -75,7 +75,7 @@ theorem over_stride_refused : ¬ StartupClass (LArr (startStride + 1)) := fun h 
 theorem at_stride_admitted : StartupClass (LArr startStride) :=
   startupClass_of_check (by decide)
 
-/-- `extern char counter[];`, of incomplete type, defined by no unit. -/
+/-- A declaration of `char counter[]` with external linkage, of incomplete type, defined by no unit. -/
 def incTy : QualType := .mk (.array charTy .incomplete) default none
 def incDecl : GlobalVar := { gv "counter" .external .declaration with type := incTy, align := 1 }
 def LInc : Linked := LOf [{ unitA with globals := #[incDecl, gv "s" .internal .tentative] }]

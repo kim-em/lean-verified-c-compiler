@@ -69,7 +69,7 @@ def fputsTy : FunType :=
   .mk (.mk (.int .int) {} none) [.mk (.pointer (.mk (.int .char) { const := true } none)) {} none,
     .mk (.pointer (.mk (.composite ioFile) {} (some "FILE"))) {} none] false true
 
-/-- The type of glibc's object `stdout` (`extern FILE *stdout;` in its
+/-- The type of glibc's object `stdout` (`FILE *stdout;`, with external linkage and no definition, in its
 `<stdio.h>`; C17 7.21.1p3 gives the expression `stdout` the type
 `FILE *`), in the library's table. -/
 def stdoutTy : CType := .pointer (.mk (.composite ioFile) {} (some "FILE"))

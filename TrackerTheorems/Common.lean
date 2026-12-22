@@ -217,8 +217,8 @@ object `stdout`, is compatible with glibc's type across the library's
 and the unit's tables (`Library.declsAgree`; for `stdout`, `FILE *`): a
 unit whose `FILE` is another structure type, or which completes
 `struct _IO_FILE` with other members, is refused, in either link
-order. `stdout` is glibc's object (`extern FILE *stdout;`, C17
-7.21.1p3 and glibc's `<stdio.h>`): a symbol of the link (a unit uses
+order. `stdout` is glibc's object (glibc's `<stdio.h>` declares `FILE
+*stdout;` with external linkage and no definition; C17 7.21.1p3): a symbol of the link (a unit uses
 it, so it has a block at startup, as `World.names` needs), which the
 units declare as an object,
 with no qualifier and not `_Thread_local` (C17 6.2.7p2, 6.7.3p10,
