@@ -28,19 +28,24 @@ caller's objects on the same stack*):
   return, `exit` and `abort`, `alloc_frames_ret_envBad`,
   `alloc_frames_exit_abort`.
 
-* (d) the boundary fixtures of docs/design/CODE-MODELS.md, section 10:
-  a live buffer in the caller's red zone, under an otherwise valid return
-  slot, makes a call in the environment's violation
-  (`callIn_redZone_envBad`); the host may announce a stack argument in a
-  pending call out's argument window (`window_not_held`) and call back
-  below it (`window_callback_ok`, `winLog`, `window_active`), but a return
-  that leaves it live breaks the return (`window_ret_breach`,
-  `window_ret_envBad`, `window_ret_only_envWrong`), one that ends it
-  resumes (`window_ret_free_step`), and only the window decides it
-  (`window_cutoff`); a callback's frames are held while it runs and free
-  once it returns (`reuse_held_then_free`), and a second callback over a
-  buffer announced there is the environment's violation
-  (`reuse_callIn_envBad`).
+* (d) checks for the boundary fixtures of docs/design/CODE-MODELS.md,
+  section 10, over synthetic histories:
+  - a live buffer in the caller's red zone, under an otherwise valid
+    return slot, meets the call's range, and the call in is a violation
+    (`callIn_redZone_envBad`, with no callable target; with one,
+    `SemTestsStackOwnCall.callIn_redZone_callable_envWrong`);
+  - a buffer in a pending call out's argument window is not in the held
+    area (`window_not_held`), and does not meet a callback's range below
+    it (`window_callback_ok`). After the history `winLog`
+    (`window_active`), a return that leaves the buffer live breaks the
+    return (`window_ret_breach`, `window_ret_envBad`,
+    `window_ret_only_envWrong`), and one whose `.free` ends it resumes
+    (`window_ret_free_step`). With only the witness moved to the return
+    slot's end, the same return resumes with the buffer live
+    (`window_cutoff`, `window_cutoff_step`);
+  - a callback's range is held while it runs and free once it returns
+    (`reuse_held_then_free`), and a second call in over a buffer there
+    meets it (`reuse_callIn_envBad`).
 
 And one that is not: an announcement of the caller's own frame, above
 the call's `top`, which meets neither the call's range nor the stack the
@@ -444,10 +449,12 @@ theorem area_above :
 the caller's pre-call `%rsp`, `0x8000`, has its return slot at
 `[0x7ff8, 0x8000)`. A live buffer at `[0x7f90, 0x7fa0)` is in the
 128-byte red zone below `0x8000`, under the slot but not in it. The
-machine's call in checks only the slot's place, not the live
-allocations (`Target.OpenTests.callIn_redZone_taken`). The source
-refuses the call in: the buffer meets the call's range, so the call in
-is the environment's violation. -/
+machine places the slot geometrically, without consulting the live
+allocations, though its `EnvMem` still keeps their bytes
+(`Target.OpenTests.callIn_redZone_taken`). Here the buffer meets the
+call's range, so the call in is the environment's violation. There is
+no callable target at `64` in `L0`; the callable case is
+`SemTestsStackOwnCall.callIn_redZone_callable_envWrong`. -/
 theorem callIn_redZone_envBad :
     (bufMem 0x7f90).EnvMeets 0x7000 0x8000 ∧
       EnvViolation L0 .any [] [] (bufMem 0x7f90) (.callIn 64 [] [] 0x7000 0x8000) := by
@@ -459,12 +466,14 @@ theorem callIn_redZone_envBad :
   · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at hk
   · simp [bufMem, h0] at hb
 
-/-- **The host announces a stack argument of a pending call out.** In
-`outLog` the call out's witness is `0x7c00`, which is `rsp + 8 + argWindow`
-for its `%rsp` `0x7b78` (`Target.AbiTests.outWitness_stackArg_fixture`). Its
-outgoing argument window `[0x7b80, 0x7c00)`, below the witness, is not
-held while the call waits, so the host may announce the bytes at
-`[0x7b80, 0x7b90)` that hold the call's first stack argument. -/
+/-- **A buffer in a pending call out's argument window.** In the
+synthetic `outLog` the call out's witness is `0x7c00`, which is
+`rsp + 8 + argWindow` for a `%rsp` of `0x7b78`
+(`Target.AbiTests.outWitness_stackArg_fixture`). Its outgoing argument
+window `[0x7b80, 0x7c00)`, below the witness, is not held while the call
+waits. So an announcement of `[0x7b80, 0x7b90)`, where a stack-passed
+argument of such a call would lie (this `g` has none), passes the area
+check. -/
 theorem window_not_held : ∀ i, i < 16 → ¬ EnvSpec.any.area outLog (0x7b80 + i) := by
   intro i hi
   rintro (h | ⟨c, hc, hh⟩)
@@ -472,16 +481,17 @@ theorem window_not_held : ∀ i, i < 16 → ¬ EnvSpec.any.area outLog (0x7b80 +
   · simp [outLog, inLog, activeCalls, ActiveCall.next] at hc
     subst hc; simp [ActiveCall.Holds] at hh; omega
 
-/-- ... a callback below it, its top at `0x7a00`, may run while the
-announcement is live ... -/
+/-- ... and does not meet the range of a callback below it, whose top is
+`0x7a00` (the call-in premise `¬ EnvMeets`) ... -/
 theorem window_callback_ok : ¬ (bufMem 0x7b80).EnvMeets 0x7000 0x7a00 := by
   rintro ⟨b, blk, a, hb, -, -, ha, -, -, h, -⟩
   by_cases h0 : b = 0
   · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
   · simp [bufMem, h0] at hb
 
-/-- The trace after the announcement and the callback: the outer call
-waits again with its witness. -/
+/-- A synthetic history after the announcement and the callback.
+`activeCalls` and `RetBreach` read it, not the frames (`gFrame`'s own
+history is empty). The outer call waits again with its witness. -/
 def winLog : List Event :=
   outLog ++ [.envStep [.alloc 0x7b80 16], .callIn 64 [] [] 0x7000 0x7a00, .retOut none fun _ => none]
 
@@ -522,26 +532,40 @@ theorem window_ret_free_step :
 
 /-- **Only the window decides it.** With the witness at the return
 slot's end, `rsp + 8` (`0x7b80`), instead of `rsp + 8 + argWindow`, the
-announcement would lie above the witness, and the return that leaves
-it live would be no breach. The resumed code would then write its next
-call's stack arguments over a live buffer. -/
+buffer would start at the witness, not below it, and a return that
+leaves it live would be no breach. Resumed code that makes another call
+with stack arguments could then write them over a live buffer. -/
 theorem window_cutoff : ¬ (bufMem 0x7b80).EnvMeets 0x7000 0x7b80 := by
   rintro ⟨b, blk, a, hb, -, -, ha, -, -, h, -⟩
   by_cases h0 : b = 0
   · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
   · simp [bufMem, h0] at hb
 
-/-- The trace of a callback during `outLog`'s call out, its stack
-`[0x7000, 0x7a00)`, while it runs ... -/
+/-- `winLog` with only the call out's witness changed, to the return
+slot's end `0x7b80`. -/
+def winLogShort : List Event :=
+  [.callIn 64 [] [] 0x7000 0x8000, .extCall "g" [] 0x7b80, .envStep [.alloc 0x7b80 16],
+    .callIn 64 [] [] 0x7000 0x7a00, .retOut none fun _ => none]
+
+/-- ... under which the same return, the buffer still live, would be an
+ordinary step that resumes the caller. -/
+theorem window_cutoff_step :
+    Step SemTests.L2 .any winLogShort (.wait [gFrame] (bufMem 0x7b80)) (some (.extRet (some (.mk 32 0)) []))
+      (.expr (.val (.int 0) (Footprint.settleCall [])) .discard .stop SemTests.actA [] (bufMem 0x7b80).popView) :=
+  .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here window_cutoff
+
+/-- A synthetic history of a callback during `outLog`'s call out, with
+the range `[0x7000, 0x7a00)`, while it runs ... -/
 def cbRunLog : List Event := outLog ++ [.callIn 64 [] [] 0x7000 0x7a00]
 
 /-- ... and after it returned. -/
 def cbLog : List Event := cbRunLog ++ [.retOut none fun _ => none]
 
-/-- **A callback, then reuse of its addresses.** While the callback runs
-it holds its frames' bytes, `0x7900` among them, so the host may not
-announce a buffer there. After it returns they are the host's again, and
-it may announce `[0x7900, 0x7910)`. -/
+/-- **A callback, then reuse of its addresses.** While the callback runs,
+its range `[lo, top)` is in the environment's forbidden area
+(`EnvSpec.area`), `0x7900` among it. After it returns, the range leaves
+the area, so an announcement of `[0x7900, 0x7910)` passes the area
+check. -/
 theorem reuse_held_then_free :
     EnvSpec.any.area cbRunLog 0x7900 ∧ ∀ i, i < 16 → ¬ EnvSpec.any.area cbLog (0x7900 + i) := by
   refine ⟨.inr ⟨⟨0x7000, 0x7a00, none⟩, by simp [cbRunLog, outLog, inLog, activeCalls, ActiveCall.next],

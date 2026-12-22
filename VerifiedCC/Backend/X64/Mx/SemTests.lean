@@ -100,14 +100,16 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
   `retOut_heap` (the environment resumes with the live allocations), `callInt_fault` (a frame below the stack's
   lowest address faults), `edge_simultaneous` (block parameters are
   assigned simultaneously);
-* stack buffers in a pending call's argument window (#645): the
-  environment may announce one (`envStep_alloc_window`), which then keeps
-  its bytes but for listed writes (`env_scribble_window_kept`) until a
-  response ends it (`env_scribble_window_freed`); a snapshot may disagree
-  at an unannounced window byte (`snapAt_window_unannounced`) and not at
-  an announced one (`snapAt_window_announced`); a call in over the bytes
-  of an earlier callback's frame forgets a buffer announced there and
-  keeps one in the window (`callIn_reuse_drops`);
+* stack buffers in a pending call's argument window (#645), from a
+  synthetic wait state: the environment may announce one
+  (`envStep_alloc_window`); a response with no operations may not change
+  it unlisted while it is live (`env_scribble_window_kept`), and one whose
+  `.free` ends it may (`env_scribble_window_freed`); the snapshot
+  predicate admits a disagreement at an uncovered window byte
+  (`snapAt_window_unannounced`) and not at a covered one
+  (`snapAt_window_announced`); from a given state with three live
+  buffers, a call in forgets only the one below its top
+  (`callIn_reuse_drops`);
 * the snapshot at a return to the environment (`SnapAt`), at bytes
   outside the argument windows (for the windows, see above), agrees with
   the memory outside the environment's stack (the free stack
@@ -993,18 +995,19 @@ theorem U_ok : U.check = true := by
 
 /-! ### Stack buffers in a pending call's argument window (#645)
 
-The stack-buffer boundary fixtures of docs/design/CODE-MODELS.md,
-section 10, on `Mx`. `pendSt`'s call out of `inc` was made at the stack
-pointer `0x368`. Its argument window is `[0x360, 0x3E8)`, the
-environment's while the call waits. The bytes are `inc`'s reserved ones
-outside the window, and a stack argument the environment announces
-there is a live allocation. -/
+Checks on `Mx` for the stack-buffer boundary fixtures of
+docs/design/CODE-MODELS.md, section 10. `pendSt` is a synthetic wait
+state (`incB` makes no call out): an activation of `inc` with the frame
+`frP` waits on a call out at its stack pointer `0x368`. That call's
+argument window, `[0x360, 0x3E8)`, is the environment's while it waits.
+The suspended frame's non-slot bytes outside the window stay reserved.
+The 16-byte test buffer `[0x370, 0x380)` lies in the window. -/
 
 /-- The pending frame of `pendSt`. -/
 def pendFr : Frame := .pending (actP (regs2 0 0)) none [] (.ret none)
 
-/-- The environment may announce the call's first stack argument,
-`[0x370, 0x380)`, in the window ... -/
+/-- The environment may announce the test buffer `[0x370, 0x380)` in
+the window ... -/
 theorem envStep_alloc_window :
     L.step pendSt (some (.envStep [.alloc 0x370 16])) (.wait [pendFr] mem0 0x368 [(0x370, 0x380)]) :=
   Step.envStep ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩
@@ -1018,10 +1021,9 @@ theorem scribble_370 {Pv : Nat → Prop} {F : Nat → Prop} (hf : F 0x370) : Fla
   · subst hx; exact ⟨fun _ => rfl, fun h => absurd hf h⟩
   · exact ⟨fun _ => by simp [mem370, hx], fun _ _ => by simp [mem370, hx]⟩
 
-/-- ... which then keeps its bytes but for listed writes: with the
-announcement live, the environment's response cannot change `0x370`
-unlisted (the free bytes leave out the live allocations, before and
-after the operations, #736 (a)) ... -/
+/-- ... and while it is live, a response with no operations cannot
+change `0x370` unlisted: the free bytes leave out the live allocations
+(#736 (a)) ... -/
 theorem env_scribble_window_kept :
     ¬ EnvResp [U] FL (.windows FL) [pendFr] 0x368 mem0 [(0x370, 0x380)] [] mem370 := by
   rintro ⟨m₁, m₂, h1, hops, h2⟩
@@ -1034,8 +1036,9 @@ theorem env_scribble_window_kept :
   rw [a1] at a2
   simp [mem370, mem0] at a2
 
-/-- ... while the response that ends it (`.free`) may, as it may with
-nothing announced: the byte is free again in the window. -/
+/-- ... while a response whose `.free` ends it may change the byte after
+the operations, as one may with nothing announced: the byte is free
+again in the window. -/
 theorem env_scribble_window_freed :
     EnvResp [U] FL (.windows FL) [pendFr] 0x368 mem0 [(0x370, 0x380)] [.free 0x370] mem370 ∧
       EnvResp [U] FL (.windows FL) [pendFr] 0x368 mem0 [] [] mem370 :=
@@ -1044,37 +1047,39 @@ theorem env_scribble_window_freed :
 /-- `mem0` with another byte at the window's `0x370`. -/
 def snap370 : C.Snapshot := fun x => if x = 0x370 then some 9 else mem0 x
 
-/-- **The snapshot at a return reads the returning activation's
-allocations** (#736 (c)): returning to the pending call (a callback's
-return, outer stack pointer `0x368`), it may disagree with the memory
-at `0x370` when nothing is announced there, which the window leaves to
-the environment ... -/
+/-- **The snapshot predicate depends on the allocations** (#736 (c)).
+`Step.retOut` and `Step.retOutMissing` pass it the returning
+activation's allocations (`a.heap`). Here it is checked directly, for a
+return to the pending call with the bound `0x368`. A snapshot may
+disagree with the memory at `0x370` when no allocation covers it, since
+the window leaves that byte to the environment ... -/
 theorem snapAt_window_unannounced : SnapAt FL (.windows FL) [pendFr] 0x368 [] mem0 snap370 := by
   intro x hr _
   by_cases hx : x = 0x370
   · subst hx; exact absurd hr (by decide)
   · simp [snap370, hx]
 
-/-- ... and not when the announcement is live: its bytes are no longer
-the environment's to change. -/
+/-- ... and not when `[0x370, 0x380)` is live. -/
 theorem snapAt_window_announced : ¬ SnapAt FL (.windows FL) [pendFr] 0x368 [(0x370, 0x380)] mem0 snap370 := by
   intro h
   have := h 0x370 (by decide) (by decide)
   simp [snap370, mem0] at this
 
-/-- **A callback, then reuse of its addresses.** After a callback during
-`pendSt`'s call out returned, the environment announced a buffer at
-`[0x350, 0x358)`, below the wait bound, in the bytes the callback's
-frame had used. A second call in of `inc` at `0x360`, the call's aligned
-stack pointer, enters over those bytes, and forgets the buffer
-(`heapDrop`): the callee's frame reuses them. A buffer in the window
-above `0x360` is kept. -/
+/-- **A second call in over an earlier callback's bytes.** The starting
+state is given, not reached: during `pendSt`'s call out the environment
+has announced buffers at `[0x340, 0x348)` and `[0x350, 0x358)`, below
+the wait bound, and one at `[0x370, 0x380)` in the window. A call in of
+`inc` at `0x350`, below the call's aligned stack pointer `0x360`,
+forgets the buffer below its own top (`heapDrop` over `[stackLo, 0x350)`),
+where the callee's frame goes, and keeps the one that starts at that top
+and the one in the window. A drop up to `0x360` or `0x368` would have
+lost `[0x350, 0x358)` too. -/
 theorem callIn_reuse_drops :
-    L.step (.wait [pendFr] mem0 0x368 [(0x350, 0x358), (0x370, 0x380)])
-      (some (.callIn 0x1000 [.mk 32 5] [] 0x100 0x360))
-      (.run (enter 0 incF fr 0x360 0x368 ρin [(0x370, 0x380)]) [.alu .add .b32 (r 1) (r 0) (.imm 1)]
+    L.step (.wait [pendFr] mem0 0x368 [(0x340, 0x348), (0x350, 0x358), (0x370, 0x380)])
+      (some (.callIn 0x1000 [.mk 32 5] [] 0x100 0x350))
+      (.run (enter 0 incF fr 0x350 0x368 ρin [(0x350, 0x358), (0x370, 0x380)]) [.alu .add .b32 (r 1) (r 0) (.imm 1)]
         (.ret (some (.b32, r 1))) [pendFr] mem0) :=
-  Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x360)
+  Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x350)
     ⟨mem0, mem0, scr, .nil, scr⟩ rfl rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
     (show ArgsIn _ _ _ from ⟨rfl, by decide, trivial⟩)
 

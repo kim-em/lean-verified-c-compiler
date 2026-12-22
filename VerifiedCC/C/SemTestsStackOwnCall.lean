@@ -13,9 +13,10 @@ verdict could also come from the missing target. Here `h`
 (`SemTestsR2.LH`) is callable at 64 beside the announced buffer at
 `0x7f00`, so only the buffer stops the call (`callIn_callable_envWrong`),
 and a call of the wrong shape over the same buffer is no violation
-(`callIn_wrong_arity_no_violation`). After a callback returned, a
-second call in over a buffer announced in its frame's bytes is the
-environment's violation the same way (`reuse_callable_envWrong`). The fixtures live apart from
+(`callIn_wrong_arity_no_violation`). The same holds for a buffer in the
+caller's red zone (`callIn_redZone_callable_envWrong`), and after a
+synthetic history in which a callback over those bytes returned
+(`reuse_callable_envWrong`; `hcMem` supplies the buffer). The fixtures live apart from
 `SemTestsStackOwn` so that file does not import `SemTestsR2`, whose
 proofs a mutation of the return rule breaks first, and it imports
 neither, so a mutation of the call-in rule breaks this file first.
@@ -107,19 +108,44 @@ theorem callIn_wrong_arity_no_violation :
     · exact hn ⟨_, _, _, hcMem_target⟩
     · cases hcMem_target_eq ht; simp only [inShapes] at hp; split at hp <;> simp [SemTestsR2.hBody, AbiVal.shape] at hp
 
-/-- A trace with a callback that has returned (synthetic: the verdicts
-read only the log's held ranges, and the step's stack is empty). An
-outer call `[0x7000, 0x9000)` waits on a call out with witness
-`0x8000`, and the callback `[0x7000, 0x8000)` ran over the bytes of
-the buffer at `0x7f00` and returned. -/
+/-- With the call's top at `0x7f40`, the caller's pre-call `%rsp`, the
+buffer `[0x7f00, 0x7f10)` lies in the 128-byte red zone below it and
+under the return slot `[0x7f38, 0x7f40)`. -/
+theorem hcMem_meets_redZone : hcMem.EnvMeets 0x7000 0x7f40 :=
+  ⟨1, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
+
+/-- **A live buffer in the caller's red zone, with a callable target**
+(docs/design/CODE-MODELS.md, section 10). The call in of `h` with its top
+at `0x7f40` is the environment's violation and only that. The control,
+with its top at the buffer's start, enters `h`
+(`callIn_callable_envWrong`). -/
+theorem callIn_redZone_callable_envWrong :
+    Step SemTestsR2.LH EnvSpec.any [] (.wait [] hcMem) (some (.callIn 64 [] [] 0x7000 0x7f40)) .envWrong ∧
+      ∀ s, Step SemTestsR2.LH EnvSpec.any [] (.wait [] hcMem) (some (.callIn 64 [] [] 0x7000 0x7f40)) s →
+        s = .envWrong := by
+  refine ⟨.envBad (.inr ⟨_, .nil, .inr ⟨0, SemTestsR2.hF, SemTestsR2.hBody, hcMem_target, by decide, rfl⟩,
+      .inr (.inr (.inr hcMem_meets_redZone))⟩), fun s h => ?_⟩
+  cases h
+  all_goals try rfl
+  case envPlaceUB => rename_i hf _ he _ _; simp only [envRespOps, Option.some.injEq] at he; subst he; cases hf
+  case callIn => rename_i hops hbr _; cases hops; exact absurd hcMem_meets_redZone hbr
+  case callInVol => rename_i hops hbr _; cases hops; exact absurd hcMem_meets_redZone hbr
+  case callInUB => rename_i hops hbr _; cases hops; exact absurd hcMem_meets_redZone hbr
+
+/-- A synthetic history with a callback that has returned (the step's
+stack is empty): an outer call `[0x7000, 0x9000)` waits on a call out
+with witness `0x8000`, and a callback with the range `[0x7000, 0x8000)`,
+which covers the buffer's bytes, has returned. -/
 def reuseLog : List Event :=
   [.callIn 64 [] [] 0x7000 0x9000, .extCall "g" [] 0x8000, .callIn 64 [] [] 0x7000 0x8000, .retOut none fun _ => none]
 
-/-- **A callback, then reuse of its addresses** (docs/design/CODE-MODELS.md,
-section 10). The host announced the buffer at `0x7f00` after the first
-callback returned. A second call in of the callable `h` over the same
-addresses is the environment's violation and only that. With its top
-at the buffer's start, it enters `h`. -/
+/-- **A second call in over a returned callback's bytes**
+(docs/design/CODE-MODELS.md, section 10). With `hcMem`'s live buffer at
+`0x7f00`, a call in of the callable `h` over it after `reuseLog` is the
+environment's violation and only that. With its top at the buffer's
+start, it enters `h`. The calls carry no operations, so the area is not
+consulted; the area after the callback's return is
+`SemTestsStackOwn.reuse_held_then_free`'s. -/
 theorem reuse_callable_envWrong :
     Step SemTestsR2.LH EnvSpec.any reuseLog (.wait [] hcMem) (some (.callIn 64 [] [] 0x7000 0x8000)) .envWrong ∧
       (∀ s, Step SemTestsR2.LH EnvSpec.any reuseLog (.wait [] hcMem) (some (.callIn 64 [] [] 0x7000 0x8000)) s →
