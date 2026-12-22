@@ -110,11 +110,43 @@ root = "LineRows"
 
 # Build-time unit tests (`#guard`). Built by `lake build Tests`.
 # DriverTests and FrozenKernelTests, which read fixtures, are in the
-# fixture libraries below.
+# fixture libraries below. The roots are one per line, each with a
+# trailing comma, and kept sorted (byte order, as `LC_ALL=C sort`): a PR
+# adding a root inserts a line of its own at its place, so two PRs adding
+# roots conflict only when they insert into the same gap. Lake's build
+# ignores the order (it sorts the roots by module name before following
+# their imports).
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "UnionAdmitTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests", "HeapTests", "VolsTests", "LibcTests", "StdioTests", "ExposesTests"]
+roots = [
+  "BoolTests",
+  "CallInTests",
+  "CompiledLoadedTests",
+  "DriverPlanTests",
+  "ExposesTests",
+  "FrozenTests",
+  "HandoffTests",
+  "HeapTests",
+  "ImageCertTests",
+  "ImageStartTests",
+  "IntakeLeanHTests",
+  "IntakeLeanHUnit",
+  "IntakeTests",
+  "IntsTests",
+  "LibcTests",
+  "LinkConjunctTests",
+  "LogicTests",
+  "LvalueTests",
+  "MultidimTests",
+  "StdioTests",
+  "StructsTests",
+  "SystemFilesTests",
+  "TrackerCommonTests",
+  "UnionAdmitTests",
+  "VoidPtrTests",
+  "VolsTests",
+]
 
 # Fixture libraries (issue #1109). The test modules below read repository
 # files while they elaborate (`#eval`, `run_tac`, `include_c`). A module's
