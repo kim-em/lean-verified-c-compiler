@@ -724,6 +724,7 @@ removal of unused header definitions. -/
 private def at_ (f : String) : SrcPos := { file := f, line := 1, col := 1 }
 private def intQ : QualType := .mk (.int .int) {} none
 private def dblQ : QualType := .mk (.float .double) {} none
+private def fltQ' : QualType := .mk (.float .float) {} none
 
 /-- A function definition, in file `file`, returning `int` and taking
 `params` (the body takes none of them). -/
@@ -3764,7 +3765,9 @@ theorem fnptr_callee_checked :
 /-- A call through a pointer to a function with floating parameters
 (fn-ptr F3c) is accepted at the floats flag, at most `maxSseArgs` (8) of
 them: one with 9 is `slice.call`; and without the flag its floating
-parameters are refused (`checkFunType`). -/
+parameters are refused (`checkFunType`), as a floating result alone is
+(`float (*)(void)`). The total stays at most `maxCallArgs` (22) whatever
+the classes: 21 `int`s and a `double` pass, 22 and a `double` do not. -/
 theorem fnptr_callee_sse :
     (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 8 dblQ))) (fnTy (List.replicate 8 dblQ))
         (Array.replicate 8 i0) true).rejections,
@@ -3774,14 +3777,28 @@ theorem fnptr_callee_sse :
       ([], ["slice.call"], false) := by
   decide +kernel
 
+/-- `fnptr_callee_sse`'s result-only and mixed-class cases. -/
+theorem fnptr_callee_sse_mixed :
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (.mk fltQ' [] false true)) (.mk fltQ' [] false true) #[] true).rejections,
+      (idsOf (checkCallee (at_ "t.c") (fnPtrE (.mk fltQ' [] false true)) (.mk fltQ' [] false true) #[]).rejections).contains
+        "slice.type") = ([], true) ∧
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 21 intQ ++ [dblQ])))
+        (fnTy (List.replicate 21 intQ ++ [dblQ])) (Array.replicate 22 i0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 22 intQ ++ [dblQ])))
+        (fnTy (List.replicate 22 intQ ++ [dblQ])) (Array.replicate 23 i0) true).rejections) = ([], ["slice.call"]) := by
+  decide +kernel
+
 /-- `float` and `double` are parts of a function type of the slice
 (fn-ptr F3c, `sigPart?`), as `Ty.flt`, a result or an unqualified
-parameter. -/
+parameter; a `const` parameter is not. -/
 theorem fnptr_float_parts :
     (QualType.slice? (fnPtrQ (.mk dblQ [intQ] false true)), QualType.slice? (fnPtrQ (fnTy [dblQ])),
-      (QualType.slice? (fnPtrQ (fnTy [.mk (.float .double) { const := true } none]))).isNone) =
+      QualType.slice? (fnPtrQ (.mk fltQ' [fltQ'] false true)),
+      (QualType.slice? (fnPtrQ (fnTy [.mk (.float .double) { const := true } none]))).isNone,
+      (QualType.slice? (fnPtrQ (fnTy [.mk (.float .float) { const := true } none]))).isNone) =
       (some (.ptr (.fn (.flt .double) (.cons (.int .int) .nil))),
-        some (.ptr (.fn (.int .int) (.cons (.flt .double) .nil))), true) := by
+        some (.ptr (.fn (.int .int) (.cons (.flt .double) .nil))),
+        some (.ptr (.fn (.flt .float) (.cons (.flt .float) .nil))), true, true) := by
   decide +kernel
 
 /-- The bounds of a call through a function pointer agree: `Bounds`

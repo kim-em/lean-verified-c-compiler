@@ -2,9 +2,11 @@
    functions whose parameters and results are `float` or `double` (C17
    6.7.6.3; the values pass in %xmm registers, psABI §3.2.3). Quake's
    byte-order hooks (`float (*BigFloat)(float)`, chosen at run time and
-   called; here the swap is a negation), a table of `double (*)(double)`, a mixed signature (INTEGER
-   and SSE arguments counted apart: an `int` after two `double`s), a
-   `float` result widened by the caller, a function pointer of such a
+   called; here the swap is a negation; both selections), a table of
+   `double (*)(double)`, a mixed signature (INTEGER and SSE arguments
+   counted apart: an `int` after two `double`s), a `float` result
+   converted to `double` by the caller (6.3.1.5p1), a discarded floating
+   result (6.3.2.2p1) of a call made for its side effect, a function pointer of such a
    type as a parameter, a result and a structure member, eight SSE
    arguments (the most the slice passes, Slice.maxSseArgs) through a
    pointer, and a conversion to another function pointer type and back
@@ -25,6 +27,8 @@ static double mix(double a, double b, int n) { return a * n + b; }
 static float third(float a) { return a / 3.0f; }
 static double apply(double (*f)(double), double x) { return f(x); }
 static double (*pick(int i))(double) { return i ? twice : half; }
+static int hits;
+static double bump(double x) { hits = hits + 1; return x * 3; }
 static double sum8(double a, double b, double c, double d, double e, double f, double g, double h) {
   return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h;
 }
@@ -40,19 +44,28 @@ static void put(long v) {
 }
 
 int main(void) {
-  int big = 0;
+  int big;
   double (*m)(double, double, int) = mix;
   float (*t)(float) = third;
   double (*(*pk)(int))(double) = pick;
   double (*s8)(double, double, double, double, double, double, double, double) = sum8;
   struct hooks h = { fsame, mix, 7 };
   long (*erased)(long);
-  if (big) { BigFloat = fsame; LittleFloat = fswap; }
-  else { BigFloat = fswap; LittleFloat = fsame; }
-  put((long)LittleFloat(2.5f) + (long)(BigFloat(BigFloat(-6.0f))));
+  for (big = 0; big < 2; big++) {
+    if (big) { BigFloat = fsame; LittleFloat = fswap; }
+    else { BigFloat = fswap; LittleFloat = fsame; }
+    put((long)LittleFloat(2.5f) + 10 * (long)BigFloat(-6.0f) + 1000 * (long)(BigFloat(BigFloat(-7.0f))));
+  }
   put((long)(tab[0](9.0) * 10) + (long)tab[1](4.5) + (long)tab[2](-3.0));
   put((long)m(1.5, 0.25, 4) + (long)(h.step(2.0, 0.5, 3) * 10) + h.tag);
   put((long)(t(9.0f) * 100));
+  put((long)((double)t(1.0f) * 1e9));
+  {
+    double (*b)(double) = bump;
+    (void)b(1.0);
+    b(2.0);
+    put(hits);
+  }
   put((long)apply(sq, 1.5 * 4) + (long)apply(pick(1), 21.0) + (long)pk(0)(84.0));
   put((long)s8(1, 2, 3, 4, 5, 6, 7, 8));
   put((long)(h.conv(0.75f) * 4) + (BigFloat == fswap) + 10 * (h.conv != third));

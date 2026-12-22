@@ -9,7 +9,9 @@
    address of a foreign function received as a result (the unit also
    calls it directly, so the linked model has its block, C17 6.5.2.2p9;
    the unit does not take it itself, which a non-PIE compile refuses,
-   [driver.fn-addr-nopie]), called through and passed back out; and a function of the unit taking a pointer to
+   [driver.fn-addr-nopie]), called through and passed back out, at
+   `double` and at `float` (a 32-bit SSE value each way, one result
+   discarded, 6.3.2.2p1); and a function of the unit taking a pointer to
    such a function, called back by the foreign side with its own. */
 int putchar(int c);
 
@@ -19,6 +21,8 @@ double fsum3(double (*f)(int, double), int n);
 double fhalf(double x);
 double (*fkeepd(double (*f)(double)))(double);
 double (*fgethalf(void))(double);
+float fnegf(float x);
+float (*fgetneg(void))(float);
 double fvia(double (*g)(double (*)(double), double), double x);
 
 static double sq(double x) { return x * x; }
@@ -44,5 +48,10 @@ int main(void) {
   put((long)k(7.0) + (long)h(84.0) + (long)fhalf(10.0) + (fkeepd(h) == h));
   put((long)fvia(uapply, 64.0));
   put((long)fmapd(fkeepd(h), 30.0));
+  {
+    float (*ng)(float) = fgetneg();
+    (void)ng(1.0f);
+    put((long)(ng(2.5f) * 4) + (long)fnegf(-3.0f));
+  }
   return 0;
 }

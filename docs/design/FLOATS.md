@@ -255,9 +255,10 @@ it is conforming: an implementation may always decline to contract.
     documented restriction; never `envBad`. Where it is less defined
     than C17 (below), decision 72 requires a named, tested refusal or a
     blocking follow-up before it lands. The environment-pointer case is
-    refused today by the intake's refusal of every indirect call
-    (`Slice.checkCallee`, `slice.expr`), and admitting indirect calls
-    needs a replacement check or a blocking follow-up. C17 7.6.1p2: "If part of
+    was refused, when this was written, by the intake's refusal of
+    every indirect call (`Slice.checkCallee`, `slice.expr`); fn-ptr F3a
+    admitted indirect calls and F3c floating ones, with the
+    environment-pointer case recorded as c17-151 (docs/C-SEMANTICS.md). C17 7.6.1p2: "If part of
     a program tests floating-point status flags, sets floating-point
     control modes, or runs under non-default mode settings, but was
     translated with the state for the `FENV_ACCESS` pragma 'off', the

@@ -131,9 +131,9 @@ variadic `fty` or one without a prototype, extended by the trailing
 arguments, all of them without a prototype), its trailing arguments' C
 types aside (`Sig.vaTys`); or an indirect call (fn-ptr F3a) at the
 signature, with floating types (fn-ptr F3c), of a call type with at most
-`Slice.maxCallArgs` parameters, at most `Slice.maxSseArgs` of them of
-class SSE (`Typed.calleeCompat`), its trailing arguments' C types aside
-too. A call's type is `Typed.funTypeOk` with floats at the volatile flag
+`Slice.maxCallArgs` parameters in all, at most `Slice.maxSseArgs` of
+them of class SSE (`Typed.calleeCompat`), its trailing arguments' C types
+and the variadic mark aside too (`Sig.vaTys`, `Sig.va`). A call's type is `Typed.funTypeOk` with floats at the volatile flag
 `vol` of the typing its expression was lowered at. -/
 def CallGood (P : Ast.Program) (S : List String) (i : IR.Instr) (vol : Bool := false) : Prop :=
   match i with

@@ -74,7 +74,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   structure or union parameters or results, no enums, floating values
   or scalar objects (without the flag),
   no function pointers but those of `Ty.fn` (fn-ptr F3a: prototyped,
-  non-variadic, with integer, pointer and function-pointer signatures, as
+  non-variadic, with integer, pointer and function-pointer signatures,
+  and since fn-ptr F3c `float` and `double` parts, which only a call at
+  the floats flag passes or returns, as
   parameters, results and members since fn-ptr F3b-i (a member reached
   through an object pointer is an F3a object load or store: by a
   first-member conversion, C17 6.7.2.1p15 (p16 for a union), held in an
@@ -374,9 +376,11 @@ inductive Ty where
   | arr (t : Ty) (n : Nat)
   -- `float` or `double` (#869), with the slice's qualifiers (`sliceQuals`,
   -- since #870, which it forgets): as a
-  -- pointer's target (`double *`) or an array's element (`double a[4]`,
-  -- `QualType.object?`) only, never a value's type. A floating scalar is
-  -- `QualType.flt?`'s, not a `Ty`, and `CType.slice?` never gives `flt`.
+  -- pointer's target (`double *`), an array's element (`double a[4]`,
+  -- `QualType.object?`) or, since fn-ptr F3c, a parameter or result of a
+  -- function type (`Ty.fn`, `sigPart?`) only, never a value's type. A
+  -- floating scalar is `QualType.flt?`'s, not a `Ty`, and `CType.slice?`
+  -- never gives `flt`.
   | flt (k : FloatKind)
   -- An array whose length is known only at run time (a variable length
   -- array, `[n]`, or its unspecified view, `[*]`; the bound erased, C17
@@ -2624,11 +2628,12 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
   -- A call through a pointer to a function (fn-ptr F3a, C17 6.5.2.2p1):
   -- `fp(x)`, `ops[i](a, b)`, `(*fp)(x)`. Its type is the pointee's, which
   -- is prototyped and not variadic (`Ty.fn`), with at most `maxCallArgs`
-  -- (22) parameters; `Bounds` caps every call's type at the same 22
-  -- INTEGER parameters (`Bounds.maxParams`), and refuses 23 too. Since
-  -- fn-ptr F3c its parameters and result may be `float` or `double`
-  -- (`sigPart?`), checked at the flag (`checkFunType`), at most
-  -- `maxSseArgs` (8) of them parameters, as `Bounds` caps every call's.
+  -- (22) parameters in all, whatever their classes. Since fn-ptr F3c its
+  -- parameters and result may be `float` or `double` (`sigPart?`),
+  -- checked at the flag (`checkFunType`), at most `maxSseArgs` (8) of the
+  -- parameters of class SSE. `Bounds` caps every call's type at 22
+  -- INTEGER and 8 SSE parameters counted apart (`Bounds.maxParams`), so
+  -- 22 `int`s and a `double` pass `Bounds` and are refused here.
   | _ =>
     match QualType.slice? fn.ty with
     | some (.ptr (.fn _ _)) => checkFunType loc "the called function" fty floats ++

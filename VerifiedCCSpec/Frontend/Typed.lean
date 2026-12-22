@@ -309,9 +309,9 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
     | none => false
   -- A call through a pointer to a function (fn-ptr F3a): the call's type
   -- is the pointee's (`fnPtrTo`), which the frontend calls through, with
-  -- at most `Slice.maxCallArgs` (22) parameters, the slice's bound on a
-  -- call's arguments; `Bounds` caps every call's type at the same 22
-  -- INTEGER parameters (`Bounds.maxParams`). The equality is of the slice types
+  -- at most `Slice.maxCallArgs` (22) parameters in all, the slice's bound
+  -- on a call's arguments; `Bounds` caps every call's type at 22 INTEGER
+  -- and 8 SSE parameters counted apart (`Bounds.maxParams`). The equality is of the slice types
   -- (`Slice.Ty`), which drop qualifiers (`QualType.slice?` forgets the
   -- slice's: `F` and `F const` project alike, as do `int (*)(const int
   -- *)` and `int (*)(int *)`); the exact pointee signature, up to the

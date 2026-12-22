@@ -1478,7 +1478,7 @@ gcc), and `tests/intake/reject/variadic.c` and `va-end-bytes.c`,
 variadic definitions the intake admits, refused by `slice.expr` for
 their builtins.
 
-## Function pointers (fn-ptr F3a, F3b-i, F3c)
+## Function pointers (fn-ptr F3a, F3b-i, F3b-ii, F3c)
 
 The intake accepts pointers to function types (`Slice.Ty.fn`, with its
 parameter list `Slice.TyList`): a pointer, unqualified or `const`, to a
@@ -1497,19 +1497,22 @@ Since F3c a parameter or result may also be `float` or `double` itself
 (`Slice.sigPart?`, recorded as `Ty.flt`: `float (*BigFloat)(float)`,
 `double (*)(double, int)`), unqualified as a parameter, at any nesting
 level; `long double` stays out. Such a pointer is a pointer value of the
-integer slice too, but a call through it passes and returns floating
-values, so the call is checked at the floats slice's flag
-(`Slice.checkCallee`, `checkFunType`) and the integer slice refuses it.
+integer slice too, but a call through it passes a floating argument or
+returns a floating result (or both), so the call is checked at the
+floats slice's flag (`Slice.checkCallee`, `checkFunType`) and the
+integer slice refuses it.
 A function type's result is the
 unqualified version of the declared one (C17 6.7.6.3p5), so `const int
 (*)(void)` and `int (*)(void)` are one type: assigning, passing or
 comparing one as the other needs no conversion, and a cast from one to
 the other is an identity cast.
-A call through one passes at most `Slice.maxCallArgs` (22) arguments,
-at most `Slice.maxSseArgs` (8) of them of class SSE (since F3c, all in
-`%xmm0`-`%xmm7`), and `Bounds` caps every call's type at the same 22
-INTEGER parameters (`Bounds.maxParams`, stack arguments since #776) and
-8 SSE ones. Admitted:
+A call through one passes at most `Slice.maxCallArgs` (22) arguments in
+all, whatever their classes, at most `Slice.maxSseArgs` (8) of them of
+class SSE (since F3c, all in `%xmm0`-`%xmm7`); `Bounds` caps every
+call's type at 22 INTEGER parameters (`Bounds.maxParams`, stack
+arguments since #776) and 8 SSE ones, counted apart, so 22 `int`s and a
+`double` pass `Bounds` and are refused for a call through a pointer.
+Admitted:
 
 * a function designator decaying to its address, as a value (C17
   6.3.2.1p4): `int (*f)(int) = inc;`, `g = inc;`, `ops[i] = add;`, and a
@@ -1733,7 +1736,11 @@ environment, also as a variadic argument), `tests/intake/accept-libc/qsort.c`, t
 `fnptr_slice_types`, `fnptr_conv`, `fnptr_sig`, `fnptr_addr_type` and
 `fnptr_member_ok`, LowerTests `typed_fnptr_conv_addr`, the driver's PIC
 refusal tests and the default-PIE `apply(&inc)` (tests/run.sh,
-*shared*), and the difftest's `+fnptr` (TESTING.md).
+*shared*), and the difftest's `+fnptr` (TESTING.md). F3c's: `fnptr-float.c`
+and `fnptr-float-env.c` (with its gcc component, both also at -O1),
+the IntakeTests theorems `fnptr_float_parts`, `fnptr_callee_sse` and `fnptr_callee_sse_mixed`
+(the SSE bound, the total bound across classes, and the integer slice's
+refusal of the call) and LowerTests `typed_fnptr_callee_sse`.
 
 ## Functions without a prototype (the `functions` unblocker, PR B and its successor)
 

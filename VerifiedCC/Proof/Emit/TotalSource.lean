@@ -195,11 +195,12 @@ theorem mapM_some_length {α β : Type} {f : α → Option β} :
 /-! ### What a selected instruction satisfies -/
 
 /-- What an indirect call's signature satisfies (fn-ptr F2, F3a, F3c): it
-is the signature, with floating types (fn-ptr F3c), of
-`Slice.callType fty args` for a function type `fty` of `Typed`
-(`Typed.funTypeOk` with floats), with at most `Slice.maxCallArgs`
-parameters, at most `Slice.maxSseArgs` of them of class SSE, its trailing
-arguments' C types aside (`Sig.vaTys`). -/
+is the signature, with floating types (fn-ptr F3c), of the call type
+`Slice.callType fty args` (prototyped, not variadic), which is a
+function type of `Typed` (`Typed.funTypeOk` with floats), with at most
+`Slice.maxCallArgs` parameters in all, at most `Slice.maxSseArgs` of
+them of class SSE, the trailing arguments' C types and the variadic mark
+aside (`Sig.vaTys`, `Sig.va`). -/
 def IndKey (sig : Sig) : Prop :=
   ∃ fty args, Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) true =
       some { sig with vaTys := [], va := false } ∧
@@ -216,7 +217,8 @@ or `d` a definition whose entry type, `Slice.defType`, is compatible
 with the call's, `Slice.callType`), two separate conditions, with the widths of the signature of its call type
 (`Slice.callType fty args`: `fty`'s for a prototyped non-variadic `fty`,
 else its parameters followed by the trailing arguments' types, all of
-them for a type without a prototype), with at most `Slice.maxCallArgs` arguments if
+them for a type without a prototype), with at most `Slice.maxCallArgs`
+arguments of class INTEGER and `Slice.maxSseArgs` of class SSE if
 variadic (`Typed.callArity`). A selected indirect call (fn-ptr F3a,
 F3c) has the widths and classes of a signature `IndKey` takes. No other
 instruction is a call. -/
