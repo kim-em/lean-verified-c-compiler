@@ -409,6 +409,9 @@ theorem funBlocks_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : Fu
   | free hb _ _ _ _ ih => exact ih (funBlocks_free hp hb)
   | output _ ih => exact ih hp
   | input _ ih => exact ih hp
+  | @loaderWrite m _ _ _ _ _ b blk _ hb _ _ _ _ _ ih =>
+    exact ih (funBlocks_update hp fun uo x hk => hp _ blk hb uo x hk)
+  | handoff _ _ _ ih => exact ih hp
 
 theorem funBlocks_bindParams {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
     (h : BindParams L a m ps vs a' m' bs) (hp : FunBlocks L m) : FunBlocks L m' := by

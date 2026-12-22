@@ -277,6 +277,15 @@ inductive CopyHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → 
       CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
         n [.instr (.copy a b sz (Compile.aggPad X.T X.P.composites k sz))] none n₂
 
+/-- **`va_start` and `va_end` at their own code**: the operand's code
+has run (`MRAt.vaStart`, `MRAt.vaEnd`), and the `vaStart` or `vaEnd` is
+next. -/
+inductive VaHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
+  | start {e ty k n p n₁ nm fe} : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ →
+      VaHeadAt (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n [.instr (.vaStart p)] none n₁
+  | end_ {e ty k n p n₁ nm fe} : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ →
+      VaHeadAt (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n [.instr (.vaEnd p)] none n₁
+
 end
 
 /-- `CondHeadAt` without the flag. -/
@@ -287,6 +296,8 @@ abbrev PtrConvHead (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) := PtrC
 abbrev OvfHead (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) := OvfHeadAt X G ρ m false
 /-- `CopyHeadAt` without the flag. -/
 abbrev CopyHead (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) := CopyHeadAt X G ρ m false
+/-- `VaHeadAt` without the flag. -/
+abbrev VaHead (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) := VaHeadAt X G ρ m false
 
 /-! ### The full-expression steps -/
 
@@ -360,6 +371,8 @@ structure StepPartsAt (fl : Bool) : Prop where
   ovf : ∀ fl, HeadStepsAt fl (fun X G ρ m => OvfHeadAt X G ρ m fl)
   /-- The `copy` of `__builtin_memcpy`. -/
   copy : ∀ fl, HeadStepsAt fl (fun X G ρ m => CopyHeadAt X G ρ m fl)
+  /-- The `vaStart` and `vaEnd` of `va_start` and `va_end`. -/
+  va : ∀ fl, HeadStepsAt fl (fun X G ρ m => VaHeadAt X G ρ m fl)
   /-- A load with no lowered step. -/
   loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool} {rp : List LeanCFrontend.Ast.ConvKind}, e.ty.quals.volatile = false →

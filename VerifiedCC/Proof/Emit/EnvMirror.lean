@@ -42,7 +42,10 @@ What it assumes (`EnvAgree`):
   bytes below the stack, the units' functions to lie in the code, and
   every object the units declare to lie in `Image.visible` with at least
   its declared size (a foreign object with a smaller `.size` in the
-  symbol table than the units' declaration is not covered).
+  symbol table than the units' declaration is not covered);
+* the image lists no loader data objects (`noLoader`,
+  `Open.Image.loaderObjs = []`), so the target performs neither loader
+  operation, and `ops_mirror`'s handoff and loader-write cases are empty.
 
 And of the state (premises): the reserved bytes lie at or above the
 guard's bottom
@@ -60,6 +63,11 @@ structure EnvAgree (E : ECtx) : Prop where
   stackLo : E.FL.stackLo = E.I.base.stackLo
   top : E.FL.top = E.I.base.top
   priv : ∀ h x, Open.Private E.I h x → E.FL.Private (Mx.symsOf E.P) h x
+  /-- The image lists no loader data objects (`Open.Image.loaderObjs`,
+  ledger 195 T a), so the target's environment performs neither loader
+  operation (`Open.Ops.loaderWrite`, `Open.Ops.handoff`); its ordinary
+  writes keep their own rules. -/
+  noLoader : E.I.loaderObjs = []
 
 /-! ## The source's environment keeps its stack mapped -/
 
@@ -151,6 +159,8 @@ theorem ops_heap {I : Open.Image} : ∀ {M : DataMem} {h : Open.Heap} {ops : Lis
   | _, _, _, _, _, .free hops => by rw [ops_heap hops, unrecord_eq]; rfl
   | _, _, _, _, _, .output hops => by rw [ops_heap hops]; rfl
   | _, _, _, _, _, .input hops => by rw [ops_heap hops]; rfl
+  | _, _, _, _, _, .loaderWrite _ _ _ hops => by rw [ops_heap hops]; rfl
+  | _, _, _, _, _, .handoff _ hops => by rw [ops_heap hops]; rfl
 
 /-! ## The source's live allocations: a sublist of the target's -/
 
@@ -183,7 +193,8 @@ theorem heapAfter_sublist : ∀ (ops : List C.EnvOp) {hs h : Bridge.Flat.Heap}, 
   | .alloc _ _ :: ops, _, _, hsub => heapAfter_sublist ops (hsub.cons_cons _)
   | .free a :: ops, _, _, hsub => heapAfter_sublist ops (unrecord_sublist a hsub)
   | .read .. :: ops, _, _, hsub | .write .. :: ops, _, _, hsub | .output .. :: ops, _, _, hsub
-  | .input .. :: ops, _, _, hsub | .threadStart .. :: ops, _, _, hsub | .threadExit :: ops, _, _, hsub =>
+  | .input .. :: ops, _, _, hsub | .threadStart .. :: ops, _, _, hsub | .threadExit :: ops, _, _, hsub
+  | .loaderWrite .. :: ops, _, _, hsub | .handoff :: ops, _, _, hsub =>
     heapAfter_sublist ops hsub
 
 theorem inRanges_sublist {hs h : Bridge.Flat.Heap} (hsub : hs.Sublist h) {x : Nat}
@@ -202,7 +213,7 @@ theorem private_sublist {FL : Bridge.FlatLayout} {syms : List (C.Sym × Nat)} {h
 /-- **The listed operations**: the target's, from memory agreeing with the
 source's outside the reserved bytes `R`, are the source's, or the source's
 break their contract; the target keeps the reserved bytes. -/
-theorem ops_mirror {I : Open.Image} (R W : Nat → Bool) :
+theorem ops_mirror {I : Open.Image} (hL : I.loaderObjs = []) (R W : Nat → Bool) :
     ∀ {M : DataMem} {h : Open.Heap} {ops : List C.EnvOp} {M₂ : DataMem} {h' : Open.Heap},
       Open.Ops I M h ops M₂ h' → ∀ (m : Mx.FMem), (∀ x, R x = false → byte M x = m x) →
       (∀ y, R y = true → (m y).isSome) →
@@ -215,7 +226,7 @@ theorem ops_mirror {I : Open.Image} (R W : Nat → Bool) :
     by_cases hra : R a = true
     · exact .inr (.readBad (.inl hra))
     · have hma : m a = some v := by rw [← hA a (by simpa using hra)]; exact hv
-      rcases ops_mirror R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
+      rcases ops_mirror hL R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
       · exact .inl ⟨m₂, .read hra hma h1, h2, h3, h4⟩
       · exact .inr (.read hra hma hb)
   | M, h, _, _, _, .write (a := a) (v := v) hv hops, m, hA, hR => by
@@ -239,7 +250,7 @@ theorem ops_mirror {I : Open.Image} (R W : Nat → Bool) :
         intro y hy
         have hya : y ≠ a := by rintro rfl; rw [hbad.1] at hy; cases hy
         simp only [m₁]; rw [if_neg (by omega)]; exact hR y hy
-      rcases ops_mirror R W hops m₁ hA' hR' with ⟨m₂, h1, h2, h3, h4⟩ | hb
+      rcases ops_mirror hL R W hops m₁ hA' hR' with ⟨m₂, h1, h2, h3, h4⟩ | hb
       · refine .inl ⟨m₂, .write (by simp [hbad.1]) (by simp [hbad.2]) hw h1, h2, fun y hy => ?_, h4⟩
         have hya : y ≠ a := by rintro rfl; rw [hbad.1] at hy; cases hy
         rw [h3 y hy, byte_insert' M ha v y, if_neg hya]
@@ -251,21 +262,23 @@ theorem ops_mirror {I : Open.Image} (R W : Nat → Bool) :
       cases hr : R (a + i)
       · rw [← hA _ hr]; exact (hv _ (by omega) (by omega)).1
       · exact hR _ hr
-    rcases ops_mirror R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
+    rcases ops_mirror hL R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
     · exact .inl ⟨m₂, .alloc hmap h1, h2, h3, h4⟩
     · exact .inr (.alloc hmap hb)
   | M, h, _, _, _, .free (a := a) hops, m, hA, hR => by
-    rcases ops_mirror R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
+    rcases ops_mirror hL R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
     · exact .inl ⟨m₂, .free h1, h2, h3, h4⟩
     · exact .inr (.free hb)
   | M, h, _, _, _, .output hops, m, hA, hR => by
-    rcases ops_mirror R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
+    rcases ops_mirror hL R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
     · exact .inl ⟨m₂, .output h1, h2, h3, h4⟩
     · exact .inr (.output hb)
   | M, h, _, _, _, .input hops, m, hA, hR => by
-    rcases ops_mirror R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
+    rcases ops_mirror hL R W hops m hA hR with ⟨m₂, h1, h2, h3, h4⟩ | hb
     · exact .inl ⟨m₂, .input h1, h2, h3, h4⟩
     · exact .inr (.input hb)
+  | _, _, _, _, _, .loaderWrite hs _ _ _, _, _, _ => by rw [hL] at hs; cases hs
+  | _, _, _, _, _, .handoff hl _, _, _, _ => absurd hL hl
 
 /-- The open process's unlisted changes while the environment has
 control, over a free stack `F` (the bytes it may change unlisted): `F`'s bytes
@@ -371,7 +384,7 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {O : Mx.EnvStack} {Ft : Open.Hea
       ((fun x => if Mx.envReserved E.FL stk x = true then m x else byte M₁ x) y).isSome := by
     intro y hy; simp only [hy, ↓reduceIte]; exact hmap y hy
   generalize (fun x => if Mx.envReserved E.FL stk x = true then m x else byte M₁ x) = m₁ at hm1 hA1 hmap1
-  rcases ops_mirror (Mx.envReserved E.FL stk) (Mx.readOnly E.P E.FL) hops m₁ hA1 hmap1 with
+  rcases ops_mirror hEA.noLoader (Mx.envReserved E.FL stk) (Mx.readOnly E.P E.FL) hops m₁ hA1 hmap1 with
     ⟨m₂, ho, hA2, hk2, hmap2⟩ | hb
   · have hmap₁ : StackMapped E m₁ := scribble_stackMapped hEA hm1 hMA.mapped
     have hmap₂ : StackMapped E m₂ := fun x hx1 hx2 => by rw [envOps_isSome ho x]; exact hmap₁ x hx1 hx2

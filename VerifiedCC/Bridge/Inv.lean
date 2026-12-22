@@ -286,9 +286,10 @@ PR 4b. (The dynamic pointer operations, `ptrAddDyn` and `ptrDiffDyn`,
 are covered.) Also no atomic operation (docs/design/ATOMICS.md),
 interim: before PR A2 `FAct.instr` gives one no action and
 `FStep.instrWrong` steps it silently to `.wrong`, and PR A2 lifts
-this. -/
+this; nor a varargs builtin, likewise until varargs-defs PR 1b-ii
+(`Instr.flatRefused`). -/
 def StaticInst : Inst → Prop
-  | .op i => i.isAtomic = false
+  | .op i => i.flatRefused = false
   | .dynAlloc .. | .alloca .. => False
   | _ => True
 
@@ -355,9 +356,10 @@ def NoStuckCode (gs : List Cfg.Unit) : Prop :=
 
 /-- What the simulation of an instruction needs of the code: a running
 instruction is no atomic operation (until docs/design/ATOMICS.md's PR
-A2). -/
+A2) and no varargs builtin (until varargs-defs PR 1b-ii;
+`Instr.flatRefused`). -/
 def OpsStatic (gs : List Cfg.Unit) : Prop :=
-  ∀ u fn i body term, CodeAt gs u fn (.op i :: body) term → i.isAtomic = false
+  ∀ u fn i body term, CodeAt gs u fn (.op i :: body) term → i.flatRefused = false
 
 theorem StaticProg.noStuck {gs : List Cfg.Unit} (hs : StaticProg gs) : NoStuckCode gs := by
   intro u fn body term hc

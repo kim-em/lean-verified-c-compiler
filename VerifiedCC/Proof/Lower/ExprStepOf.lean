@@ -97,6 +97,7 @@ theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n'
     | neg => first | exact rfl | exact trivial
   | ovf h => left; cases h <;> exact headOf_setsFrom _ _ _ rfl
   | copy h => left; cases h <;> first | exact rfl | exact trivial
+  | va h => left; cases h <;> first | exact rfl | exact trivial
   | logNot _ hc | toBool _ hc => left; cases hc <;> first | exact rfl | exact trivial
   | logRight _ _ _ hsb => left; cases hsb <;> first | exact rfl | exact trivial
   | trap => exact .inr ⟨_, _, _, rfl, rfl⟩
