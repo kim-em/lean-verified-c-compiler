@@ -539,9 +539,10 @@ theorem lvSrc_of_lvalue {X : Typed.Ctx} {fl vl vo : Bool} : ∀ (e : Ast.Expr), 
     | _ => cases vl <;> simp [Typed.lvalue] at h
 
 /-- An expression `Typed` types as a value is not a designator. -/
-theorem notLv_of_expr {X : Typed.Ctx} {e : Ast.Expr} {fl : Bool} (h : Typed.expr X e fl = true) : NotLv (.src e) := by
+theorem notLv_of_expr {X : Typed.Ctx} {e : Ast.Expr} {fl vo : Bool} (h : Typed.expr X e fl false vo = true) :
+    NotLv (.src e) := by
   obtain ⟨n, ty, c, l⟩ := e
-  cases fl <;> cases n <;> simp_all [NotLv, Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF]
+  cases fl <;> cases vo <;> cases n <;> simp_all [NotLv, Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF]
 
 theorem ge_one {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {e : Ast.Expr}
     (hk : kidsOf n = some [e]) (hn : NodeOK L.target (L.comps a.unit) n ty) (hs : seqRest n = []) (he : GE L a e)
@@ -568,6 +569,7 @@ theorem ge_callee (hc : SCtx L a P B) {fn : Ast.Expr} (h : Typed.callee (ctxOf P
 `cast` on a pointer operand; `Typed` gives the operand and result types:
 integers, or for a `cast` of a pointer the identity pointer cast
 (`Slice.identityPtrCast`, `C.CastSame`). -/
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_convInt {fl cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty : QualType} {c : ValueCat} {l : SrcPos}
     (ih : IHE L a P B fl e) (hk : Typed.intConv k = true)
     (h₁ : Typed.node' (ctxOf P a) ty (.conv k e cf fe rp) fl = true) (h₂ : scN B (.conv k e cf fe rp) = true)

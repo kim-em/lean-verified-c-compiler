@@ -76,14 +76,24 @@ theorem dblUnit_typedAt : ∀ P ∈ [dblUnit], TypedAt true P := by
   simp only [List.mem_singleton] at hP; subst hP
   exact congrArg Prod.snd typed_check_pin
 
+/-- The unit is typed at `true` at either `vol` flag: it has no volatile
+object. -/
+theorem dblUnit_checkAt {vo : Bool} : ∀ P ∈ [dblUnit], Typed.checkAt true P false vo = true := by
+  intro P hP
+  simp only [List.mem_singleton] at hP; subst hP
+  cases vo
+  · exact dblUnit_typedAt _ (by simp)
+  · decide +kernel
+
 /-- Entering `double f(void) { return 1.0; }`: its unit has the typing
-facts at `true` only, and its body is typed at `true`. -/
+facts at `true` only, and its body is typed at `true`, at either `vol`
+flag. -/
 example {vo : Bool} {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.body = jumpBody (.block #[] #[.ret (some oneD)])) :
-    ActT [dblUnit] a fun Y ret => Typed.stmt Y ret (.block #[] #[.ret (some oneD)]) true = true ∧
+    ActT [dblUnit] a fun Y ret => Typed.stmt Y ret (.block #[] #[.ret (some oneD)]) true false vo = true ∧
       TypedKAt Y ret true vo (.endBlock [] .stop) := by
   have hd : (srcL [dblUnit]).funDefIn 0 dblFn.symbol = some (dblFn, jumpBody (.block #[] #[.ret (some oneD)])) := by
     simp [C.Linked.funDefIn, dblUnit, dblFn]
-  exact tinv_entry dblUnit_typedAt hd hu hf hb []
+  exact tinv_entry (vo := vo) dblUnit_checkAt hd hu hf hb []
 
 /-- The same unit is `Typed` (`Typed.check` is `checkAt true`), and not
 typed off the floats slice. -/
@@ -120,9 +130,8 @@ example (m : C.Mem) : ¬ TInv [dblUnit] (.expr (.src negOne) .discard .stop dblA
 /-- Unfolding `-1.0` (`Red.unfold`) keeps the invariant at `true`
 (`TInvAt.rstep`): the floating operand `1.0`, still unevaluated, keeps
 its typing at the flag. -/
--- vol := false: generalised by c-2a-iii-2c
-example {L : C.Linked} (m : C.Mem) :
-    TInvAt [dblUnit] true false (.expr (.op (.unary .neg .double oneD) dblTy [.src oneD]) .discard .stop dblAct [] m) := by
+example {vo : Bool} {L : C.Linked} (m : C.Mem) :
+    TInvAt [dblUnit] true vo (.expr (.op (.unary .neg .double oneD) dblTy [.src oneD]) .discard .stop dblAct [] m) := by
   have hr : C.Red ⟨L, dblAct⟩ (.src negOne) m (.op (.unary .neg .double oneD) dblTy ([oneD].map .src)) m :=
     .unfold rfl
   refine TInvAt.rstep (negOne_tinv m) (L := L) ⟨_, _, ?_, hr⟩
@@ -133,11 +142,10 @@ example {L : C.Linked} (m : C.Mem) :
 /-- Every C step from the waiting state of `dblUnit`, a call in from the
 environment among them (`Step.callIn`), keeps the invariant at `true`
 (`TInvAt.cstep`), for a source state with `SInvAt true`. -/
--- vol := false: generalised by c-2a-iii-2c
-example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
-    (hsi : Progress.SInvAt true false (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
-    TInvAt [dblUnit] true false s' :=
-  TInvAt.cstep dblUnit_typedAt h hsi fun _ h => nomatch h
+example {vo : Bool} {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
+    (hsi : Progress.SInvAt true vo (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    TInvAt [dblUnit] true vo s' :=
+  TInvAt.cstep dblUnit_checkAt h hsi fun _ h => nomatch h
 
 /-- The state a call in to `f` enters, its body at the start, has the
 invariant only at `true`: without the flag `return 1.0;` is untyped. -/

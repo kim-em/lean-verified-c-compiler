@@ -19,8 +19,9 @@ holds 7 (`mem 8 seven vI2`):
   proved: the read is a volatile scalar load (`VolOK`) whose operand is
   a designator (`VolKids`);
 - so progress (`SInvAt.progress`) holds of it: it is not stuck;
-- its step is `Step.vol`, the read of 7 with its event, and it is not a
-  silent step;
+- every step from it makes a volatile read's event (`vState_step_read`:
+  no silent step, and none to undefined behaviour), so the step progress
+  gives is `Step.vol`; that step reads 7, with the event of address 20;
 - and the invariant holds at `vol := false` too, where `GR` admits the
   read as well (`GR`'s volatile cases do not depend on the flag).
 
@@ -98,6 +99,179 @@ theorem vState_step_vol (E : C.EnvSpec) (log : List C.Event) :
       (.expr (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) .discard (.endBlock [] .stop) dblAct []
         (mem 8 seven vI2)) :=
   .vol (noConflict_le1 _ (by decide)) .here vState_volStep
+
+
+/-! ### Every step of the state is the volatile read
+
+So the step progress gives is `Step.vol`: no silent step (`Red`, or one
+to undefined behaviour) applies. -/
+
+/-- The redexes of `vload`: itself, or its operand. -/
+theorem plug_vload {r r' e' : C.RExpr} (h : C.Plug vload r r' e') : r = vload ∨ r = .loc (.blk 0 4) [] := by
+  generalize hv : vload = e at h
+  cases h with
+  | here => subst hv; exact .inl rfl
+  | @kid _ _ _ i _ _ _ _ hk hp =>
+    simp only [vload, C.RExpr.op.injEq] at hv; obtain ⟨-, -, rfl⟩ := hv
+    rcases i with _ | i
+    · simp only [List.getElem?_cons_zero, Option.some.injEq] at hk; subst hk; cases hp; exact .inr rfl
+    · simp at hk
+  | seqd => cases hv
+  | pend => cases hv
+
+theorem plugRet_vload {r r' e' : C.RExpr} (h : C.PlugRet vload r r' e') : r = vload ∨ r = .loc (.blk 0 4) [] := by
+  generalize hv : vload = e at h
+  cases h with
+  | here => subst hv; exact .inl rfl
+  | @kid _ _ _ i _ _ _ _ hk hp =>
+    simp only [vload, C.RExpr.op.injEq] at hv; obtain ⟨-, -, rfl⟩ := hv
+    rcases i with _ | i
+    · simp only [List.getElem?_cons_zero, Option.some.injEq] at hk; subst hk; cases hp; exact .inr rfl
+    · simp at hk
+  | seqd => cases hv
+  | pend => cases hv
+
+theorem plug2_vload {r a ea b eb : C.RExpr} (h : C.Plug2 vload r a ea b eb) : r = vload ∨ r = .loc (.blk 0 4) [] := by
+  generalize hv : vload = e at h
+  cases h with
+  | here => subst hv; exact .inl rfl
+  | @kid _ _ _ i _ _ _ _ _ _ hk hp =>
+    simp only [vload, C.RExpr.op.injEq] at hv; obtain ⟨-, -, rfl⟩ := hv
+    rcases i with _ | i
+    · simp only [List.getElem?_cons_zero, Option.some.injEq] at hk; subst hk; cases hp; exact .inr rfl
+    · simp at hk
+  | seqd => cases hv
+  | pend => cases hv
+
+/-- Revealing more addresses leaves the memory as it is: its one block
+is revealed and alive. -/
+theorem revealMore7 {m₁ : C.Mem} (h : (mem 8 seven vI2).RevealMore m₁) : m₁ = mem 8 seven vI2 := by
+  generalize hm : mem 8 seven vI2 = m at h
+  induction h with
+  | refl => rfl
+  | @step _ _ _ b _ hr _ ih =>
+    subst hm
+    cases hr with
+    | known => exact ih rfl
+    | fresh hb _ ha =>
+      by_cases h0 : b = 0
+      · subst h0; simp [mem, blk] at hb; subst hb; cases ha
+      · simp [mem, h0] at hb
+  | dead hr _ ih =>
+    subst hm
+    cases hr with
+    | @known b _ _ _ hb hal =>
+      by_cases h0 : b = 0
+      · subst h0; simp [mem, blk] at hb; subst hb; cases hal
+      · simp [mem, h0] at hb
+    | @fresh b _ _ _ hb hal =>
+      by_cases h0 : b = 0
+      · subst h0; simp [mem, blk] at hb; subst hb; cases hal
+      · simp [mem, h0] at hb
+    | none => exact ih rfl
+    | other => exact ih rfl
+
+/-- **Every step from the state is labelled with a volatile read**: no
+silent step applies, to a value or to undefined behaviour. -/
+theorem vState_step_read (E : C.EnvSpec) (log : List C.Event) {l : Option C.Event} {s' : C.State}
+    (h : C.Step LD E log vState l s') : ∃ a av, l = some (.vol false a av) := by
+  generalize hs : vState = s at h
+  cases h
+  all_goals try (simp only [vState, vload, C.State.expr.injEq, reduceCtorEq, false_and, and_false] at hs; done)
+  all_goals (simp only [vState, C.State.expr.injEq] at hs; obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hs)
+  case alloca => rcases plugRet_vload ‹C.PlugRet vload _ _ _› with h | h <;> simp [vload] at h
+  case allocaUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
+  case atomic => rcases plugRet_vload ‹C.PlugRet vload _ _ _› with rfl | rfl <;> cases ‹C.AtomicStep _ _ _ _ _ _›
+  case atomicUB =>
+    rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> simp [C.AtomicRedex, vload, C.AtomicNodeIn] at *
+  case atomicUBSome => rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> cases ‹C.AtomicUBSome _ _ _›
+  case atomicVol => rcases plugRet_vload ‹C.PlugRet vload _ _ _› with rfl | rfl <;> cases ‹C.AtomicVolStep _ _ _ _ _ _ _›
+  case atomicVolUB =>
+    rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> simp [C.AtomicVolRedex, C.AtomicRedex, vload] at *
+  case call =>
+    rename_i hc
+    cases hc <;> (rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h)
+  case callPreUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
+  case callUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
+  case exprAggUB =>
+    rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp only [vload, C.RExpr.op.injEq, reduceCtorEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    simp [C.AggNodeIn, lv, vintTy, Ast.Expr.ty, QualType.quals, QualType.ty] at *
+  case exprConflictUB => exact absurd ‹C.ExprConflict vload› (noConflict_le1 _ (by decide))
+  case exprStep =>
+    have hp := ‹C.PlugRed vload _ _ _›
+    unfold C.PlugRed at hp
+    split at hp
+    · rcases plugRet_vload hp with rfl | rfl <;> simp [vload, C.RExpr.isBuiltin] at *
+    · rcases plug_vload hp with rfl | rfl
+      · refine (VerifiedCC.C.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
+          ‹C.Red _ vload _ _ _›).elim
+        cases h with
+        | defer => exact hnp _ _ rfl
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+        | load hv => revert hv; decide
+        | loadNullptr hv => revert hv; decide
+        | loadAgg hv => revert hv; decide
+      · cases ‹C.Red _ (.loc _ _) _ _ _›
+  case exprUB =>
+    rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> simp [C.RedInSlice, C.NodeInSlice, vload, vintTy, lv, Ast.Expr.ty, QualType.quals] at *
+  case exprUBSome =>
+    exfalso
+    rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl
+    · cases ‹C.RedUB _ vload _› with
+      | placed _ hr _ => obtain ⟨-, hv, -⟩ := hr; revert hv; decide
+      | picked _ _ _ hr _ => obtain ⟨-, hv, -⟩ := hr; revert hv; decide
+      | bitField _ hb _ => cases hb
+      | volBitField ha => cases ha
+      | volCplxLoad _ hc => exact hc.elim
+      | volVa ha => cases ha
+      | volAgg ha _ _ hc => cases ha <;> cases hc
+      | nullptrAccess hn => obtain ⟨hv, -⟩ := hn; revert hv; decide
+      | volObj ha hv _ =>
+        simp only [C.accessed, vload, lv, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha
+        revert hv; decide
+    · have hu := ‹C.RedUB _ (.loc (.blk 0 4) []) _›
+      generalize hl : C.RExpr.loc (.blk 0 4) [] = r at hu
+      cases hu <;> first
+        | (cases hl; done)
+        | (subst hl; exact absurd ‹C.RedInSlice _ (.loc _ _)› (by simp [C.RedInSlice]))
+        | (subst hl; exact absurd ‹C.RedReadsPick _ _ (.loc _ _) _ _ _› (by rintro ⟨_, _, _, _, h, -⟩; simp [C.readTarget] at h))
+        | (subst hl; exact absurd ‹C.NullptrRedex (.loc _ _)› (by simp [C.NullptrRedex]))
+        | (subst hl; exact absurd ‹C.BFRedex _ (.loc _ _)› (fun h => by cases h))
+        | (subst hl; exact absurd ‹C.accessed (.loc _ _) = some _› (by simp [C.accessed]))
+  case stmtExprS => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
+  case stmtExprUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
+  case trap => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
+  case vol => rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> cases ‹C.VolStep _ _ _ _ _ _›; exact ⟨_, _, rfl⟩
+  case volRMW => rcases plug2_vload ‹C.Plug2 vload _ _ _ _ _› with rfl | rfl <;> cases ‹C.VolRMW _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => rcases plug2_vload ‹C.Plug2 vload _ _ _ _ _› with rfl | rfl <;> cases ‹C.VolRMW _ _ _ _ _ _ _›
+  case volRMWUB => rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> simp [C.VolRMWRedex, vload] at *
+  case volUB =>
+    rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl
+    · have hno := ‹¬∃ ev r'' m', C.VolStep LD vload _ ev r'' m'›
+      cases ‹C.RevealPick _ vload _ _› with
+      | reveal hm => rw [revealMore7 hm] at hno; exact absurd ⟨_, _, _, vState_volStep⟩ hno
+      | pick hm hrp hpk =>
+        rw [revealMore7 hm] at hrp hpk
+        obtain ⟨t, p, c, al, h₁, -, -, -, hres⟩ := hrp
+        simp only [C.readTarget, vload, Option.some.injEq, Prod.mk.injEq] at h₁
+        obtain ⟨rfl, rfl⟩ := h₁
+        cases hres
+        cases hpk with
+        | mk hb _ _ hu =>
+          simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+          obtain ⟨i, -, hi⟩ := hu
+          simp only [blk, seven] at hi; split at hi <;> cases hi
+    · exact absurd ‹C.VolRedex _ (.loc _ _)› (by simp [C.VolRedex])
+
+/-- **So the step progress gives is the volatile read**: the state
+steps (`SInvAt.progress`), and every step from it, the one progress
+gives among them, makes a volatile read's event (`Step.vol`), not a
+silent step or one to undefined behaviour (`Step.volUB`, `Step.exprUB`). -/
+theorem vState_progress_read (E : C.EnvSpec) (log : List C.Event) :
+    ∃ l s', C.Step LD E log vState l s' ∧ ∃ a av, l = some (.vol false a av) := by
+  obtain ⟨l, s', h⟩ := vState_steps E log
+  exact ⟨l, s', h, vState_step_read E log h⟩
 
 /-- No silent redex rule steps it (`Red` asks a non-volatile lvalue for
 a load): its step is the volatile one. -/
