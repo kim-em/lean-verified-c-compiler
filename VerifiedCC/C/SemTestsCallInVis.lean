@@ -91,7 +91,8 @@ callback with volatile parameters whose operations make its callee
 callable (as `callIn_after_reads` for `Step.callIn`) starts. The
 premises on the target and the operations hold together
 (`after_ops_premises`); the binding premises (the result slot,
-`BindRes`, and the parameters) involve neither, and are met as in
+`BindRes`, then the parameters) are separate premises over the memory
+after decoding, `m₂`, met for a scalar result (`BindRes.none`) as in
 `SemTestsAtomics.callInVol_atomic_param`. -/
 theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest m₂' rs a' m₃ bs}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
@@ -105,10 +106,10 @@ theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top 
   .callInVol hc ht hcov hops hv hr hvol hb hbr
 
 /-- **`Step.callInUB` with a target only after the operations**: such a
-callback whose result slot and parameters cannot be placed is
-undefined. The premises on the target and the operations hold together
-(`after_ops_premises`); the failure of the joint binding, `hno`,
-involves neither and is a premise here, as in `Step.callInUB`. No test yet gives a concrete
+callback whose joint binding (the result slot, then the parameters)
+fails is undefined. The premises on the target and the operations hold
+together (`after_ops_premises`); the failure, `hno`, is assumed over
+`m₂`, the memory after decoding, and is a premise here, as in `Step.callInUB`. No test yet gives a concrete
 one; #350 tracks it. -/
 theorem callInUB_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)

@@ -558,8 +558,8 @@ theorem bindParams_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {ps : List 
       · exact ((localNoVol_alloc _ _ _ _ hn).back hk.nvBack).back h₂
       · exact h₃ b hb, h₄⟩
 
-/-- The result slot `BindRes` allocates is a pointer object, so it has no
-volatile byte: the memory grows as `bindParams_grow`'s does. -/
+/-- The result slot `BindRes` allocates is a pointer object whose own type
+`resSlotTy` gives no volatile qualifier, so it has no volatile byte: the memory grows as `bindParams_grow`'s does. -/
 theorem bindRes_grow {L : C.Linked} {a : C.Act} {m m' : C.Mem} {dest : Option C.Ptr} {rs : List C.BlockId}
     (h : BindRes L a m dest m' rs) (hw : MInv m) :
     TyGrow m m' ∧ NVBack m m' ∧ LocalNoVolAt m' rs ∧ MInv m' := by

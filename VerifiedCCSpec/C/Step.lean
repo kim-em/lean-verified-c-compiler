@@ -271,9 +271,10 @@ def selectCase (v : Int) (body : Stmt) : Option (List PathFrame × Stmt) :=
   (seek (.case v) body).orElse fun _ => seek .dflt body
 
 /-- The outermost frame of an activation's continuation: the end of the
-function body, whose blocks live as long as the activation: the
-parameters, the result slot (`BindRes`) and `__builtin_alloca` objects
-(`Cont.addBase`). -/
+function body, whose blocks survive until the activation exits: the
+parameters, the result slot (`BindRes`), the variadic register-save and
+overflow areas (`CallStep.internalVa`) and `__builtin_alloca` objects
+(`Cont.addBase`, added after entry). -/
 def Cont.base : Cont → Cont
   | .stop => .stop
   | .endBlock bs .stop => .endBlock bs .stop
@@ -720,10 +721,10 @@ allocated and initialised with `p`, before the parameters are, as
 `BindParams` does for a parameter; its block `b` is the first of the
 blocks the body's exit frees (`Step.callIn`). The slot is no object of
 the source: no name binds it (`Act.locals`), no declaration lists it,
-and no rule of C evaluation reads it (a trusted `asm` precondition sees
-the whole memory); `Act.resDest` stays the result's destination. It is
+and no rule of C evaluation reads it (a trusted `asm` precondition gets
+`envView`, which keeps private blocks and their bytes); `Act.resDest` stays the result's destination. It is
 the source model's storage of the hidden pointer, where the lowering of
-PR C1b-ii-b will keep it (docs/C-SEMANTICS.md, `c17-175`). Without a
+PR C1b-ii-b will keep it (docs/C-SEMANTICS.md, `c17-1360-1`). Without a
 result object it binds nothing. -/
 inductive BindRes : Act → Mem → Option Ptr → Mem → List BlockId → Prop
   | none {a m} : BindRes a m none m []

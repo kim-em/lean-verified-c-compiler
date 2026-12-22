@@ -159,6 +159,12 @@ def slotDecl : DeclTy := LS.declTy 0 (resSlotTy sF)
 structure itself. -/
 theorem slotTy_eq : resSlotTy sF = .mk (.pointer tTy) {} none := rfl
 
+/-- For a `const`-qualified result, the slot points to the qualified
+type: the pointee keeps its qualifiers, and the pointer itself has none. -/
+theorem slotTy_qual :
+    resSlotTy { sF with type := .mk (.mk (.composite 0) { const := true } none) [] false true } =
+      .mk (.pointer (.mk (.composite 0) { const := true } none)) {} none := rfl
+
 /-- `mGood` (after the address's decoding) with the result slot
 allocated: block 2, of 8 bytes. -/
 def mSlot : Mem := (mGood.bumpAmb.alloc 8 8 slotDecl (.object true) .unit false).1
@@ -252,7 +258,7 @@ theorem clash_no_slot {m₂ : Mem} {rs : List BlockId} :
     omega
 
 /-- **A call in whose result slot cannot be placed is `Step.callInUB`**,
-as one whose parameter cannot be placed is (restriction 1 (b);
+as one whose parameter cannot be placed is (restriction 1 (a);
 docs/C-SEMANTICS.md, the result slot): `s` has no parameters, so the
 slot is what fails. -/
 theorem slot_unplaced_ub :

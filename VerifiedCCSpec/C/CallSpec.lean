@@ -94,9 +94,11 @@ function reads or keeps, one that no view, snapshot or event shows) are
 is permitted at some outcome of its operations (`ContractOK`, the check
 the `callIn` steps make on the outcome they take), and, as
 hypotheses of its own, the specification's precondition, the
-admission condition (`CallAdmits`: every decoding of the arguments, for
-a covered definition, binds the result slot, if any (`BindRes`), and
-then the parameter list, so the call is no `callInUB`) and `Inv`: the contract need not enforce them. The image
+admission condition (`CallAdmits`: for every covered eligible target,
+every successful decoding of the arguments in every outcome of the
+operations over `E.imageArea` binds the result slot, if any
+(`BindRes`), and then the parameter list, so the call is no
+`callInUB`) and `Inv`: the contract need not enforce them. The image
 side establishes the admission checks separately (#241), and `Inv` by
 its own argument through the environment's steps and entry operations
 (docs/design/IMAGE-CHECK.md, the invariant-relative handoff). The
@@ -282,7 +284,7 @@ def SymAddr (L : Linked) (E : EnvSpec) (m : Mem) (ops : List EnvOp) (sym : Sym) 
     CallInTarget L m₁ fa u d body ∧
       ∀ u' d' body', CallInTarget L m₁ fa u' d' body' → u' = u ∧ d' = d ∧ body' = body
 
-/-- **The scalar admission condition** of a call in at `fa` from memory
+/-- **The admission condition** of a call in at `fa` from memory
 `m`: for a definition in the ABI relation's domain (`DefCovered`; a call
 in at an eligible `CallInTarget` that is not covered is
 `callInUncovered`, which carries no arguments: the environment's
