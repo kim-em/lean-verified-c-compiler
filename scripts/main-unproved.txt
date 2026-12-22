@@ -8,3 +8,4 @@
 VerifiedCCSpec.Correctness VerifiedCC.Main.TotalStatement
 VerifiedCCSpec.ImageGuarantee VerifiedCC.Main.ToImageStatement
 VerifiedCCSpec.ImageGuarantee VerifiedCC.Main.ToImageFromStatement
+VerifiedCCSpec.Correctness VerifiedCC.Main.RefinesDynStatement
