@@ -4278,8 +4278,10 @@ executable `lean-cc` produces from C is checked, or the build fails.
 
 A link outside the check's scope gets no comparison of the image with
 the units, so a disagreement only the image check finds would go
-unreported there. One such is known, and is refused at compile time instead
-(issue #984). It is a definition, not local, of a name GNU ld may assign or
+unreported there. Two cases need refusals of their own: the first only
+the image comparison would find, and the second it accepts, so a
+separate guard of the link refuses it. The first is refused at compile
+time instead (issue #984). It is a definition, not local, of a name GNU ld may assign or
 make itself (`C.ldAssigned`). The default scripts assign `__bss_start`,
 `_edata` and `_end` over any definition. ld makes `_DYNAMIC`,
 `_GLOBAL_OFFSET_TABLE_` and `__GNU_EH_FRAME_HDR` in some links, and there
@@ -4298,6 +4300,45 @@ check. So no object or assembly that lean-cc makes now has such a
 definition. An object made before the refusal, or by another compiler,
 is not covered. The fix in the source semantics is #984's (`Linked.WF`
 refusing the definition for every link).
+
+The second is the address of a function a lean-cc unit only declares,
+taken in a dynamically linked non-PIE executable (`-no-pie`) where a
+shared library defines the function (#859). Our reference in a body
+resolves to a PLT entry of the executable's, which is the function's
+address only if the link makes it canonical, so the library's own GOT
+can give the same function another address, and the two compare unequal
+(C17 6.5.9p6); an address word in our data the link can instead leave
+to the loader, which resolves it to the library's own address, where the
+model, whose block for the function is at the PLT entry, has none. A
+compile cannot know what its link defines, and a `-fno-pie` compile
+emits, for the same elaborated unit, the code a `-fPIE` one does, so
+neither refuses it (a PIC compile
+refuses every such address, `[driver.fn-addr-pic]`).
+The link refuses it, for the address of a function no kept lean-cc unit
+of the link defines with external linkage (`FnAddr.linkNoPieRefusal`):
+the checked link, `--check-image`, and the driver's own `-z lazy` link,
+which skips the linked-image comparison, though the common-symbol gate
+still runs. In a checked link the comparison establishes that the
+reference reaches the lean-cc body. In the `-z lazy` link, the address
+sites are those of the units compiled in the invocation and of every
+recorded unit replayed: the occurrences the link included, by its map,
+or, where no map the driver can read settles an occurrence, every one it
+may have included. Its definitions are only those of units known to be
+in the image: the units compiled in the invocation, an object named on
+the command line, and a unit whose note the output holds. A definition
+counts only if the image binds the name in the executable: its dynamic
+symbol table does not hold the name, or the name `--wrap` sends the
+reference to, undefined (a source or a note alone does not show this: a
+partial link can keep a unit's note and drop its code). So the guard is
+conservative: where no readable map settles an occurrence (or a linker
+script dropped a note), where the only unit defining the function is a
+recorded one whose replay fails, or where the image's dynamic symbol
+table cannot be read, it may refuse a link that would otherwise pass;
+its refusal says so. An image with neither a program interpreter nor a
+dynamic segment (a static link) is not judged. Not covered: a lean-cc object, compiled `-fPIE` or
+`-fno-pie`, that another driver links `-no-pie`, with no `--check-image`
+of the result; and, in the driver's `-z lazy` link, a recorded unit
+whose replay fails, which is not scanned.
 
 A recorded unit a `--gc-sections` link discarded whole is no unit of the
 checked program: once the discard is established (with a retained local
