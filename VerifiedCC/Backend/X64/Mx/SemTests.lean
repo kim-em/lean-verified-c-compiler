@@ -654,6 +654,37 @@ theorem callIn_va_impossible :
     · cases ho with
       | read _ h => rw [hm mh he] at h; cases h
 
+/-- `vinc` with a frame (`inc`'s), so that only its being variadic keeps
+a call in from entering it or faulting in its prologue. -/
+def FLVaF : FlatLayout :=
+  { FLVa with frame := fun s => if s = ⟨none, "vinc"⟩ then some fr else FL.frame s }
+
+def LVaF := lts [UVa] FLVaF (.windows FLVaF)
+
+/-- **A call in to a variadic function neither enters it nor faults**
+(`callIn` and `callInFault` ask `fn.va = none`): with `vinc` given a
+frame, a shape-correct call in with permitted operations has the
+violation as its only outcome, at every stack pointer, `0x400`, which
+leaves room for the frame, and `0x110`, which does not, among them; the
+same calls to `inc` at those two enter it (`callIn_drops_stack_buffers`)
+and fault (`callIn_inc_fault`). -/
+theorem callIn_va_only_envBad (sp' : Nat) (s : State)
+    (h : LVaF.step (init FLVaF mem0) (some (.callIn 0x1100 [.mk 32 5] [] 0x100 sp')) s) : s = .envWrong := by
+  cases h with
+  | callIn _ hf hva => rw [show findByAddr [UVa] FLVaF 0x1100 = some (0, vincF) from rfl] at hf; cases hf; cases hva
+  | callInFault _ hf hva => rw [show findByAddr [UVa] FLVaF 0x1100 = some (0, vincF) from rfl] at hf; cases hf; cases hva
+  | envBad => rfl
+
+theorem callIn_va_framed_envBad : LVaF.step (init FLVaF mem0) (some (.callIn 0x1100 [.mk 32 5] [] 0x100 0x400)) .envWrong :=
+  Step.envBad ⟨.inr (.inl ⟨0, vincF, rfl, rfl⟩),
+    Or.inr (Or.inr (Or.inl ⟨0, vincF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))⟩
+
+/-- The control: `inc(5)` called in at `0x110`, below `0x100` plus its
+24-byte frame, faults in its prologue. -/
+theorem callIn_inc_fault : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] [] 0x100 0x110)) .fault :=
+  Step.callInFault (u := 0) (fn := incF) (fr := fr) ⟨mem0, mem0, scr, .nil, scr⟩ rfl rfl rfl rfl
+    (by unfold EnvSP; decide) (by decide)
+
 /-- The state during an external call of `inc`'s activation, at its
 stack pointer `0x368`, below its outgoing area's 128 bytes. -/
 def pendSt : State := .wait [.pending (actP (regs2 0 0)) none [] (.ret none)] mem0 0x368 []

@@ -1624,7 +1624,8 @@ example : ∀ v, ({ gVaI with va := some (8, C.vaGpEnd, 0) } : Func).va = some v
 
 /-- A hand-built function whose SSE offset is below the INTEGER
 registers' bytes (`fp = 32 < vaGpEnd`), so that a vector slot would meet
-an INTEGER one, fails `vaFix`. -/
+an INTEGER one, fails `vaFix`; emission's check of the same offsets
+refuses the unit (`Backend.X64.EmitTests.unitChecks_vaFixed`). -/
 def gVaBad : Func := { gVaI with va := some (8, 32, 0) }
 
 example : ¬ ∀ v, gVaBad.va = some v → v = fvaFixed gVaBad.params :=

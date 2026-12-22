@@ -4898,6 +4898,21 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
    && ! has -F -- "[profile.alloca]" < "$e"; then
   pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
+# The keep-outs of c17-167 and of va_end's bytes (docs/C-SEMANTICS.md,
+# Variadic functions; varargs-defs PR 1a) are each pinned at their own
+# builtin's site, not only by the file's slice.expr: va-copy-env.c's
+# va_copy (line 13, beside its va_end on line 14), and va-end-bytes.c's
+# va_end (line 24, beside its va_start on line 23), with no other refusal
+# (its byte copy and member read are admitted: accept/va-list-bytes.c).
+vb_re=": error: the varargs builtins are outside the slice \\[slice\\.expr\\]$"
+for c in "va-copy-env.c|13 14" "va-end-bytes.c|23 24"; do
+  n=${c%%|*}; lines=${c#*|}; e="$out/reject-$n.err"
+  ok=1; for l in $lines; do has -E -- "$n:$l:[0-9]+$vb_re" 2>/dev/null < "$e" || ok=0; done
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
+     && [ "$(grep -c ': error: ' "$e")" = 2 ]; then
+    pass "intake: $n is refused at each of its varargs builtins (lines $lines), and for nothing else"
+  else fail "intake: $n: expected slice.expr at lines $lines and no other refusal; $(head -3 "$e" 2>/dev/null)"; fi
+done
 # The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
 # c-2a-iii-0): volatile-bool-compound.c, -incdec.c and -param.c each carry
 # the _Bool refusal and, beside it, the refusal of the volatile lvalue
