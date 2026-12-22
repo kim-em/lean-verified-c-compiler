@@ -317,8 +317,10 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
   -- *)` and `int (*)(int *)`); the exact pointee signature, up to the
   -- frontend's type erasure, is the frontend judgement's (its `CallOK`,
   -- C17 6.5.2.2p9, 6.7.3p10, 6.7.6.3p15), which `WellTyped` gives.
+  -- Since fn-ptr F3c, at most `Slice.maxSseArgs` (8) of them of class
+  -- SSE (`float`, `double`), as `Slice.checkCallee` and `Bounds` bound.
   | fn => (fnPtrTo fty).isSome && QualType.slice? fn.ty == fnPtrTo fty &&
-      decide (fty.params.length ≤ Slice.maxCallArgs)
+      decide (fty.params.length ≤ Slice.maxCallArgs) && decide (Slice.sseCount fty.params ≤ Slice.maxSseArgs)
 
 /-- The member `i` of the structure or union `c` of the unit exists, at
 an offset below `2 ^ 62` (the lowering adds it to the address of the

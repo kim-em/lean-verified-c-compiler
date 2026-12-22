@@ -51,7 +51,8 @@ theorem snapLens_cslice (a : C.Act) (m : C.Mem) :
       | void => rfl
       | function f =>
         -- A pointer to a function of the slice (fn-ptr F3a): its result
-        -- is `void` or a slice type, which has no variable length.
+        -- is `void`, a slice type or (fn-ptr F3c) `float` or `double`,
+        -- which have no variable length.
         obtain ⟨⟨r, rq, rw⟩, ps, v, pr⟩ := f
         have hr : C.snapLens a m r = r := by
           cases hrs : Slice.CType.slice? r with
@@ -59,7 +60,8 @@ theorem snapLens_cslice (a : C.Act) (m : C.Mem) :
           | none =>
             cases r with
             | void => rfl
-            | _ => first | rfl | simp [Slice.CType.slice?, Slice.fnRet?, Slice.QualType.slice?, hrs] at h
+            | _ => first | rfl | simp [Slice.CType.slice?, Slice.fnRet?, Slice.QualType.slice?, Slice.sigPart?,
+                Slice.QualType.flt?, hrs] at h
         simp only [C.snapLens, hr]
       | _ =>
         simp only [Slice.CType.slice?] at h

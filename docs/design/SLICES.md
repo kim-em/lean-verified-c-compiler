@@ -1478,7 +1478,7 @@ gcc), and `tests/intake/reject/variadic.c` and `va-end-bytes.c`,
 variadic definitions the intake admits, refused by `slice.expr` for
 their builtins.
 
-## Function pointers (fn-ptr F3a, F3b-i)
+## Function pointers (fn-ptr F3a, F3b-i, F3c)
 
 The intake accepts pointers to function types (`Slice.Ty.fn`, with its
 parameter list `Slice.TyList`): a pointer, unqualified or `const`, to a
@@ -1493,17 +1493,23 @@ qualifiers from its function type, C17 6.7.6.3p15), a pointer to such a
 function type included (since F3b-i), and pointers to structures and
 unions at any depth (since F3b-ii: `void (*)(struct point *)`), the
 function types naming an entry with a twin refused below.
-A `float` or `double` scalar is not of that family, even with the floats
-slice: a function-pointer type with a floating parameter or result, at
-any nesting level, is refused (`slice.type`; `double (*p)(double) = f;`),
-though a named function may have one. A function type's result is the
+Since F3c a parameter or result may also be `float` or `double` itself
+(`Slice.sigPart?`, recorded as `Ty.flt`: `float (*BigFloat)(float)`,
+`double (*)(double, int)`), unqualified as a parameter, at any nesting
+level; `long double` stays out. Such a pointer is a pointer value of the
+integer slice too, but a call through it passes and returns floating
+values, so the call is checked at the floats slice's flag
+(`Slice.checkCallee`, `checkFunType`) and the integer slice refuses it.
+A function type's result is the
 unqualified version of the declared one (C17 6.7.6.3p5), so `const int
 (*)(void)` and `int (*)(void)` are one type: assigning, passing or
 comparing one as the other needs no conversion, and a cast from one to
 the other is an identity cast.
 A call through one passes at most `Slice.maxCallArgs` (22) arguments,
-and `Bounds` caps every call's type at the same 22 INTEGER parameters
-(`Bounds.maxParams`, stack arguments since #776). Admitted:
+at most `Slice.maxSseArgs` (8) of them of class SSE (since F3c, all in
+`%xmm0`-`%xmm7`), and `Bounds` caps every call's type at the same 22
+INTEGER parameters (`Bounds.maxParams`, stack arguments since #776) and
+8 SSE ones. Admitted:
 
 * a function designator decaying to its address, as a value (C17
   6.3.2.1p4): `int (*f)(int) = inc;`, `g = inc;`, `ops[i] = add;`, and a

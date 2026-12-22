@@ -1793,7 +1793,7 @@ theorem plain_slice {q : Quals} (h : Slice.plainQuals q = true) : Slice.sliceQua
 its result and its parameters of the slice (`Slice.fnRet?`,
 `Slice.QualType.sliceParams?`). -/
 theorem fnSig_parts {r : QualType} {ps : List QualType} {v p : Bool} (h : FnSig (.mk r ps v p)) :
-    p = true ∧ v = false ∧ (Slice.fnRet? r (Slice.QualType.slice? r)).isSome = true ∧
+    p = true ∧ v = false ∧ (Slice.fnRet? r (Slice.sigPart? r (Slice.QualType.slice? r))).isSome = true ∧
       (Slice.QualType.sliceParams? ps).isSome = true := by
   unfold FnSig at h
   simp only [Slice.CType.slice?] at h
@@ -1813,7 +1813,30 @@ theorem fnPtr_slice_quals {f : FunType} {q : Quals} {w : Option String} (hp : Sl
   rw [plain_iff.1 hp]
   simp only [Slice.CType.slice?]
 
-theorem ret_sig {r : QualType} (h : (Slice.fnRet? r (Slice.QualType.slice? r)).isSome = true) :
+/-- A part of a function type of the slice (`Slice.sigPart?`): a slice
+type, or, since fn-ptr F3c, `float` or `double` with the slice's
+qualifiers. -/
+theorem sigPart_sig {q : QualType} (h : (Slice.sigPart? q (Slice.QualType.slice? q)).isSome = true) :
+    Slice.sliceQuals q.quals = true ∧ SigTy q.ty := by
+  unfold Slice.sigPart? at h
+  split at h
+  · rename_i t ht
+    have h' : (Slice.QualType.slice? q).isSome = true := by rw [ht]; rfl
+    obtain ⟨c, qs, w⟩ := q
+    exact ⟨slice_quals' h', .inr (.inl (qslice_ct h'))⟩
+  · obtain ⟨c, qs, w⟩ := q
+    simp only [Option.isSome_map] at h
+    cases c with
+    | float k =>
+      cases k <;> simp only [Slice.QualType.flt?] at h <;>
+        first
+          | (split at h
+             · exact ⟨‹_›, .inr (.inr (.inr (.inr (.inr ⟨_, rfl⟩))))⟩
+             · cases h)
+          | cases h
+    | _ => simp [Slice.QualType.flt?] at h
+
+theorem ret_sig {r : QualType} (h : (Slice.fnRet? r (Slice.sigPart? r (Slice.QualType.slice? r))).isSome = true) :
     Slice.sliceQuals r.quals = true ∧ SigTy r.ty := by
   obtain ⟨t, q, w⟩ := r
   unfold Slice.fnRet? at h
@@ -1824,7 +1847,7 @@ theorem ret_sig {r : QualType} (h : (Slice.fnRet? r (Slice.QualType.slice? r)).i
     split at h
     · exact ⟨plain_slice ‹_›, .inl rfl⟩
     · cases h
-  · exact ⟨slice_quals' h, .inr (.inl (qslice_ct h))⟩
+  · exact sigPart_sig h
 
 theorem ptr_sig {a : QualType} (h : (Slice.CType.slice? (.pointer a)).isSome = true) :
     Slice.sliceQuals a.quals = true ∧ SigTy a.ty := by
@@ -1874,8 +1897,8 @@ theorem sliceParams_cons {a : QualType} {as : List QualType}
   · rename_i t' ts hs hts
     split at h
     · rename_i hc
-      have h1 : (Slice.QualType.slice? (.mk t q w)).isSome = true := by rw [hs]; rfl
-      exact ⟨.inr (.inl (qslice_ct h1)), hc, by rw [hts]; rfl⟩
+      have h1 : (Slice.sigPart? (.mk t q w) (Slice.QualType.slice? (.mk t q w))).isSome = true := by rw [hs]; rfl
+      exact ⟨(sigPart_sig h1).2, hc, by rw [hts]; rfl⟩
     · cases h
   · cases h
 
@@ -2492,7 +2515,7 @@ theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType} {args : Array Ex
       (Slice.checkUnprotoArgs loc f fty args).rejections.isEmpty = true) ∨
     (Slice.calleeDirect fn = false ∧ (∃ r ps, Slice.QualType.slice? fn.ty = some (.ptr (.fn r ps))) ∧
       (Slice.checkFunType loc "the called function" fty true).rejections.isEmpty = true ∧
-      fty.params.length ≤ Slice.maxCallArgs) := by
+      fty.params.length ≤ Slice.maxCallArgs ∧ Slice.sseCount fty.params ≤ Slice.maxSseArgs) := by
   unfold Slice.checkCallee at h
   split at h
   · simp only [rej_append, isEmpty_append] at h
@@ -2502,12 +2525,17 @@ theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType} {args : Array Ex
     split at h
     · rename_i r ps hq
       simp only [rej_append, isEmpty_append] at h
-      have h2 := h.2
+      have h2 := h.1.2
       have hmx : fty.params.length ≤ Slice.maxCallArgs := by
         split at h2
         · assumption
         · simp [reject_ne] at h2
-      refine .inr ⟨?_, ⟨r, ps, hq⟩, h.1, hmx⟩
+      have h3 := h.2
+      have hms : Slice.sseCount fty.params ≤ Slice.maxSseArgs := by
+        split at h3
+        · assumption
+        · simp [reject_ne] at h3
+      refine .inr ⟨?_, ⟨r, ps, hq⟩, h.1.1, hmx, hms⟩
       unfold Slice.calleeDirect
       split
       · rename_i f x _ _ _ _ _ _ _ _ _
@@ -2614,7 +2642,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
           exact argList_self _ (fun a ha => (hra a (List.mem_of_mem_drop ha)).1)
             (fun a ha => .inl (Typed.sigTyOk_slice (htr a ha)))
     rcases callee_shape hcal with
-      ⟨f, xt, xc, xl, fc, fe, rp, ft, fcat, floc, rfl, hft, hva, hua⟩ | ⟨hd, ⟨r, ps, hq⟩, hft, hmax⟩
+      ⟨f, xt, xc, xl, fc, fe, rp, ft, fcat, floc, rfl, hft, hva, hua⟩ | ⟨hd, ⟨r, ps, hq⟩, hft, hmax, hsse⟩
     · -- A direct call.
       have hfu : f ∈ C.usedSyms X.P := hs.refs f (by simp [C.exprRefs, C.nodeRefs])
       have hsig := funType_parts hft
@@ -2776,7 +2804,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
         split
         · simp [Slice.calleeDirect] at hd
         · simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, hpt, hq, Option.isSome_some]
-          exact ⟨⟨trivial, trivial⟩, hmax⟩
+          exact ⟨⟨⟨trivial, trivial⟩, hmax⟩, hsse⟩
       simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true,
         Bool.or_eq_true]
       exact ⟨⟨⟨⟨⟨.inr ⟨hfne, by simp [Typed.isFnPtrE, Typed.tyOf, hq, Slice.Ty.isFnPtr]⟩, h1⟩, h2⟩, h3⟩, h4⟩, hcc,

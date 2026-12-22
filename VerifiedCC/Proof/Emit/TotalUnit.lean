@@ -1180,24 +1180,32 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
           simp only [Option.all_some, hr, hrfl, sseWidthOk_sty]
     simpa [regsFit, hret] using hfit
   | callInd _ rs ret =>
-    -- A call through a pointer to a function (fn-ptr F2): its arguments
-    -- and result are of class INTEGER (`MCall`), at most `maxCallArgs`.
-    obtain ⟨hl, hfl, hrfl⟩ := h
-    simp only [callArgsOk]
-    have hint : intArgs rs = rs := List.filter_eq_self.2 fun x hx => List.all_eq_true.1 hfl x hx
-    have hsse : sseArgs rs = [] := List.filter_eq_nil_iff.2 fun x hx => by
-      simpa using List.all_eq_true.1 hfl x hx
-    have hw1 : rs.all (fun x => sseWidthOk x.flt x.w) = true := List.all_eq_true.2 fun x hx => by
-      have := List.all_eq_true.1 hfl x hx
-      simp only [Bool.not_eq_eq_eq_not, Bool.not_true] at this
-      simp [sseWidthOk, this]
-    have hw2 : ret.all (fun p => sseWidthOk p.2.1 p.1) = true := by
+    -- A call through a pointer to a function (fn-ptr F2, F3c): its
+    -- arguments and result have the widths and classes of the signature
+    -- of its type, of at most `maxCallArgs` parameters, at most
+    -- `maxSseArgs` of class SSE (`IndKey`).
+    obtain ⟨sig, ⟨fty, args, hsig, hlen, hsse, hft⟩, hw, hr, hfl, hrfl⟩ := h
+    simp only [callArgsOk, intArgs_length, sseArgs_length, hfl, args_widthOk hw hfl]
+    have hret : ret.all (fun p => sseWidthOk p.2.1 p.1) = true := by
       cases ret with
       | none => rfl
-      | some r => simp only [Option.all_some, Bool.not_eq_eq_eq_not, Bool.not_true] at hrfl; simp [sseWidthOk, hrfl]
-    rw [hint, hsse, hw1, hw2, Bool.and_true, Bool.and_true, List.length_nil]
-    simp only [Bool.and_eq_true, decide_eq_true_eq, Nat.zero_le, and_true]
-    exact Nat.le_trans hl (by decide)
+      | some r =>
+        cases hs : sig.ret with
+        | none => rw [hs] at hr; cases hr
+        | some t =>
+          rw [hs] at hr hrfl
+          simp only [Option.map_some, Option.some.injEq] at hr hrfl
+          simp only [Option.all_some, hr, hrfl, sseWidthOk_sty]
+    have hfit : regsFit (sig.params.map Sty.isFlt) = true := by
+      simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
+      have hc := sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Frontend.Typed.sigTyOk_slice) hsig
+      simp only at hc
+      rw [hc]
+      have hcc := count_classes (Frontend.Slice.callType fty args).params
+      have hi : Frontend.Slice.intCount (Frontend.Slice.callType fty args).params ≤ Bounds.maxParams :=
+        Nat.le_trans (List.length_filter_le _ _) hlen
+      exact regsFit_of_counts (hcc.1 ▸ hi) (hcc.2 ▸ hsse)
+    simpa [regsFit, hret] using hfit
   | _ => rfl
 
 /-- **`unitChecks`: a selected call of a function the unit does not

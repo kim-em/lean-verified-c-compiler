@@ -1550,6 +1550,25 @@ theorem typed_fnptr_callee_bound :
       (true, false) := by
   decide +kernel
 
+/-- A function pointer to `double (double, ..., double)` with `n`
+parameters, as a value (fn-ptr F3c). -/
+def fnPtrTyD (n : Nat) : LeanCFrontend.Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk (.mk (.float .double) {} none) (List.replicate n (.mk (.float .double) {} none))
+    false true)) {} none)) {} none
+def calleeFpD (n : Nat) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrTyD n) .lvalue pos0) false false []) (fnPtrTyD n) .rvalue
+    pos0
+
+/-- `Typed`'s bound on the SSE parameters of a call through a function
+pointer (fn-ptr F3c, `Slice.maxSseArgs`): 8 `double`s pass, 9 do not. -/
+theorem typed_fnptr_callee_sse :
+    (Frontend.Typed.calleeCompat ctxG (.mk (.mk (.float .double) {} none) (List.replicate 8 (.mk (.float .double) {} none))
+        false true) (calleeFpD 8),
+      Frontend.Typed.calleeCompat ctxG (.mk (.mk (.float .double) {} none) (List.replicate 9 (.mk (.float .double) {} none))
+        false true) (calleeFpD 9)) =
+      (true, false) := by
+  decide +kernel
+
 /-- The declarations of a unit with every parameter made `int *`. -/
 def ptrParamDecls (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => if f.body.isNone then

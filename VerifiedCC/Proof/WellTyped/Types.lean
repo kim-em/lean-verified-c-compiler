@@ -102,6 +102,15 @@ theorem fnRet_erase (r : QualType) (t? : Option Slice.Ty) : Slice.fnRet? r.erase
   obtain ⟨c, q, w⟩ := r
   cases c <;> cases t? <;> simp [QualType.erase, CType.erase, Slice.fnRet?]
 
+theorem sigPart_erase (r : QualType) (t? : Option Slice.Ty) : Slice.sigPart? r.erase t? = Slice.sigPart? r t? := by
+  obtain ⟨c, q, w⟩ := r
+  cases t? with
+  | some _ => rfl
+  | none =>
+    cases c with
+    | float k => cases k <;> rfl
+    | _ => simp [QualType.erase, CType.erase, Slice.sigPart?, Slice.QualType.flt?]
+
 mutual
 theorem ctype_slice_erase : ∀ t : CType, Slice.CType.slice? t.erase = Slice.CType.slice? t
   | .void => rfl
@@ -131,14 +140,14 @@ theorem fn_ptr_slice_erase : ∀ (f : FunType) (q : Quals) (w : Option String),
   | .mk r ps v p, q, w => by
     have h1 := qual_slice_erase r
     have h2 := params_slice_erase ps
-    simp only [FunType.erase, Slice.CType.slice?, h1, h2, fnRet_erase]
+    simp only [FunType.erase, Slice.CType.slice?, h1, h2, fnRet_erase, sigPart_erase]
 
 theorem params_slice_erase : ∀ ps : List QualType,
     Slice.QualType.sliceParams? (QualType.eraseList ps) = Slice.QualType.sliceParams? ps
   | [] => rfl
   | .mk t q w :: qs => by
     have h := qual_slice_erase (.mk t q w)
-    simp only [QualType.eraseList, Slice.QualType.sliceParams?, h, params_slice_erase qs]
+    simp only [QualType.eraseList, Slice.QualType.sliceParams?, h, params_slice_erase qs, sigPart_erase]
     rfl
 
 theorem qual_elem_erase : ∀ q : QualType, Slice.QualType.elem? q.erase = Slice.QualType.elem? q
