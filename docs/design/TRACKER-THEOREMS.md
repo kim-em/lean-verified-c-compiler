@@ -202,7 +202,15 @@ published rows (fib, hanoi, rgb, ptrdiff) use that interface. Under section 3.5'
 exposure gets a stricter hosted caller, selected by the program's
 exposures rather than by the world record (arena's, fib's and rgb's
 records are alike, and only arena exposes); section 3.5 lists that
-alternative's costs.
+alternative's costs. As implemented (`Libc.noEntryAlloc`, section 3.5),
+that caller is a **trusted assumption about the world that both sample
+statements make** for a program that may expose a block (`Exposes`):
+the startup announces no storage to the units before `main`. The
+machine-code corollary takes it too, though `MachineSpecOf`'s text is
+unchanged: it reaches the caller through `envOf` (its environment and
+its `CallsOK` witness), so for those programs its meaning is narrower
+than before, and a real startup that allocates and publishes storage
+before `main` is outside both statements.
 
 **Only the listed contracts are installed.** So a world that lists only
 `putchar` keeps `EnvSpec.PreTrue`. Fib, hanoi, rgb and ptrdiff are restated as
@@ -501,7 +509,10 @@ Where the real C library answers outside its contract with a response
 that has a source step, the source behaviour is `Beh.envBad` at that
 response, and the guarantee ends there, as for `putchar` today. So each contract is a trusted premise about glibc,
 read by whoever trusts a sample theorem (docs/TRUST.md, the environment's
-operations).
+operations). So is the top-level caller, and for a program that may
+expose a block its no-allocation entry (`Libc.noEntryAlloc`, sections
+3.1 and 3.5), which the corollary inherits through `envOf` with no
+change to `MachineSpecOf`'s text.
 
 ### 3.5 Exposure at a call, and the address space
 
@@ -641,7 +652,9 @@ storage (`ImageMem`), the image's placement of them is bounded
 (`Main.pin_placed`), and `StartupClass` gives fewer than `2 ^ 26` of
 them, of at most `startStride` bytes each, which meet at most
 `2 ^ 27 - 2` of the `2 ^ 27 - 1` aligned windows above 0. So the last
-cost bullet's machine-statement premise is not needed. The two
+cost bullet's machine-statement premise is not needed. The corollary is
+still narrower for these programs: `MachineSpecOf` reaches `envOf`, so
+it also assumes the no-allocation entry, though its text is unchanged. The two
 assumptions differ in kind. The placement premise holds of the modeled
 image start by the counting theorem. The caller restriction is an
 assumption about the modelled hosted startup: that the storage the
