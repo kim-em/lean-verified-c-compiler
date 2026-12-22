@@ -67,7 +67,7 @@ def xo : Opts :=
 abbrev xus : List (Opts × Ast.Program) := [(xo, unitX)]
 
 theorem srcOf_xus : srcOf Target.x86_64_linux xus = LX := by
-  simp only [srcOf, LX, List.map_cons, List.map_nil, Linked.mk.injEq, true_and]
+  simp only [srcOf, LX, List.map_cons, List.map_nil, Linked.mk.injEq, true_and, and_true]
   funext u
   cases u <;> simp [xo]
 

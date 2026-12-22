@@ -91,12 +91,13 @@ def load_module(name, path):
 # be one unit compiled from one source of this repository with no other
 # argument: its name and page fields, whether it is linked and run, and
 # what its run is given (args, stdin, unset_env, inputs: collect.py uses
-# them only to run the linked program). Anything else (defines, include
-# directories, a driver, a generation step, libraries) would change the
-# unit or the program, unless it is an empty list (`defs = []`), which
-# adds nothing.
+# them only to run the linked program), and bench_sized (workloads that
+# are other builds of the source, which generate.py only shows beside the
+# row). Anything else (defines, include directories, a driver, a
+# generation step, libraries) would change the unit or the program, unless
+# it is an empty list (`defs = []`), which adds nothing.
 REPO_KEYS = {"name", "title", "kind", "record", "root", "srcs", "link", "run", "witness",
-             "args", "stdin", "unset_env", "inputs"}
+             "args", "stdin", "unset_env", "inputs", "bench_sized"}
 
 
 def one_line(text):

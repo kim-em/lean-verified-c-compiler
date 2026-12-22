@@ -87,7 +87,7 @@ theorem ofAbiListAt_c {fl : Bool} {T : Target} :
 /-- `ofAbiRet_lc` at the flag. -/
 theorem ofAbiRetAt_lc {fl : Bool} {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {rt' : Option Sty}
     (ht : RetTyRAt fl T rt rt') {m m' : C.Mem} {r v} (h : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v) :
-    C.OfAbiRet ⟨T, ps, pf⟩ tb te m rt.ty r m' v ∨ ∀ m₀ m'' v', ¬ C.OfAbiRet ⟨T, ps, pf⟩ tb te m₀ rt.ty r m'' v' := by
+    C.OfAbiRet { target := T, units := ps, profile := pf } tb te m rt.ty r m' v ∨ ∀ m₀ m'' v', ¬ C.OfAbiRet { target := T, units := ps, profile := pf } tb te m₀ rt.ty r m'' v' := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
   · cases h; simp only [QualType.ty] at h1 ⊢; subst h1; exact .inl .void
@@ -102,7 +102,7 @@ theorem ofAbiRetAt_lc {fl : Bool} {T : Target} {ps} {pf : Nat → C.Profile} {rt
 /-- `ofAbiRet_c` at the flag. -/
 theorem ofAbiRetAt_c {fl : Bool} {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {rt' : Option Sty}
     (ht : RetTyRAt fl T rt rt') {m m' : C.Mem} {r v}
-    (h : C.OfAbiRet ⟨T, ps, pf⟩ tb te m rt.ty r m' v) : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v := by
+    (h : C.OfAbiRet { target := T, units := ps, profile := pf } tb te m rt.ty r m' v) : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
   · simp only [QualType.ty] at h1 h; subst h1

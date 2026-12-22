@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.CommonEvidence
+import VerifiedCC.Target.ImageCommons
 
 /-! Unit tests for `Driver.CommonEvidence` (docs/design/COMMON-EVIDENCE.md,
 sections 3.1 and 3.3), checked at build time: the input reader on
@@ -133,6 +134,27 @@ theorem readRelObj_rows : True := by
            { index := 7, name := "f", bind := 2, type := 2, vis := 0, place := .section 1 2, size := 3 },
            { index := 8, name := "a", bind := 1, type := 0, vis := 0, place := .other 0xfff1 0x500000, size := 0 },
            { index := 9, name := "h", bind := 1, type := 1, vis := 2, place := .section 3 0, size := 8 }]))
+  trivial
+
+/-- An object with an undefined global `z` (twice), a local undefined
+row `lu`, a weak undefined `w` and a global function `f`. -/
+def extObj : ByteArray :=
+  relObj [{ name := ".text", flags := 6, size := 8, align := 16 }]
+    [{ name := "a.c", info := 4, shndx := 0xfff1 },
+     { name := "z", info := 0x10, shndx := 0 },
+     { name := "lu", info := 0x00, shndx := 0 },
+     { name := "f", info := 0x12, shndx := 1, size := 8 },
+     { name := "w", info := 0x20, shndx := 0 },
+     { name := "z", info := 0x10, shndx := 0 }]
+
+/-- **A foreign input's external names, from its bytes**
+(`ImageCommons.inputExtSyms` of `inputOf`, the collector's reader): its
+non-local undefined rows, each once, in table order; not its
+definitions (`f`, the commons `x` and `y`, the absolute `a`), not a
+local row (`s`, `lu`). -/
+theorem inputExtSyms_read : True := by
+  run_tac (expectEq ((inputOf 0 "s.o" sampleObj).toOption.map ImageCommons.inputExtSyms) (some ["z"]))
+  run_tac (expectEq ((inputOf 0 "e.o" extObj).toOption.map ImageCommons.inputExtSyms) (some ["z", "w"]))
   trivial
 
 /-- The error of `readRelObj b`, or `""`. -/

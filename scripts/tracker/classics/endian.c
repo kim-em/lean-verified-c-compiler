@@ -1,16 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 Lean FRO, LLC.
  *
- * scripts/tracker/classics/endian.c: the bytes of integers in memory, read
- * through a union of an integer and its bytes, with a checksum (software
- * tracker, docs/TRACKER.md).
- *
- * It was the d72-unions demo (the address of a union member, the byte
- * array that decays when it is passed to sum_bytes, slice.union-addr)
- * until d72-unions U2 exempted a member address passed to a parameter
- * the callee only dereferences; lean-cc now compiles it. It prints with
- * putchar. It assumes the little-endian layout of x86-64.
+ * scripts/tracker/classics/endian.c: the bytes of integers in memory, read through
+ * a union of an integer and its own bytes, with checksums (the software tracker,
+ * docs/TRACKER.md); it was the d72-unions demo until d72-unions U2 exempted it.
+ * It prints with putchar and assumes the little-endian layout of x86-64. ECNT,
+ * the checksum loop's count, is set by bench/run.py's bench-sized build (#1266);
+ * this comment keeps every later line and byte offset (TrackerTheorems/Endian).
  */
+#ifndef ECNT
+#define ECNT 1000
+#endif
 #include <stdio.h>
 
 union word {
@@ -37,7 +37,7 @@ int main(void) {
     putchar(hex[w.b[k] & 15]);
   }
   putchar('\n');
-  for (i = 0; i < 1000; i++) {
+  for (i = 0; i < ECNT; i++) {
     w.n = (unsigned long)i * 0x9e3779b97f4a7c15UL;
     total += sum_bytes(w.b, 8);
   }

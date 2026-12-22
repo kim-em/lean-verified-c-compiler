@@ -179,35 +179,6 @@ theorem envErrsL_rebase (L : Linked) (prof : Profile) (envRet : Label) :
   simp only [envErrsL, linked_pieces, List.any_map, Function.comp_def, piece_foreign, piece_kind, piece_labels]
   rfl
 
-theorem roObjErrsL_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) {cs : List Component}
-    (h : roObjErrsL L cs = []) : roObjErrsL (L.rebase β) (cs.map (·.rebase β)) = [] := by
-  unfold roObjErrsL at h ⊢
-  by_cases hk : L.ofKind .rodata = []
-  · rw [ofKind, hk]; rfl
-  · have hk' : (L.rebase β).ofKind .rodata ≠ [] := by rw [ofKind]; simpa using hk
-    simp only [hk', ↓reduceIte]
-    simp only [hk, ↓reduceIte] at h
-    rw [hull]; simp only [hk, ↓reduceIte]
-    simp only [List.filter_map, List.flatMap_map, Function.comp_def, comp_foreign, comp_writable]
-    rw [List.filterMap_eq_nil_iff] at h ⊢
-    intro x hx
-    have hx' := h x hx
-    obtain ⟨l, n⟩ := x
-    simp only at hx' ⊢
-    rw [addr]
-    cases ha : L.addr l with
-    | none => rfl
-    | some a =>
-      rw [ha] at hx'
-      dsimp only at hx'
-      simp only [Option.map_some, (addr_nat hwf hβ ha).2.1]
-      have hC : a.toBitVec.toNat + n ≤ (L.hull SecKind.rodata).fst ∨
-          (L.hull SecKind.rodata).snd ≤ a.toBitVec.toNat := by
-        apply Classical.byContradiction; intro hc; simp only [hc, ↓reduceIte] at hx'; cases hx'
-      have hC' : a.toBitVec.toNat + β + n ≤ (L.hull SecKind.rodata).fst + β ∨
-          (L.hull SecKind.rodata).snd + β ≤ a.toBitVec.toNat + β := by omega
-      simp only [hC', ↓reduceIte]
-
 theorem cpsW_rebase (commons : List (Label × Nat)) (cs : List Component) :
     cpsW (shiftCommons β commons) (cs.map (·.rebase β)) = (cpsW commons cs).map (·.rebase β) := by
   unfold cpsW
@@ -255,7 +226,7 @@ theorem linkWithErrs_rebase {commons : List (Label × Nat)} {cs : List Component
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩ := h
   rw [multiErrsW_rebase, undefErrsW_rebase, notLabelErrsW_rebase, twoLabelErrs_rebase,
     commonBaseErrors_rebase β hal, noArityErrsW_rebase, linkWithL0_rebase, envErrsL_rebase]
-  exact ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, wf_rebase h7 hβ⟩, h8⟩, roObjErrsL_rebase β h7 hβ h9⟩
+  exact ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, wf_rebase h7 hβ⟩, h8⟩, readOnlyObjects_rebase β h7 hβ h9⟩
 
 /-- **The link with commons at a bias** (docs/design/COMMONS.md, section
 5): a successful `linkWith` of `cs` with the common bases `commons`,
