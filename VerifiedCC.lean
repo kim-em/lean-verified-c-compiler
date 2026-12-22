@@ -1,6 +1,7 @@
 import VerifiedCCSpec
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsLoader
 import VerifiedCC.C.SemTestsEdition
 import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
@@ -212,6 +213,9 @@ import VerifiedCC.Frontend.PunFacts
 import VerifiedCC.Frontend.MemberReprFacts
 import VerifiedCC.Frontend.UnionAdmitFacts
 import VerifiedCC.Frontend.UnionAdmitB2
+import VerifiedCC.Frontend.UnionAdmitB1
+import VerifiedCC.Frontend.UnionAdmitB1Touch
+import VerifiedCC.Frontend.UnionAdmitB1Once
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.IntKinds
