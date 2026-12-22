@@ -4039,7 +4039,7 @@ theorem fnptr_twin_expr :
 -- no entry, the arguments' types do; with no twin, admitted.
 #guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S { long b; } t = {0}; void (*p)() = getp(); p(&t); }" == some ["slice.fnptr-twin"]
 #guard anyMsg? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S { long b; } t = {0}; void (*p)() = getp(); p(&t); }"
-  "a call through a pointer to a function type without a prototype, made at its arguments' types," == some true
+  "the function type that a call through a pointer to a function type without a prototype is checked at, from its arguments' types" == some true
 #guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S t = {0}; void (*p)() = getp(); p(&t); }" == some []
 -- Untagged twins: the converted pointer's type, an object's type.
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); int use(B *b) { return ((int (*)(B *))get)(b); }" == some ["slice.fnptr-twin"]
@@ -4333,9 +4333,18 @@ theorem fnptr_twin_unproto_call :
     (true, false) := by
   decide +kernel
 
+-- Refused only for its number of arguments: the call-argument bound,
+-- not fn-ptr F3e's restriction on their types (`unprotoIndirectCountMsg`).
+theorem unproto_indirect_count_msg :
+    ((checkUnprotoCall #[] (at_ "t.c") pE unprotoTy ((List.replicate (maxCallArgs + 1) (argOf vpQ)).toArray)).rejections.toList.map (·.message),
+      (checkUnprotoCall #[] (at_ "t.c") pE unprotoTy ((List.replicate (maxCallArgs + 1) i0).toArray)).rejections.toList.map (·.message)) =
+    ([unprotoIndirectCountMsg (maxCallArgs + 1)], [unprotoIndirectMsg]) := by
+  decide +kernel
+
 /-- **A pointer to a function type without a prototype is a slice type**
-when the type lists no parameter (`T (*)()`), not when it lists some, as
-only an old-style definition's type does (`CType.slice?`, and
+when the type lists no parameter (`T (*)()`), not when its
+`FunType.params` is not empty, a synthetic form the frontend does not
+produce (`CType.slice?`, and
 `CType.vmSlice?` alike; `fnSigWhy`'s reason). -/
 theorem unproto_ptr_slice :
     ((QualType.slice? fpQ).isSome, (QualType.slice? fppQ).isSome,
@@ -4378,6 +4387,12 @@ theorem unproto_param_merge_checked :
 #guard anyMsg? "void f(volatile double p) { (void)p; }" "differ in having a prototype" == some false
 #guard anyMsg? "typedef int A __attribute__((aligned(8))); void f(A p) { (void)p; }" "differ in having a prototype" == some false
 #guard anyMsg? "void g(void (*)(int)); void g(void (*cb)()) { (void)cb; }" "differ in having a prototype" == some true
+-- The same with the type outside the slice on the function type's side
+-- (an over-aligned pointee on the prior declaration, kept in the
+-- composite type; Codex round 2 on #1356), alone and inside a callback
+-- whose prototypes agree.
+#guard anyMsg? "typedef int A __attribute__((aligned(8))); void f(A *p); void f(int *p) { (void)p; }" "differ in having a prototype" == some false
+#guard anyMsg? "typedef int A __attribute__((aligned(8))); void f(void (*cb)(A *)); void f(void (*cb)(int *)) { (void)cb; }" "differ in having a prototype" == some false
 
 /-- `static int g(a) float a; { return 0; }`, `a` passed as a `double`. -/
 private def knrFltFn : FunctionDecl :=

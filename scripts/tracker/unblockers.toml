@@ -408,9 +408,9 @@ alone = true
 # (Slice.fnSigWhy names every parameter or result outside the slice, and
 # Slice.fnPtrTyMsg the type of a node using a member of such a type):
 # fn-ptr's alone, ahead of fn-ptr's other rules. Since fn-ptr F3e `T (*)()`
-# is in the slice, and only a function type without a prototype that
-# lists parameter types (an old-style definition's) is refused; the
-# frontend gives none. With another reason (a variadic signature, a
+# is in the slice, and only a function type without a prototype whose
+# FunType.params is not empty is refused: a synthetic form, which the
+# frontend does not produce. With another reason (a variadic signature, a
 # second blocker), the rules below credit it first and fn-ptr is added as
 # well.
 [[rule]]
@@ -589,12 +589,20 @@ type = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) 
 unblocker = "aggregates"
 also = true
 
+# The same call refused only for its number of arguments
+# (Slice.unprotoIndirectCountMsg): the call-argument bound that
+# bounds.params also reports, unclassified as the bounds.* limits are.
+[[rule]]
+code = "slice.call"
+match = "\\ba call without a prototype through a pointer to a function type that passes \\d+ arguments, more than\\b"
+unblocker = "unclassified"
+
 # A call without a prototype through a pointer to a function type
 # (Slice.unprotoIndirectMsg): since fn-ptr F3e in the slice with pointers
 # to object types or to void as arguments (Quake's net_main.c,
 # `pp->procedure(pp->arg)`), refused with an integer, floating or
-# function pointer argument, or more than 22: fn-ptr's (the integer
-# arguments' lift is #1341).
+# function pointer argument: fn-ptr's (the integer arguments' lift is
+# #1341).
 [[rule]]
 code = "slice.call"
 match = "\\ba call without a prototype through a pointer to a function type\\b"

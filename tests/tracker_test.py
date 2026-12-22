@@ -763,8 +763,13 @@ check("classify: a prototyped definition's parameter differing in having a proto
       ca_("slice.function", "a parameter of the function 'g' is declared with a type whose function types differ "
           "in having a prototype from those of the function's type (compatible, C17 6.7.6.3p15, but with different "
           "slice types), outside the slice (fn-ptr F3e)") == ["fn-ptr"]
-      and ca_("slice.function", "the function 'f' has a parameter of type 'volatile int', outside the slice")
-      == ["functions"])
+      and ca_("slice.function", "function 'f' has no prototype; the slice needs prototypes, except for functions the "
+              "unit defines") == ["functions"])
+check("classify: an unprototyped indirect call refused only for its number of arguments is unclassified, as the "
+      "bounds.params refusal of the same call is",
+      ca_("slice.call", "a call without a prototype through a pointer to a function type that passes 23 arguments, "
+          "more than the 22 a call passes (6 in registers, up to 16 on the stack), is outside the slice")
+      == ["unclassified"])
 check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
       "operand so converted, are gnu-ext",
       ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
@@ -6708,7 +6713,7 @@ else:
                   and all(gen.classify(d_["code"], d_["message"], rules_d_) == "functions" for d_ in kd_))
             # And the refusal of a call without a prototype through a
             # function pointer (knr-indirect.c, Slice.unprotoIndirectMsg)
-            # is classified fn-ptr, as its slice.expr refusal is.
+            # is classified fn-ptr.
             ki_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "tests", "intake", "reject", "knr-indirect.c")],
                                  capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=ltmp_))
             kid_ = [d_ for d_ in collect.parse_diagnostics(ki_.stderr, lean=True)[0] if d_["code"] == "slice.call"]
@@ -6716,6 +6721,20 @@ else:
                   + ("" if kid_ else f": {ki_.stderr[-300:]!r}"),
                   ki_.returncode == 1 and bool(kid_)
                   and all(gen.classify(d_["code"], d_["message"], rules_d_) == "fn-ptr" for d_ in kid_))
+            # fn-ptr F3e's live refusals, as lean-cc prints them: the
+            # parameter-merge refusal (N2, slice.function) is fn-ptr's,
+            # and every refusal of a 23-pointer call through `void (*)()`
+            # (its slice.call and bounds.params) is unclassified, the
+            # 22-pointer one being admitted.
+            for fx_, code_, want_ in (("fnptr-unproto-param-merge", "slice.function", ["fn-ptr"]),
+                                      ("fnptr-unproto-many-args", None, ["unclassified"])):
+                fr_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "tests", "intake", "reject", fx_ + ".c")],
+                                     capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=ltmp_))
+                fd_ = [d_ for d_ in collect.parse_diagnostics(fr_.stderr, lean=True)[0] if code_ is None or d_["code"] == code_]
+                check(f"demos through lean-cc: {fx_}.c's refusals, as lean-cc prints them, are classified {want_}"
+                      + ("" if fd_ else f": {fr_.stderr[-300:]!r}"),
+                      fr_.returncode == 1 and bool(fd_)
+                      and sorted({u_ for d_ in fd_ for u_ in gen.classify_all(d_["code"], d_["message"], rules_d_)}) == want_)
             nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])
             check("demos through lean-cc: every unblocker but those with no_demo is some program's only blocker"
                   + ("" if not nowit_ else f" (none for: {nowit_})"), not nowit_)

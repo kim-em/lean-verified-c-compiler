@@ -383,8 +383,16 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       have hz : ∀ x ∈ b.params.toList.zip f.type.params, Slice.QualType.slice? x.1.var.type = Slice.QualType.slice? x.2 ∧
           Slice.QualType.flt? x.1.var.type = Slice.QualType.flt? x.2 := by
         intro x hx
-        rcases hz₀ x hx with h | ⟨h1, h2⟩
+        rcases hz₀ x hx with h | ⟨h1, h2⟩ | ⟨h1, h2⟩
         · exact h
+        rotate_left
+        · -- The prototype's parameter is a type of the slice's
+          -- signatures (`ParTy`), so a slice or floating one.
+          have hq := (hsig.1 x.2 (List.of_mem_zip hx).2)
+          unfold ParTy at hq
+          rcases Bool.or_eq_true_iff.1 hq with hq | hq
+          · have := Typed.sigTyOk_slice hq; rw [h1] at this; cases this
+          · rw [h2] at hq; cases hq
         · have hpa := List.of_mem_zip hx
           have he : x.1.incoming.ty.erase = x.1.var.type.ty.erase := by
             have := (hpar.2 x.1 hpa.1).2; rw [hk] at this; exact this.1

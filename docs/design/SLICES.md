@@ -1734,17 +1734,23 @@ refusal tests and the default-PIE `apply(&inc)` (tests/run.sh,
 Since fn-ptr F3e the intake also takes a pointer to a function type
 without a prototype that lists no parameter types, `T (*)()` (C17
 6.7.6.3p14), whose result is the slice's. `Slice.Ty.fn` forgets the
-prototype: `T (*)()` has the slice type of `T (*)(void)`. Types without
-a prototype that list parameter types are refused as before (only an
-old-style definition's type would be one, and the frontend gives it
-none). Such pointers convert to and from compatible prototyped ones
+prototype: `T (*)()` has the slice type of `T (*)(void)`. A function type
+without a prototype whose `FunType.params` is not empty is refused as
+before: a synthetic form the checker refuses, which the frontend does not
+produce (it keeps an old-style definition's parameter declarations in
+its body, its type's list empty; C17 6.7.6.3p14-p15 distinguish an
+identifier list from a prototype's parameter type list). Such pointers convert to and from compatible prototyped ones
 (6.7.6.3p15, 6.3.2.3p8), and a call through one (6.5.2.2p6) is in the
 slice when it passes at most `Slice.maxCallArgs` arguments, each a
 pointer to an object type or to `void` (`Slice.unprotoIndirectOk`,
 `slice.call`). C's check of the arguments against the callee's
 parameters then makes each parameter such a pointer too, so the IR's
 signature check holds (`Proof.Lower.call_sig_ptr`,
-`Proof.Common.extSigOK_of_extCallOK_ptr`). Two completeness limits apply:
+`Proof.Common.extSigOK_of_extCallOK_ptr`). The call is also checked
+for twins (`slice.fnptr-twin`, decision 72) at the function type its
+arguments' types give it (`Slice.callTwin?`), by the intake and by the
+link check across units (`Driver.CLinkCheck.twinUnitsOK`), since the
+callee's type, with no parameter list, names none of their entries. Two completeness limits apply:
 
 * integer, floating and function pointer arguments are refused. C17
   6.5.2.2p6 defines a call that passes an `int` for an old-style
