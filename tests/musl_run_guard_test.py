@@ -1,0 +1,452 @@
+"""Unit tests of scripts/musl_run_guard.py (docs/TRUST.md, *musl's dynamic
+loader*, *Identity*; docs/design/MUSL-SHARED.md, I11; run by tests/run.sh,
+area scripts). They need no musl build. The host's `gcc`, `as` and `ld`
+build:
+- a stand-in interpreter, a static program the kernel runs at its entry
+  (so a run that reaches it ran the file the overlay placed at the
+  interpreter path). Run as the interpreter (one argument), it exits
+  with status 42 when it sees the guard's pins: the environment, default
+  `SIGPIPE` and `SIGXFSZ`, the caller's `argv[0]` (`EXPECT_ARGV0`) and a
+  snapshot under the guard's scratch directory as `AT_EXECFN`; else 43
+  with `LD_LIBRARY_PATH=/profile/lib`, 44 or 45 with `SIGPIPE` or
+  `SIGXFSZ` ignored, 46 with an `LC_CTYPE` the caller did not set, 47 or
+  48 for another `argv[0]` or `AT_EXECFN`, 50 with `LD_PRELOAD`, 51 with
+  another `LD_LIBRARY_PATH`. `FORK_CHILD=1` leaves a sleeping child,
+  `SELF_KILL=1` ends it by `SIGTERM`, `SLEEP=1` makes it wait. Run as a
+  command (two arguments), it exits with 100 plus its operand's size
+  modulo 100, so a command-mode run tells which file it was given;
+- a stand-in `libc.so`, an empty shared object with that soname, and
+  others named `libfoo.so`, `libm.so.6` and `libc.so.6`;
+- PIEs that name `/lib/ld-musl-x86_64.so.1`, or another interpreter, with
+  various `DT_NEEDED` lists, and copies with a program header patched.
+
+Checked:
+- the reserved-name rule (`load_library`): a prefix match on `lib` +
+  `c.` and the others, an exact match on musl's own name;
+- the ELF reading: `PT_DYNAMIC` read at its `p_vaddr`, refusals of a
+  missing `DT_NULL`, a mapped `PT_INTERP` name other than the file's,
+  and truncated headers;
+- refusals before the run (status 2, nothing run, no traceback): a wrong
+  hash, another interpreter, no `DT_NEEDED`, a list without `libc.so`
+  (`libc.so.6` alone included), a name musl would open as a file, a file
+  without its executable bit, a FIFO (executable or libc), a trailing
+  `/` or a missing directory before `..` (as `execve` resolves the
+  pathname), a missing input, a record whose directory is missing, a
+  record naming an input (left intact), a loader argument in the
+  ordinary launch; an argument error replaces an earlier record;
+- the environment pins (`pinned_env`);
+- command mode: the file hashed is the one run under `--cwd`, with
+  `TMPDIR` absolute or relative, recorded as no evidence (no namespace
+  needed);
+- in the namespace: the ordinary launch and its record, `--library-path`
+  reaching the program alone, the host's `/lib` unchanged (its listing,
+  and the identity and contents of an existing interpreter file), a
+  failed `chdir` or `execve` recorded as not launched, a failed attempt
+  replacing an earlier record, the executable resolved by the kernel's
+  rules (`link/../prog`), a relative `TMPDIR` with `--cwd`, a descendant
+  killed and reaped (no evidence), a run ended by a signal (launch not
+  confirmed), and cancellation by `SIGTERM` to the guard.
+
+The namespace cases are skipped, and said so, where `unshare -rm` or an
+overlay mount in it is not available (a missing tool included).
+"""
+
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+guard = os.path.join(root, "scripts", "musl_run_guard.py")
+spec = importlib.util.spec_from_file_location("musl_run_guard", guard)
+g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
+
+count = 0
+fails = 0
+
+
+def check(name, ok, why=""):
+    global count, fails
+    count += 1
+    fails += 0 if ok else 1
+    print(("PASS " if ok else "FAIL ") + "musl-run-guard-test: " + name + ("" if ok else f" ({str(why)[:2000]})"))
+
+
+def skip(name, why):
+    global count
+    count += 1
+    print(f"SKIP musl-run-guard-test: {name} ({why})")
+
+
+C_ENV = dict(os.environ, LC_ALL="C")
+work = os.path.realpath(tempfile.mkdtemp(prefix="musl-run-guard-test.", dir=os.environ.get("TMPDIR") or "/var/tmp"))
+
+FAKE_LD = r"""
+static long sys(long n, long a, long b, long c, long d) {
+  long r; register long r10 __asm__("r10") = d;
+  __asm__ volatile ("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10) : "rcx", "r11", "memory");
+  return r;
+}
+static int pre(const char *s, const char *p) { while (*p) if (*s++ != *p++) return 0; return 1; }
+static int eq(const char *s, const char *p) { while (*p) if (*s++ != *p++) return 0; return *s == 0; }
+static int has(const char *s, const char *p) { for (; *s; s++) if (pre(s, p)) return 1; return 0; }
+static void quit(long code) { sys(60, code, 0, 0, 0); }
+static int ignored(int sig) {
+  struct { unsigned long h, flags, restorer, mask; } old;
+  sys(13, sig, 0, (long)&old, 8);
+  return old.h == 1;
+}
+void cmain(long *sp) {
+  long argc = sp[0];
+  char **argv = (char **)(sp + 1);
+  char **envp = argv + argc + 1;
+  char **e = envp;
+  while (*e) e++;
+  unsigned long *auxv = (unsigned long *)(e + 1);
+  /* Command mode: the loader's operand; the status tells the files apart. */
+  if (argc == 2) {
+    long fd = sys(2, (long)argv[1], 0, 0, 0);
+    if (fd < 0) quit(99);
+    quit(100 + sys(8, fd, 0, 2, 0) % 100);
+  }
+  int code = 42, lp = 0;
+  const char *want0 = 0;
+  for (e = envp; *e; e++) {
+    if (pre(*e, "LD_PRELOAD=")) code = 50;
+    if (pre(*e, "LD_LIBRARY_PATH=")) lp = eq(*e, "LD_LIBRARY_PATH=/profile/lib") ? 1 : 2;
+    if (pre(*e, "LC_CTYPE=") && code == 42) code = 46;
+    if (pre(*e, "EXPECT_ARGV0=")) want0 = *e + 13;
+    if (eq(*e, "FORK_CHILD=1") && sys(57, 0, 0, 0, 0) == 0) for (;;) sys(34, 0, 0, 0, 0);
+    if (eq(*e, "SELF_KILL=1")) sys(62, sys(39, 0, 0, 0, 0), 15, 0, 0);
+    if (eq(*e, "SLEEP=1")) for (;;) sys(34, 0, 0, 0, 0);
+  }
+  const char *execfn = 0;
+  for (unsigned long *a = auxv; a[0]; a += 2) if (a[0] == 31) execfn = (const char *)a[1];
+  if (code == 42 && ignored(13)) code = 44;
+  if (code == 42 && ignored(25)) code = 45;
+  if (code == 42 && want0 && !eq(argv[0], want0)) code = 47;
+  if (code == 42 && !(execfn && has(execfn, "/musl-run-guard."))) code = 48;
+  if (code == 42 && lp == 1) code = 43;
+  if (code == 42 && lp == 2) code = 51;
+  quit(code);
+}
+__asm__(".globl _start\n_start:\n\tmov %rsp, %rdi\n\tand $-16, %rsp\n\tcall cmain\n\thlt\n");
+"""
+
+
+def sh(*cmd):
+    subprocess.run(list(cmd), check=True, env=C_ENV, cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
+def path(n):
+    return os.path.join(work, n)
+
+
+def build():
+    with open(path("fake-ld.c"), "w") as f:
+        f.write(FAKE_LD)
+    with open(path("start.s"), "w") as f:
+        f.write("\t.globl _start\n_start:\tmov $60, %eax\n\tmov $7, %edi\n\tsyscall\n"
+                "\t.section .note.GNU-stack,\"\",@progbits\n")
+    with open(path("empty.s"), "w") as f:
+        f.write("\t.section .note.GNU-stack,\"\",@progbits\n")
+    sh("gcc", "-static", "-nostdlib", "-fno-stack-protector", "-fno-pie", "-no-pie", "-O1", "fake-ld.c", "-o", "fake-ld")
+    sh("as", "start.s", "-o", "start.o")
+    sh("as", "empty.s", "-o", "empty.o")
+    os.mkdir(path("lib"))
+    sh("ld", "-shared", "-soname", "libc.so", "empty.o", "-o", "lib/libc.so")
+    sh("ld", "-shared", "-soname", "libfoo.so", "empty.o", "-o", "lib/libfoo.so")
+    sh("ld", "-shared", "-soname", "libm.so.6", "empty.o", "-o", "lib/libm.so.6")
+    sh("ld", "-shared", "-soname", "libc.so.6", "empty.o", "-o", "lib/libc.so.6")
+    pie = ["ld", "-pie", "-z", "now", "--no-as-needed", "start.o", "-Llib"]
+    sh(*pie, "--dynamic-linker=" + g.INTERP, "-lc", "-o", "ok")
+    sh(*pie, "--dynamic-linker=" + g.INTERP, "-lc", "-l:libm.so.6", "-o", "ok-libm")
+    sh(*pie, "--dynamic-linker=/lib64/ld-linux-x86-64.so.2", "-lc", "-o", "glibc-interp")
+    sh(*pie, "--dynamic-linker=" + g.INTERP, "-o", "no-needed")
+    sh(*pie, "--dynamic-linker=" + g.INTERP, "-lfoo", "-o", "no-libc")
+    sh(*pie, "--dynamic-linker=" + g.INTERP, "-l:libc.so.6", "-o", "libc6-only")
+    sh(*pie, "--dynamic-linker=" + g.INTERP, "-lc", "-lfoo", "-o", "extra")
+    with open(path("ok"), "rb") as f:
+        ok = f.read()
+    with open(path("elf-magic"), "wb") as f:
+        f.write(ok[:4])
+    with open(path("elf-partial"), "wb") as f:
+        f.write(ok[:40])
+    # Program-header patches (p_offset at +8, p_vaddr at +16, p_filesz at +32).
+    import struct
+    phoff, = struct.unpack_from("<Q", ok, 0x20)
+    phnum, = struct.unpack_from("<H", ok, 0x38)
+    hdr = {}
+    for i in range(phnum):
+        t, = struct.unpack_from("<I", ok, phoff + 56 * i)
+        hdr.setdefault(t, phoff + 56 * i)
+
+    def patched(name, t, field, value):
+        b = bytearray(ok)
+        struct.pack_into("<Q", b, hdr[t] + field, value)
+        with open(path(name), "wb") as f:
+            f.write(bytes(b))
+        os.chmod(path(name), 0o755)
+
+    patched("dyn-moved", g.PT_DYNAMIC, 8, 0)
+    dyn_off, = struct.unpack_from("<Q", ok, hdr[g.PT_DYNAMIC] + 8)
+    k = 0
+    while struct.unpack_from("<q", ok, dyn_off + 16 * k)[0] != g.DT_NULL:
+        k += 1
+    patched("dyn-nonull", g.PT_DYNAMIC, 32, 16 * k)
+    patched("interp-moved", g.PT_INTERP, 16, 0x10)
+    # ET_REL (1) in e_type: the guard's checks pass, the kernel's execve
+    # refuses it (ENOEXEC).
+    with open(path("bad-type"), "wb") as f:
+        f.write(ok[:0x10] + b"\x01\x00" + ok[0x12:])
+    os.chmod(path("bad-type"), 0o755)
+    for n in ("start.s", "elf-magic", "elf-partial"):
+        os.chmod(path(n), 0o755)
+    shutil.copyfile(path("ok"), path("noexec"))
+    os.chmod(path("noexec"), 0o644)
+
+
+def exe_hash(args, cwd=None):
+    """--exe-sha256 of the executable after `--` (as the image check's
+    recorded hash), or of no file (64 zeros) when it is not a regular
+    file."""
+    exe = os.path.join(cwd or os.getcwd(), args[args.index("--") + 1])
+    return "--exe-sha256=" + (g.sha256(exe) if os.path.isfile(exe) else "0" * 64)
+
+
+def run_guard(*args, env=None, cwd=None, tmpdir=None, timeout=60, exe_sha=True):
+    """The guard's run on ARGS, given the executable's own hash first
+    unless EXE_SHA is false."""
+    tmp = path("tmp")
+    os.makedirs(tmp, exist_ok=True)
+    e = dict(env if env is not None else os.environ, TMPDIR=tmpdir or tmp)
+    args = ([exe_hash(args, cwd)] if exe_sha else []) + list(args)
+    r = subprocess.run([sys.executable, "-I", guard] + args, env=e, capture_output=True, text=True, cwd=cwd,
+                       timeout=timeout)
+    return r, sorted(os.listdir(tmp))
+
+
+def host_lib_state():
+    """The host's /lib listing, and the identity and contents of the
+    interpreter path when it exists."""
+    st = None
+    if os.path.lexists(g.INTERP):
+        s = os.lstat(g.INTERP)
+        st = (s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns,
+              g.sha256(g.INTERP) if os.path.isfile(g.INTERP) else None)
+    return st, sorted(os.listdir(os.path.realpath("/lib")))
+
+
+def record(p):
+    try:
+        with open(p) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def runs(cmd):
+    """CMD exits 0; a missing tool is a failure to run, not an error."""
+    try:
+        return subprocess.run(cmd, capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
+try:
+    build()
+    h = g.sha256(path("fake-ld"))
+    libc = f"--libc={path('fake-ld')}"
+    hh = f"--sha256={h}"
+    rec = path("rec.json")
+
+    # The reserved-name rule and the ELF reader, without running anything.
+    check("reserved: libc.so, libc.so.6, libm.so.6, libpthread.so.0 and the exact interpreter path resolve to musl itself",
+          all(g.resolves_to_self(n) for n in ["libc.so", "libc.so.6", "libm.so.6", "libpthread.so.0", "libxnet.so", g.INTERP]))
+    check("reserved: libcrypt.so, libfoo.so, ld-musl-x86_64.so.1 and libc (no dot) do not",
+          not any(g.resolves_to_self(n) for n in ["libcrypt.so", "libfoo.so", "ld-musl-x86_64.so.1", "libc", "/lib/ld-musl-x86_64.so.2"]))
+    check("reserved: the interpreter path is not musl's name when PT_INTERP is not mapped (musl's name is then libc.so)",
+          not g.resolves_to_self(g.INTERP, "libc.so"))
+    interp, needed = g.check_exe(open(path("ok"), "rb").read())
+    check("an admitted PIE: its interpreter and DT_NEEDED are read", (interp, needed) == (g.INTERP, ["libc.so"]), (interp, needed))
+    _, needed = g.check_exe(open(path("dyn-moved"), "rb").read())
+    check("PT_DYNAMIC is read where it is loaded (p_vaddr), as musl reads it, not at a stale p_offset", needed == ["libc.so"], needed)
+    _, needed = g.check_exe(open(path("ok-libm"), "rb").read())
+    check("libm.so.6 beside libc.so is admitted (musl resolves both to itself)", needed == ["libc.so", "libm.so.6"], needed)
+    base = {"PATH": "/usr/bin", "LD_PRELOAD": "/x.so", "LD_LIBRARY_PATH": "/y"}
+    env = g.pinned_env(None, base)
+    check("the pins: LD_PRELOAD and LD_LIBRARY_PATH removed", env == {"PATH": "/usr/bin"}, env)
+    env = g.pinned_env("/profile/lib", base)
+    check("the pins: LD_LIBRARY_PATH set to the given directories only", env == {"PATH": "/usr/bin", "LD_LIBRARY_PATH": "/profile/lib"}, env)
+
+    # Refusals before the run: status 2, the reason, nothing left behind.
+    os.mkfifo(path("fifo"))
+    for name, exe, want in [
+            ("another interpreter", "glibc-interp", "not /lib/ld-musl-x86_64.so.1"),
+            ("no DT_NEEDED", "no-needed", "DT_NEEDED names no library"),
+            ("DT_NEEDED without libc.so", "no-libc", "does not name libc.so"),
+            ("DT_NEEDED with libc.so.6 alone (not libc.so)", "libc6-only", "does not name libc.so"),
+            ("a DT_NEEDED name musl would open as a file", "extra", "which musl would open as files"),
+            ("not an ELF file", "start.s", "not an ELF file"),
+            ("ELF magic alone", "elf-magic", "a truncated ELF header"),
+            ("a partial ELF header", "elf-partial", "a truncated ELF header"),
+            ("PT_DYNAMIC without DT_NULL inside it", "dyn-nonull", "no DT_NULL entry inside it"),
+            ("PT_INTERP's mapped name not its name in the file", "interp-moved", "PT_INTERP's mapped name"),
+            ("no executable bit", "noexec", "is not executable by the caller"),
+            ("a FIFO (not opened for reading, no block)", "fifo", "is not a regular file"),
+            ("a trailing / after a file (as execve refuses it)", "ok/", "cannot be opened"),
+            ("a missing directory before .. (as execve refuses it)", "missing/../ok", "cannot be opened"),
+            ("a missing executable", "absent", "cannot be opened")]:
+        r, left = run_guard(libc, hh, "--", path(exe), timeout=20)
+        check(f"refused before the run: {name}", r.returncode == 2 and want in r.stderr and "Traceback" not in r.stderr and left == [],
+              (r.returncode, r.stderr, left))
+    r, left = run_guard(libc, "--sha256=" + "0" * 64, "--", path("ok"))
+    check("refused before the run: the libc's hash is not the checked one", r.returncode == 2 and "has SHA-256" in r.stderr and left == [], (r.returncode, r.stderr))
+    r, left = run_guard(libc, hh, "--", path("ok"), exe_sha=False)
+    check("refused before the run: no --exe-sha256", r.returncode == 2 and "--exe-sha256 are required" in r.stderr and left == [], (r.returncode, r.stderr))
+    r, left = run_guard(libc, hh, "--exe-sha256=" + "0" * 64, "--", path("ok"), exe_sha=False)
+    check("refused before the run: the executable's hash is not the checked image's", r.returncode == 2
+          and "not the checked image's" in r.stderr and left == [], (r.returncode, r.stderr))
+    r, left = run_guard(libc, hh, "--exe-sha256=" + "g" * 64, "--", path("ok"), exe_sha=False)
+    check("refused before the run: an --exe-sha256 that is not 64 hexadecimal digits", r.returncode == 2
+          and "is not 64 hexadecimal digits" in r.stderr and left == [], (r.returncode, r.stderr))
+    r, left = run_guard(f"--libc={path('absent')}", hh, "--", path("ok"))
+    check("refused before the run: a missing libc", r.returncode == 2 and "the libc" in r.stderr and "Traceback" not in r.stderr and left == [], (r.returncode, r.stderr))
+    r, left = run_guard(f"--libc={path('fifo')}", hh, "--", path("ok"), timeout=20)
+    check("refused before the run: a FIFO as the libc", r.returncode == 2 and "is not a regular file" in r.stderr and left == [], (r.returncode, r.stderr))
+    r, left = run_guard(libc, hh, f"--record={path('no-such-dir/rec.json')}", "--", path("ok"))
+    check("refused before the run: a record whose directory does not exist", r.returncode == 2 and "its directory does not exist" in r.stderr
+          and "Traceback" not in r.stderr and left == [], (r.returncode, r.stderr))
+    shutil.copyfile(path("ok"), path("victim"))
+    os.chmod(path("victim"), 0o755)
+    hv = g.sha256(path("victim"))
+    r, left = run_guard(libc, hh, f"--record={path('victim')}", "--", path("victim"))
+    check("refused before the run: a record naming the executable, which is left intact",
+          r.returncode == 2 and "is the run's input" in r.stderr and g.sha256(path("victim")) == hv and left == [], (r.returncode, r.stderr))
+    r, _ = run_guard(libc, hh, "--loader-arg=--preload=x", "--", path("ok"))
+    check("refused: a loader argument in the ordinary launch", r.returncode == 2 and "--mode=command only" in r.stderr, r.stderr)
+    with open(rec, "w") as f:
+        json.dump({"launched": True, "evidence": True, "status": 2}, f)
+    r, _ = run_guard(libc, hh, f"--record={rec}", "--loader-arg=--preload=x", "--", path("ok"))
+    data = record(rec)
+    check("an argument error replaces an earlier positive record", r.returncode == 2 and data.get("evidence") is False
+          and data.get("launched") is False and "--mode=command only" in data.get("error", ""), data)
+
+    # Command mode needs no namespace. With --cwd, the file run is the one
+    # the guard hashed (the caller's ./t, not the working directory's):
+    # the stand-in's status is 100 + its operand's size modulo 100.
+    os.mkdir(path("cwd"))
+    shutil.copyfile(path("ok"), path("t"))
+    os.chmod(path("t"), 0o755)
+    shutil.copyfile(path("fake-ld"), path("cwd/t"))
+    os.chmod(path("cwd/t"), 0o755)
+    size_t, size_cwd = os.path.getsize(path("t")) % 100, os.path.getsize(path("cwd/t")) % 100
+    check("fixture: the two ./t files' sizes differ modulo 100", size_t != size_cwd, (size_t, size_cwd))
+    for tmpdir, what in [(None, ""), ("tmp", ", TMPDIR relative")]:
+        r, left = run_guard("--mode=command", libc, hh, f"--record={rec}", f"--cwd={path('cwd')}", "--", "./t", cwd=work, tmpdir=tmpdir)
+        data = record(rec)
+        check(f"command mode: run and recorded as no evidence, the hashed file run under --cwd{what}",
+              r.returncode == 100 + size_t and data.get("mode") == "command" and data.get("launched") is True
+              and data.get("evidence") is False and "not evidence" in data.get("note", "") and left == []
+              and data.get("exe") == path("t") and data.get("exe_sha256") == g.sha256(path("t")), (r.returncode, r.stderr, data))
+
+    ov = path("ovprobe")
+    for d in ("lower", "upper", "work", "merged"):
+        os.makedirs(os.path.join(ov, d))
+    have_unshare = runs(["unshare", "-rm", "true"])
+    ovprobe = have_unshare and runs(["unshare", "-rm", "mount", "-t", "overlay", "overlay", "-o",
+                                     f"lowerdir={ov}/lower,upperdir={ov}/upper,workdir={ov}/work", f"{ov}/merged"])
+    ns_cases = ["the ordinary launch", "the record", "--library-path", "the host's /lib", "a failed chdir", "a failed execve",
+                "a failed attempt replaces the record", "the executable resolved by the kernel's rules",
+                "a relative TMPDIR with --cwd", "a descendant left behind", "a signal ends the run", "cancellation"]
+    if not ovprobe:
+        why = "unshare -rm is not available here" if not have_unshare else "an overlay mount in unshare -rm is not available here"
+        for n in ns_cases:
+            skip(n, why)
+    else:
+        before = host_lib_state()
+        # The caller's environment has no locale variable: the guard's
+        # Python adds LC_CTYPE to its own, which the program must not see.
+        quiet = {k: v for k, v in os.environ.items() if k not in ("LC_ALL", "LC_CTYPE", "LANG")}
+        r, left = run_guard(libc, hh, f"--record={rec}", "--", path("ok"),
+                            env=dict(quiet, LD_PRELOAD="/nonexistent.so", EXPECT_ARGV0=path("ok")))
+        data = record(rec)
+        check("the ordinary launch runs the overlaid interpreter (status 42: not the program's 7; the pins, default SIGPIPE "
+              "and SIGXFSZ, the caller's argv[0] and the snapshot as AT_EXECFN seen)", r.returncode == 42, (r.returncode, r.stderr))
+        check("the record: interp mode, launched, evidence, the hashes, the pins and the uid",
+              data.get("mode") == "interp" and data.get("launched") is True and data.get("evidence") is True and data.get("status") == 42
+              and data.get("libc_sha256") == h and data.get("copy_sha256") == h and data.get("interp_sha256_in_namespace") == h
+              and data.get("exe_sha256") == g.sha256(path("ok")) == data.get("exe_sha256_expected") and data.get("ld_preload") == "unset"
+              and data.get("ld_library_path") == "unset" and data.get("needed") == ["libc.so"] and data.get("uid_in_run") == 0
+              and "error" not in data and left == [], data)
+        r, left = run_guard(libc, hh, "--library-path=/profile/lib", "--", path("ok"), env=quiet)
+        check("--library-path: the program sees LD_LIBRARY_PATH=/profile/lib (status 43)", r.returncode == 43 and left == [], (r.returncode, r.stderr))
+        check("the host's /lib is unchanged", host_lib_state() == before, (before, host_lib_state()))
+        r, left = run_guard(libc, hh, f"--record={rec}", f"--cwd={path('absent-dir')}", "--", path("ok"))
+        data = record(rec)
+        check("a failed chdir: not launched, no evidence", r.returncode == 2 and "did not run" in r.stderr and data.get("launched") is False
+              and data.get("evidence") is False and "setup" in data.get("error", "") and left == [], (r.returncode, r.stderr, data))
+        r, left = run_guard(libc, hh, f"--record={rec}", "--", path("bad-type"))
+        data = record(rec)
+        check("a failed execve: not launched, no evidence", r.returncode == 2 and data.get("launched") is False
+              and data.get("evidence") is False and "execve" in data.get("error", "") and left == [], (r.returncode, r.stderr, data))
+        r, _ = run_guard(libc, hh, f"--record={rec}", "--", path("ok"))
+        first = record(rec).get("evidence")
+        r, _ = run_guard(libc, "--sha256=" + "0" * 64, f"--record={rec}", "--", path("ok"))
+        data = record(rec)
+        check("a failed attempt replaces an earlier positive record", first is True and r.returncode == 2
+              and data.get("evidence") is False and data.get("launched") is False and "has SHA-256" in data.get("error", ""), data)
+        # link -> d/sub: the kernel resolves link/../prog to d/prog; a
+        # lexical normalization would give ./prog, another program.
+        os.makedirs(path("d/sub"))
+        os.symlink(path("d/sub"), path("link"))
+        shutil.copyfile(path("ok"), path("d/prog"))
+        shutil.copyfile(path("ok-libm"), path("prog"))
+        os.chmod(path("d/prog"), 0o755)
+        os.chmod(path("prog"), 0o755)
+        r, _ = run_guard(libc, hh, f"--record={rec}", "--", path("link") + "/../prog")
+        data = record(rec)
+        check("the executable resolved by the kernel's rules (link/../prog through a symbolic link)",
+              r.returncode == 42 and data.get("exe") == path("d/prog") and data.get("exe_sha256") == g.sha256(path("d/prog"))
+              and data.get("needed") == ["libc.so"], (r.returncode, r.stderr, data))
+        r, left = run_guard(libc, hh, f"--record={rec}", f"--cwd={path('cwd')}", "--", path("ok"), cwd=work, tmpdir="tmp")
+        check("a relative TMPDIR with --cwd: the run uses absolute scratch paths", r.returncode == 42 and left == [], (r.returncode, r.stderr))
+        r, left = run_guard(libc, hh, f"--record={rec}", "--", path("ok"), env=dict(os.environ, FORK_CHILD="1"))
+        data = record(rec)
+        check("a descendant left behind: killed and reaped, no evidence", r.returncode == 42 and data.get("descendants_killed") == 1
+              and data.get("evidence") is False and left == [], (r.returncode, r.stderr, data))
+        r, left = run_guard(libc, hh, f"--record={rec}", "--", path("ok"), env=dict(os.environ, SELF_KILL="1"))
+        data = record(rec)
+        check("a signal ends the run: launch not confirmed, no evidence", r.returncode == 128 + 15 and data.get("launched") is None
+              and data.get("evidence") is False and left == [], (r.returncode, r.stderr, data))
+        tmp = path("tmp")
+        p = subprocess.Popen([sys.executable, "-I", guard, libc, hh, "--exe-sha256=" + g.sha256(path("ok")), f"--record={rec}", "--", path("ok")],
+                             env=dict(os.environ, TMPDIR=tmp, SLEEP="1"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for _ in range(100):
+            if os.listdir(tmp) and record(rec).get("error") == "the run has not finished":
+                break
+            time.sleep(0.05)
+        time.sleep(0.5)
+        p.send_signal(signal.SIGTERM)
+        out, err = p.communicate(timeout=30)
+        data = record(rec)
+        check("cancellation: SIGTERM to the guard reaches the program, the tree is reaped, no evidence",
+              p.returncode == 128 + 15 and data.get("cancelled") == "SIGTERM" and data.get("evidence") is False
+              and os.listdir(tmp) == [], (p.returncode, err, data))
+finally:
+    # The overlay probe's work directory is left without permissions:
+    # directories only are made traversable again.
+    for top, dirs, _files in os.walk(work):
+        for d in dirs:
+            os.chmod(os.path.join(top, d), 0o700)
+    shutil.rmtree(work)
+
+print(f"musl-run-guard-test: {count} results")
+sys.exit(1 if fails else 0)
