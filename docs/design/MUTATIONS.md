@@ -8030,6 +8030,12 @@ mutations weekly on the hosted runner, never on the merge path).
 | `typed-isptr-fn` | Frontend/Typed | isPtr: a function pointer is an object pointer (arithmetic and relational comparison on it) | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
 | `typed-ptrptr-fn` | Frontend/Typed | node': a function pointer converts to any type (the destination unchecked, void * included) | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
 | `typed-addrof-fn` | Frontend/Typed | node': &f may be at a pointer to another function type | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
+| `fnptr-callee-sse` | Frontend/Slice | checkCallee: a call through a function pointer may pass more than 8 SSE arguments, within its 22-parameter total (fn-ptr F3c) | tests/lean/IntakeTests `fnptr_callee_sse` | not measured |
+| `fnptr-float-part` | Frontend/Slice | sigPart?: a function type of the slice has no floating parameter or result (fn-ptr F3c undone) | tests/lean/IntakeTests `fnptr_float_parts` | not measured |
+| `typed-fnptr-callee-sse` | Frontend/Typed | calleeCompat: a call through a function pointer may pass more than 8 SSE arguments, within its 22-parameter total (fn-ptr F3c) | IR/Lc/LowerTests `typed_fnptr_callee_sse` | not measured |
+| `fnptr-va-part` | Frontend/Slice | CType.slice?: a pointer to a variadic function has the type of the non-variadic one with its named parameters (fn-ptr F3d) | tests/lean/IntakeTests `fnptr_va_types` | not measured |
+| `fnptr-va-end` | Frontend/Slice | TyList.vaEnd: a variadic parameter list ends in nil, as a non-variadic one (fn-ptr F3d) | tests/lean/IntakeTests `fnptr_va_types` | not measured |
+| `fnptr-callee-va` | Frontend/Slice | checkCallee: a call through a pointer to a variadic function has its trailing arguments unchecked (fn-ptr F3d) | tests/lean/IntakeTests `fnptr_callee_va` | not measured |
 
 ## Parameters and arguments per register class (floats S2b2b, #692, F16)
 

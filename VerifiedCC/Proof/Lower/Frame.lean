@@ -104,6 +104,12 @@ not excluded from the ABI boundary. -/
 theorem noAbiTy_of_styOf {T : Target} {c : CType} {t : Sty} (h : styOf? T c = some t) : C.noAbiTy T c = false := by
   cases c <;> first | rfl | simp [styOf?] at h
 
+/-- A slice type, at either flag `vol`, crosses the ABI boundary at its
+lowered type. -/
+theorem abiTyR_sliceAt {vo : Bool} {q : QualType} {τ : Frontend.Slice.Ty}
+    (h : Frontend.Slice.QualType.sliceAt? vo q = some τ) : AbiTyR Target.x86_64_linux q.ty (sty τ) :=
+  ⟨styOf?_sliceAt h, noAbiTy_of_styOf (styOf?_sliceAt h)⟩
+
 /-- On x86-64, at either flag, nor is one the lowering gives a scalar
 type: its `long double` has no format (`C.fltFmt`), so no IR type. -/
 theorem noAbiTy_of_styOfAt {c : CType} {t : Sty} {fl : Bool} (h : styOf? Target.x86_64_linux c fl = some t) :

@@ -283,7 +283,8 @@ def retMatches (f : FunType) (ty : QualType) : (floats : Bool := false) → (vol
       isVoidTy f.ret == isVoidTy ty
 
 /-- The slice type of a pointer to the function type `fty`, if it is a
-pointer to a function of the slice (`Slice.Ty.fn`). -/
+pointer to a function of the slice (`Slice.Ty.fn`; a variadic one too
+since fn-ptr F3d). -/
 def fnPtrTo (fty : FunType) : Option Slice.Ty :=
   match Slice.CType.slice? (.pointer (.mk (.function fty) {} none)) with
   | some (.ptr (.fn r ps)) => some (.ptr (.fn r ps))
@@ -311,16 +312,22 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
     | none => false
   -- A call through a pointer to a function (fn-ptr F3a): the call's type
   -- is the pointee's (`fnPtrTo`), which the frontend calls through, with
-  -- at most `Slice.maxCallArgs` (22) parameters, the slice's bound on a
-  -- call's arguments; `Bounds` caps every call's type at the same 22
-  -- INTEGER parameters (`Bounds.maxParams`). The equality is of the slice types
+  -- at most `Slice.maxCallArgs` (22) parameters in all, the slice's bound
+  -- on a call's arguments; `Bounds` caps every call's type at 22 INTEGER
+  -- and 8 SSE parameters counted apart (`Bounds.maxParams`). The equality is of the slice types
   -- (`Slice.Ty`), which drop qualifiers (`QualType.slice?` forgets the
   -- slice's: `F` and `F const` project alike, as do `int (*)(const int
   -- *)` and `int (*)(int *)`); the exact pointee signature, up to the
   -- frontend's type erasure, is the frontend judgement's (its `CallOK`,
   -- C17 6.5.2.2p9, 6.7.3p10, 6.7.6.3p15), which `WellTyped` gives.
+  -- Since fn-ptr F3c, at most `Slice.maxSseArgs` (8) of them of class
+  -- SSE (`float`, `double`), as `Slice.checkCallee` and `Bounds` bound.
+  -- Since fn-ptr F3d the pointee may be variadic (`Slice.TyList.va`, so
+  -- the equality tells a variadic type from a non-variadic one); these
+  -- bound its named parameters, and `callArity` the call's arguments at
+  -- `Slice.callType`, as for a direct variadic call.
   | fn => (fnPtrTo fty).isSome && QualType.slice? fn.ty == fnPtrTo fty &&
-      decide (fty.params.length ≤ Slice.maxCallArgs)
+      decide (fty.params.length ≤ Slice.maxCallArgs) && decide (Slice.sseCount fty.params ≤ Slice.maxSseArgs)
 
 /-- The member `i` of the structure or union `c` of the unit exists, at
 an offset below `2 ^ 62` (the lowering adds it to the address of the

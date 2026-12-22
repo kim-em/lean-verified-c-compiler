@@ -129,12 +129,18 @@ inductive LowIsAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : List Ini
 abbrev LowIs := LowIsAt false
 
 /-- The subobject types the match of an initialiser's value asks for
-(`StartAt.init`, `FullRAt.init`), as `Typed.initStep` does: the slice's
-scalar types, and with the floats slice also its unqualified floating
-types. The lowering itself (`LowIAt.store`) has no such guard. -/
+(`StartAt.init`, `FullRAt.init`): a guard common to both flags `vol`,
+wider than `Typed.initStep` at `vol := false` (which asks `slice?`);
+`initStore_init` gives it from the flag's typing. It admits the slice's
+scalar types with `volatile` admitted (`sliceV?`, of which `slice?` is a
+part), and with the floats slice also `float` and `double` with the
+qualifiers `flt?` admits. The lowering itself
+(`LowIAt.store`) has no such guard. The object initialised is not
+volatile, from the intake's `AutoNoVol`, not from this type
+(`done_init`). -/
 def initTy : Bool → QualType → Bool
-  | false, q => (VerifiedCC.Frontend.Slice.QualType.slice? q).isSome
-  | true, q => (VerifiedCC.Frontend.Slice.QualType.slice? q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome
+  | false, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome
+  | true, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome
 
 /-- `condStmt X c`: the condition's code and the integer it branches on. -/
 inductive CondSAt (fl : Bool) (X : SCtx) : Ast.Expr → Nat → St → ((w : Bits) × (s : Bool) × Expr (.int w s)) → Nat → Prop

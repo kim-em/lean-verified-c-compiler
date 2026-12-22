@@ -59,6 +59,7 @@ import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Correctness
 import VerifiedCCSpec.Target.X64.StackFrontier
 import VerifiedCCSpec.Hardening
+import VerifiedCCSpec.ImageGuarantee
 
 /-!
 # The specification
@@ -68,7 +69,9 @@ the C semantics (`C/`) and its behaviours (`Sem/`), the x86-64 target
 model (`Target/X64/`, the first target instance), the intake's acceptance
 predicates (`Frontend/`), the object interface the statements mention
 (`Target/X64/Obj.lean`, `Compile/Error.lean`) and the statements
-themselves (`Correctness.lean`), for an arbitrary compiler. It imports
+themselves (`Correctness.lean`, with the hardening guarantees in
+`Hardening.lean` and the image guarantee of a function specification in
+`ImageGuarantee.lean`), for an arbitrary compiler. It imports
 nothing from the compiler (`VerifiedCC`, `Main`, `Driver`), which
 `scripts/spec-imports.sh` checks; it moves to its own repository once it
 stabilises (PLAN.md, *Components*).
