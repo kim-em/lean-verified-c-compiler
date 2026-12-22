@@ -2752,13 +2752,13 @@ try:
             tpm_.row_verdicts(tpr_, dict(run=False)),
             tpm_.row_verdicts(tpr_, dict(run=True, link=False)),
             tpm_.row_verdicts(dict(tpr_, libc=["putchar", "memset"]), dict(run=True, link=True)),
-            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["printf"]), dict(run=True, link=True))]
+            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["getchar"]), dict(run=True, link=True))]
     check("theorem-proofs: a proved row without math and fact, a program not run, or run without link, and a libc"
           " listing a function with no contract in this revision (a draft too) are a FAIL of both statements;"
           " a bench workload is linked",
           all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] for t_ in tpo_)
           and "math" in tpo_[0][0][3] and "not linked and run" in tpo_[1][0][3] and "not linked and run" in tpo_[2][0][3]
-          and "memset, with no contract" in tpo_[3][0][3] and "printf, with no contract" in tpo_[4][0][3]
+          and "memset, with no contract" in tpo_[3][0][3] and "getchar, with no contract" in tpo_[4][0][3]
           and tpm_.runnable(dict(run=True, bench=["fib"])))
     # A bench row is linked only if it resolves to one bench workload:
     # `bench = []`, two workloads or an unknown one builds no linked
