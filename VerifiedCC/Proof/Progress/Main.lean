@@ -18,7 +18,8 @@ or has a step (`SInvAt.progress`).
 `progress_units` is for the units linked at `Target.x86_64_linux`, at
 any profiles (the composition gives each unit its own, its edition
 among them), from `(.wait [] m₀, [])` for an `m₀`
-with `InitMem` (see it). `Main.progressUnits` proves lane G's
+with `InitMemUpTo` (`InitMem` once the recorded placement comparisons are
+cleared, and a placement consistent with them; see it). `Main.progressUnits` proves lane G's
 `Main.ProgressUnits`, the form with `Typed`, `Scoped` and `IncomingOK`, at
 the source the link resolves (`srcAt`), from `progress` itself
 (`Proof.Lower.unitsAt_srcAt`), and `ProgressStatement.of_units` lifts

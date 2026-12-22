@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.CommonsAt
 import VerifiedCC.Proof.Lower.CommonsLowerTests
+import Main.Iface
 
 /-!
 # Tests of the intake at the commons' rewrite
@@ -39,6 +40,15 @@ lift, on a used common the rewrite changes:
 * **`srcAt`'s retention** (`unitsS`: unit 0 is `uA`, unit 1 defines
   `int x = 7;`): `srcAt` retains `x` in unit 0, nothing in unit 1
   (`s_retained`), and its unit 0 has `x` a declaration (`s_unit0`).
+* **The statements' interface** (`ifaceAt`): with a foreign regular
+  definition of `x` (`fX`), `srcAt` overrides `uA`'s common `x`, and
+  `ifaceAt` has `x` among the environment's objects, of `int`'s size and
+  alignment (`f_objs`); with no foreign component it does not
+  (`nf_objs`).
+* **The function definitions** (`defSyms_srcAt`): units 0 and 1 each
+  define `static int f(void)`, with unit 0's common `x` rewritten. The
+  rewritten units define the two functions, each its own unit's
+  (`f_defSyms`, `f_defSyms_eval`).
 -/
 
 namespace VerifiedCC.Proof.Lower.CommonsAtTests
@@ -111,5 +121,42 @@ theorem s_retained :
 theorem s_unit0 : ((Main.srcAt .x86_64_linux unitsS []).units[0]?).map
     (·.globals.toList.map (fun g => (g.symbol, g.status, g.common))) =
     some [("x", .declaration, false), ("a", .tentative, false)] := by decide +kernel
+
+/-! ### The statements' interface -/
+
+/-- A foreign regular definition of `x` (`int x = 1;` in a foreign
+object), in a `.data` piece at `0x1000`. -/
+def fX : VerifiedCC.Target.Link.Component where
+  relro := []
+  foreign := true
+  pieces := [VerifiedCC.Target.Link.opaquePiece .data 0x1000 4 [("x", 0)]]
+  defs := [{ name := "x", func := false, size := 4 }]
+
+def unitsA : List (Opts × Ast.Program) := [(default, uA)]
+
+theorem f_overridden : Main.overriddenCommons unitsA [fX] = ["x"] := by decide +kernel
+
+theorem f_objs : (Main.ifaceAt .x86_64_linux unitsA [fX]).objs.filter (·.1 == "x") = [("x", 4, 4)] := by
+  decide +kernel
+
+theorem nf_objs : (Main.ifaceAt .x86_64_linux unitsA []).objs.any (·.1 == "x") = false := by decide +kernel
+
+/-! ### The function definitions -/
+
+/-- `static int f(void) { return x; }` -/
+def sF : FunctionDecl := { readX with name := "f", symbol := "f", linkage := .internal }
+
+def unitsF : List (Opts × Ast.Program) := [(default, unitOf #[gx, ga] #[sF]), (default, unitOf #[gx7] #[sF])]
+
+theorem f_defSyms : defSyms (Main.srcAt .x86_64_linux unitsF []).units 0 = [C.symOf 0 "f" .internal, C.symOf 1 "f" .internal] := by
+  rw [defSyms_srcAt]; decide +kernel
+
+theorem f_defSyms_eval :
+    defSyms (Main.srcAt .x86_64_linux unitsF []).units 0 = [C.symOf 0 "f" .internal, C.symOf 1 "f" .internal] := by
+  decide +kernel
+
+theorem f_rewritten : ((Main.srcAt .x86_64_linux unitsF []).units[0]?).map
+    (·.globals.toList.map (fun g => (g.symbol, g.status))) = some [("x", .declaration), ("a", .tentative)] := by
+  decide +kernel
 
 end VerifiedCC.Proof.Lower.CommonsAtTests

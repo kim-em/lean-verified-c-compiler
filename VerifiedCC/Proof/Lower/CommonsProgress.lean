@@ -9,8 +9,10 @@ import VerifiedCC.Proof.Progress.Main
 # Progress at the linked source the statements read (`srcAt`)
 
 Lane A's progress (`C.progress`) is stated of any linked units with the
-facts of `UnitsAt`: their target, and per unit `TypedAt`, `Scoped` and
-the incoming parameter types (`IncomingOK`). The commons' rewrites of
+facts of `UnitsAt fl`: their target, and per unit `TypedAt fl`, `Scoped`
+and the incoming parameter types (their floating types only at
+`fl = true`), which `IncomingOK` gives unconditionally;
+`unitsAt_srcAt` is the instance at `true`. The commons' rewrites of
 `srcAt` keep each: `typed_rewriteProg` and `scoped_rewriteProg`
 (`CommonsIntake.lean`), and `IncomingOK` reads only the functions, which
 the rewrites keep. So `unitsAt_srcAt`: the units as the link resolves
