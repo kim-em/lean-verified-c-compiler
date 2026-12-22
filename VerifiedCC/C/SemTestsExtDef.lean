@@ -268,11 +268,11 @@ theorem ext_call_records (L : Linked) (log : List Event) (E : EnvSpec) (e : RExp
 /-- In unit 1's call, the argument `union u` (unit 1's entry 0) is not
 compatible with `int f(struct pt)` read in unit 0's table (C17 6.5.2.2p6),
 though both types are entry 0 of their units' tables. -/
-theorem union_not_pt (bs : List AByte) : ¬ ExtTypeOK LB 1 0 noProto [.composite 0] [.agg bs] fPt false := by
+theorem union_not_pt (bs : List AByte) {exc : Bool} : ¬ ExtTypeOK LB 1 0 noProto [.composite 0] [.agg bs] fPt exc := by
   rintro ⟨-, hargs⟩
   cases hargs rfl with
   | cons hc _ =>
-    rcases hc with ⟨R, hR, -, hr⟩ | ⟨hx, -⟩
+    rcases hc with ⟨R, hR, -, hr⟩ | ⟨-, hx⟩
     · have hr' : R 0 0 = true := by simpa [tyCompatIn, QualType.ty, CType.nonAtomic] using hr
       obtain ⟨c, c', hc, hc', hm⟩ := hR 0 0 hr'
       have e₁ : (LB.comps 1)[0]? = some uComp := rfl
@@ -280,7 +280,11 @@ theorem union_not_pt (bs : List AByte) : ¬ ExtTypeOK LB 1 0 noProto [.composite
       rw [e₁] at hc; rw [e₂] at hc'
       cases hc; cases hc'
       simp [CompMatch, uComp, ptComp] at hm
-    · cases hx
+    · -- Neither exception of 6.5.2.2p6 takes a union argument.
+      rcases hx with ⟨_, _, _, ⟨h1, -⟩ | ⟨h1, -⟩, -⟩ | ⟨h1, -⟩
+      · cases h1
+      · cases h1
+      · simp [charOrVoidPtr] at h1
 
 /-- The memory after the first call: `f`'s definition fixed. -/
 def mB : Mem := Mem.empty.bindExt "f" 0 fPt false
@@ -357,5 +361,36 @@ theorem ext_bind_second_own_table (bs : List AByte) :
         exact ⟨uComp, uComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ⟨uComp.members.toList, .refl _, rfl, by decide⟩⟩⟩,
       fun _ x y hr => by simp only [Bool.and_eq_true, beq_iff_eq] at hr; omega, by decide⟩
   exact ⟨Linked.compatTy_none (by decide), fun _ => .cons (.inl hc) .nil⟩
+
+/-! ### Old-style without a contract type (fn-ptr F3e, #1356; c17-46)
+
+tests/intake/accept/fnptr-unproto.c calls the foreign `int ext_klen(s)
+char *s; { ... }` directly through its prototype `int ext_klen(char *);`
+and then through `int (*)()` with a `void *`, which 6.5.2.2p6's
+exception defines for the old-style definition. Without a contract type
+a call is checked as for an old-style definition whatever the first call
+recorded (`ExtCallOK`), so the first call cannot fix a definition
+against which the second has no witness. -/
+
+/-- `int ext_klen(char *)`, the prototype of the old-style definition's
+promoted parameter types. -/
+def klenTy : FunType := .mk intTy [.mk (.pointer (.mk (.int .char) {} none)) {} none] false true
+
+/-- `int ()`. -/
+def intUnproto : FunType := .mk intTy [] false false
+
+/-- **The call through `int (*)()` with a `void *` after the direct
+call is defined**: whatever definition `(h, klenTy, knr)` the first call
+fixed (`ExtDefOK`, recorded in `Mem.extDefs`), even one not old-style
+(`knr = false`), the second call, at a type compatible with it, meets
+`ExtCallOK` with that definition: the `void *` argument meets the `char *`
+parameter by the exception of 6.5.2.2p6. -/
+theorem ext_knr_after_proto {L : Linked} {m : Mem} {u h : Nat} {knr : Bool} {v : Val}
+    (hd : ExtDefOK L EnvSpec.any "ext_klen" h klenTy knr)
+    (hm : m.extDefs "ext_klen" = some (h, klenTy, knr))
+    (hc : L.CompatTy h u (.function klenTy) (.function intUnproto)) :
+    ExtCallOK L EnvSpec.any m u "ext_klen" intUnproto [.pointer (.mk .void {} none)] [v] h klenTy knr :=
+  ⟨hd, fun d hd' => by rw [hm] at hd'; exact (Option.some.inj hd').symm, hc,
+    fun _ => .cons (.inr ⟨by cases knr <;> rfl, .inr ⟨rfl, rfl⟩⟩) .nil⟩
 
 end VerifiedCC.C.SemTestsExtDef

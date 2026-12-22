@@ -5654,6 +5654,7 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 |---|---|---|---|---|
 | `extdef-decl-home` | C/Step | ExtDefOK: declarations compared in their own tables | C/SemTestsExtDef `ext_send_from_1` | not measured |
 | `extdef-call-home` | C/Step | ExtCallOK: the call checked in the caller's table | C/SemTestsExtDef `ext_bind_second_ub` | not measured |
+| `extcall-untyped-knr` | C/Step | ExtCallOK: without a contract type, a call is checked as for the old-style status the first call recorded, not as for an old-style definition | C/SemTestsExtDef `ext_knr_after_proto` | not measured |
 | `extdef-agree-home` | C/Step | ExtDefAgrees: the home is not part of the record | C/SemTestsExtDef `ext_bind_second_ub` | not measured |
 | `extdef-home-unit` | C/Step | ExtDefOK: the home need not be a unit | C/SemTestsExtDef `ext_def_home_in_units` | not measured |
 | `extdef-contract-home` | C/Step | ExtDefOK: a contract's type read in any unit's table | C/SemTestsExtDef `ext_contract_home` | not measured |

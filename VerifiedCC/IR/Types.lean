@@ -186,7 +186,9 @@ emits through them match. The strictness therefore never makes an
 admitted program less defined: the intake takes prototyped function
 types, and a type without a prototype only for a definition of the
 unit (of any linkage), called directly when called without one, at the definition's entry type
-(`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), or (fn-ptr F3e) through a pointer
+(`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`); since fn-ptr F3e it also takes a pointer
+to a function type without a prototype (`T (*)()`) as an object's type, whatever is done with it (`p == 0`),
+and a call through such a pointer only
 with pointers to object types or to `void` as arguments, at which an internal definition the call has a C call
 step to has the call's signature (`Proof.Lower.call_sig_ptr`), and, for an external call whose C check succeeds,
 the IR's check against each lowered declaration holds (`Proof.Common.extSigOK_of_extCallOK_ptr`), and for an admitted call the IR's check is

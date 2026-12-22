@@ -76,7 +76,7 @@ c17-162 (#908), `&*` of a call reaching its closing brace:
 fn-ptr F3e, calls through a pointer to a function type without a
 prototype (Quake's net_main.c poll procedures): `unproto_compat`,
 `extra_arg_not_ok` (the undefined `pp->procedure(pp->arg)` of a
-procedure defined `(void)`), `voidPtr_arg_ok`, `voidPtr_charPtr_knr_ok`
+procedure defined `(void)`), `voidPtr_arg_ok`, `voidPtr_charPtr_knr_ok`,
 `voidPtr_charPtr_proto_not_ok`, and the mismatched pointer argument
 (`int f(int *)` called through `int (*)()` with a `char *` or a
 `void *`): `ptr_mismatch_proto_not_ok`, `ptr_mismatch_knr_not_ok`.

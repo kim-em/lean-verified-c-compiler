@@ -170,8 +170,8 @@ def ExtInv (L : Linked) (E : EnvSpec) (u : Nat) (fty : FunType) (m : Mem) : Prop
   ∀ d, m.extDefs "putchar" = some d → PutDef L E u fty d
 
 theorem putDef_typeOK {L : Linked} {E : EnvSpec} {u : Nat} {fty : FunType} {d : Nat × FunType × Bool}
-    (hpro : fty.prototyped = true) (h : PutDef L E u fty d) (x : Int) :
-    ExtTypeOK L u d.1 fty [.int .int] [.int x] d.2.1 d.2.2 := by
+    {k : Bool} (hpro : fty.prototyped = true) (h : PutDef L E u fty d) (x : Int) :
+    ExtTypeOK L u d.1 fty [.int .int] [.int x] d.2.1 k := by
   refine ⟨h.2.1, fun ht => ?_⟩
   have := h.2.2 ht
   simp only [hpro, Bool.not_true, Bool.false_and] at this ⊢

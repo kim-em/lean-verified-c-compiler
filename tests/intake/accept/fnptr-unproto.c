@@ -6,7 +6,8 @@
    prototyped ones (6.3.2.3p8, explicitly and by assignment, 6.5.16.1p1),
    and calls through them (6.5.2.2p6) with no argument or with pointers to
    object types or to void: to definitions of the unit with and without a
-   prototype, one of 22 pointers (past the sixth, on the stack), and to
+   prototype, one passed the address of a function pointer object, which
+   it stores through, one of 22 pointers (past the sixth, on the stack), and to
    the foreign unit's (accept-env/fnptr-unproto.c, which returns pointers
    to them, since the unit taking the address of an external function is
    refused in a non-PIE compile, [driver.fn-addr-nopie]; the unit declares
@@ -30,6 +31,7 @@ static void bump(void *p) { hits = hits + *(int *)p; }
 static void tick(void) { hits = hits + 100; }
 static int seven(void) { return 7; }
 static int kfirst(p) char *p; { return p[0]; }
+static void settick(void (**pp)(void)) { *pp = tick; }
 static int many(int *a0, int *a1, int *a2, int *a3, int *a4, int *a5, int *a6, int *a7, int *a8, int *a9, int *a10, int *a11, int *a12, int *a13, int *a14, int *a15, int *a16, int *a17, int *a18, int *a19, int *a20, int *a21) {
   return (a1 - a0 == 1) + (a2 - a0 == 2) + (a3 - a0 == 3) + (a4 - a0 == 4) + (a5 - a0 == 5) + (a6 - a0 == 6) + (a7 - a0 == 7) + (a8 - a0 == 8) + (a9 - a0 == 9) + (a10 - a0 == 10) + (a11 - a0 == 11) + (a12 - a0 == 12) + (a13 - a0 == 13) + (a14 - a0 == 14) + (a15 - a0 == 15) + (a16 - a0 == 16) + (a17 - a0 == 17) + (a18 - a0 == 18) + (a19 - a0 == 19) + (a20 - a0 == 20) + (a21 - a0 == 21) + 100 * *a21;
 }
@@ -77,6 +79,13 @@ int main(void) {
   f = kfirst;
   vp = s;
   put(f(s) + 1000 * f(vp));
+  {
+    void (*st)() = settick;
+    void (*got)(void) = 0;
+    st(&got);
+    got();
+    put(hits + 1000 * (got == tick));
+  }
   for (i = 0; i < 22; i++) b[i] = i % 10;
   f = many;
   put(f(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &b[6], &b[7], &b[8], &b[9], &b[10], &b[11], &b[12], &b[13], &b[14], &b[15], &b[16], &b[17], &b[18], &b[19], &b[20], &b[21]));

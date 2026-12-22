@@ -6745,13 +6745,16 @@ else:
             # 22-pointer one being admitted.
             for fx_, code_, want_ in (("fnptr-unproto-param-merge", "slice.function", ["fn-ptr"]),
                                       ("fnptr-unproto-many-args", None, ["unclassified"])):
+                # The N2 refusal itself (checkProtoParams' message), not
+                # only checkRedeclShape's of the same code.
                 fr_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "tests", "intake", "reject", fx_ + ".c")],
                                      capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=ltmp_))
                 fd_ = [d_ for d_ in collect.parse_diagnostics(fr_.stderr, lean=True)[0] if code_ is None or d_["code"] == code_]
+                n2_ = code_ is None or any("but with different slice types" in d_["message"] for d_ in fd_)
                 codes_ = sorted(d_["code"] for d_ in fd_)
                 check(f"demos through lean-cc: {fx_}.c's refusals, as lean-cc prints them, are each classified {want_}"
                       + ("" if fd_ else f": {fr_.stderr[-300:]!r}"),
-                      fr_.returncode == 1 and bool(fd_)
+                      fr_.returncode == 1 and bool(fd_) and n2_
                       and (code_ is not None or codes_ == ["bounds.params", "slice.call"])
                       and all(gen.classify_all(d_["code"], d_["message"], rules_d_) == want_ for d_ in fd_))
             nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])

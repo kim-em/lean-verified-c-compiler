@@ -1543,8 +1543,8 @@ MUTATIONS += [
          what="ExtCallOK: the call is checked against every declaration too, so a call compatible with the "
               "definition but not with a declaration is undefined",
          file=C_STEP,
-         hunks=[("ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr\n",
-                 "ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr ∧\n"
+         hunks=[("    ExtTypeOK L u h fty argTys vs t (knr || (E.contract sym).type.isNone)\n",
+                 "    ExtTypeOK L u h fty argTys vs t (knr || (E.contract sym).type.isNone) ∧\n"
                  "    ∀ d ∈ L.funDecls ⟨none, sym⟩, ExtTypeOK L u d.1 fty argTys vs d.2.type knr\n")],
          test=(C_TESTS_R2, "ext_call_def_type_ok")),
     dict(id="c-r2-callin-knr",
@@ -14903,9 +14903,15 @@ MUTATIONS += [
     dict(id="extdef-call-home",
          what="ExtCallOK: the call is checked against the definition in the caller's table, not the home's",
          file=C_STEP,
-         hunks=[("ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr\n",
-                 "ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u u fty argTys vs t knr\n")],
+         hunks=[("    ExtTypeOK L u h fty argTys vs t (knr || (E.contract sym).type.isNone)\n",
+                 "    ExtTypeOK L u u fty argTys vs t (knr || (E.contract sym).type.isNone)\n")],
          test=(C_TESTS_EXTDEF, "ext_bind_second_ub")),
+    dict(id="extcall-untyped-knr",
+         what="ExtCallOK: without a contract type, a call is checked as for the old-style status the first call recorded, not as for an old-style definition",
+         file=C_STEP,
+         hunks=[("    ExtTypeOK L u h fty argTys vs t (knr || (E.contract sym).type.isNone)\n",
+                 "    ExtTypeOK L u h fty argTys vs t knr\n")],
+         test=(C_TESTS_EXTDEF, "ext_knr_after_proto")),
     dict(id="extdef-agree-home",
          what="ExtDefAgrees: a later call may read the fixed definition in another home",
          file=C_STEP,

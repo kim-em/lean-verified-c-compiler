@@ -917,8 +917,9 @@ result outside names its reason, so that independent blockers are all
 named. -/
 def fnSigWhy : Nat → FunType → String
   -- Past the depth the message follows, the generic reason (which the
-  -- tracker credits to fn-ptr, as every nested signature's leaf reason
-  -- is).
+  -- tracker credits to fn-ptr, as a fallback when the detailed reason is
+  -- not given; a detailed leaf reason may be another's, a qualified
+  -- function type gnu-ext's, an array shape aggregates').
   | 0, _ => "its signature nests function types deeper than this message follows, and the function's signature holds a type outside the slice"
   | n + 1, .mk ret ps variadic prototyped =>
     -- The reasons `fnRet?` and `QualType.sliceParams?` refuse a part.
@@ -6123,7 +6124,7 @@ def twinReject (cs : Array Composite) (h : TwinHit) : Result :=
     | some (_, j) => compDesc cs j
     | none => "another entry"
   reject "slice.fnptr-twin" h.loc
-    s!"{h.what} has type '{QualType.show h.type}', whose function type names {compDesc cs h.comp}, and the unit has another structure or union, {other}, of the same tag and kind or, untagged, of the same member names, offsets and bit-field layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two may be defined in C17 where the semantics, which compares them as distinct types when this unit is the home of the function's definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
+    s!"{h.what} has type '{QualType.show h.type}', whose function type names {compDesc cs h.comp}, and the unit has another structure or union, {other}, of the same tag and kind or, untagged, of the same member names, offsets and bit-field layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two, or a call without a prototype passing an argument whose type names one to a definition taking the other (C17 6.5.2.2p6), may be defined in C17 where the semantics, which compares them as distinct types when this unit is the home of the function's definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
 
 /-- **The twin refusal of a unit** (`slice.fnptr-twin`, in `checkD72`):
 each site naming a twinned entry (`twinHits`, `twinned`), refused.

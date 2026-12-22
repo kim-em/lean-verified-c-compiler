@@ -1743,7 +1743,9 @@ identifier list from a prototype's parameter type list). Such pointers convert t
 (6.7.6.3p15, 6.3.2.3p8), and a call through one (6.5.2.2p6) is in the
 slice when it passes at most `Slice.maxCallArgs` arguments, each a
 pointer to an object type or to `void` (`Slice.unprotoIndirectOk`,
-`slice.call`). C's check of the arguments against the callee's
+`slice.call`), in addition to the ordinary checks of its expressions
+and their types (a `long double *` argument is still refused for its
+type, `slice.type`). C's check of the arguments against the callee's
 parameters then makes each parameter such a pointer too, so the IR's
 signature check holds (`Proof.Lower.call_sig_ptr`,
 `Proof.Common.extSigOK_of_extCallOK_ptr`). The call is also checked

@@ -4419,7 +4419,7 @@ theorem redecl_shape_checked :
 #guard (ids? "void f(volatile double p) { (void)p; }").map (·.contains "slice.type") == some true
 #guard anyMsg? "typedef int A __attribute__((aligned(8))); void f(A p) { (void)p; }" "differ in having a prototype" == some false
 #guard (ids? "typedef int A __attribute__((aligned(8))); void f(A p) { (void)p; }").map (·.contains "slice.type") == some true
-#guard anyMsg? "void g(void (*)(int)); void g(void (*cb)()) { (void)cb; }" "differ in having a prototype" == some true
+#guard anyMsg? "void g(void (*)(int)); void g(void (*cb)()) { (void)cb; }" "but with different slice types" == some true
 -- The same with the type outside the slice on the function type's side
 -- (an over-aligned pointee on the prior declaration, kept in the
 -- composite type; Codex round 2 on #1356), alone and inside a callback
