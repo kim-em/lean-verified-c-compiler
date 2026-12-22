@@ -430,7 +430,7 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
     simp only [LA, liveOf, memOf, List.append_assoc] at h ⊢
     exact LA.fresh h hk hf
   | allocUB => exact hnil
-  | @dynAlloc s n body term a stk m sz d _ _ _ =>
+  | @dynAlloc s n dims body term a stk m sz d ds t _ _ _ _ _ =>
     simp only [LA, liveOf, memOf] at h ⊢
     exact LA.fresh (bs := [_]) h (KeepA.alloc _ _ _ _ _ _) (fresh_alloc m _ _ _ _)
   | dynAllocUB => exact hnil

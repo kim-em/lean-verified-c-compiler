@@ -97,6 +97,9 @@ structure Same (a' a : Act) : Prop where
   ok : ok a.fn = true
   va : a'.va = a.va
 
+/-- Related activations interpret types with the same tables. -/
+theorem Same.tables {a' a : Act} (h : Same a' a) : a'.fn.tables = a.fn.tables := by rw [h.fn]; rfl
+
 /-- Running activations at a point of block `l` of `pre a.fn`, after the
 instructions `done`. -/
 structure RunAt (a' : Act) (body' : List Inst) (term' : Term) (a : Act) (body : List Inst) (term : Term)

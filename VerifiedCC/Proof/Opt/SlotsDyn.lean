@@ -41,8 +41,8 @@ open VerifiedCC.Bridge.LiveOwner (OwnK)
 linked units from `m₀`, a `dynAlloc s` of a declared dynamic slot finds
 no live current instance of `s`. -/
 def FreshDynAllocs (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
-  ∀ tr s n body term a stk m log, Star (Cfg.lts gs E) (.wait [] m₀, []) tr
-    (.run (.dynAlloc s n :: body) term a stk m, log) → (a.fn.dynDecl s).isSome → a.instances [s] = []
+  ∀ tr s n dims body term a stk m log, Star (Cfg.lts gs E) (.wait [] m₀, []) tr
+    (.run (.dynAlloc s n dims :: body) term a stk m, log) → (a.fn.dynDecl s).isSome → a.instances [s] = []
 
 /-- **An `alloca`'s block is new**: in every execution from `m₀`, the
 block an `alloca` takes (the memory's `next`, `allocDyn`) is not live and
@@ -81,8 +81,8 @@ theorem instStep_alloca {S S₁ : List SlotId} {x} {n}
   · simp only at h; split at h <;> cases h; rfl
   · cases h
 
-theorem instStep_dynAlloc {S S₁ : List SlotId} {s : SlotId} {n : Expr _}
-    (h : DynOk.instStep isD fn S (.dynAlloc s n) = some S₁) : s ∉ S ∧ S₁ = s :: S := by
+theorem instStep_dynAlloc {S S₁ : List SlotId} {s : SlotId} {n : Expr _} {dims : List (Expr .size)}
+    (h : DynOk.instStep isD fn S (.dynAlloc s n dims) = some S₁) : s ∉ S ∧ S₁ = s :: S := by
   unfold DynOk.instStep at h
   split at h
   · simp only at h
@@ -331,7 +331,7 @@ theorem dyn_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hd : ∀ g ∈ gs, g.DynOk) {s 
         simp only [List.filterMap_cons, hσx, List.filterMap_nil, List.filter_cons, List.filter_nil,
           List.mem_filter, decide_eq_true_eq]
         rw [if_neg key]
-  | @dynAlloc s n body term a stk m sz d _ hdd _ =>
+  | @dynAlloc s n dims body term a stk m sz d ds t _ hdd _ _ _ =>
     obtain ⟨-, h2, -, -, -⟩ := hD.1
     refine ⟨?_, h.2⟩
     rcases h.1 with h1 | ⟨σd, hσ, hr, S, S', hb, ht, hin⟩
@@ -408,7 +408,7 @@ linked units, from any startup memory, in any environment, a `dynAlloc`
 of a declared slot finds no live current instance of it. -/
 theorem freshDynAllocs (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g) (hd : ∀ g ∈ gs, g.DynOk)
     (E : EnvSpec) (m₀ : Mem) : FreshDynAllocs gs E m₀ := by
-  intro tr s n body term a stk m lg h hdd
+  intro tr s n dims body term a stk m lg h hdd
   obtain ⟨d, hdd⟩ := Option.isSome_iff_exists.1 hdd
   have hsd := mem_dynIds_of_dynDecl hdd
   obtain ⟨-, h1, -⟩ := dyn_star (s := (.wait [] m₀, [])) hok hg hd h (by simp [Disc, DynDisc])

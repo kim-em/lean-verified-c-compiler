@@ -472,21 +472,28 @@ inductive Step : State → Option Event → State → Prop
   -- `alloca`, `allocaUB`).
   /-- The lifetime of a dynamic slot's new instance begins (C11 6.2.4p7,
   `C.Step.vlaAllocV`): a block of `vlaBytes n` bytes at 16, indeterminate,
-  writable, with no declared type and no volatile bytes (`allocDyn`), which the activation now gives to `s`. -/
-  | dynAlloc {s n k a stk m sz d} : n.eval (a.ctx us) a.temps = some (.int sz) → dynDecl a.fn.dyns s = some d →
-      (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
-      Step (.stmt (.dynAlloc s n) k a stk m) none
-        (.stmt .skip k { a with slots := a.slots.bind s (allocDyn m sz (.object true)).2 } stk
-          (allocDyn m sz (.object true)).1)
+  `object true`, of the declared type the slot's template instantiated
+  with the evaluated dimensions gives (`dynSnap`, C's `vlaTy`; ruling
+  Q-D), `n` its exact size (`allocDyn`), which the activation now gives to `s`. -/
+  | dynAlloc {s n dims k a stk m sz d ds t} : n.eval (a.ctx us) a.temps = some (.int sz) → dynDecl a.fn.dyns s = some d →
+      evalDims (Expr.eval (a.ctx us) a.temps) dims = some ds → dynSnap a.fn.tables d.type ds sz = some t →
+      (∃ pl, Mem.Consistent (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1 pl) →
+      Step (.stmt (.dynAlloc s n dims) k a stk m) none
+        (.stmt .skip k { a with slots := a.slots.bind s (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 } stk
+          (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1)
   /-- An undefined dynamic allocation of a declared slot
   (`C.Step.vlaAllocUB`): the size is not an integer (an indeterminate
-  value, or none), or no placement can hold the block (explicit
+  value, or none), a dimension is not, the dimensions do not
+  instantiate the template to a type of exactly that size, or no
+  placement can hold the block (explicit
   restriction, docs/C-SEMANTICS.md, *Restrictions*, 1 (a)). The
   declaration comes first: an undeclared slot has no step, whatever the
   size. -/
-  | dynAllocUB {s n k a stk m d} : dynDecl a.fn.dyns s = some d →
-      (¬ ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧ ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
-      Step (.stmt (.dynAlloc s n) k a stk m) none .wrong
+  | dynAllocUB {s n dims k a stk m d} : dynDecl a.fn.dyns s = some d →
+      (¬ ∃ sz ds t, n.eval (a.ctx us) a.temps = some (.int sz) ∧
+        evalDims (Expr.eval (a.ctx us) a.temps) dims = some ds ∧ dynSnap a.fn.tables d.type ds sz = some t ∧
+        ∃ pl, Mem.Consistent (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1 pl) →
+      Step (.stmt (.dynAlloc s n dims) k a stk m) none .wrong
   /-- The end of the dynamic slots' current instances, in order (C11
   6.2.4p7, `C.Step.vlaFreeS`). -/
   | dynFree {ss k a stk m bs} : ss.mapM a.slots = some bs →

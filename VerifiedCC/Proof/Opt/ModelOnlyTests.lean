@@ -71,7 +71,7 @@ def sz (v : Int) : Expr .size := .const (BitVec.ofInt 64 v)
 /-- A dynamic allocation whose size divides by zero, `dynAlloc s (1 / 0)`
 or `alloca (1 / 0)` (6.5.5p5), is genuine (milestone 9). -/
 example (gs : List Cfg.Unit) (s : SlotId) (body : List Inst) (term : Term) (a : Act) (stk : List Frame) (m : C.Mem) :
-    Genuine gs (.run (.dynAlloc s (.bin .div (sz 1) (sz 0)) :: body) term a stk m) :=
+    Genuine gs (.run (.dynAlloc s (.bin .div (sz 1) (sz 0)) [(.bin .div (sz 1) (sz 0))] :: body) term a stk m) :=
   .bin rfl rfl (by decide) (by decide) .divZero
 example (gs : List Cfg.Unit) (x : Temp .ptr) (body : List Inst) (term : Term) (a : Act) (stk : List Frame) (m : C.Mem) :
     Genuine gs (.run (.alloca x (.bin .div (sz 1) (sz 0)) :: body) term a stk m) :=
@@ -336,7 +336,7 @@ theorem big_size_not : ¬ ExprUB X ρ szBig := fun hu => by cases hu
 
 /-- No placement holds a block of `2 ^ 64 - 1` bytes, of either kind. -/
 theorem big_unplaceable (w : Bool) {n : Int} (hn : instrSem.eval (a.ctx gs) a.temps szBig = some (.int n))
-    (pl : C.BlockId → Nat) (hpl : C.Mem.Consistent (allocDyn m n (.object w)).1 pl) : False := by
+    (pl : C.BlockId → Nat) {ty : C.DeclTy} (hpl : C.Mem.Consistent (allocDyn m n (.object w) ty).1 pl) : False := by
   simp only [instrSem, szBig, sz, Expr.eval, constVal, Option.some.injEq, C.Val.int.injEq] at hn
   subst hn
   have := (hpl.1 m.next _ (by simp [allocDyn, C.Mem.alloc, C.Mem.update]; rfl)).2.2.1.2.1
@@ -348,16 +348,16 @@ variable (E : C.EnvSpec) (log : List C.Event)
 /-- `dynAlloc s x`, `s` declared, `x` indeterminate: model-only, and a
 step into `.wrong`. -/
 example (s : SlotId) (d : DynDecl) (hd : a.fn.dynDecl s = some d) (h : a.temps ⟨_, tn⟩ = .undef) :
-    ModelOnly gs (.run [.dynAlloc s (.temp tn)] .trap a stk m, log) ∧
-      (Cfg.lts gs E).step (.run [.dynAlloc s (.temp tn)] .trap a stk m, log) none (.wrong, log) :=
-  ⟨indet_size_not _ _, .dynAllocUB hd (fun ⟨_, he, _⟩ => by simp [instrSem, Expr.eval, h] at he), by simp⟩
+    ModelOnly gs (.run [.dynAlloc s (.temp tn) [.temp tn]] .trap a stk m, log) ∧
+      (Cfg.lts gs E).step (.run [.dynAlloc s (.temp tn) [.temp tn]] .trap a stk m, log) none (.wrong, log) :=
+  ⟨indet_size_not _ _, .dynAllocUB hd (fun ⟨_, _, _, he, _⟩ => by simp [instrSem, Expr.eval, h] at he), by simp⟩
 
 /-- `dynAlloc s (2 ^ 64 - 1)`, `s` declared: model-only, and a step into
 `.wrong`. -/
 example (s : SlotId) (d : DynDecl) (hd : a.fn.dynDecl s = some d) :
-    ModelOnly gs (.run [.dynAlloc s szBig] .trap a stk m, log) ∧
-      (Cfg.lts gs E).step (.run [.dynAlloc s szBig] .trap a stk m, log) none (.wrong, log) :=
-  ⟨big_size_not _ _, .dynAllocUB hd (fun ⟨_, he, pl, hpl⟩ => big_unplaceable gs a m _ he pl hpl), by simp⟩
+    ModelOnly gs (.run [.dynAlloc s szBig [szBig]] .trap a stk m, log) ∧
+      (Cfg.lts gs E).step (.run [.dynAlloc s szBig [szBig]] .trap a stk m, log) none (.wrong, log) :=
+  ⟨big_size_not _ _, .dynAllocUB hd (fun ⟨_, _, _, he, _, _, pl, hpl⟩ => big_unplaceable gs a m _ he pl hpl), by simp⟩
 
 /-- `x := alloca(y)`, `y` indeterminate: model-only, and a step into
 `.wrong`. -/
@@ -390,9 +390,9 @@ theorem indet_sz_div_not (h : ρ ⟨_, tn⟩ = .undef) : ¬ ExprUB X ρ szIndetD
 /-- `dynAlloc s (1 / 0)`, `s` declared: genuine, and it has a step, into
 `.wrong` (`dynAllocUB`): the instruction is not stuck. -/
 example (s : SlotId) (d : DynDecl) (hd : a.fn.dynDecl s = some d) :
-    Genuine gs (.run [.dynAlloc s szDiv0] .trap a stk m) ∧
-      (Cfg.lts gs E).step (.run [.dynAlloc s szDiv0] .trap a stk m, log) none (.wrong, log) :=
-  ⟨szDiv0_genuine _ _, .dynAllocUB hd (fun ⟨_, he, _⟩ => by
+    Genuine gs (.run [.dynAlloc s szDiv0 [szDiv0]] .trap a stk m) ∧
+      (Cfg.lts gs E).step (.run [.dynAlloc s szDiv0 [szDiv0]] .trap a stk m, log) none (.wrong, log) :=
+  ⟨szDiv0_genuine _ _, .dynAllocUB hd (fun ⟨_, _, _, he, _⟩ => by
     simp only [instrSem, (szDiv0_genuine _ _).eval_none] at he; cases he), by simp⟩
 
 /-- `x := alloca(1 / 0)`: genuine, and a step into `.wrong` (`allocaUB`). -/
@@ -406,9 +406,9 @@ example (x : Temp .ptr) :
 classifier that took every dynamic `_ / 0` as genuine would not), and a
 step into `.wrong`; beside it, `1 / 0` above is genuine. -/
 example (s : SlotId) (d : DynDecl) (hd : a.fn.dynDecl s = some d) (h : a.temps ⟨_, tn⟩ = .undef) :
-    ModelOnly gs (.run [.dynAlloc s szIndetDiv0] .trap a stk m, log) ∧
-      (Cfg.lts gs E).step (.run [.dynAlloc s szIndetDiv0] .trap a stk m, log) none (.wrong, log) :=
-  ⟨indet_sz_div_not _ _ h, .dynAllocUB hd (fun ⟨_, he, _⟩ => by
+    ModelOnly gs (.run [.dynAlloc s szIndetDiv0 [szIndetDiv0]] .trap a stk m, log) ∧
+      (Cfg.lts gs E).step (.run [.dynAlloc s szIndetDiv0 [szIndetDiv0]] .trap a stk m, log) none (.wrong, log) :=
+  ⟨indet_sz_div_not _ _ h, .dynAllocUB hd (fun ⟨_, _, _, he, _⟩ => by
     simp [instrSem, szIndetDiv0, Expr.eval, h, asInt] at he), by simp⟩
 
 /-- `y := alloca(x / 0)`, `x` indeterminate: model-only, and a step into
@@ -422,7 +422,7 @@ example (y : Temp .ptr) (h : a.temps ⟨_, tn⟩ = .undef) :
 /-- The control: `dynAlloc s n` of an undeclared `s` has no step at all,
 whatever `n`. -/
 example (s : SlotId) (n : Expr .size) (hd : a.fn.dynDecl s = none) (l : Option C.Event) (s' : State × List C.Event) :
-    ¬ (Cfg.lts gs E).step (.run [.dynAlloc s n] .trap a stk m, log) l s' := by
+    ¬ (Cfg.lts gs E).step (.run [.dynAlloc s n [n]] .trap a stk m, log) l s' := by
   obtain ⟨s₁, _⟩ := s'
   rintro ⟨h, -⟩
   cases h with

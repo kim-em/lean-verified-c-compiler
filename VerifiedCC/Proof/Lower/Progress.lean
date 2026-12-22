@@ -91,11 +91,12 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
       | none => exact ⟨_, _, .retSomeUB he⟩
       | some v => exact ⟨_, _, .retSome he⟩
   | trap => exact ⟨_, _, .trap⟩
-  | dynAlloc s n =>
-    obtain ⟨d, hd⟩ := Option.isSome_iff_exists.1 (show (dynDecl a.fn.dyns s).isSome from hc (.dynAlloc s n) (kflat K).1 rfl)
-    by_cases h : ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧
-        ∃ pl, C.Mem.Consistent (allocDyn m sz (.object true)).1 pl
-    · obtain ⟨sz, h1, h2⟩ := h; exact ⟨_, _, .dynAlloc h1 hd h2⟩
+  | dynAlloc s n dims =>
+    obtain ⟨d, hd⟩ := Option.isSome_iff_exists.1 (show (dynDecl a.fn.dyns s).isSome from hc (.dynAlloc s n dims) (kflat K).1 rfl)
+    by_cases h : ∃ sz ds t, n.eval (a.ctx us) a.temps = some (.int sz) ∧
+        evalDims (Expr.eval (a.ctx us) a.temps) dims = some ds ∧ dynSnap a.fn.tables d.type ds sz = some t ∧
+        ∃ pl, C.Mem.Consistent (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1 pl
+    · obtain ⟨sz, ds, t, h1, h2, h3, h4⟩ := h; exact ⟨_, _, .dynAlloc h1 hd h2 h3 h4⟩
     · exact ⟨_, _, .dynAllocUB hd h⟩
   | dynFree ss => exact (hc (.dynFree ss) (kflat K).1 rfl).elim
   | dynExit ss j => exact (hc (.dynExit ss j) (kflat K).1 rfl).elim

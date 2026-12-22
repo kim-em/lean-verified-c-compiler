@@ -125,20 +125,88 @@ instance : Repr ObjTables where
 def ObjTables.declTy (tb : ObjTables) (u : Nat) (t : LeanCFrontend.Ast.QualType) : C.DeclTy :=
   .declared { target := tb.target, unit := u, comps := tb.comps, enums := tb.enums, type := t }
 
+/-- The instance of a variable length array's type template `t` for the
+evaluated dimensions `ds` (ruling Q-D, docs/design/SUBOBJECT-PTR.md and
+docs/design/VLA.md section 4.1): each variable length of `t` (a hole,
+`.variable _`, whatever its bound's name) becomes the next dimension of
+`ds`, a constant length, through the places C's `snapLens` reaches
+(pointers, array elements, atomic types, function return types), an
+array's own length before its element's, so `int a[n][m]` takes `[n,
+m]`; the dimensions left over. `none` if a dimension is negative or
+missing. -/
+def dynInstLens : LeanCFrontend.Ast.CType → List Int → Option (LeanCFrontend.Ast.CType × List Int)
+  | .pointer (.mk t q w), ds => (dynInstLens t ds).map fun (t', ds') => (.pointer (.mk t' q w), ds')
+  | .array (.mk t q w) (.variable _), ds =>
+      match ds with
+      | d :: ds => if 0 ≤ d then (dynInstLens t ds).map fun (t', ds') => (.array (.mk t' q w) (.fixed d.toNat), ds') else none
+      | [] => none
+  | .array (.mk t q w) l, ds => (dynInstLens t ds).map fun (t', ds') => (.array (.mk t' q w) l, ds')
+  | .atomic t sz al, ds => (dynInstLens t ds).map fun (t', ds') => (.atomic t' sz al, ds')
+  | .function (.mk (.mk t q w) ps v pr), ds =>
+      (dynInstLens t ds).map fun (t', ds') => (.function (.mk (.mk t' q w) ps v pr), ds')
+  | t, ds => some (t, ds)
+
+/-- The instance of the template `t` for exactly the dimensions `ds`
+(`dynInstLens`, every dimension used). -/
+def dynInst (t : LeanCFrontend.Ast.QualType) (ds : List Int) : Option LeanCFrontend.Ast.QualType :=
+  match t with
+  | .mk c q w =>
+    match dynInstLens c ds with
+    | some (c', []) => some (.mk c' q w)
+    | _ => none
+
+/-- The tables as a frontend program, for its layout functions
+(`sizeOfTy` reads only the composite and enum tables). -/
+def ObjTables.prog (tb : ObjTables) : LeanCFrontend.Ast.Program :=
+  { target := "", composites := tb.comps, enums := tb.enums, globals := #[], functions := #[], strings := #[] }
+
+/-- The exact size of the type `t` in the tables `tb`, in the frontend's
+layout (`sizeOfTy`): for an instantiated template, C's `vlaExact` of
+the declared type, whose saved bounds the instance's constant lengths
+are (`vlaExact` multiplies the array lengths, as `sizeOfTy` does
+for constant ones, down to `sizeOfTy` of the element). -/
+def ObjTables.exact (tb : ObjTables) (t : LeanCFrontend.Ast.QualType) : Option Nat :=
+  LeanCFrontend.Check.sizeOfTy tb.target tb.prog t.ty
+
+/-- The type snapshot of a dynamic slot's instance with template `t`,
+dimensions `ds` and canonical byte size `sz`: the instance of `t`
+(`dynInst`), provided `sz` is its exact size (the checked fact `n =
+vlaExact template dims` of ruling Q-D; C's `VlaSizeOk`, but for the
+`PTRDIFF_MAX` cap, which the IR does not ask). -/
+def dynSnap (tb : ObjTables) (t : LeanCFrontend.Ast.QualType) (ds : List Int) (sz : Int) :
+    Option LeanCFrontend.Ast.QualType := do
+  let t' ← dynInst t ds
+  let e ← tb.exact t'
+  if sz = e then some t' else none
+
+/-- `unsigned char[•]`, a byte array with one variable length: the
+default template of a dynamic slot, whose one dimension is its size in
+bytes. -/
+def DynDecl.bytes : LeanCFrontend.Ast.QualType :=
+  .mk (.array (.mk (.int .uchar) {} none) (.variable "")) {} none
+
+/-- `unsigned char[n]`, the instance of `DynDecl.bytes` for `[n]`. -/
+def DynDecl.bytesOf (n : Nat) : LeanCFrontend.Ast.QualType :=
+  .mk (.array (.mk (.int .uchar) {} none) (.fixed n)) {} none
+
 /-- The declaration of a dynamic slot (milestone 9, docs/design/VLA.md
 section 4.1): a variable length array, whose instances `Lc.Stmt.dynAlloc`
 and `Cfg.Inst.dynAlloc` allocate at run time with a computed size. It
 has no static size; its alignment is `DynDecl.align`, 16: the alignment
 V10 admits (the System V AMD64 ABI asks at least 16 of a variable length
 array; C's `vlaAlign al` is `max al 16`, so more for a stricter element
-or `_Alignas`, which V10 leaves out of the admitted slice), and its block
-has no volatile bytes (V5). Its block is `object true` with no
-declared type (`.untyped`, docs/design/VLA.md), so every byte is
-writable: no less defined than the C semantics' block, which is `const`
-only where its instantiated type says. A function keeps its dynamic
-slots apart from its static ones (`Lc.Func.dyns`, `Cfg.Func.dyns`). -/
+or `_Alignas`, which V10 leaves out of the admitted slice), and its
+block is `object true`, as C's. Its `type` is the declared type's
+template, with the variable lengths as holes (ruling Q-D): an
+allocation instantiates it with its evaluated dimensions (`dynSnap`)
+and installs the instance as the block's declared type, C's `vlaTy`,
+so which of its bytes may be modified (`const`) and which are volatile
+are the instance's, as in C. A function keeps its dynamic slots apart
+from its static ones (`Lc.Func.dyns`, `Cfg.Func.dyns`). -/
 structure DynDecl where
   id : SlotId
+  /-- The declared type's template (default: `DynDecl.bytes`). -/
+  type : LeanCFrontend.Ast.QualType := DynDecl.bytes
   deriving DecidableEq, Repr
 
 /-- The alignment of every dynamic slot's instance: V10's 16 (the ABI's

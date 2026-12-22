@@ -96,10 +96,14 @@ inductive Stmt where
   -- section 4.1).
   /-- A new instance of the dynamic slot `s` (`Func.dyns`) of
   `vlaBytes n` bytes (C's `vlaAllocV`): indeterminate, aligned to 16,
-  read-only for a `const` array. For a declared `s` it is undefined
-  where `n` is not an integer or no placement holds the new block
-  (`vlaAllocUB`); an undeclared `s` has no step at all, whatever `n`. -/
-  | dynAlloc (s : SlotId) (n : Expr .size)
+  of the declared type the slot's template instantiated with the
+  evaluated dimensions `dims` gives (`DynDecl.type`, `dynSnap`, C's
+  `vlaTy`; ruling Q-D), `n` its exact size. For a declared `s` it is
+  undefined where `n` or a dimension is not an integer, the dimensions do
+  not fit the template or `n` is not the instance's exact size, or no
+  placement holds the new block (`vlaAllocUB`); an undeclared `s` has no
+  step at all, whatever `n`. -/
+  | dynAlloc (s : SlotId) (n : Expr .size) (dims : List (Expr .size))
   /-- The end of the current instances of the dynamic slots `ss`, in
   order (C's `vlaFreeS`). -/
   | dynFree (ss : List SlotId)
@@ -491,7 +495,7 @@ def _root_.VerifiedCC.IR.Instr.sigOk : Instr → Bool
 /-- The slots a statement's expressions reference (`Expr.slotRefs`),
 for diagnostics. The slots of lifetime operands are not listed: a
 `scope`'s, and milestone 9's `dynAlloc`, `dynFree` and `dynExit` slots
-(of `dynAlloc 3 n` only `n`'s references). -/
+(of `dynAlloc 3 n dims` only `n`'s and `dims`' references). -/
 def Stmt.slotRefs : Stmt → List SlotId
   | .skip | .exit _ | .ret none | .trap => []
   | .instr i => i.slotRefs
@@ -502,7 +506,8 @@ def Stmt.slotRefs : Stmt → List SlotId
   | .goto _ _ => []
   | .label _ b | .case _ _ _ b | .dflt _ b => b.slotRefs
   | .switch e b => e.slotRefs ++ b.slotRefs
-  | .dynAlloc _ n | .alloca _ n => n.slotRefs
+  | .dynAlloc _ n dims => n.slotRefs ++ dims.flatMap (·.slotRefs)
+  | .alloca _ n => n.slotRefs
   | .dynFree _ => []
   | .dynExit _ j => j.slotRefs
 
@@ -517,7 +522,7 @@ def Stmt.temps : Stmt → List (Nat × Sty)
   | .goto _ _ => []
   | .label _ b | .case _ _ _ b | .dflt _ b => b.temps
   | .switch e b => e.temps ++ b.temps
-  | .dynAlloc _ n => n.temps
+  | .dynAlloc _ n dims => n.temps ++ dims.flatMap (·.temps)
   | .alloca x n => (x.idx, .ptr) :: n.temps
   | .dynFree _ => []
   | .dynExit _ j => j.temps
@@ -556,7 +561,7 @@ def Stmt.check (ret : Option Sty) (depth : Nat) : Stmt → Bool
 /-- The dynamic slots a statement's `dynAlloc`, `dynFree` and `dynExit`
 name. -/
 def Stmt.dynSlots : Stmt → List SlotId
-  | .dynAlloc s _ => [s]
+  | .dynAlloc s _ _ => [s]
   | .dynFree ss => ss
   | .dynExit ss j => ss ++ j.dynSlots
   | .seq a b | .ite _ a b => a.dynSlots ++ b.dynSlots
@@ -670,7 +675,7 @@ structure only (`Stmt.dyn` without its checks). -/
 def Stmt.dynOut (Δ : List SlotId) : Stmt → List SlotId
   | .seq a b => b.dynOut (a.dynOut Δ)
   | .label _ b | .case _ _ _ b | .dflt _ b => b.dynOut Δ
-  | .dynAlloc s _ => s :: Δ
+  | .dynAlloc s _ _ => s :: Δ
   | .dynFree ss => Δ.drop ss.length
   | _ => Δ
 
@@ -717,7 +722,7 @@ def Stmt.dyn (Λ : Nat → List SlotId) : List (List SlotId) → List SlotId →
   | _, Δ, .ret _ => if Δ = [] then some Δ else none
   | _, Δ, .goto l _ => if Λ l = Δ then some Δ else none
   | T, Δ, .label l b | T, Δ, .case l _ _ b | T, Δ, .dflt l b => if Λ l = Δ then b.dyn Λ T Δ else none
-  | _, Δ, .dynAlloc s _ => if s ∈ Δ then none else some (s :: Δ)
+  | _, Δ, .dynAlloc s _ _ => if s ∈ Δ then none else some (s :: Δ)
   | _, Δ, .dynFree ss => if ss <+: Δ then some (Δ.drop ss.length) else none
   | T, Δ, .dynExit ss j =>
     if ss <+: Δ ∧ j.jumpStack Λ T = some (Δ.drop ss.length) then some Δ else none
@@ -816,7 +821,7 @@ theorem Func.dynLabels_eq (f : Func) (l : Nat) : f.dynLabels l = ((f.body.labelS
 def Stmt.dynSites : Stmt → List SlotId
   | .seq a b | .ite _ a b => a.dynSites ++ b.dynSites
   | .block b | .loop b | .scope _ b | .switch _ b | .label _ b | .case _ _ _ b | .dflt _ b => b.dynSites
-  | .dynAlloc s _ => [s]
+  | .dynAlloc s _ _ => [s]
   | .dynExit _ j => j.dynSites
   | _ => []
 

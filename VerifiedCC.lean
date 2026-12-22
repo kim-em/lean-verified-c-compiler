@@ -368,6 +368,7 @@ import VerifiedCC.Proof.Ssa.Value
 import VerifiedCC.Proof.Ssa.ValueTests
 import VerifiedCC.IR.Cfg.LtsTests
 import VerifiedCC.IR.Cfg.SemAgreeTests
+import VerifiedCC.IR.Cfg.DynTyTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SymsUnique
 import VerifiedCC.Proof.Lower.MatchCont

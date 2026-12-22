@@ -331,7 +331,7 @@ theorem instRefs_map (hk : ∀ fn t (e : Expr t), exprRefs fn (k t e) = exprRefs
     | _ => simp [mapInst, mapInstr, instRefs, instrRefs, hk]
   | alloc => rfl
   | free => rfl
-  | dynAlloc | alloca => simp [mapInst, instRefs, hk]
+  | dynAlloc | alloca => simp [mapInst, instRefs, hk, List.flatMap_map]
 
 theorem termRefs_map (hk : ∀ fn t (e : Expr t), exprRefs fn (k t e) = exprRefs fn e) (fn : SymRef) (t : Term) :
     termRefs fn (mapTerm k t) = termRefs fn t := by
@@ -481,6 +481,11 @@ theorem RwOk.evalE (a : Act) {t : Sty} (e : Expr t) :
     instrSem.eval ((rwAct K a).ctx gs') (rwAct K a).temps (K a.unit a.fn t e) = instrSem.eval (a.ctx gs) a.temps e := by
   rw [hK.ctx]; exact hK.eval _ _ _ _ _ _
 
+theorem RwOk.evalDims (a : Act) (dims : List (Expr .size)) :
+    evalDims (instrSem.eval ((rwAct K a).ctx gs') (rwAct K a).temps) (dims.map (K a.unit a.fn _)) =
+      evalDims (instrSem.eval (a.ctx gs) a.temps) dims :=
+  evalDims_map fun e _ => hK.evalE a e
+
 theorem RwOk.evalArgs (a : Act) (args : List AExpr) :
     evalList instrSem ((rwAct K a).ctx gs') (rwAct K a).temps (mapArgs (K a.unit a.fn) args) =
       evalList instrSem (a.ctx gs) a.temps args := by
@@ -613,8 +618,8 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   | alloc hA => exact .alloc ((allocSlots_map _).mpr hA)
   | allocUB hs hn => exact .allocUB hs fun ⟨σ, m', bs, hA⟩ => hn ⟨σ, m', bs, (allocSlots_map _).mp hA⟩
   | free => exact .free
-  | dynAlloc h1 h2 h3 => exact .dynAlloc (by rw [hK.evalE]; exact h1) h2 h3
-  | dynAllocUB h1 h2 => exact .dynAllocUB h1 (by rw [hK.evalE]; exact h2)
+  | dynAlloc h1 h2 h3 h4 h5 => exact .dynAlloc (by rw [hK.evalE]; exact h1) h2 (by rw [hK.evalDims]; exact h3) h4 h5
+  | dynAllocUB h1 h2 => exact .dynAllocUB h1 (by rw [hK.evalE, hK.evalDims]; exact h2)
   | alloca h1 h2 => exact .alloca (by rw [hK.evalE]; exact h1) h2
   | allocaUB h1 => exact .allocaUB (by rw [hK.evalE]; exact h1)
   | jump ht =>
@@ -767,11 +772,12 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
         simp only [rwState, List.map_cons, mapInst] at h
         cases h with
         | free => exact ⟨_, .free, rfl⟩
-      | dynAlloc s n =>
+      | dynAlloc s n dims =>
         simp only [rwState, List.map_cons, mapInst] at h
         cases h with
-        | dynAlloc h1 h2 h3 => rw [hK.evalE] at h1; exact ⟨_, .dynAlloc h1 h2 h3, rfl⟩
-        | dynAllocUB h1 h2 => rw [hK.evalE] at h2; exact ⟨_, .dynAllocUB h1 h2, rfl⟩
+        | dynAlloc h1 h2 h3 h4 h5 =>
+          rw [hK.evalE] at h1; rw [hK.evalDims] at h3; exact ⟨_, .dynAlloc h1 h2 h3 h4 h5, rfl⟩
+        | dynAllocUB h1 h2 => rw [hK.evalE, hK.evalDims] at h2; exact ⟨_, .dynAllocUB h1 h2, rfl⟩
       | alloca x n =>
         simp only [rwState, List.map_cons, mapInst] at h
         cases h with

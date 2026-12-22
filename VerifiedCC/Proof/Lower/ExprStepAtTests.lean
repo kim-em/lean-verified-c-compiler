@@ -377,7 +377,7 @@ def ppS : Lc.Stmt → String
   | .goto l path => s!"goto {l} {path}"
   | .switch e b => s!"switch {ppE e} {br (ppS b)}"
   | .trap => "trap"
-  | .dynAlloc sl n => s!"dynAlloc {sl} {ppE n}"
+  | .dynAlloc sl n _ => s!"dynAlloc {sl} {ppE n}"
   | .dynFree ss => s!"dynFree {ss}"
   | .dynExit ss j => s!"dynExit {ss} {br (ppS j)}"
   | .alloca x n => s!"t{x.idx}:ptr := alloca {ppE n}"

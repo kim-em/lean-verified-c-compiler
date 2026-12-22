@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTests
 import VerifiedCC.IR.Cfg.SemTests
 import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.VolFacts
+import VerifiedCC.C.VolChecks
 
 /-!
 # Regression tests of the `Lc` semantics, independent of any proof
@@ -1792,30 +1793,31 @@ theorem lc_noVolHit_two_ranges : ¬ NoVolHit mem2 0 8 4 ∧ NoVolHit mem2 0 4 4 
 def szc (v : Nat) : Expr .size := .const (BitVec.ofNat 64 v)
 
 /-- A function declaring the dynamic slot 3. -/
-def fnDyn : Func := { fnInt with dyns := [⟨3⟩] }
+def fnDyn : Func := { fnInt with dyns := [{ id := 3 }] }
 
 def aDyn : Act := Act.start 0 fnDyn
 
 /-- `dynAlloc 3 4` begins the lifetime of a new instance of slot 3 (as C's
-`vlaAllocV`): a block of 4 bytes at 16 (`allocDyn`), an untyped
-`object true`, which the activation now gives to slot 3. -/
+`vlaAllocV`): a block of 4 bytes at 16 (`allocDyn`), an `object true`
+of the declared type `unsigned char[4]` (the byte template's instance,
+`DynDecl.bytes`), which the activation now gives to slot 3. -/
 theorem lc_dynAlloc (E : EnvSpec) (k : Cont) :
-    Step [] E [] (.stmt (.dynAlloc 3 (szc 4)) k aDyn [] Mem.empty) none
-      (.stmt .skip k { aDyn with slots := aDyn.slots.bind 3 0 } [] (allocDyn Mem.empty 4 (.object true)).1) ∧
-    ((allocDyn Mem.empty 4 (.object true)).1.blocks 0).map (fun b => (b.size, b.align, b.kind)) = some (4, 16, .object true) :=
-  ⟨.dynAlloc (sz := 4) (d := ⟨3⟩) (by decide) rfl ⟨_, Cfg.SemTests.allocDyn_consistent 4 _ (by decide)⟩, rfl⟩
+    Step [] E [] (.stmt (.dynAlloc 3 (szc 4) [szc 4]) k aDyn [] Mem.empty) none
+      (.stmt .skip k { aDyn with slots := aDyn.slots.bind 3 0 } [] (allocDyn Mem.empty 4 (.object true) (Cfg.SemTests.dT 4)).1) ∧
+    ((allocDyn Mem.empty 4 (.object true) (Cfg.SemTests.dT 4)).1.blocks 0).map (fun b => (b.size, b.align, b.kind)) = some (4, 16, .object true) :=
+  ⟨.dynAlloc (sz := 4) (d := { id := 3 }) (by decide) rfl rfl rfl ⟨_, Cfg.SemTests.allocDyn_consistent 4 _ (by decide)⟩, rfl⟩
 
 /-- A request of no bytes allocates one (`C.vlaBytes`). -/
 theorem lc_dynAlloc_zero (E : EnvSpec) (k : Cont) :
-    Step [] E [] (.stmt (.dynAlloc 3 (szc 0)) k aDyn [] Mem.empty) none
-      (.stmt .skip k { aDyn with slots := aDyn.slots.bind 3 0 } [] (allocDyn Mem.empty 0 (.object true)).1) ∧
-    ((allocDyn Mem.empty 0 (.object true)).1.blocks 0).map (·.size) = some 1 :=
-  ⟨.dynAlloc (sz := 0) (d := ⟨3⟩) (by decide) rfl ⟨_, Cfg.SemTests.allocDyn_consistent 0 _ (by decide)⟩, rfl⟩
+    Step [] E [] (.stmt (.dynAlloc 3 (szc 0) [szc 0]) k aDyn [] Mem.empty) none
+      (.stmt .skip k { aDyn with slots := aDyn.slots.bind 3 0 } [] (allocDyn Mem.empty 0 (.object true) (Cfg.SemTests.dT 0)).1) ∧
+    ((allocDyn Mem.empty 0 (.object true) (Cfg.SemTests.dT 0)).1.blocks 0).map (·.size) = some 1 :=
+  ⟨.dynAlloc (sz := 0) (d := { id := 3 }) (by decide) rfl rfl rfl ⟨_, Cfg.SemTests.allocDyn_consistent 0 _ (by decide)⟩, rfl⟩
 
 /-- An indeterminate size is undefined (as C's `vlaAllocUB`). -/
 theorem lc_dynAlloc_indet_ub (E : EnvSpec) (k : Cont) (m : Mem) :
-    Step [] E [] (.stmt (.dynAlloc 3 (.temp ⟨0⟩)) k aDyn [] m) none .wrong :=
-  .dynAllocUB (d := ⟨3⟩) rfl fun ⟨_, h, _⟩ => by cases h
+    Step [] E [] (.stmt (.dynAlloc 3 (.temp ⟨0⟩) [.temp ⟨0⟩]) k aDyn [] m) none .wrong :=
+  .dynAllocUB (d := { id := 3 }) rfl fun ⟨_, _, _, h, _⟩ => by cases h
 
 /-- A memory where slot 3's instance, block 0, is a live 4-byte object:
 a writable dynamic allocation with no declared type (`allocDyn`, kind
@@ -1932,22 +1934,26 @@ theorem szFail_eval : szFail.eval (aDyn.ctx []) aDyn.temps = none := by decide
 /-- A declared dynamic allocation whose size does not evaluate is
 undefined; an undeclared slot has no step, whatever its size. -/
 theorem lc_dynAlloc_fail_size (E : EnvSpec) (k : Cont) (m : Mem) (l : Option Event) (s' : State) :
-    Step [] E [] (.stmt (.dynAlloc 3 szFail) k aDyn [] m) none .wrong ∧
-      ¬ Step [] E [] (.stmt (.dynAlloc 5 szFail) k aDyn [] m) l s' ∧
-      ¬ Step [] E [] (.stmt (.dynAlloc 5 (szc 4)) k aDyn [] m) l s' := by
-  refine ⟨.dynAllocUB (d := ⟨3⟩) rfl fun ⟨_, h, _⟩ => ?_, fun h => ?_, fun h => ?_⟩
+    Step [] E [] (.stmt (.dynAlloc 3 szFail [szFail]) k aDyn [] m) none .wrong ∧
+      ¬ Step [] E [] (.stmt (.dynAlloc 5 szFail [szFail]) k aDyn [] m) l s' ∧
+      ¬ Step [] E [] (.stmt (.dynAlloc 5 (szc 4) [szc 4]) k aDyn [] m) l s' := by
+  refine ⟨.dynAllocUB (d := { id := 3 }) rfl fun ⟨_, _, _, h, _⟩ => ?_, fun h => ?_, fun h => ?_⟩
   · rw [szFail_eval] at h; cases h
   all_goals cases h with
-    | dynAlloc _ hd _ => cases hd
+    | dynAlloc _ hd _ _ _ => cases hd
     | dynAllocUB hd _ => cases hd
 
 /-- A block no placement can hold (`2 ^ 64 - 1` bytes) is undefined, for
 `dynAlloc` and `alloca` alike. -/
 theorem lc_unplaceable_ub (E : EnvSpec) (k : Cont) (m : Mem) :
-    Step [] E [] (.stmt (.dynAlloc 3 (szc (2 ^ 64 - 1))) k aDyn [] m) none .wrong ∧
+    Step [] E [] (.stmt (.dynAlloc 3 (szc (2 ^ 64 - 1)) [szc (2 ^ 64 - 1)]) k aDyn [] m) none .wrong ∧
       Step [] E [] (.stmt (.alloca ⟨5⟩ (szc (2 ^ 64 - 1))) k aDyn [] m) none .wrong := by
   have e : (szc (2 ^ 64 - 1)).eval (aDyn.ctx []) aDyn.temps = some (.int (2 ^ 64 - 1)) := by decide
-  refine ⟨.dynAllocUB (d := ⟨3⟩) rfl ?_, .allocaUB ?_⟩ <;>
+  refine ⟨.dynAllocUB (d := { id := 3 }) rfl ?_, .allocaUB ?_⟩
+  · rintro ⟨n, _, _, hn, -, -, pl, hpl, -⟩
+    rw [e] at hn; cases hn
+    have := (hpl m.next _ (by simp [allocDyn, Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
+    simp only [C.vlaBytes, Mem.addrBound, DynDecl.align] at this; omega
   · rintro ⟨n, hn, pl, hpl, -⟩
     rw [e] at hn; cases hn
     have := (hpl m.next _ (by simp [allocDyn, Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
@@ -1955,7 +1961,7 @@ theorem lc_unplaceable_ub (E : EnvSpec) (k : Cont) (m : Mem) :
 
 /-- A function declaring the writable dynamic slots 3 and 4, and the
 static slot 0. -/
-def fnDynW : Func := { fnInt with slots := [slot0], dyns := [⟨3⟩, ⟨4⟩] }
+def fnDynW : Func := { fnInt with slots := [slot0], dyns := [{ id := 3 }, { id := 4 }] }
 
 /-- Slots 3 and 4 with live instances, blocks 0 and 1 (`Cfg.SemTests.mD2`,
 two writable `allocDyn` blocks, as `dynAlloc` makes them for `fnDynW`). -/
@@ -2137,22 +2143,22 @@ theorem lc_alloca_fail_size (E : EnvSpec) (k : Cont) (m : Mem) (k' : Cont) (a' :
 
 /-- The memories after slot 3's first instance (block 0) was allocated,
 then freed, then a second allocated (block 1). -/
-def mLR1 : Mem := (allocDyn Mem.empty 4 (.object true)).1
+def mLR1 : Mem := (allocDyn Mem.empty 4 (.object true) (Cfg.SemTests.dT 4)).1
 def mLR2 : Mem := mLR1.freeAll [0]
-def mLR3 : Mem := (allocDyn mLR2 4 (.object true)).1
+def mLR3 : Mem := (allocDyn mLR2 4 (.object true) (Cfg.SemTests.dT 4)).1
 
 /-- Executing a VLA declaration again after its instance's end (C17
 6.2.4p7): `dynAlloc 3`, `dynFree [3]`, `dynAlloc 3` rebinds slot 3 to the
 new block 1, the dead block 0 left behind. -/
 theorem lc_dynAlloc_rebinds (E : EnvSpec) (k : Cont) :
-    ∃ a₁ a₂, Step [] E [] (.stmt (.dynAlloc 3 (szc 4)) k aDyn [] Mem.empty) none (.stmt .skip k a₁ [] mLR1) ∧
+    ∃ a₁ a₂, Step [] E [] (.stmt (.dynAlloc 3 (szc 4) [szc 4]) k aDyn [] Mem.empty) none (.stmt .skip k a₁ [] mLR1) ∧
       Step [] E [] (.stmt (.dynFree [3]) k a₁ [] mLR1) none (.stmt .skip k a₁ [] mLR2) ∧
-      Step [] E [] (.stmt (.dynAlloc 3 (szc 4)) k a₁ [] mLR2) none (.stmt .skip k a₂ [] mLR3) ∧
+      Step [] E [] (.stmt (.dynAlloc 3 (szc 4) [szc 4]) k a₁ [] mLR2) none (.stmt .skip k a₂ [] mLR3) ∧
       a₁.slots 3 = some 0 ∧ a₂.slots 3 = some 1 ∧ mLR3.aliveB 0 = false ∧ mLR3.aliveB 1 = true :=
-  ⟨_, _, .dynAlloc (sz := 4) (d := ⟨3⟩) (by decide) rfl
+  ⟨_, _, .dynAlloc (sz := 4) (d := { id := 3 }) (by decide) rfl rfl rfl
       ⟨_, Cfg.SemTests.consistent_spread (Cfg.SemTests.spread_empty.allocDyn (by decide) _)⟩,
     .dynFree rfl,
-    .dynAlloc (sz := 4) (d := ⟨3⟩) (by decide) rfl
+    .dynAlloc (sz := 4) (d := { id := 3 }) (by decide) rfl rfl rfl
       ⟨_, Cfg.SemTests.consistent_spread ((Cfg.SemTests.spread_empty.allocDyn (by decide) _).freeAll [0] |>.allocDyn
         (by decide) _)⟩,
     rfl, rfl, rfl, rfl⟩
@@ -2264,17 +2270,21 @@ theorem lc_dynFree_dead_steps (E : EnvSpec) (k : Cont) :
 first that does not, for `dynAlloc` and `alloca` (the model's
 address-space restriction, docs/C-SEMANTICS.md, *Restrictions*). -/
 theorem lc_fits_boundary (E : EnvSpec) (k : Cont) :
-    (∃ s', Step [] E [] (.stmt (.dynAlloc 3 (szc (Mem.addrBound - 16))) k aDyn [] Mem.empty) none s' ∧ s' ≠ .wrong) ∧
-      Step [] E [] (.stmt (.dynAlloc 3 (szc (Mem.addrBound - 15))) k aDyn [] Mem.empty) none .wrong ∧
+    (∃ s', Step [] E [] (.stmt (.dynAlloc 3 (szc (Mem.addrBound - 16)) [szc (Mem.addrBound - 16)]) k aDyn [] Mem.empty) none s' ∧ s' ≠ .wrong) ∧
+      Step [] E [] (.stmt (.dynAlloc 3 (szc (Mem.addrBound - 15)) [szc (Mem.addrBound - 15)]) k aDyn [] Mem.empty) none .wrong ∧
       (∃ s', Step [] E [] (.stmt (.alloca ⟨5⟩ (szc (Mem.addrBound - 16))) k aDyn [] Mem.empty) none s' ∧ s' ≠ .wrong) ∧
       Step [] E [] (.stmt (.alloca ⟨5⟩ (szc (Mem.addrBound - 15))) k aDyn [] Mem.empty) none .wrong := by
   have e : (szc (Mem.addrBound - 15)).eval (aDyn.ctx []) aDyn.temps = some (.int (Mem.addrBound - 15 : Nat)) := by decide
-  refine ⟨⟨_, .dynAlloc (sz := (Mem.addrBound - 16 : Nat)) (d := ⟨3⟩) (by decide) rfl
+  refine ⟨⟨_, .dynAlloc (sz := (Mem.addrBound - 16 : Nat)) (d := { id := 3 }) (by decide) rfl rfl rfl
       ⟨_, Cfg.SemTests.allocDyn_consistent _ _ (by decide)⟩, fun h => by cases h⟩,
-    .dynAllocUB (d := ⟨3⟩) rfl ?_,
+    .dynAllocUB (d := { id := 3 }) rfl ?_,
     ⟨_, .alloca (sz := (Mem.addrBound - 16 : Nat)) (by decide) ⟨_, Cfg.SemTests.allocDyn_consistent _ _ (by decide)⟩,
       fun h => by cases h⟩,
-    .allocaUB ?_⟩ <;>
+    .allocaUB ?_⟩
+  · rintro ⟨n, _, _, hn, -, -, pl, hpl, -⟩
+    rw [e] at hn; cases hn
+    have := (hpl Mem.empty.next _ (by simp [allocDyn, Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
+    simp only [C.vlaBytes, Mem.addrBound, DynDecl.align] at this; omega
   · rintro ⟨n, hn, pl, hpl, -⟩
     rw [e] at hn; cases hn
     have := (hpl Mem.empty.next _ (by simp [allocDyn, Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
@@ -2318,7 +2328,7 @@ theorem lc_ptrDiffDyn_big_stride :
 
 /-- `unsigned char f(void)` with the static slot 0 (`Cfg.SemTests.fn`)
 and the writable dynamic slot 3. -/
-def fnC : Cfg.Func := { Cfg.SemTests.fn { params := [], ret := some (.int .b8 false) } [] with dyns := [⟨3⟩] }
+def fnC : Cfg.Func := { Cfg.SemTests.fn { params := [], ret := some (.int .b8 false) } [] with dyns := [{ id := 3 }] }
 
 def tC : Temp (.int .b8 false) := ⟨9⟩
 
@@ -2327,7 +2337,7 @@ the `alloca` block first (block 0), then `a` (slot 3, block 1), then `x`
 (slot 0, block 2); a store into `a` and a load from it; a return
 leaving `a`'s scope (`first = [3]`). -/
 def bodyC : List Cfg.Inst :=
-  [.alloca Cfg.SemTests.xp (szc 1), .dynAlloc 3 (szc 1), .alloc [0],
+  [.alloca Cfg.SemTests.xp (szc 1), .dynAlloc 3 (szc 1) [szc 1], .alloc [0],
     .op (.store (.slot 3) (.const (s := false) (w := .b8) 7) 1), .op (.load tC (.slot 3) 1 .plain)]
 
 /-- **A return with `first`, an `alloca` block and a static scope live**
@@ -2347,16 +2357,17 @@ theorem cfg_ret_combined (E : EnvSpec) :
   have hal : ∀ (m : Mem) (b : BlockId), Mem.Aligned m (.blk b 0 .whole) 1 := fun _ _ _ _ => Nat.mod_one _
   refine ⟨_, _, _, _, _, _,
     .alloca (sz := 1) rfl ⟨_, Cfg.SemTests.consistent_spread (Cfg.SemTests.spread_empty.allocDyn (by decide) _)⟩,
-    .dynAlloc (sz := 1) (d := ⟨3⟩) rfl rfl
+    .dynAlloc (sz := 1) (d := { id := 3 }) rfl rfl rfl rfl
       ⟨_, Cfg.SemTests.consistent_spread ((Cfg.SemTests.spread_empty.allocDyn (by decide) _).allocDyn (by decide) _)⟩,
     .alloc (.cons rfl ⟨_, Cfg.SemTests.consistent_spread
       (((Cfg.SemTests.spread_empty.allocDyn (by decide) _).allocDyn (by decide) _).alloc (by decide) (by decide)
         (by decide) _ _ _ _)⟩ .nil),
     .op rfl rfl (InstrStep.store (q := .blk 1 0 .whole) (v := .int 7) rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl (by writable_bytes) rfl) (.of_none fun _ h => by injection h with h; subst h; exact fun _ _ h => h)),
+      (.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl (by writable_bytes) rfl)
+      (.of_none fun _ h => by injection h with h; subst h; exact Block.not_volatileAt_of_volFree (by decide +kernel))),
     .op rfl rfl (InstrStep.load (q := .blk 1 0 .whole) rfl
       (Mem.Load.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl))
-      (.of_none fun _ h => by injection h with h; subst h; exact fun _ _ h => h)),
+      (.of_none fun _ h => by injection h with h; subst h; exact Block.not_volatileAt_of_volFree (by decide +kernel))),
     .retInternal rfl (by simp [Val.Indet]), ?_, ?_, ?_⟩ <;> decide
 
 /-! ### Atomic operations (milestone 9, docs/design/ATOMICS.md) -/

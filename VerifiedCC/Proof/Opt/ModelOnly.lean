@@ -253,7 +253,7 @@ step (`genuine_step`: every step from it enters undefined behaviour). A branch e
 edge's arguments only, once the condition has a truth value. -/
 def Genuine (gs : List Cfg.Unit) : State → Prop
   | .run (.op i :: _) _ a _ _ => ∃ e ∈ instrOps i, ExprUB (a.ctx gs) a.temps e.2
-  | .run (.dynAlloc _ n :: _) _ a _ _ | .run (.alloca _ n :: _) _ a _ _ => ExprUB (a.ctx gs) a.temps n
+  | .run (.dynAlloc _ n _ :: _) _ a _ _ | .run (.alloca _ n :: _) _ a _ _ => ExprUB (a.ctx gs) a.temps n
   | .run [] (.jump e) a _ _ => ∃ x ∈ e.args, ExprUB (a.ctx gs) a.temps x.2
   | .run [] (.branch c t f) a _ m => ExprUB (a.ctx gs) a.temps c ∨
       ∃ v b, c.eval (a.ctx gs) a.temps = some v ∧ C.truth m v = some b ∧
