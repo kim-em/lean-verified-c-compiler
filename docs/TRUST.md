@@ -1063,12 +1063,14 @@ against.
 
 **Definitions the ABI relation covers** (decision 50, PR C1; a trusted
 narrowing of `InSlice`). `Slice.checkAt` rejects every function
-definition that `C.DefCovered` (with `Target.x86_64_linux` and the
-unit's composite and enum tables) does not cover, with the id
-`slice.abi` (`Slice.checkCovered`). The predicate is `DefCovered`
-itself, not an approximation of it, so the two cannot drift apart. The
-environment may call any shared definition, and the C semantics makes a
-call in to an uncovered one the environment's violation
+definition whose named-parameter type (`Slice.namedType`, its own type
+for a definition that is not variadic) `C.DefCovered` (with
+`Target.x86_64_linux` and the unit's composite and enum tables) does
+not cover, with the id `slice.abi` (`Slice.checkCovered`). The
+predicate is `DefCovered` itself, not an approximation of it, so the
+two cannot drift apart. The environment may call a shared definition
+that `CallInTarget` selects, and the C semantics makes a call in to an
+uncovered one the environment's violation
 (`callInUncovered`), so the compiled code's behaviour there would be
 unconstrained. Most of what `DefCovered` excludes the slice already
 rejects; what it adds in practice is a `va_list` parameter. A

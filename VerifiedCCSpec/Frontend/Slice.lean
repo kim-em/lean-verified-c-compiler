@@ -3822,11 +3822,13 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
     -- that marks one variadic is not C's (`Typed.func` asks it too).
     -- A variadic `main` is a form C17 5.1.2.2.1p1 leaves to the
     -- implementation; closing boots none (`C.MainDef`), so it is refused
-    -- rather than admitted with no behaviour.
+    -- rather than admitted with no behaviour, conservatively for every
+    -- variadic function with the C name or symbol `main` (a static one,
+    -- or one with another symbol, included).
     (if f.type.variadic && !f.type.prototyped then
       reject "slice.function" f.loc s!"{what} is a variadic definition without a prototype, outside the slice"
      else if f.type.variadic && (f.name == "main" || f.symbol == "main") then
-      reject "slice.function" f.loc s!"{what} is variadic, a form of main that C17 5.1.2.2.1p1 leaves to the implementation, outside the slice"
+      reject "slice.function" f.loc s!"{what} is variadic and has the C name or symbol 'main', which the slice refuses for any variadic function (a variadic main is a form C17 5.1.2.2.1p1 leaves to the implementation), outside the slice"
      else ok) ++
     -- Without a prototype, the parameters' declared types are the type
     -- the definition is entered at (`defType`), which `checkFunType` did
