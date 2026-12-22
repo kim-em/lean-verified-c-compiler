@@ -264,9 +264,10 @@ root = "quake/unpacked/Quake-bf4ac424ce754894ac8f1dae6a3981954bc9852d/WinQuake"
 # unit that includes them: each unit's becomes a definition (C17 6.9.2p2),
 # more than the one external definition C17 6.9p5 allows in the whole
 # program, so every unit is compiled with
-# -fcommon (each compiler is given it): gcc, clang and lean-cc (since
-# Q7 PR 5; the `common` unblocker is now a const common definition
-# alone) link it. Not run:
+# -fcommon (each compiler is given it): gcc and clang link it. lean-cc
+# accepts -fcommon since Q7 PR 5 (the `common` unblocker is now a const
+# common definition alone); `link = true` asks each compiler for the
+# link, which lean-cc reaches once its units compile. Not run:
 # without game data it stops at startup.
 srcs = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c",
         "cl_parse.c", "cl_tent.c", "cmd.c", "common.c", "console.c", "crc.c",
