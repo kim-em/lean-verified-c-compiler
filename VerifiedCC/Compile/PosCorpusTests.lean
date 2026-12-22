@@ -53,13 +53,12 @@ def checkCorpus : IO Unit := do
       | _, _, _ => throw (IO.userError s!"{f}: not compiled")
   if n == 0 then throw (IO.userError "no program compared")
 
--- The corpus check runs as one tactic, whose heartbeats grow with the
--- corpus: the 131 files of tests/intake/accept before fn-ptr F3e's
--- fixture needed between 190000 and 200000, so that fixture (under 5000
--- of its own) passed the default bound. This bound leaves room for the
--- corpus to grow.
-set_option maxHeartbeats 400000 in
-/-- The corpus check, run when the file is elaborated. -/
+set_option maxHeartbeats 1000000 in
+/-- The corpus check, run when the file is elaborated. Its work grows
+with the corpus, which the default heartbeat limit no longer covers once
+fn-ptr F3c's two fixtures joined it (it counts the whole run as one
+tactic), so the limit is raised for this one check, a stopgap until #1339
+splits it into one generated theorem per fixture. -/
 theorem positions_through_passes_corpus : True := by
   run_tac (checkCorpus : IO Unit)
   trivial

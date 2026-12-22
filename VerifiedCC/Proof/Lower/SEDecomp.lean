@@ -23,12 +23,12 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
-variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {vo : Bool}
 variable (hA : AtomR X G L a)
 include hA
 
 theorem sePost_decomp {fl e n code r n'} (hp : SEPost e) (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
-    DecompAt L a X G Y ρ m fl e n code (MRPAt X G fl n r n') := by
+    DecompAt L a X G Y ρ m fl vo e n code (MRPAt X G fl n r n') := by
   cases hp with
   | conv =>
     cases hm

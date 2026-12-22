@@ -319,12 +319,14 @@ check("classify: slice.stmt-expr and a refused statement expression are gnu-ext"
 check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")
-check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* limits are unclassified (bounds "
+check("classify: a variadic call past the INTEGER or SSE limit (directly or through a pointer) and the bounds.* limits are unclassified (bounds "
       "finished, #755), bounds.volatile volatile, an unprototyped variadic definition functions",
-      gen.classify("slice.call", "a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes "
+      gen.classify("slice.call", "a call of the variadic function 'printf' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes "
                    "at most 22", rules) == "unclassified"
-      and gen.classify("slice.call", "a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice "
+      and gen.classify("slice.call", "a call of the variadic function 'printf' passes 9 arguments counted as of class SSE (its float and double ones); the slice "
                        "passes at most 8, all in registers", rules) == "unclassified"
+      and gen.classify("slice.call", "a call of a pointer to a variadic function passes 23 arguments counted as of class INTEGER "
+                       "(every argument but a float or double); the slice passes at most 22", rules) == "unclassified"
       and gen.classify("bounds.params", "x", rules) == "unclassified"
       and gen.classify("bounds.align", "x", rules) == "unclassified"
       and gen.classify("bounds.volatile", "x", rules) == "volatile"
@@ -502,7 +504,7 @@ check("classify: unsupported types nested or qualified, aligned arrays, volatile
                        rules) == "unsupported"
       and gen.classify("slice.function", "function 'not_variadic' has no prototype; the slice needs prototypes",
                        rules) == "functions"
-      and gen.classify("slice.call", "a call of the variadic function 'f' passes 23 arguments of class INTEGER; the slice passes "
+      and gen.classify("slice.call", "a call of the variadic function 'f' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes "
                        "at most 22", rules) == "unclassified")
 # Codex #642 round 2: a diagnostic whose quoted type names two restricted
 # features counts under both (`also` rules), so neither is the only
@@ -525,7 +527,7 @@ check("classify_all: a quoted type naming two restricted features needs both unb
       and ca_("slice.conv", "a conversion between different pointer types from 'pointer to aligned(16) int' to "
               "'pointer to char' is outside the slice") == ["attributes"]
       and ca_("slice.type", ty_.format("pointer to __int128")) == ["unsupported"]
-      and ca_("slice.call", "a call of the variadic function 'volatile_x' passes 23 arguments of class INTEGER; the slice passes at "
+      and ca_("slice.call", "a call of the variadic function 'volatile_x' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at "
               "most 22") == ["unclassified"]
       and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
       and ca_(None, "x") == ["unclassified"])
@@ -572,7 +574,7 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.pragma", "a #pragma in a function body ('message(\"volatile _Complex __int128 aligned(16) "
               "_Atomic enum\")') is outside the slice") == [gen.classify("slice.pragma", "x", rules)]
       and ca_("slice.type", ty_.format("int").replace("'x'", "'my_Complex_volatile_Atomic'")) == ["aggregates"]
-      and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 23 arguments of class INTEGER; the slice "
+      and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice "
               "passes at most 22") == ["unclassified"]
       and ca_("slice.function", "the function 'my_Complex_log' is a variadic definition without a prototype, "
               "outside the slice") == ["functions"]
@@ -636,7 +638,7 @@ check("reasons: an unprototyped variadic definition is functions; a slice.abi re
 # test variadic_call_both_refusals; a trailing double is accepted since
 # #868), so neither is the program's only blocker.
 check("reasons: a 23-int call with a trailing long double (24 INTEGER) is unclassified and unsupported",
-      vrs_(("slice.call", "a call of the variadic function 'g' passes 24 arguments of class INTEGER; the slice "
+      vrs_(("slice.call", "a call of the variadic function 'g' passes 24 arguments counted as of class INTEGER (every argument but a float or double); the slice "
             "passes at most 22",
             "a.c", 4, 10),
            ("slice.type", "a variadic argument of 'g' has type 'long double', outside the slice (only the integer "
