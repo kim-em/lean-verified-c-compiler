@@ -1327,7 +1327,9 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    tests (`common_strong_refused` stays
    as the raw-entry guard). A `const` common definition is refused
    (`lower.const-common`, `Lower.constCommonCheck`, docs/COMPLETENESS.md):
-   its lowered read-only flag is a declaration's, while the startup
+   without the refusal its lowered read-only flag would be a
+   declaration's (the admitted, non-`const` commons lower writable),
+   while the startup
    block of the symbol's definition (which may be a compatible `const`
    definition in a writable section) may be one the model lets a store
    change (`C.Block.WritableAt`); the intake lift

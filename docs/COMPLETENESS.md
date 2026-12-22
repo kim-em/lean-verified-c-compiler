@@ -396,8 +396,9 @@ would lift the limit.
 `slice.const-common`). `Slice.checkGlobal` refuses a common definition
 (a tentative definition under `-fcommon` or the `common` attribute,
 `GlobalVar.isCommonDef`) whose type is `const`, as
-`const int x __attribute__((common));`. Its lowered read-only flag is a
-declaration's (the object may be a foreign read-only definition's), while
+`const int x __attribute__((common));`. Without the refusal its lowered
+read-only flag would be a declaration's (the object may be a foreign
+read-only definition's), while
 the symbol's startup block, its own or another unit's definition's, may
 have bits the startup-block model (`C.Block.WritableAt`) lets a store
 change (a type `constCovered` does not accept in the defining unit, which
