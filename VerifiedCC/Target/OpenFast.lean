@@ -6,35 +6,33 @@ import VerifiedCCSpec.Target.X64.Open
 import VerifiedCC.C.SymsFast
 
 /-!
-# The interface of linked C units, computed once (untrusted)
+# The interface of linked C units, with less repeated work (untrusted)
 
-The trusted `C.unitSyms`, `C.Linked.syms` and `Target.Open.ifaceOf`
-(`VerifiedCCSpec/C/Program.lean`, `VerifiedCCSpec/Target/X64/Open.lean`)
-are written for reading, not speed:
+The trusted `Target.Open.ifaceOf` (`VerifiedCCSpec/Target/X64/Open.lean`)
+is written for reading, not speed:
 
-* `unitSyms` evaluates `usedSyms P`, a walk over every function body of
-  the unit, once per global and once per function of the unit;
-* `Linked.syms` ends in a quadratic `dedup`;
-* `objsOf` and `objAlignsOf` evaluate `S.syms` once per external global
-  that no unit defines, and every global's `objDefs` scans every unit;
-* `extNamesOf` scans every unit for the definitions of each external
-  function (`funDefs`), and evaluates `usedSyms P` once per function
-  that no unit defines.
+* `objsOf` and `objAlignsOf` evaluate `objDefs` (a scan of every unit) for
+  each external global, and `S.syms` for each external global that no
+  unit defines;
+* `extNamesOf` evaluates `funDefs` (a scan of every unit) for each
+  external function, and `usedSyms P` for each external function that no
+  unit defines.
 
-On a link of a few thousand declarations (nauty's dreadnaut, eleven
-units) that took the link about 1100 s. The functions here compute the
-same values with each of these computed once, as hash sets, and the
-`@[csimp]` lemmas below prove each equal to its spec definition, so the
-compiled code of every module that imports this one runs the fast
-versions. A `@[csimp]` lemma only changes the code compiled after it is
-in scope: the driver modules that call these (`Driver/CUnit.lean`,
-`Driver/CLinkCheck.lean`) import this module. Nothing here is trusted
-and no statement mentions these functions.
+On nauty's dreadnaut (eleven units, a few thousand declarations) that,
+with the symbol work `C.SymsFast` speeds up, took the link about 1100 s.
+`ifaceOfFast` computes, once per call, the names of the external objects
+and functions some unit defines and the set of `S.syms`, shared by
+`objsFast` and `objAlignsFast`, and each unit's used symbols at most once
+(`SymsFast.usedSet`). `volsOf` stays the spec's. The one `@[csimp]` lemma,
+`ifaceOf_eq_fast`, proves `ifaceOfFast` equal to `ifaceOf`;
+`Driver/CUnit.lean`, whose compiled `ifaceOfTagged` calls `ifaceOf`,
+imports this module. Nothing here is trusted; the correctness statements
+and the checked objects mention only the spec's constants.
 -/
 
 namespace VerifiedCC.Target.OpenFast
 
-open VerifiedCC.C.SymsFast (setOf setOf_contains)
+open VerifiedCC.C.SymsFast (setOf setOf_contains usedSet usedSet_contains)
 open LeanCFrontend.Ast
 
 /-! ## The definitions of the link, as sets of names -/
@@ -60,15 +58,6 @@ theorem keepFirstCommon_isEmpty : ∀ l : List (Nat × GlobalVar),
     (C.keepFirstCommon l).isEmpty = l.isEmpty
   | [] => rfl
   | _ :: _ => rfl
-
-theorem zipIdx_exists {β : Type} (us : List β) (p : β → Prop) :
-    (∃ a b, (a, b) ∈ us.zipIdx ∧ p a) ↔ ∃ P ∈ us, p P := by
-  constructor
-  · rintro ⟨a, b, h, hp⟩
-    exact ⟨a, List.fst_mem_of_mem_zipIdx h, hp⟩
-  · rintro ⟨P, hP, hp⟩
-    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hP
-    exact ⟨us[i], i, List.mem_zipIdx_iff_getElem?.2 (by simp [hi]), hp⟩
 
 theorem objDefs_ne (S : C.Linked) (n : String) :
     (S.objDefs ⟨none, n⟩).isEmpty = false ↔
@@ -136,46 +125,46 @@ theorem funDefs_isEmpty (S : C.Linked) (n : String) :
 
 open VerifiedCC.Target.Open
 
-/-- `Open.extNamesOf`, with the link's function definitions and each
-unit's used symbols computed once. -/
+/-- `Open.extNamesOf`, with the link's function definitions computed once
+and each unit's used symbols at most once. -/
 def extNamesFast (S : C.Linked) : List Label :=
   let defs := funDefNames S
   S.units.flatMap fun P =>
-    let used := setOf (C.usedSyms P)
+    let used := usedSet P
     P.functions.toList.filterMap fun f =>
-      if f.linkage == .external && !defs.contains f.symbol && used.contains f.symbol then
+      if f.linkage == .external && !defs.contains f.symbol && used.get.contains f.symbol then
         some f.symbol
       else none
 
-/-- `Open.objsOf`, with the link's object definitions and symbols
-computed once. -/
-def objsFast (S : C.Linked) : List (Label × Nat × Nat) :=
-  let defs := objDefNames S
-  let syms := setOf S.syms
+/-- `Open.objsOf`, given the link's object definitions (`objDefNames`) and
+the set of its symbols. -/
+def objsFast (S : C.Linked) (defs : Std.HashSet String) (syms : Std.HashSet C.Sym) :
+    List (Label × Nat × Nat) :=
   S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && !defs.contains g.symbol && syms.contains ⟨none, g.symbol⟩ then
       (C.objSize S.target P.composites g.type.ty).map fun n => (g.symbol, n, g.align)
     else none
 
-/-- `Open.objAlignsOf`, with the link's object definitions and symbols
-computed once. -/
-def objAlignsFast (S : C.Linked) : List (Label × Nat) :=
-  let defs := objDefNames S
-  let syms := setOf S.syms
+/-- `Open.objAlignsOf`, given the same sets as `objsFast`. -/
+def objAlignsFast (S : C.Linked) (defs : Std.HashSet String) (syms : Std.HashSet C.Sym) :
+    List (Label × Nat) :=
   S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && !defs.contains g.symbol && syms.contains ⟨none, g.symbol⟩ &&
         (C.objSize S.target P.composites g.type.ty).isNone then
       some (g.symbol, g.align)
     else none
 
-/-- `Open.ifaceOf` from the fast parts (`volsOf` looks at `usedSyms`
-only for the volatile globals, and stays the spec's). -/
+/-- `Open.ifaceOf` from the fast parts, the object sets built once for
+both object fields. -/
 def ifaceOfFast (S : C.Linked) (tags : List String) : Iface :=
-  { extNames := extNamesFast S, objs := objsFast S, objAligns := objAlignsFast S, vols := volsOf S tags }
+  let defs := objDefNames S
+  let syms := setOf S.syms
+  { extNames := extNamesFast S, objs := objsFast S defs syms, objAligns := objAlignsFast S defs syms,
+    vols := volsOf S tags }
 
 @[csimp] theorem ifaceOf_eq_fast : @ifaceOf = @ifaceOfFast := by
   funext S tags
   simp only [ifaceOf, ifaceOfFast, extNamesOf, extNamesFast, objsOf, objsFast, objAlignsOf, objAlignsFast,
-    setOf_contains, objDefs_isEmpty, funDefs_isEmpty]
+    setOf_contains, usedSet_contains, objDefs_isEmpty, funDefs_isEmpty]
 
 end VerifiedCC.Target.OpenFast

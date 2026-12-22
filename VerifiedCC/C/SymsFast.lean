@@ -6,29 +6,36 @@ import VerifiedCCSpec.C.Program
 import Std.Data.HashSet
 
 /-!
-# The symbols of a link, computed once (untrusted)
+# The symbols of a link, computed with less repeated work (untrusted)
 
 The trusted `C.unitSyms`, `C.Linked.syms`, `C.Linked.blockOf`,
 `C.Linked.strBlock` and `C.Linked.resolve` (`VerifiedCCSpec/C/Program.lean`)
-are written for reading, not speed. `unitSyms` evaluates `usedSyms P`, a
-walk over every function body of the unit, once per global and once per
-function of the unit; `Linked.syms` ends in a quadratic `dedup`; and
-`blockOf` evaluates `syms` twice. The functions here compute the same
-values, with `usedSyms P` computed once per unit into a hash set and a
-hash-set `dedup`, and the `@[csimp]` lemmas prove each equal to its spec
-definition, so the compiled code of every module that imports this one
-runs them. A `@[csimp]` lemma changes only the code compiled where it is
-in scope, so `blockOf`, `strBlock` and `resolve` are compiled again here
-(their compiled spec bodies call the spec's `syms`). The driver's
-linking checks (`Driver/CLinkCheck.lean`) import this module; nothing
-here is trusted and no statement mentions these functions.
+are written for reading, not speed. `unitSyms` evaluates `usedSyms P` (a
+walk over every function body and every initialiser of the unit) once for
+each declaration-status global and each function without a body, and
+`Linked.syms` ends in a quadratic `dedup`. The functions here compute the
+same values: `unitSymsFast` computes `usedSyms P` at most once per unit,
+into a hash set, only when some declaration needs it, and `symsFast` uses
+a hash-set `dedup` (expected linear time, for an ordinary spread of hash
+values; a local copy of `LinkWithFast`'s). The `@[csimp]` lemmas prove
+each equal to its spec definition.
+
+A `@[csimp]` lemma replaces only the references in code compiled where it
+is in scope; code compiled earlier, such as the spec's own compiled
+`blockOf`, `strBlock` and `resolve`, keeps calling the spec's `syms`. So
+these three are compiled again here (`blockOfFast`, `strBlockFast`,
+`resolveFast`, each the spec's text), and their references to `syms` are
+`symsFast`'s. `Driver/CLinkCheck.lean`, which calls `Linked.syms` and
+`Linked.resolve`, imports this module. Nothing here is trusted; the
+correctness statements and the checked objects mention only the spec's
+constants (the replacement equalities here mention both).
 -/
 
 namespace VerifiedCC.C.SymsFast
 
 open LeanCFrontend.Ast
 
-/-! ## Hash sets of a list, and a linear `eraseDups` -/
+/-! ## Hash sets of a list, and a hash-set `eraseDups` -/
 
 section Generic
 
@@ -67,7 +74,7 @@ theorem dedupLoop_eq : ∀ (l : List α) (seen : Std.HashSet α) (acc : List α)
     · simp only [ite_true]
       exact dedupLoop_eq as seen acc h
 
-/-- `List.eraseDups` in linear time (`dedup_eq`). -/
+/-- `List.eraseDups` with a hash set, in expected linear time (`dedup_eq`). -/
 def dedup (l : List α) : List α := dedupLoop ∅ [] l
 
 theorem dedup_eq (l : List α) : dedup l = l.eraseDups :=
@@ -80,17 +87,26 @@ instance : Hashable C.Sym := ⟨fun s => mixHash (hash s.unit) (hash s.name)⟩
 
 /-! ## `C.unitSyms`, `C.Linked.syms` and the blocks of symbols -/
 
-/-- `C.unitSyms`, with the unit's used symbols computed once. -/
+/-- The set of `usedSyms P`, computed when first needed. -/
+def usedSet (P : LeanCFrontend.Ast.Program) : Thunk (Std.HashSet String) :=
+  Thunk.mk fun _ => setOf (C.usedSyms P)
+
+theorem usedSet_contains (P : LeanCFrontend.Ast.Program) (s : String) :
+    (usedSet P).get.contains s = (C.usedSyms P).contains s := by
+  simp [usedSet, Thunk.get, setOf_contains]
+
+/-- `C.unitSyms`, with the unit's used symbols computed at most once
+(`usedSet`). -/
 def unitSymsFast (u : Nat) (P : LeanCFrontend.Ast.Program) : List C.Sym :=
-  let used := setOf (C.usedSyms P)
-  (P.globals.toList.filter fun g => g.status != .declaration || used.contains g.symbol).map
+  let used := usedSet P
+  (P.globals.toList.filter fun g => g.status != .declaration || used.get.contains g.symbol).map
       (fun g => C.symOf u g.symbol g.linkage) ++
-    (P.functions.toList.filter fun f => f.body.isSome || used.contains f.symbol).map
+    (P.functions.toList.filter fun f => f.body.isSome || used.get.contains f.symbol).map
       (fun f => C.symOf u f.symbol f.linkage)
 
 @[csimp] theorem unitSyms_eq_fast : @C.unitSyms = @unitSymsFast := by
   funext u P
-  simp only [C.unitSyms, unitSymsFast, setOf_contains]
+  simp only [C.unitSyms, unitSymsFast, usedSet_contains]
 
 /-- The spec's `dedup` is `List.eraseDups`. -/
 theorem foldl_dedup_eq {α : Type} [DecidableEq α] : ∀ (l acc : List α),
@@ -116,7 +132,8 @@ theorem foldl_dedup_eq {α : Type} [DecidableEq α] : ∀ (l acc : List α),
 theorem C_dedup_eq {α : Type} [DecidableEq α] (l : List α) : C.dedup l = l.eraseDups := by
   simp only [C.dedup, foldl_dedup_eq l [], List.reverse_nil, List.eraseDups, List.eraseDupsBy]
 
-/-- `C.Linked.syms`, with the linear `dedup` of `LinkWithFast`. -/
+/-- `C.Linked.syms`, with the hash-set `dedup` (and `unitSymsFast`, by the
+lemma above). -/
 def symsFast (L : C.Linked) : List C.Sym :=
   dedup (L.units.zipIdx.flatMap fun (P, u) => C.unitSyms u P)
 
@@ -124,8 +141,7 @@ def symsFast (L : C.Linked) : List C.Sym :=
   funext L
   simp only [C.Linked.syms, symsFast, C_dedup_eq, dedup_eq]
 
-/-- `C.Linked.blockOf`, with the link's symbols computed once (and by
-`symsFast`). -/
+/-- `C.Linked.blockOf`, compiled here, so that its `syms` is `symsFast`. -/
 def blockOfFast (L : C.Linked) (s : C.Sym) : Option C.BlockId :=
   let syms := L.syms
   if s ∈ syms then some (syms.idxOf s) else none
