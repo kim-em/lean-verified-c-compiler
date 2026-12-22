@@ -81,7 +81,7 @@ theorem int_end_to_amb (a : Act) :
 
 theorem aligned {b a : Nat} {t : QualType} (hb : m3.blocks b = some (oBlk a t)) (ha : a % 4 = 0) :
     m3.Aligned (.blk b 0 .whole) 4 := fun pl hc => by
-  simp only [Mem.locOf, SemTestsVolatile.placed hb rfl hc.1]; simpa using ha
+  simp only [Mem.locOf, Ptr.loc, SemTestsVolatile.placed hb rfl hc.1]; simpa using ha
 
 /-- With no recorded pick and both blocks alive, the access through the
 ambiguous pointer resolves to the upper block, at its start, and only
@@ -91,7 +91,7 @@ theorem resolve_up {b₁ b₂ : BlockId} {t : QualType} {a : Nat} (hn : m3.norm 
     m3.Resolve (m3.norm (.amb b₁ b₂ 0 .whole)) 4 4 b₂ 0 ∧
       ∀ b off, m3.Resolve (m3.norm (.amb b₁ b₂ 0 .whole)) 4 4 b off → b = b₂ ∧ off = 0 := by
   rw [hn]
-  exact ⟨.amb hb rfl rfl .whole (by simp [oBlk]) (aligned hb ha), fun b off h => by cases h; exact ⟨rfl, rfl⟩⟩
+  exact ⟨.amb hb rfl rfl (by simp [oBlk]) (aligned hb ha), fun b off h => by cases h; exact ⟨rfl, rfl⟩⟩
 
 theorem resolve_v : m3.Resolve (m3.norm (.amb 1 2 0 .whole)) 4 4 2 0 ∧
     ∀ b off, m3.Resolve (m3.norm (.amb 1 2 0 .whole)) 4 4 b off → b = 2 ∧ off = 0 :=

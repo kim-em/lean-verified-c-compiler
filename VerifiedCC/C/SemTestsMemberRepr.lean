@@ -174,7 +174,7 @@ theorem backcast_assign_pending_wide_ok : ∃ m', Red X (.op (.assign backcastC 
     [.loc (.blk 0 0 .whole) [], .val (.int 5) [wI]]) unionObj
     (.val (.int 5) [wI, ⟨true, 0, 0, 1, false, false, rC, .plain⟩]) m' :=
   ⟨_, .assign (c := .int 1 true) (al := 1) rfl rfl (SemTestsCharMember.noConflict_nil_left _)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
 
 /-- `((union u *)&g.i)->c += (g.i = 2, 1)` (`Red.compound`): the
@@ -185,7 +185,7 @@ theorem backcast_compound_pending_wide_ok : ∃ m', Red X (.op (.compoundAssign 
   ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObj) (m₂ := unionObj) (m₃ := unionObj)
     rfl rfl ⟨SemTestsCharMember.noConflict_nil_left _, by rw [backcast_member_repr]; unfold Conflict Touch.Same; decide⟩ (.ofLoad union_pun_low_byte (by simp))
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
 
 /-- `++((union u *)&g.i)->c` (`Red.incDec`). -/
@@ -194,7 +194,7 @@ theorem backcast_incdec_pending_wide_ok : ∃ m', Red X (.op (.incDec true true 
     (.val (.int 5) [wI, ⟨false, 0, 0, 1, false, false, rC, .plain⟩, ⟨true, 0, 0, 1, false, false, rC, .plain⟩]) m' :=
   ⟨_, .incDec (c := .int 1 true) (al := 1) (kl := .char) (kc := .int) (r := 5) rfl rfl rfl rfl rfl
     (.ofLoad union_pun_low_byte (by simp))
-    (by decide) (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
 
 /-- `((union u *)&g.i)->c += (g.i = 2, 1.5)` (`Red.fcompound`): computed
@@ -209,7 +209,7 @@ theorem backcast_fcompound_pending_wide_ok : ∃ m', Red X (.op (.compoundAssign
     (.ofLoad union_pun_low_byte (by simp))
     (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
-    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
 
 /-! The volatile rules (`VolStep.load`, `VolStep.store`, `VolRMW.compound`,
@@ -233,7 +233,7 @@ theorem vback_repr : MemberRepr vMemU 0 4 vbackC = false := by decide +kernel
 theorem vback_load_pending_wide_ok : ∃ ev m', VolStep SemTestsVolatile.L (.op (.conv .lvalue vbackC false false []) charTy
     [.loc (.blk 0 4 .whole) [wI4]]) vMemU ev (.val (.int 7) [wI4, ⟨false, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
   ⟨_, _, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
     (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)⟩
 
@@ -249,7 +249,7 @@ theorem vback_store_pending_wide_ok : ∃ ev m', VolStep SemTestsVolatile.L
           subst hf hg; obtain ⟨x, hx, y, hy, -⟩ := hc; simp at hx hy
         | 0, 0 | 1, 1 => exact absurd rfl hij
         | _ + 2, _ | _, _ + 2 => simp at hf hg)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (.known rfl rfl rfl) (.int rfl)⟩
 
 theorem vback_compound_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
@@ -258,11 +258,11 @@ theorem vback_compound_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.t
     (.val (.int 8) [wI4, ⟨false, 0, 4, 1, false, false, rV, .plain⟩, ⟨true, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
   ⟨_, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (s := true) (w := 32) rfl rfl
     ⟨SemTestsCharMember.noConflict_nil_left _, by rw [vback_repr]; unfold Conflict Touch.Same; decide⟩
-    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
     (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (.int rfl)⟩
 
 theorem vback_incdec_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
@@ -270,10 +270,10 @@ theorem vback_incdec_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.tar
     (.val (.int 7) [wI4, ⟨false, 0, 4, 1, false, false, rV, .plain⟩, ⟨true, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
   ⟨_, _, .incDec (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (kl := .char) (kc := .int) (r := 8)
     rfl rfl rfl rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
     (SemTestsVolatile.reveal16 (off := 4)) (.int rfl) (by decide)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (.int rfl)⟩
 
 /-- The recorded flag is the cleared one. -/
@@ -817,7 +817,7 @@ theorem pun1034_repr : MemberRepr s1034Mem 0 0 pun1034 = true := by decide +kern
 
 theorem pun1034_load_byte :
     Mem.Load s1034Mem (.int 1 true) 1 (.blk 0 0 .whole) 0 0 s1034Mem (.int 7) := by
-  refine .mk (blk := s1034Blk) (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl ?_
+  refine .mk (blk := s1034Blk) (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl ?_
   have hb : Mem.getBytes s1034Blk 0 (Chunk.int 1 true).size = [.int 7] := by decide
   have hv : (Val.int 7) = .int (intOfBytes true [7]) := by decide
   rw [hb, hv]

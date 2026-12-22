@@ -108,9 +108,9 @@ def st1a : PendStore := ⟨0, 0, Mem.getBytes blk1 0 4, false⟩
 /-- `g.i++` from `0`, its store made (`Red.incDec`). -/
 theorem inc_step : Red X incR (uMem 0) (.val (.int 0) [rI, wI]) incMem :=
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
-    (.ofLoad (.mk (blk := uBlk 0) (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+    (.ofLoad (.mk (blk := uBlk 0) (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
       (decode_ints [0, 0, 0, 0] (by decide))) (by simp))
-    (by decide) (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
+    (by decide) (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
       rfl (by writable_bytes) rfl) (by simp [WriteClash])
 
 /-- **`g.i++`'s store, deferred** (`Red.defer`): the value 0, the
@@ -151,7 +151,7 @@ theorem order_postfix_old :
       Red X (loadB [rI, wI]) deferMem (.val (.int 0) [rI, wI, rB]) (deferMem.commit (.blk 0 0 .whole) true) ∧
       ∃ m', Red X (.pend st1 (.val (.int 0) [rI, wI, rB])) (deferMem.commit (.blk 0 0 .whole) true)
         (.val (.int 0) [rI, wI, rB]) m' :=
-  ⟨inc_defer, load_b0 0 _ rfl (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) (by decide)
+  ⟨inc_defer, load_b0 0 _ rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) (by decide)
       (by unfold WriteClash Touch.Same; decide),
     ⟨_, .pendFire rfl rfl⟩⟩
 
@@ -162,9 +162,9 @@ theorem order_postfix_new :
     (∃ m', Red X (.pend st1 (.val (.int 0) [rI, wI])) deferMem (.val (.int 0) [rI, wI]) m' ∧
       ∃ m'', Red X (loadB [rI, wI]) m' (.val (.int 1) [rI, wI, rB]) m'') ∧
     ∃ m'', Red X (loadB [rI, wI]) incMem (.val (.int 1) [rI, wI, rB]) m'' :=
-  ⟨⟨_, .pendFire rfl rfl, _, load_b0 1 _ rfl (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) (by decide)
+  ⟨⟨_, .pendFire rfl rfl, _, load_b0 1 _ rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) (by decide)
       (by unfold WriteClash Touch.Same; decide)⟩,
-    _, load_b0 1 _ rfl (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) (by decide)
+    _, load_b0 1 _ rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) (by decide)
       (by unfold WriteClash Touch.Same; decide)⟩
 
 /-- **The pending store is lifted to the load** (`Red.pendLift`): the
@@ -264,10 +264,10 @@ theorem order_assign_member_ub :
       Conflict (incA [wI, rB] 0) (readA 0) := by
   have hs : Red X asgR (uMem 0) (.val (.int 1) [wI]) incMem :=
     .assign (c := .int 4 true) (al := 4) rfl rfl (noConflict_nil_left _)
-      (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl)
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl)
       (by simp [WriteClash])
   exact ⟨.defer rfl (fun _ h => by cases h) hs rfl rfl rfl rfl rfl,
-    load_b0 0 _ rfl (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) (by decide)
+    load_b0 0 _ rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) (by decide)
       (by unfold WriteClash Touch.Same; decide),
     by unfold incA readA Conflict Touch.Same wI rB; decide⟩
 
@@ -299,15 +299,15 @@ theorem cN_held_inner :
       ((uMem 2).update 0 (Mem.setBytes (uBlk 2) 0 heldB)) (.val (.int 1) [wIs, rB, wB]) heldM :=
   .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) rfl rfl
     ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
-    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (decode_ints [0] (by decide))) (by simp))
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (decode_ints [0] (by decide))) (by simp))
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)
 
 theorem cN_held_step :
     Red X (.op cN charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
       (.val (.int 1) [wIs, rB, wB]) heldM :=
-  .compoundHeld rfl rfl (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl cN_held_inner
+  .compoundHeld rfl rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl cN_held_inner
 
 /-- **`g.c += (g.i = 2, 1)` gives 1**: before its right operand is
 evaluated, the compound reads `g.c` (0) and holds the byte
@@ -533,7 +533,7 @@ undefined before any of its events. -/
 theorem early_read_vol_ub : RedUB X (.op cNq charTy [.loc (.blk 0 0 .whole) [], .src rhsE]) volU :=
   .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with ty := vguTy }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
-    (.mk (.blk rfl rfl .whole rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl
     (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
@@ -583,9 +583,9 @@ theorem early_read_vol_expose_not_ub :
     cases ha
     have h0 := SemTestsAsm.revealMore_keep hrm (b := 0) (blk := vfragBlk) rfl rfl
     have h1 := SemTestsAsm.revealMore_keep hrm (b := 1) (blk := vtgtBlk) rfl rfl
-    exact hnl ⟨0, 0, _, _, .mk (.blk h0 rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) h0
+    exact hnl ⟨0, 0, _, _, .mk (.blk h0 rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) h0
       (.int (.fragLive ⟨_, h1, rfl⟩
-        (.blk h1 (by decide) .whole (.mk (.known h1 rfl rfl) h1)) .nil) rfl)⟩
+        (.blk h1 (by decide) (.mk (.known h1 rfl rfl) h1)) .nil) rfl)⟩
   case earlyVolObj =>
     have hl : compoundLhs cNq = some _ := ‹_›
     simp only [compoundLhs, cNq, Option.some.injEq] at hl; subst hl
@@ -613,7 +613,7 @@ theorem early_read_vol_pick_ub :
     RedUB X (.op cNq charTy [.loc (.blk 0 0 .whole) [], .src rhsE]) vcMem :=
   .earlyVolObj (c := .int 1 true) (al := 1) (blk := vcBlk) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
-    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl
     (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
@@ -648,7 +648,7 @@ theorem early_read_vol_indet_ptr_not_ub :
     simp only [compoundLhs, cNp, Option.some.injEq] at hl; subst hl
     cases ha
     have h0 := SemTestsAsm.revealMore_keep hrm (b := 0) (blk := vuBlk) rfl rfl
-    exact hnl ⟨0, 0, _, _, .mk (.blk h0 rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 h0 (by decide) (by decide))) h0
+    exact hnl ⟨0, 0, _, _, .mk (.blk h0 rfl rfl (by decide) (aligned_of _ _ _ 0 8 h0 (by decide) (by decide))) h0
       (.ptrIndet rfl (revealFrags_undef _ 8) rfl)⟩
   case earlyVolObj =>
     have hl : compoundLhs cNp = some _ := ‹_›
@@ -695,7 +695,7 @@ theorem early_read_vol_after_arm_ub :
     RedUB X (.op cNq charTy [.loc (.blk 0 0 .whole) [], .src (rv (.intConst 1) intTy)]) volU :=
   .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with ty := vguTy }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
-    (.mk (.blk rfl rfl .whole rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl
     (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
@@ -730,7 +730,7 @@ theorem early_read_order_ub :
           simp [Mem.intBytes, Mem.intByte] at hi
           subst hi; exact absurd hv (by decide)
         | indet _ _ _ hi => simp [Mem.intBytes, Mem.intByte] at hi
-  · refine .mk (blk := uBlk 1) (.blk rfl rfl .whole rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl ?_
+  · refine .mk (blk := uBlk 1) (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl ?_
     rw [show Mem.getBytes (uBlk 1) 0 Chunk.bool.size = [.int 1] from rfl]
     exact .bool (v := 1) (.other (fun _ _ h => nomatch h) .nil) rfl (by decide)
 
@@ -859,12 +859,12 @@ theorem enter_add (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (xb
   have h₁ := small_alloc (mXA xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
   have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0 .whole) (.int (convInt T .int 40)) 5 0
       (m1X xb) :=
-    .mk (.blk rfl rfl .whole rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
+    .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc (m1X xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
     (by decide)
   have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0 .whole) (.int (convInt T .int 2)) 6 0
       (m2X xb) :=
-    .mk (.blk rfl rfl .whole rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
+    .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, m2X xb, _, .call (plus_call_no_conflict k₀ hk₀) (.internal (p := .blk 2 0 .whole) (b := 2) (u := 1) (sym := "add")
     (fty := addTyI) (ty := intTy)
     (fn := SemTests.ex (.var (.global "add"))) (args := #[SemTests.ex (.intConst 40), SemTests.ex (.intConst 2)])
@@ -891,12 +891,12 @@ theorem enter_add_pend (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame
   have h₁ := small_alloc (mXA xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
   have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0 .whole) (.int (convInt T .int 40)) 5 0
       (m1X xb) :=
-    .mk (.blk rfl rfl .whole rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
+    .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc (m1X xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
     (by decide)
   have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0 .whole) (.int (convInt T .int 2)) 6 0
       (m2X xb) :=
-    .mk (.blk rfl rfl .whole rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
+    .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, m2X xb, _, .call (fun ⟨_, _, _, _, _, hp, hc⟩ => by
       cases hp with | pend hp => exact plus_call_no_conflict k₀ hk₀ ⟨_, _, _, _, _, hp, hc⟩) (.internal (p := .blk 2 0 .whole) (b := 2) (u := 1) (sym := "add")
     (fty := addTyI) (ty := intTy)
@@ -1119,7 +1119,7 @@ in whose placements at `0x7ffffffc` the sum is out of `int`'s range
 theorem held_placement_ub :
     RedUB SemTests.ctxA (.op SemTestsR2.compNode intTy
       [.loc (.blk 0 0 .whole) [], .val (.int 4) [], .val (.agg (Mem.getBytes SemTestsR3.fragBlk 0 4)) []]) heldMem :=
-  .held rfl rfl (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+  .held rfl rfl (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
     (held_restore ▸ SemTestsR3.compound_placement_ub)
 
 /-! ### A builtin that acts as a callee: `i++ + __builtin_add_overflow(5, 0, &i)` -/
@@ -1137,7 +1137,7 @@ theorem ovf5_step (blk : Block) (hs : blk.size = 8) (ha : blk.align = 4) (hl : b
   unfold SemTestsOverflow.ovfR
   exact .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
     (SemTestsOverflow.noConflict_first _)
-    (.mk (.blk rfl (by simp [hl]) .whole (by simp [Block.isObject, hk]) (by rw [hs]; decide)
+    (.mk (.blk rfl (by simp [hl]) (by simp [Block.isObject, hk]) (by rw [hs]; decide)
       (aligned_of _ _ blk 0 4 rfl (by rw [ha]; exact Nat.dvd_refl 4) (Nat.dvd_zero 4)))
       rfl (Block.writableBytes_of_constFree (by simp [Block.isWritable, hk]) hc _ _) rfl)
 
