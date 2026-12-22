@@ -1161,12 +1161,14 @@ several PRs).
    objects define only as objects (`STT_OBJECT` or common). On the pinned
    build it is `__aligned_alloc_replaced`, `__default_stacksize`,
    `__environ`, `__hwcap`, `__libc`, `__libc_version`,
-   `__malloc_replaced`, `__sysinfo`; `__libc_version` is `const` and only
-   read, and the environment's writes stay subject to the const rule
-   (C17 6.7.3p6). In the joint theorem's admitted runs (the startup
+   `__malloc_replaced`, `__sysinfo`. Not every candidate is written in
+   every run: `__environ` is (the store in `__dls3`), `__malloc_replaced`
+   only when lookup finds a replacement `malloc`, and `__libc_version` is
+   `const` and only read, so the environment's writes stay subject to the
+   const rule (C17 6.7.3p6). In the joint theorem's admitted runs (the startup
    scope only, no `dlopen`; run-time loading writes `__libc` after the
    handoff and is modelled separately, section 5.3) the environment may
-   write the listed objects before the handoff and not after (ruling of
+   write the listed candidates before the handoff and not after (ruling of
    2026-12-22 on ledger 195's T a, (b)). musl's bootstrap interleaves
    those writes with its calls into checked code: the loader's `calloc`
    is the hidden `__libc_calloc` (`src/malloc/libc_calloc.c`, a second
