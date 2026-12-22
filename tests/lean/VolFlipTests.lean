@@ -133,6 +133,7 @@ theorem vol_ptr_types_refused : True := by
       ["slice.type", "slice.type"]
     expectEq (verdict "volatile int a[2]; volatile int *f(void) { return a; }").1 ["slice.type"]
     expectEq (verdict "volatile int *p; int f(void) { return *p; }").1 ["slice.type", "slice.type"]
+    expectEq (verdict "volatile int *volatile q; int f(void) { return *q; }").1.head? (some "slice.volatile")
   trivial
 
 /-- A conversion to a pointer to a volatile object, of an ordinary
