@@ -276,12 +276,14 @@ component the entry is (rows whose files have one real path count once:
 GNU ld repeats a library it loads twice, and can spell one file two
 ways), and the entry can be no archive member: it is not of the form
 `A(M)` (a regular archive's member, nested ones included), its own path
-is no x86-64 relocatable object (a thin archive's member is spelled by
-its path), and it reads as no member of a loaded archive.
+is no x86-64 relocatable object when the map loads a thin archive (whose
+members are spelled by their paths), and it reads as no member of a
+loaded archive.
 Anything else is refused (`commonInputUnknown`). So is a library whose
 `DT_SONAME` is not the file name of any `LOAD` row's shared object,
-with no shared object of that name in the link's directory: `-lz` alone
-gives the row `LOAD …/libz.so` and the entry `libz.so.1`.
+with no shared object of that name in the link's directory: `-lz` alone,
+in a link that keeps zlib for a reference, gives the row
+`LOAD …/libz.so` and the entry `libz.so.1`.
 
 `LOAD` rows naming a shared object (`ET_DYN`) are recorded in `loads`,
 for diagnostics only: GNU ld opens files it does not select (a saved

@@ -595,7 +595,8 @@ text of GNU ld's map, the directory the link ran in (`linkDir`, section
   by a row whose last path component it is (`asNeededFile`), and it can
   be no archive member: it is not of the form `A(M)` (a regular
   archive's member, nested ones included), its own path is no x86-64
-  relocatable object (a thin archive's member is spelled by its path), and it reads
+  relocatable object when the map loads a thin archive (whose members
+  are spelled by their paths), and it reads
   as no member of a loaded archive (`memberCandidates`); anything else
   is an error;
 * the map's rows, symbol rows, assignments and common table
@@ -651,8 +652,8 @@ def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.Fil
         return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object ({why})")
       if s.endsWith ")" && s.contains '(' then
         return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object, and it is spelled as an archive member ({why})")
-      if isRel then
-        return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is a relocatable object, which a thin archive's member is ({why})")
+      if isRel && ars.any (·.2.1) then
+        return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is a relocatable object, which could be a member of a thin archive the map loads ({why})")
       match asNeededFile dyn.toList s with
       | [_] => pure ()
       | [] => return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name ({why})")
