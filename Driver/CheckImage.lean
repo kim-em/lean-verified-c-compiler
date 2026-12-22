@@ -541,7 +541,7 @@ def mayBeDynamicNonPie (b : ByteArray) : Bool :=
 /-- Does the image `b` bind the executable's references to the symbol `s`
 to a definition of its own, for a link outside the check's scope
 (`Driver/Main.lean`'s `-z lazy` guard)? Not if its dynamic symbol table
-holds `s` undefined (a shared library supplies it at load time: no input
+holds `s` undefined (a shared library may supply it at load time: no input
 the link kept defines it, even one whose unit note the image holds, as a
 partial link that dropped its code leaves), nor the name `--wrap=s`
 redirects an undefined reference to (`__wrap_s`), nor, for `__real_s`,

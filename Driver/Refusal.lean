@@ -45,12 +45,13 @@ inductive RefusalCode where
   whose compiles refused it already) (`Driver.FnAddr`;
   docs/design/CODE-MODELS.md §10). -/
   | fnAddrPic
-  /-- The address of a function the unit only declares, with external
-  linkage, in a non-PIE compile, or, in a dynamically linked non-PIE
-  executable, of a function no kept lean-cc C unit of the link defines,
-  at its checked link (not one outside the check's scope,
-  `Build.uncheckedReason`) or `--check-image` (`Driver.FnAddr`;
-  docs/design/CODE-MODELS.md §2). -/
+  /-- The address, in a dynamically linked non-PIE executable, of a
+  function a unit only declares, with external linkage, that no kept
+  lean-cc C unit of the link defines: at its checked link, at
+  `--check-image`, and at the driver's own `-z lazy` link outside the
+  check's scope (`Build.uncheckedReason`), which judges it from what it
+  can establish (`Driver.FnAddr`; docs/design/CODE-MODELS.md §2). No
+  compile refuses it. -/
   | fnAddrNoPie
   /-- GNU `__alignof__` of an expression that may designate a function
   declared `aligned` above 1, which the pinned frontend folds to 1 when it

@@ -1050,18 +1050,25 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
                     replayedProgs.modify (·.push (r, p))
                     return .unit (CUnit.unitOfObj d.path ob)
                   else return .failed d.path "it recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled"
+          -- The replays that failed, named in the non-PIE guard's refusal.
+          let failedReplays ← IO.mkRef (#[] : Array (String × String))
+          let replay' (r : String) : IO CheckImage.UncheckedReplay := do
+            let res ← replay r
+            if let .failed u e := res then failedReplays.modify (·.push (u, e))
+            return res
           let here' := here.map fun u => CUnit.unitOfObj u.path u.obj
-          if let some e ← CheckImage.uncheckedVerdict out why here' recs.toList replay then refuse e
+          if let some e ← CheckImage.uncheckedVerdict out why here' recs.toList replay' then refuse e
           -- A dynamically linked non-PIE executable outside the check's
-          -- scope (`-z lazy`; a `-static` one has no shared library) still
+          -- scope (`-z lazy`; an image with no dynamic segment, a static one, is not judged) still
           -- gets the non-PIE guard (`FnAddr.linkNoPieRefusal`). Its address
           -- sites are those of the units compiled here and of every
           -- recorded unit replayed (the pre-scan's occurrences the link
           -- included, by its map, or, where no map that can be read settles
           -- an occurrence, every one possibly included). Its definitions are those of the units
           -- known to be in the image: the units compiled here, the
-          -- replayed units of an object named on the command line (which
-          -- the link always includes), and those whose note the output
+          -- replayed units of an object named on the command line, or of
+          -- assembly the link assembles (which the link always includes),
+          -- and those whose note the output
           -- holds (`outRecs`). So a unit the link may not have taken never
           -- supplies a definition, and a dropped note never hides an
           -- address. A definition counts only if the image binds the name
@@ -1080,7 +1087,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               (replayed.filter fun (r, _) => outRecs.contains r || direct.contains r).map (·.2)
             let img ← IO.FS.readBinFile path
             if CheckImage.mayBeDynamicNonPie img then
-              if let some e := FnAddr.linkNoPieRefusal addrs defs (CheckImage.dynBound img) then refuse e
+              let (how, remedy) := FnAddr.lazyNoPieWords (← failedReplays.get).toList
+              if let some e := FnAddr.linkNoPieRefusal addrs defs (CheckImage.dynBound img) how remedy then refuse e
           IO.eprintln (uncheckedNote out why)
           return
         -- Every input the link included (its map) keeps its records in the

@@ -1705,8 +1705,8 @@ external linkage (`FnAddr.linkNoPieRefusal`; another compiler's object
 does not count, nor does an inline definition alone), whatever the
 units' code model. Neither a `-fno-pie` nor a `-fPIE` compile refuses
 it (the PIC refusal above is another): for the same elaborated unit a
-`-fno-pie` compile emits the code a `-fPIE` one does, and cannot know what its link defines. A
-`-static` link has no shared library.
+`-fno-pie` compile emits the code a `-fPIE` one does, and cannot know what its link defines. An
+image with no dynamic segment (a static link) is not judged.
 
 `Typed`'s `isPtr` and `qIsPtr` are object and `void` pointers only (C17 6.3.2.3p1); `isFnPtrE` and
 `qIsFnPtr` are the function-pointer predicates. The semantics is

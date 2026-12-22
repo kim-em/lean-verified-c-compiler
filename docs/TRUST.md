@@ -4167,9 +4167,11 @@ symbol table does not hold the name, or the name `--wrap` sends the
 reference to, undefined (a source or a note alone does not show this: a
 partial link can keep a unit's note and drop its code). So the guard is
 conservative: where no readable map settles an occurrence (or a linker
-script dropped a note), or the image's dynamic symbol table cannot be
-read, it may refuse a link that would otherwise pass. A `-static` link has no
-shared library. Not covered: a lean-cc object, compiled `-fPIE` or
+script dropped a note), where the only unit defining the function is a
+recorded one whose replay fails, or where the image's dynamic symbol
+table cannot be read, it may refuse a link that would otherwise pass;
+its refusal says so. An image with neither a program interpreter nor a
+dynamic segment (a static link) is not judged. Not covered: a lean-cc object, compiled `-fPIE` or
 `-fno-pie`, that another driver links `-no-pie`, with no `--check-image`
 of the result; and, in the driver's `-z lazy` link, a recorded unit
 whose replay fails, which is not scanned.

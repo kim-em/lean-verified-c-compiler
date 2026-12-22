@@ -322,8 +322,8 @@ preemptible GOT lookup could select different definitions, where the
 source's one external binding of the name (C17 6.2.2p2, 6.9p5) denotes
 one function, and two pointers to it compare equal (6.5.9p6).
 
-**Refused: the address of a shared library's function in a non-PIE
-link** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-nopie]`;
+**Refused: in a non-PIE link, the address of a function no lean-cc unit
+of the link defines (a shared library's, or another compiler's object's)** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-nopie]`;
 docs/design/CODE-MODELS.md §2; the fix is #859). A non-PIE link
 resolves our PC-relative reference in a body to a PLT stub of the
 executable's, and a PLT stub is not the function's canonical address
@@ -350,7 +350,9 @@ where the image binds the name in the executable (its dynamic symbol
 table does not hold the name, or its `--wrap` name, undefined: a
 partial link can keep a unit's note and drop its code), so that where
 no readable map settles an occurrence it may refuse a link that would
-pass (a `-static` link has no shared library). The address of a function a lean-cc unit of the
+pass, or where the only unit defining the function is a recorded one
+whose replay fails (an image with no dynamic segment, a static link, is
+not judged). The address of a function a lean-cc unit of the
 link defines with external linkage, and a direct call, are accepted
 under `-fno-pie` and `-fPIE` alike: neither compile refuses it (a PIC
 compile still does, above), since a `-fno-pie` compile emits, for the same elaborated unit, the code a

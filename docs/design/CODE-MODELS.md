@@ -138,8 +138,9 @@ take such addresses, and four cases arise:
   the image does not define), which the driver passes on as
   the link's failure: the compile cannot tell a shared library's
   function from one another unit of the executable defines;
-* a non-PIE build is refused by the driver (`Driver.FnAddr`,
-  `[driver.fn-addr-nopie]`). A `-no-pie` link resolves our PC-relative
+* a dynamically linked non-PIE link is refused by the driver, for the
+  address of a function no lean-cc unit of the link defines
+  (`Driver.FnAddr`, `[driver.fn-addr-nopie]`). A `-no-pie` link resolves our PC-relative
   reference to a PLT stub of the executable's, and a PLT stub is not the
   function's canonical address unless `ld` made it so (a nonzero
   `st_value` for the function in the executable's `.dynsym`). Measured
@@ -161,8 +162,10 @@ take such addresses, and four cases arise:
   the recorded units it replays, a definition counting only from a unit
   known to be in the image, and only where the image binds the name in
   the executable (its dynamic symbol table does not hold the name, or
-  its `--wrap` name, undefined; `CheckImage.dynBound`) (a `-static` link
-  has no shared library). The refusal is the link's,
+  its `--wrap` name, undefined; `CheckImage.dynBound`), so it may refuse
+  a link that would pass, as where the only defining unit is a recorded
+  one whose replay fails (an image with no dynamic segment, a static
+  link, is not judged). The refusal is the link's,
   under `-fno-pie` and `-fPIE` alike: for the same elaborated unit a
   `-fno-pie` compile emits the code a `-fPIE` one does (section 1) and cannot know what its link
   defines, so neither compile refuses it (a PIC compile's refusal,

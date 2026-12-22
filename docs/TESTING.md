@@ -508,7 +508,8 @@ them, `sizeof`, integer suffixes).
    the non-PIE link guard refuses (exit 1, no crash, its last diagnostic
    record the `[driver.fn-addr-nopie]` refusal of the address of a
    function no lean-cc unit of the link defines with external linkage,
-   and no file at its output path, `difftest.deliver_refusal`): a
+   by `difftest.deliver_refusal`, and no file at its output path, by
+   `classify`): a
    refusal on purpose, which leaves no delivered program and is no
    failure. It is kept in the seed's result as `cut_deliver_refused`
    (with its status and code; a corpus result's export, *Corpora*, keeps
