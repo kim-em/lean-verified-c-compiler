@@ -68,7 +68,7 @@ DEMOS = {
         ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
         ("cursor", "d72-sequencing"), ("popcount", "pic"),
         ("pascal", "vla"), ("tlscount", "tls"), ("refcount", "atomics"),
-        ("barrier", "asm"), ("gauss", "complex"), ("fact128", "unsupported"),
+        ("barrier", "asm"), ("gauss", "complex"), ("constcommon", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
         ("defaults", "frontend"), ("packet", "flexible-init"))},
 }
@@ -97,7 +97,7 @@ DEMOS = {
 # trailing arguments, varargs-defs PR 1a, which took trace.c's construct
 # over from the library-unit demo, vsum.c the demo now; tentative:
 # tentative definitions shared across units, -fcommon, Q7 PR 5, which
-# retired common).
+# accepts the option; constcommon took the common demo's role over).
 # Former demos that are library units (compiled with -c, neither linked
 # nor run): trace.c, varargs-defs' demo before PR 1a admitted its
 # variadic definition.
@@ -5274,11 +5274,21 @@ try:
           and p46["diagnostics"][0]["message"].startswith("'-fcommon' is not supported: ")
           and gen.classify("driver.option", p46["diagnostics"][0]["message"], ru46_) == "unsupported"
           and gen.classify("driver.option", "'-fwrapv' is not supported: x", ru46_) == "unsupported")
-    # The `common` unblocker is gone, and no rule maps to it (the loader
-    # refuses a rule naming an unknown unblocker): its former demo,
-    # tentative, is among the programs lean-cc compiles (LEAN_OK).
-    check("unblockers: no `common` unblocker and no rule for it; its former demo `tentative` is in LEAN_OK",
-          "common" not in ub46_ and all(r_["unblocker"] != "common" for r_ in ru46_)
+    # Since Q7 PR 5 the `common` unblocker is the refusal of a const common
+    # definition alone: no driver.option rule maps to it (-fcommon is
+    # accepted), its one rule is the code slice.const-common, its demo is
+    # constcommon, and tentative, its former demo, is among the programs
+    # lean-cc compiles (LEAN_OK).
+    def codes_(r_):
+        return r_["code"] if isinstance(r_["code"], list) else [r_["code"]]
+    common_rules_ = [r_ for r_ in ru46_ if r_["unblocker"] == "common"]
+    check("unblockers: `common` is the const common definition alone: no driver.option rule maps to it, "
+          "slice.const-common is its one rule's one code, constcommon is its demo and tentative is in LEAN_OK",
+          "common" in ub46_
+          and not any("driver.option" in codes_(r_) for r_ in common_rules_)
+          and [codes_(r_) for r_ in common_rules_] == [["slice.const-common"]]
+          and gen.classify("slice.const-common", "the global 'k' is a common definition", ru46_) == "common"
+          and DEMOS.get("constcommon") == ("constcommon.c", "common")
           and "tentative" in LEAN_OK and "tentative" not in DEMOS)
     # A real failure before the terminal option refusal wins: the unit is
     # an error, not refused (the refusal does not hide a panic); and the
@@ -7711,7 +7721,7 @@ QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c",
               "net_main.c", "net_none.c", "nonintel.c", "pr_cmds.c", "pr_edict.c", "pr_exec.c", "r_aclip.c",
               "r_alias.c", "r_bsp.c", "r_draw.c", "r_edge.c", "r_efrag.c", "r_light.c", "r_main.c", "r_misc.c",
               "r_part.c", "r_sky.c", "r_sprite.c", "r_surf.c", "r_vars.c", "sbar.c", "screen.c", "snd_null.c",
-              "sv_main.c", "sv_move.c", "sv_phys.c", "sv_user.c", "sys_null.c", "vid_null.c", "view.c", "wad.c",
+              "sv_main.c", "sv_move.c", "sv_phys.c", "sv_user.c", "sys_null.c", "vid_null.c", "wad.c",
               "world.c", "zone.c", "net_vcr.c"]
 # Each row reads the record docs/TRACKER.md's table gives it.
 check("programs.toml: each package row uses the record docs/TRACKER.md gives it",
@@ -7735,7 +7745,8 @@ check("programs.toml: each package row has all its units, its own files, and lin
       # Quake's sin and cos and the shell's math functions: both link libm.
       and prow_["quake"].get("libs") == ["-lm"] and prow_["sqlite3-shell"].get("libs") == ["-lm"]
       and prow_["quake"]["repo_srcs"] == ["scripts/tracker/packages/quake/chase-unit.c",
-                                          "scripts/tracker/packages/quake/glue.c"]
+                                          "scripts/tracker/packages/quake/glue.c",
+                                          "scripts/tracker/packages/quake/view-unit.c"]
       and prow_["glibc-libm"]["repo_srcs"] == ["scripts/tracker/packages/glibc-libm/driver.c"]
       and prow_["glibc-libm"]["repo_incs"] == ["scripts/tracker/packages/glibc-libm/include"]
       and prow_["linux-lib"]["srcs"] == ["lib/sort.c", "lib/list_sort.c", "lib/crc32.c", "lib/zlib_inflate/inflate.c",

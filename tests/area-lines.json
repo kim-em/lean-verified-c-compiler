@@ -2997,7 +2997,7 @@
   ]
  },
  "tests/link-image/commons.sh": {
-  "digest": "c5f8c694c2b44666ec68b039472a1ae7dc4bf7f31aa1d8bfa2c9bb952d48c923",
+  "digest": "cf6ca9d65a31ebfb442317d714ea0fce15639a557af4f2ec0b28ca881f247c6c",
   "none": [
    "# (tests/lean/CommonEvidenceTool.lean: the driver's input collection, its",
    "# A dynamic import of x without COPY: a foreign `.quad x` word in a PIE,",

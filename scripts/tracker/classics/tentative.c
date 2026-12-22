@@ -6,8 +6,9 @@
  * docs/TRACKER.md).
  *
  * The former common demo: its only obstacle was the -fcommon option, which
- * lean-cc refused until Q7 PR 5 (docs/DRIVER.md); its tentative definitions
- * (C17 6.9.2) are the declarations -fcommon is for. It prints with putchar.
+ * lean-cc refused until Q7 PR 5 (docs/DRIVER.md; constcommon.c is the demo
+ * now); its tentative definitions (C17 6.9.2) are the declarations -fcommon
+ * is for. It prints with putchar.
  */
 #include <stdio.h>
 

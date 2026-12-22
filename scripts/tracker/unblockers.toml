@@ -307,6 +307,16 @@ issues = []
 # --- Outside the plan -------------------------------------------------------
 
 [[unblocker]]
+id = "common"
+title = "A common definition of a const type (-fcommon or the common attribute)"
+order = 89
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = []
+note = "lean-cc refuses a common definition of an object of const-qualified type (slice.const-common, a completeness limit, docs/COMPLETENESS.md): under -fcommon or __attribute__((common)), `const int k;` is a common symbol that the linker may merge with another unit's definition, and the model cannot place it read-only while that definition's startup block may be writable (VerifiedCC/Compile/Lower.lean, constCommonCheck). Tentative definitions of other types are accepted under -fcommon since Q7 PR 5 (docs/DRIVER.md)."
+
+[[unblocker]]
 id = "unsupported"
 title = "Not supported (long double, _BitInt, __int128, other targets)"
 order = 90
