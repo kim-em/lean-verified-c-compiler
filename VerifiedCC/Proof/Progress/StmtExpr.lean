@@ -330,16 +330,17 @@ variable {P : Program} {a : Act} {B : List String}
 
 /-- The statements of a good statement expression at statement position
 are good, in the same scope, and of the forms it may have. -/
-theorem GoodSAt.view {E₀ : Ast.Expr} {body : Array Stmt} (hg : GoodSAt fl P a B (.expr E₀))
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.view {E₀ : Ast.Expr} {body : Array Stmt} (hg : GoodSAt fl false P a B (.expr E₀))
     (hv : Stmt.voidStmtExpr? (.expr E₀) = some body) :
-    (∀ s ∈ body.toList, GoodSAt fl P a B s) ∧ seStmtListOk body.toList = true := by
+    (∀ s ∈ body.toList, GoodSAt fl false P a B s) ∧ seStmtListOk body.toList = true := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := hg
   rw [typed_stmt_expr_some hv, Bool.and_eq_true] at h₁
   rw [scS_expr_some hv] at h₂
   obtain ⟨hok, ht⟩ := h₁
   obtain ⟨ss⟩ := body
   simp only [seStmtsOk] at hok
-  have hb : GoodSAt fl P a B (.block #[] ⟨ss⟩) := by
+  have hb : GoodSAt fl false P a B (.block #[] ⟨ss⟩) := by
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · simpa [Typed.stmt] using ht
     · simpa [scS] using h₂

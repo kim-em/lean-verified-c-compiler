@@ -59,6 +59,7 @@ theorem isPtrTy_of_cslice {vo : Bool} {qs w} {t : CType} {σ : Slice.Ty}
   case int k => cases vo <;> simp only [Slice.CType.slice?, Slice.CType.sliceV?] at h <;> split at h <;> cases h <;> rfl
   all_goals cases vo <;> simp [Slice.CType.slice?, Slice.CType.sliceV?] at h
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem isPtrTy_of_slice {vo : Bool} {q : QualType} {σ : Slice.Ty}
     (h : (match vo with | false => Slice.QualType.slice? q | true => Slice.QualType.sliceV? q) = some σ) :
     isPtrTy q = tyIsPtr σ := by
@@ -73,6 +74,7 @@ theorem isPtrTy_of_isPtr {vo : Bool} {e : Ast.Expr} (h : Typed.isPtr e vo = true
   · next τ hτ => rw [isPtrTy_of_slice hτ]; rfl
   · cases h
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem isPtrTy_of_isFnPtrE {e : Ast.Expr} (h : Typed.isFnPtrE e = true) : isPtrTy e.ty = true := by
   simp only [Typed.isFnPtrE, Option.any_eq_true] at h
   obtain ⟨σ, hσ, hf⟩ := h
@@ -109,8 +111,9 @@ theorem qIsBool_not_ptr {vo : Bool} {q : QualType} (h : Typed.qIsBool q vo = tru
   exact (isPtrTy_of_slice h).trans rfl
 
 /-- A typed `toBool` conversion is of `_Bool`, so of no pointer type. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem srcT_toBool {fl : Bool} {Y : Typed.Ctx} {e cst fe rp ty c l}
-    (h : SrcTAt Y fl (.mk (.conv .toBool e cst fe rp) ty c l)) : isPtrTy ty = false := by
+    (h : SrcTAt Y fl false (.mk (.conv .toBool e cst fe rp) ty c l)) : isPtrTy ty = false := by
   rcases h with h | h | h | h
   · apply qIsBool_not_ptr
     cases fl
@@ -123,13 +126,15 @@ theorem srcT_toBool {fl : Bool} {Y : Typed.Ctx} {e cst fe rp ty c l}
   · simp [Typed.callee] at h
   · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
 
-theorem srcT_kid {fl : Bool} {Y : Typed.Ctx} {n ty c l e} (h : SrcTAt Y fl (.mk n ty c l))
-    (hk : C.kidsOf n = some [e]) : SrcTAt Y fl e :=
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem srcT_kid {fl : Bool} {Y : Typed.Ctx} {n ty c l e} (h : SrcTAt Y fl false (.mk n ty c l))
+    (hk : C.kidsOf n = some [e]) : SrcTAt Y fl false e :=
   srcT_kids h hk e (List.mem_singleton_self _)
 
 mutual
 /-- **`ChainL` of a typed lvalue.** -/
-theorem chainL_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (e : Ast.Expr), SrcTAt Y fl e → ChainL e
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem chainL_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (e : Ast.Expr), SrcTAt Y fl false e → ChainL e
   | ⟨n, _, _, _⟩, h => by
     cases n
     case member e _ _ => simp only [ChainL]; exact chainL_of_srcT e (srcT_kid h rfl)
@@ -137,7 +142,8 @@ theorem chainL_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (e : Ast.Expr), SrcTAt 
     all_goals simp [ChainL]
 
 /-- **`ChainP` of a typed pointer expression.** -/
-theorem chainP_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt Y fl p → ChainP p
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem chainP_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt Y fl false p → ChainP p
   | ⟨n, ty, _, _⟩, h => by
     cases n
     case conv k a _ _ _ =>
@@ -158,7 +164,8 @@ theorem chainP_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt 
 end
 
 /-- **`PtrAt` of a typed pointer expression.** -/
-theorem ptrAt_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt Y fl p → PtrAt p
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem ptrAt_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt Y fl false p → PtrAt p
   | ⟨n, ty, _, _⟩, h => by
     cases n
     case conv k a _ _ _ => simp only [PtrAt]; exact ptrAt_of_srcT a (srcT_kid h rfl)
@@ -214,8 +221,9 @@ theorem tyOf_composite {vo : Bool} {e : Ast.Expr} {k : Nat} (h : e.ty.ty = .comp
 
 /-- **A typed structure assignment's type is laid out** (`aggAssignOk`,
 `Slice.copyOk`, `copyTyOk_laidOut`), as `RedUB.volAgg` asks. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem srcT_assign_laidOut {fl : Bool} {Y : Typed.Ctx} {l q : Ast.Expr} {ty c lc} {k : Nat}
-    (h : SrcTAt Y fl (.mk (.assign l q) ty c lc)) (hk : l.ty.ty = .composite k) :
+    (h : SrcTAt Y fl false (.mk (.assign l q) ty c lc)) (hk : l.ty.ty = .composite k) :
     LaidOut Target.x86_64_linux Y.P.composites Y.P.enums l.ty.ty := by
   have hagg : Typed.aggAssignOk Y l q ty fl = true := by
     rcases h with h | h | h | h

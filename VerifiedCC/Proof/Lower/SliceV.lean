@@ -1,0 +1,348 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.Expr
+
+/-!
+# The slice types with `volatile` admitted (`sliceV?`)
+
+Volatile part (c), c-2a-iii-2a: `Typed` at the flag `vol` types values
+through `Slice.QualType.sliceAt? vol` (`slice?`, or with `vol`,
+`sliceV?`: `volatile` admitted at every level). These are the facts of
+`slice?` the lowering proofs use (`Lower/Expr.lean`, `LowRTy.lean`,
+`Rvalue.lean`), at either flag: `sliceV?` has the shapes `slice?` has (an
+integer kind of the slice or a pointer, `sliceV_shape`), so the facts that
+follow from the shape alone hold of it too; `slice?` is a part of it
+(`sliceV?_of_slice?`); and the value of a lowered expression of a type of
+`sliceAt? vol` has the lowered type (`ValOkAt`, `ValOk` at `vol := false`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Frontend
+open VerifiedCC.Frontend.Slice (Ty)
+
+/-! ### The shapes of `sliceV?` -/
+
+theorem sliceQualsAt_of {q : Quals} (h : Slice.sliceQuals q = true) : Slice.sliceQualsAt true q = true := by
+  simp only [Slice.sliceQuals, Slice.sliceQualsAt, Bool.and_eq_true, Bool.true_or] at h ⊢
+  exact ⟨⟨trivial, h.1.2⟩, h.2⟩
+
+theorem sliceV_ty {q : QualType} {τ : Ty} (h : Slice.QualType.sliceV? q = some τ) :
+    ∃ t qs w, q = .mk t qs w ∧ Slice.CType.sliceV? t = some τ := by
+  obtain ⟨t, qs, w⟩ := q
+  simp only [Slice.QualType.sliceV?] at h
+  split at h
+  · exact ⟨t, qs, w, rfl, h⟩
+  · cases h
+
+theorem ctype_sliceV {t : CType} {τ : Ty} (h : Slice.CType.sliceV? t = some τ) :
+    (∃ k, Slice.intKindOk k = true ∧ t = .int k ∧ τ = .int k) ∨ ∃ q τ', t = .pointer q ∧ τ = .ptr τ' := by
+  unfold Slice.CType.sliceV? at h
+  split at h
+  · rename_i k
+    split at h
+    · cases h; exact .inl ⟨k, by assumption, rfl, rfl⟩
+    · cases h
+  · split at h
+    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
+    · cases h
+  · split at h
+    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
+    · cases h
+  · rcases ctype_slice h with ⟨_, -, h', -⟩ | ⟨_, τ', h', rfl⟩
+    · cases h'
+    · exact .inr ⟨_, τ', h', rfl⟩
+  · obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h
+    exact .inr ⟨_, σ, rfl, h.symm⟩
+  · cases h
+
+/-- **The shapes of a slice type at either flag**: an integer kind of the
+slice or a pointer. -/
+theorem sliceAt_shape {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    ∃ t qs w, q = .mk t qs w ∧
+      ((∃ k, Slice.intKindOk k = true ∧ t = .int k ∧ τ = .int k) ∨ ∃ q' τ', t = .pointer q' ∧ τ = .ptr τ') := by
+  cases vo
+  · obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h; exact ⟨t, qs, w, rfl, ctype_slice ht⟩
+  · obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_ty h; exact ⟨t, qs, w, rfl, ctype_sliceV ht⟩
+
+/-! ### `slice?` is a part of `sliceV?` -/
+
+mutual
+theorem ctype_sliceV_of : ∀ {t : CType} {τ : Ty}, Slice.CType.slice? t = some τ → Slice.CType.sliceV? t = some τ
+  | .int k, _, h => by simpa only [Slice.CType.slice?, Slice.CType.sliceV?] using h
+  | .pointer (.mk (.composite c) q _), _, h | .pointer (.mk .void q _), _, h => by
+    simp only [Slice.CType.slice?, Slice.CType.sliceV?] at h ⊢
+    split at h
+    · simp only [sliceQualsAt_of (by assumption), ↓reduceIte]; exact h
+    · cases h
+  | .pointer (.mk (.function f) q w), _, h => by
+    simp only [Slice.CType.sliceV?]; exact h
+  | .pointer (.mk (.array e n) q w), _, h | .pointer (.mk (.int k) q w), _, h
+  | .pointer (.mk (.pointer p) q w), _, h | .pointer (.mk (.float k) q w), _, h
+  | .pointer (.mk (.enum k) q w), _, h | .pointer (.mk (.complex k) q w), _, h
+  | .pointer (.mk .nullptr q w), _, h | .pointer (.mk (.atomic k a b) q w), _, h => by
+    simp only [Slice.CType.slice?, Slice.CType.sliceV?] at h ⊢
+    obtain ⟨σ, h1, rfl⟩ := Option.map_eq_some_iff.1 h
+    rw [elemV_of h1]; rfl
+  | .void, _, h | .float _, _, h | .array .., _, h | .function _, _, h | .composite _, _, h
+  | .enum _, _, h | .complex _, _, h | .nullptr, _, h | .atomic .., _, h => by
+    simp [Slice.CType.slice?] at h
+
+theorem elemV_of : ∀ {q : QualType} {τ : Ty}, Slice.QualType.elem? q = some τ → Slice.QualType.elemV? q = some τ
+  | .mk (.array e (.fixed n)) q _, _, h => by
+    simp only [Slice.QualType.elem?, Slice.QualType.elemV?] at h ⊢
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      simp only [sliceQualsAt_of hc.1, hc.2, Bool.and_self, ↓reduceIte]
+      obtain ⟨σ, h1, rfl⟩ := Option.map_eq_some_iff.1 h
+      rw [elemV_of h1]; rfl
+    · cases h
+  | .mk (.float .float) q _, _, h | .mk (.float .double) q _, _, h => by
+    simpa only [Slice.QualType.elem?, Slice.QualType.elemV?] using h
+  | .mk (.array e .incomplete) q _, _, h | .mk (.array e (.variable _)) q _, _, h
+  | .mk (.array e .unspecified) q _, _, h | .mk (.float .longDouble) q _, _, h
+  | .mk (.int k) q _, _, h | .mk (.pointer p) q _, _, h | .mk .void q _, _, h
+  | .mk (.function f) q _, _, h | .mk (.composite c) q _, _, h | .mk (.enum k) q _, _, h
+  | .mk (.complex k) q _, _, h | .mk .nullptr q _, _, h | .mk (.atomic k a b) q _, _, h => by
+    simp only [Slice.QualType.elem?, Slice.QualType.elemV?] at h ⊢
+    split at h
+    · simp only [sliceQualsAt_of (by assumption), ↓reduceIte]; exact ctype_sliceV_of h
+    · cases h
+end
+
+/-- **`slice?` is a part of `sliceV?`.** -/
+theorem sliceV?_of_slice? {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    Slice.QualType.sliceV? q = some τ := by
+  obtain ⟨t, qs, w⟩ := q
+  simp only [Slice.QualType.slice?, Slice.QualType.sliceV?] at h ⊢
+  split at h
+  · simp only [sliceQualsAt_of (by assumption), ↓reduceIte]; exact ctype_sliceV_of h
+  · cases h
+
+/-- `slice?` is a part of `sliceAt? vol` at either flag. -/
+theorem sliceAt_of_slice {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    Slice.QualType.sliceAt? vo q = some τ := by
+  cases vo
+  · exact h
+  · exact sliceV?_of_slice? h
+
+/-! ### Facts of the shape -/
+
+theorem sliceAt_ne_comp {vo : Bool} {q : QualType} {c : Nat} (h : Slice.QualType.sliceAt? vo q = some (.comp c)) :
+    False := by
+  obtain ⟨_, _, _, -, ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩⟩ := sliceAt_shape h <;> cases h'
+
+theorem sliceAt_ne_voidTy {vo : Bool} {q : QualType} (h : Slice.QualType.sliceAt? vo q = some .void) : False := by
+  obtain ⟨_, _, _, -, ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩⟩ := sliceAt_shape h <;> cases h'
+
+theorem sliceAt_ne_arr {vo : Bool} {q : QualType} {t : Ty} {n : Nat}
+    (h : Slice.QualType.sliceAt? vo q = some (.arr t n)) : False := by
+  obtain ⟨_, _, _, -, ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩⟩ := sliceAt_shape h <;> cases h'
+
+theorem sliceAt_ne_flt {vo : Bool} {q : QualType} {k : FloatKind} (h : Slice.QualType.sliceAt? vo q = some (.flt k)) :
+    False := by
+  obtain ⟨_, _, _, -, ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩⟩ := sliceAt_shape h <;> cases h'
+
+theorem sliceAt_ne_vla {vo : Bool} {q : QualType} {t : Ty} (h : Slice.QualType.sliceAt? vo q = some (.vla t)) :
+    False := by
+  obtain ⟨_, _, _, -, ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩⟩ := sliceAt_shape h <;> cases h'
+
+theorem sliceAt_ne_fn {vo : Bool} {q : QualType} {r : Ty} {ps : Slice.TyList} :
+    Slice.QualType.sliceAt? vo q ≠ some (.fn r ps) := by
+  intro h
+  obtain ⟨_, _, _, -, ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩⟩ := sliceAt_shape h <;> cases h'
+
+/-- The lowering's scalar type of a slice type, at either flag. -/
+theorem styOf?_sliceAt {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    styOf? Target.x86_64_linux q.ty = some (sty τ) := by
+  obtain ⟨t, qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h
+  · exact styOf?_int hk
+  · rfl
+
+theorem alignOf_sliceAt {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    (C.alignOf Target.x86_64_linux es q.ty).isSome := by
+  obtain ⟨t, qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;> rfl
+
+theorem sliceAt_not_float {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    ∀ k, q.ty ≠ .float k := by
+  obtain ⟨t, qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;>
+    intro k h <;> cases h
+
+theorem styOf?_sliceAtFl {vo fl : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    styOf? Target.x86_64_linux q.ty fl = some (sty τ) := by
+  cases fl
+  · exact styOf?_sliceAt h
+  · rw [styOf?_true (sliceAt_not_float h), styOf?_sliceAt h]
+
+theorem sliceAt_voidTy {vo : Bool} {q : QualType} (h : q.ty = .void) : Slice.QualType.sliceAt? vo q = none := by
+  cases hs : Slice.QualType.sliceAt? vo q with
+  | none => rfl
+  | some τ =>
+    obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩⟩ := sliceAt_shape hs <;> cases h
+
+theorem sliceAt_voidTy_ne {vo : Bool} {q : QualType} {τ : Ty} (hv : q.ty = .void)
+    (h : Slice.QualType.sliceAt? vo q = some τ) : False := by
+  rw [sliceAt_voidTy hv] at h; cases h
+
+theorem sliceAt_void {vo : Bool} {q : QualType} (h : Slice.isVoidTy q = true) : Slice.QualType.sliceAt? vo q = none := by
+  cases hs : Slice.QualType.sliceAt? vo q with
+  | none => rfl
+  | some τ =>
+    obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩⟩ := sliceAt_shape hs <;> simp [Slice.isVoidTy] at h
+
+theorem sliceAt_comp {vo : Bool} {q : QualType} {c : Nat} (h : q.ty = .composite c) :
+    Slice.QualType.sliceAt? vo q = none := by
+  cases hs : Slice.QualType.sliceAt? vo q with
+  | none => rfl
+  | some τ =>
+    obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩⟩ := sliceAt_shape hs <;> cases h
+
+/-! ### The typing's views at the flag -/
+
+theorem tyOf_eq (e : Ast.Expr) (vo : Bool) : Typed.tyOf e vo = Slice.QualType.sliceAt? vo e.ty := by
+  cases vo <;> rfl
+
+theorem sliceAt_int {vo : Bool} {q : QualType} (h : Typed.qIsInt q vo = true) :
+    Slice.QualType.sliceAt? vo q = some (.int .int) := by
+  cases vo <;> simpa [Typed.qIsInt] using h
+
+theorem sliceAt_bool {vo : Bool} {q : QualType} (h : Typed.qIsBool q vo = true) :
+    Slice.QualType.sliceAt? vo q = some (.int .bool) := by
+  cases vo <;> simpa [Typed.qIsBool] using h
+
+theorem sliceAt_intTy {vo : Bool} {q : QualType} (h : Typed.qIsIntTy q vo = true) :
+    ∃ k, Slice.QualType.sliceAt? vo q = some (.int k) := by
+  cases vo
+  · exact slice_intTy h
+  · unfold Typed.qIsIntTy at h; simp only at h
+    split at h
+    · exact ⟨_, by assumption⟩
+    · cases h
+
+theorem sliceAt_ptr {vo : Bool} {q : QualType} (h : Typed.qIsPtr q vo = true) :
+    ∃ τ, Slice.QualType.sliceAt? vo q = some (.ptr τ) := by
+  cases vo
+  · exact slice_ptr h
+  · unfold Typed.qIsPtr at h; simp only at h
+    split at h
+    · cases h
+    · exact ⟨_, by assumption⟩
+    · cases h
+
+theorem intAt_of {vo : Bool} {e : Ast.Expr} (h : Typed.isInt e vo = true) :
+    Slice.QualType.sliceAt? vo e.ty = some (.int .int) := by
+  cases vo <;> simpa [Typed.isInt, Typed.tyOf] using h
+
+theorem intTyAt_of {vo : Bool} {e : Ast.Expr} (h : Typed.isIntTy e vo = true) :
+    ∃ k, Slice.QualType.sliceAt? vo e.ty = some (.int k) :=
+  sliceAt_intTy (q := e.ty) h
+
+theorem ptrAt_of {vo : Bool} {e : Ast.Expr} (h : Typed.isPtr e vo = true) :
+    ∃ τ, Slice.QualType.sliceAt? vo e.ty = some (.ptr τ) := by
+  unfold Typed.isPtr at h; rw [tyOf_eq] at h
+  split at h
+  · cases h
+  · exact ⟨_, by assumption⟩
+  · cases h
+
+theorem scalarAt_of {vo : Bool} {e : Ast.Expr} (h : Typed.isScalar e vo = true) :
+    ∃ τ, Slice.QualType.sliceAt? vo e.ty = some τ := by
+  unfold Typed.isScalar at h; rw [tyOf_eq] at h; exact Option.isSome_iff_exists.mp h
+
+theorem fnPtrAt_of {vo : Bool} {e : Ast.Expr} (h : Typed.isFnPtrE e = true) :
+    ∃ τ, Slice.QualType.sliceAt? vo e.ty = some (.ptr τ) := by
+  obtain ⟨τ, hτ⟩ := fnPtr_of h; exact ⟨τ, sliceAt_of_slice hτ⟩
+
+theorem ptrOrFnAt_of {vo : Bool} {e : Ast.Expr} (h : (Typed.isPtr e vo || Typed.isFnPtrE e) = true) :
+    ∃ τ, Slice.QualType.sliceAt? vo e.ty = some (.ptr τ) :=
+  (Bool.or_eq_true_iff.1 h).elim ptrAt_of fnPtrAt_of
+
+/-- At `vol := false`, the views are those without the flag. -/
+@[simp] theorem tyOf_false (e : Ast.Expr) : Typed.tyOf e false = Typed.tyOf e := rfl
+
+/-! ### The value of a lowered expression, at the flag -/
+
+/-- `ValOk` at the flag `vol`: if `ty` is a type of `sliceAt? vol`, a
+value of its lowered type. -/
+def ValOkAt (vo : Bool) (ty : QualType) (r : Option AExpr) : Prop :=
+  ∀ τ, Slice.QualType.sliceAt? vo ty = some τ → ∃ v, r = some v ∧ v.1 = sty τ
+
+theorem valOkAt_false {ty : QualType} {r : Option AExpr} : ValOkAt false ty r ↔ ValOk ty r := Iff.rfl
+
+/-- `ValOkAt true` is the stronger: `slice?` is a part of `sliceV?`. -/
+theorem ValOkAt.valOk {vo : Bool} {ty : QualType} {r : Option AExpr} (h : ValOkAt vo ty r) : ValOk ty r :=
+  fun τ hτ => h τ (sliceAt_of_slice hτ)
+
+theorem valOkAt_some {vo : Bool} {ty : QualType} {v : AExpr}
+    (h : ∀ τ, Slice.QualType.sliceAt? vo ty = some τ → v.1 = sty τ) : ValOkAt vo ty (some v) :=
+  fun τ hτ => ⟨v, rfl, h τ hτ⟩
+
+theorem valOkAt_none {vo : Bool} {ty : QualType} (h : Slice.QualType.sliceAt? vo ty = none) : ValOkAt vo ty none :=
+  fun τ hτ => by rw [h] at hτ; cases hτ
+
+theorem valOkAt_congr {vo : Bool} {ty ty' : QualType} {r : Option AExpr}
+    (h : Slice.QualType.sliceAt? vo ty' = Slice.QualType.sliceAt? vo ty) (hr : ValOkAt vo ty r) : ValOkAt vo ty' r :=
+  fun τ hτ => hr τ (h ▸ hτ)
+
+theorem valOkAt_retag {vo : Bool} {ty : QualType} {t : Sty} {x y : Expr t} (h : ValOkAt vo ty (some ⟨t, x⟩)) :
+    ValOkAt vo ty (some ⟨t, y⟩) :=
+  valOkAt_some fun τ hτ => by obtain ⟨_, hv, ht⟩ := h τ hτ; cases hv; exact ht
+
+theorem valOkAt_sty {vo : Bool} {ty : QualType} {τ : Ty} (hτ : Slice.QualType.sliceAt? vo ty = some τ)
+    (e : Expr (sty τ)) : ValOkAt vo ty (some ⟨sty τ, e⟩) :=
+  valOkAt_some fun τ' h' => by rw [hτ] at h'; cases h'; rfl
+
+theorem valOkAt_styOf {vo : Bool} {ty : QualType} {t : Sty} (h : styOf? Target.x86_64_linux ty.ty = some t)
+    (x : Expr t) : ValOkAt vo ty (some ⟨t, x⟩) :=
+  valOkAt_some fun τ hτ => by rw [styOf?_sliceAt hτ] at h; cases h; rfl
+
+theorem valOkAt_int {vo : Bool} {ty : QualType} (h : Typed.qIsInt ty vo = true) (e : Expr .cint) :
+    ValOkAt vo ty (some ⟨.cint, e⟩) :=
+  valOkAt_some fun τ hτ => by rw [sliceAt_int h] at hτ; cases hτ; rfl
+
+theorem valOkAt_bool {vo : Bool} {ty : QualType} (h : Typed.qIsBool ty vo = true) (e : Expr (.int .b8 false)) :
+    ValOkAt vo ty (some ⟨.int .b8 false, e⟩) :=
+  valOkAt_some fun τ hτ => by rw [sliceAt_bool h] at hτ; cases hτ; rfl
+
+theorem valOkAt_ptr {vo : Bool} {ty : QualType} (h : Typed.qIsPtr ty vo = true) (e : Expr .ptr) :
+    ValOkAt vo ty (some ⟨.ptr, e⟩) :=
+  valOkAt_some fun τ hτ => by
+    obtain ⟨τ', h'⟩ := sliceAt_ptr h
+    rw [h'] at hτ; cases hτ; rfl
+
+/-- Any pointer slice type is lowered as a pointer. -/
+theorem valOkAt_ptrTy {vo : Bool} {ty : QualType} (h : ∃ τ, Slice.QualType.sliceAt? vo ty = some (.ptr τ))
+    (e : Expr .ptr) : ValOkAt vo ty (some ⟨.ptr, e⟩) :=
+  valOkAt_some fun τ hτ => by
+    obtain ⟨τ', h'⟩ := h
+    rw [h'] at hτ; cases hτ; rfl
+
+theorem valOkAt_fnPtr {vo : Bool} {ty : QualType} (h : Typed.qIsFnPtr ty = true) (e : Expr .ptr) :
+    ValOkAt vo ty (some ⟨.ptr, e⟩) := by
+  unfold Typed.qIsFnPtr at h
+  cases hs : Slice.QualType.slice? ty with
+  | none => rw [hs] at h; cases h
+  | some σ =>
+    rw [hs] at h
+    cases σ with
+    | ptr τ => exact valOkAt_ptrTy ⟨τ, sliceAt_of_slice hs⟩ e
+    | _ => simp [Slice.Ty.isFnPtr] at h
+
+theorem valOkAt_ptrFn {vo : Bool} {ty : QualType} (h : (Typed.qIsPtr ty vo || Typed.qIsFnPtr ty) = true)
+    (e : Expr .ptr) : ValOkAt vo ty (some ⟨.ptr, e⟩) :=
+  (Bool.or_eq_true_iff.1 h).elim (fun h => valOkAt_ptr h e) (fun h => valOkAt_fnPtr h e)
+
+/-- A pointer to `void` (`Typed.qIsVoidPtr`, of any qualifiers) is
+lowered as a pointer, at either flag. -/
+theorem valOkAt_voidPtr {vo : Bool} {ty : QualType} (h : Typed.qIsVoidPtr ty = true) (e : Expr .ptr) :
+    ValOkAt vo ty (some ⟨.ptr, e⟩) :=
+  valOkAt_some fun τ hτ => by
+    obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape hτ
+    · simp [Typed.qIsVoidPtr, C.fromVoidPtr, QualType.ty] at h
+    · rfl
+
+end VerifiedCC.Proof.Lower

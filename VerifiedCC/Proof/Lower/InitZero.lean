@@ -519,8 +519,9 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 
 /-- **`ZeroSubH`**, given that the blocks of a state's scopes are objects
 (`ScopeObjs`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem zeroH_of_obj (hS : SettingAt fl ps us)
-    (hobj : ∀ {b ty path rest k a stk m}, InvAt fl ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →
+    (hobj : ∀ {b ty path rest k a stk m}, InvAt fl false ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →
       ∀ b' ∈ k.scopes, ∀ blk, m.blocks b' = some blk → blk.isObject = true) :
     ZeroSubHAt fl ps us E := by
   intro log a' X P s b ty path rest k a stk m m' off sty kk wd co base n n₁ cs n₂ hA hX hb hinv hm hsub hz ho hzr
@@ -562,9 +563,10 @@ theorem zeroH_of_obj (hS : SettingAt fl ps us)
 /-- **C's step of a zero initialisation** (`C.Step.initZero`): the
 object's block, alive and an object, holds the subobject, which the step
 zeroes. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem zero_cstep (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty path rest k a stk m off sty kk wd}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : InvAt fl ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m))
+    (hinv : InvAt fl false ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m))
     (hsub : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty))
     (hz : ZeroSize X.E.T X.E.P.composites X.E.P.enums sty kk wd) :
     ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + kk * wd ≤ blk.size ∧
@@ -604,9 +606,10 @@ theorem zero_cstep (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} 
 
 /-- **C's steps of a run of zero initialisations** (`ZRun`) of adjacent
 subobjects: one each, which together zero the bytes of the run. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem zrun_cstar (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty rest k a stk}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) :
-    ∀ {off wd zs K m blk}, ZRun X ty off wd zs K → InvAt fl ps (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m) →
+    ∀ {off wd zs K m blk}, ZRun X ty off wd zs K → InvAt fl false ps (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m) →
       m.blocks b = some blk → off ≤ blk.size →
       off + K * wd ≤ blk.size ∧
       Star (C.openLTS (srcL ps) E) (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m, log) []
