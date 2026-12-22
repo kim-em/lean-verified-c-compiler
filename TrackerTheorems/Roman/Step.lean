@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Roman.Pass
-import TrackerTheorems.Roman.Output
+import TrackerTheorems.Roman.Model
 
 /-!
 # A pass of `roman`'s loop

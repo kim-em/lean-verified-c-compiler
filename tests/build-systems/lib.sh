@@ -26,7 +26,8 @@ in_list() { [[ " ${2//,/ } " == *" $1 "* ]]; }
 
 # skip PART MESSAGE: a part that does not run. Under BUILD_SYSTEMS_REQUIRE
 # (`toy`, `real`, or both), a required part that does not run is a
-# failure, not a skip: CI requires the toy projects, the nightly job both.
+# failure, not a skip: nightly.yml's long job requires both (toy alone is a
+# supported local setting).
 skip() {
   local part=$1 msg=$2 req=${BUILD_SYSTEMS_REQUIRE:-}
   if { in_list "$part" "$toy_parts" && in_list toy "$req"; } || { in_list "$part" "$real_parts" && in_list real "$req"; }; then

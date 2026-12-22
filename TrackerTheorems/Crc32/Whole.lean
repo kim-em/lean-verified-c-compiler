@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Crc32.Main
 import TrackerTheorems.Top.Startup
+import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Says
 
 /-!
@@ -13,10 +14,9 @@ The facts of the linked unit (`linked o`) the proofs of the functions
 assume (`CLink`), computed: its symbols are `table`, `check`, `hex` and
 `buf` (blocks 0 to 3, `Start.lean`), `putchar`, `make_table`, `crc32`,
 `print_hex` and `main` (blocks 4 to 8), it has no separate
-string-literal blocks, and of its symbols with external linkage only
-`main` has a definition in it (`funDefIn_ext`), so the environment can
-call in only to `main` (`callIn_main`: a static function's block is
-private). The source link is well formed (`linked_wf`), and its
+string-literal blocks, and `main` is defined in unit 0
+(`funDefIn_main`). The world `{}` fits it (`worldFits`, its startup
+class decided by `Top.startupCheck`). The source link is well formed (`linked_wf`), and its
 startup is defined (`startupOK`: `check`'s and `hex`'s initialisers are
 strings, which hold no address and no expression to evaluate; `table`
 and `buf` have none, C17 6.7.9p10). A startup memory is one the proofs
@@ -363,19 +363,17 @@ theorem linked_wf : (linked o).WF where
     rcases hn with rfl | rfl | rfl | rfl <;> exact absurd hc (by decide)
   noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
 
-/-- **The definitions with external linkage**: `putchar` has none in
-the unit, and `main`'s is the unit's. -/
-theorem funDefIn_ext {u : Nat} {s : Sym} (hs : s ∈ (linked o).syms) (hu : s.unit = none) {d : FunctionDecl}
-    {body : FunctionBody} (h : (linked o).funDefIn u s.name = some (d, body)) :
-    u = 0 ∧ d = mainDecl ∧ body = mainBody := by
-  cases u with
-  | succ u => unfold Linked.funDefIn at h; rw [linked_units] at h; simp at h
-  | zero =>
-    rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> try cases hu
-    · have e : (linked o).funDefIn 0 "putchar" = none := by rfl
-      rw [e] at h; cases h
-    · have e : (linked o).funDefIn 0 "main" = some (mainDecl, mainBody) := by rfl
-      rw [e] at h; cases h; exact ⟨rfl, rfl, rfl⟩
+/-- `main`'s definition, in unit 0. -/
+theorem funDefIn_main : (linked o).funDefIn 0 "main" = some (mainDecl, mainBody) := by rfl
+
+/-- **The world `{}` fits the link**: `putchar` only, no `stdin`, the
+startup class (`Top.startupCheck`, decided on the link of the unit with
+any profile, which it does not read), and `int main(void)` defined once,
+external, in the ABI relation's domain. -/
+theorem worldFits : Common.WorldFits (linked o) {} := by
+  have h : Top.startupCheck ⟨Target.x86_64_linux, [program], fun _ => C.Profile.base⟩ = true := by decide
+  refine ⟨Common.libOK_putchar _, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
+    by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params, by rfl⟩
 
 theorem blocks_eq : (linked o).syms.length + (linked o).strs.length = 9 := by rw [linked_syms, linked_strs]; rfl
 
@@ -411,15 +409,6 @@ variable {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {o
   (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })
   (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops)
 include hm hok hops hr
-
-omit hok in
-/-- **The environment calls in only to `main`**: a definition it can
-call in to is that of a symbol with external linkage
-(`Top.callIn_ext_after`), and `main` is the only one defined. -/
-theorem callIn_main {fa u : Nat} {d : FunctionDecl} {body : FunctionBody}
-    (ht : CallInTarget (linked o) m₁ fa u d body) : u = 0 ∧ d = mainDecl ∧ body = mainBody := by
-  obtain ⟨s, hs, hu, h⟩ := Top.callIn_ext_after hm (noInitAddrs_linked o) hops hr ht
-  exact funDefIn_ext o hs hu h
 
 omit hm in
 /-- **A writable static at `main`'s entry**: as at startup. -/

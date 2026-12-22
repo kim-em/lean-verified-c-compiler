@@ -11,7 +11,7 @@ import TrackerTheorems.Logic.Frame
 # `sift`'s specification, as `main`'s proof uses it
 
 `sift(i, n)`, for `i < n ≤ 5000`, sifts the record at `i` down in the
-heap of the first `n` records of `heap` (`siftL`, `Output.lean`): from
+heap of the first `n` records of `heap` (`siftL`, `Model.lean`): from
 `sift`'s entry, its parameters bound by the generic integer frame (two
 `int` cells at the caller's `m.next`, `siftEntry`, in the activation
 `siftAct`), with `heap`'s block `bh` holding the records `a`

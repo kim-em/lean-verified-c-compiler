@@ -398,8 +398,12 @@ def witnessMap (members loads : List String) (asNeeded : List String := []) : St
 
 /-- The inputs of a scratch directory: a.o (with a unit note and our
 common `x`), b.o, m.o in the regular archive lib.a, t.o in the thin
-archive thin.a, a shared object x.so (an ELF header only), an executable
-e (likewise), and a linker script s.ld. -/
+archive thin.a, u.o (gone) in the thin archive thin2.a, a shared object x.so (an ELF header only), shared objects
+l1/libc.so.6, l2/libc.so.6, l1/lib.a(m.o), l2/libz.so.1, l2/t.o,
+libq.so, l1/libq.so, l2/libq.so, l2/b.o, l2/libw.so, l2/libp.so), l2/inner.a(m.o) and l2/u.o (likewise), an
+ELF64 shared object for EM_386 libw.so (likewise), a text file libz.so.1, an object
+l1/r.o, an executable e (an ELF header only), and a linker
+script s.ld. -/
 def writeInputs (d : String) : IO Unit := do
   let obj (n : String) := relObj [{ name := ".text", flags := 6, size := 1 }] [{ name := n, info := 0x12, shndx := 1 }]
   IO.FS.writeBinFile (d ++ "/a.o") (relObj [{ name := ".text", flags := 6, size := 1 },
@@ -410,19 +414,52 @@ def writeInputs (d : String) : IO Unit := do
   IO.FS.writeBinFile (d ++ "/t.o") (obj "k")
   let elfOfType (t : Nat) : ByteArray := (relObj [] [] (etype := t)).extract 0 64
   IO.FS.writeBinFile (d ++ "/x.so") (elfOfType 3)
+  for sub in ["l1", "l2"] do
+    IO.FS.createDir (d ++ "/" ++ sub)
+    IO.FS.writeBinFile (d ++ "/" ++ sub ++ "/libc.so.6") (elfOfType 3)
+  IO.FS.writeBinFile (d ++ "/l1/lib.a(m.o)") (elfOfType 3)
+  IO.FS.writeBinFile (d ++ "/l2/libz.so.1") (elfOfType 3)
+  IO.FS.writeBinFile (d ++ "/l2/t.o") (elfOfType 3)
+  IO.FS.writeFile (d ++ "/libz.so.1") "not ELF\n"
+  for f in ["libq.so", "l1/libq.so", "l2/libq.so", "l2/b.o", "l2/libw.so", "l2/inner.a(m.o)", "l2/libp.so)"] do
+    IO.FS.writeBinFile (d ++ "/" ++ f) (elfOfType 3)
+  IO.FS.writeBinFile (d ++ "/libw.so") ((relObj [] [] (etype := 3) (machine := 3)).extract 0 64)
+  IO.FS.writeBinFile (d ++ "/l1/r.o") (obj "r")
   IO.FS.writeBinFile (d ++ "/e") (elfOfType 2)
   IO.FS.writeFile (d ++ "/s.ld") "INPUT(b.o)\n"
-  for (args : Array String) in [#["rcS", "lib.a", "m.o"], #["rcST", "thin.a", "t.o"]] do
+  IO.FS.writeBinFile (d ++ "/u.o") (obj "u")
+  IO.FS.writeBinFile (d ++ "/l2/u.o") (elfOfType 3)
+  for (args : Array String) in [#["rcS", "lib.a", "m.o"], #["rcST", "thin.a", "t.o"], #["rcST", "thin2.a", "u.o"]] do
     let r ← IO.Process.output { cmd := "ar", args, cwd := d }
     if r.exitCode != 0 then throw (IO.userError s!"ar: {r.stderr}")
   IO.FS.removeFile (d ++ "/m.o")
+  IO.FS.removeFile (d ++ "/u.o")
 
 /-- The inputs a collection selects (name, occurrence, notes, row names),
 or its error, for each case over one scratch directory: the accepted
 link (a member of a regular and of a thin archive, a shared object and a
 script under `LOAD`, a.o twice), then a member of no loaded archive, a
 thin member also given directly, an unreadable `LOAD`, an executable
-under `LOAD`, and an archive member under the as-needed table. -/
+under `LOAD`, and an archive member under the as-needed table; then the
+as-needed table's entries: a bare SONAME that is the file name of one
+`LOAD` shared object (named by four rows, relative, with `.` and `..`
+components and absolute) beside a path to a shared object (accepted), a
+bare SONAME whose own path is a text file, a shared object for another
+machine or (with no thin archive loaded) a relocatable object, and that
+is the file name of one `LOAD` shared object (accepted), a bare name whose own path is a shared object beside
+two `LOAD` shared objects of that file name (accepted), a bare name
+ending in `)` but not of the form `A(M)` that is the file name of one
+`LOAD` shared object (accepted), a bare name
+matching no `LOAD` shared object, one matching two, a readable
+relocatable object matching none, one matching only a `LOAD` relocatable
+object, a SONAME that is not its `LOAD` row's file name,
+an unreadable path with a `/`, a bare name matching one `LOAD` shared
+object that also reads as a regular archive's member, and one that
+also reads as a thin archive's member, a nested member's spelling
+`inner.a(m.o)` that is the file name of one `LOAD` shared object, and a
+member of a loaded thin archive whose file is gone, u.o, that is the
+file name of one `LOAD` shared object; and an accepted entry followed by
+an archive member. -/
 def collectCases : IO (List (Option (List (String × Nat × List String × List String) × List String × List String) × String)) := do
   let d := (← IO.FS.createTempDir).toString
   try
@@ -438,7 +475,27 @@ def collectCases : IO (List (Option (List (String × Nat × List String × List 
     let gone ← run [] ["a.o", "missing.o"]
     let exe ← run [] ["a.o", "e"]
     let asn ← run [] ["a.o", "lib.a"] (asNeeded := ["lib.a(m.o)"])
-    return [ok, noAr, both, (gone.1, (gone.2.take 32).toString), exe, asn]
+    let asnOk ← run [] ["a.o", "l1/libc.so.6", "x.so", "./l1/libc.so.6", "l2/../l1/libc.so.6", d ++ "/l1/libc.so.6"]
+      (asNeeded := ["libc.so.6", "./x.so"])
+    let asnOk := (asnOk.1.map fun (i, l, n) => (i, l.map (·.replace d "D"), n), asnOk.2)
+    let asnText ← run [] ["a.o", "l2/libz.so.1"] (asNeeded := ["libz.so.1"])
+    let asnRelOk ← run [] ["a.o", "l2/b.o"] (asNeeded := ["b.o"])
+    let asnI386 ← run [] ["a.o", "l2/libw.so"] (asNeeded := ["libw.so"])
+    let asnDirect ← run [] ["a.o", "l1/libq.so", "l2/libq.so"] (asNeeded := ["libq.so"])
+    let asnOnlyRel ← run [] ["a.o", "l1/r.o"] (asNeeded := ["r.o"])
+    let asnParen ← run [] ["a.o", "l2/libp.so)"] (asNeeded := ["libp.so)"])
+    let asnSoname ← run [] ["a.o", "l1/libq.so"] (asNeeded := ["libq.so.1"])
+    let asnNested ← run [] ["a.o", "thin.a", "l2/inner.a(m.o)"] (asNeeded := ["inner.a(m.o)"])
+    let asnGone ← run [] ["a.o", "thin2.a", "l2/u.o"] (asNeeded := ["u.o"])
+    let asnThen ← run [] ["a.o", "lib.a", "l1/libc.so.6"] (asNeeded := ["libc.so.6", "lib.a(m.o)"])
+    let asnNone ← run [] ["a.o", "x.so"] (asNeeded := ["libc.so.6"])
+    let asnTwo ← run [] ["a.o", "l1/libc.so.6", "l2/libc.so.6"] (asNeeded := ["libc.so.6"])
+    let asnRel ← run [] ["a.o"] (asNeeded := ["b.o"])
+    let asnSlash ← run [] ["a.o", "l1/libc.so.6"] (asNeeded := ["l3/libc.so.6"])
+    let asnMem ← run [] ["a.o", "lib.a", "l1/lib.a(m.o)"] (asNeeded := ["lib.a(m.o)"])
+    let asnThin ← run [] ["a.o", "thin.a", "l2/t.o"] (asNeeded := ["t.o"])
+    return [ok, noAr, both, (gone.1, (gone.2.take 32).toString), exe, asn, asnOk, asnText, asnRelOk, asnI386, asnDirect, asnParen,
+            asnNone, asnTwo, asnRel, asnOnlyRel, asnSoname, asnSlash, asnMem, asnThin, asnNested, asnGone, asnThen]
   finally IO.FS.removeDirAll d
 
 theorem collectWitness_cases : True := by
@@ -450,7 +507,25 @@ theorem collectWitness_cases : True := by
        (none, "input: t.o: the archive table names a member that is also a direct LOAD object of that path"),
        (none, "input: missing.o: cannot be read"),
        (none, "input: e: an ELF file that is neither a relocatable object nor a shared object"),
-       (none, "input: lib.a(m.o): listed as an as-needed library, but not a readable x86-64 shared object (an archive member printed after that table cannot be told from one)")]
+       (none, "input: lib.a(m.o): listed as an as-needed library, but the file of that path is not a readable x86-64 shared object, and it is spelled as an archive member (an archive member printed after that table cannot be told from one)"),
+       (some ([("a.o", 0, ["rec-a"], ["x"])],
+         ["l1/libc.so.6", "x.so", "./l1/libc.so.6", "l2/../l1/libc.so.6", "D/l1/libc.so.6"], ["libx.so"]), ""),
+       (some ([("a.o", 0, ["rec-a"], ["x"])], ["l2/libz.so.1"], ["libx.so"]), ""),
+       (some ([("a.o", 0, ["rec-a"], ["x"])], ["l2/b.o"], ["libx.so"]), ""),
+       (some ([("a.o", 0, ["rec-a"], ["x"])], ["l2/libw.so"], ["libx.so"]), ""),
+       (some ([("a.o", 0, ["rec-a"], ["x"])], ["l1/libq.so", "l2/libq.so"], ["libx.so"]), ""),
+       (some ([("a.o", 0, ["rec-a"], ["x"])], ["l2/libp.so)"], ["libx.so"]), ""),
+       (none, "input: libc.so.6: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name (an archive member printed after that table cannot be told from one)"),
+       (none, "input: libc.so.6: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and 2 LOAD rows of different real paths name shared objects of that file name (l1/libc.so.6, l2/libc.so.6)"),
+       (none, "input: b.o: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name (an archive member printed after that table cannot be told from one)"),
+       (none, "input: r.o: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name (an archive member printed after that table cannot be told from one)"),
+       (none, "input: libq.so.1: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name (an archive member printed after that table cannot be told from one)"),
+       (none, "input: l3/libc.so.6: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object (an archive member printed after that table cannot be told from one)"),
+       (none, "input: lib.a(m.o): listed as an as-needed library, but the file of that path is not a readable x86-64 shared object, and it is spelled as an archive member (an archive member printed after that table cannot be told from one)"),
+       (none, "input: t.o: listed as an as-needed library, but the file of that path is a relocatable object, which could be a member of a thin archive the map loads (an archive member printed after that table cannot be told from one)"),
+       (none, "input: inner.a(m.o): listed as an as-needed library, but the file of that path is not a readable x86-64 shared object, and it is spelled as an archive member (an archive member printed after that table cannot be told from one)"),
+       (none, "input: u.o: listed as an as-needed library, and reads both as the file name of a shared object a LOAD row names and as a member of an archive the map loads (an archive member printed after that table cannot be told from one)"),
+       (none, "input: lib.a(m.o): listed as an as-needed library, but the file of that path is not a readable x86-64 shared object, and it is spelled as an archive member (an archive member printed after that table cannot be told from one)")]
   trivial
 
 end CommonEvidenceTests

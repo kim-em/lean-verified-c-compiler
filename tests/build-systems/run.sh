@@ -65,8 +65,8 @@
 #
 # Environment:
 #   BUILD_SYSTEMS_REQUIRE=toy,real  a required part that cannot run (a
-#     tool or the cache missing) is a failure, not a skip (CI requires
-#     toy, the nightly job both)
+#     tool or the cache missing) is a failure, not a skip (nightly.yml's
+#     long job requires both; toy alone is a supported local setting)
 #   BUILD_SYSTEMS_SKIP=PART,...  parts not to run (autoconf cmake meson
 #     expat zlib inih); a required one fails
 #   BENCH_CACHE  where the pinned projects are cached (as bench/fetch.sh)

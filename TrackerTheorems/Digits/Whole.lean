@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Digits.Main
 import TrackerTheorems.Digits.Start
 import TrackerTheorems.Top.Startup
+import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Says
 
 /-!
@@ -14,11 +15,11 @@ The facts of the linked unit (`linked o`) the proofs of the functions
 assume (`DLink`), computed: its symbols are `buf`, `len`, `pending`
 (blocks 0 to 2, the unit's private writable objects, `Start.lean`),
 `putchar`, `next_digit`, `print_ulong` and `main` (blocks 3 to 6), it
-has no string literals, and `main` is its only definition with external
-linkage and no parameters (`funDefIn_main`; `next_digit`, with none, has
-internal linkage, so the environment cannot call it in). The source link is well formed (`linked_wf`), and its
+has no string literals, and `main` is defined in unit 0
+(`funDefIn_main`). The source link is well formed (`linked_wf`), its
 startup is defined (`startupOK`: the three objects have no
-initialiser). A startup memory is one the proofs start from
+initialiser), and the world `{}` fits it (`worldFits`, its startup class
+decided by `Top.startupCheck`). A startup memory is one the proofs start from
 (`memOK_start`), and the environment's operations before the call in,
 which make no reads of modeled memory (`Libc.NoReads`), leave `main`'s
 precondition (`MainPre`, `mainPre_start`): any definition of `putchar`
@@ -125,20 +126,8 @@ theorem mem_syms {s : Sym} (h : s ∈ (linked o).syms) :
       s = ⟨some 0, "next_digit"⟩ ∨ s = ⟨some 0, "print_ulong"⟩ ∨ s = ⟨none, "main"⟩ := by
   rw [linked_syms] at h; simpa using h
 
-/-- **The only definition with external linkage and no parameters is
-`main`'s** (`next_digit`, with none, has internal linkage). -/
-theorem funDefIn_main {u : Nat} {f : String} {d : FunctionDecl} {body : FunctionBody}
-    (h : (linked o).funDefIn u f = some (d, body)) (hx : ⟨none, f⟩ ∈ (linked o).syms) :
-    u = 0 ∧ d = mainDecl ∧ body = mainBody := by
-  cases u with
-  | succ u => unfold Linked.funDefIn at h; rw [linked_units] at h; simp at h
-  | zero =>
-    rcases mem_syms o hx with e | e | e | e | e | e | e <;> simp only [Sym.mk.injEq, reduceCtorEq, false_and] at e
-    · obtain ⟨-, rfl⟩ := e
-      rw [show (linked o).funDefIn 0 "putchar" = none by rfl] at h; cases h
-    · obtain ⟨-, rfl⟩ := e
-      rw [show (linked o).funDefIn 0 "main" = some (mainDecl, mainBody) by rfl] at h; cases h
-      exact ⟨rfl, rfl, rfl⟩
+/-- `main`'s definition, in unit 0. -/
+theorem funDefIn_main : (linked o).funDefIn 0 "main" = some (mainDecl, mainBody) := by rfl
 
 /-- The objects' definitions: `buf`'s, `len`'s and `pending`'s. -/
 theorem objDefs_cases {s : Sym} (hs : s ∈ (linked o).syms) {d : Nat × GlobalVar} (hd : d ∈ (linked o).objDefs s) :
@@ -255,6 +244,15 @@ theorem linked_wf : (linked o).WF where
 
 theorem blocks_eq : (linked o).syms.length + (linked o).strs.length = 7 := by rw [linked_syms, linked_strs]; rfl
 
+/-- **The world `{}` fits the link**: `putchar` only, no `stdin`, the
+startup class (`Top.startupCheck`, decided on the link of the unit with
+any profile, which it does not read), and `int main(void)` defined once,
+external, in the ABI relation's domain. -/
+theorem worldFits : Common.WorldFits (linked o) {} := by
+  have h : Top.startupCheck ⟨Target.x86_64_linux, [program], fun _ => C.Profile.base⟩ = true := by decide
+  refine ⟨Common.libOK_putchar _, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
+    by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params, by rfl⟩
+
 end
 
 /-! ### The startup memory and `main`'s entry -/
@@ -299,17 +297,5 @@ theorem mainPre_start {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List
       Top.extBlock_after hm hok hops hr (b := 3) (by rw [linked_syms]; rfl) (by rfl) (funDefs_putchar o),
       Top.defBlock_after hm hok hops hr (b := 4) (by rw [linked_syms]; rfl) (by rfl) (funDefs_nd o)⟩,
     gcells_after hm hok hops hr⟩
-
-/-- **The environment calls in only to `main`**: a definition it can
-call in to is that of a symbol with external linkage
-(`Top.callIn_ext_after`), and `main` is the only one with no parameters
-(`funDefIn_main`). -/
-theorem callIn_main {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
-    {m₁ : Mem} (hm : InitMem (linked o) m) (hops : Mem.EnvOps A { m with constraints := cs } ops m₁)
-    (hr : Libc.NoReads ops) {fa u : Nat} {d : FunctionDecl} {body : FunctionBody}
-    (ht : CallInTarget (linked o) m₁ fa u d body) : u = 0 ∧ d = mainDecl ∧ body = mainBody := by
-  obtain ⟨⟨su, sn⟩, hs, hu, h⟩ := Top.callIn_ext_after hm (noInitAddrs_linked o) hops hr ht
-  simp only at hu; subst hu
-  exact funDefIn_main o h hs
 
 end TrackerTheorems.Digits

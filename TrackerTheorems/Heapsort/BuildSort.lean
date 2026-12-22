@@ -178,6 +178,8 @@ theorem exec_sortPass [E.PreTrue] (hL : SiftLink L u bs bh) (hs : SiftSpec L E u
   have htb : (A.bind "t" M.next).locals "t" = some M.next := by simp [Act.bind]
   have hlvt : (A.bind "t" M.next).localVar "t" = some (mLV "t") := hA.localVar_t
   have htv : declVol ⟨L, A.bind "t" M.next⟩ (.local "t") = false := by simp only [declVol, hlvt]; rfl
+  have hta : ∀ l, arrNoVol ⟨L, A.bind "t" M.next⟩ (lvT l) = true := fun _ => by
+    simp [arrNoVol, namedObj, lvT, hlvt, mLV_t_type, arrayQuals, tRec]
   have hbt : M.next ≠ bh := by bomega
   -- `struct rec t = { 0, 0 };`
   refine exec_nullSeq (exec_initT hX' htb hlvt mLV_t_type hc₁ lt ?_)
@@ -192,7 +194,7 @@ theorem exec_sortPass [E.PreTrue] (hL : SiftLink L u bs bh) (hs : SiftSpec L E u
     (pureVal_rdLocal_sameBut hS hA'.n (by bomega) (by bomega) _ _ _ _ _ _ _ _).trans
       (mpv_rdI hT hA' (.inr rfl) hA'.n hcn₂ l₁ l₂)
   -- `t = heap[0]; heap[0] = heap[n]; heap[n] = t;`
-  refine exec_nullSeq (exec_swapRecs hX' hH₂ htb htv hbt hts₂ (i := 0) (c := m) (by decide) hm (by omega)
+  refine exec_nullSeq (exec_swapRecs hX' hH₂ htb htv hta hbt hts₂ (i := 0) (c := m) (by decide) hm (by omega)
     (fun _ _ => rfl) (fun _ _ => rfl) (fun M' hS => hn₂ M' hS _ _) (fun M' hS => hn₂ M' hS _ _) ?_)
   refine exec_nullSeq ?_
   -- `sift(0, n);`

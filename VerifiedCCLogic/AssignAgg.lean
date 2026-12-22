@@ -118,23 +118,27 @@ theorem not_volAggAt_of_volFree {blk : Block} (hb : blockVolFree blk = true) (of
     simp only [tyVolFree] at hb
     rintro (⟨⟨p, q, t', c, hs, hc, hn⟩, hall⟩ | ⟨-, ⟨p, o, q, t', s, hs, hsz, h1, h2⟩, hall⟩)
     · have := hall p q t' c hs hc hn; rw [(sub_volFree hb hs).2.1] at this; cases this
-    · have := hall p o q t' s hs hsz h1 h2; rw [(sub_volFree hb hs).2.1] at this; cases this
+    · have := hall p o q t' s hs hsz h1 h2
+      rw [(sub_volFree hb hs).2.1, qtNoVol_arrayQuals (sub_volFree hb hs).1] at this; simp at this
   | untyped => exact id
   | unknown => exact id
 
 /-- A whole access touches no volatile object when its lvalue names none
 declared `volatile` and its block's declared type has no volatile bit. -/
 theorem not_volTouchAgg {X : Ctx} {e : Option Ast.Expr} {blk : Block} {off n : Nat}
-    (he : ∀ t v p loc, e.bind (namedObj X) = some (t, v, p, loc) → v = false) (hb : blockVolFree blk = true) :
+    (he : ∀ t v p loc, e.bind (namedObj X) = some (t, v, p, loc) → v = false)
+    (ha : ∀ t v p loc, e.bind (namedObj X) = some (t, v, p, loc) → (arrayQuals t).volatile = false)
+    (hb : blockVolFree blk = true) :
     ¬ VolTouchAgg X e blk off n := by
   have hn := not_volAggAt_of_volFree hb off n
   unfold VolTouchAgg
   split
   · rename_i t v p loc hnm
     have hv := he t v p loc hnm
+    have hav := ha t v p loc hnm
     split
     · split
-      · simp [hv]
+      · simp [hv, hav]
       · exact hn
     · exact hn
   · exact hn
@@ -145,6 +149,18 @@ theorem accessOf_composite {T : Target} {t : QualType} {c : CompositeId} (h : t.
 
 /-! ### The premises -/
 
+/-- The lvalue `e` names no array of volatile elements (`arrayQuals`),
+which `VolTouchAgg` counts as a volatile designation. -/
+def arrNoVol (X : Ctx) (e : Ast.Expr) : Bool :=
+  match namedObj X e with
+  | some (t, _, _, _) => !(arrayQuals t).volatile
+  | none => true
+
+theorem namedObj_arrNoVol {X : Ctx} {e : Ast.Expr} (h : arrNoVol X e = true) :
+    ∀ t v p loc, namedObj X e = some (t, v, p, loc) → (arrayQuals t).volatile = false := by
+  intro t v p loc hn
+  simpa [arrNoVol, hn] using h
+
 /-- **The assignment `lhs = src` of a structure or union** copies the
 `n` bytes `bs` of the object at offset `off'` of block `b'` to the slot
 at offset `off` of block `b`, aligned to `al`. -/
@@ -153,6 +169,8 @@ structure AsgAgg (X : Ctx) (m : Mem) (lhs src : Ast.Expr) (b off b' off' n al : 
   srcLoc : locVal X m src = some (.blk b' off')
   vol : volFree X lhs = true
   srcVol : volFree X src = true
+  arrVol : arrNoVol X lhs = true
+  srcArrVol : arrNoVol X src = true
   nonvol : lhs.ty.quals.volatile = false
   srcNonvol : src.ty.quals.volatile = false
   sameTy : src.ty.ty = lhs.ty.ty
@@ -305,7 +323,7 @@ theorem AsgAgg.not_redUB_conv (h : AsgAgg X m lhs src b off b' off' n al bs) {ks
     obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
     obtain ⟨blk', hb', hok⟩ := h.read
     rw [hb] at hb'; cases hb'
-    exact not_volTouchAgg (by simpa using namedObj_volFree h.srcVol) hok.2.2.2.2.2.2.2 hvt
+    exact not_volTouchAgg (by simpa using namedObj_volFree h.srcVol) (by simpa using namedObj_arrNoVol h.srcArrVol) hok.2.2.2.2.2.2.2 hvt
   | volCplxLoad hv => simp [h.srcNonvol] at hv
   | bitField _ hbf _ => cases hbf; cases hk
   | volBitField _ _ _ _ _ hbf => cases hbf; cases hk
@@ -469,7 +487,7 @@ theorem AsgAgg.not_redUB_node (h : AsgAgg X m lhs src b off b' off' n al bs) {kl
     obtain ⟨_, -, hkl⟩ := h.lhs_done hl (by simp [RExpr.done])
     cases hkl
     obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
-    exact not_volTouchAgg (by simpa using namedObj_volFree h.vol) (h.slot.nonvol hb) hvt
+    exact not_volTouchAgg (by simpa using namedObj_volFree h.vol) (by simpa using namedObj_arrNoVol h.arrVol) (h.slot.nonvol hb) hvt
   | earlyRead hl' => simp [compoundLhs] at hl'
   | earlyVolObj hl' => simp [compoundLhs] at hl'
   | volVa hva => simp [vaAccessed] at hva

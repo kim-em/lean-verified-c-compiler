@@ -205,6 +205,8 @@ import VerifiedCC.Frontend.IdentityCastFacts
 import VerifiedCC.Frontend.IntKindFacts
 import VerifiedCC.Frontend.PunFacts
 import VerifiedCC.Frontend.MemberReprFacts
+import VerifiedCC.Frontend.UnionAdmitFacts
+import VerifiedCC.Frontend.UnionAdmitB2
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.IntKinds
@@ -226,6 +228,7 @@ import VerifiedCC.Proof.WellTyped.Scoped
 import VerifiedCC.Proof.WellTyped.VmSlice
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
+import VerifiedCC.Proof.Lower.SliceV
 import VerifiedCC.Proof.Lower.RvalueAt
 import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Total
@@ -514,6 +517,7 @@ import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsAsmFrontend
 import VerifiedCC.C.SemTestsVolCopyFrontend
 import VerifiedCC.C.SemTestsVolCases
+import VerifiedCC.C.SemTestsIntPtrVol
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.C.SemTestsSmallGaps
@@ -556,6 +560,7 @@ import VerifiedCC.C.SemTestsCommon
 import VerifiedCC.C.SemTestsCommonAgree
 import VerifiedCC.C.ObjDefs
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
+import VerifiedCC.C.SemTestsLinkImages
 import VerifiedCC.C.VisErase
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
@@ -563,6 +568,20 @@ import VerifiedCC.Proof.Emit.LayoutVolTests
 import VerifiedCC.Proof.Emit.QuietInTests
 import VerifiedCC.Proof.Emit.QuietVolDepsTests
 import VerifiedCC.Proof.Lower.VolWholeTests
+import VerifiedCC.Proof.Lower.Admit
+import VerifiedCC.Proof.Lower.PathTyped
+import VerifiedCC.Proof.Lower.PathTypedState
+import VerifiedCC.Proof.Lower.PathTypedRed
+import VerifiedCC.Proof.Lower.PathTypedStep
+import VerifiedCC.Proof.Lower.Desig
+import VerifiedCC.Proof.Lower.DesigRoot
+import VerifiedCC.Proof.Lower.DesigTyped
+import VerifiedCC.Proof.Lower.DesigMem
+import VerifiedCC.Proof.Lower.DesigSyms
+import VerifiedCC.Proof.Lower.DesigAcc
+import VerifiedCC.Proof.Lower.DesigRed
+import VerifiedCC.Proof.Lower.DesigState
+import VerifiedCC.Proof.Lower.DesigStep
 import VerifiedCC.Proof.Emit.CallVolTests
 import VerifiedCC.Proof.Alloc.Lookup
 import VerifiedCC.Proof.Alloc.Exec

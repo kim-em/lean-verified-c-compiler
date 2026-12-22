@@ -287,19 +287,12 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
         rw [Frontend.Slice.callType_of_not_variadic hnv hfp] at hsig hft hal
         have hargs' := hargs
         rw [hfp, hvar, hok.incoming_nonAtomic] at hargs'
-        -- The prototype's parameters are signature types (`Typed.funTypeOk`),
-        -- none a pointer to a function (a call through one, fn-ptr F3a).
-        have hnf : ∀ q ∈ fty.params, isFnPtr q.ty = false := fun q hq => by
-          cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
-          · exact SF.isFnPtr_sliceFlt (.inl (hft.1.2 q hq))
-          · exact SF.isFnPtr_sliceFlt (hft.1.2 q hq)
         exact call_sig_old hf hdp hfp (pw_imp (fun _ _ h => h.1) hok.abi)
           (fun p hp => by
-            rcases slice_params htf p hp with h | h
-            · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-              rw [isFnPtr_slice hτ]; exact (def_slice hS hdef).noFn p hp τ hτ
-            · exact SF.isFnPtr_sliceFlt (.inr h))
-          hsig hcomp (by simpa using hargs') hal hnf
+            rcases (def_slice hS hdef).params p hp with ⟨τ, h₁, h₂, -⟩ | ⟨-, k, h₁, h₂, -⟩
+            · rw [isFnPtr_slice h₁, isFnPtr_slice h₂]
+            · rw [flt?_ty h₁, flt?_ty h₂])
+          hsig hcomp (by simpa using hargs') hal
     rw [hvar, hok.incoming_nonAtomic] at hargs
     have hpi := incoming_slice hS hdef
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)
@@ -336,9 +329,10 @@ theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (
   exact ⟨rfl, hk⟩
 
 /-- **The calls of `Lc`, from a ready call of C** (the calls of `stmtAt_reach`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
     (hms : MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt fl ps (.expr e c k a stk m)) (hR : CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m)
+    (hinv : InvAt fl false ps (.expr e c k a stk m)) (hR : CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m)
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t' := by
   rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, gen, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
@@ -347,7 +341,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
-  have hinv₁ : InvAt fl ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hst hinv
+  have hinv₁ : InvAt fl false ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hst hinv
   obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
   -- The definition C enters is the one the call is checked against
   -- (`callTarget`): through the block of the callee's symbol.
