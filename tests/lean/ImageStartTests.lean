@@ -170,7 +170,7 @@ its blocks recorded (`Main.pin`). -/
 def mUp : Mem := Main.pin .x86_64_linux unitsU Target.LinkTests.fixtureL mU
 
 theorem pins_U : (Main.pins .x86_64_linux unitsU Target.LinkTests.fixtureL).map (fun c => (c.p, c.q, c.eq)) =
-    [(.blk 0 0 .whole, .addr 0x401000, true)] := by
+    [(.blk 0 0, .addr 0x401000, true)] := by
   decide +kernel
 
 /-- The recorded placement is a consistent one: `main`'s block at
@@ -268,7 +268,7 @@ def unitsAB : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines
 theorem syms_AB : (Main.srcOf .x86_64_linux unitsAB).syms = [⟨some 0, "a"⟩, ⟨some 0, "b"⟩, ⟨none, "main"⟩] := by decide
 
 theorem pins_AB : (Main.pins .x86_64_linux unitsAB abL).map (fun c => (c.p, c.q, c.eq)) =
-    [(.blk 0 0 .whole, .addr 0x405000, true), (.blk 1 0 .whole, .addr 0x405004, true), (.blk 2 0 .whole, .addr 0x401000, true)] := by
+    [(.blk 0 0, .addr 0x405000, true), (.blk 1 0, .addr 0x405004, true), (.blk 2 0, .addr 0x401000, true)] := by
   decide +kernel
 
 /-- An unrevealed `int` block, the one `mAB` gives `a` and `b`. -/
@@ -331,9 +331,9 @@ theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin .x86_64_li
   rw [pins_AB] at hm
   have h0 := hm _ (List.mem_cons_self ..)
   have h1 := hm _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
-  have l0 : Mem.locOf pl (.blk 0 0 .whole) = pl 0 := rfl
-  have l1 : Mem.locOf pl (.blk 1 0 .whole) = pl 1 := rfl
-  have l4 : Mem.locOf pl (.blk 0 4 .whole) = pl 0 + 4 := rfl
+  have l0 : Mem.locOf pl (.blk 0 0) = pl 0 := rfl
+  have l1 : Mem.locOf pl (.blk 1 0) = pl 1 := rfl
+  have l4 : Mem.locOf pl (.blk 0 4) = pl 0 + 4 := rfl
   have a0 : Mem.locOf pl (.addr 0x405000) = 0x405000 := rfl
   have a1 : Mem.locOf pl (.addr 0x405004) = 0x405004 := rfl
   have e0 := of_decide_eq_true h0
@@ -341,7 +341,7 @@ theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin .x86_64_li
   have e := of_decide_eq_false h
   rw [l0, a0] at e0
   rw [l1, a1] at e1
-  rw [l4, l1] at e
+  simp only [Ptr.loc] at e; rw [l4, l1] at e
   omega
 
 /-- **The initial states with the environment in control have the
@@ -405,7 +405,7 @@ theorem statics_Str : (Main.srcOf .x86_64_linux unitsStr).statics = [⟨none, "m
 theorem label_Str : Main.imageLabel unitsStr ⟨some 0, ".str.0"⟩ = some "u..str.0" := rfl
 
 theorem pins_Str : (Main.pins .x86_64_linux unitsStr strL).map (fun c => (c.p, c.q, c.eq)) =
-    [(.blk 0 0 .whole, .addr 0x401000, true), (.blk 1 0 .whole, .addr 0x402010, true)] := by
+    [(.blk 0 0, .addr 0x401000, true), (.blk 1 0, .addr 0x402010, true)] := by
   decide +kernel
 
 /-- A memory matching the image reserves two block identifiers, for
