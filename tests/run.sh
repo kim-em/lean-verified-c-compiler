@@ -8127,45 +8127,80 @@ for m in "the marked blocks differ||/$open/{n;s/\$/ x/;}" \
   elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the same edit '$both' to both files the blocks still match"
   else fail "workflows: the edit '$both' to both: exit $wf_rc, '$wf_out'"; fi
 done
-# nightly.yml's long restores CI's Lake cache read only: the same path,
-# key and restore keys, in order, as ci.yml's restore (step `Restore
-# Lake`), through actions/cache/restore (never a cache action that saves).
+# nightly.yml's long restores CI's Lake cache read only: its marked
+# Lake restore block is ci.yml's, byte for byte (the same path, key and
+# restore keys, so the same cache), in each file once, inside the job
+# (build-and-test, long), before the job's hand-over to the user ci and its
+# build; the step is actions/cache/restore, with no condition and no
+# lookup-only (so it always downloads).
 cat > "$out/same-lake.py" <<'PY'
 import re, sys
-def step(path, name):
-    text = open(path, encoding="utf-8").read()
-    m = re.search(r"(?m)^      - name: " + re.escape(name) + r"[ \t]*\n((?:        .*\n|[ \t]*\n)*)", text)
-    if not m:
-        print("%s: no step '%s'" % (path.rsplit("/", 1)[-1], name)); sys.exit(1)
-    body = m.group(1)
-    uses = re.search(r"(?m)^        uses: (\S+)", body)
-    p = re.search(r"(?m)^          path: (.*)$", body)
-    k = re.search(r"(?m)^          key: (.*)$", body)
-    r = re.search(r"(?m)^          restore-keys: \|\n((?:            \S.*\n)+)", body)
-    return (uses.group(1) if uses else None, p.group(1).strip() if p else None,
-            k.group(1).strip() if k else None,
-            [l.strip() for l in r.group(1).splitlines()] if r else None)
-ci = step(sys.argv[1], "Restore Lake")
-ni = step(sys.argv[2], "Restore CI's Lake cache")
-if not (ci[0] or "").startswith("actions/cache/restore@") or not (ni[0] or "").startswith("actions/cache/restore@"):
-    print("not actions/cache/restore: %s, %s" % (ci[0], ni[0])); sys.exit(1)
-if ci[1:] != ni[1:] or None in ci[1:] or not ci[3]:
-    print("the restores differ: %r vs %r" % (ci[1:], ni[1:])); sys.exit(1)
+B = b"      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long, before the build (tests/run.sh, area workflows)."
+E = b"      # <<< The Lake restore (end)."
+def block(path, job):
+    name = path.rsplit("/", 1)[-1]
+    lines = open(path, "rb").read().split(b"\n")
+    lines = [l.rstrip(b"\r") for l in lines]
+    b = [k for k, l in enumerate(lines) if l == B]
+    e = [k for k, l in enumerate(lines) if l == E]
+    if len(b) != 1 or len(e) != 1 or e[0] < b[0]:
+        print("%s: no single pair of Lake restore markers" % name); sys.exit(1)
+    starts = [k for k, l in enumerate(lines) if re.match(rb"^  [A-Za-z0-9_-]+:[ \t]*(#.*)?$", l)]
+    owner = [k for k in starts if k < b[0]]
+    if not owner or not re.match(rb"^  " + re.escape(job) + rb":", lines[owner[-1]]):
+        print("%s: the Lake restore is not in job %s" % (name, job.decode())); sys.exit(1)
+    after = [k for k in starts if k > owner[-1]]
+    end = after[0] if after else len(lines)
+    if e[0] > end:
+        print("%s: the Lake restore is not in job %s" % (name, job.decode())); sys.exit(1)
+    rest = lines[e[0] + 1:end]
+    def first(pat):
+        return next((k for k, l in enumerate(rest) if re.match(pat, l)), None)
+    hand = first(rb"^      - name: Hand the workspace and HOME to ci[ \t]*$")
+    build = first(rb"^        run: lake build[ \t]*$")
+    if hand is None or build is None or build < hand:
+        print("%s: the Lake restore is not before the hand-over and the build" % name); sys.exit(1)
+    body = lines[b[0] + 1:e[0]]
+    if not any(l.startswith(b"        uses: actions/cache/restore@") for l in body):
+        print("%s: the Lake restore is not actions/cache/restore" % name); sys.exit(1)
+    if any(re.match(rb"^\s+(if|lookup-only|fail-on-cache-miss|continue-on-error):", l) for l in body):
+        print("%s: the Lake restore has a condition or option" % name); sys.exit(1)
+    return body
+if block(sys.argv[1], b"build-and-test") != block(sys.argv[2], b"long"):
+    print("the Lake restore blocks differ"); sys.exit(1)
 PY
 wf_rc=0; wf_out=$(python3 -I "$out/same-lake.py" "$root/.github/workflows/ci.yml" "$root/.github/workflows/nightly.yml" 2>&1) || wf_rc=$?
-if [ "$wf_rc" -eq 0 ]; then pass "workflows: nightly.yml's long restores CI's Lake cache (the same path, key and restore keys, restore only)"
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: nightly.yml's long restores CI's Lake cache (the same bytes as ci.yml's restore, before the build, restore only)"
 else fail "workflows: the nightly Lake restore (exit $wf_rc): $wf_out"; fi
-# It fails when nightly's key, a restore key, or the action differ.
-for m in "the restores differ|/name: Restore CI's Lake cache/,/restore-keys/s/b70dd3c4c010/000000000000/" \
-         "the restores differ|/name: Restore CI's Lake cache/,/Hand the workspace/{/hashFiles('lake-manifest.json') }}-\$/d;}" \
-         "not actions/cache/restore|/name: Restore CI's Lake cache/,/path:/s|actions/cache/restore@|actions/cache@|"; do
-  want=${m%%|*}; edit=${m#*|}
-  sed -e "$edit" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml"
-  wf_rc=0; wf_out=""
-  if cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml"; then wf_rc=2; wf_out="the edit changed nothing"
-  else wf_out=$(python3 -I "$out/same-lake.py" "$root/.github/workflows/ci.yml" "$out/nightly-edited.yml" 2>&1) || wf_rc=$?; fi
-  if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"$want"* ]]; then pass "workflows: the nightly Lake restore edit '$edit' is caught"
-  else fail "workflows: the nightly Lake restore edit '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
+# It fails on a change to nightly's block alone (the key's digest, the
+# path, the order of the restore keys, a blank line), on a lookup-only or
+# condition added to both, and on the block moved after the build; and it
+# passes after the same comment is added to both.
+lk_mut() { # both-edit nightly-edit (sed scripts)
+  sed -e "$1" "$root/.github/workflows/ci.yml" > "$out/ci-edited.yml" || { echo "sed failed"; return 2; }
+  sed -e "$1" -e "$2" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml" || { echo "sed failed"; return 2; }
+  cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml" && { echo "the edit changed nothing"; return 2; }
+  python3 -I "$out/same-lake.py" "$out/ci-edited.yml" "$out/nightly-edited.yml"
+}
+lopen='^      # >>> The Lake restore'; lclose='^      # <<< The Lake restore'
+for m in "the Lake restore blocks differ||/$lopen/,/$lclose/s/b70dd3c4c010/000000000000/" \
+         "the Lake restore blocks differ||/$lopen/,/$lclose/s|path: .lake|path: .nothing|" \
+         "the Lake restore blocks differ||/$lopen/,/$lclose/{/lake-manifest.json') }}-\$/{h;d;};/$lclose/{x;p;x;};}" \
+         "the Lake restore blocks differ||/$lopen/,/$lclose/s/^\\(          restore-keys: |\\)\$/\\1\\n/" \
+         "a condition or option|/$lopen/,/$lclose/{/^        with:/a\\          lookup-only: true
+}|" \
+         "a condition or option|/$lopen/,/$lclose/{/^        id: lake-cache/a\\        if: github.event_name == 'schedule'
+}|" \
+         "not before the hand-over and the build||/$lopen/,/$lclose/d;/^        run: lake build\$/r $out/lake-block.txt" \
+         "|/$lopen/a\\      # a comment in both|"; do
+  want=${m%%|*}; rest=${m#*|}; both=${rest%%|*}; edit=${rest#*|}
+  sed -n "/$lopen/,/$lclose/p" "$root/.github/workflows/nightly.yml" > "$out/lake-block.txt"
+  wf_rc=0; wf_out=$(lk_mut "$both" "$edit" 2>&1) || wf_rc=$?
+  if [ -n "$want" ]; then
+    if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"$want"* ]]; then pass "workflows: the Lake restore edit '$both$edit' is caught ($wf_out)"
+    else fail "workflows: the Lake restore edit '$both$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
+  elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the same edit '$both' to both files the Lake restores still match"
+  else fail "workflows: the Lake restore edit '$both' to both: exit $wf_rc, '$wf_out'"; fi
 done
 fi # workflows
 

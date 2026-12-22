@@ -128,7 +128,10 @@ jobs:
       # action's own save runs only when the whole job succeeds, so while
       # main was red no run saved its build. After a manifest change no
       # cache matched, and every run built cold (33 to 42 minutes,
-      # December 2026) until one passed.
+      # December 2026) until one passed. Saved after the build, a cache no
+      # longer needs the later steps to pass; it is still not saved when
+      # its key already exists (keys are immutable) or the upload fails
+      # (the save step then warns).
       - name: Restore elan
         id: elan-cache
         uses: actions/cache/restore@v4
@@ -139,13 +142,15 @@ jobs:
       # The image digest is in the key: the image's tools build .lake (its
       # gcc, binutils and C headers for the C parts). Lake links lean-cc
       # against the Lean release's bundled glibc, not the image's; the image
-      # supplies glibc at run time. The restore takes this commit's cache,
-      # else the newest of the same image, toolchain and manifest, else
-      # the newest of the same image and toolchain (the last restore key
-      # drops the manifest, so that after a dependency bump the build need
-      # not start from nothing), else none. Lake rebuilds what is missing
-      # or out of date, and moves the dependency checkouts to the
+      # supplies glibc at run time. The key hashes the Lean sources, the
+      # manifest and lakefile.toml (not every input Lake tracks). The
+      # restore takes an exact match of the key, else the newest cache of
+      # the same image, toolchain and manifest, else the newest of the same
+      # image and toolchain (so that after a dependency bump the build need
+      # not start from nothing), else none. Lake then rebuilds whatever is
+      # missing or out of date, and moves the dependency checkouts to the
       # manifest's revisions; dep_pins.py checks them after the build.
+      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long, before the build (tests/run.sh, area workflows).
       - name: Restore Lake
         id: lake-cache
         uses: actions/cache/restore@v4
@@ -155,6 +160,7 @@ jobs:
           restore-keys: |
             lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
             lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-
+      # <<< The Lake restore (end).
 
       # Checkout and the cache restore ran as root.
       - name: Hand the workspace and HOME to ci
@@ -226,8 +232,8 @@ jobs:
       # The audit's self-test (scripts/audit-selftest.sh) checks the audit
       # tool, not the code: it runs nightly, in `long`. The three checks
       # run one after another, not in parallel as the local gate runs them:
-      # the hosted runner (4 CPUs, 16 GB) has too little memory for three
-      # Lean processes over the whole build at once.
+      # the hosted runner has 16 GB, under the 32 GB the coordinator's
+      # ruling set for running them in parallel.
       - name: Audit for forbidden constructs
         run: scripts/audit.sh
 

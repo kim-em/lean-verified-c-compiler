@@ -74,9 +74,11 @@ version=$("$cerb" --version) || die "'cerberus --version' failed"
 # itself (and the translations it imports), independently of what
 # VerifiedCC.lean imports: a verdict or hash line that does not
 # type-check fails here (exit 1). Without `lake` (the nightly `cerberus`
-# job installs no Lean) this is left to hosted CI on main (.github/workflows/ci.yml,
-# which builds the module explicitly), and the helper still checks the
-# file's format, its verdict list and that VerifiedCC.lean imports it.
+# job installs no Lean, or a local run without it) this run skips the
+# elaboration, and says so; the helper still checks the file's format, its
+# verdict list and that VerifiedCC.lean imports it. Hosted CI on main
+# (.github/workflows/ci.yml) and nightly.yml's long build the module
+# explicitly, for the revisions they run on.
 check_lean="$root/VerifiedCC/Spike/WitnessCheck.lean"
 # --lean-check with no check file is a setup error (exit 2), found before
 # Lake is invoked (which would fail on the missing module: exit 1).
@@ -102,7 +104,7 @@ if [ "$lean" = on ] || { [ "$lean" = auto ] && [ -f "$check_lean" ]; }; then
     fi
     rm -f "$log"
   else
-    echo "lake not on PATH: elaboration of VerifiedCC.Spike.WitnessCheck left to hosted CI on main (ci.yml) and nightly long"
+    echo "lake not on PATH: this run did not elaborate VerifiedCC.Spike.WitnessCheck (hosted CI on main and nightly long build it, for the revisions they run on)"
   fi
 fi
 

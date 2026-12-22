@@ -1235,22 +1235,27 @@ must stay fast and cheap (ledger 200; about 10 minutes with a warm cache):
   `--only fixtures,intake,emit,workflows`, with actionlint required.
 
 It caches elan and `.lake`, restoring both before the build and saving
-them straight after it, so that a failure in a later step does not lose
-the build (the cache action's own save runs only when the whole job
-succeeds: while `main` was red no run saved, and after a manifest change
-in December 2026 no cache matched, so every run built cold until one
-passed). The `.lake` restore takes the commit's cache, else the newest of
-the same image, toolchain and manifest, else the newest of the same image
-and toolchain (after a dependency bump), else none.
+them straight after it, so that saving no longer needs the later steps to
+pass (the cache action's own save runs only when the whole job succeeds:
+while `main` was red no run saved, and after a manifest change in December
+2026 no cache matched, so every run built cold until one passed). A save
+still does nothing when its key already exists (keys are immutable) and
+only warns when the upload fails. The `.lake` key hashes the Lean sources,
+the manifest and `lakefile.toml`; the restore takes an exact match of it,
+else the newest cache of the same image, toolchain and manifest, else the
+newest of the same image and toolchain (after a dependency bump), else
+none, and Lake then rebuilds whatever is missing or out of date.
 
 The rest runs nightly, in `nightly.yml`'s `long` job, in the same pinned
 container: every check above (the witness modules named explicitly too),
 every area of `tests/run.sh` (the differential and ABI quick modes,
 `bench-smoke.sh`, the sample theorems, the mutation-check and tracker
 tests, the pinned real build-system projects), with c-testsuite and
-actionlint fetched, and `scripts/audit-selftest.sh`. The audit, its
-self-test, the axioms and the statement dependencies run there whether or
-not the suite passed. `long` restores CI's `.lake` cache read only. The
+actionlint fetched, and `scripts/audit-selftest.sh`. Once the build has
+passed, the audit, its self-test, the axioms and the statement
+dependencies run there before the suite, each in its own step, so that no
+area's failure or hang can hide them; the suite has a 180-minute limit,
+and each fetch is a step of its own, which the suite does not depend on. `long` restores CI's `.lake` cache read only. The
 other nightly jobs (`kernel`, `difftest`, `cerberus`, `pinned`) and the
 weekly mutation checks are unchanged. Locally, `tests/run.sh` with no
 option still runs every area, and the gate is unchanged.

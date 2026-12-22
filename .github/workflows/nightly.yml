@@ -114,14 +114,17 @@ jobs:
           /tmp/san-asan
     # <<< The pinned container (end).
       - uses: actions/checkout@v4
-      # CI's Lake cache, read only (ci.yml saves it): the same container,
-      # key, restore keys and path list as ci.yml's (tests/run.sh, area
-      # workflows, checks that they match). The restore takes CI's cache of
-      # this commit, else the newest of the same image, toolchain and
+        id: checkout
+      # CI's Lake cache, read only (ci.yml saves it): the marked block is
+      # ci.yml's restore, byte for byte. It takes an exact match of CI's
+      # key (which hashes the Lean sources, the manifest and lakefile.toml),
+      # else the newest cache of the same image, toolchain and
       # manifest, else the newest of the same image and toolchain, else
       # none (an evicted cache); Lake then rebuilds whatever is missing or
       # out of date.
-      - name: Restore CI's Lake cache
+      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long, before the build (tests/run.sh, area workflows).
+      - name: Restore Lake
+        id: lake-cache
         uses: actions/cache/restore@v4
         with:
           path: .lake
@@ -129,8 +132,35 @@ jobs:
           restore-keys: |
             lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
             lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-
-      # Checkout and the cache restore ran as root.
+      # <<< The Lake restore (end).
+      # The downloads of every tests/MANIFEST record this job fetches (the
+      # benchmark inputs, and the tools and projects the suite uses), keyed
+      # on the manifest and fetch script, restored before any fetch and
+      # saved straight after the benchmark fetch (the cache action's own
+      # save runs only when the whole job succeeds). fetch.sh re-verifies
+      # every checksum and every unpacked tree on a cache hit: a fetched
+      # file that does not match is downloaded again, and an unpacked tree
+      # that does not match its (verified) archives is re-extracted from
+      # them. The paths are the cache's entries, not the directory itself:
+      # the cache action hands the matched paths to tar, which archives a
+      # directory whole, so an exclusion only removes an entry the pattern
+      # matched. Every entry of .cache/bench is kept but build, results,
+      # .tmp.* (fetch.sh's scratch: an interrupted download, extraction or
+      # lock creation) and .lock.* (the records' locks).
+      - name: Restore benchmark downloads
+        id: bench-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/bench/*
+            !.cache/bench/build
+            !.cache/bench/results
+            !.cache/bench/.tmp.*
+            !.cache/bench/.lock.*
+          key: bench-inputs-${{ hashFiles('tests/MANIFEST', 'bench/fetch.sh') }}
+      # Checkout and the cache restores ran as root.
       - name: Hand the workspace and HOME to ci
+        id: handoff
         shell: bash --noprofile --norc -eo pipefail {0}
         run: chown -R ci:ci "$GITHUB_WORKSPACE" "$HOME"
       - name: Install elan
@@ -141,44 +171,18 @@ jobs:
       - name: Build
         id: build
         run: lake build
-      # As in ci.yml: the dependency checkouts at their pins, and the
-      # Cerberus witness's Lean check modules, named explicitly.
+      # Each check after the build runs whenever the build passed, whatever
+      # the checks before it did, in a step of its own so that each result
+      # is reported. The proof checks come before the suite, so that a
+      # failing or hung area cannot hide them. As in ci.yml: the dependency
+      # checkouts at their pins, and the Cerberus witness's Lean check
+      # modules, named explicitly.
       - name: Check the dependency checkouts
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 -I scripts/dep_pins.py
       - name: Build the witness check module
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: lake build VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.WitnessCheck
-      # The pinned real projects of tests/build-systems/run.sh
-      # (tests/MANIFEST, kind tool), which tests/run.sh builds with
-      # CC=lean-cc when their cache is present; the build tools come from
-      # the image's archive (the first step).
-      - name: Fetch the pinned build-system projects
-        run: bench/fetch.sh expat zlib inih
-      # c-testsuite (tests/MANIFEST, kind tool), at its pinned revision and
-      # checksum, so that the differential harness's quick mode runs its
-      # in-slice cases (docs/TESTING.md, *Corpora*); and actionlint, which
-      # the workflow check requires here (REQUIRE_ACTIONLINT), so it never
-      # falls back to the context check alone.
-      - name: Fetch c-testsuite and actionlint
-        run: bench/fetch.sh c-testsuite actionlint
-      # Every area. The toy projects and the pinned projects must both
-      # run. No MemorySanitizer in this container: when clang 18's MSan
-      # finds the runner kernel's mmap randomisation (32 bits) incompatible
-      # with its memory layout, it re-executes itself under
-      # personality(ADDR_NO_RANDOMIZE), which the container's default
-      # seccomp profile denies, so some runs fail at start-up ("CHECK
-      # failed: msan_linux.cpp"), whatever the program. The `difftest`
-      # job, on the runner itself, lets the harness use MSan when its
-      # probes pass, and a local run on the pinned host toolchain
-      # (docs/TOOLCHAIN.md) uses it too.
-      - name: Test suite
-        env:
-          DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
-        run: |
-          export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
-          REQUIRE_ACTIONLINT=1 BUILD_SYSTEMS_REQUIRE=toy,real tests/run.sh
-      # The checks below run whether or not the suite passed (a failing
-      # area must not hide them), each in its own step, so that each one's
-      # result is reported; they need only the build.
       - name: Audit for forbidden constructs
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/audit.sh
@@ -191,46 +195,58 @@ jobs:
       - name: Statement dependencies of the main theorems
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/statement-deps.sh
+      # The fetches (tests/MANIFEST, kind tool), each its own step, so that
+      # one failed download is reported and does not stop the others or
+      # the suite (whose areas that need it then fail or skip as they
+      # say). The pinned real projects of tests/build-systems/run.sh,
+      # which tests/run.sh builds with CC=lean-cc when their cache is
+      # present; the build tools come from the image's archive (the first
+      # step). c-testsuite, at its pinned revision and checksum, so that
+      # the differential harness's quick mode runs its in-slice cases
+      # (docs/TESTING.md, *Corpora*). actionlint, which the workflow check
+      # requires here (REQUIRE_ACTIONLINT), so it never falls back to the
+      # context check alone.
+      - name: Fetch the pinned build-system projects
+        if: ${{ !cancelled() && steps.handoff.outcome == 'success' }}
+        run: bench/fetch.sh expat zlib inih
+      - name: Fetch c-testsuite
+        if: ${{ !cancelled() && steps.handoff.outcome == 'success' }}
+        run: bench/fetch.sh c-testsuite
+      - name: Fetch actionlint
+        if: ${{ !cancelled() && steps.handoff.outcome == 'success' }}
+        run: bench/fetch.sh actionlint
+      # Every area. The toy projects and the pinned projects must both
+      # run. No MemorySanitizer in this container: when clang 18's MSan
+      # finds its memory layout incompatible with the runner kernel's
+      # address-space randomisation (high mmap entropy), it tries to turn
+      # randomisation off with personality(ADDR_NO_RANDOMIZE) and re-execute
+      # itself; the container's default seccomp profile denies that call,
+      # so some runs fail at start-up ("CHECK failed: msan_linux.cpp"),
+      # whatever the program. The `difftest` job, on the runner itself,
+      # lets the harness use MSan when its probes pass, and a local run on
+      # the pinned host toolchain (docs/TOOLCHAIN.md) uses it too. The
+      # limit (the suite took 40 to 75 minutes in CI's container, December
+      # 2026) leaves the benchmark steps below room within the job's 360.
+      - name: Test suite
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 180
+        env:
+          DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
+        run: |
+          export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
+          REQUIRE_ACTIONLINT=1 BUILD_SYSTEMS_REQUIRE=toy,real tests/run.sh
       # Benchmark smoke run: fetch every pinned input (checksums verified)
       # and check every workload's output with gcc. Timings from shared
       # runners are not used against the targets (docs/BENCHMARKS.md):
       # --mode smoke keeps CoreMark short, and --cpu -1 disables pinning
       # (CPU 8 is the pinned machine's; hosted runners have fewer CPUs).
-      # These steps need no build and run whatever the steps above did. The
-      # downloads are cached, keyed on the manifest and fetch script, and
-      # saved straight after the fetch (the cache action's own save runs
-      # only when the whole job succeeds);
-      # fetch.sh re-verifies every checksum and every unpacked tree on a
-      # cache hit: a fetched file that does not match is downloaded again,
-      # and an unpacked tree that does not match its (verified) archives is
-      # re-extracted from them. The paths are the cache's entries, not the
-      # directory itself: the cache action hands the matched paths to tar,
-      # which archives a directory whole, so an exclusion only removes an
-      # entry the pattern matched. Every entry of .cache/bench is kept but
-      # build, results, .tmp.* (fetch.sh's scratch: an interrupted download,
-      # extraction or lock creation) and .lock.* (the records' locks).
-      - name: Restore benchmark downloads
-        id: bench-cache
-        if: ${{ !cancelled() }}
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            .cache/bench/*
-            !.cache/bench/build
-            !.cache/bench/results
-            !.cache/bench/.tmp.*
-            !.cache/bench/.lock.*
-          key: bench-inputs-${{ hashFiles('tests/MANIFEST', 'bench/fetch.sh') }}
-      # The restore ran as root.
-      - name: Hand the restored downloads to ci
-        if: ${{ !cancelled() }}
-        shell: bash --noprofile --norc -eo pipefail {0}
-        run: chown -R ci:ci "$GITHUB_WORKSPACE"
-      # The token is the fetch's alone: the benchmark run (its compilers
-      # and workloads) does not get it.
+      # These steps need no build, and run whatever the build and the suite
+      # did, once the workspace is the user ci's. The token is the fetch's
+      # alone: the benchmark run (its compilers and workloads) does not
+      # get it.
       - name: Benchmark inputs
         id: bench-inputs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.handoff.outcome == 'success' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}  # bench/fetch.sh: raw.githubusercontent.com files through the API
         run: bench/fetch.sh

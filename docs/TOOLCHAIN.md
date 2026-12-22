@@ -141,8 +141,10 @@ binutils, Meson 1.3.2, Clang 18 with its sanitizer runtimes
 (`libclang-rt-18-dev`; the job checks that ASan/UBSan programs
 link and run; the differential harness, which runs in that container
 only in nightly's `long` job, runs without MSan there, through
-`DIFFTEST_SANITIZERS`, since clang 18's MSan re-executes itself under
-`personality(ADDR_NO_RANDOMIZE)` on the runner kernel and the
+`DIFFTEST_SANITIZERS`, since clang 18's MSan, when its memory layout
+does not fit the runner kernel's address-space randomisation (high mmap
+entropy), tries to turn randomisation off with
+`personality(ADDR_NO_RANDOMIZE)` and re-execute itself, and the
 container's default seccomp profile denies that call, so it fails at
 start-up in some runs; the pinned host keeps MSan), Python 3.12 (`scripts/check-axioms.sh`
 needs `tomllib`), and `tzdata`, for the `/etc/localtime` that

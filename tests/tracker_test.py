@@ -6904,9 +6904,11 @@ check("tracker.yml: no workflow-level concurrency; builds one at a time in one g
       not re.search(r"(?m)^concurrency:", wf)
       and re.search(r"(?m)^    concurrency:[ \t]*(?:#[^\n]*)?\n"
                     r"      group: \$\{\{ github\.workflow \}\}-build[ \t]*(?:#[^\n]*)?\n"
-                    r"      cancel-in-progress: false[ \t]*(?:#[^\n]*)?\n    (?! )",
+                    r"      cancel-in-progress: false[ \t]*(?:#[^\n]*)?\n(?:[ \t]*(?:#[^\n]*)?\n)*    (?! )",
                     job_text["build"])
-      and re.search(r"(?m)^    concurrency:\n      group: pages\n      cancel-in-progress: false\n    (?! )",
+      and re.search(r"(?m)^    concurrency:[ \t]*(?:#[^\n]*)?\n"
+                    r"      group: pages[ \t]*(?:#[^\n]*)?\n"
+                    r"      cancel-in-progress: false[ \t]*(?:#[^\n]*)?\n(?:[ \t]*(?:#[^\n]*)?\n)*    (?! )",
                     job_text.get("deploy", "")))
 uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", wf)
 check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
@@ -6914,18 +6916,29 @@ check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
 keys_ = re.findall(r"(?m)^\s*key: (.*)$", wf)
 with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
     ci_wf = f.read()
-ci_keys = re.findall(r"(?m)^\s*key: (.*)$", ci_wf)
-# Every entry of every restore-keys block of ci.yml, whatever its prefix.
-ci_restore = [ln.strip() for m in re.finditer(r"(?m)^([ \t]+)restore-keys:[ \t]*\|[ \t]*\n((?:\1[ \t]+\S.*\n?)+)", ci_wf)
-              for ln in m.group(2).splitlines() if ln.strip()]
+# CI's Lake restore: the block ci.yml marks (tests/run.sh, area workflows,
+# checks that nightly's is the same). Its restore keys are every line after
+# `restore-keys: |` in the block, blank lines skipped (as the cache action
+# reads them); ci.yml has no other restore-keys anywhere, so these are all
+# the prefixes any CI restore matches.
+ci_lake = re.search(r"(?ms)^      # >>> The Lake restore:[^\n]*\n(.*?)^      # <<< The Lake restore \(end\)\.$", ci_wf)
+ci_lake_body = ci_lake.group(1) if ci_lake else ""
+ci_rk = re.search(r"(?ms)^          restore-keys: \|[ \t]*\n(.*)", ci_lake_body)
+ci_restore = [ln.strip() for ln in (ci_rk.group(1) if ci_rk else "").splitlines() if ln.strip()]
+ci_lake_key = re.search(r"(?m)^          key: (.*)$", ci_lake_body)
+ci_lake_path = re.search(r"(?m)^          path: (.*)$", ci_lake_body)
+tr_path = re.search(r"(?m)id: cache\n\s*uses: actions/cache/restore@[^\n]*\n\s*with:\n\s*path: (.*)$", wf)
 # The tracker's save key as it resolves: `tracker-` and CI's key for the commit.
 tracker_saved = "tracker-" + (keys_[0] if keys_ else "")
-check("tracker.yml: restores under CI's key, and saves lean-cc's build under a key of its own, "
-      "which CI's restore-keys never match",
-      len(keys_) == 2 and keys_[0] in ci_keys
+check("tracker.yml: restores under CI's Lake key and path, and saves lean-cc's build under a key of its own, "
+      "which no CI restore key matches",
+      len(keys_) == 2 and ci_lake_key is not None and keys_[0] == ci_lake_key.group(1).strip()
+      and ci_lake_path is not None and tr_path is not None
+      and ci_lake_path.group(1).strip() == tr_path.group(1).strip() == ".lake"
       and keys_[1] == "tracker-${{ steps.cache.outputs.cache-primary-key }}"
-      and ci_restore and any(r_.startswith("lean-") for r_ in ci_restore)
-      and not any(tracker_saved.startswith(r_) or r_.startswith("tracker-") for r_ in ci_restore)
+      and len(re.findall(r"restore-keys", re.sub(r"(?m)^\s*#.*$", "", ci_wf))) == 1
+      and ci_restore and all(r_.startswith("lean-") for r_ in ci_restore)
+      and not any(tracker_saved.startswith(r_) for r_ in ci_restore)
       and "steps.cache.outputs.cache-matched-key != format('tracker-{0}', steps.cache.outputs.cache-primary-key)" in wf
       and re.search(r"id: cache\n\s*uses: actions/cache/restore@", wf) is not None
       and re.search(r"if: >-\n\s*steps\.cache\.outputs\.cache-hit != 'true' &&\n\s*steps\.cache\.outputs\."

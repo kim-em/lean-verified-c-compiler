@@ -36,8 +36,8 @@ jobs:
   # tracker build together take, so a rule requiring main's head starved
   # the page for a day. When the page's revision cannot be read, only
   # main's current head publishes; an API error otherwise publishes
-  # nothing. The page usually lags main by about one tracker build (builds
-  # run one at a time: job `build`), and never goes back
+  # nothing. The page lags main by roughly one to two tracker builds (an
+  # estimate: builds run one at a time, job `build`), and never goes back
   # (given the premises in docs/TRACKER.md, Deployment: a complete,
   # newest-first deployment history, and each Pages deployment settled
   # before its job ends).
@@ -163,11 +163,12 @@ jobs:
     # One build at a time, whatever the revision: a build takes about an
     # hour, and CI on main (which triggers this workflow) finishes far
     # more often, so builds per revision would run side by side on the
-    # shared runners. A running build is never cancelled; GitHub keeps
-    # one pending build, the one that entered the group last (usually,
-    # not always, the latest revision CI passed), and cancels the one it
-    # replaces. Which revision publishes is settled by the `newer`
-    # checks, not by cancellation.
+    # shared runners. The group never cancels a running build (a manual
+    # cancellation or the timeout still can); GitHub keeps one pending
+    # build, the one that entered the group last (usually, not always,
+    # the latest revision CI passed), and cancels the one it replaces,
+    # which then never reaches the `newer` checks. Of the builds that
+    # run, the `newer` checks decide which may publish.
     concurrency:
       group: ${{ github.workflow }}-build
       cancel-in-progress: false
