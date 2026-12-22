@@ -74,15 +74,14 @@ theorem eval_conv_inv {w s w' s'} {e : Expr (.int w s)} {v : C.Val}
   · cases h
 
 /-- **The offset conversion.** -/
--- vol := false: generalised by c-2a-iii-2c
-theorem ptrConv_conv {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType}
+theorem ptrConv_conv {fl : Bool} {vo : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType}
     {kp ki : C.RExpr} {n n₁ n₂ n₃ : Nat} {vp : Expr .ptr} {vi : AExpr} {cx : List St} {x : Expr .ptr}
     {s : St} {rest : List St}
     (henv : NodeEnv X G L a (.op (.ptrAdd p i sz sub) ty [kp, ki]) m)
     (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki]))
-    (ht : TRAt Y fl false (.op (.ptrAdd p i sz sub) ty [kp, ki]))
+    (ht : TRAt Y fl vo (.op (.ptrAdd p i sz sub) ty [kp, ki]))
     (hmp : MRAt X G ρ m fl kp n [] (some ⟨.ptr, vp⟩) n₁) (hmi : MRAt X G ρ m fl ki n₁ [] (some vi) n₂)
-    (hx : PtrAddR vp sz vi sub n₂ cx x n₃) (hvi : ValOk i.ty (some vi)) (hc : s :: rest = cx) :
+    (hx : PtrAddR vp sz vi sub n₂ cx x n₃) (hvi : ValOkAt true i.ty (some vi)) (hc : s :: rest = cx) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
       AdvAt X L a G fl ρ' (.op (.ptrAdd p i sz sub) ty [kp, ki]) m m' n (flatS s' ++ rest) (some ⟨.ptr, x⟩) n₃) ∧
     (CodeStuck G ρ m s → Wrongs L a (.op (.ptrAdd p i sz sub) ty [kp, ki]) m) := by
@@ -196,7 +195,7 @@ end
 /-- **The offset conversion and negation of pointer arithmetic**, at
 either flag. -/
 theorem ptrConv_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => PtrConvHeadAt X G ρ m fl) := by
-  intro L a X G Y ρ m k n s rest r n' henv hg ht hh
+  intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | conv hmp hmi hx hvi => exact ptrConv_conv henv hg ht hmp hmi hx hvi hc
