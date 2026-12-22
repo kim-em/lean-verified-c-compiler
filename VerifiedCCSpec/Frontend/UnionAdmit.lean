@@ -92,7 +92,8 @@ inductive DRoot where
 * `elem stride len slot`: an element of an array whose elements are
   `stride` bytes apart (6.5.2.1). `len` is the array's length when it is
   known and fixed (`some n`), and `none` through a pointer or for an array
-  of unknown length (`extern int a[];`, 6.7.6.2p4). `slot` names the
+  of unknown length (a declaration `int a[];` of an object defined
+  elsewhere, 6.7.6.2p4). `slot` names the
   subscript's occurrence: the access's position in the full expression,
   and the subscript's place on its path. The valuation gives its value. -/
 inductive DStep where
