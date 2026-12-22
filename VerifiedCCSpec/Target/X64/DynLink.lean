@@ -12,8 +12,13 @@ The process that the dynamic loader starts is modelled as one link
 the loader maps them, in lookup order (docs/design/MUSL-SHARED.md, section
 5.4, T-S1; ledger 195, SQ2 (b) and SQ3 (a)). Between images, a definition
 of a name that an earlier image also defines *loses*: the loader's
-eligible startup lookup after final relocation binds every dynamic
-reference to the name to the earlier one. The joint theorem's admission
+eligible startup lookup after final relocation binds every reference to
+the name that goes through the global lookup to the earlier one. Being
+eligible for that lookup (in `.dynsym`, exported) is not the same as
+having every reference bound through it: a protected definition is
+exported and its own image's references bind to it locally, and a
+default-visibility export's references can bind locally too, under
+`-Bsymbolic-functions`. The joint theorem's admission
 of the units (`C.Linked.ImagesOK`) asks of such a name that each image
 defining it exports it, with default visibility and no common entry; it
 does not check that a losing image binds none of its references to the
@@ -24,17 +29,22 @@ losing definition to weak (`demoteLosers`). Resolution then keeps the
 earliest image's definition, as `C.Linked.demoteLosers` does on the
 source side.
 
-Each image's names that it does not export are its own: the joint link
-spells them image-qualified (`qualName`), in every component of that
-image (`renameComp`), so that they bind only inside it, as the loader
-binds them. Exported names keep their spelling and bind across images.
+Each image's definitions that it does not export are its own: the joint
+link spells them, and that image's references to them, image-qualified
+(`qualName`), in every component of that image (`renameComp`), so that
+they bind only inside it, as the loader binds them. Exported names keep
+their spelling and bind across images, and so does a name an image
+refers to without defining it, whether or not its export list has it.
 
 `preHandoffData` lists the listed objects of musl's dynamic list that the
 loader's pre-handoff closure reads or writes through a slot
 (`scripts/musl_shared_inventory.py`, `pre_handoff.data_symbols`, on the
 pinned musl 1.2.5). The joint theorem refuses a program in which an image
 other than `libc.so` defines one of them, so the loader's accesses to
-them before the handoff and after it reach the same object.
+one before the handoff and after it reach the same object, as do the
+program's references that bind that name. A reference to another name
+of the object, such as the alias `environ` of `__environ`, has its own
+binding.
 -/
 
 namespace VerifiedCC.Target.Link
@@ -125,8 +135,15 @@ program and that `libc.so` does not export (`scripts/musl_shared_inventory.py`,
 pre-handoff code names directly, conservatively, of which it writes
 some only on some paths, `__malloc_replaced` when lookup binds a
 replacement `malloc`, and only reads `__libc_version`). The joint
-source lists them (`C.Linked.loaderObjs`), so the environment may write
-them before the handoff only (`C.EnvOp.loaderWrite`). `__environ`, which
+source lists those that `libc.so`'s units define and it does not export
+(`Main.dynLoaderObjs`, `C.Linked.loaderObjs`). The environment may write
+a listed object by a loader write (`C.EnvOp.loaderWrite`), which the
+source admits only before the handoff, within the object, where it is
+writable; the target's operation (`Open.Ops.loaderWrite`) checks only
+that the label is listed and the byte mapped. A listed object is
+private unless the startup or a boundary crossing shares it
+(`C.ExportReach`); once shared, it is written as any shared object.
+`__environ`, which
 the loader also writes, is exported (with its alias `environ`) and
 reachable through `dlsym`, so it is not listed: it is an ordinary shared
 object, which the environment may write at any time. -/

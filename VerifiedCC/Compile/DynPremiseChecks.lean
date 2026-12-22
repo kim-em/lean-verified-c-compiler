@@ -6,11 +6,17 @@ import VerifiedCCSpec.Correctness
 import VerifiedCC.C.SemTestsLinkAttrs
 
 /-!
-# Theorem 2D's source premises, decided (draft evidence)
+# Two of Theorem 2D's source premises, checked (draft evidence)
 
-Boolean checks of the source-side premises of `Main.RefinesDynAt`, each
-with a kernel proof that it implies the statement's proposition, generic
-over the units, as `DynLinkTests.dynLink_sound` is for `DynLinkedFrom`.
+Boolean checks of two source-side premises of `Main.RefinesDynAt`,
+`C.Linked.ImagesOK` and the well-formed admitted resolution (`∃ L',
+ResolvesIn … L' ∧ L'.WF`), each with a kernel proof that it implies the
+statement's proposition, generic over the units, as
+`DynLinkTests.dynLink_sound` is for `DynLinkedFrom`. The other
+source-side premises are not checked here: `DynNamesFresh` and
+`DynNoInlineOnly` are proved of their program by the witness
+(`DynWitnessTests.w_fresh`, `w_noInline`), separately, and
+`PreHandoffFree` and `OnlyLoaderNames` likewise.
 `DynLinkTests` evaluates them on the compiled program in `run_tac`; the
 kernel cannot evaluate the frontend or the compiler, so what ties the
 evaluation to the propositions is these lemmas.
@@ -23,22 +29,25 @@ evaluation to the propositions is these lemmas.
   and each such clause asks something only of a name some unit
   defines.
 * `wfB` implies `C.Linked.WF` (`wfB_sound`). Most fields are decided as
-  stated. The compatibility fields (`sameObjType`, `sameFunType`,
-  `goneDecls`'s types, and `knrProto`'s parameters) are existential over
-  a relation of the units' structure tables (`Linked.CompatBy`); `wfB`
-  checks them with the empty relation (`Linked.compatBy_none`), which
-  is sound; for declarations naming a structure or union it may refuse a
-  compatible pair. `wfB` is not complete in general: a `false` is not a
-  proof that `WF` fails.
+  stated. The compatibility fields (`sameObjType`, `sameFunType`, and
+  `knrProto`'s parameters) are existential over a relation of the units'
+  structure tables (`Linked.CompatBy`); `wfB` checks them with the empty
+  relation (`Linked.compatBy_none`), which is sound. For declarations
+  naming a structure or union type declared in separate units it may
+  refuse a pair that C17 6.2.7p1 makes compatible, which 6.2.7p2 then
+  allows. `wfB` is not complete in general: a `false` is not a proof
+  that `WF` fails.
 * `resolveOKB` implies `C.Linked.ResolveOK` (`resolveOKB_sound`) given
   two facts about the link environment that no finite check gives:
   that it never both leaves undefined and overrides a name, and a list
   of names covering every name it overrides. `dynEnv` meets both, for
-  every pair of images (`dynEnv_env`, `dynEnv_overrides`).
+  every pair of images (`dynEnv_env`, `dynEnv_overrides`). Its field
+  `goneDecls`, outside `WF`, compares types with the empty relation
+  too, with the same limit.
 * `dynSrcOK` combines them on the statement's expressions:
-  `dynSrcOK_sound` gives `ImagesOK` and a well-formed admitted resolution,
-  the resolution calling no inline copy (`Main.extChoice`), which are the
-  two source premises of `Main.RefinesDynAt`.
+  `dynSrcOK_sound` gives `ImagesOK` and the existential of a well-formed
+  admitted resolution, the resolution calling no inline copy
+  (`Main.extChoice`).
 -/
 
 namespace VerifiedCC.Compile.DynPremiseChecks
@@ -894,10 +903,11 @@ theorem dynImages_foreign (exe lib : DynImage) :
   · simp [h1]
   simp [h0, h1] at h
 
-/-- **Theorem 2D's source premises, checked**: `ImagesOK` of the units
-across the images (`imagesOKB`), `ResolveOK` of their resolution calling
-no inline copy (`Main.extChoice`, `resolveOKB`), and `WF` of that
-resolution (`wfB`). -/
+/-- **Two of Theorem 2D's source premises, checked, field by field**:
+`ImagesOK` of the units across the images (`imagesOKB`), `ResolveOK` of
+their resolution calling no inline copy (`Main.extChoice`,
+`resolveOKB`), and `WF` of that resolution (`wfB`). Not here:
+`DynNamesFresh`, `DynNoInlineOnly`, `PreHandoffFree`, `OnlyLoaderNames`. -/
 def dynSrcChecks (T : Target) (exe lib : DynImage) : List (String × Bool) :=
   let L := srcOf T (dynUnits exe lib)
   let D := dynImages exe lib
@@ -916,9 +926,9 @@ def dynSrcOK (T : Target) (exe lib : DynImage) : Bool :=
   imagesOKB D LE L [0, 1] && resolveOKB LE (L.demoteLosers D) extChoice (foreignNames exe lib) &&
     wfB ((L.demoteLosers D).resolveWith LE extChoice)
 
-/-- **`dynSrcOK` gives Theorem 2D's two source premises**: the units are
-admitted across the images, and some admitted resolution of them (the
-one calling no inline copy) is well formed. -/
+/-- **`dynSrcOK` gives two of Theorem 2D's source premises**:
+`ImagesOK` of the units across the images, and `∃ L', ResolvesIn … L' ∧
+L'.WF`, witnessed by the resolution calling no inline copy. -/
 theorem dynSrcOK_sound {T : Target} {exe lib : DynImage} (h : dynSrcOK T exe lib = true) :
     (srcOf T (dynUnits exe lib)).ImagesOK (dynImages exe lib) (dynEnv exe lib) ∧
       ∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧ L'.WF := by

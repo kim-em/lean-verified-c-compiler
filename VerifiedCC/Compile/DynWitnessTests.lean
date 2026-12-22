@@ -22,9 +22,10 @@ admission (`ImagesOK`) and the resolution are not the trivial ones of a
 single image.
 
 Proved in the kernel: `ldso` is among the library's foreign components,
-`DynNamesFresh`, `ImagesOK`, `PreHandoffFree`, `OnlyLoaderNames`, and the
+`DynNamesFresh`, `DynNoInlineOnly`, `PreHandoffFree` and
+`OnlyLoaderNames`, each by its own proof, and `ImagesOK` and the
 well-formed admitted resolution (`∃ L', ResolvesIn … L' ∧ L'.WF`), the
-last two through `DynPremiseChecks.dynSrcOK_sound`, whose check the kernel
+two results of `DynPremiseChecks.dynSrcOK_sound`, whose check the kernel
 evaluates (`decide +kernel`).
 
 Not proved in the kernel: `DynLinkedFrom compileObj`, which needs each
@@ -33,8 +34,10 @@ unit's compile to succeed. The kernel does not reduce `compileObj` (on
 `witness_premises` takes the evaluated link as a hypothesis (`dynLink …
 = some P`, sound by `DynLinkTests.dynLink_sound`), and `witness_links`
 evaluates it in `run_tac`. So the conjunction of the premises is
-inhabited up to that one evaluation. Nothing here is about the theorem's
-conclusion (`Open.LinkLoaded`, `DynImageStart`, a trace).
+inhabited up to that one evaluation. Nothing here is about the
+conclusion's universal clause: not its antecedents (the environment
+conditions, `Open.LinkLoaded` and the footprint), nor what it then
+asserts (a `DynImageStart` state and the refinement, about a trace).
 -/
 
 namespace VerifiedCC.Compile.DynWitnessTests

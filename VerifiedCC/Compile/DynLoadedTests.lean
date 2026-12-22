@@ -51,7 +51,8 @@ def dynL : Linked where
   exported := []
   envRet := envRetL
 
-/-- The interface: no function called, no object declared. -/
+/-- The interface: it declares no external function and no external
+object. The fixture's call of `g` reaches a definition of the link. -/
 def dynF : Open.Iface := { extNames := [], objs := [], objAligns := [], vols := [] }
 
 /-- The initial memory: the stack `[0x11000, 0x11010)` and the two data

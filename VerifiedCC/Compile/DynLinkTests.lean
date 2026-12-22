@@ -75,17 +75,22 @@ weak object a foreign strong one overrides is asked with its declared
 size, so the fit checks refuse a foreign object too small for it, which
 the raw interface admits. The intake refuses `alias` and `weak`
 (`slice.attribute`), so these units are parsed, not compiled: the
-interface reads the units only, and the linked process the fit checks
-read is that of the units' resolution (an alias renamed to its target,
-the overridden definition dropped), which the intake accepts.
+interface reads the units only. For the weak object, the linked process
+the fit checks read is the link of the units' resolution (the overridden
+definition dropped), which the intake accepts. For the alias it is the
+link of a separate C surrogate of the resolution (the call written to
+the target `t`): the resolved library unit keeps a bodyless entry `t`
+beside the definition, which the intake refuses as a duplicate.
 
 `refused_*`: negative controls. `PreHandoffFree` fails for an
 executable C definition of `__environ` and for a foreign executable
 definition of it; `imageOwnOK` refuses a duplicate strong definition in
 the losing image (the joint link alone accepts it: demotion makes both
 weak) and a common request (`Link.link` gives it no storage); and
-`imagesOKB` refuses one program per clause that `dynImages` can fail
-(every clause but `sorted`, which `dynImages` meets by construction).
+`imagesOKB` refuses, among them, a program failing each of `shared`
+(a protected `f`, `refused_imagesOK_shared`), `crossRef`, `loserOne`,
+`aliasLoser`, `envOne` and `foreignOne`: every clause but `sorted`,
+which `dynImages` meets by construction.
 `checks_refuse` shows `wfB` and `resolveOKB` refusing a type mismatch
 across the images and a foreign strong definition of a checked strong
 one.
@@ -446,9 +451,11 @@ theorem refused_common : True := by
     expectEq (errors (link (jointComps exe lib oE oL) envRetL .exe)) [.defNotLabel 3 "c"]
   trivial
 
-/-- **`ImagesOK` refuses**, clause by clause (`(sorted, shared,
-crossRef, loserOne, aliasLoser, envOne, foreignOne)`; a refusal of
-`imagesOKB` is one of `ImagesOK`, `DynPremiseChecks.not_imagesOK`).
+/-- **`ImagesOK` refuses**, for the clauses `crossRef`, `loserOne`,
+`aliasLoser`, `envOne` and `foreignOne` (clauses in the order `(sorted,
+shared, crossRef, loserOne, aliasLoser, envOne, foreignOne)`; a refusal
+of `imagesOKB` is one of `ImagesOK`, `DynPremiseChecks.not_imagesOK`).
+`refused_imagesOK_shared` covers `shared`.
 A hidden `f` in the library that the executable also defines is no
 refusal: the library's `f` is local to it (`f$1`, `DynImage.ren`), so
 `shared` holds. `crossRef`, a hidden declaration in the executable of the
@@ -474,6 +481,22 @@ theorem refused_imagesOK : True := by
     expectEq (clauses exe lib) [true, true, true, true, true, false, false]
     let (exe, lib) ← unitsOnly [exeSrc] ["int g(void) { return 2; }"] [] [fc [{ name := "f" }]]
     expectEq (clauses exe lib) [true, true, true, true, true, true, false]
+  trivial
+
+/-- **`ImagesOK.shared` refuses a protected definition** of a name both
+images define and export: the library's `f` is protected
+(`visibility("protected")`), so it is exported (`DynImage.exported`) and
+keeps its spelling, and both images define `f`; `shared` asks every
+entry of `f` to have default visibility (`C.plainVis`), which the
+protected one does not. The units are parsed, not compiled. -/
+theorem refused_imagesOK_shared : True := by
+  run_tac do
+    let prot := "__attribute__((visibility(\"protected\")))"
+    let (exe, lib) ← unitsOnly [exeSrc] [prot ++ " int f(void) { return 2; } int g(void) { return f(); }"] [] []
+    expectEq (lib.exported "f", lib.ren 1 "f", exe.ren 0 "f") (true, "f", "f")
+    expectEq (clauses exe lib) [true, false, true, true, true, true, true]
+    expectEq (DynPremiseChecks.imagesOKB (Main.dynImages exe lib) (Main.dynEnv exe lib)
+      (Main.srcOf T (Main.dynUnits exe lib)) [0, 1]) false
   trivial
 
 /-- **`wfB` and `resolveOKB` refuse**: an executable declaration `long

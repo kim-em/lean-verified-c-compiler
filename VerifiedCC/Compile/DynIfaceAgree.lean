@@ -26,7 +26,7 @@ This module proves that when no unit has an inline-only definition, every
 resolution is the `extChoice` one (`resolveWith_choice`), so every
 admitted resolution has the load interface (`dynIface_agree`), and the
 two readings of Theorem 2D coincide. With inline-only definitions the
-units of two resolutions differ (copy names and call targets), and
+units of two resolutions can differ (copy names and call targets), and
 whether their interfaces agree is left open here.
 -/
 

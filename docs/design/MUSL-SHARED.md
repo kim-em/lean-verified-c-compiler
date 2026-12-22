@@ -946,26 +946,37 @@ Specification (`VerifiedCCSpec`):
   object, and each object's pieces form one run, which `Placed` does not
   ask. (iii) `Link.link` and `linkWith` refuse a writable object that
   overlaps any loaded object's `.rodata` range
-  (`Linked.readOnlyObjects`, #1381), not one hull over both images, in
-  which the lower image's `.data` would lie and every ordinary two-image
-  layout would be refused (`LinkTests.two_object_writable_links`). `ImageCheck`'s `segmentProblems`, `roSegmentProblems`
+  (`Linked.readOnlyObjects`, #1381), not one hull over both images, which
+  would refuse a writable object of the lower image that lies between the
+  two images' `.rodata` ranges, as the executable's `counter` and `buf`
+  do in `LinkTests.two_object_writable_links`. `ImageCheck`'s `segmentProblems`, `roSegmentProblems`
   and `codeUnmapped` still read one hull; for the joint image each is an
   obligation of the joint image check, to be made per object there. (iv)
   The loader's hidden data objects (`Link.loaderDataObjs`, the inventory's
   `loader_data_objects_hidden`) are listed by the joint source and target
-  (`Main.dynSrc`, `Main.dynImage`), private at startup unless the
-  environment reaches a pointer to one there (`C.ExportReach`, #1304),
-  and written by the environment only before the handoff
-  (`C.EnvOp.loaderWrite`). `__environ` is exported and not listed. The
-  statement asks that no foreign component other than the loader's
-  (`ldso`) names one of them (`OnlyLoaderNames`, reading each foreign
-  component's input symbols, `Component.extSyms`, B(iv)b), which the
-  inventory checks, fail-closed, on the `lean-cc`-built `libc.so`
-  (MUSL-SH-6); it is pending until that build exists. (v) The load
-  interface (`Main.dynIface`) is the units' after resolution across the
-  images with no inline copy called, so a checked alias is ours and a
-  foreign override is foreign, whatever inline choices the compiler
-  makes. (vi) A common request is refused in the joint link
+  (`Main.dynSrc`, `Main.dynImage`), those that `libc.so`'s units define
+  and it does not export (`Main.dynLoaderObjs`). The private-object rule:
+  a listed object is private at startup unless a block the environment
+  reaches there holds a pointer to it or the environment owns it
+  (`C.ExportReach`, #1304), and a checked unit's pointer to it, passed
+  out later, shares it. The environment's loader write
+  (`C.EnvOp.loaderWrite`) is judged by the source: before the handoff,
+  an integer byte within the object, where it is writable; the target's
+  `Open.Ops.loaderWrite` checks only that the label is listed and the
+  byte mapped. Ordinary shared writes are separate: once a listed object
+  is shared, the environment may write it as any shared object.
+  `__environ` is exported and not listed. The statement asks that no
+  foreign component other than the loader's (`ldso`) names one of them
+  directly (`OnlyLoaderNames`, reading each foreign component's
+  mentions, definitions and input symbols, `Component.extSyms`, B(iv)b);
+  it does not restrict pointers. The inventory checks it, fail-closed, on
+  the `lean-cc`-built `libc.so` (MUSL-SH-6); it is pending until that
+  build exists. (v) The load interface (`Main.dynIface`) is the units'
+  after resolution across the images with no inline copy called, fixed
+  by that construction, so a checked alias is ours and a foreign
+  override is foreign. That it equals the chosen resolution's interface,
+  which the run reads, follows from the premise `DynNoInlineOnly`
+  (`DynIfaceAgree.dynIface_agree`), a completeness limit. (vi) A common request is refused in the joint link
   (`Link.imageOwnOK`), a completeness limit.
 
 Obligations the statement leaves to other steps (from its reviews):
@@ -982,7 +993,10 @@ Obligations the statement leaves to other steps (from its reviews):
   function through an alias to a `static` target is a startup root of the
   source, shared at startup, and the image check confirms that the tag
   reaches the same resolved function; otherwise the loader's call in is
-  the environment's violation.
+  the environment's violation. Exported init/fini names of both images
+  are refused by foreignOne or modelled as interposed; this PR gives a
+  tag target an image-local identity where the real image binds it
+  locally.
 * **The `libc.so` check (MUSL-SH-5), acceptance item:** each foreign
   component of either image is built from one input object, the way the
   commons check builds its evidence components, so that its `extSyms`
@@ -993,6 +1007,15 @@ Obligations the statement leaves to other steps (from its reviews):
   name the link made local, and everything in an image linked without
   `--emit-relocs`. Nothing in Theorem 2D reads it. The check's run must
   cover the actual gcc-built `libc.so` and nauty objects.
+* **The application of Theorem 2D (MUSL-SH-5, MUSL-SH-6), acceptance
+  item:** the application uses the authenticated loader occurrences
+  among `libc.so`'s foreign components as `ldso`, never all of
+  `lib.foreign`, which would make `OnlyLoaderNames` vacuous for the
+  library. `OnlyLoaderNames` is checked over the authenticated foreign
+  components of both images, the executable's selected foreign inputs
+  included, not only the libc and CRT inputs the inventory enumerates.
+  The premise `∀ c ∈ ldso, c ∈ lib.foreign` cannot establish either
+  fact.
 
 Trusted tooling:
 

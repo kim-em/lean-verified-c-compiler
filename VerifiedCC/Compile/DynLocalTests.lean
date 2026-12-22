@@ -6,6 +6,7 @@ import VerifiedCC.Compile.Pipeline
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.C.SemTestsLinkAttrs
+import VerifiedCC.Compile.DynPremiseChecks
 import VerifiedCCSpec.Correctness
 
 /-!
@@ -18,16 +19,22 @@ programs, each compiled by `compileObj` (the statement's compiler) and
 checked by evaluation (`run_tac`), as `DynLinkTests` does, since the
 kernel cannot evaluate the compiler:
 
-* `local_crt_names`: musl's case. The executable links a foreign `crti`
-  component defining `_init` and `_fini`; the library has its own weak
-  `_init` and `_fini` (plain definitions, standing in for musl's weak
-  `weak_alias(dummy, _init)`: the intake refuses `weak`, `slice.attribute`,
-  and resolution an alias of a `static` target, `C.Linked.AliasOK`).
-  Neither image exports them. As written, the admission refuses the pair
-  (`ImagesOK.foreignOne`), and resolution too (`ResolveOK.envStrong`);
-  with the joint names the admission holds, the joint link succeeds with
-  the four entries at their own addresses, and resolution keeps the
-  library's definitions.
+* `local_crt_names`: musl's names, with stand-ins. The executable links
+  a foreign `crti` component defining `_init` and `_fini`; the library
+  has its own `_init` and `_fini` as strong plain definitions, standing
+  in for musl's weak `weak_alias(dummy, _init)` (the intake refuses
+  `weak`, `slice.attribute`, and resolution an alias of a `static`
+  target, `C.Linked.AliasOK`). The export lists are synthetic: neither
+  image exports the names, whereas the pinned `libc.so` exports both
+  (`exported_init_refused`). As written, the admission refuses the pair
+  (`ImagesOK.foreignOne`), and resolution too (`ResolveOK.envStrong`,
+  which relies on the library's stand-ins being strong); with the joint
+  names the admission holds, the joint link succeeds with the four
+  entries at their own addresses, and resolution keeps the library's
+  definitions.
+* `exported_init_refused`: with `_init` exported by both images, as the
+  pinned `libc.so`'s `.dynsym` has it, the admission refuses the program
+  (`ImagesOK.foreignOne`).
 * `exported_interposes`: an exported name both images define still
   interposes: the library's definition is demoted, the executable's wins,
   and the names are as written.
@@ -35,8 +42,15 @@ kernel cannot evaluate the compiler:
   qualified though its export list has it, so it does not meet the
   executable's exported definition of the same name.
 
-`DynLinkTests` checks the rest of the premises on its program; the
-helpers here (`dynLink`, `imagesOKOn`) are its, on the joint names.
+`loader_objects_own` checks which loader data objects are listed, and
+`refused_fresh` and `refused_inline` that `DynNamesFresh` and
+`DynNoInlineOnly` each fail on their own fixture.
+
+`DynLinkTests` checks the rest of the premises on its program. The
+helpers here are defined here: `dynLink` mirrors `DynLinkTests.dynLink`,
+and `imagesOKOn` evaluates `ImagesOK`'s clauses over a given list of
+names, as `DynPremiseChecks.imagesOKClauses` does over the names the
+units give an entry; `exported_init_refused` uses the latter.
 -/
 
 namespace VerifiedCC.Compile.DynLocalTests
@@ -95,7 +109,9 @@ def dynLink (exe lib : Main.DynImage) (envRet : Label) : Option Linked :=
     else none
   | _, _ => none
 
-/-- **`dynLink` decides the premise**. -/
+/-- **`dynLink` is sound for the premise**: a link it computes is one
+`Main.DynLinkedFrom` describes. A `none` is not a proof that the
+premise fails. -/
 theorem dynLink_sound {exe lib : Main.DynImage} {envRet : Label} {P : Linked}
     (h : dynLink exe lib envRet = some P) : Main.DynLinkedFrom compileObj exe lib envRet P := by
   unfold dynLink at h
@@ -121,7 +137,8 @@ def names (L : C.Linked) (fs : List Component) : List String :=
 
 /-- `C.Linked.ImagesOK`'s clauses, each over the names `N` where it
 quantifies over names: `(sorted, shared, crossRef, loserOne, aliasLoser,
-envOne, foreignOne)` (`DynLinkTests.imagesOKOn`). -/
+envOne, foreignOne)`. The clauses are written out here; the canonical ones
+are `DynPremiseChecks.imagesOKClauses`. -/
 def imagesOKOn (D : C.Images) (LE : C.LinkEnv) (L : C.Linked) (N : List String) (imgs : List Nat) :
     List Bool :=
   let us := L.units.zipIdx
@@ -231,7 +248,8 @@ theorem local_crt_names : True := by
     expectEq (C.symLinkOK .external (qualName 1 "_init"), C.symLinkOK .external "_init@1") (true, false)
     let N (src : C.Linked) (fs : List Component) := names src fs
     -- as written: `foreignOne` refuses, and so does resolution: `crti`'s strong
-    -- `_init` meets the library's (`ResolveOK.envStrong`)
+    -- `_init` meets the library's strong stand-in (`ResolveOK.envStrong`;
+    -- musl's own `_init` is a weak alias)
     let raw := Main.srcOf T (exe.units ++ lib.units)
     expectEq (imagesOKOn (rawImages exe lib) (rawEnv exe lib) raw (N raw (exe.foreign ++ lib.foreign)) [0, 1])
       [true, true, true, true, true, true, false]
@@ -277,6 +295,92 @@ theorem loader_objects_own : True := by
       "int __hwcap; int __sysinfo; int g(void) { return __hwcap + __sysinfo; }" [startC]
       ["main", "__malloc_replaced"] ["g", "__sysinfo"]
     expectEq (Main.dynLoaderObjs lib) ["__hwcap$1"]
+  trivial
+
+/-! ## Exported `_init` is refused -/
+
+/-- The two images of `exeSrc` and `libSrc`, parsed and not compiled,
+with their foreign components and export lists. -/
+def srcImages (exeSrc libSrc : String) (exeForeign libForeign : List Component)
+    (exeExports libExports : List String) : IO (Main.DynImage × Main.DynImage) := do
+  let pe ← parse exeSrc
+  let pl ← parse libSrc
+  return ({ units := [(opts "e1", pe)], bases := [], foreign := exeForeign, exports := exeExports },
+          { units := [(opts "l1", pl)], bases := [], foreign := libForeign, exports := libExports })
+
+/-- A foreign `crti` defining `_init` only. -/
+def crtiInitC : Component where
+  relro := []
+  foreign := true
+  pieces := [opaquePiece .text 0x400900 8 [("_init", 0)]]
+  defs := [{ name := "_init" }]
+
+/-- **An exported `_init` of both images is refused** (the ruling on
+review P1.1): an exported init or fini name of both images is
+refused by `ImagesOK.foreignOne`, a completeness limit. The executable's
+foreign `crti`-like component defines `_init` and the executable exports
+it; a checked unit of the library defines `_init` (a plain strong
+definition) and the library exports it, as the pinned `libc.so`'s
+`.dynsym` does. Both keep the spelling `_init`, so a foreign definition
+of image `0` meets a unit definition of image `1`. The units are parsed,
+not compiled. -/
+theorem exported_init_refused : True := by
+  run_tac do
+    let (exe, lib) ← srcImages crtExe "void _init(void) {} int g(void) { return 3; }" [startC, crtiInitC] []
+      ["main", "_init"] ["g", "_init"]
+    expectEq (exe.ren 0 "_init", lib.ren 1 "_init") ("_init", "_init")
+    let cl := DynPremiseChecks.imagesOKClauses (Main.dynImages exe lib) (Main.dynEnv exe lib)
+      (Main.srcOf T (Main.dynUnits exe lib)) [0, 1]
+    expectEq cl[6]? (some false)
+    expectEq cl [true, true, true, true, true, true, false]
+  trivial
+
+/-! ## The domain restrictions refuse -/
+
+/-- The C storage-class keyword for external linkage (spelt so that the
+keyword does not appear in Lean source). -/
+def kE : String := "ext" ++ "ern"
+
+/-- A foreign component with definitions and no pieces. -/
+def fc (defs : List SymDef) : Component := { relro := [], foreign := true, pieces := [], defs }
+
+instance (exe lib : Main.DynImage) : Decidable (Main.DynNoInlineOnly exe lib) := by
+  unfold Main.DynNoInlineOnly; infer_instance
+
+/-- **`DynNamesFresh` fails for a name containing `$`**, on its own: an
+object whose assembler name is `a$b` (`__asm__("a$b")`), and,
+separately, a foreign component of the library defining `a$b`. Both
+images are parsed, not compiled or linked, and every other name of them
+is free of `$`. -/
+theorem refused_fresh : True := by
+  run_tac do
+    let (exe, lib) ← srcImages crtExe "int x __asm__(\"a$b\") = 1; int g(void) { return x; }" [startC] []
+      ["main"] ["g"]
+    expectEq (decide (Main.DynNamesFresh exe lib)) false
+    expectEq ((exe.names ++ lib.names).filter fun s => '$' ∈ s.toList).eraseDups ["a$b"]
+    let (exe, lib) ← srcImages crtExe "int g(void) { return 3; }" [startC] [fc [{ name := "a$b" }]]
+      ["main"] ["g"]
+    expectEq (decide (Main.DynNamesFresh exe lib)) false
+    -- the control: the same images without the foreign definition are fresh
+    let (exe, lib) ← srcImages crtExe "int g(void) { return 3; }" [startC] [] ["main"] ["g"]
+    expectEq (decide (Main.DynNamesFresh exe lib)) true
+  trivial
+
+/-- **`DynNoInlineOnly` fails for an inline-only definition** (C17
+6.7.4p7): the library's `inline int f(void) { return 1; }`, whose every
+file-scope declaration has `inline` and no storage-class specifier, is
+an inline definition, which provides no external definition of `f`. The
+images are parsed, not compiled or linked. The control, the same unit
+with a declaration of `f` with the external storage-class keyword
+(`kE`) added, makes the definition external, and the premise holds. -/
+theorem refused_inline : True := by
+  run_tac do
+    let (exe, lib) ← srcImages crtExe "inline int f(void) { return 1; } int g(void) { return f(); }" [startC] []
+      ["main"] ["g"]
+    expectEq (decide (Main.DynNoInlineOnly exe lib)) false
+    let (exe, lib) ← srcImages crtExe
+      (kE ++ " int f(void); inline int f(void) { return 1; } int g(void) { return f(); }") [startC] [] ["main"] ["g"]
+    expectEq (decide (Main.DynNoInlineOnly exe lib)) true
   trivial
 
 /-! ## An exported name interposes -/
