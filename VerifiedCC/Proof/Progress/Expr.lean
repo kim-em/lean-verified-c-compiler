@@ -395,7 +395,7 @@ theorem volStep_val {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m 
 
 `GR` admits volatile scalar loads and assignments (`NodeOK`'s `VolOK`),
 whose steps are `Step.vol` and `Step.volUB`, but no volatile
-read-modify-write yet (iii-2b-1). -/
+read-modify-write yet (iii-3). -/
 
 /-- Nor a volatile read-modify-write: `NodeInSlice` asks the lvalue of
 a compound assignment or `++`/`--` to be non-volatile. -/

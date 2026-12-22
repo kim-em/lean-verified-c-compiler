@@ -60,7 +60,7 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
   - `Lower/SimStmtExpr.lean`: `CallHAt`, `expr_dispatch`, `start_stay`, `expr_run`, `ite_run`, `retSome_run`, `switch_run`, `while_run`, `forTest_run`, `null_ahead`.
   - `Lower/SimStmtGoto.lean`: `goto_run`.
   - `Lower/SimStmtInit.lean`: `init_run`, `initNil_init`, `initStore_init`.
-  - `Lower/SimStmtMain.lean`: `ZeroRunHAt`, `StmtIHAt.via_any`, `init_case`, `init_any_run`, `stmtExpr_run`, `stmtFacts_stmt`.
+  - `Lower/SimStmtMain.lean`: `ZeroRunHAt`, `ZeroHAt`, `StmtIHAt.via_any`, `init_case`, `init_any_run`, `stmtExpr_run`, `stmtFacts_stmt`.
   - `Lower/StepParts.lean`: `HeadStepsAt`, `StepPartsAt`, `MidStepAt`.
   - `Lower/StepPartsProof.lean`: `done_forStep`, `done_step`.
   - `Lower/StmtAt.lean`: `stmtAt_reach`, `msAt_reach`.

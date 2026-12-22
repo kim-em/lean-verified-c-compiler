@@ -25,7 +25,7 @@ first slice (`SInv`), from which `C.progress` follows:
   `NotLv`), the shape `VolStep` and `Step.volUB` ask; `NodeOK` admits
   volatile scalar loads and assignments (`VolOK`), whose steps are
   `Step.vol` and `Step.volUB`, but not volatile read-modify-writes
-  (iii-2b-1);
+  (iii-3);
 * **statements** (`GoodS`), **continuations** (`GoodK`) and **expression
   contexts** (`GoodC`): the typing facts of `Typed`, scoping (`scS`)
   with the names in scope `B`, block names fresh for `B`, and the globals

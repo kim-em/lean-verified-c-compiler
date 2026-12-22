@@ -101,6 +101,7 @@ subobjects; and the
 string steps, whose lowering ends in a zero fill when elements remain
 after the copied units (C17 6.7.9p21). -/
 def ZeroHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+  -- vol := false: generalised by c-2a-iii-2c
   ZeroSubHAt fl false ps us E ∧ ZeroAggHAt fl false ps us E ∧ ZeroRunHAt fl ps us E ∧ StrHAt fl false ps us E
 
 /-- `ZeroHAt` without the floats slice. -/
