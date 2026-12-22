@@ -7,8 +7,9 @@ import VerifiedCC.Proof.Emit.SymPlace
 /-!
 # The linker's storage for our commons (issue #1077)
 
-A common of our units (`.comm`, `Emit.isComm`) that no strong definition
-preempts resolves to common storage: `Link.linkWith` allocates it at its
+In a successful `Link.linkWith`, a common of our units (`.comm`,
+`Emit.isComm`) that no strong definition preempts resolves to common
+storage: the link allocates it at its
 base in `commons` (`Link.commonAllocs`) as the pieces `commonPiecesFor`
 (docs/design/COMMONS.md, section 4). Our units' extent of it
 (`Link.ourCommonSize`, the largest size our commons request) is a
@@ -16,20 +17,21 @@ nonforeign `.bss` piece labelled with the name at the base. When a
 foreign common requests more, the rest is a foreign tail piece, split
 off and unlabelled.
 
-`LinkOut.ourCommon_piece` (in LinkOut.lean, which `LinkOut.common` reads)
-gives such a piece's shape, from a nonforeign piece of
-`Linked.commonPieces`, which `LinkOut.only` admits beside our components'
-pieces:
+`ourCommon_piece` (in LinkOut.lean; `linkOut_of_linkWith` reads it to
+establish `LinkOut.common`) gives such a piece's shape, from a nonforeign
+piece of `Linked.commonPieces`, which `LinkOut.only` admits beside our
+components' pieces:
 * its name resolves to common storage of size `s` and alignment `a`;
 * it has the one base `b` in `commons`, a multiple of `a`;
 * it is the `.bss` piece `[b, b + o)`, labelled with the name at `b`,
-  for our extent `o > 0`;
+  for our extent `o`, `0 < o ≤ s` (`ourCommonSize_le`);
 * when `o < s`, the foreign tail `[b + o, b + s)` is a common piece too.
 
 Here:
 * `ourCommon_resolves`: a common request of ours is preempted by a
-  strong regular definition of the name (ours or foreign), or the name
-  resolves to common storage whose piece of our extent, at least the
+  strong regular definition of the name (ours or foreign), the link's
+  resolution and provider (`LinkWithOut.strong_resolution`), or the name
+  resolves to common storage (the link's resolution) whose piece of our extent, at least the
   request's size (`le_ourCommonSize`), is a common piece at its aligned
   base;
 * `commonPiece_mem` places a common piece among the link's pieces;
@@ -75,18 +77,6 @@ theorem ourCommon_run {commons : List (Kraken.Label × Nat)} {cs : List Link.Com
   · show o ≤ sizeOf [Link.blank o]
     simp [Emit.sizeOf, Link.blank]
 
-/-- A row of a component is an input definition of the link. -/
-theorem mem_linkInputs {cs : List Link.Component} {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
-    {d : Link.SymDef} (hd : d ∈ c.defs) : ∃ x, x.comp = i ∧ (x, d) ∈ Link.linkInputs cs := by
-  have : d ∈ (c.inputDefs i).map (·.2) := by
-    rw [Link.Component.inputDefs, LinkWithFacts.inputDefsFrom_snd]; exact hd
-  obtain ⟨y, hy, hyd⟩ := List.mem_map.mp this
-  obtain ⟨h1, -, -, -⟩ := LinkWithFacts.inputDefsFrom_mem _ _ _ y hy
-  refine ⟨y.1, h1, ?_⟩
-  rw [← hyd]
-  unfold Link.linkInputs
-  exact List.mem_flatMap.mpr ⟨(c, i), by rw [List.mem_zipIdx_iff_getElem?]; simpa using hc, hy⟩
-
 /-- `ourCommonSize`'s fold is at least each common request of the name
 it reads. -/
 theorem ourFold_le (n : Kraken.Label) : ∀ (ds : List Link.SymDef) (m : Nat),
@@ -119,23 +109,31 @@ theorem le_ourCommonSize {cs : List Link.Component} {c : Link.Component} (hc : c
 
 /-- **How our common resolves** in a successful `linkWith`: a common
 request (`.comm`) of the name `d.name` by a nonforeign component is
-preempted by a strong regular definition of the name (some component's
-row), or the name resolves to common storage of size `s` and
-alignment `a`, at its one base `b` in `commons`, a multiple of `a`, and
-the linker's piece of our extent (at least `d.size`) is a common piece,
-labelled with the name at `b` (`ourCommon_piece`, `ourCommon_run`). -/
+preempted by a strong regular definition `d'` of the name (some
+component's row, the input definition `x` the name resolves to, `d'` the
+provider's definition), or the name resolves to common storage of size
+`s` and alignment `a`, at its one base `b` in `commons`, a multiple of
+`a`, and the linker's piece of our extent (at least `d.size`, at most
+`s`) is a common piece, labelled with the name at `b`
+(`ourCommon_piece`, `ourCommon_run`). -/
 theorem ourCommon_resolves {commons : List (Kraken.Label × Nat)} {cs : List Link.Component}
     {envRet : Kraken.Label} {L : Link.Linked} (h : Link.linkWith commons cs envRet prof = .ok L)
     {i : Nat} {c : Link.Component} (hc : cs[i]? = some c) (hf : c.foreign = false)
     {d : Link.SymDef} (hd : d ∈ c.defs) {al : Nat} (hform : d.form = .common al) :
-    (∃ (j : Nat) (c' : Link.Component) (d' : Link.SymDef), cs[j]? = some c' ∧ d' ∈ c'.defs ∧ d'.name = d.name ∧ d'.form = .regular ∧ d'.weak = false) ∨
-    (∃ s a b, (d.name, s, a) ∈ Link.commonResolved cs ∧ commons.filter (·.1 == d.name) = [(d.name, b)] ∧
-      b % a = 0 ∧ d.size ≤ Link.ourCommonSize cs d.name ∧
+    (∃ (j : Nat) (c' : Link.Component) (d' : Link.SymDef) (x : Link.InputDefId), cs[j]? = some c' ∧ d' ∈ c'.defs ∧
+      d'.name = d.name ∧ d'.form = .regular ∧ d'.weak = false ∧ x.comp = j ∧
+      L.resolution d.name = some (.regular x) ∧ L.providerDef d.name = some d') ∨
+    (∃ s a b, (d.name, s, a) ∈ Link.commonResolved cs ∧ L.resolution d.name = some (.commonStorage s a) ∧
+      commons.filter (·.1 == d.name) = [(d.name, b)] ∧
+      b % a = 0 ∧ d.size ≤ Link.ourCommonSize cs d.name ∧ Link.ourCommonSize cs d.name ≤ s ∧
       ({ foreign := false, kind := .bss, base := b,
          dirs := [⟨.label d.name, 0⟩, Link.blank (Link.ourCommonSize cs d.name)] } : Link.Piece) ∈ L.commonPieces) := by
   by_cases hstrong : ∃ (j : Nat) (c' : Link.Component) (d' : Link.SymDef), cs[j]? = some c' ∧ d' ∈ c'.defs ∧ d'.name = d.name ∧ d'.form = .regular ∧
       d'.weak = false
-  · exact .inl hstrong
+  · obtain ⟨j, c', d', hc', hd', hn, hr, hw⟩ := hstrong
+    obtain ⟨x, hx, -, hres, hprov⟩ := LinkWithOut.strong_resolution h hc' hd' hw hr
+    rw [hn] at hres hprov
+    exact .inl ⟨j, c', d', x, hc', hd', hn, hr, hw, hx, hres, hprov⟩
   right
   have hnone : ((Link.linkContributions cs).filter (·.2.name == d.name)).filter (·.2.form == .strong) = [] := by
     rw [List.filter_eq_nil_iff]
@@ -147,12 +145,7 @@ theorem ourCommon_resolves {commons : List (Kraken.Label × Nat)} {cs : List Lin
     simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hs
     simp only [Link.SymDef.contribution, beq_iff_eq] at hn
     exact hstrong ⟨x.comp, c', e, hc', he', hn, hs.1, hs.2⟩
-  obtain ⟨x, -, hx⟩ := mem_linkInputs hc hd
-  have hreq : (d.size, al) ∈ Link.commonRequests ((Link.linkContributions cs).filter (·.2.name == d.name)) := by
-    unfold Link.commonRequests
-    refine List.mem_filterMap.mpr ⟨(x, d.contribution), List.mem_filter.mpr ⟨List.mem_map.mpr ⟨(x, d), hx, rfl⟩,
-      by simp [Link.SymDef.contribution]⟩, ?_⟩
-    simp [Link.SymDef.contribution, hform]
+  have hreq := request_mem hc hd hform
   obtain ⟨S, A, hres⟩ : ∃ S A, Link.expectedResolution (Link.linkContributions cs) d.name =
       some (.commonStorage S A) := by
     unfold Link.expectedResolution
@@ -188,7 +181,8 @@ theorem ourCommon_resolves {commons : List (Kraken.Label × Nat)} {cs : List Lin
       exact ⟨b, hfl, by simpa using h1⟩
     · cases h1
   have hle := le_ourCommonSize (List.mem_of_getElem? hc) hf hd hform
-  refine ⟨S, A, b, hmemr, hfl, hmod, hle, ?_⟩
+  refine ⟨S, A, b, hmemr, by rw [LinkWithFacts.linkWith_resolution h]; exact hres, hfl, hmod, hle,
+    ourCommonSize_le hres, ?_⟩
   -- the piece of our extent
   have hpos : 0 < Link.ourCommonSize cs d.name := by
     obtain ⟨hbad, -, -⟩ := LinkWithFacts.linkWith_ok h

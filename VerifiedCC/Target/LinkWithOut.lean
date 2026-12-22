@@ -69,12 +69,14 @@ theorem expectedResolution_of_strong {ds : List (InputDefId × Contribution)} {n
     expectedResolution ds n = some (.regular x) := by
   unfold expectedResolution; dsimp only; rw [h]
 
-/-- **A strong regular definition of ours keeps its label**: in a
-successful `linkWith`, the `i`-th component's strong regular row of `l`
-is the one `l` resolves to, so erasure keeps the label (`keepsLabel`). -/
-theorem keepsLabel_of_strong (h : linkWith commons cs envRet prof = .ok L) {i : Nat} {c : Component}
+/-- **A strong regular row is the resolution**: in a successful
+`linkWith`, the `i`-th component's strong regular row `d` is the input
+definition `x` (of component `i`) its name resolves to, and the
+provider's definition is `d`. -/
+theorem strong_resolution (h : linkWith commons cs envRet prof = .ok L) {i : Nat} {c : Component}
     (hc : cs[i]? = some c) {d : SymDef} (hd : d ∈ c.defs) (hw : d.weak = false) (hr : d.form = .regular) :
-    keepsLabel cs i d.name = true := by
+    ∃ x, x.comp = i ∧ (x, d) ∈ linkInputs cs ∧ L.resolution d.name = some (.regular x) ∧
+      L.providerDef d.name = some d := by
   let D := (defsOf cs d.name).filter fun d => d.2.form == .regular && !d.2.weak
   have hmem : (i, d) ∈ D := by
     simp only [D, List.mem_filter, defsOf, List.mem_flatMap, List.mem_map]
@@ -105,9 +107,28 @@ theorem keepsLabel_of_strong (h : linkWith commons cs envRet prof = .ok L) {i : 
     | nil =>
       simp only [List.map_cons, List.map_nil, List.cons.injEq, Prod.mk.injEq, and_true] at hRD
       simp only [List.map_cons, List.map_nil] at hS
-      unfold keepsLabel
-      rw [expectedResolution_of_strong hS]
-      simp [hRD.1]
+      have hy : y ∈ linkInputs cs := by
+        have : y ∈ [y] := List.mem_singleton_self _
+        rw [hRdef] at this
+        exact (List.mem_filter.mp (List.mem_filter.mp this).1).1
+      have hres := expectedResolution_of_strong hS
+      obtain ⟨y1, y2⟩ := y
+      obtain ⟨h1, rfl⟩ := hRD
+      refine ⟨y1, h1, hy, by rw [linkWith_resolution h]; exact hres, ?_⟩
+      rw [linkWith_providerDef h, winningDef_of (y := (y1, y2)) hres hy]
+      rfl
+
+/-- **A strong regular definition of ours keeps its label**: in a
+successful `linkWith`, the `i`-th component's strong regular row of `l`
+is the one `l` resolves to, so erasure keeps the label (`keepsLabel`). -/
+theorem keepsLabel_of_strong (h : linkWith commons cs envRet prof = .ok L) {i : Nat} {c : Component}
+    (hc : cs[i]? = some c) {d : SymDef} (hd : d ∈ c.defs) (hw : d.weak = false) (hr : d.form = .regular) :
+    keepsLabel cs i d.name = true := by
+  obtain ⟨x, hx, -, hres, -⟩ := strong_resolution h hc hd hw hr
+  rw [linkWith_resolution h] at hres
+  unfold keepsLabel
+  rw [hres]
+  simp [hx]
 
 /-- **A component whose regular definitions are strong is not erased**
 by a successful `linkWith`: each of its regular rows wins, so every label

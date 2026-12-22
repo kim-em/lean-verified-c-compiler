@@ -19,7 +19,10 @@ link facts. `x` resolves to common storage, not to a strong definition
 * the foreign tail `[0x405004, 0x405010)` is one too (the split case);
 * the label starts a run of our 4 bytes in the piece.
 
-A strong foreign `x` preempts our common instead (`preempted`).
+A strong foreign `x` preempts our common instead (`preempted`): the
+link resolves `x` to the foreign row, and our unit's `writable` entry
+of `x` keeps the foreign definition's bytes out of the read-only ranges
+(`preempted_writable`).
 -/
 
 namespace VerifiedCC.Proof.Emit.LinkCommonsTests
@@ -61,19 +64,29 @@ theorem no_strong_x {j : Nat} {c : Component} {d : SymDef} (hc : cs[j]? = some c
   have := (List.filter_eq_nil_iff.mp hnil) (j, d) hm
   simp [hr, hw] at this
 
-/-- **Our common `x` resolves to common storage**, its 4 bytes a
-nonforeign common piece at the base, labelled `x`, with the foreign
-tail of the 16-byte allocation beside it. -/
+/-- **Our common `x` resolves to common storage** of 16 bytes aligned
+to 16, its 4 bytes a nonforeign common piece at the base, which the
+alignment divides, labelled `x`, with the foreign tail of the 16-byte
+allocation beside it. -/
 theorem storage {L : Linked} (h : linkWith [("x", 0x405000)] cs envRetL = .ok L) :
+    L.resolution "x" = some (.commonStorage 16 16) ∧
     ourCommonSize cs "x" = 4 ∧
     ({ foreign := false, kind := .bss, base := 0x405000, dirs := [⟨.label "x", 0⟩, blank 4] } : Piece) ∈
       L.commonPieces ∧
     ({ foreign := true, kind := .bss, base := 0x405004, dirs := [blank 12] } : Piece) ∈ L.commonPieces ∧
     LabelRunIn L "x" 4 { foreign := false, kind := .bss, base := 0x405000, dirs := [⟨.label "x", 0⟩, blank 4] } := by
   have ho : ourCommonSize cs "x" = 4 := by decide +kernel
+  have hcr : commonResolved cs = [("x", 16, 16)] := by decide +kernel
   rcases ourCommon_resolves h (i := 0) rfl rfl (d := comm "x" 4 4) (by simp [ourC]) rfl with
-    ⟨j, c', d', hc', hd', hn, hr, hw⟩ | ⟨s, a, b, -, hfl, -, -, hq⟩
+    ⟨j, c', d', x, hc', hd', hn, hr, hw, -⟩ | ⟨s, a, b, hmem, hres, hfl, hmod, -, -, hq⟩
   · exact (no_strong_x hc' hd' hn hr hw).elim
+  -- the resolution and its alignment, `16`, from the lemma
+  have hsa : s = 16 ∧ a = 16 := by
+    have : ((comm "x" 4 4).name, s, a) ∈ commonResolved cs := hmem
+    rw [hcr, List.mem_singleton] at this
+    simp only [Prod.mk.injEq] at this
+    exact ⟨this.2.1, this.2.2⟩
+  obtain ⟨rfl, rfl⟩ := hsa
   have hb : b = 0x405000 := by
     have hf0 : List.filter (fun x : Label × Nat => x.fst == "x") [("x", 0x405000)] = [("x", 0x405000)] := by
       decide +kernel
@@ -82,29 +95,97 @@ theorem storage {L : Linked} (h : linkWith [("x", 0x405000)] cs envRetL = .ok L)
     simp only [List.cons.injEq, Prod.mk.injEq, and_true, true_and] at hfl'
     exact hfl'.symm
   subst hb
+  have halign : 0x405000 % 16 = 0 := hmod
   have hq : ({ foreign := false, kind := .bss, base := 0x405000, dirs := [⟨.label "x", 0⟩, blank 4] } : Piece) ∈
       L.commonPieces := by
     have : (comm "x" 4 4).name = "x" := rfl
     rw [this, ho] at hq; exact hq
-  obtain ⟨n, s', a', b', hres, -, -, -, heq, htail⟩ := ourCommon_piece h hq rfl
+  obtain ⟨n, s', a', b', hres', -, hmod', -, hle, heq, htail⟩ := ourCommon_piece h hq rfl
   simp at heq
   obtain ⟨rfl, rfl, -⟩ := heq
-  have hcr : commonResolved cs = [("x", 16, 16)] := by decide +kernel
-  rw [hcr, List.mem_singleton] at hres
-  simp only [Prod.mk.injEq] at hres
-  obtain ⟨-, rfl, -⟩ := hres
-  rw [ho] at htail
-  exact ⟨ho, hq, htail (by decide), ourCommon_run h hq⟩
+  rw [hcr, List.mem_singleton] at hres'
+  simp only [Prod.mk.injEq] at hres'
+  obtain ⟨-, rfl, rfl⟩ := hres'
+  have halign' : 0x405000 % 16 = 0 := hmod'
+  rw [ho] at htail hle
+  exact ⟨hres, ho, hq, htail (by decide), ourCommon_run h hq⟩
 
-/-- A strong foreign `x` of 4 bytes at `0x403000`. -/
-def csStrong : List Component := [ourC [comm "x" 4 4] ["x"], libc, strongObj "x" 0x403000 4]
+/-- Our unit with the common `x`, which it may modify (`writable`). -/
+def ourW : Component := { ourC [comm "x" 4 4] ["x"] with writable := [("x", 4)] }
 
-/-- **A strong definition preempts our common**: the foreign `x` is the
-strong regular row `ourCommon_resolves` finds, and `x` has no common
-storage. -/
-theorem preempted : commonResolved csStrong = [] ∧
-    ∃ (j : Nat) (c : Component) (d : SymDef), csStrong[j]? = some c ∧ d ∈ c.defs ∧ d.name = "x" ∧
-      d.form = .regular ∧ d.weak = false :=
-  ⟨by decide +kernel, 2, strongObj "x" 0x403000 4, _, rfl, List.mem_singleton_self _, rfl, rfl, rfl⟩
+/-- A strong foreign `x` of 4 bytes at `0x403000`, in a range the
+foreign component asks to make read-only after relocation (`relro`). -/
+def csStrong : List Component :=
+  [ourW, libc, { strongObj "x" 0x403000 4 with relro := [(0x403000, 0x403004)] }]
+
+theorem strong' : OursStrong csStrong := by
+  intro c hc hf d hd
+  simp only [csStrong, List.mem_cons, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | rfl | rfl
+  · simp only [ourW, ourC, comm, List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl <;> rfl
+  · cases hf
+  · cases hf
+
+/-- The preemption link succeeds, `x` resolves to the foreign row at
+`0x403000`, no name has common storage, and the read-only range over
+`x` is dropped. -/
+theorem preempted_link :
+    errors (linkWith [] csStrong envRetL) = [] ∧ resOf (linkWith [] csStrong envRetL) "x" = some (.regular ⟨2, "x", 0⟩) ∧
+      addrOf (linkWith [] csStrong envRetL) "x" = some 0x403000 ∧ commonResolved csStrong = [] ∧
+      relroOf (linkWith [] csStrong envRetL) = [] := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+theorem strong_ok : ∃ L, linkWith [] csStrong envRetL = .ok L := by
+  cases h : linkWith [] csStrong envRetL with
+  | ok L => exact ⟨L, rfl⟩
+  | error e =>
+    have := preempted_link.1
+    rw [h] at this
+    simp [errors] at this
+    have := preempted_link.2.1
+    rw [h] at this
+    cases this
+
+/-- **A strong definition preempts our common**: `ourCommon_resolves`
+on the successful link finds the foreign row (component `2`) as the
+resolution, and the provider is its definition; the storage branch is
+impossible, no name having common storage. -/
+theorem preempted {L : Linked} (h : linkWith [] csStrong envRetL = .ok L) :
+    L.resolution "x" = some (.regular ⟨2, "x", 0⟩) ∧
+      L.providerDef "x" = some { name := "x", func := false, size := 4 } := by
+  rcases ourCommon_resolves h (i := 0) rfl rfl (d := comm "x" 4 4) (by simp [ourW, ourC]) rfl with
+    ⟨j, c', d', x, hc', hd', hn, -, -, hx, hres, hprov⟩ | ⟨s, a, b, hmem, -⟩
+  · have hr2 : L.resolution "x" = some (.regular ⟨2, "x", 0⟩) := by
+      have := preempted_link.2.1
+      rw [h] at this
+      exact this
+    have hxe : x = ⟨2, "x", 0⟩ := by
+      have : L.resolution "x" = some (.regular x) := hres
+      rw [hr2] at this
+      simp only [Option.some.injEq, Resolution.regular.injEq] at this
+      exact this.symm
+    subst hxe
+    have hj : j = 2 := hx.symm
+    subst hj
+    simp only [csStrong, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hc'
+    subst hc'
+    simp only [strongObj, fc, List.mem_singleton] at hd'
+    subst hd'
+    exact ⟨hr2, hprov⟩
+  · rw [preempted_link.2.2.2.1] at hmem
+    cases hmem
+
+/-- **Our common stays writable when preempted**: our unit lists `x` as
+writable (`LinkOut.writable`), so none of the foreign definition's 4
+bytes at `0x403000` is read-only in the image. -/
+theorem preempted_writable {L : Linked} (h : linkWith [] csStrong envRetL = .ok L) (st : Linked.Stack) {y : Nat}
+    (h1 : 0x403000 ≤ y) (h2 : y < 0x403004) : ¬ (L.toImage st).ReadOnlyAt y := by
+  have ha : L.addr "x" = some 0x403000 := by
+    have := preempted_link.2.2.1
+    rw [h] at this
+    exact this
+  exact (linkOut_of_linkWith h strong').writable ourW (List.mem_cons_self ..) rfl (List.mem_singleton_self _) ha st
+    (by simpa using h1) (by simpa using h2)
 
 end VerifiedCC.Proof.Emit.LinkCommonsTests

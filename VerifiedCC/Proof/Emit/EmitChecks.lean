@@ -18,8 +18,10 @@ import VerifiedCC.Proof.Emit.SimCall
 * **no call of an undefined internal function** (`noUndefInternal_of`,
   `CallPlaced.noUndefInternal`);
 * **every directive of the linked program is placeable**
-  (`piecesPlaceable_of`: our pieces by `unitChecks`, the foreign ones by
-  the link's opacity check, `LinkError.notOpaque`), so every instruction
+  (`piecesPlaceable_of`: our pieces by `unitChecks`, the linker's
+  nonforeign common pieces, a label and blank bytes, by their shape,
+  `LinkOut.common`, the foreign ones by the link's opacity check,
+  `LinkError.notOpaque`), so every instruction
   has a size and every directive of size zero is inert
   (`LinkGaps.instrSized`, `LinkGaps.zeroInert`).
 -/
