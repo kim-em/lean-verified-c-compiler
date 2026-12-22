@@ -303,14 +303,14 @@ theorem noVolTy_compat {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool
 open SliceRefs
 
 /-- Each unit of a list that lowers lowers (`SliceFacts.lowerAt_unit`). -/
-theorem unit_lowers {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
-    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerAt fl P = .ok U := by
+theorem unit_lowers {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us)
+    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerAt fl P vo = .ok U := by
   rcases pw_getElem? (forall₂_of_mapM hl) u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
   · rw [h1] at hP; cases hP
   · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
 
 /-- A unit that lowers is in the slice at the flag (`sourceCheckAt`). -/
-theorem inSlice_of_lowers {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
+theorem inSlice_of_lowers {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) : InSliceAt fl P := by
   obtain ⟨U, hU⟩ := unit_lowers hl hP
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
@@ -488,8 +488,8 @@ open VolFree in
 /-- **The objects of the definitions of units that lower have no
 volatile bit**: their types are `Good` (`def_vars_good`, from
 `Slice.checkLocal` and `Slice.compFunction`), so `noVolTy_good`. -/
-theorem objsNoVol_of_lower {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : ps.mapM (lowerAt fl) = .ok us) :
+theorem objsNoVol_of_lower {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
+    (hl : ps.mapM (lowerAt fl · vo) = .ok us) :
     ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
       ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList,
         C.TyNoVol ((srcL ps).comps u) v.type := by
@@ -514,8 +514,8 @@ theorem autoNoVol_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InS
 
 open VolFree in
 /-- So for every unit that lowers. -/
-theorem autoNoVol_of_lower {fl : Bool} {ps : List Program} {us : List Lc.Unit}
-    (hl : ps.mapM (lowerAt fl) = .ok us) : ∀ P ∈ ps, Progress.AutoNoVol Target.x86_64_linux P := by
+theorem autoNoVol_of_lower {fl vo : Bool} {ps : List Program} {us : List Lc.Unit}
+    (hl : ps.mapM (lowerAt fl · vo) = .ok us) : ∀ P ∈ ps, Progress.AutoNoVol Target.x86_64_linux P := by
   intro P hP
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
   exact autoNoVol_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
@@ -539,8 +539,8 @@ literal's is an array of characters (`strTy`); a unit's object is a kept
 global (`global_good`); an object no unit defines has the declared type
 of one of its declarations, used or not, each compatible with a kept
 one (`kept_decl`, `Linked.WF.sameObjType`, `noVolTy_compat`). -/
-theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
-    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : C.InitMem (srcL ps) m₀)
+theorem novol_init_of {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
+    (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hwf : (srcL ps).WF) (hm : C.InitMem (srcL ps) m₀)
     (hinc : ∀ P ∈ ps, ∀ e ∈ P.composites.toList, e.complete = false → e.members = #[]) :
     IR.NoVolMem m₀ := by
   intro b blk hb
