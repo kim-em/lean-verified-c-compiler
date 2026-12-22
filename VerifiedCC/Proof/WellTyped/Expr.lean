@@ -984,6 +984,14 @@ theorem isPointerTy_of_elemSize {T : Target} {P : Program} {t : CType} {sz : Nat
     (h : ptrElemSize T P t = some sz) : isPointerTy t = true := by
   cases t <;> simp_all [ptrElemSize, isPointerTy]
 
+/-- A type the strict `Slice.QualType.slice?` recognises is not volatile
+(`sliceQuals`; `sliceV?` admits a volatile one): the read-modify-write
+arms' last conjunct (`Typed.node'`). -/
+theorem nonvol_of_slice {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
+    (!q.quals.volatile) = true := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  simp [Lower.slice_nonvol hτ]
+
 /-- A slice type of a pointer type is a pointer slice type. -/
 theorem ptr_of_slice {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) (hp : isPointerTy q.ty = true) :
     ∃ τ, Slice.QualType.slice? q = some (.ptr τ) := by
@@ -1082,7 +1090,8 @@ theorem res_ptrCompoundAssign (hS : Setting Γ X) {l i : Expr} {sz : Nat} {sub :
     obtain ⟨τ, hτ⟩ := ptr_of_slice hsome hpp
     simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true, decide_eq_true_eq, Typed.tyOf, beq_iff_eq]
     have hnf : ∀ r ps, τ ≠ .fn r ps := fun r ps h => noVoidArith_nf hn.1.1 r ps (h ▸ hτ)
-    exact ⟨⟨⟨⟨⟨hll, isPtr_of_slice hτ hnf⟩, hie⟩, isIntTy_of hiv hii⟩, h1⟩, elemSize_pos hτ hc.1.1.1 hsz hnf⟩
+    exact ⟨⟨⟨⟨⟨⟨hll, isPtr_of_slice hτ hnf⟩, hie⟩, isIntTy_of hiv hii⟩, h1⟩, elemSize_pos hτ hc.1.1.1 hsz hnf⟩,
+      nonvol_of_slice hsome⟩
 
 theorem res_ptrIncDec (_hS : Setting Γ X) {pre inc : Bool} {l : Expr} {sz : Nat} {ty : QualType}
     {c : ValueCat} {loc : SrcPos}
@@ -1105,7 +1114,7 @@ theorem res_ptrIncDec (_hS : Setting Γ X) {pre inc : Bool} {l : Expr} {sz : Nat
     obtain ⟨τ, hτ⟩ := ptr_of_slice hsome hpp
     simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true, Typed.tyOf, beq_iff_eq]
     have hnf : ∀ r ps, τ ≠ .fn r ps := fun r ps h => noVoidArith_nf hn.1 r ps (h ▸ hτ)
-    exact ⟨⟨hll, isPtr_of_slice hτ hnf⟩, h1⟩
+    exact ⟨⟨⟨hll, isPtr_of_slice hτ hnf⟩, h1⟩, nonvol_of_slice hsome⟩
 
 /-- A `_Bool` of the slice is one with `volatile` admitted too (`sliceV?`). -/
 theorem sliceV?_of_slice?_bool {q : QualType} (h : Slice.QualType.slice? q = some (.int .bool)) :
@@ -1194,8 +1203,8 @@ theorem res_incDec (hS : Setting Γ X) {pre inc : Bool} {l : Expr} {k : ArithKin
       obtain ⟨ck, hck⟩ := sliceIsInt hkc'.2
       simp only [Typed.expr, Typed.fltNode, hlf, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true,
         Typed.tyOf, beq_iff_eq, Typed.isIntTy]
-      exact ⟨⟨⟨⟨arithOk_of hck hak hkc'.1, hll⟩, isIntTy_of_slice hlk⟩, isIntTy_of_slice hck⟩,
-        h1, notBool_of hnb⟩
+      exact ⟨⟨⟨⟨⟨arithOk_of hck hak hkc'.1, hll⟩, isIntTy_of_slice hlk⟩, isIntTy_of_slice hck⟩,
+        h1, notBool_of hnb⟩, nonvol_of_slice hsome⟩
     · obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.1 hlf
       obtain ⟨-, hlt, hfk'⟩ := flt_parts hfk
       rw [hlt] at hct
@@ -1269,8 +1278,8 @@ theorem res_compoundAssign (hS : Setting Γ X) {op : ArithOp} {k : ArithKind} {l
           | exact slice_eq_of_erase hrv.quals (slice_quals hck) hsh
       simp only [Typed.expr, Typed.fltNode, hcf, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true,
         Typed.tyOf, beq_iff_eq, Typed.isIntTy]
-      exact ⟨⟨⟨⟨⟨⟨⟨arithOk_of hck hak hkk, hll⟩, isIntTy_of_slice hlk⟩, hre⟩, hro⟩, isIntTy_of_slice hck⟩, h1⟩,
-        compoundConv_of hcv, notBool_of hnb⟩
+      exact ⟨⟨⟨⟨⟨⟨⟨⟨arithOk_of hck hak hkk, hll⟩, isIntTy_of_slice hlk⟩, hre⟩, hro⟩, isIntTy_of_slice hck⟩, h1⟩,
+        compoundConv_of hcv, notBool_of hnb⟩, nonvol_of_slice hsome⟩
     · obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.1 hcf
       obtain ⟨-, hctt, hfk'⟩ := flt_parts hfk
       have hkc' : (Slice.fltKind k && (Slice.QualType.flt? ct).isSome && Slice.fltOp op && c₁ == .usualArith &&
