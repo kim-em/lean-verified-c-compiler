@@ -425,7 +425,7 @@ being `false`), in an activation of `g`'s unit, where `g` resolves. -/
 example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
   refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun x hx => by
     simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) ?_ (fun e h => by cases h)
-    (fun hv => by simp [Progress.VolOK] at hv)
+    nofun
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; rfl
   · intro x hx c hc; simp only [List.mem_singleton] at hx; subst hx; cases hc
   · intro e he
@@ -443,7 +443,7 @@ example {a : C.Act} {vf vx : C.Val} {fp₁ fp₂ : C.Footprint} :
         [.val vf fp₁, .val vx fp₂]) := by
   refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun x hx => by
     simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
-    (fun hv => by simp [Progress.VolOK] at hv)
+    nofun
   · intro x hx; simp only [Array.toList, List.mem_singleton] at hx; subst hx; rfl
   · intro x hx c hc; simp only [Array.toList, List.mem_singleton] at hx; subst hx; cases hc
   · intro k hk; simp only [List.mem_cons, List.mem_singleton] at hk

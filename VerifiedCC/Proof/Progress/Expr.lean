@@ -13,7 +13,10 @@ import VerifiedCC.Proof.CStep.SimPlug
 
 * `Red` keeps the expression invariant (`red_GR`, `red_holes`,
   `red_notLv`) and the memory invariant (`red_pres`);
-* `Plug` composes them (`plug_GR`, `plug_notLv`);
+* `Red` keeps the shape of a volatile access's operands (`red_isLv`,
+  `VolKids.set`), and a volatile access with its operands evaluated is a
+  `VolRedex` (`VolOK.volRedex`);
+* `Plug` composes them (`plug_GR`, `plug_notLv`, `plug_isLv`);
 * a full expression that is not yet a value has a redex with a `Red`
   step, a redex of the slice (undefined if it has no step), or a call
   with its operands evaluated (`decomp`), so its state has a step

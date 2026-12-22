@@ -20,7 +20,12 @@ first slice (`SInv`), from which `C.progress` follows:
   operand, evaluated or not, is too; the current full expression has no
   call hole and each suspended one exactly one (`RExpr.holes`); a full
   expression whose value is used, not discarded, is not a designator
-  (`NotLv`);
+  (`NotLv`); the operands of a volatile access (`VolOK`) evaluate to a
+  designator and, for an assignment, a value (`VolKids`: `IsLv`,
+  `NotLv`), the shape `VolStep` and `Step.volUB` ask. `NodeOK` does not
+  admit volatile accesses yet (iii-2b), so that premise constrains no
+  reachable state until then; its preservation (`red_isLv`,
+  `plug_GR`) is proved for any volatile access;
 * **statements** (`GoodS`), **continuations** (`GoodK`) and **expression
   contexts** (`GoodC`): the typing facts of `Typed`, scoping (`scS`)
   with the names in scope `B`, block names fresh for `B`, and the globals
