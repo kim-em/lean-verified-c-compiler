@@ -8587,8 +8587,9 @@ tests/lean/UnionAdmitTests.lean. Registered and run on the PR.
 
 ## Foreign components' external names
 
-`Component.extSyms`, the non-local names a foreign component refers to
-and does not define, which no current theorem reads (it is for the joint
+`Component.extSyms`, metadata on the non-local names a foreign
+component's objects name and do not define, whose foreign values no
+current correctness statement uses (it is for the planned joint
 statement of an executable with `libc.so`). Two mutations change its
 readers (`ImageCommons.inputExtSyms` at the evidence components of
 `modelCommons`, `ImageCheck.imageExtSyms`) and one the check of an

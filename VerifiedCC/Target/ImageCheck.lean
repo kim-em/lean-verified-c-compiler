@@ -1298,8 +1298,8 @@ also the evidence pieces and the common allocations, whose components are
 built from their inputs), less the names `own` (the component's
 definitions); each once, in the order the file lists the relocations.
 Debug and other unallocated sections' relocations are left out: they are
-no reference the program makes. A name the link made local (a hidden
-definition, which `ld` writes as a local symbol) is not listed, and an
+no reference the program makes. A symbol whose binding the link made
+`STB_LOCAL` (as GNU ld may do for a hidden definition) is not listed, and an
 image linked without `--emit-relocs` has no retained relocation, so none
 is. No current theorem reads it. -/
 def imageExtSyms (f : Elf.File) (excl : Array (Nat × Nat)) (own : List Label) : List Label :=

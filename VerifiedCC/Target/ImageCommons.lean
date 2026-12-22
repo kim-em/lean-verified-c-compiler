@@ -962,9 +962,9 @@ def evidenceExtents (ident : Nat → Nat → String × String)
 /-- **The external names of a foreign input** (`Component.extSyms` of
 its evidence component): the names of its non-local (not `STB_LOCAL`)
 undefined `.symtab` rows, each once, in the order of the table. Every
-relocation of a relocatable object names a symbol of its table, and a
-non-local one it does not define is such a row, so these are also its
-relocations' non-local targets that are not its own definitions. -/
+non-local relocation target the input does not define is such a row,
+but a row may be named by no relocation (`ld -r -u n` writes one), so
+the list may hold names the input does not reference. -/
 def inputExtSyms (o : InputObj) : List Label :=
   dedup ((o.syms.filter fun s => s.bind != Elf.STB_LOCAL && s.place == .undef).map (·.name))
 
