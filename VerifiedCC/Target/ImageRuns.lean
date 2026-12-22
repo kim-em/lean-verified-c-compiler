@@ -19,15 +19,42 @@ def Runs : List Link.Piece → Prop
   | p :: rest => Runs rest ∧
       ∀ l₁ x l₂, rest = l₁ ++ x :: l₂ → x.image = p.image → ∀ b ∈ l₁, b.image = p.image
 
+/-- `runErrors` returns the errors already found, in order, before those
+of the rest. -/
+theorem runErrors_acc : ∀ (done : List Nat) (acc : List Link.LinkError) (l : List Link.Piece),
+    Link.Linked.runErrors done acc l = acc.reverse ++ Link.Linked.runErrors done [] l
+  | _, acc, [] => by simp [Link.Linked.runErrors]
+  | _, acc, [_] => by simp [Link.Linked.runErrors]
+  | done, acc, p :: q :: ps => by
+    simp only [Link.Linked.runErrors]
+    by_cases hc : p.image ≠ q.image ∧ q.image ∈ done
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hc), ite_eq_left_of_eq_true _ _ (eq_true hc), runErrors_acc _ (_ :: acc),
+        runErrors_acc _ [_]]
+      simp
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false hc), ite_eq_right_of_eq_false _ _ (eq_false hc), runErrors_acc _ acc]
+
+/-- One step of `runErrors`, from no errors found. -/
+theorem runErrors_cons_cons (done : List Nat) (p q : Link.Piece) (ps : List Link.Piece) :
+    Link.Linked.runErrors done [] (p :: q :: ps) =
+      (if p.image ≠ q.image ∧ q.image ∈ done then [Link.LinkError.layout q.base] else []) ++
+        Link.Linked.runErrors (if p.image = q.image then done else p.image :: done) [] (q :: ps) := by
+  simp only [Link.Linked.runErrors]
+  by_cases hc : p.image ≠ q.image ∧ q.image ∈ done
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true hc), runErrors_acc _ [_]]
+    simp
+  · rw [ite_eq_right_of_eq_false _ _ (eq_false hc)]
+    simp
+
 /-- `runErrors` finds nothing in a list of pieces of one object. -/
 theorem runErrors_const : ∀ (done : List Nat) (l : List Link.Piece) (n : Nat), (∀ p ∈ l, p.image = n) →
-    Link.Linked.runErrors done l = []
+    Link.Linked.runErrors done [] l = []
   | _, [], _, _ => rfl
   | _, [_], _, _ => rfl
   | done, p :: q :: l, n, h => by
     have hp := h p (by simp)
     have hq := h q (by simp)
-    simp only [Link.Linked.runErrors, hp, hq, ne_eq, not_true_eq_false, false_and, if_false, if_true,
+    rw [runErrors_cons_cons]
+    simp only [hp, hq, ne_eq, not_true_eq_false, false_and, ite_false, ite_true,
       List.nil_append]
     exact runErrors_const done (q :: l) n (fun x hx => h x (List.mem_cons_of_mem _ hx))
 
@@ -43,13 +70,14 @@ theorem imageErrors_of_image0 {L : Link.Linked} (h : ∀ p ∈ L.pieces, p.image
   imageErrors_of_const h
 
 theorem runs_of : ∀ (done : List Nat) (p : Link.Piece) (l : List Link.Piece),
-    Link.Linked.runErrors done (p :: l) = [] → p.image ∉ done → (∀ x ∈ l, x.image ∉ done) ∧ Runs (p :: l)
+    Link.Linked.runErrors done [] (p :: l) = [] → p.image ∉ done → (∀ x ∈ l, x.image ∉ done) ∧ Runs (p :: l)
   | done, p, [], _, _ => ⟨by simp, trivial, fun l₁ x l₂ h => by cases l₁ <;> cases h⟩
   | done, p, q :: l', h, hp => by
-    simp only [Link.Linked.runErrors, List.append_eq_nil_iff] at h
+    rw [runErrors_cons_cons] at h
+    simp only [List.append_eq_nil_iff] at h
     obtain ⟨h1, h2⟩ := h
     by_cases he : p.image = q.image
-    · rw [if_pos he] at h2
+    · rw [ite_eq_left he] at h2
       have hq : q.image ∉ done := he ▸ hp
       obtain ⟨ih1, ih2⟩ := runs_of done q l' h2 hq
       refine ⟨?_, ih2, ?_⟩
@@ -68,7 +96,7 @@ theorem runs_of : ∀ (done : List Nat) (p : Link.Piece) (l : List Link.Piece),
           rcases hb with rfl | hb
           · exact he.symm
           · exact (ih2.2 l₁' x l₂ hs (by rw [hx, he]) b hb).trans he.symm
-    · rw [if_neg he] at h2
+    · rw [ite_eq_right he] at h2
       have hq : q.image ∉ done := by
         intro hm
         simp [he, hm] at h1
@@ -87,7 +115,7 @@ theorem runs_of : ∀ (done : List Nat) (p : Link.Piece) (l : List Link.Piece),
       have hxm : x ∈ q :: l' := by rw [hs]; simp
       exact absurd (by rw [hx]; exact List.mem_cons_self) (hall x hxm)
 
-/-- **`imageErrors = []` is `Runs`**, of the pieces. -/
+/-- **`imageErrors = []` implies `Runs`** of the pieces. -/
 theorem runs_of_images {L : Link.Linked} (h : L.imageErrors = []) : Runs L.pieces := by
   unfold Link.Linked.imageErrors at h
   revert h

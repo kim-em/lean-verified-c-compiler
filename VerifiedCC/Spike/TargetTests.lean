@@ -27,9 +27,10 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 * `only_unmapped_faults`: only refused reads and writes are guard faults;
 * `unmapped_below_guard`: an access whose first byte is unmapped and
   below the guard is not a guard fault, whatever follows;
-* `exec_refuses_past_codeHi`, `exec_refuses_wrap`: execute permission
-  stops at `codeHi`, and refuses a span that wraps around the address
-  space;
+* `exec_refuses_past_codeHi`, `exec_two_ranges`, `exec_touching_ranges`,
+  `exec_refuses_wrap`: execute permission stops at a code range's upper
+  endpoint, grants a span only inside one range (two touching ranges are
+  not merged), and refuses a span that wraps around the address space;
 * `jmpRsp_stackInstr`: `jmp [rsp + 8]` and `call [rsp - 8]`, which load
   their target from the stack, are stack accesses; `jmp [rbx]` and
   `call [rbx]` are not (seventh review; `callRsp_load_guard` in
@@ -364,6 +365,16 @@ gap or across into the second may not. -/
 theorem exec_two_ranges (I : Image) (hc : I.code = [(0x1000, 0x2000), (0x3000, 0x4000)]) :
     I.canExec ⟨Int64.ofNat 0x1FF0, Int64.ofNat 0x2000⟩ ∧ I.canExec ⟨Int64.ofNat 0x3000, Int64.ofNat 0x3008⟩ ∧
       ¬ I.canExec ⟨Int64.ofNat 0x1FF8, Int64.ofNat 0x2008⟩ ∧ ¬ I.canExec ⟨Int64.ofNat 0x1FF8, Int64.ofNat 0x3008⟩ := by
+  simp only [Image.canExec, hc]
+  decide
+
+/-- With two touching code ranges `[0x1000, 0x2000)` and `[0x2000,
+0x3000)`, a span ending exactly at `0x2000` may execute, and so may one
+starting there, but a span crossing `0x2000` may not: a span lies in one
+range, the ranges are not merged. -/
+theorem exec_touching_ranges (I : Image) (hc : I.code = [(0x1000, 0x2000), (0x2000, 0x3000)]) :
+    I.canExec ⟨Int64.ofNat 0x1FF8, Int64.ofNat 0x2000⟩ ∧ I.canExec ⟨Int64.ofNat 0x2000, Int64.ofNat 0x2008⟩ ∧
+      ¬ I.canExec ⟨Int64.ofNat 0x1FF8, Int64.ofNat 0x2008⟩ := by
   simp only [Image.canExec, hc]
   decide
 

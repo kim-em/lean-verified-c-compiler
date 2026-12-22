@@ -76,10 +76,13 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   half of `Link.LinkLoaded.pieces`), and so is a foreign function declared
   with another arity than the units' prototype (`arityProblems`, through
   `ifaceProblems`); the fixture and an agreeing declaration pass;
-* `image_runs_checked`: a link whose loaded objects interleave (a
-  foreign object's `.text` on both sides of ours) is refused
-  (`imageRunProblems`, `Link.Linked.imageErrors`, the `images` part of
-  `Link.LinkLoaded`); the fixture passes;
+* `image_runs_checked`, `image_runs_long`, `layout_why_images`: a link
+  whose loaded objects interleave (a foreign object's `.text` on both
+  sides of ours) is refused by `imageRunProblems` and through
+  `imageProblems` and `imageProblemsFast` (`Link.Linked.imageErrors`, the
+  `images` part of `Link.LinkLoaded`); the fixture passes, and so do
+  200000 pieces of one object without stack growth; the section order
+  binds only within one object, and overlap still takes precedence;
 * `boundary_fixture`, `boundary_alias`, `boundary_envret`,
   `boundary_exec`: two externals at one address, an external at the
   environment's return label, or one at a non-executable address, are
@@ -607,6 +610,16 @@ theorem layout_why : True := by
     [.layout 0x401000 "a foreign .text piece [0x401000, 0x401010) (section .text) comes after a foreign .data piece [0x400000, 0x400008) (section .eh_frame), against the model's section order (.text and .rodata, then .data, then .bss)"]
   run_tac expectEq (linkProblems lwImage [lwText, lwOver] [.layout 0x401008]) <|
     [.layout 0x401008 "our .text piece [0x401008, 0x401018) (section .text) overlaps a foreign .text piece [0x401000, 0x401010) (section .text)"]
+  trivial
+
+/-- The section order holds within one loaded object only
+(`Piece.image`): our object's `.data` followed by a disjoint `.text`
+piece of another object is no layout diagnostic; moved inside the
+`.data` piece, the `.text` piece is still refused, as an overlap. -/
+theorem layout_why_images : True := by
+  run_tac expectEq (layoutPairs lwImage [lwData, { lwText with image := 1 }]) []
+  run_tac expectEq (layoutPairs lwImage [lwData, { lwText with image := 1, base := 0x400004 }]) <|
+    [(0x400004, "a foreign .text piece [0x400004, 0x400014) (section .eh_frame) overlaps a foreign .data piece [0x400000, 0x400008) (section .eh_frame)")]
   trivial
 
 /-- An empty piece whose base is inside the previous piece. -/
@@ -2124,13 +2137,31 @@ def interleaveL : Linked :=
     { opaquePiece .text 0x3000 16 [] with image := 1 }] }
 
 /-- **The linked-image check refuses interleaved loaded objects**
-(`imageRunProblems`, part of `imageProblems`; the `images` part of
-`Link.LinkLoaded`): the foreign object's second `.text` piece, after our
-`.text`, is refused at its address. The fixture, one object, passes. -/
+(`imageRunProblems`, the `images` part of `Link.LinkLoaded`): the foreign
+object's second `.text` piece, after our `.text`, is refused at its
+address, by `imageRunProblems` and through both `imageProblems` and the
+driver's `imageProblemsFast`. The fixture, one object, passes. -/
 theorem image_runs_checked : True := by
   run_tac expectEq (imageRunProblems fixtureL) []
   run_tac expectEq (imageRunProblems interleaveL) [.layout 0x3000
     "a piece of a loaded object after another object's pieces: the loaded objects interleave"]
+  run_tac do
+    let isRun : Problem → Bool := fun
+      | .layout 0x3000 w => w == "a piece of a loaded object after another object's pieces: the loaded objects interleave"
+      | _ => false
+    expectEq ((imageProblems (relocFile 1) image interleaveL none).any isRun) true
+    expectEq ((imageProblemsFast (labelMap interleaveL) (relocFile 1) image interleaveL none).any isRun) true
+  trivial
+
+/-- The run check of the driver's image check (`imageProblemsFast`) on
+200000 pieces of one object finds nothing, without growing the stack
+(`Linked.runErrors` is one tail-recursive pass, issue #117). -/
+theorem image_runs_long : True := by
+  run_tac do
+    let L := manyPieces 200000
+    expectEq (imageRunProblems L) []
+    let isLayout : Problem → Bool := fun | .layout .. => true | _ => false
+    expectEq ((imageProblemsFast (labelMap L) (relocFile 1) image L none).any isLayout) false
   trivial
 
 /-- `int get(void);` in our units: the declaration `get:0` agrees with the

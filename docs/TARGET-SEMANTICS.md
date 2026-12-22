@@ -133,8 +133,9 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
 
 - **Code is not data:** no byte of any code range `[lo, hi)` is mapped in
   `s₀.data.dmem`, and every `hi < 2^64`.
-- **Code ranges disjoint** (`codeDisjoint`): no two ranges of the list
-  overlap.
+- **Code ranges apart** (`codeDisjoint`): of every two ranges of the
+  list, one's upper endpoint is at or below the other's lower endpoint
+  (an empty range too, so an empty range inside another is refused).
 - **Guard:** no byte of `[guardLo, stackLo)` is mapped.
 - **Stack:** every byte of `[stackLo, top)` is mapped, and `top < 2^64`.
 - **Code outside the guard and stack:** every code range `[lo, hi)` and
@@ -516,8 +517,10 @@ Steps:
   recorded in the state, and it is never `fault` (`divZero_failHw`).
   A refused fetch is not among these outcomes (twenty-fourth review).
   `hwFault`, like **exec**, requires `Fetch`, which puts every directive
-  at `pc` inside one code range without wrapping, so
-  `Image.canExec` grants each of their fetches and Kraken's step never
+  at `pc` inside one code range, its extent computed on natural numbers;
+  with the loader's `Loaded.codeHi` (every code range ends below `2^64`)
+  no such directive wraps, so `Image.canExec` grants each of their
+  fetches and Kraken's step never
   yields the `noExec` fault there. At a `pc` that is not intercepted and
   whose directives are not all inside the code (a jump to mapped data,
   say), `Fetch` fails and no rule applies: the machine is stuck where it
@@ -756,7 +759,8 @@ their addresses, so a library may lie below the executable
 (`lib_below_exe`). In address order the pieces of each object form one
 run: once a run of an object ends, no later piece is of it
 (`images_interleaved`; the linked-image check refuses such an image,
-`ImageCheck.imageRunProblems`, `image_runs_checked`). A static link,
+`ImageCheck.imageRunProblems`, through `imageProblems` and the driver's
+`imageProblemsFast`, `image_runs_checked`). A static link,
 all of object `0`, meets it (`ImageRuns.imageErrors_of_image0`).
 
 **Well-formedness** (`Linked.wfErrors`, part of the loader assumption):
@@ -1366,7 +1370,7 @@ addresses the loaded program occupies, from the link and the loader
 alone: for an executable the stack with the 16 bytes below it
 (`[stackLo - 16, top)`), for a shared object (`Link.Linked.profile =
 .lib`) only those 16 bytes (`[stackLo - 16, stackLo)`), the
-`.text` hulls (`Linked.hulls .text`, one per loaded object), our pieces of every kind and the
+`.text` hulls (`Linked.hulls .text`, one per loaded object with `.text` pieces), our pieces of every kind and the
 extent of every object of the symbol table (`ourRanges L ++ objRanges L
 fun _ => true`: wider than `Image.visible`, so it reserves the foreign
 objects no unit declares too; the half-open extents, so a symbol of

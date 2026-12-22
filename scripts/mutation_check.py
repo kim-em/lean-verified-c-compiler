@@ -910,8 +910,8 @@ MUTATIONS += [
          what="imageErrors: a loaded object's pieces may resume after another object's (no run "
               "check), so one object's code range spans another's pieces",
          file=LINK,
-         hunks=[("    (if p.image ≠ q.image ∧ q.image ∈ done then [LinkError.layout q.base] else []) ++",
-                 "    ([] : List LinkError) ++")],
+         hunks=[("      (if p.image ≠ q.image ∧ q.image ∈ done then LinkError.layout q.base :: acc else acc) (q :: ps)",
+                 "      acc (q :: ps)")],
          test=(LINKTESTS, "images_interleaved")),
     dict(id="link-image-hull",
          what="toImage: the code is the hull of every .text piece, across the loaded objects, so it "

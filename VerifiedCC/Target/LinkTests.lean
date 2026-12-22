@@ -57,6 +57,12 @@ f4 1f 00 00` (the load, `0x403000 - 0x40100c`), `c3`; `.quad 0x402000`.
   defined by two units, an instruction outside `.text`, a `.data` piece
   below `.text`, and an environment return label outside the foreign code
   are link errors;
+* `two_image_code`, `lib_below_exe`, `images_interleaved`,
+  `data_only_no_code`: a link of two loaded objects (`Piece.image`) has
+  one code range per object with `.text`, whether the library lies above
+  or below the executable; objects whose pieces interleave fail
+  `Linked.imageErrors` (not `wfErrors`); a link with no `.text` has no
+  code range;
 * `rodata_before_text`, `text_after_rodata`, `data_before_rodata`,
   `bss_before_data`, `check_code_mapped_ro` (issue #244): `.text` and
   `.rodata` share a rank, so the model takes their pieces in any order,
@@ -403,6 +409,19 @@ loader assumption asks it, `LinkLoaded.images`), so no object's code
 range spans another object's pieces. `wfErrors` does not ask it. -/
 theorem images_interleaved : interleavedL.wfErrors = [] ∧ interleavedL.imageErrors = [.layout 0x403000] := by
   decide +kernel
+
+/-- A link with data and no code. -/
+def dataOnlyL : Linked :=
+  { twoImageL with pieces := [{ foreign := false, kind := .data, base := 0x403000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }
+
+/-- **No text, no code range** (`hulls`): a link with no `.text` piece has
+the empty list of code ranges, not `[(0, 0)]`, so not even the empty
+span at address 0 may execute. -/
+theorem data_only_no_code : (dataOnlyL.toImage st).code = [] ∧
+    ¬ (dataOnlyL.toImage st).canExec ⟨Int64.ofNat 0, Int64.ofNat 0⟩ := by
+  have hc : (dataOnlyL.toImage st).code = [] := by decide +kernel
+  refine ⟨hc, ?_⟩
+  simp [Image.canExec, hc]
 
 /-- A shared library (object 1: `.text`, `.rodata`) mapped below the
 executable (object 0: `.text`, `.data`): the objects are numbered in load

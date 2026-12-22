@@ -405,7 +405,9 @@ the code stays out of data memory. -/
 structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   code : ∀ r ∈ I.code, ∀ a, r.1 ≤ a → a < r.2 → byte s₀.data.dmem a = none
   codeHi : ∀ r ∈ I.code, r.2 < 2 ^ 64
-  /-- The code ranges are pairwise disjoint. -/
+  /-- The code ranges are apart: of every two ranges of the list, one's
+  upper endpoint is at or below the other's lower endpoint (an empty
+  range too, so an empty range inside another is refused). -/
   codeDisjoint : I.code.Pairwise fun r r' => r.2 ≤ r'.1 ∨ r'.2 ≤ r.1
   guard : ∀ a, I.guardLo ≤ a → a < I.stackLo → byte s₀.data.dmem a = none
   stack : ∀ a, I.stackLo ≤ a → a < I.top → (byte s₀.data.dmem a).isSome

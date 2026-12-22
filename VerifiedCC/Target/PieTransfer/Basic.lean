@@ -329,7 +329,8 @@ theorem hullIn (L : Linked) (i : Nat) (k : SecKind) :
     simp only [List.map_cons, piece_base, List.getLast?_map, Option.map_some, rebaseRange]
     cases ps.getLast? <;> simp
 
-/-- **The code ranges move by `β`**, one by one. -/
+/-- **The ranges of every section kind move by `β`**, one by one: the
+code ranges (`hulls .text`) and the read-only ones (`hulls .rodata`). -/
 theorem hulls (L : Linked) (k : SecKind) : (L.rebase β).hulls k = (L.hulls k).map (rebaseRange β) := by
   unfold Linked.hulls
   rw [images, List.map_filterMap]

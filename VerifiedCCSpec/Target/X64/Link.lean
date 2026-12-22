@@ -128,9 +128,10 @@ structure Piece where
   dirs : List SDir
   /-- The loaded object the piece belongs to, by load order: `0` is the
   executable, then the shared libraries in lookup order (as
-  `C.LinkImages` numbers images), whatever their addresses. Each
-  object's pieces form one run (`Linked.imageErrors`); a static link is
-  the one object `0`. -/
+  `C.LinkImages` numbers images), whatever their addresses. The loader
+  assumption asks the pieces of each object to form one run in address
+  order (`LinkLoaded.images`, `Linked.imageErrors`), which a `Linked`
+  value need not meet; a static link is the one object `0`. -/
   image : Nat := 0
 
 namespace Piece
@@ -781,9 +782,10 @@ def hullIn (i : Nat) (k : SecKind) : Option (Nat × Nat) :=
   | p :: ps => some (p.base, (ps.getLast?.getD p).hi)
 
 /-- The ranges an output section spans, one per loaded object with pieces
-of it (`hullIn`), in the order of the objects' first pieces: no range
-spans the gap between two objects whose pieces form runs
-(`imageErrors`). -/
+of it (`hullIn`), in the order of the objects' first pieces in the list.
+When the pieces are in address order without overlap (`wfErrors`) and
+each object's pieces form one run (`imageErrors`), no range holds a piece
+of another object. -/
 def hulls (k : SecKind) : List (Nat × Nat) := L.images.filterMap (L.hullIn · k)
 
 /-- **The link model** (the asm library's `LinkModel`) of a non-PIC static
@@ -907,13 +909,15 @@ def wfErrors : List LinkError :=
   order ++ high ++ dups ++ content ++ opq ++ arity ++ mods
 
 /-- `imageErrors` of the pieces after those whose loaded objects' runs
-are `done`: of each two consecutive pieces of different objects, the
-second's object has no earlier run. -/
-def runErrors (done : List Nat) : List Piece → List LinkError
+are `done`, after the errors `acc` found before them, most recent first:
+of each two consecutive pieces of different objects, the second's object
+has no earlier run. One tail-recursive pass, so a long list does not grow
+the stack (issue #117). -/
+def runErrors (done : List Nat) (acc : List LinkError) : List Piece → List LinkError
   | p :: q :: ps =>
-    (if p.image ≠ q.image ∧ q.image ∈ done then [LinkError.layout q.base] else []) ++
-      runErrors (if p.image = q.image then done else p.image :: done) (q :: ps)
-  | _ => []
+    runErrors (if p.image = q.image then done else p.image :: done)
+      (if p.image ≠ q.image ∧ q.image ∈ done then LinkError.layout q.base :: acc else acc) (q :: ps)
+  | _ => acc.reverse
 
 /-- **The loaded objects do not interleave** (decidable; `[]` when they
 do not): in address order, the pieces of each loaded object
@@ -926,7 +930,7 @@ address order: a library may lie below the executable. `Link.link`
 does not ask it (its components' pieces may carry any objects); the
 loader assumption does (`LinkLoaded.images`), and the linked-image
 check refuses a link that fails it. -/
-def imageErrors : List LinkError := runErrors [] L.pieces
+def imageErrors : List LinkError := runErrors [] [] L.pieces
 
 /-- The loader's stack: the guard `[guardLo, stackLo)` and the stack
 `[stackLo, top)`. -/
