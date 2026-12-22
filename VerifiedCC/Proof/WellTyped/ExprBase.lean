@@ -1055,4 +1055,31 @@ theorem ValTy.volPointee {q : QualType} (h : ValTy q) : Slice.volPointee q = fal
     simpa [Slice.volPointee] using slice_ptr_hasVolatile hτ rfl
   all_goals rfl
 
+theorem VolPtrTy.volPointee {q : QualType} (h : VolPtrTy q) : Slice.volPointee q = true := by
+  obtain ⟨pq, qs, w, rfl, -, hv, -⟩ := h
+  simpa [Slice.volPointee] using hv
+
+/-- `C.hasVolatile` up to typedef names. -/
+theorem hasVolatile_erase : ∀ q : QualType, C.hasVolatile q.erase = C.hasVolatile q
+  | .mk (.array e n) q w => by
+    simp only [QualType.erase, CType.erase, C.hasVolatile, hasVolatile_erase e]
+  | .mk (.int _) _ _ | .mk .void _ _ | .mk (.enum _) _ _ | .mk (.float _) _ _ | .mk (.complex _) _ _
+  | .mk (.pointer _) _ _ | .mk (.function _) _ _ | .mk (.composite _) _ _ | .mk .nullptr _ _
+  | .mk (.atomic ..) _ _ => by simp [QualType.erase, CType.erase, C.hasVolatile]
+
+/-- **A value of a pointer type to a volatile object is of no value type
+of the slice up to typedef names**. -/
+theorem ValTyV.strict_erase {a b : QualType} (ha : ValTyV true a) (hb : ValTy b) (h : a.ty.erase = b.ty.erase) :
+    ValTy a := by
+  refine ha.strict fun hp => ?_
+  obtain ⟨pq, qs, w, hq, -, hv, -⟩ := hp
+  rw [hq] at h
+  change (CType.pointer pq).erase = b.ty.erase at h
+  simp only [CType.erase] at h
+  rcases ValTy.cases hb with h' | ⟨_, h', -⟩ | ⟨pb, τ, h', hτ⟩ | ⟨_, h', -⟩ <;> rw [h'] at h <;>
+    simp [CType.erase] at h
+  have := slice_ptr_hasVolatile hτ h'
+  rw [← hasVolatile_erase, ← h, hasVolatile_erase, hv] at this
+  cases this
+
 end VerifiedCC.Proof.WellTyped

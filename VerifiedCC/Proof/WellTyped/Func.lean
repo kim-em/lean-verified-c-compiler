@@ -157,6 +157,8 @@ theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : Str
   simp only [rej_append, isEmpty_append] at h1
   have hobj := h1.1.2
   have hal := h1.2
+  split at hobj
+  · simp [reject_ne] at hobj
   unfold Slice.checkObjTy at hobj
   cases ho : Slice.QualType.object? v.type with
   | some tn =>
@@ -344,9 +346,9 @@ theorem params_slice {T : Target} {P : Program} (hP : NoLinked P) :
 
 /-- **`Typed.func` of a function definition of a well-typed unit of the
 slice.** -/
-theorem func_of {vo : Bool} {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p)
+theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p)
     {f : FunctionDecl} (hf : f ∈ p.functions.toList) {b : FunctionBody} (hb : f.body = some b) :
-    Typed.func Target.x86_64_linux p f b true false vo = true := by
+    Typed.func Target.x86_64_linux p f b true false true = true := by
   have hFW := (hw.functions f hf).body b hb
   have hcf := (Lower.SliceCheck.check_functionAt' (fl := true) hs hf (by simp [hb])).1
   have hcf₀ := hcf
@@ -452,13 +454,13 @@ theorem func_of {vo : Bool} {p : Program} (hw : Check.WellTyped Target.x86_64_li
   unfold Typed.func
   simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq]
   have hpty' : ∀ x ∈ b.params.toList,
-      ((Slice.QualType.sliceAt? vo x.var.type).isSome || (Slice.QualType.flt? x.var.type).isSome) = true :=
+      ((Slice.QualType.sliceAt? true x.var.type).isSome || (Slice.QualType.flt? x.var.type).isSome) = true :=
     fun x hx => by
       rw [sliceAt_eq (hpag x hx)]
       exact (Bool.or_eq_true_iff.1 (hpty x hx)).elim (fun h => by simp [Typed.sigTyOk_slice h])
         (fun h => by simp [h])
-  have hmap' : b.params.toList.map (fun pa => Slice.QualType.sliceAt? vo pa.var.type) =
-      (Slice.defType f b).params.map (Slice.QualType.sliceAt? vo) := by
+  have hmap' : b.params.toList.map (fun pa => Slice.QualType.sliceAt? true pa.var.type) =
+      (Slice.defType f b).params.map (Slice.QualType.sliceAt? true) := by
     rw [List.map_congr_left (fun pa h => sliceAt_eq (hpag pa h)),
       List.map_congr_left (fun q h => sliceAt_eq (hdag q h))]
     exact hmap
@@ -490,13 +492,14 @@ theorem func_of {vo : Bool} {p : Program} (hw : Check.WellTyped Target.x86_64_li
       (fun x hx => hx) hst
   · exact jumps_of b.body hFW.body
 
-/-- **`Typed`'s facts from `WellTyped` and the slice, at either flag
-`vol`**: a well-typed unit of the slice has the typing facts at `vo`
-(`Typed.checkAt true p false vo`). The two views agree on the value and
-object types the slice's checks give the proof (`ValTy.sliceV`,
-`ObjTy.sliceV`), which have no volatile qualifier. -/
-theorem typedAt_of {vo : Bool} {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p) :
-    Typed.checkAt true p false vo = true :=
+/-- **`Typed`'s facts from `WellTyped` and the slice, at `vol := true`**:
+a well-typed unit of the slice has the typing facts at `vol := true`
+(`Typed.checkAt true p false true`), whose views admit the volatile
+objects the slice admits (`Slice.volObjTy`) and pointers to them from
+their decay (`VolPtrTy`). At `vol := false` they do not hold once the
+slice admits volatile objects. -/
+theorem typedAt_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p) :
+    Typed.checkAt true p false true = true :=
   typedAt_of_funcs hw hs fun _ hf _ hb => func_of hw hs hf hb
 
 /-- **`Typed` from `WellTyped` and the slice**: a well-typed unit of the

@@ -77,9 +77,12 @@ theorem stepListRefs_mem : ∀ {l : List InitStep} {st : InitStep}, st ∈ l →
 /-- `Typed`'s facts of a condition. -/
 theorem cond_of {Γ : Env} (hS : Setting Γ X) {c : Expr} (hcd : CondExprOK Γ c) (hw : ExprWT Γ c)
     (hs : SOk X c) : (Typed.expr X c true false true && (Typed.isScalar c true || Typed.isFlt c)) = true := by
-  obtain ⟨he, hv⟩ := (res_exprS hS c hw hs).1 hcd.1
-  vo_simp [Bool.and_eq_true, Typed.isScalar, Typed.tyOf, Typed.isFlt, Typed.fltOf]
-  exact ⟨he, isScalarF_of hv hcd.2⟩
+  obtain ⟨he, hv | ⟨-, hv⟩⟩ := (res_expr hS c hw hs).1 hcd.1
+  · vo_simp [Bool.and_eq_true, Typed.isScalar, Typed.tyOf, Typed.isFlt, Typed.fltOf]
+    exact ⟨he, isScalarF_of hv hcd.2⟩
+  · -- A pointer to a volatile object (the decay of a volatile array).
+    obtain ⟨τ, hτ, -⟩ := hv.sliceV
+    simp [he, Typed.isScalar, Typed.tyOf, hτ]
 
 theorem init_zero (hO : Objs X ret) {v : LocalVar} (hv : v ∈ X.vars) :
     Typed.initStep X v.type (.zero #[]) true false true = true := by
@@ -229,12 +232,13 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw
     case switch k hcat hk he _ hb =>
-      obtain ⟨hex, hvv⟩ := (res_exprS hS e he ⟨hc.1.1, hm.1, fun s h => hr s (.inl h)⟩).1 hcat
+      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨hc.1.1, hm.1, fun s h => hr s (.inl h)⟩).1 hcat
       have hty : e.ty.ty = .int k := by
         cases h : e.ty.ty <;> rw [h] at hk <;> simp only [switchKindOf, reduceCtorEq] at hk
         split at hk
         · cases hk; rfl
         · cases hk
+      replace hvv := hvv.strict fun ⟨_, _, _, h, _⟩ => by rw [h] at hty; cases hty
       have hsl : Slice.QualType.slice? e.ty = some (.int k) := slice_int_of (P := X.P) hvv (by rw [hty]; rfl)
       have hcs := cases_of b hb rfl
       vo_simp [Typed.stmt, Bool.and_eq_true, List.all_eq_true]
@@ -273,11 +277,12 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       intro h; have := hc.1; rw [h] at this; simp [reject_ne] at this
     cases hw with
     | retSome hcat hte _ _ he =>
-      obtain ⟨hex, hvv⟩ := (res_exprS hS e he ⟨hc.2, hm, hr⟩).1 hcat
+      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨hc.2, hm, hr⟩).1 hcat
       rw [hR] at hte
       rcases hO.ret with h | h | h
       · have hrv : ValTy ret := .inr (.inl h)
         rw [nonAtomic_val hrv] at hte
+        replace hvv := hvv.strict_erase hrv hte
         have hsv : Typed.sameVal e.ty ret = true := by
           simp only [Typed.sameVal, slice_eq_of_erase hvv.quals hrv.quals hte,
             flt_eq_of_erase hvv.fltTy hrv.fltTy hte, beq_self_eq_true, Bool.and_self]
@@ -286,6 +291,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
         exact ⟨⟨hex, .inl h⟩, hsv⟩
       · have hrv : ValTy ret := .inr (.inr h)
         rw [nonAtomic_val hrv] at hte
+        replace hvv := hvv.strict_erase hrv hte
         have hsv : Typed.sameVal e.ty ret = true := by
           simp only [Typed.sameVal, slice_eq_of_erase hvv.quals hrv.quals hte,
             flt_eq_of_erase hvv.fltTy hrv.fltTy hte, beq_self_eq_true, Bool.and_self]

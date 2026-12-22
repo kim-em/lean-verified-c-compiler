@@ -1738,11 +1738,13 @@ def vlaExitRetStmtExpr : Stmt → Bool
 
 /-- The operands of a node (`C.kidsOf`'s, then a sequenced operator's
 others: `&&`'s and `||`'s right operand, `?:`'s arms, `,`'s right
-operand), for `ExprNode.volForbidden?`. -/
+operand, and every argument of a builtin, evaluated or not), for
+`ExprNode.volForbidden?`. -/
 def ExprNode.volOperands (n : ExprNode) : List Expr :=
   (VerifiedCC.C.kidsOf n).getD [] ++ match n with
     | .logAnd _ b | .logOr _ b | .comma _ b => [b]
     | .cond _ t e => [t, e]
+    | .builtin _ args _ _ => args.toList
     | _ => []
 
 /-- An operand that is neither a designator with a volatile part nor a
@@ -2613,9 +2615,10 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
   | .mk (.conv .pointerToPointer e cast _ _) ty _ _, fl =>
     if (QualType.slice? e.ty).any Ty.isFnPtr || CType.isFnPtr e.ty.ty then
       reject "slice.conv" loc s!"a __builtin_memcpy operand converted from a pointer to a function to '{QualType.show ty}' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4{if cast then "" else "; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1"}; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
-    -- Not of a pointer to a volatile object (#1190 (a), c-2c; `Typed.memcpyPtrOk`).
-    else if volPointee e.ty then
-      reject "slice.volatile" loc "a __builtin_memcpy operand that is a pointer to a volatile object is outside the slice (pointers to volatile objects)"
+    -- Not of or to a pointer to a volatile object (#1190 (a), c-2c;
+    -- `Typed.node'`'s `pointerToPointer` arm).
+    else if volPointee e.ty || volPointee ty then
+      reject "slice.volatile" loc "a __builtin_memcpy operand that is, or is converted to, a pointer to a volatile object is outside the slice (pointers to volatile objects)"
     else if isVoidPtrTy ty then checkExpr e (floats := fl) else
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"

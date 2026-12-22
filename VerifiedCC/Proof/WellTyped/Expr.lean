@@ -2388,7 +2388,7 @@ theorem argList_self {X : Typed.Ctx} : ∀ es : List Expr,
   | e :: es, he, hs => by
     have hag := (ValTy.sliceV (q := e.ty) (.inr (hs e (by simp))))
     simp only [List.map_cons, Typed.argList, Typed.sameVal, Bool.and_eq_true, beq_self_eq_true, and_true,
-      Bool.or_eq_true, tyOf_match_vo hag]
+      Bool.or_eq_true, hag]
     exact ⟨⟨he e (by simp), hs e (by simp)⟩,
       argList_self es (fun e h => he e (by simp [h])) (fun e h => hs e (by simp [h]))⟩
 
@@ -2814,7 +2814,11 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
             have hgc := hS.globalChecked _ (hS.prog ▸ hg) (hgs ▸ hfu)
             unfold Slice.checkGlobal at hgc
             simp only [rej_append, isEmpty_append] at hgc
-            exact ObjTy.not_fun (checkObjTy_ok hgc.1.1.1.1.1.1.1) g' hg'
+            rcases checkObjTyV_ok hgc.1.1.1.1.1.1.1 with ho | ⟨-, ho⟩
+            · exact ObjTy.not_fun ho g' hg'
+            · generalize hgt : (_ : GlobalVar).type = gt at ho hg'
+              obtain ⟨t, qs, w⟩ := gt
+              simp only [QualType.ty] at hg'; subst hg'; simp [Slice.volObjTy] at ho
           | varFunction hC'' hcat'' hf hfs hq hcomp =>
             rw [hft'] at hcomp
             have hf' : _ ∈ X.P.functions.toList := hS.prog ▸ hf
@@ -3119,7 +3123,6 @@ theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a t
     (hrefs : ∀ s ∈ C.exprRefs a, s ∈ C.usedSyms X.P)
     (ih : ∀ k p f g rp, a.node = .conv k p f g rp → ExprWT Γ p → SOk X p → Res true X p) :
     Typed.expr X a true false true = true ∧ Typed.memcpyPtrOk a = true := by
-  replace ih := fun k p f g rp hpre0 hw hs' => (ih k p f g rp hpre0 hw hs').strictIn hs (by simp [freeOps, Slice.ExprNode.volOperands, C.kidsOf])
   obtain ⟨an, aty, ac, al⟩ := a
   cases an
   case conv k p f g rp =>
@@ -3130,6 +3133,9 @@ theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a t
       · simp [reject_ne] at hd
       rename_i hfp
       split at hd
+      · simp [reject_ne] at hd
+      rename_i hnvp
+      split at hd
       · rename_i hvp
         cases hw with
         | conv hC hcat hok hcf _ hp =>
@@ -3138,6 +3144,7 @@ theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a t
           simp only [compNode] at hm
           have hr := ih _ p f g rp rfl hp ⟨hd, hm, fun s h => hrefs s (by simp [C.exprRefs, C.nodeRefs, h])⟩
           obtain ⟨hpe, hpv⟩ := hr.1 hpc
+          replace hpv := hpv.strict fun h => by simp [h.volPointee] at hnvp
           have hap : ∀ k, aty.ty ≠ .float k := by
             intro k h; obtain ⟨t, qs, w⟩ := aty; simp only [QualType.ty] at h; subst h
             simp [Slice.isVoidPtrTy] at hvp
@@ -3146,7 +3153,9 @@ theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a t
             Bool.and_eq_true, Bool.or_eq_true]
           have hnf : ∀ r ps, Slice.QualType.slice? p.ty ≠ some (.ptr (.fn r ps)) := fun r ps hq => by
             simp only [Bool.or_eq_true, not_or] at hfp; rw [hq] at hfp; simp [Slice.Ty.isFnPtr] at hfp
-          exact ⟨⟨hpe, .inl ⟨isPtr_of hpv hpp hnf, .inr (qIsVoidPtr_of hvp)⟩⟩, qIsVoidPtr_of hvp, .inl (isPtr_of hpv hpp hnf)⟩
+          have hnv : Slice.volPointee p.ty = false ∧ Slice.volPointee aty = false := by simpa using hnvp
+          have h1 : Typed.isPtr p = true := isPtr_of hpv hpp hnf
+          simp [hnv, hpe, h1, qIsVoidPtr_of hvp]
       · simp [reject_ne] at hd
     all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd
   all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd
@@ -3415,10 +3424,5 @@ theorem res_derefIn (hS : Setting Γ X) : ∀ x : Expr, ∀ p sb, x.node = .dere
   | .mk n _ _ _ => res_derefNode hS n
 
 end
-
-/-- `res_expr` with the strict types: on today's slice the checks give a
-type with no volatile part (`SOk.nonvol`). -/
-theorem res_exprS (hS : Setting Γ X) (e : Expr) (hw : ExprWT Γ e) (hs : SOk X e) : ResS true X e :=
-  (res_expr hS e hw hs).strictOf hs
 
 end VerifiedCC.Proof.WellTyped
