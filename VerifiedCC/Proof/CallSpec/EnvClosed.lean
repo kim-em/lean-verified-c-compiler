@@ -254,6 +254,8 @@ theorem envClosed_envOps {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h :
   | free _ _ _ _ _ ih => exact fun hc => ih (envClosed_free hc)
   | output _ ih => exact ih
   | input _ ih => exact ih
+  | loaderWrite _ hb _ _ _ _ _ ih => exact fun hc => ih (envClosed_setInt hb hc)
+  | handoff _ _ _ ih => exact ih
 
 /-- The operations of an `asm` block that may access memory beyond its
 operands (`mem = true`: `asmMemory` at the steps) keep `EnvClosed`. (A

@@ -55,7 +55,8 @@ theorem mem_ext {m n : Mem} (h₁ : m.blocks = n.blocks) (h₂ : m.next = n.next
     (h₄ : m.ambChoice = n.ambChoice) (h₅ : m.ambNext = n.ambNext) (h₆ : m.constraints = n.constraints)
     (h₇ : m.extDefs = n.extDefs) (h₈ : m.vaSlots = n.vaSlots) (h₉ : m.vaLive = n.vaLive)
     (h₁₀ : m.ambRep = n.ambRep) (h₁₁ : m.retMasks = n.retMasks)
-    (h₁₂ : m.handoffViews = n.handoffViews) : m = n := by
+    (h₁₂ : m.handoffViews = n.handoffViews) (h₁₃ : m.handedOff = n.handedOff := by rfl)
+    (h₁₄ : m.loaderOn = n.loaderOn := by rfl) : m = n := by
   cases m; cases n; simp_all
 
 
