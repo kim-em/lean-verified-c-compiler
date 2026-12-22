@@ -333,10 +333,11 @@ that only occupies storage), `volatile` floating types (#1004) and the
 floating builtins stay refused, and of the trailing arguments of a
 variadic call only a `double` one is in, since #868, a `float` one
 reaching the call promoted to it (an automatic initialisation through an
-array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), the varargs builtins in the intake
-(`va_start`, `va_arg`, `va_copy`, `va_end`; the semantics has their
-rules: *Variadic functions*; variadic definitions are in the slice since
-varargs-defs PR 1a, and direct calls of
+array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), `va_arg` and `va_copy` in the intake
+(the semantics has their rules: *Variadic functions*; variadic
+definitions are in the slice since varargs-defs PR 1a, `va_start` and
+`va_end` since PR 1b, on the `va_list` objects `Slice.checkVaUses`
+allows, and direct calls of
 variadic functions are in the slice, with at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart, the SSE ones named
 parameters and, since #868, `double` trailing arguments, `slice.call`,
@@ -660,7 +661,8 @@ rule*), apart from the character read below:
   environment-owned area takes `Red.vaArgReg`'s `VaEnvArea` arm, which
   asks for neither, 7.16.1.1p2), defined
   here though undefined in C17 (7.16.1.3p2), a
-  refinement (the varargs builtins are outside the slice).
+  refinement (the compiled units read no ended list's bytes:
+  `Slice.checkVaUses`, [*`va_end` and its read consequences*](#va-end-reads)).
   Reads that do not pick:
   * a `_Bool` read (on this target every byte but 0 and 1 is a
     non-value representation of `_Bool`, System V AMD64 ABI §3.1.2; C17
@@ -7221,7 +7223,7 @@ activation has none.
   structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
   modify ap so that it is no longer usable"); a later `va_arg` or
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
-  while its bytes stay poisoned (`va_arg_after_end_no_step`). GCC's x86-64 lowering of `va_end` leaves the list's bytes as they were. <a id="va-end-reads"></a>After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one, outside the 6.3.2.1p2 case (a `va_list` object's address is taken by `va_start`, as an array's decay; a copy's by `__builtin_memcpy`), picks an unspecified byte and keeps it (`Mem.LoadChar.pick`, 6.2.6.1p4–5), so the value read is determinate and a use of it is checked as any determinate value's use is, while a wider load of bytes still poisoned (no character read has picked them) gives a partly indeterminate value, whose use (a branch on it, arithmetic) is undefined as a use of an indeterminate value. (In C17 such a wider load is defined only where the layout and effective type allow it; the fixture reads the member lvalue `copy[0].gp_offset`, an `unsigned int` first field in the System V x86-64 layout, psABI §3.5.7, defined in C17 on this target, whose `unsigned int` has no trap representation: 3.19.2, 3.19.3, 6.2.6.1p5, 6.5p7.) Picks can also make an ended list read as a `va_list` again (*Bytes and the uninitialised-read rule*), a refinement: character reads of each of `gp_offset`'s four distinct bytes make it determinate (rereading one byte leaves the other three poisoned), after which `va_copy` steps (it asks `gp_offset`, c17-167; an SSE `va_arg` asks `fp_offset`'s four bytes instead, `VaListGetFp`, and a usable path to its argument) (`VaListGet` takes a still-poisoned pointer field as `VaPtrField.none`, and `Red.vaCopy` asks neither pointer for provenance); `va_arg` reads again only when the picks of each byte of the fields it needs rebuild a usable list: a valid cursor, a pointer whose integer bytes decode with provenance (the area it addresses exposed before, otherwise the decoded address has none and `va_arg` has no step) and, for the units' argument area, a valid cursor and a slot it may read (7.16.1.1p2; a rebuilt `reg_save_area` into an environment-owned area takes the `VaEnvArea` arm, which asks for neither, as above). C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.expr` (`va_start`, `va_end` and the other varargs builtins are refused, `Slice.checkExpr`, so the compiled units execute no varargs builtin and these rules are unreachable from them; foreign code may still start or end a `va_list` object of theirs, through the environment, which no fixture here exercises; tests/intake/reject/va-end-bytes.c, a variadic definition, which the intake admits since varargs-defs PR 1a, is the compiled path, its only refusals `slice.expr` at its `va_start` and its `va_end`, which tests/run.sh pins by line; tests/intake/accept/va-list-bytes.c is the admitted control, the same byte copy and member reads without the builtins; va-end-builtin.c).
+  while its bytes stay poisoned (`va_arg_after_end_no_step`). GCC's x86-64 lowering of `va_end` leaves the list's bytes as they were. <a id="va-end-reads"></a>After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one, outside the 6.3.2.1p2 case (a `va_list` object's address is taken by `va_start`, as an array's decay; a copy's by `__builtin_memcpy`), picks an unspecified byte and keeps it (`Mem.LoadChar.pick`, 6.2.6.1p4–5), so the value read is determinate and a use of it is checked as any determinate value's use is, while a wider load of bytes still poisoned (no character read has picked them) gives a partly indeterminate value, whose use (a branch on it, arithmetic) is undefined as a use of an indeterminate value. (In C17 such a wider load is defined only where the layout and effective type allow it; the fixture reads the member lvalue `copy[0].gp_offset`, an `unsigned int` first field in the System V x86-64 layout, psABI §3.5.7, defined in C17 on this target, whose `unsigned int` has no trap representation: 3.19.2, 3.19.3, 6.2.6.1p5, 6.5p7.) Picks can also make an ended list read as a `va_list` again (*Bytes and the uninitialised-read rule*), a refinement: character reads of each of `gp_offset`'s four distinct bytes make it determinate (rereading one byte leaves the other three poisoned), after which `va_copy` steps (it asks `gp_offset`, c17-167; an SSE `va_arg` asks `fp_offset`'s four bytes instead, `VaListGetFp`, and a usable path to its argument) (`VaListGet` takes a still-poisoned pointer field as `VaPtrField.none`, and `Red.vaCopy` asks neither pointer for provenance); `va_arg` reads again only when the picks of each byte of the fields it needs rebuild a usable list: a valid cursor, a pointer whose integer bytes decode with provenance (the area it addresses exposed before, otherwise the decoded address has none and `va_arg` has no step) and, for the units' argument area, a valid cursor and a slot it may read (7.16.1.1p2; a rebuilt `reg_save_area` into an environment-owned area takes the `VaEnvArea` arm, which asks for neither, as above). C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.expr` (`Slice.checkVaUses`, varargs-defs PR 1b: a `va_list` object that the units' `va_start` or `va_end` names is an automatic object of the function, used otherwise only as an argument for a fixed parameter of type `va_list` of a prototyped call, so the compiled units read none of its bytes, by a copy or a member access, after it is ended or before; `va_copy` and `va_arg` are refused, `Slice.checkExpr`; a function the list is passed to, as `vsprintf`, is the environment's, and foreign code may still read an ended list of theirs, which no fixture here exercises; tests/intake/reject/va-end-bytes.c, whose `va_start` and `va_end` the intake admits, is refused only at its byte copy of the ended list, which tests/run.sh pins by line; tests/intake/accept/va-list-bytes.c is the admitted control, the same byte copy and member reads without the builtins; va-end-builtin.c).
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
   that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
   indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
@@ -7232,7 +7234,7 @@ activation has none.
   may leave `gp_offset` unwritten, as an SSE `va_arg` does not need it
   (`VaListGetFp`); `va_copy` of it then has no step, though C17 asks
   only an initialised `src` (7.16.1.2p2) and GCC's `va_copy` copies the
-  24 bytes without interpreting the fields. <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (the varargs builtins are refused; tests/intake/reject/va-copy-env.c, whose `va_copy` site tests/run.sh pins by line), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
+  24 bytes without interpreting the fields. <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (`va_copy` is refused, `Slice.checkExpr`'s "va_copy is outside the slice"; tests/intake/reject/va-copy-env.c, whose `va_copy` site tests/run.sh pins by line), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
 
 *(Sketch; the docstring/definition is normative.)* Each macro accesses
 the whole `va_list` object, all 24 bytes, whichever fields its rule
@@ -7345,7 +7347,8 @@ the case as unreachable, and some forbid more, as said:
   the structure, `*d = *s` with `d` and `s` of type `__va_list_tag *`,
   which `Red.assignAgg` copies byte for byte, its pointers' provenance
   included; the compiler's intake refuses this structure assignment,
-  `Slice.copyOk`, and the varargs builtins) is
+  `Slice.copyOk`, `va_copy`, and any copy of a list the units' `va_start`
+  or `va_end` names, `Slice.checkVaUses`) is
   a `va_list`, with the state copied, as `va_copy`'s
   is and as on x86-64 with GCC (7.16.1.1p2 asks `ap` initialised by
   `va_start` or `va_copy`): the semantics checks what the structure
@@ -7468,13 +7471,18 @@ the case as unreachable, and some forbid more, as said:
   the bytes only.
 
 **The compiler** covers calls of variadic functions and, since
-varargs-defs PR 1a, variadic definitions that do not read their variadic
-arguments: the intake admits a variadic definition (`Slice.checkFunction`;
-its named parameters are typed and checked against the ABI relation at
-its named-parameter type, `Slice.namedType`, `Typed.func`,
-`Slice.checkCovered`) and still refuses the varargs builtins
-(`Slice.checkExpr`, `slice.expr`), so such a definition is entered by
-`internalVa`, whose areas it never reads. A call in by the environment
+varargs-defs PR 1a, variadic definitions: the intake admits a variadic
+definition (`Slice.checkFunction`; its named parameters are typed and
+checked against the ABI relation at its named-parameter type,
+`Slice.namedType`, `Typed.func`, `Slice.checkCovered`), entered by
+`internalVa`. Since PR 1b it admits `va_start` and `va_end` on an
+automatic `va_list` object of the function itself, neither `const` nor
+`volatile`, named directly, each in an expression statement of its own;
+such an object is otherwise used only as an argument for a fixed
+parameter of type `va_list` of a prototyped call (`Slice.checkVaUses`,
+`slice.expr`), so a definition can start its list, pass it on to a
+function such as `vsprintf`, and end it. `va_arg` and `va_copy` stay
+refused (`Slice.checkExpr`, `slice.expr`). A call in by the environment
 to a variadic definition stays its violation (`CallInTarget`). A direct call of a variadic function (`printf`,
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted

@@ -10,12 +10,14 @@
    of the copied bytes is defined in C17 because this target's unsigned
    int has no trap representation and the lvalue has the member's type
    (3.19.2, 3.19.3, 6.2.6.1p5, 6.5p7) (7.16.1.3p2; docs/C-SEMANTICS.md, Variadic functions; decision 72). Variadic definitions are in the slice
-   (varargs-defs PR 1a), and the varargs builtins (slice.expr, here
-   va_start and va_end, each refused at its own line, which tests/run.sh
-   pins; the byte copy and the member read are admitted,
-   accept/va-list-bytes.c) are outside it, so the compiled units execute
-   none (foreign code may still start or end a va_list object of
-   theirs, through the environment).
+   (varargs-defs PR 1a), and so are va_start and va_end (PR 1b), on a
+   va_list object used otherwise only as an argument for a va_list
+   parameter (Slice.checkVaUses): the byte copy of the ended list (line
+   28, which tests/run.sh pins) is refused, slice.expr, so the compiled
+   units read no ended list's bytes (the byte copy and the member read
+   of a list no va_start or va_end names are admitted,
+   accept/va-list-bytes.c; foreign code may still read an ended
+   va_list object of theirs, through the environment).
    expect: slice.expr */
 #include <stdarg.h>
 int f(int n, ...) {
