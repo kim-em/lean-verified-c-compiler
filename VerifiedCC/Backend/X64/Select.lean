@@ -251,6 +251,7 @@ def selInstr (opt : List Rule) (va : VaOffs) : IR.Instr → Nat → List Mx.Inst
   | .vstore (t := t) p v _, k => (fixedFor (.vstore t)).lower (ET opt) (p, v) k
   | .vaStart p, k => (fixedFor .vaStart).lower (ET opt) (p, va) k
   | .vaEnd _, k => (fixedFor .vaEnd).lower (ET opt) () k
+  | .vaArg (t := t) x p _, k => (fixedFor (.vaArg t)).lower (ET opt) (x, p) k
   | .ptrAddDyn .., k | .ptrDiffDyn .., k | .aload .., k | .astore .., k | .armw .., k | .afence _, k => (fixedFor .dyn).lower (ET opt) () k
   | .exposeFrags .., k => (fixedFor .expose).lower (ET opt) () k
   | i, k => tileInstr opt i k
@@ -347,6 +348,11 @@ theorem selInstr_vaStart (opt : List Rule) (va : VaOffs) (p : Expr .ptr) (k : Na
 theorem selInstr_vaEnd (opt : List Rule) (va : VaOffs) (p : Expr .ptr) (k : Nat) :
     selInstr opt va (.vaEnd p) k = ([], k) := rfl
 
+theorem selInstr_vaArg (opt : List Rule) (va : VaOffs) {t : Sty} (x : Temp t) (p : Expr .ptr) (fn : Bool) (k : Nat) :
+    selInstr opt va (.vaArg x p fn) k =
+      ((selAddr (ET opt) p k).1 ++ vaArgCode t (tempReg x) (selAddr (ET opt) p k).2.1 (selAddr (ET opt) p k).2.2,
+        (selAddr (ET opt) p k).2.2 + 15) := rfl
+
 /-- Any instruction other than a call, a volatile access or a varargs
 builtin is tiled by its rule. -/
 theorem selInstr_tile (opt : List Rule) (va : VaOffs) {i : IR.Instr} (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
@@ -354,7 +360,7 @@ theorem selInstr_tile (opt : List Rule) (va : VaOffs) {i : IR.Instr} (hi : ∀ d
   cases i with
   | call => exact absurd rfl (hi _ _ _ _)
   | vload | vstore => cases hv
-  | vaStart | vaEnd => cases hva
+  | vaStart | vaEnd | vaArg => cases hva
   | _ => rfl
 
 theorem selBody_nil (opt : List Rule) (va : VaOffs) (k : Nat) : selBody opt va [] k = ([], k) := rfl
