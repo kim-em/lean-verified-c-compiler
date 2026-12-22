@@ -38,6 +38,7 @@ theorem envOps_widen {R W O : Nat → Prop} :
   | free _ ih => rcases ih with ih | ih; exact .inl (.free ih); exact .inr (.free ih)
   | output _ ih => rcases ih with ih | ih; exact .inl (.output ih); exact .inr (.output ih)
   | input _ ih => rcases ih with ih | ih; exact .inl (.input ih); exact .inr (.input ih)
+  | handoff _ ih => rcases ih with ih | ih; exact .inl (.handoff ih); exact .inr (.handoff ih)
 
 theorem envBadOps_widen {R W O : Nat → Prop} :
     ∀ {m : FMem} {ops : List C.EnvOp}, EnvBadOps R (fun _ => False) W m ops → EnvBadOps R O W m ops := by
@@ -55,6 +56,7 @@ theorem envBadOps_widen {R W O : Nat → Prop} :
   | free _ ih => exact .free ih
   | output _ ih => exact .output ih
   | input _ ih => exact .input ih
+  | handoff _ ih => exact .handoff ih
 
 /-! ### Mapped bytes -/
 
@@ -106,6 +108,7 @@ theorem envOps_dom {R O W : Nat → Prop} {m : FMem} {ops : List C.EnvOp} {m' : 
   | free _ ih => exact ih
   | output _ ih => exact ih
   | input _ ih => exact ih
+  | handoff _ ih => exact ih
 
 /-- The stack's bytes are mapped. -/
 def Mapped (FL : FlatLayout) (m : FMem) : Prop := ∀ x, FL.stackLo ≤ x → x < FL.top → (m x).isSome

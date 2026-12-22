@@ -774,6 +774,11 @@ theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvO
     · rw [hne hbb]; exact ha
   | output _ ih => exact ih
   | input _ ih => exact ih
+  | loaderWrite _ hb _ _ _ _ _ ih =>
+    exact (pres_update (blk' := setBytes _ _ _) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans ih
+  | @handoff m _ _ _ _ ih =>
+    have h₀ : Pres m { m with handedOff := true } := fun hw => ⟨⟨hw.bounded, hw.died, hw.consistent⟩, (Pres.refl m hw).2⟩
+    exact h₀.trans ih
 
 /-! ### Values crossing the boundary -/
 
@@ -851,6 +856,9 @@ theorem envOps_widen {A A' : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : 
   | free hb ha ho hadr _ ih => exact ih.elim (fun h => .inl (.free hb ha ho hadr h)) (fun h => .inr (.free hb ha ho hadr h))
   | output _ ih => exact ih.elim (fun h => .inl (.output h)) (fun h => .inr (.output h))
   | input _ ih => exact ih.elim (fun h => .inl (.input h)) (fun h => .inr (.input h))
+  | loaderWrite h0 hb hd ha ho hw _ ih =>
+    exact ih.elim (fun h => .inl (.loaderWrite h0 hb hd ha ho hw h)) (fun h => .inr (.loaderWrite h0 hb hd ha ho hw h))
+  | handoff h0 _ ih => exact ih.elim (fun h => .inl (.handoff h0 h)) (fun h => .inr (.handoff h0 h))
 
 /-- Operations permitted over an area are permitted over a smaller one. -/
 theorem envOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m m' : Mem} {ops : List EnvOp}
@@ -863,6 +871,8 @@ theorem envOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m m' : Mem
   | free hb ha ho hadr _ ih => exact .free hb ha ho hadr ih
   | output _ ih => exact .output ih
   | input _ ih => exact .input ih
+  | loaderWrite h0 hb hd ha ho hw _ ih => exact .loaderWrite h0 hb hd ha ho hw ih
+  | handoff h0 _ ih => exact .handoff h0 ih
 
 /-- Operations with no allocation that are permitted over one area are
 permitted, with the same outcome, over any other. -/
@@ -876,6 +886,8 @@ theorem envOps_noAlloc {A A' : Nat → Prop} {m m' : Mem} {ops : List EnvOp}
   | free hb ha ho hadr _ ih => exact .free hb ha ho hadr (ih fun a n h => hn a n (by simp [h]))
   | output _ ih => exact .output (ih fun a n h => hn a n (by simp [h]))
   | input _ ih => exact .input (ih fun a n h => hn a n (by simp [h]))
+  | loaderWrite h0 hb hd ha ho hw _ ih => exact .loaderWrite h0 hb hd ha ho hw (ih fun a n h => hn a n (by simp [h]))
+  | handoff h0 _ ih => exact .handoff h0 (ih fun a n h => hn a n (by simp [h]))
 
 
 /-- Operations that break the contract over an area break it over a
@@ -903,6 +915,10 @@ theorem envBadOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m : Mem
   | input _ ih => exact .input ih
   | threadStart => exact .threadStart
   | threadExit => exact .threadExit
+  | loaderWriteBad h => exact .loaderWriteBad h
+  | handoffBad h => exact .handoffBad h
+  | loaderWrite h0 hb hd ha ho hw _ ih => exact .loaderWrite h0 hb hd ha ho hw ih
+  | handoff h0 _ ih => exact .handoff h0 ih
 
 /-- Recording a return's mask (`Mem.recordRet`, #699) keeps `MInv`: it
 changes only `retMasks` and `handoffViews`, on which `MInv` does not depend. -/

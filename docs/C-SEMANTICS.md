@@ -11239,6 +11239,33 @@ frontend fix is [kim-em/lean-c-frontend#384](https://github.com/kim-em/lean-c-fr
 which keeps the qualifier in the AST; this entry is retired once the
 intake refuses the declaration after that pin.
 
+**The loader's writes** (ledger 195 T a; `Linked.loaderObjs`,
+`Block.loaderData`, `EnvOp.loaderWrite`, `EnvOp.handoff`,
+`Mem.handedOff`). When the units are a C library that a dynamic loader
+runs before the program (musl 1.2.5's `libc.so`: `ldso/dynlink.c` sets
+`__malloc_replaced` and the other objects its inventory lists as
+`loader_data_objects`), the loader writes some of the units' objects
+with external linkage that the units never shared. `Linked.loaderObjs`
+lists them, by symbol, and `InitMem` marks each one's startup block
+(`Block.loaderData`); the list is empty by default, so no other link
+changes. The environment's `.loaderWrite s off v` writes the integer
+byte `v` at offset `off` of the live, modifiable block marked `s`
+(`Mem.EnvOps.loaderWrite`). It needs no `SharedAt`, and it reveals,
+exposes and shares nothing: a pointer the loader stores is integer bytes,
+as every byte the environment writes is, with that integer's provenance
+when a unit reads it back (TS 6010). The loader's `.handoff`, once and
+before its transfer to the executable's entry, sets `Mem.handedOff`
+(`false` at startup, `InitMem.handedOff`). From then on a loader write is
+the environment's violation (`Mem.EnvBadOps.loaderWriteBad`), and so is
+a second handoff (`Mem.EnvBadOps.handoffBad`), a write to an object the
+list does not name, and a write to a `const` one (musl's
+`__libc_version`). No C17 row: the loader runs outside the C program,
+before it starts, and the units' meaning of each listed object starts
+from the bytes the loader leaves, so no program becomes more defined.
+The target's `Open.Ops` has one entry for each of the two operations
+(`Image.loaderObjs`), so the source and target runs agree on when the
+handoff happens (docs/TRUST.md, *The dynamic loader*).
+
 ### Type compatibility (`tyCompat`, `qtCompat`, `funCompat`, `Linked.CompatTy`)
 
 Types are compared by their meaning, as C compares them: the typedef name

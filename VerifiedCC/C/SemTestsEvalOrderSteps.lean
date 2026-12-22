@@ -168,7 +168,10 @@ theorem m0_init : InitMem LW m0 := by
     intro b blk hb
     rcases b with _ | _ | b <;> simp [m0, m0₀, gBlk, aBlk, zeroBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_,
+    fun b blk h => by
+      rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> exact (Linked.loaderDataOf_nil rfl _).symm,
+    rfl⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | _ | b

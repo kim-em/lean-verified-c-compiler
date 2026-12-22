@@ -203,6 +203,8 @@ theorem envOps {A : Nat → Prop} {m : Mem} {ops : List EnvOp} {m' : Mem} (h : M
     refine KeepA.trans ?_ ih
     exact (alloc _ _ _ _ _ _).trans (update hb (by rfl) (by rfl) (by rfl))
   | free hb _ ho _ _ ih => exact (freeOther hb (by rw [ho]; decide)).trans ih
+  | loaderWrite _ hb _ _ _ _ _ ih => exact (update hb (by rfl) (by rfl) (by rfl)).trans ih
+  | @handoff m _ _ _ _ ih => exact (ofEq (m := m) (m' := { m with handedOff := true }) rfl rfl).trans ih
   | output _ ih => exact ih
   | input _ ih => exact ih
 

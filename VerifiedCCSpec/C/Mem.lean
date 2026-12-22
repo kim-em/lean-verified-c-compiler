@@ -123,6 +123,13 @@ structure Block where
   defined side (docs/design/CHOICE-ORACLE.md, section 9, the
   indeterminate-read fix). -/
   regLike : Bool := false
+  /-- **The block is the loader's data object `s`** (ledger 195 T a;
+  docs/C-SEMANTICS.md, *Linking*): the startup block of the external
+  symbol `s` that `Linked.loaderObjs` lists (`InitMem.loaderData`), which
+  a dynamic loader running before the program may write until the
+  handoff (`Mem.EnvOps.loaderWrite`, `Mem.handedOff`). `none` for every
+  other block, every allocation's included. -/
+  loaderData : Option String := none
 
 /-- The block is an object (not a function designator). -/
 def Block.isObject (blk : Block) : Bool :=
@@ -434,6 +441,12 @@ structure Mem where
   judged against memory as it was when the environment got control (a
   decrement that must change a shared count by one). -/
   handoffViews : List SharedView
+  /-- **The loader has handed control to the program** (ledger 195 T a):
+  set by the environment's handoff operation (`EnvOp.handoff`,
+  `Mem.EnvOps.handoff`), at most once, and never cleared. From then on no
+  loader write is permitted (`Mem.EnvOps.loaderWrite`). `false` at
+  startup (`InitMem.handedOff`). -/
+  handedOff : Bool := false
 
 namespace Mem
 

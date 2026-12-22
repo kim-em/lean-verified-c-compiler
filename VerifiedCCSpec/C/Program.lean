@@ -40,6 +40,13 @@ structure Linked where
   are per translation unit, and one link may mix them). No rule reads it
   yet: each field of `Profile` has one value. -/
   profile : Nat → Profile
+  /-- **The loader's data objects** (ledger 195 T a; docs/C-SEMANTICS.md,
+  *Linking*): the external symbols of the units' objects that a dynamic
+  loader running before the program writes (`EnvOp.loaderWrite`,
+  `Block.loaderData`), for musl 1.2.5's `libc.so` its inventory's
+  `loader_data_objects`. None by default: a program that no loader runs
+  before. -/
+  loaderObjs : List String := []
 
 /-- The composite table of unit `u` (its structures and unions, which
 its types name by index). -/
@@ -247,6 +254,17 @@ def dedup {α : Type} [DecidableEq α] : List α → List α :=
 by some unit), once each, in order of first declaration. Block `i` of the
 startup memory is symbol `i`. -/
 def Linked.syms (L : Linked) : List Sym := dedup (L.units.zipIdx.flatMap fun (P, u) => unitSyms u P)
+
+/-- The loader's data object that the startup block `b` is
+(`Linked.loaderObjs`, `Block.loaderData`): the name of the external
+symbol `L.syms[b]`, if it is listed. -/
+def Linked.loaderDataOf (L : Linked) (b : Nat) : Option String :=
+  match L.syms[b]? with
+  | some ⟨none, s⟩ => if s ∈ L.loaderObjs then some s else none
+  | _ => none
+
+theorem Linked.loaderDataOf_nil {L : Linked} (h : L.loaderObjs = []) (b : Nat) : L.loaderDataOf b = none := by
+  unfold Linked.loaderDataOf; split <;> simp_all
 
 /-- The block of a symbol. -/
 def Linked.blockOf (L : Linked) (s : Sym) : Option BlockId :=
@@ -855,6 +873,12 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   representation only, set by no rule; a declared object's effective type
   is its declared type, C17 6.5p6, which `Block.ty` records). -/
   noEff : ∀ b blk, m.blocks b = some blk → blk.eff = fun _ => none
+  /-- The loader's data objects (`Linked.loaderObjs`): the block of each
+  listed external symbol is marked with its name (`Block.loaderData`),
+  and no other block is. -/
+  loaderData : ∀ b blk, m.blocks b = some blk → blk.loaderData = L.loaderDataOf b
+  /-- The loader has not handed control to the program yet (`EnvOp.handoff`). -/
+  handedOff : m.handedOff = false
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

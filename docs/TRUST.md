@@ -3459,6 +3459,24 @@ executables*) passes the linked-image check when the reader
   `Image.envRet` (its returns go to `ForeignRet` addresses); the label
   only discharges `X64.Boundary`'s requirements of it, which the check
   verifies.
+- **The loader's writes to the units' hidden objects** (ledger 195 T a;
+  docs/C-SEMANTICS.md, *Linking*, *The loader's writes*): when the units
+  are a C library the loader runs before the program (musl 1.2.5's
+  `libc.so`, whose `ldso/dynlink.c` writes the objects its inventory lists
+  as `loader_data_objects`, `C.Linked.loaderObjs`), the machine-side
+  loader contract is that each write of the loader to one of those objects
+  is a listed environment operation `C.EnvOp.loaderWrite` of an integer
+  byte, and that the loader performs `C.EnvOp.handoff` exactly once,
+  before its transfer to the executable's entry, and makes no
+  `loaderWrite` after it. In the source a loader write after the
+  handoff, a second handoff, and a write to an object not listed are the
+  environment's violation (`C.Mem.EnvBadOps`). The target's `Open.Ops`
+  matches each of the two operations with one entry of its own
+  (`Open.Ops.loaderWrite`, `Open.Ops.handoff`), so the source and target
+  runs agree on when the handoff happens. The theorems so far take images
+  that list no object (`Open.Image.loaderObjs = []`,
+  `Emit.EnvAgree.noLoader`), so their loader-write case is empty; the
+  bridge for a nonempty list is the joint theorem's, not yet proved.
 - **Restrictions** (refused by the check, not assumed): a dynamic
   relocation whose field meets our pieces (for instance a function
   pointer to a shared library's function in our data); a definition of

@@ -678,5 +678,11 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
     rcases ih hI hc with h | ⟨ta', m', haw, hI', hle, hc'⟩
     · exact Or.inl (.input h)
     · exact Or.inr ⟨ta', m', .input haw, hI', hle, hc'⟩
+  | handoff _ ih =>
+    cases h0 : m.handedOff
+    · rcases ih hI.handedOff hc with h | ⟨ta', m', haw, hI', hle, hc'⟩
+      · exact Or.inl (.handoff h0 h)
+      · exact Or.inr ⟨ta', m', .handoff h0 haw, hI', ⟨hle.ta_eq, hle.blk⟩, hc'⟩
+    · exact Or.inl (.handoffBad h0)
 
 end VerifiedCC.Bridge
