@@ -311,7 +311,7 @@ refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
 locally (`-Bsymbolic-functions`), so a non-PIE consumer's canonical PLT
 address of the same function could compare unequal to it (C17 6.5.9p6).
 A direct call `inc(0)` and a `static` function's address are accepted,
-and so is every PIE compile (`-fPIE`, or the host compiler's default where that is PIE) and every non-PIC one, but for the non-PIE refusal below. `--emit-c-unit`
+and so is every PIE compile (`-fPIE`, or the host compiler's default where that is PIE) and every non-PIC one (but see the non-PIE link's refusal below). `--emit-c-unit`
 and the reconstruction of `--check-image --c-unit` apply the same
 refusal. It is a driver
 refusal, not one of the compiler Theorem 1 covers, which accepts the
@@ -323,8 +323,8 @@ preemptible GOT lookup could select different definitions, where the
 source's one external binding of the name (C17 6.2.2p2, 6.9p5) denotes
 one function, and two pointers to it compare equal (6.5.9p6).
 
-**Refused: the address of a declared function in a non-PIE build**
-(fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-nopie]`;
+**Refused: in a non-PIE link, the address of a function no lean-cc unit
+of the link defines (a shared library's, or another compiler's object's)** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-nopie]`;
 docs/design/CODE-MODELS.md §2; the fix is #859). A non-PIE link
 resolves our PC-relative reference in a body to a PLT stub of the
 executable's, and a PLT stub is not the function's canonical address
@@ -334,17 +334,30 @@ and the two compare unequal (C17 6.5.9p6; measured, a GCC library's
 (`static F p = f;` alone), with no canonical PLT entry, the link can
 instead leave to the loader, which resolves it to the library's own
 address, where the model, whose block for the function is at the PLT
-entry, has none. Both are refused. So under `-fno-pie` (or a
-non-PIE host default), a unit that forms the address of a function with
-external linkage it only declares is refused, in a body or an address
-word: `int inc(int); int (*f)(int) = inc;`. A unit compiled `-fPIE` and
-linked `-no-pie` is refused at a checked link, by the delivery link's
-check, and by `--check-image` of a dynamically linked `ET_EXEC` (a checked link: one outside the check's scope, `-static` or `-z lazy`, `Build.uncheckedReason`, runs no check and so no guard, gets the driver's note that it is unchecked, and is refused under `-fvcc-require-image-check`), for the
-address of a function no kept lean-cc C unit of the link defines with
-external linkage (a definition in an object another compiler made does
-not count: the check reads the lean-cc units' sources). The address of a
-function a kept lean-cc unit of the link defines with external linkage,
-and a direct call, are accepted.
+entry, has none. Both are refused, by the link: a dynamically linked
+non-PIE executable is refused for the address, in a body or an address
+word, of a function a kept lean-cc C unit only declares and no kept
+lean-cc unit of the link defines with external linkage (a definition in
+an object another compiler made does not count: the check reads the
+lean-cc units' sources; an inline definition alone, C17 6.7.4p7, emits
+no symbol and does not count either). The delivery link's check refuses
+it, `--check-image` of a dynamically linked `ET_EXEC` without `DF_1_PIE`
+too (a PIE GNU ld linked at a fixed address gets its own diagnostic),
+and so does the driver's own `-z lazy` link, which skips the
+linked-image comparison (the common-symbol gate still runs), over the
+units compiled in the invocation and the recorded units it replays, a
+definition counting only from a unit known to be in the image and only
+where the image binds the name in the executable (its dynamic symbol
+table does not hold the name, or its `--wrap` name, undefined: a
+partial link can keep a unit's note and drop its code), so that where
+no readable map settles an occurrence it may refuse a link that would
+pass, or where the only unit defining the function is a recorded one
+whose replay fails (an image with no dynamic segment, a static link, is
+not judged). The address of a function a lean-cc unit of the
+link defines with external linkage, and a direct call, are accepted
+under `-fno-pie` and `-fPIE` alike: neither compile refuses it (a PIC
+compile still does, above), since a `-fno-pie` compile emits, for the same elaborated unit, the code a
+`-fPIE` one does and cannot know what its link defines.
 Compiling as a PIE is no workaround for a shared library's function
 (`putchar`): a PIE takes that address through the GOT too, and `ld`
 refuses our `lea putchar(%rip)` (CODE-MODELS §2) where the output has
@@ -352,11 +365,11 @@ that relocation (a discarded `(void)putchar;` emits none, so `ld`
 accepts it, and a `-fPIE -c` compile of it succeeds; its checked link
 still refuses a used declaration whose function the image does not
 hold, `Open.declsFit`, unless the unit also calls it), so the refusal's PIE
-advice names a function a unit of the executable defines.
-The compile cannot tell a declared function another unit defines from a
-shared library's, so a `-fno-pie` unit taking the address of a function
-another unit defines is refused too; compiled `-fPIE`, it links
-`-no-pie` and is checked. For an address taken in a body, the fix takes
+advice is for a function another compiler's object of the executable
+defines, with every input compiled to allow a PIE (a `-fno-pie` object
+of another compiler's with an absolute relocation is rebuilt `-fPIE` or
+`-fPIC` first).
+For an address taken in a body, the fix takes
 it through the GOT, as GCC does in a PIE or PIC compile (`movq
 inc@GOTPCREL(%rip)` under `-fPIE`; under `-fno-pie` GCC instead writes
 the absolute `movl $inc`, and the link makes the executable's PLT entry
@@ -663,20 +676,25 @@ preprocessed tokens (`Driver/GnuFold.lean`, system headers included; its
 docstring gives the exact shapes):
 GNU `__alignof__` of an expression that may designate a function declared
 `aligned` above 1 (`driver.alignof-function`); GNU `__alignof__` of an
-indirection through a cast of an assignment's result
-(`driver.alignof-assign`). The pinned frontend folds each to a value
-other than GCC's (docs/TRUST.md). The scans also refuse some neighbours
-whose value is right, which they cannot tell apart without types and
-scopes (`*(F *)g` with a function typedef `F`, `*(long *)(p = q)`; the
-module docstring lists them). TODO: lifted with the pin of each fix. A
-third, a statement expression whose last block item is a declaration
-GCC skips after an expression statement (`driver.stmt-expr-decl`), is
-admitted since the pin folds it as GCC does (#1135). Also refused so,
-from issue #997: a statement expression that ends in a GNU attribute
-statement after an expression statement, in the operand of `sizeof`, an
-alignof, `typeof` or `_Generic` (`sizeof (({ 1L;
-__attribute__((fallthrough)); }))` is 8 in the pinned frontend, GCC 1;
-`driver.stmt-expr-attr`).
+indirection through what may be a cast of an assignment's result
+(`driver.alignof-assign`). The pinned frontend `d4fe3bf7` folds some of
+each to a value other than GCC's: it applies an `aligned` inside a
+parenthesised declarator, which GCC ignores (`void
+(__attribute__((aligned(32))) g)(void);` then `__alignof__(g)`,
+lean-c-frontend#543), and folds a compound assignment whose offset has
+a side effect from the assigned pointer (`*(char *)(p += (i = 0))`,
+lean-c-frontend#541; #1417, docs/TRUST.md). The scans also refuse
+neighbours whose value is right, which they cannot tell apart without
+types and scopes (`__alignof__(g)` with the attribute after the
+declarator, `*(F *)g` with a function typedef `F`, `*(char *)(p = q)`,
+`*(long *)(p = q)`; the module docstring lists them). TODO: lifted with
+the pin of each fix. A third, a statement expression whose last block
+item is a declaration GCC skips after an expression statement
+(`driver.stmt-expr-decl`), is admitted since the pin folds it as GCC
+does (#1135), and so is issue #997's statement expression that ends in
+a `fallthrough` attribute statement after an expression statement
+(`driver.stmt-expr-attr`; `sizeof (({ 1L;
+__attribute__((fallthrough)); }))` is 1, as in GCC 14).
 
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
@@ -822,11 +840,16 @@ the `ld -r` object at the checked link, and in the image at
 
 * **Temporarily refused: GNU `__alignof__` of an expression with a
   comma** (`driver.alignof-comma`, `Driver/AlignofComma.lean`, PR #978).
-  The pinned frontend (`a467f1b8`) folds the alignment of a comma
+  The frontend at `a467f1b8` folded the alignment of a comma
   expression from its right operand only:
-  `__alignof__(*(char *)(tick(), p))` with `long *p` is 8, where GCC 11
+  `__alignof__(*(char *)(tick(), p))` with `long *p` was 8, where GCC 11
   and 14 and the frontend pin before give 1
-  (`tests/intake/driver-reject/alignof-comma.c`; the control without a
+  (`tests/intake/driver-reject/alignof-comma.c`). The current pin
+  `d4fe3bf7` gives 1 there, but still 8, GCC 14's 1, with a compound
+  literal on the left (`((int){0}, p)`) and for a comma with a side
+  effect in a compound assignment's offset (`p += (i++, 0)`;
+  `alignof-comma-literal.c`, `alignof-comma-effect.c`,
+  lean-c-frontend#541 and lean-c-frontend#542; the control without a
   comma, `tests/intake/driver-accept/alignof-no-comma.c`, is 8 in both).
   The driver refuses every `__alignof__` or `__alignof` token whose
   operand has a `,` inside parentheses, brackets or braces, in the whole

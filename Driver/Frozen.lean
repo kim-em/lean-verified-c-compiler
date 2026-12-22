@@ -262,12 +262,10 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   let unitDocument ← roundTrip s!"{what}: the unit" unit
   let tag := tagOf ns root path
   -- The profile of the manifest's edition (as `CUnit.compileCSrc` takes
-  -- the edition of `-std=`).
+  -- the edition of `-std=`), at trailing-array level 0: the manifest has
+  -- no trailing-array field yet, and an absent one means 0
+  -- (docs/design/SUBOBJECT-PTR.md, section 3.8).
   let prof := VerifiedCC.C.Profile.ofStd (← editionOf m)
-  -- The driver's refusal of a declared function's address in a non-PIE
-  -- compile (`FnAddr.noPieRefusal`), as `-c` makes it; a frozen unit is
-  -- never PIC.
-  if let some e := FnAddr.addrRefusal false (CUnit.codeModelOf s.pie 0 == .nonPic) unit then throw e
   -- The dynamic-allocation gate under `-fstack-clash-protection`.
   CUnit.dynAllocGate what s.stackClashProtection unit
   -- The driver's one emission function (`CUnit.emitText`, pinned by

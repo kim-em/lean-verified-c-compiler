@@ -40,6 +40,6 @@ declarations), which with nothing retained is `lower` since the pin
 flip (#692, S3b; `lowerAt_true`). -/
 theorem correct : CorrectStatement := by
   intro ps _ lcs E m₀ hl hk _ hwf hm
-  exact correctAt (fl := true) hl hk hwf hm
+  exact correctAt (fl := true) (vo := true) hl hk hwf hm
 
 end VerifiedCC.Proof.Lower

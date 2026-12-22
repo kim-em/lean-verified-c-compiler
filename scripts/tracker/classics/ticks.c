@@ -5,9 +5,10 @@
  * with its status and data registers volatile, as memory-mapped
  * registers are (software tracker, docs/TRACKER.md).
  *
- * The volatile demo: its only construct outside lean-cc's intake is the
- * volatile qualifier. No string literal is used and no variadic function
- * is called.
+ * The volatile demo until c-2c admitted volatile objects of static
+ * storage duration with their reads and stores, which lean-cc compiles
+ * since (vcount.c, a volatile read-modify-write, is the demo now). No
+ * string literal is used and no variadic function is called.
  *
  * It prints a checksum of the 64 bytes passed, in hexadecimal.
  */

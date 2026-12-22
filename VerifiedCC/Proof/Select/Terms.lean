@@ -34,7 +34,7 @@ theorem ArgsHold.length {ρ : Regs} : ∀ {rs : List Mx.Arg} {vs : List FVal}, A
 theorem edge_ok {fa fa' : Cfg.FAct} {a : Act} {e : Cfg.Edge} {blk : Cfg.Block} {vs : List FVal}
     {rs : List Mx.Arg} (hA : ARel gs opt FL fa a) (he : fa.edge FL e = some (fa', blk))
     (hvs : fa.evalList FL e.args = some vs) (hh : ArgsHold a.regs rs vs) :
-    ∃ ρ', takeEdge a ⟨e.target, rs.map (·.reg)⟩ = some (ρ', (selBlock opt blk (blockK opt fa.fn.blocks 0 e.target)).1) ∧ ARel gs opt FL fa' { a with regs := ρ' } ∧
+    ∃ ρ', takeEdge a ⟨e.target, rs.map (·.reg)⟩ = some (ρ', (selBlock opt fa.fn.va blk (blockK opt fa.fn.va fa.fn.blocks 0 e.target)).1) ∧ ARel gs opt FL fa' { a with regs := ρ' } ∧
       fa'.fn = fa.fn ∧ fa'.callerSp = fa.callerSp ∧ (e.target, blk) ∈ fa.fn.blocks := by
   simp only [Cfg.FAct.edge, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
     Prod.mk.injEq] at he
@@ -42,7 +42,7 @@ theorem edge_ok {fa fa' : Cfg.FAct} {a : Act} {e : Cfg.Edge} {blk : Cfg.Block} {
   rw [hvs] at hvs'; cases hvs'
   have hlen := setAll_length hset
   have hrl := hh.length
-  have hblk : a.fn.block e.target = some (selBlock opt blk' (blockK opt fa.fn.blocks 0 e.target)).1 := by
+  have hblk : a.fn.block e.target = some (selBlock opt fa.fn.va blk' (blockK opt fa.fn.va fa.fn.blocks 0 e.target)).1 := by
     rw [hA.fn]; exact selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hl)
   refine ⟨seqSet a.regs (blk'.params.map fun p => tempReg p.2) (rs.map (a.regs ·.reg)), ?_, ?_, rfl, rfl,
     lookup_pair hl⟩
@@ -56,10 +56,10 @@ theorem Bnd.edge {k k' : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} 
     {fa fa' : Cfg.FAct} {fterm : Cfg.Term} {fstk : List Cfg.FFrame} {blk : Cfg.Block} {l : IR.Label} {ρ' : Regs}
     (hB : Bnd gs opt FL k a code term stk m fa [] fterm fstk) (hA : ARel gs opt FL fa' { a with regs := ρ' })
     (hfn : fa'.fn = fa.fn) (hcs : fa'.callerSp = fa.callerSp) (hl : (l, blk) ∈ fa.fn.blocks) :
-    Bnd gs opt FL k' { a with regs := ρ' } (selBlock opt blk k').1.body (selBlock opt blk k').1.term stk m fa' blk.body
+    Bnd gs opt FL k' { a with regs := ρ' } (selBlock opt fa.fn.va blk k').1.body (selBlock opt fa.fn.va blk k').1.term stk m fa' blk.body
       blk.term fstk :=
-  { code := rfl
-    term := rfl
+  { code := by rw [hfn]; rfl
+    term := by rw [hfn]; rfl
     act := hA
     body := ⟨l, blk, [], hfn ▸ hl, rfl, rfl⟩
     srel := hB.srel
@@ -176,7 +176,7 @@ theorem item_branch (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a
       { a with regs := ρs } m w (.imm 0) = .ok 0 := rfl
   have htk' : takeEdge { a with regs := ρs }
       (if Cond.ne.eval (low w (({ a with regs := ρs } : Act).regs rc)) (low w 0) then sel t else sel f) =
-      some (ρ', (selBlock opt blk (blockK opt fa.fn.blocks 0 (if v ≠ 0 then t else f).target)).1) := by
+      some (ρ', (selBlock opt fa.fn.va blk (blockK opt fa.fn.va fa.fn.blocks 0 (if v ≠ 0 then t else f).target)).1) := by
       rw [hchoose]; exact htk
   refine .inr ⟨ρs, m, [], ?_, ?_, ⟨_, _, Step.br hread htk'⟩, ?_⟩
   · rw [hB.code]; simp [stut, selRest_nil, hsel]

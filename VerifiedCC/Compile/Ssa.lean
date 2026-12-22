@@ -176,7 +176,7 @@ def rwInst (N : Nat) (σ : Env) (n : Nat) : Inst → Inst
   | .op i => .op (renI (uRen N σ) (dRen N n) i)
   | .alloc ss => .alloc ss
   | .free ss => .free ss
-  | .dynAlloc s e => .dynAlloc s (renE (uRen N σ) e)
+  | .dynAlloc s e dims => .dynAlloc s (renE (uRen N σ) e) (dims.map (renE (uRen N σ)))
   | .alloca x e => .alloca (renT (dRen N n) x) (renE (uRen N σ) e)
 
 /-- `renI` reads its destination renaming only at the destination. -/

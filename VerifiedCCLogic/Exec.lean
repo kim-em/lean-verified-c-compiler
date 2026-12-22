@@ -118,6 +118,13 @@ theorem not_wrong {s : State} (h : Exec L E log Q s) (hq : ¬ Q s) : s ≠ .wron
   | done h => exact hq h
   | step hp _ _ => obtain ⟨_, h⟩ := hp; cases h
 
+/-- A state in `Exec` that does not satisfy `Q` is not `refused`. -/
+theorem not_refused {s : State} (h : Exec L E log Q s) (hq : ¬ Q s) : s ≠ .refused := by
+  rintro rfl
+  cases h with
+  | done h => exact hq h
+  | step hp _ _ => obtain ⟨_, h⟩ := hp; cases h
+
 /-- **No undefined behaviour before `Q`**: an execution from `s` that
 reaches undefined behaviour has passed a state satisfying `Q` (when
 `wrong` itself does not satisfy `Q`). -/

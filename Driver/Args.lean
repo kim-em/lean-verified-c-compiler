@@ -283,6 +283,21 @@ is refused before any compile (`cEdition`). -/
 def Options.cProfile (o : Options) : VerifiedCC.C.Profile :=
   { o.codegen.profile with std := (editionOf o.std).getD .c17 }
 
+/-- The trailing-array level (`VerifiedCC.C.Profile.flexArrays`) that a
+spelling of GCC's `-fstrict-flex-arrays` selects. The contract is six
+spellings: `=0`, `=1`, `=2` and `=3` exactly, the bare flag (3) and
+`-fno-strict-flex-arrays` (0); `none` for any other, even one GCC reads
+as a level (`=03`, `=0x3`), a conservative refusal. -/
+def flexArraysOf? (a : String) : Option (Fin 4) :=
+  if a == "-fstrict-flex-arrays" then some 3
+  else if a == "-fno-strict-flex-arrays" then some 0
+  else match a with
+    | "-fstrict-flex-arrays=0" => some 0
+    | "-fstrict-flex-arrays=1" => some 1
+    | "-fstrict-flex-arrays=2" => some 2
+    | "-fstrict-flex-arrays=3" => some 3
+    | _ => none
+
 /-- Split the contents of a GCC response file into arguments: whitespace
 separates, single and double quotes group, backslash escapes one
 character. -/
@@ -560,6 +575,15 @@ where
       let s := dropS a 5
       if knownStd.contains s then next (o.withStd (some s))
       else throw s!"lean-cc: unsupported dialect '{a}'"
+    -- The trailing-array level (`Profile.flexArrays`), in the six
+    -- spellings `flexArraysOf?` reads, the last one winning. Not forwarded to the host tools (GCC 11 has
+    -- no such flag) nor to the frontend; a forwarded `-Wp,` word reaches
+    -- `classify`, which refuses it as unknown.
+    else if a == "-fstrict-flex-arrays" || a == "-fno-strict-flex-arrays"
+        || a.startsWith "-fstrict-flex-arrays=" then
+      match flexArraysOf? a with
+      | some n => next { o with codegen := { o.codegen with profile := { o.codegen.profile with flexArrays := n } } }
+      | none => throw s!"lean-cc: invalid argument to '{a}': the level of -fstrict-flex-arrays= is 0, 1, 2 or 3"
     -- Code generation, warnings and machine flags (`Driver/Flags.lean`).
     else match classify a with
     | .accept f =>
