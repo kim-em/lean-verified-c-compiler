@@ -1247,8 +1247,9 @@ several PRs).
    content-hash and launch-mode checks. In two PRs: the facts, in
    docs/TRUST.md, *musl's dynamic loader*; then the reader's musl
    interpreter path, its refusal of version tables under musl's loader,
-   and the run guard. Each goes to the coordinator, since neither
-   changes Correctness.lean's text.
+   and the run guard. The coordinator approves both, as it approves
+   TRUST.md content and trusted diffs that leave Correctness.lean's text
+   unchanged.
 4. **The GOT slice (L, milestone 6, #859)**: function addresses in PIC
    units, data imports and exports through the GOT, copy relocations'
    statement premise, mixed libraries. Not this design's; every later
