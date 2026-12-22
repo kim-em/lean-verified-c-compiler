@@ -2916,16 +2916,19 @@ theorem va_call_window_fits :
     cases hfr
     revert hor; decide
 
-/-! ### The varargs builtins (interim, varargs-defs PR 1b-i)
+/-! ### The varargs builtins (varargs-defs PR 1b-ii)
 
-Until PR 1b-ii, `vaStart` and `vaEnd` have a flat step, to `.wrong`
-(`FAct.instr` gives them none), and `Bridge.ProgOk.static` excludes them
-(`StaticInst`, `Instr.flatRefused`; `Proof.Select.OkTests.va_not_progOk`). -/
+`va_end` is a flat no-op; `va_start` in an activation of a function that
+is not variadic has no flat result, so it steps to `.wrong`. -/
 
-theorem va_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr)
+theorem vaEnd_noop (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr)
     (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
-    FStep gs FL (.run a (.op (.vaStart p) :: b) t stk m) none .wrong ∧
-      FStep gs FL (.run a (.op (.vaEnd p) :: b) t stk m) none .wrong :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
+    FStep gs FL (.run a (.op (.vaEnd p) :: b) t stk m) none (.run { a with temps := a.temps } b t stk m) :=
+  .instr rfl
+
+theorem vaStart_not_variadic_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr)
+    (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) (hva : a.fn.va = none) :
+    FStep gs FL (.run a (.op (.vaStart p) :: b) t stk m) none .wrong :=
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl (by simp [FAct.instr, hva])
 
 end VerifiedCC.Bridge.FlatTests

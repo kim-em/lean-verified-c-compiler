@@ -261,7 +261,18 @@ theorem instr_congr {fa : Cfg.FAct} {e₂ : FTemps} (hA : Agree S fa.temps e₂)
         eval_congr hA (e := q) (fun r hr => hS r (by simp [Instr.temps, hr])),
         eval_congr hA (e := st) (fun r hr => hS r (by simp [Instr.temps, hr])), hv, hw, hz,
         Option.bind_eq_bind, Option.bind_some, h0, ↓reduceIte]; rfl
-  | call | vload | vstore | aload | astore | armw | afence | vaStart | vaEnd => simp [Cfg.FAct.instr] at h
+  | call | vload | vstore | aload | astore | armw | afence => simp [Cfg.FAct.instr] at h
+  | vaStart p =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨⟨gp, fp, o⟩, hva, r, hr, v, hv, m₁, hm, rfl, rfl⟩ := h
+    refine ⟨e₂, ?_, hA⟩
+    simp only [Cfg.FAct.instr, eval_congr hA (e := p) (fun q hq => hS q (by simp [Instr.temps, hq])), hv, hva, hr,
+      Option.bind_eq_bind, Option.bind_some, hm]; rfl
+  | vaEnd p =>
+    simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨e₂, rfl, hA⟩
   | farith x op p q =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h

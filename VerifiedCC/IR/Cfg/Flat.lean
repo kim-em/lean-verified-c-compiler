@@ -465,6 +465,13 @@ def zeroBytes (R W : Nat → Bool) (d : BitVec 64) : List Nat → FMem → Optio
       let m' ← storeBytes R W m (d + BitVec.ofNat 64 o).toNat [0]
       zeroBytes R W d os m'
 
+/-- The 24 bytes of a `va_list` object (psABI §3.5.7) with offsets `gp`
+and `fp`, overflow area address `O` and register save area address
+`R`: as `C.vaListBytes` spells them. -/
+def fvaListBytes (gp fp O R : Nat) : List (BitVec 8) :=
+  bytesOf (BitVec.ofNat 32 gp) 4 ++ bytesOf (BitVec.ofNat 32 fp) 4 ++ bytesOf (BitVec.ofNat 64 O) 8 ++
+    bytesOf (BitVec.ofNat 64 R) 8
+
 /-- One instruction other than a call or a volatile access (those are
 `FAct.vinstr`'s), with reserved bytes `R` and
 bytes `W` a store may not write: the new temporaries and memory, or `none` if it is
@@ -560,10 +567,22 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   until PR A2, so they step to `.wrong` (`FStep.instrWrong`).
   `Bridge.ProgOk.static` excludes them until then. -/
   | .aload .. | .astore .. | .armw .. | .afence _ => none
-  /- The varargs builtins (varargs-defs PR 1b): refused until PR 1b-ii,
-  so they step to `.wrong` (`FStep.instrWrong`). `Bridge.ProgOk.static`
-  excludes them until then. -/
-  | .vaStart _ | .vaEnd _ => none
+  /- `va_start` (varargs-defs PR 1b-ii): a program store of the
+  `va_list` object's 24 bytes at `p` (`fvaListBytes`): `gp_offset` and
+  `fp_offset`, the function's variadic offsets (`Func.va`), the
+  overflow area's address at the offset `o` past the named parameters
+  passed on the stack (the area starts at the frame base, `FVaEntry`),
+  and the register save area's address (`FrameLayout.vaOff`). Undefined
+  in a function that is not variadic. -/
+  | .vaStart p => do
+      let (gp, fp, o) ← a.fn.va
+      let r ← a.fl.vaOff
+      let addr ← a.eval FL p
+      let m' ← storeBytes R W m addr.toNat (fvaListBytes gp fp (a.base + o) (a.base - r))
+      pure (a.temps, m')
+  /- `va_end`: nothing. The block rule leaves the object's bytes
+  indeterminate (`IR.InstrStep.vaEnd`), which any flat bytes refine. -/
+  | .vaEnd _ => pure (a.temps, m)
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or
