@@ -258,8 +258,8 @@ theorem step_outWait {L : Linked} {E : EnvSpec} {log : List Event} {f : String} 
       ∃ r ops m₂ v fp e', l = some (.extRet r ops) ∧
         (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args
           (Event.eraseLog hist) m.lastView m.sharedView (.extRet r ops) ∧
-        OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v ∧
-        PlugRet e (.hole fp) (.val v fp.settleCall) e' ∧ s = .expr e' c k a stk m₂.popView := by
+        ExtRetVal L m a rt r m₂ v ∧
+        PlugRet e (.hole fp) (.val v fp.settleCall) e' ∧ s = .expr e' c k { a with outDest := none } stk m₂.popView := by
   cases hs with
   | envIdle => exact .inl ⟨rfl, rfl⟩
   | envBad => exact .inr (.inl ⟨_, rfl, rfl⟩)
