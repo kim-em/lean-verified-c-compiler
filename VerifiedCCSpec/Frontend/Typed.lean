@@ -628,14 +628,18 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
       aggAssignOk X l r ty fl false vo)
   | .assign l r, fl, true, vo => lvalue X l fl true vo && ((vtyOf l).isSome && expr X r fl true vo && vtyOf r == vtyOf l &&
       Slice.QualType.vmSlice? ty == vtyOf l || aggAssignOk X l r ty fl true vo)
+  -- The read-modify-writes are of a non-volatile lvalue only, at every
+  -- `vol` (`C.NodeInSlice`'s condition on these nodes): a volatile one
+  -- (`C.VolRMW`) is a completeness limit of the first flip of `vol`.
   | .compoundAssign op k l r ct c₁ c₂ _, fl, vl, vo => arithOk k ((match vo with | false => QualType.slice? ct | true => Slice.QualType.sliceV? ct)) && lvalue X l fl vl vo && isIntTy l vo &&
       expr X r fl vl vo && rightOkC op r ct vo && qIsIntTy ct vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo &&
-      (compoundConv c₁ c₂ && !qIsBool l.ty vo)
+      (compoundConv c₁ c₂ && !qIsBool l.ty vo) && !l.ty.quals.volatile
   | .ptrCompoundAssign l i sz _, fl, vl, vo => lvalue X l fl vl vo && isPtr l vo && expr X i fl vl vo && isIntTy i vo &&
-      (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo && decide (0 < sz)
+      (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo && decide (0 < sz) && !l.ty.quals.volatile
   | .incDec _ _ l k ct _, fl, vl, vo => arithOk k ((match vo with | false => QualType.slice? ct | true => Slice.QualType.sliceV? ct)) && lvalue X l fl vl vo && isIntTy l vo && qIsIntTy ct vo &&
-      ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo && !qIsBool l.ty vo)
-  | .ptrIncDec _ _ l _, fl, vl, vo => lvalue X l fl vl vo && isPtr l vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo
+      ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo && !qIsBool l.ty vo) && !l.ty.quals.volatile
+  | .ptrIncDec _ _ l _, fl, vl, vo => lvalue X l fl vl vo && isPtr l vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo &&
+      !l.ty.quals.volatile
   -- A call through a variadic type is typed at the type it passes its
   -- arguments as (`callType`: the trailing ones at their own types); so is
   -- a call without a prototype (all of them), whose callee's definition
@@ -1240,8 +1244,11 @@ in the model and so no `C.objSize` on `x86_64_linux`, though
 With `vol` (volatile part (c), c-2a-iii-0), the slice types of the
 typing facts are `Slice.QualType.sliceV?`'s, which admit `volatile`
 (`sliceAt? vol`): a volatile lvalue of an integer or pointer type is
-typed, read, stored and read-modify-written, and a refusal of `_Bool`
-(`qIsBool`) refuses a `volatile _Bool` too. The floating types, the
+typed, read and stored, and a refusal of `_Bool` (`qIsBool`) refuses a
+`volatile _Bool` too. A volatile lvalue is not read-modify-written (a
+compound assignment, `++` or `--`, C17 6.5.16.2p3, 6.5.2.4p2), at any
+`vol`: a completeness limit, lifted with the lowering's simulation of
+`C.VolRMW`. The floating types, the
 variably modified views, `memcpy`'s pointers, the overflow builtins'
 targets, structure and union assignment, and the left operand of a
 compound assignment computed in a floating type (`x += 1.0` on a
