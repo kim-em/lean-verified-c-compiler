@@ -1110,16 +1110,24 @@ several PRs).
    and the link-map command), with a stock control, so that the checks
    of 5.1 and I11 to I14 can cite it. Depends on MUSL-3's manifest.
    Its first part, `scripts/musl_shared_inventory.py`, reports the
-   image and the loader's boundary and makes the pre-handoff binding
-   check of the PIE ruling (2026-12-22): the functions the loader's
-   objects reach before the program's entry (153 in the stock build) may
-   use no slot of a listed function, whose binding changes between the
-   loader's first relocation of `libc.so` and its last when an earlier
-   image defines it. The stock build has none; it has data slots of the
-   listed `__environ` (the loader's own store in `__dls3`, and
-   `getenv`'s read), whose binding stays the same unless the executable
-   defines the object, which the executable's check refuses. The
-   reference runs' data and the stage-wise writes are its second part.
+   link's objects (from the link map's inputs), the `libgcc.a` members,
+   the image, the dynamic list against the exports and the loader's
+   outgoing references, and makes the pre-handoff binding check of the
+   PIE ruling (2026-12-22). The check walks a conservative relocation
+   closure from the loader's objects (every relocation followed, the
+   runtime paths' included; 241 code symbols in the stock build), and
+   fails on any reference in it to a listed function, whose binding
+   changes between the loader's first relocation of `libc.so` and its
+   last when an earlier image defines it. The stock build has none. It
+   has data slots of the listed `__environ` (the loader's own store in
+   `__dls3`, and `getenv`'s read), whose binding can change only when an
+   image other than `libc.so` defines `__environ`. The script lists such
+   names (`data_symbols`), and the joint link's admission refuses a
+   program in which an image other than `libc.so` defines one (ruling of
+   2026-12-22): a program that defines its own `__environ` is refused, a
+   completeness limit. The second part, with the reference runs, records
+   the link options, the loader's incoming boundary, the runs' data and
+   the stage-wise writes.
 3. **MUSL-SH-3 (M, TRUSTED): musl's loader facts** (T-L1) and the
    interpreter path (I11) in `Elf.lean`, with the run harness's
    content-hash and launch-mode checks. Goes to Kim.
