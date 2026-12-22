@@ -383,7 +383,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | ovf h => exact h.toMR
   | copy h => exact h.toMR
   | valSet hv hty hx hx' => exact .valSet hv hty hx hx'
-  | load hl hs hal => simpa using MRAt.load hl hs hal
+  | load hl hs hal hv => simpa using MRAt.load hl hs hal hv
   | ptrToInt h hs => simpa using MRAt.ptrToInt h hs
   | intToPtr h => simpa using MRAt.intToPtr h
   | convInt hck h hs => simpa using MRAt.convInt hck h hs
@@ -401,7 +401,9 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | ptrDiff ha hb hs => simpa using MRAt.ptrDiff ha hb (.inl rfl) hs
   | logRight hnd hn hb hsb => simpa using MRAt.logRight hnd hn hb hsb
   | condValRight hv hn h₅ h₃ hb => simpa using MRAt.condValRight hv hn h₅ h₃ hb
-  | assign hl hs hr hal => simpa using MRAt.assign hl hs hr (.inl rfl) hal
+  | assign hl hs hr hal hv => simpa using MRAt.assign hl hs hr (.inl rfl) hal hv
+  | vload hl hs hal hv hk => simpa using MRAt.vload hl hs hal hv hk
+  | vstore hl hs hr hal hv hk => simpa using MRAt.vassign hl hs hr (.inl rfl) hal hv hk
   | compound hl hr hs₁ hs₂ hal hk har => simpa [compSets] using MRAt.compound hl hr (.inl rfl) hs₁ hs₂ hal hk har
   | ptrCompound hl hr hal hx hvi => simpa using MRAt.ptrCompound hl hr (.inl rfl) hal hx hvi
   | incDec hl hs₁ hs₂ hal hk => simpa [compSets, incEr] using MRAt.incDec hl hs₁ hs₂ hal hk
@@ -427,12 +429,15 @@ def CombinedHead : C.RExpr → Prop
   | .op (.ptrIncDec ..) _ _ => True
   | _ => False
 
-/-- **Every head matched by `OwnAt` other than a combined redex and
-`__builtin_trap()` (`s ≠ .trap`) has `HeadOKAt`**, at either flag (a
-member designator's address is `OwnLAt`'s, `ownL_step`). -/
+/-- **Every head matched by `OwnAt` other than a combined redex,
+`__builtin_trap()` (`s ≠ .trap`) and a volatile access (`hvl`: its step is
+a labelled one, `Lc.Step.vol`, which `exprCode_step` matches by
+`C.Step.vol`) has `HeadOKAt`**, at either flag (a member designator's
+address is `OwnLAt`'s, `ownL_step`). -/
 -- vol := false: generalised by c-2a-iii-2c
 theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hg : GR L a k)
-    (ht : TRAt Y fl false k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap) :
+    (ht : TRAt Y fl false k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
+    (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
   have hA := henv.atom
   have hT : X.T = L.target := hA.T.trans henv.T.symm
@@ -444,9 +449,9 @@ theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s re
   | copy h => subst hc; exact head_steps (hP.copy fl) henv hg ht h
   | valSet hv hty hx hx' =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valSet hv hty hx hx'
-  | load hl hs hal =>
+  | load hl hs hal hv =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
-    exact head_load hA hP hT henv.T henv.minv henv.pos henv.volAcc hg ht hl hs hal
+    exact head_load hA hP hT henv.T henv.minv henv.pos henv.volAcc hg ht hl hs hal hv
   | ptrToInt h hs =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrToInt hA hT hg ht h hs
   | intToPtr h =>
@@ -478,8 +483,9 @@ theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s re
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_logRight hA hg ht hnd hn hb hsb
   | condValRight _ hn h₅ h₃ hb =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_condValRight hA hg ht hn h₅ h₃ hb
-  | assign hl hs hr hal =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_assign hA hP hT henv.T henv.volAcc hg ht hl hs hr hal
+  | vload | vstore => simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; cases hvl _ rfl
+  | assign hl hs hr hal hv =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_assign hA hP hT henv.T henv.volAcc hg ht hl hs hr hal hv
   | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec => exact (hnc trivial).elim
   | call =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_call

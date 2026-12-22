@@ -721,7 +721,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       · rfl
     have := lowL_ok hl (by typed_op ht)
     simp_all [constOf]
-  | _, _, _, _, _, _, .load hl _ _, ht => by
+  | _, _, _, _, _, _, .load hl _ _ _, ht => by
     have := lowL_ok hl (by typed_op ht)
     simp_all
   | _, _, _, _, _, _, .arrayDecay hl, ht => by
@@ -842,7 +842,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .addrOf hl, ht => by
     have := lowL_ok hl (by typed_op ht)
     simp_all
-  | _, _, _, _, _, _, .assign hl hs hr _, ht => by
+  | _, _, _, _, _, _, .assign hl hs hr _ _, ht => by
     obtain ⟨h₁, h₂⟩ := expr_assignScalar ht (styOf?_noComp hs)
     have h1 := lowL_ok hl h₁
     have h2 := lowR_ok hr h₂

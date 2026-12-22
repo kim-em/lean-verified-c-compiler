@@ -136,7 +136,8 @@ theorem inv_load {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e) : RInvAt X 
   refine ⟨_, hem.trans (Em.push (by rw [ho₅, ho₄])), ?_⟩
   rw [hn₅, hn₄]
   cases hv : e.ty.quals.volatile
-  · simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .load hl ht hal
+  · -- The non-volatile premise of `LowRAt.load`: the `false` branch of `ldInstr`'s volatility (`loadI`'s `q.quals.volatile`).
+    simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .load hl ht hal hv
   · simp only [ldInstr, stInstr, hv, ↓reduceIte]; exact .vload hl ht hal hv (hok hv)
 
 theorem inv_arrayDecay {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e) : RInvAt X fl (.mk (.conv .arrayDecay e cf fe rp) ty c l) := by
@@ -726,7 +727,8 @@ theorem inv_assign {lv rv ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv)
   refine ⟨_, (heml.trans hemr).trans (Em.push ho₆), ?_⟩
   rw [hn₆]
   cases hv : lv.ty.quals.volatile
-  · simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .assign hll ht hlr hal
+  · -- The non-volatile premise of `LowRAt.assign`: the `false` branch of `stInstr`'s volatility (`storeI`'s `q.quals.volatile`).
+    simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .assign hll ht hlr hal hv
   · simp only [ldInstr, stInstr, hv, ↓reduceIte]; exact .vassign hll ht hlr hal hv (hok hv)
 
 theorem ArithR.int_res {op : ArithOp} {w s} {e : Expr (.int w s)} {b r} (h : ArithR op ⟨.int w s, e⟩ b r) :

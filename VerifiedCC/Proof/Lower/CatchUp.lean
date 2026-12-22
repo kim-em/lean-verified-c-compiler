@@ -915,6 +915,7 @@ theorem MRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .condVal .., hc, _, _ | _, _, _, _, _, _, .condValReady .., hc, _, _
   | _, _, _, _, _, _, .condValRight .., hc, _, _
   | _, _, _, _, _, _, .assign .., hc, _, _ | _, _, _, _, _, _, .compound .., hc, _, _
+  | _, _, _, _, _, _, .vload .., hc, _, _ | _, _, _, _, _, _, .vassign .., hc, _, _
   | _, _, _, _, _, _, .ptrCompound .., hc, _, _ | _, _, _, _, _, _, .incDec .., hc, _, _
   | _, _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, _, .callVoid .., hc, _, _
   | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .ovfTail .., hc, _, _ => by simp at hc

@@ -105,7 +105,7 @@ match at `fl`, from the setting at `fl`: its steps are `msAt_reach`, its
 progress `rel_progress`. -/
 def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.EnvSpec) :
     BSim (Lc.lts us E) (C.openLTS (srcL ps) E) where
-  R := RelAt (exprMatchAt fl us) ps us fl E
+  R := RelAt (exprMatchAt fl us) ps us fl false E
   final := fun h hf => RelAt.final h hf
   ub := fun h hu => RelAt.ub h hu
   envBad := fun h hu => RelAt.envBad h hu
@@ -120,7 +120,7 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
     obtain ⟨t₁, log₁⟩ := t'
     obtain ⟨hst, hl⟩ := hst
     dsimp only at hst hl; subst hl
-    exact RelAt.reach hS h fun s₁ hms hinv => msAt_reach hS hms hinv hst
+    exact RelAt.reach hS hS.units h fun s₁ hms hinv => msAt_reach hS hms hinv hst
 
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes

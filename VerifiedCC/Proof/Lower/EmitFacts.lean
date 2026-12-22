@@ -460,7 +460,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     exact CodeGood.cons ⟨h1.2, trivial⟩ (CodeGood.cons ⟨⟨trivial, by simp⟩, trivial⟩
       (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩ CodeGood.nil))
   case load =>
-    intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal ih ht hr
+    intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal _ ih ht hr
     have := ih (by typed_op ht) hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2, trivial⟩), RGood.temp⟩
   case arrayDecay =>
@@ -630,7 +630,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     have := ih (by typed_op ht) hr
     exact ⟨this.1, RGood.of this.2⟩
   case assign =>
-    intro fl lv rv ty c l n cl a n₁ t cr v n₂ al hL hs hR hal ihl ihr ht hr
+    intro fl lv rv ty c l n cl a n₁ t cr v n₂ al hL hs hR hal _ ihl ihr ht hr
     obtain ⟨g₁, g₂⟩ := expr_assignScalar ht (styOf?_noComp hs)
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := ihl g₁ (fun s hs => hr s (.inl hs))

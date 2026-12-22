@@ -443,7 +443,8 @@ theorem head_load {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀)
     (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hnv : VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m) (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k]))
     (ht : TRAt Y fl false (.op (.conv .lvalue e cf fe rp) ty [k]))
-    (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al) :
+    (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al)
+    (hnv' : e.ty.quals.volatile = false) :
     HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
@@ -460,9 +461,10 @@ theorem head_load {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀)
     · simp only [Typed.node', Bool.and_eq_true, Typed.isScalar, Typed.tyOf] at hty
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hty.1.2
       exact styOf?_noComp (styOf?_slice hτ)
-  -- vol := false: generalised by c-2a-iii-2c
+  -- Not a volatile access: the lowering emitted a plain `load` (`OwnAt.load`'s
+  -- non-volatile premise, from `ldInstr`'s `false` branch, `inv_load`).
   obtain ⟨hv, hacc⟩ := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
-    (fun ⟨_, _, ⟨c, hc⟩, _⟩ => hne c hc) (tr_not_volOK ht fun _ _ _ _ _ => styOf?_noComp hs)
+    (fun ⟨_, _, ⟨c, hc⟩, _⟩ => hne c hc) (fun h => by simp only [VolOK, hnv'] at h; exact Bool.false_ne_true h.1)
   rw [hT] at hs hal
   have hfin : ∃ c, C.accessOf L.target e.ty = some (c, al) ∧ ChunkR c t := by
     rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) hna with ⟨-, -, hty⟩ | hty
@@ -497,14 +499,16 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
     (hT' : L.target = Target.x86_64_linux) (hnv : VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m)
     (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl false (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.T lv.ty.ty fl = some t)
-    (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al) :
+    (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al)
+    (hnv' : lv.ty.quals.volatile = false) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv rv) ty [kl, kr]) n (.instr (.store p v al)) [] (some ⟨t, v⟩) n₂ := by
   have hcl := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcr := MRAt.catchUp (m := m) hA hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have bl := MLAt.bounds hl; have br := MRAt.bounds hr
-  -- vol := false: generalised by c-2a-iii-2c
+  -- Not a volatile access: the lowering emitted a plain `store` (`OwnAt.assign`'s
+  -- non-volatile premise, from `stInstr`'s `false` branch, `inv_assign`).
   obtain ⟨hv, hacc⟩ := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
-    (fun ⟨⟨c, hc⟩, _⟩ => styOf?_noComp hs c hc) (tr_not_volOK ht)
+    (fun ⟨⟨c, hc⟩, _⟩ => styOf?_noComp hs c hc) (fun h => by simp only [VolOK, hnv'] at h; exact Bool.false_ne_true h.1)
   have hnc := styOf?_noComp hs
   rw [hT] at hs hal
   have hfin : ∃ c, C.accessOf L.target lv.ty = some (c, al) ∧ ChunkR c t := by
