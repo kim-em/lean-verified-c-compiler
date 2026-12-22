@@ -32,7 +32,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC VerifiedCC.Compile VerifiedCC.Pr
 
 variable {units : List (Opts × Ast.Program)}
 
-/-- The rewrite of `srcJ`'s entries. -/
+/-- The entry rewrite from `srcOf` to `srcJ`: each shadowed common definition of `srcOf` a declaration. -/
 abbrev rwJ (units : List (Opts × Ast.Program)) : GlobalVar → GlobalVar :=
   C.rewriteCommon (srcOf Target.x86_64_linux units).shadowedCommons
 

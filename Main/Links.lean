@@ -849,7 +849,8 @@ structure Setting (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (obj
   nodup : (units.map (·.1.unitTag)).Nodup
   /-- The units as resolution among the compiled units leaves them are
   well-formed (Theorem 1's premise): `srcJ`, each shadowed common a
-  declaration. A foreign regular provider rewrites more (`srcAt`). -/
+  declaration. `srcAt` also rewrites the common definitions whose winning
+  regular provider is foreign. -/
   wf : (srcJ LeanCFrontend.Target.x86_64_linux units).WF
   blen : bases.length = objs.length
   bs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length
@@ -1454,8 +1455,8 @@ theorem Setting.obj_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA 
   exact ⟨g, objDefs_of hdec hst' hcm, hdec, hs, hgy, hcm⟩
 
 /-- **What the source asks of a defined object of a compiled unit**:
-storage of its size, at an alignment dividing its own, and no
-writable storage when it is read-only. -/
+storage of its size, at an alignment dividing its own, with no
+requirement that it be writable when it is read-only. -/
 theorem Setting.need_obj (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
     {y : DTriple} (hy : y ∈ uDefined (mOf o U)) (hi : y.1.name.internal = false) :
     ∃ al w, need units y.1.name.name = some (.storage y.1.size al w) ∧ al ∣ y.1.align ∧
