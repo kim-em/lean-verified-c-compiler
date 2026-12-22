@@ -1277,15 +1277,22 @@ def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := f
 /-- **The typing facts of the language the compiler accepts**: `checkAt`
 with the floats slice. With `Slice.check`, the one place the floats
 flag is pinned: the compiler compiles floating code since #692's S3b
-(docs/design/FLOATS.md, section 16). `vla` and `vol` are `false`. -/
-def check (p : Program) : Bool := checkAt true p
+(docs/design/FLOATS.md, section 16). `vla` is `false`; `vol` is `true`
+(volatile part (c), c-2c's first flip): the intake admits volatile
+objects of integer and pointer types and arrays of them, read, assigned
+and indexed (`Slice.volObjTy`, `Slice.ExprNode.volForbidden?`). Before
+the flip, `grep -rn "generalised by c-2a-iii-" VerifiedCC` found no
+pin other than the `generalised by c-2a-iii-2d` labels, which this grep
+excludes on purpose: iii-2d lifts the volatile-parameter and
+local-initialiser completeness limits, which this flip keeps. -/
+def check (p : Program) : Bool := checkAt true p false true
 
 end VerifiedCC.Frontend.Typed
 
 namespace VerifiedCC.Frontend
 
 /-- The typing facts with or without the floats slice (`Typed.checkAt`). -/
-def TypedAt (floats : Bool) (p : LeanCFrontend.Ast.Program) : Prop := Typed.checkAt floats p = true
+def TypedAt (floats : Bool) (p : LeanCFrontend.Ast.Program) : Prop := Typed.checkAt floats p false true = true
 
 /-- **`Typed`**, decidable: the typing facts of the first slice's
 lowering (`Typed.check`), with the floats slice (`TypedAt true`):
