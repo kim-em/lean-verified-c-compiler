@@ -76,7 +76,7 @@ theorem HomesSafe.addrOut {c : SCtx} {vs : List Mx.VReg} (h : HomesSafe c.a vs)
   refine ⟨?_, h.indexOut (fun p hp => hv _ ?_) hrs⟩
   · cases base with
     | reg v => exact h.homeOut (c := c.toFCtx) (hv v (by simp [Mx.Addr.vregs])) hrs
-    | slot _ => exact rsp_not_mem hrs
+    | slot _ | regSave | inArgs => exact rsp_not_mem hrs
     | sym _ => trivial
   · cases index with
     | none => cases hp

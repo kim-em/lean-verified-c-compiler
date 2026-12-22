@@ -524,6 +524,23 @@ def cut_refused(st, err, src):
             and (any(CUT_DIAG.match(l) for l in tool_lines(text)) or compile_refusal(st, text, src)))
 
 
+def deliver_refusal(st, err):
+    """Did the compiler under test's own link refuse on purpose: exit 1,
+    its final diagnostic record (from the last physical line that starts
+    `lean-cc: `, a location's newlines kept) the non-PIE guard's refusal
+    (harness.LINK_NOPIE), which no compile makes (a compile cannot see
+    what its link defines), and no crash in the lines before that record
+    (a crash-like fragment of the record's own location does not count)?"""
+    text = plain(err.decode(errors="replace") if isinstance(err, bytes) else err)
+    lines = [l for l in text.split("\n") if l.strip()]
+    starts = [i for i, l in enumerate(lines) if l.startswith("lean-cc: ")]
+    if st != harness.REFUSAL_EXIT or not starts:
+        return False
+    k = starts[-1]
+    return (bool(harness.LINK_NOPIE.fullmatch("\n".join(lines[k:])))
+            and not crash_in("\n".join(lines[:k])))
+
+
 def header_problem(obj):
     """Why obj is not, by its ELF header, an x86-64 relocatable object, or
     None: the output's own defect, whatever the reference's object."""
@@ -801,9 +818,19 @@ def classify(src, cfg, work, want=None, oracle=None):
         # the gcc-built runtime object), so its linked-image check runs.
         if cfg.deliver:
             del_exe = os.path.join(work, "cut-delivered")
+            if os.path.lexists(del_exe):
+                os.remove(del_exe)
             st, _, err = harness.run(cfg.cut + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + [src] + rt_objs
                                      + cfg.link_libs() + ["-o", del_exe], timeout=max(120, cfg.timeout))
-            if st != 0 or not os.path.exists(del_exe):
+            if deliver_refusal(st, err) and not os.path.lexists(del_exe):
+                # The non-PIE guard's refusal of the link (an address of a
+                # function no unit of the link defines; Driver/FnAddr.lean):
+                # on purpose, so no delivered program, and no failure; kept,
+                # with its status and code, in the result (and a corpus
+                # result's export, `redact`).
+                res["cut_deliver_refused"] = {"status": st, "code": "driver.fn-addr-nopie",
+                                              "stderr": harness.decode(err)}
+            elif st != 0 or not os.path.exists(del_exe):
                 res["cut_deliver"] = {"status": st, "stderr": harness.decode(err)}
             else:
                 cut_del = observe(del_exe, cfg.timeout, merge=merge)
@@ -1260,7 +1287,7 @@ def finish_corpus_file(path, corpus, rec, cfg, out_dir, raw_dir):
     return path, rec, case
 
 
-STATUS_KEYS = ("ref", "cut", "cut_delivered", "cut_compile", "cut_link", "cut_deliver")
+STATUS_KEYS = ("ref", "cut", "cut_delivered", "cut_compile", "cut_link", "cut_deliver", "cut_deliver_refused")
 
 
 def redact(rec):
@@ -1278,6 +1305,18 @@ def redact(rec):
     out["statuses"] = {k: rec[k]["status"] for k in STATUS_KEYS if isinstance(rec.get(k), dict) and "status" in rec[k]}
     if isinstance(rec.get("interp"), dict):
         out["interp"] = rec["interp"].get("status")
+    if isinstance(rec.get("cut_deliver_refused"), dict):
+        out["deliver_refused"] = rec["cut_deliver_refused"].get("code")
+    return out
+
+
+def selected_entry(r):
+    """A selected file's entry in the corpus summary, from its exported
+    result (`redact`'s): its origin and exit statuses, and the code of a
+    delivery the non-PIE link guard refused."""
+    out = {**{k: r.get(k) for k in ("corpus", "path", "sha256", "origin", "class")}, "statuses": r["statuses"]}
+    if "deliver_refused" in r:
+        out["deliver_refused"] = r["deliver_refused"]
     return out
 
 
@@ -1333,9 +1372,7 @@ def cmd_corpus(a):
                    "excluded": {os.path.relpath(p, harness.REPO): w for p, w in excluded.items()},
                    # Every selected file with its origin and its exit statuses
                    # (`redact`'s), as tests/MANIFEST requires.
-                   "selected": [{**{k: r.get(k) for k in ("corpus", "path", "sha256", "origin", "class")},
-                                 "statuses": r["statuses"]}
-                                for _, r, _ in selected]}
+                   "selected": [selected_entry(r) for _, r, _ in selected]}
         with open(os.path.join(out_dir, "summary.json"), "w") as f:
             json.dump(summary, f, indent=1)
         checker = "real" if sl else "lexical"
