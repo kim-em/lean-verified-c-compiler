@@ -1465,11 +1465,11 @@ def noreturnLinesShadowed (src : String) (nr : List String) (blockPos : List Nat
   (NoreturnAttr.noreturnAttrsIn .default "test.c" src nr (blockPos := Std.HashSet.ofList (blockPos.map ("test.c", ·)))).map
     (·.1.line)
 
-/-- An identifier of a function with the flag that the unit resolves to
-a parameter or automatic object (by its file and offset) is not the
-function, for the bare-name check and the conflict check; the other
-occurrences of the name are, as is one at offset 0 (which a position that
-is not a token's has too). -/
+/-- An identifier of a function with the flag listed as resolved to a
+parameter or automatic object (by its file and offset, unique among the
+name's identifiers, the offset not 0) is not counted by the bare-name
+check or the conflict check; every other identifier of the name is
+counted, whatever it denotes. -/
 theorem noreturn_shadowed : True := by
   -- The parameter and its use (offsets 12 and 22) are not `abort`; the
   -- address at offset 45 is.
@@ -1485,6 +1485,18 @@ int *q = &abort;" ["abort"] []) [1, 1, 2]
   run_tac expectEq (noreturnLinesShadowed "__attribute__((pure)) int g(int abort) { return abort; }" ["abort"] []) [1, 1, 1]
   -- Offset 0 is never taken as resolved.
   run_tac expectEq (noreturnLinesShadowed "abort;" ["abort"] [0]) [1]
+  -- The key is the file and the offset: a listed offset of another file
+  -- does not exempt this one's token.
+  run_tac expectEq ((NoreturnAttr.noreturnAttrsIn .default "test.c" "void g(int *abort) { *abort = 1; }" ["abort"]
+    (blockPos := Std.HashSet.ofList [("other.c", 12), ("other.c", 22)])).map (·.1.line)) [1, 1]
+  -- Two identifiers of the name at one listed file and offset: neither is
+  -- exempt (synthetic tokens; the lexer gives each occurrence its own).
+  run_tac expectEq (let t : LeanCFrontend.Syntax.Token :=
+      { kind := .ident "abort", pos := { file := "t.c", line := 1, col := 1, offset := 5 } }
+    (NoreturnAttr.scan #[t, t] ["abort"] (Std.HashSet.ofList [("t.c", 5)])).length) 2
+  run_tac expectEq (let t : LeanCFrontend.Syntax.Token :=
+      { kind := .ident "abort", pos := { file := "t.c", line := 1, col := 1, offset := 5 } }
+    (NoreturnAttr.scan #[t] ["abort"] (Std.HashSet.ofList [("t.c", 5)])).length) 0
   trivial
 
 /-- The queries of `noreturn_queries`. -/

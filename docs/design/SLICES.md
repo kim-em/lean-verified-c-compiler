@@ -2066,18 +2066,21 @@ refusals:
   `__typeof__`, `__typeof__(f)`, a parenthesised declarator `(f)` and
   the name used as a value are all refused, conservatively, the scan
   not telling these forms apart;
-* in both of the last two checks, an identifier that the elaborated
-  unit resolves to a parameter or automatic object of a function
-  definition, shadowing the function (`void g(int *abort) { *abort = 1;
+* in the conflict check and the bare-name check (not the built-in
+  table, which is over the elaborated unit's names), an identifier that
+  the elaborated unit resolves to a parameter or automatic object of a
+  function definition, shadowing the function (`void g(int *abort) { *abort = 1;
   }`, as nauty's `naugroup.c` writes), is not the function's name
   (`NoreturnAttr.blockObjectPositions`): its file and offset
   (`SrcPos.offset`, which identify a token occurrence in the unit) are
   those of the object's declarator or of an expression naming it, the
   offset is not 0, and no other identifier of that spelling has them.
-  Every other occurrence still counts: a name in the specifiers before
+  Every other identifier of the name still counts, whatever it denotes
+  (the scan classifies conservatively; it does not resolve names): a name in the specifiers before
   the shadowing declarator (`__typeof__(abort) *abort`), one after the
   object's scope ends, a member, a block-scope `static` or `extern`
-  declaration, and a use the elaborated unit does not keep;
+  declaration, a use the elaborated unit does not keep, and an
+  identifier at offset 0 (the first token of a file, `#line` included);
 * (over the built-in preprocessor's feature queries) a query whose
   answer can differ from GCC's and select a promise or a conflict GCC
   does not see the same way: every `__has_attribute`,

@@ -56,8 +56,10 @@ spelling, `pure` or `__pure__`, in a GNU group or under `gnu::`; `copy`
 too, which can copy one) is refused in a piece that also has a
 `noreturn` attribute, a `_Noreturn`, or an identifier that names a
 function of the unit with the flag (its declarations with the
-conflicting attribute, wherever the promise came from; a parameter,
-member or argument of that name counts too, conservatively). A GNU
+conflicting attribute, wherever the promise came from; a member,
+argument or other identifier of that name counts too, conservatively,
+except one the unit resolves to a parameter or automatic object, below).
+A GNU
 `noreturn` is refused in a piece that has `typedef`, or a `(` followed
 by a `*` (attribute groups and qualifiers between them looked through):
 a parenthesised pointer declarator, where the attribute can be in a type
@@ -220,6 +222,7 @@ def blockObjectPositions (fs : Array Ast.FunctionDecl) (names : List String) : S
     | none => acc
     | some b =>
       let vs := (b.params.map (·.var) ++ b.locals).filter fun v => names.contains v.source
+      if vs.isEmpty then acc else
       let acc := vs.foldl (fun acc v => acc.insert (v.loc.file, v.loc.offset)) acc
       let ids := vs.map (·.name)
       (Interp.exprsOfStmt b.body #[]).foldl (init := acc) fun acc e =>
@@ -231,18 +234,23 @@ def blockObjectPositions (fs : Array Ast.FunctionDecl) (names : List String) : S
 of the unit's functions with the noreturn flag (`nr`) and the positions
 of the identifiers that the unit resolves to a parameter or automatic
 object (`blockPos`, `blockObjectPositions`): positions, and the reason.
-An identifier of a name in `nr` names the function unless its position
-(by file and offset) is in `blockPos`, its offset is not 0, and no other
-identifier of that name has it. -/
+An identifier of a name in `nr` is taken, for both checks, as a possible
+occurrence of the function unless its position (by file and offset) is in
+`blockPos`, its offset is not 0, and no other identifier of that name has
+it: a conservative classification, not C's name resolution (a parameter of
+a declaration that is not a definition, a member, or a resolved object at
+offset 0 is still taken). -/
 def scan (toks : Array Token) (nr : List String) (blockPos : Std.HashSet (String × Nat) := {}) :
     List (SrcPos × String) :=
   let es := allEntries toks
-  -- How many identifiers of a name in `nr` each file and offset has.
-  let counts : Std.HashMap (String × String × Nat) Nat := toks.foldl (init := {}) fun m t =>
+  -- How many identifiers of a name in `nr` each file and offset has
+  -- (needed only when `blockPos` lists any).
+  let counts : Std.HashMap (String × String × Nat) Nat := if blockPos.isEmpty then {} else toks.foldl (init := {}) fun m t =>
     match t.kind with
     | .ident n => if nr.contains n then m.insert (n, t.pos.file, t.pos.offset) (m.getD (n, t.pos.file, t.pos.offset) 0 + 1) else m
     | _ => m
-  -- The identifier `toks[i]`, spelt `n`, names the function with the flag.
+  -- The identifier `toks[i]`, spelt `n`, is taken as a possible
+  -- occurrence of a function with the flag.
   let names (i : Nat) (n : String) : Bool :=
     nr.contains n && match toks[i]? with
       | some t => !(t.pos.offset != 0 && blockPos.contains (t.pos.file, t.pos.offset) &&
