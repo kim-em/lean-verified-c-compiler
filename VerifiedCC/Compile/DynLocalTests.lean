@@ -259,8 +259,24 @@ theorem local_crt_names : True := by
     expectEq (inLib "_init$1", inLib "_fini$1", inLib "g") (some true, some true, some true)
     expectEq (Open.addrNat P "_init$1" != Open.addrNat P "_fini$1") true
     expectEq (Open.addrNat P "_init", Open.addrNat P "_fini") (none, none)
-    -- the loader's data objects are spelt as the library's
-    expectEq (Main.dynLoaderObjs lib) Link.loaderDataObjs
+    -- the library defines none of the loader's data objects, so none is listed
+    expectEq (Main.dynLoaderObjs lib) []
+  trivial
+
+/-! ## The loader's data objects are the library's own -/
+
+/-- **Only the library's own hidden definitions are listed**, qualified:
+`__hwcap`, which a library unit defines and the library does not export,
+is listed as `__hwcap$1`. `__malloc_replaced`, which only the executable
+defines and exports, is not listed, so no loader write reaches the
+executable's object; nor is `__sysinfo`, which the library defines and
+exports. -/
+theorem loader_objects_own : True := by
+  run_tac do
+    let (_, lib) ← images "int __malloc_replaced; int main(void) { return __malloc_replaced; }"
+      "int __hwcap; int __sysinfo; int g(void) { return __hwcap + __sysinfo; }" [startC]
+      ["main", "__malloc_replaced"] ["g", "__sysinfo"]
+    expectEq (Main.dynLoaderObjs lib) ["__hwcap$1"]
   trivial
 
 /-! ## An exported name interposes -/

@@ -1174,10 +1174,17 @@ def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P 
     Link.imageOwnOK (placedComps objsL lib.bases ++ lib.foreign) = true ∧
     Link.link (dynComps exe lib objsE objsL) envRet .exe = .ok P
 
-/-- **The loader's data objects in the joint link**: `Link.loaderDataObjs`
-spelt as `libc.so`'s (`DynImage.ren`): qualified, since `libc.so`
-defines them and does not export them. -/
-def dynLoaderObjs (lib : DynImage) : List Label := Link.loaderDataObjs.map (lib.ren 1)
+/-- **The loader's data objects in the joint link**: those of
+`Link.loaderDataObjs` that a unit of `libc.so` defines (`C.definesExt`)
+and `libc.so` does not export (`DynImage.exported`), spelt as
+`libc.so`'s (`DynImage.ren`). Each is then qualified (`s$1`), a name
+only `libc.so` defines (`DynNamesFresh`), so it marks one of
+`libc.so`'s blocks and no executable object of the same name. A listed
+name `libc.so`'s units do not define, or that it exports, is left out:
+the loader's writes to it are not modelled as loader writes. -/
+def dynLoaderObjs (lib : DynImage) : List Label :=
+  (Link.loaderDataObjs.filter fun s => lib.units.any (fun u => C.definesExt u.2 s) && !lib.exported s).map
+    (lib.ren 1)
 
 /-- **The joint source** of the resolved units `R`: their link, listing
 the loader's data objects (`dynLoaderObjs`), so that the
