@@ -353,10 +353,10 @@ inductive Ty where
   | void
   /-- A function type, as a pointer's target only (fn-ptr F3a): a
   prototyped, non-variadic function type (C17 6.7.6.3) returning `ret`
-  (`void` for none) and taking `params`, each, as the result, an integer
+  (`.void` for a `void` result) and taking `params`, each, as the result, an integer
   type or a pointer, at any depth through pointers and arrays of fixed
-  lengths (`int (*)[3]`), to an integer type, unqualified `float` or
-  `double` (`Ty.flt`, #869: `double *(*)(double *)`), `void`, a structure or union (fn-ptr
+  lengths (`int (*)[3]`), to an integer type, `float` or `double` with
+  the slice's pointee qualifiers (`Ty.flt`, `sliceQuals`, #869, #870: `double *(*)(double *)`), `void`, a structure or union (fn-ptr
   F3b-ii: `void (*)(struct point *)`; the unit's structure and union
   entries that a call through a converted pointer could confuse are kept
   out by `slice.fnptr-twin`, `checkD72`) or a function type of the
@@ -378,9 +378,9 @@ inductive Ty where
   -- since #870, which it forgets): as a
   -- pointer's target (`double *`), an array's element (`double a[4]`,
   -- `QualType.object?`) or, since fn-ptr F3c, a parameter or result of a
-  -- function type (`Ty.fn`, `sigPart?`) only, never a value's type. A
-  -- floating scalar is `QualType.flt?`'s, not a `Ty`, and `CType.slice?`
-  -- never gives `flt`.
+  -- function type (`Ty.fn`, `sigPart?`) only, never a value's type. The
+  -- type of a floating scalar expression is `QualType.flt?`'s, and
+  -- `CType.slice?` never gives a bare `flt`.
   | flt (k : FloatKind)
   -- An array whose length is known only at run time (a variable length
   -- array, `[n]`, or its unspecified view, `[*]`; the bound erased, C17
@@ -777,8 +777,9 @@ S3b.
 
 Since #869 the slice also has arrays of `float` and `double`
 (`QualType.object?`) and pointers to them (`QualType.elem?`), through
-`Ty.flt`, which is only a pointer's target or an array's element, so
-that `QualType.slice?` still gives no floating type. The floating values
+`Ty.flt`, which is only a pointer's target, an array's element or
+(since fn-ptr F3c) a parameter or result of a function type, so that
+`QualType.slice?` still gives no bare floating type. The floating values
 an element access reads or writes are checked with `floats` only, as a
 scalar's (`Typed.nodeF`); without it these types are storage and
 addresses alone. Not every address: `checkExpr` checks the type of

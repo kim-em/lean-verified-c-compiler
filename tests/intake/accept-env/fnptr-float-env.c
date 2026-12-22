@@ -18,5 +18,8 @@ double fhalf(double x) { return x / 2; }
 double (*fkeepd(double (*f)(double)))(double) { return f; }
 double (*fgethalf(void))(double) { return fhalf; }
 double fvia(double (*g)(double (*)(double), double), double x) { double r = g(fhalf, x); fenv_seen = r; return r; }
-float fnegf(float x) { return -x; }
+static int fneg_calls;
+float fnegf(float x) { fneg_calls++; return -x; }
 float (*fgetneg(void))(float) { return fnegf; }
+int fnegcount(void) { return fneg_calls; }
+float fapplyf(float (*f)(float), float x) { float r = f(x); fenv_seen = r; return r; }

@@ -2250,7 +2250,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "910c3689164487cbe7ad85423201db699386afe39b044fc8f4fd28a6171bb059",
+  "digest": "29a060041ec33e16813c035d6fa6e18e6381631095f414b06bf9774e75ab2d32",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2651,7 +2651,8 @@
    "# The keep-outs of c17-167 and of va_end's bytes (docs/C-SEMANTICS.md,",
    "# builtin's site, not only by the file's slice.expr: va-copy-env.c's",
    "# va_copy (line 13, beside its va_end on line 14), and va-end-bytes.c's",
-   "for c in \"va-copy-env.c|13 14\" \"va-end-bytes.c|23 24\"; do"
+   "for c in \"va-copy-env.c|13 14\" \"va-end-bytes.c|23 24\"; do",
+   "# fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

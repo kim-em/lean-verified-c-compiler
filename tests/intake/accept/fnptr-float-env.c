@@ -7,11 +7,13 @@
    then a `double` parameter, so the classes are counted apart); a pointer
    to a function of the unit received back as a result and called; the
    address of a foreign function received as a result (the unit also
-   calls it directly, so the linked model has its block, C17 6.5.2.2p9;
-   the unit does not take it itself, which a non-PIE compile refuses,
-   [driver.fn-addr-nopie]), called through and passed back out, at
-   `double` and at `float` (a 32-bit SSE value each way, one result
-   discarded, 6.3.2.2p1); and a function of the unit taking a pointer to
+   calls it directly, so the linked model has its block; the unit does
+   not take it itself, which a non-PIE compile refuses,
+   [driver.fn-addr-nopie]), called through, compared with the same
+   function's address received again (6.5.9p6) and passed back out, at
+   `double` and at `float` (a 32-bit SSE value each way; one result
+   discarded, 6.3.2.2p1, the call still counted by the foreign side);
+   and a function of the unit taking a pointer to
    such a function, called back by the foreign side with its own. */
 int putchar(int c);
 
@@ -23,6 +25,8 @@ double (*fkeepd(double (*f)(double)))(double);
 double (*fgethalf(void))(double);
 float fnegf(float x);
 float (*fgetneg(void))(float);
+float fapplyf(float (*f)(float), float x);
+int fnegcount(void);
 double fvia(double (*g)(double (*)(double), double), double x);
 
 static double sq(double x) { return x * x; }
@@ -51,7 +55,10 @@ int main(void) {
   {
     float (*ng)(float) = fgetneg();
     (void)ng(1.0f);
+    put(fnegcount());
     put((long)(ng(2.5f) * 4) + (long)fnegf(-3.0f));
+    put((long)(fapplyf(ng, 6.0f) * 10) + 1000 * (fgetneg() == ng));
+    put(fnegcount());
   }
   return 0;
 }

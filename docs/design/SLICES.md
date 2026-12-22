@@ -1486,8 +1486,9 @@ prototyped, non-variadic function type with plain qualifiers whose
 result is `void` or a type of `Slice.Ty`'s integer-and-pointer family
 and whose parameters are unqualified types of that family: the integer
 types other than `__int128`, and pointers of the slice, through pointers
-and arrays, to an integer type, unqualified `float` or `double` (a
-pointer value: `double *`, `float (*)[4]`) or `void`, pointers to
+and arrays, to an integer type, `float` or `double` (a
+pointer value: `double *`, `float (*)[4]`; with the slice's pointee
+qualifiers, `sliceQuals`: `const double *`) or `void`, pointers to
 arrays among them (`int (*)[3]`; `Slice.plainQuals`; the frontend removes a parameter's
 qualifiers from its function type, C17 6.7.6.3p15), a pointer to such a
 function type included (since F3b-i), and pointers to structures and
@@ -1497,10 +1498,13 @@ Since F3c a parameter or result may also be `float` or `double` itself
 (`Slice.sigPart?`, recorded as `Ty.flt`: `float (*BigFloat)(float)`,
 `double (*)(double, int)`), unqualified as a parameter, at any nesting
 level; `long double` stays out. Such a pointer is a pointer value of the
-integer slice too, but a call through it passes a floating argument or
-returns a floating result (or both), so the call is checked at the
-floats slice's flag (`Slice.checkCallee`, `checkFunType`) and the
-integer slice refuses it.
+integer slice too. A call through it whose immediate pointee has a
+floating parameter or result passes a floating argument or returns a
+floating result (or both), so the call is checked at the floats slice's
+flag (`Slice.checkCallee`, `checkFunType`) and the integer slice refuses
+it; a floating type deeper down (`int (*g)(F)` with `F` a `float
+(*)(float)`) is a pointer argument, and the integer slice admits the
+call.
 A function type's result is the
 unqualified version of the declared one (C17 6.7.6.3p5), so `const int
 (*)(void)` and `int (*)(void)` are one type: assigning, passing or

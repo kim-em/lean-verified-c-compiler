@@ -254,11 +254,15 @@ it is conforming: an implementation may always decline to contract.
     `docs/C-SEMANTICS.md`). The proposal: UB where C17 says so, plus a
     documented restriction; never `envBad`. Where it is less defined
     than C17 (below), decision 72 requires a named, tested refusal or a
-    blocking follow-up before it lands. The environment-pointer case is
-    was refused, when this was written, by the intake's refusal of
+    blocking follow-up before it lands. The environment-pointer case was
+    refused, when this was written, by the intake's refusal of
     every indirect call (`Slice.checkCallee`, `slice.expr`); fn-ptr F3a
-    admitted indirect calls and F3c floating ones, with the
-    environment-pointer case recorded as c17-151 (docs/C-SEMANTICS.md). C17 7.6.1p2: "If part of
+    admitted indirect calls and F3c floating ones. Two cases follow. A
+    pointer the environment supplies that resolves to a linked function
+    block is called as that function, so the proposal's denylist would
+    apply to it as to a direct call, and is deferred with it. A pointer
+    to a function with no block is c17-151 (docs/C-SEMANTICS.md), a call
+    that goes `wrong` whatever the function. C17 7.6.1p2: "If part of
     a program tests floating-point status flags, sets floating-point
     control modes, or runs under non-default mode settings, but was
     translated with the state for the `FENV_ACCESS` pragma 'off', the
@@ -309,8 +313,9 @@ it is conforming: an implementation may always decline to contract.
       function with no linked symbol, whether or not a unit declares it. That is
       a second explicit restriction ("the units do not call, through a
       pointer from the environment, an undeclared function on the
-      denylist"), also not `envBad` (refused today with every indirect
-      call, above);
+      denylist"), also not `envBad` (when this was written refused
+      with every indirect call; since fn-ptr F3a such a call has no
+      block to step into and goes `wrong`, c17-151, above);
     - **the intake** would reject a unit whose definitions *refer* to a
       function on the denylist: a call or an address taken, in a
       function body or a static initialiser (`[floats.fenv]`, a named,
