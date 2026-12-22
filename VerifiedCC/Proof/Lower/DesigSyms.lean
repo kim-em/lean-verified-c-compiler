@@ -23,8 +23,9 @@ At startup, an object a unit defines has a block of its definition's
 size (`InitBlock.objUnit`). An object no unit defines has the type of
 one of its declarations that `typedSize` sizes, and the size of each one
 `objSize` sizes (`InitBlock.objEnv`); with a volatile bit, its type has
-a volatile part (D1), so has a used declaration of it (compatible,
-`Linked.WF.sameObjType`), which is sized (`used_sized_of_volatile'`),
+a volatile part (D1), so has a used or retained declaration of it
+(compatible, `Linked.WF.sameObjType`), which is sized
+(`used_sized_of_volatile'` for a used one, `RetainedOK` for a retained one),
 and compatible types sized both ways have one size (`typedSize_compat`).
 -/
 
@@ -113,8 +114,8 @@ theorem typedSize_compat {L : C.Linked} {u u' : Nat} {R : Nat → Nat → Bool} 
 /-- **A used declaration of a global with a volatile part is sized**
 (`objSize`), from `Linked.WF.objTypes`.
 
-The one place the startup fact (`volSyms_init`) reads how a declaration
-gets its extent; it takes the signature of #1207 PR 1's
+The one place the startup fact (`volSyms_init`) reads how a used
+declaration gets its extent (a retained one's comes from `RetainedOK`); it takes the signature of #1207 PR 1's
 `Linked.WF.used_sized_of_volatile` (VerifiedCC/C/DeclType.lean), which
 replaces it when #1207 lands. The startup fact does not assume for ever
 that a declaration's size is its block's for an array of unknown size:
@@ -133,9 +134,9 @@ link (`Linked.WF`), whose retained declarations (`Linked.retained`)
 have `RetainedOK`'s facts, from a valid startup memory (`InitMem`). A
 function's block, the environment's own storage and a string literal's
 block have no volatile bit; a unit's object's block is of its
-definition's size; an object no unit defines is sized by a used
-declaration (`used_sized_of_volatile'`, the one lemma #1207 replaces)
-or a retained one (`RetainedOK`),
+definition's size; an object no unit defines whose block has a volatile
+bit is sized by a used declaration (`used_sized_of_volatile'`, the one
+lemma #1207 replaces) or a retained one (`RetainedOK`),
 which has the volatile part its block's declared type has (D1,
 `compat_transfer`), and its declared type has that size
 (`typedSize_compat`). -/

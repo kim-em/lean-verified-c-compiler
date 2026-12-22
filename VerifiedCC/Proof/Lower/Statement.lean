@@ -22,8 +22,8 @@ decides the intake, `sourceCheck`; `LowersAt`, each unit retaining what
 `Profiles.retained` says, which is nothing for the composition's units
 for now), the retained declarations have `RetainedOK`'s facts (a `Good`
 type, or a volatile part and a size: the startup memory's volatile facts
-take them, and neither the intake nor `Linked.WF` checks an unused
-declaration), each unit is `Typed` and `Scoped`
+take them, and for a declaration kept solely by retention neither the
+intake's `Good` facts nor `Linked.WF.objTypes`' size check apply), each unit is `Typed` and `Scoped`
 (the intake checks both, and the pipeline again after lowering), the units link
 (`Linked.WF`), and `m₀` is a startup memory of the C sources up to
 recorded placement facts (`Proof.Progress.InitMemUpTo`: the statements'

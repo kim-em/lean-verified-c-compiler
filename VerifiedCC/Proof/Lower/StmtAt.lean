@@ -162,9 +162,10 @@ theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that
 lower at `fl` (`LowersAt`), whose retained declarations
-(`Profiles.retained`) have `RetainedOK`'s facts (the commons rewrite's
-retained entries, docs/design/COMMONS.md, section 3, which neither the
-intake nor `Linked.WF` checks) and that link, run from a startup memory of their C sources
+(`Profiles.retained`) have `RetainedOK`'s facts (for a declaration kept
+solely by retention, such as an unused one the commons rewrite retains,
+docs/design/COMMONS.md, section 3, neither the intake's `Good` facts nor
+`Linked.WF.objTypes`' size check apply) and that link, run from a startup memory of their C sources
 (up to recorded placement facts, `Progress.InitMemUpTo`, as in
 `CorrectStatement`), refine them. At `true` this is `Lower.correct`'s
 conclusion (`Final.lean`: `lower` is `lowerAt true` since #692's S3b),

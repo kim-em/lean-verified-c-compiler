@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ClosedAtTests
+import VerifiedCC.Proof.Lower.Final
 
 /-!
 # Tests of the lowering that keeps retained declarations
@@ -21,20 +22,27 @@ for external declarations is no definition (C17 6.9.2p2).
     (`one_resolve_b`, `one_resolve_b_eq`). Unit 1's lowering has the
     global `x` (`one_globals`).
   - The retained `x` is an `int`, a `Good` type (`one_retainedOK`), and
-    the units link (`one_wf`). So the setting (`one_setting`), the
-    startup memory's object sizes (`one_objPos`) and the refinement
-    (`one_refines`, `correctAt` with `RetainedOK`) hold with the
-    retention.
+    the units link (`one_wf`). So with the retention the setting holds
+    (`one_setting`). From any startup memory (`InitMem`), its objects
+    have positive sizes (`one_objPos`), and the lowered units refine
+    the sources, by `correctAt` with `RetainedOK` (`one_refines`) and
+    by `Lower.correct` itself (`one_correct`).
+* **Which declaration is retained matters** (`RetainedOK`). Unit 0
+  declares `volatile int y[]`, which has no size; unit 1 declares
+  `volatile int y`. When unit 1 retains `y`, `RetainedOK` holds by its
+  volatile case, with the size 4 (`vol_ok`). When unit 0 retains it,
+  `RetainedOK` fails: the retained declaration has a volatile part and
+  no size (`vol_wrong`).
   - When unit 0 retains `x` instead, `x` comes before `a`, and `a` is
     block 1 (`zero_statics`, `zero_resolve_a`).
   - When nothing is retained, the symbols are `a, b`, and `b` is block 1
     (`nil_statics`, `nil_resolve_b`).
-* **The intake comes first.** `ClosedAtTests.cUnit` with the incomplete
-  an unused declaration of the incomplete array `int arr[]` added. Retaining `arr` without the floats
+* **The intake comes first.** `ClosedAtTests.cUnit`, with an unused
+  declaration of the incomplete array `int arr[]` added. Retaining `arr` without the floats
   slice, the intake refuses the unit (`.rejected`), before the lowering
   could fail on the array's size (`keep_refused_false`). With the floats
   slice the intake accepts the unit, and lowering the retained
-  incomplete array fails (`keep_size_true`). Without the retention the
+  incomplete array fails on its size (`keep_size_true`). Without the retention the
   unit lowers (`nokeep_true`).
 -/
 
@@ -172,8 +180,8 @@ theorem one_wf : (srcL [U0, U1]).WF := by
        obtain ⟨P, hP, hg⟩ := VolFree.objDecls_mem hdecl
        rcases one_glob hP hg with h | h | h <;> rw [h] at hi <;> cases hi)
 
-/-- **The object sizes of a startup memory, retaining** (`objPos_init`,
-with unit 1 retaining `x`). -/
+/-- **The positive object sizes of a startup memory, retaining**
+(`objPos_init`, with unit 1 retaining `x`). -/
 theorem one_objPos {m₀ : C.Mem} (hm : C.InitMem (srcL [U0, U1]) m₀) : CStep.ObjPos m₀ :=
   objPos_init one_lowers (SF.lowerAt_units one_lowers) hm
 
@@ -185,6 +193,59 @@ retained `x`). -/
 theorem one_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [U0, U1]) m₀) :
     Refines (Lc.lts (lows R1) E) (.wait [] m₀, []) (C.openLTS (srcL [U0, U1]) E) (.wait [] m₀, []) :=
   correctAt one_lowers one_retainedOK one_wf (.of_initMem hm)
+
+theorem u0_typed : Frontend.Typed U0 := by show Frontend.Typed.check U0 = true; decide +kernel
+theorem u1_typed : Frontend.Typed U1 := by show Frontend.Typed.check U1 = true; decide +kernel
+
+/-- **`Lower.correct` at the retention** (`CorrectStatement`, with
+`Profiles.retained` not empty). -/
+theorem one_correct (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [U0, U1]) m₀) :
+    Refines (Lc.lts (lows R1) E) (.wait [] m₀, []) (C.openLTS (srcL [U0, U1]) E) (.wait [] m₀, []) :=
+  correct [U0, U1] (lows R1) E m₀ one_lowers one_retainedOK
+    (fun p hp => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+      rcases hp with rfl | rfl
+      · exact ⟨u0_typed, by decide +kernel⟩
+      · exact ⟨u1_typed, by decide +kernel⟩)
+    one_wf (.of_initMem hm)
+
+/-! ### Which declaration is retained -/
+
+/-- `volatile int`. -/
+def vIntTy : QualType := .mk (.int .int) { volatile := true } none
+
+/-- `volatile int y[];`, unused. -/
+def gVA : GlobalVar := { gI "y" .declaration with type := .mk (.array vIntTy .incomplete) {} none }
+/-- `volatile int y;`, unused. -/
+def gVI : GlobalVar := { gI "y" .declaration with type := vIntTy }
+
+def V0 : Program := { (default : Program) with target := "x86_64-linux", globals := #[gVA] }
+def V1 : Program := { (default : Program) with target := "x86_64-linux", globals := #[gVI] }
+
+/-- The link of `V0` and `V1`, unit `u` retaining `y` alone. -/
+def LV (u : Nat) : C.Linked :=
+  { target := Target.x86_64_linux, units := [V0, V1], profile := fun _ => C.Profile.base,
+    retained := fun v => if v = u then ["y"] else [] }
+
+/-- Unit 1 retains its `volatile int y`, which has a size. -/
+theorem vol_ok : RetainedOK (LV 1) := by
+  intro u P hP g hg hc
+  rcases u with _ | _ | u
+  · simp [LV] at hc
+  · simp only [LV, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hP
+    subst hP
+    simp only [V1, List.mem_cons, List.not_mem_nil, or_false] at hg
+    subst hg
+    exact ⟨.inr (by decide), fun _ => ⟨4, by decide⟩⟩
+  · simp [LV] at hP
+
+/-- Unit 0 retains its `volatile int y[]`, which has no size. -/
+theorem vol_wrong : ¬ RetainedOK (LV 0) := by
+  intro h
+  obtain ⟨-, hs⟩ := h 0 V0 rfl gVA (List.mem_singleton_self _) (by decide)
+  obtain ⟨n, hn⟩ := hs (by decide)
+  have h0 : C.objSize (LV 0).target ((LV 0).comps 0) gVA.type.ty = none := by decide +kernel
+  rw [h0] at hn; cases hn
 
 /-! ### Unit 0 retains `x`, and nothing is retained -/
 
@@ -218,7 +279,14 @@ def kind : Except CompileError Lc.Unit → Nat
   | .error _ => 2
 
 theorem keep_refused_false : kind (lowerKAt false ["arr"] cArr) = 1 := by decide +kernel
-theorem keep_size_true : kind (lowerKAt true ["arr"] cArr) = 2 := by decide +kernel
+/-- The pass and message of an internal error, or none. -/
+def internalOf : Except CompileError Lc.Unit → Option (String × String)
+  | .error (.internal p m) => some (p, m)
+  | _ => none
+
+theorem keep_size_true :
+    internalOf (lowerKAt true ["arr"] cArr) = some ("lower", "the global 'arr' has a type of no size") := by
+  decide +kernel
 theorem nokeep_true : kind (lowerKAt true [] cArr) = 0 := by decide +kernel
 
 end VerifiedCC.Proof.Lower.RetainedTests

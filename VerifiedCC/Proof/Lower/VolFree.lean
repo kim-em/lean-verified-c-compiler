@@ -491,19 +491,25 @@ end VolFree
 
 /-- **The facts of the retained declarations** (`C.Linked.retained`):
 each global a unit retains has a `Good` type, or a volatile part and a
-size, as `Admit.globals` and `Linked.WF.objTypes` give a kept one. A
-retained entry is an unused declaration, which neither the intake nor
-`Linked.WF` checks, so these facts are taken: the commons rewrite
-retains the declarations its common definitions become
-(docs/design/COMMONS.md, section 3), and the definitions' checks give
-them. -/
+size, as `Admit.globals` and `Linked.WF.objTypes` give a kept one. It
+ranges over every entry of a unit's globals whose symbol the unit
+retains. For a definition or a used declaration, the intake's ordinary
+checks give these facts. For a declaration kept solely by retention,
+neither the intake's `Good` facts nor `WF.objTypes`' size check apply,
+so the facts are taken: the commons rewrite retains the declarations
+its common definitions become (docs/design/COMMONS.md, section 3).
+Carrying the original definitions' facts to every retained entry of the
+symbol relies on a unit having one entry per symbol
+(`Names.check`). -/
 def RetainedOK (L : C.Linked) : Prop :=
   ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
     (WellTyped.Good P.composites g.type ∨ C.hasVolatile g.type = true) ∧
       (C.hasVolatile g.type = true → ∃ n, C.objSize L.target (L.comps u) g.type.ty = some n)
 
 /-- **The retained declarations have `Good` types**: `RetainedOK`'s first
-case for each (`novol_init_of`, where no global has a volatile part). -/
+case for each. `novol_init_of` takes it, since its conclusion (no block
+of the startup memory has a volatile bit) fails for a retained
+declaration with a volatile part. -/
 def RetainedGood (L : C.Linked) : Prop :=
   ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
     WellTyped.Good P.composites g.type
