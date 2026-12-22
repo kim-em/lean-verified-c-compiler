@@ -11089,7 +11089,9 @@ edition and the C99 citations*). It records too which trailing array
 members are treated as flexible (`Profile.flexArrays`, GCC's
 `-fstrict-flex-arrays` levels 0 to 3; 0, GCC's default, without the
 flag), which no rule reads yet (docs/design/SUBOBJECT-PTR.md, section
-3.8). The profile is per unit,
+3.8): until one does, levels 1 to 3 give every admitted program the
+semantics level 0 gives it, and the level only decides which links are
+refused (below). The profile is per unit,
 as GCC's flags are; `Linked.link` keeps each unit's. One field must
 agree across a link: every unit has one trailing-array level
 (`Linked.WF.flexLevel`), so a link of units compiled at different
