@@ -8,8 +8,10 @@ import VerifiedCC.C.SemTestsLinkAttrs
 /-!
 # The startup class at its edges
 
-`Common.StartupClass` refuses, each for its own clause: an object the
-units declare and use but none defines (`env_object_refused`); an
+`Common.StartupClass` admits an object the units declare and use but
+none defines, the environment's (`env_object_admitted`, its block
+`env_object_block`), and refuses one of incomplete type
+(`env_incomplete_refused`). It refuses, each for its own clause: an
 exported object whose initialiser holds a pointer to a block
 (`exported_pointer_refused`); an object one byte over `startStride`
 (`over_stride_refused`), an alignment above it (`over_align_refused`)
@@ -27,8 +29,14 @@ open VerifiedCC VerifiedCC.C LeanCFrontend LeanCFrontend.Ast VerifiedCC.C.SemTes
 initialiser, used by `main`, defined by no unit. -/
 def LEnv : Linked := LOf [unitA]
 
-theorem env_object_refused : ¬ StartupClass LEnv := fun h =>
-  h.1 ⟨none, "counter"⟩ (by decide) (by decide) (by decide)
+/-- It is the environment's object (as glibc's `stdout` is), of `int`'s
+size: admitted, its startup block the environment's (`envBlock`). -/
+theorem env_object_admitted : StartupClass LEnv := startupClass_of_check (by decide)
+
+theorem env_object_block :
+    (symBlock LEnv 0 ⟨none, "counter"⟩).owner = .env ∧ (symBlock LEnv 0 ⟨none, "counter"⟩).size = 4 ∧
+      (symBlock LEnv 0 ⟨none, "counter"⟩).contents 0 = .int 0 := by
+  decide
 
 /-- `static int w; int *p = &w;` -/
 def wDef : GlobalVar := gv "w" .internal .definition
@@ -66,6 +74,20 @@ theorem over_stride_refused : ¬ StartupClass (LArr (startStride + 1)) := fun h 
 
 theorem at_stride_admitted : StartupClass (LArr startStride) :=
   startupClass_of_check (by decide)
+
+/-- `extern char counter[];`, of incomplete type, defined by no unit. -/
+def incTy : QualType := .mk (.array charTy .incomplete) default none
+def incDecl : GlobalVar := { gv "counter" .external .declaration with type := incTy, align := 1 }
+def LInc : Linked := LOf [{ unitA with globals := #[incDecl, gv "s" .internal .tentative] }]
+
+/-- An environment object of no known size is refused. -/
+theorem env_incomplete_refused : ¬ StartupClass LInc := fun h => by
+  obtain ⟨-, d, hd, n, hn, -⟩ := h.1 ⟨none, "counter"⟩ (by decide) (by decide) (by decide)
+  have he : (LInc.objDecls ⟨none, "counter"⟩).head? = some (0, incDecl) := rfl
+  rw [he, Option.mem_some_iff] at hd
+  subst hd
+  have hz : objSize LInc.target (LInc.comps 0) incDecl.type.ty = none := rfl
+  rw [hz] at hn; cases hn
 
 /-- `static _Alignas(a) char b;` -/
 def aligned (a : Nat) : GlobalVar := { gv "b" .internal .tentative with type := charTy, align := a }
