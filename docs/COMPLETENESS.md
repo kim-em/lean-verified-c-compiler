@@ -421,9 +421,13 @@ The statements read the source as the link resolves it (`Main.srcAt`),
 in which such a common is a declaration, and the interface the driver
 passes is that of the units with no common overridden. Lifting the
 limit needs both the C-link gate and the interface to read the
-overridden set computed from the checked link. WinQuake, built as the tracker
-builds it, has none: no global definition in glibc 2.34's libc, libm or
-startup objects of any of its 608 common names.
+overridden set computed from the checked link. WinQuake has none, in the
+reference link checked (the tracker row's 66 sources with `chase-unit.c`
+and `glue.c`, GCC 11.5 `-O1 -std=gnu17 -fcommon`, GNU ld 2.41, `-lm`):
+none of its 608 common names has a global definition in glibc 2.34's
+`libc.so.6`, `libm.so.6` or `libc_nonshared.a`, in `libgcc.a`, or in the
+startup objects (glibc's `crt1`, `crti`, `crtn`; GCC's `crtbegin`,
+`crtend`).
 
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU

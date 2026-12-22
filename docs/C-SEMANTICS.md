@@ -11682,8 +11682,8 @@ rows of our names in forms the evidence does not admit (TLS, IFUNC,
 `STB_GNU_UNIQUE`, absolute, or in a merged, string, compressed or group
 section; `commonInputForm`), and a default common of ours that the link
 makes `GLOBAL HIDDEN` (`visibility`), and a foreign regular
-definition that wins one of our common names (`overrideProblems`; a
-losing weak one is not refused), among
+definition that wins one of our common names (`overrideProblems`,
+which does not refuse a losing weak one), among
 others; docs/TRUST.md, *Links with common symbols of ours*, lists them.
 <a id="c17-164"></a>*More defined than C17 (6.9p5, J.5.11): forbids*
 treating as undefined a program whose units each have a common

@@ -194,8 +194,11 @@ ck "8. gcc's large request removed from the witness side only: refused (commonCo
 rm -f l9a.a l9b.a l9t.a la.a
 ar rcs l9a.a s8.o
 lnk r9a start.o mainx.o a.o l9a.a
-ck "9. a member pulled by our pending common: refused as a foreign override of our common" 1 "a foreign regular definition overrides a common of ours" $(ev r9a --unit=$A)
-ck "9. the member pulled by our pending common is in the witness" 1 "l9a.a(s8.o)" $(ev r9a --unit=$A --print-witness)
+"$T" $(ev r9a --unit=$A --print-witness) > "$d/ck.out" 2>&1; r=$?
+if [ "$r" = 1 ] && grep -qE '^input [0-9]+ [^ ]*l9a\.a\(s8\.o\) ' "$d/ck.out" \
+   && grep -qF -- "a foreign regular definition overrides a common of ours" "$d/ck.out"; then
+  pass "9. a member pulled by our pending common: in the witness, and refused as a foreign override of our common"
+else fail "9. the member pulled by our pending common: exit $r: $(head -c 600 "$d/ck.out")"; fi
 asm m9 $'\t.text\n\t.globl h9\n\t.type h9, @function\nh9:\n\tret\n\t.size h9, 1\n\t.comm x,16,16'
 cc callh9 'void h9(void); extern int x; int main(void) { h9(); return x; }'
 ar rcs l9b.a m9.o

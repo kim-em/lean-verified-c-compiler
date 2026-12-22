@@ -2252,7 +2252,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "64b166e0b5527a19a5239883e3ef16c3b06268b1663b3be2ff6372f15c61959b",
+  "digest": "c0914b8fc9235a0f5ed66b56ca1b3f62e07fa5ccad639c6a85af662d1b65eedd",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2997,7 +2997,7 @@
   ]
  },
  "tests/link-image/commons.sh": {
-  "digest": "cf6ca9d65a31ebfb442317d714ea0fce15639a557af4f2ec0b28ca881f247c6c",
+  "digest": "0f2b72c3dc4a3c4021138cd503959302f337f90e39d857696cf38c1c4ea6ce7f",
   "none": [
    "# (tests/lean/CommonEvidenceTool.lean: the driver's input collection, its",
    "# A dynamic import of x without COPY: a foreign `.quad x` word in a PIE,",

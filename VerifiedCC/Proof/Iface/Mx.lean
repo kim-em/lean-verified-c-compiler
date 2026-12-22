@@ -10,7 +10,9 @@ import VerifiedCC.C.ObjDefs
 /-!
 # The interface against the selected units (`IfaceMx`)
 
-The lemmas below are the per-field facts of `Proof.Emit.IfaceMx`
+The lemmas below are per-field facts of `Proof.Emit.IfaceMx` (the
+resolved-source ones, `alignDiv` and `oneKind` among them, are in
+`MxAt.lean`)
 (of the allocated units and a C interface `Open.ifaceOf`, with the
 options' unit tags) for C units that lower, pass the middle passes
 (`middles`), are allocated and destructed (`prepare`) and emit. The

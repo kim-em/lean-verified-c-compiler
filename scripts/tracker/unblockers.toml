@@ -1097,6 +1097,12 @@ code = "slice.global"
 match = "thread-local"
 unblocker = "tls"
 
+# A common definition of a const type (Q7 4c-3): the intake's one refusal
+# specific to commons (docs/COMPLETENESS.md).
+[[rule]]
+code = "slice.const-common"
+unblocker = "common"
+
 [[rule]]
 code = "slice.global"
 unblocker = "attributes"
