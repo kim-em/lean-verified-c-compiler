@@ -25,32 +25,6 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 /-- `main`'s activation. -/
 abbrev mAct (u : Nat) : Act := Act.start u mainDecl mainBody
 
-/-! ### The output -/
-
-theorem length_moves : ∀ n s d v, (moves n s d v).length + 1 = 2 ^ n
-  | 0, _, _, _ => rfl
-  | n + 1, s, d, v => by
-    have h₁ := length_moves n s v d
-    have h₂ := length_moves n v d s
-    simp only [moves, List.length_append, List.length_singleton, Nat.pow_succ]
-    omega
-
-theorem run_length : run.length = 2 ^ 27 - 1 := by
-  have := length_moves 27 0 2 1
-  show (moves 27 0 2 1).length = _
-  omega
-
-theorem toList_out (r : List (Nat × Nat)) :
-    (toString r.length ++ " " ++ toString (r.foldl step 0) ++ "\n").toList =
-      (digits r.length ++ [' ']) ++ (digits (r.foldl step 0) ++ ['\n']) := by
-  simp [digits, String.toList_append]
-
-/-- The output's characters: the number of moves, a space, the checksum,
-a newline. -/
-theorem output_toList :
-    output.toList = (digits run.length ++ [' ']) ++ (digits (run.foldl step 0) ++ ['\n']) :=
-  toList_out run
-
 /-! ### Memories `main` calls in -/
 
 /-- The end of the block `b` as `pl` places it, if any. -/

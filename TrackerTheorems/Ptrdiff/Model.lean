@@ -2,25 +2,27 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Decimal
+import TrackerTheorems.Math.Decimal
 
 /-!
-# ptrdiff: the output the program is meant to write
+# ptrdiff: the model
 
 The specification of `ptrdiff.c` in Lean, with no reference to how the C
-code computes it: `table` is the static table, `firstIdx v` the index of
+code computes it and no C semantics (docs/design/TRACKER-THEOREMS.md,
+section 10.1): `table` is the static table, `firstIdx v` the index of
 `v`'s first occurrence in it (`none` for a value it does not hold),
 `reported v` the number the program passes to `print_long` for it (that
 index, or `-1`; from the distance `scan v` of `find`'s pointer,
 `reported_eq`), `longText` the decimal text `print_long` passes to
-`putchar` for a `long` (`Common.signedDecimal`), and `output` what
-`main` passes to `putchar`:
-for each `v` from 0 to 9, the digit `v`, a space, `reported v` and a
-newline. The proofs' full description is of this output (the C half
-shows the program attempts to write it, each call of `putchar` answered
-as its contract allows); the statements state one fact about it,
-its line 9, proved here by computation on the specification
-(`output_line9`).
+`putchar` for a `long` (`Common.signedDecimal`,
+`TrackerTheorems/Math/Decimal.lean`), and `output` what `main` passes to
+`putchar`: for each `v` from 0 to 9, the digit `v`, a space,
+`reported v` and a newline; `outputS` is the program's expected output,
+as a string, the form `Top.Facts` takes. The proofs' full description is
+of this output (the C half shows the program writes it, each call of
+`putchar` answered as its contract allows); the statements state one
+fact about it, its line 9, proved in `TrackerTheorems/Ptrdiff/Math.lean`
+by computation on the specification (`output_line9`).
 -/
 
 namespace TrackerTheorems.Ptrdiff
@@ -68,22 +70,11 @@ def line (v : Nat) : List Char := v.digitChar :: ' ' :: longText (reported v) ++
 `v = 0, …, 9`. -/
 def output : List Char := ((List.range 10).map line).flatten
 
-/-- The specification's output is the program's expected output
-(a copy of `scripts/tracker/classics/ptrdiff.expected`), by computation
-on the copied literal. The theorem does not read the file: the tracker's
-run comparison (`tests/tracker_test.py`) checks gcc's and clang's runs of
-the program against it. -/
-theorem output_eq : output = "0 -1\n1 1\n2 6\n3 0\n4 2\n5 4\n6 7\n7 -1\n8 11\n9 5\n".toList := by
-  decide +kernel
-
-/-- **Line 9 of `output`** is `9 5`: 9 first occurs at index 5. -/
-theorem output_line9 : Common.Piece '\n' 9 "9 5" output := by
-  unfold Common.Piece
-  decide +kernel
-
-/-- `output`'s characters are bytes. -/
-theorem output_bytes : Common.Bytes output := by
-  unfold Common.Bytes
-  decide +kernel
+/-- The program's expected output, as a string, the form `Top.Facts`
+takes: a copy of `scripts/tracker/classics/ptrdiff.expected`, against
+which the tracker's run comparison (`tests/tracker_test.py`) checks
+gcc's and clang's runs of the program. Its characters are `output`'s
+(`outputS_toList`, `TrackerTheorems/Ptrdiff/Math.lean`). -/
+def outputS : String := "0 -1\n1 1\n2 6\n3 0\n4 2\n5 4\n6 7\n7 -1\n8 11\n9 5\n"
 
 end TrackerTheorems.Ptrdiff
