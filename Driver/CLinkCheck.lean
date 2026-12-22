@@ -893,7 +893,9 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
 used declaration of an array of unknown length divides every declared
 size of the object, an object no unit defines has a size in each of its
 used declarations, and no used declaration of an array of unknown length
-of elements of positive size has a volatile part (issue #1207). -/
+of elements of positive size has a volatile part (`C.hasVolatile`: a
+volatile qualifier on the type or its array elements, not a structure's
+members; issue #1207). -/
 def incArrOKB (L : Linked) (s : Sym) : Bool :=
   (L.objDecls s).all (fun d => !declUsedB L d ||
     match incElemSize L.target (L.comps d.1) d.2.type.ty with

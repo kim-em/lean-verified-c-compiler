@@ -15,8 +15,8 @@ their scalar elements), the pointee types `Slice.QualType.elem?` admits
 (`Slice.checkConv`), conversions to pointers to arrays, and what stays outside (arrays of arrays of
 structures, pointers to arrays of unknown length or of structures,
 automatic initialisers of an array of arrays, `Slice.rowsOnPath`). The
-three type-level theorems (`object_multidim`, `ptr_to_array_types`,
-`decay_row`) are the named tests of mutations of
+four type-level theorems (`object_multidim`, `ptr_to_array_types`,
+`decay_row`, `decay_incomplete`) are the named tests of mutations of
 `scripts/mutation_check.py` (docs/design/MUTATIONS.md); the rest
 (`backcast_array`, `multidim_programs`, `multidim_outside`) are
 regressions. This module imports no proof, so that a
@@ -115,6 +115,16 @@ theorem decay_row : True := by
   run_tac expectEq (decayOk mat (ptrQ (arrQ intQ 2))) false
   run_tac expectEq (decayOk cube (ptrQ row3)) false
   run_tac expectEq (decayOk intQ (ptrQ intQ)) false
+  trivial
+
+/-- **The decay of an array of unknown length** (`Slice.checkConv`'s
+`QualType.incArrElem?` arm, C17 6.3.2.1p3, issue #1207): `int []`
+decays to `int *`, `int [][3]` to `int (*)[3]`, and not to `int *`. -/
+theorem decay_incomplete : True := by
+  run_tac expectEq (decayOk (.mk (.array intQ .incomplete) {} none) (ptrQ intQ)) true
+  run_tac expectEq (decayOk (.mk (.array row3 .incomplete) {} none) (ptrQ row3)) true
+  run_tac expectEq (decayOk (.mk (.array row3 .incomplete) {} none) (ptrQ intQ)) false
+  run_tac expectEq (decayOk (.mk (.array intQ .incomplete) {} none) (ptrQ row3)) false
   trivial
 
 /-- **Conversions to pointers to arrays**: the intake refuses none

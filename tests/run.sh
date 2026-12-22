@@ -4937,11 +4937,12 @@ done
 # C.Linked.WF.volSized's (DriverTests.link_check_multidim); the address of
 # the whole array is the intake's (extern-incomplete-array-addr.c, #1220).
 o="$out/extern-incomplete"; mkdir -p "$o"
-printf 'extern int a[];\nextern int m[][3];\nextern int t[];\nextern int b[];\nextern int u[];\nint get_t1(void);\nstatic int *p = a + 1;\nint main(void) {\n  if (a[9] != 10) return 1;\n  if (m[1][2] != 6) return 2;\n  if (m[0][0] != 7) return 3;\n  if (t[1] != 0) return 4;\n  t[1] = 42;\n  if (t[1] != 42) return 5;\n  if (b[1] != 9) return 6;\n  if (get_t1() != 42) return 7;\n  if (t[0] != 0) return 8;\n  if (&a[10] - a != 10) return 9;\n  if (&m[2] - m != 2) return 10;\n  if (*p != 2) return 11;\n  if (u[0] != 0) return 12;\n  return 0;\n}\n' > "$o/use.c"
+printf 'extern int a[];\nextern int m[][3];\nextern int t[];\nextern int b[];\nextern int u[];\nint get_t1(void);\nint get_u0(void);\nstatic int *p = a + 1;\nint main(void) {\n  if (a[9] != 10) return 1;\n  if (m[1][2] != 6) return 2;\n  if (m[0][0] != 7) return 3;\n  if (t[1] != 0) return 4;\n  t[1] = 42;\n  if (t[1] != 42) return 5;\n  if (b[1] != 9) return 6;\n  if (get_t1() != 42) return 7;\n  if (t[0] != 0) return 8;\n  if (&a[10] - a != 10) return 9;\n  if (&m[2] - m != 2) return 10;\n  if (*p != 2) return 11;\n  if (u[0] != 0) return 12;\n  if (get_u0() != 0) return 13;\n  return 0;\n}\n' > "$o/use.c"
 printf 'int a[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};\nint m[2][3] = {{7, 1, 2}, {3, 4, 6}};\nint t[2];\nint b[] = {5, 9};\nint u[];\nint get_t1(void) { return t[1]; }\n' > "$o/def.c"
-if gcc -w "$o/use.c" "$o/def.c" -o "$o/gcc-run" && "$o/gcc-run"; then
-  if "$cc" "$o/use.c" "$o/def.c" -o "$o/run" 2>"$o/run.err" && "$o/run"; then
-    pass "extern arrays of unknown size: reads and a store through 'a', 'm', 't' and 'b' reach the other unit's definitions (initialized, tentative with and without a bound, and initializer-sized; a static initializer 'a + 1'; the one-past pointers 'a + 10' and 'm + 2'; the store seen by the defining unit), as gcc's build"
+printf 'extern int u[1];\nint get_u0(void) { return u[0]; }\n' > "$o/u1.c"
+if gcc -w "$o/use.c" "$o/def.c" "$o/u1.c" -o "$o/gcc-run" && "$o/gcc-run"; then
+  if "$cc" -fvcc-require-image-check "$o/use.c" "$o/def.c" "$o/u1.c" -o "$o/run" 2>"$o/run.err" && "$o/run"; then
+    pass "extern arrays of unknown size: reads and a store through 'a', 'm', 't' and 'b' reach the other unit's definitions (initialized, tentative with and without a bound, and initializer-sized; a static initializer 'a + 1'; the one-past pointers 'a + 10' and 'm + 2'; the store seen by the defining unit; 'u' one element, as a third unit's 'u[1]' declares), as gcc's build, under -fvcc-require-image-check"
   else fail "extern arrays of unknown size: lean-cc's build: $? $(head -3 "$o/run.err")"; fi
 else fail "extern arrays of unknown size: gcc's build of use.c and def.c does not return 0"; fi
 printf 'extern int a[];\nint main(void) { return a[1]; }\n' > "$o/env.c"
