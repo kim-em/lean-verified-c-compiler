@@ -3615,11 +3615,15 @@ MUTATIONS += [
     dict(id="link-e6-readonly-object",
          what="link: an object our unit may modify may overlap the read-only data",
          file=LINK,
-         hunks=[("        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none\n"
-                 "        else some (LinkError.readOnlyObject l)\n      | none => none\n  let errs := multi ++ undef ++ notLabel ++ noArity",
-                 "        if True then none\n"
-                 "        else some (LinkError.readOnlyObject l)\n      | none => none\n  let errs := multi ++ undef ++ notLabel ++ noArity")],
+         hunks=[("        if ro.all fun r => a.toBitVec.toNat + n ≤ r.1 ∨ r.2 ≤ a.toBitVec.toNat then none\n",
+                 "        if True then none\n")],
          test=(LINKTESTS, "writable_in_rodata_rejected")),
+    dict(id="link-roobj-one-hull",
+         what="link: read-only objects checked against one .rodata hull over all loaded objects",
+         file=LINK,
+         hunks=[("        if ro.all fun r => a.toBitVec.toNat + n ≤ r.1 ∨ r.2 ≤ a.toBitVec.toNat then none\n",
+                 "        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none\n")],
+         test=(LINKTESTS, "two_object_writable_links")),
 ]
 
 
