@@ -13893,7 +13893,9 @@ justified*):
    (`Mem.viewCompletion`, `Mem.UnresolvedAt`). Where it fails at every
    completion of every shape, the handover is undefined, as at every
    placement it could have had (`Step.callPreCompUB`; for `main`'s
-   return, `CStep.mainRetCompUB` and `ExitPreSome`; for the exempt
+   return with a placement-free shape, `CStep.mainRetCompUB`,
+   `ExitShape` and `ExitPreSome`, one without a shape staying refused;
+   for the exempt
    calls of the third case below, `ExtPreOK` fails and `Step.callUB`
    applies). Where it holds at some completion, the handover is refused
    (`ExtPreSome`, a premise of `CallStep.placeRefused`; tests in

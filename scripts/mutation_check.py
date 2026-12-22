@@ -20551,6 +20551,13 @@ MUTATIONS += [
                  "    abis.length = vs.length ∧ (m₁.ExposeClosure vs m₂ ∨ True) ∧\n"
                  "    (E.contract sym).pre")],
          test=(C_TESTS_COMPLETION, "call_noshape_not_refused")),
+    dict(id="c2c-mainretcompub-shape",
+         what="CStep.mainRetCompUB: main's refused return is undefined where exit's precondition fails at "
+              "every completion, also without a placement-free shape (no ExitShape premise)",
+         file=C_CLOSED,
+         hunks=[("none .refused → ExitShape L v k a m₀ →",
+                 "none .refused → True →")],
+         test=(C_TESTS_COMPLETION, "main_noshape_not_wrong")),
     dict(id="c2b-argview-pad",
          what="Mem.argViewAt: a padding byte of an aggregate argument is resolved too (no ¬ PadAt condition)",
          file=C_ENV,

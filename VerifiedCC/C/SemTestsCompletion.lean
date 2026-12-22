@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsDeep
 import VerifiedCC.C.SemTestsR4
+import VerifiedCC.C.SemTestsRetMemRefused
 
 /-!
 # Tests: a contract's precondition where no resolution exists (#1132 (iii))
@@ -28,7 +29,12 @@ rejects its mutation (docs/design/MUTATIONS.md, *#1132 (iii)*):
   shape);
 * `extPreOK_of_resolved`: where a resolution exists, `ExtPreOK` asks
   only that the precondition hold at every resolution (its completion
-  clause applies only where none exists).
+  clause applies only where none exists);
+* `main_ret_comp_ub`: `main`'s return refused for want of a placement,
+  `exit`'s precondition failing at every completion: undefined
+  (`CStep.mainRetCompUB`); `main_noshape_refused`,
+  `main_noshape_not_wrong`: one refused without a placement-free shape
+  (`ExitShape`) stays refused.
 -/
 
 namespace VerifiedCC.C.SemTestsCompletion
@@ -282,6 +288,74 @@ def noExit : EnvSpec :=
 return, closed. -/
 theorem main_ret_comp_ub :
     CStep SemTests.L2 noExit (.run (.ret (.int 0) .stop SemTests.actA [] mSh) log) none (.run .wrong log) :=
-  .mainRetCompUB (ret_out_share_refused _ _) fun ⟨_, _, _, _, _, _, _, h⟩ => by simp [noExit] at h
+  .mainRetCompUB (ret_out_share_refused _ _)
+    (by
+      obtain ⟨m₃, hcl⟩ := mSh_fill_closure
+      exact ⟨fun _ => some 1, _, _, m₃, .val (.int rfl), by simpa [Cont.scopes, Mem.freeAll] using hcl⟩)
+    fun ⟨_, _, _, _, _, _, _, h⟩ => by simp [noExit] at h
+
+/-- `SemTestsRetMem`'s `s`, declared to return a `long double`, with its
+result object: the missing value of such a function has no ABI value
+(`ToAbiRet`). -/
+def sFL : FunctionDecl := { SemTestsRetMem.sF with type := .mk (.mk (.float .longDouble) {} none) [] false true }
+
+def aL : Act := Act.startIn 0 sFL SemTestsRetMem.sBody (some (.blk 1 0))
+
+/-- So a missing-value return from it has no placement-free shape. -/
+theorem aL_no_shape (k : Cont) (m : Mem) : ¬ ExitShape SemTestsRetMem.LS .void k aL m :=
+  fun ⟨_, _, _, _, hto, _⟩ => by
+    change ToAbiRet _ _ _ _ (.float .longDouble) _ _ _ at hto
+    cases hto with
+    | val h => cases h
+    | missing _ hw => cases hw
+    | missingFlt hf => cases hf
+
+open SemTestsRetMemRefused in
+/-- That return from `mH`, whose shared byte cannot be resolved, is
+refused (`Step.retOutMemMissingRefused`), and only refused. -/
+theorem retL_only_refused {E : EnvSpec} {log : List Event} {l : Option Event} {s' : State}
+    (h : Step SemTestsRetMem.LS E log (.ret .void .stop aL [] mH) l s') : l = none ∧ s' = .refused := by
+  cases h with
+  | retOut _ hd | retOutRefused _ hd | retOutUB _ hd | retOutShareUB _ hd => cases hd
+  | retNoreturnUB h => rcases h with h | ⟨h, -⟩ <;> exact absurd h (by decide)
+  | retOutMemMissingRefused => exact ⟨rfl, rfl⟩
+  | retOutMemMissing _ _ hc hrs =>
+    obtain rfl := likeR_expose_eq likeR_mH rfl hc
+    exact absurd ⟨_, hrs⟩ (huge_no_reveal likeR_mH)
+  | retOutMemMissingShareUB _ _ hne =>
+    exact absurd ⟨fun _ => none, _, by rw [Mem.withAddrs_none]; exact likeR_expose_done likeR_mH rfl _⟩ hne
+  | retOutMem _ _ hv => cases hv
+  | retOutMemShareUB _ _ hv => cases hv
+  | retOutMemRefused _ _ hv => cases hv
+  | retOutMemGone _ _ hv => exact absurd rfl hv
+
+open SemTestsRetMemRefused in
+/-- **A return from `main` refused without a placement-free shape stays
+refused** (#1132): the missing-value return of `aL` from `mH` is
+forwarded to `State.refused` (`CStep.step`: `ExitShape` fails), ... -/
+theorem main_noshape_refused (E : EnvSpec) :
+    CStep SemTestsRetMem.LS E (.run (.ret .void .stop aL [] mH) log) none (.run .refused log) := by
+  have h := CStep.step (log := log) (l := none)
+    (Step.retOutMemMissingRefused (f := fun _ => none) (fun _ _ _ _ _ h => by cases h) rfl
+      (by rw [Mem.withAddrs_none]; exact likeR_expose_done likeR_mH rfl _)
+      fun ⟨_, _, hc, hrs⟩ => by
+        obtain rfl := likeR_expose_eq likeR_mH rfl hc
+        exact huge_no_reveal likeR_mH ⟨_, hrs⟩ : Step SemTestsRetMem.LS E log (.ret .void .stop aL [] mH) none .refused)
+    (by simp) (fun _ _ _ _ _ _ h => by cases h) (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
+    (fun _ _ _ h => by cases h) (fun _ _ _ _ he _ hs => by cases he; exact absurd hs (aL_no_shape _ _))
+  simpa using h
+
+/-- **... and not undefined** (`CStep.mainRetCompUB` needs the shape). -/
+theorem main_noshape_not_wrong (E : EnvSpec) :
+    ¬ CStep SemTestsRetMem.LS E (.run (.ret .void .stop aL [] SemTestsRetMemRefused.mH) log) none (.run .wrong log) := by
+  intro h
+  generalize ht : CState.run .wrong log = t at h
+  cases h with
+  | step hs =>
+    injection ht with h1
+    subst h1
+    exact nomatch (retL_only_refused hs).2
+  | mainRetUB hs => exact nomatch (retL_only_refused hs).1
+  | mainRetCompUB _ hsh => exact aL_no_shape _ _ hsh
 
 end VerifiedCC.C.SemTestsCompletion

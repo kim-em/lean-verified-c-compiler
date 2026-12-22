@@ -1899,10 +1899,12 @@ assumes of the other code in the process:
     so the mask is dropped with the event and the closed trace keeps one mask per
     `retOut`. `mainRetUB`, where the precondition fails, steps silently
     to `.wrong`. Where the return is refused for want of a placement
-    (`Step.retOutRefused` and its `retOutMem` forms), `mainRetCompUB`
-    steps silently to `.wrong` if the precondition fails at every
-    completion of the view (`C.ExitPreSome` fails, #1132), and
-    `C.CStep.step` forwards the refusal only where it holds.
+    (`Step.retOutRefused` and its `retOutMem` forms) and the return has
+    a placement-free shape (`C.ExitShape`), `mainRetCompUB` steps
+    silently to `.wrong` if the precondition fails at every completion
+    of the view (`C.ExitPreSome` fails, #1132), and `C.CStep.step`
+    forwards the refusal only where it holds; a refused return without
+    a shape is forwarded as it is.
   - **One mask per `retOut`** (`RetAligned`,
     `VerifiedCC/Proof/CStep/RetAligned.lean`): in every state reachable
     from startup that has a memory, its `retMasks` has as many entries
