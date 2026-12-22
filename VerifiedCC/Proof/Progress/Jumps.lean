@@ -252,6 +252,7 @@ theorem keptPart_jk {a : Act} {keep : List BlockId} : ∀ {fs : List PathFrame} 
 
 /-- **A `goto`'s kept part** keeps the jump invariant, the rest of its
 path too. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem goto_jk (hU : UnitsAt fl L) {l : String} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
     {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
     (hs : SInvAt fl false L (.stmt (.goto l) k a stk m)) (hseek : seek (.label l) a.body.body = some (fs, t))
@@ -494,6 +495,7 @@ theorem seStmtListOk_jumps {brk lp : Bool} : ∀ {ss : List Stmt}, seStmtListOk 
 end
 
 /-- **Preservation** of the jump invariant. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s')
     (hs : SInvAt fl false L s) (hj : JInv s) : JInv s' := by
   cases s with
@@ -509,6 +511,7 @@ theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Opt
 
 /-- Every state reachable from one satisfying both invariants satisfies
 them. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem SJInvAt.star (hU : UnitsAt fl L) {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
     (hs : SInvAt fl false L s.1 ∧ JInv s.1) : SInvAt fl false L s'.1 ∧ JInv s'.1 := by
   induction h with
@@ -516,6 +519,7 @@ theorem SJInvAt.star (hU : UnitsAt fl L) {s s' : State × List Event} {tr : List
   | step h₁ _ ih => exact ih ⟨SInvAt.step hU h₁.1 hs.1, JInv.step hU h₁.1 hs.1 hs.2⟩
 
 /-- A startup memory satisfies both invariants. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem sjInv_init {m₀ : Mem} (h : InitMemUpTo L m₀) : SInvAt fl false L (.wait [] m₀) ∧ JInv (.wait [] m₀) :=
   ⟨sInv_init h, fun _ h => by cases h⟩
 

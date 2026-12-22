@@ -54,6 +54,7 @@ open VerifiedCC.Sem
 /-- **The statement simulation at the flag `fl`**: every step of the
 target from a state matched to a C statement is matched (`ReachAt fl`).
 A call instruction ready in C steps by `call_reach`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem stmtAt_reach {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : InvAt fl false ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -67,6 +68,7 @@ the target from a state matched by `MSAt` at `fl` (at a statement, an
 expression, a return or the environment) is matched (`ReachAt fl`). The expression's steps are `exprMatch_step_all` and,
 at a call instruction, `exprMatch_call` then `call_reach`; the returns'
 and the environment's are `ret_step` and `wait_step`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem msAt_reach {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E : C.EnvSpec} {log i t s₁ l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt fl false ps s₁) (h : Lc.Step us E log t l t') :

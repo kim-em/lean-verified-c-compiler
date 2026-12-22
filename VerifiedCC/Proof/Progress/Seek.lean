@@ -25,6 +25,7 @@ variable {L : Linked} {P : Program} {a : Act} {fl : Bool}
 
 /-- The frames of a path into a statement of the activation `a` with
 the names `B` in scope, and its target. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 def PathGoodAt (fl : Bool) (P : Program) (a : Act) : List String → List PathFrame → Stmt → Prop
   | B, [], t => GoodSAt fl false P a B t
   | B, .seq rest :: fs, t => (∀ s ∈ rest, GoodSAt fl false P a B s) ∧ PathGoodAt fl P a B fs t
@@ -50,6 +51,7 @@ theorem PathGoodAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) 
 
 mutual
 /-- The path to a jump's target inside a statement satisfying `GoodS`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem seek_good : ∀ {J : JumpTo} {B : List String} (s : Stmt) {fs : List PathFrame} {t : Stmt},
     GoodSAt fl false P a B s → seek J s = some (fs, t) → PathGoodAt fl P a B fs t
   | _, _, .label _ s, _, _, hg, h => by
@@ -105,6 +107,7 @@ theorem seek_good : ∀ {J : JumpTo} {B : List String} (s : Stmt) {fs : List Pat
   | _, _, .expr _, _, _, _, h | _, _, .init _ _, _, _, _, h | _, _, .goto _, _, _, _, h | _, _, .break, _, _, _, h
   | _, _, .continue, _, _, _, h | _, _, .ret _, _, _, _, h | _, _, .null, _, _, _, h => by simp [seek] at h
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem seekList_good : ∀ {J : JumpTo} {B : List String} (ss : List Stmt) {fs : List PathFrame} {t : Stmt},
     (∀ s ∈ ss, GoodSAt fl false P a B s) → seekList J ss = some (fs, t) → PathGoodAt fl P a B fs t
   | _, _, [], _, _, _, h => by simp [seekList] at h
@@ -118,6 +121,7 @@ theorem seekList_good : ∀ {J : JumpTo} {B : List String} (ss : List Stmt) {fs 
 end
 
 /-- The path a `switch` on `n` jumps along, in its body. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem selectCase_good {B : List String} {n : Int} {body t : Stmt} {fs : List PathFrame}
     (hg : GoodSAt fl false P a B body) (h : selectCase n body = some (fs, t)) : PathGoodAt fl P a B fs t := by
   unfold selectCase at h
@@ -149,6 +153,7 @@ theorem pathGood_sized {m : Mem} (hact : ActOK L a m) :
 
 /-- **Entering a good path**: the target runs in a good continuation,
 with the blocks entered among its scopes. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem enter_good {a : Act} {m : Mem} {fs : List PathFrame} {k : Cont} {a' : Act} {m' : Mem} {k' : Cont}
     (h : Enter L a m fs k a' m' k') :
     ∀ {B : List String} {t : Stmt} {stk : List Frame}, PathGoodAt fl P a B fs t → GoodKAt fl false P a B k →

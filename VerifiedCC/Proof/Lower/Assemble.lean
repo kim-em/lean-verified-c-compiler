@@ -53,6 +53,7 @@ theorem Reach.prepend {fl : Bool} {i : Nat} {s s₁ : C.State × List C.Event} {
   · exact .inr ⟨i', s', .inr ⟨by simpa using h.trans hp, hi⟩, hr⟩
 
 /-- **From what a target step reaches to the simulation's step.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem RelAt.reach {fl : Bool} (hS : SettingAt fl ps us) {i : Nat} {t : Lc.State} {log : List C.Event}
     {s : C.State × List C.Event} {l : Option C.Event} {t' : Lc.State} (h : RelAt EM ps us fl E i (t, log) s)
     (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl false ps s₁ → ReachAt fl EM ps us E i (s₁, log) l t') :

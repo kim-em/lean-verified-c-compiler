@@ -330,6 +330,7 @@ variable {P : Program} {a : Act} {B : List String}
 
 /-- The statements of a good statement expression at statement position
 are good, in the same scope, and of the forms it may have. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem GoodSAt.view {E₀ : Ast.Expr} {body : Array Stmt} (hg : GoodSAt fl false P a B (.expr E₀))
     (hv : Stmt.voidStmtExpr? (.expr E₀) = some body) :
     (∀ s ∈ body.toList, GoodSAt fl false P a B s) ∧ seStmtListOk body.toList = true := by

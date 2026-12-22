@@ -57,7 +57,8 @@ callee or the right operand of a structure assignment (`AggSrcT`). -/
 def SrcTAt (Y : Typed.Ctx) (fl : Bool) (vo : Bool) (e : Ast.Expr) : Prop :=
   Typed.expr Y e fl false vo = true ∨ Typed.lvalue Y e fl false vo = true ∨ Typed.callee Y e = true ∨ AggSrcT Y fl vo e
 
-/-- The typing facts without the flag. -/
+/-- The typing facts without the flag, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 abbrev SrcT (Y : Typed.Ctx) : Ast.Expr → Prop := SrcTAt Y false false
 
 theorem argList_kids {fl vo : Bool} {Y : Typed.Ctx} :
@@ -214,7 +215,8 @@ inductive TRAt (Y : Typed.Ctx) (fl : Bool) (vo : Bool) : C.RExpr → Prop
   | seqd {n ty fp r} : (∃ c l, SrcTAt Y fl vo (.mk n ty c l)) → TRAt Y fl vo r → TRAt Y fl vo (.seqd n ty fp r)
   | pend {st r} : (∀ e₀, r ≠ .src e₀) → TRAt Y fl vo r → TRAt Y fl vo (.pend st r)
 
-/-- The typing facts without the flag. -/
+/-- The typing facts without the flag, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 abbrev TR (Y : Typed.Ctx) : C.RExpr → Prop := TRAt Y false false
 
 /-! ### Catching up -/
@@ -580,6 +582,7 @@ theorem fconst_cu (hT : L.target = Target.x86_64_linux) {f : C.FFmt} {T : Target
 
 /-- An integer constant of an integer type, in range: its lowered constant
 has its value. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem intConst_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
     (hs' : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl false (.mk (.intConst v) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
@@ -601,6 +604,7 @@ theorem intConst_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.
   exact constVal_ofInt hf
 
 /-- `sizeof` of a type: an integer constant (`intConst_valR`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem sizeofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
     (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl false (.mk (.sizeofType t v e) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
@@ -615,6 +619,7 @@ theorem sizeofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Targe
     · simp [AggSrcT] at h))
 
 /-- `_Alignof` of a type: an integer constant (`intConst_valR`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem alignofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
     (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl false (.mk (.alignofType t v e) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
@@ -652,6 +657,7 @@ variable {X : ECtx} {Y : Typed.Ctx}
 
 mutual
 /-- A source operand whose lowering emits no code. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem LowRAt.catchUp (hA : AtomR X G L a) :
     ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code = [] → GE L a e → SrcTAt Y fl false e → CU L a G ρ (.src e) m r
   | _, _, _, _, _, _, .intConst hs, _, _, ht =>
@@ -791,6 +797,7 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
       | _ => simp_all
 
 /-- A source designator whose lowering emits no code. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem LowLAt.catchUp (hA : AtomR X G L a) :
     ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → code = [] → GE L a e → SrcTAt Y fl false e → CUL L a G ρ (.src e) m p
   | _, _, _, _, _, _, .local hs, _, hg, _ => by
@@ -830,12 +837,14 @@ end
 section
 variable {X : ECtx} {Y : Typed.Ctx} {m₀ : C.Mem}
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem kid1 {fl : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y fl false (.op n ty [k])) :
     NodeOK L.target (L.comps a.unit) n ty ∧ GR L a k ∧ TRAt Y fl false k :=
   ⟨(gr_op hg).1, (gr_op hg).2.2 k (by simp), (tr_op ht).2 k (by simp)⟩
 
 mutual
 /-- An operand whose remaining lowered code is empty: C catches up. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem MRAt.catchUp (hA : AtomR X G L a) :
     ∀ {fl k n code r n'}, MRAt X G ρ m₀ fl k n code r n' → code = [] → GR L a k → TRAt Y fl false k → CU L a G ρ k m r
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowRAt.catchUp hA h hc (gr_src hg) (tr_src ht)
@@ -907,6 +916,7 @@ theorem MRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .ptrAddTail _ _ _ hx _ _ _, hc, _, _ => by cases hx <;> simp at hc
 
 /-- A designator whose remaining lowered code is empty: C catches up. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem MLAt.catchUp (hA : AtomR X G L a) :
     ∀ {fl k n code p n'}, MLAt X G ρ m₀ fl k n code p n' → code = [] → GR L a k → TRAt Y fl false k → CUL L a G ρ k m p
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowLAt.catchUp hA h hc (gr_src hg) (tr_src ht)

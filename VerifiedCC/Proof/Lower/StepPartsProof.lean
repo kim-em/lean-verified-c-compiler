@@ -34,6 +34,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- **The step of a `for` has run**: the target starts the next
 iteration of its `loop` (`skipLoop`); C, after a successful catch-up,
 runs the `for` statement again (`forStepV`), or goes wrong. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem done_forStep {fi : ForInit} (hS : SettingAt fl ps us) {i S K a' stk' m' e cond st body k a stk m l t' P X n r n' n₀ body' n₁ K₁}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr e (.forStep cond st body fi) k a stk m))
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
@@ -52,6 +53,7 @@ theorem done_forStep {fi : ForInit} (hS : SettingAt fl ps us) {i S K a' stk' m' 
     · exact .inl hb
 
 /-- **The expression's lowered code has run.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem done_step (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m l t' P X n r n'}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr e c k a stk m)) (_hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')

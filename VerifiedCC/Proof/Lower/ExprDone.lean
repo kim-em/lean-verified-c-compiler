@@ -41,6 +41,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 lowered code has run: by `MRAt.catchUp`, or, for the postlude of a
 statement expression at statement position, by `sePost_cu` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem InvAt.cu {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n r n'}
     (hinv : InvAt fl false ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
@@ -60,6 +61,7 @@ with a call is neither in the prelude (`not_MR_sePre`) nor in the
 postlude (whose code is at most the setting of its value) of a
 statement expression at statement position: it has the invariants of
 an ordinary full expression. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem InvAt.gr_exprT {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ n r n' dst f sig args rest}
     (hinv : InvAt fl false ps (.expr e c k a stk m))
@@ -84,6 +86,7 @@ theorem InvAt.gr_exprT {fl : Bool} {ps : List Program} [Profiles ps] {e c k a st
 mid-evaluation: by `MRAt.decomp`, or, for the postlude of a statement
 expression at statement position, by `sePost_decomp` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem InvAt.decomp {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n code r n'}
     (hinv : InvAt fl false ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
@@ -173,6 +176,7 @@ theorem reach_condUBD {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c
 
 /-- **A ready condition**: `if` branches as C does; the test of `while`,
 `do` or `for` branches and C waits, decided (`DecRAt`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr (.val v fp) c k a stk m))
     (hns : NoStutter S K) (hr : Ready (a'.ctx us) a'.temps m v cv) (hc : CondRAt fl r n cc cv n₁) (hcond : IsCond c)
@@ -277,6 +281,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
 /-- **A decided loop condition**: when true, into the body's `block`
 (`while`, `for`) or the loop restarted (`do`, its body next); out of the loop by `exit 0`
 when false. C takes the loop's step on its value. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr (.val v fp) c k a stk m))
     (hns : NoStutter S K) (ht : C.truth m v = some t) (hd : DecRAt fl X c k t (cfg S K).1 (cfg S K).2)

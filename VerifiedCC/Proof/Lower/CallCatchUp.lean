@@ -97,6 +97,7 @@ theorem OwnAt.callHead {h n₀ c₀ r₀ n₀'} (ho : OwnAt X G ρ m fl h n₀ c
          obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi)
 
 /-- **C catches up on a code-less callee**, to its lowered value. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {fl : Bool} {kf n callee n₁}
     (h : MCalleeAt X G ρ m₀ fl kf n [] callee n₁) (hg : GR L a kf) (ht : TRAt Y fl false kf) :
     (∃ v fp, RStar L a kf m (.val v fp) m ∧ Cfg.calleeVal instrSem G ρ callee = some v) ∨ Wrongs L a kf m := by
@@ -129,6 +130,7 @@ theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {fl : Bool} {kf n 
 
 /-- **C catches up on code-less arguments**, left to right, to their
 lowered values; they then match as values. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem MArgsAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} :
     ∀ {fl ks n code vs n'}, MArgsAt X G ρ m₀ fl ks n code vs n' → code = [] → (∀ k ∈ ks, GR L a k) →
       (∀ k ∈ ks, TRAt Y fl false k) →

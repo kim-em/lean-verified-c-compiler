@@ -245,6 +245,7 @@ theorem noVolMem_vaInstall {m : C.Mem} (hp : NoVolMem m) (R O : C.BlockId) (lay 
 
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem objPos_step (hO : ObjsPos ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s) :
     ∀ m, memOf s' = some m → ObjPos m := by
@@ -367,6 +368,7 @@ activation's function and body with a linked definition, whose
 declaration allocation uses; `novol` gives the incoming memory; `sinv`
 excludes cases such as an atomic redex) (`noVolMem_red`,
 `noVolMem_envOps`, …); a variadic entry's two areas have none. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem noVolMem_step (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s) :
     ∀ m, memOf s' = some m → NoVolMem m := by
@@ -465,11 +467,13 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 /-- **The invariants along every C step.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl false ps s) : InvAt fl false ps s' :=
   InvAt.step hU h hinv (objPos_step hO h hinv) (noVolMem_step hV h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State × List C.Event} {tr}
     (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl false ps s.1) : InvAt fl false ps s'.1 := by

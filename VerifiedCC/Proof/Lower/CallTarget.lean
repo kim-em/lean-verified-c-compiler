@@ -227,6 +227,7 @@ end
 
 /-- A call C makes is checked against its callee's declaration in the
 unit (`Typed.calleeCompat`, `Slice.unprotoCallOk`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem call_callee {fl : Bool} {ps : List Ast.Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
     (hinv : InvAt fl false ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
     ∃ P, ps[a.unit]? = some P ∧ Typed.calleeCompat (actY P a) fty fn = true ∧

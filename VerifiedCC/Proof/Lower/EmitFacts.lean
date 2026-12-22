@@ -834,6 +834,7 @@ theorem zeroL_good {base : IR.Expr .ptr} {es : Nat} (hb : ESyms (SymGood E.P S) 
   exact ⟨⟨by simp [CGood, ESyms, constOf], trivial, trivial⟩, ⟨⟨hb, trivial⟩, trivial⟩,
     ⟨by simp [ISyms, ESyms, constOf], trivial⟩, ⟨by simp [ISyms, ESyms, constOf], trivial⟩⟩
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem strSt_good {s : SlotId} : ∀ {off bs n cs n'}, StrSt s off bs n cs n' → CodeGood E.P S cs := by
   intro off bs n cs n' h
   induction h with
@@ -843,6 +844,7 @@ theorem strSt_good {s : SlotId} : ∀ {off bs n cs n'}, StrSt s off bs n cs n' �
     exact (h2.1.append (CodeGood.instr (i := .init a (constOf w false (C.natOfBytes (bs.take (pieceLen bs.length)) : Nat)) 1)
       ⟨h2.2, by simp [ESyms, constOf]⟩ trivial)).append ih
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem strFill_good {s : SlotId} {o w count M n cs n'} (h : StrFill s o w count M n cs n') : CodeGood E.P S cs := by
   cases h with
   | none => exact CodeGood.nil
@@ -861,6 +863,7 @@ theorem stepListRefs_append : ∀ l₁ l₂ : List InitStep, C.stepListRefs (l�
   | .zero _ :: l, l₂ => stepListRefs_append l l₂
   | .string _ _ _ :: l, l₂ => stepListRefs_append l l₂
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem lowI_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} (hX : X.E = E)
     {s ty i n st n'} (h : LowIAt fl X s ty i n st n') (ht : Typed.initStep Y ty i fl = true)
     (hr : ∀ x ∈ (match i with | .store _ e => C.exprRefs e | _ => []), x ∈ S) :
@@ -877,6 +880,7 @@ theorem lowI_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} 
     exact CodeGood.seq (h2.1.append (zeroL_good h2.2 hZ))
   | string _ _ hst hf => exact CodeGood.seq ((strSt_good hst).append (strFill_good hf))
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem lowIs_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} (hX : X.E = E)
     {s ty} : ∀ {is n sts n'}, LowIsAt fl X s ty is n sts n' → (∀ i ∈ is, Typed.initStep Y ty i fl = true) →
       (∀ x ∈ C.stepListRefs is, x ∈ S) → CodeGood E.P S sts := by
@@ -903,6 +907,7 @@ theorem lowIs_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool}
     show x ∈ C.stepListRefs (zs ++ is)
     rw [stepListRefs_append]; exact List.mem_append_right _ hx
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem condS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} (hX : X.E = E)
     {c n sc cv n'} (h : CondSAt fl X c n sc cv n') (ht : Typed.expr Y c fl = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
     sc.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) ∧ ESyms (SymGood E.P S) cv.2.2 := by

@@ -42,6 +42,7 @@ scoped instance (ps : List Program) : Profiles ps := ⟨fun _ => C.Profile.base�
 example : condTy true oneD = true ∧ condTy false oneD = false := by decide
 
 /-- `while (1.0) ;` as a continuation: typed at `true`, not at `false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example : TypedKAt ctxPv voidTy true false (.loopWhile oneD .null .stop) :=
   ⟨by decide +kernel, by decide +kernel, by decide +kernel, trivial⟩
 
@@ -52,11 +53,13 @@ example : ¬ TypedK ctxPv voidTy (.loopWhile oneD .null .stop) := fun h => by
 /-- The condition and body of a typed `while (1.0) ;` are typed at the
 flag (`stmt_while`, which `TInvAt.cstep`'s `while` step uses), its
 condition floating. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example : TypedCAt ctxPv voidTy true false (.src oneD) (.whileCond oneD .null) :=
   stmt_while (fl := true) (by decide +kernel)
 
 /-- `return 1.0;` in a `double` function: what is done with the value is
 typed at `true`, and the `return` is refused at `false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example : TypedCAt ctxPv dblTy true false (.src oneD) .ret := by
   intro e₀ h; cases h; decide +kernel
 
@@ -70,6 +73,7 @@ theorem dblUnit_typedAt : ∀ P ∈ [dblUnit], TypedAt true P := by
 
 /-- Entering `double f(void) { return 1.0; }`: its unit has the typing
 facts at `true` only, and its body is typed at `true`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.body = jumpBody (.block #[] #[.ret (some oneD)])) :
     ActT [dblUnit] a fun Y ret => Typed.stmt Y ret (.block #[] #[.ret (some oneD)]) true = true ∧
       TypedKAt Y ret true false (.endBlock [] .stop) := by
@@ -95,6 +99,7 @@ def dblAct : C.Act :=
 
 /-- The full expression `-1.0`, unevaluated, of `dblAct`, discarded:
 typed at `true`, not at `false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem negOne_tinv (m : C.Mem) : TInvAt [dblUnit] true false (.expr (.src negOne) .discard .stop dblAct [] m) :=
   ⟨.inl ⟨dblUnit, rfl, .src (.inl (by decide)), trivial, trivial⟩, fun _ h => nomatch h⟩
 
@@ -112,6 +117,7 @@ example (m : C.Mem) : ¬ TInv [dblUnit] (.expr (.src negOne) .discard .stop dblA
 /-- Unfolding `-1.0` (`Red.unfold`) keeps the invariant at `true`
 (`TInvAt.rstep`): the floating operand `1.0`, still unevaluated, keeps
 its typing at the flag. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example {L : C.Linked} (m : C.Mem) :
     TInvAt [dblUnit] true false (.expr (.op (.unary .neg .double oneD) dblTy [.src oneD]) .discard .stop dblAct [] m) := by
   have hr : C.Red ⟨L, dblAct⟩ (.src negOne) m (.op (.unary .neg .double oneD) dblTy ([oneD].map .src)) m :=
@@ -124,6 +130,7 @@ example {L : C.Linked} (m : C.Mem) :
 /-- Every C step from the waiting state of `dblUnit`, a call in from the
 environment among them (`Step.callIn`), keeps the invariant at `true`
 (`TInvAt.cstep`), for a source state with `SInvAt true`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
     (hsi : Progress.SInvAt true false (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
     TInvAt [dblUnit] true false s' :=

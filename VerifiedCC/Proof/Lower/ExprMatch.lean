@@ -144,6 +144,7 @@ theorem start_mr {us : List Lc.Unit} {X : SCtx} {e : Ast.Expr} {c k m code B a'}
 /-- **Every way a statement starts a full expression matches**, at the
 flag `fl`. For `return e`, the typing invariant ties the lowered result
 to the function's lowered result type (`retR_start`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem exprMatch_start {ps : List Program} {us : List Lc.Unit} {P : Program} {X : SCtx} {e : Ast.Expr}
     {c k a stk m code B a'} (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hinv : TInvAt ps fl false (.expr (.src e) c k a stk m))

@@ -226,7 +226,8 @@ def GoodSAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (s
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
-/-- `GoodSAt` without the floats slice. -/
+/-- `GoodSAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 abbrev GoodS := GoodSAt false false
 
 /-- A full expression of a statement expression at statement position
@@ -240,7 +241,8 @@ def SEAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (e : 
 def GoodStepAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
   Typed.initStep (ctxOf P a) ty st fl false vo = true ∧ scStep B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
-/-- `GoodStepAt` without the floats slice. -/
+/-- `GoodStepAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 abbrev GoodStep := GoodStepAt false false
 
 /-- A slot of an initialisation whose values may be evaluated out of
@@ -278,7 +280,8 @@ def GoodKAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) : List String → Co
   | B, .initSlots b ty slots k => (∀ sl ∈ slots, GoodSlotAt fl vo P a B ty sl) ∧
       (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl vo P a B k
 
-/-- `GoodKAt` without the floats slice. -/
+/-- `GoodKAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 abbrev GoodK := GoodKAt false false
 
 /-- An expression context of the activation `a`, typed at the flag `fl`. -/
@@ -299,7 +302,8 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
       GoodStepAt fl vo P a B ty (.store path e) ∧
       ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty
 
-/-- `GoodCAt` without the floats slice. -/
+/-- `GoodCAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 abbrev GoodC := GoodCAt false false
 
 /-! ### Activations, frames and scopes -/
@@ -330,7 +334,8 @@ def SuspOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) (e : RExpr) (c : Exp
   ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 1 ∧ (c = .discard ∨ NotLv e) ∧
     GoodCAt fl vo L P a B c ∧ GoodKAt fl vo P a B k
 
-/-- `SuspOKAt` without the floats slice. -/
+/-- `SuspOKAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 abbrev SuspOK := SuspOKAt false false
 
 def FrameOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) : Frame → Prop
@@ -338,7 +343,8 @@ def FrameOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) : Frame → Prop
   | .pending _ _ _ _ e c k a => SuspOKAt fl vo L m e c k a
   | .asm .. => False
 
-/-- `FrameOKAt` without the floats slice. -/
+/-- `FrameOKAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 abbrev FrameOK := FrameOKAt false false
 
 /-- The blocks a suspended activation frees when it returns. -/
@@ -357,7 +363,8 @@ def ScopesOK (m : Mem) (bs : List BlockId) : Prop :=
 def MemOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) (cur : List BlockId) (stk : List Frame) : Prop :=
   MInv m ∧ ScopesOK m (cur ++ stkScopes stk) ∧ ∀ f ∈ stk, FrameOKAt fl vo L m f
 
-/-- `MemOKAt` without the floats slice. -/
+/-- `MemOKAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 abbrev MemOK := MemOKAt false false
 
 /-! ### The invariant -/
@@ -376,7 +383,8 @@ def SInvAt (fl : Bool) (vo : Bool) (L : Linked) : State → Prop
   | .wrong | .envWrong | .halted | .trapped => True
   | .emit _ s => SInvAt fl vo L s
 
-/-- `SInvAt` without the floats slice. -/
+/-- `SInvAt` without the floats slice, at `vol := false`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 abbrev SInv := SInvAt false false
 
 /-- The received types of a unit's definitions' parameters slice as the

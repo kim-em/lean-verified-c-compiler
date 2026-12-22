@@ -65,9 +65,11 @@ theorem ActOK.lt_next {a : Act} {m : Mem} (h : ActOK L a m) (hw : MInv m) :
   obtain ⟨_, blk, -, hb, -⟩ := h.bound x b hx
   exact hw.lt_next hb
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem SuspOKAt.sk {m m' : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} (h : SuspOKAt fl false L m e c k a)
     (hk : SizeKeep m m') : SuspOKAt fl false L m' e c k a := ⟨h.1.sk hk, h.2⟩
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem FrameOKAt.sk {m m' : Mem} {f : Frame} (h : FrameOKAt fl false L m f) (hk : SizeKeep m m') : FrameOKAt fl false L m' f := by
   cases f with
   | internal => exact SuspOKAt.sk h hk
@@ -78,12 +80,14 @@ theorem ScopesOK.keep {m m' : Mem} {bs : List BlockId} (h : ScopesOK m bs) (hk :
   ⟨h.1, fun b hb => keep_alive_unit hk (h.2 b hb)⟩
 
 /-- A memory change that keeps the invariant and the blocks. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem MemOKAt.pres {m m' : Mem} {cur : List BlockId} {stk : List Frame} (h : MemOKAt fl false L m cur stk) (hp : Pres m m') :
     MemOKAt fl false L m' cur stk ∧ Keep m m' := by
   obtain ⟨hw', hk⟩ := hp h.1
   exact ⟨⟨hw', h.2.1.keep hk, fun f hf => (h.2.2 f hf).sk (Keep.sizeKeep hk)⟩, hk⟩
 
 /-- Leaving scopes. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem MemOKAt.freeAll {m : Mem} {bs cur : List BlockId} {stk : List Frame} (h : MemOKAt fl false L m (bs ++ cur) stk) :
     MemOKAt fl false L (m.freeAll bs) cur stk ∧ SizeKeep m (m.freeAll bs) := by
   obtain ⟨hw, ⟨hnd, hal⟩, hfr⟩ := h
@@ -99,6 +103,7 @@ theorem MemOKAt.freeAll {m : Mem} {bs cur : List BlockId} {stk : List Frame} (h 
   exact ⟨blk, hrest b blk (fun h' => hdis b h' b hb rfl) h1, h2, h3⟩
 
 /-- Entering a block, or a function: new scopes of fresh blocks. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem MemOKAt.enter {m m' : Mem} {bs cur : List BlockId} {stk : List Frame} (h : MemOKAt fl false L m cur stk)
     (hw' : MInv m') (hk : Keep m m') (hnd : bs.Nodup) (hfresh : ∀ b ∈ bs, m.next ≤ b)
     (hlive : ∀ b ∈ bs, ∃ blk, m'.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .unit) :
@@ -125,6 +130,7 @@ theorem recordEv_scopes : ∀ (stk : List Frame) (ev : Event), stkScopes (record
   | .pending .. :: _, _ => rfl
   | .asm .. :: _, _ => rfl
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem recordEv_frames {m : Mem} : ∀ {stk : List Frame} (ev : Event), (∀ f ∈ stk, FrameOKAt fl false L m f) →
     ∀ f ∈ recordEv stk ev, FrameOKAt fl false L m f
   | [], _, h => h
@@ -141,6 +147,7 @@ theorem recordEv_frames {m : Mem} : ∀ {stk : List Frame} (ev : Event), (∀ f 
     · exact h (.asm info ins hist rs ds k a) (List.mem_cons_self ..)
     · exact h f (List.mem_cons_of_mem _ hf)
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem MemOKAt.recordEv {m : Mem} {cur : List BlockId} {stk : List Frame} (ev : Event) (h : MemOKAt fl false L m cur stk) :
     MemOKAt fl false L m cur (recordEv stk ev) :=
   ⟨h.1, by rw [recordEv_scopes]; exact h.2.1, recordEv_frames ev h.2.2⟩
@@ -148,6 +155,7 @@ theorem MemOKAt.recordEv {m : Mem} {cur : List BlockId} {stk : List Frame} (ev :
 theorem ActOK.recordRet {a : Act} {m : Mem} (h : ActOK L a m) : ActOK L a m.recordRet := by
   cases h; constructor <;> assumption
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem FrameOKAt.recordRet {m : Mem} {f : Frame} (h : FrameOKAt fl false L m f) : FrameOKAt fl false L m.recordRet f := by
   cases f with
   | internal => exact ⟨h.1.recordRet, h.2⟩
@@ -155,11 +163,13 @@ theorem FrameOKAt.recordRet {m : Mem} {f : Frame} (h : FrameOKAt fl false L m f)
   | asm => exact h.elim
 
 /-- Recording a return's mask (`Mem.recordRet`) keeps `MemOKAt`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem MemOKAt.recordRet {m : Mem} {cur : List BlockId} {stk : List Frame} (h : MemOKAt fl false L m cur stk) :
     MemOKAt fl false L m.recordRet cur stk :=
   ⟨h.1.recordRet, h.2.1, fun f hf => (h.2.2 f hf).recordRet⟩
 
 /-- Suspending the current full expression at a call. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem suspend {e fe e' : RExpr} {fps : Footprint} {c : ExprCont} {a : Act} {m : Mem} {P : Program}
     {B : List String} {k : Cont} (hp : Plug e fe (.hole fps) e') (hP : L.units[a.unit]? = some P)
     (hact : ActOK L a m) (he : GR L a e) (hh : e.holes = 0) (hl : c = .discard ∨ NotLv e) (hc : GoodCAt fl false L P a B c)
@@ -172,6 +182,7 @@ theorem suspend {e fe e' : RExpr} {fps : Footprint} {c : ExprCont} {a : Act} {m 
     · exact .inr (plug_notLv hp hl fun _ => trivial)
 
 /-- Resuming a suspended full expression with a value. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem resume {e e' : RExpr} {fp : Footprint} {v : Val} {fp' : Footprint} {c : ExprCont} {a : Act} {m : Mem}
     {k : Cont} (hp : PlugRet e (.hole fp) (.val v fp') e') (h : SuspOKAt fl false L m e c k a) :
     ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e' ∧ e'.holes = 0 ∧ (c = .discard ∨ NotLv e') ∧

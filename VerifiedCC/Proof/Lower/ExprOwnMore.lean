@@ -134,6 +134,7 @@ theorem head_of_ready' {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s 
       | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ hno
 
 /-- **`!e` at its operand's truth value.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_logNot {fl : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
     (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y fl false (.op (.logNot e) ty [k]))
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
@@ -186,6 +187,7 @@ theorem head_toBoolReady {fl cf fe : Bool} {rp} {e ty w fp n cv n₂} (hr : Read
     exact valR_set (TyOK.int (by by_cases h0 : z = 0 <;> simp [h0, Sty.IntFits, Bits.n]))
 
 /-- **A conversion to `_Bool` at its operand's truth value.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_toBool {fl cf fe : Bool} {rp} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
     (hg : GR L a (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y fl false (.op (.conv .toBool e cf fe rp) ty [k]))
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
@@ -223,6 +225,7 @@ include hA
 
 /-- **The copy of a `?:`'s chosen operand's value** into the node's
 temporary: C's `Red.valR`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_condValRight {fl : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
     (hg : GR L a (.seqd (.cond cnd x y) ty fp kb))
     (ht : TRAt Y fl false (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
@@ -245,6 +248,7 @@ theorem head_condValRight {fl : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n�
 
 /-- **The truth value of the second operand of `&&` or `||`**: C's
 `Red.logR`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem head_logRight {fl : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty fp kb))
     (ht : TRAt Y fl false (.seqd nd ty fp kb))
     (hnd : (∃ x y, nd = .logAnd x y) ∨ ∃ x y, nd = .logOr x y) (hn : n ≤ n₂)
@@ -426,6 +430,7 @@ def CombinedHead : C.RExpr → Prop
 /-- **Every head matched by `OwnAt` other than a combined redex and
 `__builtin_trap()` (`s ≠ .trap`) has `HeadOKAt`**, at either flag (a
 member designator's address is `OwnLAt`'s, `ownL_step`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hg : GR L a k)
     (ht : TRAt Y fl false k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
