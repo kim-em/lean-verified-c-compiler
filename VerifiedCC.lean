@@ -2,11 +2,14 @@ import VerifiedCCSpec
 import VerifiedCC.C.RetainedFacts
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsLoader
 import VerifiedCC.C.SemTestsEdition
 import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsFnPtr
+import VerifiedCC.C.SemTestsPtrIndet
+import VerifiedCC.C.SemTestsPtrRMWIndet
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsHostedTopAt
 import VerifiedCC.C.SemTestsEnvMem
@@ -87,6 +90,7 @@ import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.LinkWithFacts
 import VerifiedCC.Target.CommonEvidence
 import VerifiedCC.Target.LinkWithFast
+import VerifiedCC.Target.OpenFast
 import VerifiedCC.Target.LinkWithFastTests
 import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.AccessBytes
@@ -206,6 +210,7 @@ import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
 import VerifiedCC.IR.Lc.SemTestsEnvMem
 import VerifiedCC.IR.Lc.SemTestsHandoff
+import VerifiedCC.IR.Lc.SemTestsExpose
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
 import VerifiedCC.Frontend.TypedFacts
@@ -216,6 +221,9 @@ import VerifiedCC.Frontend.PunFacts
 import VerifiedCC.Frontend.MemberReprFacts
 import VerifiedCC.Frontend.UnionAdmitFacts
 import VerifiedCC.Frontend.UnionAdmitB2
+import VerifiedCC.Frontend.UnionAdmitB1
+import VerifiedCC.Frontend.UnionAdmitB1Touch
+import VerifiedCC.Frontend.UnionAdmitB1Once
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.IntKinds
@@ -583,6 +591,7 @@ import VerifiedCC.C.SemTestsCommon
 import VerifiedCC.C.SemTestsCommonRewrite
 import VerifiedCC.C.SemTestsCommonAgree
 import VerifiedCC.C.ObjDefs
+import VerifiedCC.C.SymsFast
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.C.SemTestsLinkImages
 import VerifiedCC.C.VisErase
@@ -592,6 +601,7 @@ import VerifiedCC.Proof.Emit.LayoutVolTests
 import VerifiedCC.Proof.Emit.QuietInTests
 import VerifiedCC.Proof.Emit.QuietVolDepsTests
 import VerifiedCC.Proof.Lower.VolWholeTests
+import VerifiedCC.Proof.Lower.VolProgressTests
 import VerifiedCC.Proof.Lower.Admit
 import VerifiedCC.Proof.Lower.PathTyped
 import VerifiedCC.Proof.Lower.PathTypedState
