@@ -280,7 +280,7 @@ theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ 
       rcases hpb with ⟨o', _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho
       refine ⟨tb, htb, (hm.sharedIff _ tb htb).2 ?_⟩
       rcases hown' with ⟨s, hs, hu⟩ | ho
-      · exact .sym hs hu
+      · exact .sym hs hu (Linked.loaderDataOf_nil rfl _)
       · exact .env htb ho
 
 end

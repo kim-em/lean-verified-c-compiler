@@ -219,14 +219,14 @@ theorem PInc.red_val (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qual
   cases hred
   case ptrIncDec =>
     have hacc := ‹accessOf X.L.target (Expr.mk _ t _ _).ty = some _›
-    have hload := ‹m.Load _ _ _ _ _ _ _›
+    have hload := ‹m.LoadV _ _ _ _ _ _ _›
     have hpa := ‹Mem.PtrAdd _ _ _ _›
     have hst := ‹Mem.Store _ _ _ _ _ _ _ _›
     simp only [Ast.Expr.ty] at hacc
     rw [ha] at hacc; cases hacc
     obtain ⟨b'', hb'', hkk⟩ := hl.var_done (by simp [RExpr.done])
     rw [hb] at hb''; cases hb''; cases hkk
-    obtain ⟨rfl, rfl, rfl, hx⟩ := load_ptrCellAt_inv h.cell hload
+    obtain ⟨rfl, rfl, rfl, hx⟩ := loadV_ptrCellAt_inv h.cell hload
     cases hx
     have hq := ptrAdd_blk_inv (show Mem.PtrAdd _ (.blk bq oq _) _ _ from hpa)
     subst hq
@@ -251,7 +251,7 @@ theorem PInc.red_exists (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Q
   rw [hb] at hb'; cases hb'
   have hpa := ptrAdd_of_addPtr (m₁ := m₁) rfl hadd
   exact ⟨_, _, .ptrIncDec (by simpa [Ast.Expr.ty] using htv) (by simpa [Ast.Expr.ty] using ha)
-    (load_ptrCellAt hc) hpa (by rw [commitAdd_blk]; exact store_ptrCell hs _)
+    (loadV_ptrCellAt hc) hpa (by rw [commitAdd_blk]; exact store_ptrCell hs _)
     (not_writeClash_reads reads_nil _)⟩
 
 /-- **The node is not undefined.** -/
@@ -267,8 +267,24 @@ theorem PInc.not_redUB (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qu
       (slotAt_revealMore hrm h.slot) ?_)
     rw [addPtr_congr (shapeOf_revealMore hrm bq)]; exact h.add
   | picked hrm hrc hpk =>
-    obtain ⟨t', p, s', al', hrt, ha', hres⟩ := hrc
-    simp [readTarget] at hrt
+    obtain ⟨t', p, c', al', hrt, ha', -, hsz, hres⟩ := hrc
+    rcases hl.var_cases with rfl | ⟨b'', hb'', rfl⟩
+    · simp [readTarget] at hrt
+    rw [hb] at hb''; cases hb''
+    simp only [readTarget, Option.some.injEq, Prod.mk.injEq] at hrt
+    obtain ⟨rfl, rfl⟩ := hrt
+    simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at ha'
+    obtain ⟨rfl, rfl⟩ := ha'
+    obtain ⟨hbe, rfl⟩ := resolve_blk_inv (by simpa [Mem.norm] using hres)
+    subst hbe
+    have hc := hcell
+    rw [← ptrCellAt_revealMore hrm] at hc
+    obtain ⟨blk, hblk, -, hw⟩ := ptrCellAt_some hc
+    cases hpk with
+    | mk hb₀ _ _ hex =>
+      obtain ⟨i, hi, hu⟩ := hex
+      rw [hblk] at hb₀; cases hb₀
+      exact wholePtr_getBytes_ne_undef hw (i := i) (by simp only [Chunk.size] at hsz; omega) (by simpa using hu)
   | volObj hacc htv' hen hva hres hb₁ hvt hs =>
     rcases hl.var_cases with rfl | ⟨b', hb', rfl⟩
     · simp [accessed] at hacc

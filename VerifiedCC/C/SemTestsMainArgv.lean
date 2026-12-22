@@ -332,7 +332,7 @@ theorem startup_mem : InitMem (LAV) m₀ := by
   · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> simp
   · intro b blk h
     rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h
-    subst h; simp only [true_iff]; exact .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl
+    subst h; simp only [true_iff]; exact .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _)
   · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> rfl
 

@@ -60,14 +60,14 @@ inductive MidHAt : Bool → C.RExpr → Nat → Cfg.Temps → C.Mem → List St 
         (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
   | ptrCompound {fl lv i sz sub ty p f₁ y f₂ n₀ a al n₂ b off m₁ x xr n₃ cs ρ mC mL} :
       lv.ty.quals.volatile = false → C.accessOf Target.x86_64_linux lv.ty = some (.ptr, al) →
-      C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off lv, C.touchKind .ptr lv⟩ f₂ → m.Load .ptr al p b off m₁ x →
+      C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off lv, C.touchKind .ptr lv⟩ f₂ → m.LoadV .ptr al p b off m₁ x →
       a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₂ a → n₀ ≤ n₂ →
       PtrStage G ρ₀ n₂ a al sz x m₁ (if sub then -y else y) cs ρ mC → MemEq mC mL →
       (∃ pre, cs = pre ++ [.instr (.store a xr al)]) → ReadsBelow n₃ xr → n₀ ≤ n₃ →
       MidHAt fl (ptrCompRedex lv i sz sub ty p f₁ y f₂) n₀ ρ mL cs (some ⟨.ptr, xr⟩) n₃
   | ptrIncDec {fl pre inc lv sz ty p fp n₀ a al n₁ b off m₁ x cs ρ mC mL} :
       lv.ty.quals.volatile = false → C.accessOf Target.x86_64_linux lv.ty = some (.ptr, al) →
-      m.Load .ptr al p b off m₁ x → a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₁ a → n₀ ≤ n₁ →
+      m.LoadV .ptr al p b off m₁ x → a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₁ a → n₀ ≤ n₁ →
       PtrStage G ρ₀ n₁ a al sz x m₁ (if inc then 1 else -1) cs ρ mC → MemEq mC mL →
       (∃ pre', cs = pre' ++ [.instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)]) →
       MidHAt fl (ptrIncRedex pre inc lv sz ty p fp) n₀ ρ mL cs

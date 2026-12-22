@@ -21,7 +21,12 @@ struct cell {
   union value v;
 };
 
-#define N 64
+/* bench/run.py's bench-sized build sets CELLS_N (docs/BENCHMARKS.md,
+   *Classics*); without it, this is the tracker's program. */
+#ifndef CELLS_N
+#define CELLS_N 64
+#endif
+#define N CELLS_N
 static struct cell pool[N];
 
 static long sum_chain(struct cell *c) {

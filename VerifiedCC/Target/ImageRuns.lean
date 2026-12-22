@@ -11,7 +11,9 @@ two objects all the pieces of one come before all those of the other
 B@0x2000]` has no run error in list order. A link whose pieces are all of
 one object meets it (`imageErrors_of_const`), as today's one-image
 construction does (`Link.link` of components of object `0`; `Link.link`
-itself accepts components of other objects).
+itself accepts components of other objects). Such a link has one range
+per section kind it has pieces of, none for the others (`hulls_of_const`), so its read-only-object check is the
+one-hull check (`Proof.Emit.readOnlyObjects_of_const`).
 -/
 
 namespace VerifiedCC.Target.ImageRuns
@@ -214,5 +216,70 @@ theorem pairwise_ranked : ∀ l : List Link.Piece, Runs l →
       have hqi : q.image = p.image :=
         hr.2 (q :: s) r t (by rw [hst]; rfl) he.symm q List.mem_cons_self
       exact Nat.le_trans (hpq.2 hqi.symm) (hqr.2 (by rw [hqi, he]))
+
+section OneObject
+
+open VerifiedCC.Target.Link
+
+/-- With one loaded object `n`, its pieces of a kind are all of them. -/
+theorem ofKindIn_of_const {L : Linked} {n : Nat} (h : ∀ p ∈ L.pieces, p.image = n) (k : SecKind) :
+    L.ofKindIn n k = L.ofKind k := by
+  unfold Linked.ofKindIn Linked.ofKind
+  apply List.filter_congr
+  intro p hp
+  simp [h p hp]
+
+/-- With one loaded object `n` and a piece, the loaded objects are `[n]`. -/
+theorem images_of_const {L : Linked} {n : Nat} (h : ∀ p ∈ L.pieces, p.image = n) (hne : L.pieces ≠ []) :
+    L.images = [n] := by
+  unfold Linked.images
+  obtain ⟨p, ps, hps⟩ := List.exists_cons_of_ne_nil hne
+  rw [hps] at h
+  rw [hps, List.map_cons, List.eraseDups_cons, h p List.mem_cons_self]
+  have : (ps.map (·.image)).filter (fun b => !b == n) = [] := by
+    rw [List.filter_eq_nil_iff]
+    intro a ha
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp ha
+    simp [h q (List.mem_cons_of_mem _ hq)]
+  rw [this]
+  rfl
+
+/-- **One loaded object, one range per kind**: the hull of all the
+pieces of the kind (`Linked.hull`), or none without pieces of it. -/
+theorem hulls_of_const {L : Linked} {n : Nat} (h : ∀ p ∈ L.pieces, p.image = n) (k : SecKind) :
+    L.hulls k = if L.ofKind k = [] then [] else [L.hull k] := by
+  unfold Linked.hulls
+  by_cases hk : L.ofKind k = []
+  · simp only [hk, ↓reduceIte]
+    rw [List.filterMap_eq_nil_iff]
+    intro i hi
+    have : i = n := by
+      unfold Linked.images at hi
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp (List.mem_eraseDups.mp hi)
+      exact h q hq
+    subst this
+    unfold Linked.hullIn
+    rw [ofKindIn_of_const h, hk]
+  · have hne : L.pieces ≠ [] := fun hp => hk (by unfold Linked.ofKind; rw [hp]; rfl)
+    simp only [hk, ↓reduceIte]
+    rw [images_of_const h hne, List.filterMap_cons, List.filterMap_nil]
+    unfold Linked.hullIn Linked.hull
+    rw [ofKindIn_of_const h]
+    cases hc : L.ofKind k with
+    | nil => exact absurd hc hk
+    | cons p ps => rfl
+
+/-- The read-only-object check against one hull over all the `.rodata`
+pieces, as `Link.link` made it before B(iv)a. -/
+def readOnlyObjectsOneHull (L : Linked) (cs : List Component) : List LinkError :=
+  if L.ofKind .rodata = [] then [] else
+    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
+      match L.addr l with
+      | some a =>
+        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
+        else some (LinkError.readOnlyObject l)
+      | none => none
+
+end OneObject
 
 end VerifiedCC.Target.ImageRuns

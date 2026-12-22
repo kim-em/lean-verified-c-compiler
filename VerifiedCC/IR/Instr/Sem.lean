@@ -78,18 +78,32 @@ def fnChunk : Chunk → Chunk
 /-- The read of a `load` (`Instr.load`) at chunk `c`, the chunk of its IR
 type: a read that may pick (`Mem.LoadV`, which may pick an indeterminate
 (currently `.undef`) byte, `Mem.LoadChar`, `Mem.LoadV.wide`) for `char`, `Mem.Load` for
-`plain`, and for `fnPtr` a `Mem.Load` at `fnChunk c`: at the IR type
-`ptr` (`Chunk.ptr`) that is C's chunk of a pointer to a function type
-(`Chunk.fnPtr`, as `C.chunkOf` gives it), so its bytes are read as C
-reads them: a whole pointer's bytes as that pointer
-(`Mem.Decode.fnWhole`); other bytes that spell an integer once their
-fragments are revealed as the function exposed at that address if there
-is one, else the bare address (`Mem.Decode.fnInts`); and bytes that
-still spell none as `.mixed` (`Mem.Decode.fnIndet`). -/
+`plain`, and for `fnPtr` at the IR type `ptr` (`Chunk.ptr`) a
+`Mem.LoadV` at `Chunk.fnPtr`, C's chunk of a pointer to a function type
+(as `C.chunkOf` gives it), so its bytes are read as C reads them: an
+indeterminate byte of an object that is not `register`-like picked
+(`Mem.LoadV.wide`, since #839), then a whole pointer's bytes as that
+pointer (`Mem.Decode.fnWhole`); other bytes that spell an integer once
+their fragments are revealed as the function exposed at that address if
+there is one, else the bare address (`Mem.Decode.fnInts`); and bytes
+that still spell none as `.mixed` (`Mem.Decode.fnIndet`). The split is
+by the effective chunk `fnChunk c`: `Mem.LoadV` at `Chunk.fnPtr` (for `c`
+either pointer chunk), `Mem.Load` at any other (no lowered `load` makes
+one). A pick writes an integer byte, so its completed bytes are no whole
+pointer's and decode by `fnInts`, never `fnWhole`. -/
 def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
   | .char => Mem.LoadV
   | .plain => Mem.Load
-  | .fnPtr => fun m c => Mem.Load m (fnChunk c)
+  | .fnPtr => fun m c => match fnChunk c with
+    | .fnPtr => Mem.LoadV m .fnPtr
+    | c => Mem.Load m c
+
+/-- A marked read (`LoadKind.fnPtr`) is a `Mem.LoadV` at `Chunk.fnPtr` or
+a `Mem.Load` at its chunk. -/
+theorem LoadAt.fnPtr_cases {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+    (h : LoadAt .fnPtr m c al p b off m' v) : Mem.LoadV m .fnPtr al p b off m' v ∨ Mem.Load m c al p b off m' v := by
+  revert h
+  cases c <;> intro h <;> first | exact .inl h | exact .inr h
 
 /-- No bit of the `n` bytes at offset `off` of block `b` of `m` is
 volatile (`Block.VolBits`, of all eight bits of each byte: its declared
