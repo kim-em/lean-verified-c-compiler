@@ -6,6 +6,7 @@ import VerifiedCCSpec.Correctness
 import VerifiedCC.Compile.LinkPipelineTests
 import Main.LinkOk
 import Driver.CLinkCheck
+import VerifiedCC.Proof.Emit.LinkCommonsTests
 
 /-!
 # Totality's link conjunct: its premises (PR #234's first review)
@@ -782,5 +783,26 @@ theorem preempted_premises : True := by
       expectEq (decide (ForeignFor units env [] "__vcc_env_ret")) true
       expectEq (decide (ForeignFor units (helperComp false 0x402000 :: env.drop 1) [] "__vcc_env_ret")) false
   trivial
+
+
+/-! ### The common storage of a split allocation (`common_storage_of`) -/
+
+open VerifiedCC.Target.LinkTests VerifiedCC.Target.LinkTests.Commons in
+/-- **Our 4-byte common `x` beside a foreign 16-byte one**
+(`LinkCommonsTests.cs`, a split allocation): `x`'s address is a base
+aligned to 16 (the storage's) and 4 (our request's). Our extent is
+exactly 4 bytes, our request's size, and the link has the nonforeign
+`.bss` piece of those 4 bytes at the base. -/
+theorem split_common_storage {L : Link.Linked}
+    (h : Link.linkWith [("x", 0x405000)] Proof.Emit.LinkCommonsTests.cs envRetL = .ok L) :
+    ∃ b, Open.addrNat L "x" = some b ∧ b % 16 = 0 ∧ b % 4 = 0 ∧
+      4 ≤ Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x" ∧ Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x" ≤ 16 ∧
+      (∃ c' ∈ Proof.Emit.LinkCommonsTests.cs, c'.foreign = false ∧ ∃ d' ∈ c'.defs, ∃ a', d'.name = "x" ∧
+        d'.form = .common a' ∧ d'.size = Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x") ∧
+      Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x" = 4 ∧ LinkOk.opiece "x" 4 b ∈ L.pieces := by
+  have hs := Proof.Emit.LinkCommonsTests.storage h
+  obtain ⟨b, ha, h16, h4, hle, hos, hw, hp⟩ := LinkOk.common_storage_of h (i := 0) (c := ourC [comm "x" 4 4] ["x"])
+    rfl rfl (d := comm "x" 4 4) (by simp [ourC]) rfl hs.1
+  exact ⟨b, ha, h16, h4, hle, hos, hw, hs.2.1, hs.2.1 ▸ hp⟩
 
 end VerifiedCC.Tests.LinkConjunct
