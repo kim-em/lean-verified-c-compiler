@@ -21,7 +21,9 @@ the asm library). This file
   (`VerifiedAsm/Program/Check.lean`): standard sections only, `.loc`
   rows only in `.text`, each naming a file of the table at a line the
   checker accepts and followed at once by an instruction, file names
-  the checker accepts, no common symbols, thread-local symbols or
+  the checker accepts, common symbols only global objects of an
+  alignment the checker accepts (a label of the name is ruled out by the
+  label and symbol tables), no thread-local symbols or
   relocation modifiers, and CFI
   directives only in `.text`, of the absolute forms emission writes with
   operands in range (`CfiOk`), nested in each section (`cfiNest`: every
@@ -184,7 +186,8 @@ def SymbolOk (p : Program x86_64) (s : Symbol) : Prop :=
     (s.visibility = .default ∨ (s.visibility = .hidden ∧ s.binding = .global)) ∧ s.type ≠ .tlsObject ∧
     match s.definition with
     | none => s.binding ≠ .local
-    | some (.common ..) => False
+    | some (.common size align) =>
+      s.binding = .global ∧ s.type = .object ∧ size < 2 ^ 64 ∧ ∃ k, align = 2 ^ k ∧ k ≤ VerifiedAsm.maxLog2Align
     | some (.atLabel size k) =>
       (∃ sec, (s.name, sec) ∈ labelsOf p ∧ (s.type = .function → sec = .text)) ∧
         k ≤ VerifiedAsm.maxLog2Align ∧ AlignedAt p s.name k ∧
@@ -213,6 +216,19 @@ structure CheckOk (p : Program x86_64) : Prop where
       ∃ s ∈ p.symbols, s.name = l ∧ ∃ size k, s.definition = some (.atLabel size k))
   symbolsNodup : (p.symbols.map (·.name)).Nodup
   symbols : ∀ s ∈ p.symbols, SymbolOk p s
+
+/-- Two members of a list with an injective-on-it map of distinct values
+are equal when their images are. -/
+theorem eq_of_nodup_map' {α β : Type} {f : α → β} : ∀ {l : List α}, (l.map f).Nodup →
+    ∀ {a b : α}, a ∈ l → b ∈ l → f a = f b → a = b
+  | [], _, _, _, ha, _, _ => by cases ha
+  | x :: t, h, a, b, ha, hb, he => by
+    rw [List.map_cons, List.nodup_cons] at h
+    rcases List.mem_cons.mp ha with rfl | ha' <;> rcases List.mem_cons.mp hb with rfl | hb'
+    · rfl
+    · exact absurd (he ▸ List.mem_map_of_mem hb') h.1
+    · exact absurd (he.symm ▸ List.mem_map_of_mem ha') h.1
+    · exact eq_of_nodup_map' h.2 ha' hb' he
 
 /-- **The specification requested of the asm library**, on emission's
 fragment: `CheckOk` programs have no structural errors. -/
@@ -320,9 +336,10 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
 programs pass the checker, emission succeeds whenever its program is
 `CheckOk`. -/
 theorem Emit.total_of_spec (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment}
-    (h : CheckOk (emitUnit o m al).asm) (hc : unitChecks m (emitUnit o m al).sections = true) :
+    (h : CheckOk (emitUnit o m al).asm) (hc : unitChecks m (emitUnit o m al).sections = true)
+    (hl : commLabelFree o m (emitUnit o m al).sections = true) :
     ∃ obj, emit o m al = .ok obj := by
-  rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc, emitUnit_defNames o m al h.symbolsNodup⟩
+  rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc, hl, emitUnit_defNames o m al h.symbolsNodup⟩
 
 /-! ## Parts of the specification, against the checker's code -/
 
@@ -829,7 +846,7 @@ theorem emitUnit_mem_sections {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assi
     ∃ k es, s.name = secName k ∧
       (k = .text ∧ s.items = textItems o m alloc ∨
        k ≠ .text ∧ s.items = (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem ∧
-        es = ((m.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
+        es = ((m.globals.filterMap fun g => (stored g).map fun items => (g, items, globalKind g items)).filter
           (·.2.2 == k)).flatMap fun (g, items, _) => emitGlobal o m g items (k == .bss)) := by
   simp only [emitUnit, List.mem_map, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false] at hs
   obtain ⟨_, ⟨⟨k, es⟩, ⟨hk, -⟩, rfl⟩, rfl⟩ := hs
@@ -859,7 +876,7 @@ theorem mem_names_undef {A : List Symbol} {R : List String} {v : String → Veri
 /-- A name a defined object's initialiser refers to is a symbol of the
 emitted program. -/
 theorem emitUnit_ref_symbol {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
-    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ m.globals) (hi : g.init = some items)
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ m.globals) (hi : stored g = some items)
     {s : String} {off : Int} (hs : LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList) :
     refLabel o m s ∈ (emitUnit o m alloc).asm.symbols.map (·.name) := by
   simp only [emitUnit]
@@ -1256,15 +1273,16 @@ theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
     · exact trivial
     simp only [List.mem_map, List.mem_flatMap, List.mem_filter, List.mem_filterMap] at hit
     obtain ⟨e, ⟨⟨g, items, kd⟩, ⟨⟨g', hg', hgi⟩, -⟩, he⟩, rfl⟩ := hit
-    cases hi : g'.init with
+    cases hi : stored g' with
     | none => rw [hi] at hgi; cases hgi
     | some its =>
       rw [hi] at hgi
       simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hgi
       obtain ⟨rfl, rfl, rfl⟩ := hgi
-      obtain ⟨ha, hsz, hlen⟩ := hn.align g' hg' _ hi
+      have hi' := (stored_some hi).1
+      obtain ⟨ha, hsz, hlen⟩ := hn.align g' hg' _ hi'
       exact emitGlobal_itemOk ha hsz hlen
-        (fun s off hd => ⟨emitUnit_ref_symbol hg' hi hd, hn.dataRefs g' hg' _ hi s off hd⟩) e he
+        (fun s off hd => ⟨emitUnit_ref_symbol hg' hi hd, hn.dataRefs g' hg' _ hi' s off hd⟩) e he
 
 /-- The emitted program's CFI directives are nested (`cfiNest`). -/
 theorem emitUnit_cfiNested (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
@@ -1336,8 +1354,9 @@ lowering, which gives a direct call `sigOf?` of its type, compatible with
 the callee's declaration in its unit by `Typed.calleeCompat`, and the
 encoder's success on every emitted instruction). -/
 theorem Emit.total (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (_hok : Mx.Unit.Ok m)
-    (hn : NamesOk o m) (hr : EmitResidual o m al) (hc : unitChecks m (emitUnit o m al).sections = true) :
+    (hn : NamesOk o m) (hr : EmitResidual o m al) (hc : unitChecks m (emitUnit o m al).sections = true)
+    (hl : commLabelFree o m (emitUnit o m al).sections = true) :
     ∃ obj, emit o m al = .ok obj :=
-  Emit.total_of_spec hspec (checkOk_emitUnit hn hr) hc
+  Emit.total_of_spec hspec (checkOk_emitUnit hn hr) hc hl
 
 end VerifiedCC.Proof.Emit

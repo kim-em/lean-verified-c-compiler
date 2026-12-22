@@ -100,7 +100,9 @@ theorem emit_tag {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj 
   split at h
   · split at h
     · split at h
-      · cases h; rfl
+      · split at h
+        · cases h; rfl
+        · cases h
       · cases h
     · cases h
   · cases h
@@ -111,16 +113,20 @@ theorem emit_defs_strong {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignmen
   rw [(emit_ok_eq h).2.2.1]
   intro d hd
   simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter] at hd
-  rcases hd with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
+  rcases hd with (⟨_, _, rfl⟩ | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩ <;> rfl
 
-/-- An emitted unit's definitions are regular: it requests no common
-storage. -/
+/-- An emitted unit's definitions are regular when it has no common
+global (`isComm`): it requests no common storage. -/
 theorem emit_defs_regular {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
-    (h : emit o u alloc = .ok obj) : ∀ d ∈ obj.defs, d.form = .regular := by
+    (h : emit o u alloc = .ok obj) (hnc : ∀ g ∈ u.globals, isComm g = false) :
+    ∀ d ∈ obj.defs, d.form = .regular := by
   rw [(emit_ok_eq h).2.2.1]
   intro d hd
   simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter] at hd
-  rcases hd with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
+  rcases hd with (⟨_, _, rfl⟩ | ⟨_, _, rfl⟩) | ⟨g, ⟨hg, hc⟩, rfl⟩
+  · rfl
+  · rfl
+  · rw [hnc g hg] at hc; cases hc
 
 /-! ## A function's code in its object -/
 
@@ -276,10 +282,11 @@ abbrev compsOf (objs : List Obj) (bases : List (List Nat)) (foreign : List Link.
 
 /-- **The emitted units' components are strong** (`OursStrong`): every
 nonforeign component of a link of emitted objects with foreign ones has
-strong regular definitions. -/
+strong regular definitions, when no unit has a common global. -/
 theorem oursStrong_compsOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
-    (hl : os.length = ms.length) (hf : ∀ c ∈ foreign, c.foreign = true) : OursStrong (compsOf objs bases foreign) := by
+    (hl : os.length = ms.length) (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hnc : ∀ m ∈ ms, ∀ g ∈ m.globals, isComm g = false) : OursStrong (compsOf objs bases foreign) := by
   intro c hc hcf d hd
   rcases List.mem_append.mp hc with hc | hc
   · obtain ⟨⟨o, b⟩, hob, rfl⟩ := List.mem_map.mp hc
@@ -288,7 +295,7 @@ theorem oursStrong_compsOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj
     obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u ms[u] (List.getElem?_eq_getElem hum)
     rw [List.getElem?_eq_getElem hu, Option.some.injEq] at ho'
     rw [ho'] at hd
-    exact ⟨emit_defs_strong heo d hd, emit_defs_regular heo d hd⟩
+    exact ⟨emit_defs_strong heo d hd, emit_defs_regular heo (hnc _ (List.getElem_mem hum)) d hd⟩
   · rw [hf c hc] at hcf; cases hcf
 
 theorem comps_get {objs : List Obj} {bases : List (List Nat)} {foreign : List Link.Component}

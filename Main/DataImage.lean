@@ -281,7 +281,7 @@ theorem addr_items_sym {cs : List Target.Link.Component} {L : Target.Link.Linked
     {i : Nat} {c : Target.Link.Component} (hc : cs[i]? = some c)
     {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
-    {g : Lc.Global} {items : Array DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
+    {g : Lc.Global} {items : Array DataItem} (hg : g ∈ u.globals) (hi : stored g = some items)
     (hnb : globalKind g items ≠ .bss) :
     ∀ s off, DataItem.addr s off ∈ items.toList → (Proof.Emit.symNat L (refLabel o u s)).isSome := by
   intro s off hm
@@ -504,7 +504,7 @@ theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P
   · obtain ⟨y, hy, hgy⟩ := mem_of_global hU' hg (by simp only [kept, status_ne hst, Bool.true_or])
     obtain ⟨hn, -, -, hi⟩ := global_ok hgy
     obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.1 (hi.2 hst)
-    exact .inr ⟨y, globals_ms_mem hy, items, hitems, by rw [hn, hgs, hr _ hgl]⟩
+    exact .inr ⟨y, globals_ms_mem hy, items, (stored_of_lower hU hy).trans hitems, by rw [hn, hgs, hr _ hgl]⟩
   · obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (unit_funcs hU') f hf b hb
     refine .inl ⟨prepareFunc (Select.selFunc opt (postFunc o U fn)), ?_, ?_⟩
     · rw [(unit_select_middleAt o U).2.2]; exact List.mem_map_of_mem hfn
@@ -770,9 +770,10 @@ theorem dataImagePiece : DataImagePiece := by
     obtain ⟨bc, hbc, hc⟩ := Proof.Emit.comps_get (foreign := foreign) hblen hobj'
     have hlen' : obj.sections.length ≤ bc.length := by have := hbs u obj bc hobj' hbc; omega
     obtain ⟨A, hA, hnbss, hbss⟩ := Proof.Emit.Emit.data_of hlink hld.link.init
-      (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) hyi
+      (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) ((stored_of_lower hPU hy).trans hyi)
     have hsa : (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some A := by
-      rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu (globals_ms_mem hy) hyi, hyn, symOfRef_refOf', hsym]
+      rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu (globals_ms_mem hy) ((stored_of_lower hPU hy).trans hyi), hyn,
+        symOfRef_refOf', hsym]
     rw [ha] at hsa; cases hsa
     -- The startup bytes are the items' abstract bytes.
     obtain ⟨cl, hcl, hbsf⟩ : ∃ cl, ((g.init.map (·.flat)).getD #[.zeros y.size]).toList.mapM
@@ -801,7 +802,7 @@ theorem dataImagePiece : DataImagePiece := by
           · simp
       have h0 : bs[i] = .int 0 := zeros_bytes _ hz hcl _ (by rw [← hbsf]; exact List.getElem_mem hil)
       exact ⟨0, hbss hk i (Nat.lt_of_lt_of_le hi' (Nat.le_max_right _ _)), by rw [hci, h0]; rfl⟩
-    · have hsome := addr_items_sym hlink hld.link.init hc heo rfl hlen' (globals_ms_mem hy) hyi hk
+    · have hsome := addr_items_sym hlink hld.link.init hc heo rfl hlen' (globals_ms_mem hy) ((stored_of_lower hPU hy).trans hyi) hk
       have haddr : ∀ sy off b', DataItem.addr sy off ∈ ((g.init.map (·.flat)).getD #[.zeros y.size]).toList →
           (srcOf .x86_64_linux units).resolve u sy = some b' → 0 ≤ off ∧
           ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) b' = some a ∧

@@ -1428,7 +1428,11 @@ true`, and C lets the program modify every bit its type does not make
 `const` (`C.Block.WritableAt`), so placing a definition with such a bit
 in `.rodata` would make the machine fault where C is defined. A `const`
 definition whose type the check does not accept (one with an enumerated
-type, or nested deeper than `constCoverFuel`) is placed in `.data`. -/
+type, or nested deeper than `constCoverFuel`) is placed in `.data`.
+A common definition (`GlobalVar.isCommonDef`) is marked `common`, and
+emission requests it as `.comm` (docs/design/COMMONS.md, section 2); its
+read-only flag is the type's, as for any definition, though the storage
+the link gives it may be writable. -/
 def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
   -- No object with a volatile part yet (milestone 4, volatile part (c)):
   -- the intake refuses one (`Slice.checkObjTy`), and the open process's
@@ -1438,7 +1442,7 @@ def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileE
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])
   let readOnly := C.constObj g.type && ((g.readOnly && constCovered T cs g.type) || g.status == .declaration)
-  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init }
+  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init, common := g.isCommonDef }
 
 /-- The read-only global of a string literal (C11 6.4.5p6: an array of
 static storage duration; p7: modifying it is undefined): of the literal's

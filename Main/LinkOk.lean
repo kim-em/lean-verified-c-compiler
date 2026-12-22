@@ -285,7 +285,8 @@ structure OursOk (units : List (Opts × LeanCFrontend.Ast.Program)) (ours : List
   funcs : ∀ n, (∃ c ∈ ours, ∃ d ∈ c.defs, d.func = true ∧ d.name = n) ↔ n ∈ definedFuns units
   /-- One component per unit. -/
   len : ours.length = units.length
-  /-- Every definition is regular (the compiler emits no common). -/
+  /-- Every definition is regular (the compiler emits a common only for a
+  common global, `X64.isComm`, and the intake refuses common objects). -/
   regular : ∀ c ∈ ours, ∀ d ∈ c.defs, d.form = .regular
   /-- Name by name, each component contributes what its unit does
   (`sourceContributions`). -/

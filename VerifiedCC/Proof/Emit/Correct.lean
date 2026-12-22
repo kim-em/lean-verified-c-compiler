@@ -1016,6 +1016,10 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   alignDiv : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome →
     0 < y.align ∧ y.align ∣ y'.align
+  /-- No unit has a common global (`isComm`): the intake refuses a
+  common object (`Proof.Iface.ms_noComm`), so every object a unit defines
+  is stored in its object. -/
+  noComm : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals → isComm y = false
   /-- No symbol is an object of one unit and a function of another
   (`C.Linked.WF.oneKind`). -/
   oneKind : ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ms[u]? = some un → ms[u']? = some un' →

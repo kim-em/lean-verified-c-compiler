@@ -233,6 +233,65 @@ def volVisOf (n : String) : Option VerifiedAsm.Visibility :=
 /-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
 exception: `Open.Step.trap`). -/
 theorem term_trap_ud2 (c : SCtx) (n : Nat) : c.term n .trap = ([i64 (w := .W64) .ud2], []) := rfl
+/-! ### Common symbols (`.comm`; docs/design/COMMONS.md, section 2)
+
+A common global (`Lc.Global.common`, of external linkage) is emitted as a
+common symbol: `.comm name, size, align`, with no label or storage in
+the object's sections, and a model definition of form `common align`
+(`SymDef.FormModels`). An internal one stays an ordinary definition of
+its unit. A function and a stored object beside it are unchanged. -/
+
+def unitC : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [
+    { name := { name := "cx" }, size := 12, align := 4, readOnly := false, init := some #[.zeros 12], common := true },
+    -- A `const` common: read-only in the unit (`Lc.Global.readOnly`), still `.comm`.
+    { name := { name := "ck" }, size := 4, align := 4, readOnly := true, init := some #[.zeros 4], common := true },
+    -- An internal global marked common is an ordinary definition (`isComm`).
+    { name := { name := "cs", internal := true }, size := 8, align := 8, readOnly := false, init := some #[.zeros 8],
+      common := true },
+    { name := { name := "d" }, size := 4, align := 4, readOnly := false, init := some #[.int 4 7] }]
+  decls := []
+  funcs := [add3]
+
+def emittedC := emitUnit opts1 unitC spillAll
+
+#guard emittedC.asm.check.isEmpty
+#guard (emit opts1 unitC spillAll).toOption.isSome
+#guard commLabelFree opts1 unitC emittedC.sections
+-- The `.comm` directives, of the size and alignment the global gives.
+#guard ((emittedC.asm.print).splitOn "\n").contains "\t.comm cx, 12, 4"
+#guard ((emittedC.asm.print).splitOn "\n").contains "\t.comm ck, 4, 4"
+#guard !((emittedC.asm.print).splitOn "\n").any (·.startsWith "\t.comm u1.cs")
+-- The common symbols are global objects with no label in any section.
+#guard emittedC.asm.symbols.any fun s => s.name == "cx" && s.definition == some (.common 12 4) &&
+  s.binding == .global && s.type == .object
+#guard emittedC.sections.all fun s => s.dirs.all fun d => d.directive != .label "cx" && d.directive != .label "ck"
+-- The internal one and the stored one are labelled in their sections.
+#guard emittedC.sections.any fun s => s.dirs.any fun d => d.directive == .label "u1.cs"
+#guard emittedC.sections.any fun s => s.dirs.any fun d => d.directive == .label "d"
+-- The model's definitions: common requests of the global's alignment
+-- and size, a regular one for the stored object.
+#guard emittedC.defs.contains { name := "cx", func := false, size := 12, form := .common 4 }
+#guard emittedC.defs.contains { name := "ck", func := false, size := 4, form := .common 4 }
+#guard emittedC.defs.contains { name := "d", func := false, size := 4 }
+#guard !emittedC.defs.any (·.name == "u1.cs")
+-- Contributions (`Link.SymDef.contribution`): the commons are requests.
+#guard (emittedC.defs.map Target.Link.SymDef.contribution).contains
+  { name := "cx", func := false, form := .common 12 4 }
+-- Only the stored objects count towards the data sections' alignment
+-- (`secAlign`): `.bss` holds `cs` (8), `.data` holds `d` (4).
+#guard secAlign unitC .bss = 8
+#guard secAlign unitC .data = 4
+-- The const common stays read-only in the unit's writability metadata;
+-- the writable common is listed (`Emitted.writable`).
+#guard emittedC.writable.contains ("cx", 12)
+#guard !emittedC.writable.any (·.1 == "ck")
+-- A unit that labels a common symbol is refused by `commLabelFree`: a
+-- function named as the common.
+#guard !commLabelFree opts1 { unitC with funcs := [{ add3 with name := { name := "cx" } }] }
+  (emitUnit opts1 { unitC with funcs := [{ add3 with name := { name := "cx" } }] } spillAll).sections
+
 end VerifiedCC.Proof.Emit.Tests
 
 namespace VerifiedCC.Proof.Emit.Tests

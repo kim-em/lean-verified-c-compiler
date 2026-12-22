@@ -63,7 +63,7 @@ theorem labelRun_piece {L : Link.Linked} (hwf : L.wfErrors = []) {l : Kraken.Lab
 
 /-- A defined global's label is among its unit's. -/
 theorem global_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u al = .ok obj) {g : Lc.Global}
-    (hg : g ∈ u.globals) {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
+    (hg : g ∈ u.globals) {items : Array LeanCFrontend.Ast.DataItem} (hi : stored g = some items) :
     symLabel o g.name ∈ obj.labels := by
   obtain ⟨s, hs, -, -, pre, post, pad, hd, -⟩ := section_of_global o u al hg hi
   unfold Obj.labels
@@ -144,7 +144,7 @@ theorem dirLabels_globals (o : Opts) (u : Mx.Unit) (bss : Bool) :
 objects' of that kind. -/
 theorem data_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) {s : ObjSection}
     (hs : s ∈ (emitUnit o u alloc).sections) (hk : s.kind ≠ .text) :
-    (((u.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
+    (((u.globals.filterMap fun g => (stored g).map fun items => (g, items, globalKind g items)).filter
       (·.2.2 == s.kind)).map fun x => symLabel o x.1.name).Sublist (dirLabels s.dirs) := by
   simp only [emitUnit, List.mem_map, List.mem_filter] at hs
   obtain ⟨⟨k, lw⟩, ⟨⟨k', es⟩, ⟨hk', -⟩, hkl⟩, rfl⟩ := hs
@@ -157,7 +157,7 @@ theorem data_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) {s
         (EItem.lower (0 + dirSize (.label (startLabel o k))) xs).2 := fun _ _ => rfl
   rw [hcons]
   simp only [List.mem_cons, Prod.mk.injEq, List.mem_nil_iff, or_false] at hk'
-  have hes : es = ((u.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
+  have hes : es = ((u.globals.filterMap fun g => (stored g).map fun items => (g, items, globalKind g items)).filter
       (·.2.2 == k')).flatMap fun x => emitGlobal o u x.1 x.2.1 (k' == .bss) := by
     rcases hk' with ⟨rfl, -⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · exact absurd rfl hk
@@ -176,7 +176,7 @@ theorem globalLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : LinkOut (compsOf objs bases foreign) L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y y' : Lc.Global} (hy : y ∈ un.globals) (hy' : y' ∈ un.globals)
-    {items items' : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) (hi' : y'.init = some items')
+    {items items' : Array LeanCFrontend.Ast.DataItem} (hi : stored y = some items) (hi' : stored y' = some items')
     (heq : symLabel (optsOf os u) y.name = symLabel (optsOf os u) y'.name) : y = y' := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
   obtain ⟨s, hs, hk, -, pre, post, pad, hd, -⟩ := section_of_global (optsOf os u) un al hy hi
@@ -199,9 +199,9 @@ theorem globalLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {
     (wf_labels_nodup hwf).sublist (sublist_flatMap_of_mem (f := Link.Piece.labels) hmem)
   have hkt : o.sections[j].kind ≠ .text := by rw [hk]; exact globalKind_ne_text y items
   have hsub := data_labels (optsOf os u) un al hsE hkt
-  have hm : ∀ {z : Lc.Global} {its : Array LeanCFrontend.Ast.DataItem}, z ∈ un.globals → z.init = some its →
+  have hm : ∀ {z : Lc.Global} {its : Array LeanCFrontend.Ast.DataItem}, z ∈ un.globals → stored z = some its →
       globalKind z its = o.sections[j].kind →
-      (z, its, globalKind z its) ∈ (un.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
+      (z, its, globalKind z its) ∈ (un.globals.filterMap fun g => (stored g).map fun items => (g, items, globalKind g items)).filter
         (·.2.2 == o.sections[j].kind) := by
     intro z its hz hzi hzk
     exact List.mem_filter.mpr ⟨List.mem_filterMap.mpr ⟨z, hz, by simp [hzi]⟩, by simp [hzk]⟩
@@ -211,7 +211,7 @@ theorem globalLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {
 /-- `r` is defined by the unit: one of its functions or of its objects
 with an initialiser. -/
 def DefIn (un : Mx.Unit) (r : SymRef) : Prop :=
-  (∃ fn ∈ un.funcs, fn.name = r) ∨ ∃ y ∈ un.globals, ∃ items, y.init = some items ∧ y.name = r
+  (∃ fn ∈ un.funcs, fn.name = r) ∨ ∃ y ∈ un.globals, ∃ items, stored y = some items ∧ y.name = r
 
 theorem defIn_label_mem {o : Opts} {un : Mx.Unit} {obj : Obj} (h : emit o un al = .ok obj) {r : SymRef}
     (hr : DefIn un r) : symLabel o r ∈ obj.labels := by
@@ -269,7 +269,7 @@ foreign function the units declare (`F.extNames`), of size `1`. -/
 def SymClass (os : List Opts) (ms : List Mx.Unit) (L : Link.Linked) (F : Open.Iface) (s : C.Sym) (n a : Nat) :
     Prop :=
   (∃ (u : Nat) (un : Mx.Unit) (y : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) (p : Link.Piece),
-      ms[u]? = some un ∧ y ∈ un.globals ∧ y.init = some items ∧ s = Cfg.symOfRef u y.name ∧ n = y.size ∧
+      ms[u]? = some un ∧ y ∈ un.globals ∧ stored y = some items ∧ s = Cfg.symOfRef u y.name ∧ n = y.size ∧
       LabelRunIn L (symLabel (optsOf os u) y.name) n p ∧ p.foreign = false ∧ p.kind ≠ .text ∧
       symNat L (symLabel (optsOf os u) y.name) = some a) ∨
   (∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (p : Link.Piece),
@@ -318,7 +318,7 @@ theorem ourObj_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok obj
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : LinkOut (compsOf objs bases foreign) L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y : Lc.Global} (hy : y ∈ un.globals)
-    {items : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) {s : C.Sym} (hs : s = Cfg.symOfRef u y.name) :
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : stored y = some items) {s : C.Sym} (hs : s = Cfg.symOfRef u y.name) :
     ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass os ms L F s y.size a := by
   obtain ⟨p, a, hrun, hpf, hpk, ha, -⟩ := global_runIn he hl hb hbs hL hwf hu hy hi
   refine ⟨a, ?_, .inl ⟨u, un, y, items, p, hu, hy, hi, hs, rfl, hrun, hpf, hpk, ha⟩⟩
@@ -352,8 +352,9 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
   have hwf := hld.link.wf
   obtain ⟨u, un, hu, hcase⟩ := mx_symsOf_mem h
   rcases hcase with ⟨y, hy, rfl, rfl⟩ | ⟨d, hd, rfl, rfl⟩ | ⟨fn, hfn, rfl, rfl⟩
-  · cases hi : y.init with
-    | some items => exact ourObj_class he hl hb hbs hL hwf hu hy hi rfl
+  · have hst : stored y = y.init := stored_of_not_comm (hI.noComm u un y hu hy)
+    cases hi : y.init with
+    | some items => exact ourObj_class he hl hb hbs hL hwf hu hy (hst.trans hi) rfl
     | none =>
       cases hint : y.name.internal with
       | true =>
@@ -361,7 +362,8 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
         obtain ⟨items', hi'⟩ := Option.isSome_iff_exists.mp hi'
         have hsz := hI.sameSize u u un un y y' hu hu hy hy' (by rw [hn'])
         rw [hsz]
-        exact ourObj_class he hl hb hbs hL hwf hu hy' hi' (by rw [hn'])
+        exact ourObj_class he hl hb hbs hL hwf hu hy' ((stored_of_not_comm (hI.noComm u un y' hu hy')).trans hi')
+          (by rw [hn'])
       | false =>
         by_cases hex : ∃ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ms[u']? = some un' ∧ y' ∈ un'.globals ∧ y'.name = y.name ∧ y'.init.isSome
         · obtain ⟨u', un', y', hu', hy', hn', hi'⟩ := hex
@@ -369,7 +371,8 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
           have hsym : Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name := by
             simp [Cfg.symOfRef, hn', hint]
           rw [hI.sameSize u u' un un' y y' hu hu' hy hy' hsym]
-          exact ourObj_class he hl hb hbs hL hwf hu' hy' hi' hsym
+          exact ourObj_class he hl hb hbs hL hwf hu' hy'
+            ((stored_of_not_comm (hI.noComm u' un' y' hu' hy')).trans hi') hsym
         · have hm := hI.objDecl u un y hu hy hi hint (fun u' un' y' hu' hy' hn' => by
             cases h' : y'.init with
             | none => rfl
