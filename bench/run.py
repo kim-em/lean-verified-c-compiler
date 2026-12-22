@@ -140,6 +140,12 @@ LUA = {
 # ("repo"), so nothing is fetched or verified for them; their sources are
 # fingerprinted in REPO_INPUTS instead.
 CLASSICS = "scripts/tracker/classics"
+# Classics timed as they are (no size parameter): those whose run at
+# gcc -O1 takes over 1 ms on the tracker's host, more than twice a
+# process's start-up (hello's 0.43 ms). The tracker's other compiling
+# classics run for about that start-up alone, so a ratio of theirs would
+# time the loader, not the code (docs/BENCHMARKS.md, *Classics*).
+CLASSIC_WORKLOADS = ["collatz", "isqrt", "gcdkr", "listsort", "bytes"]
 
 # The library workloads' drivers (bench/libs/, ours) and the libraries they
 # drive: (workload, record, the library's directory in the cache, its
@@ -250,6 +256,13 @@ WORKLOADS = [
          srcs=[("repo", f"{CLASSICS}/hanoi.c")], defs=["-DDISCS=27"], args=[],
          check=dict(require=[r"\A134217727 [0-9]+\n\Z"], value="sha256")),
 ] + [
+    # The other classics lean-cc compiles whose run is more than process
+    # start-up (CLASSIC_WORKLOADS): each as the tracker builds and runs it,
+    # unchanged, its whole output checked (sha256).
+    dict(name=name, suite="Classics", record="repo", targets=False,
+         srcs=[("repo", f"{CLASSICS}/{name}.c")], args=[], check=dict(value="sha256"))
+    for name in CLASSIC_WORKLOADS
+] + [
     # The library workloads (suite Libraries, docs/BENCHMARKS.md): one of
     # the tracker's library rows each, run through its driver in
     # bench/libs/ (ours), BENCH_PASSES passes over a 64 KiB buffer after
@@ -312,7 +325,7 @@ def canonical_target():
 REPO_INPUTS = ["bench/embench/harness.c", "bench/embench/support.h",
                "bench/lua/objects.lua", "bench/lua/tables.lua",
                f"{CLASSICS}/fib.c", f"{CLASSICS}/hanoi.c", f"{LIBS}/bench_lib.h"] + \
-    [f"{LIBS}/{lib[0]}.c" for lib in LIBRARIES]
+    [f"{CLASSICS}/{c}.c" for c in CLASSIC_WORKLOADS] + [f"{LIBS}/{lib[0]}.c" for lib in LIBRARIES]
 
 
 def manifest_path():
@@ -1019,6 +1032,9 @@ def main():
     ap.add_argument("--warmup", type=int, default=1, help="untimed runs first (default 1)")
     ap.add_argument("--cpu", type=int, default=8, help="CPU to pin to (default 8; -1: no pinning)")
     ap.add_argument("--workloads", help="comma-separated subset (default: all)")
+    ap.add_argument("--host-note", metavar="TEXT",
+                    help="what the host is, recorded as host.note (bench/run-all.sh: the shared "
+                         "development host, not the pinned machine); the tracker shows it")
     ap.add_argument("--mode", choices=["target", "smoke"], default="target",
                     help="target (default): the protocol, with CoreMark under its run rules "
                          "(at least 10 s per run); smoke: a short CoreMark run, for checking "
@@ -1141,7 +1157,8 @@ def main():
         date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         cc=a.cc, cc_argv=b.cc, cc_resolved=b.cc[0], cc_version=ver[0] if ver else "unknown",
         cflags=a.cflags, ldflags=b.ldflags,
-        host=host_info(a.cpu if a.cpu >= 0 else None), source=source_info(),
+        host=dict(host_info(a.cpu if a.cpu >= 0 else None), **({"note": a.host_note} if a.host_note else {})),
+        source=source_info(),
         protocol=dict(version=PROTOCOL_VERSION, mode=a.mode,
                       metric="wall-clock seconds of the whole process", statistic="median",
                       reps=a.reps, warmup=a.warmup, size_only=a.size_only,

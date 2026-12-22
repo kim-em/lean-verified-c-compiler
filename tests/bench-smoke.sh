@@ -767,6 +767,15 @@ elif grep -q "checksum mismatch\|missing or corrupt in cache" "$t/sum.log" && [ 
 else fail "run.sh checksum mismatch: wrong diagnostic: $(tail -2 "$t/sum.log")"; fi
 bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 --out "$rel/unused.json" > "$t/unused.log" 2>&1 \
   && pass "run.sh verifies only the records it uses" || fail "run.sh unused record: $(tail -2 "$t/unused.log")"
+# --host-note is recorded as host.note (bench/run-all.sh's shared-host
+# runs); without it there is none.
+bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 --host-note "the test host" \
+  --out "$rel/note.json" > "$t/note.log" 2>&1 \
+  && py -c 'import json, sys
+a, b = (json.load(open(p)) for p in sys.argv[1:])
+assert a["host"]["note"] == "the test host" and "note" not in b["host"]' "$t/note.json" "$t/unused.json" \
+  && pass "run.sh --host-note: recorded as host.note, and absent without it" \
+  || fail "run.sh --host-note: $(tail -2 "$t/note.log")"
 cp "$t/core_util.c.good" "$t/cache/coremark/core_util.c"
 
 # A compiler named by a relative path (a wrapper around gcc).
@@ -1220,78 +1229,65 @@ py bench/compare.py "$res/gcc-O0.json" "$res/gcc-O0.json" --targets > "$t/c00.tx
 py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O0.json" > /dev/null \
   && pass "compare.py: informal ratios without --targets" || fail "compare.py informal"
 # The committed results are one matched set (docs/BENCHMARKS.md, *Sample
-# results*): exactly the documented files, every one at this protocol
-# version, all with the same input fingerprints (each other's, not this
-# checkout's: a later tests/MANIFEST edit leaves the set matched; compare.py
-# --targets reports stale fingerprints) and the pinned machine's identity,
-# each gcc file built by the pinned GCC 14 and each clang file by the
-# pinned Clang 20 with --no-default-config, and every workload of the
-# set measured (none recorded as failed) in every gcc and clang file. The
-# set is the files' own (gcc-O1.json's workloads), a subset of
-# bench/run.py's table: workloads added after the sample was measured
-# (the library workloads) are not in it (docs/BENCHMARKS.md, the change
-# of 2026-12-21).
+# results*), as bench/run-all.sh writes it: exactly the documented files,
+# every one at this protocol version, all with the same input fingerprints
+# (each other's, not this checkout's: a later tests/MANIFEST edit leaves
+# the set matched; compare.py --targets reports stale fingerprints) of
+# every repository input, from one clean commit, on one machine, CPU and
+# pinned CPU, each recording run-all.sh's host note (the shared
+# development host, not the pinned machine); each gcc file built by the
+# pinned GCC 14 and each clang file by the pinned Clang 20 with
+# --no-default-config, every workload of bench/run.py's table measured
+# (none recorded as failed) in every gcc and clang file, and lean-cc's
+# file accounting for every workload (measured, or recorded as failed)
+# and measuring the classics fib and hanoi.
 py -c 'import glob, json, os, re, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "bench"))
 import compare, run
-fps = None
-canon = [w["name"] for w in run.WORKLOADS]
-g1 = json.load(open(os.path.join(sys.argv[1], "bench/results/gcc-O1.json")))
-g1host = g1["host"]
-sample = sorted(g1["workloads"])
-bad = [] if set(sample) <= set(canon) and {"fib", "hanoi"} <= set(sample) else ["gcc-O1: workloads off the table"]
-# The repository inputs the sample fingerprints: REPO_INPUTS but those only
-# workloads outside the sample read (their repository sources and
-# arguments, and the headers beside those sources).
-def reads(w):
-    rs = [x[1] for x in list(w["srcs"]) + list(w.get("args", [])) if not isinstance(x, str) and x[0] == "repo"]
-    dirs = {os.path.dirname(x[1]) for x in w["srcs"] if x[0] == "repo"}
-    return set(rs) | {x for x in run.REPO_INPUTS if x.endswith(".h") and os.path.dirname(x) in dirs}
-others = set().union(*[reads(w) for w in run.WORKLOADS if w["name"] not in sample])
-mine = set().union(*[reads(w) for w in run.WORKLOADS if w["name"] in sample])
-want_inputs = sorted(x for x in run.REPO_INPUTS if x not in others - mine)
-names = set()
+NOTE = "the shared development host, not the pinned machine (bench/run-all.sh)"
+canon = sorted(w["name"] for w in run.WORKLOADS)
+bad, names, first = [], set(), None
 for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
     n = os.path.basename(p)[:-5]
     names.add(n)
     d = json.load(open(p))
-    h, pr = d["host"], d["protocol"]
+    h, pr, src = d["host"], d["protocol"], d.get("source") or {}
     sha = lambda x: re.fullmatch(r"[0-9a-f]{64}", str(x)) is not None
-    ok_fp = isinstance(pr.get("inputs"), dict) and isinstance(pr["inputs"].get("repo"), dict) \
-        and sha(pr["inputs"].get("manifest_sha256")) \
-        and sorted(pr["inputs"]["repo"]) == want_inputs and all(map(sha, pr["inputs"]["repo"].values()))
-    if h.get("online_cpus") != compare.PINNED_ONLINE_CPUS or run.idle_problem(h):
-        bad.append(n + ": not the pinned CPU count, or not idle")
-    if not ok_fp:
-        bad.append(n + ": no input fingerprints")
-    fps = pr["inputs"] if fps is None and ok_fp else fps
+    if not (isinstance(pr.get("inputs"), dict) and isinstance(pr["inputs"].get("repo"), dict)
+            and sha(pr["inputs"].get("manifest_sha256"))
+            and sorted(pr["inputs"]["repo"]) == sorted(run.REPO_INPUTS) and all(map(sha, pr["inputs"]["repo"].values()))):
+        bad.append(n + ": no input fingerprints of every repository input")
+    same = (pr["inputs"], h.get("machine_id"), h.get("cpu_model"), h.get("pinned_cpu"), src.get("commit"))
+    first = first or same
+    if pr["version"] != compare.PROTOCOL_VERSION or same != first:
+        bad.append(n + ": protocol version, inputs, machine, CPU, pinned CPU or commit differ")
+    if h.get("note") != NOTE or not isinstance(h.get("pinned_cpu"), int) or not re.fullmatch(r"[0-9a-f]{32}", str(h.get("machine_id"))):
+        bad.append(n + ": not run-all.sh's host note, a pinned CPU and a machine")
+    if not re.fullmatch(r"[0-9a-f]{40}", str(src.get("commit"))) or src.get("clean") is not True:
+        bad.append(n + ": not measured at a recorded commit with no local changes")
     # The configuration the file name says: compiler level, mode, sizes only or timed.
     lvl = "-" + n.split("-")[-2 if n.endswith("-size") else -1]
     want_cflags = (["--no-default-config"] if n.startswith("clang-") else []) + [lvl]
-    if (d["cflags"], d["ldflags"], pr["mode"], pr["size_only"], h["pinned_cpu"], h["cpu_model"]) != \
-            (want_cflags, [], "target", n.endswith("-size"), compare.PINNED_CPU_NUMBER, g1host["cpu_model"]):
-        bad.append(n + ": not the configuration its name says, or another CPU")
+    if (d["cflags"], d["ldflags"], pr["mode"], pr["size_only"], pr["reps"], pr["warmup"]) != \
+            (want_cflags, [], "target", n.endswith("-size"), 5, 1):
+        bad.append(n + ": not the configuration its name says")
     meas = [k for k, w in d["workloads"].items() if "size" not in w or (not n.endswith("-size") and "runtime" not in w)]
     if meas:
         bad.append(n + ": workloads without their measurements: " + ", ".join(meas))
-    if n.startswith("lean-cc-") and (d["cc_argv"] != ["lean-cc"] or sorted(d["workloads"]) != ["fib", "hanoi"]
-                                     or sorted(d.get("failures") or {}) != sorted([c for c in sample if c not in ("fib", "hanoi")] + ["compile-time"])):
-        bad.append(n + ": lean-cc does not measure exactly the classics, the rest recorded as failed")
-    if pr["version"] != compare.PROTOCOL_VERSION or pr["inputs"] != fps:
-        bad.append(n + ": protocol version or inputs")
-    if not n.startswith("lean-cc-") and (d.get("failures") or sorted(d["workloads"]) != sample):
+    fails = sorted(d.get("failures") or {})
+    if n.startswith("lean-cc-") and (d["cc_argv"] != ["lean-cc"] or not {"fib", "hanoi"} <= set(d["workloads"])
+                                     or sorted(set(d["workloads"]) | set(fails) - {"compile-time"}) != canon
+                                     or set(d["workloads"]) & set(fails)):
+        bad.append(n + ": lean-cc does not account for every workload once, or does not measure the classics")
+    if not n.startswith("lean-cc-") and (fails or sorted(d["workloads"]) != canon):
         bad.append(n + ": a workload failed or is missing")
-    if (h["machine_id"], h["os"], h["libc_release"], h["kernel"]) != (compare.PINNED_MACHINE_ID, compare.PINNED_OS,
-                                                                       compare.PINNED_LIBC_RELEASE, compare.PINNED_KERNEL):
-        bad.append(n + ": host")
     if n.startswith("gcc-") and (d["cc_version"] != compare.PINNED_GCC or d["cc_argv"] != ["gcc14-gcc"]):
         bad.append(n + ": not the pinned GCC")
-    if n.startswith("clang-") and (d["cc_version"] != compare.PINNED_CLANG or d["cc_argv"] != ["clang-20"]
-                                   or "--no-default-config" not in d["cflags"]):
+    if n.startswith("clang-") and (d["cc_version"] != compare.PINNED_CLANG or d["cc_argv"] != ["clang-20"]):
         bad.append(n + ": not the pinned Clang")
 want = {f"{c}-O{l}" for c in ("gcc", "clang") for l in "0123"} | {"gcc-Os-size", "lean-cc-O1"}
 assert not bad and want == names, (bad, sorted(want ^ names))' "$root" \
-  && pass "bench/results: one matched set (protocol, inputs, host; gcc files the pinned GCC 14, clang files the pinned Clang 20)" \
+  && pass "bench/results: one matched set from bench/run-all.sh (protocol, inputs, commit, machine, host note; gcc files the pinned GCC 14, clang files the pinned Clang 20)" \
   || fail "bench/results: the committed results are not one matched set"
 
 # --- scripts/codegen-baseline.sh, with stub compilers (no lean-cc needed).
@@ -2576,11 +2572,83 @@ mrc=0; "$root/bench/micro/measure.sh" fib fib > /dev/null 2> "$mm/dup.err" || mr
 mrc=0; (cd "$root" && CDPATH=. bench/micro/measure.sh --help > /dev/null 2>&1) || mrc=$?
 [ $mrc -eq 0 ] && pass "micro measure: the wrapper runs with CDPATH set" || fail "micro measure: CDPATH (rc=$mrc)"
 
-# --- bench/pinned.py (the nightly pinned job's steps), the library
-#     workloads' table and the results files' source: each line of
-#     tests/bench_pinned_test.py's output is one result.
+# --- bench/run-all.sh, in a copy beside stub run.sh and compare.py, with
+#     stub compilers, lake and systemd-run on PATH.
+ra="$t/run-all"; mkdir -p "$ra/bench" "$ra/bin" "$ra/out"
+cp "$root/bench/run-all.sh" "$ra/bench/"
+cat > "$ra/bench/run.sh" <<'SH'
+#!/usr/bin/env bash
+# Records its arguments; writes --out; exits as RA_FAIL says for its config.
+out=; tag=
+while [ $# -gt 0 ]; do case $1 in --out) out=$2; shift ;; --tag) tag=$2; shift ;; esac; shift; done
+printf '%s\n' "$tag $*" >> "$RA_LOG"
+echo '{"x": 1}' > "$out"
+case " $RA_FAIL " in *" ${tag#run-all-} "*) exit "${RA_RC:-1}" ;; esac
+exit 0
+SH
+printf '#!/bin/sh\necho "compare $*"\n' > "$ra/bench/compare.py"
+printf '#!/bin/sh\nexit 0\n' > "$ra/bin/gcc14-gcc"; cp "$ra/bin/gcc14-gcc" "$ra/bin/clang-20"
+printf '#!/bin/sh\necho "lake $*" >> "$RA_LOG"\n' > "$ra/bin/lake"
+# systemd-run: records the cap, then runs the command after the options.
+cat > "$ra/bin/systemd-run" <<'SH'
+#!/usr/bin/env bash
+echo "cap $*" >> "$RA_LOG"
+while [ $# -gt 0 ]; do case $1 in --user|--scope|-q) shift ;; -p) shift 2 ;; *) break ;; esac; done
+exec "$@"
+SH
+chmod +x "$ra/bench/run.sh" "$ra/bench/run-all.sh" "$ra/bin/"*
+# python3 -I compare.py: a stub python3 that runs the stub by its shell.
+printf '#!/bin/sh\nshift; exec sh "$@"\n' > "$ra/bin/python3"; chmod +x "$ra/bin/python3"
+ra_run() { # RA_FAIL RA_RC ARGS...: run-all.sh's exit status; its log in $ra/log
+  local f=$1 r=$2; shift 2
+  : > "$ra/log"
+  local rc=0
+  PATH="$ra/bin:$PATH" RA_LOG="$ra/log" RA_FAIL="$f" RA_RC="$r" "$ra/bench/run-all.sh" "$@" > "$ra/stdout" 2> "$ra/stderr" || rc=$?
+  return $rc
+}
+echo keep > "$ra/out/old.json"
+rc=0; ra_run "" 0 --out "$ra/out" --cpu 5 || rc=$?
+n_cfg=$(grep -c "^run-all-" "$ra/log" || true)
+[ $rc -eq 0 ] && [ "$n_cfg" -eq 10 ] && [ "$(ls "$ra/out" | grep -c '\.json$')" -eq 11 ] \
+  && [ "$(ls "$ra/out" | grep -c '\.txt$')" -eq 3 ] \
+  && grep -q "^lake build lean-cc$" "$ra/log" \
+  && [ "$(grep -c "^cap --user --scope -q -p MemoryMax=32G -p MemorySwapMax=0 " "$ra/log")" -eq 11 ] \
+  && [ "$(grep "^run-all-" "$ra/log" | grep -c -- "--cpu 5 --host-note the shared development host, not the pinned machine (bench/run-all.sh)")" -eq 10 ] \
+  && grep -q "^run-all-clang-O2 --cc clang-20 --no-default-config -O2 " "$ra/log" \
+  && grep -q "^run-all-gcc-Os-size --cc gcc14-gcc -Os --size-only " "$ra/log" \
+  && grep -q "^run-all-lean-cc-O1 --cc lean-cc -O1 " "$ra/log" \
+  && grep -q "lean-cc-O1.json --targets" "$ra/out/lean-cc-O1-vs-gcc-O1.txt" \
+  && [ -z "$(ls -A "$ra/out" | grep '^\.run-all')" ] \
+  && pass "run-all.sh: lean-cc built, ten configurations each capped and pinned with the host note, three reports, files moved in" \
+  || fail "run-all.sh: full run (rc=$rc): $(tail -n 3 "$ra/stderr")"
+rm -f "$ra/out/"*.txt; for f in "$ra/out/"*.json; do echo stale > "$f"; done
+rc=0; ra_run "lean-cc-O1" 1 --out "$ra/out" || rc=$?
+[ $rc -eq 0 ] && grep -q '"x"' "$ra/out/lean-cc-O1.json" \
+  && pass "run-all.sh: lean-cc's exit 1 (refusals recorded as failures) is accepted" \
+  || fail "run-all.sh: lean-cc exit 1 (rc=$rc): $(tail -n 2 "$ra/stderr")"
+for f in "$ra/out/"*.json; do echo stale > "$f"; done
+ok=1
+for fr in "gcc-O2 1" "lean-cc-O1 2"; do
+  read -r fc frc <<< "$fr"
+  rc=0; ra_run "$fc" "$frc" --out "$ra/out" || rc=$?
+  { [ $rc -eq 1 ] && grep -q "run-all.sh: $fc failed (exit $frc); .* is unchanged" "$ra/stderr" \
+      && ! grep -q '"x"' "$ra/out/"*.json && [ -z "$(ls -A "$ra/out" | grep '^\.run-all')" ]; } || ok=0
+done
+[ $ok -eq 1 ] && pass "run-all.sh: a baseline's failure, or lean-cc's exit above 1, changes nothing and leaves no scratch" \
+  || fail "run-all.sh: a failed configuration (rc=$rc): $(tail -n 2 "$ra/stderr")"
+ok=1
+for args in "--cpu x" "--cpu" "--out" "--bogus"; do
+  rc=0; ra_run "" 0 $args || rc=$?
+  { [ $rc -eq 2 ] && [ ! -s "$ra/log" ]; } || ok=0
+done
+[ $ok -eq 1 ] && pass "run-all.sh: a bad --cpu or --out, or an unknown argument, is refused before anything runs" \
+  || fail "run-all.sh: bad arguments"
+
+# --- The library workloads' table, the classics timed as they are, and
+#     the results files' source: each line of
+#     tests/bench_workloads_test.py's output is one result.
 mkdir -p "$t/pinned"
-pt_rc=0; pt_out=$(py "$root/tests/bench_pinned_test.py" "$t/pinned" 2>&1) || pt_rc=$?
+pt_rc=0; pt_out=$(py "$root/tests/bench_workloads_test.py" "$t/pinned" 2>&1) || pt_rc=$?
 pt_n=0
 while IFS= read -r l; do
   case $l in
@@ -2588,8 +2656,8 @@ while IFS= read -r l; do
     "FAIL: "*) fail "${l#FAIL: }"; pt_n=$((pt_n+1)) ;;
   esac
 done <<< "$pt_out"
-[ "$pt_rc" -eq 0 ] && [ "$pt_n" -eq 45 ] && pass "tests/bench_pinned_test.py ran all 45 checks" \
-  || fail "tests/bench_pinned_test.py (rc=$pt_rc, $pt_n checks): $(printf '%s\n' "$pt_out" | tail -n 3)"
+[ "$pt_rc" -eq 0 ] && [ "$pt_n" -eq 9 ] && pass "tests/bench_workloads_test.py ran all 9 checks" \
+  || fail "tests/bench_workloads_test.py (rc=$pt_rc, $pt_n checks): $(printf '%s\n' "$pt_out" | tail -n 3)"
 
 echo "bench: $passes passed, $fails failed"
 echo "bench: $(wc -c < "$results" | tr -d ' ') results"

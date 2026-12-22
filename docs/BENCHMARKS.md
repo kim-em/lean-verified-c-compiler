@@ -36,16 +36,15 @@ Protocol changes:
 - **2026-12-21, no version change** (the benchmark-coverage rulings: the
   measurement rules are unchanged): nineteen library workloads (suite
   `Libraries`, see *Libraries*), outside the targets' suite like the
-  classics; the nightly `pinned` job measures `lean-cc -O1` with the
-  baselines it is compared with (see *Nightly runs*); and the
-  matched-set test of the committed results (`tests/bench-smoke.sh`) is
-  relaxed: the committed files must be one matched set among themselves,
-  over one workload set that is a subset of `bench/run.py`'s and holds
-  the classics, rather than over exactly its current table, so that a
-  workload added later does not invalidate the documented sample
-  (*Sample results*), which predates the library workloads; and the
-  check of the checked-in baseline with `compare.py --targets` accepts,
-  besides stale fingerprints, exactly the library workloads as missing. The tracker compares a workload's
+  classics; five more classics as workloads, unsized (`collatz`,
+  `isqrt`, `gcdkr`, `listsort`, `bytes`; *Classics*); `bench/run-all.sh`,
+  which measures the whole committed set on the shared development host
+  (*Re-running the results set*; ledger 198: a one-off run there, no
+  recurring one), each file recording that host (`host.note`); and the
+  matched-set test of the committed results (`tests/bench-smoke.sh`)
+  checks one machine among the files, the host note, and every workload
+  of the table, rather than the pinned machine's identity and its quiet
+  host. The tracker compares a workload's
   files on the repository inputs that workload reads (its own sources,
   arguments and headers): both files must fingerprint each of them, and
   the fingerprints must agree; the fingerprints of other repository
@@ -192,17 +191,25 @@ Notes on the selection:
   result, which is the correctness check.
 - **Lua:** the scripts are this repository's own (Apache-2.0). Their output does
   not depend on `pairs` order or addresses.
-- **Classics** (`fib`, `hanoi`; suite `Classics`): two of the software
-  tracker's small programs (docs/TRACKER.md), and the first workloads
-  `lean-cc` compiled. Recursive integer arithmetic, with a little output (`putchar`):
+- **Classics** (`fib`, `hanoi`, `collatz`, `isqrt`, `gcdkr`, `listsort`,
+  `bytes`; suite `Classics`): software tracker's small programs
+  (docs/TRACKER.md); `fib` and `hanoi` were the first workloads `lean-cc`
+  compiled. The other five are timed as they are, with no size parameter:
+  they are the tracker's compiling classics whose run takes over 1 ms at
+  `gcc -O1` on the tracker's host (`CLASSIC_WORKLOADS` in `bench/run.py`;
+  2 to 20 ms), where a process's start-up alone takes about 0.43 ms
+  (`hello`). The tracker's other compiling classics run for about that
+  start-up, so a ratio of theirs would time the loader rather than their
+  code, and they are not workloads. Recursive integer arithmetic, with a little output (`putchar`):
   they say nothing about the suite's mix, so they are **not in the
   targets' suite** (`targets=False` in `bench/run.py`): `compare.py`
   reports their ratios but leaves them out of the geometric means, the
-  worst ratio and the exclusions that the targets count. Their sizes
-  (`FIB_MAX`, `DISCS`) are also what the tracker builds, since the
-  tracker takes their build from `bench/run.py`. They belong to no
-  `tests/MANIFEST` record (`record` is `repo`), so nothing is fetched or
-  verified for them; their two sources are fingerprinted in
+  worst ratio and the exclusions that the targets count. Their builds
+  (`fib`'s and `hanoi`'s sizes, `FIB_MAX` and `DISCS`) are also what the
+  tracker builds, since the tracker takes their build from
+  `bench/run.py`. They belong to no `tests/MANIFEST` record (`record` is
+  `repo`), so nothing is fetched or verified for them; their sources are
+  fingerprinted in
   `protocol.inputs`, like the other repository inputs.
 
 ### Libraries
@@ -237,8 +244,7 @@ sees the whole program from computing the same output another way, and
 the expected values check only the output. The output check is that whole
 output (`LIB_OUTPUT` in `bench/run.py`) and its sha256 (*Expected values*).
 The passes give about 0.4 s at `gcc -O1` (measured with `gcc14-gcc -O1`
-on a shared host with the pinned machine's CPU model; the nightly runs
-measure them on the pinned machine).
+on a shared host with the pinned machine's CPU model).
 
 | Workload | Library (record) | Sources | `BENCH_PASSES` |
 |---|---|---|---|
@@ -275,7 +281,10 @@ The library workloads' values (*Libraries*) were recorded with GCC 14
 checks passed, and reproduced at `-O1` and by `lean-cc -O1`. Each value
 is the sha256 of a whole output, pass count and known-answer count
 included, so the values of two libraries of one algorithm need not
-agree.
+agree. The values of the five classics timed as they are were recorded
+the same way on 2026-12-22, and reproduced at `-O1` and by `lean-cc -O1`;
+those of `isqrt`, `gcdkr` and `bytes` are also the sha256 of the
+tracker's expected outputs (`scripts/tracker/classics/*.expected`).
 
 ## Running
 
@@ -316,6 +325,39 @@ pin fake inputs at the real workloads' paths. Among its cases: a used
 record changed to `kind: tool` is refused (kind mismatch), a checksum
 mismatch in a used record is refused before any build, and the same
 mismatch in a record the run does not use is not.
+
+### Re-running the results set
+
+`bench/run-all.sh` measures the whole set the tracker reads
+(`bench/results/`, *Sample results*) on the host it runs on, in one
+command, from a checkout with no local changes (each file records its
+commit and whether the tree was clean):
+
+```
+bench/fetch.sh
+bench/run-all.sh
+git add bench/results && git commit
+```
+
+It builds this checkout's `lean-cc` (`lake build lean-cc`), then runs
+`run.sh` once per configuration, one after another: `gcc14-gcc` and
+`clang-20 --no-default-config` at `-O0` to `-O3`, `lean-cc -O1` (its
+refusals recorded as failures) and `gcc14-gcc -Os --size-only`; then
+writes the three `compare.py` reports. Each `run.sh` runs in target mode
+with its defaults, under a memory cap (`systemd-run --user --scope -p
+MemoryMax=32G -p MemorySwapMax=0`), pinned to one CPU (`--cpu N`,
+default 8), with `--host-note` recording that the host is the shared
+development host, not the pinned machine, which the tracker shows and
+marks every runtime ratio of with † (docs/TRACKER.md, *Benchmark
+results*). The files are written to a new directory and replace
+`bench/results/`'s `.json` and `.txt` files only once every
+configuration has its file (`--out DIR` writes elsewhere). The
+baselines must be the pinned versions (`compare.py` `PINNED_GCC` and
+`PINNED_CLANG`; `tests/bench-smoke.sh` refuses a committed set built by
+others): on the development host, Amazon Linux 2023, `gcc14-gcc` is the
+package `gcc14-gcc`, and `clang-20` the package
+`clang20-20.1.8-4.amzn2023.0.1`, installed there on 2026-12-22 for the
+first run. A run takes about an hour.
 
 ### Repetitions and statistics
 
@@ -390,7 +432,7 @@ only when both results files were measured under this protocol:
 - the same input fingerprints as the checkout running `compare.py`: the
   sha256 of `tests/MANIFEST` (which pins every fetched file) and of each
   repository-owned workload input (`bench/embench/*`, `bench/lua/*.lua`,
-  `bench/libs/*`, `scripts/tracker/classics/fib.c` and `hanoi.c`),
+  `bench/libs/*`, and the classics' sources in `scripts/tracker/classics/`),
   recorded by `run.py` as `protocol.inputs`;
 - the compiler command (`--cc`) a single program, with every flag in the
   checked flag list; BASE the pinned GCC with exactly `-O1` and no link
@@ -821,8 +863,7 @@ else (ledger decision 14), with a GitHub Actions self-hosted runner
   `.github/workflows/nightly.yml` uses it;
 - that workflow has no `push` or `pull_request` trigger (only `schedule`
   and `workflow_dispatch`), the job runs only for `main` of this
-  repository, and its token is read-only (`contents: read`, and
-  `actions: read` to download the `lean-cc` artefact);
+  repository, and its token is read-only;
 - the repository requires approval for workflows from every outside
   contributor;
 - the runner runs as a separate unprivileged local user (`runner`) with
@@ -835,82 +876,10 @@ else (ledger decision 14), with a GitHub Actions self-hosted runner
   inbound rules, no public address); it reaches GitHub through a NAT
   gateway, and is administered only through Systems Manager.
 
-The `pinned` job measures `lean-cc -O1` with the baselines it is
-compared with, in one run, so that the files are one matched set (the
-same `tests/MANIFEST` and repository inputs). Its steps are
-`bench/pinned.py`'s, each runnable on its own:
-
-1. `pinned-pick` (a hosted job, `actions: read`) picks the commit:
-   the newest successful CI run (`ci.yml`) on `main`, of a push or a
-   dispatch, that still has its `lean-cc` artefact, whose commit is on
-   `main` (`bench/pinned.py pick`; a run whose artefacts cannot be read
-   is skipped, with a warning, and an ancestry lookup that fails after
-   retries fails the job; each page of runs is examined before the next
-   is read, and no request is made 8 minutes after the first,
-   `PICK_BUDGET_S`, which fails the job inside its 10). `ci.yml` uploads that artefact as its last step, after every
-   check has passed: the binary, the commit it was built from and its
-   sha256 (`bench/pinned.py stamp`; kept 30 days; a re-run of the job
-   replaces it, and a dispatch of CI on `main` refreshes it). The compiler is built on the hosted CI runner, and runs
-   on the pinned machine: Lake links `lean-cc` against the Lean release's
-   bundled glibc, and a local build's dynamic symbols need glibc 2.17 at
-   most (`getentropy`, of 2.25, is a weak reference), where the pinned
-   machine's Amazon Linux 2023 has glibc 2.34. Nothing is built or
-   installed there except the benchmark programs. It also picks the set:
-   the **index set** (`gcc -O1` and `clang -O1`, which the tracker's
-   index compares with `lean-cc -O1`; the `gcc -Os` sizes, which the
-   program pages compare; and `lean-cc -O1`) every night, and the **full set** (also `-O0`, `-O2` and `-O3` of both
-   baselines, which the program pages compare) on Sundays (UTC) or when
-   a manual dispatch sets `full`. The day is the workflow run's creation
-   date (`--run-id`), which a re-run keeps: a Sunday run re-run on Monday
-   measures the full set again rather than replacing it with the index set.
-2. `pinned` checks out that commit, downloads the artefact, and before
-   measuring anything checks that the artefact's commit is the checkout's
-   and its binary's sha256 the stamped one (`verify`); then
-   `bench/fetch.sh`; then waits up to 20 minutes for every load average to
-   be at most 1 (`wait-idle`, the *Quiet host* rule's start limit). A run
-   that starts without a quiet host is still measured: its results files
-   record the load averages at each configuration's start and end, so
-   `compare.py --targets` gives no verdict when they break the rule, and
-   `measure` adds the wait's verdict to each (`pinned_idle_wait`), so the
-   tracker marks its numbers as not protocol-grade even if the load fell
-   to 1 by the time a configuration started.
-3. `measure` runs `bench/run.sh` for each configuration of the set, into
-   a new, empty directory, in target mode pinned to CPU 8, with
-   `run.sh`'s defaults (`NIGHTLY_PROTOCOL`). A results file counts only
-   if it records an outcome for every workload and, unless sizes only,
-   the compile-time experiment; GCC's and Clang's (the baselines) only
-   with no failure and exactly the pinned toolchain's version banner
-   (`bench/compare.py` `PINNED_GCC` and `PINNED_CLANG`; `BASELINE_BANNER`, also required by the tracker); `lean-cc`'s with its refusals as recorded failures.
-   A configuration without such a file fails the job. `measure` writes `pinned.json` (the set, the commit, the
-   workflow run, the artefact's CI run and the binary's sha256). Each
-   results file also records its commit and workflow run (`source`).
-   The files are uploaded as the artefact `bench-pinned-<run id>-<attempt>`:
-   a re-run uploads its own beside the earlier attempt's, so a re-run that
-   fails cannot destroy a successful measurement; the tracker reads the
-   newest whose own attempt's `pinned` job succeeded.
-
-The tracker reads the newest run's artefact, by upload time, whose
-uploading `pinned` job (that attempt's) succeeded and which is a complete
-measurement of its set by the current recipe (every configuration's
-results file, each of its configuration, the protocol version,
-`NIGHTLY_PROTOCOL`, compiler, CPU and flags, measured at `pinned.json`'s
-commit in that workflow run against `tests/MANIFEST` (`measure` does
-not pass `BENCH_MANIFEST` on), dated, with input fingerprints and
-`pinned.json`'s idle verdict, and with one outcome per workload
-`pinned.json` lists: a result with its sizes, a passed output check and,
-unless sizes only, five finite timed samples and their spread, or, for
-`lean-cc` only, a recorded failure, and the compile-time experiment's
-outcome unless sizes only; an artefact of an older recipe is skipped;
-a run still running when listed is read before older ones), and the newest full set's if
-that run measured only the index set (`scripts/tracker/fetch_pinned.py`), after the
-committed sample set; the artefacts it reads are given to the generator in
-upload order, so a run re-run while the tracker read the runs cannot put an
-older measurement after a newer one, and none older than the full set it
-reads is given; and
-shows where and when each file it compares was measured
-(docs/TRACKER.md). Measured on a shared host with the pinned machine's
-CPU model, the index set takes about 18 minutes of the machine (about
-3.5 before the library workloads and `lean-cc`), the full set about 45.
+The `pinned` job runs `bench/fetch.sh`, the `gcc -O1` baseline (`gcc14-gcc`) in target
+mode pinned to CPU 8, and the `-Os` sizes, and uploads the result files as
+an artifact. A result that breaks the *Quiet host* rule gets no verdict
+from `compare.py --targets`; the job still records it.
 
 The hosted nightly job (`.github/workflows/nightly.yml`) runs a smoke
 check only: `bench/fetch.sh`, then `bench/run.sh --cc gcc -O1 --mode smoke
@@ -1002,8 +971,8 @@ version from that of the default target.
 ## TODO
 
 - **The pinned-machine nightly gate** (PLAN.md, *CI*): the `pinned` job
-  (see *Nightly runs*) measures `lean-cc -O1`; once `lean-cc` compiles the
-  targets' suite, add `compare.py --targets` against the baseline.
+  (see *Nightly runs*). Once `lean-cc` compiles the workloads, add its
+  target-mode run and `compare.py --targets` against the baseline.
 - **Per-pass compile time on `sqlite3.c`**, once `sqlite3.c` is inside
   the slices `lean-cc` compiles (collection from `--time-report` is in
   place and tested on a fixture source).

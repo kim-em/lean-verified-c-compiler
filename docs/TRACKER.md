@@ -27,7 +27,7 @@ own page.
 
 | File | Does |
 |---|---|
-| `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib` and `hanoi` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
+| `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib`, `hanoi`, `collatz`, `isqrt`, `gcdkr`, `listsort` and `bytes` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
 | `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps, the sqlite3 shell's SQL input and dreadnaut's two scripts, each with the script that writes it (Apache-2.0) |
 | `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `NAME.expected` is a demo's expected output, and `wc.input` the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the tables use (Python 3.9 and later; `tomllib` needs 3.11) |
@@ -103,7 +103,11 @@ rows name the workload (`bench`) and take its build, `FIB_MAX` and
 `DISCS` included, from `bench/run.py`, and are still run and checked as
 classics (`run`); their inputs are sized for runs of about 0.5 s at gcc
 `-O1` on the pinned machine, so they also get protocol runtimes and code
-sizes (*Runtime and code size*). Each of the two rejects a value outside its range with `_Static_assert`: the override is
+sizes (*Runtime and code size*). Five more, `collatz`, `isqrt`, `gcdkr`,
+`listsort` and `bytes`, are workloads as they are, unsized (the
+compiling classics whose run takes over 1 ms at gcc `-O1`; the others
+run for about a process's start-up, docs/BENCHMARKS.md, *Classics*).
+Each of `fib` and `hanoi` rejects a value outside its range with `_Static_assert`: the override is
 macro-replaced once (as a macro argument, C17 6.10.3.1), checked as a C
 constant expression in its own type (not with `#if`, whose signed and
 unsigned integers act as `intmax_t` and `uintmax_t`, C17 6.10.1p4), and
@@ -347,8 +351,8 @@ not match shows no ratio, and each program page lists the files it read
 (*Benchmark results*). A target-mode median is a
 protocol measurement, valid as far as its run met the protocol's
 conditions (`docs/BENCHMARKS.md`; the page checks only the idle rule's
-recorded load averages, a nightly run's idle wait, and each workload's
-spread, *Benchmark results*); a median
+recorded load averages, a host recorded as not the pinned machine, and
+each workload's spread, *Benchmark results*); a median
 from a smoke-mode (or unrecorded-mode) file is labelled so next to its
 value, and the index never uses it in a ratio. The host runtimes above are not a substitute for either. The index's runtime columns, and the
 program pages' ratios, appear once a `lean-cc` results file is given;
@@ -356,37 +360,27 @@ until then the index says so and the program pages show the baselines.
 
 ### Benchmark results
 
-The `--bench` files are, in this order, the committed sample set
-(`bench/results/*.json`, docs/BENCHMARKS.md, *Sample results*), then the
-newest nightly `pinned` run's results (and before them the newest full
-set's, if that run measured only the index set: docs/BENCHMARKS.md,
-*Nightly runs*), which `scripts/tracker/fetch_pinned.py` downloads; a
-workload is read from the last file given that has it, so the nightly
-files take the place of the sample set's where they measured it. If no
-nightly results can be read (none yet, or the API unreachable), the
-workflow warns and the page shows the sample set. The fetch makes no
-request 15 minutes after its first (`BUDGET_S`), so an API that answers
-slowly or times out on every run ends the search with the runs already
-read rather than holding the job past its timeout. A results file
-of the nightly run records its commit and workflow run (`source`,
-bench/run.py), and the page shows them beside every file it compares,
-with the file's date: the index lists the files its runtime columns
-read, so a stale nightly run is visible. A file without them (the
-committed sample predates `source`; a local run has no workflow run) is
-shown with "a commit not recorded" or without a run link. A file whose
-recorded load averages break the protocol's idle rule (docs/BENCHMARKS.md,
-*Quiet host*) is said to be not protocol-grade there, and each runtime
-ratio it gives, on the index and on the program page, is marked †, as is
-every runtime ratio from a file with a noisy workload (a spread over 5%;
-a protocol-grade result has none, docs/BENCHMARKS.md, *Variance*), the
-noisy workloads named in the mark's title (a workload whose spread is not
-recorded is named too), and every runtime or size ratio from a file that
-does not record GCC's search-path variables removed
-(`protocol.unset_env`, docs/BENCHMARKS.md; the committed sample predates
-that record). These are the only conditions of the protocol the tracker
-checks (`bench/compare.py --targets` checks the rest); a file given to
-`generate.py --bench` by hand is graded on them alone. A Lua runtime is compared only
-when both files record Lua's startup variables removed (below).
+The `--bench` files are the committed results (`bench/results/*.json`,
+docs/BENCHMARKS.md, *Sample results*), measured by `bench/run-all.sh`
+(docs/BENCHMARKS.md, *Re-running the results set*); a workload is read
+from the last file given that has it. A results file records its commit
+(`source`, bench/run.py), and the page shows it beside every file it
+compares, with the file's date: the index lists the files its runtime
+columns read. A file whose recorded load averages break the protocol's
+idle rule (docs/BENCHMARKS.md, *Quiet host*), or that records its host
+as not the pinned machine (`host.note`, which `bench/run-all.sh` sets on
+the shared development host), is said to be not protocol-grade there,
+and each runtime ratio it gives, on the index and on the program page,
+is marked †, as is every runtime ratio from a file with a noisy workload
+(a spread over 5%; a protocol-grade result has none, docs/BENCHMARKS.md,
+*Variance*), the noisy workloads named in the mark's title (a workload
+whose spread is not recorded is named too), and every runtime or size
+ratio from a file that does not record GCC's search-path variables
+removed (`protocol.unset_env`, docs/BENCHMARKS.md). These are the only
+conditions of the protocol the tracker checks (`bench/compare.py
+--targets` checks the rest); a file given to `generate.py --bench` by
+hand is graded on them alone. A Lua runtime is compared only when both
+files record Lua's startup variables removed (below).
 
 ## What the runtimes measure
 
@@ -601,10 +595,8 @@ a driver of ours, `bench/libs/<row>.c` (Apache-2.0, written from the
 libraries' headers and the published test vectors, nothing copied). The
 row is linked and run like any other, its output compared with gcc's,
 and its runtime is measured under the benchmark protocol, so the index's
-runtime columns show it once the results files read hold matching
-successful measurements of it (the committed sample predates these
-workloads: they show "—" until a tracker deployment after the first
-successful nightly run reads its results). Each driver checks the library against the
+runtime columns show it from the committed results (*Benchmark
+results*). Each driver checks the library against the
 published test vectors of its algorithm (or, for ROT-13 and
 branchless-utf8's errors, expectations computed independently), exits 1
 on a mismatch, then runs the library over a 64 KiB buffer (the workload's
@@ -639,7 +631,7 @@ whose files in the survey that lean-cc took were functions without a
 program.
 
 The library rows' records are `kind: bench` (the benchmark inputs, which
-the nightly pinned job fetches); the others are fetched only by the
+`bench/fetch.sh` fetches with the rest); the others are fetched only by the
 tracker workflow and local collect runs, as the packages' are.
 
 A row may have a generation step (`gen` in `programs.toml`): a script of
@@ -1266,9 +1258,7 @@ is published with the page (`results.json`) and is never committed to
 - The workflow's permissions are `contents: read`, which is all the
   first three `newer` checks need. Only the deploy job has
   `deployments: read` (its check reads the deployment records), and
-  `pages: write` and `id-token: write`, which `deploy-pages` needs. The
-  build job also has `actions: read`, to download the nightly pinned
-  runs' results (*Benchmark results*).
+  `pages: write` and `id-token: write`, which `deploy-pages` needs.
   Checkout keeps no credentials; the `newer` checks use the run's
   automatic token (`github.token`), and no configured secret is needed;
   every action is pinned by its full commit SHA.

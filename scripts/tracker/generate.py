@@ -651,22 +651,16 @@ def loadavg_text(x):
 
 
 def grade_problem(b):
-    """Why results file B is not protocol-grade as to the quiet host (its
-    recorded load averages, bench/run.py idle_problem; and, for a nightly
-    pinned run, its idle wait's verdict, bench/pinned.py), or None."""
+    """Why results file B is not protocol-grade as to its host: its
+    recorded load averages (bench/run.py idle_problem), and a host it
+    records as not the pinned machine (host.note, bench/run-all.sh's
+    --host-note); or None."""
     h = b.get("host")
     why = bench_run().idle_problem(h) if isinstance(h, dict) else "host not recorded"
-    w = b.get("pinned_idle_wait")
-    if w is not None and not (isinstance(w, dict) and w.get("reached") is True):
-        late = "the nightly run's wait for a quiet host timed out"
-        if not isinstance(w, dict) or "loadavg" not in w or not isinstance(w.get("reached"), bool):
-            # No measured verdict: the record could not be read (pinned.py
-            # measure's note), or is malformed.
-            note = w.get("note") if isinstance(w, dict) and isinstance(w.get("note"), str) else None
-            late = f"the nightly run's idle wait has no verdict ({note or 'its record is malformed'})"
-        elif isinstance(w.get("loadavg"), list):
-            late += " (load averages " + ", ".join(loadavg_text(x) for x in w["loadavg"]) + ")"
-        why = f"{why}; {late}" if why else late
+    note = h.get("note") if isinstance(h, dict) else None
+    if note is not None:
+        on = f"measured on {note}" if isinstance(note, str) else "a host note that is not text"
+        why = f"{on}; {why}" if why else on
     return why
 
 
@@ -1853,9 +1847,9 @@ def index_bench_files_html(progs, bench, repo):
         return ""
     return (f'<p id="{BENCH_FILES_ID}">For each workload, the runtime columns compare the last results file of '
             "each configuration that attempted it, in the order the files are given to the generator (the "
-            "tracker workflow gives the committed sample set, then the newest nightly full set, then the newest "
-            "nightly pinned run). A ratio is marked † when a file it comes from had a host that "
-            "was not quiet (its recorded load averages, or a nightly run's wait for a quiet host), a noisy runtime "
+            "tracker workflow gives the committed results, bench/results). A ratio is marked † when a file it "
+            "comes from had a host that was not quiet (its recorded load averages) or that it records as not "
+            "the pinned machine (bench/run-all.sh's runs on the shared development host), a noisy runtime "
             f"of any workload (spread over {NOISY_SPREAD:.0%}), or does not record GCC's search-path variables "
             "removed; the tracker checks no other condition of the protocol (bench/compare.py --targets does). "
             "The files read:</p><ul class=\"small\">"
@@ -2537,7 +2531,7 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
         if prov:
             out.append(f'<p class="small" id="{PROGRAM_FILES_ID}">Results files read (a ratio from a file that does '
                        "not record GCC's search-path variables removed is marked †, and a runtime ratio from a file "
-                       "whose host was not quiet or with a noisy runtime):</p>"
+                       "whose host was not quiet or not the pinned machine, or with a noisy runtime):</p>"
                        '<ul class="small">' + "".join(prov) + "</ul>")
         out.append(bench_measured_html(p, bench, results, ctx))
         if any(k[0] == "lean-cc" for k in bench):

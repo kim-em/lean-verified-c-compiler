@@ -18,7 +18,7 @@
 #            root, record and the like are not given. Every listed workload
 #            must have the same build. A program with bench is always
 #            linked (link is not read). A program with bench (the
-#            classics fib and hanoi, the library rows) keeps its run, args,
+#            classics bench/run.py times, the library rows) keeps its run, args,
 #            stdin and unset_env
 #   record   other programs: the tests/MANIFEST record, or "repo" for this
 #            repository's own files
@@ -515,10 +515,7 @@ args = ["hello", "lean-cc"]
 name = "collatz"
 title = "Collatz stopping-time records (printf)"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["collatz.c"]
-link = true
+bench = ["collatz"]
 run = true
 
 [[program]]
@@ -555,10 +552,7 @@ run = true
 name = "listsort"
 title = "Linked-list merge sort"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["listsort.c"]
-link = true
+bench = ["listsort"]
 run = true
 
 [[program]]
@@ -658,10 +652,7 @@ run = true
 name = "bytes"
 title = "FNV-1a hashes, byte by byte through a cast"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["bytes.c"]
-link = true
+bench = ["bytes"]
 run = true
 
 [[program]]
@@ -741,10 +732,7 @@ run = true
 name = "gcdkr"
 title = "GCD and LCM tables (K&R definitions)"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["gcdkr.c"]
-link = true
+bench = ["gcdkr"]
 run = true
 
 [[program]]
@@ -974,10 +962,7 @@ witness = "pic"
 name = "isqrt"
 title = "Integer square roots by Newton's method"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["isqrt.c"]
-link = true
+bench = ["isqrt"]
 run = true
 
 [[program]]
