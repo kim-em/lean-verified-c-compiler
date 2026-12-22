@@ -11,14 +11,14 @@ import VerifiedCC.Proof.Lower.SliceV
 /-!
 # The result type of a lowered expression
 
-`lowR_valOk`: a lowered expression (`LowR`) with the typing facts of
+`lowR_valOkAt`: a lowered expression (`LowR`) with the typing facts of
 `Typed` has a result of the lowered type of its slice type (`ValOk`:
 `styOf?` of the expression's type), by induction over `LowR` (on the
 expression: only `-`/`~`, arithmetic and the comma pass on an operand's
 result). `sigOf?_retAt`: a function type's lowered result type is that of
 its slice result type at the flag `vol`.
 
-With the flag (`LowRAt X true`, `Typed.expr Y e true`), `lowR_valOkT`
+With the flag (`LowRAt X true`, `Typed.expr Y e true`), `lowR_valOkTAt`
 adds `FltOk`: an expression of a floating type (`Slice.QualType.flt?`)
 has a result of its lowered floating type. Its proof follows `expr`'s
 choice between `nodeF` and `node'` (`fltNode`). Where the typing and
@@ -246,13 +246,6 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       intro τ hτ
       rw [sigOf?_retAt (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
       exact ⟨_, rfl, rfl⟩
-
-/-- **The result type of a lowered expression** of `Typed` is the
-lowered type of its slice type (`lowR_valOkAt` at `vol := false`). -/
--- vol := false: generalised by c-2a-iii-2e
-theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (e : Ast.Expr) {n code r n'}
-    (h : LowR X e n code r n') (ht : Typed.expr Y e = true) : ValOk e.ty r :=
-  lowR_valOkAt (vo := false) hT e h ht
 
 /-! ### With the flag
 
@@ -842,12 +835,5 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       have hv := (sigOfT_ret (hT ▸ hsig)).1 _ hr
       rw [Frontend.Slice.callType_ret] at hv
       exact valOkTAt_congr ht.1.1.1.2.1.1.symm ht.1.1.1.2.1.2.symm (valOkTAt_styOf hv _)
-
-/-- **The result type of a lowered expression, with the flag**
-(`lowR_valOkTAt` at `vol := false`). -/
--- vol := false: generalised by c-2a-iii-2e
-theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (e : Ast.Expr) {n code r n'}
-    (h : LowRAt X true e n code r n') (ht : Typed.expr Y e true = true) : ValOk e.ty r ∧ FltOk e.ty r :=
-  lowR_valOkTAt (vo := false) hT e h ht
 
 end VerifiedCC.Proof.Lower

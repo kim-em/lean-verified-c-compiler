@@ -190,7 +190,7 @@ theorem ptrAdd_sz {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz s
   · simp [AggSrcT] at h
 
 /-- The lowered index of typed pointer arithmetic has the lowered type of
-its slice type (`lowR_valOk`; `lowR_valOkT` with the flag), for
+its slice type (`lowR_valOkAt`; `lowR_valOkTAt` with the flag), for
 `MRAt.ptrAdd`. -/
 theorem ptrAdd_idx_valOk {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {p i : Ast.Expr}
     {sz sub ty c l n code vi n'} : ∀ {fl : Bool}, LowRAt X fl i n code (some vi) n' →
@@ -249,7 +249,7 @@ theorem conv_src_tyAt {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
          cases hx : (Typed.isFlt e || (Slice.QualType.flt? ty).isSome) <;> simp_all [Typed.nodeF, Typed.node'])
 
 /-- The lowered value of a floating conversion's operand has its type's
-scalar type, or its floating type's format (`lowR_valOkT`); `ValOkAt
+scalar type, or its floating type's format (`lowR_valOkTAt`); `ValOkAt
 true`, its type being of `sliceAt? vol` or floating (`conv_src_tyAt`). -/
 theorem fltConv_valOk {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {ck e cf fe rp ty c l n code v n'}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
