@@ -199,6 +199,14 @@ theorem load_x : xObj.Load (.int 16 true) 16 (.blk 0 0) 0 0 xObj (.int 0) :=
 theorem load_x_det {al b off m₁ x} (h : xObj.LoadV (.int 16 true) al (.blk 0 0) b off m₁ x) :
     b = 0 ∧ off = 0 ∧ m₁ = xObj ∧ x = .int 0 := by
   cases h with
+  | wide _ _ _ hp _ =>
+    cases hp with
+    | mk hb _ _ hex =>
+      obtain ⟨_, _, hu⟩ := hex
+      simp only [xObj, mem1] at hb
+      split at hb
+      · cases hb; cases hu
+      · cases hb
   | other _ h =>
   cases h with
   | mk hr hb hd =>
@@ -224,7 +232,7 @@ theorem fcompound_int128_step :
     ∃ m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0) [], .val (.f64 two64d) []]) xObj
       (.val (.int (2 ^ 64)) ([] ++ [] ++ [⟨false, 0, 0, 16, false, false, false, .plain⟩, ⟨true, 0, 0, 16, false, false, false, .plain⟩])) m' ∧
       ∃ m'', m'.Load (.int 16 true) 16 (.blk 0 0) 0 0 m'' (.int (2 ^ 64)) := by
-  refine ⟨_, .fcompound (a := .f64 0) (z := .f64 two64d) rfl rfl (compoundNC_nil _ _) (.other (by simp) load_x)
+  refine ⟨_, .fcompound (a := .f64 0) (z := .f64 two64d) rfl rfl (compoundNC_nil _ _) (.ofLoad load_x (by simp))
     (.wideToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToWide (.inl rfl) rfl rfl rfl (by decide) (by decide +kernel))
     (.mk (.blk rfl rfl rfl (by decide) al16) rfl (by writable_bytes) rfl) (noClash _), ?_⟩

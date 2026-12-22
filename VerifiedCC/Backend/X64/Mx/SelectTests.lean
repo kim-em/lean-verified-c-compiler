@@ -190,7 +190,7 @@ theorem inc_select_runs : ∃ m', Star L (init FL mem0)
   refine ⟨memAfter, star_some (Step.callIn (f := 0x1000) (args := [.mk 32 41]) (ops := []) (u := 0)
     (fn := incMx) (fr := fr) (sp' := 0x400) (ρ := ρin)
     ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
-    (by decide +kernel) rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    (by decide +kernel) rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
     ⟨rfl, by decide, trivial⟩) ?_⟩
   refine star_none (Step.exec rfl) ?_
   refine star_none (Step.jmp rfl) ?_
@@ -305,7 +305,7 @@ theorem undef_select_runs : ∃ m', Star Lu (init FLu mem0)
   refine ⟨mem0, Star.step (L := Lu) (l := some (.callIn 0x1000 [] [] 0x100 0x400)) (Step.callIn (f := 0x1000) (args := []) (ops := []) (u := 0)
     (fn := undefMx) (fr := fr) (sp' := 0x400) (ρ := ρ7)
     ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
-    (by decide +kernel) rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    (by decide +kernel) rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
     trivial) ?_⟩
   refine Star.step (L := Lu) (l := none) (Step.exec rfl) ?_
   refine Star.step (L := Lu) (l := none) (Step.jmp rfl) ?_

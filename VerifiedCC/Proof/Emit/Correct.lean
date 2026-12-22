@@ -407,10 +407,16 @@ def FrameIn (E : ECtx) (a : Mx.Act) : Prop :=
   E.I.base.stackLo ≤ a.sp ∧ a.frame.size ≤ a.base ∧ a.base ≤ E.I.base.top ∧ E.I.base.top ≤ 2 ^ 64
 
 /-- The activation is of a function of its unit, with emission's frame,
-at a 16-byte aligned base, in the stack. -/
+at a 16-byte aligned base, in the stack; the overflow area of the
+variadic call it may be suspended at (`Mx.Act.vaOut`) lies in its
+outgoing area. For a direct call (`.call`) the emission proof gets this
+from `Mx.Step.callVaBad`, the added `.wrong` outcome it may choose for
+a caller without `Mx.Func.callsVa` (which `callInt` would not
+exclude); an indirect call (`.callInd`) gives the caller an outgoing
+area whatever its mark (`Frame.callsOut`). -/
 def FrameOK (E : ECtx) (a : Mx.Act) : Prop :=
   (∃ un, E.P[a.unit]? = some un ∧ a.fn ∈ un.funcs) ∧
-    a.frame = frameOf a.fn (E.al a.fn) ∧ a.base % 16 = 0 ∧ FrameIn E a
+    a.frame = frameOf a.fn (E.al a.fn) ∧ (a.base % 16 = 0 ∧ a.vaOut ≤ outAreaOf a.fn) ∧ FrameIn E a
 
 /-- The context's assignment is valid (`Assignment.Valid`) for every
 function of its units. -/
@@ -501,7 +507,7 @@ inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Pr
   | nil : Pend E M [] []
   | pending {c ret is t stk ctl l k sv ra dest} :
       FrameOK E c → CallSite c l k ret is t → ra = contAddr E c l k → sv.rsp.toNat + 8 = c.sp →
-      callsOut c.fn = true →
+      callsOut c.fn = true → c.vaOut = 0 →
       ActHomes E c (savedView sv) M → Rest E M c (callerView E c (savedView sv) M) stk ctl →
       Pend E M (.pending c ret is t :: stk) (.ext sv ra dest :: ctl)
 end
@@ -595,8 +601,10 @@ psABI §3.2.3: the `j`-th of `stackParams`, counting INTEGER parameters
 only, at `rsp + 8 + 8 j`, the frame base `a.base` plus `8 j`; their
 value bytes end in the stack, so the prologue's reads of them avoid the
 volatile ranges), every
-other home holding its value, the callee-saved registers the caller's. -/
-def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
+other home holding its value, the callee-saved registers the caller's
+(`EntryCore`); a variadic function is never matched here: its caller's
+step completes after the prologue's spill (`EntryAt`). -/
+def EntryCore (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
   k = 0 ∧ l = a.fn.entry ∧ s.pc = E.addr (E.pl.entry a.unit (fidx E a)) ∧
     (s.data.regs.get64 .rsp).toNat + 8 = a.base ∧
@@ -608,6 +616,12 @@ def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) 
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ a.fn.params → p.2 ≠ v) →
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl
+
+/-- At the label of a function that is not variadic, after a call in or
+a call (`EntryCore`). -/
+def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
+    (ctl : List Open.Ctl) : Prop :=
+  EntryCore E s a l k stk ctl ∧ a.fn.va = none
 
 /-- Just after the `call` of instruction `k - 1`, its callee returned
 (or just after the access of a volatile load `k - 1`: `ContSite`):
@@ -686,19 +700,27 @@ structure HeapOK (E : ECtx) (a : Mx.Act) (stk : List Mx.Frame) (h : Open.Heap) :
   /-- The activation's frame lies in the chain's stack. -/
   base : a.base ≤ chainTop a.base stk
   lo : E.FL.stackLo ≤ a.sp
+  /-- The running activation is suspended at no variadic call
+  (`Mx.Act.vaOut`: a call sets it, the return resets it). -/
+  va0 : a.vaOut = 0
+
+/-- Setting `vaOut` to what it is changes nothing. -/
+theorem _root_.VerifiedCC.Backend.X64.Mx.Act.with_vaOut_self {a : Mx.Act} (h : a.vaOut = 0) :
+    { a with vaOut := 0 } = a := by
+  cases a; simp_all
 
 /-- `HeapOK` sees the activation's frame and allocations only. -/
 theorem HeapOK.regs {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
     (ρ : Mx.Regs) : HeapOK E { a with regs := ρ } stk h :=
-  ⟨hh.sub, hh.clear, hh.base, hh.lo⟩
+  ⟨hh.sub, hh.clear, hh.base, hh.lo, hh.va0⟩
 
 /-- `HeapOK` across a call into the units: the callee's frame lies in its
 caller's stack, with the same allocations. -/
 theorem HeapOK.push {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
-    {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
-    (hheap : c.heap = a.heap) (hb : c.base ≤ a.base) (hlo : E.FL.stackLo ≤ c.sp) :
-    HeapOK E c (.internal a ret is t :: stk) h :=
-  ⟨hheap ▸ hh.sub, fun x hx h1 h2 => hh.clear x (hheap ▸ hx) h1 h2, Nat.le_trans hb hh.base, hlo⟩
+    {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term} {n : Nat}
+    (hheap : c.heap = a.heap) (hb : c.base ≤ a.base) (hlo : E.FL.stackLo ≤ c.sp) (hv : c.vaOut = 0) :
+    HeapOK E c (.internal { a with vaOut := n } ret is t :: stk) h :=
+  ⟨hheap ▸ hh.sub, fun x hx h1 h2 => hh.clear x (hheap ▸ hx) h1 h2, Nat.le_trans hb hh.base, hlo, hv⟩
 
 /-- The running activation's reserved bytes are bytes its accesses may
 not touch: no live allocation of the source lies in its frame. -/

@@ -163,10 +163,10 @@ theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : B
   cases ch
   case plain => exact load h
   case fnPtr => exact load h
-  rcases Mem.loadV_cases h with ⟨h, -⟩ | ⟨s, m₀, blk, x, rfl, hl, hb, -, hu, rfl, -⟩
+  rcases Mem.loadV_frame h with h | ⟨m₀, v₀, blk, bs, hl, hb₀, rfl, -⟩ | ⟨_, _, _, _, _, -, hbw, -, hlw⟩
   · exact load h
-  · obtain ⟨rfl, hb₀⟩ := Mem.pick_mem hl hb hu
-    exact (load hl).trans (update hb₀ rfl)
+  · exact (load hl).trans (update hb₀ rfl)
+  · exact (update (blk' := Mem.setBytes _ _ _) hbw rfl).trans (load hlw)
 
 theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
     OwnK m m' := by

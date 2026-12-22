@@ -3917,6 +3917,9 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-callout-layout` | C/Step | VaCallOut: a variadic argument with no layout makes the call undefined | C/SemTestsVarargs `call_va_nullptr_out` | not measured |
 | `va-callout-types-only` | C/Step | VaCallOut: every variadic call with a trailing argument is outside the domain, whatever its type | C/SemTestsVarargs `call_va_scalars_not_out` | not measured |
 | `va-callout-value-layout` | C/Step | VaCallOut: a trailing value that does not encode at its type's chunk puts the call outside the domain | C/SemTestsVarargs `call_va_value_mismatch_not_out` | not measured |
+| `va-def-unproto-slice` | Frontend/Slice | Slice.checkFunction: a variadic definition without a prototype is admitted | C/SemTestsVarargsFrontend `intake_refuses_variadic_unproto` | not measured |
+| `va-main-slice` | Frontend/Slice | Slice.checkFunction: a variadic main is admitted | C/SemTestsVarargsFrontend `intake_refuses_variadic_main` | not measured |
+| `va-def-unproto-typed` | Frontend/Typed | Typed.func: a variadic definition without a prototype is typed | C/SemTestsVarargsFrontend `intake_refuses_variadic_unproto` | not measured |
 | `va-callout-fixed` | C/Step | VaCallOut: a named parameter with no psABI class leaves the call inside the domain | C/SemTestsStructAbi `call_va_named_agg_out` | not measured |
 | `va-target-entry` | C/Step | CallStep.internalVa: the System V layout on any target | C/SemTestsVarargs `call_va_sysv` | not measured |
 | `va-target-callout` | C/Step | VaCallOut: a call on a non-System V target is not outside the domain | C/SemTestsVarargs `call_va_aapcs64_out` | not measured |
@@ -7331,7 +7334,26 @@ back (`Mem.LoadChar.pick`); a `register`-like object's byte stored as `.undef`
 and, at C1 (before C2a, section *A dead pointer's fragment reads as its address byte* below),
 a dead pointer's fragment still read as `.undef`. `RedUB.picked`
 makes a redex undefined when some pick of the byte it reads as a
-character (`RedReadsChar`, `readTarget`) leaves it no step.
+character (`RedReadsChar`, `readTarget`) leaves it no step. Since #574
+the rule is `RedReadsPick`, over a read at any chunk that picks
+(`Chunk.picks`), and a wide read picks too (`Mem.LoadV.wide`,
+`Mem.PickAt` over a list of bytes): `ix-readschar-any`,
+`ix-readschar-anybyte`, `ix-picked-before` and `ix-revealpick-nopick`
+follow the new text, and `ix-wide-off`, `ix-wide-mixed`, `ix-wide-indet`,
+`ix-wide-int`, `ix-wide-flt` and `ix-pickat-reglike` are new, as are
+`ix-revealpick-reveal` and `ix-picked-reveal`: `RedReadsPick` is judged
+in the memory after the reveal, as `RedReadsChar` was. Both are
+equivalent in verdict: a location that resolves only after a reveal has
+a misaligned placement, so the redex is undefined through the reveal
+alone (`RedUB.placed`, `RevealPick.reveal`); they are killed because the
+tests' proofs use the picked witness. These mutants
+of `Mem.LoadV`, `Mem.PickAt` and `Chunk.wide`, but `ix-wide-flt`, are judged by
+C/SemTestsIndetWide, which imports no proof of the compiler (a mutant
+that makes one false would otherwise fail outside the named test, in
+VerifiedCC/IR/Instr/LoadV.lean).
+`ix-wide-indet` is an equivalent mutant while `Mem.Decode` gives no
+`.undef` at a wide chunk (`Mem.load_wide_ne_undef`); it is killed
+because `u_load_not_indet`'s proof uses the premise, not that fact.
 
 The read rules' move to `Mem.LoadV` moves the hunk text of 18 earlier
 mutations (`eo-compoundread-call` and `eo-compoundread-noexpose`, whose rule C1 changed, and 16 others: `c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
@@ -7352,7 +7374,7 @@ they follow the move and were not rerun.
 | `ix-pick-writeback` | C/Mem | LoadChar.pick: the picked byte is not written back, so a later read may differ | C/SemTestsIndet `pick_read` | not measured |
 | `ix-reglike-any` | C/Mem | LoadChar.regLike: any object's never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
 | `ix-undef-any` | C/Mem | LoadChar.undef: a never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
-| `ix-readschar-any` | C/Expr | RedReadsChar: a _Bool read counts too, so it is judged over a pick of its byte | C/SemTestsIndet `bR_not_ub` | not measured |
+| `ix-readschar-any` | C/Expr | RedReadsPick: a _Bool read counts too, so it is judged over a pick of its byte | C/SemTestsIndet `bR_not_ub` | not measured |
 | `ix-readtarget-compound` | C/Expr | readTarget: a compound assignment's read is not the redex's own, so c += INT_MAX on a never-written c is defined | C/SemTestsIndet `caR_picked_ub` | not measured |
 | `ix-readtarget-intptradd` | C/Expr | readTarget: a GNU integer-plus-pointer assignment's read is not the redex's own, so a pick putting the pointer out of its object is not judged | C/SemTestsSmallGaps `intPtrAdd_char_picked_ub` | not measured |
 | `ix-pick-writable` | C/Mem | LoadChar.pick: only a writable object's byte is picked, so a const object's never-written byte is not | C/SemTestsIndet `const_pick` | not measured |
@@ -7367,12 +7389,20 @@ they follow the move and were not rerun.
 | `ix-reglikein-notreg` | C/AddrTaken | regLikeIn: a local the frontend marks notRegisterable (an erased address use or alignment specifier) is register-like | C/SemTestsIndet `frontend_regLike_erased` | not measured |
 | `ix-alloclocals-reglike` | C/Step | AllocLocals: no local's block is register-like | C/SemTestsIndet `allocLocals_regLike` | not measured |
 | `ix-compoundread-load` | C/Expr | Red.compoundRead: the early read is a Load, so it holds a never-written byte the right operand may pick | C/SemTestsIndet `early_read_not_held` | not measured |
-| `ix-readschar-anybyte` | C/Expr | RedReadsChar: a redex's character read may be judged over any byte | C/SemTestsIndet `caR_reads_only` | not measured |
+| `ix-readschar-anybyte` | C/Expr | RedReadsPick: a redex's read may be judged over any byte | C/SemTestsIndet `caR_reads_only` | not measured |
 | `ix-incdec-load` | C/Expr | Red.incDec: the read is a Load, so ++ on a never-written character has no step | C/SemTestsIndet `preIncR_steps` | not measured |
 | `ix-fcompound-load` | C/Expr | Red.fcompound: the read is a Load, so a floating compound on a never-written character has no step | C/SemTestsFltCompound `fcompound_pick_ok` | not measured |
 | `ix-volload-load` | C/Step | VolStep.load: the read is a Load, so a volatile character read of a never-written byte has no ABI value | C/SemTestsVolatile `vol_char_pick` | not measured |
 | `ix-earlyvolobj-loadv` | C/Expr | RedUB.earlyVolObj: the early read is a LoadV leaving the memory unchanged, so a character read that would pick is not judged early | C/SemTestsEvalOrder `early_read_vol_pick_ub` | not measured |
 | `ix-revealpick-nopick` | C/Expr | RevealPick: no pick is fixed in advance, so a volatile RMW's failing pick is not undefined | C/SemTestsVolRMW `sadd_pick_ub` | not measured |
+| `ix-revealpick-reveal` | C/Expr | RevealPick.pick: the read's location is resolved before the reveal, so a read that only the reveal aligns has no pick (a reveal alone, RevealPick.reveal, still fixes a misaligned placement) | C/SemTestsIndetWide `pick_after_reveal` | not measured |
+| `ix-picked-reveal` | C/Expr | RedUB.picked: the read's location is resolved before the reveal, so x += 1 on an unplaced int of alignment 1, whose access resolves only after the reveal, has no picked witness (RedUB.placed still makes it undefined through a misaligned placement) | C/SemTestsIndetWide `addR_picked_after_reveal` | not measured |
+| `ix-wide-off` | C/Mem | LoadV.wide: a wide read never picks, so the read of w, a never-written unsigned int that is not register-like, has no result | C/SemTestsIndetWide `w_read_picks` | not measured |
+| `ix-wide-mixed` | C/Mem | LoadV.other: a wide read of a never-written byte may still give mixed | C/SemTestsIndetWide `u_load_not_indet` | not measured |
+| `ix-wide-indet` | C/Mem | LoadV.other: the premise excludes mixed only, not .undef | C/SemTestsIndetWide `u_load_not_indet` | not measured |
+| `ix-wide-int` | C/Mem | Chunk.wide: no multi-byte integer chunk is wide, so the read of w, a never-written unsigned int that is not register-like, gives mixed (LoadV.other) and loses its picked result (character reads still pick) | C/SemTestsIndetWide `w_read_picks` | not measured |
+| `ix-wide-flt` | C/Mem | Chunk.wide: no floating chunk picks | C/SemTestsIndetFloat `a0_read_picks` | not measured |
+| `ix-pickat-reglike` | C/Mem | PickAt: a register-like object's never-written bytes are picked too | C/SemTestsIndetWide `r_load_indet` | not measured |
 | `ix-addrtaken-assign` | C/AddrTaken | ExprNode.addrTaken: an assignment's object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-addrtaken-incdec` | C/AddrTaken | ExprNode.addrTaken: an incremented object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-addrtaken-init` | C/AddrTaken | Stmt.addrTaken: an object declared with an initialiser stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
@@ -7913,7 +7943,7 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 |---|---|---|---|---|
 | `va-call-bound` | Frontend/Slice | checkVaArgs: a variadic call may pass 23 arguments | tests/lean/IntakeTests `variadic_call_checked` | not measured |
 | `va-call-trailing` | Frontend/Slice | checkVaArgs: the trailing arguments' types are not checked | tests/lean/IntakeTests `variadic_call_checked` | not measured |
-| `va-def-accepted` | Frontend/Slice | checkFunction: a variadic definition is not refused as one | tests/lean/IntakeTests `variadic_definition_refused` | not measured |
+| `va-def-covered-declared` | Frontend/Slice | Slice.checkCovered: a definition's coverage is asked of its declared type, so a variadic one is refused | tests/lean/IntakeTests `variadic_definition_accepted` | not measured |
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
 | `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass 23 arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
 

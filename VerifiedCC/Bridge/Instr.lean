@@ -275,6 +275,79 @@ theorem MemInv.load_loc (hI : MemInv ta m f) {c : Chunk} {al : Nat} {p : Ptr} {t
   cases hL with
   | mk hR _ _ => exact hI.resolve hp.norm hR
 
+theorem fillUndef_getElem {bs : List AByte} {xs : List (BitVec 8)} (hl : xs.length = bs.length) (i : Nat)
+    (hi : i < bs.length) :
+    (C.Mem.fillUndef bs xs)[i]'(by rw [C.Mem.fillUndef_length hl]; exact hi) =
+      if bs[i] = .undef then .int (xs[i]'(hl ▸ hi)) else bs[i] := by
+  induction bs generalizing xs i with
+  | nil => simp at hi
+  | cons a bs ih =>
+    cases xs with
+    | nil => simp at hl
+    | cons x xs =>
+      simp only [List.length_cons, Nat.add_right_cancel_iff] at hl
+      cases i with
+      | zero => cases a <;> simp [C.Mem.fillUndef]
+      | succ i =>
+        have := ih hl i (by simpa using hi)
+        cases a <;> simpa [C.Mem.fillUndef] using this
+
+/-- **A wide read's pick** (`Mem.LoadV.wide`): a read at a wide chunk
+(`Chunk.wide`) of bytes of an object that is not `register`-like, one
+of which at least is indeterminate, picks the flat bytes for them, which
+keeps the memories related, and then reads the bytes, which spell the
+flat word. -/
+theorem MemInv.loadAt_wide (hI : MemInv ta m f) {t : Sty} {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId}
+    {off : Nat} {m₁ : Mem} {v₁ : Val} {ws : List (BitVec 8)} (hp : PtrTgt ta m p tt)
+    (hL₁ : Mem.Load m (Cfg.chunkOf t) al p b off m₁ v₁) (hread : readBytes f tt (Cfg.chunkOf t).size = some ws)
+    (hw : (Cfg.chunkOf t).wide = true)
+    (hpk : ∃ blk, m.blocks b = some blk ∧ blk.regLike = false ∧
+      ∃ i, i < (Cfg.chunkOf t).size ∧ blk.contents (off + i) = .undef) :
+    ∃ m' v, LoadAt .char m (Cfg.chunkOf t) al p b off m' v ∧ MemInv ta m' f ∧ MemExt ta ta m m' ∧
+      Keeps m m' ∧ TRel ta m' t v (ofBytes t.width ws) := by
+  obtain ⟨blk₀, a₀, hb₀, hal, ho, hta, hoff, rfl⟩ := hI.load_loc hp hL₁
+  obtain ⟨blk, hb, hreg, i₀, hi₀, hu₀⟩ := hpk
+  have e : blk = blk₀ := Option.some.inj (hb.symm.trans hb₀)
+  subst e
+  have hR : m.Resolve (m.norm p) (Cfg.chunkOf t).size al b off := by cases hL₁ with | mk hR _ _ => exact hR
+  obtain ⟨hwl, hws⟩ := readBytes_spec hread
+  have hgl : (Mem.getBytes blk off ws.length).length = ws.length := by simp [Mem.getBytes]
+  have hfl : (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws).length = ws.length :=
+    by rw [C.Mem.fillUndef_length hgl.symm, hgl]
+  have hIP : MemInv ta (m.update b (Mem.setBytes blk off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws))) f := by
+    refine hI.setBytes hb hal ho hta (ws := ws) (by rw [hfl]) (by rw [hfl, hwl]; exact hoff) (fun i h => ?_)
+      (fun j => ?_)
+    · have hi : i < ws.length := by rw [hfl] at h; exact h
+      have hgi : i < (Mem.getBytes blk off ws.length).length := by rw [hgl]; exact hi
+      rw [fillUndef_getElem hgl.symm i hgi]
+      split
+      · simp [ByteRel]
+      · obtain ⟨w, hfw, hrel⟩ := hI.contents b blk a₀ (off + i) hb hal ho hta (by rw [hwl] at hi; omega)
+        have e : f (a₀ + off + i) = some (ws[i]'hi) := hws i (by rw [← hwl]; exact hi)
+        rw [show a₀ + (off + i) = a₀ + off + i by omega, e] at hfw
+        cases hfw
+        simpa [Mem.getBytes] using hrel
+    · split
+      · rename_i hj
+        obtain ⟨hj₁, hj₂⟩ := hj
+        have hi : j - (a₀ + off) < (Cfg.chunkOf t).size := by rw [← hwl]; omega
+        have e := hws (j - (a₀ + off)) hi
+        rw [show a₀ + off + (j - (a₀ + off)) = j by omega] at e
+        rw [e, List.getElem?_eq_getElem]
+      · rfl
+  have hextP := memExt_update (ta := ta) hb (x := Mem.setBytes blk off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws))
+    rfl id
+  have hkP := Keeps.setBytes hb off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws)
+  have hRP := C.Mem.resolve_update_setBytes hb off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws) hR
+  rw [← C.Mem.norm_update_setBytes hb off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws) p] at hRP
+  obtain ⟨ws', hread', m', v, hL', hI', hext, hk, hv⟩ :=
+    hIP.load_res (chunk_ne_bool t) (hextP.ptrTgt hp) hRP (blk := Mem.setBytes blk off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws)) (by simp [Mem.update])
+  rw [hread] at hread'; cases hread'
+  have hpick : C.Mem.PickAt m b off ws
+      (m.update b (Mem.setBytes blk off (C.Mem.fillUndef (Mem.getBytes blk off ws.length) ws))) :=
+    .mk hb hal hreg ⟨i₀, by rw [hwl]; exact hi₀, hu₀⟩
+  exact ⟨m', v, Mem.LoadV.wide hw hL₁ hwl hpick hL', hI', hextP.trans hext, hkP.trans hk, load_trel hL' hv⟩
+
 /-- **A flagged load** (`LoadAt`): whenever the source can make it, the
 flat machine reads the bytes at the pointer's target address, and the
 source can make it with a value related to the word they spell. A
@@ -304,9 +377,31 @@ theorem MemInv.loadAt (hI : MemInv ta m f) {t : Sty} {ch : LoadKind} {al : Nat} 
   obtain ⟨ws, hread, m', v, hL', hI', hext, hk, hv⟩ := hI.load (chunk_ne_bool t) hp hL₁
   by_cases hnp : Mem.NoPick m (Cfg.chunkOf t) b off v
   · exact ⟨ws, hread, m', v, Mem.LoadV.ofNoPick hL' hnp, hI', hext, hk, load_trel hL' hv⟩
+  by_cases hch : ∃ s, Cfg.chunkOf t = .int 1 s
+  case neg =>
+    have hw : (Cfg.chunkOf t).wide = true := Classical.byContradiction fun hw =>
+      hnp ⟨fun s e => absurd ⟨s, e⟩ hch, fun e => absurd e hw⟩
+    have hvi : v.Indet := Classical.byContradiction fun h =>
+      hnp ⟨fun s e => absurd ⟨s, e⟩ hch, fun _ hi => absurd hi h⟩
+    obtain ⟨bs, rfl⟩ : ∃ bs, v = .mixed bs := by
+      cases v with
+      | mixed bs => exact ⟨bs, rfl⟩
+      | undef => exact absurd rfl (Mem.load_wide_ne_undef hL' hw)
+      | _ => simp [Val.Indet] at hvi
+    obtain ⟨blk, hb⟩ : ∃ blk, m.blocks b = some blk := by cases hL' with | mk _ hb _ => exact ⟨_, hb⟩
+    have hpk : ∃ blk, m.blocks b = some blk ∧ blk.regLike = false ∧
+        ∃ i, i < (Cfg.chunkOf t).size ∧ blk.contents (off + i) = .undef := by
+      refine ⟨blk, hb, ?_, ?_⟩
+      · cases hr : blk.regLike
+        · rfl
+        · exact (hnp ⟨fun s e => absurd ⟨s, e⟩ hch, fun _ _ => ⟨blk, hb, .inl hr⟩⟩).elim
+      · exact Classical.byContradiction fun hne => hnp ⟨fun s e => absurd ⟨s, e⟩ hch, fun _ _ =>
+          ⟨blk, hb, .inr fun i hi hu => hne ⟨i, hi, hu⟩⟩⟩
+    exact ⟨ws, hread, hI.loadAt_wide hp hL' hread hw hpk⟩
   obtain ⟨s, hc, hvu, hall⟩ : ∃ s, Cfg.chunkOf t = .int 1 s ∧ v = .undef ∧
       ∀ blk, m.blocks b = some blk → blk.regLike = false ∧ blk.contents off = .undef := by
-    refine Classical.byContradiction fun hne => hnp fun s hc hvu => ?_
+    obtain ⟨s₀, hc₀⟩ := hch
+    refine Classical.byContradiction fun hne => hnp ⟨fun s hc hvu => ?_, fun hw => by rw [hc₀] at hw; cases hw⟩
     obtain ⟨blk, hb⟩ : ∃ blk, m.blocks b = some blk := by cases hL' with | mk _ hb _ => exact ⟨_, hb⟩
     refine ⟨blk, hb, ?_⟩
     cases hr : blk.regLike

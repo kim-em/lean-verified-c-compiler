@@ -59,10 +59,16 @@ theorem Load.ext {m m' : Mem} {c al p b off v} (h : Load m c al p b off m' v) :
     have := h3.ext d
     rwa [commit_ext] at this
 
+theorem PickAt.ext {m m' : Mem} {b off xs} (h : PickAt m b off xs m') :
+    PickAt (m.withExt d) b off xs (m'.withExt d) := by
+  cases h with
+  | mk hb ha hr hu => exact .mk hb ha hr hu
+
 theorem LoadV.ext {m m' : Mem} {c al p b off v} (h : LoadV m c al p b off m' v) :
     LoadV (m.withExt d) c al p b off (m'.withExt d) v := by
   cases h with
-  | other hc h => exact .other hc (h.ext d)
+  | other hc h hw => exact .other hc (h.ext d) hw
+  | wide hw h₁ hx hp h => exact .wide hw (h₁.ext d) hx (hp.ext d) (h.ext d)
   | char h =>
     cases h with
     | load h hv => exact .char (.load (h.ext d) hv)
