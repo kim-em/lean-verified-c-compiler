@@ -180,7 +180,9 @@ storage ends at byte `lim`), and the path from it (the frontend's
 pointer ranges over the elements of the array at `path` (after a
 decay), rather than designating the object at `path`. `chr`: the
 pointer took a character view since a constructor last reset it (member
-selection and decay set `chr := false`, bounded or widened alike), by a
+selection and a decay that builds a new designation set `chr := false`,
+bounded or widened alike; decay cases (b) and (c) that return the
+incoming designation keep it, section 3.2), by a
 conversion to a character type (case 1, section 3.5) or a character
 reload's reinterpretation (section 3.6); with ruling R1 it is part of the
 metadata that a widened pointer's later conversions and reloads must
@@ -610,14 +612,16 @@ constructor that changes a path does so through one operation,
 `Des.setPath u d p'`: it keeps the records of the longest common prefix
 of `d.path` and `p'`, drops those of the removed suffix, and records
 each array step `p'` introduces beyond that prefix by the acting unit
-`u`'s declaration and level. When `u` has no declaration of the step's
-base type (it knows the structure only through the designation it was
-passed, as a unit that decays `*(int (*)[1])v` for a `void *v` from
-`&s` without declaring `struct S`), the step is recorded by the root
+`u`'s declaration and level. When `u` has no usable translation for
+the step (no declaration of the step's base type, or only an
+incomplete one such as `struct S;`, which has no member step or length
+policy to read: it knows the structure only through the designation
+it was passed, as a unit that decays `*(int (*)[1])v` for a `void *v`
+from `&s`), the step is recorded by the root
 unit's declaration at the root unit's level (`flexOf d.unit`, through
 `stepMap`), the declaration the path's indices already name; the
 operation is total. S2a pins that route with the two units at
-different profiles. Member selection, every decay case, the
+different profiles, both with no declaration and with `struct S;`. Member selection, every decay case, the
 upward and reload rebases, case 4's rebase branches and the bit-field
 field path all use it. So `*(int (*)[1])(void *)&s` for `struct S { int
 a[1]; } s`, whose decay resolves the initial array member (6.7.2.1p15),
@@ -685,12 +689,20 @@ drop qualifier witnesses the definition may not have; it gives no
 bound. The drop is per element. For an anchor at an element (the array
 named), the elements every compatible definition has keep their
 witnesses: for a declared length `n ≥ 1`, the first `n` inside the
-object, since an array type compatible with `T[n]` has length `n` or is
+object, `n` taken over all the linked units' declarations of the
+symbol (the largest stated length at that array), not from the view
+`InitBlock.objEnv` picks at startup, since 6.2.7p2 makes every
+declaration of the object compatible with its definition, so a `[1]`
+declaration constrains the definition even when startup picks `[]`;
+and an array type compatible with `T[n]` has length `n` or is
 incomplete (6.7.6.2p6), and an incomplete flexible member's replacement
-array covers them where `.` or `->` names it (6.7.2.1p18). Only the
-other elements are dropped: those past `n`, and every element of a
-declared `[]`, which a compatible GNU `[0]` definition may leave as
-padding. For an anchor at an enclosing object, all of the array's
+array covers them where `.` or `->` names it (6.7.2.1p18). A
+guaranteed element's qualifier witness is read from a declaration
+stating `n` (compatible declarations agree on the element type's
+qualifiers, 6.7.6.2p6, 6.2.7p1), so both startup choices give it.
+Only the other elements are dropped: those past `n`, and every element
+when no linked declaration states a length, since a compatible GNU
+`[0]` definition may leave them as padding. For an anchor at an enclosing object, all of the array's
 witnesses are dropped, since a flexible definition makes those bytes
 the structure's padding there (section 5.2, *Flexible tails*).
 
@@ -792,8 +804,10 @@ instruction fill in alike:
   view, not of an incoming designation, so a constructor that forms a
   root, a fresh root from a whole base included, looks the policy up for
   the root it forms, and `Des.Decl` of that root decides whether the
-  declared type applies. It feeds S4's qualifier witnesses and S3's
-  owner test only; flexible-like arrays and their bounds follow the
+  declared type applies. It feeds S4's qualifier witnesses, and S3's
+  translation of path indices into the block's unit only: S3's
+  eligibility and owner tests read the selection-side lookup (section
+  5.1); flexible-like arrays and their bounds follow the
   selecting unit's declaration (above). At level 3, with `struct F {
   long n; char tag; char data[]; }` chosen for the block and a
   compatible `struct F { long n; char tag; char data[1]; }` in the
@@ -1497,7 +1511,7 @@ decay, asserting the sticky designation and the absent bound right after
 the conversion and after projecting the member. Every one of the
 four numbered cases but case 2 also sets `part := false` in the
 designation it gives, both rebase paths of case 4 and its last branch
-returning `s.des` included (the function-to-function rule above is
+returning `s.des` included (the function-to-function rule after case 4, *Function pointers come first*, is
 separate and keeps the flags it has): only `__real__` and `__imag__` make a
 part pointer, and only arithmetic and qualifier-only conversions keep
 one, so `(double *)(void *)&__imag__ z` is classified as on main. S3
@@ -1954,8 +1968,8 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   and function pointer decodes keep the bound and designation their
   dispatch allows and return no evidence.
   Every pointer this shared decode and reassembly boundary yields
-  (`wholePtr`, `Decode.ptrWhole`, `Decode.ptrInts`, `Decode.ptrIndet`,
-  `fnWhole`, `fnInts`) has `ev := none`, set at the boundary itself, so
+  (`wholePtr`, `Decode.ptrWhole`, `Decode.ptrInts`, `fnWhole`,
+  `fnInts`; `Decode.ptrIndet` yields `.mixed`, no pointer) has `ev := none`, set at the boundary itself, so
   no decoder or caller can carry evidence out of a byte read.
 - **The reload type.** The type a pointer was stored at is not recorded,
   and its representation may be read at another pointer type: a
@@ -2325,13 +2339,20 @@ item 2, and the zero-size precedence).
   `(unsigned char *)&g.f` is judged by B's definition, whose element
   there is `const` but not named by that anchor (section 5.2's sweep,
   row 3: 3c's). S4 pins both directions with the plain `raw`
-  alternative. S3's owner test reads the declared view (section
-  2.2). So for `union U { struct F { int n;
+  alternative. S3's producers and owner test read the selection-side
+  lookup, the declared view only translating indices into the block's
+  unit (section 5.1's eligibility rule). So for `union U { struct F { int n;
   struct E { unsigned f : 1; } a[1]; } s; unsigned cap[8]; } u` at level
   0, `p = &u.s.a[1]` is both bounded and witnessed through
   `Sub.trailElem`, and S3 translates both the owner and the field path
   of `(p->f = 1) + *(unsigned char *)p`, which conflicts (N10). S3 pins
-  that pair. Only the legacy fallback queries, the 3c and 3d fallbacks
+  that pair, and for the cross-unit form (A `struct F { long n; int
+  tag; struct E data[]; }`, B defining `g` with `data[1]`, the union's other alternative
+  `unsigned char raw[32]`, both `F`s of size 16), A's `p = &g.f.data[1]` at byte 16
+  has selection-side owner and field paths, so the same pair in A
+  conflicts (N10) though B's definition has padding there, beside the
+  different-alternative control `(p->f = 1) + g.raw[16]`, defined. Only
+  the legacy fallback queries, the 3c and 3d fallbacks
   included, pass the
   empty policy. Since `famElem` and `famElemIn` are not changed, every
   fallback witness set is exactly today's. S2a proves the lemma that,
@@ -2875,7 +2896,8 @@ producer:
 2. **The owner tests.**
    - A `repr (some o)` byte conflicts with a bit-field touch of field
      path `f`, one of them a write, when the byte holds one of the
-     field's bits and `o` is a prefix of `f` (N10, new). This covers a
+     field's bits and `o` is a prefix of `f` (N10, new), `o` and `f`
+     both eligible by the selection-side rule above. This covers a
      byte of the field's containing structure or of an enclosing object.
    - If `o` and `f` diverge at a union's member step, the exception above
      separates them. So `(u.s.f = 1) + (*(unsigned char *)&u.j = 0)` for
@@ -3100,7 +3122,12 @@ Then, in this order:
    another reason (a `const long n` member, or a `const` array that is
    not possibly flexible). The extra element is the control:
    `*(unsigned char *)&g.s.data[1] = 0` (byte 10), which the fixed `[1]`
-   makes padding, keeps 3c's result under both startup choices. The same
+   makes padding, keeps 3c's result under both startup choices; S4 runs
+   it at level 0, where `data[1]` is an element of the selection, and
+   asserts the element anchor exists before the definition-side witness
+   is dropped (at level 3 the address is one past the fixed array and
+   `Des.holder` gives no element anchor, so the control would not reach
+   the rule), and does the same for the `volatile` control. The same
    per-element rule judges a `volatile` element type under an unqualified
    structure: `data[0]` keeps its `volatile` (N8 for a non-volatile
    lvalue), `data[1]` has none. When a unit defines `g` with the fixed
@@ -3138,7 +3165,7 @@ Then, in this order:
    |---|---|---|---|---|---|
    | 1 | the element (array named) | unit, frozen replay | declared or extra elements the definition supplies an element witness for | char, scalar | refused (N7, N8; 6.7.3p6) |
    | 1a | the same | unit, another unit's definition | extra elements of the selection that the definition makes padding (A `const char data[]`, B defining `const char data[1]`, byte 10) | char, scalar | 3c's (and 3d's): no element witness from the definition (section 3.8) |
-   | 2 | the element | `objEnv` | the same, outside the possibly flexible arrays or inside them at an element every compatible definition has (`data[0]` of a declared `data[1]`; a byte that is a qualified element under every compatible definition) | char, scalar | refused under both startup views; inside them, row 6's verdict, under both startup choices |
+   | 2 | the element | `objEnv` | the same, outside the possibly flexible arrays or inside them at an element every compatible definition has (`data[0]` where a linked declaration states `data[1]`; a byte that is a qualified element under every compatible definition) | char, scalar | refused under both startup views; the elements not every compatible definition has are row 6's |
    | 3 | enclosing structure, union member, whole object | unit, frozen | padding where elements may lie | char | 3c's (writable padding) |
    | 4 | the same | unit, frozen | the same | wider scalar, `*(int *)((unsigned char *)&s + offsetof(struct F, a)) = 0` | 3c's: resolution from the anchor selects no flexible element. This is an interior-offset control; the discriminator is at the same address: GNU `union U { struct F { const int a[0]; } s; int raw[4]; } u` at level 0, `*(int *)(void *)&u.s = 1` (no element anchor) against `*(int *)u.s.a = 1` (the array named: refused) |
    | 5 | the same | unit, frozen | the declared array's own elements (`[1]`, `[N]`) | char, scalar | refused (N7): a member object |
@@ -3818,7 +3845,7 @@ pre-read) pass to the PR that lowers each route. The index:
 | the part pointer's `void *` round trip, `(double *)(void *)&__imag__ s.z + 2` | section 3.5 | `slice.complex`, with an IntakeTests guard for the exact `__imag__` spelling beside the existing `__real__` one; the C verdict, and constructed IR composing the part formation and the two conversions, asserting `+ 2` crosses the restored bound inside the block |
 | the `int (*)[]` recording controls, `(int (*)[3])(void *)(q = p) + 1` for `int (*p)[] = &s.a` and its pointer-to-pointer analogue | section 3.5 | `slice.type` (the incomplete-array pointer); the C verdicts (widened), and constructed IR |
 | the evaluated VLA casts of the `Ev.dims` fixtures (`int (*)[n]` and `int (*)[n][m]` round trips) | section 3.5 | `slice.vla`; the C verdicts, and constructed IR asserting the restoration right after the cast |
-| the exact GNU `void * + 0` on an evidence-bearing value | section 3.3 | the documented `slice.expr` guard; the C verdict (`ev` cleared) |
+| the exact GNU `void * + 0` on an evidence-bearing value | section 3.5 (the arithmetic rule is section 3.3's) | the documented `slice.expr` guard; the C verdict (`ev` cleared) |
 | the value-producing GNU statement expression `((int *)({ (void *)&s.x; }))[1]` | section 3.5 | `slice.expr`; the C verdict (widened) only, as there is no IR operation for it |
 | K4a's standalone formations `(void)(u.in.f.a + 1)` and `(void)(u.in.f.a + 3)`, at the default level and at level 3 | section 4.3, K4a | `slice.union-addr` (the decay under `.ptrAdd`); the C and constructed-IR arithmetic verdicts pinned separately |
 | the explicit cast-and-add on `__builtin_memcpy`'s result, `(int *)__builtin_memcpy(&s.a[1], &src, sizeof src) + 2` | section 3.7 | an IntakeTests guard for that spelling, beside `memcpy_value_discarded`; the C and constructed-IR verdicts |
