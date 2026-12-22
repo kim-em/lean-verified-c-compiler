@@ -281,7 +281,8 @@ def retMatches (f : FunType) (ty : QualType) : (floats : Bool := false) → (vol
       isVoidTy f.ret == isVoidTy ty
 
 /-- The slice type of a pointer to the function type `fty`, if it is a
-pointer to a function of the slice (`Slice.Ty.fn`). -/
+pointer to a function of the slice (`Slice.Ty.fn`; a variadic one too
+since fn-ptr F3d). -/
 def fnPtrTo (fty : FunType) : Option Slice.Ty :=
   match Slice.CType.slice? (.pointer (.mk (.function fty) {} none)) with
   | some (.ptr (.fn r ps)) => some (.ptr (.fn r ps))
@@ -319,6 +320,10 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
   -- C17 6.5.2.2p9, 6.7.3p10, 6.7.6.3p15), which `WellTyped` gives.
   -- Since fn-ptr F3c, at most `Slice.maxSseArgs` (8) of them of class
   -- SSE (`float`, `double`), as `Slice.checkCallee` and `Bounds` bound.
+  -- Since fn-ptr F3d the pointee may be variadic (`Slice.TyList.va`, so
+  -- the equality tells a variadic type from a non-variadic one); these
+  -- bound its named parameters, and `callArity` the call's arguments at
+  -- `Slice.callType`, as for a direct variadic call.
   | fn => (fnPtrTo fty).isSome && QualType.slice? fn.ty == fnPtrTo fty &&
       decide (fty.params.length ≤ Slice.maxCallArgs) && decide (Slice.sseCount fty.params ≤ Slice.maxSseArgs)
 

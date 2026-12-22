@@ -1584,6 +1584,24 @@ theorem typed_fnptr_callee_sse :
       (true, false, true, false) := by
   decide +kernel
 
+/-- A function pointer to the variadic `int (int, ...)`, as a value
+(fn-ptr F3d). -/
+def fnPtrTyVa : LeanCFrontend.Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk intTy [intTy] true true)) {} none)) {} none
+def calleeFpVa : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) fnPtrTyVa .lvalue pos0) false false []) fnPtrTyVa .rvalue pos0
+
+/-- A call through a pointer to a variadic function (fn-ptr F3d) is
+through its pointee's type, variadic: not through the non-variadic type
+with the same named parameters, nor the other way round (C17 6.7.6.3p15:
+not compatible). -/
+theorem typed_fnptr_callee_va :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] true true) calleeFpVa,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] false true) calleeFpVa,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] true true) (calleeFpN 1)) =
+      (true, false, false) := by
+  decide +kernel
+
 /-- The declarations of a unit with every parameter made `int *`. -/
 def ptrParamDecls (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => if f.body.isNone then

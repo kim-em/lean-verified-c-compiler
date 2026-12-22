@@ -194,17 +194,19 @@ theorem mapM_some_length {α β : Type} {f : α → Option β} :
 
 /-! ### What a selected instruction satisfies -/
 
-/-- What an indirect call's signature satisfies (fn-ptr F2, F3a, F3c): it
-is the signature, with floating types (fn-ptr F3c), of the call type
-`Slice.callType fty args` (prototyped, not variadic), which is a
-function type of `Typed` (`Typed.funTypeOk` with floats), with at most
-`Slice.maxCallArgs` parameters in all, at most `Slice.maxSseArgs` of
-them of class SSE, the trailing arguments' C types and the variadic mark
-aside (`Sig.vaTys`, `Sig.va`). -/
+/-- What an indirect call's signature satisfies (fn-ptr F2, F3a, F3c,
+F3d): it is the signature, with floating types (fn-ptr F3c), of the call
+type `Slice.callType fty args` (prototyped, not variadic; for a variadic
+`fty`, since fn-ptr F3d, its parameters followed by the trailing
+arguments' types), which is a function type of `Typed`
+(`Typed.funTypeOk` with floats), with at most `Slice.maxCallArgs`
+parameters of class INTEGER and `Slice.maxSseArgs` of class SSE, the
+trailing arguments' C types and the variadic mark aside (`Sig.vaTys`,
+`Sig.va`). -/
 def IndKey (sig : Sig) : Prop :=
   ∃ fty args, Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) true =
       some { sig with vaTys := [], va := false } ∧
-    (Frontend.Slice.callType fty args).params.length ≤ Frontend.Slice.maxCallArgs ∧
+    Frontend.Slice.intCount (Frontend.Slice.callType fty args).params ≤ Frontend.Slice.maxCallArgs ∧
     Frontend.Slice.sseCount (Frontend.Slice.callType fty args).params ≤ Frontend.Slice.maxSseArgs ∧
     Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
 

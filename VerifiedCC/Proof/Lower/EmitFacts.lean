@@ -130,15 +130,17 @@ it passes its arguments `args` as (`Slice.callType`: `fty`'s, or for a
 variadic `fty` or one without a prototype, extended by the trailing
 arguments, all of them without a prototype), its trailing arguments' C
 types aside (`Sig.vaTys`); or an indirect call (fn-ptr F3a) at the
-signature, with floating types (fn-ptr F3c), of a call type with at most
-`Slice.maxCallArgs` parameters in all, at most `Slice.maxSseArgs` of
-them of class SSE (`Typed.calleeCompat`), its trailing arguments' C types
+signature, with floating types (fn-ptr F3c), of a call type (for a
+variadic `fty`, since fn-ptr F3d, extended by the trailing arguments)
+with at most `Slice.maxCallArgs` parameters of class INTEGER and
+`Slice.maxSseArgs` of class SSE (`Typed.calleeCompat`, and
+`Typed.callArity` for a variadic one), its trailing arguments' C types
 and the variadic mark aside too (`Sig.vaTys`, `Sig.va`). A call's type is `Typed.funTypeOk` with floats at the volatile flag
 `vol` of the typing its expression was lowered at. -/
 def CallGood (P : Ast.Program) (S : List String) (i : IR.Instr) (vol : Bool := false) : Prop :=
   match i with
   | .call _ (.indirect _) sig _ => ∃ fty args, sigOf? Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
-      (Slice.callType fty args).params.length ≤ Slice.maxCallArgs ∧
+      Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
       Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs ∧
       Typed.funTypeOk (Slice.callType fty args) true vol = true
   | .call dst (.direct g) sig _ => ∃ s ln d fty args, g = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
@@ -253,23 +255,32 @@ theorem calleeCompat_of {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {f : Str
   · cases h
 
 /-- A call through a pointer to a function (fn-ptr F3a, F3c) is through a
-non-variadic type with at most `Slice.maxCallArgs` parameters, at most
-`Slice.maxSseArgs` of them of class SSE. -/
+type with at most `Slice.maxCallArgs` named parameters, at most
+`Slice.maxSseArgs` of them of class SSE; since fn-ptr F3d the type may
+be variadic. -/
 theorem calleeCompat_indirect {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr}
     (h : Typed.calleeCompat Y fty fn = true) (hd : directOf fn = none) :
-    fty.variadic = false ∧ fty.params.length ≤ Slice.maxCallArgs ∧
-      Slice.sseCount fty.params ≤ Slice.maxSseArgs := by
+    fty.params.length ≤ Slice.maxCallArgs ∧ Slice.sseCount fty.params ≤ Slice.maxSseArgs := by
   unfold Typed.calleeCompat at h
   split at h
   · simp [directOf] at hd
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    refine ⟨?_, h.1.2, h.2⟩
-    obtain ⟨r, ps, v, p⟩ := fty
-    have h1 := h.1.1.1
-    cases v
-    · rfl
-    · exfalso
-      simp [Typed.fnPtrTo, Slice.CType.slice?] at h1
+    exact ⟨h.1.2, h.2⟩
+
+/-- The bounds of a call through a pointer to a function at its call type
+(`Slice.callType`): for a non-variadic prototyped type, the type's own
+(`calleeCompat_indirect`); for a variadic one (fn-ptr F3d), the
+per-class counts `Typed.callArity` asks. -/
+theorem indirect_callType_bounds {fty : FunType} {args : Array Ast.Expr}
+    (hn : fty.params.length ≤ Slice.maxCallArgs) (hs : Slice.sseCount fty.params ≤ Slice.maxSseArgs)
+    (hp : fty.prototyped = true) (ha : Typed.callArity fty args = true) :
+    Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
+      Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs := by
+  cases hv : fty.variadic
+  · rw [Slice.callType_of_not_variadic hv hp]
+    exact ⟨Nat.le_trans (List.length_filter_le _ _) hn, hs⟩
+  · simp only [Typed.callArity, hv, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at ha
+    exact ha.2
 
 /-! ### Small relations -/
 
@@ -639,13 +650,13 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
             hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hret.symm, hn.1.1.2, funTypeOk_atTrue hn.1.1.1.1.2⟩
     | indirect p =>
       obtain ⟨hp, hd⟩ := hcl
-      obtain ⟨hv, hn', hns⟩ := calleeCompat_indirect hcm.1 hd
+      obtain ⟨hn', hns⟩ := calleeCompat_indirect hcm.1 hd
       have hpro := unprotoCallOk_indirect hcm.2 hd
+      have hb := indirect_callType_bounds hn' hns hpro hn.1.1.2
       first
         | exact ⟨hp, h2.2⟩
-        | exact ⟨fty, args, hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _),
-            by rw [Slice.callType_of_not_variadic hv hpro]; exact hn',
-            by rw [Slice.callType_of_not_variadic hv hpro]; exact hns, funTypeOk_atTrue hn.1.1.1.1.2⟩
+        | exact ⟨fty, args, hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hb.1, hb.2,
+            funTypeOk_atTrue hn.1.1.1.1.2⟩
   case callVal =>
     intro fl fn args fty _ ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
     have hn := (expr_node ht).resolve_right (by rintro ⟨-, h'⟩; simp [Typed.nodeF] at h')
@@ -665,13 +676,13 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
             hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hret.symm, hn.1.1.2, funTypeOk_atTrue hn.1.1.1.1.2⟩
     | indirect p =>
       obtain ⟨hp, hd⟩ := hcl
-      obtain ⟨hv, hn', hns⟩ := calleeCompat_indirect hcm.1 hd
+      obtain ⟨hn', hns⟩ := calleeCompat_indirect hcm.1 hd
       have hpro := unprotoCallOk_indirect hcm.2 hd
+      have hb := indirect_callType_bounds hn' hns hpro hn.1.1.2
       first
         | exact ⟨hp, h2.2⟩
-        | exact ⟨fty, args, hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _),
-            by rw [Slice.callType_of_not_variadic hv hpro]; exact hn',
-            by rw [Slice.callType_of_not_variadic hv hpro]; exact hns, funTypeOk_atTrue hn.1.1.1.1.2⟩
+        | exact ⟨fty, args, hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hb.1, hb.2,
+            funTypeOk_atTrue hn.1.1.1.1.2⟩
   case fconst32 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fconst64 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fltConv =>
