@@ -936,8 +936,9 @@ theorem testS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool}
 theorem stmtArrRefs_toList (a : Array Ast.Stmt) : C.stmtArrRefs a = C.stmtListRefs a.toList := by
   cases a; rfl
 
-/-- **The lowered code of a `Typed` statement** names only good symbols
-and makes only good calls, at either flag `fl`. -/
+/-- **The lowered code of a `Typed` statement** of a function whose
+result is no structure or union (`hRet`) names only good symbols and
+makes only good calls, at either flag `fl`. -/
 theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) (hRet : ∀ k, ret.ty ≠ .composite k)
     {fl : Bool} {X : SCtx} {st n st' n'} (h : LowSAt fl X st n st' n') :
     X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl = true → (∀ x ∈ C.stmtRefs st, x ∈ S) →

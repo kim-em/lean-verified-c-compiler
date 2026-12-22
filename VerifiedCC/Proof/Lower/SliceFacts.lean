@@ -289,7 +289,7 @@ theorem defSlice {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.ma
   have htf : Typed.func Target.x86_64_linux P d body fl = true := by
     have := ht.funcs d hd; rw [hb] at this; exact this
   obtain ⟨hnb, hnames, hsz, hpsl⟩ := typedFunc_facts htf
-  refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, Progress.func_funType htf, typedFunc_pmap htf⟩
+  refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, Progress.func_funType htf (noSret_of_check hc d hd body hb), typedFunc_pmap htf⟩
   · obtain ⟨hloc, hinc, hfi⟩ := hps p hp
     rcases hpsl p hp with hs | ⟨rfl, hf⟩
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
@@ -317,6 +317,16 @@ theorem defIncomingAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : 
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
   have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
   exact checkFunction_incoming hb (check_functionAt hc hd (by simp [hb]))
+
+/-- At either flag, no definition of a unit that lowers returns its
+result in memory (`C.NoSret`, from `Slice.checkFunction`):
+`Progress.UnitsAt.noSret`. -/
+theorem noSretAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
+    {P : Program} (hP : P ∈ ps) : C.NoSret P := by
+  obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
+  obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)
+  obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
+  exact noSret_of_check (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
 
 /-- At the flag `fl`, the received types of the parameters of a
 definition of a unit that lowers slice as the declared ones and, at

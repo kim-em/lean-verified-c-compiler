@@ -595,8 +595,10 @@ theorem sigOf?_ret_of {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : si
     | none => rw [hs] at h; cases h
     | some t => rw [hs] at h; cases h; rfl
 
-/-- A function type the lowering gives a signature returns no structure
-or union (`styOf?` has no aggregate type). -/
+/-- A function type `f` with a signature `sigOf? T f fl` returns no
+structure or union (`styOf?` has no aggregate type). The lowering of a
+definition returning its result in memory (`Lower.funcMem`) takes the
+signature of its `entryType`, not of its own type. -/
 theorem sigOf?_notComp {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig) :
     ∀ k, f.ret.ty ≠ .composite k := by
   intro k hk

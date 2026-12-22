@@ -389,20 +389,23 @@ theorem funTypeOk_notComp {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk f f
   have h1' := hs vo ▸ h1
   cases fl <;> cases vo <;> simp_all [Typed.funTypeOk, Typed.sigTyOk]
 
-/-- The function of an activation of the units, whose definitions the
-typing admits, returns no structure or union. -/
-theorem act_retNotComp_typed (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) {a : C.Act} {m : C.Mem}
-    (h : Progress.ActOK (srcL ps) a m) : ∀ c, a.fn.type.ret.ty ≠ .composite c := by
+/-- The function of an activation of the units, none of whose definitions
+returns its result in memory (`C.NoSret`), whose definitions the typing
+admits, returns no structure or union. -/
+theorem act_retNotComp_typed (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) (hns : ∀ P ∈ ps, C.NoSret P)
+    {a : C.Act} {m : C.Mem} (h : Progress.ActOK (srcL ps) a m) : ∀ c, a.fn.type.ret.ty ≠ .composite c := by
   obtain ⟨sym, hdef⟩ := h.defn
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hdef
   obtain ⟨hd, hb⟩ := Progress.funDefIn_mem hP hdef
   have hPm : P ∈ ps := List.mem_of_getElem? hP
+  have hr := hns P hPm a.fn hd a.body hb
   have hc := hT P hPm
   simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at hc
   have hf := hc.1.2 a.fn hd
   rw [hb] at hf
   have hft : Typed.funTypeOk (Slice.namedType (Slice.defType a.fn a.body)) fl vo = true := by
-    cases fl <;> simp only [Typed.func, Bool.and_eq_true] at hf <;> exact hf.1.1.1.1.1.2.1
+    cases fl <;> simp only [Typed.func, Typed.defRetMemOk, hr, Bool.false_and, Bool.or_false, Bool.and_eq_true] at hf <;>
+      exact hf.1.1.1.1.1.2.1
   have := funTypeOk_notComp hft
   rwa [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at this
 
@@ -414,7 +417,7 @@ theorem gr_of_typed {L : C.Linked} {fl' : Bool} {P : Program} {a : C.Act} {B : L
   · exact h
   · exact (not_TR_sePre hp hv ht).elim
 
-theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
+theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) (hns : ∀ P ∈ ps, C.NoSret P) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
     (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt fl vo (srcL ps) s) (hs : TInvAt₀ ps fl vo s)
     (hn : ¬ SESpecial s) : TInvAt₀ ps fl vo s' := by
   cases h with
@@ -626,7 +629,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       (enter_same hen), hs.2⟩
   | retNone => exact hs.2
   | retSome =>
-    have hrc := act_retNotComp_typed hT hsi.2.1
+    have hrc := act_retNotComp_typed hT hns hsi.2.1
     obtain ⟨P, hP, h₁, h⟩ := hs.1
     have h₂ := h₁
     refine ⟨⟨P, hP, ?_⟩, hs.2⟩
@@ -749,13 +752,13 @@ expression at statement position (`Frontend.Stmt.voidStmtExpr?`) starts
 (`Progress.typed_stmt_expr_some`), or to the `.void` value; and the end
 of the statements (`seEnd_step`) is to the `.void` value or to a state
 of `SETAt`. -/
-theorem TInvAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
+theorem TInvAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) (hns : ∀ P ∈ ps, C.NoSret P) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
     (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt fl vo (srcL ps) s) (hs : TInvAt ps fl vo s) :
     TInvAt ps fl vo s' := by
   cases s with
   | expr e c k a stk m =>
     obtain ⟨hE | ⟨rfl, P, hP, hk, hse⟩, hf⟩ := hs
-    · exact (TInvAt.cstep₀ hT h hsi ⟨hE, hf⟩ (by simp [SESpecial])).up
+    · exact (TInvAt.cstep₀ hT hns h hsi ⟨hE, hf⟩ (by simp [SESpecial])).up
     · rcases hse with ⟨E₀, body, hp, hv, ht⟩ | hp
       · rcases Progress.sePre_step hp hv h with rfl | ⟨-, e₂, rfl, hp₂⟩ | ⟨-, e', rfl, hh⟩
         · trivial
@@ -785,11 +788,11 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) {E 
           · exact ⟨.inr ⟨rfl, P, hP, hk, .inr hp⟩, hf⟩
         | _ => simp [SESpecial] at hsp
       | _ => simp [SESpecial] at hsp
-    · exact (TInvAt.cstep₀ hT h hsi hs hsp).up
+    · exact (TInvAt.cstep₀ hT hns h hsi hs hsp).up
   | emit evs s₀ =>
     cases h with
     | emitCons => exact hs
     | emitNil => exact hs
-  | ret | wait | wrong | envWrong | halted | trapped => exact (TInvAt.cstep₀ hT h hsi hs (by simp [SESpecial])).up
+  | ret | wait | wrong | envWrong | halted | trapped => exact (TInvAt.cstep₀ hT hns h hsi hs (by simp [SESpecial])).up
 
 end VerifiedCC.Proof.Lower

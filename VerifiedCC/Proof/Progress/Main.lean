@@ -19,12 +19,14 @@ or has a step (`SInvAt.progress`).
 any profiles (the composition gives each unit its own, its edition
 among them), from `(.wait [] m₀, [])` for an `m₀`
 with `InitMem` (see it); `Main.progressUnits` states it as lane G's
-`Main.ProgressUnits`, the form with `Typed`, `Scoped` and `IncomingOK`, and
-`ProgressStatement.of_units` lifts that to `ProgressStatement`.
+`Main.ProgressUnits`, the form with `Typed`, `Scoped`, `IncomingOK` and
+`NoSret`, and `ProgressStatement.of_units` lifts that to `ProgressStatement`.
 `progress_units` and `ProgressUnits` have the hypotheses `Typed`,
-`Scoped` and `IncomingOK` of each unit (see them; `IncomingOK`, from
+`Scoped`, `IncomingOK` and `NoSret` of each unit (see them; `IncomingOK`, from
 `InSlice`'s `Slice.checkFunction`, gives a variadic definition's named
-parameters a `va_list` layout). `InSlice` alone does not require a variable to be used inside its
+parameters a `va_list` layout; `NoSret`, from `InSlice` too, excludes
+definitions returning their result in memory until Quake Q5 PR
+C1b-ii-b's fourth PR). `InSlice` alone does not require a variable to be used inside its
 scope (`ScopeTests.checkGap` checks such an AST), and the C semantics
 has no rule for such a use (`Red.localVar` needs the binding; see
 `Frontend/Scoped.lean`). `Typed` now checks
@@ -57,19 +59,23 @@ theorem progress {fl : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl L) {m�
 
 /-- **Progress** for the linked program of a list of units (with their
 options of any type), as lane G's `ProgressStatement` states it, with
-`Typed`, `Scoped` and `IncomingOK` of each unit as hypotheses, at every assignment of
+`Typed`, `Scoped`, `IncomingOK` and `NoSret` of each unit as hypotheses, at every assignment of
 profiles to the units (`profile`; the composition gives the units' own,
 so that a link of units of different editions is covered). -/
 theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Program)) (profile : Nat → Profile) (m₀ : Mem)
     (ht : ∀ u ∈ units, Typed u.2) (hs : ∀ u ∈ units, Scoped u.2) (hi : ∀ u ∈ units, IncomingOK u.2)
+    (hns : ∀ u ∈ units, NoSret u.2)
     (h₀ : InitMemUpTo { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
     ¬ Behaves (openLTS { target := Target.x86_64_linux, profile, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
-  refine progress (fl := true) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_⟩ h₀ tr
+  refine progress (fl := true) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
+    fun P hP => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact hs u hu
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ⟨(hi u hu d hd b hb p hp).1, fun _ => (hi u hu d hd b hb p hp).2⟩
+  · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
+    exact hns u hu
 
 end VerifiedCC.C

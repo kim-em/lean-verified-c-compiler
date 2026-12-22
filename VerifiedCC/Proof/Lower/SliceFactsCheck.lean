@@ -186,6 +186,42 @@ theorem check_functionAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty =
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f fl).rejections.isEmpty = true :=
   (check_functionAt' h hf hb).1
 
+/-- A type the intake checks (`checkTy`) is no structure or union. -/
+theorem checkTy_notComp {loc : SrcPos} {w : String} {q : QualType} {fl : Bool}
+    (h : (checkTy loc w q fl).rejections.isEmpty = true) : ∀ c, q.ty ≠ .composite c := by
+  intro c hc
+  have h1 : Slice.QualType.slice? q = none := slice_comp hc
+  have h2 : CType.fnTyOut q.ty = false := by rw [hc]; rfl
+  have h3 : Slice.QualType.flt? q = none := by
+    revert hc; obtain ⟨t, qs, wr⟩ := q; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
+  unfold checkTy at h
+  rw [h1] at h
+  cases fl <;> simp [h2, h3, typeReject, reject] at h
+
+/-- A function type the intake checks (`checkFunType`) has a result that
+is no structure or union. -/
+theorem checkFunType_notComp {loc : SrcPos} {name : String} {f : FunType} {fl : Bool}
+    (h : (checkFunType loc name f fl).rejections.isEmpty = true) : ∀ c, f.ret.ty ≠ .composite c := by
+  intro c hc
+  unfold checkFunType at h
+  simp only [rej_append, isEmpty_append] at h
+  have hv : isVoidTy f.ret = false := by
+    revert hc; obtain ⟨t, qs, wr⟩ := f.ret; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
+  rw [hv] at h
+  exact checkTy_notComp h.1 c hc
+
+/-- A function the intake checks returns no structure or union. -/
+theorem checkFunction_notComp {f : FunctionDecl} {fl : Bool} (h : (checkFunction f fl).rejections.isEmpty = true) :
+    ∀ c, f.type.ret.ty ≠ .composite c := by
+  unfold checkFunction at h
+  simp only [rej_append, isEmpty_append] at h
+  exact checkFunType_notComp h.1.1.1.1.1.1
+
+/-- **The intake admits no definition whose result is returned in
+memory** (`C.NoSret`; until Quake Q5 PR C1b-ii-b's fourth PR). -/
+theorem noSret_of_check {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) : C.NoSret p :=
+  fun _ hd _ hb => C.retInMem_of_notComp (checkFunction_notComp (check_functionAt h hd (by simp [hb])))
+
 /-- `check_covered` at the flag `fl` of the floats slice. -/
 theorem check_coveredAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) :

@@ -6,6 +6,7 @@ import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.StmtExprView
+import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # The progress invariant
@@ -516,6 +517,9 @@ structure UnitsAt (fl : Bool) (L : Linked) : Prop where
   incoming : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
     Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
       (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)
+  /-- No definition returns its result in memory (`C.NoSret`; from the
+  intake, until Quake Q5 PR C1b-ii-b's fourth PR). -/
+  noSret : ∀ P ∈ L.units, C.NoSret P
 
 /-- `UnitsAt` without the floats slice. -/
 abbrev Units := UnitsAt false

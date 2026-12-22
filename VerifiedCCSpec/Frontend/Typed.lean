@@ -19,8 +19,11 @@ Typed p` is proved (`Proof.WellTyped.typed_of`), and
 statements). It is about the AST only,
 never about the lowering's result.
 
-The facts, all at the slice's types (`Slice.Ty`: the integer types of
-`Slice.intKindOk` and pointers; `QualType.slice?`):
+The facts, at the slice's types (`Slice.Ty`: the integer types of
+`Slice.intKindOk` and pointers; `QualType.slice?`), but for the result
+of a definition that returns a structure in memory (`C.retInMem`;
+`defRetMemOk` and `retMem`, Quake Q5 PR C1b-ii-b), which the slice
+refuses until that PR's fourth part:
 
 * every variable a function uses is one of its parameters or locals
   (`local`), or a symbol the unit declares (`global`);
@@ -63,8 +66,10 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
 * an initialisation names an object of the function and initialises a
   subobject that exists with a value of the subobject's type; every block
   names objects of the function;
-* `return e` returns a value of the function's result type, `return;`
-  occurs in a `void` function;
+* `return e` returns a value of the function's result type or, for a
+  structure result returned in memory, is the lvalue conversion of a
+  local, not volatile, of the result's structure type (`retMem`);
+  `return;` occurs in a `void` function;
 * every automatic object a statement names is in scope there: a
   parameter, or a local of an enclosing block (`stmtScoped`);
 * the controlling expression of an `if`, `while`, `do` or `for` is
@@ -260,6 +265,19 @@ def funTypeOk (f : FunType) : (floats : Bool := false) → (vol : Bool := false)
   | true, vo => !f.variadic && f.prototyped &&
     f.params.all (fun q => sigTyOk q vo || (QualType.flt? q).isSome) &&
     (sigTyOk f.ret vo || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
+
+/-- The type of a definition `f` whose structure result is returned in
+memory (`C.retInMem`, psABI §3.2.3; Quake Q5 PR C1b-ii-b): declared with a
+prototype and not variadic (`f.type`: the type `func` checks otherwise,
+`Slice.namedType (Slice.defType f b)`, is prototyped and not variadic for
+every definition), its parameters those `funTypeOk` admits. Only a definition's type (`func`); a call through
+such a type stays outside the typing (`funTypeOk`, `node'`). -/
+def defRetMemOk (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
+    (floats : Bool := false) → (vol : Bool := false) → Bool
+  | false, vo => C.retInMem T P.composites f.type.ret.ty && f.type.prototyped && !f.type.variadic &&
+    (Slice.defType f b).params.all (sigTyOk · vo)
+  | true, vo => C.retInMem T P.composites f.type.ret.ty && f.type.prototyped && !f.type.variadic &&
+    (Slice.defType f b).params.all (fun q => sigTyOk q vo || (QualType.flt? q).isSome)
 
 /-- A call passes as many arguments as the type it passes them as has
 parameters (`Slice.callType`: for a variadic type, at least its named
@@ -863,14 +881,21 @@ def vlaAllocs : Stmt → List String
   | _ => []
 
 /-- `return x;` of a structure result returned in memory (`C.retInMem`,
-psABI §3.2.3; Quake Q5 PR C1b-ii-b): the value of `x`, an automatic
-object of the function, not volatile, of the result's type. It is the
-only return of a structure the typing admits (#1359). The lvalue
-conversion has the unqualified type (C17 6.3.2.1p2), and the return
-converts to it (6.8.6.4p3). -/
+psABI §3.2.3; Quake Q5 PR C1b-ii-b), on the elaborated operand: the
+lvalue conversion (C17 6.3.2.1p2) of the name of a local `x` of the
+function (an automatic object, 6.2.4p5, 6.9.1p9), declared not
+volatile, of the result's structure type. It is the only return of a
+structure the typing admits (#1359); a source operand the frontend
+elaborates to this node (a `_Generic` selecting `x`, 6.5.1.1p3) is
+admitted with it. The conversion's value has the unqualified type of
+`x` (6.3.2.1p2); a return converts its value to the function's return
+type as if by assignment when the types differ (6.8.6.4p3), here the
+same structure type. The types compared are the structure types
+(`QualType.ty`), without qualifiers or typedef spellings. -/
 def retMem (X : Ctx) (ret : QualType) : Expr → Bool
   | .mk (.conv .lvalue (.mk (.var (.local x)) xt _ _) _ _ _) t _ _ =>
-    C.retInMem X.T X.P.composites ret.ty && X.varTy x == some xt && !xt.quals.volatile &&
+    C.retInMem X.T X.P.composites ret.ty &&
+      (X.varTy x).any (fun vt => !vt.quals.volatile && vt.ty == ret.ty) && !xt.quals.volatile &&
       xt.ty == ret.ty && t.ty == ret.ty
   | _ => false
 
@@ -1165,7 +1190,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
       (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
     b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
-    (funTypeOk (Slice.namedType (Slice.defType f b)) false vo && (f.type.prototyped || !f.type.variadic)) &&
+    ((funTypeOk (Slice.namedType (Slice.defType f b)) false vo || defRetMemOk T P f b false vo) &&
+      (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body false false vo &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
@@ -1182,7 +1208,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome || (QualType.flt? p.var.type).isSome) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
-    (funTypeOk (Slice.namedType (Slice.defType f b)) true vo && (f.type.prototyped || !f.type.variadic)) &&
+    ((funTypeOk (Slice.namedType (Slice.defType f b)) true vo || defRetMemOk T P f b true vo) &&
+      (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body true false vo &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&

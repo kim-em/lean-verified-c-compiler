@@ -392,7 +392,9 @@ theorem succ_mapM_filterMap {α β : Type} {f : α → LM β} {g : α → Option
 
 /-- The lowered result type agrees with the C one where the slice
 recognises it: a result type of the first slice (`slice?`), `void`,
-and, with the flag, a floating result type that `flt?` recognises. -/
+and, with the flag, a floating result type that `flt?` recognises; and
+the result is no structure or union (so `Typed.retMem` holds of no
+return, `typed_retMem_of_notComp`). -/
 def RetOk (fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
   (∀ τ, Slice.QualType.slice? ret = some τ → sret = some (sty τ)) ∧ (Slice.isVoidTy ret = true → sret = none) ∧
     (fl = true → ∀ k, Slice.QualType.flt? ret = some k → sret = some (.flt (fmtOf k))) ∧
@@ -586,8 +588,9 @@ theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl
     simp [he', hf'] at hs
 
 mutual
-/-- **Statements**: lowering a `Typed` statement succeeds, with a
-well-formed result. -/
+/-- **Statements**: lowering a `Typed` statement of a function whose
+result is no structure or union (`RetOk`) succeeds, with a well-formed
+result. -/
 theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk fl ret sret) :
     ∀ (X : SCtx) (st : Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont → Typed.stmt Y ret st fl = true →
       Typed.jumps brk cont st = true → LabAt X (labs st) → (∀ x ∈ Typed.gotoNames st, (X.lab x).isSome) →

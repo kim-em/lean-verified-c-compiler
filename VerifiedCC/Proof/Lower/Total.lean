@@ -219,6 +219,7 @@ theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBo
 
 theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     (h : Typed.func Target.x86_64_linux P f b fl = true)
+    (hns : C.retInMem Target.x86_64_linux P.composites f.type.ret.ty = false)
     (hinc : ∀ p ∈ b.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
       (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)) :
     ∃ fn, Lower.func Target.x86_64_linux P f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
@@ -239,7 +240,8 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
       Typed.stmt { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
         f.type.ret b.body fl = true ∧
       Typed.jumps false false b.body = true ∧ Typed.labelsOk b.body = true := by
-    cases fl <;> simp only [Typed.func, Bool.and_eq_true, decide_eq_true_eq] at h
+    cases fl <;> simp only [Typed.func, Typed.defRetMemOk, hns, Bool.false_and, Bool.or_false, Bool.and_eq_true,
+      decide_eq_true_eq] at h
     · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
       exact ⟨hsz, fun p hp => .inl (List.all_eq_true.mp hps p hp), beq_iff_eq.mp hpty, nofun, hft, hbnd, hst, hj,
         hlabs⟩
@@ -429,7 +431,8 @@ theorem unit_ok {p : Program} {fl : Bool} (h : Frontend.TypedAt fl p)
       C.hasVolatile g.type = false)
     (hinc : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
       Slice.QualType.slice? q.incoming = Slice.QualType.slice? q.var.type ∧
-        (fl = true → Slice.QualType.flt? q.incoming = Slice.QualType.flt? q.var.type)) :
+        (fl = true → Slice.QualType.flt? q.incoming = Slice.QualType.flt? q.var.type))
+    (hns : C.NoSret p) :
     ∃ q, Lower.unit Target.x86_64_linux p fl = .ok q ∧ Lc.Ok q := by
   have hnd := h.defsNodup
   have hg := h.globalSize
@@ -448,7 +451,7 @@ theorem unit_ok {p : Program} {fl : Bool} (h : Frontend.TypedAt fl p)
   · have := hf f hf'
     split at this
     · rename_i b hb
-      obtain ⟨fn, hfn, hck, hnm⟩ := func_ok this (hinc f hf' b hb)
+      obtain ⟨fn, hfn, hck, hnm⟩ := func_ok this (hns f hf' b hb) (hinc f hf' b hb)
       exact ⟨some fn, by simp only [hb, hfn]; rfl, by simpa using hck, by simp [hb, hnm, refOf]⟩
     · rename_i hb
       exact ⟨none, by simp only [hb]; rfl, by simp, by simp [hb]⟩
@@ -464,11 +467,11 @@ and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/
 theorem total {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
     (hn : Frontend.Names p) (h3 : Frontend.TypedAt fl p) (h4 : Proof.Progress.Scoped p) :
     ∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q := by
+  have hc : (Slice.checkAt fl p).isEmpty = true := by
+    simpa only [Slice.InSliceAt, Array.isEmpty_iff_size_eq_zero] using h1
   have hinc : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
       Slice.QualType.slice? q.incoming = Slice.QualType.slice? q.var.type ∧
         (fl = true → Slice.QualType.flt? q.incoming = Slice.QualType.flt? q.var.type) := by
-    have hc : (Slice.checkAt fl p).isEmpty = true := by
-      simpa only [Slice.InSliceAt, Array.isEmpty_iff_size_eq_zero] using h1
     exact fun d hd b hb q hq =>
       (SliceCheck.checkFunction_paramsAt hb (SliceCheck.check_functionAt hc hd (by simp [hb])) q hq).2
   have he : (sourceRejectionsAt fl p).isEmpty = true := by
@@ -476,7 +479,7 @@ theorem total {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fronte
     simp only [sourceRejectionsAt, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
   unfold lowerAt
   rw [sourceCheckAt_of he h3 h4]
-  exact unit_ok h3 (fun g hg hk => bounds_noVol h2 hg hk) hinc
+  exact unit_ok h3 (fun g hg hk => bounds_noVol h2 hg hk) hinc (SliceCheck.noSret_of_check hc)
 
 /-- The success half of `Lower.total`. -/
 theorem lower_succeeds {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
