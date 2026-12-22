@@ -100,13 +100,17 @@ def IsVaBlock (a : Cfg.Act) (b : BlockId) : Prop := ∃ vf, a.va = some vf ∧ (
 register save area `R` is a live object of `C.vaRegSaveSize` bytes at
 the frame's offset `vaOff` (`Cfg.FAct.inVa`), the overflow area `O` a
 live object of at most `argWindow` bytes at the frame base, the bottom of
-the caller's outgoing area (`Cfg.FAct.inOut`, `VaOutAt`); both are live
-instances of the activation, and distinct. -/
+the caller's outgoing area (`Cfg.FAct.inOut`, `VaOutAt`), and at least
+the frame's `overflow_arg_area` offset (`VaFrame.ovfOff`); both are live
+instances of the activation, and distinct. The function's variadic
+offsets (`Func.va`) are the frame's (`VaEntry`), which the flat
+`va_start` stores (`FAct.instr`, varargs-defs 1b-ii). -/
 def VaAt (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct) (vf : VaFrame) : Prop :=
-  ∃ r blkR blkO, fa.fn.va.isSome = true ∧ fa.fl.vaOff = some r ∧
+  ∃ r blkR blkO, fa.fn.va = some (vf.gp, vf.fp, vf.ovfOff) ∧ fa.fl.vaOff = some r ∧
     m.blocks vf.reg = some blkR ∧ blkR.alive = true ∧ blkR.isObject = true ∧ blkR.size = vaRegSaveSize ∧
     ta vf.reg = some (fa.base - r) ∧
-    m.blocks vf.ovf = some blkO ∧ blkO.alive = true ∧ blkO.isObject = true ∧ blkO.size ≤ argWindow ∧
+    m.blocks vf.ovf = some blkO ∧ blkO.alive = true ∧ blkO.isObject = true ∧
+      (vf.ovfOff ≤ blkO.size ∧ blkO.size ≤ argWindow) ∧
     ta vf.ovf = some fa.base ∧ vf.reg ≠ vf.ovf ∧ vf.reg ∈ a.live ∧ vf.ovf ∈ a.live ∧
     (∀ s, a.slots s ≠ some vf.reg) ∧ (∀ s, a.slots s ≠ some vf.ovf)
 
@@ -251,6 +255,13 @@ theorem ActRel.addrSym {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem
     funext g; simp only [FAct.symAddr, h.unit]
   rw [e]; exact hs a.unit
 
+/-- What `va_start` reads of an activation (`VaTgts`), from `VaAt`. -/
+theorem ActRel.vaTgts {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct}
+    (h : ActRel FL ta m a fa) : VaTgts ta m (a.ctx gs) fa := by
+  intro vf hvf
+  obtain ⟨r, blkR, blkO, hf, hr, hR, -, -, -, hRt, hO, -, -, hOs, hOt, -⟩ := h.va vf hvf
+  exact ⟨r, hf, hr, ⟨blkO, fa.base, hO, hOt, hOs.1, rfl⟩, ⟨blkR, fa.base - r, hR, hRt, Nat.zero_le _, rfl⟩⟩
+
 /-- **Instructions other than calls**, at the state level: a flat step of
 `.op i` is matched by the source's step to a related state, or the source
 silently goes wrong. -/
@@ -261,7 +272,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) wSel)
     (hWs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
-    (hi : isCall i = false) (hv : isVol i = false) (hat : i.flatRefused = false)
+    (hi : isCall i = false) (hv : isVol i = false) (hat : i.isAtomic = false)
     (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
       (l = none ∧ ∃ s', Step instrSem gs E log (.run (.op i :: body) term a stk m) none s' ∧
@@ -280,7 +291,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hat hs₁
+      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs ha.vaTgts hat hs₁
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
@@ -290,7 +301,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hat hs₁
+      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs ha.vaTgts hat hs₁
       rw [hf] at heq; cases heq
     · exact .inl (bad hex)
   | call => simp [isCall] at hi

@@ -10,14 +10,19 @@ import VerifiedCC.Proof.Lower.CatchUp
 
 Volatile part (c), c-2a-iii-2 (coordinator ruling Q3; issue #1225):
 c-2a-ii's `OrdAccess`, and so `VolAccAt`, does not cover bit-field
-accesses (`C.BFTouch`, `C.RedUB.volBitField`), `va_list` accesses
-(`C.vaAccessed`, `C.RedUB.volVa`) and the stores of a compound literal
-(`C.Red.litStore`, `litStoreBF`). They stay refused at `vol := true`:
+accesses (`C.BFTouch`, `C.RedUB.volBitField`), the `va_list` accesses of
+`va_arg`, `va_copy` and `va_end` (`C.vaAccessed`, `C.RedUB.volVa`;
+`va_start`'s store is covered since varargs-defs PR 1b-ii,
+`OrdAccess.va`) and the stores of a compound literal
+(`C.Red.litStore`, `litStoreBF`). `va_end` is typed at every flag: it
+updates no byte, and its volatile case is `C.RedUB.volVa`. Bit-fields,
+compound literals, `va_arg` and `va_copy` stay refused at `vol := true`:
 `Typed` types no bit-field member, compound literal, `va_arg` or
-`va_start`/`va_end`/`va_copy` node at any flag (`typed_not_uncovered`,
+`va_copy` node at any flag (`typed_not_uncovered`,
 `lvalue_not_uncovered`), so a redex whose nodes are typed has no
 bit-field access (`bfAccessed_typed`), no `va_list` access
-(`vaAccessed_typed`) and is no compound literal (`not_lit_typed`). The
+other than a `va_start` or `va_end`'s (`vaAccessed_typed`; their
+volatile access is `C.RedUB.volVa`, undefined) and is no compound literal (`not_lit_typed`). The
 runtime typing facts (`TRAt`, of a node's `SrcTAt`) carry the same: a
 node they type is no uncovered one, also as the right operand of a
 structure or union assignment (`AggSrcT`, an lvalue conversion;
@@ -34,12 +39,13 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 
-/-- The nodes of the accesses `VolAccAt` does not cover: a bit-field
-member, a compound literal, `va_arg`, and `va_start`, `va_end` and
-`va_copy`. -/
+/-- The nodes of the accesses `VolAccAt` does not cover that `Typed`
+refuses: a bit-field member, a compound literal, `va_arg` and `va_copy`
+(`va_start` and `va_end` are typed since varargs-defs PR 1b: a volatile
+`va_list` access by them is `C.RedUB.volVa`, an undefined redex). -/
 def Uncovered : ExprNode → Prop
   | .bitField .. | .compoundLit .. | .vaArg _ => True
-  | .builtin b _ _ _ => b = .vaStart ∨ b = .vaEnd ∨ b = .vaCopy
+  | .builtin b _ _ _ => b = .vaCopy
   | _ => False
 
 section
@@ -53,17 +59,17 @@ theorem typed_not_uncovered (h : Typed.expr Y (.mk n ty c l) fl vla vol = true) 
     | (cases fl <;> cases vla <;> simp [Typed.expr, Typed.node', Typed.fltNode] at h; done)
     | (rename_i b args _ _
        obtain ⟨as⟩ := args
-       rcases hu with rfl | rfl | rfl <;> rcases as with _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩ <;> cases fl <;> cases vla <;>
+       subst hu; rcases as with _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩ <;> cases fl <;> cases vla <;>
          simp +decide [Typed.expr, Typed.node', Typed.fltNode, Typed.bitBuiltinOk] at h)
 
 /-- **Nor as an lvalue.** -/
 theorem lvalue_not_uncovered (h : Typed.lvalue Y (.mk n ty c l) fl vla vol = true) (hu : Uncovered n) : False := by
   cases n <;> simp only [Uncovered] at hu
-  all_goals (try rcases hu with rfl | rfl | rfl) <;> simp [Typed.lvalue] at h
+  all_goals (try subst hu) <;> simp [Typed.lvalue] at h
 
 theorem callee_not_uncovered (h : Typed.callee Y (.mk n ty c l) = true) (hu : Uncovered n) : False := by
   cases n <;> simp only [Uncovered] at hu
-  all_goals (try rcases hu with rfl | rfl | rfl) <;> simp [Typed.callee] at h
+  all_goals (try subst hu) <;> simp [Typed.callee] at h
 
 /-- A node typed at the flags as an expression, an lvalue or a callee:
 the typing facts a runtime node carries (`SrcTAt`, at any `vol`). -/
@@ -95,13 +101,16 @@ theorem bfAccessed_typed {kids : List C.RExpr}
     exact (nodeTyped_not_uncovered (hk _ (List.mem_cons_self ..) _ _ _ rfl) trivial).elim
 
 /-- **No `va_list` access** (`C.vaAccessed`, so no `C.RedUB.volVa`) at a
-redex whose node is typed. -/
-theorem vaAccessed_typed {kids : List C.RExpr} (h : NodeTypedAt Y fl vla vol n ty) :
+redex whose node is typed, other than a `va_start` or `va_end`. -/
+theorem vaAccessed_typed {kids : List C.RExpr} (h : NodeTypedAt Y fl vla vol n ty)
+    (hn : ∀ b args nm fe, n = .builtin b args nm fe → b ≠ .vaStart ∧ b ≠ .vaEnd) :
     C.vaAccessed (.op n ty kids) = [] := by
   unfold C.vaAccessed
   split
   all_goals first
     | rfl
+    | (exfalso; rename_i heq; cases heq; exact (hn _ _ _ _ rfl).1 rfl)
+    | (exfalso; rename_i heq; cases heq; exact (hn _ _ _ _ rfl).2 rfl)
     | (exfalso; rename_i heq; cases heq; exact nodeTyped_not_uncovered h (by simp [Uncovered]))
 
 /-- **No compound literal** (so no `C.Red.litStore`, `litStoreBF`, nor
@@ -142,13 +151,17 @@ theorem bfAccessed_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl vo (.op n
     cases he
     exact (tr_not_uncovered ((tr_op h).2 _ (List.mem_cons_self ..)) trivial).elim
 
-/-- **No `va_list` access** at a redex with the runtime typing facts. -/
-theorem vaAccessed_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl vo (.op n ty kids)) :
+/-- **No `va_list` access** at a redex with the runtime typing facts,
+other than a `va_start` or `va_end`'s (as `vaAccessed_typed`). -/
+theorem vaAccessed_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl vo (.op n ty kids))
+    (hn : ∀ b args nm fe, n = .builtin b args nm fe → b ≠ .vaStart ∧ b ≠ .vaEnd) :
     C.vaAccessed (.op n ty kids) = [] := by
   unfold C.vaAccessed
   split
   all_goals first
     | rfl
+    | (exfalso; rename_i heq; cases heq; exact (hn _ _ _ _ rfl).1 rfl)
+    | (exfalso; rename_i heq; cases heq; exact (hn _ _ _ _ rfl).2 rfl)
     | (exfalso; rename_i heq; cases heq; exact tr_not_uncovered h (by simp [Uncovered]))
 
 /-- **No compound literal** at a redex with the runtime typing facts. -/

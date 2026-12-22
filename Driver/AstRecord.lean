@@ -55,10 +55,11 @@ visibility became a theorem input (`Opts.hiddenDefault`, #245); 4 since
 the proof identity names the optimisation level too
 (`config.codegen.optLevel`, `identity`, #424), which version 3's left
 as provenance, and a frozen unit is compiled and replayed at it. A
-record of another version is refused (`producerOf`) before its other
-fields are read; no older version is read compatibly (greenfield), and
-version 4 also required the PIC fields, as this lean-cc's version 6 does
-(`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
+record of another version is refused (`producerOf`) after its JSON is
+parsed and checked for repeated members and its `format` read, and
+before its producer and other fields are read; no older version is read compatibly (greenfield), and
+version 4 also required the PIC fields, as every later version does,
+7 too (`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
 unit's has no `source`). 5 since the debug settings are recorded
 (`config.codegen.debugLevel` and `dwarfVersion`) and the proof identity
 names `Compile.Opts.debugLines` (`identity`, D1b3a); 6 since the debug
@@ -67,8 +68,11 @@ identity names them (`Compile.Opts.debugPrefixMap`, D1b3b). A C source's
 record names the files its preprocessing read (`source.reads`, for the
 tracker's sample theorems, docs/design/TRACKER-THEOREMS.md section 3.6)
 since version 6 too: the version is no compatibility discriminator
-(docs/LVCC-COMPILE.md). -/
-def formatVersion : Nat := 6
+(docs/LVCC-COMPILE.md). 7 since the profile names its trailing-array
+level (`config.profile.flexArrays`, `C.Profile.flexArrays`; slice S2a of
+#1037), which a record of version 6 lacks and `profileOf?` refuses
+without. -/
+def formatVersion : Nat := 7
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
 set of presumed file names (which `#line` can change) of tokens with
@@ -118,7 +122,8 @@ def profileJson (p : C.Profile) : Json :=
          ("fpContract", .str (match p.fpContract with | .off => "off")),
          ("loops", .str (match p.loops with | .preserved => "preserved")),
          ("overflow", .str (match p.overflow with | .undefined => "undefined")),
-         ("std", .str (match p.std with | .c99 => "c99" | .c17 => "c17"))]
+         ("std", .str (match p.std with | .c99 => "c99" | .c17 => "c17")),
+         ("flexArrays", .num p.flexArrays.val)]
 
 /-- Is `j` the object `e`, its members in any order (each once)? -/
 def sameMembers (j e : Json) : Bool :=
@@ -126,13 +131,6 @@ def sameMembers (j e : Json) : Bool :=
   | .obj fs, .obj gs =>
     fs.size == gs.size && gs.all (fun (k, v) => (fs.filter (·.1 == k)).map (·.2.render) == #[v.render])
   | _, _ => false
-
-/-- The profile a record names, if it is one (`profileJson`, its members
-in any order): today `C.Profile.ofStd` of an edition, the choice fields
-having one value each. -/
-def profileOf? (j : Json) : Option C.Profile :=
-  [C.Std.c99, .c17].findSome? fun e =>
-    if sameMembers j (profileJson (C.Profile.ofStd e)) then some (C.Profile.ofStd e) else none
 
 def visibilityName : Visibility → String
   | .default => "default" | .hidden => "hidden" | .internal => "internal" | .protected => "protected"
@@ -154,6 +152,22 @@ def natOf? : Json → Option Nat
     else if (-e).toNat > (toString m.toNat).length then none
     else if m.toNat % 10 ^ (-e).toNat == 0 then some (m.toNat / 10 ^ (-e).toNat) else none
   | _ => none
+
+/-- The profile a record names, if it is one (`profileJson`, its members
+in any order, each once): today `C.Profile.ofStd` of an edition at a
+trailing-array level from 0 to 3 (`flexArrays`, a member it must have,
+read by value as the other numeric members are, `natOf?`), the choice
+fields having one value each. -/
+def profileOf? (j : Json) : Option C.Profile := do
+  let .obj fs := j | none
+  let some (_, v) := fs.find? (·.1 == "flexArrays") | none
+  let n ← natOf? v
+  if h : n < 4 then
+    -- The level spelled canonically, so that the members compare as text.
+    let canon := Json.obj (fs.map fun (k, w) => (k, if k == "flexArrays" then .num n else w))
+    ([C.Std.c99, .c17].map fun e => { C.Profile.ofStd e with flexArrays := ⟨n, h⟩ }).find?
+      fun p => sameMembers canon (profileJson p)
+  else none
 
 /-- Debug prefix maps (`Compile.Opts.debugPrefixMap`) as a record holds
 them: a list of `[OLD, NEW]` pairs, in command-line order. -/
@@ -237,6 +251,9 @@ def toJson (s : Source) : Except String Json := do
   -- the note's level with the record's).
   unless s.note.level == s.opts.optLevel do
     throw "the unit record's optimisation level is not the compile's"
+  -- The trailing-array level, which the check compares likewise.
+  unless s.note.flexArrays == s.opts.profile.flexArrays do
+    throw "the unit record's trailing-array level is not the compile's"
   unless s.codegen.optLevel == s.opts.optLevel do
     throw "the code-generation settings' optimisation level is not the compile's"
   -- The record names `Opts.hiddenDefault` by `codegen.visibility`, which
@@ -635,6 +652,11 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   -- The profile's edition is the one the dialect selects (`editionOf`).
   ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
     "the record's profile names another edition of C than its dialect selects"
+  -- And its trailing-array level is the object's unit record's: two
+  -- levels can give the same assembly, so this check binds the level,
+  -- which the planned rules (S2a) can give different bounds.
+  ensure (d.flexArrays == prof.flexArrays)
+    s!"the record's profile names trailing-array level {prof.flexArrays.val} (-fstrict-flex-arrays), the object's unit record level {d.flexArrays.val}"
   -- The tag of a C source unit: derived from its resolved path, with no
   -- namespace or root (those are a frozen unit's).
   ensure ((← field j ["config", "unitTag", "namespace"]) == .null && (← field j ["config", "unitTag", "root"]) == .null)
@@ -711,6 +733,11 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   -- The profile's edition is the one the manifest's dialect selects.
   ensure ((Frozen.editionOf m).toOption == some prof.std)
     "the record's profile names another edition of C than its manifest's dialect selects"
+  -- The trailing-array level is the manifest's, which has no such field
+  -- yet (a frontend change, docs/design/SUBOBJECT-PTR.md, section 3.8):
+  -- its documented default, 0, which `Frozen.compile` compiles at.
+  ensure (prof.flexArrays == 0)
+    s!"the record's profile names trailing-array level {prof.flexArrays.val} (-fstrict-flex-arrays), but a frozen unit is compiled at level 0: its manifest has no trailing-array field yet, and an absent one means 0"
   let (pie, pic) ← levelsOf j
   -- A frozen compile has no PIC setting: its code model is the PIE
   -- level's (`Frozen.compile`).
