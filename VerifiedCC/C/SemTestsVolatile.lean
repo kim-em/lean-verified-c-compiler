@@ -1833,6 +1833,39 @@ def ssComp : Composite :=
     members := #[{ name := some "a", type := .mk (.array uTy (.fixed 1)) {} none, offset := 0, align := 4 },
       { name := some "pad", type := intTy, offset := 4, align := 4 }] }
 
+/-- `struct { volatile int v[2]; int s; }`, at index 8. -/
+def svaComp : Composite :=
+  { tag := none, isUnion := false, size := 12, align := 4, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "v", type := .mk (.array vintTy (.fixed 2)) {} none, offset := 0, align := 4 },
+      { name := some "s", type := intTy, offset := 8, align := 4 }] }
+
+/-- `struct __va_list_tag { unsigned gp_offset; unsigned fp_offset; void
+*overflow_arg_area; void *reg_save_area; }`, at index 9: the x86-64
+System V psABI's `va_list` is an array of one such structure (the psABI
+leaves it unnamed; `__va_list_tag` is the frontend's name). -/
+def vaTagComp : Composite :=
+  { tag := some "__va_list_tag", isUnion := false, size := 24, align := 8, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[{ name := some "gp_offset", type := .mk (.int .uint) {} none, offset := 0, align := 4 },
+      { name := some "fp_offset", type := .mk (.int .uint) {} none, offset := 4, align := 4 },
+      { name := some "overflow_arg_area", type := .mk (.pointer (.mk .void {} none)) {} none, offset := 8, align := 8 },
+      { name := some "reg_save_area", type := .mk (.pointer (.mk .void {} none)) {} none, offset := 16, align := 8 }] }
+
+/-- `volatile va_list`: an array of one volatile `struct __va_list_tag`. -/
+def vVaListTy : QualType := .mk (.array (.mk (.composite 9) { volatile := true } none) (.fixed 1)) {} none
+
+/-- `union { volatile va_list v; char b[24]; }`, at index 10. -/
+def uvaComp : Composite :=
+  { tag := none, isUnion := true, size := 24, align := 8, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "v", type := vVaListTy, offset := 0, align := 8 },
+      { name := some "b", type := .mk (.array (.mk (.int .char) {} none) (.fixed 24)) {} none, offset := 0, align := 1 }] }
+
+/-- `struct { volatile va_list v; int s; }`, at index 11. -/
+def svlComp : Composite :=
+  { tag := none, isUnion := false, size := 32, align := 8, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "v", type := vVaListTy, offset := 0, align := 8 },
+      { name := some "s", type := intTy, offset := 24, align := 4 }] }
+
 /-- `struct S;`, incomplete in this unit, at index 7. -/
 def incComp : Composite :=
   { tag := some "S", isUnion := false, size := 0, align := 0, complete := false, hasFlexibleArray := false,
@@ -1852,7 +1885,7 @@ def gU : GlobalVar :=
 
 def unitU : Program where
   target := "x86_64-linux"
-  composites := #[uvComp, svU, nuComp, saComp, ssComp, flexEnU, uawComp, incComp]
+  composites := #[uvComp, svU, nuComp, saComp, ssComp, flexEnU, uawComp, incComp, svaComp, vaTagComp, uvaComp, svlComp]
   enums := #[]
   strings := #[]
   globals := #[gU, sInc]
@@ -1869,7 +1902,10 @@ def bodyU : FunctionBody :=
       { name := "ss", type := .mk (.array (.mk (.composite 4) {} none) (.fixed 2)) {} none, align := 4, loc := default },
       { name := "va", type := .mk (.array vintTy (.fixed 1)) {} none, align := 4, loc := default },
       { name := "fs", type := .mk (.composite 5) {} none, align := 8, loc := default },
-      { name := "uw", type := .mk (.composite 6) {} none, align := 4, loc := default }] }
+      { name := "uw", type := .mk (.composite 6) {} none, align := 4, loc := default },
+      { name := "sva", type := .mk (.composite 8) {} none, align := 4, loc := default },
+      { name := "uva", type := .mk (.composite 10) {} none, align := 8, loc := default },
+      { name := "svl", type := .mk (.composite 11) {} none, align := 8, loc := default }] }
 
 def actU : Act :=
   { unit := 0, fn := default, body := bodyU,
@@ -1878,13 +1914,16 @@ def actU : Act :=
 def XU : Ctx := ⟨LU, actU⟩
 
 /-- The declarations of `bodyU`'s aggregates: `union uv ua[2]`, `struct
-ss ss[2]`, `struct sa sa`, `volatile int va[1]`, `fs` and `uw`. -/
+ss ss[2]`, `struct sa sa`, `volatile int va[1]`, `fs`, `uw`, `sva`, `uva` and `svl`. -/
 def uaQT : QualType := .mk (.array uTy (.fixed 2)) {} none
 def ssQT : QualType := .mk (.array (.mk (.composite 4) {} none) (.fixed 2)) {} none
 def saQT : QualType := .mk (.composite 3) {} none
 def vaQT : QualType := .mk (.array vintTy (.fixed 1)) {} none
 def fsQT : QualType := .mk (.composite 5) {} none
 def uwQT : QualType := .mk (.composite 6) {} none
+def svaQT : QualType := .mk (.composite 8) {} none
+def uvaQT : QualType := .mk (.composite 10) {} none
+def svlQT : QualType := .mk (.composite 11) {} none
 
 /-- `struct S { int a; volatile int v; }`, `s`'s type in the other unit
 that defines it (its block's declared type, in that unit's table). -/
@@ -2883,6 +2922,127 @@ def uwPlus0 : Ast.Expr :=
 theorem memcpy_ptr_add_array :
     addrObj uwPlus0 = some uwA ∧ ¬ VolTouch XU (addrObj uwPlus0) (uB 16 uwQT) 0 8 (fun _ => 255) := by
   refine ⟨rfl, fun h => ?_⟩
+  rcases h with h | h
+  · cases h.1
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
+
+/-- `volatile int *`, and a pointer to `volatile int [2]`. -/
+def vintP : QualType := .mk (.pointer vintTy) {} none
+def vArrP : QualType := .mk (.pointer (.mk (.array vintTy (.fixed 2)) {} none)) {} none
+
+/-- `(const void *)a` for an array `a` of `volatile int`: the decay, of
+type `volatile int *` (C17 6.3.2.1p3), converted to the copy's operand
+type. -/
+def vdArg (a : Ast.Expr) : Ast.Expr :=
+  .mk (.conv .cast (.mk (.conv .arrayDecay a false false []) vintP .rvalue default) true false []) vdPtrTy .rvalue default
+
+/-- **A copy from a union's volatile array member, named, is judged by
+the bits** (pins today's behaviour; see #1296, docs/C-SEMANTICS.md
+c17-1296-1): for `union { int a[2]; volatile int v[2]; } uw`, the
+operand `(const void *)uw.v` designates the array `uw.v` (`addrObj`),
+whose own type is not volatile (C17 6.7.3p10, N1570's p9, qualifies its
+elements), so `namedObj` gives it no volatility, and its bytes are
+`uw.a`'s too, so none is a volatile bit: a copy of all of it, or of its
+first byte, touches nothing here. Under the model's reading of the
+copy as `unsigned char` accesses (`RedUB.volCopy`) C17 6.7.3p7 (N1570's
+p6) makes it undefined. Over a block all of whose bits are volatile, the
+same copy touches them. -/
+def uwV : Ast.Expr := mem' (varU "uw" uwQT) 6 1 (.mk (.array vintTy (.fixed 2)) {} none)
+
+theorem memcpy_union_vol_array_member :
+    ¬ VolTouch XU ((some (vdArg uwV)).bind addrObj) (uB 16 uwQT) 0 8 (fun _ => 255) ∧
+      ¬ VolTouch XU ((some (vdArg uwV)).bind addrObj) (uB 16 uwQT) 0 1 (fun _ => 255) ∧
+      VolTouch XU ((some (vdArg uwV)).bind addrObj) (vB 16) 0 8 (fun _ => 255) := by
+  refine ⟨fun h => ?_, fun h => ?_,
+    .inr ⟨(0, 8), by decide, Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)⟩⟩ <;>
+  · rcases h with h | h
+    · cases h.1
+    · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
+
+/-- **A character access to a union's volatile array member through
+`&` of the whole array is judged by the bits too, and an element is
+volatile** (#1296, c17-1296-1): `*(unsigned char *)&uw.v` designates
+the array `uw.v` (`ptrObj` of `&uw.v`), with no volatility, so its read
+touches nothing over the union's block, though it refers to a volatile
+object through a non-volatile lvalue (C17 6.7.3p7, N1570's p6; 6.5p7
+allows the character type); `*(int *)uw.v` designates the element
+`uw.v[0]` (`subscriptObj`), of type `volatile int`, and touches it. -/
+def ucP : QualType := .mk (.pointer ucharTy) {} none
+
+def uwVc : Ast.Expr :=
+  .mk (.deref (.mk (.conv .cast (.mk (.addrOf uwV) vArrP .rvalue default) true false []) ucP .rvalue default) true)
+    ucharTy .lvalue default
+
+def uwVe : Ast.Expr :=
+  .mk (.deref (.mk (.conv .cast (.mk (.conv .arrayDecay uwV false false []) vintP .rvalue default) true false [])
+    ptrTy .rvalue default) true) intTy .lvalue default
+
+theorem char_pun_union_vol_array_member :
+    ¬ VolTouch XU (some uwVc) (uB 16 uwQT) 0 1 (fun _ => 255) ∧
+      VolTouch XU (some uwVe) (uB 16 uwQT) 0 1 (fun _ => 255) := by
+  refine ⟨fun h => ?_, .inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩⟩
+  rcases h with h | h
+  · cases h.1
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
+
+/-- **A copy from a structure's volatile array member, named, touches
+it** (#1296): for `struct { volatile int v[2]; int s; } sva`, `sva.v`
+names an array whose type is not volatile (`namedObj` gives it no
+volatility, as for `uw.v`), but no other member covers its bytes, so
+they are volatile bits (`volRanges`, `Block.VolBits`): a copy of all of
+`sva.v` from `(const void *)sva.v`, or of one byte from `(const void
+*)(sva.v + 1)`, at byte 4, touches them, and one of `sva.s` from
+`(const void *)&sva.s` does not. -/
+def svaV : Ast.Expr := mem' (varU "sva" svaQT) 8 0 (.mk (.array vintTy (.fixed 2)) {} none)
+
+def svaV1 : Ast.Expr :=
+  .mk (.conv .cast (.mk (.ptrAdd (.mk (.conv .arrayDecay svaV false false []) vintP .rvalue default) (idxC 1) 4 false)
+    vintP .rvalue default) true false []) vdPtrTy .rvalue default
+
+def svaS : Ast.Expr :=
+  .mk (.conv .cast (addrArg (mem' (varU "sva" svaQT) 8 1 intTy)) true false []) vdPtrTy .rvalue default
+
+theorem memcpy_struct_vol_array_member :
+    VolTouch XU ((some (vdArg svaV)).bind addrObj) (uB 16 svaQT) 0 8 (fun _ => 255) ∧
+      VolTouch XU ((some svaV1).bind addrObj) (uB 16 svaQT) 4 1 (fun _ => 255) ∧
+      ¬ VolTouch XU ((some svaS).bind addrObj) (uB 16 svaQT) 8 4 (fun _ => 255) := by
+  refine ⟨.inr ⟨(0, 8), by decide, Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)⟩,
+    .inr ⟨(0, 8), by decide, Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)⟩, fun h => ?_⟩
+  rcases h with h | h
+  · cases h.1
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
+
+/-- **A `va_list` operand that is a union's volatile `va_list` member,
+named, is judged by the bits** (pins today's behaviour; see #1296,
+docs/C-SEMANTICS.md c17-1296-1): `va_end(uva.v)` for `union { volatile
+va_list v; char b[24]; } uva` (which the frontend accepts by the
+pointee's shape; strict C would spell it `va_end(*(va_list *)&uva.v)`)
+hands `RedUB.volVa` the decayed `uva.v`
+(`vaAccessed`), which names an array whose own type is not volatile, and
+`uva.b` covers its bytes, so its `vaListSize` bytes touch nothing,
+though, under the model's reading of the macros as accessing the list
+through non-volatile lvalues of type `va_list` (`RedUB.volVa`, which
+checks those bytes; C17 7.16p3, 6.7.3p7, N1570's p6), C17 makes the
+access undefined. In `struct { volatile va_list v; int s; } svl`
+nothing else covers `svl.v`'s bytes, and they touch it. -/
+def uvaV : Ast.Expr := mem' (varU "uva" uvaQT) 10 0 vVaListTy
+def svlV : Ast.Expr := mem' (varU "svl" svlQT) 11 0 vVaListTy
+
+/-- The decay of a `volatile va_list`, of type `volatile struct
+__va_list_tag *` (C17 6.3.2.1p3). -/
+def vaDecay (e : Ast.Expr) : Ast.Expr :=
+  .mk (.conv .arrayDecay e false false []) (.mk (.pointer (.mk (.composite 9) { volatile := true } none)) {} none)
+    .rvalue default
+
+def vaEndOf (e : Ast.Expr) : RExpr :=
+  .op (.builtin .vaEnd ⟨[e]⟩ "" false) (.mk .void {} none) [.val (.ptr (.blk 0 0 .whole)) []]
+
+theorem va_union_vol_va_list_member :
+    vaAccessed (vaEndOf (vaDecay uvaV)) = [(.blk 0 0 .whole, some (vaDecay uvaV))] ∧
+      ¬ VolTouch XU ((some (vaDecay uvaV)).bind addrObj) (uB 32 uvaQT) 0 vaListSize (fun _ => 255) ∧
+      VolTouch XU ((some (vaDecay svlV)).bind addrObj) (uB 32 svlQT) 0 vaListSize (fun _ => 255) := by
+  refine ⟨rfl, fun h => ?_,
+    .inr ⟨(0, 24), by decide +kernel, Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)⟩⟩
   rcases h with h | h
   · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))

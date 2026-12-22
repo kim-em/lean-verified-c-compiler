@@ -9,7 +9,8 @@ import TrackerTheorems.Common
 
 `Realizable` (`TrackerTheorems/Statements.lean`) asks for an initial
 state of the open semantics, so for a startup memory (`C.InitMem`). For a
-well-formed link of `Common.StartupClass`, `startMem L` is one
+well-formed link of `Common.StartupClass` that lists no loader data
+objects (`Linked.loaderObjs = []`), `startMem L` is one
 (`startMem_init`, `exists_initMem`): one block per symbol, then one per
 string literal, block `b` placed at `startStride * (b + 1)`
 (`gridAddr`); a symbol with external linkage has its block shared,
@@ -421,11 +422,12 @@ theorem startMem_grid : ∀ b blk, (startMem L).blocks b = some blk → b < 2 ^ 
     have hmem := List.mem_of_getElem? hx
     exact ⟨show b < 67108864 by omega, (hc.2.2.2.1 x hmem).1, (hc.2.2.2.1 x hmem).2, fun a ha => by cases ha⟩
 
-/-- **`startMem L` is a startup memory of `L`.** -/
-theorem startMem_init : InitMem L (startMem L) := by
+/-- **`startMem L` is a startup memory of `L`**, when `L` lists no loader
+data objects (`hlo`; `InitMem.loaderData`, `InitMem.loaderOn`). -/
+theorem startMem_init (hlo : L.loaderObjs = [] := by rfl) : InitMem L (startMem L) := by
   have hlen := hc.2.2.2.2
   refine ⟨Nat.le_refl _, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
-    ⟨_, consistent_stride _ ?_ rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
+    ⟨_, consistent_stride _ ?_ rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, rfl, by rw [hlo]; rfl⟩
   · intro b s hs
     obtain ⟨h1, h2, h3, -, -⟩ := symBlock_alive L b s
     exact ⟨_, startMem_sym hs, symBlock_init hwf hc (List.mem_of_getElem? hs), h1, h2, h3⟩
@@ -471,9 +473,17 @@ theorem startMem_init : InitMem L (startMem L) := by
     rcases startMem_cases hb with ⟨s, -, rfl⟩ | ⟨x, -, -, rfl⟩
     · exact (symBlock_alive L b s).2.2.2.2
     · rfl
+  · intro b blk hb
+    rw [Linked.loaderDataOf_nil hlo b]
+    rcases startMem_cases hb with ⟨s, -, rfl⟩ | ⟨x, -, -, rfl⟩
+    · unfold symBlock; split
+      · rfl
+      · split <;> rfl
+    · rfl
 
-/-- **A link of the startup class has a startup memory.** -/
-theorem exists_initMem : ∃ m, InitMem L m := ⟨_, startMem_init hwf hc⟩
+/-- **A link of the startup class, with no loader data objects
+(`Linked.loaderObjs`), has a startup memory.** -/
+theorem exists_initMem (hlo : L.loaderObjs = []) : ∃ m, InitMem L m := ⟨_, startMem_init hwf hc hlo⟩
 
 end
 

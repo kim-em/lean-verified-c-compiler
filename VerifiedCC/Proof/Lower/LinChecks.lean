@@ -771,6 +771,11 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have := lowR_ok h (by typed_op ht)
     have hs := slotsLt_bitExpr hb (by simpa using this.2)
     simp_all
+  -- `Typed` refuses `va_start` and `va_end` (`bitBuiltinOk`), and must
+  -- while selection refuses their instructions (`scaleOkB`).
+  | _, _, _, _, _, _, .vaStart _, ht | _, _, _, _, _, _, .vaEnd _, ht => by
+    exfalso
+    rcases expr_node ht with h' | ⟨rfl, h'⟩ <;> simp [Typed.node', Typed.nodeF, Typed.bitBuiltinOk] at h'
   | _, _, _, _, _, _, .unreachable, ht => by simp_all
   | _, _, _, _, _, _, .trap, ht => ⟨fun st hst => by simp at hst; subst hst; trivial, fun _ h => by cases h⟩
   | _, _, _, _, _, _, .logNot h hc, ht => by

@@ -50,6 +50,9 @@ structure ActRAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (P : Progra
   fn : Lower.func Target.x86_64_linux P a.fn a.body fl = .ok a'.fn
   slots : SlotR (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.slots a.locals
   ok : SlotsOK Target.x86_64_linux P.composites P.enums (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.fn.slots a
+  /-- The variadic frame is C's (`Lc.Act.va`, `C.Act.va`): what the
+  lowered `vaStart` writes is what `Red.vaStart` writes. -/
+  va : a'.va = a.va
 
 /-- The lowered function's object tables, in the activation's unit, give
 the C semantics' declared types. -/
@@ -76,6 +79,7 @@ theorem ActRAt.atomR {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc
   T := rfl
   LT := rfl
   enums := by simp [C.Linked.enums, srcL, hr.prog]; rfl
+  va := hr.va
   slot := fun x s hx => hr.slots x s hx
   sym := fun g ln hl => by
     show Lc.resolve us a'.unit (refOf g ln) = _
@@ -94,7 +98,7 @@ theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps
 /-- Setting temporaries keeps the relation. -/
 theorem ActRAt.temps {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (ρ : Cfg.Temps) :
     ActRAt fl ps us P a { a' with temps := ρ } :=
-  ⟨hr.prog, hr.unit, hr.fn, hr.slots, hr.ok⟩
+  ⟨hr.prog, hr.unit, hr.fn, hr.slots, hr.ok, hr.va⟩
 
 theorem ActRAt.setDst {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (dst : Option ATemp) (v : C.Val) :
     ActRAt fl ps us P a (a'.setDst dst v) := by
@@ -109,15 +113,31 @@ theorem SlotsOK.congr {es : Array LeanCFrontend.Ast.EnumInfo} {T cs slotOf decls
   have hlv' : a.localVar x = some lv := by unfold C.Act.localVar at hlv ⊢; rwa [hb] at hlv
   rw [hb]; exact h.2 x s lv hx hlv'
 
+/-- Allocating a block's objects keeps the variadic frame. -/
+theorem allocLocals_va {L : C.Linked} {a : C.Act} {m : C.Mem} {xs : List String} {a' : C.Act} {m' : C.Mem}
+    {bs : List C.BlockId} (h : C.AllocLocals L a m xs a' m' bs) : a'.va = a.va := by
+  induction h with
+  | nil => rfl
+  | cons _ _ _ _ ih => exact ih
+
+/-- So does entering the blocks on a jump's path. -/
+theorem enter_va {L : C.Linked} {a : C.Act} {m : C.Mem} {fs : List C.PathFrame} {k : C.Cont} {a' : C.Act}
+    {m' : C.Mem} {k' : C.Cont} (h : C.Enter L a m fs k a' m' k') : a'.va = a.va := by
+  induction h with
+  | nil => rfl
+  | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih => exact ih
+  | block ha _ ih => exact ih.trans (allocLocals_va ha)
+
 /-- A scope's allocation, related as `block_step` relates it. -/
 theorem ActRAt.alloc {fl ps us P a a'} (hr : ActRAt fl ps us P a a') {a₁ : C.Act} {σ : Slots}
     (hs : SlotR (funcCtx Target.x86_64_linux P a.body).E.slotOf σ a₁.locals) (hfn : a₁.fn = a.fn)
-    (hb : a₁.body = a.body) (hu : a₁.unit = a.unit) : ActRAt fl ps us P a₁ { a' with slots := σ } where
+    (hb : a₁.body = a.body) (hu : a₁.unit = a.unit) (hva : a₁.va = a.va) : ActRAt fl ps us P a₁ { a' with slots := σ } where
   prog := hu ▸ hr.prog
   unit := hu ▸ hr.unit
   fn := hfn ▸ hb ▸ hr.fn
   slots := hb ▸ hs
   ok := hb ▸ hr.ok.congr hb
+  va := hva ▸ hr.va
 
 /-! ### Entering a function -/
 
@@ -179,9 +199,9 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
     (∀ x y s, slotOf x = some s → slotOf y = some s → x = y) → SlotR slotOf σ a.locals →
     BindParams decls dt σ m lps vs σ' m' bs →
     ∃ a', C.BindParams L a m params vs a' m' bs ∧ SlotR slotOf σ' a'.locals ∧ a'.fn = a.fn ∧
-      a'.body = a.body ∧ a'.unit = a.unit
+      a'.body = a.body ∧ a'.unit = a.unit ∧ a'.va = a.va
   | [], [], [], _, _, a, _, _, _, _, .nil, .nil, _, hr, h => by
-    cases h; exact ⟨a, .nil, hr, rfl, rfl, rfl⟩
+    cases h; exact ⟨a, .nil, hr, rfl, rfl, rfl, rfl⟩
   | p :: params, (s, t) :: lps, v :: vs, σ, σ', a, m, m', bs, hdt, .cons hp hps, .cons hv hvs, hinj, hr, h => by
     obtain ⟨hs, hinc, ⟨d, hd, hsz, hal, ⟨c, hacc, hpc⟩, hty⟩, -⟩ := hp
     cases h with
@@ -190,9 +210,9 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
       rw [hd] at hd'; cases hd'
       rw [hdt, hty] at hpl hst h
       have hr' := hr.bind hinj hs (m.alloc d.size d.align (L.declTy a.unit p.var.type) (.object true) .unit false).2
-      obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := bindParams_lc (a := a.bind p.var.name (m.alloc d.size d.align (L.declTy a.unit p.var.type) (.object true) .unit false).2)
+      obtain ⟨a', ha, hr'', hfn, hb, hu, hva⟩ := bindParams_lc (a := a.bind p.var.name (m.alloc d.size d.align (L.declTy a.unit p.var.type) (.object true) .unit false).2)
         hdt hps hvs hinj hr' h
-      refine ⟨a', ?_, hr'', hfn, hb, hu⟩
+      refine ⟨a', ?_, hr'', hfn, hb, hu, hva⟩
       have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
       have := C.BindParams.cons (L := L) (a := a) (m := m) (p := p) (ps := params) (v := v) (vs := vs) hsz hacc
         (by rw [← hal]; exact hpl) (by rw [← hal, hev]; exact hst)
@@ -263,9 +283,9 @@ theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.U
   have hinj := (he.slots (C.Act.start u d body) rfl).1
   have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
   have hes : (srcL ps).enums (C.Act.start u d body).unit = P.enums := by simp [C.Linked.enums, C.Act.start, hP]
-  obtain ⟨a', hb, hr, hfn, hbd, hu⟩ :=
+  obtain ⟨a', hb, hr, hfn, hbd, hu, hva⟩ :=
     bindParams_lc (L := srcL ps) (a := C.Act.start u d body) (declTy_of_func hP hf) (by rw [hcs, hes]; exact he.params) hv hinj slotR_start h
   refine ⟨a', hb, ⟨by rw [hu]; exact hP, by rw [hu]; rfl, by rw [hfn, hbd]; exact hf, by rw [hbd]; exact hr,
-    by rw [hbd]; exact he.slots a' hbd⟩, hbd⟩
+    by rw [hbd]; exact he.slots a' hbd, by rw [hva]; rfl⟩, hbd⟩
 
 end VerifiedCC.Proof.Lower
