@@ -82,13 +82,15 @@ example (E : C.EnvSpec) {m₀ : C.Mem} (h₀ : C.InitMem (srcL [dblUnit]) m₀) 
 
 /-- Every C step from a waiting state of `dblUnit` with `SInvAt true`, a
 call in to `f` among them, keeps `SInvAt true`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
-    (hs : Progress.SInvAt true (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
-    Progress.SInvAt true (srcL [dblUnit]) s' :=
+    (hs : Progress.SInvAt true false (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    Progress.SInvAt true false (srcL [dblUnit]) s' :=
   Progress.SInvAt.step dblUnit_unitsAt h hs
 
 /-- The start of `f`'s body has the statement facts at `true`. -/
-example : Progress.GoodSAt true dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
+-- vol := false: generalised by c-2a-iii-2 M3
+example : Progress.GoodSAt true false dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
   unfold Progress.GoodSAt; decide +kernel
 
 /-- And no `SInv` without the flag: `return 1.0;` is untyped at `false`. -/
@@ -149,8 +151,9 @@ example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k
 
 /-- **The returning state of `f`** has `SInvAt true` with its memory's
 facts: its result type `double` passes the return clause. -/
-example {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true (srcL [dblUnit]) m [] []) :
-    Progress.SInvAt true (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
+-- vol := false: generalised by c-2a-iii-2 M3
+example {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true false (srcL [dblUnit]) m [] []) :
+    Progress.SInvAt true false (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
   ⟨hm, rfl, (fun c h => by cases h), rfl⟩
 
 /-- A parameter `x` of declared type `t`, passed as `inc`. -/
@@ -167,7 +170,7 @@ access of a `double`. -/
 example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
     ParamOK Target.x86_64_linux #[] (fun n => if n = "x" then some 0 else none)
       [{ id := 0, size := 8, align := 8, type := dblTy }] (param dblTy dblTy) (0, .flt fm) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ha, rfl⟩, ?_⟩
+  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ⟨_, ha, .inl rfl⟩, rfl⟩, ?_⟩
   intro fk₁ fk₂ h₁ h₂
   simp only [param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
   cases h₁; cases h₂; rfl
@@ -386,7 +389,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     refine ⟨?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
-      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
+      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, ⟨_, rfl, .inl rfl⟩, rfl⟩, ?_⟩ .nil
       intro fk₁ fk₂ h₁ h₂
       simp only [xParam, param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
       cases h₁; cases h₂; rfl

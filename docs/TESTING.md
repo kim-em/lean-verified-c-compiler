@@ -38,15 +38,18 @@ projects the build-systems tests build, expat, zlib and inih (*Build
 systems*); `tests/run.sh`'s Lake area also uses a separately pinned
 Lean release, `tests/MANIFEST`'s `[lean-toolchain-v4-37-0]`
 (docs/DRIVER.md, *Lean's Lake*). The workflows also fetch pinned
-third-party tools: CI fetches actionlint (*Nightly*), and the nightly
-job clones and builds Cerberus (`docs/design/CERBERUS-WITNESS.md`).
+third-party tools: CI and the nightly `long` job fetch actionlint
+(*Nightly*), and the nightly `cerberus` job clones and builds Cerberus (`docs/design/CERBERUS-WITNESS.md`).
 The differential and ABI harnesses always run Python as `python3 -I`.
 
 ## The compiler under test
 
 Both harnesses take the compiler under test from `--cc`, else
 `$CC_UNDER_TEST`, else `.lake/build/bin/lean-cc`. The value is split as a
-shell command line, so it may carry flags (`CC_UNDER_TEST="gcc -O2"`). The
+shell command line, so it may carry flags (`CC_UNDER_TEST="gcc -O2"`).
+A lean-cc from another revision is checked with the harness of that
+revision: the harness recognises the driver's refusals by their exact
+messages, which change as refusals are retired (#1135). The
 harness invokes it in two ways:
 - `CC -c FILE.c -o FILE.o`, the object then linked by gcc with the
   gcc-built runtime;
@@ -195,9 +198,11 @@ diagnostics, `Compile.sourceCheck`'s, of Slice, Bounds and Names alike,
 qualified function type the frontend keeps, as in `typedef int FT(int);
 const FT *p;` with `p(1)`, C17 6.7.3p9; the qualifier it drops, in `extern const FT f;`,
 is c17-163's, lean-c-frontend#384); and an internal error. The startup probe's out-of-slice program must be
-rejected by the same rule, with a `[slice.` diagnostic, and so must the
-self-tests' function-pointer program (`slice` exits 1 for rejections and
-2 for checker errors). Any other failure of the checker (a
+rejected by the same rule, with a `[slice.` diagnostic (`slice` exits 1
+for rejections and 2 for checker errors; the self-tests' generated,
+prototyped `+fnptr` programs are accepted since fn-ptr F3b-i, while the
+reducer self-test's unprototyped `int (*p)() = g;` stays outside the
+real intake). Any other failure of the checker (a
 death by signal, a timeout, a launch failure, another exit status, a
 failure without a diagnostic) is `slice-check-error`, a failure of the
 run: a broken checker can never silently remove programs or corpus files
@@ -228,7 +233,7 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode, when the frontend is available (`real_slice`), applies it to 1320 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check, in its
+quick mode, when the frontend is available (`real_slice`), applies it to 1440 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch`, 120 with `+strinit,+loops,+switch` and 120 with `+fnptr,+loops,+switch`) in its batches, and one more, medium seed 5 with `+fnptr,+loops,+switch` (of the differential `cut-fnptr` run, and run again alone, where it must agree; built by gcc with an execution marker on each call form, it must execute both), pinned beside large seed 0 of the `+fnptr` batch for the forms they must exercise (a call of `dt_apply`, a function-pointer local called indirectly), and the lexical check, in its
 shell batches, to 240 (the default programs of 40 seeds at three sizes,
 and the 120 large `+strinit,+loops,+switch` programs, a batch the real
 check also takes, so both checks see the same sources; the feature
@@ -250,16 +255,9 @@ parameters (#755): it was on by default until generator version 3, when
 lean-cc began compiling C, and stays opt-in so that the default output
 keeps its meaning. The opt-in feature `+fnptr` adds
 function pointers (`int (*)(int, int)` locals, indirect calls,
-`dt_apply`), whose function-pointer parameters are outside the slice
-until fn-ptr F3b; it is kept for that slice. The lexical fallback, which
-checks the first slice whatever features were generated, rejects every
-`+fnptr` program. The real intake (since fn-ptr F3a) rejects one that
-calls `dt_apply`, whose prototype takes a function pointer, but accepts
-one whose function pointers are locals only, with `dt_apply` uncalled:
-medium seed 3 calls it, and is the rejected example of the driver tests
-(tests/difftest/quick.sh); medium seed 81, the accepted example there,
-does not, and has a function-pointer local called indirectly (medium
-seed 10 has locals but no indirect call). The opt-in
+`dt_apply`), whose function-pointer parameters are in the slice since
+fn-ptr F3b-i: both slice checks admit its output, and quick.sh compares
+lean-cc with gcc on it (`+fnptr,+loops,+switch`). The opt-in
 feature `+loops` adds `do`-`while` and `for` loops (with and without a
 step, and `for (;;)` left by `break`) and guarded `break` and `continue`
 inside loop bodies, all in the first slice since milestone 4; every loop
@@ -342,8 +340,10 @@ is a `size_t` (6.5.3.4p5), converted to `int` by `dt_add`'s parameter
 (a small value, so the conversion keeps it). With `--allow strinit`
 (`difftest.py` passes it for `+strinit`), the lexical check admits the
 token patterns below, which cover the generator's output for the
-feature mixes the self-tests generate (not a unit whose headers are
-another feature's, `+fnptr`'s say) and some sources it never writes
+feature mixes the self-tests generate (with `+fnptr` as well, the
+`fnptr` allowance admits its `dt_apply` prototype and local
+function-pointer declarators, so both allowances together admit the
+mix, `harness_test.py`'s combined check) and some sources it never writes
 (`char a[9999] = "\000";` say), matched token by
 token (see `check_slice.strinit_ok`; for what that admits in contexts
 the intake refuses, and reduction, see `difftest.Config.lexical_unreducible`):
@@ -805,7 +805,8 @@ hold:
   `--allow voidptr` admits, see `check_slice.py`), so it passes casts
   the intake refuses, such as `*(int *)(void *)(k ? &x : p)` with `int
   *p`, whose arms the intake classifies differently (`slice.expr`); so is a
-  `+strinit` case, see `difftest.Config.lexical_unreducible`);
+  `+strinit` case, and a `+fnptr` one, whose allowance passes an
+  unprototyped `int (*p)() = g;` the intake refuses, see `difftest.Config.lexical_unreducible`);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;
 - every sanitizer build runs without a report and with a permitted
@@ -899,9 +900,10 @@ only if it was derived from a third-party program.
   - writes through its value pointers;
   - calls back into the other unit: it calls each of its callbacks,
     named functions `cb_K_I` with up to 9 `int` parameters defined in
-    `caller.c`, with known arguments, and checks the result. The
-    slice has no function-pointer parameters until fn-ptr F3b, so these
-    are direct calls of external functions, across the two units.
+    `caller.c`, with known arguments, and checks the result. These
+    are direct calls of external functions, across the two units (the
+    generator predates the slice's function-pointer parameters, fn-ptr
+    F3b-i).
 
   `callee_0` always has stack arguments, a value pointer on the stack,
   and a callback that itself takes stack arguments.
@@ -1130,12 +1132,10 @@ by `tests/run.sh`) check:
 - the generators are seed-reproducible, and their output passes the
   lexical check (240 differential programs, with single programs for the
   feature checks, and 50 ABI pairs) and, whenever `lean-cc` has the
-  frontend, the real slice check (1,320 differential programs, 200 ABI
-  pairs); the opt-in function pointers are rejected by the lexical
-  check, and by the real one where a function-pointer parameter is used
-  (medium seed 3: a `[slice.type]` error located at `dt_apply`'s
-  declaration or call), and admitted by the real one as locals called
-  indirectly (medium seed 81);
+  frontend, the real slice check (1,440 differential programs in the
+  batches and medium seed 5 pinned, 200 ABI pairs); the opt-in function
+  pointers (`+fnptr`) pass both too, the
+  lexical check with its function-pointer allowance, since fn-ptr F3b-i;
 - gcc against gcc agrees on every seed, through both links. For the
   differential harness the quick mode also checks gcc -O2, and clang -O1
   when it is installed, so the programs are not sensitive to the
@@ -1196,7 +1196,7 @@ by `tests/run.sh`) check:
   then crashes (every case `slice-check-error`, the run fails; likewise
   for `run`, which must not reduce them), with a diagnostic quoting a
   corpus file (only in `--raw-out`, never in the log or `--out`), on
-  c-testsuite when its cache is present (CI fetches it; a present cache
+  c-testsuite when its cache is present (the nightly `long` job fetches it; a present cache
   that does not verify is a failure, not a skip, and the self-tests check
   this on a copy with a changed `.expected`; also with a
   manifest whose checksum is wrong, which must be refused; with a
@@ -1216,6 +1216,51 @@ by `tests/run.sh`) check:
 `DIFFTEST_QUICK_SEEDS` and `ABI_QUICK_SEEDS` (`A:B`) change the quick
 ranges. `DIFFTEST_SANITIZERS` (names, comma-separated) restricts the
 sanitizer builds.
+
+## CI
+
+Hosted CI (`.github/workflows/ci.yml`) is started by pushes to `main` (a
+newer push replaces a run still pending, so not every revision is
+checked) and on demand, never on PRs: PRs are merged on the local gate's evidence, which
+covers the areas a change touches. It checks only what is essential, and
+must stay fast and cheap (ledger 200; about 10 minutes with a warm cache):
+
+- `lake build`, and the Cerberus witness's Lean check modules
+  (`VerifiedCC.Spike.WitnessProbes` and `VerifiedCC.Spike.WitnessCheck`,
+  named explicitly);
+- `scripts/dep_pins.py` (the dependency checkouts at their pins);
+- `scripts/audit.sh` (forbidden constructs, the import-ownership checks
+  and the pins);
+- `scripts/check-axioms.sh` and `scripts/statement-deps.sh`;
+- a smoke subset of `tests/run.sh`:
+  `--only fixtures,intake,emit,workflows`, with actionlint required.
+
+It caches elan and `.lake`, restoring both before the build and saving
+them straight after it, so that saving no longer needs the later steps to
+pass (the cache action's own save runs only when the whole job succeeds:
+while `main` was red no run saved, and after a manifest change in December
+2026 no cache matched, so every run built cold until one passed). A save
+still does nothing when its key already exists (keys are immutable) and
+only warns when the upload fails. The `.lake` key hashes the Lean sources,
+the manifest and `lakefile.toml`; the restore takes an exact match of it,
+else the newest cache of the same image, toolchain and manifest, else the
+newest of the same image and toolchain (after a dependency bump), else
+none, and Lake then rebuilds whatever is missing or out of date.
+
+The rest runs nightly, in `nightly.yml`'s `long` job, in the same pinned
+container: every check above (the witness modules named explicitly too),
+every area of `tests/run.sh` (the differential and ABI quick modes,
+`bench-smoke.sh`, the sample theorems, the mutation-check and tracker
+tests, the pinned real build-system projects), with c-testsuite and
+actionlint fetched, and `scripts/audit-selftest.sh`. Once the build has
+passed, the audit, its self-test, the axioms and the statement
+dependencies run there before the suite, each in its own step, so that no
+area's failure or hang can hide them; the build and the suite each have a
+150-minute limit, inside the job's 360, and each fetch is a step of its
+own, which the suite does not depend on. `long` restores CI's `.lake` cache read only. The
+other nightly jobs (`kernel`, `difftest`, `cerberus`, `pinned`) and the
+weekly mutation checks are unchanged. Locally, `tests/run.sh` with no
+option still runs every area, and the gate is unchanged.
 
 ## Nightly
 
@@ -1248,16 +1293,19 @@ rejected before any job starts. `tests/run.sh` runs
 of workflow- and job-level `env`, each scope with its own allowlist
 (workflow-level `env` has no `matrix`, `needs` or `strategy`), and runs
 `actionlint` (with `.github/actionlint.yaml`, which names the
-self-hosted `bench-pinned` label). In CI actionlint is mandatory: the
-`ci.yml` job fetches the release pinned in `tests/MANIFEST`
-(`[actionlint]`, v1.7.12, archive and binary checksums; `bench/fetch.sh
-actionlint`) and runs `tests/run.sh` with `REQUIRE_ACTIONLINT=1`, under
-which a missing actionlint fails. Elsewhere it runs if installed.
+self-hosted `bench-pinned` label). In CI and in the nightly `long` job
+actionlint is mandatory: each fetches the release pinned in
+`tests/MANIFEST` (`[actionlint]`, v1.7.12, archive and binary checksums;
+`bench/fetch.sh actionlint`) and runs `tests/run.sh` (CI: its smoke
+subset, which includes the workflows area) with `REQUIRE_ACTIONLINT=1`,
+under which a missing actionlint fails. `long` passes the fetched
+actionlint to the suite only when its fetch step passed, so a failed
+fetch fails the workflows area rather than running an unverified file. Elsewhere it runs if installed.
 actionlint checks each `run:` script with shellcheck, which
 `tests/workflow_check.py` hands it explicitly (`$SHELLCHECK`, else on
 `PATH`): without one the integration is off and the check says so, and
-under `REQUIRE_ACTIONLINT=1` a missing shellcheck fails too (`ci.yml`
-installs the image's). Before, actionlint used a shellcheck only if it
+under `REQUIRE_ACTIONLINT=1` a missing shellcheck fails too (the pinned
+container of `ci.yml` and `long` installs the image's). Before, actionlint used a shellcheck only if it
 found one, so the same workflow passed on a host without it and failed
 in CI. Its pyflakes integration is always off (no workflow has a
 `shell: python` step).
@@ -1311,8 +1359,9 @@ class.
   failures. Until stack parameters (#755) every pair was a rejection of
   `lean-cc` (`[bounds.params]`); since then the criterion applies.
 
-The quick ranges in `tests/run.sh` are part of CI from the first day that
-`lean-cc` compiles C.
+The quick ranges in `tests/run.sh` ran in CI from the first day that
+`lean-cc` compiles C; since ledger 200 they run nightly, in the `long`
+job (*CI*).
 
 ## Third-party generators
 
@@ -1494,7 +1543,7 @@ names), one that cannot be listed, or a path with a newline (also one that a lin
 pinned trees against the checked-in `tests/MANIFEST` whatever
 `BENCH_MANIFEST` says, pins CMake's generator (`Unix Makefiles`), bounds
 the demonstration programs with a timeout, and, under
-`BUILD_SYSTEMS_REQUIRE=toy` (CI) or `toy,real` (nightly), fails a part
+`BUILD_SYSTEMS_REQUIRE=toy,real` (as the nightly `long` job sets it) or `toy` (a local setting), fails a part
 that cannot run instead of skipping it. `tests/build-systems/selftest.sh`
 (run by `tests/run.sh`) tests each of these (PR 50's first six reviews).
 
@@ -1504,7 +1553,7 @@ fallbacks): a project outside the slice fails.
 
 **Host tools.** The toy projects need Autoconf >= 2.70 with Automake,
 CMake >= 3.16, and Meson with Ninja; each part is skipped when its tool is
-missing. CI's job (the pinned `ubuntu:24.04` container,
+missing. The pinned CI container (`ubuntu:24.04`, `ci.yml` and nightly's `long`,
 `docs/TOOLCHAIN.md`) installs `autoconf automake cmake meson ninja-build`
 from apt (Autoconf 2.71). On the development host
 (Autoconf 2.69, no Meson or Ninja) they were installed user-locally under

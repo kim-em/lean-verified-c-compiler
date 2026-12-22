@@ -41,7 +41,7 @@ root=$(cd "$here/../.." && pwd)
 cc=$1
 case $cc in /*) ;; *) cc="$PWD/$cc" ;; esac
 [ -x "$cc" ] && [ -f "$cc" ] || { echo "build-systems selftest: $cc is not an executable lean-cc" >&2; exit 2; }
-# The caller's requirements (CI and the nightly job set them) are for
+# The caller's requirements (nightly.yml's long job sets them) are for
 # run.sh's real run, not for these cases, which set their own.
 unset BUILD_SYSTEMS_REQUIRE BUILD_SYSTEMS_SKIP
 passes=0; fails=0

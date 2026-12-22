@@ -12,6 +12,7 @@ import VerifiedCC.C.SemTestsLostFrag
 import VerifiedCC.C.SemTestsVolBits
 import VerifiedCC.Proof.Lower.ExprOverflow
 import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.Proof.Lower.DesigAcc
 
 /-!
 # Tests of the access-level volatility facts on memories with volatile bytes
@@ -105,8 +106,8 @@ theorem noConflict_nil3 : NoConflict [([] : Footprint), [], []] := by
 
 /-! ### A volatile byte in an unrelated block -/
 
-/-- `mem2` has a volatile byte, in block 0: the invariant that no block
-has one (`InvAt.novol`) fails of it. -/
+/-- `mem2` has a volatile byte, in block 0: the former invariant that no
+block has one (`InvAt.novol`, replaced by c-2a-ii) fails of it. -/
 theorem mem2_volatile : ¬ ∀ b blk, mem2.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k :=
   fun h => h 0 _ rfl 4 0 (Block.volatileAt_of_volAtB (by decide +kernel))
 
@@ -784,5 +785,33 @@ theorem ovf_witness {a : Act} (henv : NodeEnv ctxP G L a red (mem 8 seven vI2)) 
   exact (ovf_tail (Y := ctxPv) henv inSlice typed target sty align hot hc).2 store_stuck
 
 end Ovf
+
+/-! ### A concrete `VolAccAt`, from the designation invariant
+
+`volAccAt_of` (DesigAcc.lean, c-2a-ii) proves `VolAccAt` of a concrete
+state, with no `VolAccAt` hypothesis: the link of no units (`srcL []`,
+well formed: every field is about its symbols, and it has none), the
+memory `memN` (block 0 plain `int`s, so D1, `VolSyms` and the locals'
+fact hold), and a statement expression's `void` result (`SEForm`). -/
+
+instance : Profiles ([] : List Program) := ⟨fun _ => Profile.base⟩
+
+theorem memN_noVol : ∀ b blk, memN.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k := by
+  intro b blk h
+  simp only [memN] at h
+  split at h
+  · simp only [Option.some.injEq] at h; subst h
+    exact Block.not_volatileAt_of_volFree (by decide +kernel)
+  · cases h
+
+theorem syms_nil : (srcL ([] : List Program)).syms = [] := by decide
+
+theorem wf_nil : (srcL ([] : List Program)).WF := by
+  constructor <;> first | (simp [syms_nil]; done) | decide
+
+example (a : Act) : VolAccAt (srcL []) a (.val .void []) memN :=
+  volAccAt_of (fl := false) wf_nil (fun b blk _ hb _ => .inl (memN_noVol b blk hb))
+    (fun b s h => by simp [syms_nil] at h) (fun b blk hb ⟨j, k, hv⟩ => absurd hv (memN_noVol b blk hb j k))
+    (fun _ b _ blk hb j k => memN_noVol b blk hb j k) trivial trivial (.inr (.inr (.inr ⟨[], rfl⟩)))
 
 end VerifiedCC.Proof.Lower.VolAccessTests

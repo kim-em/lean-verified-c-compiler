@@ -3,6 +3,15 @@ name: CI
 # Hosted CI runs only on main and on demand. PRs are merged on local gate
 # evidence (scripts and gate in the PR brief); per-push PR runs from many
 # parallel agents saturated the shared kim-em runner pool.
+#
+# This job checks only what is essential, and must stay fast (ledger 200;
+# a push to main starts a run, and a newer push replaces a run still
+# pending, below): the build, the dependency pins, the Cerberus witness's Lean
+# check modules, the forbidden-construct audit, the main theorems' axioms
+# and statement dependencies, and a smoke subset of tests/run.sh. The rest
+# of tests/run.sh and the audit's self-test run in nightly.yml's `long`,
+# which also runs every check of this job; locally, tests/run.sh with no
+# option still runs every area (docs/TESTING.md, *CI*).
 on:
   push:
     branches: [main]
@@ -55,13 +64,13 @@ jobs:
       # differential harness's corpus guard -ftrivial-auto-var-init (GCC
       # 11 lacks it) and the harness's fallback ASan/UBSan build, used
       # only when GCC's fails its probes; gcc stays the reference (MSan
-      # is off here: see the Test suite step); and tzdata, for
+      # is off in this container: see nightly.yml's Test suite step, where the harness runs); and tzdata, for
       # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
       # preprocessor reads for __DATE__ and __TIME__ and which the bare
       # image lacks; acl, for the delivery tests of default ACLs
       # (setfacl); and time, for run.sh's peak-RSS check (/usr/bin/time);
       # and gdb, for the debug area's breakpoints and backtraces by line
-      # (tests/debug/run.sh, which fails without it under CI). The versions are logged, so that drift is visible.
+      # (tests/debug/run.sh, which fails without it when CI is set; the area runs in nightly.yml's long). The versions are logged, so that drift is visible.
       - name: Install the toolchain and tools, and the user ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: |
@@ -109,29 +118,50 @@ jobs:
       # elan and .lake are cached apart. actions/cache stores a path
       # outside the workspace relative to it, so ~/.elan (/github/home in
       # the container) would not restore to $HOME/.elan on a runner
-      # without one; and tracker.yml restores .lake alone, with this key
-      # and the same path list (the path list is part of a cache's
-      # version).
-      # The key's last part names the Lean release tests/run.sh's area lake
-      # pins (tests/MANIFEST, [lean-toolchain-v4-37-0]), which elan installs
-      # into this cache: change both together.
-      - name: Cache elan
-        uses: actions/cache@v4
+      # without one; and tracker.yml and nightly.yml's long restore .lake
+      # alone, with this key and the same path list (the path list is part
+      # of a cache's version).
+      # The elan cache holds lean-toolchain's release only: the Lake area,
+      # which installs another (tests/MANIFEST, [lean-toolchain-v4-37-0]),
+      # runs nightly, not here.
+      # Restore and save are separate steps, and both caches are saved
+      # straight after the build (below), not at the job's end: the cache
+      # action's own save runs only when the whole job succeeds, so while
+      # main was red no run saved its build. After a manifest change no
+      # cache matched, and every run built cold (33 to 42 minutes,
+      # December 2026) until one passed. Saved after the build, a cache no
+      # longer needs the later steps to pass; it is still not saved when
+      # its key already exists (keys are immutable) or the upload fails
+      # (the save step then warns).
+      - name: Restore elan
+        id: elan-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.elan
-          key: elan-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-lake-fixture-v4.37.0
+          key: elan-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}
 
-      - name: Cache Lake
-        uses: actions/cache@v4
+      # The image digest is in the key: the image's tools build .lake (its
+      # gcc, binutils and C headers for the C parts). Lake links lean-cc
+      # against the Lean release's bundled glibc, not the image's; the image
+      # supplies glibc at run time. The key hashes the Lean sources, the
+      # manifest and lakefile.toml (not every input Lake tracks). The
+      # restore takes an exact match of the key, else the newest cache of
+      # the same image, toolchain and manifest, else the newest of the same
+      # image and toolchain (so that after a dependency bump the build need
+      # not start from nothing), else none. Lake then rebuilds whatever is
+      # missing or out of date, and moves the dependency checkouts to the
+      # manifest's revisions; dep_pins.py checks them after the build.
+      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows).
+      - name: Restore Lake
+        id: lake-cache
+        uses: actions/cache/restore@v4
         with:
           path: .lake
-          # The image digest is in the key: the image's tools build .lake
-          # (its gcc, binutils and C headers for the C parts). Lake links
-          # lean-cc against the Lean release's bundled glibc, not the
-          # image's; the image supplies glibc at run time.
           key: lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
           restore-keys: |
             lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-
+      # <<< The Lake restore (end).
 
       # Checkout and the cache restore ran as root.
       - name: Hand the workspace and HOME to ci
@@ -149,6 +179,24 @@ jobs:
       - name: Build
         run: lake build
 
+      # Saved whatever the later steps do, under the keys the restores
+      # computed on the fresh checkout (recomputing them here would also
+      # hash the .lean files the build fetched into .lake/packages).
+      # Skipped on an exact hit: cache keys are immutable.
+      - name: Save Lake
+        if: steps.lake-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .lake
+          key: ${{ steps.lake-cache.outputs.cache-primary-key }}
+
+      - name: Save elan
+        if: steps.elan-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.elan
+          key: ${{ steps.elan-cache.outputs.cache-primary-key }}
+
       # The manifest's dependency checkouts on disk, after the build: at
       # their pins, clean, with origin configured as the manifest's URL
       # (scripts/dep_pins.py).
@@ -162,12 +210,6 @@ jobs:
       - name: Build the witness check module
         run: lake build VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.WitnessCheck
 
-      # c-testsuite (tests/MANIFEST, kind tool), at its pinned revision and
-      # checksum, so that the differential harness's quick mode runs its
-      # in-slice cases (docs/TESTING.md, *Corpora*).
-      - name: Fetch c-testsuite
-        run: bench/fetch.sh c-testsuite
-
       # actionlint (tests/MANIFEST, kind tool), at its pinned release and
       # checksum: tests/run.sh's workflow check requires it here
       # (REQUIRE_ACTIONLINT), so CI never falls back to the context check
@@ -175,29 +217,26 @@ jobs:
       - name: Fetch actionlint
         run: bench/fetch.sh actionlint
 
-      # No MemorySanitizer in this job. When clang 18's MSan finds the
-      # runner kernel's mmap randomisation (32 bits) incompatible with its
-      # memory layout, it re-executes itself under
-      # personality(ADDR_NO_RANDOMIZE), which the container's default
-      # seccomp profile denies, so some runs fail at start-up
-      # ("CHECK failed: msan_linux.cpp"), whatever the program. The
-      # pinned host (docs/TOOLCHAIN.md) runs the harness with MSan.
-      # About twice the step's normal time (23 minutes on 2026-12-17): a
-      # hung test fails the run instead of holding main's queue, whose
-      # runs are not cancelled, until the job's default limit of 360
-      # minutes (counted from the job's start, the build included).
+      # The smoke subset of tests/run.sh (about 1.5 minutes): the two-unit
+      # fixtures, tests/intake end to end against gcc, the emission smoke
+      # test and the workflow check. The other areas (the differential and
+      # ABI harnesses among them, hence no sanitizer or MSan setting here)
+      # run nightly, in `long`. The limit is about ten times the subset's
+      # time: a hung test fails the run instead of holding main's queue,
+      # whose runs are not cancelled.
       - name: Test suite
-        timeout-minutes: 60
-        env:
-          DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
+        timeout-minutes: 15
         run: |
           export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
-          REQUIRE_ACTIONLINT=1 BUILD_SYSTEMS_REQUIRE=toy tests/run.sh
+          REQUIRE_ACTIONLINT=1 tests/run.sh --only fixtures,intake,emit,workflows
 
+      # The audit's self-test (scripts/audit-selftest.sh) checks the audit
+      # tool, not the code: it runs nightly, in `long`. The three checks
+      # run one after another, not in parallel as the local gate runs them:
+      # the hosted runner has 16 GB, under the 32 GB the coordinator's
+      # ruling set for running them in parallel.
       - name: Audit for forbidden constructs
-        run: |
-          scripts/audit.sh
-          scripts/audit-selftest.sh
+        run: scripts/audit.sh
 
       - name: Axioms of the main theorems
         run: scripts/check-axioms.sh

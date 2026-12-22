@@ -3,22 +3,27 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Hanoi.Whole
-import TrackerTheorems.Top.Program
+import TrackerTheorems.Hanoi.Math
+import TrackerTheorems.Top.Full
 
 /-!
 # hanoi: the C theorem
 
 `c_spec : CSpec`, from the full description `c_run` (every behaviour
-has the outcome `Common.Outcome output`) and the first number of
-`output` (`output_first`: the number of moves for 27 discs,
-`2 ^ 27 - 1 = 134217727`). `c_run` is `Top.c_run` of the program's
-facts (`facts`): its link (`TrackerTheorems/Hanoi/Whole.lean`), the
-memory at `main`'s entry (`MainPre`, `mainPre_start`: the environment's
-operations before the call in, which read no modeled memory
-(`Libc.NoReads`), keep the function blocks, and keep the statics
-private and zero, `static_after`), and `main`'s proof (`main_spec`,
-which makes the calls of `hanoi` and of `putchar` for `output`, each
-answered as the contract allows, and returns 0).
+has the outcome `Common.Outcome {} output`) and the first number of
+`output` (`output_first`, `TrackerTheorems/Hanoi/Math.lean`: the number
+of moves for 27 discs, `2 ^ 27 - 1 = 134217727`). `c_run` is `Top.c_run`
+of the program's facts (`facts`, over the options of its one unit,
+`Top.forOne`): its link and the world's fit
+(`TrackerTheorems/Hanoi/Whole.lean`), the memory at `main`'s entry
+(`MainPre`, `mainPre_start`: the environment's operations before the
+call in, which read no modeled memory (`Libc.NoReads`), keep the
+function blocks, and keep the statics private and zero, `static_after`),
+and `main`'s proof (`main_spec`, which makes the calls of `hanoi` and of
+`putchar` for `output`, each answered as the contract allows, and
+returns 0). `Top.c_run` gives the statement's other conjuncts: the
+library calls are `putchar`'s (`Top.callsOK_of_reach`), and the fact is
+not vacuous (`Top.realizable`).
 -/
 
 namespace TrackerTheorems.Hanoi
@@ -75,75 +80,46 @@ theorem mainPre_start {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List
     hz₀, hz₁⟩
   have := Top.next_after hm hok hops hr; rw [linked_syms, linked_strs] at this; simpa using this
 
+/-- `main`'s precondition for the options of the unit. -/
+def OptsPre : List Compile.Opts → (Nat → Prop) → Mem → Prop
+  | [o], A, m => MainPre o A m
+  | _, _, _ => False
+
 /-- **The program's facts**, from which its full descriptions follow
 (`Top.Facts`). -/
-def facts : Top.Facts program output where
+def facts : Top.Facts [program] output where
+  mainUnit := 0
   mainDecl := mainDecl
   mainBody := mainBody
   blocks := 6
-  blocks_eq o := by rw [linked_syms, linked_strs]; rfl
-  ret_int := rfl
-  params := mainBody_params
+  blocks_eq := Top.forOne fun o _ => by
+    show (linked o).syms.length + (linked o).strs.length = 6
+    rw [linked_syms, linked_strs]; rfl
+  worldFits := Top.forOne fun o _ => worldFits o
+  mainDef := Top.forOne fun o _ => funDefIn_main o
+  mainDefs := Top.forOne fun o _ => funDefs_main o
   vol := mainBody_vol
-  noreturn := mainDecl_noreturn
-  funDefIn_main o _ _ _ _ := funDefIn_main o
-  startupOK := startupOK
-  wf := linked_wf
-  memOK_start _ _ _ hm hcs hpl := memOK_start hm hcs hpl
-  Pre := MainPre
-  start _ _ _ _ _ _ hm hok hops hr := mainPre_start hm hok hops hr
-  main o A _ log₀ _ _ _ hpre hok hW hP hk :=
+  noreturn := Top.forOne fun o _ => mainDecl_noreturn o
+  startupOK := Top.forOne fun o _ => startupOK o
+  wf := Top.forOne fun o _ => linked_wf o
+  bytes := output_bytes
+  memOK_start := Top.forOne fun _ _ _ _ hm hcs hpl => memOK_start hm hcs hpl
+  Pre := OptsPre
+  start := Top.forOne fun _ _ _ _ _ _ _ hm hok hops hr => mainPre_start hm hok hops hr
+  main := Top.forOne fun o _ A _ log₀ _ _ _ hpre hok hW hP hk =>
     main_spec (link_hanoi o) (link_pu o A) hW log₀ _ hok hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hpre.2.2.2.2.1
       (by decide) (by decide) hpre.2.2.2.2.2.1 hpre.2.2.2.2.2.2 hP
       fun evs m k hw hsc hok₂ => hk evs m k _ hw rfl rfl (by rw [hsc]; exact hok₂)
 
 /-! ### The theorem -/
 
-/-- **The full description**: no undefined behaviour, and every
-behaviour is the run attempting every character of `output`, in order
-(each call answered as the contract allows, `EOF` included), or one of the environment's
-stops, breaches and idles after a prefix of it (`Common.Outcome`). -/
-theorem c_run : Common.CSpecOf program (Common.Outcome output) := Top.c_run facts
-
-/-- The decimal digits of a number include no space. -/
-theorem space_not_mem_digits (n : Nat) : ' ' ∉ digits n := by
-  rw [digits_eq]; intro h
-  exact absurd (Nat.isDigit_of_mem_toDigits (by decide) (by decide) h) (by decide)
-
-/-- The decimal digits of a number are bytes. -/
-theorem digits_bytes (n : Nat) : Common.Bytes (digits n) := by
-  intro c hc
-  rw [digits_eq] at hc
-  have h := Nat.isDigit_of_mem_toDigits (by decide) (by decide) hc
-  simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq] at h
-  have : c.val ≤ '9'.val := h.2
-  simp only [Char.toNat]
-  have : c.val.toNat ≤ 57 := by simpa [UInt32.le_iff_toNat_le] using this
-  omega
-
-/-- **The first field of `output`**, up to its first space, is the
-decimal representation of `run.length`, `2 ^ 27 - 1`: `134217727`. -/
-theorem output_first : Common.Piece ' ' 0 "134217727" output.toList := by
-  unfold Common.Piece
-  rw [output_toList, run_length]
-  generalize run.foldl step 0 = c
-  rw [List.append_assoc, List.singleton_append, List.splitOn_append_cons_self_of_not_mem (space_not_mem_digits _)]
-  simp only [List.getElem?_cons_zero, Option.some.injEq]
-  rw [digits_eq]
-  decide +kernel
-
-/-- `output`'s characters are bytes (ASCII digits, a space and a newline). -/
-theorem output_bytes : Common.Bytes output.toList := by
-  rw [output_toList]
-  generalize run.foldl step 0 = c
-  generalize run.length = n
-  intro ch hch
-  simp only [List.mem_append, List.mem_singleton] at hch
-  rcases hch with (h | rfl) | (h | rfl)
-  · exact digits_bytes n ch h
-  · decide
-  · exact digits_bytes c ch h
-  · decide
+/-- **The full description**: the link is well formed, the world `{}`
+fits it, the fact is not vacuous, no undefined behaviour, the library
+calls are `putchar`'s, and every behaviour is the run calling every
+character of `output`, in order (each call answered as the contract
+allows, `EOF` included), or one of the environment's stops, breaches
+and idles after a prefix of it (`Common.Outcome`). -/
+theorem c_run : Common.CSpecOf [program] {} (Common.Outcome {} output) := Top.c_run facts
 
 /-- **The C theorem** (`Spec.lean`, `CSpec`), from the full description. -/
 theorem c_spec : CSpec := c_run.mono (Common.says_of_outcome output_bytes output_first)

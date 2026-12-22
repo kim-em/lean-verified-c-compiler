@@ -9,7 +9,9 @@
 # clears tests/out, so to keep the logs of several areas, name them in one
 # --only list. A PR's gate runs the areas its change touches
 # (decision 57:b; the PR brief's TEST RULE); the full run, about 2.5 h
-# under load, is for main.
+# under load, is for main. Hosted CI on pushes to main runs only a
+# smoke subset (.github/workflows/ci.yml, ledger 200); nightly.yml's long
+# job runs every area (docs/TESTING.md, *CI*).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The areas, in the order each first appears in this file, with what each
@@ -22,9 +24,9 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py"
   "tracker: tests/tracker_test.py"
-  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
+  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
   "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
@@ -34,7 +36,7 @@ area_list=(
   "debug: lean-cc -g (tests/debug/run.sh): levels and versions against gcc's, the modifiers' verdicts, the records' replay, backtrace() and gdb by line"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
-  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share"
+  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container and Lake restore blocks that ci.yml and nightly.yml share"
   "lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243), its lazy link refused and its -z now link passed by --check-image (#244)"
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
@@ -976,21 +978,25 @@ shref "the linker's -shared" "is linked by the driver's -shared" -fPIC -Wl,-shar
 # The address of a function with external linkage (CODE-MODELS section 10,
 # Driver.FnAddr): refused in a PIC compile, each implicit form of it
 # separately (an initialiser '= f', an assignment, a static initialiser
-# naming it, and a function only declared in the unit, defined in
-# another); a direct call, a static function's address, and an
+# naming it, a function only declared in the unit, defined in another,
+# and since fn-ptr F3b-i '&f', 'return f;' and an argument 'apply(f)');
+# a direct call, a static function's address (also '&f'), and an
 # unevaluated one (sizeof &inc), are not.
-# '&f' and 'return f;' the slice refuses whatever the code model until
-# fn-ptr F3b (tests/intake/reject/fnptr-addr.c, funaddr.c).
 printf 'int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-init.c"
 printf 'int inc(int x) { return x + 1; }\nint (*g)(int);\nint main(void) { g = inc; return g(0) - 1; }\n' > "$shd/fa-assign.c"
 printf 'int inc(int x) { return x + 1; }\nint (*const tab[1])(int) = {inc};\nint main(void) { return tab[0](0) - 1; }\n' > "$shd/fa-static.c"
 printf 'int inc(int x);\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-cross.c"
 printf 'int inc(int x) { return x + 1; }\nint main(void) { return inc(0) - 1; }\n' > "$shd/fa-call.c"
 printf 'static int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-local.c"
+printf 'int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = &inc; return f(0) - 1; }\n' > "$shd/fa-amp.c"
+printf 'int inc(int x) { return x + 1; }\nint (*get(void))(int) { return inc; }\nint main(void) { return get()(0) - 1; }\n' > "$shd/fa-ret.c"
+printf 'int inc(int x) { return x + 1; }\nstatic int apply(int (*f)(int), int x) { return f(x); }\nint main(void) { return apply(inc, 0) - 1; }\n' > "$shd/fa-arg.c"
+printf 'static int inc(int x) { return x + 1; }\nstatic int apply(int (*f)(int), int x) { return f(x); }\nint main(void) { return apply(&inc, 0) - 1; }\n' > "$shd/fa-local-amp.c"
+printf 'int inc(int x) { return x + 1; }\nstatic int apply(int (*f)(int), int x) { return f(x); }\nint main(void) { return apply(&inc, 0) - 1; }\n' > "$shd/fa-apply.c"
 # The operand of sizeof is not evaluated (C17 6.5.3.4p2): no address is
 # taken, so a PIC compile admits it (its size checked at translation).
 printf 'int inc(int x) { return x + 1; }\n_Static_assert(sizeof &inc == 8, "a pointer");\nint main(void) { return (int)sizeof &inc - 8; }\n' > "$shd/fa-sizeof.c"
-for t in init:2 assign:3 static:2 cross:2; do
+for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
   n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.o"
   if rej1 scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ ! -e "$shd/fa.o" ] \
      && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "the address of 'inc', a function with external linkage, taken in a PIC compile" < "$shd/err" \
@@ -1001,7 +1007,7 @@ for t in init:2 assign:3 static:2 cross:2; do
 done
 # The standalone assembly path (CUnit.compileC) and -fsyntax-only apply
 # the same refusal, to each form.
-for t in init:2 assign:3 static:2 cross:2; do
+for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
   n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.s"
   if rej1 "$cc" --emit-c-unit="$shd/fa-$n.c" -fPIC -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
      && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
@@ -1010,19 +1016,31 @@ for t in init:2 assign:3 static:2 cross:2; do
     pass "shared: --emit-c-unit -fPIC and -fsyntax-only -fPIC refuse the address of an external function: fa-$n.c"
   else fail "shared: --emit-c-unit or -fsyntax-only -fPIC of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
-for t in init:2 assign:3 static:2 cross:2; do
+for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
   n=${t%%:*}; l=${t#*:}; rm -f "$shd/r.so"
   if rej1 scc -fpic -shared "$shd/fa-$n.c" -o "$shd/r.so" 2>"$shd/err" && [ ! -e "$shd/r.so" ] && [ ! -L "$shd/r.so" ] \
      && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
     pass "shared: refused: the address of an external function in a -shared compile: fa-$n.c"
   else fail "shared: -fpic -shared of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
-for n in call local sizeof; do
+for n in call local local-amp sizeof; do
   rm -f "$shd/fa.o"
   if scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ -e "$shd/fa.o" ]; then
-    pass "shared: -fPIC -c accepts fa-$n.c (a direct call; a static function's address; sizeof &inc)"
+    pass "shared: -fPIC -c accepts fa-$n.c (a direct call; a static function's address, by decay and by '&'; sizeof &inc)"
   else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
+# An external function's address only in a static initialiser's folded
+# condition (#862): since fn-ptr F3b-i the slice admits the retained
+# '&ext', and the driver's scan sees only 'impl' in the flattened data,
+# so -fPIC -c accepts it, and the object has no relocation naming 'ext'
+# (its symbol table may list 'ext' undefined, which no relocation uses).
+printf 'typedef int (*F)(int);\nint ext(int);\nstatic int impl(int x) { return x + 1; }\nstatic F p = &ext ? impl : 0;\nint get(int x) { return p(x); }\n' > "$shd/fa-condext.c"
+rm -f "$shd/fa.o"
+if scc -fPIC -c "$shd/fa-condext.c" -o "$shd/fa.o" 2>"$shd/err" && [ -e "$shd/fa.o" ] \
+   && LC_ALL=C readelf -sW "$shd/fa.o" > "$shd/fa.sym" && has -w impl < "$shd/fa.sym" \
+   && LC_ALL=C readelf -rW "$shd/fa.o" > "$shd/fa.rel" && ! has -w ext < "$shd/fa.rel"; then
+  pass "shared: -fPIC -c accepts '&ext ? impl : 0' in a static initialiser, with no relocation naming ext in the object (#862)"
+else fail "shared: -fPIC -c of fa-condext.c: $(head -3 "$shd/err" "$shd/fa.rel" 2>/dev/null)"; fi
 # A PIE build takes an external function's address (#187): explicitly
 # (-fPIE -pie), and by default under a host gcc defaulting to PIE (the
 # fake gcc of the code-model tests above); each link is a checked PIE.
@@ -1109,6 +1127,12 @@ for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
     else fail "shared: $fl $n.c: $(head -3 "$shd/err")"; fi
   done
 done
+# And passes it with '&f' as an argument (fn-ptr F3b-i, CODE-MODELS section 10).
+rm -f "$shd/fa-apply-pie"
+if fp -pie scc -fvcc-require-image-check "$shd/fa-apply.c" -o "$shd/fa-apply-pie" 2>"$shd/err" \
+   && LC_ALL=C readelf -h "$shd/fa-apply-pie" 2>&1 | has "Type: *DYN" && "$shd/fa-apply-pie"; then
+  pass "shared: a default-PIE build passes 'apply(&inc)' of an external function, checked, linked and run"
+else fail "shared: default-PIE fa-apply.c: $(head -3 "$shd/err")"; fi
 # --check-image refuses it too, of a -fPIE unit gcc linked -no-pie (its
 # records replayed, or the unit given), and -fsyntax-only -fno-pie.
 rm -f "$shd/fa-grab.o" "$shd/fa-grab"
@@ -3660,6 +3684,24 @@ int __wrap_snprintf(char *d, size_t n, const char *f, ...) {
   va_list ap; va_start(ap, f); trace("snprintf %zu %s\n", n, d ? "buf" : "null"); int r = vsnprintf(d, n, f, ap); va_end(ap); return r; }
 int __real_puts(const char *s);
 int __wrap_puts(const char *s) { trace("puts %zu\n", strlen(s)); return __real_puts(s); }
+/* qsort calls the unit's comparison back through a counting one: the
+   record has the element count and size and, after it returns, the
+   number of comparisons (C17 7.22.5.2 fixes no count, but the same
+   libc, in both runs, sorting this fixture's small input makes the same
+   comparisons). A comparison may call qsort again: 7.22.5p3 forbids
+   altering only the array being sorted, and the tested glibc's qsort is
+   reentrant, though C17 does not guarantee it (7.1.4p4). Each call keeps
+   its own comparison and count, restoring the caller's, and the records
+   nest. */
+void __real_qsort(void *b, size_t n, size_t sz, int (*c)(const void *, const void *));
+static int (*qsort_cmp)(const void *, const void *);
+static unsigned long qsort_ncmp;
+static int qsort_count(const void *a, const void *b) { qsort_ncmp++; return qsort_cmp(a, b); }
+void __wrap_qsort(void *b, size_t n, size_t sz, int (*c)(const void *, const void *)) {
+  int (*oc)(const void *, const void *) = qsort_cmp; unsigned long on = qsort_ncmp;
+  trace("qsort %zu %zu\n", n, sz); qsort_cmp = c; qsort_ncmp = 0;
+  __real_qsort(b, n, sz, qsort_count); trace("qsort-compared %lu\n", qsort_ncmp);
+  qsort_cmp = oc; qsort_ncmp = on; }
 WRAP
 # check_run_err NAME EXE DIR: one run of EXE, its stdout, stderr and exit
 # status compared with gcc's (exp_out, DIR/exp.stderr, exp_rc).
@@ -3694,9 +3736,10 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   # Executed calls: gcc's program and lean-cc's object, each linked with
   # wrappers (ld --wrap) that count the calls of malloc, free, memset,
-  # memcpy, printf, fprintf, snprintf and puts, one line per call in order with
+  # memcpy, printf, fprintf, snprintf, puts and qsort, one line per call in order with
   # its byte count (and free's null arguments, printf's format length,
-  # fprintf's stream, snprintf's size and puts's string length; each line is the name, a space
+  # fprintf's stream, snprintf's size, puts's string length and qsort's
+  # element count and size, then its comparisons; each line is the name, a space
   # and its details, written to the file $VCC_LIBC_TRACE names, apart
   # from the program's stderr, which must also be gcc's), and forward them to the C library (the variadic ones
   # through vprintf, vfprintf and vsnprintf), must both exit 0
@@ -3705,7 +3748,7 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   # the line names called at least as often as it names it (a skipped,
   # inlined, added or misdirected call changes the record). The relocation
   # count above is a separate, static check.
-  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf -Wl,--wrap=puts"
+  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf -Wl,--wrap=puts -Wl,--wrap=qsort"
   if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
      && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
@@ -3723,10 +3766,28 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
       got=$(grep -c "^$c " "$o/gcc-trace.txt")
       [ "$got" -ge "$want" ] || why="$why; gcc's trace has $got of the $want $c calls the calls: line names"
     done
+    # Each qsort call records its comparisons, in both traces: exactly
+    # one record closing each qsort record, nested records allowed (a
+    # comparison sorting another array); a count of 0 only for fewer than
+    # two elements, and exactly 0 for none (7.22.5p1 asks no comparison
+    # of an empty array), else positive; qsort.c nests one call and sorts
+    # an empty array once.
+    for w in gcc lean; do
+      awk '/^qsort-compared /{ if (d == 0 || $2 !~ /^[0-9]+$/ || (st[d] >= 2 && $2 == 0) || (st[d] == 0 && $2 != 0)) bad=1; if (d > 0) d--; next }
+           /^qsort /{ st[++d] = $2 }
+           END { exit (bad || d) }' "$o/$w-trace.txt" \
+        || why="$why; $w's trace lacks one qsort-compared record closing each qsort call, positive for two or more elements"
+      # qsort.c's nested call and empty sort reach the trace.
+      if [ "$n" = qsort ]; then
+        awk '/^qsort /{ if (++d > m) m = d; next } /^qsort-compared /{ d--; next } END { exit (m < 2) }' "$o/$w-trace.txt" \
+          && grep -q '^qsort 0 ' "$o/$w-trace.txt" \
+          || why="$why; $w's qsort trace lacks the nested call or the empty sort"
+      fi
+    done
     cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt" \
       || why="$why; library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"
     if [ -z "$why" ]; then
-      pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(wc -l < "$o/gcc-trace.txt") calls, in order, with their sizes)"
+      pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(grep -vc '^qsort-compared ' "$o/gcc-trace.txt") calls, in order, with their sizes)"
     else fail "accept-libc $n: traced runs${why#;}"; fi
   else fail "accept-libc $n: the traced links"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
@@ -4288,7 +4349,7 @@ if area build-systems; then
 # --- Real builds with CC=lean-cc (milestone 5; tests/build-systems/run.sh):
 #     the Autoconf, CMake and Meson toy projects, configured, built and
 #     tested, and the pinned real projects when their cache is present
-#     (BUILD_SYSTEMS_REQUIRE, set by CI and the nightly job, makes a part
+#     (BUILD_SYSTEMS_REQUIRE, set by the nightly long job, makes a part
 #     that cannot run a failure). The harness pins CMake's generator, so
 #     it runs here with CMAKE_GENERATOR=Ninja, which must not change it
 #     (PR 50's first review). Then its self-tests (selftest.sh).
@@ -4446,6 +4507,242 @@ else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-
 (cd "$root" && scripts/logic-imports.sh) > "$out/logic-imports.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "logic-imports: VerifiedCCLogic imports only the specification, nothing trusted imports it, and the checks fail on planted imports"
 else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/logic-imports.log")"; fi
+# --- statement-deps.sh keeps its self-test's probe module in its own
+#     scratch directory (#1186). A copy of the script, its lister, its
+#     theorem lists and its golden files (the checkout, $sd/co) runs from
+#     that copy, in a scratch tree (absolute,
+#     under $TMPDIR, or /var/tmp when it is unset or empty), under a
+#     deadline, with the main build stubbed: a fake `lake` logs each
+#     command's arguments, `build` succeeds, and `env` puts /fake-lake ahead
+#     of LEAN_PATH and runs its command; a fake `mktemp` logs the directory
+#     the real one made. A fake `lean` records each command's LEAN_PATH, the
+#     resolved first LEAN_PATH entry, a listing's resolved output directory
+#     and output files, a probe listing's resolved .olean and any other probe
+#     file beside it, and its arguments (NUL-separated). For a
+#     compile it requires the source, notes an `-o` file already there, and
+#     creates it, except that the second compile fails and creates nothing;
+#     for a probe listing it notes a missing .olean in the first LEAN_PATH
+#     entry. It writes no listing, so the run ends with exit 1.
+#     sd_calls checks the logs: Lake ran one `build` (not of the probe) and
+#     then only `env lean --run scripts/StatementDeps.lean` and `env sh -c`;
+#     lean ran the main listing (into the run's directory, the one mktemp
+#     made under the given TMPDIR, also when resolved, loading only the
+#     theorem lists' modules) and --selftest first, then only probe
+#     commands, each with that directory's `probe` subdirectory (also when
+#     resolved) first on LEAN_PATH, ahead of Lake's entry and the inherited
+#     path; each compile is `-R DIR -o DIR/StatementDepsProbe.olean
+#     DIR/StatementDepsProbe.lean` and is followed by exactly one listing,
+#     except the failed one, which is followed by none (in the normal run;
+#     the TERM run stops at its first probe command); a listing's output
+#     directory and files (also resolved) and elision paths are under the
+#     run's directory, the probe files it finds resolve into the probe
+#     directory, and it
+#     names at least one declaration; the last listing is the self-test's
+#     last case (P, which names probeNone). Every entry of the copied
+#     checkout keeps its inode, size and mtime, and files planted at the old
+#     probe path and at the build outputs of either module stem listed in
+#     `planted`, in .lake/build and at the checkout root, keep their inode
+#     and bytes. The TMPDIR given (relative in the normal case)
+#     keeps its inode and its sentinel's contents, and is otherwise empty,
+#     after a normal end and after a TERM (exit 143). A TMPDIR with a ':',
+#     which LEAN_PATH would split, is refused before any Lake or Lean
+#     command, with the checkout unchanged.
+sd_case() {  # TMPDIR: run the copy; its exit status in sdr (255: the logs could not be reset), its output in $sd/log/out
+  sdr=255
+  rm -rf -- "$sd/log" && mkdir -p -- "$sd/log/calls" && echo 0 > "$sd/log/count" && echo 0 > "$sd/log/ccount" \
+    && : > "$sd/log/lake.log" && : > "$sd/log/mktemp.log" && echo 2 > "$sd/log/failat" || return 0
+  (cd "$sd/co" && env -u mt_list -u mt_stmt LC_ALL=C TMPDIR="$1" LEAN_PATH=/lake-path PATH="$sd/bin:$PATH" \
+    timeout -k 10 120 bash scripts/statement-deps.sh) > "$sd/log/out" 2>&1; sdr=$?
+}
+sd_tree() { (cd "$sd/co" && find . -printf '%p %y %i %s %T@\n' | LC_ALL=C sort); }
+# sd_tmpclean DIR INODE: DIR is still the directory with that inode, its
+# sentinel's contents unchanged, and nothing else in it.
+sd_tmpclean() { local i l; [ -d "$1" ] && [ ! -L "$1" ] && i=$(stat -c %i -- "$1") && [ "$i" = "$2" ] \
+  && cmp -s "$1/.keep" "$sd/ref/keep" && l=$(find "$1" -mindepth 1 -maxdepth 1 ! -name .keep -printf x) && [ -z "$l" ]; }
+# sd_calls TMPDIR [partial]: check the logs (above); print "COMPILES
+# LISTINGS". With `partial` (the TERM case) the end-of-run checks are
+# skipped: the last compile may be unlisted, and case P need not be reached.
+sd_calls() {
+  python3 -I -c '
+import os, sys
+t, log, co, partial = sys.argv[1], sys.argv[2], sys.argv[3], len(sys.argv) > 4
+n = lambda p: os.path.normpath(os.path.join(co, p))
+err = []
+lake = open(os.path.join(log, "lake.log"), encoding="utf-8", errors="surrogateescape").read().splitlines()
+if not lake or not lake[0].startswith("build ") or "StatementDepsProbe" in lake[0]: err.append("the first Lake command was %r" % lake[:1])
+for l in lake[1:]:
+    if not (l.startswith("env lean --run scripts/StatementDeps.lean ") or l.startswith("env sh -c ")): err.append("Lake ran %r" % l)
+mk = open(os.path.join(log, "mktemp.log"), encoding="utf-8", errors="surrogateescape").read().splitlines()
+if len(mk) != 1: sys.exit("mktemp made %r" % mk)
+S = n(mk[0]); D = S + "/probe"
+if os.path.dirname(S) != os.path.normpath(t): err.append("the run directory %r is not directly under TMPDIR" % S)
+failat = int(open(os.path.join(log, "failat")).read())
+mods = set()
+for lst_file in ("main-theorems.txt", "main-statements.txt"):
+    for l in open(os.path.join(co, "scripts", lst_file), encoding="utf-8"):
+        w = l.split()
+        if w and not w[0].startswith("#"): mods.add(w[0])
+def under(p):
+    q = n(p)
+    return os.path.isabs(p) and q != S and os.path.commonpath([q, S]) == S
+comp = lst = 0; prev = None; mains = []; last = []
+cdir = os.path.join(log, "calls")
+def side(f, ext):
+    p = os.path.join(cdir, f + ext)
+    return [x.decode("utf-8", "surrogateescape") for x in open(p, "rb").read().split(b"\0")[:-1]] if os.path.exists(p) else []
+for f in sorted(x for x in os.listdir(cdir) if "." not in x):
+    r = [x.decode("utf-8", "surrogateescape") for x in open(os.path.join(cdir, f), "rb").read().split(b"\0")[:-1]]
+    lp, real, out, ol, a = r[0], r[1], r[2], r[3], r[4:]
+    run = a[:2] == ["--run", "scripts/StatementDeps.lean"]
+    if prev is None and len(mains) < 2 and run and len(a) >= 3 and (a[2:] == ["--selftest"] if mains else len(a) >= 4):
+        if lp != "/fake-lake:/lake-path": err.append("a main listing had LEAN_PATH %r" % lp)
+        if not mains:
+            if n(a[2]) != S + "/now" or out != S + "/now": err.append("the main listing wrote to %r (resolved %r)" % (a[2], out))
+            if not a[3] or any(m not in mods for m in a[3].split(",")): err.append("the main listing loaded %r" % a[3])
+            if any(not x.startswith(S + "/now/") for x in side(f, ".names")): err.append("the main listing wrote a file outside its directory")
+        mains.append(f); continue
+    if a[:1] == ["-R"]: kind = "compile"
+    elif run and len(a) >= 4 and a[3] == "StatementDepsProbe": kind = "list"
+    else: err.append("an unexpected lean command %r" % a); continue
+    if len(mains) < 2: err.append("a probe command came before the main listing and --selftest")
+    d = lp.split(":")[0]
+    if n(d) != D or real != D or lp != d + ":/fake-lake:/lake-path": err.append("a probe command had LEAN_PATH %r (resolved %r)" % (lp, real))
+    if kind == "compile":
+        if a != ["-R", d, "-o", d + "/StatementDepsProbe.olean", d + "/StatementDepsProbe.lean"]: err.append("a compile was %r" % a)
+        if prev == "compile": err.append("a compile was not listed")
+        comp += 1
+        if comp == failat: kind = "failed"
+    else:
+        if prev != "compile": err.append("a listing did not follow a compile it could use")
+        if a[2].startswith("-") or not under(a[2]) or not under(out): err.append("a listing wrote to %r (resolved %r)" % (a[2], out))
+        if ol != D + "/StatementDepsProbe.olean": err.append("a listing loaded %r" % ol)
+        if any(not x.startswith(S + "/") for x in side(f, ".names")): err.append("a listing wrote a file outside the run directory")
+        if any(not x.startswith(D + "/") for x in side(f, ".aux")): err.append("a listing found a probe file outside the probe directory")
+        names = []
+        for x in a[4:]:
+            if x.startswith("--elide="):
+                if not under(x[len("--elide="):]): err.append("a listing read %r" % x)
+            elif x and "/" not in x and not x.startswith("-"): names.append(x)
+            else: err.append("a listing had the operand %r" % x)
+        if not names: err.append("a listing named no declaration")
+        last = names; lst += 1
+    prev = kind
+if len(mains) != 2: err.append("the main listing and --selftest were not both run first")
+if not partial:
+    if prev == "compile": err.append("the last compile was not listed")
+    if "probeNone" not in last: err.append("the self-test did not reach its last case")
+    if comp < failat: err.append("the failing compile was not reached")
+if err or not comp: sys.exit("; ".join(err[:3]) or "no probe command")
+print(comp, lst)' "$1" "$sd/log" "$sd/co" "${@:2}"
+}
+# sd_fakes: write the fake lake, mktemp and lean (above) into $sd/bin.
+sd_fakes() {
+  local mk; mk=$(command -v mktemp) || return 1
+  { printf '#!/usr/bin/env bash\nL=%s\n' "$(sq "$sd/log")" && cat <<'LAKE'; } > "$sd/bin/lake" &&
+printf '%s\n' "$*" >> "$L/lake.log" || exit 99
+case "$1" in build) exit 0 ;; env) shift; LEAN_PATH="/fake-lake${LEAN_PATH:+:$LEAN_PATH}"; export LEAN_PATH; exec "$@" ;; esac
+exit 1
+LAKE
+  { printf '#!/usr/bin/env bash\nL=%s\nM=%s\n' "$(sq "$sd/log")" "$(sq "$mk")" && cat <<'MKTEMP'; } > "$sd/bin/mktemp" &&
+out=$("$M" "$@") || exit $?
+printf '%s\n' "$out" >> "$L/mktemp.log" || exit 99
+printf '%s\n' "$out"
+MKTEMP
+  { printf '#!/usr/bin/env bash\nL=%s\n' "$(sq "$sd/log")" && cat <<'LEAN'; } > "$sd/bin/lean"
+c=$(( $(cat "$L/count") + 1 )) && echo "$c" > "$L/count" || exit 99
+real=$(realpath -e -- "${LEAN_PATH%%:*}" 2>/dev/null) || real=
+out=; ol=
+if [ "${1-}" = --run ] && [ -n "${3-}" ]; then out=$(realpath -m -- "$3" 2>/dev/null) || out=; fi
+if [ "${4-}" = StatementDepsProbe ]; then ol=$(realpath -e -- "${LEAN_PATH%%:*}/StatementDepsProbe.olean" 2>/dev/null) || ol=; fi
+f="$L/calls/$(printf %04d "$c")"
+printf '%s\0' "$LEAN_PATH" "$real" "$out" "$ol" "$@" > "$f" || exit 99
+if [ "${1-}" = --run ] && [ $# -ge 4 ]; then
+  for x in "${@:5}"; do case $x in -*) ;; *) printf '%s\0' "$(realpath -m -- "$3/$x.txt")" >> "$f.names" || exit 99 ;; esac; done
+fi
+if [ "${4-}" = StatementDepsProbe ]; then
+  for x in ilean ir ir.sig olean.private olean.server; do
+    if [ -e "${LEAN_PATH%%:*}/StatementDepsProbe.$x" ] || [ -L "${LEAN_PATH%%:*}/StatementDepsProbe.$x" ]; then
+      printf '%s\0' "$(realpath -m -- "${LEAN_PATH%%:*}/StatementDepsProbe.$x")" >> "$f.aux" || exit 99
+    fi
+  done
+fi
+if [ "${1-}" = -R ] && [ "${3-}" = -o ]; then
+  k=$(( $(cat "$L/ccount") + 1 )) && echo "$k" > "$L/ccount" || exit 99
+  [ -f "${5-}" ] || exit 1
+  if [ -e "$4" ]; then : > "$L/stale"; fi
+  [ "$k" != "$(cat "$L/failat")" ] || exit 1
+  : > "$4" || exit 1
+elif [ "${4-}" = StatementDepsProbe ] && [ ! -f "${LEAN_PATH%%:*}/StatementDepsProbe.olean" ]; then
+  : > "$L/nolean"
+fi
+if [ -e "$L/../lean.term" ] && { [ "${1-}" = -R ] || [ "${4-}" = StatementDepsProbe ]; }; then kill -TERM "$PPID"; fi
+exit 0
+LEAN
+}
+sd=; sdp=; sd_ok=0
+if IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$sdp" ] \
+   && sd=$(mktemp -d "$sdp/vcc-sdeps.XXXXXX") && [ -d "$sd" ]; then
+  sd_ok=1
+  co="$sd/co"
+  # Planted: the old probe path, its build outputs, and the top-level module's.
+  planted=(VerifiedCC/StatementDepsProbe.lean StatementDepsProbe.lean)
+  for st in VerifiedCC/StatementDepsProbe StatementDepsProbe; do
+    for ext in olean ilean trace hash olean.hash ilean.hash olean.server olean.private ir ir.sig; do
+      planted+=(".lake/build/lib/lean/$st.$ext" "$st.$ext")
+    done
+    for ext in c c.hash setup.json ir.trace; do planted+=(".lake/build/ir/$st.$ext" "$st.$ext"); done
+  done
+  mkdir -p "$co/scripts" "$co/VerifiedCC" "$co/.lake/build/lib/lean/VerifiedCC" "$co/.lake/build/ir/VerifiedCC" \
+      "$sd/bin" "$sd/ref" "$sd/tmp" "$sd/tmp:x" \
+    && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh "$root"/scripts/StatementDeps.lean \
+      "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$co/scripts/" \
+    && mkdir -p "$co/tests" && cp -R "$root"/tests/statement-deps "$co/tests/" \
+    && sd_fakes && chmod +x "$sd/bin/lake" "$sd/bin/mktemp" "$sd/bin/lean" \
+    && printf 'keep\n' > "$sd/ref/keep" && cp "$sd/ref/keep" "$sd/tmp/.keep" && cp "$sd/ref/keep" "$sd/tmp:x/.keep" \
+    || { sd_ok=2; fail "#1186: setup of the statement-deps probe tests"; }
+  if [ "$sd_ok" = 1 ]; then
+    i=0
+    for f in "${planted[@]}"; do
+      i=$((i+1))
+      printf 'planted %s\n' "$f" > "$co/$f" && cp "$co/$f" "$sd/ref/$i" && ln "$co/$f" "$sd/ref/$i.hold" \
+        || { sd_ok=2; fail "#1186: setup: the planted $f"; break; }
+    done
+  fi
+else sd=; fail "#1186: no scratch directory for the statement-deps probe tests"; fi
+if [ "$sd_ok" = 1 ] && before=$(sd_tree) && [ -n "$before" ] && ti=$(stat -c %i -- "$sd/tmp") && txi=$(stat -c %i -- "$sd/tmp:x"); then
+  sd_mine() { local f i=0 a b; for f in "${planted[@]}"; do i=$((i+1))
+      a=$(stat -c %d:%i -- "$co/$f") && b=$(stat -c %d:%i -- "$sd/ref/$i.hold") && [ "$a" = "$b" ] \
+        && [ -f "$co/$f" ] && [ ! -L "$co/$f" ] && cmp -s "$co/$f" "$sd/ref/$i" || return 1; done; }
+  sd_same() { local now; now=$(sd_tree) && [ "$now" = "$before" ]; }
+  sd_case ../tmp
+  if [ "$sdr" -eq 1 ] && nc=$(sd_calls "$sd/tmp") && [ ! -e "$sd/log/stale" ] && [ ! -e "$sd/log/nolean" ]; then
+    pass "#1186: statement-deps.sh compiles and lists its probe (compiles, listings: $nc) only in the directory it made, first on LEAN_PATH ahead of Lake's; no compile finds an older .olean, and a failed compile is not listed"
+  else fail "#1186: statement-deps.sh with fake lake and lean: exit $sdr$( [ -e "$sd/log/stale" ] && echo ", a compile found an older .olean")$( [ -e "$sd/log/nolean" ] && echo ", a listing found no .olean"): $(sd_calls "$sd/tmp" 2>&1 | head -2 | tr '\n' ' ') $(head -2 "$sd/log/out" | tr '\n' ' ')"; fi
+  sd_mine && pass "#1186: statement-deps.sh leaves files at the old probe path and at its build outputs (old and top-level module stems) as they are (the same inode, the same bytes)" \
+    || fail "#1186: statement-deps.sh changed a planted file at the old probe path or its build outputs"
+  sd_same && pass "#1186: statement-deps.sh, its main build stubbed, leaves the checkout as it was" \
+    || fail "#1186: statement-deps.sh changed the checkout: $(diff <(echo "$before") <(sd_tree) | head -3 | tr '\n' ' ')"
+  sd_tmpclean "$sd/tmp" "$ti" && pass "#1186: statement-deps.sh (with a relative TMPDIR) removes its scratch directory when it ends, and leaves TMPDIR as it was" \
+    || fail "#1186: statement-deps.sh left TMPDIR changed: $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ')"
+  # TERM at the first probe command (the fake `lean` signals the script).
+  if : > "$sd/lean.term"; then
+    sd_case "$sd/tmp"
+    if [ "$sdr" -eq 143 ] && [ "$(sd_calls "$sd/tmp" partial)" = "1 0" ] && sd_tmpclean "$sd/tmp" "$ti" && sd_mine && sd_same; then
+      pass "#1186: statement-deps.sh sent TERM during its self-test exits 143, removes its scratch directory, and leaves the checkout as it was"
+    else fail "#1186: statement-deps.sh sent TERM: exit $sdr, $(sd_calls "$sd/tmp" partial 2>&1 | head -1), TMPDIR: $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ')"; fi
+    rm -f "$sd/lean.term"
+  else fail "#1186: setup: the signalling lean"; fi
+  # A TMPDIR with a ':' (LEAN_PATH's separator): refused before any Lake or Lean command.
+  sd_case "$sd/tmp:x"
+  l=$(ls -A -- "$sd/log/calls") || l=x
+  if [ "$sdr" -eq 2 ] && has -F "which LEAN_PATH cannot carry" < "$sd/log/out" && [ -f "$sd/log/lake.log" ] && [ ! -s "$sd/log/lake.log" ] \
+     && [ -z "$l" ] && sd_tmpclean "$sd/tmp:x" "$txi" && sd_mine && sd_same; then
+    pass "#1186: statement-deps.sh refuses a scratch directory with a ':' in its path (LEAN_PATH's separator) before any Lake or Lean command, removes it, and leaves the checkout as it was"
+  else fail "#1186: statement-deps.sh with a ':' in TMPDIR: exit $sdr, lake ran '$(head -2 "$sd/log/lake.log" | tr '\n' ' ')': $(head -2 "$sd/log/out" | tr '\n' ' ')"; fi
+elif [ "$sd_ok" = 1 ]; then fail "#1186: setup: the snapshot of the scratch tree"; fi
+# Only the scratch directory made above is removed.
+if [ "$sd_ok" != 0 ]; then rm -rf "$sd" && [ ! -e "$sd" ] || fail "#1186: the probe tests' scratch $sd could not be removed"; fi
+sd=
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
@@ -4687,8 +4984,8 @@ if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" 
 else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # Every file in driver-reject/ is refused by the driver's own check after
 # elaboration (Driver/Refusal.lean), for the code its `expect:` line
-# names. Issue #980's (driver.alignof-function, driver.alignof-assign,
-# driver.stmt-expr-decl) and issue #997's (driver.stmt-expr-attr) are
+# names. Issue #980's (driver.alignof-function, driver.alignof-assign)
+# and issue #997's (driver.stmt-expr-attr) are
 # refused at their one line marked
 # `/* trigger */` and by nothing else (exit 1, one refusal line, then the
 # summary); as gcc's program it exits 0, its trigger asserting GCC's value
@@ -4699,7 +4996,7 @@ else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 for f in "$root"/tests/intake/driver-reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-decl|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
+  case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
   if [ "$strict" = 0 ]; then
     loc=$f
     if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
@@ -4727,8 +5024,9 @@ for f in "$root"/tests/intake/driver-reject/*.c; do
 done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names, recorded rather than computed:
-# GCC 14's where the host's gcc (11) refuses the program, and GCC's
-# otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that
+# GCC 14's where the host's gcc (11) refuses the program or differs
+# (stmt-expr-decl.c: assume(1), which GCC 11 ignores, gives it 32), and
+# GCC's otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that
 # have several C names of one symbol, as glibc's <signal.h> under
 # -std=c17 does by its redirections, and use __builtin_constant_p are no
 # longer refused for it (lean-c-frontend#382, fixed in the pin); a
@@ -4771,29 +5069,93 @@ for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# The F3b member refusals carry the marker the tracker routes to fn-ptr
-# ("until fn-ptr F3b", scripts/tracker/unblockers.toml) in the text they
-# emit, so a lost marker fails here and not only in tracker_test's samples
-# (#752 round 32). From the loop's run.
-for t in "fnptr-member-init-auto:slice.init" "fnptr-member-init-nested:slice.init" "fnptr-member-arr:slice.init" \
-         "fnptr-member:slice.member"; do
-  n=${t%%:*}; id=${t#*:}; e="$out/reject-$n.c.err"
-  if [ -f "$e" ] && grep -F -- "[$id]" "$e" | has -F -- "until fn-ptr F3b"; then
-    pass "intake: $n.c's $id refusal names fn-ptr F3b"
-  else fail "intake: $n.c: expected a $id refusal naming 'until fn-ptr F3b'; got: $(head -3 "$e" 2>/dev/null)"; fi
+# Fixtures with two refusals of one ID, each its own witness (#908's
+# '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
+# variadic function type, Slice.checkFunType and the parameter object's
+# check): each is asserted at its own line, or, for fnptr-sig-variadic's
+# two at line 9, by its own message fragment (the signature check's and
+# the parameter object's), so that dropping either one fails. From the
+# loop's run.
+dc="'&*' of an operand that may be a function call's result"
+for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.expr:$dc" \
+         "addr-deref-call-callee:12:slice.expr:$dc" "addr-deref-call-callee:13:slice.expr:$dc" \
+         "addr-deref-call-fnptrptr:13:slice.expr:$dc" "addr-deref-call-fnptrptr:14:slice.expr:$dc" \
+         "addr-deref-call-param:13:slice.expr:$dc" "addr-deref-call-param:14:slice.expr:$dc" \
+         "fnptr-sig-variadic:9:slice.type:a parameter of 'take' has type 'pointer to a function type'" \
+         "fnptr-sig-variadic:9:slice.type:'p' in 'take' has type 'pointer to a function type'"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at line $ln: $msg ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# Their wording (#752 round 33): a store into an element of an array
-# member is one into a subobject of a member; a block-scope static is
-# named by its name, not as a global; a value of type `F (*)[1]` holds a
-# function pointer through pointer and array layers.
-printf 'typedef int (*F)(int);\nstatic int f(int x) { return x; }\nstruct S { F a[1]; };\nint main(void) { struct S s = {{f}}; (void)s; return 0; }\n' > "$out/fm-sub.c"
-printf 'typedef int (*F)(int);\nstatic F table[1];\nstruct T { F (*pt)[1]; };\nint main(void) { static struct T t = { &table }; (void)t; return 0; }\n' > "$out/fm-deep.c"
-for t in "fm-sub:4:or into a subobject of one, other than as the direct conversion of a null pointer constant" \
-         "fm-deep:4:the initialiser of 't' stores a value of a type holding a pointer to a function, through any number of pointer and array layers, into a member of a structure or union, or into a subobject of one"; do
-  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}
-  if ! "$cc" -fsyntax-only "$out/$n.c" 2>"$out/$n.err" && grep -F -- "$out/$n.c:$ln:" "$out/$n.err" | grep -F -- "[slice.init]" | has -F -- "$msg"; then
-    pass "intake: $n.c's slice.init refusal reads: $msg"
-  else fail "intake: $n.c: expected at line $ln: $msg [slice.init]; got: $(head -3 "$out/$n.err")"; fi
+# The twin refusal (fn-ptr F3b-ii, slice.fnptr-twin; decision 72), each
+# fixture at the expression or object its type refuses. From the loop's
+# run.
+tw="whose function type names"
+for t in "fncast-blockstruct:12:slice.fnptr-twin:$tw" "fnptr-twin-tag:16:slice.fnptr-twin:$tw" \
+         "fnptr-twin-untagged:15:slice.fnptr-twin:$tw" "fnptr-twin-union:16:slice.fnptr-twin:$tw" \
+         "fnptr-twin-flex:18:slice.fnptr-twin:$tw" "fnptr-twin-flex:19:slice.fnptr-twin:$tw" \
+         "fnptr-twin-bytes:10:slice.fnptr-twin:'fa' in 'use' has type" \
+         "fnptr-twin-bytes:11:slice.fnptr-twin:'fb' in 'use' has type" \
+         "fnptr-twin-member:10:slice.fnptr-twin:an expression has type"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at line $ln: $msg ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# fnptr-twin-tag.c's call is defined in C17: linked by GCC with its
+# foreign unit (f taking a pointer to an incomplete struct S, compatible
+# with both of the unit's struct S), the program prints "ok" and exits 0.
+# lean-cc refuses the unit (above) rather than give the call the
+# semantics' undefined meaning.
+tt="$out/fnptr-twin-tag"; mkdir -p "$tt"
+if gcc -std=c17 -w "$root/tests/intake/reject/fnptr-twin-tag.c" "$root/tests/intake/reject-env/fnptr-twin-tag.c" -o "$tt/gcc-run" 2>"$tt/err" \
+   && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
+  pass "intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0"
+else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"; fi
+# Twins in two units (fn-ptr F3b-ii; Driver.CLinkCheck.twinUnitsOK):
+# tests/link-units/twin-get.c's `struct S` and twin-call.c's, with a
+# foreign `f` taking an incomplete `struct S` (twin-foreign.c), and
+# twin-flex-get.c's and twin-flex-call.c's untagged structures of sizes 4
+# and 12. Each pair is refused by the link check at the conversion in its
+# first unit; GCC's build of each prints 41 and exits 0. The control,
+# twin-plain-a.c and twin-plain-b.c, has the tagged twins and no function
+# type naming them, and links.
+lu="$root/tests/link-units"; tx="$out/twin-link"; mkdir -p "$tx"
+gcc -fPIE -c "$lu/twin-foreign.c" -o "$tx/foreign.o"
+for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:"; do
+  read -r ua ub uf <<< "${t%%:*}"; pos=${t#*:}
+  extra=(); gsrc=("$lu/$ua.c" "$lu/$ub.c")
+  if [ -n "$uf" ]; then extra=("$tx/$uf"); gsrc+=("$lu/twin-foreign.c"); fi
+  if "$cc" -fPIE -pie "$lu/$ua.c" "$lu/$ub.c" "${extra[@]}" -o "$tx/$ua" 2>"$tx/$ua.err"; then
+    fail "link check: $ua.c with $ub.c must be refused (slice.fnptr-twin)"
+  elif grep -F "the C units do not link: $lu/$pos" "$tx/$ua.err" | grep -F "whose function type names" | has -F "[slice.fnptr-twin]"; then
+    pass "link check: $ua.c with $ub.c is refused at $pos (slice.fnptr-twin)"
+  else fail "link check: $ua.c with $ub.c: $(head -3 "$tx/$ua.err")"; fi
+  if gcc -std=c17 -w "${gsrc[@]}" -o "$tx/$ua-gcc" 2>"$tx/$ua-gcc.err" && got=$("$tx/$ua-gcc") && [ "$got" = 41 ]; then
+    pass "link check: $ua.c with $ub.c, built by GCC, prints 41 and exits 0"
+  else fail "link check: GCC's $ua.c with $ub.c: $(head -3 "$tx/$ua-gcc.err")"; fi
+done
+if "$cc" "$lu/twin-plain-a.c" "$lu/twin-plain-b.c" -o "$tx/plain" 2>"$tx/plain.err" && got=$("$tx/plain") && [ "$got" = 3 ]; then
+  pass "link check: twins no function type names link (twin-plain-a.c, twin-plain-b.c print 3)"
+else fail "link check: twin-plain-a.c with twin-plain-b.c: $(head -3 "$tx/plain.err")"; fi
+# A use of a member of a function pointer type outside the slice (a
+# pointer to a variadic function type) is refused by type at the node
+# using it (F3b-i settled item 21), with the reason the tracker routes to
+# fn-ptr (scripts/tracker/unblockers.toml): each fixture's node and
+# line. From the loop's run.
+vr="a pointer to a function type: it points to a variadic function type"
+for t in "fnptr-member:11:the lvalue conversion has type" "fnptr-member-addr:9:'&' has type" \
+         "fnptr-member-assign:7:an assignment has type" "fnptr-member-call:8:the called pointer has type" \
+         "fnptr-member-init-auto:9:the lvalue conversion has type" "fnptr-member-init-nested:9:the function-to-pointer decay has type" \
+         "fnptr-member-arr:11:the function-to-pointer decay has type"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}; e="$out/reject-$n.c.err"
+  f="$root/tests/intake/reject/$n.c"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "[slice.type]" | grep -F -- "$msg" | has -F -- "points to a variadic function type"; then
+    pass "intake: $n.c is refused by type at line $ln: $msg ... (slice.type)"
+  else fail "intake: $n.c: expected at line $ln: $msg ... points to a variadic function type [slice.type]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 # The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is
 # refused at the va_copy itself, line 11, not only at the va_end that
@@ -5097,7 +5459,7 @@ while IFS='|' read -r fx ln pat; do
     pass "intake: $fx is refused at line $ln with its own reason"
   else fail "intake: $fx: no diagnostic matching '$pat' at line $ln: $(head -3 "$e" 2>/dev/null)"; fi
 done <<'PINS'
-fncast-blockstruct.c|13|: error: the called pointer has type .*its parameter 1 has type .*\[slice\.type\]$
+fncast-blockstruct.c|12|: error: an expression has type .*whose function type names .*\[slice\.fnptr-twin\]$
 fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
 fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
 fnptr-memcpy.c|12|: error: a __builtin_memcpy operand converted from a pointer to a function to 'pointer to void' .*pass its address \('&fp'\).*\[slice\.conv\]$
@@ -6857,7 +7219,7 @@ sh_got=$(passes=0 fails=0
 if [ "$sh_got" = "0 1" ] && [ "$(cat "$out/sub-harness/read-error.out")" = "FAIL case read-error: its log $out/sub-harness/read-error.log could not be read (grep exit 2; the harness's exit 0)" ]
 then pass "sub_harness: a log whose read fails after the file checks is a failure"
 else fail "sub_harness: a log read error: adds $sh_got (want 0 1): $(head -c 300 "$out/sub-harness/read-error.out")"; fi
-# Each of the seven sub-harnesses' runs is checked by sub_harness with its
+# Each of the eight sub-harnesses' runs is checked by sub_harness with its
 # trailer name, on the next line, and its log is not read otherwise.
 if python3 -I -X utf8 - "$root/tests/run.sh" <<'PY'
 import re, sys
@@ -6865,12 +7227,13 @@ t = open(sys.argv[1]).read()
 want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"), "tracker_test.py": ("tracker", "tracker-test.log"),
         "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
         "$h/quick.sh": ('"$h"', "$h-quick.log"),
-        "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log")}
+        "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log"),
+        "musl_shared_inventory_test.py": ("musl-shared-inventory-test", "musl-shared-inventory-test.log")}
 for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
 PY
-then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest, ABI and intake-lean-h unit-test runs are each checked by it"
+then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest, ABI, intake-lean-h and musl-shared-inventory unit-test runs are each checked by it"
 else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 # With a TAG, each replayed line is relabelled "PASS TAG: ...", and only that.
 printf '%s\n' "PASS a" "# note" "SKIP b" "FAIL c" "tagged: 3 results" > "$out/sub-harness/tag.log"
@@ -7012,6 +7375,11 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
 # (issue #933): on every host, whatever its headers.
 python3 -I "$root/tests/intake_lean_h_test.py" > "$out/intake-lean-h-test.log" 2>&1; ilrc=$?
 sub_harness "intake-lean-h unit tests" intake-lean-h-test "$out/intake-lean-h-test.log" "$ilrc"
+# The shared musl build's inventory and pre-handoff binding check
+# (scripts/musl_shared_inventory.py, docs/design/MUSL-SHARED.md, MUSL-SH-2),
+# on stand-in objects the host gcc compiles.
+python3 -I "$root/tests/musl_shared_inventory_test.py" > "$out/musl-shared-inventory-test.log" 2>&1; msrc=$?
+sub_harness "musl-shared-inventory unit tests" musl-shared-inventory-test "$out/musl-shared-inventory-test.log" "$msrc"
 fi # scripts
 
 if area tracker; then
@@ -7021,111 +7389,352 @@ sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
 fi # tracker
 
 if area theorems; then
-# --- The tracker's sample theorems (docs/TRACKER.md, Theorems). Each
-# program module is the unit lean-cc compiles now (SKIP on a host whose
-# system headers are not those the module lists), and each proof that
-# scripts/tracker/theorems.toml names proves its statement with the
-# standard axioms only; with each row's proofs rotated (swapped, for
-# two), each is refused, for the reason that its type is another
-# statement.
+# --- The tracker's sample theorems (docs/TRACKER.md, Theorems), in order:
+# 1. theorem-ast.py --check: each program module is the unit lean-cc
+#    compiles now (SKIP on a host whose system headers are not those the
+#    module lists);
+# 2. theorem-proofs.py, only if no module check failed: each proof that
+#    theorems.toml names proves its statement with the standard axioms
+#    only (a proof is not checked against a program module that failed;
+#    a row whose module check was a SKIP has its statements a SKIP).
+# With TRACKER_THEOREM_GATE=1, or under the merge gate (whose fixed
+# environment carries VCC_GATE_ENV=1), a module whose listed headers this
+# host lacks is a FAIL, reported as a missing prerequisite.
+# The negative tables below are checked whatever the stages' verdicts.
+gate=()
+if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate=(--gate); fi
+proofs_ran=0
 for tn in theorem-ast theorem-proofs; do
-  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check); else targs=(); fi
+  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check "${gate[@]}")
+  else
+    targs=()
+    if [ "$ast_rc" -ne 0 ]; then
+      fail "theorems: theorem-proofs.py not run, since theorem-ast.py --check did not pass"; continue; fi
+    # The replay's verdicts, parsed once: exactly one for each row of the
+    # table (none missing, none twice) and none a FAIL, or no proof is
+    # checked. A row whose module check was a SKIP on this host (its listed
+    # headers absent) has its statements reported as a SKIP too, not
+    # checked against a module this host could not confirm: the SKIP set is
+    # taken from the same records. The verdicts the proof stage then owes,
+    # one per (program, statement), are written beside them.
+    if ! sks=$(python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorem-ast.log" \
+                 "$out/theorem-proofs.expect" 2> "$out/theorem-roster.err" <<'PY'
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import tomlsubset
+rows = tomlsubset.load(sys.argv[2]).get("theorem", [])
+with open(sys.argv[3], encoding="utf-8") as f:
+    recs = [m.groups() for m in (re.match(r"(PASS|FAIL|SKIP) ([^:]+): ", x) for x in f) if m]
+if sorted(p for _, p in recs) != sorted(r["program"] for r in rows):
+    sys.exit("theorem-ast.py did not give exactly one verdict per row")
+failed = [p for k, p in recs if k == "FAIL"]
+if failed:
+    sys.exit(f"theorem-ast.py failed {', '.join(failed)}")
+skipped = {p for k, p in recs if k == "SKIP"}
+with open(sys.argv[4], "w", encoding="utf-8") as f:
+    for r in rows:
+        prog, ns = r["program"], r["namespace"]
+        for i, st in enumerate(r["statements"]):
+            if prog in skipped:
+                f.write(f"SKIP {prog}: the statement {ns}.{st} is not checked here: its program module's check"
+                        " (theorem-ast.py) was a SKIP on this host\n")
+            elif r.get("proofs"):
+                f.write(f"PASS {prog}: {ns}.{r['proofs'][i]} proves {ns}.{st}, with the standard axioms only\n")
+            else:
+                f.write(f"SKIP {prog}: the statement {ns}.{st} checks; no proof named yet\n")
+print("\n".join(sorted(skipped)))
+PY
+); then
+      fail "theorems: theorem-proofs.py not run: $(tail -1 "$out/theorem-roster.err")"; continue; fi
+    while IFS= read -r sk; do [ -z "$sk" ] || targs+=(--skip "$sk"); done <<< "$sks"
+    proofs_ran=1
+  fi
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
   passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
   fails=$((fails + $(grep -c '^FAIL ' "$out/$tn.log")))
   if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$tn.log"; then
     fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
+  if [ "$tn" = theorem-ast ]; then ast_rc=$trc; fi
+  # Each (program, statement) its own verdict, as owed: the same lines,
+  # not only as many.
+  if [ "$tn" = theorem-proofs ]; then
+    if [ "$(grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log" | LC_ALL=C sort)" \
+         = "$(LC_ALL=C sort "$out/theorem-proofs.expect")" ]; then
+      pass "theorems: theorem-proofs.py gave each (program, statement) the verdict it owes"
+    else fail "theorems: theorem-proofs.py did not give each (program, statement) the verdict it owes"; fi
+  fi
 done
-python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-swapped.toml" \
-  "$out/theorems-swapped.expect" "$out/theorems-otherast.toml" "$out/theorems-otherast.expect" \
-  "$out/theorems-otherstmt.toml" "$out/theorems-otherstmt.expect" "$out/theorems-counts" <<'PY'
-import json, sys
+# The negative rows (docs/design/TRACKER-THEOREMS.md section 3.6): from the
+# table's rows, independent tables, one per rule of theorem-proofs.py
+# that a change of the table can break, each with the verdicts it owes;
+# a case with no row to perturb is a SKIP.
+negs=(swapped:"a proof of another statement is refused"
+      otherast:"a proof about another module's program is refused"
+      otherstmt:"a statement other than its place's generic statement is refused"
+      nomath:"a proved row without its math module and fact is refused"
+      factowner:"a fact not declared in the row's math module is refused"
+      bypass:"a proof that does not use the row's named fact is refused"
+      impuremath:"a math module that imports the semantics is refused"
+      otherworld:"a statement whose world is not the row's world module's is refused"
+      libc:"a world listing a library function with no contract in this revision is refused")
+if ! python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out" "$out/theorems-counts" "$root" \
+    > "$out/theorems-negatives.log" 2>&1 <<'PY'
+import json, os, re, sys
 sys.path.insert(0, sys.argv[1])
 import tomlsubset
 with open(sys.argv[2], encoding="utf-8") as f:
     rows = tomlsubset.loads(f.read()).get("theorem", [])
-out, expect = [], []
-for r in rows:
-    ps = r.get("proofs", [])
-    if len(ps) < 2:
-        continue
-    r = dict(r, proofs=ps[1:] + ps[:1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
-    ns = r["namespace"]
-    for st, p in zip(r["statements"], r["proofs"]):
-        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
-                      "the proof's declared type is not the statement\n")
-with open(sys.argv[3], "w", encoding="utf-8") as f:
-    f.write("\n".join(out))
-with open(sys.argv[4], "w", encoding="utf-8") as f:
-    f.write("".join(expect))
-# Each row with proofs, its program said to be in another module: the
-# next proved row's program module (the rows' modules rotated, so each
-# row names a different one, however many rows there are), or, for a
-# single proved row, a shared module of the library. Each proof is
-# refused, as about another module's program.
-proved = [r for r in rows if r.get("proofs")]
-if len(proved) >= 2:
-    wrong = [proved[(i + 1) % len(proved)]["ast"] for i in range(len(proved))]
-else:
-    wrong = ["TrackerTheorems/Common.lean"] * len(proved)
-out, expect = [], []
-for r, w in zip(proved, wrong):
-    r = dict(r, ast=w)
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
-    ns, mod = r["namespace"], w.removesuffix(".lean").replace("/", ".")
-    for st, p in zip(r["statements"], r["proofs"]):
-        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
-                      f"{ns}.program is not declared in {mod}\n")
-with open(sys.argv[5], "w", encoding="utf-8") as f:
-    f.write("\n".join(out))
-with open(sys.argv[6], "w", encoding="utf-8") as f:
-    f.write("".join(expect))
-# Each row with proofs, its statements (and proofs) in the other order:
-# each statement is refused, as not the generic statement of its place.
+out_dir, root = sys.argv[3], sys.argv[5]
 templates = ["TrackerTheorems.Common.CSpecOf", "TrackerTheorems.Common.MachineSpecOf"]
-out, expect = [], []
-for r in rows:
-    if len(r.get("proofs", [])) != 2:
-        continue
-    r = dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
+
+
+def mod(path):
+    return path.removesuffix(".lean").replace("/", ".")
+
+
+def write(name, table, expect):
+    with open(os.path.join(out_dir, f"theorems-{name}.toml"), "w", encoding="utf-8") as f:
+        f.write("\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
+                                                  for k, v in r.items()) for r in table))
+    with open(os.path.join(out_dir, f"theorems-{name}.expect"), "w", encoding="utf-8") as f:
+        f.write("".join(expect))
+
+
+def fails(r, why):
     ns = r["namespace"]
-    for st, p, t in zip(r["statements"], r["proofs"], templates):
-        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
-                      f"the statement is not {t} {ns}.program FACT\n")
-with open(sys.argv[7], "w", encoding="utf-8") as f:
-    f.write("\n".join(out))
-with open(sys.argv[8], "w", encoding="utf-8") as f:
-    f.write("".join(expect))
+    return [f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: {why(i)}\n"
+            for i, (st, p) in enumerate(zip(r["statements"], r["proofs"]))]
+
+
+proved = [r for r in rows if len(r.get("proofs", [])) == 2]
+# Each proved row's proofs swapped: each is refused, its type the other statement.
+write("swapped", [dict(r, proofs=r["proofs"][::-1]) for r in proved],
+      [x for r in proved for x in fails(dict(r, proofs=r["proofs"][::-1]),
+                                        lambda i: "the proof's declared type is not the statement")])
+# Each proved row's unit said to be another row's module: the next proved
+# row's (rotated, so no module is named twice), or, for a single one, a
+# shared module of the library. Each proof is refused, as about another
+# module's program.
+wrong = ([proved[(i + 1) % len(proved)]["ast"] for i in range(len(proved))] if len(proved) >= 2
+         else ["TrackerTheorems/Common.lean"] * len(proved))
+oa = [dict(r, ast=w) for r, w in zip(proved, wrong)]
+write("otherast", oa, [x for r, w in zip(oa, wrong) for x in
+                       fails(r, lambda i, w=w, r=r: f"{r['namespace']}.{r['statements'][0]}: unit 1 of the"
+                                    f" statement is not a program declared in {mod(w)}")])
+# Each proved row's statements (and proofs) in the other order: the
+# first is not the generic statement of its place, which refuses both
+# (the pair probe checks both statements before either verdict).
+os_ = [dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1]) for r in proved]
+write("otherstmt", os_, [x for r in os_ for x in
+                         fails(r, lambda i, r=r: f"{r['namespace']}.{r['statements'][0]}: the statement is"
+                                 f" not {templates[0]} UNITS W FACT")])
+# Each proved row without math and fact: refused, as a proved row must name them.
+nm = [{k: v for k, v in r.items() if k not in ("math", "fact")} for r in proved]
+write("nomath", nm, [x for r in nm for x in
+                     fails(r, lambda i: "a row with proofs names its math module and fact (math, fact)")])
+withmath = [r for r in proved if "math" in r]
+# The first proved row with math, its math module said to be its model
+# (Model.lean beside it, which imports no semantics), its fact named as
+# before: refused, as not declared in the module the row names.
+def model(r):
+    m = os.path.join(os.path.dirname(r["math"]), "Model.lean")
+    return m if os.path.isfile(os.path.join(root, m)) else None
+fo = [dict(r, math=model(r)) for r in withmath if model(r)][:1]
+write("factowner", fo, [x for r in fo for x in
+                        fails(r, lambda i, r=r: f"{r['namespace']}.{r['fact']} is not declared in {mod(r['math'])}")])
+# The first proved row whose math module declares another theorem, its
+# fact said to be that one: a theorem of the math module, which neither
+# proof uses, as written. Refused, as bypassing the row's fact.
+def other_fact(r):
+    with open(os.path.join(root, r["math"]), encoding="utf-8") as f:
+        names = re.findall(r"^theorem ([A-Za-z_][A-Za-z0-9_]*)\s", f.read(), re.M)
+    return next((n for n in names if n != r["fact"] and n == "output_bytes"), None)
+bp = [dict(r, fact=other_fact(r)) for r in withmath if other_fact(r)][:1]
+write("bypass", bp, [x for r in bp for x in fails(r, lambda i, r=r: "the proof is not, as written, RUN.mono"
+                                                  f" (TrackerTheorems.Common.says_of_outcome _ {r['namespace']}.{r['fact']})")])
+# The first proved row with math, its math module said to be Common
+# (which imports the semantics), alone in its table so no module is named
+# twice: refused, as its math module imports the semantics.
+im = [dict(withmath[0], math="TrackerTheorems/Common.lean")] if withmath else []
+write("impuremath", im, [x for r in im for x in
+                         fails(r, lambda i: "the math module TrackerTheorems.Common imports the semantics")])
+# The first proved row without a world, said to have one (a module of the
+# library that is none of the table's): its statements' world `{}` is not
+# that module's `world`. Refused, for each statement.
+ow = [dict(r, world="TrackerTheorems/Text.lean") for r in proved if "world" not in r][:1]
+write("otherworld", ow, [x for r in ow for x in
+                         fails(r, lambda i, r=r: f"{r['namespace']}.{r['statements'][0]}: the statement's"
+                                 f" world is not {r['namespace']}.world")])
+# The first proved row, its world's libc said to list memset too: no
+# contract in this revision (WorldFits), refused before any Lean.
+lc = [dict(r, world="TrackerTheorems/Text.lean", libc=["putchar", "memset"]) for r in proved][:1]
+write("libc", lc, [x for r in lc for x in fails(r, lambda i: "the row's libc lists memset, with no contract in this"
+                                                 " revision (WorldFits: putchar only)")])
+# The first proved row with one proof broken, the other kept: the C
+# statement's proof the machine one (a FAIL), the machine statement's its
+# own (a PASS); then the reverse. One failing proof does not fail its
+# sibling.
+def passes(r, i):
+    ns = r["namespace"]
+    return f"PASS {r['program']}: {ns}.{r['proofs'][i]} proves {ns}.{r['statements'][i]}, with the standard axioms only\n"
+for name, k in (("mixedc", 0), ("mixedm", 1)):
+    mx = [dict(r, proofs=[r["proofs"][1 - k]] * 2) for r in proved[:1]]
+    write(name, mx, [x for r in mx for x in
+                     [fails(r, lambda i: "the proof's declared type is not the statement")[k], passes(r, 1 - k)]])
 # The verdicts each checker owes: one per row (theorem-ast.py), one per
 # statement (theorem-proofs.py).
-with open(sys.argv[9], "w", encoding="utf-8") as f:
+with open(sys.argv[4], "w", encoding="utf-8") as f:
     f.write(f"{len(rows)} {sum(len(r['statements']) for r in rows)}\n")
 PY
-read -r want_ast want_proofs < "$out/theorems-counts"
+then fail "theorems: the negative tables are written ($(tail -3 "$out/theorems-negatives.log"))"; fi
+read -r want_ast want_proofs < "$out/theorems-counts" || { want_ast=-; want_proofs=-; }
 for tn in theorem-ast theorem-proofs; do
   if [ "$tn" = theorem-ast ]; then want=$want_ast; else want=$want_proofs; fi
+  if [ "$tn" = theorem-proofs ] && [ "$proofs_ran" = 0 ]; then continue; fi
   got=$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/$tn.log")
   if [ "$got" != "$want" ]; then fail "theorems: $tn.py gave $got verdicts, not $want"; fi
 done
-for neg in swapped:"a proof of another statement is refused" otherast:"a proof about another module's program is refused" \
-    otherstmt:"a statement other than its place's generic statement is refused"; do
+for neg in "${negs[@]}"; do
   nn=${neg%%:*}; nd=${neg#*:}; nd=${nd//\"/}
   if [ ! -s "$out/theorems-$nn.expect" ]; then
     # No proved row to perturb (a table of draft rows only): nothing to refuse.
-    echo "SKIP theorems: $nd (no row of theorems.toml names its proofs)"; continue; fi
+    echo "SKIP theorems: $nd (no row of theorems.toml to perturb)"; continue; fi
+  # Each case owes a FAIL of each listed verdict, and exit status 1.
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
     > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
   sok=1
   while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-$nn.log" || sok=0; done \
     < "$out/theorems-$nn.expect"
-  if [ "$src" = 1 ] && [ "$sok" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-$nn.log" \
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && ! grep -qE '^(PASS|SKIP) ' "$out/theorem-proofs-$nn.log" \
       && [ "$(grep -c '^FAIL ' "$out/theorem-proofs-$nn.log")" = "$(wc -l < "$out/theorems-$nn.expect")" ]; then
     pass "theorems: $nd"
   else fail "theorems: $nd (exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
 done
+# Statements no row of the table has, in scratch modules of fib's
+# program (a namespace of this run, removed after, with their build
+# outputs, which bypass the artifact cache): each a draft row, alone in
+# its table, whose statements are both refused, by the pair probe's rule
+# it names. A world with a stdin, a world whose libc is not the row's,
+# a machine statement whose fact differs from the C statement's in one
+# literal only, a math module importing the interpreter's semantics,
+# and a C statement declared in a module other than the row's file.
+scr=Scratch$$
+# Removed however the area ends: a hangup, an interrupt or a termination
+# during a probe included (the trap removes them, then dies of the signal).
+scr_clean() { rm -rf "$root/TrackerTheorems/$scr" "$root/.lake/build/lib/lean/TrackerTheorems/$scr" \
+  "$root/.lake/build/ir/TrackerTheorems/$scr"; }
+scr_sig() { scr_clean; trap - HUP INT TERM EXIT; kill -"$1" $$; }
+trap 'scr_sig HUP' HUP; trap 'scr_sig INT' INT; trap 'scr_sig TERM' TERM; trap 'scr_clean' EXIT
+if ! python3 -I -B - "$root" "$scr" "$out" > "$out/theorems-scratch.log" 2>&1 <<'PY'
+import json, os, sys
+root, scr, out_dir = sys.argv[1:4]
+base = os.path.join(root, "TrackerTheorems", scr)
+fib = "TrackerTheorems.Fib.program"
+
+
+def spec(ns, w, c_fact="39088169", m_fact="39088169", imports=(), c=True, m=True):
+    say = lambda lit: f"(Common.Says {w} (Common.Piece '\\n' 38 \"{lit}\"))"
+    lines = [f"import {m}" for m in ("TrackerTheorems.Fib.Program", "TrackerTheorems.Statements", *imports)]
+    lines += [f"namespace {ns}", "open TrackerTheorems"]
+    if c:
+        lines.append(f"def CSpec : Prop := Common.CSpecOf [{fib}] {w} {say(c_fact)}")
+    if m:
+        lines.append(f"def MachineSpec : Prop := Common.MachineSpecOf [{fib}] {w} {say(m_fact)}")
+    return "\n".join(lines + [f"end {ns}", ""])
+
+
+cases = {}
+def case(name, why, files, **row):
+    ns = f"TrackerTheorems.{scr}.{name}"
+    d = os.path.join(base, name)
+    os.makedirs(d)
+    for fn, text in files(ns).items():
+        with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
+            f.write(text)
+    rel = lambda fn: f"TrackerTheorems/{scr}/{name}/{fn}"
+    r = dict(program="fib", namespace=ns, ast="TrackerTheorems/Fib/Program.lean", file=rel("Spec.lean"),
+             statements=["CSpec", "MachineSpec"], summary="A scratch statement")
+    r.update({k: rel(v) if k in ("world", "math") else v for k, v in row.items()})
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.toml"), "w", encoding="utf-8") as f:
+        f.write("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.expect"), "w", encoding="utf-8") as f:
+        f.write("".join(f"FAIL fib: the statement {ns}.{st}: {why(ns)}\n" for st in r["statements"]))
+
+
+def world_files(value):
+    return lambda ns: {"World.lean": f"import TrackerTheorems.Statements\nnamespace {ns}\n"
+                                     f"def world : TrackerTheorems.Common.World := {value}\nend {ns}\n",
+                       "Spec.lean": spec(ns, "world", imports=(f"{ns}.World",))}
+
+
+case("Stdin", lambda ns: "the world has a stdin, which no function of this revision reads (WorldFits)",
+     world_files("{ stdin := some [] }"), world="World.lean")
+case("Libc", lambda ns: "the world's libc is not the row's (putchar)",
+     world_files("{ libc := [.putchar, .memset] }"), world="World.lean")
+case("Fact", lambda ns: f"the C and machine statements ({ns}.CSpec, {ns}.MachineSpec) do not state the same"
+                        " units, world and fact",
+     lambda ns: {"Spec.lean": spec(ns, "{}", m_fact="39088170")})
+case("Interp", lambda ns: f"the math module {ns}.Math imports the semantics",
+     lambda ns: {"Spec.lean": spec(ns, "{}"),
+                 "Math.lean": f"import LeanCFrontend.Interp.Run\nnamespace {ns}\ntheorem fact : True := trivial\n"
+                              f"end {ns}\n"},
+     math="Math.lean", fact="fact")
+case("Owner", lambda ns: f"{ns}.CSpec: the statement is declared in {ns}.Defs, not {ns}.Spec",
+     lambda ns: {"Defs.lean": spec(ns, "{}", m=False),
+                 "Spec.lean": spec(ns, "{}", imports=(f"{ns}.Defs",), c=False)})
+case("OwnerM", lambda ns: f"{ns}.MachineSpec: the statement is declared in {ns}.Defs, not {ns}.Spec",
+     lambda ns: {"Defs.lean": spec(ns, "{}", c=False),
+                 "Spec.lean": spec(ns, "{}", imports=(f"{ns}.Defs",), m=False)})
+PY
+then fail "theorems: the scratch statements are written ($(tail -3 "$out/theorems-scratch.log"))"; fi
+for nn in Stdin Libc Fact Interp Owner OwnerM; do
+  LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
+    --toml "$out/theorems-scratch-$nn.toml" > "$out/theorem-proofs-scratch-$nn.log" 2>&1; src=$?
+  sok=1
+  while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-scratch-$nn.log" || sok=0; done \
+    < "$out/theorems-scratch-$nn.expect"
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && [ -s "$out/theorems-scratch-$nn.expect" ] \
+      && [ "$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-$nn.log")" = 2 ]; then
+    pass "theorems: a scratch row's statements are refused ($nn)"
+  else fail "theorems: a scratch row's statements are refused ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
+done
+trap - HUP INT TERM EXIT
+scr_clean
+# A row with one proof broken owes that FAIL and the other's PASS (exit
+# status 1).
+for nn in mixedc mixedm; do
+  if [ ! -s "$out/theorems-$nn.expect" ]; then
+    echo "SKIP theorems: one broken proof does not fail its sibling ($nn; no proved row)"; continue; fi
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
+    > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
+  sok=1
+  while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-$nn.log" || sok=0; done \
+    < "$out/theorems-$nn.expect"
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && [ "$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-$nn.log")" = 2 ]; then
+    pass "theorems: one broken proof does not fail its sibling ($nn)"
+  else fail "theorems: one broken proof does not fail its sibling ($nn; exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
+done
+# A row without its summary: the table is refused (exit status 2), before
+# any statement is checked.
+if ! python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-nosummary.toml" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import tomlsubset
+with open(sys.argv[2], encoding="utf-8") as f:
+    rows = tomlsubset.loads(f.read()).get("theorem", [])
+rows = [{k: v for k, v in r.items() if k != "summary"} if i == 0 else r for i, r in enumerate(rows)]
+with open(sys.argv[3], "w", encoding="utf-8") as f:
+    f.write("\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items())
+                      for r in rows))
+PY
+then fail "theorems: the table without a summary is written"; fi
+TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-nosummary.toml" \
+  > "$out/theorem-proofs-nosummary.log" 2>&1; src=$?
+if [ "$src" = 2 ] && grep -q "a row has the keys" "$out/theorem-proofs-nosummary.log" \
+    && ! grep -qE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-nosummary.log"; then
+  pass "theorems: a row without its summary is refused"
+else fail "theorems: a row without its summary is refused (exit $src: $(tail -2 "$out/theorem-proofs-nosummary.log"))"; fi
 # theorem-ast.py's header list takes absolute paths only: a header line
 # whose path has lost its leading slash makes the list malformed (a FAIL),
 # not a header this host lacks (a SKIP).
@@ -7186,7 +7795,7 @@ ok = ok and ta.repo_source("p", dict(base, root=".", srcs=["..x/p.c"])) == "..x/
 # What only its run is given does not change the unit: wc's row has stdin.
 ok = ok and ta.repo_source("p", dict(base, args=["x"], stdin="i.txt", unset_env=["E"], inputs=["d"])) \
     == "scripts/tracker/classics/p.c"
-progs = {p["name"]: p for p in ta.tomlsubset.loads(open(ta.PROGRAMS, encoding="utf-8").read())["program"]}
+progs = ta.theoremrows.programs(ta.PROGRAMS)
 ok = ok and ta.repo_source("wc", progs["wc"]) == os.path.normpath(os.path.join(progs["wc"]["root"], progs["wc"]["srcs"][0]))
 for bad in ({"defs": ["-DN=1"]}, {"srcs": ["a.c", "b.c"]}, {"record": "zlib"}, {"root": "../x"},
             {"repo_srcs": ["d.c"]}, {"incs": ["i"]}, {"srcs": ["/abs.c"]}, {"srcs": [""]}, {"srcs": ["../../../../p.c"]}, {"kind": "software"}):
@@ -7487,6 +8096,9 @@ cat > "$out/same-setup.py" <<'PY'
 import sys
 B = b"    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
 E = b"    # <<< The pinned container (end)."
+# Other markers (the Lake restore's), given as the third and fourth arguments.
+if len(sys.argv) > 3:
+    B, E = sys.argv[3].encode(), sys.argv[4].encode()
 def block(path):
     lines = open(path, "rb").read().split(b"\n")
     b = [k for k, l in enumerate(lines) if l.rstrip(b"\r") == B]
@@ -7523,6 +8135,24 @@ for m in "the marked blocks differ||/$open/{n;s/\$/ x/;}" \
     else fail "workflows: the edit '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
   elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the same edit '$both' to both files the blocks still match"
   else fail "workflows: the edit '$both' to both: exit $wf_rc, '$wf_out'"; fi
+done
+# nightly.yml's long restores CI's Lake cache read only, with ci.yml's
+# Lake restore step: the marked blocks are the same bytes (same-setup.py,
+# with the Lake restore's markers). The check fails when nightly's block
+# alone differs (a changed key, one line's CRLF ending).
+lb="      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
+le="      # <<< The Lake restore (end)."
+wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" "$root/.github/workflows/nightly.yml" "$lb" "$le" 2>&1) || wf_rc=$?
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: the Lake restore blocks of ci.yml and nightly.yml are the same bytes"
+else fail "workflows: the Lake restore blocks (exit $wf_rc): $wf_out"; fi
+lopen='^      # >>> The Lake restore'; lclose='^      # <<< The Lake restore'
+for edit in "/$lopen/,/$lclose/s/b70dd3c4c010/000000000000/" "/$lopen/,/$lclose/{/path: .lake/s/\$/\\r/;}"; do
+  sed -e "$edit" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml"
+  wf_rc=0; wf_out=""
+  if cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml"; then wf_rc=2; wf_out="the edit changed nothing"
+  else wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" "$out/nightly-edited.yml" "$lb" "$le" 2>&1) || wf_rc=$?; fi
+  if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"the marked blocks differ"* ]]; then pass "workflows: the Lake restore edit '$edit' to nightly.yml is caught"
+  else fail "workflows: the Lake restore edit '$edit': exit $wf_rc, '$wf_out'"; fi
 done
 fi # workflows
 
