@@ -182,10 +182,10 @@ theorem wholePtr_head {blk : Block} {i : Nat} {p : Ptr} (hp : Mem.wholePtr (Mem.
   have := congrArg (·[0]?) hg
   simpa [Mem.getBytes] using this
 
-/-- **A pointer stored whole in a startup block points into the
-block of a symbol with external linkage (`s.unit = none`) or of one the
-environment owns** (`EnvBytes`), when no unit object's initialiser holds
-an address. That is not reachability by name: a loader data object has
+/-- **A pointer stored whole in a startup block has the provenance of
+the block of a symbol with external linkage (`s.unit = none`) or of one
+the environment owns** (`EnvBytes`; its offset may be one past the end,
+C17 6.5.6p8), when no unit object's initialiser holds an address. That is not reachability by name: a loader data object has
 external linkage and is no `ExportReach.sym` root. The units' objects and
 string literals hold integer bytes, and a function's block is too small
 to hold a pointer. -/

@@ -1161,7 +1161,18 @@ several PRs).
    objects define only as objects (`STT_OBJECT` or common). On the pinned
    build it is `__aligned_alloc_replaced`, `__default_stacksize`,
    `__environ`, `__hwcap`, `__libc`, `__libc_version`,
-   `__malloc_replaced`, `__sysinfo`. Not every candidate is written in
+   `__malloc_replaced`, `__sysinfo`. With the image, the script splits
+   them by whether `libc.so` exports them (a defined dynamic symbol, not
+   hidden or internal, lies in the object's definition, aliases
+   included): `pre_handoff.loader_data_objects_hidden` is
+   `__aligned_alloc_replaced`, `__default_stacksize`, `__hwcap`,
+   `__libc`, `__libc_version`, `__malloc_replaced`, `__sysinfo`, and
+   `pre_handoff.loader_data_objects_exported` is `__environ`, exported as
+   `__environ`, `___environ`, `_environ` and `environ`. Only the hidden
+   ones are `C.Linked.loaderObjs`: `dlsym(RTLD_DEFAULT, "__environ")`
+   returns `__environ`'s address, so it is the environment's to reach
+   from startup and cannot be private (the B review's P1.8); the alias
+   check of MUSL-SH-6's acceptance uses `exported_as`. Not every candidate is written in
    every run: `__environ` is in every run that reaches the store in
    `__dls3`, `__malloc_replaced`
    only when lookup finds a replacement `malloc`, and `__libc_version` is
@@ -1182,9 +1193,11 @@ several PRs).
    `pre_handoff.loader_data_foreign_refs`, the evidence, fails closed:
    the entries whose object `lean-cc` is not shown to have compiled, that
    is every entry but an object with a unit record note whose AST record
-   beside it `lean-cc --check-ast-record` accepts (the check replays the
-   unit and compares the object's digest and the note's hash, tag and
-   level); an archive member or GCC startup object is never shown.
+   beside it `lean-cc --check-ast-record` accepts (the check compares
+   the object's SHA-256 and size with the record's, compiles the record's
+   unit again and compares its assembly with the digest the record names,
+   and compares the note's tag, level and assembly hash with that
+   compilation); an archive member or GCC startup object is never shown.
    `pre_handoff.loader_data_refs_planned_split`, the design's
    expectation and not evidence, is the entries whose planned source is
    not a `lean-cc` C unit: `assembly`, `unknown` (no source found),
@@ -1251,7 +1264,14 @@ several PRs).
    Acceptance includes: the fail-closed `loader_data_foreign_refs` is
    empty on the `lean-cc` build (the inventory with `--map`, `--lean-cc`
    and the route's `--planned-foreign` record, under `--require-checked`),
-   which checks OnlyLoaderNames (#1304).
+   which checks OnlyLoaderNames (#1304). For that check to be evidence,
+   the inventory must also (Codex round 2 on #1333; #1357):
+   tie the objects it scans, the map and the image to one link
+   invocation, so that a rebuilt object or a stale map cannot stand in
+   for the linked one; locate GCC's startup objects with the link's own
+   search arguments (musl's `CFLAGS_ALL` and `LDFLAGS_ALL`, such as a
+   `-B` prefix), not `CC` alone; and treat every spelling that binds to a
+   listed object (musl's alias `_environ` for `__environ`) as naming it.
 8. **MUSL-SH-7 (M, TRUSTED adapters): the profile's dynamic executable
    link and DSO link** (I11 to I14, and I15's export check), and the
    `-rdynamic` export check. Depends on 3 and 7.

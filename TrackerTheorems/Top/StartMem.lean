@@ -20,8 +20,8 @@ the environment's block, zero-filled (`envBlock`). In the class no
 exported initialiser holds a pointer and the environment's objects hold
 none, so the blocks the environment reaches at startup
 (`C.ExportReach`) are exactly those of the symbols with external
-linkage (`exportReach_iff`, for a link that lists no loader data object,
-`C.Linked.loaderObjs = []`, as the class's links do not).
+linkage (`exportReach_iff`, given separately that the link lists no
+loader data object, `C.Linked.loaderObjs = []`).
 -/
 
 namespace TrackerTheorems.Top

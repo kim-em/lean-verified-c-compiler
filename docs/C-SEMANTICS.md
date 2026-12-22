@@ -11177,12 +11177,15 @@ intake refuses the declaration after that pin.
 `Mem.handedOff`, `Mem.loaderOn`). When the units are a C library that a
 dynamic loader runs before the program (musl 1.2.5's `libc.so`), the
 loader may write some of the units' objects with external linkage.
-`Linked.loaderObjs` lists the candidates, by symbol: for musl its
-inventory's `loader_data_objects`, a conservative list
-(docs/design/MUSL-SHARED.md), of which the pinned `ldso/dynlink.c`
-writes `__environ` in every run that reaches the store,
-`__malloc_replaced` only when lookup binds a replacement `malloc`, and
-only reads `__libc_version`, which is `const`. `InitMem` marks each
+`Linked.loaderObjs` lists the candidates, by symbol: for musl the ones
+`libc.so` does not export among its inventory's `loader_data_objects`, a
+conservative list (`loader_data_objects_hidden`,
+docs/design/MUSL-SHARED.md), of which the pinned `ldso/dynlink.c`
+writes `__malloc_replaced` only when lookup binds a replacement `malloc`
+and only reads `__libc_version`, which is `const`. An exported
+candidate, `__environ` (exported also as `environ`, which `dlsym`
+returns), is not listed: it is shared from startup (`ExportReach.sym`),
+and the loader's store to it is an ordinary environment write. `InitMem` marks each
 listed one's startup block (`Block.loaderData`); the list is empty by
 default. The environment's `.loaderWrite s off v` writes the integer
 byte `v` at offset `off` of the live, modifiable block marked `s`
