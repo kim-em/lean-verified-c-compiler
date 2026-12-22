@@ -105,7 +105,7 @@ def facts : Top.Facts [program] output where
   bytes := output_bytes
   memOK_start := Top.forOne fun _ _ _ _ hm hcs hpl => memOK_start hm hcs hpl
   Pre := OptsPre
-  start := Top.forOne fun _ _ _ _ _ _ _ hm hok hops hr => mainPre_start hm hok hops hr
+  start := Top.forOne fun _ _ _ _ _ _ _ hm _ hok hops hr => mainPre_start hm hok hops hr
   main := Top.forOne fun o _ A _ log₀ _ _ _ hpre hok hW hP hk =>
     main_spec (link_hanoi o) (link_pu o A) hW log₀ _ hok hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hpre.2.2.2.2.1
       (by decide) (by decide) hpre.2.2.2.2.2.1 hpre.2.2.2.2.2.2 hP
