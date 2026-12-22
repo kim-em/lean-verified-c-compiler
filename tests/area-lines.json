@@ -2252,7 +2252,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "c6613c14737d6986efd2f9c67e8faeb535111c67e5912058cf3d21703ba63814",
+  "digest": "3a5113fc1255159b7ba28509632e45b4a02a84fd28d43099741913ac16df2bda",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2655,7 +2655,10 @@
    "# va_copy (line 13, beside its va_end on line 14), and va-end-bytes.c's",
    "for c in \"va-copy-env.c|13 14\" \"va-end-bytes.c|23 24\"; do",
    "# fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and",
-   "# return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,"
+   "# return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,",
+   "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?",
+   "# (Driver/Main.lean). With a shared library's function's address it is",
+   "# by the check (docs/COMPLETENESS.md)."
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

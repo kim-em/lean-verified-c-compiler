@@ -2656,11 +2656,13 @@ theorem const_common_rejected :
 /-- The refusal reads `GlobalVar.isCommonDef`, not the raw `common` bit:
 hand-built `const` entries with the bit set that are not common
 definitions (an initialised definition, a declaration, an internal
-tentative definition) are not refused by it. -/
+tentative definition) are not refused by it. The declaration is given
+to `checkGlobal` itself: in a unit, an unused declaration is not
+checked. -/
 theorem const_common_bit_only :
     (idsOf (check (unitG #[{ mkGlob "g" constIntQ .definition (some { typed := .zero, flat := #[.zeros 4] })
         with align := 4, common := true }] #[])),
-      idsOf (check (unitG #[{ mkGlob "g" constIntQ .declaration with align := 4, common := true }] #[])),
+      idsOf (VerifiedCC.Frontend.Slice.checkGlobal { mkGlob "g" constIntQ .declaration with align := 4, common := true }).rejections,
       idsOf (check (unitG #[{ mkGlob "g" constIntQ with align := 4, common := true, linkage := .internal }] #[]))) =
       ([], [], []) := by
   decide +kernel

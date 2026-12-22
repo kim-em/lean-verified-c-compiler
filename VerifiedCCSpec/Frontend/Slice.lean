@@ -3739,7 +3739,8 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
   -- definition under -fcommon or the common attribute) of a `const` type
   -- (`C.constObj`), a completeness limit (docs/COMPLETENESS.md; the
   -- lowering's `Lower.constCommonCheck` says why). Other common
-  -- definitions are admitted (docs/design/COMMONS.md).
+  -- definitions pass this guard, and meet the checks above as any
+  -- global does (docs/design/COMMONS.md).
   (if g.isCommonDef && VerifiedCC.C.constObj g.type then
     reject "slice.const-common" g.loc s!"{what} is a common definition (a tentative definition under -fcommon or the common attribute) of a const type, outside the slice" else ok) ++
   -- GNU labels as values (lean-c-frontend#283): an object whose

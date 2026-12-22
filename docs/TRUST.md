@@ -1035,10 +1035,12 @@ alignment specifiers across units). The premises:
   unit's common request is not a strong contribution, so a strong
   foreign definition beside it is admitted: that is the override case
   that `srcAt` resolves (`C.Linked.overrideCommons`). Compiled units may
-  have common definitions (the intake refuses only one of a `const`
-  type, `slice.const-common`): the refusal covers every name they define
-  strongly, and a strong foreign definition of a name they leave common
-  is the override case, which the linked-image check refuses
+  have common definitions (the intake's one refusal specific to them is
+  of a `const` type, `slice.const-common`): the refusal covers every
+  name they define strongly. A strong foreign definition of a name they
+  leave common passes `oneStrong` when it is the one strong
+  contribution; the link model may still refuse it (`ProviderFor`), and
+  when it wins it is the override case, which the linked-image check refuses
   (`ImageCommons.overrideProblems`, a completeness limit,
   docs/COMPLETENESS.md). A function's arity is metadata: the count of its
   prototype's INTEGER-class parameters (pointers among them; SSE ones are
@@ -1100,12 +1102,14 @@ our components (`Links.Setting.oursOk`); the resolution, realiser and
 `SymbolValue` clauses are `LinkOk.realise`, `ObjectsApart` is
 `LinkOk.objects_apart`, and the contribution clause is
 `Links.Setting.contribs_perm`. The compiler admits common definitions
-(the slice refuses only one of a `const` type, `slice.const-common`):
+that meet the slice's checks of a global (its one refusal specific to
+them is of a `const` type, `slice.const-common`):
 the proof takes the units under the common rule (`Links.Setting.wf`,
 `(srcJ Target.x86_64_linux units).WF`), and each unit's common
 definition contributes a common request, one for one
-(`Links.Setting.contribs_perm`), which is valid and fits the source's
-need (`OursOk`'s `commonOk` and `commonNeed`). The proof reads `Link.linkWith` directly, not through its
+(`Links.Setting.contribs_perm`), which is valid (`OursOk.commonOk`) and
+of no fewer bytes than the source's storage need (`OursOk.commonNeed`);
+the winning allocation's alignment is checked by `ProviderFor`. The proof reads `Link.linkWith` directly, not through its
 agreement with `Link.link`. What it leaves
 out: the conjunct is about the model's linker, not the system linker
 (`ld`) or the loader, which stay trusted as before; it asks nothing of
@@ -4788,7 +4792,10 @@ source semantics (decision 72, PLAN.md, is about those):
   (`CUnit.ifaceOfTagged`). With no override the two sources agree:
   the refused names are the compiled units' common requests, which
   correspond to the source's common definitions
-  (`Links.Setting.contribs_perm`), so `CommonEvidence.notOverridden`
+  (`Links.Setting.contribs_perm`, `Links.Setting.unit_contribs`), and
+  the model's resolution of a name is `expectedResolution` of those
+  contributions with the foreign ones, by component (`LinkOk.res_eq`,
+  `LinkWithFacts.linkWith_resolution`), so `CommonEvidence.notOverridden`
   leaves `overriddenCommons` empty; and `Open.ifaceOf` reads no unit's
   profile;
 * **sorted input-section statements** (`commonOrderUnknown`): the input

@@ -1,2 +1,3 @@
 char x[16];
-int probe(void) { x[4] = 7; return x[4]; }
+/* -1 unless the caller's x is this array's base. */
+int probe(int *ours) { if ((void *)ours != (void *)x) return -1; x[4] = 7; return x[4]; }

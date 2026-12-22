@@ -1336,7 +1336,7 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    (stage 4c-3) moved the refusal into `Slice.checkGlobal`
    (`slice.const-common`) when it lifted `slice.global`, the lowering's
    check kept as a guard. Stage 4c-3 also refuses, in the linked-image
-   check, a foreign regular definition of one of our common names
+   check, a foreign regular definition that wins one of our common names
    (`ImageCommons.overrideProblems`, docs/COMPLETENESS.md). Not carried: the weak-`.bss` emission,
    `SymDef.common`, `commonForeign`, the #1054 `globalKind` rule, the
    option (a) commit 7b7a23d51. Test obligations: #1077.

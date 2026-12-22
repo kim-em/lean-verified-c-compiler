@@ -6,5 +6,5 @@ int main(void) {
   set();
   if (x != 9) return 2;
   x = 11;
-  return get() - 11;
+  return get() != 11;
 }

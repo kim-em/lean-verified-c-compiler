@@ -1293,9 +1293,10 @@ the interface the driver passes is that of the source with no common
 overridden (`CUnit.ifaceOfTagged`). -/
 def overrideProblems (L : Linked) (units : List CompiledUnit) : List Problem :=
   let idx := modelIndex L
+  let k := units.length
   (ourCommonNames units).filterMap fun n =>
     match indexResolution idx n with
-    | some (.regular x) => if units.length ≤ x.comp then
+    | some (.regular x) => if k ≤ x.comp then
         some (.commonProvider n "a foreign regular definition overrides a common of ours, which the check refuses (docs/COMPLETENESS.md)")
       else none
     | _ => none

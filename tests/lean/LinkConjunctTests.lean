@@ -877,6 +877,8 @@ theorem foreign_data_over_common : True := by
     match units.mapM fun u => compileObj u.1 u.2 with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok objs =>
+      -- The object requests `x` as a 4-byte common.
+      expectEq (objs.map fun o => (o.defs.filter (·.name == "x")).map fun d => (d.func, d.size, d.form == .common 4)) [[(false, 4, true)]]
       expectEq (decide (ForeignFor units [roThenDataX, envC] [] "__vcc_env_ret"), decide (ProviderForB units [roThenDataX, envC] "x"),
         writableOK units [roThenDataX, envC], decide (Placed objs (basesFor objs) [] [roThenDataX, envC])) (true, true, true, true)
       match Link.linkWith [] (placedComps objs (basesFor objs) ++ [roThenDataX, envC]) "__vcc_env_ret" with

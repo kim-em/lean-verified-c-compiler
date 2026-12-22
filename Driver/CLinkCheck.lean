@@ -1239,7 +1239,12 @@ def crossTwinHit (L : Linked) : Option (Nat × Option (Nat × Nat) × VerifiedCC
     let tw := VerifiedCC.Frontend.Slice.twinned P.composites
     let defs := VerifiedCC.Frontend.Slice.defsCheck true P
     let bad (c : Nat) : Bool := tw.getD c false || xs.any (·.1 == c)
-    (VerifiedCC.Frontend.Slice.twinHits bad P (defs.refs.contains ·))[0]?.map fun h =>
+    -- A retained declaration (a common definition the common rule made a
+    -- declaration, `C.Linked.dropShadowedCommons`) is walked as a used
+    -- one: the unit defined it, so its type is a site as it was before
+    -- the rewrite.
+    let ret := L.retained u
+    (VerifiedCC.Frontend.Slice.twinHits bad P (fun n => defs.refs.contains n || ret.contains n))[0]?.map fun h =>
       (u, (xs.find? (·.1 == h.comp)).map (·.2), h)
 
 /-- No unit of the link has a site whose type holds a function type
@@ -1426,8 +1431,11 @@ def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
 /-- **The units `progs` linked as the totality statement reads them**:
 `Main.srcJ`'s linked source for x86-64 Linux, each unit with
 `Profile.base` (the link check reads no profile): the units, with each
-common definition of a name another unit defines strongly made a
-retained declaration (`C.Linked.dropShadowedCommons`). -/
+common definition of a name some unit defines by an external object
+definition that is not common, under ordinary binding, made a retained
+declaration (`C.Linked.dropShadowedCommons`). A function of the name
+does not shadow it: that kind conflict is refused apart
+(`C.Linked.WF`'s `oneKind`). -/
 def linkedOf (progs : List Program) : Linked :=
   ({ target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } : Linked).dropShadowedCommons
 

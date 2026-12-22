@@ -666,6 +666,15 @@ cm_run() { # label exe-name sources...
 cm_run "one unit's two commons, the image checked, run" one "$cm/one.c"
 cm_run "a common and a strong definition of ours, the image checked, run (the strong one wins)" strong "$cm/common-get.c" "$cm/strong-main.c"
 cm_run "three commons of one name, the image checked, run" three "$cm/common-get.c" "$cm/common-set.c" "$cm/common-main.c"
+# A common the common rule makes a retained declaration (another unit
+# defines x) is still a site of the cross-unit twin guard
+# (slice.fnptr-twin): its function type names struct S, which a third
+# unit completes differently.
+rm -f "$o/twin"
+"$cc" "$cm/twin-common.c" "$cm/twin-strong.c" "$cm/twin-other.c" -o "$o/twin" 2>"$o/twin.err"; st=$?
+if [ "$st" = 1 ] && [ ! -e "$o/twin" ] && has -F -- "[slice.fnptr-twin]" < "$o/twin.err" && has -F -- "twin-common.c:1:" < "$o/twin.err"; then
+  pass "commons: a shadowed common's function type is a site of the cross-unit twin guard"
+else fail "commons: the twin guard on a shadowed common: exit $st, $(head -3 "$o/twin.err")"; fi
 # A split allocation: our 4-byte common x beside a gcc object's 16-byte
 # common request of x. Our 4 bytes load as zero, and the foreign code's
 # store to byte 4, past our request, leaves them alone (the first and
@@ -1539,10 +1548,10 @@ else fail "shared: -fPIE -no-pie fa-grab.c with fa-static-inc.c: $(head -3 "$shd
 # passes the check and runs.
 printf 'int cx __attribute__((common));\nint getcx(void) { return cx; }\n' > "$shd/fa-common.c"
 rm -f "$shd/fa-dso" "$shd/fa-np"
-if rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-common.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+if scc -fPIE -c "$shd/fa-common.c" -o "$shd/fa-common.o" 2>"$shd/err" && nm "$shd/fa-common.o" | has -E '^ *[0-9a-f]+ C cx$' \
+   && rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-common.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
    && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
    && scc -fPIE -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
-   && scc -c "$shd/fa-common.c" -o "$shd/fa-common.o" 2>"$shd/err" && nm "$shd/fa-common.o" | has -E '^ *[0-9a-f]+ C cx$' \
    && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" "$shd/fa-common.o" -o "$shd/fa-np" 2>"$shd/err" \
    && [ ! -s "$shd/err" ] && LC_ALL=C readelf -h "$shd/fa-np" 2>&1 | has "Type: *EXEC" \
    && LC_ALL=C readelf -lW "$shd/fa-np" 2>&1 | has "INTERP" && "$shd/fa-np"; then

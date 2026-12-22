@@ -11682,14 +11682,17 @@ rows of our names in forms the evidence does not admit (TLS, IFUNC,
 `STB_GNU_UNIQUE`, absolute, or in a merged, string, compressed or group
 section; `commonInputForm`), and a default common of ours that the link
 makes `GLOBAL HIDDEN` (`visibility`), and a foreign regular
-definition of one of our common names (`overrideProblems`), among
+definition that wins one of our common names (`overrideProblems`; a
+losing weak one is not refused), among
 others; docs/TRUST.md, *Links with common symbols of ours*, lists them.
 <a id="c17-164"></a>*More defined than C17 (6.9p5, J.5.11): forbids*
 treating as undefined a program whose units each have a common
 tentative definition of one object that meet `Linked.WF`: they are one
-zero-filled object. The intake admits common definitions but one of
-a `const` type (`slice.const-common`, `Slice.checkGlobal`; a
-completeness limit, docs/COMPLETENESS.md).
+zero-filled object. The intake's one refusal specific to common
+definitions is of a `const` type (`slice.const-common`,
+`Slice.checkGlobal`; a completeness limit, docs/COMPLETENESS.md); a
+common definition meets the slice's other restrictions as any global
+does.
 
 **Binding across images** (`VerifiedCCSpec/C/LinkImages.lean`; T-S1 of
 docs/design/MUSL-SHARED.md, ledger 195). A dynamically linked program is
@@ -11811,8 +11814,11 @@ into the executable can, which over-approximates a shared library
 the source semantics (`Main.srcOf`): it changes the visibility of
 unannotated external definitions only, which changes neither the
 admission of a link (`visDef` reads attributes) nor its steps.
-Common symbols: *Common symbols* above; the intake refuses only a common
-definition of a `const` type (`Slice.checkGlobal`, `slice.const-common`). The link is an executable, PIE or not, or a
+Common symbols: *Common symbols* above; the intake's one refusal specific
+to common definitions is of a `const` type (`Slice.checkGlobal`,
+`slice.const-common`), the slice's other restrictions applying as to any
+global; the linked-image check refuses a shared object with a common of
+ours (`commonShared`). The link is an executable, PIE or not, or a
 shared object (the profile `lib`; docs/design/CODE-MODELS.md, section
 10), and its units may be compiled under any code model (`nonPic`,
 `pie`, or `pic` for `-fpic` and `-fPIC` objects; a shared object the
@@ -16329,7 +16335,8 @@ the entries and references it walks (`[slice.attribute]`; with GNU
 checked), and `common` and `nocommon` set whether the object is a
 common symbol (`GlobalVar.common`), the intake refusing a resulting
 common definition of a `const` type (`[slice.const-common]`) and
-admitting other common symbols (*Common symbols*, under *Linking*). A position
+admitting other common symbols that meet the slice's other checks of a
+global (*Common symbols*, under *Linking*). A position
 outside the pointer part where the frontend drops `section` and GCC
 rejects it (a `typedef`'s declarator, `typedef int *P
 __attribute__((section(".bank")));`) is outside this refusal; after a

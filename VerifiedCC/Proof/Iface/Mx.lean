@@ -10,15 +10,14 @@ import VerifiedCC.C.ObjDefs
 /-!
 # The interface against the selected units (`IfaceMx`)
 
-**`ifaceMx`**: for C units `ps` that lower to `lcs`, whose selected
-units after the passes (`middles`), allocated and destructed (`prepare`, as the
-back end emits them)
-emit (with options `os`), and that link (`C.Linked.WF`),
-`Proof.Emit.IfaceMx` holds of the allocated units and
-the C units' interface `Open.ifaceOf` (with the options' unit tags). The
-`ifaceMx` theorem is gone (Q7 4c-3); the chain's `iface_lower`
-(`Main/Compose.lean`) is `Proof.Iface.ifaceMx_at`, of the resolved
-source (`Main.srcAt`).
+The lemmas below are the per-field facts of `Proof.Emit.IfaceMx`
+(of the allocated units and a C interface `Open.ifaceOf`, with the
+options' unit tags) for C units that lower, pass the middle passes
+(`middles`), are allocated and destructed (`prepare`) and emit. The
+assembled interface proof, the chain's `iface_lower`
+(`Main/Compose.lean`), is `Proof.Iface.ifaceMx_at` (`MxAt.lean`), of the
+resolved source `Main.srcAt`; the former `ifaceMx`, of `srcOf`, is gone
+(Q7 4c-3).
 
 * `extDecl`: a declaration of a lowered unit is a used declaration of
   external linkage of the C unit, which no unit defines (`funDefs_nil`),
