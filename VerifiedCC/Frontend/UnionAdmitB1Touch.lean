@@ -7,12 +7,15 @@ import VerifiedCC.Frontend.UnionAdmitB1
 /-!
 # B1: the touch of an access (ledger 188 H a, A2)
 
-A step whose redex is a covered access node (`accessLv?`) makes its
-touches of positive size at the object and offset its designator gives:
-the designator is the node's first operand, a `.loc` of a pointer that is
-not ambiguous, and `Mem.Resolve` gives such a pointer's block and offset
-back. The size is the chunk's, the kind `C.touchKind`'s, and the `repr`
-flag `C.MemberRepr`'s.
+A step whose redex is a covered access node (`accessLv?`) whose
+operands are not ambiguous pointers (`NotAmbR`), and whose lvalue's type
+has a chunk (`C.accessOf`; so not a structure or union, whose accesses
+also match `accessLv?`), makes its touches of positive size at the
+object and offset its designator gives (`access_made`): the designator
+is the node's first operand, a `.loc` of a pointer that is not
+ambiguous, and `Mem.Resolve` gives such a pointer's block and offset
+back. The size is the chunk's, the kind `C.touchKind`'s, and a touch
+with the `repr` flag has a `C.MemberRepr` witness.
 -/
 
 namespace VerifiedCC.Frontend.Slice
@@ -20,11 +23,16 @@ namespace VerifiedCC.Frontend.Slice
 open LeanCFrontend LeanCFrontend.Ast
 
 mutual
-/-- The evaluation of the position `q` is over in the state `r`: along
-`q` (an operand of a node, an arm of a sequenced operator, through a
-pending store, as `PlugAt` goes), `r` reaches a finished state, a call in
-progress, or the first operand of a sequenced operator, which is
-finished; never an operand the source node does not have. No later step has its redex at `q` (`plugAt_passed`). -/
+/-- A conservative mark that the evaluation of the position `q` is over
+in the state `r`: along `q` (an operand of a node, an arm of a sequenced
+operator, through a pending store, as `PlugAt` goes), `r` reaches a
+finished state, a call in progress, or the first operand of a sequenced
+operator, which is finished; along a node it never takes an operand the
+source node does not have. Under a sequenced operator any index past
+the first is accepted once the rest is passed; whether `q` is a source
+position at all is `PlugAt`'s check. A step whose redex is at a passed
+position has a passed redex (`plugAt_passed`), so it is not an operator
+node's step and makes no new access touch there. -/
 def Passed : C.RExpr → List Nat → Prop
   | .val _ _, _ => True
   | .loc _ _, _ => True
@@ -100,9 +108,11 @@ theorem touchedList_src (es : List Expr) : C.touchedList (es.map C.RExpr.src) = 
   | nil => rfl
   | cons e es ih => simp [C.touchedList, C.RExpr.touched, ih]
 
-/-- What an access's touch has: the designator, the chunk's size, the
-kind and the `repr` flag (`Desig.At`'s conditions, given a designation of
-the lvalue `l`). -/
+/-- What an access's touch has: it is at the block and offset of the
+redex's first operand, the result is passed, its size and kind are the
+chunk's when `l`'s type has one, and if its `repr` flag is set then
+some `C.MemberRepr` holds of `l` (a flag that is not set says nothing).
+Matching these to a designation's path is `new_entry`'s work. -/
 def TouchOk (X : C.Ctx) (l : Expr) (x y : C.RExpr) (t : C.Touch) : Prop :=
   (∃ n ty f ks, x = .op n ty (.loc (.blk t.blk t.off) f :: ks)) ∧ Passed y [] ∧
     (∀ c al, C.accessOf X.L.target l.ty = some (c, al) → t.size = c.size ∧ t.kind = C.touchKind c l) ∧

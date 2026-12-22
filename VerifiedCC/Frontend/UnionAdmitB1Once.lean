@@ -9,12 +9,16 @@ import VerifiedCC.Frontend.UnionAdmitFacts
 # B1: each access is made once, and `b1` (ledger 188 H a, A2)
 
 The touches of positive size that the run attributes to an access
-position all come from one step: the step of the access node, whose
-result is finished (`Passed`), after which no redex is at that position
-again (`plugAt_passed`). So they share one designator, and the
-valuation each gives (`ValOk`, at the position, `access_made`) can be
-chosen once per position. The keys a position's designation reads are
-its own (`LocalTo`), so the choices combine into one valuation (`b1`).
+position with a designation all come from one step: the step of the
+access node, whose result is marked `Passed` (for a deferred store the
+result is a pending store whose effect is still to come; `Passed` means
+only that no operator redex is at that position again,
+`plugAt_passed`). So they share one designator, and the valuation each
+gives (`ValOk`, at the position, `access_made`) can be chosen once per
+position. The keys only that position's designation reads are its
+opaque root and its subscript slots (`LocalTo`); the bases of named and
+`ptr` roots are shared by all positions, fixed by `rootBase`. So the
+choices combine into one valuation (`b1`).
 -/
 
 namespace VerifiedCC.Frontend.Slice
@@ -63,8 +67,9 @@ theorem passed_plug {ret : Bool} {r x y r' : C.RExpr} (hp : PlugB ret r x y r')
     simp only [Passed] at hq ⊢
     exact ih hl q hq
 
-/-- No redex is at a passed position: the plug reaches a finished state
-(no redex) or a node's state (not passed) there. -/
+/-- A redex at a passed position is passed (`Passed x []`): so it is not
+an operator node's state (`passed_op`), and no access step happens
+there. (It can be a pending store firing, or a hole a return fills.) -/
 theorem plugAt_passed {ret : Bool} {e : Expr} {r x y r' : C.RExpr} {P : List Nat}
     (hp : PlugAt ret e r P x y r') (h : Passed r P) : Passed x [] := by
   induction hp with
@@ -271,22 +276,17 @@ def Inv (X : C.Ctx) (B : DRoot → Option (C.BlockId × Nat)) (size : QualType �
       ∀ t', H q t' → 0 < t'.size → t'.blk = t.blk ∧ t'.off = t.off
 
 theorem Inv.run {pb : String → Option (C.BlockId × Nat)} (hc : Expr.covered e = true) (hsz : SizeAgrees X size)
-    (hamb : NoAmb X e)
-    (hps : ∀ {r x y r' : C.RExpr} {m m' : C.Mem} {H : Hist}, ExprRun X e r m H → C.PlugRed r x y r' →
-      C.Red X x m y m' → ∀ x' lty lcat lloc cst fe rp ty ks v fp b o,
-        x = .op (.conv .lvalue (.mk (.var (.local x')) lty lcat lloc) cst fe rp) ty ks →
-        ptrRootOk addr (Expr.writtenLocals e) x' = true → y = .val v fp → v = .ptr (.blk b o) →
-        pb x' = some (b, o))
-    {r : C.RExpr} {m : C.Mem} {H : Hist} (h : ExprRun X e r m H) : Inv X (rootBase X pb) size addr e r H := by
+    {r : C.RExpr} {m : C.Mem} {H : Hist} (h : ExprRun X e (StepOk addr e pb) r m H) :
+    Inv X (rootBase X pb) size addr e r H := by
   induction h with
   | start => intro q t d h; exact h.elim
-  | @red r x y r' m m' H hrun hp hred ih =>
-    have hvtr := VT.run hc hamb hps hrun
+  | @red r x y r' m m' H hrun hp hred hg ih =>
+    have hvtr := VT.run hc hrun
     obtain ⟨k', hck', hvt', -⟩ := VT.plugB (PlugB.of_plugRed hp) (red_not_done hred) hc hvtr
     have hpres := passed_plug (PlugB.of_plugRed hp) (passed_red hred k' hck' hvt'.nodeOf)
     have hne := fun {q t d} (hpa : PlugAt x.isBuiltin e r q x y r') (hm : Made x y t) (hpos : 0 < t.size)
         (hd : occDesig size addr e q = some d) =>
-      new_entry hc hsz hred (hamb hrun hp hred) hvt' hpa hm hpos hd
+      new_entry hc hsz hred hg.1 hvt' hpa hm hpos hd
     intro q t d hH hpos hd
     rcases hH with hold | ⟨hpa, hm⟩
     · obtain ⟨hpass, hσ, hsame⟩ := ih q t d hold hpos hd
@@ -318,7 +318,8 @@ end Run
 /-! ## One valuation -/
 
 /-- A valuation that agrees with `σ` on the root and slots of a
-designation local to `p`, and with `B` elsewhere, matches what `σ`
+designation local to `p`, and with `B` on every root that is not
+opaque, matches what `σ`
 matches. -/
 theorem at_congr {cs : Array Composite} {B : DRoot → Option (C.BlockId × Nat)} {σ v : DVal} {p : List Nat}
     {d : Desig} {t : C.Touch} (hl : LocalTo p (d.root, d.path)) (hf : Fixes B σ)
@@ -337,17 +338,17 @@ theorem at_congr {cs : Array Composite} {B : DRoot → Option (C.BlockId × Nat)
     obtain ⟨a, b⟩ := sl; simp only at h1; subst h1; exact hvi b
   exact ⟨o, k, by rw [hbase]; exact hb, by rw [hpath]; exact hk, ho, hs, hr, hkd⟩
 
-/-- **B1**: under the premises, one valuation matches every touch of
-positive size the run has produced at a position with a designation.
-`NoAmb` (#1253) and `PtrStable` (#1255) are debts PR B's composed theorem
-must not carry. -/
+/-- **B1**: for a run each of whose steps meets `StepOk` for one `pb`,
+one valuation matches every touch of positive size the run has produced
+at a position with a designation. `StepOk`'s two conditions, `NoAmb`
+(#1253) and `PtrStable` (#1255), are debts PR B's composed theorem must
+not carry; they are asked of this run's steps only. -/
 theorem b1 {X : C.Ctx} {e : Expr} {size : QualType → Option Nat} {addr : List String} {r : C.RExpr}
-    {m : C.Mem} {H : Hist} (hc : Expr.covered e = true) (hsz : SizeAgrees X size) (hamb : NoAmb X e)
-    (hps : PtrStable X e addr) (h : ExprRun X e r m H) :
+    {m : C.Mem} {H : Hist} {pb : String → Option (C.BlockId × Nat)} (hc : Expr.covered e = true)
+    (hsz : SizeAgrees X size) (h : ExprRun X e (StepOk addr e pb) r m H) :
     ∃ v, Agrees (X.L.comps X.act.unit) size addr e H v := by
   classical
-  obtain ⟨pb, hpb⟩ := hps
-  have hinv := Inv.run (size := size) hc hsz hamb hpb h
+  have hinv := Inv.run (size := size) hc hsz h
   have hch : ∀ q, ∃ σ : DVal, (∃ t d, H q t ∧ 0 < t.size ∧ occDesig size addr e q = some d) →
       ∃ t d, H q t ∧ 0 < t.size ∧ occDesig size addr e q = some d ∧ Fixes (rootBase X pb) σ ∧
         Desig.At (X.L.comps X.act.unit) σ d t := by

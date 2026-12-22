@@ -11,13 +11,19 @@ import VerifiedCC.Frontend.UnionAdmitB2
 B1 needs one valuation for a whole execution, so it is stated over
 `ExprRun`, which threads the memory: each step of a redex is from the
 memory the previous step left. A call's start and return may change the
-memory arbitrarily (the callee runs in between). Every `ExprRun` is an
+memory arbitrarily (the callee runs in between). `ExprRun` is an
+over-approximation of the semantics' evaluation: it omits the guards
+`Step.exprStep` adds to a redex step (the `ExprConflict` check, 6.5p2)
+and the sequencing of a call (6.5.2.2p10). Every `ExprRun` is an
 `ExprReachH` (`ExprRun.reachH`), so B2 applies to it.
 
-`b1` concludes `Agrees` for one valuation, under two premises that are
-debts PR B's composed theorem must not carry: no designated root's value
-is ambiguous (`Ptr.amb`, #1253), and the block of each `ptr` root is not
-written during the evaluation (#1255).
+Each red step of an `ExprRun` carries a condition `G` on its redex and
+result. `b1` concludes `Agrees` for one valuation for a run whose every
+step meets `StepOk`, two conditions that are debts PR B's composed
+theorem must not carry, each about the steps of that run only: no
+operand of a step is an ambiguous pointer (`NoAmb`, `Ptr.amb`, #1253),
+and each read of a `ptr` root that gives a block pointer gives the one
+pointer `pb` names for that root (`PtrStable`, #1255).
 -/
 
 namespace VerifiedCC.Frontend.Slice
@@ -27,24 +33,26 @@ open LeanCFrontend LeanCFrontend.Ast
 /-- The states and memories the evaluation of the full expression `e`
 passes through in its own activation, with context `X`, and which nodes
 made each touch (as `ExprReachH`): each step of a redex is from the
-memory the previous step left; a call's start and its return may leave
-any memory (the callee runs in between). -/
-inductive ExprRun (X : C.Ctx) (e : Expr) : C.RExpr → C.Mem → Hist → Prop
-  | start {m} : ExprRun X e (.src e) m fun _ _ => False
-  | red {r x y r' m m' H} : ExprRun X e r m H → C.PlugRed r x y r' → C.Red X x m y m' →
-      ExprRun X e r' m' fun p t => H p t ∨ (PlugAt x.isBuiltin e r p x y r' ∧ Made x y t)
-  | call {r f args fty gen ty kids vs fps r' m m' H} : ExprRun X e r m H →
+memory the previous step left, and its redex `x` and result `y` meet
+`G x y`; a call's start and its return may leave any memory (the callee
+runs in between). -/
+inductive ExprRun (X : C.Ctx) (e : Expr) (G : C.RExpr → C.RExpr → Prop) :
+    C.RExpr → C.Mem → Hist → Prop
+  | start {m} : ExprRun X e G (.src e) m fun _ _ => False
+  | red {r x y r' m m' H} : ExprRun X e G r m H → C.PlugRed r x y r' → C.Red X x m y m' → G x y →
+      ExprRun X e G r' m' fun p t => H p t ∨ (PlugAt x.isBuiltin e r p x y r' ∧ Made x y t)
+  | call {r f args fty gen ty kids vs fps r' m m' H} : ExprRun X e G r m H →
       C.Plug r (.op (.call f args fty gen) ty kids) (.hole fps.flatten) r' →
-      C.valsOf kids = some (vs, fps) → ExprRun X e r' m' H
-  | ret {r fp v r' m m' H} : ExprRun X e r m H → C.PlugRet r (.hole fp) (.val v fp.settleCall) r' →
-      ExprRun X e r' m' H
+      C.valsOf kids = some (vs, fps) → ExprRun X e G r' m' H
+  | ret {r fp v r' m m' H} : ExprRun X e G r m H → C.PlugRet r (.hole fp) (.val v fp.settleCall) r' →
+      ExprRun X e G r' m' H
 
 /-- An `ExprRun` is an `ExprReachH`: B2 applies to it. -/
-theorem ExprRun.reachH {X : C.Ctx} {e : Expr} {r : C.RExpr} {m : C.Mem} {H : Hist}
-    (h : ExprRun X e r m H) : ExprReachH X e r H := by
+theorem ExprRun.reachH {X : C.Ctx} {e : Expr} {G : C.RExpr → C.RExpr → Prop} {r : C.RExpr} {m : C.Mem}
+    {H : Hist} (h : ExprRun X e G r m H) : ExprReachH X e r H := by
   induction h with
   | start => exact .start
-  | red _ hp hr ih => exact .red ih hp hr
+  | red _ hp hr _ ih => exact .red ih hp hr
   | call _ hp hv ih => exact .call ih hp hv
   | ret _ hp ih => exact .ret ih hp
 
@@ -52,11 +60,15 @@ theorem ExprRun.reachH {X : C.Ctx} {e : Expr} {r : C.RExpr} {m : C.Mem} {H : His
 
 `SizeAgrees` ties the access sizes the designations use to the
 semantics'. `NoAmb` and `PtrStable` are debts (#1253, #1255): PR B's
-composed theorem must not carry them. -/
+composed theorem must not carry them. They are conditions on one step,
+which `b1` asks of every step of the run it is given (`StepOk`). -/
 
 /-- The sizes `size` gives are those of the chunks the semantics
-accesses with: a type with a size has a chunk (so no structure, union
-or `nullptr_t`, whose accesses are not one touch of a chunk's size). -/
+accesses with: a type with a size has a chunk (`C.accessOf`). That
+leaves out structures and unions, whose accesses (`Red.loadAgg`,
+`Red.assignAgg`) are not one touch of a chunk's size, and `nullptr_t`,
+for which `accessOf` gives no chunk (`Red.loadNullptr` and
+`Red.assignNullptr` choose their chunks themselves). -/
 def SizeAgrees (X : C.Ctx) (size : QualType → Option Nat) : Prop :=
   ∀ q n, size q = some n → ∃ c al, C.accessOf X.L.target q = some (c, al) ∧ n = c.size
 
@@ -72,22 +84,30 @@ def NotAmbR : C.RExpr → Prop
   | .val (.ptr p) _ => NotAmb p
   | _ => True
 
-/-- No step of the run applies a rule to an operand that is an
-ambiguous pointer (#1253). -/
-def NoAmb (X : C.Ctx) (e : Expr) : Prop :=
-  ∀ {r x y r' : C.RExpr} {m m' : C.Mem} {H : Hist}, ExprRun X e r m H → C.PlugRed r x y r' →
-    C.Red X x m y m' → ∀ n ty ks, x = .op n ty ks → ∀ k ∈ ks, NotAmbR k
+/-- A step condition (#1253): when the redex `x` is an operator node,
+none of its immediate operands is a designator (`.loc`) or pointer value
+that is an ambiguous pointer. Other redexes are unconstrained. -/
+def NoAmb (x : C.RExpr) : Prop :=
+  ∀ n ty ks, x = .op n ty ks → ∀ k ∈ ks, NotAmbR k
 
-/-- Each read of a `ptr` root `x` in the run (an automatic object that
-the full expression does not write and whose address is not taken,
-`ptrRootOk`) gives the pointer `pb x` (#1255). -/
-def PtrStable (X : C.Ctx) (e : Expr) (addr : List String) : Prop :=
-  ∃ pb : String → Option (C.BlockId × Nat),
-    ∀ {r x y r' : C.RExpr} {m m' : C.Mem} {H : Hist}, ExprRun X e r m H → C.PlugRed r x y r' →
-      C.Red X x m y m' → ∀ x' lty lcat lloc cst fe rp ty ks v fp b o,
-        x = .op (.conv .lvalue (.mk (.var (.local x')) lty lcat lloc) cst fe rp) ty ks →
-        ptrRootOk addr (Expr.writtenLocals e) x' = true → y = .val v fp → v = .ptr (.blk b o) →
-        pb x' = some (b, o)
+/-- A step condition (#1255): when the redex `x` is the lvalue
+conversion of a `ptr` root `x'` (an automatic object that the full
+expression `e` does not write and whose address is not taken,
+`ptrRootOk`) and its result `y` is a block pointer `.blk b o`, `pb x'`
+is `(b, o)`. A read that gives any other value (a null or integer
+address) constrains nothing. Asked of every step of one run, with one
+`pb`, it says the run's block-pointer reads of each such root agree. -/
+def PtrStable (addr : List String) (e : Expr) (pb : String → Option (C.BlockId × Nat))
+    (x y : C.RExpr) : Prop :=
+  ∀ x' lty lcat lloc cst fe rp ty ks v fp b o,
+    x = .op (.conv .lvalue (.mk (.var (.local x')) lty lcat lloc) cst fe rp) ty ks →
+    ptrRootOk addr (Expr.writtenLocals e) x' = true → y = .val v fp → v = .ptr (.blk b o) →
+    pb x' = some (b, o)
+
+/-- The condition `b1` asks of every step of the run: both debts. -/
+def StepOk (addr : List String) (e : Expr) (pb : String → Option (C.BlockId × Nat))
+    (x y : C.RExpr) : Prop :=
+  NoAmb x ∧ PtrStable addr e pb x y
 
 /-! ## Decompositions of designators -/
 
@@ -306,7 +326,8 @@ theorem valOk_deref {q : Expr} {sb : Bool} {ty : QualType} {cat : ValueCat} {loc
   simp only [Expr.desigPath, Option.some.injEq] at h; subst h
   exact hq.1 pos
 
-/-- A member's designator is its structure's, plus its offset. -/
+/-- A member's designator is its containing structure's or union's, plus
+its offset. -/
 theorem valOk_member {m : C.Mem} {e : Expr} {c : CompositeId} {i : Nat} {ty : QualType} {cat : ValueCat}
     {loc : SrcPos} {p p' : C.Ptr} {f f' : C.Footprint} {mb : Member} (he : ValOk cs B addr ws e (.loc p f))
     (hn : NotAmb p) (hm : C.memberOf cs c i = some mb) (ha : m.PtrAdd (m.norm p) mb.offset p') :
@@ -829,19 +850,14 @@ theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.
 /-- Every state of the run has its finished designators and pointers
 decomposed, the `ptr` roots' bases being the pointers `pb` gives. -/
 theorem VT.run {X : C.Ctx} {e : Expr} {addr : List String} {pb : String → Option (C.BlockId × Nat)}
-    (hc : Expr.covered e = true) (hamb : NoAmb X e)
-    (hps : ∀ {r x y r' : C.RExpr} {m m' : C.Mem} {H : Hist}, ExprRun X e r m H → C.PlugRed r x y r' →
-      C.Red X x m y m' → ∀ x' lty lcat lloc cst fe rp ty ks v fp b o,
-        x = .op (.conv .lvalue (.mk (.var (.local x')) lty lcat lloc) cst fe rp) ty ks →
-        ptrRootOk addr (Expr.writtenLocals e) x' = true → y = .val v fp → v = .ptr (.blk b o) →
-        pb x' = some (b, o))
-    {r : C.RExpr} {m : C.Mem} {H : Hist} (h : ExprRun X e r m H) :
+    (hc : Expr.covered e = true)
+    {r : C.RExpr} {m : C.Mem} {H : Hist} (h : ExprRun X e (StepOk addr e pb) r m H) :
     VT (X.L.comps X.act.unit) (rootBase X pb) addr (Expr.writtenLocals e) e r := by
   induction h with
   | start => simp [VT]
-  | red hrun hp hred ih =>
+  | red _ hp hred hg ih =>
     obtain ⟨k, hck, hsk, hb⟩ := VT.plugB (PlugB.of_plugRed hp) (red_not_done hred) hc ih
-    exact hb (VT.red hred k hck (hamb hrun hp hred) (hps hrun hp hred) hsk)
+    exact hb (VT.red hred k hck hg.1 hg.2 hsk)
   | call _ hp _ ih =>
     obtain ⟨k, _, hsk, hb⟩ := VT.plugB (PlugB.of_plug hp) rfl hc ih
     obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hsk
