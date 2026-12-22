@@ -1168,22 +1168,30 @@ several PRs).
    const rule (C17 6.7.3p6). Beside it the script emits
    `pre_handoff.loader_data_refs`, every object of the link outside the
    loader (the objects of the loader-defined names' rule,
-   `ldso/dynlink.lo` and `ldso/dlstart.lo`), and every startup object
-   under `obj/crt/`, whose symbol table names a listed candidate through a
-   non-local symbol, with its source (`c`, `assembly`, `unknown`, `crt`),
-   and `pre_handoff.loader_data_foreign_refs`, the entries whose object is
-   not a C unit; the script fails when that is not empty. On the pinned
-   build `loader_data_refs` has 47 objects, all of C source (`__libc` is
-   named in 29, `__environ` in 10, `__default_stacksize` in 5,
-   `__malloc_replaced` in 4, `__sysinfo` in 3, `__hwcap` and
-   `__aligned_alloc_replaced` in 2 each, `__libc_version` in 1), and
-   `loader_data_foreign_refs` is empty: none of the 30 assembly objects of
-   the link and none of `Scrt1.o`, `crt1.o`, `rcrt1.o`, `crti.o` and
-   `crtn.o` names one. That is the evidence for the joint theorem's
-   premise that no foreign component but the loader names a listed object
-   (#1304), with two limits: the script does not know which C units MUSL.md's
-   Q7 builds with gcc (they would be among the `c` entries), and it does
-   not see GCC's own startup objects (`crtbeginS.o`, `crtendS.o`). In the joint theorem's admitted runs (the startup
+   `ldso/dynlink.lo` and `ldso/dlstart.lo`), every startup object under
+   `obj/crt/`, and GCC's `crtbeginS.o` and `crtendS.o` (the paths the
+   build's `CC` prints for `-print-file-name`), whose symbol table names a
+   listed candidate through a non-local symbol, with its source (`c`;
+   `gcc-c`, a C unit MUSL.md's Q7 builds with gcc; `assembly`; `unknown`;
+   `crt`; `gcc-crt`), and `pre_handoff.loader_data_foreign_refs`, the
+   entries whose object is not a `lean-cc` C unit; the script fails when
+   that is not empty. Q7 has no single list, so the script's
+   (`Q7_GCC_UNITS`) is taken from its text, the conditional units
+   included whatever route is chosen: `fma`, `fmaf`, `ilogb`, `ilogbf`,
+   `nearbyint`, `nearbyintf`, the `lrint` and `lround` families, the
+   nonlocal-transfer C units `siglongjmp.c` and `timer_create.c`,
+   `crt/crt1.c`, `semctl.c`, `mremap.c`, and the four formatted I/O
+   engines (`vfprintf.c`, `vfscanf.c`, `vfwprintf.c`, `vfwscanf.c`); 26 of
+   them are in the link. On the pinned build `loader_data_refs` has 47
+   objects, all `lean-cc` C units (`__libc` is named in 29, `__environ` in
+   10, `__default_stacksize` in 5, `__malloc_replaced` in 4, `__sysinfo` in
+   3, `__hwcap` and `__aligned_alloc_replaced` in 2 each, `__libc_version`
+   in 1), and `loader_data_foreign_refs` is empty: none of the 26 Q7 units
+   in the link, none of its 30 assembly objects, none of `Scrt1.o`,
+   `crt1.o`, `rcrt1.o`, `crti.o` and `crtn.o`, and neither of GCC 11's
+   `crtbeginS.o` and `crtendS.o` names one. That is the evidence for the
+   joint theorem's premise that no foreign component but the loader names
+   a listed object (#1304). In the joint theorem's admitted runs (the startup
    scope only, no `dlopen`; run-time loading writes `__libc` after the
    handoff and is modelled separately, section 5.3) the environment may
    write the listed candidates before the handoff and not after (ruling of

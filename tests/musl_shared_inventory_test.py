@@ -48,8 +48,11 @@ sections:
 - a weak definition that is not the first by file name;
 - a listed name defined both as an object and as a function;
 - an assembly object that names the loader data object `__environ`, a
-  startup object under `obj/crt/` (of C source) that does, and, with no
-  `config.mak`, the C units whose source is then unknown (foreign).
+  startup object under `obj/crt/` (of C source) that does, a C unit that
+  MUSL.md's Q7 builds with gcc (`fma`) naming `__libc`, GCC's
+  `crtbeginS.o` (a stand-in the build's `CC` locates) naming `__environ`,
+  and, with no `config.mak`, the C units whose source is then unknown
+  (foreign).
 
 A listed common symbol is data. Block and `#` comments in the dynamic list
 name nothing, and a `/*` inside a `#` comment opens nothing. `readelf` runs
@@ -62,7 +65,8 @@ Usage and input errors exit 2:
   repeated;
 - `--libc` with `--no-libc`;
 - a missing image, or a relocatable object given as the image;
-- no image without `--no-libc`.
+- no image without `--no-libc`;
+- a compiler that locates no `crtbeginS.o`.
 
 `--libc` names an image outside the tree.
 
@@ -451,6 +455,43 @@ try:
     check("a startup object under obj/crt/ that names a loader data object fails, though its source is C",
           rc == 1 and R(rep).get("pre_handoff", {}).get("loader_data_foreign_refs")
           == [dict(object="crt/Scrt1.o", source="crt", names=["__environ"])], (rc, err))
+    q7 = dict(STOCK)
+    q7["ldso/dynlink.c"] = ("extern char **__environ; extern int __libc; int helper(void); "
+                            "int __dls3(void) { __environ = 0; __libc = 1; return helper(); }")
+    q7["src/internal/libc.c"] = "int __libc = 0;"
+    q7["src/math/x86_64/fma.c"] = "extern int __libc; double fma(double x, double y, double z) { return x * y + z + __libc; }"
+    q7t = tree("foreign-q7", q7)
+    rc, rep, err = run(q7t, ["--map", os.path.join(q7t, "libc.map")])
+    pre = R(rep).get("pre_handoff", {})
+    check("a C unit Q7 builds with gcc that names a loader data object fails, though its source is C",
+          rc == 1 and pre.get("loader_data_objects") == ["__environ", "__libc"]
+          and pre.get("loader_data_foreign_refs") == [dict(object="src/math/x86_64/fma.lo", source="gcc-c", names=["__libc"])]
+          and dict(object="src/internal/libc.lo", source="c", names=["__libc"]) in pre.get("loader_data_refs", []),
+          (rc, err, pre.get("loader_data_foreign_refs")))
+    gcrt = tree("foreign-gcc-crt", STOCK)
+    fake = os.path.join(gcrt, "fakecrt")
+    os.makedirs(fake)
+    with open(os.path.join(fake, "crtbeginS.c"), "w") as f:
+        f.write("extern char **__environ; char ***crtbegin_env(void) { return &__environ; }\n")
+    with open(os.path.join(fake, "crtendS.c"), "w") as f:
+        f.write("int crtend_marker;\n")
+    for n in ("crtbeginS", "crtendS"):
+        sh(["gcc", "-O1", "-fPIC", "-c", os.path.join(fake, n + ".c"), "-o", os.path.join(fake, n + ".o")], f"gcc on {n}.c")
+    cc = os.path.join(fake, "cc")
+    with open(cc, "w") as f:
+        f.write(f'#!/bin/sh\ncase "$1" in\n-print-file-name=crtbeginS.o) echo {fake}/crtbeginS.o ;;\n'
+                f'-print-file-name=crtendS.o) echo {fake}/crtendS.o ;;\n*) exit 1 ;;\nesac\n')
+    os.chmod(cc, 0o755)
+    with open(os.path.join(gcrt, "config.mak"), "a") as f:
+        f.write(f"CC = {cc}\n")
+    rc, rep, err = run(gcrt, ["--map", os.path.join(gcrt, "libc.map")])
+    check("GCC's crtbeginS.o, as the build's compiler locates it, naming a loader data object fails",
+          rc == 1 and R(rep).get("pre_handoff", {}).get("loader_data_foreign_refs")
+          == [dict(object=os.path.join(fake, "crtbeginS.o"), source="gcc-crt", names=["__environ"])], (rc, err))
+    with open(cc, "w") as f:
+        f.write("#!/bin/sh\necho crtbeginS.o\n")
+    rc, rep, err = run(gcrt, ["--map", os.path.join(gcrt, "libc.map")])
+    check("a compiler that finds no crtbeginS.o is an input error", rc == 2 and "found no crtbeginS.o" in err, (rc, err))
     nosrc = tree("no-srcdir", STOCK)
     os.remove(os.path.join(nosrc, "config.mak"))
     rc, rep, err = run(nosrc, ["--map", os.path.join(nosrc, "libc.map")])

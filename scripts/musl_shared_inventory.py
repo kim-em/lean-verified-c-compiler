@@ -62,19 +62,21 @@ environment may write these in its admitted runs, only before the handoff
 and subject to the memory model's checks (ledger 195, T a; the
 coordinator's ruling of 2026-12-22, (b)).
 
-`loader_data_refs` lists every object of the link outside the loader, and
-every object under `obj/crt/` (the executable's startup objects), whose
-symbol table names a `loader_data_objects` name through a non-local symbol
-(a reference or a definition), with the names and the object's source:
-`c`, `assembly` (a `.s` or `.S` source of the same path under musl's
-`srcdir`, from `config.mak`, else under the build directory), `unknown`
-(no source found), or `crt`. The loader is the objects of the
-loader-defined names' rule (`ldso/dynlink.lo`, `ldso/dlstart.lo`).
-`loader_data_foreign_refs` is the part whose object is not a C unit (an
-assembly, unknown-source or startup object): the joint theorem's premise
-that no foreign component but the loader names a listed object (#1304)
-needs it empty. The gcc-built C units of MUSL.md's Q7 are not known to the
-script; they are among the `c` entries of `loader_data_refs`.
+`loader_data_refs` lists every object of the link outside the loader,
+every object under `obj/crt/` (musl's startup objects), and GCC's own
+startup objects `crtbeginS.o` and `crtendS.o` (the paths the build's
+compiler, `CC` in `config.mak`, else `gcc`, prints for
+`-print-file-name`), whose symbol table names a `loader_data_objects`
+name through a non-local symbol (a reference or a definition), with the
+names and the object's source: `c`; `gcc-c`, a C unit MUSL.md's Q7 builds
+with gcc (`Q7_GCC_UNITS`); `assembly` (a `.s` or `.S` source of the same
+path under musl's `srcdir`, from `config.mak`, else under the build
+directory); `unknown` (no source found); `crt`; or `gcc-crt`. The loader
+is the objects of the loader-defined names' rule (`ldso/dynlink.lo`,
+`ldso/dlstart.lo`). `loader_data_foreign_refs` is the part whose object
+is not a `lean-cc` C unit (every source but `c`): the joint theorem's
+premise that no foreign component but the loader names a listed object
+(#1304) needs it empty.
 
 Exit status: 0 when the closure has no function candidate and no foreign
 object names a loader data object, 1 when either fails, 2 on a usage or
@@ -90,6 +92,24 @@ import subprocess
 import sys
 
 LOADER = ("ldso/dynlink.lo", "ldso/dlstart.lo")
+# The musl C units docs/design/MUSL.md's Q7 builds with gcc, by source path
+# without the architecture directory (`src/math/x86_64/fma.c` is
+# `src/math/fma`). MUSL.md has no single list; this one is taken from Q7's
+# text: `fma`, `fmaf`, `ilogb`, `ilogbf`, `nearbyint`, `nearbyintf`, the
+# `lrint` family and the nonlocal-transfer units (section 3.5: the C units
+# that call `setjmp` or `longjmp`, `siglongjmp.c` and `timer_create.c`, the
+# loader's `dynlink.c` apart), and `crt/crt1.c`; and the conditional ones,
+# included whatever route is chosen: `semctl.c`, `mremap.c`, the `lround`
+# family, and the stdio units with a `va_arg` fetch (O8: the four formatted
+# I/O engines).
+Q7_GCC_UNITS = frozenset([
+    "src/math/fma", "src/math/fmaf", "src/math/ilogb", "src/math/ilogbf", "src/math/nearbyint",
+    "src/math/nearbyintf", "src/math/lrint", "src/math/lrintf", "src/math/lrintl", "src/math/llrint",
+    "src/math/llrintf", "src/math/llrintl", "src/signal/siglongjmp", "src/time/timer_create", "crt/crt1",
+    "src/ipc/semctl", "src/mman/mremap", "src/math/lround", "src/math/lroundf", "src/math/lroundl",
+    "src/math/llround", "src/math/llroundf", "src/math/llroundl", "src/stdio/vfprintf", "src/stdio/vfscanf",
+    "src/stdio/vfwprintf", "src/stdio/vfwscanf"])
+GCC_CRT = ("crtbeginS.o", "crtendS.o")
 ENV = dict(os.environ, LC_ALL="C", LANG="C", LANGUAGE="")
 
 
@@ -398,6 +418,40 @@ def source_kind(src, rel):
     return "c" if os.path.isfile(base + ".c") else "unknown"
 
 
+def q7_unit(rel):
+    """Whether the object `obj/REL` is one of Q7's gcc-built C units."""
+    parts = os.path.splitext(rel)[0].split("/")
+    if len(parts) >= 2 and parts[-2] == "x86_64":
+        del parts[-2]
+    return "/".join(parts) in Q7_GCC_UNITS
+
+
+def build_cc(build):
+    """The compiler `config.mak` names (`CC`, its first word), else `gcc`."""
+    p = os.path.join(build, "config.mak")
+    if os.path.isfile(p):
+        for line in read_text(p).splitlines():
+            m = re.match(r"CC\s*=\s*(\S+)", line)
+            if m:
+                return m.group(1)
+    return "gcc"
+
+
+def gcc_crt_objects(build):
+    """GCC's startup objects, as the build's compiler locates them."""
+    cc, out = build_cc(build), []
+    for name in GCC_CRT:
+        try:
+            r = subprocess.run([cc, f"-print-file-name={name}"], capture_output=True, text=True, env=ENV)
+        except OSError as e:
+            raise InputError(f"{cc} -print-file-name={name}: {e.strerror}")
+        path = r.stdout.strip()
+        if r.returncode != 0 or not os.path.isabs(path) or not os.path.isfile(path):
+            raise InputError(f"{cc} -print-file-name={name} found no {name} ({path or 'no output'})")
+        out.append(path)
+    return out
+
+
 def crt_objects(build):
     d = os.path.join(build, "obj", "crt")
     found = []
@@ -411,13 +465,16 @@ def loader_data_refs(build, los, names):
     tables name a loader data object through a non-local symbol, and those
     of them that are foreign (not a C unit)."""
     src, crt, refs = source_dir(build), crt_objects(build), []
-    for rel in [lo for lo in los if lo not in LOADER] + crt:
-        path = os.path.join(build, "obj", rel)
+    objs = [(rel, os.path.join(build, "obj", rel)) for rel in [lo for lo in los if lo not in LOADER] + crt]
+    objs += [(path, path) for path in gcc_crt_objects(build)]
+    for rel, path in objs:
         check_object(path)
         hit = sorted({s["name"] for s in symbols(path)
                       if s["name"] in names and s["bind"] != "LOCAL" and s["type"] not in ("SECTION", "FILE")})
         if hit:
-            refs.append(dict(object=rel, source="crt" if rel in crt else source_kind(src, rel), names=hit))
+            kind = ("gcc-crt" if os.path.isabs(rel) else "gcc-c" if q7_unit(rel) else
+                    "crt" if rel in crt else source_kind(src, rel))
+            refs.append(dict(object=rel, source=kind, names=hit))
     return refs, [e for e in refs if e["source"] != "c"]
 
 
