@@ -27,13 +27,18 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 /-- **The objects of the units' definitions have no volatile bit** (a
 fact of the intake, `objsNoVol_of_lower`): the declared types of the
 parameters and automatic objects of every definition (`TyNoVol`), so that allocating them adds no volatile bit
-(`allocLocals_grow`, `bindParams_grow`); and their bodies have
+(`allocLocals_grow`, `bindParams_grow`), nor has any subobject of them
+a `volatile` qualifier (`auto`); and their bodies have
 `PathTyped`'s facts (`BodiesPT`, from `Admit.paths`), so that C's steps
 keep `InvAt.paths` (`statePT_step`). -/
 structure ObjsNoVol (ps : List Program) [Profiles ps] : Prop where
   objs : ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, C.TyNoVol ((srcL ps).comps u) v.type
   paths : BodiesPT (srcL ps)
+  /-- No subobject of a parameter or an automatic object is volatile
+  (`Progress.AutoNoVol`, `autoNoVol_of_lower`), for the initialisation
+  of an automatic object (`Progress.GoodCAt.init_notVol`). -/
+  auto : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P
 
 theorem ObjsNoVol.locals {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
     ∀ x lv, a.localVar x = some lv → C.TyNoVol ((srcL ps).comps a.unit) lv.type := by
@@ -153,9 +158,10 @@ theorem memGrow_step (hV : ObjsNoVol ps)
   | initNullptr _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initialise hi)
   | initIndet _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
   | initAggV _ _ _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initAgg hi)
+  -- vol := false: generalised by c-2a-iii-2d
   | initVol _ hv =>
-    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
-    rw [hc.2] at hv; cases hv
+    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
+    rw [hc.init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
   | retInternal => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
   | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
   | retOut _ _ hr hx =>

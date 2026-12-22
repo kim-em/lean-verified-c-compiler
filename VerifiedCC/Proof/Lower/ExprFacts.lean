@@ -70,7 +70,7 @@ units (`Progress.UnitsAt fl`, of `TypedAt fl`), the definitions'
 results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
 structure SettingAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
   lower : ps.mapM (lowerAt fl) = .ok us
-  units : Progress.UnitsAt fl (srcL ps)
+  units : Progress.UnitsAt fl false (srcL ps)
   defs : DefsOKAt fl ps
   rets : RetsOKAt fl ps
   objs : ObjsPos ps
