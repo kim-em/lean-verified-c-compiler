@@ -60,6 +60,10 @@ int main(void) {
   /* Reduced modulo 2^32 explicitly: unsigned long may be wider. */
   unsigned long sum = 0;
   int n, i, len, shown;
+#ifdef ROMAN_REPEAT
+  /* bench/run.py's bench-sized build: ROMAN_REPEAT repetitions. */
+  for (long rep = 0; rep < ROMAN_REPEAT; rep++) {
+#endif
   for (n = 1; n < 4000; n++) {
     len = roman(n, buf);
     shown = n <= 50 || n % 500 == 0 || n == 3999;
@@ -71,6 +75,9 @@ int main(void) {
     if (shown)
       putchar('\n');
   }
+#ifdef ROMAN_REPEAT
+  }
+#endif
   print_ulong(sum);
   putchar('\n');
   return 0;

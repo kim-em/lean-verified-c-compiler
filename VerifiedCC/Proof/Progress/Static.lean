@@ -107,6 +107,19 @@ theorem slice_notComp {q : QualType} (h : (Slice.QualType.slice? q).isSome = tru
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
   rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro c hc <;> cases hc
 
+/-- Nor is a slice type at the flag `vo` (`Slice.QualType.sliceV?` at
+`true`, which admits `volatile`). -/
+theorem sliceAt_notComp {vo : Bool} {q : QualType}
+    (h : ((match vo with | false => Slice.QualType.slice? q | true => Slice.QualType.sliceV? q)).isSome = true) :
+    ∀ c, q.ty ≠ .composite c := by
+  cases vo
+  · exact slice_notComp h
+  · obtain ⟨t, qs, w⟩ := q
+    intro c hc
+    change t = .composite c at hc
+    subst hc
+    simp [Slice.QualType.sliceV?, Slice.CType.sliceV?] at h
+
 /-- Nor of enumerated type. -/
 theorem slice_notEnum {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
     ∀ e, q.ty.nonAtomic ≠ .enum e := by
@@ -501,9 +514,11 @@ structure SCtx (L : Linked) (a : Act) (P : Program) (B : List String) : Prop whe
   /-- And its enum table. -/
   enums : L.enums a.unit = P.enums
 
+-- vol := false: generalised by c-2a-iii-2b-1
 abbrev IHE (L : Linked) (a : Act) (P : Program) (B : List String) (fl : Bool) (e : Ast.Expr) : Prop :=
   Typed.expr (ctxOf P a) e fl = true → scE B e = true → (∀ s ∈ exprRefs e, s ∈ usedSyms P) → GE L a e
 
+-- vol := false: generalised by c-2a-iii-2b-1
 abbrev IHL (L : Linked) (a : Act) (P : Program) (B : List String) (fl : Bool) (e : Ast.Expr) : Prop :=
   Typed.lvalue (ctxOf P a) e fl = true → scE B e = true → (∀ s ∈ exprRefs e, s ∈ usedSyms P) → GE L a e
 
@@ -516,15 +531,37 @@ theorem bit_nodeInSlice {nm : String} {fe : Bool} {T : Target} {es : Array LeanC
     (h : Typed.bitBuiltinOk b arg res = true) : NodeInSlice T es (.builtin b args nm fe) ty := by
   cases b <;> simp_all [Typed.bitBuiltinOk, NodeInSlice, bitWidthOk]
 
+/-- A designator `Typed.lvalue` accepts evaluates only to a designator
+(`LvSrc`), at every flag: the operand shape of a volatile access
+(`VolKids`) comes from the typing. -/
+theorem lvSrc_of_lvalue {X : Typed.Ctx} {fl vl vo : Bool} : ∀ (e : Ast.Expr), Typed.lvalue X e fl vl vo = true → LvSrc e
+  | ⟨n, ty, c, l⟩, h => by
+    cases n with
+    | var v => exact .var
+    | stringLit s => exact .stringLit
+    | deref e sb => exact .deref
+    | member e ci i =>
+      simp only [Typed.lvalue, Bool.and_eq_true] at h
+      exact .member (lvSrc_of_lvalue e h.1.1)
+    | _ => cases vl <;> simp [Typed.lvalue] at h
+
+/-- An expression `Typed` types as a value is not a designator. -/
+theorem notLv_of_expr {X : Typed.Ctx} {e : Ast.Expr} {fl vo : Bool} (h : Typed.expr X e fl false vo = true) :
+    NotLv (.src e) := by
+  obtain ⟨n, ty, c, l⟩ := e
+  cases fl <;> cases vo <;> cases n <;> simp_all [NotLv, Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF]
+
 theorem ge_one {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {e : Ast.Expr}
-    (hk : kidsOf n = some [e]) (hn : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty) (hs : seqRest n = []) (he : GE L a e) :
+    (hk : kidsOf n = some [e]) (hn : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty) (hs : seqRest n = []) (he : GE L a e)
+    (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n [.src e] := by intro hv; simp [VolOK] at hv) :
     GE L a (.mk n ty c l) :=
-  GE.node' hk hn (by simpa using he) (by simp [hs])
+  GE.node' hk hn (by simpa using he) (by simp [hs]) (by simpa using hv)
 
 theorem ge_two {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {x y : Ast.Expr}
     (hk : kidsOf n = some [x, y]) (hn : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty) (hs : seqRest n = []) (hx : GE L a x)
-    (hy : GE L a y) : GE L a (.mk n ty c l) :=
-  GE.node' hk hn (by simp [hx, hy]) (by simp [hs])
+    (hy : GE L a y) (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n [.src x, .src y] := by intro hv; simp [VolOK] at hv) :
+    GE L a (.mk n ty c l) :=
+  GE.node' hk hn (by simp [hx, hy]) (by simp [hs]) (by simpa using hv)
 
 theorem ge_callee (hc : SCtx L a P B) {fn : Ast.Expr} (h : Typed.callee (ctxOf P a) fn = true)
     (hr : ∀ s ∈ exprRefs fn, s ∈ usedSyms P) : GE L a fn := by
@@ -539,6 +576,7 @@ theorem ge_callee (hc : SCtx L a P B) {fn : Ast.Expr} (h : Typed.callee (ctxOf P
 `cast` on a pointer operand; `Typed` gives the operand and result types:
 integers, or for a `cast` of a pointer the identity pointer cast
 (`Slice.identityPtrCast`, `C.CastSame`). -/
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_convInt {fl cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty : QualType} {c : ValueCat} {l : SrcPos}
     (ih : IHE L a P B fl e) (hk : Typed.intConv k = true)
     (h₁ : Typed.node' (ctxOf P a) ty (.conv k e cf fe rp) fl = true) (h₂ : scN B (.conv k e cf fe rp) = true)
@@ -558,8 +596,10 @@ theorem ge_convInt {fl cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty : Qu
       obtain ⟨p, hp⟩ := ptrTy_ty hτ
       exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Or.inl ⟨p, hp, hcomp⟩⟩)))))))
   exact ge_one rfl (.inl hn') rfl (ih hn.2.1 h₂.2 (by simpa [nodeRefs] using h₃))
+    fun hv => by cases k <;> simp [VolOK, Typed.intConv] at hv hk
 
 mutual
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_expr (hc : SCtx L a P B) : ∀ (fl : Bool) (e : Ast.Expr), IHE L a P B fl e
   | false, .mk n ty c l, h₁, h₂, h₃ => ge_node hc false ty c l n (by simpa [Typed.expr] using h₁)
       (by simpa [scE] using h₂) (by simpa [exprRefs] using h₃)
@@ -570,6 +610,7 @@ theorem ge_expr (hc : SCtx L a P B) : ∀ (fl : Bool) (e : Ast.Expr), IHE L a P 
     · exact ge_node hc true ty c l n h₁ (by simpa [scE] using h₂) (by simpa [exprRefs] using h₃)
 
 /-- The nodes of the floats slice (`Typed.nodeF`) have rules. -/
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_nodeF (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
     Typed.nodeF (ctxOf P a) ty n = true → scN B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
       GE L a (.mk n ty c l)
@@ -592,7 +633,7 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : S
       obtain ⟨⟨hl, hf⟩, -⟩ := h₁
       obtain ⟨fk, hfk, -, -, hv⟩ := isFlt_inv hf
       exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; exact ⟨hv, flt_access hfk⟩)) rfl
-        (ge_lvalue hc true e hl h₂.2 hr)
+        (ge_lvalue hc true e hl h₂.2 hr) fun _ => .src (lvSrc_of_lvalue e hl)
     | toBool =>
       simp only [Typed.nodeF, Bool.and_eq_true] at h₁
       obtain ⟨⟨he, hf⟩, -⟩ := h₁
@@ -673,6 +714,7 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : S
     obtain ⟨fk, hfk, -, -, hv⟩ := isFlt_inv hf
     exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target]; exact ⟨hv, flt_access hfk⟩)) rfl
       (ge_lvalue hc true x hx h₂.1 (refs_sub h₃).1) (ge_expr hc true y hy h₂.2 (refs_sub h₃).2)
+      fun _ => ⟨.src (lvSrc_of_lvalue x hx), notLv_of_expr hy⟩
   | _, _, _, .compoundAssign _ k x y ct c₁ c₂ _, h₁, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
@@ -740,6 +782,7 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : S
   | _, _, _, .atomicRMW .., h, _, _ | _, _, _, .atomicCompareExchange .., h, _, _
   | _, _, _, .atomicFence .., h, _, _ | _, _, _, .atomicSignalFence .., h, _, _ => by simp [Typed.nodeF] at h
 
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
     Typed.node' (ctxOf P a) ty n fl = true → scN B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
       GE L a (.mk n ty c l)
@@ -751,7 +794,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [scN, Bool.and_eq_true] at h₂
     have := scalar_access (es := L.enums a.unit) h₁.1.2
     exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; exact this)) rfl
-      (ge_lvalue hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
+      (ge_lvalue hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃)) fun _ => .src (lvSrc_of_lvalue e h₁.1.1)
   | fl, _, _, _, .conv .arrayDecay e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
@@ -877,6 +920,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
       have := scalar_access (es := L.enums a.unit) hsx
       exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target]; exact this)) rfl
         (ge_lvalue hc fl x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl y hy h₂.2 (refs_sub h₃).2)
+        fun _ => ⟨.src (lvSrc_of_lvalue x hx), notLv_of_expr hy⟩
     · -- A structure assignment: `y` is the lvalue conversion of `e`.
       obtain ⟨k, e₀, cf, fe, rp, rty, c', lc, hy, hk, -, hek, -, hvl, hve, he, hok⟩ := aggAssignOk_spec h₁
       -- Split `y` itself, so that `e` is its operand (for the recursion).
@@ -891,12 +935,13 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
       obtain ⟨n', al', hn', -, -, -, -, -, hnv'⟩ := copyOk_facts hok' hek hve
       have hge : GE L a e := ge_lvalue hc fl e he (by simp only [scE, scN, Bool.and_eq_true] at h₂; exact h₂.2.2)
         (by simpa [exprRefs, nodeRefs] using (refs_sub h₃).2)
-      exact ge_two rfl (.inr (.inr (.inr (by
-          simp only [AggOK, hc.target]; exact ⟨⟨k, hk⟩, by rw [hn]; rfl, hvl, hnv, hlo⟩)))) rfl
+      exact ge_two rfl (.inr (.inr (.inr (.inl (by
+          simp only [AggOK, hc.target]; exact ⟨⟨k, hk⟩, by rw [hn]; rfl, hvl, hnv, hlo⟩))))) rfl
         (ge_lvalue hc fl x hx h₂.1 (refs_sub h₃).1)
-        (GE.node' rfl (.inr (.inr (.inr (by
-          simp only [AggOK, hc.target]; exact ⟨hve, hnv', ⟨k, hek⟩, by rw [hn']; rfl⟩)))) (by simpa using hge)
-          (by simp [seqRest]))
+        (GE.node' rfl (.inr (.inr (.inr (.inl (by
+          simp only [AggOK, hc.target]; exact ⟨hve, hnv', ⟨k, hek⟩, by rw [hn']; rfl⟩))))) (by simpa using hge)
+          (by simp [seqRest]) fun _ => by simpa [VolKids] using IsLv.src (lvSrc_of_lvalue e he))
+        fun _ => ⟨.src (lvSrc_of_lvalue x hx), by simp [NotLv]⟩
   | fl, _, _, _, .compoundAssign _ k x y ct _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
@@ -1041,6 +1086,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
   | fl, _, _, _, .atomicFence .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .atomicSignalFence .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
 
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_lvalue (hc : SCtx L a P B) : ∀ (fl : Bool) (e : Ast.Expr), IHL L a P B fl e
   | fl, .mk (.var (.local x)) _ _ _, _, h₂, _ => .localVar (hc.bound x (by simpa [scE, scN] using h₂))
   | fl, .mk (.var (.global s)) _ _ _, h₁, _, h₃ =>
@@ -1097,11 +1143,13 @@ theorem ge_lvalue (hc : SCtx L a P B) : ∀ (fl : Bool) (e : Ast.Expr), IHL L a 
   | fl, .mk (.sizeofType ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.alignofType ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
 
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_args (hc : SCtx L a P B) : ∀ (fl : Bool) (args : Array Ast.Expr) (qs : List QualType),
     Typed.argList (ctxOf P a) args.toList qs fl = true → scArgs B args = true →
       (∀ s ∈ exprArrRefs args, s ∈ usedSyms P) → ∀ e ∈ args.toList, GE L a e
   | fl, ⟨es⟩, qs, h₁, h₂, h₃ => ge_list hc fl es qs h₁ (by simpa [scArgs] using h₂) (by simpa [exprArrRefs] using h₃)
 
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_list (hc : SCtx L a P B) : ∀ (fl : Bool) (es : List Ast.Expr) (qs : List QualType),
     Typed.argList (ctxOf P a) es qs fl = true → scList B es = true → (∀ s ∈ exprListRefs es, s ∈ usedSyms P) →
       ∀ e ∈ es, GE L a e
@@ -1119,10 +1167,5 @@ theorem ge_list (hc : SCtx L a P B) : ∀ (fl : Bool) (es : List Ast.Expr) (qs :
     · exact ih x hx
   | fl, _ :: _, [], h, _, _ => by cases fl <;> simp [Typed.argList] at h
 end
-
-/-- An expression `Typed` types as a value is not a designator. -/
-theorem notLv_of_expr {X : Typed.Ctx} {e : Ast.Expr} {fl : Bool} (h : Typed.expr X e fl = true) : NotLv (.src e) := by
-  obtain ⟨n, ty, c, l⟩ := e
-  cases fl <;> cases n <;> simp_all [NotLv, Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF]
 
 end VerifiedCC.Proof.Progress

@@ -655,7 +655,9 @@ structure Linked.WF (L : Linked) : Prop where
   (docs/C-SEMANTICS.md, *Visibility and interposition*): no definition
   in it can be interposed, and the environment may reach every external
   definition by name (`ExportReach`), a hidden one too, which
-  over-approximates what a shared library can do. -/
+  over-approximates what a shared library can do; a loader data object
+  (`Linked.loaderObjs`) excepted, which the loader writes instead
+  (`EnvOp.loaderWrite`). -/
   noObjAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.attrs.visOnly = true
   noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs.visOnly = true
   /-- An external symbol that a unit declares hidden and refers to is
@@ -765,11 +767,17 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
 
 /-- The blocks the environment can reach before any code runs: the
 symbols with external linkage (exported by the units or owned by the
-environment), the environment's own storage, and every block a pointer
-stored whole in a reachable block points to (as `Mem.Reachable`; the
-spike's `ExportReach`). -/
+environment) but the loader's data objects, the environment's own
+storage, and every block a pointer stored whole in a reachable block
+points to (as `Mem.Reachable`; the spike's `ExportReach`). A loader data
+object (`Linked.loaderDataOf`, ledger 195 T a, #1304) is private at
+startup: the environment reaches it only by the loader's writes before
+the handoff (`EnvOp.loaderWrite`), or once a unit exposes its address.
+With no list (`Linked.loaderDataOf_nil`) every external symbol is
+reached. The startup-derived regression is
+`SemTestsLoader.listed_private_at_startup`. -/
 inductive ExportReach (L : Linked) (m : Mem) : BlockId → Prop
-  | sym {b s} : L.syms[b]? = some s → s.unit = none → ExportReach L m b
+  | sym {b s} : L.syms[b]? = some s → s.unit = none → L.loaderDataOf b = none → ExportReach L m b
   | env {b blk} : m.blocks b = some blk → blk.owner = .env → ExportReach L m b
   | word {b b' blk' i} : ExportReach L m b' → m.blocks b' = some blk' → i + 8 ≤ blk'.size →
       Mem.WordReach m (Mem.getBytes blk' i 8) b → ExportReach L m b

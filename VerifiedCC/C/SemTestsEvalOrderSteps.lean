@@ -185,8 +185,8 @@ theorem m0_init : InitMem LW m0 := by
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀, gBlk, aBlk, zeroBlk] at h <;> subst h <;> intro h <;> cases h
   · intro b blk h
     rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> simp only [gBlk, aBlk, zeroBlk, true_iff]
-    · exact .sym (s := ⟨none, "g"⟩) (by rw [hs]; rfl) rfl
-    · exact .sym (s := ⟨none, "a"⟩) (by rw [hs]; rfl) rfl
+    · exact .sym (s := ⟨none, "g"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _)
+    · exact .sym (s := ⟨none, "a"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _)
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl

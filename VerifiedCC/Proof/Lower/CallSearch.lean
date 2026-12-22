@@ -171,10 +171,9 @@ theorem argList_abi {fl : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : List 
   | false => exact argList_abi_false h hv
   | true => exact argList_abi_true h hv
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem call_argList {fl : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
-    (h : SrcTAt Y fl false (.mk (.call fn args fty gen) ty c l)) :
-    Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl = true := by
+theorem call_argList {fl vo : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
+    (h : SrcTAt Y fl vo (.mk (.call fn args fty gen) ty c l)) :
+    Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo = true := by
   cases fl with
   | false =>
     rcases h with h | h | h | h
@@ -209,7 +208,7 @@ theorem Wrongs.bad {e : C.RExpr} {m : C.Mem} (h : Wrongs L a e m) :
 end
 
 /-- **The call-node search.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem callSearch {fl : Bool} : CallSearchAt fl := by
   intro ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
@@ -291,7 +290,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
       simpa [MRP, Lc.Act.setDst] using this
 
 /-- **`ExprFactsAt.call` for the expression match at the flag.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem exprMatch_call {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))

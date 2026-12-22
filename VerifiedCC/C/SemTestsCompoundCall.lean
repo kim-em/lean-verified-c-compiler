@@ -818,6 +818,7 @@ theorem ptr_comma_compound_ub (r' : RExpr) (m' : Mem) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | ptrCompound _ _ hnc hl =>
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -832,8 +833,8 @@ theorem ptr_call_compound_ok :
   refine ⟨_, _, .ptrCompound (al := 8) (b := 0) (off := 0) (m₁ := ptrMem.commit (.blk 0 0 .whole) true)
     (q := .blk 1 0 .whole) (q' := .blk 1 4 .whole) rfl rfl
     ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
-      (.ptrWhole rfl))
+    (Mem.LoadV.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
+      (.ptrWhole rfl)) (by simp))
     (.blk rfl rfl rfl (by decide) (by decide) (by decide))
     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)⟩

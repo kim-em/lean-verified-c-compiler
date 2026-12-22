@@ -290,6 +290,6 @@ theorem ChunkR.loadAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : 
     exact load_bool_int (hl.load_of_nonPick rfl)
   · have hf : readKind T es q = .fnPtr := by unfold readKind; rw [hacc]
     rw [hf]
-    exact hl.load_of_nonPick rfl
+    exact hl
 
 end VerifiedCC.Proof.Lower

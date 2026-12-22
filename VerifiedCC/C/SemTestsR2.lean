@@ -120,6 +120,7 @@ theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | ptrCompound _ _ hnc hl =>
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
