@@ -208,6 +208,7 @@ import VerifiedCC.Frontend.MemberReprFacts
 import VerifiedCC.Frontend.UnionAdmitFacts
 import VerifiedCC.Frontend.UnionAdmitB2
 import VerifiedCC.Frontend.UnionAdmitB1
+import VerifiedCC.Frontend.UnionAdmitB1Touch
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.IntKinds

@@ -55,9 +55,10 @@ semantics'. `NoAmb` and `PtrStable` are debts (#1253, #1255): PR B's
 composed theorem must not carry them. -/
 
 /-- The sizes `size` gives are those of the chunks the semantics
-accesses with. -/
+accesses with: a type with a size has a chunk (so no structure, union
+or `nullptr_t`, whose accesses are not one touch of a chunk's size). -/
 def SizeAgrees (X : C.Ctx) (size : QualType → Option Nat) : Prop :=
-  ∀ q n c al, size q = some n → C.accessOf X.L.target q = some (c, al) → n = c.size
+  ∀ q n, size q = some n → ∃ c al, C.accessOf X.L.target q = some (c, al) ∧ n = c.size
 
 /-- `p` is not an ambiguous pointer (`Ptr.amb`). -/
 def NotAmb : C.Ptr → Prop
