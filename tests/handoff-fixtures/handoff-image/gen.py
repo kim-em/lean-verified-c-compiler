@@ -63,17 +63,17 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 /-!
 # The Handoff image fixture (generated; do not edit)
 
-Written by `tests/fixtures/handoff-image/regen.sh` (`gen.py`): the bytes
+Written by `tests/handoff-fixtures/handoff-image/regen.sh` (`gen.py`): the bytes
 of a static executable that GNU ld linked from the compiled unit of
 `CompiledLoadedTests` (`void g(void); void f(void) {{ g(); }}`, unit tag
 `u`, its assembly as the driver prints it) and the foreign startup code
-`tests/fixtures/handoff-image/start.s` (`_start` calls `f`; `g` returns at
+`tests/handoff-fixtures/handoff-image/start.s` (`_start` calls `f`; `g` returns at
 once), with `objdump`'s listing of it, as `lean-cc --check-image` reads
 them. Nothing runs the image. `HandoffTests.image_check` checks, by
 evaluation, that the bytes hash to `imageSha256`, and that the image
 check passes on them.
 
-The tools (`tests/fixtures/handoff-image/versions.txt`):
+The tools (`tests/handoff-fixtures/handoff-image/versions.txt`):
 
 ```
 {toolv}

@@ -23,7 +23,7 @@ inductive FnF (X : Ctx) (m : Mem) (v : Ast.Expr) (cst fe : Bool) (pT : QualType)
     (b : BlockId) : RExpr → Prop
   | src : FnF X m v cst fe pT cat l b (.src (.mk (.conv .functionDecay v cst fe []) pT cat l))
   | op {k} : PE X m v k → FnF X m v cst fe pT cat l b (.op (.conv .functionDecay v cst fe []) pT [k])
-  | val : FnF X m v cst fe pT cat l b (.val (.ptr (.blk b 0)) [])
+  | val : FnF X m v cst fe pT cat l b (.val (.ptr (.blk b 0 .whole)) [])
 
 section
 variable {X : Ctx} {m m' : Mem} {r : VarRef} {t : QualType} {lv : SrcPos} {cst fe : Bool} {pT : QualType}
@@ -36,7 +36,7 @@ theorem red_decay_src {x : RExpr}
 
 theorem red_decay_op {k x : RExpr} (hk : PE X m (.mk (.var r) t .lvalue lv) k)
     (h : Red X (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe []) pT [k]) m x m') :
-    ∃ b', refBlock X r = some b' ∧ k = .loc (.blk b' 0) [] ∧ x = .val (.ptr (.blk b' 0)) [] ∧ m' = m := by
+    ∃ b', refBlock X r = some b' ∧ k = .loc (.blk b' 0 .whole) [] ∧ x = .val (.ptr (.blk b' 0 .whole)) [] ∧ m' = m := by
   rcases hk.var_cases with rfl | ⟨b', hb, rfl⟩
   · cases h with
     | pendLift _ hi => rcases List.getElem?_eq_some_iff.mp hi with ⟨hlt, hget⟩; simp at hlt; subst hlt; simp at hget
@@ -158,7 +158,7 @@ theorem FnF.alike {k : RExpr} (hm : ReadsAlike X m' m) (h : FnF X m (.mk (.var r
   | val => exact .val
 
 theorem FnF.done {k : RExpr} {fp : Footprint} (h : FnF X m (.mk (.var r) t .lvalue lv) cst fe pT cat l b k)
-    (hd : k.done = some fp) : k = .val (.ptr (.blk b 0)) [] ∧ fp = [] := by
+    (hd : k.done = some fp) : k = .val (.ptr (.blk b 0 .whole)) [] ∧ fp = [] := by
   cases h <;> simp_all [RExpr.done]
 
 theorem FnF.not_pend {k : RExpr} {st : PendStore} {e : RExpr}

@@ -71,7 +71,7 @@ theorem callStep_gl (hL : GLink L u bg bl) {E : EnvSpec} {log : List Event} {a :
     {r : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {fn : Ast.Expr} {args : Array Ast.Expr} {gen : Bool}
     {ty : QualType} {kids : List RExpr} {xx e' : RExpr} {fps : List Footprint}
     (hplug : Plug r (.op (.call fn args gFty gen) ty kids) xx e')
-    (hv : valsOf kids = some (.ptr (.blk b 0) :: [.int (x : Int), .int (y : Int)], fps))
+    (hv : valsOf kids = some (.ptr (.blk b 0 .whole) :: [.int (x : Int), .int (y : Int)], fps))
     (hfps : ∀ f ∈ fps, Reads f) (hty : args.toList.map (·.ty.ty) = [.int .ulong, .int .ulong]) :
     ∃ s, CallStep L E log r c k a stk m none s := by
   obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hplug (.hole fps.flatten)

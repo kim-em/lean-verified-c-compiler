@@ -111,9 +111,9 @@ theorem exposeFrags_single_eq {m m₁ : Mem} {x : AByte} (hx : SettledByte m x) 
     have hs := hx _ _ rfl
     generalize m.norm p = q at hs hpi
     cases hpi with
-    | blk _ _ he => exact expose_settled (fun blk hb => hs _ blk (.inl ⟨_, rfl⟩) hb) he
+    | blk _ _ he => exact expose_settled (fun blk hb => hs _ blk (.inl ⟨_, _, rfl⟩) hb) he
     | addr => rfl
-    | amb he => exact expose_settled (fun blk hb => hs _ blk (.inr ⟨_, _, _, rfl, .inr rfl⟩) hb) he
+    | amb he => exact expose_settled (fun blk hb => hs _ blk (.inr ⟨_, _, _, _, rfl, .inr rfl⟩) hb) he
   | @fragDead _ _ _ p i _ _ hrd hr =>
     cases hr
     have hs := hx _ _ rfl
@@ -121,7 +121,7 @@ theorem exposeFrags_single_eq {m m₁ : Mem} {x : AByte} (hx : SettledByte m x) 
     cases hrd with
     | known => rfl
     | fresh hb _ hna =>
-      obtain ⟨⟨_, ha⟩, -⟩ := hs _ _ (.inl ⟨_, rfl⟩) hb
+      obtain ⟨⟨_, ha⟩, -⟩ := hs _ _ (.inl ⟨_, _, rfl⟩) hb
       rw [hna] at ha; cases ha
     | none => rfl
     | other => rfl
@@ -140,19 +140,19 @@ theorem exposeFrags_settled_exists {m : Mem} {x : AByte} (hx : SettledByte m x) 
       obtain ⟨v, hv⟩ : ∃ v, m.PtrToInt (m.norm p) m v := by
         generalize m.norm p = q at hs hl hpi
         cases q with
-        | blk b off =>
+        | blk b off sb =>
           obtain ⟨blk, hb, hal⟩ := hl
           obtain ⟨blk', hb', hoff⟩ := hpi
           rw [hb] at hb'; cases hb'
-          obtain ⟨⟨a, ha⟩, hx'⟩ := hs b blk (.inl ⟨_, rfl⟩) hb
-          have := Mem.PtrToInt.blk (m := m) hb hoff (.mk (.known hb hal ha) hb)
+          obtain ⟨⟨a, ha⟩, hx'⟩ := hs b blk (.inl ⟨_, _, rfl⟩) hb
+          have := Mem.PtrToInt.blk (m := m) (s := sb) hb hoff (.mk (.known hb hal ha) hb)
           rw [update_exposed hb (hx' hal)] at this
           exact ⟨_, this⟩
         | addr a => exact ⟨_, .addr⟩
-        | amb b₁ b₂ j =>
+        | amb b₁ b₂ j sb =>
           obtain ⟨blk, hb, hal⟩ := hl
-          obtain ⟨⟨a, ha⟩, hx'⟩ := hs b₂ blk (.inr ⟨_, _, _, rfl, .inr rfl⟩) hb
-          have := Mem.PtrToInt.amb (m := m) (b₁ := b₁) (i := j) (.mk (.known hb hal ha) hb)
+          obtain ⟨⟨a, ha⟩, hx'⟩ := hs b₂ blk (.inr ⟨_, _, _, _, rfl, .inr rfl⟩) hb
+          have := Mem.PtrToInt.amb (m := m) (b₁ := b₁) (i := j) (s := sb) (.mk (.known hb hal ha) hb)
           rw [update_exposed hb (hx' hal)] at this
           exact ⟨_, this⟩
       exact ⟨m, .fragLive hl hv .nil⟩
@@ -167,7 +167,7 @@ theorem exposeFrags_settled_exists {m : Mem} {x : AByte} (hx : SettledByte m x) 
               cases h : blk.alive
               · rfl
               · exact absurd ⟨blk, hb, h⟩ hl
-            obtain ⟨⟨a, ha⟩, -⟩ := hs b blk (.inl ⟨_, rfl⟩) hb
+            obtain ⟨⟨a, ha⟩, -⟩ := hs b blk (.inl ⟨_, _, rfl⟩) hb
             exact .known hb hal ha
         | addr a => exact .other (by simp)
         | amb b₁ b₂ j => exact .other (by simp)
