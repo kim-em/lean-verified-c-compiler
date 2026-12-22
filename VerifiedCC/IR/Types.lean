@@ -187,7 +187,7 @@ admitted program less defined: the intake takes prototyped function
 types, and a type without a prototype only for a definition of the
 unit (of any linkage), called directly when called without one, at the definition's entry type
 (`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`); since fn-ptr F3e it also takes a pointer
-to a function type without a prototype (`T (*)()`) as an object's type, whatever is done with it (`p == 0`),
+to a function type without a prototype (`T (*)()`) as an object's type, subject to the checks on each operation (`p == 0` is admitted; `p + 1` is not),
 and a call through such a pointer only
 with pointers to object types or to `void` as arguments, at which an internal definition the call has a C call
 step to has the call's signature (`Proof.Lower.call_sig_ptr`), and, for an external call whose C check succeeds,

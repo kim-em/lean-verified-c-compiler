@@ -412,9 +412,12 @@ alone = true
 # fn-ptr again, deduplicated, for a variadic reason). Since fn-ptr F3e `T (*)()`
 # is in the slice, and only a function type without a prototype whose
 # FunType.params is not empty is refused: a synthetic form, which the
-# frontend does not produce. With another reason (a variadic signature, a
-# second blocker), the rules below credit it first and fn-ptr is added as
-# well.
+# frontend does not produce. The primary rule here excludes a message with
+# a second blocker, a variadic pointee or a signature holding a type
+# outside the slice; those go to the rules below, which credit fn-ptr as
+# well. A qualified function type beside this reason is not excluded:
+# fn-ptr takes primary credit, and the qualified-function rule adds
+# gnu-ext second.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
 match = "^(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*the function's signature holds a type outside the slice).*points to a function type without a prototype"

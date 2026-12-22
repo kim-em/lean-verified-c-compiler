@@ -614,12 +614,15 @@ for `int f(int *)`, called as `fp(cp)` with a `char *` or a `void *`. The
 call has no prototype and `f`'s definition has one, so `CallStep.internal`
 checks the arguments with no exceptions (`exc = !fty.prototyped &&
 body.knr = false`), and `ExtTypeOK` does the same for an environment
-definition (`knr = false`). `char *` and `void *` are not compatible with
+definition whose contract gives the exact type with `knr = false`
+(without a contract type `ExtCallOK` applies the exceptions,
+docs/C-SEMANTICS.md c17-46). `char *` and `void *` are not compatible with
 `int *` (6.7.6.1p2: their pointees are not compatible), so `ArgsOK`
 fails, no call step makes the call, and it goes `wrong` (`Step.callUB`).
 An old-style `int f(p) int *p;` takes the exceptions, but `C.ArgExc`
 excepts only character and `void` pointers on both sides, so the call
-fails there too. -/
+fails there too: the `int *` cases fail with the exceptions enabled as
+well as without (`ptr_mismatch_knr_not_ok`). -/
 
 /-- `int *`, `char *`, `void *`. -/
 def intPtr : CType := .pointer (.mk (.int .int) {} none)

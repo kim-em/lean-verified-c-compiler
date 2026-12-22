@@ -369,8 +369,12 @@ char *s; { ... }` directly through its prototype `int ext_klen(char *);`
 and then through `int (*)()` with a `void *`, which 6.5.2.2p6's
 exception defines for the old-style definition. Without a contract type
 a call is checked as for an old-style definition whatever the first call
-recorded (`ExtCallOK`), so the first call cannot fix a definition
-against which the second has no witness. -/
+recorded (`ExtCallOK`), so a first call that fixed `klenTy` as the
+definition's type cannot leave the second call without a witness for the
+old-style flag (`ext_knr_after_proto`). The type the first call fixes is
+a separate matter (#1404, docs/C-SEMANTICS.md c17-1356-1). With an exact
+contract the recorded flag is the contract's, and decides the exception
+(`ext_klen_exact_proto_refuses`, `ext_klen_exact_knr_takes`). -/
 
 /-- `int ext_klen(char *)`, the prototype of the old-style definition's
 promoted parameter types. -/
@@ -380,11 +384,11 @@ def klenTy : FunType := .mk intTy [.mk (.pointer (.mk (.int .char) {} none)) {} 
 def intUnproto : FunType := .mk intTy [] false false
 
 /-- **The call through `int (*)()` with a `void *` after the direct
-call is defined**: whatever definition `(h, klenTy, knr)` the first call
-fixed (`ExtDefOK`, recorded in `Mem.extDefs`), even one not old-style
-(`knr = false`), the second call, at a type compatible with it, meets
-`ExtCallOK` with that definition: the `void *` argument meets the `char *`
-parameter by the exception of 6.5.2.2p6. -/
+call has a witness**: with no contract, if the first call fixed the
+definition `(h, klenTy, knr)` (`hd`, recorded in `Mem.extDefs`, `hm`),
+even with `knr = false`, and `int ()` is compatible with `klenTy` (`hc`),
+the second call meets `ExtCallOK` with that definition: the `void *`
+argument meets the `char *` parameter by the exception of 6.5.2.2p6. -/
 theorem ext_knr_after_proto {L : Linked} {m : Mem} {u h : Nat} {knr : Bool} {v : Val}
     (hd : ExtDefOK L EnvSpec.any "ext_klen" h klenTy knr)
     (hm : m.extDefs "ext_klen" = some (h, klenTy, knr))
@@ -392,5 +396,36 @@ theorem ext_knr_after_proto {L : Linked} {m : Mem} {u h : Nat} {knr : Bool} {v :
     ExtCallOK L EnvSpec.any m u "ext_klen" intUnproto [.pointer (.mk .void {} none)] [v] h klenTy knr :=
   ⟨hd, fun d hd' => by rw [hm] at hd'; exact (Option.some.inj hd').symm, hc,
     fun _ => .cons (.inr ⟨by cases knr <;> rfl, .inr ⟨rfl, rfl⟩⟩) .nil⟩
+
+/-- The environment's contract for `ext_klen`: the exact type `klenTy`,
+read in unit `h`'s table, old-style if `k`. -/
+def klenSpec (h : Nat) (k : Bool) : EnvSpec :=
+  { contract := fun g => if g = "ext_klen" then { type := some (h, klenTy), knr := k } else Contract.any }
+
+/-- **With an exact prototyped contract the `void *` argument is
+refused**: the contract fixes `klenTy` and `knr = false`, so the call
+through `int (*)()` has no exception (6.5.2.2p6), and `void *` is not
+compatible with `char *` (6.7.6.1p2), whatever definition is offered. -/
+theorem ext_klen_exact_proto_refuses {L : Linked} {m : Mem} {u h h' : Nat} {t : FunType} {knr : Bool} {v : Val} :
+    ¬ ExtCallOK L (klenSpec h false) m u "ext_klen" intUnproto [.pointer (.mk .void {} none)] [v] h' t knr := by
+  rintro ⟨⟨-, -, -, hct, -⟩, -, -, ha⟩
+  obtain ⟨rfl, rfl, rfl⟩ := hct h klenTy (by simp [klenSpec])
+  cases ha rfl with
+  | cons hc _ =>
+    rcases hc with ⟨R, -, -, hc⟩ | ⟨he, -⟩
+    · change tyCompatIn R _ (.pointer (.mk .void {} none)) (.pointer (.mk (.int .char) {} none)) = true at hc
+      simp [tyCompatIn, qtCompatIn] at hc
+    · simp [klenSpec, intUnproto] at he
+
+/-- **And with an exact old-style contract it is taken**: the contract's
+`knr = true` gives the exception of 6.5.2.2p6, given the definition the
+contract fixes (`hd`, `hm`) and the compatibility of `int ()` with
+`klenTy` (`hc`). -/
+theorem ext_klen_exact_knr_takes {L : Linked} {m : Mem} {u h : Nat} {v : Val}
+    (hd : ExtDefOK L (klenSpec h true) "ext_klen" h klenTy true)
+    (hm : ExtDefAgrees m "ext_klen" h klenTy true)
+    (hc : L.CompatTy h u (.function klenTy) (.function intUnproto)) :
+    ExtCallOK L (klenSpec h true) m u "ext_klen" intUnproto [.pointer (.mk .void {} none)] [v] h klenTy true :=
+  ⟨hd, hm, hc, fun _ => .cons (.inr ⟨rfl, .inr ⟨rfl, rfl⟩⟩) .nil⟩
 
 end VerifiedCC.C.SemTestsExtDef

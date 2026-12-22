@@ -4278,8 +4278,10 @@ compatible type, or, for a definition whose type has no prototype
 (`C.ArgExc`). The model applies the exception by its `knr` flag: for a
 definition of a unit, an old-style body (the intake refuses a K&R
 definition whose merged type has a prototype, so the two agree on what
-it admits); for the environment's, its contract's or the environment's
-choice (`C.ExtDefOK`). Each such parameter
+it admits); for the environment's, `C.ExtCallOK` applies it when the
+contract gives the type and says the definition is old-style, and
+whenever the contract gives no type, whatever `knr` the first call
+recorded (docs/C-SEMANTICS.md c17-46). Each such parameter
 is a pointer to an object type or to `void`, so the call's signature
 (`callType`, the arguments' types) is the definition's. An integer
 argument is refused (a completeness limit): for an old-style

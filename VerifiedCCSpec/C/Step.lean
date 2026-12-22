@@ -885,10 +885,14 @@ def Mem.bindExt (m : Mem) (sym : String) (h : Nat) (t : FunType) (knr : Bool) : 
 its home unit `h`. Without a contract type the call is checked as for an
 old-style definition (the exceptions of 6.5.2.2p6 for a call without a
 prototype), whatever `knr` the first call recorded: the exceptions only
-add definedness, so a first call through a prototype cannot fix a
-definition against which a later call without one, defined for an actual
-old-style definition, has no witness (more defined than C17 when the
-actual definition has a prototype; docs/C-SEMANTICS.md c17-46). -/
+add definedness, so the old-style flag a first call through a prototype
+recorded cannot leave a later call without one, defined for an actual
+old-style definition, without a witness (more defined than C17 when the
+actual definition has a prototype; docs/C-SEMANTICS.md c17-46). This
+covers the flag only: the type the first call fixes can still defeat a
+later call that C17 defines, when the actual definition's parameters
+hold function types without a prototype (docs/C-SEMANTICS.md
+c17-1356-1, #1404). -/
 def ExtCallOK (L : Linked) (E : EnvSpec) (m : Mem) (u : Nat) (sym : String) (fty : FunType) (argTys : List CType)
     (vs : List Val) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
   ExtDefOK L E sym h t knr ∧ ExtDefAgrees m sym h t knr ∧
