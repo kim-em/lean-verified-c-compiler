@@ -79,7 +79,9 @@ The ordinary launch (the default, `--mode=interp`), before the run:
    statuses are not lost to an inherited `SIG_IGN`).
 Within the namespace the program runs as uid 0 of the user namespace
 (`-r`: the overlay mount needs the namespace's capabilities, which an
-exec under another uid drops), which the record says. The program sees
+exec under another uid drops), which the record says once the helper
+has confirmed its checks (`namespace`, `uid_in_run`; a failed setup
+records neither). The program sees
 its snapshot's path as its executable's (`/proc/self/exe`), not EXE's.
 
 The helper inside the namespace reports to the guard through a
@@ -184,7 +186,7 @@ def read_input(path, what, executable=False):
         if not stat.S_ISREG(st.st_mode):
             raise GuardError(f"{what} {path} is not a regular file")
         proc = f"/proc/self/fd/{fd}"
-        if executable and not os.access(proc, os.X_OK):
+        if executable and not os.access(proc, os.X_OK, effective_ids=os.access in os.supports_effective_ids):
             raise GuardError(f"{what} {path} is not executable by the caller")
         opened = os.readlink(proc)
         chunks = []
@@ -222,7 +224,11 @@ def elf_dynamic(data):
     phdrs = []
     for i in range(phnum):
         p_type, _flags, off, vaddr, _paddr, filesz, memsz, _align = struct.unpack_from("<IIQQQQQQ", data, phoff + 56 * i)
-        if p_type in (PT_LOAD, PT_INTERP, PT_DYNAMIC) and off + filesz > len(data):
+        # The file contents the kernel maps or reads (a loadable segment's,
+        # `PT_INTERP`'s); a segment with none (only BSS) has no file range,
+        # and `PT_DYNAMIC` is read where it is loaded (`vread`), as musl
+        # reads it, whatever its `p_offset`.
+        if p_type in (PT_LOAD, PT_INTERP) and filesz and off + filesz > len(data):
             raise GuardError(f"a program header's contents outside the file (type {p_type})")
         phdrs.append((p_type, off, vaddr, filesz))
     loads = [(off, vaddr, filesz) for p_type, off, vaddr, filesz in phdrs if p_type == PT_LOAD]
@@ -316,7 +322,7 @@ def caller_env(raw=None):
         k, eq, v = item.partition(b"=")
         if eq:
             if not k:
-                raise GuardError("the caller's environment has an entry with an empty name, which execve cannot pass")
+                raise GuardError("the caller's environment has an entry with an empty name, which the guard refuses (Python's environment mapping, through which it runs the program, cannot hold one)")
             env[os.fsdecode(k)] = os.fsdecode(v)
     return env
 
@@ -548,7 +554,9 @@ def run(opts, exe, rec):
         rec["interp"], rec["needed"] = check_exe(data)
     env = pinned_env(opts["library_path"])
     helper_env = pinned_env(None)
-    base = os.environ.get("TMPDIR") or "/var/tmp"
+    # Resolved in the filesystem's order before mkdtemp, which would
+    # normalize `link/..` lexically.
+    base = os.path.realpath(os.environ.get("TMPDIR") or "/var/tmp")
     try:
         scratch = os.path.realpath(tempfile.mkdtemp(prefix="musl-run-guard.", dir=base))
     except OSError as e:
@@ -572,17 +580,15 @@ def run(opts, exe, rec):
             raise GuardError("the guard cannot be its process tree's subreaper (PR_SET_CHILD_SUBREAPER)")
         if opts["mode"] == "interp":
             libdir = os.path.realpath("/lib")
-            if any(c in p for p in (libdir, upper, work) for c in ",:\\"):
-                raise GuardError(f"an overlay path with ',', ':' or '\\' (the mount option syntax): {libdir}, {scratch}")
-            rec["namespace"] = "unshare -rm (user and mount), overlay at /lib"
-            rec["uid_in_run"] = 0
+            if any(c in p for p in (libdir, upper, work) for c in ",:\\\""):
+                raise GuardError(f"an overlay path with ',', ':', '\\' or '\"' (the mount option syntax): {libdir}, {scratch}")
             envfile = os.path.join(scratch, "env.json")
             with open(envfile, "w") as f:
                 json.dump(env, f)
             # The helper's own environment has neither pin's variable: the
             # profile's library path is the program's alone.
             r_fd, w_fd = os.pipe()
-            cmd = ["unshare", "-rm", "--propagation", "private", sys.executable, "-I", os.path.abspath(__file__),
+            cmd = ["unshare", "-rm", "--propagation", "private", sys.executable, "-I", os.path.realpath(__file__),
                    "--_inside", str(w_fd), upper, work, want, opts["cwd"] or "", snapshot, envfile, "--", exe[0]] + exe[1:]
             try:
                 p, cancelled, old = supervise(cmd, rec, env=helper_env, pass_fds=(w_fd,))
@@ -601,14 +607,17 @@ def run(opts, exe, rec):
             if ok != [want]:
                 raise GuardError(f"the namespace's helper did not report its checks (exit {status_of(rc)}); the program did not run")
             rec["interp_sha256_in_namespace"] = ok[0]
+            # Recorded once the helper confirmed the namespace and its checks.
+            rec["namespace"] = "unshare -rm (user and mount), overlay at /lib"
+            rec["uid_in_run"] = 0
         else:
-            rec["uid_in_run"] = os.getuid()
             rec["note"] = "the loader run as a command: outside docs/TRUST.md, *musl's dynamic loader*; not evidence for Theorem 2D"
             try:
                 p, cancelled, old = supervise([copy] + opts["loader_args"] + [snapshot] + exe[1:], rec, env=env, cwd=opts["cwd"])
             except OSError as e:
                 raise GuardError(f"the loader cannot be run as a command: {e.strerror}")
             rc, left = finish(p, cancelled, old, rec)
+            rec["uid_in_run"] = os.getuid()
         # A signal may have ended the helper between its report and the
         # execve: the launch is then not confirmed.
         rec["launched"] = None if rc < 0 else True
@@ -618,9 +627,14 @@ def run(opts, exe, rec):
         return rec
     finally:
         try:
+            # Only the scratch tree's own directories: a symbolic link the
+            # program left there is not followed (os.walk lists it among
+            # `dirs` when it names a directory).
             for root, dirs, _files in os.walk(scratch):
                 for d in dirs:
-                    os.chmod(os.path.join(root, d), stat.S_IRWXU)
+                    q = os.path.join(root, d)
+                    if not os.path.islink(q):
+                        os.chmod(q, stat.S_IRWXU)
             shutil.rmtree(scratch)
         except OSError as e:
             rec["cleanup_error"] = f"{scratch}: {e.strerror}"

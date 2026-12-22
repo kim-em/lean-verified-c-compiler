@@ -74,7 +74,7 @@ import time
 sys.dont_write_bytecode = True
 # This runner's own waits need SIGCHLD's default disposition.
 signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 guard = os.path.join(root, "scripts", "musl_run_guard.py")
 spec = importlib.util.spec_from_file_location("musl_run_guard", guard)
 g = importlib.util.module_from_spec(spec)
@@ -97,8 +97,11 @@ def skip(name, why):
     print(f"SKIP musl-run-guard-test: {name} ({why})")
 
 
+# The stand-in's control variables come only from the cases that set them.
+for v in ("EXPECT_ARGV0", "FORK_CHILD", "SELF_KILL", "SLEEP", "EXIT_WITH", "LD_PRELOAD", "LD_LIBRARY_PATH"):
+    os.environ.pop(v, None)
 C_ENV = dict(os.environ, LC_ALL="C")
-work = os.path.realpath(tempfile.mkdtemp(prefix="musl-run-guard-test.", dir=os.environ.get("TMPDIR") or "/var/tmp"))
+work = os.path.realpath(tempfile.mkdtemp(prefix="musl-run-guard-test.", dir=os.path.realpath(os.environ.get("TMPDIR") or "/var/tmp")))
 
 FAKE_LD = r"""
 static long sys(long n, long a, long b, long c, long d) {
@@ -211,7 +214,16 @@ def build():
             f.write(bytes(b))
         os.chmod(path(name), 0o755)
 
-    patched("dyn-moved", g.PT_DYNAMIC, 8, 0)
+    # PT_DYNAMIC's p_offset past the end of the file: musl reads it at
+    # p_vaddr, and so does the guard.
+    patched("dyn-moved", g.PT_DYNAMIC, 8, len(ok) + 0x1000)
+    # A loadable segment with no file contents (only BSS) whose p_offset
+    # is past the end of the file: PT_GNU_STACK's header made into one.
+    b = bytearray(ok)
+    struct.pack_into("<I", b, hdr[0x6474e551], g.PT_LOAD)
+    struct.pack_into("<QQQQQ", b, hdr[0x6474e551] + 8, len(ok) + 0x1000, 0x800000, 0x800000, 0, 0x100)
+    with open(path("bss-load"), "wb") as f:
+        f.write(bytes(b))
     dyn_off, = struct.unpack_from("<Q", ok, hdr[g.PT_DYNAMIC] + 8)
     k = 0
     while struct.unpack_from("<q", ok, dyn_off + 16 * k)[0] != g.DT_NULL:
@@ -294,8 +306,10 @@ try:
           not g.resolves_to_self(g.INTERP, "libc.so"))
     interp, needed = g.check_exe(open(path("ok"), "rb").read())
     check("an admitted PIE: its interpreter and DT_NEEDED are read", (interp, needed) == (g.INTERP, ["libc.so"]), (interp, needed))
+    _, needed = g.check_exe(open(path("bss-load"), "rb").read())
+    check("a loadable segment with no file contents (only BSS), its p_offset past the end of the file, is no refusal", needed == ["libc.so"], needed)
     _, needed = g.check_exe(open(path("dyn-moved"), "rb").read())
-    check("PT_DYNAMIC is read where it is loaded (p_vaddr), as musl reads it, not at a stale p_offset", needed == ["libc.so"], needed)
+    check("PT_DYNAMIC is read where it is loaded (p_vaddr), as musl reads it, not at a stale p_offset (past the file's end)", needed == ["libc.so"], needed)
     _, needed = g.check_exe(open(path("ok-libm"), "rb").read())
     check("libm.so.6 beside libc.so is admitted (musl resolves both to itself)", needed == ["libc.so", "libm.so.6"], needed)
     _, needed = g.check_exe(open(path("ok-self"), "rb").read())
@@ -306,7 +320,7 @@ try:
         refused = False
     except g.GuardError as e:
         refused = "empty name" in str(e)
-    check("an environment entry with an empty name is refused before the launch (execve could not pass it)", refused)
+    check("an environment entry with an empty name is refused by the guard before the launch (Python's mapping cannot hold it)", refused)
     base = {"PATH": "/usr/bin", "LD_PRELOAD": "/x.so", "LD_LIBRARY_PATH": "/y"}
     env = g.pinned_env(None, base)
     check("the pins: LD_PRELOAD and LD_LIBRARY_PATH removed", env == {"PATH": "/usr/bin"}, env)
@@ -440,7 +454,8 @@ try:
             r, left = run_guard(libc, hh, f"--record={rec}", "--", path("ok"), env=dict(quiet, EXIT_WITH=str(code)))
             data = record(rec)
             check(f"the program's own status {code}: launched, its status recorded, no error", r.returncode == code
-                  and data.get("status") == code and data.get("launched") is True and "error" not in data and left == [],
+                  and data.get("status") == code and data.get("launched") is True and data.get("evidence") is True
+                  and "error" not in data and left == [],
                   (r.returncode, r.stderr, data))
         # A process on the host whose name is not UTF-8 (the /proc scan
         # reads bytes).
