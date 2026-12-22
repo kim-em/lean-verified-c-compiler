@@ -80,15 +80,18 @@ theorem open_split_aux (n : Nat) : ∀ {j : Nat} {t : List Event}, t.length = n 
         ih (j := j) hl' (by simpa [adjs, (hx _).1] using h)
       exact ⟨t₀, fa', args', ops', lo', top', u ++ [x], by simp, by rw [invDepth_append, hu]; exact (hx j).2⟩
 
-/-- **The innermost open invocation**: a trace after which more than `j`
-invocations are open has a call in after which exactly `j` are. -/
+/-- **An open invocation with `j` nested in it**: a trace after which
+more than `j` invocations are open has a call in that stays open through
+the rest of the trace, with exactly `j` still-open invocations nested
+inside it at the end. -/
 theorem open_split {j : Nat} {t : List Event} (h : j < adjs 0 t) :
     ∃ t₀ fa args ops lo top u, t = t₀ ++ .callIn fa args ops lo top :: u ∧ invDepth 0 u = some j :=
   open_split_aux _ rfl h
 
 /-- **The last event before a waiting state**: from a `Good` state, an
-execution to a waiting state is empty and silent at that state, or ends
-with a labelled step to it (the silent steps after it are idle). -/
+execution to a waiting state with the empty trace stays at the start
+state (its steps, if any, are silent and idle), or the trace ends with a
+labelled step to that state, after which any silent steps are idle. -/
 theorem last_event {a c : State × List Event} {t : List Event} {stk : List Frame} {m : Mem}
     (h : Star (openLTS L E) a t c) (hc : c.1 = .wait stk m) (hg : Good a.1) :
     (t = [] ∧ c.1 = a.1) ∨
@@ -107,7 +110,9 @@ theorem last_event {a c : State × List Event} {t : List Event} {stk : List Fram
 
 /-- The steps labelled with a call in from a waiting state: one the
 contract permits in an outcome of its operations, or one to undefined
-behaviour or to the environment's violation. -/
+behaviour or to the environment's violation. The disjuncts overlap: a
+permitted call in whose entry is undefined (`callInUB`) steps to `wrong`
+and still gives the first disjunct, its permission witness. -/
 theorem callIn_step_cases' {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {args : List AbiVal}
     {ops : List EnvOp} {lo top : Nat} {s' : State}
     (h : Step L E log (.wait stk m) (some (.callIn fa args ops lo top)) s') :
@@ -124,17 +129,21 @@ section
 variable {Inv : Mem → Prop} {specs : Sym → Option CallSpec} {c₀ : State × List Event}
 
 /-- The environment keeps `Inv` along executions from `c₀`: its labelled
-steps from a waiting configuration with `Inv` to a waiting one, and the
-outcomes of a call in's operations that the contract permits. -/
+steps from a waiting configuration with `Inv` to a waiting one, and every
+outcome of a call in's operations once the contract permits the call in
+some outcome. The configuration's log is the trace, so this is meant for
+a start with the empty log. -/
 def EnvKeepsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (c₀ : State × List Event) : Prop :=
   ∀ t stk m, Star (openLTS L E) c₀ t (.wait stk m, t) → Inv m →
     (∀ ev c', (openLTS L E).step (.wait stk m, t) (some ev) c' → ∀ stk' m', c'.1 = .wait stk' m' → Inv m') ∧
     ∀ fa args ops lo top m₁, (∃ m₂, m.EnvOps (E.area t) ops m₂ ∧ ContractOK L E t m₂ stk (.callIn fa args ops lo top)) →
       m.EnvOps (E.area t) ops m₁ → Inv m₁
 
-/-- Every call in that the contract permits at a waiting configuration
-reachable from `c₀` meets the precondition and the admission condition
-of each specification whose symbol it names, and names one. -/
+/-- Every call in that the contract permits, in some outcome of its
+operations, at a waiting configuration reachable from `c₀` meets the
+precondition and the admission condition of each specification whose
+symbol it names, and names one. The configuration's log is the trace, so
+this is meant for a start with the empty log. -/
 def AdmitsFrom (L : Linked) (E : EnvSpec) (specs : Sym → Option CallSpec) (c₀ : State × List Event) : Prop :=
   ∀ t stk m fa args ops lo top, Star (openLTS L E) c₀ t (.wait stk m, t) →
     (∃ m₁, m.EnvOps (E.area t) ops m₁ ∧ ContractOK L E t m₁ stk (.callIn fa args ops lo top)) →
@@ -161,10 +170,13 @@ theorem entry_from (hspecs : ∀ sym spec, specs sym = some spec → CImplements
 
 /-- **`Inv` at every reachable waiting configuration where a callback is
 admissible**, by induction on the trace: at the start; after an
-environment step (`EnvKeepsFrom`); and after a handoff (`Yields`) or a
-return (`retOut`) inside an invocation, whose innermost open entry
-(`open_split`) is admitted at a shorter trace, so its `KeepsInv`
-applies. -/
+environment step (`envStep`, by `EnvKeepsFrom`); after a handoff
+(`Yields`: an external call, or an `asmStep` that hands over memory;
+an asm wait on operands only is not admissible) inside an invocation,
+by the `KeepsInv.yield` of the innermost invocation open just before it
+(`open_split`); and after a return (`retOut`), top level or nested, by
+the `KeepsInv.ret` of the returning invocation. Each such invocation is
+admitted at a shorter trace, so `entry_from` applies to it. -/
 theorem inv_reach (hspecs : ∀ sym spec, specs sym = some spec → CImplementsFrom L E Inv sym spec)
     (hM : ∀ t w stk m, Star (openLTS L E) c₀ t w → w.1 = .wait stk m → MInv m)
     (hK : EnvKeepsFrom L E Inv c₀) (hA : AdmitsFrom L E specs c₀) {m₀ : Mem} (h0 : c₀.1 = .wait [] m₀)

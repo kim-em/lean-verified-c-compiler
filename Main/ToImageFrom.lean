@@ -10,18 +10,24 @@ import VerifiedCC.Proof.CallSpec.InvReach
 
 `compile_toImageFrom : ToImageFromStatement Compile.compileObj`: as
 `compile_toImage` (`Main/ToImage.lean`), for proofs `C.CImplementsFrom`
-relative to an invariant `Inv`. The one difference is where the entries'
-premise "every outcome of the call's operations satisfies `Inv`" comes
-from. For `CImplements` (`Inv = Mem.EnvClosed`) the semantics keeps it
-(`good_star`). Here `inv_reach` (`VerifiedCC/Proof/CallSpec/InvReach.lean`)
-gives `Inv` at every reachable waiting configuration where a callback is
-admissible, from the statement's premises:
+relative to an invariant `Inv`. The statement adds premises: the
+pinned startup memory's `Inv`, `EnvKeeps`, and `EntriesSpecified`, which
+also covers the callbacks that no specification names. The proof's
+difference is where the entries' premise "every outcome of the call's
+operations satisfies `Inv`" comes from. For `CImplements`
+(`Inv = Mem.EnvClosed`) the semantics keeps it (`good_star` for the
+waiting memory, `envClosed_envOps` for the outcomes). Here `inv_reach`
+(`VerifiedCC/Proof/CallSpec/InvReach.lean`) gives `Inv` at every
+reachable waiting configuration where a callback is admissible, from the
+statement's premises:
 
 * at the start, the pinned startup memory's `Inv`;
-* after an environment step, `EnvKeeps`;
-* after a handoff or a return inside an invocation, the `KeepsInv` of
-  its innermost open entry. That entry is specified (`EntriesSpecified`)
-  and admitted at a shorter trace, so `CImplementsFrom` applies to it.
+* after an environment step (`envStep`), `EnvKeeps`;
+* after a handoff (an external call, or an `asmStep` that hands over
+  memory) or a return inside an invocation, the `KeepsInv` of the
+  innermost invocation open just before it. That entry is specified
+  (`EntriesSpecified`) and admitted at a shorter trace, so
+  `CImplementsFrom` applies to it.
 
 `EnvKeeps` then gives every outcome of a permitted call in's operations
 `Inv` (`entry_from`). With that, the entries' facts (`EntryFacts`) and

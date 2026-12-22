@@ -43,7 +43,9 @@ open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedC
 
 /-- The steps labelled with a call in from a waiting state: one the
 contract permits in an outcome of its operations, or one to undefined
-behaviour or to the environment's violation. -/
+behaviour or to the environment's violation. The disjuncts overlap: a
+permitted call in whose entry is undefined (`callInUB`) steps to `wrong`
+and still gives the first disjunct, its permission witness. -/
 theorem callIn_step_cases {S : C.Linked} {E : C.EnvSpec} {log : List C.Event} {stk : List C.Frame} {m : C.Mem}
     {fa : Nat} {args : List C.AbiVal} {ops : List C.EnvOp} {lo top : Nat} {s' : C.State}
     (h : C.Step S E log (.wait stk m) (some (.callIn fa args ops lo top)) s') :
@@ -138,7 +140,9 @@ theorem entry_at (hL : LinkedFrom compileObj units bases foreign envRet L prof)
 step labelled with a call in after `ts` reaches undefined behaviour or
 the environment's violation, or is from a waiting configuration at which
 each specification whose symbol the call names has its `CallInTotal`,
-and, at the empty stack, some specified symbol is named. -/
+and, at the empty stack, some specified symbol is named. The
+configuration's log is `ts` itself, so the facts are meant for a start
+with the empty log, as `ImageStart` has. -/
 def EntryFacts (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (specs : C.Sym → Option C.CallSpec)
     (c₀ : C.State × List C.Event) : Prop :=
   ∀ ts c c' fa args ops lo top, Star (C.openLTS (srcOf .x86_64_linux units) E) c₀ ts c →
@@ -153,7 +157,8 @@ from `c₀` that makes the events `ts ++ [e]` and then `bsr`, where `ts`
 chops `tp` and `e` matches the machine call in. Either the step of `e`
 is the environment's violation (case (A)), or it is a permitted entry
 from a waiting configuration `c` after `ts`, and the behaviour from `c`,
-`e` then `bsr`, permits the machine's from its call in (case (B)). -/
+`e` then `bsr`, permits the machine continuation starting at the matched
+call in (case (B)). -/
 theorem image_callIn {c₀ : C.State × List C.Event} {m₀ : C.Mem} (h0 : c₀.1 = .wait [] m₀)
     (hent : EntryFacts units E specs c₀)
     (hsafe : Safe (C.openLTS (srcOf .x86_64_linux units) E) c₀)
