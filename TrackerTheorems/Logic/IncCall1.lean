@@ -117,19 +117,25 @@ theorem inert_loadQ (hS : S.OK L a m) (hD : D.OK L a m S n sg al c kC kA) {M : M
       cases hu with
       | placed hrm hs hn => exact hn (hex _ (hrv hrm) hs.1)
       | picked hrm hrc hpk hs hn =>
-        obtain ⟨t, p, s, al', hrt, ha, hres⟩ := hrc
+        obtain ⟨t, p, c', al', hrt, ha, -, hsz, hres⟩ := hrc
         cases k with
         | loc p' fp =>
           obtain ⟨fp', he, -⟩ := hk rfl; cases he
           simp only [readTarget, Option.some.injEq, Prod.mk.injEq] at hrt
-          obtain ⟨-, rfl⟩ := hrt
+          obtain ⟨rfl, rfl⟩ := hrt
+          have hacc := hD.acc
+          simp only [Ast.Expr.ty] at ha
+          rw [hacc] at ha
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ha)
           obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
           have hc₀ := hrv hrm
           obtain ⟨blk, ints, hblk, hok, -, -⟩ := cellValAt_some hc₀
-          obtain ⟨x', hx'⟩ := cellValAt_byte hc₀ hblk (i := 0) hok.1
-          simp only [Nat.add_zero] at hx'
           cases hpk with
-          | mk hb₀ _ _ hu => rw [hblk] at hb₀; cases hb₀; rw [hx'] at hu; cases hu
+          | mk hb₀ _ _ hex =>
+            obtain ⟨i, hi, hu⟩ := hex
+            rw [hblk] at hb₀; cases hb₀
+            obtain ⟨x', hx'⟩ := cellValAt_byte hc₀ hblk (i := i) (by simp only [Chunk.size] at hsz; omega)
+            rw [hx'] at hu; cases hu
         | _ => simp [readTarget] at hrt
       | volObj hacc htv hen hva hres hb hvt hs =>
         cases k with

@@ -59,7 +59,7 @@ theorem inert_cond_opT {L : Linked} {a : Act} {k : RExpr} (hk : ∀ st r, k ≠ 
     all_goals first
       | exact ‹¬ ∃ _ _, _› (hred _ (cellsEq_revealMore ‹_›) ‹_›)
       | (cases ‹BFRedex _ _›; done)
-      | simp_all [RedReadsChar, readTarget, accessed, NullptrRedex, vaAccessed]
+      | simp_all [RedReadsPick, readTarget, accessed, NullptrRedex, vaAccessed]
   slice hs := by
     simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
     obtain ⟨hd, -⟩ := hs

@@ -1190,7 +1190,7 @@ theorem CE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m 
     all_goals first
       | exact ‹¬ ∃ _ _, _› (hpr _ (cellsEq_revealMore ‹_›) ‹_›)
       | (cases ‹BFRedex _ _›; done)
-      | simp_all [RedReadsChar, readTarget, accessed, NullptrRedex, vaAccessed, compoundLhs]
+      | simp_all [RedReadsPick, readTarget, accessed, NullptrRedex, vaAccessed, compoundLhs]
 
 theorem CE.inert {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE ⟨L, a⟩ m e r) :
     Inert L a m r := by
