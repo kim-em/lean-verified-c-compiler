@@ -32,7 +32,8 @@ abbrev BlockId := Nat
 what placements, recorded comparisons, the environment and the flat
 memory see. -/
 inductive Loc where
-  /-- Provenance `b`, byte offset `off`, with `off ≤ size b`. -/
+  /-- Provenance `b`, byte offset `off`. Any offset can be represented;
+  which offsets an operation accepts is that operation's premise. -/
   | blk (b : BlockId) (off : Nat)
   /-- Empty provenance, address `a`. The null pointer is `addr 0`. -/
   | addr (a : BitVec 64)
@@ -57,8 +58,9 @@ pointer's bound, designation and identity evidence (section 2.2). -/
 structure PtrSub where
   deriving DecidableEq, Repr, Inhabited
 
-/-- The subobject part of a pointer that may range over its whole block
-and designates nothing. -/
+/-- The subobject part of a pointer that records no subobject narrower
+than its block: its range is the whole block. Whether a use of the
+pointer is allowed is up to that use's own rule. -/
 def PtrSub.whole : PtrSub := ⟨⟩
 
 /-- Pointer values: a location (`Ptr.loc`, see `Loc`) and, for a pointer
