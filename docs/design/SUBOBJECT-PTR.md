@@ -3824,6 +3824,7 @@ pre-read) pass to the PR that lowers each route. The index:
 | the explicit cast-and-add on `__builtin_memcpy`'s result, `(int *)__builtin_memcpy(&s.a[1], &src, sizeof src) + 2` | section 3.7 | an IntakeTests guard for that spelling, beside `memcpy_value_discarded`; the C and constructed-IR verdicts |
 | the cross-unit flexible-member fixtures (section 3's A/B bounds routes in both directions and section 3.8's two-source S4 pair), each with ISO `[]` in one unit | sections 3, 3.8 | `compShallowOk` (`slice.type`), and `memberOk` for the qualified-member variants; the C verdicts and constructed IR |
 | D1, D2, D3, D5 and D7 | section 4.2 | `slice.union-addr`, `slice.union-unseq` |
+| the `objEnv` flexible-tail qualifier fixtures: the element-anchored write `*(unsigned char *)&g.s.data[0] = 0` to byte 9 of a foreign `const char data[1]` (refused, N7, under both startup choices: an array type compatible with `T[1]` has length 1 or is incomplete, 6.7.6.2p6, and an incomplete flexible member's replacement array covers element 0 within the object, 6.7.2.1p18, so every compatible definition has that `const` element), its byte-10 `data[1]` control (3c's), and the `volatile` element-type variants | section 5.2 | the qualified-member check (`memberOk`) |
 
 ## 9. The items this replaces
 
@@ -4481,7 +4482,15 @@ decision 72 (ruling on #1254, option b): a selection's flexible-like
 arrays follow the selecting unit's declaration, so the stop round's
 widening of an `objEnv` block's possibly flexible arrays to the block,
 and of a defined object's arrays to its definition's flexible member,
-is gone. At level 3, a unit declaring `a[1]` that reads `a[1]` is now
+is gone. Section 5.2's per-element witness drop for an `objEnv` block
+(round 51) also narrows: the element-anchored write to byte 9 of a
+foreign `const char data[1]`, which round 50's text kept at 3c's
+result, is refused (N7), since every compatible definition has that
+`const` element (6.7.6.2p6: a compatible array type has length 1 or is
+incomplete; 6.7.2.1p18: the replacement array covers element 0). C17
+makes the write undefined (6.7.3p6), so this is a completeness limit
+of the frontend's refusal, not a loss of definedness; it is indexed
+in section 8.2. At level 3, a unit declaring `a[1]` that reads `a[1]` is now
 refused (N2), and one that forms `a + 3` (N1), as C17 makes them
 undefined (6.5.6p8 at and past the declared member's one-past
 position), where the stop round defined them; the defining unit's own selections keep the
