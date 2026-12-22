@@ -43,7 +43,7 @@ def vState : C.State := .expr vload .discard (.endBlock [] .stop) dblAct [] (mem
 
 /-- The read is a volatile scalar load (`VolOK`). -/
 theorem vload_volOK : Progress.VolOK LD.target (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy :=
-  ⟨rfl, rfl, rfl, id⟩
+  ⟨rfl, ⟨_, rfl, rfl⟩, rfl, id⟩
 
 /-- It has the runtime expression facts (`GR`, through `NodeOK`'s
 volatile disjunct). -/

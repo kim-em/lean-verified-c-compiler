@@ -89,18 +89,19 @@ theorem aggOK_in {T : Target} {cs : Array Composite} {n : ExprNode} {ty : QualTy
 /-- A volatile access of a scalar: the lvalue conversion of a
 volatile-qualified lvalue, or a simple assignment to one, of the
 lvalue's slice type, at a type with an access (`accessOf`) that is not
-complex (`VolRedex`). The node's type and the lvalue's agree as slice
-types (`Slice.QualType.sliceV?`), not as `CType`s: that is what `Typed`
-asks at `vol := true` (`Typed.node'`'s `.conv .lvalue` and `.assign`
-arms compare `sliceV? ty` with `tyOf e`), and a pointer's pointee may
-keep a typedef spelling in one and not the other. The rules read and
-write at the lvalue's type only (`VolStep`). -/
+complex (`VolRedex`). The node's type and the lvalue's have one slice
+type (`Slice.QualType.sliceV?`), and are not compared as `CType`s: at
+`vol := true`, `Typed.node'`'s `.conv .lvalue` and `.assign` arms ask
+the lvalue for a slice type (`isScalar`) and compare `sliceV? ty` with
+`tyOf e` (`tyOf l`), and a pointer's pointee may keep a typedef
+spelling in one and not the other. The rules read and write at the
+lvalue's type only (`VolStep`). -/
 def VolOK (T : Target) : ExprNode → QualType → Prop
   | .conv .lvalue e _ _ _, ty =>
-      e.ty.quals.volatile = true ∧ Slice.QualType.sliceV? ty = Slice.QualType.sliceV? e.ty ∧
+      e.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? e.ty = some τ) ∧
         (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
   | .assign l _, ty =>
-      l.ty.quals.volatile = true ∧ Slice.QualType.sliceV? ty = Slice.QualType.sliceV? l.ty ∧
+      l.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? l.ty = some τ) ∧
         (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
   | _, _ => False
 
