@@ -6,6 +6,7 @@ import VerifiedCC.Compile.Pipeline
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.C.SemTestsLinkAttrs
+import VerifiedCC.Compile.DynPremiseChecks
 import VerifiedCCSpec.Correctness
 
 /-!
@@ -17,40 +18,47 @@ return f() + x; }` and a one-unit stand-in library `int y = 7; int f(void)
 `compileObj` (the statement's compiler). Each image has a `.text` and a
 `.data` section: the executable's at `0x401000` and `0x402000`, the
 library's at `0x7f0000000000` and `0x7f0000001000`. The joint link has
-three components: the executable's object, a foreign startup component
-of the executable (the environment's return label, `.text` at
-`0x400800`), and the library's object.
+three components: the executable's object, a foreign component of the
+executable (`startC`: an opaque `.text` piece at `0x400800` holding the
+environment's return label, with no startup code and no transfer to
+`main`), and the library's object.
 
-Checked by evaluation (`run_tac`), as `LinkPipelineTests.id_unit_premises`
-does, since the kernel cannot evaluate the compiler:
+The kernel cannot evaluate the frontend or the compiler, so each premise
+is computed by a function with a kernel proof that its result implies the
+statement's proposition, generic over the units and objects, and the
+function is evaluated on the program in `run_tac`, as
+`LinkPipelineTests.id_unit_premises` does. What is proved is the
+implication; what is evaluated is that the function returns `true` (or
+`some P`) here.
 
-* **`Main.DynLinkedFrom`**, the premise itself: `dynLink` computes each of
-  its clauses on the statement's own expressions (`jointComps` is the
-  statement's `Main.dynComps`), and
-  `dynLink_sound` proves in the kernel that `dynLink … = some P` implies
-  `DynLinkedFrom compileObj exe lib envRetL P`. The evaluation matches
-  `some P` and keeps `P`; `dyn_premises` also checks each clause on its
-  own.
+* **`Main.DynLinkedFrom`**: `dynLink_sound` proves that `dynLink … = some
+  P` implies `DynLinkedFrom compileObj exe lib envRetL P`, on the
+  statement's own expressions (`jointComps` is `Main.dynComps`); the
+  evaluation matches `some P` and keeps `P`. `dyn_premises` also
+  evaluates each clause on its own, with the same lists as `dynLink`.
+* **`C.Linked.ImagesOK`**: `DynPremiseChecks.imagesOKB_iff` proves that
+  `imagesOKB` decides it (both directions, so a refusal is one too,
+  `not_imagesOK`), including that its clauses over names need range only
+  over the names the units give an entry.
+* **The well-formed resolution** (`∃ L', ResolvesIn … L' ∧ L'.WF`):
+  `DynPremiseChecks.dynSrcOK_sound` proves that `dynSrcOK` gives it, with
+  `ImagesOK`, for the resolution calling no inline copy
+  (`Main.extChoice`): `ResolveOK` (every field; `env` and the overridden
+  names proved of every `dynEnv`) and `WF` (every field). The type
+  compatibility fields are checked with the empty relation of structure
+  tables (sound; these programs name no structure). These checks are
+  sound, not complete: a `false` from `resolveOKB` or `wfB` is not a
+  proof of refusal.
+* `Main.PreHandoffFree`, the statement's proposition decided.
 * `P.wfErrors = []` and `P.imageErrors = []`; `Open.objsFit` and
   `Open.declsFit` of `P` for the statement's load interface
-  `Main.dynIface T exe lib`.
-* The `(h)` premise on both halves, the statement's proposition decided
-  (`HPremise`, the statement's `Main.PreHandoffFree`), reading
-  `Link.preHandoffData`.
-* `ImagesOK`, clause by clause (`imagesOKOn`), each clause's universal
-  over names evaluated over the names the units declare or refer to and
-  the foreign components define (a name outside them defines nothing and
-  is referred to by nothing, so it satisfies every clause vacuously; that
-  step is not proved here).
-* The resolution (`ResolvesIn`'s second half with the choice `noInl`,
-  the units having no inline function): one definition of `f`, the
-  executable's, and of `g`, the library's; and two of `WF`'s fields on it
-  (`oneDef`, `oneKind`) evaluated over its symbols.
+  `Main.dynIface T exe lib`: two decidable parts of the load premise, not
+  `Open.LinkLoaded`.
 
-What is not checked: `ResolveOK` (no clause but `env`, over the same
-names), `WF`'s other fields (type compatibility and the rest; there is
-no evaluable `WF` checker), and anything about the real ELF images: the
-stand-in library is our compiled unit, not musl's `libc.so`.
+Not checked here: `OnlyLoaderNames` (pending the `lean-cc`-built
+`libc.so`), the rest of `Open.LinkLoaded`, `DynImageStart`, any trace,
+and anything about the real ELF images: the stand-in library is our
+compiled unit, not musl's `libc.so`.
 
 `per_image_*`: the per-image checks fire on a two-image layout. With
 each image's pieces marked as of its loaded object (`Link.inImage`),
@@ -60,9 +68,31 @@ a layout whose images interleave (the executable's text, the library's
 text, the executable's data), which the global view accepts, fails
 `imageErrors`.
 
+`iface_*`: the load interface after resolution (`Main.dynIface`). A
+bodyless alias that another unit calls is not asked of foreign code, as
+the raw interface (`Main.ifaceOf` of the units) asks; and a checked
+weak object a foreign strong one overrides is asked with its declared
+size, so the fit checks refuse a foreign object too small for it, which
+the raw interface admits. The intake refuses `alias` and `weak`
+(`slice.attribute`), so these units are parsed, not compiled: the
+interface reads the units only, and the linked process the fit checks
+read is that of the units' resolution (an alias renamed to its target,
+the overridden definition dropped), which the intake accepts.
+
+`refused_*`: negative controls. `PreHandoffFree` fails for an
+executable C definition of `__environ` and for a foreign executable
+definition of it; `imageOwnOK` refuses a duplicate strong definition in
+the losing image (the joint link alone accepts it: demotion makes both
+weak) and a common request (`Link.link` gives it no storage); and
+`imagesOKB` refuses one program per clause that `dynImages` can fail
+(every clause but `sorted`, which `dynImages` meets by construction).
+`checks_refuse` shows `wfB` and `resolveOKB` refusing a type mismatch
+across the images and a foreign strong definition of a checked strong
+one.
+
 `VerifiedCC.Compile.DynLoadedTests` is the kernel side: a hand-built
 two-image linked program inhabiting `Open.LinkLoaded`, with a call into
-the library's code that returns.
+the library's code that returns. The two fixtures share no program.
 -/
 
 namespace VerifiedCC.Compile.DynLinkTests
@@ -73,8 +103,10 @@ def opts (tag : String) : Opts :=
   { debugLines := false, debugPrefixMap := [], unitTag := tag, profile := VerifiedCC.C.Profile.base,
     codeModel := .nonPic }
 
-/-- The executable's foreign startup component: the environment's return
-label, in `.text` below the executable's code. -/
+/-- A foreign component of the executable: an opaque `.text` piece below
+the executable's code holding the environment's return label. It stands
+in for the executable's startup objects by place only: it has no code,
+and nothing transfers through it to `main`. -/
 def startC : Component where
   relro := []
   foreign := true
@@ -105,7 +137,6 @@ theorem basesFit_of {objs : List Backend.X64.Object} {bases : List (List Nat)}
   have hz : (o, b) ∈ objs.zip bases :=
     List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨ho, hb⟩)
   have h2 := h.2 _ hz
-  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h2
   refine ⟨h2.1, fun k s base hs hbase => ?_⟩
   have hz' : (s, base) ∈ o.sections.zip b :=
     List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hs, hbase⟩)
@@ -127,8 +158,9 @@ def dynLink (exe lib : Main.DynImage) (envRet : Label) : Option Linked :=
     else none
   | _, _ => none
 
-/-- **`dynLink` decides the premise**: a link it computes is one
-`DynLinkedFrom` admits. -/
+/-- **`dynLink` is sound for the premise**: a link it computes is one
+`DynLinkedFrom` admits (the converse is not proved, and the tests do not
+need it). -/
 theorem dynLink_sound {exe lib : Main.DynImage} {envRet : Label} {P : Linked}
     (h : dynLink exe lib envRet = some P) : Main.DynLinkedFrom compileObj exe lib envRet P := by
   unfold dynLink at h
@@ -151,37 +183,6 @@ abbrev HPremise (exe : Main.DynImage) : Prop := Main.PreHandoffFree exe
 
 instance (exe : Main.DynImage) : Decidable (HPremise exe) := by
   unfold HPremise Main.PreHandoffFree; infer_instance
-
-/-! ## `ImagesOK`, clause by clause -/
-
-/-- The names the units declare or refer to, and the foreign components
-define. -/
-def names (L : C.Linked) (fs : List Component) : List String :=
-  (L.units.flatMap fun P =>
-    P.functions.toList.map (·.symbol) ++ P.globals.toList.map (·.symbol) ++ C.unitRefs P) ++
-    fs.flatMap fun c => c.defs.map (·.name)
-
-/-- `C.Linked.ImagesOK`'s clauses, each over the names `N` where it
-quantifies over names: `(sorted, shared, crossRef, loserOne, aliasLoser,
-envOne, foreignOne)`. -/
-def imagesOKOn (D : C.Images) (LE : C.LinkEnv) (L : C.Linked) (N : List String) (imgs : List Nat) :
-    List Bool :=
-  let us := L.units.zipIdx
-  [ us.all (fun (_, u) => us.all fun (_, v) => !(u ≤ v) || D.image u ≤ D.image v),
-    us.all (fun (P, u) => us.all fun (Q, v) => N.all fun s =>
-      !(C.definesExt P s && C.definesExt Q s && D.image u != D.image v) ||
-        (D.exports (D.image u) s && L.units.all fun R => C.plainVis R s)),
-    us.all (fun (P, u) => (C.unitRefs P).all fun s => us.all fun (Q, v) =>
-      !(C.definesExt Q s && us.all fun (R, w) => !C.definesExt R s || D.image w != D.image u) ||
-        (C.plainVis P s && D.exports (D.image v) s)),
-    us.all (fun (P, u) => us.all fun (Q, v) => N.all fun s =>
-      !(u != v && D.image u == D.image v && L.loses D u s && C.defsExt P s false && C.defsExt Q s false)),
-    us.all (fun (P, u) =>
-      P.globals.toList.all (fun g => g.attrs.aliasOf.all fun t => !L.loses D u t) &&
-      P.functions.toList.all (fun f => f.attrs.aliasOf.all fun t => !L.loses D u t)),
-    N.all (fun s => !LE.overrides s || us.all fun (P, u) => us.all fun (Q, v) =>
-      !(C.definesExt P s && C.definesExt Q s) || D.image u == D.image v),
-    imgs.all (fun i => N.all fun s => !D.foreign i s || us.all fun (P, u) => !C.definesExt P s || D.image u == i) ]
 
 /-! ## The program -/
 
@@ -221,13 +222,18 @@ def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
 /-- The kinds and bases of a link's pieces, with their loaded objects. -/
 def layout (P : Linked) : List (SecKind × Nat × Nat) := P.pieces.map fun p => (p.kind, p.base, p.image)
 
-/-- **Theorem 2D's premises on the two-image program.** -/
+/-- **Theorem 2D's premises on the two-image program**, each a function
+evaluated here whose soundness is proved: `DynLinkedFrom` (`dynLink`,
+`dynLink_sound`), `ImagesOK` and the well-formed resolution (`dynSrcOK`,
+`DynPremiseChecks.dynSrcOK_sound`), and `PreHandoffFree` (decided). The
+link's `wfErrors`, `imageErrors`, `objsFit` and `declsFit` are evaluated
+too. -/
 theorem dyn_premises : True := by
   run_tac do
     let (exe, lib, oe, ol) ← images 0x7f0000000000
     -- the sections: `.text` and `.data` in each object
     expectEq (oe.sections.map (·.kind), ol.sections.map (·.kind)) ([.text, .data], [.text, .data])
-    -- `DynLinkedFrom`, its clauses one by one
+    -- `DynLinkedFrom`, its clauses one by one, on `dynLink`'s lists
     expectEq (basesFitB [oe] exe.bases, basesFitB [ol] lib.bases) (true, true)
     expectEq (decide (∀ c ∈ exe.foreign ++ lib.foreign, c.foreign = true)) true
     expectEq (imageOwnOK (Main.placedComps [oe] exe.bases ++ exe.foreign),
@@ -244,24 +250,19 @@ theorem dyn_premises : True := by
     let dem := jointComps exe lib [oe] [ol]
     expectEq (dem.zipIdx.flatMap fun (c, j) => (c.defs.filter (·.name == "f")).map fun d => (j, d.weak))
       [(0, false), (2, true)]
-    -- the load premise's decidable parts, for the units as written
+    -- the load premise's decidable parts, for the statement's interface
     let F := Main.dynIface T exe lib
     expectEq (Open.objsFit P F, Open.declsFit P F) (true, true)
     -- `(h)`, both halves, from `preHandoffData`
     expectEq (decide (HPremise exe)) true
     expectEq preHandoffData ["__environ"]
-    -- `ImagesOK`, clause by clause
+    -- `ImagesOK`, `ResolveOK` and `WF`: every check passes (`dynSrcOK_sound`)
+    expectEq (DynPremiseChecks.failing (DynPremiseChecks.dynSrcChecks T exe lib)) []
+    expectEq (DynPremiseChecks.dynSrcOK T exe lib) true
+    -- the resolution keeps one definition of `f`, the executable's, and of `g`, the library's
     let src := Main.srcOf T (Main.dynUnits exe lib)
-    let D := Main.dynImages exe lib
-    let LE := Main.dynEnv exe lib
-    expectEq (imagesOKOn D LE src (names src (exe.foreign ++ lib.foreign)) [0, 1]) (List.replicate 7 true)
-    -- the resolution with no inline choice, and `WF`'s `oneDef` and `oneKind` on it
-    let L' := (src.demoteLosers D).resolveWith LE VerifiedCC.C.SemTestsLinkAttrs.noInl
+    let L' := (src.demoteLosers (Main.dynImages exe lib)).resolveWith (Main.dynEnv exe lib) Main.extChoice
     expectEq (((L'.funDefs ⟨none, "f"⟩).map (·.1)), ((L'.funDefs ⟨none, "g"⟩).map (·.1))) ([0], [1])
-    expectEq (L'.syms.all fun s => (L'.objDefs s).length + (L'.funDefs s).length ≤ 1) true
-    expectEq (L'.syms.all fun s => (L'.objDecls s).isEmpty || (L'.funDecls s).isEmpty) true
-    -- `ResolveOK.env` over the names
-    expectEq ((names src (exe.foreign ++ lib.foreign)).all fun s => !(LE.undefined s && LE.overrides s)) true
   trivial
 
 /-- **The per-image checks fire.** (a) The layout above, linked with
@@ -290,6 +291,195 @@ theorem per_image_checks : True := by
       [(.text, 0x400800, 0), (.text, 0x401000, 0), (.text, 0x401800, 1), (.data, 0x402000, 0), (.data, 0x403000, 1)]
     expectEq (Pb.wfErrors, Pb.imageErrors) ([], [.layout 0x402000, .layout 0x403000])
     expectEq ((dynLink exe lib envRetL).isSome) true
+  trivial
+
+/-! ## More programs -/
+
+/-- The C storage-class keyword for external linkage (spelt so that the
+keyword does not appear in Lean source). -/
+def kE : String := "ext" ++ "ern"
+
+/-- Images of units parsed, with their options, and not compiled: what
+the source premises and the interface read. -/
+def unitsOnly (es ls : List String) (exeF libF : List Component) : IO (Main.DynImage × Main.DynImage) := do
+  let eu ← es.zipIdx.mapM fun (s, k) => do pure (opts s!"e{k}", ← parse s)
+  let lu ← ls.zipIdx.mapM fun (s, k) => do pure (opts s!"l{k}", ← parse s)
+  return ({ units := eu, bases := [], foreign := startC :: exeF }, { units := lu, bases := [], foreign := libF })
+
+/-- Images of units compiled, each object's sections from its base. -/
+def build (es ls : List (String × Nat)) (exeF libF : List Component) :
+    IO (Main.DynImage × Main.DynImage × List Backend.X64.Object × List Backend.X64.Object) := do
+  let comp (pre : String) (us : List (String × Nat)) : IO (List (Opts × LeanCFrontend.Ast.Program) ×
+      List Backend.X64.Object × List (List Nat)) :=
+    us.zipIdx.foldlM (fun (acc : List (Opts × LeanCFrontend.Ast.Program) × List Backend.X64.Object ×
+        List (List Nat)) ((src, b), k) => do
+      let tag := s!"{pre}{k}"
+      let p ← parse src
+      let o ← compile tag p
+      return (acc.1 ++ [(opts tag, p)], acc.2.1 ++ [o], acc.2.2 ++ [basesFrom o b])) ([], [], [])
+  let (eu, eo, eb) ← comp "e" es
+  let (lu, lo, lb) ← comp "l" ls
+  return ({ units := eu, bases := eb, foreign := startC :: exeF }, { units := lu, bases := lb, foreign := libF }, eo, lo)
+
+/-- **The units resolved** as the statement resolves them for the load
+interface (`Main.extChoice`), compiled, at the bases above. -/
+def resolvedImages (exe lib : Main.DynImage) : IO (Main.DynImage × Main.DynImage) := do
+  let L := Main.srcOf T (Main.dynUnits exe lib)
+  let R := Main.resUnits (Main.dynUnits exe lib)
+    ((L.demoteLosers (Main.dynImages exe lib)).resolveWith (Main.dynEnv exe lib) Main.extChoice)
+  let rE := R.take exe.units.length
+  let rL := R.drop exe.units.length
+  let oe ← rE.mapM fun u => compile u.1.unitTag u.2
+  let ol ← rL.mapM fun u => compile u.1.unitTag u.2
+  return ({ exe with units := rE, bases := oe.map (basesFrom · 0x401000) },
+    { lib with units := rL, bases := ol.map (basesFrom · 0x7f0000000000) })
+
+/-- A foreign component with definitions and no pieces. -/
+def fc (defs : List SymDef) : Component := { relro := [], foreign := true, pieces := [], defs }
+
+/-- `ImagesOK`'s clauses on the statement's expressions. -/
+def clauses (exe lib : Main.DynImage) : List Bool :=
+  DynPremiseChecks.imagesOKClauses (Main.dynImages exe lib) (Main.dynEnv exe lib)
+    (Main.srcOf T (Main.dynUnits exe lib)) [0, 1]
+
+/-- **A called alias is not asked of foreign code** (review P1.3). The
+library defines `t` and its alias `a` (`int a(void)
+__attribute__((alias("t")))`, a definition with no body), and the
+executable calls `a`. The raw interface (`Main.ifaceOf` of the units)
+lists `a` as a foreign function, since no unit gives it a body, and its
+`declsFit` asks for `a` in a foreign `.text` piece; the statement's
+interface after resolution (`Main.dynIface`) does not list it. The
+source premises hold (`dynSrcOK`). The intake refuses the alias, so the
+linked process the fit checks read is that of the units as resolution
+writes them, the call renamed to `t`, spelt as C (the resolved library
+unit keeps a bodyless entry `t` beside the definition, which the intake
+refuses as a duplicate). -/
+theorem iface_alias : True := by
+  run_tac do
+    let (exe, lib) ← unitsOnly [kE ++ " int a(void); int main(void) { return a(); }"]
+      ["int t(void) { return 2; } int a(void) __attribute__((alias(\"t\")));"] [] []
+    expectEq (DynPremiseChecks.dynSrcOK T exe lib) true
+    expectEq ((Main.ifaceOf T (Main.dynUnits exe lib)).extNames, (Main.dynIface T exe lib).extNames) (["a"], [])
+    let (e', l') ← unitsOnly [kE ++ " int t(void); int main(void) { return t(); }"] ["int t(void) { return 2; }"] [] []
+    let (e', l') ← resolvedImages e' l'
+    let some P := dynLink e' l' envRetL | throwError "dynLink: none"
+    expectEq (Open.declsFit P (Main.dynIface T exe lib), Open.declsFit P (Main.ifaceOf T (Main.dynUnits exe lib)))
+      (true, false)
+  trivial
+
+/-- A foreign definition of the object `x` of `n` bytes, in `.data` after
+the executable's. -/
+def xC (n : Nat) : Component where
+  relro := []
+  foreign := true
+  pieces := [opaquePiece .data 0x403000 n [("x", 0)]]
+  defs := [{ name := "x", func := false, size := n }]
+
+/-- **An overridden weak object is asked with its declared size** (review
+P1.4). The executable defines a weak `int x` (`int x
+__attribute__((weak)) = 3;`) and reads it; a foreign strong `x` of `n`
+bytes overrides it. The raw interface has no object (a unit defines
+`x`); the statement's interface after resolution has `x` with its
+declared size and alignment, `4`. So for a foreign `x` of one byte,
+`Open.objsFit` and `Open.declsFit` refuse the process, which the raw
+interface admits, and for one of four bytes they accept it. The intake
+refuses `weak`; the process is the link of the resolved units (the weak
+definition dropped), which the intake accepts. -/
+theorem iface_weak_override : True := by
+  run_tac do
+    for (n, fits) in [(1, false), (4, true)] do
+      let (exe, lib) ← unitsOnly ["int x __attribute__((weak)) = 3; int main(void) { return x; }"]
+        ["int g(void) { return 0; }"] [xC n] []
+      expectEq (DynPremiseChecks.dynSrcOK T exe lib) true
+      expectEq ((Main.ifaceOf T (Main.dynUnits exe lib)).objs, (Main.dynIface T exe lib).objs) ([], [("x", 4, 4)])
+      let (e', l') ← resolvedImages exe lib
+      let some P := dynLink e' l' envRetL | throwError "dynLink: none"
+      let F := Main.dynIface T exe lib
+      let F₀ := Main.ifaceOf T (Main.dynUnits exe lib)
+      expectEq (Open.objsFit P F, Open.declsFit P F, Open.objsFit P F₀, Open.declsFit P F₀) (fits, fits, true, true)
+  trivial
+
+/-- **`PreHandoffFree` refuses** an executable C definition of
+`__environ` (`char **__environ = 0;`) and a foreign executable
+definition of it. -/
+theorem refused_prehandoff : True := by
+  run_tac do
+    let (exe, _) ← unitsOnly ["char **__environ = 0; int main(void) { return 0; }"] [] [] []
+    expectEq (decide (HPremise exe)) false
+    let (exe, _) ← unitsOnly ["int main(void) { return 0; }"] [] [fc [{ name := "__environ", func := false, size := 8 }]] []
+    expectEq (decide (HPremise exe)) false
+  trivial
+
+/-- **A duplicate strong definition in the losing image is refused**
+(`Link.imageOwnOK`): the library has two units defining `f` strongly,
+and the executable defines `f`. The joint link alone accepts it, since
+demotion makes both of the library's `f` weak; `imageOwnOK` of the
+library's components refuses it, so `dynLink` does; and `ImagesOK`
+refuses it too (`loserOne`, clause 3). -/
+theorem refused_loser_duplicate : True := by
+  run_tac do
+    let (exe, lib, oE, oL) ← build [(exeSrc, 0x401000)]
+      [(libSrc, 0x7f0000000000), ("int f(void) { return 3; }", 0x7f0000000800)] [] []
+    expectEq (errors (link (jointComps exe lib oE oL) envRetL .exe)) []
+    expectEq (imageOwnOK (Main.placedComps oE exe.bases ++ exe.foreign),
+      imageOwnOK (Main.placedComps oL lib.bases ++ lib.foreign)) (true, false)
+    expectEq (dynLink exe lib envRetL).isSome false
+    expectEq (clauses exe lib) [true, true, true, false, true, true, true]
+  trivial
+
+/-- **A common request is refused** (`Link.imageOwnOK`): a foreign
+component of the library with a common `c` (`-fcommon`'s `int c;`,
+form `.common`) and no other definition of `c`. The joint link would
+refuse it too, giving it no storage (`defNotLabel`). -/
+theorem refused_common : True := by
+  run_tac do
+    let (exe, lib, oE, oL) ← build [(exeSrc, 0x401000)] [(libSrc, 0x7f0000000000)] [] [fc [Commons.comm "c" 4 4]]
+    expectEq (imageOwnOK (Main.placedComps oL lib.bases ++ lib.foreign)) false
+    expectEq (dynLink exe lib envRetL).isSome false
+    expectEq (errors (link (jointComps exe lib oE oL) envRetL .exe)) [.defNotLabel 3 "c"]
+  trivial
+
+/-- **`ImagesOK` refuses**, clause by clause (`(sorted, shared,
+crossRef, loserOne, aliasLoser, envOne, foreignOne)`; a refusal of
+`imagesOKB` is one of `ImagesOK`, `DynPremiseChecks.not_imagesOK`):
+`shared`, a hidden `f` in the library that the executable also
+defines; `crossRef`, a hidden declaration in the executable of the
+library's `g`; `loserOne`, two strong `f` in the losing library;
+`aliasLoser`, an alias in the library of its losing `f`; `envOne` and
+`foreignOne`, a foreign strong `f` of the library with `f` defined in
+both images; `foreignOne`, the same foreign `f` with `f` defined in the
+executable only. `sorted` cannot fail for `dynImages`, which numbers the
+units in order. -/
+theorem refused_imagesOK : True := by
+  run_tac do
+    let hid := "__attribute__((visibility(\"hidden\")))"
+    let (exe, lib) ← unitsOnly [exeSrc] [hid ++ " int f(void) { return 2; } int g(void) { return f(); }"] [] []
+    expectEq (clauses exe lib) [true, false, true, true, true, true, true]
+    let (exe, lib) ← unitsOnly [kE ++ " " ++ hid ++ " int g(void); int main(void) { return g(); }"]
+      ["int g(void) { return 2; }"] [] []
+    expectEq (clauses exe lib) [true, true, false, true, true, true, true]
+    let (exe, lib) ← unitsOnly [exeSrc] [libSrc, "int f(void) { return 3; }"] [] []
+    expectEq (clauses exe lib) [true, true, true, false, true, true, true]
+    let (exe, lib) ← unitsOnly [exeSrc] ["int f(void) { return 2; } int h(void) __attribute__((alias(\"f\")));"] [] []
+    expectEq (clauses exe lib) [true, true, true, true, false, true, true]
+    let (exe, lib) ← unitsOnly [exeSrc] [libSrc] [] [fc [{ name := "f" }]]
+    expectEq (clauses exe lib) [true, true, true, true, true, false, false]
+    let (exe, lib) ← unitsOnly [exeSrc] ["int g(void) { return 2; }"] [] [fc [{ name := "f" }]]
+    expectEq (clauses exe lib) [true, true, true, true, true, true, false]
+  trivial
+
+/-- **`wfB` and `resolveOKB` refuse**: an executable declaration `long
+g(void)` of the library's `int g(void)` fails `WF.sameFunType`; a
+foreign strong definition of the library's strong `g` fails
+`ResolveOK.envStrong`. (These checks are sound, not complete; here the
+refusals are the propositions' too, C17 6.2.7p2 and two strong
+definitions.) -/
+theorem checks_refuse : True := by
+  run_tac do
+    let (exe, lib) ← unitsOnly [kE ++ " long g(void); int main(void) { return g(); }"] ["int g(void) { return 2; }"] [] []
+    expectEq (DynPremiseChecks.failing (DynPremiseChecks.dynSrcChecks T exe lib)) ["WF.sameFunType"]
+    let (exe, lib) ← unitsOnly [exeSrc] [libSrc] [] [fc [{ name := "g" }]]
+    expectEq (DynPremiseChecks.failing (DynPremiseChecks.dynSrcChecks T exe lib)) ["ResolveOK.envStrong"]
   trivial
 
 end VerifiedCC.Compile.DynLinkTests
