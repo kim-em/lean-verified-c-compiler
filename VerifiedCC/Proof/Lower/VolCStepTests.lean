@@ -11,13 +11,13 @@ import VerifiedCC.Proof.Lower.ExprStepOf
 
 The load simulation part of the cstep test (docs/design/VOLATILE.md,
 c-2a-iii-2c). The state evaluates the volatile read `*p` of
-`int f(void) { *(volatile int *)20; }` (`pUnit`), its designator
+`volatile int v; int f(void) { v; }` (`pUnit`), its designator
 evaluated to the `volatile int` object of `C.SemTestsVolatile`, revealed
 at 16, discarded, over the
 memory where the object holds 7 (`mem 8 seven vI2`):
 
 - the unit is typed at `vol := true` and not at `vol := false`
-  (`pUnit_checkAt`): `*(volatile int *)20` is a volatile lvalue;
+  (`pUnit_checkAt`): the global `v` is a volatile lvalue;
 - the state has the progress invariant at `vol := true` (`pState_sInv`)
   and the typing invariant there (`pState_tInv`), both proved;
 - its step is the volatile read of 7 (`Step.vol`, `pState_step_vol`),
@@ -29,9 +29,11 @@ memory where the object holds 7 (`mem 8 seven vI2`):
   (`rstar_vol`, `exprCode_step`'s volatile arm) makes that step with that
   event (`pState_rstar_vol`).
 
-The pipeline's lowering refuses the unit until c-2c sets `vol := true`
-in `Typed.check`; the flip's test of the whole simulation starts from
-these states.
+The pipeline refuses the unit until c-2c sets `vol := true` in
+`Typed.check` and admits volatile globals; the flip's test of the whole
+simulation starts from these states. Neither invariant here relates the
+designator's block 0 to the linked object of `v`; the lowering's
+invariant (`InvAt`, its globals' facts) does, and that test proves it.
 
 Owner: the volatile lane (c-2a-iii-2c).
 -/
@@ -42,26 +44,33 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower 
 open VerifiedCC.C.SemTestsVolatile VerifiedCC.IR.Lc.LowerTests VerifiedCC.IR.Lc.LowerTestsVolatile.E2E
 open VerifiedCC.Proof.Lower.SInvAtTests VerifiedCC.Proof.Lower.VolProgressTests
 
-/-- `(volatile int *)20`, the address of the object. -/
-def vPtr : Ast.Expr :=
-  .mk (.conv .intToPointer (.mk (.intConst 20) C.SemTestsVolatile.intTy .rvalue pos0) false false []) (volPtrTy .int)
-    .rvalue pos0
+/-- `volatile int v;`, a tentative definition. -/
+def vG : GlobalVar where
+  name := "v"
+  symbol := "v"
+  type := vintTy
+  linkage := Linkage.external
+  status := DefStatus.tentative
+  threadLocal := false
+  align := 4
+  loc := pos0
 
-/-- `*(volatile int *)20`, a volatile lvalue. -/
-def vDeref : Ast.Expr := .mk (.deref vPtr false) (volTy .int) .lvalue pos0
+/-- The volatile lvalue `v` (`C.SemTestsVolatile.lv`). -/
+abbrev vDeref : Ast.Expr := lv vintTy
 
-/-- `*(volatile int *)20`, read: the lvalue conversion of `vDeref`. -/
+/-- `v`, read: the lvalue conversion of the volatile lvalue `v`. -/
 def readVP : Ast.Expr := .mk (.conv .lvalue vDeref false false []) C.SemTestsVolatile.intTy .rvalue pos0
 
 def pBody : FunctionBody := jumpBody (.block #[] #[.expr readVP])
 
-/-- `int f(void) { *(volatile int *)20; }`. -/
+/-- `int f(void) { v; }`. -/
 def pFn : FunctionDecl := { constFn with body := some pBody }
 
-def pUnit : Ast.Program := { (default : Ast.Program) with functions := #[pFn] }
+/-- `volatile int v; int f(void) { v; }`. -/
+def pUnit : Ast.Program := { (default : Ast.Program) with globals := #[vG], functions := #[pFn] }
 
 /-- **The unit is typed at `vol := true`**, and not at `vol := false`:
-`*(volatile int *)20` is a volatile lvalue. -/
+the global `v` is a volatile lvalue. -/
 theorem pUnit_checkAt : (Typed.checkAt true pUnit false true, Typed.checkAt true pUnit) = (true, false) := by
   decide +kernel
 
@@ -114,7 +123,7 @@ theorem pState_tInv : TInvAt [pUnit] true true pState :=
 /-- Its volatile step: the read of 7, with the event of address 20. -/
 theorem pLoad_volStep :
     C.VolStep LP pLoad (mem 8 seven vI2) (.vol false 20 (.mk 32 7))
-      (.val (.int 7) [⟨false, 0, 4, 4, false, false, true, .plain⟩]) (mem 8 seven vI2) := by
+      (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 seven vI2) := by
   unfold pLoad
   exact C.VolStep.load (L := LP) (e := vDeref) (fp := []) (m := mem 8 seven vI2) (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
     (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (by simp [C.WriteClash]) (reveal16 (off := 4))
@@ -122,7 +131,7 @@ theorem pLoad_volStep :
 
 /-- The state after the read: the value 7, with the read's touch. -/
 def pNext : C.State :=
-  .expr (.val (.int 7) [⟨false, 0, 4, 4, false, false, true, .plain⟩]) .discard (.endBlock [] .stop) pAct []
+  .expr (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) .discard (.endBlock [] .stop) pAct []
     (mem 8 seven vI2)
 
 /-- **Its step is `Step.vol`**: the read of 7, with its event. -/
