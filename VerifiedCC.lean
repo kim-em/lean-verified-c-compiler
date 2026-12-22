@@ -243,6 +243,8 @@ import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Total
 import VerifiedCC.Proof.Lower.GotoPaths
 import VerifiedCC.Proof.Lower.GotoLabels
+import VerifiedCC.Proof.Lower.CommonsLower
+import VerifiedCC.Proof.Lower.CommonsLowerTests
 import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat

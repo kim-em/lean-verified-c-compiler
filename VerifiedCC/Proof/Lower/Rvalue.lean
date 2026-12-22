@@ -687,7 +687,7 @@ theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l fl)
         obtain ⟨n, hn, -, -⟩ := copyOk_size hok
         rw [rvalueNode_assignAgg hk (by rw [hc.P]; exact hok) (aggAssignShape_nonvol hsh).1 (aggAssignShape_nonvol hsh).2]
         refine Succ.bind (ihl hl) fun _ _ => Succ.bind (ihe e cf fe rp rty c lc rfl he) fun _ _ => ?_
-        rw [hk, C.objSize, hc.P, hn]
+        rw [hk, C.objSize, hc.P, Program.view_composites, hn]
         exact Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_none (slice_comp hty))
       · cases h
     · cases h
@@ -822,7 +822,7 @@ theorem lvalue_var_global (hc : Compat X Y) {g t c l} (h : Typed.lvalue Y (.mk (
 theorem lvalue_str (hc : Compat X Y) {s t c l} (h : Typed.lvalue Y (.mk (.stringLit s) t c l) fl = true) :
     Succ (lvalue X (.mk (.stringLit s) t c l) fl) (fun _ => True) := by
   simp only [Typed.lvalue] at h
-  rw [lvalue, lvalueNode, hc.P, if_pos h]
+  rw [lvalue, lvalueNode, hc.P, Program.view_linkage, Program.view_strings, if_pos h]
   exact Succ.pure trivial
 
 theorem lvalue_deref {sb : Bool} {e t c l} (ih : IH X Y e fl) (h : Typed.lvalue Y (.mk (.deref e sb) t c l) fl = true) :
@@ -838,7 +838,7 @@ theorem lvalue_member (hc : Compat X Y) {e c i t cat l} (ih : IHL X Y e fl)
   simp only [Typed.lvalue, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨he, -⟩, hm⟩ := h
   unfold Typed.memberOk at hm
-  rw [← hc.P] at hm
+  rw [← Program.view_composites, ← hc.P] at hm
   rw [lvalue, lvalueNode]
   refine Succ.bind (ih he) fun _ _ => ?_
   split

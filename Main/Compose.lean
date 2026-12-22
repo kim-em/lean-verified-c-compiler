@@ -356,7 +356,7 @@ of the class of the parameter's lowered IR type (`Slice.checkFunction`:
 the received type is the declared one's slice or floating type,
 `Proof.Lower.vaClass_incoming`; `Proof.Lower.vaClass_of_styOf?`). -/
 theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBody} {fl : Bool} {fn : Lc.Func}
-    (hf : Lower.func Target.x86_64_linux P f b fl = .ok fn)
+    (hf : Lower.func Target.x86_64_linux P.view f b fl = .ok fn)
     (htf : Frontend.Typed.func Target.x86_64_linux P f b fl = true)
     (hinc : ∀ q ∈ b.params.toList, Frontend.Slice.QualType.slice? q.incoming = Frontend.Slice.QualType.slice? q.var.type ∧
       (fl = true → Frontend.Slice.QualType.flt? q.incoming = Frontend.Slice.QualType.flt? q.var.type)) :

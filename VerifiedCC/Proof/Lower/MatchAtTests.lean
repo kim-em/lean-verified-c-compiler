@@ -65,12 +65,12 @@ example {G : Cfg.Ctx} {rt : Option Sty} {x : Expr (.flt .f64)} {n : Nat} :
 
 /-- `dblFn` lowers at the flag and not without it. -/
 theorem dbl_lowers :
-    (match Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true with | .ok _ => true | .error _ => false,
-      match Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body with | .ok _ => true | .error _ => false) =
+    (match Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body true with | .ok _ => true | .error _ => false,
+      match Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body with | .ok _ => true | .error _ => false) =
       (true, false) := by
   decide +kernel
 
-theorem dbl_fn : ∃ fn, Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn := by
+theorem dbl_fn : ∃ fn, Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body true = .ok fn := by
   have h := congrArg Prod.fst dbl_lowers
   simp only at h
   split at h
@@ -79,7 +79,7 @@ theorem dbl_fn : ∃ fn, Lower.func Target.x86_64_linux dblUnit dblFn dblAct.bod
 
 /-- Its lowered body is described at the flag, and its result type is
 `double`'s. -/
-example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn) :
+example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body true = .ok fn) :
     (∃ n, LowSAt true dblX dblAct.body.body 0 fn.body n) ∧ fn.sig.ret = some (.flt .f64) := by
   obtain ⟨-, hsig, -, -, hb⟩ := func_inv h
   refine ⟨hb, ?_⟩
@@ -88,7 +88,7 @@ example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.
 
 /-- An activation of the lowering at the flag of `dblFn`, related to
 `dblAct` (`ActRAt true`): it has no objects. -/
-theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn)
+theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body true = .ok fn)
     (us : List Lc.Unit) (ρ : Cfg.Temps) (σ : Slots) :
     ActRAt true [dblUnit] us dblUnit dblAct { unit := 0, fn, slots := σ, temps := ρ } where
   prog := rfl
@@ -106,7 +106,7 @@ theorem ret_tinv (m : C.Mem) : TInvAt [dblUnit] true false (.expr (.src oneD) .r
 /-- **`return 1.0;` starts a full expression that matches at the flag**
 (`exprMatch_start`): the code of `1.0`, then the lowered `ret`, whose
 result is of `double`'s lowered type (`retR_start`). -/
-example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn)
+example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body true = .ok fn)
     {us : List Lc.Unit} {ρ : Cfg.Temps} {σ : Slots} {m : C.Mem} {n code r n₁}
     (hl : LowRAt dblX.E true oneD n code r n₁) :
     FullMAt true us dblX (.src oneD) .ret .stop m (code ++ [.ret r]) .stop

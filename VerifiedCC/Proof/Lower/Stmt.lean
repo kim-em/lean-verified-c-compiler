@@ -245,7 +245,7 @@ theorem initGroups_mem {T : Target} {cs : Array Composite} {ty : QualType} :
 theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotId} {ty : QualType} {path e}
     (h : Typed.initStep Y ty (.store path e) true = true) : Succ (initStep X s ty (.store path e) true) StOk := by
   simp only [Typed.initStep] at h
-  rw [initStep, hc.E.T, hc.E.P]
+  rw [initStep, hc.E.T, hc.E.P, Program.view_composites]
   rw [hc.T] at h
   split at h
   · rename_i off sty hsub
@@ -278,7 +278,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
     cases fl
     case true => exact succ_initStoreT hc h
     simp only [Typed.initStep] at h
-    rw [initStep, hc.E.T, hc.E.P]
+    rw [initStep, hc.E.T, hc.E.P, Program.view_composites]
     rw [hc.T] at h
     split at h
     · rename_i off sty hsub
@@ -296,7 +296,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
     · cases h
   | zero path =>
     simp only [Typed.initStep] at h
-    rw [initStep, hc.E.T, hc.E.P]
+    rw [initStep, hc.E.T, hc.E.P, Program.view_composites]
     rw [hc.T] at h
     split at h
     · rename_i off sty hsub
@@ -317,7 +317,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
     · cases h
   | string path units count =>
     obtain ⟨off, sty, k, qs, al, n, hsub, hsty, hk, -, -, -, -, -⟩ := Typed.strStep_facts h
-    rw [initStep, hc.E.T, hc.E.P]
+    rw [initStep, hc.E.T, hc.E.P, Program.view_composites]
     rw [hc.T] at hsub
     rw [hsub]
     dsimp only

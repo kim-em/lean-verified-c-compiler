@@ -306,11 +306,11 @@ the call (line 2). -/
 /-! ### The definitions' facts at the flag -/
 
 /-- `f` lowers at the flag. -/
-theorem dblFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn
+theorem dblFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit.view dblFn
     (jumpBody (.block #[] #[.ret (some oneD)])) true = .ok fn := by
-  have hok : (Compile.Lower.func Target.x86_64_linux dblUnit dblFn
+  have hok : (Compile.Lower.func Target.x86_64_linux dblUnit.view dblFn
       (jumpBody (.block #[] #[.ret (some oneD)])) true).isOk = true := by decide +kernel
-  cases h : Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true with
+  cases h : Compile.Lower.func Target.x86_64_linux dblUnit.view dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true with
   | ok fn => exact ⟨fn, rfl⟩
   | error e => rw [h] at hok; cases hok
 
@@ -334,7 +334,7 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
       by rw [Lc.Func.abiParams, hp]; rfl, (fun _ h => nomatch h), fun p hp => by simp [jumpBody] at hp⟩
 
 /-- So `f` and its lowering at the flag are `DefOKAt true`. -/
-example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
+example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit.view dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
     .ok fn ∧ DefOKAt true dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) fn := by
   obtain ⟨fn, hf⟩ := dblFn_lowers
   refine ⟨fn, hf, dblUnit_defsOKAt 0 dblFn.symbol dblUnit dblFn _ fn rfl ?_ hf⟩
@@ -357,12 +357,12 @@ def gUnit : Program := { (default : Program) with functions := #[gFn] }
 
 /-- `g` lowers at the flag, its parameter to slot 0 of the floating IR
 type of a `double`, an object of 8 bytes. -/
-theorem gFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true = .ok fn ∧
+theorem gFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux gUnit.view gFn gBody true = .ok fn ∧
     fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, type := dblTy }] := by
-  have hok : (match Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
+  have hok : (match Compile.Lower.func Target.x86_64_linux gUnit.view gFn gBody true with
       | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, type := dblTy }]
       | .error _ => false) = true := by decide +kernel
-  cases h : Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
+  cases h : Compile.Lower.func Target.x86_64_linux gUnit.view gFn gBody true with
   | ok fn =>
     rw [h] at hok
     simp only [Bool.and_eq_true, beq_iff_eq] at hok

@@ -551,7 +551,7 @@ theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
 `Typed.Ctx` describe the same function of the same unit. -/
 structure Compat (X : ECtx) (Y : Typed.Ctx) : Prop where
   T : X.T = Target.x86_64_linux
-  P : X.P = Y.P
+  P : X.P = Y.P.view
   slot : ∀ x, (Y.varTy x).isSome → (X.slotOf x).isSome
 
 theorem succ_styOf' {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty} {fl : Bool}
@@ -567,7 +567,7 @@ theorem succ_symRef {X : ECtx} {Y : Typed.Ctx} (hc : Compat X Y) {s : String}
   unfold symRef
   rw [hc.P]
   obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp h
-  rw [hl]; exact Succ.pure trivial
+  rw [show Y.P.view.linkage s = C.declLinkage Y.P s from rfl, hl]; exact Succ.pure trivial
 
 theorem sigOf?_params {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig) :
     f.params.mapM (fun q => styOf? T q.ty fl) = some sig.params := by

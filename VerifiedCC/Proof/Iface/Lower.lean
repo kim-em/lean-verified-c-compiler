@@ -102,6 +102,7 @@ theorem unit_globals {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h
     ∃ gs, Pw (fun g y => Lower.global T P.composites g = .ok y) (P.globals.toList.filter (kept P)) gs ∧
       U.globals = gs ++ P.strings.toList.map (Lower.strGlobal T) := by
   unfold Lower.unit at h
+  simp only [List.contains_nil, Bool.or_false] at h
   obtain ⟨gs, hgs, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   cases h
@@ -164,7 +165,7 @@ theorem mem_of_global {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (
 
 theorem funcsOf_mem_left {T : Target} {P : Ast.Program} {fl : Bool} :
     ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOfAt T P fl l fs → ∀ f ∈ l, ∀ b, f.body = some b →
-      ∃ fn ∈ fs, Lower.func T P f b fl = .ok fn
+      ∃ fn ∈ fs, Lower.func T P.view f b fl = .ok fn
   | _, _, .nil, _, h, _, _ => nomatch h
   | _, _, .body hb hf hr, f, h, b, hfb => by
     rcases List.mem_cons.1 h with rfl | h
@@ -178,7 +179,7 @@ theorem funcsOf_mem_left {T : Target} {P : Ast.Program} {fl : Bool} :
 
 theorem funcsOf_mem_right {T : Target} {P : Ast.Program} {fl : Bool} :
     ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOfAt T P fl l fs → ∀ fn ∈ fs,
-      ∃ f ∈ l, ∃ b, f.body = some b ∧ Lower.func T P f b fl = .ok fn
+      ∃ f ∈ l, ∃ b, f.body = some b ∧ Lower.func T P.view f b fl = .ok fn
   | _, _, .nil, _, h => nomatch h
   | _, _, .body hb hf hr, fn, h => by
     rcases List.mem_cons.1 h with rfl | h

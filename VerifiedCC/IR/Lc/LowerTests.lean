@@ -728,7 +728,7 @@ def writes : Lc.Stmt → List Bool
   | _ => []
 
 theorem lower_const_local :
-    (match Lower.func Target.x86_64_linux default constFn constBody with
+    (match Lower.func Target.x86_64_linux (default : Ast.Program).view constFn constBody with
       | .ok fn => (fn.slots.map (C.constObj ·.type), writes fn.body)
       | .error _ => ([], [])) = ([true, false], [true]) := by
   decide +kernel
@@ -746,7 +746,7 @@ def retPtrFn (pointee : Ast.QualType) : Ast.FunctionDecl :=
 def nullBody : Ast.FunctionBody := { params := #[], locals := #[], body := .null }
 
 def lowers (f : Ast.FunctionDecl) : Option Bool :=
-  match Lower.func Target.x86_64_linux default f nullBody with
+  match Lower.func Target.x86_64_linux (default : Ast.Program).view f nullBody with
   | .ok fn => some fn.sig.fnRet
   | .error _ => none
 
@@ -931,7 +931,7 @@ def trapFn : Ast.FunctionDecl :=
     isInline := false, noreturn := false, body := some trapBody, loc := pos0 }
 
 theorem lower_trap :
-    (match Lower.func Target.x86_64_linux default trapFn trapBody with
+    (match Lower.func Target.x86_64_linux (default : Ast.Program).view trapFn trapBody with
       | .ok fn => (tags fn.body).contains "trap"
       | .error _ => false) = true := by
   decide +kernel
@@ -1690,14 +1690,14 @@ def fnT : Ast.FunctionDecl := { fn with body := some bodyT }
 end UnionZero
 
 theorem lower_union_zero :
-    (match Lower.func Target.x86_64_linux UnionZero.prog UnionZero.fn UnionZero.body with
+    (match Lower.func Target.x86_64_linux UnionZero.prog.view UnionZero.fn UnionZero.body with
       | .ok fn => (UnionZero.zeroLoops fn.body, UnionZero.consts fn.body)
       | .error _ => ([], [], [])) = ([(some 4, 1, some 0, some 1)], [0], [0, 7]) := by
   decide +kernel
 
 /-- The zeroing of an array member is by its elements. -/
 theorem lower_array_zero :
-    (match Lower.func Target.x86_64_linux UnionZero.progS UnionZero.fnS UnionZero.bodyS with
+    (match Lower.func Target.x86_64_linux UnionZero.progS.view UnionZero.fnS UnionZero.bodyS with
       | .ok fn => (UnionZero.zeroLoops fn.body, UnionZero.consts fn.body)
       | .error _ => ([], [], [])) = ([(some 20, 1, some 0, some 1), (some 4, 4, some 0, some 1)], [0, 0], [0, 1, 0]) := by
   decide +kernel
@@ -1708,7 +1708,7 @@ round 3 on PR #51), one step for each omitted element, are one loop
 of `a[0]` and a loop of 63 one-byte zeros, with no store per element
 (the code does not grow with the array). -/
 theorem lower_zero_run :
-    (match Lower.func Target.x86_64_linux UnionZero.progT UnionZero.fnT UnionZero.bodyT with
+    (match Lower.func Target.x86_64_linux UnionZero.progT.view UnionZero.fnT UnionZero.bodyT with
       | .ok fn => (UnionZero.zeroLoops fn.body, UnionZero.consts fn.body)
       | .error _ => ([], [], [])) = ([(some 64, 1, some 0, some 1), (some 63, 1, some 0, some 1)], [0, 0], [0, 1, 0]) := by
   decide +kernel
