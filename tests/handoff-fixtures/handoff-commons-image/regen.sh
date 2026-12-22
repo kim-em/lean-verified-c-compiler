@@ -27,7 +27,12 @@ unset GNUTARGET LDEMULATION
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 here="$root/tests/handoff-fixtures/handoff-commons-image"
 start="$root/tests/handoff-fixtures/handoff-image/start.s"
-work=$(mktemp -d -p /var/tmp handoff-commons-image.XXXXXX)
+# Scratch under $TMPDIR, as tests/run.sh's scratch lint asks, but never on
+# the RAM-backed /tmp (settled item 33): /var/tmp when TMPDIR is unset or
+# names /tmp (as handoff-image/regen.sh does).
+base=${TMPDIR:-/var/tmp}
+case $base in /tmp|/tmp/*) base=/var/tmp ;; esac
+work=$(mktemp -d "$base/handoff-commons-image.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/link" "$work/tmp"
 cd "$root"
