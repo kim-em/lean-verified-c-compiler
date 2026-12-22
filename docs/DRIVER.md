@@ -40,15 +40,16 @@ Rejections have one of these reasons, each with its own message:
 | not modelled, and no milestone plans it | `-static-pie` (a hosted static PIE relocates itself before `main`, through the C library's startup, which nothing models; docs/design/CODE-MODELS.md section 6); `-symbolic` (the SVR4 driver spelling of symbolic binding, which GCC turns into a linker option only on some targets, none on GNU/Linux; libraries' checked local binding is a separate policy, 6b's GNU ld `-Bsymbolic-functions` link) |
 | instrumentation not provided | `-fsanitize=`, `-fprofile-*`, `-fprofile-arcs`, `--coverage`, `-pg`, `-finstrument-functions` |
 | dialect outside `lean-c-frontend`'s | `-ansi`, `-std=c89`, `-std=c++17`, `-traditional-cpp`, `-x c++`, `-x c-header`, C++/Fortran/… source suffixes |
-| forwarded to the preprocessor, of an option the frontend reads (a completeness limit: GCC's cc1 would act on it, lean-c-frontend would not see it) | `-Wp,-fcommon`, `-Wp,-fno-common`, `-Xpreprocessor -fcommon`, `-Xpreprocessor -fno-common` (give the flag on the command line) |
+| forwarded to the preprocessor, of an option the frontend reads (a completeness limit: lean-c-frontend would not see it, and GCC may or may not act on it, as its preprocessing is or is not part of its compile) | `-Wp,-fcommon`, `-Wp,-fno-common`, `-Xpreprocessor -fcommon`, `-Xpreprocessor -fno-common` (give the flag on the command line) |
 | C23, with C input (*Dialect* below) | `-std=c2x`, `-std=c23`, `-std=gnu2x`, `-std=gnu23`, directly or forwarded (`-Wp,-std=c23`, `-Xpreprocessor -std=c23`) |
 | unknown | any other option: *rejected because it may change semantics* |
 
 The requests for what the compiler already does are accepted: for
 example `-fno-common` (the default; `-fcommon` is accepted too, and
 makes the eligible external tentative definitions common symbols (not
-one with `nocommon`, nor one of a `const` type, which the intake
-refuses, `slice.const-common`), each admitted common definition emitted
+one an effective `nocommon` keeps ordinary, by the declaration-order rule
+of docs/design/COMMONS.md, nor one of a `const` type, or an array of
+`const` elements, which the intake refuses, `slice.const-common`), each admitted common definition emitted
 as a `.comm` request: docs/C-SEMANTICS.md, *Common symbols*; docs/design/COMMONS.md;
 the last of the two given wins, and the unit record keeps it with the
 preprocessor arguments, so a replay from the records compiles each unit

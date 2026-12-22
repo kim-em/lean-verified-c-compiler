@@ -177,10 +177,14 @@ Besides the preprocessor's own options, the single-word flags of the
 catalogue (`-f…`, `-m…`, `-W…`, `-O…`, `-std=`) are judged as on the
 command line: so `-Xpreprocessor -m32` is refused like `-m32`. Anything
 else, and a response file, is refused. `src` gives, for each word, the
-argument it came from. A refused word is named by the argument of its
-own position, not by the first argument holding an equal word: in
-`-Wp,-MT,-fcommon -Xpreprocessor -fcommon` the refused `-fcommon` is
-the second argument's (the first's is `-MT`'s operand). -/
+argument it came from. A word the catalogue refuses is named by the
+argument of its own position, not by the first argument holding an
+equal word: in `-Wp,-MT,-fcommon -Xpreprocessor -fcommon` the refused
+`-fcommon` is the second argument's (the first's is `-MT`'s operand);
+a refusal that does not quote the whole word (`invalid argument 'bad'
+to '-fdebug-prefix-map'`) is followed by that argument. A word outside
+the catalogue and the preprocessor's options is named by the first
+argument holding it. -/
 def parseCppForwarded (ws : List (String × String)) : Except String (List Arg) := do
   let srcOf (w : String) := ((ws.find? (·.1 == w)).map (·.2)).getD w
   -- The argument of the word `pre` is asked of, from the words after it.
@@ -196,7 +200,10 @@ def parseCppForwarded (ws : List (String × String)) : Except String (List Arg) 
     else if (cppTable.any fun s => s.name == w || ((s.arity == .sepOrJoined) && w.startsWith s.name)) then none
     else match classify w with
       | .accept _ => some (pure (.opt (.flagOf w) none [w], 1))
-      | .reject msg => some (throw (msg.replace s!"'{w}'" s!"'{srcAt w rest}'"))
+      | .reject msg =>
+        let src := srcAt w rest
+        some (throw (if (msg.splitOn s!"'{w}'").length > 1 then msg.replace s!"'{w}'" s!"'{src}'"
+          else s!"{msg} (forwarded to the preprocessor in '{src}')"))
       | .other => none
   match parseArgs (cppTable.filter (·.forward)) .refuse pre (ws.map (·.1)) with
   | .ok as => pure as

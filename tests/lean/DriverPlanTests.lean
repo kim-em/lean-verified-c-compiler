@@ -121,13 +121,19 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard rejected ["-Xpreprocessor", "-fcommon", "x.c"]
 #guard rejected ["-Xpreprocessor", "-fno-common", "x.c"]
 #guard (msg ["-Wp,-fno-common", "x.c"]).startsWith "lean-cc: '-Wp,-fno-common' is not supported: forwarded to the preprocessor"
--- A refused forwarded word is named by the argument it came from at its
--- own position: here the first `-fno-common` is `-MT`'s operand, and the
--- refused one is the other argument's, in either order (and for any
--- catalogue flag, `-fwrapv`).
+#guard (msg ["-Wp,-fcommon", "x.c"]).startsWith "lean-cc: '-Wp,-fcommon' is not supported: forwarded to the preprocessor"
+#guard (msg ["-Xpreprocessor", "-fcommon", "x.c"]).startsWith "lean-cc: '-Xpreprocessor -fcommon' is not supported: forwarded to the preprocessor"
+#guard (msg ["-Xpreprocessor", "-fno-common", "x.c"]).startsWith "lean-cc: '-Xpreprocessor -fno-common' is not supported: forwarded to the preprocessor"
+-- A forwarded word the catalogue refuses is named by the argument it
+-- came from at its own position: here the first `-fno-common` is `-MT`'s
+-- operand, and the refused one is the other argument's, in either order
+-- (and `-fwrapv`, whose refusal quotes the whole word too); a refusal
+-- that does not quote the whole word is followed by its argument.
 #guard (msg ["-Wp,-MT,-fno-common", "-Xpreprocessor", "-fno-common", "x.c"]).startsWith "lean-cc: '-Xpreprocessor -fno-common' is not supported"
 #guard (msg ["-Xpreprocessor", "-fno-common", "-Wp,-MT,-fno-common", "x.c"]).startsWith "lean-cc: '-Xpreprocessor -fno-common' is not supported"
 #guard (msg ["-Wp,-MT,-fwrapv", "-Wp,-fwrapv", "x.c"]).startsWith "lean-cc: '-Wp,-fwrapv' is not supported"
+#guard (msg ["-Wp,-MT,-fdebug-prefix-map=bad", "-Xpreprocessor", "-fdebug-prefix-map=bad", "x.c"]).endsWith
+  " (forwarded to the preprocessor in '-Xpreprocessor -fdebug-prefix-map=bad')"
 #guard rejected ["-m32", "x.c"]
 #guard rejected ["-march=native", "x.c"]
 #guard rejected ["-mavx2", "x.c"]

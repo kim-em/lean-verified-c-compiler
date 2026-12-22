@@ -366,7 +366,7 @@ def classifyF (a body : String) : Verdict :=
   -- On the command line `Driver.parse` takes `-fcommon` and `-fno-common`
   -- before this table (as frontend options, `Options.cppArgs`); a word
   -- reaching here is forwarded to the preprocessor (`-Wp,`, `-Xpreprocessor`).
-  | "common" | "no-common" => rej "forwarded to the preprocessor, it would set whether tentative definitions are common symbols for GCC and not for lean-cc's frontend; give -fcommon or -fno-common on the command line"
+  | "common" | "no-common" => rej "forwarded to the preprocessor, it would not reach lean-cc's frontend, which takes -fcommon and -fno-common from the command line only; give -fcommon or -fno-common on the command line"
   | "wrapv" => rej "it makes signed addition, subtraction and multiplication wrap, which the C semantics leaves undefined on overflow (the profile's `overflow` has no `wraps` value yet)"
   | "wrapv-pointer" => rej "it makes pointer addition and subtraction wrap around the address space, which the C semantics leaves undefined (no profile field covers it)"
   | "no-strict-overflow" => rej "it implies -fwrapv and -fwrapv-pointer: signed addition, subtraction and multiplication wrap, and pointer addition and subtraction wrap around the address space, which the C semantics leaves undefined (no profile value covers either yet)"

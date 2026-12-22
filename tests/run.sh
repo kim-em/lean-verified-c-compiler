@@ -729,7 +729,9 @@ else fail "commons: lean-cc -c of the units without -fcommon: $(head -2 "$o/tent
 # standalone check from the records of gcc's link of the same objects
 # (with its link map, which a check of commons needs), replay each unit as
 # compiled; --check-image's --c-unit replays all its units under the flag
-# given, which must be the units' own.
+# given, whose effect must reproduce the compiled definitions (the
+# fixtures make the setting observable: each has a tentative definition
+# the setting decides).
 if "$cc" -fcommon -c "$cm/tent-a.c" -o "$o/tent-a.o" 2>"$o/ta.err" && "$cc" -fcommon -c "$cm/tent-b.c" -o "$o/tent-b.o" 2>"$o/tb.err" \
    && "$cc" -fcommon -fno-common -c "$cm/tent-strong.c" -o "$o/tent-s.o" 2>"$o/ts.err"; then
   # tent-strong.c's tentative definition of t is an ordinary one: its unit
@@ -767,8 +769,8 @@ if "$cc" -fcommon -c "$cm/tent-a.c" -o "$o/tent-a.o" 2>"$o/ta.err" && "$cc" -fco
   else fail "commons: gcc's link of the -fcommon units (test setup): $(head -3 "$o/tent-g.err")"; fi
 else fail "commons: lean-cc -c of the -fcommon fixtures: $(head -3 "$o/ta.err" "$o/tb.err" "$o/ts.err" 2>/dev/null)"; fi
 # Forwarded to the preprocessor, -fcommon and -fno-common are refused (a
-# completeness limit, in the driver's table of rejection reasons): GCC's
-# cc1 would act on them and lean-cc's frontend would not see them.
+# completeness limit, in the driver's table of rejection reasons): they
+# would not reach lean-cc's frontend. Each refusal names its argument.
 for fw in "-Wp,-fcommon" "-Wp,-fno-common" "-Xpreprocessor -fcommon" "-Xpreprocessor -fno-common"; do
   # shellcheck disable=SC2086
   "$cc" $fw -c "$cm/tent-a.c" -o "$o/fw.o" 2>"$o/fw.err"; st=$?

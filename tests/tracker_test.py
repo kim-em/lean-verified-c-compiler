@@ -95,9 +95,9 @@ DEMOS = {
 # and crc32-g3, which took those roles over; bytetype: a byte member read
 # through a cast, #599 C2; trace-va: a variadic definition called with
 # trailing arguments, varargs-defs PR 1a, which took trace.c's construct
-# over from the library-unit demo, vsum.c the demo now; tentative:
-# tentative definitions shared across units, -fcommon, Q7 PR 5, which
-# accepts the option; constcommon took the common demo's role over).
+# over from the library-unit demo, vsum.c the demo now; tentative: a
+# single-unit tally built under -fcommon, Q7 PR 5, which accepts the
+# option; constcommon took the common demo's role over).
 # Former demos that are library units (compiled with -c, neither linked
 # nor run): trace.c, varargs-defs' demo before PR 1a admitted its
 # variadic definition.
@@ -7757,16 +7757,16 @@ check("programs.toml: each package row has all its units, its own files, and lin
       and "-DCONFIG_64BIT=1" in prow_["linux-lib"]["defs"]
       and all(prow_[n_]["link"] is True for n_ in ("nauty-geng", "glibc-libm", "sqlite3-shell", "linux-lib", *LEAN_ROWS))
       and prow_["sqlite3-shell"]["run"] is True)
-# view-unit.c renames all three names of view.c's incompatible
-# `extern int in_forward, in_forward2, in_back;` (C17 6.2.7p2): preprocessed
-# with a stand-in view.c holding that line (the pinned source is fetched
-# only by a collect run), none of the three names is left.
-vstub_ = os.path.join(work, "view-stub")
-os.makedirs(vstub_, exist_ok=True)
-with open(os.path.join(vstub_, "view.c"), "w", encoding="utf-8") as f:
-    f.write("extern\tint\t\t\tin_forward, in_forward2, in_back;\n")
-vpp_ = subprocess.run(["gcc", "-E", "-P", "-I", vstub_, os.path.join(ROOT, "scripts/tracker/packages/quake/view-unit.c")],
-                      capture_output=True, text=True)
+# view-unit.c renames the three names of view.c's
+# `extern int in_forward, in_forward2, in_back;`, two of which (in_forward
+# and in_back) cl_input.c defines with an incompatible type (C17 6.2.7p2):
+# preprocessed with a stand-in view.c holding that line (independent of
+# the package fetch), none of the three names is left.
+with tempfile.TemporaryDirectory(prefix="vcc-tracker-view-") as vstub_:
+    with open(os.path.join(vstub_, "view.c"), "w", encoding="utf-8") as f:
+        f.write("extern\tint\t\t\tin_forward, in_forward2, in_back;\n")
+    vpp_ = subprocess.run(["gcc", "-E", "-P", "-I", vstub_, os.path.join(ROOT, "scripts/tracker/packages/quake/view-unit.c")],
+                          capture_output=True, text=True)
 vtoks_ = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", vpp_.stdout)
 check("programs.toml: view-unit.c renames view.c's in_forward, in_forward2 and in_back",
       vpp_.returncode == 0
