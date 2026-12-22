@@ -466,8 +466,9 @@ def truth (m : Mem) : Val → Option Bool
 
 /-! ### Conversions (C11 6.3) -/
 
-/-- A scalar type of the slice: an integer type, a pointer type, a
-floating type with values (`float`, `double`; not `long double`), or a
+/-- A scalar type of the slice: an integer type, a complete enumerated
+type, a pointer type, a floating type with values (`float`, `double`;
+`long double` only where `fltFmt` gives it one, not x87), or a
 complex type with values (C11 6.2.5p21: the arithmetic types are scalar
 types). -/
 def IsScalar (T : Target) (es : Array EnumInfo) : CType → Prop
@@ -564,7 +565,7 @@ inductive Conv (T : Target) (P : Program) (m : Mem) : ConvKind → CType → CTy
   `ptrToBool`'s. -/
   | ptrToInt {src dst k p m' a} : intKindIn P.enums dst = some k → k ≠ .bool → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
       InRange T k a.toNat → Conv T P m .pointerToInt src dst (.ptr p) m' (.int a.toNat)
-  /-- A pointer to an enumerated type with the C23 fixed underlying type
+  /-- A pointer converted to an enumerated type with the C23 fixed underlying type
   `bool` (`(enum B)p`, an extension beyond C17; docs/C-SEMANTICS.md,
   *Conversions*, `c17-174`), or to `_Bool` (which the frontend tags
   `toBool`): the truth value, as the conversion to `_Bool` (6.3.1.2) and

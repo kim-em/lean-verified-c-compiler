@@ -94,8 +94,9 @@ evaluated to `v`. -/
 def cv (k : ConvKind) (src dst : CType) (v : Val) : RExpr :=
   .op (.conv k (rv src) false false []) (qt dst) [.val v []]
 
-/-- A conversion node whose kind is not `pointerToPointer` and whose
-operand is not a structure or union has a step only by `Red.conv`. -/
+/-- A conversion node `cv` over an evaluated `.val` operand, of a kind
+other than `pointerToPointer` and with an operand that is not a
+structure or union, has a step only by `Red.conv`. -/
 theorem cv_no_step {X : Ctx} {k : ConvKind} {src dst : CType} {v : Val} {m : Mem}
     (hk : k ≠ .pointerToPointer) (hs : ∀ c, src ≠ .composite c)
     (hc : ∀ m' v', ¬ Conv X.L.target (X.L.prog X.act.unit) m k src dst v m' v') :
@@ -107,8 +108,10 @@ theorem cv_no_step {X : Ctx} {k : ConvKind} {src dst : CType} {v : Val} {m : Mem
   | convQualImplicit => exact hk rfl
   | castAgg hty => exact hs _ hty
 
-/-- A conversion node is undefined only as a redex of the slice with no
-step (`RedUB.placed`, `RedUB.ptrToIntRange`): its node is of the slice. -/
+/-- A conversion node of a kind other than `pointerToInt` (whose range
+check `RedUB.ptrToIntRange` is another source of undefinedness) is
+undefined only as a redex of the slice with no step at some placement
+(`RedUB.placed`): its node is of the slice. -/
 theorem cv_ub_inSlice {X : Ctx} {k : ConvKind} {src dst : CType} {v : Val} {m : Mem}
     (hk : k ≠ .pointerToInt) (h : RedUB X (cv k src dst v) m) :
     NodeInSlice X.L.target (X.L.enums X.act.unit) (.conv k (rv src) false false []) (qt dst) := by
@@ -211,8 +214,8 @@ theorem enum_toBool (m : Mem) :
     Red ctxE (cv .toBool (.enum 0) (.int .bool) (.int 2)) m (.val (.int 1) []) m :=
   .conv (.toBool (t := true) rfl)
 
-/-- `(_Bool)e` and `if (e)` of a complete enumerated type are of the
-slice (`IsScalar` by the compatible type). -/
+/-- `(_Bool)e` of a complete enumerated type is of the slice (`IsScalar`
+by the compatible type). -/
 theorem enum_toBool_inSlice : ConvInSlice T unitE.enums .toBool (.enum 0) (.int .bool) :=
   .inl (show (enumKind unitE.enums 0).isSome = true from rfl)
 
@@ -504,7 +507,7 @@ theorem incomplete_enum_no_step {k : ConvKind} (hk : k = .assign ∨ k = .cast) 
     ¬ ∃ r' m', Red ctxE (cv k (.float .double) (.enum 3) (.f64 one64)) m r' m' :=
   cv_no_step (by rcases hk with rfl | rfl <;> decide) (by simp) fun _ _ hc => no_conv_to_incomplete hk rfl hc
 
-/-- A conversion to or from the incomplete `enum F` has no rule
+/-- A `double` cast to the incomplete `enum F` has no rule
 (`incomplete_enum_no_step`) and is not undefined: stuck (GCC refuses it,
 "conversion to incomplete type"; the frontend too, `frontend_enum_compat`). -/
 theorem incomplete_enum_stuck (m : Mem) :

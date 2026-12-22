@@ -3444,7 +3444,7 @@ undefined cases above) is undefined.
 An enumerated type is an integer type (C17 6.2.5p17). Its values are
 taken to be those of its compatible integer type (6.7.2.2p4: `char`, a
 signed or an unsigned integer type, implementation-defined, able to
-represent every constant), *(choice, as GCC; C23 6.7.2.2 makes it the
+represent every constant), *(choice, as GCC; C23 6.7.3.3 makes it the
 underlying type's)*. That type is GCC's choice: `unsigned
 int` when no constant is negative, `int` otherwise, a wider type when
 the constants need it, the smallest that holds them with GCC's `packed`
@@ -3453,10 +3453,13 @@ attribute, or a C23 fixed underlying type as written (GCC's
 it as ABI-changing, so the frontend's choice is `packed`'s only). The
 frontend records it as `EnumInfo.compatible`; `enumKind` reads it from
 the unit's enum table, and `intKindIn` gives the integer kind of an
-integer type or of a complete enumerated type. `Conv` and `ConvInSlice`
-read the integer kinds of their source and destination through
-`intKindIn`, so every conversion of an enumerated value is its
-compatible type's (`VerifiedCC/C/SemTestsEnumConv.lean`):
+integer type or of a complete enumerated type. The rules of `Conv`
+that depend on an integer kind (`int`, `ptrToInt`, the floating and
+complex ones) and `ConvInSlice` read the kinds of their source and
+destination through `intKindIn`, so each such conversion of an
+enumerated value is its compatible type's; `Conv.toBool`,
+`Conv.intToPtr` and `Conv.intToFunPtr` look only at the value, and
+`ConvInSlice` checks their types (`VerifiedCC/C/SemTestsEnumConv.lean`):
 
 * to and from the integer types, and between enumerated types
   (`Conv.int`, 6.3.1.3): `(enum P)300` is `44` for a packed `enum P`
@@ -3467,15 +3470,18 @@ compatible type's (`VerifiedCC/C/SemTestsEnumConv.lean`):
   The range is the compatible type's, not the constants': a value that
   no constant names is a value of the type (6.7.2.2p4), as GCC treats
   it;
-* the integer promotions (6.3.1.1p2): the frontend emits each as an
-  `intPromotion` to `int` or `unsigned int`, which is `Conv.int`
-  (`penum_promotion`). An assignment or argument of the same enumerated
+* the integer promotions (6.3.1.1p1, p2): the frontend emits each as an
+  `intPromotion` to the promoted type of the compatible type (`int` or
+  `unsigned int` for one of rank at most `int`'s; a wider one, such as
+  `unsigned long` for `enum E : unsigned long`, is kept), which is
+  `Conv.int` (`penum_promotion`). An assignment or argument of the same enumerated
   type carries no conversion;
 * to `_Bool` (`toBool`, 6.3.1.2): `Conv.toBool` looks at the value, and
   `ConvInSlice .toBool` admits a complete enumerated source
-  (`IsScalar`), so `(_Bool)e` and `if (e)` of an indeterminate `e` are
-  undefined, as for the compatible type (`enum_toBool`,
-  `enum_toBool_undef_ub`);
+  (`IsScalar`), so `(_Bool)e` of an indeterminate `e` is undefined, as
+  for the compatible type (`enum_toBool`, `enum_toBool_undef_ub`); a
+  statement condition `if (e)` is no conversion node, and its value is
+  judged by the statement rules (`Step.iteV`, `Step.condUB`, 6.8.4.1p2);
 * to and from the pointer types (`Conv.ptrToInt`, `Conv.intToPtr`,
   `Conv.intToFunPtr`, 6.3.2.3p5, p6): as the compatible integer type,
   with its range check (`RedUB.ptrToIntRange`): an address that a packed
@@ -3495,7 +3501,8 @@ compatible type's (`VerifiedCC/C/SemTestsEnumConv.lean`):
   `enum_to_double`, `senum_to_double`, `wenum_to_double`,
   `benum_to_double`);
 * from the real floating types (`assign`, `cast`; `Conv.fltToInt`,
-  `Conv.fltToWide`): truncated toward zero when the result is in the
+  `Conv.fltToWide`), to an enumerated type not of kind `bool` (for
+  `bool`, `c17-174` below): truncated toward zero when the result is in the
   compatible type's range (`enum U e = 2.9;` is `2`; `(enum U)-0.9` is
   `0`; `255.5` to the packed `enum P` is `255`: `double_to_enum`,
   `negPoint9_to_enum`, `double_to_senum`, `double_to_penum`,
@@ -3507,7 +3514,8 @@ compatible type's (`VerifiedCC/C/SemTestsEnumConv.lean`):
   `undef_to_enum_ub`);
 * to and from the complex types (`Conv.intToCplx`, `wideToCplx`,
   `cplxToInt`, `cplxToWide`; *Complex types*): the imaginary part `+0`
-  to the complex type and discarded from it (6.3.1.7): `(double
+  to the complex type and discarded from it (6.3.1.7), except to a kind
+  `bool` (`c17-174` below): `(double
   _Complex)e` for an `enum U` `e` holding `2` is `2 + 0i`, and `(enum
   U)(2.9 + 1i)` is `2`, undefined when the real part's integral part is
   out of the compatible type's range (`enum_to_cplx`, `senum_to_cplx`,
@@ -3515,14 +3523,18 @@ compatible type's (`VerifiedCC/C/SemTestsEnumConv.lean`):
 
 The table is the activation's unit's (`X.L.enums X.act.unit`; enum
 indices are per unit: `unit1_to_enum`, `unit1_to_enum_ub`). The
-frontend gives `assign` for a return or an initialiser and `cast` for
-a cast (`frontend_enum_float_conv`, `frontend_enum_cast_flag`).
+frontend gives an arithmetic conversion `assign` for a return or an
+initialiser and `cast` for a cast (`frontend_enum_float_conv`,
+`frontend_enum_cast_flag`); a cast of a pointer to an enumerated type is
+`pointerToInt`, and an implicit one (a return of a pointer from an
+`enum` function) is refused (`conv.pointer-to-int`).
 
-<a id="c17-174"></a>*More defined than C17 (6.7.2.2p4, 6.3.1.4p1, 6.3.2.3p6; a C23
-fixed underlying type, an extension): forbids* treating as undefined or
+<a id="c17-174"></a>*More defined than C17 (6.7.2.2p1, p4, 6.3.1.4p1, 6.3.1.7p2,
+6.3.2.3p6; a C23 fixed underlying type, an extension): forbids* treating as undefined or
 unreachable a conversion of a real or complex floating value, or of a
 pointer, to an enumerated type with the fixed underlying type `bool`
-(`enum B : bool`, C23 6.7.2.2, which C17 does not have): it is the truth
+(`enum B : bool`, C23 6.7.3.3, which C17's grammar, 6.7.2.2p1, does
+not have): it is the truth
 value, `0` if the value compares equal to 0 and `1` otherwise, as the
 conversion to `_Bool` is (6.3.1.2; `Conv.toBoolEnum`, `Conv.ptrToBool`;
 `benum_from_double`, `benum_from_double_inSlice`, `addr_to_benum`,
@@ -3534,18 +3546,24 @@ underlying type when there is one, and GCC 14 converts to such an
 enumeration as to that type: measured with GCC 14.2.1 (`-std=c23`),
 `(enum B)0.5` is `1`, `(enum B)-0.0` is `0`, `(enum B)(1.0i)` is `1`,
 `(enum B)p` for a pointer `p` to an object is `1` and `(enum B)(void
-*)0` is `0`, as the tests have them. The frontend tags such a conversion `assign` or `cast`, not `toBool`
-(`frontend_enum_compat`); from an integer the conversion is already
+*)0` is `0`; the tests have the floating cases, and the pointer case at
+bare addresses (`addr_to_benum`: `(void *)300` is `1`, `(void *)0` is
+`0`). The frontend tags a floating conversion to such an enumeration
+`assign` or `cast`, not `toBool` (`frontend_enum_compat`, for a
+`double` return), and a pointer cast `pointerToInt`; from an integer the conversion is already
 `_Bool`'s (`Conv.int` at `bool`: `(enum B)2` is `1`, `benum_from_int`).
 
 Refused (stuck, not undefined; *Restrictions*): an incomplete
 enumerated type (a GNU forward declaration `enum F;` never completed),
-which has no compatible type (`enumKind` gives none). GCC refuses a
+which has no compatible type (`enumKind` gives none), so the rules that
+need its integer kind have none and `ConvInSlice` refuses those
+conversions; the value-only rules (`Conv.toBool`, `Conv.intToPtr`,
+`Conv.intToFunPtr`) still step on a hand-built redex. GCC refuses a
 conversion to it ("conversion to incomplete type"), and so does the
 frontend since lean-c-frontend 1fc0531 (`conv.incomplete`,
 kim-em/lean-c-frontend#176, also when the type is completed later in
 the unit; `frontend_enum_compat`); `incomplete_enum_stuck` runs a
-hand-built cast to one, which is stuck. Enumerated objects stay outside
+hand-built `double` cast to one, which is stuck. Enumerated objects stay outside
 the semantics until their accesses have rules (*Small constructs*), and
 the intake refuses enumerated types (`slice.type`), so no program of the
 theorems' domain reaches these rules yet, and the compiler is unchanged
@@ -3903,7 +3921,8 @@ results are those of a GCC-compiled program in the profile's dialect.
   `cplxToWide`; `wide_to_cplx`, `cplx_to_wide`,
   `int128_toCplx_not_low64`). An enumerated type converts as its
   compatible integer type (`intKindIn`; *Conversions*, *Enumerated
-  types*). To `_Bool`
+  types*), except that to one of kind `bool` a complex value is its
+  truth value (`c17-174`). To `_Bool`
   the conversion is `toBool` (6.3.1.2): true when either part is nonzero
   (`cplxTruth`, `cplx_to_bool`). The usual arithmetic conversions of
   `+ - * /` keep each operand's domain (6.3.1.8p1): a complex operand
@@ -13239,16 +13258,11 @@ marked *(choice)*.
   and constants, not by their table indices (*Type compatibility*;
   `Linked.enumRel`, `enumMatch`). Enumerated *values* cross the
   boundary with the environment as their compatible integer type
-  (*Enumerated types at the boundary*). Enumerated *objects* have no
-  rules yet: an `lvalue` conversion, a store, or an integer promotion or
-  arithmetic, assignment or cast conversion with an enumerated source or
-  destination type is outside the slice of the semantics (stuck;
-  *Restrictions*), except one to or from a floating type (*Enumerated
-  types and the floating types*); the conversions that do not ask an integer source,
-  to `_Bool` (`Conv.toBool`), to `void` (`Conv.toVoid`) and an integer's
-  cast to a pointer type (`Conv.intToPtr`, `Conv.intToFunPtr`), apply to
-  an enumerated value (`enum_toBool`; *Enumerated types at the
-  boundary*). A call into a definition with an
+  (*Enumerated types at the boundary*). Enumerated *values* convert as
+  their compatible integer type (*Conversions*, *Enumerated types
+  (`intKindIn`)*). Enumerated *objects* have no rules yet: an `lvalue`
+  conversion or a store of an enumerated type is outside the slice of
+  the semantics (stuck; *Restrictions*). A call into a definition with an
   enumerated parameter, which no rule binds, is outside the domain too
   (`EnumParams`; *Known imprecisions*). A follow-up gives them the rules of their
   compatible integer type (6.7.2.2p4).
@@ -13722,7 +13736,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Type compatibility](#c17-163) | 6.7.3p9 | treating a function declared with a qualified function type (`extern const FT f;`, the qualifier the frontend drops) as undefined: it is compiled as the unqualified function; retired once lean-c-frontend#384 is pinned and the intake refuses it |
 | [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition of one object that meet `Linked.WF` |
 | [Linking, *Binding across images*](#c17-173) | 6.9p5 | treating an admitted program as undefined because two of its images define the same identifier with external linkage, a library identifier among them (the first image's definition prevails and the later ones are dropped, `Linked.demoteLosers`) |
-| [Conversions, *Enumerated types*](#c17-174) | 6.7.2.2p4, 6.3.1.4p1, 6.3.2.3p6 | treating as undefined or unreachable a conversion of a real or complex floating value, or of a pointer, to an enumerated type with the C23 fixed underlying type `bool` (the truth value, as the conversion to `_Bool` gives, as GCC 14 does) |
+| [Conversions, *Enumerated types*](#c17-174) | 6.7.2.2p1, p4, 6.3.1.4p1, 6.3.1.7p2, 6.3.2.3p6 | treating as undefined or unreachable a conversion of a real or complex floating value, or of a pointer, to an enumerated type with the C23 fixed underlying type `bool` (the truth value, as the conversion to `_Bool` gives, as GCC 14 does) |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |
@@ -15948,8 +15962,10 @@ enumerated types of different units,
 when both are complete, only with the same compatible integer type and
 use of a fixed underlying type (an incomplete `enum e;` matches any
 complete `enum e` with the same tag) (*Type compatibility*); objects of an enumerated type (*Small constructs*);
-a conversion to or from an incomplete enumerated type (*Conversions*,
-*Enumerated types (`intKindIn`)*);
+a conversion that needs the integer kind of an incomplete enumerated
+type (to it from any type, or from it to an integer, floating, complex
+or, `ConvInSlice`, any type; *Conversions*, *Enumerated types
+(`intKindIn`)*);
 volatile `nullptr_t` objects (*Small constructs*); objects declared with a type outside the slice (other
 than an unused declaration); no attributes or inline-only definitions
 (which the semantics gives a meaning through symbol resolution, *Linkage

@@ -5908,7 +5908,7 @@ killed by the named test.
 
 ## Enumerated types: conversions (semantics first)
 
-One mutation per reading of an enumerated type's integer kind in the
+Mutations of the readings of an enumerated type's integer kind in the
 conversions of docs/C-SEMANTICS.md, *Conversions*, *Enumerated types
 (`intKindIn`)* (`Conv`, `ConvInSlice`, `IsScalar`, `IsInt64`,
 `Conv.toBoolEnum`, `Conv.ptrToBool`, `RedUB.ptrToIntRange`), each killed
@@ -5916,13 +5916,19 @@ by a definitions-only test of `VerifiedCC/C/SemTestsEnumConv.lean` (two
 of `VerifiedCC/C/SemTestsComplex.lean`). They replace the mutations of
 the retired *Enumerated types and the floating types* rules (`ef-*`,
 `cx-enum-to-cplx`, `cx-cplx-to-enum`), whose `EnumFloat.lean`,
-`Red.convEnumFlt` and `RedUB.enumFlt` are gone. Each was run once
+`Red.convEnumFlt` and `RedUB.enumFlt` are gone. The table lists the
+coverage: `wideToCplx`, `cplxToWide` and `IsWideInt` have no
+enumerated-type mutant yet (#1354). Each was run
 (`scripts/mutation_check.py -j 4`, without Lake's artifact cache) and
-killed in its named test, with the earlier mutations whose text this
-stage changed (`flt-toint-bool`, `flt-toint-kind`, `flt-slice-tobool`,
-`cx-slice-promote`, `cx-slice-wide-src`, `cx-slice-wide-dst`, `cx-slice-bool`,
-`sg-flt-towide-range`, `sg-slice-tobool-nullptr`, and
-`tc-enum-int-incomplete`, now of `enumKind` in `Layout.lean`). The
+killed in its named test; `en-boolenum-any` first came out ELSEWHERE,
+its named test being the wrong theorem, and was killed after the test
+was corrected to `flt_to_enum_no_step_in`. The earlier mutations whose
+text this stage changed were re-anchored and rerun (`flt-toint-bool`,
+`flt-toint-kind`, `flt-slice-tobool`, `cx-slice-promote`,
+`cx-slice-wide-src`, `cx-slice-wide-dst`, `cx-slice-bool`,
+`sg-flt-towide-range`, `sg-slice-tobool-nullptr`), with
+`tc-enum-int-incomplete` (on `enumKind` in `Layout.lean` since E1b),
+rerun only. The
 compiler's proofs were not run against the mutants.
 
 | Mutation | File | Change | Killed by | Also rejected by |

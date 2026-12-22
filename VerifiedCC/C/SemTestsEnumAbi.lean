@@ -27,8 +27,8 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   impossible, no violation, and `extRet` does not take it),
   `callIn_enum_readable` (an `enum u` argument of 32 bits is readable,
   one of 64 bits is not);
-* `enum_toBool`: an enumerated result converts to `_Bool`, and its
-  conversion to `int` has no rule;
+* `enum_toBool`: an enumerated result converts to `_Bool`, and to `int`
+  as its compatible type;
 * passing (`ToAbi.enum`): `toAbi_enum_compatible` (an enumerated value
   is passed as its compatible type's bits; an indeterminate one has no
   ABI value), `toAbiRet_missing_enum` (`ToAbiRet.missingEnum`: the
