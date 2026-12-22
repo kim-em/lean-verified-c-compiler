@@ -410,7 +410,7 @@ theorem funBlocks_bindParams {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
   | consFlt _ _ _ _ _ _ _ _ _ hin _ ih => exact ih (funBlocks_initialise hin (funBlocks_alloc hp (notFn_object _)))
   | consAgg _ _ _ _ _ _ hin _ ih => exact ih (funBlocks_initAgg hin (funBlocks_alloc hp (notFn_object _)))
 
-theorem funBlocks_freeAll : ∀ (bs : List Spike.BlockId) {m : C.Mem}, FunBlocks L m → FunBlocks L (m.freeAll bs)
+theorem funBlocks_freeAll : ∀ (bs : List C.BlockId) {m : C.Mem}, FunBlocks L m → FunBlocks L (m.freeAll bs)
   | [], _, hp => hp
   | b :: bs, m, hp => by
     simp only [C.Mem.freeAll]

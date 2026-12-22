@@ -26,7 +26,7 @@ namespace VerifiedCC.Logic
 open VerifiedCC.C
 
 /-- `omega`, seeing through `BlockId`. -/
-macro "bomega" : tactic => `(tactic| ((try unfold VerifiedCC.Spike.BlockId at *); omega))
+macro "bomega" : tactic => `(tactic| ((try unfold VerifiedCC.C.BlockId at *); omega))
 
 /-- No block at or past `next`. -/
 def Mem.Fresh (m : Mem) : Prop := ∀ b, m.next ≤ b → m.blocks b = none

@@ -30,7 +30,7 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 /-- The current instances of the slots are the blocks of the objects. -/
-def SlotR (slotOf : String → Option SlotId) (σ : Slots) (locals : String → Option Spike.BlockId) : Prop :=
+def SlotR (slotOf : String → Option SlotId) (σ : Slots) (locals : String → Option C.BlockId) : Prop :=
   ∀ x s, slotOf x = some s → σ s = locals x
 
 /-- What the slot declarations say of the C function's objects. -/
@@ -41,11 +41,11 @@ def SlotsOK (T : Target) (cs : Array Composite) (slotOf : String → Option Slot
       d.regLike = C.regLikeIn a.body lv ∧ d.type = lv.type
 
 theorem SlotsOK.bind {T cs slotOf decls} {a : C.Act} (h : SlotsOK T cs slotOf decls a) (x : String)
-    (b : Spike.BlockId) : SlotsOK T cs slotOf decls (a.bind x b) := h
+    (b : C.BlockId) : SlotsOK T cs slotOf decls (a.bind x b) := h
 
-theorem SlotR.bind {slotOf : String → Option SlotId} {σ : Slots} {locals : String → Option Spike.BlockId}
+theorem SlotR.bind {slotOf : String → Option SlotId} {σ : Slots} {locals : String → Option C.BlockId}
     (h : SlotR slotOf σ locals) (hinj : ∀ x y s, slotOf x = some s → slotOf y = some s → x = y)
-    {x : String} {s : SlotId} (hs : slotOf x = some s) (b : Spike.BlockId) :
+    {x : String} {s : SlotId} (hs : slotOf x = some s) (b : C.BlockId) :
     SlotR slotOf (σ.bind s b) (fun y => if y = x then some b else locals y) := by
   intro y s' hy
   simp only [Slots.bind]
@@ -57,7 +57,7 @@ theorem SlotR.bind {slotOf : String → Option SlotId} {σ : Slots} {locals : St
 /-- Entering a block: the lowered `scope`'s allocation is the C block's. -/
 theorem allocSlots_allocLocals {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl}
     {dt : QualType → C.DeclTy} :
-    ∀ {xs : List String} {ss : List SlotId} {σ σ' : Slots} {a : C.Act} {m m' : C.Mem} {bs : List Spike.BlockId},
+    ∀ {xs : List String} {ss : List SlotId} {σ σ' : Slots} {a : C.Act} {m m' : C.Mem} {bs : List C.BlockId},
     (∀ t, dt t = L.declTy a.unit t) →
     SlotsOK L.target (L.comps a.unit) slotOf decls a → SlotR slotOf σ a.locals → xs.map slotOf = ss.map some →
     (∀ x ∈ xs, ∃ lv, a.localVar x = some lv) →
@@ -93,7 +93,7 @@ theorem allocSlots_allocLocals {L : C.Linked} {slotOf : String → Option SlotId
 undefined, `Lc.Step.scopeUB`, `C.Step.blockUB`). -/
 theorem allocLocals_allocSlots {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl}
     {dt : QualType → C.DeclTy}
-    {xs : List String} {a a' : C.Act} {m m' : C.Mem} {bs : List Spike.BlockId}
+    {xs : List String} {a a' : C.Act} {m m' : C.Mem} {bs : List C.BlockId}
     (h : C.AllocLocals L a m xs a' m' bs) :
     ∀ {ss : List SlotId} {σ : Slots}, (∀ t, dt t = L.declTy a.unit t) →
       SlotsOK L.target (L.comps a.unit) slotOf decls a → xs.map slotOf = ss.map some →
