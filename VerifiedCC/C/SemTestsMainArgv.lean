@@ -291,8 +291,8 @@ theorem LAV_wf : (LAV).WF := by
   have hod : (LAV).objDefs ⟨none, "main"⟩ = [] := rfl
   have hf : (LAV).funDecls ⟨none, "main"⟩ = [(0, avMain)] := rfl
   have hfd : (LAV).funDefs ⟨none, "main"⟩ = [(0, avMain, avBody)] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
-  case refine_16 =>
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  case refine_15 =>
     intro u P hP g hg
     rcases u with _ | u <;> simp [LAV] at hP
     subst hP; simp [unitAV] at hg

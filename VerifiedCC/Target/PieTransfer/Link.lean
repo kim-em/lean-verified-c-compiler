@@ -96,6 +96,12 @@ theorem ourMentions_rebase (L : Linked) (β : Nat) : Open.ourMentionsOf (L.rebas
   simp only [Open.ourMentionsOf, linked_pieces, List.filter_map, List.flatMap_map, Function.comp_def,
     piece_foreign, piece_mentions]
 
+theorem symSize_rebase (L : Linked) (β : Nat) : Open.symSize (L.rebase β) = Open.symSize L := by
+  funext l; simp [Open.symSize, linked_symbols]
+
+theorem effObjs_rebase (L : Linked) (β : Nat) (F : Open.Iface) : Open.effObjs (L.rebase β) F = Open.effObjs L F := by
+  simp [Open.effObjs, symSize_rebase]
+
 theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L)
     (hal : ∀ x ∈ F.objs, x.2.2 ∣ β) (hal' : ∀ x ∈ F.objAligns, x.2 ∣ β) (h : Open.declsFit L F = true) :
     Open.declsFit (L.rebase β) F = true := by
@@ -103,9 +109,9 @@ theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErro
   unfold Open.declsFit at h ⊢
   rw [ourMentions_rebase]
   simp only [hA, Bool.and_eq_true, List.all_eq_true, linked_symbols, linked_externs, linked_pieces,
-    List.any_map] at h ⊢
-  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
-  refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, fun l hl => by simpa using h5 l hl⟩
+    List.any_map, symSize_rebase, effObjs_rebase] at h ⊢
+  obtain ⟨⟨⟨⟨⟨h1, hi⟩, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, fun l hl => by simpa using h5 l hl⟩
   · intro x hx
     have h1x := h1 x hx
     have hd := hal x hx
@@ -118,10 +124,27 @@ theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErro
         Function.comp_def, piece_foreign, piece_kind, piece_base, piece_hi] at h1x ⊢
       obtain ⟨h0, ⟨ha, p, hp, ⟨hf, hb⟩, hh⟩, hs⟩ := h1x
       refine ⟨h0, ⟨by rw [Nat.add_mod, ha, Nat.mod_eq_zero_of_dvd hd]; simp, p, hp, ⟨hf, by simp; omega⟩, by omega⟩, hs⟩
+  · intro x hx
+    have hix := hi x hx
+    obtain ⟨l, el⟩ := x
+    simp only at hix ⊢
+    rcases Bool.or_eq_true_iff.1 hix with hix | hix
+    · exact Bool.or_eq_true_iff.2 (.inl hix)
+    refine Bool.or_eq_true_iff.2 (.inr ?_)
+    cases en : Open.symSize L l with
+    | none => rw [en] at hix; simp at hix
+    | some n =>
+      cases ea : Open.addrNat L l with
+      | none => rw [en, ea] at hix; simp at hix
+      | some a =>
+        simp only [en, ea, Option.map_some, Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true,
+          Function.comp_def, piece_foreign, piece_kind, piece_base, piece_hi] at hix ⊢
+        obtain ⟨⟨h0, hd⟩, p, hp, ⟨hf, hb⟩, hh⟩ := hix
+        exact ⟨⟨h0, hd⟩, p, hp, ⟨hf, by simp; omega⟩, by omega⟩
   · intro x hx y hy
     have := h2 x hx y hy
-    obtain ⟨l, n, _⟩ := x
-    obtain ⟨l', n', _⟩ := y
+    obtain ⟨l, n⟩ := x
+    obtain ⟨l', n'⟩ := y
     cases e : Open.addrNat L l <;> cases e' : Open.addrNat L l' <;> simp only [e, e', Option.map_some, Option.map_none] at this ⊢
     · trivial
     · trivial

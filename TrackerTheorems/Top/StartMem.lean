@@ -207,9 +207,12 @@ theorem symBlock_init {b : Nat} {s : Sym} (hs : s ∈ L.syms) : InitBlock L s (s
       have hb : symBlock L b s = envBlock L s d s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by
         simp only [symBlock, hod, hdh]
       rw [hb]
-      refine .objEnv hmem hod (fun d' hd' n' hn' => ?_) rfl (fun d' hd' => (hall d' hd').2) rfl rfl
-        (by simp [envBlock, hn, hpos]) ⟨d, hmem, rfl, hty⟩
-      simp [envBlock, hn, (hall d' hd').1 n' hn']
+      refine .objEnv hmem hod (fun d' hd' n' hn' => ?_) (fun d' hd' hu e he => ?_) rfl
+        (fun d' hd' => (hall d' hd').2) rfl rfl (by simp [envBlock, hn, hpos]) ⟨d, hmem, rfl, .inl hty⟩
+      · simp [envBlock, hn, (hall d' hd').1 n' hn']
+      · have : (envBlock L s d s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none)).size = n := by
+          simp [envBlock, hn]
+        rw [this]; exact hwf.elemDiv s hs d' hd' hu d hmem e n he hn
     | none =>
       obtain ⟨hfd, hdefs, -⟩ := fn_cases hwf hs ho' hdh
       have hb : symBlock L b s = fnBlock L s s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by

@@ -940,7 +940,7 @@ theorem startAlign_of {ps : List Ast.Program} [Proof.Lower.Profiles ps] {lcs : L
     obtain ⟨hname, -, hya, -⟩ := global_ok hgy
     rw [← hya]
     exact (hFL.globalAlign _ _ y (gs_get hU) ((middleAt_globals _ U).symm ▸ hy) a (by rw [hname, cfg_symOfRef_refOf]; exact ha)).2
-  | objEnv hmem hdefs _ hal _ _ _ _ =>
+  | objEnv hmem hdefs _ _ hal _ _ _ _ =>
     rw [hal]; exact henv s hs hdefs _ hmem a ha
 
 /-- The facts of the premises the startup memory uses: the lowering, the
@@ -1013,7 +1013,7 @@ theorem startMapped : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Progr
   | fnUnit _ _ hown _ _ => rw [hown] at ho; cases ho
   | fnEnv _ _ hk _ _ _ => simp [Block.isObject, hk] at hobj
   | objUnit _ _ _ _ _ _ hown _ => rw [hown] at ho; cases ho
-  | objEnv hmem hdefs hsizes _ _ _ _ _ =>
+  | objEnv hmem hdefs hsizes _ _ _ _ _ _ =>
     obtain ⟨d, hd, n, hn, -⟩ := hB.complete s hsm (List.ne_nil_of_mem hmem)
     rw [hsizes d hd n hn] at hi
     obtain ⟨p, hp, hk, hb, hh⟩ := (declsFit_env hld.declsFit hwf hsm hdefs hd objs st a ha).2 n hn

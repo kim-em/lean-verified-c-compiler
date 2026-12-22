@@ -264,7 +264,7 @@ theorem global_root_vol {L : C.Linked} {a : C.Act} {m : C.Mem} {s : String} {b�
       | @objUnit u g₀ n bs _ hd₀ _ _ _ _ _ _ _ h =>
         have hmem : (u, g₀) ∈ L.objDefs (symOf a.unit s g.linkage) := by rw [hd₀]; exact List.mem_singleton_self _
         exact ⟨_, (List.mem_filter.1 (VerifiedCC.C.mem_keepFirstCommon hmem)).1, hty.trans h⟩
-      | objEnv _ _ _ _ _ _ _ _ hdt =>
+      | objEnv _ _ _ _ _ _ _ _ _ hdt =>
         obtain ⟨d, hdm, hdty, -⟩ := hdt
         exact ⟨d, hdm, hty.trans hdty⟩
     obtain ⟨d, hdm, hO⟩ := key

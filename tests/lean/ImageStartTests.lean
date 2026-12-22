@@ -540,9 +540,10 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     match b, h with
     | 0, h =>
       cases h
-      refine ⟨bYr b0, rfl, .objEnv (by rw [hod]; exact List.mem_singleton_self _) hdf ?_ rfl ?_ rfl rfl
-        (by show 0 < 4; decide) ⟨_, by rw [hod]; exact List.mem_singleton_self _, rfl, by decide⟩, rfl, rfl, rfl⟩
+      refine ⟨bYr b0, rfl, .objEnv (by rw [hod]; exact List.mem_singleton_self _) hdf ?_ ?_ rfl ?_ rfl rfl
+        (by show 0 < 4; decide) ⟨_, by rw [hod]; exact List.mem_singleton_self _, rfl, .inl (by decide)⟩, rfl, rfl, rfl⟩
       · intro d hd n hn; rw [hod, List.mem_singleton] at hd; subst hd; cases hn; rfl
+      · intro d hd _ e he; rw [hod, List.mem_singleton] at hd; subst hd; cases he
       · intro d hd; rw [hod, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
     | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h

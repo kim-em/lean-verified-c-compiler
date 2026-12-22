@@ -78,8 +78,13 @@ theorem volHit_initBlock {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.s
       have hdef : (u₀, g₀) ∈ S.objDecls s := (C.Linked.mem_objDefs (hd₀ ▸ List.mem_singleton_self _)).1
       refine ⟨_, hdef, hty, hcov _ hdef (hvol _ hdef) ?_, hsize ▸ hsz⟩
       rw [Proof.CStep.typedSize_of_objSize _ hsz]; rfl
-    | objEnv _ _ hsizes _ _ _ _ _ hty =>
+    | objEnv _ _ hsizes _ _ _ _ _ _ hty =>
       obtain ⟨d, hdd, hty, hts⟩ := hty
+      -- A used array of unknown length has no volatile part (`volSized`).
+      have hts : (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome = true := by
+        rcases hts with hts | ⟨hu, hi', -⟩
+        · exact hts
+        · have := hwf.volSized s hs d hdd hu hi'; rw [hvol d hdd] at this; cases this
       have hcd := hcov d hdd (hvol d hdd) hts
       obtain ⟨sz, hsz⟩ := Proof.CStep.objSize_of_coversB _ _ hcd
       exact ⟨d, hdd, hty, hcd, (hsizes d hdd sz hsz) ▸ hsz⟩

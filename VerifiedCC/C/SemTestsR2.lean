@@ -36,8 +36,11 @@ fixtures they reuse), one or more per finding of the review;
 * out-of-range placements at pointer-to-integer conversions (6.3.2.3p6):
   `ptrToInt_high_placement_ub` (`RedUB`, `Step.exprUBSome`);
 * an external incomplete array (6.7.6.2p4; #1207) is a declared type
-  (`extern_array_declType`, `DeclTypeOK`), refused when no unit defines
-  it (`extern_array_env_refused`, `Linked.WF.envSized`; #1107);
+  (`extern_array_declType`, `DeclTypeOK`); when no unit defines it and
+  no declaration sizes it, the environment's block has a free positive
+  size of whole elements (`extern_array_env_block`,
+  `extern_array_env_partial`, `InitBlock.objEnv`), which the statements
+  take from the image (`Correctness.ImageMem`);
 * internal-linkage references (6.9p3): `static_fn_undefined_unlinkable`
   (`Linked.WF.localDef`);
 * impossible reads are no violation: `impossible_read_not_envbad`
@@ -516,7 +519,7 @@ theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk 
     (by decide))
   simp [intObj, mem1, hne] at hb
 
-/-! ### External incomplete arrays: `int a[]` is a declared type, refused when no unit defines it -/
+/-! ### External incomplete arrays: `int a[]` is a declared type, of whole elements when no unit defines it -/
 
 def gAI : GlobalVar := { gv "a" .external .declaration with type := .mk (.array intTy .incomplete) {} none }
 
@@ -540,15 +543,37 @@ def unitAIUsed : Program :=
 
 def LAIEnv : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAIUsed] }
 
-/-- **No unit defines it: refused** (`Linked.WF.envSized`; #1107, #1207):
-nothing ties the environment's block of an `int a[]` that no
-declaration sizes to its foreign definition's size yet. -/
-theorem extern_array_env_refused : ¬ LAIEnv.WF := by
-  intro h
+/-- The environment's `a` of `n` bytes, of the incomplete declaration's
+type. -/
+def envAI (n : Nat) : Block := blk0 (LAIEnv.declTy 0 gAI.type) n gAI.align (.object true) .env none true
+
+/-- **No unit defines it and no declaration sizes it: a block of whole
+elements** (#1207, ledger 193 a): its size is free in the semantics
+(`InitBlock.objEnv`; the statements take it from the image's symbol,
+`Correctness.ImageMem`), here 12 bytes, three `int`s, of the
+declaration's type, whose elements are those that fit
+(`Layout.Sub.famElem`). -/
+theorem extern_array_env_block : InitBlock LAIEnv ⟨none, "a"⟩ (envAI 12) := by
   have ho : LAIEnv.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
-  have := h.envSized ⟨none, "a"⟩ (by decide) rfl (0, gAI) (by rw [ho]; exact List.mem_cons_self)
-    (.inr ⟨unitAIUsed, rfl, by decide⟩)
-  revert this; decide
+  refine .objEnv (u := 0) (g := gAI) (by rw [ho]; exact List.mem_cons_self) rfl ?_ ?_ rfl ?_ rfl rfl (by decide)
+    ⟨(0, gAI), by rw [ho]; exact List.mem_cons_self, rfl, .inr ⟨.inr ⟨unitAIUsed, rfl, by decide⟩, by decide, ?_⟩⟩
+  · intro d hd n hn; rw [ho, List.mem_singleton] at hd; subst hd; cases hn
+  · intro d hd _ e he; rw [ho, List.mem_singleton] at hd; subst hd; cases he; decide
+  · intro d hd; rw [ho, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
+  · intro d hd; rw [ho, List.mem_singleton] at hd; subst hd; rfl
+
+/-- **A partial element is no startup block**: six bytes do not hold a
+whole number of `int`s (`InitBlock.objEnv`; C17 6.2.5p20), so the
+image's symbol must hold whole elements (`Open.declsFit` (f)). -/
+theorem extern_array_env_partial : ¬ InitBlock LAIEnv ⟨none, "a"⟩ (envAI 6) := by
+  intro h
+  cases h with
+  | objEnv _ _ _ hdiv =>
+    have := hdiv (0, gAI) List.mem_cons_self (.inr ⟨unitAIUsed, rfl, by decide⟩) 4 rfl
+    revert this; decide
+  | objUnit h => cases h
+  | fnUnit h => cases h
+  | fnEnv h => exact h rfl
 
 /-! ### Two declarations of an environment object: `a` declared (not
 defined) as `int a[]` in one unit and as `int a[2]` in another
@@ -575,12 +600,16 @@ theorem objEnv_two {L : Linked} {u u' : Nat} (hd : L.objDecls ⟨none, "a"⟩ = 
     InitBlock L ⟨none, "a"⟩ (envA (L.declTy u' gAC.type)) := by
   have hmem : ∀ d, d ∈ L.objDecls ⟨none, "a"⟩ ↔ d = (u, gAI) ∨ d = (u', gAC) := by
     intro d; rcases hd with hd | hd <;> rw [hd] <;> simp [or_comm]
-  refine .objEnv (u := u') (g := gAC) ((hmem _).2 (.inr rfl)) hdef ?_ rfl ?_ (by rcases hd with hd | hd <;> rw [hd] <;> rfl) rfl (Nat.succ_pos 7)
-    ⟨(u', gAC), (hmem _).2 (.inr rfl), rfl, ?_⟩
+  refine .objEnv (u := u') (g := gAC) ((hmem _).2 (.inr rfl)) hdef ?_ ?_ rfl ?_ (by rcases hd with hd | hd <;> rw [hd] <;> rfl) rfl (Nat.succ_pos 7)
+    ⟨(u', gAC), (hmem _).2 (.inr rfl), rfl, .inl ?_⟩
   · intro d hd' n hn
     rcases (hmem d).1 hd' with rfl | rfl
     · cases hn
     · rw [ht, hcu'] at hn; cases hn; rfl
+  · intro d hd' _ e he
+    rcases (hmem d).1 hd' with rfl | rfl
+    · rw [ht, hcu] at he; cases he; exact ⟨2, rfl⟩
+    · rw [ht, hcu'] at he; cases he
   · intro d hd'; rcases (hmem d).1 hd' with rfl | rfl <;> exact Nat.dvd_refl _
   · rw [ht, hcu', heu']; rfl
 
@@ -603,7 +632,7 @@ def LUse : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.bas
 `a` is a symbol of the program, only through unit 1's use, so it needs a
 startup block; that block exists, of the sized declaration's size and
 type (`InitBlock.objEnv`, whose declared-type premise has a witness
-whenever a declaration of an object no unit defines is used, `Linked.WF.envSized`). -/
+whenever a declaration of an object no unit defines is used). -/
 theorem objEnv_used_sized :
     (⟨none, "a"⟩ : Sym) ∈ LUse.syms ∧ (usedSyms unitAI).contains "a" = false ∧
       InitBlock LUse ⟨none, "a"⟩ (envA (LUse.declTy 1 gAC.type)) :=
@@ -631,27 +660,31 @@ theorem objEnv_incomplete_neither_order :
     | fnUnit hd' => cases hd'
     | fnEnv hd' => exact hd' rfl
     | objUnit hd' => cases hd'
-    | objEnv _ _ _ _ _ _ _ _ hsel =>
+    | objEnv _ _ _ _ _ _ _ _ _ hsel =>
       obtain ⟨d, hd, hty, hs⟩ := hsel
       have hds : LIC.objDecls ⟨none, "a"⟩ = [(0, gAI), (1, gAC)] := rfl
       rw [hds] at hd
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
       rcases hd with rfl | rfl
-      · exact absurd hs (by decide)
+      · rcases hs with hs | ⟨-, -, hall⟩
+        · exact absurd hs (by decide)
+        · exact absurd (hall (1, gAC) (by rw [hds]; simp)) (by decide)
       · simp [envA, blk0, Linked.declTy, gAI, gAC] at hty
   · intro h
     cases h with
     | fnUnit hd' => cases hd'
     | fnEnv hd' => exact hd' rfl
     | objUnit hd' => cases hd'
-    | objEnv _ _ _ _ _ _ _ _ hsel =>
+    | objEnv _ _ _ _ _ _ _ _ _ hsel =>
       obtain ⟨d, hd, hty, hs⟩ := hsel
       have hds : LCI.objDecls ⟨none, "a"⟩ = [(0, gAC), (1, gAI)] := rfl
       rw [hds] at hd
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
       rcases hd with rfl | rfl
       · simp [envA, blk0, Linked.declTy, gAI, gAC] at hty
-      · exact absurd hs (by decide)
+      · rcases hs with hs | ⟨-, -, hall⟩
+        · exact absurd hs (by decide)
+        · exact absurd (hall (0, gAC) (by rw [hds]; simp)) (by decide)
 
 /-! ### Internal-linkage references: `static int f(void); int main(void) { return f(); }` -/
 
