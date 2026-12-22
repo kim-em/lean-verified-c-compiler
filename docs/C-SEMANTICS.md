@@ -12830,9 +12830,10 @@ rest of the process:
   `int *main(void)` is not booted, `ptr_main_not_booted`, and its return
   is never an `exit` with a 64-bit status. `MainDef` restricts which
   external definition boots (5.1.2.2.1p1); the intake separately refuses,
-  in any unit and by C name or assembler symbol, a variadic function
-  named `main` (`Slice.checkFunction`, varargs-defs PR 1a;
-  `va_main_not_booted`) and a `_Noreturn` `main` (`Slice.checkNoreturn`,
+  in any unit and by C name or assembler symbol, a variadic definition
+  named `main`, a static one included (`Slice.checkFunction`,
+  varargs-defs PR 1a; `va_main_not_booted`; a declaration without a
+  body is not refused) and a `_Noreturn` `main` (`Slice.checkNoreturn`,
   6.7.4p4). Otherwise, in open units, a function named `main` is an
   ordinary function.
   Returning `v` from

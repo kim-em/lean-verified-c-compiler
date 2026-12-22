@@ -1081,7 +1081,10 @@ as any definition's; `DefCovered` itself (`C/AbiDomain.lean`, which the
 statements reach) is unchanged and excludes every variadic type. The
 two differ only on variadic definitions, which no call in can enter
 (*Foreign calls into variadic definitions*, below). The
-correctness proofs read `DefCovered` from `InSlice`. Mutants
+correctness proofs read `DefCovered` from `InSlice` for the definitions
+that are not variadic (`defCovered`, `DefOKAt.covered_src` take
+`d.type.variadic = false`); for a variadic one `InSlice` gives `DefCovered`
+of its named-parameter type. Mutants
 `c1-slice-abi` and `c1-slice-abi-unchecked`, killed by
 `IntakeTests.valist_param_rejected` and `valist_param_check`.
 
@@ -1761,7 +1764,11 @@ assumes of the other code in the process:
   machine's call in at such an address, with admissible operations, is
   matched by a violation; the
   emission proof uses the canonical `callIn fa [] ops stackLo (Abi.inWitness d)`, which matches
-  every machine call in there. The matching C event is not unique at
+  every machine call in there when emission finds no function at the
+  address; at a known variadic function's address (`emitSim_callIn`'s
+  `some` branch) it builds the arguments from the function's named
+  parameters instead (`inArgs`), and `CallInShape` admits that payload
+  too, as any at an address `CallInTarget` refuses. The matching C event is not unique at
   such an address: another argument list whose layout the machine data
   satisfies matches too. Narrowing it to the canonical payload is
   follow-up #518.
