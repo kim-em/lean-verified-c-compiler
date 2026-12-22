@@ -944,11 +944,11 @@ Specification (`VerifiedCCSpec`):
   and the loader assumption's run check. Combined, they still differ from
   `Placed`: non-overlap is global, section order holds only within each
   object, and each object's pieces form one run, which `Placed` does not
-  ask. (iii) A read-only object's range
-  (`roObj` in `Link.link` and `linkWith`) is checked per loaded object
-  (B(iv)a), since on one hull over both images the lower image's `.data`
-  lies within the `.rodata` hull and every ordinary two-image layout
-  would be refused. `ImageCheck`'s `segmentProblems`, `roSegmentProblems`
+  ask. (iii) `Link.link` and `linkWith` refuse a writable object that
+  overlaps any loaded object's `.rodata` range
+  (`Linked.readOnlyObjects`, #1381), not one hull over both images, in
+  which the lower image's `.data` would lie and every ordinary two-image
+  layout would be refused (`LinkTests.two_object_writable_links`). `ImageCheck`'s `segmentProblems`, `roSegmentProblems`
   and `codeUnmapped` still read one hull; for the joint image each is an
   obligation of the joint image check, to be made per object there. (iv)
   The loader's hidden data objects (`Link.loaderDataObjs`, the inventory's

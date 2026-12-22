@@ -104,13 +104,15 @@ def renameDir (f : Label → Label) (d : SDir) : SDir :=
     | .byteArray a => .byteArray a }
 
 /-- **A component with its names renamed by `f`**: its pieces' labels
-and mentions (`renameDir`), its definitions, and the labels of its
-writable objects and of its volatile-access table. -/
+and mentions (`renameDir`), its definitions, the labels of its
+writable objects and of its volatile-access table, and its external
+names (`extSyms`). -/
 def renameComp (f : Label → Label) (c : Component) : Component :=
   { c with pieces := c.pieces.map fun p => { p with dirs := p.dirs.map (renameDir f) },
            defs := c.defs.map fun d => { d with name := f d.name },
            writable := c.writable.map fun e => (f e.1, e.2),
-           vols := c.vols.map fun e => (f e.1, e.2) }
+           vols := c.vols.map fun e => (f e.1, e.2),
+           extSyms := c.extSyms.map f }
 
 /-- The listed objects that musl 1.2.5's loader reads or writes through a
 slot before it hands control to the program. -/

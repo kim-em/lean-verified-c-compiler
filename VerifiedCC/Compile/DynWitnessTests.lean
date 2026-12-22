@@ -84,8 +84,9 @@ theorem w_onlyLoader : Main.OnlyLoaderNames wExe wLib [ldC] := by
   simp only [wExe, wLib, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
     or_false] at hc
   rcases hc with rfl | rfl
-  · have : stC.mentions = [] := by decide +kernel
-    rw [this] at hm; cases hm
+  · have : ∀ s ∈ loaderDataObjs, s ∉ stC.mentions ++ stC.extSyms ++ stC.defs.map (·.name) := by
+      decide +kernel
+    exact this s ‹_› hm
   · exact hn (List.mem_singleton_self _)
 
 /-- **The source premises' check holds**, evaluated by the kernel. -/
@@ -117,5 +118,34 @@ theorem witness_links : True := by
     expectEq (cs.zipIdx.flatMap fun (c, j) => (c.defs.filter (·.name == "f")).map fun d => (j, d.weak))
       [(0, false), (2, true)]
   trivial
+
+/-! ## The premises read a foreign component's external names
+
+A foreign component's pieces are opaque, so after a successful link its
+`mentions` and `refs` are empty and its references survive only in
+`extSyms`, its input object's undefined non-local symbols. -/
+
+/-- A foreign component of `libc.so` with one external name `s` and no
+pieces. -/
+def extOnly (s : Label) : Component := { relro := [], foreign := true, pieces := [], defs := [], extSyms := [s] }
+
+/-- **`OnlyLoaderNames` refuses a foreign component that names `__libc`
+only in its external names.** -/
+theorem extSyms_loaderName_refused :
+    ¬ Main.OnlyLoaderNames wExe { wLib with foreign := extOnly "__libc" :: wLib.foreign } [ldC] := by
+  intro h
+  refine h (extOnly "__libc") (by simp) ?_ "__libc" (by decide) (by simp [extOnly])
+  intro hm
+  simp only [List.mem_singleton] at hm
+  have := congrArg Component.extSyms hm
+  simp [extOnly, ldC] at this
+
+/-- **A section bound named only in a foreign component's external names
+asks for the bounds** (`dynEnv.bounds`), and without that name it does
+not. -/
+theorem extSyms_bounds :
+    (Main.dynEnv wExe { wLib with foreign := extOnly "__start_hooks" :: wLib.foreign }).bounds "hooks" = true ∧
+      (Main.dynEnv wExe wLib).bounds "hooks" = false := by
+  decide +kernel
 
 end VerifiedCC.Compile.DynWitnessTests

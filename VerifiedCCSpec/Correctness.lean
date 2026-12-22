@@ -596,8 +596,8 @@ structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.C
   /-- `readOnlyObject`: a foreign label that survives resolution and
   names an object the units may modify (`writableNames`) is in a `.data`
   or `.bss` piece. Stricter than the check, which asks only that the
-  object's extent not overlap the `.rodata` hull (and which a link with
-  no `.rodata` skips). -/
+  object's extent overlap no loaded object's `.rodata` range
+  (`Link.Linked.readOnlyObjects`; a link with no `.rodata` skips it). -/
   writable : ∀ (j : Nat) (c : Link.Component), foreign[j]? = some c → ∀ p ∈ c.pieces,
     ∀ l ∈ (Link.erase foreign j p c).labels, l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss
 
@@ -962,7 +962,13 @@ For `libc.so` that is its `.dynsym`; for the executable, what `ld`
 exports into it (for a PIE, what a shared library on the link line
 refers to, and what `--dynamic-list` or `-rdynamic` asks). A name that
 a unit of the image makes hidden is not exported, whatever the list says
-(`DynImage.exported`). -/
+(`DynImage.exported`). Each foreign component is built from one input
+object of the image, the way the image check's commons evidence
+components are, so that its external names (`Link.Component.extSyms`)
+are that object's, which the check authenticates (for `libc.so`, the
+MUSL-SH-5 check; docs/TRUST.md, *A foreign component's external
+names*). The image check's merged foreign component, whose `extSyms`
+are lossy, is not one. -/
 structure DynImage where
   units : List (Opts × Ast.Program)
   bases : List (List Nat)
@@ -1077,24 +1083,25 @@ def dynImages (exe lib : DynImage) : C.Images where
 both images (`C.LinkEnv`), on the joint names: a name is undefined when
 neither the units nor a foreign component defines it; a foreign strong
 definition overrides; a foreign reference to a section bound `__start_n`
-or `__stop_n` asks for the bounds of `n`. -/
+or `__stop_n` (a mention of its pieces, or one of its external names,
+`Link.Component.extSyms`) asks for the bounds of `n`. -/
 def dynEnv (exe lib : DynImage) : C.LinkEnv where
   undefined s := !(dynUnits exe lib).any (fun u => C.definesExt u.2 s) &&
     !(dynForeign exe lib).any fun c => c.defs.any (·.name == s)
   overrides s := (dynForeign exe lib).any fun c => c.defs.any fun d => d.name == s && !d.weak
   bounds n := (dynForeign exe lib).any fun c =>
-    c.refs.contains ("__start_" ++ n) || c.refs.contains ("__stop_" ++ n)
+    (c.refs ++ c.extSyms).contains ("__start_" ++ n) || (c.refs ++ c.extSyms).contains ("__stop_" ++ n)
 
 /-- **The names of image `img` as written**: its units' symbols (every
 entry's, the other C names' included), alias targets and references
 (`C.usedSyms`, and the other C names' bodies'), its foreign components'
-labels, mentions and definitions, and its export list. -/
+labels, mentions, external names and definitions, and its export list. -/
 def DynImage.names (img : DynImage) : List String :=
   img.units.flatMap (fun u =>
     (u.2.globals.toList ++ u.2.sharedGlobals.toList).flatMap (fun g => g.symbol :: g.attrs.aliasOf.toList) ++
     (u.2.functions.toList ++ u.2.sharedFunctions.toList).flatMap (fun f => f.symbol :: f.attrs.aliasOf.toList) ++
     C.usedSyms u.2 ++ u.2.sharedFunctions.toList.flatMap C.fnRefs) ++
-  img.foreign.flatMap (fun c => c.labels ++ c.mentions ++ c.defs.map (·.name)) ++ img.exports
+  img.foreign.flatMap (fun c => c.labels ++ c.mentions ++ c.extSyms ++ c.defs.map (·.name)) ++ img.exports
 
 /-- **No name of either image is spelt as a qualified one could be**: none
 holds a `$` (`Link.qualName`). So the joint spelling is one-to-one on
@@ -1211,14 +1218,18 @@ def PreHandoffFree (exe : DynImage) : Prop :=
 /-- **Only the loader names the loader's data objects**: no foreign
 component of either image other than the loader's (`ldso`) names one
 (`Link.loaderDataObjs`), so that, before the handoff and after it, the
-loader is the only foreign code that can reach them. The inventory
-script checks it on the `lean-cc`-built `libc.so` (MUSL-SH-6), pending
-until that build exists. It reads the names as written: a mention by a
-component of `libc.so` is one of the joint name, and a mention by one of
-the executable's, which does not reach `libc.so`'s private object, is
-refused too. -/
+loader is the only foreign code that can reach them. A component names
+`s` when a piece mentions it, when it is one of its external names
+(`Link.Component.extSyms`, its input object's undefined non-local
+symbols; a component is one input object, `DynImage`), or when it
+defines it. The inventory script checks it on the `lean-cc`-built
+`libc.so` (MUSL-SH-6), pending until that build exists. It reads the
+names as written: a mention by a component of `libc.so` is one of the
+joint name, and a mention by one of the executable's, which does not
+reach `libc.so`'s private object, is refused too. -/
 def OnlyLoaderNames (exe lib : DynImage) (ldso : List Link.Component) : Prop :=
-  ∀ c ∈ exe.foreign ++ lib.foreign, c ∉ ldso → ∀ s ∈ Link.loaderDataObjs, s ∉ c.mentions
+  ∀ c ∈ exe.foreign ++ lib.foreign, c ∉ ldso → ∀ s ∈ Link.loaderDataObjs,
+    s ∉ c.mentions ++ c.extSyms ++ c.defs.map (·.name)
 
 /-- The choice that calls no inline copy (C17 6.7.4p7): every call of an
 inline-only function calls its external definition. -/
