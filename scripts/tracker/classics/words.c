@@ -35,11 +35,18 @@ int main(void) {
   unsigned data[8];
   unsigned s;
   int i;
+#ifdef WORDS_REPEAT
+  /* bench/run.py's bench-sized build: WORDS_REPEAT repetitions. */
+  for (long rep = 0; rep < WORDS_REPEAT; rep++) {
+#endif
   for (i = 0; i < 8; i++)
     data[i] = 0x9e3779b9u * (unsigned)(i + 1);
   s = checksum(data, 8);
   for (i = 28; i >= 0; i -= 4)
     putchar(hex[(s >> i) & 15u]);
   putchar('\n');
+#ifdef WORDS_REPEAT
+  }
+#endif
   return 0;
 }
