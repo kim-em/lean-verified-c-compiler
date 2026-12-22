@@ -4685,8 +4685,11 @@ semantics, gives for the linked, loaded image: `ImageGuarantee`, under the
 premises of `ToImageStatement` (or `ToImageFromStatement`). The
 statement is trusted, as `Correctness.lean`'s are; it leaves
 `Correctness.lean` unchanged. Of its premises, the link premises are the
-safe-program corollary's (above), and the following are the consumer's
-obligations, which nothing in the compiler or its checks establishes:
+safe-program corollary's (above), and the intake (`Intake` of each
+unit, as Theorem 2' asks) is the compiler's: for the shipped compiler a
+successful compile gives it (`intake_of_compileObj`, `Main/Total.lean`).
+The following are the consumer's obligations, which nothing in the
+compiler or its checks establishes:
 
 - **The proofs and the environment's admission.** The specifications'
   proofs, that static initialisers are defined under the image's
@@ -4700,13 +4703,16 @@ obligations, which nothing in the compiler or its checks establishes:
   environment keeps it between the units' yields and their next entry
   (`EnvKeeps`), and it requires every entry to be specified: every call
   in the contract permits, a callback included, names a symbol with a
-  specification (`EntriesSpecified`). The proofs keep the invariant at
-  their own yields and returns only, and an unproved callback's return
-  could break it.
+  specification (`EntriesSpecified`). A proof keeps the invariant at
+  every yield inside its invocation, nested callbacks' yields included,
+  and at its own matching return, but not at the return of a callback
+  into an unproved function, which could break it.
 - **The environment never takes the placement fallback** (`NoEnvPlaceUB`).
   When a response of an admissible shape (the response checks
-  `C.EnvRespOK` asks, a call in's target decoding among them) that the
-  environment's contract permits has operations with no outcome in
+  `C.EnvRespOK` asks, a call in's target, coverage, shapes and argument
+  decoding among them) that the environment's contract permits, both
+  judged in the memory before the operations, since there is no memory
+  after them, has operations with no outcome in
   memory (no `C.Mem.EnvOps` outcome, but a placement failure,
   `C.Mem.EnvPlaceFail`: for example, a read that would reveal a block at an
   address no consistent placement allows), the C semantics makes that
@@ -4720,10 +4726,12 @@ obligations, which nothing in the compiler or its checks establishes:
 - **Nothing is claimed about the environment's activity after its last
   return** (restriction 10, docs/C-SEMANTICS.md; *What the traces
   cover*, `Correctness.lean`). With no call pending, a trace event
-  records the environment's memory operations only when it next calls
-  in, exits or aborts. What the environment reads or writes with no
-  call pending, after the units last return to it, with no later call
-  in, `exit` or `abort`, appears in no trace, and the
+  records the environment's successful memory operations only when it
+  next calls in, exits or aborts. What the environment successfully
+  reads or writes with no call pending, after the units last return to
+  it, with no later call in, `exit` or `abort`, appears in no trace (an
+  attempt the semantics classifies as a violation is recorded on the
+  violation's trace), and the
   guarantee says nothing about it. In plain words: a consumer that relies
   on what foreign code does with shared memory after the final return
   must establish it separately, outside this guarantee.

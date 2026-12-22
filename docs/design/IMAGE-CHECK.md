@@ -282,10 +282,16 @@ invariant in every outcome of the operations, `C.SymAddr`, the
 contract's permission, the precondition and `C.CallAdmits`), and gives
 the entry, result and return memory of one source witness, as this
 section asks. Entry coverage follows from the same case split. The
-premise lists in this section above and below are historical: the
-current premises are the definitions in
-`VerifiedCCSpec/ImageGuarantee.lean` (an admitted callback may enter a
-function with no specification; the placement-fallback premise and
+whole call-local proof route in this section (the continuation
+invariant relating the two entry states and their shared bytes, and the
+premise lists above and below) is superseded: case (B) relates the
+machine's call in to the source's by the boundary relation's entry case
+(address, operations, arguments, layout witnesses; `Abi.AbiMatch`'s
+`callIn`), and a return by its `retOut` case (the result, and the
+snapshot's bytes), not entry memories byte by byte. The current
+premises are the definitions in `VerifiedCCSpec/ImageGuarantee.lean`
+(in the plain form an admitted callback may enter a function with no
+specification; the placement-fallback premise and
 the invariant-relative form's premises, `EnvKeeps` and
 `EntriesSpecified`, under which every entry is specified, are
 explicit), and docs/TRUST.md lists the consumer's obligations.
@@ -900,8 +906,9 @@ for Kim's review.
    in section 4): `toImage` is derived from `compile_safe`.
 4. **`CImplements.toImage`** (#240), both forms; standard axioms and the
    independent-kernel check. Since 22 Dec 2026 in stages: the trusted
-   statements (`VerifiedCCSpec/ImageGuarantee.lean`, with non-vacuity
-   tests, `tests/lean/ImageGuaranteeTests.lean`), the C-level safety and
+   statements, which S1 delivers together with item 2's statement
+   (`VerifiedCCSpec/ImageGuarantee.lean`, with non-vacuity tests,
+   `tests/lean/ImageGuaranteeTests.lean`), then the proofs: the C-level safety and
    entry lemmas with the composition with `compile_safe`, then the
    invariant-relative form.
 5. **The frozen-AST compile API** (#242): the library entry and

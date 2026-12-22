@@ -69,9 +69,12 @@ return of the witness (its result, and the memory at the return,
 `Abi.AbiMatch`'s `retOut` case: the snapshot's bytes), whose
 specification `CallInTotal` gives. A predicate on source-only facts (block
 identity, provenance, definedness) is about the witness, not something
-the image's bytes show. What the environment does with no call pending,
-after the last return to it with no later call in, `exit` or `abort`,
-is in no trace
+the image's bytes show. What the environment successfully does with no
+call pending, after the last return to it with no later call in, `exit`
+or `abort`, is in no trace (an attempt the semantics classifies as the
+environment's violation, such as an `envStep` with no call pending, is a
+labelled step to `envWrong`, and its operations are on that violation
+trace)
 (restriction 10, docs/C-SEMANTICS.md; *What the traces cover*,
 `Correctness.lean`).
 
@@ -230,11 +233,13 @@ def ToImageStatement (compile : Compiler) : Prop :=
 
 /-- **The environment keeps the invariant `Inv`**: at every waiting
 configuration reachable from a source start matching the image whose
-memory satisfies `Inv`, every environment step to a waiting state
-(`envStep`, `envIdle`, the steps of a pending `asm` block) keeps it, and
-so does every outcome of the operations of a call in that the contract
-permits in at least one outcome (`C.ContractOK`), before its arguments
-are decoded and bound. -/
+memory satisfies `Inv`, every labelled step to a waiting configuration
+(an `envStep`, the steps of a pending `asm` block) keeps it (a silent
+idle step keeps the memory as it is; a step that leaves the waiting
+configuration, an `extRet` or a call in, is outside this clause), and
+every outcome of the operations of a call in that the contract permits
+in at least one outcome (`C.ContractOK`) satisfies it, before the call's
+arguments are decoded and bound. -/
 def EnvKeeps (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
     (Inv : C.Mem → Prop) : Prop :=
   ∀ c₀ stk m log, ImageStart Target.x86_64_linux units L s₀ c₀ →
