@@ -555,7 +555,7 @@ theorem snap_unplaced_any (v : BitVec 8) : bndDeadU.SnapOK (fun a => if a = 0x10
   have : bndDeadU.intByte (savedShared.contents (0x1010 - 0x1010)) = none := by decide +kernel
   rw [this] at hw; cases hw
 
-/-! ### A byte of a live pointer in shared memory (`c17-1137-2`, the live case of `c17-143`)
+/-! ### A byte of a live pointer in shared memory (the live case of `c17-143`)
 
 `int x = 0; int *p = &x; __builtin_memcpy(&saved, &p, 1); host(&saved);`
 with `x` still live: C17 gives `saved` the determinate first byte of
@@ -563,9 +563,12 @@ with `x` still live: C17 gives `saved` the determinate first byte of
 pointer, so nothing makes `x` reachable (`Mem.Reachable`'s `WordReach`
 needs eight bytes in order), and a block no read placed has no address.
 `saved` is shared and placed; `x` (block 2) is live with no address. The
-shared view masks the byte, so an external precondition that asks for
-it is false (a call goes `wrong` by `Step.callPreUB`), and a return's
-snapshot may give it any byte. -/
+raw predicates at this memory mask the byte: its shared view has none
+(`live_view_masked`) and a snapshot of it may give any byte
+(`live_snap_any`). A handover does not judge them there: it first
+places `x` (`Mem.RevealShared.live`, #1132), so the view a precondition
+sees and the return's snapshot give the byte its value
+(`SemTestsRevealShared.bndLive_reveal_every`). -/
 
 /-- `saved`, shared and placed at `0x1010`, holding the first fragment of
 `&x`, and `x` (block 2) live, never placed nor exposed. -/
