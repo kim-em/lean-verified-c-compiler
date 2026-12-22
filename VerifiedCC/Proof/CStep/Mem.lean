@@ -684,8 +684,9 @@ theorem free_keep_ne {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = so
       fun h => absurd rfl h⟩
   · exact ⟨x, by rw [free_blocks]; simp only [hbb, ↓reduceIte]; exact hx, rfl, rfl, fun _ => rfl⟩
 
-/-- Distinct live blocks (`bs`): `Nodup` and each alive. Ownership is
-checked separately (`Progress.ScopesOK`). -/
+/-- Distinct live blocks (`bs`): `Nodup` and each alive, of any owner
+(an environment-owned block too). `Progress.ScopesOK` additionally asks
+unit ownership of a state's scopes. -/
 def LiveDistinct (m : Mem) (bs : List BlockId) : Prop := bs.Nodup ∧ ∀ b ∈ bs, m.isAlive b
 
 /-- `freeAll` of distinct live blocks keeps the invariant, the other

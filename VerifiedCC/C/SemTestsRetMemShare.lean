@@ -43,8 +43,8 @@ docs/C-SEMANTICS.md, `c17-1445-1`).
   label, since the
   fallback's premise fails for every padding choice (`PadStore`) and
   store, by the placement of `s` at 64 and the object at 4096
-  (`plGood`). With integer bytes and no fragments, the exposure is the
-  identity (`exposeFrags_ints`).
+  (`plGood`). With integer bytes and no fragments, the identity is an
+  exposure (`exposeFrags_ints` gives that witness).
 -/
 
 namespace VerifiedCC.C.SemTestsRetMemShare
@@ -372,7 +372,7 @@ facts about the memory before the store: its invariant `MInv` (blocks
 below `next`, for the closure's finiteness; live blocks not dead, for
 the reveals), and that the freed blocks are distinct and alive
 (`LiveDistinct`, as `freeAll_pres` asks: freeing a dead block again
-moves its death later, which a placement need not survive). With
+can extend its recorded lifetime, which a placement need not survive). With
 `0 < n`, the store gives that the pointer designates a live object at
 an offset in bounds (`storeAgg_ptr`). At `n = 0` it need not: an
 unresolved ambiguous pointer whose upper block is dead resolves to one
@@ -427,7 +427,9 @@ theorem shareUB_needs_exhaustion {T : Target} {cs : Array Composite} {es : Array
 
 /-- **So, when some exposure exists, the premise of
 `Step.retOutMemShareUB` fails** (both of its disjuncts) while the memory
-after the store has a bounded consistent placement. -/
+after the store has a bounded consistent placement, under the
+hypotheses of `shareUB_needs_exhaustion` (`MInv`, the freed blocks live
+and distinct, a store of positive size). -/
 theorem shareUB_premise_false {T : Target} {cs : Array Composite} {es : Array EnumInfo} {q : QualType}
     {ks : List BlockId} {roots : List Val} {m m₁ : Mem} {n al : Nat} {p : Ptr} {bs : List AByte}
     {b : BlockId} {off : Nat}
@@ -480,8 +482,9 @@ theorem good_minv : MInv mGood where
       · simp [mGood, mem, h0, h1] at hb
   consistent := ⟨plGood, good_consistent.1⟩
 
-/-- Integer bytes have no fragment to expose: the exposure is the
-identity. -/
+/-- Integer bytes have no fragment to expose: the identity is an
+exposure of them (this gives the witness; it does not state that it is
+the only one). -/
 theorem exposeFrags_ints {m : Mem} : ∀ {bs : List AByte}, (∀ x ∈ bs, ∃ v, x = .int v) → m.ExposeFrags bs m
   | [], _ => .nil
   | x :: bs, h => by
