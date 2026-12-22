@@ -69,9 +69,9 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {u b
   {P : Mem}
 
 theorem ptrVal_out (hT : L.target = Target.x86_64_linux) (hA : RmA u b A)
-    (hout : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0)) (l₀ l₁ : SrcPos) :
+    (hout : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0 .whole)) (l₀ l₁ : SrcPos) :
     ptrVal ⟨L, A⟩ P (.mk (.conv .lvalue (.mk (.var (.local "out")) tPC .lvalue l₀) false false []) tPC .rvalue l₁) =
-      some (.blk bd 0) := by
+      some (.blk bd 0 .whole) := by
   simp only [ptrVal, readPtr]
   simp [ptrTy, hA.declVol (L := L) (x := "out") (by simp [rmNames]), refBlock, hA.out, access_pc hT, hout, QualType.ty,
     QualType.quals]
@@ -80,9 +80,9 @@ theorem ptrVal_out (hT : L.target = Target.x86_64_linux) (hA : RmA u b A)
 theorem ptrVal_letAdd (hL : RmLink L u bl) (hA : RmA u b A) (hlet : LetBlock bl P) {i : Ast.Expr} {idx : Nat}
     (hidx : idx < 7) (hi : pureVal ⟨L, A⟩ P i = some (idx : Int)) (l : List SrcPos) :
     ptrVal ⟨L, A⟩ P (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "letters" none)) tLetters
-      .lvalue l[0]!) false false []) tPCC .rvalue l[1]!) i 1 false) tPCC .rvalue l[2]!) = some (.blk bl idx) ∧
+      .lvalue l[0]!) false false []) tPCC .rvalue l[1]!) i 1 false) tPCC .rvalue l[2]!) = some (.blk bl idx .whole) ∧
     ptrVal ⟨L, A⟩ P (.mk (.conv .arrayDecay (.mk (.var (.global "letters" none)) tLetters .lvalue l[0]!) false false [])
-      tPCC .rvalue l[1]!) = some (.blk bl 0) := by
+      tPCC .rvalue l[1]!) = some (.blk bl 0 .whole) := by
   obtain ⟨blk, hb, hok, hs⟩ := hlet.decay (A := A) hL.target l[0]!
   have hres : refBlock ⟨L, A⟩ (.global "letters" none) = some bl := by
     simp only [refBlock]; rw [hA.unit]; exact hL.resolveL
@@ -100,7 +100,7 @@ is stored; the statement stores `len + 1` into `len`, and the code of
 `letter idx` into byte `len` of `buf`. -/
 theorem exec_put (hL : RmLink L u bl) (hA : RmA u b A) {i : Ast.Expr} {idx : Nat} (hidx : idx < 7)
     (hne₁ : bd ≠ b + 2) (hne₂ : bl ≠ b + 2) {t : List Char} (hlen : cellVal P (b + 2) 4 true 4 = some (t.length : Int))
-    (htl : t.length < 16) (hout : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0)) (hlet : LetBlock bl P)
+    (htl : t.length < 16) (hout : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0 .whole)) (hlet : LetBlock bl P)
     (hbuf : BufBlk bd P) (hi : pureVal ⟨L, A⟩ P i = some (idx : Int))
     (hag : AllSub (ValsAgree ⟨L, A⟩ (storeMem P (b + 2) 4 ((t.length : Int) + 1)) P) i)
     (hla : AllSub (LA ⟨L, A⟩ P (b + 2)) i) {lo li : List SrcPos} {a : SrcPos} {K : Cont} {stk : List Frame}
@@ -188,7 +188,7 @@ of the text `t` written so far, `place` holding `pl`, `unit` holding
 `buf`'s first bytes, and both blocks the caller's, below the frame. -/
 structure RV (b bd bl : BlockId) (P : Mem) (nv pl un : Int) (t : List Char) : Prop where
   n : cellVal P b 4 true 4 = some nv
-  out : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0)
+  out : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0 .whole)
   len : cellVal P (b + 2) 4 true 4 = some (t.length : Int)
   place : cellVal P (b + 3) 4 true 4 = some pl
   unit : cellVal P (b + 4) 4 true 4 = some un

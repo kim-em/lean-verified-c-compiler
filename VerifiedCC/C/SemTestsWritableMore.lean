@@ -45,7 +45,7 @@ def mcS1 : Mem :=
 
 /-- **A copy of `a`'s 4 bytes steps.** -/
 theorem memcpy_s1_a :
-    ∃ r m', Red ctxA (SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 4) mcS1 r m' :=
+    ∃ r m', Red ctxA (SemTestsMemcpy.mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 4) mcS1 r m' :=
   ⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
     (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
     (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl
@@ -54,7 +54,7 @@ theorem memcpy_s1_a :
 
 /-- **One of 5 bytes, reaching `b`'s first, has no step**, so it is
 undefined (C17 6.7.3p6). -/
-theorem no_memcpy_s1_b : ¬ ∃ r m', Red ctxA (SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 5) mcS1 r m' := by
+theorem no_memcpy_s1_b : ¬ ∃ r m', Red ctxA (SemTestsMemcpy.mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 5) mcS1 r m' := by
   rintro ⟨r, m', h⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -83,7 +83,7 @@ theorem mcC_lo_bad (p : Ptr) : ¬ Mem.ZeroDst mcC p 1 := by
     (by decide +kernel) (by intro c h; cases h) (by intro e l h; cases h) (sz := 1) (by decide +kernel) rfl
     (by simpa [SemTestsMemcpy.obj16] using hj) hk
 
-theorem mcC_norm : mcC.norm (.amb 1 2 0) = .amb 1 2 0 := by
+theorem mcC_norm : mcC.norm (.amb 1 2 0 .whole) = .amb 1 2 0 .whole := by
   simp [Mem.norm, Mem.choiceOf, mcC, SemTestsMemcpy.mcMem, Mem.aliveB, SemTestsMemcpy.obj16]
 
 /-- **An empty copy through `p`, ambiguous between the end of the
@@ -92,8 +92,8 @@ theorem mcC_norm : mcC.norm (.amb 1 2 0) = .amb 1 2 0 := by
 true`, is `const` at every bit, so no valid destination
 (`Mem.ZeroDst`). -/
 theorem memcpy_zero_amb_const_lo :
-    (∃ r m', Red ctxA (SemTestsMemcpy.mcR (.amb 1 2 0) (.blk 0 0) 0) mcC r m') ∧
-      ∀ r m', Red ctxA (SemTestsMemcpy.mcR (.amb 1 2 0) (.blk 0 0) 0) mcC r m' → m' = mcC.commit (.amb 1 2 0) true := by
+    (∃ r m', Red ctxA (SemTestsMemcpy.mcR (.amb 1 2 0 .whole) (.blk 0 0 .whole) 0) mcC r m') ∧
+      ∀ r m', Red ctxA (SemTestsMemcpy.mcR (.amb 1 2 0 .whole) (.blk 0 0 .whole) 0) mcC r m' → m' = mcC.commit (.amb 1 2 0 .whole) true := by
   refine ⟨⟨_, _, .memcpyZero SemTestsMemcpy.noConflict_nil3 rfl
     (by rw [mcC_norm]; exact .hi (mcC_lo_bad _) ⟨.ambHi rfl rfl rfl, _, rfl, (by zero_dst)⟩)
     (SemTestsMemcpy.zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_⟩
@@ -176,12 +176,12 @@ theorem tlsInstance_constAt {L : Linked} {m₀ : Mem} {b : BlockId} {t : Nat} {b
 /-- A write-only memory output (`"=m"`) of type `int`, at `p`. -/
 def itM (p : Ptr) : AsmItem := { output := true, rw := false, reg := false, ty := intTy, res := .loc p [], repr := false }
 
-theorem s1Sh_al (off : Nat) (h : 4 ∣ off) : Mem.Aligned (mem1 s1Sh) (.blk 0 off) 4 :=
+theorem s1Sh_al (off : Nat) (h : 4 ∣ off) : Mem.Aligned (mem1 s1Sh) (.blk 0 off .whole) 4 :=
   SemTestsR1.aligned_of _ _ _ off 4 rfl (Nat.dvd_refl 4) h
 
 /-- **A memory output binds `a`**, the object's first 4 bytes. -/
 theorem asm_out_s1_a :
-    ∃ m' ins vals rs ds xs ws roots, AsmArgs T #[] #[] (mem1 s1Sh) [itM (.blk 0 0)] m' ins vals rs ds xs ws roots :=
+    ∃ m' ins vals rs ds xs ws roots, AsmArgs T #[] #[] (mem1 s1Sh) [itM (.blk 0 0 .whole)] m' ins vals rs ds xs ws roots :=
   ⟨_, _, _, _, _, _, _, _, .outMem (n := 4) (al := 4) (b := 0) (off := 0) (blk := s1Sh) rfl rfl rfl rfl rfl
     (.blk rfl rfl rfl (by decide) (s1Sh_al 0 (Nat.dvd_zero 4))) rfl
     ⟨rfl, fun j k _ hj hm ⟨_, hc⟩ => s1_a_not_const (by omega) (BitVec.lt_of_getLsbD hm) hc⟩
@@ -190,7 +190,7 @@ theorem asm_out_s1_a :
 /-- **It does not bind `b`** (C17 6.7.3p6): no `AsmArgs` for the output
 at offset 4. -/
 theorem no_asm_out_s1_b :
-    ¬ ∃ m' ins vals rs ds xs ws roots, AsmArgs T #[] #[] (mem1 s1Sh) [itM (.blk 0 4)] m' ins vals rs ds xs ws roots := by
+    ¬ ∃ m' ins vals rs ds xs ws roots, AsmArgs T #[] #[] (mem1 s1Sh) [itM (.blk 0 4 .whole)] m' ins vals rs ds xs ws roots := by
   rintro ⟨m', ins, vals, rs, ds, xs, ws, roots, h⟩
   cases h with
   | outW h => exact absurd h (by decide)

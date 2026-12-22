@@ -123,7 +123,7 @@ theorem toAbiList_ints {T : Target} {cs : Array Composite} {es : Array EnumInfo}
 environment, called with integer arguments of integer types. -/
 def CallsExternal (m : Mem) (r : RExpr) : Prop :=
   ∀ fn args fty gen ty kids x e' p vs fps b blk, Plug r (.op (.call fn args fty gen) ty kids) x e' →
-    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 → m.blocks b = some blk →
+    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 .whole → m.blocks b = some blk →
     (∃ sym, blk.kind = .function none sym) ∧ (∀ v ∈ vs, ∃ x, v = .int x) ∧
       ∀ tv ∈ (args.toList.map (·.ty.ty)).zip vs, (∃ ik, tv.1 = .int ik) ∧ ∃ x, tv.2 = .int x
 
