@@ -130,24 +130,28 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {vo : Bool} :
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
     simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+    replace ht := ht.1
     obtain ⟨_, hk⟩ := intTyAt_of ht.1.1.1.1.1.2
     exact (sliceAt_voidTy_ne (vo := vo) hv (ht.1.2.trans hk)).elim
   | _, _, _, _, _, _, .vptrCompound .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
     simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+    replace ht := ht.1
     obtain ⟨_, hk⟩ := ptrAt_of ht.1.1.1.1.2
     exact (sliceAt_voidTy_ne (vo := vo) hv (ht.1.2.trans hk)).elim
   | _, _, _, _, _, _, .vincDec .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
     simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+    replace ht := ht.1
     obtain ⟨_, hk⟩ := intTyAt_of ht.1.1.2
     exact (sliceAt_voidTy_ne (vo := vo) hv (ht.2.1.trans hk)).elim
   | _, _, _, _, _, _, .vptrIncDec .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
     simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+    replace ht := ht.1
     obtain ⟨_, hk⟩ := ptrAt_of ht.1.2
     exact (sliceAt_voidTy_ne (vo := vo) hv (ht.2.trans hk)).elim
   | _, _, _, _, _, _, .condVal hvt .., _, hv => absurd hv hvt
@@ -156,6 +160,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {vo : Bool} :
   | _, _, _, _, _, _, .condVoid .., _, _ => rfl
   | _, _, _, _, _, _, .callVoid .., _, _ => rfl
   | _, _, _, _, _, _, .unreachable, _, _ => rfl
+  | _, _, _, _, _, _, .vaStart _, _, _ | _, _, _, _, _, _, .vaEnd _, _, _ => rfl
   | _, _, _, _, _, _, .trap, _, _ => rfl
   | _, _, _, _, _, _, .assignAgg .., _, _ => rfl
   | _, _, _, _, _, _, .assign .., ht, hv => by
