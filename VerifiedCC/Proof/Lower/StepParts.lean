@@ -190,7 +190,7 @@ theorem ptrAdd_sz {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz s
   · simp [AggSrcT] at h
 
 /-- The lowered index of typed pointer arithmetic has the lowered type of
-its slice type (`lowR_valOk`; `lowR_valOkT` with the flag), for
+its slice type (`lowR_valOkAt`; `lowR_valOkTAt` with the flag), for
 `MRAt.ptrAdd`. -/
 theorem ptrAdd_idx_valOk {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {p i : Ast.Expr}
     {sz sub ty c l n code vi n'} : ∀ {fl : Bool}, LowRAt X fl i n code (some vi) n' →
