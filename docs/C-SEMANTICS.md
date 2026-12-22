@@ -115,9 +115,11 @@ summarised here, not re-argued.
 | `EnumFloat.lean` | the conversions between the enumerated types and the floating types: the compatible integer type (`enumCompat`), the types of the conversion (`enumFltConvTys`) |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
+| `LinkImages.lean` | binding across the images of a dynamically linked program: the demotion of losing definitions (`Linked.demoteLosers`) and the admission of a link across images (`Linked.ImagesOK`, `Linked.ResolvesIn`) |
 | `Tls.lean` | thread storage duration: the threads' instances of the thread-local objects (`TlsMap`, `TlsInstance`), the designation of a name by the evaluating thread (`Linked.resolveIn`), the end of a thread (`TlsExit`) |
 | `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsQualCmp.lean`, `SemTestsConvAlign.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsComplex.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean`, `SemTestsEnumAbi.lean`, `SemTestsVla.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsLinkAttrs.lean` | definitions-only regression tests of symbol resolution |
+| `SemTestsLinkImages.lean` | definitions-only regression tests of binding across images |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsLinkAttrsFrontend.lean`, `SemTestsAtomicsFrontend.lean`, `SemTestsEnumAbiFrontend.lean`, `SemTestsVlaFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsEnumFloat.lean` | the conversions between the enumerated types and the floating types: definitions-only tests, and tests at the frontend boundary |
@@ -2330,7 +2332,7 @@ indeterminate value*), except that a multi-byte integer or floating read picks (
 operations*), pointer arithmetic and comparisons are bounded by the
 complete object (the block), not by the member: `&s.a[0] + 3` may reach
 the next member. 6.5.6p8 bounds an element pointer by its array, so this
-is more defined than C, which only restricts the compiler. <a id="c17-14"></a>*More defined than C17 (6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2): forbids* field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow.
+is more defined than C, which only restricts the compiler. <a id="c17-14"></a>*More defined than C17 (6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2): forbids* field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), including a load or store past, or before the first element of, a member array or a member taken as an array of one (6.5.6p7), that reaches the padding of an enclosing object (an array of structures included) (`void *v = s.a + 3; return *(int *)v;` for `struct S { int a[3]; long tail; } s` on x86-64, whose bytes 12 to 15 are padding, `void *v = s.a; return ((int *)v)[-3];` for `struct T { char tag; long x; int a[2]; int tail; } s`, whose bytes 4 to 7 are padding, and `((int *)(void *)s[0].a)[9]` for `struct S s[2]`, which reaches bytes 36 to 39, the padding of `s[1]`, read those bytes under `Mem.PtrAdd.blk` and `Mem.Load`, which bound them by the block), treating as unreachable the evaluation, without an access, of pointer arithmetic from a member array or from a member (an array of one element, 6.5.6p7) that produces a pointer before its first element or beyond its one-past position, provided the result remains in the same live object block or exactly one past that block (`s.a + 3` for `struct { int a[2], b[2]; } s`, `t.a - 1` for `struct { int pad[4]; int a[2]; } t`, and `&u.x + 2` for `struct { int x, y, z; } u`, each evaluated and discarded, have a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`; a result outside the block stays undefined), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow.
 
 **Writability.** A store is defined only on bits that the block's
 declared type does not make `const` (`Block.WritableAt`, `ConstAt`,
@@ -4899,7 +4901,7 @@ arithmetic, assignments, `&*`, the address or decay of an intermediate member
 (`((struct t *)&x)->a[0].c`) and enclosing members, but not a conversion that only
 adds qualifiers, `((const union u *)&g)->c`: `memberBaseCast`,
 `ptrCast`, `qualOnlyPtrConv`). C17 makes such an access undefined unless
-a `union u` is there (6.5.2.3p4), which the semantics does not check. <a id="c17-35"></a>*More defined than C17 (6.5.2.3p4): forbids* treating a member designation through a pointer to an aggregate type that is not there as unreachable (`((union U *)&x)->c` for `int x`).
+a `union u` is there (6.5.2.3p4), which the semantics does not check. <a id="c17-35"></a>*More defined than C17 (6.5.2.3p4): forbids* treating a member designation through a pointer that points at no object of its aggregate type as unreachable (`((union U *)&x)->c` for `int x`, and `&(s.a + 2)->x`, one past a member array, for `struct E { int x; }; struct S { struct E a[2]; struct E tail; } s`).
 (`Red.member`); as a model rule, the access is taken as one that may be
 to the representation of whatever object the bytes belong to,
 and an element of an
@@ -7689,7 +7691,11 @@ a volatile `s.v` touches nothing), `bf_vol_read_ub`,
 of a structure or union through an lvalue of a type without a volatile
 part (`Red.loadAgg`, `Red.assignAgg`), judged, when the lvalue names an object
 that holds the copy, by that object alone (`VolTouchAgg`: whether it
-or one it is in is defined `volatile`; a member's volatile part is a
+or one it is in is defined `volatile`, or it is an array whose elements
+are, `arrayQuals`, as for the candidates below, C17 6.7.3p7, so a copy of
+`struct pt` through an lvalue naming `volatile long v[2]` is undefined,
+`agg_named_vol_array_ub`, and through one naming `long v[2]` defined,
+`agg_named_array_defined`; a member's volatile part is a
 volatile part of the copy's type, which the rule excludes, so `v = u`
 for a `union { struct { char a, b; volatile unsigned char tail[]; } s;
 unsigned i; } u` is defined, though `i`'s bytes meet `s.tail`'s,
@@ -7819,7 +7825,11 @@ size at its offset, or, with none, the declared objects that contain
 the copy; it is undefined when there is a candidate and every one is
 volatile (`agg_vol_member_ptr_ub` for `*(struct I *)&s.m` with `struct S
 { volatile struct I m; int k; } s`, `agg_vol_whole_ptr_ub`,
-`agg_union_wholly_volatile_ub`). An `asm` statement's register output
+`agg_union_wholly_volatile_ub`). A containing array whose elements are
+volatile counts as volatile (`arrayQuals`; 6.7.3p10 qualifies the
+elements, not the array), so `*(struct pt *)v` for `volatile long
+v[2]`, read or assigned, is undefined (`agg_vol_array_pun_ub`), and over
+`long v[2]` it is defined (`agg_array_pun_defined`). An `asm` statement's register output
 stored after the block is judged by the bits too (`Step.asmRetVolUB`:
 the destinations keep no lvalue; `asm_ret_vol_int_ub`,
 `asm_ret_union_defined`). A bit volatile at every leaf is a bit of a
@@ -7864,9 +7874,11 @@ designates, it is defined here, more defined than C17, in six cases:
   (`agg_union_same_type_sibling_defined` for `union W { volatile struct I
   a; struct I b; char pad[8]; }`, `agg_union_other_type_sibling_defined`
   with `struct K b` of the same size), and so is a pun of a size that no
-  structure or union at the offset has, into an object that is not
-  volatile though it has volatile members (`agg_pun_nowhere_defined`, 4
-  bytes at offset 4 of `struct P { int a; volatile int b; }`). *More
+  structure or union at the offset has, into a structure or union that
+  is not volatile though it has volatile members
+  (`agg_pun_nowhere_defined`, 4 bytes at offset 4 of `struct P { int a;
+  volatile int b; }`; an array of volatile elements is no such object,
+  `agg_vol_array_pun_ub`). *More
   defined than C17 (6.7.3p6, 6.5p7): forbids* treating such a copy as
   unreachable.
 * <a id="c17-1048-4"></a>**An object only declared `volatile` here and
@@ -10991,7 +11003,14 @@ startup memory holds them like any other static initialiser.
 
 The semantics is defined for a list of translation units (`Linked`); one
 unit is the list of length one. Every symbol (`Sym`) with external
-linkage is one entity in the whole program (6.2.2p2) and has one block;
+linkage is one entity (6.2.2p2 makes each identifier with external
+linkage denote one object or function; that a symbol is the identity
+is the GNU model, in which an assembler name can differ from the C
+identifier) and has one block: for units with
+linkage attributes, each symbol of the resolved link, an alias being
+its target's (*Linkage attributes and inline definitions*), and for a
+program of several images, of the units after binding across images
+(*Binding across images*);
 one with internal or no linkage is its unit's own (6.2.2p3, p6), so two
 units' `static int s` are two blocks (`resolve_static_distinct`). Block
 `i` of the startup memory is symbol `i` of `Linked.syms`; the string
@@ -11448,6 +11467,56 @@ treating as undefined a program whose units each have a common
 tentative definition of one object that meet `Linked.WF`: they are one
 zero-filled object. The intake still refuses common symbols
 (`Slice.checkGlobal`).
+
+**Binding across images** (`VerifiedCCSpec/C/LinkImages.lean`; T-S1 of
+docs/design/MUSL-SHARED.md, ledger 195). A dynamically linked program is
+several images (`Images`), each a static link of its own units. The rule
+covers only the links that the admission accepts (`Linked.ImagesOK`):
+the musl startup scope without preloaded objects, with the units in the
+loader's lookup order, each image's units in its own static link's
+input order (for weak ties). A name that the units of two images define is
+exported by each of them, every entry of it has default visibility, and
+none is a common symbol. The first image that defines it wins, and in
+every later image that definition *loses*. A losing image has at most
+one strong definition of the name, as its own static link asks. A
+reference to a name that some unit defines, but no unit of the
+reference's own image, comes from a declaration of default visibility
+and goes to images that export the name. No alias in a losing image
+targets a losing name. A name the link environment overrides is defined
+by the units of at most one image, and a unit's definition of a name
+that a foreign object of an image defines is in that image; a name that
+only foreign objects define is the environment's. `Linked.demoteLosers` makes each losing definition weak,
+so that resolution of the units in lookup order (`Linked.ResolvesIn`)
+drops it and every reference reaches the winner. The static descriptor
+(`Images.single`) demotes nothing and admits every link
+(`resolvesIn_single`). `ImagesOK` is the admission across images only:
+the resolution's own admission (`ResolveOK`) and the resolved link's
+`Linked.WF` still apply, so that, for example, a losing `inline`
+external definition, made weak, is refused by `ResolveOK`. The binding is
+the one after the loader's final relocations: during bootstrap musl's
+loader runs with `libc.so` relocated against itself (T-S3 of the design
+gives the state it leaves). The future joint theorem is to add premises
+of its own beside the admission: the executable is linked PIE; the losing
+images' references to a losing name all go through dynamic relocations,
+which the real images' check is to establish on the machine code; and
+the run makes no lookup that is not a relocation and can reach a loser
+(`dlsym` other than with `RTLD_DEFAULT`, `dlopen`). Only relocations bind
+to the winner.
+<a id="c17-173"></a>*More defined than C17 (6.9p5): forbids*
+treating an admitted program as undefined only because two of its images
+each define the same identifier with external linkage, a library
+identifier among them (an executable's `calloc` interposing on
+`libc.so`'s). C17 allows at most one external definition of such an
+identifier in a program. Defining a reserved identifier (7.1.3p1–p2)
+is c17-1's matter and is unchanged here: the library contracts still
+refuse a unit's definition of an installed library entry. Here the first image's
+definition is the identifier's entity and the later ones are never
+reached (`SemTestsLinkImages.interpose_strong`, `interpose_weak_first`).
+The extension removes only that undefinedness: a program that the
+admission refuses, or that is undefined for another reason, gains
+nothing. Nothing compiles a multi-image program under this rule yet,
+because the driver links one image at a time (docs/design/MUSL-SHARED.md,
+section 7).
 
 **Visibility and interposition.** `Linked.WF` rejects symbol attributes
 (weak, alias, section, used, and the visibilities `protected` and
@@ -13528,7 +13597,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Structures and unions](#c17-12) | 6.2.6.1p6, p7 | leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost) |
 | [Structures and unions](#c17-172) | 6.2.6.1p6 | for a structure assignment (`Red.assignAgg`, with padding since the nauty padding lift), leaving a padding byte of the destination indeterminate after the store, its later reads or copies free to differ: `PadStore` makes each one a determinate integer byte; the compiled copy writes 0 there (`Compile.aggPad`, `Frontend.padB_iff`) |
 | [Structures and unions](#c17-13) | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours) |
-| [Structures and unions](#c17-14) | 6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow |
+| [Structures and unions](#c17-14) | 6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), including a load or store past, or before the first element of, a member array or a member taken as an array of one (6.5.6p7), that reaches the padding of an enclosing object (an array of structures included) (`void *v = s.a + 3; return *(int *)v;` for `struct S { int a[3]; long tail; } s` on x86-64, whose bytes 12 to 15 are padding, `void *v = s.a; return ((int *)v)[-3];` for `struct T { char tag; long x; int a[2]; int tail; } s`, whose bytes 4 to 7 are padding, and `((int *)(void *)s[0].a)[9]` for `struct S s[2]`, which reaches bytes 36 to 39, the padding of `s[1]`, read those bytes under `Mem.PtrAdd.blk` and `Mem.Load`, which bound them by the block), treating as unreachable the evaluation, without an access, of pointer arithmetic from a member array or from a member (an array of one element, 6.5.6p7) that produces a pointer before its first element or beyond its one-past position, provided the result remains in the same live object block or exactly one past that block (`s.a + 3` for `struct { int a[2], b[2]; } s`, `t.a - 1` for `struct { int pad[4]; int a[2]; } t`, and `&u.x + 2` for `struct { int x, y, z; } u`, each evaluated and discarded, have a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`; a result outside the block stays undefined), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow |
 | [Structures and unions](#c17-15) | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the per-bit writability of docs/design/C17-PROFILE.md (PR 3c) makes the store undefined, except where overlapping union alternatives supply a writable witness for each bit written, or into a flexible array element within the structure's size, as for a copy (*Builtins*); decision 52 makes a store through a member pointer, `&s.a[0]` included, exact (its designation, not a cast's widened bounds, judging the qualifiers), a byte write over a whole union with writable witnesses from an alternative other than the one last stored waits for a record of the union's last-stored member, and a byte write through the whole structure over the flexible element's bytes for a separate follow-up; a typed whole-object assignment to either is already a constraint violation, 6.3.2.1p1, 6.5.16p2) |
 | [Structures and unions](#c17-16) | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say) |
 | [Structures and unions](#c17-128) | 6.3.2.3p7 | inferring, beyond any alignment the conversion checks (`Quals.align`), the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a use of a member checks only what it uses |
@@ -13551,7 +13620,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Floating point](#c17-32) | 7.6.1p2 | discarding a path because it tests status flags or sets control modes with `FENV_ACCESS` off (reading the rounding mode, `fegetround`, or clearing flags, `feclearexcept`, is not undefined on that ground), and treating as undefined a function of a unit whose `FENV_ACCESS` state is off, entered from a foreign caller under a non-default mode (`Step.callIn` does not check the mode, and `FltArith` evaluates in the default one; docs/PROFILE.md's concrete-execution premise keeps that callback out of the theorem, not out of the source relation) |
 | [Deferred stores and early reads](#c17-33) | 6.5.16p3, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that uses a store's value through an unresolved ambiguous pointer before the store (`u.bytes[(*p = 1) - 1]` with `p` possibly designating `u.i` cannot read the old byte), and returning the old byte in that order: with `u.i` zero and `p` committing to `u.i`, the read sees the new low byte, 1, never the old 0 (`Red.defer` cannot let the dependent read run before the store) |
 | [Unsequenced accesses (6.5p2)](#c17-34) | 6.5p2 | treating the character read as undefined, and, in this dependent form, deferring the field's postfix store past the read: `Red.bfIncDec` commits the store before the old value selects the byte, so the read sees the updated byte |
-| [Unsequenced accesses (6.5p2)](#c17-35) | 6.5.2.3p4 | treating a member designation through a pointer to an aggregate type that is not there as unreachable (`((union U *)&x)->c` for `int x`) |
+| [Unsequenced accesses (6.5p2)](#c17-35) | 6.5.2.3p4 | treating a member designation through a pointer that points at no object of its aggregate type as unreachable (`((union U *)&x)->c` for `int x`, and `&(s.a + 2)->x`, one past a member array, for `struct E { int x; }; struct S { struct E a[2]; struct E tail; } s`) |
 | [Unsequenced accesses (6.5p2)](#c17-171) | 6.5.2.3p4, 6.5.6p8, 6.5p2, 6.5p6 | treating as undefined an unsequenced byte-sized access through a member path reached through a converted pointer and an overlapping access to a wider object, one of them a write: (a) in storage with no declared type (or none available), (b) for a same-index composite of another unit, or (c) from a pointer read from an object, or the address or decay of a member reached through one, whatever formed its value (arithmetic past a member array, `c17-98`; a designation of an absent aggregate, `c17-35`), or (d) from the decay of a member array of a `register` object (`c17-19`) (`C.MemberRepr`) |
 | [Unsequenced accesses (6.5p2)](#c17-36) | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and a read of another of a different size or offset as undefined on the reading of footnote 97 under which the read accesses the stored member's value (C17 does not establish that reading: 6.5.2.3p3 designates the named member, and the footnote explains why the shared bytes affect the result), or assuming that the two do not overlap; either order of the two stays allowed |
 | [Unsequenced accesses (6.5p2)](#c17-37) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types (or treating such an assignment as undefined: `u.i = u.n` for an `int i` and an initialised `unsigned int n` of one union has a step), and, for a structure or union assignment, assuming that an exactly overlapping source has a compatible type (`AggSrcOverlap` excludes equal offsets and compares no types, so an exact overlap of incompatible aggregates reached through a cast has a step) |
@@ -13613,6 +13682,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Linkage attributes and inline definitions](#c17-158) | 6.5.3.2p4 | eliminating a path, or treating it as unreachable, solely because it evaluates the indirection `*p` of a function pointer that is null or does not point to a function, when only the designator's decay follows |
 | [Type compatibility](#c17-163) | 6.7.3p9 | treating a function declared with a qualified function type (`extern const FT f;`, the qualifier the frontend drops) as undefined: it is compiled as the unqualified function; retired once lean-c-frontend#384 is pinned and the intake refuses it |
 | [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition of one object that meet `Linked.WF` |
+| [Linking, *Binding across images*](#c17-173) | 6.9p5 | treating an admitted program as undefined because two of its images define the same identifier with external linkage, a library identifier among them (the first image's definition prevails and the later ones are dropped, `Linked.demoteLosers`) |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |
@@ -16322,7 +16392,7 @@ refusal.
   through `s.a` without a conflict, and is defined here; C17 makes the
   subscript undefined (6.5.6p8). More defined than C, the safe direction
   (before byte accesses through a member were told apart, the conflict
-  made it undefined). <a id="c17-98"></a>*More defined than C17 (6.5.6p8): forbids* field-sensitive alias analysis across a member array's end, and treating the formation of such an element pointer (without an access) as unreachable (decision 52). The fix, queued as its own PR, is for pointer
+  made it undefined). <a id="c17-98"></a>*More defined than C17 (6.5.6p8): forbids* field-sensitive alias analysis across a member array's end, and treating the formation of such an element pointer (without an access) as unreachable (decision 52); formation in either direction from a member array or a member is [c17-14](#c17-14)'s, and so is an access past, or before the first element of, a member array that reaches the padding of an enclosing object. The fix, queued as its own PR, is for pointer
   arithmetic to check the bounds of the array it points into.
 * **Scalar assignment from an overlapping object** (C17 6.5.16.1p3).
   For a scalar assignment, the semantics does not check that a stored

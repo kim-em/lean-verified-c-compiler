@@ -3524,9 +3524,14 @@ access violates 6.5p7. Either way C17 leaves it undefined, whatever
 `V`'s type, so `*(struct I *)&s.m` for `struct S { volatile struct I m;
 } s` is undefined. In the fallback, the containing objects are the
 referent's candidates, and asking every one to be volatile makes a
-non-volatile reading win. So no access C17 defines is undefined here; a
+non-volatile reading win. An array whose elements are volatile (`arrayQuals`:
+C17 6.7.3p10 (N1570's p9) qualifies the elements, not the array) counts as a volatile
+candidate there, since each of its bytes is a volatile element's, so
+`*(struct S *)v` for `volatile int v[2]` and `struct S { int x, y; }`,
+read or assigned, refers to volatile objects, through a non-volatile
+lvalue or against 6.5p7. So no access C17 defines is undefined here; a
 non-volatile structure or union of the same size at `off`, of any type,
-makes the access defined, and so does a pun into a non-volatile object
+makes the access defined, and so does a pun into a non-volatile structure or union
 with volatile members, more defined than C17 (docs/C-SEMANTICS.md,
 *Volatile accesses*). Never for a block without a declared type. -/
 def Block.VolAggAt (blk : Block) (off n : Nat) : Prop :=
@@ -3538,7 +3543,7 @@ def Block.VolAggAt (blk : Block) (off n : Nat) : Prop :=
     ((¬ ∃ p q t' c, Sub O blk.size p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
       (∃ p o q t' s, Sub O blk.size p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
       ∀ p o q t' s, Sub O blk.size p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s →
-        q.volatile = true)
+        q.volatile = true ∨ (arrayQuals t').volatile = true)
   | .untyped | .unknown => False
 
 /-- A whole read or assignment of a structure or union, of `n` bytes at
@@ -3546,7 +3551,10 @@ offset `off` of `blk`, through the lvalue `e` of a type without a
 volatile part (`VolIn`), touches an object defined `volatile`: by
 designation when `e` names its object (`namedObj`) and the access lies
 in its bytes, when the named object, or one it is a member of, is
-declared `volatile` (a flexible array member's bytes, which the copy
+declared `volatile`, or is an array whose elements are (`arrayQuals`, as
+in `Block.VolAggAt`: each of its bytes is a volatile element's, C17
+6.7.3p7), so `a = p` through an lvalue `a` of a structure type naming
+`volatile int a[2]` touches it (a flexible array member's bytes, which the copy
 ignores, C17 6.7.2.1p18, do not count, so `v = u` for `union { struct {
 char a, b; volatile unsigned char t[]; } s; unsigned i; } u` touches
 nothing); otherwise by its candidate referents (`Block.VolAggAt`). -/
@@ -3555,7 +3563,8 @@ def VolTouchAgg (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Pr
   | some (t, v, _, loc) =>
     match loc off with
     | some (lo, hi) =>
-      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then v = true
+      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then
+        v = true ∨ (arrayQuals t).volatile = true
       else blk.VolAggAt off n
     | none => blk.VolAggAt off n
   | none => blk.VolAggAt off n
