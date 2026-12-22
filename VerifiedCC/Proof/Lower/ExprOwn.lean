@@ -444,6 +444,7 @@ theorem head_load {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀)
     (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al) :
     HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T X.P.enums e.ty))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
+  rw [← hA.enums] at hal ⊢
   have hcu := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MLAt.bounds hl
   have hna : ∀ c l, ¬ AggSrcT Y fl false (.mk (.conv .lvalue e cf fe rp) ty c l) := by
@@ -496,6 +497,7 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
     (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.T lv.ty.ty fl = some t)
     (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂) (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv rv) ty [kl, kr]) n (.instr (.store p v al)) [] (some ⟨t, v⟩) n₂ := by
+  rw [← hA.enums] at hal
   have hcl := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcr := MRAt.catchUp (m := m) hA hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have bl := MLAt.bounds hl; have br := MRAt.bounds hr

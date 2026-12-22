@@ -457,9 +457,10 @@ theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (hv
 
 -- vol := false: generalised by c-2a-iii-2 M3
 theorem GoodCAt.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.fn = a.fn)
-    (hl : ∀ x ∈ B, a'.locals x = a.locals x) (h : GoodCAt fl false L P a B c) :
+    (hu : a'.unit = a.unit) (hl : ∀ x ∈ B, a'.locals x = a.locals x) (h : GoodCAt fl false L P a B c) :
     GoodCAt fl false L P a' B c := by
   cases c with
+  | init => simp only [GoodCAt, hu] at h ⊢; exact h
   | ite => exact ⟨h.1.congr hb hf, h.2.congr hb hf⟩
   | whileCond | doCond | forCond | forStep | switchCond => exact GoodSAt.congr hb hf h
   | initHold =>

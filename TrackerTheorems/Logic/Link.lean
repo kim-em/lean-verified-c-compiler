@@ -227,13 +227,9 @@ section Designation
 variable {L L' : Linked} {a : Act} (hA : AgreeAt L L' a.unit)
 include hA
 
-theorem nameSize_agree : nameSize ⟨L', a⟩ = nameSize ⟨L, a⟩ := by
-  funext t
-  fun_induction nameSize ⟨L, a⟩ t <;> simp_all [nameSize, hA.target, hA.enums, hA.comps]
-
 theorem elemLoc_agree : elemLoc ⟨L', a⟩ = elemLoc ⟨L, a⟩ := by
   funext el idx loc off
-  simp only [elemLoc, nameSize_agree hA]
+  simp only [elemLoc, hA.target, hA.comps, hA.enums]
 
 theorem subscriptObj_agree : subscriptObj ⟨L', a⟩ = subscriptObj ⟨L, a⟩ := by
   funext idx o
@@ -248,7 +244,7 @@ theorem firstMemberObjs_agree : firstMemberObjs ⟨L', a⟩ = firstMemberObjs �
   fun_induction firstMemberObjs ⟨L, a⟩ dst fuel o
   all_goals
     conv => lhs; rw [firstMemberObjs.eq_def]
-    simp only [hA.comps, fmCount_agree hA, nameSize_agree hA]
+    simp only [hA.comps, fmCount_agree hA, hA.target, hA.enums]
     (repeat' split) <;> first | rfl | (subst_vars; congr 1; funext mb; exact ‹∀ mb : Member, _› mb) | simp_all
 
 theorem firstMemberObj_agree : firstMemberObj ⟨L', a⟩ = firstMemberObj ⟨L, a⟩ := by
@@ -264,7 +260,7 @@ theorem namedObj_agree' :
     (fun acc pd e => ptrObj ⟨L', a⟩ acc pd e = ptrObj ⟨L, a⟩ acc pd e)
     (fun dst e => parentObj ⟨L', a⟩ dst e = parentObj ⟨L, a⟩ dst e)
   all_goals intros
-  all_goals try simp_all [namedObj, ptrObj, parentObj, hA.target, hA.comps, hA.units, nameSize_agree hA,
+  all_goals try simp_all [namedObj, ptrObj, parentObj, hA.target, hA.comps, hA.units, hA.target, hA.enums,
     subscriptObj_agree hA, firstMemberObj_agree hA]
   all_goals (repeat' split) <;> try simp_all
   all_goals
@@ -278,7 +274,7 @@ theorem namedObj_agree : namedObj ⟨L', a⟩ = namedObj ⟨L, a⟩ := funext (n
 
 theorem hasLayout_agree : hasLayout ⟨L', a⟩ = hasLayout ⟨L, a⟩ := by
   funext t
-  simp only [hasLayout.eq_def, nameSize_agree hA]
+  simp only [hasLayout.eq_def, hA.target, hA.comps, hA.enums]
 
 theorem volTouch_agree : VolTouch ⟨L', a⟩ = VolTouch ⟨L, a⟩ := by
   funext e blk off n mask

@@ -3256,6 +3256,40 @@ def wfOf? (srcs : List String) : Option Bool :=
   (srcs.mapM elabUnit?).map fun ps =>
     CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
 
+/-- **Enumerated objects link with their size** (docs/design/ENUMS.md §5,
+stage E1b): a complete enumerated type has its compatible integer type's
+size (C17 6.7.2.2p4), so an initialised `enum E e = B;` passes source link
+admission (`wfCore`: `C.Linked.WF.initOK` and `objTypes`), alone and with
+another unit's `extern enum E e;` or `extern unsigned e;` (compatible,
+6.7.2.2p4); a declaration as `unsigned char` does not agree. Two common
+definitions `enum E c` and `unsigned c` agree in size and volatile bytes
+(`WF.commons`); a volatile pair is refused by the check's limit
+(`volPartB`, #979). Each declaration is sized with its own unit's table:
+`E` at another index in one unit (after a one-byte `enum Z`) still
+agrees. -/
+theorem link_enum_sized : True := by
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A }; enum E e[4] = { A };"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"enum E \{ A, B }; {declKw} enum E e; int main(void) \{ return e; }"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"{declKw} unsigned e; int main(void) \{ return e; }"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"{declKw} unsigned char e; int main(void) \{ return e; }"]) (some false)
+  run_tac expectEq (wfOf? ["enum E { A }; __attribute__((common)) enum E c;",
+    "__attribute__((common)) unsigned c;"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A }; __attribute__((common)) volatile enum E c;",
+    "__attribute__((common)) volatile unsigned c;"]) (some false)
+  -- Each unit's own table: a one-byte `enum Z` before `E` in one unit
+  -- only, so `E` is entry 1 there and entry 0 in the other.
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"enum __attribute__((packed)) Z \{ Q }; enum E \{ A, B }; {declKw} enum E e; int main(void) \{ return e; }"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A }; __attribute__((common)) enum E c;",
+    "enum __attribute__((packed)) Z { Q }; enum E { A }; __attribute__((common)) enum E c;"]) (some true)
+  run_tac expectEq (wfOf? ["enum __attribute__((packed)) Z { Q }; enum E { A }; __attribute__((common)) enum E c;",
+    "__attribute__((common)) unsigned c;"]) (some true)
+  trivial
+
 def hidDecl : String := s!"__attribute__((visibility(\"hidden\"))) {declKw} int g(void);"
 def hidObj : String := s!"__attribute__((visibility(\"hidden\"))) {declKw} int hx;"
 
