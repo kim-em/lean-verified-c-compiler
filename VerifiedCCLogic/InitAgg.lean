@@ -92,14 +92,14 @@ theorem zeroMem_blocks_self {n : Nat} {blk : Block} (hb : m.blocks b = some blk)
 
 /-- An initialisation of an integer subobject at offset `off`. -/
 theorem initialise_intAt {off al n : Nat} {s : Bool} (h : ReadAt m b off n al) (v : Int) :
-    m.Initialise (.int n s) al (.blk b off) (.int v) b off
+    m.Initialise (.int n s) al (.blk b off .whole) (.int v) b off
       (setMem m b off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have := Mem.Initialise.mk (c := .int n s) (v := .int v) (p := .blk b off) (resolve_at hb hok) hb (encode_int n s v)
+  have := Mem.Initialise.mk (c := .int n s) (v := .int v) (p := .blk b off .whole) (resolve_at hb hok) hb (encode_int n s v)
   simpa [setMem, hb, Mem.commit] using this
 
 theorem initialise_intAt_inv {off al n : Nat} {s : Bool} (h : ReadAt m b off n al) {x : Int} {b' off' : Nat}
-    {m' : Mem} (hs : m.Initialise (.int n s) al (.blk b off) (.int x) b' off' m') :
+    {m' : Mem} (hs : m.Initialise (.int n s) al (.blk b off .whole) (.int x) b' off' m') :
     m' = setMem m b off ((bytesOfInt n x).map VerifiedCC.C.AByte.int) := by
   obtain ⟨blk, hb, hok⟩ := h
   cases hs with

@@ -136,7 +136,7 @@ theorem decayExtent_pool (l : SrcPos) :
 
 include hT hpr hr hp in
 /-- **`pool`**, decayed: the start of its block. -/
-theorem ptrVal_poolE (l₁ l₂ : SrcPos) : ptrVal (mX L u b) M (poolE l₁ l₂) = some (.blk bp 0) := by
+theorem ptrVal_poolE (l₁ l₂ : SrcPos) : ptrVal (mX L u b) M (poolE l₁ l₂) = some (.blk bp 0 .whole) := by
   obtain ⟨blk, hb, hok⟩ := hp
   refine ptrVal_decay rfl hr hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
@@ -149,7 +149,7 @@ include hT hpr hr hp he
 /-- **`pool + e`**, for `0 ≤ e ≤ 64`: `16 * e` bytes into the pool's block. -/
 theorem ptrVal_poolAdd (hj : j ≤ 64) (l : List SrcPos) :
     ptrVal (mX L u b) M (.mk (.ptrAdd (poolE l[0]! l[1]!) e 16 false) tPC .rvalue l[2]!) =
-      some (.blk bp (16 * j)) := by
+      some (.blk bp (16 * j) .whole) := by
   have hp' := hp
   obtain ⟨blk, hb, hok⟩ := hp'
   have := ptrVal_ptrAdd (sz := 16) (pt := tPC) (cat := .rvalue) (l := l[2]!) (ptrVal_poolE hT hpr hr hp l[0]! l[1]!)
@@ -161,34 +161,34 @@ into the block, an access through it still to be checked (a cell, and
 an object C designates, only for `0 ≤ e < 64`; at `e = 64` the location
 is one past the pool, which designates no cell and cannot be used for an
 evaluated access or member selection, C17 6.5.3.2p3, 6.5.6p8). -/
-theorem loc_cellE (hj : j ≤ 64) (l : List SrcPos) : locVal (mX L u b) M (cellE e l) = some (.blk bp (16 * j)) := by
+theorem loc_cellE (hj : j ≤ 64) (l : List SrcPos) : locVal (mX L u b) M (cellE e l) = some (.blk bp (16 * j) .whole) := by
   rw [cellE, locVal_deref, ptrVal_poolAdd hT hpr hr hp he hj]
 
 /-- **`&pool[e]`**, for `0 ≤ e ≤ 64`. -/
-theorem ptrVal_addrE (hj : j ≤ 64) (l : List SrcPos) : ptrVal (mX L u b) M (addrE e l) = some (.blk bp (16 * j)) := by
+theorem ptrVal_addrE (hj : j ≤ 64) (l : List SrcPos) : ptrVal (mX L u b) M (addrE e l) = some (.blk bp (16 * j) .whole) := by
   rw [addrE, ptrVal_addrOf, loc_cellE hT hpr hr hp he hj]
 
 include hc
 
 /-- **`pool[e].is_link`'s location**, for `0 ≤ e < 64`. -/
 theorem loc_isLinkE (hj : j < 64) (l : List SrcPos) :
-    locVal (mX L u b) M (isLinkE e l) = some (.blk bp (16 * j)) := by
+    locVal (mX L u b) M (isLinkE e l) = some (.blk bp (16 * j) .whole) := by
   rw [locVal_member, loc_cellE hT hpr hr hp he (by omega)]
   exact memberPtr_isLink (a := mA u b) hc hp hj
 
-theorem loc_vE (hj : j < 64) (l : List SrcPos) : locVal (mX L u b) M (vE e l) = some (.blk bp (16 * j + 8)) := by
+theorem loc_vE (hj : j < 64) (l : List SrcPos) : locVal (mX L u b) M (vE e l) = some (.blk bp (16 * j + 8) .whole) := by
   rw [vE, locVal_member, loc_cellE hT hpr hr hp he (by omega)]
   exact memberPtr_v (a := mA u b) hc hp hj
 
 /-- **`pool[e].v.next`'s location**, for `0 ≤ e < 64`. -/
 theorem loc_nextE (hj : j < 64) (l : List SrcPos) :
-    locVal (mX L u b) M (nextE e l) = some (.blk bp (16 * j + 8)) := by
+    locVal (mX L u b) M (nextE e l) = some (.blk bp (16 * j + 8) .whole) := by
   rw [locVal_member, loc_vE hT hpr hc hr hp he hj]
   exact memberPtr_next (a := mA u b) hc hp hj
 
 /-- **`pool[e].v.num`'s location**, for `0 ≤ e < 64`. -/
 theorem loc_numE (hj : j < 64) (l : List SrcPos) :
-    locVal (mX L u b) M (numE e l) = some (.blk bp (16 * j + 8)) := by
+    locVal (mX L u b) M (numE e l) = some (.blk bp (16 * j + 8) .whole) := by
   rw [locVal_member, loc_vE hT hpr hc hr hp he hj]
   exact memberPtr_num (a := mA u b) hc hp hj
 end

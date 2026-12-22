@@ -49,7 +49,7 @@ theorem undefs_exposeFrags (m : Mem) :
 
 /-- The `Load` of the never-written `long`: its bytes, `.mixed`. -/
 theorem long_load_mixed :
-    lMem.Load (.int 8 true) 1 (.blk 0 0) 0 0 lMem
+    lMem.Load (.int 8 true) 1 (.blk 0 0 .whole) 0 0 lMem
       (.mixed [.undef, .undef, .undef, .undef, .undef, .undef, .undef, .undef]) :=
   .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
     (.indet (by simp) (by simp) (undefs_exposeFrags _) rfl)
@@ -61,7 +61,7 @@ theorem pick8_bytes (a b c d e f g h : BitVec 8) :
 /-- **A never-written `long` reads as any picked bytes** (C17 6.2.6.1p5,
 6.2.6.2p1-2: no trap representation). -/
 theorem long_read_picks (a b c d e f g h : BitVec 8) :
-    lMem.LoadV (.int 8 true) 1 (.blk 0 0) 0 0 (pick8Mem [a, b, c, d, e, f, g, h])
+    lMem.LoadV (.int 8 true) 1 (.blk 0 0 .whole) 0 0 (pick8Mem [a, b, c, d, e, f, g, h])
       (.int (intOfBytes true [a, b, c, d, e, f, g, h])) :=
   .wide (xs := [a, b, c, d, e, f, g, h]) rfl long_load_mixed rfl (.mk rfl rfl rfl ⟨0, by simp, rfl⟩)
     (.mk (.blk rfl rfl rfl (Nat.le_refl _) (fun _ _ => Nat.mod_one _)) rfl
@@ -73,7 +73,7 @@ theorem long_read_picks (a b c d e f g h : BitVec 8) :
 /-- **... and only so**: every read is the integer of eight picked bytes,
 written back. -/
 theorem long_read_is_pick {b off : Nat} {m' : Mem} {v : Val}
-    (h : lMem.LoadV (.int 8 true) 1 (.blk 0 0) b off m' v) :
+    (h : lMem.LoadV (.int 8 true) 1 (.blk 0 0 .whole) b off m' v) :
     ∃ xs, xs.length = 8 ∧ m' = pick8Mem xs ∧ v = .int (intOfBytes true xs) := by
   obtain ⟨_, _, h0⟩ := h.toLoad
   obtain ⟨rfl, rfl⟩ : b = 0 ∧ off = 0 := by cases h0 with | mk hr _ _ => cases hr; exact ⟨rfl, rfl⟩
@@ -100,9 +100,9 @@ def maxBytes : List (BitVec 8) := [0xff, 0xff, 0xff, 0x7f]
 picked bytes' integer, the memory unchanged (no byte is `.undef` any
 more). -/
 theorem pick4_stable {a b c d : BitVec 8} {al : Nat} {b' off : Nat} {m' : Mem} {v : Val}
-    (h : (pick4Mem [a, b, c, d]).LoadV (.int 4 true) al (.blk 0 0) b' off m' v) :
+    (h : (pick4Mem [a, b, c, d]).LoadV (.int 4 true) al (.blk 0 0 .whole) b' off m' v) :
     b' = 0 ∧ off = 0 ∧ m' = pick4Mem [a, b, c, d] ∧ v = .int (intOfBytes true [a, b, c, d]) := by
-  have hdet : ∀ {b' off m₁ v₁}, (pick4Mem [a, b, c, d]).Load (.int 4 true) al (.blk 0 0) b' off m₁ v₁ →
+  have hdet : ∀ {b' off m₁ v₁}, (pick4Mem [a, b, c, d]).Load (.int 4 true) al (.blk 0 0 .whole) b' off m₁ v₁ →
       b' = 0 ∧ off = 0 ∧ m₁ = pick4Mem [a, b, c, d] ∧ v₁ = .int (intOfBytes true [a, b, c, d]) := fun h => by
     cases h with
     | mk hres hb' hd =>
@@ -130,12 +130,12 @@ theorem pick4_stable {a b c d : BitVec 8} {al : Nat} {b' off : Nat} {m' : Mem} {
 /-- `int`'s chunk. -/
 theorem acc_int : accessOf ctxA.L.target (lc intTy).ty = some (.int 4 true, 4) := rfl
 
-theorem aligned_u : Mem.Aligned uMem (.blk 0 0) 4 :=
+theorem aligned_u : Mem.Aligned uMem (.blk 0 0 .whole) 4 :=
   SemTestsR1.aligned_of _ 0 uBlk 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)
 
 /-- `x += 1`, `x` an `int`. -/
 def addN : ExprNode := .compoundAssign .add (.signed 32) (lc intTy) rvI1 intTy .usualArith .assign false
-def addR : RExpr := .op addN intTy [.loc (.blk 0 0) [], .val (.int 1) []]
+def addR : RExpr := .op addN intTy [.loc (.blk 0 0 .whole) [], .val (.int 1) []]
 
 /-- With `x` picked as `INT_MAX`, `x + 1` overflows `int`: no step. -/
 theorem addR_no_step_at_max : ¬ ∃ r' m', Red ctxA addR (pick4Mem maxBytes) r' m' := by
@@ -165,7 +165,7 @@ theorem addR_picked_ub : RedUB ctxA addR uMem :=
     addR_no_step_at_max
 
 /-- `x++`, `x` an `int`. -/
-def incR : RExpr := .op (.incDec false true (lc intTy) (.signed 32) intTy false) intTy [.loc (.blk 0 0) []]
+def incR : RExpr := .op (.incDec false true (lc intTy) (.signed 32) intTy false) intTy [.loc (.blk 0 0 .whole) []]
 
 /-- With `x` picked as `INT_MAX`, `x + 1` overflows `int`: no step. -/
 theorem incR_no_step_at_max : ¬ ∃ r' m', Red ctxA incR (pick4Mem maxBytes) r' m' := by
@@ -202,7 +202,7 @@ theorem holey_bytes : Mem.getBytes (blk 8 holey vI2) 4 4 = [.undef, .int 0, .int
 
 /-- The `Load` before the pick: `mixed`. -/
 theorem vol_load_mixed :
-    (mem 8 holey vI2).Load (.int 4 true) 4 (.blk 0 4) 0 4 (mem 8 holey vI2)
+    (mem 8 holey vI2).Load (.int 4 true) 4 (.blk 0 4 .whole) 0 4 (mem 8 holey vI2)
       (.mixed [.undef, .int 0, .int 0, .int 0]) :=
   .mk (resolve4 (Nat.le_refl _)) rfl
     (by rw [show Chunk.size (.int 4 true) = 4 from rfl, holey_bytes]
@@ -218,7 +218,7 @@ theorem vol_wide_read_picks (y : BitVec 8) :
     ∃ ev fp m', VolStep L vload (mem 8 holey vI2) ev (.val (.int (intOfBytes true [y, 0, 0, 0])) fp) m' := by
   let mP := (mem 8 holey vI2).update 0
     (Mem.setBytes (blk 8 holey vI2) 4 (Mem.fillUndef (Mem.getBytes (blk 8 holey vI2) 4 4) [y, 0, 0, 0]))
-  have hl : mP.Load (.int 4 true) 4 (.blk 0 4) 0 4 mP (.int (intOfBytes true [y, 0, 0, 0])) :=
+  have hl : mP.Load (.int 4 true) 4 (.blk 0 4 .whole) 0 4 mP (.int (intOfBytes true [y, 0, 0, 0])) :=
     .mk (.blk rfl rfl rfl (Nat.le_refl _)
         (SemTestsVolatile.aligned0 (bk := Mem.setBytes (blk 8 holey vI2) 4
           (Mem.fillUndef (Mem.getBytes (blk 8 holey vI2) 4 4) [y, 0, 0, 0])) rfl rfl (by decide))) rfl
