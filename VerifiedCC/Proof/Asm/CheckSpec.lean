@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Emit.TotalOk
 
 `checkSpec : CheckSpec` (`Proof/Emit/TotalOk.lean`): every `CheckOk`
 program passes `Program.check`. It is proved against the checker's code
-(`X86Asm/Program/Check.lean`). `TotalOk.lean` proves the section, item,
+(`VerifiedAsm/Program/Check.lean` in the asm library). `TotalOk.lean` proves the section, item,
 label, file and location passes (`check_nil_of`). This file proves the two
 passes that read the label table's entries:
 

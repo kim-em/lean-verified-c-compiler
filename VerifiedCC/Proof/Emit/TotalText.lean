@@ -1922,8 +1922,9 @@ theorem syms_nodup (hn : NamesOk o m) : (m.funcs.zipIdx.map (fun p => symLabel o
   rw [e]
   exact hn.distinct.sublist (((List.Sublist.refl _).append ((uDefined_sublist m.globals).map _)).map _)
 
-/-- The labels of the unit's symbols that are not section starts: its
-functions, the objects it stores, and its common symbols, distinct. -/
+/-- The names of the unit's defined symbols other than section starts:
+its functions, the objects it stores, and its common symbols (which
+have no section label), distinct. -/
 theorem syms_comm_nodup (hn : NamesOk o m) : (m.funcs.zipIdx.map (fun p => symLabel o p.1.name) ++
     (uDefined m).map (fun x => symLabel o x.1.name) ++ (m.globals.filter isComm).map (symLabel o ·.name)).Nodup := by
   rw [map_zipIdx_fst (fun f : Mx.Func => symLabel o f.name)]

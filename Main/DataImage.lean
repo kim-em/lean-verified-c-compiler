@@ -274,7 +274,7 @@ theorem mem_addrsFrom {d : Target.Link.SDir} : ∀ {ds : List Target.Link.SDir} 
     · obtain ⟨x, hx⟩ := mem_addrsFrom _ h
       exact ⟨x, List.mem_cons_of_mem _ hx⟩
 
-/-- The names a defined global's address words refer to have addresses:
+/-- The names a stored global's (`stored`) address words refer to have addresses:
 the loaded words are its directives' bytes (`Link.InitMem.bytes`). -/
 theorem addr_items_sym {cs : List Target.Link.Component} {L : Target.Link.Linked}
     (hl : Proof.Emit.LinkOut cs L) {mem : Nat → Option (BitVec 8)} (hI : Target.Link.InitMem L mem)

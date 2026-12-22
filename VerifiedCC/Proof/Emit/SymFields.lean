@@ -168,7 +168,7 @@ theorem data_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) {s
   rw [dirLabels_globals]
   exact List.Sublist.refl _
 
-/-- **Two defined objects of a unit with one label are one.** -/
+/-- **Two stored objects (`stored`) of a unit with one label are one.** -/
 theorem globalLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)

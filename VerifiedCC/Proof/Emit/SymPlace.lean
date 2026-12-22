@@ -17,7 +17,7 @@ For the flat layout's symbol fields (`Bridge.FlatLayout.WF`: `sym`,
   two runs of distinct labels are disjoint (`labelRun_disjoint`: one
   piece holds a label once and runs end at the next label; distinct
   pieces are disjoint, `wf_sorted`);
-* **our defined objects** (`global_run`): the label of a defined global
+* **our stored objects** (`global_run`): the label of a stored global
   is followed by its data (`globalSds`, at least `g.size` bytes, no
   label), in our piece of its kind, at an offset from the piece's base
   that is a multiple of `2 ^ Nat.log2 g.align` (emission's `.align`);

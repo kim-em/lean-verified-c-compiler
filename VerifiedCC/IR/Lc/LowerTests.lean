@@ -1209,7 +1209,8 @@ theorem lower_unused_decl :
 A declaration of a `const` object is read-only in the lowered unit (so
 that a foreign definition in `.rodata` satisfies it), as a `const`
 definition the frontend places read-only is; a declaration that is not
-`const`, and a tentative `const` definition the frontend does not flag,
+`const`, and an ordinary (not common) tentative `const` definition the
+frontend does not flag,
 keep the frontend's flag. -/
 
 def constDecl (status : Ast.DefStatus) (ty : Ast.QualType) : Ast.GlobalVar :=

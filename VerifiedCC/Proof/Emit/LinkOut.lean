@@ -16,7 +16,7 @@ read-only in the image. `LinkOut cs L` collects them. Both `Link.link`
 (`linkOut_of_link`) and `Link.linkWith commons` (`linkOut_of_linkWith`)
 give it, for any foreign components (commons included), when our
 components' definitions are strong and regular (`OursStrong`), as an
-emitted unit's are. The proofs of `linkOut_of_linkWith` read `linkWith`
+emitted unit's are when it has no common global (`oursStrong_compsOf`). The proofs of `linkOut_of_linkWith` read `linkWith`
 directly, not through the `linkWith []` transfer.
 -/
 
@@ -132,7 +132,8 @@ theorem erase_of_strong {cs : List Link.Component} {envRet : Kraken.Label} {L : 
 /-! ## The predicate -/
 
 /-- The nonforeign components' definitions are strong and regular (no
-weak definition, no common request), as an emitted unit's are. -/
+weak definition, no common request), as an emitted unit's are when it
+has no common global. -/
 def OursStrong (cs : List Link.Component) : Prop :=
   ∀ c ∈ cs, c.foreign = false → ∀ d ∈ c.defs, d.weak = false ∧ d.form = .regular
 
