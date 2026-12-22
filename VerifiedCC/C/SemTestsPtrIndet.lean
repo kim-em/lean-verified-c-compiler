@@ -23,9 +23,14 @@ where 6.5.9p6 defines the comparison (docs/C-SEMANTICS.md, `c17-155`,
   is a pointer value): `loadV_not_mixed`, at either pointer chunk, no
   read gives `mixed`; `loadV_addr`, every completion reads the bare
   address its bytes spell; `loadV_null` and `loadV_one`, the completions
-  that read the null pointer and the address 1. `regLike_loadV_mixed` is
+  that read the null pointer and the address 1 (the kept bytes keeping
+  their value whatever is picked for them). `regLike_loadV_mixed` is
   the control: in a `register`-like block the read does not pick and
   gives `mixed`;
+* `ambA_read`, `ambA_reread`, `ambA_copy`: where the completion spells an
+  address two exposed objects share, the read converts it to an
+  ambiguous pointer with a fresh id; a reread converts again with
+  another, and a typed copy keeps the id;
 * the uses C17 defines then step: `addr_eq_null_steps` (`q == 0` and
   `q != 0`, for every completion, `1` for the null pointer's and `0` for
   any other), `addr_truth` (`if (q)`, `!q`, `(_Bool)q`) and
@@ -342,34 +347,122 @@ theorem loadV_addr {al b off : Nat} {m' : Mem} {v : Val}
           | indet h => exact absurd rfl h
       · cases hb
 
-/-- **A completion other than the null pointer's**: the pick of the byte
-1 reads the bare address 1. -/
-theorem loadV_one : qMem.LoadV .ptr 1 (.blk 0 0) 0 0
-    (qMem.update 0 (Mem.setBytes qBlk 0 (Mem.fillUndef (Mem.getBytes qBlk 0 8) (1 :: List.replicate 7 0)))).bumpAmb
+/-- The bytes a pick of `x :: xs` leaves, for seven bytes `xs`: `x` at
+the indeterminate byte, the null pointer's fragments kept. -/
+abbrev qFilled (x : BitVec 8) : List AByte := .int x :: (List.range 7).map (fun i => (.frag (.addr 0) (i + 1) : AByte))
+
+/-- The memory after a pick of `x :: xs` in `m`'s block 0. -/
+abbrev pickMem (m : Mem) (x : BitVec 8) (xs : List (BitVec 8)) : Mem :=
+  m.update 0 (Mem.setBytes qBlk 0 (Mem.fillUndef (Mem.getBytes qBlk 0 8) (x :: xs)))
+
+/-- **A completion other than the null pointer's**: the pick of `1`
+then `5`s reads the bare address 1. The kept bytes, the null pointer's
+fragments, keep their value (0); only the indeterminate byte takes the
+picked one. -/
+theorem loadV_one : qMem.LoadV .ptr 1 (.blk 0 0) 0 0 (pickMem qMem 1 (List.replicate 7 5)).bumpAmb
     (.ptr (.addr 1)) := by
-  refine .wide (m₁ := qMem) (v₁ := qVal qMem) (xs := 1 :: List.replicate 7 0) rfl
+  have hf : Mem.fillUndef (Mem.getBytes qBlk 0 8) (1 :: List.replicate 7 5) = qFilled 1 := by
+    simp [Mem.getBytes, qBlk, qBytes, List.range, List.range.loop, Mem.fillUndef]
+  refine .wide (m₁ := qMem) (v₁ := qVal qMem) (xs := 1 :: List.replicate 7 5) rfl
     (.mk (.blk (blk := qBlk) rfl rfl rfl (by decide) fun _ _ => Nat.mod_one _) rfl ?_) rfl
     (.mk rfl rfl rfl ⟨0, by decide, rfl⟩) ?_
   · show Mem.Decode qMem .ptr (Mem.getBytes qBlk 0 8) qMem (qVal qMem)
     rw [qBlk_bytes]; exact indet_load qMem
-  · refine .mk (blk := Mem.setBytes qBlk 0 (Mem.fillUndef (Mem.getBytes qBlk 0 8) (1 :: List.replicate 7 0)))
-      (.blk (blk := Mem.setBytes qBlk 0 (Mem.fillUndef (Mem.getBytes qBlk 0 8) (1 :: List.replicate 7 0)))
+  · refine .mk (blk := Mem.setBytes qBlk 0 (Mem.fillUndef (Mem.getBytes qBlk 0 8) (1 :: List.replicate 7 5)))
+      (.blk (blk := Mem.setBytes qBlk 0 (Mem.fillUndef (Mem.getBytes qBlk 0 8) (1 :: List.replicate 7 5)))
       (by simp [Mem.update]) rfl rfl (by simp [Mem.setBytes, qBlk, Chunk.size]) fun _ _ => Nat.mod_one _)
       (by simp [Mem.update]) ?_
-    show Mem.Decode _ .ptr (Mem.getBytes (Mem.setBytes qBlk 0 (Mem.fillUndef (Mem.getBytes qBlk 0 8) (1 :: List.replicate 7 0))) 0 8) _ _
-    rw [qBlk_bytes, qBlk_set_bytes _ (by rw [fill_qBytes rfl]; rfl)]
+    show Mem.Decode _ .ptr (Mem.getBytes (Mem.setBytes qBlk 0 (Mem.fillUndef (Mem.getBytes qBlk 0 8) (1 :: List.replicate 7 5))) 0 8) _ _
+    rw [hf, qBlk_set_bytes _ rfl]
     have hl : ∀ m : Mem, Mem.LivePtr m (m.norm (.addr 0)) := fun _ => trivial
     have hr : ∀ m : Mem, Mem.RevealPtr m (m.norm (.addr 0)) m := fun _ => .addr
-    refine Mem.Decode.ptrInts (ints := 1 :: List.replicate 7 0) (by rw [fill_qBytes rfl]; rfl) ?_ ?_ ?_
-    · rw [fill_qBytes rfl]
-      simp only [List.range, List.range.loop, List.map]
+    refine Mem.Decode.ptrInts (ints := 1 :: List.replicate 7 0) rfl ?_ ?_ ?_
+    · simp only [qFilled, List.range, List.range.loop, List.map]
       exact .other (by intro p i h; cases h) <| .fragLive (hl _) (hr _) <| .fragLive (hl _) (hr _) <|
         .fragLive (hl _) (hr _) <| .fragLive (hl _) (hr _) <| .fragLive (hl _) (hr _) <|
         .fragLive (hl _) (hr _) <| .fragLive (hl _) (hr _) .nil
-    · rw [fill_qBytes rfl]
-      simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.ptrAddr, List.range, List.range.loop, bytesOfInt]
+    · simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.ptrAddr, List.range, List.range.loop, bytesOfInt]
     · have : BitVec.ofNat 64 (natOfBytes (1 :: List.replicate 7 (0 : BitVec 8))) = 1 := by decide
       rw [this]; exact .none (qSet_noCand _ _)
+
+/-! #### Ambiguous completions: a reread, and a copy
+
+`qMemA` adds two exposed objects, `int a[2]` at address 16 and `int
+b[2]` at address 24, beside `q`'s block: the completion `24` spells both
+`a`'s one-past address and `b`'s start, so the read converts it to an
+ambiguous pointer (`Mem.IntToPtr.two`, TS 6010's two candidates) with a
+fresh id (`ambNext`). The read bumps `ambNext` whatever the conversion
+gives, so a reread of the same bytes, now all determinate, is a second
+conversion with a fresh id, while a typed copy (`Mem.encode`, then
+`Mem.Decode.ptrWhole`) keeps the id. -/
+
+def blkA : Block := { qBlk with contents := fun _ => .int 0, addr := some 16, exposed := true }
+def blkB : Block := { qBlk with contents := fun _ => .int 0, addr := some 24, exposed := true }
+
+def qMemA : Mem :=
+  { qMem with
+    blocks := (fun b => if b = 0 then some qBlk else if b = 1 then some blkA else if b = 2 then some blkB else none)
+    next := 3 }
+
+theorem qMemA_fill : Mem.fillUndef (Mem.getBytes qBlk 0 8) (24 :: List.replicate 7 0) = qFilled 24 := by
+  simp [Mem.getBytes, qBlk, qBytes, List.range, List.range.loop, Mem.fillUndef]
+
+theorem qFilled_reveal (m : Mem) (x : BitVec 8) : Mem.RevealFrags m (qFilled x) m := by
+  have hl : Mem.LivePtr m (m.norm (.addr 0)) := trivial
+  have hr : Mem.RevealPtr m (m.norm (.addr 0)) m := .addr
+  simp only [qFilled, List.range, List.range.loop, List.map]
+  exact .other (by intro p i h; cases h) <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <|
+    .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr .nil
+
+/-- The completion `24` converts to `a`'s one-past and `b`'s start, an
+ambiguous pointer with id `m.ambNext`, in any memory whose blocks 1 and
+2 are `a` and `b`. -/
+theorem qMemA_two (m : Mem) (h1 : m.blocks 1 = some blkA) (h2 : m.blocks 2 = some blkB) :
+    Mem.IntToPtr m (BitVec.ofNat 64 (natOfBytes (24 :: List.replicate 7 (0 : BitVec 8)))) (.amb 1 2 m.ambNext) :=
+  .two (by decide) ⟨h1, rfl, rfl, rfl, rfl, by decide, by decide⟩ ⟨h2, rfl, rfl, rfl, rfl, by decide, by decide⟩
+    (by decide) (by decide)
+
+theorem qFilled_ints (m : Mem) : Mem.intBytes m (qFilled 24) = some (24 :: List.replicate 7 0) := by
+  simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.ptrAddr, List.range, List.range.loop, bytesOfInt]
+
+/-- **The first read**: the pick of `24` reads the ambiguous pointer with
+id `qMemA.ambNext`, and bumps `ambNext`. -/
+theorem ambA_read : qMemA.LoadV .ptr 1 (.blk 0 0) 0 0 (pickMem qMemA 24 (List.replicate 7 0)).bumpAmb
+    (.ptr (.amb 1 2 qMemA.ambNext)) := by
+  have hb : qMemA.blocks 0 = some qBlk := rfl
+  refine .wide (m₁ := qMemA) (v₁ := qVal qMemA) (xs := 24 :: List.replicate 7 0) rfl
+    (.mk (.blk (blk := qBlk) hb rfl rfl (by decide) fun _ _ => Nat.mod_one _) hb ?_) rfl
+    (.mk hb rfl rfl ⟨0, by decide, rfl⟩) ?_
+  · show Mem.Decode qMemA .ptr (Mem.getBytes qBlk 0 8) qMemA (qVal qMemA)
+    rw [qBlk_bytes]; exact indet_load qMemA
+  · refine .mk (blk := Mem.setBytes qBlk 0 (qFilled 24))
+      (.blk (blk := Mem.setBytes qBlk 0 (qFilled 24))
+      (by simp [Mem.update]; exact congrArg _ qMemA_fill) rfl rfl (by simp [Mem.setBytes, qBlk, Chunk.size]) fun _ _ => Nat.mod_one _)
+      (by simp [Mem.update]; exact congrArg _ qMemA_fill) ?_
+    rw [show Chunk.ptr.size = 8 from rfl, qBlk_set_bytes _ rfl]
+    exact Mem.Decode.ptrInts rfl (qFilled_reveal _ _) (qFilled_ints _) (qMemA_two _ rfl rfl)
+
+/-- **A reread gets a fresh id**: the bytes are now all determinate, so
+the second read does not pick (`Mem.LoadV.ofLoad`), and its conversion
+gives the ambiguous pointer with id `qMemA.ambNext + 1`, not the first
+read's. -/
+theorem ambA_reread :
+    let m₁ := (pickMem qMemA 24 (List.replicate 7 0)).bumpAmb
+    m₁.LoadV .ptr 1 (.blk 0 0) 0 0 m₁.bumpAmb (.ptr (.amb 1 2 (qMemA.ambNext + 1))) := by
+  intro m₁
+  have hb : m₁.blocks 0 = some (Mem.setBytes qBlk 0 (qFilled 24)) := by
+    simp [m₁, pickMem, Mem.bumpAmb, Mem.update]; exact congrArg _ qMemA_fill
+  refine .ofLoad (.mk (.blk hb rfl rfl (by simp [Mem.setBytes, qBlk, Chunk.size]) fun _ _ => Nat.mod_one _) hb ?_)
+    (by simp) (by simp)
+  show Mem.Decode m₁ .ptr (Mem.getBytes (Mem.setBytes qBlk 0 (qFilled 24)) 0 8) m₁.bumpAmb _
+  rw [qBlk_set_bytes _ rfl]
+  exact Mem.Decode.ptrInts rfl (qFilled_reveal _ _) (qFilled_ints _) (qMemA_two m₁ rfl rfl)
+
+/-- **A typed copy keeps the id**: the stored pointer's bytes are one
+whole pointer's, which decodes as that pointer (`Mem.Decode.ptrWhole`). -/
+theorem ambA_copy (m : Mem) (i : Nat) :
+    ∃ bs, Mem.encode .ptr (.ptr (.amb 1 2 i)) = some bs ∧ Mem.Decode m .ptr bs m (.ptr (.amb 1 2 i)) :=
+  ⟨_, rfl, .ptrWhole (by simp [Mem.wholePtr, List.range, List.range.loop])⟩
 
 /-- **`q == 0` then steps, for every completion** (`Red.ptrEq`,
 `Mem.PtrEq.known`: two bare addresses), to `1` for the null pointer's
