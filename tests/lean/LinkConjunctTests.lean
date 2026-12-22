@@ -796,10 +796,13 @@ exactly 4 bytes, our request's size, and the link has the nonforeign
 theorem split_common_storage {L : Link.Linked}
     (h : Link.linkWith [("x", 0x405000)] Proof.Emit.LinkCommonsTests.cs envRetL = .ok L) :
     ∃ b, Open.addrNat L "x" = some b ∧ b % 16 = 0 ∧ b % 4 = 0 ∧
+      4 ≤ Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x" ∧ Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x" ≤ 16 ∧
+      (∃ c' ∈ Proof.Emit.LinkCommonsTests.cs, c'.foreign = false ∧ ∃ d' ∈ c'.defs, ∃ a', d'.name = "x" ∧
+        d'.form = .common a' ∧ d'.size = Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x") ∧
       Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x" = 4 ∧ LinkOk.opiece "x" 4 b ∈ L.pieces := by
   have hs := Proof.Emit.LinkCommonsTests.storage h
-  obtain ⟨b, ha, h16, h4, -, -, -, hp⟩ := LinkOk.common_storage_of h (i := 0) (c := ourC [comm "x" 4 4] ["x"])
+  obtain ⟨b, ha, h16, h4, hle, hos, hw, hp⟩ := LinkOk.common_storage_of h (i := 0) (c := ourC [comm "x" 4 4] ["x"])
     rfl rfl (d := comm "x" 4 4) (by simp [ourC]) rfl hs.1
-  exact ⟨b, ha, h16, h4, hs.2.1, hs.2.1 ▸ hp⟩
+  exact ⟨b, ha, h16, h4, hle, hos, hw, hs.2.1, hs.2.1 ▸ hp⟩
 
 end VerifiedCC.Tests.LinkConjunct
