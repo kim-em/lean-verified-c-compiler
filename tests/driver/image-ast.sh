@@ -78,7 +78,7 @@ for a in sys.argv[2:]:
     prof = r["config"]["profile"]
     if std: prof = dict(prof, std=std)
     units.append({"program": r["unit"]["document"], "profile": prof})
-open(sys.argv[1], "w").write(json.dumps({"format": "vcc-image-certificate", "version": 1, "units": units}, ensure_ascii=False) + "\n")' "$@"
+open(sys.argv[1], "w").write(json.dumps({"format": "vcc-image-certificate", "version": 2, "units": units}, ensure_ascii=False) + "\n")' "$@"
 }
 member() { py 'import json,sys; j=json.load(open(sys.argv[1]))
 for k in sys.argv[2].split("."): j=j[k]
@@ -217,6 +217,11 @@ refused "certificate: an extra unit is refused" "the image kept 2 frozen units (
 cert c-c99.json a.o.vcc.json:c99 b.o.vcc.json
 refused "certificate: another profile (C99 for a C17 unit) is refused" "is compiled under another profile than the certificate's unit 1" ce4.log \
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c-c99.json
+# The trailing-array level is compared too: a certificate naming level 3
+# for the level-0 frozen unit a is refused.
+tamper c.json c-fx3.json 'r["units"][0]["profile"]["flexArrays"]=3'
+refused "certificate: another trailing-array level (3 for a level-0 unit) is refused" "is compiled under another profile than the certificate's unit 1" ce4f.log \
+  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c-fx3.json
 # A changed post-intake unit with identical bytes: b3 adds an unused
 # declaration, which changes its unit but not its assembly, so its note is
 # the image's; the certificate of the old program is refused.
@@ -338,6 +343,11 @@ refused "certificate: a program not in its canonical text is refused" "not the c
 tamper c.json cf4.json 'p=json.loads(r["units"][0]["program"]); p["target"]="aarch64-linux"; r["units"][0]["program"]=json.dumps(p, separators=(",",":"), ensure_ascii=False)'
 refused "certificate: a program for another target is refused" "is for the target" cf4.log \
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=cf4.json
+# A version-1 certificate (its profiles without the trailing-array
+# level, otherwise this one) is refused by its version.
+tamper c.json cf5.json 'r["version"]=1; [u["profile"].pop("flexArrays") for u in r["units"]]'
+refused "certificate: a version-1 certificate (no trailing-array level) is refused by its version" "an image certificate of another version than this lean-cc's (2)" cf5.log \
+  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=cf5.json
 
 # A declaration-only frozen unit alone, beside host code (main, not
 # lean-cc's): nothing to compare, refused with a certificate too.
@@ -546,14 +556,14 @@ if unit lp a.c pkg la.o && unit lp b.c pkg lb1.o -O1 && member lb1.o.vcc.json co
       && pass "check: an image of a level-sensitive -O1 frozen unit is replayed at O1 and is the certificate's" || fail "check: level-sensitive -O1: $(tail -2 lk17.log)"
   else fail "setup: ld cannot link la.o lb1.o"; fi
 else fail "setup: lb1.o at -O1: $(tail -2 lb1.o.log lb1.o.fx.log)"; fi
-# An AST record of an earlier version (5, before the debug prefix maps),
+# An AST record of an earlier version (6, before the trailing-array level),
 # otherwise valid, is refused by version in both the image check and the
 # checked link.
-py 'import sys; s=open(sys.argv[1]).read(); assert "\"version\":6," in s; open(sys.argv[2],"w").write(s.replace("\"version\":6,", "\"version\":5,", 1))' b.o.vcc.json bv5.json || fail "setup: bv5.json"
-refused "check: a version-5 AST record is refused" "another version" lk18.log \
-  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=bv5.json
-refused "driver: a version-5 AST record is refused" "another version" lk19.log \
-  "$cc" -nostdlib a.o b.o -o lk19 $(fr a.o.vcc.json bv5.json)
+py 'import sys; s=open(sys.argv[1]).read(); assert "\"version\":7," in s; open(sys.argv[2],"w").write(s.replace("\"version\":7,", "\"version\":6,", 1))' b.o.vcc.json bv6.json || fail "setup: bv6.json"
+refused "check: a version-6 AST record is refused" "another version" lk18.log \
+  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=bv6.json
+refused "driver: a version-6 AST record is refused" "another version" lk19.log \
+  "$cc" -nostdlib a.o b.o -o lk19 $(fr a.o.vcc.json bv6.json)
 
 echo "image-ast: $passes passed, $fails failed"
 wc -c < "$results" > /dev/null || { echo "FAIL the result counter $results cannot be read"; exit 2; }

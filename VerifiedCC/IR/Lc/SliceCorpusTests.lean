@@ -23,7 +23,8 @@ open LeanCFrontend VerifiedCC.IR VerifiedCC.Compile VerifiedCC.IR.Lc.LowerTests
 
 /-- The fixtures the driver's frontend profile refuses whose tree, elaborated
 without it, is in the slice. -/
-def profileOnly : List String := ["atomic-lock-free.c", "atomic-struct.c"]
+def profileOnly : List String := ["atomic-lock-free.c", "atomic-struct.c", "nested-tag-va-start-body.c",
+  "nested-tag-va-start.c"]
 
 /-- Whether `checkSlice` leaves `src` to the driver's harness: it has a
 line `hasDirective` takes for a preprocessing directive; or it has the
@@ -43,7 +44,7 @@ def driverOnly (src : String) (accept : Bool) : Bool :=
 at any depth: every accepted program is `Typed` and lowers to a unit
 that is `Lc.Ok` with the C symbols; every rejected one fails to parse or
 elaborate, or the lowering refuses it (`.rejected`). Skipped: the files
-`driverOnly` leaves to the driver, and `profileOnly`'s two files. An
+`driverOnly` leaves to the driver, and `profileOnly`'s four files. An
 exception fails the build. -/
 def checkSlice : IO PUnit := do
   let dir : System.FilePath := "tests/intake"
@@ -70,10 +71,13 @@ def checkSlice : IO PUnit := do
       -- (`Driver/Frontend.lean`, `frontendProfile`: a folded
       -- `__atomic_is_lock_free` is in the slice once elaborated, and so
       -- is atomic-struct.c's tree, whose one `_Atomic` is an unused
-      -- external declaration that the slice check does not see). The
+      -- external declaration that the slice check does not see, and
+      -- nested-tag-va-start-body.c's and nested-tag-va-start.c's, whose
+      -- tag in `va_start`'s dropped second operand the elaborated tree
+      -- no longer has). The
       -- other profile fixtures that reach `parse` (no `#include`) and
       -- elaborate are still checked to be rejected.
-      -- Only the two files of that name directly in tests/intake/reject, which
+      -- Only the four files of that name directly in tests/intake/reject, which
       -- lakefile.toml's `input_file`s name (a rename fails their build).
       if !accept && profileOnly.any (f == dir / sub / ·) then continue
       match parse src with

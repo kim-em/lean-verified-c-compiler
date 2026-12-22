@@ -113,6 +113,8 @@ def BaseVal (c : SCtx) (I : Image) (s : MachineData) : Mx.Base → BitVec 64 →
   | .reg v, b => HomeVal c.toFCtx s v b
   | .slot sl, b => b = s.regs.get64 .rsp + BitVec.ofNat 64 (c.fr.rspOff ((c.fr.slots.lookup sl).getD 0))
   | .sym g, b => ∃ a, I.addr (symLabel c.o g) = some a ∧ b = a.toBitVec
+  | .regSave, b => b = s.regs.get64 .rsp + BitVec.ofNat 64 (c.fr.rspOff (c.fr.va.getD 0))
+  | .inArgs, b => b = s.regs.get64 .rsp + BitVec.ofNat 64 (c.fr.rspOff 0)
 
 /-- The value of an index times its scale (`0` without an index). -/
 def IndexVal (c : SCtx) (s : MachineData) : Option (Mx.VReg × Mx.Scale) → BitVec 64 → Prop
@@ -132,7 +134,7 @@ def IndexOut (c : SCtx) : Option (Mx.VReg × Mx.Scale) → List Reg64 → Prop
 def AddrOut (c : SCtx) (a : Mx.Addr) (rs : List Reg64) : Prop :=
   (match a.base with
     | .reg v => HomeOut c.toFCtx v rs
-    | .slot _ => Reg64.rsp ∉ rs
+    | .slot _ | .regSave | .inArgs => Reg64.rsp ∉ rs
     | .sym _ => True) ∧
   IndexOut c a.index rs
 
@@ -152,6 +154,8 @@ theorem AddrVal.keep {c : SCtx} {s d : MachineData} {a : Mx.Addr} {A : BitVec 64
     | slot sl =>
       rw [hbase] at hb hob; simp only [BaseVal] at hb ⊢; rw [he.regs .rsp hob]; exact hb
     | sym g => rw [hbase] at hb; exact hb
+    | regSave | inArgs =>
+      rw [hbase] at hb hob; simp only [BaseVal] at hb ⊢; rw [he.regs .rsp hob]; exact hb
   · cases hidx : a.index with
     | none => rw [hidx] at hix; exact hix
     | some p =>
@@ -390,14 +394,18 @@ theorem seq_base {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : 
     (hS : Spans I pc (sized (match (generalizing := false) bs with
       | .reg v => c.ldV .rcx v
       | .slot sl => leaRsp .rcx (c.fr.rspOff ((c.fr.slots.lookup sl).getD 0))
-      | .sym g => [leaLabel .rcx (symLabel c.o g)])))
+      | .sym g => [leaLabel .rcx (symLabel c.o g)]
+      | .regSave => leaRsp .rcx (c.fr.rspOff (c.fr.va.getD 0))
+      | .inArgs => leaRsp .rcx (c.fr.rspOff 0))))
     (hb : BaseVal c I s bs b)
     (hav : BaseAv c Av s bs)
     (hQ : ∀ d, RegEffect s d [.rcx] → d.regs.get64 .rcx = b → Q d) :
     SeqWpA I F Av Q pc (sized (match (generalizing := false) bs with
       | .reg v => c.ldV .rcx v
       | .slot sl => leaRsp .rcx (c.fr.rspOff ((c.fr.slots.lookup sl).getD 0))
-      | .sym g => [leaLabel .rcx (symLabel c.o g)])) s := by
+      | .sym g => [leaLabel .rcx (symLabel c.o g)]
+      | .regSave => leaRsp .rcx (c.fr.rspOff (c.fr.va.getD 0))
+      | .inArgs => leaRsp .rcx (c.fr.rspOff 0))) s := by
   letI := I.exe.labels; letI := I.exe.resolver
   cases bs with
   | reg v => exact seq_ldV'A hS (by decide) hb hav hQ
@@ -410,6 +418,10 @@ theorem seq_base {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : 
     refine SeqWpA.one (wpA_noAcc (by noacc) (wp_lea hS.head rfl (eaddr_rip _ _ _) ⟨rfl, SeqWpA.nil ?_⟩))
     refine hQ _ (RegEffect.setReg (by simp)) ?_
     rw [get64_set64_same, Kraken.Labels.label!_of_label? hA]
+  | regSave | inArgs =>
+    simp only [BaseVal] at hb
+    exact seq_leaRspA hS (by decide) fun st =>
+      hQ _ (RegEffect.setRegSt (by simp)) (by rw [get64_set64_same, hb])
 
 theorem seq_index {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx}
     {ix : Option (Mx.VReg × Mx.Scale)} {t i : BitVec 64}
@@ -648,6 +660,7 @@ theorem AddrVal.unique {c : SCtx} {I : Image} {s : MachineData} {a : Mx.Addr} {A
     cases hx : a.base with
     | reg v => rw [hx] at hb1 hb2; exact HomeVal.unique hb1 hb2
     | slot sl => rw [hx] at hb1 hb2; exact hb1.trans hb2.symm
+    | regSave | inArgs => rw [hx] at hb1 hb2; exact hb1.trans hb2.symm
     | sym g =>
       rw [hx] at hb1 hb2
       obtain ⟨x1, e1, rfl⟩ := hb1

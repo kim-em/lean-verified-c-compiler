@@ -69,9 +69,9 @@ theorem reach_outIntWait {f : String} {args : List AbiVal} {R : Nat → Prop} {o
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.expr (.val (.int x.toInt) fp.settleCall) c k a stk M.popView,
           log₀ ++ steps.map .envStep ++ [.extRet (some (.mk 32 x)) ops]))
-    (hP₀ : P log₀) :
+    (hP₀ : P log₀) (hod : a.outDest = none := by rfl) :
     Reach (openLTS L E) (fun c => P c.2) W Q (.wait (.pending f args [] rt (.hole fp) c k a :: stk) M, log₀) := by
-  refine reach_outResp hshape hresp hnr hcl hnf hW hP (fun steps r ops m₂ v fp' e' hl hr hof hp => ?_) hP₀
+  refine reach_outResp hshape hresp hnr hcl hnf hW hP (fun steps r ops m₂ v fp' e' hl hr hof hp => ?_) hP₀ hod
   obtain ⟨x, rfl⟩ := OutResp.ret hr
   obtain ⟨he', rfl⟩ := plugRet_hole hp
   cases he'
@@ -98,12 +98,12 @@ theorem reach_printfWait {so : Option Nat} {fa : BitVec 64} {f : List (BitVec 8)
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.expr (.val (.int x.toInt) fp.settleCall) c k a stk M.popView,
           log₀ ++ steps.map .envStep ++ [.extRet (some (.mk 32 x)) ops]))
-    (hP₀ : P log₀) :
+    (hP₀ : P log₀) (hod : a.outDest = none := by rfl) :
     Reach (openLTS L E) (fun c => P c.2) W Q
       (.wait (.pending "printf" [.mk 64 fa] [] rt (.hole fp) c k a :: stk) M, log₀) :=
   reach_outIntWait (fun _ _ _ _ _ _ _ h => printf_isResp (hE ▸ h))
     (fun _ _ _ h => OutResp.eraseLog.1 (printf_lits_resp huniq hlit (hE ▸ h)))
-    hnr hsg hrt hcl hnf hW hP hk hP₀
+    hnr hsg hrt hcl hnf hW hP hk hP₀ hod
 
 /-- **Waiting in `puts`** of the string `s` at `sa`. -/
 theorem reach_putsWait {so : Option Nat} {sa : BitVec 64} {s : List (BitVec 8)}
@@ -123,12 +123,12 @@ theorem reach_putsWait {so : Option Nat} {sa : BitVec 64} {s : List (BitVec 8)}
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.expr (.val (.int x.toInt) fp.settleCall) c k a stk M.popView,
           log₀ ++ steps.map .envStep ++ [.extRet (some (.mk 32 x)) ops]))
-    (hP₀ : P log₀) :
+    (hP₀ : P log₀) (hod : a.outDest = none := by rfl) :
     Reach (openLTS L E) (fun c => P c.2) W Q
       (.wait (.pending "puts" [.mk 64 sa] [] rt (.hole fp) c k a :: stk) M, log₀) :=
   reach_outIntWait (fun _ _ _ _ _ _ _ h => puts_isResp (hE ▸ h))
     (fun _ _ _ h => OutResp.eraseLog.1 (puts_resp huniq (hE ▸ h)))
-    hnr hsg hrt hcl hnf hW hP hk hP₀
+    hnr hsg hrt hcl hnf hW hP hk hP₀ hod
 
 /-- **Waiting in `fputs`** of the string `s` at `sa` to the stream `fa`
 (`stdout`'s value in the handoff view `M.lastView`, `Libc.WordAt`, for
@@ -152,7 +152,7 @@ theorem reach_fputsWait {so : Nat} {sa fa : BitVec 64} {s : List (BitVec 8)} {ft
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.expr (.val (.int x.toInt) fp.settleCall) c k a stk M.popView,
           log₀ ++ steps.map .envStep ++ [.extRet (some (.mk 32 x)) ops]))
-    (hP₀ : P log₀) :
+    (hP₀ : P log₀) (hod : a.outDest = none := by rfl) :
     Reach (openLTS L E) (fun c => P c.2) W Q
       (.wait (.pending "fputs" [.mk 64 sa, .mk 64 fa] [] rt (.hole fp) c k a :: stk) M, log₀) :=
   reach_outIntWait
@@ -160,7 +160,7 @@ theorem reach_fputsWait {so : Nat} {sa fa : BitVec 64} {s : List (BitVec 8)} {ft
       (V₀ := V₀) (V := V) (by rw [hE] at h; exact h))
     (fun hl hist ev h => OutResp.eraseLog.1 (fputs_resp (std := (L.profile a.unit).std) (hl := hl)
       (V := M.sharedView) huniq (by rw [hE] at h; exact h)).2)
-    hnr hsg hrt hcl hnf hW hP hk hP₀
+    hnr hsg hrt hcl hnf hW hP hk hP₀ hod
 
 end
 
