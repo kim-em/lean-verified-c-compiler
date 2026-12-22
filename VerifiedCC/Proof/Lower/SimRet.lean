@@ -109,7 +109,7 @@ def ResumesInt (EM : EMatch) : Prop :=
 theorem passable_not_indet {m : C.Mem} {v : C.Val} (h : C.Passable m v) : ¬ v.Indet := by
   cases v <;> simp_all [C.Passable, C.Val.Indet]
 
-variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool} {vo : Bool}
 
 theorem _root_.VerifiedCC.C.Mem.MemEq.freeAll {mC mL : C.Mem} (hm : MemEq mC mL) (bs : List C.BlockId) :
     (mC.freeAll bs) = (mL.freeAll bs).withExt mC.extDefs ∧ MemEq (mC.freeAll bs) (mL.freeAll bs) := by
@@ -131,12 +131,11 @@ theorem internal_hole {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
 /-! ### The steps -/
 
 /-- **Returning into a caller of the units.** -/
--- vol := false: generalised by c-2a-iii-2c
-theorem retInternal_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesInt EM)
+theorem retInternal_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesInt EM)
     {i v k a stk m K a' dst K' a'' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m))
-    (hinv : InvAt fl false ps (.ret v k a stk m)) :
-    MatchedAt EM ps us fl E log (.ret v k a stk m) none (.stmt .skip K' (a''.setDst dst v) stk' (m'.freeAll K.scopes)) := by
+    (hinv : InvAt fl vo ps (.ret v k a stk m)) :
+    MatchedAt EM ps us fl vo E log (.ret v k a stk m) none (.stmt .skip K' (a''.setDst dst v) stk' (m'.freeAll K.scopes)) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     obtain ⟨e, c, k', a₀, stk₀, rfl, ⟨P, X, hA', hX, hXv, hsusp⟩, hs₀⟩ := hs.internal
@@ -156,7 +155,7 @@ theorem retInternal_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps
 /-- Returning an indeterminate value into the units. -/
 theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m)) (hv : v.Indet) :
-    MatchedAt EM ps us fl E log (.ret v k a stk m) none .wrong := by
+    MatchedAt EM ps us fl vo E log (.ret v k a stk m) none .wrong := by
   cases hms with
   | ret _ _ _ hs _ _ =>
     obtain ⟨e, c, k', a₀, stk₀, rfl, -, -⟩ := hs.internal
@@ -164,13 +163,12 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     cases v <;> simp_all [C.Passable, C.Val.Indet]
 
 /-- **Returning to the environment.** -/
--- vol := false: generalised by c-2a-iii-2c
-theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ m₄ sn}
-    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl false ps (.ret v k a stk m))
+theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ m₄ sn}
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
     (hrs : m₃.RevealShared m₄) (hsn : m₄.SnapOK sn) :
-    MatchedAt EM ps us fl E log (.ret v k a stk m) (some (.retOut r sn))
+    MatchedAt EM ps us fl vo E log (.ret v k a stk m) (some (.retOut r sn))
       (.wait (Lc.recordEv stk' (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
@@ -191,13 +189,12 @@ theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR
 
 /-- **A placement refusal at a return to the environment**: C refuses
 too, at the same memory. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem retOutRefused_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃}
-    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl false ps (.ret v k a stk m))
+theorem retOutRefused_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃}
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
     (hno : ¬ ∃ m₄, m₃.RevealShared m₄) :
-    MatchedAt EM ps us fl E log (.ret v k a stk m) none .refused := by
+    MatchedAt EM ps us fl vo E log (.ret v k a stk m) none .refused := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
@@ -218,7 +215,7 @@ theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk'
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hno : ¬ ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) :
-    MatchedAt EM ps us fl E log (.ret v k a stk m) none .wrong := by
+    MatchedAt EM ps us fl vo E log (.ret v k a stk m) none .wrong := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
@@ -232,11 +229,10 @@ theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk'
 
 /-- **Returns.** Every step of a matching returning `Lc` state is
 matched. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem ret_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
+theorem ret_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
     {i v k a stk m K a' stk' m' l t'}
-    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl false ps (.ret v k a stk m))
-    (h : Lc.Step us E log (.ret v K a' stk' m') l t') : MatchedAt EM ps us fl E log (.ret v k a stk m) l t' := by
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
+    (h : Lc.Step us E log (.ret v K a' stk' m') l t') : MatchedAt EM ps us fl vo E log (.ret v k a stk m) l t' := by
   cases h with
   | retInternal _ => exact retInternal_step hU hV hres hms hinv
   | retIndetUB hv => exact retIndetUB_step hms hv

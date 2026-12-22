@@ -231,15 +231,18 @@ theorem ms_progress {vo : Bool} (hR : RetsOKAt fl ps)
   | refused => exact .inr (.inr (.inl (.inr rfl)))
 
 /-- **The target's progress** (`BSim.progress` of `bsimAt`). -/
-theorem rel_progress (F : ExprFactsAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {i t s}
-    (h : RelAt (F.EM ps us) ps us fl E i t s) (hf : ¬ (Lc.lts us E).final t) :
+theorem rel_progress (hR : RetsOKAt fl ps)
+    (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
+    {vo : Bool} {i t s}
+    (h : RelAt EM ps us fl vo E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).fault t ∨ (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
   obtain ⟨t, log⟩ := t
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
   · exact .inl hb
   · dsimp only at hlog; subst hlog
-    rcases ms_progress hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hinv hf with hb | hst | (rfl | rfl) | ⟨l, t', ht⟩
+    rcases ms_progress hR hcode hms hinv hf with hb | hst | (rfl | rfl) | ⟨l, t', ht⟩
     · obtain ⟨v, hv, hu⟩ := hb
       exact .inl ⟨v, hs.trans hv, hu⟩
     · exact .inr (.inl ⟨_, hs, hst⟩)
