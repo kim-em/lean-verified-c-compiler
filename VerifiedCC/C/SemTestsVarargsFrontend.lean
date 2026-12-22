@@ -189,8 +189,9 @@ theorem frontend_va_start_nonvariadic : True := by
   trivial
 
 /-- **The compiler's intake admits variadic definitions** (varargs-defs
-PR 1a; `Slice.checkFunction`): a definition with no call, so that the
-verdict is the definition's. -/
+PR 1a; `Slice.checkFunction`), and `Typed.func` types it, in each of
+its arms (the floating and variable-length ones too): a definition with
+no call, so that the verdict is the definition's. -/
 theorem intake_admits_variadic : True := by
   run_tac do
     match parse "int f(int n, ...) { return n; }" with
@@ -198,13 +199,20 @@ theorem intake_admits_variadic : True := by
     | .ok p =>
       let ids := (VerifiedCC.Frontend.Slice.check p).toList.map (·.id)
       unless ids.isEmpty do throwError m!"intake ids {ids}"
+      let some f := p.functions.toList.find? (·.name == "f") | throwError "no f"
+      let some b := f.body | throwError "f has no body"
+      unless f.type.variadic && f.type.prototyped do throwError "not a variadic prototyped definition"
+      for (fl, vla) in [(false, false), (true, false), (false, true), (true, true)] do
+        unless VerifiedCC.Frontend.Typed.func Target.x86_64_linux p f b fl vla do
+          throwError m!"Typed.func refuses at floats {fl}, vla {vla}"
   trivial
 
 /-- **A variadic definition without a prototype is refused**, by the
-intake (`Slice.checkFunction`, `slice.function`) and by `Typed.func`
-(C17 6.7.6.3p3: an identifier list has no ellipsis). No C source has
-one, so the declaration is built: the K&R definition `int f(n) int n;`,
-accepted by both as it is (the control), marked variadic. -/
+intake (`Slice.checkFunction`, `slice.function`) and by each arm of
+`Typed.func` (C17 6.7.6p1: a function declarator with an identifier
+list has no ellipsis). No C source has one, so the declaration is
+built: the K&R definition `int f(n) int n;`, accepted by both as it is
+(the control), marked variadic. -/
 theorem intake_refuses_variadic_unproto : True := by
   run_tac do
     match parse "int f(n) int n; { return n; } int g(void) { return f(1); }" with
@@ -217,17 +225,38 @@ theorem intake_refuses_variadic_unproto : True := by
         { f with type := match f.type with | .mk r ps _ pr => .mk r ps true pr }
       let p' := { p with functions := p.functions.set! i (mark f) }
       let f' := p'.functions[i]!
-      let typed := fun (q : Ast.Program) (d : FunctionDecl) (fl : Bool) =>
-        VerifiedCC.Frontend.Typed.func Target.x86_64_linux q d b fl
+      let typed := fun (q : Ast.Program) (d : FunctionDecl) (fl vla : Bool) =>
+        VerifiedCC.Frontend.Typed.func Target.x86_64_linux q d b fl vla
       unless f.type.prototyped = false ∧ f'.type.variadic = true do throwError "not a K&R definition"
       let ids := (VerifiedCC.Frontend.Slice.check p).toList.map (·.id)
       unless ids.isEmpty do throwError m!"control: intake ids {ids}"
-      unless typed p f false && typed p f true do throwError "control: Typed.func refuses"
+      unless typed p f false false && typed p f true false && typed p f false true && typed p f true true do
+        throwError "control: Typed.func refuses"
       let msgs := (VerifiedCC.Frontend.Slice.check p').toList
       unless msgs.any (fun r => r.id == "slice.function" &&
           (r.message.splitOn "is a variadic definition without a prototype").length > 1) do
         throwError m!"marked: intake ids {msgs.map (·.id)}"
-      if typed p' f' false || typed p' f' true then throwError "marked: Typed.func accepts"
+      if typed p' f' false false || typed p' f' true false || typed p' f' false true || typed p' f' true true then
+        throwError "marked: Typed.func accepts"
+  trivial
+
+/-- **A variadic `main` is refused** (`Slice.checkFunction`,
+`slice.function`): C17 5.1.2.2.1p1 leaves its form to the
+implementation, and closing does not boot it
+(`SemTestsR3.va_main_not_booted`). The control, the same definition
+under another name, is admitted. -/
+theorem intake_refuses_variadic_main : True := by
+  run_tac do
+    let ids := fun (src : String) => do
+      match parse src with
+      | .error ids => throwError m!"rejected by the frontend: {ids}"
+      | .ok p => pure ((VerifiedCC.Frontend.Slice.check p).toList.map fun r => (r.id, r.message))
+    let c ← ids "int mainx(int argc, ...) { return argc - 1; }"
+    unless c.isEmpty do throwError m!"control: intake {c}"
+    let r ← ids "int main(int argc, ...) { return argc - 1; }"
+    unless r.any (fun (i, msg) => i == "slice.function" &&
+        (msg.splitOn "a form of main that C17 5.1.2.2.1p1 leaves to the implementation").length > 1) do
+      throwError m!"main: intake {r}"
   trivial
 
 /-- Seven named `long`s, then the variadic `long`s 8 and 9, using only

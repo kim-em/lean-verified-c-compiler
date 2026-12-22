@@ -172,9 +172,9 @@ def _root_.VerifiedCC.IR.Cfg.Func.callsVa (f : Cfg.Func) : Bool :=
     | _ => false
 
 /-- **A caller of a variadic function records it**: a function with a
-direct call through a variadic prototype has `callsVa` (the machine
-semantics' premise of such a call, `Mx.Step.callInt`, which selection
-discharges from it). -/
+direct call through a variadic prototype has `callsVa`, so selection
+shows the machine semantics' `Mx.Step.callVaBad` (such a call from a
+caller without `callsVa` goes wrong) never fires. -/
 theorem _root_.VerifiedCC.IR.Cfg.Func.callsVa_of_call {f : Cfg.Func} {l : IR.Label} {b : Cfg.Block}
     (hb : (l, b) ∈ f.blocks) {dst : Option ATemp} {g : SymRef} {sig : Sig} {args : List AExpr}
     (hi : Cfg.Inst.op (.call dst (.direct g) sig args) ∈ b.body) (hv : sig.va = true) : f.callsVa = true := by

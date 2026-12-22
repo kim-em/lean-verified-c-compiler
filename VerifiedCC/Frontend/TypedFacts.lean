@@ -105,7 +105,8 @@ theorem TypedAt.funcs {fl : Bool} (h : TypedAt fl p) : ∀ f ∈ p.functions.toL
   simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
 
 /-- **A variadic definition `Typed.func` accepts has a prototype** (C17
-6.7.6.3p3: an identifier list has no ellipsis; `Typed.func` asks it). -/
+6.7.6p1: a function declarator with an identifier list has no ellipsis;
+`Typed.func` asks it). -/
 theorem Typed.func_variadicProto {fl : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed.func T p d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
   cases hp : d.type.prototyped

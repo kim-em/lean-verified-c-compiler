@@ -623,7 +623,7 @@ code with its message, or, for a unit refused without a code, the
 synthetic `refused without a diagnostic code` (under `unclassified`;
 it has no diagnostic, so its count is 0 and the programs it lists are
 what it records); with quoted identifiers masked (`the function '…'
-has a variadic definition`), so the same refusal in different functions is one row; two
+is a variadic definition without a prototype`), so the same refusal in different functions is one row; two
 messages that mask alike but go to different unblockers (`__builtin_floor`
 and `__builtin_floorl` in the frontend's `unsupported.builtin` of earlier
 pins, where the second goes to `frontend`) are separate rows.

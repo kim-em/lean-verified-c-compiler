@@ -32,13 +32,16 @@ register save area         a variadic function's only: 176 bytes at a multiple o
 saved registers            8 bytes each: the callee-saved registers the assignment uses
 spill slots                8 bytes each, spill slot k at spillBase + 8 (k + 1)
 edge buffer                8 bytes each: the parallel moves of block arguments
-outgoing argument area     `outAreaOf f` bytes (`outArea`, 128, if `callsOut f`: a call out, or any call passing more than six arguments)
+outgoing argument area     `outAreaOf f` bytes (`outArea`, 128, if `callsOut f`: a call out, any call passing more than six arguments, or a direct call through a variadic prototype, `callsVa`)
 B - size                   rsp during the body; size is a multiple of 16
 ```
 
 So `rsp` is 16-byte aligned at every `call` in the body. Every byte below
 the return address that is not a slot is emission's own (the flat
-semantics treats it as reserved). In a protected frame the canary's
+semantics treats it as reserved), except a variadic function's register
+save area and, while it runs a variadic callee, the overflow area at the
+bottom of its outgoing argument area (the flat semantics' `inVa` and
+`inOut`), which the environment may read as the C semantics allows. In a protected frame the canary's
 bytes are emission's own too; the flat semantics' projection (`frameOf`)
 is of the unprotected frame today, so the flat model's slot offsets are
 those of the unprotected layout until protection is wired into emission
@@ -60,7 +63,9 @@ into it with P2b1 (the mode itself comes with P1).
 * Prologue: `sub rsp, k` in steps of at most 4096 bytes, each followed by
   the probe `cmp byte [rsp], 0`, so that running out of stack faults in
   the guard (at least 4096 bytes, `guardSize`) by a stack access, as the
-  spike does; then the saves; then the parameters from their registers
+  spike does; then the saves; then, in a variadic function, the register
+  save area's spill (`vaSpill`: `rdi`..`r9`, then `%xmm0`-`%xmm7` by
+  `movaps`); then the parameters from their registers
   (`paramSrcs`: the INTEGER ones from `rdi`, `rsi`, `rdx`, `rcx`, `r8`,
   `r9`, the SSE ones from `%xmm0`-`%xmm7`) into their virtual registers'
   homes, the low bits of their widths zero-extended; then the INTEGER
@@ -220,8 +225,9 @@ def callsOut (f : Mx.Func) : Bool :=
     | _ => false) || f.callsVa
 
 /-- The function's outgoing argument area: `outArea` bytes if
-`callsOut` (a call that may leave the units, or any call passing more
-than six arguments), else none, by the calculation the flat layout
+`callsOut` (a call that may leave the units, any call passing more
+than six arguments, or a direct call through a variadic prototype,
+`callsVa`), else none, by the calculation the flat layout
 shares (`Bridge.outAreaFor`). -/
 def outAreaOf (f : Mx.Func) : Nat := Bridge.outAreaFor (callsOut f)
 

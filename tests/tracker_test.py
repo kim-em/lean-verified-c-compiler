@@ -586,7 +586,6 @@ check("reasons: a diagnostic needing two unblockers is under both",
 # whatever its text says (the "is variadic" rule is gone). A floating
 # trailing argument of a variadic call is floats, a structure or union one
 # aggregates.
-VF_ = "the function '{}' is a variadic definition without a prototype, outside the slice"
 VD_ = ("the function '{}' is variadic, and a variadic definition is outside the ABI relation's domain, outside "
        "the slice")
 
@@ -597,9 +596,9 @@ def vrs_(*ds):
                                                 for c_, m_, f_, l_, k_ in ds]), rules))
 check("reasons: an unprototyped variadic definition is functions; a slice.abi refusal, even one saying "
       "'is variadic', is abi-domain",
-      vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5))
+      vrs_(("slice.function", VF0_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5))
       == ["abi-domain", "functions"]
-      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["functions"]
+      and vrs_(("slice.function", VF0_.format("t"), "a.c", 3, 5),) == ["functions"]
       and vrs_(("slice.abi", VD_.format("t"), None, None, None),) == ["abi-domain"])
 # Codex #690 round 4: a call passing 23 int arguments and a trailing
 # long double (counted as INTEGER too, Slice.sseTy) has both refusals at the call, at the same position (the Lean

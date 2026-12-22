@@ -1300,8 +1300,10 @@ environment to a variadic definition stays the no-target violation
   before `bindParams`.
 - `Mx` does the same over `C.AbiVal` (`Cfg.AVaEntry`, `avaLayout`,
   `avaSize`; `aVaEntry_abi`, `avaLayout_abi`). The call rule records O's
-  size in the caller's activation (`vaOut`), where `Act.reserved` keeps
-  the environment off R and O; `callVaBad` makes a call of a variadic
+  size in the caller's activation (`vaOut`), and `Act.reserved` leaves R
+  and O out of the bytes it keeps the environment off (`inVa`, `inOut`;
+  `FlatTests.va_ovf_env_read_unreserved`), as the C semantics lets the
+  environment read them; `callVaBad` makes a call of a variadic
   callee wrong from a caller without a direct call through a variadic
   prototype (`callsVa`).
 - Emission: R is 176 bytes at a 16-aligned offset of the callee's frame

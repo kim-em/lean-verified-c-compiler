@@ -2527,4 +2527,17 @@ theorem va_entry_example :
     intro m a bs h; unfold writeBytes; simp only [h, ite_true]
   exact ⟨_, .va rfl (by decide +kernel) rfl hslots (hw _ _ _ (by decide +kernel)) (hw _ _ _ (by decide +kernel))⟩
 
+/-- **The caps bound the overflow area by the outgoing area**
+(`Emit.callArgsOk`: at most 22 INTEGER arguments; `Proof.Emit.va_osz_le`):
+for `f(int, ...)`, 21 trailing `int`s, the most the caps allow, put five
+in the register save area and 16 in an overflow area of 128 bytes, the
+caller's `argWindow`; a 22nd, the call `callArgsOk` refuses
+(`EmitTests.callArgsOk_int_caps`), would need 136. The machine
+semantics' size `Cfg.avaSize` is the same over the ABI values
+(`avaSize_abi`). -/
+theorem va_overflow_caps :
+    fvaSize (some (fvaFixed (vaPs 1 0))) ((List.range 21).map (fun i => vaI i)) = argWindow ∧
+      argWindow < fvaSize (some (fvaFixed (vaPs 1 0))) ((List.range 22).map (fun i => vaI i)) := by
+  decide
+
 end VerifiedCC.Bridge.FlatTests

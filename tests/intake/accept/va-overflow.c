@@ -1,11 +1,11 @@
 /* Original work, Apache-2.0. Calls of a variadic definition whose
    trailing arguments overflow the argument registers (varargs-defs PR 1a;
    docs/design/SLICES.md, Variadic definitions): the named parameters are
-   two INTEGER ones around a double, and a call passes eight more INTEGER
-   arguments, the last four in the overflow area O at the caller's stack
-   pointer (psABI 3.2.3, 3.5.7), and seven more doubles, filling the eight
-   vector registers (the slice passes at most eight SSE arguments,
-   Slice.checkVaArgs, so none reaches O). The callee reads no trailing
+   two INTEGER ones around a double, and a call passes twelve more
+   INTEGER arguments, the last eight in the overflow area O at the
+   caller's stack pointer (psABI 3.2.3, 3.5.7), and seven more doubles,
+   filling the eight vector registers (the slice passes at most eight
+   SSE arguments, Slice.checkVaArgs, so none reaches O). The callee reads no trailing
    argument (the varargs builtins are outside the slice); its result,
    from its named parameters, must be gcc's, as must the caller's
    variables live across the calls. */
@@ -33,11 +33,11 @@ static void put_long(long v) {
 
 int main(void) {
   long keep = 77;
-  long r = vfix(3, 2.5, 4, 10, 11, 12, 13, 14, 15, 16, 17,
+  long r = vfix(3, 2.5, 4, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
                 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0);
   put_long(r);
   r = vfix(-2, 0.25, 9, 1.5, 100L, 2.5, (char)5, 3.5, 200L, 4.5, 300L,
-           5.5, 400L, 6.5, 500L, 7.5, 600L, 700L);
+           5.5, 400L, 6.5, 500L, 7.5, 600L, 700L, 800L, (short)9, 1000L, 1100L);
   put_long(r);
   r = vfix(5, 1.0, 6);
   put_long(r);

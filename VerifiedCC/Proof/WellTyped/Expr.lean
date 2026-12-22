@@ -2117,7 +2117,7 @@ theorem funType_of_checkFunction {f : FunctionDecl} (h : (Slice.checkFunction f 
   exact h.1.1.1.1.1.1
 
 /-- **A checked variadic definition has a prototype** (`Slice.checkFunction`:
-an identifier list has no ellipsis, C17 6.7.6.3p3). -/
+a function declarator with an identifier list has no ellipsis, C17 6.7.6p1). -/
 theorem variadicProto_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
     (h : (Slice.checkFunction f true).rejections.isEmpty = true) :
     (f.type.prototyped || !f.type.variadic) = true := by
