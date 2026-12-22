@@ -40,10 +40,12 @@ capped() { systemd-run --user --scope -q -p MemoryMax=32G -p MemorySwapMax=0 "$@
 
 # The baselines: exactly the pinned toolchain's version banners
 # (bench/compare.py PINNED_GCC, PINNED_CLANG), probed as run.py probes them.
-pins=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import compare
-print(compare.PINNED_GCC); print(compare.PINNED_CLANG)' "$here")
-pin_gcc=$(sed -n 1p <<< "$pins"); pin_clang=$(sed -n 2p <<< "$pins")
-banner() { "$@" --version 2> /dev/null | head -n 1 || true; }
+# run.py removes UNSET_ENV from the compilers' environment; so does the probe.
+pins=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import compare, run
+print(compare.PINNED_GCC); print(compare.PINNED_CLANG); print(" ".join("-u " + v for v in run.UNSET_ENV))' "$here")
+pin_gcc=$(sed -n 1p <<< "$pins"); pin_clang=$(sed -n 2p <<< "$pins"); unset_args=$(sed -n 3p <<< "$pins")
+# shellcheck disable=SC2086
+banner() { env $unset_args "$@" --version 2> /dev/null | head -n 1 || true; }
 [ "$(banner gcc14-gcc)" = "$pin_gcc" ] || die "gcc14-gcc is not the pinned '$pin_gcc' (docs/BENCHMARKS.md, *The baseline compilers and flags*)"
 [ "$(banner clang-20 --no-default-config)" = "$pin_clang" ] || die "clang-20 is not the pinned '$pin_clang' (docs/BENCHMARKS.md, *The baseline compilers and flags*)"
 
@@ -57,6 +59,8 @@ head=$(git -C "$repo" rev-parse --verify 'HEAD^{commit}') || die "$repo is not a
 (cd -- "$repo" && LEAN_NUM_THREADS=${LEAN_NUM_THREADS:-16} capped lake build lean-cc)
 export PATH="$repo/.lake/build/bin:$PATH"
 
+# The checkout's own tests/MANIFEST (BENCH_MANIFEST is the tests' override).
+unset BENCH_MANIFEST
 new=$(mktemp -d "$out/.run-all.XXXXXX")
 trap 'rm -rf -- "$new"' EXIT
 # NAME, then run.sh's arguments.
@@ -86,24 +90,29 @@ for c in "${configs[@]}"; do
     die "$name failed (exit $rc); $out is unchanged"
   fi
 done
-# Every file: this commit, clean, the host note; a baseline with no
-# failure; lean-cc's failures only its compile refusals (exit 1), never a
-# failed run, output check or link.
+# Every file: this commit, clean, the host note, the checkout's input
+# fingerprints; a baseline with no failure; lean-cc's failures only its
+# compile refusals (exit 1), never a failed run, output check or link.
 python3 -I -c 'import glob, json, os, sys
-d, head, note = sys.argv[1:]
+d, head, note, here = sys.argv[1:]
+sys.path.insert(0, here)
+import run
+fps = run.input_fingerprints()
 bad = []
 for p in sorted(glob.glob(os.path.join(d, "*.json"))):
     n, b = os.path.basename(p)[:-5], json.load(open(p))
     src, host = b.get("source") or {}, b.get("host") or {}
     if src.get("commit") != head or src.get("clean") is not True or host.get("note") != note:
         bad.append(f"{n}: not measured at {head[:12]} with no local changes and the host note")
+    if (b.get("protocol") or {}).get("inputs") != fps:
+        bad.append(f"{n}: input fingerprints are not the checkout'"'"'s")
     fails = b.get("failures") or {}
     if n != "lean-cc-O1" and fails:
         bad.append(f"{n}: failures: {sorted(fails)}")
     other = sorted(k for k, v in fails.items() if not str(v).startswith("compile failed (1): "))
     if n == "lean-cc-O1" and other:
         bad.append(f"{n}: failures other than compile refusals: {other}")
-sys.exit("\n".join(bad) if bad else 0)' "$new" "$head" "$note" || die "the staged files are not one clean run; $out is unchanged"
+sys.exit("\n".join(bad) if bad else 0)' "$new" "$head" "$note" "$here" || die "the staged files are not one clean run; $out is unchanged"
 
 # The reports: the informal ones must succeed; the targets one gives a
 # verdict or, on this host, none (exit 2), and must say which.

@@ -6293,10 +6293,17 @@ try:
     nosuite_ = json.loads(json.dumps(g1))
     for w_ in nosuite_["workloads"].values():
         w_.pop("suite", None)
+    # Both sides lose the label; the control records the variables removed on both.
     bb = bset_of(dict(nosuite_, cc="lean-cc", cc_version="lean-cc 0.1.0"))
-    check("pair_problem: a Lua workload needs Lua's startup variables recorded removed whatever the file's suite label",
+    bb[base_key] = {"runtime": [nosuite_], "size": []}
+    nosuite_ue_ = dict(nosuite_, protocol=lua_ue_)
+    bb_ue_ = bset_of(dict(nosuite_ue_, cc="lean-cc", cc_version="lean-cc 0.1.0"))
+    bb_ue_[base_key] = {"runtime": [nosuite_ue_], "size": []}
+    check("pair_problem: a Lua workload needs Lua's startup variables recorded removed whatever the files' suite "
+          "labels (and with them recorded on both sides, no label is needed)",
           gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
-          == "Lua's startup code (LUA_INIT) not recorded as removed")
+          == "Lua's startup code (LUA_INIT) not recorded as removed"
+          and gen.pair_problem(bb_ue_, lean_key, base_key, "lua-tables", True) is None)
     # Malformed noise evidence of another workload, and a spread no float
     # holds: an explicit reason, not a crash.
     badrt_ = json.loads(json.dumps(g1))

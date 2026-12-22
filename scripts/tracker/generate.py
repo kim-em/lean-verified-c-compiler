@@ -654,12 +654,6 @@ def as_float(x):
     return v if math.isfinite(v) else None
 
 
-def loadavg_text(x):
-    """A recorded load average, to two places; "?" for anything else."""
-    v = as_float(x)
-    return "?" if v is None else f"{v:.2f}"
-
-
 def host_note_problem(b):
     """Why results file B's host is not the pinned machine by its own
     record (host.note, bench/run-all.sh's --host-note), or None."""

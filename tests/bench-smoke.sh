@@ -1246,7 +1246,11 @@ for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
             and sha(pr["inputs"].get("manifest_sha256"))
             and sorted(pr["inputs"]["repo"]) == sorted(run.REPO_INPUTS) and all(map(sha, pr["inputs"]["repo"].values()))):
         bad.append(n + ": no input fingerprints of every repository input")
-    same = (pr["inputs"], h.get("machine_id"), h.get("cpu_model"), h.get("pinned_cpu"), src.get("commit"))
+    # The host fields the tracker compares (generate.py RUNTIME_HOST_KEYS), each recorded.
+    hk = ("machine_id", "cpu_model", "kernel", "os", "libc_release", "pinned_cpu")
+    if any(h.get(k) in (None, "") for k in hk):
+        bad.append(n + ": a host field the tracker compares is not recorded")
+    same = (pr["inputs"], src.get("commit")) + tuple(h.get(k) for k in hk)
     first = first or same
     if pr["version"] != compare.PROTOCOL_VERSION or same != first:
         bad.append(n + ": protocol version, inputs, machine, CPU, pinned CPU or commit differ")
@@ -1268,6 +1272,8 @@ for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
                                      or sorted(set(d["workloads"]) | set(fails) - {"compile-time"}) != canon
                                      or set(d["workloads"]) & set(fails)):
         bad.append(n + ": lean-cc does not account for every workload once, or does not measure the classics")
+    if n.startswith("lean-cc-") and any(not str(v).startswith("compile failed (1): ") for v in (d.get("failures") or {}).values()):
+        bad.append(n + ": a lean-cc failure that is not a compile refusal (run-all.sh publishes only those)")
     if not n.startswith("lean-cc-") and (fails or sorted(d["workloads"]) != canon):
         bad.append(n + ": a workload failed or is missing")
     if n.startswith("gcc-") and (d["cc_version"] != compare.PINNED_GCC or d["cc_argv"] != ["gcc14-gcc"]):
@@ -2567,19 +2573,24 @@ ra="$t/run-all"; rm -rf "$ra"; mkdir -p "$ra/repo/bench" "$ra/bin" "$ra/out" "$r
 cp "$root/bench/run-all.sh" "$ra/repo/bench/"
 # run.sh: logs its arguments; writes --out as a run of the checkout would
 # (its commit, clean, the host note); RA_FAIL names a configuration to exit
-# RA_RC, recording RA_MSG as a failure.
+# RA_RC, recording RA_MSG as a failure; its input fingerprints are run.py's,
+# or RA_INPUTS. It logs any BENCH_MANIFEST it is given.
 cat > "$ra/repo/bench/run.sh" <<'SH'
 #!/usr/bin/env bash
 out=; tag=; note=; all="$*"
 while [ $# -gt 0 ]; do case $1 in --out) out=$2; shift ;; --tag) tag=$2; shift ;; --host-note) note=$2; shift ;; esac; shift; done
 printf '%s\n' "$tag $all" >> "$RA_LOG"
+[ -z "${BENCH_MANIFEST+x}" ] || echo "manifest $BENCH_MANIFEST" >> "$RA_LOG"
 name=${tag#run-all-}; rc=0; fail=
 case " $RA_FAIL " in *" $name "*) rc=${RA_RC:-1}; fail=${RA_MSG:-compile failed (1): x} ;; esac
-python3 -I -c 'import json, subprocess, sys
+python3 -I -c 'import json, os, subprocess, sys
 out, note, fail, repo = sys.argv[1:]
+sys.path.insert(0, repo + "/bench")
+import run
 head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+inputs = json.loads(os.environ["RA_INPUTS"]) if os.environ.get("RA_INPUTS") else run.input_fingerprints()
 json.dump({"x": 1, "source": {"commit": head, "clean": True, "run": None}, "host": {"note": note},
-           "failures": {"w": fail} if fail else {}}, open(out, "w"))' "$out" "$note" "$fail" "$(dirname "$0")/.."
+           "protocol": {"inputs": inputs}, "failures": {"w": fail} if fail else {}}, open(out, "w"))' "$out" "$note" "$fail" "$(dirname "$0")/.."
 exit $rc
 SH
 # compare.py: the pins, and a report (no verdict with --targets, exit 2).
@@ -2593,8 +2604,17 @@ if __name__ == "__main__":
         print("targets: NO VERDICT")
         sys.exit(2)
 PY
+# run.py: the variables run.py removes from the compilers' environment, and
+# the checkout's input fingerprints.
+cat > "$ra/repo/bench/run.py" <<'PY'
+UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]
+def input_fingerprints():
+    return {"repo": {"bench/run.sh": "f"}}
+PY
 printf '#!/bin/sh\necho "${RA_GCC:-gcc-pin 1}"\n' > "$ra/bin/gcc14-gcc"
-printf '#!/bin/sh\n[ "$1" = --no-default-config ] && echo "${RA_CLANG:-clang-pin 2}"\n' > "$ra/bin/clang-20"
+# clang-20: CCC_OVERRIDE_OPTIONS (exported by ra_run) changes its banner, as
+# it could a real one's; run.py removes it, so the probe must too.
+printf '#!/bin/sh\n[ "$1" = --no-default-config ] && echo "${CCC_OVERRIDE_OPTIONS:+override }${RA_CLANG:-clang-pin 2}"\n' > "$ra/bin/clang-20"
 printf '#!/bin/sh\necho "lake $*" >> "$RA_LOG"\n' > "$ra/bin/lake"
 # systemd-run: records the cap, then runs the command after the options.
 cat > "$ra/bin/systemd-run" <<'SH'
@@ -2611,7 +2631,7 @@ ra_run() { # RA_FAIL RA_RC ARGS...: run-all.sh's exit status; its log in $ra/log
   : > "$ra/log"
   local rc=0
   PATH="$ra/bin:$PATH" BENCH_CACHE="$ra/cache" RA_LOG="$ra/log" RA_FAIL="$f" RA_RC="$r" \
-    "$ra/repo/bench/run-all.sh" "$@" > "$ra/stdout" 2> "$ra/stderr" || rc=$?
+    CCC_OVERRIDE_OPTIONS=x BENCH_MANIFEST="$ra/elsewhere" "$ra/repo/bench/run-all.sh" "$@" > "$ra/stdout" 2> "$ra/stderr" || rc=$?
   return $rc
 }
 ra_snap() { (cd "$ra/out" && find . -type f | LC_ALL=C sort | xargs sha256sum); }
@@ -2632,11 +2652,11 @@ n_note=$(grep "^run-all-" "$ra/log" | grep -c -- " --cpu 5 --host-note the share
 [ $rc -eq 0 ] && [ "$got_cmds" = "$want_cmds" ] && [ "$n_note" -eq 10 ] \
   && [ "$(ls "$ra/out" | grep -c '\.json$')" -eq 10 ] && [ "$(ls "$ra/out" | grep -c '\.txt$')" -eq 3 ] \
   && [ ! -e "$ra/out/zz-gcc-O1.json" ] && [ ! -e "$ra/out/old.txt" ] && grep -q keep "$ra/out/codegen-baseline.tsv" \
-  && grep -q "^lake build lean-cc$" "$ra/log" \
+  && grep -q "^lake build lean-cc$" "$ra/log" && ! grep -q "^manifest " "$ra/log" \
   && [ "$(grep -c "^cap --user --scope -q -p MemoryMax=32G -p MemorySwapMax=0 " "$ra/log")" -eq 11 ] \
   && grep -q "lean-cc-O1.json --targets" "$ra/out/lean-cc-O1-vs-gcc-O1.txt" \
   && [ -z "$(ls -A "$ra/out" | grep '^\.')" ] \
-  && pass "run-all.sh: lean-cc built, the ten configurations in order each capped and pinned with the host note, three reports; the set replaces every .json and .txt (a stale one included), other files kept" \
+  && pass "run-all.sh: lean-cc built, the ten configurations in order each capped and pinned with the host note and no BENCH_MANIFEST, the Clang probed without CCC_OVERRIDE_OPTIONS, three reports; the set replaces every .json and .txt (a stale one included), other files kept" \
   || fail "run-all.sh: full run (rc=$rc): $(tail -n 3 "$ra/stderr")"
 rc=0; ra_run "lean-cc-O1" 1 --out "$ra/out" || rc=$?
 [ $rc -eq 0 ] && grep -q '"compile failed (1): x"' "$ra/out/lean-cc-O1.json" \
@@ -2660,10 +2680,11 @@ ra_fail "lean-cc above exit 1" "lean-cc-O1 failed (exit 2)" -- lean-cc-O1 2
 ra_fail "lean-cc's failed output check" "failures other than compile refusals" RA_MSG="WRONG OUTPUT" -- lean-cc-O1 1
 ra_fail "another GCC" "gcc14-gcc is not the pinned" RA_GCC="gcc-pin 9" -- "" 0
 ra_fail "another Clang" "clang-20 is not the pinned" RA_CLANG="clang-pin 9" -- "" 0
+ra_fail "inputs other than the checkout's" "input fingerprints are not the checkout's" RA_INPUTS='{"repo": {"bench/run.sh": "g"}}' -- "" 0
 echo dirty >> "$ra/repo/bench/run.sh"
 ra_fail "a checkout with local changes" "the checkout has local changes" -- "" 0
 ra_git checkout -q -- bench/run.sh
-[ $ok -eq 1 ] && pass "run-all.sh: a failed baseline, lean-cc above exit 1 or with a failed check, another GCC or Clang, or local changes change nothing (every file's bytes) and leave no scratch" \
+[ $ok -eq 1 ] && pass "run-all.sh: a failed baseline, lean-cc above exit 1 or with a failed check, another GCC or Clang, inputs other than the checkout's, or local changes change nothing (every file's bytes) and leave no scratch" \
   || fail "run-all.sh: refused runs:$why"
 ok=1
 for args in "--cpu x" "--cpu" "--out" "--bogus"; do
