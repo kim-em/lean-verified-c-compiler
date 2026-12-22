@@ -20,7 +20,8 @@ Checked on the stock shape, which passes:
   counted) and the `libgcc.a` member, in both of GNU ld's record layouts,
   without the archive table's heading, not counting `libgcc_eh.a`'s, and
   through absolute paths with a space;
-- a map from another tree is refused;
+- a map whose absolute inputs are under another tree's `obj/` is refused,
+  and a map input deleted since the link is named;
 - the image report has the entry, program header fields with `p_paddr`,
   dynamic entry values and dynamic symbols, and only the dynamic tables'
   relocations (also for an image linked with `--emit-relocs`); an image

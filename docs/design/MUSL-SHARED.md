@@ -1114,17 +1114,21 @@ several PRs).
    the image, the dynamic list against the exports and the loader's
    outgoing references, and makes the pre-handoff binding check of the
    PIE ruling (2026-12-22). That ruling's profile has no copy
-   relocations: the executable's link check refuses an
-   `R_X86_64_COPY`, in a PIE too, since GCC and GNU ld can emit one there
-   (docs/design/CODE-MODELS.md). The check walks a conservative relocation
-   closure from the loader's objects (every relocation followed to every
-   definition of the name it names, the runtime paths' included; 293 code
-   symbols in the stock build). It fails on any reference in the closure
+   relocations: its executable link check, still to be written, is to
+   refuse an `R_X86_64_COPY`, in a PIE too, since GCC and GNU ld can emit
+   one there (docs/design/CODE-MODELS.md); the current executable check
+   (VerifiedCC/Target/Elf.lean) admits one. The check walks a conservative
+   relocation closure from the loader's objects over the link's `.lo`
+   inputs (a relocation through a local or section symbol followed to its
+   own section, any other followed to every `.lo` definition of the name
+   it names, the runtime paths' included; 293 code symbols in the stock
+   build). The selected `libgcc.a` members are listed, not walked. It fails on any reference in the closure
    to a listed name that the link's objects do not define only as
    objects: such a reference is a candidate slot. When the image makes it
    a preemptible slot of a function, its binding changes between the
-   loader's first relocation of `libc.so` and its last if an earlier image
-   has an eligible definition. The stock build has no candidate of that
+   loader's symbolic relocation of `libc.so` in stage 2 and its final
+   symbolic relocation in stage 3 (stage 1 does the relative ones) if an
+   earlier image has an eligible definition. The stock build has no candidate of that
    kind. It has data candidates of the listed `__environ` (the loader's
    own store in `__dls3`, and `getenv`'s read), whose binding can change
    only when an image other than `libc.so` defines `__environ`. The script

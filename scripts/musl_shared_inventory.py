@@ -26,18 +26,20 @@ report:
 * the pre-handoff closure: every section of the link's objects reachable by
   relocations from the loader's objects, and the symbols defined in the
   reached code (`functions`, as `object:symbol`). It is a conservative
-  superset of what the loader runs before it transfers to the program: it
-  follows every relocation, the runtime paths' included, to every
-  definition of the name it names (strong and weak), and continues through
-  a listed name's own definitions.
+  superset of what the loader's `.lo` code runs before it transfers to the
+  program: it follows every relocation, the runtime paths' included, through
+  a local or section symbol to its own section, and through any other symbol
+  to every `.lo` definition of the name (strong and weak), a listed name's
+  included. The selected `libgcc.a` members are listed, not walked.
 
 The check is conservative too. A relocation in the closure that names a
 listed name is a *candidate* slot: whether the link makes it a preemptible
 dynamic relocation is the image's. The check fails on a candidate whose
 name the link's objects do not define only as objects (`STT_OBJECT`,
 common symbols included): when it is a real slot of a function, its
-binding changes between the loader's first relocation of `libc.so` and its
-last if an earlier image defines the function. A candidate whose name is
+binding changes between the loader's symbolic relocation of `libc.so` in
+stage 2 and its final symbolic relocation in stage 3 (stage 1 does only the
+relative ones) if an earlier image defines the function. A candidate whose name is
 an object's is reported (`data_slots`), with the set of their names
 (`data_symbols`). Such a slot's binding can change only when an image other
 than `libc.so` defines the object. By the coordinator's ruling (2026-12-22)
@@ -283,9 +285,11 @@ def image_report(libc):
 
 
 def closure(build, los, listed):
-    """The sections reachable from the loader's objects, the symbols defined
-    in their code, and the relocations in them that name listed names
-    (function candidates, data candidates)."""
+    """The sections of the `.lo` inputs reachable from the loader's objects
+    (a local or section symbol's relocation to its own section, any other to
+    every `.lo` definition of the name), the symbols defined in their code,
+    and the relocations in them that name listed names (function candidates,
+    data candidates)."""
     obj = os.path.join(build, "obj")
     defs = {}      # global name -> [(lo, section)], every definition in link order
     kinds = {}     # global name -> set of its definitions' types (COMMON for a common symbol)
