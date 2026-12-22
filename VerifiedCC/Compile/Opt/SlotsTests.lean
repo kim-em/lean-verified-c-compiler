@@ -117,8 +117,8 @@ def badFn : Cfg.Func := fn [] [(0, ⟨[], [.alloc [1], .alloc [1]], .ret none⟩
 -- second `alloc` is rejected; with a `free [1]` before it, accepted.
 def withDyn (f : Cfg.Func) : Cfg.Func := { f with dyns := [{ id := 2 }] }
 def n8 : Expr .size := .const 8
-#guard !SlotDisc.check (unitOf (withDyn (fn [] [(0, ⟨[], [.alloc [1], .dynAlloc 2 n8, .alloc [1]], .ret none⟩)])))
-#guard SlotDisc.check (unitOf (withDyn (fn [] [(0, ⟨[], [.alloc [1], .dynAlloc 2 n8, .free [1], .alloc [1]], .ret none⟩)])))
+#guard !SlotDisc.check (unitOf (withDyn (fn [] [(0, ⟨[], [.alloc [1], .dynAlloc 2 n8 [n8], .alloc [1]], .ret none⟩)])))
+#guard SlotDisc.check (unitOf (withDyn (fn [] [(0, ⟨[], [.alloc [1], .dynAlloc 2 n8 [n8], .free [1], .alloc [1]], .ret none⟩)])))
 #guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [1], .alloca ⟨7⟩ n8, .alloc [1]], .ret none⟩)]))
 #guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [1], .alloca ⟨7⟩ n8, .free [1], .alloc [1]], .ret none⟩)]))
 
@@ -128,9 +128,9 @@ def n8 : Expr .size := .const 8
 -- inferred set of block 1 contains slot 1.
 def dynJump (i : Inst) (succ : List Inst) : Cfg.Func :=
   withDyn (fn [] [(0, ⟨[], [.alloc [1], i], jmp 1⟩), (1, ⟨[], succ, .ret none⟩)])
-#guard !SlotDisc.check (unitOf (dynJump (.dynAlloc 2 n8) [.alloc [1]]))
-#guard SlotDisc.check (unitOf (dynJump (.dynAlloc 2 n8) [.free [1], .alloc [1]])) &&
-  (infer (dynJump (.dynAlloc 2 n8) [.free [1], .alloc [1]]) 1).contains 1
+#guard !SlotDisc.check (unitOf (dynJump (.dynAlloc 2 n8 [n8]) [.alloc [1]]))
+#guard SlotDisc.check (unitOf (dynJump (.dynAlloc 2 n8 [n8]) [.free [1], .alloc [1]])) &&
+  (infer (dynJump (.dynAlloc 2 n8 [n8]) [.free [1], .alloc [1]]) 1).contains 1
 #guard !SlotDisc.check (unitOf (dynJump (.alloca ⟨7⟩ n8) [.alloc [1]]))
 #guard SlotDisc.check (unitOf (dynJump (.alloca ⟨7⟩ n8) [.free [1], .alloc [1]])) &&
   (infer (dynJump (.alloca ⟨7⟩ n8) [.free [1], .alloc [1]]) 1).contains 1
@@ -141,14 +141,14 @@ scope and the VLA's region. -/
 def lcDynGoto : Lc.Func :=
   { name := { name := "t" }, sig := { params := [], ret := none }, slots := [slot 0], params := [],
     dyns := [{ id := 9 }],
-    body := .seq (.scope [0] (.seq (.dynAlloc 9 n8) (.seq (.dynExit [9] (.goto 0 [])) (.dynFree [9]))))
+    body := .seq (.scope [0] (.seq (.dynAlloc 9 n8 [n8]) (.seq (.dynExit [9] (.goto 0 [])) (.dynFree [9]))))
       (.label 0 (.ret none)) }
 
 /-- Some block of `f` has the body `alloc [0], dynAlloc 9, free [9, 0]`:
 the jump's one merged cleanup, the VLA first. -/
 def hasDynCleanup (f : Cfg.Func) : Bool :=
   f.blocks.any fun lb => match lb.2.body with
-    | [.alloc [0], .dynAlloc 9 _, .free [9, 0]] => true | _ => false
+    | [.alloc [0], .dynAlloc 9 _ _, .free [9, 0]] => true | _ => false
 
 -- Through `middle` (linearisation, the prune, SSA), the jump's cleanup is
 -- the one merged `free [9, 0]` after the allocations, and the output has

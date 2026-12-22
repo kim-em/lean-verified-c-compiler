@@ -1543,7 +1543,7 @@ stack pointer and the frame's outgoing area `O` below that, and `free`
 of the newest segment restores the bottom entry's mark. -/
 
 /-- `f` with dynamic slots 1 and 2. -/
-def dFun : Func := { fFun with dyns := [⟨1⟩, ⟨2⟩] }
+def dFun : Func := { fFun with dyns := [{ id := 1 }, { id := 2 }] }
 
 /-- A 32-byte frame with static slot 0 at offset 16 and an extra entry
 for the dynamic slot 1 at the same offset, which only static slots use
@@ -1563,8 +1563,11 @@ def dActAt (base O : Nat) (n : BitVec 64) : FAct :=
 def dAct (n : BitVec 64) : FAct := dActAt 0x20000 0 n
 
 /-- `int a[n]; a[0] = 7; return a[0];`, `a` the dynamic slot 1, with
-`n * sizeof (int)` in the size temporary. -/
-def vlaBody : List Inst := [.dynAlloc 1 (.temp szT), .op (.store (Expr.slot 1) (Expr.const (w := .b32) (s := true) 7) 4),
+`n * sizeof (int)` in the size temporary. The flat rule reads the size
+only; the dimension (the size again, as for the byte template
+`unsigned char[•]`, `DynDecl.bytes`) is erased (`dims_erased`), so `a`
+is here a byte array of its size, exercising allocation and cleanup. -/
+def vlaBody : List Inst := [.dynAlloc 1 (.temp szT) [.temp szT], .op (.store (Expr.slot 1) (Expr.const (w := .b32) (s := true) 7) 4),
     .op (.load (ti 0) (.slot 1) 4 .plain), .free [1]]
 
 /-- The block of a 4-byte VLA at stack pointer `0x1FFE0`. -/
@@ -1607,7 +1610,7 @@ theorem alloca_step : (flatLTS [unit1] FL1).step (.run (dAct 4) allocaBody fTerm
 def dAct2 : FAct := { dAct 20 with temps := (dAct 20).temps.set (⟨4⟩ : Temp .size) 4 }
 
 /-- `vlaBody` sized by `t4`. -/
-def secBody : List Inst := .dynAlloc 1 (.temp (⟨4⟩ : Temp .size)) :: vlaBody.tail
+def secBody : List Inst := .dynAlloc 1 (.temp (⟨4⟩ : Temp .size)) [.temp (⟨4⟩ : Temp .size)] :: vlaBody.tail
 
 /-- The 20-byte first instance and the 4-byte second one. -/
 def secA : FAct := { dAct2 with sp := 0x1FFC0, dyn := [⟨some 1, 0x1FFC0, 20, 0x1FFE0⟩] }
@@ -1618,7 +1621,7 @@ binding: the 20-byte first instance is at `0x1FFC0`, the release unbinds
 the slot, and the 4-byte second instance is at `0x1FFD0`, where it reads
 its own store. -/
 theorem vla_second_instance :
-    (flatLTS [unit1] FL1).step (.run dAct2 (.dynAlloc 1 (.temp szT) :: .free [1] :: secBody) fTerm [] m1) none
+    (flatLTS [unit1] FL1).step (.run dAct2 (.dynAlloc 1 (.temp szT) [.temp szT] :: .free [1] :: secBody) fTerm [] m1) none
       (.run secA (.free [1] :: secBody) fTerm [] m1) ∧ secA.slotAddr 1 = some 0x1FFC0 ∧
     (flatLTS [unit1] FL1).step (.run secA (.free [1] :: secBody) fTerm [] m1) none (.run dAct2 secBody fTerm [] m1) ∧
     dAct2.slotAddr 1 = none ∧
@@ -1638,7 +1641,7 @@ theorem vla_second_instance :
 
 /-- `f` with slot 0 declared both static and dynamic, and a live
 dynamic entry for it at `0x1FF00`. -/
-def cdFun : Func := { dFun with dyns := [⟨0⟩, ⟨1⟩] }
+def cdFun : Func := { dFun with dyns := [{ id := 0 }, { id := 1 }] }
 def cAct : FAct := { dAct 4 with fn := cdFun, dyn := [⟨some 0, 0x1FF00, 4, 0x1FFE0⟩] }
 
 /-- The lookup is static-first: a slot declared static resolves by its
@@ -1654,7 +1657,7 @@ load through slot 1 after `free [1]` is undefined. -/
 theorem vla_read_after_free_wrong :
     (frameD 0).slotOff 1 = some 16 ∧ (dAct 4).slotAddr 1 = none ∧ (dAct 4).slotAddr 0 = some (0x20000 - 16) ∧
     Star (flatLTS [unit1] FL1)
-      (.run (dAct 4) [.dynAlloc 1 (.temp szT), .free [1], .op (.load (ti 0) (.slot 1) 4 .plain)] fTerm [] m1) [] .wrong ∧
+      (.run (dAct 4) [.dynAlloc 1 (.temp szT) [.temp szT], .free [1], .op (.load (ti 0) (.slot 1) 4 .plain)] fTerm [] m1) [] .wrong ∧
     (∃ s, (flatLTS [unit1] FL1).step (.run (dAct 4) [.op (.load (ti 0) (.slot 0) 4 .plain)] fTerm [] m1) none s ∧
       s ≠ .wrong) := by
   refine ⟨rfl, rfl, rfl, ?_, ⟨_, .instr rfl, nofun⟩⟩
@@ -1668,9 +1671,9 @@ def twoE : List FDyn := [⟨some 2, 0x1FFB0, 20, 0x1FFD0⟩, ⟨some 1, 0x1FFD0,
 /-- Two allocations in a leaf (`O = 0`), of 5 and 20 bytes: both bases
 are 16-aligned (`0x1FFD0` and `0x1FFB0`), the stack pointer moves by the
 rounded sizes, and each slot resolves to its own block. -/
-theorem two_allocs_leaf : ∃ a, (flatLTS [unit1] FL1).step (.run (dAct 5) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+theorem two_allocs_leaf : ∃ a, (flatLTS [unit1] FL1).step (.run (dAct 5) [.dynAlloc 1 (.temp szT) [.temp szT]] fTerm [] m1) none
       (.run a [] fTerm [] m1) ∧
-    (flatLTS [unit1] FL1).step (.run { a with temps := a.temps.set szT 20 } [.dynAlloc 2 (.temp szT)] fTerm [] m1) none
+    (flatLTS [unit1] FL1).step (.run { a with temps := a.temps.set szT 20 } [.dynAlloc 2 (.temp szT) [.temp szT]] fTerm [] m1) none
       (.run { a with temps := a.temps.set szT 20, sp := 0x1FFB0, dyn := twoE } [] fTerm [] m1) ∧
     a.sp = 0x1FFD0 ∧ 0x1FFD0 % 16 = 0 ∧ 0x1FFB0 % 16 = 0 ∧
     FAct.slotAddr { a with sp := 0x1FFB0, dyn := twoE } 1 = some 0x1FFD0 ∧
@@ -1693,7 +1696,7 @@ def dynNext (FL : FlatLayout) (a : FAct) (i : Inst) (b : List Inst) (t : Term) (
     if C.Mem.addrBound < 16 + C.vlaBytes v.toNat then some .wrong
     else if a.sp < FL.stackLo + dynRound (C.vlaBytes v.toNat) + a.fl.outArea then some .fault
     else match i with
-      | .dynAlloc s _ => some (.run { a with
+      | .dynAlloc s _ _ => some (.run { a with
           sp := a.sp - dynRound (C.vlaBytes v.toNat) - a.fl.outArea,
           dyn := ⟨some s, a.sp - dynRound (C.vlaBytes v.toNat), C.vlaBytes v.toNat, a.sp⟩ :: a.dyn } b t stk m)
       | .alloca x _ => some (.run { a with
@@ -1802,16 +1805,27 @@ def divZero : Expr .size := Expr.bin .div (.const 1) (.const 0)
 
 /-- A size whose evaluation fails is undefined, for both forms. -/
 theorem size_eval_fails_wrong :
-    (flatLTS [unit1] FL1).step (.run (dAct 0) [.dynAlloc 1 divZero] fTerm [] m1) none .wrong ∧
+    (flatLTS [unit1] FL1).step (.run (dAct 0) [.dynAlloc 1 divZero [divZero]] fTerm [] m1) none .wrong ∧
     (flatLTS [unit1] FL1).step (.run (dAct 0) [.alloca ⟨1⟩ divZero] fTerm [] m1) none .wrong :=
   ⟨.dynWrong (.inl rfl), .dynWrong (.inl rfl)⟩
+
+/-- The flat rule does not read the dimensions (flat memory has no
+types): `dynAlloc 1 24 [1 / 0]` allocates as the size alone says, 24
+bytes at `0x1FFC0`, the stack pointer moved by 32 (`dynRound`), though
+its dimension fails to evaluate (where `Cfg`'s block rule is undefined,
+`Cfg.SemTests.dynAlloc_bad_dim`). -/
+theorem dims_erased :
+    (flatLTS [unit1] FL1).step (.run (dAct 24) [.dynAlloc 1 (.temp szT) [divZero]] fTerm [] m1) none
+      (.run { dAct 24 with sp := 0x1FFC0, dyn := [⟨some 1, 0x1FFC0, 24, 0x1FFE0⟩] } [] fTerm [] m1) ∧
+    (dAct 24).sp - 0x1FFC0 = 32 :=
+  ⟨.dynAlloc (v := 24) rfl rfl (by decide) (by decide), rfl⟩
 
 /-- A `dynAlloc` of the undeclared slot 3 has no step, whether its size
 fits, is outside the domain, or fails to evaluate. -/
 theorem undeclared_slot_no_step : ∀ l s',
-    ¬ (flatLTS [unit1] FL1).step (.run (dAct 4) [.dynAlloc 3 (.temp szT)] fTerm [] m1) l s' ∧
-    ¬ (flatLTS [unit1] FL1).step (.run (dAct (BitVec.allOnes 64)) [.dynAlloc 3 (.temp szT)] fTerm [] m1) l s' ∧
-    ¬ (flatLTS [unit1] FL1).step (.run (dAct 0) [.dynAlloc 3 divZero] fTerm [] m1) l s' := fun _ _ =>
+    ¬ (flatLTS [unit1] FL1).step (.run (dAct 4) [.dynAlloc 3 (.temp szT) [.temp szT]] fTerm [] m1) l s' ∧
+    ¬ (flatLTS [unit1] FL1).step (.run (dAct (BitVec.allOnes 64)) [.dynAlloc 3 (.temp szT) [.temp szT]] fTerm [] m1) l s' ∧
+    ¬ (flatLTS [unit1] FL1).step (.run (dAct 0) [.dynAlloc 3 divZero [divZero]] fTerm [] m1) l s' := fun _ _ =>
   ⟨no_dyn_step rfl (o := none) rfl nofun, no_dyn_step rfl (o := none) rfl nofun, no_dyn_step rfl (o := none) rfl nofun⟩
 
 /-! #### Room on the stack -/
@@ -1825,17 +1839,17 @@ one. In a leaf (`O = 0`) with 48 bytes of room, 48 bytes fit exactly and
 49 (`N = 64`) fault; with `O = 128` and 160 bytes of room, 32 bytes fit
 exactly, the block above the outgoing area, and 33 (`N = 48`) fault. -/
 theorem room_boundaries :
-    (flatLTS [unit1] FL1).step (.run (dRoom 0 48 48) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+    (flatLTS [unit1] FL1).step (.run (dRoom 0 48 48) [.dynAlloc 1 (.temp szT) [.temp szT]] fTerm [] m1) none
       (.run { dRoom 0 48 48 with sp := 0x10000, dyn := [⟨some 1, 0x10000, 48, 0x10030⟩] } [] fTerm [] m1) ∧
-    ¬ (flatLTS [unit1] FL1).step (.run (dRoom 0 48 48) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none .fault ∧
-    (flatLTS [unit1] FL1).step (.run (dRoom 0 48 49) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none .fault ∧
-    (∀ a, ¬ (flatLTS [unit1] FL1).step (.run (dRoom 0 48 49) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+    ¬ (flatLTS [unit1] FL1).step (.run (dRoom 0 48 48) [.dynAlloc 1 (.temp szT) [.temp szT]] fTerm [] m1) none .fault ∧
+    (flatLTS [unit1] FL1).step (.run (dRoom 0 48 49) [.dynAlloc 1 (.temp szT) [.temp szT]] fTerm [] m1) none .fault ∧
+    (∀ a, ¬ (flatLTS [unit1] FL1).step (.run (dRoom 0 48 49) [.dynAlloc 1 (.temp szT) [.temp szT]] fTerm [] m1) none
       (.run a [] fTerm [] m1)) ∧
-    (flatLTS [unit1] FL1).step (.run (dRoom 128 160 32) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+    (flatLTS [unit1] FL1).step (.run (dRoom 128 160 32) [.dynAlloc 1 (.temp szT) [.temp szT]] fTerm [] m1) none
       (.run { dRoom 128 160 32 with sp := 0x10000, dyn := [⟨some 1, 0x10080, 32, 0x100A0⟩] } [] fTerm [] m1) ∧
-    ¬ (flatLTS [unit1] FL1).step (.run (dRoom 128 160 32) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none .fault ∧
-    (flatLTS [unit1] FL1).step (.run (dRoom 128 160 33) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none .fault ∧
-    (∀ a, ¬ (flatLTS [unit1] FL1).step (.run (dRoom 128 160 33) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+    ¬ (flatLTS [unit1] FL1).step (.run (dRoom 128 160 32) [.dynAlloc 1 (.temp szT) [.temp szT]] fTerm [] m1) none .fault ∧
+    (flatLTS [unit1] FL1).step (.run (dRoom 128 160 33) [.dynAlloc 1 (.temp szT) [.temp szT]] fTerm [] m1) none .fault ∧
+    (∀ a, ¬ (flatLTS [unit1] FL1).step (.run (dRoom 128 160 33) [.dynAlloc 1 (.temp szT) [.temp szT]] fTerm [] m1) none
       (.run a [] fTerm [] m1)) :=
   ⟨.dynAlloc (v := 48) rfl rfl (by decide) (by decide), no_dyn_step rfl (o := some (.run _ _ _ _ _)) rfl nofun,
    .dynFault rfl (by decide) (by decide), fun _ => no_dyn_step rfl (o := some .fault) rfl nofun,
@@ -1850,8 +1864,8 @@ def z1 : FAct := { zAct with sp := 0x1FF50, dyn := [⟨some 1, 0x1FFD0, 1, 0x1FF
 def z2 : FAct := { zAct with sp := 0x1FEC0, dyn := [⟨some 2, 0x1FF40, 1, 0x1FF50⟩, ⟨some 1, 0x1FFD0, 1, 0x1FFE0⟩] }
 
 theorem zero_size :
-    (flatLTS [unit1] FL1).step (.run zAct [.dynAlloc 1 (.temp szT)] fTerm [] m1) none (.run z1 [] fTerm [] m1) ∧
-    (flatLTS [unit1] FL1).step (.run z1 [.dynAlloc 2 (.temp szT)] fTerm [] m1) none (.run z2 [] fTerm [] m1) ∧
+    (flatLTS [unit1] FL1).step (.run zAct [.dynAlloc 1 (.temp szT) [.temp szT]] fTerm [] m1) none (.run z1 [] fTerm [] m1) ∧
+    (flatLTS [unit1] FL1).step (.run z1 [.dynAlloc 2 (.temp szT) [.temp szT]] fTerm [] m1) none (.run z2 [] fTerm [] m1) ∧
     z2.slotAddr 1 = some 0x1FFD0 ∧ z2.slotAddr 2 = some 0x1FF40 ∧
     (flatLTS [unit1] FL1).step (.run zAct [.alloca ⟨1⟩ (.temp szT)] fTerm [] m1) none
       (.run { zAct with
@@ -1874,7 +1888,7 @@ rounding padding (`0x1FFD5`, `0x1FFDF`) and the new outgoing area
 (`0x1FF50`, `0x1FFCF`) are reserved, as for a suspended activation
 (`stackReserved`); static slot 0 is not. -/
 theorem live_extents :
-    (flatLTS [unit1] FL1).step (.run (dActAt 0x20000 128 5) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+    (flatLTS [unit1] FL1).step (.run (dActAt 0x20000 128 5) [.dynAlloc 1 (.temp szT) [.temp szT]] fTerm [] m1) none
       (.run x5 [] fTerm [] m1) ∧
     (flatLTS [unit1] FL1).step (.run (dActAt 0x20000 128 5) [.alloca ⟨1⟩ (.temp szT)] fTerm [] m1) none
       (.run xa [] fTerm [] m1) ∧
@@ -1890,7 +1904,7 @@ theorem live_extents :
 
 /-- `f` with dynamic slots 1, 2 and 3, and three live one-byte
 instances, slot 3 newest. -/
-def dFun3 : Func := { dFun with dyns := [⟨1⟩, ⟨2⟩, ⟨3⟩] }
+def dFun3 : Func := { dFun with dyns := [{ id := 1 }, { id := 2 }, { id := 3 }] }
 def e1 : FDyn := ⟨some 1, 0x1FFD0, 1, 0x1FFE0⟩
 def e2 : FDyn := ⟨some 2, 0x1FFC0, 1, 0x1FFD0⟩
 def e3 : FDyn := ⟨some 3, 0x1FFB0, 1, 0x1FFC0⟩
@@ -2308,9 +2322,9 @@ theorem slot_above_area :
 /-- `g` with a dynamic slot whose sole `dynAlloc` is in a successor
 block of the entry. -/
 def gDynB : Func :=
-  { gFun with dyns := [⟨1⟩],
+  { gFun with dyns := [{ id := 1 }],
               blocks := [(0, { params := [], body := [], term := .jump ⟨1, []⟩ }),
-                (1, { params := [], body := [.dynAlloc 1 (.temp ⟨3⟩)], term := .ret none [1] })] }
+                (1, { params := [], body := [.dynAlloc 1 (.temp ⟨3⟩) [.temp ⟨3⟩]], term := .ret none [1] })] }
 
 /-- The header is read from every block: `gDynB`'s is 16 bytes, and its
 slot on the saved `%rbp` is refused. -/
