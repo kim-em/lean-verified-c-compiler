@@ -104,6 +104,10 @@ structure Facts (units : List Ast.Program) (output : String) where
   noreturn : ∀ os, UnitOpts os units → ¬ (linkOf units os).NoreturnFn mainDecl
   startupOK : ∀ os, UnitOpts os units → ∀ m, StartupOK (linkOf units os) m
   wf : ∀ os, UnitOpts os units → (linkOf units os).WF
+  /-- The units have no common definition (proved by `decide`), so the
+  source the link resolves (`srcAt`) is `linkOf` for any foreign
+  components (`srcAt_eq_srcOf`). -/
+  noCommon : ∀ P ∈ units, ∀ g ∈ P.globals.toList, g.isCommonDef = false
   /-- The output is of bytes. -/
   bytes : Bytes output.toList
   /-- A startup memory, with recorded comparisons `cs` that name only the

@@ -112,7 +112,14 @@ theorem image_outcome {os : List Compile.Opts} (ho : UnitOpts os units) {bases :
         Outcome {} output b := by
   obtain ⟨-, -, -, -, -, -, hmain, -⟩ := mainFits F ho
   have hsy := symsAt_of_imageStart hmain hs
-  have hH := imageStart_headroom hL hld (F.worldFits os ho).2.2.1 hs
+  -- The units have no common definition: the source the link resolves is
+  -- `linkOf` (`srcAt_eq_srcOf`).
+  have h : srcAt Target.x86_64_linux (os.zip units) foreign = linkOf units os :=
+    (srcAt_eq_srcOf foreign fun u hu => F.noCommon u.2 (List.of_mem_zip hu).2).2
+  have hI : ifaceAt Target.x86_64_linux (os.zip units) foreign = ifaceOfSrc Target.x86_64_linux (os.zip units) := by
+    unfold ifaceAt ifaceOfSrc; rw [h]
+  have hld' : Open.LinkLoaded L st (ifaceAt Target.x86_64_linux (os.zip units) foreign) s₀ prof := hI ▸ hld
+  have hH := imageStart_headroom hL hld' (h ▸ (F.worldFits os ho).2.2.1) (h ▸ hs)
   obtain ⟨hwf, hlog, m, hm, hi, hst⟩ := hs
   rcases hst with ⟨-, hs⟩ | ⟨hno, -⟩
   · rcases c₀ with ⟨s, lg⟩
@@ -125,7 +132,7 @@ theorem image_outcome {os : List Compile.Opts} (ho : UnitOpts os units) {bases :
       rw [← F.blocks_eq os ho]
       exact pins_below L c hc
     have hR := reach_init F ho (A := A) (syms := fun s => (Open.addrNat L s).getD 0) hm hcs
-      (Main.pin_consistent hL hwf hld hm hi) hb hblk hadr (fun _ => hH _ rfl)
+      (by have := Main.pin_consistent hL (h ▸ hwf) hld' (h ▸ hm) (h ▸ hi); rwa [h] at this) hb hblk hadr (fun _ => hH _ rfl)
     have ⟨hsafe, hb'⟩ := outcome_of_reach rfl hR
     exact ⟨hsafe, callsOK_of_reach hR, hb'⟩
   · exact absurd (F.startupOK os ho _) hno
@@ -135,7 +142,8 @@ open VerifiedCC.Target in
 with the outcome `Common.Outcome {} output` for the fact. -/
 theorem machine_run : MachineSpecOf units {} (Outcome {} output) := by
   intro os prof bases commons foreign envRet L st s₀ A ho hL
-  have h := srcAt_of_linkedFrom hL Target.x86_64_linux
+  have h : srcAt Target.x86_64_linux (os.zip units) foreign = linkOf units os :=
+    (srcAt_eq_srcOf foreign fun u hu => F.noCommon u.2 (List.of_mem_zip hu).2).2
   intro S F' hld hfp
   simp only [S, F', h] at hld hfp ⊢
   have hs := compile_safe prof (envW units os (fun s => (Open.addrNat L s).getD 0) A) (os.zip units)

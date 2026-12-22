@@ -234,8 +234,9 @@ full lift, of which `toImage` needs only the snapshot part.
   compiler accepts today the premise follows by two transports: the
   first, from the checked link to `srcOf T units`, holds because
   `C.Linked.WF` reads no unit's profile (only the step relation does,
-  for a contract's standard); the second, `LinkedFrom compileObj` gives
-  `srcAt T units foreign = srcOf T units` (`Main.srcAt_of_linkedFrom`).
+  for a contract's standard); the second, units with no common
+  definition, which is every unit the intake admits today, give
+  `srcAt T units foreign = srcOf T units` (`Main.srcAt_eq_srcOf`).
   So the raw verdict is the resolved one. A resolved-source verdict for
   the commons path is pending with the bridge above;
 - `Open.LinkLoaded`, the loader assumption, which stays trusted.
