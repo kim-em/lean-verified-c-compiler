@@ -510,9 +510,8 @@ theorem JInv.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l : 
 
 /-- Every state reachable from one satisfying both invariants satisfies
 them. -/
--- vol := false: generalised by c-2a-iii-2b-1
-theorem SJInvAt.star (hU : UnitsAt fl false L) {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
-    (hs : SInvAt fl false L s.1 ∧ JInv s.1) : SInvAt fl false L s'.1 ∧ JInv s'.1 := by
+theorem SJInvAt.star (hU : UnitsAt fl vo L) {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
+    (hs : SInvAt fl vo L s.1 ∧ JInv s.1) : SInvAt fl vo L s'.1 ∧ JInv s'.1 := by
   induction h with
   | refl => exact hs
   | step h₁ _ ih => exact ih ⟨SInvAt.step hU h₁.1 hs.1, JInv.step hU h₁.1 hs.1 hs.2⟩
