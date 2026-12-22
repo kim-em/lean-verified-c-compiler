@@ -208,7 +208,7 @@ def IndKey (sig : Sig) : Prop :=
       some { sig with vaTys := [], va := false } ∧
     Frontend.Slice.intCount (Frontend.Slice.callType fty args).params ≤ Frontend.Slice.maxCallArgs ∧
     Frontend.Slice.sseCount (Frontend.Slice.callType fty args).params ≤ Frontend.Slice.maxSseArgs ∧
-    Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
+    Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
 
 open Proof.Lower (SymGood) in
 /-- A selected call: a direct call of a function `d` the unit declares
@@ -308,7 +308,9 @@ theorem callK_of_callGood {P : Ast.Program} {S : List String} {i : IR.Instr} {vo
   cases i with
   | call dst f sig args =>
     cases f with
-    | indirect _ => exact h
+    | indirect _ =>
+      obtain ⟨fty, cargs, h1, h2, h3, h4⟩ := h
+      exact ⟨fty, cargs, h1, h2, h3, funTypeOk_volTrue h4⟩
     | direct _ =>
       obtain ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, -, h8, h9⟩ := h
       exact ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h8, funTypeOk_volTrue h9⟩

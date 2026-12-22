@@ -1219,7 +1219,7 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
           simp only [Option.all_some, hr, hrfl, sseWidthOk_sty]
     have hfit : regsFit (sig.params.map Sty.isFlt) = true := by
       simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
-      have hc := sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Frontend.Typed.sigTyOk_slice) hsig
+      have hc := sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt) hsig
       simp only at hc
       rw [hc]
       have hcc := count_classes (Frontend.Slice.callType fty args).params

@@ -139,8 +139,8 @@ theorem vol_bool_objects_refused : True := by
 /-- A volatile object refused for its shape is also refused for its type
 without the volatile qualifiers, where that type is outside the slice
 (`Slice.volRestTy`, Codex #1387 round 4): the type's own reason (a
-`long double`, a complex, enumerated or atomic type, a GNU alignment, a
-variadic function's pointer) has its own diagnostic, which the tracker
+`long double`, a complex, enumerated or atomic type, a GNU alignment)
+has its own diagnostic, which the tracker
 credits. A type the slice admits without them adds none. -/
 theorem vol_rest_reported : True := by
   run_tac do
@@ -150,7 +150,6 @@ theorem vol_rest_reported : True := by
         ("enum E { A }; volatile enum E v;", "has type 'an enumerated type', outside the slice"),
         ("volatile _Atomic int v;", "has type '_Atomic int', outside the slice"),
         ("typedef int I __attribute__((aligned(8))); volatile I v;", "has type 'aligned(8) int', outside the slice"),
-        ("void (*volatile p)(int, ...);", "it points to a variadic function type"),
         ("void f(void) { volatile long double v; }", "'v' in 'f' has type 'long double', outside the slice")] do
       expectEq (s, (verdict s).1) (s, ["slice.volatile", "slice.type"])
       expectEq (s, refusedWith s m) (s, true)
@@ -167,7 +166,8 @@ theorem vol_rest_reported : True := by
     expectEq (refusedWith "void f(void) { volatile char a[2][4] = {\"ab\", \"cd\"}; }" "a string initialiser into or through an array of arrays is outside the slice") true
     -- Controls: the type without its qualifiers is the slice's, so the
     -- volatile refusals are the only ones.
-    for (s, ids) in [("void (*volatile p)(void);", ["slice.volatile"]), ("volatile _Bool m[2][3];", ["slice.volatile"]),
+    -- A pointer to a variadic function is the slice's since fn-ptr F3d.
+    for (s, ids) in [("void (*volatile p)(void);", ["slice.volatile"]), ("void (*volatile p)(int, ...);", ["slice.volatile"]), ("volatile _Bool m[2][3];", ["slice.volatile"]),
         ("int x; int *volatile p = &x;", ["slice.volatile"]), ("void f(void) { volatile int x; }", ["slice.volatile"]),
         ("void f(void) { volatile int x = 1; }", ["slice.volatile", "slice.volatile"])] do
       expectEq (s, (verdict s).1) (s, ids)
