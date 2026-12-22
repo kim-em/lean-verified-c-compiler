@@ -121,18 +121,71 @@ theorem params_length (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.com
   obtain ⟨-, -, -, hp, -⟩ := func_inv h hm
   simpa using (pw_length (forall₂_of_mapM hp)).symm
 
-/-- The slot declaration of object `i` of the function. -/
-theorem func_slot (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
+/-- The slot declaration of object `i` of the function, by either
+lowering (`func_slots`). -/
+theorem func_slot (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, fn.slots[i]? = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧ d.id = i ∧
       d.align = C.localAlign T P.composites v ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
-  obtain ⟨-, -, hs, -, -⟩ := func_inv h hm
-  obtain ⟨d, hd⟩ := some_of_length (slots_length h hm).symm hv
+  obtain ⟨slots, extra, hs, he⟩ := func_slots h
+  have hl : slots.length = (funcVars body).length := by simpa using (pw_length (forall₂_of_mapM hs)).symm
+  obtain ⟨d, hd⟩ := some_of_length hl.symm hv
   have := pw_index (forall₂_of_mapM hs) (zipIdx_some hv) hd
   dsimp only at this
-  obtain ⟨size, hsz, he⟩ := bind_ok this
-  cases he
-  exact ⟨_, hd, liftOpt_ok hsz, rfl, rfl, rfl, rfl⟩
+  obtain ⟨size, hsz, he'⟩ := bind_ok this
+  cases he'
+  have hd' : fn.slots[i]? = slots[i]? := by rw [he, List.getElem?_append_left (List.getElem?_eq_some_iff.1 hd).1]
+  rw [hd] at hd'
+  exact ⟨_, hd', liftOpt_ok hsz, rfl, rfl, rfl, rfl⟩
+
+/-- The result slot of a lowering by `funcMem`: the last slot, numbered
+after the objects (`Lower.resSlot`). -/
+theorem funcMem_resSlot (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = true) :
+    ∃ rs, Lower.resSlot T f (funcVars body).length = .ok rs ∧ fn.slots.length = (funcVars body).length + 1 ∧
+      fn.slots[(funcVars body).length]? = some rs ∧ rs.id = (funcVars body).length ∧
+      fn.params = (rs.id, .ptr) :: fn.params.tail := by
+  rw [func_eq_mem hm] at h
+  obtain ⟨slots, params, -, rs, -, hs, -, -, -, hrs, -, -, hsl, -, hp, -⟩ := funcMem_inv h
+  have hl : slots.length = (funcVars body).length := by simpa using (pw_length (forall₂_of_mapM hs)).symm
+  have hid : rs.id = (funcVars body).length := by
+    unfold Lower.resSlot at hrs
+    obtain ⟨_, -, hrs⟩ := bind_ok hrs
+    obtain ⟨_, -, hrs⟩ := bind_ok hrs
+    cases hrs; rfl
+  refine ⟨rs, hrs, by simp [hsl, hl], by rw [hsl, ← hl]; simp, hid, by rw [hp]; rfl⟩
+
+/-- A lowered function's parameters: the result slot's pointer first, by
+`funcMem`, then parameter `i` at slot `i`, of its lowered type. -/
+theorem func_params_cases (h : func T P f body fl = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
+    (C.retInMem T P.composites f.type.ret.ty = true ∧ q = ((funcVars body).length, .ptr)) ∨
+      ∃ i p, body.params.toList[i]? = some p ∧ q.1 = i ∧ styOf? T p.var.type.ty fl = some q.2 := by
+  have key : ∀ params, (body.params.toList.zipIdx.mapM fun (p, i) => do
+        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty fl)
+        pure (i, t)) = .ok params → q ∈ params →
+      ∃ i p, body.params.toList[i]? = some p ∧ q.1 = i ∧ styOf? T p.var.type.ty fl = some q.2 := by
+    intro params hp hq
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hq
+    obtain ⟨x, hx⟩ := some_of_length (pw_length (forall₂_of_mapM hp)).symm hi
+    have := pw_index (forall₂_of_mapM hp) hx hi
+    obtain ⟨t, ht, he⟩ := bind_ok this
+    cases he
+    rw [List.getElem?_zipIdx] at hx
+    obtain ⟨p, hp', hpx⟩ := Option.map_eq_some_iff.1 hx
+    cases hpx
+    exact ⟨_, p, hp', by simp, liftOpt_ok ht⟩
+  cases hm : C.retInMem T P.composites f.type.ret.ty
+  · exact .inr (key _ (func_inv h hm).2.2.2.1 hq)
+  · obtain ⟨rs, -, -, -, hid, -⟩ := funcMem_resSlot h hm
+    rw [func_eq_mem hm] at h
+    obtain ⟨-, params, -, rs', -, -, hp, -, -, hrs', -, -, -, -, hps, -⟩ := funcMem_inv h
+    rw [hps] at hq
+    rcases List.mem_cons.1 hq with rfl | hq
+    · refine .inl ⟨rfl, ?_⟩
+      unfold Lower.resSlot at hrs'
+      obtain ⟨_, -, hrs'⟩ := bind_ok hrs'
+      obtain ⟨_, -, hrs'⟩ := bind_ok hrs'
+      cases hrs'; rfl
+    · exact .inr (key _ hp hq)
 
 /-- The lowered parameter `i`. -/
 theorem func_param (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
@@ -150,10 +203,10 @@ theorem func_slotDecl (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.com
     ∃ d, slotDecl fn.slots i = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧
       d.align = C.localAlign T P.composites v ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
-  obtain ⟨d, hd, hsz, -, hal, hrl, hty⟩ := func_slot h hm hv
+  obtain ⟨d, hd, hsz, -, hal, hrl, hty⟩ := func_slot h hv
   have hids : ∀ j e, fn.slots[j]? = some e → e.id = 0 + j := fun j e he => by
     obtain ⟨v', hv'⟩ := some_of_length (slots_length h hm) he
-    obtain ⟨e', he', -, hid, -, -, -⟩ := func_slot h hm hv'
+    obtain ⟨e', he', -, hid, -, -, -⟩ := func_slot h hv'
     rw [he] at he'; cases he'; rw [hid, Nat.zero_add]
   refine ⟨d, ?_, hsz, hal, hrl, hty⟩
   unfold slotDecl

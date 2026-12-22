@@ -129,6 +129,13 @@ def src₁ : String :=
 -- slot is declared, the returns are of the pointer result).
 #guard (funcOf src₁ "f").map (·.check) = some true
 
+-- The definition is `Typed` at either flag (`Typed.defRetMemOk`, and
+-- `return s;` is `Typed.retMem`'s), the premise under which the lowering
+-- succeeds with that check (`Proof.Lower.funcMem_ok`).
+#guard (defOf src₁ "f").map (fun (p, d, b) =>
+  (Frontend.Typed.func Target.x86_64_linux p d b false, Frontend.Typed.func Target.x86_64_linux p d b true)) =
+  some (true, true)
+
 -- The body past the entry load writes no `resTemp` (temporary 0), with
 -- calls, conditions and a second return; each return copies its own
 -- object, `t` (slot 2) then `s` (slot 1).

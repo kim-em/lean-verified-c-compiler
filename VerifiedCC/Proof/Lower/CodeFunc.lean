@@ -95,6 +95,24 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
     rw [funcCtx] at hr; simp only [funcVars] at hr; rw [hr] at hb; cases hb
     exact ⟨_, lowS_setPaths _ (stmt_inv _ _ _ _ _ hr').1⟩
 
+/-- **The body of a lowering by `funcMem`**: the entry's load of the
+result slot into `resTemp`, then the source body lowered from temporary
+1, described by `LowSAt`. -/
+theorem funcMem_body {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = true) :
+    ∃ rs bd, Lower.resSlot T f (funcVars body).length = .ok rs ∧
+      fn.body = .seq (.instr (.load resTemp (.slot rs.id) rs.align .plain)) bd ∧
+      ∃ n, LowSAt fl (funcCtx T P body) body.body 1 bd n := by
+  rw [func_eq_mem hm] at h
+  obtain ⟨-, -, -, rs, bd, -, -, -, -, hrs, -, -, -, -, -, -, -, hb, hr⟩ := funcMem_inv h
+  refine ⟨rs, setPaths (.seq (.instr (.load resTemp (.slot rs.id) rs.align .plain)) bd) bd, hrs, by rw [hb]; rfl, ?_⟩
+  unfold runFrom at hr
+  cases hr' : (stmt (funcCtx T P body) body.body fl).run { next := 1 } with
+  | error e => rw [hr'] at hr; cases hr
+  | ok p =>
+    rw [hr'] at hr; cases hr
+    exact ⟨_, lowS_setPaths _ (stmt_inv _ _ _ _ _ hr').1⟩
+
 /-- A lowered function's slots: the declarations of the function's own
 objects, in order, then any further ones (the result slot of `funcMem`). -/
 theorem func_slots {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
