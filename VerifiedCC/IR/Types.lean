@@ -263,18 +263,29 @@ emits through them match. The strictness therefore never makes an
 admitted program less defined: the intake takes prototyped function
 types, and a type without a prototype only for a definition of the
 unit (of any linkage), called directly when called without one, at the definition's entry type
-(`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), and for an admitted call the IR's check is
+(`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), or for a
+declaration with no parameter list of a result with no mark, called
+directly with no argument, at `T (void)` (`Slice.unprotoDeclOk`,
+`Slice.unprotoCallOk`; its declaration lowers as variadic,
+`Lower.declVariadic`, so it fixes only the result), and for an admitted call the IR's check is
 proved from C's (`Proof.Common.extSigOK_of_extCallOK` for an external
 call; the simulation for an internal one, from C's compatibility check
 for a prototyped definition and, for a call of a definition without a
 prototype, whose entry signature C's check of the two source types does
 not fix, from `Slice.CallDefOK` and `call_sig_def` for a direct call
-without a prototype, and from C's argument check `ArgsOK` and
-`call_sig_old` for a prototyped call from another unit), so a call C17 accepts as
-compatible passes it: the signature check is never why such a call
-steps to `wrong`. A C17-compatible pair
-the IR would tell apart, such as an unprototyped `int pick();` against
-`int pick(int (*)(void))`, is an intake refusal. -/
+without a prototype, from C's argument check `ArgsOK` and
+`call_sig_old` for a prototyped call from another unit, and from `ArgsOK`
+and `call_sig_noArg` for a call with no argument through `T f();` of
+another unit's definition), so a call C17 accepts as
+compatible passes it when C enters the callee (a `CallStep`): the
+signature check is never why such a call steps to `wrong`. Source compatibility alone does
+not fix the number of arguments (6.5.2.2p6): through `int pick();`,
+compatible with another unit's `int pick(int (*)(void))` (6.7.6.3p15),
+the intake admits only a call with no argument, whose empty signature
+differs from the definition's; C has no `CallStep` entering it
+(`ArgsOK`), and the ready call steps to `wrong` (`Step.callUB`). The lowered `int pick();` declaration is a
+result-only prefix (`Lower.declVariadic`), which another unit's
+prototyped call agrees with. -/
 structure Sig where
   params : List Sty
   ret : Option Sty
@@ -299,9 +310,11 @@ structure Sig where
 chunk (`Mem.Load`); `char`, a read that may pick an indeterminate byte
 (`Mem.LoadV`): a read through a character type, which the IR type alone
 does not tell apart from a `_Bool`'s, or at a wide chunk (an integer
-type wider than a byte, `float`, `double`, `Chunk.wide`), which the
+type wider than a byte, `float`, `double`, an object pointer since
+#839, `Chunk.wide`), which the
 IR type alone does not tell apart from a plain read at its chunk; `fnPtr`, a read of a pointer
-to a function type, at `fnChunk` of its chunk, which is C's
+to a function type, at `fnChunk` of its chunk (a `Mem.LoadV`, which
+picks first since #839), which is C's
 function-pointer chunk for the IR type `ptr` and its own chunk for any
 other type (`Chunk.fnPtr`: a
 whole pointer's bytes read as that pointer, `Mem.Decode.fnWhole`; other

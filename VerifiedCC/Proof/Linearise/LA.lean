@@ -142,15 +142,22 @@ theorem load {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat
   cases h with
   | mk _ _ hd => exact (commit m p true).trans (decode hd)
 
-theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem}
-    {v : Val} (h : LoadAt ch m c al p b off m' v) : KeepA m m' := by
-  cases ch
-  case plain => exact load h
-  case fnPtr => exact load h
+theorem loadV {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem}
+    {v : Val} (h : Mem.LoadV m c al p b off m' v) : KeepA m m' := by
   rcases Mem.loadV_frame h with h | ⟨m₀, v₀, blk, bs, hl, hb₀, rfl, -⟩ | ⟨_, _, _, _, _, -, hbw, -, hlw⟩
   · exact load h
   · exact (load hl).trans (update hb₀ (by rfl) (by rfl) (by rfl))
   · exact (update hbw (by rfl) (by rfl) (by rfl)).trans (load hlw)
+
+theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem}
+    {v : Val} (h : LoadAt ch m c al p b off m' v) : KeepA m m' := by
+  cases ch
+  case plain => exact load h
+  case fnPtr =>
+    rcases h.fnPtr_cases with h | h
+    · exact loadV h
+    · exact load h
+  exact loadV h
 
 theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
     KeepA m m' := by
