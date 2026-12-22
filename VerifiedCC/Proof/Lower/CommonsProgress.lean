@@ -34,13 +34,13 @@ theorem autoNoVol_rewriteProg (N : List String) {P : Ast.Program}
   intro d hd; rw [rewriteProg_functions] at hd; rw [rewriteProg_composites]; exact h d hd
 
 /-- **The units of `srcAt` have `UnitsAt`'s facts at `true`** (at
-`vol := false`) when the units as elaborated are `Typed`, `Scoped`,
+`vol := true`, `Frontend.Typed`'s) when the units as elaborated are `Typed`, `Scoped`,
 `IncomingOK` and `AutoNoVol`. -/
 theorem unitsAt_srcAt (units : List (Opts × Ast.Program)) (foreign : List VerifiedCC.Target.Link.Component)
     (ht : ∀ u ∈ units, Frontend.Typed u.2) (hs : ∀ u ∈ units, Proof.Progress.Scoped u.2)
     (hi : ∀ u ∈ units, Proof.Progress.IncomingOK u.2)
     (hv : ∀ u ∈ units, Proof.Progress.AutoNoVol Target.x86_64_linux u.2) :
-    Proof.Progress.UnitsAt true false (Main.srcAt .x86_64_linux units foreign) := by
+    Proof.Progress.UnitsAt true true (Main.srcAt .x86_64_linux units foreign) := by
   have hm : ∀ P ∈ (Main.srcAt .x86_64_linux units foreign).units, ∃ u ∈ units,
       P = rewriteProg (overriddenAt units foreign) (rewriteProg (shadowedAt units) u.2) := by
     intro P hP
@@ -50,7 +50,7 @@ theorem unitsAt_srcAt (units : List (Opts × Ast.Program)) (foreign : List Verif
     exact ⟨u, hu, rfl⟩
   refine ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP => ?_, fun P hP => ?_, fun P hP => ?_⟩
   · obtain ⟨u, hu, rfl⟩ := hm P hP
-    exact typed_rewriteProg _ _ _ (typed_rewriteProg _ _ _ (ht u hu))
+    exact typed_rewriteProg _ _ _ (typed_rewriteProg _ _ _ (show Frontend.Typed.checkAt true u.2 false true = true from ht u hu))
   · obtain ⟨u, hu, rfl⟩ := hm P hP
     exact (scoped_rewriteProg _ _).trans ((scoped_rewriteProg _ _).trans (hs u hu))
   · obtain ⟨u, hu, rfl⟩ := hm P hP

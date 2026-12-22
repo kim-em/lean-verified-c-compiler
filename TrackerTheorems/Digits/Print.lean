@@ -284,7 +284,7 @@ theorem reach_pr {P : List Event → Prop} {W Q : State × List Event → Prop} 
     obtain ⟨d₀, hd₀⟩ := hL.d₀
     obtain ⟨-, ⟨bkc, hbc, hac, hkc⟩, -⟩ := hM₂.db he
     refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨bkc, hbc, hac, hkc⟩ rfl (scalar_int hT)
-      (signed_int hT) rfl (by rw [hT]; rfl) (hM₂.ext.callOK hd₀ rfl _) hM₂.ok.envClosed hPa ?_ ?_
+      (signed_int hT) rfl (by rw [hT]; rfl) (hM₂.ext.callOK hd₀ rfl _) hM₂.ok.envClosed hM₂.ok.sharedResolved hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_dg]
       exact hP _ (hpre' ▸ (WritesPre.call hw).append _)

@@ -74,7 +74,7 @@ theorem low_ok (k : List String) (p : Program) (h : (lowerKAt true k p).isOk = t
 def lows (R : Nat → List String) : List Lc.Unit := [low (R 0) U0, low (R 1) U1]
 
 theorem lowers (R : Nat → List String) (h0 : (lowerKAt true (R 0) U0).isOk = true)
-    (h1 : (lowerKAt true (R 1) U1).isOk = true) : LowersAt true R [U0, U1] (lows R) :=
+    (h1 : (lowerKAt true (R 1) U1).isOk = true) : LowersAt true false R [U0, U1] (lows R) :=
   .cons (low_ok _ _ h0) (.cons (low_ok _ _ h1) .nil)
 
 /-! ### Unit 1 retains `x` -/
@@ -83,7 +83,7 @@ def R1 : Nat → List String := fun u => if u = 1 then ["x"] else []
 
 instance P1 : Profiles [U0, U1] := { profile := fun _ => C.Profile.base, retained := R1 }
 
-theorem one_lowers : LowersAt true (Profiles.retained [U0, U1]) [U0, U1] (lows R1) :=
+theorem one_lowers : LowersAt true false (Profiles.retained [U0, U1]) [U0, U1] (lows R1) :=
   lowers R1 (by decide +kernel) (by decide +kernel)
 
 theorem one_statics : (srcL [U0, U1]).statics = [⟨none, "a"⟩, ⟨none, "x"⟩, ⟨none, "b"⟩] := by decide +kernel
@@ -147,7 +147,8 @@ theorem one_retainedOK : RetainedOK (srcL [U0, U1]) :=
 /-- **The units link** (`C.Linked.WF`) with unit 1 retaining `x`. -/
 theorem one_wf : (srcL [U0, U1]).WF := by
   have hs : (srcL [U0, U1]).syms = [⟨none, "a"⟩, ⟨none, "x"⟩, ⟨none, "b"⟩] := by decide +kernel
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide,
+    fun _ _ _ _ => rfl⟩
   case refine_13 =>
     intro u P hP g hg i hi
     rcases one_glob hP hg with rfl | rfl | rfl <;> cases hi
@@ -186,7 +187,7 @@ theorem one_objPos {m₀ : C.Mem} (hm : C.InitMem (srcL [U0, U1]) m₀) : CStep.
   objPos_init one_lowers (SF.lowerAt_units one_lowers) hm
 
 /-- **The setting at `true`, retaining** (`settingAt`). -/
-theorem one_setting : SettingAt true [U0, U1] (lows R1) := settingAt one_lowers one_wf
+theorem one_setting : SettingAt true false [U0, U1] (lows R1) := settingAt one_lowers one_wf
 
 /-- **The refinement, retaining** (`correctAt`, with `RetainedOK` for the
 retained `x`). -/
@@ -197,11 +198,29 @@ theorem one_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [U0, U1
 theorem u0_typed : Frontend.Typed U0 := by show Frontend.Typed.check U0 = true; decide +kernel
 theorem u1_typed : Frontend.Typed U1 := by show Frontend.Typed.check U1 = true; decide +kernel
 
+/-- The intake accepts a unit at `vol := false` and at `vol := true`
+alike, so the lowering at either retains the same. -/
+theorem lowerKAt_vo {k : List String} {P : Program} (h : (sourceCheckAt true P true).isOk = true)
+    (h' : (sourceCheckAt true P false).isOk = true) : lowerKAt true k P true = lowerKAt true k P := by
+  unfold lowerKAt; revert h h'
+  cases sourceCheckAt true P true <;> cases sourceCheckAt true P false <;> simp [Except.isOk, Except.toBool]
+
+/-- The units lower at `vol := true` as at `vol := false` (`one_lowers`). -/
+theorem one_lowersV : LowersAt true true (Profiles.retained [U0, U1]) [U0, U1] (lows R1) := by
+  have h := one_lowers
+  cases h with
+  | cons h0 h =>
+    cases h with
+    | cons h1 h =>
+      cases h
+      exact .cons (by rw [lowerKAt_vo (by decide +kernel) (by decide +kernel)]; exact h0)
+        (.cons (by rw [lowerKAt_vo (by decide +kernel) (by decide +kernel)]; exact h1) .nil)
+
 /-- **`Lower.correct` at the retention** (`CorrectStatement`, with
 `Profiles.retained` not empty). -/
 theorem one_correct (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [U0, U1]) m₀) :
     Refines (Lc.lts (lows R1) E) (.wait [] m₀, []) (C.openLTS (srcL [U0, U1]) E) (.wait [] m₀, []) :=
-  correct [U0, U1] (lows R1) E m₀ one_lowers one_retainedOK
+  correct [U0, U1] (lows R1) E m₀ one_lowersV one_retainedOK
     (fun p hp => by
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
       rcases hp with rfl | rfl
