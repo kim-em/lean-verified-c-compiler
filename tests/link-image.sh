@@ -290,20 +290,22 @@ reject "lean-cc -nostdlib rw-main.c with a misaligned foreign y" 'Open.declsFit'
 as "$src/inc-a3.s" -o "$out/inc-a3.o" && as "$src/inc-nosize.s" -o "$out/inc-nosize.o" \
   && as "$src/inc-partial.s" -o "$out/inc-partial.o" && as "$src/inc-func.s" -o "$out/inc-func.o" \
   || fail "assemble the foreign definitions of a"
-if env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/inc-main.c" "$out/start.o" "$out/inc-a3.o" -o "$out/inc-run" 2>"$out/err" \
+if env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/inc-main.c" "$out/inc-a3.o" -o "$out/inc-run" 2>"$out/err" \
     && { "$out/inc-run"; [ $? -eq 7 ]; }; then
   pass "lean-cc -nostdlib inc-main.c with a foreign 12-byte a: extern int a[] takes the symbol's extent, passes and returns a[2]"
 else fail "lean-cc -nostdlib inc-main.c with a foreign 12-byte a must pass and exit 7: $(head -3 "$out/err")"; fi
-if env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/inc-main.c" "$src/inc-sized.c" "$out/start.o" "$out/inc-a3.o" \
+if env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/inc-main.c" "$src/inc-sized.c" "$out/inc-a3.o" \
     -o "$out/inc-run2" 2>"$out/err" && { "$out/inc-run2"; [ $? -eq 7 ]; }; then
   pass "lean-cc -nostdlib inc-main.c inc-sized.c with a foreign a: extern int a[] beside extern int a[3], passes and returns a[2]"
 else fail "lean-cc -nostdlib inc-main.c inc-sized.c with a foreign a must pass and exit 7: $(head -3 "$out/err")"; fi
 reject "lean-cc -nostdlib inc-main.c with a foreign a of no .size" 'Open.declsFit' \
-  env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/inc-main.c" "$out/start.o" "$out/inc-nosize.o" -o "$out/inc-drv-nosize"
+  env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/inc-main.c" "$out/inc-nosize.o" -o "$out/inc-drv-nosize"
 reject "lean-cc -nostdlib inc-main.c with a foreign 6-byte a" 'Open.declsFit' \
-  env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/inc-main.c" "$out/start.o" "$out/inc-partial.o" -o "$out/inc-drv-partial"
-reject "lean-cc -nostdlib inc-main.c with a foreign function a" 'Open.declsFit' \
-  env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/inc-main.c" "$out/start.o" "$out/inc-func.o" -o "$out/inc-drv-func"
+  env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/inc-main.c" "$out/inc-partial.o" -o "$out/inc-drv-partial"
+# A function under the label: our data access refers to a foreign code
+# label, which the link model refuses first (no declared contract).
+reject "lean-cc -nostdlib inc-main.c with a foreign function a" 'the foreign code label a, which has no declared contract' \
+  env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/inc-main.c" "$out/inc-func.o" -o "$out/inc-drv-func"
 # PR 21's fourth review: a rejected image is not published (the driver
 # links to a staging path and renames it only after the check passes).
 for f in rw-drv-small rw-drv-mis inc-drv-nosize inc-drv-partial inc-drv-func; do
