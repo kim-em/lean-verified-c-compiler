@@ -134,18 +134,28 @@ theorem entry_at (hL : LinkedFrom compileObj units bases foreign envRet L prof)
   · exact .inl hw
   · exact .inr (.inl hw)
 
+/-- **The entries' facts from `c₀`**, as `entry_at` gives them: every
+step labelled with a call in after `ts` reaches undefined behaviour or
+the environment's violation, or is from a waiting configuration at which
+each specification whose symbol the call names has its `CallInTotal`,
+and, at the empty stack, some specified symbol is named. -/
+def EntryFacts (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (specs : C.Sym → Option C.CallSpec)
+    (c₀ : C.State × List C.Event) : Prop :=
+  ∀ ts c c' fa args ops lo top, Star (C.openLTS (srcOf .x86_64_linux units) E) c₀ ts c →
+    (C.openLTS (srcOf .x86_64_linux units) E).step c (some (.callIn fa args ops lo top)) c' →
+    c'.1 = .wrong ∨ c'.1 = .envWrong ∨ ∃ stk m, c = (.wait stk m, ts) ∧
+      (∀ sym spec, specs sym = some spec → C.SymAddr (srcOf .x86_64_linux units) E m ops sym fa →
+        C.CallInTotal (srcOf .x86_64_linux units) E spec stk m ts fa args ops lo top) ∧
+      (stk = [] → ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcOf .x86_64_linux units) E m ops sym fa)
+
 /-- **The call in, once its source event is found**: a source behaviour
 from `c₀` that makes the events `ts ++ [e]` and then `bsr`, where `ts`
 chops `tp` and `e` matches the machine call in. Either the step of `e`
 is the environment's violation (case (A)), or it is a permitted entry
 from a waiting configuration `c` after `ts`, and the behaviour from `c`,
 `e` then `bsr`, permits the machine's from its call in (case (B)). -/
-theorem image_callIn (hL : LinkedFrom compileObj units bases foreign envRet L prof)
-    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
-    (hin : ∀ u ∈ units, Intake u.2)
-    (hspecs : ∀ sym spec, specs sym = some spec → C.CImplements (srcOf .x86_64_linux units) E sym spec)
-    (hsd : StartupDefined units L s₀) (had : Admits units E L s₀ specs)
-    {c₀ : C.State × List C.Event} (hc : ImageStart .x86_64_linux units L s₀ c₀)
+theorem image_callIn {c₀ : C.State × List C.Event} {m₀ : C.Mem} (h0 : c₀.1 = .wait [] m₀)
+    (hent : EntryFacts units E specs c₀)
     (hsafe : Safe (C.openLTS (srcOf .x86_64_linux units) E) c₀)
     {tp : List Abi.X64Event} {pc : Nat} {d : MachineData} {lo top : Nat} {ops : List C.EnvOp}
     {ts : List C.Event} {e : C.Event} {bt bt'' : Beh Abi.X64Event} {bsr : Beh C.Event}
@@ -182,15 +192,12 @@ theorem image_callIn (hL : LinkedFrom compileObj units bases foreign envRet L pr
   case callInUncovered fa ops' =>
     left
     have hl := star_log hst
-    obtain ⟨stk, m, hcw⟩ := callInUncovered_wait hs.1 (nest_star hst (d := 0) (by
-      obtain ⟨-, -, m₀, hm, hi, ⟨-, h1⟩ | ⟨hnok, -⟩⟩ := hc
-      · rw [h1]; exact ⟨rfl, trivial⟩
-      · exact absurd (hsd m₀ hm hi) hnok))
+    obtain ⟨stk, m, hcw⟩ := callInUncovered_wait hs.1 (nest_star hst (d := 0) (by rw [h0]; exact ⟨rfl, trivial⟩))
     have hs1 := hs.1
     rw [hcw] at hs1
     exact caseA (callInUncovered_step hs1)
   case callIn fa args ops' lo' top' =>
-    rcases entry_at hL hwf hld hin hspecs hsd had hc hst hs with hw | hw | ⟨stk, m, hceq, htot, hsym⟩
+    rcases hent _ _ _ _ _ _ _ _ hst hs with hw | hw | ⟨stk, m, hceq, htot, hsym⟩
     · exact absurd (.ub (hst.trans (by simpa using Star.single hs)) (by simp [C.openLTS, hw])) (hsafe _)
     · exact .inl (caseA hw)
     · right
@@ -204,12 +211,8 @@ theorem image_callIn (hL : LinkedFrom compileObj units bases foreign envRet L pr
 
 /-- **The second half of the image guarantee**, from a permitting source
 behaviour. -/
-theorem image_case (hL : LinkedFrom compileObj units bases foreign envRet L prof)
-    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
-    (hin : ∀ u ∈ units, Intake u.2)
-    (hspecs : ∀ sym spec, specs sym = some spec → C.CImplements (srcOf .x86_64_linux units) E sym spec)
-    (hsd : StartupDefined units L s₀) (had : Admits units E L s₀ specs)
-    {c₀ : C.State × List C.Event} (hc : ImageStart .x86_64_linux units L s₀ c₀)
+theorem image_case {c₀ : C.State × List C.Event} {m₀ : C.Mem} (h0 : c₀.1 = .wait [] m₀)
+    (hent : EntryFacts units E specs c₀)
     (hsafe : Safe (C.openLTS (srcOf .x86_64_linux units) E) c₀)
     {bt : Beh Abi.X64Event} {bs : Beh C.Event} (hbs : Behaves (C.openLTS (srcOf .x86_64_linux units) E) c₀ bs)
     (hP : PermitsBy (abiRel .x86_64_linux units L st) bt bs)
@@ -235,14 +238,14 @@ theorem image_case (hL : LinkedFrom compileObj units bases foreign envRet L prof
     obtain ⟨ts, bs₁, hch, rfl, hs₁⟩ := sameBy_split hsame
     obtain ⟨tc, bsr, hchm, rfl, hs₂⟩ := sameBy_split hs₁
     obtain ⟨e, rfl, he⟩ := chop_callIn hchm
-    exact image_callIn hL hwf hld hin hspecs hsd had hc hsafe (.one he) hch (by rw [prependBeh_append]; exact hbs)
+    exact image_callIn h0 hent hsafe (.one he) hch (by rw [prependBeh_append]; exact hbs)
       (.inl hs₁) hbt'
   · rw [hbt] at hpb
     rcases hasPrefixBy_split hpb with ⟨tt, ts, hp, hch, htr⟩ | ⟨ts', tr', hch', rfl, hpb'⟩
     · exact .inl ⟨tr, hbs, tt, ts, hp, hch, htr⟩
     · obtain ⟨ts, tc, rfl, hch, hchm⟩ := chop_append_inv hch'
       obtain ⟨e, rfl, he⟩ := chop_callIn hchm
-      refine image_callIn (bsr := .envBad tr') hL hwf hld hin hspecs hsd had hc hsafe (.one he) hch
+      refine image_callIn (bsr := .envBad tr') h0 hent hsafe (.one he) hch
         (by simpa [prependBeh] using hbs) (.inr (.inl ⟨_, rfl, ?_⟩)) hbt'
       exact hasPrefixBy_prepend (by simpa using Chop.cons (.one he) .nil) hpb'
   · subst hft
@@ -253,7 +256,7 @@ theorem image_case (hL : LinkedFrom compileObj units bases foreign envRet L prof
       obtain ⟨ts, tc, rfl, hch, hchm⟩ := chop_append_inv hch'
       obtain ⟨e, rfl, he⟩ := chop_callIn hchm
       obtain ⟨bsr, rfl, hbsr⟩ := hasPrefix_prepend_inv hbp
-      exact image_callIn hL hwf hld hin hspecs hsd had hc hsafe (.one he) hch hbs
+      exact image_callIn h0 hent hsafe (.one he) hch hbs
         (.inr (.inr ⟨_, _, rfl, chop_append (by simpa using Chop.cons (.one he) .nil) hct'',
           hasPrefix_prepend.2 hbsr⟩)) hbt'
 
@@ -267,6 +270,12 @@ theorem compile_toImage : ToImageStatement Compile.compileObj := by
   obtain ⟨c₀, hc, hperm⟩ := compile_safe prof E units bases foreign envRet L st s₀ hL hwf hld hA hsafe
   refine ⟨c₀, hc, hperm, fun bt hbt tp pc d lo top ops hpre => ?_⟩
   obtain ⟨bs, hbs, hP⟩ := hperm bt hbt
-  exact image_case hL hwf hld hin hspecs hsd had hc (hsafe c₀ hc) hbs hP hpre
+  obtain ⟨-, -, m₀, hm, hi, h1⟩ := id hc
+  replace h1 : c₀.1 = .wait [] (pin .x86_64_linux units L m₀) := by
+    rcases h1 with ⟨-, h1⟩ | ⟨hnok, -⟩
+    · exact h1
+    · exact absurd (hsd m₀ hm hi) hnok
+  exact image_case h1 (fun _ _ _ _ _ _ _ _ h hs => entry_at hL hwf hld hin hspecs hsd had hc h hs) (hsafe c₀ hc)
+    hbs hP hpre
 
 end VerifiedCC.Main
