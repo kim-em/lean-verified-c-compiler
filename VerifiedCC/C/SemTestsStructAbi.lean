@@ -153,6 +153,12 @@ def wComp : Composite :=
 
 def cs2 : Array Composite := cs ++ #[bcComp, ubComp, vsComp, aComp, bComp, mdComp, ldComp, eComp, wComp]
 
+/-- A complete enum table whose entry 0 is `enum E { A }`, compatible with
+`unsigned int`: the enumerated members below are refused although their
+type is complete. -/
+def esE : Array EnumInfo :=
+  #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
+
 def vsTy : QualType := .mk (.composite 6) {} none
 
 def P : Program where
@@ -1088,8 +1094,8 @@ on structure values (no rule selects an enumerated member, outside the
 domain); with the missing value of a call, one, so undefined (C17
 6.9.1p12) before the member's type matters. -/
 theorem agg_node_enum_member (bs : List AByte) :
-    ¬ AggNodeIn T cs2 #[] (.member eCall 11 0) (.mk (.enum 0) {} none) [.val (.agg bs) []] ∧
-      AggNodeIn T cs2 #[] (.member eCall 11 0) (.mk (.enum 0) {} none) [.val .void []] := by
+    ¬ AggNodeIn T cs2 esE (.member eCall 11 0) (.mk (.enum 0) {} none) [.val (.agg bs) []] ∧
+      AggNodeIn T cs2 esE (.member eCall 11 0) (.mk (.enum 0) {} none) [.val .void []] := by
   refine ⟨?_, ⟨rfl, _, rfl, .inr ⟨[], by simp⟩⟩⟩
   rintro ⟨-, mb, hm, ⟨-, hacc | ⟨⟨_, hc⟩, -⟩⟩ | ⟨_, hk⟩⟩
   · cases hm; cases hacc
@@ -1609,7 +1615,7 @@ theorem pad_at_unnamed_bitfield : PadAt T (cs2.push uwComp) #[] (.composite 13) 
 /-- A structure with an enumerated member is not laid out (`LaidOut`):
 where its padding is is unknown, so no rule stores it whole (outside the
 domain; the intake refuses enumerated members). -/
-theorem pad_store_enum_out (bs bs' : List AByte) : ¬ PadStore T cs2 #[] (.composite 11) bs bs' := by
+theorem pad_store_enum_out (bs bs' : List AByte) : ¬ PadStore T cs2 esE (.composite 11) bs bs' := by
   rintro ⟨hl, -⟩
   cases hl with
   | comp hd hs _ =>
@@ -1861,9 +1867,9 @@ it undefined (unless its value is the missing value of a call,
 `assign_enum_missing_wrong`); nor do the call, callback, initialisation
 and return rules (`AggsLaidOut`): it is outside the domain. -/
 theorem enum_struct_out (r : Ast.Expr) (bs : List AByte) :
-    ¬ AggNodeIn T cs2 #[] (.assign (lv eTy) r) eTy [.loc (.blk 0 0) [], .val (.agg bs) []] ∧
-      ¬ AggsLaidOut T cs2 #[] [eTy.ty] := by
-  have hno : ¬ LaidOut T cs2 #[] (.composite 11) := fun hl => by
+    ¬ AggNodeIn T cs2 esE (.assign (lv eTy) r) eTy [.loc (.blk 0 0) [], .val (.agg bs) []] ∧
+      ¬ AggsLaidOut T cs2 esE [eTy.ty] := by
+  have hno : ¬ LaidOut T cs2 esE (.composite 11) := fun hl => by
     exact pad_store_enum_out [] [] ⟨hl, rfl, fun _ _ _ h => by simp at h⟩
   refine ⟨fun h => ?_, fun h => hno (h _ (List.mem_singleton_self _) 11 rfl)⟩
   rcases h.2.2 with ⟨-, -, hl⟩ | ⟨_, hm⟩

@@ -28,8 +28,8 @@ def shiftRange (k : Nat) (r : Nat × Nat) : Nat × Nat := (k + r.1, k + r.2)
 fixed array is its length times its element's size. A floating,
 complex or atomic type takes its storage size whether or not its values
 are modelled (x86-64 `long double`, 16 bytes). An enumerated type has
-none here (the table of enumerated types is not at hand;
-`compRanges`). -/
+none here (`objSize` does not size one yet, though the table is
+passed; `compRanges`). -/
 def typeSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) : QualType → Option Nat
   | .mk (.array e (.fixed n)) _ _ => (typeSize T cs es e).map (n * ·)
   | .mk (.float k) _ _ => some (T.floatLayout k).size

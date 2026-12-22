@@ -102,7 +102,7 @@ def scalarAlign (T : Target) (es : Array EnumInfo) : CType → Option Nat
   | _ => none
 
 /-- The size in bytes of a scalar whose layout `scalarSize` gives (an
-enumerated type, say, has none: its table is not an argument), or of a one-dimensional
+enumerated type, say, has none: `scalarSize` has no enum arm yet), or of a one-dimensional
 array of a fixed number of them (C11 6.2.5p20: `n` contiguous
 elements); `none` otherwise, also for an array of arrays (`int [2][3]`,
 an object type of the slice since aggregates PR C), which `objSize`

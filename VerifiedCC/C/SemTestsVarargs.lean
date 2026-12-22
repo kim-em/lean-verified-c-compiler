@@ -1857,15 +1857,18 @@ theorem va_inSlice :
   · intro h; cases h.2.1
   · rfl
 
-/-- **An enumerated type has no variadic class, whatever the enum table**
-(`vaWords` gives a class to integer and pointer types only): an
-enum-typed variadic argument has no layout (`vaLayout`), so a call
-passing one is outside the domain (`VaCallOut`'s type-only clause), and
-`va_arg(ap, enum E)` is outside the slice (`NodeInSlice`), so stuck. The
-two layouts read no enum table (`#[]`) on this ground. -/
-theorem enum_va_paths (es : Array EnumInfo) (u gp fo o : Nat) (v : Val) :
-    vaClass T (.enum 0) = none ∧ vaLayout T gp fo o (vaArgsOf u [.enum 0] [v]) = none ∧
-      ¬ NodeInSlice T es (.vaArg apE) (.mk (.enum 0) {} none) :=
+/-- **An enumerated type has no variadic class, whatever the enum table
+and the entry** (`vaWords` gives a class to integer and pointer types
+only). So a trailing argument that still has an enumerated type has no
+layout (`vaLayout`), and an otherwise valid call to a definition in the
+linked units passing one is outside the domain (`VaCallOut`'s type-only
+clause, `call_va_enum_out`). `va_arg(ap, enum E)` is outside the slice
+(`NodeInSlice`). The two layouts read no enum table (`#[]`) on this
+ground. (A source argument of enumerated type is first promoted, C17
+6.5.2.2p7; the intake refuses that promotion today, enum-variadic-arg.c.) -/
+theorem enum_va_paths (es : Array EnumInfo) (id u gp fo o : Nat) (v : Val) :
+    vaClass T (.enum id) = none ∧ vaLayout T gp fo o (vaArgsOf u [.enum id] [v]) = none ∧
+      ¬ NodeInSlice T es (.vaArg apE) (.mk (.enum id) {} none) :=
   ⟨rfl, rfl, fun h => by cases h.2.1⟩
 
 /-! ### A variadic call, entered
@@ -2339,6 +2342,17 @@ theorem call_va_nullptr_out :
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 
+
+/-- **So is an argument of enumerated type** (`enum_va_paths`): `f(1, x)`
+with `x` of type `enum E` (entry 0) passed as is, its value an `int`.
+The call is otherwise valid (its named parameter binds), so it is
+outside the domain by the type alone, not undefined. -/
+theorem call_va_enum_out :
+    VaCallOut LV 0 mF #[exI (.intConst 1), .mk (.intConst 0) (.mk (.enum 0) {} none) .rvalue default] fV
+      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 0) []] :=
+  ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
+    rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 
 /-! ### `va_arg` of a pointer to a variable length array
 

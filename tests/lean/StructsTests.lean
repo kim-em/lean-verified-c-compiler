@@ -235,6 +235,10 @@ theorem comp_const_member : Slice.compOk cs #[] 9 = false ∧ Slice.compOk cs #[
 one holding one inside it is in. -/
 theorem comp_deep : Slice.compOk cs #[] 10 = false ∧ Slice.compOk cs #[] 13 = true := by decide +kernel
 
+/-- A complete enum table whose entry 0 is `enum E { A }`. -/
+def esE : Array EnumInfo :=
+  #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
+
 /-- `int (*)(enum e)`. -/
 def fpEnum : QualType :=
   .mk (.pointer (.mk (.function (.mk intTy [.mk (.enum 0) {} none] false true)) {} none)) {} none
@@ -244,8 +248,8 @@ divisible offset) is outside the slice; a member of an enumerated type
 or a pointer to a function taking one too. -/
 theorem comp_member_align_enum :
     Slice.compOk #[comp #[{ name := some "x", type := intTy, offset := 8, align := 8 }] 16 8] #[] 0 = false ∧
-      Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] #[] 0 = false ∧
-      Slice.compOk #[comp #[{ name := some "f", type := fpEnum, offset := 0, align := 8 }] 8 8] #[] 0 = false := by
+      Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] esE 0 = false ∧
+      Slice.compOk #[comp #[{ name := some "f", type := fpEnum, offset := 0, align := 8 }] 8 8] esE 0 = false := by
   decide +kernel
 
 /-- Entry `i` of `chain`: 0 a structure of one `int`, and each further

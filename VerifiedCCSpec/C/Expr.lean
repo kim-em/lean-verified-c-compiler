@@ -3178,7 +3178,8 @@ def constIdx (T : Target) (sub : Bool) (k : Ast.Expr) : Option Nat := natIdx (co
 /-- The size of an object of type `t` that `namedObj` designates: its
 `typeSize`, and for an enumerated type complete in the activation's
 unit, that of its compatible integer type (C17 6.7.2.2p4), which
-`typeSize` does not give (it has no enum table). -/
+`typeSize` does not give (it is passed the table but has no enum
+sizing case). -/
 def nameSize (X : Ctx) : QualType → Option Nat
   | .mk (.enum i) _ _ =>
     ((X.L.enums X.act.unit)[i]?).bind fun d => if d.complete then some (X.L.target.intLayout d.compatible).size else none
