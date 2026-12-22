@@ -435,7 +435,7 @@ inductive BindParams (f : Func) (u : Nat) : (SlotId → Option BlockId) → Mem 
   | nil {σ m} : BindParams f u σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : f.slotDecl s = some d →
       (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).1 pl) →
-      (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2 0) v
+      (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2 0 .whole) v
         (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2 0 m₂ →
       BindParams f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2) m₂ ps vs σ' m' bs →
       BindParams f u σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2 :: bs)
@@ -634,7 +634,7 @@ inductive Step : State → Option Event → State → Prop
       (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
       Step (.run (.alloca x n :: body) term a stk m) none
         (.run body term
-          { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0)), live := a.live ++ [(allocDyn m sz (.object true)).2] }
+          { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0 .whole)), live := a.live ++ [(allocDyn m sz (.object true)).2] }
           stk (allocDyn m sz (.object true)).1)
   /-- An `alloca` whose size is not an integer, or whose block no
   placement can hold, is undefined (as C's `allocaUB`). -/
