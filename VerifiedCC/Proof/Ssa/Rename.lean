@@ -221,6 +221,12 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
   | afence o =>
     cases h with
     | afence => exact ⟨_, .afence, rfl, rfl⟩
+  | vaStart p =>
+    cases h with
+    | vaStart hva hp hr hb hw => exact ⟨_, .vaStart hva (by rw [← eval_ren hu]; exact hp) hr hb hw, rfl, rfl⟩
+  | vaEnd p =>
+    cases h with
+    | vaEnd hp hr hb hw hl => exact ⟨_, .vaEnd (by rw [← eval_ren hu]; exact hp) hr hb hw hl, rfl, rfl⟩
 
 /-- **A step of the original instruction is a step of the renamed one.** -/
 theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
@@ -289,6 +295,8 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
     exact ⟨_, .armw (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hl ha hs hnv, _, rfl, rfl⟩
   | afence => exact ⟨_, .afence, rfl, rfl⟩
+  | vaStart hva hp hr hb hw => exact ⟨_, .vaStart hva (by rw [eval_ren hu]; exact hp) hr hb hw, rfl, rfl⟩
+  | vaEnd hp hr hb hw hl => exact ⟨_, .vaEnd (by rw [eval_ren hu]; exact hp) hr hb hw hl, rfl, rfl⟩
 
 /-- **A volatile access of the renamed instruction is one of the
 original**, with the same event. -/
