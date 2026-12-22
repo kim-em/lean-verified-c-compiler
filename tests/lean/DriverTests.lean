@@ -3617,7 +3617,8 @@ theorem link_check_multidim : True := by
     -- through an enumerated type compatible with `unsigned int`, C17
     -- 6.7.2.2p4), beside a used `unsigned int a[]` (scalars and rows),
     -- of positive size or of size zero: `objSize` sees no enumeration,
-    -- so it would leave the environment's block unsized
+    -- so the declaration's bound would be lost and the environment's
+    -- block take the selected symbol's size instead
     -- (`C.Linked.WF.elemDiv`, #1207). The control: the same declaration
     -- through `unsigned int` links.
     let uUse := declKw ++ " unsigned int a[]; unsigned int f(void) { return a[2]; }"

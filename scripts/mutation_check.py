@@ -3612,6 +3612,19 @@ MUTATIONS += [
                  "        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none\n"
                  "        else some (LinkError.readOnlyObject l)\n      | none => none\n  let errs := multi ++ undef ++ notLabel ++ noArity")],
          test=(LINKTESTS, "writable_inc_foreign_rodata_rejected")),
+    dict(id="link-relro-inc",
+         what="writableExtents: a writable entry's RELRO extent is its own size, not its selected symbol's (#1207)",
+         file=LINK,
+         hunks=[("    ws.filterMap fun (l, n) => idx[l]?.map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + L.writableSize l n)\n",
+                 "    ws.filterMap fun (l, n) => idx[l]?.map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n)\n"),
+                ("      (L.addr l).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + L.writableSize l n) := by\n",
+                 "      (L.addr l).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n) := by\n")],
+         test=(LINKTESTS, "relro_over_inc_writable_dropped")),
+    dict(id="decls-inc",
+         what="declsFit: the objects declared only as arrays of unknown size are not checked (clause (f), #1207)",
+         file=OPEN,
+         hunks=[("  (F.incs.all fun (l, e) => F.objs.any (·.1 == l) ||\n", "  (F.incs.all fun (l, e) => true ||\n")],
+         test=(OPEN_TESTS, "inc_no_symbol")),
 ]
 
 

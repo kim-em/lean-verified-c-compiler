@@ -2715,8 +2715,12 @@ declaration's element size (6.7.6.2p1, 6.2.7p2), so that the block
 exists. The link check refuses a declaration that only the typed
 layout sizes (`typedSize`, not `objSize`), such as `enum E a[3];`
 with `enum E` compatible with `unsigned int`, beside a used
-`unsigned int a[];` (a model restriction, a completeness limit:
-`objSize` sees no enumerated type, so the block would be unsized).
+`unsigned int a[];` (a model restriction, a completeness limit).
+`objSize` sees no enumerated type, so without the refusal the
+declaration's bound, 12 bytes there, would be lost: the block would
+take the selected symbol's size instead, 16 bytes for a 16-byte
+symbol, where C17 gives the object the composite type
+`unsigned int [3]` (6.2.7p3).
 When none
 does (every unit declares it `T a[];`), its size is free in the
 semantics, since C17 leaves the extent to the definition (6.7.6.2p4,
