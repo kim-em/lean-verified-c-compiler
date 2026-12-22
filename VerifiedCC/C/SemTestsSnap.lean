@@ -385,7 +385,7 @@ theorem closure_keeps {m m' : Mem} (h : ExposeClosure [.ptr (.blk 0 0 .whole)] m
   | done hall =>
     obtain ⟨blk, hb, hc, ha, hal, ho, hs⟩ := hK
     exact ⟨blk, hb, hc, ha, hal, ho, hs,
-      hall 0 blk ⟨⟨blk, hb, hal⟩, .inr (.inl ⟨_, List.mem_singleton_self _, .inl ⟨0, rfl⟩⟩)⟩ hb⟩
+      hall 0 blk ⟨⟨blk, hb, hal⟩, .inr (.inl ⟨_, List.mem_singleton_self _, .inl ⟨0, _, rfl⟩⟩)⟩ hb⟩
   | step hs _ ih =>
     cases hs with
     | mk _ _ _ hsh => exact ih (share_keeps hsh hK)
@@ -439,7 +439,7 @@ theorem return_addr_step (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
     exact .val (.ptr ⟨pBlk, rfl, rfl⟩ (.blk (blk := pBlk) rfl (Nat.zero_le _) (.mk (.known rfl rfl rfl) rfl)))
   have hb1 : mP1.blocks 0 = some { pBlk with exposed := true } := by simp [mP1, Mem.update]
   have hE : (mP1.freeAll Cont.stop.scopes).ExposeClosure [.ptr (.blk 0 0 .whole)] mP2 :=
-    .step (.mk ⟨⟨_, hb1, rfl⟩, .inr (.inl ⟨_, List.mem_singleton_self _, .inl ⟨0, rfl⟩⟩)⟩ hb1 rfl
+    .step (.mk ⟨⟨_, hb1, rfl⟩, .inr (.inl ⟨_, List.mem_singleton_self _, .inl ⟨0, _, rfl⟩⟩)⟩ hb1 rfl
       (.mk (.known hb1 rfl rfl) hb1))
       (.done fun b blk _ hb => by
         by_cases hb0 : b = 0

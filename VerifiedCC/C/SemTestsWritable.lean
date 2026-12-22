@@ -229,7 +229,7 @@ theorem s1_al (off : Nat) (h : 4 ∣ off) : Mem.Aligned (mem1 s1Blk) (.blk 0 off
 
 /-- **A store to the non-`const` member steps.** -/
 theorem store_s1_a (v : Int) : ∃ m', (mem1 s1Blk).Store (.int 4 true) 4 (.blk 0 0 .whole) (.int v) 0 0 m' :=
-  ⟨_, .mk (.blk rfl rfl .whole rfl (by decide) (s1_al 0 (Nat.dvd_zero 4))) rfl
+  ⟨_, .mk (.blk rfl rfl rfl (by decide) (s1_al 0 (Nat.dvd_zero 4))) rfl
     ⟨rfl, fun j k _ hj _ ⟨_, hc⟩ => s1_a_not_const (by have : (Chunk.int 4 true).size = 4 := rfl; omega) (Nat.lt_of_lt_of_le
       (BitVec.lt_of_getLsbD ‹_›) (Nat.le_refl 8)) hc⟩ rfl⟩
 
@@ -311,7 +311,7 @@ theorem zeroDst_const_obj (p : Ptr) : ¬ Mem.ZeroDst (mem1 cBlk) p 0 := by
 /-- **One with a non-`const` member is**, also through a pointer at its
 `const` member, `b` at offset 4. -/
 theorem zeroDst_const_member : Mem.ZeroDst (mem1 s1Blk) (.blk 0 4 .whole) 0 :=
-  ⟨.blk rfl rfl .whole rfl (by decide), s1Blk, rfl, rfl, fun ⟨_, h⟩ =>
+  ⟨.blk rfl rfl rfl (by decide), s1Blk, rfl, rfl, fun ⟨_, h⟩ =>
     s1_a_not_const (j := 0) (k := 0) (by decide) (by decide) (h 0 (by decide) 0 (by decide)).2⟩
 
 /-! ### 6. What a contract sees -/
@@ -394,7 +394,7 @@ theorem const_param_binds (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
   have h₁ := SemTestsR1.small_alloc mGc 4 4 (LGc.declTy 0 cIntTy) mGc_small (by decide) (by decide) (by decide)
   have hs₁ : Mem.Initialise (mGc.alloc 4 4 (LGc.declTy 0 cIntTy) (.object true) .unit false).1 (.int 4 true) 4
       (.blk 5 0 .whole) (.int 1) 5 0 mGc1 :=
-    .mk (.blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
+    .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, .call (by first | exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) | trivial)
     (.internal (p := .blk 2 0 .whole) (b := 2) (u := 0) (sym := "g") .here rfl
       (SemTestsR1.noConflict_empty [[], []] (by simp)) rfl rfl
@@ -430,7 +430,7 @@ theorem const_lit_inits (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Con
   refine ⟨.exprStep (SemTestsR1.noExprConflict_vals _ _ _ (by simp))
     (by simp only [PlugRed, RExpr.isBuiltin]; exact .here)
     (.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
-      (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsCompLit.al4 _ _ true)) rfl rfl) SemTestsCompLit.slots_nil), ?_⟩
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsCompLit.al4 _ _ true)) rfl rfl) SemTestsCompLit.slots_nil), ?_⟩
   rintro ch al v b off m₃ hc ⟨hr, hb, hw, -⟩
   cases hr with
   | blk hb₁ _ _ hle =>

@@ -446,7 +446,7 @@ theorem direct_narrow_unrevealed_ub (m' : Mem) (v : Val) :
 `int`, is permitted too, so the loss is of an execution C17 defines
 (6.3.2.3p7), not of a value misaligned in every placement. -/
 theorem charArrObj_aligned_placement : Mem.Placement charArrObj (fun _ => 8) ∧
-    Mem.locOf (fun _ => 8) (charArrObj.norm (.blk 0 0 .whole)) % ptrAlign T P intTy = 0 := by
+    Mem.locOf (fun _ => 8) (charArrObj.norm (.blk 0 0 .whole)).loc % ptrAlign T P intTy = 0 := by
   refine ⟨placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]), ?_⟩
   simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse,
     Option.getD]
@@ -937,7 +937,7 @@ theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fram
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc m1 4 4 (L2.declTy 1 (param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
   have hs₂ : Mem.Initialise (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0 .whole) (.int (convInt T .int 2)) 6 0 m2 :=
-    .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
+    .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0 .whole) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl rfl
     (Linked.compatTy_none (by decide))
     (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl

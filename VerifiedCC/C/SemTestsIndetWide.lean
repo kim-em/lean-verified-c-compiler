@@ -144,7 +144,7 @@ theorem w_read_picks (y0 y1 y2 y3 : BitVec 8) :
       rfl (.indet (by simp) (by simp) (exposeFrags_undef4 _) rfl)
   have h₂ : Mem.Load (wMemP [y0, y1, y2, y3]) (.int 4 false) 4 (.blk 0 0 .whole) 0 0 (wMemP [y0, y1, y2, y3])
       (.int (intOfBytes false [y0, y1, y2, y3])) :=
-    .mk (.blk rfl rfl .whole rfl (Nat.le_refl _) (aligned_of _ 0 _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+    .mk (.blk rfl rfl rfl (Nat.le_refl _) (aligned_of _ 0 _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
       (by change Mem.Decode _ (.int 4 false) ([y0, y1, y2, y3].map .int) _ _
           exact .int (exposeFrags_ints _ _) (intBytes_ints _ _))
   exact .wide (xs := [y0, y1, y2, y3]) rfl h₁ rfl (.mk rfl rfl rfl ⟨0, Nat.zero_lt_succ _, rfl⟩) h₂
