@@ -1217,6 +1217,10 @@ try:
         plain_ = name_.split("-")[0]
         want_ = dict(name=name_, kind="classic", record="repo", root="scripts/tracker/classics",
                      srcs=[plain_ + ".c"], link=True, run=True)
+        if name_ in br.CLASSIC_WORKLOADS:
+            # A workload as it is (bench/run.py CLASSIC_WORKLOADS): the
+            # same source, no defines.
+            want_ = dict(name=name_, kind="classic", bench=[name_], run=True)
         if defs_ is not None:
             want_.update(defs=defs_, witness=DEMOS[name_][1])
         check(f"demos: {name_} builds {plain_}.c " + (f"with exactly {defs_}" if defs_ else "with no defs and no witness"),
@@ -1861,7 +1865,8 @@ try:
                                       "trace-va", "trace"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
-            link_ = row_.get("link", False) is True
+            # (A row with bench is always linked.)
+            link_ = row_.get("link", False) is True or bool(row_.get("bench"))
             want_ = expected_(name_)
             wrong_ = [] if (want_ is not None) == link_ else ["a reference output, though not linked and run"
                                                              if link_ is False else "no reference output"]
@@ -2437,9 +2442,87 @@ try:
             + [k for k in wants_ if not num_(gots_[k]) or abs(gots_[k] - wants_[k]) > 1e-9])
     check("bench/results: the committed lean-cc -O1, gcc and clang results give the classics' runtime ratios "
           "against gcc and clang -O0 to -O3 and size ratios against gcc -O1 and -Os, each the quotient of the "
-          f"files' values, and no other workload a runtime ratio (wrong or missing: {bad_}; with ratios: "
-          f"{sorted(with_ratio_)})",
-          bool(leanfiles) and len(clangfiles) == 4 and not bad_ and with_ratio_ == {"fib", "hanoi"})
+          f"files' values, and exactly the workloads lean-cc measured a runtime ratio (wrong or missing: {bad_}; "
+          f"with ratios: {sorted(with_ratio_)})",
+          bool(leanfiles) and len(clangfiles) == 4 and not bad_ and with_ratio_ == set(l1_["workloads"])
+          and {"fib", "hanoi"} <= with_ratio_)
+    # The index says which files its runtime columns read, and marks † a
+    # ratio from a file whose host was not quiet, or of a noisy runtime
+    # (docs/TRACKER.md, *Benchmark results*): each case alone, and the
+    # exact cells it marks (fib's gcc and clang ratios).
+    os.makedirs(os.path.join(work, "busy"), exist_ok=True)
+    busy_host_ = lambda b_: dict(b_, host=dict(b_["host"], loadavg_start=[3.0, 2.0, 1.0]))
+    def noisy_fib_(b_):
+        b_ = json.loads(json.dumps(b_))
+        b_["workloads"]["fib"]["runtime"]["rel_spread"] = 0.07
+        return b_
+    def quiet_(b_):
+        # No noisy workload, a quiet host that is not recorded as another
+        # (the committed files are bench/run-all.sh's, from the busy shared
+        # development host, host.note), and GCC's search-path variables
+        # recorded removed.
+        b_ = json.loads(json.dumps(b_))
+        b_["host"] = {k_: v_ for k_, v_ in b_["host"].items() if k_ != "note"}
+        b_["host"].update(loadavg_start=[0.5] * 3, loadavg_end=[1.0] * 3)
+        b_["protocol"]["unset_env"] = br.UNSET_ENV + br.RUN_UNSET_ENV + br.SEARCH_UNSET_ENV
+        for w_ in b_["workloads"].values():
+            if isinstance(w_.get("runtime"), dict):
+                w_["runtime"]["rel_spread"] = 0.01
+        return b_
+    with open(os.path.join(ROOT, "bench", "results", "clang-O1.json")) as f:
+        c1_ = quiet_(json.load(f))
+    g1q_, l1q_ = quiet_(g1_), quiet_(l1_)
+    c1_hanoi_ = json.loads(json.dumps(c1_))
+    c1_hanoi_["workloads"]["hanoi"]["runtime"]["rel_spread"] = 0.08
+    dg_base_ = {"gcc-O1": g1q_, "clang-O1": c1_, "lean-cc-O1": l1q_}
+    dg_cases_ = {t_: dict(dg_base_, **v_) for t_, v_ in {
+        "ok": {}, "lean-cc busy": {"lean-cc-O1": busy_host_(l1q_)}, "gcc busy": {"gcc-O1": busy_host_(g1q_)},
+        "clang busy": {"clang-O1": busy_host_(c1_)}, "gcc noisy": {"gcc-O1": noisy_fib_(g1q_)},
+        "clang noisy hanoi": {"clang-O1": c1_hanoi_},
+        "gcc search env": {"gcc-O1": dict(g1q_, protocol=dict(g1q_["protocol"], unset_env=br.UNSET_ENV))}}.items()}
+    dg_ = {}
+    for tag_, repl_ in dg_cases_.items():
+        d_ = os.path.join(work, "busy", tag_.replace(" ", "-"))
+        os.makedirs(d_, exist_ok=True)
+        files_ = []
+        for f_ in benchfiles + clangfiles + leanfiles:
+            # Every file without noisy workloads but as the case says.
+            n_ = os.path.basename(f_)[:-len(".json")]
+            if n_ not in repl_:
+                with open(f_) as f:
+                    repl_[n_] = quiet_(json.load(f))
+            with open(os.path.join(d_, n_ + ".json"), "w") as f:
+                json.dump(repl_[n_], f)
+            files_.append(os.path.join(d_, n_ + ".json"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            gen.main(["--results", rpath, "--out", os.path.join(d_, "site"), "--bench"] + files_)
+        idx_ = open(os.path.join(d_, "site", "index.html"), encoding="utf-8").read()
+        page_ = open(os.path.join(d_, "site", "p", "fib.html"), encoding="utf-8").read()
+        row_ = re.search(r'(?s)<tr><td class="name"><a href="p/fib\.html".*?</tr>', idx_).group(0)
+        cells_ = [c_ for c_ in re.findall(r'(?s)<td class="num">(.*?)</td>', row_) if "#bench-measured-fib" in c_]
+        dg_[tag_] = (idx_, ['†</a></sup>' in c_ for c_ in cells_], page_)
+    check("generate: the index lists the files its runtime ratios come from, and marks † (linking that list) exactly "
+          "the ratios from a file that is not protocol-grade or with a noisy runtime (of any workload), numerator or "
+          "baseline "
+          f"(marks: {[(t_, v_[1]) for t_, v_ in dg_.items()]})",
+          all('<p id="runtime-files">' in v_[0] and "lean-cc -O1: <code>lean-cc-O1.json</code>" in v_[0]
+              for v_ in dg_.values())
+          and dg_["ok"][1] == [False, False] and dg_["lean-cc busy"][1] == [True, True]
+          and dg_["gcc busy"][1] == [True, False] and dg_["clang busy"][1] == [False, True]
+          and dg_["gcc noisy"][1] == [True, False] and dg_["clang noisy hanoi"][1] == [False, True]
+          and dg_["gcc search env"][1] == [True, False]
+          and "gcc -O1: compiler search-path environment not recorded as removed" in dg_["gcc search env"][0]
+          and "clang -O1: noisy hanoi (spread 8.0%, limit 5%)" in dg_["clang noisy hanoi"][0]
+          and '<a href="#runtime-files">†</a>' in dg_["gcc busy"][0]
+          and "gcc -O1: noisy (spread 7.0%, limit 5%)" in dg_["gcc noisy"][0]
+          and "not protocol-grade</strong>: " in dg_["gcc busy"][0] and "not protocol-grade</strong>" not in dg_["ok"][0])
+    check("generate: a program page marks † its runtime ratios that are not protocol-grade, linking its list of "
+          "the files read",
+          '<a href="#results-files">†</a>' in dg_["gcc busy"][2] and '<a href="#results-files">†</a>' not in dg_["ok"][2]
+          and 'id="results-files"' in dg_["ok"][2])
+    with open(os.path.join(ROOT, "bench", "compare.py"), encoding="utf-8") as f:
+        check("generate: its noisy-runtime limit is compare.py's NOISY_SPREAD",
+              f"NOISY_SPREAD = {gen.NOISY_SPREAD}\n" in f.read())
     outdir = os.path.join(work, "site")
     rc = gen.main(["--results", rpath, "--out", outdir, "--bench"] + benchfiles)
     check("generate: exits 0", rc == 0)
@@ -3066,10 +3149,18 @@ try:
     with open(os.path.join(ROOT, "bench", "results", "clang-O1.json")) as f:
         cm_clang_ = json.load(f)["workloads"]["coremark"]["runtime"]["median"]
     cm_vs_clang_ = f'{fake["workloads"]["coremark"]["runtime"]["median"] / cm_clang_:.2f}×'
+    # (The committed files are bench/run-all.sh's, from the shared
+    # development host: every ratio is marked †, with its reasons.)
+    sup_ = r'<sup title="not protocol-grade: ([^"]*)"><a href="#runtime-files">†</a></sup></td>'
+    m4_ = re.search(r'<td class="num"><a href="p/coremark\.html#bench-measured-coremark">1\.00×</a>' + sup_, row)
+    m5_ = re.search(rf'<td class="num"><a href="p/coremark\.html#bench-measured-coremark">{re.escape(cm_vs_clang_)}</a>'
+                    + sup_, row)
     check("generate: with lean-cc benchmark results, the index's runtime ratios against gcc -O1 and clang -O1",
-          '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×" and cells[5] == cm_vs_clang_
-          and '<td class="num"><a href="p/coremark.html#bench-measured-coremark">1.00×</a></td>' in row
-          and f'<td class="num"><a href="p/coremark.html#bench-measured-coremark">{cm_vs_clang_}</a></td>' in row)
+          '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×†" and cells[5] == cm_vs_clang_ + "†"
+          and m4_ and m5_
+          and "lean-cc -O1: measured on the shared development host, not the pinned machine" in m4_.group(1)
+          and "gcc -O1: measured on the shared development host, not the pinned machine" in m4_.group(1)
+          and "clang -O1: measured on the shared development host, not the pinned machine" in m5_.group(1))
     rtab2_ = re.search(r'(?s)<h2 id="refused">Refused</h2>.*?<table[^>]*>(.*?)</table>', idx2)
     check("generate: with lean-cc benchmark results, the Refused table still has no runtime or compile-time column",
           rtab2_ is not None and "evil" in rtab2_.group(1) and 'class="num"' not in rtab2_.group(1)
@@ -3122,7 +3213,9 @@ try:
     check("generate: a program page shows lean-cc -O1 against every baseline level",
           per2 is not None and set(rows2) == {"gcc runtime", "clang runtime", "gcc size"}
           and all(len(v) == 5 for v in rows2.values())
-          and rows2["gcc runtime"][1] == "1.00×" and rows2["gcc size"][1] == "1.00×"
+          # (every ratio from the committed files is marked †: they are
+          # from the shared development host, host.note)
+          and rows2["gcc runtime"][1] == "1.00×†" and rows2["gcc size"][1] == "1.00×†"
           and rows2["gcc size"][0] == "" and rows2["gcc size"][4] != "")
     for d_ in (outdir, out2):
         for page in sorted(glob.glob(os.path.join(d_, "**", "*.html"), recursive=True)):
@@ -3155,7 +3248,9 @@ try:
 
     def rt_build_(name_, gen_srcs_=()):
         # collect.py's description, as after a generation step that wrote GEN_SRCS_.
-        p_ = collect.Program(toml_rows_[name_], br, rt_cache_)
+        # A benchmark row's sources are bench/run.py's, under its cache
+        # (collect.py points both at one $BENCH_CACHE).
+        p_ = collect.Program(toml_rows_[name_], br, br.CACHE if toml_rows_[name_].get("bench") else rt_cache_)
         if gen_srcs_:
             p_.gendir = "/w/gen"
             p_.srcs += [os.path.join(p_.gendir, s_) for s_ in gen_srcs_]
@@ -3247,7 +3342,9 @@ try:
                 continue
             rt_cells_.append((name_, rt_cols_[k_]))
             rt_cellcols_.add((name_, k_))
-            m_ = re.fullmatch(r'<a href="p/([a-z0-9-]+)\.html#([a-z0-9-]+)">[0-9.]+×</a>', cell_)
+            # A ratio that is not protocol-grade carries its † mark.
+            m_ = re.fullmatch(r'<a href="p/([a-z0-9-]+)\.html#([a-z0-9-]+)">[0-9.]+×</a>'
+                              r'(?:<sup title="not protocol-grade: [^"<>]*"><a href="#runtime-files">†</a></sup>)?', cell_)
             want_ = ("host-measured" if rt_cols_[k_] == "host runtime vs"
                      else "bench-measured-" + toml_rows_[name_].get("bench", ["?"])[0])
             if not m_ or m_.group(1) != name_ or m_.group(2) != want_:
@@ -3305,9 +3402,9 @@ try:
           and rt_blob_("scripts/tracker/packages/sqlite3-shell.sql") in rt_pages_["sqlite3-shell"])
     check("generate: a library run through a driver links the driver and the library's upstream file at its "
           "record's commit, and says what the driver calls",
-          rt_blob_("scripts/tracker/packages/crypto/sha256-driver.c") in sha_sec_
+          rt_blob_("bench/libs/bcon-sha256.c") in sha_sec_
           and f"https://github.com/B-Con/crypto-algorithms/blob/{rt_rev_['b-con-crypto']}/sha256.c" in sha_sec_
-          and html.escape(toml_rows_["bcon-sha256"]["driver_calls"]) in sha_sec_
+          and gen.HARNESS_CALLS["bench/libs/bcon-sha256.c"] in sha_sec_
           and rt_blob_("scripts/tracker/packages/linux/driver.c") in lnx_sec_
           and rt_blob_("scripts/tracker/packages/linux/inflate-data.h") in lnx_sec_
           and f"https://github.com/torvalds/linux/blob/{rt_rev_['linux-lib']}/lib/gen_crc32table.c" in lnx_sec_
@@ -3376,6 +3473,19 @@ try:
                 json.dump(d_, g_)
             paths_.append(q_)
         return gen.load_bench(paths_)
+    with open(benchfiles[0]) as g_:
+        sur_ = json.load(g_)
+    sur_["host"]["os"] = "Linux \ud800"
+    sur_p_ = os.path.join(work, "surrogate-" + os.path.basename(benchfiles[0]))
+    with open(sur_p_, "w") as g_:
+        json.dump(sur_, g_)
+    try:
+        gen.load_bench([sur_p_])
+        sur_ok_ = False
+    except gen.DataError as e_:
+        sur_ok_ = "not UTF-8" in str(e_)
+    check("generate: a results file with text that is not UTF-8 (a lone surrogate) is a data error, not a crash "
+          "while the page is written", sur_ok_)
     rt_md5_ = lambda r_, b_: rt_section_(gen.program_html(r_["programs"][7], r_, b_, ubs, {}, gen.REPO_URL),
                                          "bench-measured")
     rt_same_ = rt_md5_(rt_res_, rt_bench_with_manifest_(rt_res_["inputs"]["manifest_sha256"]))
@@ -3428,7 +3538,7 @@ try:
             continue
         if row_.get("repo_srcs") and not row_.get("driver_calls"):
             rt_nodrv_.append(n_)
-        b_ = collect.Program(row_, br, rt_cache_).describe()
+        b_ = collect.Program(row_, br, br.CACHE if row_.get("bench") else rt_cache_).describe()
         for s_ in b_["sources"] + b_["gen_inputs"]:
             if "record" in s_ and gen.record_link(rt_man_, s_["record"], s_["path"]) is None:
                 rt_unres_.append(f"{n_}: {s_['record']}/{s_['path']}")
@@ -3744,11 +3854,11 @@ try:
           rt_fp_["repo"] == {"scripts/tracker/classics/fib.c": br.sha256_file(os.path.join(ROOT, "scripts/tracker/classics/fib.c")),
                              "no/such/input.lua": None} and rt_fp_["manifest_sha256"] == br.input_fingerprints()["manifest_sha256"])
     check("collect: a row run through a driver without driver_calls is a configuration error",
-          all(raises(lambda v_=v_: collect.Program(dict(toml_rows_["bcon-sha256"], driver_calls=v_), br, rt_cache_),
+          all(raises(lambda v_=v_: collect.Program(dict(toml_rows_["linux-lib"], driver_calls=v_), br, rt_cache_),
                      SystemExit) for v_ in ("", " ", True))
-          and raises(lambda: collect.Program({k_: v_ for k_, v_ in toml_rows_["bcon-sha256"].items() if k_ != "driver_calls"},
+          and raises(lambda: collect.Program({k_: v_ for k_, v_ in toml_rows_["linux-lib"].items() if k_ != "driver_calls"},
                                              br, rt_cache_), SystemExit)
-          and not raises(lambda: collect.Program(toml_rows_["bcon-sha256"], br, rt_cache_), SystemExit))
+          and not raises(lambda: collect.Program(toml_rows_["linux-lib"], br, rt_cache_), SystemExit))
     with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
         tracker_doc_ = f.read()
 
@@ -6110,6 +6220,11 @@ try:
           and gen.bench_key(dict(cc="gcc", cflags=["-O1"])) is None)
     with open(os.path.join(ROOT, "bench", "results", "gcc-O1.json")) as f:
         g1 = json.load(f)
+    # As a file of an older bench/run.py records it (only the compiler
+    # option variables removed): the Lua and search-path cases below add
+    # what they need.
+    g1["protocol"]["unset_env"] = list(br.UNSET_ENV)
+    g1["host"].pop("note", None)  # (the note's own cases are below)
 
     def variant(**kw):
         d_ = json.loads(json.dumps(g1))
@@ -6169,10 +6284,115 @@ try:
               == "inputs not recorded (no fingerprint of tests/MANIFEST)"
               and gen.bench_ratio(bb, lean_key, base_key, "coremark", True) is None)
     bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(
-        g1["protocol"]["inputs"], repo=dict(g1["protocol"]["inputs"]["repo"], **{"bench/lua/x.lua": "0" * 64})))))
-    check("pair_problem: a repository input that differs is named, not blamed on tests/MANIFEST",
-          gen.pair_problem(bb, lean_key, base_key, "coremark", True)
-          == "different repository inputs (re-measure with the same bench/lua/x.lua)")
+        g1["protocol"]["inputs"], repo=dict(g1["protocol"]["inputs"]["repo"], **{"bench/lua/tables.lua": "0" * 64})))))
+    check("pair_problem: a repository input the workload reads that differs is named, not blamed on tests/MANIFEST, "
+          "and does not stop a workload that does not read it",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "different repository inputs (re-measure with the same bench/lua/tables.lua)"
+          and gen.pair_problem(bb, lean_key, base_key, "coremark", True) is None)
+    # One file only with a fingerprint of an input the workload does not
+    # read: compared; with an include option in the flags, every
+    # repository input counts.
+    bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(
+        g1["protocol"]["inputs"], repo=dict(g1["protocol"]["inputs"]["repo"], **{"bench/libs/bcon-aes.c": "1" * 64})))))
+    check("pair_problem: a fingerprint one file has of an input the workload does not read neither stops nor "
+          "allows the comparison; with an include option, every repository input is compared",
+          gen.pair_problem(bb, lean_key, base_key, "coremark", True) is None
+          and gen.pair_problem(bb, lean_key, base_key, "embench-md5sum", True) is None
+          and gen.pair_repo_inputs(g1, dict(g1, cflags=["-O1", "-I", "x"]), "coremark") == gen.repo_inputs()
+          and gen.pair_repo_inputs(g1, g1, "coremark") == [])
+    lua_ue_ = dict(g1["protocol"], unset_env=["CCC_OVERRIDE_OPTIONS", "CL", "_CL_", "LUA_INIT", "LUA_INIT_5_4"])
+    bb = bset_of(variant(protocol=lua_ue_))
+    bb[base_key] = {"runtime": [g1], "size": []}  # the base without the record
+    bb_lua_ok_ = gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+    bb[base_key] = {"runtime": [dict(g1, protocol=lua_ue_)], "size": []}
+    check("pair_problem: a Lua runtime is compared only when both files record Lua's startup variables removed "
+          "(sizes and other workloads regardless)",
+          bb_lua_ok_ == "Lua's startup code (LUA_INIT) not recorded as removed"
+          and gen.pair_problem(bb, lean_key, base_key, "lua-tables", True) is None
+          and gen.pair_problem(bset_of(variant(protocol=lua_ue_)), lean_key, base_key, "lua-tables", False) is None
+          and gen.pair_problem(bset_of(variant(protocol=lua_ue_)), lean_key, base_key, "coremark", True) is None)
+    check("pair_problem: a file whose flags add an include or library search path is not compared (the files "
+          "those select are not recorded)",
+          all(gen.pair_problem(bset_of(variant(cflags=["-O1", fl_])), lean_key, base_key, "coremark", True)
+              == "include or library search flags (the files they select are not recorded)"
+              for fl_ in ("-Ibench/libs", "-L/x", "-lfoo"))
+          and gen.pair_problem(bset_of(variant(ldflags=["-L/x"])), lean_key, base_key, "coremark", True)
+          == "include or library search flags (the files they select are not recorded)")
+    bad_ue_ = dict(g1["protocol"], unset_env=5)
+    bb = bset_of(variant(protocol=lua_ue_))
+    bb[base_key] = {"runtime": [dict(g1, protocol=bad_ue_)], "size": []}
+    check("pair_problem: a malformed unset_env is no record of Lua's startup variables removed (not a crash), and "
+          "a Clang file with one is not shown",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "Lua's startup code (LUA_INIT) not recorded as removed"
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=dict(unset_env=5),
+                                 cc_version="clang version 18.1.8", cflags=["--no-default-config", "-O2"],
+                                 ldflags=[])) is None)
+    # The Lua startup rule follows the workload's recipe, not a file's label.
+    nosuite_ = json.loads(json.dumps(g1))
+    for w_ in nosuite_["workloads"].values():
+        w_.pop("suite", None)
+    # Both sides lose the label; the control records the variables removed on both.
+    bb = bset_of(dict(nosuite_, cc="lean-cc", cc_version="lean-cc 0.1.0"))
+    bb[base_key] = {"runtime": [nosuite_], "size": []}
+    nosuite_ue_ = dict(nosuite_, protocol=lua_ue_)
+    bb_ue_ = bset_of(dict(nosuite_ue_, cc="lean-cc", cc_version="lean-cc 0.1.0"))
+    bb_ue_[base_key] = {"runtime": [nosuite_ue_], "size": []}
+    check("pair_problem: a Lua workload needs Lua's startup variables recorded removed whatever the files' suite "
+          "labels (and with them recorded on both sides, no label is needed)",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "Lua's startup code (LUA_INIT) not recorded as removed"
+          and gen.pair_problem(bb_ue_, lean_key, base_key, "lua-tables", True) is None)
+    # Malformed noise evidence of another workload, and a spread no float
+    # holds: an explicit reason, not a crash.
+    badrt_ = json.loads(json.dumps(g1))
+    badrt_["workloads"]["hanoi"]["runtime"] = [1]
+    hugesp_ = json.loads(json.dumps(g1))
+    hugesp_["workloads"]["hanoi"]["runtime"]["rel_spread"] = 10**400
+    for t_, f_ in (("runtime [1]", badrt_), ("spread 10**400", hugesp_)):
+        bb = bset_of(dict(f_, cc="lean-cc", cc_version="lean-cc 0.1.0"))
+        rg_ = gen.ratio_grade(bb, lean_key, base_key, "fib", True)
+        check(f"ratio_grade: another workload's malformed noise evidence ({t_}) is a reason, not a crash",
+              "lean-cc -O1: no spread recorded for hanoi" in rg_)
+    # A negative spread ((max - min) / median never is), of the compared
+    # workload or another, on the new or the base side: no evidence of quiet.
+    for wn_ in ("fib", "hanoi"):
+        neg_ = json.loads(json.dumps(g1))
+        neg_["workloads"][wn_]["runtime"]["rel_spread"] = -0.2
+        quiet_ok_ = gen.ratio_grade(bset_of(dict(g1, cc="lean-cc", cc_version="lean-cc 0.1.0")),
+                                    lean_key, base_key, "fib", True)
+        rg_new_ = gen.ratio_grade(bset_of(dict(neg_, cc="lean-cc", cc_version="lean-cc 0.1.0")),
+                                  lean_key, base_key, "fib", True)
+        rg_base_ = gen.ratio_grade(bset_of(neg_), lean_key, base_key, "fib", True)
+        check(f"ratio_grade: a negative spread of {wn_} is invalid evidence, on either side",
+              f"lean-cc -O1: an invalid spread recorded for {wn_} (-0.2)" in rg_new_
+              and f"gcc -O1: an invalid spread recorded for {wn_} (-0.2)" in rg_base_
+              and not any("invalid spread" in r_ for r_ in quiet_ok_))
+    # Sizes: the search-path record counts; host load and noise do not.
+    bb = bset_of(variant(host=dict(loadavg_start=[3.0, 3.0, 3.0])))
+    bb[base_key] = {"runtime": [], "size": [g1]}  # the base without the record
+    rg_size_ = gen.ratio_grade(bb, lean_key, base_key, "fib", False)
+    check("ratio_grade: a size ratio is marked for the search-path record alone (not host load or noise)",
+          rg_size_ == ["lean-cc -O1: compiler search-path environment not recorded as removed",
+                       "gcc -O1: compiler search-path environment not recorded as removed"])
+    # A host note alone (a quiet host, low spreads, the search-path record):
+    # both a runtime and a size ratio are marked, for the note.
+    full_ue_ = dict(g1["protocol"], unset_env=br.UNSET_ENV + br.RUN_UNSET_ENV + br.SEARCH_UNSET_ENV)
+    quiet_g1_ = json.loads(json.dumps(g1))
+    quiet_g1_.update(protocol=full_ue_, host=dict(g1["host"], loadavg_start=[0.5] * 3, loadavg_end=[1.0] * 3))
+    for w_ in quiet_g1_["workloads"].values():
+        if isinstance(w_.get("runtime"), dict):
+            w_["runtime"]["rel_spread"] = 0.01
+    noted_ = dict(quiet_g1_, cc="lean-cc", cc_version="lean-cc 0.1.0",
+                  host=dict(quiet_g1_["host"], note="the dev host"))
+    bb = bset_of(noted_)
+    bb[base_key] = {"runtime": [quiet_g1_], "size": [quiet_g1_]}
+    check("ratio_grade: a host note alone marks a runtime and a size ratio, for the note; without it, neither",
+          gen.ratio_grade(bb, lean_key, base_key, "fib", True) == ["lean-cc -O1: measured on the dev host"]
+          and gen.ratio_grade(bb, lean_key, base_key, "fib", False) == ["lean-cc -O1: measured on the dev host"]
+          and gen.ratio_grade(bset_of(dict(noted_, host=quiet_g1_["host"])) | {base_key: bb[base_key]},
+                              lean_key, base_key, "fib", True) == [])
     bb = bset_of(variant(protocol={k: v for k, v in g1["protocol"].items() if k != "inputs"}))
     check("pair_problem: a file without input fingerprints says so",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
@@ -6185,9 +6405,11 @@ try:
                                                 if k != "bench/lua/tables.lua"})
     bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=one_)))
     bb[base_key] = {"runtime": [dict(g1, protocol=dict(g1["protocol"], inputs=one_))], "size": []}
-    check("pair_problem: both files missing the same repository input's fingerprint compare nothing",
-          gen.pair_problem(bb, lean_key, base_key, "coremark", True)
-          == "inputs not recorded (no fingerprint of bench/lua/tables.lua)")
+    check("pair_problem: both files missing the same fingerprint of a repository input the workload reads compare "
+          "nothing, and do not stop a workload that does not read it",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "inputs not recorded (no fingerprint of bench/lua/tables.lua)"
+          and gen.pair_problem(bb, lean_key, base_key, "coremark", True) is None)
     check("bench_key: lean-cc and clang recognised",
           gen.bench_key(dict(cc="/x/lean-cc", cc_argv=["/x/lean-cc"], cflags=["-O1"], ldflags=[])) == ("lean-cc", "-O1")
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=UE_, cc_version="clang version 18.1.8",
@@ -6236,8 +6458,12 @@ try:
         runpy_ = f.read()
     check("bench/run.py: clears CCC_OVERRIDE_OPTIONS, CL and _CL_ before any compiler runs, and records them "
           "(protocol.unset_env)",
-          'UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]' in runpy_ and "unset_env=list(UNSET_ENV)," in runpy_
-          and re.search(r"def main\(\):\n    for v in UNSET_ENV:\n        os\.environ\.pop\(v, None\)\n", runpy_))
+          'UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]' in runpy_
+          and 'RUN_UNSET_ENV = ["LUA_INIT", "LUA_INIT_5_4"]' in runpy_
+          and "unset_env=UNSET_ENV + RUN_UNSET_ENV + SEARCH_UNSET_ENV," in runpy_
+          and re.search(r"def main\(\):\n    for v in UNSET_ENV \+ RUN_UNSET_ENV \+ SEARCH_UNSET_ENV:\n"
+                        r"        os\.environ\.pop\(v, None\)\n",
+                        runpy_))
     check("other_flags: Clang's --no-default-config, in cflags or ldflags, is not a flag difference from lean-cc's",
           gen.other_flags(dict(cflags=["--no-default-config", "-O2", "-Wall"], ldflags=["--no-default-config"]))
           == gen.other_flags(dict(cflags=["-O1", "-Wall"], ldflags=[])))
@@ -7156,43 +7382,55 @@ check("classify_all: #1034, floats only for a refused floating type",
       and ca_("slice.expr", "'++' or '--' computed in type 'float', outside integer and floating "
               "arithmetic") == ["floats"])
 # The real programs and their backlog (docs/TRACKER.md, Packages, *Real
-# programs*): each record a tool record with its licence and evidence,
-# used by a row and named in the docs; the rows with a driver are linked
-# and run, the others compiled only.
+# programs*): each record with its licence and evidence, used by a row (or
+# by a library workload a row is the build of) and named in the docs; the
+# library rows that lean-cc compiles are the builds of the library
+# workloads (bench/run.py LIBRARIES), linked and run; the others are
+# compiled only, from tool records.
 REAL_RECORDS = ["b-con-crypto", "wjcryptlib", "siphash", "blake2", "monocypher", "tiny-aes", "tiny-regex",
                 "heatshrink", "jsmn", "branchless-utf8", "sha-2"]
+LIB_RECORDS = {"b-con-crypto", "wjcryptlib", "tiny-aes", "branchless-utf8", "sha-2", "zlib"}
 with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
     mtext_ = f.read()
 prow0_ = {p_["name"]: p_ for p_ in progs_}
-real_rows_ = [p_ for p_ in progs_ if p_.get("record") in REAL_RECORDS or p_["name"] == "zlib-adler32"]
+libw_ = {w_["name"]: w_ for w_ in br.WORKLOADS if w_["suite"] == "Libraries"}
+real_rows_ = [p_ for p_ in progs_ if p_.get("record") in REAL_RECORDS or p_["name"] in libw_]
 with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
     rdoc_ = f.read()
-check("real programs: each record is a tool record with a licence and its evidence, used by a row, named in the docs",
-      all(manifest_.get(r_, {}).get("kind") == "tool" and manifest_[r_].get("licence")
+check("real programs: each record has a licence and its evidence, is used by a row or a library workload, is named "
+      "in the docs, and is a bench record if and only if a library workload uses it",
+      all(manifest_.get(r_, {}).get("kind") == ("bench" if r_ in LIB_RECORDS else "tool")
+          and manifest_[r_].get("licence")
           and re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence:[ \t]*\S", mtext_)
-          and any(p_.get("record") == r_ for p_ in progs_) and f"`[{r_}]`" in rdoc_ for r_ in REAL_RECORDS))
-# The nine rows that compile, link and run, each pinned to its record and
-# its driver; every other real row is compiled only.
-RUN_ROWS = {"bcon-md5": ("b-con-crypto", "crypto/md5-driver.c"), "bcon-sha1": ("b-con-crypto", "crypto/sha1-driver.c"),
-            "bcon-sha256": ("b-con-crypto", "crypto/sha256-driver.c"),
-            "bcon-md2": ("b-con-crypto", "crypto/md2-driver.c"),
-            "bcon-arcfour": ("b-con-crypto", "crypto/arcfour-driver.c"),
-            "bcon-base64": ("b-con-crypto", "crypto/base64-driver.c"),
-            "bcon-rot13": ("b-con-crypto", "crypto/rot-13-driver.c"),
-            "wjcrypt-aes": ("wjcryptlib", "crypto/wjaes-driver.c"),
-            "zlib-adler32": ("zlib", "zlib-adler32/driver.c")}
-check("real programs: the nine runnable rows, each with its record and driver, linked and run; the rest compile only",
-      all(n_ in prow0_ and prow0_[n_].get("record") == r_ and prow0_[n_].get("link") is True
-          and prow0_[n_].get("run") is True
-          and prow0_[n_].get("repo_srcs") == ["scripts/tracker/packages/" + d_]
-          for n_, (r_, d_) in RUN_ROWS.items())
-      and all(not p_.get("link") and not p_.get("run") for p_ in real_rows_ if p_["name"] not in RUN_ROWS)
-      and len([p_ for p_ in real_rows_ if p_["name"] not in RUN_ROWS]) == 20)
-check("real programs: a row with a driver of ours is linked and run; a row without one is compiled only",
-      len(real_rows_) >= 29
-      and all(bool(p_.get("link")) == bool(p_.get("run")) == any("-driver.c" in x_ or x_.endswith("/driver.c")
-                                                                   for x_ in p_.get("repo_srcs", []))
-              for p_ in real_rows_))
+          and (any(p_.get("record") == r_ for p_ in progs_) or any(w_["record"] == r_ for w_ in libw_.values()))
+          and f"`[{r_}]`" in rdoc_ for r_ in REAL_RECORDS)
+      and {w_["record"] for w_ in libw_.values()} == LIB_RECORDS)
+# Each library workload's translation units from its record, by name.
+LIB_TUS_ = {
+    "bcon-md5": ["md5.c"], "bcon-sha1": ["sha1.c"], "bcon-sha256": ["sha256.c"], "bcon-md2": ["md2.c"],
+    "bcon-arcfour": ["arcfour.c"], "bcon-base64": ["base64.c"], "bcon-rot13": ["rot-13.c"], "bcon-aes": ["aes.c"],
+    "bcon-blowfish": ["blowfish.c"], "wjcrypt-aes": ["WjCryptLib_Aes.c"],
+    "wjcrypt-aes-modes": ["WjCryptLib_Aes.c", "WjCryptLib_AesCbc.c", "WjCryptLib_AesCtr.c", "WjCryptLib_AesOfb.c"],
+    "wjcrypt-md5": ["WjCryptLib_Md5.c"], "wjcrypt-rc4": ["WjCryptLib_Rc4.c"], "wjcrypt-sha256": ["WjCryptLib_Sha256.c"],
+    "wjcrypt-sha512": ["WjCryptLib_Sha512.c"], "tiny-aes": ["aes.c"], "amosnier-sha256": ["sha-256.c"],
+    "branchless-utf8": [],  # header-only: the driver includes utf8.h
+    "zlib-adler32": ["adler32.c"],
+}
+check("real programs: the nineteen library rows are each the build of the library workload of its name (its "
+      "record's sources, as listed here, and the driver bench/libs/<name>.c), linked and run; every other real row "
+      "is compiled only",
+      len(libw_) == 19 and set(libw_) == set(LIB_TUS_)
+      and all(n_ in prow0_ and prow0_[n_].get("bench") == [n_] and prow0_[n_].get("run") is True
+              and not {"record", "root", "srcs", "repo_srcs", "driver_calls"} & set(prow0_[n_])
+              and libw_[n_]["targets"] is False
+              and libw_[n_]["srcs"][-1] == ("repo", f"bench/libs/{n_}.c")
+              and all(s_[0] == "cache" and s_[1].startswith(libw_[n_]["record"] + "/") for s_ in libw_[n_]["srcs"][:-1])
+              and [os.path.basename(s_[1]) for s_ in libw_[n_]["srcs"][:-1]] == LIB_TUS_[n_]
+              and os.path.isfile(os.path.join(ROOT, "bench", "libs", f"{n_}.c"))
+              for n_ in libw_)
+      and all(not p_.get("link") and not p_.get("run") and not p_.get("bench")
+              for p_ in real_rows_ if p_["name"] not in libw_)
+      and len([p_ for p_ in real_rows_ if p_["name"] not in libw_]) == 10)
 # Each package row as docs/TRACKER.md, *Packages*, describes it.
 prow_ = {p_["name"]: p_ for p_ in progs_}
 LEAN_ROWS = {"lean-binarytrees": "binarytrees", "lean-deriv": "deriv", "lean-rbmap": "rbmap"}
@@ -7727,5 +7965,65 @@ check("tracker.yml: no job needs stale-prs, which cannot fail the run",
       and "    needs: current\n    if: needs.current.outputs.publish == 'true'\n" in sp_job_)
 
 shutil.rmtree(sp_fix_dir_, ignore_errors=True)
+
+# Where each results file comes from, and whether it is protocol-grade.
+og_b_ = {"date": "2026-12-21T03:30:00Z", "host": {"loadavg_start": [0.5] * 3, "loadavg_end": [1.0] * 3},
+         "source": {"commit": "a" * 40, "clean": True, "run": "https://github.com/o/r/actions/runs/9"}}
+og_ = gen.origin_html(og_b_, "https://github.com/o/r")
+og_busy_ = gen.origin_html(dict(og_b_, host={"loadavg_start": [1.2] * 3, "loadavg_end": [1.0] * 3}), "R")
+og_none_ = gen.origin_html({"date": "d"}, "R")
+og_dev_ = gen.origin_html(dict(og_b_, host=dict(og_b_["host"], note="the dev host")), "R")
+og_devbusy_ = gen.grade_problem(dict(og_b_, host={"loadavg_start": [9.0] * 3, "loadavg_end": [9.0] * 3, "note": "X"}))
+check("generate: a file whose host records a note (bench/run-all.sh: the shared development host) is not "
+      "protocol-grade, the note shown, beside a busy host's load averages; a note that is not text says so",
+      "not protocol-grade" in og_dev_ and "measured on the dev host" in og_dev_
+      and og_devbusy_.startswith("measured on X; load average up to 9.00 at the start")
+      and gen.grade_problem(dict(og_b_, host=dict(og_b_["host"], note=7))) == "a host note that is not text")
+og_evil_ = gen.origin_html(dict(og_b_, source={"commit": "x", "run": "javascript:alert(1)"}), "R")
+check("generate: a results file's origin is its date, its commit and workflow run (linked), and whether its host "
+      "was quiet; an unrecorded source or host says so, and a run that is not a GitHub run URL is not linked",
+      "2026-12-21T03:30:00Z" in og_ and 'href="https://github.com/o/r/commit/' + "a" * 40 + '"' in og_
+      and 'href="https://github.com/o/r/actions/runs/9"' in og_ and "protocol-grade as to the idle rule" in og_
+      and "not protocol-grade" in og_busy_ and "1.20 at the start" in og_busy_
+      and "a commit not recorded" in og_none_ and "not protocol-grade" in og_none_ and "host not recorded" in og_none_
+      and "javascript" not in og_evil_ and "a commit not recorded" in og_evil_)
+check("generate: a workload is compared on the repository inputs it reads (its sources, arguments and headers)",
+      gen.workload_repo_inputs("fib") == ["scripts/tracker/classics/fib.c"]
+      and gen.workload_repo_inputs("bcon-aes") == ["bench/libs/bcon-aes.c", "bench/libs/bench_lib.h"]
+      and gen.workload_repo_inputs("embench-md5sum") == ["bench/embench/harness.c", "bench/embench/support.h"]
+      # tables.lua may load its siblings (LUA_INIT, require): all of them.
+      and gen.workload_repo_inputs("lua-tables") == ["bench/lua/objects.lua", "bench/lua/tables.lua"]
+      and gen.workload_repo_inputs("no-such-workload") == list(br.REPO_INPUTS))
+# The index: the files its runtime columns read, and † on a ratio from a
+# file that is not protocol-grade.
+og_res_ = json.load(open(os.path.join(ROOT, "bench", "results", "lean-cc-O1.json")))
+og_work_ = tempfile.mkdtemp(prefix="og-", dir=os.environ.get("TMPDIR") or "/var/tmp")
+og_dir_ = os.path.join(og_work_, "og-bench")
+os.makedirs(og_dir_, exist_ok=True)
+for n_ in ("gcc-O1", "clang-O1"):
+    shutil.copy(os.path.join(ROOT, "bench", "results", n_ + ".json"), os.path.join(og_dir_, n_ + ".json"))
+og_busy_res_ = dict(og_res_, host=dict(og_res_["host"], loadavg_start=[3.0, 2.0, 1.0]),
+                    source={"commit": "b" * 40, "clean": True, "run": None})
+with open(os.path.join(og_dir_, "lean-cc-O1.json"), "w") as f:
+    json.dump(og_busy_res_, f)
+og_bench_ = gen.load_bench([os.path.join(og_dir_, n_ + ".json") for n_ in ("gcc-O1", "clang-O1", "lean-cc-O1")])
+og_fib_ = {"name": "fib", "bench": ["fib"]}
+og_files_ = gen.index_bench_files_html([og_fib_], og_bench_, "https://github.com/o/r")
+check("generate: the index lists each file its runtime columns read, with its origin",
+      og_files_.count("<li>") == 3 and 'id="runtime-files"' in og_files_ and "not protocol-grade" in og_files_
+      and "/commit/" + "b" * 40 in og_files_)
+# Two files of one name from different directories: each named by its path.
+og_d1_, og_d2_ = os.path.join(og_work_, "first"), os.path.join(og_work_, "second")
+for d_ in (og_d1_, og_d2_):
+    os.makedirs(d_)
+    shutil.copy(os.path.join(ROOT, "bench", "results", "gcc-O1.json"), os.path.join(d_, "gcc-O1.json"))
+og_two_ = gen.load_bench([os.path.join(og_d1_, "gcc-O1.json"), os.path.join(og_d2_, "gcc-O1.json"),
+                          os.path.join(ROOT, "bench", "results", "clang-O1.json")])
+check("generate: results files of one name from different directories are named by their paths; others by name",
+      [b_["_file"] for b_ in og_two_[("gcc", "-O1")]["size"]] == [os.path.join(og_d1_, "gcc-O1.json"),
+                                                                  os.path.join(og_d2_, "gcc-O1.json")]
+      and [b_["_file"] for b_ in og_two_[("clang", "-O1")]["size"]] == ["clang-O1.json"])
+shutil.rmtree(og_work_, ignore_errors=True)
+
 print(f"tracker: {nresults} results")
 sys.exit(1 if fails else 0)

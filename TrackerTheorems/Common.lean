@@ -9,6 +9,7 @@ import VerifiedCCSpec.C.AbiDomain
 import VerifiedCCSpec.C.LinkAttrs
 import VerifiedCCSpec.Sem.Behaviour
 import TrackerTheorems.Text
+import TrackerTheorems.Exposes
 
 /-!
 # The world and the written text of the sample theorems
@@ -20,7 +21,8 @@ program is started. `envOf W S syms A` is that environment for the linked
 program `S`: each function of `W.libc` gets its contract
 (`LibFn.contract?`), every other external function is unconstrained
 (`Contract.any`), the top-level caller is the world's (for `.main`,
-`Libc.hostedTopAt` with `main`'s address, `syms "main"`), and the image
+`Libc.hostedTopAt` with `main`'s address, `syms "main"`, under
+`Libc.noEntryAlloc` when `Exposes S`), and the image
 area is `A`. `syms` gives the addresses of the symbols the world's
 contracts recognise (`World.names`), and the statements tie it to the
 program (`SymsAt`). `WorldFits` says the world fits the program.
@@ -149,13 +151,17 @@ with `syms` the addresses of `W.names` and the image area `A`: each
 function of `W.libc` has its contract, every other external function
 `Contract.any`, and the top-level caller is the world's start: for
 `.main`, `Libc.hostedTopAt` at `main`'s address, or in a world with
-`fputs` `Libc.hostedTopS`, which also writes no byte of `stdout`. -/
+`fputs` `Libc.hostedTopS`, which also writes no byte of `stdout`; for a
+program that may expose a block (`Exposes`), that caller with no
+allocation in its call in (`Libc.noEntryAlloc`; section 3.5). -/
 def envOf (W : World) (S : C.Linked) (syms : String → Nat) (A : Nat → Prop) : EnvSpec where
   contract f := ((LibFn.ofName? f).bind (·.contract? W S syms)).getD Contract.any
   topLevel :=
     match W.start with
-    | .main => if LibFn.fputs ∈ W.libc then Libc.hostedTopS (syms "main") (syms "stdout")
-      else Libc.hostedTopAt (syms "main")
+    | .main =>
+      let T := if LibFn.fputs ∈ W.libc then Libc.hostedTopS (syms "main") (syms "stdout")
+        else Libc.hostedTopAt (syms "main")
+      if Exposes S then Libc.noEntryAlloc T else T
   imageArea := A
 
 /-- **`main` is defined as the hosted start `.main` calls it**: exactly
@@ -360,15 +366,18 @@ def OutResp (piece : List Char) (v : Option AbiVal) (ops : List EnvOp) : Prop :=
 /-- **An open segment of a run** (section 5), after the history `h`:
 `tr` is the events of a sequence of calls of functions of `W.libc`,
 each answered, and each output call writes its piece of `outs`, whole
-or as a prefix with an error (`OutResp`). It summarises the trace only:
-that a response complied with its contract is proved at each call. In
-this revision every call is of an output function, answered by its
-`extRet` alone. -/
+or as a prefix with an error (`OutResp`, of the operations of all its
+responses in order). It summarises the trace only: that a response
+complied with its contract is proved at each call. In this revision
+every call is of an output function, answered by its partial responses
+(`envStep`s, the operations `steps`, while it is pending) and then its
+`extRet`. -/
 inductive Seg (W : World) : List Event → List (List Char) → List Event → Prop
   | nil {h} : Seg W h [] []
-  | out {h fn args sp v ops piece outs tr} : fn ∈ W.libc → fn.isOut = true → OutResp piece v ops →
-      Seg W (h ++ [.extCall fn.name args sp, .extRet v ops]) outs tr →
-      Seg W h (piece :: outs) (.extCall fn.name args sp :: .extRet v ops :: tr)
+  | out {h fn args sp} {steps : List (List EnvOp)} {v ops piece outs tr} : fn ∈ W.libc → fn.isOut = true →
+      OutResp piece v (steps.flatten ++ ops) →
+      Seg W (h ++ .extCall fn.name args sp :: steps.map .envStep ++ [.extRet v ops]) outs tr →
+      Seg W h (piece :: outs) (.extCall fn.name args sp :: steps.map .envStep ++ .extRet v ops :: tr)
 
 /-- **The run of a program meant to write `out`**: the startup calls it
 in with no arguments (at `main`'s address, which `envOf`'s caller

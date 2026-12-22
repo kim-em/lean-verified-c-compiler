@@ -74,8 +74,7 @@ def spillImage : Image where
   extArity := fun _ => none
   exported := fun f => f = "main"
   envRet := Codegen.envRet
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x20000
@@ -102,17 +101,18 @@ theorem spill_exp : ∀ f, spillImage.exported f ↔ ∃ fn, spillProg.funcs.loo
     have : (f == "main") = false := by simpa using hf
     rw [this] at h; cases h
 
-theorem spill_code : spillImage.codeLo ≤ spillLayout.start.toBitVec.toNat ∧
-    spillLayout.start.toBitVec.toNat + Kraken.Program.size spillOut.code ≤ spillImage.codeHi := by
+theorem spill_code : ∃ r ∈ spillImage.code, r.1 ≤ spillLayout.start.toBitVec.toNat ∧
+    spillLayout.start.toBitVec.toNat + Kraken.Program.size spillOut.code ≤ r.2 := by
   have hsize : Kraken.Program.size spillOut.code ≤ 0x1000 := by decide +kernel
   have hs : spillLayout.start.toBitVec.toNat = 0x1000 := by decide
-  rw [hs]; simp only [spillImage]; omega
+  refine ⟨(0x1000, 0x2000), List.mem_singleton_self _, ?_⟩
+  rw [hs]; omega
 
 theorem spill_loaded : Loaded spillImage tinyState :=
   have h := tiny_loaded
-  ⟨h.code, h.codeHi, h.guard, h.stack, h.top, h.last, h.codeSep, h.order,
+  ⟨h.code, h.codeHi, h.codeDisjoint, h.guard, h.stack, h.top, h.last, h.codeSep, h.order,
     boundary_of_compile (l := spillLayout) spill_ok rfl spill_ext spill_exp rfl
-      ⟨spill_code.1, spill_code.2, by decide⟩,
+      (by obtain ⟨r, hr, h1, h2⟩ := spill_code; exact ⟨r, hr, h1, h2, h.codeHi r hr⟩),
     extent_of_compile (l := spillLayout) rfl spill_code h.canonical.1, labels_of_compile (l := spillLayout) spill_ok rfl,
     h.canonical, h.readOnly, h.stackAlign⟩
 
@@ -121,7 +121,7 @@ theorem spill_guard : spillImage.guardLo + guardSize ≤ spillImage.stackLo := b
 
 theorem spill_good : Good spillImage spillCode := by
   obtain ⟨_, hS⟩ := setup_of_compile (l := spillLayout) (L := spillFlat) spill_ok (I := spillImage) rfl spill_ext
-    spill_exp rfl ⟨spill_code.1, spill_code.2, by decide⟩ spill_guard (by decide) (fun _ => rfl) rfl rfl rfl
+    spill_exp rfl (by obtain ⟨r, hr, h1, h2⟩ := spill_code; exact ⟨r, hr, h1, h2, spill_loaded.codeHi r hr⟩) spill_guard (by decide) (fun _ => rfl) rfl rfl rfl
   exact hS.good
 
 /-! ### The target faults after `callIn main` -/
