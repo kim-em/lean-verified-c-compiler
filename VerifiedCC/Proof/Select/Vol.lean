@@ -200,7 +200,8 @@ theorem item_vol {a : Act} {code : List Mx.Instr} {term : Mx.Term}
   have hfi' : fa.vinstr FL (vrsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (ev, temps, m') := by
     rw [vrsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   obtain ⟨pre, vi, ρs, ρ', hc, he, hvx, hρ⟩ := selVol_on (R' := rsv FL a stk) (Ro := rsv FL a stk) (opt := opt) hB.act.on i hS hfi' k
-  have hstut : stut opt k (.op i :: b) fterm = pre := by simp only [stut, hc, List.dropLast_concat]
+  have hstut : stut opt k (.op i :: b) fterm = pre := by
+    rw [stut_op (by rintro p n rfl; simp [Cfg.isVol] at hv)]; simp only [hc, List.dropLast_concat]
   refine .inr ⟨ρs, m, vi :: selRest opt (selInstr opt i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
   · rw [hB.code, hstut]
     simp only [selRest, selBody_cons, selInst, hc]

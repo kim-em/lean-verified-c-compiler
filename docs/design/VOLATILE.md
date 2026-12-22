@@ -31,7 +31,7 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
     - `Lower/CatchUp.lean`: `intConst_valR`, `sizeofType_valR`, `alignofType_valR`, `LowRAt.catchUp`, `LowLAt.catchUp`, `MRAt.catchUp`, `MLAt.catchUp`.
     - `Lower/ExprAggCopy.lean`: `copy_aggSteps`, `copy_aggHeadOp`, `copy_aggHead`.
     - `Lower/ExprCall.lean`: `CallSearchAt`, `discard_handoff`, `exprMatch_call_of`.
-    - `Lower/ExprDecomp.lean`: `DecompAt`, `DecompAt.own`, `DecompAt.ownL`, `dec_load`, `dec_vload`, `dec_oneR`, `dec_oneL`, `dec_twoG`, `DRAt`, `DLAt`, `DCAt`, `dec_toVoid`, `dec_nullPtr`, `dec_ptrToInt`, `dec_intToPtr`, `dec_convInt`, `dec_unary`, `dec_builtin`, `dec_logNot`, `dec_toBool`, `dec_arith`, `dec_cmpPtr`, `dec_cmpInt`, `dec_ptrAdd`, `dec_ptrDiff`, `dec_assign`, `dec_vassign`, `dec_compound`, `ptrCompound_idx`, `ptrCompound_idx_valOk`, `dec_ptrCompound`, `dec_incDec`, `dec_ptrIncDec`, `dec_logAnd`, `dec_logOr`, `dec_condVoid`, `dec_condVal`, `dec_fltConv`, `dec_fneg`, `dec_farith`, `dec_fcmp`, `dec_fcompound`, `dec_fincDec`, `dec_comma`, `dec_call`, `dec_ovf`, `dec_copy`, `dec_assignAggOp`, `assignAgg_unfold`, `dec_assignAgg`, `call_args_typed`, `LowRAt.decomp`, `LowLAt.decomp`, `CalleeRAt.decomp`, `LowArgsAt.decomp`, `dec_seqd`, `dec_ptrAddTail`, `MRAt.decomp`, `MLAt.decomp`, `MCalleeAt.decomp`, `MArgsAt.decomp`.
+    - `Lower/ExprDecomp.lean`: `DecompAt`, `DecompAt.own`, `DecompAt.ownL`, `dec_load`, `dec_vload`, `dec_oneR`, `dec_oneL`, `dec_twoG`, `DRAt`, `DLAt`, `DCAt`, `dec_toVoid`, `dec_nullPtr`, `dec_ptrToInt`, `dec_intToPtr`, `dec_convInt`, `dec_unary`, `dec_builtin`, `dec_vaStart`, `dec_vaEnd`, `dec_logNot`, `dec_toBool`, `dec_arith`, `dec_cmpPtr`, `dec_cmpInt`, `dec_ptrAdd`, `dec_ptrDiff`, `dec_assign`, `dec_vassign`, `dec_compound`, `ptrCompound_idx`, `ptrCompound_idx_valOk`, `dec_ptrCompound`, `dec_incDec`, `dec_ptrIncDec`, `dec_logAnd`, `dec_logOr`, `dec_condVoid`, `dec_condVal`, `dec_fltConv`, `dec_fneg`, `dec_farith`, `dec_fcmp`, `dec_fcompound`, `dec_fincDec`, `dec_comma`, `dec_call`, `dec_ovf`, `dec_copy`, `dec_assignAggOp`, `assignAgg_unfold`, `dec_assignAgg`, `call_args_typed`, `LowRAt.decomp`, `LowLAt.decomp`, `CalleeRAt.decomp`, `LowArgsAt.decomp`, `dec_seqd`, `dec_ptrAddTail`, `MRAt.decomp`, `MLAt.decomp`, `MCalleeAt.decomp`, `MArgsAt.decomp`.
     - `Lower/ExprDone.lean`: `InvAt.cu`, `InvAt.decomp`.
     - `Lower/ExprDoneCond.lean`: `done_cuD`, `done_discard`, `done_cond`.
     - `Lower/ExprFacts.lean`: `ExprFactsAt`.
@@ -48,6 +48,7 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
     - `Lower/ExprStepAtTests.lean`: 1 example.
     - `Lower/ExprStepOf.lean`: `ownL_step`, `MidEnterAt`, `srcT_not_vload`, `srcT_not_vassign`, `tr_not_volHead`, `exprCode_step` (its signature and its volatile-head arm), `exprMatch_step_of`, `exprMatch_step`.
     - `Lower/ExprSwitch.lean`: `done_switch`.
+    - `Lower/ExprVa.lean`: `va_startHead`, `va_endHead`.
     - `Lower/InitString.lean`: `stmtFacts_stmt_of_call`.
     - `Lower/InitZero.lean`: `zrun_cstar`.
     - `Lower/LowRTy.lean`: `lowR_valOk`, `lowR_valOkT`.

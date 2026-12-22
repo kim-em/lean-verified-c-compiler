@@ -107,6 +107,25 @@ sizes (*Runtime and code size*). Five more, `collatz`, `isqrt`, `gcdkr`,
 `listsort` and `bytes`, are workloads as they are, unsized (the
 compiling classics whose run takes over 1 ms at gcc `-O1`; the others
 run for about a process's start-up, docs/BENCHMARKS.md, *Classics*).
+The other compiling classics (`trace-va` and 23 more) keep their own
+build, output and theorem, and name a **bench-sized** workload
+(`bench_sized` in `programs.toml`): a build of the same source with the
+defines of its size or repeat parameter (or, for `wc`, its input
+repeated), docs/BENCHMARKS.md, *Classics*. The index shows that
+workload's runtime ratios with the row, and the program page its runtime
+and size ratios, labelled with what sizes it (for example
+`bench-sized: -DSIEVE_N=12000000`), since they are of that build, not of
+the row's; a ratio from files that record another build (or, for a
+runtime, other arguments) than the current table's is labelled as such,
+without the table's sizing, and a runtime of another standard input
+than the table's is not compared. The workload is shown only with a
+collected row of its own source (the row's recorded unit). The theorem,
+if any, is the row's own build's. It is a data error (`generate.py`
+exits 1 and writes no page) when a `bench_sized` name is one
+`bench/run.py` does not have, is named twice or by two rows, is a
+workload of another source, or is the row's own build and run; or when
+the row also has the key `bench`, or its build is not its one source
+alone.
 Each of `fib` and `hanoi` rejects a value outside its range with `_Static_assert`: the override is
 macro-replaced once (as a macro argument, C17 6.10.3.1), checked as a C
 constant expression in its own type (not with `#if`, whose signed and
@@ -363,7 +382,8 @@ until then the index says so and the program pages show the baselines.
 The `--bench` files are the committed results (`bench/results/*.json`,
 docs/BENCHMARKS.md, *Sample results*), measured by `bench/run-all.sh`
 (docs/BENCHMARKS.md, *Re-running the results set*); a workload is read
-from the last file given that has it. A results file records its commit
+from the last file given that has it (a row's own workload, `bench`, or
+else its bench-sized one, `bench_sized`). A results file records its commit
 (`source`, bench/run.py), and the page shows it beside every file it
 compares, with the file's date: the index lists the files its runtime
 columns read. A file whose recorded load averages break the protocol's

@@ -234,7 +234,8 @@ theorem MRAt.good {fl : Bool} : ∀ {k n code r n'}, MRAt X G ρ m fl k n code r
     ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ _ h => by cases h) ((MRAt.good h).2 hc)⟩
   | _, _, _, _, _, .ptrToInt h _ | _, _, _, _, _, .intToPtr h | _, _, _, _, _, .convInt _ h _
   | _, _, _, _, _, .unary h _ | _, _, _, _, _, .builtin h _ | _, _, _, _, _, .fltConv _ h _ _ _ _
-  | _, _, _, _, _, .fneg h _ => ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .fneg h _ | _, _, _, _, _, .vaStart h | _, _, _, _, _, .vaEnd h =>
+    ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .logNot h _ => ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .logNotReady .. => ⟨good_one quiet_val.good, fun hc => by cases hc⟩
   | _, _, _, _, _, .toBool h _ => ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩

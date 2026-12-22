@@ -132,9 +132,9 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       rw [← hT] at hacc'
       exact ptrCompound_wrong hT hw hpos hv hacc hnc hl
         (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn)
-          ((hva.here (.scalar rfl hv hacc' (resolve_of_load hl)
+          ((hva.here (.scalar rfl hv hacc' (resolve_of_loadV hl)
             ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
-              hv, by rw [hacc']; rfl⟩) hu).keep (VolKeep.load hl)))
+              hv, by rw [hacc']; rfl⟩) hu).keep (VolKeep.loadV hl)))
   | @ptrIncDec _ pre _ _ _ _ _ _ _ _ _ n₁ _ _ _ _ _ _ _ _ hv hacc hl ha hra hn₀ hst hm hend =>
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · obtain ⟨hsC, hmC⟩ := hs.memEq hm
@@ -160,9 +160,9 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       rw [← hT] at hacc'
       exact ptrIncDec_wrong hT hw hpos hv hacc hl
         (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn)
-          ((hva.here (.scalar rfl hv hacc' (resolve_of_load hl)
+          ((hva.here (.scalar rfl hv hacc' (resolve_of_loadV hl)
             ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
-              hv, by rw [hacc']; rfl⟩) hu).keep (VolKeep.load hl)))
+              hv, by rw [hacc']; rfl⟩) hu).keep (VolKeep.loadV hl)))
   | fcompound hty hv hacc hnc hl hcy hcz hrd hy ha hra hn₀ hst hm =>
     have hty₁ := hty
     rw [← hT] at hty₁

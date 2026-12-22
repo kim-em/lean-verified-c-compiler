@@ -222,7 +222,7 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl ps us) {EM : EMatch} {log i S K 
     have ha₂ := lc_enter_act hen
     have hA₂ : ActRAt fl ps us P a₂ a₂' := by
       rw [ha₂]
-      exact hA.alloc (by rw [← hE₁]; exact hr₂) hfn hbd hu
+      exact hA.alloc (by rw [← hE₁]; exact hr₂) hfn hbd hu (enter_va heC)
     have hd₂ : DstChain a₂'.fn.sig.ret stk' := by rw [ha₂]; exact hd
     exact reach_step (.gotoS hseek hkp hall heC)
       (.stmt hA₂ (by rw [(PathRAt.ctx hp₁).1, hE₁, hbd]) (by rw [(PathRAt.ctx hp₁).2.1, hV₁, hbd]; try rfl)

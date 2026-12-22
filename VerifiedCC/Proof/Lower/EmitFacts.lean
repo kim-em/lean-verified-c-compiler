@@ -103,10 +103,12 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .aload _ p _ _ _ => ESyms G p
   | .astore p v _ _ | .armw _ _ p v _ _ _ => ESyms G p ∧ ESyms G v
   | .afence _ => True
+  | .vaStart p | .vaEnd p => ESyms G p
   | .ptrToInt _ p => ESyms G p
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p
   | .copy d s _ _ => ESyms G d ∧ ESyms G s
+  | .exposeFrags p _ => ESyms G p
   | .call _ f _ args => (match f with
       | .direct g => G g
       | .indirect p => ESyms G p) ∧ ∀ a ∈ args, ESyms G a.2
@@ -123,8 +125,10 @@ def SymGood (P : Ast.Program) (S : List String) (r : SymRef) : Prop :=
 /-- A call is a direct call of a function `d` the unit declares (the first
 of that symbol), used by the unit's definitions (`S`), through a type
 `fty` compatible with `d`'s declared type (`C.funCompat d.type fty`) and
-with `Slice.CallDefOK` (both prototyped, or `d` a definition whose entry
-type, `Slice.defType`, is compatible with the call's), two separate
+with `Slice.CallDefOK` (both prototyped, `d` a definition whose entry
+type, `Slice.defType`, is compatible with the call's, or `d` a
+declaration without a prototype called with no argument through an
+`fty` without one and with no parameter list), two separate
 conditions, at the signature of the type
 it passes its arguments `args` as (`Slice.callType`: `fty`'s, or for a
 variadic `fty` or one without a prototype, extended by the trailing
@@ -538,6 +542,11 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     have g₁ := h2.2 ⟨_, pd⟩ (by simp)
     have g₂ := h2.2 ⟨_, ps⟩ (by simp)
     exact ⟨h2.1.append (CodeGood.one ⟨⟨g₁, g₂⟩, trivial⟩), RGood.of g₁⟩
+  case vaStart | vaEnd =>
+    intro fl e ty c l n code p n₁ _ _ hR ih ht hr
+    have := ih (by typed_op ht)
+      (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs, C.exprListRefs] using hs))
+    exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.none⟩
   case unreachable => intros; exact ⟨CodeGood.nil, RGood.none⟩
   case trap => intros; exact ⟨CodeGood.one trivial, RGood.none⟩
   case logNot =>

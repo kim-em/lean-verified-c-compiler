@@ -161,6 +161,15 @@ theorem load_fn_tyOK {m m' : C.Mem} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C.
     | fnIndet => cases hz
     | indet _ h₂ => exact absurd rfl h₂
 
+/-- And so is one a `LoadV` reads there, a pick's included (#839). -/
+theorem loadV_fn_tyOK {m m' : C.Mem} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C.Val}
+    (h : m.LoadV .fnPtr al q b off m' v) : TyOK .ptr v := by
+  rcases C.Mem.loadV_cases h with ⟨h, -⟩ | ⟨s, _, _, x, hc, -, -, -, -, -, rfl⟩ | h
+  · exact load_fn_tyOK h
+  · cases hc
+  · obtain ⟨_, _, _, _, -, -, -, -, hl⟩ := h
+    exact load_fn_tyOK hl
+
 /-- **A load of a pointer to a function** (fn-ptr F3a): the marked
 `load` (`readKind`) reads at `IR.fnChunk`, C's `fnPtr` chunk. -/
 theorem step_loadFn {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr}
@@ -172,14 +181,14 @@ theorem step_loadFn {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RE
   cases h with
   | @load _ _ _ _ _ _ q b off _ v hp hl =>
     rw [hrk] at hl
-    have hl : C.Mem.Load m .fnPtr al q b off _ v := hl
-    have hlv : m.LoadV .fnPtr al q b off _ v := .ofNonPick hl rfl
+    have hlv : m.LoadV .fnPtr al q b off _ v := hl
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.ptr, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
     by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.fnPtr.size, false, false, C.MemberRepr m b off e, C.touchKind .fnPtr e⟩
-    · exact CUm.loadClash hv hacc hl hc
-    · exact CUm.red (.load hv hacc hlv hc) (valR_set (load_fn_tyOK hl))
+    · obtain ⟨_, _, hl'⟩ := hlv.toLoad
+      exact CUm.loadClash hv hacc hl' hc
+    · exact CUm.red (.load hv hacc hlv hc) (valR_set (loadV_fn_tyOK hlv))
 
 /-! ### `-` and `~` -/
 
