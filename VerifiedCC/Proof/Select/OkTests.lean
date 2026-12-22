@@ -275,7 +275,7 @@ def selAct (p q : BitVec 64) : Mx.Act :=
 `Mx` machine; its result read from `t3`'s register. -/
 def selDiff (p q : BitVec 64) : Option (BitVec 64) :=
   match Mx.execs [] selFL (fun _ => false) (selAct p q) (fun _ => some 0)
-      (selInstr [] (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) 10).1 with
+      (selInstr [] none (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) 10).1 with
   | .ok (ρ, _) => some (ρ (tempReg (⟨3⟩ : Temp .offset)))
   | _ => none
 
@@ -318,12 +318,14 @@ theorem atomic_not_progOk :
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, IR.Instr.isAtomic, IR.Instr.flatRefused, IR.Instr.isVa, aloadOnly,
       astoreOnly, armwOnly, afenceOnly, plainLoadOnly, fn1, ret7]
 
-/-! ### The varargs builtins (interim, varargs-defs PR 1b-i)
+/-! ### The varargs builtins (interim, varargs PR 1b-ii)
 
-Until PR 1b-ii selection refuses `vaStart` and `vaEnd` (`scaleOkB`), and
-the bridge's premise excludes them (`StaticInst`, `Instr.flatRefused`);
-a plain load through the same pointer is accepted by both
-(`plainLoadOnly`). -/
+Selection lowers `vaStart` and `vaEnd` and its simulation covers them
+(`Rules.vaStartRule`, `vaEndRule`; `Mx/SelectTests.lean` shows the code),
+but until the bridge accepts them its premise excludes them
+(`StaticInst`, `Instr.flatRefused`), so selection's premise still
+refuses them (`scaleOkB`), which `Main/Compose.lean` relies on; a plain
+load through the same pointer is accepted by both (`plainLoadOnly`). -/
 
 def vaStartOnly : Cfg.Func := fn1 [.op (.vaStart (.slot 0))] ret7
 def vaEndOnly : Cfg.Func := fn1 [.op (.vaEnd (.slot 0))] ret7

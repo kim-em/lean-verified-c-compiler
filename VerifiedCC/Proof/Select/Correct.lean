@@ -86,11 +86,16 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
     have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
     simp [instExtra] at hx
   | .op i :: b, hB => by
+    by_cases hve : ∃ p, i = .vaEnd p
+    · -- `va_end` has no code: its flat step is silent and matches nothing.
+      obtain ⟨p, rfl⟩ := hve
+      exact itemOK_lift rfl (Cfg.FStep.instr rfl) (itemOK hgs hwf (hB.tail rfl))
     by_cases hc : ∃ dst f sig args, i = .call dst f sig args
     · obtain ⟨dst, f, sig, args, rfl⟩ := hc
       exact item_call hgs hwf hB
     · cases hv : Cfg.isVol i
       · exact item_instr hgs hB (fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩) hv
+          (fun p h => hve ⟨p, h⟩)
       · exact item_vol hB hv
 
 /-- The steps of `Mx` at `R.run`. -/
@@ -98,7 +103,7 @@ theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     {term : Mx.Term} {stk : List Mx.Frame} {m : FMem} {fa : Cfg.FAct} {body : List Cfg.Inst} {fterm : Cfg.Term}
     {fstk : List Cfg.FFrame} {done rest : List Mx.Instr} {ρ : Regs} {m' : FMem}
     (hB : Bnd gs opt FL k a code term stk m fa body fterm fstk) (hcode : code = done ++ rest)
-    (hpre : done <+: stut opt k body fterm) (hex : execs (selUnits O gs) FL (rsv FL a stk) a m done = .ok (ρ, m')) :
+    (hpre : done <+: stut opt fa.fn.va k body fterm) (hex : execs (selUnits O gs) FL (rsv FL a stk) a m done = .ok (ρ, m')) :
     SilentBad (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) ∨
       ((∃ l t', Step (selUnits O gs) FL (.windows FL) (.run { a with regs := ρ } rest term stk m') l t') ∧
         ∀ l t', Step (selUnits O gs) FL (.windows FL) (.run { a with regs := ρ } rest term stk m') l t' →
@@ -130,19 +135,19 @@ theorem entry_cases {k : Nat} {a : Act} {rest : List Mx.Instr} {stk : List Mx.Fr
     {fa : Cfg.FAct} {blk : Cfg.Block} {fstk : List Cfg.FFrame}
     (hex : execs (selUnits O gs) FL (rsv FL a stk) a m rest = .ok (ρ', m')) (hfn : a.fn = selFunc opt fa.fn)
     (hblk : fa.fn.block fa.fn.entry = some blk) (hpar : blk.params = [])
-    (hsb : (selFunc opt fa.fn).block fa.fn.entry = some (selBlock opt blk k).1)
-    (hB : Bnd gs opt FL k { a with regs := ρ' } (selBlock opt blk k).1.body (selBlock opt blk k).1.term stk m' fa blk.body
+    (hsb : (selFunc opt fa.fn).block fa.fn.entry = some (selBlock opt fa.fn.va blk k).1)
+    (hB : Bnd gs opt FL k { a with regs := ρ' } (selBlock opt fa.fn.va blk k).1.body (selBlock opt fa.fn.va blk k).1.term stk m' fa blk.body
       blk.term fstk) :
     (∃ l t', Step (selUnits O gs) FL (.windows FL) (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t') ∧
       ∀ l t', Step (selUnits O gs) FL (.windows FL) (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t' →
         ∃ i' s', RS gs O FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∨
           (Star (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∧
-            i' < rest.length + 1 + (selBlock opt blk k).1.body.length)) := by
+            i' < rest.length + 1 + (selBlock opt fa.fn.va blk k).1.body.length)) := by
   cases rest with
   | nil =>
     obtain ⟨rfl, rfl⟩ := execs_nil_inv hex
-    have htk : takeEdge a ⟨fa.fn.entry, []⟩ = some (a.regs, (selBlock opt blk k).1) := by
-      have hb : a.fn.block fa.fn.entry = some (selBlock opt blk k).1 := by rw [hfn]; exact hsb
+    have htk : takeEdge a ⟨fa.fn.entry, []⟩ = some (a.regs, (selBlock opt fa.fn.va blk k).1) := by
+      have hb : a.fn.block fa.fn.entry = some (selBlock opt fa.fn.va blk k).1 := by rw [hfn]; exact hsb
       simp [takeEdge, hb, selBlock, hpar, assignParams]
     refine ⟨⟨_, _, Step.jmp htk⟩, fun l t' hs => ?_⟩
     cases hs with
