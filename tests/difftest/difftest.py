@@ -1310,6 +1310,16 @@ def redact(rec):
     return out
 
 
+def selected_entry(r):
+    """A selected file's entry in the corpus summary, from its exported
+    result (`redact`'s): its origin and exit statuses, and the code of a
+    delivery the non-PIE link guard refused."""
+    out = {**{k: r.get(k) for k in ("corpus", "path", "sha256", "origin", "class")}, "statuses": r["statuses"]}
+    if "deliver_refused" in r:
+        out["deliver_refused"] = r["deliver_refused"]
+    return out
+
+
 def corpus_tally(results):
     """Two mappings of counts per corpus: the candidates and those in the
     slice (`{'dir': {'candidates': 1, 'in_slice': 0}}`), and the number
@@ -1362,9 +1372,7 @@ def cmd_corpus(a):
                    "excluded": {os.path.relpath(p, harness.REPO): w for p, w in excluded.items()},
                    # Every selected file with its origin and its exit statuses
                    # (`redact`'s), as tests/MANIFEST requires.
-                   "selected": [{**{k: r.get(k) for k in ("corpus", "path", "sha256", "origin", "class")},
-                                 "statuses": r["statuses"]}
-                                for _, r, _ in selected]}
+                   "selected": [selected_entry(r) for _, r, _ in selected]}
         with open(os.path.join(out_dir, "summary.json"), "w") as f:
             json.dump(summary, f, indent=1)
         checker = "real" if sl else "lexical"

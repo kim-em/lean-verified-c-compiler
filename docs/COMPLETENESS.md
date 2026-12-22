@@ -345,9 +345,12 @@ too (a PIE GNU ld linked at a fixed address gets its own diagnostic),
 and so does the driver's own `-z lazy` link, which skips the
 linked-image comparison (the common-symbol gate still runs), over the
 units compiled in the invocation and the recorded units it replays, a
-definition counting only from a unit known to be in the image, so that
-without a readable map it may refuse a link that would pass (a
-`-static` link has no shared library). The address of a function a lean-cc unit of the
+definition counting only from a unit known to be in the image and only
+where the image binds the name in the executable (its dynamic symbol
+table does not hold the name, or its `--wrap` name, undefined: a
+partial link can keep a unit's note and drop its code), so that where
+no readable map settles an occurrence it may refuse a link that would
+pass (a `-static` link has no shared library). The address of a function a lean-cc unit of the
 link defines with external linkage, and a direct call, are accepted
 under `-fno-pie` and `-fPIE` alike: neither compile refuses it (a PIC
 compile still does, above), since a `-fno-pie` compile emits, for the same elaborated unit, the code a
@@ -359,7 +362,10 @@ that relocation (a discarded `(void)putchar;` emits none, so `ld`
 accepts it, and a `-fPIE -c` compile of it succeeds; its checked link
 still refuses a used declaration whose function the image does not
 hold, `Open.declsFit`, unless the unit also calls it), so the refusal's PIE
-advice names a function a unit of the executable defines.
+advice is for a function another compiler's object of the executable
+defines, with every input compiled to allow a PIE (a `-fno-pie` object
+of another compiler's with an absolute relocation is rebuilt `-fPIE` or
+`-fPIC` first).
 For an address taken in a body, the fix takes
 it through the GOT, as GCC does in a PIE or PIC compile (`movq
 inc@GOTPCREL(%rip)` under `-fPIE`; under `-fno-pie` GCC instead writes

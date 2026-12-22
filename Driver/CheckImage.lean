@@ -538,6 +538,24 @@ def mayBeDynamicNonPie (b : ByteArray) : Bool :=
       ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
   | .error _ => true
 
+/-- Does the image `b` bind the executable's references to the symbol `s`
+to a definition of its own, for a link outside the check's scope
+(`Driver/Main.lean`'s `-z lazy` guard)? Not if its dynamic symbol table
+holds `s` undefined (a shared library supplies it at load time: no input
+the link kept defines it, even one whose unit note the image holds, as a
+partial link that dropped its code leaves), nor the name `--wrap=s`
+redirects an undefined reference to (`__wrap_s`), nor, for `__real_s`,
+`s`. Conservative: not if the image does not parse or has no dynamic
+symbol table the reader finds (`-z nosectionheader`). -/
+def dynBound (b : ByteArray) : String → Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f =>
+    if f.dynsymSection.isNone then fun _ => false else
+    let u : Std.HashSet String := Std.HashSet.ofList
+      ((f.dynsyms.filter fun d => d.index != 0 && !d.defined).map (·.name))
+    fun s => !(u.contains s || u.contains ("__wrap_" ++ s) || (s.startsWith "__real_" && u.contains (s.drop 7).toString))
+  | .error _ => fun _ => false
+
 /-- Is the image `b` a shared object (`Elf.File.isShared`, without
 `DF_1_PIE`)? Its C units' addresses of a function with external linkage
 are refused (`FnAddr.sharedRefusal`). An image that does not parse is

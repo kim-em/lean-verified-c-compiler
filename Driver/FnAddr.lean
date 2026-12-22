@@ -50,9 +50,12 @@ external linkage that a unit only declares and no kept lean-cc unit of
 the link defines with external linkage (`linkNoPieRefusal`; another
 compiler's object does not count: the check reads the lean-cc units'
 sources): body references and address words alike. The address of a
-function such a unit defines is the body's, which `ld` resolves both
-references to, with no PLT entry and no dynamic relocation, and in the
-loader's ordinary lookup the executable's definition comes first (a
+function such a unit defines is the body's where the reference binds to
+that definition (the linked-image comparison shows it; a `--wrap` of the
+name, or a partial link that dropped the unit's code, would not): `ld`
+resolves both references to it, with no PLT entry and no dynamic
+relocation, and in the loader's ordinary lookup the executable's
+definition comes first (a
 library that binds its own reference locally, `-Bsymbolic-functions`,
 reaches its own function of that name, another function). The refusal
 is the link's, not a `-fno-pie` or `-fPIE` compile's (a PIC compile
@@ -66,11 +69,12 @@ linked non-PIE links outside the check's scope (`-z lazy`,
 `Build.uncheckedReason`), which skip the linked-image comparison (the
 common-symbol gate still runs): its address sites are those of the
 units compiled there and of every recorded unit replayed (those the
-link included by its map, or, without a readable map, every one it may
-have included); its definitions only those of units known to be in the
-image (compiled there, an object named on the command line, or a unit
-whose note the output holds); a recorded unit whose replay fails is not
-scanned (`Driver/Main.lean`). A `-static` link has no shared library. A lean-cc
+link included by its map, or, where no readable map settles an
+occurrence, every one it may have included); its definitions only those
+of units known to be in the image (compiled there, an object named on
+the command line, or a unit whose note the output holds), and only where
+the image binds the name in the executable (`CheckImage.dynBound`); a
+recorded unit whose replay fails is not scanned (`Driver/Main.lean`). A `-static` link has no shared library. A lean-cc
 object linked `-no-pie` by another driver with no `--check-image` gets
 no refusal, and no guarantee (docs/TRUST.md, *The linked-image check in
 the driver*). `--check-image` of a shared object refuses what a
@@ -244,7 +248,7 @@ def picRefusal (pic : Bool) (P : Program) : Option String :=
 `s`, taken `how`. -/
 def noPieText (s how remedy : String) : String × String :=
   (s!"the address of '{s}', a function with external linkage {how}, is ",
-   s!" (if a shared library defines the function, a non-PIE link resolves our PC-relative reference to a PLT entry of the executable's, which is the function's address only if the link makes it the canonical one; a shared library that binds its own references locally, or whose function the link does not give a canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 excludes; an address word in our data, with no canonical entry, the loader may resolve to the library's own address instead, which the model, with the function's block at the PLT entry, does not give it; docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to link it, call it directly, or {remedy}, or, if another compiler's object of the executable defines it, link as a PIE (-pie, or the host compiler's default where that is PIE); a PIE takes a shared library's function's address through the GOT (and an address word in our data naming one, by a loader write the model does not check yet), which lean-cc does not emit yet (#859)")
+   s!" (if a shared library defines the function, a non-PIE link resolves our PC-relative reference to a PLT entry of the executable's, which is the function's address only if the link makes it the canonical one; a shared library that binds its own references locally, or whose function the link does not give a canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 excludes; an address word in our data, with no canonical entry, the loader may resolve to the library's own address instead, which the model, with the function's block at the PLT entry, does not give it; docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to link it, call it directly, or {remedy}, or, if another compiler's object of the executable defines it, link as a PIE (-pie, or the host compiler's default where that is PIE), with every input compiled to allow it (-fPIE, or -fPIC, for one another compiler built -fno-pie); a PIE takes a shared library's function's address through the GOT (and an address word in our data naming one, by a loader write the model does not check yet), which lean-cc does not emit yet (#859)")
 
 /-- The refusal, for the C units `ps` linked into a dynamically linked
 non-PIE executable, of the first address one of them takes of a function
@@ -253,14 +257,20 @@ any. It covers every code model the units were compiled with: a non-PIE
 compile (`-fno-pie`) emits, for the same elaborated unit, the code a
 PIE compile does. `defs` are the
 units known to be in the image; `ps` may also hold units only possibly
-in it, whose addresses are refused conservatively. -/
-def linkNoPieRefusal (ps : List Program) (defs : List Program := ps) : Option String :=
+in it, whose addresses are refused conservatively. A link outside the
+check's scope also gives `bound` (`CheckImage.dynBound`): whether the image
+binds the name to a definition of the executable's, not a shared
+library's, which a definition in `defs` alone does not establish (its code
+dropped by a partial link, or the reference redirected by `--wrap`); the
+linked-image comparison establishes it for a checked link. -/
+def linkNoPieRefusal (ps : List Program) (defs : List Program := ps)
+    (bound : String → Bool := fun _ => true) : Option String :=
   let defined : Std.HashSet String := defs.foldl (fun acc P => (definedFns P (external := true)).fold (·.insert ·) acc) {}
   ps.findSome? fun P =>
     let decl := externalFns P (declaredOnly := true)
-    ((addrSites P).find? fun (s, _) => decl.contains s && !defined.contains s).map
+    ((addrSites P).find? fun (s, _) => decl.contains s && (!defined.contains s || !bound s)).map
     fun (f, pos) =>
-      let (before, after) := noPieText f "no lean-cc C unit of the link defines with external linkage (another compiler's object does not count), taken by a unit linked into a non-PIE executable (-no-pie)"
+      let (before, after) := noPieText f "no lean-cc C unit of the link defines with external linkage in the image (another compiler's object does not count, nor does a definition whose code the link dropped, or one a --wrap of the name bypasses), taken by a unit linked into a non-PIE executable (-no-pie)"
         "define it, with external linkage, in a lean-cc unit of the link"
       subsetRefusal .fnAddrNoPie (toString pos) before after
 

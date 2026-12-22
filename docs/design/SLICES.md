@@ -1698,7 +1698,8 @@ a declared function's address (`[driver.fn-addr-nopie]`, CODE-MODELS.md
 delivery link's and `--check-image`'s), and the driver's own `-z lazy`
 link, which skips the linked-image comparison (over the units compiled
 there and the recorded units it replays, a definition counting only
-from a unit known to be in the image), refuse, in its C units, the
+from a unit known to be in the image, where the image binds the name in
+the executable), refuse, in its C units, the
 address of a function no kept lean-cc unit of the link defines with
 external linkage (`FnAddr.linkNoPieRefusal`; another compiler's object
 does not count, nor does an inline definition alone), whatever the

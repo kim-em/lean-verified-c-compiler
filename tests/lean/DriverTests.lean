@@ -6565,6 +6565,11 @@ theorem fn_addr_scans : True := by
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr inl), (FnAddr.linkNoPieRefusal [inl]).isSome,
       (FnAddr.linkNoPieRefusal [decl, inl]).isSome, (FnAddr.linkNoPieRefusal [inl, defn]).isSome) (some ("g", 2), true, true, false)
     expectEq ((FnAddr.sharedRefusal [defn]).isSome, (FnAddr.sharedRefusal [stat, statDef]).isSome) (true, false)
+    -- A definition the image does not bind in the executable (`bound`,
+    -- `CheckImage.dynBound`) does not count; only declared names are judged.
+    expectEq ((FnAddr.linkNoPieRefusal [decl] [defn] (· != "g")).isSome,
+      (FnAddr.linkNoPieRefusal [decl] [defn] (· != "h")).isSome,
+      (FnAddr.linkNoPieRefusal [defn] [defn] (fun _ => false)).isSome) (true, false, false)
     -- The first address of a declared-only function, after a defined one's.
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr mixed), fnAddrAt (FnAddr.firstExternalAddr mixed)) (some ("k", 5), some ("g", 3))
     -- A later unit's address is found too.

@@ -512,7 +512,8 @@ them, `sizeof`, integer suffixes).
    refusal on purpose, which leaves no delivered program and is no
    failure. It is kept in the seed's result as `cut_deliver_refused`
    (with its status and code; a corpus result's export, *Corpora*, keeps
-   it too). Runs have the
+   both: the status under `statuses`, the code as `deliver_refused`, in
+   the summary's `selected` entry and a failing case's `meta.json`). Runs have the
    timeout `--timeout`, 10 s by default. A
    program that cannot be started at all (a launch failure, for
    instance an executable on a `noexec` file system) is

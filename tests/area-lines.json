@@ -1241,7 +1241,7 @@
   ]
  },
  "tests/difftest/difftest.py": {
-  "digest": "7cb9e57bf16526dbdd7a6f5658a187d393e3500f84d2b79e07693c9b9eeffd1f",
+  "digest": "3f3625df1fcb2cfc06312db24df3d83624f74877eec70ac7183846e872d63a8c",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Differential testing of the compiler under test against gcc -O0\n(PLAN.md, *Testing* item 1), on programs from gen_slice.py and on\ncorpora (the frontend corpus, c-testsuite), filtered by the first-slice\ncheck.\n\nFor each program: check it is in the first slice (lean-cc -fsyntax-only\nwhen available, else the lexical check_slice.py); build it with the\nreference (gcc -O0) and, when available, with sanitizers (the program is\ninvalid unless every sanitizer build runs without a sanitizer report and\nwith a permitted observation); build it with the compiler under test, both\nas `-c` linked by gcc and through the compiler's own link (the delivery\npath, which carries lean-cc's linked-image check); run them; compare\nstandard output and exit status. When an interpreter is given (--interp,\nthe hook for the frontend's reference interpreter), its validated verdict\ndecides which observations are permitted: see docs/TESTING.md,\n*Interpreter hook*.\n\nSubcommands:\nrun     --seeds A:B [options]   test a seed range of generated programs\ncorpus  [--dir D] [--frontend] [--c-testsuite] [options]\ntest the in-slice programs of corpora,\neach with its own runtime (none)\nslice   --seeds A:B             check every generated program with the\nreal slice check (exit 2 if unavailable)\ncheck   --meta CASE/meta.json FILE\nexit 0 iff FILE is still \"interesting\"\n(shows the same failure as the case, and\nstays a valid in-slice program); the\ninterestingness test for reducers\nreduce  CASE_DIR                minimise CASE_DIR/prog.c into reduced.c\nprobe                           exit 0 if the compiler under test\ncompiles C, 3 if it is lean-cc before the\nfrontend, 4 if it is lean-cc with the\nfrontend and slice check but no code\ngeneration, 1 otherwise\nsanitizers                      print the sanitizer builds that work here\n\nThe compiler under test is --cc, else $CC_UNDER_TEST, else lean-cc\n(.lake/build/bin/lean-cc). It is invoked as `CC -c prog.c -o prog.o` and,\nfor the delivery path, as `CC prog.c RUNTIME.o -o prog`.\n\"\"\"",
@@ -1283,7 +1283,7 @@
    "# third-party corpus files are not redistributed (tests/MANIFEST).",
    "\"\"\"Two mappings of counts per corpus: the candidates and those in the\nslice (`{'dir': {'candidates': 1, 'in_slice': 0}}`), and the number\nthe slice check excluded (`not-in-slice`, `{'dir': 1}`): the slice check's refusals,\nof programs outside the slice and, with the lexical fallback, of some\ninside it (for the verdicts see `membership`; docs/TESTING.md,\n*Slice restriction*).\"\"\"",
    "print(f\"difftest: corpus: excluded by tests/MANIFEST: {os.path.relpath(p, harness.REPO)}: {why[:200]}\")",
-   "summary = {\"harness\": \"difftest-corpus\", \"corpora\": by_corpus, \"not_in_slice\": not_in,\n\"counts\": counts, \"failures\": nfail,\n\"three_way\": three, \"interp_coverage\": interp_coverage(cfg, counts, three),\n\"slice_check\": \"frontend\" if sl else \"lexical\", \"config\": cfg.to_json(),\n\"seconds\": round(time.time() - t0, 1), \"init_guard\": guard,\n\"excluded\": {os.path.relpath(p, harness.REPO): w for p, w in excluded.items()},\n# Every selected file with its origin and its exit statuses\n# (`redact`'s), as tests/MANIFEST requires.\n\"selected\": [{**{k: r.get(k) for k in (\"corpus\", \"path\", \"sha256\", \"origin\", \"class\")},\n\"statuses\": r[\"statuses\"]}\nfor _, r, _ in selected]}",
+   "summary = {\"harness\": \"difftest-corpus\", \"corpora\": by_corpus, \"not_in_slice\": not_in,\n\"counts\": counts, \"failures\": nfail,\n\"three_way\": three, \"interp_coverage\": interp_coverage(cfg, counts, three),\n\"slice_check\": \"frontend\" if sl else \"lexical\", \"config\": cfg.to_json(),\n\"seconds\": round(time.time() - t0, 1), \"init_guard\": guard,\n\"excluded\": {os.path.relpath(p, harness.REPO): w for p, w in excluded.items()},\n# Every selected file with its origin and its exit statuses\n# (`redact`'s), as tests/MANIFEST requires.\n\"selected\": [selected_entry(r) for _, r, _ in selected]}",
    "print(f\"difftest: corpus: {per}; {len(selected)} tested, {nfail} failing \"\nf\"({counts.get('agree', 0)} agree, {counts.get('compile-only', 0)} compile-only, \"\nf\"{counts.get('reference-rejects', 0)} rejected by the reference compiler, \"\nf\"{counts.get('uninit-dependent', 0)} reading uninitialised storage, {len(excluded)} excluded by tests/MANIFEST; \"\nf\"interpreter: {summary['interp_coverage']}) in {summary['seconds']}s\")",
    "k.add_argument(\"--c-testsuite\", action=\"store_true\", help=\"c-testsuite single-exec (bench/fetch.sh c-testsuite)\")",
    "# function no unit of the link defines; Driver/FnAddr.lean):"
@@ -1365,7 +1365,7 @@
   ]
  },
  "tests/difftest/harness.py": {
-  "digest": "2ea3834c26333850799614dec664fe2561cedfeacfd7633feeeb2d7466da0067",
+  "digest": "df121ffa23095344fbdd1c8a8c1e38f3fbbfd195763b8d93b0f195046f7b708d",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Shared helpers of the differential (tests/difftest) and ABI (tests/abi)\nharnesses: finding the compiler under test and the slice checker, running\ncommands with a timeout, seed ranges, and detecting the sanitizer builds\nused to validate generated programs. See docs/TESTING.md.\"\"\"",
@@ -1411,7 +1411,7 @@
   ]
  },
  "tests/difftest/harness_test.py": {
-  "digest": "8374da2037e23c48ec8c1f70a820991eaf7bf305ce7b9ea813a5df95deb68f4c",
+  "digest": "371f325831e43e7a421ae052c691d7e5ed3d23cdb87451a3cb6f1d8e58d2fb18",
   "lean:Driver/CUnit.lean": [
    "cunit_src = open(os.path.join(drv, \"CUnit.lean\")).read()"
   ],
@@ -2252,7 +2252,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "3b310e115b5b76715ce0031d2d376a88095a63304a144b642954b6629e623bd1",
+  "digest": "bb569f6c4444d0cc896b0bb693dfcecc615ab6c0c0532e3b2fb6389883867407",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",

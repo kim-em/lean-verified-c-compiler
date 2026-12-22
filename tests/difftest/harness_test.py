@@ -324,6 +324,9 @@ def run(d):
       r_d["refused"]["class"] == "agree" and r_d["refused"]["cut_deliver_refused"]["status"] == 1
       and difftest.redact({"corpus": "c", **r_d["refused"]})["deliver_refused"] == "driver.fn-addr-nopie"
       and difftest.redact({"corpus": "c", **r_d["refused"]})["statuses"].get("cut_deliver_refused") == 1
+      and difftest.selected_entry(difftest.redact({"corpus": "c", **r_d["refused"]}))["deliver_refused"]
+      == "driver.fn-addr-nopie"
+      and "deliver_refused" not in difftest.selected_entry(difftest.redact({"corpus": "c", **r_d["failed"]}))
       and r_d["refused-left"]["class"] == "cut-deliver-fail" and r_d["refused-left"]["cut_deliver"]["status"] == 1
       and os.path.exists(os.path.join(d, "w-deliver-refused-left", "cut-delivered"))
       and r_d["failed"]["class"] == "cut-deliver-fail")

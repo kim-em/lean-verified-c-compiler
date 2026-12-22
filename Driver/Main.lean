@@ -859,6 +859,13 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- output's: which file that is cannot be told.
     if userMap.any (·.contains '%') then
       die "lean-cc: a checked link writes the linker's map where the user's -Map names it after the checks; a map name with '%' is not supported with it"
+  -- A link outside the check's scope writes its output in place, and
+  -- its refusals after the link (the common-symbol gate, a unit the scan
+  -- missed, the non-PIE guard) remove it: with `--force-exe-suffix` ld
+  -- also writes a copy, `OUT.exe`, which would outlive the refusal.
+  if exe && unchecked.isSome && !o.dryRun &&
+      ld.any (fun a => ["-force-exe-suffix", "--force-exe-suffix"].contains (a.name?.getD "")) then
+    die "lean-cc: '--force-exe-suffix': the linker would also write its output with .exe appended, which a refusal of the link after it ran would leave behind; not supported for a link of lean-cc C units outside the linked-image check's scope"
   -- What compiling C is known to refuse, refused before the startup
   -- object is assembled and before any scratch directory is made
   -- (`cPreflight` runs again in `build`).
@@ -1050,16 +1057,20 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- gets the non-PIE guard (`FnAddr.linkNoPieRefusal`). Its address
           -- sites are those of the units compiled here and of every
           -- recorded unit replayed (the pre-scan's occurrences the link
-          -- included, by its map, or, without a map that can be read, every
-          -- one possibly included). Its definitions are those of the units
+          -- included, by its map, or, where no map that can be read settles
+          -- an occurrence, every one possibly included). Its definitions are those of the units
           -- known to be in the image: the units compiled here, the
           -- replayed units of an object named on the command line (which
           -- the link always includes), and those whose note the output
           -- holds (`outRecs`). So a unit the link may not have taken never
           -- supplies a definition, and a dropped note never hides an
-          -- address. A recorded unit whose replay fails is not scanned
-          -- (docs/TRUST.md, *The linked-image check in the driver*). The
-          -- image's kind is read conservatively
+          -- address. A definition counts only if the image binds the name
+          -- in the executable (`CheckImage.dynBound`: not undefined in its
+          -- dynamic symbol table, nor its `--wrap` name), which a unit's
+          -- source alone does not establish (a partial link that dropped
+          -- its code, `--wrap`). A recorded unit whose replay fails is not
+          -- scanned (docs/TRUST.md, *The linked-image check in the
+          -- driver*). The image's kind is read conservatively
           -- (`CheckImage.mayBeDynamicNonPie`).
           let replayed := (← replayedProgs.get).toList
           let addrs := here.map (·.prog) ++ replayed.map (·.2)
@@ -1067,8 +1078,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             let direct := (rows.filter (·.member.isNone)).map (·.record)
             let defs := here.map (·.prog) ++
               (replayed.filter fun (r, _) => outRecs.contains r || direct.contains r).map (·.2)
-            if CheckImage.mayBeDynamicNonPie (← IO.FS.readBinFile path) then
-              if let some e := FnAddr.linkNoPieRefusal addrs defs then refuse e
+            let img ← IO.FS.readBinFile path
+            if CheckImage.mayBeDynamicNonPie img then
+              if let some e := FnAddr.linkNoPieRefusal addrs defs (CheckImage.dynBound img) then refuse e
           IO.eprintln (uncheckedNote out why)
           return
         -- Every input the link included (its map) keeps its records in the

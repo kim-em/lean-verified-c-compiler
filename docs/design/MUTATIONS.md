@@ -8548,7 +8548,9 @@ function-address scans were tested through the driver's entry points
 (tests/run.sh, tests/driver/frozen-ast.sh, the differential harness),
 but no Lean declaration tested them directly, so `fn_addr_scans` was
 added for their mutations. The scans of `Driver/GnuFold.lean` get their mutations once the
-change in flight there has landed. Registered and run once on the PR.
+change in flight there has landed. Registered and run once on the PR,
+except `drv-fnaddr-inline-only` and `drv-fnaddr-unbound`, added with
+PR #1336 and run there.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -8568,6 +8570,7 @@ change in flight there has landed. Registered and run once on the PR.
 | `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: the address items of a defined global's flattened initialiser are not found (an automatic object's are, by the body walk) | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-inline-only` | Driver/FnAddr | FnAddr.definedFns: an inline definition alone, which emits no symbol, counts as a definition | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-unbound` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a definition the image does not bind in the executable (bound) still counts | tests/lean/DriverTests `fn_addr_scans` | not measured |
 
 ## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
 

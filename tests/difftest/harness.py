@@ -517,7 +517,7 @@ def slice_check(argv, path, timeout=120, exempt=(), model=None):
     The check runs in the code model of the compiles (`model`, by default
     CODE_MODEL_CC), whatever the checker's own default: the verdict
     depends on it (a PIC compile refuses an external function's address,
-    [driver.fn-addr-pic]; `__PIE__` selects source). The flags
+    [driver.fn-addr-pic]; `__PIE__` and `__PIC__` select source). The flags
     follow the path, so a configured checker's own arguments keep their
     places."""
     st, _, err = run(argv + ["-fsyntax-only", path] + (CODE_MODEL_CC if model is None else model),

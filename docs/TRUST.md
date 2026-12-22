@@ -4114,9 +4114,10 @@ executable `lean-cc` produces from C is checked, or the build fails.
 
 A link outside the check's scope gets no comparison of the image with
 the units, so a disagreement only the image check finds would go
-unreported there. Two such are known (the second is one the image
-comparison itself accepts, refused by a separate guard). The first is
-refused at compile time instead (issue #984). It is a definition, not local, of a name GNU ld may assign or
+unreported there. Two cases need refusals of their own: the first only
+the image comparison would find, and the second it accepts, so a
+separate guard of the link refuses it. The first is refused at compile
+time instead (issue #984). It is a definition, not local, of a name GNU ld may assign or
 make itself (`C.ldAssigned`). The default scripts assign `__bss_start`,
 `_edata` and `_end` over any definition. ld makes `_DYNAMIC`,
 `_GLOBAL_OFFSET_TABLE_` and `__GNU_EH_FRAME_HDR` in some links, and there
@@ -4153,14 +4154,21 @@ The link refuses it, for the address of a function no kept lean-cc unit
 of the link defines with external linkage (`FnAddr.linkNoPieRefusal`):
 the checked link, `--check-image`, and the driver's own `-z lazy` link,
 which skips the linked-image comparison, though the common-symbol gate
-still runs. Its address sites are those of the units compiled in the
-invocation and of every recorded unit replayed: the occurrences the link
-included, by its map, or, without a map the driver can read, every one
-it may have included. Its definitions are only those of units known to
-be in the image: the units compiled in the invocation, an object named
-on the command line, and a unit whose note the output holds. So the
-guard is conservative: without a readable map (or with a note a linker
-script dropped) it may refuse a link that would otherwise pass. A `-static` link has no
+still runs. In a checked link the comparison establishes that the
+reference reaches the lean-cc body. In the `-z lazy` link, the address
+sites are those of the units compiled in the invocation and of every
+recorded unit replayed: the occurrences the link included, by its map,
+or, where no map the driver can read settles an occurrence, every one it
+may have included. Its definitions are only those of units known to be
+in the image: the units compiled in the invocation, an object named on
+the command line, and a unit whose note the output holds. A definition
+counts only if the image binds the name in the executable: its dynamic
+symbol table does not hold the name, or the name `--wrap` sends the
+reference to, undefined (a source or a note alone does not show this: a
+partial link can keep a unit's note and drop its code). So the guard is
+conservative: where no readable map settles an occurrence (or a linker
+script dropped a note), or the image's dynamic symbol table cannot be
+read, it may refuse a link that would otherwise pass. A `-static` link has no
 shared library. Not covered: a lean-cc object, compiled `-fPIE` or
 `-fno-pie`, that another driver links `-no-pie`, with no `--check-image`
 of the result; and, in the driver's `-z lazy` link, a recorded unit

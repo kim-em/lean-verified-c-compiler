@@ -159,13 +159,17 @@ take such addresses, and four cases arise:
   driver's own `-z lazy` link, which skips the linked-image comparison
   (the common-symbol gate still runs), over the units compiled there and
   the recorded units it replays, a definition counting only from a unit
-  known to be in the image (a `-static` link has no shared library). The refusal is the link's,
+  known to be in the image, and only where the image binds the name in
+  the executable (its dynamic symbol table does not hold the name, or
+  its `--wrap` name, undefined; `CheckImage.dynBound`) (a `-static` link
+  has no shared library). The refusal is the link's,
   under `-fno-pie` and `-fPIE` alike: for the same elaborated unit a
   `-fno-pie` compile emits the code a `-fPIE` one does (section 1) and cannot know what its link
   defines, so neither compile refuses it (a PIC compile's refusal,
   section 10, is another). The address
-  of a function a kept lean-cc unit of the link defines is unaffected:
-  `ld` resolves both references to its body, with no PLT entry and no
+  of a function a kept lean-cc unit of the link defines is unaffected
+  where the reference binds to that definition (a checked link's
+  comparison shows it; `--wrap` can redirect it): `ld` resolves both references to its body, with no PLT entry and no
   dynamic relocation, and, in the loader's ordinary lookup (not a
   library's locally bound reference, section 10), the executable's
   definition is canonical;
@@ -1724,8 +1728,9 @@ PLT-specific exception.
   of a function a unit of the executable defines, the link is checked;
   of a shared library's function, the PIE link or its image check
   refuses it (section 2), until the GOT model (#859). The refusal's
-  remedy says so, and in a non-PIE link the address of a function no
-  lean-cc unit of the link defines meets the non-PIE link's refusal
+  remedy says so, and in a dynamically linked non-PIE link the address
+  of a function no lean-cc unit of the link defines meets the non-PIE
+  link's refusal
   (section 2). The refusal and
   its tests landed with function pointers in the intake (fn-ptr F3a;
   `Driver.FnAddr`, `[driver.fn-addr-pic]`; tests/run.sh, *shared*): `=
