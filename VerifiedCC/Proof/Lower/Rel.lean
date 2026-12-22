@@ -338,6 +338,23 @@ theorem ActRAt.frameDst {fl : Bool} {ps : List Program} [Profiles ps] {us : List
     ∀ p, a.resDest = some p → ∀ d ∈ dst, d.2.idx ≠ resTemp.idx :=
   fun _ hp => (hf (hA.memBody hp)).2
 
+/-- **The `Lc` states of a lowered `return x;` past its `copy`**
+(`LowSAt.retMem`; `MSAt.retMem`), of the activation `a'` on the stack
+`stk'`, whose result object is at `p` (`resTemp`), of `n` bytes; the
+scopes to free are `sc`, and `bs'` are the bytes C stores, into the
+memory `mS`. `copied`: before the exposure of the stored fragments (the
+memories equal); `exposed`: after it, the memory C's `ExposeFrags` gives
+of `mS` (`mX`); `ret`: the return of the address. -/
+inductive RetWin (p : C.Ptr) (n : Nat) (sc : List C.BlockId) (bs' : List C.AByte) (mS : C.Mem) (a' : Lc.Act)
+    (stk' : List Lc.Frame) : Nat → Lc.State → Prop
+  | copied {i S K L B mL} :
+      cfg S K = (.instr (.exposeFrags (.temp resTemp) n) :: .ret (some ⟨.ptr, .temp resTemp⟩) :: L, B) →
+      B.scopes = sc → MemEq mS mL → meas S K ≤ i → RetWin p n sc bs' mS a' stk' i (.stmt S K a' stk' mL)
+  | exposed {i S K L B mX mL} : cfg S K = (.ret (some ⟨.ptr, .temp resTemp⟩) :: L, B) → B.scopes = sc →
+      mS.ExposeFrags bs' mX → MemEq mX mL → meas S K ≤ i → RetWin p n sc bs' mS a' stk' i (.stmt S K a' stk' mL)
+  | ret {i K mX mL} : K.scopes = sc → mS.ExposeFrags bs' mX → MemEq mX mL →
+      RetWin p n sc bs' mS a' stk' i (.ret (.ptr p) K a' stk' mL)
+
 section
 variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)
 
@@ -350,9 +367,11 @@ inductive MSAt (fl : Bool) : Nat → Lc.State → C.State → Prop
   | expr {i e c k a stk m S K a' stk' m' P X} : ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body → EM.cur X e c k a m m' (cfg S K).1 (cfg S K).2 a' →
       meas S K ≤ i →
-      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' → MSAt fl i (.stmt S K a' stk' m') (.expr e c k a stk m)
+      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' → (c = .ret → a.resDest = none) →
+      MSAt fl i (.stmt S K a' stk' m') (.expr e c k a stk m)
   | ret {i v k a stk m K a' stk' m' P} : ActRAt fl ps us P a a' → k.scopes = K.scopes → RetVal a'.fn.sig.ret v →
-      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' → MemEq m m' → MSAt fl i (.ret v K a' stk' m') (.ret v k a stk m)
+      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' → MemEq m m' → (a.resDest = none ∨ v = .void) →
+      MSAt fl i (.ret v K a' stk' m') (.ret v k a stk m)
   | wait {i stk m stk' m'} : StkRAt EM ps us fl stk stk' → (∀ rt, DstChain rt stk') → MemEq m m' →
       MSAt fl i (.wait stk' m') (.wait stk m)
   /-- **The entry of a definition whose result is returned in memory**
@@ -374,6 +393,17 @@ inductive MSAt (fl : Bool) : Nat → Lc.State → C.State → Prop
         ρ' = a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p) ∧ m'' = m') →
       meas S K ≤ i → StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
       MSAt fl i (.stmt S K a' stk' m') (.stmt s k a stk m)
+  /-- **The return of a result in memory** (`LowSAt.retMem`): C has
+read `x`'s bytes `bs` and is at the return (`C.Step.retOutMem`), whose
+store of `bs'` (a padding store of them, `PadStore`) into the result
+object at `p` gives `mS`; `Lc` is past its `copy` into the object
+(`RetWin`). -/
+  | retMem {i t bs k a stk m a' stk' P p n al bs' b off mS} : a.resDest = some p → ActRAt fl ps us P a a' →
+      C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n →
+      C.objAlign (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some al →
+      C.PadStore (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty bs bs' →
+      m.StoreAgg n al p bs' b off mS → StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
+      RetWin p n k.scopes bs' mS a' stk' i t → MSAt fl i t (.ret (.agg bs) k a stk m)
   | halted {i} : MSAt fl i .halted .halted
   | trapped {i} : MSAt fl i .trapped .trapped
 
@@ -405,9 +435,9 @@ end
 
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {vo : Bool}
 
-abbrev MS.stmt := @MSAt.stmt EM ps us false
-abbrev MS.expr := @MSAt.expr EM ps us false
-abbrev MS.ret := @MSAt.ret EM ps us false
+abbrev MS.stmt := @MSAt.stmt EM ps _ us false
+abbrev MS.expr := @MSAt.expr EM ps _ us false
+abbrev MS.ret := @MSAt.ret EM ps _ us false
 
 /-- A state that has gone wrong is related to every target state. -/
 theorem RelAt.bad {fl : Bool} {i t} {s : C.State × List C.Event} (ht : t.2 = s.2) (h : SilentBad (C.openLTS (srcL ps) E) s) :
@@ -442,6 +472,11 @@ theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s 
     · exact .inr ⟨i, _, ⟨rfl, .inl (silentBad_envWrong _)⟩, .inl hp⟩
     · exact .inr ⟨i', _, ⟨rfl, .inr ⟨s₂, .refl _, hms', hinv', hres' hres⟩⟩, .inl hp⟩
 
+/-- No matching state of `Lc` is undefined or a contract violation. -/
+theorem msAt_bad {fl : Bool} {i : Nat} {t : Lc.State} {s : C.State} (h : MSAt EM ps us fl i t s) :
+    t ≠ .wrong ∧ t ≠ .envWrong := by
+  cases h <;> (try (rename_i hw; cases hw)) <;> exact ⟨nofun, nofun⟩
+
 /-- **Undefined behaviour of the target** is matched: no state of `Lc`
 that matches is undefined, so C has gone wrong. -/
 theorem RelAt.ub {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
@@ -449,7 +484,7 @@ theorem RelAt.ub {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.Sta
   obtain ⟨_, hb | ⟨s₁, _, hms, _⟩⟩ := h
   · exact hb
   · obtain ⟨t, log⟩ := t
-    cases t <;> first | (dsimp only at hms; cases hms; done) | cases hu
+    cases t <;> first | exact absurd rfl (msAt_bad hms).1 | exact absurd rfl (msAt_bad hms).2 | cases hu
 
 /-- The same for the environment's contract violations. -/
 theorem RelAt.envBad {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
@@ -457,7 +492,7 @@ theorem RelAt.envBad {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C
   obtain ⟨_, hb | ⟨s₁, _, hms, _⟩⟩ := h
   · exact hb
   · obtain ⟨t, log⟩ := t
-    cases t <;> first | (dsimp only at hms; cases hms; done) | cases hu
+    cases t <;> first | exact absurd rfl (msAt_bad hms).1 | exact absurd rfl (msAt_bad hms).2 | cases hu
 
 /-- **A trap of the target** is matched by C's. -/
 theorem RelAt.trap {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
@@ -468,7 +503,7 @@ theorem RelAt.trap {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.S
   · obtain ⟨t, log⟩ := t
     refine .inr ⟨(s₁, s.2), hs, ?_⟩
     cases t with
-    | trapped => cases hms; trivial
+    | trapped => cases hms with | trapped => trivial | retMem _ _ _ _ _ _ _ _ hw => cases hw
     | _ => cases ht
 
 /-- **Termination of the target** is matched: by the environment with no
@@ -488,7 +523,8 @@ theorem RelAt.final {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.
         cases stk' with
         | nil => cases hstk; trivial
         | cons => cases hf
-    | halted => cases hms; trivial
+      | retMem _ _ _ _ _ _ _ _ hw => cases hw
+    | halted => cases hms with | halted => trivial | retMem _ _ _ _ _ _ _ _ hw => cases hw
     | _ => first | cases hf | cases hms
 
 end VerifiedCC.Proof.Lower

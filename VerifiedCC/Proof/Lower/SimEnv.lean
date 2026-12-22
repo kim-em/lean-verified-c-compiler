@@ -854,6 +854,14 @@ theorem pending_hole {vo : Bool} {L : C.Linked} {m : C.Mem} {f args hist rt e c 
   obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
   exact hole_plug e (by omega)
 
+/-- A suspended full expression returning its value has no result
+object: `GoodCAt .ret` (a return of a result in memory has no call). -/
+theorem pending_retNone {vo : Bool} {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
+    (h : Progress.MemOKAt fl vo L m [] (.pending f args hist rt e c k a :: stk)) : c = .ret → a.resDest = none := by
+  obtain ⟨-, -, hf⟩ := h
+  obtain ⟨-, P, B, -, -, -, -, hc, -⟩ := hf _ (List.mem_cons_self ..)
+  rintro rfl; exact hc
+
 /-- **The innermost external call returns.** C reads the result at the
 call's C type as `Lc` reads it at the lowered one, and fills the
 suspended expression's hole; the expression match resumes
@@ -887,7 +895,7 @@ theorem extRet_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
     refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v (hA.frameDst hlr.1)) hX hXv
       (hres X e c k a dst _ _ a' rt₀ fp e' v _ _ hsusp hpl (map_abiOf_ty rt₀ rt.ty ▸ retVal_ofAbiRet hv)
         (map_abiOf_ty rt₀ rt.ty ▸ (hdc none).1) (by exact memEq_withExt m₂.popView m.extDefs))
-      (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v), ?_⟩)⟩
+      (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v) (pending_retNone (wait_memOK hinv)), ?_⟩)⟩
     exact InvAt.step hU hV hst hinv (fun m₃ h₃ => by
         cases h₃; have h₄ := objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv)); exact h₄)
 

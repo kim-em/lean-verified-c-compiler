@@ -98,7 +98,7 @@ theorem null_run {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl
   | stop _ _ =>
     obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
     cases h
-    exact reach_step .nullStop (.ret (i := 0) hA rfl (retVal_void _) hstk hd hm)
+    exact reach_step .nullStop (.ret (i := 0) hA rfl (retVal_void _) hstk hd hm (.inr rfl))
   | @seq _ rest k' n₀ sts n₁ L' _ hsl hk' =>
     cases hsl with
     | nil =>

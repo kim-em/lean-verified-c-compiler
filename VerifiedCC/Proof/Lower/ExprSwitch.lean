@@ -36,7 +36,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- **`switch`, its controlling expression's code done**: the lowered
 `switch` jumps as C's does, or C goes wrong. -/
 theorem done_switch {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e body k a stk m l t' P X n r n'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e (.switchCond body) k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.switchCond body)) (hinv : InvAt fl vo ps (.expr e (.switchCond body) k a stk m))
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X (.switchCond body) k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimStmtBlock
 import VerifiedCC.Proof.Lower.SimStmtGoto
+import VerifiedCC.Proof.Lower.SimRetMem
 
 /-!
 # The statement step lemmas

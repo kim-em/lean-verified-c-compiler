@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.SimEnv
+import VerifiedCC.Proof.Lower.RetMemFacts
 
 /-!
 # Step lemmas: returns
@@ -129,6 +129,14 @@ theorem internal_hole {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
   obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
   exact hole_plug e (by omega)
 
+/-- A suspended full expression returning its value has no result
+object (`GoodCAt .ret`). -/
+theorem internal_retNone {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
+    (h : Progress.MemOKAt fl vo L m cur (.internal e c k a :: stk)) : c = .ret → a.resDest = none := by
+  obtain ⟨-, -, hf⟩ := h
+  obtain ⟨-, P, B, -, -, -, -, hc, -⟩ := hf _ (List.mem_cons_self ..)
+  rintro rfl; exact hc
+
 /-! ### The steps -/
 
 /-- **Returning into a caller of the units.** -/
@@ -138,6 +146,7 @@ theorem retInternal_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol
     (hinv : InvAt fl vo ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' (.internal dst K' a'' :: stk') m')) :
     MatchedAt EM ps us fl vo E log (.ret v k a stk m) none (.stmt .skip K' (a''.setDst dst v) stk' (m'.freeAll K.scopes)) := by
   cases hms with
+  | retMem _ _ _ _ _ _ _ _ hw => cases hw
   | ret hA hk hrv hs hdc hm =>
     obtain ⟨e, c, k', a₀, stk₀, rfl, ⟨P, X, hA', hX, hXv, hsusp⟩, hs₀⟩ := hs.internal
     by_cases hp : C.Passable m v
@@ -148,7 +157,7 @@ theorem retInternal_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v (hA'.frameDst hlr.2.1)) hX hXv
         (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv) hfm)
-        (Nat.le_refl _) hs₀ (hdc.2.setDst dst v), ?_⟩)⟩
+        (Nat.le_refl _) hs₀ (hdc.2.setDst dst v) (internal_retNone hinv.1.1), ?_⟩)⟩
       exact InvAt.step hU hV hst hinv (fun m₃ h₃ => by
           cases h₃; exact objPos_freeAll _ (ret_objPos hinv))
     · exact ⟨_, .retIndetUB hp, .inl rfl⟩
@@ -158,31 +167,25 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m)) (hv : v.Indet) :
     MatchedAt EM ps us fl vo E log (.ret v k a stk m) none .wrong := by
   cases hms with
+  | retMem _ _ _ _ _ _ _ _ hw => cases hw
   | ret _ _ _ hs _ _ =>
     obtain ⟨e, c, k', a₀, stk₀, rfl, -, -⟩ := hs.internal
     refine ⟨_, .retIndetUB ?_, .inl rfl⟩
     cases v <;> simp_all [C.Passable, C.Val.Indet]
 
-/-- A returning activation of the units has no result object: the units
-return no result in memory (`UnitsAt.noSret`; `Lower.func` lowers such
-definitions by `funcMem`, intake refuses them, PR C1b-ii-b 2c-ii-b proves
-the Lower simulation of their returns and PR 4 admits them), and the activation runs one of their
-definitions (`ActsOK`). -/
-theorem InvAt.retNoMem {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) {v k a stk m}
-    (hinv : InvAt fl vo ps (.ret v k a stk m)) :
+/-- A returning activation with no result object returns a value the
+environment receives in registers (`SInvAt`'s first disjunct). -/
+theorem InvAt.retNone {vo : Bool} {v k a stk m} (hinv : InvAt fl vo ps (.ret v k a stk m)) (hd : a.resDest = none) :
     C.noAbiTy (srcL ps).target a.fn.type.ret.ty = false ∧ (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧
       a.resDest = none := by
-  rcases hinv.sinv.2 with h | ⟨-, hrm, -⟩
+  rcases hinv.sinv.2 with h | ⟨hs, -⟩
   · exact h
-  · exfalso
-    obtain ⟨sym, hdef⟩ := hinv.acts.1
-    obtain ⟨P, hP⟩ := Progress.funDefIn_unit hdef
-    obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
-    have := hU.noSret P (List.mem_of_getElem? hP) _ hd _ hbd
-    rw [hU.target, CStep.comps_of_unit hP] at hrm
-    rw [hrm] at this; cases this
+  · rw [hd] at hs; cases hs
 
-/-- **Returning to the environment.** -/
+/-- **Returning to the environment.** With a result object, the
+activation reached its closing `}` (`MSAt.ret`): C returns any INTEGER
+bits (`retOutMemMissing`), as `Lc` returns at the pointer result type
+(`ToAbiRet.missing`). -/
 theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ sn}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
@@ -191,39 +194,70 @@ theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
     MatchedAt EM ps us fl vo E log (.ret v k a stk m) (some (.retOut r sn))
       (.wait (Lc.recordEv stk' (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) := by
   cases hms with
-  | ret hA hk hrv hs hdc hm =>
-    have hrt := hR _ _ _ _ _ hA.prog (hA.scalar_of_none (hinv.retNoMem hU).2.2) hA.fn
-    have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
-      rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
-    have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
-      rw [hk, ← freeAll_ext]; exact hx.ext _
-    have hst : C.Step (srcL ps) E log (.ret v k a stk m) (some (.retOut r sn))
-        (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) (m₃.withExt m.extDefs).recordRet) :=
-      C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) (hinv.retNoMem hU).2.2 hr' hx' (hsn.ext _)
-    refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _)
-      (memEq_withExt m₃.recordRet m.extDefs), ?_⟩)⟩
-    exact InvAt.step hU hV hst hinv (fun m₄ h₄ => by
-      cases h₄
-      exact (objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv))) : ObjPos (m₃.withExt m.extDefs)))
+  | retMem _ _ _ _ _ _ _ _ hw => cases hw
+  | ret hA hk hrv hs hdc hm hrn =>
+    cases hd : a.resDest with
+    | none =>
+      have hrt := hR _ _ _ _ _ hA.prog (hA.scalar_of_none hd) hA.fn
+      have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
+        rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
+      have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
+        rw [hk, ← freeAll_ext]; exact hx.ext _
+      have hst : C.Step (srcL ps) E log (.ret v k a stk m) (some (.retOut r sn))
+          (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) (m₃.withExt m.extDefs).recordRet) :=
+        C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hd hr' hx' (hsn.ext _)
+      refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _)
+        (memEq_withExt m₃.recordRet m.extDefs), ?_⟩)⟩
+      exact InvAt.step hU hV hst hinv (fun m₄ h₄ => by
+        cases h₄
+        exact (objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv))) : ObjPos (m₃.withExt m.extDefs)))
+    | some p =>
+      obtain rfl : v = .void := hrn.resolve_left (by rw [hd]; nofun)
+      rw [hA.sigRet_mem hd] at hr
+      obtain ⟨w, rfl, rfl⟩ : ∃ w : BitVec 64, r = some (.mk 64 w) ∧ m₁ = m' := by
+        cases hr with
+        | val h => cases h
+        | missing _ => exact ⟨_, rfl, rfl⟩
+      have hx' : (m.freeAll k.scopes).ExposeClosure [] (m₃.withExt m.extDefs) := by
+        have h := (exposeClosure_void.1 hx).ext (d := m.extDefs)
+        rw [freeAll_ext, ← hm.eq_withExt, ← hk] at h; exact h
+      have hst : C.Step (srcL ps) E log (.ret .void k a stk m) (some (.retOut (some (.mk 64 w)) sn))
+          (.wait (C.recordEv stk (.retOut (some (.mk 64 w)) (C.Snapshot.restrict sn m₃.sharedMask)))
+            (m₃.withExt m.extDefs).recordRet) :=
+        C.Step.retOutMemMissing (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hd hx' (hsn.ext _)
+      refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _)
+        (memEq_withExt m₃.recordRet m.extDefs), ?_⟩)⟩
+      exact InvAt.step hU hV hst hinv (fun m₄ h₄ => by
+        cases h₄
+        exact (objPos_exposeClosure hx' (objPos_freeAll _ (ret_objPos hinv)) : ObjPos (m₃.withExt m.extDefs)))
 
 /-- A value `Lc` cannot pass to the environment (no `Cfg.ToAbiRet`): C
-cannot either, and goes wrong. -/
-theorem retOutUB_step {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
+cannot either, and goes wrong. With a result object there is no such
+value: the activation reached its closing `}` (`MSAt.ret`), and `Lc`
+returns any bits at the pointer result type (`ToAbiRet.missing`). -/
+theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hno : ¬ ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) :
     MatchedAt EM ps us fl vo E log (.ret v k a stk m) none .wrong := by
   cases hms with
-  | ret hA hk hrv hs hdc hm =>
-    have hrt := hR _ _ _ _ _ hA.prog (hA.scalar_of_none (hinv.retNoMem hU).2.2) hA.fn
-    obtain ⟨hna, hnc, hnd⟩ := hinv.retNoMem hU
-    refine ⟨_, .retOutUB (hs.notInternal hn) hnd (.inl hna) (fun t ht c hc => by
-      simp at ht; subst ht; exact absurd hc (hnc c)) ?_, .inl rfl⟩
-    rintro ⟨m₁, r, h⟩
-    rw [retTyR_nonAtomic hrt] at h
-    have := (toAbiRetAt_c hrt h).ext m'.extDefs
-    rw [hm] at this
-    exact hno ⟨_, r, this⟩
+  | retMem _ _ _ _ _ _ _ _ hw => cases hw
+  | ret hA hk hrv hs hdc hm hrn =>
+    cases hd : a.resDest with
+    | none =>
+      have hrt := hR _ _ _ _ _ hA.prog (hA.scalar_of_none hd) hA.fn
+      obtain ⟨hna, hnc, hnd⟩ := hinv.retNone hd
+      refine ⟨_, .retOutUB (hs.notInternal hn) hnd (.inl hna) (fun t ht c hc => by
+        simp at ht; subst ht; exact absurd hc (hnc c)) ?_, .inl rfl⟩
+      rintro ⟨m₁, r, h⟩
+      rw [retTyR_nonAtomic hrt] at h
+      have := (toAbiRetAt_c hrt h).ext m'.extDefs
+      rw [hm] at this
+      exact hno ⟨_, r, this⟩
+    | some p =>
+      obtain rfl : v = .void := hrn.resolve_left (by rw [hd]; nofun)
+      rw [hA.sigRet_mem hd] at hno
+      exact absurd ⟨m', _, .missing (t := .ptr) (a := 0) rfl⟩ hno
 
 /-- **Returns.** Every step of a matching returning `Lc` state is
 matched. -/
@@ -236,6 +270,6 @@ theorem ret_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR
   | retInternal _ => exact retInternal_step hU hV hres hms hinv hlr
   | retIndetUB hv => exact retIndetUB_step hms hv
   | retOut hn hr hx hsn => exact retOut_step hU hV hR hms hinv hn hr hx hsn
-  | retOutUB hn hno => exact retOutUB_step hU hR hms hinv hn hno
+  | retOutUB hn hno => exact retOutUB_step hR hms hinv hn hno
 
 end VerifiedCC.Proof.Lower

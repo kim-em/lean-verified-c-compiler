@@ -227,7 +227,7 @@ example {vo : Bool} {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit d
       { unit := 0, fn, slots := σ, temps := ρ } := by
     rw [hcfg]; exact exprMatch_start hA rfl (ret_tinv (vo := vo) m) (.ret (fun _ h => nomatch h) hl (.stop rfl rfl))
   have hE : ExprAtAt true [dblUnit] us (meas S K) S K { unit := 0, fn, slots := σ, temps := ρ } [] m dblAct [] m
-      dblUnit dblX := ⟨hA, rfl, rfl, Nat.le_refl _, .nil, trivial, C.Mem.MemEq.refl m, hr⟩
+      dblUnit dblX .ret := ⟨hA, rfl, rfl, Nat.le_refl _, .nil, trivial, C.Mem.MemEq.refl m, hr, fun _ => rfl⟩
   exact .inl (.inr ⟨meas S K, (.expr (.src oneD) .ret .stop dblAct [] m, log), .inr ⟨.refl _, hi⟩, .inl (hE.ms hf)⟩)
 
 /-- Without the flag no function of `dblUnit` lowers, so `MS` relates no

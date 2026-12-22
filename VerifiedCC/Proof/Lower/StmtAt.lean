@@ -80,8 +80,8 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
   cases hms with
   | stmt hA hX hV hs hi hstk hd => exact stmtAt_reach hS hU (.stmt hA hX hV hs hi hstk hd) hinv hlr h
   | entry hp hA hX hV hst hb hS' hex huq hi hstk hd => exact (entry_reach hp hA hX hV hst hb hS' hex huq hi hstk hd h).2
-  | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd =>
-    have hms := MSAt.expr (EM := exprMatchAt fl us) (ps := ps) (us := us) hA hX hV hc hi hstk hd
+  | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd hrn =>
+    have hms := MSAt.expr (EM := exprMatchAt fl us) (ps := ps) (us := us) hA hX hV hc hi hstk hd hrn
     rcases notCall_or (S := S) with hn | ⟨dst, f, sig, args, rfl⟩
     · rcases exprMatch_step_all hS hms hinv hn hlr h with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
       · exact hr
@@ -97,8 +97,11 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
         exact Reach.prepend hs₂ (stmtAt_reach hS hU hms₂ (InvAt.star hU hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
-  | ret hA hk hrv hstk hd hm =>
-    exact Matched.reach (ret_step (i := i) hU hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm) hinv hlr h)
+  | ret hA hk hrv hstk hd hm hrn =>
+    exact Matched.reach (ret_step (i := i) hU hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm hrn)
+      hinv hlr h)
+  | retMem hp hA hn hal hps hst hstk hd hw =>
+    exact retMemWin_reach hU hS.novol hinv hp hA hn hal hps hst hstk hd hw h
   | wait hstk hd hm =>
     exact Matched.reach (wait_step (i := i) hU hS.novol hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
       hinv hlr h)
@@ -116,7 +119,7 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
   envBad := fun h hu => RelAt.envBad h hu
   trap := fun h ht => RelAt.trap h ht
   progress := fun h hf => by
-    rcases rel_progress hS.rets (fun hA hX hc => (exprFactsAt fl).codeOK hS hA hX hc) hS.units h hf with h | h | h
+    rcases rel_progress hS.rets (fun hA hX hc => (exprFactsAt fl).codeOK hS hA hX hc) h hf with h | h | h
     · exact .inl h
     · exact .inr (.inl h)
     · exact .inr (.inr (.inr h))

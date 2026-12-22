@@ -39,7 +39,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 
 /-- C catches up on an operand whose lowered code has run. -/
 theorem done_cuD {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X n r n'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n') : CU (srcL ps) a (a'.ctx us) a'.temps e m r := by
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
@@ -48,7 +48,7 @@ theorem done_cuD {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a
 /-- **An expression statement**: after a successful catch-up it hands
 off to the continuation; or C goes wrong. -/
 theorem done_discard {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n r n' l t'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e .discard k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X .discard) (hinv : InvAt fl vo ps (.expr e .discard k a stk m))
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n') (hk : LowKAt fl X k (cfg S K).1 (cfg S K).2) :
     StepOutAt fl ps us E i e .discard k a stk m log S K a' stk' m' l t' := by
   rcases full_discard (E := E) (stk := stk) (log := log) (done_cuD hS hx hinv hmr) with h | h
@@ -111,7 +111,7 @@ end
 
 /-- **A condition whose operand's code has run.** -/
 theorem done_cond {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X n r n' l t'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hns : NoStutter S K) (hcond : IsCond c) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some r) n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -143,7 +143,7 @@ theorem done_cond {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e c k 
         refine .inl (.inr ⟨meas .skip K, _, .inr ⟨.refl _, by simp only [meas, stSize] at hm₀ ⊢; omega⟩, .inl ?_⟩)
         refine .expr (hx.stepAct hst₀) hx.ctx hx.vars (.inl ⟨.inr (.inr ⟨v, fp, ⟨.ptr, p⟩, n', _, _, _, rfl,
           ⟨if b₀ then 1 else 0, b₀, eval_temp_set, by cases b₀ <;> rfl, htr⟩, .ptr, hcond, ?_⟩), hx.mem⟩)
-          (Nat.le_refl _) hx.stk hx.dst
+          (Nat.le_refl _) hx.stk hx.dst hx.retRes
         have hc₁ : (cfg .skip K).1 = rest := by simpa [cfg, flatS] using hK
         rw [hc₁]
         rw [htl] at hf; exact hf
