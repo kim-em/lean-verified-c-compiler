@@ -388,7 +388,7 @@ namespace E2E
 
 open VerifiedCC.C (Mem Event VolStep WriteClash NoConflict)
 open VerifiedCC.C.SemTestsVolatile (mem blk zeros seven undefs vI2 vintTy lv rv resolve4 aligned0)
-open VerifiedCC.Proof.Lower (VolUBAt vload_volStep vstore_volStep vstore_sim)
+open VerifiedCC.Proof.Lower (VolUBAt vload_volStep vstore_volStep vload_sim vstore_sim)
 
 abbrev L : C.Linked := C.SemTestsVolatile.L
 
@@ -532,6 +532,84 @@ theorem e2e_load_not8 {ρ' : Cfg.Temps} {m' : Mem} :
     ¬ VolInstrStep G ρ vl (mem 8 seven vI2) (.vol false 20 (.mk 32 (BitVec.ofInt 32 8))) ρ' m' := fun h => by
   have := (e2e_load h).1
   simp at this
+
+/-- The written object: a placement at 16, a memory invariant. -/
+theorem consistent7 : (mem 8 seven vI2).Consistent (fun _ => 16) := by
+  refine ⟨fun b blk' hb => ?_, fun b b' _ _ hne hb hb' _ _ => ?_, fun c hc => by simp [mem] at hc⟩
+  · by_cases h : b = 0
+    · subst h; simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simp [blk, Mem.addrBound, C.Block.Fits]
+    · simp [mem, h] at hb
+  · by_cases h : b = 0
+    · subst h
+      by_cases h' : b' = 0
+      · exact absurd h'.symm hne
+      · simp [mem, h'] at hb'
+    · simp [mem, h] at hb
+
+theorem minv7 : C.MInv (mem 8 seven vI2) where
+  bounded b hb := by
+    have : b ≠ 0 := by rintro rfl; simp [mem] at hb
+    simp [mem, this]
+  died b blk' hb _ := by
+    by_cases h : b = 0
+    · subst h; simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
+    · simp [mem, h] at hb
+  consistent := ⟨_, consistent7⟩
+
+theorem objPos7 : Proof.CStep.ObjPos (mem 8 seven vI2) := fun b blk' hb _ _ => by
+  by_cases h : b = 0
+  · subst h; simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; decide
+  · simp [mem, h] at hb
+
+/-- An unsettled write of `*p`'s bytes, pending in its designator's
+evaluation (as in `*(p = q, p) = 1, *p` with no sequence point between
+the store and the read). -/
+def wTouch (w : Bool) : C.Touch :=
+  ⟨w, 0, 4, 4, false, false, false, C.touchKind (.int 4 true) (lv vintTy)⟩
+
+/-- `*p` resolves at offset 4 of block 0, whatever the object holds. -/
+theorem loadV_at {c : Nat → C.AByte} {b off : Nat} {m₁ : Mem} {v : C.Val}
+    (h : (mem 8 c vI2).LoadV (.int 4 true) 4 (.blk 0 4) b off m₁ v) : b = 0 ∧ off = 4 := by
+  obtain ⟨_, _, hl⟩ := h.toLoad
+  cases hl with
+  | mk hres _ _ => cases hres; exact ⟨rfl, rfl⟩
+
+/-- C's `*p` with an unsettled write of its bytes in its designator's
+footprint has no step: the read clashes with the write. -/
+theorem clash_noStep : ¬ ∃ ev r' m', VolStep L (.op (.conv .lvalue (lv vintTy) false false [])
+    C.SemTestsVolatile.intTy [.loc (.blk 0 4) [wTouch true]]) (mem 8 seven vI2) ev r' m' := by
+  rintro ⟨ev, r', m', hc⟩
+  cases hc with
+  | load _ hacc hl hwc =>
+    cases hacc
+    obtain ⟨rfl, rfl⟩ := loadV_at hl
+    exact hwc ⟨wTouch true, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+
+/-- **`vload_sim`'s undefined branch, end to end**: the lowered `*p`
+steps (`e2e_load_steps`), but C's read, with an unsettled write of the
+same bytes in its designator's footprint, clashes with it (C17 6.5p2),
+so C has no step and the access is undefined (`VolUBAt`). -/
+theorem e2e_load_clash_ub : VolUBAt L (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
+    [.loc (.blk 0 4) [wTouch true]]) (mem 8 seven vI2) := by
+  obtain ⟨m', h⟩ := e2e_load_steps
+  rcases vload_sim (L := L) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
+      (ty := C.SemTestsVolatile.intTy) (fp := [wTouch true]) (q := .blk 0 4) minv7 objPos7 rfl rfl rfl rfl rfl h with
+    ⟨_, _, _, -, hc⟩ | hub
+  · exact absurd ⟨_, _, _, hc⟩ clash_noStep
+  · exact hub
+
+/-- Mutant: **only a write clashes**: a pending read of the same bytes
+gives C's `*p` its step, as the lowered one has (`e2e_load_clash_ub`
+needs the write). -/
+theorem e2e_load_read_steps {ev : Event} {ρ' : Cfg.Temps} {m' : Mem} (h : VolInstrStep G ρ vl (mem 8 seven vI2) ev ρ' m') :
+    ∃ r', VolStep L (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
+      [.loc (.blk 0 4) [wTouch false]]) (mem 8 seven vI2) ev r' m' := by
+  obtain ⟨-, -, _, hc⟩ := e2e_load h
+  cases hc with
+  | load hv hacc hl _ hr ha =>
+    exact ⟨_, .load hv hacc hl (fun ⟨x, hx, hw, _⟩ => by
+      simp only [List.mem_singleton] at hx; subst hx; exact absurd hw (by simp [wTouch])) hr ha⟩
 
 theorem undefs_bytes : Mem.getBytes (blk 8 undefs vI2) 4 4 = [.undef, .undef, .undef, .undef] := rfl
 
