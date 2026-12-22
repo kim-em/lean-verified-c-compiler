@@ -154,6 +154,7 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     exact .copyZero h1 h2 (h3.ext d fun _ _ => ZeroDst.ext_iff d) (h4.ext d fun _ _ => ZeroArg.ext_iff d)
   | farith h1 h2 h3 => exact .farith h1 h2 h3
   | fconv h1 h2 => exact .fconv h1 h2
+  | exposeFrags h1 h2 h3 h4 h5 h6 h7 => exact .exposeFrags h1 h2 h3 h4 h5 h6 (h7.ext d)
   | ptrAddDyn h1 h2 h3 h4 => rw [commitAdd_ext]; exact .ptrAddDyn h1 h2 h3 (h4.ext d)
   | ptrDiffDyn h1 h2 h3 h4 h5 h6 h7 => exact .ptrDiffDyn h1 h2 h3 (h4.ext d) h5 h6 h7
   | aload h1 h2 h3 => exact .aload h1 (h2.ext d) h3

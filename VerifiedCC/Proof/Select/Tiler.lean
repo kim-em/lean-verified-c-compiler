@@ -436,7 +436,11 @@ theorem instr_temps {fa : Cfg.FAct} {W : Nat → Bool} {mem : FMem} {i : IR.Inst
     temps = match instrDst i with
       | some ⟨_, x⟩ => fa.temps.set x (temps.get x)
       | none => fa.temps := by
-  cases i <;>
+  cases i
+  case exposeFrags =>
+    simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
+    obtain ⟨rfl, -⟩ := hi; rfl
+  all_goals
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
   all_goals first
@@ -514,6 +518,9 @@ theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
     -- The dynamic pointer operations are not `Legal` (until PR 5).
     all_goals first | (simp [Legal, ScaleLegal] at hs; done) | simp [Cfg.FAct.instr] at hi
+    -- The exposure: no code, no change.
+    obtain ⟨rfl, rfl⟩ := hi
+    exact ⟨a.regs, rfl, h.regs⟩
 
 /-- Every instruction that `FAct.instr` runs (not a call, not a volatile
 access): the flat result is the tile's. -/
@@ -530,7 +537,8 @@ theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h 
 and the atomic operations, refused until docs/design/ATOMICS.md's PR
 A4: their rule emits no code). -/
 theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
-    (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.isAtomic = false) (k : Nat) :
+    (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.isAtomic = false)
+    (hx : ∀ p n, i ≠ .exposeFrags p n) (k : Nat) :
     (tileInstr opt i k).1 ≠ [] := by
   unfold tileInstr
   split
@@ -544,6 +552,7 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
     all_goals first
       | exact absurd rfl (hi _ _ _ _)
+      | exact absurd rfl (hx _ _)
       | (simp [IR.Instr.isDyn] at hd; done)
       | (simp [IR.Instr.isAtomic] at ha; done)
       | cases hv
@@ -551,7 +560,8 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
 /-- The code of an instruction is never empty (but for milestone 9's
 dynamic pointer arithmetic and the atomic operations, as
 `tileInstr_ne_nil`). -/
-theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hd : i.isDyn = false) (ha : i.isAtomic = false) (k : Nat) :
+theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hd : i.isDyn = false) (ha : i.isAtomic = false)
+    (hx : ∀ p n, i ≠ .exposeFrags p n) (k : Nat) :
     (selInstr opt i k).1 ≠ [] := by
   cases i with
   | call dst f sig args =>
@@ -562,7 +572,8 @@ theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hd : i.isDyn = false) 
   | vstore => rw [selInstr_vstore]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | ptrAddDyn | ptrDiffDyn => simp [IR.Instr.isDyn] at hd
   | aload | astore | armw | afence => simp [IR.Instr.isAtomic] at ha
+  | exposeFrags => exact absurd rfl (hx _ _)
   | _ => rw [selInstr_tile opt (fun _ _ _ _ h => by cases h) rfl]
-         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd ha k
+         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd ha hx k
 
 end VerifiedCC.Backend.X64.Select

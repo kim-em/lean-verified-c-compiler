@@ -330,6 +330,7 @@ def ppI : Instr → String
   | .intToPtr x e => s!"t{x.idx}:ptr := intToPtr({ppE e})"
   | .ptrTruth x p => s!"t{x.idx}:i32 := ptrTruth({ppE p})"
   | .copy d s n pad => s!"copy {ppE d} {ppE s} {n}{if pad.isEmpty then "" else s!" pad {pad}"}"
+  | .exposeFrags p n => s!"exposeFrags {ppE p} {n}"
   | .call dst f _ args =>
     let d := match dst with | some ⟨t, x⟩ => s!"t{x.idx}:{tyS t} := " | none => ""
     let c := match f with | .direct g => g.name | .indirect p => ppE p

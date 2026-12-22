@@ -197,6 +197,10 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
     refine ⟨_, ?_, hA.set_self x _⟩
     simp only [FAct.instr, ev p (fun u hu => by simpa [instrUses] using hu), hv,
       Option.bind_eq_bind, Option.bind_some]; rfl
+  | exposeFrags p n =>
+    simp only [FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨e₂, by simp [FAct.instr], hA⟩
   | copy d s n pad =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h

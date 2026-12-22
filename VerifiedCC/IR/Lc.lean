@@ -436,7 +436,7 @@ def _root_.VerifiedCC.IR.Callee.temps : Callee → List (Nat × Sty)
 /-- The slots an instruction names. -/
 def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .set _ e => e.slotRefs
-  | .load _ p _ _ | .ptrToInt _ p | .ptrTruth _ p => p.slotRefs
+  | .load _ p _ _ | .ptrToInt _ p | .ptrTruth _ p | .exposeFrags p _ => p.slotRefs
   | .store p v _ | .init p v _ => p.slotRefs ++ v.slotRefs
   | .ptrAdd _ p k _ _ => p.slotRefs ++ k.slotRefs
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ _ => p.slotRefs ++ q.slotRefs
@@ -464,6 +464,7 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .intToPtr x e => (x.idx, .ptr) :: e.temps
   | .ptrTruth x p => (x.idx, .cint) :: p.temps
   | .copy d s _ _ => d.temps ++ s.temps
+  | .exposeFrags p _ => p.temps
   | .call dst f _ args => (dst.map fun d => (d.2.idx, d.1)).toList ++ f.temps ++ args.flatMap (·.2.temps)
   | .farith (f := f) x _ a b => (x.idx, .flt f) :: a.temps ++ b.temps
   | .fconv (f' := f') x a => (x.idx, .flt f') :: a.temps

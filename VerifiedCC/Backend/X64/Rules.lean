@@ -572,7 +572,7 @@ def instrDst : IR.Instr → Option ATemp
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
   | .aload (t := t) x .. | .armw (t := t) _ x .. => some ⟨t, x⟩
-  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ => none
+  | .store .. | .init .. | .copy .. | .exposeFrags .. | .call .. | .vstore .. | .astore .. | .afence _ => none
 
 /-- The destination the tiler gives an instruction's rule. -/
 def destOf (i : IR.Instr) : Dest :=
@@ -884,6 +884,10 @@ inductive FSig where
   (the dynamic forms) and PR A4 (the atomic operations); their fixed
   rule emits no code and is never reached from a checked unit. -/
   | dyn
+  /-- The exposure of a stored structure result's pointer fragments
+  (`IR.Instr.exposeFrags`): no code, as the flat semantics makes no
+  change for it. -/
+  | expose
   deriving DecidableEq, Repr
 
 /-- A signature of the IR. -/
@@ -972,6 +976,7 @@ instance : HasSig IR.Instr where
     | .vload (t := t) .. => .fixed (.vload t)
     | .vstore (t := t) .. => .fixed (.vstore t)
     | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => .fixed .dyn
+    | .exposeFrags .. => .fixed .expose
 
 instance : HasSig Cfg.Inst where
   sigOf
@@ -1036,7 +1041,7 @@ return's result type, a volatile access's accessed type). -/
 def Sigs.fixed : List FSig :=
   (none :: Sty.all.map some).map .callDirect ++ (none :: Sty.all.map some).map .callInd ++ [.alloc, .free, .jump] ++
     ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap] ++
-    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.dyn]
+    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.dyn, .expose]
 
 /-- Every signature of the IR. -/
 def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed
@@ -1072,12 +1077,12 @@ def FSig.Node : FSig → Type
   | .trap => Unit
   | .vload t => Temp t × Expr .ptr
   | .vstore t => Expr .ptr × Expr t
-  | .dyn => Unit
+  | .dyn | .expose => Unit
 
 /-- What a fixed rule produces: an instruction's code, or a terminator's
 code and `Mx` terminator. -/
 def FSig.Code : FSig → Type
-  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .dyn => List Mx.Instr
+  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .dyn | .expose => List Mx.Instr
   | _ => List Mx.Instr × Mx.Term
 
 /-- A fixed rule of signature `s`. Its lowering numbers scratch registers

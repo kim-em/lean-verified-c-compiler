@@ -771,6 +771,22 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨xv, hx, hr⟩ := ev e he
     exact ⟨_, m, a.temps.set x xv, f, by simp [Cfg.FAct.instr, Cfg.FAct.eval, hx], .set he, hI,
       MemExt.refl _ _, Keeps.refl _, hρ.set x hr⟩
+  | @exposeFrags p _ pp b off blk _ n hp hn hb hal ho hsz _ =>
+    -- The flat machine changes nothing; the source exposes the fragments
+    -- at their target addresses (`MemInv.exposeFrags_exists`).
+    have hwf : ∀ q j, (.frag q j : AByte) ∈ Mem.getBytes blk off n → ∃ t, PtrTgt ta m q t := by
+      intro q j hq
+      obtain ⟨i, hi, he⟩ := List.getElem_of_mem hq
+      have hi' : i < n := by simpa [Mem.getBytes] using hi
+      obtain ⟨a₀, hta, -⟩ := hI.placed b blk hb
+      obtain ⟨w, -, hrel⟩ := hI.contents b blk a₀ (off + i) hb hal ho hta (by omega)
+      have : (Mem.getBytes blk off n)[i] = blk.contents (off + i) := by simp [Mem.getBytes]
+      rw [← this, he] at hrel
+      obtain ⟨-, t, ht, -⟩ := hrel
+      exact ⟨t, ht⟩
+    obtain ⟨m', hE, hI', hg', -⟩ := hI.exposeFrags_exists _ hwf
+    exact ⟨ρ, m', a.temps, f, by simp [Cfg.FAct.instr], .exposeFrags hp hn hb hal ho hsz hE, hI',
+      hg'.memExt ta, Keeps.ofGrow hg', hρ.ext (hg'.memExt ta)⟩
   | @load t x p al ch _ q b off m' v hp hL hnv =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
