@@ -1839,6 +1839,32 @@ def svaComp : Composite :=
     members := #[{ name := some "v", type := .mk (.array vintTy (.fixed 2)) {} none, offset := 0, align := 4 },
       { name := some "s", type := intTy, offset := 8, align := 4 }] }
 
+/-- `struct __va_list_tag { unsigned gp_offset; unsigned fp_offset; void
+*overflow_arg_area; void *reg_save_area; }`, at index 9 (System V's
+`va_list` is `struct __va_list_tag[1]`). -/
+def vaTagComp : Composite :=
+  { tag := some "__va_list_tag", isUnion := false, size := 24, align := 8, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[{ name := some "gp_offset", type := .mk (.int .uint) {} none, offset := 0, align := 4 },
+      { name := some "fp_offset", type := .mk (.int .uint) {} none, offset := 4, align := 4 },
+      { name := some "overflow_arg_area", type := .mk (.pointer (.mk .void {} none)) {} none, offset := 8, align := 8 },
+      { name := some "reg_save_area", type := .mk (.pointer (.mk .void {} none)) {} none, offset := 16, align := 8 }] }
+
+/-- `volatile va_list`: an array of one volatile `struct __va_list_tag`. -/
+def vVaListTy : QualType := .mk (.array (.mk (.composite 9) { volatile := true } none) (.fixed 1)) {} none
+
+/-- `union { volatile va_list v; char b[24]; }`, at index 10. -/
+def uvaComp : Composite :=
+  { tag := none, isUnion := true, size := 24, align := 8, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "v", type := vVaListTy, offset := 0, align := 8 },
+      { name := some "b", type := .mk (.array (.mk (.int .char) {} none) (.fixed 24)) {} none, offset := 0, align := 1 }] }
+
+/-- `struct { volatile va_list v; int s; }`, at index 11. -/
+def svlComp : Composite :=
+  { tag := none, isUnion := false, size := 32, align := 8, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "v", type := vVaListTy, offset := 0, align := 8 },
+      { name := some "s", type := intTy, offset := 24, align := 4 }] }
+
 /-- `struct S;`, incomplete in this unit, at index 7. -/
 def incComp : Composite :=
   { tag := some "S", isUnion := false, size := 0, align := 0, complete := false, hasFlexibleArray := false,
@@ -1858,7 +1884,7 @@ def gU : GlobalVar :=
 
 def unitU : Program where
   target := "x86_64-linux"
-  composites := #[uvComp, svU, nuComp, saComp, ssComp, flexEnU, uawComp, incComp, svaComp]
+  composites := #[uvComp, svU, nuComp, saComp, ssComp, flexEnU, uawComp, incComp, svaComp, vaTagComp, uvaComp, svlComp]
   enums := #[]
   strings := #[]
   globals := #[gU, sInc]
@@ -1876,7 +1902,9 @@ def bodyU : FunctionBody :=
       { name := "va", type := .mk (.array vintTy (.fixed 1)) {} none, align := 4, loc := default },
       { name := "fs", type := .mk (.composite 5) {} none, align := 8, loc := default },
       { name := "uw", type := .mk (.composite 6) {} none, align := 4, loc := default },
-      { name := "sva", type := .mk (.composite 8) {} none, align := 4, loc := default }] }
+      { name := "sva", type := .mk (.composite 8) {} none, align := 4, loc := default },
+      { name := "uva", type := .mk (.composite 10) {} none, align := 8, loc := default },
+      { name := "svl", type := .mk (.composite 11) {} none, align := 8, loc := default }] }
 
 def actU : Act :=
   { unit := 0, fn := default, body := bodyU,
@@ -1885,7 +1913,7 @@ def actU : Act :=
 def XU : Ctx := ⟨LU, actU⟩
 
 /-- The declarations of `bodyU`'s aggregates: `union uv ua[2]`, `struct
-ss ss[2]`, `struct sa sa`, `volatile int va[1]`, `fs`, `uw` and `sva`. -/
+ss ss[2]`, `struct sa sa`, `volatile int va[1]`, `fs`, `uw`, `sva`, `uva` and `svl`. -/
 def uaQT : QualType := .mk (.array uTy (.fixed 2)) {} none
 def ssQT : QualType := .mk (.array (.mk (.composite 4) {} none) (.fixed 2)) {} none
 def saQT : QualType := .mk (.composite 3) {} none
@@ -1893,6 +1921,8 @@ def vaQT : QualType := .mk (.array vintTy (.fixed 1)) {} none
 def fsQT : QualType := .mk (.composite 5) {} none
 def uwQT : QualType := .mk (.composite 6) {} none
 def svaQT : QualType := .mk (.composite 8) {} none
+def uvaQT : QualType := .mk (.composite 10) {} none
+def svlQT : QualType := .mk (.composite 11) {} none
 
 /-- `struct S { int a; volatile int v; }`, `s`'s type in the other unit
 that defines it (its block's declared type, in that unit's table). -/
@@ -2930,6 +2960,31 @@ theorem memcpy_struct_vol_array_member :
         (fun _ => 255) := by
   refine ⟨.inr ⟨(0, 8), by decide, Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)⟩,
     .inr ⟨(0, 8), by decide, Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)⟩, fun h => ?_⟩
+  rcases h with h | h
+  · cases h.1
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
+
+/-- **A `va_list` operand that is a union's volatile `va_list` member,
+named, is judged by the bits** (pins today's behaviour; see #1296,
+docs/C-SEMANTICS.md c17-1296-1): `va_end(uva.v)` for `union { volatile
+va_list v; char b[24]; } uva` hands `RedUB.volVa` the decayed `uva.v`
+(`vaAccessed`), which names an array whose own type is not volatile, and
+`uva.b` covers its bytes, so its `vaListSize` bytes touch nothing,
+though the macros access them through non-volatile lvalues (C17 7.16p3,
+6.7.3p7, N1570's p6). In `struct { volatile va_list v; int s; } svl`
+nothing else covers `svl.v`'s bytes, and they touch it. -/
+def uvaV : Ast.Expr := mem' (varU "uva" uvaQT) 10 0 vVaListTy
+def svlV : Ast.Expr := mem' (varU "svl" svlQT) 11 0 vVaListTy
+
+def vaEndOf (e : Ast.Expr) : RExpr :=
+  .op (.builtin .vaEnd ⟨[e]⟩ "" false) (.mk .void {} none) [.val (.ptr (.blk 0 0)) []]
+
+theorem va_union_vol_va_list_member :
+    vaAccessed (vaEndOf (decayArg uvaV)) = [(.blk 0 0, some (decayArg uvaV))] ∧
+      ¬ VolTouch XU ((some (decayArg uvaV)).bind addrObj) (uB 32 uvaQT) 0 vaListSize (fun _ => 255) ∧
+      VolTouch XU ((some (decayArg svlV)).bind addrObj) (uB 32 svlQT) 0 vaListSize (fun _ => 255) := by
+  refine ⟨rfl, fun h => ?_,
+    .inr ⟨(0, 24), by decide +kernel, Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)⟩⟩
   rcases h with h | h
   · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))

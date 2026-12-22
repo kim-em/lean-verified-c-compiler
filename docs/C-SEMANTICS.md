@@ -7946,7 +7946,8 @@ designates, it is defined here, more defined than C17, in seven cases:
   access is defined. This reaches every user of `VolTouch` given such a
   designation (`addrObj` of the decayed array): a `memcpy` from or to
   `uw.v` (`RedUB.volCopy`, `memcpy_union_vol_array_member`), a `va_list`
-  operand that is a union's volatile `va_list` member (`RedUB.volVa`),
+  operand that is a union's volatile `va_list` member (`RedUB.volVa`,
+  `va_union_vol_va_list_member`),
   and the string a stdio call reads at `(const char *)u.v` for `union {
   volatile char v[2]; char s[2]; } u` (`StrNonVol`,
   `volTouch_array_member_today`). An element designated (`uw.v[0]`) is
