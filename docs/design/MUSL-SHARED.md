@@ -70,11 +70,13 @@ into `LIBCC` `-lgcc -lgcc_eh`. No version script is used.
 objects (`environ`, `stdin`, `optind`, `tzname`, `__stack_chk_guard`
 and others) and the eight allocation functions (`malloc`, `calloc`,
 `realloc`, `free`, `memalign`, `posix_memalign`, `aligned_alloc`,
-`malloc_usable_size`). It is not every exported object: `in6addr_any`,
-`in6addr_loopback`, `_ns_flagdata` and `_dl_debug_addr` are defined
-dynamic objects that the list does not name, so the library's
-references to them are bound inside it. The inventory (MUSL-SH-2)
-reports the exported objects and the listed names separately.
+`malloc_usable_size`). It is not every exported object: seven defined
+dynamic objects are not listed, `in6addr_any`, `in6addr_loopback`,
+`_ns_flagdata`, `_dl_debug_addr` and `__optpos`, and the alias spellings
+`_environ` and `___environ` of the listed `__environ`, so the library's
+references to them are bound inside it. The inventory
+(`scripts/musl_shared_inventory.py`, MUSL-SH-2) reports the exported
+objects and the listed names separately.
 `configure`'s comment (`:610–614`) gives the reason for the list:
 public data must stay interposable for copy relocations, everything
 else is bound at link time, and the list is used rather than
@@ -1121,6 +1123,40 @@ several PRs).
    outputs, the launch mode, the working directory, the search paths
    and the link-map command), with a stock control, so that the checks
    of 5.1 and I11 to I14 can cite it. Depends on MUSL-3's manifest.
+   Its first part, `scripts/musl_shared_inventory.py`, reports the
+   link's objects (the link map's inputs with `--map`, else every `.lo`
+   under `obj/`, `objects_from` saying which), the `libgcc.a` members,
+   the image, the dynamic list against the exports and the loader's
+   outgoing references, and makes the pre-handoff binding check of the
+   PIE ruling (2026-12-22). That ruling's profile has no copy
+   relocations: its executable link check, still to be written, is to
+   refuse an `R_X86_64_COPY`, in a PIE too, since GCC and GNU ld can emit
+   one there (docs/design/CODE-MODELS.md); the current executable check
+   (VerifiedCC/Target/Elf.lean) admits one. The check walks a conservative
+   relocation closure from the loader's objects over the link's `.lo`
+   inputs (a relocation through a local or section symbol followed to its
+   own section, any other followed to every `.lo` definition of the name
+   it names, the runtime paths' included; 293 code symbols in the stock
+   build). The selected `libgcc.a` members are listed, not walked. It
+   fails on any relocation in the closure through a non-local symbol of a
+   listed name that the link's objects do not define only as objects:
+   such a relocation is a candidate slot. When the image makes it a
+   preemptible slot of a function, its binding changes between the
+   loader's symbolic relocation of `libc.so` in stage 2 and its final
+   symbolic relocation in stage 3 (stage 1 does the relative ones) if the
+   stage-3 winner under T-L1's lookup is an earlier image's definition. The stock build has no candidate of that
+   kind. It has data candidates of the listed `__environ` (the loader's
+   own store in `__dls3`, and `getenv`'s read), whose binding can change
+   only when an image other than `libc.so` has an eligible definition of
+   `__environ` under T-L1 (which excludes a canonical undefined symbol
+   with a nonzero value). The script
+   emits such names (`data_symbols`). By the coordinator's ruling of
+   2026-12-22, the future joint link's admission consumes them: it will
+   refuse a program in which an image other than `libc.so` defines one,
+   so a program that defines its own `__environ` is refused, a
+   completeness limit. The second part, with the reference runs, records
+   the link options, the loader's incoming boundary, the runs' data and
+   the stage-wise writes.
 3. **MUSL-SH-3 (M, TRUSTED): musl's loader facts** (T-L1) and the
    interpreter path (I11) in `Elf.lean`, with the run harness's
    content-hash and launch-mode checks. Goes to Kim.
