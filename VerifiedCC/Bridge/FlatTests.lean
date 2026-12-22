@@ -2931,4 +2931,21 @@ theorem vaStart_not_variadic_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : F
     FStep gs FL (.run a (.op (.vaStart p) :: b) t stk m) none .wrong :=
   .instrWrong (fun _ _ _ _ h => by cases h) rfl (by simp [FAct.instr, hva])
 
+/-- `va_start` in a variadic activation (`vaCallee`: offsets
+`fvaFixed [] = (0, 48, 0)`, frame base `0x1FF60`, register save area at
+offset `0xC0`), with temporary 1 holding `0x9030`, stores the 24
+`va_list` bytes there (`fvaListBytes`): `gp_offset` 0, `fp_offset` 48,
+`overflow_arg_area` the frame base `0x1FF60`, `reg_save_area`
+`0x1FEA0`, little-endian. -/
+def vaStartRun : Option FMem :=
+  (Cfg.FAct.instr FLV0 { vaCallee with temps := vaCallee.temps.set (⟨1⟩ : Temp .ptr) 0x9030 }
+    (fun _ => false) (fun _ => false) mC (.vaStart (.temp ⟨1⟩))).map (·.2)
+
+theorem vaStart_writes :
+    vaStartRun.map (fun m => (List.range 24).map fun i => m (0x9030 + i)) =
+      some ((fvaListBytes 0 48 0x1FF60 0x1FEA0).map some) ∧
+    fvaListBytes 0 48 0x1FF60 0x1FEA0 =
+      [0, 0, 0, 0, 0x30, 0, 0, 0, 0x60, 0xFF, 0x01, 0, 0, 0, 0, 0, 0xA0, 0xFE, 0x01, 0, 0, 0, 0, 0] := by
+  decide
+
 end VerifiedCC.Bridge.FlatTests

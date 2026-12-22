@@ -332,7 +332,9 @@ theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Brid
     cases i with
     | op i =>
       simp only [X64.Select.instExtra, Bool.and_eq_true] at hx
-      exact X64.Select.flatRefused_of_scaleOkB hx.1
+      refine ⟨X64.Select.isAtomic_of_scaleOkB hx.1, fun p hp => ?_⟩
+      have := X64.Select.isVa_of_scaleOkB hx.1
+      subst hp; simp [IR.Instr.isVa] at this
     | alloc | free => trivial
     | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
   · have hx := h.terms (l, blk) hb

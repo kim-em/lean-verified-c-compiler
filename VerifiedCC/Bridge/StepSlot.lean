@@ -46,8 +46,8 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
   match s, hrel, hown, hfn, hcode, hreach, hheap with
   | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach, hheap =>
     subst hb; subst ht
-    -- No atomic operation and no varargs builtin (`OpsStatic`, `Instr.flatRefused`).
-    have hat : i.flatRefused = false := hops _ _ _ _ _ hcode.1
+    -- No atomic operation and no `va_start` (`OpsStatic`).
+    obtain ⟨hat, hvs⟩ := hops _ _ _ _ _ hcode.1
     have hsym := ha.addrSym hsr
     have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots
     have hρ : TempsRel ta m a.temps fa.temps := ha.temps
@@ -63,7 +63,7 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         obtain ⟨ρ', m', temps₂, f₂, heq, hs', hI', hext, hk, hρ'⟩ :=
           instr_sim hMI hsym hslot hρ hfi.reserved hfi.vol (show HeapInv gs FL ta m fa.heap from hheap).writable
-            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) hat hs₁
+            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) ha.vaTgts hat hvs hs₁
         rw [hf] at heq; cases heq
         have h0 := ha.keeps hext hk
         have hstep : Step instrSem gs E log (.run (.op i :: body) term a stk m) none
@@ -83,7 +83,7 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
       by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hMI hsym hslot hρ hfi.reserved hfi.vol (show HeapInv gs FL ta m fa.heap from hheap).writable
-            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) hat hs₁
+            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) ha.vaTgts hat hvs hs₁
         rw [hf] at heq; cases heq
       · exact .inl (bad hv hex)
     | call => simp [isCall] at hi
@@ -289,7 +289,7 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
                 obtain ⟨r, blkR, -, hfv, hr, hR, -, -, hRs, hRt, -⟩ := ha.va vf hvf
                 rw [hb] at hR; cases hR
                 rw [hy] at hRt; cases hRt
-                obtain ⟨r', hr', -, -, -, hdj⟩ := hWF.va (by rw [← ha.fn]; exact hfv)
+                obtain ⟨r', hr', -, -, -, hdj⟩ := hWF.va (by rw [← ha.fn, hfv]; rfl)
                 rw [hr] at hr'; cases hr'
                 have := hdj d hdm o (hid ▸ ho)
                 unfold Meets at this; rw [hRs]; omega
