@@ -560,6 +560,7 @@ import VerifiedCC.C.SemTestsTls
 import VerifiedCC.C.SemTestsRebuiltNull
 import VerifiedCC.C.SemTestsSnap
 import VerifiedCC.Sem.MatchTests
+import VerifiedCC.Sem.Split
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs
 import VerifiedCC.C.SemTestsCommon
