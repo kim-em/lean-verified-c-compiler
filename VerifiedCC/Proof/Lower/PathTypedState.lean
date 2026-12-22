@@ -105,7 +105,7 @@ def StatePT (L : C.Linked) : State → Prop
   | .ret _ k a stk _ => KPT L a.unit k ∧ ∀ f ∈ stk, FramePT L f
   | .wait stk _ => ∀ f ∈ stk, FramePT L f
   | .emit _ s => StatePT L s
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
 
 /-- The bodies of the linked definitions have `StmtPT` (from
 `Admit.paths`, `paths_of_admit`). -/

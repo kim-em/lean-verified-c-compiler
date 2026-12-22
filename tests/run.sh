@@ -779,12 +779,12 @@ int main(void) {
 #endif
 }
 EOF
-# cm_word OBJECT: the code-model field of its unit record (the ninth).
+# cm_word OBJECT: the code-model field of its unit record (the tenth).
 cm_word() {
   python3 -I - "$1" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-8\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-9\x00"):].split(b"\x00")[9].decode())
 PY
 }
 for m in -pie -no-pie; do
@@ -1378,9 +1378,8 @@ for t in explicit:-fPIE:-pie default:: ; do
     pass "shared: a $n PIE build takes the address of an external function, checked, linked and run"
   else fail "shared: $n PIE build of fa-init.c: $(head -3 "$shd/err")"; fi
 done
-# The default PIE compile, told from a non-PIE one: fa-cross.c only
-# declares inc, whose address a non-PIE compile refuses (fn-ptr F3a's
-# eighth review); fa-def.c defines it.
+# The default PIE compile: fa-cross.c only declares inc, whose address
+# the link resolves to fa-def.c's definition (fn-ptr F3a's eighth review).
 printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
 rm -f "$shd/fa-pie2"
 if fp -pie scc -fvcc-require-image-check "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-pie2" 2>"$shd/err" \
@@ -1402,11 +1401,11 @@ else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/er
 # refused by the driver (Driver.FnAddr, fn-addr-nopie): our reference
 # would resolve to a PLT entry, which is the function's address only if
 # the link makes it canonical, so the library's own GOT can give it
-# another (fn-ptr F3a's sixth review, fa-grab below). A -fno-pie compile
-# refuses the address of a function the unit only declares; a -fPIE unit
-# linked -no-pie is refused at a checked link (not one outside the
-# check's scope, -static or -z lazy, which runs no check), for a function
-# no unit of the link defines.
+# another (fn-ptr F3a's sixth review, fa-grab below). The refusal is the
+# link's, whatever code model the unit was compiled with (for the same
+# elaborated unit a -fno-pie compile's code is a -fPIE one's): a checked link, and the driver's own
+# -z lazy link, refuse a unit linked -no-pie for the address of a
+# function no lean-cc unit of the link defines.
 printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-dso-data.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"
@@ -1444,7 +1443,7 @@ if gcc -fPIC -shared "$shd/grab.c" -o "$shd/libgrab.so" \
 else fail "shared: fa-grab's control (gcc -no-pie)"; fi
 for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
   n=${t%%:*}; l=${t#*:}
-  for m in "-fno-pie -no-pie:this unit only declares, taken in a non-PIE compile" "-fPIE -no-pie:no lean-cc C unit of the link defines with external linkage (another compiler's object does not count), taken by a unit linked into a non-PIE executable"; do
+  for m in "-fno-pie -no-pie:no lean-cc C unit of the link defines with external linkage in the image (another compiler's object does not count" "-fPIE -no-pie:no lean-cc C unit of the link defines with external linkage in the image (another compiler's object does not count"; do
     fl=${m%%:*}; want=${m#*:}; rm -f "$shd/fa-dso"
     if rej1 scc $fl -fvcc-require-image-check "$shd/$n.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
        && has -F -- "$shd/$n.c:$l:" < "$shd/err" && has -F -- "$want" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
@@ -1458,19 +1457,71 @@ if fp -pie scc -fvcc-require-image-check "$shd/fa-apply.c" -o "$shd/fa-apply-pie
    && LC_ALL=C readelf -h "$shd/fa-apply-pie" 2>&1 | has "Type: *DYN" && "$shd/fa-apply-pie"; then
   pass "shared: a default-PIE build passes 'apply(&inc)' of an external function, checked, linked and run"
 else fail "shared: default-PIE fa-apply.c: $(head -3 "$shd/err")"; fi
-# --check-image refuses it too, of a -fPIE unit gcc linked -no-pie (its
-# records replayed, or the unit given), and -fsyntax-only -fno-pie.
-rm -f "$shd/fa-grab.o" "$shd/fa-grab"
-if scc -fPIE -c "$shd/fa-grab.c" -o "$shd/fa-grab.o" 2>"$shd/err" \
-   && gcc -no-pie -Wl,-z,now,--emit-relocs "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
-   && rej1 scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
-   && rej1 scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
-   && rej1 scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
-  pass "shared: --check-image of a -no-pie image and -fsyntax-only -fno-pie refuse a shared library's function's address"
-else fail "shared: --check-image or -fsyntax-only of fa-grab.c: $(head -3 "$shd/err")"; fi
+# --check-image refuses it too, of a -fPIE or -fno-pie unit gcc linked
+# -no-pie (its records replayed, or the unit given); -fsyntax-only
+# -fno-pie, which has no link, does not.
+for c in -fPIE -fno-pie; do
+  rm -f "$shd/fa-grab.o" "$shd/fa-grab"
+  if scc $c -c "$shd/fa-grab.c" -o "$shd/fa-grab.o" 2>"$shd/err" \
+     && gcc -no-pie -Wl,-z,now,--emit-relocs "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
+     && rej1 scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+     && rej1 scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" $c 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+    pass "shared: --check-image of a -no-pie image of a $c unit refuses a shared library's function's address"
+  else fail "shared: --check-image of $c fa-grab.c: $(head -3 "$shd/err")"; fi
+done
+if scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err"; then
+  pass "shared: -fsyntax-only -fno-pie accepts a declared function's address (the link decides)"
+else fail "shared: -fsyntax-only -fno-pie fa-grab.c: $(head -3 "$shd/err")"; fi
+# The driver's own -z lazy link, outside the check's scope, still refuses
+# it, and leaves no output; an image with no dynamic segment (a static
+# link) is not judged.
+for c in -fno-pie -fPIE; do
+  rm -f "$shd/fa-dso"
+  if rej1 scc $c -no-pie -Wl,-z,lazy "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+     && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+    pass "shared: a -z lazy -no-pie link ($c) refuses a shared library's function's address"
+  else fail "shared: -z lazy $c -no-pie fa-grab.c: $(head -3 "$shd/err")"; fi
+done
+# ... with no section headers (-z nosectionheader): no image (GNU ld 2.41
+# cannot close one with the driver's --emit-relocs), and the guard reads
+# its kind from its program headers in any case
+# (CheckImage.mayBeDynamicNonPie); of a recorded object (its replay scanned);
+# and with an archive member defining inc that the link does not take
+# (libgrab.so already satisfied inc; -M, so no map says which members
+# it took), refused in any case (libgrab.so binds inc; the case where
+# only the member's definition could lift it is below).
+printf 'int inc(int x) { return x + 1; }\nint other(void) { return 0; }\n' > "$shd/fa-fallback.c"
+rm -f "$shd/fa-dso" "$shd/fa-grab-np.o" "$shd/fa-fallback.o" "$shd/libfallback.a"
+if scc -fno-pie -c "$shd/fa-grab.c" -o "$shd/fa-grab-np.o" 2>"$shd/err" \
+   && scc -fno-pie -c "$shd/fa-fallback.c" -o "$shd/fa-fallback.o" 2>"$shd/err" && ar rc "$shd/libfallback.a" "$shd/fa-fallback.o" \
+   && ! scc -fno-pie -no-pie -Wl,-z,lazy -Wl,-z,nosectionheader "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/fa-grab-np.o" -L"$shd" -lgrab "$shd/libfallback.a" -Wl,-rpath,"$shd" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: a -z lazy -no-pie link without section headers makes no image; one refuses it from a recorded object, and beside an archive member the link does not take"
+else fail "shared: -z lazy nosectionheader, recorded object or untaken member: $(head -3 "$shd/err")"; fi
+# ... and when a linker script drops the address-taking object's note (the
+# object, named on the command line, is in the image all the same), and
+# for a static address word (fa-dso-data.c); a dropped note of the object
+# that defines inc does not hide its definition (fa-cross.c, fa-def.o).
+printf 'SECTIONS { /DISCARD/ : { *fa-grab-np.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-grab.ld"
+printf 'SECTIONS { /DISCARD/ : { *fa-def.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-def.ld"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/fa-def.o"
+if rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-grab.ld" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-dso-data.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-dso-data.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fno-pie -c "$shd/fa-def.c" -o "$shd/fa-def.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross.c" "$shd/fa-def.o" -Wl,-T,"$shd/drop-def.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && "$shd/fa-np"; then
+  pass "shared: a -z lazy link refuses it with the taking object's note dropped, and for an address word; a dropped note does not hide a definition"
+else fail "shared: -z lazy dropped notes or address word: $(head -3 "$shd/err")"; fi
 # Not refused: a non-PIE build's address of a function its unit defines
 # (fa-init.c), and of one another unit of the link defines, the taking
-# unit compiled as a PIE (fa-cross.c with fa-def.c).
+# unit compiled as a PIE or not (fa-cross.c with fa-def.c), checked, and
+# in a -z lazy link, with the note that it is not checked.
 printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
 rm -f "$shd/fa-np"
 if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
@@ -1502,18 +1553,118 @@ for d in def knr; do
     pass "shared: the direct zero-argument call of a function declared without a prototype, defined by fa-unproto-$d.c, runs as gcc's"
   else fail "shared: fa-unproto-call.c with fa-unproto-$d.c: $(head -3 "$shd/err")"; fi
 done
-# The non-PIE compile refusal at its two other entry points (CUnit.compileC
-# and CUnit.compileCSrc): --emit-c-unit -fno-pie of fa-cross.c, and the
-# reconstruction of --check-image --c-unit -fno-pie, of a PIE image the
-# image guard does not refuse, so that only the compile guard can give the
-# code (fn-ptr F3a's twenty-second review).
-rm -f "$shd/fa.s" "$shd/fa-xpie"
-if rej1 scc --emit-c-unit="$shd/fa-cross.c" -fno-pie -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
-   && has -F -- "$shd/fa-cross.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+rm -f "$shd/fa-np" "$shd/fa-cross.o"
+if scc -fno-pie -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -fno-pie unit takes the address of a function another unit of the link defines, checked, and in a -z lazy link"
+else fail "shared: -fno-pie fa-cross.c with fa-def.c: $(head -3 "$shd/err")"; fi
+# ... and from recorded objects alone (both replayed): the definition a
+# replayed unit gives counts.
+rm -f "$shd/fa-np" "$shd/fa-def.o"
+if scc -fno-pie -c "$shd/fa-def.c" -o "$shd/fa-def.o" 2>"$shd/err" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/fa-def.o" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -z lazy link of recorded -fno-pie objects takes the address of a function a replayed unit defines"
+else fail "shared: -z lazy fa-cross.o with fa-def.o: $(head -3 "$shd/err")"; fi
+# The notes the scripts above drop are absent from an image the same
+# script makes (controls, with a stub grab and fa-def.o defining inc),
+# so the refusals and the acceptance above are of dropped notes.
+hasnote() { objcopy -O binary -j .note.vcc.unit --set-section-flags .note.vcc.unit=alloc "$1" "$shd/notes.bin" 2>/dev/null && grep -qaF "$2" "$shd/notes.bin"; }
+printf 'void grab(void *p) { (void)p; }\n' > "$shd/gstub.c"
+rm -f "$shd/fa-np" "$shd/fa-np2" "$shd/gstub.o"
+if gcc -c "$shd/gstub.c" -o "$shd/gstub.o" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-def.o" "$shd/gstub.o" -Wl,-T,"$shd/drop-grab.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && hasnote "$shd/fa-np" fa_def_ && ! hasnote "$shd/fa-np" fa_grab_ \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/fa-def.o" -Wl,-T,"$shd/drop-def.ld" -o "$shd/fa-np2" 2>"$shd/err" \
+   && "$shd/fa-np2" && hasnote "$shd/fa-np2" fa_cross_ && ! hasnote "$shd/fa-np2" fa_def_; then
+  pass "shared: the -z lazy links' scripts drop the notes they name (controls)"
+else fail "shared: -z lazy note-dropping controls: $(head -3 "$shd/err")"; fi
+# A definition the image does not bind in the executable does not count
+# (CheckImage.dynBound): a partial link (ld -r --gc-sections) that drops
+# fa-def.o's code but keeps its note, and a --wrap=inc that sends the
+# reference to a shared library's __wrap_inc, are refused; so is an
+# address site in an archive member whose note a script drops, by the
+# link's map and without one (-M); a definition credited only by an
+# archive member's note counts.
+printf 'int root(void) { return 0; }\n' > "$shd/fa-root.c"
+printf 'typedef int (*F)(int);\nint __wrap_inc(int x) { return x + 1; }\nvoid grab(void *out) { F p = __wrap_inc; __builtin_memcpy(out, &p, sizeof p); }\n' > "$shd/wgrab.c"
+printf 'SECTIONS { /DISCARD/ : { *libgrabber.a:fa-grab-np.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-mem.ld"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/fa-root.o" "$shd/fa-part.o" "$shd/libwgrab.so" "$shd/libgrabber.a" "$shd/libinc.a"
+if scc -fno-pie -c "$shd/fa-root.c" -o "$shd/fa-root.o" 2>"$shd/err" \
+   && ld -r --gc-sections -u root "$shd/fa-root.o" "$shd/fa-def.o" -o "$shd/fa-part.o" && ! nm "$shd/fa-part.o" | has -w inc \
+   && hasnote "$shd/fa-part.o" fa_def_ \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-part.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && gcc -fPIC -shared "$shd/wgrab.c" -o "$shd/libwgrab.so" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-def.o" -L"$shd" -lwgrab -Wl,--wrap=inc -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && ar rc "$shd/libgrabber.a" "$shd/fa-grab-np.o" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/libgrabber.a" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/libgrabber.a" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -no-pie -Wl,-z,lazy "$shd/libgrabber.a" "$shd/fa-def.o" "$shd/gstub.o" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && ! hasnote "$shd/fa-np" fa_grab_ \
+   && rm -f "$shd/fa-np" && ar rc "$shd/libinc.a" "$shd/fa-def.o" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/libinc.a" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -z lazy link refuses a definition the image does not bind (code dropped by a partial link, --wrap), and an archive member's address site with its note dropped; an archive member's note credits its definition"
+else fail "shared: -z lazy partial link, --wrap, archive members: $(head -3 "$shd/err")"; fi
+# Definitions count only from units known to be in the image: with inc
+# defined by another compiler's object (so the image binds it), an
+# untaken archive member's definition does not lift the refusal, by the
+# map and with -M. A recorded unit whose replay fails (a stale fa-def.o)
+# is named in the refusal, its definitions uncounted. Not judged: a
+# -z lazy PIE (ET_DYN), here with a shared library's function's address
+# in its data.
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/gdef.c"
+printf 'typedef int (*F)(int);\nint putchar(int);\nstatic F p = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-pie-data.c"
+mkdir -p "$shd/stale"
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/stale/fa-def.c"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/gdef.o" "$shd/stale/fa-def.o"
+if gcc -fno-pie -c "$shd/gdef.c" -o "$shd/gdef.o" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/gdef.o" "$shd/gstub.o" "$shd/libfallback.a" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/fa-grab-np.o" "$shd/gdef.o" "$shd/gstub.o" "$shd/libfallback.a" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fPIE -c "$shd/stale/fa-def.c" -o "$shd/stale/fa-def.o" 2>"$shd/err" \
+   && printf 'int inc(int x) { return x + 2; }\n' > "$shd/stale/fa-def.c" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/stale/fa-def.o" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "rebuild what the driver could not replay ($shd/stale/fa-def.c:" < "$shd/err" \
+   && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fPIE -pie -Wl,-z,lazy "$shd/fa-pie-data.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && ! has -F -- "[driver.fn-addr-nopie]" < "$shd/err" && has -F -- "the linked-image check was not run" < "$shd/err" \
+   && "$shd/fa-np" > /dev/null; then
+  pass "shared: a -z lazy link counts only definitions known to be in the image, names a failed replay in its refusal, and does not judge a PIE"
+else fail "shared: -z lazy foreign definition with untaken member, stale object, or PIE: $(head -3 "$shd/err")"; fi
+# A refusal after a -z lazy link removes its output, so --force-exe-suffix,
+# whose second copy (OUT.exe) would outlive it, is refused before the link.
+rm -f "$shd/fa-fx" "$shd/fa-fx.exe"
+if rej1 scc -fno-pie -no-pie -Wl,-z,lazy -Wl,--force-exe-suffix "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-fx" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-fx" ] && [ ! -e "$shd/fa-fx.exe" ] && has -F -- "'--force-exe-suffix'" < "$shd/err"; then
+  pass "shared: a -z lazy link refuses --force-exe-suffix before it runs"
+else fail "shared: -z lazy --force-exe-suffix: $(head -3 "$shd/err")"; fi
+# A static address word naming another unit's function (fa-cross-data.c,
+# fa-def.c), checked and in a -z lazy link.
+printf 'typedef int (*F)(int);\nint inc(int);\nstatic F p = inc;\nint main(void) { return p(0) - 1; }\n' > "$shd/fa-cross-data.c"
+rm -f "$shd/fa-np"
+if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross-data.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross-data.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a static address word of a function another unit defines, checked, and in a -z lazy link"
+else fail "shared: fa-cross-data.c with fa-def.c: $(head -3 "$shd/err")"; fi
+# No compile refuses it at the compile's other entry points (CUnit.compileC
+# and CUnit.compileCSrc): --emit-c-unit -fno-pie of fa-cross.c gives the
+# -fPIE compile's assembly, and the reconstruction of --check-image
+# --c-unit -fno-pie of a PIE image accepts it.
+rm -f "$shd/fa.s" "$shd/fa-pie.s" "$shd/fa-xpie"
+if scc --emit-c-unit="$shd/fa-cross.c" -fno-pie -o "$shd/fa.s" 2>"$shd/err" \
+   && scc --emit-c-unit="$shd/fa-cross.c" -fPIE -o "$shd/fa-pie.s" 2>"$shd/err" && cmp -s "$shd/fa.s" "$shd/fa-pie.s" \
    && scc -fPIE -pie "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-xpie" 2>"$shd/err" && "$shd/fa-xpie" \
-   && rej1 scc --check-image="$shd/fa-xpie" --c-unit="$shd/fa-cross.c" --c-unit="$shd/fa-def.c" -fno-pie 2>"$shd/err" \
-   && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
-  pass "shared: --emit-c-unit -fno-pie and --check-image --c-unit -fno-pie refuse a declared function's address"
+   && scc --check-image="$shd/fa-xpie" --c-unit="$shd/fa-cross.c" --c-unit="$shd/fa-def.c" -fno-pie 2>"$shd/err"; then
+  pass "shared: --emit-c-unit -fno-pie (the -fPIE assembly) and --check-image --c-unit -fno-pie accept a declared function's address"
 else fail "shared: --emit-c-unit or --check-image --c-unit -fno-pie of fa-cross.c: $(head -3 "$shd/err")"; fi
 # A static function of the same name in another unit is another function
 # (C17 6.2.2p2, p3): it does not lift the link's refusal (fn-ptr F3a's
@@ -1838,7 +1989,7 @@ app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$
 if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], "rb").read())
-i = b.index(b"vcc-unit-8\x00")
+i = b.index(b"vcc-unit-9\x00")
 fs = bytes(b[i:]).split(b"\x00")
 j = i + sum(len(f) + 1 for f in fs[:5])
 assert len(fs[5]) == 16, fs[5]
@@ -2500,17 +2651,17 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   check_lv "--check-image from records replays each record at its level" ok "$lv/app01"
   check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   #   The published image's notes: a's (from a0.o) names O0 and b's,
-  #   written by the link that compiled it, O1 (field 9 of each
-  #   vcc-unit-8 descriptor; -O1 and -O2 select the same rules, so the
+  #   written by the link that compiled it, O1 (field 10 of each
+  #   vcc-unit-9 descriptor; -O1 and -O2 select the same rules, so the
   #   replay alone does not tell them apart).
   python3 -I -c 'import os, sys
 b = open(sys.argv[1], "rb").read()
 lv = {}
-i = b.find(b"vcc-unit-8\0")
+i = b.find(b"vcc-unit-9\0")
 while i >= 0:
     fs = b[i:].split(b"\0")
-    lv[os.path.basename(fs[1]).decode()] = fs[9].decode()
-    i = b.find(b"vcc-unit-8\0", i + 1)
+    lv[os.path.basename(fs[1]).decode()] = fs[10].decode()
+    i = b.find(b"vcc-unit-9\0", i + 1)
 assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
     && pass "level: the same-invocation link's notes name a at O0 and b at O1" \
     || fail "level: the same-invocation link's notes: $(tail -1 "$out/stage.err")"
@@ -2940,16 +3091,17 @@ assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
-assert fs[0] == b"vcc-unit-8" and fs[-1] == b"" and len(fs) - 1 == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])]), fs[:17]
-# vcc-unit-3: the fixed fields to the code model, then CPATH,
-# C_INCLUDE_PATH, the count and the counted arguments (no maps).
-fs = [b"vcc-unit-3"] + fs[1:9] + fs[14:17 + int(fs[16])] + [b""]
+assert fs[0] == b"vcc-unit-9" and fs[-1] == b"" and len(fs) - 1 == 19 + int(fs[17]) + 2 * int(fs[18 + int(fs[17])]), fs[:18]
+# vcc-unit-3: the fixed fields to the code model (without the
+# trailing-array level, field 7), then CPATH, C_INCLUDE_PATH, the count
+# and the counted arguments (no maps).
+fs = [b"vcc-unit-3"] + fs[1:7] + fs[8:10] + fs[15:18 + int(fs[17])] + [b""]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
 open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$2.s" "$2.v3.s" && as -o "$2" "$2.v3.s"
 }
-v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-8' (rebuild"
+v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-9' (rebuild"
 if v3s b.c "$sl/b3.o" && v3s unused.c "$sl/unused3.o" \
    && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
   rm -f "$sl/app-v3"
@@ -3151,7 +3303,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-8", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "", "", "", "2", "-o", sl + "/evil.dep", "0"]
+fs = ["vcc-unit-9", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "0", "", "0", "O0", "", "", "", "", "", "", "2", "-o", sl + "/evil.dep", "0"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):
@@ -5373,19 +5525,20 @@ if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" 
 else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # Every file in driver-reject/ is refused by the driver's own check after
 # elaboration (Driver/Refusal.lean), for the code its `expect:` line
-# names. Issue #980's (driver.alignof-function, driver.alignof-assign)
-# and issue #997's (driver.stmt-expr-attr) are
+# names. Issue #980's (driver.alignof-function, driver.alignof-assign) are
 # refused at their one line marked
 # `/* trigger */` and by nothing else (exit 1, one refusal line, then the
 # summary); as gcc's program it exits 0, its trigger asserting GCC's value
-# (a known wrong value of the pinned frontend), and its NEIGHBOUR branch,
+# (one a frontend pin got wrong: alignof-assign-effect.c's and
+# alignof-function-declarator.c's the current pin's, alignof-assign.c's
+# and alignof-function.c's a467f1b8's), and its NEIGHBOUR branch,
 # the closest program the frontend gets right, is accept/NAME-neighbour.c,
 # which includes it and is compared with gcc's program by the accept loop
 # above. Another names its control in its comment.
 for f in "$root"/tests/intake/driver-reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
+  case $id in driver.alignof-function|driver.alignof-assign) strict=1 ;; *) strict=0 ;; esac
   if [ "$strict" = 0 ]; then
     loc=$f
     if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
@@ -5414,7 +5567,7 @@ done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names, recorded rather than computed:
 # GCC 14's where the host's gcc (11) refuses the program or differs
-# (stmt-expr-decl.c: assume(1), which GCC 11 ignores, gives it 32), and
+# (stmt-expr-decl.c: assume(1), which GCC 11 ignores, gives it 32; stmt-expr-attr.c: 3), and
 # GCC's otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that
 # have several C names of one symbol, as glibc's <signal.h> under
 # -std=c17 does by its redirections, and use __builtin_constant_p are no
@@ -5676,6 +5829,51 @@ nr_admitted "a plain GNU noreturn" "__attribute__((noreturn)) void f(void);\nvoi
 nr_admitted "a GNU noreturn after the declarator" "void f(void) __attribute__((__noreturn__));\n"
 nr_admitted "_Noreturn" "_Noreturn void f(void);\n"
 nr_admitted "noreturn with cold" "void f(void) __attribute__((noreturn, cold));\n"
+# An identifier the elaborated unit resolves to a parameter or automatic
+# object that shadows a function with the flag is not the function
+# (NoreturnAttr.blockObjectPositions; the tracker's naugroup.c, directg.c,
+# multig.c and vcolg.c name a parameter and a local abort): a parameter,
+# a local, a use in a nested block, one after a multi-token macro
+# expansion on the line, and one in a declaration with a conflicting
+# attribute. Controls: the function's own name, not followed by '(',
+# stays refused, as a value, in the specifiers before a shadowing
+# declarator, after the shadowing block ends, as a parameter of a
+# declaration that is not a definition, in a block-scope redeclaration
+# of the function inside the shadowing parameter's scope, and in another
+# file at a shadowed use's offset.
+nr_admitted "a parameter named abort" "#include <stdlib.h>\nvoid g(int *abort) { *abort = 1; }\n"
+nr_admitted "a local named abort, its address taken" "#include <stdlib.h>\nvoid h(int *);\nint g(void) { int abort = 0; h(&abort); return abort; }\n"
+nr_admitted "a local named abort used in nested blocks" "#include <stdlib.h>\nint g(int x) { int abort = x; { int y = abort; { abort = y + 1; } } return abort; }\n"
+nr_admitted "a local named abort declared in a nested block" "#include <stdlib.h>\nint g(int x) { if (x) { int abort = x; return abort; } abort(); }\n"
+nr_admitted "a local named abort after a macro expansion on its line" "#include <stdlib.h>\n#define Z ((int *)0)\nvoid h(int *, int *);\nint g(void) { int abort = 0; h(Z, &abort); return abort; }\n"
+nr_admitted "a parameter named abort in a definition with pure" "#include <stdlib.h>\n__attribute__((pure)) int g(int abort) { return abort; }\n"
+# The controls name the refused occurrences, all of them: the
+# "file:line:col" of each [slice.noreturn-attribute] (nr-attr.c is the
+# fixture; #line gives other names).
+nr_refused_at() {  # NAME SOURCE LOCATIONS (space-separated FILE:LINE:COL, in order)
+  printf '%b' "$2" > "$out/nr-attr.c"
+  if (cd "$out" && "$cc" -fsyntax-only nr-attr.c 2>"$out/s1.err"); then
+    fail "intake: $1 must be refused (slice.noreturn-attribute)"; return
+  fi
+  local got; got=$(grep -F -- "[slice.noreturn-attribute]" "$out/s1.err" | sed -n 's/^\([^ ]*\): error: .*/\1/p' | tr '\n' ' ')
+  if [ "$got" = "$3 " ]; then pass "intake: $1 is refused (slice.noreturn-attribute) at $3 only"
+  else fail "intake: $1: expected the noreturn refusals at '$3', got '$got': $(head -3 "$out/s1.err")"; fi
+}
+nr_refused_at "abort's address" "#include <stdlib.h>\nvoid (*p)(void) = abort;\n" "nr-attr.c:2:19"
+nr_refused_at "abort's address beside a parameter named abort" "#include <stdlib.h>\nvoid g(int abort) { (void)abort; }\nvoid (*p)(void) = abort;\n" "nr-attr.c:3:19"
+nr_refused_at "abort under __typeof__ before a local named abort" "#include <stdlib.h>\nvoid g(void) { __typeof__(abort) *abort = 0; (void)abort; }\n" "nr-attr.c:2:27"
+nr_refused_at "abort after the block of a local named abort" "#include <stdlib.h>\nvoid g(void) { { int abort = 0; (void)abort; } void (*q)(void) = abort; q(); }\n" "nr-attr.c:2:66"
+nr_refused_at "a parameter named abort of a declaration only" "#include <stdlib.h>\nvoid g(int *abort);\n" "nr-attr.c:2:13"
+nr_refused_at "a block-scope redeclaration of abort through a typedef name, inside a parameter named abort" "#include <stdlib.h>\ntypedef void Fn(void);\nvoid g(int abort) { { Fn abort; abort(); } }\n" "nr-attr.c:3:26"
+# The key is the file and the offset: abort's address in shadow-b.c, at the
+# offset (26) of shadow-a.c's use of a parameter named abort, is refused.
+nr_refused_at "abort's address in another file at a shadowed use's offset" "#include <stdlib.h>\n#line 1 \"shadow-a.c\"\nvoid g(int abort) { (void)abort; }\n#line 1 \"shadow-b.c\"\nvoid (*ppppppppp)(void) = abort;\n" "shadow-b.c:1:27"
+# Conservative boundaries that stay refused: a member, a use in
+# sizeof's operand (not kept by the elaborated unit), and a K&R
+# definition's declaration list.
+nr_refused_at "a member named abort" "#include <stdlib.h>\nstruct S { int abort; };\nint g(struct S *s) { return s->abort; }\n" "nr-attr.c:2:16 nr-attr.c:3:32"
+nr_refused_at "a parameter named abort under sizeof" "#include <stdlib.h>\nint g(int abort) { return (int)sizeof abort; }\n" "nr-attr.c:2:39"
+nr_refused_at "a K&R parameter named abort, its declaration" "#include <stdlib.h>\nint g(abort) int abort; { return abort; }\n" "nr-attr.c:2:18"
 # Seven fixed parameters of a variadic prototype, the seventh on the
 # stack, are within both parameter bounds (Bounds.maxParams, 22), and the
 # call's eight arguments within the call's (Slice.checkVaArgs, 22).
@@ -6910,12 +7108,13 @@ desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-# (vcc-unit-8: the PIE level is field 8, the optimisation level field 9,
-# the visibility field 10, the stack-clash setting field 11, the debug
-# setting field 12, the compilation directory field 13, the count field
-# 16, then the arguments and the count of the debug prefix maps; Codex round 25
-# on PR #206, #424, #245, milestone 9 PR 7a, M11 D1b3a and D1b3b.)
-assert fs[0] == b"vcc-unit-8", fs[:1]
+# (vcc-unit-9: the trailing-array level is field 7, the PIE level field
+# 9, the optimisation level field 10, the visibility field 11, the
+# stack-clash setting field 12, the debug setting field 13, the
+# compilation directory field 14, the count field 17, then the arguments
+# and the count of the debug prefix maps; Codex round 25 on PR #206,
+# #424, #245, milestone 9 PR 7a, M11 D1b3a and D1b3b, S2a.)
+assert fs[0] == b"vcc-unit-9", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
 assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
@@ -6923,22 +7122,23 @@ assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
 # path, canonical path, directory and tag nonempty, -w empty or "w", and
 # the PIE level 0, 1 or 2.
 assert all(fs[i] for i in (1, 2, 3, 4)), fs[1:5]
-assert fs[7] in (b"", b"w"), fs[7]
-assert fs[8] in (b"0", b"1", b"2"), fs[8]
+assert fs[7] == b"0", fs[7]  # compiled without -fstrict-flex-arrays
+assert fs[8] in (b"", b"w"), fs[8]
+assert fs[9] in (b"0", b"1", b"2"), fs[9]
 # A compile with no level is at -O0 (the default level).
-assert fs[9] == b"O0", fs[9]
-assert fs[10] == b"", fs[10]  # compiled without -fvisibility=hidden
-assert fs[11] == b"", fs[11]  # compiled without -fstack-clash-protection
-assert fs[12] == b"", fs[12]  # compiled without -g
-assert fs[13] == b"", fs[13]  # so with no compilation directory
+assert fs[10] == b"O0", fs[10]
+assert fs[11] == b"", fs[11]  # compiled without -fvisibility=hidden
+assert fs[12] == b"", fs[12]  # compiled without -fstack-clash-protection
+assert fs[13] == b"", fs[13]  # compiled without -g
+assert fs[14] == b"", fs[14]  # so with no compilation directory
 assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
-assert fs[16] == b"0" and fs[17] == b"0" and len(fs) == 18, fs[16:]
+assert fs[17] == b"0" and fs[18] == b"0" and len(fs) == 19, fs[17:]
 # The whole tag: the label of the static fib of the fixture is TAG.fib
 # (Codex round 47 on PR #206).
 assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
-assert len(fs) >= 18 and len(fs) == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])]), fs
+assert len(fs) >= 19 and len(fs) == 19 + int(fs[17]) + 2 * int(fs[18 + int(fs[17])]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
 h = 0xcbf29ce484222325
@@ -9124,9 +9324,9 @@ EOF
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
   elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
   # The exact set's two code-generation settings together: the note
-  # records the PIC level and the hidden visibility (vcc-unit-8: fields 8
-  # and 10), and the external definitions are hidden.
-  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-8\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
+  # records the PIC level and the hidden visibility (vcc-unit-9: fields 9
+  # and 11), and the external definitions are hidden.
+  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-9\x00"):].split(b"\x00"); sys.exit(0 if fs[9] == b"pic2" and fs[11] == b"hidden" else 1)' "$fxo" \
        || ! LC_ALL=C readelf -sW "$fxo" > "$lk/fx.syms" \
        || ! awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/fx.syms" | sort > "$lk/fx.vis" \
        || [ "$(cat "$lk/fx.vis")" != "$(printf 'vcc_lake_add GLOBAL HIDDEN\nvcc_lake_dot GLOBAL HIDDEN')" ]; then

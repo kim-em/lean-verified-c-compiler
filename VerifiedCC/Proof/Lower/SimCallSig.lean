@@ -479,6 +479,21 @@ theorem ptrObj_of_slice {q q' : QualType} {τ : Slice.Ty} (h : Slice.QualType.sl
     · cases h2
     · exact ⟨_, rfl⟩
 
+/-- `ptrObj_of_slice` with the other type's slice type at either flag
+(`sliceAt?`). -/
+theorem ptrObj_of_sliceAt {vo : Bool} {q q' : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ)
+    (h' : Slice.QualType.sliceAt? vo q' = some τ) (hp : Common.PtrObj q.ty) : Common.PtrObj q'.ty := by
+  refine ⟨?_, by rw [isFnPtr_sliceAt h', ← isFnPtr_slice h]; exact hp.2⟩
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+  obtain ⟨⟨x, hx⟩, -⟩ := hp
+  simp only [QualType.ty] at hx
+  subst hx
+  rcases ctype_slice ht with ⟨k, -, h1, -⟩ | ⟨q₁, τ₁, -, rfl⟩
+  · cases h1
+  · obtain ⟨t', qs', w', rfl, ⟨k, -, -, h2⟩ | ⟨q₂, τ₂, rfl, -⟩⟩ := sliceAt_shape h'
+    · cases h2
+    · exact ⟨_, rfl⟩
+
 theorem ptrObj_args {args : Array Expr}
     (h : ∀ a ∈ args.toList, ∃ t q w, a.ty.ty = .pointer (.mk t q w) ∧ ∀ f, t ≠ .function f) :
     ∀ a ∈ args.toList, Common.PtrObj a.ty.ty := by
@@ -495,12 +510,12 @@ through a pointer (`Slice.unprotoIndirectOk`) of a definition that is not
 variadic, from C's checks of the call (`hc`: compatible types, so
 compatible results, 6.5.2.2p9; `hargs`: the arguments agree with the
 parameters' passed types, or are `C.ArgExc`'s pointers, 6.5.2.2p6). -/
-theorem call_sig_ptr {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ u₃ u₄ : Nat} {exc : Bool}
     {vs : List C.Val}
     (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
-    (hpm : body.params.toList.map (fun p => Slice.QualType.slice? p.var.type) =
-      (Slice.defType d body).params.map Slice.QualType.slice?)
+    (hpm : body.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) =
+      (Slice.defType d body).params.map (Slice.QualType.sliceAt? vo))
     (hpar : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧
       Slice.QualType.slice? p.incoming = some τ ∧ p.var.align = τ.size) ∨
       (fl = true ∧ ∃ k, Slice.QualType.flt? p.var.type = some k ∧ Slice.QualType.flt? p.incoming = some k ∧
@@ -522,12 +537,12 @@ theorem call_sig_ptr {fl : Bool} {P : Program} {d : FunctionDecl} {body : Functi
   -- type is a parameter's, whose passed type is one.
   have hdp : ∀ q ∈ (Slice.defType d body).params, Common.PtrObj q.ty := by
     intro q hq
-    have hm : Slice.QualType.slice? q ∈ body.params.toList.map (fun p => Slice.QualType.slice? p.var.type) := by
+    have hm : Slice.QualType.sliceAt? vo q ∈ body.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) := by
       rw [hpm]; exact List.mem_map_of_mem hq
     obtain ⟨p, hp, he⟩ := List.mem_map.1 hm
     have hpp := hpi _ (List.mem_map_of_mem (f := (·.incoming.ty)) hp)
     rcases hpar p hp with ⟨τ, h1, h2, -⟩ | ⟨-, k, -, h2, -⟩
-    · exact ptrObj_of_slice h2 (he ▸ h1) hpp
+    · exact ptrObj_of_sliceAt h2 (he ▸ sliceAt_of_slice h1) hpp
     · rw [flt?_ty h2] at hpp; obtain ⟨⟨x, hx⟩, -⟩ := hpp; cases hx
   have hct : (Slice.callType fty cargs).params = cargs.toList.map (·.ty) :=
     Slice.callType_params_unproto hpro hp0 cargs

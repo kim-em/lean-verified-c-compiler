@@ -1260,8 +1260,8 @@ unblocker = "driver"
 # to _Bool or name an identifier Driver.BoolInit does not admit: the
 # driver's own checks, issue #54; and a GNU __alignof__ whose operand has a
 # comma (driver.alignof-comma), a temporary guard for the pinned
-# frontend's fold of a comma's alignment from its right operand only
-# (PR #978), lifted with the frontend's fix.
+# frontend's wrong folds of some commas' alignment (PR #978, #1417),
+# lifted with the frontend's fix.
 [[rule]]
 code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init", "driver.alignof-comma"]
 unblocker = "driver"
@@ -1293,8 +1293,9 @@ unblocker = "pic"
 code = "driver.fn-addr-pic"
 unblocker = "pic"
 
-# The address of a function a unit only declares, in a non-PIE compile or
-# link (Driver/FnAddr.lean, docs/design/CODE-MODELS.md section 2): for an
+# The address of a function a unit only declares and no lean-cc unit of
+# the link defines, in a dynamically linked non-PIE executable (Driver/FnAddr.lean,
+# docs/design/CODE-MODELS.md section 2): for an
 # address taken in a body, taking it through the GOT, as GCC's PIE and PIC
 # code does (its -fno-pie code uses an absolute reference and the
 # canonical PLT entry), lifts it, with the same GOT slice; an address word
@@ -1306,11 +1307,9 @@ unblocker = "pic"
 # GNU constants the pinned frontend folds to values other than GCC's,
 # which the driver refuses (Driver/GnuFold.lean, issue #980): __alignof__
 # of a function declared aligned, __alignof__ of an indirection through a
-# cast of an assignment's result; and (issue #997) a statement expression
-# ending in an attribute statement, in sizeof, an alignof, typeof or
-# _Generic. Each is lifted with the frontend's fix.
+# cast of an assignment's result. Each is lifted with the frontend's fix.
 [[rule]]
-code = ["driver.alignof-function", "driver.alignof-assign", "driver.stmt-expr-attr"]
+code = ["driver.alignof-function", "driver.alignof-assign"]
 unblocker = "gnu-ext"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).

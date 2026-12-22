@@ -5747,8 +5747,9 @@ try:
            "is outside the verified subset (...); to compile it, ..., or compile as a PIE (-fPIE, or the host "
            "compiler's default where that is PIE) rather than with -fpic; a shared library's function's address needs "
            "the GOT, which lean-cc does not emit yet (#859) [driver.fn-addr-pic]")
-    fn_ = (":20:7: the address of 'f', a function with external linkage this unit only declares, taken in a "
-           "non-PIE compile (...), is outside the verified subset (...) a PIE takes a shared library's function's "
+    fn_ = (":20:7: the address of 'f', a function with external linkage no lean-cc C unit of the link defines, "
+           "taken by a unit linked into a non-PIE executable (-no-pie), is outside the verified subset (...) a PIE "
+           "takes a shared library's function's "
            "address through the GOT, which lean-cc does not emit yet (#859) [driver.fn-addr-nopie]")
     fa_r = collect.driver_refusal("lean-cc: generated:12:3: section.c" + fa_)
     fn_r = collect.driver_refusal("lean-cc: generated:12:3: section.c" + fn_)
@@ -6782,10 +6783,9 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3,
          (os.path.join("Driver", "Frontend.lean"), "alignofFunction"): 1,
          (os.path.join("Driver", "Frontend.lean"), "alignofAssign"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "stmtExprAttr"): 1,
          (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1,
          (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 2,
-         (os.path.join("Driver", "FnAddr.lean"), "fnAddrNoPie"): 2}
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrNoPie"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),
@@ -6794,7 +6794,7 @@ check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
                                         "hiddenSysdef": "hidden-sysdef", "alignofFunction": "alignof-function",
                                         "alignofAssign": "alignof-assign",
-                                        "stmtExprAttr": "stmt-expr-attr", "alignofComma": "alignof-comma",
+                                        "alignofComma": "alignof-comma",
                                         "fnAddrPic": "fn-addr-pic", "fnAddrNoPie": "fn-addr-nopie"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
@@ -6806,7 +6806,7 @@ dcodes_ = {"driver." + c_ for c_ in collect.DRIVER_REFUSAL_CODES}
 DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "driver.folded-rem": "driver",
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
              "driver.hidden-sysdef": "pic", "driver.alignof-function": "gnu-ext",
-             "driver.alignof-assign": "gnu-ext", "driver.stmt-expr-attr": "gnu-ext",
+             "driver.alignof-assign": "gnu-ext",
              "driver.alignof-comma": "driver",
              "driver.fn-addr-pic": "pic", "driver.fn-addr-nopie": "pic"}
 
@@ -6822,14 +6822,13 @@ check("unblockers.toml: each driver code is named by its own rule, under its unb
       + (f" (rules: {sorted(c_ for c_ in dcodes_ if not dcode_rule_ok_(c_))})"
          if not all(dcode_rule_ok_(c_) for c_ in dcodes_) else ""),
       set(DCODE_UB_) == dcodes_ and all(dcode_rule_ok_(c_) for c_ in dcodes_))
-# The located refusals of issues #980 and #997, composed from Driver/Frontend.lean
+# The located refusals of issue #980, composed from Driver/Frontend.lean
 # as subsetRefusal prints them, with a `#line` name holding a newline (C17
 # 6.10.4) and one holding `:4:8: `: joined into one record, a refusal under
 # its code, at the position of the presumed name, not the name's colons.
 fe_src_ = open(os.path.join(ROOT, "Driver", "Frontend.lean"), encoding="utf-8").read()
 gf_ok_ = True
-for ctor_, code_ in (("alignofFunction", "alignof-function"), ("alignofAssign", "alignof-assign"),
-                     ("stmtExprAttr", "stmt-expr-attr")):
+for ctor_, code_ in (("alignofFunction", "alignof-function"), ("alignofAssign", "alignof-assign")):
     m_ = re.search(r'subsetRefusal \.' + ctor_ + r' \(toString pos\) "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)"\)', fe_src_)
     if m_ is None:
         gf_ok_ = False
@@ -6844,7 +6843,7 @@ for ctor_, code_ in (("alignofFunction", "alignof-function"), ("alignofAssign", 
               and r_.get("line") == 30 and r_.get("col") == 10
               and c_.get("file") == "part:4:8: generated.c" and c_.get("line") == 30
               and bool(collect.LOCATED_ONLY_END.search(msg_)))
-check("collect: the GNU-fold refusals (#980, #997), under a #line name with a newline or with ':4:8: ', are one "
+check("collect: the GNU-fold refusals (#980), under a #line name with a newline or with ':4:8: ', are one "
       "located refusal each, under its code", gf_ok_)
 # The overflow check's refusal quotes a located diagnostic (sysvoid.c in
 # tests/run.sh, at -std=c17): it is the driver's refusal, under its own
