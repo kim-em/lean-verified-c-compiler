@@ -7596,6 +7596,11 @@ fp_bad_ = {
     "a results file of another schema": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", schema="x")}),
     "a results file of another compiler, by its version": dict(fp_good_, **{"gcc-O1.json": fp_top_(
         "gcc-O1", cc_version="clang version 20.1.8")}),
+    # Only the generator's reading of the file differs (no other check sees
+    # it): a Clang file not recording CCC_OVERRIDE_OPTIONS and CL mode's
+    # variables removed, which generate.bench_key reads as no configuration.
+    "a Clang file the generator would not read as clang -O1 (its removed variables not recorded)": dict(
+        fp_good_, **{"clang-O1.json": fp_mod_("clang-O1", unset_env=[])}),
     "a baseline of another release of the pinned GCC's major": dict(fp_good_, **{"gcc-O1.json": fp_top_(
         "gcc-O1", cc_version="gcc14-gcc (GCC) 14.3.0")}),
     "a baseline of another release of the pinned Clang's major": dict(fp_good_, **{"clang-O1.json": fp_top_(
@@ -7773,6 +7778,19 @@ fp_att_names_ = list(fp.candidates("o/r", fp_attempts_(False, [
 check("fetch_pinned: each attempt's artefact is its own: a failed re-run's does not displace the earlier successful "
       "attempt's, a successful re-run's (the newer) does, and only this run's attempt-qualified names are read",
       fp_att_bad_ == [(12, 121)] and fp_att_ok_ == [(12, 122)] and fp_att_names_ == [(12, 121)])
+# The newest artefact's Clang file is one the generator would not read as
+# clang -O1: the older valid artefact is used.
+fp_ue_log_ = []
+fp_ue_paths_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-ue"), get=fp_api_(
+    [fp_run_(12, "2026-12-16"), fp_run_(11, "2026-12-15")], {11: fp_ok_, 12: fp_ok_},
+    {11: fp_art_(11, 110), 12: fp_art_(12, 120)},
+    {110: fp_zip_(fp_files_("index", "o")),
+     120: fp_zip_(dict(fp_files_("index", "n"), **{"clang-O1.json": fp_mod_("clang-O1", unset_env=[])}))}),
+    log=fp_ue_log_.append)
+check("fetch_pinned: a newest artefact with a file the generator would read as another configuration gives way to "
+      "the older valid one",
+      {os.path.basename(os.path.dirname(x_)) for x_ in fp_ue_paths_} == {"11"}
+      and any("run 12: skipped (clang-O1.json is not a results file of clang -O1)" in l_ for l_ in fp_ue_log_))
 # A run re-run while the runs were being read: its newer full set is
 # yielded after an older index set. The full set's files are the newest
 # measurement; the older index set is not read after it.
