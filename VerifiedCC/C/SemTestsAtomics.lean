@@ -2328,7 +2328,7 @@ theorem atomic_flag_decl_not_ok (cs : Array Composite) : ¬ DeclTypeOK T cs (.at
 
 /-- A callback into `int g(_Atomic int x)` (its block, 3, shared at 64):
 the environment passes a 32-bit `int` (`Step.callIn` reads it as the
-.none unqualified parameter type) and `x` is bound to it, which is not the
+unqualified parameter type) and `x` is bound to it, which is not the
 environment's violation; an `int` argument the environment did not pass
 (`AbiVal.unread false 32`) has the parameter's shape and is its
 violation (`EnvViolation`); a 64-bit argument does not have the shape

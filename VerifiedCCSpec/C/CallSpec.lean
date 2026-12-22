@@ -93,10 +93,10 @@ function reads or keeps, one that no view, snapshot or event shows) are
 **Admission.** `CImplementsFrom` assumes that the environment's response
 is permitted at some outcome of its operations (`ContractOK`, the check
 the `callIn` steps make on the outcome they take), and, as
-hypotheses of its own, the specification's precondition, the scalar
+hypotheses of its own, the specification's precondition, the
 admission condition (`CallAdmits`: every decoding of the arguments, for
-a covered definition, binds the parameter list, so the call is no
-`callInUB`) and `Inv`: the contract need not enforce them. The image
+a covered definition, binds the result slot, if any (`BindRes`), and
+then the parameter list, so the call is no `callInUB`) and `Inv`: the contract need not enforce them. The image
 side establishes the admission checks separately (#241), and `Inv` by
 its own argument through the environment's steps and entry operations
 (docs/design/IMAGE-CHECK.md, the invariant-relative handoff). The
@@ -467,7 +467,7 @@ whose call operations (every outcome `EnvOps` permits over the area
 after the trace, `E.area log`) satisfies `Inv`, whose response the environment's
 contract permits at some such outcome (`ContractOK`, the same check the
 `callIn` steps of `openLTS` make, on the shared view of the memory after
-the operations), and that satisfies `spec.pre` and the scalar admission
+the operations), and that satisfies `spec.pre` and the admission
 condition (hypotheses of their own, which the contract need not
 enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (`KeepsInv`). The permission is per outcome (#237): the operations may have

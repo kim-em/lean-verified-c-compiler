@@ -1507,9 +1507,10 @@ are written to be read.
     that outcome, the same check the `callIn` steps make on the outcome
     they take; an execution through an outcome it does not permit is the
     environment's violation, #237); the
-    precondition and the scalar admission condition `CallAdmits` (for a
+    precondition and the admission condition `CallAdmits` (for a
     covered definition, every decoding of the arguments binds the
-    parameter list, so the entry is no `callInUB`) are hypotheses of
+    result slot, if any (`C.BindRes`), and then the parameter list, so
+    the entry is no `callInUB`) are hypotheses of
     their own, which the contract need not enforce; their check by the
     image (#241) is not part of this statement;
   - `safe` is stated per step and excuses one undefined step only: the
@@ -1742,17 +1743,25 @@ assumes of the other code in the process:
   The callee keeps the address in an automatic object of its
   activation, the result slot (`C.BindRes`, bound before the
   parameters, freed at the body's exit; docs/C-SEMANTICS.md,
-  [the result slot](C-SEMANTICS.md#c17-175)): an unobservable 8-byte
-  object, which changes no observable event and no defined behaviour
-  except through placement exhaustion, which restriction 1 (b) covers as
-  for every automatic object (a slot that cannot be placed is
-  `C.Step.callInUB`, as a parameter); it changes the memory's `next`,
-  `clock` and lifetime history, and narrows the set of consistent
-  bounded placements in the same way. A definition with a structure or
-  union result is called in only from the environment until PR C2: the
-  slice refuses every call with such a result in the units, direct or
-  through a pointer, so the units' own callers of one (Quake's
-  `trace_t` callers among them) need C2.
+  [the result slot](C-SEMANTICS.md#c17-175)). It is an 8-byte object
+  that ordinary C evaluation never reads and that the projected boundary
+  observations (`SharedView`, the masked history) never show. The raw
+  memory still holds it, so a trusted `asm` precondition or a
+  raw-memory invariant could see it (the C-SEMANTICS row lists these).
+  It changes no observable event and no defined behaviour except by
+  running out of address space, as every automatic object does:
+  - a slot that cannot be placed at entry is `C.Step.callInUB`, as a
+    parameter is (restriction 1 (a));
+  - a later reveal it makes fail takes restriction 1 (b).
+
+  It changes the memory's `next`, `clock` and lifetime history. It
+  narrows the set of consistent bounded placements in the same way, and
+  when it removes the last bounded one, `C.Mem.Placement` ranges over
+  every consistent placement. PR C1b-ii-b will admit the supported
+  structure-result definitions for calls in from the environment only.
+  The slice refuses every call with such a result in the units, direct
+  or through a pointer, so the units' own callers of one (Quake's
+  `trace_t` callers among them) need PR C2.
 
   A return with a value can have no step when the store has no padding
   layout (#972); PR C1b closes that before the slice admits structure

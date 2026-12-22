@@ -530,7 +530,7 @@ theorem allocLocals_objs {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : All
       · exact (hnew.back ih.1) _ (List.mem_singleton_self _)
       · exact ih.2 b hb⟩
 
-/-- **Binding parameters**: their blocks are objects. -/
+/-- **Binding the result slot**: its block is an object. -/
 theorem bindRes_objs {L : Linked} {a : Act} {m m' : Mem} {p : Option Ptr} {rs}
     (h : BindRes L a m p m' rs) : FunBack m m' ∧ ScopeObjs m' rs := by
   cases h with
@@ -542,6 +542,7 @@ theorem bindRes_objs {L : Linked} {a : Act} {m m' : Mem} {p : Option Ptr} {rs}
     simp only [List.mem_singleton, alloc_snd] at hb; subst hb
     rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl
 
+/-- **Binding parameters**: their blocks are objects. -/
 theorem bindParams_objs {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
     (h : BindParams L a m ps vs a' m' bs) : FunBack m m' ∧ ScopeObjs m' bs := by
   induction h with

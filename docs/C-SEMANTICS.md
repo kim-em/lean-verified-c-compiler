@@ -3008,34 +3008,53 @@ destination's padding through a character type is defined. Indeterminate member 
   result type (`resSlotTy`), initialised with the address the call
   passed first (`InArgs.mem`), as a parameter is with its argument
   (`BindParams`). The body's exit frees it with the parameters
-  (`Step.callIn`, `.endBlock`). It is the storage of the hidden pointer,
-  which the compiled code keeps for the return. *An allowance of the
-  model: it adds or removes no defined behaviour of the C program and
-  changes no observable event, except through placement exhaustion,
-  which restriction 1 (b) covers as for every automatic object.* The
-  slot is no object of the source: no name binds it (`Act.locals`), no
-  declaration lists it and no rule reads it; the result's destination
-  stays `Act.resDest`. It starts private (`Owner.unit`, not exposed);
-  storing the address in it exposes neither the slot nor the result
-  object, and the sharing closure scans the bytes of shared blocks only,
-  so no view (`SharedView`, `envView`'s masked bytes) or snapshot shows
-  it while the placement of the observed blocks is fixed. What it does
-  change: the memory's `next` and `clock`, the lifetime history (a block
-  born at entry and dead at the exit, `Block.born`, `Block.died`), and
-  the set of consistent placements, which must also fit the slot: a
-  call in whose slot cannot be placed is `Step.callInUB`, as for a
-  parameter, and a later placement that fails only because of the
-  slot's 8 bytes takes that rule's own resource fallback, as one a
-  parameter's or a local's bytes make fail does (*Restrictions*, 1 (b);
-  `SemTestsRetMem.slot_unplaced_ub`). A trusted `asm` statement's
-  precondition, which can see private blocks (`envView`), could see it;
-  the slice admits no `asm` statement (`slice.asm`). A
-  definition with a structure or union result is called in only from the
-  environment until PR C2 admits calls with such results in the units
-  (docs/TRUST.md). The slice admits only `return x;` there, `x` an
-  automatic, non-volatile object of the function of exactly the result
-  type, a parameter included; a return of any other expression is
-  refused, a completeness limit (PR C1b-ii; issue #1359).
+  (`Step.callIn`, `.endBlock`). It is the source model's storage of the
+  hidden pointer; the lowering of PR C1b-ii-b will keep the pointer
+  there. *An allowance of the model: it adds or removes no defined
+  behaviour of the C program and changes no observable event, except
+  through running out of address space (restriction 1), as every
+  automatic object does.* The slot is no object of the source: no name
+  binds it (`Act.locals`), no declaration lists it, and no rule of C
+  evaluation reads it; the result's destination stays `Act.resDest`. It
+  starts private (`Owner.unit`, not exposed, not shared). Storing the
+  address in it exposes neither the slot nor the result object. The
+  sharing closure scans the bytes of shared blocks only, so the
+  projections the environment's contracts are stated over (`SharedView`,
+  the masked history of `envView`) do not show it. The unprojected
+  memory does: `envView` itself and a raw snapshot keep the slot and its
+  bytes, and a trusted `asm` statement's precondition (`AsmContract.pre`)
+  or a raw-memory invariant (`CImplementsFrom`) could see it. The slice
+  admits no `asm` statement (`slice.asm`). What the slot changes is:
+  - the memory's `next` and `clock`;
+  - the lifetime history (a block born at entry and dead at the exit,
+    `Block.born`, `Block.died`);
+  - the placements, which must also fit the slot.
+
+  A call in whose slot cannot be placed is `Step.callInUB`, as for a
+  parameter: restriction 1 (a), an allocation with no placement
+  (`SemTestsRestriction1.table`; `SemTestsRetMem.slot_unplaced_ub`).
+  As for any new block, that relies on the recorded comparisons not
+  constraining the fresh block (`alloc_consistent`). After a successful
+  entry, a later step that fails only because of the slot's 8 bytes
+  takes whatever outcome its own rule gives to a placement that the
+  bytes of a parameter or a local make fail:
+  - the resource fallback of restriction 1 (b) for a reveal or an
+    exposure;
+  - `EnvBadOps.allocBad` for a foreign allocation the environment
+    places where the slot must be.
+
+  When the slot removes the last bounded consistent placement,
+  `Mem.Placement` ranges over all consistent placements, so the
+  placements that observations range over can grow, as with any
+  automatic object of that size. A
+  definition with a structure or union result will be admitted (PR
+  C1b-ii-b) only for calls in from the environment. Until PR C2, the
+  slice refuses the calls with such results in the units. The trusted
+  rules for internal calls and returns handle aggregate values without
+  this binding. PR C1b-ii-b will admit only `return x;` there, with `x`
+  an automatic, non-volatile object of the function of exactly the
+  result type, a parameter included. It will refuse a return of any
+  other expression, a completeness limit (issue #1359).
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).
@@ -13015,7 +13034,7 @@ are about the open semantics `openLTS` in an environment `E`.
   `CallAdmits` (over the arguments `InArgs` reads) (for a covered definition that is a target after the
   call operations, as the `callIn` steps judge it, every decoding of the
   arguments in the memory after the call operations, `m₁`, binds the
-  parameter list; that is the memory `Step.callIn`, `Step.callInVol` and
+  result slot, if any (`BindRes`), and then the parameter list; that is the memory `Step.callIn`, `Step.callInVol` and
   `Step.callInUB` decode in: the operations' outcome, which is the
   memory before them when they change nothing and can differ from it,
   since the operations can change what binds (`p_admits_alloc`: before
@@ -17274,8 +17293,8 @@ refusal.
   annotations and the silent environment step, the callee address of
   `Event.callIn`, the environment's operations with a call pending
   (`Event.envStep`), the ABI-width events, the I/O operations, and the
-  operations of `exit` and `abort`. A callback whose parameters cannot
-  be placed (`Step.callInUB`) has the ordinary `callIn` event at the
+  operations of `exit` and `abort`. A callback whose result slot or
+  parameters cannot be placed (`Step.callInUB`) has the ordinary `callIn` event at the
   target. The target produces no `EnvOp.output`/`EnvOp.input` of its own:
   they are the environment's listed operations, unconstrained there.
   The image's area (`EnvSpec.imageArea`, lane C4) is a field of the

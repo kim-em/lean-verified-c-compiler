@@ -271,7 +271,9 @@ def selectCase (v : Int) (body : Stmt) : Option (List PathFrame × Stmt) :=
   (seek (.case v) body).orElse fun _ => seek .dflt body
 
 /-- The outermost frame of an activation's continuation: the end of the
-function body, whose blocks are those of the parameters. -/
+function body, whose blocks live as long as the activation: the
+parameters, the result slot (`BindRes`) and `__builtin_alloca` objects
+(`Cont.addBase`). -/
 def Cont.base : Cont → Cont
   | .stop => .stop
   | .endBlock bs .stop => .endBlock bs .stop
@@ -281,7 +283,7 @@ def Cont.base : Cont → Cont
   | .stmtExpr _ _ _ _ _ k => k.base
 
 /-- Add the block `b` to the blocks of the outermost frame of an
-activation's continuation (`Cont.base`, those of the parameters), whose
+activation's continuation (`Cont.base`, those of the activation), whose
 lifetimes end only when the activation returns: the object of a
 `__builtin_alloca` (GCC manual, *Other Builtins*: its lifetime "ends just
 before the calling function returns to its caller ... even when
@@ -718,10 +720,11 @@ allocated and initialised with `p`, before the parameters are, as
 `BindParams` does for a parameter; its block `b` is the first of the
 blocks the body's exit frees (`Step.callIn`). The slot is no object of
 the source: no name binds it (`Act.locals`), no declaration lists it,
-and no rule reads it; `Act.resDest` stays the result's destination. It
-is the storage of the hidden pointer, which the compiled code keeps
-(docs/C-SEMANTICS.md, `c17-175`). Without a result object it
-binds nothing. -/
+and no rule of C evaluation reads it (a trusted `asm` precondition sees
+the whole memory); `Act.resDest` stays the result's destination. It is
+the source model's storage of the hidden pointer, where the lowering of
+PR C1b-ii-b will keep it (docs/C-SEMANTICS.md, `c17-175`). Without a
+result object it binds nothing. -/
 inductive BindRes : Act → Mem → Option Ptr → Mem → List BlockId → Prop
   | none {a m} : BindRes a m none m []
   | some {a m p n c al m₂} : sizeOf L.target (resSlotTy a.fn).ty = some n →

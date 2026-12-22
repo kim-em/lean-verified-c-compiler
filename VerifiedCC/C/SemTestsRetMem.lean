@@ -155,6 +155,10 @@ theorem buf_only_cand (b : BlockId) (blk : Block) (a : Nat) : Mem.Cand mGood 409
 /-- The type of `s`'s result slot (`BindRes`): `struct t *`. -/
 def slotDecl : DeclTy := LS.declTy 0 (resSlotTy sF)
 
+/-- The slot's type is an unqualified `struct t *`, not `void *` or the
+structure itself. -/
+theorem slotTy_eq : resSlotTy sF = .mk (.pointer tTy) {} none := rfl
+
 /-- `mGood` (after the address's decoding) with the result slot
 allocated: block 2, of 8 bytes. -/
 def mSlot : Mem := (mGood.bumpAmb.alloc 8 8 slotDecl (.object true) .unit false).1
@@ -192,18 +196,18 @@ theorem good_callIn : ∃ m₃,
 
 /-- **The result slot is private, and its binding leaves the result
 object as it was**: whatever `BindRes` binds for `s` in `mGood`, after
-the address's decoding, is block 2 alone, owned by the units and not
-exposed, and block 1 (the environment's object) is unchanged. -/
+the address's decoding, is block 2 alone, owned by the units, not
+exposed and not shared, and block 1 (the environment's object) is unchanged. -/
 theorem slot_private {m₂ : Mem} {rs : List BlockId} (h : BindRes LS aS mGood.bumpAmb (some (.blk 1 0 .whole)) m₂ rs) :
     rs = [2] ∧ (m₂.blocks 2).map (·.owner) = some .unit ∧ (m₂.blocks 2).map (·.exposed) = some false ∧
-      m₂.blocks 1 = mGood.blocks 1 := by
+      (m₂.blocks 2).map (·.shared) = some false ∧ m₂.blocks 1 = mGood.blocks 1 := by
   cases h with
   | some _ _ _ hi =>
     cases hi with
     | mk _ hb _ =>
       simp only [Mem.alloc, Mem.update, Mem.bumpAmb, mGood, mem, ↓reduceIte, Option.some.injEq] at hb
       subst hb
-      refine ⟨rfl, ?_, ?_, ?_⟩ <;> simp [Mem.update, Mem.commit, Mem.setBytes, Mem.alloc, Mem.bumpAmb, mGood, mem]
+      refine ⟨rfl, ?_, ?_, ?_, ?_⟩ <;> simp [Mem.update, Mem.commit, Mem.setBytes, Mem.alloc, Mem.bumpAmb, mGood, mem]
 
 /-! ### A result slot that cannot be placed -/
 
