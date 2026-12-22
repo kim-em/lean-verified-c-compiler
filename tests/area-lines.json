@@ -925,7 +925,7 @@
   ]
  },
  "tests/build-systems/run.sh": {
-  "digest": "df872e8b85e8ca96c8502d41cd1a03e7b2da988062647877726dcb089ff3bb1c",
+  "digest": "f1c99a8ce0351dfce52e25eb9c5e9ca3f16cacd6fc9222c6e63d45233a69eae2",
   "none": [
    "# Real builds with CC=lean-cc (PLAN.md, milestone 5; docs/TESTING.md,",
    "#        lean-cc's objects (docs/DRIVER.md, *Checking separate links*),",
@@ -1127,7 +1127,7 @@
   ]
  },
  "tests/debug/run.sh": {
-  "digest": "ec01154923806669fb45d2c2df468b84815af9632b6c2357e2bcd6671b567a4e",
+  "digest": "b3bc7a0f5527fb8d81b24deb134b6769b030a439e74fe65942ef08fb44ed220e",
   "none": [
    "# Debug information in the driver (M11 D1b3a; docs/design/HARDENING.md,",
    "# *D: debug information*; docs/DRIVER.md, *Line tables*): lean-cc -g.",
@@ -1618,7 +1618,7 @@
   ]
  },
  "tests/driver/ast-record.sh": {
-  "digest": "bc0fed415fbe181019e4d4b842bb651dc4566160bd69b673da29fde18cd1c0cb",
+  "digest": "8c92c2d862f2e9579817456f2098a4f83d78785d4ec0c01c50bf5fdaf4a7bf5e",
   "none": [
    "# lean-cc -c with -fvcc-ast-record= and --check-ast-record= (docs/LVCC-COMPILE.md,",
    "# Usage: tests/driver/ast-record.sh LEAN-CC OUTDIR",
@@ -1718,7 +1718,7 @@
   ]
  },
  "tests/driver/flags.sh": {
-  "digest": "b9cbbb17ec4a27eef506e2d3cf6295f8b74f4ef0fa4e4593ddb3a6f591dc84f4",
+  "digest": "ec2cf4ffbfbbe0ace250e6dd389d7b5a3a8af402d62ae48e6fbbcebd8e134fff",
   "none": [
    "# (docs/DRIVER.md). This checks argument parsing and pass-through, and,",
    "# (docs/PROFILE.md, CPU features), whatever the host gcc's default -march.",
@@ -2252,8 +2252,10 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "7c5747a0ac7f8643547130da2476f944e5053d23b1cb547717c8201ddd34be04",
+  "digest": "dbd8d1062bcfceb7ac54151766bd00c1dfec0271dbb9cb8645fd8506c3d76ca0",
   "none": [
+   "if python3 -I -c 'import sys",
+   "python3 -I -c 'import sys",
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
    "#        tests/run.sh --list",
@@ -2582,7 +2584,7 @@
    "# The folded-remainder gate runs before BoolInit's (Driver/BoolInit.lean's",
    "sub_harness \"emit smoke (tests/emit/smoke.sh)\" \"emit smoke\" \"$out/emit-smoke.log\" \"$erc\"",
    "sub_harness \"regalloc corpus (tests/regalloc-corpus.sh)\" \"regalloc corpus\" \"$out/regalloc-corpus.log\" \"$rrc\" \"\" notes",
-   "elif ! python3 -I -c 'import sys; b = open(sys.argv[1], \"rb\").read(); fs = b[b.index(b\"vcc-unit-8\\x00\"):].split(b\"\\x00\"); sys.exit(0 if fs[8] == b\"pic2\" and fs[10] == b\"hidden\" else 1)' \"$fxo\" \\\n|| ! LC_ALL=C readelf -sW \"$fxo\" > \"$lk/fx.syms\" \\\n|| ! awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/fx.syms\" | sort > \"$lk/fx.vis\" \\\n|| [ \"$(cat \"$lk/fx.vis\")\" != \"$(printf 'vcc_lake_add GLOBAL HIDDEN\\nvcc_lake_dot GLOBAL HIDDEN')\" ]; then",
+   "elif ! python3 -I -c 'import sys; b = open(sys.argv[1], \"rb\").read(); fs = b[b.index(b\"vcc-unit-9\\x00\"):].split(b\"\\x00\"); sys.exit(0 if fs[8] == b\"pic2\" and fs[10] == b\"hidden\" else 1)' \"$fxo\" \\\n|| ! LC_ALL=C readelf -sW \"$fxo\" > \"$lk/fx.syms\" \\\n|| ! awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/fx.syms\" | sort > \"$lk/fx.vis\" \\\n|| [ \"$(cat \"$lk/fx.vis\")\" != \"$(printf 'vcc_lake_add GLOBAL HIDDEN\\nvcc_lake_dot GLOBAL HIDDEN')\" ]; then",
    "--check-env) [ \"$check_env\" = 0 ] || { echo \"run.sh: --check-env given twice; $usage\" >&2; exit 2; }; check_env=1; shift ;;",
    "[ \"$only_set\" = 0 ] && [ \"$gate\" = 0 ] && [ \"$check_env\" = 0 ] || { echo \"run.sh: --list takes no other option; $usage\" >&2; exit 2; }",
    "echo \"run.sh: --check-env goes with --gate alone; $usage\" >&2; exit 2",
