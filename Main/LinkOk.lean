@@ -1643,7 +1643,7 @@ theorem link_ok (hO : OursOk units ours) (hF : ForeignFor units foreign commons 
           beq_self_eq_true, decide_eq_true_eq]
         exact mem_eraseWith_labels.mpr ⟨hl, hE⟩
     case ro =>
-      unfold LinkWithFacts.roObjErrsL
+      unfold Link.Linked.readOnlyObjects
       split
       · rfl
       · apply List.filterMap_eq_nil_iff.mpr
@@ -1657,7 +1657,14 @@ theorem link_ok (hO : OursOk units ours) (hF : ForeignFor units foreign commons 
         dsimp only
         split
         next a ha =>
-          rw [ite_eq_left (Or.inr (writable_after hO hF hP _ hpL hwf hco hxc (x := (l, n)) ha))]
+          rw [ite_eq_left_of_eq_true]
+          apply eq_true
+          apply List.all_eq_true.mpr
+          intro r hr
+          apply decide_eq_true
+          have h1 := (hulls_sub_hull hwf hr).2.2
+          have h2 := writable_after hO hF hP _ hpL hwf hco hxc (x := (l, n)) ha
+          exact Or.inr (Nat.le_trans h1 h2)
         next => rfl
   rw [LinkWithFacts.linkWith_eq]
   simp [hbad, herrs]

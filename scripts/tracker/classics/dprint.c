@@ -16,10 +16,17 @@
 #include <stdio.h>
 
 int main(void) {
+#ifdef DPRINT_REPEAT
+  /* bench/run.py's bench-sized build: DPRINT_REPEAT repetitions. */
+  for (long rep = 0; rep < DPRINT_REPEAT; rep++) {
+#endif
   double x = 1.0;
   for (int i = 0; i < 8; i++) {
     printf("%d %.7f\n", i, x);
     x = x * 1.5;
   }
+#ifdef DPRINT_REPEAT
+  }
+#endif
   return 0;
 }

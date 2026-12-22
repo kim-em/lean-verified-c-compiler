@@ -41,14 +41,17 @@ theorem not_envPlaceFail {A : Nat → Prop} {m : Mem} {ops : List EnvOp} (hr : L
   | free _ _ _ _ _ ih => exact ih fun op hop => hr op (by simp [hop])
   | output _ ih => exact ih fun op hop => hr op (by simp [hop])
   | input _ ih => exact ih fun op hop => hr op (by simp [hop])
+  | loaderWrite _ _ _ _ _ _ _ ih => exact ih fun op hop => hr op (by simp [hop])
+  | handoff _ _ _ ih => exact ih fun op hop => hr op (by simp [hop])
 
 /-- **The environment's operations that read nothing keep the units'
 blocks** that are not writable (the functions' blocks) or not shared (a
-unit's private statics), and not on its heap, the next block id or a later one, and the definitions external
+unit's private statics) and no loader data object (`Block.loaderData`,
+which a loader write may change), and not on its heap, the next block id or a later one, and the definitions external
 calls fixed. -/
 theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.EnvOps A ops m')
     (hr : Libc.NoReads ops) (hw : MInv m) :
-    (∀ b blk, m.blocks b = some blk → (blk.isWritable = false ∨ blk.shared = false) → blk.owner ≠ .envHeap →
+    (∀ b blk, m.blocks b = some blk → (blk.isWritable = false ∨ (blk.shared = false ∧ blk.loaderData = none)) → blk.owner ≠ .envHeap →
       m'.blocks b = some blk) ∧
       m.next ≤ m'.next ∧ m'.extDefs = m.extDefs := by
   induction he with
@@ -62,7 +65,7 @@ theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.E
       subst e; rw [hs.1] at hb'; cases hb'
       rcases hw' with hw' | hw'
       · exact absurd hwr.1 (by simp [hw'])
-      · have := hs.2.2.2.1; rw [hw'] at this; cases this
+      · have := hs.2.2.2.1; rw [hw'.1] at this; cases this
     simp [Mem.update, hne, hb']
   | @alloc m₀ _ a n ops blk hn ha hb hv hkb hrest ih =>
     have h₁ : EnvOps A m₀ [.alloc a n] ((m₀.alloc n 1 .unknown (.object true) .envHeap false).1.update m₀.next
@@ -83,6 +86,20 @@ theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.E
     simp [Mem.free, Mem.update, hne, hb']
   | output _ ih => exact ih (fun op hop => hr op (by simp [hop])) hw
   | input _ ih => exact ih (fun op hop => hr op (by simp [hop])) hw
+  | @loaderWrite m₀ _ s off v ops b blk h0 hb hd hal ho hwr hrest ih =>
+    have h₁ : EnvOps A m₀ [.loaderWrite s off v] (m₀.update b (setBytes blk off [.int v])) :=
+      .loaderWrite h0 hb hd hal ho hwr .nil
+    obtain ⟨hk, hn, hx⟩ := ih (fun op hop => hr op (by simp [hop])) (VerifiedCC.Proof.CStep.envOps_pres h₁ hw).1
+    refine ⟨fun b' blk' hb' hw' ho' => hk b' blk' ?_ hw' ho', hn, hx⟩
+    have hne : b' ≠ b := fun e => by
+      subst e; rw [hb] at hb'; cases hb'
+      rcases hw' with hw' | hw'
+      · exact absurd hwr.1 (by simp [hw'])
+      · rw [hw'.2] at hd; cases hd
+    simp [Mem.update, hne, hb']
+  | handoff _ _ _ ih =>
+    obtain ⟨hk, hn, hx⟩ := ih (fun op hop => hr op (by simp [hop])) ⟨hw.bounded, hw.died, hw.consistent⟩
+    exact ⟨hk, hn, hx⟩
 
 /-- **A function's block after the environment's operations that read
 nothing** was there before, of the same kind and sharing: the operations
@@ -132,6 +149,21 @@ theorem envOps_fnBlock {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : 
     · exact ⟨blk₁, by simpa [Mem.free, Mem.update, e] using hb₁, hk, hsh⟩
   | output _ ih => exact ih (fun op hop => hr op (by simp [hop]))
   | input _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+  | @loaderWrite m₀ _ sy off v ops b blk _ _ _ _ _ hwr hrest ih =>
+    intro b' blk' hb' hf
+    obtain ⟨blk₁, hb₁, hk, hsh⟩ := ih (fun op hop => hr op (by simp [hop])) b' blk' hb' hf
+    by_cases e : b' = b
+    · subst e
+      simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb₁
+      subst hb₁
+      exfalso
+      have hk' : blk.kind = blk'.kind := by simpa [Mem.setBytes] using hk
+      have hw : blk.isWritable = true := hwr.1
+      revert hw hf
+      simp only [Block.isWritable, Block.isObject, hk']
+      split <;> simp
+    · exact ⟨blk₁, by simpa [Mem.update, e] using hb₁, hk, hsh⟩
+  | handoff _ _ _ ih => exact ih (fun op hop => hr op (by simp [hop]))
 
 section
 variable {L : Linked} {E : EnvSpec}

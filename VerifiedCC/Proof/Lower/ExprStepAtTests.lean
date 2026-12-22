@@ -81,7 +81,7 @@ example : MidEnterAt true := midEnter_holds true
 
 /-- **The expression-step theorem at the flag**, with every part and
 seam proved at `true`. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 example {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hS : SettingAt true ps us) {E : C.EnvSpec} {log : List C.Event}
     {i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.expr e c k a stk m))
@@ -330,6 +330,7 @@ def ppI : Instr → String
   | .intToPtr x e => s!"t{x.idx}:ptr := intToPtr({ppE e})"
   | .ptrTruth x p => s!"t{x.idx}:i32 := ptrTruth({ppE p})"
   | .copy d s n pad => s!"copy {ppE d} {ppE s} {n}{if pad.isEmpty then "" else s!" pad {pad}"}"
+  | .exposeFrags p n => s!"exposeFrags {ppE p} {n}"
   | .call dst f _ args =>
     let d := match dst with | some ⟨t, x⟩ => s!"t{x.idx}:{tyS t} := " | none => ""
     let c := match f with | .direct g => g.name | .indirect p => ppE p
@@ -347,6 +348,8 @@ def ppI : Instr → String
   | .armw (t := t) op x p v al o fn =>
     s!"t{x.idx}:{tyS t} := armw{if fn then " fnptr" else ""} {ctor (reprStr op)} {ctor (reprStr o)} {ppE p} {ppE v} @{al}"
   | .afence o => s!"afence {ctor (reprStr o)}"
+  | .vaStart p => s!"vaStart {ppE p}"
+  | .vaEnd p => s!"vaEnd {ppE p}"
 
 /-- A braced statement. -/
 def br (s : String) : String := "{" ++ s ++ "}"

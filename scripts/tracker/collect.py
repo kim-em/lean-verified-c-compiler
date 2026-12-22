@@ -1367,7 +1367,7 @@ def workload_table(br):
     """bench/run.py's WORKLOADS as JSON: each workload's smoke-mode and
     target-mode build and run, with their build ids and recorded args."""
     def recipe(w):
-        keep = ("srcs", "incs", "defs", "libs", "flags_str", "args", "reference", "validate")
+        keep = ("srcs", "incs", "defs", "libs", "flags_str", "args", "stdin", "reference", "validate")
         return dict({k: w[k] for k in keep if k in w}, build_id=br.build_id(w), recorded_args=br.recorded_args(w))
     return {w["name"]: dict(smoke=recipe(w), target=recipe(br.target_mode(w))) for w in br.WORKLOADS}
 
