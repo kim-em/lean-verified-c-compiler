@@ -5667,6 +5667,36 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
 | `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
 
+## Function pointers to types without a prototype (fn-ptr F3e, #1356)
+
+Registered on the PR: `scripts/mutation_check_test.py` checks that each
+hunk applies exactly once. `extcall-exc-always`,
+`extcall-exc-untyped-only`, `unproto-decl-addr-ok` and
+`unproto-callee-unwalked` were run once on the PR
+(`scripts/mutation_check.py -j 4`, without the artifact cache): 4/4 killed by their named tests. The other kills have not been run (the
+merge policy runs mutations weekly on the hosted runner, never on the
+merge path), so for them each "Killed by" entry is the test the mutant
+is meant to fail, not a verified kill.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `unproto-ptr-params` | Frontend/Slice | CType.slice?: a pointer to a function type without a prototype that lists parameter types is a slice type | tests/lean/IntakeTests `unproto_ptr_slice` | not measured |
+| `unproto-ind-fnptr-arg` | Frontend/Slice | unprotoPtrArg: a call without a prototype through a pointer may pass a pointer to a function | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `unproto-ind-any-arg` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass any argument | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `unproto-ind-unbounded` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass more than `maxCallArgs` arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `unproto-ind-params` | Frontend/Slice | unprotoCallOk: a call through a pointer to a type without a prototype is accepted whatever its arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `proto-params-unchecked` | Frontend/Slice | checkProtoParams: a definition's parameter may have another slice type than its function type's | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
+| `proto-params-exempt-all` | Frontend/Slice | checkProtoParams: the declared-side exemption replaced by `true`, so every pair is exempt | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
+| `unproto-call-twin-unchecked` | Frontend/Slice | callTwin?: the arguments' types of a call through a pointer to a function type without a prototype are not checked for twins | tests/lean/IntakeTests `fnptr_twin_unproto_call` | not measured |
+| `unproto-ind-count-msg` | Frontend/Slice | checkUnprotoCall: a call through a pointer refused only for its number of arguments gets the type restriction's message | tests/lean/IntakeTests `unproto_indirect_count_msg` | not measured |
+| `redecl-shape-params` | Frontend/Slice | checkRedeclShape: a definition's parameter may differ from its composite type's in having a prototype | tests/lean/IntakeTests `redecl_shape_checked` | not measured |
+| `redecl-shape-result` | Frontend/Slice | checkRedeclShape: a definition returning a pointer to a function may have other declarations | tests/lean/IntakeTests `redecl_shape_checked` | not measured |
+| `extcall-untyped-knr` | C/Step | ExtCallOK: without a contract type, a call is checked as for the old-style status the first call recorded, not as for an old-style definition | C/SemTestsExtDef `ext_knr_after_proto` | not measured |
+| `unproto-decl-addr-ok` | Frontend/Slice | unprotoDeclAddr: the address of a function the unit only declares without a prototype is admitted (the merge with #1349) | tests/lean/IntakeTests `unproto_decl_addr_checked` | not measured |
+| `unproto-callee-unwalked` | Frontend/Slice | compNode: the callee of a call that is not direct is not walked, so an address it takes is not checked | tests/lean/IntakeTests `unproto_callee_walked` | not measured |
+| `extcall-exc-always` | C/Step | ExtCallOK: a call without a prototype always takes the old-style exceptions, also against an exact prototyped contract | C/SemTestsExtDef `ext_klen_exact_proto_refuses` | not measured |
+| `extcall-exc-untyped-only` | C/Step | ExtCallOK: a call without a prototype takes the old-style exceptions only without a contract type, not for an exact old-style contract | C/SemTestsExtDef `ext_klen_exact_knr_takes` | not measured |
+
 ## Deferred stores and early reads
 
 `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd`,

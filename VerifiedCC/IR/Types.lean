@@ -267,7 +267,12 @@ unit (of any linkage), called directly when called without one, at the definitio
 declaration with no parameter list of a result with no mark, called
 directly with no argument, at `T (void)` (`Slice.unprotoDeclOk`,
 `Slice.unprotoCallOk`; its declaration lowers as variadic,
-`Lower.declVariadic`, so it fixes only the result), and for an admitted call the IR's check is
+`Lower.declVariadic`, so it fixes only the result); since fn-ptr F3e it also takes a pointer
+to a function type without a prototype (`T (*)()`) as an object's type, subject to the checks on each operation (`p == 0` is admitted; `p + 1` is not),
+and a call through such a pointer only
+with pointers to object types or to `void` as arguments, at which an internal definition the call has a C call
+step to has the call's signature (`Proof.Lower.call_sig_ptr`), and, for an external call whose C check succeeds,
+the IR's check against each lowered declaration holds (`Proof.Common.extSigOK_of_extCallOK_ptr`), and for an admitted call the IR's check is
 proved from C's (`Proof.Common.extSigOK_of_extCallOK` for an external
 call; the simulation for an internal one, from C's compatibility check
 for a prototyped definition and, for a call of a definition without a

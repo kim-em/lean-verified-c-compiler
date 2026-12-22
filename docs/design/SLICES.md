@@ -1819,6 +1819,68 @@ outside the slice now use one with a `long double` parameter
 (`fnptr-member*.c`, `fnptr-sig-ldouble.c`, and the accept fixture
 `fnptr-member-out.c`).
 
+### Pointers to function types without a prototype (fn-ptr F3e)
+
+Since fn-ptr F3e the intake also takes a pointer to a function type
+without a prototype that lists no parameter types, `T (*)()` (C17
+6.7.6.3p14), whose result is the slice's. `Slice.Ty.fn` forgets the
+prototype: `T (*)()` has the slice type of `T (*)(void)`. A function type
+without a prototype whose `FunType.params` is not empty is refused as
+before: a synthetic form the checker refuses, which the frontend does not
+produce (it keeps an old-style definition's parameter declarations in
+its body, its type's list empty; C17 6.7.6.3p14-p15 distinguish an
+identifier list from a prototype's parameter type list). Such pointers convert to and from compatible prototyped ones
+(6.7.6.3p15, 6.3.2.3p8), and a call through one (6.5.2.2p6) is in the
+slice when it passes at most `Slice.maxCallArgs` arguments, each a
+pointer to an object type or to `void` (`Slice.unprotoIndirectOk`,
+`slice.call`), in addition to the ordinary checks of its expressions
+and their types (a `long double *` argument is still refused for its
+type, `slice.type`). C's check of the arguments against the callee's
+parameters then makes each parameter such a pointer too, so the IR's
+signature check holds (`Proof.Lower.call_sig_ptr`,
+`Proof.Common.extSigOK_of_extCallOK_ptr`). The call is also checked
+for twins (`slice.fnptr-twin`, decision 72) at the function type its
+arguments' types give it (`Slice.callTwin?`), by the intake and by the
+link check across units (`Driver.CLinkCheck.twinUnitsOK`), since the
+callee's type has no parameter types to inspect. Two completeness limits apply:
+
+* integer, floating and function pointer arguments are refused. C17
+  6.5.2.2p6 defines a call that passes an `int` for an old-style
+  definition's `unsigned int`, and the reverse, when the value is
+  representable in both types, and the IR's signatures record
+  signedness, so lifting this means relaxing that comparison (#1341);
+* a prototyped definition whose parameter's declared type has another
+  slice type than its function type's, from a nested function type's
+  prototype (`void g(void (*)(int)); void g(void (*cb)()) { }`,
+  compatible but of different slice types), is refused
+  (`Slice.checkProtoParams`, `slice.function`); `void g(void (*)(void));
+  void g(void (*cb)()) { }`, of one slice type, passes this check (and is
+  refused by the next one).
+
+A definition whose type may differ from its composite type is also
+refused, by decision 72 (`Slice.checkRedeclShape`, `slice.function`).
+The semantics checks a call (6.5.2.2p9) against the function's type
+merged over all its declarations, while C checks it against the type the
+function is defined with (the composite of the declarations visible
+there, 6.2.7p3-p4). Compatibility is not transitive across a type
+without a prototype: a call through `void (*)(void (**)(int))` to `static
+void f(void (**p)()) { }` is defined, and stays so in C after a later
+`static void f(void (**p)(void));`, but not against the merged type. The
+check refuses a prototyped definition whose parameter's declared type
+differs from the merged parameter in having a prototype at a nested
+function type, and a definition with another declaration whose result
+holds a pointer to a function (the defined result is not recorded).
+
+Quake's net_main.c keeps its poll procedures as `void (*procedure)()`.
+Its call `pp->procedure(pp->arg)` to a procedure defined `(void)` is
+undefined (6.5.2.2p6): C's argument check refuses it
+(`SemTestsFnPtr.extra_arg_not_ok`), so no call step makes it and it
+goes `wrong` (`Step.callUB`). Fixtures:
+`tests/intake/accept/fnptr-unproto.c` (with its foreign component) and
+`tests/intake/reject/fnptr-unproto-*.c`; IntakeTests
+`unproto_indirect_checked`, `unproto_ptr_slice`,
+`unproto_param_merge_checked` and `redecl_shape_checked`.
+
 ## Functions without a prototype (the `functions` unblocker, PR B and its successor)
 
 The intake admits a function without a prototype (C17 6.7.6.3p14: a K&R
@@ -1830,7 +1892,9 @@ direct call of such a definition, the function's type (merged over its
 declarations) having no prototype (`Slice.checkFunction`,
 `Slice.unprotoCallOk`, `slice.call`), or a call with no argument
 through a declaration `T f();` of a function the unit does not define
-(below). A call of a definition in the caller's unit must pass as many
+(below), or, since fn-ptr F3e, a call through a pointer to a type
+without a prototype with pointer arguments (above). A direct call of a
+definition in the caller's unit must pass as many
 arguments as the definition has parameters, each of a type (after the
 default argument promotions, which the frontend applies) compatible with
 its parameter's declared type (`C.funCompat` of the call's type,
@@ -1891,10 +1955,18 @@ lowered at `T (void)`, the signature of its call type, and the
 declaration as a variadic one with no fixed parameter
 (`Lower.declVariadic`), which fixes only the result, so another unit's
 prototype `T (void)` and the image check's contract (`ImageCheck.protosOf`,
-arity 0) agree with it. An evaluated expression that keeps the
-function's address, a pointer to its type without a prototype, is
-refused by the pointer-type checks (`slice.type`, `unproto-addr.c` and,
-through unary `&`, `unproto-addr-amp.c`). A program in which one unit
+arity 0) agree with it. The function's address, taken anywhere but as
+a direct callee (decayed, through unary `&`, in a static initialiser),
+is refused (`Slice.unprotoDeclAddr`, `slice.function`, `unproto-addr.c`
+and `unproto-addr-amp.c`): since fn-ptr F3e (#1356) a pointer to a type
+without a prototype is a slice type, and a call through it may pass
+arguments. The declaration leaves the parameters open (C17
+6.7.6.3p14), while the image check's contract asserts arity 0, which
+only the unit's own direct calls bear out (with only `void ping();`,
+`void (*gp)() = ping; gp(&x)` is defined for a foreign `void ping(int
+*)`). The refusal covers the addresses the unit takes; a pointer to the
+same function that foreign code supplies is outside it, a gap of the
+image check's inference filed separately. A program in which one unit
 calls an external `f` through `int f();` and another through `int
 f(int)`, the environment defining `f` as `int f(int x)`, gets two
 contracts and the image check refuses it, a completeness limit: C17

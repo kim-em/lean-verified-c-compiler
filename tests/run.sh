@@ -1529,6 +1529,30 @@ if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-n
    && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
   pass "shared: a non-PIE build takes the address of a function a unit of the link defines, checked"
 else fail "shared: non-PIE fa-init.c or fa-cross.o with fa-def.c: $(head -3 "$shd/err")"; fi
+# The address of a function the unit only declares without a prototype
+# (`void ping();`, #1349's declaration) is refused at the intake
+# (Slice.unprotoDeclAddr, slice.function), even linked -fPIE -no-pie with
+# a lean-cc unit that defines it; the direct zero-argument call of the
+# same declaration, linked so with `void ping(void)` and with `void
+# ping()`, runs as gcc's program (-std=gnu17: under C23, gcc's default
+# from GCC 15, `void ping();` would be a prototype).
+printf 'int putchar(int);\nvoid ping();\nvoid (*fp)(void);\nint main(void) { fp = (void (*)(void))ping; fp(); return putchar(10) != 10; }\n' > "$shd/fa-unproto.c"
+printf 'int putchar(int);\nvoid ping();\nint main(void) { ping(); ping(); return putchar(10) != 10; }\n' > "$shd/fa-unproto-call.c"
+printf 'int putchar(int);\nvoid ping(void) { putchar(112); }\n' > "$shd/fa-unproto-def.c"
+printf 'int putchar(int);\nvoid ping() { putchar(113); }\n' > "$shd/fa-unproto-knr.c"
+rm -f "$shd/fa-up"
+if rej1 scc -fPIE -no-pie "$shd/fa-unproto.c" "$shd/fa-unproto-def.c" -o "$shd/fa-up" 2>"$shd/err" && [ ! -e "$shd/fa-up" ] \
+   && has -F -- "$shd/fa-unproto.c:4:" < "$shd/err" && has -F -- "[slice.function]" < "$shd/err"; then
+  pass "shared: the address of a function declared without a prototype is refused at the intake (slice.function), -fPIE -no-pie"
+else fail "shared: -fPIE -no-pie fa-unproto.c: $(head -3 "$shd/err")"; fi
+for d in def knr; do
+  rm -f "$shd/fa-up-gcc" "$shd/fa-up"
+  if gcc -std=gnu17 -w "$shd/fa-unproto-call.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up-gcc" && "$shd/fa-up-gcc" > "$shd/fa-up-gcc.out" \
+     && scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-unproto-call.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up" 2>"$shd/err" \
+     && "$shd/fa-up" > "$shd/fa-up.out" && cmp -s "$shd/fa-up-gcc.out" "$shd/fa-up.out"; then
+    pass "shared: the direct zero-argument call of a function declared without a prototype, defined by fa-unproto-$d.c, runs as gcc's"
+  else fail "shared: fa-unproto-call.c with fa-unproto-$d.c: $(head -3 "$shd/err")"; fi
+done
 rm -f "$shd/fa-np" "$shd/fa-cross.o"
 if scc -fno-pie -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
    && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \

@@ -451,4 +451,117 @@ theorem call_sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
   rw [e, hsig] at hfs
   exact (Option.some.inj hfs).symm
 
+
+/-! ### A call without a prototype through a pointer (fn-ptr F3e)
+
+A call through a pointer to a function type without a prototype is made
+at its arguments' own types (`Slice.callType`), each a pointer to an
+object type or to `void` (`Slice.unprotoIndirectOk`). C's check of the
+arguments against the definition's passed parameter types (`C.ArgsOK`)
+makes each of those such a pointer (`Common.argsOK_ptrObj`), and so each
+of the types the definition is entered at (`Slice.defType`), which have
+the parameters' slice types (`SF.DefSliceAt`). So the definition's
+signature is the call's (`Common.sigOfK?_ptrs`). -/
+
+/-- A pointer to an object type or to `void` keeps that shape across
+types of one slice type. -/
+theorem ptrObj_of_slice {q q' : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ)
+    (h' : Slice.QualType.slice? q' = some τ) (hp : Common.PtrObj q.ty) : Common.PtrObj q'.ty := by
+  refine ⟨?_, by rw [isFnPtr_slice h', ← isFnPtr_slice h]; exact hp.2⟩
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+  obtain ⟨t', qs', w', rfl, -, ht'⟩ := slice_ty h'
+  obtain ⟨⟨x, hx⟩, -⟩ := hp
+  simp only [QualType.ty] at hx ⊢
+  subst hx
+  rcases ctype_slice ht with ⟨k, -, h1, -⟩ | ⟨q₁, τ₁, -, rfl⟩
+  · cases h1
+  · rcases ctype_slice ht' with ⟨k, -, -, h2⟩ | ⟨q₂, τ₂, rfl, -⟩
+    · cases h2
+    · exact ⟨_, rfl⟩
+
+/-- `ptrObj_of_slice` with the other type's slice type at either flag
+(`sliceAt?`). -/
+theorem ptrObj_of_sliceAt {vo : Bool} {q q' : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ)
+    (h' : Slice.QualType.sliceAt? vo q' = some τ) (hp : Common.PtrObj q.ty) : Common.PtrObj q'.ty := by
+  refine ⟨?_, by rw [isFnPtr_sliceAt h', ← isFnPtr_slice h]; exact hp.2⟩
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+  obtain ⟨⟨x, hx⟩, -⟩ := hp
+  simp only [QualType.ty] at hx
+  subst hx
+  rcases ctype_slice ht with ⟨k, -, h1, -⟩ | ⟨q₁, τ₁, -, rfl⟩
+  · cases h1
+  · obtain ⟨t', qs', w', rfl, ⟨k, -, -, h2⟩ | ⟨q₂, τ₂, rfl, -⟩⟩ := sliceAt_shape h'
+    · cases h2
+    · exact ⟨_, rfl⟩
+
+theorem ptrObj_args {args : Array Expr}
+    (h : ∀ a ∈ args.toList, ∃ t q w, a.ty.ty = .pointer (.mk t q w) ∧ ∀ f, t ≠ .function f) :
+    ∀ a ∈ args.toList, Common.PtrObj a.ty.ty := by
+  intro a ha
+  obtain ⟨t, q, w, he, hf⟩ := h a ha
+  refine ⟨⟨_, he⟩, ?_⟩
+  rw [he]
+  cases t with
+  | function f => exact absurd rfl (hf f)
+  | _ => rfl
+
+/-- **The lowered signatures agree**, for a call without a prototype
+through a pointer (`Slice.unprotoIndirectOk`) of a definition that is not
+variadic, from C's checks of the call (`hc`: compatible types, so
+compatible results, 6.5.2.2p9; `hargs`: the arguments agree with the
+parameters' passed types, or are `C.ArgExc`'s pointers, 6.5.2.2p6). -/
+theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ u₃ u₄ : Nat} {exc : Bool}
+    {vs : List C.Val}
+    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hpm : body.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) =
+      (Slice.defType d body).params.map (Slice.QualType.sliceAt? vo))
+    (hpar : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧
+      Slice.QualType.slice? p.incoming = some τ ∧ p.var.align = τ.size) ∨
+      (fl = true ∧ ∃ k, Slice.QualType.flt? p.var.type = some k ∧ Slice.QualType.flt? p.incoming = some k ∧
+        p.var.align = Slice.fltAlign k))
+    (hpro : fty.prototyped = false) (hok : Slice.unprotoIndirectOk fty cargs = true)
+    (hsig : sigOf? Target.x86_64_linux (Slice.callType fty cargs) fl = some sig)
+    (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
+    (hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₃ u₄) exc false (cargs.toList.map (·.ty.ty))
+      (body.params.toList.map (·.incoming.ty)) vs) :
+    fn.sig = sig := by
+  obtain ⟨-, hfs, -⟩ := func_inv hf
+  obtain ⟨-, hp0, -, hptr⟩ := Slice.unprotoIndirectOk_facts hok
+  have hpa := ptrObj_args hptr
+  obtain ⟨hl, hpi⟩ := Common.argsOK_ptrObj hargs (by
+    intro a ha
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.1 ha
+    exact hpa x hx)
+  -- Each type the definition is entered at is such a pointer: its slice
+  -- type is a parameter's, whose passed type is one.
+  have hdp : ∀ q ∈ (Slice.defType d body).params, Common.PtrObj q.ty := by
+    intro q hq
+    have hm : Slice.QualType.sliceAt? vo q ∈ body.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) := by
+      rw [hpm]; exact List.mem_map_of_mem hq
+    obtain ⟨p, hp, he⟩ := List.mem_map.1 hm
+    have hpp := hpi _ (List.mem_map_of_mem (f := (·.incoming.ty)) hp)
+    rcases hpar p hp with ⟨τ, h1, h2, -⟩ | ⟨-, k, -, h2, -⟩
+    · exact ptrObj_of_sliceAt h2 (he ▸ sliceAt_of_slice h1) hpp
+    · rw [flt?_ty h2] at hpp; obtain ⟨⟨x, hx⟩, -⟩ := hpp; cases hx
+  have hct : (Slice.callType fty cargs).params = cargs.toList.map (·.ty) :=
+    Slice.callType_params_unproto hpro hp0 cargs
+  have hlen : (Slice.defType d body).params.length = (Slice.callType fty cargs).params.length := by
+    have := congrArg List.length hpm
+    simp only [List.length_map] at this hl
+    rw [hct, List.length_map, ← this, hl]
+  obtain ⟨R, -, -, hc⟩ := hc
+  have hr : C.tyCompatIn R (L.enumRel u₁ u₂) (Slice.defType d body).ret.ty (Slice.callType fty cargs).ret.ty = true := by
+    rw [Slice.defType_ret, Slice.callType_ret]
+    revert hc
+    generalize d.type = f
+    obtain ⟨⟨tr, qr, wr⟩, ps, v, p⟩ := f
+    obtain ⟨⟨tr', qr', wr'⟩, ps', v', p'⟩ := fty
+    simp only [C.tyCompatIn, C.funCompatIn, C.qtCompatIn, Bool.and_eq_true, FunType.ret, QualType.ty]
+    exact fun h => h.1.2
+  have e := Common.sigOfK?_ptrs Target.x86_64_linux hr hlen hdp
+    (by rw [hct]; intro q hq; obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hq; exact hpa a ha) hsig
+  rw [Common.sigOfK?_of_sigOf? Target.x86_64_linux _ hfs] at e
+  exact Option.some.inj e
+
 end VerifiedCC.Proof.Lower
