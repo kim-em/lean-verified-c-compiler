@@ -6,7 +6,12 @@
  */
 #include <stdio.h>
 
-#define N 100000
+/* bench/run.py's bench-sized build sets SIEVE_N (docs/BENCHMARKS.md,
+   *Classics*); without it, this is the tracker's program. */
+#ifndef SIEVE_N
+#define SIEVE_N 100000
+#endif
+#define N SIEVE_N
 static char composite[N + 1];
 
 int main(void) {

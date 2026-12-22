@@ -1489,6 +1489,13 @@ def visAttrs (P : Program) : List (String × Bool) :=
     P.functions.toList.filterMap fun f => if f.linkage == .external then
       f.attrs.visibility.map fun v => (f.symbol, v == .hidden) else none
 
+/-- Whether the lowered declaration of a function of type `t` fixes only
+a prefix of a call's parameters (`Lc.FuncDecl.variadic`): for a variadic
+prototype, and for every type without a prototype. The prefix is the
+type's parameter list as lowered; for the declarations the slice admits
+without a prototype it is empty (`Slice.unprotoDeclOk`'s shape check). -/
+def declVariadic (t : FunType) : Bool := t.variadic || !t.prototyped
+
 /-- Lower a translation unit (with `floats`, the floats slice: `styOf?`). -/
 def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileError Lc.Unit := do
   let syms := unitRefs P
@@ -1502,11 +1509,19 @@ def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileErr
   -- a prototype from a header, say, is no symbol of the linked program
   -- and no part of the unit's interface). Declarations whose types are
   -- outside the lowering's (unused, as the slice check makes sure) are
-  -- left out too.
+  -- left out too. A declaration without a prototype (`T f();`, of the
+  -- shape `Slice.unprotoDeclOk` admits, called only directly with no
+  -- arguments, `Slice.unprotoCallOk`) fixes no parameter: it is lowered
+  -- as a variadic declaration with no named parameters, whose empty
+  -- prefix any call with its result agrees with (`Lc.DeclSigOK`). That
+  -- is what another unit's call through a C17-compatible prototype
+  -- (6.7.6.3p15: no ellipsis, parameters the promotions leave unchanged)
+  -- needs; the prefix check alone would also take prototypes C17 makes
+  -- incompatible, which C's own check (`C.ExtDefOK`, `Linked.WF`) rules out.
   let decls := P.functions.toList.filterMap fun f =>
     if f.body.isNone && (C.usedSyms P).contains f.symbol then
       (sigOf? T f.type floats).map fun sig =>
-        ({ name := refOf f.symbol f.linkage, sig, variadic := f.type.variadic } : Lc.FuncDecl)
+        ({ name := refOf f.symbol f.linkage, sig, variadic := declVariadic f.type } : Lc.FuncDecl)
     else none
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
     | some b => some <$> func T P f b floats

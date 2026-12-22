@@ -1031,6 +1031,7 @@ theorem link_ok {units : List (Opts × LeanCFrontend.Ast.Program)} {ours foreign
       exact List.mem_filter.mpr ⟨hl, by simpa using hnd⟩
   case wf => exact wf_of hO hF hhi hap _ rfl (externs_le hO hF _)
   case ro =>
+    unfold Link.Linked.readOnlyObjects
     split
     · rfl
     · apply List.filterMap_eq_nil_iff.mpr
@@ -1041,9 +1042,18 @@ theorem link_ok {units : List (Opts × LeanCFrontend.Ast.Program)} {ours foreign
         rcases List.mem_append.mp hc with h | h
         · exact h
         · simp [hF.isForeign c h] at hnf
+      obtain ⟨l, n⟩ := x
+      dsimp only
       split
       · rename_i a ha
-        rw [ite_eq_left (Or.inr (writable_after hO hF hap _ rfl (wf_of hO hF hhi hap _ rfl (externs_le hO hF _)) hco hxc ha))]
+        rw [ite_eq_left_of_eq_true]
+        apply eq_true
+        apply List.all_eq_true.mpr
+        intro r hr
+        apply decide_eq_true
+        have h1 := (hulls_sub_hull (wf_of hO hF hhi hap _ rfl (externs_le hO hF _)) hr).2.2
+        have h2 := writable_after hO hF hap _ rfl (wf_of hO hF hhi hap _ rfl (externs_le hO hF _)) hco hxc ha
+        exact Or.inr (Nat.le_trans h1 h2)
       · rfl
 
 end VerifiedCC.Main.LinkOk

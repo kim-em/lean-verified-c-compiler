@@ -11251,12 +11251,15 @@ intake refuses the declaration after that pin.
 `Mem.handedOff`, `Mem.loaderOn`). When the units are a C library that a
 dynamic loader runs before the program (musl 1.2.5's `libc.so`), the
 loader may write some of the units' objects with external linkage.
-`Linked.loaderObjs` lists the candidates, by symbol: for musl its
-inventory's `loader_data_objects`, a conservative list
-(docs/design/MUSL-SHARED.md), of which the pinned `ldso/dynlink.c`
-writes `__environ` in every run that reaches the store,
-`__malloc_replaced` only when lookup binds a replacement `malloc`, and
-only reads `__libc_version`, which is `const`. `InitMem` marks each
+`Linked.loaderObjs` lists the candidates, by symbol: for musl the ones
+`libc.so` does not export among its inventory's `loader_data_objects`, a
+conservative list (`loader_data_objects_hidden`,
+docs/design/MUSL-SHARED.md), of which the pinned `ldso/dynlink.c`
+writes `__malloc_replaced` only when lookup binds a replacement `malloc`
+and only reads `__libc_version`, which is `const`. An exported
+candidate, `__environ` (exported also as `environ`, which `dlsym`
+returns), is not listed: it is shared from startup (`ExportReach.sym`),
+and the loader's store to it is an ordinary environment write. `InitMem` marks each
 listed one's startup block (`Block.loaderData`); the list is empty by
 default. The environment's `.loaderWrite s off v` writes the integer
 byte `v` at offset `off` of the live, modifiable block marked `s`
@@ -11282,10 +11285,19 @@ write's block mark. In any other link a handoff is the environment's
 violation too (`handoffBad`). So a link with no list permits the
 executions it did, and its target traces are unchanged; a step whose
 environment response carries a loader operation is there the
-environment's violation (`Step.envBad`). The mechanism takes effect only
-once hidden-visibility objects are private at startup (#1304): today
-every startup object with external linkage, every listed one included,
-is shared (`ExportReach.sym`). No C17 row: the loader interface belongs
+environment's violation (`Step.envBad`). `ExportReach.sym` makes no
+loader data object a startup root (#1304;
+`SemTestsLoader.listed_private_at_startup`), so a listed object is
+private at startup unless a block the environment reaches at startup
+holds a pointer to it (`ExportReach.word`, as a checked
+`int *exported = &listed;` does) or the environment owns it (`.env`);
+for the joint link, the premise that no foreign component but the loader
+names a listed object (docs/TRUST.md, *The dynamic loader*) rules out a
+foreign block holding one. A private listed object is written by the
+environment only by the loader's writes before the handoff; it becomes
+shared later only when a boundary crossing finds it reachable (a value
+passed out, an exposed block, or a pointer to it stored in shared
+memory) and shares it (`Mem.ExposeClosure`). No C17 row: the loader interface belongs
 to the implementation, outside what C17 5.1.2p1 (static initialization)
 and 5.1.2.2.1p1 (hosted startup) describe. The library's code starts
 from its objects' initialized values (`InitMem`) and, in musl's
@@ -11747,7 +11759,8 @@ state (`resolves_visOnly_iff`). That is a statement about resolution:
 the closed start states have premises of their own (`closedInitA`:
 `noInlineMain`, `mainDefined`, an environment that does not override
 `main`). A plain link resolves to itself in `LinkEnv.plain` (`resolves_plain`; in another environment `resolveWith` still returns it, but a resolution also needs `ResolveOK`, which reads the environment). The environment may reach a
-hidden definition by name (`ExportReach`), as an object file linked
+hidden definition by name (`ExportReach`; not a loader data object,
+`Linked.loaderDataOf b = none`), as an object file linked
 into the executable can, which over-approximates a shared library
 (*`section`, `visibility`, `used`* below). The compiler's
 `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`) is not an input of
@@ -12265,7 +12278,8 @@ resolution drops them.
 * `used` makes GCC emit an unreferenced definition, which C does not
   observe.
 * `visibility` is dropped. **Model choice**: the environment may then
-  reach a hidden definition by name (`ExportReach`), as an object file
+  reach a hidden definition by name (`ExportReach`; not a loader data
+  object, `Linked.loaderDataOf b = none`), as an object file
   linked into the executable can, while a shared library cannot. That
   gives the environment more behaviours than a real shared library has.
   A compiler is held to them and a program must allow for them, so the
@@ -17318,7 +17332,7 @@ refusal.
   where a definition in another translation unit may be compatible with
   both (6.2.7p1). The same holds for two untagged structures with the
   same member names, offsets and bit-field layouts, and for a union or a byte copy that carries the pointer from
-  one function type to the other without a cast. *Less defined than C17 (6.2.7p1, 6.3.2.3p8, 6.5.2.2p9): kept out by* `slice.function` for the `int f();` case (tests/intake/reject/unproto.c), and for the calls through a pointer by `slice.fnptr-twin` (since fn-ptr F3b-ii; *The decision-72 refusals*): no expression of an admitted unit but a direct call's callee, and no object, parameter or signature it defines or uses, has a type holding a function type that names a structure or union with a twin in the unit, or with a twin in another unit of the link that the link check does not find compatible with it (tests/intake/reject/fncast-blockstruct.c, passing a block-scope `struct S` object's address through the cast; fnptr-twin-tag.c, whose foreign unit tests/intake/reject-env/fnptr-twin-tag.c defines `f` with a pointer to an incomplete `struct S`, so that GCC's program runs the call C17 defines; fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c and fnptr-twin-flex.c; across units, tests/link-units/twin-get.c with twin-call.c and twin-flex-get.c with twin-flex-call.c). Twins are untagged structures with the same member names, offsets and bit-field layouts, sizes aside, or tagged ones of one tag (*The decision-72 refusals*). The same holds for two untagged structures of the same member data but different sizes, one ending in a flexible array member (`C.CompMatch` asks for one size where 6.2.7p1 and 6.7.6.2p6 do not), in one unit or in two.
+  one function type to the other without a cast. *Less defined than C17 (6.2.7p1, 6.3.2.3p8, 6.5.2.2p9): kept out*, for the `int f();` case, *by* `slice.call` for a call with arguments through a declaration without a prototype (tests/intake/reject/unproto.c) and `slice.function` for a used such declaration whose result is a pointer, a structure or a union (unproto-ptr-result.c; `Slice.unprotoDeclOk`), a result the signature checks refuse anyway, as `long double`, getting `slice.type`: its calls pass no argument (6.5.2.2p6), so neither they nor their result carry a structure or a pointer, and for the calls through a pointer by `slice.fnptr-twin` (since fn-ptr F3b-ii; *The decision-72 refusals*): no expression of an admitted unit but a direct call's callee, and no object, parameter or signature it defines or uses, has a type holding a function type that names a structure or union with a twin in the unit, or with a twin in another unit of the link that the link check does not find compatible with it (tests/intake/reject/fncast-blockstruct.c, passing a block-scope `struct S` object's address through the cast; fnptr-twin-tag.c, whose foreign unit tests/intake/reject-env/fnptr-twin-tag.c defines `f` with a pointer to an incomplete `struct S`, so that GCC's program runs the call C17 defines; fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c and fnptr-twin-flex.c; across units, tests/link-units/twin-get.c with twin-call.c and twin-flex-get.c with twin-flex-call.c). Twins are untagged structures with the same member names, offsets and bit-field layouts, sizes aside, or tagged ones of one tag (*The decision-72 refusals*). The same holds for two untagged structures of the same member data but different sizes, one ending in a flexible array member (`C.CompMatch` asks for one size where 6.2.7p1 and 6.7.6.2p6 do not), in one unit or in two.
 * Initialisation does not give a subobject its object's qualifiers: in
   `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
   the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`

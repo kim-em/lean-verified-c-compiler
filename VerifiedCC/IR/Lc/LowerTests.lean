@@ -1355,11 +1355,14 @@ theorem align3_rejected_not_internal :
 -- The frontend's units have power-of-two alignments.
 #guard typedAfter "_Alignas(16) int a[1]; int f(void) { return a[0]; }" id = some true
 
-/-! Integration J: a used foreign declaration, and a call's type of a
-foreign function, are prototyped (`Typed.check`, `Typed.funTypeOk`), for
-`Proof.Lower.decls_proto` and `Proof.Common.extSigOK_of_extCallOK`. The
-frontend's units are prototyped there; dropping the prototype by hand
-makes them not `Typed`. (A direct call without a prototype of a static
+/-! Integration J: a used foreign declaration is prototyped, or has no
+parameter list and is not variadic (`int used();`, `Typed.check`); a
+call through a source type without a prototype passes no argument
+(`Slice.unprotoCallOk`), and the call's type the lowering uses,
+`Slice.callType`, prototyped either way, is checked by `Typed.funTypeOk`; for
+`Proof.Lower.decls_proto` and `Proof.Common.extSigOK_of_extCallOK`.
+Dropping the prototype by hand from a declaration with a parameter makes
+the unit not `Typed`. (A direct call without a prototype of a static
 K&R definition of the unit is `Typed`, through `Slice.unprotoCallOk`.) -/
 
 def unproto : Ast.FunType → Ast.FunType
@@ -1377,9 +1380,42 @@ def declsUnproto (name : String) : Ast.Program :=
   { declsProg with functions := declsProg.functions.map fun f =>
       if f.name == name then { f with type := unproto f.type } else f }
 
+/-- `declsProg` with the declaration `name` given one `int` parameter
+and no prototype, as no declarator writes it (`int name(int)` without a
+prototype). -/
+def declsUnprotoParam (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := .mk intTy [intTy] false false } else f }
+
+/-- `declsProg` with the declaration `name` given an ellipsis and no
+prototype, no parameter list (a synthetic type no declarator writes). -/
+def declsUnprotoVa (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := .mk intTy [] true false } else f }
+
+/-- A used declaration is prototyped or has no parameter list and no
+ellipsis (`Typed.checkAt`): `int used();` is accepted, and the synthetic
+`int used(int)` without a prototype is not (unused, it is); the
+ellipsis case is `typed_decl_unproto_va`'s. -/
 theorem typed_decl_proto :
     (Frontend.Typed.check declsProg, Frontend.Typed.check (declsUnproto "used"),
-      Frontend.Typed.check (declsUnproto "unused")) = (true, false, true) := by
+      Frontend.Typed.check (declsUnproto "unused"), Frontend.Typed.check (declsUnprotoParam "used"),
+      Frontend.Typed.check (declsUnprotoParam "unused")) = (true, true, true, false, true) := by
+  decide +kernel
+
+/-- The lowered declaration of a used `int used();` fixes no parameter
+and is variadic (`Lower.declVariadic`: its prefix is empty), where a
+used `int used(void);` has no parameter and is not. -/
+theorem lower_decl_unproto_variadic :
+    (match Lower.unit Target.x86_64_linux (declsUnproto "used"), Lower.unit Target.x86_64_linux declsProg with
+      | .ok u, .ok u' => (u.decls.map fun d => (d.name.name, d.sig.params.isEmpty, d.variadic),
+          u'.decls.map fun d => (d.name.name, d.sig.params.isEmpty, d.variadic))
+      | _, _ => ([], [])) = ([("used", true, true)], [("used", true, false)]) := by
+  decide +kernel
+
+theorem typed_decl_unproto_va :
+    (Frontend.Typed.check (declsUnprotoVa "used"), Frontend.Typed.check (declsUnprotoVa "unused")) =
+      (false, true) := by
   decide +kernel
 
 /-- `declsProg` with the declaration `name` given one `int` parameter,

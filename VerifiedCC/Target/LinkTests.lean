@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.LinkCheck
+import VerifiedCC.Target.ImageRuns
 
 /-!
 # Regression tests of the linked-program model and the linked-image check
@@ -996,7 +997,8 @@ theorem misaligned_section_rejected :
 /-! ### Objects our units may modify lie outside the read-only data
 
 `LinkError.readOnlyObject` (lane E6): an object our unit may modify
-(`Component.writable`) overlapping the `.rodata` hull does not link, be it
+(`Component.writable`) meeting the `.rodata` range of a loaded object
+does not link, be it
 our own `.rodata` (`msg`) or a foreign definition in `.rodata` (`table`,
 as a non-`const` declaration satisfied by a foreign read-only object);
 the fixture's `.data` and `.bss` objects link. -/
@@ -1028,6 +1030,53 @@ theorem writable_foreign_rodata_relro_rejected :
 /-- A foreign component's entries are not checked (they are no units of
 ours). -/
 theorem writable_foreign_unchecked : errors (link [unitA, { libcRO with writable := [("table", 4)] }] envRetL) = [] := by
+  decide +kernel
+
+/-! #### Per loaded object (B(iv)a)
+
+The check reads the `.rodata` range of each loaded object with `.rodata`
+pieces (`Linked.readOnlyObjects`, `Linked.hulls`), not one hull over all
+the pieces: in `twoObjCs`, where the executable and the library above it
+both have `.rodata`, the executable's `.data` lies between the two
+ranges and passes the check. A link
+of one object is checked against the one hull as before
+(`Proof.Emit.readOnlyObjects_of_const`), so the tests above, all of
+object `0`, are unchanged. -/
+
+/-- A shared library (object 1) mapped above the executable: its `.text`
+and its `.rodata`, which holds the object `ltab`. -/
+def libHi : Component where
+  relro := []
+  foreign := true
+  pieces := [{ opaquePiece .text 0x7f0000 16 [("lf", 0)] with image := 1 },
+    { opaquePiece .rodata 0x7f1000 8 [("ltab", 0)] with image := 1 }]
+  defs := [{ name := "lf", size := 8, arity := some 0 }, { name := "ltab", func := false, size := 8 }]
+
+/-- The executable (our unit, which may modify `counter` and `buf`, and
+the startup code) with `libHi`. -/
+def twoObjCs : List Component := [unitW [("counter", 8), ("buf", 16)], libc, libHi]
+
+def twoObjL : Linked := match link twoObjCs envRetL with
+  | .ok L => L
+  | .error _ => fixtureL
+
+/-- **The executable's writable objects link** with a library's `.rodata`
+above them: the two read-only ranges are the objects' own, and the
+objects do not interleave. One hull over both `.rodata` pieces
+(`ImageRuns.readOnlyObjectsOneHull`, the check before B(iv)a) would
+refuse `counter` and `buf`. -/
+theorem two_object_writable_links :
+    errors (link twoObjCs envRetL) = [] ∧ twoObjL.imageErrors = [] ∧
+      twoObjL.hulls .rodata = [(0x402000, 0x402003), (0x7f1000, 0x7f1008)] ∧
+      ImageRuns.readOnlyObjectsOneHull twoObjL twoObjCs = [.readOnlyObject "counter", .readOnlyObject "buf"] := by
+  decide +kernel
+
+/-- **An object in its own object's `.rodata` is still refused**: the
+executable's `msg`, and the library's `ltab` (a non-`const` declaration
+satisfied by the library's read-only object). -/
+theorem two_object_own_rodata_rejected :
+    errors (link [unitW [("counter", 8), ("msg", 3)], libc, libHi] envRetL) = [.readOnlyObject "msg"] ∧
+      errors (link [unitW [("ltab", 8)], libc, libHi] envRetL) = [.readOnlyObject "ltab"] := by
   decide +kernel
 
 /-! ### RELRO ranges (`Linked.relroKept`)
@@ -1652,8 +1701,9 @@ def relroKeptOld (cs : List Component) (L : Linked) : List (Nat × Nat) :=
     let ws := L.writableExtents cs
     rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a
 
-/-- `Link.link` as it was before this PR, verbatim but for the name and
-`relroKeptOld` (origin/main at 29b9253fb). The `Linked` it builds takes
+/-- `Link.link` as it was before this PR, verbatim but for the name,
+`relroKeptOld` and the later per-object read-only check
+(`Linked.readOnlyObjects`, B(iv)a) (origin/main at 29b9253fb). The `Linked` it builds takes
 the new fields' defaults (`inputs`, `owners`, `commonPieces`,
 `commonTails`, all empty), as before this PR's fields existed. -/
 def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Except (List LinkError) Linked :=
@@ -1682,13 +1732,7 @@ def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Ex
     | some (i, d) =>
       if (cs[i]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l) else none
     | none => none
-  let roObj := if L.ofKind .rodata = [] then [] else
-    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
-      match L.addr l with
-      | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
-        else some (LinkError.readOnlyObject l)
-      | none => none
+  let roObj := L.readOnlyObjects cs
   let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
   -- No check above reads `relro`.
   if errs.isEmpty then

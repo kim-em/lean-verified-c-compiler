@@ -33,6 +33,10 @@ static void print_long(long v) {
 int main(void) {
   int *end = table + 12;
   int v;
+#ifdef PTRDIFF_REPEAT
+  /* bench/run.py's bench-sized build: PTRDIFF_REPEAT repetitions. */
+  for (long rep = 0; rep < PTRDIFF_REPEAT; rep++) {
+#endif
   for (v = 0; v < 10; v++) {
     long at = find(table, end, v) - table;
     putchar('0' + v);
@@ -40,5 +44,8 @@ int main(void) {
     print_long(at == 12 ? -1 : at);
     putchar('\n');
   }
+#ifdef PTRDIFF_REPEAT
+  }
+#endif
   return 0;
 }

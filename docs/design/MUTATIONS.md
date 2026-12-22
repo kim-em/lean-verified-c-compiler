@@ -1761,7 +1761,7 @@ every declaration the unit uses (`check`), as `Slice.checkFunType` does;
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `typed1-decl-proto` | Frontend/Typed | check: a used declaration need not be prototyped | IR/Lc/LowerTests `typed_decl_proto` | Proof/Lower/Syms |
+| `typed1-decl-proto` | Frontend/Typed | check: a used declaration need not be prototyped or without a parameter list | IR/Lc/LowerTests `typed_decl_proto` | Proof/Lower/Syms |
 | `typed1-funtype-proto` | Frontend/Typed | funTypeOk: a function type need not be prototyped | IR/Lc/LowerTests `typed_funType_proto` | Proof/Lower/SimCall (after the E6 thread) |
 
 ### Integration round 3, the foreign definitions of the declarations
@@ -1842,6 +1842,11 @@ foreign `.rodata` `y` passes, `rwMain` is rejected with
 `readOnlyObject "y"`), since no Lean test builds a linked file. The
 compiled unit's side (`Obj.component`'s writable list) has a block
 since PR 21's first review (below).
+
+Lane E6 per loaded object (B(iv)a): mutation `link-roobj-one-hull`
+(VerifiedCCSpec/Target/X64/Link.lean, `Linked.readOnlyObjects` against
+one `.rodata` hull over all loaded objects) is killed by LinkTests
+`two_object_writable_links`.
 
 ## Milestone 3, lane A22: a call's type is its callee's declaration's
 
@@ -5377,6 +5382,7 @@ compiler's proofs.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `sg-enum-tag` | C/SmallGaps | enumMatch: the tags not compared | C/SemTestsSmallGaps `enum_match` | not measured |
+| `tc-unproto-variadic` | C/Value | funCompat: a type without a prototype is compatible with a variadic prototype | C/SemTestsCompat `compat_unproto_noarg` | not measured |
 | `tc-union-order` | C/Value | CompMatch: union members matched in order | C/SemTestsCompat `compat_union_any_order` | not measured |
 | `tc-union-perm` | C/Value | MembersCorrespond: any list, not a reordering of the other's members | C/SemTestsCompat `compat_union_any_order` | not measured |
 | `tc-union-onto` | C/Value | MembersCorrespond: each member of the other union's in the list, not one to one | C/SemTestsCompat `compat_union_one_to_one` | not measured |
@@ -8167,8 +8173,19 @@ weekly on the hosted runner, never on the merge path).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `unproto-decl-accepted` | Frontend/Slice | checkFunction: a function without a prototype need not be a definition of the unit | tests/lean/IntakeTests `unproto_function_checked` | not measured |
-| `unproto-extern-refused` | Frontend/Slice | checkFunction: a definition without a prototype must be static again | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `unproto-decl-accepted` | Frontend/Slice | checkFunction: a function without a prototype need not be a definition of the unit or a declaration unprotoDeclOk takes | tests/lean/IntakeTests `unproto_decl_result_checked` | not measured |
+| `unproto-decl-refused` | Frontend/Slice | checkFunction: a declaration without a prototype is refused again, whatever its result | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `unproto-decl-result` | Frontend/Slice | unprotoDeclOk: a declaration without a prototype may have any result, a pointer or a structure | tests/lean/IntakeTests `unproto_decl_result_checked` | not measured |
+| `unproto-decl-shape-params` | Frontend/Slice | unprotoDeclOk: a declaration without a prototype may record a parameter list | tests/lean/IntakeTests `unproto_decl_shape_checked` | not measured |
+| `unproto-decl-shape-va` | Frontend/Slice | unprotoDeclOk: a declaration without a prototype may have an ellipsis | tests/lean/IntakeTests `unproto_decl_shape_checked` | not measured |
+| `typed1-decl-unproto-va` | Frontend/Typed | check: a used declaration without a prototype may have an ellipsis | IR/Lc/LowerTests `typed_decl_unproto_va` | not measured |
+| `img-protos-unproto` | Target/ImageCheck | protosOf: a used foreign declaration without a prototype gives no contract | Target/ImageTests `protos_sse_checked` | not measured |
+| `img-protos-unproto-params` | Target/ImageCheck | protosOf: a foreign type without a prototype that lists parameters gives a contract | Target/ImageTests `protos_sse_checked` | not measured |
+| `img-protos-unproto-va` | Target/ImageCheck | protosOf: a foreign type without a prototype with an ellipsis gives a contract | Target/ImageTests `protos_sse_checked` | not measured |
+| `tc-unproto-variadic-in` | C/Value | funCompatIn: a type without a prototype is compatible with another unit's variadic prototype (the link check admits `int f();` against `int f(int, ...)`) | tests/lean/DriverTests `link_compat_c17` | not measured |
+| `unproto-decl-args` | Frontend/Slice | unprotoCallOk: a call through a declaration without a prototype may pass arguments | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `unproto-decl-proto-call` | Frontend/Slice | unprotoCallOk: a declaration without a prototype may be called through a prototype | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `unproto-extern-refused` | Frontend/Slice | checkFunction: a definition without a prototype must be static again (`unprotoDeclOk` kept for declarations only) | tests/lean/IntakeTests `unproto_function_checked` | not measured |
 | `unproto-indirect-msg` | Frontend/Slice | checkUnprotoCall: a call without a prototype through a pointer gets the general message | tests/lean/IntakeTests `unproto_call_message` | not measured |
 | `unproto-asm-msg` | Frontend/Slice | checkUnprotoCall: a direct call through an `__asm__`-labelled name gets the indirect message | tests/lean/IntakeTests `unproto_call_message` | not measured |
 | `knr-proto-accepted` | Frontend/Slice | checkFunction: a K&R definition of a function with a prototype is accepted | tests/lean/IntakeTests `unproto_function_checked` | not measured |
@@ -8606,3 +8623,21 @@ tests/lean/UnionAdmitTests.lean. Registered and run on the PR.
 | `ua-named-unreached` | Frontend/UnionAdmit | Expr.desigPath: an automatic object whose address is taken is unreached | tests/lean/UnionAdmitTests `ua_unresolved` | not measured |
 | `ua-written-locals` | Frontend/UnionAdmit | Expr.writtenLocals: an increment or assignment of a named automatic object is not a write of it | tests/lean/UnionAdmitTests `ua_unresolved` | not measured |
 | `ua-covered-bitfield` | Frontend/UnionAdmit | coveredNode: a bit-field designator is covered | tests/lean/UnionAdmitTests `ua_covered` | not measured |
+
+## Foreign components' external names
+
+`Component.extSyms`, metadata on the non-local names a foreign
+component's objects name and do not define, whose foreign values no
+current correctness statement uses (it is for the planned joint
+statement of an executable with `libc.so`). Two mutations change its
+readers (`ImageCommons.inputExtSyms` at the evidence components of
+`modelCommons`, `ImageCheck.imageExtSyms`) and one the check of an
+evidence component's names against its input (`extSymsProblems`). Each
+is killed by its named test in VerifiedCC/Target/ImageCommonsTests.lean.
+Registered and run on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ic-extsyms-reader-empty` | Target/ImageCommons | modelCommons: an evidence component lists no external names, not its input's | ImageCommonsTests `extSyms_read` | not measured |
+| `ic-extsyms-unchecked` | Target/ImageCommons | extSymsProblems: a component's external names are not compared with its input's | ImageCommonsTests `extSyms_checked` | not measured |
+| `ic-extsyms-image-ours` | Target/ImageCheck | imageExtSyms: a relocation in our pieces counts as a foreign reference | ImageCommonsTests `extSyms_read` | not measured |
