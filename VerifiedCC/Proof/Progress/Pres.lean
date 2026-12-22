@@ -58,12 +58,11 @@ theorem goodK_seekIn {vo : Bool} {P : Program} {a : Act} {l : String} :
 
 /-- A new full expression: `Typed`-typed, scoped, using the unit's
 globals. -/
--- vol := false: generalised by c-2a-iii-2b-1
-theorem src_ok (hU : UnitsAt fl L) {P : Program} {a : Act} {B : List String} {k : Cont}
-    (hP : L.units[a.unit]? = some P) (hk : GoodKAt fl false P a B k) {e : Ast.Expr}
-    (h : Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) :
+theorem src_ok (hU : UnitsAt fl vo L) {P : Program} {a : Act} {B : List String} {k : Cont}
+    (hP : L.units[a.unit]? = some P) (hk : GoodKAt fl vo P a B k) {e : Ast.Expr}
+    (h : Typed.expr (ctxOf P a) e fl false vo = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) :
     GR L a (.src e) ∧ (RExpr.src e).holes = 0 ∧ NotLv (.src e) :=
-  ⟨.src (ge_expr (sctx hU hP hk) fl e h.1 h.2.1 h.2.2), rfl, notLv_of_expr h.1⟩
+  ⟨.src (ge_expr (sctx hU hP hk) fl vo e h.1 h.2.1 h.2.2), rfl, notLv_of_expr h.1⟩
 
 theorem funDefIn_unit {u : Nat} {sym : String} {x : FunctionDecl × FunctionBody} (h : L.funDefIn u sym = some x) :
     ∃ P, L.units[u]? = some P := by
@@ -73,10 +72,11 @@ theorem funDefIn_unit {u : Nat} {sym : String} {x : FunctionDecl × FunctionBody
   · cases h
 
 /-- The parameters of a function `Typed.func` accepts, at either flag,
-have slice types or, at `true`, floating types of the slice. -/
+have slice types at the flag `vo` (`sliceAt? vo`) or, at `true`,
+floating types of the slice. -/
 theorem func_paramTy {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
-    (h : Typed.func T p d b fl = true) :
-    ∀ q ∈ b.params.toList, (Slice.QualType.slice? q.var.type).isSome = true ∨
+    (h : Typed.func T p d b fl false vo = true) :
+    ∀ q ∈ b.params.toList, (Slice.QualType.sliceAt? vo q.var.type).isSome = true ∨
       (Slice.QualType.flt? q.var.type).isSome = true := by
   cases fl
   · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
@@ -87,16 +87,17 @@ theorem func_paramTy {T : Target} {p : Program} {d : FunctionDecl} {b : Function
 /-- The named-parameter type (`Slice.namedType`) of the type a
 definition `Typed.func` accepts is entered at (`Slice.defType`: its own
 type, or, without a prototype, its result and declared parameter types)
-passes `funTypeOk` at the same flag. -/
+passes `funTypeOk` at the same flags. -/
 theorem func_funType {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
-    (h : Typed.func T p d b fl = true) : Typed.funTypeOk (Slice.namedType (Slice.defType d b)) fl = true := by
+    (h : Typed.func T p d b fl false vo = true) :
+    Typed.funTypeOk (Slice.namedType (Slice.defType d b)) fl vo = true := by
   cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.1.1.2.1
 
 theorem param_notComp {q : QualType}
-    (h : (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
+    (h : (Slice.QualType.sliceAt? vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
     ∀ c, q.ty ≠ .composite c := by
   rcases h with h | h
-  · exact slice_notComp h
+  · exact sliceAt_notComp h
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h; rw [(flt?_inv hk).1]; intro c hc; cases hc
 
 /-- The same for a slice type at the flag or a floating type. -/
@@ -127,31 +128,37 @@ theorem sliceAtFlt_notCplx {vo : Bool} {T : Target} {q : QualType}
   · simp [Slice.QualType.flt?] at h
 
 theorem param_notAtomicCplx {q : QualType}
-    (h : (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
+    (h : (Slice.QualType.sliceAt? vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
     ∀ fk sz al, q.ty ≠ .atomic (.complex fk) sz al := by
   rcases h with h | h
-  · exact slice_notAtomicCplx h
+  · exact sliceAt_notAtomicCplx h
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h; rw [(flt?_inv hk).1]; intro fk sz al hc; cases hc
 
 theorem param_notEnum {q : QualType}
-    (h : (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
+    (h : (Slice.QualType.sliceAt? vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
     ∀ e, q.ty.nonAtomic ≠ .enum e := by
   rcases h with h | h
-  · exact slice_notEnum h
+  · exact sliceAt_notEnum h
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h; rw [(flt?_inv hk).1]; intro e hc; cases hc
 
-/-- A function of the units has no volatile parameter. -/
-theorem def_noVolParam (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+/-- A function of the units has no volatile parameter, at every flag
+`vo`: the intake refuses one (`UnitsAt.noVolObj`, of `Slice.checkLocal`),
+not the typing at `vol := false`. Volatile parameters stay refused
+through the first flip of `vol` (c-2c PR 2, ruling L2); c-2a-iii-2d
+admits them. -/
+theorem def_noVolParam (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) : hasVolParam body = false := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
-  have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  exact Typed.func_noVolParamAt (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+  simp only [hasVolParam, List.any_eq_false, Bool.not_eq_true]
+  intro p hp
+  exact hU.noVolObj P (List.mem_of_getElem? hP) d hd body hbd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
+    [] 0 p.var.type rfl
 
 /-- A function of the units has a result type `noAbiTy` does not
 exclude from the ABI boundary, at either flag: at `true` a floating
 one has an ABI format. -/
-theorem def_retNoAbi (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+theorem def_retNoAbi (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) : noAbiTy L.target d.type.ret.ty = false := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -160,7 +167,7 @@ theorem def_retNoAbi (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionD
   have h := (funType_noAbiAt (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)).1
   rwa [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at h
 
-theorem def_retNotComp (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+theorem def_retNotComp (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) : ∀ c, d.type.ret.ty ≠ .composite c := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -169,7 +176,7 @@ theorem def_retNotComp (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : Functio
   rwa [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at h
 
 /-- No function of the units has a parameter of structure or union type. -/
-theorem units_paramsNotComp (hU : UnitsAt fl L) : ParamsNotComp L := by
+theorem units_paramsNotComp (hU : UnitsAt fl vo L) : ParamsNotComp L := by
   intro u sym d body hdef q hq
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -177,7 +184,7 @@ theorem units_paramsNotComp (hU : UnitsAt fl L) : ParamsNotComp L := by
   exact param_notComp (func_paramTy (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func q hq)
 
 /-- Nor one of atomic complex type. -/
-theorem units_paramsNotAtomicCplx (hU : UnitsAt fl L) : ParamsNotAtomicCplx L := by
+theorem units_paramsNotAtomicCplx (hU : UnitsAt fl vo L) : ParamsNotAtomicCplx L := by
   intro u sym d body hdef q hq
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -185,7 +192,7 @@ theorem units_paramsNotAtomicCplx (hU : UnitsAt fl L) : ParamsNotAtomicCplx L :=
   exact param_notAtomicCplx (func_paramTy (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func q hq)
 
 /-- Nor one of enumerated type. -/
-theorem units_paramsNotEnum (hU : UnitsAt fl L) : ParamsNotEnum L := by
+theorem units_paramsNotEnum (hU : UnitsAt fl vo L) : ParamsNotEnum L := by
   intro u sym d body hdef q hq
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -194,13 +201,13 @@ theorem units_paramsNotEnum (hU : UnitsAt fl L) : ParamsNotEnum L := by
 
 /-- The activation of a state runs a function of the units, which
 returns no value of a type without an ABI value (`noAbiTy`). -/
-theorem act_retNoAbi (hU : UnitsAt fl L) {a : Act} {m : Mem} (h : ActOK L a m) : noAbiTy L.target a.fn.type.ret.ty = false :=
+theorem act_retNoAbi (hU : UnitsAt fl vo L) {a : Act} {m : Mem} (h : ActOK L a m) : noAbiTy L.target a.fn.type.ret.ty = false :=
   have ⟨_, hdef⟩ := h.defn
   def_retNoAbi hU hdef
 
 /-- The result of a definition of the units is no structure or union,
 nor an atomic one (`VaCallOut`'s first clause). -/
-theorem def_retNotCompNA (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+theorem def_retNotCompNA (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) : ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -210,7 +217,7 @@ theorem def_retNotCompNA (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : Funct
 
 /-- The received type of a parameter of a definition of the units is of
 the slice, or floating at `true`: it has a `va_list` class. -/
-theorem param_incoming (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+theorem param_incoming (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) :
     ∀ p ∈ body.params.toList, (vaClass Target.x86_64_linux p.incoming.ty.nonAtomic).isSome = true := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
@@ -218,30 +225,34 @@ theorem param_incoming (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : Functio
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   have hf := (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
   intro p hp
-  obtain ⟨hs, hfl⟩ := hU.incoming P hPm d hd body hbd p hp
-  have key : ∀ q : QualType, ((Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) →
-      (vaClass Target.x86_64_linux q.ty.nonAtomic).isSome = true := by
-    intro q hq
-    rcases hq with h | h
-    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-      obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-      have := (slice_va h).1
-      rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> exact this
-    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨-, hfl⟩ := hU.incoming P hPm d hd body hbd p hp
+  have he := hU.incomingTy P hPm d hd body hbd p hp
+  rcases func_paramTy hf p hp with h | h
+  · -- An integer type of the slice or a pointer: the received type is
+    -- the same one up to typedef names and qualifiers (`CType.erase`).
+    rcases sliceAt_tyCases h with ⟨k, hk, ht⟩ | ⟨q', ht⟩
+    · have hi : p.incoming.ty = .int k := by
+        rw [ht] at he; revert he; cases p.incoming.ty <;> simp [CType.erase]
+      rw [hi]; cases k <;> simp [Slice.intKindOk] at hk <;> rfl
+    · have hi : ∃ q'', p.incoming.ty = .pointer q'' := by
+        rw [ht] at he; revert he; cases p.incoming.ty <;> simp [CType.erase]
+      obtain ⟨q'', hi⟩ := hi
+      rw [hi]; obtain ⟨t', qs', w'⟩ := q''; cases t' <;> rfl
+  · cases fl with
+    | false =>
+      -- Not floating: at `false` the parameters have slice types.
+      simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at hf
+      have h' : (Slice.QualType.sliceAt? vo p.var.type).isSome = true := hf.1.1.1.1.1.1.1.2 p hp
+      obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+      have := sliceAt_notFlt h'
+      rw [(flt?_inv hk).1] at this; simp [isFltTy] at this
+    | true =>
+      obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 ((hfl rfl) ▸ h)
       obtain ⟨ht, hk', -⟩ := flt?_inv hk
       rw [ht]; rcases hk' with rfl | rfl <;> rfl
-  refine key _ ?_
-  cases fl with
-  | false =>
-    simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at hf
-    exact .inl (hs ▸ hf.1.1.1.1.1.1.1.2 p hp)
-  | true =>
-    rcases func_paramTy hf p hp with h | h
-    · exact .inl (hs ▸ h)
-    · exact .inr ((hfl rfl) ▸ h)
 
 /-- So its named parameters have a `va_list` layout (`vaFixed`). -/
-theorem def_vaFixed (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+theorem def_vaFixed (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) :
     (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true := by
   rw [hU.target]
@@ -261,17 +272,16 @@ theorem def_vaFixed (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDe
     exact h p hp) _ _ _
 
 /-- Nor a structure or union. -/
-theorem act_retNotComp (hU : UnitsAt fl L) {a : Act} {m : Mem} (h : ActOK L a m) : ∀ c, a.fn.type.ret.ty ≠ .composite c :=
+theorem act_retNotComp (hU : UnitsAt fl vo L) {a : Act} {m : Mem} (h : ActOK L a m) : ∀ c, a.fn.type.ret.ty ≠ .composite c :=
   have ⟨_, hdef⟩ := h.defn
   def_retNotComp hU hdef
 
 /-- **Entering a function** of the units, by a call or a callback. -/
--- vol := false: generalised by c-2a-iii-2b-1
-theorem enter_fun (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
-    (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOKAt fl false L m [] stk)
+theorem enter_fun (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOKAt fl vo L m [] stk)
     {vs : List Val} {a' : Act} {bs : List BlockId}
     (hb : BindParams L (Act.start u d body) m body.params.toList vs a' m' bs) :
-    SInvAt fl false L (.stmt body.body (.endBlock bs .stop) a' stk m') := by
+    SInvAt fl vo L (.stmt body.body (.endBlock bs .stop) a' stk m') := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
@@ -300,15 +310,14 @@ theorem enter_fun (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl
 /-- **Entering a variadic function** (`CallStep.internalVa`): as
 `enter_fun`, with the register save area and the overflow area after the
 parameters' blocks, in the function's own scope. -/
--- vol := false: generalised by c-2a-iii-2b-1
-theorem enter_funVa (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
-    (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOKAt fl false L m [] stk)
+theorem enter_funVa (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOKAt fl vo L m [] stk)
     {vs : List Val} {a' : Act} {bs : List BlockId}
     (hb : BindParams L (Act.start u d body) m body.params.toList vs a' m' bs) {osz : Nat} {lay : List VaSlot}
     {gp fo o : Nat}
     (hc : ∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16
       .untyped (.object true) .unit false).1 pl) :
-    SInvAt fl false L (.stmt body.body (.endBlock (bs ++ [m'.next, m'.next + 1]) .stop)
+    SInvAt fl vo L (.stmt body.body (.endBlock (bs ++ [m'.next, m'.next + 1]) .stop)
       { a' with va := some ⟨m'.next, m'.next + 1, gp, fo, o⟩ } stk (CStep.vaEntryMem m' osz lay)) := by
   obtain ⟨hm', hact, P, B, hP, hg, hk⟩ := enter_fun hU hdef hm hb
   obtain ⟨hw', ⟨hnd, hal⟩, hfr⟩ := hm'
@@ -379,12 +388,11 @@ theorem GoodStepAt.zero {P : Program} {a : Act} {B : List String} {ty sty : Qual
   rw [hT, show (ctxOf P a).P.composites = P.composites from rfl, hs] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁; exact h₁.2
 
--- vol := false: generalised by c-2a-iii-2b-1
 theorem GoodStepAt.store {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
-    {e : Ast.Expr} {off : Nat} (h : GoodStepAt fl false P a B ty (.store path e))
+    {e : Ast.Expr} {off : Nat} (h : GoodStepAt fl vo P a B ty (.store path e))
     (hs : subobject Target.x86_64_linux P.composites ty path.toList = some (off, sty)) :
-    ((Slice.QualType.slice? sty).isSome = true ∨ (Slice.QualType.flt? sty).isSome = true) ∧
-      (Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) := by
+    ((Slice.QualType.sliceAt? vo sty).isSome = true ∨ (Slice.QualType.flt? sty).isSome = true) ∧
+      (Typed.expr (ctxOf P a) e fl false vo = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) := by
   obtain ⟨h₁, h₂, h₃⟩ := h
   have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
   have hP : (ctxOf P a).P = P := rfl
@@ -435,11 +443,10 @@ theorem bfSubobject_subobject {T : Target} {cs : Array Composite} :
 /-- A good store with a store rule (`InitStoreOK`), whose value may be
 evaluated out of list order (`Step.initEarly`): in the slice it is no
 bit-field store, and its value is a good expression. -/
--- vol := false: generalised by c-2a-iii-2b-1
-theorem GoodStepAt.storeOK (hU : UnitsAt fl L) {P : Program} {a : Act} {B : List String} {ty : QualType}
+theorem GoodStepAt.storeOK (hU : UnitsAt fl vo L) {P : Program} {a : Act} {B : List String} {ty : QualType}
     {path : Array SubobjectStep} {e : Ast.Expr} (hP : L.units[a.unit]? = some P)
-    (h : GoodStepAt fl false P a B ty (.store path e)) (hok : InitStoreOK L.target (L.comps a.unit) ty path) :
-    Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
+    (h : GoodStepAt fl vo P a B ty (.store path e)) (hok : InitStoreOK L.target (L.comps a.unit) ty path) :
+    Typed.expr (ctxOf P a) e fl false vo = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   rw [hU.target, comps_of_unit hP] at hok
   rcases hok with ⟨off, sty, hsub⟩ | ⟨off, bf, hbf⟩
   · exact (h.store hsub).2
@@ -449,21 +456,46 @@ theorem GoodStepAt.storeOK (hU : UnitsAt fl L) {P : Program} {a : Act} {B : List
     have hPc : (ctxOf P a).P = P := rfl
     cases fl <;> simp only [Typed.initStep] at h₁ <;> rw [hT, hPc, bfSubobject_subobject hbf] at h₁ <;> cases h₁
 
-/-- The subobject of a good store has an access and is not volatile:
-the context `.init` of its value is good. -/
--- vol := false: generalised by c-2a-iii-2b-1
-theorem GoodStepAt.initCtx (hU : UnitsAt fl L) {P : Program} {a : Act} {B : List String} {ty sty : QualType}
-    {path : Array SubobjectStep} {e : Ast.Expr} {off : Nat} (hP : L.units[a.unit]? = some P)
-    (h : GoodStepAt fl false P a B ty (.store path e))
-    (hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty)) :
-    (accessOf L.target sty).isSome = true ∧ sty.quals.volatile = false := by
-  rw [hU.target, comps_of_unit hP] at hsub
-  obtain ⟨hsl, -⟩ := h.store hsub
-  rw [hU.target]
-  rcases hsl with hsl | hsl
-  · exact ⟨(scalar_access hsl).2, (scalar_access hsl).1⟩
-  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hsl
-    exact ⟨flt_access hk, (flt?_inv hk).2.2⟩
+/-- The subobject of a good store of an automatic object `x` in scope
+has an access and, at `vol := false`, is not volatile (at `true`, not
+complex if volatile): the context `.init` of its value is good. -/
+theorem GoodStepAt.initCtx (hU : UnitsAt fl vo L) {P : Program} {a : Act} {B : List String} {ty sty : QualType}
+    {path : Array SubobjectStep} {e : Ast.Expr} {b : BlockId} {off : Nat} (hP : L.units[a.unit]? = some P)
+    (h : GoodStepAt fl vo P a B ty (.store path e))
+    (hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty))
+    (hx : ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) :
+    GoodCAt fl vo L P a B (.init b off sty) := by
+  rw [comps_of_unit hP] at hsub
+  obtain ⟨x, lv, hxB, hxb, hlv, rfl⟩ := hx
+  refine ⟨?_, ?_, x, lv, path.toList, hxB, hxb, hlv, hsub⟩
+  · rw [hU.target] at hsub ⊢
+    rcases (h.store hsub).1 with hsl | hsl
+    · exact sliceAt_access hsl
+    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hsl
+      exact flt_access hk
+  · rw [hU.target] at hsub
+    have hsl := (h.store hsub).1
+    cases vo with
+    | false =>
+      rcases hsl with hsl | hsl
+      · exact (scalar_access hsl).1
+      · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hsl
+        exact (flt?_inv hk).2.2
+    | true => exact fun _ => hU.target ▸ sliceAtFlt_notCplx (vo := true) hsl
+
+/-- **The object an `.init` context initialises is not volatile**, at
+every flag `vo`: it is a subobject of an automatic object of the
+activation (`GoodCAt`'s `.init` link), and the intake refuses a volatile
+part of one (`AutoNoVol`, `UnitsAt.noVolObj`), not the typing at
+`vol := false`. Automatic volatile objects stay refused through the
+first flip of `vol` (c-2c PR 2, ruling L2); c-2a-iii-2d admits them. -/
+theorem GoodCAt.init_notVol {P : Program} {a : Act} {m : Mem} {B : List String} {b : BlockId} {off : Nat}
+    {ty : QualType} (hA : AutoNoVol L.target P) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
+    (hc : GoodCAt fl vo L P a B (.init b off ty)) : ty.quals.volatile = false := by
+  obtain ⟨-, -, x, lv, path, -, -, hlv, hsub⟩ := hc
+  obtain ⟨sym, hdef⟩ := hact.defn
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  exact hA _ hd _ hbd lv (List.mem_of_find?_eq_some hlv) path _ _ hsub
 
 /-- `SInvAt` with the full expression of an expression state good
 (`GR`): a state other than one of a statement expression at statement
@@ -475,9 +507,8 @@ def SInvGR (fl : Bool) (vo : Bool) (L : Linked) : State → Prop
   | s => SInvAt fl vo L s
 
 /-- Preservation from a state of `SInvGR`. -/
--- vol := false: generalised by c-2a-iii-2b-1
-theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInvGR fl false L s) :
-    SInvAt fl false L s' := by
+theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInvGR fl vo L s) :
+    SInvAt fl vo L s' := by
   cases h with
   -- Statements.
   | nullSeq =>
@@ -569,15 +600,10 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
     have hst := hsteps _ (List.mem_cons_self ..)
     rw [hU.target, comps_of_unit hP] at hsub
-    obtain ⟨hsl, he⟩ := hst.store hsub
+    have hc := hst.initCtx hU hP (by rw [hU.target, comps_of_unit hP]; exact hsub) hb
+    obtain ⟨-, he⟩ := hst.store hsub
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk he
-    refine ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, ?_, fun st h => hsteps st (List.mem_cons_of_mem _ h), hb, hk⟩
-    show (accessOf L.target sty).isSome = true ∧ sty.quals.volatile = false
-    rw [hU.target]
-    rcases hsl with hsl | hsl
-    · exact ⟨(scalar_access hsl).2, (scalar_access hsl).1⟩
-    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hsl
-      exact ⟨flt_access hk, (flt?_inv hk).2.2⟩
+    exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, hc, fun st h => hsteps st (List.mem_cons_of_mem _ h), hb, hk⟩
   | @initZero b ty path rest k a stk m off sty n blk hsub _ hn hblk hal hoff =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
@@ -627,7 +653,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | @initEarly b ty s₀ s₁ rest pre path e post k a stk m heq hok _ =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
-    have hrest : ∀ st ∈ pre ++ .store path e :: post, GoodStepAt fl false P a B ty st := fun st h =>
+    have hrest : ∀ st ∈ pre ++ .store path e :: post, GoodStepAt fl vo P a B ty st := fun st h =>
       hsteps st (heq ▸ h)
     have hst := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hst.storeOK hU hP hok)
@@ -640,9 +666,9 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | @initSlotsEarly b ty sl₀ sl₁ rest pre path e post k a stk m heq hok _ =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsl, hb, hk⟩ := goodK_of hk (by nostop)
-    have hrest : ∀ sl ∈ pre ++ .step (.store path e) :: post, GoodSlotAt fl false P a B ty sl := fun sl h =>
+    have hrest : ∀ sl ∈ pre ++ .step (.store path e) :: post, GoodSlotAt fl vo P a B ty sl := fun sl h =>
       hsl sl (heq ▸ h)
-    have hst : GoodStepAt fl false P a B ty (.store path e) := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
+    have hst : GoodStepAt fl vo P a B ty (.store path e) := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hst.storeOK hU hP hok)
     refine ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, ⟨fun sl h => ?_, hst, hb⟩, hk⟩
     rcases List.mem_append.1 h with h | h
@@ -666,14 +692,14 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | @initSlotsHeld b ty path e v fp rest k a stk m off sty hsub _ =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsl, hb, hk⟩ := goodK_of hk (by nostop)
-    have hst : GoodStepAt fl false P a B ty (.store path e) := hsl _ (List.mem_cons_self ..)
-    exact ⟨hm, hact, P, B, hP, .inl .val, rfl, .inr trivial, hst.initCtx hU hP hsub,
+    have hst : GoodStepAt fl vo P a B ty (.store path e) := hsl _ (List.mem_cons_self ..)
+    exact ⟨hm, hact, P, B, hP, .inl .val, rfl, .inr trivial, hst.initCtx hU hP hsub hb,
       fun sl h => hsl sl (List.mem_cons_of_mem _ h), hb, hk⟩
   | @initSlotsHeldBF b ty path e v fp rest k a stk m off bf hbf =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsl, _, _⟩ := goodK_of hk (by nostop)
     rw [hU.target, comps_of_unit hP] at hbf
-    have h₁ := (show GoodStepAt fl false P a B ty (.store path e) from hsl _ (List.mem_cons_self ..)).1
+    have h₁ := (show GoodStepAt fl vo P a B ty (.store path e) from hsl _ (List.mem_cons_self ..)).1
     have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
     have hPc : (ctxOf P a).P = P := rfl
     cases fl <;> simp only [Typed.initStep] at h₁ <;> rw [hT, hPc, bfSubobject_subobject hbf] at h₁ <;> cases h₁
@@ -681,7 +707,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsl, _, _⟩ := goodK_of hk (by nostop)
     rw [hU.target, comps_of_unit hP] at hsub
-    have := (show GoodStepAt fl false P a B ty (.zero path) from hsl _ (List.mem_cons_self ..)).zero hsub
+    have := (show GoodStepAt fl vo P a B ty (.zero path) from hsl _ (List.mem_cons_self ..)).zero hsub
     rw [hv] at this; cases this
   | initSlotsNil =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
@@ -847,10 +873,12 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | call _ hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
+    -- vol := false: generalised by c-2a-iii-2d
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv _ => rw [def_noVolParam hU hdef] at hv; cases hv
+    -- vol := false: generalised by c-2a-iii-2d
     | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hbind _ _ hc _ =>
       have hsusp := suspend hp hP hact he hh hl hgc hk nofun
-      have hm₁ : MemOKAt fl false L _ [] (.internal _ _ _ _ :: _) :=
+      have hm₁ : MemOKAt fl vo L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
           fun f hf => by
             rcases List.mem_cons.1 hf with rfl | hf
@@ -860,7 +888,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
       exact enter_funVa hU hdef hm₁ hbind hc
     | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hbind =>
       have hsusp := suspend hp hP hact he hh hl hgc hk nofun
-      have hm₁ : MemOKAt fl false L _ [] (.internal _ _ _ _ :: _) :=
+      have hm₁ : MemOKAt fl vo L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
           fun f hf => by
             rcases List.mem_cons.1 hf with rfl | hf
@@ -915,9 +943,12 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
     obtain ⟨hm', hkp⟩ := hm.pres (initialise_pres hst)
     exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, .inl hk⟩
+  -- vol := false: generalised by c-2a-iii-2d
   | initVol _ hv =>
-    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
-    rw [hc.2] at hv; cases hv
+    -- A volatile automatic object's initialisation: the intake refuses
+    -- one (`UnitsAt.noVolObj`), at every flag.
+    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hs
+    rw [hc.init_notVol (hU.noVolObj P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
   | initUB => trivial
   | initBFV =>
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
@@ -951,7 +982,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | retInternal _ hp =>
     obtain ⟨⟨hw, hsc, hfr⟩, -⟩ := hs
     have hframe := hfr _ (List.mem_cons_self ..)
-    have hm₁ : MemOKAt fl false L _ (_ ++ _) _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
+    have hm₁ : MemOKAt fl vo L _ (_ ++ _) _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
       fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
     obtain ⟨hm', hsk⟩ := MemOKAt.freeAll hm₁
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
@@ -982,7 +1013,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | extRet _ hops hof' hp =>
     obtain ⟨hw, hsc, hfr⟩ := hs
     have hframe := hfr _ (List.mem_cons_self ..)
-    have hm₁ : MemOKAt fl false L _ _ _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
+    have hm₁ : MemOKAt fl vo L _ _ _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
       fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
     have hof := hof'.ofAbiRet_of_outDest hact.outDest
@@ -990,6 +1021,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm', hkp⟩ := hm₁.pres (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _))
     exact ⟨hm', hact.sk (Keep.sizeKeep (by
       obtain ⟨-, hk⟩ := (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _)) hw; exact hk)), P, B, hP, .inl rest.1, rest.2⟩
+  -- vol := false: generalised by c-2a-iii-2d
   | callInVol _ ht _ _ _ hv =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     rw [def_noVolParam hU hdef] at hv; cases hv
@@ -1046,9 +1078,8 @@ theorem sePre_pres {log : List Event} {e : RExpr} {k : Cont} {a : Act} {stk : Li
     refine ⟨by simpa [Cont.scopes] using hm, hact, P, B, hP, goodS_null, .inl ⟨hbody, rfl, rfl, rfl, hse, hok, hk⟩⟩
 
 /-- **Preservation.** -/
--- vol := false: generalised by c-2a-iii-2b-1
-theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInvAt fl false L s) :
-    SInvAt fl false L s' := by
+theorem SInvAt.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInvAt fl vo L s) :
+    SInvAt fl vo L s' := by
   cases s with
   | expr e c k a stk m =>
     obtain ⟨hm, hact, P, B, hP, he | ⟨rfl, E₀, body, hpre, hv, hg⟩, hh, hn, hc, hk⟩ := hs
@@ -1058,9 +1089,8 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
 
 /-- Every state reachable from one satisfying the invariant satisfies
 it. -/
--- vol := false: generalised by c-2a-iii-2b-1
-theorem SInvAt.star (hU : UnitsAt fl L) {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
-    (hs : SInvAt fl false L s.1) : SInvAt fl false L s'.1 := by
+theorem SInvAt.star (hU : UnitsAt fl vo L) {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
+    (hs : SInvAt fl vo L s.1) : SInvAt fl vo L s'.1 := by
   induction h with
   | refl => exact hs
   | step h₁ _ ih => exact ih (SInvAt.step hU h₁.1 hs)
