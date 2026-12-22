@@ -110,6 +110,24 @@ example {ps us} [Profiles ps] (hS : Setting ps us) {E log i t s₁ l t'}
     Reach (exprMatch us) ps us E i (s₁, log) l t' :=
   msAt_reach hS hS.units hms hinv hlr h
 
+/-- **A return of a result in memory, at its last window** (`RetWin.ret`):
+C holds the aggregate's return (`.ret (.agg bs)`) and the target the
+result object's pointer (`.ret (.ptr p)`) after its exposure; the
+target's step is matched through `MSAt.retMem` (`retMemWin_reach`). -/
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hU : Progress.UnitsAt true vo (srcL ps))
+    {E log i l t' bs k a stk m a' stk' P p n al bs' b off mS K mX mL}
+    (hinv : InvAt true vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p)
+    (hA : ActRAt true ps us P a a')
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
+    (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some al)
+    (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty bs bs')
+    (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt (exprMatchAt true us) ps us true stk stk')
+    (hdc : DstChain a'.fn.sig.ret stk') (hk : K.scopes = k.scopes) (hef : mS.ExposeFrags bs' mX)
+    (hm : mX.MemEq mL) (hlr : LcRes (.ret (.ptr p) K a' stk' mL))
+    (h : Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t') :
+    ReachAt true (exprMatchAt true us) ps us E i (.ret (.agg bs) k a stk m, log) l t' :=
+  msAt_reach hS hU (.retMem hp hA hn hal hps hst hs hdc (.ret hk hef hm)) hinv hlr h
+
 /-! ### Calls, returns and the environment at `true` -/
 
 /-- The step of a ready call at `true`, from the setting alone. -/
