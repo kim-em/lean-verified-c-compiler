@@ -37,6 +37,7 @@ import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsDeep
+import VerifiedCC.C.SemTestsCompletion
 import VerifiedCC.C.SemTestsPlacement
 import VerifiedCC.C.SemTestsRestriction1
 import VerifiedCC.C.SemTestsRecursion
@@ -471,12 +472,16 @@ import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.AbiEvents
 import VerifiedCC.Proof.CStep.CallInMono
 import VerifiedCC.Proof.CStep.RetAligned
+import VerifiedCC.C.RevealSharedFacts
+import VerifiedCC.C.SemTestsRevealShared
+import VerifiedCC.C.SemTestsRetMemRefused
 import VerifiedCC.Proof.CStep.HandoffFrame
 import VerifiedCC.Proof.CStep.HandoffAligned
 import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.C.SemTestsRetMem
+import VerifiedCC.C.SemTestsCallOutMem
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
 import VerifiedCC.Proof.CallSpec.EnvClosed

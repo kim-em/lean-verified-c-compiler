@@ -1378,9 +1378,8 @@ for t in explicit:-fPIE:-pie default:: ; do
     pass "shared: a $n PIE build takes the address of an external function, checked, linked and run"
   else fail "shared: $n PIE build of fa-init.c: $(head -3 "$shd/err")"; fi
 done
-# The default PIE compile, told from a non-PIE one: fa-cross.c only
-# declares inc, whose address a non-PIE compile refuses (fn-ptr F3a's
-# eighth review); fa-def.c defines it.
+# The default PIE compile: fa-cross.c only declares inc, whose address
+# the link resolves to fa-def.c's definition (fn-ptr F3a's eighth review).
 printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
 rm -f "$shd/fa-pie2"
 if fp -pie scc -fvcc-require-image-check "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-pie2" 2>"$shd/err" \
@@ -1402,11 +1401,11 @@ else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/er
 # refused by the driver (Driver.FnAddr, fn-addr-nopie): our reference
 # would resolve to a PLT entry, which is the function's address only if
 # the link makes it canonical, so the library's own GOT can give it
-# another (fn-ptr F3a's sixth review, fa-grab below). A -fno-pie compile
-# refuses the address of a function the unit only declares; a -fPIE unit
-# linked -no-pie is refused at a checked link (not one outside the
-# check's scope, -static or -z lazy, which runs no check), for a function
-# no unit of the link defines.
+# another (fn-ptr F3a's sixth review, fa-grab below). The refusal is the
+# link's, whatever code model the unit was compiled with (for the same
+# elaborated unit a -fno-pie compile's code is a -fPIE one's): a checked link, and the driver's own
+# -z lazy link, refuse a unit linked -no-pie for the address of a
+# function no lean-cc unit of the link defines.
 printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-dso-data.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"
@@ -1444,7 +1443,7 @@ if gcc -fPIC -shared "$shd/grab.c" -o "$shd/libgrab.so" \
 else fail "shared: fa-grab's control (gcc -no-pie)"; fi
 for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
   n=${t%%:*}; l=${t#*:}
-  for m in "-fno-pie -no-pie:this unit only declares, taken in a non-PIE compile" "-fPIE -no-pie:no lean-cc C unit of the link defines with external linkage (another compiler's object does not count), taken by a unit linked into a non-PIE executable"; do
+  for m in "-fno-pie -no-pie:no lean-cc C unit of the link defines with external linkage in the image (another compiler's object does not count" "-fPIE -no-pie:no lean-cc C unit of the link defines with external linkage in the image (another compiler's object does not count"; do
     fl=${m%%:*}; want=${m#*:}; rm -f "$shd/fa-dso"
     if rej1 scc $fl -fvcc-require-image-check "$shd/$n.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
        && has -F -- "$shd/$n.c:$l:" < "$shd/err" && has -F -- "$want" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
@@ -1458,19 +1457,71 @@ if fp -pie scc -fvcc-require-image-check "$shd/fa-apply.c" -o "$shd/fa-apply-pie
    && LC_ALL=C readelf -h "$shd/fa-apply-pie" 2>&1 | has "Type: *DYN" && "$shd/fa-apply-pie"; then
   pass "shared: a default-PIE build passes 'apply(&inc)' of an external function, checked, linked and run"
 else fail "shared: default-PIE fa-apply.c: $(head -3 "$shd/err")"; fi
-# --check-image refuses it too, of a -fPIE unit gcc linked -no-pie (its
-# records replayed, or the unit given), and -fsyntax-only -fno-pie.
-rm -f "$shd/fa-grab.o" "$shd/fa-grab"
-if scc -fPIE -c "$shd/fa-grab.c" -o "$shd/fa-grab.o" 2>"$shd/err" \
-   && gcc -no-pie -Wl,-z,now,--emit-relocs "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
-   && rej1 scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
-   && rej1 scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
-   && rej1 scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
-  pass "shared: --check-image of a -no-pie image and -fsyntax-only -fno-pie refuse a shared library's function's address"
-else fail "shared: --check-image or -fsyntax-only of fa-grab.c: $(head -3 "$shd/err")"; fi
+# --check-image refuses it too, of a -fPIE or -fno-pie unit gcc linked
+# -no-pie (its records replayed, or the unit given); -fsyntax-only
+# -fno-pie, which has no link, does not.
+for c in -fPIE -fno-pie; do
+  rm -f "$shd/fa-grab.o" "$shd/fa-grab"
+  if scc $c -c "$shd/fa-grab.c" -o "$shd/fa-grab.o" 2>"$shd/err" \
+     && gcc -no-pie -Wl,-z,now,--emit-relocs "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
+     && rej1 scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+     && rej1 scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" $c 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+    pass "shared: --check-image of a -no-pie image of a $c unit refuses a shared library's function's address"
+  else fail "shared: --check-image of $c fa-grab.c: $(head -3 "$shd/err")"; fi
+done
+if scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err"; then
+  pass "shared: -fsyntax-only -fno-pie accepts a declared function's address (the link decides)"
+else fail "shared: -fsyntax-only -fno-pie fa-grab.c: $(head -3 "$shd/err")"; fi
+# The driver's own -z lazy link, outside the check's scope, still refuses
+# it, and leaves no output; an image with no dynamic segment (a static
+# link) is not judged.
+for c in -fno-pie -fPIE; do
+  rm -f "$shd/fa-dso"
+  if rej1 scc $c -no-pie -Wl,-z,lazy "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+     && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+    pass "shared: a -z lazy -no-pie link ($c) refuses a shared library's function's address"
+  else fail "shared: -z lazy $c -no-pie fa-grab.c: $(head -3 "$shd/err")"; fi
+done
+# ... with no section headers (-z nosectionheader): no image (GNU ld 2.41
+# cannot close one with the driver's --emit-relocs), and the guard reads
+# its kind from its program headers in any case
+# (CheckImage.mayBeDynamicNonPie); of a recorded object (its replay scanned);
+# and with an archive member defining inc that the link does not take
+# (libgrab.so already satisfied inc; -M, so no map says which members
+# it took), refused in any case (libgrab.so binds inc; the case where
+# only the member's definition could lift it is below).
+printf 'int inc(int x) { return x + 1; }\nint other(void) { return 0; }\n' > "$shd/fa-fallback.c"
+rm -f "$shd/fa-dso" "$shd/fa-grab-np.o" "$shd/fa-fallback.o" "$shd/libfallback.a"
+if scc -fno-pie -c "$shd/fa-grab.c" -o "$shd/fa-grab-np.o" 2>"$shd/err" \
+   && scc -fno-pie -c "$shd/fa-fallback.c" -o "$shd/fa-fallback.o" 2>"$shd/err" && ar rc "$shd/libfallback.a" "$shd/fa-fallback.o" \
+   && ! scc -fno-pie -no-pie -Wl,-z,lazy -Wl,-z,nosectionheader "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/fa-grab-np.o" -L"$shd" -lgrab "$shd/libfallback.a" -Wl,-rpath,"$shd" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: a -z lazy -no-pie link without section headers makes no image; one refuses it from a recorded object, and beside an archive member the link does not take"
+else fail "shared: -z lazy nosectionheader, recorded object or untaken member: $(head -3 "$shd/err")"; fi
+# ... and when a linker script drops the address-taking object's note (the
+# object, named on the command line, is in the image all the same), and
+# for a static address word (fa-dso-data.c); a dropped note of the object
+# that defines inc does not hide its definition (fa-cross.c, fa-def.o).
+printf 'SECTIONS { /DISCARD/ : { *fa-grab-np.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-grab.ld"
+printf 'SECTIONS { /DISCARD/ : { *fa-def.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-def.ld"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/fa-def.o"
+if rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-grab.ld" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-dso-data.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-dso-data.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fno-pie -c "$shd/fa-def.c" -o "$shd/fa-def.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross.c" "$shd/fa-def.o" -Wl,-T,"$shd/drop-def.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && "$shd/fa-np"; then
+  pass "shared: a -z lazy link refuses it with the taking object's note dropped, and for an address word; a dropped note does not hide a definition"
+else fail "shared: -z lazy dropped notes or address word: $(head -3 "$shd/err")"; fi
 # Not refused: a non-PIE build's address of a function its unit defines
 # (fa-init.c), and of one another unit of the link defines, the taking
-# unit compiled as a PIE (fa-cross.c with fa-def.c).
+# unit compiled as a PIE or not (fa-cross.c with fa-def.c), checked, and
+# in a -z lazy link, with the note that it is not checked.
 printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
 rm -f "$shd/fa-np"
 if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
@@ -1478,18 +1529,118 @@ if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-n
    && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
   pass "shared: a non-PIE build takes the address of a function a unit of the link defines, checked"
 else fail "shared: non-PIE fa-init.c or fa-cross.o with fa-def.c: $(head -3 "$shd/err")"; fi
-# The non-PIE compile refusal at its two other entry points (CUnit.compileC
-# and CUnit.compileCSrc): --emit-c-unit -fno-pie of fa-cross.c, and the
-# reconstruction of --check-image --c-unit -fno-pie, of a PIE image the
-# image guard does not refuse, so that only the compile guard can give the
-# code (fn-ptr F3a's twenty-second review).
-rm -f "$shd/fa.s" "$shd/fa-xpie"
-if rej1 scc --emit-c-unit="$shd/fa-cross.c" -fno-pie -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
-   && has -F -- "$shd/fa-cross.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+rm -f "$shd/fa-np" "$shd/fa-cross.o"
+if scc -fno-pie -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -fno-pie unit takes the address of a function another unit of the link defines, checked, and in a -z lazy link"
+else fail "shared: -fno-pie fa-cross.c with fa-def.c: $(head -3 "$shd/err")"; fi
+# ... and from recorded objects alone (both replayed): the definition a
+# replayed unit gives counts.
+rm -f "$shd/fa-np" "$shd/fa-def.o"
+if scc -fno-pie -c "$shd/fa-def.c" -o "$shd/fa-def.o" 2>"$shd/err" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/fa-def.o" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -z lazy link of recorded -fno-pie objects takes the address of a function a replayed unit defines"
+else fail "shared: -z lazy fa-cross.o with fa-def.o: $(head -3 "$shd/err")"; fi
+# The notes the scripts above drop are absent from an image the same
+# script makes (controls, with a stub grab and fa-def.o defining inc),
+# so the refusals and the acceptance above are of dropped notes.
+hasnote() { objcopy -O binary -j .note.vcc.unit --set-section-flags .note.vcc.unit=alloc "$1" "$shd/notes.bin" 2>/dev/null && grep -qaF "$2" "$shd/notes.bin"; }
+printf 'void grab(void *p) { (void)p; }\n' > "$shd/gstub.c"
+rm -f "$shd/fa-np" "$shd/fa-np2" "$shd/gstub.o"
+if gcc -c "$shd/gstub.c" -o "$shd/gstub.o" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-def.o" "$shd/gstub.o" -Wl,-T,"$shd/drop-grab.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && hasnote "$shd/fa-np" fa_def_ && ! hasnote "$shd/fa-np" fa_grab_ \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/fa-def.o" -Wl,-T,"$shd/drop-def.ld" -o "$shd/fa-np2" 2>"$shd/err" \
+   && "$shd/fa-np2" && hasnote "$shd/fa-np2" fa_cross_ && ! hasnote "$shd/fa-np2" fa_def_; then
+  pass "shared: the -z lazy links' scripts drop the notes they name (controls)"
+else fail "shared: -z lazy note-dropping controls: $(head -3 "$shd/err")"; fi
+# A definition the image does not bind in the executable does not count
+# (CheckImage.dynBound): a partial link (ld -r --gc-sections) that drops
+# fa-def.o's code but keeps its note, and a --wrap=inc that sends the
+# reference to a shared library's __wrap_inc, are refused; so is an
+# address site in an archive member whose note a script drops, by the
+# link's map and without one (-M); a definition credited only by an
+# archive member's note counts.
+printf 'int root(void) { return 0; }\n' > "$shd/fa-root.c"
+printf 'typedef int (*F)(int);\nint __wrap_inc(int x) { return x + 1; }\nvoid grab(void *out) { F p = __wrap_inc; __builtin_memcpy(out, &p, sizeof p); }\n' > "$shd/wgrab.c"
+printf 'SECTIONS { /DISCARD/ : { *libgrabber.a:fa-grab-np.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-mem.ld"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/fa-root.o" "$shd/fa-part.o" "$shd/libwgrab.so" "$shd/libgrabber.a" "$shd/libinc.a"
+if scc -fno-pie -c "$shd/fa-root.c" -o "$shd/fa-root.o" 2>"$shd/err" \
+   && ld -r --gc-sections -u root "$shd/fa-root.o" "$shd/fa-def.o" -o "$shd/fa-part.o" && ! nm "$shd/fa-part.o" | has -w inc \
+   && hasnote "$shd/fa-part.o" fa_def_ \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-part.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && gcc -fPIC -shared "$shd/wgrab.c" -o "$shd/libwgrab.so" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-def.o" -L"$shd" -lwgrab -Wl,--wrap=inc -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && ar rc "$shd/libgrabber.a" "$shd/fa-grab-np.o" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/libgrabber.a" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/libgrabber.a" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -no-pie -Wl,-z,lazy "$shd/libgrabber.a" "$shd/fa-def.o" "$shd/gstub.o" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && ! hasnote "$shd/fa-np" fa_grab_ \
+   && rm -f "$shd/fa-np" && ar rc "$shd/libinc.a" "$shd/fa-def.o" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/libinc.a" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -z lazy link refuses a definition the image does not bind (code dropped by a partial link, --wrap), and an archive member's address site with its note dropped; an archive member's note credits its definition"
+else fail "shared: -z lazy partial link, --wrap, archive members: $(head -3 "$shd/err")"; fi
+# Definitions count only from units known to be in the image: with inc
+# defined by another compiler's object (so the image binds it), an
+# untaken archive member's definition does not lift the refusal, by the
+# map and with -M. A recorded unit whose replay fails (a stale fa-def.o)
+# is named in the refusal, its definitions uncounted. Not judged: a
+# -z lazy PIE (ET_DYN), here with a shared library's function's address
+# in its data.
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/gdef.c"
+printf 'typedef int (*F)(int);\nint putchar(int);\nstatic F p = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-pie-data.c"
+mkdir -p "$shd/stale"
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/stale/fa-def.c"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/gdef.o" "$shd/stale/fa-def.o"
+if gcc -fno-pie -c "$shd/gdef.c" -o "$shd/gdef.o" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/gdef.o" "$shd/gstub.o" "$shd/libfallback.a" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/fa-grab-np.o" "$shd/gdef.o" "$shd/gstub.o" "$shd/libfallback.a" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fPIE -c "$shd/stale/fa-def.c" -o "$shd/stale/fa-def.o" 2>"$shd/err" \
+   && printf 'int inc(int x) { return x + 2; }\n' > "$shd/stale/fa-def.c" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/stale/fa-def.o" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "rebuild what the driver could not replay ($shd/stale/fa-def.c:" < "$shd/err" \
+   && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fPIE -pie -Wl,-z,lazy "$shd/fa-pie-data.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && ! has -F -- "[driver.fn-addr-nopie]" < "$shd/err" && has -F -- "the linked-image check was not run" < "$shd/err" \
+   && "$shd/fa-np" > /dev/null; then
+  pass "shared: a -z lazy link counts only definitions known to be in the image, names a failed replay in its refusal, and does not judge a PIE"
+else fail "shared: -z lazy foreign definition with untaken member, stale object, or PIE: $(head -3 "$shd/err")"; fi
+# A refusal after a -z lazy link removes its output, so --force-exe-suffix,
+# whose second copy (OUT.exe) would outlive it, is refused before the link.
+rm -f "$shd/fa-fx" "$shd/fa-fx.exe"
+if rej1 scc -fno-pie -no-pie -Wl,-z,lazy -Wl,--force-exe-suffix "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-fx" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-fx" ] && [ ! -e "$shd/fa-fx.exe" ] && has -F -- "'--force-exe-suffix'" < "$shd/err"; then
+  pass "shared: a -z lazy link refuses --force-exe-suffix before it runs"
+else fail "shared: -z lazy --force-exe-suffix: $(head -3 "$shd/err")"; fi
+# A static address word naming another unit's function (fa-cross-data.c,
+# fa-def.c), checked and in a -z lazy link.
+printf 'typedef int (*F)(int);\nint inc(int);\nstatic F p = inc;\nint main(void) { return p(0) - 1; }\n' > "$shd/fa-cross-data.c"
+rm -f "$shd/fa-np"
+if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross-data.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross-data.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a static address word of a function another unit defines, checked, and in a -z lazy link"
+else fail "shared: fa-cross-data.c with fa-def.c: $(head -3 "$shd/err")"; fi
+# No compile refuses it at the compile's other entry points (CUnit.compileC
+# and CUnit.compileCSrc): --emit-c-unit -fno-pie of fa-cross.c gives the
+# -fPIE compile's assembly, and the reconstruction of --check-image
+# --c-unit -fno-pie of a PIE image accepts it.
+rm -f "$shd/fa.s" "$shd/fa-pie.s" "$shd/fa-xpie"
+if scc --emit-c-unit="$shd/fa-cross.c" -fno-pie -o "$shd/fa.s" 2>"$shd/err" \
+   && scc --emit-c-unit="$shd/fa-cross.c" -fPIE -o "$shd/fa-pie.s" 2>"$shd/err" && cmp -s "$shd/fa.s" "$shd/fa-pie.s" \
    && scc -fPIE -pie "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-xpie" 2>"$shd/err" && "$shd/fa-xpie" \
-   && rej1 scc --check-image="$shd/fa-xpie" --c-unit="$shd/fa-cross.c" --c-unit="$shd/fa-def.c" -fno-pie 2>"$shd/err" \
-   && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
-  pass "shared: --emit-c-unit -fno-pie and --check-image --c-unit -fno-pie refuse a declared function's address"
+   && scc --check-image="$shd/fa-xpie" --c-unit="$shd/fa-cross.c" --c-unit="$shd/fa-def.c" -fno-pie 2>"$shd/err"; then
+  pass "shared: --emit-c-unit -fno-pie (the -fPIE assembly) and --check-image --c-unit -fno-pie accept a declared function's address"
 else fail "shared: --emit-c-unit or --check-image --c-unit -fno-pie of fa-cross.c: $(head -3 "$shd/err")"; fi
 # A static function of the same name in another unit is another function
 # (C17 6.2.2p2, p3): it does not lift the link's refusal (fn-ptr F3a's

@@ -1140,20 +1140,19 @@ printf 'INPUT(a.o)\n' > in.ld
        && pass "link: in a freestanding -z lazy link, the inventory refusal advises naming the object with its AST record" \
        || fail "link: linker script, freestanding: $(tail -1 l6.log)"; }
 
-# The non-PIE refusal of a declared function's address (Driver.FnAddr,
-# fn-ptr F3a's seventh review): a -fno-pie frozen compile refuses it as
-# -c does; a -fPIE one compiles it.
+# A declared function's address (Driver.FnAddr): no frozen compile
+# refuses it, -fno-pie or -fPIE (the non-PIE guard is the link's, as for
+# -c; fn-ptr F3a's seventh review).
 mkpkg fn
 cat > fn/src/m.c <<'C'
 int ext(int);
 int f(int x) { int (*p)(int) = ext; return p(x); }
 C
 if fixture fn ffn; then
-  rm -f fn-np.o
-  frozen fn ffn pkg fn-np.o -fno-pie > fn1.log 2>&1; st=$?
-  if [ "$st" = 1 ] && [ ! -e fn-np.o ] && has -F -- "[driver.fn-addr-nopie]" < fn1.log \
+  rm -f fn-np.o fn-pie.o
+  if frozen fn ffn pkg fn-np.o -fno-pie > fn1.log 2>&1 && [ -s fn-np.o ] \
      && frozen fn ffn pkg fn-pie.o -fPIE > fn2.log 2>&1 && [ -s fn-pie.o ]; then
-    pass "compile: --compile-frozen -fno-pie refuses a declared function's address; -fPIE compiles it"
+    pass "compile: --compile-frozen -fno-pie and -fPIE both compile a declared function's address"
   else fail "compile: frozen fn-addr: $(cat fn1.log fn2.log | head -3)"; fi
 else fail "fixture: the fn-addr package does not elaborate: $(tail -2 ffn.fx.log)"; fi
 

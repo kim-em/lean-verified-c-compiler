@@ -244,6 +244,15 @@ theorem retTyR_nonAtomic {T : Target} {fl : Bool} {rt : QualType} {rt' : Option 
   · rw [h]; rfl
   · simpa using abiTyR_nonAtomic (T := T) (cs := [rt.ty]) (.cons h .nil)
 
+/-- A result type the lowering reads in a register is returned in
+registers (`styOf?` has no structure or union). -/
+theorem retTyR_retInMem {T : Target} {cs : Array Composite} {fl : Bool} {rt : QualType} {rt' : Option Sty}
+    (h : RetTyRAt fl T rt rt') : C.retInMem T cs rt.ty = false := by
+  refine C.retInMem_of_notComp fun c hc => ?_
+  rcases h with ⟨h, -⟩ | ⟨t, -, h, -⟩
+  · rw [hc] at h; cases h
+  · rw [hc, styOf?_comp] at h; cases h
+
 /-- Atomics: a definition the lowering accepts has no atomic incoming type. -/
 theorem DefOKAt.incoming_nonAtomic {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     (h : DefOKAt fl P d body fn) :
@@ -325,6 +334,7 @@ theorem retShape_c {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc
       | some (.unread ..), hnu => exact absurd rfl (hnu _ _)
     | @pending f args hist rt e c k a rt' dst K a' _ hr =>
       have hna := retTyR_nonAtomic hr
+      have hr' := hr
       rcases hr with ⟨hv, rfl⟩ | ⟨t, rfl, ht⟩
       · match r, hnu, h with
         | none, _, _ => simp only [C.RetShape, hv]; exact trivial
@@ -335,7 +345,7 @@ theorem retShape_c {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc
         | none, _, h => exact h.elim
         | some (.mk ..), _, h | some (.sse ..), _, h | some (.agg ..), _, h =>
           simp only [C.RetShape, hna]
-          rw [hsh]; exact congrArg some h
+          rw [if_neg (by rw [retTyR_retInMem hr']; decide), hsh]; exact congrArg some h
         | some (.unread ..), hnu, _ => exact absurd rfl (hnu _ _)
 
 /-- The environment calls in to no variadic definition (`C.CallInTarget`). -/
@@ -460,8 +470,15 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
       cases hm'
       exact funBlocks_vaInstall (funBlocks_alloc (funBlocks_alloc (funBlocks_bindParams hb (hp _ rfl))
         (notFn_object _)) (notFn_object _)) _ _ _
-    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
-      cases hm'; exact funBlocks_pushView (funBlocks_bindExt (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))) _ _ _ _)
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
+      cases hm'
+      exact funBlocks_pushView (funBlocks_bindExt (funBlocks_revealShared hrs (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))))
+        _ _ _ _)
+    | placeRefused => cases hm'
+    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+      obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+      · exact absurd hr (by rw [C.retInMem_call_false (Progress.plug_GR hpl he).1.call_retNotComp]; decide)
+      · exact absurd rfl ((Progress.SEPre.ok hse).plug hpl).not_call
   | initV _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
@@ -472,9 +489,17 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
     obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
     rw [hc.init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
   | retInternal => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
-  | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
-  | retOut _ _ hr hx => cases hm'; exact funBlocks_recordRet (funBlocks_exposeClosure hx (funBlocks_freeAll _ (funBlocks_toAbiRet hr (hp _ rfl))))
-  | extRet _ hops hv _ => cases hm'; exact funBlocks_popView (funBlocks_ofAbiRet hv (funBlocks_envOps hops (hp _ rfl)))
+  | retOutMem _ h | retOutMemMissing _ h | retOutMemRefused _ h | retOutMemMissingRefused _ h =>
+    exact nomatch hinv.1.2.2.2.symm.trans h
+  | retOut _ _ hr hx hrs =>
+    cases hm'
+    exact funBlocks_recordRet (funBlocks_revealShared hrs
+      (funBlocks_exposeClosure hx (funBlocks_freeAll _ (funBlocks_toAbiRet hr (hp _ rfl)))))
+  | retOutRefused => cases hm'
+  | extRet _ hops hv _ =>
+    cases hm'
+    exact funBlocks_popView (funBlocks_ofAbiRet (hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest)
+      (funBlocks_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact funBlocks_bindParams hb (funBlocks_inArgs hv (funBlocks_envOps hops (hp _ rfl)))
@@ -607,7 +632,7 @@ theorem envViolation_lc (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl p
     · obtain ⟨rt, e, c, k, a, stk₁, rfl, _, rt₀, rfl, hr, _⟩ := hs.pending
       refine .inr ⟨_, hm.envOps hops, .inr (.inr (.inl ⟨f, args, hist, rt, e, c, k, a, stk₁, rfl, ?_⟩))⟩
       rintro ⟨m₂, v, hv⟩
-      exact hno ⟨_, v, lc_ofAbiRet_back hr (by rw [← retTyR_nonAtomic hr]; exact hv)⟩
+      exact hno ⟨_, v, lc_ofAbiRet_back hr (by rw [← retTyR_nonAtomic hr]; exact (C.extRetVal_iff_ofAbiRet (retTyR_retInMem hr)).1 hv)⟩
     · exact .inr ⟨_, hm.envOps hops, .inr (.inr (.inr ((retBreach_withExt _ _ _).2 hbr)))⟩
   | callIn f args ops =>
     unfold C.EnvViolation
@@ -754,9 +779,12 @@ theorem extRet_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
     rotate_left
     · -- A result C does not read (a `_Bool` neither 0 nor 1): the environment broke its contract.
       exact ⟨_, .envBad ⟨retShape_c hs (Lc.retShape_pending hv.fits), .inr ⟨_, hops', .inr (.inr (.inl ⟨f, args, hist, rt, e, c, k, a, stk₀, rfl,
-        fun ⟨m₃, v₃, h₃⟩ => hno _ _ _ (by rw [← retTyR_nonAtomic hr]; exact h₃)⟩))⟩⟩, .inr (.inl rfl)⟩
-    have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops' (by rw [retTyR_nonAtomic hr]; exact hv') hpl
+        fun ⟨m₃, v₃, h₃⟩ => hno _ _ _ (by
+          rw [← retTyR_nonAtomic hr]; exact (C.extRetVal_iff_ofAbiRet (retTyR_retInMem hr)).1 h₃)⟩))⟩⟩, .inr (.inl rfl)⟩
+    have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops'
+      ((C.extRetVal_iff_ofAbiRet (retTyR_retInMem hr)).2 (by rw [retTyR_nonAtomic hr]; exact hv')) hpl
       (fun h => hbr ((retBreach_withExt _ _ _).1 h))
+    rw [C.Act.outDest_none_eq ((wait_memOK hinv).2.2 _ (List.mem_cons_self ..)).1.outDest] at hst
     refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX hXv
       (hres X e c k a dst _ _ a' rt₀ fp e' v _ _ hsusp hpl (map_abiOf_ty rt₀ rt.ty ▸ retVal_ofAbiRet hv)
         (map_abiOf_ty rt₀ rt.ty ▸ (hdc none).1) (by exact memEq_withExt m₂.popView m.extDefs))

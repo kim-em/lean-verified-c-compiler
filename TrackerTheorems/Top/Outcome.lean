@@ -174,7 +174,7 @@ theorem outcome_of_reachAt {W : World} {c₀ : State × List Event} (hc₀ : c�
   have hlog : ∀ {tr s'}, Star (openLTS L E) c₀ tr s' → s'.2 = tr := fun hst => by rw [star_log hst, hc₀]; simp
   -- The ends a derivation's state is not.
   have hends : ∀ {s'}, Reach (openLTS L E) (fun c => RunPrefix W out c.2) (WaitAt out W) (DoneAt out W) s' →
-      ¬ (openLTS L E).ub s' ∧ ¬ (openLTS L E).envBad s' ∧ ¬ (openLTS L E).trap s' := by
+      ¬ (openLTS L E).ub s' ∧ ¬ (openLTS L E).envBad s' ∧ ¬ (openLTS L E).trap s' ∧ ¬ (openLTS L E).fault s' := by
     intro s' hR
     cases hR with
     | done hq =>
@@ -182,9 +182,9 @@ theorem outcome_of_reachAt {W : World} {c₀ : State × List Event} (hc₀ : c�
     | wait hw =>
       obtain ⟨stk, m, hs⟩ := waitAt_state hw
       rcases s' with ⟨s, lg⟩; simp only at hs; subst hs; simp [openLTS]
-    | step _ hu _ he ht => exact ⟨hu, he, ht⟩
+    | step _ hu _ he ht hfl => exact ⟨hu, he, ht, hfl⟩
   have henv : ∀ {s'}, (openLTS L E).envBad s' →
-      ¬ (openLTS L E).final s' ∧ ¬ (openLTS L E).ub s' ∧ ¬ (openLTS L E).trap s' := by
+      ¬ (openLTS L E).final s' ∧ ¬ (openLTS L E).ub s' ∧ ¬ (openLTS L E).trap s' ∧ ¬ (openLTS L E).fault s' := by
     intro s' he
     rcases s' with ⟨s, lg⟩
     cases s <;> simp [openLTS] at he ⊢
@@ -220,11 +220,14 @@ theorem outcome_of_reachAt {W : World} {c₀ : State × List Event} (hc₀ : c�
       cases l with
       | none => exact (envWrong_labelled hs₁.1).elim
       | some ev => exact ⟨tr₁, ev, by simpa using e, hlog h₁ ▸ hi₁⟩
-  | fault _ hf => simp [openLTS] at hf
+  | fault hst hf =>
+    rcases Reach.star hbad hQ h hst with hR | ⟨-, -, -, -, -, -, -, -, he⟩
+    · exact absurd hf (hends hR).2.2.2
+    · exact absurd hf (henv he).2.2.2
   | trap hst ht =>
     rcases Reach.star hbad hQ h hst with hR | ⟨-, -, -, -, -, -, -, -, he⟩
-    · exact absurd ht (hends hR).2.2
-    · exact absurd ht (henv he).2.2
+    · exact absurd ht (hends hR).2.2.1
+    · exact absurd ht (henv he).2.2.1
   | @stuck tr s' hst hstk =>
     obtain ⟨hnf, -, -, hne, -, hns⟩ := hstk
     rcases Reach.star hbad hQ h hst with hR | ⟨-, -, -, -, -, -, -, -, he⟩

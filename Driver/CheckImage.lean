@@ -521,6 +521,41 @@ def dynamicNonPie (b : ByteArray) : Bool :=
       ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
   | .error _ => false
 
+/-- Might the image `b` be a dynamically linked non-PIE executable, for
+a link outside the check's scope, where no check refuses what this
+does not see (`Driver/Main.lean`'s `-z lazy` guard)? Conservative: yes
+unless the image parses and is a shared object or PIE (`ET_DYN`), or an
+`ET_EXEC` with neither a program interpreter nor a dynamic segment
+(`PT_INTERP`, `PT_DYNAMIC`: a static link), or one whose dynamic
+section says `DF_1_PIE`. The ELF reader reads the dynamic table through
+its section (`SHT_DYNAMIC`), so for an image without section headers
+(`-z nosectionheader`), whose `PT_DYNAMIC` segment still holds the
+table, it cannot recover `DF_1_PIE`, and such an `ET_EXEC` counts. -/
+def mayBeDynamicNonPie (b : ByteArray) : Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC &&
+      f.segments.any (fun g => g.type == VerifiedCC.Target.Elf.PT_INTERP || g.type == VerifiedCC.Target.Elf.PT_DYNAMIC) &&
+      ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
+  | .error _ => true
+
+/-- Does the image `b` bind the executable's references to the symbol `s`
+to a definition of its own, for a link outside the check's scope
+(`Driver/Main.lean`'s `-z lazy` guard)? Not if its dynamic symbol table
+holds `s` undefined (a shared library may supply it at load time: no input
+the link kept defines it, even one whose unit note the image holds, as a
+partial link that dropped its code leaves), nor the name `--wrap=s`
+redirects an undefined reference to (`__wrap_s`), nor, for `__real_s`,
+`s`. Conservative: not if the image does not parse or has no dynamic
+symbol table the reader finds (`-z nosectionheader`). -/
+def dynBound (b : ByteArray) : String → Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f =>
+    if f.dynsymSection.isNone then fun _ => false else
+    let u : Std.HashSet String := Std.HashSet.ofList
+      ((f.dynsyms.filter fun d => d.index != 0 && !d.defined).map (·.name))
+    fun s => !(u.contains s || u.contains ("__wrap_" ++ s) || (s.startsWith "__real_" && u.contains (s.drop 7).toString))
+  | .error _ => fun _ => false
+
 /-- Is the image `b` a shared object (`Elf.File.isShared`, without
 `DF_1_PIE`)? Its C units' addresses of a function with external linkage
 are refused (`FnAddr.sharedRefusal`). An image that does not parse is
