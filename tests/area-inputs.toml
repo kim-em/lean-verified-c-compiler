@@ -18,7 +18,8 @@
 # ("**").
 #
 # regate_plan.py reads this file at each revision it is given and joins
-# the versions. Entries ([[check]] and [[area]] tables; the subset of TOML
+# the versions (but for `lakefile_parsed`, which `plan` reads from the
+# merge's version alone: see that key). Entries ([[check]] and [[area]] tables; the subset of TOML
 # that scripts/tracker/tomlsubset.py reads, so Python 3.8 to 3.10 work too):
 #   name      the check's name, or the area's name in run.sh's area_list
 #             (at each revision named that has this file, every area there
@@ -84,14 +85,16 @@
 #             the configuration (lake build; lake env in check-axioms.sh;
 #             statement-deps.sh's lake; lake query in intake-lean-h.py,
 #             in the intake area; run.sh's lean-cc preflight, asking
-#             Lake whether lean-cc is current, in every area), through
+#             Lake, when it is on PATH, whether lean-cc is current, in
+#             every area), through
 #             the pinned frontend's probes for a lakefile.toml marking a
 #             package root (IncludeC.lean, Pinned.lean: presence only,
 #             which the exemption keeps), and through tomllib
 #             (check-axioms.sh,
 #             intake-lean-h.py, mutation_check.py and its test:
 #             executables' roots, requirements, libraries' roots as
-#             prefixes), none of which depends on the order of a
+#             prefixes, defaultTargets and libraries' `needs`), none of
+#             which depends on the order of a
 #             library's roots (other arrays and keys still compare in
 #             order). Its text is read by the
 #             planner's own self-test in the scripts area (its inventory
