@@ -2916,4 +2916,16 @@ theorem va_call_window_fits :
     cases hfr
     revert hor; decide
 
+/-! ### The varargs builtins (interim, varargs-defs PR 1b-i)
+
+Until PR 1b-ii, `vaStart` and `vaEnd` have a flat step, to `.wrong`
+(`FAct.instr` gives them none), and `Bridge.ProgOk.static` excludes them
+(`StaticInst`, `Instr.flatRefused`; `Proof.Select.OkTests.va_not_progOk`). -/
+
+theorem va_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr)
+    (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
+    FStep gs FL (.run a (.op (.vaStart p) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.vaEnd p) :: b) t stk m) none .wrong :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
+
 end VerifiedCC.Bridge.FlatTests

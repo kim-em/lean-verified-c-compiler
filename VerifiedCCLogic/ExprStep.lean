@@ -133,10 +133,11 @@ theorem PE.not_src_stmtExpr {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {xs body v ty 
     (h : PE X m e₀ (.src (.mk (.stmtExpr xs body v) ty cat loc))) : False := by
   cases h with
   | src hg =>
-    rcases hg with hv | ⟨_, _, _, heq, _⟩ | hv | ⟨_, _, _, _, heq, _⟩ | ⟨_, _, _, _, _, heq, _⟩
+    rcases hg with hv | ⟨_, _, _, heq, _⟩ | hv | ⟨_, _, _, _, heq, _⟩ | ⟨_, _, _, _, _, heq, _⟩ | ⟨_, _, _, heq, _⟩
     · simp [pureVal] at hv
     · cases heq
     · simp [ptrVal] at hv
+    · cases heq
     · cases heq
     · cases heq
 

@@ -375,6 +375,12 @@ theorem CopyHeadAt.toMR {fl : Bool} {k n c r n'} (h : CopyHeadAt X G ρ m fl k n
   | agg hk hl he hz => simpa using MRAt.assignAgg hk hl he hz
   | aggOp hk hl he hz => simpa using MRAt.assignAggOp hk hl he hz
 
+theorem VaHeadAt.toMR {fl : Bool} {k n c r n'} (h : VaHeadAt X G ρ m fl k n c r n') :
+    MRAt X G ρ m fl k n c r n' := by
+  cases h with
+  | start h => simpa using MRAt.vaStart h
+  | end_ h => simpa using MRAt.vaEnd h
+
 /-- **A head matches its own code.** -/
 theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') : MRAt X G ρ m fl k n c r n' := by
   cases h with
@@ -382,6 +388,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | ptrConv h => exact h.toMR
   | ovf h => exact h.toMR
   | copy h => exact h.toMR
+  | va h => exact h.toMR
   | valSet hv hty hx hx' => exact .valSet hv hty hx hx'
   | load hl hs hal => simpa using MRAt.load hl hs hal
   | ptrToInt h hs => simpa using MRAt.ptrToInt h hs
@@ -442,6 +449,7 @@ theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s re
   | ptrConv h => subst hc; exact head_steps (hP.ptrConv fl) henv hg ht h
   | ovf h => subst hc; exact head_steps (hP.ovf fl) henv hg ht h
   | copy h => subst hc; exact head_steps (hP.copy fl) henv hg ht h
+  | va h => subst hc; exact head_steps (hP.va fl) henv hg ht h
   | valSet hv hty hx hx' =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valSet hv hty hx hx'
   | load hl hs hal =>

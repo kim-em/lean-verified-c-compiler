@@ -164,6 +164,14 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
       BitOps.bitExpr? b v = some r →
       LowRAt X fl (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
         (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- `__builtin_va_start(ap, ..)` (`Red.vaStart`): the pointer, then the
+  `vaStart` through it; no value. -/
+  | vaStart {fl e ty c l n code p n₁ nm fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
+      LowRAt X fl (.mk (.builtin .vaStart ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.vaStart p)]) none n₁
+  /-- `__builtin_va_end(ap)` (`Red.vaEnd`): the pointer, then the `vaEnd`
+  through it; no value. -/
+  | vaEnd {fl e ty c l n code p n₁ nm fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
+      LowRAt X fl (.mk (.builtin .vaEnd ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.vaEnd p)]) none n₁
   /-- `__builtin_unreachable()`: no code (C has no rule for it). -/
   | unreachable {fl ty c l n nm fe} : LowRAt X fl (.mk (.builtin .unreachable ⟨[]⟩ nm fe) ty c l) n [] none n
   /-- `__builtin_trap()`: the code `trap` (`C.Step.trap`), and no value. -/

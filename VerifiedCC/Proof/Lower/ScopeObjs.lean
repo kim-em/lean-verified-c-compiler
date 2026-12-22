@@ -461,6 +461,8 @@ theorem funBack_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : FunBack 
   | free hb _ _ _ _ ih => exact (funBack_free hb).trans ih
   | output _ ih => exact ih
   | input _ ih => exact ih
+  | loaderWrite _ hb _ _ _ _ _ ih => exact (funBack_update_of hb (by rfl)).trans ih
+  | handoff _ _ _ ih => exact ih
 
 /-! The memory operations of an `asm` block make no new non-object block. -/
 

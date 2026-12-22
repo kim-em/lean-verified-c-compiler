@@ -492,7 +492,10 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       have hsg' := hsg.ret
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt
         (X := funcCtx Target.x86_64_linux P body) (a := { a'' with va := _ })
-        ⟨hA'.prog, hA'.unit, hA'.fn, hA'.slots, hA'.ok⟩ (by rw [hbody]) (by rw [hbody]; rfl)
+        ⟨hA'.prog, hA'.unit, hA'.fn, hA'.slots, hA'.ok,
+          -- The frames are equal by construction: `IR.VaEntry.va`'s
+          -- blocks are `C.CallStep.internalVa`'s (`IR.vaAlloc`).
+          rfl⟩ (by rw [hbody]) (by rw [hbody]; rfl)
         (.run hS' (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]; exact ⟨rfl, rfl⟩) (memEq_vaEntry _ _ _ _))
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg']; exact hdst, hdc⟩⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
