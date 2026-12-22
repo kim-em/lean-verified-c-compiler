@@ -1025,7 +1025,7 @@ theorem writable_foreign_rodata_relro_rejected :
     errors (link [unitW [("table", 4)], { libcRO with relro := [(0x402100, 0x402104)] }] envRetL) = [.readOnlyObject "table"] := by
   decide +kernel
 
-/-- **An `extern int table[];` of ours (size 0) is checked by its
+/-- **A non-defining `int table[];` of ours (size 0) is checked by its
 definition's extent** (`Linked.writableSize`, issue #1207): a foreign
 `.rodata` definition of it does not link (a foreign `.data` one does,
 `relro_over_inc_writable_dropped`). -/
@@ -1127,7 +1127,7 @@ theorem relro_empty_writable_kept :
       [(0x4037ff, 0x403c00)] := by
   decide +kernel
 
-/-- **A range over the definition of an `extern int table[];` of ours
+/-- **A range over the definition of a non-defining `int table[];` of ours
 (size 0) is dropped** (`Linked.writableSize`, issue #1207): its extent
 is its symbol's, 4 bytes, and the link still succeeds. With no RELRO
 range, its foreign `.data` definition links. -/

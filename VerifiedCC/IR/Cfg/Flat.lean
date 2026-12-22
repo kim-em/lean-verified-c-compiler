@@ -301,8 +301,8 @@ writable block (`C.Mem.Store`), which is a slot in the stack, a
 symbol's object, or an allocation of the environment. (The environment's
 own static objects, `C.EnvStatic`, which the layout places nowhere, are
 outside the bridge's start memories, `Bridge.StartMem.noOther`.) A
-declared object's extent is the layout's (`FlatLayout.covExt`): for an
-`extern int a[];` no declaration sizes, its definition's
+declared object's extent is the layout's (`FlatLayout.covExt`): for a
+non-defining `int a[];` no declaration sizes, its definition's
 (`FlatLayout.ext`, issue #1207). -/
 def writableB (gs : List Unit) (FL : FlatLayout) (h : Heap) (x : Nat) : Bool :=
   decide (FL.stackLo ≤ x ∧ x < FL.top) ||
