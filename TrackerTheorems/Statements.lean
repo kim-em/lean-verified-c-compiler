@@ -81,8 +81,11 @@ structure CallSite where
   log : List Event
 
 /-- **The state `c` makes the external call `cs`**: `CallStep.external`'s
-step from it, with all of that rule's premises (`VerifiedCCSpec/C/Step.lean`),
-and the step's own (`Step.call`). -/
+step from it (`mk`), or `CallStep.externalMem`'s for a result returned in
+memory (`mem`), with all of that rule's premises
+(`VerifiedCCSpec/C/Step.lean`), and the step's own (`Step.call`). The
+call's memory is the one its precondition is judged in (`m₃`), before
+`mem`'s temporary for the result. -/
 inductive ExtCallAt (L : Linked) (E : EnvSpec) : State × List Event → CallSite → Prop
   | mk {e c k a stk m fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ m₃ log} :
       ¬ ExprConflict e → e.rmwOpen = false →
@@ -96,6 +99,23 @@ inductive ExtCallAt (L : Linked) (E : EnvSpec) : State × List Event → CallSit
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
       abis.length = vs.length → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
       retInMem L.target (L.comps a.unit) fty.ret.ty = false →
+      ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, a, sym, fty, args.toList, args.toList.map (·.ty.ty), vs, m₃, log⟩
+  | mem {e c k a stk m fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt m₄ r₀ m₅ log} :
+      ¬ ExprConflict e → e.rmwOpen = false →
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 sb → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
+      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
+      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
+        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
+      abis.length = vs.length → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
+      retInMem L.target (L.comps a.unit) fty.ret.ty = true →
+      objSize L.target (L.comps a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) fty.ret.ty = some al →
+      m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
+      ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀ →
+      m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅ →
       ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, a, sym, fty, args.toList, args.toList.map (·.ty.ty), vs, m₃, log⟩
 
 /-! ### What the contracts cannot see (section 4.10) -/
@@ -275,9 +295,10 @@ def StepClause (W : World) (_S : C.Linked) (syms : String → Nat) (c : State ×
 
 /-- **The library calls of every execution from `c₀` are the world's**
 (section 4.10): at every state an execution reaches, every external call
-it makes is to a function of `W.libc` (so `Contract.any` is never
-reached), meeting that function's `callClause`; and every step from it
-meets `StepClause`. -/
+it makes (`ExtCallAt`, its result in registers or returned in memory) is
+to a function of `W.libc` (so `Contract.any` is never reached), meeting
+that function's `callClause`; and every step from it meets
+`StepClause`. -/
 def CallsOK (S : C.Linked) (W : World) (syms : String → Nat) (A : Nat → Prop) (c₀ : State × List Event) : Prop :=
   ∀ tr c, Star (C.openLTS S (envOf W S syms A)) c₀ tr c →
     (∀ cs, ExtCallAt S (envOf W S syms A) c cs → ∃ fn ∈ W.libc, fn.name = cs.sym ∧ fn.callClause W S syms cs) ∧

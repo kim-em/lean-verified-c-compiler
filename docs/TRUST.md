@@ -1752,7 +1752,9 @@ assumes of the other code in the process:
   `C.Step.extRet` in `VerifiedCCSpec/C/Step.lean`; `C.SigCovered` in
   `VerifiedCCSpec/C/AbiDomain.lean`. A call to the environment whose
   result `C.retInMem` puts in memory allocates a temporary of the
-  caller's after the arguments are shared, shares it, and passes its
+  caller's after the arguments are shared, storage with no declared type
+  that the callee may write in full, a `const` or `volatile` member's
+  bytes too, shares it, and passes its
   address as the first, INTEGER, argument; the pending activation keeps
   it (`Act.outDest`). The return is INTEGER 64 bits, and `C.Step.extRet`
   reads the result from the temporary, frees it, and resumes with none.

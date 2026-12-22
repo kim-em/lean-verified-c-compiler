@@ -35,6 +35,13 @@ b, c; }`, 24 bytes, entry 0 of unit 0's table.
 * **A return from a `_Noreturn` such function is undefined**
   (`noreturn_mem_ret_ub`, `Step.extRetNoreturnUB` reads as `ExtRetVal`),
   and the structure's bytes are no such return (`noreturn_mem_agg_not_ub`).
+* **The temporary is storage with no declared type** (`call_out_mem_untyped`),
+  so every byte of it may be written and none is volatile
+  (`temp_writable`), whatever the result's members' qualifiers, as for
+  `struct c { const long a; volatile long b; long c; }` (`retInMem_c`):
+  the callee's write of its result is no violation (`env_writes_temp`),
+  and forwarding the temporary to a callback that returns its own
+  result there meets `InArgs.mem`'s premises (`temp_inArgs`).
 * **The environment cannot free the temporary** (`temp_owner_unit`,
   `env_free_refused`): `Mem.EnvOps.free` frees only blocks the
   environment allocated (`Owner.envHeap`).
@@ -43,7 +50,9 @@ b, c; }`, 24 bytes, entry 0 of unit 0's table.
   beside a live block filling the address space, no address fits the
   temporary, and the call takes `CallStep.placeMemRefused` to
   `State.refused`, which the open semantics counts as a fault, not
-  undefined behaviour.
+  undefined behaviour. The precondition is judged first: where the
+  contract's precondition fails, no call is refused (`refused_needs_pre`),
+  and a call whose arguments are prepared is undefined (`mem_call_preUB`).
 -/
 
 namespace VerifiedCC.C.SemTestsCallOutMem
@@ -52,10 +61,11 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C.SemTestsRetMem
 
 variable (log : List Event)
 
-/-- The temporary, at 4096: 24 bytes, aligned to 8, the unit's. -/
+/-- The temporary, at 4096: 24 bytes, aligned to 8, the unit's, with no
+declared type (as `CallStep.externalMem` allocates it). -/
 def tmpBlk : Block :=
   { size := 24, align := 8, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, shared := true, kind := .object true, owner := .unit, ty := .unknown }
+    died := none, shared := true, kind := .object true, owner := .unit, ty := .untyped }
 
 /-- `s` and the temporary. -/
 def mT : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some tmpBlk else none
@@ -243,6 +253,56 @@ theorem noreturn_mem_agg_not_ub (bs : List (BitVec 8)) :
     cases hw
   | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
 
+/-! ### The temporary is writable -/
+
+/-- **The temporary is storage with no declared type**: the pending
+frame's activation keeps the block a fresh `.untyped` allocation gives. -/
+theorem call_out_mem_untyped {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} {l : Option Event} {sym : String} {abis : List AbiVal} {hist : List Event}
+    {rt : QualType} {e' : RExpr} {c' : ExprCont} {k' : Cont} {a' : Act} {stk' : List Frame} {m' : Mem}
+    (hrm : retInMem L.target (L.comps a.unit) rt.ty = true)
+    (hs : CallStep L E log e c k a stk m l (.wait (.pending sym abis hist rt e' c' k' a' :: stk') m')) :
+    ∃ m₃ : Mem, ∃ n al, a'.outDest = some (.blk (m₃.alloc n al .untyped (.object true) .unit false).2 0 .whole) := by
+  cases hs with
+  | external _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr => rw [hrm] at hr; cases hr
+  | externalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal => exact ⟨_, _, _, by rw [hal]⟩
+
+/-- **Every byte of a fresh untyped temporary may be written, and none is
+volatile**, whatever its size. -/
+theorem temp_writable (m : Mem) (n al : Nat) :
+    ∃ blk, (m.alloc n al .untyped (.object true) .unit false).1.blocks
+        (m.alloc n al .untyped (.object true) .unit false).2 = some blk ∧
+      blk.WritableBytes 0 n ∧ ¬ blk.VolBits 0 n (fun _ => 255) := by
+  simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq, exists_eq_left']
+  exact ⟨⟨rfl, fun _ _ _ _ _ h => h⟩, fun ⟨_, _, _, _, _, h⟩ => h⟩
+
+/-- `struct c { const long a; volatile long b; long c; }`: 24 bytes, a
+`const` and a `volatile` member. -/
+def cComp : Composite :=
+  let cL : QualType := .mk (.int .long) { const := true } none
+  let vL : QualType := .mk (.int .long) { volatile := true } none
+  { tComp with
+    tag := some "c"
+    members := #[{ name := some "a", type := cL, offset := 0, align := 8 },
+      { name := some "b", type := vL, offset := 8, align := 8 }, mLong "c" 16] }
+
+/-- `struct c` is returned in memory, so a call out with that result
+takes `CallStep.externalMem`, whose temporary is untyped. -/
+theorem retInMem_c : retInMem Target.x86_64_linux #[cComp] (.composite 0) = true := by decide
+
+/-- **The callee's write of its result is no violation**: the
+environment writes byte 0 of the temporary, the `const` member's in
+`struct c`. -/
+theorem env_writes_temp (A : Nat → Prop) :
+    ∃ m', mT.EnvOps A [.write 4096 1] m' :=
+  ⟨_, .write (b := 1) (blk := tmpBlk) (base := 4096) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+    ⟨rfl, fun _ _ _ _ _ h => h⟩ .nil⟩
+
+/-- **The temporary forwarded to a callback meets `InArgs.mem`'s
+premises**: its bytes are writable and none is volatile. -/
+theorem temp_inArgs : tmpBlk.WritableBytes 0 24 ∧ ¬ tmpBlk.VolBits 0 24 (fun _ => 255) :=
+  ⟨⟨rfl, fun _ _ _ _ _ h => h⟩, fun ⟨_, _, _, _, _, h⟩ => h⟩
+
 /-! ### The environment cannot free the temporary -/
 
 /-- The temporary `CallStep.externalMem` allocates is the unit's. -/
@@ -275,7 +335,8 @@ def wallBlk : Block :=
     ty := .unknown }
 
 /-- **No address fits a temporary beside `wall`**: a fresh block of
-positive size overlaps it wherever it is put (`Mem.ValidAddr`), so its
+positive size at any positive address whose end is at or below
+`Mem.addrBound` overlaps it, and `Mem.ValidAddr` allows no other, so its
 address cannot be converted (`ToAbi.ptr`, `Mem.PtrToInt`). -/
 theorem temp_unplaceable {m : Mem} {w : BlockId} (hw : m.blocks w = some wallBlk) (hne : w ≠ m.next)
     {n : Nat} (hn : 0 < n) (al : Nat) (t : DeclTy) (T : Target) (cs : Array Composite) (es : Array EnumInfo)
@@ -330,5 +391,36 @@ theorem call_mem_refused_fault {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Con
     (openLTS LS E).step (.expr e c k a stk m, log) none (.refused, log) ∧
       (openLTS LS E).fault (.refused, log) ∧ ¬ (openLTS LS E).ub (.refused, log) :=
   ⟨⟨.call hc hs hrmw, by simp⟩, trivial, id⟩
+
+/-! ### The precondition is judged first -/
+
+/-- **Where the precondition fails, no call is refused**: with a
+contract whose precondition never holds, neither refusal
+(`CallStep.placeRefused`, `CallStep.placeMemRefused`) applies, whether
+or not the temporary can be placed. -/
+theorem refused_needs_pre {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} (hE : ∀ f std h args sv, ¬ (E.contract f).pre std h args sv) :
+    ¬ CallStep L E log e c k a stk m none .refused := by
+  intro hs
+  cases hs with
+  | placeRefused _ _ _ _ _ _ _ _ _ _ hps => obtain ⟨_, _, _, _, _, _, -, -, -, -, hp⟩ := hps; exact hE _ _ _ _ _ hp
+  | placeMemRefused _ _ _ _ _ _ _ _ _ _ hpre => exact hE _ _ _ _ _ hpre
+
+/-- **A call whose arguments are prepared and whose precondition fails is
+undefined** (`Step.callPreUB`), its result returned in memory or not. -/
+theorem mem_call_preUB {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} {fn args fty gen ty kids e' p vs fps b s blk sym h t knr m₁ abis m₂ m₃}
+    (hE : ∀ f std h args sv, ¬ (E.contract f).pre std h args sv)
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
+    (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0 s) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
+    (hx : ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr)
+    (hna : noAbiTy L.target fty.ret.ty = false) (hnaa : ∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false)
+    (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)))
+    (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis)
+    (hl : abis.length = vs.length) (hcl : m₁.ExposeClosure vs m₂) (hrs : m₂.RevealShared m₃)
+    (hrmw : e.rmwOpen = false) :
+    Step L E log (.expr e c k a stk m) none .wrong :=
+  .callPreUB hp hv hnc hn hb hal hk hx hna hnaa hva (hE _ _ _ _ _) hta hl hcl hrs hrmw
 
 end VerifiedCC.C.SemTestsCallOutMem

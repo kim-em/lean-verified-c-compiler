@@ -99,7 +99,8 @@ theorem step_of_readyV {l : Option Event} {s : State}
   .call readyV_nc hcs (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])
 
 /-- **A call of a function of the environment**, ready with the argument
-`x`: its call steps are `CallStep.external`'s, the event `extCall`, and
+`x`, whose result is not returned in memory (`hrm`): its call steps are
+`CallStep.external`'s, the event `extCall`, and
 then the environment waits in the call, in the memory after the
 argument was passed, what it reaches shared and its fragments
 resolved, its definition bound; or `CallStep.placeRefused`'s, where the
@@ -149,7 +150,9 @@ theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk �
 end
 
 /-- **A call of a function of the environment, ready with the argument
-`x`** (module documentation): with its preconditions (`hpre`) and a
+`x`** (module documentation), whose result is not returned in memory
+(`hrm`; the witness `hex` alone does not give a call whose result is):
+with its preconditions (`hpre`) and a
 first outcome of the call (`hex`, a witness of a legal call of the
 environment, with the argument's ABI conversion and sharing, and a
 placement where the argument needs one), every execution makes the call and reaches the wait
@@ -224,8 +227,8 @@ theorem step_of_readyNP (hav : ArgVals kas vs) {l : Option Event} {s : State}
   .call (not_exprConflict_of_reads (readyN_reads hav)) hcs (readyN_rmwOpen hav)
 
 /-- **A call of a function of the environment, ready with pure
-arguments**: its call steps are `CallStep.external`'s and
-`CallStep.placeRefused`'s. -/
+arguments**, whose result is not returned in memory (`hrm`): its call
+steps are `CallStep.external`'s and `CallStep.placeRefused`'s. -/
 theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.kind = .function none sym)
     (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false)
@@ -275,7 +278,8 @@ theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
 end
 
 /-- **A call of a function of the environment, ready with pure
-arguments** (as `reach_readyV`): with its preconditions and a first
+arguments** (as `reach_readyV`, whose result is not returned in memory,
+`hrm`): with its preconditions and a first
 outcome of the call, every execution makes the call and reaches the
 wait the continuation gives for every outcome, the call the whole of
 its operand: the hole, with the footprint of the evaluated arguments. -/

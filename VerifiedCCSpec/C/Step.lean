@@ -1344,7 +1344,11 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   /-- As `external`, for a function whose result is returned in memory
   (`retInMem`, psABI §3.2.3): after the arguments are shared and the
   shared bytes resolved, a fresh temporary of the result's size and
-  alignment is allocated, its address converted (`ToAbi`, exposing it)
+  alignment is allocated, storage with no declared type (`.untyped`), so
+  that the callee may write every byte of the result, a `const` or
+  `volatile` member's too (psABI §3.2.3: the caller provides the
+  storage; no typed access is ever made to the temporary, whose result
+  `Step.extRet` reads as bytes, `ExtRetVal`); its address is converted (`ToAbi`, exposing it)
   and passed first, and its block shared; the pending call's caller
   keeps it (`Act.outDest`) for `Step.extRet`. Where the temporary cannot
   be placed, `CallStep.placeMemRefused`. Sketch; the premises are
@@ -1360,7 +1364,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → retInMem L.target (L.comps a.unit) fty.ret.ty = true →
       objSize L.target (L.comps a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) fty.ret.ty = some al →
-      m₃.alloc n al (L.declTy a.unit fty.ret) (.object true) .unit false = (m₃', bt) →
+      m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
       ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀ →
       m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅ →
       CallStep log e c k a stk m (some (.extCall sym (r₀ :: abis) sp))
@@ -1385,7 +1389,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → retInMem L.target (L.comps a.unit) fty.ret.ty = true →
       objSize L.target (L.comps a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) fty.ret.ty = some al →
-      m₃.alloc n al (L.declTy a.unit fty.ret) (.object true) .unit false = (m₃', bt) →
+      m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
       (¬ ∃ m₄ r₀ m₅, ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀ ∧
         m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅) →
       CallStep log e c k a stk m none .refused
