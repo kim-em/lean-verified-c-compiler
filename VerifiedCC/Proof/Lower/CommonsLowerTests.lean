@@ -32,14 +32,15 @@ read-only flag, initialiser and `common` mark.
     `x` from its symbols and its globals, and `&y` names block 0
     (`unretained_*`).
 * **Two rewrites** (`srcAt`'s order: `dropShadowedCommons`, then
-  `overrideCommons`): unit A has the commons `z`, `x` and `const int k`,
+  `overrideCommons`): unit A has the commons `z`, `x` and `int k`,
   none referenced; unit B has `int z = 1;` and an unused declaration of `x`
   (`gxe`).
   The first rewrite retains `z` in A; overriding `x` and `k` then
   retains them in A too, after `z`, and nothing in B (`two_retained`).
   Each unit lowers, with its retained list, to the two rewrites of its
   lowering (`two_commute_*`), and the rewritten `k` keeps its read-only
-  flag (`two_k`).
+  flag (`two_k`). As a `const int` common, `k` is refused by the
+  lowering (`two_constK_refused`, `lower.const-common`).
 * **A function reading the rewritten common**: `int read_x(void) { return x; }`
   beside A's common `x`. The rewrite keeps the unit's view, so the
   function lowers alike on both sides (`read_x_func`), and `x` stays an
@@ -140,7 +141,10 @@ def gz : GlobalVar := { gv "z" .external .tentative with common := true }
 def gz1 : GlobalVar :=
   { gv "z" .external .definition with init := some { typed := .scalar (ex (.intConst 1)), flat := #[.int 4 1] } }
 def cintTy : QualType := .mk (.int .int) { const := true } none
-def gk : GlobalVar := { gv "k" .external .tentative with type := cintTy, common := true }
+def gk : GlobalVar := { gv "k" .external .tentative with common := true }
+/-- `k` as a `const int` common, which the lowering refuses
+(`lower.const-common`). -/
+def gkc : GlobalVar := { gk with type := cintTy }
 def gxe : GlobalVar := gv "x" .external .declaration
 
 def A2 : Ast.Program := unitOf #[gz, gx, gk] #[]
@@ -165,8 +169,9 @@ theorem two_commute_B :
 
 theorem two_syms : (symNames (lowAt L2o 0), symNames (lowAt L2o 1)) = (some ["z", "x", "k"], some ["z"]) := by
   decide +kernel
-theorem two_k_before : globalOf "k" (Lower.unit Tg A2) = some [(some [.zeros 4], true, true)] := by decide +kernel
-theorem two_k : globalOf "k" (lowAt L2o 0) = some [(none, true, false)] := by decide +kernel
+theorem two_k_before : globalOf "k" (Lower.unit Tg A2) = some [(some [.zeros 4], false, true)] := by decide +kernel
+theorem two_k : globalOf "k" (lowAt L2o 0) = some [(none, false, false)] := by decide +kernel
+theorem two_constK_refused : (Lower.unit Tg (unitOf #[gz, gx, gkc] #[])).toOption.isNone = true := by decide +kernel
 
 /-! ### A function reading the rewritten common -/
 
