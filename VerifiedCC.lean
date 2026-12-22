@@ -229,6 +229,7 @@ import VerifiedCC.Proof.WellTyped.Scoped
 import VerifiedCC.Proof.WellTyped.VmSlice
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
+import VerifiedCC.Proof.Lower.SliceV
 import VerifiedCC.Proof.Lower.RvalueAt
 import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Total

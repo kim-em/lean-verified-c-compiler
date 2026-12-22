@@ -219,11 +219,11 @@ theorem copyOk_facts {cs : Array Composite} {c : Nat} {q : QualType} (h : Slice.
   · cases hs
 
 /-- What `Typed` asks of a structure assignment (`Typed.aggAssignOk`). -/
-theorem aggAssignOk_spec {Y : Typed.Ctx} {l r : Expr} {ty : QualType} {fl : Bool}
-    (h : Typed.aggAssignOk Y l r ty fl = true) :
+theorem aggAssignOk_spec {Y : Typed.Ctx} {l r : Expr} {ty : QualType} {fl vl vo : Bool}
+    (h : Typed.aggAssignOk Y l r ty fl vl vo = true) :
     ∃ k e cf fe rp rty c lc, r = .mk (.conv .lvalue e cf fe rp) rty c lc ∧ l.ty.ty = .composite k ∧ ty.ty = .composite k ∧
       e.ty.ty = .composite k ∧ rty.ty = .composite k ∧ l.ty.quals.volatile = false ∧
-      e.ty.quals.volatile = false ∧ Typed.lvalue Y e fl = true ∧ Slice.copyOk Y.P.composites k = true := by
+      e.ty.quals.volatile = false ∧ Typed.lvalue Y e fl vl vo = true ∧ Slice.copyOk Y.P.composites k = true := by
   unfold Typed.aggAssignOk at h
   split at h
   · rename_i e cf fe rp rty c lc
