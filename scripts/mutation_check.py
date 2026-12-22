@@ -23998,6 +23998,41 @@ MUTATIONS += [
 ]
 
 
+# --- Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
+# (VerifiedCCSpec/Frontend/UnionAdmit.lean). The classifier is proved
+# sound (classify_sound), and the enumeration covers the pairs the
+# unsequenced-access checks compare in a covered full expression
+# (covers_sib, covers_own). Three mutate the designation extraction, whose
+# link to the semantics (B1) and to provenance (A3) is still to be proved;
+# one mutates the coverage guard (coveredNode).
+UNION_ADMIT = "VerifiedCCSpec/Frontend/UnionAdmit.lean"
+UNION_ADMIT_TESTS = "tests/lean/UnionAdmitTests.lean"
+MUTATIONS += [
+    dict(id="ua-ptr-root-ws",
+         what="ptrRootOk: an automatic pointer the full expression writes is a ptr root",
+         file=UNION_ADMIT,
+         hunks=[("  !addr.contains x && !ws.contains x", "  !addr.contains x")],
+         test=(UNION_ADMIT_TESTS, "ua_unresolved")),
+    dict(id="ua-named-unreached",
+         what="Expr.desigPath: an automatic object whose address is taken is unreached",
+         file=UNION_ADMIT,
+         hunks=[("  | .mk (.var (.local x)) _ _ _ => some (.named (!addr.contains x) true x, [])",
+                 "  | .mk (.var (.local x)) _ _ _ => some (.named true true x, [])")],
+         test=(UNION_ADMIT_TESTS, "ua_unresolved")),
+    dict(id="ua-written-locals",
+         what="Expr.writtenLocals: an increment or assignment of a named automatic object is not a write of it",
+         file=UNION_ADMIT,
+         hunks=[("      | some true, some (.mk (.var (.local x)) _ _ _) => [x]\n",
+                 "      | some true, some (.mk (.var (.local x)) _ _ _) => []\n")],
+         test=(UNION_ADMIT_TESTS, "ua_unresolved")),
+    dict(id="ua-covered-bitfield",
+         what="coveredNode: a bit-field designator is covered",
+         file=UNION_ADMIT,
+         hunks=[("  | .compoundLit .. | .stmtExpr .. | .bitField .. | .vlaSizeof ..",
+                 "  | .compoundLit .. | .stmtExpr .. | .vlaSizeof ..")],
+         test=(UNION_ADMIT_TESTS, "ua_covered")),
+]
+
 if __name__ == "__main__":
     install_stop_handlers()
     sys.exit(exit_status(main, sys.argv[1:]))
