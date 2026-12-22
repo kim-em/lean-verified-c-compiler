@@ -244,15 +244,15 @@ theorem typedFunc_facts {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     exact ⟨fun p hp => by simpa using hnb p hp, hnames, fun v hv => (hsz v hv).2.2,
       fun p hp => (hpsl p hp).imp id fun h => ⟨rfl, h⟩⟩
 
-theorem lowerAt_unit {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
-    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerAt fl P = .ok U := by
+theorem lowerAt_unit {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us)
+    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerAt fl P vo = .ok U := by
   rcases pw_getElem? (forall₂_of_mapM hl) u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
   · rw [h1] at hP; cases hP
   · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
 
 /-- The units that lower at the flag are `TypedAt` it and `Scoped`. -/
-theorem lowerAt_units {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) :
-    ∀ p ∈ ps, Frontend.TypedAt fl p ∧ Proof.Progress.Scoped p := by
+theorem lowerAt_units {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us) :
+    ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo = true ∧ Proof.Progress.Scoped p := by
   intro p hp
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hp
   obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)

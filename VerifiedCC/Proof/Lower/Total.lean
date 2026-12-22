@@ -474,9 +474,9 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
 on every unit in the first slice (with the flag, the floats slice),
 within `Bounds` and `Names`, with the typing facts of `Typed` at the flag
 and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/
-theorem total {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
-    (hn : Frontend.Names p) (h3 : Frontend.TypedAt fl p) (h4 : Proof.Progress.Scoped p) :
-    ∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q := by
+theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
+    (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo = true) (h4 : Proof.Progress.Scoped p) :
+    ∃ q, lowerAt fl p vo = .ok q ∧ Lc.Ok q := by
   have herase : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
       q.incoming.ty.erase = q.var.type.ty.erase := by
     have hc : (Slice.checkAt fl p).isEmpty = true := by
@@ -491,9 +491,9 @@ theorem total {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fronte
   exact unit_ok h3 (fun g hg hk => bounds_noVol h2 hg hk) herase
 
 /-- The success half of `Lower.total`. -/
-theorem lower_succeeds {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
-    (hn : Frontend.Names p) (h3 : Frontend.TypedAt fl p) (h4 : Proof.Progress.Scoped p) :
-    ∃ q, lowerAt fl p = .ok q :=
+theorem lower_succeeds {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
+    (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo = true) (h4 : Proof.Progress.Scoped p) :
+    ∃ q, lowerAt fl p vo = .ok q :=
   (total h1 h2 hn h3 h4).imp fun _ h => h.1
 
 end VerifiedCC.Proof.Lower
