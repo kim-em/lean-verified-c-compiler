@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Correctness
+import VerifiedCC.Target.ImageRuns
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Proof.Emit.SimCall
 import VerifiedCC.Target.AbiClassify
@@ -315,8 +316,8 @@ theorem byte_ccMem (a : Nat) : byte ccMem a = if 0x11000 ≤ a ∧ a < 0x11000 +
 theorem ccMem_none (a : Nat) (h : a < 0x11000 ∨ 0x110a0 ≤ a) : byte ccMem a = none := by
   rw [byte_ccMem, ite_f' (by omega)]
 
-theorem cc_code : ccI.codeLo = 0x401000 ∧ ccI.codeHi = 0x401040 ∧ ccI.readOnly = [] := by
-  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+theorem cc_code : ccI.code = [(0x401000, 0x401040)] ∧ ccI.readOnly = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
 
 theorem cc_addrs : ccL'.addr "f" = some (Int64.ofNat 0x401000) ∧ ccL'.addr "g" = some (Int64.ofNat 0x401030) ∧
     ccL'.addr envRetL = some (Int64.ofNat 0x401038) ∧ ccL'.addr ".Lvu_0_1" = some (Int64.ofNat 0x401015) ∧
@@ -370,10 +371,9 @@ theorem cc_instrAt {k n : Nat} {i : Instr} (hc : ccI.exe.program[k]? = some ⟨.
       (ccI.exe.addrOf (k + 1)).toBitVec.toNat ≤ 0x401040) = true) :
     InstrAt ccI k i := by
   have hb := of_decide_eq_true hb
-  refine ⟨⟨_, hc, rfl, hb.1, ?_, ?_⟩, ?_⟩
-  · rw [cc_code.1]; exact hb.2.1
-  · rw [cc_code.2.1]; exact hb.2.2.1
-  · unfold Image.canExec; rw [cc_code.1, cc_code.2.1]; exact ⟨hb.2.1, hb.2.2.2.1, hb.2.2.2.2⟩
+  refine ⟨⟨_, hc, rfl, hb.1, (0x401000, 0x401040), by rw [cc_code.1]; exact List.mem_singleton_self _, hb.2.1,
+    hb.2.2.1⟩, (0x401000, 0x401040), by rw [cc_code.1]; exact List.mem_singleton_self _, hb.2.1, hb.2.2.2.1,
+    hb.2.2.2.2⟩
 
 theorem cc_at2 : InstrAt ccI 2 subRspFr := cc_instrAt (n := 7) rfl (by decide +kernel)
 
@@ -400,7 +400,7 @@ theorem cc_stub {pc : Int64} (hpc : pc = Int64.ofNat 0x401038 ∨ pc = Int64.ofN
 theorem cc_boundary : X64.Boundary ccI where
   stub pc h d hd i := cc_stub (cc_intercepted h) d hd i
   inCode pc h := by
-    rw [cc_code.1, cc_code.2.1]; rcases cc_intercepted h with rfl | rfl <;> decide
+    unfold Image.InCode; rw [cc_code.1]; rcases cc_intercepted h with rfl | rfl <;> decide
   arity g n h := by obtain ⟨-, rfl⟩ := cc_ext_some h; decide
   extInj g g' n n' pc h h' _ _ := by rw [(cc_ext_some h).1, (cc_ext_some h').1]
   extRet g n pc h ha := by
@@ -425,27 +425,27 @@ theorem cc_boundary : X64.Boundary ccI where
 theorem cc_image_loaded : X64.Loaded ccI ccState := by
   have hc := cc_code
   have hs : ccI.guardLo = 0x10000 ∧ ccI.stackLo = 0x11000 ∧ ccI.top = 0x110a0 := ⟨rfl, rfl, rfl⟩
-  refine ⟨fun a h1 h2 => ?_, ?_, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    .inr ?_, by decide, cc_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩
-  · rw [hc.1] at h1; rw [hc.2.1] at h2
+  refine ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
+    fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, fun r hr => .inr ?_, by decide, cc_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩
+  · rw [hc.1, List.mem_singleton] at hr; subst hr
     exact ccMem_none a (by omega)
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · rw [hs.1] at h1; rw [hs.2.1] at h2
     exact ccMem_none a (by omega)
   · rw [hs.2.1] at h1; rw [hs.2.2] at h2
     show (byte ccMem a).isSome
     rw [byte_ccMem, ite_t' (by omega)]; rfl
   · exact ccMem_none _ (by omega)
-  · rw [hc.1]; decide
+  · rw [hc.1, List.mem_singleton] at hr; subst hr; decide
   · decide +kernel
   · intro d hd l hl
     have : (ccL'.exe.program.all fun d => (Directive.usedLabels d.directive).all fun l => (ccL'.addr l).isSome) = true := by
       decide +kernel
     have := List.all_eq_true.mp (List.all_eq_true.mp this d hd) l hl
     rw [cc_addr]; exact this
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · exact ccMem_none a (by omega)
-  · rw [hc.2.2] at hr; cases hr
+  · rw [hc.2] at hr; cases hr
 
 /-- An executable's image is `toImage` (`Linked.toImageAs`). -/
 theorem toImageAs_exe (L : Linked) (st : Linked.Stack) : L.toImageAs .exe st = L.toImage st := by
@@ -453,7 +453,8 @@ theorem toImageAs_exe (L : Linked) (st : Linked.Stack) : L.toImageAs .exe st = L
 
 /-- **The compiled link is loaded** (`Link.LinkLoaded`). -/
 theorem cc_link_loaded : Link.LinkLoaded ccL' ccSt ccState := by
-  refine ⟨by decide +kernel, (toImageAs_exe ccL' ccSt).symm ▸ cc_image_loaded,
+  refine ⟨by decide +kernel, VerifiedCC.Target.ImageRuns.imageErrors_of_image0 (by decide +kernel),
+    (toImageAs_exe ccL' ccSt).symm ▸ cc_image_loaded,
     ⟨fun p hp hk => ?_, fun p hp _ hk => ?_, fun p hp _ hk => ?_⟩, by decide +kernel⟩
   all_goals
     simp only [ccL', List.mem_cons, List.not_mem_nil, or_false] at hp
@@ -482,8 +483,7 @@ theorem cc_loaded' : Open.LinkLoaded ccL' ccSt ccF ccState where
         rw [ti_foreignCode] at hr
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
         subst hr
-        rw [show TI.base.codeLo = ccI.codeLo from rfl, show TI.base.codeHi = ccI.codeHi from rfl, cc_code.1,
-          cc_code.2.1]
+        rw [show TI.base.code = ccI.code from rfl, cc_code.1]
         decide
       guard := by decide }
   objsFit := by decide +kernel
@@ -644,7 +644,7 @@ theorem st_call {s : MachineState} (hs : Is R3z ccMem (TI.base.exe.addrOf 11) s)
         (by rw [← hsz, hs.2.2.2]; exact oat11.at_.exec) ?_ ?_ (NatAv.true _ _) ?_).1
       · rw [hs.1, hs.2.1]; simp only [readBytes, byte_ccMem]; decide
       · rintro x _ _ ⟨r, hr, -⟩
-        rw [show TI.base.readOnly = ccI.readOnly from rfl, cc_code.2.2] at hr; cases hr
+        rw [show TI.base.readOnly = ccI.readOnly from rfl, cc_code.2] at hr; cases hr
       · rw [Kraken.Labels.label!_of_label? ((ti_addr "g").trans cc_addrs.2.1), ← hsz]; rfl)
   exact hst
 

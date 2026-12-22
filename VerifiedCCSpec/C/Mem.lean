@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.Spike.Mem
+import VerifiedCCSpec.C.Ptr
 import LeanCFrontend.Ast.Types
 import VerifiedCCSpec.C.Layout
 
@@ -12,7 +12,8 @@ import VerifiedCCSpec.C.Layout
 This is the memory model fixed by the milestone-2 spike
 (`VerifiedCCSpec/Spike/Mem.lean`, `docs/design/MEMORY-SPIKE.md`), generalised
 for C (`docs/C-SEMANTICS.md`, *Memory*). Pointer values (`Ptr`) and
-abstract bytes (`AByte`) are the spike's, unchanged. What changes:
+abstract bytes (`AByte`) are copies of the spike's (`C/Ptr.lean`).
+What changes:
 
 * **Per-block alignment.** A block records its own alignment (the
   frontend gives each object's), instead of the spike's uniform 8. The
@@ -44,8 +45,6 @@ uninitialised-read rule) is the spike's, transcribed.
 -/
 
 namespace VerifiedCC.C
-
-export VerifiedCC.Spike (BlockId Ptr AByte PlaceCon)
 
 /-- What a block is. -/
 inductive BlockKind where
@@ -118,7 +117,8 @@ structure Block where
   any read does (`LoadChar.regLike`), whichever member's lvalue names the
   byte (C-SEMANTICS.md `c17-146`), where a byte stored as `.undef` in a
   block with `regLike = false` yields an unspecified byte
-  (`LoadChar.pick`); a byte holding anything else (a pointer's
+  (`LoadChar.pick`; for a wide read, `Chunk.wide`, as `LoadV.wide` and
+  `LoadV.other` have it); a byte holding anything else (a pointer's
   fragment, `intByte`) is read as `Load` reads it. The default, `false`, is the more
   defined side (docs/design/CHOICE-ORACLE.md, section 9, the
   indeterminate-read fix). -/
@@ -241,6 +241,32 @@ def Chunk.size : Chunk → Nat
 /-- A character-sized chunk: reading an indeterminate byte through it
 yields an indeterminate value rather than a partly indeterminate one. -/
 def Chunk.isByte (c : Chunk) : Bool := c.size == 1
+
+/-- A chunk of more than one byte every bit pattern of which is a value
+of its type on the target: an integer type other than a character type
+(`.int n s` with `n > 1`, `__int128` among them; an enumerated type has
+no chunk yet, `chunkOf`, and an access through its compatible integer
+type uses that type's), with no padding bits and
+no trap representation (C17 6.2.6.2p1, p2: two's complement, the sign
+bit and value bits only), and `float`, `double` and their complex types
+(binary32 and binary64: every pattern a value, a NaN included,
+docs/design/FLOATS.md, F1; 6.2.5p13 for the complex types' two parts).
+A read at such a chunk of an indeterminate byte of an object that is not
+`register`-like picks the byte (`LoadV.wide`), as a character read does
+(`LoadChar.pick`): C17 gives the value read an unspecified value
+(6.2.6.1p5, 3.19.3). `_Bool` (a byte other than 0 or 1 is a non-value
+representation) and the pointer chunks are not wide. -/
+def Chunk.wide : Chunk → Bool
+  | .int n _ => decide (1 < n)
+  | .flt _ | .cplx _ => true
+  | .bool | .ptr | .fnPtr => false
+
+/-- A chunk whose read picks its indeterminate bytes in an object that is
+not `register`-like (`LoadV`): a character's (`LoadChar.pick`) or a
+wide one (`Chunk.wide`, `LoadV.wide`). -/
+def Chunk.picks : Chunk → Bool
+  | .int n _ => decide (1 ≤ n)
+  | c => c.wide
 
 /-- Values. -/
 inductive Val where
@@ -497,11 +523,11 @@ resolved to; an unresolved one with exactly one live candidate is the
 pointer to that one; with both dead it is one past the lower, whose block
 is dead, so every use that asks a live block rejects it (6.2.4p2). -/
 def norm (m : Mem) : Ptr → Ptr
-  | .amb b₁ b₂ i => match m.choiceOf i with
-    | some false => .blk b₁ (m.blockSize b₁)
-    | some true => .blk b₂ 0
-    | none => if m.aliveB b₂ then (if m.aliveB b₁ then .amb b₁ b₂ i else .blk b₂ 0)
-      else .blk b₁ (m.blockSize b₁)
+  | .amb b₁ b₂ i s => match m.choiceOf i with
+    | some false => .blk b₁ (m.blockSize b₁) .whole
+    | some true => .blk b₂ 0 s
+    | none => if m.aliveB b₂ then (if m.aliveB b₁ then .amb b₁ b₂ i s else .blk b₂ 0 s)
+      else .blk b₁ (m.blockSize b₁) .whole
   | p => p
 
 /-- Record that a use of `p` picked the second block (`second = true`)
@@ -509,7 +535,7 @@ or the first, for `p`'s identifier and every one linked to it, if its
 class has no recorded choice yet; otherwise the earlier choice stays. -/
 def commit (m : Mem) (p : Ptr) (second : Bool) : Mem :=
   match p with
-  | .amb _ _ i => if m.choiceOf i = none then
+  | .amb _ _ i _ => if m.choiceOf i = none then
       { m with ambChoice := fun j => if j = m.ambRep i then some second else m.ambChoice j } else m
   | _ => m
 
@@ -525,7 +551,7 @@ def lifetimesOverlap (b₁ b₂ : Block) : Prop :=
   | none => True
   | some d => b₁.born < d
 
-def locOf (pl : BlockId → Nat) : Ptr → Nat
+def locOf (pl : BlockId → Nat) : Loc → Nat
   | .blk b off => pl b + off
   | .addr a => a.toNat
   | .amb _ b₂ _ => pl b₂
@@ -627,12 +653,12 @@ address determines only the byte's value (`intByte`); recording it
 neither exposes the block nor makes a use of the dead block valid (C17
 6.2.4p2). -/
 inductive RevealDead (m : Mem) : Ptr → Mem → Prop
-  | known {b off blk a} : m.blocks b = some blk → blk.alive = false → blk.addr = some a →
-      RevealDead m (.blk b off) m
-  | fresh {b off blk a} : m.blocks b = some blk → blk.alive = false → blk.addr = none →
-      DeadAddr m b blk a → RevealDead m (.blk b off) (m.update b { blk with addr := some a })
-  | none {b off} : m.blocks b = none → RevealDead m (.blk b off) m
-  | other {p} : (∀ b off, p ≠ .blk b off) → RevealDead m p m
+  | known {b off s blk a} : m.blocks b = some blk → blk.alive = false → blk.addr = some a →
+      RevealDead m (.blk b off s) m
+  | fresh {b off s blk a} : m.blocks b = some blk → blk.alive = false → blk.addr = none →
+      DeadAddr m b blk a → RevealDead m (.blk b off s) (m.update b { blk with addr := some a })
+  | none {b off s} : m.blocks b = none → RevealDead m (.blk b off s) m
+  | other {p} : (∀ b off s, p ≠ .blk b off s) → RevealDead m p m
 
 /-- `m'` is `m` with the addresses of some more blocks revealed
 (`Reveal`, `RevealDead`): an address refinement, fixing part of a
@@ -657,11 +683,11 @@ inductive Share (m : Mem) (b : BlockId) : Mem → Nat → Prop
 
 /-- The address of a pointer whose block is alive and revealed. -/
 def ptrAddr (m : Mem) : Ptr → Option Nat
-  | .blk b off => match m.blocks b with
+  | .blk b off _ => match m.blocks b with
     | some blk => if blk.alive then blk.addr.map (· + off) else none
     | none => none
   | .addr a => some a.toNat
-  | .amb _ b₂ _ => match m.blocks b₂ with
+  | .amb _ b₂ _ _ => match m.blocks b₂ with
     | some blk => if blk.alive then blk.addr else none
     | none => none
 
@@ -669,18 +695,18 @@ def ptrAddr (m : Mem) : Ptr → Option Nat
 the value of a pointer to an object whose lifetime has ended is
 indeterminate). -/
 def LivePtr (m : Mem) : Ptr → Prop
-  | .blk b _ => m.isAlive b
+  | .blk b _ _ => m.isAlive b
   | .addr _ => True
-  | .amb _ b₂ _ => m.isAlive b₂
+  | .amb _ b₂ _ _ => m.isAlive b₂
 
 /-- Pointer-to-integer conversion, as a 64-bit value (C11 6.3.2.3p6; TS
 6010: it exposes the provenance). A function pointer converts to its
 function's address. -/
 inductive PtrToInt (m : Mem) : Ptr → Mem → BitVec 64 → Prop
-  | blk {b off m' a blk} : m.blocks b = some blk → off ≤ blk.size → Expose m b m' a →
-      PtrToInt m (.blk b off) m' (BitVec.ofNat 64 (a + off))
+  | blk {b off s m' a blk} : m.blocks b = some blk → off ≤ blk.size → Expose m b m' a →
+      PtrToInt m (.blk b off s) m' (BitVec.ofNat 64 (a + off))
   | addr {a} : PtrToInt m (.addr a) m a
-  | amb {b₁ b₂ i m' a} : Expose m b₂ m' a → PtrToInt m (.amb b₁ b₂ i) m' (BitVec.ofNat 64 a)
+  | amb {b₁ b₂ i s m' a} : Expose m b₂ m' a → PtrToInt m (.amb b₁ b₂ i s) m' (BitVec.ofNat 64 a)
 
 /-- `b` is an exposed live object whose range, one past the end
 included, contains address `v`. Function blocks are never candidates of
@@ -703,7 +729,7 @@ undefined, docs/C-SEMANTICS.md, *Restrictions*). Object blocks are never
 candidates: the value has a function pointer type. -/
 inductive IntToFunPtr (m : Mem) (v : BitVec 64) : Ptr → Prop
   | none : (∀ b, ¬ FunCand m v.toNat b) → IntToFunPtr m v (.addr v)
-  | one {b} : FunCand m v.toNat b → (∀ b', FunCand m v.toNat b' → b' = b) → IntToFunPtr m v (.blk b 0)
+  | one {b} : FunCand m v.toNat b → (∀ b', FunCand m v.toNat b' → b' = b) → IntToFunPtr m v (.blk b 0 .whole)
 
 /-- Integer-to-pointer conversion (C11 6.3.2.3p5; TS 6010, PNVI-ae-udi),
 as in the spike: the unique exposed live object containing the address,
@@ -711,9 +737,9 @@ an ambiguity between two distinct adjacent ones, or empty provenance. -/
 inductive IntToPtr (m : Mem) (v : BitVec 64) : Ptr → Prop
   | none : (∀ b blk a, ¬ Cand m v.toNat b blk a) → IntToPtr m v (.addr v)
   | one {b blk a} : Cand m v.toNat b blk a → (∀ b' blk' a', Cand m v.toNat b' blk' a' → b' = b) →
-      IntToPtr m v (.blk b (v.toNat - a))
+      IntToPtr m v (.blk b (v.toNat - a) .whole)
   | two {b₁ blk₁ a₁ b₂ blk₂ a₂} : b₁ ≠ b₂ → Cand m v.toNat b₁ blk₁ a₁ → Cand m v.toNat b₂ blk₂ a₂ →
-      v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.amb b₁ b₂ m.ambNext)
+      v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.amb b₁ b₂ m.ambNext .whole)
 
 /-- Pointer arithmetic by `k` bytes (C11 6.5.6p8: the operand and the
 result must both point into the same array object or one past its end; a
@@ -728,36 +754,36 @@ its object representation, 6.2.6.1p4, and 6.3.2.3p7 only guarantees the
 bytes of the element; 7.24.1p1 and `memcpy(d, a, sizeof a)`, where `a`
 decays to a pointer to its first element, need the whole array). -/
 inductive PtrAdd (m : Mem) : Ptr → Int → Ptr → Prop
-  | blk {b : BlockId} {off : Nat} {k : Int} {blk} : m.blocks b = some blk → blk.alive → blk.isObject →
+  | blk {b : BlockId} {off : Nat} {s : PtrSub} {k : Int} {blk} : m.blocks b = some blk → blk.alive → blk.isObject →
       off ≤ blk.size → 0 ≤ (off : Int) + k → (off : Int) + k ≤ blk.size →
-      PtrAdd m (.blk b off) k (.blk b ((off : Int) + k).toNat)
-  | ambZero {b₁ b₂ i} : m.isAlive b₂ → PtrAdd m (.amb b₁ b₂ i) 0 (.amb b₁ b₂ i)
-  | ambUp {b₁ b₂ i} {k : Int} {blk} : m.blocks b₂ = some blk → blk.alive → 0 < k → k ≤ blk.size →
-      PtrAdd m (.amb b₁ b₂ i) k (.blk b₂ k.toNat)
-  | ambDown {b₁ b₂ i} {k : Int} {blk} : m.blocks b₁ = some blk → blk.alive → k < 0 → 0 ≤ (blk.size : Int) + k →
-      PtrAdd m (.amb b₁ b₂ i) k (.blk b₁ ((blk.size : Int) + k).toNat)
+      PtrAdd m (.blk b off s) k (.blk b ((off : Int) + k).toNat s)
+  | ambZero {b₁ b₂ i s} : m.isAlive b₂ → PtrAdd m (.amb b₁ b₂ i s) 0 (.amb b₁ b₂ i s)
+  | ambUp {b₁ b₂ i s} {k : Int} {blk} : m.blocks b₂ = some blk → blk.alive → 0 < k → k ≤ blk.size →
+      PtrAdd m (.amb b₁ b₂ i s) k (.blk b₂ k.toNat s)
+  | ambDown {b₁ b₂ i s} {k : Int} {blk} : m.blocks b₁ = some blk → blk.alive → k < 0 → 0 ≤ (blk.size : Int) + k →
+      PtrAdd m (.amb b₁ b₂ i s) k (.blk b₁ ((blk.size : Int) + k).toNat .whole)
 
 /-- A comparison outcome `r` of `p` and `q` (see `Placement`). -/
 def PlaceWith (m : Mem) (p q : Ptr) (r : Bool) : Prop :=
-  ∃ pl, Placement m pl ∧ decide (locOf pl p = locOf pl q) = r
+  ∃ pl, Placement m pl ∧ decide (locOf pl p.loc = locOf pl q.loc) = r
 
 def MayAlias (m : Mem) (p q : Ptr) : Prop := PlaceWith m p q true
 
 def observe (m : Mem) (p q : Ptr) (r : Bool) : Mem :=
-  { m with constraints := ⟨p, q, r⟩ :: m.constraints }
+  { m with constraints := ⟨p.loc, q.loc, r⟩ :: m.constraints }
 
 /-- Pointer equality (C11 6.5.9p6; see `MayAlias`, `PlaceWith` and
 `observe`). -/
 inductive PtrEq (m : Mem) : Ptr → Ptr → Bool → Prop
-  | sameBlock {b o₁ o₂} : m.isAlive b → PtrEq m (.blk b o₁) (.blk b o₂) (o₁ == o₂)
+  | sameBlock {b o₁ o₂ s₁ s₂} : m.isAlive b → PtrEq m (.blk b o₁ s₁) (.blk b o₂ s₂) (o₁ == o₂)
   | known {p q a₁ a₂} : LivePtr m p → LivePtr m q →
-      (∀ b o₁ o₂, ¬ (p = .blk b o₁ ∧ q = .blk b o₂)) →
+      (∀ b o₁ o₂ s₁ s₂, ¬ (p = .blk b o₁ s₁ ∧ q = .blk b o₂ s₂)) →
       ptrAddr m p = some a₁ → ptrAddr m q = some a₂ → PtrEq m p q (a₁ == a₂)
   | unknownNe {p q} : LivePtr m p → LivePtr m q →
-      (∀ b o₁ o₂, ¬ (p = .blk b o₁ ∧ q = .blk b o₂)) →
+      (∀ b o₁ o₂ s₁ s₂, ¬ (p = .blk b o₁ s₁ ∧ q = .blk b o₂ s₂)) →
       (ptrAddr m p = none ∨ ptrAddr m q = none) → ¬ MayAlias m p q → PtrEq m p q false
   | unknownMay {p q r} : LivePtr m p → LivePtr m q →
-      (∀ b o₁ o₂, ¬ (p = .blk b o₁ ∧ q = .blk b o₂)) →
+      (∀ b o₁ o₂ s₁ s₂, ¬ (p = .blk b o₁ s₁ ∧ q = .blk b o₂ s₂)) →
       (ptrAddr m p = none ∨ ptrAddr m q = none) → MayAlias m p q → PlaceWith m p q r → PtrEq m p q r
 
 /-- Two pointers read as pointers into one live object `b`, at offsets
@@ -795,40 +821,40 @@ no reachable execution has them. The
 common block is at the model's block granularity, as for block
 pointers. Any other pair is undefined. -/
 inductive SameObj (m : Mem) : Ptr → Ptr → Mem → BlockId → Nat → Nat → Prop
-  | blk {b o₁ o₂} : m.isLiveObject b → SameObj m (.blk b o₁) (.blk b o₂) m b o₁ o₂
-  | ambFirst {b₁ b₂ i o} : m.isLiveObject b₁ →
-      SameObj m (.amb b₁ b₂ i) (.blk b₁ o) (m.commit (.amb b₁ b₂ i) false) b₁ (m.blockSize b₁) o
-  | ambSecond {b₁ b₂ i o} : m.isLiveObject b₂ →
-      SameObj m (.amb b₁ b₂ i) (.blk b₂ o) (m.commit (.amb b₁ b₂ i) true) b₂ 0 o
-  | firstAmb {b₁ b₂ i o} : m.isLiveObject b₁ →
-      SameObj m (.blk b₁ o) (.amb b₁ b₂ i) (m.commit (.amb b₁ b₂ i) false) b₁ o (m.blockSize b₁)
-  | secondAmb {b₁ b₂ i o} : m.isLiveObject b₂ →
-      SameObj m (.blk b₂ o) (.amb b₁ b₂ i) (m.commit (.amb b₁ b₂ i) true) b₂ o 0
-  | ambSame {b₁ b₂ i} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ i) m b₂ 0 0
-  | ambLink {b₁ b₂ i j} : i ≠ j → m.choiceOf i = none → m.choiceOf j = none → m.isLiveObject b₂ →
-      SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) (m.link i j) b₂ 0 0
-  | ambUpLow {a b c i j} : a ≠ c → m.choiceOf i = none → m.choiceOf j = none → m.ambRep i ≠ m.ambRep j →
+  | blk {b o₁ o₂ s₁ s₂} : m.isLiveObject b → SameObj m (.blk b o₁ s₁) (.blk b o₂ s₂) m b o₁ o₂
+  | ambFirst {b₁ b₂ i o s₁ s₂} : m.isLiveObject b₁ →
+      SameObj m (.amb b₁ b₂ i s₁) (.blk b₁ o s₂) (m.commit (.amb b₁ b₂ i s₁) false) b₁ (m.blockSize b₁) o
+  | ambSecond {b₁ b₂ i o s₁ s₂} : m.isLiveObject b₂ →
+      SameObj m (.amb b₁ b₂ i s₁) (.blk b₂ o s₂) (m.commit (.amb b₁ b₂ i s₁) true) b₂ 0 o
+  | firstAmb {b₁ b₂ i o s₁ s₂} : m.isLiveObject b₁ →
+      SameObj m (.blk b₁ o s₁) (.amb b₁ b₂ i s₂) (m.commit (.amb b₁ b₂ i s₂) false) b₁ o (m.blockSize b₁)
+  | secondAmb {b₁ b₂ i o s₁ s₂} : m.isLiveObject b₂ →
+      SameObj m (.blk b₂ o s₁) (.amb b₁ b₂ i s₂) (m.commit (.amb b₁ b₂ i s₂) true) b₂ o 0
+  | ambSame {b₁ b₂ i s₁ s₂} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i s₁) (.amb b₁ b₂ i s₂) m b₂ 0 0
+  | ambLink {b₁ b₂ i j s₁ s₂} : i ≠ j → m.choiceOf i = none → m.choiceOf j = none → m.isLiveObject b₂ →
+      SameObj m (.amb b₁ b₂ i s₁) (.amb b₁ b₂ j s₂) (m.link i j) b₂ 0 0
+  | ambUpLow {a b c i j s₁ s₂} : a ≠ c → m.choiceOf i = none → m.choiceOf j = none → m.ambRep i ≠ m.ambRep j →
       m.isLiveObject b →
-      SameObj m (.amb a b i) (.amb b c j) ((m.commit (.amb a b i) true).commit (.amb b c j) false) b 0 (m.blockSize b)
-  | ambLowUp {a b c i j} : a ≠ c → m.choiceOf i = none → m.choiceOf j = none → m.ambRep i ≠ m.ambRep j →
+      SameObj m (.amb a b i s₁) (.amb b c j s₂) ((m.commit (.amb a b i s₁) true).commit (.amb b c j s₂) false) b 0 (m.blockSize b)
+  | ambLowUp {a b c i j s₁ s₂} : a ≠ c → m.choiceOf i = none → m.choiceOf j = none → m.ambRep i ≠ m.ambRep j →
       m.isLiveObject b →
-      SameObj m (.amb b c j) (.amb a b i) ((m.commit (.amb b c j) false).commit (.amb a b i) true) b (m.blockSize b) 0
+      SameObj m (.amb b c j s₁) (.amb a b i s₂) ((m.commit (.amb b c j s₁) false).commit (.amb a b i s₂) true) b (m.blockSize b) 0
 
 /-! ### Alignment and resolution of accesses -/
 
 /-- **`p` is aligned to `al`** (see `Placement`; C11 6.5.3.2p4;
 docs/C-SEMANTICS.md, *Alignment*; `SemTestsPlacement.forced_aligned`). -/
 def Aligned (m : Mem) (p : Ptr) (al : Nat) : Prop :=
-  ∀ pl, Placement m pl → locOf pl p % al = 0
+  ∀ pl, Placement m pl → locOf pl p.loc % al = 0
 
 /-- Resolve a pointer for an access of `n` bytes with alignment `al`
 (see `Aligned`; C11 6.5.3.2p4, 6.2.4p2, 6.3.2.3p7; TS 6010: empty
 provenance). -/
 inductive Resolve (m : Mem) : Ptr → Nat → Nat → BlockId → Nat → Prop
-  | blk {b off n al blk} : m.blocks b = some blk → blk.alive → blk.isObject → off + n ≤ blk.size →
-      Aligned m (.blk b off) al → Resolve m (.blk b off) n al b off
-  | amb {b₁ b₂ i n al blk} : m.blocks b₂ = some blk → blk.alive → blk.isObject → n ≤ blk.size →
-      Aligned m (.blk b₂ 0) al → Resolve m (.amb b₁ b₂ i) n al b₂ 0
+  | blk {b off s n al blk} : m.blocks b = some blk → blk.alive → blk.isObject → off + n ≤ blk.size →
+      Aligned m (.blk b off s) al → Resolve m (.blk b off s) n al b off
+  | amb {b₁ b₂ i s n al blk} : m.blocks b₂ = some blk → blk.alive → blk.isObject → n ≤ blk.size →
+      Aligned m (.blk b₂ 0 s) al → Resolve m (.amb b₁ b₂ i s) n al b₂ 0
 
 /-- A valid pointer argument of `__builtin_memcpy` of 0 bytes
 (`Red.memcpyZero`), which accesses no byte through it, and an object `b`
@@ -841,10 +867,10 @@ pointer may be taken as either of its blocks, just past the lower one
 picks nothing; `ZeroPick` records a pick when only one candidate is
 valid. -/
 inductive ZeroArg (m : Mem) : Ptr → BlockId → Prop
-  | blk {b off blk} : m.blocks b = some blk → blk.alive → blk.isObject → off ≤ blk.size →
-      ZeroArg m (.blk b off) b
-  | ambLo {b₁ b₂ i blk} : m.blocks b₁ = some blk → blk.alive → blk.isObject → ZeroArg m (.amb b₁ b₂ i) b₁
-  | ambHi {b₁ b₂ i blk} : m.blocks b₂ = some blk → blk.alive → blk.isObject → ZeroArg m (.amb b₁ b₂ i) b₂
+  | blk {b off s blk} : m.blocks b = some blk → blk.alive → blk.isObject → off ≤ blk.size →
+      ZeroArg m (.blk b off s) b
+  | ambLo {b₁ b₂ i s blk} : m.blocks b₁ = some blk → blk.alive → blk.isObject → ZeroArg m (.amb b₁ b₂ i s) b₁
+  | ambHi {b₁ b₂ i s blk} : m.blocks b₂ = some blk → blk.alive → blk.isObject → ZeroArg m (.amb b₁ b₂ i s) b₂
 
 /-- A valid destination of a copy that accesses no byte: a valid pointer
 argument (`ZeroArg`) whose block `b` is writable (C17 7.24.1p2, 7.1.4p1).
@@ -874,13 +900,13 @@ callers apply it to `Mem.norm p`, so an ambiguous `p` here has no
 recorded choice yet; on one that had, `commit` would keep the earlier
 choice. -/
 inductive ZeroPick (m : Mem) (ok : Ptr → BlockId → Prop) : Ptr → BlockId → Mem → Prop
-  | blk {b off} : ok (.blk b off) b → ZeroPick m ok (.blk b off) b m
-  | both {b₁ b₂ i b} : ok (.amb b₁ b₂ i) b₁ → ok (.amb b₁ b₂ i) b₂ → (b = b₁ ∨ b = b₂) →
-      ZeroPick m ok (.amb b₁ b₂ i) b m
-  | lo {b₁ b₂ i} : ok (.amb b₁ b₂ i) b₁ → ¬ ok (.amb b₁ b₂ i) b₂ →
-      ZeroPick m ok (.amb b₁ b₂ i) b₁ (m.commit (.amb b₁ b₂ i) false)
-  | hi {b₁ b₂ i} : ¬ ok (.amb b₁ b₂ i) b₁ → ok (.amb b₁ b₂ i) b₂ →
-      ZeroPick m ok (.amb b₁ b₂ i) b₂ (m.commit (.amb b₁ b₂ i) true)
+  | blk {b off s} : ok (.blk b off s) b → ZeroPick m ok (.blk b off s) b m
+  | both {b₁ b₂ i s b} : ok (.amb b₁ b₂ i s) b₁ → ok (.amb b₁ b₂ i s) b₂ → (b = b₁ ∨ b = b₂) →
+      ZeroPick m ok (.amb b₁ b₂ i s) b m
+  | lo {b₁ b₂ i s} : ok (.amb b₁ b₂ i s) b₁ → ¬ ok (.amb b₁ b₂ i s) b₂ →
+      ZeroPick m ok (.amb b₁ b₂ i s) b₁ (m.commit (.amb b₁ b₂ i s) false)
+  | hi {b₁ b₂ i s} : ¬ ok (.amb b₁ b₂ i s) b₁ → ok (.amb b₁ b₂ i s) b₂ →
+      ZeroPick m ok (.amb b₁ b₂ i s) b₂ (m.commit (.amb b₁ b₂ i s) true)
 
 /-! ### Bytes, chunks, loads and stores -/
 
@@ -889,6 +915,15 @@ def getBytes (blk : Block) (off n : Nat) : List AByte := (List.range n).map fun 
 def setBytes (blk : Block) (off : Nat) (bs : List AByte) : Block :=
   { blk with contents := fun j =>
       if off ≤ j ∧ j < off + bs.length then bs.getD (j - off) .undef else blk.contents j }
+
+/-- The bytes `bs` with each indeterminate one (`.undef`) replaced by the
+byte of `xs` at its position (a pick, `LoadV.wide`, `PickAt`); the
+others, a pointer's fragment among them, kept. -/
+def fillUndef : List AByte → List (BitVec 8) → List AByte
+  | .undef :: bs, x :: xs => .int x :: fillUndef bs xs
+  | b :: bs, _ :: xs => b :: fillUndef bs xs
+  | bs, [] => bs
+  | [], _ => []
 
 /-- Prepare each pointer fragment in `bs` for a read as integer bytes,
 by `LivePtr` of its normalised pointer: `fragLive` takes a `PtrToInt`
@@ -904,7 +939,7 @@ inductive ExposeFrags : Mem → List AByte → Mem → Prop
 
 /-- `PtrToInt`'s offset check (issue #309). -/
 def PtrInBlock (m : Mem) : Ptr → Prop
-  | .blk b off => ∃ blk, m.blocks b = some blk ∧ off ≤ blk.size
+  | .blk b off _ => ∃ blk, m.blocks b = some blk ∧ off ≤ blk.size
   | _ => True
 
 /-- A premise of the resource fallbacks that a failed exposure reaches
@@ -919,15 +954,16 @@ def ByteMayRead (m : Mem) : AByte → BitVec 8 → Prop
   | .frag p i, v => ∃ pl, (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧
         blk.Fits ∧ ∀ a, blk.addr = some a → pl b = a) ∧
       (∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) ∧
-      (∀ b blk, m.blocks b = some blk → ((∃ off, m.norm p = .blk b off) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j) →
+      (∀ b blk, m.blocks b = some blk →
+        ((∃ off s, m.norm p = .blk b off s) ∨ ∃ b₁ j s, m.norm p = .amb b₁ b j s) →
         pl b + blk.size ≤ addrBound) ∧
-      (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
+      (bytesOfInt 8 (locOf pl (m.norm p).loc)).getD i 0 = v
   | _, _ => True
 
 inductive RevealPtr (m : Mem) : Ptr → Mem → Prop
-  | blk {b off m' a} : Reveal m b m' a → RevealPtr m (.blk b off) m'
+  | blk {b off s m' a} : Reveal m b m' a → RevealPtr m (.blk b off s) m'
   | addr {a} : RevealPtr m (.addr a) m
-  | amb {b₁ b₂ i m' a} : Reveal m b₂ m' a → RevealPtr m (.amb b₁ b₂ i) m'
+  | amb {b₁ b₂ i s m' a} : Reveal m b₂ m' a → RevealPtr m (.amb b₁ b₂ i s) m'
 
 /-- Split by `LivePtr` as `ExposeFrags` is, without exposure: `fragLive`
 takes a `RevealPtr` step (which, unlike `PtrToInt`, has no offset
@@ -947,7 +983,7 @@ inductive RevealFrags : Mem → List AByte → Mem → Prop
 none, so a byte resolved while the block lived keeps its value after
 the block dies. -/
 def fragAddr (m : Mem) : Ptr → Option Nat
-  | .blk b off => match m.blocks b with
+  | .blk b off _ => match m.blocks b with
     | some blk => blk.addr.map (· + off)
     | none => none
   | p => m.ptrAddr p
@@ -1106,33 +1142,74 @@ inductive LoadChar (m : Mem) (s : Bool) (al : Nat) (p : Ptr) : BlockId → Nat �
       blk.regLike = false → blk.contents off = .undef →
       LoadChar m s al p b off (m'.update b (setBytes blk off [.int x])) (.int (intOfBytes s [x]))
 
-/-- The pick of the byte at offset `off` of block `b` as `x`, as a
-character read makes it (`LoadChar.pick`): a byte whose current
-contents are `.undef` (`LoadChar`'s indeterminate byte) of an object
-that is not `register`-like. It checks no access: its callers
-(`RedUB.picked`, `RevealPick.pick`) ask for the redex's own character
-read of the byte (`RedReadsChar`, which resolves it). `RedUB.picked`
-is witnessed by one pick that leaves the redex no step (`c += INT_MAX`
-picked as 1), as `RedUB.placed` is by one placement; showing it does not
-apply means considering every pick of the byte the redex reads. -/
-inductive PickAt (m : Mem) (b off : Nat) (x : BitVec 8) : Mem → Prop
-  | mk {blk} : m.blocks b = some blk → blk.alive → blk.regLike = false → blk.contents off = .undef →
-      PickAt m b off x (m.update b (setBytes blk off [.int x]))
+/-- The pick of the bytes `[off, off + xs.length)` of block `b` as `xs`,
+as a character read (`LoadChar.pick`) or a wide read (`LoadV.wide`)
+makes it: each byte whose current contents are `.undef` (an
+indeterminate byte; there is one at least) is written as the byte of
+`xs` at its position, the others kept, in an object that is not
+`register`-like. It checks no
+access: its callers (`RedUB.picked`, `RevealPick.pick`) ask for the
+redex's own read of the bytes (`RedReadsPick`, which resolves them).
+`RedUB.picked` is witnessed by one pick that leaves the redex no step
+(`c += INT_MAX` picked as 1), as `RedUB.placed` is by one placement;
+showing it does not apply means considering every pick of the bytes the
+redex reads. -/
+inductive PickAt (m : Mem) (b off : Nat) (xs : List (BitVec 8)) : Mem → Prop
+  | mk {blk} : m.blocks b = some blk → blk.alive → blk.regLike = false →
+      (∃ i, i < xs.length ∧ blk.contents (off + i) = .undef) →
+      PickAt m b off xs (m.update b (setBytes blk off (fillUndef (getBytes blk off xs.length) xs)))
 
 /-- A scalar read at chunk `c`: a character read (`LoadChar`) for a
-one-byte integer chunk (the character types', `chunkOf`), `Load`
-otherwise. -/
+one-byte integer chunk (the character types', `chunkOf`); for a wide
+chunk (`Chunk.wide`) of bytes of which one at least is indeterminate, in
+an object that is not `register`-like, a pick (`wide`); `Load`
+otherwise.
+
+`wide` is `LoadChar.pick` for the bytes of a wider read: each byte whose
+current contents are `.undef` (never written, or since made so, as
+`LoadChar` lists) is given an unspecified byte, chosen here and written
+back (`PickAt`), and the bytes are then read as `Load` reads them (a
+pointer's fragment exposed, `ExposeFrags`; the read before the pick, as
+`Load` makes it, checks the access as `LoadChar.pick`'s does): C17 6.2.6.1p5, 3.19.3, as
+`Chunk.wide` gives it (these types have no trap representation on this
+target, so the read of an object holding an indeterminate value is not
+undefined, and gives an unspecified value: any completion of the
+`.undef` bytes, the bytes written being kept; determinate when the
+pointer fragments kept resolve).
+Chosen once and then kept, as for a character read: later reads of the
+bytes, of any width, agree, and a copy copies the bytes picked
+(`c17-145`, the stable choice; a deferred read-modify-write,
+`Red.defer`, puts back the bytes before the redex over its pending
+store's range until the store fires). A wide read of a `register`-like
+object (6.3.2.1p2, `Block.regLike`) with an indeterminate byte in range
+reads as `mixed` (`other`), whose later use that needs
+a determinate value goes `wrong` (`c17-2`); so do bytes none of which is
+`.undef` that still read as `mixed` (a fragment of a pointer to no
+block, as `LoadChar.undef` has it for a character read). At a wide chunk
+`other` gives an indeterminate value (`Val.Indet`: `.undef` or `mixed`)
+only in these cases. -/
 inductive LoadV (m : Mem) : Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
   | char {s al p b off m' v} : LoadChar m s al p b off m' v → LoadV m (.int 1 s) al p b off m' v
-  | other {c al p b off m' v} : (∀ s, c ≠ .int 1 s) → Load m c al p b off m' v → LoadV m c al p b off m' v
+  | wide {c al p b off m₁ v₁ xs m₀ m' v} : c.wide = true → Load m c al p b off m₁ v₁ → xs.length = c.size →
+      PickAt m b off xs m₀ → Load m₀ c al p b off m' v → LoadV m c al p b off m' v
+  | other {c al p b off m' v} : (∀ s, c ≠ .int 1 s) → Load m c al p b off m' v →
+      (c.wide = true → v.Indet → ∃ blk, m.blocks b = some blk ∧
+        (blk.regLike = true ∨ ∀ i, i < c.size → blk.contents (off + i) ≠ .undef)) →
+      LoadV m c al p b off m' v
 
-/-- A `Load` of a value other than `.undef` is a `LoadV`: only an
-indeterminate character read can pick. -/
+/-- A `Load` of a value other than `.undef` and not partly indeterminate
+is a `LoadV`: only an indeterminate read can pick. -/
 theorem LoadV.ofLoad {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
-    (h : Load m c al p b off m' v) (hv : v ≠ .undef) : LoadV m c al p b off m' v := by
+    (h : Load m c al p b off m' v) (hv : v ≠ .undef) (hm : ∀ bs, v ≠ .mixed bs := by simp) :
+    LoadV m c al p b off m' v := by
   by_cases hc : ∃ s, c = .int 1 s
   · obtain ⟨s, rfl⟩ := hc; exact .char (.load h hv)
-  · exact .other (fun s e => hc ⟨s, e⟩) h
+  · refine .other (fun s e => hc ⟨s, e⟩) h ?_
+    intros
+    cases v with
+    | undef => exact absurd rfl hv
+    | mixed bs => exact absurd rfl (hm bs)
+    | _ => simp_all [Val.Indet]
 
 /-- A `LoadV` makes the checks of a `Load`: every read resolves to a
 live object and decodes its bytes. -/
@@ -1140,6 +1217,7 @@ theorem LoadV.toLoad {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
     (h : LoadV m c al p b off m' v) : ∃ m₀ v₀, Load m c al p b off m₀ v₀ := by
   cases h with
   | char h => cases h <;> exact ⟨_, _, ‹_›⟩
+  | wide _ h => exact ⟨_, _, h⟩
   | other _ h => exact ⟨_, _, h⟩
 
 /-- Store (C11 6.5.16.1p2). The object must be writable (C11 6.7.3p6). -/
@@ -1190,8 +1268,8 @@ pointer (C11 6.8.4.1p2, 6.8.5p4, 6.3.2.3p3); the spike's
 `Spike.Mem.ptrTruth`. A pointer to a dead object is indeterminate. -/
 def ptrTruth (m : Mem) : Ptr → Option Bool
   | .addr a => some (a != 0)
-  | .blk b _ => if m.aliveB b then some true else none
-  | .amb _ b₂ _ => if m.aliveB b₂ then some true else none
+  | .blk b _ _ => if m.aliveB b then some true else none
+  | .amb _ b₂ _ _ => if m.aliveB b₂ then some true else none
 
 /-! ### Sharing with the environment (the spike's rules, ledger decision 7a) -/
 
@@ -1201,7 +1279,7 @@ def SharedAt (m : Mem) (a : Nat) (b : BlockId) (blk : Block) (base : Nat) : Prop
     a < base + blk.size
 
 def PtrBlock (p : Ptr) (b : BlockId) : Prop :=
-  (∃ o, p = .blk b o) ∨ ∃ b₁ b₂ i, p = .amb b₁ b₂ i ∧ (b = b₁ ∨ b = b₂)
+  (∃ o s, p = .blk b o s) ∨ ∃ b₁ b₂ i s, p = .amb b₁ b₂ i s ∧ (b = b₁ ∨ b = b₂)
 
 def ValReach (m : Mem) : Val → BlockId → Prop
   | .ptr p, b => PtrBlock (m.norm p) b
@@ -1247,7 +1325,7 @@ def SharedFrag (m : Mem) (p : Ptr) : Prop :=
 /-- Every block, live or dead, that a shared byte's fragment points into
 or just past (`SharedFrag`, after `norm`) has a recorded address. -/
 def SharedResolved (m : Mem) : Prop :=
-  ∀ p, m.SharedFrag p → ∀ b off blk, m.norm p = .blk b off → m.blocks b = some blk →
+  ∀ p, m.SharedFrag p → ∀ b off sb blk, m.norm p = .blk b off sb → m.blocks b = some blk →
     blk.addr.isSome = true
 
 /-- **The shared bytes' fragments resolved** at a handover to the
@@ -1267,7 +1345,7 @@ inductive RevealShared : Mem → Mem → Prop
   /-- A live block a shared fragment points into is placed (`Reveal`,
   without exposure or sharing: a lone byte makes nothing reachable,
   `Reachable`), so that its byte is its address's (#1132). -/
-  | live {m m₁ m₂ p b off a} : m.SharedFrag p → m.norm p = .blk b off → Reveal m b m₁ a → RevealShared m₁ m₂ →
+  | live {m m₁ m₂ p b off s a} : m.SharedFrag p → m.norm p = .blk b off s → Reveal m b m₁ a → RevealShared m₁ m₂ →
       RevealShared m m₂
 
 /-- `m` with the address `f b` recorded for each block `b` that has

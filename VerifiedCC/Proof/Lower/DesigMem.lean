@@ -101,7 +101,7 @@ theorem revealPtr {m m' : C.Mem} {q : C.Ptr} (h : RevealPtr m q m') : TyKeep m m
 theorem revealDead {m m' : C.Mem} {q : C.Ptr} (h : RevealDead m q m') : TyKeep m m' := by
   cases h with
   | known => exact refl _
-  | @fresh _ _ blk _ hb => exact update hb rfl rfl
+  | @fresh _ _ _ blk _ hb => exact update hb rfl rfl
   | none => exact refl _
   | other => exact refl _
 
@@ -154,10 +154,12 @@ theorem load {m m' : C.Mem} {c al p b off v} (h : m.Load c al p b off m' v) : Ty
   | mk _ _ hd => exact (commit m p true).trans (decode hd)
 
 theorem loadV {m m' : C.Mem} {c al p b off v} (h : m.LoadV c al p b off m' v) : TyKeep m m' := by
-  rcases loadV_cases h with ⟨h, -⟩ | ⟨_, _, _, _, rfl, hl, hb, -, hu, rfl, -⟩
+  rcases loadV_cases h with ⟨h, -⟩ | ⟨_, _, _, _, rfl, hl, hb, -, hu, rfl, -⟩ | ⟨_, _, _, _, -, -, -, hp, hl⟩
   · exact load h
   · obtain ⟨-, hb₀⟩ := pick_mem hl hb hu
     exact (load hl).trans (setBytes hb₀ _ _)
+  · cases hp with
+    | mk hb _ _ _ => exact (setBytes hb _ _).trans (load hl)
 
 theorem free {m : C.Mem} {b : C.BlockId} {blk : C.Block} (hb : m.blocks b = some blk) : TyKeep m (m.free b blk) := by
   intro b'
@@ -166,7 +168,7 @@ theorem free {m : C.Mem} {b : C.BlockId} {blk : C.Block} (hb : m.blocks b = some
   · next he => subst he; rw [hb]; rfl
   · rfl
 
-theorem freeAll : ∀ (bs : List Spike.BlockId) (m : C.Mem), TyKeep m (m.freeAll bs)
+theorem freeAll : ∀ (bs : List C.BlockId) (m : C.Mem), TyKeep m (m.freeAll bs)
   | [], m => refl m
   | b :: bs, m => by
     simp only [C.Mem.freeAll]
@@ -345,7 +347,7 @@ theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKe
   | vaArgSse _ _ hg _ _ hl => exact (vaListGetFp hg).trans ((commitAdd _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
   | vaArgSseOvf _ _ hg _ _ hl => exact (vaListGetFp hg).trans ((commit _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact (loadV hl).trans ((conv hc₁).trans ((conv hc₂).trans (store hs)))
-  | fincDec _ _ _ hl _ hs _ => exact (load hl).trans (store hs)
+  | fincDec _ _ _ hl _ hs _ => exact (loadV hl).trans (store hs)
   | intPtrAdd _ _ _ hl _ hc hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans ((conv hc).trans (store hs)))
   | loadNullptr _ _ hl => exact load hl
   | assignNullptr _ _ _ _ hs _ => exact store hs

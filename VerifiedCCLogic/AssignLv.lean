@@ -61,7 +61,7 @@ def AsgVal (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (c : Chunk) (w : Val) : Prop
 at alignment `al`. -/
 structure AsgL (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b off : Nat) (c : Chunk) (al : Nat) (w : Val)
     (bs : List AByte) : Prop where
-  loc : locVal X m lhs = some (.blk b off)
+  loc : locVal X m lhs = some (.blk b off .whole)
   vol : volFree X lhs = true
   acc : accessOf X.L.target lhs.ty = some (c, al)
   slot : SlotAt m b off c.size al
@@ -97,14 +97,14 @@ theorem encode_length {c : Chunk} {w : Val} {bs : List AByte} (h : Mem.encode c 
 /-- **A store into a slot**, of any chunk whose encoding of the value is
 `bs`. -/
 theorem store_slot {c : Chunk} {w : Val} {bs : List AByte} (h : SlotAt m b off c.size al)
-    (he : Mem.encode c w = some bs) : m.Store c al (.blk b off) w b off (setMem m b off bs) := by
+    (he : Mem.encode c w = some bs) : m.Store c al (.blk b off .whole) w b off (setMem m b off bs) := by
   obtain ⟨blk, hb, hok, hw⟩ := h
-  have := Mem.Store.mk (c := c) (v := w) (p := .blk b off) (resolve_at hb hok) hb hw he
+  have := Mem.Store.mk (c := c) (v := w) (p := .blk b off .whole) (resolve_at hb hok) hb hw he
   simpa [setMem, hb, Mem.commit] using this
 
 theorem store_slot_inv {c : Chunk} {w : Val} {bs : List AByte} (h : SlotAt m b off c.size al)
     (he : Mem.encode c w = some bs) {b' off' : Nat} {m' : Mem}
-    (hs : m.Store c al (.blk b off) w b' off' m') : b' = b ∧ off' = off ∧ m' = setMem m b off bs := by
+    (hs : m.Store c al (.blk b off .whole) w b' off' m') : b' = b ∧ off' = off ∧ m' = setMem m b off bs := by
   obtain ⟨blk, hb, hok, -⟩ := h
   cases hs with
   | mk hr hb' _ he' =>
@@ -122,13 +122,13 @@ theorem SlotAt.nonvol {n : Nat} {blk : Block} (h : SlotAt m b off n al) (hb : m.
 wrapped to its `n` bytes (`intOfBytes_bytesOfInt`), `v` itself when
 representable. -/
 theorem cellValAt_setMem_self {n : Nat} {s : Bool} (h : ReadAt m b off n al) (v : Int) :
-    cellValAt (setMem m b off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) b off n s al =
+    cellValAt (setMem m b off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) b off n s al =
       some (wrapInt s n v) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-  have hok' : ReadOK (Mem.setBytes blk off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) off n al := by
+  have hl : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+  have hok' : ReadOK (Mem.setBytes blk off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) off n al := by
     simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
-  have hg := getBytes_setBytes_at blk off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+  have hg := getBytes_setBytes_at blk off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
   rw [hl] at hg
   simp [cellValAt, setMem_blocks_self hb, hok', hg, intsOf_map, intOfBytes_bytesOfInt]
 
@@ -174,15 +174,15 @@ variable {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b off : Nat} {al : Nat}
 
 /-- **The premises for an integer**: `lhs` of integer type `t` with
 access `.int n s`, written `v`'s `n` bytes. -/
-theorem asgL_int {n : Nat} {s : Bool} {v : Int} (hl : locVal X m lhs = some (.blk b off))
+theorem asgL_int {n : Nat} {s : Bool} {v : Int} (hl : locVal X m lhs = some (.blk b off .whole))
     (hv : volFree X lhs = true) (ht : intTy lhs.ty = true) (hacc : accessOf X.L.target lhs.ty = some (.int n s, al))
     (hs : SlotAt m b off n al) (hr : pureVal X m rhs = some v) :
-    AsgL X m lhs rhs b off (.int n s) al (.int v) ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int) :=
+    AsgL X m lhs rhs b off (.int n s) al (.int v) ((bytesOfInt n v).map VerifiedCC.C.AByte.int) :=
   ⟨hl, hv, hacc, by simpa [Chunk.size] using hs, encode_int n s v, .inl ⟨n, s, v, rfl, rfl, ht, hr⟩⟩
 
 /-- **The premises for a pointer**: `lhs` of pointer type, written `q`'s
 eight fragments. -/
-theorem asgL_ptr {q : Ptr} (hl : locVal X m lhs = some (.blk b off)) (hv : volFree X lhs = true)
+theorem asgL_ptr {q : Ptr} (hl : locVal X m lhs = some (.blk b off .whole)) (hv : volFree X lhs = true)
     (ht : ptrTy lhs.ty = true) (hacc : accessOf X.L.target lhs.ty = some (.ptr, al)) (hs : SlotAt m b off 8 al)
     (hr : ptrVal X m rhs = some q) :
     AsgL X m lhs rhs b off .ptr al (.ptr q) (ptrFrags q) :=
@@ -217,7 +217,7 @@ theorem AsgL.rhs_done (h : AsgL X m lhs rhs b off c al w bs) {kr : RExpr} (hk : 
     rw [hr] at hx; cases hx; exact ⟨fp, hf, rfl⟩
 
 theorem AsgL.lhs_done (h : AsgL X m lhs rhs b off c al w bs) {kl : RExpr} (hk : PE X m lhs kl)
-    (hd : kl.done.isSome) : ∃ fp, Reads fp ∧ kl = .loc (.blk b off) fp := by
+    (hd : kl.done.isSome) : ∃ fp, Reads fp ∧ kl = .loc (.blk b off .whole) fp := by
   obtain ⟨q, fp, hq, hf, rfl⟩ := hk.done_loc hd (by simp [h.loc])
   rw [h.loc] at hq; cases hq; exact ⟨fp, hf, rfl⟩
 

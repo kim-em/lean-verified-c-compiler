@@ -115,7 +115,7 @@ bytes. -/
 def mShort : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some { bufBlk with size := 16 } else none
 
 /-- The activation of `s` with the object as its result object. -/
-def aS : Act := Act.startIn 0 sF sBody (some (.blk 1 0))
+def aS : Act := Act.startIn 0 sF sBody (some (.blk 1 0 .whole))
 
 /-! ### Which results are returned in memory -/
 

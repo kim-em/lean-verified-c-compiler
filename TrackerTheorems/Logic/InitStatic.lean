@@ -198,14 +198,14 @@ theorem initMem_word (hm : InitMem L m) (hna : noInitAddrs L = true) {b' : Nat} 
       ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) := by
     intro hown hobj
     rcases hm.envBytes b' blk' hb' hown hobj i (by omega) with ⟨v, hv⟩ |
-        ⟨j, b'', off, tb, hj, hij, hj8, hg', htb, hown', -⟩
+        ⟨j, b'', off, s', tb, hj, hij, hj8, hg', htb, hown', -⟩
     · rw [hv] at h0; cases h0
-    · have hc : blk'.contents i = .frag (.blk b'' off) (i - j) := by
+    · have hc : blk'.contents i = .frag (.blk b'' off s') (i - j) := by
         have := congrArg (·[i - j]?) hg'
         simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range (show i - j < 8 by omega)] at this
         simpa [show j + (i - j) = i by omega] using this
       rw [hc] at h0; injection h0 with h0; subst h0
-      rcases hpb with ⟨o', ho'⟩ | ⟨_, _, _, ho', _⟩ <;> cases ho'
+      rcases hpb with ⟨o', _, ho'⟩ | ⟨_, _, _, _, ho', _⟩ <;> cases ho'
       exact ⟨tb, htb, hown'⟩
   -- Integer bytes, and `.undef` past them, are no fragment.
   have intCase : ∀ bs : List AByte, (∀ x ∈ bs, ∃ v, x = .int v) → blk'.contents i = bs.getD i .undef → False := by
@@ -259,14 +259,14 @@ theorem initMem_frag (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {
       ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) := by
     intro hown
     rcases hm.envBytes b blk hb hown hobj i hi with ⟨v, hv⟩ |
-        ⟨j, b'', off, tb, hj, hij, hj8, hg', htb, hown', -⟩
+        ⟨j, b'', off, s', tb, hj, hij, hj8, hg', htb, hown', -⟩
     · rw [hv] at hc; cases hc
-    · have hc' : blk.contents i = .frag (.blk b'' off) (i - j) := by
+    · have hc' : blk.contents i = .frag (.blk b'' off s') (i - j) := by
         have := congrArg (·[i - j]?) hg'
         simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range (show i - j < 8 by omega)] at this
         simpa [show j + (i - j) = i by omega] using this
       rw [hc'] at hc; injection hc with hc; subst hc
-      rcases hpb with ⟨o', ho'⟩ | ⟨_, _, _, ho', _⟩ <;> cases ho'
+      rcases hpb with ⟨o', _, ho'⟩ | ⟨_, _, _, _, ho', _⟩ <;> cases ho'
       exact ⟨tb, htb, hown'⟩
   have intCase : ∀ bs : List AByte, (∀ x ∈ bs, ∃ v, x = .int v) → blk.contents i = bs.getD i .undef → False := by
     intro bs hbs hc'

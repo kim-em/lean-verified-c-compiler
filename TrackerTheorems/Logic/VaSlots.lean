@@ -97,11 +97,12 @@ theorem Mem.LoadChar.va {m m' : Mem} {s al p b off v} (h : LoadChar m s al p b o
   | regLike h₁ _ _ => exact h₁.va
   | undef h₁ _ _ => exact h₁.va
   | pick h₁ _ _ _ => simp [h₁.va]
-theorem Mem.PickAt.va {m m' : Mem} {b off x} (h : PickAt m b off x m') : m'.vaSlots = m.vaSlots := by
+theorem Mem.PickAt.va {m m' : Mem} {b off xs} (h : PickAt m b off xs m') : m'.vaSlots = m.vaSlots := by
   cases h; simp
 theorem Mem.LoadV.va {m m' : Mem} {c al p b off v} (h : LoadV m c al p b off m' v) : m'.vaSlots = m.vaSlots := by
   cases h with
   | char h₁ => exact h₁.va
+  | wide _ _ _ hp h₁ => rw [h₁.va, hp.va]
   | other _ h₁ => exact h₁.va
 theorem Mem.Store.va {m m' : Mem} {c al p v b off} (h : Store m c al p v b off m') : m'.vaSlots = m.vaSlots := by
   cases h; simp

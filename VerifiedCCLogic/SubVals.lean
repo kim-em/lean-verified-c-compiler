@@ -130,7 +130,7 @@ theorem va_decay {r : VarRef} {t pt : QualType} {l l' : SrcPos} {f₁ f₂ : Boo
 both memories. -/
 theorem va_ptrAdd {a i : Ast.Expr} {sz : Nat} {sub : Bool} {t : QualType} {c : ValueCat} {l : SrcPos}
     {b : BlockId} {off : Nat} (ha : ValsAgree X m' m a) (hi : ValsAgree X m' m i)
-    (hp : ptrVal X m a = some (.blk b off)) (he : m'.blocks b = m.blocks b) :
+    (hp : ptrVal X m a = some (.blk b off .whole)) (he : m'.blocks b = m.blocks b) :
     ValsAgree X m' m (.mk (.ptrAdd a i sz sub) t c l) := by
   refine ⟨by simp [pureVal], ?_, by simp [locVal]⟩
   simp only [ptrVal, ha.2.1, hi.1, hp]
@@ -146,7 +146,7 @@ theorem va_deref {p : Ast.Expr} {sb : Bool} {t : QualType} {l : SrcPos} (hp : Va
 /-- The read through `*p`, `p` pointing into a block that is the same in
 both memories. -/
 theorem va_loadDeref {p : Ast.Expr} {sb : Bool} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Bool}
-    {cat : ValueCat} {b : BlockId} {off : Nat} (hp : ValsAgree X m' m p) (hv : ptrVal X m p = some (.blk b off))
+    {cat : ValueCat} {b : BlockId} {off : Nat} (hp : ValsAgree X m' m p) (hv : ptrVal X m p = some (.blk b off .whole))
     (he : m'.blocks b = m.blocks b) :
     ValsAgree X m' m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂ []) ty cat l') := by
   refine ⟨?_, by simp [ptrVal], by simp [locVal]⟩
@@ -186,7 +186,7 @@ theorem la_rdVar {r : VarRef} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Boo
 
 /-- The read through `*p`, `p` pointing into another block. -/
 theorem la_loadDeref {p : Ast.Expr} {sb : Bool} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Bool} {cat : ValueCat}
-    {b : BlockId} {off : Nat} (hv : ptrVal X m p = some (.blk b off)) (hne : b ≠ bx) :
+    {b : BlockId} {off : Nat} (hv : ptrVal X m p = some (.blk b off .whole)) (hne : b ≠ bx) :
     LA X m bx (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂ []) ty cat l') := by
   intro s cst fe rp ty' cat' loc he q hq
   cases he

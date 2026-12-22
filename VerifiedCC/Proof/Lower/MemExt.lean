@@ -87,7 +87,7 @@ theorem free_ext (m : Mem) (b blk) : (m.free b blk).withExt d = (m.withExt d).fr
 theorem bumpAmb_ext (m : Mem) : m.bumpAmb.withExt d = (m.withExt d).bumpAmb := rfl
 theorem commit_ext (m : Mem) (p s) : (m.commit p s).withExt d = (m.withExt d).commit p s := by
   unfold commit; split
-  · rename_i i
+  · rename_i i _
     by_cases hc : m.choiceOf i = none
     · have : (m.withExt d).choiceOf i = none := hc
       simp only [hc, this, ↓reduceIte]; rfl

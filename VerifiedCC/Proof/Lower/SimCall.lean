@@ -25,7 +25,7 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   way (the converse of the step lemmas): the callee block is the same,
   the definition's lowering `Lc` runs (`funcIn_of_funDefInAt`) has the
   call's signature, or, for a variadic one, one the call's fits
-  (`IR.SigFits`: `call_sigFits_va`, `sigFits_vaTys`) (`call_sig` for a prototyped definition,
+  (`IR.SigFits`: `call_sigFits_va`) (`call_sig` for a prototyped definition,
   `call_sig_def` through `Slice.CallDefOK` for the unit's own one without
   a prototype, `call_sig_old` for another unit's old-style one called
   through a prototype), the arguments are not indeterminate
@@ -72,7 +72,7 @@ makes it at the call's node (`C.CallStep.internal`,
 `C.CallStep.internalVol`). -/
 def CInt (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty : FunType) (vp : C.Val)
     (vs : List C.Val) (fps : List C.Footprint) : Prop :=
-  ∃ p b blk u sym d body a'' m'' bs, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
+  ∃ p b blk u sym d body a'' m'' bs, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 .whole ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
     d.type.variadic = false ∧ L.CompatTy u a.unit (.function d.type) (.function fty) ∧
     C.ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (cargs.toList.map (·.ty.ty))
@@ -85,7 +85,7 @@ the first arguments, the rest laid out (`C.vaLayout`) in two areas that
 have a placement. -/
 def CIntVa (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty : FunType) (vp : C.Val)
     (vs : List C.Val) (fps : List C.Footprint) : Prop :=
-  ∃ p b blk u sym d body a'' m'' bs gp fo o lay osz, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
+  ∃ p b blk u sym d body a'' m'' bs gp fo o lay osz, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 .whole ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
     d.type.variadic = true ∧ L.CompatTy u a.unit (.function d.type) (.function fty) ∧
     C.ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (cargs.toList.map (·.ty.ty))
@@ -101,7 +101,7 @@ def CIntVa (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty 
 /-- A call to the environment, as C makes it at the call's node. -/
 def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr)
     (fty : FunType) (vp : C.Val) (vs : List C.Val) (fps : List C.Footprint) : Prop :=
-  ∃ p b blk sym h t knr f m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
+  ∃ p b blk sym h t knr f m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 .whole ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
     C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧
     C.ToAbiList L.target (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧
@@ -222,14 +222,14 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     (hev : Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs)
     (habi : Pw (AbiTyRAt fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
     (hfits : Pw ArgFits (args.map (·.1)) vs)
-    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [] })
-    (hvt : sig.vaTys = vaTysOf fty cargs)
+    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
+    (hvt : sig.vaTys = vaTysOf fty cargs) (hvb : sig.va = vaCallOf fty)
     (hft : Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true) {Y : Typed.Ctx}
     (hal : Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl = true)
-    (hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+    (hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
       blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
       Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true))
-    (hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+    (hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
       blk.kind = .function none sym → fty.prototyped = true)
     (hua : a'.unit = a.unit) (hsnap : ∀ x ∈ cargs.toList, C.snapLens a m₁ x.ty.ty = x.ty.ty)
     (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CIntVa (srcL ps) a m₁ cargs fty vp vs fps ∨
@@ -267,7 +267,7 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
       (m := m''.withExt m'.extDefs) (bs := bs) hlay hcons
     rw [← hty, ← hpl, ← hua, ← hva] at hent
     exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
-      hfi (sigFits_vaTys (by rw [hva]; rfl) (call_sigFits_va hdp hvar hf hsig hcomp hva))
+      hfi (call_sigFits_va hdp hvar hf hsig hvt hvb hcomp hva)
       (fun x hx => passable_not_indet (hpass x hx))
       (by rw [hva]; simp only [namedArgs, Option.isSome_some, ↓reduceIte]; rw [hpl]; exact hbl') hent⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
@@ -281,8 +281,10 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     -- trailing argument type.
     have hvt' : sig.vaTys = [] := by
       rw [hvt, vaTysOf_nil fun hp => Proof.Common.compatTy_fun_not_variadic hcomp hvar hp]
+    have hvb' : sig.va = false := by
+      rw [hvb, vaCallOf_false fun hp => Proof.Common.compatTy_fun_not_variadic hcomp hvar hp]
     have hsg : fn.sig = sig := by
-      refine Eq.trans ?_ (sig_noVa hvt')
+      refine Eq.trans ?_ (sig_noVa hvt' hvb')
       rcases hcd _ _ _ _ _ _ _ rfl hn hb hk hdef with (⟨hdp, hfp⟩ | ⟨b', hb', hc'⟩) | ⟨hdp, hfp⟩
       · -- A call into a definition of the units is through a type that is
         -- not variadic (the definition is not), so it passes its
@@ -320,7 +322,8 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     -- declarations, from C's check against the environment's definition.
     have hproto : fty.prototyped = true := hcx _ _ _ _ rfl hn hb hk
     have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig
-      (fun hv => by rw [hvt, vaTysOf_nil fun _ => hv]) (us.map (·.decls))
+      (fun hv => by rw [hvt, vaTysOf_nil fun _ => hv]) (fun hv => by rw [hvb, vaCallOf_false fun _ => hv])
+      (us.map (·.decls))
       (decls_protoAt hS.lower sym)
     by_cases hfull : ∃ m₁ abis m₂ m₃, Cfg.ToAbiList m' ((args.map (·.1)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
         m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃
@@ -337,7 +340,7 @@ theorem plus_of_star_step {σ ε} {L : LTS σ ε} {a b c : σ} {l : Option ε} (
     Plus L a l.toList c := by
   simpa using h₁.trans_plus (Plus.step h₂ (.refl _))
 
-theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (hn : m₁.norm p = .blk b 0)
+theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (hn : m₁.norm p = .blk b 0 .whole)
     (hb : m₁.blocks b = some blk) (h : CalleeBlock m' (.ptr p) b' kind) : b' = b ∧ blk.kind = kind := by
   obtain ⟨p', blk', hp, hn', hb', -, hk⟩ := h
   injection hp with hp; subst hp
@@ -354,7 +357,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t' := by
   rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, gen, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
-    hev, habi, hfits, hsig, hvt, hdst, hco, hXE, hXV, hsusp⟩
+    hev, habi, hfits, hsig, hvt, hvb, hdst, hco, hXE, hXV, hsusp⟩
   · exact .inl hbad
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
@@ -369,10 +372,10 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   -- through a pointer to a function (fn-ptr F3a) is through a prototype
   -- (`Slice.unprotoCallOk`), and C's checks of it fix its signature
   -- (`call_sig`, `call_sig_old`).
-  obtain ⟨hcd, hcx⟩ : (∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+  obtain ⟨hcd, hcx⟩ : (∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
       blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
       Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true)) ∧
-      (∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+      (∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
       blk.kind = .function none sym → fty.prototyped = true) := by
     cases hg : directOf fn with
     | none =>
@@ -387,11 +390,11 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       have hP₀ := hA.prog
       rw [hP] at hP₀; cases hP₀
       have hsym := (hA.atomR hS.lower).sym g ln hln
-      obtain ⟨bg, hres, hvpe⟩ : ∃ bg, (srcL ps).resolve a.unit g = some bg ∧ C.Val.ptr (.blk bg 0) = vp := by
+      obtain ⟨bg, hres, hvpe⟩ : ∃ bg, (srcL ps).resolve a.unit g = some bg ∧ C.Val.ptr (.blk bg 0 .whole) = vp := by
         simp only [Cfg.calleeVal, hsym, Option.map_eq_some_iff] at hcv
         exact hcv
       have hfb : FunBlocks (srcL ps) m₁ := hinv₁.funs m₁ rfl
-      have hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+      have hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
           blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
           Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true) := by
         intro p b blk u sym d body hvp hn hb hk hdef
@@ -406,7 +409,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
           · exact .inl (.inl ⟨hdp, hfp⟩)
         · obtain ⟨rfl, -⟩ := hA' b₀ hb₀
           exact .inl (.inr ⟨b₀, hb₀, hc⟩)
-      have hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+      have hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 .whole → m₁.blocks b = some blk →
           blk.kind = .function none sym → fty.prototyped = true := by
         intro p b blk sym hvp hn hb hk
         rw [← hvpe] at hvp; cases hvp
@@ -438,7 +441,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   | instrUB hc _ _ => simp [Cfg.isCall] at hc
   | vol hv => cases hv
   | volUB hv => cases hv
-  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hvt hft hal hcd hcx hA.unit (argList_snap a m₁ hal) hinfo) hno
+  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hvt hvb hft hal hcd hcx hA.unit (argList_snap a m₁ hal) hinfo) hno
   | call hcall => ?_
   cases hcall with
   | internal hcv' hev' hcb hfi hsg _ hb hva =>
@@ -543,10 +546,10 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
         (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
         hlen (hx.ext m₁.extDefs) hrs) hrmw
       have hab : sig.abiRet = sig.ret.map (abiOf (Frontend.Slice.callType fty cargs).ret.ty) :=
-        sigOf?_abiRet (s := { sig with vaTys := [] }) hsig
+        sigOf?_abiRet (s := { sig with vaTys := [], va := false }) hsig
       exact .inr ⟨i, (_, log ++ [.extCall _ _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait
         (.cons (by rw [hab, Frontend.Slice.callType_ret fty cargs]
-                   exact .pending hsusp' (Frontend.Slice.callType_ret fty cargs ▸ retTyR_of_sig (sig := { sig with vaTys := [] }) hft hsig)) hstk)
+                   exact .pending hsusp' (Frontend.Slice.callType_ret fty cargs ▸ retTyR_of_sig (sig := { sig with vaTys := [], va := false }) hft hsig)) hstk)
         (fun _ => ⟨by rw [Sig.abiRet_ty]; exact hdst, hdc⟩)
         (((memEq_withExt _ _).bindExt _ _ _ _).pushView)⟩
   | @placeRefused _ _ _ _ _ _ _ symL _ _ _ _ hcv' hev' hcb _ hsa hta hlen hx hnoL =>

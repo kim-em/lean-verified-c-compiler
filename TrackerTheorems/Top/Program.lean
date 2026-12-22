@@ -29,7 +29,11 @@ and `machine_run : MachineSpecOf units {} (Outcome {} output)`
   name only those blocks is one the proofs start from
   (`Facts.memOK_start`), and the environment's operations before the
   call in, which read nothing, leave a memory with `main`'s precondition
-  (`Facts.start`);
+  (`Facts.start`); for a program that may expose a block
+  (`Common.Exposes`), `Facts.start` also has the startup's `Headroom`
+  and an entry that allocates nothing (`Libc.NoAllocs`, the caller
+  `Libc.noEntryAlloc` admits no other), and the machine proof gets the
+  headroom by counting (`imageStart_headroom`, `Top/Headroom.lean`);
 * `main`'s proof, in the derivations' environment `Common.env A`: from
   its entry, with that precondition, every execution reaches its
   `return 0` having made the calls of `putchar` for `output`
@@ -114,9 +118,13 @@ structure Facts (units : List Ast.Program) (output : String) where
   Pre : List Compile.Opts → (Nat → Prop) → Mem → Prop
   /-- **The memory at `main`'s entry**: the environment's operations on
   a startup memory, which read nothing, leave one with `main`'s
-  precondition. -/
+  precondition. For a program that may expose a block (`Exposes`), the
+  startup leaves room for its exposures (`Headroom`) and the operations
+  allocate nothing (`Libc.NoAllocs`; section 3.5). -/
   start : ∀ os, UnitOpts os units → ∀ A {m : Mem} {cs : List PlaceCon} {ops : List EnvOp} {m₁ : Mem},
-    InitMem (linkOf units os) m → MemOK { m with constraints := cs } →
+    InitMem (linkOf units os) m →
+      (Exposes (linkOf units os) = true → Headroom { m with constraints := cs } ∧ Libc.NoAllocs ops) →
+      MemOK { m with constraints := cs } →
       Mem.EnvOps A { m with constraints := cs } ops m₁ → Libc.NoReads ops → Pre os A m₁
   /-- **`main`'s proof**, in the derivations' environment `env A`: from
   its entry, with its precondition, every execution reaches its
@@ -306,9 +314,10 @@ abbrev envW (units : List Ast.Program) (os : List Compile.Opts) (syms : String �
 
 omit F ho in
 /-- The default world's top-level caller is `hostedTopAt` at `main`'s
-address (it lists no `fputs`). -/
-@[simp] theorem envW_topLevel : (envW units os syms A).topLevel = Libc.hostedTopAt (syms "main") := by
-  simp [envW, envOf]
+address (it lists no `fputs`), with no allocation in the call in for a
+program that may expose a block (`hostedW`). -/
+@[simp] theorem envW_topLevel : (envW units os syms A).topLevel = hostedW (linkOf units os) (syms "main") := by
+  rw [envW, envOf_eq]
 
 omit F ho in
 /-- A trace whose erased form (`Event.eraseLog`, the witness erasure;
@@ -333,16 +342,17 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
       CallInTarget (linkOf units os) m₁ (syms "main") u d body → u = F.mainUnit ∧ d = F.mainDecl ∧ body = F.mainBody)
     (hs : Step (linkOf units os) (envW units os syms A) log (.wait [] m₀) l s) :
     (∃ ev, l = some ev ∧ s = .envWrong) ∨
-      (log = [] ∧ ∃ f ops lo top m₁, l = some (.callIn f [] ops lo top) ∧ Libc.NoReads ops ∧ m₀.EnvOps A ops m₁ ∧
+      (log = [] ∧ ∃ f ops lo top m₁, l = some (.callIn f [] ops lo top) ∧ Libc.NoReads ops ∧
+        (Exposes (linkOf units os) = true → Libc.NoAllocs ops) ∧ m₀.EnvOps A ops m₁ ∧
         s = .stmt F.mainBody.body (.endBlock [] .stop) (Act.start F.mainUnit F.mainDecl F.mainBody) [] m₁) ∨
       ∃ st ops, l = some (.exit st ops) ∧ (∃ pre sn, log = pre ++ [.retOut (some (.mk 32 st)) sn]) ∧ s = .halted := by
   have harea : (envW units os syms A).area [] = A :=
     funext fun _ => propext ⟨fun h => h.elim id fun ⟨_, hc, _⟩ => by simp [activeCalls] at hc, .inl⟩
   cases hs with
   | callIn hok ht _ hops hof _ hbind =>
-    simp only [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
-      List.map_eq_nil_iff] at hok
-    obtain ⟨rfl, hl, rfl, hnr⟩ := hok
+    simp only [ContractOK, envW_topLevel, hostedW_callIn, Libc.hostedTopAt, Libc.hostedTop, Event.erase,
+      Event.eraseLog, List.map_eq_nil_iff] at hok
+    obtain ⟨⟨rfl, hl, rfl, hnr⟩, hna⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
     rw [harea] at hops
     obtain ⟨rfl, rfl, rfl⟩ := htg _ _ _ _ _ rfl hops hnr ht
@@ -350,19 +360,19 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
     obtain ⟨-, rfl, rfl⟩ := ofAbiList_nil hof'
     rw [params F ho] at hbind
     obtain ⟨-, rfl, rfl, rfl⟩ := bindParams_nil hbind
-    exact .inr (.inl ⟨rfl, _, _, _, _, _, rfl, hnr, hops, rfl⟩)
+    exact .inr (.inl ⟨rfl, _, _, _, _, _, rfl, hnr, hna, hops, rfl⟩)
   | callInVol hok ht _ hops hof hvol =>
-    simp only [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
-      List.map_eq_nil_iff] at hok
-    obtain ⟨rfl, hl, rfl, hnr⟩ := hok
+    simp only [ContractOK, envW_topLevel, hostedW_callIn, Libc.hostedTopAt, Libc.hostedTop, Event.erase,
+      Event.eraseLog, List.map_eq_nil_iff] at hok
+    obtain ⟨⟨rfl, hl, rfl, hnr⟩, hna⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
     rw [harea] at hops
     obtain ⟨rfl, rfl, rfl⟩ := htg _ _ _ _ _ rfl hops hnr ht
     rw [F.vol] at hvol; cases hvol
   | callInUB hok ht _ hops hof hno =>
-    simp only [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
-      List.map_eq_nil_iff] at hok
-    obtain ⟨rfl, hl, rfl, hnr⟩ := hok
+    simp only [ContractOK, envW_topLevel, hostedW_callIn, Libc.hostedTopAt, Libc.hostedTop, Event.erase,
+      Event.eraseLog, List.map_eq_nil_iff] at hok
+    obtain ⟨⟨rfl, hl, rfl, hnr⟩, hna⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
     rw [harea] at hops
     obtain ⟨rfl, rfl, rfl⟩ := htg _ _ _ _ _ rfl hops hnr ht
@@ -371,17 +381,19 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
     rw [params F ho] at hno
     exact absurd ⟨_, _, _, .nil⟩ hno
   | exit hok =>
-    simp only [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog] at hok
+    simp only [ContractOK, envW_topLevel, hostedW_exit, Libc.hostedTopAt, Libc.hostedTop, Event.erase,
+      Event.eraseLog] at hok
     obtain ⟨pre, sn, hl⟩ := hok.1
     obtain ⟨pre', hl'⟩ := eraseLog_eq_snoc_retOut hl
     exact .inr (.inr ⟨_, _, rfl, VerifiedCC.Proof.CStep.histViewOf_snoc_retOut hl', rfl⟩)
-  | abort hok => simp [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase] at hok
+  | abort hok => simp [ContractOK, envW_topLevel, hostedW_abort, Libc.hostedTopAt, Libc.hostedTop, Event.erase] at hok
   | envBad => exact .inl ⟨_, rfl, rfl⟩
   | asmBad => exact .inl ⟨_, rfl, rfl⟩
   | @envPlaceUB _ _ ev ops hro hok _ hpf =>
+    simp only [ContractOK, envW_topLevel] at hok
+    replace hok := hostedW_imp hok
     cases ev <;> simp only [envRespOps, reduceCtorEq, Option.some.injEq] at hro <;> subst hro <;>
-      simp only [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
-        List.map_eq_nil_iff] at hok
+      simp only [Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
     · exact absurd hpf (not_envPlaceFail hok.2.2.2)
     · exact absurd hpf (not_envPlaceFail hok.2)
 
@@ -501,12 +513,14 @@ ends with the `.exit 0` response (module documentation), unless the
 environment stops it first as `Outcome` allows. The startup memory's
 recorded comparisons are `cs`, which name only the startup blocks of the
 symbols and string literals (`hcs`) and leave a placement (`hpl`);
-`main`'s block is at `syms "main"` (`hb`, `hblk`, `hadr`). -/
+`main`'s block is at `syms "main"` (`hb`, `hblk`, `hadr`); for a program
+that may expose a block, the memory has `Headroom` (`hhr`). -/
 theorem reach_init {m : Mem} (hm : InitMem (linkOf units os) m) {cs : List PlaceCon}
     (hcs : ∀ c ∈ cs, PtrBelow F.blocks c.p ∧ PtrBelow F.blocks c.q)
     (hpl : ∃ pl, Consistent { m with constraints := cs } pl)
     {b : Nat} {blk : Block} (hb : (linkOf units os).syms[b]? = some ⟨none, "main"⟩) (hblk : m.blocks b = some blk)
-    (hadr : blk.addr = some (syms "main")) :
+    (hadr : blk.addr = some (syms "main"))
+    (hhr : Exposes (linkOf units os) = true → Headroom { m with constraints := cs }) :
     Reach (openLTS (linkOf units os) (envW units os syms A)) (fun c => RunPrefix {} output c.2) (WaitS output)
       (Done output) (.wait [] { m with constraints := cs }, []) := by
   have hok := F.memOK_start os ho hm hcs hpl
@@ -518,10 +532,10 @@ theorem reach_init {m : Mem} (hm : InitMem (linkOf units os) m) {cs : List Place
   rcases c' with ⟨s', lg⟩
   simp only at hs hlog
   rcases step_top F ho (fun ops m₁ u d body _ hops hr ht => callIn_target F ho hm hok hops hr hb hblk hadr ht) hs with
-    ⟨ev, rfl, rfl⟩ | ⟨-, f, ops, lo, top, m₁, rfl, hr, hops, rfl⟩ | ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
+    ⟨ev, rfl, rfl⟩ | ⟨-, f, ops, lo, top, m₁, rfl, hr, hna, hops, rfl⟩ | ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
   · exact absurd (by simp [openLTS]) he
   · subst hlog
-    refine ((reach_main F ho (F.start os ho A hm hok hops hr) (hok.envOps hops hr)).weaken (fun _ h => h)
+    refine ((reach_main F ho (F.start os ho A hm (fun h => ⟨hhr h, hna h⟩) hok hops hr) (hok.envOps hops hr)).weaken (fun _ h => h)
       (fun c h => .inl h)).bind ?_
     rintro q ⟨evs, m₂, k, a, rfl, hw, ha, hd, hok₂⟩
     exact reach_ret F ho hw ha hd hok₂
@@ -536,10 +550,11 @@ theorem Seg.extCall_putchar {h : List Event} {outs : List (List Char)} {tr : Lis
     {f : String} {args : List AbiVal} {sp : Nat} (he : Event.extCall f args sp ∈ tr) : f = "putchar" := by
   induction hs with
   | nil => cases he
-  | @out h fn args' sp' v ops piece outs tr hfn _ _ _ ih =>
-    simp only [List.mem_cons] at he
-    rcases he with he | he | he
+  | @out h fn args' sp' steps v ops piece outs tr hfn _ _ _ ih =>
+    rw [List.mem_append, List.mem_cons, List.mem_cons] at he
+    rcases he with (he | he) | he | he
     · cases he; simp only [List.mem_singleton] at hfn; subst hfn; rfl
+    · obtain ⟨_, _, he⟩ := List.mem_map.1 he; cases he
     · cases he
     · exact ih he
 

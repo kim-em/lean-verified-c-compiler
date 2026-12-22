@@ -601,7 +601,7 @@ def selFunc (opt : List Rule) (f : Cfg.Func) : Mx.Func :=
     params := f.params.zipIdx.map fun p => (Mx.width p.1.2, paramReg p.2),
     entry := entryLabel f,
     blocks := (entryLabel f, entryBlock f) :: selBlocks opt f.blocks 0,
-    pos := selPosBlocks opt f.pos.index f.blocks 0, declPos := f.declPos }
+    pos := selPosBlocks opt f.pos.index f.blocks 0, declPos := f.declPos, va := f.va, callsVa := f.callsVa }
 
 end Select
 

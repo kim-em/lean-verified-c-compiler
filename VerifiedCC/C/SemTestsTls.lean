@@ -674,7 +674,7 @@ theorem allocTls_instance {L : Linked} {m₀ m m' : Mem} {s : Sym} {b₀ b : Nat
 /-! #### A startup memory of the valid program `LV` -/
 
 def bytesG : List AByte := List.replicate 4 (.int 0)
-def bytesQ : List AByte := (List.range 8).map fun i => .frag (.blk 1 0) i
+def bytesQ : List AByte := (List.range 8).map fun i => .frag (.blk 1 0 .whole) i
 
 /-- A block of `LV`'s startup memory: shared, exposed, revealed at `a`. -/
 def vBlk (size align a : Nat) (contents : Nat → AByte) (kind : BlockKind) (ty : DeclTy) : Block :=
@@ -822,9 +822,9 @@ block, so `static unsigned char s; unsigned char c;
 __builtin_memcpy(&s, &c, 1); return s + 1;` is defined. -/
 theorem memcpy_then_read_picks (X : Ctx) (ty : QualType) (x : BitVec 8) :
     Red X (.op (.builtin .memcpy ⟨[]⟩ "__builtin_memcpy" false) ty
-        [.val (.ptr (.blk 1 0)) [], .val (.ptr (.blk 4 0)) [], .val (.int 1) []]) mC
-      (.val (.ptr (.blk 1 0)) []) mC' ∧
-    mC'.LoadV (.int 1 false) 1 (.blk 1 0) 1 0 (mC'.update 1 (Mem.setBytes (Mem.setBytes gBlk 0 [.undef]) 0 [.int x]))
+        [.val (.ptr (.blk 1 0 .whole)) [], .val (.ptr (.blk 4 0 .whole)) [], .val (.int 1) []]) mC
+      (.val (.ptr (.blk 1 0 .whole)) []) mC' ∧
+    mC'.LoadV (.int 1 false) 1 (.blk 1 0 .whole) 1 0 (mC'.update 1 (Mem.setBytes (Mem.setBytes gBlk 0 [.undef]) 0 [.int x]))
       (.int (intOfBytes false [x])) := by
   have hg : mV.blocks 1 = some gBlk := rfl
   have hrl : gBlk.regLike = false := LV_initMem.notRegLike 1 _ hg
@@ -833,7 +833,7 @@ theorem memcpy_then_read_picks (X : Ctx) (ty : QualType) (x : BitVec 8) :
       (.other (fun _ _ h => by simp [Mem.setBytes] at h) .nil) rfl)) rfl hrl
     (by simp [Mem.setBytes]))⟩
   have h := Red.memcpy (X := X) (args := ⟨[]⟩) (nm := "__builtin_memcpy") (fe := false) (ty := ty)
-    (d := .blk 1 0) (s := .blk 4 0) (n := 1) (fd := []) (fs := []) (fn := []) (m := mC) (bd := 1) (od := 0)
+    (d := .blk 1 0 .whole) (s := .blk 4 0 .whole) (n := 1) (fd := []) (fs := []) (fn := []) (m := mC) (bd := 1) (od := 0)
     (bs := 4) (os := 0) (blkd := gBlk) (blks := cLocal)
     (by
       intro i j f g' _ hf _ hc
@@ -928,7 +928,7 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     exact hno ⟨_, _, .addrOf⟩
   · cases hub with
     | ptrToIntRange => cases h
-    | picked _ hr => cases h <;> simp [RedReadsChar, readTarget] at hr
+    | picked _ hr => cases h <;> simp [RedReadsPick, readTarget] at hr
     | fcompoundBack => cases h
     | nullptrAccess hn _ _ => cases h <;> cases hn
     | bfFcompoundBack => cases h
@@ -1020,7 +1020,7 @@ theorem exported_tls_shared (m : Mem) (hm : InitMem LT m) :
 
 /-- An object of the environment holding a whole pointer to block `b`. -/
 def envPtrBlk (b : Nat) : Block :=
-  { size := 8, align := 8, contents := fun i => .frag (.blk b 0) i, alive := true, addr := none,
+  { size := 8, align := 8, contents := fun i => .frag (.blk b 0 .whole) i, alive := true, addr := none,
     exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, ty := .unknown }
 
 /-- **No startup pointer to an instance** (`EnvBytes`; C11 6.6p9,
@@ -1031,10 +1031,10 @@ theorem env_startup_no_tls_ptr (m : Mem) (blk : Block) (hg : m.blocks 1 = some b
     (hgo : blk.isObject = true) :
     ¬ EnvBytes LT m (envPtrBlk 0) ∧ EnvBytes LT m (envPtrBlk 1) := by
   have hs : LT.syms = [⟨none, "x"⟩, ⟨none, "g"⟩, ⟨none, "main"⟩] := by decide
-  refine ⟨fun he => ?_, fun i hi => .inr ⟨0, 1, 0, blk, Nat.zero_le _, by simp [envPtrBlk] at hi; omega,
+  refine ⟨fun he => ?_, fun i hi => .inr ⟨0, 1, 0, .whole, blk, Nat.zero_le _, by simp [envPtrBlk] at hi; omega,
     by decide, by simp [Mem.getBytes, envPtrBlk], hg, .inl ⟨_, by rw [hs]; rfl, rfl⟩,
     by simp [hgo], fun s h d hd => ?_⟩⟩
-  · rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, tb, hj, -, -, hb, -, -, -, hn⟩
+  · rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, sb, tb, hj, -, -, hb, -, -, -, hn⟩
     · cases hv
     · have hj0 : j = 0 := by omega
       subst hj0
@@ -1059,14 +1059,14 @@ def xVar : Ast.Expr := ex (.var (.global "x"))
 the block that `Linked.resolveIn` gives for the main thread's instances.
 `&x` is that pointer (`Red.addrOf`). -/
 theorem tls_var_main_instance (a : Act) (ha : a.unit = 0) (m : Mem) :
-    Red ⟨LT, a⟩ (.src xVar) m (.loc (.blk 0 0) []) m ∧ LT.resolveIn LT.mainTls 0 "x" = some 0 :=
+    Red ⟨LT, a⟩ (.src xVar) m (.loc (.blk 0 0 .whole) []) m ∧ LT.resolveIn LT.mainTls 0 "x" = some 0 :=
   ⟨.globalVar (show LT.resolve a.unit "x" = some 0 by rw [ha]; decide), by decide⟩
 
 /-- **And nothing else**: every step of `x` designates the main thread's
 instance. -/
 theorem tls_var_only_main_instance (a : Act) (ha : a.unit = 0) (m m' : Mem) (r : RExpr)
     (h : Red ⟨LT, a⟩ (.src xVar) m r m') :
-    ∃ b, LT.resolveIn LT.mainTls 0 "x" = some b ∧ r = .loc (.blk b 0) [] ∧ m' = m := by
+    ∃ b, LT.resolveIn LT.mainTls 0 "x" = some b ∧ r = .loc (.blk b 0 .whole) [] ∧ m' = m := by
   cases h with
   | globalVar hr =>
     rw [ha] at hr
@@ -1116,7 +1116,7 @@ they designate the main thread's instance (`Mem.Decode.ptrInts`,
 `IntToPtr.one`). -/
 theorem env_startup_tls_addr_int :
     EnvBytes LT mX envIntBlk ∧
-      Mem.Decode mX .ptr (Mem.getBytes envIntBlk 0 8) mX.bumpAmb (.ptr (.blk 0 0)) := by
+      Mem.Decode mX .ptr (Mem.getBytes envIntBlk 0 8) mX.bumpAmb (.ptr (.blk 0 0 .whole)) := by
   have hbs : Mem.getBytes envIntBlk 0 8 = ([16, 0, 0, 0, 0, 0, 0, 0] : List (BitVec 8)).map .int := rfl
   refine ⟨fun i _ => .inl ⟨if i = 0 then 16 else 0, by simp only [envIntBlk]; split <;> rfl⟩, ?_⟩
   rw [hbs]
@@ -1131,11 +1131,11 @@ theorem env_startup_tls_addr_int :
 /-- **A read of `x` sees the main thread's instance**: the lvalue
 conversion of `x`, designating block 0, reads 3. -/
 theorem tls_read_main_instance (a : Act) :
-    Red ⟨LT, a⟩ (.op (.conv .lvalue xVar false false []) intTy [.loc (.blk 0 0) []]) mX
+    Red ⟨LT, a⟩ (.op (.conv .lvalue xVar false false []) intTy [.loc (.blk 0 0 .whole) []]) mX
       (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mX := by
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-    (.other (by simp) (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_)) (by simp [WriteClash])
-  · simp only [Mem.locOf, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_) (by simp)) (by simp [WriteClash])
+  · simp only [Mem.locOf, Ptr.loc, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl, bytes_x]; exact .int (exposeInts _ [3, 0, 0, 0]) rfl
 
 /-- The activation of `f`, in `LV`'s unit 1, which declares `x`. -/
@@ -1153,8 +1153,8 @@ theorem f_reads_x :
   refine .step (.kid (i := 0) rfl .here) (.globalVar (b := 0) (by decide)) ?_
   refine .step .here ?_ .refl
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-    (.other (by simp) (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_)) (by simp [WriteClash])
-  · simp only [Mem.locOf, (hc.1.1 0 _ rfl).2.2.2 16 rfl]
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_) (by simp)) (by simp [WriteClash])
+  · simp only [Mem.locOf, Ptr.loc, (hc.1.1 0 _ rfl).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl,
       show Mem.getBytes (vBlk 4 4 16 (fun i => bytes3.getD i .undef) (.object true) (LV.declTy 0 (gv "x" .external .definition true init3).type)) 0 4 =
         ([3, 0, 0, 0] : List (BitVec 8)).map .int from rfl]
@@ -1165,7 +1165,7 @@ theorem f_reads_x :
 /-- A memory all of whose blocks have addresses has its shared bytes'
 fragments resolved (`Mem.SharedResolved`: there are none to resolve). -/
 private theorem sharedResolved_of_allAlive {m : Mem} (h : ∀ b blk, m.blocks b = some blk → blk.addr.isSome = true) :
-    m.SharedResolved := fun _ _ b _ blk _ hb => h b blk hb
+    m.SharedResolved := fun _ _ b _ _ blk _ hb => h b blk hb
 
 /-- A memory whose shared blocks hold no fragment is resolved. -/
 private theorem sharedResolved_of_sharedNoFrag {m : Mem}
@@ -1271,7 +1271,7 @@ still gives `3`. -/
 theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option AbiVal) (sn : Snapshot)
     (m : Mem) (h : Step LT E log (.ret (.int 0) (.endBlock [1] .stop) a [] mXL) (some (.retOut r sn)) (.wait [] m)) :
     m.blocks 0 = some xBlk ∧ (∃ blk, m.blocks 1 = some blk ∧ blk.alive = false) ∧
-      Red ⟨LT, a'⟩ (.op (.conv .lvalue xVar false false []) intTy [.loc (.blk 0 0) []]) m
+      Red ⟨LT, a'⟩ (.op (.conv .lvalue xVar false false []) intTy [.loc (.blk 0 0 .whole) []]) m
         (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) m := by
   have hfree : mXL.freeAll [1] = mXL.free 1 locBlk := rfl
   have hm : m = (mXL.free 1 locBlk).recordRet := by
@@ -1308,8 +1308,8 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
   have h0 : (mXL.free 1 locBlk).recordRet.blocks 0 = some xBlk := rfl
   refine ⟨h0, ⟨_, rfl, rfl⟩, ?_⟩
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-    (.other (by simp) (.mk (.blk h0 rfl rfl (by decide) fun pl hc => ?_) h0 ?_)) (by simp [WriteClash])
-  · simp only [Mem.locOf, (hc.1.1 0 xBlk h0).2.2.2 16 rfl]
+    (.ofLoad (.mk (.blk h0 rfl rfl (by decide) fun pl hc => ?_) h0 ?_) (by simp)) (by simp [WriteClash])
+  · simp only [Mem.locOf, Ptr.loc, (hc.1.1 0 xBlk h0).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl, bytes_x]; exact .int (exposeInts _ [3, 0, 0, 0]) rfl
 
 /-! #### `atexit`: a handler reads what `main` left in a thread-local object -/
@@ -1458,7 +1458,7 @@ under its activation, the read of `x` gets `7`. Each step is shown on its own, a
 `atexit(h)` enters as the trace `logH`: a run composed from
 `closedInit` is a deliberate omission, left to the executable stepper. -/
 theorem atexit_reads_main_tls :
-    Red ⟨LH, aMain⟩ (.op (.assign xVar (ex (.intConst 7))) intTy [.loc (.blk 0 0) [], .val (.int 7) []]) mH3
+    Red ⟨LH, aMain⟩ (.op (.assign xVar (ex (.intConst 7))) intTy [.loc (.blk 0 0 .whole) [], .val (.int 7) []]) mH3
         (.val (.int 7) [⟨true, 0, 0, 4, false, false, false, .plain⟩]) mH7 ∧
       CStep LH exitE (.run (.ret (.int 0) .stop aMain [] mH7) logH) (some (.extCall "exit" [.mk 32 0] 0))
         (.run (.wait [exitFrame (.mk 32 0) aMain] mH7x) (logH ++ [.extCall "exit" [.mk 32 0] 0])) ∧
@@ -1466,7 +1466,7 @@ theorem atexit_reads_main_tls :
           (some (.callIn 64 [] [] 0 0))
           (.run (.stmt hBody.body (.endBlock [] .stop) a' (recordEv [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0)) mH7x)
             (logH ++ [.extCall "exit" [.mk 32 0] 0] ++ [.callIn 64 [] [] 0 0])) ∧
-        Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false []) intTy [.loc (.blk 0 0) []]) mH7x
+        Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false []) intTy [.loc (.blk 0 0 .whole) []]) mH7x
           (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mH7x) ∧
       ¬ ContractOK LH exitE [.extCall "exit" [.mk 32 0] 0] mH7x [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) ∧
       ¬ ContractOK LH exitE [.extCall "atexit" [.mk 64 64] 0, .extRet (some (.mk 32 1)) [], .extCall "exit" [.mk 32 0] 0]
@@ -1488,11 +1488,11 @@ theorem atexit_reads_main_tls :
       (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
       (fun _ _ _ h' => by cases h') (fun _ _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
       fun h => absurd (h rfl) regH_not_failed⟩
-  · simp only [Mem.locOf, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
+  · simp only [Mem.locOf, Ptr.loc, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
   · unfold WriteClash Touch.Same; decide
   · refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-      (.other (by simp) (.mk (.blk hb rfl rfl (by decide) fun pl hc => ?_) hb ?_)) (by simp [WriteClash])
-    · simp only [Mem.locOf, (hc.1.1 0 xBlk7 hb).2.2.2 16 rfl]
+      (.ofLoad (.mk (.blk hb rfl rfl (by decide) fun pl hc => ?_) hb ?_) (by simp)) (by simp [WriteClash])
+    · simp only [Mem.locOf, Ptr.loc, (hc.1.1 0 xBlk7 hb).2.2.2 16 rfl]
     · rw [show (Chunk.int 4 true).size = 4 from rfl,
         show Mem.getBytes xBlk7 0 4 = ([7, 0, 0, 0] : List (BitVec 8)).map .int from rfl]
       exact .int (exposeInts _ [7, 0, 0, 0]) rfl
@@ -1616,7 +1616,7 @@ theorem threadStart_LV :
     (mV.threadStart LV).2.1 = 1 ∧ (mV.threadStart LV).2.2 0 = some 4 ∧ (mV.threadStart LV).2.2 2 = some 5 ∧
       (mV.threadStart LV).2.2 1 = none ∧ mV2.next = 6 ∧ mV2.clock = 2 ∧
       (mV2.blocks 4).map (fun b => (b.born, b.alive, b.contents 0)) = some (1, true, .int 3) ∧
-      (mV2.blocks 5).map (fun b => (b.born, b.alive, b.contents 0)) = some (1, true, .frag (.blk 1 0) 0) := by
+      (mV2.blocks 5).map (fun b => (b.born, b.alive, b.contents 0)) = some (1, true, .frag (.blk 1 0 .whole) 0) := by
   decide
 
 theorem mV2_exitBlock (b : Nat) : ExitBlock LV 1 mV2 b ↔ b = 4 ∨ b = 5 := by
@@ -1948,9 +1948,9 @@ theorem threadStart_exit :
   · rw [hin 5 ((mV2_exitBlock 5).2 (.inr rfl)), hb₅]; rfl
 
 /-- The read of `x` through a pointer to block `b` (its lvalue
-conversion, the designator evaluated to `.blk b 0`). -/
+conversion, the designator evaluated to `.blk b 0 .whole`). -/
 def readAt (b : BlockId) : RExpr :=
-  .op (.conv .lvalue (ex (.var (.global "x"))) false false []) intTy [.loc (.blk b 0) []]
+  .op (.conv .lvalue (ex (.var (.global "x"))) false false []) intTy [.loc (.blk b 0 .whole) []]
 
 theorem mV2_block4 :
     (mV2.blocks 4).map (fun b => (Mem.getBytes b 0 4, b.align, b.size, b.alive, b.kind)) =
@@ -1967,7 +1967,7 @@ theorem other_thread_read :
   simp only [Prod.mk.injEq] at he
   obtain ⟨hbytes, hal, hsz, hal', hk⟩ := he
   refine .load (c := .int 4 true) (al := 4) (b := 4) (off := 0) rfl rfl
-    (.other (by simp) (.mk (.blk hb hal' (by simp [Block.isObject, hk]) (by rw [hsz]; decide) fun pl hc => ?_) hb ?_)) (by simp [WriteClash])
+    (.ofLoad (.mk (.blk hb hal' (by simp [Block.isObject, hk]) (by rw [hsz]; decide) fun pl hc => ?_) hb ?_) (by simp)) (by simp [WriteClash])
   · have := (hc.1.1 4 blk hb).1
     rw [hal] at this
     simpa [Mem.locOf] using this
@@ -2011,7 +2011,7 @@ foreign object's startup bytes may point to it (`EnvBytes`, whose
 theorem env_startup_no_env_tls_ptr (m : Mem) : ¬ EnvBytes LE m (envPtrBlk 0) := by
   have hs : LE.syms = [⟨none, "e"⟩, ⟨none, "f"⟩] := by decide
   intro he
-  rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, tb, hj, -, -, hb, -, -, -, hn⟩
+  rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, sb, tb, hj, -, -, hb, -, -, -, hn⟩
   · cases hv
   · have hj0 : j = 0 := by omega
     subst hj0

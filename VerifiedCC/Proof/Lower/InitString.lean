@@ -80,9 +80,9 @@ theorem strInitBytes_split (w : Nat) (units : Array Nat) {count n : Nat} (h : co
   rw [List.range_add, List.map_append, List.flatMap_append, show count + d - count = d by omega]
   congr 1
   · have : ∀ l : List Nat, (∀ j ∈ l, j < count) →
-        List.flatMap (fun u : Nat => (C.bytesOfInt w (u : Int)).map VerifiedCC.Spike.AByte.int)
+        List.flatMap (fun u : Nat => (C.bytesOfInt w (u : Int)).map VerifiedCC.C.AByte.int)
           (l.map fun j => if j < count then units.getD j 0 else 0) =
-        (l.flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)).map VerifiedCC.Spike.AByte.int := by
+        (l.flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)).map VerifiedCC.C.AByte.int := by
       intro l hl
       induction l with
       | nil => rfl
@@ -168,11 +168,11 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
     have hcont := ih (L := L) (B := B) hb₁ (by simpa using hal) (by simpa using hob) (by simpa using hsz)
       (by simp; omega) hvb hrest'
     -- the store, from temporaries in which the address has its value
-    have hstore : ∀ ρ₂, a.eval G ρ₂ = some (.ptr (.blk b off)) →
+    have hstore : ∀ ρ₂, a.eval G ρ₂ = some (.ptr (.blk b off .whole)) →
         ZGood G tgt mC F (.instr (.init a (constOf w false (C.natOfBytes (bs.take (pieceLen bs.length)) : Nat)) 1) ::
           (cs ++ L), B) ρ₂ mL := by
       intro ρ₂ hbase
-      have hI : mL.Initialise (Cfg.chunkOf (.int w false)) 1 (.blk b off)
+      have hI : mL.Initialise (Cfg.chunkOf (.int w false)) 1 (.blk b off .whole)
           (.int (constVal false (BitVec.ofInt w.n ((C.natOfBytes (bs.take (pieceLen bs.length)) : Nat) : Int)))) b off
           (mL.update b (C.Mem.setBytes blk off ((bs.take (pieceLen bs.length)).map .int))) := by
         rw [hch]
@@ -191,9 +191,9 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
     | zero => exact hstore ρ (by simp [Expr.eval, hs])
     | @pos _ _ hoff =>
       have hsm : off < 2 ^ 63 := by have : C.Mem.addrBound = 2 ^ 47 := rfl; omega
-      have hslot : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0)) := by simp [Expr.eval, hs]
-      have hpa : mL.PtrAdd (mL.norm (.blk b 0)) ((off : Int) * 1) (.blk b off) := by
-        have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := 0) (k := (off : Int) * 1) hbL hal hob (by omega) (by omega) (by omega)
+      have hslot : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0 .whole)) := by simp [Expr.eval, hs]
+      have hpa : mL.PtrAdd (mL.norm (.blk b 0 .whole)) ((off : Int) * 1) (.blk b off .whole) := by
+        have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := 0) (s := .whole) (k := (off : Int) * 1) hbL hal hob (by omega) (by omega) (by omega)
         rwa [show ((0 : Nat) + (off : Int) * 1).toNat = off by omega] at this
       refine zgood_instr rfl ⟨_, _, .ptrAdd hslot (eval_constOf_off hsm) (fun _ h => by cases h) hpa⟩ fun ρ' mL' hst => ?_
       cases hst with

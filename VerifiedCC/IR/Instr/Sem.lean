@@ -74,8 +74,8 @@ def fnChunk : Chunk → Chunk
   | c => c
 
 /-- The read of a `load` (`Instr.load`) at chunk `c`, the chunk of its IR
-type: a character read (`Mem.LoadV`, which may pick an indeterminate
-(currently `.undef`) byte, `Mem.LoadChar`) for `char`, `Mem.Load` for
+type: a read that may pick (`Mem.LoadV`, which may pick an indeterminate
+(currently `.undef`) byte, `Mem.LoadChar`, `Mem.LoadV.wide`) for `char`, `Mem.Load` for
 `plain`, and for `fnPtr` a `Mem.Load` at `fnChunk c`: at the IR type
 `ptr` (`Chunk.ptr`) that is C's chunk of a pointer to a function type
 (`Chunk.fnPtr`, as `C.chunkOf` gives it), so its bytes are read as C
@@ -454,7 +454,7 @@ def instrSem : Cfg.InstrSem where
 pointer to the start of a live function block (C11 6.5.2.2p1,
 6.3.2.3p8), as the C semantics' `CallStep` requires. -/
 def CalleeBlock (m : Mem) (v : Val) (b : BlockId) (kind : BlockKind) : Prop :=
-  ∃ p blk, v = .ptr p ∧ m.norm p = .blk b 0 ∧ m.blocks b = some blk ∧ blk.alive ∧ blk.kind = kind
+  ∃ p blk, v = .ptr p ∧ m.norm p = .blk b 0 .whole ∧ m.blocks b = some blk ∧ blk.alive ∧ blk.kind = kind
 
 /-- The current instances of a function's slots. -/
 abbrev Slots := SlotId → Option BlockId
@@ -486,7 +486,7 @@ inductive BindParams (decls : List SlotDecl) (dt : LeanCFrontend.Ast.QualType �
   | nil {σ m} : BindParams decls dt σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : slotDecl decls s = some d →
       (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1 pl) →
-      (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0) v
+      (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0 .whole) v
         (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0 m₂ →
       BindParams decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2) m₂ ps vs σ' m' bs →
       BindParams decls dt σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 :: bs)

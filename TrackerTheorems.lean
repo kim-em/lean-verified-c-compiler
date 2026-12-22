@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Common
 import TrackerTheorems.Statements
+import TrackerTheorems.Exposes
 import TrackerTheorems.Embed
 import TrackerTheorems.Run
 import TrackerTheorems.Env
@@ -11,6 +12,8 @@ import TrackerTheorems.Writes
 import TrackerTheorems.Math.Decimal
 import TrackerTheorems.Decimal
 import TrackerTheorems.Says
+import TrackerTheorems.OutSeg
+import TrackerTheorems.StdioClause
 import TrackerTheorems.Stdio
 import TrackerTheorems.Place
 import TrackerTheorems.Logic.Bits
@@ -57,6 +60,12 @@ import TrackerTheorems.Logic.Observed
 import TrackerTheorems.Logic.Open
 import TrackerTheorems.Logic.Params
 import TrackerTheorems.Logic.Putchar
+import TrackerTheorems.Logic.OutWait
+import TrackerTheorems.Logic.Fmt
+import TrackerTheorems.Logic.OutCall
+import TrackerTheorems.Logic.CallV
+import TrackerTheorems.Logic.StdioResp
+import TrackerTheorems.Logic.StdioCall
 import TrackerTheorems.Logic.PushedE
 import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Shape
@@ -72,6 +81,7 @@ import TrackerTheorems.Top.Startup
 import TrackerTheorems.Top.Transfer
 import TrackerTheorems.Top.Program
 import TrackerTheorems.Top.StartMem
+import TrackerTheorems.Top.Headroom
 import TrackerTheorems.Top.StartMemTest
 import TrackerTheorems.Top.MainFitsTest
 import TrackerTheorems.Top.StartupClassTest

@@ -210,7 +210,7 @@ theorem fill_loop (hP : L.prog u = program) (hC : L.comps u = program.composites
     have hasgK := asgL_int (X := ⟨L, mA u b⟩) hlk (volFree_elemM hC memberOf_key recKey_vol lk) rfl (access_mU hT)
       hslk hRk
     refine exec_assignLStmt hasgK (exec_nullSeq ?_)
-    generalize hBk : (bytesOfInt 4 (kw : Int)).map VerifiedCC.Spike.AByte.int = Bk at hasgK
+    generalize hBk : (bytesOfInt 4 (kw : Int)).map VerifiedCC.C.AByte.int = Bk at hasgK
     have hBkl : Bk.length = 4 := by rw [← hBk]; exact bytesInt_length 4 _
     have hW₁ := hW.setMem hlt (Nat.le_refl _) (by bomega) (8 * j) Bk
     have hi₁ : cellVal (VerifiedCC.Logic.setMem M b (8 * j) Bk) (b + 2) 4 true 4 = some (j : Int) := by
@@ -225,7 +225,7 @@ theorem fill_loop (hP : L.prog u = program) (hC : L.comps u = program.composites
     have hasgV := asgL_int (X := ⟨L, mA u b⟩) hlv (volFree_elemM hC memberOf_val recVal_vol lv) rfl (access_mU hT)
       hslv hRv
     refine exec_assignLStmt hasgV (exec_nullSeqEnd (exec_nullEnd ?_))
-    generalize hBv : (bytesOfInt 4 (vw : Int)).map VerifiedCC.Spike.AByte.int = Bv at hasgV
+    generalize hBv : (bytesOfInt 4 (vw : Int)).map VerifiedCC.C.AByte.int = Bv at hasgV
     have hBvl : Bv.length = 4 := by rw [← hBv]; exact bytesInt_length 4 _
     generalize hM₂ : VerifiedCC.Logic.setMem (VerifiedCC.Logic.setMem M b (8 * j) Bk) b (8 * j + 4) Bv = M₂
     have hfa : M₂.freeAll [] = M₂ := rfl

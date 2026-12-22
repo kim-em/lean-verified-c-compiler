@@ -101,25 +101,25 @@ theorem likeU_savedAt {m : Mem} (hm : LikeU m) : m.SharedAt 0x1010 1 savedShared
   ⟨likeU_saved hm, rfl, rfl, rfl, rfl, by decide, by decide⟩
 
 /-- The only shared fragment of such a memory is `saved`'s, of `&local`. -/
-theorem likeU_sharedFrag {m : Mem} (hm : LikeU m) {p : Ptr} (h : m.SharedFrag p) : p = .blk 2 0 := by
+theorem likeU_sharedFrag {m : Mem} (hm : LikeU m) {p : Ptr} (h : m.SharedFrag p) : p = .blk 2 0 .whole := by
   obtain ⟨a, b, blk, base, i, hs, hc⟩ := h
   obtain ⟨rfl, rfl, rfl, rfl⟩ := likeU_sharedAt hm hs
   simp [savedShared, objN] at hc
   exact hc.1.symm
 
-theorem likeU_sharedFrag_mk {m : Mem} (hm : LikeU m) : m.SharedFrag (.blk 2 0) :=
+theorem likeU_sharedFrag_mk {m : Mem} (hm : LikeU m) : m.SharedFrag (.blk 2 0 .whole) :=
   ⟨0x1010, 1, savedShared, 0x1010, 0, likeU_savedAt hm, rfl⟩
 
 /-- Such a memory with `local` unplaced is not resolved. -/
 theorem likeU_not_resolved {m : Mem} (hm : LikeU m) {blk : Block} (hb : m.blocks 2 = some blk)
     (hna : blk.addr = none) : ¬ m.SharedResolved := fun h => by
-  have := h _ (likeU_sharedFrag_mk hm) 2 0 blk rfl hb
+  have := h _ (likeU_sharedFrag_mk hm) 2 0 .whole blk rfl hb
   rw [hna] at this; cases this
 
 /-- Such a memory with `local` placed is resolved. -/
 theorem likeU_resolved {m : Mem} (hm : LikeU m) (h : ∀ blk, m.blocks 2 = some blk → blk.addr.isSome = true) :
     m.SharedResolved := by
-  intro p hp b off blk hn hb
+  intro p hp b off _ blk hn hb
   obtain rfl := likeU_sharedFrag hm hp
   cases hn
   exact h blk hb
@@ -162,7 +162,7 @@ theorem bndPlaced_resolved (a : Nat) : (bndPlaced a).SharedResolved :=
   likeU_resolved (likeU_bndPlaced a) fun blk hb => by rw [bndPlaced_blocks2] at hb; cases hb; rfl
 
 theorem bndPlaced_intByte (a : Nat) :
-    (bndPlaced a).intByte (.frag (.blk 2 0) 0) = some ((bytesOfInt 8 a).getD 0 0) := by
+    (bndPlaced a).intByte (.frag (.blk 2 0 .whole) 0) = some ((bytesOfInt 8 a).getD 0 0) := by
   simp [Mem.intByte, Mem.norm, Mem.fragAddr, bndPlaced_blocks2]
 
 /-! ### The handover reveals the dead pointee (`c17-143`) -/
@@ -211,11 +211,11 @@ theorem likeU_reveal_every {m m₄ : Mem} (hm : LikeU m) {blk : Block} (hb : m.b
   | done hr => exact absurd hr (likeU_not_resolved hm hb hna)
   | step hf hd hr =>
     obtain rfl := likeU_sharedFrag hm hf
-    change Mem.RevealDead m (.blk 2 0) _ at hd
+    change Mem.RevealDead m (.blk 2 0 .whole) _ at hd
     cases hd with
     | known hb' _ ha => rw [hb] at hb'; cases hb'; rw [hna] at ha; cases ha
     | none hb' => rw [hb] at hb'; cases hb'
-    | other hne => exact absurd rfl (hne _ _)
+    | other hne => exact absurd rfl (hne _ _ _)
     | fresh hb' _ _ hv =>
       rw [hb] at hb'; cases hb'
       refine ⟨_, hv, ?_⟩
@@ -253,7 +253,7 @@ theorem bndPlaced_snap34 : (bndPlaced 0x1234).SnapOK snap34 := by
   obtain ⟨rfl, rfl, rfl, rfl⟩ := likeU_sharedAt (likeU_bndPlaced _) hs
   refine ⟨0x34, rfl, fun w hw => ?_⟩
   have : (bndPlaced 0x1234).intByte (savedShared.contents (0x1010 - 0x1010)) = some 0x34 := by
-    rw [show savedShared.contents (0x1010 - 0x1010) = .frag (.blk 2 0) 0 from rfl, bndPlaced_intByte]
+    rw [show savedShared.contents (0x1010 - 0x1010) = .frag (.blk 2 0 .whole) 0 from rfl, bndPlaced_intByte]
     decide
   rw [this] at hw; cases hw; rfl
 
@@ -427,7 +427,7 @@ theorem bndLive_alive {d : Block} {b : BlockId} {blk : Block} (hb : (bndLive d).
   · rw [bndLive_blocks d h2] at hb; exact .inl (bndDeadU_alive hb hal)
 
 /-- Its one shared fragment is still `saved`'s, of `&local`. -/
-theorem bndLive_sharedFrag {d : Block} (hd : LiveD d) {p : Ptr} (h : (bndLive d).SharedFrag p) : p = .blk 2 0 := by
+theorem bndLive_sharedFrag {d : Block} (hd : LiveD d) {p : Ptr} (h : (bndLive d).SharedFrag p) : p = .blk 2 0 .whole := by
   obtain ⟨a, b, blk, base, i, ⟨hb, hal, -, hsh, hadr, h1, h2⟩, hc⟩ := h
   rcases bndLive_alive hb hal with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · simp only [savedShared, Option.some.injEq] at hadr; subst hadr
@@ -437,7 +437,7 @@ theorem bndLive_sharedFrag {d : Block} (hd : LiveD d) {p : Ptr} (h : (bndLive d)
     exact hc.1.symm
   · rw [hd.shared] at hsh; cases hsh
 
-theorem bndLive_sharedFrag_mk (d : Block) : (bndLive d).SharedFrag (.blk 2 0) :=
+theorem bndLive_sharedFrag_mk (d : Block) : (bndLive d).SharedFrag (.blk 2 0 .whole) :=
   ⟨0x1010, 1, savedShared, 0x1010, 0, ⟨bndLive_blocks d (by decide), rfl, rfl, rfl, rfl, by decide, by decide⟩, rfl⟩
 
 /-- Everything the environment can reach in `bndLive d` at a return of
@@ -477,24 +477,24 @@ theorem bndLive_reveal_every {d : Block} (hd : LiveD d) (hna : d.addr = none) {m
     ∃ a, (bndLive d).ValidAddr 2 d a ∧ m₄ = (bndLive d).update 2 { d with addr := some a } := by
   cases h with
   | done hr =>
-    have := hr _ (bndLive_sharedFrag_mk d) 2 0 d rfl (bndLive_blocks2 d)
+    have := hr _ (bndLive_sharedFrag_mk d) 2 0 .whole d rfl (bndLive_blocks2 d)
     rw [hna] at this; cases this
   | step hf hdd _ =>
     obtain rfl := bndLive_sharedFrag hd hf
-    change Mem.RevealDead (bndLive d) (.blk 2 0) _ at hdd
+    change Mem.RevealDead (bndLive d) (.blk 2 0 .whole) _ at hdd
     cases hdd with
     | known hb hal => rw [bndLive_blocks2] at hb; cases hb; rw [hd.alive] at hal; cases hal
     | fresh hb hal => rw [bndLive_blocks2] at hb; cases hb; rw [hd.alive] at hal; cases hal
     | none hb => rw [bndLive_blocks2] at hb; cases hb
-    | other hne => exact absurd rfl (hne _ _)
-  | @live _ _ _ _ _ _ x hf hq hv hr =>
+    | other hne => exact absurd rfl (hne _ _ _)
+  | @live _ _ _ _ _ _ _ x hf hq hv hr =>
     obtain rfl := bndLive_sharedFrag hd hf
     cases hq
     cases hv with
     | known hb _ ha => rw [bndLive_blocks2] at hb; cases hb; rw [hna] at ha; cases ha
     | fresh hb _ _ hva =>
       rw [bndLive_blocks2] at hb; cases hb
-      refine ⟨_, hva, hr.eq_of_resolved fun p hp b off blk hn hb => ?_⟩
+      refine ⟨_, hva, hr.eq_of_resolved fun p hp b off _ blk hn hb => ?_⟩
       have hd' : LiveD { d with addr := some x } := ⟨hd.alive, hd.shared, hd.exposed⟩
       have e : (bndLive d).update 2 { d with addr := some x } = bndLive { d with addr := some x } := by
         simp only [bndLive, Mem.update]; congr 1; funext b'; by_cases h : b' = 2 <;> simp [h]
@@ -577,7 +577,7 @@ theorem placedL_reveal_same {m' : Mem} {a : Nat} (h : (bndLive placedL).Reveal 2
 resolved, and its only resolution is itself; a live step changes
 nothing. -/
 theorem placedL_resolved : (bndLive placedL).SharedResolved := by
-  intro p hp b off blk hn hb
+  intro p hp b off _ blk hn hb
   obtain rfl := bndLive_sharedFrag placedL_live hp
   cases hn
   rw [bndLive_blocks2] at hb; cases hb; rfl
@@ -598,7 +598,7 @@ not place it, `Mem.SharedResolved` asks nothing of it, and the handover
 leaves the memory as it was. -/
 
 /-- `saved`, holding fragment 0 of `.amb 2 3 0`. -/
-def savedAmb : Block := { savedShared with contents := fun j => if j = 0 then .frag (.amb 2 3 0) 0 else .int 0 }
+def savedAmb : Block := { savedShared with contents := fun j => if j = 0 then .frag (.amb 2 3 0 .whole) 0 else .int 0 }
 
 /-- `bndDeadU` with `saved` holding the ambiguous fragment, and blocks 2
 and 3 live, unshared and unplaced. -/
@@ -608,12 +608,12 @@ def ambM : Mem :=
 
 /-- With both candidates alive and no choice recorded, the pointer stays
 ambiguous. -/
-theorem ambM_norm : ambM.norm (.amb 2 3 0) = .amb 2 3 0 := by
+theorem ambM_norm : ambM.norm (.amb 2 3 0 .whole) = .amb 2 3 0 .whole := by
   simp [Mem.norm, Mem.choiceOf, Mem.aliveB, ambM, localBlkU, objN, bndDeadU, bndDead, lfDead, lfCopied, lfMem,
     lfMem0, Mem.freeAll, Mem.free, Mem.update, innerBlocks]
 
 /-- Its one shared fragment is `saved`'s, of the ambiguous pointer. -/
-theorem ambM_sharedFrag {p : Ptr} (h : ambM.SharedFrag p) : p = .amb 2 3 0 := by
+theorem ambM_sharedFrag {p : Ptr} (h : ambM.SharedFrag p) : p = .amb 2 3 0 .whole := by
   obtain ⟨a, b, blk, base, i, ⟨hb, hal, -, hsh, hadr, h1, h2⟩, hc⟩ := h
   by_cases e1 : b = 1
   · subst e1; simp only [ambM, ite_true, Option.some.injEq] at hb; subst hb
@@ -631,7 +631,7 @@ theorem ambM_sharedFrag {p : Ptr} (h : ambM.SharedFrag p) : p = .amb 2 3 0 := by
 /-- **Already resolved**: no shared fragment's pointer normalises to a
 `.blk` pointer. -/
 theorem ambM_resolved : ambM.SharedResolved := by
-  intro p hp b off blk hn _
+  intro p hp b off _ blk hn _
   rw [ambM_sharedFrag hp, ambM_norm] at hn
   cases hn
 
@@ -641,8 +641,8 @@ live step does not apply to the ambiguous fragment. -/
 theorem ambM_reveal_every {m₄ : Mem} (h : ambM.RevealShared m₄) : m₄ = ambM :=
   h.eq_of_resolved ambM_resolved
 
-theorem ambM_no_live {p : Ptr} (hp : ambM.SharedFrag p) : ∀ b off, ambM.norm p ≠ .blk b off := by
-  intro b off hn
+theorem ambM_no_live {p : Ptr} (hp : ambM.SharedFrag p) : ∀ b off s, ambM.norm p ≠ .blk b off s := by
+  intro b off s hn
   rw [ambM_sharedFrag hp, ambM_norm] at hn
   cases hn
 
@@ -652,12 +652,12 @@ theorem ambM_no_live {p : Ptr} (hp : ambM.SharedFrag p) : ∀ b off, ambM.norm p
 (`SemTestsStructAbi.cs2`, entry 0; bytes 1 to 3 are padding) holding
 fragment 1 of `&local` in padding byte 1 and fragment 0 in `x`'s byte 4. -/
 def ptBs : List AByte :=
-  [.int 7, .frag (.blk 2 0) 1, .undef, .undef, .frag (.blk 2 0) 0, .int 0, .int 0, .int 0] ++
+  [.int 7, .frag (.blk 2 0 .whole) 1, .undef, .undef, .frag (.blk 2 0 .whole) 0, .int 0, .int 0, .int 0] ++
     List.replicate 8 (.int 0)
 
-theorem bndDead_intByte0 : bndDead.intByte (.frag (.blk 2 0) 0) = some 0x34 := by decide +kernel
+theorem bndDead_intByte0 : bndDead.intByte (.frag (.blk 2 0 .whole) 0) = some 0x34 := by decide +kernel
 
-theorem bndDead_intByte1 : bndDead.intByte (.frag (.blk 2 0) 1) = some 0x12 := by decide +kernel
+theorem bndDead_intByte1 : bndDead.intByte (.frag (.blk 2 0 .whole) 1) = some 0x12 := by decide +kernel
 
 /-- **An external call's view of an aggregate argument resolves only
 the bytes the structure keeps** (`c17-143`; C17 6.2.6.1p6): with
@@ -667,16 +667,16 @@ integer `0x34`, and with byte 1, padding, as `Mem.byteView`'s fragment,
 though it too resolves (`Mem.byteViewRes` gives `0x12`). -/
 theorem argView_pad :
     ∃ vs, Mem.argViewAt T cs2 bndDead (.composite 0) (.agg ptBs) = .agg vs ∧
-      vs[4]? = some (.int 0x34) ∧ vs[1]? = some (.frag (bndDead.ptrView (.blk 2 0)) 1) ∧
-      bndDead.byteViewRes (.frag (.blk 2 0) 1) = .int 0x12 := by
+      vs[4]? = some (.int 0x34) ∧ vs[1]? = some (.frag (bndDead.ptrView (.blk 2 0 .whole)) 1) ∧
+      bndDead.byteViewRes (.frag (.blk 2 0 .whole) 1) = .int 0x12 := by
   have hl : LaidOut T cs2 (.composite 0) := laidOut_flat rfl rfl
-  have hres : ∀ i, bndDead.byteViewRes (.frag (.blk 2 0) i) =
-      match bndDead.intByte (.frag (.blk 2 0) i) with
+  have hres : ∀ i, bndDead.byteViewRes (.frag (.blk 2 0 .whole) i) =
+      match bndDead.intByte (.frag (.blk 2 0 .whole) i) with
       | some v => .int v
-      | none => .frag (bndDead.ptrView (.blk 2 0)) i := by
+      | none => .frag (bndDead.ptrView (.blk 2 0 .whole)) i := by
     intro i
     simp only [Mem.byteViewRes, Mem.norm]
-    cases bndDead.intByte (.frag (.blk 2 0) i) <;> rfl
+    cases bndDead.intByte (.frag (.blk 2 0 .whole) i) <;> rfl
   refine ⟨_, rfl, ?_, ?_, ?_⟩
   · simp [ptBs, hl, pad_at_padding.2]
     rw [hres, bndDead_intByte0]
@@ -691,13 +691,13 @@ conversion does** (`argFragsAt`, #1294 round 1; C17 6.2.6.1p6): of
 byte 4, and not fragment 1, in padding byte 1, which the first clause
 of `ExtPreOK` exposes (`argFrags`, #1302). -/
 theorem argFragsAt_pad :
-    .frag (.blk 2 0) 0 ∈ argFragsAt T cs2 [.composite 0] [.agg ptBs] ∧
-      .frag (.blk 2 0) 1 ∉ argFragsAt T cs2 [.composite 0] [.agg ptBs] ∧
-      .frag (.blk 2 0) 1 ∈ argFrags [.agg ptBs] := by
+    .frag (.blk 2 0 .whole) 0 ∈ argFragsAt T cs2 [.composite 0] [.agg ptBs] ∧
+      .frag (.blk 2 0 .whole) 1 ∉ argFragsAt T cs2 [.composite 0] [.agg ptBs] ∧
+      .frag (.blk 2 0 .whole) 1 ∈ argFrags [.agg ptBs] := by
   have hl : LaidOut T cs2 (.composite 0) := laidOut_flat rfl rfl
   refine ⟨?_, ?_, by simp [argFrags, ptBs]⟩
   · simp only [argFragsAt, List.append_nil, List.mem_filterMap]
-    exact ⟨(.frag (.blk 2 0) 0, 4), List.mem_zipIdx_iff_getElem?.mpr (by simp [ptBs]),
+    exact ⟨(.frag (.blk 2 0 .whole) 0, 4), List.mem_zipIdx_iff_getElem?.mpr (by simp [ptBs]),
       by simp [hl, pad_at_padding.2]⟩
   · simp only [argFragsAt, List.append_nil, List.mem_filterMap, not_exists, not_and]
     intro xi hxi hsome

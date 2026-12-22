@@ -529,7 +529,7 @@ inductive Step : State → Option Event → State → Prop
       (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
       Step (.stmt (.alloca x n) k a stk m) none
         (.stmt .skip (k.addBase (allocDyn m sz (.object true)).2)
-          { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0)) } stk
+          { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0 .whole)) } stk
           (allocDyn m sz (.object true)).1)
   /-- An undefined `alloca` (`C.Step.allocaUB`): the size is not an
   integer, or no placement can hold the block. -/

@@ -203,7 +203,7 @@ section
 variable {X : Ctx} {m : Mem} {lhs : Ast.Expr} {inc : Bool} {sz b al : Nat} {q q' : Ptr}
 
 theorem PInc.blk (h : PInc X m lhs inc sz b al q q') :
-    ∃ bq oq, q = .blk bq oq ∧ q' = .blk bq (((oq : Int) + incBy inc sz).toNat) := by
+    ∃ bq oq, q = .blk bq oq .whole ∧ q' = .blk bq (((oq : Int) + incBy inc sz).toNat) .whole := by
   obtain ⟨bq, oq, blk, rfl, -, -, -, -, -, -, rfl⟩ := addPtr_some h.add
   exact ⟨bq, oq, rfl, rfl⟩
 
@@ -228,12 +228,12 @@ theorem PInc.red_val (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qual
     rw [hb] at hb''; cases hb''; cases hkk
     obtain ⟨rfl, rfl, rfl, hx⟩ := load_ptrCellAt_inv h.cell hload
     cases hx
-    have hq := ptrAdd_blk_inv (show Mem.PtrAdd _ (.blk bq oq) _ _ from hpa)
+    have hq := ptrAdd_blk_inv (show Mem.PtrAdd _ (.blk bq oq .whole) _ _ from hpa)
     subst hq
     rw [commitAdd_blk] at hst
     obtain ⟨-, -, rfl⟩ := store_ptrCell_inv h.slot hst
     refine ⟨rfl, rfl, ?_, ?_⟩
-    · simp [ptrIncTouch, MemberRepr, memberPath]
+    · simp [ptrIncTouch, MemberRepr, memberPath, touchKind, isPartLv, lvThrough, Chunk.isCplx]
     · intro t ht; simp at ht; subst ht; rfl
   all_goals first
     | (cases hl; done)

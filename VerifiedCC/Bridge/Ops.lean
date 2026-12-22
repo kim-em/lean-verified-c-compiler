@@ -291,7 +291,7 @@ theorem revealDead_grow {m m' : Mem} {p : Ptr} (h : Mem.RevealDead m p m') : Gro
   | known => exact Grow.refl m
   | none => exact Grow.refl m
   | other => exact Grow.refl m
-  | @fresh _ _ blk a hb _ hnone _ =>
+  | @fresh _ _ _ blk a hb _ hnone _ =>
     exact Grow.update_flags (addr' := some a) (e' := blk.exposed) (s' := blk.shared) hb (by simp [hnone]) id id
 
 theorem exposeFrags_grow {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFrags m bs m') : Grow m m' := by
@@ -445,8 +445,8 @@ theorem expose_exists (hI : MemInv ta m f) {b : BlockId} {blk : Block}
   exact ⟨a, _, ha, hm, hI.expose hb ha id, expose_grow hm, _, Mem.update_self _ _ _, rfl, rfl, hal⟩
 
 /-- An ambiguous pointer's address is revealed while it is live. -/
-theorem ptrAddr_amb (hI : MemInv ta m f) {b₁ b₂ : BlockId} {i t : Nat} (hp : PtrTgt ta m (.amb b₁ b₂ i) t)
-    (hl : Mem.LivePtr m (.amb b₁ b₂ i)) : m.ptrAddr (.amb b₁ b₂ i) = some t := by
+theorem ptrAddr_amb (hI : MemInv ta m f) {b₁ b₂ : BlockId} {i t : Nat} (hp : PtrTgt ta m (.amb b₁ b₂ i .whole) t)
+    (hl : Mem.LivePtr m (.amb b₁ b₂ i .whole)) : m.ptrAddr (.amb b₁ b₂ i .whole) = some t := by
   obtain ⟨-, blk₂, -, -, hb₂, -, hta, -, -, he⟩ := hp
   obtain ⟨blk, hb, hal⟩ := hl
   rw [hb₂] at hb; cases hb
@@ -499,7 +499,7 @@ theorem revealDead_exists (hI : MemInv ta m f) {p : Ptr} (hl : ¬ Mem.LivePtr m 
       | some a' => exact ⟨m, .known hb hal hadd, hI, Grow.refl m⟩
       | none =>
         obtain ⟨a, ha, h8, hpos, hlt⟩ := hI.placed b blk hb
-        have hr : Mem.RevealDead m (.blk b off) (m.update b { blk with addr := some a }) :=
+        have hr : Mem.RevealDead m (.blk b off .whole) (m.update b { blk with addr := some a }) :=
           .fresh hb hal hadd ⟨h8, hpos, hlt, taTot ta, hI.placement, by simp [taTot, ha]⟩
         refine ⟨_, hr, hI.grow (revealDead_grow hr) (fun b' blk' a' h h' => ?_) (fun b' blk' h he => ?_),
           revealDead_grow hr⟩
@@ -510,8 +510,8 @@ theorem revealDead_exists (hI : MemInv ta m f) {p : Ptr} (hl : ¬ Mem.LivePtr m 
           · subst hbb; rw [Mem.update_self] at h; cases h
             exact absurd (hI.exposed b' blk hb he) (by simp [hadd])
           · rw [Mem.update_ne _ _ hbb] at h; exact hI.exposed b' blk' h he
-  | addr a => exact ⟨m, .other (by intro b off h; cases h), hI, Grow.refl m⟩
-  | amb b₁ b₂ i => exact ⟨m, .other (by intro b off h; cases h), hI, Grow.refl m⟩
+  | addr a => exact ⟨m, .other (by intro b off _ h; cases h), hI, Grow.refl m⟩
+  | amb b₁ b₂ i => exact ⟨m, .other (by intro b off _ h; cases h), hI, Grow.refl m⟩
 
 /-- Reading pointer fragments as integers: the source can expose every
 live fragment's block at its target address. -/
@@ -627,14 +627,14 @@ theorem revealShared_exists : ∀ (n : Nat) {m : Mem}, MemInv ta m f →
   | n, m, hI, hn => by
     by_cases hR : m.SharedResolved
     · exact ⟨m, .done hR, hI, Grow.refl m⟩
-    · have hR' : ∃ p, m.SharedFrag p ∧ ∃ b off blk, m.norm p = .blk b off ∧ m.blocks b = some blk ∧
+    · have hR' : ∃ p, m.SharedFrag p ∧ ∃ b off sb blk, m.norm p = .blk b off sb ∧ m.blocks b = some blk ∧
           blk.addr.isSome = false := by
         apply Classical.byContradiction; intro hne; apply hR
-        intro p hp b off blk h1 h2
+        intro p hp b off sb blk h1 h2
         cases hs : blk.addr.isSome
-        · exact absurd ⟨p, hp, b, off, blk, h1, h2, hs⟩ hne
+        · exact absurd ⟨p, hp, b, off, sb, blk, h1, h2, hs⟩ hne
         · rfl
-      obtain ⟨p, hsf, b, off, blk, hnp, hb, hna⟩ := hR'
+      obtain ⟨p, hsf, b, off, sb, blk, hnp, hb, hna⟩ := hR'
       have hna' : blk.addr = none := by simpa using hna
       -- The step places `b` at some address `a`, decreasing the count.
       have hdec : ∀ a, (List.range (m.update b { blk with addr := some a }).next).countP
@@ -657,7 +657,7 @@ theorem revealShared_exists : ∀ (n : Nat) {m : Mem}, MemInv ta m f →
           cases hd with
           | known hb' _ ha => rw [hb] at hb'; cases hb'; rw [hna'] at ha; cases ha
           | none hb' => rw [hb] at hb'; cases hb'
-          | other h => exact absurd rfl (h b off)
+          | other h => exact absurd rfl (h b off sb)
           | fresh hb' _ _ _ => rw [hb] at hb'; cases hb'; exact ⟨_, rfl⟩
         have hlt := hdec a
         obtain ⟨m', hr, hI', hg'⟩ := revealShared_exists _ hI₁ rfl
