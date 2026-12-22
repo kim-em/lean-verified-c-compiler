@@ -2491,10 +2491,17 @@ PR 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
    - the exposure question of section 3.5.
 
    *Split and narrowings (2026-12-22, coordinator's ruling):* PR 4 lands
-   as three PRs. PR 4a has the tools: the waiting lemmas and call rules
-   of the output calls, the per-call precondition obligation (`PreOK`),
-   the `Fmt.render` lemmas, `Seg` with partial responses and its
-   composition, and `Outcome` in any world. PR 4b is the exposure
+   as three PRs. PR 4a has the tools, as separate pieces rather than the
+   bundled call rules of section 10.2: the ready-call lemmas
+   (`reach_readyV`, `reach_readyN`), the waiting lemmas of the output
+   calls (`reach_printfWait`, `reach_putsWait`, `reach_fputsWait`), the
+   per-call precondition obligation (`PreOK`), the `Fmt.render` lemmas,
+   the segment conversion (`seg_of_outResp`), and `Outcome` in any world.
+   The call-site proof composes them. PR 4a also changes one trusted
+   sample statement, with the coordinator's approval: `Seg.out` in
+   `TrackerTheorems/Common.lean` takes the call's partial responses
+   (`envStep`s) as well as its return. The compiler's main specification
+   is unchanged. PR 4b is the exposure
    question of section 3.5. PR 4c is hello. #1260's test gaps are a
    separate PR. Moved to the first program that needs them: `Reach.loop`,
    locals in a loop body, the `putcharS` call rule, the
