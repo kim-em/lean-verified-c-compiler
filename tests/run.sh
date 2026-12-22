@@ -18,7 +18,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # covers (for --list). An area can have several blocks; the selected
 # blocks run in file order.
 area_list=(
-  "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
+  "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image, common definitions (tests/commons)"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
   "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
@@ -651,6 +651,28 @@ for dir in "$root"/tests/fixtures/*/; do
   "$cc" --check-image="$o/ld-free" 2>"$o/ld-free-rec.err" \
     && pass "$name: the ld-linked image passes the check from its own unit records" || fail "$name: --check-image from records: $(head -3 "$o/ld-free-rec.err")"
 done
+# Common definitions (tests/commons, #1077): linked by the driver under
+# -fvcc-require-image-check, and run. One unit's commons; a common beside
+# a strong definition of ours (the strong one wins); three commons of one
+# name. A foreign strong definition overriding a common of ours is refused
+# by the check (docs/COMPLETENESS.md).
+cm="$root/tests/commons"; o="$out/commons"; mkdir -p "$o"
+cm_run() { # label exe-name sources...
+  local label=$1 exe=$2; shift 2
+  if "$cc" -fvcc-require-image-check "$@" -o "$o/$exe" 2>"$o/$exe.err" && [ ! -s "$o/$exe.err" ]; then
+    if "$o/$exe"; then pass "commons: $label"; else fail "commons: $label: exits $?"; fi
+  else fail "commons: $label: the checked link: $(head -3 "$o/$exe.err")"; fi
+}
+cm_run "one unit's two commons, the image checked, run" one "$cm/one.c"
+cm_run "a common and a strong definition of ours, the image checked, run (the strong one wins)" strong "$cm/common-get.c" "$cm/strong-main.c"
+cm_run "three commons of one name, the image checked, run" three "$cm/common-get.c" "$cm/common-set.c" "$cm/common-main.c"
+if gcc -O0 -c "$cm/foreign-strong.c" -o "$o/foreign-strong.o" 2>"$o/fs.err"; then
+  if "$cc" -fvcc-require-image-check "$cm/common-get.c" "$cm/main.c" "$o/foreign-strong.o" -o "$o/override" 2>"$o/override.err"; then
+    fail "commons: a foreign strong definition overriding a common of ours must be refused"
+  else has -F "common x: its regular provider: a foreign regular definition overrides a common of ours, which the check refuses" < "$o/override.err" \
+    && pass "commons: a foreign strong definition overriding a common of ours is refused by the check" \
+    || fail "commons: the override's refusal: $(head -3 "$o/override.err")"; fi
+else fail "commons: gcc -c foreign-strong.c (test setup): $(head -3 "$o/fs.err")"; fi
 fi # fixtures
 # The remaining tests use the two-unit fixture.
 fx="$root/tests/fixtures/two-unit"
@@ -1500,6 +1522,21 @@ if rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-st
    && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
   pass "shared: a -no-pie link refuses a shared library's function's address beside another unit's static function of its name"
 else fail "shared: -fPIE -no-pie fa-grab.c with fa-static-inc.c: $(head -3 "$shd/err")"; fi
+# A dynamically linked non-PIE link with both a function-address unit
+# and a unit with a common (#1202): the driver reads the staged image
+# once for the commons evidence and the non-PIE check together
+# (Driver/Main.lean). With a shared library's function's address it is
+# refused with fn-addr-nopie; with another unit's function's address it
+# passes the check and runs.
+printf 'int cx __attribute__((common));\nint getcx(void) { return cx; }\n' > "$shd/fa-common.c"
+rm -f "$shd/fa-dso" "$shd/fa-np"
+if rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-common.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fPIE -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" "$shd/fa-common.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && [ ! -s "$shd/err" ] && LC_ALL=C readelf -h "$shd/fa-np" 2>&1 | has "Type: *EXEC" && "$shd/fa-np"; then
+  pass "shared: a non-PIE link with a common and a function-address unit: refused with fn-addr-nopie for a library's function, checked and run for a unit's"
+else fail "shared: non-PIE links of fa-grab.c or fa-cross.o with fa-common.c: $(head -3 "$shd/err")"; fi
 # A unit the link discards whole (--gc-sections) is no part of the checked
 # program: its address of a shared library's function is not refused.
 printf 'int main(void) { return 0; }\n' > "$shd/fa-gc-main.c"
