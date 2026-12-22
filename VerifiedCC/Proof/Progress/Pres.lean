@@ -168,9 +168,9 @@ theorem def_noVolParam (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : Functio
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   exact Typed.func_noVolParamAt (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
 
-/-- A function of the units has a result type `noAbiTy` does not
-exclude from the ABI boundary, at either flag: at `true` a floating
-one has an ABI format. -/
+/-- A definition of the units that does not return its result in memory,
+or is variadic, has a result type `noAbiTy` does not exclude from the ABI
+boundary, at either flag: at `true` a floating one has an ABI format. -/
 theorem def_retNoAbi (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body))
     (hns : retInMem L.target (L.comps u) d.type.ret.ty = false ∨ d.type.variadic = true) :
@@ -224,8 +224,9 @@ theorem act_retNoAbi (hU : UnitsAt fl L) {a : Act} {m : Mem} (h : ActOK L a m) (
   have ⟨_, hdef⟩ := h.defn
   def_retNoAbi hU hdef (.inl (h.notMem hn))
 
-/-- The result of a definition of the units is no structure or union,
-nor an atomic one (`VaCallOut`'s first clause). -/
+/-- The result of a definition of the units that does not return its
+result in memory, or is variadic, is no structure or union, nor an
+atomic one (`VaCallOut`'s first clause). -/
 theorem def_retNotCompNA (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body))
     (hns : retInMem L.target (L.comps u) d.type.ret.ty = false ∨ d.type.variadic = true) :
@@ -309,7 +310,9 @@ theorem act_memRes (hU : UnitsAt fl L) {a : Act} {m : Mem} (h : ActOK L a m) (hs
 /-- The `.ret` clause of `SInvAt` for a return with value `v`, given
 that `v` is `.void` or has as many bytes as the result type's size when
 there is a result object. Whether that object is still valid is checked
-at the outgoing step (`Step.retOutMem`). -/
+at the outgoing step when there are bytes to store (`Step.retOutMem`,
+`Step.retOutMemGone`); falling off the end skips it
+(`Step.retOutMemMissing`). -/
 theorem act_retClause (hU : UnitsAt fl L) {a : Act} {m : Mem} (h : ActOK L a m) {v : Val}
     (hv : ∀ n, objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n →
       v = .void ∨ ∃ bs, v = .agg bs ∧ bs.length = n) :

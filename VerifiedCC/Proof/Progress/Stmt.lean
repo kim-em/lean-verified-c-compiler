@@ -246,10 +246,11 @@ theorem GoodSAt.ret {e : Ast.Expr} (h : GoodSAt fl vo P a B (.ret (some e)))
     simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Bool.and_eq_true] at h₁
     exact ⟨h₁.1.1, by simpa [scS] using h₂, by simpa [stmtRefs, optRefs] using h₅⟩)
 
-/-- At a structure or union result, a good `return e;` returns a local
-`x` of the result type that is not volatile (`Typed.retMem`, the only
-typing of such a return: no slice type is a structure or union), in
-scope. -/
+/-- Inversion at a `.composite` result: a good `return e;` returns a
+local `x` of the result type that is not volatile, in scope. Its typing
+is `Typed.retMem`, the only typing of such a return (no slice type is a
+structure or union), which admits a supported memory-result structure.
+-/
 theorem GoodSAt.retMem {e : Ast.Expr} (h : GoodSAt fl vo P a B (.ret (some e))) {cc : CompositeId}
     (hr : a.fn.type.ret.ty = .composite cc) :
     ∃ x xt xc xl cf fe rp t tc tl, e = .mk (.conv .lvalue (.mk (.var (.local x)) xt xc xl) cf fe rp) t tc tl ∧

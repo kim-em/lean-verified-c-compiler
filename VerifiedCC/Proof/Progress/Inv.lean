@@ -32,8 +32,9 @@ first slice (`SInv`), from which `C.progress` follows:
   with the names in scope `B`, block names fresh for `B`, and the globals
   used by the unit, and every `goto` names a label of the function body;
   each `endBlock` of a continuation binds its names to its blocks, and
-  the outermost is the parameters' block, with the variadic areas and the
-  result slot (`SlotBlock`) (`GoodK` of `.stop` is false:
+  the outermost is the parameters' block, with the variadic areas of a
+  variadic definition and the result slot (`SlotBlock`) of a definition
+  returning in memory, either or neither (`GoodK` of `.stop` is false:
   a statement state reaches `.stop` only as the end of a `null` body,
   which `SInv` allows on its own), the base `keptPart` builds on;
 * **activations** (`ActOK`): every bound local's block exists, with the
@@ -499,9 +500,10 @@ def RetMemOK (L : Linked) (a : Act) (v : Val) : Prop :=
       objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al ∧ (v = .void ∨ ∃ bs, v = .agg bs ∧ bs.length = n)
 
 /-- The runtime expressions of `return x;` in an activation whose result
-is returned in memory (`Typed.retMem`), from its start to its value: the
-lvalue conversion of the local `x`, unfolded (`Red.unfold`), its operand
-designating the object (`Red.localVar`), and the object's bytes
+is returned in memory (`Typed.retMem`), from its start to its value, by
+their shapes: the lvalue conversion of the local `x`, unfolded
+(`Red.unfold`), with its operand a designator (the `.loc` form does not
+record that it is `x`'s object; `Red.localVar` makes it so), and bytes
 (`Red.loadAgg`), as many as the result type's size. The operand's
 annotated type is the result type, not volatile; the facts of the object
 itself are the load's (`Red.loadAgg`). -/

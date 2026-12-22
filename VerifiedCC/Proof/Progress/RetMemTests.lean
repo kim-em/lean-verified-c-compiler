@@ -16,8 +16,9 @@ The fixture is a definition `f` returning `struct t { long a, b, c; }`
 
 * **`f`'s unit has `UnitsAt.memRes`'s predicate** (`MemResOK`,
   `unitT_memRes`): its result is laid out, with a size and an alignment,
-  and no non-volatile view of it has a volatile member. **A unit whose result has a volatile member is not
-  `UnitsAt`, through `memRes` alone** (`unitV_not_memRes`,
+  and no non-volatile view of it has a volatile member. **A unit with a
+  definition whose result is returned in memory and has a volatile
+  member is not `UnitsAt`, through `memRes` alone** (`unitV_not_memRes`,
   `not_unitsAt_vol`), so the hypothesis does work.
 * **The typed `return x;` takes `RetMemE`'s first form**
   (`retE_good`, `retE_shape`, `GoodSAt.retMem`), which unfolds to the
@@ -28,7 +29,9 @@ The fixture is a definition `f` returning `struct t { long a, b, c; }`
 * **From the result's bytes, a step is the return or undefined
   behaviour** (`val_step`, `retMem_step`); the return is a step
   (`val_retV`), and its value has the facts of the return clause
-  (`val_retMemOK`).
+  (`val_retMemOK`), which 23 or 25 bytes do not (`not_retMemOK_23`,
+  `not_retMemOK_25`). The loaded bytes of `x` return from the state the
+  load leaves (`xLoad_retV`, `xLoad_retMemOK`).
 -/
 
 namespace VerifiedCC.Proof.Progress.RetMemTests
@@ -126,8 +129,9 @@ theorem unitV_not_memRes : ¬ MemResOK Target.x86_64_linux unitV := fun h =>
   (h fF (List.mem_singleton_self _) fBody rfl retInMem_v).2.2.2 tTy rfl rfl
     (.member (i := 0) (mb := mem "a" vLongTy 0) rfl rfl (.here rfl) (.inl rfl))
 
-/-- **A unit whose result has a volatile member is not `UnitsAt`**, by
-`memRes`: the rest of `UnitsAt` is not used. -/
+/-- **A unit with a definition whose result is returned in memory and has
+a volatile member is not `UnitsAt`**, by `memRes`: the rest of
+`UnitsAt` is not used. -/
 theorem not_unitsAt_vol {fl : Bool} : ¬ UnitsAt fl (linkOf unitV) := fun hU =>
   unitV_not_memRes (hU.memRes unitV (List.mem_singleton_self _))
 
@@ -221,5 +225,28 @@ theorem val_retV {E : EnvSpec} {log : List Event} {k : Cont} {m : Mem} :
 theorem val_retMemOK : RetMemOK (linkOf unitT) aT (.agg bs24) :=
   ⟨retInMem_t, (unitT_memRes fF (List.mem_singleton_self _) fBody rfl retInMem_t).1, 24, 8, by decide, by decide,
     .inr ⟨_, rfl, rfl⟩⟩
+
+theorem not_retMemOK_23 : ¬ RetMemOK (linkOf unitT) aT (.agg (List.replicate 23 .undef)) := by
+  rintro ⟨-, -, n, al, hn, -, hv | ⟨bs, hbs, hl⟩⟩
+  · cases hv
+  · cases hbs; simp only [List.length_replicate] at hl; subst hl; cases hn
+theorem not_retMemOK_25 : ¬ RetMemOK (linkOf unitT) aT (.agg (List.replicate 25 .undef)) := by
+  rintro ⟨-, -, n, al, hn, -, hv | ⟨bs, hbs, hl⟩⟩
+  · cases hv
+  · cases hbs; simp only [List.length_replicate] at hl; subst hl; cases hn
+
+/-- The bytes `xLoad` reads return, from the activation binding `x` and
+the memory the load leaves (`Step.retV`). -/
+theorem xLoad_retV {E : EnvSpec} {log : List Event} {k : Cont} :
+    Step (linkOf unitT) E log
+      (.expr (.val (.agg xBytes) (aggBits 2 0 24 ++ aggTouches false 2 0 24)) .ret k (aT.bind "x" 2) []
+        (mX.commit (.blk 2 0 .whole) true)) none
+      (.ret (.agg xBytes) k (aT.bind "x" 2) [] (mX.commit (.blk 2 0 .whole) true)) :=
+  .retV fun h => nomatch h
+
+/-- They have the facts of the return clause. -/
+theorem xLoad_retMemOK : RetMemOK (linkOf unitT) (aT.bind "x" 2) (.agg xBytes) :=
+  ⟨retInMem_t, (unitT_memRes fF (List.mem_singleton_self _) fBody rfl retInMem_t).1, 24, 8, by decide, by decide,
+    .inr ⟨_, rfl, by decide⟩⟩
 
 end VerifiedCC.Proof.Progress.RetMemTests

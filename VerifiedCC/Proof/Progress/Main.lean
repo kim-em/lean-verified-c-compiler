@@ -9,7 +9,8 @@ import VerifiedCC.Proof.Progress.Step
 
 `C.progress`: linked units satisfying `UnitsAt fl` (see it: the linked
 target, `TypedAt fl` at either flag of the floats slice, `Scoped`, the
-parameters' received types (`incoming`) and `NoSret`)
+parameters' received types (`incoming`), `NoSret`, and the result facts
+of definitions returning in memory (`memRes`, from `NoSret` for now))
 never get stuck in the open semantics from
 a startup memory. Every reachable state satisfies
 the invariants (`SJInvAt.star`, `sjInv_init`), and every state satisfying
@@ -19,7 +20,7 @@ or has a step (`SInvAt.progress`).
 `progress_units` is for the units linked at `Target.x86_64_linux`, at
 any profiles (the composition gives each unit its own, its edition
 among them), from `(.wait [] m₀, [])` for an `m₀`
-with `InitMem` (see it); `Main.progressUnits` states it as lane G's
+with `InitMemUpTo` (see it); `Main.progressUnits` states it as lane G's
 `Main.ProgressUnits`, the form with `Typed`, `Scoped`, `IncomingOK` and
 `NoSret`, and `ProgressStatement.of_units` lifts that to `ProgressStatement`.
 `progress_units` and `ProgressUnits` have the hypotheses `Typed`,

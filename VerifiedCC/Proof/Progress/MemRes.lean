@@ -13,8 +13,10 @@ The facts of the progress invariant about the activations of a
 function whose result is returned in memory (`C.retInMem`, psABI §3.2.3):
 only a call in enters one (`ActOK.resDest`), since an internal call's
 type returns no structure or union (`NodeOK`'s call) and is compatible
-with the definition's (`compat_ret_notComp`); its return stores a value
-the invariant shapes (`RetMemOK`).
+with the definition's (`compat_ret_notComp`); a return with a value of
+the shape the invariant records (`RetMemOK`) stores it when the result
+object is valid (`Step.retOutMem`), with fallbacks otherwise; falling
+off the end stores nothing (`Step.retOutMemMissing`).
 
 Owner: lane A.
 -/
@@ -53,8 +55,9 @@ theorem call_retNotComp {e e' r' : RExpr} {fn : Ast.Expr} {args : Array Ast.Expr
     · simp [AggOK] at hn
     · simp [VolOK] at hn
 
-/-- The definition an internal call enters returns no structure or union
-(`CallStep.internal`'s compatibility, `call_retNotComp`). -/
+/-- The definition an internal call enters does not return its result in
+memory (`CallStep.internal`'s compatibility, `call_retNotComp`); that it
+returns no structure or union at all is `compat_ret_notComp`. -/
 theorem internal_retNotComp {e e' r' : RExpr} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool}
     {ty : QualType} {kids : List RExpr} {u : Nat} {d : FunctionDecl}
     (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (he : GR L a e)

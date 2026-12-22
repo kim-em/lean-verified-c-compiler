@@ -26,7 +26,9 @@ theorem retInMem_of_notComp {T : Target} {cs : Array Composite} {t : CType} (h :
   cases t <;> simp only [retInMem]
   exact absurd rfl (h _)
 
-/-- A type returned in memory is a structure or union. -/
+/-- A type returned in memory is a `.composite` type. `retInMem`
+refuses unions, so in the current memory-result case it is a structure.
+-/
 theorem comp_of_retInMem {T : Target} {cs : Array Composite} {t : CType} (h : retInMem T cs t = true) :
     ∃ c, t = .composite c := by
   cases t <;> simp [retInMem] at h
