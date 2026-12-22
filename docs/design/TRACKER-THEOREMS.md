@@ -101,8 +101,11 @@ done.
     cut by `exec_loop` (an invariant and a variant).
   - `TrackerTheorems/Logic` has the call rules for internal calls with
     arguments (`CallN.ArgVals`, over `List Val` since P2) and for `putchar` (`Putchar.lean`,
-    `PutcharCall.lean`). These rules assume `EnvSpec.PreTrue`: every
-    contract's precondition holds of every call.
+    `PutcharCall.lean`). The older rules assume `EnvSpec.PreTrue`:
+    every contract's precondition holds of every call. `exec_call1` and
+    `exec_callN` evaluate a call up to readiness and need no
+    precondition; the external call itself is a separate step, which
+    needs `PreOK` (PR 4a's `reach_readyV`, `reach_readyN`).
 - **Function specifications.** `C.CallSpec` and `C.CImplements`
   (`VerifiedCCSpec/C/CallSpec.lean`, #239) are total correctness of one
   call in, against a precondition and postcondition over the shared view.
