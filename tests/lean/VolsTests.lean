@@ -267,9 +267,9 @@ def kF : Open.Iface := { extNames := [], objs := [], objAligns := [], vols := [(
 /-! ### The startup blocks of volatile objects (`volHit_initBlock`)
 
 A well-formed link (`wfCheck_sound`) of two units: unit 0 defines
-`volatile int r;` (tentatively) and declares `extern volatile int e;`,
-which it uses (`volatile int *p = &e;`) and no unit defines; unit 1
-declares `extern volatile int r;`. Every byte of any startup block of `r` is volatile,
+`volatile int r;` (tentatively) and declares, without defining it,
+`volatile int e`, which it uses (`volatile int *p = &e;`) and no unit
+defines; unit 1 declares, without defining it, `volatile int r`. Every byte of any startup block of `r` is volatile,
 from unit 1's declaration (`objUnit`: the definition's type is
 compatible, so volatile too), and so is every byte of any startup block
 of `e` (`objEnv`: the environment's object, of the declaration's size).
@@ -309,15 +309,16 @@ theorem rS_defs : (rS.objDefs ⟨none, "r"⟩).length = 1 ∧ rS.objDefs ⟨none
 
 /-! ### A compatible declaration of an enumerated type (`volsCoveredAt_of_volScope`)
 
-Unit 0 declares `extern volatile unsigned int x[2];` and uses it: its
+Unit 0 declares, without defining it, `volatile unsigned int x[2]`,
+and uses it: its
 definition `p`, a `volatile unsigned int *` (8-byte aligned), has a
 flattened initialiser holding `x`'s address, which makes `x` used
 (`C.usedSyms`, which reads the flattened initialiser's addresses and
 the typed one's names). This is a synthetic fixture for the link's
 checks (`wfCheck`), not an elaborated unit: its reference to `x` is in
 the flattened initialiser, the typed one is left `.zero`, and the link
-check does not ask the two to agree. Unit 1 declares `extern volatile
-enum E x[2];`, which it does not use, for a complete `enum E` whose
+check does not ask the two to agree. Unit 1 declares, without
+defining it, `volatile enum E x[2]`, which it does not use, for a complete `enum E` whose
 compatible integer type is `unsigned int` (C17 6.7.2.2p4). No unit
 defines `x`, so its startup block may have unit 1's type
 (`InitBlock.objEnv`; `xEnumBlk` is such a block). The slice's type check
@@ -325,8 +326,8 @@ of a global (`Slice.checkGlobal`) is not run on that unused declaration,
 though `wfCheck` compares it with unit 0's, and `Compile.coversB` refuses
 it (an enumerated scalar has no `objSize`); every byte of it is still
 volatile, from unit 0's admitted type (`volScopeB`) and the
-declarations' compatibility. Unit 2 declares, unused, `extern volatile
-unsigned int x[];` (compatible, C17 6.7.6.2p6), which has no size, so
+declarations' compatibility. Unit 2 declares, unused and without
+defining it, `volatile unsigned int x[]` (compatible, C17 6.7.6.2p6), which has no size, so
 no block has its type and the coverage asks nothing of it. -/
 
 /-- `volatile unsigned int`, and an array of two of them. -/
