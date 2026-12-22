@@ -27,10 +27,11 @@ throughout (`VolsCoveredAt`). That is a hypothesis of `vols_correspond`
 (`VolsCovered`), discharged at the composition point (`volsCovered`):
 the lowering admits only volatile globals of the shape
 `Compile.volScopeB` accepts (integer and pointer scalars, and arrays of
-fixed length of them; `Proof.Iface.global_volScope`), and every
-declaration compatible with one of those has a volatile part
-(`hasVolatile_of_compat`), the same size and a volatile leaf at every
-bit (`volsCoveredAt_of_volScope`).
+fixed length of them; `Proof.Iface.global_volScope`), every declaration
+compatible with one of those has a volatile part
+(`hasVolatile_of_compat`), and one that has a size (`C.typedSize`) has
+the same size and a volatile leaf at every bit
+(`volsCoveredAt_of_volScope`).
 -/
 
 -- The chain is generic in the schedule: no proof here may unfold it.
@@ -52,10 +53,13 @@ def declObj (S : C.Linked) (d : Nat × GlobalVar) : C.ObjType :=
 
 /-- **The declarations of `s` are volatile throughout**: every
 declaration of the object `s` that has a size (`C.typedSize`, in its
-unit's tables) has a size `n` that some declaration's `C.objSize` gives
-(so the size of a startup block of `s`, `C.InitBlock`), and every bit of
-its `n` bytes is volatile (`C.VolatileAt`, at the declaration's type in
-its unit's tables). -/
+unit's tables) has a size `n` that some declaration's `C.objSize` also
+gives, and every bit of its `n` bytes is volatile (`C.VolatileAt`, at
+the declaration's type in its unit's tables). The size witness is what
+ties `n` to a startup block's size (`volHit_initBlock`): a block of an
+object no unit defines (`InitBlock.objEnv`) has the size of every
+declaration `objSize` sizes, so `n`; a block of a definition has the
+definition's own `objSize`, which is its `typedSize`. -/
 def VolsCoveredAt (S : C.Linked) (s : C.Sym) : Prop :=
   ∀ d ∈ S.objDecls s, (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome = true →
     ∃ n, C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n ∧
@@ -112,9 +116,11 @@ fixed length of them), every declaration of `s` is compatible with it
 (`hasVolatile_of_compat`) and, when it has a size, `g`'s size
 (`Proof.Lower.VolWhole.typedSize_of_compat_volScope`), and every bit of its bytes is
 volatile (`VolWhole.volatileAt_of_volScope`). This holds whatever the
-other declarations' units are, an unused declaration included (which
-no check of its unit sees, but `objDecls` lists, and the startup block of
-an object no unit defines may have its type). -/
+other declarations' units are, an unused declaration included: the
+slice's type check of a global (`Slice.checkGlobal`) is not run on a
+declaration its unit does not use (`Slice.defsCheck`, `Slice.checkAt`),
+but `objDecls` lists it, `Linked.WF.sameObjType` compares it, and the
+startup block of an object no unit defines may have its type. -/
 theorem volsCoveredAt_of_volScope {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.syms)
     {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ S.objDecls s) (hv : C.hasVolatile g.type = true)
     (hsc : volScopeB constCoverFuel g.type = true) : VolsCoveredAt S s := by
@@ -136,16 +142,16 @@ theorem volsCoveredAt_of_volScope {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : 
   obtain ⟨n, hn'⟩ := Option.isSome_iff_exists.1 hts
   refine ⟨n, hn', ⟨(u, g), hd, hn ▸ hn'⟩, fun j hj k hk => ?_⟩
   have hq := congrArg Quals.volatile hcvr
-  exact Proof.Lower.VolWhole.volatileAt_of_volScope hsc hc hE (hasVolatile_of_compat hq hc hv) hn' hj hk
+  exact Proof.Lower.VolWhole.volatileAt_of_volScope hsc hc (hasVolatile_of_compat hq hc hv) hn' hj hk
 
 /-- **Every volatile object the pipeline lowers is covered**: for a
 global `g` of unit `u` that the lowering keeps and lowers
 (`Lower.global`) with a volatile part (`C.hasVolatile`), the declarations
 of its symbol are volatile throughout (`VolsCoveredAt`), so every byte of
 its startup block is volatile (`volHit_initBlock`). The gap this closes:
-a volatile union whose members are all unnamed bit-fields, or one with
-no members (C17 6.7.2.1p8 leaves both undefined), has bytes with no
-leaf, so not volatile, while the layout marks its whole extent volatile;
+a volatile union whose members are all unnamed bit-fields (`union U {
+int : 3; }`, of size 1 with GCC; C17 6.7.2.1p8 leaves a member list with
+no named member undefined) has bytes with no leaf, so not volatile, while the layout marks its whole extent volatile;
 the lowering admits only the volatile objects `Compile.volScopeB`
 accepts (`Proof.Iface.global_volScope`), and every declaration
 compatible with one of those is volatile throughout

@@ -26,8 +26,8 @@ ranges, which are then whole too.
 Every bit of an object of such a type is volatile in the sense of the
 typed blocks (`C.VolatileAt`) where every bit has a leaf
 (`Compile.coversB`): `volatileAt_of_coversB`, from `leaf_volatile`.
-A declaration compatible with a type the lowering admits
-(`Compile.volScopeB`) is volatile throughout where it has a size,
+A declaration with a volatile part compatible with a type the lowering
+admits (`Compile.volScopeB`) is volatile throughout where it has a size,
 whatever its unit's tables (`volatileAt_of_volScope`), an enumerated
 element type included. These are facts of types only; the startup
 block's volatile bytes are its declared type's (`Block.VolatileAt`,
@@ -197,13 +197,18 @@ theorem volatileAt_of_coversB {O : ObjType} {n j k : Nat} (hv : hasVolatile O.ty
 /-! ### The admitted volatile objects (`Compile.volScopeB`), and declarations compatible with them
 
 A declaration of another unit compatible with a type that
-`Compile.volScopeB` accepts (C17 6.2.7p2) has the same shape: arrays of
-the same fixed lengths, to the same depth, of compatible scalars. A
+`Compile.volScopeB` accepts (C17 6.2.7p2), and that has a size in its
+unit's tables (`C.typedSize`; an array of unknown or variable length,
+compatible by 6.7.6.2p6, has none), has the same shape: arrays of the
+same fixed lengths, to the same depth, of compatible scalars. A
 compatible scalar is the same integer or a pointer type, or an
 enumerated type whose compatible integer type is the integer (C17
 6.7.2.2p4, `Linked.enumInt`), which `objSize` does not size and
 `Compile.coversB` refuses. So the declarations' coverage is proved here
-directly, every bit of each scalar being its leaf.
+directly, every bit of each scalar being its leaf. That the leaves are
+volatile needs a volatile part of the declaration's type (`hasVolatile`:
+`volScopeB` accepts a plain `int` too), which `hasVolatile_of_compat`
+gives when the admitted declaration has one.
 
 **Interim** (the enumerated case only): once native enums land (E1b gives
 `objSize` and the size queries an `.enum` arm, E3a admits enumerated
@@ -272,8 +277,7 @@ theorem typedSize_of_compat_volScope {T : Target} {cs cs' : Array Composite} {es
 type (`Compile.volScopeB`), and has a size, has a leaf: an array's bit
 is in an element, a scalar's (an integer, a pointer, an enumerated type)
 is its own leaf. -/
-theorem hasLeaf_of_compat_volScope {O : ObjType} {n : Nat} {R : Nat → Nat → Bool} {E : EnumCmp}
-    (hE : ∀ e k, E.right e = some k → O.size (.enum e) = some (O.target.intLayout k).size) :
+theorem hasLeaf_of_compat_volScope {O : ObjType} {n : Nat} {R : Nat → Nat → Bool} {E : EnumCmp} :
     (f : Nat) → {a b : QualType} → Compile.volScopeB f a = true → tyCompatIn R E a.ty b.ty = true →
       {p : List SubobjectStep} → {o : Nat} → {q : Quals} → Sub O n p o b q → {s : Nat} →
       O.size b.ty = some s → ∀ j k, o ≤ j → j < o + s → k < 8 → HasLeaf O n j k
@@ -307,7 +311,7 @@ theorem hasLeaf_of_compat_volScope {O : ObjType} {n : Nat} {R : Nat → Nat → 
             have hlo : (j - o) / sz * sz ≤ j - o := Nat.div_mul_le_self _ _
             have hhi : j - o < (j - o) / sz * sz + sz := by
               have := Nat.lt_div_mul_add (a := j - o) hpos; omega
-            exact hasLeaf_of_compat_volScope hE f (a := ⟨tea, qea, wea⟩) (b := ⟨teb, qeb, web⟩) h hce
+            exact hasLeaf_of_compat_volScope f (a := ⟨tea, qea, wea⟩) (b := ⟨teb, qeb, web⟩) h hce
               (Sub.elem hs hi hsz'') hsz'' j k (by omega) (by omega) hk
           | _ => simp [ObjType.size, typedSize, layoutSize, scalarSize] at hsz
         | _ => simp [tyCompatIn] at hc
@@ -325,17 +329,17 @@ theorem hasLeaf_of_compat_volScope {O : ObjType} {n : Nat} {R : Nat → Nat → 
 /-- **Every bit of a declaration compatible with an admitted volatile
 type is volatile** (`C.VolatileAt`): for a type `a` that
 `Compile.volScopeB` accepts and an object type `O.type` compatible with
-it (`tyCompatIn`, its enumerated types' compatible integer types those
-of `O`'s table, `hE`), with a volatile part and of `n` bytes, every bit
-of its bytes has a leaf (`hasLeaf_of_compat_volScope`), and every leaf is
+it (`tyCompatIn`), with a volatile part (`hasVolatile`, which
+`hasVolatile_of_compat` gives from the admitted declaration's when the
+qualifiers agree) and of `n` bytes in `O`'s tables, every bit of its
+bytes has a leaf (`hasLeaf_of_compat_volScope`), and every leaf is
 volatile (`leaf_volatile`). The enumerated case is interim: see the
 section's note. -/
 theorem volatileAt_of_volScope {O : ObjType} {R : Nat → Nat → Bool} {E : EnumCmp} {a : QualType} {n j k : Nat}
     (ha : Compile.volScopeB Compile.constCoverFuel a = true) (hc : tyCompatIn R E a.ty O.type.ty = true)
-    (hE : ∀ e k, E.right e = some k → O.size (.enum e) = some (O.target.intLayout k).size)
     (hv : hasVolatile O.type = true) (hsz : O.size O.type.ty = some n) (hj : j < n) (hk : k < 8) :
     VolatileAt O n j k :=
-  ⟨hasLeaf_of_compat_volScope hE Compile.constCoverFuel ha hc Sub.self hsz j k (Nat.zero_le _) (by omega) hk,
+  ⟨hasLeaf_of_compat_volScope Compile.constCoverFuel ha hc Sub.self hsz j k (Nat.zero_le _) (by omega) hk,
     fun _ _ _ _ hl => leaf_volatile hv (by rw [hsz]; intro h; cases h; omega) hl⟩
 
 end VerifiedCC.Proof.Lower.VolWhole

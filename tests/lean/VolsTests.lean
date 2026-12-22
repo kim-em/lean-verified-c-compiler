@@ -77,30 +77,34 @@ open VerifiedCC.Target VerifiedCC.Backend VerifiedCC.Compile.CompiledLoadedTests
 /-- The constants reachable from `todo`: those used by the type and the
 value (an `opaque` body included) of every declaration of the project's
 modules (`VerifiedCC.*`, `Main.*`) reached. -/
-partial def reach (todo : List Name) (seen : NameSet) : CoreM NameSet := do
+partial def reach (todo : List Name) (seen : NameSet) (stop : List Name := []) : CoreM NameSet := do
   match todo with
   | [] => return seen
   | n :: rest =>
-    if seen.contains n then return ← reach rest seen
+    if seen.contains n then return ← reach rest seen stop
     let seen := seen.insert n
+    -- A constant of `stop` is reached but not walked into.
+    if stop.contains n then return ← reach rest seen stop
     let env ← getEnv
     let inProject := match env.getModuleIdxFor? n with
       | some i =>
         let m := env.header.moduleNames[i.toNat]!
         (`VerifiedCC).isPrefixOf m || (`Main).isPrefixOf m
       | none => true
-    unless inProject do return ← reach rest seen
+    unless inProject do return ← reach rest seen stop
     let more := match env.find? n with
       | some ci => ci.type.getUsedConstants.toList ++
           ((ci.value? (allowOpaque := true)).map (·.getUsedConstants.toList)).getD []
       | none => []
-    reach (more ++ rest) seen
+    reach (more ++ rest) seen stop
 
 /-- Why `n` fails the check, if it does: it reaches a constant of
-`avoid`, or misses one of `need`. -/
-def fault (n : Name) (avoid : List Name) (need : List Name := []) : CoreM (Option String) := do
+`avoid`, or misses one of `need`, the walk not entering the constants
+of `stop` (`n` itself is always entered). -/
+def fault (n : Name) (avoid : List Name) (need : List Name := []) (stop : List Name := []) :
+    CoreM (Option String) := do
   unless (← getEnv).contains n do return some s!"unknown constant {n}"
-  let s ← reach [n] {}
+  let s ← reach [n] {} (stop.filter (· != n))
   for b in avoid do
     if s.contains b then return some s!"{n} depends on {b}"
   for g in need do
@@ -108,18 +112,26 @@ def fault (n : Name) (avoid : List Name) (need : List Name := []) : CoreM (Optio
   return none
 
 /-- Fail if `n` reaches a constant of `avoid` or misses one of `need`. -/
-def checkDeps (n : Name) (avoid : List Name) (need : List Name := []) : CommandElabM Unit := liftCoreM do
-  if let some e ← fault n avoid need then throwError e
+def checkDeps (n : Name) (avoid : List Name) (need : List Name := []) (stop : List Name := []) :
+    CommandElabM Unit := liftCoreM do
+  if let some e ← fault n avoid need stop then throwError e
 
 /-- Fail unless `checkDeps n avoid` throws, with the message `why`. -/
-def rejects (n : Name) (avoid : List Name) (why : String) : CommandElabM Unit := do
-  let thrown ← try checkDeps n avoid; pure none catch e => pure (some (← e.toMessageData.toString))
+def rejects (n : Name) (avoid : List Name) (why : String) (stop : List Name := []) : CommandElabM Unit := do
+  let thrown ← try checkDeps n avoid [] stop; pure none catch e => pure (some (← e.toMessageData.toString))
   match thrown with
   | some e => unless e = why do throwError "{n} is refused, but not as expected: {e}"
   | none => throwError "{n} is accepted, but should be refused: {why}"
 
 /-- The emptiness of the lowered units' volatile ranges. -/
 def emptiness : List Name := [``Proof.Iface.vols_of]
+
+/-- Names the coverage lemma and the gate's fact, but proves `VolsCovered`
+from the lowering's refusal of every volatile global. -/
+theorem volsCoveredViaNoVol {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} : Main.VolsCovered units :=
+  let _a := @Main.volsCoveredAt_of_volScope
+  let _b := @Proof.Iface.global_volScope
+  fun _ _ _ _ _ _ _ hgy hv _ => absurd hv (by rw [Proof.Iface.global_noVol hgy]; decide)
 
 /-- Uses the emptiness directly. -/
 theorem usesVolsOf : True := by have := @Proof.Iface.vols_of; trivial
@@ -142,7 +154,14 @@ run_cmd do
   checkDeps ``Main.volsCoveredAt_of_volScope (``Proof.Iface.global_noVol :: emptiness)
     [``Proof.Lower.VolWhole.volatileAt_of_volScope, ``Proof.Lower.VolWhole.hasLeaf_of_compat_volScope,
       ``Proof.Lower.VolWhole.typedSize_of_compat_volScope]
-  checkDeps ``Main.volsCovered emptiness [``Main.volsCoveredAt_of_volScope, ``Proof.Iface.global_volScope]
+  -- `volsCovered` reaches `global_noVol` only through `global_volScope`
+  -- (not walked into): the c-2c gate re-proves that lemma alone.
+  checkDeps ``Main.volsCovered (``Proof.Iface.global_noVol :: emptiness)
+    [``Main.volsCoveredAt_of_volScope, ``Proof.Iface.global_volScope] [``Proof.Iface.global_volScope]
+  -- Negative control: a proof that names both but uses the refusal itself.
+  rejects ``volsCoveredViaNoVol [``Proof.Iface.global_noVol]
+    "VerifiedCC.VolsTests.volsCoveredViaNoVol depends on VerifiedCC.Proof.Iface.global_noVol"
+    [``Proof.Iface.global_volScope]
   if (← getEnv).contains `VerifiedCC.Main.ifaceOf_vols then throwError "Main.ifaceOf_vols is still there"
   rejects ``usesVolsOf emptiness
     "VerifiedCC.VolsTests.usesVolsOf depends on VerifiedCC.Proof.Iface.vols_of"
@@ -243,14 +262,14 @@ def kF : Open.Iface := { extNames := [], objs := [], objAligns := [], vols := [(
 /-! ### The startup blocks of volatile objects (`volHit_initBlock`)
 
 A well-formed link (`wfCheck_sound`) of two units: unit 0 defines
-`volatile int r;` (tentatively) and declares `volatile int e;`, which it
-uses (`volatile int *p = &e;`) and no unit defines; unit 1 declares
-`volatile int r;`. Every byte of any startup block of `r` is volatile,
+`volatile int r;` (tentatively) and declares `extern volatile int e;`,
+which it uses (`volatile int *p = &e;`) and no unit defines; unit 1
+declares `extern volatile int r;`. Every byte of any startup block of `r` is volatile,
 from unit 1's declaration (`objUnit`: the definition's type is
 compatible, so volatile too), and so is every byte of any startup block
 of `e` (`objEnv`: the environment's object, of the declaration's size).
-The coverage premise (every complete volatile declaration of the symbol
-has a leaf at every bit, `coversB`) is decided. -/
+The coverage premise (`VolsCoveredAt`) comes from one declaration's
+admitted shape (`volsCoveredAt_of_volScope`, `volScopeB` decided). -/
 
 open VerifiedCC.Target.OpenVolTests (gv volIntTy) in
 def rS : C.Linked :=
@@ -285,14 +304,21 @@ theorem rS_defs : (rS.objDefs ⟨none, "r"⟩).length = 1 ∧ rS.objDefs ⟨none
 
 /-! ### A compatible declaration of an enumerated type (`volsCoveredAt_of_volScope`)
 
-Unit 0 declares `extern volatile unsigned int x[2];` and uses it
-(`volatile unsigned int *p = x;`); unit 1 declares `extern volatile enum
-E x[2];`, which it does not use, for a complete `enum E` whose compatible
-integer type is `unsigned int` (C17 6.7.2.2p4). No unit defines `x`, so
-its startup block may have unit 1's type (`InitBlock.objEnv`), which no
-check of unit 1 sees and `Compile.coversB` refuses (an enumerated
-scalar has no `objSize`); every byte of it is still volatile, from unit
-0's admitted type (`volScopeB`) and the declarations' compatibility. -/
+Unit 0 declares `extern volatile unsigned int x[2];` and uses it: its
+definition `p`, a `volatile unsigned int *` (8-byte aligned), has a
+flattened initialiser holding `x`'s address, which makes `x` used
+(`C.usedSyms`). This is a synthetic fixture for the link's checks
+(`wfCheck`), not an elaborated unit: the typed initialiser is left
+`.zero`, which `wfCheck` does not read. Unit 1 declares `extern volatile
+enum E x[2];`, which it does not use, for a complete `enum E` whose
+compatible integer type is `unsigned int` (C17 6.7.2.2p4). No unit
+defines `x`, so its startup block may have unit 1's type
+(`InitBlock.objEnv`; `xEnumBlk` is such a block). The slice's type check
+of a global (`Slice.checkGlobal`) is not run on that unused declaration,
+though `wfCheck` compares it with unit 0's, and `Compile.coversB` refuses
+it (an enumerated scalar has no `objSize`); every byte of it is still
+volatile, from unit 0's admitted type (`volScopeB`) and the
+declarations' compatibility. -/
 
 /-- `volatile unsigned int`, and an array of two of them. -/
 def volUIntTy : LeanCFrontend.Ast.QualType := .mk (.int .uint) { volatile := true } none
@@ -310,7 +336,7 @@ def eS : C.Linked :=
     profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ VerifiedCC.Target.OpenTests.prog #[] with globals := #[gv "x" volUIntArr .external .declaration,
         { gv "p" (.mk (.pointer volUIntTy) {} none) .external .definition with
-          init := some { typed := .zero, flat := #[.addr "x" 0] } }] },
+          align := 8, init := some { typed := .zero, flat := #[.addr "x" 0] } }] },
       { VerifiedCC.Target.OpenTests.prog #[] with
         enums := #[enumE],
         globals := #[gv "x" volEnumArr .external .declaration] }] }
@@ -330,25 +356,47 @@ theorem x_block {blk : C.Block} (hib : C.InitBlock eS ⟨none, "x"⟩ blk) {i : 
   Main.volHit_initBlock eS_wf (by decide +kernel) hib hd
     (Main.volsCoveredAt_of_volScope eS_wf (by decide +kernel) hd (by decide) (by decide)) hi
 
-/-- The enumerated declaration is the one whose type the block of the
-environment's object may have: `x` has no definition, and both its
-declarations have a size. -/
-example : eS.objDefs ⟨none, "x"⟩ = [] := by decide +kernel
+/-- A startup block of `x` with unit 1's enumerated type: the
+environment's object (`InitBlock.objEnv`), of the declarations' 8 bytes. -/
+def xEnumBlk : C.Block :=
+  { size := 8, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
+    died := none, kind := .object true, owner := .env, ty := eS.declTy 1 volEnumArr }
+
+theorem xEnumBlk_init : C.InitBlock eS ⟨none, "x"⟩ xEnumBlk := by
+  have h8 : ∀ d ∈ eS.objDecls ⟨none, "x"⟩,
+      C.objSize eS.target (eS.comps d.1) d.2.type.ty = some 8 ∨ C.objSize eS.target (eS.comps d.1) d.2.type.ty = none := by
+    decide +kernel
+  refine C.InitBlock.objEnv (u := 0)
+    (Proof.Lower.VolFree.mem_objDecls (u := 0) (P := eS.units[0]) rfl (List.mem_of_getElem? (i := 0) rfl))
+    (by decide +kernel) (fun d hd n hn => ?_) rfl (by decide +kernel) (by decide +kernel) rfl (by decide)
+    ⟨_, Proof.Lower.VolFree.mem_objDecls (u := 1) (P := eS.units[1]) rfl (List.mem_of_getElem? (i := 0) rfl),
+      rfl, by decide +kernel⟩
+  rcases h8 d hd with h | h <;> rw [h] at hn <;> cases hn
+  rfl
+
+/-- Its type is unit 1's enumerated declaration's, and its last byte is volatile. -/
+example : xEnumBlk.ty = eS.declTy 1 volEnumArr ∧ xEnumBlk.VolBits 7 1 (fun _ => 255) :=
+  ⟨rfl, x_block xEnumBlk_init (by decide)⟩
 
 /-! ### What `volScopeB` admits
 
 Accepted: an integer and a pointer scalar (`int * volatile`), arrays of
-fixed length of them, arrays of arrays. Refused: a structure or union
-(here a union whose only member is an unnamed bit-field, which has bytes
-with no leaf, and a structure: neither shape is in the c-2c scope), an
-array of unknown length (`volatile int a[]`), an enumerated, floating
-and atomic scalar, and a nesting of arrays deeper than `constCoverFuel`. -/
+fixed length of them (an array of `int * volatile` included), arrays of
+arrays. Refused: a structure or union type (`.composite`, whatever its
+table entry: `volScopeB` reads no table; the motivating case is a union
+whose members are all unnamed bit-fields, with bytes with no leaf), an
+array of unknown (`volatile int a[]`), variable or unspecified
+(`[*]`) length, an enumerated, floating, complex and atomic scalar, and
+a spine too long for the fuel, which counts each array and the scalar:
+255 arrays around `volatile int` pass at `constCoverFuel` (256), 256 do not. -/
 
 open VerifiedCC.Target.OpenVolTests (volIntTy volArrTy) in
 example : Compile.volScopeB Compile.constCoverFuel volIntTy = true ∧
     Compile.volScopeB Compile.constCoverFuel volArrTy = true ∧
     Compile.volScopeB Compile.constCoverFuel (.mk (.array volArrTy (.fixed 3)) {} none) = true ∧
-    Compile.volScopeB Compile.constCoverFuel (.mk (.pointer (.mk (.int .int) {} none)) { volatile := true } none) = true := by
+    Compile.volScopeB Compile.constCoverFuel (.mk (.pointer (.mk (.int .int) {} none)) { volatile := true } none) = true ∧
+    Compile.volScopeB Compile.constCoverFuel
+      (.mk (.array (.mk (.pointer (.mk (.int .int) {} none)) { volatile := true } none) (.fixed 4)) {} none) = true := by
   decide
 
 /-- `n` nested arrays of one element around `volatile int`. -/
@@ -359,6 +407,9 @@ def nest : Nat → LeanCFrontend.Ast.QualType
 open VerifiedCC.Target.OpenVolTests (volIntTy) in
 example : Compile.volScopeB Compile.constCoverFuel (.mk (.composite 0) { volatile := true } none) = false ∧
     Compile.volScopeB Compile.constCoverFuel (.mk (.array volIntTy .incomplete) {} none) = false ∧
+    Compile.volScopeB Compile.constCoverFuel (.mk (.array volIntTy (.variable "n")) {} none) = false ∧
+    Compile.volScopeB Compile.constCoverFuel (.mk (.array volIntTy .unspecified) {} none) = false ∧
+    Compile.volScopeB Compile.constCoverFuel (.mk (.complex .double) { volatile := true } none) = false ∧
     Compile.volScopeB Compile.constCoverFuel (.mk (.enum 0) { volatile := true } none) = false ∧
     Compile.volScopeB Compile.constCoverFuel (.mk (.float .double) { volatile := true } none) = false ∧
     Compile.volScopeB Compile.constCoverFuel (.mk (.atomic (.int .int) 4 4) { volatile := true } none) = false ∧
