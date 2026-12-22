@@ -55,14 +55,17 @@ still holds of deliberately unexposed memory, so a test of that repair
 needs the overwrite, or the state it reaches, in its premise.
 
 c17-155 (docs/C-SEMANTICS.md, #839), a function pointer holding an
-indeterminate byte:
+indeterminate byte. Since #839 the lvalue read of such bytes in a block
+that is not `register`-like picks (`Mem.LoadV.wide`; `Chunk.fnPtr` is
+wide) and reads a pointer value (VerifiedCC/C/SemTestsPtrIndet.lean,
+`loadV_not_mixed`), so these tests are of the raw decode and of a
+`mixed` value, which a `register`-like block's read still gives:
 
-* `indet_load`: one `undef` byte and the null pointer's fragments 1 to 7 load as `mixed`
+* `indet_load`: one `undef` byte and the null pointer's fragments 1 to 7 decode as `mixed`
   (`Mem.Decode.fnIndet`);
 * `indet_eq_no_step`: `p == 0` on that value has no step;
   `indet_addr_deref_no_step` and `indet_fnptr_conv_no_step`: nor the
-  `*p` of `&*p`, nor `(G)p` (both admitted since fn-ptr F3b-i). fn-ptr
-  F5 flips them (#839).
+  `*p` of `&*p`, nor `(G)p` (both admitted since fn-ptr F3b-i).
 
 `indet_not_passable`, `indet_ret_wrong`, `indet_no_toAbi`,
 `indet_no_toAbiList` and `indet_no_toAbiRet`: nor passing or returning
@@ -286,11 +289,11 @@ theorem witness_call {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont
 the copy may leave `p`'s null representation (3.19.2-3, 6.2.6.1p4-5),
 where 6.5.9p6 defines the comparison. Here `p`'s bytes, one `undef` and
 the null pointer's fragments 1 to 7 (its initialiser's encoding, `.frag
-(.addr 0) i`, `iBytes_encode`), load as `mixed` (`Mem.Decode.fnIndet`,
-`indet_load`), and a
-comparison of that value has no step (`indet_eq_no_step`), so the
-evaluation goes `wrong`. A truth test and a `_Bool` conversion have no
-step either (`indet_truth`, `indet_toBool`). -/
+(.addr 0) i`, `iBytes_encode`), decode as `mixed` (`Mem.Decode.fnIndet`,
+`indet_load`); since #839 the lvalue read picks the `undef` byte instead
+(`Mem.LoadV.wide`, SemTestsPtrIndet's `loadV_not_mixed`). A comparison
+of a `mixed` value has no step (`indet_eq_no_step`), nor a truth test or
+a `_Bool` conversion (`indet_truth`, `indet_toBool`). -/
 
 /-- `p`'s bytes after the copy: the indeterminate byte, then fragments 1
 to 7 of the null pointer its initialiser stored. -/

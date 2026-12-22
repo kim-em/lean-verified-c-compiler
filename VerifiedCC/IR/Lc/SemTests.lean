@@ -1135,7 +1135,7 @@ of a pointer to a function (`Chunk.fnPtr`), so it decodes as C does,
 the fallbacks included (`Mem.Decode.fnInts`: the function exposed at the
 address the bytes spell if there is one, else the bare address;
 `Mem.Decode.fnIndet`); an unmarked one reads the chunk of its IR type. -/
-theorem lc_load_fnPtr (m : Mem) : LoadAt .fnPtr m (Cfg.chunkOf .ptr) = Mem.Load m .fnPtr ∧
+theorem lc_load_fnPtr (m : Mem) : LoadAt .fnPtr m (Cfg.chunkOf .ptr) = Mem.LoadV m .fnPtr ∧
     LoadAt .plain m (Cfg.chunkOf .ptr) = Mem.Load m .ptr := ⟨rfl, rfl⟩
 
 /-! ### Volatile event values (`VolVal`) -/
@@ -1603,10 +1603,8 @@ theorem loadAt_blk {ch : LoadKind} {m : Mem} {c : Chunk} {al b₀ o₀ b off : N
     (h : LoadAt ch m c al (.blk b₀ o₀) b off m' v) : b = b₀ ∧ off = o₀ := by
   have hl : ∀ {c m' v}, Mem.Load m c al (.blk b₀ o₀) b off m' v → b = b₀ ∧ off = o₀ := by
     intro _ _ _ h; cases h with | mk hr _ _ => cases hr; exact ⟨rfl, rfl⟩
-  cases ch with
-  | plain => exact hl h
-  | fnPtr => exact hl h
-  | char =>
+  have hv : ∀ {c m' v}, Mem.LoadV m c al (.blk b₀ o₀) b off m' v → b = b₀ ∧ off = o₀ := by
+    intro _ _ _ h
     cases h with
     | other _ h => exact hl h
     | wide _ h => exact hl h
@@ -1616,13 +1614,21 @@ theorem loadAt_blk {ch : LoadKind} {m : Mem} {c : Chunk} {al b₀ o₀ b off : N
       | regLike h _ _ => exact hl h
       | undef h _ _ => exact hl h
       | pick h _ _ _ => exact hl h
+  cases ch with
+  | plain => exact hl h
+  | fnPtr =>
+    rcases h.fnPtr_cases with h | h
+    · exact hv h
+    · exact hl h
+  | char => exact hv h
 
 /-- The 8-byte load of a pointer to a function (`LoadKind.fnPtr`) from
 offset 0, which reaches into the volatile word, has no step, though its
-read alone is defined (`Mem.Decode.fnIndet`: the bytes are neither a
-whole pointer nor all determinate). -/
+bytes decode (`Mem.Load`, `Mem.Decode.fnIndet`: they are neither a whole
+pointer nor all determinate; the load's `Mem.LoadV` would pick bytes 4
+to 7, since #839). -/
 theorem lc_load_fnPtr_volatile_stuck :
-    LoadAt .fnPtr memV (Cfg.chunkOf .ptr) 4 (.blk 0 0) 0 0 memV (.mixed ((Mem.getBytes arrV 0 8).map memV.intAByte)) ∧
+    Mem.Load memV .fnPtr 4 (.blk 0 0) 0 0 memV (.mixed ((Mem.getBytes arrV 0 8).map memV.intAByte)) ∧
     ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memV ρ' m' := by
   have hb : memV.blocks 0 = some arrV := by simp [memV]
   refine ⟨Mem.Load.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb (.fnIndet ?_ ?_ ?_), ?_⟩
@@ -1753,7 +1759,7 @@ theorem lc_load_fnPtr_whole_volatile :
     (¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memFp ρ' m') ∧
     InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memFp ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0))) memFp := by
   have hb : memFp.blocks 0 = some arrFp := by simp [memFp]
-  refine ⟨Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 0 rfl)) hb (.fnWhole (by decide +kernel)), ?_, ?_⟩
+  refine ⟨.ofLoad (Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 0 rfl)) hb (.fnWhole (by decide +kernel))) (by simp), ?_, ?_⟩
   · rintro ⟨_, _, h⟩
     cases h with
     | load he hl hnv =>
@@ -1761,7 +1767,7 @@ theorem lc_load_fnPtr_whole_volatile :
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
       exact hnv arrFp hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
-  · refine .load (q := .blk 0 8) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 8 rfl)) hb (.fnWhole (by decide +kernel))) ?_
+  · refine .load (q := .blk 0 8) (by decide) (.ofLoad (Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 8 rfl)) hb (.fnWhole (by decide +kernel))) (by simp)) ?_
     intro blk h
     rw [hb] at h; cases h
     exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
@@ -2437,23 +2443,31 @@ theorem lc_armw_ptr_add (m : Mem) :
 /-- An atomic read of an object of a pointer-to-function type (`fn`)
 reads C's chunk of one (`aChunk`, `Chunk.fnPtr`), as C's
 `AtomicStep.load` and `AtomicStep.exchange` read it (`atomicAccessOf`),
-so it decodes as C does: an atomic load so marked steps exactly as the
-marked ordinary load (`LoadKind.fnPtr`, `lc_load_fnPtr`); an unmarked
-one, and every atomic write, at the IR type's chunk. -/
+so it decodes as C does: an atomic load so marked is a `Mem.Load` at
+`Chunk.fnPtr`, which does not pick (at parity with an integer atomic,
+#839), and wherever that read gives a value that is neither `.undef` nor
+`mixed` the marked ordinary load (`LoadKind.fnPtr`, `lc_load_fnPtr`)
+steps alike; an unmarked one, and every atomic write, at the IR type's
+chunk. -/
 theorem lc_aload_fnPtr {X ρ} {x : Temp .ptr} {p : Expr .ptr} {al o m ρ' m'} :
     aChunk true .ptr = .fnPtr ∧ aChunk false .ptr = .ptr ∧ aChunk true .cint = Cfg.chunkOf .cint ∧
-    (InstrStep X ρ (.aload x p al o true) m ρ' m' ↔ InstrStep X ρ (.load x p al .fnPtr) m ρ' m') := by
-  refine ⟨rfl, rfl, rfl, ⟨fun h => ?_, fun h => ?_⟩⟩
-  · cases h with | aload hp hL hnv => exact .load hp hL hnv
-  · cases h with | load hp hL hnv => exact .aload hp hL hnv
+    (InstrStep X ρ (.aload x p al o true) m ρ' m' ↔ ∃ q b off v, p.eval X ρ = some (.ptr q) ∧
+      m.Load .fnPtr al q b off m' v ∧ NoVolHit m b off (Cfg.chunkOf .ptr).size ∧ ρ' = ρ.set ⟨_, x⟩ v) ∧
+    (∀ {q b off v}, p.eval X ρ = some (.ptr q) → m.Load .fnPtr al q b off m' v →
+      NoVolHit m b off (Cfg.chunkOf .ptr).size → v ≠ .undef → (∀ bs, v ≠ .mixed bs) →
+      InstrStep X ρ (.load x p al .fnPtr) m (ρ.set ⟨_, x⟩ v) m') := by
+  refine ⟨rfl, rfl, rfl, ⟨fun h => ?_, fun ⟨_, _, _, _, hp, hL, hnv, e⟩ => e ▸ .aload hp hL hnv⟩, ?_⟩
+  · cases h with | aload hp hL hnv => exact ⟨_, _, _, _, hp, hL, hnv, rfl⟩
+  · intro _ _ _ _ hp hL hnv hu hm
+    exact .load hp (.ofLoad hL hu hm) hnv
 
 /-- An exchange on an object of a pointer-to-function type (`fn`) gives
-the old value as the marked load reads it (`lc_aload_fnPtr`): its
-result and the read's memory are a marked ordinary load's. -/
+the old value as the marked atomic load reads it (`lc_aload_fnPtr`):
+its result and the read's memory are that load's. -/
 theorem lc_armw_xchg_fnPtr {X ρ} {x : Temp .ptr} {p e : Expr .ptr} {al o m ρ' m₂} :
-    InstrStep X ρ (.armw .xchg x p e al o true) m ρ' m₂ → ∃ m₁, InstrStep X ρ (.load x p al .fnPtr) m ρ' m₁ := by
+    InstrStep X ρ (.armw .xchg x p e al o true) m ρ' m₂ → ∃ m₁, InstrStep X ρ (.aload x p al o true) m ρ' m₁ := by
   intro h
-  cases h with | armw hp _ hL _ _ hnv => exact ⟨_, .load hp hL hnv⟩
+  cases h with | armw hp _ hL _ _ hnv => exact ⟨_, .aload hp hL hnv⟩
 
 /-- A fence steps and changes nothing (`InstrStep.afence`). -/
 theorem lc_afence : InstrStep ctxArr ρ₁ (.afence .seqCst) memArr ρ₁ memArr := .afence

@@ -259,9 +259,9 @@ call's result is returned. -/
 for a 12-byte structure the scale is 12, and the result converts to `int`
 by a separate conversion. -/
 #guard bodyTags "long f(int *a, int *b) { return a - b; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ptrDiff 4", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr char", "ptrDiff 4", "ret value", "end"]
 #guard bodyTags "struct t { int a, b, c; }; int f(struct t *a, struct t *b) { return b - a; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ptrDiff 12", "set conv", "ret value",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr char", "ptrDiff 12", "set conv", "ret value",
    "end"]
 
 /- `a && b`: the second operand only if the first is true, normalised to
@@ -285,24 +285,24 @@ by a separate conversion. -/
 index to `ptrdiff_t` and scales by 4; `p - 1` negates it; comparison of
 pointers is `ptrCmp`; branching on a pointer takes its truth value. -/
 #guard bodyTags "int f(int *p) { return *p; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
    "ret value", "end"]
 #guard bodyTags "int *f(int *p) { return p + 2; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "set conv", "ptrAdd 4", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "set conv", "ptrAdd 4", "ret value", "end"]
 #guard bodyTags "int *f(int *p) { return p - 1; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "set conv", "set VerifiedCC.IR.IntUn.neg", "ptrAdd 4", "ret value",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "set conv", "set VerifiedCC.IR.IntUn.neg", "ptrAdd 4", "ret value",
    "end"]
 #guard bodyTags "int f(int *p, int *q) { return p == q; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ptrCmp VerifiedCC.IR.Cmp.eq",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr char", "ptrCmp VerifiedCC.IR.Cmp.eq",
    "ret value", "end"]
 #guard bodyTags "int f(int *p) { if (p) return 1; return 0; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "ptrTruth", "ite", "ret value", "else", "fi", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "ptrTruth", "ite", "ret value", "else", "fi", "ret value", "end"]
 
 /- Assignments: the address first, then the value, then the store;
 `x += y` reads `x` once; postfix `++` returns the old value and stores
 the new one. -/
 #guard bodyTags "void f(int *p, int y) { *p = y; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
    "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
 #guard bodyTags "void f(int x, int y) { x += y; }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
@@ -788,7 +788,7 @@ are rejected. -/
 -- a destination that is not converted from a pointer of the slice.
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1); }" = []
 #guard bodyTags "void f(char *p, char *q) { __builtin_memcpy(p, q, 13); }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "copy 13", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr char", "copy 13", "end"]
 #guard (bodyTags "void f(int *p, long *q) { __builtin_memcpy(p, q, 0); __builtin_memcpy(p, q, 4096UL);
   __builtin_memcpy(q, p, sizeof *q); }" "f").filter (·.startsWith "copy") = ["copy 0", "copy 4096", "copy 8"]
 #guard rejections "void f(char *p, char *q, unsigned long n) { __builtin_memcpy(p, q, n); }" = ["slice.expr"]
@@ -2309,11 +2309,11 @@ pointer to a function is marked in the signature (`Sig.fnParams`,
 #guard bodyTagsAny "int g(int (*q)(void)) { return q(); }" "g" =
   ["scope []", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value", "end"]
 #guard bodyTagsAny "int *g(int **q) { return *q; }" "g" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr char", "ret value", "end"]
 -- Only the immediate pointee counts (C17 6.7.6.1): a pointer to a pointer
 -- to a function is read plain, the pointer it points to marked.
 #guard bodyTagsAny "typedef int (*FP)(void); FP g(FP *p) { return *p; }" "g" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr fnptr", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr fnptr", "ret value", "end"]
 
 /-- The ABI types of the parameters and the result of the function
 named `f`, lowered without the source predicates. -/
@@ -2333,7 +2333,7 @@ def abiTysAny (src : String) (f : String) : Option (List AbiTy × Option AbiTy) 
 -- A member read through a typedef and a qualifier, and a parameter of
 -- function type (adjusted to a pointer, C17 6.7.6.3p8), are marked too.
 #guard bodyTagsAny "typedef int F(void); struct S { F *const cb; }; int g(struct S *s) { return s->cb(); }" "g" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "ptrAdd 1", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "ptrAdd 1", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value",
     "end"]
 #guard bodyTagsAny "typedef int F(void); int g(F cb) { return cb(); }" "g" =
   ["scope []", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value", "end"]

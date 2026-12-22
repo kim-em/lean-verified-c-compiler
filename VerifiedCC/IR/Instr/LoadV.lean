@@ -230,6 +230,7 @@ theorem Chunk.isByte_of_wide {c : Chunk} (hw : c.wide = true) : c.isByte = false
   | int n s => simp [Chunk.wide] at hw; simp [Chunk.isByte, Chunk.size]; omega
   | flt f => cases f <;> rfl
   | cplx f => cases f <;> rfl
+  | ptr | fnPtr => rfl
   | _ => simp [Chunk.wide] at hw
 
 /-- A `Load` at a wide chunk is never `.undef`: an indeterminate wide
@@ -246,7 +247,7 @@ theorem load_wide_ne_undef {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off 
     | bool => simp
     | @flt f => cases f <;> simp [fltOfBytes]
     | @cplx f => cases f <;> simp [cplxOfBytes]
-    | _ => simp [Chunk.wide] at hw
+    | ptrWhole | ptrInts | ptrIndet | fnWhole | fnInts | fnIndet => simp
 
 /-- A `Load` at a chunk other than a character's, of a value that is not
 partly indeterminate, is a `LoadV` (at a wide chunk a `Load` is never
@@ -375,19 +376,31 @@ theorem load_undef_mixed {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : 
     have hnone : ∀ m₁, intBytes m₁ (getBytes blk off c.size) = none := fun m₁ => by
       unfold intBytes
       rw [mapM_none_of_mem (intByte m₁) (by rw [hu]; rfl) hmem]
-    have hbyte : c.isByte = false := by
-      cases c with
-      | int n s => simp [Chunk.wide] at hw; simp [Chunk.isByte, Chunk.size]; omega
-      | flt f => cases f <;> rfl
-      | cplx f => cases f <;> rfl
-      | _ => simp [Chunk.wide] at hw
+    have hbyte : c.isByte = false := Chunk.isByte_of_wide hw
     cases hd with
     | indet => simp only [hbyte]; exact ⟨_, rfl⟩
     | int _ hi' => rw [hnone] at hi'; cases hi'
     | bool _ hi' => rw [hnone] at hi'; cases hi'
     | flt _ hi' => rw [hnone] at hi'; cases hi'
     | cplx _ hi' => rw [hnone] at hi'; cases hi'
-    | _ => simp [Chunk.wide] at hw
+    | ptrInts _ _ hi' => rw [hnone] at hi'; cases hi'
+    | fnInts _ _ hi' => rw [hnone] at hi'; cases hi'
+    | ptrIndet => exact ⟨_, rfl⟩
+    | fnIndet => exact ⟨_, rfl⟩
+    | ptrWhole hw' | fnWhole hw' =>
+      exfalso
+      have hm : ∀ q j, (.frag q j : AByte) ≠ .undef := by intro q j h; cases h
+      unfold wholePtr at hw'
+      split at hw'
+      · rename_i q rest heq
+        split at hw'
+        · rename_i heq2
+          rw [heq2] at hmem
+          simp only [List.mem_map, List.mem_range] at hmem
+          obtain ⟨j, -, hj⟩ := hmem
+          rw [hu] at hj; exact hm _ _ hj
+        · cases hw'
+      · cases hw'
 
 /-- **Every read of an indeterminate wide scalar picks**: at a wide chunk,
 where the read resolves to one place only and one byte of the range is
