@@ -367,7 +367,7 @@ theorem str_exported_shared (m : Mem) (hm : InitMem LX m) :
       have hg : Mem.getBytes bp 0 8 = fragsOf 1 := by
         simp only [Mem.getBytes, hc]; decide
       rw [hg]
-      exact ⟨.blk 1 0 .whole, by decide, .inl ⟨0, rfl⟩⟩
+      exact ⟨.blk 1 0 .whole, by decide, .inl ⟨0, _, rfl⟩⟩
   have hsh := ((hm.sharedIff 1 blk hb).2 hr)
   refine ⟨blk, hb, hsh, by rw [hm.exposedShared 1 blk hb, hsh], by rw [hm.revealed 1 blk hb, hsh]⟩
 
@@ -401,7 +401,7 @@ theorem mX_reached (b : BlockId) (hb : b < 2) : ExportReach LX mX b := by
     refine .word (i := 0) h0 rfl (by decide) ?_
     have hg : Mem.getBytes bPX 0 8 = fragsOf 1 := by decide
     rw [hg]
-    exact ⟨.blk 1 0 .whole, by decide, .inl ⟨0, rfl⟩⟩
+    exact ⟨.blk 1 0 .whole, by decide, .inl ⟨0, _, rfl⟩⟩
 
 /-- **A startup memory of `const char *p = "hi";`** (`p` external): the
 literal is shared, exposed and revealed, as `str_exported_shared` says
@@ -514,8 +514,8 @@ theorem distinct_blocks : LD.strBlock 0 ".str.0" = some 0 ∧ LD.strBlock 0 ".st
     mD.PtrEq (.blk 0 0 .whole) (.blk 1 0 .whole) false ∧ ¬ mD.PtrEq (.blk 0 0 .whole) (.blk 1 0 .whole) true := by
   have hl0 : mD.LivePtr (.blk 0 0 .whole) := ⟨bX, rfl, rfl⟩
   have hl1 : mD.LivePtr (.blk 1 0 .whole) := ⟨bX, rfl, rfl⟩
-  have hd : ∀ b o₁ o₂, ¬ ((.blk 0 0 .whole : Ptr) = .blk b o₁ .whole ∧ (.blk 1 0 .whole : Ptr) = .blk b o₂ .whole) := by
-    intro b o₁ o₂ ⟨h₁, h₂⟩; cases h₁; cases h₂
+  have hd : ∀ b o₁ o₂ s₁ s₂, ¬ ((.blk 0 0 .whole : Ptr) = .blk b o₁ s₁ ∧ (.blk 1 0 .whole : Ptr) = .blk b o₂ s₂) := by
+    intro b o₁ o₂ s₁ s₂ ⟨h₁, h₂⟩; cases h₁; cases h₂
   have hna : ¬ mD.MayAlias (.blk 0 0 .whole) (.blk 1 0 .whole) := by
     rintro ⟨pl, ⟨hc, -⟩, he⟩
     have := hc.2.1 0 1 bX bX (by decide) rfl rfl trivial trivial
