@@ -138,7 +138,7 @@ and placement a step would take. -/
 def PreOK (L : Linked) (E : EnvSpec) (log : List Event) (r : RExpr) (a : Act) (m : Mem) : Prop :=
   ∀ fn args fty gen ty kids e' p vs fps b blk sym m₁ abis m₂,
     Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
-    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 → m.blocks b = some blk →
+    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 .whole → m.blocks b = some blk →
     blk.kind = .function none sym →
     ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
     m₁.ExposeClosure vs m₂ →

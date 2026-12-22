@@ -715,7 +715,7 @@ def args : Array Ast.Expr := ⟨[i1, i2, readP]⟩
 def node : ExprNode := .builtin (.overflow .add) args "__builtin_add_overflow" false
 
 /-- The builtin with its operands evaluated: 1, 2 and `p = &v[1]`. -/
-def red : RExpr := .op node boolTy [.val (.int 1) [], .val (.int 2) [], .val (.ptr (.blk 0 4)) []]
+def red : RExpr := .op node boolTy [.val (.int 1) [], .val (.int 2) [], .val (.ptr (.blk 0 4 .whole)) []]
 
 /-- The lowered operands: the constants, and `p`'s value in temporary 0. -/
 def ea : Expr (.int .b32 true) := constOf .b32 true 1
@@ -747,7 +747,7 @@ theorem atom : AtomR ctxP Gp L ap where
     exact absurd hi (by simp [show (default : Program).strings = #[] from rfl])
 
 /-- The temporaries: `p` in 0, the `set`s' values from 1. -/
-def ρw : Cfg.Temps := fun x => if x.2.idx = 0 then .ptr (.blk 0 4) else .int (ovfVal .add 1 2 .b32 true (x.2.idx - 1))
+def ρw : Cfg.Temps := fun x => if x.2.idx = 0 then .ptr (.blk 0 4 .whole) else .int (ovfVal .add 1 2 .b32 true (x.2.idx - 1))
 
 theorem typed : Frontend.Typed.node' ctxPv boolTy node false = true := by decide
 
@@ -761,7 +761,7 @@ theorem align : C.alignOf ctxP.T intTy.ty = some 4 := rfl
 
 /-- `Overflow.sets`'s output, every `set` run. -/
 theorem tail : ∃ es, Overflow.sets .add ea eb .b32 true 1 = some es ∧
-    OvfTail Gp ρw .add 1 2 (.blk 0 4) 0 1 ea eb ep .b32 true es (ovfLen .add) ∧
+    OvfTail Gp ρw .add 1 2 (.blk 0 4 .whole) 0 1 ea eb ep .b32 true es (ovfLen .add) ∧
     [Lc.Stmt.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)] =
       Overflow.setsFrom (1 + ovfLen .add) (es.drop (ovfLen .add)) ++
         [.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)] := by
@@ -779,7 +779,7 @@ theorem store_stuck : CodeStuck Gp ρw (mem 8 seven vI2)
   rintro ⟨_, _, h⟩
   cases h with
   | store he _ hs hnv =>
-    have hq : ep.eval Gp ρw = some (.ptr (.blk 0 4)) := rfl
+    have hq : ep.eval Gp ρw = some (.ptr (.blk 0 4 .whole)) := rfl
     rw [hq] at he; cases he
     cases hs with
     | mk hr _ _ _ => cases hr; exact nload_hits hnv

@@ -844,15 +844,15 @@ def partFp : Footprint :=
 /-- `partL += p` as `intPtrAdd_long`'s `i += p`: the value 4108, and
 `part` touches. -/
 theorem partL_step :
-    ∃ m', Red ctxA (.op (.intPtrAddAssign partL pE 4 .pointerToInt) longQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) []])
+    ∃ m', Red ctxA (.op (.intPtrAddAssign partL pE 4 .pointerToInt) longQT [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 8 .whole)) []])
       lObj (.val (.int 4108) partFp) m' := by
   apply Exists.intro
-  apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12)
+  apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12 .whole)
     rfl rfl (compoundNC_nil_right _ _)
   · exact .ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
       (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
-  · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12)) lObj' (.int 4108)
+  · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12 .whole)) lObj' (.int 4108)
     refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
@@ -876,7 +876,7 @@ operands `long`, 6.5.6p4 and 6.3.1.8p1, as the `.signed 64` redex has
 it) has no step (C17 6.5p2). -/
 theorem intPtrAdd_part_conflict_ub {q : Ptr} {m m' m₂ : Mem} {v : Val} {fp : Footprint}
     (h : Red ctxA (.op (.intPtrAddAssign partL pE 4 .pointerToInt) longQT
-      [.loc (.blk 0 0) [], .val (.ptr q) []]) m (.val v fp) m') (a b : Ast.Expr) (w : Int) :
+      [.loc (.blk 0 0 .whole) [], .val (.ptr q) []]) m (.val v fp) m') (a b : Ast.Expr) (w : Int) :
     ¬ ∃ r' m'', Red ctxA (.op (.arith .add (.signed 64) a b false) longQT
       [.val (.int w) [wholeW], .val v fp]) m₂ r' m'' := by
   have hfp : ∃ r₁ r₂, fp = [⟨false, 0, 0, 8, false, false, r₁, .part⟩, ⟨true, 0, 0, 8, false, false, r₂, .part⟩] := by
