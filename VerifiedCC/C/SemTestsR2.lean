@@ -185,7 +185,7 @@ theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 (fxInts 2) 8 
           (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)
             (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.globalVar hres)
               (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
-                (.arrayDecay rfl (.blk hb rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 hb (Nat.dvd_refl 4)
+                (.arrayDecay rfl (.blk hb rfl rfl (by decide) (aligned_of _ _ _ 0 4 hb (Nat.dvd_refl 4)
                   (Nat.dvd_zero 4))))
                 (.step (.kid (i := 0) rfl (.kid (i := 1) rfl .here)) .intConst .refl))))),
       .kid (i := 0) rfl .here, .inl ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩⟩
@@ -271,14 +271,14 @@ theorem condA_reaches (st : DefStatus) (k : Nat) (hk : k ≤ 8) (m : Mem)
             (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
                 (.kid (i := 0) rfl .here))))) (.globalVar hres)
               (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))))
-                (.arrayDecay rfl (.blk hb rfl .whole rfl (Nat.zero_le _) (aligned_of _ _ _ 0 4 hb (Nat.dvd_refl 4)
+                (.arrayDecay rfl (.blk hb rfl rfl (Nat.zero_le _) (aligned_of _ _ _ 0 4 hb (Nat.dvd_refl 4)
                   (Nat.dvd_zero 4))))
                 (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
                   (.conv (.ptrToPtr rfl (.inr (.inr (aligned_of _ _ _ 0 1 hb (Nat.one_dvd _) (Nat.one_dvd _))))))
                   (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))) .intConst
                     (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
                       (.ptrAdd (VerifiedCC.C.SemTestsR1.noConflict_empty _ (by simp))
-                        (.blk hb rfl .whole rfl (by simp [blk0]) (by simp) (by simp [blk0]; omega)))
+                        (.blk hb rfl rfl (by simp [blk0]) (by simp) (by simp [blk0]; omega)))
                       (by simpa using rest))))))))))
 
 theorem commitAdd_blk (m : Mem) (k : Int) : m.commitAdd (.blk 0 0 .whole) k = m := by
@@ -314,7 +314,7 @@ theorem typed_only_misaligned_ub (st : DefStatus) (m : Mem)
       · exact absurd hv (by decide)
       have h1 := hal pl hpl
       have h0 := (hpl.1.1 0 _ hb).1
-      simp only [Mem.norm, Mem.locOf, blk0] at h1 h0
+      simp only [Mem.norm, Mem.locOf, Ptr.loc, blk0] at h1 h0
       simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse,
         Option.getD] at h1
       have hal4 : max 0 ((staticCtx (LCond st 1) 0).L.target.intLayout IntKind.int).align = 4 := rfl
@@ -509,7 +509,7 @@ so the conversion may be undefined. -/
 theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
     Step L2 E log (.expr (.op ptrToIntNode intTy [.val (.ptr (.blk 0 0 .whole)) []]) c k actA stk intObj) none .wrong := by
   refine .exprUBSome (r' := .hole []) (e' := .hole []) .here (.ptrToIntRange (k := .int) rfl ⟨_, rfl, rfl⟩
-    (.blk (a := 4294967296) rfl .whole (by decide)
+    (.blk (a := 4294967296) rfl (by decide)
       (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide, fun b' _ _ hne hb _ _ => ?_,
         ⟨_, placement_one _ 4294967296 (by decide) (by decide) (by decide) (by simp [blk0]), rfl⟩⟩) rfl))
     (by decide))
@@ -783,10 +783,10 @@ theorem call_entry_saves_arg_fp (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : L
         (.internal (.op compNode intTy [.loc (.blk 0 0 .whole) [], .hole [wX]]) c k actA :: stk) m') := by
   have h₁ := small_alloc mC 4 4 (L2.declTy 1 (param "a").var.type) mC_small (by decide) (by decide) (by decide)
   have hs₁ : Mem.Initialise (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0 .whole) (.int (convInt T .int 40)) 5 0 m1 :=
-    .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
+    .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc m1 4 4 (L2.declTy 1 (param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
   have hs₂ : Mem.Initialise (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0 .whole) (.int (convInt T .int 2)) 6 0 m2 :=
-    .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
+    .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, _, _, .call compCallE_no_conflict (.internal (p := .blk 2 0 .whole) (b := 2) (u := 1) (sym := "add") (fty := addTyI) (ty := intTy)
     (fn := ex (.var (.global "add"))) (args := #[ex (.intConst 40), ex (.intConst 2)]) (kids := [.val (.ptr (.blk 2 0 .whole)) [], .val (.int 40) [], .val (.int 2) [wX]])
     (fps := [[], [], [wX]])

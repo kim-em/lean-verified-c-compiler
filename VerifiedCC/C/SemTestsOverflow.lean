@@ -110,8 +110,8 @@ theorem ovf_add_step :
   unfold ovfR
   refine ⟨_, .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
     (noConflict_first _)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
-  exact ⟨_, .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
+  exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
     (.int (ints := [0, 0, 0, 128]) (exposeInts _ [0, 0, 0, 128]) rfl)⟩
 
 /-- `__builtin_sub_overflow(0, 1, &u)` with `u` an `unsigned int`: it
@@ -122,8 +122,8 @@ theorem ovf_unsigned_step :
   unfold ovfR
   refine ⟨_, .overflow (k := .uint) (pq := uintTy) (c := .int 4 false) (al := 4) (b := 0) (off := 0) rfl rfl rfl
     (noConflict_first _)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
-  exact ⟨_, .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
+  exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
     (.int (ints := [255, 255, 255, 255]) (exposeInts _ [255, 255, 255, 255]) rfl)⟩
 
 /-! ### Undefined stores -/
@@ -210,8 +210,8 @@ theorem ovf_assign_same_ok :
   unfold ovfR
   refine ⟨_, .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
     (noConflict_first _)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
-  refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl .whole rfl (by decide)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
+  refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl) ?_⟩
   unfold WriteClash Touch.Same
   decide
@@ -254,13 +254,13 @@ theorem ovf_both_orders :
     unfold ovfR
     exact .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
       (noConflict_first _)
-      (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl)
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl)
   refine ⟨⟨.kid (i := 0) rfl .here, ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
-      (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
         (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)) (by simp [WriteClash]), rfl⟩,
     .kid (i := 1) rfl .here, hov, .arith rfl (noConflict_nil_right _) rfl⟩,
     .kid (i := 1) rfl .here, .kid (i := 0) rfl .here, _, .load (c := .int 4 true) (al := 4) rfl rfl
-      (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
         (.int (ints := [3, 0, 0, 0]) (exposeInts _ [3, 0, 0, 0]) rfl)) (by simp)) (by simp [WriteClash]), .arith rfl (noConflict_nil_right _) rfl⟩
 
 end VerifiedCC.C.SemTestsOverflow

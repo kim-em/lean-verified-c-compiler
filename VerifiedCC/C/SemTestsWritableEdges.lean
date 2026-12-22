@@ -61,7 +61,7 @@ def s1CfBlk : Block := wblk { wobj 0 with type := .mk (.array intTy (.fixed 2)) 
 part, resolves, encodes and steps**, so `no_store_s1_8` is refused for
 the `const` byte alone. -/
 theorem store_s1_8_cf (v : Int) : ∃ m', (mem1 s1CfBlk).Store (.int 8 true) 4 (.blk 0 0 .whole) (.int v) 0 0 m' :=
-  ⟨_, .mk (.blk rfl rfl .whole rfl (by decide)
+  ⟨_, .mk (.blk rfl rfl rfl (by decide)
     (SemTestsR1.aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl⟩
 
 /-- A 4-byte store at offset 1, unaligned, reaching byte 4. -/
@@ -167,7 +167,7 @@ def oBlk : Block := wblk O2 8
 /-- **A whole-structure store into `m` steps.** -/
 theorem storeAgg_mut (bs : List AByte) (hl : bs.length = 4) :
     ∃ m', (mem1 oBlk).StoreAgg 4 4 (.blk 0 0 .whole) bs 0 0 m' :=
-  ⟨_, .mk (.blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+  ⟨_, .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
     ⟨rfl, fun j k _ hj hm ⟨_, hc⟩ => o2_not_const (by omega) (BitVec.lt_of_getLsbD hm) hc⟩ hl⟩
 
 /-- **One into `c` has no step**, so it is undefined (C17 6.7.3p6). -/
@@ -249,7 +249,7 @@ def cpBlk : Block :=
 /-- **A store to `p` steps**: the `const` of its referent does not make
 the pointer object's bytes `const`. -/
 theorem store_ptr_to_const (v : Int) : ∃ m', (mem1 pcBlk).Store (.int 8 true) 8 (.blk 0 0 .whole) (.int v) 0 0 m' :=
-  ⟨_, .mk (.blk rfl rfl .whole rfl (by decide)
+  ⟨_, .mk (.blk rfl rfl rfl (by decide)
     (SemTestsR1.aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl⟩
 
 /-- **No store to any byte of `q`**, of any positive size (C17 6.7.3p7). -/

@@ -230,7 +230,7 @@ of a pointer's size in the footprint: its bytes, read as an unsigned
 integer, are zero. -/
 theorem nullptr_load :
     Red ctxA npLoad ptrObj (.val (.int 0) [⟨false, 0, 0, 8, false, false, false, .plain⟩]) (ptrObj.commit (.blk 0 0 .whole) true) := by
-  refine .loadNullptr rfl rfl (.mk (blk := B0) (.blk rfl rfl .whole rfl (by decide)
+  refine .loadNullptr rfl rfl (.mk (blk := B0) (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])
   exact Mem.Decode.int (s := false) (n := 8) (ints := [0, 0, 0, 0, 0, 0, 0, 0])
     (exposeZeros (ptrObj.commit (.blk 0 0 .whole) true) [0, 0, 0, 0, 0, 0, 0, 0]) rfl
@@ -244,7 +244,7 @@ value (C23 7.21.2). -/
 theorem nullptr_load_frag :
     ∃ m', Red ctxA npLoad nullFragObj (.val (.int 0) [⟨false, 0, 0, 8, false, false, false, .plain⟩]) m' := by
   refine ⟨nullFragObj.commit (.blk 0 0 .whole) true, .loadNullptr rfl rfl (.mk (blk := { B0 with contents := fun i => .frag (.addr 0) i })
-    (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])⟩
+    (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])⟩
   have he : ∀ m : Mem, ∀ l : List Nat, Mem.ExposeFrags m (l.map fun i => .frag (.addr 0) i) m := by
     intro m l; induction l with
     | nil => exact .nil
@@ -423,7 +423,7 @@ theorem nullptr_assign (v : Val) (hv : v = .int 0 ∨ v = .ptr (.addr 0)) :
       (.val (.int 0) [⟨true, 0, 0, 8, false, false, false, .plain⟩]) m' ∧
       ∀ i < 8, (m'.blocks 0).map (·.contents i) = some (.frag (.addr 0) i) := by
   refine ⟨_, .assignNullptr rfl rfl (by rcases hv with rfl | rfl <;> trivial) (noConflict_nil_left _)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl) ?_, ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl) ?_, ?_⟩
   · unfold WriteClash Touch.Same
     decide
   · decide
@@ -446,7 +446,7 @@ theorem nullptr_init (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) :
     ∃ m', Step L2 E log (.expr (.val (.int 0) []) (.init 0 0 npTy) k a stk ptrObj) none (.stmt .null k a stk m') ∧
       ∀ i < 8, (m'.blocks 0).map (·.contents i) = some (.frag (.addr 0) i) :=
   ⟨_, .initNullptr rfl rfl trivial
-    (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl),
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl),
     by decide⟩
 
 /-- `volatile nullptr_t`. -/
@@ -497,10 +497,10 @@ theorem intPtrAdd_step :
     ∃ m', Red ctxA (ipaR (.blk 0 4 .whole)) ptrObj (.val (.int 1) [⟨false, 0, 0, 1, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' := by
   refine ⟨_, .intPtrAdd (x := 0) (c := .bool) (al := 1) (b := 0) (off := 0) (m₁ := ptrObj.commit (.blk 0 0 .whole) true)
     (m₂ := (ptrObj.commit (.blk 0 0 .whole) true).commitAdd (.blk 0 4 .whole) ((0 : Int) * ((4 : Nat) : Int))) rfl rfl (compoundNC_nil_right _ _)
-    (.ofLoad (.mk (.blk (blk := B0) rfl .whole rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _) (Nat.one_dvd _))) rfl
+    (.ofLoad (.mk (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _) (Nat.one_dvd _))) rfl
       (.bool (exposeInts _ [0]) rfl (by decide))) (by simp))
-    (.blk (blk := B0) rfl .whole rfl rfl (by decide) (by decide) (by decide)) (.toBool (t := true) rfl)
-    (.mk (blk := B0) (.blk (blk := B0) rfl .whole rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _)
+    (.blk (blk := B0) rfl rfl rfl (by decide) (by decide) (by decide)) (.toBool (t := true) rfl)
+    (.mk (blk := B0) (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _)
       (Nat.one_dvd _))) rfl (by writable_bytes) rfl) ?_ (fun _ _ h h' => by cases h; cases h')⟩
   unfold WriteClash Touch.Same
   decide
@@ -526,16 +526,16 @@ theorem intPtrAdd_long :
   apply Exists.intro
   apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12 .whole)
     rfl rfl (compoundNC_nil_right _ _)
-  · exact .ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
+  · exact .ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
       (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
-  · exact .blk rfl rfl .whole rfl (by decide) (by decide) (by decide)
+  · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
   · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12 .whole)) lObj' (.int 4108)
     refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := lObj') (blk := { lBlk with exposed := true })
-      (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
@@ -571,16 +571,16 @@ theorem intPtrAdd_char_pick :
   apply Exists.intro
   apply Red.intPtrAdd (x := 0) (c := .int 1 false) (al := 1) (b := 0) (off := 0) (m₁ := cObj0) (q' := .blk 0 1 .whole)
     rfl rfl (compoundNC_nil_right _ _)
-  · exact .char (.pick (x := 0) (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+  · exact .char (.pick (x := 0) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl)
-  · exact .blk (blk := cBlk0) rfl .whole rfl rfl (by decide) (by decide) (by decide)
+  · exact .blk (blk := cBlk0) rfl rfl rfl (by decide) (by decide) (by decide)
   · show Conv T _ cObj0 .pointerToInt ptrTy.ty ucIQT.ty (.ptr (.blk 0 1 .whole)) cObj0' (.int 17)
     refine .ptrToInt (k := .uchar) (a := BitVec.ofNat 64 (16 + 1)) rfl ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := cBlk0) rfl (by decide) (.mk (blk := cBlk0) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := cObj0') (blk := { cBlk0 with exposed := true })
-      (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
+      (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
@@ -637,7 +637,7 @@ theorem cpaR_no_step_at2 : ¬ ∃ r' m', Red ctxA cpaR cObj2 r' m' := by
 /-- **...so the GNU `c += a` is undefined on the original memory**
 (`RedUB.picked`): the execution that picks 2 has no step. -/
 theorem intPtrAdd_char_picked_ub : RedUB ctxA cpaR cObj :=
-  .picked (xs := [2]) .refl ⟨_, _, .int 1 false, 1, rfl, rfl, rfl, rfl, .blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)⟩
+  .picked (xs := [2]) .refl ⟨_, _, .int 1 false, 1, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)⟩
     (.mk rfl rfl rfl ⟨0, by decide, rfl⟩) ⟨by simp [RExpr.done], rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩
     cpaR_no_step_at2
 
@@ -654,16 +654,16 @@ theorem intPtrAdd_after_call :
   apply Exists.intro
   apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12 .whole)
     rfl rfl ⟨noConflict_nil_left _, by rintro ⟨x, -, y, hy, -⟩; simp at hy⟩
-  · exact .ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
+  · exact .ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
       (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
-  · exact .blk rfl rfl .whole rfl (by decide) (by decide) (by decide)
+  · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
   · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12 .whole)) lObj' (.int 4108)
     refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := lObj') (blk := { lBlk with exposed := true })
-      (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
