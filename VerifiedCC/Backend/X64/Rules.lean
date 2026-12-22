@@ -879,9 +879,11 @@ inductive FSig where
   | vstore (t : Sty)
   /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
   `Cfg.Inst.dynAlloc`, `alloca`) and atomic operations
-  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md): selection refuses them,
+  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md), and the varargs
+  builtins (`IR.Instr.vaStart`, `vaEnd`): selection refuses them,
   through `ShapeExtra` (`Select.instExtra`), until milestone 9's PR 5
-  (the dynamic forms) and PR A4 (the atomic operations); their fixed
+  (the dynamic forms), PR A4 (the atomic operations) and varargs-defs
+  PR 1b-ii (the varargs builtins); their fixed
   rule emits no code and is never reached from a checked unit. -/
   | dyn
   deriving DecidableEq, Repr

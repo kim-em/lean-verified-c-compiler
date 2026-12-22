@@ -46,7 +46,7 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
   match s, hrel, hown, hfn, hcode, hreach, hheap with
   | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach, hheap =>
     subst hb; subst ht
-    -- No atomic operation (`OpsStatic`).
+    -- No atomic operation and no varargs builtin (`OpsStatic`, `Instr.flatRefused`).
     have hat : i.flatRefused = false := hops _ _ _ _ _ hcode.1
     have hsym := ha.addrSym hsr
     have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots

@@ -383,8 +383,9 @@ theorem inv_vaEnd {nm : String} {fe : Bool} {e ty c l} (ih : RInvAt X fl e) :
   rw [hn₂]
   exact .vaEnd hl
 
-/-- A builtin with one operand other than `va_start` and `va_end`: a
-byte swap or bit count (`inv_vaStart`, `inv_vaEnd` are those two). -/
+/-- A builtin with one operand other than `va_start` and `va_end`
+(`inv_vaStart`, `inv_vaEnd` are those two): its lowering succeeds only
+for a byte swap or bit count. -/
 theorem inv_builtin {nm : String} {fe : Bool} {b e ty c l} (hb : b ≠ .vaStart ∧ b ≠ .vaEnd) (ih : RInvAt X fl e) :
     RInvAt X fl (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l) := by
   intro s r s' h

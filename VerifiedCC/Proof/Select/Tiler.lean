@@ -527,8 +527,9 @@ theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h 
 
 /-- A straight-line instruction's tile is never empty (but for milestone
 9's dynamic pointer arithmetic, refused by `ShapeExtra` until its PR 5,
-and the atomic operations, refused until docs/design/ATOMICS.md's PR
-A4: their rule emits no code). -/
+the atomic operations, refused until docs/design/ATOMICS.md's PR A4,
+and the varargs builtins, refused until varargs-defs PR 1b-ii
+(`flatRefused`): their rule emits no code). -/
 theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
     (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.flatRefused = false) (k : Nat) :
     (tileInstr opt i k).1 ≠ [] := by
@@ -549,8 +550,8 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
       | cases hv
 
 /-- The code of an instruction is never empty (but for milestone 9's
-dynamic pointer arithmetic and the atomic operations, as
-`tileInstr_ne_nil`). -/
+dynamic pointer arithmetic, the atomic operations and the varargs
+builtins, as `tileInstr_ne_nil`). -/
 theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hd : i.isDyn = false) (ha : i.flatRefused = false) (k : Nat) :
     (selInstr opt i k).1 ≠ [] := by
   cases i with

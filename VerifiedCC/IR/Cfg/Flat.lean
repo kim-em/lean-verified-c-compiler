@@ -902,9 +902,11 @@ inductive FStep : FState → Option C.Event → FState → Prop
   | instr {a i body term stk m temps m'} :
       a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = some (temps, m') →
       FStep (.run a (.op i :: body) term stk m) none (.run { a with temps } body term stk m')
-  /-- An undefined instruction (an undefined integer operation, an access
-  to reserved, volatile (`ordReserved`) or unmapped bytes, a store to a
-  byte not known to be writable, `writableB`). -/
+  /-- An instruction the flat machine does not run: an undefined one (an
+  undefined integer operation, an access to reserved, volatile
+  (`ordReserved`) or unmapped bytes, a store to a byte not known to be
+  writable, `writableB`), or one it refuses for now (the atomic
+  operations and the varargs builtins, `Instr.flatRefused`). -/
   | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) → isVol i = false →
       a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = none →
       FStep (.run a (.op i :: body) term stk m) none .wrong

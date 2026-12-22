@@ -153,12 +153,15 @@ inductive Instr where
       (order : LeanCFrontend.Ast.MemOrder) (fn : Bool)
   /-- `atomic_thread_fence(order)` (C17 7.17.4.1; `C.AtomicStep.fence`). -/
   | afence (order : LeanCFrontend.Ast.MemOrder)
-  -- Varargs-defs PR 1b: the varargs builtins of a variadic definition.
-  /-- `va_start(*p, ...)` (C17 7.16.1.4; `C.Red.vaStart`): the `va_list`
-  structure at `p` set from the activation's variadic frame. -/
+  -- Varargs-defs PR 1b: the `va_list` operations `va_start` and `va_end`.
+  /-- `va_start(ap, parmN)` (C17 7.16.1.4; `C.Red.vaStart`), with `p` the
+  pointer to the `va_list` structure that the operand `ap` elaborates to:
+  the structure set from the activation's variadic frame (only a variadic
+  activation has one). -/
   | vaStart (p : Expr .ptr)
-  /-- `va_end(*p)` (C17 7.16.1.3; `C.Red.vaEnd`): the `va_list` structure
-  at `p` ended. -/
+  /-- `va_end(ap)` (C17 7.16.1.3; `C.Red.vaEnd`), with `p` as for
+  `vaStart`: the structure ended. It needs no variadic frame (a function
+  may end a list it initialised with `va_copy`, 7.16.1p1). -/
   | vaEnd (p : Expr .ptr)
   deriving Repr
 
@@ -174,8 +177,10 @@ def Instr.isVa : Instr → Bool
   | .vaStart _ | .vaEnd _ => true
   | _ => false
 
-/-- The instruction has no flat step yet (`Bridge.StaticInst`,
-`Bridge.OpsStatic`) and selection refuses it (`Select.scaleOkB`),
+/-- The flat semantics does not run the instruction yet (`FAct.instr`
+gives it no action, so `FStep.instrWrong` steps it to `.wrong`), the
+bridge's premise excludes it (`Bridge.StaticInst`, `Bridge.OpsStatic`)
+and selection refuses it (`Select.scaleOkB`),
 interim: an atomic operation (until docs/design/ATOMICS.md's PRs A2
 and A4) or a varargs builtin (until varargs-defs PR 1b-ii). -/
 def Instr.flatRefused (i : Instr) : Bool := i.isAtomic || i.isVa

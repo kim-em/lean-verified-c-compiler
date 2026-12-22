@@ -380,8 +380,8 @@ theorem isVa_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isVa = false
 theorem flatRefused_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.flatRefused = false := by
   simp [IR.Instr.flatRefused, isAtomic_of_scaleOkB h, isVa_of_scaleOkB h]
 
-/-- What selection's correctness needs of an instruction: `ptrDiff`'s
-scale is in range, and a call agrees with its signature (`Instr.sigOk`:
+/-- What selection's correctness needs of an instruction: `scaleOkB`
+(`ptrDiff`'s scale is in range, and none of the forms it refuses), and a call agrees with its signature (`Instr.sigOk`:
 the arguments have the parameter types, the destination the result
 type). A volatile access is selected by its fixed rule since volatile
 part (c)'s c-1b-ii. Milestone 9's dynamic allocations (`dynAlloc`,

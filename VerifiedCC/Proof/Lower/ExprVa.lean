@@ -16,8 +16,10 @@ same started list), the same result memory, and for `va_start` the same
 variadic frame, the lowered context's being the C activation's
 (`AtomR.va`, from `ActRAt.va`). The IR is x86-64 only, so the target
 condition of the C rules holds (`NodeEnv.T`). If the lowered instruction
-has no step, neither has C's redex, which is in the slice (the target's
-`va_list` is System V's): C goes wrong. No `pendLift` alternative of
+has no step, neither has C's redex once its operand has caught up to a
+pointer, and that redex is in the C semantics' coverage (`RedInSlice`:
+the target's `va_list` is System V's; the intake's `Slice.checkExpr`
+still refuses both builtins): C goes wrong. No `pendLift` alternative of
 `Red` applies, the redex having no pending operand.
 
 Owner: lane A (`Lower.correct`).
@@ -31,8 +33,8 @@ open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-/-- The target has System V's `va_list`, so the varargs builtins are in
-the slice. -/
+/-- The target has System V's `va_list`, so the varargs builtins' redexes
+are in the C semantics' coverage (`RedInSlice`). -/
 theorem vaList_sysv (h : L.target = Target.x86_64_linux) : L.target.vaList = .sysvX86_64 := by
   rw [h]; rfl
 
