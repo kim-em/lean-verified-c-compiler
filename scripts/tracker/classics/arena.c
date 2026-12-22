@@ -43,6 +43,11 @@ static const unsigned char aligns[] = { 1, 8, 1, 8, 4, 2, 1, 8 };
 
 int main(void) {
   int i, n = 0;
+#ifdef ARENA_REPEAT
+  /* bench/run.py's bench-sized build: ARENA_REPEAT repetitions. */
+  for (long rep = 0; rep < ARENA_REPEAT; rep++) {
+  top = 0;
+#endif
   for (i = 0; i < 8; i++) {
     unsigned char *p = alloc(sizes[i], aligns[i]);
     print_uint((unsigned long)((uintptr_t)p - (uintptr_t)arena_words));
@@ -52,5 +57,8 @@ int main(void) {
     n++;
   print_uint((unsigned long)n);
   putchar('\n');
+#ifdef ARENA_REPEAT
+  }
+#endif
   return 0;
 }

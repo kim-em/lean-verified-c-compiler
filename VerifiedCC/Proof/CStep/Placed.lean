@@ -1216,8 +1216,8 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         exact ht ⟨_, _, _, _, _, _, _, _, hc₁, ha, hi, hc₂, hs, hwc⟩
       | fcompound _ _ _ _ _ hf => cases k <;> simp [arithIntOf, arithFltOf] at hk hf
   ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ x} hw hpos hv hacc hnc hl ht := by
-    obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
-    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
+    obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
+    refine .inr (fixed_redUB hfix ⟨_, rfl, hacc⟩ ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       rcases hk with rfl | rfl <;> rfl
     · refine Red.noStep_of_imm (by simp [RExpr.done]) (by simp) fun r' m' hred hnp => ?_
@@ -1228,7 +1228,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | ptrCompound _ hacc' _ hl' ha hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
-        rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
   incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hl ht := by
     obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
@@ -1246,8 +1246,8 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         exact ht ⟨_, _, _, _, _, _, _, hl₁, hc₁, ha, rfl, hi, hs, hwc⟩
       | fincDec _ _ hf => cases k <;> simp [arithIntOf, arithFltOf] at hk hf
   ptrIncDec {pre inc l sz ty p fp m al b off m₁ x} hw hpos hv hacc hl ht := by
-    obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
-    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
+    obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
+    refine .inr (fixed_redUB hfix ⟨_, rfl, hacc⟩ ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       subst hk; rfl
     · refine Red.noStep_of_imm (by simp [RExpr.done]) (by simp) fun r' m' hred hnp => ?_
@@ -1257,7 +1257,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | ptrIncDec _ hacc' hl' ha hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
-        rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
   fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} hw hpos hv hacc hs hnc hl ht := by
     obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
