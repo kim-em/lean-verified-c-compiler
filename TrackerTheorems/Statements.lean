@@ -110,10 +110,14 @@ found there occupies, its terminator included (an empty string's call
 still reads the null byte), touches no object defined `volatile`, judged
 as the builtins judge their operands (`VolTouch` of the object the
 argument expression points to, `addrObj`, as `RedUB.volCopy` does for
-`memcpy`): by designation where the expression names the object, so
-that `(const char *)u.v` of the volatile member `v` of `union { volatile
-char v[2]; char s[2]; } u` is volatile though `s` covers its bytes, and
-by the bytes of the range otherwise (`Block.VolBits`). An object the
+`memcpy`): by designation where the expression names the object, and
+by the bytes of the range otherwise (`Block.VolBits`). An array named
+whole carries no volatility of its own (`namedObj`), so a named
+volatile array is judged by its volatile ranges' bits:
+`(const char *)s.v` of `struct { volatile char v[2]; char t; } s` is
+volatile, but `(const char *)u.v` of `union { volatile char v[2]; char
+s[2]; } u` is not, since `s` covers its bytes (more defined than C17,
+docs/C-SEMANTICS.md, c17-1296-1). An object the
 source semantics represents with no volatile ranges (an `EnvOp.alloc`
 block, an `EnvStatic` object with no linked symbol) is not volatile
 here, as for the builtins (docs/C-SEMANTICS.md, c17-60). -/

@@ -7861,7 +7861,7 @@ volatile object whatever the access designates, and a copy all of whose
 candidates are volatile refers to a volatile object, through a
 non-volatile lvalue (6.7.3p6) or against 6.5p7, so no access C17
 defines is undefined here. Where the bits do not show what the access
-designates, it is defined here, more defined than C17, in six cases:
+designates, it is defined here, more defined than C17, in seven cases:
 
 * <a id="c17-1048-1"></a>**A union's overlapping members through a
   pointer.** C17 has `*(int *)&u.v` for `union { volatile int v; int i;
@@ -7935,6 +7935,27 @@ designates, it is defined here, more defined than C17, in six cases:
   leaf and the access is defined (`fam_pad_ptr_defined`). *More defined
   than C17 (6.7.3p6, 6.7.2.1p18): forbids* treating such an access as
   unreachable.
+* <a id="c17-1296-1"></a>**A union's volatile array member, named.**
+  C17 has a non-volatile access to the bytes of `uw.v`, for `union { int
+  a[2]; volatile int v[2]; } uw`, through a designation of the whole
+  array refer to `uw.v`'s volatile elements: undefined. Here an array's
+  own type carries no qualifier (6.7.3p9 qualifies its elements), so a
+  designation that names the array, not an element (`namedObj`), gives
+  it no volatility, and `uw.a` covers every byte of it, so none is a
+  volatile bit (`Block.VolBits`): `VolTouch` finds nothing, and the
+  access is defined. This reaches every user of `VolTouch` given such a
+  designation (`addrObj` of the decayed array): a `memcpy` from or to
+  `uw.v` (`RedUB.volCopy`, `memcpy_union_vol_array_member`), a `va_list`
+  operand that is a union's volatile `va_list` member (`RedUB.volVa`),
+  and the string a stdio call reads at `(const char *)u.v` for `union {
+  volatile char v[2]; char s[2]; } u` (`StrNonVol`,
+  `volTouch_array_member_today`). An element designated (`uw.v[0]`) is
+  a volatile lvalue, and a structure's volatile array member,
+  whose bytes no other member covers, is judged by its bits, so a copy
+  from `sva.v` for `struct { volatile int v[2]; int s; } sva` touches
+  them (`memcpy_struct_vol_array_member`). *More defined than C17
+  (6.7.3p6): forbids* treating such an access as unreachable
+  ([#1296](https://github.com/kim-em/lean-verified-c-compiler/issues/1296)).
 
 No program the intake accepts reaches any of them but the fourth: each needs a
 volatile member of a structure or union, which `Slice.memberOk` refuses
@@ -13712,6 +13733,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Volatile accesses](#c17-1048-4) | 6.7.3p6 | treating a non-volatile access to an object a unit only declares `volatile`, reached through a pointer foreign code passes, as unreachable |
 | [Volatile accesses](#c17-1048-5) | 6.7.3p6 | treating a non-volatile access through a pointer to bytes of a longer volatile union member beyond a shorter non-volatile one as unreachable |
 | [Volatile accesses](#c17-1048-6) | 6.7.3p6, 6.7.2.1p18 | treating a non-volatile access through a pointer to a volatile flexible array member's element that lies in the structure's padding as unreachable |
+| [Volatile accesses](#c17-1296-1) | 6.7.3p6 | treating a non-volatile access through a designation of a union's whole volatile array member, whose bytes a non-volatile member also covers, as unreachable (`memcpy`, a `va_list` operand, a stdio call's string) |
 | [Volatile accesses](#c17-124) | 6.7.3p6, 6.5.16p3, 6.5.16.2p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object, or, in a state where that read would still record a dead block's address, on its strength at all (C2a; judged per state, `earlyVolObj`); the non-volatile-access verdict only, as a load that fails for some placement (6.2.6.1p5) stays reported early (`RedUB.earlyRead`) |
 | [Volatile read-modify-write](#c17-61) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
 | [Volatile read-modify-write](#c17-62) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |

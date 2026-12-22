@@ -1833,6 +1833,12 @@ def ssComp : Composite :=
     members := #[{ name := some "a", type := .mk (.array uTy (.fixed 1)) {} none, offset := 0, align := 4 },
       { name := some "pad", type := intTy, offset := 4, align := 4 }] }
 
+/-- `struct { volatile int v[2]; int s; }`, at index 8. -/
+def svaComp : Composite :=
+  { tag := none, isUnion := false, size := 12, align := 4, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "v", type := .mk (.array vintTy (.fixed 2)) {} none, offset := 0, align := 4 },
+      { name := some "s", type := intTy, offset := 8, align := 4 }] }
+
 /-- `struct S;`, incomplete in this unit, at index 7. -/
 def incComp : Composite :=
   { tag := some "S", isUnion := false, size := 0, align := 0, complete := false, hasFlexibleArray := false,
@@ -1852,7 +1858,7 @@ def gU : GlobalVar :=
 
 def unitU : Program where
   target := "x86_64-linux"
-  composites := #[uvComp, svU, nuComp, saComp, ssComp, flexEnU, uawComp, incComp]
+  composites := #[uvComp, svU, nuComp, saComp, ssComp, flexEnU, uawComp, incComp, svaComp]
   enums := #[]
   strings := #[]
   globals := #[gU, sInc]
@@ -1869,7 +1875,8 @@ def bodyU : FunctionBody :=
       { name := "ss", type := .mk (.array (.mk (.composite 4) {} none) (.fixed 2)) {} none, align := 4, loc := default },
       { name := "va", type := .mk (.array vintTy (.fixed 1)) {} none, align := 4, loc := default },
       { name := "fs", type := .mk (.composite 5) {} none, align := 8, loc := default },
-      { name := "uw", type := .mk (.composite 6) {} none, align := 4, loc := default }] }
+      { name := "uw", type := .mk (.composite 6) {} none, align := 4, loc := default },
+      { name := "sva", type := .mk (.composite 8) {} none, align := 4, loc := default }] }
 
 def actU : Act :=
   { unit := 0, fn := default, body := bodyU,
@@ -1878,13 +1885,14 @@ def actU : Act :=
 def XU : Ctx := ⟨LU, actU⟩
 
 /-- The declarations of `bodyU`'s aggregates: `union uv ua[2]`, `struct
-ss ss[2]`, `struct sa sa`, `volatile int va[1]`, `fs` and `uw`. -/
+ss ss[2]`, `struct sa sa`, `volatile int va[1]`, `fs`, `uw` and `sva`. -/
 def uaQT : QualType := .mk (.array uTy (.fixed 2)) {} none
 def ssQT : QualType := .mk (.array (.mk (.composite 4) {} none) (.fixed 2)) {} none
 def saQT : QualType := .mk (.composite 3) {} none
 def vaQT : QualType := .mk (.array vintTy (.fixed 1)) {} none
 def fsQT : QualType := .mk (.composite 5) {} none
 def uwQT : QualType := .mk (.composite 6) {} none
+def svaQT : QualType := .mk (.composite 8) {} none
 
 /-- `struct S { int a; volatile int v; }`, `s`'s type in the other unit
 that defines it (its block's declared type, in that unit's table). -/
@@ -2883,6 +2891,45 @@ def uwPlus0 : Ast.Expr :=
 theorem memcpy_ptr_add_array :
     addrObj uwPlus0 = some uwA ∧ ¬ VolTouch XU (addrObj uwPlus0) (uB 16 uwQT) 0 8 (fun _ => 255) := by
   refine ⟨rfl, fun h => ?_⟩
+  rcases h with h | h
+  · cases h.1
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
+
+/-- **A copy from a union's volatile array member, named, is judged by
+the bits** (pins today's behaviour; see #1296, docs/C-SEMANTICS.md
+c17-1296-1): for `union { int a[2]; volatile int v[2]; } uw`, `uw.v`
+names an array, whose own type is not volatile (C17 6.7.3p10, N1570's
+p9, qualifies its elements), so `namedObj` gives it no volatility, and its bytes are
+`uw.a`'s too, so none is a volatile bit: a copy from `uw.v` touches
+nothing here, though C17 6.7.3p7 (N1570's p6) makes it an access to a
+volatile object through a non-volatile lvalue. Over a block all of
+whose bits are volatile, the same copy touches them. -/
+def uwV : Ast.Expr := mem' (varU "uw" uwQT) 6 1 (.mk (.array vintTy (.fixed 2)) {} none)
+
+theorem memcpy_union_vol_array_member :
+    ¬ VolTouch XU ((some (decayArg uwV)).bind addrObj) (uB 16 uwQT) 0 8 (fun _ => 255) ∧
+      VolTouch XU ((some (decayArg uwV)).bind addrObj) (vB 16) 0 8 (fun _ => 255) := by
+  refine ⟨fun h => ?_, .inr ⟨(0, 8), by decide, Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)⟩⟩
+  rcases h with h | h
+  · cases h.1
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
+
+/-- **A copy from a structure's volatile array member, named, touches
+it** (#1296): for `struct { volatile int v[2]; int s; } sva`, `sva.v`
+names an array whose type is not volatile (`namedObj` gives it no
+volatility, as for `uw.v`), but no other member covers its bytes, so
+they are volatile bits (`volRanges`, `Block.VolBits`): a copy of all of
+`sva.v`, or of one byte of it, touches them, and one of `sva.s` does
+not. -/
+def svaV : Ast.Expr := mem' (varU "sva" svaQT) 8 0 (.mk (.array vintTy (.fixed 2)) {} none)
+
+theorem memcpy_struct_vol_array_member :
+    VolTouch XU ((some (decayArg svaV)).bind addrObj) (uB 16 svaQT) 0 8 (fun _ => 255) ∧
+      VolTouch XU ((some (decayArg svaV)).bind addrObj) (uB 16 svaQT) 4 1 (fun _ => 255) ∧
+      ¬ VolTouch XU ((some (addrArg (mem' (varU "sva" svaQT) 8 1 intTy))).bind addrObj) (uB 16 svaQT) 8 4
+        (fun _ => 255) := by
+  refine ⟨.inr ⟨(0, 8), by decide, Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)⟩,
+    .inr ⟨(0, 8), by decide, Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)⟩, fun h => ?_⟩
   rcases h with h | h
   · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
