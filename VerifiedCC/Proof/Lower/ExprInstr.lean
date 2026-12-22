@@ -173,7 +173,7 @@ theorem step_loadFn {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RE
   | @load _ _ _ _ _ _ q b off _ v hp hl =>
     rw [hrk] at hl
     have hl : C.Mem.Load m .fnPtr al q b off _ v := hl
-    have hlv : m.LoadV .fnPtr al q b off _ v := .ofNonChar hl (by intro _ e; cases e)
+    have hlv : m.LoadV .fnPtr al q b off _ v := .ofNonPick hl rfl
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.ptr, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq

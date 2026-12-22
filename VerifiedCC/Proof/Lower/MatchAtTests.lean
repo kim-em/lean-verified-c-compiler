@@ -127,7 +127,7 @@ result is an `int`, so the refusal is the initialiser's. -/
 #guard typedAt "int f(void) { double d = 1; return !d; }" = some (false, true)
 #guard bodyTagsF "int f(void) { double d = 1; return !d; }" "f" =
   ["scope [0]", "set itof", "init VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)",
-   "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set lnot", "ret value", "end"]
+   "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "set lnot", "ret value", "end"]
 #guard bodyTagsAny "int f(void) { double d = 1; return !d; }" "f" =
   ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a type outside the lowering's scalar types\""]
 

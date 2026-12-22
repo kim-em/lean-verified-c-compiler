@@ -125,43 +125,43 @@ def accBoth (src : String) : List String :=
 Each test runs at both flags (`accBoth`), which agree. -/
 
 #guard accBoth "int f(volatile int *p) { return *p; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4", "ret t1", "end"]
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4 char", "ret t1", "end"]
 -- The same without `volatile`: a plain `load`.
 #guard accBoth "int f(int *p) { return *p; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load i32 @t0 al4", "ret t1", "end"]
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load i32 @t0 al4 char", "ret t1", "end"]
 -- Widths and kinds: a signed character read as a character, an unsigned
 -- short, a long, a `_Bool` (a plain byte), an unsigned character.
 #guard accBoth "int f(volatile signed char *a, volatile unsigned short *b, volatile long *c, volatile _Bool *d, volatile unsigned char *e) { return *a + *b + *c + *d + *e; }" =
   ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i8 @t0 al1 char", "t2 := i32(t1)", "t3 := load ptr @&slot1 al8",
-   "t4 := vload u16 @t3 al2", "t5 := i32(t4)", "t6 := (t2 + t5)", "t7 := i64(t6)", "t8 := load ptr @&slot2 al8",
-   "t9 := vload i64 @t8 al8", "t10 := (t7 + t9)", "t11 := load ptr @&slot3 al8", "t12 := vload u8 @t11 al1",
+   "t4 := vload u16 @t3 al2 char", "t5 := i32(t4)", "t6 := (t2 + t5)", "t7 := i64(t6)", "t8 := load ptr @&slot2 al8",
+   "t9 := vload i64 @t8 al8 char", "t10 := (t7 + t9)", "t11 := load ptr @&slot3 al8", "t12 := vload u8 @t11 al1",
    "t13 := i32(t12)", "t14 := i64(t13)", "t15 := (t10 + t14)", "t16 := load ptr @&slot4 al8",
    "t17 := vload u8 @t16 al1 char", "t18 := i32(t17)", "t19 := i64(t18)", "t20 := (t15 + t19)", "t21 := i32(t20)",
    "ret t21", "end"]
 -- A volatile pointer object, read through; the object it points to is
 -- not volatile, so the second read is plain.
 #guard accBoth "int f(int * volatile *pp) { return **pp; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload ptr @t0 al8", "t2 := load i32 @t1 al4", "ret t2", "end"]
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload ptr @t0 al8", "t2 := load i32 @t1 al4 char", "ret t2", "end"]
 -- A volatile lvalue of a non-volatile object (C-defined): a volatile
 -- access all the same.
 #guard accBoth "int f(void) { int x = 1; return *(volatile int *)&x; }" =
-  ["scope [0]", "init i32 @&slot0 1:i32 al4", "t0 := vload i32 @&slot0 al4", "ret t0", "end"]
+  ["scope [0]", "init i32 @&slot0 1:i32 al4", "t0 := vload i32 @&slot0 al4 char", "ret t0", "end"]
 -- A discarded read still reads (`v;`, `(void)v;`).
 #guard accBoth "void f(volatile int *p) { *p; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4", "end"]
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4 char", "end"]
 #guard accBoth "void f(volatile int *p) { (void)*p; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4", "end"]
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4 char", "end"]
 -- Only where evaluated: under the branch of `&&` and of `?:` that
 -- evaluates it, and not at all as the operand of `sizeof`.
 #guard accBoth "int f(int c, volatile int *p) { return c && *p; }" =
-  ["scope []", "t0 := load i32 @&slot0 al4", "if t0", "t2 := load ptr @&slot1 al8", "t3 := vload i32 @t2 al4",
+  ["scope []", "t0 := load i32 @&slot0 al4 char", "if t0", "t2 := load ptr @&slot1 al8", "t3 := vload i32 @t2 al4 char",
    "t1 := (t3 != 0:i32)", "else", "t1 := 0:i32", "end", "ret t1", "end"]
 #guard accBoth "int f(int c, volatile int *p, volatile int *q) { return c ? *p : *q; }" =
-  ["scope []", "t0 := load i32 @&slot0 al4", "if t0", "t2 := load ptr @&slot1 al8", "t3 := vload i32 @t2 al4", "t1 := t3",
-   "else", "t4 := load ptr @&slot2 al8", "t5 := vload i32 @t4 al4", "t1 := t5", "end", "ret t1", "end"]
+  ["scope []", "t0 := load i32 @&slot0 al4 char", "if t0", "t2 := load ptr @&slot1 al8", "t3 := vload i32 @t2 al4 char", "t1 := t3",
+   "else", "t4 := load ptr @&slot2 al8", "t5 := vload i32 @t4 al4 char", "t1 := t5", "end", "ret t1", "end"]
 #guard accBoth "int f(int c, volatile int *p) { return c || *p; }" =
-  ["scope []", "t0 := load i32 @&slot0 al4", "if t0", "t1 := 1:i32", "else", "t2 := load ptr @&slot1 al8",
-   "t3 := vload i32 @t2 al4", "t1 := (t3 != 0:i32)", "end", "ret t1", "end"]
+  ["scope []", "t0 := load i32 @&slot0 al4 char", "if t0", "t1 := 1:i32", "else", "t2 := load ptr @&slot1 al8",
+   "t3 := vload i32 @t2 al4 char", "t1 := (t3 != 0:i32)", "end", "ret t1", "end"]
 #guard accBoth "unsigned long f(volatile int *p) { return sizeof *p; }" =
   ["scope []", "ret 4:u64", "end"]
 -- Forming an address reads nothing.
@@ -170,25 +170,25 @@ Each test runs at both flags (`accBoth`), which agree. -/
 -- A named volatile object, read in a discarded expression and as the
 -- left operand of a comma.
 #guard accBoth "int f(void) { volatile int v; v = 7; v; (void)v; return (v, 0); }" =
-  ["scope [0]", "vstore i32 @&slot0 7:i32 al4", "t0 := vload i32 @&slot0 al4", "t1 := vload i32 @&slot0 al4",
-   "t2 := vload i32 @&slot0 al4", "ret 0:i32", "end"]
+  ["scope [0]", "vstore i32 @&slot0 7:i32 al4", "t0 := vload i32 @&slot0 al4 char", "t1 := vload i32 @&slot0 al4 char",
+   "t2 := vload i32 @&slot0 al4 char", "ret 0:i32", "end"]
 -- The qualifier of each lvalue: a member inherits its structure's;
 -- both reads of `**pp` are volatile; a cast-qualified lvalue of a
 -- plain object is written and updated volatilely.
 #guard accBoth "struct S { int x; int y; }; int f(volatile struct S *p) { return p->y; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := ptrAdd t0 4:i64 x1 whole (some 8)", "t2 := vload i32 @t1 al4",
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := ptrAdd t0 4:i64 x1 whole (some 8)", "t2 := vload i32 @t1 al4 char",
    "ret t2", "end"]
 #guard accBoth "int f(volatile int * volatile *pp) { return **pp; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload ptr @t0 al8", "t2 := vload i32 @t1 al4", "ret t2", "end"]
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload ptr @t0 al8", "t2 := vload i32 @t1 al4 char", "ret t2", "end"]
 #guard accBoth "void f(int *p) { *(volatile int *)p = 5; *(volatile int *)p += 1; }" =
   ["scope []", "t0 := load ptr @&slot0 al8", "vstore i32 @t0 5:i32 al4", "t1 := load ptr @&slot0 al8",
-   "t2 := vload i32 @t1 al4", "t3 := i32(t2)", "t4 := (t3 + 1:i32)", "t5 := i32(t4)", "vstore i32 @t1 t5 al4", "end"]
+   "t2 := vload i32 @t1 al4 char", "t3 := i32(t2)", "t4 := (t3 + 1:i32)", "t5 := i32(t4)", "vstore i32 @t1 t5 al4", "end"]
 
 /-! ### Simple assignment: `vstore` of the converted value, which is the
 expression's value (not read again) -/
 
 #guard accBoth "void f(volatile short *p, short v) { *p = v; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load i16 @&slot1 al2", "vstore i16 @t0 t1 al2", "end"]
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load i16 @&slot1 al2 char", "vstore i16 @t0 t1 al2", "end"]
 #guard accBoth "int f(volatile int *p) { return *p = 3; }" =
   ["scope []", "t0 := load ptr @&slot0 al8", "vstore i32 @t0 3:i32 al4", "ret 3:i32", "end"]
 -- To a `_Bool`: 256 converts to 1 (`cmp(256, 0)`); to a pointer: null.
@@ -214,14 +214,14 @@ write. The value of a compound assignment and of a prefix `++`/`--` is
 the value stored; of a postfix one, the value read. -/
 
 #guard accBoth "int f(volatile int *p, volatile int *q) { return *p += *q; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load ptr @&slot1 al8", "t2 := vload i32 @t1 al4",
-   "t3 := vload i32 @t0 al4", "t4 := i32(t3)", "t5 := (t4 + t2)", "t6 := i32(t5)", "vstore i32 @t0 t6 al4", "ret t6",
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load ptr @&slot1 al8", "t2 := vload i32 @t1 al4 char",
+   "t3 := vload i32 @t0 al4 char", "t4 := i32(t3)", "t5 := (t4 + t2)", "t6 := i32(t5)", "vstore i32 @t0 t6 al4", "ret t6",
    "end"]
 #guard accBoth "int g(void); int f(volatile int *p) { return *p += g(); }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := call g()", "t2 := vload i32 @t0 al4", "t3 := i32(t2)",
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := call g()", "t2 := vload i32 @t0 al4 char", "t3 := i32(t2)",
    "t4 := (t3 + t1)", "t5 := i32(t4)", "vstore i32 @t0 t5 al4", "ret t5", "end"]
 #guard accBoth "int f(volatile int *p) { return *p -= 5; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4", "t2 := i32(t1)", "t3 := (t2 - 5:i32)",
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4 char", "t2 := i32(t1)", "t3 := (t2 - 5:i32)",
    "t4 := i32(t3)", "vstore i32 @t0 t4 al4", "ret t4", "end"]
 -- Narrowing to the object's width: a character read, the promoted
 -- addition, a byte store, whose value is the expression's.
@@ -230,29 +230,29 @@ the value stored; of a postfix one, the value read. -/
    "t4 := u8(t3)", "vstore u8 @t0 t4 al1", "t5 := i32(t4)", "ret t5", "end"]
 -- Shifts, both ways, by a count of another type.
 #guard accBoth "int f(volatile int *p, long n) { return *p <<= n; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load i64 @&slot1 al8", "t2 := vload i32 @t0 al4", "t3 := i32(t2)",
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load i64 @&slot1 al8 char", "t2 := vload i32 @t0 al4 char", "t3 := i32(t2)",
    "t4 := (t3 << t1)", "t5 := i32(t4)", "vstore i32 @t0 t5 al4", "ret t5", "end"]
 #guard accBoth "int f(volatile int *p, long n) { return *p >>= n; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load i64 @&slot1 al8", "t2 := vload i32 @t0 al4", "t3 := i32(t2)",
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load i64 @&slot1 al8 char", "t2 := vload i32 @t0 al4 char", "t3 := i32(t2)",
    "t4 := (t3 >> t1)", "t5 := i32(t4)", "vstore i32 @t0 t5 al4", "ret t5", "end"]
 -- The right operand's call, with its argument, before the read.
 #guard accBoth "int g(volatile int *); int f(volatile int *p) { return *p += g(p); }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load ptr @&slot0 al8", "t2 := call g(t1)", "t3 := vload i32 @t0 al4",
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load ptr @&slot0 al8", "t2 := call g(t1)", "t3 := vload i32 @t0 al4 char",
    "t4 := i32(t3)", "t5 := (t4 + t2)", "t6 := i32(t5)", "vstore i32 @t0 t6 al4", "ret t6", "end"]
 -- A designator with a side effect is evaluated once: `(*pp)++` updates
 -- `*pp` before the read, and the read and the write use its old value.
 #guard accBoth "void f(volatile int **pp) { *(*pp)++ += 1; }" =
   ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load ptr @t0 al8", "t2 := ptrAdd t1 1:i64 x4 whole none",
-   "store ptr @t0 t2 al8", "t3 := vload i32 @t1 al4", "t4 := i32(t3)", "t5 := (t4 + 1:i32)", "t6 := i32(t5)",
+   "store ptr @t0 t2 al8", "t3 := vload i32 @t1 al4 char", "t4 := i32(t3)", "t5 := (t4 + 1:i32)", "t6 := i32(t5)",
    "vstore i32 @t1 t6 al4", "end"]
 #guard accBoth "int f(volatile int *p) { return (*p)++; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4", "t2 := i32(t1)", "t3 := (t2 + 1:i32)",
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4 char", "t2 := i32(t1)", "t3 := (t2 + 1:i32)",
    "t4 := i32(t3)", "vstore i32 @t0 t4 al4", "ret t1", "end"]
 #guard accBoth "int f(volatile int *p) { return ++*p; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4", "t2 := i32(t1)", "t3 := (t2 + 1:i32)",
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4 char", "t2 := i32(t1)", "t3 := (t2 + 1:i32)",
    "t4 := i32(t3)", "vstore i32 @t0 t4 al4", "ret t4", "end"]
 #guard accBoth "int f(volatile int *p) { return (*p)--; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4", "t2 := i32(t1)", "t3 := (t2 - 1:i32)",
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @t0 al4 char", "t2 := i32(t1)", "t3 := (t2 - 1:i32)",
    "t4 := i32(t3)", "vstore i32 @t0 t4 al4", "ret t1", "end"]
 #guard accBoth "int f(volatile unsigned char *p) { return --*p; }" =
   ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload u8 @t0 al1 char", "t2 := i32(t1)", "t3 := (t2 - 1:i32)",
@@ -262,7 +262,7 @@ the value stored; of a postfix one, the value read. -/
   ["scope []", "t0 := load ptr @&slot0 al8", "t1 := vload ptr @t0 al8", "t2 := i64(2:i32)",
    "t3 := ptrAdd t1 t2 x4 whole none", "vstore ptr @t0 t3 al8", "ret t3", "end"]
 #guard accBoth "int *f(int * volatile *pp, volatile int *i) { return *pp -= *i; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load ptr @&slot1 al8", "t2 := vload i32 @t1 al4",
+  ["scope []", "t0 := load ptr @&slot0 al8", "t1 := load ptr @&slot1 al8", "t2 := vload i32 @t1 al4 char",
    "t3 := vload ptr @t0 al8", "t4 := i64(t2)", "t5 := -t4", "t6 := ptrAdd t3 t5 x4 whole none", "vstore ptr @t0 t6 al8",
    "ret t6", "end"]
 #guard accBoth "int *f(int * volatile *pp) { return (*pp)++; }" =

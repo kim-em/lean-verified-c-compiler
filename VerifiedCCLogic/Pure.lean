@@ -2998,7 +2998,7 @@ theorem PE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m 
   cases hu with
   | placed hrm hs hn => exact hn (progress_slice (cellsEq_revealMore hrm) h hs)
   | picked hrm hrc hpk hs hn =>
-    obtain ⟨t, p, s, al, hrt, ha, hres⟩ := hrc
+    obtain ⟨t, p, c, al, hrt, ha, hpc, hsz, hres⟩ := hrc
     cases h with
     | pload hv hk =>
       obtain ⟨q, hq⟩ := isSome_iff'.mp hv
@@ -3007,22 +3007,30 @@ theorem PE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m 
       · simp [readTarget] at hrt
       simp only [readTarget, Option.some.injEq, Prod.mk.injEq] at hrt
       obtain ⟨rfl, -⟩ := hrt
-      simp [Ast.Expr.ty, hac] at ha
+      simp only [Ast.Expr.ty, hac, Option.some.injEq, Prod.mk.injEq] at ha
+      obtain ⟨rfl, -⟩ := ha
+      simp [Chunk.picks, Chunk.wide] at hpc
     | load hv hk =>
       obtain ⟨v, hv⟩ := isSome_iff.mp hv
-      obtain ⟨-, -, b', n, s', al', hb', -, hc⟩ := readVal_some (show readVal _ _ _ _ = some v from hv)
+      obtain ⟨-, -, b', n, s', al', hb', hac, hc⟩ := readVal_some (show readVal _ _ _ _ = some v from hv)
       rcases hk.var_cases with rfl | ⟨b'', hb'', rfl⟩
       · simp [readTarget] at hrt
       rw [hb'] at hb''; cases hb''
       simp only [readTarget, Option.some.injEq, Prod.mk.injEq] at hrt
-      obtain ⟨-, rfl⟩ := hrt
+      obtain ⟨rfl, rfl⟩ := hrt
+      simp only [Ast.Expr.ty, hac, Option.some.injEq, Prod.mk.injEq] at ha
+      obtain ⟨rfl, -⟩ := ha
+      simp only [Chunk.size] at hsz
       obtain ⟨hbe, rfl⟩ := resolve_blk_inv (by simpa [Mem.norm] using hres)
       subst hbe
       rw [← cellVal_congr (shapeOf_revealMore hrm _)] at hc
       obtain ⟨blk, ints, hblk, hok, -, -⟩ := cellVal_some hc
-      obtain ⟨x', hx'⟩ := cellVal_byte hc hblk hok.1
       cases hpk with
-      | mk hb₀ _ _ hu => rw [hblk] at hb₀; cases hb₀; rw [hx'] at hu; cases hu
+      | mk hb₀ _ _ hex =>
+        obtain ⟨i, hi, hu⟩ := hex
+        rw [hblk] at hb₀; cases hb₀
+        obtain ⟨x', hx'⟩ := cellVal_byte hc hblk (i := i) (by omega)
+        rw [Nat.zero_add, hx'] at hu; cases hu
     | dload hv hk =>
       obtain ⟨v, hv⟩ := isSome_iff.mp hv
       obtain ⟨hit, hvf, b', off', n, s', al', hp, hac, hc⟩ := pureVal_dload_inv hv
@@ -3031,14 +3039,19 @@ theorem PE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m 
       · simp [readTarget] at hrt
       rw [hp] at hq; cases hq
       simp only [readTarget, Option.some.injEq, Prod.mk.injEq] at hrt
-      obtain ⟨-, rfl⟩ := hrt
+      obtain ⟨rfl, rfl⟩ := hrt
+      simp only [Ast.Expr.ty, hac, Option.some.injEq, Prod.mk.injEq] at ha
+      obtain ⟨rfl, -⟩ := ha
+      simp only [Chunk.size] at hsz
       obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
       rw [← cellValAt_congr (shapeOf_revealMore hrm _)] at hc
       obtain ⟨blk, ints, hblk, hok, -, -⟩ := cellValAt_some hc
-      obtain ⟨x', hx'⟩ := cellValAt_byte hc hblk (i := 0) hok.1
-      simp only [Nat.add_zero] at hx'
       cases hpk with
-      | mk hb₀ _ _ hu => rw [hblk] at hb₀; cases hb₀; rw [hx'] at hu; cases hu
+      | mk hb₀ _ _ hex =>
+        obtain ⟨i, hi, hu⟩ := hex
+        rw [hblk] at hb₀; cases hb₀
+        obtain ⟨x', hx'⟩ := cellValAt_byte hc hblk (i := i) (by omega)
+        rw [hx'] at hu; cases hu
     | mload hv hk =>
       obtain ⟨hit, hvf, b', off', n, s', al', v, hp, hac, hc⟩ := mload_facts hv
       rcases hk.member_cases with rfl | ⟨kp, rfl, -⟩ | ⟨q, fp, hq, hf, rfl⟩
@@ -3046,14 +3059,19 @@ theorem PE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m 
       · simp [readTarget] at hrt
       rw [hp] at hq; cases hq
       simp only [readTarget, Option.some.injEq, Prod.mk.injEq] at hrt
-      obtain ⟨-, rfl⟩ := hrt
+      obtain ⟨rfl, rfl⟩ := hrt
+      simp only [Ast.Expr.ty, hac, Option.some.injEq, Prod.mk.injEq] at ha
+      obtain ⟨rfl, -⟩ := ha
+      simp only [Chunk.size] at hsz
       obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
       rw [← cellValAt_congr (shapeOf_revealMore hrm _)] at hc
       obtain ⟨blk, ints, hblk, hok, -, -⟩ := cellValAt_some hc
-      obtain ⟨x', hx'⟩ := cellValAt_byte hc hblk (i := 0) hok.1
-      simp only [Nat.add_zero] at hx'
       cases hpk with
-      | mk hb₀ _ _ hu => rw [hblk] at hb₀; cases hb₀; rw [hx'] at hu; cases hu
+      | mk hb₀ _ _ hex =>
+        obtain ⟨i, hi, hu⟩ := hex
+        rw [hblk] at hb₀; cases hb₀
+        obtain ⟨x', hx'⟩ := cellValAt_byte hc hblk (i := i) (by omega)
+        rw [hx'] at hu; cases hu
     | mpload hv hk =>
       obtain ⟨-, -, -, -, al', -, -, hac, -⟩ := mpload_facts hv
       rcases hk.member_cases with rfl | ⟨kp, rfl, -⟩ | ⟨q, fp, hq, hf, rfl⟩
@@ -3061,7 +3079,9 @@ theorem PE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m 
       · simp [readTarget] at hrt
       simp only [readTarget, Option.some.injEq, Prod.mk.injEq] at hrt
       obtain ⟨rfl, -⟩ := hrt
-      simp [Ast.Expr.ty, hac] at ha
+      simp only [Ast.Expr.ty, hac, Option.some.injEq, Prod.mk.injEq] at ha
+      obtain ⟨rfl, -⟩ := ha
+      simp [Chunk.picks, Chunk.wide] at hpc
     | @conv k _ _ _ _ _ _ _ _ hk₁ => revert hrt hk₁; cases k <;> simp [readTarget, intConvKind]
     | _ => simp [readTarget] at hrt
   | volObj hacc htv hen hva hres hb hvt hs =>

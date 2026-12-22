@@ -121,6 +121,136 @@ theorem PlaceEq.validAddr {m n : Mem} (h : PlaceEq m n) {b : BlockId} {blk blk' 
   rw [← e1, ← f1]
   exact h4 b' y a' hne hy (f4.trans hxa) (overlap_congr e5.symm f6.symm ho)
 
+/-! ### Revealing an address keeps a resolution
+
+A read's location resolves in the memory after a reveal (`RevealMore`)
+if it did before: the blocks are the same but for addresses, and each
+placement after the reveal is one before (the address revealed is that
+of some placement before, `ValidAddr`, `DeadAddr`). -/
+
+section setAddr
+
+variable {m : Mem} {b : BlockId} {blk : Block} {a : Nat}
+
+theorem setAddr_back (hb : m.blocks b = some blk) :
+    ∀ b' x, (m.update b { blk with addr := some a }).blocks b' = some x →
+      ∃ y, m.blocks b' = some y ∧ x.size = y.size ∧ x.align = y.align ∧ x.born = y.born ∧
+        (x.died = y.died ∨ y.died = none) := by
+  intro b' x hx
+  by_cases e : b' = b
+  · subst e; rw [update_self] at hx; cases hx; exact ⟨blk, hb, rfl, rfl, rfl, .inl rfl⟩
+  · rw [update_ne _ _ e] at hx; exact ⟨x, hx, rfl, rfl, rfl, .inl rfl⟩
+
+theorem setAddr_fwd (hb : m.blocks b = some blk) :
+    ∀ b' y, m.blocks b' = some y →
+      ∃ x, (m.update b { blk with addr := some a }).blocks b' = some x ∧ y.size = x.size ∧ y.align = x.align ∧
+        y.born = x.born ∧ (y.died = x.died ∨ x.died = none) := by
+  intro b' y hy
+  by_cases e : b' = b
+  · subst e; rw [hb] at hy; cases hy; exact ⟨_, update_self _ _ _, rfl, rfl, rfl, .inl rfl⟩
+  · exact ⟨y, by rw [update_ne _ _ e]; exact hy, rfl, rfl, rfl, .inl rfl⟩
+
+/-- A placement after revealing `b`'s address is one before. -/
+theorem consistent_setAddr_back (hb : m.blocks b = some blk) (hn : blk.addr = none) {pl : BlockId → Nat}
+    (hc : Consistent (m.update b { blk with addr := some a }) pl) : Consistent m pl := by
+  refine consistent_of hc (fun b' y hy => ?_) (fun b' y hy a' ha => ?_) (fun b' y hy a' ha => ?_) hc.2.2
+  · obtain ⟨x, hx, h1, h2, h3, h4⟩ := setAddr_fwd (a := a) hb b' y hy
+    exact ⟨x, hx, h1, h2, h3, h4⟩
+  · by_cases e : b' = b
+    · subst e; rw [hb] at hy; cases hy; rw [hn] at ha; cases ha
+    · exact (hc.1 b' y (by rw [update_ne _ _ e]; exact hy)).2.2.2 a' ha
+  · by_cases e : b' = b
+    · subst e; rw [hb] at hy; cases hy; rw [hn] at ha; cases ha
+    · exact fit_of_consistent hc (by rw [update_ne _ _ e]; exact hy) ha
+
+/-- A placement before that puts `b` at `a` is one after revealing it there. -/
+theorem consistent_setAddr_fwd (hb : m.blocks b = some blk) (hfit : a + blk.size ≤ addrBound)
+    {pl : BlockId → Nat} (hc : Consistent m pl) (hpl : pl b = a) :
+    Consistent (m.update b { blk with addr := some a }) pl := by
+  refine consistent_of hc (setAddr_back hb) (fun b' x hx a' ha => ?_) (fun b' x hx a' ha => ?_) hc.2.2
+  · by_cases e : b' = b
+    · subst e; rw [update_self] at hx; cases hx; cases ha; exact hpl
+    · rw [update_ne _ _ e] at hx; exact (hc.1 b' x hx).2.2.2 a' ha
+  · by_cases e : b' = b
+    · subst e; rw [update_self] at hx; cases hx; cases ha; exact hfit
+    · rw [update_ne _ _ e] at hx; exact fit_of_consistent hc hx ha
+
+theorem bounded_setAddr_iff (hb : m.blocks b = some blk) {pl : BlockId → Nat} :
+    Bounded (m.update b { blk with addr := some a }) pl ↔ Bounded m pl := by
+  constructor
+  · intro h b' y hy
+    obtain ⟨x, hx, h1, -⟩ := setAddr_fwd (a := a) hb b' y hy
+    rw [h1]; exact h b' x hx
+  · intro h b' x hx
+    obtain ⟨y, hy, h1, -⟩ := setAddr_back hb b' x hx
+    rw [h1]; exact h b' y hy
+
+/-- **A placement after a reveal is one before**, the address revealed
+being some placement's before. -/
+theorem placement_setAddr (hb : m.blocks b = some blk) (hn : blk.addr = none) (hfit : a + blk.size ≤ addrBound)
+    (hv : ∃ pl₀, Placement m pl₀ ∧ pl₀ b = a) {pl : BlockId → Nat}
+    (h : Placement (m.update b { blk with addr := some a }) pl) : Placement m pl := by
+  refine ⟨consistent_setAddr_back hb hn h.1, fun hex => ?_⟩
+  obtain ⟨pl₀, hp₀, hpl₀⟩ := hv
+  have hb₀ : Bounded m pl₀ := hp₀.2 hex
+  exact (bounded_setAddr_iff hb).1
+    (h.2 ⟨pl₀, consistent_setAddr_fwd hb hfit hp₀.1 hpl₀, (bounded_setAddr_iff hb).2 hb₀⟩)
+
+theorem norm_setAddr (hb : m.blocks b = some blk) (o : Option Nat) (p : Ptr) :
+    (m.update b { blk with addr := o }).norm p = m.norm p := by
+  have hs : ∀ b', (m.update b { blk with addr := o }).blockSize b' = m.blockSize b' := fun b' => by
+    by_cases e : b' = b
+    · subst e; simp only [blockSize, update_self, hb]
+    · simp only [blockSize, update_ne _ _ e]
+  have ha : ∀ b', (m.update b { blk with addr := o }).aliveB b' = m.aliveB b' := fun b' => by
+    by_cases e : b' = b
+    · subst e; simp only [aliveB, update_self, hb]
+    · simp only [aliveB, update_ne _ _ e]
+  cases p with
+  | amb b₁ b₂ i => simp only [norm, hs, ha]; rfl
+  | _ => rfl
+
+theorem resolve_setAddr (hb : m.blocks b = some blk) (hn : blk.addr = none) (hfit : a + blk.size ≤ addrBound)
+    (hv : ∃ pl₀, Placement m pl₀ ∧ pl₀ b = a) {q : Ptr} {n al b' off : Nat}
+    (h : m.Resolve q n al b' off) : (m.update b { blk with addr := some a }).Resolve q n al b' off := by
+  have hal : ∀ {q : Ptr}, m.Aligned q al → (m.update b { blk with addr := some a }).Aligned q al :=
+    fun h pl hp => h pl (placement_setAddr hb hn hfit hv hp)
+  have hblk : ∀ {b'' x}, m.blocks b'' = some x →
+      ∃ y, (m.update b { blk with addr := some a }).blocks b'' = some y ∧ y.alive = x.alive ∧
+        y.isObject = x.isObject ∧ y.size = x.size := fun {b'' x} hx => by
+    by_cases e : b'' = b
+    · subst e; rw [hb] at hx; cases hx; exact ⟨_, update_self _ _ _, rfl, rfl, rfl⟩
+    · exact ⟨x, by rw [update_ne _ _ e]; exact hx, rfl, rfl, rfl⟩
+  cases h with
+  | blk hx h1 h2 h3 h4 =>
+    obtain ⟨y, hy, e1, e2, e3⟩ := hblk hx
+    exact .blk hy (e1 ▸ h1) (e2 ▸ h2) (e3 ▸ h3) (hal h4)
+  | amb hx h1 h2 h3 h4 =>
+    obtain ⟨y, hy, e1, e2, e3⟩ := hblk hx
+    exact .amb hy (e1 ▸ h1) (e2 ▸ h2) (e3 ▸ h3) (hal h4)
+
+end setAddr
+
+/-- **A read's location resolves after a reveal** if it did before. -/
+theorem revealMore_resolve {m m₀ : Mem} (h : RevealMore m m₀) {p : Ptr} {n al b off : Nat}
+    (hr : m.Resolve (m.norm p) n al b off) : m₀.Resolve (m₀.norm p) n al b off := by
+  induction h with
+  | refl => exact hr
+  | step hv _ ih =>
+    cases hv with
+    | known => exact ih hr
+    | @fresh blk a hb _ hn hva =>
+      apply ih
+      rw [norm_setAddr hb]
+      exact resolve_setAddr hb hn hva.2.2.1 hva.2.2.2.2 hr
+  | dead hd _ ih =>
+    cases hd with
+    | @fresh _ _ blk a hb _ hn hda =>
+      apply ih
+      rw [norm_setAddr hb]
+      exact resolve_setAddr hb hn hda.2.2.1 hda.2.2.2 hr
+    | _ => exact ih hr
+
 /-! ### `fillAddr` and the operations a load uses -/
 
 theorem fillAddr_blockSize (m X : Mem) (b : BlockId) : (fillAddr m X).blockSize b = m.blockSize b := by
@@ -876,56 +1006,188 @@ theorem loadV_picked {m m₀ : Mem} {s : Bool} {al : Nat} {p : Ptr} {b off : Nat
           cases hi
           exact ⟨rfl, rfl, rfl, rfl⟩
       | indet _ _ _ hi => simp [intBytes, intByte] at hi
-  rcases loadV_cases h' with ⟨h', -⟩ | ⟨s', m₂, blk', y, e, hl', -, -, -, -, -⟩
+  rcases loadV_cases h' with ⟨h', -⟩ | ⟨s', m₂, blk', y, e, hl', -, -, -, -, -⟩ | ⟨_, _, _, _, hc, -⟩
   · exact key _ _ h'
   · obtain ⟨-, -, -, h⟩ := key _ _ hl'; cases h
+  · simp [Chunk.wide] at hc
+
+/-- The choices of a read fixed in advance (`loadV_placed`): more
+addresses revealed (`RevealMore`), or, after that, the bytes the read
+makes at a chunk that picks, as it resolves them in `m`, picked
+(`PickAt`), as `RedUB.picked` fixes them. -/
+def PickFix (m m₂ : Mem) (c : Chunk) (al : Nat) (p : Ptr) (b off : Nat) : Prop :=
+  RevealMore m m₂ ∨ ∃ m₀ xs, RevealMore m m₀ ∧ c.picks = true ∧ c.size = xs.length ∧
+    m₀.Resolve (m₀.norm p) c.size al b off ∧ PickAt m₀ b off xs m₂
+
+/-- After a pick of the bytes `[off, off + xs.length)`, none of them is
+indeterminate. -/
+theorem pickAt_filled {m m₂ : Mem} {b off : Nat} {xs : List (BitVec 8)} (h : PickAt m b off xs m₂) :
+    ∃ blk, m₂.blocks b = some blk ∧ ∀ i, i < xs.length → blk.contents (off + i) ≠ .undef := by
+  cases h with
+  | @mk blk hb _ _ _ =>
+    refine ⟨_, update_self _ _ _, fun i hi => ?_⟩
+    simp only [setBytes]
+    have hl : (fillUndef (getBytes blk off xs.length) xs).length = xs.length :=
+      by rw [fillUndef_length (by simp [getBytes]), getBytes]; simp
+    rw [if_pos ⟨by omega, by rw [hl]; omega⟩, Nat.add_sub_cancel_left]
+    have key : ∀ (bs : List AByte) (ys : List (BitVec 8)) j, ys.length = bs.length → j < bs.length →
+        (fillUndef bs ys).getD j .undef ≠ .undef := by
+      intro bs
+      induction bs with
+      | nil => intro _ _ _ hj; simp at hj
+      | cons a bs ih =>
+        intro ys j hl hj
+        cases ys with
+        | nil => simp at hl
+        | cons y ys =>
+          simp only [List.length_cons, Nat.add_right_cancel_iff] at hl
+          cases j with
+          | zero => cases a <;> simp [fillUndef]
+          | succ j => have := ih ys j hl (by simpa using hj); cases a <;> simpa [fillUndef] using this
+    exact key _ _ _ (by simp [getBytes]) (by simpa [getBytes] using hi)
+
+/-- Writing bytes over a block keeps `MInv` and `ObjPos`. -/
+theorem setBytes_inv {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (off : Nat)
+    (bs : List AByte) (hw : MInv m) (hpos : ObjPos m) :
+    MInv (m.update b (setBytes blk off bs)) ∧ ObjPos (m.update b (setBytes blk off bs)) := by
+  refine ⟨(pres_update (blk := blk) (blk' := setBytes blk off bs) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl hw).1,
+    fun b' x hx hal hob => ?_⟩
+  by_cases e : b' = b
+  · subst e; rw [update_self] at hx; cases hx; exact hpos b' blk hb hal hob
+  · rw [update_ne _ _ e] at hx; exact hpos _ _ hx hal hob
+
+/-- `{B with addr}` commutes with a write of bytes. -/
+theorem setBytes_addr (B : Block) (off : Nat) (bs : List AByte) (a : Option Nat) :
+    { setBytes B off bs with addr := a } = setBytes { B with addr := a } off bs := rfl
+
+/-- **A wide pick fixed in advance**: the pick (`PickAt`) of a wide read's
+bytes, made in the memory with the addresses its read revealed fixed
+(`fillAddr`), is the memory in which, the pick made first, those
+addresses are fixed. -/
+theorem pickAt_fill {m mP m₁ : Mem} {b off : Nat} {xs : List (BitVec 8)} (h : PickAt m b off xs mP) :
+    PickAt (fillAddr m m₁) b off xs (fillAddr mP m₁) := by
+  cases h with
+  | mk hb hal hr hex =>
+    rename_i blk
+    rw [fillAddr_update, setBytes_addr]
+    exact .mk (fillAddr_some hb) hal hr hex
+
+/-- **A pick fixed in advance**: with the bytes a wide read picked already
+written (`PickAt`) and the addresses it revealed fixed, any result of
+the read is the pick's (no existence is claimed). -/
+theorem loadV_wide_picked {m mP m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {xs : List (BitVec 8)}
+    {x : Val} (hw : MInv m) (hpos : ObjPos m) (hc : c.wide = true) (hx : xs.length = c.size)
+    (hpk : PickAt m b off xs mP) (hl : mP.Load c al p b off m₁ x) :
+    RevealMore m (fillAddr m m₁) ∧ PickAt (fillAddr m m₁) b off xs (fillAddr mP m₁) ∧
+      ∀ b' off' m₁' x', (fillAddr mP m₁).LoadV c al p b' off' m₁' x' → b' = b ∧ off' = off ∧ m₁' = m₁ ∧ x' = x := by
+  obtain ⟨blk, hb, -, -, -, rfl⟩ : ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ blk.regLike = false ∧
+      (∃ i, i < xs.length ∧ blk.contents (off + i) = .undef) ∧
+      mP = m.update b (setBytes blk off (fillUndef (getBytes blk off xs.length) xs)) := by
+    cases hpk with
+    | mk hb hal hr hex => exact ⟨_, hb, hal, hr, hex, rfl⟩
+  obtain ⟨hwP, hposP⟩ := setBytes_inv hb off (fillUndef (getBytes blk off xs.length) xs) hw hpos
+  obtain ⟨hmoreP, hdet⟩ := load_placed hwP hposP hl
+  refine ⟨?_, pickAt_fill hpk, fun b' off' m₁' x' h' => ?_⟩
+  · cases hl with
+    | mk _ _ hd =>
+      have hpe : PlaceEq ((m.update b (setBytes blk off (fillUndef (getBytes blk off xs.length) xs))).commit p true) m :=
+        ⟨fun b'' => by
+          rw [commit_blocks]
+          by_cases e : b'' = b
+          · subst e; rw [update_self, hb]; rfl
+          · rw [update_ne _ _ e],
+          by unfold Mem.commit; split
+             · split <;> rfl
+             · rfl⟩
+      exact decode_more hd m hpe
+  rcases loadV_cases h' with ⟨h', -⟩ | ⟨s, -, -, -, rfl, -⟩ | ⟨_, _, ys, _, -, hl₁, hy, hpk', -⟩
+  · exact hdet _ _ _ _ h'
+  · simp [Chunk.wide] at hc
+  · obtain ⟨rfl, rfl, -, -⟩ := hdet _ _ _ _ hl₁
+    obtain ⟨B, hB, hfill⟩ := pickAt_filled hpk
+    cases hpk' with
+    | mk hb' _ _ hex =>
+      obtain ⟨i, hi, hu⟩ := hex
+      rw [fillAddr_some (by simpa using hB)] at hb'
+      cases hb'
+      exact absurd hu (hfill i (by rw [hx, ← hy]; exact hi))
 
 /-- **A load with its choices fixed**: revealing in advance what a read
-revealed (`load_placed`), or writing in advance the byte a character
-read picked (`loadV_picked`), leaves any result of the read the
+revealed (`load_placed`), or writing in advance the bytes a read picked
+(`loadV_picked`, `loadV_wide_picked`), leaves any result of the read the
 original one (no existence is claimed). -/
 theorem loadV_placed {m m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {x : Val}
     (hw : MInv m) (hpos : ObjPos m) (h : m.LoadV c al p b off m₁ x) :
-    ∃ m₂, (RevealMore m m₂ ∨ ∃ s y, c = .int 1 s ∧ m.Resolve (m.norm p) 1 al b off ∧ PickAt m b off y m₂) ∧
+    ∃ m₂, PickFix m m₂ c al p b off ∧
       ∀ b' off' m₁' x', m₂.LoadV c al p b' off' m₁' x' → b' = b ∧ off' = off ∧ m₁' = m₁ ∧ x' = x := by
-  rcases loadV_cases h with ⟨hl, hn⟩ | ⟨s, m₀, blk, y, rfl, hl, hb, hr, hu, rfl, rfl⟩
+  rcases loadV_cases h with ⟨hl, hn⟩ | ⟨s, m₀, blk, y, rfl, hl, hb, hr, hu, rfl, rfl⟩ |
+      ⟨m₀, v₀, xs, mP, hc, hl₀, hx, hpk, hl⟩
   · obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
     refine ⟨_, .inl hmore, fun b' off' m₁' x' h' => ?_⟩
-    rcases loadV_cases h' with ⟨h', -⟩ | ⟨s, m₀, blk', y, rfl, hl', hb', hr', hu', rfl, rfl⟩
+    rcases loadV_cases h' with ⟨h', -⟩ | ⟨s, m₀, blk', y, rfl, hl', hb', hr', hu', rfl, rfl⟩ |
+        ⟨_, _, ys, _, hc, hl₁, hy, hpk', -⟩
     · exact hdet _ _ _ _ h'
     · obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
-      obtain ⟨blk, hb, hc⟩ := hn s rfl rfl
+      obtain ⟨blk, hb, hc⟩ := hn.1 s rfl rfl
       rw [fillAddr_some hb] at hb'; cases hb'
       rcases hc with hc | hc
       · rw [hr'] at hc; cases hc
       · exact absurd hu' hc
+    · obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl₁
+      cases hpk' with
+      | mk hb' _ hr' hex =>
+        obtain ⟨i, hi, hu⟩ := hex
+        have hb₀ : ∃ blk, m.blocks b' = some blk := by
+          cases h' : m.blocks b' with
+          | none => rw [fillAddr_blocks, h'] at hb'; cases hb'
+          | some blk => exact ⟨blk, rfl⟩
+        obtain ⟨blk, hb⟩ := hb₀
+        rw [fillAddr_some hb] at hb'; cases hb'
+        obtain ⟨bs, rfl⟩ := load_undef_mixed hl hc hb (by rw [← hy]; exact hi) hu
+        obtain ⟨blk', hb'', hc'⟩ := hn.2 hc trivial
+        rw [hb] at hb''; cases hb''
+        rcases hc' with hc' | hc'
+        · rw [hr'] at hc'; cases hc'
+        · exact absurd hu (hc' i (by rw [← hy]; exact hi))
   · have hres : m.Resolve (m.norm p) 1 al b off := by cases hl with | mk hres _ _ => exact hres
     have hal : blk.alive = true := by
       generalize m.norm p = q at hres
       cases hres with
       | blk hb' ha => rw [hb] at hb'; cases hb'; exact ha
       | amb hb' ha => rw [hb] at hb'; cases hb'; exact ha
-    exact ⟨_, .inr ⟨s, y, rfl, hres, .mk hb hal hr hu⟩, loadV_picked hl hb hu⟩
+    have hpk : PickAt m b off [y] (m.update b (setBytes blk off [.int y])) := by
+      have e : fillUndef (getBytes blk off [y].length) [y] = [.int y] := by
+        simp [getBytes, hu, fillUndef]
+      have := PickAt.mk (xs := [y]) hb hal hr ⟨0, by simp, by simpa using hu⟩
+      rwa [e] at this
+    exact ⟨_, .inr ⟨m, [y], .refl, rfl, rfl, hres, hpk⟩, loadV_picked hl hb hu⟩
+  · obtain ⟨hmore, hpk₂, hdet⟩ := loadV_wide_picked hw hpos hc hx hpk hl
+    have hres : m.Resolve (m.norm p) c.size al b off := by cases hl₀ with | mk hres _ _ => exact hres
+    have hpc : c.picks = true := by
+      cases c with
+      | int n s => simp only [Chunk.wide, decide_eq_true_eq] at hc; simp only [Chunk.picks, decide_eq_true_eq]; omega
+      | _ => simpa [Chunk.picks] using hc
+    exact ⟨_, .inr ⟨_, xs, hmore, hpc, hx.symm, revealMore_resolve hmore hres, hpk₂⟩, hdet⟩
 
 /-- The memory a load is fixed in keeps every block's declared type and size, so
 the representation flag of the access (`MemberRepr`). -/
 theorem fixed_ty {m m₂ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
-    (hfix : RevealMore m m₂ ∨ ∃ s y, c = .int 1 s ∧ m.Resolve (m.norm p) 1 al b off ∧ PickAt m b off y m₂)
+    (hfix : PickFix m m₂ c al p b off)
     (b' : BlockId) : (m.blocks b').map Frontend.MemberReprFacts.tyz = (m₂.blocks b').map Frontend.MemberReprFacts.tyz := by
-  rcases hfix with hmore | ⟨_, _, _, _, hpick⟩
+  rcases hfix with hmore | ⟨_, _, hmore, -, -, -, hpick⟩
   · exact Frontend.MemberReprFacts.revealMore_ty hmore b'
-  · exact Frontend.MemberReprFacts.pickAt_ty hpick b'
+  · exact (Frontend.MemberReprFacts.revealMore_ty hmore b').trans (Frontend.MemberReprFacts.pickAt_ty hpick b')
 
 /-- `RedUB.placed` or `RedUB.picked`, from a choice `loadV_placed` fixed
 for the redex's own read. -/
 theorem fixed_redUB {X : Ctx} {r : RExpr} {m m₂ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
-    (hfix : RevealMore m m₂ ∨ ∃ s y, c = .int 1 s ∧ m.Resolve (m.norm p) 1 al b off ∧ PickAt m b off y m₂)
+    (hfix : PickFix m m₂ c al p b off)
     (hrt : ∃ t, readTarget r = some (t, p) ∧ accessOf X.L.target t = some (c, al))
     (hin : RedInSlice X.L.target r) (hno : ¬ ∃ r' m', Red X r m₂ r' m') : RedUB X r m := by
-  rcases hfix with hmore | ⟨s, y, rfl, hres, hpick⟩
+  rcases hfix with hmore | ⟨m₀, xs, hmore, hpc, hsz, hres, hpick⟩
   · exact .placed hmore hin hno
   · obtain ⟨t, hrt, hacc⟩ := hrt
-    exact .picked .refl ⟨t, p, s, al, hrt, hacc, hres⟩ hpick hin hno
+    exact .picked hmore ⟨t, p, c, al, hrt, hacc, hpc, hsz, hsz ▸ hres⟩ hpick hin hno
 
 /-! ### The combined steps -/
 
@@ -1014,8 +1276,8 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, _, _, _, _, hc₁, hk', hfa, hc₂, hst, hwc⟩
   fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x} hw hpos hv hacc hs hl ht := by
-    obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
-    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inr hs⟩ ?_)
+    obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
+    refine .inr (fixed_redUB hfix ⟨_, rfl, hacc⟩ ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inr hs⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       subst hk; rfl
     · refine Red.noStep_of_imm (by simp [RExpr.done]) (by simp) fun r' m' hred hnp => ?_
@@ -1028,7 +1290,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | fincDec _ hacc' hk' hl' hfa hst hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
-        rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, hk', hfa, hst, hwc⟩
 
 end VerifiedCC.Proof.CStep
