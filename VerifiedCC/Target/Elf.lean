@@ -1327,12 +1327,15 @@ def lookupStart (t : Option (Bool × Section)) (name : String) : Option (Nat × 
 `lookupFinds`), for every name at once:
 for each hash bits and name (`lookupStart`), the first entry of the
 chain, before its end, with those bits and that name that glibc's
-`check_match` does not skip (`lookupCandidate`). -/
-def lookupWalk (t : Option (Bool × Section)) (syms : Array Symbol) (b : Nat) : Std.HashMap (Nat × String) Nat := Id.run do
+`check_match` does not skip (`lookupCandidate`). With `keep` everywhere
+true, the first entry of those bits and that name whatever it is:
+musl's walk (`muslLookupDiffers`). -/
+def lookupWalk (t : Option (Bool × Section)) (syms : Array Symbol) (b : Nat) (keep : Symbol → Bool := lookupCandidate) :
+    Std.HashMap (Nat × String) Nat := Id.run do
   let w (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
   let note (m : Std.HashMap (Nat × String) Nat) (bits i : Nat) : Std.HashMap (Nat × String) Nat :=
     match syms[i]? with
-    | some d => if lookupCandidate d then m.insertIfNew (bits, d.name) i else m
+    | some d => if keep d then m.insertIfNew (bits, d.name) i else m
     | none => m
   let mut m : Std.HashMap (Nat × String) Nat := {}
   match t with
@@ -1391,6 +1394,48 @@ def lookupFinds (syms : Array Symbol) (idx : Nat) (name : String) : Bool :=
   match f.lookupStart f.lookupTable name with
   | some (b, bits) => (f.lookupWalk f.lookupTable syms b)[(bits, name)]? == some idx
   | none => false
+
+/-- An entry musl's `find_sym2` accepts once its walk has stopped at it
+(`ldso/dynlink.c:326–335`): defined (an undefined entry is accepted only
+by some relocations, `need_def`: see `muslLookupDiffers`), `st_value`
+nonzero unless `STT_TLS` (an absolute entry of value 0 included), a type
+of `OK_TYPES` (no type, object, function, common, TLS: not an indirect
+function) and a binding of `OK_BINDS` (global, weak, GNU unique). -/
+def muslEligible (d : Symbol) : Bool :=
+  d.defined && (d.value != 0 || d.type == STT_TLS) &&
+    [STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_COMMON, STT_TLS].contains d.type &&
+    [STB_GLOBAL, STB_WEAK, STB_GNU_UNIQUE].contains d.bind
+
+/-- **Where musl's lookup in this file and the reader's walk differ**
+(MUSL-SH-3), for the names of the dynamic symbols (every name a walk of
+the reader's is made for: `selfObjects`, `ImageCheck.sharedExportProblems`):
+the first such name, or `none`. musl's `gnu_lookup` and `sysv_lookup`
+(`ldso/dynlink.c:255`, `:270`) stop at the first entry of the chain with
+the name's hash bits and name (no version table is read: under musl's
+loader the reader refuses them), and `find_sym2` (`:312`) takes it if it
+is eligible (`muslEligible`), else moves to the next object. The
+reader's walk (`lookupWalk`) passes over an entry glibc's `check_match`
+skips (`lookupCandidate`) and goes on in the same chain. The two find the
+same entry of this file, or both none, unless the first entry is one
+the reader passes over and a later one is not, or the first entry is a
+candidate of one and not the other; and an undefined first entry of
+nonzero value (a canonical PLT address) is accepted by musl for some
+relocations only (`need_def`), so it counts as a difference too. Each
+bucket is walked twice, once each way. -/
+def muslLookupDiffers : Option String := Id.run do
+  let syms := f.dynsyms.toArray
+  let t := f.lookupTable
+  let mut walks : Std.HashMap Nat (Std.HashMap (Nat × String) Nat × Std.HashMap (Nat × String) Nat) := {}
+  for d in f.dynsyms do
+    if d.index != 0 then
+      if let some (b, bits) := f.lookupStart t d.name then
+        unless walks.contains b do walks := walks.insert b (f.lookupWalk t syms b, f.lookupWalk t syms b (fun _ => true))
+        if let some (g, m) := walks[b]? then
+          let first := (m[(bits, d.name)]?).bind (syms[·]?)
+          let musl := (first.filter muslEligible).map (·.index)
+          let pltAddr := first.any fun e => !e.defined && e.value != 0
+          if g[(bits, d.name)]? != musl || pltAddr then return some d.name
+  return none
 
 /-- The version indices whose defining entry's hash is 0: a
 `DT_VERNEED` auxiliary entry's `vna_other` with `vna_hash` 0, or a
@@ -1989,6 +2034,11 @@ def dynamicErrors (ld : Loader := .glibc) : R Unit := do
     if [0x6ffffff0, 0x6ffffffe, 0x6fffffff, 0x6ffffffc, 0x6ffffffd].any (f.tag · |>.isSome) ||
         f.sections.any (fun s => [SHT_GNU_VERSYM, SHT_GNU_VERNEED, SHT_GNU_VERDEF].contains s.type) then
       throw (.dynamic "a version table or count (DT_VERSYM, DT_VERNEED, DT_VERNEEDNUM, DT_VERDEF or DT_VERDEFNUM, or a version section) under musl's loader, which ignores version names")
+    -- The musl profile has no copy relocations (docs/design/MUSL-SHARED.md,
+    -- the PIE ruling): musl copies from the first definition after the
+    -- executable, a provider the reader does not check (I14).
+    if (f.dynRelocs.flatMap (·.relocs)).any (·.type == 5) then
+      throw (.dynamic "R_X86_64_COPY under musl's loader (the musl profile refuses copy relocations: the provider musl copies from is not checked, I14)")
   -- The loader reads the dynamic section where `PT_DYNAMIC` says.
   unless ds.alloc && dg.vaddr == ds.addr && dg.filesz == ds.size do
     throw (.dynamic "PT_DYNAMIC is not the dynamic section")
@@ -2072,6 +2122,12 @@ def dynamicErrors (ld : Loader := .glibc) : R Unit := do
       | .ok _ => pure ()
       | .error _ => throw (.dynamic s!"dynamic tag {hex t}: an offset that names no string of the dynamic string table")
   f.lookupTableErrors strs
+  -- Under musl's loader, the reader's glibc walk must find what musl's
+  -- `find_sym2` finds in this file, for every name, or the file is
+  -- refused (docs/TRUST.md, *musl's dynamic loader*, *Lookup*).
+  if ld == .musl then
+    if let some n := f.muslLookupDiffers then
+      throw (.dynamic s!"dynamic symbol {n}: musl's lookup (find_sym2) stops at the name's first entry, which the reader's walk would treat otherwise (refused under musl's loader until I3/MUSL-SH-5 models musl's lookup)")
   -- The program-header table, which the loader reads at `AT_PHDR` (the
   -- kernel's address for `e_phoff`: in the first loadable segment), is
   -- mapped from the file there; a `PT_PHDR`, from which glibc computes

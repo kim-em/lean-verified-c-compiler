@@ -57,7 +57,9 @@ section-name table, a symbol table with a local and two global symbols.
   (eager binding required), `dyn_interp`, `dyn_interp_loader` (the
   loader is the mode's: glibc's or musl's interpreter, each refusing the
   other's), `dyn_musl_versions` (version tables and counts refused
-  under musl's loader), `dyn_lazy_musl` (`-z now` as the profile's rule
+  under musl's loader), `dyn_musl_lookup` (musl's lookup against the
+  reader's walk), `dyn_musl_copy` (copy relocations refused under
+  musl's loader), `dyn_lazy_musl` (`-z now` as the profile's rule
   under musl's loader), `dyn_interp_mapped_musl` (the mapped name
   compared under musl's loader too), `dyn_tables` (the dynamic
   section's tables are the reader's), `dyn_relocs`, `plt_symbols` and
@@ -630,10 +632,11 @@ theorem dyn_interp : True := by
 def dynErrL (ld : Elf.Loader) (f : Elf.File) : Option Elf.Error :=
   match f.dynamicErrors ld with | .ok () => none | .error e => some e
 
-/-- `dynF` naming musl's interpreter: its name, NUL-terminated, is 25
-bytes. -/
-def dynMusl (tags : List (Nat × Nat) := dynTagsOk) (sections : List Elf.Section := dynSections) : Elf.File :=
-  dynF (bytes := dynBytes Elf.Loader.musl.interp) (interpSz := 25) (tags := tags) (sections := sections)
+/-- `dynF` naming musl's interpreter (its name, NUL-terminated, is 25
+bytes), with `environ`'s `R_X86_64_GLOB_DAT` for `dynF`'s copy
+relocation, which musl's loader refuses (`dyn_musl_copy`). -/
+def dynMusl (tags : List (Nat × Nat) := dynTagsOk) (sections : List Elf.Section := dynSections) (dynRel : Elf.Reloc := { copy5 with type := 6 }) : Elf.File :=
+  dynF (bytes := dynBytes Elf.Loader.musl.interp) (interpSz := 25) (tags := tags) (sections := sections) (dynRel := dynRel)
 
 /-- The loader is the mode's, never the file's (docs/TRUST.md, *musl's
 dynamic loader*): under musl's loader the file must name
@@ -666,6 +669,14 @@ theorem dyn_musl_versions : True := by
   run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6fffffff, 0)]))) (some (.dynamic muslVersionMsg))
   run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6ffffffd, 1)]))) (some (.dynamic muslVersionMsg))
   run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6ffffffd, 0)]))) (some (.dynamic muslVersionMsg))
+  trivial
+
+/-- Under musl's loader an `R_X86_64_COPY` is refused (the musl profile
+has none: its provider is not checked, I14); glibc's lane accepts
+`dynF`'s. -/
+theorem dyn_musl_copy : True := by
+  run_tac expectEq (dynErrL .musl (dynMusl (dynRel := copy5))) (some (.dynamic "R_X86_64_COPY under musl's loader (the musl profile refuses copy relocations: the provider musl copies from is not checked, I14)"))
+  run_tac expectEq (dynErrL .glibc (dynF)) none
   trivial
 
 /-- Under musl's loader the profile still requires `-z now`, and says so
@@ -1305,7 +1316,7 @@ refuses overlaps, `DT_JMPREL` as `DT_RELA`'s tail included (PR 21's
 tenth review; `dyn_rela_tail`). -/
 theorem dyn_rela_layout : True := by
   run_tac expectEq (dynErr (dynF (tags := relaTags 7 0x400158 0))) (some (.dynamic layoutMsg))
-  run_tac expectEq (dynErrL .musl (dynF (bytes := dynBytes Elf.Loader.musl.interp) (interpSz := 25) (tags := relaTags 7 0x400158 0))) (some (.dynamic "DT_RELA and DT_JMPREL: a layout the checker's profile refuses (a table empty at the end of or inside the other, or the tables overlapping, DT_JMPREL as DT_RELA's tail included; glibc's loader may merge or skip such tables, musl's applies the two ranges apart)"))
+  run_tac expectEq (dynErrL .musl (dynF (bytes := dynBytes Elf.Loader.musl.interp) (interpSz := 25) (tags := relaTags 7 0x400158 0) (dynRel := { copy5 with type := 6 }))) (some (.dynamic "DT_RELA and DT_JMPREL: a layout the checker's profile refuses (a table empty at the end of or inside the other, or the tables overlapping, DT_JMPREL as DT_RELA's tail included; glibc's loader may merge or skip such tables, musl's applies the two ranges apart)"))
   run_tac expectEq (dynErr (dynF (tags := relaTags 7 0x400148 0))) (some (.dynamic layoutMsg))
   run_tac expectEq (dynErr (dynF (tags := relaTags 23 0x400178 0))) (some (.dynamic layoutMsg))
   run_tac expectEq ([(0x158, 0, 0x140, 24), (0x148, 0, 0x140, 24), (0x160, 24, 0x178, 0), (0x160, 24, 0x168, 0),
@@ -2011,6 +2022,27 @@ theorem lookup_bloom_word : True := by
   run_tac expectEq ((envHash / 64) % 4) 2
   run_tac expectEq ((gnu4 [0, 0, envBloom, 0]).lookupStart (some (true, gnu4Sec)) "environ") (some (envHash % 1, envHash >>> 1))
   run_tac expectEq ((gnu4 [envBloom, 0, 0, 0]).lookupStart (some (true, gnu4Sec)) "environ") none
+  trivial
+
+/-- **musl's lookup against the reader's walk** (MUSL-SH-3;
+`File.muslLookupDiffers`): `pieG`'s names are found alike (the control),
+and so is a first `environ` entry both accept. A first entry the reader
+passes over and musl stops at (`st_value` 0, a section symbol), an
+absolute one of value 0 (glibc's match, not musl's), an indirect
+function (likewise) and an undefined one of nonzero value (musl's match
+for some relocations only) each make a difference, which
+`dynamicErrors .musl` refuses. -/
+theorem dyn_musl_lookup : True := by
+  run_tac expectEq (pieG).muslLookupDiffers none
+  run_tac expectEq (pieTwin 0x400100 1 true).muslLookupDiffers none
+  run_tac expectEq (pieTwin 0x400100 1 false).muslLookupDiffers none
+  run_tac expectEq (pieSysv3 [3, 3, 0, 0, 2, 0, 0, 0]).muslLookupDiffers none
+  run_tac expectEq (pieTwin 0 1 true).muslLookupDiffers (some "environ")
+  run_tac expectEq (pieTwin 0 1 false).muslLookupDiffers (some "environ")
+  run_tac expectEq (pieTwin 0x400100 3 true).muslLookupDiffers (some "environ")
+  run_tac expectEq (pieTwin 0 1 true (shndx := 0xfff1)).muslLookupDiffers (some "environ")
+  run_tac expectEq (Elf.File.muslLookupDiffers { pieG with dynsyms := (pieG).dynsyms.map fun (d : Elf.Symbol) => if d.index == 2 then { d with type := 10 } else d }) (some "environ")
+  run_tac expectEq (Elf.File.muslLookupDiffers { pieTwin 0x400100 1 true with dynsyms := (pieTwin 0x400100 1 true).dynsyms.map fun (d : Elf.Symbol) => if d.index == 1 then { d with shndx := 0 } else d }) (some "environ")
   trivial
 
 /-- `selfObjects`, which walks each bucket once for all its names

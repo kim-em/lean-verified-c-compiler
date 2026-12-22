@@ -4125,18 +4125,59 @@ What the mode selects, as of MUSL-SH-3:
 - the interpreter a dynamically linked executable must name
   (`Elf.Loader.interp`), in both of the reader's comparisons of
   `PT_INTERP`;
-- under musl's loader, the refusal of version tables and counts in
-  `Elf.File.dynamicErrors`.
+- under musl's loader, three refusals in `Elf.File.dynamicErrors`:
+  - version tables and counts (musl reads only the hidden bit);
+  - `R_X86_64_COPY` (the profile has no copy relocations, *Lookup*;
+    musl copies from a provider the reader does not check, I14);
+  - any file in which musl's lookup and the reader's walk differ
+    (`Elf.File.muslLookupDiffers`).
 
 A static file has no interpreter, and the mode changes nothing for it.
-Every other check is the same under both loaders. That includes the
-glibc-modelled ones: the lookup walk that classifies a PIE's
-self-relocations and a shared object's exports, which skips an
-ineligible entry where musl's `find_sym2` would move to the next object
-(`:255`, `:312`), and the copy-relocation and startup-binding checks.
-Under musl's loader these are the reader's restrictions, and the musl
-facts that would justify their verdicts belong to the later steps named
-below (I3 and MUSL-SH-5, I12 and MUSL-SH-7). The image check's verdict
+
+The reader's walk of a file's own lookup table (`lookupWalk`) models
+glibc's `do_lookup_x`. It classifies a PIE's self-relocations
+(`selfObjects`) and a shared object's exports
+(`ImageCheck.sharedExportProblems`). glibc passes over an entry its
+`check_match` skips and goes on in the same chain. musl's `gnu_lookup`
+and `sysv_lookup` stop at the name's first entry (`:255`, `:270`), and
+`find_sym2` moves to the next object when that entry is ineligible
+(`:312`, `:326–335`). Under musl's loader the reader refuses every file
+in which, for some dynamic symbol's name, the two walks find different
+entries of the file. Examples are an ineligible first entry with an
+eligible one after it, an absolute entry of value 0 and an indirect
+function. An undefined first entry of nonzero value is also refused,
+because musl accepts it for some relocations only. So in every file
+accepted under musl's loader, `find_sym2`'s result in that file is the
+one the reader's verdict uses. Modelling musl's lookup instead, and
+lifting the refusal, is I3 and MUSL-SH-5.
+
+Every other check is the same under both loaders, and each one either
+refuses or agrees with musl:
+- `-z now` (`DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`) is required.
+  musl binds eagerly regardless (*Success*), so this is a refusal of
+  links the profile does not make.
+- The relocation-range layout rule is a refusal. musl applies `DT_RELA`
+  and `DT_JMPREL` as two separate ranges (`:1410`), and the layouts the
+  reader accepts are disjoint.
+- An absolute global export of a shared object is refused for both
+  loaders.
+- A writable dynamic section in a PIE, and a writable one for
+  `DT_DEBUG`, are required, and musl writes only `DT_DEBUG` there
+  (*Writes*).
+- Foreign TLS is passive: TLS template bytes are outside the checked
+  image, and dynamic TLS symbols and TLS relocations are refused.
+- RELRO agrees. Both loaders round both ends of the range down to a page
+  and use the last `PT_GNU_RELRO`, and the reader admits at most one
+  (*Protection*).
+- The `DT_HASH` and `DT_GNU_HASH` reading agrees. Both prefer the GNU
+  table, and both compare the hash's top 31 bits and read the Bloom word
+  `(h / 64) mod n` for a power-of-two `n`, which the reader requires.
+
+The reader does not model which object an import binds to in either
+loader. Its verdict treats an imported function or object as the
+environment's, and the startup bindings to `libc.so` are a premise:
+I12, checked by MUSL-SH-7, together with the musl inventory's
+pre-handoff binding check (MUSL-SH-2). The image check's verdict
 theorems (`ImageCheck.checkFile_nil`, `ImageCommons.checkFileCommons_nil`)
 hold for either loader: they are facts about the checker and its model
 under the selected loader, not about musl's process.

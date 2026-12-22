@@ -671,12 +671,16 @@ pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
   && ld -pie --no-dynamic-linker -z now --emit-relocs "$out/start.o" "$out/sp.o" -o "$out/staticpie" \
   && ld -pie -z now -z relro --emit-relocs --dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/start.o" "$out/sp.o" -o "$out/muslpie" \
   && gcc -pie -fpie -Wl,-z,now,-z,relro,--dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/dyn.c" -o "$out/muslpie-glibcver" \
-  && printf 'long labs(long a) { return a < 0 ? -a : a; }\n' > "$out/musl-stub.c" && mkdir -p "$out/musl-stub" \
+  && printf 'int obj = 4;\nlong labs(long a) { return a < 0 ? -a : a; }\n' > "$out/musl-stub.c" && mkdir -p "$out/musl-stub" \
   && gcc -shared -nodefaultlibs -fPIC -Wl,-z,now,-soname,libc.so "$out/musl-stub.c" -o "$out/musl-stub/libc.so" \
   && printf 'long labs(long);\nint main(void) { return (int)labs(-3); }\n' > "$out/muslimp.c" \
   && "$cc" -c "$out/muslimp.c" -o "$out/muslimp.o" \
   && ld -pie -z now -z relro --emit-relocs --dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/start.o" "$out/muslimp.o" \
        -L"$out/musl-stub" -lc -o "$out/muslimp" \
+  && printf 'extern int obj;\nint main(void) { return obj; }\n' > "$out/muslcopy.c" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$out/muslcopy.c" -o "$out/muslcopy.o" \
+  && ld -pie -z now -z relro --dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/start.o" "$out/muslcopy.o" \
+       -L"$out/musl-stub" -lc -o "$out/muslcopy" \
   && as "$out/movabs.s" -o "$out/movabs.o" && pie "$out/sp.o" "$out/movabs.o" -o "$out/textrel" 2>/dev/null \
   || fail "link the PIEs"
 checka() { "$cc" --check-image="$1" --c-unit="$fxa/a.c" --c-unit="$fxa/b.c" --foreign=putchar:1 "${@:2}"; }
@@ -1140,6 +1144,12 @@ if readelf -dW "$out/muslimp" | grep -qF 'Shared library: [libc.so]' \
 else fail "the musl-interpreter PIE needing libc.so must pass under --loader=musl: $(head -3 "$out/err")"; fi
 reject "a musl-interpreter PIE needing libc.so under the default loader" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" \
   "$cc" --check-image="$out/muslimp" --c-unit="$out/muslimp.c"
+# Non-PIC code reading a libc.so object: GNU ld makes an R_X86_64_COPY in
+# the PIE, which the musl profile refuses; muslimp above is the control.
+if readelf -rW "$out/muslcopy" | grep -qF R_X86_64_COPY; then
+  reject "an R_X86_64_COPY under --loader=musl" "R_X86_64_COPY under musl's loader" \
+    "$cc" --check-image="$out/muslcopy" --loader-only --loader=musl
+else fail "fixture premise: muslcopy has an R_X86_64_COPY"; fi
 reject "--loader= with --emit-unit" "--loader= is an option of --check-image, not of --emit-unit" \
   "$cc" --emit-unit=demo --loader=musl -o "$out/eu-loader.s"
 reject "an unknown --loader" "--loader=uclibc: the loader is glibc or musl" \
@@ -1311,6 +1321,17 @@ if premise "plain.so: version tables" versioned plain; then
 fi
 if solink lib nodef $B -nodefaultlibs && premise "nodef.so: no version table" unversioned nodef; then
   acceptso "unversioned, under --loader=musl" nodef lib --loader=musl
+fi
+# Where musl's lookup (find_sym2 stops at a name's first entry) and the
+# reader's glibc walk differ, musl's loader refuses: an absolute export of
+# value 0 is glibc's match, not musl's. The glibc lane's loader view
+# accepts it; nodef.so above is the control.
+if solink lib abszero $B -nodefaultlibs -Wl,--defsym,zero=0 && sosyms abszero --dyn-syms "$so/abszero.dyn" \
+  && premise "abszero.so: zero absolute, value 0" grep -qE '^ +[0-9]+: 0+ +0 NOTYPE +GLOBAL +DEFAULT +ABS zero$' "$so/abszero.dyn"; then
+  reject "shared object: musl's lookup and the reader's walk differ, under --loader=musl" \
+    "dynamic symbol zero: musl's lookup (find_sym2) stops at the name's first entry" "$cc" --check-image="$so/abszero.so" --loader-only --loader=musl
+  if "$cc" --check-image="$so/abszero.so" --loader-only 2>"$so/err"; then pass "shared object: the same, glibc's loader view: accepted"
+  else fail "shared object: abszero.so's glibc loader view must pass: $(head -3 "$so/err")"; fi
 fi
 if solink lib soname $B -Wl,-soname,libfoo.so.1 \
   && premise "soname.so: DT_SONAME libfoo.so.1" soname_is soname libfoo.so.1; then
