@@ -58,7 +58,7 @@ theorem enums_eq {P : Program} {X : SCtx} {a : C.Act} {a' : Lc.Act} (hA : ActRAt
 
 /-- **The declaration of an initialised object**: C finds its block, the
 target runs the steps lowered for its slot. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem init_run {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
     {log i S K a' stk' m' x steps k a stk m l t' P X n₀ s lv sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
@@ -84,7 +84,7 @@ theorem init_run {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : StmtIHA
     (.stmt hA hX hV (.init hslot his hk hc hm) hi hstk hd) hinv h
 
 /-- **The end of the initialisation steps.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem initNil_init {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
     {log i S K a' stk' m' b ty k a stk m l t' P X L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
@@ -113,7 +113,7 @@ theorem initTy_notComp {fl : Bool} {q : QualType} (h : initTy fl q = true) : ∀
 
 /-- **An initialiser**: C starts its full expression, of the first
 remaining step. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem initStore_init (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt fl (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off sty t al code v n₁ co addr n₂ sts n₃ L B}

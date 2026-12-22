@@ -282,11 +282,11 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
       (funBack_update_of (by rw [commit_blocks, commit_blocks]; exact hb) (by rfl))
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_loadV hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
-  | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | ptrCompound _ _ _ hl _ hs _ => exact (funBack_loadV hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | incDec _ _ _ _ _ hl _ hs _ => exact (funBack_loadV hl).trans (funBack_store hs)
-  | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
-  | vmPtrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
-  | vmPtrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | ptrIncDec _ _ hl _ hs _ => exact (funBack_loadV hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | vmPtrCompound _ _ _ hl _ hs _ => exact (funBack_loadV hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | vmPtrIncDec _ _ hl _ hs _ => exact (funBack_loadV hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | vlaBoundL _ _ _ _ _ _ hi => exact funBack_initialise hi
   | litStartAgg _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litZero _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
@@ -381,7 +381,7 @@ theorem funBack_volRMW {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P :
       ((funBack_conv hc₂).trans ((funBack_store hs).trans (funBack_volAbi hb))))))
   | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
   | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
-    exact (funBack_load hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans
+    exact (funBack_loadV hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans
       ((funBack_commitAdd _ _ _).trans ((funBack_store hs).trans (funBack_volAbi hb)))))
   | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
     exact (funBack_loadV hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans

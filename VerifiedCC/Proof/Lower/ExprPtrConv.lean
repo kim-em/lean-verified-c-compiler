@@ -74,7 +74,7 @@ theorem eval_conv_inv {w s w' s'} {e : Expr (.int w s)} {v : C.Val}
   · cases h
 
 /-- **The offset conversion.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem ptrConv_conv {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType}
     {kp ki : C.RExpr} {n n₁ n₂ n₃ : Nat} {vp : Expr .ptr} {vi : AExpr} {cx : List St} {x : Expr .ptr}
     {s : St} {rest : List St}

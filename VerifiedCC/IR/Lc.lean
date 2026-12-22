@@ -357,7 +357,9 @@ prefix, and its parameters' marks equal to the call's at those
 parameters). In C an external call is checked against the
 environment's definition type `t` (`C.ExtCallOK`): every declaration is
 compatible with `t` (C17 6.2.7p2), and so is the call's type (6.5.2.2p9);
-slice 1's function types are prototyped, and compatible prototyped types
+the slice's declarations are prototyped or, without a prototype, have no
+parameter list, lower as variadic (`Lower.declVariadic`) and are called
+with no argument, and compatible prototyped types
 lower to the same signature (`Proof.Common.sigOf?_compat`), so a call
 that breaks this is undefined in C too (`Proof.Common.extSigOK_of_extCallOK`). -/
 def ExtSigOK (decls : List (List FuncDecl)) (sym : String) (sig : Sig) : Prop :=

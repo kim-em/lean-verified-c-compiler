@@ -92,7 +92,7 @@ structure CombinedLoadUB (X : Ctx) : Prop where
     RedWrong X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
   ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
-    m.Load .ptr al p b off m₁ x → ¬ PtrCompoundTail (MemberRepr m b off l) (touchKind .ptr l) sz sub p n f₁ f₂ al b off m₁ x →
+    m.LoadV .ptr al p b off m₁ x → ¬ PtrCompoundTail (MemberRepr m b off l) (touchKind .ptr l) sz sub p n f₁ f₂ al b off m₁ x →
     RedWrong X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
   incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
@@ -100,7 +100,7 @@ structure CombinedLoadUB (X : Ctx) : Prop where
     ¬ IncDecTail X inc l k ct p fp c al b off m m₁ x →
     RedWrong X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
   ptrIncDec {pre inc l sz ty p fp m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
-    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) → m.Load .ptr al p b off m₁ x →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) → m.LoadV .ptr al p b off m₁ x →
     ¬ PtrIncDecTail (MemberRepr m b off l) (touchKind .ptr l) inc sz p fp al b off m₁ x →
     RedWrong X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
   /-- The floating compound assignment (`Red.fcompound`). -/

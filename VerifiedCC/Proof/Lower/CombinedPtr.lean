@@ -345,7 +345,7 @@ abbrev ptrIncRedex (pre inc : Bool) (l : Ast.Expr) (sz : Nat) (ty : QualType) (p
 /-- **`p += i` with conflicting operand accesses** (the read of `p`
 against the writes of `i`): undefined. -/
 theorem ptrCompound_conflict {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
     (hnc : ¬ C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   subst hT hE
@@ -358,13 +358,13 @@ theorem ptrCompound_conflict {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.tar
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | ptrCompound _ hacc' hnc' hl' =>
-      obtain ⟨rfl, rfl⟩ := load_resolve hl hl'
+      obtain ⟨rfl, rfl⟩ := loadV_resolve hl hl'
       exact hnc hnc'
 
 /-- **`p += i` is undefined** if the load's result has no completion. -/
 theorem ptrCompound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂)
-    (hl : m.Load .ptr al p b off m₁ x) (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKind .ptr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
+    (hl : m.LoadV .ptr al p b off m₁ x) (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKind .ptr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   subst hT hE
   exact (combinedLoadUB ⟨L, A⟩).ptrCompound hw hpos hv hacc hnc hl ht
@@ -372,7 +372,7 @@ theorem ptrCompound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target
 /-- **`++`/`--` on a pointer is undefined** if the load's result has no
 completion. -/
 theorem ptrIncDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
     (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKind .ptr l) (if inc then 1 else -1) sz p fp al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
   subst hT hE
@@ -384,7 +384,7 @@ is undefined. Its value is the stored pointer. -/
 theorem ptrCompound_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
     (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂)
-    (hl : m.Load .ptr al p b off m₁ x) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
+    (hl : m.LoadV .ptr al p b off m₁ x) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if sub then -y else y) cs ρ' m') (hc : cs = [.instr ins])
     (hs : InstrStep G ρ' ins m' ρ'' m₂) :
     (ρ'' = ρ' ∧ ∃ xt q', cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] ∧
@@ -407,7 +407,7 @@ redex is undefined. The value is the new pointer for a prefix operator,
 the loaded one for a postfix one. -/
 theorem ptrIncDec_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
     (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if inc then 1 else -1) cs ρ' m') (hc : cs = [.instr ins])
     (hs : InstrStep G ρ' ins m' ρ'' m₂) :

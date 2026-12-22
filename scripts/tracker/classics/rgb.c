@@ -30,6 +30,10 @@ static void print_rgb(unsigned v) {
 
 int main(void) {
   unsigned a, sum = 0;
+#ifdef RGB_REPEAT
+  /* bench/run.py's bench-sized build: RGB_REPEAT repetitions. */
+  for (long rep = 0; rep < RGB_REPEAT; rep++) {
+#endif
   for (a = 0; a <= 255; a += 51) {
     print_rgb(blend(255, 128, 0, 0, 64, 255, a));
     putchar(a == 255 ? '\n' : ' ');
@@ -38,5 +42,8 @@ int main(void) {
     sum = sum * 33u + blend(a, 255u - a, a / 2u, 17, 34, 51, a);
   print_rgb(sum & 0xffffffu);
   putchar('\n');
+#ifdef RGB_REPEAT
+  }
+#endif
   return 0;
 }

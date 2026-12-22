@@ -344,9 +344,9 @@ theorem params_slice {T : Target} {P : Program} (hP : NoLinked P) :
 
 /-- **`Typed.func` of a function definition of a well-typed unit of the
 slice.** -/
-theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p)
+theorem func_of {vo : Bool} {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p)
     {f : FunctionDecl} (hf : f ∈ p.functions.toList) {b : FunctionBody} (hb : f.body = some b) :
-    Typed.func Target.x86_64_linux p f b true = true := by
+    Typed.func Target.x86_64_linux p f b true false vo = true := by
   have hFW := (hw.functions f hf).body b hb
   have hcf := (Lower.SliceCheck.check_functionAt' (fl := true) hs hf (by simp [hb])).1
   have hcf₀ := hcf
@@ -387,11 +387,12 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
     ⟨rfl, rfl, rfl, fun_symbols_nodup hw, fun d hd hu => Lower.SliceRefs.used_decl_checked (fl := true) hs hd hu,
       fun g hg hu => (global_checked hs hg (Bool.or_eq_true_iff.2 (.inr (List.contains_iff_mem.2 hu)))).1,
       Slice.InSlice.strings hs, noLinked_of (Lower.SliceCheck.check_linkedForwardAt hs)⟩
-  have hO : Objs X f.type.ret :=
+  have hO : Objs vo X f.type.ret :=
     { target := rfl
       nodup := hFW.namesUnique
       good := fun v hv => (hok v hv).2.1
-      obj := fun v hv => (hok v hv).1
+      obj := fun v hv => (hok v hv).1.objTyV
+      nonvol := fun v hv => (hok v hv).1.hasVolatile
       size := fun v hv => by
         have := (hok v hv).2.2.1
         cases h : C.objSize Target.x86_64_linux p.composites p.enums v.type.ty <;> simp_all
@@ -441,13 +442,27 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       obtain ⟨pa, hpa', rfl⟩ := List.mem_map.1 hq
       exact hpt pa hpa'
   obtain ⟨hmap, hfmap, hpty, hdpar⟩ := hdef
+  -- The flags agree on the parameters' and the result's types.
+  have hpag : ∀ pa ∈ b.params.toList, Slice.QualType.sliceV? pa.var.type = Slice.QualType.slice? pa.var.type :=
+    fun pa h => (hpty pa h).valTy.sliceV
+  have hdag : ∀ q ∈ (Slice.defType f b).params, Slice.QualType.sliceV? q = Slice.QualType.slice? q :=
+    fun q h => (hdpar q h).valTy.sliceV
+  have hrag : Slice.QualType.sliceV? f.type.ret = Slice.QualType.slice? f.type.ret :=
+    ValTy.sliceV (hO.ret.elim (fun h => .inr (.inl h)) fun h => h.elim (fun h => .inr (.inr h)) .inl)
   unfold Typed.func
   simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq]
   have hpty' : ∀ x ∈ b.params.toList,
-      ((Slice.QualType.slice? x.var.type).isSome || (Slice.QualType.flt? x.var.type).isSome) = true :=
-    fun x hx => (Bool.or_eq_true_iff.1 (hpty x hx)).elim (fun h => by simp [Typed.sigTyOk_slice h])
-      (fun h => by simp [h])
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, hFW.namesUnique⟩, ?_⟩, hpty'⟩, hmap⟩, ?_⟩, ?_⟩, names_nodup hFW⟩, ?_⟩, ?_⟩, ?_⟩,
+      ((Slice.QualType.sliceAt? vo x.var.type).isSome || (Slice.QualType.flt? x.var.type).isSome) = true :=
+    fun x hx => by
+      rw [sliceAt_eq (hpag x hx)]
+      exact (Bool.or_eq_true_iff.1 (hpty x hx)).elim (fun h => by simp [Typed.sigTyOk_slice h])
+        (fun h => by simp [h])
+  have hmap' : b.params.toList.map (fun pa => Slice.QualType.sliceAt? vo pa.var.type) =
+      (Slice.defType f b).params.map (Slice.QualType.sliceAt? vo) := by
+    rw [List.map_congr_left (fun pa h => sliceAt_eq (hpag pa h)),
+      List.map_congr_left (fun q h => sliceAt_eq (hdag q h))]
+    exact hmap
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, hFW.namesUnique⟩, ?_⟩, hpty'⟩, hmap'⟩, ?_⟩, ?_⟩, names_nodup hFW⟩, ?_⟩, ?_⟩, ?_⟩,
     labelsOk_of hFW⟩
   · intro pa h
     have := hpa pa h
@@ -463,6 +478,8 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       simp [hpos, hdvd, hsz]
   · first | exact hfmap | (rw [hfmap]; exact beq_self_eq_true _)
   · refine ⟨?_, variadicProto_of_checkFunction hb hcf₀⟩
+    rw [funTypeOk_vo (by simpa only [Slice.namedType_params] using hdag)
+      (by simpa only [Slice.namedType_ret, Slice.defType_ret] using hrag)]
     simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Slice.namedType_variadic,
       Slice.namedType_prototyped, Slice.namedType_params, Slice.namedType_ret, Slice.defType_prototyped,
       Slice.defType_ret]
@@ -473,9 +490,27 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       (fun x hx => hx) hst
   · exact jumps_of b.body hFW.body
 
+/-- **`Typed`'s facts from `WellTyped` and the slice, at either flag
+`vol`**: a well-typed unit of the slice has the typing facts at `vo`
+(`Typed.checkAt true p false vo`). The two views agree on the value and
+object types the slice's checks give the proof (`ValTy.sliceV`,
+`ObjTy.sliceV`), which have no volatile qualifier. -/
+theorem typedAt_of {vo : Bool} {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p) :
+    Typed.checkAt true p false vo = true :=
+  typedAt_of_funcs hw hs fun _ hf _ hb => func_of hw hs hf hb
+
 /-- **`Typed` from `WellTyped` and the slice**: a well-typed unit of the
-slice is `Typed`. -/
+slice is `Typed` (`typedAt_of` at `vol := false`). -/
 theorem typed_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p) : Typed p :=
-  typed_of_funcs hw hs fun _ hf _ hb => func_of hw hs hf hb
+  typedAt_of hw hs
+
+/-- **A well-typed unit of the slice has the typing facts at `vol :=
+true`** (`Typed.checkAt true p false true`: volatile part (c)'s view,
+`Slice.QualType.sliceV?`, which admits `volatile` on integer and pointer
+shapes; the floating views and function pointers' signatures stay
+strict). -/
+theorem typed_vol_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p) :
+    Typed.checkAt true p false true = true :=
+  typedAt_of hw hs
 
 end VerifiedCC.Proof.WellTyped

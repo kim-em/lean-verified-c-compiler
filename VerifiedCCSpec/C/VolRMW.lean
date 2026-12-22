@@ -125,7 +125,7 @@ inductive VolRMW (T : Target) (es : Array EnumInfo) (P : Program) : RExpr → Me
   | ptrCompound {l i sub ty p n f₁ f₂ m al b off m₁ q base m₂ m₃ av₁ q' m₄ m₅ av₂} {sz : Nat} :
       l.ty.quals.volatile = true → accessOf T es l.ty = some (.ptr, al) →
       CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
       m₃.PtrAdd (m₃.norm q) ((if sub then -n else n) * sz) q' →
       (m₃.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₄ →
       ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
@@ -145,7 +145,7 @@ inductive VolRMW (T : Target) (es : Array EnumInfo) (P : Program) : RExpr → Me
           (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₅
   | ptrIncDec {pre inc l ty p fp m al b off m₁ q base m₂ m₃ av₁ q' m₄ m₅ av₂} {sz : Nat} :
       l.ty.quals.volatile = true → accessOf T es l.ty = some (.ptr, al) →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
       m₃.PtrAdd (m₃.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₃.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₄ →
       ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
@@ -157,7 +157,7 @@ inductive VolRMW (T : Target) (es : Array EnumInfo) (P : Program) : RExpr → Me
   | vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ q base m₂ m₃ av₁ q' m₄ m₅ av₂} :
       l.ty.quals.volatile = true → accessOf T es l.ty = some (.ptr, al) →
       CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
       m₃.PtrAdd (m₃.norm q) ((if sub then -n else n) * sz) q' →
       (m₃.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₄ →
       ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
@@ -168,7 +168,7 @@ inductive VolRMW (T : Target) (es : Array EnumInfo) (P : Program) : RExpr → Me
   (`Red.vmPtrIncDec`). -/
   | vmPtrIncDec {pre inc l e ty p sz fp f₃ m al b off m₁ q base m₂ m₃ av₁ q' m₄ m₅ av₂} :
       l.ty.quals.volatile = true → accessOf T es l.ty = some (.ptr, al) →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
       m₃.PtrAdd (m₃.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₃.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₄ →
       ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
