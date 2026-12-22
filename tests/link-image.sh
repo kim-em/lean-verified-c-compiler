@@ -353,7 +353,7 @@ if "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0 2
   pass "compiled get-main.c with get:0: passes (and returns 7)"
 else fail "compiled get-main.c with get:0 must pass and exit 7: $(head -3 "$out/err")"; fi
 reject "compiled get-main.c with get:1, against the prototype get(void)" \
-  "foreign function get is declared as get:1 (--foreign), but our units' prototype gives get:0" \
+  "foreign function get is declared as get:1 (--foreign), but our units' declarations give get:0" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:1
 # The floating point contracts (ImageCheck.ForeignFn.sse, sseRet): get:0
 # and get:0:int are int get(void)'s, get:0:sse (a result in %xmm0) and
@@ -362,15 +362,15 @@ if "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0:i
   pass "compiled get-main.c with get:0:int: passes"
 else fail "compiled get-main.c with get:0:int must pass: $(head -3 "$out/err")"; fi
 reject "compiled get-main.c with get:0:sse, against the prototype int get(void)" \
-  "foreign function get is declared as get:0:sse (--foreign), but our units' prototype gives get:0" \
+  "foreign function get is declared as get:0:sse (--foreign), but our units' declarations give get:0" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0:sse
 reject "compiled get-main.c with get:0+1, against the prototype int get(void)" \
-  "foreign function get is declared as get:0+1 (--foreign), but our units' prototype gives get:0" \
+  "foreign function get is declared as get:0+1 (--foreign), but our units' declarations give get:0" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0+1
 reject "a contract with an unknown result class" "expected NAME:N, NAME:N+M" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0:x87
 reject "compiled get-main.c with get:0+1:sse, against the prototype int get(void)" \
-  "foreign function get is declared as get:0+1:sse (--foreign), but our units' prototype gives get:0" \
+  "foreign function get is declared as get:0+1:sse (--foreign), but our units' declarations give get:0" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0+1:sse
 if "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0+0:int 2>"$out/err"; then
   pass "compiled get-main.c with get:0+0:int (get:0 spelt out): passes"

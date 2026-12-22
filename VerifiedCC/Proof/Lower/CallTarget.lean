@@ -14,10 +14,11 @@ of `g`'s symbol (`AtomR.sym`), and that block, a function block, is the
 block of the definition of that symbol, if any (`FunBlocks`). So the
 definition C enters is the one the unit's own declaration of `g` names,
 when that declaration is a definition (`callTarget`'s first part).
-Otherwise the declaration is prototyped (`Slice.checkFunction`: a
-function without a prototype is one the unit defines), and so is the
-call (`Slice.unprotoCallOk`), and the definition C enters, in another
-unit, may have a prototype or not (an external old-style definition).
+Otherwise the declaration is prototyped, and so is the call, or both
+are without a prototype and the call passes no argument
+(`Slice.checkFunction`, `Slice.unprotoDeclOk`, `Slice.unprotoCallOk`),
+and the definition C enters, in another unit, may have a prototype or
+not (an external old-style definition).
 For a definition of the unit without a prototype, the call's type is
 checked against the type it is entered at (`Slice.CallDefOK`'s second branch, from
 `Slice.unprotoCallOk`); `CallDefOK`'s first branch gives only the two

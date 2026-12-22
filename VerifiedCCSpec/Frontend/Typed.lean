@@ -1226,7 +1226,8 @@ semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, every
 declaration the unit uses is prototyped (it may be variadic), or has no
 parameter list and is not variadic (`T f();`, which `Slice` admits only
-called with no arguments, `Slice.unprotoDeclOk`; the lowering's `decls`,
+called directly with no arguments, `Slice.unprotoDeclOk`,
+`Slice.unprotoCallOk`; the lowering's `decls`,
 `Lower.unit`, are those declarations;
 `Target.Open.extNamesOf` lists only used ones), with a
 signature of the slice (`usedDeclsOk`), every

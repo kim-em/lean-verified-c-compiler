@@ -4251,13 +4251,14 @@ theorem unproto_call_checked :
 private def unprotoDecl (r : QualType) : FunctionDecl :=
   { knrFn [] (linkage := .external) with body := none, definition := .none, type := .mk r [] false false }
 
-/-- **A function without a prototype is in the slice as a definition of
-the unit** (`Slice.checkFunction`), of any linkage, **or as a
-declaration with an integer, floating or `void` result**
-(`Slice.unprotoDeclOk`, whose calls pass no argument): a static and an
-external K&R definition are admitted, and so are a static and an
-external `int g();`; `int *g();` and `struct S g();` declarations are
-refused, and so is a K&R definition with a prototype. -/
+/-- **A function without a prototype passes `Slice.checkFunction` as a
+definition of the unit**, of any linkage, **or as a declaration with an
+integer, real floating or `void` result** (`Slice.unprotoDeclOk`; its
+calls must pass no argument, `unprotoCallOk`): a static and an external
+K&R definition pass, and so do a static and an external `int g();` (a
+unit that calls the static one without defining it still gets
+`slice.static`, C17 6.9p3); a K&R definition with a prototype does not.
+The other results are `unproto_decl_result_checked`'s. -/
 theorem unproto_function_checked :
     (idsOf (checkFunction (knrFn [intQ])).rejections,
       idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
@@ -4278,6 +4279,14 @@ theorem unproto_decl_result_checked :
       idsOf (checkFunction { knrFn [intQ] (linkage := .external) with
         type := .mk (.mk (.pointer intQ) {} none) [] false false }).rejections) =
     (true, true, []) := by
+  decide +kernel
+
+/-- `Slice.unprotoDeclOk`'s shape: no parameter list and no ellipsis
+(synthetic types: the frontend gives no declaration without a prototype
+either), as well as the result. -/
+theorem unproto_decl_shape_checked :
+    (unprotoDeclOk (.mk intQ [] false false), unprotoDeclOk (.mk intQ [intQ] false false),
+      unprotoDeclOk (.mk intQ [] true false)) = (true, false, false) := by
   decide +kernel
 
 /-- **The refusal a call without a prototype gets** (`Slice.checkUnprotoCall`):

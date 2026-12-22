@@ -1791,12 +1791,16 @@ lowered at `T (void)`, the signature of its call type, and the
 declaration as a variadic one with no fixed parameter
 (`Lower.declVariadic`), which fixes only the result, so another unit's
 prototype `T (void)` and the image check's contract (`ImageCheck.protosOf`,
-arity 0) agree with it. Any other use of the function, its address
-included, has a type without a prototype and is refused (`slice.type`,
-`unproto-addr.c`). A program whose units declare one external function
-both `int f();` and `int f(int)`, the environment defining it, gets two
-contracts and the image check refuses it, a completeness limit (C17
-defines that program as long as no call through `int f();` runs). Tests: `tests/intake/accept/unproto-noarg.c`
+arity 0) agree with it. An evaluated expression that keeps the
+function's address, a pointer to its type without a prototype, is
+refused by the pointer-type checks (`slice.type`, `unproto-addr.c` and,
+through unary `&`, `unproto-addr-amp.c`). A program in which one unit
+calls an external `f` through `int f();` and another through `int
+f(int)`, the environment defining `f` as `int f(int x)`, gets two
+contracts and the image check refuses it, a completeness limit: C17
+defines that program as long as the call through `int f();` never runs
+(the prototyped call is defined, and the two declarations are
+compatible with the definition, 6.7.6.3p15, 6.2.7p2). Tests: `tests/intake/accept/unproto-noarg.c`
 (with its environment unit, run against gcc),
 `IntakeTests.unproto_decl_result_checked` and
 `ImageTests.protos_sse_checked`.
@@ -1810,7 +1814,10 @@ Refused, with their C17 status:
   takes part in the link's compatibility check when its symbol is in
   the program, C17 6.2.7p2), whose result is a pointer, a structure or
   a union, or which is called with arguments: defined by C17 when the
-  definition's promoted parameters match, a slice restriction
+  definition is compatible (6.7.6.3p15) and the promoted arguments
+  match its parameters (6.5.2.2p6: the declared parameter types of a
+  prototyped definition, the promoted ones of an old-style one), a
+  slice restriction
   (`unproto-ptr-result.c`, `char *name();`; `unproto.c`, `f(1)` through
   `int f();`; issue #1153 for calls with arguments through such a
   declaration);
@@ -1822,7 +1829,10 @@ Refused, with their C17 status:
   when the promoted arguments are compatible with the parameters
   (6.5.2.2p6, the definition's type including a prototype, so neither
   exception applies; `f(1L)` is undefined), refused either way, a slice
-  restriction (`knr-later-proto.c`);
+  restriction (`knr-later-proto.c`); so is a call with no argument
+  through `int f();` of a function the unit only declares, whose later
+  `int f(void);` gives the merged type a prototype (6.2.7p4; defined by
+  C17, `unproto-later-proto.c`);
 * a parameter the promotions change (`static int f(x) char x; { ... }`,
   `short`, `float`): a call whose promoted argument matches the
   promoted parameter type (`f(3)` for a `char` or `short` parameter,

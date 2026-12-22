@@ -2261,10 +2261,11 @@ def mixLinked : C.Linked :=
 
 /-- A foreign `double half();`, declared without a prototype and called
 with no arguments by `main` (`Slice.unprotoDeclOk`): its contract has no
-parameter (`half:0:sse`). An unprototyped type that lists parameters
-(only a K&R definition has one) gives no contract. -/
-def halfTy (ps : List LeanCFrontend.Ast.QualType) : LeanCFrontend.Ast.FunType :=
-  .mk (.ofType (.float .double)) ps false false
+parameter (`half:0:sse`). `halfLinked` with a parameter list, or an
+ellipsis, on a type without a prototype is a synthetic negative control
+(the frontend gives no declaration such a type): it gives no contract. -/
+def halfTy (ps : List LeanCFrontend.Ast.QualType) (v : Bool := false) : LeanCFrontend.Ast.FunType :=
+  .mk (.ofType (.float .double)) ps v false
 
 def halfMain : LeanCFrontend.Ast.FunctionBody :=
   let e (n : LeanCFrontend.Ast.ExprNode) (t : LeanCFrontend.Ast.CType) : LeanCFrontend.Ast.Expr :=
@@ -2273,16 +2274,17 @@ def halfMain : LeanCFrontend.Ast.FunctionBody :=
     body := .expr (e (.call (e (.var (.global "half")) (.pointer (.ofType (.function (halfTy [])))))
       #[] (halfTy []) false) (.float .double)) }
 
-def halfLinked (ps : List LeanCFrontend.Ast.QualType) : C.Linked :=
+def halfLinked (ps : List LeanCFrontend.Ast.QualType) (v : Bool := false) : C.Linked :=
   { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ scaleUnit with
-      functions := #[scaleDecl "half" (halfTy ps) none, scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some halfMain)] }] }
+      functions := #[scaleDecl "half" (halfTy ps v) none, scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some halfMain)] }] }
 
 theorem protos_sse_checked : True := by
   run_tac expectEq (protosOf scaleLinked) [scaleProto]
   run_tac expectEq (protosOf mixLinked) [{ name := "mix", arity := 1, sse := 1, sseRet := true }]
   run_tac expectEq (protosOf (halfLinked [])) [{ name := "half", arity := 0, sse := 0, sseRet := true }]
   run_tac expectEq (protosOf (halfLinked [.ofType (.int .int)])) []
+  run_tac expectEq (protosOf (halfLinked [] true)) []
   trivial
 
 /-- `checkFile` reports the SSE bound's problems (`sseProblems`) once the

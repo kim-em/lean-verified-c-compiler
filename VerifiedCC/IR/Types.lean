@@ -188,20 +188,24 @@ types, and a type without a prototype only for a definition of the
 unit (of any linkage), called directly when called without one, at the definition's entry type
 (`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), or for a
 declaration with no parameter list of a result with no mark, called
-directly with no argument, at `T (void)` (`Slice.unprotoDeclOk`; its
-declaration lowers as variadic, `Lower.declVariadic`, so it fixes only the
-result), and for an admitted call the IR's check is
+directly with no argument, at `T (void)` (`Slice.unprotoDeclOk`,
+`Slice.unprotoCallOk`; its declaration lowers as variadic,
+`Lower.declVariadic`, so it fixes only the result), and for an admitted call the IR's check is
 proved from C's (`Proof.Common.extSigOK_of_extCallOK` for an external
 call; the simulation for an internal one, from C's compatibility check
 for a prototyped definition and, for a call of a definition without a
 prototype, whose entry signature C's check of the two source types does
 not fix, from `Slice.CallDefOK` and `call_sig_def` for a direct call
-without a prototype, and from C's argument check `ArgsOK` and
-`call_sig_old` for a prototyped call from another unit), so a call C17 accepts as
+without a prototype, from C's argument check `ArgsOK` and
+`call_sig_old` for a prototyped call from another unit, and from `ArgsOK`
+and `call_sig_noArg` for a call with no argument through `T f();` of
+another unit's definition), so a call C17 accepts as
 compatible passes it: the signature check is never why such a call
 steps to `wrong`. A C17-compatible pair
 the IR would tell apart, such as an unprototyped `int pick();` against
-`int pick(int (*)(void))`, is an intake refusal. -/
+`int pick(int (*)(void))`, never meets at a defined call: the intake
+admits a call through `int pick();` only with no argument, which C makes
+undefined against that definition (6.5.2.2p6). -/
 structure Sig where
   params : List Sty
   ret : Option Sty

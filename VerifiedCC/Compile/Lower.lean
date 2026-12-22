@@ -1494,12 +1494,15 @@ def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileErr
   -- a prototype from a header, say, is no symbol of the linked program
   -- and no part of the unit's interface). Declarations whose types are
   -- outside the lowering's (unused, as the slice check makes sure) are
-  -- left out too. A declaration without a prototype (`T f();`, which the
-  -- slice admits only called with no arguments, `Slice.unprotoDeclOk`)
-  -- fixes no parameter: it is lowered as a variadic declaration with no
-  -- named parameters, which another unit's call through a prototype,
-  -- with arguments, agrees with (`Lc.DeclSigOK`), as C17 6.7.6.3p15 makes
-  -- the two declarations compatible.
+  -- left out too. A declaration without a prototype (`T f();`, of the
+  -- shape `Slice.unprotoDeclOk` admits, called only directly with no
+  -- arguments, `Slice.unprotoCallOk`) fixes no parameter: it is lowered
+  -- as a variadic declaration with no named parameters, whose empty
+  -- prefix any call with its result agrees with (`Lc.DeclSigOK`). That
+  -- is what another unit's call through a C17-compatible prototype
+  -- (6.7.6.3p15: no ellipsis, parameters the promotions leave unchanged)
+  -- needs; the prefix check alone would also take prototypes C17 makes
+  -- incompatible, which C's own check (`C.ExtDefOK`, `Linked.WF`) rules out.
   let decls := P.functions.toList.filterMap fun f =>
     if f.body.isNone && (C.usedSyms P).contains f.symbol then
       (sigOf? T f.type floats).map fun sig =>

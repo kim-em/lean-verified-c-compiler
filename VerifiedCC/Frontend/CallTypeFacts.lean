@@ -92,7 +92,8 @@ def Slice.NoArgCall (d : FunctionDecl) (fty : FunType) (args : Array Expr) : Pro
 prototyped, or `d` is a definition the call's type (`callType`) is
 compatible with, at the type it is entered at (`defType`), or `d` is a
 declaration without a prototype, called through a type without one, with
-no parameter list, passing no argument (`Slice.unprotoDeclOk`). -/
+no parameter list, passing no argument (`Slice.unprotoCallOk`'s
+declaration case; the declaration's shape is `Slice.unprotoDeclOk`'s). -/
 def Slice.CallDefOK (d : FunctionDecl) (fty : FunType) (args : Array Expr) : Prop :=
   (d.type.prototyped = true ∧ fty.prototyped = true) ∨
     (∃ b, d.body = some b ∧ C.funCompat (Slice.defType d b) (Slice.callType fty args) = true) ∨

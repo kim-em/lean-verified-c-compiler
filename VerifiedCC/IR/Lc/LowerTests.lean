@@ -1380,10 +1380,25 @@ def declsUnprotoParam (name : String) : Ast.Program :=
   { declsProg with functions := declsProg.functions.map fun f =>
       if f.name == name then { f with type := .mk intTy [intTy] false false } else f }
 
+/-- `declsProg` with the declaration `name` given an ellipsis and no
+prototype, no parameter list (a synthetic type no declarator writes). -/
+def declsUnprotoVa (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := .mk intTy [] true false } else f }
+
+/-- A used declaration is prototyped or has no parameter list and no
+ellipsis (`Typed.checkAt`): `int used();` is accepted, and the synthetic
+`int used(int)` and `int used(...)` without a prototype are not (unused,
+they are). -/
 theorem typed_decl_proto :
     (Frontend.Typed.check declsProg, Frontend.Typed.check (declsUnproto "used"),
       Frontend.Typed.check (declsUnproto "unused"), Frontend.Typed.check (declsUnprotoParam "used"),
       Frontend.Typed.check (declsUnprotoParam "unused")) = (true, true, true, false, true) := by
+  decide +kernel
+
+theorem typed_decl_unproto_va :
+    (Frontend.Typed.check (declsUnprotoVa "used"), Frontend.Typed.check (declsUnprotoVa "unused")) =
+      (false, true) := by
   decide +kernel
 
 /-- `declsProg` with the declaration `name` given one `int` parameter,

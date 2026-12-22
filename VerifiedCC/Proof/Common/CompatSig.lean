@@ -516,7 +516,8 @@ no named parameters, `Lower.declVariadic`). The declaration is
 compatible with `t` (`ExtDefOK`, C17 6.2.7p2), and `t` with `fty`
 (`ExtTypeOK`, 6.5.2.2p9); `t` is prototyped (`ExtDefOK`). A call
 without a prototype passing no argument fixes `t` to have no parameter
-and no ellipsis (`ArgsOK`, 6.5.2.2p6), so `t` is its result alone
+(`ArgsOK`, 6.5.2.2p6) and no ellipsis (`t`'s compatibility with the
+call's type without a prototype, 6.7.6.3p15), so `t` is its result alone
 (`retOnly`), which the call's type is too (`Slice.callType_noArg`). A
 declaration without a prototype fixes only the result, which is `t`'s
 (`funCompatIn_retOnly`). `t` itself need not lower (`sigOf?`):
@@ -524,8 +525,9 @@ the environment's `void take(enum E)` is compatible with a lowered
 `void take(unsigned)` (6.7.2.2p4), and `sigOf?` has no enum parameter.
 The proof goes through `sigOfK?` instead, which reads `t`'s enumerated
 types through its home unit's table as their compatible integer types:
-both the declaration's and `fty`'s signature equal `t`'s `sigOfK?`
-signature, so they are one. -/
+a prototyped declaration's signature and `fty`'s equal `t`'s `sigOfK?`
+signature, so they are one; a declaration without a prototype agrees
+with the call's signature on the result, all it fixes. -/
 theorem extSigOK_of_extCallOK {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {sym : String}
     {fty : FunType} {argTys : List CType} {vs : List C.Val} {h' : Nat} {t : FunType} {knr : Bool} (T : Target)
     (h : C.ExtCallOK L E m u sym fty argTys vs h' t knr) {args : Array Expr} {sig : Sig}

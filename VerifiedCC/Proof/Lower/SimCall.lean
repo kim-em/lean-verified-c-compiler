@@ -27,7 +27,8 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   (`IR.SigFits`: `call_sigFits_va`) (`call_sig` for a prototyped definition,
   `call_sig_def` through `Slice.CallDefOK` for the unit's own one without
   a prototype, `call_sig_old` for another unit's old-style one called
-  through a prototype), the arguments are not indeterminate
+  through a prototype, `call_sig_noArg` for another unit's one reached
+  with no argument through `T f();`), the arguments are not indeterminate
   (C passes them, `Passable`), and the parameters are bound alike
   (`bindParams_c`); a call into a variadic definition binds the named
   arguments alike and lays the trailing ones out in the same two new
