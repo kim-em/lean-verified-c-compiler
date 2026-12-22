@@ -242,6 +242,21 @@ structure Component where
   `Linked.relroKept` for the ones the link keeps, and `X64.Loaded.readOnly`
   for their bounds, which the link does not check. -/
   relro : List (Nat × Nat)
+  /-- For a foreign component, the non-local symbol names (global, weak or
+  GNU-unique) its object refers to and does not define: its undefined
+  references and the targets of its relocations, its own definitions
+  (`defs`) aside. A foreign component's pieces are opaque (labels and
+  `Link.blank` bytes, `LinkError.notOpaque`), so its `mentions` and
+  `refs` are empty after a successful link; this field keeps what the
+  object's symbol table and relocations name. Default `[]`; for one of
+  our units it is unused (its pieces give `mentions`). The link reads
+  it nowhere, and no current theorem reads it: it is for the joint
+  statement of an executable with `libc.so` (which foreign objects name
+  the loader's data objects, or a section's `__start_`/`__stop_`
+  bounds). The linked-image check fills it (`ImageCheck.imageExtSyms`,
+  `ImageCommons.inputExtSyms`) and, for a component built from an input
+  object, checks it against that object (`ImageCommons.extSymsProblems`). -/
+  extSyms : List Label := []
 
 namespace Component
 

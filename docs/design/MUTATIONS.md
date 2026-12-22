@@ -8584,3 +8584,20 @@ tests/lean/UnionAdmitTests.lean. Registered and run on the PR.
 | `ua-named-unreached` | Frontend/UnionAdmit | Expr.desigPath: an automatic object whose address is taken is unreached | tests/lean/UnionAdmitTests `ua_unresolved` | not measured |
 | `ua-written-locals` | Frontend/UnionAdmit | Expr.writtenLocals: an increment or assignment of a named automatic object is not a write of it | tests/lean/UnionAdmitTests `ua_unresolved` | not measured |
 | `ua-covered-bitfield` | Frontend/UnionAdmit | coveredNode: a bit-field designator is covered | tests/lean/UnionAdmitTests `ua_covered` | not measured |
+
+## Foreign components' external names
+
+`Component.extSyms`, the non-local names a foreign component refers to
+and does not define, which no current theorem reads (it is for the joint
+statement of an executable with `libc.so`). Two mutations change its
+readers (`ImageCommons.inputExtSyms` at the evidence components of
+`modelCommons`, `ImageCheck.imageExtSyms`) and one the check of an
+evidence component's names against its input (`extSymsProblems`). Each
+is killed by its named test in VerifiedCC/Target/ImageCommonsTests.lean.
+Registered and run on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ic-extsyms-reader-empty` | Target/ImageCommons | modelCommons: an evidence component lists no external names, not its input's | ImageCommonsTests `extSyms_read` | not measured |
+| `ic-extsyms-unchecked` | Target/ImageCommons | extSymsProblems: a component's external names are not compared with its input's | ImageCommonsTests `extSyms_checked` | not measured |
+| `ic-extsyms-image-ours` | Target/ImageCheck | imageExtSyms: a relocation in our pieces counts as a foreign reference | ImageCommonsTests `extSyms_read` | not measured |

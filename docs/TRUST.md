@@ -3267,6 +3267,43 @@ written, `Driver.VisAttr`, below). What is trusted:
   (`vcc-unit-8`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
+**A foreign component's external names** (`Component.extSyms`). A
+foreign component's pieces are opaque (labels and `Link.blank` bytes),
+so its `Component.mentions` and `Component.refs` are empty after a
+successful link and say nothing about the names its object refers to.
+The field `extSyms` (default `[]`) keeps them: the non-local names
+(global, weak or GNU-unique) its object's symbol table and relocations
+name and that it does not define (its `defs`). The link reads it nowhere
+and no current theorem reads it; it is for the joint statement of an
+executable with `libc.so` (which foreign objects name the loader's data
+objects, and which name a section's `__start_`/`__stop_` bounds). The
+linked-image check fills it, as trusted tooling:
+
+* in the legacy check (`ImageCheck.modelWith`) the one foreign component
+  stands for every foreign object at once, so its names come from the
+  image (`ImageCheck.imageExtSyms`): the non-local `.symtab` symbols
+  that a retained relocation (`--emit-relocs`) of an allocated section
+  names outside our pieces, less the component's own definitions. A
+  reference between two foreign objects to a name one of them defines
+  is no external name of the merged component, a name the link made
+  local (a hidden definition) is not listed, and an image without
+  retained relocations lists none: the component is not tied to any
+  input object, so the check has nothing to compare it with;
+* in the check of a link with commons (`ImageCommons.modelCommons`),
+  each evidence component is built from one selected input of the
+  witness, and gets that input's non-local undefined rows
+  (`ImageCommons.inputExtSyms`: every relocation of a relocatable
+  object names a row of its table, so these are also its relocations'
+  non-local targets it does not define); the check refuses a component
+  whose names are not its input's (`Problem.foreignExtSyms`,
+  `ImageCommons.extSymsProblems`, a model-stage problem). The opaque
+  component gets the image's, as in the legacy check, outside our
+  pieces, the evidence pieces and the common allocations.
+
+What is trusted is that these readers list what the objects reference;
+the input witness itself is the standalone correspondence premise's, as
+for the rest of the common evidence.
+
 ### The dynamic loader (lane D, dynamically linked executables)
 
 A non-PIE executable linked against shared libraries with eager binding
