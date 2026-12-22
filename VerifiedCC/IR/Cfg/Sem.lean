@@ -641,6 +641,13 @@ inductive Step : State → Option Event → State → Prop
   every defined case). -/
   | opUB {i body term a stk m} : isCall i = false → isVol i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
       Step (.run (.op i :: body) term a stk m) none .wrong
+  /-- A `va_arg` with no step once some addresses not yet revealed are
+  fixed (`C.Mem.RevealMore`) is undefined (`Lc.Step.vaArgPlacedUB`, the
+  C semantics' `RedUB.placed`): the placement is the implementation's
+  choice, so the read must be defined for every placement. -/
+  | vaArgPlacedUB {i body term a stk m m₁} : i.isVaArg = true → C.Mem.RevealMore m m₁ →
+      (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m₁ i ρ' m') →
+      Step (.run (.op i :: body) term a stk m) none .wrong
   /-- A volatile access, by the shared rules, with its event, appended to
   the innermost pending external call's history (`recordEv`), to mirror
   `C.Step.vol`. -/
