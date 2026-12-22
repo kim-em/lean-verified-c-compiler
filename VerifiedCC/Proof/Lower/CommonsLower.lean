@@ -204,15 +204,15 @@ theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List S
     {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
     Lower.global T cs (C.rewriteCommon names g) = .ok (Lc.rewriteCommon names y) := by
   unfold Lower.global at h
+  cases hc : Lower.constCommonCheck g with
+  | error e => simp [hc, bind, Except.bind] at h
+  | ok u =>
   cases hv : (if C.hasVolatile g.type then none else some ()) with
-  | none => simp [hv, Lower.liftOpt, bind, Except.bind] at h
+  | none => simp [hc, hv, Lower.liftOpt, bind, Except.bind] at h
   | some _ =>
     cases hs : C.objSize T cs g.type.ty with
-    | none => simp [hv, hs, Lower.liftOpt, bind, Except.bind] at h
+    | none => simp [hc, hv, hs, Lower.liftOpt, bind, Except.bind] at h
     | some n =>
-      cases hc : Lower.constCommonCheck g with
-      | error e => simp [hv, hs, hc, Lower.liftOpt, bind, Except.bind] at h
-      | ok u =>
         simp only [hv, hs, hc, Lower.liftOpt, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
         subst h
         cases hr : Rewritten names g

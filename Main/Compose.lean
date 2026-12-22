@@ -742,7 +742,8 @@ refuses a volatile object of static storage duration
 the one fact (`Proof.Iface.global_volScope`) that `Main.volsCovered`
 reads (c-2b-ii). -/
 
-/-- **The lowered units' symbols are the static objects of `srcAt`**:
+/-- **The lowered units' symbols are `srcAt`'s startup symbols**
+(`C.Linked.statics`: its objects, functions and string literals):
 the units of `srcAt` lower to the compiler's lowered units with the
 commons' rewrites (`Proof.Lower.lowersAt_srcAt`), which keep the
 symbols (`Lc.syms_rewriteCommons`). -/

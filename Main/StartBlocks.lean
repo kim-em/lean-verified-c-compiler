@@ -231,7 +231,8 @@ section At
 variable {units : List (Opts × Ast.Program)} {foreign : List VerifiedCC.Target.Link.Component} {lcs : List Lc.Unit}
   {os : List Opts}
 
-/-- The units' symbols after the passes are the static objects of `srcAt` (`lcSyms_at`). -/
+/-- The units' symbols after the passes are `srcAt`'s startup symbols
+(`C.Linked.statics`: objects, functions and string literals; `lcSyms_at`). -/
 theorem syms_at (hl : (units.map (·.2)).mapM lower = .ok lcs) :
     IR.Cfg.syms (middles os lcs) = (srcAt .x86_64_linux units foreign).statics := by
   have hl' : units.mapM (fun u => lower u.2) = .ok lcs := by rw [← hl, List.mapM_map]; rfl
@@ -251,7 +252,7 @@ theorem objDef_pos_at (hl : (units.map (·.2)).mapM lower = .ok lcs) {u : Nat} {
 is no common definition and no declaration**: `srcAt` keeps such an entry
 (`EntryRw.not_common`); one that is not common is a definition
 (`Linked.mem_objDefs_of`), and a common one that is no common definition
-has internal linkage (`WF.commons`: tentative, with no initialiser), so is
+has nonexternal linkage (`WF.commons`: tentative, with no initialiser), so is
 its own unit's entry of the symbol, the definition's. -/
 theorem def_eq_at (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (srcAt .x86_64_linux units foreign).WF)
     {s : C.Sym} (hs : s ∈ (srcAt .x86_64_linux units foreign).syms) {u' : Nat} {P' : Ast.Program} {g' : GlobalVar}
@@ -288,7 +289,6 @@ theorem def_eq_at (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (srcAt .
 /-- **The startup block of a symbol** is as `Bridge.StartBlock` describes,
 for units that retain nothing (as the compiler lowers them). -/
 theorem startBlock_of (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (srcAt .x86_64_linux units foreign).WF)
-    (hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P)
     (hU' : Bridge.FuncSymsUnique (middles os lcs)) {FL : Bridge.FlatLayout}
     (halign : ∀ u G (y : Lc.Global), (middles os lcs)[u]? = some G → y ∈ G.globals → ∀ a,
       FL.symAddr (Cfg.symOfRef u y.name) = some a → 0 < y.align ∧ a % y.align = 0)
@@ -538,7 +538,6 @@ theorem startBlock_lit (hl : (units.map (·.2)).mapM lower = .ok lcs) {FL : Brid
 /-- **The startup memory** is a `Bridge.StartMem` of the units after the
 passes, for units that retain nothing (as the compiler lowers them). -/
 theorem startMem_of (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (srcAt .x86_64_linux units foreign).WF)
-    (hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P)
     (hU' : Bridge.FuncSymsUnique (middles os lcs)) {FL : Bridge.FlatLayout}
     (halign : ∀ u G (y : Lc.Global), (middles os lcs)[u]? = some G → y ∈ G.globals → ∀ a,
       FL.symAddr (Cfg.symOfRef u y.name) = some a → 0 < y.align ∧ a % y.align = 0)
@@ -558,7 +557,7 @@ theorem startMem_of (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (srcAt
     | some s' =>
       rw [Proof.Lower.statics_getElem?_syms hsy] at hsb; cases hsb
       obtain ⟨blk, hb, hib, ha, hbo, hd⟩ := hm.blocks b s hsy
-      exact ⟨blk, hb, startBlock_of hl hwf hT hU' halign hm
+      exact ⟨blk, hb, startBlock_of hl hwf hU' halign hm
         (fun b s blk a hs => hrev b s blk a (Proof.Lower.statics_getElem?_syms hs)) hsy hb hib ha hbo hd
         (fun a i => hvc b s blk a i (Proof.Lower.statics_getElem?_syms hsy) hb)⟩
     | none =>
@@ -583,14 +582,10 @@ theorem startBlocksPiece : StartBlocksPiece := by
   intro prof units lcs objs bases commons foreign envRet L st s₀ m₀ hP hm₀ hsh
   obtain ⟨hp, hb, hbs, hal, hf, hL, hwf, hld, hos, -⟩ := hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
-    intro P hP'
-    obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hP'
-    exact hp.2.2.2.1 x hx
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units foreign lcs objs hp hwf
-  exact startMem_of hl hwf hT (funcSymsUnique_at hp hwf)
+  exact startMem_of hl hwf (funcSymsUnique_at hp hwf)
     (Proof.Emit.globalAlign_of he hlen hb hbs hal (linkOut_of_pipeline hp hf hL) hld hI (commEnv_lower hp hos hwf))
     hm₀ hsh.next hsh.revealed
     (vols_correspond hp hb hbs hf hL hwf hld hos hm₀ (volsCovered hwf))

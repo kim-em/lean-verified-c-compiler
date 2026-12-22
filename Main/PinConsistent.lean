@@ -109,10 +109,6 @@ theorem pin_placed {units : List (Opts × Ast.Program)} {bases : List (List Nat)
   have hga := Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI (commEnv_lower hp hos hwf)
   have hWF := layout_wf hp hb hbs hlo hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI (commEnv_lower hp hos hwf) hga (vols_in hp hb hbs hf hl hwf hld hos))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
-    intro P hP'
-    obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hP'
-    exact hp.2.2.2.1 x hx
   -- A revealed address is the layout's: every startup block's symbol (a
   -- symbol or a string literal, `C.Linked.statics`) has a layout address,
   -- which is its label's address in the link.
@@ -137,7 +133,7 @@ theorem pin_placed {units : List (Opts × Ast.Program)} {bases : List (List Nat)
     rw [hla] at hla'; cases hla'
     exact ha'
   have hnext : m.next = (srcAt .x86_64_linux units foreign).statics.length := hi.1
-  have hsm := startMem_of hlw hwf hT (funcSymsUnique_at hp hwf) hga hm hnext hrev
+  have hsm := startMem_of hlw hwf (funcSymsUnique_at hp hwf) hga hm hnext hrev
     (vols_correspond hp hb hbs hf hl hwf hld hos hm (volsCovered hwf))
   exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm), Bridge.StartMem.bounded hWF (startMem_pin hp hWF hsm)⟩
 

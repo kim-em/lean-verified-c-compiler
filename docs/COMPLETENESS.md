@@ -399,8 +399,11 @@ attribute, `GlobalVar.isCommonDef`) whose type is `const`, as
 `const int x __attribute__((common));`. Its lowered read-only flag is a
 declaration's (the object may be a foreign read-only definition's), while
 the symbol's startup block, its own or another unit's definition's, may
-have bits C lets a store change (a type `constCovered` does not accept in
-the defining unit, which may differ from the common's unit). GCC's
+have bits the startup-block model (`C.Block.WritableAt`) lets a store
+change (a type `constCovered` does not accept in the defining unit, which
+may differ from the common's unit). In C such a store, through a
+non-`const` lvalue, is undefined (C17 6.7.3p6); the model's type walk
+cannot establish the full `const` coverage that would say so. GCC's
 default is `-fno-common` (since GCC 10). Today the slice refuses every
 common (`slice.global`), so the refusal shows once the intake admits
 commons; that lift (#1077's stage 4c-3) moves it into

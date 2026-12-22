@@ -1463,10 +1463,13 @@ def func (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (f
 common definition (`GlobalVar.isCommonDef`) whose type is `const`
 (`C.constObj`). Its read-only flag is a declaration's (`global`), so its
 lowered global would be read-only, while the startup block of the
-symbol's definition, its own or another unit's, may have a bit C lets a
-store change (`C.Block.WritableAt`: a type `constCovered` does not accept
-in the defining unit); placing it writable instead would let the lowered
-program store into a foreign read-only definition that preempts it. A
+symbol's definition, its own or another unit's, may have a bit the model
+lets a store change (`C.Block.WritableAt`: a type `constCovered` does not
+accept in the defining unit; in C a store through a non-`const` lvalue is
+undefined, C17 6.7.3p6, but the model's type walk cannot establish full
+`const` coverage); placing it writable instead would make `linkWith`
+refuse the link when a foreign definition in `.rodata` preempts it
+(`readOnlyObject`, `common_rodata_link`). A
 completeness limit (docs/COMPLETENESS.md), the code
 `lower.const-common`; GCC's default is `-fno-common`. -/
 def constCommonCheck (g : GlobalVar) : Except CompileError Unit :=
@@ -1503,12 +1506,14 @@ a declaration (`C.Linked.rewriteCommons`); when common storage wins, the
 link allocates it writable whatever the flag says. A `const` common
 definition is refused (`constCommonCheck`). -/
 def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
+  -- The refusal of a `const` common comes first, so that its code is the
+  -- diagnostic whatever else the type is (volatile, or of no size here).
+  let _ ← constCommonCheck g
   -- No object with a volatile part yet (milestone 4, volatile part (c)):
   -- the intake refuses one (`Slice.checkObjTy`), and the open process's
   -- volatile ranges (`Open.volsOf`) are then empty.
   let _ ← liftOpt s!"the global '{g.name}' has a volatile part" (if C.hasVolatile g.type then none else some ())
   let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs g.type.ty)
-  let _ ← constCommonCheck g
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])
   let readOnly := C.constObj g.type &&
