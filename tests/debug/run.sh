@@ -440,9 +440,9 @@ t = open(sys.argv[1]).read()
 m = re.search(r"\n\t\.section \.note\.vcc\.unit,\"\",@note\n\t\.balign 4\n\t\.long 4\n\t\.long (\d+)\n\t\.long 1\n\t\.byte 86, 67, 67, 0\n((?:\t\.byte [0-9, ]+\n)+)\t\.balign 4\n", t)
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 fs = d.split(b"\0")
-n = int(fs[16])
-assert fs[17 + n] == b"1", fs[17 + n:]
-fs[17 + n:-1] = [b"0"]
+n = int(fs[18])
+assert fs[19 + n] == b"1", fs[19 + n:]
+fs[19 + n:-1] = [b"0"]
 # The directory without maps: the working directory, where the record
 # keeps it (a relative CPATH or C_INCLUDE_PATH makes it), else as it was
 # (absolute), so the decode accepts the record and the replay judges it.

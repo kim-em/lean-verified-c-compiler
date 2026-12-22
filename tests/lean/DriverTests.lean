@@ -4300,6 +4300,10 @@ theorem unit_records : True := by
   -- `namesTranslationTime`: either name, anywhere in the bytes.
   run_tac (expectEq (["__DATE__", "x__TIME__y", "__DATE", "__TIME_", "", "#define D __DA ## TE__"].map
     (fun t => namesTranslationTime t.toUTF8)) [true, true, false, false, false, false])
+  -- `expandsTranslationTime`: either expansion's text (without its
+  -- quotes) in the output, stringized too; not another date or time.
+  run_tac (expectEq (["const char *s = \"Jan  1 1970\";", "f(\"\\\"00:00:00\\\"\")", "x = 1;", "\"Jan 1 1970\"", "\"00:00:01\""].map
+    (fun t => expandsTranslationTime t "\"Jan  1 1970\"" "\"00:00:00\"")) [true, true, false, false, false])
   -- The previous format, `vcc-unit-6`, which has no debug field, is
   -- refused by name: no unit is replayed at a guessed debug level.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord

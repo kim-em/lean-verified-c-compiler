@@ -1055,6 +1055,22 @@ changed expansion is the stale-record refusal, as without the record
 def namesTranslationTime (b : ByteArray) : Bool :=
   bytesContain b "__DATE__".toUTF8 || bytesContain b "__TIME__".toUTF8
 
+/-- The preprocessed text `text` holds the text of the expansion `date`
+of `__DATE__` or `time` of `__TIME__` (each without its quotes, so that
+a stringized expansion, `"\"Dec 22 2026\""`, is found too). It finds an
+expansion whose name the sources do not spell (`namesTranslationTime`),
+as one formed by token pasting; it can also find a literal that only
+looks like one, which records the pair needlessly (a record that keeps
+the pair of a unit that does not use it replays the same text). An
+expansion that leaves no text (one only `__has_include` reads, say) is
+found only by `namesTranslationTime`; if neither finds it, the replay
+expands its own date and time, and a changed expansion is the
+stale-record refusal. -/
+def expandsTranslationTime (text date time : String) : Bool :=
+  let inner (q : String) : String := ((q.drop 1).dropRight 1).toString
+  let t := text.toUTF8
+  (inner date != "" && bytesContain t (inner date).toUTF8) || (inner time != "" && bytesContain t (inner time).toUTF8)
+
 /-- The built-in preprocessor's IO host for the intake (`frontendSliceFull`),
 as the frontend's `runEnvIO` builds it: `env.lookup` answers the frontend's
 own headers, and its disk guard (`Env.onDiskIO`, lean-c-frontend#243) keeps
@@ -1152,6 +1168,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
               query? := some fun q => do queriesRef.modify (·.push q); pure (NoreturnAttr.queryAnswer? q) }
           InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
             env.preIncludes path main
+        -- An expansion of either macro that the scan of the read bytes
+        -- cannot see (a name formed by token pasting, `CAT(__DA,TE__)`)
+        -- still leaves its text in the output (`expandsTranslationTime`).
+        if r.ok && expandsTranslationTime r.text env.date env.time then timeNamedRef.set true
         pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?)
     else
       let (ds, t) ← preprocessFile checked fo' path

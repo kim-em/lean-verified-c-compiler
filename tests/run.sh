@@ -2883,6 +2883,42 @@ open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$sl/when/w.s"
    && { "$cc" --check-image="$sl/when/app-v8g" > "$out/stage.err" 2>&1; [ $? = 1 ]; } && has -F "$v8msg" < "$out/stage.err"; then
   pass "separate link: a vcc-unit-8 record (no date and time of translation) is refused by name, by the link and by --check-image"
 else fail "separate link: a vcc-unit-8 record: $(head -3 "$out/stage.err")"; fi
+#     A name only token pasting forms (CAT(__DA, TE__)): no file the
+#     preprocessor read spells __DATE__, but the expansion's text is in its
+#     output, so the pair is recorded, and the link and --check-image under
+#     another epoch are checked. The same unit's note with the pair emptied
+#     (as a scan that missed it would leave it): its replay expands its own
+#     date, and the link and --check-image refuse it as stale (fail closed).
+printf '#define CAT(a, b) a##b\nconst char *vcc_cat(void) { return CAT(__DA, TE__); }\n' > "$sl/when/c.c"
+rm -f "$sl/when/app-c" "$sl/when/app-c0" "$sl/when/app-c0g"
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c c.c -o c.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/c.o")" = '"Jan  1 1970"|"00:00:00"' ] \
+   && SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/c.o" -o "$sl/when/app-c" 2>>"$out/stage.err" \
+   && env -u SOURCE_DATE_EPOCH "$cc" --check-image="$sl/when/app-c" 2>>"$out/stage.err"; then
+  pass "separate link: a __DATE__ only token pasting forms is recorded (its text is in the output), and its link and --check-image under another epoch are checked"
+else fail "separate link: a pasted __DATE__: $(note_tt "$sl/when/c.o" 2>&1) $(head -3 "$out/stage.err")"; fi
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -S c.c -o c.s) 2>"$out/stage.err" && python3 -I -c '
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"\n\t\.section \.note\.vcc\.unit,\"\",@note\n\t\.balign 4\n\t\.long 4\n\t\.long (\d+)\n\t\.long 1\n\t\.byte 86, 67, 67, 0\n((?:\t\.byte [0-9, ]+\n)+)\t\.balign 4\n", t)
+assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
+d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
+assert len(d) == int(m.group(1))
+fs = d.split(b"\0")
+assert fs[0] == b"vcc-unit-9" and fs[16] and fs[17], fs[:18]
+fs[16] = fs[17] = b""
+d = b"\0".join(fs)
+rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
+note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
+open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$sl/when/c.s" "$sl/when/c0.s" 2>>"$out/stage.err" \
+   && as -o "$sl/when/c0.o" "$sl/when/c0.s" 2>>"$out/stage.err" \
+   && { SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/c0.o" -o "$sl/when/app-c0" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/when/app-c0" ] \
+   && gcc -Wl,-z,now "$sl/a.o" "$sl/b.o" "$sl/when/c0.o" -o "$sl/when/app-c0g" 2>"$out/stage.err" \
+   && { SOURCE_DATE_EPOCH=90061 "$cc" --check-image="$sl/when/app-c0g" > "$out/stage.err" 2>&1; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err"; then
+  pass "separate link: a record missing the pair of a unit that uses __DATE__ fails closed: the link and --check-image refuse it as stale"
+else fail "separate link: a record missing the pair: $(head -3 "$out/stage.err")"; fi
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
