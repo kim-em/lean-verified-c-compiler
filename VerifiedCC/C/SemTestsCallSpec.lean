@@ -102,7 +102,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsR2
 /-- A memory whose blocks all have addresses has its shared bytes' dead
 fragments resolved. -/
 private theorem sharedResolved_of_placed {m : Mem} (h : m.AllPlaced) : m.SharedResolved :=
-  fun _ _ b _ blk _ hb _ => h b blk hb
+  fun _ _ b _ _ blk _ hb _ => h b blk hb
 
 /-- Revealing a dead block's address changes only that block's address. -/
 private theorem revealDead_cases {m m' : Mem} {q : Ptr} (h : Mem.RevealDead m q m') :
@@ -1988,7 +1988,7 @@ at 68 or at 324, whose low byte is 68 too. -/
 /-- A live byte with no address yet, neither exposed nor shared. -/
 def oBlk : Block := blk0 fxChar 1 1 (.object true) .unit none false
 def oBuf : Block :=
-  { SemTestsCallInVis.bufBlk with contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 2 0) (j / 2) else .int 0 }
+  { SemTestsCallInVis.bufBlk with contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 2 0 .whole) (j / 2) else .int 0 }
 def oMemOf (o : Block) (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some oBuf else if b = 2 then some o else none,

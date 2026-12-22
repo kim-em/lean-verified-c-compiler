@@ -15546,7 +15546,11 @@ profile refusal):
   PR A, for a member of an automatic structure without an initialiser
   with a byte that holds `.undef` (a floating one since #692's S3b), and
   since #869 for an element of an array of `float` or `double`. Copies of one `.undef` byte are picked independently
-  (`c17-149`, #719).
+  (`c17-149`, #719). Separately, an aggregate argument's view loses a dead
+  pointer's fragment's value in padding and where its type has no layout
+  (`byteView`, `Mem.argViewAt`) until C2's third PR (`c17-143`), including in an
+  initialised object holding a copy made while the pointee lived, which a
+  refusal of uninitialised reads would not keep out.
 * *Restrictions on the environment* (restrictions 6, 7, 8, 15 and 16;
   baseline: the environment's contract and the theorems' boundaries,
   PLAN.md *Refinement*, rather than adding undefined behaviour to

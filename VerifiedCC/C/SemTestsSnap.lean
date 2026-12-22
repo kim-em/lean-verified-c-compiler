@@ -76,7 +76,7 @@ def arrQ (t : LeanCFrontend.Ast.QualType) (n : Nat) : LeanCFrontend.Ast.QualType
 /-- A shared object at 16: `1`, an indeterminate byte, the first
 fragment of a pointer to block 1, `4`. -/
 def sBlk : Block :=
-  { size := 4, align := 4, contents := fun i => [.int 1, .undef, .frag (.blk 1 0) 0, .int 4].getD i .undef,
+  { size := 4, align := 4, contents := fun i => [.int 1, .undef, .frag (.blk 1 0 .whole) 0, .int 4].getD i .undef,
     alive := true, addr := some 16, exposed := true, born := 0, died := none, shared := true,
     kind := .object true, owner := .unit, ty := declTy (arrQ ucQ 4) }
 
@@ -161,7 +161,7 @@ theorem not_snapOK_last : ¬ mS.SnapOK (snapWith snapA 19 (some 5)) := fun h => 
 /-- A shared object at 16 holding the first fragment of a pointer to
 block 2, which is at `0x1230`. -/
 def fBlk : Block :=
-  { size := 1, align := 1, contents := fun _ => .frag (.blk 2 0) 0, alive := true, addr := some 16,
+  { size := 1, align := 1, contents := fun _ => .frag (.blk 2 0 .whole) 0, alive := true, addr := some 16,
     exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 /-- The pointee, placed but not shared. -/
@@ -379,14 +379,14 @@ theorem toAbiRet_keeps {L : Linked} {cs es} {m m' : Mem} {t v r} (h : ToAbiRet L
   | _ => exact hK
 
 /-- After the sharing closure of `&x`, `x` is shared, with its bytes. -/
-theorem closure_keeps {m m' : Mem} (h : ExposeClosure [.ptr (.blk 0 0)] m m') (hK : Keeps m) :
+theorem closure_keeps {m m' : Mem} (h : ExposeClosure [.ptr (.blk 0 0 .whole)] m m') (hK : Keeps m) :
     ∃ blk, m'.blocks 0 = some blk ∧ blk.contents = pBlk.contents ∧ blk.addr = some 16 ∧ blk.alive = true ∧
       blk.isObject = true ∧ blk.size = 4 ∧ blk.shared = true := by
   induction h with
   | done hall =>
     obtain ⟨blk, hb, hc, ha, hal, ho, hs⟩ := hK
     exact ⟨blk, hb, hc, ha, hal, ho, hs,
-      hall 0 blk ⟨⟨blk, hb, hal⟩, .inr (.inl ⟨_, List.mem_singleton_self _, .inl ⟨0, rfl⟩⟩)⟩ hb⟩
+      hall 0 blk ⟨⟨blk, hb, hal⟩, .inr (.inl ⟨_, List.mem_singleton_self _, .inl ⟨0, _, rfl⟩⟩)⟩ hb⟩
   | step hs _ ih =>
     cases hs with
     | mk _ _ _ hsh => exact ih (share_keeps hsh hK)
@@ -397,7 +397,7 @@ holding `7`) is not shared has `7` at 16 in its snapshot. A snapshot of
 the memory before the sharing closure would constrain nothing there. -/
 theorem return_addr_snapshot (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (r : Option AbiVal)
     (sn : Snapshot) (s' : State)
-    (h : Step L E log (.ret (.ptr (.blk 0 0)) .stop a [] mP) (some (.retOut r sn)) s') : sn 16 = some 7 := by
+    (h : Step L E log (.ret (.ptr (.blk 0 0 .whole)) .stop a [] mP) (some (.retOut r sn)) s') : sn 16 = some 7 := by
   cases h with
   | retOutMem _ _ hv => cases hv
   | retOut _ _ hr hc hrs hsn =>
@@ -444,15 +444,15 @@ type, the return gives the environment `16`, `x`'s address, and the
 snapshot `snapP` of `x`'s bytes, and leaves `x` shared. -/
 theorem return_addr_step (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) {q : LeanCFrontend.Ast.QualType}
     (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) (hd : a.resDest = none) :
-    Step L E log (.ret (.ptr (.blk 0 0)) .stop a [] mP) (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (16 + 0)))) snapP))
+    Step L E log (.ret (.ptr (.blk 0 0 .whole)) .stop a [] mP) (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (16 + 0)))) snapP))
       (.wait [] mP2.recordRet) := by
-  have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mP a.fn.type.ret.ty.nonAtomic (.ptr (.blk 0 0)) mP1
+  have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mP a.fn.type.ret.ty.nonAtomic (.ptr (.blk 0 0 .whole)) mP1
       (some (.mk 64 (BitVec.ofNat 64 (16 + 0)))) := by
     rw [ha]
     exact .val (.ptr ⟨pBlk, rfl, rfl⟩ (.blk (blk := pBlk) rfl (Nat.zero_le _) (.mk (.known rfl rfl rfl) rfl)))
   have hb1 : mP1.blocks 0 = some { pBlk with exposed := true } := by simp [mP1, Mem.update]
-  have hE : (mP1.freeAll Cont.stop.scopes).ExposeClosure [.ptr (.blk 0 0)] mP2 :=
-    .step (.mk ⟨⟨_, hb1, rfl⟩, .inr (.inl ⟨_, List.mem_singleton_self _, .inl ⟨0, rfl⟩⟩)⟩ hb1 rfl
+  have hE : (mP1.freeAll Cont.stop.scopes).ExposeClosure [.ptr (.blk 0 0 .whole)] mP2 :=
+    .step (.mk ⟨⟨_, hb1, rfl⟩, .inr (.inl ⟨_, List.mem_singleton_self _, .inl ⟨0, _, rfl⟩⟩)⟩ hb1 rfl
       (.mk (.known hb1 rfl rfl) hb1))
       (.done fun b blk _ hb => by
         by_cases hb0 : b = 0
@@ -476,7 +476,7 @@ def xLBlk : Block :=
     born := 1, died := none, shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 def pfBlk : Block :=
-  { size := 1, align := 1, contents := fun _ => .frag (.blk 1 0) 0, alive := true, addr := some 48,
+  { size := 1, align := 1, contents := fun _ => .frag (.blk 1 0 .whole) 0, alive := true, addr := some 48,
     exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 def mL : Mem :=
@@ -524,7 +524,7 @@ theorem snapOK_mL_freed_other : ¬ (mL.free 1 xLBlk).SnapOK snapL' := by
 /-- Every block of `mL` after `x` dies has an address, so its shared
 fragments are resolved. -/
 theorem mL_freed_resolved : (mL.free 1 xLBlk).SharedResolved := by
-  intro p _ b off blk _ hb _
+  intro p _ b off _ blk _ hb _
   simp only [Mem.free, Mem.update, mL] at hb
   by_cases h1 : b = 1
   · subst h1; simp only [ite_true, Option.some.injEq] at hb; subst hb; rfl
@@ -582,18 +582,18 @@ dead, and the snapshot `snapL` omits `x`'s old byte (6.2.4p2: the
 pointer's value is then indeterminate). -/
 theorem return_local_addr (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) {q : LeanCFrontend.Ast.QualType}
     (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) (hd : a.resDest = none) :
-    Step L E log (.ret (.ptr (.blk 1 0)) (.endBlock [1] .stop) a [] mL)
+    Step L E log (.ret (.ptr (.blk 1 0 .whole)) (.endBlock [1] .stop) a [] mL)
       (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (32 + 0)))) snapL)) (.wait [] (mL.free 1 xLBlk).recordRet) ∧
       (mL.free 1 xLBlk).blocks 1 = some { xLBlk with alive := false, died := some mL.clock } := by
   refine ⟨?_, by simp [Mem.free, Mem.update]⟩
-  have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic (.ptr (.blk 1 0)) mL
+  have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic (.ptr (.blk 1 0 .whole)) mL
       (some (.mk 64 (BitVec.ofNat 64 (32 + 0)))) := by
-    have h0 : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL (.pointer q) (.ptr (.blk 1 0))
+    have h0 : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL (.pointer q) (.ptr (.blk 1 0 .whole))
         (mL.update 1 { xLBlk with exposed := true }) (some (.mk 64 (BitVec.ofNat 64 (32 + 0)))) :=
       .val (.ptr ⟨xLBlk, rfl, rfl⟩ (.blk (blk := xLBlk) rfl (Nat.zero_le _) (.mk (.known rfl rfl rfl) rfl)))
     rw [ha]; rwa [mL_expose_x] at h0
   have hfree : mL.freeAll (Cont.endBlock [1] .stop).scopes = mL.free 1 xLBlk := rfl
-  have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.ptr (.blk 1 0)] (mL.free 1 xLBlk) := by
+  have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.ptr (.blk 1 0 .whole)] (mL.free 1 xLBlk) := by
     rw [hfree]
     exact .done fun b blk _ hb => mL_free_shared hb
   exact .retOut (fun _ _ _ _ _ h => by cases h) hd hT hE (.done mL_freed_resolved) snapOK_mL_freed
@@ -673,7 +673,7 @@ theorem no_expose_mS (z : Int) (b : BlockId) (blk : Block) (hr : Reachable mS [.
 
 /-- Every block of `mS` is alive, so its shared fragments are resolved. -/
 theorem mS_resolved : mS.SharedResolved := by
-  intro p _ b off blk _ hb hal
+  intro p _ b off _ blk _ hb hal
   by_cases hb0 : b = 0
   · subst hb0; simp only [mS, ite_true, Option.some.injEq] at hb; subst hb; simp [sBlk] at hal
   by_cases hb1 : b = 1

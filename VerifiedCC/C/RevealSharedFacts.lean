@@ -24,8 +24,8 @@ theorem RevealShared.eq_of_resolved {m m' : Mem} (hr : m.RevealShared m') (h : m
       | known => rfl
       | none => rfl
       | other => rfl
-      | @fresh b off blk a hb hal hna _ =>
-        have := h p hf b off blk hq hb hal
+      | @fresh b off sb blk a hb hal hna _ =>
+        have := h p hf b off sb blk hq hb hal
         rw [hna] at this; cases this
     subst e; exact ih h
 
@@ -43,7 +43,7 @@ theorem sharedResolved_of_noShared {m : Mem} (h : ∀ b blk, m.blocks b = some b
 theorem RevealDead.blocks_live {m m' : Mem} {q : Ptr} (h : RevealDead m q m') {b : BlockId} {blk : Block}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) : m'.blocks b = some blk := by
   cases h with
-  | @fresh b₀ _ blk₀ _ hb₀ hal₀ =>
+  | @fresh b₀ _ _ blk₀ _ hb₀ hal₀ =>
     have hne : b ≠ b₀ := by rintro rfl; rw [hb] at hb₀; cases hb₀; rw [hal] at hal₀; cases hal₀
     simp only [update, if_neg hne]; exact hb
   | _ => exact hb

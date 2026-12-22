@@ -65,7 +65,7 @@ open VerifiedCC.C.SemTestsRetMem
 /-- `saved`: one byte, shared at `0x2000`, holding fragment 0 of a
 pointer to block 3. -/
 def savedH : Block :=
-  { size := 1, align := 1, contents := fun _ => .frag (.blk 3 0) 0, alive := true, addr := some 0x2000,
+  { size := 1, align := 1, contents := fun _ => .frag (.blk 3 0 .whole) 0, alive := true, addr := some 0x2000,
     exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit,
     ty := .unknown }
 
@@ -188,7 +188,7 @@ theorem likeR_update3 {m : Mem} {d d' : Block} (hm : LikeR m d) : LikeR (m.updat
 
 /-- The only shared fragment of such a memory is `saved`'s. -/
 theorem likeR_sharedFrag {m : Mem} {d : Block} (hm : LikeR m d) (hd : d.alive = false) {p : Ptr}
-    (h : m.SharedFrag p) : p = .blk 3 0 := by
+    (h : m.SharedFrag p) : p = .blk 3 0 .whole := by
   obtain ⟨a, b, blk, base, i, ⟨hb, hal, ho, -⟩, hc⟩ := h
   rcases b with _ | _ | _ | _ | b
   · rw [hm.b0] at hb; cases hb; simp [sBlk, Block.isObject] at ho
@@ -200,7 +200,7 @@ theorem likeR_sharedFrag {m : Mem} {d : Block} (hm : LikeR m d) (hd : d.alive = 
 theorem likeR_savedAt {m : Mem} {d : Block} (hm : LikeR m d) : m.SharedAt 0x2000 2 savedH 0x2000 :=
   ⟨hm.b2, rfl, rfl, rfl, rfl, by decide, by decide⟩
 
-theorem likeR_sharedFrag_mk {m : Mem} {d : Block} (hm : LikeR m d) : m.SharedFrag (.blk 3 0) :=
+theorem likeR_sharedFrag_mk {m : Mem} {d : Block} (hm : LikeR m d) : m.SharedFrag (.blk 3 0 .whole) :=
   ⟨0x2000, 2, savedH, 0x2000, 0, likeR_savedAt hm, rfl⟩
 
 /-- Every live block of such a memory is shared. -/
@@ -238,15 +238,15 @@ theorem huge_no_reveal {m : Mem} (hm : LikeR m hugeH) : ¬ ∃ m', m.RevealShare
   rintro ⟨m', h⟩
   cases h with
   | done hres =>
-    have := hres _ (likeR_sharedFrag_mk hm) 3 0 hugeH rfl hm.b3 rfl
+    have := hres _ (likeR_sharedFrag_mk hm) 3 0 .whole hugeH rfl hm.b3 rfl
     simp [hugeH] at this
   | step hf hd _ =>
     obtain rfl := likeR_sharedFrag hm rfl hf
-    change Mem.RevealDead m (.blk 3 0) _ at hd
+    change Mem.RevealDead m (.blk 3 0 .whole) _ at hd
     cases hd with
     | known hb _ ha => rw [hm.b3] at hb; cases hb; simp [hugeH] at ha
     | none hb => rw [hm.b3] at hb; cases hb
-    | other hne => exact absurd rfl (hne _ _)
+    | other hne => exact absurd rfl (hne _ _ _)
     | fresh hb _ _ hv =>
       rw [hm.b3] at hb; cases hb
       obtain ⟨hal, hpos, hle, pl, ⟨hc, -⟩, hpl⟩ := hv
@@ -258,7 +258,7 @@ theorem huge_no_reveal {m : Mem} (hm : LikeR m hugeH) : ¬ ∃ m', m.RevealShare
 /-- Such a memory with block 3 placed is resolved. -/
 theorem likeR_resolved {m : Mem} {d : Block} (hm : LikeR m d) (hd : d.alive = false) (ha : d.addr.isSome = true) :
     m.SharedResolved := by
-  intro p hp b off blk hn hb _
+  intro p hp b off _ blk hn hb _
   obtain rfl := likeR_sharedFrag hm hd hp
   cases hn
   rw [hm.b3] at hb; cases hb; exact ha
@@ -269,15 +269,15 @@ theorem small_reveal_every {m m₄ : Mem} (hm : LikeR m smallH) (h : m.RevealSha
     ∃ a, m.DeadAddr 3 smallH a ∧ m₄ = m.update 3 { smallH with addr := some a } := by
   cases h with
   | done hr =>
-    have := hr _ (likeR_sharedFrag_mk hm) 3 0 smallH rfl hm.b3 rfl
+    have := hr _ (likeR_sharedFrag_mk hm) 3 0 .whole smallH rfl hm.b3 rfl
     simp [smallH, hugeH] at this
   | step hf hd hr =>
     obtain rfl := likeR_sharedFrag hm rfl hf
-    change Mem.RevealDead m (.blk 3 0) _ at hd
+    change Mem.RevealDead m (.blk 3 0 .whole) _ at hd
     cases hd with
     | known hb _ ha => rw [hm.b3] at hb; cases hb; simp [smallH, hugeH] at ha
     | none hb => rw [hm.b3] at hb; cases hb
-    | other hne => exact absurd rfl (hne _ _)
+    | other hne => exact absurd rfl (hne _ _ _)
     | fresh hb _ _ hv =>
       rw [hm.b3] at hb; cases hb
       exact ⟨_, hv, hr.eq_of_resolved (likeR_resolved (likeR_update3 hm) rfl rfl)⟩
@@ -316,34 +316,34 @@ theorem padStore_bs24 :
 
 theorem objSize_t : objSize LS.target (LS.comps aS.unit) aS.fn.type.ret.ty = some 24 := rfl
 theorem objAlign_t : objAlign LS.target (LS.comps aS.unit) aS.fn.type.ret.ty = some 8 := rfl
-theorem resDest_aS : aS.resDest = some (.blk 1 0) := rfl
+theorem resDest_aS : aS.resDest = some (.blk 1 0 .whole) := rfl
 theorem not_noreturn : ¬ LS.NoreturnFn aS.fn := by
   rintro (h | ⟨h, -⟩) <;> exact absurd h (by decide)
 
-theorem aligned_buf {m : Mem} (hb : m.blocks 1 = some bufBlk) : m.Aligned (.blk 1 0) 8 :=
+theorem aligned_buf {m : Mem} (hb : m.blocks 1 = some bufBlk) : m.Aligned (.blk 1 0 .whole) 8 :=
   SemTestsVarargs.aligned_of hb (by decide) (by decide)
 
 /-- The store of the result into `bufBlk`. -/
 theorem store_bs24 {m : Mem} (hb : m.blocks 1 = some bufBlk) :
-    m.StoreAgg 24 8 (.blk 1 0) bs24 1 0 (m.update 1 bufStored) :=
+    m.StoreAgg 24 8 (.blk 1 0 .whole) bs24 1 0 (m.update 1 bufStored) :=
   .mk (.blk hb rfl rfl (by decide) (aligned_buf hb)) hb (Block.writableBytes_of_constFree rfl rfl 0 24) rfl
 
 /-- And it is the only store. -/
 theorem store_inv {m m₁ : Mem} {bs : List AByte} {b off : Nat} (hb : m.blocks 1 = some bufBlk)
-    (h : m.StoreAgg 24 8 (.blk 1 0) bs b off m₁) : m₁ = m.update 1 (Mem.setBytes bufBlk 0 bs) := by
+    (h : m.StoreAgg 24 8 (.blk 1 0 .whole) bs b off m₁) : m₁ = m.update 1 (Mem.setBytes bufBlk 0 bs) := by
   cases h with
   | mk hr hb' _ _ =>
-    change Mem.Resolve m (.blk 1 0) _ _ _ _ at hr
+    change Mem.Resolve m (.blk 1 0 .whole) _ _ _ _ at hr
     cases hr with
     | blk => rw [hb] at hb'; cases hb'; rfl
 
 /-- No store where there is no block 1. -/
 theorem store_none {m m₁ : Mem} {n al : Nat} {bs : List AByte} {b off : Nat} (hb : m.blocks 1 = none) :
-    ¬ m.StoreAgg n al (.blk 1 0) bs b off m₁ := by
+    ¬ m.StoreAgg n al (.blk 1 0 .whole) bs b off m₁ := by
   intro h
   cases h with
   | mk hr _ _ _ =>
-    change Mem.Resolve m (.blk 1 0) _ _ _ _ at hr
+    change Mem.Resolve m (.blk 1 0 .whole) _ _ _ _ at hr
     cases hr with
     | blk hb' => rw [hb] at hb'; cases hb'
 
@@ -368,17 +368,17 @@ theorem exposeFrags_bs24_eq {m m' : Mem} (h : m.ExposeFrags bs24 m') : m' = m :=
 1 is at 4096, so its exposure only sets `exposed`. -/
 theorem toAbi_at {m : Mem} {r : Block} {q : QualType} (hb : m.blocks 1 = some r) (ha : r.addr = some 4096)
     (hal : r.alive = true) :
-    ToAbi LS.target (LS.comps aS.unit) (LS.enums aS.unit) m (.pointer q) (.ptr (.blk 1 0))
+    ToAbi LS.target (LS.comps aS.unit) (LS.enums aS.unit) m (.pointer q) (.ptr (.blk 1 0 .whole))
       (m.update 1 { r with exposed := true }) (.mk 64 (BitVec.ofNat 64 (4096 + 0))) :=
   .ptr ⟨_, hb, hal⟩ (.blk hb (Nat.zero_le _) (.mk (.known hb hal ha) hb))
 
 theorem toAbi_inv {m m₂ : Mem} {r : Block} {q : QualType} {v : AbiVal} (hb : m.blocks 1 = some r)
     (ha : r.addr = some 4096)
-    (h : ToAbi LS.target (LS.comps aS.unit) (LS.enums aS.unit) m (.pointer q) (.ptr (.blk 1 0)) m₂ v) :
+    (h : ToAbi LS.target (LS.comps aS.unit) (LS.enums aS.unit) m (.pointer q) (.ptr (.blk 1 0 .whole)) m₂ v) :
     m₂ = m.update 1 { r with exposed := true } ∧ v = .mk 64 (BitVec.ofNat 64 (4096 + 0)) := by
   cases h with
   | ptr _ hp =>
-    change m.PtrToInt (.blk 1 0) _ _ at hp
+    change m.PtrToInt (.blk 1 0 .whole) _ _ at hp
     cases hp with
     | blk hb' _ he =>
       rw [hb] at hb'; cases hb'
@@ -612,7 +612,7 @@ theorem gone_envWrong' (E : EnvSpec) (log : List Event) :
     Step LS E log (.ret (.agg bs24) .stop aS [] mG) none .envWrong :=
   .retOutMemGone (fun _ _ _ _ _ h => nomatch h) rfl (fun h => nomatch h) objSize_t objAlign_t (by
     rintro ⟨b, off, blk, hr, hb, -⟩
-    change Mem.Resolve mG (.blk 1 0) _ _ _ _ at hr
+    change Mem.Resolve mG (.blk 1 0 .whole) _ _ _ _ at hr
     cases hr with
     | blk hb' => cases hb')
 

@@ -620,31 +620,31 @@ argument, which the call could make but for it, is outside the domain. -/
 theorem fltCallOut_ext_arg (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem) (x : Ast.Expr)
     (hfx : noAbiTy L.target x.ty.ty = true) (fty : FunType)
     {kids p vs fps b blk} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
-    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (ha : blk.alive = true) (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
+    (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (ha : blk.alive = true) (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
     (hkd : blk.kind = .function none "f") {h t knr} (hx : ExtCallOK L E m u₀ "f" fty [x.ty.ty] vs h t knr)
     (hpre : ExtPreOK L E log u₀ "f" m [x.ty.ty] vs) :
     FltCallOut L E log u₀ m #[x] fty kids :=
-  ⟨p, vs, fps, b, blk, hk, hnc, hn, hb, ha, hpass, "f", h, t, knr, hkd, hx, hpre, .inl ⟨x, by simp, hfx⟩⟩
+  ⟨p, vs, fps, b, .whole, blk, hk, hnc, hn, hb, ha, hpass, "f", h, t, knr, hkd, hx, hpre, .inl ⟨x, by simp, hfx⟩⟩
 
 /-- So is one with a `long double` result. -/
 theorem fltCallOut_ext_ret (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem) (fty : FunType)
     (hr : noAbiTy L.target fty.ret.ty = true)
     {kids p vs fps b blk} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
-    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (ha : blk.alive = true) (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
+    (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (ha : blk.alive = true) (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
     (hkd : blk.kind = .function none "f") {h t knr} (hx : ExtCallOK L E m u₀ "f" fty [] vs h t knr)
     (hpre : ExtPreOK L E log u₀ "f" m [] vs) :
     FltCallOut L E log u₀ m #[] fty kids :=
-  ⟨p, vs, fps, b, blk, hk, hnc, hn, hb, ha, hpass, "f", h, t, knr, hkd, hx, hpre, .inr hr⟩
+  ⟨p, vs, fps, b, .whole, blk, hk, hnc, hn, hb, ha, hpass, "f", h, t, knr, hkd, hx, hpre, .inr hr⟩
 
 /-- But not a call to the environment's function through a type no
 definition of it is compatible with: `((int (*)(double))g)(1.0)` for
 `int g(int)` defined by the environment is undefined (6.5.2.2p9). -/
 theorem not_fltCallOut_ext_incompat (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem)
     (args : Array Ast.Expr) (fty : FunType) {kids p vs fps b blk} (hk : valsOf kids = some (.ptr p :: vs, fps))
-    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hkd : blk.kind = .function none "g")
+    (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hkd : blk.kind = .function none "g")
     (hx : ∀ h t knr, ¬ ExtCallOK L E m u₀ "g" fty (args.toList.map (·.ty.ty)) vs h t knr) :
     ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', b', blk', hk', -, hn', hb', -, -, sym', h, t, knr, hs, hx', hp', -⟩
+  rintro ⟨p', vs', fps', b', _, blk', hk', -, hn', hb', -, -, sym', h, t, knr, hs, hx', hp', -⟩
   all_goals
     rw [hk] at hk'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
@@ -659,10 +659,10 @@ theorem not_fltCallOut_ext_incompat (L : Linked) (E : EnvSpec) (log : List Event
 library's clause). -/
 theorem not_fltCallOut_ext_pre (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem)
     (args : Array Ast.Expr) (fty : FunType) {kids p vs fps b blk} (hk : valsOf kids = some (.ptr p :: vs, fps))
-    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hkd : blk.kind = .function none "g")
+    (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hkd : blk.kind = .function none "g")
     (hpre : ¬ ExtPreOK L E log u₀ "g" m (args.toList.map (·.ty.ty)) vs) :
     ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', b', blk', hk', -, hn', hb', -, -, sym', h, t, knr, hs, hx', hp', -⟩
+  rintro ⟨p', vs', fps', b', _, blk', hk', -, hn', hb', -, -, sym', h, t, knr, hs, hx', hp', -⟩
   all_goals
     rw [hk] at hk'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
@@ -678,7 +678,7 @@ or a dangling pointer), which stays undefined. -/
 theorem not_fltCallOut_indet (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem)
     (args : Array Ast.Expr) (fty : FunType) {kids p vs fps} (hk : valsOf kids = some (.ptr p :: vs, fps))
     (hv : ∃ v ∈ vs, ¬ Passable m v) : ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', -, -, hk', -, -, -, -, hpass, -⟩
+  rintro ⟨p', vs', fps', -, -, -, hk', -, -, -, -, hpass, -⟩
   rw [hk] at hk'
   simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hk'
@@ -691,7 +691,7 @@ for `int bad(void) {}` and `double g(int)` defined by the environment. -/
 theorem not_fltCallOut_void (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem)
     (args : Array Ast.Expr) (fty : FunType) {kids p vs fps} (hk : valsOf kids = some (.ptr p :: vs, fps))
     (hv : Val.void ∈ vs) : ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', -, -, hk', -, -, -, -, hpass, -⟩
+  rintro ⟨p', vs', fps', -, -, -, hk', -, -, -, -, hpass, -⟩
   rw [hk] at hk'
   simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hk'
@@ -702,7 +702,7 @@ undefined. -/
 theorem not_fltCallOut_conflict (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem)
     (args : Array Ast.Expr) (fty : FunType) {kids p vs fps} (hk : valsOf kids = some (.ptr p :: vs, fps))
     (hc : ¬ NoConflict fps) : ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', -, -, hk', hnc, -⟩
+  rintro ⟨p', vs', fps', -, -, -, hk', hnc, -⟩
   rw [hk] at hk'
   simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hk'
@@ -714,10 +714,10 @@ converts its promoted `double` argument on entry (`BindParams.consFlt`),
 so such a call is `CallStep.internal`'s, or undefined (`Step.callUB`). -/
 theorem not_fltCallOut_unit (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem)
     (args : Array Ast.Expr) (fty : FunType)
-    {kids p vs fps b blk u sym} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b 0)
+    {kids p vs fps b blk u sym} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b 0 .whole)
     (hb : m.blocks b = some blk) (hkd : blk.kind = .function (some u) sym) :
     ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', b', blk', hk', -, hn', hb', -, -, sym', -, -, -, hs, -⟩
+  rintro ⟨p', vs', fps', b', _, blk', hk', -, hn', hb', -, -, sym', -, -, -, hs, -⟩
   rw [hk] at hk'
   simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hk'
@@ -756,7 +756,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   | callUB hp ho _ _ => cases hs; exact ho (hout _ _ _ _ _ _ _ _ hp)
   | callPreUB hp _ _ _ _ _ _ _ hr harg =>
     cases hs
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hf⟩ := hout _ _ _ _ _ _ _ _ hp
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hf⟩ := hout _ _ _ _ _ _ _ _ hp
     rcases hf with ⟨x, hx, hfx⟩ | hfr
     · rw [harg x hx] at hfx; cases hfx
     · rw [hr] at hfr; cases hfr
@@ -916,7 +916,7 @@ theorem bindParams_knr_float (L : Linked) (hT : L.target = T) {a m q a' m' bs} (
     (h : BindParams L a m [q] [.f64 x] a' m' bs) :
     ∃ r al m₁, X86Float.C.Double.ToFloatPermitted (.ofBits x) (IEEEFloat.F32.ofBits r) ∧
       (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (.object true) .unit false).1.Initialise (.flt .f32) al
-        (.blk (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (.object true) .unit false).2 0) (.f32 r)
+        (.blk (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (.object true) .unit false).2 0 .whole) (.f32 r)
         (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (.object true) .unit false).2 0 m₁ := by
   cases h with
   | cons _ hacc _ hin _ =>
@@ -1022,7 +1022,7 @@ types, whose ABI values `ToAbi` and the target's slots decide). -/
 theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
     {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂ m₃}
     (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
-    (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps) (hn : m.norm p = .blk b 0)
+    (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps) (hn : m.norm p = .blk b 0 .whole)
     (hb : m.blocks b = some blk) (ha : blk.alive) (hkd : blk.kind = .function none sym)
     (hx : ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr) (hr : noAbiTy L.target fty.ret.ty = false)
     (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty))) (hpre : (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
@@ -1135,7 +1135,7 @@ value. -/
 theorem external_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {e c k a stk m fn args fty gen ty kids e' p fps b blk sym h t knr m₂ m₃} (x : BitVec 64)
     (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
-    (hv : valsOf kids = some (.ptr p :: [.f64 x], fps)) (hnc : NoConflict fps) (hn : m.norm p = .blk b 0)
+    (hv : valsOf kids = some (.ptr p :: [.f64 x], fps)) (hnc : NoConflict fps) (hn : m.norm p = .blk b 0 .whole)
     (hb : m.blocks b = some blk) (ha : blk.alive) (hkd : blk.kind = .function none sym)
     (hargs : args.toList.map (·.ty.ty) = [.float .double]) (hr : fty.ret.ty = .float .double)
     (hx : ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) [.f64 x] h t knr)

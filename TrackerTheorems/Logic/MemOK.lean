@@ -55,16 +55,16 @@ structure MemOK (m : Mem) : Prop where
 theorem ptrBlock_of_norm {m : Mem} {p : Ptr} {b : BlockId} (h : PtrBlock (m.norm p) b) : PtrBlock p b := by
   cases p with
   | amb b₁ b₂ i =>
-    refine .inr ⟨b₁, b₂, i, rfl, ?_⟩
+    refine .inr ⟨b₁, b₂, i, _, rfl, ?_⟩
     simp only [Mem.norm] at h
     split at h
-    · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
-    · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
+    · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
+    · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
     · split at h
       · split at h
-        · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, hb⟩ <;> cases ho; exact hb
-        · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
-      · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
+        · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, hb⟩ <;> cases ho; exact hb
+        · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
+      · rcases h with ⟨o, _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
   | _ => simpa [Mem.norm] using h
 
 namespace MemOK
@@ -85,8 +85,8 @@ theorem envClosed (h : MemOK m) : m.EnvClosed := by
 /-- **The shared bytes' dead fragments are resolved**, so a handover to
 the environment is no placement refusal (`Mem.RevealShared.done`). -/
 theorem sharedResolved (h : MemOK m) : m.SharedResolved := by
-  rintro p ⟨a, b, blk, base, i, ⟨hb, -, hobj, hsh, -, h1, h2⟩, hc⟩ b₀ off blk₀ hn hb₀ -
-  obtain ⟨blk₁, hb₁, -, ha⟩ := h.frags b blk _ p i hb hobj hsh (by omega) hc b₀ (ptrBlock_of_norm (by rw [hn]; exact .inl ⟨off, rfl⟩))
+  rintro p ⟨a, b, blk, base, i, ⟨hb, -, hobj, hsh, -, h1, h2⟩, hc⟩ b₀ off sb blk₀ hn hb₀ -
+  obtain ⟨blk₁, hb₁, -, ha⟩ := h.frags b blk _ p i hb hobj hsh (by omega) hc b₀ (ptrBlock_of_norm (by rw [hn]; exact .inl ⟨off, sb, rfl⟩))
   rw [hb₀] at hb₁; cases hb₁; exact ha
 
 /-- A change of the blocks that keeps every block's flags and size, and

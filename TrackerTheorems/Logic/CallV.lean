@@ -40,7 +40,7 @@ open VerifiedCC.C VerifiedCC.Sem TrackerTheorems.Run LeanCFrontend LeanCFrontend
 /-- The call ready to be made: `f`'s block `bf`, the argument's value `x`. -/
 abbrev readyV (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : SrcPos) (e : Ast.Expr) (fty : FunType)
     (gen : Bool) (ty : QualType) (bf : BlockId) (x : Val) (fpa : Footprint) : RExpr :=
-  .op (.call (decayE r t lv pT lf) #[e] fty gen) ty [.val (.ptr (.blk bf 0)) [], .val x fpa]
+  .op (.call (decayE r t lv pT lf) #[e] fty gen) ty [.val (.ptr (.blk bf 0 .whole)) [], .val x fpa]
 
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : VarRef} {t : QualType}
@@ -185,7 +185,7 @@ theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
       (some (.extCall sym abis₀ 0))
       (.wait (.pending sym abis₀ [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
         (m₃₀.bindExt sym h₀ t₀ knr₀).pushView) :=
-    .external .here rfl noConflict_nil_pair (by simp [Mem.norm]) hb hal hkd hx₀ hna (by simpa using hva₀)
+    .external .here rfl noConflict_nil_pair (by simp [Mem.norm]; rfl) hb hal hkd hx₀ hna (by simpa using hva₀)
       (by simpa using hpre₀) (by simpa using hta₀) (by simpa using hlen₀) hxc₀ hrs₀ (sp := 0)
   refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
     (by simp [openLTS]) ⟨_, (_, _), step_of_readyV hcs, rfl⟩ fun l s hs => ?_
@@ -235,7 +235,7 @@ theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
       m₁.ExposeClosure vs m₂ ∧ ¬ ∃ m₃, m₂.RevealShared m₃) ∨
     ∃ sp h t' knr m₁ abis m₂ m₃ e', l = some (.extCall sym abis sp) ∧
       Plug (readyN r t lv pT lf es fty gen ty bf kas) (.op (.call (decayE r t lv pT lf) es fty gen) ty
-        (.val (.ptr (.blk bf 0)) [] :: kas)) (.hole ([] :: (C.valsOf kas).elim [] (·.2)).flatten) e' ∧
+        (.val (.ptr (.blk bf 0 .whole)) [] :: kas)) (.hole ([] :: (C.valsOf kas).elim [] (·.2)).flatten) e' ∧
       ExtCallOK L E m a.unit sym fty (es.toList.map (·.ty.ty)) vs h t' knr ∧
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((es.toList.map (·.ty.ty)).zip vs) m₁ abis ∧
       m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃ ∧
@@ -313,8 +313,8 @@ theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
       (some (.extCall sym abis₀ 0))
       (.wait (.pending sym abis₀ [] fty.ret (.hole ([] :: fps).flatten) c kk a :: stk)
         (m₃₀.bindExt sym h₀ t₀ knr₀).pushView) :=
-    .external (p := .blk bf 0) (vs := vs) (fps := [] :: fps) .here (by simp [valsOf, hvk]) (noConflict_reads (by simpa [reads_nil] using hrd))
-      (by simp [Mem.norm]) hb hal hkd hx₀ hna hva₀ hpre₀ hta₀ hlen₀ hxc₀ hrs₀ (sp := 0)
+    .external (p := .blk bf 0 .whole) (vs := vs) (fps := [] :: fps) .here (by simp [valsOf, hvk]) (noConflict_reads (by simpa [reads_nil] using hrd))
+      (by simp [Mem.norm]; rfl) hb hal hkd hx₀ hna hva₀ hpre₀ hta₀ hlen₀ hxc₀ hrs₀ (sp := 0)
   refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
     (by simp [openLTS]) ⟨_, (_, _), step_of_readyNP hav hcs, rfl⟩ fun l s hs => ?_
   obtain ⟨hs, hlog⟩ := hs
