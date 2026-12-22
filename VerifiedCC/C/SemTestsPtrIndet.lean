@@ -134,7 +134,7 @@ def qMem : Mem :=
 
 /-- **The hypothesis is met**: `&q` designates `qBytes` in `qMem`, so
 `ptrCompound_no_step` and `ptrIncDec_no_step` apply to the witness. -/
-theorem qMem_holds : HoldsQ qMem (.blk 0 0) := by
+theorem qMem_holds : HoldsQ qMem (.blk 0 0 .whole) := by
   intro al b off blk hr hb
   cases hr with
   | blk hb' _ _ _ _ =>
@@ -176,7 +176,7 @@ conversion's), at either pointer chunk: `q`'s block is not
 pointer's fragments, all have integer values, so they decode as a pointer
 (`Mem.Decode.ptrInts`, `Mem.Decode.fnInts`), not `mixed`. -/
 theorem loadV_not_mixed {c : Chunk} (hc : c = .ptr ∨ c = .fnPtr) {al : Nat} {b off : Nat} {m' : Mem} {v : Val}
-    (h : qMem.LoadV c al (.blk 0 0) b off m' v) : ∀ bs, v ≠ .mixed bs := by
+    (h : qMem.LoadV c al (.blk 0 0 .whole) b off m' v) : ∀ bs, v ≠ .mixed bs := by
   intro bs hv
   subst hv
   have hc1 : ∀ s, c ≠ .int 1 s := by rcases hc with rfl | rfl <;> (intro s h; cases h)
@@ -246,7 +246,7 @@ theorem qMem0_noCand : ∀ b blk a, ¬ Mem.Cand qMem0 (0 : BitVec 64).toNat b bl
 /-- **The pick of the byte 0 reads the null pointer** (`Mem.LoadV.wide`,
 `Mem.Decode.ptrInts`, `Mem.IntToPtr.none`), the value the copy may have
 left, so `q == 0` can then compare equal (6.5.9p6). -/
-theorem loadV_null : qMem.LoadV .ptr 1 (.blk 0 0) 0 0 qMem0.bumpAmb (.ptr (.addr 0)) := by
+theorem loadV_null : qMem.LoadV .ptr 1 (.blk 0 0 .whole) 0 0 qMem0.bumpAmb (.ptr (.addr 0)) := by
   refine .wide (m₁ := qMem) (v₁ := qVal qMem) (xs := List.replicate 8 0) rfl
     (.mk (.blk (blk := qBlk) rfl rfl rfl (by decide) fun _ _ => Nat.mod_one _) rfl ?_) rfl
     (.mk rfl rfl rfl ⟨0, by decide, rfl⟩) ?_
@@ -304,7 +304,7 @@ or `.undef`. With `loadV_null` and `loadV_one` below, the address
 depends on the completion, as the unspecified value does in C17
 (3.19.3). -/
 theorem loadV_addr {al b off : Nat} {m' : Mem} {v : Val}
-    (h : qMem.LoadV .ptr al (.blk 0 0) b off m' v) : ∃ a, v = .ptr (.addr a) := by
+    (h : qMem.LoadV .ptr al (.blk 0 0 .whole) b off m' v) : ∃ a, v = .ptr (.addr a) := by
   have hnm := loadV_not_mixed (.inl rfl) h
   cases h with
   | other _ hl _ =>
@@ -359,7 +359,7 @@ abbrev pickMem (m : Mem) (x : BitVec 8) (xs : List (BitVec 8)) : Mem :=
 then `5`s reads the bare address 1. The kept bytes, the null pointer's
 fragments, keep their value (0); only the indeterminate byte takes the
 picked one. -/
-theorem loadV_one : qMem.LoadV .ptr 1 (.blk 0 0) 0 0 (pickMem qMem 1 (List.replicate 7 5)).bumpAmb
+theorem loadV_one : qMem.LoadV .ptr 1 (.blk 0 0 .whole) 0 0 (pickMem qMem 1 (List.replicate 7 5)).bumpAmb
     (.ptr (.addr 1)) := by
   have hf : Mem.fillUndef (Mem.getBytes qBlk 0 8) (1 :: List.replicate 7 5) = qFilled 1 := by
     simp [Mem.getBytes, qBlk, qBytes, List.range, List.range.loop, Mem.fillUndef]
@@ -418,7 +418,7 @@ theorem qFilled_reveal (m : Mem) (x : BitVec 8) : Mem.RevealFrags m (qFilled x) 
 ambiguous pointer with id `m.ambNext`, in any memory whose blocks 1 and
 2 are `a` and `b`. -/
 theorem qMemA_two (m : Mem) (h1 : m.blocks 1 = some blkA) (h2 : m.blocks 2 = some blkB) :
-    Mem.IntToPtr m (BitVec.ofNat 64 (natOfBytes (24 :: List.replicate 7 (0 : BitVec 8)))) (.amb 1 2 m.ambNext) :=
+    Mem.IntToPtr m (BitVec.ofNat 64 (natOfBytes (24 :: List.replicate 7 (0 : BitVec 8)))) (.amb 1 2 m.ambNext .whole) :=
   .two (by decide) ⟨h1, rfl, rfl, rfl, rfl, by decide, by decide⟩ ⟨h2, rfl, rfl, rfl, rfl, by decide, by decide⟩
     (by decide) (by decide)
 
@@ -427,8 +427,8 @@ theorem qFilled_ints (m : Mem) : Mem.intBytes m (qFilled 24) = some (24 :: List.
 
 /-- **The first read**: the pick of `24` reads the ambiguous pointer with
 id `qMemA.ambNext`, and bumps `ambNext`. -/
-theorem ambA_read : qMemA.LoadV .ptr 1 (.blk 0 0) 0 0 (pickMem qMemA 24 (List.replicate 7 0)).bumpAmb
-    (.ptr (.amb 1 2 qMemA.ambNext)) := by
+theorem ambA_read : qMemA.LoadV .ptr 1 (.blk 0 0 .whole) 0 0 (pickMem qMemA 24 (List.replicate 7 0)).bumpAmb
+    (.ptr (.amb 1 2 qMemA.ambNext .whole)) := by
   have hb : qMemA.blocks 0 = some qBlk := rfl
   refine .wide (m₁ := qMemA) (v₁ := qVal qMemA) (xs := 24 :: List.replicate 7 0) rfl
     (.mk (.blk (blk := qBlk) hb rfl rfl (by decide) fun _ _ => Nat.mod_one _) hb ?_) rfl
@@ -448,7 +448,7 @@ gives the ambiguous pointer with id `qMemA.ambNext + 1`, not the first
 read's. -/
 theorem ambA_reread :
     let m₁ := (pickMem qMemA 24 (List.replicate 7 0)).bumpAmb
-    m₁.LoadV .ptr 1 (.blk 0 0) 0 0 m₁.bumpAmb (.ptr (.amb 1 2 (qMemA.ambNext + 1))) := by
+    m₁.LoadV .ptr 1 (.blk 0 0 .whole) 0 0 m₁.bumpAmb (.ptr (.amb 1 2 (qMemA.ambNext + 1) .whole)) := by
   intro m₁
   have hb : m₁.blocks 0 = some (Mem.setBytes qBlk 0 (qFilled 24)) := by
     simp [m₁, pickMem, Mem.bumpAmb, Mem.update]; exact congrArg _ qMemA_fill
@@ -461,7 +461,7 @@ theorem ambA_reread :
 /-- **A typed copy keeps the id**: the stored pointer's bytes are one
 whole pointer's, which decodes as that pointer (`Mem.Decode.ptrWhole`). -/
 theorem ambA_copy (m : Mem) (i : Nat) :
-    ∃ bs, Mem.encode .ptr (.ptr (.amb 1 2 i)) = some bs ∧ Mem.Decode m .ptr bs m (.ptr (.amb 1 2 i)) :=
+    ∃ bs, Mem.encode .ptr (.ptr (.amb 1 2 i .whole)) = some bs ∧ Mem.Decode m .ptr bs m (.ptr (.amb 1 2 i .whole)) :=
   ⟨_, rfl, .ptrWhole (by simp [Mem.wholePtr, List.range, List.range.loop])⟩
 
 /-- **`q == 0` then steps, for every completion** (`Red.ptrEq`,
@@ -472,7 +472,7 @@ theorem addr_eq_null_steps {X : Ctx} {o : CmpOp} {a' b' : Ast.Expr} {fe : Bool} 
     Red X (.op (.cmp o .pointer a' b' fe) ty [.val (.ptr (.addr a)) f₁, .val (.ptr (.addr 0)) f₂]) m
       (.val (.int (if (a.toNat == (0 : BitVec 64).toNat) = (o == .eq) then 1 else 0)) (f₁ ++ f₂))
       (m.observe (.addr a) (.addr 0) (a.toNat == (0 : BitVec 64).toNat)) :=
-  .ptrEq ho hnc (.known trivial trivial (by intro _ _ _ ⟨h, _⟩; cases h) rfl rfl)
+  .ptrEq ho hnc (.known trivial trivial (by intro _ _ _ _ _ ⟨h, _⟩; cases h) rfl rfl)
 
 /-- **A truth test has a value too** (`if (q)`, `!q`, `&&`, `||`, `?:`,
 `(_Bool)q`): whether the address is not 0. -/
@@ -489,7 +489,7 @@ def qBlkR : Block := { qBlk with regLike := true }
 
 def qMemR : Mem := { qMem with blocks := fun b => if b = 0 then some qBlkR else none }
 
-theorem regLike_loadV_mixed : qMemR.LoadV .ptr 1 (.blk 0 0) 0 0 qMemR (.mixed (qBytes.map qMemR.intAByte)) := by
+theorem regLike_loadV_mixed : qMemR.LoadV .ptr 1 (.blk 0 0 .whole) 0 0 qMemR (.mixed (qBytes.map qMemR.intAByte)) := by
   have hb : qMemR.blocks 0 = some qBlkR := rfl
   refine .other (fun _ h => by cases h) (.mk (.blk hb rfl rfl (by decide) fun _ _ => Nat.mod_one _) hb ?_)
     (fun _ _ => ⟨_, hb, .inl rfl⟩)

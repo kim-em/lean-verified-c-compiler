@@ -45,7 +45,7 @@ theorem load_volOK : VolOK T load intTy := ⟨rfl, rfl, rfl, fun h => h.elim⟩
 
 theorem store_volOK : VolOK T store intTy := ⟨rfl, rfl, rfl, fun h => h.elim⟩
 
-theorem xv_red (m : Mem) : Red X (.src xv) m (.loc (.blk 0 0) []) m := .localVar rfl
+theorem xv_red (m : Mem) : Red X (.src xv) m (.loc (.blk 0 0 .whole) []) m := .localVar rfl
 
 theorem five_red (m : Mem) : Red X (.src five) m (.val (.int 5) []) m := .intConst
 
@@ -55,26 +55,26 @@ theorem five_red (m : Mem) : Red X (.src five) m (.val (.int 5) []) m := .intCon
 theorem load_kids₀ : VolKids load [.src xv] := IsLv.src .var
 
 /-- After its step: a designator, kept by `red_isLv`. -/
-theorem load_kids₁ (m : Mem) : VolKids load [.loc (.blk 0 0) []] := by
+theorem load_kids₁ (m : Mem) : VolKids load [.loc (.blk 0 0 .whole) []] := by
   simpa using VolKids.set (i := 0) load_kids₀ rfl (fun h => red_isLv (xv_red m) h) (fun h => red_notLv (xv_red m) h)
 
-theorem load_redex : VolRedex T (.op load intTy [.loc (.blk 0 0) []]) :=
+theorem load_redex : VolRedex T (.op load intTy [.loc (.blk 0 0 .whole) []]) :=
   load_volOK.volRedex (load_kids₁ Mem.empty) (by simp [RExpr.done])
 
 /-! ### The assignment -/
 
 theorem store_kids₀ : VolKids store [.src xv, .src five] := ⟨IsLv.src .var, trivial⟩
 
-theorem store_kids₁ (m : Mem) : VolKids store [.loc (.blk 0 0) [], .src five] := by
+theorem store_kids₁ (m : Mem) : VolKids store [.loc (.blk 0 0 .whole) [], .src five] := by
   simpa using VolKids.set (i := 0) store_kids₀ rfl (fun h => red_isLv (xv_red m) h) (fun h => red_notLv (xv_red m) h)
 
 /-- The right operand's step to a value keeps it not a designator
 (`red_notLv`). -/
-theorem store_kids₂ (m : Mem) : VolKids store [.loc (.blk 0 0) [], .val (.int 5) []] := by
+theorem store_kids₂ (m : Mem) : VolKids store [.loc (.blk 0 0 .whole) [], .val (.int 5) []] := by
   simpa using VolKids.set (i := 1) (store_kids₁ m) rfl (fun h => red_isLv (five_red m) h)
     (fun h => red_notLv (five_red m) h)
 
-theorem store_redex : VolRedex T (.op store intTy [.loc (.blk 0 0) [], .val (.int 5) []]) :=
+theorem store_redex : VolRedex T (.op store intTy [.loc (.blk 0 0 .whole) [], .val (.int 5) []]) :=
   store_volOK.volRedex (store_kids₂ Mem.empty) (by simp [RExpr.done])
 
 /-! ### An indirection -/
@@ -103,13 +103,13 @@ theorem deref_call_ret {fn : Ast.Expr} {args : Array Ast.Expr} {fty : Ast.FunTyp
 (`plug_isLv`, the `Plug.kid` path). -/
 theorem deref_call_arg {fn : Ast.Expr} {args : Array Ast.Expr} {fty : Ast.FunType} {gen : Bool} {ty : QualType}
     {de : Ast.Expr} (m : Mem) :
-    IsLv (.op (.deref de false) vintTy [.op (.call fn args fty gen) ty [.loc (.blk 0 0) []]]) :=
+    IsLv (.op (.deref de false) vintTy [.op (.call fn args fty gen) ty [.loc (.blk 0 0 .whole) []]]) :=
   plug_isLv (e := .op (.deref de false) vintTy [.op (.call fn args fty gen) ty [.src xv]]) (r := .src xv)
     (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) .deref (red_isLv (xv_red m))
 
 /-- A pending store over the lvalue: its operand's step under the store
 keeps the shape (`Plug.pend`), and a load of it is of the shape. -/
-theorem pend_kids (st) (m : Mem) : VolKids load [.pend st (.loc (.blk 0 0) [])] :=
+theorem pend_kids (st) (m : Mem) : VolKids load [.pend st (.loc (.blk 0 0 .whole) [])] :=
   plug_isLv (.pend .here) (IsLv.pend (IsLv.src .var)) (red_isLv (xv_red m))
 
 /-- A value is not of the shape: a load whose operand evaluated to one has
@@ -118,13 +118,13 @@ theorem not_kids_val : ¬ VolKids load [.val (.int 5) []] := nofun
 
 /-- A designator on the right is not of the shape: an assignment whose
 right operand is a designator has no `VolKids`. -/
-theorem not_kids_loc_right : ¬ VolKids store [.loc (.blk 0 0) [], .loc (.blk 0 0) []] := fun h => h.2
+theorem not_kids_loc_right : ¬ VolKids store [.loc (.blk 0 0 .whole) [], .loc (.blk 0 0 .whole) []] := fun h => h.2
 
 /-- The shape fixes the operand count: one operand for a load, two for an
 assignment. -/
-theorem not_kids_count : ¬ VolKids load [] ∧ ¬ VolKids load [.loc (.blk 0 0) [], .loc (.blk 0 0) []] ∧
-    ¬ VolKids store [.loc (.blk 0 0) []] ∧ ¬ VolKids store [.loc (.blk 0 0) [], .val (.int 5) [], .val (.int 5) []] ∧
-    ¬ VolKids load [.loc (.blk 0 0) [], .val (.int 5) []] := ⟨nofun, nofun, nofun, nofun, nofun⟩
+theorem not_kids_count : ¬ VolKids load [] ∧ ¬ VolKids load [.loc (.blk 0 0 .whole) [], .loc (.blk 0 0 .whole) []] ∧
+    ¬ VolKids store [.loc (.blk 0 0 .whole) []] ∧ ¬ VolKids store [.loc (.blk 0 0 .whole) [], .val (.int 5) [], .val (.int 5) []] ∧
+    ¬ VolKids load [.loc (.blk 0 0 .whole) [], .val (.int 5) []] := ⟨nofun, nofun, nofun, nofun, nofun⟩
 
 /-! ### A volatile pointer object -/
 
@@ -136,12 +136,12 @@ def nullp : Ast.Expr := .mk (.intConst 0) (.mk (.pointer intTy) {} none) .rvalue
 /-- Its load and its assignment are volatile accesses of the shape
 `VolRedex` asks for, as `int`'s are. -/
 theorem ptr_load_redex :
-    VolRedex T (.op (.conv .lvalue qv false false []) (.mk (.pointer intTy) {} none) [.loc (.blk 0 0) []]) :=
+    VolRedex T (.op (.conv .lvalue qv false false []) (.mk (.pointer intTy) {} none) [.loc (.blk 0 0 .whole) []]) :=
   (show VolOK T (.conv .lvalue qv false false []) (.mk (.pointer intTy) {} none) from
     ⟨rfl, rfl, rfl, fun h => h.elim⟩).volRedex (IsLv.loc) (by simp [RExpr.done])
 
 theorem ptr_store_redex :
-    VolRedex T (.op (.assign qv nullp) vptrTy [.loc (.blk 0 0) [], .val (.ptr (.blk 0 0)) []]) :=
+    VolRedex T (.op (.assign qv nullp) vptrTy [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 0 .whole)) []]) :=
   (show VolOK T (.assign qv nullp) vptrTy from ⟨rfl, rfl, rfl, fun h => h.elim⟩).volRedex
     ⟨IsLv.loc, trivial⟩ (by simp [RExpr.done])
 

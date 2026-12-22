@@ -333,7 +333,7 @@ theorem RevealMore.fields {m m₁ : Mem} (h : RevealMore m m₁) :
   | dead hr _ ih =>
     intro b blk hb
     cases hr with
-    | @fresh b' _ _ _ hb' =>
+    | @fresh b' _ _ _ _ hb' =>
       by_cases hbb : b = b'
       · subst hbb; rw [hb] at hb'; cases hb'
         obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
