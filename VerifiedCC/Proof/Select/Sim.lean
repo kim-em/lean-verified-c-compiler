@@ -55,8 +55,14 @@ def stut (opt : List Rules.Rule) (k : Nat) : List Cfg.Inst → Cfg.Term → List
   | .free _ :: b, t => stut opt k b t
   | .dynAlloc .. :: b, t => stut opt k b t
   | .alloca .. :: b, t => stut opt k b t
+  | .op (.exposeFrags ..) :: b, t => stut opt k b t
   | .op i :: _, _ => (selInstr opt i k).1.dropLast
   | [], t => (selTerm opt t k).1
+
+/-- `stut` at an instruction other than the exposure (which has no code). -/
+theorem stut_op {opt : List Rules.Rule} {k : Nat} {i : IR.Instr} {b : List Cfg.Inst} {t : Cfg.Term}
+    (hx : ∀ p n, i ≠ .exposeFrags p n) : stut opt k (.op i :: b) t = (selInstr opt i k).1.dropLast := by
+  cases i <;> first | exact absurd rfl (hx _ _) | rfl
 
 section
 
@@ -239,9 +245,11 @@ volatile access is `item_vol`'s, in `Proof/Select/Vol.lean`). -/
 theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {i : IR.Instr} {b : List Cfg.Inst} {fterm : Cfg.Term}
     {fstk : List Cfg.FFrame} {k : Nat} (hB : Bnd gs opt FL k a code term stk m fa (.op i :: b) fterm fstk)
-    (hi : ∀ dst f sig args, i ≠ .call dst f sig args) (hv : Cfg.isVol i = false) :
+    (hi : ∀ dst f sig args, i ≠ .call dst f sig args) (hv : Cfg.isVol i = false)
+    (hx : ∀ p n, i ≠ .exposeFrags p n) :
     ItemOK gs O opt FL k a code term stk m fa (.op i :: b) fterm fstk := by
   obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
+  have hxe := hx
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
   simp only [instExtra, Bool.and_eq_true] at hx
   cases hfi : fa.instr FL (Cfg.ordReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
@@ -253,14 +261,15 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   have hfi' : fa.instr FL (rsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (temps, m') := by
     rw [rsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1) hfi' k
-  have hne := selInstr_ne_nil opt i (isDyn_of_scaleOkB hx.1) (isAtomic_of_scaleOkB hx.1) k
+  have hne := selInstr_ne_nil opt i (isDyn_of_scaleOkB hx.1) (flatRefused_of_scaleOkB hx.1) hxe k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he
   obtain ⟨ρs, ms, he₁, he₂⟩ := execs_append_inv he
   have hlast := execs_single_inv he₂
-  refine .inr ⟨ρs, ms, (selInstr opt i k).1.getLast hne :: selRest opt (selInstr opt i k).2 b fterm, ?_, he₁, ?_, ?_⟩
+  refine .inr ⟨ρs, ms, (selInstr opt i k).1.getLast hne :: selRest opt (selInstr opt i k).2 b fterm, ?_, by rw [stut_op hxe]; exact he₁, ?_, ?_⟩
   · rw [hB.code]
-    simp only [stut, selRest, selBody_cons, selInst]
+    rw [stut_op hxe]
+    simp only [selRest, selBody_cons, selInst]
     conv => lhs; rw [← hsplit]
     simp
   · exact ⟨none, _, Step.exec hlast⟩

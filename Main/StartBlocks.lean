@@ -522,6 +522,6 @@ theorem startBlocksPiece : StartBlocksPiece := by
   have hI := iface_lower units lcs objs hp hwf
   exact startMem_of hl hwf hT (funcSymsUnique_of_pipeline hp hwf)
     (Proof.Emit.globalAlign_of he hlen hb hbs hal (linkOut_of_pipeline hp hf hL) hld hI) hm₀ hsh.next hsh.revealed
-    (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered units))
+    (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered hwf))
 
 end VerifiedCC.Main
