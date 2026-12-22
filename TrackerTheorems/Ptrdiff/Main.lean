@@ -106,12 +106,12 @@ theorem main_spec : MainSpecOK := by
   rintro _ ⟨M₃, hr, rfl⟩
   refine reach_of_rule exec_nullSeq hP₀ (reach_of_rule exec_block_nil hP₀ (reach_of_rule exec_nullSeq hP₀ ?_))
   -- `v = 0;`
-  have hbE' : (storePtrMem M₂ b 0 (.blk bt 48)).blocks (b + 1) = M₂.blocks (b + 1) := setMem_blocks_ne (by bomega)
+  have hbE' : (storePtrMem M₂ b 0 (.blk bt 48 .whole)).blocks (b + 1) = M₂.blocks (b + 1) := setMem_blocks_ne (by bomega)
   have hcellV₃ : CellAt M₃ (b + 1) 4 4 := resetOf_cellAt hr (cellAt_setMem hcellV)
   refine reach_of_rule (exec_assignStmt (v := 0) ⟨⟨.local "v", tI, lz[0]!, rfl, mA_v u b, rfl,
     declVol_mA (.inr (.inl rfl)), access_tI hT⟩, hcellV₃, rfl⟩) hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
   -- The loop's memory at its start.
-  have hokE : MemOK (storePtrMem M₂ b 0 (.blk bt 48)) :=
+  have hokE : MemOK (storePtrMem M₂ b 0 (.blk bt 48 .whole)) :=
     hok₂.setMem (fun blk h => by rw [hbE] at h; cases h; exact hsE) _ _
   have hok₃ : MemOK M₃ := hokE.resetOf (fun blk h => by rw [hbE', hbV] at h; cases h; exact hsV) hr
   obtain ⟨blkV₃, hbV₃, haV₃, hsV₃⟩ := resetOf_flags hr (by rw [hbE']; exact hbV)
@@ -125,9 +125,9 @@ theorem main_spec : MainSpecOK := by
   obtain ⟨⟨blk₁, hb₁, ha₁, hk₁⟩, blk₂, hb₂, ha₂, hk₂⟩ := hpb₀
   obtain ⟨blk₃, hb₃, ha₃, hk₃⟩ := hfb₀
   obtain ⟨blk₄, hb₄, hrest₄⟩ := htb₀
-  have hEb : (storeMem M₃ (b + 1) 4 0).blocks b = (storePtrMem M₂ b 0 (.blk bt 48)).blocks b := by
+  have hEb : (storeMem M₃ (b + 1) 4 0).blocks b = (storePtrMem M₂ b 0 (.blk bt 48 .whole)).blocks b := by
     rw [storeMem_blocks_ne (by bomega), resetOf_blocks_ne hr (by bomega)]
-  obtain ⟨blkE', hbE'', haE', -⟩ := setMem_flags hbE 0 (ptrFrags (.blk bt 48))
+  obtain ⟨blkE', hbE'', haE', -⟩ := setMem_flags hbE 0 (ptrFrags (.blk bt 48 .whole))
   have hi₀ : MInv L E u bt bf bp bc N b 0 (storeMem M₃ (b + 1) 4 0) := {
     target := hT
     ok := hok₄

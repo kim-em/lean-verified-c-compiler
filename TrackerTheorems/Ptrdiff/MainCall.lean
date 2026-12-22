@@ -32,8 +32,8 @@ block `bt`, the pointer 48 bytes on and `v`, an `int`. -/
 theorem findCallee {L : Linked} {E : EnvSpec} {u bf bt : Nat} (hL : FdLink L u bf) (hf : FindSpec L E u bt)
     (log : List Event) {a : Act} (ha : a.unit = u) {v : Int} (hv : Fits true 4 v) {es : Array Ast.Expr}
     (hty : es.toList.map (·.ty.ty) = [.pointer tI, .pointer tI, .int .int]) :
-    CalleeSpecP L E log a (FdPre u bf bt) bf es fdFty [.ptr (.blk bt 0), .ptr (.blk bt 48), .int v]
-      (.ptr (.blk bt (4 * scan v))) where
+    CalleeSpecP L E log a (FdPre u bf bt) bf es fdFty [.ptr (.blk bt 0 .whole), .ptr (.blk bt 48 .whole), .int v]
+      (.ptr (.blk bt (4 * scan v) .whole)) where
   internal hok hI hb := by
     obtain ⟨⟨blk₀, hb₀, -, hk₀⟩, -⟩ := hI
     rw [hb] at hb₀; cases hb₀
@@ -41,7 +41,7 @@ theorem findCallee {L : Linked} {E : EnvSpec} {u bf bt : Nat} (hL : FdLink L u b
   step hok hI hp hargs := by
     obtain ⟨fps, hvs, hfps⟩ := hargs.valsOf
     obtain ⟨blkT, hbT, hinT, -⟩ := hI.2
-    have hlive : ∀ o, ∀ m' : Mem, m'.blocks bt = some blkT → m'.LivePtr (m'.norm (.blk bt o)) :=
+    have hlive : ∀ o, ∀ m' : Mem, m'.blocks bt = some blkT → m'.LivePtr (m'.norm (.blk bt o .whole)) :=
       fun o m' hb' => by simp only [Mem.norm, Mem.LivePtr]; exact ⟨blkT, hb', hinT.alive⟩
     obtain ⟨e'', -, hcs⟩ := fd_callStep (log := log) hL ha hok hI.1 (fps := [] :: fps) hp
       (by simp [C.valsOf, hvs]) (by

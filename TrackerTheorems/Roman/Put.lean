@@ -69,9 +69,9 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {u b
   {P : Mem}
 
 theorem ptrVal_out (hT : L.target = Target.x86_64_linux) (hA : RmA u b A)
-    (hout : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0)) (l₀ l₁ : SrcPos) :
+    (hout : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0 .whole)) (l₀ l₁ : SrcPos) :
     ptrVal ⟨L, A⟩ P (.mk (.conv .lvalue (.mk (.var (.local "out")) tPC .lvalue l₀) false false []) tPC .rvalue l₁) =
-      some (.blk bd 0) := by
+      some (.blk bd 0 .whole) := by
   simp only [ptrVal, readPtr]
   simp [ptrTy, hA.declVol (L := L) (x := "out") (by simp [rmNames]), refBlock, hA.out, access_pc hT, hout, QualType.ty,
     QualType.quals]
@@ -80,9 +80,9 @@ theorem ptrVal_out (hT : L.target = Target.x86_64_linux) (hA : RmA u b A)
 theorem ptrVal_letAdd (hL : RmLink L u bl) (hA : RmA u b A) (hlet : LetBlock bl P) {i : Ast.Expr} {idx : Nat}
     (hidx : idx < 7) (hi : pureVal ⟨L, A⟩ P i = some (idx : Int)) (l : List SrcPos) :
     ptrVal ⟨L, A⟩ P (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "letters" none)) tLetters
-      .lvalue l[0]!) false false []) tPCC .rvalue l[1]!) i 1 false) tPCC .rvalue l[2]!) = some (.blk bl idx) ∧
+      .lvalue l[0]!) false false []) tPCC .rvalue l[1]!) i 1 false) tPCC .rvalue l[2]!) = some (.blk bl idx .whole) ∧
     ptrVal ⟨L, A⟩ P (.mk (.conv .arrayDecay (.mk (.var (.global "letters" none)) tLetters .lvalue l[0]!) false false [])
-      tPCC .rvalue l[1]!) = some (.blk bl 0) := by
+      tPCC .rvalue l[1]!) = some (.blk bl 0 .whole) := by
   obtain ⟨blk, hb, hok, hs⟩ := hlet.decay (A := A) hL.target l[0]!
   have hres : refBlock ⟨L, A⟩ (.global "letters" none) = some bl := by
     simp only [refBlock]; rw [hA.unit]; exact hL.resolveL
@@ -100,12 +100,12 @@ is stored; the statement stores `len + 1` into `len`, and the code of
 `letter idx` into byte `len` of `buf`. -/
 theorem exec_put (hL : RmLink L u bl) (hA : RmA u b A) {i : Ast.Expr} {idx : Nat} (hidx : idx < 7)
     (hne₁ : bd ≠ b + 2) (hne₂ : bl ≠ b + 2) {t : List Char} (hlen : cellVal P (b + 2) 4 true 4 = some (t.length : Int))
-    (htl : t.length < 16) (hout : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0)) (hlet : LetBlock bl P)
+    (htl : t.length < 16) (hout : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0 .whole)) (hlet : LetBlock bl P)
     (hbuf : BufBlk bd P) (hi : pureVal ⟨L, A⟩ P i = some (idx : Int))
     (hag : AllSub (ValsAgree ⟨L, A⟩ (storeMem P (b + 2) 4 ((t.length : Int) + 1)) P) i)
     (hla : AllSub (LA ⟨L, A⟩ P (b + 2)) i) {lo li : List SrcPos} {a : SrcPos} {K : Cont} {stk : List Frame}
     (hk : Exec L E log Q (.stmt .null K A stk (setMem (storeMem P (b + 2) 4 ((t.length : Int) + 1)) bd t.length
-      ((bytesOfInt 1 ((letter idx).toNat : Int)).map VerifiedCC.Spike.AByte.int)))) :
+      ((bytesOfInt 1 ((letter idx).toNat : Int)).map VerifiedCC.C.AByte.int)))) :
     Exec L E log Q (.stmt (putS i lo li a) K A stk P) := by
   have hT := hL.target
   obtain ⟨hpa, hpd⟩ := ptrVal_letAdd hL hA hlet hidx hi li
@@ -135,7 +135,7 @@ theorem exec_put (hL : RmLink L u bl) (hA : RmA u b A) {i : Ast.Expr} {idx : Nat
         locP := lo[4]!, sb := true, tL := tChar, lL := lo[5]!, ty := tChar, cat := .rvalue, loc := a, bx := b + 2,
         n := 4, s := true, al := 4, x := t.length, r := (t.length : Int) + 1, kl := .int, bo := bd, o0 := 0,
         off := t.length, c := .int 1 true, alA := 1, w := .int ((letter idx).toNat : Int),
-        bs := (bytesOfInt 1 ((letter idx).toNat : Int)).map VerifiedCC.Spike.AByte.int } := {
+        bs := (bytesOfInt 1 ((letter idx).toNat : Int)).map VerifiedCC.C.AByte.int } := {
     inc := by
       dsimp only
       exact ⟨⟨.local "len", tInt, lo[2]!, rfl, by simp [refBlock, hA.len], rfl, hA.declVol (by simp [rmNames]),
@@ -188,7 +188,7 @@ of the text `t` written so far, `place` holding `pl`, `unit` holding
 `buf`'s first bytes, and both blocks the caller's, below the frame. -/
 structure RV (b bd bl : BlockId) (P : Mem) (nv pl un : Int) (t : List Char) : Prop where
   n : cellVal P b 4 true 4 = some nv
-  out : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0)
+  out : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0 .whole)
   len : cellVal P (b + 2) 4 true 4 = some (t.length : Int)
   place : cellVal P (b + 3) 4 true 4 = some pl
   unit : cellVal P (b + 4) 4 true 4 = some un
@@ -273,7 +273,7 @@ theorem storeU (h : RV b bd bl P nv pl un t) {v : Int} (h0 : -2 ^ 31 ≤ v) (h1 
 letter's code at byte `len` of `buf`. -/
 theorem put (h : RV b bd bl P nv pl un t) (htl : t.length < 16) {c : Char} (hc : c.toNat < 128) :
     RV b bd bl (setMem (storeMem P (b + 2) 4 ((t.length : Int) + 1)) bd t.length
-      ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.Spike.AByte.int)) nv pl un (t ++ [c]) where
+      ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.C.AByte.int)) nv pl un (t ++ [c]) where
   n := by rw [cellVal_setMem_ne (by have := h.bdb; bomega), cellVal_storeMem_ne (by bomega)]; exact h.n
   out := by rw [ptrCellAt_setMem_ne (by have := h.bdb; bomega), ptrCellAt_storeMem_ne (by bomega)]; exact h.out
   len := by
@@ -287,7 +287,7 @@ theorem put (h : RV b bd bl P nv pl un t) (htl : t.length < 16) {c : Char} (hc :
   buf := (h.buf.of_blocks (storeMem_blocks_ne (by have := h.bdb; bomega))).wrIn (.set .refl)
   has := by
     intro i hi
-    have hbs : ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.Spike.AByte.int).length = 1 := by simp [bytesOfInt]
+    have hbs : ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.C.AByte.int).length = 1 := by simp [bytesOfInt]
     rcases Nat.lt_or_ge i t.length with hi' | hi'
     · rw [cellValAt_setMem_disjoint (by rw [hbs]; omega), cellValAt_storeMem_ne (by have := h.bdb; bomega),
         h.has i hi']

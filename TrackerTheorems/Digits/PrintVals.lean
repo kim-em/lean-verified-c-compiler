@@ -35,7 +35,7 @@ abbrev bufS (pre inc : Bool) (l : List SrcPos) (loc : SrcPos) (bB bL : BlockId) 
     fe := false, tyI := tInt, catI := .rvalue, locI := l[3]!, sz := 1, sub := false, tP := tPC, catP := .rvalue,
     locP := l[4]!, sb := true, tL := tChar, lL := l[5]!, ty := tChar, cat := .rvalue, loc, bx := bL, n := 4,
     s := true, al := 4, x, r, kl := .int, bo := bB, o0 := 0, off, c := .int 1 true, alA := 1, w := .int d,
-    bs := (bytesOfInt 1 d).map VerifiedCC.Spike.AByte.int }
+    bs := (bytesOfInt 1 d).map VerifiedCC.C.AByte.int }
 
 /-- The call `next_digit()`. -/
 abbrev gND (t pT : QualType) (l : List SrcPos) (bn : BlockId) : GC :=
@@ -99,7 +99,7 @@ theorem pv_v {v : Int} (hc : cellVal M b 8 false 8 = some v) (l₁ l₂ : SrcPos
 
 /-- **`buf`, decayed**: the start of its block. -/
 theorem ptrVal_bufD (hg : GCells bB bL bP M) (l₁ l₂ : SrcPos) :
-    ptrVal ⟨L, puAct u b⟩ M (bufD l₁ l₂) = some (.blk bB 0) := by
+    ptrVal ⟨L, puAct u b⟩ M (bufD l₁ l₂) = some (.blk bB 0 .whole) := by
   obtain ⟨blk, hb, hok, -⟩ := hg.buf
   refine ptrVal_decay rfl (rb_buf hL) hb ?_
   show DecayOK blk (decayExtent L (puAct u b) M _).1 (decayExtent L (puAct u b) M _).2

@@ -104,10 +104,10 @@ theorem rdP_val {c : Nat} {q : Ptr} (hbp : a.locals "p" = some bp) (hd : declVol
 
 /-- `p->next`, read from the node `p` points to. -/
 theorem nextR_val {c : Nat} {b : BlockId} {q : Ptr} (hu : a.unit = 0) (hbp : a.locals "p" = some bp)
-    (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hn : NodeAt m b)
+    (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b 0 .whole)) (hn : NodeAt m b)
     (hq : ptrCellAt m b 8 8 = some q) : ptrVal ⟨L, a⟩ m (nextR c) = some q := by
   obtain ⟨blk, hblk, hal, hobj, hsz⟩ := hn
-  have hl : locVal ⟨L, a⟩ m (nextL c) = some (.blk b 8) := by
+  have hl : locVal ⟨L, a⟩ m (nextL c) = some (.blk b 8 .whole) := by
     rw [nextL, locVal_member, locVal_deref, rdP_val hbp hd hp]
     have hmb : memberOf (L.comps a.unit) 1 1 = some { name := some "next", type := tPN, offset := 8, align := 8 } := by
       rw [hu]; rfl
@@ -121,7 +121,7 @@ theorem opVal_rdP {c : Nat} {q : Ptr} (hbp : a.locals "p" = some bp) (hd : declV
   opVal_ptr (rdP_val hbp hd hp) rfl
 
 theorem opVal_nextR {c : Nat} {b : BlockId} {q : Ptr} (hu : a.unit = 0) (hbp : a.locals "p" = some bp)
-    (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hn : NodeAt m b)
+    (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b 0 .whole)) (hn : NodeAt m b)
     (hq : ptrCellAt m b 8 8 = some q) : opVal ⟨L, a⟩ m (nextR c) = ptrTruthVal m q :=
   opVal_ptr (nextR_val hu hbp hd hp hn hq) rfl
 
@@ -139,19 +139,19 @@ theorem fC_null (hp : ptrCellAt m bp 0 8 = some (.addr 0)) : condVal ⟨L, a⟩ 
   simp [fC, condVal, opVal_rdP hbp hd hp, ptrTruthVal]
 
 /-- `p` a node whose `next` is null: 1. -/
-theorem fC_last (hu : a.unit = 0) {b : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hn : NodeAt m b)
+theorem fC_last (hu : a.unit = 0) {b : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0 .whole)) (hn : NodeAt m b)
     (hq : ptrCellAt m b 8 8 = some (.addr 0)) : condVal ⟨L, a⟩ m fC = some 1 := by
   simp [fC, condVal, opVal_rdP hbp hd hp, opVal_nextR hu hbp hd hp hn hq, ptrTruthVal, node_alive hn]
 
 /-- `p` a node whose `next` is another node: 0. -/
-theorem fC_mid (hu : a.unit = 0) {b b' : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hn : NodeAt m b)
-    (hq : ptrCellAt m b 8 8 = some (.blk b' 0)) (hn' : NodeAt m b') : condVal ⟨L, a⟩ m fC = some 0 := by
+theorem fC_mid (hu : a.unit = 0) {b b' : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0 .whole)) (hn : NodeAt m b)
+    (hq : ptrCellAt m b 8 8 = some (.blk b' 0 .whole)) (hn' : NodeAt m b') : condVal ⟨L, a⟩ m fC = some 0 := by
   simp [fC, condVal, opVal_rdP hbp hd hp, opVal_nextR hu hbp hd hp hn hq, ptrTruthVal, node_alive hn,
     node_alive hn']
 
 /-- A `p` into a block that is not live has no truth (`Mem.ptrTruth`):
 the condition is outside `condVal`. -/
-theorem fC_dead {b : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hb : m.aliveB b = false) :
+theorem fC_dead {b : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0 .whole)) (hb : m.aliveB b = false) :
     condVal ⟨L, a⟩ m fC = none := by
   have h1 := opVal_rdP (c := 88) hbp hd hp
   simp only [opVal] at h1
@@ -166,12 +166,12 @@ theorem fC_dead {b : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hb : 
 theorem gC_null (hp : ptrCellAt m bp 0 8 = some (.addr 0)) : condVal ⟨L, a⟩ m gC = some 0 := by
   simp [gC, condVal, opVal_rdP hbp hd hp, ptrTruthVal]
 
-theorem gC_last (hu : a.unit = 0) {b : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hn : NodeAt m b)
+theorem gC_last (hu : a.unit = 0) {b : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0 .whole)) (hn : NodeAt m b)
     (hq : ptrCellAt m b 8 8 = some (.addr 0)) : condVal ⟨L, a⟩ m gC = some 0 := by
   simp [gC, condVal, opVal_rdP hbp hd hp, opVal_nextR hu hbp hd hp hn hq, ptrTruthVal, node_alive hn]
 
-theorem gC_mid (hu : a.unit = 0) {b b' : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hn : NodeAt m b)
-    (hq : ptrCellAt m b 8 8 = some (.blk b' 0)) (hn' : NodeAt m b') : condVal ⟨L, a⟩ m gC = some 1 := by
+theorem gC_mid (hu : a.unit = 0) {b b' : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0 .whole)) (hn : NodeAt m b)
+    (hq : ptrCellAt m b 8 8 = some (.blk b' 0 .whole)) (hn' : NodeAt m b') : condVal ⟨L, a⟩ m gC = some 1 := by
   simp [gC, condVal, opVal_rdP hbp hd hp, opVal_nextR hu hbp hd hp hn hq, ptrTruthVal, node_alive hn,
     node_alive hn']
 
@@ -193,16 +193,16 @@ theorem g_null_exec (hp : ptrCellAt m bp 0 8 = some (.addr 0)) :
 
 /-- `return !p || !p->next;` returns 0 through two nodes (`c_exec`),
 the left operand of the second `!` a member read. -/
-theorem f_mid_exec (hu : a.unit = 0) {b b' : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hn : NodeAt m b)
-    (hq : ptrCellAt m b 8 8 = some (.blk b' 0)) (hn' : NodeAt m b') :
+theorem f_mid_exec (hu : a.unit = 0) {b b' : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0 .whole)) (hn : NodeAt m b)
+    (hq : ptrCellAt m b 8 8 = some (.blk b' 0 .whole)) (hn' : NodeAt m b') :
     Exec L E log (fun st => ∃ m', st = .ret (.int 0) k a stk m') (.stmt (.ret (some fC)) k a stk m) := by
   have hv := fC_mid hbp hd hu hp hn hq hn'
   c_exec
   all_goals first | exact .done ⟨_, by rw [cvalOf_eq hv]⟩ | simp [hv]
 
 /-- `return p && p->next;` returns 1 through two nodes (`c_exec`). -/
-theorem g_mid_exec (hu : a.unit = 0) {b b' : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hn : NodeAt m b)
-    (hq : ptrCellAt m b 8 8 = some (.blk b' 0)) (hn' : NodeAt m b') :
+theorem g_mid_exec (hu : a.unit = 0) {b b' : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0 .whole)) (hn : NodeAt m b)
+    (hq : ptrCellAt m b 8 8 = some (.blk b' 0 .whole)) (hn' : NodeAt m b') :
     Exec L E log (fun st => ∃ m', st = .ret (.int 1) k a stk m') (.stmt (.ret (some gC)) k a stk m) := by
   have hv := gC_mid hbp hd hu hp hn hq hn'
   c_exec
@@ -279,9 +279,9 @@ theorem rdV_pure {x : String} {c : Nat} : pureVal ⟨L, a⟩ m (rdV x c) = none 
 /-- `p->i`, the member `i` of `struct node` (offset `off`) through `p`
 pointing to a node. -/
 theorem member_loc (hU : UnitN L a) {p : Expr} {b : BlockId} {i : Nat} {mb : Member} {t : QualType} {l l' : SrcPos}
-    (hp : ptrVal ⟨L, a⟩ m p = some (.blk b 0)) (hn : NodeBlk listNode m b) (hmb : cN.members[i]? = some mb) :
+    (hp : ptrVal ⟨L, a⟩ m p = some (.blk b 0 .whole)) (hn : NodeBlk listNode m b) (hmb : cN.members[i]? = some mb) :
     locVal ⟨L, a⟩ m (.mk (.member (.mk (.deref p false) tN .lvalue l) 1 i) t .lvalue l') =
-      some (.blk b mb.offset) := by
+      some (.blk b mb.offset .whole) := by
   obtain ⟨blk, hblk, hal, hobj, hsz⟩ := nodeBlk_fields hn
   rw [locVal_member, locVal_deref, hp]
   have hm : memberOf (L.comps a.unit) 1 i = some mb := by rw [hU.comps]; simpa [memberOf] using hmb
@@ -299,10 +299,10 @@ theorem member_loc (hU : UnitN L a) {p : Expr} {b : BlockId} {i : Nat} {mb : Mem
 
 /-- **`l->next->key` reads the second node's key.** -/
 theorem lNextKey_val (hU : UnitN L a) {bl b₁ b₂ : BlockId} {k : Int} (hbl : a.locals "l" = some bl)
-    (hd : declVol ⟨L, a⟩ (.local "l") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b₁ 0))
-    (hn₁ : NodeBlk listNode m b₁) (hnx : nextAt listNode m b₁ = some (.blk b₂ 0)) (hn₂ : NodeBlk listNode m b₂)
+    (hd : declVol ⟨L, a⟩ (.local "l") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b₁ 0 .whole))
+    (hn₁ : NodeBlk listNode m b₁) (hnx : nextAt listNode m b₁ = some (.blk b₂ 0 .whole)) (hn₂ : NodeBlk listNode m b₂)
     (hk : keyAt listNode m b₂ = some k) : pureVal ⟨L, a⟩ m lNextKey = some k := by
-  have hnext : ptrVal ⟨L, a⟩ m lNext = some (.blk b₂ 0) := by
+  have hnext : ptrVal ⟨L, a⟩ m lNext = some (.blk b₂ 0 .whole) := by
     rw [lNext, nextOf, ptrVal_memberPtr (al := 8) rfl (by simp [volFree, namedObj, ptrObj, rdV])
       (member_loc hU (rdV_val hU hbl hd hl) hn₁ (by rfl)) (by rw [hU.target]; rfl)]
     exact hnx
@@ -312,7 +312,7 @@ theorem lNextKey_val (hU : UnitN L a) {bl b₁ b₂ : BlockId} {k : Int} (hbl : 
 
 /-- `x->next`, read from the node `x` points to. -/
 theorem nextOf_val (hU : UnitN L a) {x : String} {bx b : BlockId} {c : Nat} {q : Ptr} (hbx : a.locals x = some bx)
-    (hd : declVol ⟨L, a⟩ (.local x) = false) (hp : ptrCellAt m bx 0 8 = some (.blk b 0))
+    (hd : declVol ⟨L, a⟩ (.local x) = false) (hp : ptrCellAt m bx 0 8 = some (.blk b 0 .whole))
     (hn : NodeBlk listNode m b) (hq : nextAt listNode m b = some q) : ptrVal ⟨L, a⟩ m (nextOf x c) = some q := by
   rw [nextOf, ptrVal_memberPtr (al := 8) rfl (by simp [volFree, namedObj, ptrObj, rdV])
     (member_loc hU (rdV_val hU hbx hd hp) hn (by rfl)) (by rw [hU.target]; rfl)]
@@ -352,9 +352,9 @@ theorem pk_null (hc : NotAsm cc) {pb : Ptr} (hpa : ptrCellAt m ba 0 8 = some (.a
 
 omit hbb hdb in
 /-- **`a ? a : b` with `a` a node is `a`.** -/
-theorem pk_node (hc : NotAsm cc) {b : BlockId} (hpa : ptrCellAt m ba 0 8 = some (.blk b 0))
+theorem pk_node (hc : NotAsm cc) {b : BlockId} (hpa : ptrCellAt m ba 0 8 = some (.blk b 0 .whole))
     (hn : NodeBlk listNode m b) :
-    Exec L E log (fun s => ∃ fp, s = .expr (.val (.ptr (.blk b 0)) fp) cc kk a stk m)
+    Exec L E log (fun s => ∃ fp, s = .expr (.val (.ptr (.blk b 0 .whole)) fp) cc kk a stk m)
       (.expr (.src pkC) cc kk a stk m) := by
   obtain ⟨blk, hblk, hal, -⟩ := nodeBlk_fields hn
   exact exec_condP (bc := true) hc
@@ -372,7 +372,7 @@ theorem nx_null (hc : NotAsm cc) {pb : Ptr} (hpa : ptrCellAt m ba 0 8 = some (.a
 
 omit hbb hdb in
 /-- `a ? a->next : b` with `a` a node is its `next`. -/
-theorem nx_node (hc : NotAsm cc) {b : BlockId} {q : Ptr} (hpa : ptrCellAt m ba 0 8 = some (.blk b 0))
+theorem nx_node (hc : NotAsm cc) {b : BlockId} {q : Ptr} (hpa : ptrCellAt m ba 0 8 = some (.blk b 0 .whole))
     (hn : NodeBlk listNode m b) (hq : nextAt listNode m b = some q) :
     Exec L E log (fun s => ∃ fp, s = .expr (.val (.ptr q) fp) cc kk a stk m) (.expr (.src nxC) cc kk a stk m) := by
   obtain ⟨blk, hblk, hal, -⟩ := nodeBlk_fields hn
@@ -400,11 +400,11 @@ def vpC : Expr := .mk (.logNot cpE) tInt .rvalue (ph 87)
 /-- **`return !(const struct node *)p;` returns 0 for `p` a node**
 (`c_exec`, its operand a pointer conversion). -/
 theorem k_node_exec (hU : UnitN L a) {bp b : BlockId} (hbp : a.locals "p" = some bp)
-    (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b 0))
+    (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b 0 .whole))
     (hn : NodeBlk listNode m b) {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} :
     Exec L E log (fun st => ∃ m', st = .ret (.int 0) k a stk m') (.stmt (.ret (some vpC)) k a stk m) := by
   obtain ⟨blk, hblk, hal, -⟩ := nodeBlk_fields hn
-  have hcast : ptrVal ⟨L, a⟩ m cpE = some (.blk b 0) := by
+  have hcast : ptrVal ⟨L, a⟩ m cpE = some (.blk b 0 .whole) := by
     rw [cpE, ptrVal.eq_def]; simp only []
     rw [rdV_val hU hbp hd hp]
     simp [castPtr, rdV, tPN, tPCN, tN, Ast.Expr.ty, addsQuals, QualType.ty, QualType.quals, CType.same, Quals.includes]
@@ -475,22 +475,22 @@ as `2`'s gives the memory of a return with `ListRet`, the value `1`'s
 node: the return relation can hold. -/
 theorem merge_relink {b₁ b₂ b₃ : BlockId} {pa pb : Ptr} (hI : MergePre listNode pa pb (nsA b₁ b₃) (nsB b₂) m)
     (hok : MemOK m) :
-    ListRet listNode (nsA b₁ b₃ ++ nsB b₂) SortedKeys m (.ptr (.blk b₁ 0))
-      (storePtrMem (storePtrMem m b₂ 8 (.blk b₃ 0)) b₁ 8 (.blk b₂ 0)) := by
+    ListRet listNode (nsA b₁ b₃ ++ nsB b₂) SortedKeys m (.ptr (.blk b₁ 0 .whole))
+      (storePtrMem (storePtrMem m b₂ 8 (.blk b₃ 0 .whole)) b₁ 8 (.blk b₂ 0 .whole)) := by
   obtain ⟨ha, hb, -, -, hnd⟩ := hI
   obtain ⟨rfl, hn₁, hk₁, p₃, -, hl₃⟩ := ha
   obtain ⟨rfl, hn₂, hk₂, -, -, -⟩ := hb
   have hnd' : (b₁ ≠ b₃ ∧ b₁ ≠ b₂) ∧ b₃ ≠ b₂ := by simpa using hnd
   obtain ⟨⟨h13, h12⟩, h32⟩ := hnd'
-  have hl₃' : ListAt listNode m (.blk b₃ 0) [(b₃, 3)] := by
-    have e : p₃ = .blk b₃ 0 := hl₃.1
+  have hl₃' : ListAt listNode m (.blk b₃ 0 .whole) [(b₃, 3)] := by
+    have e : p₃ = .blk b₃ 0 .whole := hl₃.1
     subst e; exact hl₃
   have hw := listNode_wf
-  have hm₁ : ListAt listNode (storePtrMem m b₂ 8 (.blk b₃ 0)) (.blk b₂ 0) [(b₂, 2), (b₃, 3)] :=
+  have hm₁ : ListAt listNode (storePtrMem m b₂ 8 (.blk b₃ 0 .whole)) (.blk b₂ 0 .whole) [(b₂, 2), (b₃, 3)] :=
     LSeg.cons_setNext hw hn₂ hk₂ (by simp [Ne.symm h32]) hl₃'
   have hm₂ := LSeg.cons_setNext hw (hn₁.setMem _ _)
     (by rw [keyAt_of_blocks (setMem_blocks_ne h12)]; exact hk₁) (by simp [h12, h13]) hm₁
-  have hwr : WrAt (cellsOf (nsA b₁ b₃ ++ nsB b₂)) m (storePtrMem (storePtrMem m b₂ 8 (.blk b₃ 0)) b₁ 8 (.blk b₂ 0)) :=
+  have hwr : WrAt (cellsOf (nsA b₁ b₃ ++ nsB b₂)) m (storePtrMem (storePtrMem m b₂ 8 (.blk b₃ 0 .whole)) b₁ 8 (.blk b₂ 0 .whole)) :=
     .set (.set .refl (by simp)) (by simp)
   refine ⟨⟨_, hwr, KeepsP.refl (hwr.fresh hok.fresh)⟩, _, _, rfl, hm₂, ?_, by simp [SortedKeys]⟩
   exact .cons _ (.swap _ _ _)

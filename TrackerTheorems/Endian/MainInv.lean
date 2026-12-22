@@ -395,7 +395,7 @@ theorem loop2 [E.PreTrue] (hL : SbLink L u) (hC : L.comps u = program.composites
     -- `w.n = (unsigned long)i * 0x9e3779b97f4a7c15UL;`
     refine exec_assignLStmt (asgL_int (X := ⟨L, mA u b⟩) (locVal_wn hT hC hM.cw _ _) (volFree_wn hT hC _ _) rfl
       (access_tUL hT) (slotAt_of_cellAt hM.cw) (pureVal_wordE hT hj1 hi _ _ _)) (exec_nullSeq ?_)
-    generalize hM₁ : VerifiedCC.Logic.setMem M b 0 ((bytesOfInt 8 (wordOf j : Int)).map VerifiedCC.Spike.AByte.int) = M₁
+    generalize hM₁ : VerifiedCC.Logic.setMem M b 0 ((bytesOfInt 8 (wordOf j : Int)).map VerifiedCC.C.AByte.int) = M₁
     have hbw : WBytes M₁ b (wordOf j) := fun k hk => by rw [← hM₁]; exact cellValAt_setMem_byte hM.cw (wordOf_lt j) hk
     have hM₁' : MInv L E u bs bc bh N b M₁ := by rw [← hM₁]; exact hM.setMem hlt (Nat.le_refl _) (by bomega) _ _
     have hb₁ : ∀ c, c ≠ b → M₁.blocks c = M.blocks c := fun c hc => by rw [← hM₁]; exact setMem_blocks_ne hc

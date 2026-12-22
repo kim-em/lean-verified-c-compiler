@@ -503,7 +503,7 @@ theorem MemInv.observe (hI : MemInv ta m f) {p q : Ptr} {t₁ t₂ : Nat} (hp : 
     hI.aliveIff, fun c hc => by
       simp only [Mem.observe, List.mem_cons] at hc
       rcases hc with rfl | hc
-      · exact ⟨t₁, t₂, hp, hq, rfl⟩
+      · exact ⟨t₁, t₂, (ptrTgt_loc_toPtr ta m).2 hp, (ptrTgt_loc_toPtr ta m).2 hq, rfl⟩
       · exact hI.cons c hc⟩
 
 /-! ### Pointer values -/

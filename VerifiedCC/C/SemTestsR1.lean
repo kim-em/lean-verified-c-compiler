@@ -70,7 +70,7 @@ theorem seq_point_settles (m m' : Mem) (r : RExpr) :
 /-- `i = (i++, i)` is defined (C11 6.5.17p2, 6.5.16p3): the increment is
 settled before the right operand's value, so the store does not clash
 with it. -/
-theorem assign_after_seq_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [],
+theorem assign_after_seq_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0 .whole) [],
     .val (.int 1) [⟨false, 0, 0, 4, true, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩, ⟨false, 0, 0, 4, false, false, false, .plain⟩]]) intObj r' m' := by
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl) ?_⟩
@@ -97,9 +97,9 @@ operands (the sequence point before the call, C11 6.5.2.2p10), so the
 store of the assignment no longer clashes with the increment. -/
 theorem call_return_settles (E : EnvSpec) :
     Step L2 E log (.ret (.int 3) .stop actA
-        [.internal (.op assignNode intTy [.loc (.blk 0 0) [], .hole [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]])
+        [.internal (.op assignNode intTy [.loc (.blk 0 0 .whole) [], .hole [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]])
           .discard .stop actA] intObj) none
-      (.expr (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 3) [⟨false, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, true, false, .plain⟩]])
+      (.expr (.op assignNode intTy [.loc (.blk 0 0 .whole) [], .val (.int 3) [⟨false, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, true, false, .plain⟩]])
         .discard .stop actA [] intObj) :=
   .retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl .here)
 
@@ -120,7 +120,7 @@ theorem builtin_return_settles (m m' : Mem) (r : RExpr) :
 /-- `i = __builtin_popcount(i++)` with `i` at 7 is defined, and stores 3:
 the increment is settled when the builtin returns, so the store does not
 clash with it (GCC gives 3). -/
-theorem assign_builtin_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [],
+theorem assign_builtin_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0 .whole) [],
     .val (.int 3) [⟨false, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, true, false, .plain⟩]]) intObj r' m' := by
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl) ?_⟩
@@ -134,7 +134,7 @@ def incNode : ExprNode := .incDec false true (ex (.var (.local "i"))) (.signed 3
 /-- `a[a[0]++]++` (C11 6.5p2, 6.5.2.4p2): the outer update of `a[0]` is
 unsequenced with the inner one, in its operand. -/
 theorem incdec_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op incNode intTy [.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op incNode intTy [.loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]]) intObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -154,7 +154,7 @@ def ptrIncNode : ExprNode := .ptrIncDec false true (.mk (.var (.local "p")) ptrT
 /-- The same for a pointer: `*p[p[0]++ - q]++`-like updates of one
 pointer object in the operand and by the operator. -/
 theorem ptr_incdec_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op ptrIncNode ptrTy [.loc (.blk 0 0) [⟨false, 0, 0, 8, false, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, false, .plain⟩]]) intObj
+    ¬ Red ctxA (.op ptrIncNode ptrTy [.loc (.blk 0 0 .whole) [⟨false, 0, 0, 8, false, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, false, .plain⟩]]) intObj
       r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
@@ -281,7 +281,7 @@ def fMem : Mem := mem1 (blk0 .untyped 1 1 (.function none "f") .env (some 16) tr
 /-- The call's type is not compatible with the declared one (C11
 6.5.2.2p9): no call, internal or external, is made. -/
 theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
-    (s' : State) : ¬ CallStep LF E log (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
+    (s' : State) : ¬ CallStep LF E log (.op callF intTy [.val (.ptr (.blk 0 0 .whole)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
   | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk =>
@@ -300,7 +300,7 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
       obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
-      simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+      simp only [Mem.norm, VerifiedCC.C.Ptr.blk.injEq] at hn
       obtain ⟨rfl, -⟩ := hn
       simp only [fMem, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb
@@ -335,7 +335,7 @@ def fnMem : Mem := mem1 (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 
 
 /-- The environment gives back the address of an exposed function, as a
 function pointer: it designates that function. -/
-theorem abi_fun_ptr_roundtrip : OfAbi T #[] #[] fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0)) := by
+theorem abi_fun_ptr_roundtrip : OfAbi T #[] #[] fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0 .whole)) := by
   refine .funPtr rfl (.one ⟨_, rfl, rfl, rfl, rfl, rfl⟩ fun b' ⟨blk', hb, _⟩ => ?_)
   by_cases h : b' = 0
   · exact h
@@ -379,7 +379,7 @@ theorem static_addr_out_of_bounds_ub (m : Mem) (hm : InitMem LP m) : ¬ InitAddr
 /-- Pointer arithmetic needs its operand within the object too (C11
 6.5.6p8): `p - 8` from 12 bytes into an 8-byte object is undefined, even
 though the result would be inside. -/
-theorem ptradd_input_bound (p : Ptr) : ¬ Mem.PtrAdd intObj (.blk 0 12) (-8) p := by
+theorem ptradd_input_bound (p : Ptr) : ¬ Mem.PtrAdd intObj (.blk 0 12 .whole) (-8) p := by
   intro h
   cases h with
   | blk hb _ _ hoff =>
@@ -390,7 +390,7 @@ theorem ptradd_input_bound (p : Ptr) : ¬ Mem.PtrAdd intObj (.blk 0 12) (-8) p :
 byte of the array (C11 6.2.6.1p4, 6.3.2.3p7, 6.5.6p8, 7.24.1p1;
 docs/C-SEMANTICS.md, *Pointer operations*): `(unsigned char *)&a[0] + 5`
 is defined. -/
-theorem char_view_whole_array : Mem.PtrAdd intObj (.blk 0 0) 5 (.blk 0 5) :=
+theorem char_view_whole_array : Mem.PtrAdd intObj (.blk 0 0 .whole) 5 (.blk 0 5 .whole) :=
   .blk (blk := blk0 (fxInts 2) 8 4 (.object true) .unit none false) rfl rfl rfl (by decide) (by decide) (by decide)
 
 /-! ### Alignment at pointer conversions -/
@@ -400,7 +400,7 @@ def charQT : QualType := .mk (.int .char) {} none
 /-- `(int *)((char *)&x + 1)` is undefined at the conversion (C11
 6.3.2.3p7), even if the result is never used. -/
 theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
-    ¬ Conv T P intObj .pointerToPointer (.pointer charQT) (.pointer intTy) (.ptr (.blk 0 1)) m' v := by
+    ¬ Conv T P intObj .pointerToPointer (.pointer charQT) (.pointer intTy) (.ptr (.blk 0 1 .whole)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -426,7 +426,7 @@ def charArrObj : Mem := mem1 (blk0 (fxBytes 8) 8 1 (.object true) .unit none fal
 def ucharQT : QualType := .mk (.int .uchar) {} none
 
 theorem direct_narrow_unrevealed_ub (m' : Mem) (v : Val) :
-    ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT) (.pointer intTy) (.ptr (.blk 0 0)) m' v := by
+    ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT) (.pointer intTy) (.ptr (.blk 0 0 .whole)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -446,7 +446,7 @@ theorem direct_narrow_unrevealed_ub (m' : Mem) (v : Val) :
 `int`, is permitted too, so the loss is of an execution C17 defines
 (6.3.2.3p7), not of a value misaligned in every placement. -/
 theorem charArrObj_aligned_placement : Mem.Placement charArrObj (fun _ => 8) ∧
-    Mem.locOf (fun _ => 8) (charArrObj.norm (.blk 0 0)) % ptrAlign T P intTy = 0 := by
+    Mem.locOf (fun _ => 8) (charArrObj.norm (.blk 0 0 .whole)).loc % ptrAlign T P intTy = 0 := by
   refine ⟨placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]), ?_⟩
   simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse,
     Option.getD]
@@ -464,7 +464,7 @@ at 8 of `charArrObj_aligned_placement` aligns it for 4 too). -/
 theorem direct_struct_unrevealed_ub {c : CompositeId} (hc : compAlign P.composites c = some 4)
     (m' : Mem) (v : Val) :
     ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT) (.pointer (.mk (.composite c) {} none))
-      (.ptr (.blk 0 0)) m' v := by
+      (.ptr (.blk 0 0 .whole)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -508,7 +508,7 @@ def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex
 `add` ignores its argument. -/
 theorem dangling_arg_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
     (s' : State) :
-    ¬ CallStep L2 E log (.op callP intTy [.val (.ptr (.blk 2 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 1) []]) c k a
+    ¬ CallStep L2 E log (.op callP intTy [.val (.ptr (.blk 2 0 .whole)) [], .val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) []]) c k a
       stk dangMem l s' := by
   intro h
   cases h with
@@ -531,7 +531,7 @@ theorem dangling_arg_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk :
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
       obtain ⟨⟨rfl, -⟩, -⟩ := hv
-      simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+      simp only [Mem.norm, VerifiedCC.C.Ptr.blk.injEq] at hn
       obtain ⟨rfl, -⟩ := hn
       simp [dangMem] at hb
       subst hb
@@ -928,17 +928,17 @@ which unit 1 defines, steps silently into unit 1's body, with the
 parameters `a` and `b` allocated (blocks 5 and 6) and bound, and the
 caller suspended in an internal frame. -/
 theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    ∃ a' m' bs, Step L2 E log (.expr (.op callNodeI intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []])
+    ∃ a' m' bs, Step L2 E log (.expr (.op callNodeI intTy [.val (.ptr (.blk 2 0 .whole)) [], .val (.int 40) [], .val (.int 2) []])
         c k actA stk mC) none (.stmt addBody.body (.endBlock bs .stop) a' (.internal (.hole []) c k actA :: stk) m') ∧
       a'.unit = 1 ∧ a'.fn = fd "add" .external .external (some addBody) ∧ a'.locals "a" = some 5 ∧
       a'.locals "b" = some 6 ∧ bs = [5, 6] := by
   have h₁ := small_alloc mC 4 4 (L2.declTy 1 (param "a").var.type) mC_small (by decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
+  have hs₁ : Mem.Initialise (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0 .whole) (.int (convInt T .int 40)) 5 0 m1 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc m1 4 4 (L2.declTy 1 (param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
-  have hs₂ : Mem.Initialise (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
+  have hs₂ : Mem.Initialise (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0 .whole) (.int (convInt T .int 2)) 6 0 m2 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl rfl
+  refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0 .whole) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl rfl
     (Linked.compatTy_none (by decide))
     (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
