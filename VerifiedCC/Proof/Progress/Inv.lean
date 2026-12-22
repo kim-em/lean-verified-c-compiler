@@ -289,7 +289,10 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
   | .discard | .ret => True
   | .ite t e => GoodSAt fl vo P a B t ∧ GoodSAt fl vo P a B e
   | .whileCond c body => GoodSAt fl vo P a B (.while c body)
-  | .init _ _ ty => (accessOf L.target ty).isSome ∧ ty.quals.volatile = false
+  -- A volatile object's initialisation at `vol := true` (`Step.initVol`);
+  -- none at `vol := false`.
+  | .init _ _ ty => (accessOf L.target ty).isSome ∧
+      (match vo with | false => ty.quals.volatile = false | true => True)
   | .doCond body c => GoodSAt fl vo P a B (.doWhile body c)
   | .forCond cond step body i | .forStep cond step body i => GoodSAt fl vo P a B (.for cond step body i)
   | .switchCond body => GoodSAt fl vo P a B body

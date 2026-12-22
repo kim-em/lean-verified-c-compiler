@@ -25,7 +25,11 @@ Regressions for `TInvAt` with the floats slice (`fl = true`):
   (`TInvAt.rstep`), with the operand `1.0` typed at the flag;
 - every C step from the waiting state of that unit, a call in from the
   environment among them, keeps `TInvAt true` (`TInvAt.cstep`), and the
-  body state the call enters has no `TInv`.
+  body state the call enters has no `TInv`;
+- `void f(volatile int p) { }` is typed at `vol := true` and not at
+  `vol := false`, and its entry (`C.volEntry`, the parameter's
+  initialisation from its binding) is typed at `vol := true`
+  (`volEntry_typed`, `tinv_volEntry`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -145,5 +149,42 @@ example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
   rw [hu] at hP; cases hP
   have he : actY dblUnit a' = actY dblUnit dblAct := by simp [actY, hb, dblAct]
   rw [he, hf] at h; revert h; decide +kernel
+
+/-! ### Entering a function with a volatile parameter, at `vol := true` -/
+
+/-- `void f(volatile int p) { }`: its parameter is volatile, its function
+type's parameter unqualified. -/
+def volParam : Param :=
+  { var := { name := "p", type := .mk (.int .int) { volatile := true } none, align := 4, loc := pos0 },
+    incoming := intTy }
+
+def volBody : FunctionBody := { params := #[volParam], locals := #[], body := .block #[] #[] }
+
+def volFn : FunctionDecl :=
+  { constFn with type := Ast.FunType.mk voidTy [intTy] false true, body := some volBody }
+
+def volUnit : Ast.Program := { (default : Ast.Program) with functions := #[volFn] }
+
+/-- The unit is typed at `vol := true`, and not at `vol := false`
+(`Typed.func_noVolParamAt`). -/
+theorem volUnit_checkAt : (Typed.checkAt false volUnit false true, Typed.checkAt false volUnit) = (true, false) := by
+  decide +kernel
+
+/-- Its entry (`C.volEntry`: the parameter's initialisation from its
+binding, then the body) is typed at `vol := true` (`volEntry_typed`). -/
+example : Typed.stmt { T := Target.x86_64_linux, P := volUnit, vars := [volParam.var] } volFn.type.ret
+    (C.volEntry volBody) false false true = true := by
+  have h : Typed.func Target.x86_64_linux volUnit volFn volBody false false true = true := by decide +kernel
+  simpa [volBody] using volEntry_typed h
+
+/-- Entering `f` (`tinv_volEntry`), from the unit's typing at
+`vol := true`, gives an activation of `f` its entry's typing. -/
+example {a : C.Act} (hu : a.unit = 0) (hfn : a.fn = volFn) (hb : a.body = volBody) (bs : List C.BlockId) :
+    ActT [volUnit] a fun Y ret =>
+      Typed.stmt Y ret (C.volEntry volBody) false false true = true ∧ TypedKAt Y ret false true (.endBlock bs .stop) := by
+  have hd : (srcL [volUnit]).funDefIn 0 "f" = some (volFn, volBody) := by
+    simp [C.Linked.funDefIn, volUnit, volFn, constFn]
+  exact tinv_volEntry (ps := [volUnit]) (fun P hP => by simp at hP; subst hP; exact (Prod.mk.inj volUnit_checkAt).1)
+    hd (by decide) hu hfn hb bs
 
 end VerifiedCC.Proof.Lower.TInvTests

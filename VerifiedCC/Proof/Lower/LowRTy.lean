@@ -97,7 +97,6 @@ volatile access's (`vload`, `vassign`, ...) as its ordinary twin's. -/
 theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {vo : Bool} :
     ∀ (e : Ast.Expr) {n code r n'}, LowR X e n code r n' → Typed.expr Y e false false vo = true → ValOkAt vo e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
-    have ht0 := ht
     simp only [Typed.expr] at ht
     change ValOkAt vo ty r
     cases h with
@@ -505,7 +504,6 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
     ∀ (e : Ast.Expr) {n code r n'}, LowRAt X true e n code r n' → Typed.expr Y e true false vo = true →
       ValOkAt vo e.ty r ∧ FltOk e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
-    have ht0 := ht
     simp only [Typed.expr] at ht
     change ValOkAt vo ty r ∧ FltOk ty r
     cases h with

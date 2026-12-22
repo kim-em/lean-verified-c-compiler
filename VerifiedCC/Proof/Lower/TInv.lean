@@ -328,7 +328,7 @@ theorem volEntry_typed {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl :
     cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.2
   obtain ⟨hn, hsz, hp⟩ := func_volFacts h
   unfold C.volEntry
-  simp only [Typed.stmt, Array.toList_empty, List.all_nil, Bool.true_and]
+  simp only [Typed.stmt, List.all_nil, Bool.true_and]
   rw [show ∀ (l : List Stmt) (s : Stmt), l.toArray.push s = (l ++ [s]).toArray from fun l s => by simp]
   simp only [Typed.stmts, stmtList_append, Bool.and_eq_true]
   refine ⟨stmtList_of_forall fun s hs => ?_, by simp only [Typed.stmtList, hb, Bool.and_true]⟩
