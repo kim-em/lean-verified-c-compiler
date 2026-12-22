@@ -30,7 +30,8 @@ undefined behaviour or a contract violation of the environment,
 satisfies the invariants (`Inv`). C may lag behind: it evaluates the
 operands that have no lowered code by silent steps (`CatchUp.lean`).
 
-`MS i t s` relates states of the same shape, the index `i` bounding the
+`MS i t s` relates states of the same shape (but for the return of a
+result in memory, below), the index `i` bounding the
 `Lc` code still to run in the current activation (`meas`, which the
 target's stuttering steps decrease):
 
@@ -50,7 +51,17 @@ target's stuttering steps decrease):
   `Frame.lean`) of the code still to run for the expression, its use and
   the C continuation;
 * returns: the same value, of the function's lowered result type
-  (`RetVal`), the same blocks to free;
+  (`RetVal`), the same blocks to free; with a result object, only the
+  value `.void` of a return that reached the closing `}`;
+* the return of a result in memory (`MSAt.retMem`): C at
+  `.ret (.agg bs)`, with its store into the result object still to make
+  (`StoreAgg`, of the padded bytes `bs'`), and `Lc` in one of three
+  windows (`RetWin`): after its `copy`, with its memory that of C's
+  store (`copied`); after its exposure of the stored pointer fragments,
+  with its memory that of C's exposure (`exposed`); and at its return
+  of the object's address (`ret`);
+* the entry of a definition whose result is returned in memory
+  (`MSAt.entry`);
 * the environment in control; termination.
 
 In each, the activations are related (`ActR`), the stacks (`StkR`), the
@@ -63,9 +74,11 @@ equal (`Rel`), which the environment's contracts see. The invariants
 includes `MInv`), live objects of positive size (`ObjPos`), activations running definitions
 of the units (`ActsOK`, `Acts.lean`), the typing facts of `Typed` of
 their code (`TInv`, `TInv.lean`), the blocks of the scopes being
-objects (`StateObjs`, `ScopeObjs.lean`), and the slot
+objects (`StateObjs`, `ScopeObjs.lean`), the slot
 declarations describing the functions' objects (`SlotsOK`, part of
-`ActR`).
+`ActR`), the result objects having no volatile bit where they resolve
+(`InvAt.resDests`, `ResDest.lean`), and the activations above internal
+frames having no result object (`InvAt.intRes`, `Acts.lean`).
 
 `RelAt.step` turns a step lemma's result (`MatchedAt fl`: C takes a step with
 the target's label, to undefined behaviour, a contract violation, or a

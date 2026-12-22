@@ -19,14 +19,20 @@ the C semantics' steps, in the terms of the overall relation
   matches is the expression match's (`ResumesInt`, a hypothesis on
   `EMatch`, as `ResumesExt` is for external calls).
 * `retIndetUB_step`: an indeterminate value is not `Passable` either.
-* `retOut_step`, `retOutUB_step`: to the environment; C passes the value
-  at the function's C result type as `Lc` passes it at the lowered one
-  (`toAbiRetAt_lc`, `toAbiRetAt_c`), when the two types are related
-  (`RetsOKAt fl`: the first slice has no function returning a function
-  pointer; a hypothesis here, which holds of every list of units,
-  `retsOKAt`).
+* `retOut_step`, `retOutUB_step`: to the environment; with no result
+  object, C passes the value at the function's C result type as `Lc`
+  passes it at the lowered one (`toAbiRetAt_lc`, `toAbiRetAt_c`), when
+  the two types are related (`RetsOKAt fl`: the first slice has no
+  function returning a function pointer; a hypothesis here, which holds
+  of every list of units, `retsOKAt`); with a result object, these are
+  the returns that reached the closing `}` (`.void`): C returns any
+  bits without storing (`retOutMemMissing`), as `Lc` does at the
+  pointer result type (`ToAbiRet.missing`).
 
-`ret_step` collects them.
+These are the returns where C and `Lc` hold the same value (`MSAt.ret`);
+`ret_step` collects them. The return of a result in memory, where C
+holds the aggregate and `Lc` its address, is `SimRetMem.lean`
+(`MSAt.retMem`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -173,8 +179,10 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     refine ⟨_, .retIndetUB ?_, .inl rfl⟩
     cases v <;> simp_all [C.Passable, C.Val.Indet]
 
-/-- A returning activation with no result object returns a value the
-environment receives in registers (`SInvAt`'s first disjunct). -/
+/-- A returning activation with no result object has a supported result
+type (`noAbiTy` false, which `void` satisfies too) that is no structure
+or union, and no result object (`SInvAt`'s first disjunct). It gives
+no conversion of `v`: a `void` function has no ABI result at all. -/
 theorem InvAt.retNone {vo : Bool} {v k a stk m} (hinv : InvAt fl vo ps (.ret v k a stk m)) (hd : a.resDest = none) :
     C.noAbiTy (srcL ps).target a.fn.type.ret.ty = false ∧ (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧
       a.resDest = none := by

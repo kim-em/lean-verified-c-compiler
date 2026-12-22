@@ -71,7 +71,8 @@ memory, a return or the environment), with the source invariant and the
 target's `LcRes`, is matched (`ReachAt fl`). The expression's steps are
 `exprMatch_step_all` and, at a call instruction, `exprMatch_call` then
 `call_reach`; the entry's are `entry_reach`; the returns' and the
-environment's are `ret_step` and `wait_step`. -/
+environment's are `ret_step` and `wait_step`; the windows of the return
+of a result in memory (`MSAt.retMem`) are `retMemWin_reach`. -/
 theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps))
     {E : C.EnvSpec} {log i t s₁ l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (hlr : LcRes t)

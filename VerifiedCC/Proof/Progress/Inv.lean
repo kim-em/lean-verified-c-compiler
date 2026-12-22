@@ -576,12 +576,14 @@ def AutoNoVol (T : Target) (P : Program) : Prop :=
 /-- The result facts of a unit's definitions that return their result in
 memory (`C.retInMem`) at the target `t`: a result type laid out
 (`LaidOut`), of a size and an alignment, with no volatile part in any
-non-volatile qualified version of it (`VolIn`), and of the types a
-structure assignment of the slice copies (`Slice.copyTyOk`, at
-`Slice.copyOk`'s fuel), so that the lowered return's `copy` zeroes
-exactly the padding bytes (`Frontend.padB_iff`). Their return
+non-volatile qualified version of it (`VolIn`), and satisfying the type
+predicate `Slice.copyTyOk` (at `Slice.copyOk`'s fuel; `copyOk` also
+checks `compOk` and sizes, which this does not ask). Their return
 (`Step.retOutMem`) and the lvalue conversion of `return x;`
-(`Red.loadAgg`) need these (`UnitsAt.memRes`). -/
+(`Red.loadAgg`) need the first four. The last is not C's: the Lower
+proof needs it to show that the padding mask of `Lc`'s `copy` zeroes
+exactly the padding bytes, so the copy is a C `PadStore`
+(`Frontend.padB_iff`). All are `UnitsAt.memRes`. -/
 def MemResOK (t : Target) (P : Program) : Prop :=
   ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → retInMem t P.composites d.type.ret.ty = true →
     LaidOut t P.composites d.type.ret.ty ∧ (objSize t P.composites d.type.ret.ty).isSome ∧

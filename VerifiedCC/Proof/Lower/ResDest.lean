@@ -10,7 +10,8 @@ import VerifiedCC.Proof.Lower.DesigMem
 
 An activation the environment started by a call in to a definition
 whose result is returned in memory keeps the object the caller provided
-(`C.Act.resDest`, set only by `Step.callIn`, from `InArgs.mem`). Its
+(`C.Act.resDest`, set only by a call in, `Step.callIn` or `Step.callInVol`,
+from `InArgs.mem`, by `Act.startIn`). Its
 return stores the value there (`Step.retOutMem`, with no volatile
 check); the lowered return copies it there (Lc's `copy`, which asks
 `NoVolHit` of the destination).

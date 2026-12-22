@@ -19,7 +19,10 @@ definition whose result is returned in memory (`LowSAt.retMem`,
   `storeAgg_facts`), whose stored bytes are those the lowered exposure
   reads (`getBytes_setBytes_self`);
 * `Lc` shares the closure of the address it returns (`.ptr p`), C that
-  of the stored value (`.agg bs`), which reaches no block: once the
+  of the returned aggregate value (`.agg bs`, the value before its
+  padding is zeroed; the stored bytes `bs'` of `StoreAgg` and
+  `ExposeFrags` can differ from it in padding bytes, C17 6.2.6.1p6),
+  which reaches no block: once the
   conversion of the address has exposed its block (`exp_ptrToInt`), and
   `PickKeep` keeps it exposed, the two closures are the same relation
   (`exposeClosure_ptr_agg`); so are those of `.void` and of no value
@@ -200,7 +203,7 @@ theorem storeAgg_facts {m m' : Mem} {n al : Nat} {p : Ptr} {bs : List AByte} {b 
     · obtain ⟨h1, h2, h3⟩ := resolve_live hr hb
       exact ⟨h1, h2, h3, by rw [← hl]; exact getBytes_setBytes_self blk off bs⟩
 
-/-! ### The closures of the returned address and of the stored value -/
+/-! ### The closures of the returned address and of the returned aggregate value -/
 
 /-- Block `b` is exposed. -/
 def Exp (m : Mem) (b : BlockId) : Prop := ∃ blk, m.blocks b = some blk ∧ blk.exposed = true
@@ -251,8 +254,9 @@ theorem exposeClosure_roots {r₁ r₂ : List Val} (P : Mem → Prop) (hP : ∀ 
     cases hs with
     | mk hr hb hsh hsr => exact .step (.mk ((hR hm _).1 hr) hb hsh hsr) (ih (hP hm (pk_share hsr)))
 
-/-- **The closure of the returned address is that of the stored value**,
-once the address's block is exposed. -/
+/-- **The closure of the returned address is that of the returned
+aggregate value** (any `.agg bs`, which reaches no block), once the
+address's block is exposed. -/
 theorem exposeClosure_ptr_agg {m m' : Mem} {p : Ptr} {b : BlockId} {off : Nat} {bs : List AByte}
     (hp : Pinned m p b off) (he : Exp m b) : ExposeClosure [.ptr p] m m' ↔ ExposeClosure [.agg bs] m m' :=
   ⟨fun h => exposeClosure_roots (fun m => Pinned m p b off ∧ Exp m b) (fun h hk => ⟨h.1.keep hk, h.2.keep hk⟩)
@@ -276,7 +280,8 @@ theorem toAbiRet_ptr {m m₁ : Mem} {q : Ptr} {r : Option AbiVal} (h : Cfg.ToAbi
 
 /-- **The returned address, from `Lc` to C**: `Lc`'s conversion of the
 pinned address at the pointer result type and its closure are C's
-conversion of the address and the closure of the stored value. -/
+conversion of the address and the closure of the returned aggregate
+value. -/
 theorem retAbi_c_of_lc {T : LeanCFrontend.Target} {cs es} {t : LeanCFrontend.Ast.QualType} {m m₂ m₃ : Mem} {p : Ptr}
     {b : BlockId} {off : Nat} {bs : List AByte} {sc : List BlockId} {r : Option AbiVal} (hp : Pinned m p b off)
     (h : Cfg.ToAbiRet m (some .ptr) (.ptr p) m₂ r) (hc : ExposeClosure [.ptr p] (m₂.freeAll sc) m₃) :
@@ -289,7 +294,8 @@ theorem retAbi_c_of_lc {T : LeanCFrontend.Target} {cs es} {t : LeanCFrontend.Ast
   exact ⟨a, rfl, .ptr h1 h2, (exposeClosure_ptr_agg ((hp.keep (pk_ptrToInt h2)).keep hk) (he.keep hk)).1 hc⟩
 
 /-- **The returned address, from C to `Lc`** (`retAbi_c_of_lc`'s
-converse). -/
+converse): from C's closure of the returned aggregate value to `Lc`'s
+of the address. -/
 theorem retAbi_lc_of_c {T : LeanCFrontend.Target} {cs es} {t : LeanCFrontend.Ast.QualType} {m m₂ m₃ : Mem} {p : Ptr}
     {b : BlockId} {off : Nat} {bs : List AByte} {sc : List BlockId} {r : AbiVal} (hp : Pinned m p b off)
     (h : C.ToAbi T cs es m (.pointer t) (.ptr p) m₂ r) (hc : ExposeClosure [.agg bs] (m₂.freeAll sc) m₃) :

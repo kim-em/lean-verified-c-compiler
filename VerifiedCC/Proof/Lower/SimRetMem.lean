@@ -18,15 +18,22 @@ the return to the environment (`RetWin`).
 
 * `retMemWin_reach`: the steps of `Lc` in the windows, after the copy
   (`RetWin.copied`), after the exposure (`RetWin.exposed`) and at the
-  return (`RetWin.ret`). The exposure and its failure are C's first
-  fallback (`retOutMemShareUB`: no exposure); `Lc`'s return to the
-  environment is `retOutMem`, with `Lc`'s exposure, and its failure the
-  second fallback (an exposure after which no conversion and closure
-  follow);
+  return (`RetWin.ret`). A successful exposure of `Lc` advances to
+  `RetWin.exposed` while C waits; a missing one is the first case of C's
+  fallback `retOutMemShareUB`, in which no exposure has a continuation
+  that both converts the address and completes the closure. At the
+  return, `Lc`'s return to the environment is C's `retOutMem`, with
+  `Lc`'s exposure, and a missing conversion is the fallback's second
+  case, at that exposure;
+* `retMem_retOut_c`, `retMem_retOutUB_c`, `retMemRet_step`: the last
+  window from its data alone, with no invariant (`SimRetMemTests`
+  instantiates them);
 * `retMem_run`: the `copy`, from the statement `return x;` (`StRAt.run`
-  of `LowSAt.retMem`): C runs `return x;` to `.ret (.agg bs)`, then its
-  store is the `copy`'s, or it cannot store (`retOutMemGone`, the
-  environment's violation).
+  of `LowSAt.retMem`): C runs `return x;`, and either fails on the way
+  (where the lvalue conversion has no reduction, `exprAggUB` makes it
+  `.wrong`) or reaches `.ret (.agg bs)`; then either C cannot store
+  into the result object, and can step to the environment's violation
+  (`retOutMemGone`), or its store is the `copy`'s.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -253,13 +260,17 @@ theorem typed_retMem_facts {Y : Typed.Ctx} {ret : QualType} {x : String} {xt : Q
 
 /-- **The copy of `return x;` into the result object** (`LowSAt.retMem`,
 at its `copy`): C returns the bytes of `x` (`Step.retSome`, `Red.unfold`,
-`Red.localVar`, `Red.loadAgg`, `Step.retV`) and, unless C is stuck or
-undefined on the way, reaches `.ret (.agg bs)`. If the result object
-cannot be stored into there, C's next step is the environment's
-violation (`retOutMemGone`). Otherwise C's store (`StoreAgg`, of the
-bytes with their padding zeroed: `PadStore`, `padStore_of`) is the
-`copy`'s, which then has a step: the two resolve the result object's
-address alike but for alignment (`resolve_one`), `x`'s object is the
+`Red.localVar`, `Red.loadAgg`, `Step.retV`). The source comes first:
+where the lvalue conversion of `x` has no reduction, C goes wrong
+(`Step.exprAggUB`, `silentBad_of_redWrong`), and a silent failure on the way
+is C's too; otherwise C reaches `.ret (.agg bs)`. Only then is the
+destination checked: if the result object cannot be stored into there,
+C can step to the environment's violation (`retOutMemGone`). Otherwise
+C's store (`StoreAgg`, of the bytes with their padding zeroed:
+`PadStore`, `padStore_of`) is the `copy`'s, which then has a step: C's
+resolution of the result object's address gives one at alignment 1
+(`resolve_align1`) at the same block and offset as the `copy`'s
+(`resolve_det`), `x`'s object is the
 source, of the result's size, at offset 0, so it overlaps the result
 object only exactly, and neither touches a volatile byte (`LocalNoVol`,
 `InvAt.resNoVolHit`). -/

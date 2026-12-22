@@ -10,10 +10,12 @@ import VerifiedCC.Proof.CStep.Jump
 # The activations of a C state run definitions of the units
 
 Every activation of a state of `C.openLTS L E` (the current one and the
-suspended callers') runs a definition of the units (`ActIn`): the
-environment's calls and the internal calls start one
-(`C.Act.start u d body` of `L.funDefIn u sym = some (d, body)`), and
-binding objects changes only its blocks (`C.Act.bind`). `ActsOK` is
+suspended callers') runs a definition of the units (`ActIn`): an
+internal call starts one with no result object (`C.Act.start u d body`
+of `L.funDefIn u sym = some (d, body)`), a call in from the environment
+(`callIn`, `callInVol`) one with the result object it provides, if any
+(`C.Act.startIn u d body dest`), and binding objects changes only its
+blocks (`C.Act.bind`). `ActsOK` is
 preserved by every step (`ActsOK.step`); it is part of the invariants of
 `Lower.correct` (`Inv`, `Rel.lean`), where it gives the activations'
 objects the first slice's positive sizes.
@@ -153,11 +155,16 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
 /-! ### The activations internal calls start
 
 An activation directly above an internal caller's frame was started by
-an internal call, which enters no definition returning its result in
-memory: it has no result object (`Act.resDest`). A waiting stack has no
-internal frame on top (a return to the environment, `Step.retOut`,
-`Step.retOutMem`, needs that; an external call, a call in and an `asm`
-block push or keep a frame of their own). `IntRes` is preserved by every
+an internal call (`CallStep.internal`, `internalVol`, `internalVa`),
+which starts it with `Act.start` and so with no result object
+(`Act.resDest`), whatever its result type: the semantics gives an
+internal call no ABI result object, even to a definition whose result
+`retInMem` puts in memory (the slice's check, `Slice.checkFunction`, refuses such a
+definition separately). A waiting stack has no internal frame on top (a
+return to the environment, `Step.retOut`, `Step.retOutMem`, needs that;
+an external call and an `asm` block push a frame of their own, and a
+call in keeps the stack's shape, recording its event in the top frame
+when there is one; a top-level call in starts from the empty stack). `IntRes` is preserved by every
 step (`IntRes.step`), part of `Inv` (`Rel.lean`): a returning activation
 with a result object returns to the environment. -/
 

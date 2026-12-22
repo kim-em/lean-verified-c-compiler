@@ -20,7 +20,11 @@ gone wrong, or C is stuck, or `Lc` has a step.
 and, each at the flag `fl` of the lowering (`MSAt`, `RetsOKAt fl`,
 `RelAt`, `ExprFactsAt fl`):
 * a returning activation: C goes wrong silently, or C is stuck, or `Lc`
-  steps (`ret_progress`);
+  steps: with no result object (`ret_progress`), with one at its
+  closing `}` (`.void`, `retMissing_progress`), and at the last window
+  of the return of a result in memory (`RetWin.ret`,
+  `retMemRet_progress`); at the two earlier windows `Lc`'s statement
+  steps (`lc_stmt_step`);
 * the environment, with a call pending, computes silently (or breaks
   the call's contract); with an internal caller on top it may always
   terminate the process (`exit`, no operations).
@@ -221,9 +225,9 @@ theorem retMissing_progress {vo : Bool} {i v k a stk m K a' stk' m' p}
 /-- **The return of a result in memory, after the copy and the exposure**
 (`RetWin.ret`): C goes wrong silently (`retNoreturnUB`, or
 `retOutMemShareUB` with `Lc`'s exposure), or `Lc` steps. A closure of
-the returned address is one of the stored value
-(`exposeClosure_ptr_agg`), after which C has a snapshot (`MInv`), so
-`Lc` has one. -/
+the returned address is one of the original returned aggregate `.agg bs`
+(`exposeClosure_ptr_agg`; the exposure premise is of the padded bytes
+`bs'`), after which C has a snapshot (`MInv`), so `Lc` has one. -/
 theorem retMemRet_progress {vo : Bool} {bs k a stk m K a' stk' mL p n al bs' b off mS mX P}
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
