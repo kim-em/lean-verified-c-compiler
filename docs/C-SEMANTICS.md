@@ -15835,8 +15835,12 @@ profile refusal):
   increment precedes the builtin's result (6.5.2.2p10) and the store
   takes the old value (6.5.16p3, GCC 11.5 returns 1), is refused, as is
   a store in the hint (`__builtin_expect(v, (hint = 1, 1L))`), on the
-  source path and on the frozen path alike (a frozen AST keeps the
-  statement expression). Of the builtins the frontend resolves itself
+  source path and on the frozen path alike (a frozen AST produced by
+  the current pin keeps the statement expression). A frozen AST from an
+  earlier frontend revision that erased the boundary and dropped the
+  hint, which frozen intake still accepts (refusing it is #1395), stays
+  under this entry's *Not yet kept out*, as the case with no side
+  effect in either operand does. Of the builtins the frontend resolves itself
   it is the only one lowered to an evaluated operand:
   `__builtin_expect_with_probability` and `__builtin_assume_aligned`
   are rejected by the frontend (`unsupported.builtin`),
@@ -15874,9 +15878,9 @@ profile refusal):
   expressions, refused. The frontend fix covers the admitted ones too.
   Milestone 9's three routes into this entry (docs/design/VLA.md
   section 3.4; ledger 188 E a) each have a side effect in an
-  operand, so each is refused, on the frozen path by `slice.expr` at
-  the builtin (tests/driver/frozen-ast.sh; the bound setter's by it
-  alone, the other two also by `slice.vla` until 7b), and on the
+  operand, so each is refused, on the frozen path (a frozen AST
+  produced by the current pin) by `slice.expr` at the builtin
+  (tests/driver/frozen-ast.sh; the bound setter's by it alone, the other two also by `slice.vla` until 7b), and on the
   ordinary source path by the profile's `vla` class (and `alloca`)
   until 7b and 7c lift them, then by `slice.expr`:
   - *A VLA element through the erased boundary*: `int a[n]; a[0] = 1;
