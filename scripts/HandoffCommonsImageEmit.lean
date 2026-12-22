@@ -40,7 +40,8 @@ absolute path `/handoff-commons/u.c`, at level 0, of the printed assembly
 is `/`, as `recordOf` records it then). -/
 def record (asm : String) : Driver.UnitRecord.Record :=
   { path := "/handoff-commons/u.c", canonical := "/handoff-commons/u.c", cwd := "/", tag := "u",
-    hash := Driver.UnitRecord.hex16 (Driver.UnitRecord.fnv1a64 asm), std := "", noWarnings := false, cppArgs := [] }
+    hash := Driver.UnitRecord.hex16 (Driver.UnitRecord.fnv1a64 asm), std := "", flexArrays := 0, noWarnings := false,
+    cppArgs := [] }
 
 /-- The unit's assembly with its note, as the driver writes it. -/
 def unitAsm (o : Backend.X64.Obj) : String :=

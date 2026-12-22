@@ -471,6 +471,20 @@ theorem sigOfK?_retOnly {fl : Bool} (T : Target) (K : Nat → Option IntKind) {f
     | none => simp [hy] at h
     | some y => simp only [hy, Option.bind_some, Option.some.injEq] at h ⊢; subst h; rfl
 
+/-- `sigOfK?_retOnly` for `sigOf?`: a type's result alone lowers to its
+signature's result and result mark, with no parameter. -/
+theorem sigOf?_retOnly {fl : Bool} (T : Target) {f : FunType} {s : Sig} (h : sigOf? T f fl = some s) :
+    sigOf? T (retOnly f) fl = some { params := [], ret := s.ret, fnParams := [], fnRet := s.fnRet } := by
+  obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
+  simp only [sigOf?, retOnly, FunType.params, FunType.ret, QualType.ty, Option.bind_eq_bind,
+    Option.bind_eq_some_iff, List.mapM_nil, Option.pure_def, Option.bind_some] at h ⊢
+  obtain ⟨ss, -, h⟩ := h
+  cases r <;> first
+    | (cases h; rfl)
+    | (simp only [Option.bind_eq_some_iff, Option.some.injEq] at h ⊢
+       obtain ⟨y, hy, rfl⟩ := h
+       exact ⟨y, hy, rfl⟩)
+
 /-- `sigOf?` reads no prototype or ellipsis: a type with no parameters
 lowers as its result alone does. -/
 theorem sigOf?_retOnly_of_nil {fl : Bool} (T : Target) {f : FunType} (h : f.params = []) :
@@ -608,5 +622,229 @@ theorem extSigOK_of_extCallOK {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.
       rw [hxv, declVariadic]; simp only [Bool.not_eq_true] at hxp'; simp [hxp']
     simp only [hvar, ↓reduceIte, hds]
     exact ⟨List.nil_prefix, hret, by simp, hfret⟩
+
+
+/-! ### A call without a prototype at pointer arguments (fn-ptr F3e)
+
+A call through a pointer to a function type without a prototype passes
+its arguments at their own types (`Slice.callType`), and the slice takes
+only pointers to object types or to `void` there
+(`Slice.unprotoIndirectOk`). C's check of the arguments against the
+callee's parameters (`C.ArgsOK`: compatible, or, for an old-style
+definition, `C.ArgExc`'s character and `void` pointers) then makes each
+parameter such a pointer too, so the two signatures agree
+(`sigOfK?_ptrs`). -/
+
+/-- A pointer, not to a function. -/
+def PtrObj (c : CType) : Prop := (∃ x, c = .pointer x) ∧ isFnPtr c = false
+
+theorem PtrObj.styOf {T : Target} {fl : Bool} {c : CType} (h : PtrObj c) : styOf? T c fl = some .ptr := by
+  obtain ⟨⟨x, rfl⟩, -⟩ := h
+  cases fl <;> rfl
+
+theorem ptrObj_of_compatIn {R : Nat → Nat → Bool} {E : C.EnumCmp} {a p : CType} (hc : C.tyCompatIn R E a p = true)
+    (ha : PtrObj a) : PtrObj p := by
+  have hf := isFnPtr_compatIn hc
+  obtain ⟨⟨x, rfl⟩, hx⟩ := ha
+  cases p <;> simp only [C.tyCompatIn, Bool.false_eq_true] at hc
+  exact ⟨⟨_, rfl⟩, hf.symm.trans hx⟩
+
+theorem ptrObj_of_argExc {T : Target} {a p : CType} {v : C.Val} (h : C.ArgExc T a p v) (ha : PtrObj a) :
+    PtrObj p := by
+  obtain ⟨⟨x, rfl⟩, -⟩ := ha
+  rcases h with ⟨k, k', x', (⟨h1, -⟩ | ⟨h1, -⟩), -⟩ | ⟨-, hp⟩
+  · cases h1
+  · cases h1
+  · cases p with
+    | pointer y =>
+      obtain ⟨t, q, w⟩ := y
+      refine ⟨⟨_, rfl⟩, ?_⟩
+      cases t <;> simp_all [C.charOrVoidPtr, isFnPtr]
+    | _ => simp [C.charOrVoidPtr] at hp
+
+/-- C's check of a call's arguments, pointers to object types or to
+`void`, against parameters that take no trailing arguments: as many
+parameters, each such a pointer too. -/
+theorem argsOK_ptrObj {T : Target} {L : C.Linked} {u₁ u₂ : Nat} {exc : Bool} :
+    ∀ {as ps : List CType} {vs : List C.Val}, C.ArgsOK T (L.CompatTy u₁ u₂) exc false as ps vs →
+      (∀ a ∈ as, PtrObj a) → as.length = ps.length ∧ ∀ p ∈ ps, PtrObj p
+  | _, _, _, .nil, _ => ⟨rfl, by simp⟩
+  | _, _, _, .extra h, _ => by cases h
+  | a :: as, p :: ps, v :: vs, .cons hc hs, ha => by
+    obtain ⟨hl, hp⟩ := argsOK_ptrObj hs (fun a' h' => ha a' (List.mem_cons_of_mem _ h'))
+    have ha0 := ha a (List.mem_cons_self ..)
+    have hp0 : PtrObj p := by
+      rcases hc with ⟨R, -, -, hc⟩ | ⟨-, hc⟩
+      · exact ptrObj_of_compatIn hc ha0
+      · exact ptrObj_of_argExc hc ha0
+    refine ⟨by simp [hl], fun p' h' => ?_⟩
+    rcases List.mem_cons.1 h' with rfl | h'
+    · exact hp0
+    · exact hp p' h'
+
+theorem mapM_const {α β : Type} {f : α → Option β} {c : β} :
+    ∀ {l : List α}, (∀ x ∈ l, f x = some c) → l.mapM f = some (List.replicate l.length c)
+  | [], _ => rfl
+  | x :: xs, h => by
+    rw [List.mapM_cons, h x (List.mem_cons_self ..), mapM_const (fun y hy => h y (List.mem_cons_of_mem _ hy))]
+    rfl
+
+theorem fnMarks_ptrObj {ps : List QualType} (h : ∀ q ∈ ps, PtrObj q.ty) :
+    fnMarks ps = List.replicate ps.length false := by
+  refine List.eq_replicate_iff.2 ⟨by simp [fnMarks], fun b hb => ?_⟩
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hb
+  exact (h q hq).2
+
+/-- **Two function types whose parameters are all pointers to object
+types or to `void`**, as many of them, with compatible results, have the
+same signature, the left one read through its unit's table. -/
+theorem sigOfK?_ptrs {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t g : FunType}
+    (hr : C.tyCompatIn R E t.ret.ty g.ret.ty = true) (hlen : t.params.length = g.params.length)
+    (ht : ∀ q ∈ t.params, PtrObj q.ty) (hg : ∀ q ∈ g.params, PtrObj q.ty) {s : Sig}
+    (hs : sigOf? T g fl = some s) : sigOfK? T E.left t fl = some s := by
+  have h1 : t.params.mapM (fun q => styOfK? T E.left q.ty fl) = some (List.replicate t.params.length .ptr) :=
+    mapM_const fun q hq => styOfK?_of_styOf? T _ (ht q hq).styOf
+  have h2 : g.params.mapM (fun q => styOf? T q.ty fl) = some (List.replicate g.params.length .ptr) :=
+    mapM_const fun q hq => (hg q hq).styOf
+  have hm := (fnMarks_ptrObj ht).trans ((congrArg (List.replicate · false) hlen).trans (fnMarks_ptrObj hg).symm)
+  obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := t
+  obtain ⟨⟨r', rq', rw'⟩, ps', v', p'⟩ := g
+  simp only [FunType.params, FunType.ret, QualType.ty] at h1 h2 hm hlen hr
+  simp only [sigOf?, sigOfK?, FunType.params, FunType.ret, QualType.ty, Option.bind_eq_bind, h1, h2, hm, hlen,
+    Option.bind_some] at hs ⊢
+  generalize fnMarks ps' = fns at hs ⊢
+  generalize List.replicate ps'.length Sty.ptr = ss at hs ⊢
+  by_cases hv : r = .void
+  · subst hv; rw [tyCompatIn_void_left hr] at hs; exact hs
+  · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompatIn_void_right hr)
+    have e1 : ∀ x, (match r' with
+        | .void => (pure { params := ss, ret := none, fnParams := fns } : Option Sig)
+        | t => do pure { params := ss, ret := some (← styOf? T t fl), fnParams := fns, fnRet := isFnPtr t }) = some x →
+        ∃ y, styOf? T r' fl = some y ∧ x = { params := ss, ret := some y, fnParams := fns, fnRet := isFnPtr r' } := by
+      intro x hx; cases r' <;> first | exact absurd rfl hv' | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx; obtain ⟨y, hy, rfl⟩ := hx; exact ⟨y, hy, rfl⟩)
+    obtain ⟨y, hy, rfl⟩ := e1 s hs
+    have hy' := styOfK?_compatIn_left T hr hy
+    have hfr := isFnPtr_compatIn hr
+    cases r <;> first | exact absurd rfl hv | simp_all
+
+/-- A type that lowers through its unit's table is not atomic. -/
+theorem nonAtomic_of_styOfK? {T : Target} {K : Nat → Option IntKind} {fl : Bool} {c : CType}
+    (h : (styOfK? T K c fl).isSome = true) : c.nonAtomic = c := by
+  cases c <;> first | rfl | (cases fl <;> simp [styOfK?, styOf?] at h)
+
+
+theorem mapM_some_mem {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {ys : List β}, l.mapM f = some ys → ∀ x ∈ l, (f x).isSome = true
+  | [], _, _, _, hx => by cases hx
+  | x :: xs, ys, h, y, hy => by
+    rw [List.mapM_cons] at h
+    cases hx : f x with
+    | none => simp [hx] at h
+    | some b =>
+      cases hxs : xs.mapM f with
+      | none => simp [hx, hxs] at h
+      | some bs =>
+        rcases List.mem_cons.1 hy with rfl | hy
+        · simp [hx]
+        · exact mapM_some_mem hxs y hy
+
+/-- **C's check of an external call without a prototype gives `Lc`'s**
+(fn-ptr F3e): through a pointer to a function type without a prototype,
+at arguments that are pointers to object types or to `void`
+(`Slice.unprotoIndirectOk`), against the definition type `t`
+(`C.ExtCallOK`: its parameters then such pointers, `argsOK_ptrObj`). -/
+theorem extSigOK_of_extCallOK_ptr {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {sym : String}
+    {fty : FunType} {args : Array Expr} {vs : List C.Val} {h' : Nat} {t : FunType} {knr : Bool} (T : Target)
+    (h : C.ExtCallOK L E m u sym fty (args.toList.map (·.ty.ty)) vs h' t knr) (hpro : fty.prototyped = false)
+    (hp0 : fty.params = []) (hfv : fty.variadic = false) (hpa : ∀ a ∈ args.toList, PtrObj a.ty.ty)
+    {sig : Sig} (hsig : sigOf? T (Frontend.Slice.callType fty args) fl = some { sig with vaTys := [], va := false })
+    (hvt : fty.variadic = false → sig.vaTys = []) (hvb : fty.variadic = false → sig.va = false)
+    (decls : List (List Lc.FuncDecl))
+    (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := sym, internal := false } →
+      ∃ x ∈ L.funDecls ⟨none, sym⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
+        sigOf? T x.2.type fl = some d.sig ∧ d.variadic = declVariadic x.2.type) :
+    Lc.ExtSigOK decls sym sig := by
+  intro ds hds d hdm hname
+  obtain ⟨x, hx, hxp, hxs, hxv⟩ := hd ds hds d hdm hname
+  obtain ⟨⟨-, htp, -, -, hdecl⟩, -, ⟨hcall, hargs⟩⟩ := h
+  obtain ⟨R₁, -, -, h1⟩ := hdecl x hx
+  obtain ⟨R₂, -, -, h2⟩ := hcall
+  simp only [C.tyCompatIn] at h1 h2
+  by_cases hxq : x.2.type.prototyped = false
+  · have hxp' : ¬ x.2.type.prototyped = true := by simp [hxq]
+    -- A declaration without a prototype, so with no parameter list
+    -- (`T f();`, `Slice.unprotoDeclOk`): lowered with no named
+    -- parameter, as a variadic one, it fixes only the result, which is
+    -- `t`'s and so the call's (C17 6.7.6.3p15).
+    have hxn : x.2.type.params = [] := hxp.resolve_left hxp'
+    have hxs' := hxs
+    rw [sigOf?_retOnly_of_nil T hxn] at hxs'
+    have e1 := sigOfK?_compatIn_right T (funCompatIn_retOnly h1) rfl rfl hxs'
+    have hro := sigOf?_retOnly T hsig
+    have hcr : retOnly (Frontend.Slice.callType fty args) = retOnly fty := by
+      simp only [retOnly, Frontend.Slice.callType]; split <;> rfl
+    rw [hcr] at hro
+    have e2 := sigOfK?_compatIn_left T (funCompatIn_retOnly h2) rfl rfl hro
+    have hds := Option.some.inj (e1.symm.trans e2)
+    have hvar : d.variadic = true := by
+      rw [hxv, declVariadic]; simp only [Bool.not_eq_true] at hxp'; simp [hxp']
+    unfold Lc.DeclSigOK
+    simp only [hvar, ↓reduceIte, hds]
+    exact ⟨List.nil_prefix, trivial, by simp, trivial⟩
+  have hxp' : x.2.type.prototyped = true := by simpa using hxq
+  have e1 := sigOfK?_compatIn_right T h1 hxp' htp hxs
+  -- `t` has a prototype and `fty` none, so `t` is not variadic
+  -- (C17 6.7.6.3p15).
+  have htv : t.variadic = false := by
+    revert h2 htp
+    obtain ⟨r, ps, v, p⟩ := t
+    obtain ⟨r', ps', v', p'⟩ := fty
+    simp only [FunType.prototyped, FunType.variadic] at hpro ⊢
+    subst hpro
+    intro htp h2; subst htp
+    simp only [C.funCompatIn, Bool.and_eq_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
+      Bool.not_eq_true'] at h2
+    exact h2.2.1
+  have hargs' := hargs htp
+  rw [htv, hpro, Bool.not_false, Bool.true_and] at hargs'
+  obtain ⟨hl, hpi⟩ := argsOK_ptrObj hargs' (by
+    intro a ha
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.1 ha
+    exact hpa y hy)
+  -- Each of `t`'s parameters lowers (`e1`), so it is not atomic, and it
+  -- is such a pointer.
+  have hts : ∀ q ∈ t.params, PtrObj q.ty := by
+    intro q hq
+    have hsm : (styOfK? T (L.enumRel x.1 h').right q.ty fl).isSome = true := by
+      cases hm : t.params.mapM (fun q => styOfK? T (L.enumRel x.1 h').right q.ty fl) with
+      | none => simp [sigOfK?, hm] at e1
+      | some ys => exact mapM_some_mem hm q hq
+    have := hpi _ (List.mem_map_of_mem (f := (·.ty.nonAtomic)) hq)
+    rwa [nonAtomic_of_styOfK? hsm] at this
+  have hct : (Frontend.Slice.callType fty args).params = args.toList.map (·.ty) := by
+    simp only [Frontend.Slice.callType, hpro, hp0, Bool.not_false, Bool.or_true, ↓reduceIte, List.length_nil,
+      List.drop_zero, List.nil_append]
+    rfl
+  have hlen : t.params.length = (Frontend.Slice.callType fty args).params.length := by
+    simp only [List.length_map] at hl
+    rw [hct, List.length_map, ← hl]
+  have hr : C.tyCompatIn R₂ (L.enumRel h' u) t.ret.ty (Frontend.Slice.callType fty args).ret.ty = true := by
+    rw [Frontend.Slice.callType_ret]
+    revert h2
+    obtain ⟨⟨tr, qr, wr⟩, ps, v, p⟩ := t
+    obtain ⟨⟨tr', qr', wr'⟩, ps', v', p'⟩ := fty
+    simp only [C.funCompatIn, C.qtCompatIn, Bool.and_eq_true, FunType.ret, QualType.ty]
+    exact fun h => h.1.2
+  have e2 := sigOfK?_ptrs T hr hlen hts
+    (by rw [hct]; intro q hq; obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hq; exact hpa a ha) hsig
+  have hds : d.sig = { sig with vaTys := [], va := false } := Option.some.inj (e1.symm.trans e2)
+  have hvar : d.variadic = false := by
+    rw [hxv, declVariadic, hxp', funCompatIn_variadic h1 hxp' htp, htv]; rfl
+  unfold Lc.DeclSigOK
+  rw [hvar]
+  have hv := hvt hfv
+  have hb := hvb hfv
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [hds]; cases sig; simp only at hv hb; subst hv hb; rfl
 
 end VerifiedCC.Proof.Common

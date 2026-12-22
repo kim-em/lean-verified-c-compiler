@@ -220,6 +220,8 @@ theorem addr_ok {c : SCtx} {a : Mx.Addr}
     · next g hb =>
       simp only [ICode_cons, ICode_nil, and_true]
       dir_ok; exact hs g (by simp [addrSyms, hb])
+    · exact leaRsp_ok
+    · exact leaRsp_ok
   · split
     · simp only [ICode_append, ICode_cons, ICode_nil, and_true]
       exact ⟨ldV_ok (c := c.toFCtx) _ _, by dir_ok⟩
