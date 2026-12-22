@@ -197,9 +197,9 @@ than `2 ^ 26` of them (so the layout is below `Mem.addrBound`). A row
 outside it is refused by `WorldFits`, not left to fail its proof. -/
 def StartupClass (S : C.Linked) : Prop :=
   (∀ s ∈ S.syms, S.objDecls s ≠ [] → S.objDefs s = [] → s.unit = none ∧
-    ∃ d ∈ (S.objDecls s).head?, ∃ n, objSize S.target (S.comps d.1) d.2.type.ty = some n ∧ 0 < n ∧
+    ∃ d ∈ (S.objDecls s).head?, ∃ n, objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n ∧ 0 < n ∧
       n ≤ startStride ∧ startStride % d.2.align = 0 ∧ (typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome ∧
-      ∀ d' ∈ S.objDecls s, (∀ n', objSize S.target (S.comps d'.1) d'.2.type.ty = some n' → n' = n) ∧
+      ∀ d' ∈ S.objDecls s, (∀ n', objSize S.target (S.comps d'.1) (S.enums d'.1) d'.2.type.ty = some n' → n' = n) ∧
         d'.2.align ∣ d.2.align) ∧
   (∀ s ∈ S.syms, s.unit = none → ∀ d ∈ S.objDefs s, ∀ n bs,
     objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n → initBytes S d.1 d.2 n = some bs →

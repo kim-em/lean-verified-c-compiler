@@ -48,7 +48,7 @@ def fnBlock (L : Linked) (s : Sym) (sh : Bool) (a : Option Nat) : Block :=
 environment's, of its declaration `d` (`StartupClass`'s first one):
 of `d`'s size and alignment, holding zero bytes. -/
 def envBlock (L : Linked) (s : Sym) (d : Nat × GlobalVar) (sh : Bool) (a : Option Nat) : Block :=
-  { size := (objSize L.target (L.comps d.1) d.2.type.ty).getD 0, align := d.2.align, contents := fun _ => .int 0,
+  { size := (objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).getD 0, align := d.2.align, contents := fun _ => .int 0,
     alive := true, addr := a, exposed := sh, born := 0, died := none, shared := sh,
     kind := .object ((L.objDecls s).any fun d => !constObj d.2.type), owner := .env, ty := L.declTy d.1 d.2.type }
 
@@ -177,9 +177,9 @@ theorem fn_cases {s : Sym} (hs : s ∈ L.syms) (ho : ∀ u g, L.objDefs s ≠ [(
 first clause, for its first declaration `d`). -/
 theorem env_fits {s : Sym} {d : Nat × GlobalVar} (hs : s ∈ L.syms) (ho : ∀ u g, L.objDefs s ≠ [(u, g)])
     (hd : (L.objDecls s).head? = some d) : s.unit = none ∧ d ∈ L.objDecls s ∧ L.objDefs s = [] ∧
-      ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧ 0 < n ∧ n ≤ startStride ∧
+      ∃ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n ∧ 0 < n ∧ n ≤ startStride ∧
         startStride % d.2.align = 0 ∧ (typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome ∧
-        ∀ d' ∈ L.objDecls s, (∀ n', objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n' = n) ∧
+        ∀ d' ∈ L.objDecls s, (∀ n', objSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = some n' → n' = n) ∧
           d'.2.align ∣ d.2.align := by
   have hod := objDefs_nil hwf hs ho
   have hmem : d ∈ L.objDecls s := List.mem_of_head? hd
@@ -493,20 +493,20 @@ def notFrag : AByte → Bool
 (`envCheck_sound`): `StartupClass`'s first clause for the symbol `s`. -/
 def envCheck (S : Linked) (s : Sym) : Bool :=
   s.unit.isNone && match (S.objDecls s).head? with
-  | some d => match objSize S.target (S.comps d.1) d.2.type.ty with
+  | some d => match objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty with
     | some n => decide (0 < n) && decide (n ≤ startStride) && startStride % d.2.align == 0 &&
         (typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome &&
         (S.objDecls s).all fun d' =>
-          (match objSize S.target (S.comps d'.1) d'.2.type.ty with
+          (match objSize S.target (S.comps d'.1) (S.enums d'.1) d'.2.type.ty with
             | some n' => n' == n
             | none => true) && d.2.align % d'.2.align == 0
     | none => false
   | none => false
 
 theorem envCheck_sound {S : Linked} {s : Sym} (h : envCheck S s = true) : s.unit = none ∧
-    ∃ d ∈ (S.objDecls s).head?, ∃ n, objSize S.target (S.comps d.1) d.2.type.ty = some n ∧ 0 < n ∧
+    ∃ d ∈ (S.objDecls s).head?, ∃ n, objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n ∧ 0 < n ∧
       n ≤ startStride ∧ startStride % d.2.align = 0 ∧ (typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome ∧
-      ∀ d' ∈ S.objDecls s, (∀ n', objSize S.target (S.comps d'.1) d'.2.type.ty = some n' → n' = n) ∧
+      ∀ d' ∈ S.objDecls s, (∀ n', objSize S.target (S.comps d'.1) (S.enums d'.1) d'.2.type.ty = some n' → n' = n) ∧
         d'.2.align ∣ d.2.align := by
   unfold envCheck at h
   rw [Bool.and_eq_true] at h

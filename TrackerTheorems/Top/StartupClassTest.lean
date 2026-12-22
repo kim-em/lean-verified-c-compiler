@@ -86,7 +86,7 @@ theorem env_incomplete_refused : ¬ StartupClass LInc := fun h => by
   have he : (LInc.objDecls ⟨none, "counter"⟩).head? = some (0, incDecl) := rfl
   rw [he, Option.mem_some_iff] at hd
   subst hd
-  have hz : objSize LInc.target (LInc.comps 0) incDecl.type.ty = none := rfl
+  have hz : objSize LInc.target (LInc.comps 0) (LInc.enums 0) incDecl.type.ty = none := rfl
   rw [hz] at hn; cases hn
 
 /-- `static _Alignas(a) char b;` -/
