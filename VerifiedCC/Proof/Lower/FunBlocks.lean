@@ -117,7 +117,7 @@ theorem funBlocks_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') (hp : 
 
 theorem funBlocks_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') (hp : FunBlocks L m) : FunBlocks L m' := by
   cases h with
-  | @fresh _ _ blk _ hb => exact funBlocks_update hp fun uo x hk => hp _ blk hb uo x hk
+  | @fresh _ _ _ blk _ hb => exact funBlocks_update hp fun uo x hk => hp _ blk hb uo x hk
   | _ => exact hp
 
 theorem funBlocks_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : FunBlocks L m) : FunBlocks L m' := by

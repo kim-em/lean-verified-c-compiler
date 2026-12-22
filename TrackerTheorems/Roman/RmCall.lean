@@ -47,7 +47,7 @@ variable {L : Linked} {E : EnvSpec} {u bl rb : Nat} {log : List Event} {a : Act}
 next blocks. -/
 theorem bindParams_rm (hT : L.target = Target.x86_64_linux) {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31)
     {bd : BlockId} {pl : BlockId → Nat} {X : Nat} (hsl : CallSlot m pl X) :
-    BindParams L (Act.start u rmDecl rmBody) m rmBody.params.toList [.int n, .ptr (.blk bd 0)] (rmAct u m.next)
+    BindParams L (Act.start u rmDecl rmBody) m rmBody.params.toList [.int n, .ptr (.blk bd 0 .whole)] (rmAct u m.next)
       (rmEntry L u m n bd) (List.range' m.next 2) := by
   have := bindParams_args (rmArgs_fit hT h0 h1 bd) (a := Act.start u rmDecl rmBody) hsl
   rwa [rmBody_names] at this
@@ -55,7 +55,7 @@ theorem bindParams_rm (hT : L.target = Target.x86_64_linux) {n : Int} (h0 : -2 ^
 /-- The only binding of `roman`'s parameters is `bindParams_rm`'s. -/
 theorem bindParams_rm_inv (hT : L.target = Target.x86_64_linux) {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31)
     {bd : BlockId} {a' : Act} {m' : Mem} {bs' : List BlockId}
-    (h : BindParams L (Act.start u rmDecl rmBody) m rmBody.params.toList [.int n, .ptr (.blk bd 0)] a' m' bs') :
+    (h : BindParams L (Act.start u rmDecl rmBody) m rmBody.params.toList [.int n, .ptr (.blk bd 0 .whole)] a' m' bs') :
     bs' = List.range' m.next 2 ∧ a' = rmAct u m.next ∧ m' = rmEntry L u m n bd := by
   have := bindParams_args_inv (rmArgs_fit hT h0 h1 bd) h
   rwa [rmBody_names] at this
@@ -67,7 +67,7 @@ theorem callStep_rm (hL : RmLink L u bl) (ha : a.unit = u) {pl : BlockId → Nat
     {k : Cont} {stk : List Frame} {fn : Ast.Expr} {args : Array Ast.Expr} {gen : Bool} {ty : QualType}
     {kids : List RExpr} {x e' : RExpr} {fps : List Footprint}
     (hplug : Plug e (.op (.call fn args rmFty gen) ty kids) x e')
-    (hv : valsOf kids = some (.ptr (.blk rb 0) :: [.int n, .ptr (.blk bd 0)], fps))
+    (hv : valsOf kids = some (.ptr (.blk rb 0 .whole) :: [.int n, .ptr (.blk bd 0 .whole)], fps))
     (hfps : ∀ f ∈ fps, Reads f) (hty : args.toList.map (·.ty.ty) = [.int .int, tPC.ty]) :
     ∃ st, CallStep L E log e c k a stk m none st := by
   obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hplug (.hole fps.flatten)
@@ -89,7 +89,7 @@ theorem callStep_rm (hL : RmLink L u bl) (ha : a.unit = u) {pl : BlockId → Nat
 (module documentation), given `RmLink` and `RmSpec`. -/
 theorem rmCallee (hL : RmLink L u bl) (hrs : RmSpec L E u bl) (log : List Event) (ha : a.unit = u) {n : Nat}
     (hn : n < 4000) {bd : BlockId} {es : Array Ast.Expr} (hty : es.toList.map (·.ty.ty) = [.int .int, tPC.ty]) :
-    CalleeSpecR L E log a (RmInv u bl rb bd) (RmRet bd n) rb es rmFty [.int (n : Int), .ptr (.blk bd 0)]
+    CalleeSpecR L E log a (RmInv u bl rb bd) (RmRet bd n) rb es rmFty [.int (n : Int), .ptr (.blk bd 0 .whole)]
       (.int ((numeral n).length : Int)) where
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI

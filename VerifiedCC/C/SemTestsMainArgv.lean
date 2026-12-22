@@ -151,16 +151,16 @@ theorem exposeFrags_ints (m : Mem) (bs : List AByte) (h : bs.all isIntByte = tru
 /-- A load of integer bytes. -/
 theorem load_int {m : Mem} {b off n al : Nat} {s : Bool} {blk : Block} {ints : List (BitVec 8)} {x : Int}
     (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true) (hsz : off + n ≤ blk.size)
-    (hal : Mem.Aligned m (.blk b off) al) (hall : (Mem.getBytes blk off n).all isIntByte = true)
+    (hal : Mem.Aligned m (.blk b off .whole) al) (hall : (Mem.getBytes blk off n).all isIntByte = true)
     (hi : Mem.intBytes m (Mem.getBytes blk off n) = some ints) (hx : intOfBytes s ints = x) :
-    m.Load (.int n s) al (.blk b off) b off m (.int x) := by
+    m.Load (.int n s) al (.blk b off .whole) b off m (.int x) := by
   subst hx; exact .mk (.blk hb ha ho hsz hal) hb (.int (exposeFrags_ints _ _ hall) hi)
 
 /-- A load of a pointer stored whole. -/
 theorem load_ptr {m : Mem} {b off al : Nat} {blk : Block} {p : Ptr}
     (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true) (hsz : off + 8 ≤ blk.size)
-    (hal : Mem.Aligned m (.blk b off) al) (hw : Mem.wholePtr (Mem.getBytes blk off 8) = some p) :
-    m.Load .ptr al (.blk b off) b off m (.ptr p) :=
+    (hal : Mem.Aligned m (.blk b off .whole) al) (hw : Mem.wholePtr (Mem.getBytes blk off 8) = some p) :
+    m.Load .ptr al (.blk b off .whole) b off m (.ptr p) :=
   .mk (.blk hb ha ho hsz hal) hb (.ptrWhole hw)
 
 theorem objDefs_LAV (ps : Array Param) (s : Sym) : (LAV ps).objDefs s = [] := by
@@ -230,7 +230,7 @@ returns (`.endBlock [4, 5]`). -/
 theorem boot_argv (E : EnvSpec) :
     ∃ a m₂, CStep (LAV) E (.start m₀ args2) none (.run (.stmt (avBody).body (.endBlock [4, 5] .stop) a [] m₂) []) ∧
       a.locals "argc" = some 4 ∧ a.locals "argv" = some 5 ∧
-      m₂.Load (.int 4 true) 4 (.blk 4 0) 4 0 m₂ (.int 2) ∧ m₂.Load .ptr 8 (.blk 5 0) 5 0 m₂ (.ptr (.blk 3 0)) := by
+      m₂.Load (.int 4 true) 4 (.blk 4 0 .whole) 4 0 m₂ (.int 2) ∧ m₂.Load .ptr 8 (.blk 5 0 .whole) 5 0 m₂ (.ptr (.blk 3 0 .whole)) := by
   have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   refine ⟨_, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
@@ -350,8 +350,8 @@ pointer. -/
 theorem boot_no_args (E : EnvSpec) :
     closedInit (LAV) (.start m₀ []) ∧
     ∃ a m₂, CStep (LAV) E (.start m₀ []) none (.run (.stmt (avBody).body (.endBlock [2, 3] .stop) a [] m₂) []) ∧
-      m₂.Load (.int 4 true) 4 (.blk 2 0) 2 0 m₂ (.int 0) ∧ m₂.Load .ptr 8 (.blk 3 0) 3 0 m₂ (.ptr (.blk 1 0)) ∧
-      m₂.Load .ptr 8 (.blk 1 0) 1 0 m₂ (.ptr (.addr 0)) := by
+      m₂.Load (.int 4 true) 4 (.blk 2 0 .whole) 2 0 m₂ (.int 0) ∧ m₂.Load .ptr 8 (.blk 3 0 .whole) 3 0 m₂ (.ptr (.blk 1 0 .whole)) ∧
+      m₂.Load .ptr 8 (.blk 1 0 .whole) 1 0 m₂ (.ptr (.addr 0)) := by
   have hm : ArgsMem m₀ [] mZ 1 := .mk .nil ⟨_, consistent_grid _ mZ_grid rfl⟩ (keeps_grid _ _ mZ_grid rfl)
   have g1 : Grid (mZ.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mZ_grid (by decide) (by decide) (by decide)
   refine ⟨⟨LAV_wf, m₀, [], startup_mem, by unfold ProgArgs.OK; decide, ⟨_, _, hm⟩, rfl⟩, _, _,
@@ -444,9 +444,9 @@ theorem aligned_one (m : Mem) (p : Ptr) : Mem.Aligned m p 1 := fun _ _ => Nat.mo
 `argv[1][2]` are the terminating null characters (5.1.2.2.1p2: the
 arguments are strings). -/
 theorem argv_reads :
-    mA.Load .ptr 8 (.blk 3 0) 3 0 mA (.ptr (.blk 1 0)) ∧ mA.Load .ptr 8 (.blk 3 8) 3 8 mA (.ptr (.blk 2 0)) ∧
-      mA.Load (.int 1 true) 1 (.blk 1 0) 1 0 mA (.int 0x61) ∧ mA.Load (.int 1 true) 1 (.blk 2 1) 2 1 mA (.int 0x79) ∧
-      mA.Load (.int 1 true) 1 (.blk 1 1) 1 1 mA (.int 0) ∧ mA.Load (.int 1 true) 1 (.blk 2 2) 2 2 mA (.int 0) :=
+    mA.Load .ptr 8 (.blk 3 0 .whole) 3 0 mA (.ptr (.blk 1 0 .whole)) ∧ mA.Load .ptr 8 (.blk 3 8 .whole) 3 8 mA (.ptr (.blk 2 0 .whole)) ∧
+      mA.Load (.int 1 true) 1 (.blk 1 0 .whole) 1 0 mA (.int 0x61) ∧ mA.Load (.int 1 true) 1 (.blk 2 1 .whole) 2 1 mA (.int 0x79) ∧
+      mA.Load (.int 1 true) 1 (.blk 1 1 .whole) 1 1 mA (.int 0) ∧ mA.Load (.int 1 true) 1 (.blk 2 2 .whole) 2 2 mA (.int 0) :=
   ⟨load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8)) rfl,
    (load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 8 8 rfl (by decide) (Nat.dvd_refl 8)) rfl),
    (load_int rfl rfl rfl (by decide) (aligned_one _ _) (by decide) rfl (by decide)),
@@ -457,25 +457,25 @@ theorem argv_reads :
 /-- `argv[argc]` is a null pointer (5.1.2.2.1p2), and compares equal to
 one. -/
 theorem argv_null_end :
-    mA.Load .ptr 8 (.blk 3 16) 3 16 mA (.ptr (.addr 0)) ∧ Mem.PtrEq mA (.addr 0) (.addr 0) true :=
+    mA.Load .ptr 8 (.blk 3 16 .whole) 3 16 mA (.ptr (.addr 0)) ∧ Mem.PtrEq mA (.addr 0) (.addr 0) true :=
   ⟨load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 16 8 rfl (by decide) (by decide)) rfl,
    .known (m := mA) (p := .addr 0) (q := .addr 0) (a₁ := 0) (a₂ := 0) trivial trivial
-     (fun _ _ _ h => by cases h.1) rfl rfl⟩
+     (fun _ _ _ _ _ h => by cases h.1) rfl rfl⟩
 
 /-! ### Writes -/
 
 /-- The strings are modifiable (5.1.2.2.1p2): a store into `argv[1][0]`,
 and one into the null character of `argv[0]`. -/
 theorem argv_str_writable :
-    (∃ m', mA.Store (.int 1 true) 1 (.blk 2 0) (.int 0x7a) 2 0 m') ∧
-      ∃ m', mA.Store (.int 1 true) 1 (.blk 1 1) (.int 0x62) 1 1 m' :=
+    (∃ m', mA.Store (.int 1 true) 1 (.blk 2 0 .whole) (.int 0x7a) 2 0 m') ∧
+      ∃ m', mA.Store (.int 1 true) 1 (.blk 1 1 .whole) (.int 0x62) 1 1 m' :=
   ⟨⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl⟩,
    ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl⟩⟩
 
 /-- So is the array (a model choice: the standard names only the
 parameters and the strings; on Linux the array is in writable stack
 memory): a store into `argv[0]`. -/
-theorem argv_array_writable : ∃ m', mA.Store .ptr 8 (.blk 3 0) (.ptr (.blk 2 0)) 3 0 m' :=
+theorem argv_array_writable : ∃ m', mA.Store .ptr 8 (.blk 3 0 .whole) (.ptr (.blk 2 0 .whole)) 3 0 m' :=
   ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl⟩
 
 /-- A modified argument string keeps its last-stored value past the end
@@ -487,8 +487,8 @@ would see it. -/
 theorem argv_str_survives (E : EnvSpec) :
     ∃ a m₂ m₃ m₄, CStep (LAV) E (.start m₀ args2) none
         (.run (.stmt (avBody).body (.endBlock [4, 5] .stop) a [] m₂) []) ∧
-      m₂.Store (.int 1 true) 1 (.blk 2 0) (.int 0x7a) 2 0 m₃ ∧
-      (m₃.freeAll [4, 5]).Load (.int 1 true) 1 (.blk 2 0) 2 0 m₄ (.int 0x7a) := by
+      m₂.Store (.int 1 true) 1 (.blk 2 0 .whole) (.int 0x7a) 2 0 m₃ ∧
+      (m₃.freeAll [4, 5]).Load (.int 1 true) 1 (.blk 2 0 .whole) 2 0 m₄ (.int 0x7a) := by
   have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   refine ⟨_, _, _, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
@@ -508,7 +508,7 @@ def charLv : Ast.Expr := .mk (.deref (ex (.intConst 0)) false) charTy .lvalue de
 
 /-- The lvalue conversion of `argv[0][2]`, past the object of the string
 `"a"` (its two bytes: `'a'` and the null character). -/
-def oobRead : RExpr := .op (.conv .lvalue charLv false false []) charTy [.loc (.blk 1 2) []]
+def oobRead : RExpr := .op (.conv .lvalue charLv false false []) charTy [.loc (.blk 1 2 .whole) []]
 
 /-- Reading `argv[0][2]` is undefined (C17 6.5.6p8, 6.5.3.2p4): the load
 has no step, and the redex is in the slice (`Step.exprUB`). -/
@@ -534,7 +534,7 @@ theorem argv_str_oob_ub :
 
 /-- Reading `argv[argc + 1]`, past the array, is undefined (on Linux it is
 the first pointer of `envp`). -/
-theorem argv_array_oob_ub : ¬ ∃ b off m' v, mA.Load .ptr 8 (.blk 3 24) b off m' v := by
+theorem argv_array_oob_ub : ¬ ∃ b off m' v, mA.Load .ptr 8 (.blk 3 24 .whole) b off m' v := by
   rintro ⟨b, off, m', v, h⟩
   cases h with
   | mk hr =>

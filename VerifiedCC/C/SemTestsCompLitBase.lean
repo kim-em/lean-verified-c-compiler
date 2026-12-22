@@ -75,7 +75,7 @@ def constIntTy : QualType := .mk (.int .int) { const := true } none
 def volIntTy : QualType := .mk (.int .int) { volatile := true } none
 def ptrPtrTy : QualType := .mk (.pointer ptrTy) {} none
 
-theorem al4 (ty : QualType) (n : Nat) (w : Bool) : Mem.Aligned (litMem ty n w) (.blk 0 0) 4 :=
+theorem al4 (ty : QualType) (n : Nat) (w : Bool) : Mem.Aligned (litMem ty n w) (.blk 0 0 .whole) 4 :=
   aligned_of _ 0 _ 0 4 rfl ⟨2, rfl⟩ (by decide)
 
 /-- Steps that store no assignment assign no range temporary

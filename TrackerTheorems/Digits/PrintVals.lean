@@ -99,7 +99,7 @@ theorem pv_v {v : Int} (hc : cellVal M b 8 false 8 = some v) (l₁ l₂ : SrcPos
 
 /-- **`buf`, decayed**: the start of its block. -/
 theorem ptrVal_bufD (hg : GCells bB bL bP M) (l₁ l₂ : SrcPos) :
-    ptrVal ⟨L, puAct u b⟩ M (bufD l₁ l₂) = some (.blk bB 0) := by
+    ptrVal ⟨L, puAct u b⟩ M (bufD l₁ l₂) = some (.blk bB 0 .whole) := by
   obtain ⟨blk, hb, hok, -⟩ := hg.buf
   refine ptrVal_decay rfl (rb_buf hL) hb ?_
   show DecayOK blk (decayExtent L (puAct u b) M _).1 (decayExtent L (puAct u b) M _).2
