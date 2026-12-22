@@ -542,9 +542,9 @@ theorem srcT_memcpy_ptr {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c
 
 /-- `va_start`'s and `va_end`'s operand is a pointer. -/
 -- vol := false: generalised by c-2a-iii-2 M3
-theorem srcT_va_ptr {fl : Bool} {Y : Typed.Ctx} {b nm fe ty c l} {e : Ast.Expr} (hb : b = .vaStart ∨ b = .vaEnd)
-    (h : SrcTAt Y fl false (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l)) : isPtrTy e.ty = true := by
-  have h' : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false false = true := by
+theorem srcT_va_ptr {vo fl : Bool} {Y : Typed.Ctx} {b nm fe ty c l} {e : Ast.Expr} (hb : b = .vaStart ∨ b = .vaEnd)
+    (h : SrcTAt Y fl vo (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l)) : isPtrTy e.ty = true := by
+  have h' : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo = true := by
     rcases h with h | h | h | h
     · cases fl
       · simpa [Typed.expr] using h

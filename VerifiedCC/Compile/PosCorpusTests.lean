@@ -53,7 +53,10 @@ def checkCorpus : IO Unit := do
       | _, _, _ => throw (IO.userError s!"{f}: not compiled")
   if n == 0 then throw (IO.userError "no program compared")
 
-/-- The corpus check, run when the file is elaborated. -/
+set_option maxHeartbeats 400000 in
+/-- The corpus check, run when the file is elaborated. Its heartbeats grow
+with the corpus (it compiles each accepted file at two levels, three
+ways); the default 200000 ran out at 135 files (#1378). -/
 theorem positions_through_passes_corpus : True := by
   run_tac (checkCorpus : IO Unit)
   trivial

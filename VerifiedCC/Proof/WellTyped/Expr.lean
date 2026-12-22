@@ -2954,11 +2954,11 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
         | skip
       case vaStart =>
         obtain ⟨-, hp, hT⟩ := hm
-        simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
+        vo_simp [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
         exact ⟨⟨hxe, isPtr_of_vaPtr hxv hp⟩, hv.void hT⟩
       case vaEnd =>
         obtain ⟨hp, hT⟩ := hm
-        simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
+        vo_simp [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
         exact ⟨⟨hxe, isPtr_of_vaPtr hxv hp⟩, hv.void hT⟩
       case bswap w =>
         obtain ⟨hw, hx, -⟩ := hm
