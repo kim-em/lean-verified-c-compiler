@@ -476,6 +476,382 @@ theorem valOk_load {l : Expr} {cst fe : Bool} {rp : List ConvKind} {ty : QualTyp
     · exact decOk_opaque
   | _ => trivial
 
+/-- A node off the designation spine: its finished states need nothing. -/
+theorem valOk_plain {k : Expr} {s : C.RExpr}
+    (h₁ : ∀ b i sz ty cat loc, k ≠ .mk (.ptrAdd b i sz false) ty cat loc) (h₂ : Expr.loadOf? k = none)
+    (h₃ : ∀ a c fe rp ty cat loc, k ≠ .mk (.conv .arrayDecay a c fe rp) ty cat loc)
+    (h₄ : ∀ pos, Expr.desigPath addr ws pos k = none) : ValOk cs B addr ws k s := by
+  cases s with
+  | loc p _ => intro pos rp h; rw [h₄ pos] at h; cases h
+  | val v _ =>
+    cases v with
+    | ptr p =>
+      refine ⟨fun pos => ?_, fun a c fe rp ty cat loc h => absurd h (h₃ a c fe rp ty cat loc)⟩
+      rw [ptrDesig_other h₁, h₂]; exact decOk_opaque
+    | _ => trivial
+  | _ => trivial
+
+/-- A value of a node off the spine of a `*` operand needs nothing. -/
+theorem valOk_plainV {k : Expr} {v : C.Val} {fp : C.Footprint}
+    (h₁ : ∀ b i sz ty cat loc, k ≠ .mk (.ptrAdd b i sz false) ty cat loc) (h₂ : Expr.loadOf? k = none)
+    (h₃ : ∀ a c fe rp ty cat loc, k ≠ .mk (.conv .arrayDecay a c fe rp) ty cat loc) :
+    ValOk cs B addr ws k (.val v fp) := by
+  cases v with
+  | ptr p =>
+    refine ⟨fun pos => ?_, fun a c fe rp ty cat loc h => absurd h (h₃ a c fe rp ty cat loc)⟩
+    rw [ptrDesig_other h₁, h₂]; exact decOk_opaque
+  | _ => trivial
+
+theorem conv_kind {T : Target} {P : Program} {m m' : C.Mem} {k : ConvKind} {s d : CType} {v v' : C.Val}
+    (h : C.Conv T P m k s d v m' v') : k ≠ .lvalue ∧ k ≠ .arrayDecay := by
+  cases h <;> refine ⟨?_, ?_⟩ <;> intro heq <;> simp_all
+
 end Spine
+
+/-! ## The decompositions hold in every state -/
+
+section Tree
+
+variable (cs : Array Composite) (B : DRoot → Option (C.BlockId × Nat)) (addr ws : List String)
+
+mutual
+/-- `r` is a state of the evaluation of the source node `k` (as `St`,
+`UnionAdmitB2`) whose finished operands decompose (`ValOk`). -/
+def VT (k : Expr) : C.RExpr → Prop
+  | .src e => e = k
+  | .val v fp => ValOk cs B addr ws k (.val v fp)
+  | .loc p fp => ValOk cs B addr ws k (.loc p fp)
+  | .hole _ => ∃ f args fty gen ty' cat loc, k = .mk (.call f args fty gen) ty' cat loc
+  | .op n _ ks => (∃ ty' cat loc, k = .mk n ty' cat loc) ∧ VTL n 0 ks
+  | .seqd n _ _ rest => (∃ ty' cat loc, k = .mk n ty' cat loc) ∧
+      ∃ j b, (kids n)[j]? = some b ∧ 0 < j ∧ VT b rest
+  | .pend _ e => VT k e
+
+/-- The operands `ks` of `n`, from operand `i`. -/
+def VTL (n : ExprNode) (i : Nat) : List C.RExpr → Prop
+  | [] => True
+  | r :: ks => (match (kids n)[i]? with
+      | some a => VT a r
+      | none => r.done.isSome) ∧ VTL n (i + 1) ks
+end
+
+end Tree
+
+section TreeLemmas
+
+variable {cs : Array Composite} {B : DRoot → Option (C.BlockId × Nat)} {addr ws : List String}
+
+/-- Operand `i` of `n` in the state `r`. -/
+def KidVT (cs : Array Composite) (B : DRoot → Option (C.BlockId × Nat)) (addr ws : List String)
+    (n : ExprNode) (i : Nat) (r : C.RExpr) : Prop :=
+  match (kids n)[i]? with
+  | some a => VT cs B addr ws a r
+  | none => r.done.isSome
+
+theorem vtL_iff {n : ExprNode} {ks : List C.RExpr} {i : Nat} :
+    VTL cs B addr ws n i ks ↔ ∀ (j : Nat) (r : C.RExpr), ks[j]? = some r → KidVT cs B addr ws n (i + j) r := by
+  induction ks generalizing i with
+  | nil => simp [VTL]
+  | cons k ks ih =>
+    simp only [VTL, ih]
+    constructor
+    · rintro ⟨h0, hs⟩ j r hr
+      cases j with
+      | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at hr; subst hr; exact h0
+      | succ j => have := hs j r hr; rw [show i + (j + 1) = i + 1 + j by omega]; exact this
+    · intro h
+      refine ⟨h 0 k rfl, fun j r hr => ?_⟩
+      have := h (j + 1) r hr
+      rw [show i + 1 + j = i + (j + 1) by omega]; exact this
+
+theorem vt_op {k : Expr} {n : ExprNode} {ty : QualType} {ks : List C.RExpr} :
+    VT cs B addr ws k (.op n ty ks) ↔
+      (∃ ty' cat loc, k = .mk n ty' cat loc) ∧ ∀ (i : Nat) (r : C.RExpr), ks[i]? = some r → KidVT cs B addr ws n i r := by
+  rw [VT, vtL_iff]; simp only [Nat.zero_add]
+
+theorem vtL_set {n : ExprNode} {ks : List C.RExpr} {i : Nat} {r : C.RExpr}
+    (h : ∀ (j : Nat) (r : C.RExpr), ks[j]? = some r → KidVT cs B addr ws n j r) (hr : KidVT cs B addr ws n i r) :
+    ∀ (j : Nat) (r' : C.RExpr), (ks.set i r)[j]? = some r' → KidVT cs B addr ws n j r' := by
+  intro j r' hj
+  rw [List.getElem?_set] at hj
+  split at hj
+  · split at hj
+    · subst_vars; simp only [Option.some.injEq] at hj; subst hj; exact hr
+    · cases hj
+  · exact h j r' hj
+
+/-- The redex of a plug into a state: a state of the source node at its
+position, filling the hole with another gives a state again (as
+`St.plugB`). -/
+theorem VT.plugB {ret : Bool} {r x y r' : C.RExpr} (hp : PlugB ret r x y r') (hx : x.done = none) :
+    ∀ {e : Expr}, Expr.covered e = true → VT cs B addr ws e r →
+      ∃ k, Expr.covered k = true ∧ VT cs B addr ws k x ∧ (VT cs B addr ws k y → VT cs B addr ws e r') := by
+  induction hp with
+  | here => intro e hc hs; exact ⟨e, hc, hs, id⟩
+  | @kid n ty ks i k₀ x y k' hk hp ih =>
+    intro e hc hs
+    obtain ⟨hn, hks⟩ := vt_op.mp hs
+    have hk₀ := hks i k₀ hk
+    unfold KidVT at hk₀
+    split at hk₀
+    · rename_i a ha
+      obtain ⟨_, _, _, rfl⟩ := hn
+      obtain ⟨k, hck, hsk, hb⟩ := ih hx (covered_kid hc ha) hk₀
+      refine ⟨k, hck, hsk, fun hy => vt_op.mpr ⟨⟨_, _, _, rfl⟩, vtL_set hks ?_⟩⟩
+      unfold KidVT; rw [ha]; exact hb hy
+    · have := plugB_done hk₀ hp
+      subst this; rw [hx] at hk₀; cases hk₀
+  | @seqd n ty fp e₀ x y e' hp ih =>
+    intro e hc hs
+    simp only [VT] at hs
+    obtain ⟨hn, j, b, hb, hj, hsb⟩ := hs
+    obtain ⟨_, _, _, rfl⟩ := hn
+    obtain ⟨k, hck, hsk, hbk⟩ := ih hx (covered_kid hc hb) hsb
+    exact ⟨k, hck, hsk, fun hy => by simp only [VT]; exact ⟨⟨_, _, _, rfl⟩, j, b, hb, hj, hbk hy⟩⟩
+  | pend _ ih =>
+    intro e hc hs
+    simp only [VT] at hs
+    obtain ⟨k, hck, hsk, hb⟩ := ih hx hc hs
+    exact ⟨k, hck, hsk, fun hy => by simp only [VT]; exact hb hy⟩
+
+end TreeLemmas
+
+/-! ## Each rule of `C.Red` keeps the decompositions -/
+
+section TreeRed
+
+variable {addr ws : List String}
+
+theorem VT.op_node {cs : Array Composite} {B : DRoot → Option (C.BlockId × Nat)} {k : Expr} {n : ExprNode}
+    {ty : QualType} {ks : List C.RExpr} (h : VT cs B addr ws k (.op n ty ks)) (hc : Expr.covered k = true) :
+    coveredNode n = true := by
+  obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp h
+  exact Slice.covered_node hc
+
+theorem VT.seqd_node {cs : Array Composite} {B : DRoot → Option (C.BlockId × Nat)} {k : Expr} {n : ExprNode}
+    {ty : QualType} {fp : C.Footprint} {rest : C.RExpr} (h : VT cs B addr ws k (.seqd n ty fp rest))
+    (hc : Expr.covered k = true) : coveredNode n = true := by
+  simp only [VT] at h
+  obtain ⟨⟨_, _, _, rfl⟩, _⟩ := h
+  exact Slice.covered_node hc
+
+theorem VT.src_node {cs : Array Composite} {B : DRoot → Option (C.BlockId × Nat)} {k : Expr} {n : ExprNode}
+    {ty : QualType} {cat : ValueCat} {loc : SrcPos} (h : VT cs B addr ws k (.src (.mk n ty cat loc)))
+    (hc : Expr.covered k = true) : coveredNode n = true := by
+  simp only [VT] at h
+  subst h
+  exact Slice.covered_node hc
+
+theorem vt_op_dropLast {cs : Array Composite} {B : DRoot → Option (C.BlockId × Nat)} {k : Expr} {n : ExprNode}
+    {ty : QualType} {ks : List C.RExpr} {r : C.RExpr} (h : VT cs B addr ws k (.op n ty (ks ++ [r]))) :
+    VT cs B addr ws k (.op n ty ks) := by
+  obtain ⟨hk, hks⟩ := vt_op.mp h
+  refine vt_op.mpr ⟨hk, fun i r' hr => hks i r' ?_⟩
+  rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hr).1]; exact hr
+
+theorem VT.seqStart {cs : Array Composite} {B : DRoot → Option (C.BlockId × Nat)} {k : Expr} {n : ExprNode}
+    {ty : QualType} {ks : List C.RExpr} {fp : C.Footprint} {j : Nat} {b : Expr}
+    (h : VT cs B addr ws k (.op n ty ks)) (hb : (kids n)[j]? = some b) (hj : 0 < j) :
+    VT cs B addr ws k (.seqd n ty fp (.src b)) := by
+  obtain ⟨hk, _⟩ := vt_op.mp h
+  simp only [VT]
+  exact ⟨hk, j, b, hb, hj, rfl⟩
+
+theorem compoundLhs_kids2 {n : ExprNode} {l : Expr} (h : C.compoundLhs n = some l) : (kids n)[2]? = none := by
+  cases n <;> simp [C.compoundLhs] at h <;> simp [kids, C.kidsOf]
+
+theorem compoundLhs_storeLhs {n : ExprNode} {l : Expr} (h : C.compoundLhs n = some l) :
+    ∀ k e c fe rp, n ≠ .conv k e c fe rp := by
+  rintro _ _ _ _ _ rfl; simp [C.compoundLhs] at h
+
+theorem storeLhs_conv {n : ExprNode} {l : Expr} (h : C.storeLhs n = some l) :
+    ∀ k e c fe rp, n ≠ .conv k e c fe rp := by
+  rintro _ _ _ _ _ rfl; simp [C.storeLhs] at h
+
+syntax "plain_tac" : tactic
+macro_rules
+  | `(tactic| plain_tac) => `(tactic| (refine valOk_plain ?_ ?_ ?_ ?_ <;>
+      first
+        | (intro _ _ _ _ _ _ h; cases h; done)
+        | (intro _ _ _ _ _ _ _ h; cases h; done)
+        | (simp [Expr.loadOf?]; done)
+        | (intro _; simp [Expr.desigPath]; done)))
+
+theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.RExpr} {m m' : C.Mem}
+    (h : C.Red X x m y m') :
+    ∀ (k : Expr), Expr.covered k = true →
+      (∀ n ty ks, x = .op n ty ks → ∀ r ∈ ks, NotAmbR r) →
+      (∀ x' lty lcat lloc cst fe rp ty ks v fp b o,
+        x = .op (.conv .lvalue (.mk (.var (.local x')) lty lcat lloc) cst fe rp) ty ks →
+        ptrRootOk addr ws x' = true → y = .val v fp → v = .ptr (.blk b o) → pb x' = some (b, o)) →
+      VT (X.L.comps X.act.unit) (rootBase X pb) addr ws k x →
+      VT (X.L.comps X.act.unit) (rootBase X pb) addr ws k y := by
+  induction h
+  all_goals intro k hc hamb hps hs
+  all_goals first
+    | (have := hs.op_node hc; simp [coveredNode] at this; done)
+    | (have := hs.seqd_node hc; simp [coveredNode] at this; done)
+    | (have := hs.src_node hc; simp [coveredNode] at this; done)
+    | (simp only [VT] at hs ⊢; subst hs; plain_tac; done)
+    | (obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hs; simp only [VT]; plain_tac; done)
+    | (simp only [VT] at hs ⊢; obtain ⟨⟨_, _, _, rfl⟩, _⟩ := hs; plain_tac; done)
+    | skip
+  case localVar hx => simp only [VT] at hs ⊢; subst hs; exact valOk_localVar hx
+  case globalVar hx => simp only [VT] at hs ⊢; subst hs; exact valOk_globalVar hx
+  case deref =>
+    obtain ⟨⟨_, _, _, rfl⟩, hks⟩ := vt_op.mp hs
+    have := hks 0 _ rfl
+    simp only [KidVT, kids, C.kidsOf, Option.getD_some, List.cons_append, List.nil_append,
+      List.getElem?_cons_zero, VT] at this
+    simp only [VT]; exact valOk_deref this
+  case arrayDecay =>
+    obtain ⟨⟨_, _, _, rfl⟩, hks⟩ := vt_op.mp hs
+    have := hks 0 _ rfl
+    simp only [KidVT, kids, C.kidsOf, Option.getD_some, List.cons_append, List.nil_append,
+      List.getElem?_cons_zero, VT] at this
+    simp only [VT]; exact valOk_arrayDecay this
+  case member hm _ _ _ ha =>
+    obtain ⟨⟨_, _, _, rfl⟩, hks⟩ := vt_op.mp hs
+    have := hks 0 _ rfl
+    simp only [KidVT, kids, C.kidsOf, Option.getD_some, List.cons_append, List.nil_append,
+      List.getElem?_cons_zero, VT] at this
+    have hn := hamb _ _ _ rfl _ List.mem_cons_self
+    simp only [NotAmbR] at hn
+    simp only [VT]; exact valOk_member this hn hm ha
+  case ptrAdd ha =>
+    obtain ⟨⟨_, _, _, rfl⟩, hks⟩ := vt_op.mp hs
+    have := hks 0 _ rfl
+    simp only [KidVT, kids, C.kidsOf, Option.getD_some, List.cons_append, List.nil_append,
+      List.getElem?_cons_zero, VT] at this
+    have hn := hamb _ _ _ rfl _ List.mem_cons_self
+    simp only [NotAmbR] at hn
+    simp only [VT]; exact valOk_ptrAdd this hn ha
+  case load =>
+    obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hs
+    simp only [VT]
+    exact valOk_load fun x lty lcat lloc b o hl hok hv => by
+      subst hl; exact hps x lty lcat lloc _ _ _ _ _ _ _ b o rfl hok rfl hv
+  case loadAgg | loadNullptr | logR => simp only [VT, ValOk]
+  case bfLoad =>
+    obtain ⟨⟨_, _, _, rfl⟩, hks⟩ := vt_op.mp hs
+    have h0 := hks 0 _ rfl
+    simp only [KidVT, kids, C.kidsOf, Option.getD_some, List.cons_append, List.nil_append,
+      List.getElem?_cons_zero] at h0
+    have := h0.op_node (covered_kid hc (i := 0) (by simp [kids, C.kidsOf]))
+    simp [coveredNode] at this
+  case unfold n ty cat loc es m hes =>
+    simp only [VT] at hs; subst hs
+    refine vt_op.mpr ⟨⟨ty, cat, loc, rfl⟩, fun i r hr => ?_⟩
+    simp only [List.getElem?_map, Option.map_eq_some_iff] at hr
+    obtain ⟨a, ha, rfl⟩ := hr
+    have hi : i < nk n := by
+      simp only [nk, hes, Option.getD_some]; exact (List.getElem?_eq_some_iff.mp ha).1
+    unfold KidVT; rw [kids_getElem?_lt hi, hes]; simp only [Option.getD_some, ha, VT]
+  case vmUnfold n ty cat loc es m hes =>
+    have := hs.src_node hc; rw [vmKids_uncovered hes] at this; cases this
+  case vmStride hsz =>
+    have := hs.op_node hc; rw [vmStride_uncovered hsz] at this; cases this
+  case logAndL t _ =>
+    cases t <;> simp only [Bool.false_eq_true, ↓reduceIte]
+    · simp only [VT, ValOk]
+    · exact hs.seqStart (j := 1) rfl (by omega)
+  case logOrL t _ =>
+    cases t <;> simp only [Bool.false_eq_true, ↓reduceIte]
+    · exact hs.seqStart (j := 1) rfl (by omega)
+    · simp only [VT, ValOk]
+  case condL b _ =>
+    cases b <;> simp only [Bool.false_eq_true, ↓reduceIte]
+    · exact hs.seqStart (j := 2) rfl (by omega)
+    · exact hs.seqStart (j := 1) rfl (by omega)
+  case commaL => exact hs.seqStart (j := 1) rfl (by omega)
+  case pendFire => simp only [VT] at hs; exact hs
+  case pendLiftSeqd => simp only [VT] at hs ⊢; exact hs
+  case pendLift n ty ks i st k₀ m _ hk =>
+    obtain ⟨hk', hks⟩ := vt_op.mp hs
+    have hi : KidVT (X.L.comps X.act.unit) (rootBase X pb) addr ws n i k₀ := by
+      have := hks i _ hk
+      unfold KidVT at this ⊢
+      split at this
+      · simp only [VT] at this; exact this
+      · simp [C.RExpr.done] at this
+    simp only [VT]
+    exact (vt_op (ty := ty)).mpr ⟨hk', vtL_set hks hi⟩
+  case defer hsl _ _ _ _ _ _ _ ih =>
+    have := ih k hc hamb (fun x' lty lcat lloc cst fe rp ty ks v fp b o hx => by
+      cases hx; exact absurd rfl (storeLhs_conv hsl _ _ _ _ _)) hs
+    simp only [VT]; exact this
+  case compoundRead hl _ _ _ _ _ _ _ _ _ =>
+    obtain ⟨hk', hks⟩ := vt_op.mp hs
+    refine vt_op.mpr ⟨hk', fun i r' hr => ?_⟩
+    match i, hr with
+    | 0, hr => exact hks 0 r' hr
+    | 1, hr => exact hks 1 r' hr
+    | 2, hr =>
+      simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hr
+      subst hr; unfold KidVT; rw [compoundLhs_kids2 hl]; rfl
+  case compoundHeld hl _ _ _ _ ih =>
+    refine ih k hc (fun n ty ks hx r hr => ?_) (fun x' lty lcat lloc cst fe rp ty ks v fp b o hx => by
+      cases hx; exact absurd rfl (compoundLhs_storeLhs hl _ _ _ _ _)) (vt_op_dropLast (ks := [_, _]) hs)
+    cases hx
+    exact hamb _ _ _ rfl r (List.mem_append_left _ hr)
+  case compoundDrop => exact vt_op_dropLast (ks := [_, _]) hs
+  case conv hc' =>
+    obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hs
+    obtain ⟨h1, h2⟩ := conv_kind hc'
+    simp only [VT]
+    refine valOk_plainV (fun _ _ _ _ _ _ h => by cases h) ?_ (fun _ _ _ _ _ _ _ h => by cases h; exact h2 rfl)
+    unfold Expr.loadOf?; split
+    · rename_i heq; simp only [Expr.mk.injEq, ExprNode.conv.injEq] at heq; exact absurd heq.1.1 h1
+    · rfl
+  case convEnumFlt hk _ _ =>
+    obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hs
+    simp only [VT]
+    refine valOk_plainV (fun _ _ _ _ _ _ h => by cases h) ?_ (fun _ _ _ _ _ _ _ h => by
+      cases h; rcases hk with h | h | h <;> cases h)
+    unfold Expr.loadOf?; split
+    · rename_i heq; simp only [Expr.mk.injEq, ExprNode.conv.injEq] at heq
+      rcases hk with h | h | h <;> rw [h] at heq <;> cases heq.1.1
+    · rfl
+  case memberVal | memberValAgg =>
+    obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hs
+    simp only [VT]
+    exact valOk_plainV (fun _ _ _ _ _ _ h => by cases h) (by simp [Expr.loadOf?])
+      (fun _ _ _ _ _ _ _ h => by cases h)
+  case valR hn _ =>
+    simp only [VT] at hs ⊢
+    obtain ⟨⟨_, _, _, rfl⟩, _⟩ := hs
+    rcases hn with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;>
+      exact valOk_plainV (fun _ _ _ _ _ _ h => by cases h) (by simp [Expr.loadOf?])
+        (fun _ _ _ _ _ _ _ h => by cases h)
+  all_goals fail "remaining"
+
+/-- Every state of the run has its finished designators and pointers
+decomposed, the `ptr` roots' bases being the pointers `pb` gives. -/
+theorem VT.run {X : C.Ctx} {e : Expr} {addr : List String} {pb : String → Option (C.BlockId × Nat)}
+    (hc : Expr.covered e = true) (hamb : NoAmb X e)
+    (hps : ∀ {r x y r' : C.RExpr} {m m' : C.Mem} {H : Hist}, ExprRun X e r m H → C.PlugRed r x y r' →
+      C.Red X x m y m' → ∀ x' lty lcat lloc cst fe rp ty ks v fp b o,
+        x = .op (.conv .lvalue (.mk (.var (.local x')) lty lcat lloc) cst fe rp) ty ks →
+        ptrRootOk addr (Expr.writtenLocals e) x' = true → y = .val v fp → v = .ptr (.blk b o) →
+        pb x' = some (b, o))
+    {r : C.RExpr} {m : C.Mem} {H : Hist} (h : ExprRun X e r m H) :
+    VT (X.L.comps X.act.unit) (rootBase X pb) addr (Expr.writtenLocals e) e r := by
+  induction h with
+  | start => simp [VT]
+  | red hrun hp hred ih =>
+    obtain ⟨k, hck, hsk, hb⟩ := VT.plugB (PlugB.of_plugRed hp) (red_not_done hred) hc ih
+    exact hb (VT.red hred k hck (hamb hrun hp hred) (hps hrun hp hred) hsk)
+  | call _ hp _ ih =>
+    obtain ⟨k, _, hsk, hb⟩ := VT.plugB (PlugB.of_plug hp) rfl hc ih
+    obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hsk
+    exact hb ⟨_, _, _, _, _, _, _, rfl⟩
+  | ret _ hp ih =>
+    obtain ⟨k, _, hsk, hb⟩ := VT.plugB (PlugB.of_plugRet hp) rfl hc ih
+    simp only [VT] at hsk
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := hsk
+    exact hb (valOk_plainV (fun _ _ _ _ _ _ h => by cases h) (by simp [Expr.loadOf?])
+      (fun _ _ _ _ _ _ _ h => by cases h))
+
+end TreeRed
 
 end VerifiedCC.Frontend.Slice
