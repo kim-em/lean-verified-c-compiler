@@ -53,13 +53,16 @@ sources): body references and address words alike. The address of a
 function such a unit defines is the body's, which `ld` resolves both
 references to, with no PLT entry and no dynamic relocation, and the
 executable's definition comes first in the loader's lookup. The refusal
-is the link's, not the compile's: a non-PIE compile emits the code a
-PIE compile does (only a PIC compile's differs, `Backend.X64.hasAlias`)
+is the link's, not a `-fno-pie` or `-fPIE` compile's (a PIC compile
+refuses the address of every function with external linkage,
+`picRefusal`): a non-PIE compile emits the code a PIE compile does (only a PIC compile's differs, `Backend.X64.hasAlias`)
 and cannot know what its link defines. It is made by the delivery
 link's check, by `--check-image`, and by the driver's own dynamically
 linked non-PIE links outside the check's scope (`-z lazy`,
-`Build.uncheckedReason`), which run no other check; a `-static` link has
-no shared library, so every function's address is its body. A lean-cc
+`Build.uncheckedReason`), which skip the linked-image comparison (the
+common-symbol gate still runs): over the units compiled there and the
+recorded units the output's notes show the link included, whose replay
+succeeds (`Driver/Main.lean`). A `-static` link has no shared library. A lean-cc
 object linked `-no-pie` by another driver with no `--check-image` gets
 no refusal, and no guarantee (docs/TRUST.md, *The linked-image check in
 the driver*). `--check-image` of a shared object refuses what a
@@ -235,11 +238,13 @@ def noPieText (s how remedy : String) : String × String :=
 
 /-- The refusal, for the C units `ps` linked into a dynamically linked
 non-PIE executable, of the first address one of them takes of a function
-it only declares and no unit of `ps` defines, if any. It covers every
-code model the units were compiled with: a non-PIE compile (`-fno-pie`)
-emits the code a PIE compile does. -/
-def linkNoPieRefusal (ps : List Program) : Option String :=
-  let defined : Std.HashSet String := ps.foldl (fun acc P => (definedFns P (external := true)).fold (·.insert ·) acc) {}
+it only declares and no unit of `defs` (by default `ps`) defines, if
+any. It covers every code model the units were compiled with: a non-PIE
+compile (`-fno-pie`) emits the code a PIE compile does. `defs` are the
+units known to be in the image; `ps` may also hold units only possibly
+in it, whose addresses are refused conservatively. -/
+def linkNoPieRefusal (ps : List Program) (defs : List Program := ps) : Option String :=
+  let defined : Std.HashSet String := defs.foldl (fun acc P => (definedFns P (external := true)).fold (·.insert ·) acc) {}
   ps.findSome? fun P =>
     let decl := externalFns P (declaredOnly := true)
     ((addrSites P).find? fun (s, _) => decl.contains s && !defined.contains s).map

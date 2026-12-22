@@ -4137,17 +4137,26 @@ refusing the definition for every link).
 
 The second is the address of a function a lean-cc unit only declares,
 taken in a dynamically linked non-PIE executable (`-no-pie`) where a
-shared library defines the function (#859). Our reference resolves to a
-PLT entry of the executable's, which is the function's address only if
-the link makes it canonical, so the library's own GOT can give the
-same function another address, and the two compare unequal (C17
-6.5.9p6). A compile cannot know what its link defines, and a non-PIE
-compile emits the code a PIE compile does, so no compile refuses it.
+shared library defines the function (#859). Our reference in a body
+resolves to a PLT entry of the executable's, which is the function's
+address only if the link makes it canonical, so the library's own GOT
+can give the same function another address, and the two compare unequal
+(C17 6.5.9p6); an address word in our data the link can instead leave
+to the loader, which resolves it to the library's own address, where the
+model, whose block for the function is at the PLT entry, has none. A
+compile cannot know what its link defines, and a `-fno-pie` compile
+emits the code a `-fPIE` one does, so neither refuses it (a PIC compile
+refuses every such address, `[driver.fn-addr-pic]`).
 The link refuses it, for the address of a function no kept lean-cc unit
 of the link defines with external linkage (`FnAddr.linkNoPieRefusal`):
 the checked link, `--check-image`, and the driver's own `-z lazy` link,
-which runs no other check (over the units compiled in the invocation
-and the recorded units whose replay succeeds). A `-static` link has no
+which skips the linked-image comparison, though the common-symbol gate
+still runs (over the units compiled in the invocation and the recorded
+units the output's notes show the link included, whose replay
+succeeds). An image without section headers (`-z nosectionheader`) has
+no notes to read, so there the guard is conservative: it scans every
+recorded unit replayed, archive members the link may not have taken
+among them, and may refuse a link that would otherwise pass. A `-static` link has no
 shared library. Not covered: a lean-cc object, compiled `-fPIE` or
 `-fno-pie`, that another driver links `-no-pie`, with no `--check-image`
 of the result; and, in the driver's `-z lazy` link, a recorded unit

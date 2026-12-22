@@ -1481,6 +1481,25 @@ for c in -fno-pie -fPIE; do
     pass "shared: a -z lazy -no-pie link ($c) refuses a shared library's function's address"
   else fail "shared: -z lazy $c -no-pie fa-grab.c: $(head -3 "$shd/err")"; fi
 done
+# ... with no section headers (-z nosectionheader): no image (GNU ld 2.41
+# cannot close one with the driver's --emit-relocs), and the guard reads
+# its kind from its program headers in any case
+# (CheckImage.mayBeDynamicNonPie); of a recorded object (its replay scanned);
+# and with an archive member defining inc that the link does not take
+# (libgrab.so already satisfied inc; -M, so no map says which members
+# it took), which does not count as a definition.
+printf 'int inc(int x) { return x + 1; }\nint other(void) { return 0; }\n' > "$shd/fa-fallback.c"
+rm -f "$shd/fa-dso" "$shd/fa-grab-np.o" "$shd/fa-fallback.o" "$shd/libfallback.a"
+if scc -fno-pie -c "$shd/fa-grab.c" -o "$shd/fa-grab-np.o" 2>"$shd/err" \
+   && scc -fno-pie -c "$shd/fa-fallback.c" -o "$shd/fa-fallback.o" 2>"$shd/err" && ar rc "$shd/libfallback.a" "$shd/fa-fallback.o" \
+   && ! scc -fno-pie -no-pie -Wl,-z,lazy -Wl,-z,nosectionheader "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/fa-grab-np.o" -L"$shd" -lgrab "$shd/libfallback.a" -Wl,-rpath,"$shd" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: a -z lazy -no-pie link without section headers makes no image; one refuses it from a recorded object, and beside an archive member the link does not take"
+else fail "shared: -z lazy nosectionheader, recorded object or untaken member: $(head -3 "$shd/err")"; fi
 # Not refused: a non-PIE build's address of a function its unit defines
 # (fa-init.c), and of one another unit of the link defines, the taking
 # unit compiled as a PIE or not (fa-cross.c with fa-def.c), checked, and
@@ -1500,6 +1519,14 @@ if scc -fno-pie -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
    && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
   pass "shared: a -fno-pie unit takes the address of a function another unit of the link defines, checked, and in a -z lazy link"
 else fail "shared: -fno-pie fa-cross.c with fa-def.c: $(head -3 "$shd/err")"; fi
+# ... and from recorded objects alone (both replayed): the definition a
+# replayed unit gives counts.
+rm -f "$shd/fa-np" "$shd/fa-def.o"
+if scc -fno-pie -c "$shd/fa-def.c" -o "$shd/fa-def.o" 2>"$shd/err" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/fa-def.o" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -z lazy link of recorded -fno-pie objects takes the address of a function a replayed unit defines"
+else fail "shared: -z lazy fa-cross.o with fa-def.o: $(head -3 "$shd/err")"; fi
 # No compile refuses it at the compile's other entry points (CUnit.compileC
 # and CUnit.compileCSrc): --emit-c-unit -fno-pie of fa-cross.c gives the
 # -fPIE compile's assembly, and the reconstruction of --check-image

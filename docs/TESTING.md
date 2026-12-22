@@ -126,8 +126,10 @@ intake (the `hiddenLibrarySymbol` refusal of a library symbol under
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 It runs in the compiles' code model (`harness.CODE_MODEL_CC`, `-fno-pie`,
 given after the file), whatever the checker's default: the verdict
-depends on it, since a PIC compile refuses an external function's
-address (`[driver.fn-addr-pic]`) and `__PIE__` selects source.
+depends on it, since the model's flags select the preprocessor's
+`__PIE__` and `__PIC__`, and so the source (and a caller that chooses a
+PIC model gets the PIC compile's refusal of an external function's
+address, `[driver.fn-addr-pic]`).
 `harness.probe_slice` requires it to accept an in-slice probe and to
 reject an out-of-slice one (a `long double` function) with a `[slice.*]`
 diagnostic. `--slice auto` (the default) uses it when it is available and
@@ -503,10 +505,13 @@ them, `sizeof`, integer suffixes).
    the compiler under test deliver the program itself (`CC prog.c rt.o
    -o prog`, *The compiler under test*) and runs that. A failed link or
    delivery is recorded, and classified at step 9, except a delivery
-   the non-PIE link guard refuses (exit 1, its last line the
-   `[driver.fn-addr-nopie]` refusal of the address of a function no unit
-   of the link defines, `difftest.deliver_refusal`): a refusal on
-   purpose, which leaves no delivered program and is no failure. Runs have the
+   the non-PIE link guard refuses (exit 1, no crash, its last diagnostic
+   record the `[driver.fn-addr-nopie]` refusal of the address of a
+   function no lean-cc unit of the link defines with external linkage,
+   and no file at its output path, `difftest.deliver_refusal`): a
+   refusal on purpose, which leaves no delivered program and is no
+   failure. It is kept in the exported result, under `statuses` as
+   `cut_deliver_refused` and as `deliver_refused` with its code. Runs have the
    timeout `--timeout`, 10 s by default. A
    program that cannot be started at all (a launch failure, for
    instance an executable on a `noexec` file system) is

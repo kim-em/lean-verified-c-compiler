@@ -340,13 +340,17 @@ lean-cc unit of the link defines with external linkage (a definition in
 an object another compiler made does not count: the check reads the
 lean-cc units' sources; an inline definition alone, C17 6.7.4p7, emits
 no symbol and does not count either). The delivery link's check refuses
-it, `--check-image` of a dynamically linked `ET_EXEC` too, and so does
-the driver's own `-z lazy` link, which runs no other check (a `-static`
-link has no shared library). The address of a function a kept lean-cc
-unit of the link defines with external linkage, and a direct call, are
-accepted, whatever the units' code model: no compile refuses it, since
-a `-fno-pie` compile emits the code a `-fPIE` one does and cannot know
-what its link defines.
+it, `--check-image` of a dynamically linked `ET_EXEC` without `DF_1_PIE`
+too (a PIE GNU ld linked at a fixed address gets its own diagnostic),
+and so does the driver's own `-z lazy` link, which skips the
+linked-image comparison (the common-symbol gate still runs), over the
+units compiled in the invocation and the recorded units the output's
+notes show the link included whose replay succeeds (a `-static` link has
+no shared library). The address of a function a lean-cc unit of the
+link defines with external linkage, and a direct call, are accepted
+under `-fno-pie` and `-fPIE` alike: neither compile refuses it (a PIC
+compile still does, above), since a `-fno-pie` compile emits the code a
+`-fPIE` one does and cannot know what its link defines.
 Compiling as a PIE is no workaround for a shared library's function
 (`putchar`): a PIE takes that address through the GOT too, and `ld`
 refuses our `lea putchar(%rip)` (CODE-MODELS §2) where the output has

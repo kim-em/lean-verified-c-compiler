@@ -148,17 +148,22 @@ take such addresses, and four cases arise:
   library's body address, through its GOT, while our `-fno-pie` unit's
   `lea inc(%rip)` gave the stub, with `st_value` 0, so the two compared
   unequal (C17 6.5.9p6), and the check, which compares only our bytes,
-  accepted the image. So a dynamically linked `ET_EXEC` is refused when
+  accepted the image. So a dynamically linked `ET_EXEC` (without
+  `DF_1_PIE`: a PIE GNU ld linked at a fixed address gets its own
+  diagnostic) is refused when
   one of its kept C units takes the address, in a body or an address
   word alike, of a function no kept lean-cc C unit of the link defines
   with external linkage (a definition in another compiler's object does
   not count, nor does an inline definition alone, which emits no
   symbol): by the delivery link's check, by `--check-image`, and by the
-  driver's own `-z lazy` link, which runs no other check (a `-static`
-  link has no shared library). The refusal is the link's, whatever the
-  units' code model: a `-fno-pie` compile emits the code a `-fPIE` one
-  does (section 1) and cannot know what its link defines, so no compile
-  refuses it. The address
+  driver's own `-z lazy` link, which skips the linked-image comparison
+  (the common-symbol gate still runs), over the units compiled there and
+  the recorded units the output's notes show the link included (a
+  `-static` link has no shared library). The refusal is the link's,
+  under `-fno-pie` and `-fPIE` alike: a `-fno-pie` compile emits the
+  code a `-fPIE` one does (section 1) and cannot know what its link
+  defines, so neither compile refuses it (a PIC compile's refusal,
+  section 10, is another). The address
   of a function a kept lean-cc unit of the link defines is unaffected:
   `ld` resolves both references to its body, with no PLT entry and no
   dynamic relocation, and

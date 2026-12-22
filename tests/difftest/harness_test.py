@@ -303,6 +303,31 @@ def run(d):
     t("classify: executables that cannot be started are launch-fail, not agree", c == "launch-fail")
     t("classify: the same program, run normally, agrees",
       difftest.classify(src, cfg, os.path.join(d, "w-ok"))["class"] == "agree")
+    # The delivery the non-PIE link guard refuses: a refusal, kept with its
+    # status and code in the exported result, not cut-deliver-fail; a
+    # refusal that leaves an executable behind, or another delivery
+    # failure, is cut-deliver-fail.
+    nopie_line = ("lean-cc: prog.c:2:3: the address of 'f', a function with external linkage no lean-cc C unit of the "
+                  "link defines, taken by a unit linked into a non-PIE executable (-no-pie), is outside the verified "
+                  "subset (x) [driver.fn-addr-nopie]")
+    def deliver_cut(name, body):
+        return script(d, name, 'case " $* " in *" -c "*) exec gcc "$@";; esac\n'
+                      'o=; prev=; for a in "$@"; do [ "$prev" = -o ] && o=$a; prev=$a; done\n' + body)
+    cfg_d = {n: difftest.Config([deliver_cut("cut-deliver-" + n, b)], gen_slice.parse_features(""), "small", 10, [], None, d)
+             for n, b in (("refused", "echo " + shlex.quote(nopie_line) + " >&2; exit 1\n"),
+                          ("refused-left", 'gcc "$@" && echo ' + shlex.quote(nopie_line) + " >&2; exit 1\n"),
+                          ("failed", "echo 'lean-cc: x: something else' >&2; exit 1\n"))}
+    r_d = {n: difftest.classify(src, c_, os.path.join(d, "w-deliver-" + n)) for n, c_ in cfg_d.items()}
+    t("classify: a delivery the non-PIE link guard refuses is a refusal, kept in the export; one that leaves an "
+      "executable, or another delivery failure, is cut-deliver-fail",
+      r_d["refused"]["class"] == "agree" and r_d["refused"]["cut_deliver_refused"]["status"] == 1
+      and difftest.redact({"corpus": "c", **r_d["refused"]})["deliver_refused"] == "driver.fn-addr-nopie"
+      and difftest.redact({"corpus": "c", **r_d["refused"]})["statuses"].get("cut_deliver_refused") == 1
+      and r_d["refused-left"]["class"] == "cut-deliver-fail" and r_d["failed"]["class"] == "cut-deliver-fail")
+    split_ = nopie_line.replace("lean-cc: prog.c:2:3: ", "lean-cc: gen\npart.c:2:3: ", 1)
+    t("deliver_refusal: a refusal whose location holds a newline is one record, and a crash after it is not a refusal",
+      difftest.deliver_refusal(1, split_.encode()) and not difftest.deliver_refusal(0, nopie_line.encode())
+      and not difftest.deliver_refusal(1, (nopie_line + "\nPANIC at X.y X:1:2: z").encode()))
 
     # --- The refusal texts the harness matches are lean-cc's.
     fe = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Driver", "Frontend.lean")).read()

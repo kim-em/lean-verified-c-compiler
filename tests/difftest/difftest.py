@@ -531,8 +531,11 @@ def deliver_refusal(st, err):
     see what its link defines)?"""
     text = plain(err.decode(errors="replace") if isinstance(err, bytes) else err)
     lines = [l for l in text.split("\n") if l.strip()]
-    return (st == harness.REFUSAL_EXIT and not crash_in(text) and bool(lines)
-            and bool(harness.LINK_NOPIE.match(lines[-1])))
+    # The last diagnostic record: from the last line that starts one, its
+    # location's newlines kept.
+    starts = [i for i, l in enumerate(lines) if l.startswith("lean-cc: ")]
+    return (st == harness.REFUSAL_EXIT and not crash_in(text) and bool(starts)
+            and bool(harness.LINK_NOPIE.fullmatch("\n".join(lines[starts[-1]:]))))
 
 
 def header_problem(obj):
@@ -812,13 +815,17 @@ def classify(src, cfg, work, want=None, oracle=None):
         # the gcc-built runtime object), so its linked-image check runs.
         if cfg.deliver:
             del_exe = os.path.join(work, "cut-delivered")
+            if os.path.lexists(del_exe):
+                os.remove(del_exe)
             st, _, err = harness.run(cfg.cut + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + [src] + rt_objs
                                      + cfg.link_libs() + ["-o", del_exe], timeout=max(120, cfg.timeout))
-            if deliver_refusal(st, err):
+            if deliver_refusal(st, err) and not os.path.lexists(del_exe):
                 # The non-PIE guard's refusal of the link (an address of a
                 # function no unit of the link defines; Driver/FnAddr.lean):
-                # on purpose, so no delivered program, and no failure.
-                res["cut_deliver_refused"] = harness.decode(err)
+                # on purpose, so no delivered program, and no failure; kept,
+                # with its status and code, in the exported result.
+                res["cut_deliver_refused"] = {"status": st, "code": "driver.fn-addr-nopie",
+                                              "stderr": harness.decode(err)}
             elif st != 0 or not os.path.exists(del_exe):
                 res["cut_deliver"] = {"status": st, "stderr": harness.decode(err)}
             else:
@@ -1276,7 +1283,7 @@ def finish_corpus_file(path, corpus, rec, cfg, out_dir, raw_dir):
     return path, rec, case
 
 
-STATUS_KEYS = ("ref", "cut", "cut_delivered", "cut_compile", "cut_link", "cut_deliver")
+STATUS_KEYS = ("ref", "cut", "cut_delivered", "cut_compile", "cut_link", "cut_deliver", "cut_deliver_refused")
 
 
 def redact(rec):
@@ -1294,6 +1301,8 @@ def redact(rec):
     out["statuses"] = {k: rec[k]["status"] for k in STATUS_KEYS if isinstance(rec.get(k), dict) and "status" in rec[k]}
     if isinstance(rec.get("interp"), dict):
         out["interp"] = rec["interp"].get("status")
+    if isinstance(rec.get("cut_deliver_refused"), dict):
+        out["deliver_refused"] = rec["cut_deliver_refused"].get("code")
     return out
 
 

@@ -1009,8 +1009,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             -- is judged by every occurrence the pre-scan found.
             let own := if own.isEmpty then pre.owners.filter (·.record == r) else own
             recs := recs.push (r, own.map (·.verdict), if own.any (·.member.isSome) then unsure else none)
-          -- The sources of the units replayed, for the non-PIE guard below.
-          let replayedProgs ← IO.mkRef (#[] : Array LeanCFrontend.Ast.Program)
+          -- The sources of the units replayed, by record, for the non-PIE
+          -- guard below.
+          let replayedProgs ← IO.mkRef (#[] : Array (String × LeanCFrontend.Ast.Program))
           let replay (r : String) : IO CheckImage.UncheckedReplay := do
             if CheckImage.frozenNote r then
               match UnitRecord.decodeFrozen r with
@@ -1023,7 +1024,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
                     if sc.note == fz then found := some (sc.ob, sc.replay.unit)
                 match found with
                   | some (ob, p) =>
-                    replayedProgs.modify (·.push p)
+                    replayedProgs.modify (·.push (r, p))
                     return .unit (CUnit.unitOfObj s!"{fz.root}/{fz.path}" ob)
                   | none => return .failed s!"{fz.root}/{fz.path}" "no -fvcc-frozen-record= AST record replays its note"
             match UnitRecord.decode r with
@@ -1039,24 +1040,32 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
                 | .error e => return .failed d.path e
                 | .ok (p, ob, same) =>
                   if same then
-                    replayedProgs.modify (·.push p)
+                    replayedProgs.modify (·.push (r, p))
                     return .unit (CUnit.unitOfObj d.path ob)
                   else return .failed d.path "it recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled"
           let here' := here.map fun u => CUnit.unitOfObj u.path u.obj
           if let some e ← CheckImage.uncheckedVerdict out why here' recs.toList replay then refuse e
           -- A dynamically linked non-PIE executable outside the check's
           -- scope (`-z lazy`; a `-static` one has no shared library) still
-          -- gets the non-PIE guard (`FnAddr.linkNoPieRefusal`), over the
-          -- units compiled here and the recorded units whose replay
-          -- succeeded (one whose replay fails is not scanned; docs/TRUST.md,
-          -- *The linked-image check in the driver*). Every unit the
-          -- link included counts, discarded or not (the unchecked link
-          -- reads no discards), which can only refuse more.
-          if !discard && (← System.FilePath.pathExists path) then
-            let progs := here.map (·.prog) ++ (← replayedProgs.get).toList
-            if progs.any (fun P => (FnAddr.firstDeclaredAddr P).isSome) then
-              if CheckImage.dynamicNonPie (← IO.FS.readBinFile path) then
-                if let some e := FnAddr.linkNoPieRefusal progs then refuse e
+          -- gets the non-PIE guard (`FnAddr.linkNoPieRefusal`). Its
+          -- definitions are those of the units known to be in the image:
+          -- the units compiled here and the replayed recorded units the
+          -- output's notes name (`outRecs`). Its addresses are those of
+          -- the same units, or, when the image has no section headers to
+          -- read the notes from (`CheckImage.hasSections`), of every
+          -- recorded unit replayed, the link's possibly included archive
+          -- members among them. A recorded unit whose replay fails is not
+          -- scanned (docs/TRUST.md, *The linked-image check in the
+          -- driver*). The image's kind is read conservatively
+          -- (`CheckImage.mayBeDynamicNonPie`).
+          let replayed := (← replayedProgs.get).toList
+          let all := here.map (·.prog) ++ replayed.map (·.2)
+          if !discard && all.any (fun P => (FnAddr.firstDeclaredAddr P).isSome) && (← System.FilePath.pathExists path) then
+            let b ← IO.FS.readBinFile path
+            let defs := here.map (·.prog) ++ (replayed.filter (outRecs.contains ·.1)).map (·.2)
+            let addrs := if CheckImage.hasSections b then defs else all
+            if CheckImage.mayBeDynamicNonPie b then
+              if let some e := FnAddr.linkNoPieRefusal addrs defs then refuse e
           IO.eprintln (uncheckedNote out why)
           return
         -- Every input the link included (its map) keeps its records in the

@@ -1696,12 +1696,15 @@ shared object, whatever the units' code model). A non-PIE link refuses
 a declared function's address (`[driver.fn-addr-nopie]`, CODE-MODELS.md
 §2, #859): a dynamically linked non-PIE executable's check (the
 delivery link's and `--check-image`'s), and the driver's own `-z lazy`
-link, which runs no other check, refuse, in its kept C units, the
+link, which skips the linked-image comparison (over the units compiled
+there and the recorded units the output's notes show the link
+included), refuse, in its C units, the
 address of a function no kept lean-cc unit of the link defines with
 external linkage (`FnAddr.linkNoPieRefusal`; another compiler's object
 does not count, nor does an inline definition alone), whatever the
-units' code model. No compile refuses it: a `-fno-pie` compile emits
-the code a `-fPIE` one does, and cannot know what its link defines. A
+units' code model. Neither a `-fno-pie` nor a `-fPIE` compile refuses
+it (the PIC refusal above is another): a `-fno-pie` compile emits the
+code a `-fPIE` one does, and cannot know what its link defines. A
 `-static` link has no shared library.
 
 `Typed`'s `isPtr` and `qIsPtr` are object and `void` pointers only (C17 6.3.2.3p1); `isFnPtrE` and
