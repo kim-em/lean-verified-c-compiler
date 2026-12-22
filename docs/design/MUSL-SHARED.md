@@ -1113,18 +1113,25 @@ several PRs).
    link's objects (from the link map's inputs), the `libgcc.a` members,
    the image, the dynamic list against the exports and the loader's
    outgoing references, and makes the pre-handoff binding check of the
-   PIE ruling (2026-12-22). The check walks a conservative relocation
-   closure from the loader's objects (every relocation followed, the
-   runtime paths' included; 241 code symbols in the stock build), and
-   fails on any reference in it to a listed function, whose binding
-   changes between the loader's first relocation of `libc.so` and its
-   last when an earlier image defines it. The stock build has none. It
-   has data slots of the listed `__environ` (the loader's own store in
-   `__dls3`, and `getenv`'s read), whose binding can change only when an
-   image other than `libc.so` defines `__environ`. The script lists such
-   names (`data_symbols`), and the joint link's admission refuses a
-   program in which an image other than `libc.so` defines one (ruling of
-   2026-12-22): a program that defines its own `__environ` is refused, a
+   PIE ruling (2026-12-22). That ruling's profile has no copy
+   relocations: the executable's link check refuses an
+   `R_X86_64_COPY`, in a PIE too, since GCC and GNU ld can emit one there
+   (docs/design/CODE-MODELS.md). The check walks a conservative relocation
+   closure from the loader's objects (every relocation followed to every
+   definition of the name it names, the runtime paths' included; 293 code
+   symbols in the stock build). It fails on any reference in the closure
+   to a listed name that the link's objects do not define only as
+   objects: such a reference is a candidate slot. When the image makes it
+   a preemptible slot of a function, its binding changes between the
+   loader's first relocation of `libc.so` and its last if an earlier image
+   has an eligible definition. The stock build has no candidate of that
+   kind. It has data candidates of the listed `__environ` (the loader's
+   own store in `__dls3`, and `getenv`'s read), whose binding can change
+   only when an image other than `libc.so` defines `__environ`. The script
+   emits such names (`data_symbols`). By the coordinator's ruling of
+   2026-12-22, the future joint link's admission consumes them: it will
+   refuse a program in which an image other than `libc.so` defines one,
+   so a program that defines its own `__environ` is refused, a
    completeness limit. The second part, with the reference runs, records
    the link options, the loader's incoming boundary, the runs' data and
    the stage-wise writes.

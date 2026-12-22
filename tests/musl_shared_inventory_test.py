@@ -1,31 +1,57 @@
 """Unit tests of scripts/musl_shared_inventory.py (docs/design/MUSL-SHARED.md,
-MUSL-SH-2; run by tests/run.sh, area scripts), on a stand-in musl tree that
-the host gcc compiles as musl does (`-fPIC -ffunction-sections
--fdata-sections`) and links as musl links `libc.so` (`-shared -nostdlib
---dynamic-list`, with a link map and `libgcc.a`), so the tests need no musl
-build.
+MUSL-SH-2; run by tests/run.sh, area scripts), on a stand-in musl tree, so
+the tests need no musl build. The host gcc compiles it with the flags of
+musl's that matter here (`-fPIC -ffunction-sections -fdata-sections`) and
+links it as a simplified version of musl's `libc.so` link: `-shared
+-nostdlib --dynamic-list`, with a link map and `libgcc.a`, and without
+musl's other flags. The tree uses reserved spellings (`__environ`,
+`__libc_malloc`) on purpose, as musl's sources do. All gcc, ld and readelf
+runs of the fixtures are in the C locale.
 
-Checked on the stock shape, which passes: the loader's store to the listed
-object `__environ` and a reached helper's read of it are data slots, and
-`__environ` is a defined `STT_OBJECT`; the closure follows a static
-function, a hidden callee and the loader's own functions; a listed function
-that only unreached code calls is not in it (the control); the link map
-selects the objects (a stale object under `obj/` is not counted) and the
-`libgcc.a` member, in both of GNU ld's record layouts; the image report has
-the entry, program header fields, dynamic entry values and only the
-dynamic tables' relocations (the image is also linked with
-`--emit-relocs`).
+Checked on the stock shape, which passes:
+- the loader's store to the listed object `__environ` and a reached
+  helper's read of it are data slots, and `__environ` is a defined
+  `STT_OBJECT` (type, binding and section);
+- the closure follows a static function, a hidden callee and the loader's
+  own functions;
+- a listed function that only unreached code calls is not in it (the
+  control);
+- the link map selects the objects (a stale object under `obj/` is not
+  counted) and the `libgcc.a` member, in both of GNU ld's record layouts,
+  without the archive table's heading, not counting `libgcc_eh.a`'s, and
+  through absolute paths with a space;
+- a map from another tree is refused;
+- the image report has the entry, program header fields with `p_paddr`,
+  dynamic entry values and dynamic symbols, and only the dynamic tables'
+  relocations (also for an image linked with `--emit-relocs`); an image
+  with no dynamic relocation and a hidden entry symbol is reported.
 
-Checked to fail, naming the function: a reached helper's call of the listed
-`malloc`, with the walk continuing into `malloc`'s body to its call of the
-listed `free`; the loader's own call of `malloc`; `malloc`'s address in a
-retained pointer table that reached code reads; `malloc`'s address in the
-initialiser of a listed object that the loader calls through; and a hidden
-assembly label without `.type` that jumps to `malloc`. A comment in the
-dynamic list names nothing, and a non-C locale changes no verdict. Usage
-and input errors exit 2: a tree without the loader, an option without its
-value, a missing image, a relocatable object given as the image, and no
-image without `--no-libc`.
+Checked to fail, naming the listed name and its site:
+- a reached helper's call of the listed `malloc`, with the walk continuing
+  into `malloc`'s body to its call of the listed `free`;
+- the loader's own call of `malloc`;
+- `malloc`'s address in a retained pointer table that reached code reads;
+- `malloc`'s address in the initialiser of a listed object that the loader
+  calls through;
+- a hidden assembly label without `.type` that jumps to `malloc`;
+- a label whose name starts with a dot;
+- a weak definition that is not the first by file name;
+- a listed name defined both as an object and as a function.
+
+A listed common symbol is data. Block and `#` comments in the dynamic list
+name nothing, and a `/*` inside a `#` comment opens nothing. `readelf` runs
+in the C locale whatever the caller's: a wrapper refuses to run otherwise.
+
+Usage and input errors exit 2:
+- a malformed or undecodable dynamic list;
+- a tree without the loader;
+- an option without its value, with another option as its value, or
+  repeated;
+- `--libc` with `--no-libc`;
+- a missing image, or a relocatable object given as the image;
+- no image without `--no-libc`.
+
+`--libc` names an image outside the tree.
 
 Prints one PASS/FAIL line per test, then "musl-shared-inventory-test: N
 results"; exits 1 if any fails. Scratch goes to $TMPDIR, else /var/tmp.
@@ -80,14 +106,17 @@ STOCK = {
 }
 
 
+CENV = dict(os.environ, LC_ALL="C", LANG="C", LANGUAGE="")
+
+
 def sh(args, what):
-    r = subprocess.run(args, capture_output=True, text=True)
+    r = subprocess.run(args, capture_output=True, text=True, env=CENV)
     if r.returncode != 0:
         raise SystemExit(f"musl-shared-inventory-test: {what} failed: {r.stderr}")
     return r.stdout
 
 
-def tree(name, files, dlist=DLIST, link=True, emit_relocs=False):
+def tree(name, files, dlist=DLIST, link=True, emit_relocs=False, flags=None, absolute=False, entry="_dlstart_c"):
     """A stand-in build tree: obj/*.lo compiled from FILES (C, or assembly for
     a `.s` name), dynamic.list, and unless not LINK lib/libc.so linked from
     them with its map libc.map."""
@@ -100,15 +129,16 @@ def tree(name, files, dlist=DLIST, link=True, emit_relocs=False):
             f.write(src + "\n")
         lo = os.path.join(root, "obj", os.path.splitext(rel)[0] + ".lo")
         os.makedirs(os.path.dirname(lo), exist_ok=True)
-        sh(["gcc", "-O1", "-fPIC", "-ffunction-sections", "-fdata-sections", "-c", c, "-o", lo], f"gcc on {rel}")
-        los.append(os.path.relpath(lo, root))
+        sh(["gcc", "-O1", "-fPIC", "-ffunction-sections", "-fdata-sections", *(flags or {}).get(rel, []),
+            "-c", c, "-o", lo], f"gcc on {rel}")
+        los.append(lo if absolute else os.path.relpath(lo, root))
     with open(os.path.join(root, "dynamic.list"), "w") as f:
         f.write(dlist)
     if link:
         os.makedirs(os.path.join(root, "lib"), exist_ok=True)
-        r = subprocess.run(["gcc", "-nostdlib", "-shared", "-Wl,-e,_dlstart_c", "-Wl,--dynamic-list=dynamic.list",
+        r = subprocess.run(["gcc", "-nostdlib", "-shared", f"-Wl,-e,{entry}", "-Wl,--dynamic-list=dynamic.list",
                             "-Wl,-Map,libc.map", *(["-Wl,--emit-relocs"] if emit_relocs else []),
-                            "-o", "lib/libc.so", *los, "-lgcc"], cwd=root, capture_output=True, text=True)
+                            "-o", "lib/libc.so", *los, "-lgcc"], cwd=root, capture_output=True, text=True, env=CENV)
         if r.returncode != 0:
             raise SystemExit(f"musl-shared-inventory-test: the stand-in link failed: {r.stderr}")
     return root
@@ -124,6 +154,10 @@ def run(root, extra=(), env=None, dlist=None):
         except ValueError:
             pass
     return r.returncode, rep, r.stderr
+
+
+def R(rep):
+    return rep or {}
 
 
 def fslots(rep):
@@ -145,7 +179,8 @@ try:
     check("the loader's store to and a reached function's read of a listed object are data slots",
           dnames == [("__environ", "ldso/dynlink.lo"), ("__environ", "src/env/helper.lo")], dnames)
     check("the listed object is a defined STT_OBJECT of the stand-in",
-          symline(os.path.join(stock, "obj/src/env/__environ.lo"), "__environ")[3:5] == ["OBJECT", "GLOBAL"])
+          symline(os.path.join(stock, "obj/src/env/__environ.lo"), "__environ")[3:5] == ["OBJECT", "GLOBAL"]
+          and symline(os.path.join(stock, "obj/src/env/__environ.lo"), "__environ")[6] not in ("UND", "COM"))
     check("the data symbols the closure reads through a slot are listed once each",
           pre.get("data_symbols") == ["__environ"], pre.get("data_symbols"))
     fns = pre.get("functions", [])
@@ -169,7 +204,9 @@ try:
           img.get("entry") == ["_dlstart_c"]
           and any(p["type"] == "DYNAMIC" and p["vaddr"] > 0 and "RW" in p["flags"] for p in img.get("phdrs", []))
           and any(d["tag"] == "GNU_HASH" or d["tag"] == "HASH" for d in img.get("dynamic", []))
-          and all(d["value"] for d in img.get("dynamic", [])), img)
+          and all(d["value"] for d in img.get("dynamic", []))
+          and all("paddr" in p for p in img.get("phdrs", []))
+          and img.get("dynsym", {}).get("objects") == ["__environ"] and img.get("exported_objects_unlisted") == [], img)
     check("the image's symbolic dynamic relocations name the listed object and unreached code's malloc",
           img.get("symbolic_names") == ["__environ", "malloc"] and "R_X86_64_GLOB_DAT" in img.get("relocs", {}), img)
 
@@ -178,10 +215,11 @@ try:
     shutil.copy(os.path.join(stock, "obj", "src", "misc", "unreached.lo"), stale)
     rc, rep, err = run(stock, mapped)
     check("with a map, an object the link did not select is not counted",
-          rc == 0 and rep["objects"] == 7 and "src/malloc/stale.lo" not in rep["object_paths"], (rc, err))
+          rc == 0 and R(rep).get("objects") == 7 and "src/malloc/stale.lo" not in R(rep).get("object_paths", []),
+          (rc, err))
     rc, rep, err = run(stock)
     check("without a map, the census of obj/ counts it, and says so",
-          rc == 0 and rep["objects"] == 8 and rep["objects_from"] == "directory", (rc, err))
+          rc == 0 and R(rep).get("objects") == 8 and R(rep).get("objects_from") == "directory", (rc, err))
     os.remove(stale)
 
     # GNU ld's short record: the reason on the member's own line.
@@ -192,14 +230,40 @@ try:
         f.write(short)
     rc, rep, err = run(stock, ["--map", os.path.join(stock, "short.map")])
     check("a map record with the reason on the member's line is parsed",
-          short != text and rc == 0 and rep["libgcc_members"] == ["_muldc3.o"], (rc, err, short[:300]))
+          short != text and rc == 0 and R(rep).get("libgcc_members") == ["_muldc3.o"], (rc, err, short[:300]))
+    local = text.replace("Archive member included to satisfy reference by file (symbol)",
+                         "Membre d'archive inclus pour satisfaire la référence par fichier (symbole)")
+    local += "\n/usr/lib/gcc/x/libgcc_eh.a(unwind.o)\n                              obj/x.lo (_Unwind_Find_FDE)\n"
+    with open(os.path.join(stock, "local.map"), "w") as f:
+        f.write(local)
+    rc, rep, err = run(stock, ["--map", os.path.join(stock, "local.map")])
+    check("archive records are read without the table's heading, and libgcc_eh.a's are not libgcc.a's",
+          rc == 0 and R(rep).get("libgcc_members") == ["_muldc3.o"], (rc, err))
 
     emit = tree("emit-relocs", STOCK, emit_relocs=True)
     rc, rep, err = run(emit)
-    kinds = set((rep or {}).get("libc_so", {}).get("relocs", {}))
+    retained = "R_X86_64_PLT32" in sh(["readelf", "-rW", os.path.join(emit, "lib/libc.so")], "readelf")
     check("an image linked with --emit-relocs reports only its dynamic tables' relocations",
-          rc == 0 and kinds and kinds <= {"R_X86_64_GLOB_DAT", "R_X86_64_JUMP_SLOT", "R_X86_64_RELATIVE",
-                                          "R_X86_64_64"}, (rc, kinds))
+          retained and rc == 0 and R(rep).get("libc_so", {}).get("relocs") == img.get("relocs")
+          and R(rep).get("libc_so", {}).get("symbolic_names") == img.get("symbolic_names"), (rc, R(rep).get("libc_so")))
+
+    spaced = tree("with space", STOCK, absolute=True)
+    rc, rep, err = run(spaced, ["--map", os.path.join(spaced, "libc.map")])
+    check("a map's absolute input paths with a space are read",
+          rc == 0 and R(rep).get("objects") == 7 and R(rep).get("libgcc_members") == ["_muldc3.o"], (rc, err))
+    other = os.path.join(work, "other")
+    shutil.copytree(spaced, other)
+    rc, rep, err = run(other, ["--map", os.path.join(spaced, "libc.map")])
+    check("a map whose inputs are under another tree's obj/ is an input error",
+          rc == 2 and "is not under" in err, (rc, err))
+
+    tiny = {"ldso/dynlink.c": f"{HID} int __dls3(void) {{ return 0; }}",
+            "ldso/dlstart.c": f"{HID} int __dls3(void); {HID} int _dlstart_c(void) {{ return __dls3(); }}"}
+    t = tree("tiny", tiny, dlist="{\nmalloc;\n};\n")
+    rc, rep, err = run(t)
+    check("an image without dynamic relocations, entered at a hidden symbol, is reported",
+          rc == 0 and R(rep).get("libc_so", {}).get("relocs") == {}
+          and R(rep).get("libc_so", {}).get("entry") == ["_dlstart_c"], (rc, err, R(rep).get("libc_so")))
 
     mut = dict(STOCK)
     mut["src/env/helper.c"] = ("extern char **__environ; void *malloc(unsigned long); "
@@ -214,17 +278,40 @@ try:
           rc == 1 and fslots(rep) == [("free", "src/malloc/malloc.lo", ".text.malloc"),
                                       ("malloc", "src/env/helper.lo", ".text.helper")], (rc, fslots(rep)))
     check("the failure names the reference and its site",
-          "listed function malloc" in err and "src/env/helper.lo, .text.helper+0x" in err, err)
-    fr = dict(os.environ, LC_ALL="fr_FR.UTF-8", LANG="fr_FR.UTF-8")
+          "listed name malloc" in err and "listed name free" in err
+          and "src/env/helper.lo, .text.helper+0x" in err and "R_X86_64_PLT32" in err, err)
+    # A readelf that refuses to run unless the caller set the C locale.
+    wrap = os.path.join(work, "wrapbin")
+    os.makedirs(wrap)
+    real = shutil.which("readelf")
+    with open(os.path.join(wrap, "readelf"), "w") as f:
+        f.write(f'#!/bin/sh\n[ "$LC_ALL" = C ] || {{ echo "not the C locale" >&2; exit 3; }}\nexec {real} "$@"\n')
+    os.chmod(os.path.join(wrap, "readelf"), 0o755)
+    fr = dict(os.environ, LC_ALL="fr_FR.UTF-8", LANG="fr_FR.UTF-8", PATH=wrap + os.pathsep + os.environ["PATH"])
     rc2, rep2, err2 = run(helper, env=fr)
-    check("a non-C locale changes no verdict", rc2 == 1 and fslots(rep2) == fslots(rep), (rc2, err2))
+    check("readelf runs in the C locale whatever the caller's", rc2 == 1 and fslots(rep2) == fslots(rep), (rc2, err2))
     commented = os.path.join(helper, "commented.list")
     with open(commented, "w") as f:
         f.write("{\n__environ;\n/* malloc is\n   disabled */\nfree;\n};\n")
     rc, rep, err = run(helper, dlist=commented)
-    check("a comment in the dynamic list names nothing",
-          rc == 1 and "malloc" not in rep["listed"] and "disabled" not in rep["listed"]
-          and [s[0] for s in fslots(rep)] == ["free"], (rc, rep and rep["listed"]))
+    check("a block comment in the dynamic list names nothing",
+          rc == 1 and "malloc" not in R(rep).get("listed", []) and "disabled" not in R(rep).get("listed", [])
+          and [s[0] for s in fslots(rep)] == ["free"], (rc, R(rep).get("listed")))
+    with open(commented, "w") as f:
+        f.write("{\n__environ; # malloc;\nfree;\n};\n")
+    rc, rep, err = run(helper, dlist=commented)
+    check("a # comment names nothing", rc == 1 and R(rep).get("listed") == ["__environ", "free"], (rc, err))
+    with open(commented, "w") as f:
+        f.write("{\n__environ; # /*\nmalloc;\n# */\nfree;\n};\n")
+    rc, rep, err = run(helper, dlist=commented)
+    check("a /* inside a # comment opens no comment",
+          rc == 1 and R(rep).get("listed") == ["__environ", "free", "malloc"], (rc, err))
+    with open(commented, "w") as f:
+        f.write("{\n__environ;\nmalloc\nfree;\n};\n")
+    rc, rep, err = run(helper, dlist=commented)
+    check("a malformed dynamic list is an input error", rc == 2 and "name and ';'" in err, (rc, err))
+    rc, rep, err = run(helper, dlist="/bin/ls")
+    check("an undecodable dynamic list is an input error", rc == 2 and "not text" in err, (rc, err))
 
     mut2 = dict(STOCK)
     mut2["ldso/dynlink.c"] = ("extern char **__environ; int helper(void); void *malloc(unsigned long); "
@@ -251,7 +338,46 @@ try:
     sl = fslots(rep)
     check("malloc's address in a listed object's initialiser fails; the object is a data slot",
           rc == 1 and [s[:2] for s in sl] == [("malloc", "src/misc/hook.lo")]
-          and "hook" in rep["pre_handoff"]["data_symbols"], (rc, sl, rep and rep["pre_handoff"]["data_symbols"]))
+          and "hook" in R(rep).get("pre_handoff", {}).get("data_symbols", []), (rc, sl, R(rep).get("pre_handoff")))
+
+    mut6 = dict(STOCK)
+    mut6["src/misc/hook.c"] = "int hook;"
+    mut6["ldso/dynlink.c"] = ("extern char **__environ; int helper(void); extern int hook; "
+                              "int __dls3(void) { __environ = 0; return helper() + hook; }")
+    rc, rep, err = run(tree("common-hook", mut6, dlist="{\n__environ;\nhook;\nmalloc;\nfree;\n};\n",
+                            flags={"src/misc/hook.c": ["-fcommon"]}), ["--no-libc"])
+    check("a listed common symbol is data", rc == 0 and R(rep).get("pre_handoff", {}).get("data_symbols") ==
+          ["__environ", "hook"], (rc, err, R(rep).get("pre_handoff")))
+
+    mut7 = dict(STOCK)
+    mut7["src/misc/weird.s"] = ".data\n.weak weird\n.type weird, @object\nweird: .quad 0"
+    mut7["src/misc/weird2.c"] = "int weird(void) { return 1; }"
+    mut7["ldso/dynlink.c"] = ("extern char **__environ; int helper(void); int weird(void); "
+                              "int __dls3(void) { __environ = 0; return helper() + weird(); }")
+    rc, rep, err = run(tree("mixed-kinds", mut7, dlist="{\n__environ;\nweird;\nmalloc;\nfree;\n};\n",
+                            link=False), ["--no-libc"])
+    check("a listed name defined both as an object and as a function is a function candidate",
+          rc == 1 and [s[0] for s in fslots(rep)] == ["weird"], (rc, fslots(rep)))
+
+    mut8 = dict(STOCK)
+    mut8["src/misc/a.c"] = "__attribute__((weak)) int helper2(void) { return 0; }"
+    mut8["src/misc/z.c"] = ("void *malloc(unsigned long); "
+                            "__attribute__((weak)) int helper2(void) { return malloc(1) != 0; }")
+    mut8["ldso/dynlink.c"] = ("extern char **__environ; int helper(void); int helper2(void); "
+                              "int __dls3(void) { __environ = 0; return helper() + helper2(); }")
+    rc, rep, err = run(tree("weak-order", mut8, link=False), ["--no-libc"])
+    check("every weak definition of a reached name is walked",
+          rc == 1 and fslots(rep) == [("malloc", "src/misc/z.lo", ".text.helper2")], (rc, fslots(rep)))
+
+    mut9 = dict(STOCK)
+    mut9["src/misc/dot.s"] = (".section .text.dot,\"ax\"\n.globl .dothelp\n.hidden .dothelp\n"
+                              ".dothelp: jmp malloc@PLT")
+    mut9["ldso/dynlink.c"] = ("extern char **__environ; int helper(void); "
+                              '__attribute__((visibility("hidden"))) int dh(void) __asm__(".dothelp"); '
+                              "int __dls3(void) { __environ = 0; return helper() + dh(); }")
+    rc, rep, err = run(tree("dot-label", mut9, link=False), ["--no-libc"])
+    check("a label whose name starts with a dot is a label, not a section",
+          rc == 1 and fslots(rep) == [("malloc", "src/misc/dot.lo", ".text.dot")], (rc, fslots(rep)))
 
     mut5 = dict(STOCK)
     mut5["src/misc/ahelp.s"] = ".text\n.globl ahelp\n.hidden ahelp\nahelp: jmp malloc@PLT"
@@ -280,7 +406,15 @@ try:
     rc, rep, err = run(unlinked)
     check("no image without --no-libc is an input error", rc == 2 and "no image" in err, (rc, err))
     rc, rep, err = run(unlinked, ["--no-libc"])
-    check("--no-libc makes an inventory of the objects only", rc == 0 and "libc_so" not in rep, (rc, err))
+    check("--no-libc makes an inventory of the objects only", rc == 0 and rep is not None and "libc_so" not in rep,
+          (rc, err))
+    rc, rep, err = run(unlinked, ["--libc", os.path.join(stock, "lib/libc.so")])
+    check("--libc names the image when the tree has none",
+          rc == 0 and R(rep).get("libc_so", {}).get("entry") == ["_dlstart_c"], (rc, err))
+    rc, rep, err = run(stock, ["--libc", os.path.join(stock, "lib/libc.so"), "--no-libc"])
+    check("--libc with --no-libc is a usage error", rc == 2, (rc, err))
+    rc, rep, err = run(stock, ["--map", os.path.join(stock, "libc.map"), "--map", os.path.join(stock, "libc.map")])
+    check("a repeated option is a usage error", rc == 2, (rc, err))
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
