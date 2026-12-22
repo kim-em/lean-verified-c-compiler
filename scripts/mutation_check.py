@@ -2496,6 +2496,23 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("  | t@(.pointer (.mk (.function _) _ _)) => CType.slice? t\n", "")],
          test=(LOWER_TESTS, "slice_sliceV_fnptr")),
+    # #1370: a volatile pointer to a function is refused at vol := true
+    # (`Slice.volOkTy`; the lowering makes no volatile access of one), one
+    # mutation per arm.
+    dict(id="slice-sliceV-volfnptr",
+         what="Slice.QualType.sliceV?: a volatile pointer to a function is admitted at vol := true "
+              "(the lowering refuses its access, Lower.volOk)",
+         file=SLICE,
+         hunks=[("  -- completeness limit of `vol` (#1370).\n  | .mk t q _ => if sliceQualsAt (volOkTy t) q then",
+                 "  -- completeness limit of `vol` (#1370).\n  | .mk t q _ => if sliceQualsAt true q then")],
+         test=(LOWER_TESTS, "sliceV_volFnPtr_refused")),
+    dict(id="slice-elemV-volfnptr",
+         what="Slice.QualType.elemV?: a volatile pointer to a function is admitted in the element view at vol := true, "
+              "so a pointer to one has a type (the lowering refuses a volatile access of the pointee, Lower.volOk)",
+         file=SLICE,
+         hunks=[("  -- Not `volatile` on a pointer to a function, as in `QualType.sliceV?`.\n  | .mk t q _ => if sliceQualsAt (volOkTy t) q then",
+                 "  -- Not `volatile` on a pointer to a function, as in `QualType.sliceV?`.\n  | .mk t q _ => if sliceQualsAt true q then")],
+         test=(LOWER_TESTS, "sliceV_volFnPtr_refused")),
     dict(id="slice-notbool-vol",
          what="Slice: the refusals of _Bool do not see a volatile _Bool (notBoolTy at slice?)",
          file=SLICE,
