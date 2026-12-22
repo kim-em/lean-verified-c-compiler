@@ -296,7 +296,7 @@ def wA : Touch := ⟨true, 1, 0, 4, false, false, false, .plain⟩
 theorem resolveB {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (hl : blk.alive = true)
     (ho : blk.isObject = true) (n al off : Nat) (hs : off + n ≤ blk.size) (h₁ : al ∣ blk.align) (h₂ : al ∣ off) :
     m.Resolve (.blk b off .whole) n al b off :=
-  .blk hb hl .whole ho hs (aligned_of _ _ _ off al hb h₁ h₂)
+  .blk hb hl ho hs (aligned_of _ _ _ off al hb h₁ h₂)
 
 def XW : Ctx := ⟨LW, aW⟩
 
@@ -315,13 +315,13 @@ def mI : Mem := (mF.commit (.blk 1 0 .whole) true).update 1 aOne
 
 theorem gi_member : Red XW (.op (.member gV 1 0) intTy [gLoc]) m0 (.loc (.blk 0 0 .whole) []) m0 :=
   .member (mb := { name := some "i", type := intTy, offset := 0, align := 4 }) (sz := 4) rfl rfl
-    (.blk (blk := gBlk) (off := 0) .whole rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
-    (.blk (blk := gBlk) (k := 0) .whole (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
+    (.blk (blk := gBlk) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
+    (.blk (blk := gBlk) (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
 
 theorem gb_member : Red XW (.op (.member gV 1 1) gbTy [gLoc]) m0 (.loc (.blk 0 0 .whole) []) m0 :=
   .member (mb := { name := some "b", type := gbTy, offset := 0, align := 1 }) (sz := 4) rfl rfl
-    (.blk (blk := gBlk) (off := 0) .whole rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
-    (.blk (blk := gBlk) (k := 0) .whole (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
+    (.blk (blk := gBlk) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
+    (.blk (blk := gBlk) (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
 
 theorem gb_decay : Red XW (.op decayGbN (ptrTo charTy) [gLoc]) m0 (.val (.ptr (.blk 0 0 .whole)) []) m0 :=
   .arrayDecay rfl (resolveB (blk := gBlk) rfl rfl rfl 0 1 0 (by decide) (by decide) (by decide))
@@ -339,7 +339,7 @@ theorem gi_defer : Red XW (.op incGiN intTy [gLoc]) m0 (.pend stG (.val (.int 0)
 
 theorem gb_add : Red XW (.op addGbN (ptrTo charTy) [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 0) [rI, wI]]) mD
     (.val (.ptr (.blk 0 0 .whole)) [rI, wI]) mD :=
-  .ptrAdd (noConflict_nil_left _) (.blk (blk := gBack) rfl .whole rfl rfl (by decide) (by decide) (by decide))
+  .ptrAdd (noConflict_nil_left _) (.blk (blk := gBack) rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- **`g.b[0]` reads 0, with the store still pending** (`Red.load`, in
 `mD`, which holds `g.i`'s old bytes). -/
@@ -369,7 +369,7 @@ theorem a_add (m : Mem) (hb : ABlk m) (n : ExprNode) (a i : Ast.Expr) (h : n = .
     (fp : Footprint) : Red XW (.op n (ptrTo intTy) [.val (.ptr (.blk 1 0 .whole)) [], .val (.int 0) fp]) m
       (.val (.ptr (.blk 1 0 .whole)) fp) m := by
   obtain ⟨blk, hb, hl, ho, hs, -⟩ := hb
-  subst h; exact .ptrAdd (noConflict_nil_left _) (.blk hb hl .whole ho (by simp [hs]) (by simp) (by simp [hs]))
+  subst h; exact .ptrAdd (noConflict_nil_left _) (.blk hb hl ho (by simp [hs]) (by simp) (by simp [hs]))
 
 theorem aBlk_mF : ABlk mF := ⟨aBlk, rfl, rfl, rfl, rfl, rfl⟩
 theorem aBlk_mI : ABlk mI := ⟨aOne, rfl, rfl, rfl, rfl, rfl⟩
