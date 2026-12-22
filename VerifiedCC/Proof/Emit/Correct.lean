@@ -409,8 +409,11 @@ def FrameIn (E : ECtx) (a : Mx.Act) : Prop :=
 /-- The activation is of a function of its unit, with emission's frame,
 at a 16-byte aligned base, in the stack; the overflow area of the
 variadic call it may be suspended at (`Mx.Act.vaOut`) lies in its
-outgoing area (a caller without `Mx.Func.callsVa` goes wrong at such a
-call, `Mx.Step.callVaBad`). -/
+outgoing area. For a direct call (`.call`) the emission proof gets this
+from `Mx.Step.callVaBad`, the added `.wrong` outcome it may choose for
+a caller without `Mx.Func.callsVa` (which `callInt` would not
+exclude); an indirect call (`.callInd`) gives the caller an outgoing
+area whatever its mark (`Frame.callsOut`). -/
 def FrameOK (E : ECtx) (a : Mx.Act) : Prop :=
   (∃ un, E.P[a.unit]? = some un ∧ a.fn ∈ un.funcs) ∧
     a.frame = frameOf a.fn (E.al a.fn) ∧ (a.base % 16 = 0 ∧ a.vaOut ≤ outAreaOf a.fn) ∧ FrameIn E a

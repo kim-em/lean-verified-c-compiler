@@ -710,7 +710,7 @@ pending external call or a call in whose first impermissible operation
 touches reserved, read-only or unmapped bytes, or a call in whose values
 of the parameters' shapes are not their values (an `unread` one), or operations during a pending external call
 (`envStep`) whose first impermissible operation does; or a call in at an
-address where the units define no function or a variadic one, after permitted operations (as `Cfg.EnvWrong`); or an `exit` or `abort` whose operations are impermissible. A response without the shapes of the pending call's result or the callee's parameters is none (`resultFits`, `CallInShape`). -/
+address where the units define no function or a variadic one, after permitted operations (as `Cfg.EnvWrong`); or an `exit` or `abort` whose operations are impermissible. A response without the shapes of the pending call's result is none (`resultFits`), and so is a call in without the shapes of the parameters of a function it can enter (`CallInShape`); at no function or a variadic one any shape is a call in, and a violation (a 64-bit argument for `vinc(int, ...)`'s `int`, `SemTests.callIn_va_wide_envBad`). -/
 def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet v ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ resultFits r v = true ∧
       EnvRespBad P FL O stk sp m h ops

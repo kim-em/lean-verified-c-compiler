@@ -661,6 +661,28 @@ def FLVaF : FlatLayout :=
 
 def LVaF := lts [UVa] FLVaF (.windows FLVaF)
 
+/-- `n` `int` arguments in registers `0..n-1`, each holding its index. -/
+def intArgsN (n : Nat) : List Arg := (List.range n).map fun i => ⟨.b32, true, r i, false⟩
+
+/-- A caller of `vinc` at frame base `0x400` with a 24-byte frame: its
+aligned stack pointer `0x3E0` leaves `vinc`'s 24-byte frame far above
+the guard `0x100`. -/
+def vaCaller : Act :=
+  { unit := 0, fn := deepF, base := 0x400, frame := fr, outSP := 0x400, regs := fun i => BitVec.ofNat 64 i.1, heap := [] }
+
+/-- **A variadic call whose overflow area exceeds the argument window
+faults, with ample stack** (`callFault`'s second disjunct, as the flat
+`FCallStep.fault`): `vinc(0, 1, ..., 22)`, 22 trailing INTEGER
+arguments, five in the register save area and 17 in an overflow area
+of 136 bytes, over `Flat.argWindow`'s 128; at 21 trailing ones the area
+is exactly 128 bytes and neither disjunct holds. -/
+theorem callInt_window_fault :
+    LVaF.step (.run vaCaller [.call { name := "vinc" } (intArgsN 23) none] (.ret none) [] mem0) none .fault ∧
+      FLVaF.stackLo + fr.size ≤ Flat.frameBase vaCaller.sp ∧
+      ¬ (Flat.frameBase vaCaller.sp < FLVaF.stackLo + fr.size ∨
+        Flat.argWindow < Cfg.avaSize vincF.va ((abiArgs vaCaller.regs (intArgsN 22)).drop vincF.params.length)) :=
+  ⟨Step.callFault (u := 0) (fn := vincF) (fr := fr) rfl rfl (by decide) (Or.inr (by decide)), by decide, by decide⟩
+
 /-- **A call in to a variadic function neither enters it nor faults**
 (`callIn` and `callInFault` ask `fn.va = none`): with `vinc` given a
 frame, a shape-correct call in with permitted operations has the

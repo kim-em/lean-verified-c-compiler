@@ -243,8 +243,11 @@ theorem fidx_at {E : ECtx} {a : Mx.Act} {un : Mx.Unit} (hu : E.P[a.unit]? = some
   have : fidx E a = un.funcs.idxOf a.fn := by simp [fidx, hu]
   rw [this, List.getElem?_eq_getElem hlt, List.getElem_idxOf hlt]
 
-/-- The bytes of the frame below its spill area's top are reserved: they
-are no slot's (the slots lie above, `spill_disjoint_slot`). -/
+/-- The bytes of the frame below its spill area's top are reserved
+while the activation is suspended at no variadic call (`a.vaOut = 0`;
+at one, the overflow area at its stack pointer is not, `Mx.Act.inOut`):
+they are no slot's (the slots lie above, `spill_disjoint_slot`) and not
+in the register save area (`FrameOK.inVa_false`). -/
 theorem reserved_low {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (h0 : a.vaOut = 0) {x : Nat} (h1 : a.sp ≤ x)
     (h2 : x + (fctx E a).fr.spillBase < a.base) : a.reserved x = true := by
   have hva : a.inVa x = false := hok.inVa_false (by

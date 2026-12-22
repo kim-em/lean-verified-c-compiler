@@ -71,6 +71,27 @@ theorem unitChecks_vaFixed :
       unitChecks (vaU none) [] = true := by
   decide
 
+/-- `void vf7(int, int, int, int, int, int, int, ...) { }` at Mx: the
+seventh named `int` is a stack argument, so its fixed offsets are
+`gp_offset` 48, `fp_offset` 48 and overflow offset 8 (`fvaFix`). -/
+def vf7M (va : Option (Nat × Nat × Nat)) : Mx.Func :=
+  { name := { name := "vf7" }, sig := { params := List.replicate 7 .cint, ret := none }, slots := [],
+    params := (List.range 7).map (fun i => (.b32, ⟨i⟩)),
+    entry := 0, blocks := [(0, { params := [], body := [], term := .ret none })], va := va }
+
+/-- A unit of `vf7M va` alone. -/
+def va7U (va : Option (Nat × Nat × Nat)) : Mx.Unit :=
+  { target := "x86_64-linux", globals := [], decls := [], funcs := [vf7M va] }
+
+/-- **Each cursor of the recorded offsets is checked** (`vaFixedOk`):
+for `vf7`, `(48, 48, 8)` passes, and a wrong `gp_offset` (40) or a wrong
+overflow offset (0, as if the seventh named `int` were not on the
+stack) is refused, each with the other cursors right. -/
+theorem unitChecks_vaFixed_cursors :
+    unitChecks (va7U (some (48, 48, 8))) [] = true ∧ unitChecks (va7U (some (40, 48, 8))) [] = false ∧
+      unitChecks (va7U (some (48, 48, 0))) [] = false := by
+  decide
+
 /-- **The seventh named INTEGER parameter arrives on the stack**, in the
 caller's first outgoing eightbyte (`stackParams`, whose `j`-th is at entry
 `rsp + 8 + 8 j`): for seven `int`s and a `double`, the seventh `int` alone,

@@ -555,11 +555,14 @@ theorem addrOf_placed {I : Image} :
 /-- What the prologue's straight-line part leaves, from `s` (`rsp` just
 below the return address): `rsp` at `a.sp`, the registers but `rax`,
 `rcx`, `r11` and the parameters' register homes kept, the bytes outside
-the save slots and the parameters' spill slots kept, each save slot
+the save slots, the parameters' spill slots and a variadic function's
+register save area kept, each save slot
 holding its register, each register parameter's home its zero-extended
 argument register (`paramSrcs`, `srcVal`), and each stack parameter's
 home its value (`stackParams`), and a variadic function's register save
-area the argument registers' bytes (`VaImage`, `vaSpill`). -/
+area the argument registers' bytes (`VaImage`, `vaSpill`: each INTEGER
+argument register's eight bytes, and the low eight bytes of each
+16-byte vector slot). -/
 def ProPost (E : ECtx) (a : Mx.Act) (s d : MachineData) : Prop :=
   d.df = s.df ∧ (d.regs.get64 .rsp).toNat = a.sp ∧
     (∀ r, r ≠ .rax → r ≠ .rcx → r ≠ .r11 → r ≠ .rsp →
@@ -602,10 +605,13 @@ theorem allocatable_ne_arg {S r : Reg64} (hS : S ∈ allocatable) (hr : r ∈ Ba
 theorem param_vreg {f : Mx.Func} {p : Bits × Mx.VReg} (hp : p ∈ f.params) : p.2 ∈ f.vregs := by
   simp only [Mx.Func.vregs, List.mem_append, List.mem_map]; exact .inl ⟨p, hp, rfl⟩
 
-/-- **The prologue runs to the entry block** (`EntryAt` to `BodyAt`):
+/-- **The prologue runs to the entry block** (`EntryCore` to `BodyAt`):
 memory changes only on the save slots and the parameters' spill slots,
-which are reserved; the caller's callee-saved registers move to the save
-slots, where `callerView` reads them. -/
+which are reserved, and on a variadic function's register save area,
+which the memory mask `R` leaves out (`hRa`: no byte outside `R` is in
+it, `VaByte`); the caller's callee-saved registers move to the save
+slots, where `callerView` reads them, and the register save area holds
+the spilled argument registers (`VaImage`). -/
 theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame}
     {m : Mx.FMem} {R : Nat → Bool} {l : IR.Label} {k : Nat} {b : Mx.Block}

@@ -827,11 +827,14 @@ call, or a call in outside an internal call, whose first impermissible
 operation touches reserved bytes or allocates over the units' memory, or
 whose values do not have the types' widths, or operations during a
 pending external call (`envStep`) whose first impermissible operation
-does; or a call in at an address where the units define no function, after permitted operations (operations that are
+does; or a call in at an address where the units define no function or a variadic one (which `Cfg.CallInTarget`
+refuses), after permitted operations (operations that are
 neither permitted nor impermissible, such as a read that disagrees with
 memory, make the response impossible, as in the block semantics); or an `exit` or `abort` whose operations are
 impermissible. A response without the shapes of the pending call's
-result or the callee's parameters is none (`RetFits`, `FCallInShape`). -/
+result is none (`RetFits`), and so is a call in without the shapes of
+the parameters of a function it can enter (`FCallInShape`); at no
+function or a variadic one, a call in of any shape is a violation. -/
 def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet r ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧ RetFits ret r ∧
       (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ ofAbiRet ret r = none))

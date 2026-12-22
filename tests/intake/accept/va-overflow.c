@@ -26,6 +26,15 @@ static int only_va(int x) {
   return vone(x) * 2;
 }
 
+/* Seven named INTEGER parameters: the seventh is the first stack
+   argument, at the bottom of the caller's outgoing area (psABI 3.2.3),
+   and the first trailing INTEGER argument is the next eightbyte. The
+   callee returns the seventh named one, so a prologue that loaded it
+   from the trailing argument's eightbyte would print 999 here. */
+static long vseven(long a, long b, long c, long d, long e, long f, long g, ...) {
+  return g;
+}
+
 static void put_long(long v) {
   char buf[24];
   int n = 0;
@@ -54,5 +63,6 @@ int main(void) {
   put_long(r);
   put_long(keep);
   put_long(only_va(20));
+  put_long(vseven(1, 2, 3, 4, 5, 6, 7, 999L, 998L));
   return 0;
 }

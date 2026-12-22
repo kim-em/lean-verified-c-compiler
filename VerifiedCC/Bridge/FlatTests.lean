@@ -2384,6 +2384,33 @@ theorem retInternal_clears_vaOut :
   ⟨by decide, ⟨_, _, .retInternal (r := some ⟨.cint, 3⟩) rfl rfl (frameMem_refl _ _ _) rfl, rfl, by decide⟩,
     ⟨_, _, .retInternalMissing (t := .cint) (x := 3) rfl (frameMem_refl _ _ _) rfl, rfl, by decide⟩⟩
 
+/-- `h` with the aligned stored pointer `0x1FF40`, suspended at a call
+into a variadic function whose 8-byte overflow area is at
+`frameBase 0x1FF40 = 0x1FF40`, inside `h`'s frame `[0x1FF40, 0x20000)`;
+the callee `fActA` has its frame below it. -/
+def hActA : FAct := { hAct with sp := 0x1FF40 }
+
+def fActA : FAct := ⟨0, fFun, frame32, 0x1FF40, 0x1FF40, FTemps.zero, [], 0x1FF20, [], 0⟩
+
+def stkAVa : List FFrame := [.internal { hActA with vaOut := 8 } (some ⟨.cint, ti 0⟩) [] hTerm]
+
+/-- **A return restores the reservation of the caller's overflow area**
+(varargs-defs 1a-ii): while the variadic callee runs, the byte
+`0x1FF40`, in the caller's frame, is the caller's overflow area and not
+reserved (`runReserved`: not the callee's, and the caller's only
+through `FAct.inOut`); after either internal
+return, with a value or with none (`retInternalMissing`), the resumed
+caller has `vaOut = 0` and the same byte is a reserved byte of its
+frame again. -/
+theorem retInternal_restores_reserved :
+    runReserved fActA stkAVa 0x1FF40 = false ∧
+    (∃ a m, (flatLTS [unit1] FL1).step (.run fActA [] ret3 stkAVa m1) none (.run a [] hTerm [] m) ∧
+      a.vaOut = 0 ∧ a.reserved 0x1FF40 = true) ∧
+    ∃ a m, (flatLTS [unit1] FL1).step (.run fActA [] (.ret none) stkAVa m1) none (.run a [] hTerm [] m) ∧
+      a.vaOut = 0 ∧ a.reserved 0x1FF40 = true :=
+  ⟨by decide, ⟨_, _, .retInternal (r := some ⟨.cint, 3⟩) rfl rfl (frameMem_refl _ _ _) rfl, rfl, by decide⟩,
+    ⟨_, _, .retInternalMissing (t := .cint) (x := 3) rfl (frameMem_refl _ _ _) rfl, rfl, by decide⟩⟩
+
 /-- `h` with the unaligned stored pointer `0x10028` calls `f`: `f`'s frame
 base is `frameBase 0x10028 = 0x10020`, the lowest that holds its frame,
 with saved bound `0x10028` and stack pointer `0x10000` ... -/
@@ -2817,5 +2844,76 @@ theorem va_ovf_env_read_run :
   all_goals first
     | exact .cons hfit (.cons hfit (.cons hfit (.cons hfit (.cons hfit (.cons hfit .nil)))))
     | trivial | rfl | decide | simp
+
+
+/-! ### The overflow area against the caller's argument window, at the step -/
+
+/-- The call `vf(1, ..., n)` through `void (int, ...)`: one named `int`
+and `n - 1` trailing ones. -/
+def vfCallSigN (n : Nat) : Sig :=
+  { params := List.replicate n .cint, ret := none, va := true, vaTys := List.replicate (n - 1) (.int .int) }
+
+def vfCallN (n : Nat) : Inst :=
+  .op (.call none (.direct ⟨"vf", false⟩) (vfCallSigN n)
+    ((List.range n).map fun (i : Nat) => ⟨.cint, Expr.const (w := .b32) (s := true) (BitVec.ofNat 32 (i + 1))⟩))
+
+theorem vaTysFit_ints (n : Nat) : VaTysFit (List.replicate n (.int .int)) (List.replicate n .cint) := by
+  have hfit : VaTyFits (.int .int) .cint := by
+    intro k ch hk hc
+    rw [show C.vaClass LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 1) from rfl] at hk
+    rw [show C.chunkOf LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 4 true) from rfl] at hc
+    cases hk; cases hc; exact ⟨rfl, rfl⟩
+  induction n with
+  | zero => exact .nil
+  | succ n ih => exact .cons hfit ih
+
+theorem sigFits_vfN (n : Nat) (hn : 0 < n) : SigFits vfFun.va vfFun.sig (vfCallSigN n) := by
+  obtain ⟨k, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
+  simp only [SigFits, vfFun, vfCallSigN]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals first
+    | exact ⟨List.replicate k .cint, by simp [List.replicate_succ]⟩
+    | simpa [List.replicate_succ] using vaTysFit_ints k
+    | trivial | rfl | decide | simp
+
+/-- **A variadic call whose overflow area exceeds the argument window
+faults, with ample stack** (`FCallStep.fault`'s second disjunct): `cv`
+calls `vf(1, ..., 23)`, 22 trailing `int`s, five in the register save
+area and 17 in an overflow area of 136 bytes, over `argWindow`'s 128,
+while `vf`'s frame fits far above the guard (`frameBase 0x1FF60` against
+`stackLo + 0x140`), so the fault is the window's. -/
+theorem va_call_window_fault :
+    FStep [unitVa] FLVa (.run cvAct [vfCallN 23] (.ret none) [] m1) none .fault ∧
+      FLVa.stackLo + vfFl.size ≤ frameBase cvAct.sp ∧
+      argWindow < fvaSize vfFun.va (((List.range 23).map fun i => vaI (i + 1)).drop 1) :=
+  ⟨.call (.fault (a := cvAct) (s := ⟨none, "vf"⟩) (u := 0) (fn := vfFun) (fl := vfFl)
+      (vs := (List.range 23).map fun i => vaI (i + 1)) rfl rfl (sigFits_vfN 23 (by decide)) rfl rfl
+      (Or.inr (by decide))),
+    by decide, by decide⟩
+
+/-- **At 128 bytes the same call does not fault** (the control): with 21
+trailing `int`s the overflow area is exactly `argWindow`, and with the
+same ample stack neither of `FCallStep.fault`'s disjuncts holds, so the
+only call step is the entry (`FCallStep.internal`, whose window premise
+`fvaSize ≤ argWindow` holds). -/
+theorem va_call_window_fits :
+    ¬ FCallStep [unitVa] FLVa cvAct none (.direct ⟨"vf", false⟩) (vfCallSigN 22)
+      ((List.range 22).map fun (i : Nat) => ⟨.cint, Expr.const (w := .b32) (s := true) (BitVec.ofNat 32 (i + 1))⟩)
+      [] (.ret none) [] m1 none .fault ∧
+      fvaSize vfFun.va (((List.range 22).map fun i => vaI (i + 1)).drop 1) = argWindow := by
+  refine ⟨fun h => ?_, by decide⟩
+  cases h with
+  | fault hr hf _ he hfr hor =>
+    rw [show resolveCallee [unitVa] FLVa cvAct (.direct ⟨"vf", false⟩) = some ⟨none, "vf"⟩ from rfl] at hr
+    cases hr
+    rw [show findDef [unitVa] ⟨none, "vf"⟩ = some (0, vfFun) from rfl] at hf
+    cases hf
+    rw [show cvAct.evalList FLVa ((List.range 22).map fun (i : Nat) =>
+        (⟨.cint, Expr.const (w := .b32) (s := true) (BitVec.ofNat 32 (i + 1))⟩ : AExpr)) =
+        some ((List.range 22).map fun i => vaI (i + 1)) from by decide] at he
+    cases he
+    rw [show FLVa.frame (symOfRef 0 vfFun.name) = some vfFl from rfl] at hfr
+    cases hfr
+    revert hor; decide
 
 end VerifiedCC.Bridge.FlatTests

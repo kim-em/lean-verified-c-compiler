@@ -335,8 +335,10 @@ theorem defIncomingFlAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl 
   have := checkFunction_paramsAt hb (check_functionAt hc hd (by simp [hb])) q hq
   exact ⟨this.2.1, this.2.2⟩
 
-/-- A definition of a unit that lowers, at either flag, is in the ABI
-relation's domain (`slice.abi`). -/
+/-- A definition of a unit that lowers, at either flag, and that is not
+variadic (`hv`), is in the ABI relation's domain (`slice.abi`). A
+variadic one is checked at its named-parameter type
+(`Slice.namedType`), since `DefCovered` excludes every variadic type. -/
 theorem defCovered {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) (hv : d.type.variadic = false) :

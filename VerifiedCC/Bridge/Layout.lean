@@ -43,12 +43,18 @@ nor the environment may access them (`Cfg.FAct.reserved`,
 `Cfg.stackReserved`, `IR/Cfg/Flat.lean`; the spike's `StackReserved`),
 except in a pending call's argument window, which `Cfg.envReserved`
 opens to the environment and `Cfg.accReserved` to program accesses of
-the environment's buffers announced there.
+the environment's buffers announced there, and except a variadic
+activation's register save area R (`Cfg.FAct.inVa`, at `vaOff`) and,
+while a caller is suspended at a variadic call, the overflow area O at
+the bottom of its outgoing area (`Cfg.FAct.inOut`, `vaOut` bytes),
+which are the variadic entry's blocks (varargs-defs 1a-ii).
 The outgoing argument area differs from the other reserved homes on
 the target. It
 is the frame's bottom (`Backend.X64.outArea` bytes), which the back end
-gives to a function that may call out or makes a direct call of more
-than six arguments (`Backend.X64.callsOut`), and it holds only the stack
+gives to a function that may call out, makes a direct call of more
+than six arguments, or makes a direct call through a variadic prototype
+(`Backend.X64.callsOut`, `callsVa`: a caller whose only call is
+`vone(x)` to a variadic `vone` has it), and it holds only the stack
 arguments of the call being made (a call's INTEGER arguments past the
 sixth, of a call of the units' own functions too). While a call out is
 pending the target lets the environment change, unlisted, the call's

@@ -71,9 +71,11 @@ theorem envBound_pend {E : ECtx} {c : Mx.Act} {sv : Saved} {ra : BitVec 64} {des
   rw [envBound_ext, hsp, ← hco']
   exact Nat.min_eq_left (by omega)
 
-/-- **The outgoing area is reserved**: no slot lies in
-`[sp, sp + outAreaOf)`, so its bytes are the activation's own
-(`Mx.Act.reserved`). -/
+/-- **The outgoing area is reserved** while the activation is suspended
+at no variadic call (`a.vaOut = 0`; at one, the area's first `vaOut`
+bytes are the callee's overflow area, `Mx.Act.inOut`, and not
+reserved): no slot lies in `[sp, sp + outAreaOf)`, so its bytes are the
+activation's own (`Mx.Act.reserved`). -/
 theorem reserved_of_window {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (h0 : a.vaOut = 0) {x : Nat}
     (h1 : a.sp ≤ x) (h2 : x < a.sp + outAreaOf a.fn) : a.reserved x = true := by
   have hle := hok.out_le

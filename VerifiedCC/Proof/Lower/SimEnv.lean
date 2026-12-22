@@ -200,7 +200,10 @@ slice: the ABI types of its parameters (as the
 caller passes them) lower to the lowered parameters' types
 (`AbiTyRAt fl`: at `true`, a floating type to its floating IR type), its
 parameters are bound as the lowering binds them (`ParamOK`), have
-positive sizes, and it is in the ABI relation's domain (`DefCovered`). -/
+positive sizes, and, if it is not variadic, it is in the ABI relation's
+domain (`DefCovered`; `InSlice` checks a variadic one at its
+named-parameter type, `Slice.namedType`, and the environment calls in
+to no variadic definition, `callInTarget_variadic`). -/
 structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
   abi : Pw (AbiTyRAt fl Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
   entry : EntryOK Target.x86_64_linux P d body fn
@@ -339,8 +342,8 @@ theorem callInTarget_variadic {L : C.Linked} {m : C.Mem} {fa u : Nat} {d : Funct
     (h : C.CallInTarget L m fa u d body) : d.type.variadic = false := by
   obtain ⟨-, -, -, -, -, -, -, -, -, h⟩ := h; exact h
 
-/-- A definition the lowering accepts is covered, with the linked
-program's tables. -/
+/-- A definition the lowering accepts that is not variadic is covered,
+with the linked program's tables. -/
 theorem DefOKAt.covered_src {fl : Bool} {ps : List Program} [Profiles ps] {u : Nat} {P : Program} {d : FunctionDecl} {body : FunctionBody}
     {fn : Lc.Func} (hP : ps[u]? = some P) (h : DefOKAt fl P d body fn) (hv : d.type.variadic = false) :
     C.DefCovered (srcL ps).target ((srcL ps).comps u) ((srcL ps).enums u) d.type body = true := by

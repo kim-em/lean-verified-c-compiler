@@ -195,8 +195,9 @@ def VaOK : FState → Cfg.State → Prop
   | .wait fstk _ _ _, .wait stk m => VaOutStk m stk fstk
   | _, _ => True
 
-/-- Every live block is outside the stack, or one of the live slot
-instances `L`, or an allocation of the environment (a stack buffer it
+/-- Every live block is outside the stack, or one of the live blocks
+`L` (the live slot instances, and the register save areas and overflow
+areas of variadic activations, varargs-defs 1a-ii), or an allocation of the environment (a stack buffer it
 announced) at or above the stack's bottom, of positive size, outside the stack every call
 in progress `C` holds (`C.ActiveCall.Holds`). -/
 def StackOwn (FL : FlatLayout) (ta : TA) (m : Mem) (L : List BlockId) (C : List ActiveCall) : Prop :=

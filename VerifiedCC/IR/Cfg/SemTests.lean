@@ -511,6 +511,62 @@ theorem call_va_not_variadic (log : List Event) (a : Act) (dst : Option ATemp) (
     obtain ⟨-, -, -, -, -, hv⟩ := hs
     cases hv
 
+/-- **A direct call of `g` whose signature `gVaI` does not fit is
+undefined** (`Step.callUB`): with `g` the unit's function `gVaI`, every
+`CallStep` of the call is ruled out, the internal one by `SigFits` and
+the external one by `g`'s block, a function of the units. -/
+theorem call_gVaI_ub (E : EnvSpec) (sig : Sig) (args : List AExpr)
+    (hs : ¬ SigFits gVaI.va gVaI.sig sig) :
+    Step R [unitGVaI] E [] (.run [.op (.call none (.direct ⟨"g", false⟩) sig args)] (.ret none) callerG [] memGH)
+      none .wrong := by
+  refine .callUB ?_
+  rintro ⟨l, s, h⟩
+  have hc : calleeVal R (callerG.ctx [unitGVaI]) callerG.temps (.direct ⟨"g", false⟩) = some (.ptr (.blk 1 0)) := by
+    decide
+  cases h with
+  | internal hc' _ hn hb _ _ hf hs' =>
+    have hfn : ∀ u sym fn, funcIn [unitGVaI] u sym = some fn → fn = gVaI := by
+      intro u sym fn hfn
+      unfold funcIn at hfn
+      rcases u with _ | u
+      · simp only [List.getElem?_cons_zero, unitGVaI, List.find?] at hfn
+        split at hfn <;> cases hfn; rfl
+      · simp at hfn
+    cases hfn _ _ _ hf
+    exact hs hs'
+  | external hc' _ hn hb _ hk =>
+    rw [hc] at hc'; cases hc'
+    have hn1 : memGH.norm (.blk 1 0) = .blk 1 0 := by decide
+    rw [hn1] at hn; cases hn
+    simp [memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb
+    cases hk
+
+/-- **A call with another number of named parameters reaches `callUB`**
+(C17 6.5.2.2p9 with 6.7.6.3p15): `g(5, 6)` through `void g(int, int, ...)`
+against `gVaI`, `void g(int, ...)`: the call's second named parameter is
+the definition's first trailing one, which the call's type does not
+record (`VaTysFit`), so the call is undefined. The control
+`call_va_named_enters` enters `gVaI` through `void g(int, ...)`. -/
+theorem call_va_named_mismatch_ub (E : EnvSpec) :
+    Step R [unitGVaI] E []
+      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with params := [.cint, .cint], va := true }
+        [⟨.cint, .const 5⟩, ⟨.cint, .const 6⟩])] (.ret none) callerG [] memGH) none .wrong :=
+  call_gVaI_ub E _ _ fun h => by
+    obtain ⟨-, -, -, -, hv, -⟩ := h
+    cases hv
+
+/-- **A call through a type that is not variadic reaches `callUB`**
+(C17 6.5.2.2p9 with 6.7.6.3p15): `g(5)` through `void g(int)` against
+`gVaI`, `void g(int, ...)`; only the mark `Sig.va` differs from the
+control `call_va_named_enters`. -/
+theorem call_va_not_variadic_ub (E : EnvSpec) :
+    Step R [unitGVaI] E []
+      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with params := [.cint] } [⟨.cint, .const 5⟩])]
+        (.ret none) callerG [] memGH) none .wrong :=
+  call_gVaI_ub E _ _ fun h => by
+    obtain ⟨-, -, -, -, -, hv⟩ := h
+    cases hv
+
 /-- A call to a function of the environment is an `extCall` event. -/
 theorem call_external_event :
     Step R [unitG] EnvSpec.any [] (.run [.op (.call none (.direct ⟨"h", false⟩) voidSig [])] (.ret none) callerG [] memGH)
