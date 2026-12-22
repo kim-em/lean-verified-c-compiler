@@ -19,7 +19,11 @@ case-by-case proof of `Typed.expr` (`Proof.WellTyped.Expr`) takes:
 * the judgement's environment is a function's (`Setting`).
 
 The result, `Res`, is `Typed`'s fact of the expression as a value (an
-rvalue: `Typed.expr`) or as a designator (an lvalue: `Typed.lvalue`).
+rvalue: `Typed.expr`) or as a designator (an lvalue: `Typed.lvalue`), at
+either flag `vol` (`Res vo`). The two views (`slice?`, `sliceV?`) agree
+on the `ValTy` and `ObjTy` types the proof meets (`ValTy.sliceV`,
+`ObjTy.sliceV`), and `vo_simp` uses that to turn the facts it rewrites at
+`vo` into those at `vol := false`.
 
 Owner: lane T (totality).
 -/
@@ -94,12 +98,82 @@ def ObjTy (q : QualType) : Prop :=
   (Slice.QualType.object? q).isSome = true ∨ (Slice.QualType.compObject? q).isSome = true ∨
     (Slice.QualType.flt? q).isSome = true
 
-/-- `Typed`'s fact of an expression: as a value, `Typed.expr`, of a slice
-type or `void`; as a designator, `Typed.lvalue`, of an object type of
-the slice. -/
-def Res (X : Typed.Ctx) (e : Expr) : Prop :=
-  (e.cat = .rvalue → Typed.expr X e true = true ∧ ValTy e.ty) ∧
-    (e.cat = .lvalue → Typed.lvalue X e true = true ∧ ObjTy e.ty)
+/-! ### The volatile objects and values (volatile part (c))
+
+The object and value types of the invariant at the flag `vo`: those of
+the slice (`ObjTy`, `ValTy`), and with `vo`, the volatile objects of the
+slice (`volObjTy`, with a volatile part) and the pointers to them that an
+array's decay or pointer arithmetic on it gives (`VolPtrTy`). The slice
+refuses volatile objects today, so its checks give only the strict facts
+(`SOk.nonvol`); volatile c-2c PR 2 admits them and gives the volatile
+disjuncts. `volObjTy` mirrors that PR's `Slice.volObjTy`. -/
+
+/-- The object shapes the volatile slice admits, with `volatile` permitted
+but not required: an integer type of the slice or a pointer of the slice
+to an object or `void`, or an array of a fixed, positive length of them.
+It holds for plain `int`; `ObjTyV`'s second disjunct separately requires
+a volatile part (`C.hasVolatile`). -/
+def volObjTy : QualType → Bool
+  | .mk (.array e (.fixed n)) q _ => Slice.sliceQualsAt true q && decide (0 < n) && volObjTy e
+  | .mk (.int k) q _ => Slice.sliceQualsAt true q && Slice.intKindOk k
+  | .mk t@(.pointer _) q _ => Slice.sliceQualsAt true q && (Slice.CType.slice? t).isSome && !Slice.CType.isFnPtr t
+  | _ => false
+
+/-- A pointer type, with the slice's qualifiers, whose target is a
+`volObjTy` with a volatile part, such as `volatile int *`. In the volatile
+slice of c-2c PR 2 such values come from a volatile array's decay and
+pointer arithmetic on it. -/
+def VolPtrTy (q : QualType) : Prop :=
+  ∃ pq qs w, q = .mk (.pointer pq) qs w ∧ Slice.sliceQuals qs = true ∧ C.hasVolatile pq = true ∧ volObjTy pq = true
+
+/-- The object types of the invariant at `vo`. -/
+def ObjTyV (vo : Bool) (q : QualType) : Prop :=
+  ObjTy q ∨ (vo = true ∧ C.hasVolatile q = true ∧ volObjTy q = true)
+
+/-- The value types of the invariant at `vo`. -/
+def ValTyV (vo : Bool) (q : QualType) : Prop :=
+  ValTy q ∨ (vo = true ∧ VolPtrTy q)
+
+theorem ObjTy.objTyV {vo : Bool} {q : QualType} (h : ObjTy q) : ObjTyV vo q := .inl h
+
+theorem ValTy.valTyV {vo : Bool} {q : QualType} (h : ValTy q) : ValTyV vo q := .inl h
+
+/-- **An object type of the invariant with no volatile part is one of the
+slice.** -/
+theorem ObjTyV.strict {vo : Bool} {q : QualType} (h : ObjTyV vo q) (hv : C.hasVolatile q = false) : ObjTy q :=
+  h.resolve_right fun ⟨_, h', _⟩ => by rw [hv] at h'; cases h'
+
+/-- **A value type of the invariant that is not a pointer to a volatile
+object is one of the slice.** -/
+theorem ValTyV.strict {vo : Bool} {q : QualType} (h : ValTyV vo q) (hv : ¬ VolPtrTy q) : ValTy q :=
+  h.resolve_right fun ⟨_, h'⟩ => hv h'
+
+/-- `ValTyV.strict`, for a type whose pointer target, if any, has no
+volatile part. -/
+theorem ValTyV.strict' {vo : Bool} {q : QualType} (h : ValTyV vo q)
+    (hv : ∀ pq qs w, q = .mk (.pointer pq) qs w → C.hasVolatile pq = false) : ValTy q :=
+  h.strict fun ⟨pq, qs, w, hq, _, h', _⟩ => by rw [hv pq qs w hq] at h'; cases h'
+
+/-- `Typed`'s fact of an expression, at the flag `vo` (`Typed`'s `vol`):
+as a value, `Typed.expr`, of a value type of the invariant (`ValTyV`);
+as a designator, `Typed.lvalue`, of an object type of the invariant
+(`ObjTyV`). -/
+def Res (vo : Bool) (X : Typed.Ctx) (e : Expr) : Prop :=
+  (e.cat = .rvalue → Typed.expr X e true false vo = true ∧ ValTyV vo e.ty) ∧
+    (e.cat = .lvalue → Typed.lvalue X e true false vo = true ∧ ObjTyV vo e.ty)
+
+/-- `Res` with the strict types of the slice (`ValTy`, `ObjTy`): what a
+node proof uses when it needs strict type facts of an operand
+(`Res.strict`). -/
+def ResS (vo : Bool) (X : Typed.Ctx) (e : Expr) : Prop :=
+  (e.cat = .rvalue → Typed.expr X e true false vo = true ∧ ValTy e.ty) ∧
+    (e.cat = .lvalue → Typed.lvalue X e true false vo = true ∧ ObjTy e.ty)
+
+/-- **`Res` of an expression whose type has no volatile part and is not a
+pointer to a volatile object** (`VolPtrTy`) is `ResS`. -/
+theorem Res.strict {vo : Bool} {X : Typed.Ctx} {e : Expr} (h : Res vo X e) (hn : C.hasVolatile e.ty = false)
+    (hp : ¬ VolPtrTy e.ty) : ResS vo X e :=
+  ⟨fun hc => ⟨(h.1 hc).1, (h.1 hc).2.strict hp⟩, fun hc => ⟨(h.2 hc).1, (h.2 hc).2.strict hn⟩⟩
 
 /-! ### Types of the slice -/
 
@@ -140,6 +214,311 @@ theorem compObject_quals {q : QualType} (h : (Slice.QualType.compObject? q).isSo
 
 theorem ObjTy.quals {q : QualType} (h : ObjTy q) : Slice.sliceQuals q.quals = true :=
   h.elim object_quals fun h => h.elim compObject_quals flt_quals
+
+/-- **The two views agree on an object type of the slice**: `sliceV? q =
+slice? q`, `some` on the slice's integer and pointer object types, `none`
+on an array, a structure or union and a floating type. -/
+theorem ObjTy.sliceV {q : QualType} (h : ObjTy q) : Slice.QualType.sliceV? q = Slice.QualType.slice? q := by
+  obtain ⟨t, qs, w⟩ := q
+  apply sliceV_eq
+  rcases h with h | h | h
+  · cases t
+    case array e n => exact .inr ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩
+    all_goals exact .inl (by simpa [Slice.QualType.object?] using h)
+  · refine .inr ⟨fun k hk => ?_, fun p hp => ?_⟩
+    · simp only [QualType.ty] at hk; subst hk; simp [Slice.QualType.compObject?] at h
+    · simp only [QualType.ty] at hp; subst hp; simp [Slice.QualType.compObject?] at h
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    have hv := (flt_parts hk).2.1
+    simp only [QualType.ty] at hv; subst hv
+    exact .inr ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩
+
+theorem ObjTy.sliceAt {vo : Bool} {q : QualType} (h : ObjTy q) :
+    Slice.QualType.sliceAt? vo q = Slice.QualType.slice? q := sliceAt_eq h.sliceV
+
+/-! ### No volatile part
+
+`C.hasVolatile q` is `false` (`q` is not volatile-qualified, nor, for an
+array, its elements, C17 6.7.3p10) when `q` has a slice type
+(`slice_hasVolatile`), an element type (`elem_hasVolatile`), an object
+type (`object_hasVolatile`, `ObjTy.hasVolatile`), or is the target of a
+pointer of a slice type (`ptr_hasVolatile`, `slice_ptr_hasVolatile`).
+`C.hasVolatile` does not look into the members of a structure or union;
+those are the composite table's checks. -/
+
+theorem slice_hasVolatile {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    C.hasVolatile q = false := by
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
+  have hv := Lower.slice_nonvol h
+  simp only [QualType.quals] at hv
+  rcases Lower.ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨p, τ', rfl, -⟩ <;> simp [C.hasVolatile, hv]
+
+theorem elem_hasVolatile : ∀ {q : QualType} {τ : Ty}, Slice.QualType.elem? q = some τ → C.hasVolatile q = false
+  | .mk (.array e (.fixed n)) qs w, τ, h => by
+    simp only [Slice.QualType.elem?] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨σ, hσ, -⟩ := Option.map_eq_some_iff.1 h
+      simp [C.hasVolatile, sliceQuals_vol hc.1, elem_hasVolatile hσ]
+    · cases h
+  | .mk (.array e .incomplete) qs w, τ, h | .mk (.array e (.variable _)) qs w, τ, h
+  | .mk (.array e .unspecified) qs w, τ, h => by
+    simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk (.float .float) qs w, τ, h | .mk (.float .double) qs w, τ, h => by
+    simp only [Slice.QualType.elem?] at h
+    split at h
+    · rename_i hc; simp [C.hasVolatile, sliceQuals_vol hc]
+    · cases h
+  | .mk (.float .longDouble) qs w, τ, h | .mk .void qs w, τ, h | .mk (.int _) qs w, τ, h
+  | .mk (.enum _) qs w, τ, h | .mk (.complex _) qs w, τ, h | .mk (.pointer _) qs w, τ, h
+  | .mk (.function _) qs w, τ, h | .mk (.composite _) qs w, τ, h | .mk .nullptr qs w, τ, h
+  | .mk (.atomic ..) qs w, τ, h => by
+    simp only [Slice.QualType.elem?] at h
+    split at h
+    · rename_i hc; simp [C.hasVolatile, sliceQuals_vol hc]
+    · cases h
+
+/-- The target `p` of a pointer of a slice type has `C.hasVolatile p =
+false` (its own qualifiers and its array elements'; not the members of a
+structure it names). -/
+theorem ptr_hasVolatile {p : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer p) = some τ) :
+    C.hasVolatile p = false := by
+  obtain ⟨t, qs, w⟩ := p
+  cases t
+  case composite c | void =>
+    simp only [Slice.CType.slice?] at h
+    split at h
+    · rename_i hc; simp [C.hasVolatile, sliceQuals_vol hc]
+    · cases h
+  case function f =>
+    obtain ⟨r, ps, v, pr⟩ := f
+    simp only [Slice.CType.slice?] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      simp [C.hasVolatile, plain_iff.1 hc.1.1]
+    · cases h
+  all_goals
+    obtain ⟨σ, hσ, -⟩ := Option.map_eq_some_iff.1 (by simpa only [Slice.CType.slice?] using h)
+    exact elem_hasVolatile hσ
+
+/-- `ptr_hasVolatile` through `QualType.slice?`: the immediate target `p`
+of a pointer type of the slice has `C.hasVolatile p = false`. -/
+theorem slice_ptr_hasVolatile {q p : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ)
+    (hp : q.ty = .pointer p) : C.hasVolatile p = false := by
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
+  simp only [QualType.ty] at hp; subst hp
+  exact ptr_hasVolatile ht
+
+theorem object_hasVolatile : ∀ {q : QualType} {tn : Ty × Nat}, Slice.QualType.object? q = some tn →
+    C.hasVolatile q = false
+  | .mk (.array (.mk et eq ew) (.fixed n)) qs w, tn, h => by
+    have ih : ∀ tn, Slice.QualType.object? (.mk et eq ew) = some tn → C.hasVolatile (.mk et eq ew) = false :=
+      fun _ h' => object_hasVolatile h'
+    have hq : qs.volatile = false :=
+      sliceQuals_vol (object_quals (q := .mk (.array (.mk et eq ew) (.fixed n)) qs w) (by rw [h]; rfl))
+    have he : C.hasVolatile (.mk et eq ew) = false := by
+      cases et
+      case float k =>
+        cases k
+        case longDouble =>
+          simp only [Slice.QualType.object?] at h
+          split at h
+          · obtain ⟨σ, hσ, -⟩ := Option.map_eq_some_iff.1 h
+            exact ih _ hσ
+          · cases h
+        all_goals
+          simp only [Slice.QualType.object?] at h
+          split at h
+          · rename_i hc
+            simp only [Bool.and_eq_true] at hc
+            simp [C.hasVolatile, sliceQuals_vol hc.1.2]
+          · cases h
+      all_goals
+        simp only [Slice.QualType.object?] at h
+        split at h
+        · obtain ⟨σ, hσ, -⟩ := Option.map_eq_some_iff.1 h
+          exact ih _ hσ
+        · cases h
+    simp [C.hasVolatile, hq, he]
+  | .mk (.array _ .incomplete) _ _, _, h | .mk (.array _ (.variable _)) _ _, _, h
+  | .mk (.array _ .unspecified) _ _, _, h => by
+    simp [Slice.QualType.object?, Slice.QualType.slice?, Slice.CType.slice?] at h
+  | .mk .void _ _, _, h | .mk (.int _) _ _, _, h | .mk (.enum _) _ _, _, h | .mk (.float _) _ _, _, h
+  | .mk (.complex _) _ _, _, h | .mk (.pointer _) _ _, _, h | .mk (.function _) _ _, _, h
+  | .mk (.composite _) _ _, _, h | .mk .nullptr _ _, _, h | .mk (.atomic ..) _ _, _, h => by
+    obtain ⟨σ, hσ, -⟩ := Option.map_eq_some_iff.1 (by simpa only [Slice.QualType.object?] using h)
+    exact slice_hasVolatile hσ
+
+/-- An object type of the slice has `C.hasVolatile q = false` (its own
+qualifiers and its array elements'; a structure's members are the
+composite table's checks). -/
+theorem ObjTy.hasVolatile {q : QualType} (h : ObjTy q) : C.hasVolatile q = false := by
+  obtain ⟨t, qs, w⟩ := q
+  have hq : qs.volatile = false := sliceQuals_vol h.quals
+  rcases h with h | h | h
+  · obtain ⟨tn, htn⟩ := Option.isSome_iff_exists.1 h
+    exact object_hasVolatile htn
+  · cases t
+    case array e len =>
+      obtain ⟨et, eq, ew⟩ := e
+      cases et <;> cases len <;> simp [Slice.QualType.compObject?] at h
+      simp [C.hasVolatile, hq, sliceQuals_vol h.1.2]
+    all_goals simp [C.hasVolatile, hq]
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    have := (flt_parts hk).2.1
+    simp only [QualType.ty] at this; subst this
+    simp [C.hasVolatile, hq]
+
+theorem ValTy.hasVolatile {q : QualType} (h : ValTy q) : C.hasVolatile q = false := by
+  rcases h with h | h | h
+  · obtain ⟨hq, ht⟩ := void_quals h
+    obtain ⟨t, qs, w⟩ := q
+    simp only [QualType.quals, QualType.ty] at hq ht; subst hq ht; rfl
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+    exact slice_hasVolatile hτ
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    obtain ⟨hq, ht, -⟩ := flt_parts hk
+    obtain ⟨t, qs, w⟩ := q
+    simp only [QualType.quals, QualType.ty] at hq ht; subst ht
+    simp [C.hasVolatile, sliceQuals_vol hq]
+
+/-- An object type of the slice is not a pointer to a volatile object. -/
+theorem ObjTy.not_volPtr {q : QualType} (h : ObjTy q) : ¬ VolPtrTy q := by
+  rintro ⟨pq, qs, w, rfl, -, hv, -⟩
+  rcases h with h | h | h
+  · obtain ⟨tn, htn⟩ := Option.isSome_iff_exists.1 h
+    obtain ⟨σ, hσ, -⟩ := Option.map_eq_some_iff.1 (by simpa only [Slice.QualType.object?] using htn)
+    rw [slice_ptr_hasVolatile hσ rfl] at hv; cases hv
+  · simp [Slice.QualType.compObject?] at h
+  · simp [Slice.QualType.flt?] at h
+
+/-! ### `Typed`'s facts at `vo` on the types of `vol := false`
+
+Each fact of `Typed` that reads the flag `vol` reads it through the
+slice types of some types (`sliceAt? vol`); where the flags agree on
+them (`sliceV? q = slice? q`, which `ValTy` and `ObjTy` give), the fact
+at any `vo` is the one at `vol := false`. `vo_simp` is the caller's
+`simp only` with the scalar rewrites below added (not `funTypeOk_vo`,
+whose agreement over the parameters callers give by hand), discharging
+the agreements by `vo_disch`; a fact it cannot discharge is left at `vo`. -/
+
+section
+variable {vo : Bool}
+
+theorem sliceV_of_eq {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    Slice.QualType.sliceV? q = Slice.QualType.slice? q := sliceV_of_isSome (by rw [h]; rfl)
+
+/-- The agreement as a rewrite, for `vo_simp` (its premise discharged by
+`vo_disch`). -/
+theorem sliceV_agree {q : QualType} (h : Slice.QualType.sliceV? q = Slice.QualType.slice? q) :
+    Slice.QualType.sliceV? q = Slice.QualType.slice? q := h
+
+theorem tyOf_match_vo {q : QualType} (h : Slice.QualType.sliceV? q = Slice.QualType.slice? q) :
+    Typed.tyOf.match_1 (fun _ => Option Ty) vo (fun _ => Slice.QualType.slice? q) (fun _ => Slice.QualType.sliceV? q) =
+      Slice.QualType.slice? q := by
+  cases vo
+  · rfl
+  · exact h
+
+theorem tyOf_vo {e : Expr} (h : Slice.QualType.sliceV? e.ty = Slice.QualType.slice? e.ty) :
+    Typed.tyOf e vo = Typed.tyOf e := tyOf_match_vo h
+
+theorem isInt_vo {e : Expr} (h : Slice.QualType.sliceV? e.ty = Slice.QualType.slice? e.ty) :
+    Typed.isInt e vo = Typed.isInt e := by simp only [Typed.isInt, tyOf_vo h]
+
+theorem isPtr_vo {e : Expr} (h : Slice.QualType.sliceV? e.ty = Slice.QualType.slice? e.ty) :
+    Typed.isPtr e vo = Typed.isPtr e := by simp only [Typed.isPtr, tyOf_vo h]
+
+theorem isScalar_vo {e : Expr} (h : Slice.QualType.sliceV? e.ty = Slice.QualType.slice? e.ty) :
+    Typed.isScalar e vo = Typed.isScalar e := by simp only [Typed.isScalar, tyOf_vo h]
+
+theorem qIsInt_vo {q : QualType} (h : Slice.QualType.sliceV? q = Slice.QualType.slice? q) :
+    Typed.qIsInt q vo = Typed.qIsInt q := by
+  simp only [Typed.qIsInt, tyOf_match_vo h]
+
+theorem qIsPtr_vo {q : QualType} (h : Slice.QualType.sliceV? q = Slice.QualType.slice? q) :
+    Typed.qIsPtr q vo = Typed.qIsPtr q := by
+  simp only [Typed.qIsPtr, tyOf_match_vo h]
+
+theorem qIsIntTy_vo {q : QualType} (h : Slice.QualType.sliceV? q = Slice.QualType.slice? q) :
+    Typed.qIsIntTy q vo = Typed.qIsIntTy q := by
+  simp only [Typed.qIsIntTy, tyOf_match_vo h]
+
+theorem isIntTy_vo {e : Expr} (h : Slice.QualType.sliceV? e.ty = Slice.QualType.slice? e.ty) :
+    Typed.isIntTy e vo = Typed.isIntTy e := qIsIntTy_vo h
+
+theorem qIsBool_vo {q : QualType} (h : Slice.QualType.sliceV? q = Slice.QualType.slice? q) :
+    Typed.qIsBool q vo = Typed.qIsBool q := by
+  simp only [Typed.qIsBool, tyOf_match_vo h]
+
+theorem constOk_vo {q : QualType} {v : Int} (h : Slice.QualType.sliceV? q = Slice.QualType.slice? q) :
+    Typed.constOk q v vo = Typed.constOk q v := by
+  simp only [Typed.constOk, tyOf_match_vo h]
+
+theorem sigTyOk_vo {q : QualType} (h : Slice.QualType.sliceV? q = Slice.QualType.slice? q) :
+    Typed.sigTyOk q vo = Typed.sigTyOk q := by
+  simp only [Typed.sigTyOk, tyOf_match_vo h]
+
+theorem rightOk_vo {op : ArithOp} {a b : Expr} (ha : Slice.QualType.sliceV? a.ty = Slice.QualType.slice? a.ty)
+    (hb : Slice.QualType.sliceV? b.ty = Slice.QualType.slice? b.ty) : Typed.rightOk op a b vo = Typed.rightOk op a b := by
+  simp only [Typed.rightOk, tyOf_vo ha, tyOf_vo hb, isIntTy_vo hb]
+
+theorem rightOkC_vo {op : ArithOp} {r : Expr} {ct : QualType}
+    (hr : Slice.QualType.sliceV? r.ty = Slice.QualType.slice? r.ty)
+    (hc : Slice.QualType.sliceV? ct = Slice.QualType.slice? ct) : Typed.rightOkC op r ct vo = Typed.rightOkC op r ct := by
+  simp only [Typed.rightOkC, tyOf_vo hr, isIntTy_vo hr, tyOf_match_vo hc]
+
+theorem sameVal_vo {a b : QualType} (ha : Slice.QualType.sliceV? a = Slice.QualType.slice? a)
+    (hb : Slice.QualType.sliceV? b = Slice.QualType.slice? b) : Typed.sameVal a b vo = Typed.sameVal a b := by
+  simp only [Typed.sameVal, tyOf_match_vo ha, tyOf_match_vo hb]
+
+theorem retMatches_vo {f : FunType} {ty : QualType} {fl : Bool}
+    (hf : Slice.QualType.sliceV? f.ret = Slice.QualType.slice? f.ret)
+    (ht : Slice.QualType.sliceV? ty = Slice.QualType.slice? ty) : Typed.retMatches f ty fl vo = Typed.retMatches f ty fl := by
+  cases fl <;> simp only [Typed.retMatches, tyOf_match_vo hf, tyOf_match_vo ht] <;> rfl
+
+theorem funTypeOk_vo {f : FunType} {fl : Bool}
+    (hp : ∀ q ∈ f.params, Slice.QualType.sliceV? q = Slice.QualType.slice? q)
+    (hr : Slice.QualType.sliceV? f.ret = Slice.QualType.slice? f.ret) : Typed.funTypeOk f fl vo = Typed.funTypeOk f fl := by
+  have hall : ∀ g : QualType → Bool, f.params.all (fun q => Typed.sigTyOk q vo || g q) = f.params.all (fun q => Typed.sigTyOk q || g q) := by
+    intro g; rw [Bool.eq_iff_iff]; simp only [List.all_eq_true]
+    exact forall_congr' fun q => imp_congr_right fun hq => by rw [sigTyOk_vo (hp q hq)]
+  have hall' : f.params.all (Typed.sigTyOk · vo) = f.params.all (Typed.sigTyOk ·) := by
+    rw [Bool.eq_iff_iff]; simp only [List.all_eq_true]
+    exact forall_congr' fun q => imp_congr_right fun hq => by rw [sigTyOk_vo (hp q hq)]
+  cases fl <;> simp only [Typed.funTypeOk, sigTyOk_vo hr, hall, hall']
+
+end
+
+/-- The agreement of the flags on a type, from the context: the agreement
+itself, a `ValTy` or `ObjTy` fact of the type, `(slice? q).isSome =
+true`, or `slice? q = some τ`. -/
+macro "vo_disch_core" : tactic =>
+  `(tactic| first
+    | assumption
+    | (refine ValTy.sliceV ?_; assumption)
+    | (refine ObjTy.sliceV ?_; assumption)
+    | (refine sliceV_of_isSome ?_; assumption)
+    | (apply sliceV_of_eq; assumption))
+
+macro "vo_disch" : tactic =>
+  `(tactic| first
+    | vo_disch_core
+    | (dsimp only; vo_disch_core))
+
+/-- `simp only` with the caller's lemmas and the transfer rewrites
+(`sliceV_agree`, `tyOf_match_same`, `tyOf_match_vo`, `isInt_vo`, …,
+`retMatches_vo`), each applied where `vo_disch` discharges its
+agreements. -/
+syntax "vo_simp" (" [" Lean.Parser.Tactic.simpLemma,* "]")? (Lean.Parser.Tactic.location)? : tactic
+macro_rules
+  | `(tactic| vo_simp $[[$ls,*]]? $[$loc]?) => do
+    let ls := (ls.map (·.getElems)).getD #[]
+    `(tactic| simp (disch := vo_disch) only [$ls,*, sliceV_agree, tyOf_match_same, tyOf_match_vo, tyOf_vo, isInt_vo, isPtr_vo,
+      isScalar_vo, qIsInt_vo, qIsPtr_vo, qIsIntTy_vo, isIntTy_vo, qIsBool_vo, constOk_vo, sigTyOk_vo, rightOk_vo,
+      rightOkC_vo, sameVal_vo, retMatches_vo] $[$loc]?)
 
 theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
     (h : (Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q := by
@@ -458,5 +837,48 @@ theorem declLinkage_of_fun {P : Program} {f : FunctionDecl} {s : String} (hf : f
   | none =>
     simp only [Option.isSome_map]
     exact List.find?_isSome.2 ⟨f, hf, by simp [hs]⟩
+
+/-- A value type of the slice is not a pointer to a volatile object. -/
+theorem ValTy.not_volPtr {q : QualType} (h : ValTy q) : ¬ VolPtrTy q := by
+  rintro ⟨pq, qs, w, rfl, -, hv, -⟩
+  rcases h.cases with h | ⟨k, h, -⟩ | ⟨p, τ, h, hs⟩ | ⟨k, h, -⟩
+  · cases h
+  · cases h
+  · simp only [QualType.ty, CType.pointer.injEq] at h; subst h
+    rw [slice_ptr_hasVolatile hs rfl] at hv; cases hv
+  · cases h
+
+/-- **The slice's checks give a type with no volatile part** (today's
+slice refuses volatile objects): an expression that passes the slice's
+ordinary, non-discarded check (`SOk`, `d := false`) has a type with no
+volatile part that is not a pointer to a volatile object. -/
+theorem SOk.nonvol {X : Typed.Ctx} {e : Expr} (hs : SOk X e) :
+    C.hasVolatile e.ty = false ∧ ¬ VolPtrTy e.ty := by
+  obtain ⟨n, ty, c, loc⟩ := e
+  have h := hs.check
+  by_cases hf : ∃ v, n = .floatConst v
+  · obtain ⟨v, rfl⟩ := hf
+    simp only [Slice.checkExpr] at h
+    have hty : ValTy ty := by
+      unfold Slice.checkTy at h
+      split at h
+      · rename_i t ht; exact .inr (.inl (by simp [ht]))
+      · split at h
+        · simp [Lower.SliceCheck.reject_ne] at h
+        split at h
+        · split at h
+          · rename_i hf; exact .inr (.inr hf)
+          · simp [Lower.SliceCheck.reject_ne] at h
+        · simp [Lower.SliceCheck.reject_ne] at h
+    exact ⟨hty.hasVolatile, hty.not_volPtr⟩
+  · rcases (checkExpr_mk h fun v hv => hf ⟨v, hv⟩).2.2 with ⟨-, h⟩ | ⟨-, h⟩
+    · exact ⟨h.hasVolatile, h.not_volPtr⟩
+    · exact ⟨h.hasVolatile, h.not_volPtr⟩
+
+/-- `Res.strict` on an expression that passes the slice's ordinary,
+non-discarded check (`SOk`, `d := false`). An expression admitted only
+as a discarded statement does not supply this premise. -/
+theorem Res.strictOf {vo : Bool} {X : Typed.Ctx} {e : Expr} (h : Res vo X e) (hs : SOk X e) : ResS vo X e :=
+  h.strict hs.nonvol.1 hs.nonvol.2
 
 end VerifiedCC.Proof.WellTyped

@@ -301,7 +301,11 @@ theorem mR_init : C.InitMem SR mR := by
   refine ⟨by rw [sr_syms, sr_strs]; decide, rfl, fun b s h => ?_, fun i x h => by simp [sr_strs] at h,
     fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_,
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mR_grid rfl⟩,
-    fun _ _ => rfl, fun _ _ => rfl, fun b blk hb => ?_, fun b blk hb => ?_⟩
+    fun _ _ => rfl, fun _ _ => rfl, fun b blk hb => ?_, fun b blk hb => ?_,
+    fun b blk hb => by
+      rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+        exact (C.Linked.loaderDataOf_nil (by decide) _).symm,
+    rfl, by decide⟩
   · rw [sr_syms] at h
     match b, h with
     | 0, h =>
@@ -351,9 +355,9 @@ theorem mR_init : C.InitMem SR mR := by
         subst hd; exact dX_facts.2.2.1
     · cases ‹bgR.isObject = true›
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "x"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "g"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "x"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "g"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
@@ -546,7 +550,11 @@ theorem mI_init : C.InitMem SR mI := by
   refine ⟨by rw [sr_syms, sr_strs]; decide, rfl, fun b s h => ?_, fun i x h => by simp [sr_strs] at h,
     fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_,
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mI_grid rfl⟩,
-    fun _ _ => rfl, fun _ _ => rfl, fun b blk hb => ?_, fun b blk hb => ?_⟩
+    fun _ _ => rfl, fun _ _ => rfl, fun b blk hb => ?_, fun b blk hb => ?_,
+    fun b blk hb => by
+      rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+        exact (C.Linked.loaderDataOf_nil (by decide) _).symm,
+    rfl, by decide⟩
   · rw [sr_syms] at h
     match b, h with
     | 0, h =>
@@ -589,9 +597,9 @@ theorem mI_init : C.InitMem SR mI := by
     · exact .inl ⟨_, rfl⟩
     · cases ‹bgR.isObject = true›
   · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "x"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "g"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "x"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "g"⟩) (by rw [sr_syms]; rfl) rfl (C.Linked.loaderDataOf_nil (by decide) _), fun _ => rfl⟩
   · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl

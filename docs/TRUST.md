@@ -156,6 +156,13 @@ they are defined, not only in the pipeline's modules (issue #110). It does not f
 implementations (the runtime's primitives, compiled code) or `@[csimp]`
 replacements: issue #326 tracks the initialisers and the binary's provenance
 (another executable writing `lean-cc`).
+The untrusted modules `VerifiedCC/C/SymsFast.lean` (imported by
+`Driver/CLinkCheck.lean`) and `VerifiedCC/Target/OpenFast.lean` (imported
+by `Driver/CUnit.lean`) supply proved `@[csimp]` replacements of
+`C.unitSyms`, `C.Linked.syms`, `C.Linked.blockOf`, `C.Linked.strBlock`,
+`C.Linked.resolve` and `Target.Open.ifaceOf`, which the driver's compiled
+code runs; their bodies call only one another, the modules' own helpers,
+spec functions and Std.
 
 **What applying the milestone-3 theorems to `lean-cc` trusts today**
 (PLAN.md, *The correctness theorems*, its list of the trusted base). The theorems are about `compileObj` on the elaborated
@@ -1046,8 +1053,9 @@ alignment specifiers across units). The premises:
   size; a restriction of the representation, `Link.opaquePiece`, that
   the proof relies on), and `writable` asks `.data` or `.bss` of a
   writable foreign object's section, where the check asks only that
-  its extent not overlap the `.rodata` hull (so it takes, say, such an
-  object in `.text` before the hull, and skips the check in a link
+  its whole extent lie outside every loaded object's `.rodata` range
+  (`Linked.readOnlyObjects`; so it takes, say, such an object in a
+  `.text` piece outside those ranges, and skips the check in a link
   with no `.rodata`). And `defines` and `hasArity` read the source's
   uses (`foreignSyms`), not the objects' references, which the checks
   read: for `extern void g(void); int f(void) { return 0; g(); }` the
@@ -1250,7 +1258,8 @@ nothing of alignments), is now `Bounds`'s (`bounds.align`). The parts
 (issue #28): `WellTyped ∧ InSlice → Typed`
 (`Proof.WellTyped.typed_of`). The conjuncts of `Typed` about the unit as
 a whole (`typed_of_funcs`: distinct symbols, positive sizes of the
-objects it defines or uses, the prototypes and slice signatures of the
+objects it defines or uses, the prototypes, or for `T f();` the absence
+of a parameter list and an ellipsis, and slice signatures of the
 declarations it uses) come from `WellTyped` and `InSlice`; the facts of
 each function definition (`Typed.func`, `func_of`) from its
 `FunctionBodyWT` and the slice's checks of it: the objects' types, sizes
@@ -1273,7 +1282,8 @@ own (`Slice.checkCallee`), is a case of the call's: it is compatible
 with the unit's declaration, `C.funCompat`, from the judgement's
 `Compatible` when the declaration and the call's type both have a
 prototype, and otherwise, for a direct call without a prototype of a
-definition of the unit, from `Slice.unprotoCallOk`
+definition of the unit, or one with no argument of a declaration without
+a prototype (`Slice.unprotoDeclOk`), from `Slice.unprotoCallOk`
 (`Slice.unprotoCall_compat`; `res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
@@ -3431,6 +3441,47 @@ written, `Driver.VisAttr`, below). What is trusted:
   (`vcc-unit-8`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
+**A foreign component's external names** (`Component.extSyms`). A
+foreign component's pieces are opaque (labels and `Link.blank` bytes),
+so its `Component.mentions` and `Component.refs` are empty after a
+successful link and say nothing about the names its object refers to.
+The field `extSyms` (default `[]`) keeps non-local names (global, weak
+or GNU-unique) its objects name and do not define, by the rule of the
+reader that built the component (below). The link reads it nowhere, and
+no current correctness statement uses a foreign component's value (for
+our units it is `[]`, which `Main.Handoff.place_unitOf` records); it is
+for the planned joint statement of an executable with `libc.so` (which
+foreign objects name the loader's data objects, and which name a
+section's `__start_`/`__stop_` bounds). The linked-image check fills it,
+as trusted tooling:
+
+* in the legacy check (`ImageCheck.modelWith`) the one foreign component
+  stands for every foreign object at once, so its names come from the
+  image (`ImageCheck.imageExtSyms`): the non-local `.symtab` symbols
+  that a retained relocation (`--emit-relocs`) of an allocated section
+  names outside our pieces, less the component's own definitions. A
+  reference between two foreign objects to a name one of them defines
+  is no external name of the merged component, a symbol whose binding
+  the link made `STB_LOCAL` is not listed, and an image without
+  retained relocations lists none: the component is not tied to any
+  input object, so the check has nothing to compare it with;
+* in the check of a link with commons (`ImageCommons.modelCommons`),
+  each evidence component is built from one selected input of the
+  witness, and gets that input's non-local undefined `.symtab` rows
+  (`ImageCommons.inputExtSyms`; every non-local relocation target the
+  input does not define is one, and a row may be named by no
+  relocation); the check refuses a component
+  whose names are not its input's (`Problem.foreignExtSyms`,
+  `ImageCommons.extSymsProblems`, a model-stage problem). The opaque
+  component gets the image's, as in the legacy check, outside our
+  pieces, the evidence pieces and the common allocations.
+
+What is trusted is that the readers select exactly these rows: the
+input reader the input's non-local undefined rows, the image reader the
+non-local names of the retained relocations it keeps; the input witness
+itself is the standalone correspondence premise's, as for the rest of
+the common evidence. The legacy merged component's `extSyms` is lossy (the cases above), so the planned joint theorem will read `extSyms` only of per-object foreign components, each tied to one input object as the evidence components are (for `libc.so`, by the MUSL-SH-5 check).
+
 ### The dynamic loader (lane D, dynamically linked executables)
 
 A non-PIE executable linked against shared libraries with eager binding
@@ -3668,6 +3719,70 @@ executables*) passes the linked-image check when the reader
   `Image.envRet` (its returns go to `ForeignRet` addresses); the label
   only discharges `X64.Boundary`'s requirements of it, which the check
   verifies.
+- **A premise of the future musl joint theorem, not of the glibc lane
+  above: the loader's writes to the units' objects** (ledger 195 T a;
+  docs/C-SEMANTICS.md, *Linking*, *The loader's writes*). The acceptance
+  this section describes does not use it. When the units are a C library
+  the loader runs before the program (musl 1.2.5's `libc.so`),
+  `C.Linked.loaderObjs` lists the objects the loader may write: the ones
+  `libc.so` does not export among its inventory's `loader_data_objects`,
+  a conservative list of candidates (`loader_data_objects_hidden`,
+  docs/design/MUSL-SHARED.md), of which the pinned `ldso/dynlink.c`
+  writes `__malloc_replaced` only when lookup binds a replacement
+  `malloc` and only reads `__libc_version`, which is `const`. An
+  exported candidate is not listed: `__environ`, which `libc.so` exports
+  (also as `environ`) and `dlsym` returns, is shared from startup
+  (`C.ExportReach.sym`), so the loader's store to it, in every run that
+  reaches the store, is an ordinary environment write of a shared
+  object. The premise on the loader is that each byte it stores into one
+  of the listed objects is one
+  listed environment operation `C.EnvOp.loaderWrite` of an integer byte
+  (a multi-byte store is one operation per byte), and that in a run that
+  reaches the executable's entry it performs `C.EnvOp.handoff` exactly
+  once, before that transfer (`CRTJMP`), and no `loaderWrite` after it.
+  Before the handoff, checked libc runs while the loader has not yet
+  applied every relocation (musl relocates the executable after
+  `load_deps`, during which the bootstrap `calloc` runs). The contract
+  trusts that at each call into checked code before the handoff, and at
+  each loader operation, the real process agrees with the modelled
+  loaded state (`Open.LinkLoaded`, every relocation applied) on every
+  byte and register that checked code reads before the handoff; apart
+  from the listed operations, the loader writes no storage that checked
+  code reads. A
+  run in which the loader exits first (`_exit(127)` at dynlink.c:2048)
+  never reaches the entry. In the source a loader write after the
+  handoff, a second handoff, a handoff in a link with no list
+  (`C.Mem.loaderOn`, which `C.InitMem.loaderOn` sets exactly when the
+  list is nonempty), and a write to an object not listed are the
+  environment's violation (`C.Mem.EnvBadOps`). A link with no list (every
+  link so far) so permits the executions it did, and its target traces
+  are unchanged; a source step whose environment response carries a
+  loader operation is there the environment's violation
+  (`C.Step.envBad`). The target's `Open.Ops` has one entry for each of
+  the two operations (`Open.Ops.loaderWrite`, and `Open.Ops.handoff` when
+  `Open.Image.loaderObjs` is nonempty); the handoff is a marker that
+  changes no memory or heap, so corresponding source and target
+  responses can carry the same marker. That they do for a nonempty list,
+  at the time the premise gives the handoff, is the joint theorem's
+  obligation. `C.ExportReach.sym` no longer makes a loader data object a
+  startup root (#1304; `SemTestsLoader.listed_private_at_startup`), so a
+  listed object is private at startup unless a block the environment
+  reaches at startup holds a pointer to it (`C.ExportReach.word`) or the
+  environment owns it (`.env`); the joint theorem's premise that no
+  foreign component but the loader names a listed object (OnlyLoaderNames)
+  rules out a foreign block holding such a pointer, and a checked unit's
+  pointer leaves the object shared, as C17 requires. The environment
+  writes a private listed object only by the loader's writes before the
+  handoff, until a boundary crossing finds it reachable and shares it
+  (`C.Mem.ExposeClosure`). OnlyLoaderNames is checked on the
+  `lean-cc`-built `libc.so` (MUSL-SH-6), pending until it exists: the musl
+  inventory's fail-closed `pre_handoff.loader_data_foreign_refs` must be
+  empty there, with every selected input scanned; on the pinned gcc build
+  all 47 of its entries are foreign (docs/design/MUSL-SHARED.md). The
+  theorems so far take images that list no object
+  (`Open.Image.loaderObjs = []`, `Emit.EnvAgree.noLoader`), so their
+  loader cases are empty; the bridge for a nonempty list is the joint
+  theorem's, not yet proved.
 - **Restrictions** (refused by the check, not assumed): a dynamic
   relocation whose field meets our pieces (for instance a function
   pointer to a shared library's function in our data); a definition of
