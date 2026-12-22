@@ -15,8 +15,9 @@ in `Main/Hardening.lean` (`compile_stackFrontier`, section 5). The image
 guarantee of a function specification (#240, *The image guarantee of a
 function specification* below) is stated in
 `VerifiedCCSpec/ImageGuarantee.lean` (`ToImageStatement`,
-`ToImageFromStatement`), not yet proved, and listed in
-`scripts/main-unproved.txt` until it is. `TotalStatement` is the
+`ToImageFromStatement`), and proved for `Compile.compileObj` in
+`Main/ToImage.lean` (`compile_toImage`) and `Main/ToImageFrom.lean`
+(`compile_toImageFrom`; `scripts/main-proved.txt`). `TotalStatement` is the
 totality schema, a property of a compiler over an acceptance predicate
 `Accepted`, not a claim for every `Accepted` (`fun _ => True` would take
 in the units outside the slice the compiler refuses): it is listed in

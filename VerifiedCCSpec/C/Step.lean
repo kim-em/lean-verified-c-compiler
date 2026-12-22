@@ -855,7 +855,8 @@ def byValComplete (cs : Array Composite) (es : Array EnumInfo) : CType → Bool
 /-- The call from unit `u` through `fty` of the environment's function
 `sym` matches the function's definition: its type `t`, and whether it is
 old-style (`knr`), are the ones its contract gives, if any (otherwise
-some type, the environment's choice),
+some type, the environment's choice; the call is then checked as for an
+old-style definition whatever `knr` is, `ExtCallOK`),
 every declaration of `sym` in the units is compatible with `t` (C11
 6.2.7p2), and the call is checked against `t` itself (6.5.2.2p6, p9;
 `ExtTypeOK`). The environment's definition belongs to no unit, so its
@@ -904,10 +905,22 @@ def Mem.bindExt (m : Mem) (sym : String) (h : Nat) (t : FunType) (knr : Bool) : 
 
 /-- The call from unit `u` through `fty` of the environment's function
 `sym`, whose definition is `t` (old-style if `knr`) read in the table of
-its home unit `h`. -/
+its home unit `h`. Without a contract type the call is checked as for an
+old-style definition (the exceptions of 6.5.2.2p6 for a call without a
+prototype), whatever `knr` the first call recorded: the exceptions only
+add definedness, so the old-style flag a first call through a prototype
+recorded cannot leave a later call without one, defined for an actual
+old-style definition, without a witness (more defined than C17 when the
+actual definition has a prototype; docs/C-SEMANTICS.md c17-46). This
+covers the flag only: the type the first call fixes can still defeat a
+later call that C17 defines, when the declarations leave part of the
+actual definition's type open, a nested function type without a
+prototype or an array of unknown size (docs/C-SEMANTICS.md c17-1356-1,
+#1404). -/
 def ExtCallOK (L : Linked) (E : EnvSpec) (m : Mem) (u : Nat) (sym : String) (fty : FunType) (argTys : List CType)
     (vs : List Val) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
-  ExtDefOK L E sym h t knr ∧ ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr
+  ExtDefOK L E sym h t knr ∧ ExtDefAgrees m sym h t knr ∧
+    ExtTypeOK L u h fty argTys vs t (knr || (E.contract sym).type.isNone)
 
 /-- The bytes of the structure and union arguments among `vs`, whose
 pointer fragments a call exposes when it converts them (`ToAbi.agg`,

@@ -149,12 +149,31 @@ theorem isyms_irSyms {i : IR.Instr} (h : Proof.Lower.ISyms G i) (hc : IRNotCall 
     | exact fun g hg => absurd hg List.not_mem_nil
     | exact hc.elim
 
-theorem selInstr_syms (opt : List Rules.Rule) (i : IR.Instr) (h : Proof.Lower.ISyms G i) (hc : IRNotCall i) (k : Nat) :
-    MxSyms G (selInstr opt i k).1 := by
+theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : Proof.Lower.ISyms G i)
+    (hc : IRNotCall i) (k : Nat) : MxSyms G (selInstr opt va i k).1 := by
   have hnc : ∀ dst f sig args, i ≠ .call dst f sig args := by
     rintro _ _ _ _ rfl; exact hc
+  by_cases hva : i.isVa = true
+  · cases i with
+    | vaStart p =>
+      rw [selInstr_vaStart]
+      rcases va with _ | ⟨gp, fp, o⟩
+      · exact MxSyms.nil
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h)
+      refine (MxSyms.of_codeIn ha.1).append ?_
+      generalize (selAddr (ET opt) p k).2.1 = a at ha ⊢
+      have e : ∀ d, Mx.Addr.refSyms { a with disp := d } = a.refSyms := fun _ => rfl
+      intro x hx
+      simp only [Rules.vaStartCode, List.mem_cons, List.not_mem_nil, or_false] at hx
+      refine ⟨fun g hg => ?_, by rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;> trivial⟩
+      rw [instrSyms_eq] at hg
+      rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp only [Mx.Instr.refSyms, Mx.Opnd.refSyms, e, List.append_nil] at hg <;>
+        first | exact ha.2.2 g hg | simp [Mx.Addr.refSyms] at hg
+    | vaEnd p => rw [selInstr_vaEnd]; exact MxSyms.nil
+    | _ => simp [IR.Instr.isVa] at hva
   cases hv : Cfg.isVol i
-  · rw [selInstr_tile opt hnc hv]
+  · rw [selInstr_tile opt va hnc hv (by simpa using hva)]
     exact MxSyms.of_codeIn (tileInstr_in opt i ⟨fun _ _ => trivial, isyms_irSyms h hc⟩ k)
   · cases i with
     | vload x p al q =>
@@ -208,7 +227,7 @@ def IndKey (sig : Sig) : Prop :=
       some { sig with vaTys := [], va := false } ∧
     Frontend.Slice.intCount (Frontend.Slice.callType fty args).params ≤ Frontend.Slice.maxCallArgs ∧
     Frontend.Slice.sseCount (Frontend.Slice.callType fty args).params ≤ Frontend.Slice.maxSseArgs ∧
-    Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
+    Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
 
 open Proof.Lower (SymGood) in
 /-- A selected call: a direct call of a function `d` the unit declares
@@ -234,7 +253,7 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
       Frontend.Typed.callArity fty args = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt ∧
-      Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
+      Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
   | .callInd _ rs ret => ∃ sig, IndKey sig ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt
@@ -280,7 +299,7 @@ def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop 
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
     Frontend.Slice.CallDefOK d fty args ∧
       sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
-    Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
+    Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
 
 /-- A call is direct, of a callee and signature `CallKey` takes, or
 indirect, of a signature `IndKey` takes. -/
@@ -289,14 +308,31 @@ def CallK (P : Ast.Program) (S : List String) : IR.Instr → Prop
   | .call _ (.indirect _) sig _ => IndKey sig
   | _ => True
 
-theorem callK_of_callGood {P : Ast.Program} {S : List String} {i : IR.Instr} (h : CallGood P S i) : CallK P S i := by
+/-- A signature type of the slice is one of the volatile slice: the
+`vol := true` check admits every type the `vol := false` one does. -/
+theorem sigTyOk_volTrue {q : QualType} {vol : Bool} (h : Frontend.Typed.sigTyOk q vol = true) :
+    Frontend.Typed.sigTyOk q true = true := by
+  cases vol
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
+    exact Option.isSome_iff_exists.mpr ⟨τ, Proof.Lower.sliceAt_of_slice (vo := true) hτ⟩
+  · exact h
+
+theorem funTypeOk_volTrue {f : FunType} {vol : Bool} (h : Frontend.Typed.funTypeOk f true vol = true) :
+    Frontend.Typed.funTypeOk f true true = true := by
+  simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h ⊢
+  exact ⟨⟨h.1.1, fun q hq => (h.1.2 q hq).imp_left sigTyOk_volTrue⟩,
+    h.2.imp_left (·.imp_left sigTyOk_volTrue)⟩
+
+theorem callK_of_callGood {P : Ast.Program} {S : List String} {i : IR.Instr} {vol : Bool} (h : CallGood P S i vol) : CallK P S i := by
   cases i with
   | call dst f sig args =>
     cases f with
-    | indirect _ => exact h
+    | indirect _ =>
+      obtain ⟨fty, cargs, h1, h2, h3, h4⟩ := h
+      exact ⟨fty, cargs, h1, h2, h3, funTypeOk_volTrue h4⟩
     | direct _ =>
       obtain ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, -, h8, h9⟩ := h
-      exact ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h8, h9⟩
+      exact ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h8, funTypeOk_volTrue h9⟩
   | _ => trivial
 
 /-- What every instruction of a lowered body satisfies: its symbols are
@@ -700,9 +736,9 @@ end
 
 section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
-variable {p : Ast.Program} {opt : List Rules.Rule}
+variable {p : Ast.Program} {opt : List Rules.Rule} {va : VaOffs}
 
-theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt i k).1, MGood p (C.usedSyms p) x := by
+theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt va i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | call dst f sig args =>
     cases f with
@@ -744,10 +780,10 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
       · cases sig.ret <;> rfl
       · exact hft
   | _ =>
-    exact mGood_of_syms (selInstr_syms opt _ h.1.1 trivial k)
+    exact mGood_of_syms (selInstr_syms opt va _ h.1.1 trivial k)
 
 theorem selInst_good {i : Cfg.Inst} (h : InstGood p i) (k : Nat) :
-    ∀ x ∈ (selInst opt i k).1, MGood p (C.usedSyms p) x := by
+    ∀ x ∈ (selInst opt va i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | op i => exact selInstr_good h k
   | alloc _ | free _ | dynAlloc _ _ _ | alloca _ _ => intro x hx; exact nomatch hx
@@ -794,7 +830,7 @@ end
 
 section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
-variable {p : Ast.Program} {q : Lc.Unit} {opt : List Rules.Rule}
+variable {p : Ast.Program} {q : Lc.Unit} {opt : List Rules.Rule} {va : VaOffs}
 
 theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p (C.usedSyms p) x := by
   intro x hx
@@ -804,7 +840,7 @@ theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p 
   · exact ⟨by simp [instrSyms, opndSyms, addrSyms], trivial⟩
 
 theorem selBody_good : ∀ {is : List Cfg.Inst}, (∀ i ∈ is, InstGood p i) → ∀ k,
-    ∀ x ∈ (selBody opt is k).1, MGood p (C.usedSyms p) x
+    ∀ x ∈ (selBody opt va is k).1, MGood p (C.usedSyms p) x
   | [], _, k => by simp [selBody_nil]
   | i :: is, h, k => by
     rw [selBody_cons]
@@ -814,11 +850,11 @@ theorem selBody_good : ∀ {is : List Cfg.Inst}, (∀ i ∈ is, InstGood p i) �
     · exact selBody_good (fun j hj => h j (List.mem_cons_of_mem _ hj)) _ x hx
 
 theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b) (k : Nat) :
-    (∀ x ∈ (selBlock opt b k).1.body, MGood p (C.usedSyms p) x) ∧
-      (∀ g ∈ termSyms (selBlock opt b k).1.term, SymGood p (C.usedSyms p) g) ∧
-      (∀ w r, (selBlock opt b k).1.term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
+    (∀ x ∈ (selBlock opt va b k).1.body, MGood p (C.usedSyms p) x) ∧
+      (∀ g ∈ termSyms (selBlock opt va b k).1.term, SymGood p (C.usedSyms p) g) ∧
+      (∀ w r, (selBlock opt va b k).1.term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
   obtain ⟨hi, ht⟩ := h
-  have := selTerm_good (opt := opt) ht (selBody opt b.body k).2
+  have := selTerm_good (opt := opt) ht (selBody opt va b.body k).2
   refine ⟨?_, this.2.1, this.2.2⟩
   rw [selBlock_body]
   intro x hx
@@ -843,10 +879,10 @@ theorem select_good {g : Cfg.Unit} (hg : ∀ fn ∈ g.funcs, ∀ lb ∈ fn.block
   rcases hlb with rfl | hlb
   · exact ⟨entryBlock_good _, by simp [entryBlock, termSyms], by simp [entryBlock, Backend.X64.retWidthOk]⟩
   · obtain ⟨l, mb⟩ := lb
-    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks opt hlb
-    have := selBlock_good (opt := opt) (hb _ hlb') k
+    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks opt fn.va hlb
+    have := selBlock_good (opt := opt) (va := fn.va) (hb _ hlb') k
     refine ⟨this.1, this.2.1, ?_⟩
-    cases hterm : (selBlock opt b k).1.term with
+    cases hterm : (selBlock opt fn.va b k).1.term with
     | ret v =>
       cases v with
       | some v =>

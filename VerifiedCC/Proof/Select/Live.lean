@@ -227,7 +227,18 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
       simp only [FAct.instr, ev p (fun u hu => by simp [instrUses, hu]), ev q (fun u hu => by simp [instrUses, hu]),
         ev st (fun u hu => by simp [instrUses, hu]), hv, hw, hz, Option.bind_eq_bind, Option.bind_some, h0,
         ↓reduceIte]; rfl
-  | call | vload | vstore | aload | astore | armw | afence | vaStart | vaEnd => simp [FAct.instr] at h
+  | call | vload | vstore | aload | astore | armw | afence => simp [FAct.instr] at h
+  | vaStart p =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨⟨gp, fp, o⟩, hva, r, hr, v, hv, hw, m₁, hm, rfl, rfl⟩ := h
+    refine ⟨e₂, ?_, by simpa [instrDef] using hA⟩
+    simp only [FAct.instr, ev p (fun u hu => by simpa [instrUses] using hu), hv, hva, hr, hw, ↓reduceIte,
+      Option.bind_eq_bind, Option.bind_some, hm]; rfl
+  | vaEnd p =>
+    simp only [FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨e₂, rfl, by simpa [instrDef] using hA⟩
   | farith x op p q =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h

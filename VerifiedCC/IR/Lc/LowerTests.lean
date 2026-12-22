@@ -631,10 +631,11 @@ theorem string_step_bytes :
       [23, 15, 7, 3, 1].map Lower.pieceLen = [8, 8, 4, 2, 1] := by
   decide +kernel
 
--- Arrays initialised from string literals lower, and a volatile one is
--- refused by `compInitStep` (`slice.init`) besides its type.
+-- Arrays initialised from string literals lower, and an automatic
+-- volatile one is refused, as a local and by `compInitStep`
+-- (`slice.volatile`, c-2c).
 #guard (lowerSrc "int f(void) { char s[] = \"ok\"; char t[2] = \"ab\"; char u[8] = \"xy\"; return s[0] + t[1] + u[7]; }").toBool
-#guard (rejections "int f(void) { volatile char s[3] = \"ab\"; return 0; }").contains "slice.init"
+#guard rejections "int f(void) { volatile char s[3] = \"ab\"; return 0; }" = ["slice.volatile", "slice.volatile"]
 -- Rows of an array of arrays, through a member (the type itself in the
 -- slice): refused by the string step's `rowsOnPath`, `slice.init`.
 #guard rejections "struct R { char m[2][4]; }; int f(void) { struct R r = {{\"ab\", \"cd\"}}; return 0; }" = ["slice.init", "slice.init"]
@@ -2425,7 +2426,7 @@ def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn
 /-- **The typing facts' pin** (`Typed.check` is `checkAt true`, #692): a
 floating result is refused off the floats slice, and accepted by the
 typing facts of the language the compiler accepts. -/
-theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit, Frontend.Typed.check dblUnit) = (false, true) := by
+theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit false true, Frontend.Typed.check dblUnit) = (false, true) := by
   decide +kernel
 
 /- Each operand is checked once (`Typed.fltNode`): 40 nested floating
@@ -2650,18 +2651,128 @@ def callVaF (src : String) (f : String) : Option (List (Bool × List Ast.CType))
 #guard bodyTagsF "void g(void (*p)(int, ...)) { p(1); }" "g" |>.contains "call indirect"
 #guard callVaF "void g(void (*p)(int, ...)) { p(1); }" "g" = some [(true, [])]
 
-/-! ### `va_start` and `va_end` (varargs-defs PR 1b-i)
+/-! ### `va_start` and `va_end` (varargs-defs PR 1b)
 
 The lowering emits a `vaStart` and a `vaEnd` through the pointer `ap`
-decays to (`Red.vaStart`, `Red.vaEnd`), in order: the unchecked lowering
-(`bodyTagsAny`, `Lower.unit`) emits both, and until PR 1b-ii the source
-predicates refuse each builtin at its own site (`slice.expr`, twice), so
-`Compile.lower` rejects the fixture. -/
+decays to (`Red.vaStart`, `Red.vaEnd`), in order (`bodyTagsAny`,
+`Lower.unit`). The source predicates admit them when, in the
+elaborated tree, the builtin is the whole expression of an expression
+statement, not inside a statement expression or compound literal, and
+its operand is the decay of an automatic `va_list` object named
+directly, neither `const` nor `volatile` (`Slice.checkVaUses`); the object is otherwise used as
+any object is. -/
+
+/-- The source lowers through the checked entry point (`lower`), with
+neither a rejection nor an internal error. -/
+def vaLowers (src : String) : Bool :=
+  match lowerSrc src with
+  | .ok _ => true
+  | .error _ => false
 
 def vaSrc : String :=
   "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return n; }"
 
 #guard (bodyTagsAny vaSrc "f").filter (fun (t : String) => t == "vaStart" || t == "vaEnd") = ["vaStart", "vaEnd"]
-#guard rejections vaSrc = ["slice.expr", "slice.expr"]
+#guard vaLowers vaSrc
+
+/-- The diagnostics' messages, for pinning which `Slice.checkVaUses` check refuses. -/
+def rejectionMsgs (src : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map (·.message)).toList
+    | _ => []
+
+def vaPre : String :=
+  "int vprintf(const char*, __builtin_va_list); void *echo(__builtin_va_list); "
+
+open VerifiedCC.Frontend.Slice (vaPlaceMsg vaOperandMsg) in
+/-- The diagnostics' lines and messages. -/
+def rejectionLines (src : String) : List (Nat × String) :=
+  match parse src with
+  | .error e => [(0, e)]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map fun r => ((r.loc.map (·.line)).getD 0, r.message)).toList
+    | _ => []
+
+open VerifiedCC.Frontend.Slice (vaPlaceMsg vaOperandMsg)
+
+-- Forwarding the list to a `va_list` parameter is admitted (Quake's shape),
+-- and so is a read through a foreign function's alias of it after
+-- `va_end`: `va_end` keeps the bytes (docs/C-SEMANTICS.md, c17-1378-1).
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); return 0; }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); void *alias = echo(ap); __builtin_va_end(ap); void *saved; __builtin_memcpy(&saved, (unsigned char *)alias + 16, sizeof saved); return saved != 0; }")
+-- The object is used as any object is: returned, copied, read, saved for
+-- use after its block, passed for a variadic argument.
+#guard vaLowers (vaPre ++ "void *f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return ap; }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_list c; __builtin_memcpy(c, ap, sizeof ap); __builtin_va_end(ap); return c[0].gp_offset; }")
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { void *p; { __builtin_va_list ap; __builtin_va_start(ap, fmt); p = ap; } return p != 0; }")
+#guard vaLowers (vaPre ++ "int g(int, ...); int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); g(1, ap); __builtin_va_end(ap); return n; }")
+-- `sizeof ap` is the constant 24 (C17 6.5.3.4p2: not evaluated), so its
+-- function has no load (`Instr.tag` writes one as `load <type>`); the
+-- control, reading `n`, has one, so the filter can see a load.
+def vaLoads (src : String) : List String :=
+  (bodyTagsAny src "f").filter (fun (t : String) => t.startsWith "load")
+#guard vaLowers (vaPre ++ "unsigned long f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return sizeof ap; }")
+#guard vaLoads (vaPre ++ "unsigned long f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return sizeof ap; }") = []
+#guard vaLoads (vaPre ++ "unsigned long f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return n; }") ≠ []
+-- A `va_list` local of a nested block or a loop body, and a `va_start` in a
+-- `for` initialiser (an expression statement once desugared).
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } return 0; }")
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { for (int i = 0; i < 2; i++) { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } return 0; }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; for (__builtin_va_start(ap, n); n; n--) ; __builtin_va_end(ap); return n; }")
+-- Placement: an operand (comma, cast to `void`), a `for` step, or inside a
+-- statement expression, is refused, with the placement message.
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n), n++; __builtin_va_end(ap); return n; }") = [vaPlaceMsg]
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; (void)__builtin_va_start(ap, n); __builtin_va_end(ap); return n; }") = [vaPlaceMsg]
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); for (; n; __builtin_va_end(ap)) n = 0; return n; }") = [vaPlaceMsg]
+#guard (rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; ({ for (; n; __builtin_va_start(ap, n)) n = 0; ; }); __builtin_va_end(ap); return n; }")).contains vaPlaceMsg
+#guard (rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); ({ __builtin_va_end(ap); ; }); return n; }")).contains vaPlaceMsg
+-- Each offending builtin has its own diagnostic, at its own line: two
+-- misplaced ones in one conditional, and a bad operand beside a good one.
+#guard rejectionLines (vaPre ++ "int f(int n, ...) { __builtin_va_list ap, aq;\n__builtin_va_start(ap, n);\nn ? __builtin_va_end(ap)\n  : __builtin_va_end(aq);\nreturn n; }") =
+  [(3, vaPlaceMsg), (4, vaPlaceMsg)]
+#guard rejectionLines (vaPre ++ "int f(int n, ...) { static __builtin_va_list aq; __builtin_va_list ap;\n__builtin_va_start(ap, n);\n__builtin_va_end(aq);\n__builtin_va_end(ap);\nreturn n; }") =
+  [(3, vaOperandMsg)]
+/-- The diagnostics' lines, columns and messages. -/
+def rejectionCols (src : String) : List (Nat × Nat × String) :=
+  match parse src with
+  | .error e => [(0, 0, e)]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map fun r => ((r.loc.map (·.line)).getD 0, (r.loc.map (·.col)).getD 0, r.message)).toList
+    | _ => []
+-- Two misplaced builtins on one line have their own columns, each its
+-- call's opening parenthesis (columns 21 and 44).
+#guard rejectionCols (vaPre ++ "int f(int n, ...) { __builtin_va_list ap, aq;\n__builtin_va_start(ap, n);\nn ? __builtin_va_end(ap) : __builtin_va_end(aq);\nreturn n; }") =
+  [(3, 21, vaPlaceMsg), (3, 44, vaPlaceMsg)]
+-- A builtin both misplaced and with a bad operand has one diagnostic, the
+-- placement one.
+#guard rejectionLines (vaPre ++ "void f(int n, ...) { static __builtin_va_list ap;\n(void)__builtin_va_end(ap);\n}") =
+  [(2, vaPlaceMsg)]
+/-- `rejectionLines`, only the `Slice.checkVaUses` diagnostics. -/
+def vaRejectionLines (src : String) : List (Nat × String) :=
+  (rejectionLines src).filter fun (_, m) => m == vaPlaceMsg || m == vaOperandMsg
+-- Inside a statement expression or a compound literal's initialiser, each
+-- builtin is misplaced, at its own line, with a bad operand still placement
+-- only.
+#guard vaRejectionLines (vaPre ++ "int f(int n, ...) { __builtin_va_list ap;\n__builtin_va_start(ap, n);\n({\n__builtin_va_end(ap);\n__builtin_va_end(ap);\n});\nreturn n; }") =
+  [(4, vaPlaceMsg), (5, vaPlaceMsg)]
+#guard vaRejectionLines (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; static __builtin_va_list aq;\nint k = (int){\n(__builtin_va_start(ap, n),\n__builtin_va_end(aq), 1)};\nreturn k; }") =
+  [(3, vaPlaceMsg), (4, vaPlaceMsg)]
+-- The restriction applies to the elaborated tree: a GNU `return` of a
+-- `void` builtin in a `void` function is an expression statement and a
+-- return there, and a `_Generic` selection is its selected association
+-- (C17 6.5.1.1p3), so both are admitted as that statement and operand.
+#guard vaLowers (vaPre ++ "void f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); return __builtin_va_end(ap); }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; _Generic(n, int: __builtin_va_start(ap, n), default: (void)0); __builtin_va_end(_Generic(n, int: ap, default: ap)); return n; }")
+-- Operand: a static, `const` or member `va_list`, with the operand message
+-- at both builtins.
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { static __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return 0; }") = [vaOperandMsg, vaOperandMsg]
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { const __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return 0; }") = [vaOperandMsg, vaOperandMsg]
+#guard rejectionMsgs (vaPre ++ "struct s { __builtin_va_list ap; }; int f(int n, ...) { struct s x; __builtin_va_start(x.ap, n); __builtin_va_end(x.ap); return n; }") = [vaOperandMsg, vaOperandMsg]
+-- A `volatile` list (its element's qualifier, C17 6.7.3p10) has the operand
+-- message at each builtin, beside the typing refusals.
+#guard vaRejectionLines (vaPre ++ "int f(int n, ...) { volatile __builtin_va_list ap;\n__builtin_va_start(ap, n);\n__builtin_va_end(ap);\nreturn 0; }") =
+  [(2, vaOperandMsg), (3, vaOperandMsg)]
 
 end VerifiedCC.IR.Lc.LowerTests
