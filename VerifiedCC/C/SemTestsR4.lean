@@ -190,6 +190,27 @@ theorem startup_slot_whole_pre :
       (preWhole 0 8).pre [] [] (slotMem (slotBlk envObjBlk 8 .whole)).envView :=
   ⟨(slot_pre_iff _ _ _).2 rfl, (slot_pre_iff _ _ _).2 rfl, (slot_pre_iff _ _ _).2 rfl⟩
 
+/-- Slot 0 of a foreign function's block holding a fragment of an
+ambiguous pointer with sub `s`: `AByte.Whole`'s `.amb` case. -/
+def ambBlk (s : PtrSub) : Block :=
+  { fnEnvBlk with contents := fun j => if j = 0 then .frag (.amb 1 2 0 s) 0 else .undef }
+
+theorem startup_amb_sub_excluded (L : Linked) (s : PtrSub) (hs : s ≠ .whole) : ¬ InitMem L (slotMem (ambBlk s)) := by
+  intro hm
+  have := startup_preWhole (b := 0) (blk := ambBlk s) hm rfl (.inl rfl) 0 [] _ rfl
+  exact hs (by simpa [ambBlk, AByte.Whole] using this)
+
+theorem startup_amb_whole_pre : (preWhole 0 0).pre [] [] (slotMem (ambBlk .whole)).envView := by
+  intro blk h
+  simp only [Mem.envView, slotMem, ↓reduceIte, Option.map_some, Option.some.injEq] at h
+  subst h
+  simp [ambBlk, AByte.Whole]
+
+theorem startup_amb_sub_pre_fails :
+    ¬ (preWhole 0 0).pre [] [] (slotMem (ambBlk ⟨some ⟨0, 8⟩, none, none⟩)).envView := fun h => by
+  have := h _ rfl
+  simp [ambBlk, AByte.Whole, PtrSub.whole] at this
+
 theorem startup_slot_sub_pre_fails :
     ¬ (preWhole 0 8).pre [] [] (slotMem (slotBlk envObjBlk 8 ⟨some ⟨0, 8⟩, none, none⟩)).envView :=
   fun h => by simpa [PtrSub.whole] using (slot_pre_iff _ _ _).1 h

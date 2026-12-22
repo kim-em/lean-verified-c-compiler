@@ -41,7 +41,7 @@ statement mentions lives in the library `VerifiedCCSpec`
 abstract bytes and placement constraints in `C/Ptr.lean`, data only,
 copied from the spike, with a pointer's bound, designation and identity
 evidence, `Bound`, `Des` and `Ev`; and the shared constructors of that
-metadata in `C/PtrSub.lean`: `PCtx`, `Des.resolve`, `Des.boundOf`,
+metadata in `C/PtrSub.lean`, which no main statement mentions yet: `PCtx`, `Des.resolve`, `Des.boundOf`,
 `Des.extentOf`, `Des.flexEnd`, `Ev.agrees`, `PtrSub.root`,
 `PtrSub.member`, `PtrSub.bfDes`, `PtrSub.decay`, `PtrSub.complexPart`,
 `PtrSub.conv` and `PtrSub.reload`, docs/design/SUBOBJECT-PTR.md,

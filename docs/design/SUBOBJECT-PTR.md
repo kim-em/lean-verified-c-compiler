@@ -1018,8 +1018,9 @@ separately. Both routes are in S2b's obligations and corpus list.
   3. a fresh `d`: `bound' = d.top`, the base's bound (section 3);
   4. otherwise `bound' = Des.extentOf d R`, the witnessed array's own
      extent: `R`'s own range as an array, `n` elements,
-  or for an incomplete or flexible-like array the elements that fit
-  below `Des.flexEnd d R.path`. This is not `Des.boundOf d R`, which for
+  or for a flexible-like array the elements that fit below
+  `Des.flexEnd d R.path`, and for an incomplete one off the policy those
+  below its containing structure's end (`Des.memberEnd`). This is not `Des.boundOf d R`, which for
   an array element gives the enclosing array's range (the arithmetic
   range of a pointer designating the element): the decay of the row
   `a[0]` of `int a[2][3]` is bounded by `[0, 12)`, so `a[0][3]` (N2) and
@@ -2186,7 +2187,9 @@ item 2, and the zero-size precedence).
   array at the block's end (section 3.2).
 - **Flexible array members** (6.7.2.1p18): the member's bound runs from
   its offset to its flexible endpoint (`Des.flexEnd`: the innermost
-  enclosing union's end, or the root's `lim`), in whole elements. For a structure in
+  enclosing union's end, or the root's `lim`), in whole elements; off
+  the policy, a nested one's runs to its containing structure's end
+  (`Des.memberEnd`). For a structure in
   untyped storage (`malloc`), the root is the fresh one made at the first
   member selection, unbounded since `p` is whole, so `p->a[k]` is
   bounded by the allocation as today, also after a conversion back from
@@ -4050,11 +4053,9 @@ reassembled with the bound and designation kept and no evidence.
 ## 11. Deferred to the implementing PRs, and open items
 
 Deferred:
-- The exact spelling of `Des.boundOf`, `subAt?` and `Des.Decl`, and
-  whether `Des.ty` and `Ev.ty` are `QualType`s or table indices (section 2.2). An
-  index alone cannot encode a variably modified snapshot (one
-  declaration of `int (*p)[n]` gives several), so an index form carries
-  the evaluated dimension vector beside it.
+- The exact spelling of `subAt?` and `Des.Decl`. (Settled in S2a P1:
+  `Des.ty` and `Ev.ty` are `QualType`s, snapshots included, and
+  `Des.boundOf` is spelled so, section 2.2.)
 - The `Narrow` and `ConvSub` payloads of the IR instructions (S2a).
 - The full fixture list per row of section 4, and the mutants.
 - The instrumented intake pass of the corpus gate (section 10.3).
@@ -4064,23 +4065,27 @@ Deferred:
   when intake admits that layout.
 
 Precondition before any PR makes a non-`whole` `PtrSub` reachable (the
-switch-on PRs of S2a, P5 and P6; coordinator, 22 Dec): every verdict on
-`Ptr` values must be shown to depend on locations only (with every other
-input, placement, liveness and the memory state, fixed, a change to the
-`PtrSub` alone changes no verdict), and every rule
-that moves a sub must be shown to carry, clear or reconcile it as
-intended. The location-only verdicts are `==` and `!=` (`Mem.PtrEq`,
+switch-on PRs of S2a, P5 and P6; coordinator, 22 Dec): every comparison
+and every other representation or observation operation on `Ptr`
+values, which must ignore metadata, must be shown to depend on locations
+only (with every other input, placement, liveness and the memory state,
+fixed, a change to the `PtrSub` alone changes none of their verdicts),
+and every rule that moves a sub must be shown to carry, clear or
+reconcile it as intended. These location-only verdicts are `==` and `!=` (`Mem.PtrEq`,
 `Mem.observe`), relational comparison, pointer-to-integer conversion,
 `memcmp`, the reachability of a stored word (`Mem.WordReach`), the
 held-pointer check (`heldBytes`), and any use of `Ptr`'s derived
 `DecidableEq` or `=` as a structural identity check. The verdicts that
 read bounds (`Mem.PtrAdd`, `Mem.Resolve` and the accesses they check) are
-required instead to read only the bound the rules of section 3 carry.
+required instead to read only the bound the rules of section 3 carry,
+and those that read the designation (the access, volatility and
+writability checks of section 5) only the designation they carry.
 The transport is the pointer bytes stored in memory (`AByte.frag`,
 `encode`, which carry the sub, section 3.6), their reading back
 (`wholePtr`, where matching locations and fragment indices decide
 whether reassembly succeeds and the fragments' common metadata
-determines the returned sub, and the object and function decode
+determines the returned sub, `.whole` where they disagree on it,
+section 3.6, and the object and function decode
 dispatches `Decode.ptrWhole`, `Decode.fnWhole`, `Decode.ptrInts` and
 `Decode.fnInts`, the function pointer's integer-byte route), and the
 reload of section 3.6, which reconciles it. The rules that bring pointers in

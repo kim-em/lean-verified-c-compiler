@@ -219,7 +219,7 @@ another length. -/
 def Des.elemsOf (ctx : PCtx) (d : Des) (A : DObj) : Option (Nat × Nat) :=
   match A.ty with
   | .mk (.array e len) _ _ =>
-    (ctx.obj d).size e.ty |>.map fun sz =>
+    (if d.lim < A.off then none else (ctx.obj d).size e.ty) |>.map fun sz =>
       let fit (hi : Nat) := (hi - A.off) / sz
       (sz, if sz = 0 then (match len with | .fixed k => k | _ => 0)
            else if (ctx.fx d).flex A.path then fit (d.flexEnd ctx A.path)
@@ -237,7 +237,7 @@ def Des.endOf (ctx : PCtx) (d : Des) (A : DObj) : Option Nat :=
    | _ => (ctx.size d.unit A.ty).map (A.off + ·)).filter (· ≤ d.lim)
 
 /-- The object at path `p` of `d`'s root view (the function form of
-`Sub` under `d`'s policy, which also keeps to the designation's span):
+`Sub` under `d`'s policy; the span is checked by `Des.endOf`, `Des.objAtOff?`):
 every element step within its array's elements (`Des.elemsOf`). -/
 def Des.objAt? (ctx : PCtx) (d : Des) (p : List SubobjectStep) : Option DObj :=
   go ⟨[], d.«at», d.ty⟩ p
@@ -420,7 +420,7 @@ def Des.arrBound (ctx : PCtx) (d : Des) (A : DObj) : Option Bound :=
 
 /-- `Des.extentOf d R` (SUBOBJECT-PTR section 3.2, case (a), item 4): the
 array `R`'s own extent, its elements (for an incomplete or flexible-like
-array, those below `Des.flexEnd`); for a fresh `d`, `d.top`. -/
+array, those below `Des.flexEnd`, off the policy `Des.memberEnd`); for a fresh `d`, `d.top`. -/
 def Des.extentOf (ctx : PCtx) (d : Des) (R : DObj) : Option Bound :=
   if d.fresh then d.top else d.arrBound ctx R
 
@@ -728,7 +728,7 @@ object; in elements mode, of its array; for a part pointer, of the
 complex object) with `T` compatible with that object's, element's or
 part's type. In object mode the one-past position of an array is that
 of its elements (`Des.arrBound`): of an incomplete or flexible-like one
-below its flexible endpoint (section 3.8), of a fresh view's within its
+below its flexible endpoint (section 3.8), off the policy `Des.memberEnd`, of a fresh view's within its
 span; none past `d.lim` (`Des.endOf`). -/
 def Des.sameType (ctx : PCtx) (d : Des) (off : Nat) (T : QualType) : Bool :=
   let m (t : QualType) := ctx.tyMatch ctx.unit T ctx.dims d.unit t []

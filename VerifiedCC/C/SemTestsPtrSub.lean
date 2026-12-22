@@ -337,13 +337,16 @@ example : Sub (.ofLevel 0 ⟨Target.x86_64_linux, 0, comps, #[], compTy 4⟩) �
 
 /-! ### Round-1 review fixtures
 
-The check of each fix is an `example` the kernel decides, or for the
-zero-stride `trailElem` fix the theorem `trailElem_zero_stride`, proved
-by cases; the `#guard`s around them are the controls. -/
+Each fix is checked by assertions, `example`s the kernel decides and
+`#guard`s alike (the function-return cases, for one, by `#guard`s), and
+the zero-stride `trailElem` fix by the theorem `trailElem_zero_stride`,
+proved by cases. -/
 
 /-! #### The type walks see through atomic types and function returns (P2-1) -/
 
-/-- `int (*)[n]`, `_Atomic(int (*)[n])` and `int (*f(void))[n]`. -/
+/-- `int (*)[n]`, `_Atomic(int (*)[n])` and the function type of the
+block-scope `typedef int (*Fn(void))[n];` (a function declared with that
+type would have linkage, which C17 6.7.6.2p2 forbids). -/
 def vlaP : QualType := .mk (.pointer (arrTy intTy (.variable "n"))) {} none
 def atomVla : QualType := .mk (.atomic vlaP.ty 8 8) {} none
 def fnVla : QualType := .mk (.function (.mk vlaP [] false true)) {} none
@@ -1010,7 +1013,7 @@ and descendants at its address. -/
 def refResolve (ctx : PCtx) (d : Des) (off : Nat) (m : QualType → Bool) : Option DObj := do
   let B ← d.objAtOff? ctx off
   if m B.ty then some B
-  else match ((d.ancestorsOf ctx B).map (·.1) ++ allDown ctx d 8 B).filter (m ·.ty) with
+  else match ((d.ancestorsOf ctx B).map (·.1) ++ allDown ctx d ((ctx.comps d.unit).size + 2) B).filter (m ·.ty) with
     | [R] => some R
     | _ => none
 
@@ -1028,7 +1031,8 @@ def agree (c : PCtx) (d : Des) (off : Nat) (m : QualType → Bool) : Bool :=
 #guard agree (ctx 16) dSh' 0 (· == intTy)
 #guard agree (ctx 16) dSh' 0 (fun t => t == intTy || t == compTy 1)
 #guard agree (ctx 8) dAH 0 (· == intTy) && agree (ctx 8) dAH 0 (· == compTy 0)
-#guard agree (ctx4 8) (dCZ 1) 0 (· == longTy)
+def ctxZ1 : PCtx := { ctx 8 with comps := fun _ => chainZ 1 }
+#guard agree ctxZ1 (dCZ 1) 0 (· == longTy) && (dCZ 1).resolveBy ctxZ1 0 (· == longTy) == some ⟨[.member 0 1], 0, longTy⟩
 
 /-! #### A complex part of an element (P3) -/
 
@@ -1040,5 +1044,20 @@ def pCAi : PtrSub := PtrSub.complexPart (ctx 32) pCAe 16 cplxTy
 #guard pCAi.bound == pCAe.bound && pCAe.bound.isSome
 #guard pCAi.des.map (fun d => (d.path, d.elems, d.part)) == some ([.element 1], false, true)
 #guard pCAi.des.bind (·.objAtOff? (ctx 32) 24) == some ⟨[.element 1], 24, dblTy⟩
+
+/-! ### Round-5 review fixtures -/
+
+/-! #### An empty array's endpoint is within the view (P3) -/
+
+-- `F`'s empty `a` at 8, in elements mode: in an 8-byte view its end is
+-- at `lim`, so the reload, stickiness and bound see it; in a 4-byte view
+-- it starts past `lim` and is none of them.
+def dFae : Des := { dFa with elems := true }
+#guard dFae.sameType (ctx 8) 8 intTy && dFae.sticky (ctx 8)
+#guard !({ dFae with lim := 4 } : Des).sameType (ctx 8) 8 intTy
+#guard !({ dFae with lim := 4 } : Des).sticky (ctx 8)
+#guard ({ dFa with lim := 4 } : Des).boundAt (ctx 8) dFa.path == none
+#guard dFa.boundAt (ctx 8) dFa.path == some ⟨8, 8⟩
+#guard PtrSub.reload (ctx 8) ⟨some ⟨8, 8⟩, some { dFae with lim := 4 }, none⟩ 8 intTy != ⟨some ⟨8, 8⟩, some { dFae with lim := 4 }, none⟩
 
 end VerifiedCC.C.SemTestsPtrSub
