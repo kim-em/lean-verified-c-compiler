@@ -328,13 +328,6 @@ theorem act_memRes (hU : UnitsAt fl vo L) {a : Act} {m : Mem} (h : ActOK L a m) 
   have h := act_memFacts hU h hs
   ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1⟩
 
-/-- The result type of an activation with a result object satisfies the
-type predicate the Lower proof's padding argument uses
-(`Slice.copyTyOk`, `act_memFacts`). -/
-theorem act_memCopy (hU : UnitsAt fl vo L) {a : Act} {m : Mem} (h : ActOK L a m) (hs : a.resDest.isSome) :
-    Slice.copyTyOk (L.comps a.unit) ((L.comps a.unit).size + 1) a.fn.type.ret.ty = true :=
-  (act_memFacts hU h hs).2.2.2.2
-
 /-- The `.ret` clause of `SInvAt` for a return with value `v`, given
 that `v` is `.void` or has as many bytes as the result type's size when
 there is a result object. Whether that object is still valid is checked

@@ -62,9 +62,12 @@ theorem retMem_lastWindow {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Even
     {l : Option C.Event} {t' : Lc.State} (hsig : a'.fn.sig.ret = some .ptr)
     (h : Lc.Step us E log (.ret (.ptr pRes) .stop a' [] mSt) l t') :
     ∃ c', C.Step LS E log (.ret (.agg zeros) .stop aS [] mGood) l c' ∧ ((t' = .wrong ∧ c' = .wrong) ∨
-      ∃ e mC mL', c' = .wait (C.recordEv [] e) mC ∧ t' = .wait (Lc.recordEv [] e) mL' ∧ MemEq mC mL') :=
-  retMemRet_step (fun _ _ _ _ _ h => nomatch h) (fun _ _ _ _ h => nomatch h) rfl sz_t (by decide) al_t pad_zeros
-    store_zeros hsig rfl (exposeFrags_ints fun x hx => ⟨0, List.eq_of_mem_replicate hx⟩) (MemEq.refl _) h
+      ∃ e mC mL', c' = .wait (C.recordEv [] e) mC ∧ t' = .wait (Lc.recordEv [] e) mL' ∧ MemEq mC mL') := by
+  rcases retMemRet_step (L := LS) (bs := zeros) (k := .stop) (a := aS) (stk := []) (m := mGood) (stk' := [])
+    (fun _ _ _ _ _ h => nomatch h) (fun _ _ _ _ h => nomatch h) rfl sz_t (by decide) al_t pad_zeros store_zeros hsig rfl (exposeFrags_ints fun x hx => ⟨0, List.eq_of_mem_replicate hx⟩) (MemEq.refl _) h with
+    ⟨rfl, rfl, hc⟩ | ⟨_, _, _, m₃, _, rfl, -, rfl, -, -, hc⟩
+  · exact ⟨_, hc, .inl ⟨rfl, rfl⟩⟩
+  · exact ⟨_, hc, .inr ⟨_, _, _, rfl, rfl, memEq_withExt m₃.recordRet _⟩⟩
 
 /-- **So `Lc`'s return to the environment and C's `retOutMem`**: `Lc`
 returns the address with some event, and C, from the aggregate, returns
