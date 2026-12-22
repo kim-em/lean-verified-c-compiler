@@ -787,6 +787,31 @@ theorem commonDef_of_retained {units : List (Opts × Ast.Program)} {foreign : Li
     · simp [C.rewriteCommon, hcg] at hc'
     · rfl
 
+/-- **An entry `srcAt` keeps is one its unit keeps** (`Proof.Iface.kept`):
+a rewritten entry is a common definition, an unrewritten one is kept by
+its status or a use, which the rewrite does not change, or retained,
+which only a common definition is (`commonDef_of_retained`). -/
+theorem kept_at {units : List (Opts × Ast.Program)} {foreign : List Link.Component} {u : Nat}
+    {P : Ast.Program} {g : Ast.GlobalVar} (hP : (units.map (·.2))[u]? = some P)
+    (hn : (P.globals.toList.map (·.symbol)).Nodup) (hg : g ∈ P.globals.toList)
+    (hc : ((Proof.Iface.srcAtRw units foreign g).status != .declaration ||
+      (C.usedSyms (Proof.Iface.progRw (Proof.Iface.srcAtRw units foreign) P)).contains
+        (Proof.Iface.srcAtRw units foreign g).symbol ||
+      ((srcAt .x86_64_linux units foreign).retained u).contains (Proof.Iface.srcAtRw units foreign g).symbol) = true) :
+    Proof.Iface.kept P g = true := by
+  have hS := Proof.Iface.linkRw_srcAt units foreign
+  unfold Proof.Iface.kept
+  rcases hS.rw.keep g with e | ⟨hcd, -⟩
+  · rw [e] at hc
+    simp only [Proof.Iface.usedSyms_progRw hS.rw, Bool.or_eq_true] at hc
+    rcases hc with (h1 | h1) | h1
+    · rw [h1]; rfl
+    · rw [h1, Bool.or_true]
+    · have h2 := Proof.Iface.tentative_of_commonDef (commonDef_of_retained hP hn hg h1)
+      revert h2; cases g.status <;> intro h2 <;> first | rfl | exact absurd rfl h2
+  · have h2 := Proof.Iface.tentative_of_commonDef hcd
+    revert h2; cases g.status <;> intro h2 <;> first | rfl | exact absurd rfl h2
+
 /-- **An object the interface of `srcAt` lists as volatile** is, as for
 the units as elaborated (`Proof.Iface.volsOf_mem`), a kept global `g`
 of a unit `u` with a volatile part, lowered to a global `y` of the
@@ -820,19 +845,7 @@ theorem volsOf_mem_at {units : List (Opts × Ast.Program)} {foreign : List Link.
   split at he
   · next hc =>
     rw [Bool.and_eq_true] at hc
-    rw [hS.rw.type] at hc
-    have hk : Proof.Iface.kept P g = true := by
-      unfold Proof.Iface.kept
-      rcases hS.rw.keep g with e | ⟨hcd, -⟩
-      · rw [e] at hc
-        simp only [Thunk.get, Proof.Iface.usedSyms_progRw hS.rw, Bool.or_eq_true] at hc
-        rcases hc.2 with (h1 | h1) | h1
-        · rw [h1]; rfl
-        · rw [h1, Bool.or_true]
-        · have h2 := Proof.Iface.tentative_of_commonDef (commonDef_of_retained hP hn hg h1)
-          revert h2; cases g.status <;> intro h2 <;> first | rfl | exact absurd rfl h2
-      · have h2 := Proof.Iface.tentative_of_commonDef hcd
-        revert h2; cases g.status <;> intro h2 <;> first | rfl | exact absurd rfl h2
+    have hk : Proof.Iface.kept P g = true := kept_at hP hn hg hc.2
     obtain ⟨y, hy, hgy⟩ := Proof.Iface.mem_of_global (Proof.Lower.lower_ok hlow).2.2 hg hk
     obtain ⟨-, hsz, -, -⟩ := Proof.Iface.global_ok hgy
     have hcomp : (srcAt .x86_64_linux units foreign).target = Target.x86_64_linux := hS.target
@@ -840,7 +853,7 @@ theorem volsOf_mem_at {units : List (Opts × Ast.Program)} {foreign : List Link.
         some y.size := hsz
     rw [hcomp, hS.rw.type, hs, hS.rw.linkage, hS.rw.symbol] at he
     cases he
-    exact ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hc.1, hk, hgy, hy, rfl, rfl⟩
+    exact ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hS.rw.type g ▸ hc.1, hk, hgy, hy, rfl, rfl⟩
   · cases he
 
 /-- **A volatile byte of the layout is in a volatile global's extent**:
