@@ -197,6 +197,8 @@ try:
           and "src/env/helper.lo" in rep["object_paths"]
           and "helper" in rep["loader_undefined"]["ldso/dynlink.lo"]
           and rep["loader_objects"] == ["ldso/dlstart.lo", "ldso/dynlink.lo"], rep and rep.get("objects"))
+    check("the objects are listed in the map's link order",
+          R(rep).get("object_paths") == [os.path.splitext(k)[0] + ".lo" for k in STOCK], R(rep).get("object_paths"))
     check("the map shows libgcc's member selected", (rep or {}).get("libgcc_members") == ["_muldc3.o"],
           (rep or {}).get("libgcc_members"))
     img = (rep or {}).get("libc_so", {})
@@ -256,6 +258,13 @@ try:
     rc, rep, err = run(other, ["--map", os.path.join(spaced, "libc.map")])
     check("a map whose inputs are under another tree's obj/ is an input error",
           rc == 2 and "is not under" in err, (rc, err))
+    gone = os.path.join(work, "gone")
+    shutil.copytree(stock, gone)
+    gone_lo = os.path.join(gone, "obj", "src", "env", "helper.lo")
+    os.remove(gone_lo)
+    rc, rep, err = run(gone, ["--map", os.path.join(gone, "libc.map")])
+    check("a map input deleted since the link is an input error naming its path",
+          rc == 2 and f"{gone_lo} does not exist" in err, (rc, err))
 
     tiny = {"ldso/dynlink.c": f"{HID} int __dls3(void) {{ return 0; }}",
             "ldso/dlstart.c": f"{HID} int __dls3(void); {HID} int _dlstart_c(void) {{ return __dls3(); }}"}

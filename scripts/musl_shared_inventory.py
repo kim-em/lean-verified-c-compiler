@@ -371,14 +371,14 @@ def main(argv):
             los, src = map_objects(opts["--map"], build), "map"
             absent = [lo for lo in los if not os.path.isfile(os.path.join(build, "obj", lo))]
             if absent:
-                raise InputError(f"the map's input {absent[0]} is not under {os.path.join(build, 'obj')}")
+                raise InputError(f"the map's input {os.path.join(build, 'obj', absent[0])} does not exist")
         else:
             los, src = census(build), "directory"
         listed = listed_names(dlist)
         missing = [lo for lo in LOADER if lo not in los]
         if missing:
             raise InputError("no loader object " + ", ".join(missing) + " under " + os.path.join(build, "obj"))
-        rep = dict(objects=len(los), objects_from=src, object_paths=sorted(los),
+        rep = dict(objects=len(los), objects_from=src, object_paths=list(los),
                    loader_objects=sorted(lo for lo in los if lo in LOADER), listed=sorted(listed))
         boundary = {}
         for lo in LOADER:
