@@ -22,7 +22,11 @@ the return to the environment (`RetWin`).
   fallback (`retOutMemShareUB`: no exposure); `Lc`'s return to the
   environment is `retOutMem`, with `Lc`'s exposure, and its failure the
   second fallback (an exposure after which no conversion and closure
-  follow).
+  follow);
+* `retMem_run`: the `copy`, from the statement `return x;` (`StRAt.run`
+  of `LowSAt.retMem`): C runs `return x;` to `.ret (.agg bs)`, then its
+  store is the `copy`'s, or it cannot store (`retOutMemGone`, the
+  environment's violation).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -167,5 +171,234 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hV 
       rw [hm] at hto'
       cases hto' with
       | ptr h1 h2 => exact hno ⟨_, _, by rw [hsig]; exact .val (.ptr h1 h2)⟩
+
+/-! ### The copy -/
+
+/-- What the typing of `return x;` says when the result is returned in
+memory (`Typed.retMem`): the result goes in memory, and `x` and the
+conversion's value are of the result's type. -/
+theorem typed_retMem_facts {Y : Typed.Ctx} {ret : QualType} {x : String} {xt : QualType} {xc xl cf fe rp}
+    {t : QualType} {tc tl}
+    (h : Typed.retMem Y ret (.mk (.conv .lvalue (.mk (.var (.local x)) xt xc xl) cf fe rp) t tc tl) = true) :
+    C.retInMem Y.T Y.P.composites ret.ty = true ∧ (∃ vt, Y.varTy x = some vt ∧ vt.ty = ret.ty) ∧ t.ty = ret.ty := by
+  simp only [Typed.retMem, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨h1, h2⟩, -⟩, -⟩, h5⟩ := h
+  obtain ⟨vt, hvt, hv⟩ := (Option.any_eq_true _ _).1 h2
+  simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hv
+  exact ⟨h1, ⟨vt, hvt, hv.2⟩, h5⟩
+
+/-- **The copy of `return x;` into the result object** (`LowSAt.retMem`,
+at its `copy`): C returns the bytes of `x` (`Step.retSome`, `Red.unfold`,
+`Red.localVar`, `Red.loadAgg`, `Step.retV`) and, unless C is stuck or
+undefined on the way, reaches `.ret (.agg bs)`. If the result object
+cannot be stored into there, C's next step is the environment's
+violation (`retOutMemGone`). Otherwise C's store (`StoreAgg`, of the
+bytes with their padding zeroed: `PadStore`, `padStore_of`) is the
+`copy`'s, which then has a step: the two resolve the result object's
+address alike but for alignment (`resolve_one`), `x`'s object is the
+source, of the result's size, at offset 0, so it overlaps the result
+object only exactly, and neither touches a volatile byte (`LocalNoVol`,
+`InvAt.resNoVolHit`). -/
+theorem retMem_run {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps))
+    {log i S K a' stk' m' v xt xc xl fc fe rp ty c l k a stk m l' t' P X n₀ code ad n₁ L B kk sz}
+    (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hty : ty.ty = .composite kk) (hsz : C.objSize X.E.T X.E.P.composites ty.ty = some sz)
+    (hl : LowLAt X.E fl (.mk (.var (.local v)) xt xc xl) n₀ code ad n₁) (hk : LowKAt fl X k L B)
+    (hc : cfg S K = (flatS (.seq (seqList code) (.seq (.instr (.copy (.temp resTemp) ad sz
+        (aggPad X.E.T X.E.P.composites kk sz))) (.seq (.instr (.exposeFrags (.temp resTemp) sz))
+          (.ret (some ⟨.ptr, .temp resTemp⟩))))) ++ L, B))
+    (hm : MemEq m m') (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hinv : InvAt fl vo ps (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)))
+      k a stk m))
+    (hn : ¬ Stutter S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l' t') :
+    ReachAt fl EM ps us E i (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)))
+      k a stk m, log) l' t' := by
+  cases hl with
+  | «local» hsl =>
+  simp only [seqList, flatS, List.nil_append, List.cons_append] at hc
+  obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
+  -- The facts of the return, from the invariant.
+  obtain ⟨-, hact, P', B', hP', hg, hk'⟩ := hinv.sinv
+  replace hk' := Progress.goodK_of hk' (by nostop)
+  have hcs : (srcL ps).comps a.unit = P.composites := CStep.comps_of_unit hA.prog
+  have hPP : P' = P := by
+    have h₁ := hA.prog; rw [show ps[a.unit]? = some P' from hP'] at h₁; cases h₁; rfl
+  subst hPP
+  obtain ⟨cc, hcc⟩ : ∃ cc, a.fn.type.ret.ty = .composite cc := by
+    by_cases hr : ∃ cc, a.fn.type.ret.ty = .composite cc
+    · exact hr
+    · exact absurd hty (ret_notComp_of_typedAt hg.1 (fun k hk => hr ⟨k, hk⟩) _)
+  obtain ⟨x', xt', xc', xl', cf', fe', rp', t', tc', tl', heq, hxt, hxv, hxB⟩ := hg.retMem hcc
+  simp only [Ast.Expr.mk.injEq, ExprNode.conv.injEq, ExprNode.var.injEq, VarRef.local.injEq] at heq
+  obtain ⟨⟨-, ⟨e1, e2, e3, e4⟩, e5, e6, e7⟩, e8, e9, e10⟩ := heq
+  subst e1 e2 e3 e4 e5 e6 e7 e8 e9 e10
+  obtain ⟨hrim, ⟨vt, hvt, hvty⟩, htyr⟩ := typed_retMem_facts (typed_retMem_of_comp hg.1 hcc)
+  have hsm : a.resDest.isSome := by rw [← hA.res]; exact hrim
+  obtain ⟨p, hp⟩ := Option.isSome_iff_exists.1 hsm
+  obtain ⟨hlo, -, hal₀, hnv⟩ := Progress.act_memRes hU hact hsm
+  obtain ⟨al, hal⟩ := Option.isSome_iff_exists.1 hal₀
+  have hcopy := Progress.act_memCopy hU hact hsm
+  rw [hX] at hsz
+  have hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some sz := by
+    rw [hcs, ← htyr]; exact hsz
+  obtain ⟨bx, hbxk, hbx⟩ := Progress.GoodKAt.bound hk' v hxB
+  obtain ⟨lv, blkx, hlv, hblkx, hszx⟩ := hact.bound v bx hbx
+  obtain ⟨lv', hlv', hlvt⟩ := Progress.varTy_localVar hvt
+  rw [hlv] at hlv'; cases hlv'
+  rw [hlvt, hvty, hn] at hszx; cases hszx
+  have h16 : 16 < blkx.size := C.objSize_gt16_of_retInMem (T := (srcL ps).target) (cs := (srcL ps).comps a.unit)
+    (by rw [hcs]; exact hrim) hn
+  -- C's run to the return state.
+  have hxty : xt.ty = .composite cc := hxt.trans hcc
+  have hage : Progress.AggOK (srcL ps).target ((srcL ps).comps a.unit) (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp)
+      ty :=
+    ⟨hxv, hnv xt hxt hxv, ⟨cc, hxty⟩, by show (C.objSize _ _ xt.ty).isSome = true; rw [hxt, hn]; rfl⟩
+  have hrs : RStar (srcL ps) a (.src (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)) m
+      (.op (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty [.loc (.blk bx 0 .whole) []]) m :=
+    (RStar.single (RStep.red (C.Red.unfold rfl))).trans
+      (RStar.single ((RStep.red (C.Red.localVar hbx)).ctx (isCtx_one _ _)))
+  have hs₁ : C.Step (srcL ps) E log (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp)
+      ty c l))) k a stk m) none
+      (.expr (.src (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)) .ret k a stk m) := .retSome
+  by_cases hL : ¬ ∃ r m₁, C.Red ⟨srcL ps, a⟩
+      (.op (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty [.loc (.blk bx 0 .whole) []]) m r m₁
+  · exact .inl (silentBad_prepend (s' := (_, log)) ⟨hs₁, by simp⟩ (silentBad_of_redWrong (K := id) IsCtx.id hrs
+      (.inr ⟨_, _, _, rfl, by simp [C.RExpr.done], Progress.aggOK_in hage _, hL⟩)))
+  rw [Classical.not_not] at hL
+  obtain ⟨r, m₁, hr⟩ := hL
+  cases hr with
+  | @loadAgg _ _ _ _ _ _ _ _ _ _ bS oS _ _ _ hv hnvl hc' hn' hal' hla hcl => ?_
+  | load _ hacc =>
+    have hacc' : C.accessOf Target.x86_64_linux xt = _ := hacc
+    rw [Progress.accessOf_composite hxty] at hacc'; cases hacc'
+  | loadNullptr _ ht =>
+    have ht' : xt.ty = .nullptr := ht
+    rw [hxty] at ht'; cases ht'
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | defer hs => simp [C.storeLhs] at hs
+  cases hla with
+  | @mk blkS hres hblkS =>
+  have hn'' : C.objSize (srcL ps).target ((srcL ps).comps a.unit) xt.ty = some _ := hn'
+  rw [hxt, hn] at hn''; cases hn''
+  cases hres with
+  | blk hbS hlive hobj hsz1 hagn =>
+  rw [hblkx] at hbS; cases hbS
+  have hr1 : C.Red ⟨srcL ps, a⟩ (.op (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty [.loc (.blk bx 0 .whole) []]) m
+      (.val (.agg (C.Mem.getBytes blkx 0 blkx.size)) ([] ++ C.aggBits bx 0 blkx.size ++ C.aggTouches false bx 0 blkx.size))
+      m :=
+    .loadAgg hv hnvl hc' hn' hal' (.mk (.blk hblkx hlive hobj hsz1 hagn) hblkx) hcl
+  -- The return state.
+  have hrv : C.Step (srcL ps) E log (.expr (.val (.agg (C.Mem.getBytes blkx 0 blkx.size))
+      ([] ++ C.aggBits bx 0 blkx.size ++ C.aggTouches false bx 0 blkx.size)) .ret k a stk m) none
+      (.ret (.agg (C.Mem.getBytes blkx 0 blkx.size)) k a stk m) := .retV (fun h => by cases h)
+  have hrun : Plus (C.openLTS (srcL ps) E)
+      (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l))) k a stk m, log) []
+      (.ret (.agg (C.Mem.getBytes blkx 0 blkx.size)) k a stk m, log) ∨
+      SilentBad (C.openLTS (srcL ps) E)
+        (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l))) k a stk m, log) := by
+    have hs₁' : (C.openLTS (srcL ps) E).step
+        (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l))) k a stk m, log) none
+        (.expr (.src (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)) .ret k a stk m, log) :=
+      ⟨hs₁, by simp⟩
+    have hrv' : (C.openLTS (srcL ps) E).step (.expr (.val (.agg (C.Mem.getBytes blkx 0 blkx.size))
+        ([] ++ C.aggBits bx 0 blkx.size ++ C.aggTouches false bx 0 blkx.size)) .ret k a stk m, log) none
+        (.ret (.agg (C.Mem.getBytes blkx 0 blkx.size)) k a stk m, log) := ⟨hrv, by simp⟩
+    rcases hrs.plus_of_step (E := E) (c := .ret) (k := k) (stk := stk) (log := log) (RStep.red hr1) with h₁ | h₁
+    · exact .inl (Plus.step hs₁' (by simpa using h₁.star.trans (Star.single hrv')))
+    · exact .inr (silentBad_prepend (s' := (_, log)) ⟨hs₁, by simp⟩ h₁)
+  rcases hrun with hrun | hb
+  rotate_left
+  · exact .inl hb
+  have hinv₄ := InvAt.star hU hS.objs hS.novol hrun.star hinv
+  have hne := cNotInternal_of_res hinv₄ hp
+  -- The destination check.
+  by_cases hw : ¬ ∃ b off blk, C.Mem.Resolve m (m.norm p) blkx.size al b off ∧ m.blocks b = some blk ∧
+      blk.WritableBytes off blkx.size
+  · exact .inl (silentBad_of_star hrun.star ⟨(.envWrong, log), Star.single (l := none)
+      ⟨.retOutMemGone (v := .agg _) hne hp (fun h => by cases h) hn hal hw, by simp⟩, .inr trivial⟩)
+  rw [Classical.not_not] at hw
+  obtain ⟨b, off, blk, hR, hB, hW⟩ := hw
+  -- The padding.
+  have hkk : a.fn.type.ret.ty = .composite kk := htyr.symm.trans hty
+  have hpad : ∀ o, o ∈ aggPad X.E.T X.E.P.composites kk blkx.size ↔
+      o < blkx.size ∧ C.PadAt (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty o := by
+    intro o
+    rw [hX, mem_aggPad, hkk, hcs]
+    rw [hcs, hkk] at hcopy
+    exact and_congr_right fun _ => Frontend.padB_iff _ _ _ hcopy
+  have hlen : (C.Mem.getBytes blkx 0 blkx.size).length = blkx.size := by simp [C.Mem.getBytes]
+  have hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty (C.Mem.getBytes blkx 0 blkx.size)
+      (zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)) := by
+    refine Frontend.padStore_of hlo (zeroPad_length _ _) fun j hj => ?_
+    rw [zeroPad_getElem?, List.getElem?_eq_getElem hj]
+    by_cases hpj : C.PadAt (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty j
+    · exact .inr ⟨hpj, by simp [(hpad j).2 ⟨by omega, hpj⟩]⟩
+    · exact .inl ⟨hpj, by simp [show j ∉ aggPad X.E.T X.E.P.composites kk blkx.size from fun h => hpj ((hpad j).1 h).2]⟩
+  have hst := C.Mem.StoreAgg.mk (m := m) (n := blkx.size) (al := al) (p := p)
+    (bs := zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)) hR hB hW
+    (by rw [zeroPad_length, hlen])
+  have hsc : B.scopes = k.scopes := (lowK_scopes hk).symm
+  -- The `copy`'s premises.
+  have hmb : m'.blocks = m.blocks := hm.blocks.symm
+  have hnorm : ∀ q, m'.norm q = m.norm q := fun q => by rw [← hm]; rfl
+  have hRL : ∀ {q n al b off}, C.Mem.Resolve m q n al b off → C.Mem.Resolve m' q n al b off := fun h => by
+    rw [← hm]; exact h.ext _
+  have hevd : (Expr.temp (t := .ptr) resTemp).eval (a'.ctx us) a'.temps = some (.ptr p) := by
+    simp [Expr.eval, hA.resVal p hp]
+  have hevs : ∀ {sl}, X.E.slotOf v = some sl → (Expr.slot sl).eval (a'.ctx us) a'.temps = some (.ptr (.blk bx 0 .whole)) := by
+    intro sl hsl
+    have := (hA.atomR hS.lower).slot v sl (by rw [← hX]; exact hsl)
+    rw [hbx] at this
+    simp [Expr.eval, this]
+  have hdst : IR.NoVolHit m' b off blkx.size :=
+    (hinv₄.resNoVolHit hp hn (by omega) hR).of_blocks hmb
+  have hsrc : IR.NoVolHit m' bx 0 blkx.size :=
+    ((hinv.locals.1 bx (List.mem_append_left _ (List.mem_append_left _ hbxk))).hit 0 blkx.size).of_blocks hmb
+  have hdisj : b ≠ bx ∨ off + blkx.size ≤ 0 ∨ 0 + blkx.size ≤ off ∨ off = 0 := by
+    by_cases hbb : b = bx
+    · subst hbb
+      rw [hblkx] at hB; cases hB
+      have := (resolve_live hR hblkx).2.2
+      exact .inr (.inr (.inr (by omega)))
+    · exact .inl hbb
+  have hmS : MemEq ((m.commit p true).update b (C.Mem.setBytes blk off
+        (zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size))))
+      (((m'.commit p true).commit (.blk bx 0 .whole) true).update b (C.Mem.setBytes blk off
+        (zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)))) :=
+    memEq_upd (memEq_commit hm p true) b _
+  have hcopyL : ∀ {sl}, X.E.slotOf v = some sl → InstrStep (a'.ctx us) a'.temps (.copy (.temp resTemp) (.slot sl) blkx.size
+      (aggPad X.E.T X.E.P.composites kk blkx.size)) m' a'.temps
+      (((m'.commit p true).commit (.blk bx 0 .whole) true).update b (C.Mem.setBytes blk off
+        (zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)))) := fun hsl =>
+    .copy (by omega) (fun o ho => ((hpad o).1 ho).1) hevd (hevs hsl) (by rw [hnorm]; exact hRL (resolve_align1 hR))
+      (hRL (resolve_align1 (.blk hblkx hlive hobj hsz1 hagn))) (by rw [hmb]; exact hB) hW (by rw [hmb]; exact hblkx)
+      hdisj hdst hsrc
+  have hreach : ∀ {M}, MemEq ((m.commit p true).update b (C.Mem.setBytes blk off
+        (zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)))) M →
+      ReachAt fl EM ps us E i (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)))
+        k a stk m, log) none (.stmt .skip K a' stk' M) := fun hM =>
+    .inr ⟨_, _, .inl hrun, .inl (.retMem hp hA hn hal hps hst hstk hd
+      (.copied (by rw [cfg_skip, hK]) hsc hM (Nat.le_refl _)))⟩
+  cases h with
+  | instr hi =>
+    generalize hN : blkx.size = N at hi
+    cases hi with
+    | @copy _ _ _ pd ps' bd od bs' os blkd blks _ _ _ _ hd' hs' hRd hRs hbd _ hbs _ =>
+      subst hN
+      rw [hevd] at hd'; cases hd'
+      rw [hevs hsl] at hs'; cases hs'
+      rw [hnorm] at hRd
+      obtain ⟨rfl, rfl⟩ := resolve_det hR hRd
+      have hRs' : C.Mem.Resolve m' (.blk bx 0 .whole) _ 1 bs' os := hRs
+      cases hRs'
+      rw [hmb, hB] at hbd; cases hbd
+      rw [hmb, hblkx] at hbs; cases hbs
+      exact hreach hmS
+    | copyZero => omega
+  | instrUB _ _ hno => exact absurd ⟨_, _, hcopyL hsl⟩ hno
+  | vol hv => cases hv
+  | volUB hv => cases hv
+  | call hc => cases hc
+  | callUB hc => cases hc
 
 end VerifiedCC.Proof.Lower
