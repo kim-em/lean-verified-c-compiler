@@ -25,8 +25,8 @@ for the picked byte `x`, an element of the first 256 (docs/C-SEMANTICS.md,
 * `inc_steps`, `add_steps`: `p++`, `++p` and `p += 1` step for every
   completion, `p` then pointing to `a[x + 1]` (6.5.6p8: in the array or
   one past it, 6.5.2.4p2, 6.5.3.1p2, 6.5.16.2p3), which a reload reads
-  (`stored_load`); `inc_picked_steps`, `add_picked_steps`: likewise in
-  the memory of any pick, where `RedUB.picked` judges them;
+  (`stored_load`); `inc_picked_steps`, `add_picked_steps`: in the memory
+  of any pick, where `RedUB.picked` judges them, a step exists;
 * `dec_ub`: `p--` is undefined (`RedUB.picked`): the completion `0`
   reads `&a[0]`, and `p - 1` then points before `a` (6.5.6p8,
   `dec_pick0_no_step`); every other completion steps (`dec_steps`), so
@@ -37,10 +37,13 @@ for the picked byte `x`, an element of the first 256 (docs/C-SEMANTICS.md,
   made;
 * of a `volatile` `p`: `vol_read_picks`, a read picks and its event has
   the completion's address; `vol_inc_events`, `p++` makes its read
-  event, with the completion's address, then its write event;
-  `vol_dec_wrong`, `p--` with the completion `0` makes the read event,
-  with `a`'s address, then goes `wrong`, with no write (`Step.volRMWUB`,
-  `RevealPick.pick`, `vol_dec_pick0_no_step`).
+  event, with the completion's address, then its write event, and `p`
+  then holds `&a[x + 1]` (`vol_add_events`, `vol_vm_inc_events`,
+  `vol_vm_add_events` likewise, and `vol_dec_events`, `vol_sub_events`
+  for a completion but `0`); `vol_dec_wrong`, `p--` with the completion
+  `0` makes the read event, with `a`'s address, then goes `wrong`, with
+  no write (`Step.volRMWUB`, `RevealPick.pick`, `vol_dec_pick0_no_step`;
+  `vol_sub_wrong`, `vol_vm_dec_wrong`, `vol_vm_sub_wrong` likewise).
 -/
 
 namespace VerifiedCC.C.SemTestsPtrRMWIndet
@@ -53,8 +56,11 @@ variable {P : LeanCFrontend.Ast.Program}
 /-! ### Helpers
 
 Copies of `SemTestsVolRMW`'s and `SemTestsCompoundCall`'s, so that this
-file imports no test of the pointer read-modify-write rules (each
-mutation of those rules is then rejected here, not there first). -/
+file imports neither (their tests use the pointer read-modify-write
+rules, so a mutation of those rules would be rejected there first).
+`SemTestsVolatile`, which it imports, exercises pointer
+read-modify-writes only through `RedUB.volObj`, which the mutations
+here leave alone. -/
 
 theorem noClash_nil (t : Touch) : ¬ WriteClash [] t := by rintro ⟨x, hx, -⟩; simp at hx
 
@@ -587,14 +593,15 @@ theorem volAbi_a {m : Mem} (hA : m.blocks 1 = some blkA) (k : Nat) :
 completion's address, `4096 + x`, then its write event with the next
 one**, for every completion `x` (`VolRMW.ptrIncDec`). -/
 theorem vol_inc_events (x : BitVec 8) :
-    ∃ fp m', VolRMW T P (incR false true vucPtrTy) qm
+    ∃ fp, VolRMW T P (incR false true vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat + 1))))]
-      (.val (.ptr (.blk 1 x.toNat .whole)) fp) m' := by
+      (.val (.ptr (.blk 1 x.toNat .whole)) fp)
+      (storedM x (.blk 1 (x.toNat + 1) .whole)) := by
   have := x.isLt
   have hA : (pickM x).bumpAmb.blocks 1 = some blkA := by simp [Mem.bumpAmb, Mem.update, qm]
   have hpa := ptrAdd_a (m := (pickM x).bumpAmb) (k := x.toNat) (d := 1) hA (by omega) (by omega) (by omega)
   rw [show ((x.toNat : Int) + 1).toNat = x.toNat + 1 by omega] at hpa
-  exact ⟨_, _, .ptrIncDec (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (qm_loadV x) (reveal_pick x)
+  exact ⟨_, .ptrIncDec (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (qm_loadV x) (reveal_pick x)
     (volAbi_a hA _) hpa (store_q x _) (noClash_nil _) (volAbi_a (by simp [Mem.update, Mem.bumpAmb, qm]) _)⟩
 
 /-- **A volatile read of `p` picks too** (`VolStep.load`, since #839's
@@ -666,28 +673,31 @@ theorem vm_add_steps (a : Act) (x : BitVec 8) :
 /-- **Of a `volatile` `p`, `p += 1` makes its read and write events**, for
 every completion (`VolRMW.ptrCompound`). -/
 theorem vol_add_events (x : BitVec 8) :
-    ∃ fp m', VolRMW T P (addR false 1 vucPtrTy) qm
+    ∃ fp, VolRMW T P (addR false 1 vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat + 1))))]
-      (.val (.ptr (.blk 1 (x.toNat + 1) .whole)) fp) m' :=
-  ⟨_, _, .ptrCompound (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (compoundNC_of (noConflict_reads _ (by decide)))
+      (.val (.ptr (.blk 1 (x.toNat + 1) .whole)) fp)
+      (storedM x (.blk 1 (x.toNat + 1) .whole)) :=
+  ⟨_, .ptrCompound (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (compoundNC_of (noConflict_reads _ (by decide)))
     (qm_loadV x) (reveal_pick x) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _) (ptrAdd_next x) (store_q x _)
     (noClash_nil _) (volAbi_a (by simp [Mem.update, Mem.bumpAmb, qm]) _)⟩
 
 /-- **And the variably modified `p++`** (`VolRMW.vmPtrIncDec`). -/
 theorem vol_vm_inc_events (x : BitVec 8) :
-    ∃ fp m', VolRMW T P (vmIncR false true vucPtrTy) qm
+    ∃ fp, VolRMW T P (vmIncR false true vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat + 1))))]
-      (.val (.ptr (.blk 1 x.toNat .whole)) fp) m' :=
-  ⟨_, _, .vmPtrIncDec (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
+      (.val (.ptr (.blk 1 x.toNat .whole)) fp)
+      (storedM x (.blk 1 (x.toNat + 1) .whole)) :=
+  ⟨_, .vmPtrIncDec (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
     (qm_loadV x) (reveal_pick x) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _) (ptrAdd_next x) (store_q x _)
     (noClash_nil _) (volAbi_a (by simp [Mem.update, Mem.bumpAmb, qm]) _)⟩
 
 /-- **And the variably modified `p += 1`** (`VolRMW.vmPtrCompound`). -/
 theorem vol_vm_add_events (x : BitVec 8) :
-    ∃ fp m', VolRMW T P (vmAddR false 1 vucPtrTy) qm
+    ∃ fp, VolRMW T P (vmAddR false 1 vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat + 1))))]
-      (.val (.ptr (.blk 1 (x.toNat + 1) .whole)) fp) m' :=
-  ⟨_, _, .vmPtrCompound (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (compoundNC_of (noConflict_reads _ (by decide)))
+      (.val (.ptr (.blk 1 (x.toNat + 1) .whole)) fp)
+      (storedM x (.blk 1 (x.toNat + 1) .whole)) :=
+  ⟨_, .vmPtrCompound (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (compoundNC_of (noConflict_reads _ (by decide)))
     (qm_loadV x) (reveal_pick x) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _) (ptrAdd_next x) (store_q x _)
     (noClash_nil _) (volAbi_a (by simp [Mem.update, Mem.bumpAmb, qm]) _)⟩
 
@@ -708,19 +718,21 @@ theorem vm_sub_steps (a : Act) (x : BitVec 8) (hx : x ≠ 0) :
 completion but `0`**: the read with `4096 + x`, the write with `4096 +
 (x - 1)` (`VolRMW.ptrIncDec`). -/
 theorem vol_dec_events (x : BitVec 8) (hx : x ≠ 0) :
-    ∃ fp m', VolRMW T P (incR false false vucPtrTy) qm
+    ∃ fp, VolRMW T P (incR false false vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat - 1))))]
-      (.val (.ptr (.blk 1 x.toNat .whole)) fp) m' :=
-  ⟨_, _, .ptrIncDec (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (qm_loadV x) (reveal_pick x)
+      (.val (.ptr (.blk 1 x.toNat .whole)) fp)
+      (storedM x (.blk 1 (x.toNat - 1) .whole)) :=
+  ⟨_, .ptrIncDec (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (qm_loadV x) (reveal_pick x)
     (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _) (ptrAdd_prev x hx) (store_q x _) (noClash_nil _)
     (volAbi_a (by simp [Mem.update, Mem.bumpAmb, qm]) _)⟩
 
 /-- **And a volatile `p -= 1`** (`VolRMW.ptrCompound`). -/
 theorem vol_sub_events (x : BitVec 8) (hx : x ≠ 0) :
-    ∃ fp m', VolRMW T P (addR true 1 vucPtrTy) qm
+    ∃ fp, VolRMW T P (addR true 1 vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat - 1))))]
-      (.val (.ptr (.blk 1 (x.toNat - 1) .whole)) fp) m' :=
-  ⟨_, _, .ptrCompound (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (compoundNC_of (noConflict_reads _ (by decide)))
+      (.val (.ptr (.blk 1 (x.toNat - 1) .whole)) fp)
+      (storedM x (.blk 1 (x.toNat - 1) .whole)) :=
+  ⟨_, .ptrCompound (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (compoundNC_of (noConflict_reads _ (by decide)))
     (qm_loadV x) (reveal_pick x) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _) (ptrAdd_prev x hx) (store_q x _)
     (noClash_nil _) (volAbi_a (by simp [Mem.update, Mem.bumpAmb, qm]) _)⟩
 
@@ -789,5 +801,67 @@ theorem vm_sub_ub (a : Act) : RedUB ⟨L, a⟩ (vmAddR true 1 ucPtrTy) qm :=
     ⟨_, _, _, _, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by exact (rfl : (16 + 0) % 8 = 0)))⟩
     (pickAt_q 0 rfl) ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl | rfl <;> rfl, rfl, rfl⟩
     (vm_sub_pick0_no_step a)
+
+/-! ### Volatile failures at the completion `0`: `p -= 1`, the variably modified `p--` and `p -= 1` -/
+
+theorem vol_sub_pick0_no_step : ¬ ∃ evs r m', VolRMW T P (addR true 1 vucPtrTy) (pickM 0) evs r m' := by
+  rintro ⟨evs, r, m', h⟩
+  cases h with
+  | ptrCompound _ _ _ hl _ _ hpa =>
+    obtain ⟨-, -, rfl, he'⟩ := pick_loadV_inv hl
+    cases he'
+    cases hpa with
+    | blk _ _ _ _ h0 => simp at h0
+
+/-- **A volatile `p -= 1` with the completion `0` makes its read event,
+then goes `wrong`, with no write.** -/
+theorem vol_sub_wrong (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr (addR true 1 vucPtrTy) .discard k a [] qm) none
+      (.emit [.vol false 16 (.mk 64 (BitVec.ofNat 64 4096))] .wrong) :=
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩
+    (.pick (xs := 0 :: List.replicate 7 0) .refl
+      ⟨_, _, _, _, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))⟩ (pickAt_q 0 rfl))
+    (.inl ⟨_, .mk rfl rfl pick_loadV (reveal_pick 0) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _), rfl⟩)
+    vol_sub_pick0_no_step
+
+theorem vol_vm_dec_pick0_no_step : ¬ ∃ evs r m', VolRMW T P (vmIncR false false vucPtrTy) (pickM 0) evs r m' := by
+  rintro ⟨evs, r, m', h⟩
+  cases h with
+  | vmPtrIncDec _ _ hl _ _ hpa =>
+    obtain ⟨-, -, rfl, he'⟩ := pick_loadV_inv hl
+    cases he'
+    cases hpa with
+    | blk _ _ _ _ h0 => simp at h0
+
+/-- **A volatile variably modified `p--` with the completion `0` makes its
+read event, then goes `wrong`, with no write.** -/
+theorem vol_vm_dec_wrong (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr (vmIncR false false vucPtrTy) .discard k a [] qm) none
+      (.emit [.vol false 16 (.mk 64 (BitVec.ofNat 64 4096))] .wrong) :=
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩
+    (.pick (xs := 0 :: List.replicate 7 0) .refl
+      ⟨_, _, _, _, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))⟩ (pickAt_q 0 rfl))
+    (.inl ⟨_, .mk rfl rfl pick_loadV (reveal_pick 0) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _), rfl⟩)
+    vol_vm_dec_pick0_no_step
+
+theorem vol_vm_sub_pick0_no_step : ¬ ∃ evs r m', VolRMW T P (vmAddR true 1 vucPtrTy) (pickM 0) evs r m' := by
+  rintro ⟨evs, r, m', h⟩
+  cases h with
+  | vmPtrCompound _ _ _ hl _ _ hpa =>
+    obtain ⟨-, -, rfl, he'⟩ := pick_loadV_inv hl
+    cases he'
+    cases hpa with
+    | blk _ _ _ _ h0 => simp at h0
+
+/-- **A volatile variably modified `p -= 1` with the completion `0` makes
+its read event, then goes `wrong`, with no write.** -/
+theorem vol_vm_sub_wrong (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr (vmAddR true 1 vucPtrTy) .discard k a [] qm) none
+      (.emit [.vol false 16 (.mk 64 (BitVec.ofNat 64 4096))] .wrong) :=
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩
+    (.pick (xs := 0 :: List.replicate 7 0) .refl
+      ⟨_, _, _, _, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))⟩ (pickAt_q 0 rfl))
+    (.inl ⟨_, .mk rfl rfl pick_loadV (reveal_pick 0) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _), rfl⟩)
+    vol_vm_sub_pick0_no_step
 
 end VerifiedCC.C.SemTestsPtrRMWIndet

@@ -14764,8 +14764,9 @@ once `Mem.RevealFrags` succeeds (it can fail for a dead block with no
 stays unresolved, such as `undef`; a dead pointer's fragment resolves,
 `Mem.intByte`), the result is a `mixed` value
 (`Mem.Decode.ptrIndet`), whose uses that need a pointer are undefined
-(where the byte is `.undef`, the lvalue read and the read of `q += n`
-and `q++` pick it first since #839, `c17-155`).
+(where the byte is `.undef`, in a block that is not `register`-like,
+the lvalue read and the read of `q += n` and `q++` pick it first since
+#839, `c17-155`).
 Otherwise it is the integer-to-pointer conversion of the address the
 bytes spell (`Mem.Decode.ptrInts`: `Mem.RevealFrags`, then
 `Mem.IntToPtr`), which exposes nothing and takes its provenance only
@@ -14906,7 +14907,8 @@ write. The compiler reads the object as it does for the lvalue read
 `sub_ub`, `vm_dec_ub` and `vm_sub_ub` the undefined forms; `inc_defers`
 a deferred store; `vol_read_picks`, `vol_inc_events`, `vol_add_events`,
 `vol_vm_inc_events`, `vol_vm_add_events`, `vol_dec_events`,
-`vol_sub_events` and `vol_dec_wrong` the volatile forms. `SemTestsPtrIndet.ptrCompound_no_step` and
+`vol_sub_events`, `vol_dec_wrong`, `vol_sub_wrong`, `vol_vm_dec_wrong`
+and `vol_vm_sub_wrong` the volatile forms. `SemTestsPtrIndet.ptrCompound_no_step` and
 `ptrIncDec_no_step` pin a fixture whose every completion is a bare
 address, into no object, where the forms have no step for any.
 
@@ -15559,9 +15561,10 @@ profile refusal):
   byte stored as `.undef` outside the `register`-like case picks a
   determinate byte (`Mem.LoadChar.pick`, `c17-145`), and since #574 so does
   a wide read (`Mem.LoadV.wide`, `c17-147`), a pointer's read
-  among them since #839 (`c17-155`), so the entry covers the other reads: `_Bool`
+  among them since #839 (`c17-155`), so the entry covers the other reads
+  (*Bytes and the uninitialised-read rule* lists them), among them `_Bool`
   reads, bit-field
-  reads, and a
+  reads, the reads that keep `Mem.Load` (such as an atomic load), and a
   `register`-like object's reads (`c17-146`). Keeping it out means refusing every read of an object that
   may be uninitialised. Separately, a return's snapshot and the shared
   view lose a dead pointer's fragment's value when the dead block still
