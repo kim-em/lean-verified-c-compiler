@@ -36,7 +36,8 @@ entry block (`entryState`): the death order of
 `int a[n]; { int x = 1; return x; }` (`lin_death_order`), a loop's
 `break` with one merged `free` (`lin_loop_merged_free`), two zero-byte
 arrays live at once (`lin_zero_twice`), a `const` array's typed block
-and the store into it refused (`lin_const_vla`), a return under two arrays, a static local and
+and the store into it refused (`lin_const_vla`), a plain store into a
+`volatile` array refused (`lin_volatile_vla`), a return under two arrays, a static local and
 `alloca` blocks (`lin_ret_death_order`), an array's scope ending by
 fallthrough before an `alloca` (`lin_fallthrough_free`), a `goto` out of
 an array's and a static local's scope into another scope
@@ -577,6 +578,51 @@ theorem lin_const_vla (E : EnvSpec) :
         exact (show _ ∧ _ from ⟨by decide, VerifiedCC.C.constAt_array1 (m := 2) (e := .mk (.int .int) { const := true } none)
           (qa := {}) (w := none) rfl (by intro c h; cases h) (by intro e l h; cases h) (sz := 4)
           (by decide +kernel) rfl (by decide) (by decide)⟩)
+
+/-- `volatile int[•]`, the template of `volatile int a[n]`, and its
+instance `volatile int[2]`. -/
+def vintN : LeanCFrontend.Ast.QualType :=
+  .mk (.array (.mk (.int .int) { volatile := true } none) (.variable "n")) {} none
+def vint2 : LeanCFrontend.Ast.QualType :=
+  .mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 2)) {} none
+
+/-- `volatile int a[n]` with `n = 2`: slot 6, and a plain (non-volatile)
+store into its first element. -/
+def volFn : Lc.Func :=
+  { fnOf (.seq (.dynAlloc 6 (sz 8) [sz 2]) (.seq (.instr st6) (.seq (.dynExit [6] (.ret none)) (.dynFree [6]))))
+    with dyns := [{ id := 6, type := vintN }] }
+
+/-- The `volatile` array's block: its 8 bytes, of the declared type
+`volatile int[2]` (C's `vlaTy`, ruling Q-D). So a plain store into it is
+undefined in the IR, as an ordinary access to a volatile object is in C
+(C17 6.7.3p7): the store's bytes hit volatile bits (`NoVolHit` fails),
+and the store has no step (`opUB`). -/
+-- C's pin: the block's bits are volatile (`C.SemTestsVla.vla_alloc_volatile_bits`).
+theorem lin_volatile_vla (E : EnvSpec) :
+    volFn.check = true ∧ volFn.DynScoped ∧
+    ∃ a₁ m₁, Cfg.Step instrSem [] E [] (.run [.dynAlloc 6 (sz 8) [sz 2], .op st6] (.ret none [6]) (startAct volFn) stkL Mem.empty)
+        none (.run [.op st6] (.ret none [6]) a₁ stkL m₁) ∧
+      a₁.slots 6 = some 0 ∧
+      (m₁.blocks 0).map (fun b => (b.size, b.align, b.kind, b.ty)) =
+        some (8, 16, .object true, ({} : ObjTables).declTy 0 vint2) ∧
+      Cfg.Step instrSem [] E [] (.run [.op st6] (.ret none [6]) a₁ stkL m₁) none .wrong := by
+  refine ⟨by decide, by decide, _, _,
+    .dynAlloc (sz := 8) (d := { id := 6, type := vintN }) (by decide) rfl rfl rfl
+      ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    rfl, rfl, .opUB rfl rfl ?_⟩
+  rintro ⟨ρ', m', hx⟩
+  cases hx with
+  | store hp _ hs hv =>
+    change some (C.Val.ptr (.blk 0 0 .whole)) = _ at hp
+    cases hp
+    cases hs with
+    | mk hr hb hw =>
+      cases hr with
+      | blk hb' =>
+        rw [hb] at hb'; cases hb'
+        exact hv _ hb (C.Block.volBits_of_volAtB 0 0 (by decide) (by decide) (C.VolFacts.getLsbD_255 (by decide))
+          (by simp only [allocDyn, Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at hb
+              subst hb; decide +kernel))
 
 def xq : Temp .ptr := ⟨6⟩
 

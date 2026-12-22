@@ -759,7 +759,7 @@ PR owning the update.
   asked. The block's `const` and volatile bits are the instance's, as
   in C. A store to a `const` element of a dynamic slot, or an ordinary
   access to a volatile one, is now undefined in the IR as in C
-  (`Compile.LineariseTests.lin_const_vla`). `alloca`'s block stays
+  (`Compile.LineariseTests.lin_const_vla`, `lin_volatile_vla`). `alloca`'s block stays
   `untyped`, `allocDyn`'s default, as C's is. S2a's `root` reads the
   snapshot the allocation recorded. Tests: `int a[n][m]` at dimensions
   `(2, 3)` and `(3, 2)`, of equal byte size and different shapes,
