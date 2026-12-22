@@ -12,7 +12,11 @@ import TrackerTheorems.Statements
 `VerifiedCCSpec/C/Libc/Stdio.lean`. Fixtures:
 * `StrAt` through a block's provenance: a pointer into `b` (accepted),
   an ambiguous pointer at `b`'s start (accepted through `b`), and the
-  pointer one past the end of `a`, at `b`'s start (refused);
+  pointer one past the end of `a`, at `b`'s start (refused); an interior
+  pointer and a terminator at a block's last byte (accepted); a pointer
+  below its candidate's base whose address has readable bytes, a pointer
+  with no candidate, and a string whose terminator is only in the next
+  block (refused);
 * `BytesAt`: an object with two terminators and data between them
   (`A, 0, B, 0`: only `A`), and a hand-built view relating one address to
   both 0 and 65, which admits two strings (so uniqueness needs the
@@ -27,6 +31,27 @@ import TrackerTheorems.Statements
   conversion (refused); `putchar`'s reads of `stdout` (refused by
   `Libc.putchar`, accepted by `putcharS`); `fputs` with another stream
   (refused); and `hostedTopS`'s refusal of a write to `stdout`;
+* `printf.pre` (a valid `%s`; an unsupported format, a missing operand,
+  the wrong operand kind, a null or unterminated format or `%s` pointer:
+  refused) and `puts.pre` (an empty string accepted, a null pointer
+  refused);
+* the history: after one partial response, a continuing step and an
+  `EOF` return after a prefix (accepted) and a repeated byte (refused);
+  after two, a completion (accepted) and continuations that would fit if
+  one or both were dropped (refused);
+* `printf.allowed` with `%s` at an address apart from the format's:
+  reads at both terminators and of `stdout`'s first and last bytes
+  (accepted), reads one past either terminator, of `stdout` in a world
+  without it, and of its ninth byte (refused);
+* `fputs.allowed`: the empty string, `"hi"` with no newline (accepted),
+  `"hi\n"` and a read of `stdout`'s ninth byte (refused), `EOF` after one
+  or two partial responses (accepted), and a stream differing from
+  `stdout`'s value in byte 1 or only in byte 5 (refused, in `pre` too);
+* `hostedTopS` at `stdout`'s edges (`so - 1`, `so + 8` accepted; `so`,
+  `so + 7` refused), at startup and at the exit after `main`'s return;
+* a read-only `envStep` of pending `puts`: with the byte memory holds, the
+  environment's violation (`EnvViolation`); with a disagreeing byte, no
+  violation and no result of its operations, so no step;
 * the library: the types of `printf`, `puts` and `fputs` checked against
   glibc's header unit;
 * the world (`TrackerTheorems/Common.lean`): `putcharS` exactly when
@@ -326,6 +351,553 @@ example : ¬ hostedTopS 5 200 [] viewAB viewAB (.callIn 5 [] [.write 203 0] 0 0)
 example : hostedTopS 5 200 [] viewAB viewAB (.callIn 5 [] [.write 300 0] 0 0) :=
   ⟨⟨rfl, rfl, rfl, fun op hop a v => by simp at hop; subst hop; simp⟩,
     fun a v h => by simp at h; obtain ⟨rfl, -⟩ := h; simp [StdoutRange]⟩
+
+/-! ### More `StrAt` fixtures (#1260): interior and lower-bound addresses, no candidate, the next block -/
+
+/-- The string of a view of `f` at `a` is unique. -/
+theorem uniqOf {bl : ShBlock → Prop} {f : Nat → Option (BitVec 8)} {a : Nat} {s t : List (BitVec 8)}
+    (hs : BytesAt (viewOf bl f) a s) (ht : BytesAt (viewOf bl f) a t) : s = t :=
+  TrackerTheorems.Stdio.bytesAt_unique_of viewOf_uniq hs ht
+
+-- An interior pointer, at 105 in `b`, designates `"i"`.
+example : StrAt viewAB { addr := some 105, blocks := [blkB] } [Fmt.b 'i'] :=
+  ⟨105, blkB, rfl, by simp, Or.inr rfl, by decide, by decide, bytesAt_viewOf (by decide)⟩
+
+-- A terminator at the block's last byte (107): the empty string there.
+example : StrAt viewAB { addr := some 107, blocks := [blkB] } [] :=
+  ⟨107, blkB, rfl, by simp, Or.inr rfl, by decide, by decide, bytesAt_viewOf (by decide)⟩
+
+-- A pointer below its candidate's base, at 103 with candidate `b`: the bytes there are readable by
+-- address (`1, h, i, 0`), but the pointer designates no string through `b`.
+example : BytesAt viewAB 103 [1, Fmt.b 'h', Fmt.b 'i'] := bytesAt_viewOf (by decide)
+example (s : List (BitVec 8)) : ¬ StrAt viewAB { addr := some 103, blocks := [blkB] } s := by
+  rintro ⟨x, B, hx, hB, -, hlo, -, -⟩
+  simp at hx hB
+  subst hx hB
+  simp [blkB] at hlo
+
+-- A pointer with no candidate block designates nothing, though its address holds `"hi"`.
+example (s : List (BitVec 8)) : ¬ StrAt viewAB { addr := some 104, blocks := [] } s := by
+  rintro ⟨x, B, -, hB, -⟩
+  simp at hB
+
+/-- Block `c` at 300, 2 bytes (`a b`), and block `d` right after it, at 302 (`0 0`); block `e` at
+310, 3 bytes (`a b 0`). -/
+def blkC : ShBlock := { base := 300, size := 2, kind := .object true .unit }
+def blkD : ShBlock := { base := 302, size := 2, kind := .object true .unit }
+def blkE : ShBlock := { base := 310, size := 3, kind := .object true .unit }
+
+def viewCDE : SharedView := viewOf (fun B => B = blkC ∨ B = blkD ∨ B = blkE) fun x =>
+  if x = 300 ∨ x = 310 then some (Fmt.b 'a') else if x = 301 ∨ x = 311 then some (Fmt.b 'b')
+  else if (302 ≤ x ∧ x < 304) ∨ x = 312 then some 0 else none
+
+-- `"ab"` with its terminator at `e`'s last byte is designated.
+example : StrAt viewCDE { addr := some 310, blocks := [blkE] } (bs "ab") :=
+  ⟨310, blkE, rfl, by simp, Or.inr (Or.inr rfl), by decide, by decide, bytesAt_viewOf (by decide)⟩
+
+-- At 300 the bytes read by address are `"ab"`, but its terminator is only in the next block `d`:
+-- no string through `c`.
+example : BytesAt viewCDE 300 (bs "ab") := bytesAt_viewOf (by decide)
+example (s : List (BitVec 8)) : ¬ StrAt viewCDE { addr := some 300, blocks := [blkC] } s := by
+  rintro ⟨x, B, hx, hB, -, -, hend, hs⟩
+  simp at hx hB
+  subst hx hB
+  rw [uniqOf hs (bytesAt_viewOf (by decide) : BytesAt viewCDE 300 (bs "ab"))] at hend
+  revert hend; decide
+
+/-! ### `printf.pre` and `puts.pre` (#1260) -/
+
+/-- The format block at 0, of `n` bytes and a terminator; `"hi"` at 10 (block `s`, 3 bytes); and
+`h i` at 20 (block `u`, 2 bytes) with a 0 at 22, outside it: an unterminated string. -/
+def blkF (n : Nat) : ShBlock := { base := 0, size := n + 1, kind := .object true .unit }
+def blkS : ShBlock := { base := 10, size := 3, kind := .object true .unit }
+def blkU : ShBlock := { base := 20, size := 2, kind := .object true .unit }
+
+def bytesP (fmt : List (BitVec 8)) (x : Nat) : Option (BitVec 8) :=
+  if x < fmt.length then fmt[x]? else if x = fmt.length then some 0
+  else if x = 10 ∨ x = 20 then some (Fmt.b 'h') else if x = 11 ∨ x = 21 then some (Fmt.b 'i')
+  else if x = 12 ∨ x = 22 then some 0 else none
+
+/-- The view of `bytesP fmt`, with the blocks `F`, `s` and `u`. -/
+def viewP (fmt : List (BitVec 8)) : SharedView :=
+  viewOf (fun B => B = blkF fmt.length ∨ B = blkS ∨ B = blkU) (bytesP fmt)
+
+def pF (fmt : List (BitVec 8)) : PtrView := { addr := some 0, blocks := [blkF fmt.length] }
+def pS : PtrView := { addr := some 10, blocks := [blkS] }
+def pU : PtrView := { addr := some 20, blocks := [blkU] }
+/-- A null pointer: address 0, no block. -/
+def pNull : PtrView := { addr := some 0, blocks := [] }
+
+theorem strAt_pS (fmt : List (BitVec 8)) (h : BytesAt (viewP fmt) 10 (bs "hi")) : StrAt (viewP fmt) pS (bs "hi") :=
+  ⟨10, blkS, rfl, by simp [pS], Or.inr (Or.inl rfl), by decide, by decide, h⟩
+
+/-- `u`'s bytes have no terminator in `u`: no string through it. -/
+theorem not_strAt_pU (fmt : List (BitVec 8)) (hu : BytesAt (viewP fmt) 20 (bs "hi")) (s : List (BitVec 8)) :
+    ¬ StrAt (viewP fmt) pU s := by
+  rintro ⟨x, B, hx, hB, -, -, hend, hs⟩
+  simp [pU] at hx hB
+  subst hx hB
+  rw [uniqOf hs hu] at hend
+  revert hend; decide
+
+theorem not_strAt_null (V : SharedView) (s : List (BitVec 8)) : ¬ StrAt V pNull s := by
+  rintro ⟨x, B, -, hB, -⟩
+  simp [pNull] at hB
+
+/-- The format `pre` finds at `pF fmt` is `fmt`. -/
+theorem fmt_of {fmt f : List (BitVec 8)} (hfmt : BytesAt (viewP fmt) 0 fmt)
+    (h : StrAt (viewP fmt) (pF fmt) f) : f = fmt := by
+  obtain ⟨a, ha, hb⟩ := strAt_bytesAt h
+  simp [pF] at ha
+  subst ha
+  exact uniqOf hb hfmt
+
+/-- `printf.pre` for the format `fmt` and the arguments `rest`, by the format's pieces. -/
+theorem printf_pre_iff {fmt : List (BitVec 8)} (hfmt : BytesAt (viewP fmt) 0 fmt) (hlen : StrAt (viewP fmt) (pF fmt) fmt)
+    (so : Option Nat) (rest : List ArgView) :
+    (Libc.printf so).pre .c17 [] (.ptr (pF fmt) :: rest) (viewP fmt) ↔
+      ∃ ps, Fmt.parse fmt = some ps ∧ Fmt.PreArgs (viewP fmt) (Fmt.convs ps) rest := by
+  constructor
+  · rintro ⟨p, vs, h, f, ps, hf, hp, ha⟩
+    simp only [List.cons.injEq, ArgView.ptr.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rw [fmt_of hfmt hf] at hp
+    exact ⟨ps, hp, ha⟩
+  · rintro ⟨ps, hp, ha⟩
+    exact ⟨_, _, rfl, fmt, ps, hlen, hp, ha⟩
+
+theorem strAt_pF {fmt : List (BitVec 8)} (hfmt : BytesAt (viewP fmt) 0 fmt) : StrAt (viewP fmt) (pF fmt) fmt :=
+  ⟨0, blkF fmt.length, rfl, by simp [pF], Or.inl rfl, Nat.le_refl _, by simp [blkF], hfmt⟩
+
+theorem fmtS : BytesAt (viewP (bs "%s\n")) 0 (bs "%s\n") := bytesAt_viewOf (by decide)
+theorem fmtX : BytesAt (viewP (bs "%x")) 0 (bs "%x") := bytesAt_viewOf (by decide)
+theorem fmtD : BytesAt (viewP (bs "%d")) 0 (bs "%d") := bytesAt_viewOf (by decide)
+
+-- A valid `%s`: the format, and `"hi"` at 10.
+example : (Libc.printf none).pre .c17 [] [.ptr (pF (bs "%s\n")), .ptr pS] (viewP (bs "%s\n")) :=
+  (printf_pre_iff fmtS (strAt_pF fmtS) none _).2
+    ⟨[.conv none .s, .lit (Fmt.b '\n')], by decide, ⟨⟨bs "hi", strAt_pS _ (bytesAt_viewOf (by decide))⟩, trivial⟩⟩
+-- An unsupported format (`%x`) fails `pre`.
+example : ¬ (Libc.printf none).pre .c17 [] [.ptr (pF (bs "%x")), .int 1] (viewP (bs "%x")) := by
+  rw [printf_pre_iff fmtX (strAt_pF fmtX)]
+  rintro ⟨ps, hp, -⟩
+  rw [show parse (bs "%x") = none by decide] at hp
+  cases hp
+-- A missing conversion operand fails it.
+example : ¬ (Libc.printf none).pre .c17 [] [.ptr (pF (bs "%s\n"))] (viewP (bs "%s\n")) := by
+  rw [printf_pre_iff fmtS (strAt_pF fmtS)]
+  rintro ⟨ps, hp, ha⟩
+  rw [show ps = [.conv none .s, .lit (Fmt.b '\n')] from Option.some.inj (hp.symm.trans (by decide))] at ha
+  exact ha
+-- The wrong operand kind: an integer for `%s`, a pointer for `%d`.
+example : ¬ (Libc.printf none).pre .c17 [] [.ptr (pF (bs "%s\n")), .int 5] (viewP (bs "%s\n")) := by
+  rw [printf_pre_iff fmtS (strAt_pF fmtS)]
+  rintro ⟨ps, hp, ha⟩
+  rw [show ps = [.conv none .s, .lit (Fmt.b '\n')] from Option.some.inj (hp.symm.trans (by decide))] at ha
+  exact ha.1
+example : ¬ (Libc.printf none).pre .c17 [] [.ptr (pF (bs "%d")), .ptr pS] (viewP (bs "%d")) := by
+  rw [printf_pre_iff fmtD (strAt_pF fmtD)]
+  rintro ⟨ps, hp, ha⟩
+  rw [show ps = [.conv none .d] from Option.some.inj (hp.symm.trans (by decide))] at ha
+  exact ha.1
+-- A null or unterminated `%s` pointer fails it.
+example : ¬ (Libc.printf none).pre .c17 [] [.ptr (pF (bs "%s\n")), .ptr pNull] (viewP (bs "%s\n")) := by
+  rw [printf_pre_iff fmtS (strAt_pF fmtS)]
+  rintro ⟨ps, hp, ha⟩
+  rw [show ps = [.conv none .s, .lit (Fmt.b '\n')] from Option.some.inj (hp.symm.trans (by decide))] at ha
+  obtain ⟨⟨s, hs⟩, -⟩ := ha
+  exact not_strAt_null _ s hs
+example : ¬ (Libc.printf none).pre .c17 [] [.ptr (pF (bs "%s\n")), .ptr pU] (viewP (bs "%s\n")) := by
+  rw [printf_pre_iff fmtS (strAt_pF fmtS)]
+  rintro ⟨ps, hp, ha⟩
+  rw [show ps = [.conv none .s, .lit (Fmt.b '\n')] from Option.some.inj (hp.symm.trans (by decide))] at ha
+  obtain ⟨⟨s, hs⟩, -⟩ := ha
+  exact not_strAt_pU _ (bytesAt_viewOf (by decide)) s hs
+-- A null or unterminated format pointer fails it.
+example (rest : List ArgView) : ¬ (Libc.printf none).pre .c17 [] (.ptr pNull :: rest) (viewP (bs "%s\n")) := by
+  rintro ⟨p, vs, h, f, ps, hf, -⟩
+  simp only [List.cons.injEq, ArgView.ptr.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact not_strAt_null _ f hf
+example (rest : List ArgView) : ¬ (Libc.printf none).pre .c17 [] (.ptr pU :: rest) (viewP (bs "%s\n")) := by
+  rintro ⟨p, vs, h, f, ps, hf, -⟩
+  simp only [List.cons.injEq, ArgView.ptr.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact not_strAt_pU _ (bytesAt_viewOf (by decide)) f hf
+
+-- `puts.pre`: a valid empty string (the terminator at 12, `s`'s last byte) is accepted; a null
+-- pointer is refused.
+example : (Libc.puts none).pre .c17 [] [.ptr { addr := some 12, blocks := [blkS] }] (viewP (bs "%s\n")) :=
+  ⟨_, rfl, [], 12, blkS, rfl, by simp, Or.inr (Or.inl rfl), by decide, by decide, bytesAt_viewOf (by decide)⟩
+example : ¬ (Libc.puts none).pre .c17 [] [.ptr pNull] (viewP (bs "%s\n")) := by
+  rintro ⟨p, h, s, hs⟩
+  simp only [List.cons.injEq, ArgView.ptr.injEq, and_true] at h
+  subst h
+  exact not_strAt_null _ s hs
+
+/-! ### History-sensitive responses (#1260): `puts("hi")`, text `"hi\n"` -/
+
+/-- `puts`'s refusals in `viewAB`, by the text `"hi\n"`: `allowed` is `OutResp` of it. -/
+theorem puts_allowed_iff (hist : List Event) (ev : Event) :
+    (Libc.puts none).allowed .c17 [] putsArgs hist viewAB viewAB ev ↔
+      OutResp (fun x => StrRange 104 (bs "hi") x ∨ StdoutReads none x) (fun r => r.msb = false) (fun r => r = eof)
+        (bs "hi" ++ [Fmt.b '\n']) hist ev := by
+  constructor
+  · rintro ⟨_, h, s, hs, hr⟩
+    simp only [putsArgs, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at h
+    subst h
+    rw [viewAB_unique hs] at hr
+    exact hr
+  · intro hr
+    exact ⟨104, rfl, bs "hi", viewAB_hi, hr⟩
+
+-- After a partial `h`: a second step writing `i` is accepted, one writing `h` again is refused.
+example : (Libc.puts none).allowed .c17 [] putsArgs [.envStep [.output 1 (Fmt.b 'h')]] viewAB viewAB
+    (.envStep [.output 1 (Fmt.b 'i')]) :=
+  (puts_allowed_iff _ _).2 ⟨outOps_of (by simp), by simp [outs], by decide⟩
+example : ¬ (Libc.puts none).allowed .c17 [] putsArgs [.envStep [.output 1 (Fmt.b 'h')]] viewAB viewAB
+    (.envStep [.output 1 (Fmt.b 'h')]) := by
+  rw [puts_allowed_iff]
+  rintro ⟨-, -, h⟩
+  revert h; decide
+-- After a partial `h`: `EOF` with the combined output a prefix (`hi`) is accepted, and with
+-- `hh`, not a prefix, refused.
+example : (Libc.puts none).allowed .c17 [] putsArgs [.envStep [.output 1 (Fmt.b 'h')]] viewAB viewAB
+    (.extRet (some (.mk 32 eof)) [.output 1 (Fmt.b 'i')]) :=
+  (puts_allowed_iff _ _).2 ⟨outOps_of (by simp), Or.inr ⟨by decide, rfl⟩⟩
+example : ¬ (Libc.puts none).allowed .c17 [] putsArgs [.envStep [.output 1 (Fmt.b 'h')]] viewAB viewAB
+    (.extRet (some (.mk 32 eof)) [.output 1 (Fmt.b 'h')]) := by
+  rw [puts_allowed_iff]
+  rintro ⟨-, ⟨h, -⟩ | ⟨h, -⟩⟩ <;> revert h <;> decide
+
+/-- Two earlier partial responses, `h` and then `i`. -/
+def hist2 : List Event := [.envStep [.output 1 (Fmt.b 'h')], .envStep [.output 1 (Fmt.b 'i')]]
+
+-- After both, the newline completes the text, as a step or as the return.
+example : (Libc.puts none).allowed .c17 [] putsArgs hist2 viewAB viewAB (.envStep [.output 1 (Fmt.b '\n')]) :=
+  (puts_allowed_iff _ _).2 ⟨outOps_of (by simp), by simp [outs], by decide⟩
+example : (Libc.puts none).allowed .c17 [] putsArgs hist2 viewAB viewAB
+    (.extRet (some (.mk 32 3)) [.output 1 (Fmt.b '\n')]) :=
+  (puts_allowed_iff _ _).2 ⟨outOps_of (by simp), Or.inl ⟨by decide, by decide⟩⟩
+-- A continuation `i\n`, which would fit if the second response were dropped, is refused as a
+-- return and as a step; so is `hi\n`, which would fit if both were.
+example (r : BitVec 32) : ¬ (Libc.puts none).allowed .c17 [] putsArgs hist2 viewAB viewAB
+    (.extRet (some (.mk 32 r)) [.output 1 (Fmt.b 'i'), .output 1 (Fmt.b '\n')]) := by
+  rw [puts_allowed_iff]
+  rintro ⟨-, ⟨h, -⟩ | ⟨h, -⟩⟩ <;> revert h <;> decide
+example : ¬ (Libc.puts none).allowed .c17 [] putsArgs hist2 viewAB viewAB
+    (.envStep [.output 1 (Fmt.b 'i'), .output 1 (Fmt.b '\n')]) := by
+  rw [puts_allowed_iff]
+  rintro ⟨-, -, h⟩
+  revert h; decide
+example (r : BitVec 32) : ¬ (Libc.puts none).allowed .c17 [] putsArgs hist2 viewAB viewAB
+    (.extRet (some (.mk 32 r)) [.output 1 (Fmt.b 'h'), .output 1 (Fmt.b 'i'), .output 1 (Fmt.b '\n')]) := by
+  rw [puts_allowed_iff]
+  rintro ⟨-, ⟨h, -⟩ | ⟨h, -⟩⟩ <;> revert h <;> decide
+
+/-! ### `printf.allowed` with `%s` (#1260): the format at 0, the string at 10 -/
+
+/-- `printf("%s\n", "hi")`'s ABI arguments: the format at 0, the string at 10. -/
+def argsS : List AbiVal := [.mk 64 0, .mk 64 10]
+
+theorem viewPS_hi : BytesAt (viewP (bs "%s\n")) 10 (bs "hi") := bytesAt_viewOf (by decide)
+
+/-- The reads a `printf("%s\n", "hi")` response admits: the format with its terminator (0 to 3),
+the string with its (10 to 12), and `stdout`'s bytes when `so` is given. -/
+theorem printfS_reads {so : Option Nat} {hist : List Event} {r : BitVec 32} {ops : List EnvOp}
+    (h : (Libc.printf so).allowed .c17 [] argsS hist (viewP (bs "%s\n")) (viewP (bs "%s\n"))
+      (.extRet (some (.mk 32 r)) ops)) :
+    ∀ a v, .read a v ∈ ops → a ≤ 3 ∨ (10 ≤ a ∧ a ≤ 12) ∨ StdoutReads so a := by
+  obtain ⟨fp, vs, hargs, f, ps, as, text, hf, hp, -, -, hresp⟩ := h
+  simp only [argsS, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and] at hargs
+  obtain ⟨rfl, rfl⟩ := hargs
+  have hf' : f = bs "%s\n" := uniqOf hf fmtS
+  subst hf'
+  have hps : ps = [.conv none .s, .lit (Fmt.b '\n')] := Option.some.inj (hp.symm.trans (by decide))
+  subst hps
+  intro a v hop
+  rcases hresp.1 _ hop with ⟨_, h⟩ | ⟨a', v', h, hR⟩
+  · cases h
+  · simp only [EnvOp.read.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rcases hR with ⟨-, hR⟩ | ⟨cv, hcv, hR⟩ | hR
+    · left; simpa [bs] using hR
+    · simp [convs] at hcv
+      subst hcv
+      obtain ⟨p, s, hpv, hs, hr⟩ := hR
+      simp only [AbiVal.mk.injEq, heq_eq_eq, true_and] at hpv
+      subst hpv
+      have := uniqOf hs viewPS_hi
+      subst this
+      right; left
+      simpa [StrRange, bs] using hr
+    · exact Or.inr (Or.inr hR)
+
+/-- `printf("%s\n", "hi")`: `hi\n` with reads of both strings at both terminators, and, with
+`stdout` at 200, of its first and last bytes. -/
+def opsS (so : List EnvOp) : List EnvOp :=
+  [.read 0 (Fmt.b '%'), .read 3 0, .read 10 (Fmt.b 'h'), .read 12 0] ++ so ++
+    [.output 1 (Fmt.b 'h'), .output 1 (Fmt.b 'i'), .output 1 (Fmt.b '\n')]
+
+theorem printfS_ok (so : Option Nat) (rs : List EnvOp) (hrs : ∀ op ∈ rs, ∃ a v, op = .read a v ∧ StdoutReads so a) :
+    (Libc.printf so).allowed .c17 [] argsS [] (viewP (bs "%s\n")) (viewP (bs "%s\n"))
+      (.extRet (some (.mk 32 3)) (opsS rs)) := by
+  refine ⟨0, [.mk 64 10], rfl, bs "%s\n", [.conv none .s, .lit (Fmt.b '\n')], [.str (bs "hi")], bs "hi\n",
+    fmtS, by decide, ⟨⟨10, bs "hi", rfl, viewPS_hi, rfl⟩, rfl⟩, by decide, ?_, Or.inl ⟨?_, by decide⟩⟩
+  rotate_left
+  · have hout : outs rs = [] := by
+      unfold outs; rw [List.filterMap_eq_nil_iff]
+      intro op hop; obtain ⟨a, v, rfl, -⟩ := hrs op hop; rfl
+    unfold outs at hout
+    simp only [histOuts, List.flatMap_nil, List.nil_append, opsS, outs, List.filterMap_append, hout]
+    decide
+  intro op hop
+  simp only [opsS, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hop
+  have hstr : ∀ x, 10 ≤ x → x ≤ 12 → ∃ cv ∈ (convs [.conv none .s, .lit (Fmt.b '\n')]).zip [AbiVal.mk 64 10],
+      ArgRange (viewP (bs "%s\n")) cv.1 cv.2 x :=
+    fun x h1 h2 => ⟨(.s, .mk 64 10), by simp [convs], 10, bs "hi", rfl, viewPS_hi, h1, by simpa [bs] using h2⟩
+  rcases hop with ((rfl | rfl | rfl | rfl) | hop) | (rfl | rfl | rfl)
+  · exact Or.inr ⟨0, _, rfl, Or.inl ⟨by decide, by decide⟩⟩
+  · exact Or.inr ⟨3, _, rfl, Or.inl ⟨by decide, by decide⟩⟩
+  · exact Or.inr ⟨10, _, rfl, Or.inr (Or.inl (hstr 10 (by decide) (by decide)))⟩
+  · exact Or.inr ⟨12, _, rfl, Or.inr (Or.inl (hstr 12 (by decide) (by decide)))⟩
+  · obtain ⟨a, v, rfl, ha⟩ := hrs op hop
+    exact Or.inr ⟨a, v, rfl, Or.inr (Or.inr ha)⟩
+  all_goals exact Or.inl ⟨_, rfl⟩
+
+-- Reads at both terminators are accepted, with or without `stdout`.
+example : (Libc.printf none).allowed .c17 [] argsS [] (viewP (bs "%s\n")) (viewP (bs "%s\n"))
+    (.extRet (some (.mk 32 3)) (opsS [])) := printfS_ok none [] (by simp)
+-- With `stdout` at 200, reads of its first and last bytes are accepted too.
+example : (Libc.printf (some 200)).allowed .c17 [] argsS [] (viewP (bs "%s\n")) (viewP (bs "%s\n"))
+    (.extRet (some (.mk 32 3)) (opsS [.read 200 0, .read 207 0])) :=
+  printfS_ok (some 200) _ (by
+    intro op hop; simp at hop
+    rcases hop with rfl | rfl
+    · exact ⟨200, 0, rfl, 200, rfl, by decide, by decide⟩
+    · exact ⟨207, 0, rfl, 200, rfl, by decide, by decide⟩)
+-- A read just past either terminator (4, 13) is refused, and one of `stdout`'s bytes without `stdout`,
+-- or past its eighth byte with it.
+example (x : Nat) (hx : x = 4 ∨ x = 13) : ¬ (Libc.printf (some 200)).allowed .c17 [] argsS [] (viewP (bs "%s\n"))
+    (viewP (bs "%s\n")) (.extRet (some (.mk 32 3)) (opsS [.read x 0])) := fun h => by
+  rcases printfS_reads h x 0 (by simp [opsS]) with h | h | ⟨s, hs, h⟩
+  · omega
+  · omega
+  · simp at hs; subst hs; simp [StdoutRange] at h; omega
+example : ¬ (Libc.printf none).allowed .c17 [] argsS [] (viewP (bs "%s\n"))
+    (viewP (bs "%s\n")) (.extRet (some (.mk 32 3)) (opsS [.read 200 0])) := fun h => by
+  rcases printfS_reads h 200 0 (by simp [opsS]) with h | h | ⟨s, hs, -⟩
+  · omega
+  · omega
+  · cases hs
+example : ¬ (Libc.printf (some 200)).allowed .c17 [] argsS [] (viewP (bs "%s\n"))
+    (viewP (bs "%s\n")) (.extRet (some (.mk 32 3)) (opsS [.read 208 0])) := fun h => by
+  rcases printfS_reads h 208 0 (by simp [opsS]) with h | h | ⟨s, hs, h⟩
+  · omega
+  · omega
+  · simp at hs; subst hs; simp [StdoutRange] at h
+
+/-! ### `fputs.allowed` (#1260): `stdout` at 200 holding `0x1000`, `"hi"` at 104 -/
+
+theorem viewOut_word : WordAt viewOut 200 0x1000 := fun i hi => by
+  simp only [viewOut, viewOf]
+  match i, hi with
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => decide
+
+theorem viewOut_hi : BytesAt viewOut 104 (bs "hi") := bytesAt_viewOf (by decide)
+
+/-- `fputs`'s responses for `"hi"` to `stdout` are `OutResp` of `"hi"`, no newline added. -/
+theorem fputs_allowed_iff (hist : List Event) (ev : Event) :
+    (Libc.fputs 200).allowed .c17 [] [.mk 64 104, .mk 64 0x1000] hist viewOut viewOut ev ↔
+      OutResp (fun x => StrRange 104 (bs "hi") x ∨ StdoutRange 200 x) (fun r => r.msb = false) (fun r => r = eof)
+        (bs "hi") hist ev := by
+  constructor
+  · rintro ⟨sp, fp, h, -, s, hs, hr⟩
+    simp only [List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rw [uniqOf hs viewOut_hi] at hr
+    exact hr
+  · intro hr
+    exact ⟨104, 0x1000, rfl, viewOut_word, bs "hi", viewOut_hi, hr⟩
+
+-- The empty string (at 106): no output, a non-negative result.
+example : (Libc.fputs 200).allowed .c17 [] [.mk 64 106, .mk 64 0x1000] [] viewOut viewOut (.extRet (some (.mk 32 0)) []) :=
+  ⟨106, 0x1000, rfl, viewOut_word, [], bytesAt_viewOf (by decide), outOps_of (by simp), Or.inl ⟨rfl, by decide⟩⟩
+-- `"hi"` with no newline is the whole text; `"hi\n"` is refused, whatever the result.
+example : (Libc.fputs 200).allowed .c17 [] [.mk 64 104, .mk 64 0x1000] [] viewOut viewOut
+    (.extRet (some (.mk 32 2)) [.read 104 (Fmt.b 'h'), .output 1 (Fmt.b 'h'), .read 207 0, .output 1 (Fmt.b 'i')]) := by
+  refine (fputs_allowed_iff _ _).2 ⟨?_, Or.inl ⟨by decide, by decide⟩⟩
+  intro op hop
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hop
+  rcases hop with rfl | rfl | rfl | rfl
+  · exact Or.inr ⟨104, _, rfl, Or.inl ⟨by decide, by decide⟩⟩
+  · exact Or.inl ⟨_, rfl⟩
+  · exact Or.inr ⟨207, _, rfl, Or.inr ⟨by decide, by decide⟩⟩
+  · exact Or.inl ⟨_, rfl⟩
+example (r : BitVec 32) : ¬ (Libc.fputs 200).allowed .c17 [] [.mk 64 104, .mk 64 0x1000] [] viewOut viewOut
+    (.extRet (some (.mk 32 r)) [.output 1 (Fmt.b 'h'), .output 1 (Fmt.b 'i'), .output 1 (Fmt.b '\n')]) := by
+  rw [fputs_allowed_iff]
+  rintro ⟨-, ⟨h, -⟩ | ⟨h, -⟩⟩ <;> revert h <;> decide
+-- A read of `stdout`'s ninth byte (208) is refused.
+example : ¬ (Libc.fputs 200).allowed .c17 [] [.mk 64 104, .mk 64 0x1000] [] viewOut viewOut
+    (.extRet (some (.mk 32 2)) [.read 208 0, .output 1 (Fmt.b 'h'), .output 1 (Fmt.b 'i')]) := by
+  rw [fputs_allowed_iff]
+  rintro ⟨hops, -⟩
+  rcases hops (.read 208 0) (by simp) with ⟨_, h⟩ | ⟨a, v, h, hR⟩
+  · cases h
+  · simp only [EnvOp.read.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rcases hR with ⟨-, h⟩ | ⟨-, h⟩ <;> revert h <;> decide
+-- An error after partial output: one step, or two, then `EOF`; and a later step that repeats a byte
+-- is refused.
+example : (Libc.fputs 200).allowed .c17 [] [.mk 64 104, .mk 64 0x1000] [.envStep [.output 1 (Fmt.b 'h')]] viewOut viewOut
+    (.extRet (some (.mk 32 eof)) []) :=
+  (fputs_allowed_iff _ _).2 ⟨outOps_of (by simp), Or.inr ⟨by decide, rfl⟩⟩
+example : (Libc.fputs 200).allowed .c17 [] [.mk 64 104, .mk 64 0x1000] hist2 viewOut viewOut
+    (.extRet (some (.mk 32 eof)) []) :=
+  (fputs_allowed_iff _ _).2 ⟨outOps_of (by simp), Or.inr ⟨by decide, rfl⟩⟩
+example : ¬ (Libc.fputs 200).allowed .c17 [] [.mk 64 104, .mk 64 0x1000] hist2 viewOut viewOut
+    (.envStep [.output 1 (Fmt.b 'i')]) := by
+  rw [fputs_allowed_iff]
+  rintro ⟨-, -, h⟩
+  revert h; decide
+
+/-- A stream value other than `stdout`'s fails `WordAt` at the first byte where it differs. -/
+theorem not_word (x : BitVec 64) (i : Nat) (hi : i < 8) (h : viewOut.byte (200 + i) (x.extractLsb' (8 * i) 8) → False) :
+    ¬ WordAt viewOut 200 x := fun hw => h (hw i hi)
+
+-- A wrong stream, in byte 1 (`0x2000`) or only in byte 5 (`0x1000 + 2^40`), admits no response.
+example (ev : Event) (x : BitVec 64) (hx : x = 0x2000 ∨ x = 0x10000001000) :
+    ¬ (Libc.fputs 200).allowed .c17 [] [.mk 64 104, .mk 64 x] [] viewOut viewOut ev := by
+  rintro ⟨sp, fp, h, hw, -⟩
+  simp only [List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at h
+  obtain ⟨rfl, rfl⟩ := h
+  rcases hx with rfl | rfl
+  · exact not_word _ 1 (by decide) (by simp only [viewOut, viewOf]; decide) hw
+  · exact not_word _ 5 (by decide) (by simp only [viewOut, viewOf]; decide) hw
+-- And `pre` refuses the stream that differs only in byte 5.
+example : ¬ (Libc.fputs 200).pre .c17 [] [.ptr { addr := some 104, blocks := [blkB] },
+    .ptr { addr := some 0x10000001000, blocks := [] }] viewOut := by
+  rintro ⟨p, q, h, -, a, x, hq, hx, ha⟩
+  simp only [List.cons.injEq, ArgView.ptr.injEq, and_true] at h
+  obtain ⟨rfl, rfl⟩ := h
+  simp only [Option.some.injEq] at hq
+  subst hq
+  have hx' : x = 0x10000001000 := by
+    apply BitVec.eq_of_toNat_eq
+    rw [← ha]; rfl
+  subst hx'
+  exact not_word _ 5 (by decide) (by simp only [viewOut, viewOf]; decide) hx
+
+/-! ### `stdout`'s interval and `hostedTopS`'s exit (#1260) -/
+
+-- A startup write at `so - 1` or `so + 8` is accepted; at `so` or `so + 7`, refused.
+example (x : Nat) (hx : x = 199 ∨ x = 208) : hostedTopS 5 200 [] viewAB viewAB (.callIn 5 [] [.write x 0] 0 0) :=
+  ⟨⟨rfl, rfl, rfl, fun op hop a v => by simp at hop; subst hop; simp⟩,
+    fun a v h => by simp at h; obtain ⟨rfl, -⟩ := h; simp [StdoutRange]; omega⟩
+example (x : Nat) (hx : x = 200 ∨ x = 207) : ¬ hostedTopS 5 200 [] viewAB viewAB (.callIn 5 [] [.write x 0] 0 0) :=
+  fun h => h.2 x 0 (by simp) ⟨by omega, by omega⟩
+
+/-- A history whose last event is `main`'s return of 0. -/
+def retLog : List Event := [.callIn 5 [] [] 0 0, .retOut (some (.mk 32 0)) fun _ => none]
+
+-- At the exit after `main` returned: a write at `so + 8` (or `so - 1`) is accepted, at `so + 7` (or `so`) refused.
+example (x : Nat) (hx : x = 199 ∨ x = 208) : hostedTopS 5 200 retLog viewAB viewAB (.exit 0 [.write x 0]) :=
+  ⟨⟨⟨[.callIn 5 [] [] 0 0], _, rfl⟩, fun op hop a v => by simp at hop; subst hop; simp⟩,
+    fun a v h => by simp at h; obtain ⟨rfl, -⟩ := h; simp [StdoutRange]; omega⟩
+example (x : Nat) (hx : x = 200 ∨ x = 207) : ¬ hostedTopS 5 200 retLog viewAB viewAB (.exit 0 [.write x 0]) :=
+  fun h => h.2 x 0 (by simp) ⟨by omega, by omega⟩
+-- The exit's other conditions still hold: with no return before it, it is refused.
+example : ¬ hostedTopS 5 200 [] viewAB viewAB (.exit 0 [.write 208 0]) := by
+  rintro ⟨⟨⟨pre, sn, h⟩, -⟩, -⟩
+  simpa using congrArg List.length h
+
+/-! ### A read-only response through `EnvViolation` (#1260) -/
+
+/-- `"hi"` and its terminator at 104, shared with the environment: block 0 of `memHi`. -/
+def blkHi : Block where
+  size := 3
+  align := 1
+  contents i := if i = 0 then .int (Fmt.b 'h') else if i = 1 then .int (Fmt.b 'i') else .int 0
+  alive := true
+  addr := some 104
+  exposed := true
+  born := 0
+  died := none
+  shared := true
+  kind := .object true
+  owner := .unit
+  ty := .unknown
+
+def memHi : Mem where
+  blocks b := if b = 0 then some blkHi else none
+  next := 1
+  clock := 0
+  ambRep := id
+  vaSlots _ _ := none
+  vaLive _ _ := false
+  retMasks := []
+  handoffViews := []
+
+theorem memHi_sharedAt : memHi.SharedAt 104 0 blkHi 104 :=
+  ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+
+/-- The environment reads `v` at 104 of `memHi` exactly when `v` is the byte there, `h`, and the
+read leaves the memory as it was. -/
+theorem memHi_readOK (v : BitVec 8) (m' : Mem) : memHi.ReadOK 104 v m' → v = Fmt.b 'h' := by
+  rintro ⟨b, blk, base, m₁, ⟨hb, -, -, -, ha, -⟩, -, hv, -⟩
+  have h0 : b = 0 := by
+    by_cases hne : b = 0
+    · exact hne
+    · simp [memHi, hne] at hb
+  subst h0
+  simp [memHi] at hb; subst hb
+  simp [blkHi] at ha; subst ha
+  simp [blkHi, Mem.intByte] at hv
+  exact hv.symm
+
+theorem memHi_read : memHi.ReadOK 104 (Fmt.b 'h') memHi :=
+  ⟨0, blkHi, 104, memHi, memHi_sharedAt, .other (fun p i h => by simp [blkHi] at h) .nil,
+    Or.inl (by simp [blkHi, Mem.intByte]),
+    .done fun b blk _ hb => by
+      by_cases h0 : b = 0
+      · subst h0; simp [memHi] at hb; subst hb; rfl
+      · simp [memHi, h0] at hb⟩
+
+-- Pending `puts("hi")` (the contract `Libc.puts none`): an `envStep` that reads `h` and writes
+-- nothing has admissible operations and breaks the contract (rule 8), so it is the environment's
+-- violation (`Beh.envBad`).
+example (L : Linked) (E : EnvSpec) (hE : E.contract "puts" = Libc.puts none) (log hist : List Event)
+    (rt : LeanCFrontend.Ast.QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) :
+    EnvViolation L E log (.pending "puts" putsArgs hist rt e c k a :: stk) memHi (.envStep [.read 104 (Fmt.b 'h')]) := by
+  refine Or.inr ⟨memHi, .read memHi_read .nil, Or.inr fun hok => ?_⟩
+  simp only [ContractOK, hE, Event.erase] at hok
+  obtain ⟨_, -, s, -, -, hne, -⟩ := hok
+  exact hne rfl
+-- The same response reading a byte that disagrees with memory (`x`) is no violation, and its
+-- operations have no result: the semantics has no step for it.
+example (L : Linked) (E : EnvSpec) (log hist : List Event)
+    (rt : LeanCFrontend.Ast.QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) :
+    ¬ EnvViolation L E log (.pending "puts" putsArgs hist rt e c k a :: stk) memHi (.envStep [.read 104 (Fmt.b 'x')]) ∧
+      ¬ ∃ m₁, memHi.EnvOps (E.area log) [.read 104 (Fmt.b 'x')] m₁ := by
+  have hno : ∀ m₁, ¬ memHi.ReadOK 104 (Fmt.b 'x') m₁ := fun m₁ h => by
+    have := memHi_readOK _ _ h
+    revert this; decide
+  have hops : ¬ ∃ m₁, memHi.EnvOps (E.area log) [.read 104 (Fmt.b 'x')] m₁ := by
+    rintro ⟨m₁, h⟩
+    cases h with
+    | read hr _ => exact hno _ hr
+  refine ⟨?_, hops⟩
+  rintro (hbad | ⟨m₁, h, -⟩)
+  · cases hbad with
+    | readBad h => exact h 0 blkHi 104 memHi_sharedAt
+    | read hr _ => exact hno _ hr
+  · exact hops ⟨m₁, h⟩
+-- In a world listing `puts`, the environment's contract for it is `Libc.puts none`.
+example (S : C.Linked) (syms : String → Nat) (A : Nat → Prop) :
+    (TrackerTheorems.Common.envOf { libc := [.puts] } S syms A).contract "puts" = Libc.puts none := by
+  simp [TrackerTheorems.Common.envOf, TrackerTheorems.Common.LibFn.ofName?, TrackerTheorems.Common.LibFn.all,
+    TrackerTheorems.Common.LibFn.name, TrackerTheorems.Common.LibFn.contract?, TrackerTheorems.Common.World.so?]
 
 /-! ### The library -/
 
