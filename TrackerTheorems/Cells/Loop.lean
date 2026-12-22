@@ -84,7 +84,7 @@ theorem loop1_spec (hL : MainLink L E u bpool bs bp bc N)
       (volFree_isLinkE hL.unit _ _ la) rfl (access_tI' hT) hs₁ rfl
     refine exec_assignLStmt ha₁ (exec_nullSeq ?_)
     -- `pool[i].v.next = &pool[i + 1];`
-    generalize hM₁ : setMem M bpool (16 * j) ((bytesOfInt 4 1).map VerifiedCC.Spike.AByte.int) = M₁
+    generalize hM₁ : setMem M bpool (16 * j) ((bytesOfInt 4 1).map VerifiedCC.C.AByte.int) = M₁
     have hi₁ : CInv L E u bpool bs bp bc N b j M₁ := hM₁ ▸ hi.setPool _ _
     have he₁ := pv_rdI (u := u) hT hi₁.ci lrb[0]! lrb[1]!
     have he₂ : pureVal (mX L u b) M₁ (i1E li) = some ((j + 1 : Nat) : Int) := by

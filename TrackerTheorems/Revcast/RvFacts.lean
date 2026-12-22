@@ -349,9 +349,9 @@ theorem TxBlk.alive {m : Mem} (h : TxBlk m) : m.isAlive 0 := by
 value at `x` changed. -/
 theorem TxHas.write {m : Mem} {f : Nat → Int} (h : TxHas m f) (htx : TxBlk m) {x : Nat} (hx : x < 31) {v : Int}
     (hv : -128 ≤ v ∧ v < 128) :
-    TxHas (setMem m 0 x ((bytesOfInt 1 v).map VerifiedCC.Spike.AByte.int)) (fun y => if y = x then v else f y) := by
+    TxHas (setMem m 0 x ((bytesOfInt 1 v).map VerifiedCC.C.AByte.int)) (fun y => if y = x then v else f y) := by
   intro y hy
-  have hbs : ((bytesOfInt 1 v).map VerifiedCC.Spike.AByte.int).length = 1 := by simp [bytesOfInt]
+  have hbs : ((bytesOfInt 1 v).map VerifiedCC.C.AByte.int).length = 1 := by simp [bytesOfInt]
   by_cases e : y = x
   · subst e
     rw [cellValAt_setMem_self (htx.slot hx).readAt]

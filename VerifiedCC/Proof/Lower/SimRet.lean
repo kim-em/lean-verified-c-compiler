@@ -38,7 +38,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-! ### Live objects keep positive sizes -/
 
-theorem objPos_freeAll : ∀ (bs : List Spike.BlockId) {m : C.Mem}, ObjPos m → ObjPos (m.freeAll bs)
+theorem objPos_freeAll : ∀ (bs : List C.BlockId) {m : C.Mem}, ObjPos m → ObjPos (m.freeAll bs)
   | [], _, hp => hp
   | b :: bs, m, hp => by
     simp only [C.Mem.freeAll]
@@ -111,7 +111,7 @@ theorem passable_not_indet {m : C.Mem} {v : C.Val} (h : C.Passable m v) : ¬ v.I
 
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
-theorem _root_.VerifiedCC.C.Mem.MemEq.freeAll {mC mL : C.Mem} (hm : MemEq mC mL) (bs : List Spike.BlockId) :
+theorem _root_.VerifiedCC.C.Mem.MemEq.freeAll {mC mL : C.Mem} (hm : MemEq mC mL) (bs : List C.BlockId) :
     (mC.freeAll bs) = (mL.freeAll bs).withExt mC.extDefs ∧ MemEq (mC.freeAll bs) (mL.freeAll bs) := by
   have h := hm.eq_withExt
   have h₁ : mC.freeAll bs = (mL.freeAll bs).withExt mC.extDefs := by
