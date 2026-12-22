@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTests
 import VerifiedCCSpec.C.Libc
+import VerifiedCCSpec.C.Libc.Stdio
 
 /-!
 # Regression tests of the C semantics: `Libc.hostedTopAt`
@@ -28,6 +29,28 @@ top-level caller is `Libc.hostedTopAt 64`:
 * the address is the parameter's, not a constant: `hostedTopAt 96`
   admits 96 and refuses both 64 and 80, an address below it
   (`at_other_entry`).
+
+`Libc.noEntryAlloc` (docs/design/TRACKER-THEOREMS.md, section 3.5), alone
+over `hostedTopAt 64` and composed with `hostedTopS 64 200`'s `stdout`
+restriction:
+
+* a read-free call in that allocates is admitted by `hostedTopAt` and
+  refused by `noEntryAlloc` (`at_entry_alloc_ok`, `noEntry_alloc_refused`),
+  whatever the other operations (`noEntry_alloc_late_refused`: the
+  allocation after an output);
+* a call in with no allocation is admitted, outputs and writes included
+  (`noEntry_ok`), and the address and the single entry are still
+  `hostedTopAt`'s (`noEntry_other_entry`);
+* the restriction is the entry's only: an `.exit` whose operations
+  allocate is admitted as by `hostedTopAt`, which still restricts it
+  otherwise (`noEntry_exit_alloc_ok`);
+* composed with `hostedTopS`, both restrictions hold: the entry's
+  allocation is refused, and so is its write to `stdout`, while a write
+  elsewhere with no allocation is admitted (`noEntryS_alloc_refused`,
+  `noEntryS_stdout_refused`, `noEntryS_ok`); `hostedTopS` alone admits
+  the allocation (`hostedTopS_alloc_ok`); at the `.exit` after `main`'s
+  return, an allocation is admitted and a write to `stdout` still refused
+  (`noEntryS_exit_alloc_ok`, `noEntryS_exit_stdout_refused`).
 -/
 
 namespace VerifiedCC.C.SemTestsHostedTopAt
@@ -126,5 +149,75 @@ theorem at_other_entry (V : SharedView) :
     Libc.hostedTopAt 96 [] V V (.callIn 96 [] [] 0 0) ∧ ¬ Libc.hostedTopAt 96 [] V V (.callIn 64 [] [] 0 0) ∧
       ¬ Libc.hostedTopAt 96 [] V V (.callIn 80 [] [] 0 0) := by
   simp [Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+
+/-! ### No allocation at the entry -/
+
+/-- **`hostedTopAt` admits a read-free entry that allocates.** -/
+theorem at_entry_alloc_ok (V : SharedView) : Libc.hostedTopAt 64 [] V V (.callIn 64 [] [.alloc 4096 16] 0 0) := by
+  simp [Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+
+/-- **`noEntryAlloc` refuses it.** -/
+theorem noEntry_alloc_refused (V : SharedView) :
+    ¬ Libc.noEntryAlloc (Libc.hostedTopAt 64) [] V V (.callIn 64 [] [.alloc 4096 16] 0 0) := by
+  simp [Libc.noEntryAlloc, Libc.NoAllocs]
+
+/-- An allocation after other operations is refused too. -/
+theorem noEntry_alloc_late_refused (V : SharedView) :
+    ¬ Libc.noEntryAlloc (Libc.hostedTopAt 64) [] V V (.callIn 64 [] [.output 1 65, .alloc 4096 16] 0 0) := by
+  simp [Libc.noEntryAlloc, Libc.NoAllocs]
+
+/-- **An entry with no allocation is admitted.** -/
+theorem noEntry_ok (V : SharedView) :
+    Libc.noEntryAlloc (Libc.hostedTopAt 64) [] V V (.callIn 64 [] [.output 1 65, .write 300 0] 0 0) := by
+  simp [Libc.noEntryAlloc, Libc.NoAllocs, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+
+/-- The address and the single entry are `hostedTopAt`'s. -/
+theorem noEntry_other_entry (V : SharedView) (sn : Snapshot) :
+    ¬ Libc.noEntryAlloc (Libc.hostedTopAt 64) [] V V (.callIn 80 [] [] 0 0) ∧
+      ¬ Libc.noEntryAlloc (Libc.hostedTopAt 64) [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] V V
+        (.callIn 64 [] [] 0 0) := by
+  simp [Libc.noEntryAlloc, Libc.hostedTopAt, Libc.hostedTop]
+
+/-- **`noEntryAlloc` does not restrict the `.exit`**: one whose
+operations allocate is admitted, as by `hostedTopAt`. -/
+theorem noEntry_exit_alloc_ok (sn : Snapshot) :
+    Libc.noEntryAlloc (Libc.hostedTopAt 64) [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] mT.sharedView
+      mT.sharedView (.exit 0 [.alloc 4096 16]) := by
+  simp only [Libc.noEntryAlloc, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+  exact ⟨⟨[.callIn 64 [] [] 0 0], sn, rfl⟩, by simp⟩
+
+/-- `hostedTopS` alone admits an entry that allocates. -/
+theorem hostedTopS_alloc_ok (V : SharedView) : Libc.hostedTopS 64 200 [] V V (.callIn 64 [] [.alloc 4096 16] 0 0) := by
+  simp [Libc.hostedTopS, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+
+/-- **Composed with `hostedTopS`, the entry's allocation is refused**. -/
+theorem noEntryS_alloc_refused (V : SharedView) :
+    ¬ Libc.noEntryAlloc (Libc.hostedTopS 64 200) [] V V (.callIn 64 [] [.alloc 4096 16] 0 0) := by
+  simp [Libc.noEntryAlloc, Libc.NoAllocs]
+
+/-- **and so is its write to `stdout`**. -/
+theorem noEntryS_stdout_refused (V : SharedView) :
+    ¬ Libc.noEntryAlloc (Libc.hostedTopS 64 200) [] V V (.callIn 64 [] [.write 203 0] 0 0) := by
+  simp [Libc.noEntryAlloc, Libc.hostedTopS, Libc.StdoutRange]
+
+/-- A write elsewhere, with no allocation, is admitted. -/
+theorem noEntryS_ok (V : SharedView) :
+    Libc.noEntryAlloc (Libc.hostedTopS 64 200) [] V V (.callIn 64 [] [.write 300 0] 0 0) := by
+  simp [Libc.noEntryAlloc, Libc.NoAllocs, Libc.hostedTopS, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads,
+    Libc.StdoutRange]
+
+/-- At the `.exit` after `main`'s return, the composed caller admits an
+allocation … -/
+theorem noEntryS_exit_alloc_ok (sn : Snapshot) :
+    Libc.noEntryAlloc (Libc.hostedTopS 64 200) [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] mT.sharedView
+      mT.sharedView (.exit 0 [.alloc 4096 16]) := by
+  simp only [Libc.noEntryAlloc, Libc.hostedTopS, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+  exact ⟨⟨⟨[.callIn 64 [] [] 0 0], sn, rfl⟩, by simp⟩, by simp⟩
+
+/-- … and still refuses a write to `stdout` there. -/
+theorem noEntryS_exit_stdout_refused (sn : Snapshot) :
+    ¬ Libc.noEntryAlloc (Libc.hostedTopS 64 200) [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn]
+      mT.sharedView mT.sharedView (.exit 0 [.write 203 0]) := by
+  simp [Libc.noEntryAlloc, Libc.hostedTopS, Libc.StdoutRange]
 
 end VerifiedCC.C.SemTestsHostedTopAt

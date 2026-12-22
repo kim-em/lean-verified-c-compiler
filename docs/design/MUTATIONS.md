@@ -4485,6 +4485,7 @@ The compiler's proofs were not run against the mutants.
 | `sg-slice-intptradd-fun` | C/Expr | NodeInSlice: `i += p` with a function pointer `p` in the slice | C/SemTestsSmallGaps `intPtrAdd_funPtr_out` | not measured |
 | `sg-intptradd-read` | C/Expr | Red.intPtrAdd: the read of `i` not in the conflict check | C/SemTestsSmallGaps `intPtrAdd_read_conflict_ub` | not measured |
 | `sg-intptradd-call` | C/Expr | Red.intPtrAdd: the read of `i` conflicts with a write a call settled | C/SemTestsSmallGaps `intPtrAdd_after_call` | not measured |
+| `sg-intptradd-part-kind` | C/Expr | Red.intPtrAdd: the result footprint's read and write of a part lvalue are plain touches, not part ones | C/SemTestsSmallGaps `intPtrAdd_part_conflict_ub` | not measured |
 
 ## Loads against pending writes, C semantics
 
