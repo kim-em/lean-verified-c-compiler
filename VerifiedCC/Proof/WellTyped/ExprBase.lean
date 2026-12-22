@@ -868,34 +868,74 @@ theorem ValTy.not_volPtr {q : QualType} (h : ValTy q) : ¬ VolPtrTy q := by
     rw [slice_ptr_hasVolatile hs rfl] at hv; cases hv
   · cases h
 
-/-- **The slice's checks give a type with no volatile part** (today's
-slice refuses volatile objects): an expression the slice admits has a
-type with no volatile part that is not a pointer to a volatile object. -/
-theorem SOk.nonvol {X : Typed.Ctx} {e : Expr} (hs : SOk X e) :
+/-- An operand free of volatile parts (`Slice.volFreeOperand`) has a type
+with no volatile part that is not a pointer to a volatile object. -/
+theorem volFree_nonvol {e : Expr} (h : Slice.volFreeOperand e = true) :
     C.hasVolatile e.ty = false ∧ ¬ VolPtrTy e.ty := by
-  obtain ⟨n, ty, c, loc⟩ := e
-  have h := hs.check
-  by_cases hf : ∃ v, n = .floatConst v
-  · obtain ⟨v, rfl⟩ := hf
-    simp only [Slice.checkExpr] at h
-    have hty : ValTy ty := by
-      unfold Slice.checkTy at h
-      split at h
-      · rename_i t ht; exact .inr (.inl (by simp [ht]))
-      · split at h
-        · simp [Lower.SliceCheck.reject_ne] at h
-        split at h
-        · split at h
-          · rename_i hf; exact .inr (.inr hf)
-          · simp [Lower.SliceCheck.reject_ne] at h
-        · simp [Lower.SliceCheck.reject_ne] at h
-    exact ⟨hty.hasVolatile, hty.not_volPtr⟩
-  · rcases (checkExpr_mk h fun v hv => hf ⟨v, hv⟩).2.2 with ⟨-, h⟩ | ⟨-, h⟩
-    · exact ⟨h.hasVolatile, h.not_volPtr⟩
-    · exact ⟨h.hasVolatile, h.not_volPtr⟩
+  simp only [Slice.volFreeOperand, Bool.and_eq_true, Bool.not_eq_true'] at h
+  refine ⟨h.1, ?_⟩
+  rintro ⟨pq, qs, w, he, -, hv, -⟩
+  have := h.2
+  rw [he] at this
+  simp [Slice.volPointee, hv] at this
 
-/-- `Res.strict` on an expression the slice admits. -/
-theorem Res.strictOf {vo : Bool} {X : Typed.Ctx} {e : Expr} (h : Res vo X e) (hs : SOk X e) : ResS vo X e :=
-  h.strict hs.nonvol.1 hs.nonvol.2
+/-- The operands a node's volatile check (`Slice.ExprNode.volForbidden?`)
+asks to be free of volatile parts: all of them (`volOperands`) but a
+read's, a decay's and `*`'s operand, pointer arithmetic's pointer, and an
+assignment's left operand. -/
+def freeOps : ExprNode → List Expr
+  | .conv .lvalue _ .. | .conv .arrayDecay _ .. | .deref _ _ => []
+  | .ptrAdd _ i _ _ => [i]
+  | .assign _ r => [r]
+  | .addrOf e => [e]
+  | n => Slice.ExprNode.volOperands n
+
+/-- The slice's forms admit a node only if its volatile check does. -/
+theorem volForbidden_none {n : ExprNode} (h : Slice.ExprNode.forbidden? n = none) :
+    Slice.ExprNode.volForbidden? n = none := by
+  unfold Slice.ExprNode.forbidden? at h
+  split at h <;> (try split at h) <;> simp_all
+
+/-- A check `if b then none else some m` passes only if `b` holds. -/
+theorem use_none {b : Bool} {m : String × String} (h : (if b = true then none else some m) = none) : b = true := by
+  cases b <;> simp_all
+
+/-- **The operands a node's volatile check asks free are free.** -/
+theorem freeOps_free {n : ExprNode} (h : Slice.ExprNode.volForbidden? n = none) :
+    ∀ x ∈ freeOps n, Slice.volFreeOperand x = true := by
+  intro x hx
+  cases n with
+  | conv k e _ _ _ =>
+    cases k <;> simp_all [Slice.ExprNode.volForbidden?, freeOps, Slice.ExprNode.volOperands, VerifiedCC.C.kidsOf]
+  | addrOf e =>
+    simp only [freeOps, List.mem_singleton] at hx; subst hx
+    simp only [Slice.ExprNode.volForbidden?] at h
+    split at h
+    · cases h
+    · simp_all [Slice.volFreeOperand]
+  | _ =>
+    simp only [freeOps] at hx
+    simp only [Slice.ExprNode.volForbidden?] at h
+    first
+      | exact List.all_eq_true.1 (use_none h) x hx
+      | (split at h
+         · cases h
+         · exact List.all_eq_true.1 (use_none h) x hx)
+      | (split at h
+         · cases h
+         · have := use_none h; simp_all)
+      | (have := use_none h; simp_all)
+
+/-- The operands of a node the slice admits that its volatile check asks
+free are free. -/
+theorem SOk.free {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
+    (hs : SOk X (.mk n ty c loc) d) (hn : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) :
+    ∀ x ∈ freeOps n, Slice.volFreeOperand x = true :=
+  freeOps_free (volForbidden_none (forbidden_none hs.check hn))
+
+/-- `Res.strict` on an operand free of volatile parts. -/
+theorem Res.strictOf {vo : Bool} {X : Typed.Ctx} {e : Expr} (h : Res vo X e) (hv : Slice.volFreeOperand e = true) :
+    ResS vo X e :=
+  h.strict (volFree_nonvol hv).1 (volFree_nonvol hv).2
 
 end VerifiedCC.Proof.WellTyped
