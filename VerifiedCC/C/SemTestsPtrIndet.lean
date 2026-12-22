@@ -21,10 +21,12 @@ where 6.5.9p6 defines the comparison. These tests pin today's behaviour
 * `loadV_only_mixed`: so every scalar read of them (`Mem.LoadV`, the
   lvalue conversion's) gives `mixed`, in a block that is not
   `register`-like too: `Chunk.ptr` is not wide, so the read does not pick
-  (`Mem.LoadV.wide`), unlike an integer read since #574 (c17-147,
-  lifted). `fn_loadV_only_mixed` is the same for a function pointer
-  (`Chunk.fnPtr`, `Mem.Decode.fnIndet`; VerifiedCC/C/SemTestsFnPtr.lean
-  has the uses);
+  (`Mem.LoadV.wide`), whereas since #574 (c17-147, lifted) a multi-byte
+  integer or floating read of a `.undef` byte in a block that is not
+  `register`-like does. `fn_loadV_only_mixed` is the same for a function
+  pointer (`Chunk.fnPtr`, `Mem.Decode.fnIndet`;
+  VerifiedCC/C/SemTestsFnPtr.lean has the uses). `loadV_exists` and
+  `fn_loadV_exists` show the reads are made;
 * the uses of that value that C17 defines for the null pointer the bytes
   may hold have no step: `indet_eq_no_step` (`q == 0`, and `!=`),
   `indet_truth` and `indet_toBool` (`if (q)`, `!q`, `(_Bool)q`),
@@ -36,11 +38,17 @@ where 6.5.9p6 defines the comparison. These tests pin today's behaviour
   `indet_no_toAbi`, `indet_no_toAbiList`, `indet_no_toAbiRet` (a foreign
   call's argument, a return to the environment);
 * `ptrCompound_no_step`, `ptrIncDec_no_step`: nor `q += n` or `q++`,
-  whose read (`Mem.Load .ptr`) needs a pointer, where C17 defines them
-  for a value the bytes may hold that points into an array (6.5.6p8).
+  whose read (`Mem.Load .ptr`) needs a pointer. C17 defines them for
+  another value the bytes may hold: had `q` held `&a[0]` for `int a[2]`
+  before the copy, the completion restoring that byte points to `a[0]`,
+  and `q++` then points to `a[1]` (6.5.6p7-8: the operand and the result
+  each into, or one past, the same array; 6.5.2.4p2, 6.5.16.2p3).
 
-#839's fix flips them: the read picks the indeterminate byte, as
-`Mem.LoadV.wide` does for integers.
+#839's fix changes the reads, not these facts about a `mixed` value or
+about the raw `Decode`: S2 makes the lvalue read pick (flipping
+`loadV_only_mixed` and `fn_loadV_only_mixed`), and S3 the read inside
+`q += n` and `q++` (flipping `ptrCompound_no_step` and
+`ptrIncDec_no_step`). The other theorems stay as controls.
 -/
 
 namespace VerifiedCC.C.SemTestsPtrIndet
@@ -130,8 +138,10 @@ theorem fn_loadV_only_mixed {m m' : Mem} {al : Nat} {p : Ptr} {b off : Nat} {v :
   | wide hw => simp [Chunk.wide] at hw
   | other _ h _ => exact load_only_mixed (.inr rfl) hq h
 
-/-- `q`'s block: an automatic `int *` whose address is taken, so not
-`register`-like, holding `qBytes`. -/
+/-- A synthetic block standing for `q`'s object (an automatic `int *`
+whose address is taken): eight bytes holding `qBytes`, not
+`register`-like (the field's default). It is not made by the
+semantics' allocation of a local (`ty` is `.untyped`). -/
 def qBlk : Block :=
   { size := 8, align := 8, contents := fun i => qBytes.getD i .undef, alive := true, addr := none,
     exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := .untyped }
@@ -157,6 +167,32 @@ theorem qBlk_not_regLike : qBlk.regLike = false := rfl
 
 /-- The value read, in memory `m`. -/
 abbrev qVal (m : Mem) : Val := .mixed (qBytes.map m.intAByte)
+
+theorem qBlk_bytes : Mem.getBytes qBlk 0 8 = qBytes := by
+  simp [Mem.getBytes, qBlk, qBytes, List.range, List.range.loop]
+
+/-- **And the read is made** (at alignment 1, so that no placement is
+needed): `LoadV.other` serves it, with the `mixed` value, so
+`loadV_only_mixed` constrains a read that exists. -/
+theorem loadV_exists : qMem.LoadV .ptr 1 (.blk 0 0) 0 0 qMem (qVal qMem) := by
+  refine .other (by intro s h; cases h) (.mk (.blk (blk := qBlk) rfl rfl rfl (by decide) fun _ _ => Nat.mod_one _) rfl ?_) ?_
+  · show Mem.Decode qMem .ptr (Mem.getBytes qBlk 0 8) qMem (qVal qMem)
+    rw [qBlk_bytes]; exact indet_load qMem
+  · intro hw; simp [Chunk.wide] at hw
+
+/-- **The same read at `Chunk.fnPtr`** (a function pointer object holding
+these bytes) is made, with the `mixed` value. -/
+theorem fn_loadV_exists : qMem.LoadV .fnPtr 1 (.blk 0 0) 0 0 qMem (qVal qMem) := by
+  refine .other (by intro s h; cases h) (.mk (.blk (blk := qBlk) rfl rfl rfl (by decide) fun _ _ => Nat.mod_one _) rfl ?_) ?_
+  · show Mem.Decode qMem .fnPtr (Mem.getBytes qBlk 0 8) qMem (qVal qMem)
+    rw [qBlk_bytes]
+    refine Mem.Decode.fnIndet qBytes_not_whole ?_ (qBytes_no_ints qMem)
+    have hl : Mem.LivePtr qMem (qMem.norm (.addr 0)) := trivial
+    have hr : Mem.RevealPtr qMem (qMem.norm (.addr 0)) qMem := .addr
+    simp only [qBytes, List.range, List.range.loop, List.map]
+    exact .other (by intro p i h; cases h) <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <|
+      .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr .nil
+  · intro hw; simp [Chunk.wide] at hw
 
 /-- **`q == 0` on it has no step** (nor `q != 0`), where C17 compares the
 null pointer the copy may have left (6.5.9p6). -/
