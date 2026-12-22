@@ -374,13 +374,6 @@ theorem check_align_flt {fn : String} {v : LocalVar} {k : FloatKind} (h : (check
   · rename_i hc; exact beq_iff_eq.1 hc
   · simp [reject_ne] at h2
 
-/-- At either flag, the received type of a parameter of a definition
-`checkFunction` accepts slices as its declared type. -/
-theorem checkFunction_incoming {fl : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
-    (h : (checkFunction f fl).rejections.isEmpty = true) :
-    ∀ p ∈ b.params.toList, QualType.slice? p.incoming = QualType.slice? p.var.type :=
-  fun p hp => (checkFunction_paramsAt hb h p hp).2.1
-
 /-- **A unit of the slice has `Progress.IncomingOK`** (unfolded here):
 its definitions' parameters are received at types that slice as the
 declared ones, as floating types too, and are the declared ones up to
