@@ -70,6 +70,15 @@ theorem int_to_ptr_two :
   ⟨.two (by decide) (cand1 (by decide) (by decide)) cand2 rfl rfl,
     .two (by decide) cand0 (cand1 (by decide) (by decide)) rfl rfl⟩
 
+/-- **The conversion step itself**: `(int *)` of the integer 20, the
+value of `(uintptr_t)&x + sizeof x`, steps (`Red.conv`,
+`Conv.intToPtr`) to the ambiguous pointer of `int_to_ptr_two`, past `x`
+and at `v`, with no footprint. -/
+theorem int_end_to_amb (a : Act) :
+    Red ⟨L, a⟩ (.op (.conv .intToPointer intXEnd true false []) ptrTy [.val (.int 20) []]) m3
+      (.val (.ptr (.amb 1 2 m3.ambNext)) []) m3.bumpAmb :=
+  .conv (.intToPtr rfl (fun _ h => by cases h) int_to_ptr_two.1)
+
 theorem aligned {b a : Nat} {t : QualType} (hb : m3.blocks b = some (oBlk a t)) (ha : a % 4 = 0) :
     m3.Aligned (.blk b 0) 4 := fun pl hc => by
   simp only [Mem.locOf, SemTestsVolatile.placed hb rfl hc.1]; simpa using ha
@@ -121,6 +130,15 @@ theorem at_x_defined (a : Act) :
   simp only [VolTouch, Option.bind_some, (not_named ⟨L, a⟩).2]
   exact Block.not_volBits_of_noVolBitsB (by decide +kernel)
 
+/-- **`*(int *)(uintptr_t)&x` loads `x`** (`Red.load`): the read
+resolves to `x`'s block and steps, so `at_x_defined`'s verdict is that of
+a read that happens. -/
+theorem at_x_loads (a : Act) : ∃ v m', Red ⟨L, a⟩ (loadAt (derefInt intX) (.amb 0 1 0)) m3 v m' := by
+  have hd := Mem.Decode.int (m := m3.commit (.amb 0 1 0) true) (n := 4) (s := true)
+    (SemTestsAsm.exposeInts _ [0, 0, 0, 0]) rfl
+  exact ⟨_, _, .load (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl
+    (.ofLoad (.mk resolve_x.1 rfl hd) (by simp)) (by simp [WriteClash])⟩
+
 /-! ### `(_Bool)&v` reads no byte (c-2a-ii settled item 20) -/
 
 def boolTy : QualType := .mk (.int .bool) {} none
@@ -131,6 +149,14 @@ def boolOfAddr : RExpr := .op (.conv .toBool addrV false false []) boolTy [.val 
 
 /-- `v`: a `volatile int` at block 0. -/
 def mv : Mem := SemTestsVolatile.mem 4 zeros (SemTests.fixTy vintTy)
+
+/-- **Evaluating `&v` reads nothing**: the operand `&v`, at `v`'s
+designator, steps (`Red.addrOf`) to its address with the memory
+unchanged and no footprint, and is no access. -/
+theorem addr_v_steps (a : Act) :
+    Red ⟨L, a⟩ (.op (.addrOf (SemTestsVolatile.lv vintTy)) ptrTy [.loc (.blk 0 0) []]) mv (.val (.ptr (.blk 0 0)) []) mv ∧
+      accessed (.op (.addrOf (SemTestsVolatile.lv vintTy)) ptrTy [.loc (.blk 0 0) []]) = none :=
+  ⟨.addrOf, rfl⟩
 
 theorem bool_addr_no_access : accessed boolOfAddr = none ∧ readTarget boolOfAddr = none := ⟨rfl, rfl⟩
 
