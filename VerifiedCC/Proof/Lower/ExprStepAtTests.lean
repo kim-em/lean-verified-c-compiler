@@ -236,11 +236,11 @@ example : C.accessOf Target.x86_64_linux dblTy = some (.flt .f64, 8) ∧
     styOf? Target.x86_64_linux dblTy.ty true = some (.flt .f64) ∧
     styOf? Target.x86_64_linux (.float .float) true = some (.flt .f32) := by decide
 
-/-- Its access, not volatile, is its format's chunk. -/
+/-- Its access is its format's chunk. -/
 example {t : Sty} {al : Nat} (ht : styOf? Target.x86_64_linux dblTy.ty true = some t)
     (ha : C.alignOf Target.x86_64_linux dblTy.ty = some al) :
     ∃ c, C.accessOf Target.x86_64_linux dblTy = some (c, al) ∧ ChunkR c t :=
-  accessOf_initTy rfl rfl ht ha
+  accessOf_initTy rfl ht ha
 
 /-! ### Sources with these cases -/
 

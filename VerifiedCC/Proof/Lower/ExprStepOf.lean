@@ -321,7 +321,9 @@ is one volatile instruction, whose step is labelled: `Lc.Step.vol` with
 the access's event, or `Lc.Step.volUB` when it has none. C makes the
 same access with the same event (`C.Step.vol`, by `vload_sim`,
 `vstore_sim`, `vload_bool_sim`), or is undefined (`C.Step.volUB`), or
-goes wrong on the way (`ExprConflict`). -/
+goes wrong on the way (`ExprConflict`). C can be undefined after a
+target success too: a `_Bool` byte other than 0 or 1, no C value for
+the event, or a write clash (`rstar_volUB`). -/
 
 section
 variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
@@ -458,14 +460,140 @@ theorem vload_tyOK {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {x : Nat} {pa : 
 section
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
+/-- **A volatile access, from the atoms.** The labelled step of a
+volatile load or store head (`OwnAt.vload`, `OwnAt.vstore`) at the
+decomposition's context `Kx`: `Lc.Step.vol` with event `ev` matches
+`C.Step.vol` with the same event; `Lc.Step.vol` can also meet C's
+`Step.volUB` (a `_Bool` byte other than 0 or 1, C17 6.2.6.1p5; no C
+value for the event; or a write clash, C17 6.5p2); `Lc.Step.volUB` meets
+C's `Step.volUB`; and C can go wrong silently on the way (catch-up or a
+conflict in the surrounding expression). It takes the evaluation
+context's atoms `hAt` rather than the whole setting, so it does not need
+the units to lower at `vol := false`; `exprCode_step` supplies `hAt` from
+`SettingAt`. -/
+theorem exprCode_volStep {vo : Bool}
+    {i S K a' stk' m' e c k a stk m l t' P X n r n' tail Kx h n₀ iv r₀ n₀' tail₀}
+    (hAt : AtomR X.E (a'.ctx us) (srcL ps) a)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hns : NoStutter S K) (hcode : (cfg S K).1 = [.instr iv] ++ tail₀ ++ tail)
+    (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
+    (hK : IsCtx Kx) (hrs : RStar (srcL ps) a e m (Kx h) m)
+    (ho : OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ [.instr iv] r₀ n₀') (hiv : Cfg.isVol iv = true)
+    (hgh : GR (srcL ps) a h) (hth : TRAt (actY P a) fl vo h)
+    (hmc : MCtxAt X.E (a'.ctx us) a'.temps fl Kx n₀ r₀ n₀'
+      (fun ρ' m' e c => MRPAt X.E (a'.ctx us) fl n r n' ρ' m' e (c ++ tail₀)))
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
+  have hmi : C.MInv m := hinv.sinv.1.1
+  obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
+  have hTL : X.E.T = (srcL ps).target := hAt.T.trans hAt.LT.symm
+  have hpos := hinv.pos m rfl
+  rcases ho.volCases hiv with ⟨e', cf, fe, rp, ty, kid, pa, n₁, t, al, rfl, hl, hs, hal, hv, hk, rfl, rfl, rfl⟩ |
+    ⟨lv, rv, ty, kl, kr, pa, n₁, t, v, n₂, al, rfl, hl, hs, hr, hal, hv, hk, rfl, rfl, rfl⟩
+  · -- A volatile load.
+    have bl := MLAt.bounds hl
+    obtain ⟨-, hτ, hacc, hcx⟩ := gr_volOK_load hgh hv
+    rw [hTL] at hs hal hk hst
+    obtain ⟨hs', hch⟩ := volOK_access hτ hacc hs hal hk
+    obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target e'.ty = some (c, al) ∧ ChunkR c t := by
+      rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
+      · exact ⟨_, h, .refl _⟩
+      · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
+    rcases MLAt.catchUp (m := m) hAt hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
+      ⟨q, fp, hsk, hpq⟩ | hw
+    rotate_left
+    · exact .inl (.inl (((hw.ctx (isCtx_one _ _)).ctx hK).pre hrs).bad)
+    have hrs₁ := hrs.trans ((hsk.ctx (isCtx_one _ _)).ctx hK)
+    rcases lcStep_vol rfl rfl hst with ⟨ev, ρ', mL', hvi, rfl, rfl⟩ | ⟨hnv, rfl, rfl⟩
+    · obtain ⟨hvi', hmem'⟩ := hvi.memEq hx.mem
+      have hsim : (∃ v fp', ρ' = a'.temps.set ⟨t, ⟨n₁⟩⟩ v ∧
+          C.VolStep (srcL ps) (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m ev (.val v fp')
+            (mL'.withExt m.extDefs)) ∨
+          VolUBAt (srcL ps) (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m := by
+        rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
+        · rcases vload_sim (cst := cf) (fe := fe) (rp := rp) (ty := ty) (fp := fp) hmi hpos hv h hs' hk hpq hvi' with
+            ⟨v, _, _, hρ, hvs⟩ | hub
+          · exact .inl ⟨v, _, hρ, hvs⟩
+          · exact .inr hub
+        · rcases vload_bool_sim (cst := cf) (fe := fe) (rp := rp) (ty := ty) (fp := fp) hmi hpos hv h hs' hpq hvi' with
+            ⟨v, _, _, hρ, hvs⟩ | hub
+          · exact .inl ⟨v, _, hρ, hvs⟩
+          · exact .inr hub
+      rcases hsim with ⟨v, fp', rfl, hvs⟩ | hub
+      · have hty := vload_tyOK hk hvi rfl
+        have hval : MRAt X.E (a'.ctx us) (a'.temps.set ⟨t, ⟨n₁⟩⟩ v) (mL'.withExt m.extDefs) fl (.val v fp') n₀ []
+            (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := .val (valR_set hty) (rb_temp (by omega)) (by omega)
+        have hme := hmc _ _ _ [] hval (agree_set bl.1 v)
+        rcases rstar_vol (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs₁ hvs with hp | hb
+        · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
+          refine .expr (hx.act.temps _) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
+            (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _)
+          simp [cfg, flatS, hK₁]
+        · exact .inl (.inl hb)
+      · exact .inl (.inl (rstar_volUB hK hrs₁ hub))
+    · -- No volatile step of the target: none of C's either, from the
+      -- same memory.
+      refine .inl (.inl (rstar_volUB hK hrs₁ ⟨⟨hv, by rw [hacc₀]; rfl, hcx⟩, m, .reveal .refl, ?_⟩))
+      rintro ⟨_, _, _, hcs⟩
+      cases hcs with
+      | load _ hacc' hlv _ hrv ha =>
+        rw [hacc₀] at hacc'; cases hacc'
+        obtain ⟨-, _, -, hvv⟩ := volVal_of_volAbi hs' hk ha
+        exact hnv ⟨_, _, _, ((VolInstrStep.load hpq (hcr₀.loadAt hacc₀ hlv) hrv hvv).memEq hx.mem.symm).1⟩
+  · -- A volatile simple assignment.
+    have bl := MLAt.bounds hl
+    have br := MRAt.bounds hr
+    obtain ⟨-, ⟨τ, -, hτ⟩, hacc, hcx⟩ := gr_volOK_assign hgh hv
+    rw [hTL] at hs hal hk
+    obtain ⟨hs', hch⟩ := volOK_access (ty := lv.ty) ⟨τ, hτ, hτ⟩ hacc hs hal hk
+    obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target lv.ty = some (c, al) ∧ ChunkR c t := by
+      rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
+      · exact ⟨_, h, .refl _⟩
+      · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
+    rcases MLAt.catchUp (m := m) hAt hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
+      ⟨q, f₁, hskl, hpq⟩ | hw
+    rotate_left
+    · exact .inl (.inl (((hw.ctx (isCtx_two_left _ _ _)).ctx hK).pre hrs).bad)
+    have hrsl := hrs.trans ((hskl.ctx (isCtx_two_left _ _ _)).ctx hK)
+    rcases MRAt.catchUp (m := m) hAt hr rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
+      ⟨v₀, f₂, hskr, hvr⟩ | hw
+    rotate_left
+    · exact .inl (.inl (((hw.ctx (isCtx_two_right _ _ _)).ctx hK).pre hrsl).bad)
+    have hrs₁ := hrsl.trans ((hskr.ctx (isCtx_two_right _ _ (.loc q f₁))).ctx hK)
+    rcases lcStep_vol rfl rfl hst with ⟨ev, ρ', mL', hvi, rfl, rfl⟩ | ⟨hnv, rfl, rfl⟩
+    · obtain ⟨hvi', hmem'⟩ := hvi.memEq hx.mem
+      obtain ⟨rfl, hsim⟩ := vstore_sim (r := rv) (ty := ty) (f₁ := f₁) (f₂ := f₂) hv hacc₀ hcr₀ hs' hk hpq hvr.1 hvi'
+      rcases hsim with ⟨b, off, hvs⟩ | hub
+      · have hval : MRAt X.E (a'.ctx us) a'.temps (mL'.withExt m.extDefs) fl
+            (.val v₀ (f₁ ++ f₂ ++ [⟨true, b, off, c₀.size, false, false, C.MemberRepr m b off lv, C.touchKind c₀ lv⟩]))
+            n₀ [] (some ⟨t, v⟩) _ :=
+          .val hvr br.2.2 (by omega)
+        have hme := hmc _ _ _ [] hval (AgreeBelow.refl _)
+        rcases rstar_vol (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs₁ hvs with hp | hb
+        · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
+          refine .expr (hx.act.temps _) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
+            (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _)
+          simp [cfg, flatS, hK₁]
+        · exact .inl (.inl hb)
+      · exact .inl (.inl (rstar_volUB hK hrs₁ hub))
+    · refine .inl (.inl (rstar_volUB hK hrs₁ ⟨⟨hv, by rw [hacc₀]; rfl, hcx⟩, m, .reveal .refl, ?_⟩))
+      rintro ⟨_, _, _, hcs⟩
+      cases hcs with
+      | store _ hacc' _ hst' _ hrv ha =>
+        rw [hacc₀] at hacc'; cases hacc'
+        obtain ⟨-, _, -, hvv⟩ := volVal_of_volAbi hs' hk ha
+        exact hnv ⟨_, _, _, ((VolInstrStep.store hpq hvr.1 (hcr₀.store_iff.mp hst') hrv hvv).memEq
+          hx.mem.symm).1⟩
+
 /-- **A step of an operand's lowered code**: at a combined redex's load,
 `hEnter` (its `StepOutAt`; its proof `midEnter_holds` reaches the
 mid-stage or C's silent failure); at a member's
 `ptrAdd`, `ownL_step` (C's `Red.member`, or C goes wrong); at
 `__builtin_trap()`, the trap (C traps, or silently goes wrong on
 conflicting accesses, `RStar.trap`); at a volatile access, its labelled
-step (C's `Step.vol` with the same event, or C is undefined,
-`Step.volUB`); at every other head, its `HeadOKAt` (`own_headOK`),
+step (`exprCode_volStep`: C's `Step.vol` with the same event, or C is
+undefined, `Step.volUB`, after the target's success or its failure, or C
+goes wrong silently in the catch-up or the surrounding expression); at every other head, its `HeadOKAt` (`own_headOK`),
 lifted through the decomposition. -/
 theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
@@ -515,111 +643,10 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
     rcases RStar.trap (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs with hp | hb
     · exact .inl (.inr ⟨0, _, .inl hp, .inl .trapped⟩)
     · exact .inl (.inl hb)
-  · -- A volatile access: its step is labelled (`Lc.Step.vol`) and C makes
-    -- the same access with the same event (`C.Step.vol`), or the target
-    -- goes wrong (`Lc.Step.volUB`) and so does C (`C.Step.volUB`); or C
-    -- goes wrong on the way.
-    obtain ⟨i, rfl, hiv, -⟩ := hvh
+  · -- A volatile access (`exprCode_volStep`), from the setting's atoms.
+    obtain ⟨iv, rfl, hiv, -⟩ := hvh
     rw [hc] at hcode
-    obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
-    have hTL : X.E.T = (srcL ps).target := hAt.T.trans hAt.LT.symm
-    have hpos := hinv.pos m rfl
-    rcases ho.volCases hiv with ⟨e', cf, fe, rp, ty, kid, pa, n₁, t, al, rfl, hl, hs, hal, hv, hk, rfl, rfl, rfl⟩ |
-      ⟨lv, rv, ty, kl, kr, pa, n₁, t, v, n₂, al, rfl, hl, hs, hr, hal, hv, hk, rfl, rfl, rfl⟩
-    · -- A volatile load.
-      have bl := MLAt.bounds hl
-      obtain ⟨-, hτ, hacc, hcx⟩ := gr_volOK_load hgh hv
-      rw [hTL] at hs hal hk hst
-      obtain ⟨hs', hch⟩ := volOK_access hτ hacc hs hal hk
-      obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target e'.ty = some (c, al) ∧ ChunkR c t := by
-        rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
-        · exact ⟨_, h, .refl _⟩
-        · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
-      rcases MLAt.catchUp (m := m) hAt hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
-        ⟨q, fp, hsk, hpq⟩ | hw
-      rotate_left
-      · exact .inl (.inl (((hw.ctx (isCtx_one _ _)).ctx hK).pre hrs).bad)
-      have hrs₁ := hrs.trans ((hsk.ctx (isCtx_one _ _)).ctx hK)
-      rcases lcStep_vol rfl rfl hst with ⟨ev, ρ', mL', hvi, rfl, rfl⟩ | ⟨hnv, rfl, rfl⟩
-      · obtain ⟨hvi', hmem'⟩ := hvi.memEq hx.mem
-        have hsim : (∃ v fp', ρ' = a'.temps.set ⟨t, ⟨n₁⟩⟩ v ∧
-            C.VolStep (srcL ps) (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m ev (.val v fp')
-              (mL'.withExt m.extDefs)) ∨
-            VolUBAt (srcL ps) (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m := by
-          rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
-          · rcases vload_sim (cst := cf) (fe := fe) (rp := rp) (ty := ty) (fp := fp) hmi hpos hv h hs' hk hpq hvi' with
-              ⟨v, _, _, hρ, hvs⟩ | hub
-            · exact .inl ⟨v, _, hρ, hvs⟩
-            · exact .inr hub
-          · rcases vload_bool_sim (cst := cf) (fe := fe) (rp := rp) (ty := ty) (fp := fp) hmi hpos hv h hs' hpq hvi' with
-              ⟨v, _, _, hρ, hvs⟩ | hub
-            · exact .inl ⟨v, _, hρ, hvs⟩
-            · exact .inr hub
-        rcases hsim with ⟨v, fp', rfl, hvs⟩ | hub
-        · have hty := vload_tyOK hk hvi rfl
-          have hval : MRAt X.E (a'.ctx us) (a'.temps.set ⟨t, ⟨n₁⟩⟩ v) (mL'.withExt m.extDefs) fl (.val v fp') n₀ []
-              (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := .val (valR_set hty) (rb_temp (by omega)) (by omega)
-          have hme := hmc _ _ _ [] hval (agree_set bl.1 v)
-          rcases rstar_vol (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs₁ hvs with hp | hb
-          · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
-            refine .expr (hx.act.temps _) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
-              (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _)
-            simp [cfg, flatS, hK₁]
-          · exact .inl (.inl hb)
-        · exact .inl (.inl (rstar_volUB hK hrs₁ hub))
-      · -- No volatile step of the target: none of C's either, from the
-        -- same memory.
-        refine .inl (.inl (rstar_volUB hK hrs₁ ⟨⟨hv, by rw [hacc₀]; rfl, hcx⟩, m, .reveal .refl, ?_⟩))
-        rintro ⟨_, _, _, hcs⟩
-        cases hcs with
-        | load _ hacc' hlv _ hrv ha =>
-          rw [hacc₀] at hacc'; cases hacc'
-          obtain ⟨-, _, -, hvv⟩ := volVal_of_volAbi hs' hk ha
-          exact hnv ⟨_, _, _, ((VolInstrStep.load hpq (hcr₀.loadAt hacc₀ hlv) hrv hvv).memEq hx.mem.symm).1⟩
-    · -- A volatile simple assignment.
-      have bl := MLAt.bounds hl
-      have br := MRAt.bounds hr
-      obtain ⟨-, ⟨τ, -, hτ⟩, hacc, hcx⟩ := gr_volOK_assign hgh hv
-      rw [hTL] at hs hal hk
-      obtain ⟨hs', hch⟩ := volOK_access (ty := lv.ty) ⟨τ, hτ, hτ⟩ hacc hs hal hk
-      obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target lv.ty = some (c, al) ∧ ChunkR c t := by
-        rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
-        · exact ⟨_, h, .refl _⟩
-        · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
-      rcases MLAt.catchUp (m := m) hAt hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
-        ⟨q, f₁, hskl, hpq⟩ | hw
-      rotate_left
-      · exact .inl (.inl (((hw.ctx (isCtx_two_left _ _ _)).ctx hK).pre hrs).bad)
-      have hrsl := hrs.trans ((hskl.ctx (isCtx_two_left _ _ _)).ctx hK)
-      rcases MRAt.catchUp (m := m) hAt hr rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
-        ⟨v₀, f₂, hskr, hvr⟩ | hw
-      rotate_left
-      · exact .inl (.inl (((hw.ctx (isCtx_two_right _ _ _)).ctx hK).pre hrsl).bad)
-      have hrs₁ := hrsl.trans ((hskr.ctx (isCtx_two_right _ _ (.loc q f₁))).ctx hK)
-      rcases lcStep_vol rfl rfl hst with ⟨ev, ρ', mL', hvi, rfl, rfl⟩ | ⟨hnv, rfl, rfl⟩
-      · obtain ⟨hvi', hmem'⟩ := hvi.memEq hx.mem
-        obtain ⟨rfl, hsim⟩ := vstore_sim (r := rv) (ty := ty) (f₁ := f₁) (f₂ := f₂) hv hacc₀ hcr₀ hs' hk hpq hvr.1 hvi'
-        rcases hsim with ⟨b, off, hvs⟩ | hub
-        · have hval : MRAt X.E (a'.ctx us) a'.temps (mL'.withExt m.extDefs) fl
-              (.val v₀ (f₁ ++ f₂ ++ [⟨true, b, off, c₀.size, false, false, C.MemberRepr m b off lv, C.touchKind c₀ lv⟩]))
-              n₀ [] (some ⟨t, v⟩) _ :=
-            .val hvr br.2.2 (by omega)
-          have hme := hmc _ _ _ [] hval (AgreeBelow.refl _)
-          rcases rstar_vol (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs₁ hvs with hp | hb
-          · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
-            refine .expr (hx.act.temps _) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
-              (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _)
-            simp [cfg, flatS, hK₁]
-          · exact .inl (.inl hb)
-        · exact .inl (.inl (rstar_volUB hK hrs₁ hub))
-      · refine .inl (.inl (rstar_volUB hK hrs₁ ⟨⟨hv, by rw [hacc₀]; rfl, hcx⟩, m, .reveal .refl, ?_⟩))
-        rintro ⟨_, _, _, hcs⟩
-        cases hcs with
-        | store _ hacc' _ hst' _ hrv ha =>
-          rw [hacc₀] at hacc'; cases hacc'
-          obtain ⟨-, _, -, hvv⟩ := volVal_of_volAbi hs' hk ha
-          exact hnv ⟨_, _, _, ((VolInstrStep.store hpq hvr.1 (hcr₀.store_iff.mp hst') hrv hvv).memEq
-            hx.mem.symm).1⟩
+    exact exprCode_volStep hAt hx hinv hns hcode hf hK hrs ho hiv hgh hth hmc hst
   obtain ⟨s, rest, rfl, hsh⟩ := hho.cons
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns

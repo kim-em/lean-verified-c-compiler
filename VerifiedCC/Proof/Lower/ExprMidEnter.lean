@@ -465,7 +465,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     obtain ⟨τ, hτ, hnf⟩ := isPtr_invAt hptr
     rw [hXT] at hal
     rw [hT] at hsome
-    obtain ⟨c, hacc, hcr⟩ := slice_accessAt rfl hτ (styOf?_sliceAt hτ) hal hsome
+    obtain ⟨c, hacc, hcr⟩ := access_chunkR rfl (styOf?_sliceAt hτ) hal hsome
     rw [hcr.eq (by simp [sty]) (access_notFnAt hτ (isFnPtr_ptr_obj hnf) hacc)] at hacc
     obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = (⟨.int w sg, ek⟩ : AExpr) := by cases hx <;> exact ⟨_, _, _, rfl⟩
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
@@ -487,7 +487,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     obtain ⟨τ, hτ, hnf⟩ := isPtr_invAt hptr
     rw [hXT] at hal
     rw [hT] at hsome
-    obtain ⟨c, hacc, hcr⟩ := slice_accessAt rfl hτ (styOf?_sliceAt hτ) hal hsome
+    obtain ⟨c, hacc, hcr⟩ := access_chunkR rfl (styOf?_sliceAt hτ) hal hsome
     rw [hcr.eq (by simp [sty]) (access_notFnAt hτ (isFnPtr_ptr_obj hnf) hacc)] at hacc
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op1L hcl fun q fp hq hs₀ =>

@@ -115,12 +115,11 @@ theorem accessOf_slice {vo : Bool} {ty : QualType} {t : Sty} {al : Nat} (hs : (S
     all_goals exact ⟨_, rfl, .inl rfl⟩
 
 /-- **The C access of a subobject an initialiser's step matches**
-(`initTy`), not volatile (`hnv`): a chunk related to its lowered type's
+(`initTy`): a chunk related to its lowered type's
 (`ChunkR`): the same chunk, but for `_Bool`'s `.bool`, which
 initialises as the lowered unsigned byte (`ChunkR.init_iff`); a
 floating one's is its format's (`flt_access`). -/
 theorem accessOf_initTy {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : initTy fl ty = true)
-    (hnv : ty.quals.volatile = false)
     (ht : styOf? Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :
     ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by
   have hsl : (Slice.QualType.sliceV? ty).isSome = true →
@@ -214,7 +213,7 @@ theorem done_init {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e k a 
   have hvol : ty.quals.volatile = false := by
     obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
     exact hc.init_notVol (hS.novol.auto P (List.mem_of_getElem? hP)) hact hP
-  obtain ⟨c, hacc, hcr⟩ := accessOf_initTy hsl hvol (hA.T ▸ hst) (hA.T ▸ hal)
+  obtain ⟨c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : C.MInv m := hinv.sinv.1.1
   have hrv : ReadsBelow n' v := (MRAt.bounds hmr).2.2 _ rfl
   rcases CU.run (E := E) (K := fun x => x) IsCtx.id (c := .init b off ty) (kk := .initRest b ty₀ rest k')

@@ -84,15 +84,10 @@ theorem slice_not_fun {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? 
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [QualType.ty]
 
-/-- A slice type lowers to its lowered type at the ABI boundary. -/
-theorem abiTyR_of_slice {vo : Bool} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
-    AbiTyR Target.x86_64_linux q.ty (sty τ) :=
-  ⟨styOf?_sliceAt h, noAbiTy_of_styOf (styOf?_sliceAt h)⟩
-
 /-- At the flag too. -/
 theorem abiTyRAt_of_slice {fl vo : Bool} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
     AbiTyRAt fl Target.x86_64_linux q.ty (sty τ) := by
-  have h0 := abiTyR_of_slice h
+  have h0 := abiTyR_sliceAt h
   cases fl with
   | false => exact h0
   | true => exact ⟨by rw [styOf?_true (sliceAt_not_float h)]; exact h0.1, h0.2⟩
@@ -129,7 +124,7 @@ theorem argList_abi_false {Y : Typed.Ctx} {vo : Bool} :
     refine .cons ?_ (argList_abi_false h hs)
     show AbiTyR _ e.ty.ty v.1
     rw [hvt]
-    exact abiTyR_of_slice hτe
+    exact abiTyR_sliceAt hτe
   | _ :: _, [], _, h, _ => by cases vo <;> simp [Typed.argList] at h
 
 theorem argList_abi_true {Y : Typed.Ctx} {vo : Bool} :

@@ -91,8 +91,9 @@ theorem initNil_init {vo : Bool} {EM : EMatch} (hS : SettingAt fl ps us) (hU : P
     (.stmt hA hX hV (.run (LowSAt.null (n := 0)) hk (by simpa [flatS] using hc) hm) hi hstk hd) hinv h
 
 /-- The subobjects the initialiser's match admits (`initTy fl`: the
-slice's scalar types with `volatile` admitted and, at `true`, unqualified
-`float` and `double` of default alignment) are not structures or unions. -/
+slice's scalar types with `volatile` admitted and, at `true`, `float`
+and `double` with the qualifiers `flt?` admits, of default alignment) are
+not structures or unions. -/
 theorem initTy_notComp {fl : Bool} {q : QualType} (h : initTy fl q = true) : ∀ c, q.ty ≠ .composite c := by
   have hv : (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome = true → ∀ c, q.ty ≠ .composite c := by
     intro h c hc

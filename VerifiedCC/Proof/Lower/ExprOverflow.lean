@@ -158,7 +158,7 @@ theorem ovf_tail {fl vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args
         exact ⟨_, hty.1.2⟩
     rw [styOf?_slice_fl fl hτ, hT] at hs
     rw [hT] at hal
-    obtain ⟨c, hacc', hcr⟩ := slice_access henv.T hτ hs hal hacc
+    obtain ⟨c, hacc', hcr⟩ := access_chunkR henv.T hs hal hacc
     have hsk : styOf? L.target (.int k) = some (.int wk sk) := by rw [← hpk]; exact hs
     have hv : ovfVal o x y wk sk (Overflow.rkOff o) = C.convInt L.target k (C.ovfOp o x y) := by
       rw [← convTo_convInt hsk hkb]; exact ovfVal_store o x y wk sk hot.fx hot.fy
