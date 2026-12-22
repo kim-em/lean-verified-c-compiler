@@ -425,7 +425,7 @@ theorem revealDead_pres {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : Pres m 
   | known => exact Pres.refl m
   | none => exact Pres.refl m
   | other => exact Pres.refl m
-  | @fresh b _ blk a hb hal hna hv =>
+  | @fresh b _ _ blk a hb hal hna hv =>
     intro hw
     obtain ⟨-, -, hlt, pl, ⟨hc, -⟩, hpl⟩ := hv
     have hS : Shape m (m.update b { blk with addr := some a }) :=

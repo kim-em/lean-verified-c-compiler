@@ -245,7 +245,7 @@ theorem revealMore_resolve {m m₀ : Mem} (h : RevealMore m m₀) {p : Ptr} {n a
       exact resolve_setAddr hb hn hva.2.2.1 hva.2.2.2.2 hr
   | dead hd _ ih =>
     cases hd with
-    | @fresh _ _ blk a hb _ hn hda =>
+    | @fresh _ _ _ blk a hb _ hn hda =>
       apply ih
       rw [norm_setAddr hb]
       exact resolve_setAddr hb hn hda.2.2.1 hda.2.2.2 hr
@@ -460,7 +460,7 @@ theorem revealDead_more {M M' N : Mem} {q : Ptr} (h : RevealDead M q M') (hp : P
     obtain ⟨blk', hb', hq⟩ := hp.fwd hb
     obtain ⟨-, -, e3, e4, -, -⟩ := place_eq hq
     exact ⟨N, .known hb' (e3 ▸ hal) (e4 ▸ ha), hp, fun _ => rfl⟩
-  | @fresh b _ blk _ hb hal hna hv =>
+  | @fresh b _ _ blk _ hb hal hna hv =>
     obtain ⟨blk', hb', hq⟩ := hp.fwd hb
     obtain ⟨-, -, e3, e4, -, -⟩ := place_eq hq
     exact ⟨_, .fresh hb' (e3 ▸ hal) (e4 ▸ hna) (hp.deadAddr hq hv), hp.update b (blkPlace_addr hq _),
@@ -601,7 +601,7 @@ theorem revealDead_fill {M M' M₁ : Mem} {q : Ptr} (h : RevealDead M q M') (hk 
     | fresh hb' _ hna => rw [hF] at hb'; cases hb'; rw [ha₁] at hna; cases hna
     | none hb' => rw [hF] at hb'
     | other => rfl
-  | @fresh b _ blk a hb hal hna hv =>
+  | @fresh b _ _ blk a hb hal hna hv =>
     have ha₁ : addrAt M₁ b = some a := hk _ _ (by rw [addrAt_update]; simp)
     refine ⟨fillAddr_update_addr M M₁ hb _, fun N' h' => ?_⟩
     have hF := fillAddr_some (X := M₁) hb
@@ -782,7 +782,7 @@ theorem objPos_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') (hp : O
   | known => exact hp
   | none => exact hp
   | other => exact hp
-  | @fresh b _ blk _ hb =>
+  | @fresh b _ _ blk _ hb =>
     intro b' blk' hb' hal hob
     rw [update_blocks] at hb'
     split at hb'
