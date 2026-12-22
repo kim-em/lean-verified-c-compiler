@@ -3095,6 +3095,27 @@ destination's padding through a character type is defined. Indeterminate member 
   automatic, non-volatile object of the function of exactly the result
   type, a parameter included. It will refuse a return of any other
   expression, a completeness limit (issue #1359).
+* <a id="c17-PRNUM-1"></a>**The resource fallback of a result returned
+  in memory to the environment (`Step.retOutMemShareUB`; restriction
+  1 (b), issue #309; Quake Q5 PR C1b-ii-b).** `Step.retOutMem` stores the
+  result, exposes the stored pointer fragments (`Mem.ExposeFrags`),
+  converts the result object's address (`ToAbi`) and shares what the
+  environment can reach (`Mem.ExposeClosure`), in one step. Its fallback
+  is undefined where no exposure leads to a conversion and a closure,
+  and also where some exposure leads to none. The second case is for the
+  lowering, which exposes the fragments in a step of its own
+  (`Instr.exposeFrags`) before the return converts and shares, so that
+  every exposure it may take is one the source semantics has an outcome
+  for. Both cases are restriction 1 (b) only: while the memory after the
+  store has a bounded consistent placement (`Mem.Consistent`,
+  `Mem.Bounded`), every exposure leads to a conversion and a closure,
+  since each reveal can take its block's address in that placement and
+  keeps it, so the fallback does not apply
+  (`SemTestsRetMemShare.shareUB_needs_exhaustion`); a return with room
+  still takes `Step.retOutMem` (`SemTestsRetMemShare.retOutMem_room`).
+  Nothing becomes less defined while a bounded placement exists. Not
+  less defined than C17: the standard does not specify a program whose
+  data exceeds the capacity of the system (1p2).
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).

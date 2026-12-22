@@ -101,7 +101,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
               obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
               exact ⟨_, _, .retOutMem hne hp rfl hn hal hps hst hef hto hcl
                 (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl) hm₂.1).1)⟩
-            · exact ⟨_, _, .retOutMemShareUB hne hp rfl hn hal hps hst hcl⟩
+            · exact ⟨_, _, .retOutMemShareUB hne hp rfl hn hal hps hst (.inl hcl)⟩
           · exact ⟨_, _, .retOutMemGone hne hp (by simp) hn hal hw⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
