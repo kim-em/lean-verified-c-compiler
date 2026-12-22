@@ -314,6 +314,9 @@ the new one. -/
    "ret value", "end"]
 #guard bodyTags "void f(int *p) { p++; }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.ptr char", "ptrAdd 4", "store VerifiedCC.IR.Sty.ptr", "end"]
+#guard bodyTags "int *f(int *p) { return p += 2; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "set conv", "ptrAdd 4", "store VerifiedCC.IR.Sty.ptr",
+   "ret value", "end"]
 
 /-! ### Statements -/
 

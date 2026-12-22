@@ -520,6 +520,25 @@ theorem dec_ub (a : Act) : RedUB ⟨L, a⟩ (incR false false ucPtrTy) qm :=
     (pickAt_q 0 rfl) ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl, rfl, rfl⟩
     (dec_pick0_no_step a)
 
+theorem ptrAdd_prev (x : BitVec 8) (hx : x ≠ 0) :
+    (pickM x).bumpAmb.PtrAdd ((pickM x).bumpAmb.norm (.blk 1 x.toNat .whole)) (-1) (.blk 1 (x.toNat - 1) .whole) := by
+  have := x.isLt
+  have h0 : 0 < x.toNat := by
+    rcases Nat.eq_zero_or_pos x.toNat with h | h
+    · exact absurd (BitVec.eq_of_toNat_eq (by simpa using h)) hx
+    · exact h
+  have hpa := ptrAdd_a (m := (pickM x).bumpAmb) (k := x.toNat) (d := -1) (by simp [Mem.bumpAmb, Mem.update, qm])
+    (by omega) (by omega) (by omega)
+  rwa [show ((x.toNat : Int) + -1).toNat = x.toNat - 1 by omega] at hpa
+
+/-- **`p -= 1` steps for every completion but `0`**: its value is `&a[x -
+1]`, which `p` then holds. -/
+theorem sub_steps (a : Act) (x : BitVec 8) (hx : x ≠ 0) :
+    ∃ fp, Red ⟨L, a⟩ (addR true 1 ucPtrTy) qm (.val (.ptr (.blk 1 (x.toNat - 1) .whole)) fp)
+      (storedM x (.blk 1 (x.toNat - 1) .whole)) :=
+  ⟨_, .ptrCompound (al := 8) (b := 0) (off := 0) rfl rfl (compoundNC_of (noConflict_reads _ (by decide)))
+    (qm_loadV x) (ptrAdd_prev x hx) (store_q x _) (noClash_nil _)⟩
+
 /-! ### Deferred: `p++`'s store left pending -/
 
 /-- `p`'s object holds the pointer `q` whole. -/
@@ -529,24 +548,32 @@ def HoldsP (m : Mem) (q : Ptr) : Prop :=
 /-- **`p++`'s store may be left pending** (`Red.defer`): the value is the
 completion read, `&a[x]`, the store a read-modify-write's
 (`rmwNode`), and once it is made (`Red.pendFire`) `p` holds `&a[x +
-1]`. -/
+1]`. Until then `p`'s object holds its bytes from before the
+read-modify-write, the indeterminate one included, not the new pointer. -/
 theorem inc_defers (a : Act) (x : BitVec 8) :
     ∃ st fp m₁, Red ⟨L, a⟩ (incR false true ucPtrTy) qm (.pend st (.val (.ptr (.blk 1 x.toNat .whole)) fp)) m₁ ∧
       st.rmw = true ∧ st.blk = 0 ∧
+      (∃ blk, m₁.blocks 0 = some blk ∧ Mem.getBytes blk 0 8 = Mem.getBytes blkQ 0 8) ∧
       ∃ m₂, Red ⟨L, a⟩ (.pend st (.val (.ptr (.blk 1 x.toNat .whole)) fp)) m₁ (.val (.ptr (.blk 1 x.toNat .whole)) fp) m₂ ∧
         HoldsP m₂ (.blk 1 (x.toNat + 1) .whole) := by
   have h := inc_steps a false x
   simp only [Bool.false_eq_true, ↓reduceIte] at h
   refine ⟨_, _, _, .defer (blk := blkQ)
     (blk₂ := Mem.setBytes (Mem.setBytes blkQ 0 (qFill x)) 0 ((List.range 8).map (fun i => (.frag (.blk 1 (x.toNat + 1) .whole) i : AByte))))
-    rfl (fun _ h => by cases h) h rfl rfl rfl (by simp [Mem.update]) rfl, rfl, rfl, _,
+    rfl (fun _ h => by cases h) h rfl rfl rfl (by simp [Mem.update]) rfl, rfl, rfl, ?_, _,
     .pendFire (blk := Mem.setBytes (Mem.setBytes (Mem.setBytes blkQ 0 (qFill x)) 0
       ((List.range 8).map (fun i => (.frag (.blk 1 (x.toNat + 1) .whole) i : AByte)))) 0 (Mem.getBytes blkQ 0 8))
       (by simp [Mem.update]) rfl, ?_⟩
-  refine ⟨_, rfl, ?_⟩
-  simp [Mem.getBytes, Mem.setBytes, List.range, List.range.loop]
+  · refine ⟨_, by simp [Mem.update]; rfl, ?_⟩
+    simp [Mem.getBytes, Mem.setBytes, List.range, List.range.loop]
+  · refine ⟨_, rfl, ?_⟩
+    simp [Mem.getBytes, Mem.setBytes, List.range, List.range.loop]
 
-/-! ### Volatile: `unsigned char * volatile p` -/
+/-! ### Volatile: `p` accessed through a volatile-qualified lvalue
+
+`p`'s object is the same (declared `unsigned char *`); the redexes reach
+it through an lvalue of type `unsigned char * volatile` (`vucPtrTy`), as
+`*(unsigned char * volatile *)&p` would. -/
 
 theorem reveal_pick (x : BitVec 8) : (pickM x).bumpAmb.Reveal 0 (pickM x).bumpAmb 16 :=
   .known (blk := Mem.setBytes blkQ 0 (qFill x)) (by simp [Mem.bumpAmb, Mem.update]) rfl rfl
@@ -605,7 +632,9 @@ theorem vol_dec_wrong (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
 /-! ### The other forms: `p -= 1`, the variably modified forms, the volatile `p += 1`
 
 Each form of the read-modify-write reads through `Mem.LoadV`: it steps
-for a completion into the array and is undefined for one that leaves it.
+for a completion whose pointer and result are both in the array or one
+past it, and is undefined when a completion's result leaves it (C17
+6.5.6p8).
 The variably modified forms (`Red.vmPtrIncDec`, `Red.vmPtrCompound`)
 take the element size, 1 here, as an operand. -/
 
@@ -660,6 +689,39 @@ theorem vol_vm_add_events (x : BitVec 8) :
       (.val (.ptr (.blk 1 (x.toNat + 1) .whole)) fp) m' :=
   ⟨_, _, .vmPtrCompound (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (compoundNC_of (noConflict_reads _ (by decide)))
     (qm_loadV x) (reveal_pick x) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _) (ptrAdd_next x) (store_q x _)
+    (noClash_nil _) (volAbi_a (by simp [Mem.update, Mem.bumpAmb, qm]) _)⟩
+
+/-- **The variably modified `p--` steps for every completion but `0`.** -/
+theorem vm_dec_steps (a : Act) (x : BitVec 8) (hx : x ≠ 0) :
+    ∃ fp, Red ⟨L, a⟩ (vmIncR false false ucPtrTy) qm (.val (.ptr (.blk 1 x.toNat .whole)) fp)
+      (storedM x (.blk 1 (x.toNat - 1) .whole)) :=
+  ⟨_, .vmPtrIncDec (al := 8) (b := 0) (off := 0) rfl rfl (qm_loadV x) (ptrAdd_prev x hx) (store_q x _) (noClash_nil _)⟩
+
+/-- **The variably modified `p -= 1` likewise.** -/
+theorem vm_sub_steps (a : Act) (x : BitVec 8) (hx : x ≠ 0) :
+    ∃ fp, Red ⟨L, a⟩ (vmAddR true 1 ucPtrTy) qm (.val (.ptr (.blk 1 (x.toNat - 1) .whole)) fp)
+      (storedM x (.blk 1 (x.toNat - 1) .whole)) :=
+  ⟨_, .vmPtrCompound (al := 8) (b := 0) (off := 0) rfl rfl (compoundNC_of (noConflict_reads _ (by decide)))
+    (qm_loadV x) (ptrAdd_prev x hx) (store_q x _) (noClash_nil _)⟩
+
+/-- **Of a volatile `p`, `p--` makes its read and write events for every
+completion but `0`**: the read with `4096 + x`, the write with `4096 +
+(x - 1)` (`VolRMW.ptrIncDec`). -/
+theorem vol_dec_events (x : BitVec 8) (hx : x ≠ 0) :
+    ∃ fp m', VolRMW T P (incR false false vucPtrTy) qm
+      [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat - 1))))]
+      (.val (.ptr (.blk 1 x.toNat .whole)) fp) m' :=
+  ⟨_, _, .ptrIncDec (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (qm_loadV x) (reveal_pick x)
+    (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _) (ptrAdd_prev x hx) (store_q x _) (noClash_nil _)
+    (volAbi_a (by simp [Mem.update, Mem.bumpAmb, qm]) _)⟩
+
+/-- **And a volatile `p -= 1`** (`VolRMW.ptrCompound`). -/
+theorem vol_sub_events (x : BitVec 8) (hx : x ≠ 0) :
+    ∃ fp m', VolRMW T P (addR true 1 vucPtrTy) qm
+      [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat - 1))))]
+      (.val (.ptr (.blk 1 (x.toNat - 1) .whole)) fp) m' :=
+  ⟨_, _, .ptrCompound (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (compoundNC_of (noConflict_reads _ (by decide)))
+    (qm_loadV x) (reveal_pick x) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _) (ptrAdd_prev x hx) (store_q x _)
     (noClash_nil _) (volAbi_a (by simp [Mem.update, Mem.bumpAmb, qm]) _)⟩
 
 theorem sub_pick0_no_step (a : Act) : ¬ ∃ r m', Red ⟨L, a⟩ (addR true 1 ucPtrTy) (pickM 0) r m' := by

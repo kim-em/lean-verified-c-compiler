@@ -706,7 +706,9 @@ rule*), apart from the character read below:
   type no chunk, so `Red.load` does not apply to it);
 * any other byte-sized read (`Chunk.isByte`: `_Bool`) of an indeterminate
   byte yields `undef`; a wider read containing one yields `mixed bs`
-  where it does not pick (a read of a `register`-like block);
+  where it does not pick (a read of a `register`-like block, or a read
+  that keeps `Mem.Load`: an atomic load, `va_arg`, an `asm` operand,
+  `Red.memberVal`);
 * indeterminate values may be copied: assigned (stored) into an object,
   including through an initialiser; storing `mixed bs` writes its bytes
   back unchanged, so a word-wise copy of a partly initialised object keeps
@@ -14884,21 +14886,27 @@ the read picks (`Mem.LoadV`), and `RedUB.picked` judges the update over
 every completion, as it does `i += 1` (`readTarget` names their
 redexes). In `unsigned char a[512]; unsigned char *p = &a[0]; unsigned
 char byte; __builtin_memcpy(&p, &byte, 1); p++;`, with `a` exposed at an
-address whose low byte is 0, each completion `x` of the copied byte reads
+address whose low byte is 0 and no other exposed object containing an
+address the completions spell or ending at one (so `a` is the only
+candidate, 6.3.2.3p5),
+each completion `x` of the copied byte reads
 `&a[x]`, and `p++`, `++p` and `p += 1` step for every completion, `p`
-then holding `&a[x + 1]`; `p--` and `p -= 1` are undefined, since the
-completion `0` leaves `a`. Of a volatile `p`, `p++` makes its read event
-with the completion's address and then its write event; where the
+then holding `&a[x + 1]`; `p--` and `p -= 1` step for every other
+completion but are undefined, since the completion `0` leaves `a`. Of a
+volatile `p`, `p++`, `p += 1`, and for a completion but `0` `p--` and
+`p -= 1`, make the read event with the completion's address and then the
+write event; where the
 completion leaves the array, the read event and then `wrong`, with no
 write. The compiler reads the object as it does for the lvalue read
 (`LoadKind.char`), and its bytes are such a completion.
 `SemTestsPtrRMWIndet.qm_loadV` and `qm_loadV_only` pin the read;
 `inc_steps`, `add_steps`, `inc_picked_steps`, `add_picked_steps`,
-`dec_steps`, `vm_inc_steps` and `vm_add_steps` the steps; `dec_ub`,
+`dec_steps`, `sub_steps`, `vm_inc_steps`, `vm_add_steps`,
+`vm_dec_steps` and `vm_sub_steps` the steps; `dec_ub`,
 `sub_ub`, `vm_dec_ub` and `vm_sub_ub` the undefined forms; `inc_defers`
 a deferred store; `vol_read_picks`, `vol_inc_events`, `vol_add_events`,
-`vol_vm_inc_events`, `vol_vm_add_events` and `vol_dec_wrong` the
-volatile forms. `SemTestsPtrIndet.ptrCompound_no_step` and
+`vol_vm_inc_events`, `vol_vm_add_events`, `vol_dec_events`,
+`vol_sub_events` and `vol_dec_wrong` the volatile forms. `SemTestsPtrIndet.ptrCompound_no_step` and
 `ptrIncDec_no_step` pin a fixture whose every completion is a bare
 address, into no object, where the forms have no step for any.
 
