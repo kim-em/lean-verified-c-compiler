@@ -466,6 +466,18 @@ theorem compound_placement_ub :
       have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
       rw [this] at hacc; cases hacc
       cases hl with
+      | wide _ hl₁ _ hp _ =>
+        cases hl₁ with
+        | mk hr _ _ =>
+          cases hr
+          cases hp with
+          | mk hb _ _ hex =>
+            obtain ⟨i, -, hu⟩ := hex
+            simp only [Mem.update] at hb
+            simp [fragMem] at hb; subst hb
+            simp only [fragBlk] at hu
+            split at hu; · cases hu
+            split at hu <;> cases hu
       | other _ hl =>
       cases hl with
       | mk hr hb hd =>

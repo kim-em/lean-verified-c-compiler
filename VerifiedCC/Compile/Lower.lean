@@ -259,15 +259,16 @@ def sigOf (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
   | none => fail "a function type outside the lowering's scalar types"
 
 /-- How a read through an lvalue of type `q` reads (`Instr.load`,
-`LoadKind`): a character read (`C.Mem.LoadV`: its chunk is a one-byte
-integer's, which a `_Bool`'s is not), a read of a pointer to a function
-type (its chunk is `C.Chunk.fnPtr`, which the IR type `ptr` does not
-give), or a plain read. -/
+`LoadKind`): a read that may pick an indeterminate byte (`LoadKind.char`,
+`C.Mem.LoadV`: its chunk picks, `C.Chunk.picks`, a one-byte
+integer's, which a `_Bool`'s is not, or a wide one, `C.Chunk.wide`),
+a read of a pointer to a function type (its chunk is `C.Chunk.fnPtr`,
+which the IR type `ptr` does not give), or a plain read. -/
 def readKind (T : Target) (q : QualType) : LoadKind :=
   match C.accessOf T q with
-  | some (.int 1 _, _) => .char
   | some (.fnPtr, _) => .fnPtr
-  | _ => .plain
+  | some (c, _) => if c.picks then .char else .plain
+  | none => .plain
 
 /-- The alignment of an access through an lvalue of type `q`
 (`C.accessOf`). -/
