@@ -398,7 +398,8 @@ def witnessMap (members loads : List String) (asNeeded : List String := []) : St
 
 /-- The inputs of a scratch directory: a.o (with a unit note and our
 common `x`), b.o, m.o in the regular archive lib.a, t.o in the thin
-archive thin.a, a shared object x.so (an ELF header only), an executable
+archive thin.a, a shared object x.so (an ELF header only), shared objects
+l1/libc.so.6, l2/libc.so.6 and l1/lib.a(m.o) (likewise), an executable
 e (likewise), and a linker script s.ld. -/
 def writeInputs (d : String) : IO Unit := do
   let obj (n : String) := relObj [{ name := ".text", flags := 6, size := 1 }] [{ name := n, info := 0x12, shndx := 1 }]
@@ -410,6 +411,10 @@ def writeInputs (d : String) : IO Unit := do
   IO.FS.writeBinFile (d ++ "/t.o") (obj "k")
   let elfOfType (t : Nat) : ByteArray := (relObj [] [] (etype := t)).extract 0 64
   IO.FS.writeBinFile (d ++ "/x.so") (elfOfType 3)
+  for sub in ["l1", "l2"] do
+    IO.FS.createDir (d ++ "/" ++ sub)
+    IO.FS.writeBinFile (d ++ "/" ++ sub ++ "/libc.so.6") (elfOfType 3)
+  IO.FS.writeBinFile (d ++ "/l1/lib.a(m.o)") (elfOfType 3)
   IO.FS.writeBinFile (d ++ "/e") (elfOfType 2)
   IO.FS.writeFile (d ++ "/s.ld") "INPUT(b.o)\n"
   for (args : Array String) in [#["rcS", "lib.a", "m.o"], #["rcST", "thin.a", "t.o"]] do
@@ -422,7 +427,14 @@ or its error, for each case over one scratch directory: the accepted
 link (a member of a regular and of a thin archive, a shared object and a
 script under `LOAD`, a.o twice), then a member of no loaded archive, a
 thin member also given directly, an unreadable `LOAD`, an executable
-under `LOAD`, and an archive member under the as-needed table. -/
+under `LOAD`, and an archive member under the as-needed table; then the
+as-needed table's entries: a bare SONAME that is the file name of one
+`LOAD` shared object (named by two rows, `l1/libc.so.6` and
+`./l1/libc.so.6`) beside a path to a shared object (accepted), a bare
+name matching no `LOAD` shared object, one matching two, a readable path
+that is no shared object, an unreadable path with a `/`, and a bare name
+matching one `LOAD` shared object that also reads as an archive
+member. -/
 def collectCases : IO (List (Option (List (String × Nat × List String × List String) × List String × List String) × String)) := do
   let d := (← IO.FS.createTempDir).toString
   try
@@ -438,7 +450,13 @@ def collectCases : IO (List (Option (List (String × Nat × List String × List 
     let gone ← run [] ["a.o", "missing.o"]
     let exe ← run [] ["a.o", "e"]
     let asn ← run [] ["a.o", "lib.a"] (asNeeded := ["lib.a(m.o)"])
-    return [ok, noAr, both, (gone.1, (gone.2.take 32).toString), exe, asn]
+    let asnOk ← run [] ["a.o", "l1/libc.so.6", "x.so", "./l1/libc.so.6"] (asNeeded := ["libc.so.6", "x.so"])
+    let asnNone ← run [] ["a.o", "x.so"] (asNeeded := ["libc.so.6"])
+    let asnTwo ← run [] ["a.o", "l1/libc.so.6", "l2/libc.so.6"] (asNeeded := ["libc.so.6"])
+    let asnRel ← run [] ["a.o"] (asNeeded := ["b.o"])
+    let asnSlash ← run [] ["a.o", "l1/libc.so.6"] (asNeeded := ["l3/libc.so.6"])
+    let asnMem ← run [] ["a.o", "lib.a", "l1/lib.a(m.o)"] (asNeeded := ["lib.a(m.o)"])
+    return [ok, noAr, both, (gone.1, (gone.2.take 32).toString), exe, asn, asnOk, asnNone, asnTwo, asnRel, asnSlash, asnMem]
   finally IO.FS.removeDirAll d
 
 theorem collectWitness_cases : True := by
@@ -450,7 +468,13 @@ theorem collectWitness_cases : True := by
        (none, "input: t.o: the archive table names a member that is also a direct LOAD object of that path"),
        (none, "input: missing.o: cannot be read"),
        (none, "input: e: an ELF file that is neither a relocatable object nor a shared object"),
-       (none, "input: lib.a(m.o): listed as an as-needed library, but not a readable x86-64 shared object (an archive member printed after that table cannot be told from one)")]
+       (none, "input: lib.a(m.o): listed as an as-needed library, but no file of that path can be read and no LOAD row names a shared object of that file name (an archive member printed after that table cannot be told from one)"),
+       (some ([("a.o", 0, ["rec-a"], ["x"])], ["l1/libc.so.6", "x.so", "./l1/libc.so.6"], ["libx.so"]), ""),
+       (none, "input: libc.so.6: listed as an as-needed library, but no file of that path can be read and no LOAD row names a shared object of that file name (an archive member printed after that table cannot be told from one)"),
+       (none, "input: libc.so.6: listed as an as-needed library, but 2 LOAD rows name different shared objects of that file name (l1/libc.so.6, l2/libc.so.6)"),
+       (none, "input: b.o: listed as an as-needed library, but the file of that path is not an x86-64 shared object (an archive member printed after that table cannot be told from one)"),
+       (none, "input: l3/libc.so.6: listed as an as-needed library, but no file of that path can be read (an archive member printed after that table cannot be told from one)"),
+       (none, "input: lib.a(m.o): listed as an as-needed library, and reads both as the file name of a shared object a LOAD row names and as a member of an archive the map loads (an archive member printed after that table cannot be told from one)")]
   trivial
 
 end CommonEvidenceTests

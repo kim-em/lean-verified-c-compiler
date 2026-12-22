@@ -259,6 +259,24 @@ loaded thin archive whose file is that path. A spelling that resolves
 to no member, to several, or both to a direct `LOAD` object and to a
 thin member, is refused (`commonInputUnknown`).
 
+The map's *As-needed library included to satisfy reference by file
+(symbol)* table has the archive table's shape, and is read only to make
+sure that it holds no archive member: an archive member printed after
+that table could not be told from one of its entries, and such a member,
+a selected static input, would be missing from the witness. So each of
+its entries must name an x86-64 `ET_DYN` file. An
+entry names the file of its path when that path can be read (and then
+the file must be a shared object). GNU ld prints a library there by its
+`DT_SONAME`, or else its file name, with no directory (`libc.so.6`,
+under `--as-needed`, which Ubuntu's GCC passes by default). An entry
+with no `/` whose path cannot be read names the one shared object among
+the `LOAD` rows' files whose file name it is (rows of one path are one
+file), and must not also read as a member of a loaded archive. No such
+file, several, or a reading as a member is refused
+(`commonInputUnknown`). A library whose `DT_SONAME` is not the file name
+of its `LOAD` row is refused too: `-lz` gives the row `LOAD …/libz.so`
+and the entry `libz.so.1`.
+
 `LOAD` rows naming a shared object (`ET_DYN`) are recorded in `loads`,
 for diagnostics only: GNU ld opens files it does not select (a saved
 hosted map lists `libgcc_s` twice under `LOAD`, while the executable's
