@@ -56,9 +56,12 @@ check only: `--loader-only` parses them and checks none.
 `--loader=` names the dynamic loader the image is checked for
 (`Elf.Loader`; default `glibc`): with `musl`, a dynamically linked
 executable must name musl's interpreter `/lib/ld-musl-x86_64.so.1`
-(`Elf.Loader.interp`), and no version table is accepted
-(`Elf.File.dynamicErrors`; docs/TRUST.md, *musl's dynamic loader*). The
-option chooses which loader's facts apply; the file never does.
+(`Elf.Loader.interp`), and a dynamically linked file is refused with a
+version table or count, an `R_X86_64_COPY`, no `DT_GNU_HASH` or `DT_HASH`
+table, or a name musl's lookup finds otherwise than the reader's walk
+(`Elf.File.dynamicErrors`, `Elf.File.muslLookupDiffers`; docs/TRUST.md,
+*musl's dynamic loader*). The option chooses which loader's facts apply;
+the file never does.
 
 When a unit contributes a common symbol (`ImageCommons.ourCommonNames`),
 the check is the common-aware one (`checkPathWith`,

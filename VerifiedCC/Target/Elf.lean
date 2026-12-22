@@ -653,14 +653,13 @@ def hasDst (s : String) : Bool :=
 /-- The dynamic loader an image is checked for. The driver's mode chooses
 it (`lean-cc --check-image=FILE --loader=musl`), never the file. It
 selects the interpreter a dynamically linked executable must name
-(`Loader.interp`) and, under musl's, the refusal of version tables in
-`File.dynamicErrors`; a static file has no interpreter, and the loader
-changes nothing for it. The other checks are the same for both loaders,
-glibc-modelled ones included (the lookup walk that classifies a PIE's
-self-relocations and a shared object's exports): under musl's loader
-they are conservative restrictions where they agree, and the facts that
-would justify them for musl are later steps' (docs/TRUST.md, *musl's
-dynamic loader*). -/
+(`Loader.interp`) and, under musl's, four refusals in
+`File.dynamicErrors`: version tables and counts, `R_X86_64_COPY`, a file
+without a lookup table, and a file in which musl's lookup and the
+reader's walk find different entries (`File.muslLookupDiffers`). A
+static file has no interpreter, and the loader changes nothing for it.
+The other checks are the same for both loaders; docs/TRUST.md, *musl's
+dynamic loader*, says for each whether it refuses or agrees with musl. -/
 inductive Loader where
   /-- glibc's `ld.so`, the psABI's interpreter. -/
   | glibc
@@ -727,8 +726,9 @@ def staticErrors : R Unit := do
 
 A non-PIE executable linked against shared libraries (`gcc -no-pie
 -Wl,-z,now`) is loaded by the kernel as a static one is, and then, before
-control reaches `e_entry`, by the dynamic loader, the psABI's
-interpreter `/lib64/ld-linux-x86-64.so.2`, which maps the shared
+control reaches `e_entry`, by the dynamic loader the mode selects
+(`Loader`: glibc's, the psABI's interpreter
+`/lib64/ld-linux-x86-64.so.2`, by default), which maps the shared
 libraries outside the image and applies the dynamic relocations
 (docs/TRUST.md, *The dynamic loader*). The reader checks that the file
 asks the loader for no more than that (`dynamicErrors`):
@@ -1409,7 +1409,8 @@ def muslEligible (d : Symbol) : Bool :=
 /-- **Where musl's lookup in this file and the reader's walk differ**
 (MUSL-SH-3), for the names of the dynamic symbols (every name a walk of
 the reader's is made for: `selfObjects`, `ImageCheck.sharedExportProblems`):
-the first such name, or `none`. musl's `gnu_lookup` and `sysv_lookup`
+the first such name, with whether the difference is an undefined
+first entry of nonzero value, or `none`. musl's `gnu_lookup` and `sysv_lookup`
 (`ldso/dynlink.c:255`, `:270`) stop at the first entry of the chain with
 the name's hash bits and name (no version table is read: under musl's
 loader the reader refuses them), and `find_sym2` (`:312`) takes it if it
@@ -1422,7 +1423,7 @@ candidate of one and not the other; and an undefined first entry of
 nonzero value (a canonical PLT address) is accepted by musl for some
 relocations only (`need_def`), so it counts as a difference too. Each
 bucket is walked twice, once each way. -/
-def muslLookupDiffers : Option String := Id.run do
+def muslLookupDiffers : Option (String × Bool) := Id.run do
   let syms := f.dynsyms.toArray
   let t := f.lookupTable
   let mut walks : Std.HashMap Nat (Std.HashMap (Nat × String) Nat × Std.HashMap (Nat × String) Nat) := {}
@@ -1434,7 +1435,8 @@ def muslLookupDiffers : Option String := Id.run do
           let first := (m[(bits, d.name)]?).bind (syms[·]?)
           let musl := (first.filter muslEligible).map (·.index)
           let pltAddr := first.any fun e => !e.defined && e.value != 0
-          if g[(bits, d.name)]? != musl || pltAddr then return some d.name
+          if pltAddr then return some (d.name, true)
+          if g[(bits, d.name)]? != musl then return some (d.name, false)
   return none
 
 /-- The version indices whose defining entry's hash is 0: a
@@ -2025,7 +2027,8 @@ def dynamicErrors (ld : Loader := .glibc) : R Unit := do
     unless f.bytes.extract ip.offset (ip.offset + ip.filesz) == (ld.interp.toUTF8.push 0) do
       throw (.dynamic s!"the program interpreter is not {ld.interp}")
   -- musl's lookup reads the version table only for its hidden bit
-  -- (`find_sym2`, `versym >= 0`) and ignores version names, which the
+  -- (`sysv_lookup` and `gnu_lookup`, `versym >= 0`; `find_sym2` then
+  -- tests the entry's eligibility) and ignores version names, which the
   -- version checks below model for glibc: under musl the reader refuses
   -- version tables rather than model that lookup (docs/TRUST.md, *musl's
   -- dynamic loader*, *Lookup*; a completeness restriction,
@@ -2126,8 +2129,17 @@ def dynamicErrors (ld : Loader := .glibc) : R Unit := do
   -- `find_sym2` finds in this file, for every name, or the file is
   -- refused (docs/TRUST.md, *musl's dynamic loader*, *Lookup*).
   if ld == .musl then
-    if let some n := f.muslLookupDiffers then
+    -- musl's `find_sym2` walks `DT_GNU_HASH`'s table, else `DT_HASH`'s,
+    -- which it reads without checking it is there (`sysv_lookup`,
+    -- `ldso/dynlink.c:255`), and it looks up names before the handoff.
+    if f.lookupTable.isNone then
+      throw (.dynamic "no DT_GNU_HASH or DT_HASH table under musl's loader, whose lookup reads one unconditionally")
+    match f.muslLookupDiffers with
+    | some (n, true) =>
+      throw (.dynamic s!"dynamic symbol {n}: its first entry of that name is undefined with a nonzero value (a canonical PLT address), which musl's lookup (find_sym2) accepts for some relocations only (refused under musl's loader until I3/MUSL-SH-5 models musl's lookup)")
+    | some (n, false) =>
       throw (.dynamic s!"dynamic symbol {n}: musl's lookup (find_sym2) stops at the name's first entry, which the reader's walk would treat otherwise (refused under musl's loader until I3/MUSL-SH-5 models musl's lookup)")
+    | none => pure ()
   -- The program-header table, which the loader reads at `AT_PHDR` (the
   -- kernel's address for `e_phoff`: in the first loadable segment), is
   -- mapped from the file there; a `PT_PHDR`, from which glibc computes

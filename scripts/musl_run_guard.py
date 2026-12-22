@@ -3,7 +3,8 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """musl_run_guard.py: run a musl-linked executable by its interpreter, with
 the interpreter's identity checked (docs/TRUST.md, *musl's dynamic loader*,
-*Identity*; docs/design/MUSL-SHARED.md, I11). Trusted tooling.
+*Identity*; docs/design/MUSL-SHARED.md, I11). Trusted tooling. Linux
+only: it needs procfs, `unshare` and overlay mounts in a user namespace.
 
 Usage:
   python3 -I scripts/musl_run_guard.py --libc=LIBC_SO --sha256=HEX
@@ -17,44 +18,60 @@ hashes the file it checked, for example with `sha256sum`). The guard
 does not check images: `lean-cc --check-image=FILE --loader=musl` does.
 
 The ordinary launch (the default, `--mode=interp`), before the run:
-1. EXE is resolved as the kernel resolves it (symbolic links followed,
-   `realpath`), read once, and must be an executable 64-bit
-   little-endian x86-64 ELF file whose one `PT_INTERP` names exactly
-   `/lib/ld-musl-x86_64.so.1` (`Elf.Loader.musl`'s path) and whose
-   `DT_NEEDED` list names exactly `libc.so`, beside which it may name
-   only other names musl resolves to itself (`lib` + one of `c.`,
-   `pthread.`, `rt.`, `m.`, `dl.`, `util.`, `xnet.` + any suffix, or
-   exactly the interpreter path: `ldso/dynlink.c`, `load_library`);
-2. LIBC_SO, read once, has SHA-256 HEX;
+1. EXE is opened by its pathname as given (the kernel's resolution: a
+   trailing `/` or a missing directory fails as `execve` would), must be
+   a regular file the caller may execute, and is read once through that
+   open file. Its bytes must be a 64-bit little-endian x86-64 ELF file,
+   read as musl reads the loaded image: the program headers inside a
+   loadable segment's file contents; one `PT_INTERP` naming exactly
+   `/lib/ld-musl-x86_64.so.1` (`Elf.Loader.musl`'s path) in the file and,
+   when its `p_vaddr` is nonzero, at that address; `PT_DYNAMIC`'s
+   entries read at its `p_vaddr` through the loadable segments, ending
+   with `DT_NULL` inside it; the whole `DT_STRTAB` table mapped from the
+   file. Its `DT_NEEDED` list must name exactly `libc.so`, beside which it
+   may name only other names musl resolves to itself (`lib` + one of
+   `c.`, `pthread.`, `rt.`, `m.`, `dl.`, `util.`, `xnet.` + any suffix,
+   or exactly the name musl gives itself, the mapped `PT_INTERP` string:
+   `ldso/dynlink.c`, `load_library`, `:1855`);
+2. LIBC_SO, opened, a regular file and read once, has SHA-256 HEX;
 3. a scratch directory of this run's own (under `$TMPDIR`, else
-   `/var/tmp`) receives a read-only copy of LIBC_SO and a read-only
-   snapshot of EXE, each hashed again: the run uses these copies, written
-   by nothing else, so a relink or rewrite of either input during the run
-   does not change what runs;
+   `/var/tmp`, as an absolute path) receives a read-only copy of LIBC_SO
+   and a read-only snapshot of EXE, each hashed again: the run uses these
+   copies, written by nothing else, so a relink or rewrite of either
+   input during the run does not change what runs;
 4. in an unprivileged user and mount namespace (`unshare -rm`, private
    propagation), an overlay of the directory `/lib` resolves to places
    the copy at `/lib/ld-musl-x86_64.so.1`; the file visible there is
    hashed a third time inside the namespace;
 5. the snapshot is executed there (with EXE's `argv[0]` as given), its
    interpreter the overlaid file. The program's environment is the
-   caller's (as the guard was started with it, before Python's locale
-   coercion) with `LD_PRELOAD` removed and `LD_LIBRARY_PATH` removed, or
-   set to DIRS (`--library-path`, the profile's directories), which only
-   the program sees. `SIGPIPE` and `SIGXFSZ` are restored to their
-   default disposition, which Python had set to ignored.
-The namespace ends with the run. Its mounts are never visible outside
-it, so the host's `/lib` is never modified; the guard then removes its
-scratch directory. Within the namespace the program runs as uid 0 of the
-user namespace (`-r`: the overlay mount needs the namespace's
-capabilities, which an exec under another uid drops), which the record
-says. The program sees its snapshot's path as its executable's
-(`/proc/self/exe`), not EXE's.
+   caller's, read from `/proc/self/environ` (the guard's environment as
+   it was started, before Python's locale coercion; without procfs the
+   guard refuses), with `LD_PRELOAD` removed and `LD_LIBRARY_PATH`
+   removed, or set to DIRS (`--library-path`, the profile's directories),
+   which only the program sees. `SIGPIPE` and `SIGXFSZ` are restored to
+   their default disposition, which Python had set to ignored.
+Within the namespace the program runs as uid 0 of the user namespace
+(`-r`: the overlay mount needs the namespace's capabilities, which an
+exec under another uid drops), which the record says. The program sees
+its snapshot's path as its executable's (`/proc/self/exe`), not EXE's.
 
 The helper inside the namespace reports to the guard through a
-close-on-exec pipe: that its checks passed, then either nothing (the
-`execve` succeeded and closed the pipe) or why the `execve` failed. A run
-counts as launched only on that report, so a failed setup, `chdir` or
-`execve` is never recorded as the program's status.
+close-on-exec pipe: that its checks passed, then either nothing (the pipe
+closes) or why the `execve` failed. A setup, `chdir` or `execve` failure
+is recorded as not launched. A run whose process ends by a signal is
+recorded as `launched: null`: the signal may have come between the report
+and the `execve`, so the launch is not confirmed and the run is no
+evidence.
+
+The guard is the process tree's subreaper (`PR_SET_CHILD_SUBREAPER`).
+When the program's process ends, any descendant left is killed and
+reaped before the scratch directory is removed, so the namespace and its
+mounts end with the run, never visible outside it; the host's `/lib` is
+never modified. A run that left descendants is no evidence. `SIGTERM`,
+`SIGINT`, `SIGHUP` and `SIGQUIT` sent to the guard are passed to the
+program; the guard then waits for the process tree as above, and the run
+is recorded as cancelled, no evidence.
 
 `--mode=command` runs the copy as a command (`ld-musl-x86_64.so.1
 [LOADER-ARG...] SNAPSHOT [ARG...]`), with no namespace and no `PT_INTERP`
@@ -62,22 +79,27 @@ or `DT_NEEDED` check. Such a run is outside the section above and is no
 evidence for Theorem 2D; its record says so, with the loader arguments and
 the hash of the file invoked.
 
-The record (`--record`, JSON) gives the mode, the executable's resolved
-path and SHA-256, its interpreter and `DT_NEEDED` names, the hashes, the
-environment pins, the loader arguments, the uid the program ran as,
-whether the program was launched, its exit status and whether the run is
-evidence (`evidence`: the ordinary launch of these bytes by this
-interpreter happened; the run's other premises, docs/TRUST.md, need their
-own evidence, and musl can still exit with 127 before the executable's
-entry). It is written before the run as a failure record, so a stale
-record of an earlier run never survives a new attempt, and replaced
-atomically by the final one. The exit status of the guard is the
-program's (128 + N for signal N), or 2 when a check, the setup or the
-launch fails, with the reason on standard error and in the record
-(`launched: false`, `error`); the record tells that apart from a
-program's own status 2.
+The record (`--record`, JSON) gives the mode, the executable's path (the
+file opened) and SHA-256, its interpreter and `DT_NEEDED` names, the
+hashes, the environment pins, the loader arguments, the uid the program
+ran as, whether the program was launched, its exit status and whether
+the run is evidence (`evidence`: an ordinary launch of these bytes by
+this interpreter happened, the process tree ended with the program, and
+the run was not cancelled; the run's other premises, docs/TRUST.md, need
+their own evidence, and musl can still exit with 127 before the
+executable's entry). Its destination is read from the arguments before
+any other check, and it must not be an input of the run; a failure
+record is written there before anything else (an argument error
+included), so a stale record of an earlier run never survives a new
+attempt, and replaced atomically by the final one. The exit status of
+the guard is the program's (128 + N for signal N), or 2 when an argument,
+a check, the setup or the launch fails, with the reason on standard error
+and in the record (`launched: false`, `error`); the record tells that
+apart from a program's own status 2. A failure to remove the scratch
+directory is reported (`cleanup_error`) and changes neither.
 """
 
+import ctypes
 import hashlib
 import json
 import os
@@ -94,6 +116,8 @@ RESERVED = ("c.", "pthread.", "rt.", "m.", "dl.", "util.", "xnet.")
 PT_DYNAMIC, PT_INTERP, PT_LOAD = 2, 3, 1
 DT_NULL, DT_NEEDED, DT_STRTAB, DT_STRSZ = 0, 1, 5, 10
 EM_X86_64 = 62
+PR_SET_CHILD_SUBREAPER = 36
+FORWARDED = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
 
 
 class GuardError(Exception):
@@ -112,16 +136,39 @@ def sha256(path):
     return h.hexdigest()
 
 
-def read_input(path, what):
+def read_input(path, what, executable=False):
+    """Open PATH as the kernel resolves it, require a regular file (and,
+    with EXECUTABLE, one the caller may execute), and read it once through
+    that open file. Returns its bytes and the path of the file opened."""
     try:
-        with open(path, "rb") as f:
-            return f.read()
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as e:
+        raise GuardError(f"{what} {path} cannot be opened: {e.strerror}")
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise GuardError(f"{what} {path} is not a regular file")
+        proc = f"/proc/self/fd/{fd}"
+        if executable and not os.access(proc, os.X_OK):
+            raise GuardError(f"{what} {path} is not executable by the caller")
+        opened = os.readlink(proc)
+        chunks = []
+        while True:
+            b = os.read(fd, 1 << 20)
+            if not b:
+                break
+            chunks.append(b)
+        return b"".join(chunks), opened
     except OSError as e:
         raise GuardError(f"{what} {path} cannot be read: {e.strerror}")
+    finally:
+        os.close(fd)
 
 
 def elf_dynamic(data):
-    """The `PT_INTERP` strings and the `DT_NEEDED` names of ELF bytes."""
+    """The `PT_INTERP` names and the `DT_NEEDED` names of ELF bytes, read
+    as musl reads the loaded image: through the loadable segments' file
+    contents at their virtual addresses."""
     if data[:4] != b"\x7fELF":
         raise GuardError("not an ELF file")
     if len(data) < 64:
@@ -135,38 +182,45 @@ def elf_dynamic(data):
     phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
     if phentsize != 56:
         raise GuardError("unexpected program-header size")
+    if phoff + 56 * phnum > len(data):
+        raise GuardError("program headers outside the file")
     phdrs = []
     for i in range(phnum):
-        o = phoff + i * phentsize
-        if o + 56 > len(data):
-            raise GuardError("program headers outside the file")
-        p_type, _flags, off, vaddr, _paddr, filesz, memsz, _align = struct.unpack_from("<IIQQQQQQ", data, o)
-        phdrs.append((p_type, off, vaddr, filesz, memsz))
+        p_type, _flags, off, vaddr, _paddr, filesz, memsz, _align = struct.unpack_from("<IIQQQQQQ", data, phoff + 56 * i)
+        if p_type in (PT_LOAD, PT_INTERP, PT_DYNAMIC) and off + filesz > len(data):
+            raise GuardError(f"a program header's contents outside the file (type {p_type})")
+        phdrs.append((p_type, off, vaddr, filesz))
+    loads = [(off, vaddr, filesz) for p_type, off, vaddr, filesz in phdrs if p_type == PT_LOAD]
+    # The kernel gives the loader the program headers where a loadable
+    # segment maps them (AT_PHDR); there they are the file's bytes.
+    if not any(off <= phoff and phoff + 56 * phnum <= off + filesz for off, _v, filesz in loads):
+        raise GuardError("the program headers are not inside a loadable segment's file contents")
+
+    def vread(addr, n, what):
+        for off, vaddr, filesz in loads:
+            if vaddr <= addr and addr + n <= vaddr + filesz:
+                return data[off + (addr - vaddr):off + (addr - vaddr) + n]
+        raise GuardError(f"{what} at {addr:#x} ({n} bytes) is not mapped from the file by one loadable segment")
+
     interps = []
-    for p_type, off, _vaddr, filesz, _memsz in phdrs:
+    for p_type, off, vaddr, filesz in phdrs:
         if p_type == PT_INTERP:
             raw = data[off:off + filesz]
-            if len(raw) != filesz or not raw.endswith(b"\0") or b"\0" in raw[:-1]:
+            if not raw.endswith(b"\0") or b"\0" in raw[:-1]:
                 raise GuardError("PT_INTERP is not one NUL-terminated name")
-            interps.append(raw[:-1].decode("utf-8", "surrogateescape"))
-    loads = [(off, vaddr, filesz) for p_type, off, vaddr, filesz, _ in phdrs if p_type == PT_LOAD]
-
-    def file_off(addr):
-        for off, vaddr, filesz in loads:
-            if vaddr <= addr < vaddr + filesz:
-                return off + (addr - vaddr)
-        raise GuardError(f"address {addr:#x} is not loaded from the file")
-
-    dyns = [(off, filesz) for p_type, off, _v, filesz, _m in phdrs if p_type == PT_DYNAMIC]
+            # musl takes its own name from the mapped string (`:1844–1855`).
+            if vaddr != 0 and vread(vaddr, filesz, "PT_INTERP's name") != raw:
+                raise GuardError("PT_INTERP's mapped name is not its name in the file")
+            interps.append((raw[:-1].decode("utf-8", "surrogateescape"), vaddr != 0))
+    dyns = [(vaddr, filesz) for p_type, _off, vaddr, filesz in phdrs if p_type == PT_DYNAMIC]
     if len(dyns) > 1:
         raise GuardError("more than one PT_DYNAMIC")
     needed_offs, strtab, strsz = [], None, None
     if dyns:
-        off, filesz = dyns[0]
-        if off + filesz > len(data):
-            raise GuardError("PT_DYNAMIC outside the file")
+        vaddr, filesz = dyns[0]
+        dyn = vread(vaddr, filesz, "PT_DYNAMIC")
         for k in range(filesz // 16):
-            tag, val = struct.unpack_from("<qQ", data, off + 16 * k)
+            tag, val = struct.unpack_from("<qQ", dyn, 16 * k)
             if tag == DT_NULL:
                 break
             if tag == DT_NEEDED:
@@ -175,38 +229,40 @@ def elf_dynamic(data):
                 strtab = val
             elif tag == DT_STRSZ:
                 strsz = val
+        else:
+            raise GuardError("PT_DYNAMIC has no DT_NULL entry inside it")
     needed = []
     if needed_offs:
         if strtab is None or strsz is None:
             raise GuardError("DT_NEEDED without DT_STRTAB and DT_STRSZ")
-        base = file_off(strtab)
+        strs = vread(strtab, strsz, "DT_STRTAB's table")
         for n in needed_offs:
-            if n >= strsz:
-                raise GuardError("a DT_NEEDED offset outside the string table")
-            end = data.find(b"\0", base + n, base + strsz)
+            end = strs.find(b"\0", n) if n < strsz else -1
             if end < 0:
-                raise GuardError("a DT_NEEDED name without its NUL")
-            needed.append(data[base + n:end].decode("utf-8", "surrogateescape"))
+                raise GuardError("a DT_NEEDED name not NUL-terminated inside DT_STRTAB's table")
+            needed.append(strs[n:end].decode("utf-8", "surrogateescape"))
     return interps, needed
 
 
-def resolves_to_self(name):
-    """musl's `load_library` resolves NAME to the loader itself."""
-    return (name.startswith("lib") and name[3:].startswith(RESERVED)) or name == INTERP
+def resolves_to_self(name, self_name=INTERP):
+    """musl's `load_library` resolves NAME to the loader itself, whose own
+    name is SELF_NAME (the mapped `PT_INTERP` string, else `libc.so`)."""
+    return (name.startswith("lib") and name[3:].startswith(RESERVED)) or name == self_name
 
 
 def check_exe(data):
     interps, needed = elf_dynamic(data)
-    if interps != [INTERP]:
-        raise GuardError(f"the program interpreter is {interps or 'absent'}, not {INTERP}")
+    if [n for n, _ in interps] != [INTERP]:
+        raise GuardError(f"the program interpreter is {[n for n, _ in interps] or 'absent'}, not {INTERP}")
+    self_name = INTERP if interps[0][1] else "libc.so"
     if not needed:
         raise GuardError("DT_NEEDED names no library: libc.so is needed")
     if "libc.so" not in needed:
         raise GuardError(f"DT_NEEDED {needed} does not name libc.so")
-    others = [n for n in needed if not resolves_to_self(n)]
+    others = [n for n in needed if not resolves_to_self(n, self_name)]
     if others:
         raise GuardError(f"DT_NEEDED names {others}, which musl would open as files")
-    return interps[0], needed
+    return INTERP, needed
 
 
 def caller_env():
@@ -216,8 +272,8 @@ def caller_env():
     try:
         with open("/proc/self/environ", "rb") as f:
             raw = f.read()
-    except OSError:
-        return dict(os.environ)
+    except OSError as e:
+        raise GuardError(f"/proc/self/environ cannot be read ({e.strerror}): the caller's environment is not known")
     env = {}
     for item in raw.split(b"\0"):
         k, eq, v = item.partition(b"=")
@@ -283,6 +339,31 @@ def inside(argv):
         os._exit(2)
 
 
+def prescan(args):
+    """The record destination, the libc and the executable named by the
+    arguments, read before they are validated, so that an argument error
+    can still replace an earlier record. The record must not be an
+    input."""
+    record = libc = exe = None
+    for i, a in enumerate(args):
+        if a == "--":
+            exe = args[i + 1] if i + 1 < len(args) else None
+            break
+        if a.startswith("--record="):
+            record = a[len("--record="):]
+        elif a.startswith("--libc="):
+            libc = a[len("--libc="):]
+    if not record:
+        return None
+    for p in (libc, exe):
+        try:
+            if p and os.path.exists(record) and os.path.samefile(record, p):
+                raise GuardError(f"the record {record} is the run's input {p}")
+        except OSError:
+            pass
+    return record
+
+
 def parse(args):
     opts = {"mode": "interp", "libc": None, "sha256": None, "record": None,
             "library_path": None, "cwd": None, "loader_args": []}
@@ -308,15 +389,26 @@ def parse(args):
     return opts, args[1:]
 
 
-def publish(path, rec):
-    """Write REC to PATH atomically (a file beside it, then a rename)."""
-    d = os.path.dirname(os.path.abspath(path))
-    fd, tmp = tempfile.mkstemp(prefix=".musl-run-guard.", dir=d)
+def record_target(path):
+    """PATH with its directory resolved once, so that the temporary file
+    and the rename use the same directory."""
+    parent, name = os.path.split(path)
+    if not name:
+        raise GuardError(f"the record {path} names a directory")
+    parent = os.path.realpath(parent or ".")
+    if not os.path.isdir(parent):
+        raise GuardError(f"the record {path}: its directory does not exist")
+    return os.path.join(parent, name)
+
+
+def publish(target, rec):
+    """Write REC to TARGET (`record_target`) atomically."""
+    fd, tmp = tempfile.mkstemp(prefix=".musl-run-guard.", dir=os.path.dirname(target))
     try:
         with os.fdopen(fd, "w") as f:
             json.dump(rec, f, indent=1, sort_keys=True)
             f.write("\n")
-        os.replace(tmp, path)
+        os.replace(tmp, target)
     except BaseException:
         os.unlink(tmp)
         raise
@@ -328,26 +420,87 @@ def write_ro(path, data):
     os.chmod(path, stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
 
 
+def children(pid):
+    """The processes whose parent is PID."""
+    out = []
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                with open(f"/proc/{d}/stat") as f:
+                    fields = f.read().rsplit(")", 1)[1].split()
+            except OSError:
+                continue
+            if int(fields[1]) == pid:
+                out.append(int(d))
+    return out
+
+
+def reap_descendants():
+    """Kill and reap every process left in the guard's tree (it is their
+    subreaper). Returns how many were left."""
+    left = set()
+    while True:
+        for k in children(os.getpid()):
+            left.add(k)
+            try:
+                os.kill(k, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        try:
+            os.waitpid(-1, 0)
+        except ChildProcessError:
+            return len(left)
+
+
+def supervise(cmd, rec, **kw):
+    """Run CMD with the forwarded signals passed to it; the exit code and
+    the signal that cancelled the run, if any."""
+    cancelled = []
+    p = subprocess.Popen(cmd, **kw)
+
+    def forward(sig, _frame):
+        cancelled.append(sig)
+        try:
+            p.send_signal(sig)
+        except ProcessLookupError:
+            pass
+
+    old = {s: signal.signal(s, forward) for s in FORWARDED}
+    return p, cancelled, old
+
+
+def finish(p, cancelled, old, rec):
+    rc = p.wait()
+    left = reap_descendants()
+    for s, h in old.items():
+        signal.signal(s, h)
+    if left:
+        rec["descendants_killed"] = left
+    if cancelled:
+        rec["cancelled"] = signal.Signals(cancelled[0]).name
+    return rc, left
+
+
 def run(opts, exe, rec):
     want = opts["sha256"].lower()
-    exe_path = os.path.realpath(exe[0])
-    rec.update({"mode": opts["mode"], "exe": exe_path, "args": exe[1:],
-                "libc": os.path.realpath(opts["libc"]), "libc_sha256_expected": want,
+    rec.update({"mode": opts["mode"], "args": exe[1:], "libc_sha256_expected": want,
                 "ld_preload": "unset", "ld_library_path": opts["library_path"] if opts["library_path"] is not None else "unset",
                 "loader_args": opts["loader_args"]})
-    libc = read_input(opts["libc"], "the libc")
+    libc, rec["libc"] = read_input(opts["libc"], "the libc")
     rec["libc_sha256"] = digest(libc)
     if rec["libc_sha256"] != want:
         raise GuardError(f"{opts['libc']} has SHA-256 {rec['libc_sha256']}, not {want}")
-    st = os.stat(exe_path) if os.path.exists(exe_path) else None
-    data = read_input(exe_path, "the executable")
-    if st is None or not stat.S_ISREG(st.st_mode) or not os.access(exe_path, os.X_OK):
-        raise GuardError(f"{exe_path} is not an executable regular file")
+    data, rec["exe"] = read_input(exe[0], "the executable", executable=True)
     rec["exe_sha256"] = digest(data)
     if opts["mode"] == "interp":
         rec["interp"], rec["needed"] = check_exe(data)
+    env = pinned_env(opts["library_path"])
+    helper_env = pinned_env(None)
     base = os.environ.get("TMPDIR") or "/var/tmp"
-    scratch = tempfile.mkdtemp(prefix="musl-run-guard.", dir=base)
+    try:
+        scratch = os.path.realpath(tempfile.mkdtemp(prefix="musl-run-guard.", dir=base))
+    except OSError as e:
+        raise GuardError(f"no scratch directory under {base}: {e.strerror}")
     try:
         upper = os.path.join(scratch, "upper")
         work = os.path.join(scratch, "work")
@@ -359,11 +512,12 @@ def run(opts, exe, rec):
         rec["copy_sha256"] = sha256(copy)
         if rec["copy_sha256"] != want:
             raise GuardError(f"the private copy has SHA-256 {rec['copy_sha256']}, not {want}")
-        snapshot = os.path.join(bindir, os.path.basename(exe_path))
+        snapshot = os.path.join(bindir, os.path.basename(rec["exe"]) or "exe")
         write_ro(snapshot, data)
         if sha256(snapshot) != rec["exe_sha256"]:
             raise GuardError("the executable's snapshot is not the bytes checked")
-        env = pinned_env(opts["library_path"])
+        if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+            raise GuardError("the guard cannot be its process tree's subreaper (PR_SET_CHILD_SUBREAPER)")
         if opts["mode"] == "interp":
             libdir = os.path.realpath("/lib")
             if any(c in p for p in (libdir, upper, work) for c in ",:\\"):
@@ -375,12 +529,11 @@ def run(opts, exe, rec):
                 json.dump(env, f)
             # The helper's own environment has neither pin's variable: the
             # profile's library path is the program's alone.
-            helper_env = pinned_env(None)
             r_fd, w_fd = os.pipe()
             cmd = ["unshare", "-rm", "--propagation", "private", sys.executable, "-I", os.path.abspath(__file__),
                    "--_inside", str(w_fd), upper, work, want, opts["cwd"] or "", snapshot, envfile, "--", exe[0]] + exe[1:]
             try:
-                p = subprocess.Popen(cmd, env=helper_env, pass_fds=(w_fd,))
+                p, cancelled, old = supervise(cmd, rec, env=helper_env, pass_fds=(w_fd,))
             except OSError as e:
                 os.close(r_fd)
                 raise GuardError(f"unshare cannot be run: {e.strerror}")
@@ -388,7 +541,7 @@ def run(opts, exe, rec):
                 os.close(w_fd)
             with os.fdopen(r_fd, "rb") as f:
                 lines = f.read().decode("utf-8", "surrogateescape").splitlines()
-            rc = p.wait()
+            rc, left = finish(p, cancelled, old, rec)
             ok = [l[3:] for l in lines if l.startswith("ok ")]
             errs = [l[6:] for l in lines if l.startswith("error ")]
             if errs:
@@ -400,19 +553,26 @@ def run(opts, exe, rec):
             rec["uid_in_run"] = os.getuid()
             rec["note"] = "the loader run as a command: outside docs/TRUST.md, *musl's dynamic loader*; not evidence for Theorem 2D"
             try:
-                rc = subprocess.run([copy] + opts["loader_args"] + [snapshot] + exe[1:], env=env, cwd=opts["cwd"]).returncode
+                p, cancelled, old = supervise([copy] + opts["loader_args"] + [snapshot] + exe[1:], rec, env=env, cwd=opts["cwd"])
             except OSError as e:
-                raise GuardError(f"the loader cannot be run as a command: {e}")
-        rec["launched"] = True
+                raise GuardError(f"the loader cannot be run as a command: {e.strerror}")
+            rc, left = finish(p, cancelled, old, rec)
+        # A signal may have ended the helper between its report and the
+        # execve: the launch is then not confirmed.
+        rec["launched"] = None if rc < 0 else True
         rec["status"] = status_of(rc)
-        rec["evidence"] = opts["mode"] == "interp"
+        rec["evidence"] = opts["mode"] == "interp" and rc >= 0 and not left and not cancelled
         rec.pop("error", None)
         return rec
     finally:
-        for root, dirs, _files in os.walk(scratch):
-            for d in dirs:
-                os.chmod(os.path.join(root, d), stat.S_IRWXU)
-        shutil.rmtree(scratch)
+        try:
+            for root, dirs, _files in os.walk(scratch):
+                for d in dirs:
+                    os.chmod(os.path.join(root, d), stat.S_IRWXU)
+            shutil.rmtree(scratch)
+        except OSError as e:
+            rec["cleanup_error"] = f"{scratch}: {e.strerror}"
+            sys.stderr.write(f"musl_run_guard: the scratch directory {scratch} cannot be removed: {e.strerror}\n")
 
 
 def main(argv):
@@ -420,32 +580,33 @@ def main(argv):
         inside(argv[1:])
         return 2
     rec = {"launched": False, "evidence": False, "status": None, "error": "the run has not finished"}
-    record = None
+    target = None
     try:
-        opts, exe = parse(list(argv))
-        record = opts["record"]
+        record = prescan(argv)
         if record:
+            target = record_target(record)
             try:
-                publish(record, rec)
+                publish(target, rec)
             except OSError as e:
-                record = None
-                raise GuardError(f"the record {opts['record']} cannot be written: {e.strerror}")
+                target = None
+                raise GuardError(f"the record {record} cannot be written: {e.strerror}")
+        opts, exe = parse(list(argv))
         rec = run(opts, exe, rec)
     except (GuardError, OSError) as e:
         msg = str(e) if isinstance(e, GuardError) else f"{e.filename or ''}: {e.strerror}"
         sys.stderr.write(f"musl_run_guard: {msg}\n")
-        if record:
+        if target:
             rec.update({"launched": False, "evidence": False, "status": None, "error": msg})
             try:
-                publish(record, rec)
+                publish(target, rec)
             except OSError as e2:
-                sys.stderr.write(f"musl_run_guard: the record {record} cannot be written: {e2.strerror}\n")
+                sys.stderr.write(f"musl_run_guard: the record {target} cannot be written: {e2.strerror}\n")
         return 2
-    if record:
+    if target:
         try:
-            publish(record, rec)
+            publish(target, rec)
         except OSError as e:
-            sys.stderr.write(f"musl_run_guard: the record {record} cannot be written ({e.strerror}); "
+            sys.stderr.write(f"musl_run_guard: the record {target} cannot be written ({e.strerror}); "
                              f"the program's status was {rec['status']}; the record left is the failure record\n")
             return 2
     return rec["status"]

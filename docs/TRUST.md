@@ -4111,31 +4111,37 @@ runs (docs/design/MUSL-SHARED.md, T-L1 and I11). Some of them are checked
 already: the reader's checks of `PT_INTERP`, `PT_PHDR` and `DT_DEBUG`
 (*The dynamic loader* above) and the musl inventory's pre-handoff binding
 check (MUSL-SH-2). MUSL-SH-3 adds the reader's musl mode (the
-interpreter path and the refusal of version tables, below) and the run
+interpreter path and four refusals, below) and the run
 harness's identity guard (`scripts/musl_run_guard.py`). Each other check
 named below is named with the later step that owns it. Until those land,
 no image's full musl profile is checked.
 
 The driver chooses the reader's loader by its mode (`lean-cc
---check-image=FILE --loader=musl`, `Elf.Loader`), never by the file. Each
-image is therefore under exactly one of two sections: this one, or the
-glibc lane above (*The dynamic loader*, *Position-independent
-executables*, *Shared objects*). Neither relies on the other's facts.
-What the mode selects, as of MUSL-SH-3:
+--check-image=FILE --loader=musl`, `Elf.Loader`), never by the file. The
+lane belongs to the invocation, not to the file: the same unversioned
+shared object can be checked under either loader, and each dynamic
+verdict relies on the facts of the loader it was checked for, this
+section's or the glibc lane's above (*The dynamic loader*,
+*Position-independent executables*, *Shared objects*), never on both. A
+static executable relies on neither. What the mode selects, as of
+MUSL-SH-3:
 - the interpreter a dynamically linked executable must name
   (`Elf.Loader.interp`), in both of the reader's comparisons of
   `PT_INTERP`;
-- under musl's loader, three refusals in `Elf.File.dynamicErrors`:
+- under musl's loader, four refusals in `Elf.File.dynamicErrors`:
   - version tables and counts (musl reads only the hidden bit);
   - `R_X86_64_COPY` (the profile has no copy relocations, *Lookup*;
     musl copies from a provider the reader does not check, I14);
+  - a file with neither `DT_GNU_HASH` nor `DT_HASH` (musl's lookup reads
+    the SysV table unconditionally when there is no GNU one, `:255`,
+    `:320–325`, and looks names up before the handoff);
   - any file in which musl's lookup and the reader's walk differ
     (`Elf.File.muslLookupDiffers`).
 
 A static file has no interpreter, and the mode changes nothing for it.
 
-The reader's walk of a file's own lookup table (`lookupWalk`) models
-glibc's `do_lookup_x`. It classifies a PIE's self-relocations
+The reader's candidate walk of a file's own lookup table (`lookupWalk`)
+models glibc's `do_lookup_x` in that file. It classifies a PIE's self-relocations
 (`selfObjects`) and a shared object's exports
 (`ImageCheck.sharedExportProblems`). glibc passes over an entry its
 `check_match` skips and goes on in the same chain. musl's `gnu_lookup`
@@ -4144,9 +4150,11 @@ and `sysv_lookup` stop at the name's first entry (`:255`, `:270`), and
 (`:312`, `:326–335`). Under musl's loader the reader refuses every file
 in which, for some dynamic symbol's name, the two walks find different
 entries of the file. Examples are an ineligible first entry with an
-eligible one after it, an absolute entry of value 0 and an indirect
-function. An undefined first entry of nonzero value is also refused,
-because musl accepts it for some relocations only. So in every file
+eligible one after it, an absolute entry of value 0, an indirect
+function and a local entry. musl can return an undefined first entry of
+nonzero value only for some relocations, when it is otherwise eligible
+(`need_def`); the reader refuses every undefined first entry of nonzero
+value, a broader refusal. So in every file with a lookup table that is
 accepted under musl's loader, `find_sym2`'s result in that file is the
 one the reader's verdict uses. Modelling musl's lookup instead, and
 lifting the refusal, is I3 and MUSL-SH-5.
@@ -4159,16 +4167,23 @@ refuses or agrees with musl:
 - The relocation-range layout rule is a refusal. musl applies `DT_RELA`
   and `DT_JMPREL` as two separate ranges (`:1410`), and the layouts the
   reader accepts are disjoint.
-- An absolute global export of a shared object is refused for both
-  loaders.
+- An absolute global export of a shared object is refused by the full
+  check for both loaders (`ImageCheck.sharedExportProblems`), whose
+  diagnostic gives glibc's reason; musl adds the object's base to it
+  (`laddr`). `--loader-only` makes no export-address check and so gives
+  no export verdict.
 - A writable dynamic section in a PIE, and a writable one for
   `DT_DEBUG`, are required, and musl writes only `DT_DEBUG` there
   (*Writes*).
-- Foreign TLS is passive: TLS template bytes are outside the checked
-  image, and dynamic TLS symbols and TLS relocations are refused.
-- RELRO agrees. Both loaders round both ends of the range down to a page
-  and use the last `PT_GNU_RELRO`, and the reader admits at most one
-  (*Protection*).
+- Foreign TLS is passive: dynamic TLS symbols and the TLS relocation
+  types are refused, and no checked piece relies on the TLS template's
+  contents. The template (`.tdata`) is read into the raw image as
+  foreign data, and an ordinary `R_X86_64_RELATIVE` can relocate a
+  pointer in it before musl copies it.
+- RELRO's range agrees. Both loaders round both ends of the range down
+  to a page and use the last `PT_GNU_RELRO`, and the reader admits at
+  most one. That the `mprotect` succeeds is a premise: musl goes on when
+  it fails with `ENOSYS` (*Protection*).
 - The `DT_HASH` and `DT_GNU_HASH` reading agrees. Both prefer the GNU
   table, and both compare the hash's top 31 bits and read the Bloom word
   `(h / 64) mod n` for a power-of-two `n`, which the reader requires.
@@ -4237,13 +4252,21 @@ they extend this section when they do. Theorem 2D keeps its two images.
     unprivileged user and mount namespace of its own, in which an overlay
     places the checked `libc.so` at `/lib/ld-musl-x86_64.so.1`. It hashes
     `libc.so`, its private copy and the file visible at that path inside
-    the namespace before the launch, ends the namespace with the run, and
-    never modifies the host's `/lib` (`tests/musl_run_guard_test.py`).
-    It runs a private snapshot of the executable, the bytes whose
-    `PT_INTERP` and `DT_NEEDED` it checked, resolved as the kernel
-    resolves the path. A run counts as launched only when the helper in
-    the namespace reports that its checks passed and its `execve` did
-    not fail.
+    the namespace before the launch, and never modifies the host's `/lib`
+    (`tests/musl_run_guard_test.py`).
+    - It opens the executable by the pathname given, as `execve` resolves
+      it, reads it once through that open file, and runs a private
+      snapshot of those bytes. It reads their `PT_INTERP`, `PT_DYNAMIC`
+      and `DT_NEEDED` names as musl reads the loaded image, at their
+      virtual addresses through the loadable segments' file contents.
+    - A run counts as launched when the helper in the namespace reports
+      that its checks passed and its `execve` did not return. A run whose
+      process ends by a signal is recorded as unconfirmed, because the
+      signal may have come before the `execve`.
+    - The guard is the subreaper of the run's process tree. When the
+      program's process ends, it kills and reaps any descendant left, so
+      the namespace ends with the run, before the backing files are
+      removed. Such a run, and a cancelled one, is no evidence.
   - What is trusted is that no process writes the overlay's backing file
     between the hash and the end of the run, an in-place rewrite
     included. The guard gives the run a backing file of its own, outside
@@ -4261,7 +4284,7 @@ they extend this section when they do. Theorem 2D keeps its two images.
       `util.` or `xnet.` and any suffix (a prefix match: `libc.so` and
       `libm.so.6` both match);
     - exactly its own name, which in an ordinary launch is the full
-      `PT_INTERP` string.
+      `PT_INTERP` string read at its `p_vaddr` (`libc.so` when that is 0).
 
     So the search paths select nothing. These are `DT_RPATH`,
     `DT_RUNPATH`, `$ORIGIN`, `LD_LIBRARY_PATH`, and the path file

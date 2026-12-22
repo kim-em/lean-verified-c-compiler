@@ -1253,8 +1253,10 @@ several PRs).
    interpreter path (I11) in `Elf.lean`, with the run harness's
    content-hash and launch-mode checks. In two PRs: the facts, in
    docs/TRUST.md, *musl's dynamic loader*; then the reader's musl
-   interpreter path, its refusal of version tables under musl's loader,
-   and the run guard. The coordinator approves both, as it approves
+   interpreter path, its refusals under musl's loader (version tables
+   and counts, `R_X86_64_COPY`, a file without a lookup table, and a
+   name musl's lookup finds otherwise than the reader's walk), and the
+   run guard. The coordinator approves both, as it approves
    TRUST.md content and trusted diffs that leave Correctness.lean's text
    unchanged.
 4. **The GOT slice (L, milestone 6, #859)**: function addresses in PIC
