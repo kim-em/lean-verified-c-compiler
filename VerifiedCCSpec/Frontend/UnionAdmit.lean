@@ -691,4 +691,14 @@ def CoversOwn (e : Expr) (H : List Nat → C.Touch → Prop) (P : List Nat) (i :
   ∃ q, (P, P ++ i :: q) ∈ pairs e ∧ ProducedAt H (P ++ i :: q) x ∧ MadeAt e P t ∧
     MadeAt e (P ++ i :: q) x
 
+/-- B1's conclusion: under the one valuation `v` of an execution, every
+touch of positive size that the history `H` has produced at a position
+(`ProducedAt`) matches the designation of the access there (`occDesig`,
+with sizes from `size`; `Desig.At`, with the composites `cs`). With
+`CoversSib`, `CoversOwn` and `classify_sound`, it relates each compared
+pair of touches to the class of a pair the enumeration lists. -/
+def Agrees (cs : Array Composite) (size : QualType → Option Nat) (addr : List String) (e : Expr)
+    (H : List Nat → C.Touch → Prop) (v : DVal) : Prop :=
+  ∀ p t d, ProducedAt H p t → 0 < t.size → occDesig size addr e p = some d → Desig.At cs v d t
+
 end VerifiedCC.Frontend.Slice
