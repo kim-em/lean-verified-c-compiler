@@ -974,6 +974,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, vo, ty, _, _, .conv .pointerToPointer e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
+    replace h₁ := h₁.1.1
     simp only [scN, Bool.and_eq_true] at h₂
     have hpp : (∃ q, e.ty.ty = .pointer q) ∧ ∃ q', ty.ty = .pointer q' := by
       rcases Bool.or_eq_true_iff.1 h₁.2 with h | h <;> simp only [Bool.and_eq_true] at h
@@ -1072,6 +1073,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       (by simpa [seqRest] using ⟨ge_expr hc fl vo y h₁.1.1.2 h₂.1.2 r₂.2, ge_expr hc fl vo z h₁.1.2 h₂.2 r₁.2⟩)
   | fl, vo, _, _, _, .addrOf e, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
+    replace h₁ := h₁.1
     simp only [scN] at h₂
     exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (ge_lvalue hc fl vo e h₁.1 h₂ (by simpa [nodeRefs] using h₃))
   | fl, vo, _, _, _, .assign x y, h₁, h₂, h₃ => by
@@ -1236,6 +1238,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, vo, ty, _, _, .conv .pointerToInt e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
+    replace h₁ := h₁.1
     simp only [scN, Bool.and_eq_true] at h₂
     exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨ptrAt_ty (q := e.ty) h₁.1.2, intTyAt_ty h₁.2.1⟩)) rfl
       (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))

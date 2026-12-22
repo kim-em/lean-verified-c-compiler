@@ -44,7 +44,7 @@ open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
 /-- **Progress** of linked units of the first slice, at either flag of
 the floats slice, from a startup memory up to recorded placement facts
 (`InitMemUpTo`, the statements' pinned initial memory). -/
-theorem progress {fl : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl false L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
+theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl vo L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
     ¬ Behaves (openLTS L E) (.wait [] m₀, []) (.stuck tr) := by
   intro hb
   cases hb with
@@ -68,7 +68,7 @@ theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Progra
     (hv : ∀ u ∈ units, AutoNoVol Target.x86_64_linux u.2)
     (h₀ : InitMemUpTo { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
     ¬ Behaves (openLTS { target := Target.x86_64_linux, profile, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
-  refine progress (fl := true) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
+  refine progress (fl := true) (vo := true) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
     fun P hP d hd b hb p hp => ?_, fun P hP => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu

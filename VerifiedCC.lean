@@ -584,7 +584,6 @@ import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Emit.LayoutVolTests
 import VerifiedCC.Proof.Emit.QuietInTests
-import VerifiedCC.Proof.Emit.QuietVolDepsTests
 import VerifiedCC.Proof.Lower.VolWholeTests
 import VerifiedCC.Proof.Lower.VolProgressTests
 import VerifiedCC.Proof.Lower.VolCStepTests

@@ -217,6 +217,8 @@ theorem slice_of_sliceAt_local {fl vo : Bool} {fn : String} {v : LocalVar}
     (hτ : Slice.QualType.sliceAt? vo v.type = some τ) : Slice.QualType.slice? v.type = some τ := by
   simp only [Slice.checkLocal, rej_append, isEmpty_append] at h
   have h1 := h.1.2
+  split at h1
+  · simp [reject_append_ne] at h1
   cases hs : Slice.QualType.slice? v.type with
   | some τ' => rw [sliceAt_of_slice hs] at hτ; exact hτ ▸ rfl
   | none =>
