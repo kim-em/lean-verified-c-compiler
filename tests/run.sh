@@ -5295,7 +5295,7 @@ int main(void) { printf("%d\n", f(1, 5, 7L, -1)); return 0; }
 VAEOF
 for t in memcpy ptr; do
   for O in -O0 -O2; do
-    if gcc $O "$vs/$t.c" -o "$vs/$t$O" 2>"$vs/$t$O.err" && [ "$("$vs/$t$O")" = 5 ]; then
+    if gcc $O "$vs/$t.c" -o "$vs/$t$O" 2>"$vs/$t$O.err" && vo=$("$vs/$t$O") && [ "$vo" = 5 ]; then
       pass "intake: va-state: gcc $O's va_arg ($t) reads 5, as the model's (C/SemTestsVarargs)"
     else fail "intake: va-state: gcc $O's va_arg ($t) does not read 5: $(head -3 "$vs/$t$O.err")"; fi
   done

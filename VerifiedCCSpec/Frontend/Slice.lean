@@ -6288,13 +6288,6 @@ def Expr.vaObj? (cs : Array Composite) : Expr → Option String
   | .mk (.conv .arrayDecay (.mk (.var (.local x)) q _ _) _ _ _) _ _ _ => if vaListObjTy cs q then some x else none
   | _ => none
 
-/-- At this node, a `va_start` or `va_end` is an operand, or a statement
-expression holds one. -/
-def ExprNode.vaNested (n : ExprNode) : Bool :=
-  ExprNode.anyOperand Expr.isVaSE n || match n with
-    | .stmtExpr .. => ExprNode.anyKid ExprNode.isVaSE n
-    | _ => false
-
 /-- The node is a `va_start` or `va_end` with other than one operand
 naming an object of the restricted form (`Expr.vaObj?`). -/
 def ExprNode.vaBadOperand (cs : Array Composite) (n : ExprNode) : Bool :=
@@ -6302,16 +6295,60 @@ def ExprNode.vaBadOperand (cs : Array Composite) (n : ExprNode) : Bool :=
     | .builtin _ ⟨[e]⟩ _ _ => (Expr.vaObj? cs e).isSome
     | _ => false)
 
+/-- `Slice.checkVaUses`'s placement message. -/
+def vaPlaceMsg : String :=
+  "a va_start or va_end other than as an expression statement of its own is outside the slice"
+
+/-- `Slice.checkVaUses`'s operand message. -/
+def vaOperandMsg : String :=
+  "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice"
+
+mutual
+/-- The restriction on `va_start` and `va_end` over an expression
+(`root`: the whole of an expression statement), one diagnostic per
+offending builtin, at its location: one other than at the root is
+misplaced, and one whose operand is not of the restricted form
+(`ExprNode.vaBadOperand`) is refused for it. A statement expression or
+compound literal holding one is refused, at its own location, as a
+misplacement (both are outside the slice but for a statement
+expression at statement position with no objects and no value). -/
+def vaExpr (cs : Array Composite) (root : Bool) : Expr → Result
+  | .mk node _ _ loc => vaNode cs root loc node
+
+def vaNode (cs : Array Composite) (root : Bool) (loc : SrcPos) : ExprNode → Result
+  | .builtin b args nm fe =>
+      (if ExprNode.isVaSE (.builtin b args nm fe) && !root then reject "slice.expr" loc vaPlaceMsg else ok) ++
+      (if ExprNode.vaBadOperand cs (.builtin b args nm fe) then reject "slice.expr" loc vaOperandMsg else ok) ++
+      vaArgs cs args
+  | .stmtExpr a b c =>
+      if ExprNode.anyKid ExprNode.isVaSE (.stmtExpr a b c) then reject "slice.expr" loc vaPlaceMsg else ok
+  | .compoundLit a b =>
+      if ExprNode.anyKid ExprNode.isVaSE (.compoundLit a b) then reject "slice.expr" loc vaPlaceMsg else ok
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => ok
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ _ => vaExpr cs false e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b => vaExpr cs false a ++ vaExpr cs false b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ => vaExpr cs false a ++ vaExpr cs false b ++ vaExpr cs false c
+  | .call f args _ _ => vaExpr cs false f ++ vaArgs cs args
+
+def vaArgs (cs : Array Composite) : Array Expr → Result
+  | ⟨es⟩ => vaList cs es
+
+def vaList (cs : Array Composite) : List Expr → Result
+  | [] => ok
+  | e :: es => vaExpr cs false e ++ vaList cs es
+end
+
 /-- The restriction on one full expression (`stmt`: an expression
-statement's). -/
+statement's), `vaExpr`. -/
 def checkVaFull (cs : Array Composite) (stmt : Bool) (e : Expr) : Result :=
-  let loc := match e with | .mk _ _ _ l => l
-  (if (!stmt && Expr.isVaSE e) || Expr.anyNode ExprNode.vaNested e then
-    reject "slice.expr" loc "a va_start or va_end other than as an expression statement of its own is outside the slice"
-   else ok) ++
-  (if Expr.anyNode (ExprNode.vaBadOperand cs) e then
-    reject "slice.expr" loc "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice"
-   else ok)
+  vaExpr cs stmt e
 
 mutual
 /-- `g` on every full expression of the statement, told whether it is an

@@ -2948,4 +2948,23 @@ theorem vaStart_writes :
       [0, 0, 0, 0, 0x30, 0, 0, 0, 0x60, 0xFF, 0x01, 0, 0, 0, 0, 0, 0xA0, 0xFE, 0x01, 0, 0, 0, 0, 0] := by
   decide
 
+/-- `va_start` at the address in temporary 1, over a memory mapped
+everywhere, with the masks `R` and `W`, in `a`. -/
+def vaStartAt (a : FAct) (x : BitVec 64) (R W : Nat → Bool) : Option FMem :=
+  (Cfg.FAct.instr FLV0 { a with temps := a.temps.set (⟨1⟩ : Temp .ptr) x } R W (fun _ => some 0)
+    (.vaStart (.temp ⟨1⟩))).map (·.2)
+
+/-- **The boundaries of `va_start`'s store**: the 24 bytes ending at
+`2^64` are written, one byte further is undefined (no wrap); a variadic
+activation without a register save area (`vaOff = none`) is undefined;
+and a reserved or unwritable last byte refuses the whole store. -/
+theorem vaStart_bounds :
+    (vaStartAt vaCallee (BitVec.ofNat 64 (2 ^ 64 - 24)) (fun _ => false) (fun _ => false)).isSome = true ∧
+    (vaStartAt vaCallee (BitVec.ofNat 64 (2 ^ 64 - 23)) (fun _ => false) (fun _ => false)).isSome = false ∧
+    (vaStartAt { vaCallee with fl := { vaCallee.fl with vaOff := none } } 0x9030 (fun _ => false) (fun _ => false)).isSome = false ∧
+    (vaStartAt vaCallee 0x9030 (fun j => j == 0x9030 + 23) (fun _ => false)).isSome = false ∧
+    (vaStartAt vaCallee 0x9030 (fun _ => false) (fun j => j == 0x9030 + 23)).isSome = false ∧
+    (vaStartAt vaCallee 0x9030 (fun j => j == 0x9030 + 24) (fun j => j == 0x9030 - 1)).isSome = true := by
+  decide
+
 end VerifiedCC.Bridge.FlatTests

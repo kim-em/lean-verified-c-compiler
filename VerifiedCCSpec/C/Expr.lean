@@ -2338,9 +2338,12 @@ format has no rule). -/
   cleared: 7.16.1.3p2 lets `va_end` modify `ap` so that it is no longer
   usable, and keeping the bytes is more defined than C17, which leaves
   what a later read of them gives unstated (docs/C-SEMANTICS.md, anchor
-  `c17-1378-1`). A later `va_end` or `va_arg` without a new `va_start` or
-  `va_copy` then steps exactly when the kept bytes read as a `va_list`
-  (`VaListGet`, `VaStarted`), a refinement. A function that returns without its `va_end` (undefined,
+  `c17-1378-1`). A later `va_end`, `va_arg` or `va_copy` without a new
+  `va_start` or `va_copy` then applies its own rule to the kept bytes, as
+  to any others: reading them as a list (`VaListGet`, or `VaListGetFp`
+  for the SSE class) is one of its premises, not all (a `va_arg` also
+  needs a next argument, 7.16.1.1p2, and a `va_end` its object's
+  resolution, writable bytes and `VaStarted`), a refinement. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
   `va_end` in another function than its `va_start`'s (7.16.1p1 asks the
   same one), as `Mem.vaLive` is by location, not by activation, for a

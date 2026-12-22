@@ -302,7 +302,9 @@ read as an `unsigned int` (`Decode`), and `overflow_arg_area` and
 `reg_save_area`, read as pointers (`VaPtrField`). A `gp_offset` that is
 indeterminate, as before `va_start` (a character read picks its bytes,
 `Mem.LoadChar.pick`), has no value, so there is no reading; `va_end`
-keeps the bytes, so an ended list still reads as one. The pointers are checked where they are used:
+keeps the bytes, so an ended list reads as one exactly when it did
+before its `va_end` (one whose `gp_offset` was indeterminate still does
+not). The pointers are checked where they are used:
 `va_arg` asks the one it reads through to name an area, `va_end` that
 one of them has provenance (`VaStarted`) or that the structure is
 recorded as initialised (`Mem.vaLive`), and `va_copy` nothing more.

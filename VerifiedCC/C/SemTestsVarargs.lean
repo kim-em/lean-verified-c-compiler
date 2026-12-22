@@ -1712,6 +1712,16 @@ theorem va_end_live :
       (((apNull.setLive 0 0 true).commit ap true).setLive 0 0 false) :=
   .vaEnd (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) (.inl rfl) rfl
 
+/-- **`va_copy` of an ended list copies its kept bytes** (c17-1378-1; a
+refinement, C17 7.16.1.3p2 makes it undefined): from `va_end_step`'s
+result, `aq` (block 3) gets `ap`'s 24 bytes and the mark. -/
+theorem va_copy_after_end :
+    Red X (copyR (.blk 3 0 .whole) ap) mEnded (.val .void [])
+      (((mEnded.commit (.blk 3 0 .whole) true).setAt 3 0 (apBytes 8 0)).setLive 3 0 true) :=
+  .vaCopy (m := mEnded) (m₁ := mEnded) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
+    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl
+
 /-- The memory after that `va_end` (`va_end_live`). -/
 def mNullEnded : Mem := ((apNull.setLive 0 0 true).commit ap true).setLive 0 0 false
 
@@ -1792,10 +1802,13 @@ theorem va_copy_independent :
 `va_start`, `va_arg` and `va_copy` read and write a list's state only
 through its 24 bytes (`VaListGet`, `VaListGetFp`, `setAt`), and the
 argument slots they reach through its pointers (`Mem.vaSlots`, the
-areas', by location, not the list's); the mark `Mem.vaLive` is read by
-`va_end` alone, as one of its two ways to step. So a copy of the bytes
-is a list, wherever it is, and a pointer to one reaches it from any
-function. Each case below is also run against GCC (tests/run.sh,
+areas', by location, not the list's); of the four macros' rules, only
+`va_end` reads the mark `Mem.vaLive`, as one of its two ways to step
+(the shared view also exposes it, `SharedView.vaLive`, and no contract
+reads it). So a copy of the bytes, in storage live and aligned for a
+`va_list` and while the argument areas it points into last, is a list
+wherever it is, and a pointer to one, while its object lives, reaches
+it from any function. Each case below is also run against GCC (tests/run.sh,
 `va-state`): `f(1, 5, ...)` reads 5. -/
 
 /-- The memory after `memcpy(aq, ap, sizeof ap)` from the started `ap`:

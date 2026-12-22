@@ -2422,13 +2422,16 @@ def rejectionMsgs (src : String) : List String :=
 def vaPre : String :=
   "int vprintf(const char*, __builtin_va_list); void *echo(__builtin_va_list); "
 
-/-- `Slice.checkVaUses`'s placement message. -/
-def vaPlaceMsg : String :=
-  "a va_start or va_end other than as an expression statement of its own is outside the slice"
+open VerifiedCC.Frontend.Slice (vaPlaceMsg vaOperandMsg) in
+/-- The diagnostics' lines and messages. -/
+def rejectionLines (src : String) : List (Nat × String) :=
+  match parse src with
+  | .error e => [(0, e)]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map fun r => ((r.loc.map (·.line)).getD 0, r.message)).toList
+    | _ => []
 
-/-- `Slice.checkVaUses`'s operand message. -/
-def vaOperandMsg : String :=
-  "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice"
+open VerifiedCC.Frontend.Slice (vaPlaceMsg vaOperandMsg)
 
 -- Forwarding the list to a `va_list` parameter is admitted (Quake's shape),
 -- and so is a read through a foreign function's alias of it after
@@ -2457,6 +2460,18 @@ def vaOperandMsg : String :=
 #guard rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); for (; n; __builtin_va_end(ap)) n = 0; return n; }") = [vaPlaceMsg]
 #guard (rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; ({ for (; n; __builtin_va_start(ap, n)) n = 0; ; }); __builtin_va_end(ap); return n; }")).contains vaPlaceMsg
 #guard (rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); ({ __builtin_va_end(ap); ; }); return n; }")).contains vaPlaceMsg
+-- Each offending builtin has its own diagnostic, at its own line: two
+-- misplaced ones in one conditional, and a bad operand beside a good one.
+#guard rejectionLines (vaPre ++ "int f(int n, ...) { __builtin_va_list ap, aq;\n__builtin_va_start(ap, n);\nn ? __builtin_va_end(ap)\n  : __builtin_va_end(aq);\nreturn n; }") =
+  [(3, vaPlaceMsg), (4, vaPlaceMsg)]
+#guard rejectionLines (vaPre ++ "int f(int n, ...) { static __builtin_va_list aq; __builtin_va_list ap;\n__builtin_va_start(ap, n);\n__builtin_va_end(aq);\n__builtin_va_end(ap);\nreturn n; }") =
+  [(3, vaOperandMsg)]
+-- The restriction applies to the elaborated tree: a GNU `return` of a
+-- `void` builtin in a `void` function is an expression statement and a
+-- return there, and a `_Generic` selection is its selected association
+-- (C17 6.5.1.1p3), so both are admitted as that statement and operand.
+#guard vaLowers (vaPre ++ "void f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); return __builtin_va_end(ap); }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; _Generic(n, int: __builtin_va_start(ap, n), default: (void)0); __builtin_va_end(_Generic(n, int: ap, default: ap)); return n; }")
 -- Operand: a static, `const` or member `va_list`, with the operand message
 -- at both builtins.
 #guard rejectionMsgs (vaPre ++ "int f(int n, ...) { static __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return 0; }") = [vaOperandMsg, vaOperandMsg]

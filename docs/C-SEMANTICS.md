@@ -337,7 +337,9 @@ array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRU
 (the semantics has their rules: *Variadic functions*; variadic
 definitions are in the slice since varargs-defs PR 1a, `va_start` and
 `va_end` since PR 1b, each in an expression statement of its own on
-an automatic `va_list` object, `Slice.checkVaUses`, and direct calls of
+an automatic `va_list` object of the function, named directly and
+neither const nor volatile, `Slice.checkVaUses`, the conditions in
+*Variadic functions*, and direct calls of
 variadic functions are in the slice, with at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart, the SSE ones named
 parameters and, since #868, `double` trailing arguments, `slice.call`,
@@ -7165,7 +7167,8 @@ activation has none.
     va_list` is, zero, both pointers null: `Red.vaArgReg` adds to
     `reg_save_area`, which needs provenance (`Mem.PtrAdd`), and
     `Red.vaArgOvf` asks an `overflow_arg_area` that names a block,
-    `VaCursor`; `va_end_null_no_step`) (`va_end` keeps a list's bytes, so an ended list still reads as one,
+    `VaCursor`; `va_end_null_no_step`) (`va_end` keeps a list's bytes, indeterminate ones included, so an
+    ended list reads as one exactly when it did before its `va_end`,
     [*`va_end` and its read consequences*](#va-end-reads)). A valid
     list may still lack the area its arguments do not use: one an
     external variadic function started, or a copy of one, may leave that
@@ -7216,16 +7219,26 @@ activation has none.
   (`Red.memcpy`, 7.24.2.1p2), a character or member read, or through an
   alias of `ap` that a function it was passed to returned or stored
   (`va_end_keeps_bytes`; tests/intake/accept/va-end-bytes.c and
-  va-echo.c, each run against gcc), and a later `va_arg` or `va_end` on
-  it, without a new `va_start` or `va_copy`, steps exactly when those
-  bytes read as a list (`va_arg_after_end`, defined here though undefined
-  in C17, 7.16.1.3p2, a refinement; `va_end` asks the mark or a list with
-  a pointer that has provenance, `VaStarted`, `va_end_clears_mark`).
+  va-echo.c, each run against gcc), and a later `va_arg`, `va_copy` or
+  `va_end` on it, without a new `va_start` or `va_copy`, applies its own
+  rule to those bytes (`va_arg_after_end`, `va_copy_after_end`, defined
+  here though undefined in C17, 7.16.1.3p2, a refinement): reading them
+  as a list is one premise of each, not all of them. `va_arg` also needs
+  a next argument (an exhausted list still reads as one and has no step,
+  7.16.1.1p2) and the type, target, access and writable-byte premises
+  above; `va_end` asks the mark or a list with a pointer that has
+  provenance (`VaStarted`, `va_end_clears_mark`) and its object's
+  resolution and writable bytes.
   <a id="c17-1378-1"></a>*More defined than C17 (7.16.1.3p2, 6.2.6.1p4):
-  forbids* giving a read of a `va_list` object's bytes after `va_end`
-  other bytes than those from before it, or treating it as undefined or
-  as reading indeterminate bytes, and `va_arg` and `va_copy` of an ended
-  list read its kept bytes, as GCC's do (`va_arg_after_end`): C17 lets
+  forbids* `va_end` changing any byte of a `va_list` object, or a read
+  of them being undefined for having followed `va_end`: an otherwise
+  valid read, under the ordinary memory rules (an intervening write
+  changes what it reads, and the object's lifetime and the argument
+  areas' still bound it, 6.2.4p2, 6.2.6.1p4–5), sees the bytes from
+  before the `va_end`, indeterminate ones staying indeterminate, and
+  `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's
+  do, each under its own premises (`va_arg_after_end`,
+  `va_copy_after_end`; 7.16.1.3p2): C17 lets
   `va_end` modify `ap` so that it is no longer usable as a `va_list`,
   leaves `va_arg` and `va_copy` of it undefined, and does not say what
   its bytes then hold; GCC's `va_end` leaves them as they were. The compiled code
@@ -7236,9 +7249,11 @@ activation has none.
   (`Bridge.MemInv.vaEnd`), so the compiler's correctness theorem covers
   such a read. *Lifted by #1378* (formerly *less defined than C17
   (7.16.1.3p2, 6.2.6.1p4)*: `va_end` made the bytes indeterminate, and
-  `Slice.checkVaUses` kept the difference out by restricting the uses of
-  a list `va_start` or `va_end` names, which an alias that foreign code
-  returns or stores defeats; the restriction is gone with the row, and
+  `slice.expr` kept the difference out by refusing the varargs builtins,
+  `Slice.checkExpr`. An earlier revision of #1378 replaced that refusal
+  with a restriction on the uses of a list `va_start` or `va_end` names,
+  which an alias that foreign code returns or stores defeats; this row
+  replaces both, the restriction is gone, and
   tests/intake/reject/va-end-bytes.c moved to tests/intake/accept).
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
   that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
@@ -13722,7 +13737,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variadic functions](#c17-51) | 7.16.1.4p3, 7.16.1.2p2 | treating a repeated `va_start` or `va_copy` as unreachable |
 | [Variadic functions](#c17-52) | 7.16.1.4p4 | treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable |
 | [Variadic functions](#c17-53) | 7.16.1.1p2, 7.16.1.3p2 | treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
-| [Variadic functions](#c17-1378-1) | 7.16.1.3p2, 6.2.6.1p4 | giving a read of a `va_list` object's bytes after `va_end` other bytes than those from before it, or treating it as undefined (`Red.vaEnd` keeps them, as GCC's `va_end` does); `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's do |
+| [Variadic functions](#c17-1378-1) | 7.16.1.3p2, 6.2.6.1p4 | giving a read of a `va_list` object's bytes after `va_end` other bytes than those from before it, or treating it as undefined for having followed `va_end` (`Red.vaEnd` changes no byte, as GCC's `va_end` does; an otherwise valid read, under the ordinary memory rules, sees them, indeterminate ones staying so); `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's do, each under its own premises |
 | [Variadic functions](#c17-54) | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
 | [Variadic functions](#c17-55) | 7.16.1.1p2 | treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
