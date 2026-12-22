@@ -550,9 +550,12 @@ def memberCandidates (ars : List (String × Bool × List UnitRecord.Member)) (s 
 
 /-- The `LOAD` rows an as-needed table entry `s` with no `/` can name
 (GNU ld prints a library there by its `DT_SONAME`, `libc.so.6` for
-glibc, or with no `DT_SONAME` by the name it was given): among `dyn`,
+glibc, or with no `DT_SONAME` by the file name `-l` found, `libx.so`
+for `-lx`, or the path it was given): among `dyn`,
 the `LOAD` rows of the x86-64 `ET_DYN` files in map order, each its
-spelling and its file's real path (`IO.FS.realPath`), those whose
+spelling and its file's real path (`IO.FS.realPath`, or the spelling
+read against the link's directory and normalised by `normPath` when
+there is none), those whose
 spelling's last path component is `s`, one per real path (GNU ld repeats
 a library it loads twice, and can spell one file two ways). -/
 def asNeededFile (dyn : List (String × String)) (s : String) : List String :=
@@ -589,9 +592,12 @@ text of GNU ld's map, the directory the link ran in (`linkDir`, section
   an entry with no `/` (GNU ld prints glibc's `DT_SONAME`, `libc.so.6`)
   is accepted when exactly one file among the `LOAD` rows' shared
   objects (each already read as `ET_DYN`, one per real path) is named
-  by a row whose last path component it is (`asNeededFile`), and it
-  reads as no member of a loaded archive (`memberCandidates`); no such
-  file or several is an error;
+  by a row whose last path component it is (`asNeededFile`), and it can
+  be no archive member: it does not end in `)` (a regular archive's
+  member, `A(M)`, nested ones included), its own path is no relocatable
+  object (a thin archive's member is spelled by its path), and it reads
+  as no member of a loaded archive (`memberCandidates`); anything else
+  is an error;
 * the map's rows, symbol rows, assignments and common table
   (`parseLinkMap`);
 * `needed`, the image's `DT_NEEDED` names (`imageNeeded`).
@@ -625,7 +631,7 @@ def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.Fil
       | some 3 =>
         loads := loads.push p
         let k ← try pure (← IO.FS.realPath (resolvePath linkDir p)).toString
-          catch err => return .error (.input s!"{p}: its real path cannot be found ({err})")
+          catch _ => pure (normPath (resolvePath linkDir p))
         dyn := dyn.push (p, k)
       | _ => return .error (.input s!"{p}: an ELF file that is neither a relocatable object nor a shared object")
     else if UnitRecord.isArchive b then
@@ -636,12 +642,17 @@ def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.Fil
   for e in recs.asNeeded do
     let s := e.member
     let why := "an archive member printed after that table cannot be told from one"
-    let isDyn ← match ← read s with
-      | .ok b => pure (UnitRecord.elfForTarget b && UnitRecord.elfType b == some 3)
-      | .error _ => pure false
+    let (isDyn, isRel) ← match ← read s with
+      | .ok b => pure (UnitRecord.elfForTarget b && UnitRecord.elfType b == some 3,
+                       UnitRecord.isElf b && UnitRecord.elfType b == some 1)
+      | .error _ => pure (false, false)
     unless isDyn do
       if s.contains '/' then
         return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object ({why})")
+      if s.endsWith ")" then
+        return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object, and it is spelled as an archive member ({why})")
+      if isRel then
+        return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is a relocatable object, which a thin archive's member is ({why})")
       match asNeededFile dyn.toList s with
       | [_] => pure ()
       | [] => return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name ({why})")

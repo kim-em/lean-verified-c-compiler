@@ -268,16 +268,20 @@ its entries must name an x86-64 `ET_DYN` file. An entry whose path
 (read against the link's directory) is a readable x86-64 `ET_DYN` file
 is accepted. GNU ld prints a library there by its `DT_SONAME` (glibc's
 is the bare name `libc.so.6`; Ubuntu's GCC passes `--as-needed` by
-default), or with no `DT_SONAME` by the name it was given. Otherwise an
-entry with no `/` is accepted when exactly one file among the `LOAD`
-rows' shared objects is named by a row whose last path component the
-entry is (rows whose files have one real path count once: GNU ld
-repeats a library it loads twice, and can spell one file two ways), and
-the entry reads as no member of a loaded archive. No such file, several,
-or a reading as a member is refused (`commonInputUnknown`). So is a
-library whose `DT_SONAME` is not the file name of its `LOAD` row, with
-no shared object of that name in the link's directory: `-lz` gives the
-row `LOAD …/libz.so` and the entry `libz.so.1`.
+default), or with no `DT_SONAME` by the file name `-l` found (`libx.so`
+for `-lx`, with the row `LOAD ./libx.so`) or the path it was given.
+Otherwise an entry with no `/` is accepted when exactly one file among
+the `LOAD` rows' shared objects is named by a row whose last path
+component the entry is (rows whose files have one real path count once:
+GNU ld repeats a library it loads twice, and can spell one file two
+ways), and the entry can be no archive member: it does not end in `)`
+(a regular archive's member is spelled `A(M)`, nested ones included),
+its own path is no relocatable object (a thin archive's member is
+spelled by its path), and it reads as no member of a loaded archive.
+Anything else is refused (`commonInputUnknown`). So is a library whose
+`DT_SONAME` is not the file name of any `LOAD` row's shared object,
+with no shared object of that name in the link's directory: `-lz` alone
+gives the row `LOAD …/libz.so` and the entry `libz.so.1`.
 
 `LOAD` rows naming a shared object (`ET_DYN`) are recorded in `loads`,
 for diagnostics only: GNU ld opens files it does not select (a saved
