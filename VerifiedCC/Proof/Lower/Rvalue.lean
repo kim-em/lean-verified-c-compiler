@@ -776,7 +776,7 @@ theorem node_ptrIncDec (hc : Compat X Y) {ty : QualType} {pre inc l sz} (ihl : I
     (h : Typed.node' Y ty (.ptrIncDec pre inc l sz) fl = true) :
     Succ (rvalueNode X ty (.ptrIncDec pre inc l sz) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
-  obtain ⟨hl, hpl, hty⟩ := h
+  obtain ⟨hl, hpl, hty, -⟩ := h
   obtain ⟨τ, hτ⟩ := ptr_of hpl
   rw [rvalueNode]
   refine Succ.bind (ihl hl) fun _ _ => ?_
