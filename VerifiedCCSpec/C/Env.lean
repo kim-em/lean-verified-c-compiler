@@ -333,8 +333,8 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   loader's data object `s` (`Block.loaderData`), inside it and
   modifiable. Unlike `write`, the block need not be shared with the
   environment (no `SharedAt`), and the write leaves the block's address,
-  exposure and sharing as they were. A pointer the loader stores is so
-  integer bytes, as every byte the environment writes is: a unit's read
+  exposure and sharing as they were. A pointer the loader stores is therefore
+  stored as integer bytes, as every byte the environment writes is: a unit's read
   of them decodes as any integer bytes do (`Mem.IntToPtr`, the model's rule
   after TS 6010; C17 6.3.2.3p5 leaves the conversion
   implementation-defined), to a pointer into a block live and exposed at

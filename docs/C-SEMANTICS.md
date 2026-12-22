@@ -11189,7 +11189,7 @@ byte `v` at offset `off` of the live, modifiable block marked `s`
 (`Mem.EnvOps.loaderWrite`). It names the object by symbol, so it needs
 no earlier reveal of the object's address and no `SharedAt`, and it
 leaves the block's address, exposure and sharing as they were. A
-pointer the loader stores is so integer bytes, as every byte the
+pointer the loader stores is therefore stored as integer bytes, as every byte the
 environment writes is. A unit that reads them back decodes them as any
 integer bytes (`Mem.IntToPtr`, the model's rule after TS 6010; C17
 6.3.2.3p5 leaves the conversion implementation-defined): to a pointer
