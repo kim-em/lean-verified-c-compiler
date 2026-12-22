@@ -244,10 +244,12 @@ int f(const struct S *p) { return p != 0; }`, or `sizeof *p`). The
 semantics does not yet track `const` per member (docs/C-SEMANTICS.md,
 *Writability*): a store through a pointer to a `const` member would be
 defined there, though C17 6.7.3p6 makes it undefined. A semantics PR
-for per-member `const` lifts the refusal. Also `volatile` at any level
-(`tests/intake/reject/volatile.c`; `volatile void *` and `const volatile
-void *`: VoidPtrTests `voidptr_qualified`), `volatile` floating types
-among them (#1004). Since #870 `const` and `restrict` floating types are
+for per-member `const` lifts the refusal. Also `volatile` at any level,
+but for the volatile objects of static storage c-2c admits
+(docs/C-SEMANTICS.md, *Volatile accesses*, *What the intake admits*;
+tests/intake/accept/volatile-objects.c): pointers to volatile objects
+(`volatile void *` and `const volatile void *`: VoidPtrTests
+`voidptr_qualified`), and `volatile` floating types (#1004). Since #870 `const` and `restrict` floating types are
 in, as the integer ones are (`Slice.QualType.flt?`, `elem?` and
 `object?` take `sliceQuals`); a `const` floating member is refused as
 every `const` member is.
