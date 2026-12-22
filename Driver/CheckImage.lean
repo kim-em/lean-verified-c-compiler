@@ -42,7 +42,7 @@ registered units (`ImageUnits.registry`):
 ```
 lean-cc --check-image=FILE [--unit=NAME... | [[-O<level>]... --c-unit=FILE.c]... | --loader-only | --ast-record=REC... [--certificate=CERT]]
         [--foreign=NAME:N[+M][:sse|:int]]... [--env-ret=LABEL]
-        [--start=SYMBOL] [--objdump=CMD] [--link-map=MAP] [--link-dir=DIR]
+        [--start=SYMBOL] [--objdump=CMD] [--link-map=MAP] [--link-dir=DIR] [--loader=glibc|musl]
         [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
         [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]... [-fvisibility=hidden | -fvisibility=default]
 lean-cc --emit-unit=NAME [-o FILE]
@@ -52,6 +52,13 @@ lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fpic | -fPIC | -fno-pie
 
 The `--foreign` contracts (`parseForeign`) are read by the full model
 check only: `--loader-only` parses them and checks none.
+
+`--loader=` names the dynamic loader the image is checked for
+(`Elf.Loader`; default `glibc`): with `musl`, a dynamically linked
+executable must name musl's interpreter `/lib/ld-musl-x86_64.so.1`
+(`Elf.Loader.interp`), and no version table is accepted
+(`Elf.File.dynamicErrors`; docs/TRUST.md, *musl's dynamic loader*). The
+option chooses which loader's facts apply; the file never does.
 
 When a unit contributes a common symbol (`ImageCommons.ourCommonNames`),
 the check is the common-aware one (`checkPathWith`,
@@ -479,7 +486,7 @@ given: `commonNoMap`); otherwise it is `checkFile`, as before. -/
 def checkPathWith (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
     (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
     (protos : List ForeignFn := []) (snapshot : Option (ByteArray × IO String) := none)
-    (commons : Option CommonInputs := none) :
+    (commons : Option CommonInputs := none) (ld : VerifiedCC.Target.Elf.Loader := .glibc) :
     IO (List String × Option (VerifiedCC.Target.Elf.File × VerifiedCC.Target.Link.Linked)) := do
   let b ← match snapshot with
     | some (b, _) => pure b
@@ -492,11 +499,11 @@ def checkPathWith (path : String) (units : List CompiledUnit) (foreign : List Fo
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
   if (VerifiedCC.Target.ImageCommons.ourCommonNames units).isEmpty then
-    return (err ++ (checkFile b lst units foreign envRet start iface protos).map toString, none)
+    return (err ++ (checkFile b lst units foreign envRet start iface protos ld).map toString, none)
   match commons.getD (.error [.commonNoMap]) with
   | .error ps => return (err ++ ps.map toString, none)
   | .ok (w, objs) =>
-    let (ps, acc) := VerifiedCC.Target.ImageCommons.checkFileCommonsWith b lst units foreign envRet start iface protos w objs
+    let (ps, acc) := VerifiedCC.Target.ImageCommons.checkFileCommonsWith b lst units foreign envRet start iface protos w objs ld
     return (err ++ ps.map toString, if err.isEmpty then acc else none)
 
 /-- Check the linked file `path`, with the `--start` option `start`
@@ -506,8 +513,8 @@ Without an environment return label, `envRetFor` chooses one. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
     (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
     (protos : List ForeignFn := []) (snapshot : Option (ByteArray × IO String) := none)
-    (commons : Option CommonInputs := none) : IO (List String) :=
-  (·.1) <$> checkPathWith path units foreign envRet start objdump iface protos snapshot commons
+    (commons : Option CommonInputs := none) (ld : VerifiedCC.Target.Elf.Loader := .glibc) : IO (List String) :=
+  (·.1) <$> checkPathWith path units foreign envRet start objdump iface protos snapshot commons ld
 
 /-- Is the image `b` a dynamically linked non-PIE executable (`ET_EXEC`
 with a dynamic section, without `DF_1_PIE`)? Its C units' addresses of a
@@ -1054,6 +1061,9 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
   -- The `--start` option, if given (`startFor`).
   let mut start : Option (Option String) := none
   let mut loaderOnly := false
+  -- The dynamic loader the image is checked for (`--loader=`, `Elf.Loader`):
+  -- the mode chooses it, never the file.
+  let mut loader : VerifiedCC.Target.Elf.Loader := .glibc
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
   let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
   let mut registryUnits := false
@@ -1095,6 +1105,10 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
     else if let some v := valueOf "--link-dir=" a then linkDir := some v
     else if let some v := valueOf "--start=" a then start := some (if v.isEmpty then none else some v)
     else if a == "--loader-only" then loaderOnly := true
+    else if let some v := valueOf "--loader=" a then
+      if v == "glibc" then loader := .glibc
+      else if v == "musl" then loader := .musl
+      else return ← fail s!"lean-cc: --loader={v}: the loader is glibc or musl"
     else if let some v := valueOf "--objdump=" a then objdump := v
     else if let some v := valueOf "--ast-record=" a then astRecords := astRecords.push v
     else if let some v := valueOf "--certificate=" a then
@@ -1352,7 +1366,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         -- One parse for the startup symbol and the check
         -- (`ImageCheck.loaderProblems` of the parsed file).
         let p := VerifiedCC.Target.Elf.parse (← IO.FS.readBinFile path)
-        pure ((match p >>= fun f => f.toRawImage.map (f, ·) with
+        pure ((match p >>= fun f => (f.toRawImage loader).map (f, ·) with
           | .error e => [Problem.elf e]
           | .ok (f, R) => loaderFileProblems f R (startFor p start)).map toString)
       -- With C units only, their source interface is checked too (the
@@ -1370,7 +1384,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         let wf := ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
           envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
-          (snap.map (·, scratch)) commons))
+          (snap.map (·, scratch)) commons loader))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"

@@ -561,7 +561,7 @@ def dynSections : List Elf.Section :=
 
 /-- The file's bytes: the interpreter's name, the PLT (`PLT0`, then
 `labs`'s entry, its displacement `disp`) and the GOT slot `got`. -/
-def dynBytes (interp : String := Elf.File.interpreter) (disp : Nat := 0xaa) (got : Nat := 0x400056) : ByteArray :=
+def dynBytes (interp : String := Elf.Loader.glibc.interp) (disp : Nat := 0xaa) (got : Nat := 0x400056) : ByteArray :=
   let plt := [0xff, 0x35] ++ List.replicate 14 0 ++ [0xff, 0x25] ++ le 4 disp ++ [0x68] ++ le 4 0 ++ [0xe9] ++ le 4 0
   ⟨(pad (pad (pad (interp.toUTF8.toList ++ [0]) 0x40 ++ plt) 0x100 ++ le 8 got) 0x200).toArray⟩
 
@@ -620,6 +620,42 @@ theorem dyn_lazy : True := by
 theorem dyn_interp : True := by
   run_tac expectEq (dynErr (dynF (bytes := dynBytes "/lib64/ld-linux-x86-64.so.3"))) (some (.dynamic "the program interpreter is not /lib64/ld-linux-x86-64.so.2"))
   run_tac expectEq (dynErr (dynF (interpSz := 27))) (some (.dynamic "the program interpreter is not /lib64/ld-linux-x86-64.so.2"))
+  trivial
+
+def dynErrL (ld : Elf.Loader) (f : Elf.File) : Option Elf.Error :=
+  match f.dynamicErrors ld with | .ok () => none | .error e => some e
+
+/-- `dynF` naming musl's interpreter: its name, NUL-terminated, is 25
+bytes. -/
+def dynMusl (tags : List (Nat × Nat) := dynTagsOk) (sections : List Elf.Section := dynSections) : Elf.File :=
+  dynF (bytes := dynBytes Elf.Loader.musl.interp) (interpSz := 25) (tags := tags) (sections := sections)
+
+/-- The loader is the mode's, never the file's (docs/TRUST.md, *musl's
+dynamic loader*): under musl's loader the file must name
+`/lib/ld-musl-x86_64.so.1`, under glibc's the psABI's interpreter, and
+each refuses the other's. The default is glibc's. -/
+theorem dyn_interp_loader : True := by
+  run_tac expectEq (dynErrL .musl dynMusl) none
+  run_tac expectEq (dynErrL .glibc dynMusl) (some (.dynamic "the program interpreter is not /lib64/ld-linux-x86-64.so.2"))
+  run_tac expectEq (dynErrL .musl (dynF)) (some (.dynamic "the program interpreter is not /lib/ld-musl-x86_64.so.1"))
+  run_tac expectEq (dynErrL .glibc (dynF)) (dynErr (dynF))
+  run_tac expectEq (dynErrL .musl (dynF (bytes := dynBytes "/lib/ld-musl-x86_64.so.2") (interpSz := 25))) (some (.dynamic "the program interpreter is not /lib/ld-musl-x86_64.so.1"))
+  run_tac expectEq (dynErrL .musl (dynF (bytes := dynBytes Elf.Loader.musl.interp) (interpSz := 24))) (some (.dynamic "the program interpreter is not /lib/ld-musl-x86_64.so.1"))
+  trivial
+
+def muslVersionMsg : String :=
+  "a version table (DT_VERSYM, DT_VERNEED or DT_VERDEF, or its section) under musl's loader, which ignores version names"
+
+/-- musl's lookup ignores version names, so under its loader any version
+table is refused, by its tag or by its section alone (a completeness
+restriction, docs/COMPLETENESS.md). -/
+theorem dyn_musl_versions : True := by
+  run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6ffffff0, 0x400128)]))) (some (.dynamic muslVersionMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6ffffffe, 0x400128), (0x6fffffff, 1)]))) (some (.dynamic muslVersionMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (tags := dynTagsOk ++ [(0x6ffffffc, 0x400128), (0x6ffffffd, 1)]))) (some (.dynamic muslVersionMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version" 0x6fffffff 2 0x400200 6]))) (some (.dynamic muslVersionMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version_r" 0x6ffffffe 2 0x400200 16]))) (some (.dynamic muslVersionMsg))
+  run_tac expectEq (dynErrL .musl (dynMusl (sections := dynSections ++ [dsec 10 ".gnu.version_d" 0x6ffffffd 2 0x400200 16]))) (some (.dynamic muslVersionMsg))
   trivial
 
 /-- The loader's tables are the reader's: `DT_SYMTAB` elsewhere,

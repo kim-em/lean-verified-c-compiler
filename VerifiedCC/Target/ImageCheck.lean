@@ -3025,9 +3025,9 @@ that builds still reports them); a model that does not build returns its
 own problems before that append, which a unit with a common can reach
 (`Link.link` has no common). -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) (protos : List ForeignFn := []) :
-    List Problem :=
-  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) (protos : List ForeignFn := [])
+    (ld : Elf.Loader := .glibc) : List Problem :=
+  match Elf.parse b >>= fun f => (f.toRawImage ld).map (f, ·) with
   | .error e => [.elf e]
   | .ok (f, R) =>
     match modelFast f R units foreign envRet with
@@ -3054,8 +3054,8 @@ has none, `sharedStartProblems`), and `relroMapProblems` and `relroExecProblems`
 eighth and ninth reviews), and a shared object's `sharedLoadProblems`. No model is built (so no environment return label is needed) and
 nothing is disassembled (so no `objdump`): with no unit of ours, there is
 nothing to compare (PR 18's third review). -/
-def loaderProblems (b : ByteArray) (start : Option Label) : List Problem :=
-  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+def loaderProblems (b : ByteArray) (start : Option Label) (ld : Elf.Loader := .glibc) : List Problem :=
+  match Elf.parse b >>= fun f => (f.toRawImage ld).map (f, ·) with
   | .error e => [.elf e]
   | .ok (f, R) => loaderFileProblems f R start
 
@@ -3299,10 +3299,10 @@ executable section, outside our pieces, and (with a startup contract)
 at the startup symbol. A shared object's exports pass
 `sharedExportProblems` (at the model's addresses, `Linked.addr`).
 `L.wfErrors = []` is the `wf` part of `Link.LinkLoaded`. -/
-theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
+theorem checkFile_nil {ld : Elf.Loader} {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
-    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :
-    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
+    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos ld = []) :
+    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage ld = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (ours ++ [fc]) envRet = .ok L) ∧
       check L R = [] ∧ relocProblems f L = [] ∧ readBackProblems L R listing = [] ∧
@@ -3329,7 +3329,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
   cases hp : Elf.parse b with
   | error e => simp [hp, bind, Except.bind] at h
   | ok f =>
-    cases hr : f.toRawImage with
+    cases hr : f.toRawImage ld with
     | error e => simp [hp, hr, bind, Except.bind, Except.map] at h
     | ok R =>
       simp only [hp, hr, bind, Except.bind, Except.map] at h
@@ -3475,10 +3475,10 @@ theorem ImageFacts.of_strip {f : Elf.File} {R : RawImage} {L L' : Linked} {listi
 /-- **`checkFile_nil`'s facts as `ImageFacts`**, with the declared
 contracts `foreign` as `contracts`: a passing common-free check
 establishes them of `model`'s `L`. -/
-theorem checkFile_nil_facts {b : ByteArray} {listing : String} {units : List CompiledUnit}
+theorem checkFile_nil_facts {ld : Elf.Loader} {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
-    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :
-    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
+    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos ld = []) :
+    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage ld = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (ours ++ [fc]) envRet = .ok L) ∧
       ImageFacts f R L listing start iface protos foreign units ∧

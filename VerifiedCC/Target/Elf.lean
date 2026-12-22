@@ -650,6 +650,26 @@ def hasDst (s : String) : Bool :=
 
 /-! ## The loader's view -/
 
+/-- The dynamic loader an image is checked for. The driver's mode chooses
+it (`lean-cc --check-image --loader=musl`), never the file, so each
+accepted image is under exactly one loader's facts in docs/TRUST.md:
+glibc's (*The dynamic loader* and the sections after it) or musl 1.2.5's
+(*musl's dynamic loader*). -/
+inductive Loader where
+  /-- glibc's `ld.so`, the psABI's interpreter. -/
+  | glibc
+  /-- musl 1.2.5's `libc.so`, installed as its own interpreter. -/
+  | musl
+  deriving DecidableEq, Repr
+
+/-- The program interpreter a dynamically linked executable must name.
+glibc's is the psABI's (x86-64 psABI §5.2.1). musl's is its
+`LDSO_PATHNAME` with `syslibdir = /lib`, the name `musl-gcc.specs` writes
+and the musl profile passes to the linker (`-Wl,-dynamic-linker`). -/
+def Loader.interp : Loader → String
+  | .glibc => "/lib64/ld-linux-x86-64.so.2"
+  | .musl => "/lib/ld-musl-x86_64.so.1"
+
 namespace File
 
 variable (f : File)
@@ -771,9 +791,6 @@ dynamic segment or section, or a dynamic symbol table. -/
 def isDynamic : Bool :=
   f.segments.any (fun g => g.type == PT_INTERP || g.type == PT_DYNAMIC) ||
     f.sections.any (fun s => s.type == SHT_DYNAMIC || s.type == SHT_DYNSYM)
-
-/-- The psABI's program interpreter (x86-64 psABI §5.2.1). -/
-def interpreter : String := "/lib64/ld-linux-x86-64.so.2"
 
 /-- The dynamic tags the reader knows (`DT_*`): the others are refused,
 among them `DT_PREINIT_ARRAY` and `DT_PREINIT_ARRAYSZ` (32, 33): the
@@ -1933,8 +1950,9 @@ def relaLayoutOk (r rs j js : Nat) : Bool :=
   else if js == 0 then !within j r rs
   else r + rs ≤ j || j + js ≤ r
 
-/-- **The dynamic linking information** (see the section documentation). -/
-def dynamicErrors : R Unit := do
+/-- **The dynamic linking information** (see the section documentation),
+for the loader `ld`. -/
+def dynamicErrors (ld : Loader := .glibc) : R Unit := do
   let interps := f.segments.filter (·.type == PT_INTERP)
   let dsegs := f.segments.filter (·.type == PT_DYNAMIC)
   let dsecs := f.sections.filter (·.type == SHT_DYNAMIC)
@@ -1949,8 +1967,18 @@ def dynamicErrors : R Unit := do
   -- The interpreter's name, NUL-terminated, as the kernel reads it from the file.
   for ip in interps do
     need f.bytes "the program interpreter's name" ip.offset ip.filesz
-    unless f.bytes.extract ip.offset (ip.offset + ip.filesz) == (interpreter.toUTF8.push 0) do
-      throw (.dynamic s!"the program interpreter is not {interpreter}")
+    unless f.bytes.extract ip.offset (ip.offset + ip.filesz) == (ld.interp.toUTF8.push 0) do
+      throw (.dynamic s!"the program interpreter is not {ld.interp}")
+  -- musl's lookup reads the version table only for its hidden bit
+  -- (`find_sym2`, `versym >= 0`) and ignores version names, which the
+  -- version checks below model for glibc: under musl the reader refuses
+  -- version tables rather than model that lookup (docs/TRUST.md, *musl's
+  -- dynamic loader*, *Lookup*; a completeness restriction,
+  -- docs/COMPLETENESS.md).
+  if ld == .musl then
+    if [0x6ffffff0, 0x6ffffffe, 0x6ffffffc].any (f.tag · |>.isSome) ||
+        f.sections.any (fun s => [SHT_GNU_VERSYM, SHT_GNU_VERNEED, SHT_GNU_VERDEF].contains s.type) then
+      throw (.dynamic "a version table (DT_VERSYM, DT_VERNEED or DT_VERDEF, or its section) under musl's loader, which ignores version names")
   -- The loader reads the dynamic section where `PT_DYNAMIC` says.
   unless ds.alloc && dg.vaddr == ds.addr && dg.filesz == ds.size do
     throw (.dynamic "PT_DYNAMIC is not the dynamic section")
@@ -2070,7 +2098,7 @@ def dynamicErrors : R Unit := do
   for ip in interps do
     unless f.loads.any (fun g => g.read && g.vaddr ≤ ip.vaddr && ip.vaddr + ip.filesz ≤ g.vaddr + g.filesz &&
         f.bytes.extract (g.offset + (ip.vaddr - g.vaddr)) (g.offset + (ip.vaddr - g.vaddr) + ip.filesz) ==
-          (interpreter.toUTF8.push 0)) do
+          (ld.interp.toUTF8.push 0)) do
       throw (.dynamic "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr")
   let named := (match f.tag 7, f.tag 8 with
     | some a, some n => [(a, n)] | _, _ => []) ++ (match f.tag 23, f.tag 2 with
@@ -2439,8 +2467,8 @@ def relocsBySection (secs : List RawSection) (rel : List (Nat × Int)) : Array (
   return out.map List.reverse
 
 /-- **The image the linked-image check reads** (see the module
-documentation). -/
-def toRawImage : R RawImage := do
+documentation), for the loader `ld`. -/
+def toRawImage (ld : Loader := .glibc) : R RawImage := do
   f.staticErrors
   f.tlsErrors
   -- A PIE without an interpreter (`-static-pie`) relocates itself before
@@ -2457,7 +2485,7 @@ def toRawImage : R RawImage := do
     throw (.unsupported "an ET_DYN file without a program interpreter or dynamic linking information")
   f.pieLayoutErrors
   f.sharedLayoutErrors
-  if f.isDynamic then f.dynamicErrors
+  if f.isDynamic then f.dynamicErrors ld
   -- A PIE's view is its memory at bias 0 (`RawSection.withBias`): the
   -- bias relocations computed once, each section given only those whose
   -- field is in it (#169's fourth review), found in one sweep

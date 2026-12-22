@@ -669,6 +669,8 @@ pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
   && "$cc" -c "$out/envw.c" -o "$out/envw.o" && pie "$out/envw.o" -o "$out/envw" \
   && "$cc" -c "$out/sp.c" -o "$out/sp.o" \
   && ld -pie --no-dynamic-linker -z now --emit-relocs "$out/start.o" "$out/sp.o" -o "$out/staticpie" \
+  && ld -pie -z now -z relro --emit-relocs --dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/start.o" "$out/sp.o" -o "$out/muslpie" \
+  && gcc -pie -fpie -Wl,-z,now,-z,relro,--dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/dyn.c" -o "$out/muslpie-glibcver" \
   && as "$out/movabs.s" -o "$out/movabs.o" && pie "$out/sp.o" "$out/movabs.o" -o "$out/textrel" 2>/dev/null \
   || fail "link the PIEs"
 checka() { "$cc" --check-image="$1" --c-unit="$fxa/a.c" --c-unit="$fxa/b.c" --foreign=putchar:1 "${@:2}"; }
@@ -1104,6 +1106,27 @@ corrupt_from adpie adpie-phdr2 phdrswap \
 reject "PIE: a static PIE (no program interpreter)" "without a program interpreter, with DF_1_PIE (a static PIE)" \
   "$cc" --check-image="$out/staticpie" --c-unit="$out/sp.c"
 reject "PIE: a text relocation (movabs in code)" "unsupported dynamic tag 0x16" "$cc" --check-image="$out/textrel" --loader-only
+# MUSL-SH-3 (docs/TRUST.md, *musl's dynamic loader*): the loader is the
+# mode's (--loader=), never the file's. A PIE naming musl's interpreter,
+# with no version table, passes under --loader=musl, by the loader's view
+# and by the full check, and is refused under glibc's, the default; a
+# glibc PIE is refused under musl's; a musl-interpreter PIE linked
+# against glibc's libc.so.6 has its version tables, refused under musl's
+# (a completeness restriction, docs/COMPLETENESS.md).
+if "$cc" --check-image="$out/muslpie" --loader-only --loader=musl 2>"$out/err" \
+    && "$cc" --check-image="$out/muslpie" --c-unit="$out/sp.c" --loader=musl 2>>"$out/err"; then
+  pass "a PIE naming musl's interpreter: passes under --loader=musl"
+else fail "the musl-interpreter PIE must pass under --loader=musl: $(head -3 "$out/err")"; fi
+reject "a musl-interpreter PIE under the default loader" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" \
+  "$cc" --check-image="$out/muslpie" --c-unit="$out/sp.c"
+reject "a musl-interpreter PIE under --loader=glibc" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" \
+  "$cc" --check-image="$out/muslpie" --loader-only --loader=glibc
+reject "a glibc PIE under --loader=musl" "the program interpreter is not /lib/ld-musl-x86_64.so.1" \
+  "$cc" --check-image="$out/dyn-pie-now" --loader-only --loader=musl
+reject "version tables under --loader=musl" "a version table (DT_VERSYM, DT_VERNEED or DT_VERDEF, or its section) under musl's loader" \
+  "$cc" --check-image="$out/muslpie-glibcver" --loader-only --loader=musl
+reject "an unknown --loader" "--loader=uclibc: the loader is glibc or musl" \
+  "$cc" --check-image="$out/muslpie" --loader-only --loader=uclibc
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
 reject "a foreign alias: two declared functions at one address" "another foreign function has its address" \
   "$cc" --check-image="$out/alias" --unit=demo --unit=aux --foreign=helper:1 --foreign=helper2:1

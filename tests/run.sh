@@ -24,7 +24,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py, tests/musl_run_guard_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
   "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc"
@@ -7859,7 +7859,8 @@ want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"),
         "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
         "difftest/quick.sh": ("difftest", "difftest-quick.log"), "abi/quick.sh": ("abi", "abi-quick.log"),
         "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log"),
-        "musl_shared_inventory_test.py": ("musl-shared-inventory-test", "musl-shared-inventory-test.log")}
+        "musl_shared_inventory_test.py": ("musl-shared-inventory-test", "musl-shared-inventory-test.log"),
+        "musl_run_guard_test.py": ("musl-run-guard-test", "musl-run-guard-test.log")}
 for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
@@ -8021,6 +8022,11 @@ sub_harness "intake-lean-h unit tests" intake-lean-h-test "$out/intake-lean-h-te
 # on stand-in objects the host gcc compiles.
 python3 -I "$root/tests/musl_shared_inventory_test.py" > "$out/musl-shared-inventory-test.log" 2>&1; msrc=$?
 sub_harness "musl-shared-inventory unit tests" musl-shared-inventory-test "$out/musl-shared-inventory-test.log" "$msrc"
+# The musl run guard (scripts/musl_run_guard.py, docs/TRUST.md, *musl's
+# dynamic loader*, *Identity*; MUSL-SH-3), on a stand-in interpreter and
+# libc.so the host's as and ld build.
+python3 -I "$root/tests/musl_run_guard_test.py" > "$out/musl-run-guard-test.log" 2>&1; mrgrc=$?
+sub_harness "musl-run-guard unit tests" musl-run-guard-test "$out/musl-run-guard-test.log" "$mrgrc"
 fi # scripts
 
 if area tracker; then

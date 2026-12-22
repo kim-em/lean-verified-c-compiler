@@ -817,6 +817,21 @@ form the reader does not read is still refused, wherever it is read: in
 the `ld -r` object at the checked link, and in the image at
 `--check-image`.
 
+**Refused under musl's loader: version tables** (MUSL-SH-3). With
+`--check-image --loader=musl` (`Elf.Loader.musl`), the reader refuses a
+dynamically linked file or shared object that has a version table:
+a `DT_VERSYM`, `DT_VERNEED` or `DT_VERDEF` tag, or a section of type
+`SHT_GNU_versym`, `SHT_GNU_verneed` or `SHT_GNU_verdef`
+(`Elf.File.dynamicErrors`; `ElfTests.dyn_musl_versions`). musl's lookup
+reads the version table only for its hidden bit and ignores version
+names (docs/TRUST.md, *musl's dynamic loader*, *Lookup*), while the
+reader's version checks describe glibc's versioned binding. This is a
+restriction, not a requirement of musl: a musl program linked against a
+library with symbol versions loads, and the check refuses it. musl's
+own `libc.so` defines no versions, so a program linked against it alone
+has none. Lifting the restriction needs a model of musl's
+hidden-bit-only lookup.
+
 ## Refusals kept for agreement with GCC
 
 * **Temporarily refused: GNU `__alignof__` of an expression with a
