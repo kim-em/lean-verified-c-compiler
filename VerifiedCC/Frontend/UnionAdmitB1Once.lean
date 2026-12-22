@@ -309,7 +309,7 @@ theorem Inv.run {pb : String → Option (C.BlockId × Nat)} (hc : Expr.covered e
         have := plugAt_passed hpa hpass'; rw [hx] at this; exact absurd this passed_op
       · obtain ⟨⟨_, _, _, _, hx'⟩, -, -⟩ := hne hpa' hm' hpos' hd
         rw [hx] at hx'
-        simp only [C.RExpr.op.injEq, List.cons.injEq, C.RExpr.loc.injEq, Spike.Ptr.blk.injEq] at hx'
+        simp only [C.RExpr.op.injEq, List.cons.injEq, C.RExpr.loc.injEq, C.Ptr.blk.injEq] at hx'
         exact ⟨hx'.2.2.1.1.1.symm, hx'.2.2.1.1.2.symm⟩
   | call _ hp _ ih =>
     intro q t d hH hpos hd
