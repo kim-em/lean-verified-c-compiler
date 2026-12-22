@@ -693,8 +693,9 @@ function named without a following `(`, whose type a typedef name or
 `noreturn` in a typedef is refused though no function has it yet). `nr` is the C names and positions of
 the unit's functions with the flag. -/
 def noreturnRejections (d : LeanCFrontend.Dialect) (file text : String) (nr : List (String × SrcPos))
-    (prov? : Option LeanCFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=
-  (NoreturnAttr.noreturnAttrsIn d file text (nr.map (·.1)) prov? ++ NoreturnAttr.builtinRefusals nr).toArray.map
+    (prov? : Option LeanCFrontend.InternalCpp.Provenance) (blockPos : Std.HashSet (String × Nat)) :
+    Array VerifiedCC.Frontend.Slice.Rejection :=
+  (NoreturnAttr.noreturnAttrsIn d file text (nr.map (·.1)) prov? blockPos ++ NoreturnAttr.builtinRefusals nr).toArray.map
     fun (pos, why) =>
     { id := "slice.noreturn-attribute", loc := some pos,
       message := s!"{why}; outside the slice until the frontend records only the effective promise" }
@@ -1210,11 +1211,14 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.
+  let nr := (p.functions ++ p.sharedFunctions).toList.filter (·.noreturn) |>.map fun f => (f.name, f.loc)
   let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
     queryRejections (← queriesRef.get) ++
-    -- `noreturn` promises GCC ignores (`Driver.NoreturnAttr`).
-    noreturnRejections fo'.dialect (displayName path) (text?.getD "")
-      ((p.functions ++ p.sharedFunctions).toList.filter (·.noreturn) |>.map fun f => (f.name, f.loc)) (full?.bind (·.2))
+    -- `noreturn` promises GCC ignores (`Driver.NoreturnAttr`); an
+    -- identifier the unit resolves to a parameter or automatic object is
+    -- not the function (`NoreturnAttr.blockObjectPositions`).
+    noreturnRejections fo'.dialect (displayName path) (text?.getD "") nr (full?.bind (·.2))
+      (NoreturnAttr.blockObjectPositions (p.functions ++ p.sharedFunctions) (nr.map (·.1)))
   -- A visibility the elaborated unit does not show: the frontend keeps
   -- the last one written, GCC the first (`Driver.VisAttr`). Skipped when
   -- `pa` refuses the unit already (a visibility after a pointer

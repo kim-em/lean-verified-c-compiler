@@ -5804,6 +5804,51 @@ nr_admitted "a plain GNU noreturn" "__attribute__((noreturn)) void f(void);\nvoi
 nr_admitted "a GNU noreturn after the declarator" "void f(void) __attribute__((__noreturn__));\n"
 nr_admitted "_Noreturn" "_Noreturn void f(void);\n"
 nr_admitted "noreturn with cold" "void f(void) __attribute__((noreturn, cold));\n"
+# An identifier the elaborated unit resolves to a parameter or automatic
+# object that shadows a function with the flag is not the function
+# (NoreturnAttr.blockObjectPositions; the tracker's naugroup.c, directg.c,
+# multig.c and vcolg.c name a parameter and a local abort): a parameter,
+# a local, a use in a nested block, one after a multi-token macro
+# expansion on the line, and one in a declaration with a conflicting
+# attribute. Controls: the function's own name, not followed by '(',
+# stays refused, as a value, in the specifiers before a shadowing
+# declarator, after the shadowing block ends, as a parameter of a
+# declaration that is not a definition, in a block-scope redeclaration
+# of the function inside the shadowing parameter's scope, and in another
+# file at a shadowed use's offset.
+nr_admitted "a parameter named abort" "#include <stdlib.h>\nvoid g(int *abort) { *abort = 1; }\n"
+nr_admitted "a local named abort, its address taken" "#include <stdlib.h>\nvoid h(int *);\nint g(void) { int abort = 0; h(&abort); return abort; }\n"
+nr_admitted "a local named abort used in nested blocks" "#include <stdlib.h>\nint g(int x) { int abort = x; { int y = abort; { abort = y + 1; } } return abort; }\n"
+nr_admitted "a local named abort declared in a nested block" "#include <stdlib.h>\nint g(int x) { if (x) { int abort = x; return abort; } abort(); }\n"
+nr_admitted "a local named abort after a macro expansion on its line" "#include <stdlib.h>\n#define Z ((int *)0)\nvoid h(int *, int *);\nint g(void) { int abort = 0; h(Z, &abort); return abort; }\n"
+nr_admitted "a parameter named abort in a definition with pure" "#include <stdlib.h>\n__attribute__((pure)) int g(int abort) { return abort; }\n"
+# The controls name the refused occurrences, all of them: the
+# "file:line:col" of each [slice.noreturn-attribute] (nr-attr.c is the
+# fixture; #line gives other names).
+nr_refused_at() {  # NAME SOURCE LOCATIONS (space-separated FILE:LINE:COL, in order)
+  printf '%b' "$2" > "$out/nr-attr.c"
+  if (cd "$out" && "$cc" -fsyntax-only nr-attr.c 2>"$out/s1.err"); then
+    fail "intake: $1 must be refused (slice.noreturn-attribute)"; return
+  fi
+  local got; got=$(grep -F -- "[slice.noreturn-attribute]" "$out/s1.err" | sed -n 's/^\([^ ]*\): error: .*/\1/p' | tr '\n' ' ')
+  if [ "$got" = "$3 " ]; then pass "intake: $1 is refused (slice.noreturn-attribute) at $3 only"
+  else fail "intake: $1: expected the noreturn refusals at '$3', got '$got': $(head -3 "$out/s1.err")"; fi
+}
+nr_refused_at "abort's address" "#include <stdlib.h>\nvoid (*p)(void) = abort;\n" "nr-attr.c:2:19"
+nr_refused_at "abort's address beside a parameter named abort" "#include <stdlib.h>\nvoid g(int abort) { (void)abort; }\nvoid (*p)(void) = abort;\n" "nr-attr.c:3:19"
+nr_refused_at "abort under __typeof__ before a local named abort" "#include <stdlib.h>\nvoid g(void) { __typeof__(abort) *abort = 0; (void)abort; }\n" "nr-attr.c:2:27"
+nr_refused_at "abort after the block of a local named abort" "#include <stdlib.h>\nvoid g(void) { { int abort = 0; (void)abort; } void (*q)(void) = abort; q(); }\n" "nr-attr.c:2:66"
+nr_refused_at "a parameter named abort of a declaration only" "#include <stdlib.h>\nvoid g(int *abort);\n" "nr-attr.c:2:13"
+nr_refused_at "a block-scope redeclaration of abort through a typedef name, inside a parameter named abort" "#include <stdlib.h>\ntypedef void Fn(void);\nvoid g(int abort) { { Fn abort; abort(); } }\n" "nr-attr.c:3:26"
+# The key is the file and the offset: abort's address in shadow-b.c, at the
+# offset (26) of shadow-a.c's use of a parameter named abort, is refused.
+nr_refused_at "abort's address in another file at a shadowed use's offset" "#include <stdlib.h>\n#line 1 \"shadow-a.c\"\nvoid g(int abort) { (void)abort; }\n#line 1 \"shadow-b.c\"\nvoid (*ppppppppp)(void) = abort;\n" "shadow-b.c:1:27"
+# Conservative boundaries that stay refused: a member, a use in
+# sizeof's operand (not kept by the elaborated unit), and a K&R
+# definition's declaration list.
+nr_refused_at "a member named abort" "#include <stdlib.h>\nstruct S { int abort; };\nint g(struct S *s) { return s->abort; }\n" "nr-attr.c:2:16 nr-attr.c:3:32"
+nr_refused_at "a parameter named abort under sizeof" "#include <stdlib.h>\nint g(int abort) { return (int)sizeof abort; }\n" "nr-attr.c:2:39"
+nr_refused_at "a K&R parameter named abort, its declaration" "#include <stdlib.h>\nint g(abort) int abort; { return abort; }\n" "nr-attr.c:2:18"
 # Seven fixed parameters of a variadic prototype, the seventh on the
 # stack, are within both parameter bounds (Bounds.maxParams, 22), and the
 # call's eight arguments within the call's (Slice.checkVaArgs, 22).

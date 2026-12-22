@@ -8203,6 +8203,8 @@ code, so it has no mutations here: its tests are `DriverTests
 noreturn_attrs` (the scanner), `DriverTests noreturn_builtins` (the
 built-in table, explicit spellings included), `DriverTests
 noreturn_bare_name` (names without a following `(`), `DriverTests
+noreturn_shadowed` (names that a parameter or automatic object
+shadows), `DriverTests
 noreturn_queries` (feature queries) and the `tests/run.sh` intake
 cases.
 
@@ -8684,6 +8686,8 @@ PR #1336 and run there.
 | `drv-placement-noinit` | Driver/PlacementAttr | PlacementAttr.refused?: a written `noinit` attribute is not refused (the table, and so the query refusal, unchanged) | tests/lean/DriverTests `placement_attrs` | not measured |
 | `drv-noreturn-conflict-pure` | Driver/NoreturnAttr | NoreturnAttr.scan: a written `pure` attribute is not taken to conflict with `noreturn` (`conflicting`, and so the feature-query answers, unchanged) | tests/lean/DriverTests `noreturn_attrs` | not measured |
 | `drv-noreturn-builtins` | Driver/NoreturnAttr | NoreturnAttr.builtinRefusals: a noreturn function named as a GCC built-in with a conflicting attribute is not refused | tests/lean/DriverTests `noreturn_builtins` | not measured |
+| `drv-noreturn-shadow-any` | Driver/NoreturnAttr | NoreturnAttr.scan: when the unit lists any resolved position, an identifier of a function with the flag is taken as shadowed at any nonzero offset unique among the name's identifiers, not only at a listed one | tests/lean/DriverTests `noreturn_shadowed` | not measured |
+| `drv-noreturn-shadow-offset0` | Driver/NoreturnAttr | NoreturnAttr.scan: the nonzero-offset requirement is dropped, so a listed position at offset 0 (unique among the name's identifiers) is taken as shadowed | tests/lean/DriverTests `noreturn_shadowed` | not measured |
 | `drv-vis-gnu-spelling` | Driver/VisAttr | VisAttr.visEntry: the `__visibility__` spelling is not a visibility attribute | tests/lean/DriverTests `visibility_attr_guard` | not measured |
 | `drv-fnaddr-direct-callee` | Driver/FnAddr | FnAddr.nodeAddrs: the callee of a direct call counts as an address taken | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-static` | Driver/FnAddr | FnAddr.externalFns: a static function counts as one with external linkage | tests/lean/DriverTests `fn_addr_scans` | not measured |
