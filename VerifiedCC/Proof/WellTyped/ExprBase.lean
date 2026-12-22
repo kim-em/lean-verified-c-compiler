@@ -297,7 +297,7 @@ theorem ptr_hasVolatile {p : QualType} {τ : Ty} (h : Slice.CType.slice? (.point
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
-      simp [C.hasVolatile, plain_iff.1 hc.1.1]
+      simp [C.hasVolatile, plain_iff.1 hc.1]
     · cases h
   all_goals
     obtain ⟨σ, hσ, -⟩ := Option.map_eq_some_iff.1 (by simpa only [Slice.CType.slice?] using h)

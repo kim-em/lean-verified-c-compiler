@@ -1,5 +1,6 @@
 /* In the slice (original work, Apache-2.0): a structure with a member of
-   type pointer to a variadic function, a function type outside the slice,
+   type pointer to a function type with a `long double` parameter (a
+   variadic one until fn-ptr F3d), a function type outside the slice,
    used whole and never through that member: its objects
    zero-initialised, assigned (`b = a`, `*pc = *pb`), passed by pointer,
    and its bytes copied by `__builtin_memcpy`, the member's null pointer
@@ -9,7 +10,7 @@
    outside the slice for every structure. As fn-ptr F3a admits such a
    structure (tests/intake/accept/fnptr-member-held.c), so does F3b-i
    (settled items 21 and 22). */
-typedef int (*V)(int, ...);
+typedef int (*V)(int, long double);
 struct S { long k; V v; int t; int u; };
 
 static void fill(struct S *s, long k) {
