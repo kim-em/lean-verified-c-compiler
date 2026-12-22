@@ -524,7 +524,8 @@ def vstoreRule (t : Sty) : FixedRule (.vstore t) where
     let (iv, o, k₂) := T t v k₁
     (ia ++ iv ++ [.vstore (Mx.width t) a o], k₂)
 
-/-- The refusal of milestone 9's dynamic forms (`FSig.dyn`): no code.
+/-- The refusal of milestone 9's dynamic forms, the atomic operations and
+the varargs builtins (`FSig.dyn`): no code.
 `ShapeExtra` refuses every unit with one (`Select.instExtra`), so no
 checked unit reaches it. -/
 def dynRule : FixedRule .dyn := { name := "dyn (refused)", lower := fun _ _ k => ([], k) }

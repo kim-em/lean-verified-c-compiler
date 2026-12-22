@@ -227,7 +227,7 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
       simp only [FAct.instr, ev p (fun u hu => by simp [instrUses, hu]), ev q (fun u hu => by simp [instrUses, hu]),
         ev st (fun u hu => by simp [instrUses, hu]), hv, hw, hz, Option.bind_eq_bind, Option.bind_some, h0,
         ↓reduceIte]; rfl
-  | call | vload | vstore | aload | astore | armw | afence => simp [FAct.instr] at h
+  | call | vload | vstore | aload | astore | armw | afence | vaStart | vaEnd => simp [FAct.instr] at h
   | farith x op p q =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h

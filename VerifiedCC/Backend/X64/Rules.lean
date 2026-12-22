@@ -572,7 +572,7 @@ def instrDst : IR.Instr → Option ATemp
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
   | .aload (t := t) x .. | .armw (t := t) _ x .. => some ⟨t, x⟩
-  | .store .. | .init .. | .copy .. | .exposeFrags .. | .call .. | .vstore .. | .astore .. | .afence _ => none
+  | .store .. | .init .. | .copy .. | .exposeFrags .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ => none
 
 /-- The destination the tiler gives an instruction's rule. -/
 def destOf (i : IR.Instr) : Dest :=
@@ -879,9 +879,11 @@ inductive FSig where
   | vstore (t : Sty)
   /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
   `Cfg.Inst.dynAlloc`, `alloca`) and atomic operations
-  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md): selection refuses them,
+  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md), and the varargs
+  builtins (`IR.Instr.vaStart`, `vaEnd`): selection refuses them,
   through `ShapeExtra` (`Select.instExtra`), until milestone 9's PR 5
-  (the dynamic forms) and PR A4 (the atomic operations); their fixed
+  (the dynamic forms), PR A4 (the atomic operations) and varargs-defs
+  PR 1b-ii (the varargs builtins); their fixed
   rule emits no code and is never reached from a checked unit. -/
   | dyn
   /-- The exposure of a stored structure result's pointer fragments
@@ -975,7 +977,7 @@ instance : HasSig IR.Instr where
     | .fconv (f := f) (f' := f') _ _ => .table (.fconv f f')
     | .vload (t := t) .. => .fixed (.vload t)
     | .vstore (t := t) .. => .fixed (.vstore t)
-    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => .fixed .dyn
+    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ | .vaStart _ | .vaEnd _ => .fixed .dyn
     | .exposeFrags .. => .fixed .expose
 
 instance : HasSig Cfg.Inst where

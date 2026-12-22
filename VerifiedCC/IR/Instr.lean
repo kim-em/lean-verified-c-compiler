@@ -19,7 +19,8 @@ Every case of each instruction maps to one rule of the C semantics
 access at its alignment), `ptrAdd` to `Mem.PtrAdd`, `ptrCmp` to
 `Mem.PtrEq`/`Mem.SameObj`, `ptrToInt` to `Mem.PtrToInt` (exposure),
 `intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrAddDyn` and `ptrDiffDyn`
-to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read at `aChunk`, C's chunk of the object), `ptrTruth` to `truth`, `copy` to
+to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `vaStart` and `vaEnd` to
+`Red.vaStart` and `Red.vaEnd`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read at `aChunk`, C's chunk of the object), `ptrTruth` to `truth`, `copy` to
 `Red.memcpy`, `call` to
 `CallStep` (internal or external, decided by the callee's block, as in
 the C semantics, so that linking makes calls internal without changing
@@ -158,6 +159,16 @@ inductive Instr where
       (order : LeanCFrontend.Ast.MemOrder) (fn : Bool)
   /-- `atomic_thread_fence(order)` (C17 7.17.4.1; `C.AtomicStep.fence`). -/
   | afence (order : LeanCFrontend.Ast.MemOrder)
+  -- Varargs-defs PR 1b: the `va_list` operations `va_start` and `va_end`.
+  /-- `va_start(ap, parmN)` (C17 7.16.1.4; `C.Red.vaStart`), with `p` the
+  pointer to the `va_list` structure that the operand `ap` elaborates to:
+  the structure set from the activation's variadic frame (only a variadic
+  activation has one). -/
+  | vaStart (p : Expr .ptr)
+  /-- `va_end(ap)` (C17 7.16.1.3; `C.Red.vaEnd`), with `p` as for
+  `vaStart`: the structure ended. It needs no variadic frame (a function
+  may end a list it initialised with `va_copy`, 7.16.1p1). -/
+  | vaEnd (p : Expr .ptr)
   deriving Repr
 
 /-- The instruction is an atomic operation, which selection refuses
@@ -165,6 +176,20 @@ until docs/design/ATOMICS.md's PR A4. -/
 def Instr.isAtomic : Instr → Bool
   | .aload .. | .astore .. | .armw .. | .afence _ => true
   | _ => false
+
+/-- The instruction is a varargs builtin (`vaStart`, `vaEnd`), which the
+flat semantics and selection refuse until varargs-defs PR 1b-ii. -/
+def Instr.isVa : Instr → Bool
+  | .vaStart _ | .vaEnd _ => true
+  | _ => false
+
+/-- The flat semantics does not run the instruction yet (`FAct.instr`
+gives it no action, so `FStep.instrWrong` steps it to `.wrong`), the
+bridge's premise excludes it (`Bridge.StaticInst`, `Bridge.OpsStatic`)
+and selection refuses it (`Select.scaleOkB`),
+interim: an atomic operation (until docs/design/ATOMICS.md's PRs A2
+and A4) or a varargs builtin (until varargs-defs PR 1b-ii). -/
+def Instr.flatRefused (i : Instr) : Bool := i.isAtomic || i.isVa
 
 /-- The instruction is one of milestone 9's dynamic forms (`ptrAddDyn`,
 `ptrDiffDyn`), which selection refuses until milestone 9's PR 5
