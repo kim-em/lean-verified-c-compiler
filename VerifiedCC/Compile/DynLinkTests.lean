@@ -25,8 +25,8 @@ Checked by evaluation (`run_tac`), as `LinkPipelineTests.id_unit_premises`
 does, since the kernel cannot evaluate the compiler:
 
 * **`Main.DynLinkedFrom`**, the premise itself: `dynLink` computes each of
-  its clauses on the statement's own expressions (`jointComps` is its
-  link expression, `jointComps_eq` ties the two by `Iff.rfl`), and
+  its clauses on the statement's own expressions (`jointComps` is the
+  statement's `Main.dynComps`), and
   `dynLink_sound` proves in the kernel that `dynLink … = some P` implies
   `DynLinkedFrom compileObj exe lib envRetL P`. The evaluation matches
   `some P` and keeps `P`; `dyn_premises` also checks each clause on its
@@ -34,7 +34,8 @@ does, since the kernel cannot evaluate the compiler:
 * `P.wfErrors = []` and `P.imageErrors = []`; `Open.objsFit` and
   `Open.declsFit` of `P` for `ifaceOf T (dynUnits exe lib)`.
 * The `(h)` premise on both halves, the statement's proposition decided
-  (`HPremise`, copied from `RefinesDynAt`), reading `Link.preHandoffData`.
+  (`HPremise`, the statement's `Main.PreHandoffFree`), reading
+  `Link.preHandoffData`.
 * `ImagesOK`, clause by clause (`imagesOKOn`), each clause's universal
   over names evaluated over the names the units declare or refer to and
   the foreign components define (a name outside them defines nothing and
@@ -81,25 +82,9 @@ def startC : Component where
 
 /-! ## The statement's expressions -/
 
-/-- **The joint link's components**, `Main.DynLinkedFrom`'s expression. -/
-def jointComps (exe lib : Main.DynImage) (objsE objsL : List Backend.X64.Object) : List Component :=
-  demoteLosers (Main.dynCompImage exe)
-    (inImage 0 (Main.placedComps objsE exe.bases ++ exe.foreign) ++
-      inImage 1 (Main.placedComps objsL lib.bases ++ lib.foreign))
-
-/-- `DynLinkedFrom` is written with `jointComps`'s expression. -/
-theorem jointComps_eq (compile : Main.Compiler) (exe lib : Main.DynImage) (envRet : Label) (P : Linked) :
-    Main.DynLinkedFrom compile exe lib envRet P ↔
-      ∃ objsE objsL, exe.units.mapM (fun u => compile u.1 u.2) = .ok objsE ∧
-        lib.units.mapM (fun u => compile u.1 u.2) = .ok objsL ∧
-        Main.BasesFit objsE exe.bases ∧ Main.BasesFit objsL lib.bases ∧
-        (∀ c ∈ exe.foreign ++ lib.foreign, c.foreign = true) ∧
-        imageOwnOK (Main.placedComps objsE exe.bases ++ exe.foreign) = true ∧
-        imageOwnOK (Main.placedComps objsL lib.bases ++ lib.foreign) = true ∧
-        noCommonAcross (Main.placedComps objsE exe.bases ++ exe.foreign)
-          (Main.placedComps objsL lib.bases ++ lib.foreign) = true ∧
-        link (jointComps exe lib objsE objsL) envRet .exe = .ok P :=
-  Iff.rfl
+/-- **The joint link's components**, the statement's (`Main.dynComps`). -/
+abbrev jointComps (exe lib : Main.DynImage) (objsE objsL : List Backend.X64.Object) : List Component :=
+  Main.dynComps exe lib objsE objsL
 
 /-- The same components with every piece left in object `0`: the global
 view, one loaded object. -/
@@ -161,14 +146,12 @@ theorem dynLink_sound {exe lib : Main.DynImage} {envRet : Label} {P : Linked}
     · cases h
   · cases h
 
-/-- **The `(h)` premise of `Main.RefinesDynAt`**, as the statement writes
-it: no name the loader reaches before the handoff is defined by the
-executable's units or its foreign components. -/
-def HPremise (exe : Main.DynImage) : Prop :=
-  ∀ s ∈ preHandoffData, (exe.units.any fun u => C.definesExt u.2 s) = false ∧
-    ∀ c ∈ exe.foreign, ∀ d ∈ c.defs, d.name ≠ s
+/-- **The `(h)` premise of `Main.RefinesDynAt`**, the statement's
+(`Main.PreHandoffFree`). -/
+abbrev HPremise (exe : Main.DynImage) : Prop := Main.PreHandoffFree exe
 
-instance (exe : Main.DynImage) : Decidable (HPremise exe) := by unfold HPremise; infer_instance
+instance (exe : Main.DynImage) : Decidable (HPremise exe) := by
+  unfold HPremise Main.PreHandoffFree; infer_instance
 
 /-! ## `ImagesOK`, clause by clause -/
 

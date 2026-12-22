@@ -901,16 +901,22 @@ def BasesFit (objs : List Backend.X64.Object) (bases : List (List Nat)) : Prop :
       ∀ (k : Nat) (s : Backend.X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base →
         base % s.align = 0
 
+/-- **The joint link's components**: the executable's objects and
+foreign components, then `libc.so`'s, each image's pieces marked as of
+its loaded object (`Link.inImage`: the executable `0`, `libc.so` `1`),
+with each losing definition demoted (`Link.demoteLosers`). -/
+def dynComps (exe lib : DynImage) (objsE objsL : List Backend.X64.Object) : List Link.Component :=
+  Link.demoteLosers (dynCompImage exe)
+    (Link.inImage 0 (placedComps objsE exe.bases ++ exe.foreign) ++
+      Link.inImage 1 (placedComps objsL lib.bases ++ lib.foreign))
+
 /-- **The joint link of compiled images.** Every unit of both images
 compiles by `compile`; the objects are placed at their images' bases;
 each image's own components bind each name once (`Link.imageOwnOK`) and
 no common request meets a definition in the other image
 (`Link.noCommonAcross`); and the executable's objects, its foreign components, `libc.so`'s
-objects and its foreign components, in that order, each image's pieces
-marked as of its loaded object (`Link.inImage`: the executable `0`,
-`libc.so` `1`), with each losing definition demoted
-(`Link.demoteLosers`), link as an executable (`Link.link`) into `P`, the
-process. -/
+objects and its foreign components (`dynComps`) link as an executable
+(`Link.link`) into `P`, the process. -/
 def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P : Link.Linked) : Prop :=
   ∃ objsE objsL, exe.units.mapM (fun u => compile u.1 u.2) = .ok objsE ∧
     lib.units.mapM (fun u => compile u.1 u.2) = .ok objsL ∧
@@ -920,9 +926,7 @@ def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P 
     Link.imageOwnOK (placedComps objsL lib.bases ++ lib.foreign) = true ∧
     Link.noCommonAcross (placedComps objsE exe.bases ++ exe.foreign)
       (placedComps objsL lib.bases ++ lib.foreign) = true ∧
-    Link.link (Link.demoteLosers (dynCompImage exe)
-      (Link.inImage 0 (placedComps objsE exe.bases ++ exe.foreign) ++
-        Link.inImage 1 (placedComps objsL lib.bases ++ lib.foreign))) envRet .exe = .ok P
+    Link.link (dynComps exe lib objsE objsL) envRet .exe = .ok P
 
 /-- **The joint source** of the resolved units `R`: their link, listing
 the loader's data objects (`Link.loaderDataObjs`), so that the
@@ -948,6 +952,22 @@ def DynImageStart (T : Target) (R : List (Opts × Ast.Program)) (P : Link.Linked
   (dynSrc T R).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (dynSrc T R) m ∧ ImageMem T R P s₀ m ∧
     ((C.StartupOK (dynSrc T R) (pin T R P m) ∧ c.1 = .wait [] (pin T R P m)) ∨
       (¬ C.StartupOK (dynSrc T R) (pin T R P m) ∧ c.1 = .wrong))
+
+/-- **No executable definition of a name the loader reaches before the
+handoff** (`Link.preHandoffData`): neither the executable's units nor
+its foreign components define one, so the loader's accesses before the
+handoff and the program's after it reach `libc.so`'s object. -/
+def PreHandoffFree (exe : DynImage) : Prop :=
+  ∀ s ∈ Link.preHandoffData, (exe.units.any fun u => C.definesExt u.2 s) = false ∧
+    ∀ c ∈ exe.foreign, ∀ d ∈ c.defs, d.name ≠ s
+
+/-- **Only the loader names the loader's data objects**: no foreign
+component of either image other than the loader's (`ldso`) names one
+(`Link.loaderDataObjs`), so that, before the handoff and after it, the
+loader is the only foreign code that can reach them. The inventory
+script checks it on the pinned build. -/
+def OnlyLoaderNames (exe lib : DynImage) (ldso : List Link.Component) : Prop :=
+  ∀ c ∈ exe.foreign ++ lib.foreign, c ∉ ldso → ∀ s ∈ Link.loaderDataObjs, s ∉ c.mentions
 
 /-- The resolved units `L'` with the options of `units`. -/
 def resUnits (units : List (Opts × Ast.Program)) (L' : C.Linked) : List (Opts × Ast.Program) :=
@@ -975,9 +995,7 @@ def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
     (∀ c ∈ ldso, c ∈ lib.foreign) →
     DynLinkedFrom compile exe lib envRet P →
     (srcOf T (dynUnits exe lib)).ImagesOK (dynImages exe lib) (dynEnv exe lib) →
-    (∀ s ∈ Link.preHandoffData, (exe.units.any fun u => C.definesExt u.2 s) = false ∧
-      ∀ c ∈ exe.foreign, ∀ d ∈ c.defs, d.name ≠ s) →
-    (∀ c ∈ exe.foreign ++ lib.foreign, c ∉ ldso → ∀ s ∈ Link.loaderDataObjs, s ∉ c.mentions) →
+    PreHandoffFree exe → OnlyLoaderNames exe lib ldso →
     (∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧ L'.WF) →
     ∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧ L'.WF ∧
       ∀ (E : C.EnvSpec) (st : Link.Linked.Stack) (s₀ : MachineState),

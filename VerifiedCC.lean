@@ -184,6 +184,7 @@ import VerifiedCC.Compile.LinesTests
 import VerifiedCC.Compile.CodeModelTests
 import VerifiedCC.Compile.OpenLoadedTests
 import VerifiedCC.Compile.DynLoadedTests
+import VerifiedCC.Compile.DynLinkTests
 import VerifiedCC.Backend.X64.Frame
 import VerifiedCC.Backend.X64.Seq
 import VerifiedCC.Proof.Emit.Tests
