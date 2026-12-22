@@ -221,14 +221,17 @@ example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
     TInvAt [volUnit] false true s' :=
   TInvAt.cstep volUnit_typed h hsi fun _ h => nomatch h
 
-/-- The initialisation context of a `volatile int` object (`Step.initVol`)
-is good (`GoodCAt`) at `vol := true`, and not at `vol := false`. -/
+/-- The initialisation context of a `volatile int` automatic object
+(`Step.initVol`) is good (`GoodCAt`) at `vol := true`, and not at
+`vol := false`. -/
 example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : C.Act} {B : List String}
-    {b : C.BlockId} {off : Nat} :
-    Progress.GoodCAt false true L P a B (.init b off volParam.var.type) ∧
-      ¬ Progress.GoodCAt false false L P a B (.init b off volParam.var.type) := by
-  refine ⟨⟨by rw [hT]; decide, fun _ h => by simp [volParam, C.IsCplx, QualType.ty] at h⟩, fun h => ?_⟩
-  have h2 : volParam.var.type.quals.volatile = false := h.2
+    {b : C.BlockId} {x : String} {lv : LocalVar} (hx : x ∈ B) (hb : a.locals x = some b)
+    (hlv : a.localVar x = some lv) (hty : lv.type = volParam.var.type) :
+    Progress.GoodCAt false true L P a B (.init b 0 volParam.var.type) ∧
+      ¬ Progress.GoodCAt false false L P a B (.init b 0 volParam.var.type) := by
+  refine ⟨⟨by rw [hT]; decide, fun _ h => by simp [volParam, C.IsCplx, QualType.ty] at h,
+    x, lv, [], hx, hb, hlv, by rw [hty]; rfl⟩, fun h => ?_⟩
+  have h2 : volParam.var.type.quals.volatile = false := h.2.1
   revert h2; decide
 
 /-- `volatile double _Complex`. -/
@@ -241,6 +244,6 @@ example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : 
     {b : C.BlockId} {off : Nat} :
     (C.accessOf L.target vcplxTy).isSome = true ∧ ¬ Progress.GoodCAt false true L P a B (.init b off vcplxTy) := by
   refine ⟨by rw [hT]; decide, fun h => ?_⟩
-  exact h.2 rfl (by rw [hT]; simp only [vcplxTy, QualType.ty, C.IsCplx]; decide)
+  exact h.2.1 rfl (by rw [hT]; simp only [vcplxTy, QualType.ty, C.IsCplx]; decide)
 
 end VerifiedCC.Proof.Lower.TInvTests

@@ -91,13 +91,21 @@ theorem aggOK_in {T : Target} {cs : Array Composite} {n : ExprNode} {ty : QualTy
 
 /-- A volatile access of a scalar: the lvalue conversion of a
 volatile-qualified lvalue, or a simple assignment to one, of the
-lvalue's type, at a type with an access (`accessOf`) that is not complex
-(`VolRedex`). -/
+lvalue's slice type, at a type with an access (`accessOf`) that is not
+complex (`VolRedex`). The node's type and the lvalue's have one slice
+type (`Slice.QualType.sliceV?`), and are not compared as `CType`s: at
+`vol := true`, `Typed.node'`'s `.conv .lvalue` and `.assign` arms ask
+the lvalue for a slice type (`isScalar`) and compare `sliceV? ty` with
+`tyOf e` (`tyOf l`), and a pointer's pointee may keep a typedef
+spelling in one and not the other. The rules read and write at the
+lvalue's type only (`VolStep`). -/
 def VolOK (T : Target) : ExprNode → QualType → Prop
   | .conv .lvalue e _ _ _, ty =>
-      e.ty.quals.volatile = true ∧ ty.ty = e.ty.ty ∧ (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
+      e.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? e.ty = some τ) ∧
+        (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
   | .assign l _, ty =>
-      l.ty.quals.volatile = true ∧ ty.ty = l.ty.ty ∧ (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
+      l.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? l.ty = some τ) ∧
+        (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
   | _, _ => False
 
 theorem volOK_cases {T : Target} {n : ExprNode} {ty : QualType} (h : VolOK T n ty) :
@@ -407,9 +415,14 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
   -- (VerifiedCCSpec/Frontend/Typed.lean:773) asks a slice type at the
   -- flag or a floating one, and `Slice.CType.sliceV?`
   -- (VerifiedCCSpec/Frontend/Slice.lean:573) has no complex type
-  -- (`sliceAtFlt_notCplx`).
-  | .init _ _ ty => (accessOf L.target ty).isSome ∧
-      (match vo with | false => ty.quals.volatile = false | true => ty.quals.volatile = true → ¬ IsCplx L.target ty.ty)
+  -- (`sliceAtFlt_notCplx`). At every flag, the initialised subobject is
+  -- one of an automatic object of the activation in scope (`x ∈ B`), at
+  -- a path (`subobject`) from its declared type: `UnitsAt.noVolObj`
+  -- then gives it no `volatile`, from the intake.
+  | .init b off ty => (accessOf L.target ty).isSome ∧
+      (match vo with | false => ty.quals.volatile = false | true => ty.quals.volatile = true → ¬ IsCplx L.target ty.ty) ∧
+      ∃ x lv path, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧
+        subobject L.target P.composites lv.type path = some (off, ty)
   | .doCond body c => GoodSAt fl vo P a B (.doWhile body c)
   | .forCond cond step body i | .forStep cond step body i => GoodSAt fl vo P a B (.for cond step body i)
   | .switchCond body => GoodSAt fl vo P a B body
@@ -541,11 +554,24 @@ def SInvAt (fl : Bool) (vo : Bool) (L : Linked) : State → Prop
 abbrev SInv := SInvAt false false
 
 /-- The received types of a unit's definitions' parameters slice as the
-declared ones, as floating types too (`Slice.checkFunction` at `true`). -/
+declared ones, as floating types too, and are the declared ones up to
+typedef names and qualifiers (`CType.erase`; `Slice.checkFunction` at
+`true`). -/
 def IncomingOK (P : Program) : Prop :=
   ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
     Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
-      Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type
+      Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type ∧
+      p.incoming.ty.erase = p.var.type.ty.erase
+
+/-- No subobject of a parameter or an automatic object of a unit's
+definitions is `volatile`, with the unit's table (`Slice.checkLocal`
+refuses a volatile part of their types: `checkObjTy`, of `sliceQuals`,
+and the members' `memberOk`). Block-scope statics are not here: the
+frontend lifts them to globals (`FunctionBody.locals` lists the
+automatic objects only). -/
+def AutoNoVol (T : Target) (P : Program) : Prop :=
+  ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList,
+    ∀ path off sty, subobject T P.composites v.type path = some (off, sty) → sty.quals.volatile = false
 
 /-- The result facts of a unit's definitions that return their result in
 memory (`C.retInMem`) at the target `t`: a result type laid out
@@ -560,11 +586,13 @@ def MemResOK (t : Target) (P : Program) : Prop :=
       ∀ q : QualType, q.ty = d.type.ret.ty → q.quals.volatile = false → ¬ VolIn P.composites q
 
 /-- The units: in the first slice, with the typing facts of `Typed` at
-the flag `fl` (`TypedAt`; the floats slice at `true`) and the scoping of
-`Scoped`, for the target of the slice. -/
-structure UnitsAt (fl : Bool) (L : Linked) : Prop where
+the flag `fl` (`TypedAt`; the floats slice at `true`) and at the flag
+`vo` of volatile lvalues (`Typed.checkAt fl P false vo`, which
+`Slice.QualType.sliceV?` types at `true`; volatile part (c), c-2a-iii),
+the scoping of `Scoped`, for the target of the slice. -/
+structure UnitsAt (fl : Bool) (vo : Bool) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
-  typed : ∀ P ∈ L.units, TypedAt fl P
+  typed : ∀ P ∈ L.units, Typed.checkAt fl P false vo = true
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
   declared ones (`Slice.checkFunction`; at `true`, as floating types
@@ -580,8 +608,24 @@ structure UnitsAt (fl : Bool) (L : Linked) : Prop where
   memory (`MemResOK`). From the intake (vacuously, `C.NoSret`, until
   Quake Q5 PR C1b-ii-b's fourth PR, whose admission checks them). -/
   memRes : ∀ P ∈ L.units, MemResOK L.target P
+  /-- The received type of a definition's parameter is its declared type
+  up to typedef names and qualifiers (`CType.erase`; `Slice.checkFunction`'s
+  passing check), so that at `vo := true`, where the declared type may be
+  a slice type only of `sliceV?` (a pointer to a volatile object), the
+  received one is of the same kind. -/
+  incomingTy : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
+    p.incoming.ty.erase = p.var.type.ty.erase
+  /-- No subobject of a parameter or an automatic object of a definition
+  is `volatile` (`AutoNoVol`): the intake refuses one at every flag `vo`,
+  so a volatile parameter's entry (`CallStep.internalVol`,
+  `CallStep.internalVa`'s `volEntry`, `Step.callInVol`) and a volatile
+  automatic object's initialisation (`Step.initVol`) do not occur, not
+  by the typing at `vol := false`. Automatic volatile objects and
+  volatile parameters stay refused through the first flip of `vol`
+  (c-2c PR 2, its ruling L2); c-2a-iii-2d lifts the refusal. -/
+  noVolObj : ∀ P ∈ L.units, AutoNoVol L.target P
 
-/-- `UnitsAt` without the floats slice. -/
-abbrev Units := UnitsAt false
+/-- `UnitsAt` without the floats slice, at `vol := false`. -/
+abbrev Units := UnitsAt false false
 
 end VerifiedCC.Proof.Progress

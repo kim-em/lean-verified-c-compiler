@@ -124,7 +124,7 @@ theorem strBlock_isSome {u : Nat} (hP : L.units[u]? = some P) {s : String}
   exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, List.mem_map.2 ⟨d, hd, rfl⟩⟩
 
 /-- The context of the expression induction, at a continuation. -/
-theorem sctx (hU : UnitsAt fl L) (hP : L.units[a.unit]? = some P) {k : Cont} (hk : GoodKAt fl vo P a B k) : SCtx L a P B :=
+theorem sctx (hU : UnitsAt fl vo L) (hP : L.units[a.unit]? = some P) {k : Cont} (hk : GoodKAt fl vo P a B k) : SCtx L a P B :=
   ⟨hU.target, fun x hx => by obtain ⟨b, -, he⟩ := hk.bound x hx; simp [he],
     fun _ hd hu => resolve_of_used hP hd hu, fun _ hs => strBlock_isSome hP hs, by simp [Linked.comps, hP]⟩
 
@@ -483,6 +483,9 @@ theorem GoodCAt.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'
     obtain ⟨h₁, h₂, x, lv, hx, hxb, hlv, hty⟩ := h
     exact ⟨fun sl hs => (h₁ sl hs).congr hb, h₂.congr hb, x, lv, hx, (hl x hx).trans hxb,
       by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩
+  | init =>
+    obtain ⟨h₁, h₂, x, lv, path, hx, hxb, hlv, hsub⟩ := h
+    exact ⟨h₁, h₂, x, lv, path, hx, (hl x hx).trans hxb, by unfold Act.localVar at *; rw [hb]; exact hlv, hsub⟩
   | _ => exact h
 
 /-! ### Variables of the activation -/

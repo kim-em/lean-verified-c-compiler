@@ -132,7 +132,7 @@ theorem unitV_not_memRes : ¬ MemResOK Target.x86_64_linux unitV := fun h =>
 /-- **A unit with a definition whose result is returned in memory and has
 a volatile member is not `UnitsAt`**, by `memRes`: the rest of
 `UnitsAt` is not used. -/
-theorem not_unitsAt_vol {fl : Bool} : ¬ UnitsAt fl (linkOf unitV) := fun hU =>
+theorem not_unitsAt_vol {fl vo : Bool} : ¬ UnitsAt fl vo (linkOf unitV) := fun hU =>
   unitV_not_memRes (hU.memRes unitV (List.mem_singleton_self _))
 
 /-! ### The forms of `return x;` -/

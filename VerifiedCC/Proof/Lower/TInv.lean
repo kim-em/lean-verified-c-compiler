@@ -329,7 +329,10 @@ theorem paramRead_typed {X : Typed.Ctx} {fl : Bool} {p : Param} {τ : Slice.Ty}
       Slice.QualType.flt? (C.paramRead p).ty = none := by
   obtain ⟨t, qs, w, hq, ht⟩ := sliceV_ty hs
   have hqs : Slice.sliceQualsAt true qs = true := by
-    have h' := hs; rw [hq] at h'; simp only [Slice.QualType.sliceV?] at h'; split at h' <;> simp_all
+    have h' := hs; rw [hq] at h'; simp only [Slice.QualType.sliceV?] at h'
+    split at h'
+    · exact sliceQualsAt_true_of ‹_›
+    · cases h'
   obtain ⟨⟨x, src, ty, rest⟩, inc⟩ := p
   simp only at hq hx; subst hq
   simp only [Slice.sliceQualsAt, Bool.true_or, Bool.true_and, Bool.and_eq_true] at hqs
