@@ -340,7 +340,7 @@ def roObjErrsL (L : Linked) (cs : List Component) : List LinkError :=
     ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       match L.addr l with
       | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
+        if a.toBitVec.toNat + L.writableSize l n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
         else some (LinkError.readOnlyObject l)
       | none => none
 
@@ -671,9 +671,15 @@ theorem exe_congr {L L' : Linked} (hp : L.pieces = L'.pieces) : L.exe = L'.exe :
 theorem addr_congr {L L' : Linked} (hp : L.pieces = L'.pieces) : L.addr = L'.addr := by
   funext l; unfold Linked.addr; rw [exe_congr hp]
 
-theorem roObjErrsL_congr {L L' : Linked} (hp : L.pieces = L'.pieces) (cs : List Component) :
-    roObjErrsL L cs = roObjErrsL L' cs := by
-  cases L; cases L'; cases hp; rfl
+theorem writableSize_congr {L L' : Linked} (hs : L.symbols = L'.symbols) : L.writableSize = L'.writableSize := by
+  funext l n; unfold Linked.writableSize Linked.objSymSize; rw [hs]
+
+theorem roObjErrsL_congr {L L' : Linked} (hp : L.pieces = L'.pieces) (hs : L.symbols = L'.symbols)
+    (cs : List Component) : roObjErrsL L cs = roObjErrsL L' cs := by
+  unfold roObjErrsL
+  have hk : L.ofKind = L'.ofKind := by funext k; unfold Linked.ofKind; rw [hp]
+  have hh : L.hull = L'.hull := by funext k; unfold Linked.hull; rw [hk]
+  rw [writableSize_congr hs, hk, hh, addr_congr hp]
 
 theorem envErrsL_congr {L L' : Linked} (hp : L.pieces = L'.pieces) (prof : Profile) (envRet : Label) :
     envErrsL L prof envRet = envErrsL L' prof envRet := by
@@ -780,10 +786,10 @@ theorem relroApart_of_one_foreign (hro : ∀ c ∈ cs, c.foreign = false → c.r
     · rfl
   exact absurd (index_eq_of_filter_length hone hci hcj hf hf') hij
 
-theorem relroKept_congr {L L' : Linked} (hp : L.pieces = L'.pieces) (rs : List (Nat × Nat))
-    (cs : List Component) : Linked.relroKept rs cs L = Linked.relroKept rs cs L' := by
+theorem relroKept_congr {L L' : Linked} (hp : L.pieces = L'.pieces) (hs : L.symbols = L'.symbols)
+    (rs : List (Nat × Nat)) (cs : List Component) : Linked.relroKept rs cs L = Linked.relroKept rs cs L' := by
   rw [Linked.relroKept_eq, Linked.relroKept_eq, Linked.writableExtents_eq, Linked.writableExtents_eq,
-    addr_congr hp]
+    addr_congr hp, writableSize_congr hs]
 
 /-- **The `linkWith []` transfer** (docs/design/COMMONS.md, section 4,
 *Compatibility*). From a successful `link`, on inputs with no
@@ -970,7 +976,7 @@ theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
     refine ⟨⟨⟨⟨⟨⟨⟨⟨hmultiW, hundefW⟩, hnotW⟩, htwo⟩, hbase⟩, hnoArityW⟩, ?_⟩, ?_⟩, ?_⟩
     · rw [wfErrors_congr hpieces hext]; exact hwf
     · rw [envErrsL_congr hpieces]; exact henv
-    · rw [roObjErrsL_congr hpieces]; exact hroE
+    · rw [roObjErrsL_congr hpieces hsym]; exact hroE
   have hok : linkWith [] cs envRet prof = .ok (linkWithL [] cs envRet prof) := by
     rw [linkWith_eq, badCommons_nil hreg, hErrs]; rfl
   refine ⟨_, hok, hpieces, hext, hexp, hsym, rfl, rfl, ?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩
@@ -1011,7 +1017,7 @@ theorem linkWith_nil_of_link_relro {envRet : Label} {prof : Profile} {L : Linked
     (h : link cs envRet prof = .ok L) (hreg : AllRegular cs) (hlab : DupLabelsKept cs)
     (hdis : RelroApartFromForeign cs) :
     ∃ L', linkWith [] cs envRet prof = .ok L' ∧ L'.relro = L.relro := by
-  obtain ⟨L', hok, hp, -, -, -, -, -, -, -, -, hcp, -⟩ := linkWith_nil_of_link h hreg hlab
+  obtain ⟨L', hok, hp, -, -, hsy, -, -, -, -, -, hcp, -⟩ := linkWith_nil_of_link h hreg hlab
   refine ⟨L', hok, ?_⟩
   have hL' := (linkWith_ok hok).2.2
   subst hL'
@@ -1024,7 +1030,7 @@ theorem linkWith_nil_of_link_relro {envRet : Label} {prof : Profile} {L : Linked
   show Linked.relroKept (Linked.relroCandidatesWith cs (cpsW [] cs)) cs (linkWithL0 [] cs envRet prof) =
     Linked.relroKept (Linked.relroCandidates cs) cs (linkL0P cs envRet prof)
   rw [hcps, relroCandidatesWith_nil hdis]
-  exact relroKept_congr hp _ _
+  exact relroKept_congr hp hsy _ _
 
 /-- `linkWith_nil_of_link_relro` when no nonforeign component has a RELRO
 range and at most one component is foreign (`relroApart_of_one_foreign`),

@@ -1025,6 +1025,14 @@ theorem writable_foreign_rodata_relro_rejected :
     errors (link [unitW [("table", 4)], { libcRO with relro := [(0x402100, 0x402104)] }] envRetL) = [.readOnlyObject "table"] := by
   decide +kernel
 
+/-- **An `extern int table[];` of ours (size 0) is checked by its
+definition's extent** (`Linked.writableSize`, issue #1207): a foreign
+`.rodata` definition of it does not link (a foreign `.data` one does,
+`relro_over_inc_writable_dropped`). -/
+theorem writable_inc_foreign_rodata_rejected :
+    errors (link [unitW [("table", 0)], libcRO] envRetL) = [.readOnlyObject "table"] := by
+  decide +kernel
+
 /-- A foreign component's entries are not checked (they are no units of
 ours). -/
 theorem writable_foreign_unchecked : errors (link [unitA, { libcRO with writable := [("table", 4)] }] envRetL) = [] := by
@@ -1111,12 +1119,23 @@ theorem relro_reversed_dropped :
     relroOf (link [unitA, { libcD with relro := [(0x403c00, 0x403800)] }] envRetL) = [] := by
   decide +kernel
 
-/-- An object our unit may modify of size 0 inside the range (no byte of
-it there) does not drop it. -/
+/-- An object our unit may modify of size 0 whose symbol has size 0
+inside the range (no byte of it there) does not drop it. -/
 theorem relro_empty_writable_kept :
-    relroOf (link [unitW [("table", 0)], { libcD with relro := [(0x4037ff, 0x403c00)] }] envRetL) =
+    relroOf (link [unitW [("table", 0)], { libcD with
+      defs := libc.defs ++ [{ name := "table", func := false, size := 0 }], relro := [(0x4037ff, 0x403c00)] }] envRetL) =
       [(0x4037ff, 0x403c00)] := by
   decide +kernel
+
+/-- **A range over the definition of an `extern int table[];` of ours
+(size 0) is dropped** (`Linked.writableSize`, issue #1207): its extent
+is its symbol's, 4 bytes, and the link still succeeds. With no RELRO
+range, its foreign `.data` definition links. -/
+theorem relro_over_inc_writable_dropped :
+    errors (link [unitW [("table", 0)], libcD] envRetL) = [] ∧
+      relroOf (link [unitW [("table", 0)], libcD] envRetL) = [] ∧
+      errors (link [unitW [("table", 0)], { libcD with relro := [] }] envRetL) = [] := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
 
 /-- Every range that qualifies is kept, in component order: two of one
 component around one it drops (over our `.data`), and one of another
@@ -1652,8 +1671,9 @@ def relroKeptOld (cs : List Component) (L : Linked) : List (Nat × Nat) :=
     let ws := L.writableExtents cs
     rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a
 
-/-- `Link.link` as it was before this PR, verbatim but for the name and
-`relroKeptOld` (origin/main at 29b9253fb). The `Linked` it builds takes
+/-- `Link.link` as it was before this PR, verbatim but for the name,
+`relroKeptOld` (origin/main at 29b9253fb) and the later extent of
+`roObj` (`Linked.writableSize`, issue #1207). The `Linked` it builds takes
 the new fields' defaults (`inputs`, `owners`, `commonPieces`,
 `commonTails`, all empty), as before this PR's fields existed. -/
 def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Except (List LinkError) Linked :=
@@ -1686,7 +1706,7 @@ def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Ex
     ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       match L.addr l with
       | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
+        if a.toBitVec.toNat + L.writableSize l n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
         else some (LinkError.readOnlyObject l)
       | none => none
   let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj

@@ -19,6 +19,11 @@ namespace VerifiedCC.Backend.X64
 
 open VerifiedCC.Target
 
+/-- The open process's selected object symbol size (`Target.Open.symSize`)
+is the link model's (`Link.Linked.objSymSize`, which sizes the extents
+`Link.link`'s read-only checks take, `Link.Linked.writableSize`). -/
+theorem Emit.symSize_eq_objSymSize (L : Link.Linked) : Target.Open.symSize L = L.objSymSize := rfl
+
 /-- The layout's extents of the objects every unit declares as arrays of
 unknown length (`Bridge.FlatLayout.ext`): each such object of `F.incs`
 with no entry in `F.objs`, by its symbol of external linkage, with the

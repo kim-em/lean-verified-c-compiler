@@ -96,6 +96,11 @@ theorem ourMentions_rebase (L : Linked) (β : Nat) : Open.ourMentionsOf (L.rebas
   simp only [Open.ourMentionsOf, linked_pieces, List.filter_map, List.flatMap_map, Function.comp_def,
     piece_foreign, piece_mentions]
 
+@[simp] theorem symSize_rebase (L : Linked) (β : Nat) : Open.symSize (L.rebase β) = Open.symSize L := rfl
+
+@[simp] theorem effObjs_rebase (L : Linked) (β : Nat) (F : Open.Iface) :
+    Open.effObjs (L.rebase β) F = Open.effObjs L F := rfl
+
 theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L)
     (hal : ∀ x ∈ F.objs, x.2.2 ∣ β) (hal' : ∀ x ∈ F.objAligns, x.2 ∣ β) (h : Open.declsFit L F = true) :
     Open.declsFit (L.rebase β) F = true := by
@@ -103,9 +108,9 @@ theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErro
   unfold Open.declsFit at h ⊢
   rw [ourMentions_rebase]
   simp only [hA, Bool.and_eq_true, List.all_eq_true, linked_symbols, linked_externs, linked_pieces,
-    List.any_map] at h ⊢
-  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
-  refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, fun l hl => by simpa using h5 l hl⟩
+    List.any_map, symSize_rebase, effObjs_rebase] at h ⊢
+  obtain ⟨⟨⟨⟨⟨h1, hf⟩, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, fun l hl => by simpa using h5 l hl⟩
   · intro x hx
     have h1x := h1 x hx
     have hd := hal x hx
@@ -118,10 +123,27 @@ theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErro
         Function.comp_def, piece_foreign, piece_kind, piece_base, piece_hi] at h1x ⊢
       obtain ⟨h0, ⟨ha, p, hp, ⟨hf, hb⟩, hh⟩, hs⟩ := h1x
       refine ⟨h0, ⟨by rw [Nat.add_mod, ha, Nat.mod_eq_zero_of_dvd hd]; simp, p, hp, ⟨hf, by simp; omega⟩, by omega⟩, hs⟩
+  · intro x hx
+    have hfx := hf x hx
+    obtain ⟨l, e⟩ := x
+    simp only [Bool.or_eq_true] at hfx ⊢
+    rcases hfx with h0 | hfx
+    · exact .inl h0
+    · right
+      cases es : Open.symSize L l with
+      | none => simp [es] at hfx
+      | some n =>
+      cases ea : Open.addrNat L l with
+      | none => simp [es, ea] at hfx
+      | some a =>
+      simp only [es, ea, Option.map_some, Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true,
+        Function.comp_def, piece_foreign, piece_kind, piece_base, piece_hi] at hfx ⊢
+      obtain ⟨⟨h0, hd⟩, p, hp, ⟨hpf, hb⟩, hh⟩ := hfx
+      exact ⟨⟨h0, hd⟩, p, hp, ⟨hpf, by simp; omega⟩, by omega⟩
   · intro x hx y hy
     have := h2 x hx y hy
-    obtain ⟨l, n, _⟩ := x
-    obtain ⟨l', n', _⟩ := y
+    obtain ⟨l, n⟩ := x
+    obtain ⟨l', n'⟩ := y
     cases e : Open.addrNat L l <;> cases e' : Open.addrNat L l' <;> simp only [e, e', Option.map_some, Option.map_none] at this ⊢
     · trivial
     · trivial
@@ -246,7 +268,7 @@ def roObjErrs (cs : List Component) (envRet : Label) : List LinkError :=
     ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       match L.addr l with
       | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
+        if a.toBitVec.toNat + L.writableSize l n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
         else some (LinkError.readOnlyObject l)
       | none => none
 
@@ -317,7 +339,8 @@ theorem roObjErrs_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 c
     | some a =>
       rw [ha] at hx'
       dsimp only at hx'
-      simp only [Option.map_some, (addr_nat hwf hβ ha).2.1]
+      simp only [Option.map_some, (addr_nat hwf hβ ha).2.1, linked_writableSize]
+      generalize (linkL0 cs envRet).writableSize l n = n at hx' ⊢
       have hC : a.toBitVec.toNat + n ≤ ((linkL0 cs envRet).hull SecKind.rodata).fst ∨
           ((linkL0 cs envRet).hull SecKind.rodata).snd ≤ a.toBitVec.toNat := by
         apply Classical.byContradiction; intro hc; simp only [hc, ↓reduceIte] at hx'; cases hx'
@@ -338,7 +361,7 @@ theorem writableExtents_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebas
   cases ha : L.addr l with
   | none => rfl
   | some a =>
-    simp only [Option.map_some, (addr_nat hwf hβ ha).2.1, Nat.add_right_comm]
+    simp only [Option.map_some, (addr_nat hwf hβ ha).2.1, linked_writableSize, Nat.add_right_comm]
 
 /-- `relroKept`'s writable-extent filter, of candidates moved by `β`. -/
 theorem relroKept_rebase_of {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) (cs : List Component)
