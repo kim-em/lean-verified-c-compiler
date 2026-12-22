@@ -1806,7 +1806,9 @@ direct call of such a definition, the function's type (merged over its
 declarations) having no prototype (`Slice.checkFunction`,
 `Slice.unprotoCallOk`, `slice.call`), or a call with no argument
 through a declaration `T f();` of a function the unit does not define
-(below). A call of a definition in the caller's unit must pass as many
+(below), or, since fn-ptr F3e, a call through a pointer to a type
+without a prototype with pointer arguments (above). A direct call of a
+definition in the caller's unit must pass as many
 arguments as the definition has parameters, each of a type (after the
 default argument promotions, which the frontend applies) compatible with
 its parameter's declared type (`C.funCompat` of the call's type,
@@ -1867,13 +1869,14 @@ lowered at `T (void)`, the signature of its call type, and the
 declaration as a variadic one with no fixed parameter
 (`Lower.declVariadic`), which fixes only the result, so another unit's
 prototype `T (void)` and the image check's contract (`ImageCheck.protosOf`,
-arity 0) agree with it. Since fn-ptr F3e (#1356) the function's
-address, a pointer to its type without a prototype, is a slice type: it
-may be kept, converted to a compatible type (decayed or through unary
-`&`) and called through, as for any `T (*)()` (the driver still refuses
-the address in a non-PIE compile, `driver.fn-addr-nopie`; tests/run.sh
-runs `fa-unproto.c` against gcc, linked -fPIE -no-pie with a lean-cc
-unit defining `void ping(void)` and `void ping()`). A program in which one unit
+arity 0) agree with it. The function's address, taken anywhere but as
+a direct callee (decayed, through unary `&`, in a static initialiser),
+is refused (`Slice.unprotoDeclAddr`, `slice.function`, `unproto-addr.c`
+and `unproto-addr-amp.c`): since fn-ptr F3e (#1356) a pointer to a type
+without a prototype is a slice type, and a call through it may pass
+arguments, of which the declaration and the arity-0 contract say
+nothing (with only `void ping();`, `void (*gp)() = ping; gp(&x)` is
+defined for a foreign `void ping(int *)`). A program in which one unit
 calls an external `f` through `int f();` and another through `int
 f(int)`, the environment defining `f` as `int f(int x)`, gets two
 contracts and the image check refuses it, a completeness limit: C17

@@ -3810,12 +3810,11 @@ the call's; C checks both (`C.CallStep.internal`'s `C.ArgsOK` and
 `Linked.CompatTy`, `C.ExtTypeOK`). No exception of 6.5.2.2p6 applies to
 a call with no argument. The result names no structure or union, so no
 call reads one through another unit's tables (docs/C-SEMANTICS.md, *The
-home of an external definition is a unit of the program*). Since fn-ptr
-F3e a pointer to its type without a prototype is a slice type, so the
-function's address may be kept and converted to a compatible type, and
-a call through `T (*)()` is checked as any call through such a pointer
-(`unprotoIndirectOk`); the driver refuses the address in a non-PIE
-compile (`driver.fn-addr-nopie`). -/
+home of an external definition is a unit of the program*). Its address,
+taken anywhere but as a direct callee, is refused (`unprotoDeclAddr`,
+`slice.function`, tests/intake/reject/unproto-addr.c): a pointer to its
+type without a prototype is a slice type since fn-ptr F3e, but the
+declaration gives no parameter information for a call through it. -/
 def unprotoDeclOk (t : FunType) : Bool :=
   t.params.isEmpty && !t.variadic &&
     match t.ret.ty with
@@ -4446,6 +4445,30 @@ source of equal alignment. Through `void *` (unchecked, `fromVoidPtr`)
 a member access checks only the member's alignment (`c17-4`), so that
 spelling is more defined. -/
 
+/-- **The address of a function the unit only declares without a
+prototype** (`T f();`, `unprotoDeclOk`, #1349), taken anywhere but as
+the callee of a direct call (`compNode`): refused. Its type gives no
+parameter information (C17 6.7.6.3p14), and a call through the address
+may pass arguments (fn-ptr F3e admits `T (*)()`), which the image
+check's contract for the declaration (`ImageCheck.protosOf`, arity 0)
+and the binding of the environment's definition at a first call
+(`C.ExtDefAgrees`) do not follow: with only `void ping();` declared,
+`void (*gp)() = ping; gp(&x)` is defined for a foreign `void ping(int *)`.
+A completeness limit; declare a prototype to take the address. -/
+def unprotoDeclAddr (fs : Array FunctionDecl) (loc : SrcPos) (f : String) : Result :=
+  match fs.toList.find? (·.symbol == f) with
+  | some d =>
+    if !d.type.prototyped && d.body.isNone then
+      reject "slice.function" loc
+        s!"the address of '{d.name}', a function the unit declares without a prototype and does not define, is outside the slice: such a declaration is in the slice only for direct calls with no arguments; declare a prototype to take its address"
+    else ok
+  | none => ok
+
+/-- The function a decay or `&` names, as `unprotoDeclAddr` checks it. -/
+def fnAddrName? : Expr → Option String
+  | .mk (.var (.global f none)) _ _ _ => some f
+  | _ => none
+
 mutual
 /-- The composite-layout checks of an expression: its member accesses
 (`checkMember`) and its pointer arithmetic on structures and unions
@@ -4459,7 +4482,11 @@ def compNode (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) : E
   | .member e c i => checkMember cs loc c i ++ compExpr cs fs e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. => ok
-  | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .bitField e _ _
+  -- The address of a function declared without a prototype and not
+  -- defined (`unprotoDeclAddr`), by decay or `&`, outside a direct call.
+  | .conv .functionDecay e _ _ _ | .addrOf e =>
+      (match fnAddrName? e with | some f => unprotoDeclAddr fs loc f | none => ok) ++ compExpr cs fs e
+  | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .bitField e _ _
   | .incDec _ _ e _ _ _ | .vaArg e => compExpr cs fs e
   | .ptrIncDec _ _ e _ => checkPtrComp cs loc e ++ compExpr cs fs e
   | .ptrAdd a b _ _ | .ptrDiff a b _ | .ptrCompoundAssign a b _ _ =>
@@ -4469,7 +4496,10 @@ def compNode (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) : E
       compExpr cs fs a ++ compExpr cs fs b
   | .assign a b => checkAggAssign cs loc a ++ compExpr cs fs a ++ compExpr cs fs b
   | .cond c a b => compExpr cs fs c ++ compExpr cs fs a ++ compExpr cs fs b
-  | .call fn args fty _ => checkUnprotoCall fs loc fn fty args ++ compExpr cs fs fn ++ compArgs cs fs args
+  -- A direct call's callee is a decay of the named function, not its
+  -- address taken (`unprotoDeclAddr`).
+  | .call fn args fty _ => checkUnprotoCall fs loc fn fty args ++
+      (if calleeDirect fn then ok else compExpr cs fs fn) ++ compArgs cs fs args
   | .builtin _ args _ _ => compArgs cs fs args
   -- The VLA nodes (refused by `checkExpr`, `slice.vla`): their operands,
   -- a bound, a canonical size, a stride, which only they may reach.

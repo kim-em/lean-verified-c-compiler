@@ -4272,8 +4272,9 @@ private def unprotoDecl (r : QualType) : FunctionDecl :=
 
 /-- **A function without a prototype passes `Slice.checkFunction` as a
 definition of the unit**, of any linkage, **or as a declaration with an
-integer, real floating or `void` result** (`Slice.unprotoDeclOk`; its
-calls must pass no argument, `unprotoCallOk`): a static and an external
+integer, real floating or `void` result** (`Slice.unprotoDeclOk`; a
+direct call of it must pass no argument, `unprotoCallOk`, and its address
+is refused, `unprotoDeclAddr`): a static and an external
 K&R definition pass, and so do a static and an external `int g();` (a
 unit that calls the static one without defining it still gets
 `slice.static`, C17 6.9p3); a K&R definition with a prototype does not.
@@ -4364,18 +4365,37 @@ theorem fnptr_twin_unproto_call :
     (true, false) := by
   decide +kernel
 
+/-- **The address of a function the unit only declares without a
+prototype is refused** (`Slice.unprotoDeclAddr`, `slice.function`):
+`int g();` declared, not defined; not a K&R definition's, nor a
+declaration's whose merged type has a prototype, nor an unknown name's. -/
+theorem unproto_decl_addr_checked :
+    (idsOf (unprotoDeclAddr #[{ knrFn [] with body := none, definition := .none }] (at_ "t.c") "g").rejections,
+      idsOf (unprotoDeclAddr #[knrFn []] (at_ "t.c") "g").rejections,
+      idsOf (unprotoDeclAddr #[{ knrFn [] with body := none, definition := .none, type := .mk intQ [] false true }]
+        (at_ "t.c") "g").rejections,
+      idsOf (unprotoDeclAddr #[] (at_ "t.c") "g").rejections) =
+    (["slice.function"], [], [], []) := by
+  decide +kernel
+
 -- The address of a function the unit only declares without a prototype
--- (`void ping();`, `Slice.unprotoDeclOk`, #1349): since fn-ptr F3e a
--- pointer to `void ()` is a slice type, and its conversion to the
--- compatible `void (*)(void)` is in the slice, decayed or through unary
--- `&`; so is a call through `void (*)()` with a pointer argument. The
--- driver still refuses the address in a non-PIE compile
--- (`driver.fn-addr-nopie`); tests/run.sh runs these against gcc, linked
--- -fPIE -no-pie with a lean-cc unit defining `void ping(void)` or
--- `void ping()` (the `shared` area, fa-unproto.c).
-#guard ids? "void ping(); void (*fp)(void); int main(void) { fp = (void (*)(void))ping; return 0; }" == some []
-#guard ids? "void ping(); void (*fp)(void); int main(void) { fp = (void (*)(void))&ping; return 0; }" == some []
-#guard ids? "void ping(); int main(void) { void (*gp)() = ping; int x = 5; gp(&x); return 0; }" == some []
+-- (`void ping();`, `Slice.unprotoDeclOk`, #1349) is refused wherever it
+-- is not a direct callee (`Slice.unprotoDeclAddr`, `slice.function`):
+-- decayed, through unary `&`, kept in `void (*)()` and called with an
+-- argument, and in a static initialiser. Controls: the direct
+-- zero-argument call; the address of a K&R definition of the unit; and
+-- of a declaration whose merged type has a prototype.
+#guard ids? "void ping(); void (*fp)(void); int main(void) { fp = (void (*)(void))ping; return 0; }" == some ["slice.function"]
+#guard ids? "void ping(); void (*fp)(void); int main(void) { fp = (void (*)(void))&ping; return 0; }" == some ["slice.function"]
+#guard ids? "void ping(); int main(void) { void (*gp)() = ping; int x = 5; gp(&x); return 0; }" == some ["slice.function"]
+#guard ids? "void ping(); static void (*gp)() = ping; int main(void) { return gp != 0; }" == some ["slice.function"]
+-- Through an `__asm__` label: a reference is by symbol (`VarRef.global`'s
+-- first field, lean-c-frontend Ast/Expr.lean), as `unprotoDeclAddr` and
+-- `unprotoCallOk` look it up, so the label does not hide the declaration.
+#guard ids? "void ping() __asm__(\"pong\"); void (*fp)(void); int main(void) { fp = (void (*)(void))ping; return 0; }" == some ["slice.function"]
+#guard ids? "void ping(); int main(void) { ping(); return 0; }" == some []
+#guard ids? "void ping() { } int main(void) { void (*gp)() = ping; gp(); return 0; }" == some []
+#guard ids? "void ping(); void ping(void); int main(void) { void (*gp)() = ping; gp(); return 0; }" == some []
 
 -- Refused only for its number of arguments: the call-argument bound,
 -- not fn-ptr F3e's restriction on their types (`unprotoIndirectCountMsg`).

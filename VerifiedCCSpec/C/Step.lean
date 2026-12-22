@@ -890,9 +890,10 @@ recorded cannot leave a later call without one, defined for an actual
 old-style definition, without a witness (more defined than C17 when the
 actual definition has a prototype; docs/C-SEMANTICS.md c17-46). This
 covers the flag only: the type the first call fixes can still defeat a
-later call that C17 defines, when the actual definition's parameters
-hold function types without a prototype (docs/C-SEMANTICS.md
-c17-1356-1, #1404). -/
+later call that C17 defines, when the declarations leave part of the
+actual definition's type open, a nested function type without a
+prototype or an array of unknown size (docs/C-SEMANTICS.md c17-1356-1,
+#1404). -/
 def ExtCallOK (L : Linked) (E : EnvSpec) (m : Mem) (u : Nat) (sym : String) (fty : FunType) (argTys : List CType)
     (vs : List Val) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
   ExtDefOK L E sym h t knr ∧ ExtDefAgrees m sym h t knr ∧

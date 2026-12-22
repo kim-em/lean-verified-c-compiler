@@ -1479,27 +1479,28 @@ if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-n
   pass "shared: a non-PIE build takes the address of a function a unit of the link defines, checked"
 else fail "shared: non-PIE fa-init.c or fa-cross.o with fa-def.c: $(head -3 "$shd/err")"; fi
 # The address of a function the unit only declares without a prototype
-# (`void ping();`, #1349's declaration), in the slice since fn-ptr F3e
-# merged with it: converted to `void (*)(void)`, decayed and through
-# unary `&`, and called through `void (*)()`. Linked -fPIE -no-pie with a
-# lean-cc unit that defines it as `void ping(void)` and as `void ping()`,
-# each runs as gcc's program; a -fno-pie build still refuses the address.
-printf 'int putchar(int);\nvoid ping();\nvoid (*fp)(void);\nvoid (*gp)();\nint main(void) { fp = (void (*)(void))ping; fp(); fp = (void (*)(void))&ping; fp(); gp = ping; gp(); return putchar(10) != 10; }\n' > "$shd/fa-unproto.c"
+# (`void ping();`, #1349's declaration) is refused at the intake
+# (Slice.unprotoDeclAddr, slice.function), even linked -fPIE -no-pie with
+# a lean-cc unit that defines it; the direct zero-argument call of the
+# same declaration, linked so with `void ping(void)` and with `void
+# ping()`, runs as gcc's program.
+printf 'int putchar(int);\nvoid ping();\nvoid (*fp)(void);\nint main(void) { fp = (void (*)(void))ping; fp(); return putchar(10) != 10; }\n' > "$shd/fa-unproto.c"
+printf 'int putchar(int);\nvoid ping();\nint main(void) { ping(); ping(); return putchar(10) != 10; }\n' > "$shd/fa-unproto-call.c"
 printf 'int putchar(int);\nvoid ping(void) { putchar(112); }\n' > "$shd/fa-unproto-def.c"
 printf 'int putchar(int);\nvoid ping() { putchar(113); }\n' > "$shd/fa-unproto-knr.c"
+rm -f "$shd/fa-up"
+if rej1 scc -fPIE -no-pie "$shd/fa-unproto.c" "$shd/fa-unproto-def.c" -o "$shd/fa-up" 2>"$shd/err" && [ ! -e "$shd/fa-up" ] \
+   && has -F -- "$shd/fa-unproto.c:4:" < "$shd/err" && has -F -- "[slice.function]" < "$shd/err"; then
+  pass "shared: the address of a function declared without a prototype is refused at the intake (slice.function), -fPIE -no-pie"
+else fail "shared: -fPIE -no-pie fa-unproto.c: $(head -3 "$shd/err")"; fi
 for d in def knr; do
   rm -f "$shd/fa-up-gcc" "$shd/fa-up"
-  if gcc -w "$shd/fa-unproto.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up-gcc" && "$shd/fa-up-gcc" > "$shd/fa-up-gcc.out" \
-     && scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-unproto.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up" 2>"$shd/err" \
+  if gcc -w "$shd/fa-unproto-call.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up-gcc" && "$shd/fa-up-gcc" > "$shd/fa-up-gcc.out" \
+     && scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-unproto-call.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up" 2>"$shd/err" \
      && "$shd/fa-up" > "$shd/fa-up.out" && cmp -s "$shd/fa-up-gcc.out" "$shd/fa-up.out"; then
-    pass "shared: the address of a function declared without a prototype, defined by fa-unproto-$d.c, -fPIE -no-pie, runs as gcc's"
-  else fail "shared: fa-unproto.c with fa-unproto-$d.c: $(head -3 "$shd/err")"; fi
+    pass "shared: the direct zero-argument call of a function declared without a prototype, defined by fa-unproto-$d.c, runs as gcc's"
+  else fail "shared: fa-unproto-call.c with fa-unproto-$d.c: $(head -3 "$shd/err")"; fi
 done
-rm -f "$shd/fa-up"
-if rej1 scc -fno-pie -no-pie "$shd/fa-unproto.c" "$shd/fa-unproto-def.c" -o "$shd/fa-up" 2>"$shd/err" && [ ! -e "$shd/fa-up" ] \
-   && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
-  pass "shared: a -fno-pie build refuses the address of a function declared without a prototype"
-else fail "shared: -fno-pie fa-unproto.c: $(head -3 "$shd/err")"; fi
 # The non-PIE compile refusal at its two other entry points (CUnit.compileC
 # and CUnit.compileCSrc): --emit-c-unit -fno-pie of fa-cross.c, and the
 # reconstruction of --check-image --c-unit -fno-pie, of a PIE image the

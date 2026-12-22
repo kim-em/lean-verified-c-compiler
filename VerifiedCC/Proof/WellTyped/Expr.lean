@@ -361,7 +361,8 @@ theorem res_addrOf (hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat}
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
   simp only [checkNode] at hn
-  simp only [compNode] at hc
+  simp only [compNode, rej_append, isEmpty_append] at hc
+  replace hc := hc.2
   have hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs (.mk (.addrOf x) ty c loc) := by
     intro s h; simp [C.exprRefs, C.nodeRefs, h]
   cases hw with
@@ -1411,7 +1412,8 @@ theorem res_fnDecay (hS : Setting Γ X) {x : Expr} {fc fe : Bool} {rp} {ty : Qua
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
   simp only [checkNode, rej_append, isEmpty_append] at hn
-  simp only [compNode] at hc
+  simp only [compNode, rej_append, isEmpty_append] at hc
+  replace hc := hc.2
   obtain ⟨hk, hd⟩ := hn
   have hT : Typed.qIsFnPtr ty = true ∧ Slice.QualType.slice? ty = Slice.CType.slice? (.pointer x.ty) := by
     simp only [Slice.checkConv] at hk
@@ -2960,7 +2962,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
     · -- A call through a pointer to a function.
       rw [hd] at hfe
       simp only [Bool.false_eq_true, ite_false] at hfe
-      have hsf : SOk X fn := hs.child hfe hc.1.2 (fun s h => by simp [C.exprRefs, C.nodeRefs, h])
+      have hsf : SOk X fn := hs.child hfe (by simpa [hd] using hc.1.2) (fun s h => by simp [C.exprRefs, C.nodeRefs, h])
       obtain ⟨hfne, -⟩ := (ihf hfn hsf).1 hfc
       obtain ⟨hpt, hnv⟩ := fnPtrTo_of hq hfnty
       -- Its type has a prototype (`Slice.unprotoCallOk` of a callee that
