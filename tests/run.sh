@@ -1478,6 +1478,28 @@ if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-n
    && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
   pass "shared: a non-PIE build takes the address of a function a unit of the link defines, checked"
 else fail "shared: non-PIE fa-init.c or fa-cross.o with fa-def.c: $(head -3 "$shd/err")"; fi
+# The address of a function the unit only declares without a prototype
+# (`void ping();`, #1349's declaration), in the slice since fn-ptr F3e
+# merged with it: converted to `void (*)(void)`, decayed and through
+# unary `&`, and called through `void (*)()`. Linked -fPIE -no-pie with a
+# lean-cc unit that defines it as `void ping(void)` and as `void ping()`,
+# each runs as gcc's program; a -fno-pie build still refuses the address.
+printf 'int putchar(int);\nvoid ping();\nvoid (*fp)(void);\nvoid (*gp)();\nint main(void) { fp = (void (*)(void))ping; fp(); fp = (void (*)(void))&ping; fp(); gp = ping; gp(); return putchar(10) != 10; }\n' > "$shd/fa-unproto.c"
+printf 'int putchar(int);\nvoid ping(void) { putchar(112); }\n' > "$shd/fa-unproto-def.c"
+printf 'int putchar(int);\nvoid ping() { putchar(113); }\n' > "$shd/fa-unproto-knr.c"
+for d in def knr; do
+  rm -f "$shd/fa-up-gcc" "$shd/fa-up"
+  if gcc -w "$shd/fa-unproto.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up-gcc" && "$shd/fa-up-gcc" > "$shd/fa-up-gcc.out" \
+     && scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-unproto.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up" 2>"$shd/err" \
+     && "$shd/fa-up" > "$shd/fa-up.out" && cmp -s "$shd/fa-up-gcc.out" "$shd/fa-up.out"; then
+    pass "shared: the address of a function declared without a prototype, defined by fa-unproto-$d.c, -fPIE -no-pie, runs as gcc's"
+  else fail "shared: fa-unproto.c with fa-unproto-$d.c: $(head -3 "$shd/err")"; fi
+done
+rm -f "$shd/fa-up"
+if rej1 scc -fno-pie -no-pie "$shd/fa-unproto.c" "$shd/fa-unproto-def.c" -o "$shd/fa-up" 2>"$shd/err" && [ ! -e "$shd/fa-up" ] \
+   && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: a -fno-pie build refuses the address of a function declared without a prototype"
+else fail "shared: -fno-pie fa-unproto.c: $(head -3 "$shd/err")"; fi
 # The non-PIE compile refusal at its two other entry points (CUnit.compileC
 # and CUnit.compileCSrc): --emit-c-unit -fno-pie of fa-cross.c, and the
 # reconstruction of --check-image --c-unit -fno-pie, of a PIE image the
@@ -3716,7 +3738,7 @@ rm -f "$r11/pie2" "$r11/pie2.d"
   || fail "--check-image without --foreign: $(head -3 "$r11/err")"
 "$cc" --check-image="$r11/free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" --foreign=putchar:2 2>"$r11/err" \
   && fail "--check-image --foreign=putchar:2 must be refused (the prototype has 1)" \
-  || { grep -q "foreign function putchar is declared as putchar:2 (--foreign), but our units' prototype gives putchar:1" "$r11/err" \
+  || { grep -q "foreign function putchar is declared as putchar:2 (--foreign, or one of our units' declarations), but our units' declarations give putchar:1" "$r11/err" \
        && pass "--check-image: an explicit arity disagreeing with the prototype is still refused" \
        || fail "--check-image --foreign=putchar:2: $(head -3 "$r11/err")"; }
 #     An output the file system refuses (/dev/full) is an error, not a
@@ -4136,20 +4158,20 @@ if [ -x "$o/dyn" ]; then
     || fail "accept-libc printf: replay: $(head -3 "$o/replay.err")"
   "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:2 2>"$o/replay2.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused (the prototype has 1 fixed parameter)" \
-    || { grep -q "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" "$o/replay2.err" \
+    || { grep -q "foreign function printf is declared as printf:2 (--foreign, or one of our units' declarations), but our units' declarations give printf:1" "$o/replay2.err" \
          && pass "accept-libc printf: the replay refuses printf:2" \
          || fail "accept-libc printf: --foreign=printf:2: $(head -3 "$o/replay2.err")"; }
   for t in fprintf:1:2 snprintf:2:3; do
     fn=${t%%:*}; r=${t#*:}; bad=${r%%:*}; good=${r#*:}
     "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign="$fn:$bad" 2>"$o/replay-$fn.err" \
       && fail "accept-libc printf: --foreign=$fn:$bad must be refused (the prototype has $good)" \
-      || { grep -q "foreign function $fn is declared as $fn:$bad (--foreign), but our units' prototype gives $fn:$good" "$o/replay-$fn.err" \
+      || { grep -q "foreign function $fn is declared as $fn:$bad (--foreign, or one of our units' declarations), but our units' declarations give $fn:$good" "$o/replay-$fn.err" \
            && pass "accept-libc printf: the replay refuses $fn:$bad ($good fixed parameters)" \
            || fail "accept-libc printf: --foreign=$fn:$bad: $(head -3 "$o/replay-$fn.err")"; }
   done
   "$cc" --check-image="$o/dyn" --foreign=printf:2 2>"$o/replay3.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused from the image's records too" \
-    || { grep -qF -e "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" \
+    || { grep -qF -e "foreign function printf is declared as printf:2 (--foreign, or one of our units' declarations), but our units' declarations give printf:1" \
            -e "foreign function printf is declared with conflicting contracts printf:2 and printf:1" \
            -e "foreign function printf is declared with conflicting contracts printf:1 and printf:2" "$o/replay3.err" \
          && pass "accept-libc printf: the replay from the image's records refuses printf:2" \
@@ -4168,7 +4190,7 @@ if [ -x "$o/dyn" ]; then
         alt2="foreign function printf is declared with conflicting contracts printf:1 and printf:$c"; fi
       "$cc" --check-image="$o/dyn" "$@" --foreign="printf:$c" 2>"$o/replay-f.err" \
         && fail "accept-libc printf: --foreign=printf:$c ($mode) must be refused" \
-        || { grep -qF -e "foreign function printf is declared as printf:$c (--foreign), but our units' prototype gives printf:1" \
+        || { grep -qF -e "foreign function printf is declared as printf:$c (--foreign, or one of our units' declarations), but our units' declarations give printf:1" \
                ${alt1:+-e "$alt1"} ${alt2:+-e "$alt2"} "$o/replay-f.err" \
              && pass "accept-libc printf: the replay ($mode) refuses printf:$c" \
              || fail "accept-libc printf: --foreign=printf:$c ($mode): $(head -3 "$o/replay-f.err")"; }
@@ -8505,13 +8527,44 @@ rm -r "$lscr"
 # copy) writes what the Lean renderer's committed record says, byte for byte
 # (the record is in hexadecimal, one case to a line; the output is put in
 # hexadecimal to compare).
+# The reference is glibc's only on a host whose gcc builds against glibc
+# (its <stdio.h> defines __GLIBC__): elsewhere (a musl sysroot, say) the
+# check is a SKIP, not a PASS labelled glibc's; a failure to tell, or a
+# glibc whose gnu_get_libc_version probe fails, is a FAIL. The program is built as C17
+# with format type errors refused, signedness included (-Wformat-signedness;
+# C17 7.21.6.1p9: an argument of the wrong
+# type would be undefined, so the bytes would not be defined C's), only the
+# surplus-argument warning off (the case with an extra argument is
+# deliberate, p2); a copy with an int passed for %u must be refused for that
+# argument's type (gcc's diagnostic, in the C locale).
 # The Lean side first: StdioRenderFixtureTests, whose trace has both
 # fixtures (lakefile.toml), is up to date with them, so its #guards ran on
 # these bytes.
+# The flags of the strict build (C17 mode, format type errors refused,
+# signedness included, the surplus-argument warning alone off).
+srflags="-std=c17 -O0 -Wformat -Wformat-signedness -Werror=format -Werror=format-signedness -Wno-format-extra-args"
 if ! (cd "$root" && lake --no-build build StdioRenderFixtureTests > "$out/stdio-render-lake.log" 2>&1); then
   fail "libc: StdioRenderFixtureTests is not built on the current fixtures (lake --no-build build StdioRenderFixtureTests fails); run lake build"
-elif ! gcc -O0 -w -o "$out/stdio-render" "$root/tests/lean/stdio-render.c" > "$out/stdio-render-cc.log" 2>&1; then
-  fail "libc: tests/lean/stdio-render.c does not build with gcc: $(tail -3 "$out/stdio-render-cc.log")"
+elif ! gcc -std=c17 -dM -E -x c -include stdio.h /dev/null > "$out/stdio-render-macros.txt" 2> "$out/stdio-render-glibc.log"; then
+  fail "libc: cannot preprocess <stdio.h> with gcc to tell its C library: $(tail -2 "$out/stdio-render-glibc.log" | tr '\n' ' ')"
+elif { grep -q '^#define __GLIBC__ ' "$out/stdio-render-macros.txt"; grc=$?; [ "$grc" -eq 1 ]; }; then
+  echo "SKIP libc: printf's rendering against glibc: this host's gcc builds against a C library that is not glibc (its <stdio.h> defines no __GLIBC__), so its output is not glibc's reference"
+elif [ "$grc" -ne 0 ]; then
+  fail "libc: cannot read gcc's <stdio.h> macros to tell its C library (grep exit $grc)"
+elif ! printf '#include <stdio.h>\n#include <gnu/libc-version.h>\nint main(void) { return puts(gnu_get_libc_version()) < 0; }\n' > "$out/stdio-render-glibc.c" \
+     || ! gcc -std=c17 -o "$out/stdio-render-glibc" "$out/stdio-render-glibc.c" > "$out/stdio-render-glibc.log" 2>&1 \
+     || ! "$out/stdio-render-glibc" > "$out/stdio-render-glibc.out" 2>> "$out/stdio-render-glibc.log" \
+     || ! grep -qE '^[0-9]+\.[0-9]+' "$out/stdio-render-glibc.out"; then
+  fail "libc: gcc's <stdio.h> defines __GLIBC__, but the gnu_get_libc_version probe does not build, run or print a version: $(tail -2 "$out/stdio-render-glibc.log" | tr '\n' ' ')"
+elif ! gcc $srflags -o "$out/stdio-render" "$root/tests/lean/stdio-render.c" > "$out/stdio-render-cc.log" 2>&1; then
+  fail "libc: tests/lean/stdio-render.c does not build with gcc $srflags: $(tail -3 "$out/stdio-render-cc.log")"
+elif ! sed 's/(unsigned)(7u)/(int)(7)/' "$root/tests/lean/stdio-render.c" > "$out/stdio-render-badarg.c" \
+     || cmp -s "$out/stdio-render-badarg.c" "$root/tests/lean/stdio-render.c"; then
+  fail "libc: cannot make the stdio-render copy with an int argument for %u"
+elif LC_ALL=C gcc $srflags -fsyntax-only "$out/stdio-render-badarg.c" > "$out/stdio-render-badarg.log" 2>&1; then
+  fail "libc: gcc $srflags accepts the stdio-render copy with an int argument for %u (C17 7.21.6.1p9): its signedness check is off"
+elif ! grep -qF "expects argument of type 'unsigned int', but argument" "$out/stdio-render-badarg.log"; then
+  fail "libc: the stdio-render copy with an int argument for %u is refused, but not for that argument's type: $(tail -3 "$out/stdio-render-badarg.log")"
 elif ! "$out/stdio-render" > "$out/stdio-render.bin" 2> "$out/stdio-render.err"; then
   fail "libc: the stdio-render program exits with a failure: $(tail -3 "$out/stdio-render.err")"
 elif ! { od -An -v -tx1 "$out/stdio-render.bin" | tr -d ' \n' > "$out/stdio-render.hex"; } \
@@ -8520,7 +8573,7 @@ elif ! { od -An -v -tx1 "$out/stdio-render.bin" | tr -d ' \n' > "$out/stdio-rend
 else
   cmp -s "$out/stdio-render.hex" "$out/stdio-render.want"; crc=$?
   if [ "$crc" -eq 0 ]; then
-    pass "libc: printf's rendering (Libc.Fmt.render) is glibc's on tests/lean/StdioRender.lean's cases"
+    pass "libc: printf's rendering (Libc.Fmt.render) is glibc's ($(head -1 "$out/stdio-render-glibc.out")) on tests/lean/StdioRender.lean's cases, built as C17 with format type errors refused (an int for %u is)"
   elif [ "$crc" -eq 1 ]; then
     fail "libc: printf's rendering differs from glibc's: $(cmp "$out/stdio-render.hex" "$out/stdio-render.want" 2>&1 | head -1)"
   else fail "libc: cannot compare the stdio-render output with tests/lean/stdio-render.out (cmp exit $crc)"; fi

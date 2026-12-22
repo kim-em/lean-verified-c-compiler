@@ -332,11 +332,14 @@ check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* 
                        "the slice", rules) == "functions")
 check("classify: a call without a prototype outside the slice is functions",
       gen.classify("slice.call", "a call without a prototype (of a function declared without one, or through a type "
-                   "without one) that is not a direct call of a definition of the unit whose parameters its arguments "
-                   "match in number and type is outside the slice", rules) == "functions"
+                   "without one) is outside the slice unless it is a direct call, by the function's own C name, either "
+                   "of a definition of the unit whose parameters its arguments match in number and type, or with no "
+                   "arguments of a function the unit only declares", rules) == "functions"
       and gen.classify("slice.call", "a call without a prototype of 'f', whose merged type has one (a later prototype "
                        "or prototype-form definition), is outside the slice: the slice keeps calls without a prototype "
-                       "to definitions of the unit without one; to bring the call in, declare a prototype compatible with the "
+                       "to definitions of the unit without one, and calls with no arguments through a declaration without one "
+                       "of a function the unit does not define, the merged type having none; to bring the call in, declare a "
+                       "prototype compatible with the "
                        "definition before the call, under which each argument converts to its parameter's type as by "
                        "assignment",
                        rules) == "functions")
@@ -1083,7 +1086,7 @@ try:
     check("programs.toml: kinds valid",
           all(p["kind"] in ("benchmark", "software", "classic") for p in progs))
     check("programs.toml: every bench/run.py workload is some program's",
-          wnames == {b for p in progs for b in p.get("bench", [])})
+          wnames == {b for p in progs for b in p.get("bench", []) + p.get("bench_sized", [])})
     check("programs.toml: every benchmark program's workloads share one build",
           all(len({br.build_id(w) for w in br.WORKLOADS if w["name"] in p["bench"]}) == 1
               for p in progs if "bench" in p))
@@ -1251,6 +1254,10 @@ try:
             # A workload as it is (bench/run.py CLASSIC_WORKLOADS): the
             # same source, no defines.
             want_ = dict(name=name_, kind="classic", bench=[name_], run=True)
+        if name_ in br.CLASSIC_SIZED:
+            # A bench-sized build of the same source beside the row's own
+            # (bench/run.py CLASSIC_SIZED; the row's build is unchanged).
+            want_["bench_sized"] = [name_]
         if defs_ is not None:
             want_.update(defs=defs_, witness=DEMOS[name_][1])
         check(f"demos: {name_} builds {plain_}.c " + (f"with exactly {defs_}" if defs_ else "with no defs and no witness"),
@@ -2873,6 +2880,24 @@ try:
           and "math" in tpo_[0][0][3] and "not linked and run" in tpo_[1][0][3] and "not linked and run" in tpo_[2][0][3]
           and "memset, with no contract" in tpo_[3][0][3] and "getchar, with no contract" in tpo_[4][0][3]
           and tpm_.runnable(dict(run=True, bench=["fib"])))
+    # Each output function this revision gives a contract is registered, not
+    # only absent from the refusal's wording: a draft (no proofs) listing it,
+    # with a world (as the row loader asks of a libc other than putchar's) and
+    # Lean's pair probe accepting the row (stubbed), is a SKIP of both
+    # statements, where a putchar-only list would refuse it as having no
+    # contract.
+    saved_lo_, saved_rp_ = tpm_.lean_output, tpm_.run_probe
+    tpm_.run_probe = lambda text_: ("", None)
+    tpm_.lean_output = lambda text_: (0, "PROBE-PAIR-OK\n")
+    try:
+        tpd_ = {f_: tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", f_], world="TrackerTheorems/G/World.lean"),
+                                     dict(run=True, link=True))
+                for f_ in ("printf", "puts", "fputs")}
+    finally:
+        tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
+    check("theorem-proofs: a draft listing printf, puts or fputs (each with putchar) is a SKIP of both statements,"
+          " not a refusal for a function with no contract",
+          all([v_[0] for v_ in t_] == ["SKIP", "SKIP"] and all(v_[3] is None for v_ in t_) for t_ in tpd_.values()))
     # A bench row is linked only if it resolves to one bench workload:
     # `bench = []`, two workloads or an unknown one builds no linked
     # program, and is a FAIL of both statements as not run.
@@ -6257,6 +6282,186 @@ try:
             paths.append(path)
         return gen.load_bench(benchfiles + paths)
     base_key, lean_key = ("gcc", "-O1"), ("lean-cc", "-O1")
+    # --- bench_sized (programs.toml): bench-sized builds of a row's source --
+    check("bench_sized: programs.toml links each bench-sized classic (bench/run.py CLASSIC_SIZED) to its own row",
+          gen.load_bench_sized() == {n_: [n_] for n_ in br.CLASSIC_SIZED} and len(br.CLASSIC_SIZED) == 24)
+    bs_rows_ = os.path.join(work, "bs-programs.toml")
+
+    def bs_load_(row_):
+        with open(bs_rows_, "w", encoding="utf-8") as f:
+            f.write('[[program]]\nname = "rgb"\ntitle = "t"\nkind = "classic"\nrecord = "repo"\n'
+                    'root = "scripts/tracker/classics"\nsrcs = ["rgb.c"]\nlink = true\nrun = true\n' + row_)
+        try:
+            return gen.load_bench_sized(bs_rows_)
+        except gen.DataError as e:
+            return str(e)
+    bs_err_ = {k_: bs_load_(v_) for k_, v_ in (
+        ("ok", 'bench_sized = ["rgb"]\n'), ("unknown", 'bench_sized = ["no-such-workload"]\n'),
+        ("other source", 'bench_sized = ["words"]\n'), ("also bench", 'bench_sized = ["rgb"]\nbench = ["rgb"]\n'),
+        ("not a list", 'bench_sized = "rgb"\n'), ("empty", "bench_sized = []\n"))}
+    check("bench_sized: a name bench/run.py's table does not have is a data error, as are a workload of another "
+          "source, a row that also has bench, and a value that is not a non-empty list of names",
+          bs_err_["ok"] == {"rgb": ["rgb"]}
+          and "bench_sized names no-such-workload, not a bench/run.py workload" in bs_err_["unknown"]
+          and "workload words is not a build of the row's own repository source" in bs_err_["other source"]
+          and "has both bench and bench_sized" in bs_err_["also bench"]
+          and all("is not a list of workload names" in bs_err_[k_] for k_ in ("not a list", "empty")))
+    # A row with a theorem and bench_sized: its own build keeps the theorem,
+    # and its ratios are the bench-sized workload's, labelled with its
+    # defines (index and program page).
+    bs_prog_ = theoremrows.programs(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))["rgb"]
+    bs_ap_ = collect.Program(bs_prog_, br, "/c/bench")
+    bs_defs_, bs_red_ = collect.published_defs(bs_ap_)
+    bs_p_ = dict(results["programs"][1], name="rgb", kind="classic", record="repo", bench=[],
+                 units=[collect.display_path(x_, bs_ap_.roots) for x_ in bs_ap_.srcs], defs=bs_defs_,
+                 defs_redacted=bs_red_, unit_sha256=[collect.file_sha256(x_) for x_ in bs_ap_.srcs],
+                 build=bs_ap_.describe())
+    bs_thms_ = gen.load_theorems()
+    bs_wl_ = {w_["name"]: w_ for w_ in br.WORKLOADS}["rgb"]
+    bs_rec_ = dict(g1["workloads"]["fib"], build_id=br.build_id(bs_wl_), args=br.recorded_args(bs_wl_))
+    bs_inputs_ = dict(g1["protocol"]["inputs"], repo=br.input_fingerprints()["repo"])
+    bs_base_ = dict(g1, workloads={"rgb": bs_rec_}, protocol=dict(g1["protocol"], inputs=bs_inputs_))
+    bs_lean_ = variant(workloads={"rgb": dict(bs_rec_, runtime=dict(bs_rec_["runtime"],
+                                                                     median=2 * bs_rec_["runtime"]["median"]))},
+                       protocol=dict(g1["protocol"], inputs=bs_inputs_))
+    bs_bb_ = bset_of(bs_lean_)
+    bs_bb_[base_key] = {"runtime": [bs_base_], "size": [bs_base_]}
+    bs_out_ = os.path.join(work, "bs-out")
+    gen.generate(dict(results, programs=[bs_p_]), bs_bb_, ubs, rules, bs_out_, thms=bs_thms_,
+                 sized={"rgb": ["rgb"]})
+    with open(os.path.join(bs_out_, "index.html"), encoding="utf-8") as f:
+        bs_index_ = f.read()
+    with open(os.path.join(bs_out_, "p", "rgb.html"), encoding="utf-8") as f:
+        bs_page_ = f.read()
+    bs_unsized_ = os.path.join(work, "bs-out-none")
+    gen.generate(dict(results, programs=[bs_p_]), bs_bb_, ubs, rules, bs_unsized_, thms=bs_thms_, sized={})
+    with open(os.path.join(bs_unsized_, "index.html"), encoding="utf-8") as f:
+        bs_index0_ = f.read()
+    check("bench_sized: a row with a theorem and a bench-sized workload keeps its theorem (its own build), and "
+          "shows the workload's ratio labelled with its defines on the index and its program page; without "
+          "bench_sized, the same row and files show no ratio",
+          gen.theorem_of(bs_thms_, dict(bs_p_, bench_sized=["rgb"])) is not None
+          and gen.bench_ratio(bs_bb_, lean_key, base_key, "rgb", True) == 2.0
+          and "bench-sized: -DRGB_REPEAT=33000" in bs_index_ and "2.00×" in bs_index_
+          and gen.theorem_cell(gen.theorem_of(bs_thms_, bs_p_), dict(results, programs=[bs_p_]), gen.REPO_URL)
+          in bs_index_
+          and "Bench-sized workloads" in bs_page_ and "rgb (bench-sized: -DRGB_REPEAT=33000)" in bs_page_
+          and "Theorem" in bs_page_
+          and "bench-measured-rgb" in bs_index_
+          and "bench-sized: -DRGB_REPEAT=33000" not in bs_index0_ and "bench-measured-rgb" not in bs_index0_)
+    # The loader's other data errors (each refused row as its own file).
+    bs_two_ = ('[[program]]\nname = "rgb2"\ntitle = "t"\nkind = "classic"\nrecord = "repo"\n'
+               'root = "scripts/tracker/classics"\nsrcs = ["rgb.c"]\nlink = true\nrun = true\n'
+               'bench_sized = ["rgb"]\n')
+    bs_plain_ = dict(bs_wl_, name="rgb-plain", defs=[])
+    gen.bench_run().WORKLOADS.append(bs_plain_)
+    try:
+        bs_err2_ = {k_: bs_load_(v_) for k_, v_ in (
+            ("twice", 'bench_sized = ["rgb", "rgb"]\n'), ("bench empty", 'bench_sized = ["rgb"]\nbench = []\n'),
+            ("defs", 'bench_sized = ["rgb"]\ndefs = ["-DX=1"]\n'),
+            ("repo_srcs", 'bench_sized = ["rgb"]\nrepo_srcs = ["scripts/tracker/classics/words.c"]\n'),
+            ("own build", 'bench_sized = ["rgb-plain"]\n'), ("two owners", 'bench_sized = ["rgb"]\n' + bs_two_),
+            ("row input", 'bench_sized = ["rgb-plain"]\nstdin = "scripts/tracker/classics/wc.input"\n'),
+            ("bad srcs", 'bench_sized = ["rgb"]\nargs = true\n'))}
+    finally:
+        gen.bench_run().WORKLOADS.remove(bs_plain_)
+    check("bench_sized: a workload named twice or by two rows, a row with the key bench (even empty) or a "
+          "build other than its one source or operands not of their type, and a workload that is the row's own "
+          "build and run (an input of the row's alone sizes nothing), are data errors",
+          "names a workload twice" in bs_err2_["twice"]
+          and "has both bench and bench_sized" in bs_err2_["bench empty"]
+          and "its build is not its one source alone (defs)" in bs_err2_["defs"]
+          and "its build is not its one source alone (repo_srcs)" in bs_err2_["repo_srcs"]
+          and all("is not the row's own build sized by defines, arguments or standard input alone" in bs_err2_[k_]
+                  for k_ in ("own build", "row input"))
+          and "is not of its type" in bs_err2_["bad srcs"]
+          and "bench_sized workload rgb is also rgb's" in bs_err2_["two owners"])
+    # Attached only to a collected row of the workload's own source.
+    check("bench_sized: a collected row whose recorded unit is another source, or that has a workload of its "
+          "own, gets no bench-sized workload",
+          gen.sized_row(bs_p_, {"rgb": ["rgb"]})
+          and not gen.sized_row(dict(bs_p_, units=["scripts/tracker/classics/words.c"]), {"rgb": ["rgb"]})
+          and not gen.sized_row(dict(bs_p_, units=bs_p_["units"] * 2), {"rgb": ["rgb"]})
+          and not gen.sized_row(dict(bs_p_, bench=["rgb"]), {"rgb": ["rgb"]}))
+    bs_def_ = os.path.join(work, "bs-out-default")
+    gen.generate(dict(results, programs=[bs_p_]), bs_bb_, ubs, rules, bs_def_, thms=bs_thms_)
+    with open(os.path.join(bs_def_, "index.html"), encoding="utf-8") as f:
+        bs_index_def_ = f.read()
+    with open(os.path.join(bs_def_, "p", "rgb.html"), encoding="utf-8") as f:
+        bs_page_def_ = f.read()
+    bs_other_ = os.path.join(work, "bs-out-other")
+    gen.generate(dict(results, programs=[dict(bs_p_, units=["scripts/tracker/classics/words.c"])]), bs_bb_, ubs,
+                 rules, bs_other_, thms=bs_thms_, sized={"rgb": ["rgb"]})
+    with open(os.path.join(bs_other_, "index.html"), encoding="utf-8") as f:
+        bs_index_other_ = f.read()
+    check("bench_sized: without sized=, generate links programs.toml's bench-sized workloads (the index labels "
+          "the ratio, the program page shows it); a row of another recorded unit shows none",
+          "bench-sized: -DRGB_REPEAT=33000" in bs_index_def_ and "bench-measured-rgb" in bs_index_def_
+          and "2.00×" in bs_page_def_.split("Bench-sized workloads", 1)[-1]
+          and "rgb (bench-sized: -DRGB_REPEAT=33000)" in bs_page_def_
+          and '<span class="small sized-label">bench-sized: -DRGB_REPEAT=33000</span>' in bs_index_def_
+          and "bench-sized: -DRGB_REPEAT=33000" not in bs_index_other_
+          and "bench-measured-rgb" not in bs_index_other_)
+    with open(os.path.join(ROOT, "scripts", "tracker", "static", "tracker.css"), encoding="utf-8") as f:
+        bs_css_ = re.search(r"(?m)^\.sized-label \{([^}]*)\}", f.read())
+    check("tracker.css: a bench-sized ratio's label wraps in its ratio cell (the cells are nowrap)",
+          bs_css_ is not None and "white-space: normal" in bs_css_.group(1)
+          and "overflow-wrap: anywhere" in bs_css_.group(1) and "max-width" in bs_css_.group(1))
+    # Files recording a build other than the current table's: the ratio is
+    # labelled as such, without the table's sizing.
+    bs_bb2_ = {k_: {kd_: [dict(f_, workloads=dict(f_["workloads"], rgb=dict(f_["workloads"]["rgb"],
+                                                                           build_id="0" * 64)))
+                          if "rgb" in (f_.get("workloads") or {}) else f_ for f_ in fs_]
+                    for kd_, fs_ in v_.items()} for k_, v_ in bs_bb_.items()}
+    check("bench_sized: a ratio from files recording another build than the table's is labelled as not the "
+          "table's sizing",
+          gen.ratio_sized_label(bs_bb_, base_key, "rgb", True) == "bench-sized: -DRGB_REPEAT=33000"
+          and gen.bench_ratio(bs_bb2_, lean_key, base_key, "rgb", True) == 2.0
+          and gen.ratio_sized_label(bs_bb2_, base_key, "rgb", True) == gen.OTHER_BUILD_LABEL
+          and gen.ratio_sized_label(bs_bb2_, base_key, "rgb", False) == gen.OTHER_BUILD_LABEL)
+    # A runtime needs the same standard input on both sides, and the table's.
+    bs_wc_ = {w_["name"]: w_ for w_ in br.WORKLOADS}["wc"]
+    bs_wcrec_ = dict(g1["workloads"]["fib"], build_id=br.build_id(bs_wc_), args=br.recorded_args(bs_wc_),
+                     stdin=gen.recipe_stdin("wc"))
+
+    def bs_wc_bb_(lean_stdin_, base_stdin_):
+        lean_ = variant(workloads={"wc": dict(bs_wcrec_, stdin=lean_stdin_)},
+                        protocol=dict(g1["protocol"], inputs=bs_inputs_))
+        bb_ = bset_of(lean_)
+        bb_[base_key] = {"runtime": [dict(g1, workloads={"wc": dict(bs_wcrec_, stdin=base_stdin_)},
+                                          protocol=dict(g1["protocol"], inputs=bs_inputs_))], "size": []}
+        return bb_
+    bs_one_ = dict(gen.recipe_stdin("wc"), repeat=1)
+    check("pair_problem: a runtime needs the same standard input on both sides, and the current table's",
+          gen.recipe_stdin("wc") == {"file": "scripts/tracker/classics/wc.input", "repeat": 90000}
+          and gen.pair_problem(bs_wc_bb_(gen.recipe_stdin("wc"), gen.recipe_stdin("wc")),
+                               lean_key, base_key, "wc", True) is None
+          and gen.pair_problem(bs_wc_bb_(bs_one_, gen.recipe_stdin("wc")), lean_key, base_key, "wc", True)
+          == "different standard input"
+          and gen.pair_problem(bs_wc_bb_(bs_one_, bs_one_), lean_key, base_key, "wc", True)
+          == "different standard input"
+          and gen.pair_problem(bs_wc_bb_(None, None), lean_key, base_key, "wc", True)
+          == "different standard input")
+    # A data error in programs.toml's bench_sized: the CLI exits 1 and
+    # writes no page.
+    bs_res_ = os.path.join(work, "bs-results.json")
+    with open(bs_res_, "w", encoding="utf-8") as f:
+        json.dump(dict(results, programs=[bs_p_]), f)
+    bs_cli_out_ = os.path.join(work, "bs-out-cli")
+    bs_saved_ = gen.load_bench_sized
+
+    def bs_bad_(path=None):
+        raise gen.DataError("programs.toml: rgb: bench_sized names no-such-workload, not a bench/run.py workload")
+    gen.load_bench_sized = bs_bad_
+    bs_cerr_ = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(bs_cerr_), contextlib.redirect_stdout(io.StringIO()):
+            bs_rc_ = gen.main(["--results", bs_res_, "--out", bs_cli_out_])
+    finally:
+        gen.load_bench_sized = bs_saved_
+    check("bench_sized: a data error in programs.toml makes generate.py exit 1, naming it, and write no page",
+          bs_rc_ == 1 and "bench_sized names no-such-workload" in bs_cerr_.getvalue()
+          and not os.path.exists(bs_cli_out_))
     bb = bset_of(variant(host=dict(libc_release=None)))
     bb[base_key] = {"runtime": [dict(g1, host=dict(g1["host"], libc_release=None))], "size": []}
     check("pair_problem: a host field recorded as null on both sides matches nothing",

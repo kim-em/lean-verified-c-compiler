@@ -243,12 +243,15 @@ argument count (as `callArity` here). `Slice.callType` always
 has a prototype, even for a call through a type without one (whose
 `callType` lists the arguments' promoted types), so the lowered call's
 signature is always a prototype's; a call through a source type without
-a prototype is a direct call of a definition of the unit, or, since
+a prototype is a direct call of a definition of the unit, a direct
+call with no arguments of a function the unit only declares, or, since
 fn-ptr F3e, a call through a pointer whose arguments are pointers to
 object types or to `void` (`Slice.unprotoCallOk`,
-`Slice.unprotoIndirectOk`; the proofs' `CallTarget`, `call_reach`, and,
-for the latter, `call_sig_ptr` and `extSigOK_of_extCallOK_ptr`). For
-an external call with its source type prototyped, C's check of it against the environment's
+`Slice.unprotoIndirectOk`; the proofs' `CallTarget`, so that an external
+call's source type `fty` is prototyped, or the call passes no argument,
+or is such a call through a pointer, `call_reach`, and, for the last,
+`call_sig_ptr` and `extSigOK_of_extCallOK_ptr`). For
+an external call, C's check of it against the environment's
 definition gives every lowered declaration the call's signature, or, for a
 variadic declaration, a signature whose parameters are a prefix of the
 call's and whose result is the call's
@@ -1228,8 +1231,11 @@ the functions the unit defines have distinct symbols,
 and so do all its functions (one entry per function, so that the C
 semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, every
-declaration the unit uses is prototyped (as `Slice` checks; it may be
-variadic; the lowering's `decls`, `Lower.unit`, are those declarations;
+declaration the unit uses is prototyped (it may be variadic), or has no
+parameter list and is not variadic (`T f();`, which `Slice` admits only
+called directly with no arguments, `Slice.unprotoDeclOk`,
+`Slice.unprotoCallOk`; the lowering's `decls`,
+`Lower.unit`, are those declarations;
 `Target.Open.extNamesOf` lists only used ones), with a
 signature of the slice (`usedDeclsOk`), every
 global object the unit defines, or declares and uses (`C.usedSyms`, as
@@ -1267,7 +1273,8 @@ def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := f
     (fun g => (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·)) &&
   p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b floats vla vol
-    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&
+    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped ||
+        f.type.params.isEmpty && !f.type.variadic) &&
   usedDeclsOk p floats (vol && !vla)
 
 /-- **The typing facts of the language the compiler accepts**: `checkAt`

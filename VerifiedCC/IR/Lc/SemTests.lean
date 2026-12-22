@@ -71,6 +71,10 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_armw_ptr_add` (no step), `lc_aload_fnPtr`, `lc_armw_xchg_fnPtr`
   (`aChunk`: C's chunk of a pointer to a function), `lc_afence` (`InstrStep.afence`),
   `lc_atomic_isAtomic` (`Instr.isAtomic`);
+* the varargs builtins (varargs-defs PR 1b-i): `lc_vaStart_vaEnd`
+  (`InstrStep.vaStart` sets the structure from the frame, `InstrStep.vaEnd`
+  steps by the mark), `lc_vaStart_needs_frame`, `lc_vaEnd_unstarted` (no
+  step), `lc_va_isVa` (`Instr.isVa`, `Instr.flatRefused`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
@@ -1135,7 +1139,7 @@ of a pointer to a function (`Chunk.fnPtr`), so it decodes as C does,
 the fallbacks included (`Mem.Decode.fnInts`: the function exposed at the
 address the bytes spell if there is one, else the bare address;
 `Mem.Decode.fnIndet`); an unmarked one reads the chunk of its IR type. -/
-theorem lc_load_fnPtr (m : Mem) : LoadAt .fnPtr m (Cfg.chunkOf .ptr) = Mem.Load m .fnPtr ∧
+theorem lc_load_fnPtr (m : Mem) : LoadAt .fnPtr m (Cfg.chunkOf .ptr) = Mem.LoadV m .fnPtr ∧
     LoadAt .plain m (Cfg.chunkOf .ptr) = Mem.Load m .ptr := ⟨rfl, rfl⟩
 
 /-! ### Volatile event values (`VolVal`) -/
@@ -1603,10 +1607,8 @@ theorem loadAt_blk {ch : LoadKind} {m : Mem} {c : Chunk} {al b₀ o₀ b off : N
     (h : LoadAt ch m c al (.blk b₀ o₀ .whole) b off m' v) : b = b₀ ∧ off = o₀ := by
   have hl : ∀ {c m' v}, Mem.Load m c al (.blk b₀ o₀ .whole) b off m' v → b = b₀ ∧ off = o₀ := by
     intro _ _ _ h; cases h with | mk hr _ _ => cases hr; exact ⟨rfl, rfl⟩
-  cases ch with
-  | plain => exact hl h
-  | fnPtr => exact hl h
-  | char =>
+  have hv : ∀ {c m' v}, Mem.LoadV m c al (.blk b₀ o₀ .whole) b off m' v → b = b₀ ∧ off = o₀ := by
+    intro _ _ _ h
     cases h with
     | other _ h => exact hl h
     | wide _ h => exact hl h
@@ -1616,13 +1618,21 @@ theorem loadAt_blk {ch : LoadKind} {m : Mem} {c : Chunk} {al b₀ o₀ b off : N
       | regLike h _ _ => exact hl h
       | undef h _ _ => exact hl h
       | pick h _ _ _ => exact hl h
+  cases ch with
+  | plain => exact hl h
+  | fnPtr =>
+    rcases h.fnPtr_cases with h | h
+    · exact hv h
+    · exact hl h
+  | char => exact hv h
 
 /-- The 8-byte load of a pointer to a function (`LoadKind.fnPtr`) from
 offset 0, which reaches into the volatile word, has no step, though its
-read alone is defined (`Mem.Decode.fnIndet`: the bytes are neither a
-whole pointer nor all determinate). -/
+bytes decode (`Mem.Load`, `Mem.Decode.fnIndet`: they are neither a whole
+pointer nor all determinate; the load's `Mem.LoadV` would pick bytes 4
+to 7, since #839). -/
 theorem lc_load_fnPtr_volatile_stuck :
-    LoadAt .fnPtr memV (Cfg.chunkOf .ptr) 4 (.blk 0 0 .whole) 0 0 memV (.mixed ((Mem.getBytes arrV 0 8).map memV.intAByte)) ∧
+    Mem.Load memV .fnPtr 4 (.blk 0 0 .whole) 0 0 memV (.mixed ((Mem.getBytes arrV 0 8).map memV.intAByte)) ∧
     ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memV ρ' m' := by
   have hb : memV.blocks 0 = some arrV := by simp [memV]
   refine ⟨Mem.Load.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb (.fnIndet ?_ ?_ ?_), ?_⟩
@@ -1753,7 +1763,7 @@ theorem lc_load_fnPtr_whole_volatile :
     (¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memFp ρ' m') ∧
     InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))) (.load (t := .ptr) ⟨2⟩ (.temp ⟨1⟩) 4 .fnPtr) memFp ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8 .whole))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0 .whole))) memFp := by
   have hb : memFp.blocks 0 = some arrFp := by simp [memFp]
-  refine ⟨Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 0 rfl)) hb (.fnWhole (by decide +kernel)), ?_, ?_⟩
+  refine ⟨.ofLoad (Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 0 rfl)) hb (.fnWhole (by decide +kernel))) (by simp), ?_, ?_⟩
   · rintro ⟨_, _, h⟩
     cases h with
     | load he hl hnv =>
@@ -1761,7 +1771,7 @@ theorem lc_load_fnPtr_whole_volatile :
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
       exact hnv arrFp hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
-  · refine .load (q := .blk 0 8 .whole) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 8 rfl)) hb (.fnWhole (by decide +kernel))) ?_
+  · refine .load (q := .blk 0 8 .whole) (by decide) (.ofLoad (Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 8 rfl)) hb (.fnWhole (by decide +kernel))) (by simp)) ?_
     intro blk h
     rw [hb] at h; cases h
     exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
@@ -2437,30 +2447,38 @@ theorem lc_armw_ptr_add (m : Mem) :
 /-- An atomic read of an object of a pointer-to-function type (`fn`)
 reads C's chunk of one (`aChunk`, `Chunk.fnPtr`), as C's
 `AtomicStep.load` and `AtomicStep.exchange` read it (`atomicAccessOf`),
-so it decodes as C does: an atomic load so marked steps exactly as the
-marked ordinary load (`LoadKind.fnPtr`, `lc_load_fnPtr`); an unmarked
-one, and every atomic write, at the IR type's chunk. -/
+so it decodes as C does: an atomic load so marked is a `Mem.Load` at
+`Chunk.fnPtr`, which does not pick (at parity with an integer atomic,
+#839), and wherever that read gives a value that is neither `.undef` nor
+`mixed` the marked ordinary load (`LoadKind.fnPtr`, `lc_load_fnPtr`)
+steps alike; an unmarked one, and every atomic write, at the IR type's
+chunk. -/
 theorem lc_aload_fnPtr {X ρ} {x : Temp .ptr} {p : Expr .ptr} {al o m ρ' m'} :
     aChunk true .ptr = .fnPtr ∧ aChunk false .ptr = .ptr ∧ aChunk true .cint = Cfg.chunkOf .cint ∧
-    (InstrStep X ρ (.aload x p al o true) m ρ' m' ↔ InstrStep X ρ (.load x p al .fnPtr) m ρ' m') := by
-  refine ⟨rfl, rfl, rfl, ⟨fun h => ?_, fun h => ?_⟩⟩
-  · cases h with | aload hp hL hnv => exact .load hp hL hnv
-  · cases h with | load hp hL hnv => exact .aload hp hL hnv
+    (InstrStep X ρ (.aload x p al o true) m ρ' m' ↔ ∃ q b off v, p.eval X ρ = some (.ptr q) ∧
+      m.Load .fnPtr al q b off m' v ∧ NoVolHit m b off (Cfg.chunkOf .ptr).size ∧ ρ' = ρ.set ⟨_, x⟩ v) ∧
+    (∀ {q b off v}, p.eval X ρ = some (.ptr q) → m.Load .fnPtr al q b off m' v →
+      NoVolHit m b off (Cfg.chunkOf .ptr).size → v ≠ .undef → (∀ bs, v ≠ .mixed bs) →
+      InstrStep X ρ (.load x p al .fnPtr) m (ρ.set ⟨_, x⟩ v) m') := by
+  refine ⟨rfl, rfl, rfl, ⟨fun h => ?_, fun ⟨_, _, _, _, hp, hL, hnv, e⟩ => e ▸ .aload hp hL hnv⟩, ?_⟩
+  · cases h with | aload hp hL hnv => exact ⟨_, _, _, _, hp, hL, hnv, rfl⟩
+  · intro _ _ _ _ hp hL hnv hu hm
+    exact .load hp (.ofLoad hL hu hm) hnv
 
 /-- An exchange on an object of a pointer-to-function type (`fn`) gives
-the old value as the marked load reads it (`lc_aload_fnPtr`): its
-result and the read's memory are a marked ordinary load's. -/
+the old value as the marked atomic load reads it (`lc_aload_fnPtr`):
+its result and the read's memory are that load's. -/
 theorem lc_armw_xchg_fnPtr {X ρ} {x : Temp .ptr} {p e : Expr .ptr} {al o m ρ' m₂} :
-    InstrStep X ρ (.armw .xchg x p e al o true) m ρ' m₂ → ∃ m₁, InstrStep X ρ (.load x p al .fnPtr) m ρ' m₁ := by
+    InstrStep X ρ (.armw .xchg x p e al o true) m ρ' m₂ → ∃ m₁, InstrStep X ρ (.aload x p al o true) m ρ' m₁ := by
   intro h
-  cases h with | armw hp _ hL _ _ hnv => exact ⟨_, .load hp hL hnv⟩
+  cases h with | armw hp _ hL _ _ hnv => exact ⟨_, .aload hp hL hnv⟩
 
 /-- A fence steps and changes nothing (`InstrStep.afence`). -/
 theorem lc_afence : InstrStep ctxArr ρ₁ (.afence .seqCst) memArr ρ₁ memArr := .afence
 
 /-- The atomic operations are told apart from the ordinary ones
-(`Instr.isAtomic`), which the bridge's `StaticInst` reads to refuse
-them; selection's `scaleOkB` matches the constructors itself, and an
+(`Instr.isAtomic`), which the bridge's `StaticInst` reads, through
+`Instr.flatRefused`, to refuse them; selection's `scaleOkB` matches the constructors itself, and an
 instruction it accepts is not atomic (`isAtomic_of_scaleOkB`); until PRs
 A2 and A4
 (docs/design/ATOMICS.md; the flat refusal is `Bridge.FlatTests.atomic_wrong`). -/
@@ -2469,5 +2487,110 @@ theorem lc_atomic_isAtomic :
     (Instr.afence .relaxed).isAtomic = true ∧
     (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).isAtomic = false :=
   ⟨rfl, rfl, rfl⟩
+
+/-! ### The varargs builtins (varargs-defs PR 1b-i)
+
+`va_start` and `va_end` as the C semantics' `Red.vaStart` and `Red.vaEnd`
+(`InstrStep.vaStart`, `InstrStep.vaEnd`): a `va_list` structure of 24
+bytes, aligned to 8, at temporary 1; the frame of a variadic activation
+in the context (`Cfg.Ctx.va`). -/
+
+/-- A 24-byte object, aligned to 8, of no declared type (as the areas). -/
+def vaObj : Block :=
+  { size := 24, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 0, died := none, kind := .object true, owner := .unit, ty := .untyped }
+
+def memVaObj : Mem := { memArr with blocks := fun b => if b = 0 then some vaObj else none }
+
+/-- A variadic activation's frame: areas `R = 1`, `O = 2`, one named
+INTEGER parameter (`gp_offset` 8, `fp_offset` 48), overflow offset 0. -/
+def vfT : VaFrame := ⟨1, 2, 8, 48, 0⟩
+
+def ctxVa : Cfg.Ctx := { ctxArr with va := some vfT }
+
+abbrev ρVa : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))
+
+theorem memVaObj_aligned : Mem.Aligned memVaObj (.blk 0 0 .whole) 8 := by
+  intro pl ⟨hc, _⟩
+  have := (hc.1 0 vaObj (by simp [memVaObj])).1
+  simp only [vaObj] at this
+  simp only [Ptr.loc, Mem.locOf]
+  omega
+
+theorem vaObj_writable : vaObj.WritableBytes 0 vaListSize := by
+  refine ⟨rfl, fun j k _ _ _ h => ?_⟩
+  simp [Block.ConstAt, vaObj] at h
+
+theorem memVaObj_resolve : Mem.Resolve memVaObj (memVaObj.norm (.blk 0 0 .whole)) vaListSize 8 0 0 :=
+  .blk (blk := vaObj) (by simp [memVaObj]) rfl rfl (by decide) memVaObj_aligned
+
+/-- The memory after `va_start`: the structure holds `vaListBytes`
+(`gp_offset`, `fp_offset`, then pointers to `O` and `R`), marked started. -/
+def memVaStarted : Mem :=
+  ((memVaObj.commit (.blk 0 0 .whole) true).setAt 0 0 (vaListBytes vfT)).setLive 0 0 true
+
+/-- `va_start` in a variadic activation sets the structure and marks it
+(`InstrStep.vaStart`), and `va_end` on it then steps by the mark
+(`Mem.vaLive`), leaving its bytes indeterminate and the mark cleared. -/
+theorem lc_vaStart_vaEnd :
+    InstrStep ctxVa ρVa (.vaStart (.temp ⟨1⟩)) memVaObj ρVa memVaStarted ∧
+      memVaStarted.vaLive 0 0 = true ∧
+      InstrStep ctxVa ρVa (.vaEnd (.temp ⟨1⟩)) memVaStarted ρVa
+        (((memVaStarted.commit (.blk 0 0 .whole) true).setAt 0 0 (List.replicate vaListSize .undef)).setLive 0 0 false) := by
+  have hst : InstrStep ctxVa ρVa (.vaStart (.temp ⟨1⟩)) memVaObj ρVa memVaStarted :=
+    .vaStart rfl (by decide) memVaObj_resolve (by simp [memVaObj]) vaObj_writable
+  have hlive : memVaStarted.vaLive 0 0 = true := by simp [memVaStarted, Mem.setLive]
+  refine ⟨hst, hlive, ?_⟩
+  have hb : memVaStarted.blocks 0 = some (Mem.setBytes vaObj 0 (vaListBytes vfT)) := by
+    simp [memVaStarted, Mem.setLive, Mem.setAt, Mem.commit, memVaObj, Mem.update]
+  have hal : Mem.Aligned memVaStarted (.blk 0 0 .whole) 8 := by
+    intro pl ⟨hc, _⟩
+    have := (hc.1 0 _ hb).1
+    simp only [Mem.setBytes, vaObj] at this
+    simp only [Ptr.loc, Mem.locOf]
+    omega
+  refine .vaEnd (by decide) (.blk hb (by simp [Mem.setBytes, vaObj]) (by simp [Mem.setBytes, vaObj, Block.isObject])
+    (by simp [Mem.setBytes, vaObj, vaListSize]) hal) hb ?_ (.inl hlive)
+  refine ⟨rfl, fun j k _ _ _ h => ?_⟩
+  simp [Block.ConstAt, Mem.setBytes, vaObj] at h
+
+/-- Outside a variadic activation (`Cfg.Ctx.va = none`) `va_start` has
+no step, whatever the memory, as `Red.vaStart` has none (C17 7.16.1.4p4:
+undefined). -/
+theorem lc_vaStart_needs_frame (m : Mem) :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρVa (.vaStart (.temp ⟨1⟩)) m ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with | vaStart hva => cases hva
+
+/-- `va_end` on a structure neither marked started nor reading as a
+started `va_list` (its bytes indeterminate) has no step (C17 7.16.1.3p2:
+undefined). -/
+theorem lc_vaEnd_unstarted :
+    ¬ ∃ ρ' m', InstrStep ctxVa ρVa (.vaEnd (.temp ⟨1⟩)) memVaObj ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | vaEnd hp hr hb hw hl =>
+    rcases hl with h | ⟨m₁, gp, ovf, reg, hg, -⟩
+    · simp [memVaObj, memArr] at h
+    · cases hg with
+      | mk hR hb' hd =>
+        cases hp
+        simp [memVaObj] at hb'
+        obtain ⟨rfl, rfl⟩ := hb'
+        cases hR
+        cases hd <;> simp_all [Mem.getBytes, vaObj, Mem.intBytes, Mem.intByte, List.range_succ]
+
+/-- The varargs builtins are told apart (`Instr.isVa`), which the bridge's
+`StaticInst` reads, through `Instr.flatRefused`, to refuse them until
+varargs-defs PR 1b-ii (the flat refusal is `Bridge.FlatTests.va_wrong`;
+selection's is `Proof.Select.OkTests.va_refused`). -/
+theorem lc_va_isVa :
+    (Instr.vaStart (.temp ⟨1⟩)).isVa = true ∧ (Instr.vaStart (.temp ⟨1⟩)).isAtomic = false ∧
+    (Instr.vaStart (.temp ⟨1⟩)).flatRefused = true ∧
+    (Instr.vaEnd (.temp ⟨1⟩)).isVa = true ∧ (Instr.vaEnd (.temp ⟨1⟩)).isAtomic = false ∧
+    (Instr.vaEnd (.temp ⟨1⟩)).flatRefused = true ∧
+    (Instr.afence .relaxed).isVa = false ∧
+    (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).flatRefused = false :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.Lc.SemTests

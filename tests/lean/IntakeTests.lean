@@ -4241,8 +4241,9 @@ private def knrFn (ps : List QualType) (knr : Bool := true) (linkage : Linkage :
 unit's definition `g`, with as many arguments as parameters of
 compatible types, is accepted (an `int`, a `long`, none); with another
 number of arguments, an `int` for an `unsigned int` (an exception of
-C17 6.5.2.2p6, refused), or of a function the unit only declares, it is
-not; nor is a call through a prototype `int (char)` of a `char`
+C17 6.5.2.2p6, refused), or of a function the unit only declares, with
+an argument, it is not (with none, `int g(); ... g()`, it is: the
+declaration case of `unprotoCallOk`, which asks for no argument); nor is a call through a prototype `int (char)` of a `char`
 definition without one (`C.funCompat` of the declared types: `char`
 changes under the promotions), or through a type without a prototype
 that has a parameter list (the frontend gives it none), or through a
@@ -4259,22 +4260,52 @@ theorem unproto_call_checked :
       unprotoCallOk #[] vaFn unprotoTy #[i0],
       unprotoCallOk #[knrFn [chQ']] vaFn (.mk intQ [chQ'] false true) #[i0],
       unprotoCallOk #[knrFn [intQ]] vaFn (.mk intQ [intQ] false false) #[i0],
-      unprotoCallOk #[{ knrFn [intQ] with type := .mk intQ [intQ] false true }] vaFn unprotoTy #[i0]] =
-    [true, true, true, false, false, false, false, false, false, false, false] := by
+      unprotoCallOk #[{ knrFn [intQ] with type := .mk intQ [intQ] false true }] vaFn unprotoTy #[i0],
+      unprotoCallOk #[{ knrFn [] with body := none }] vaFn unprotoTy #[],
+      unprotoCallOk #[{ knrFn [] with body := none }] vaFn (.mk intQ [] false true) #[]] =
+    [true, true, true, false, false, false, false, false, false, false, false, true, false] := by
   decide +kernel
 
-/-- **A function without a prototype is in the slice only as a
-definition of the unit** (`Slice.checkFunction`), of any linkage: a
-static and an external K&R definition are admitted, a static and an
-external declaration refused; and a K&R definition with a prototype is
-refused. -/
+/-- `R g();`, an external declaration without a prototype of result `r`. -/
+private def unprotoDecl (r : QualType) : FunctionDecl :=
+  { knrFn [] (linkage := .external) with body := none, definition := .none, type := .mk r [] false false }
+
+/-- **A function without a prototype passes `Slice.checkFunction` as a
+definition of the unit**, of any linkage, **or as a declaration with an
+integer, real floating or `void` result** (`Slice.unprotoDeclOk`; its
+calls must pass no argument, `unprotoCallOk`): a static and an external
+K&R definition pass, and so do a static and an external `int g();` (a
+unit that calls the static one without defining it still gets
+`slice.static`, C17 6.9p3); a K&R definition with a prototype does not.
+The other results are `unproto_decl_result_checked`'s. -/
 theorem unproto_function_checked :
     (idsOf (checkFunction (knrFn [intQ])).rejections,
       idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
       idsOf (checkFunction { knrFn [intQ] with body := none, definition := .none }).rejections,
       idsOf (checkFunction { knrFn [intQ] (linkage := .external) with body := none, definition := .none }).rejections,
       idsOf (checkFunction { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
-    ([], [], ["slice.function"], ["slice.function"], ["slice.function"]) := by
+    ([], [], [], [], ["slice.function"]) := by
+  decide +kernel
+
+/-- `unproto_function_checked`'s declarations of other results: of
+`int *` and of a structure, refused (with the structure's other
+refusals, of a result outside the slice); an external K&R definition of
+an `int *` result is admitted (`unprotoDeclOk` is for declarations, a
+definition needs none of it). -/
+theorem unproto_decl_result_checked :
+    ((idsOf (checkFunction (unprotoDecl (.mk (.pointer intQ) {} none))).rejections).contains "slice.function",
+      (idsOf (checkFunction (unprotoDecl (.mk (.composite 0) {} none))).rejections).contains "slice.function",
+      idsOf (checkFunction { knrFn [intQ] (linkage := .external) with
+        type := .mk (.mk (.pointer intQ) {} none) [] false false }).rejections) =
+    (true, true, []) := by
+  decide +kernel
+
+/-- `Slice.unprotoDeclOk`'s shape: no parameter list and no ellipsis
+(synthetic types: the frontend gives no declaration without a prototype
+either), as well as the result. -/
+theorem unproto_decl_shape_checked :
+    (unprotoDeclOk (.mk intQ [] false false), unprotoDeclOk (.mk intQ [intQ] false false),
+      unprotoDeclOk (.mk intQ [] true false)) = (true, false, false) := by
   decide +kernel
 
 /-- **The refusal a call without a prototype gets** (`Slice.checkUnprotoCall`):
@@ -4332,6 +4363,19 @@ theorem fnptr_twin_unproto_call :
       (Expr.twin? (fun c => c == 1) (.mk (.call pE #[argOf sPtrQ] unprotoTy false) intQ .rvalue (at_ "t.c"))).isSome) =
     (true, false) := by
   decide +kernel
+
+-- The address of a function the unit only declares without a prototype
+-- (`void ping();`, `Slice.unprotoDeclOk`, #1349): since fn-ptr F3e a
+-- pointer to `void ()` is a slice type, and its conversion to the
+-- compatible `void (*)(void)` is in the slice, decayed or through unary
+-- `&`; so is a call through `void (*)()` with a pointer argument. The
+-- driver still refuses the address in a non-PIE compile
+-- (`driver.fn-addr-nopie`); tests/run.sh runs these against gcc, linked
+-- -fPIE -no-pie with a lean-cc unit defining `void ping(void)` or
+-- `void ping()` (the `shared` area, fa-unproto.c).
+#guard ids? "void ping(); void (*fp)(void); int main(void) { fp = (void (*)(void))ping; return 0; }" == some []
+#guard ids? "void ping(); void (*fp)(void); int main(void) { fp = (void (*)(void))&ping; return 0; }" == some []
+#guard ids? "void ping(); int main(void) { void (*gp)() = ping; int x = 5; gp(&x); return 0; }" == some []
 
 -- Refused only for its number of arguments: the call-argument bound,
 -- not fn-ptr F3e's restriction on their types (`unprotoIndirectCountMsg`).

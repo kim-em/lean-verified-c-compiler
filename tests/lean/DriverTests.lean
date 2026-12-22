@@ -3966,6 +3966,13 @@ theorem link_compat_c17 : True := by
     "int f(); int main(void) { return f(0); }"]) (some (false, false))
   run_tac expectEq (wfLinks? ["enum __attribute__((packed)) E { A = 65536 }; int f(enum E x) { return 0; }",
     "int f(); int main(void) { return f(0u); }"]) (some (true, true))
+  -- `int f(); ... f()` against another unit's `int f(int x)`: compatible
+  -- (6.7.6.3p15), so they link, and the call is undefined in C
+  -- (6.5.2.2p6; `SemTestsCompat.compat_unproto_noarg`). Against a
+  -- variadic `int f(int x, ...)` they do not link (6.7.6.3p15).
+  run_tac expectEq (wfLinks? ["int f(); int main(void) { return f(); }", "int f(int x) { return x; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["int f(); int main(void) { return f(); }", "int f(int x, ...) { return x; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? ["int f(int x, ...) { return x; }", "int f(); int main(void) { return f(); }"]) (some (false, false))
   -- An aligned typedef's alignment is no qualifier for an object's
   -- declarations either: the definition `AI g;` (aligned to 8) satisfies
   -- a declaration of `g` as `int` (tests/link-units/int-g-decl.c); the

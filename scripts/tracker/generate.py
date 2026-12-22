@@ -490,8 +490,8 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     BASE_KEY's (None if it can): both files must be of one protocol
     version, with the same inputs, the same flags apart from the -O level,
     the same build of the workload, and the same recorded OS and C library
-    release; a runtime also needs target mode, the same arguments and the
-    same recorded host."""
+    release; a runtime also needs target mode, the same arguments, the
+    same standard input (and the table's) and the same recorded host."""
     kind = "runtime" if timed else "size"
     a, b = bench_file(bench, new_key, kind, workload), bench_file(bench, base_key, kind, workload)
     if not a and not b:
@@ -548,6 +548,12 @@ def pair_problem(bench, new_key, base_key, workload, timed):
         return "different builds or arguments"
     if timed and (not isinstance(wa.get("args"), list) or wa.get("args") != wb.get("args")):
         return "different builds or arguments"
+    # The standard input (bench/run.py's workload `stdin`: a repository
+    # file, fingerprinted with the workload's inputs, and its repeat count):
+    # a runtime needs the same on both sides, and the one the current table
+    # gives, when it gives one (a file from before the field has none).
+    if timed and (wa.get("stdin") != wb.get("stdin") or wa.get("stdin") != recipe_stdin(workload)):
+        return "different standard input"
     if timed and workload_suite(workload) == "Lua" and not all(
             isinstance(x.get("protocol", {}).get("unset_env"), list)
             and set(bench_run().RUN_UNSET_ENV) <= {v for v in x["protocol"]["unset_env"] if isinstance(v, str)}
@@ -990,9 +996,142 @@ def ctime(p, comp, level):
     return r.get("compile_seconds") if r and r.get("status") == "ok" else None
 
 
+def shown_workloads(p):
+    """The workloads whose results a row shows: its own build's (`bench`),
+    or else the bench-sized builds of its source (`bench_sized`,
+    load_bench_sized), whose ratios are labelled with what sizes them
+    (defines, arguments, standard input)."""
+    return list(p.get("bench") or p.get("bench_sized") or [])
+
+
 def bench_workload(p):
-    b = p.get("bench") or []
+    b = shown_workloads(p)
     return b[0] if b else None
+
+
+# The keys a row with bench_sized may have (theorem-ast.py's REPO_KEYS):
+# its build is then its one repository source alone, compiled with no
+# other argument, so a bench-sized workload of that source differs from it
+# only in what sizes it. Any other key (defines, include directories, a
+# driver, a generation step, libraries) is refused unless it is an empty
+# list.
+SIZED_ROW_KEYS = {"name", "title", "kind", "record", "root", "srcs", "link", "run", "witness",
+                  "args", "stdin", "unset_env", "inputs", "bench_sized"}
+
+
+def load_bench_sized(path=None):
+    """{program: [workload]} of programs.toml's `bench_sized` (docs/TRACKER.md):
+    the bench/run.py workloads that are a bench-sized build of the row's
+    own source (its one repository source, with defines, arguments or input
+    the row's run does not have). The row's build, output and theorem stay
+    its own. A DataError: a name bench/run.py's table does not have, named
+    twice or by two rows; a workload of another source, or one that the
+    row's own build and run already are; a row that also has the key
+    `bench`, or whose build is not its one source alone (SIZED_ROW_KEYS)."""
+    path = path or os.path.join(HERE, "programs.toml")
+    with open(path, encoding="utf-8") as f:
+        rows = tomlsubset.loads(f.read()).get("program", [])
+    table = {w["name"]: w for w in bench_run().WORKLOADS}
+    out, owner = {}, {}
+    for q in rows:
+        if not isinstance(q, dict) or "bench_sized" not in q:
+            continue
+        name, ws = q.get("name"), q["bench_sized"]
+        if not (isinstance(ws, list) and ws and all(isinstance(x, str) for x in ws)):
+            raise DataError(f"{path}: {name}: bench_sized is not a list of workload names")
+        if len(set(ws)) != len(ws):
+            raise DataError(f"{path}: {name}: bench_sized names a workload twice")
+        if "bench" in q:
+            raise DataError(f"{path}: {name}: has both bench and bench_sized")
+        if not (isinstance(q.get("root", ""), str) and isinstance(q.get("srcs", []), list)
+                and all(isinstance(x, str) for x in q.get("srcs", []))
+                and isinstance(q.get("args", []), list) and all(isinstance(x, str) for x in q.get("args", []))
+                and isinstance(q.get("stdin", ""), str)):
+            raise DataError(f"{path}: {name}: root, srcs, args or stdin is not of its type (a string, or a list "
+                            "of strings)")
+        extra = sorted(k for k in q if k not in SIZED_ROW_KEYS and q[k] != [])
+        if extra:
+            raise DataError(f"{path}: {name}: its build is not its one source alone ({', '.join(extra)}), "
+                            "so no workload is a bench-sized build of it")
+        missing = [x for x in ws if x not in table]
+        if missing:
+            raise DataError(f"{path}: {name}: bench_sized names {', '.join(missing)}, not a bench/run.py workload")
+        srcs = q.get("srcs") if isinstance(q.get("srcs"), list) else []
+        own = ([("repo", os.path.normpath(os.path.join(q.get("root", ""), x))) for x in srcs]
+               if q.get("record") == "repo" and len(srcs) == 1 else None)
+        for x in ws:
+            w = table[x]
+            if not own or [(root, os.path.normpath(rel)) for root, rel in w["srcs"]] != own:
+                raise DataError(f"{path}: {name}: bench_sized workload {x} is not a build of the row's own "
+                                "repository source")
+            # Sized by what sized_label names, on the workload's side:
+            # defines, arguments other than the row's, or a standard input
+            # other than the row's (another file, or repeated).
+            st = w.get("stdin")
+            sized = (w.get("defs")
+                     or (st and (st["repeat"] != 1 or st["file"][1] != q.get("stdin")))
+                     or bench_run().recorded_args(w) != list(q.get("args", [])))
+            if not sized or w.get("incs") or w.get("libs"):
+                raise DataError(f"{path}: {name}: bench_sized workload {x} is not the row's own build sized by "
+                                "defines, arguments or standard input alone")
+            if x in owner:
+                raise DataError(f"{path}: {name}: bench_sized workload {x} is also {owner[x]}'s")
+            owner[x] = name
+        out[name] = list(ws)
+    return out
+
+
+def sized_source(wl):
+    """The one repository source of bench-sized workload WL (load_bench_sized
+    checks it has one), normalized, or None."""
+    w = next((x for x in bench_run().WORKLOADS if x["name"] == wl), None)
+    srcs = w["srcs"] if w else []
+    return os.path.normpath(srcs[0][1]) if len(srcs) == 1 and srcs[0][0] == "repo" else None
+
+
+def recipe_stdin(wl):
+    """The standard input bench/run.py's table gives workload WL, as a
+    results file records it ({"file", "repeat"}), or None."""
+    w = next((x for x in bench_run().WORKLOADS if x["name"] == wl), None)
+    s_ = w.get("stdin") if w else None
+    return dict(file=s_["file"][1], repeat=s_["repeat"]) if s_ else None
+
+
+def recorded_as_table(f, wl, timed):
+    """Whether results file F's record of workload WL is the build (and,
+    for a runtime, the arguments and standard input) bench/run.py's
+    current table gives it, so the table's label describes it."""
+    w = next((x for x in bench_run().WORKLOADS if x["name"] == wl), None)
+    rec = ((f or {}).get("workloads") or {}).get(wl)
+    if w is None or not isinstance(rec, dict) or rec.get("build_id") != bench_run().build_id(w):
+        return False
+    return not timed or (rec.get("args") == bench_run().recorded_args(w) and rec.get("stdin") == recipe_stdin(wl))
+
+
+OTHER_BUILD_LABEL = ("bench-sized; a file does not record the current table's build and run, so its sizing is "
+                     "not shown")
+
+
+def ratio_sized_label(bench, base, wl, timed):
+    """The label of bench-sized workload WL's ratio against BASE: what the
+    current table sizes it by, when both files record the table's build
+    (and, for a runtime, its arguments and input); else that it is not
+    known."""
+    kind = "runtime" if timed else "size"
+    fs = [bench_file(bench, k, kind, wl) for k in (("lean-cc", "-O1"), base)]
+    return sized_label(wl) if all(recorded_as_table(f, wl, timed) for f in fs) else OTHER_BUILD_LABEL
+
+
+def sized_label(wl):
+    """What makes workload WL bench-sized: its defines, arguments and
+    standard input (bench/run.py), as the ratios' label."""
+    w = next((x for x in bench_run().WORKLOADS if x["name"] == wl), None)
+    if w is None:
+        return f"bench-sized ({wl})"
+    parts = list(w.get("defs", [])) + [x if isinstance(x, str) else x[1] for x in w.get("args", [])]
+    if "stdin" in w:
+        parts.append(f"< {w['stdin']['file'][1]} \u00d7 {w['stdin']['repeat']}")
+    return "bench-sized: " + " ".join(parts)
 
 
 # --- What the runtimes measure (docs/TRACKER.md) --------------------------
@@ -1371,6 +1510,8 @@ def bench_run_html(recipe, ctx, label):
     return ("<li>Run (" + esc(label) + "), from its build directory: <code>./PROGRAM</code> "
             + (args_html(recipe.get("args", []), ctx) or "with no arguments")
             + (" (REPO: the repository's top directory; CACHE: the benchmark cache)" if files else "")
+            + (", its standard input " + source_html(bench_source(recipe["stdin"]["file"]), ctx)
+               + f" repeated {esc(recipe['stdin']['repeat'])} times" if isinstance(recipe.get("stdin"), dict) else "")
             + (", after an untimed run at " + cmd_html(ref["args"]) + " whose output must equal "
                "the upstream reference " + source_html(bench_source(("cache", ref["file"])), ctx) if ref else "")
             + (", and an untimed validation run at " + cmd_html(val["args"]) + " of a validation build, whose "
@@ -1529,7 +1670,7 @@ def bench_measured_html(p, bench, results, ctx):
     (the results' `workloads`), in the modes of the results files shown,
     checked against what those files recorded, and how each file timed
     it."""
-    wls = p.get("bench") or []
+    wls = shown_workloads(p)
     if not wls:
         return ""
     out = [f'<h3 id="{BENCH_ID}">What the protocol runtimes measure</h3>',
@@ -1540,7 +1681,8 @@ def bench_measured_html(p, bench, results, ctx):
            + ": every source compiled as "
            + cmd_html([Ph("CC"), Ph("CFLAGS"), INC_PH, Ph("DEFINES"), "-c", "-x", "c", Ph("SOURCE"), "-o", Ph("SOURCE.o")])
            + ", linked as " + cmd_html([Ph("CC"), Ph("CFLAGS"), Ph("LDFLAGS"), Ph("OBJECTS"), "-o", Ph("PROGRAM"), Ph("LIBS")])
-           + ", then run as a whole process (standard input empty, standard output and error to files; wall clock from "
+           + ", then run as a whole process (standard input empty unless the run names one, standard output and "
+           "error to files; wall clock from "
            "its launch to its <code>wait4</code>), the warm-up and each timed run's output "
            "checked against the workload's expected value in " + source_html({"repo": "bench/expected.tsv"}, ctx)
            + " (except where a results file below says the first run of the measured recipe supplied that "
@@ -1580,6 +1722,8 @@ def bench_measured_html(p, bench, results, ctx):
         arg_files = []
         for m in cand:
             fs = [bench_source(x) for x in modes[m]["args"] if not isinstance(x, str)]
+            if isinstance(modes[m].get("stdin"), dict):
+                fs.append(bench_source(modes[m]["stdin"]["file"]))
             arg_files += fs
             used_by[m] += [s["repo"] for s in fs if "repo" in s]
         repo_used = sorted({x for m in cand for x in used_by[m]})
@@ -1624,6 +1768,13 @@ def bench_measured_html(p, bench, results, ctx):
                     probs.append(f"{who}: it records no arguments")
                 elif rec["args"] != want["recorded_args"]:
                     probs.append(f"{who}: it ran {args_text(rec['args'])}, not the recipe's arguments")
+                # The standard input: the file and repeat the recipe gives
+                # (a JSON pair, ["repo", path]), as bench/run.py records them.
+                ws_ = want.get("stdin") if isinstance(want.get("stdin"), dict) else None
+                want_in = dict(file=ws_["file"][1], repeat=ws_["repeat"]) if ws_ else None
+                if rec.get("stdin") != want_in:
+                    probs.append(f"{who}: its standard input ({rec.get('stdin') or 'none'}) is not the recipe's "
+                                 f"({want_in or 'none'})")
                 for key, part, fields in (("reference_check", "reference", ("args", "file")),
                                           ("validation_run", "validate", ("args",))):
                     got = rec.get(key) if isinstance(rec.get(key), dict) else None
@@ -1970,8 +2121,10 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
                 r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
                 mark = (grade_mark(ratio_grade(bench, ("lean-cc", "-O1"), base, w, timed), BENCH_FILES_ID)
                         if r is not None else "")
+                lab = (f'<br><span class="small sized-label">{esc(ratio_sized_label(bench, base, w, timed))}</span>'
+                       if r is not None and p.get("bench_sized") and not p.get("bench") else "")
                 cells.append(f'<td class="num">{ratio_link(r, name, BENCH_ID + "-" + w if w else BENCH_ID)}'
-                             f'{mark}</td>')
+                             f'{mark}{lab}</td>')
         cells.append('<td class="spacer-col"></td>')
         out.append("<tr>" + "".join(cells) + "</tr>")
     out.append("</tbody></table></div>")
@@ -2429,6 +2582,10 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
         out.append(f"<tr><th>Source</th><td>{units}{' (this repository)' if ours else ''}</td></tr>")
     if p.get("bench"):
         out.append(f"<tr><th>Benchmark workloads</th><td>{esc(', '.join(p['bench']))}</td></tr>")
+    elif p.get("bench_sized"):
+        out.append("<tr><th>Bench-sized workloads</th><td>"
+                   + "; ".join(f"{esc(x)} ({esc(sized_label(x))})" for x in p["bench_sized"])
+                   + " (this row's own build is the source without them)</td></tr>")
     out.append(f"<tr><th>Units</th><td>{len(p.get('units', []))}</td></tr>")
     if thm is not None:
         out.append("<tr><th>Theorem</th>" + theorem_cell(thm, results, repo, page=True) + "</tr>")
@@ -2515,8 +2672,18 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
                    "(docs/BENCHMARKS.md), which this page does not check; a smoke-mode or other "
                    "median is labelled as such "
                    "(median wall-clock seconds; total loadable size in bytes).</p>")
-        for wl in p.get("bench", []):
-            out.append(f"<h3>{esc(wl)}</h3>")
+        sized = bool(p.get("bench_sized")) and not p.get("bench")
+        if sized:
+            out.append("<p>This row's own build (above) is its source as the tracker compiles it; these are "
+                       "bench-sized builds of the same source (bench/run.py's defines, arguments or input, named "
+                       "with each), so their runtimes and ratios are of that build, not of this row's.</p>")
+        for wl in shown_workloads(p):
+            # The table's label only if every file shown records its build
+            # (and, for a runtime, its arguments and input).
+            shown_ok = all(recorded_as_table(f, wl, kind == "runtime") for key in bench
+                           for kind in ("runtime", "size") for f in [bench_file(bench, key, kind, wl)] if f)
+            out.append(f"<h3>{esc(wl)}" + (f" ({esc(sized_label(wl) if shown_ok else OTHER_BUILD_LABEL)})"
+                                           if sized else "") + "</h3>")
             out.append('<table class="striped"><thead><tr><th>Compiler</th>'
                        + "".join(f'<th class="num">{esc(lv)}</th>' for lv in RUN_LEVELS + ["-Os"])
                        + "</tr></thead><tbody>")
@@ -2553,7 +2720,7 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
                     out.append(f"<tr><td>{esc(label)}</td>{''.join(cells)}</tr>")
                 out.append("</tbody></table>")
         prov = []
-        for wl in p.get("bench", []):
+        for wl in shown_workloads(p):
             for key in sorted(bench):
                 for kind in ("runtime", "size"):
                     b = bench_file(bench, key, kind, wl)
@@ -2570,7 +2737,7 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
         out.append(bench_measured_html(p, bench, results, ctx))
         if any(k[0] == "lean-cc" for k in bench):
             probs = []
-            for wl in p.get("bench", []):
+            for wl in shown_workloads(p):
                 absent = []
                 for base, timed in offered_pairs():
                     why = pair_problem(bench, ("lean-cc", "-O1"), base, wl, timed)
@@ -2630,7 +2797,19 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
                 results, repo)
 
 
-def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None):
+def sized_row(p, sized):
+    """Whether collected row P is the row SIZED (load_bench_sized) links
+    bench-sized workloads to: of its name, no workload of its own (bench),
+    record repo, and its one recorded unit those workloads' one repository
+    source."""
+    ws = sized.get(p.get("name")) or []
+    units = p.get("units")
+    return (bool(ws) and not p.get("bench") and p.get("record") == "repo"
+            and isinstance(units, list) and len(units) == 1 and isinstance(units[0], str)
+            and all(os.path.normpath(units[0]) == sized_source(w) for w in ws))
+
+
+def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None, sized=None):
     if not URL.fullmatch(repo):
         raise DataError(f"bad --repo-url {repo!r}")
     if thms is None:
@@ -2640,6 +2819,11 @@ def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None):
     # it was.
     check_witness_rows(results, ubs)
     check_build_rows(results)
+    # The rows' bench-sized workloads (programs.toml), shown with a row
+    # whose own build is no workload.
+    sized = load_bench_sized() if sized is None else sized
+    results = dict(results, programs=[dict(p, bench_sized=sized[p["name"]]) if sized_row(p, sized) else p
+                                      for p in results.get("programs", [])])
     per_prog, ustats, rstats = analyse(results, ubs, rules)
     os.makedirs(os.path.join(out_dir, "p"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "static"), exist_ok=True)
