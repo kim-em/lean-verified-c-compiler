@@ -947,8 +947,9 @@ Specification (`VerifiedCCSpec`):
   `codeUnmapped` (the segments' and the code's ranges). (iv) The
   loader's data objects (`Link.loaderDataObjs`, the inventory's
   `loader_data_objects`) are listed by the joint source and target
-  (`Main.dynSrc`, `Main.dynImage`), private at startup (`C.ExportReach`,
-  #1304), and written by the environment only before the handoff
+  (`Main.dynSrc`, `Main.dynImage`), private at startup unless the
+  environment reaches a pointer to one there (`C.ExportReach`, #1304),
+  and written by the environment only before the handoff
   (`C.EnvOp.loaderWrite`). The statement asks that no foreign component
   other than the loader's (`ldso`) names one of them, which the
   inventory checks, fail-closed, on the `lean-cc`-built `libc.so`

@@ -835,8 +835,11 @@ How the statement carries these:
   sets it). The joint source lists those objects (`dynSrc`,
   `Link.loaderDataObjs`): the environment may write them before the
   handoff, one byte per operation (`C.EnvOp.loaderWrite`), and the
-  startup leaves them private, so after the handoff nothing but checked
-  code writes them (`C.ExportReach`). The target lists them too
+  startup leaves them private unless a block the environment reaches at
+  startup holds a pointer to one or the environment owns it
+  (`C.ExportReach`): a foreign block holding such a pointer is what
+  `OnlyLoaderNames` rules out, and a checked unit's pointer shares the
+  object, as C17 requires. The target lists them too
   (`dynImage`). The premise that no foreign component other than the
   loader's names one of them is what makes the loader the only
   environment code that can reach them. The inventory script checks it,
@@ -935,8 +938,9 @@ def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P 
 /-- **The joint source** of the resolved units `R`: their link, listing
 the loader's data objects (`Link.loaderDataObjs`), so that the
 environment may write those before the handoff (`C.EnvOp.loaderWrite`)
-and, the startup leaving them private, by no other means unless checked
-code reveals them. -/
+and, the startup leaving them private unless the environment reaches a
+pointer to one there (`C.ExportReach`), by no other means unless a
+boundary crossing shares them. -/
 def dynSrc (T : Target) (R : List (Opts × Ast.Program)) : C.Linked :=
   { srcOf T R with loaderObjs := Link.loaderDataObjs }
 
