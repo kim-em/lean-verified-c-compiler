@@ -3294,7 +3294,8 @@ theorem res_derefIn (hS : Setting Γ X) : ∀ x : Expr, ∀ p sb, x.node = .dere
 end
 
 /-- `res_expr` with the strict types: on today's slice the checks give a
-type with no volatile part (`SOk.nonvol`). -/
+type with no volatile part that is not a pointer to a volatile object
+(`SOk.nonvol`), which together give the strict projection. -/
 theorem res_exprS (hS : Setting Γ X) (e : Expr) (hw : ExprWT Γ e) (hs : SOk X e) : ResS vo X e :=
   (res_expr hS e hw hs).strictOf hs
 

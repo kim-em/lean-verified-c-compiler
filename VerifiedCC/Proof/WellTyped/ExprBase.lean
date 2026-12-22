@@ -108,18 +108,21 @@ refuses volatile objects today, so its checks give only the strict facts
 (`SOk.nonvol`); volatile c-2c PR 2 admits them and gives the volatile
 disjuncts. `volObjTy` mirrors that PR's `Slice.volObjTy`. -/
 
-/-- A volatile object type of the slice: an integer type of the slice or
-a pointer of the slice to an object or `void`, with `volatile` admitted,
-or an array of a fixed, positive length of them. -/
+/-- The object shapes the volatile slice admits, with `volatile` permitted
+but not required: an integer type of the slice or a pointer of the slice
+to an object or `void`, or an array of a fixed, positive length of them.
+It holds for plain `int`; `ObjTyV`'s second disjunct separately requires
+a volatile part (`C.hasVolatile`). -/
 def volObjTy : QualType → Bool
   | .mk (.array e (.fixed n)) q _ => Slice.sliceQualsAt true q && decide (0 < n) && volObjTy e
   | .mk (.int k) q _ => Slice.sliceQualsAt true q && Slice.intKindOk k
   | .mk t@(.pointer _) q _ => Slice.sliceQualsAt true q && (Slice.CType.slice? t).isSome && !Slice.CType.isFnPtr t
   | _ => false
 
-/-- A pointer, with the slice's qualifiers, to a volatile object of the
-slice with a volatile part: the value of a decay of a volatile array, or
-of pointer arithmetic on one. -/
+/-- A pointer type, with the slice's qualifiers, whose target is a
+`volObjTy` with a volatile part, such as `volatile int *`. In the volatile
+slice of c-2c PR 2 such values come from a volatile array's decay and
+pointer arithmetic on it. -/
 def VolPtrTy (q : QualType) : Prop :=
   ∃ pq qs w, q = .mk (.pointer pq) qs w ∧ Slice.sliceQuals qs = true ∧ C.hasVolatile pq = true ∧ volObjTy pq = true
 
@@ -159,14 +162,15 @@ def Res (vo : Bool) (X : Typed.Ctx) (e : Expr) : Prop :=
   (e.cat = .rvalue → Typed.expr X e true false vo = true ∧ ValTyV vo e.ty) ∧
     (e.cat = .lvalue → Typed.lvalue X e true false vo = true ∧ ObjTyV vo e.ty)
 
-/-- `Res` with the strict types of the slice (`ValTy`, `ObjTy`): what the
-proof of a node uses of its operands, of types with no volatile part
+/-- `Res` with the strict types of the slice (`ValTy`, `ObjTy`): what a
+node proof uses when it needs strict type facts of an operand
 (`Res.strict`). -/
 def ResS (vo : Bool) (X : Typed.Ctx) (e : Expr) : Prop :=
   (e.cat = .rvalue → Typed.expr X e true false vo = true ∧ ValTy e.ty) ∧
     (e.cat = .lvalue → Typed.lvalue X e true false vo = true ∧ ObjTy e.ty)
 
-/-- **`Res` of an expression whose type has no volatile part** is `ResS`. -/
+/-- **`Res` of an expression whose type has no volatile part and is not a
+pointer to a volatile object** (`VolPtrTy`) is `ResS`. -/
 theorem Res.strict {vo : Bool} {X : Typed.Ctx} {e : Expr} (h : Res vo X e) (hn : C.hasVolatile e.ty = false)
     (hp : ¬ VolPtrTy e.ty) : ResS vo X e :=
   ⟨fun hc => ⟨(h.1 hc).1, (h.1 hc).2.strict hp⟩, fun hc => ⟨(h.2 hc).1, (h.2 hc).2.strict hn⟩⟩
@@ -212,8 +216,8 @@ theorem ObjTy.quals {q : QualType} (h : ObjTy q) : Slice.sliceQuals q.quals = tr
   h.elim object_quals fun h => h.elim compObject_quals flt_quals
 
 /-- **The two views agree on an object type of the slice**: `sliceV? q =
-slice? q`, `some` on a scalar, `none` on an array, a structure or union
-and a floating type. -/
+slice? q`, `some` on the slice's integer and pointer object types, `none`
+on an array, a structure or union and a floating type. -/
 theorem ObjTy.sliceV {q : QualType} (h : ObjTy q) : Slice.QualType.sliceV? q = Slice.QualType.slice? q := by
   obtain ⟨t, qs, w⟩ := q
   apply sliceV_eq
@@ -845,8 +849,9 @@ theorem ValTy.not_volPtr {q : QualType} (h : ValTy q) : ¬ VolPtrTy q := by
   · cases h
 
 /-- **The slice's checks give a type with no volatile part** (today's
-slice refuses volatile objects): an expression the slice admits has a
-type with no volatile part that is not a pointer to a volatile object. -/
+slice refuses volatile objects): an expression that passes the slice's
+ordinary, non-discarded check (`SOk`, `d := false`) has a type with no
+volatile part that is not a pointer to a volatile object. -/
 theorem SOk.nonvol {X : Typed.Ctx} {e : Expr} (hs : SOk X e) :
     C.hasVolatile e.ty = false ∧ ¬ VolPtrTy e.ty := by
   obtain ⟨n, ty, c, loc⟩ := e
@@ -870,7 +875,9 @@ theorem SOk.nonvol {X : Typed.Ctx} {e : Expr} (hs : SOk X e) :
     · exact ⟨h.hasVolatile, h.not_volPtr⟩
     · exact ⟨h.hasVolatile, h.not_volPtr⟩
 
-/-- `Res.strict` on an expression the slice admits. -/
+/-- `Res.strict` on an expression that passes the slice's ordinary,
+non-discarded check (`SOk`, `d := false`). An expression admitted only
+as a discarded statement does not supply this premise. -/
 theorem Res.strictOf {vo : Bool} {X : Typed.Ctx} {e : Expr} (h : Res vo X e) (hs : SOk X e) : ResS vo X e :=
   h.strict hs.nonvol.1 hs.nonvol.2
 
