@@ -7,7 +7,8 @@ import VerifiedCC.Frontend.UnionAdmitB1
 /-!
 # B1: the touch of an access (ledger 188 H a, A2)
 
-A step whose redex is a covered access node (`accessLv?`) whose
+A step whose redex is an access node (`accessLv?`) that is covered
+(`Expr.covered`, which excludes volatile accesses), whose
 operands are not ambiguous pointers (`NotAmbR`), and whose lvalue's type
 has a chunk (`C.accessOf`; so not a structure or union, whose accesses
 also match `accessLv?`), makes its touches of positive size at the
@@ -23,8 +24,11 @@ namespace VerifiedCC.Frontend.Slice
 open LeanCFrontend LeanCFrontend.Ast
 
 mutual
-/-- A conservative mark that the evaluation of the position `q` is over
-in the state `r`: along `q` (an operand of a node, an arm of a sequenced
+/-- A conservative mark that no operator redex can occur at the
+position `q` in the state `r` or any later state (it does not say the
+position was evaluated: under `0 && rhs` once that is a value, the
+positions of `rhs` are passed too, 6.5.13p4, as are those of an
+unchosen `?:` arm): along `q` (an operand of a node, an arm of a sequenced
 operator, through a pending store, as `PlugAt` goes), `r` reaches a
 finished state, a call in progress, or the first operand of a sequenced
 operator, which is finished; along a node it never takes an operand the

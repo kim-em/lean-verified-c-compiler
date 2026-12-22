@@ -15,9 +15,10 @@ result is a pending store whose effect is still to come; `Passed` means
 only that no operator redex is at that position again,
 `plugAt_passed`). So they share one designator, and the valuation each
 gives (`ValOk`, at the position, `access_made`) can be chosen once per
-position. The keys only that position's designation reads are its
-opaque root and its subscript slots (`LocalTo`); the bases of named and
-`ptr` roots are shared by all positions, fixed by `rootBase`. So the
+position. Of the keys a position's designation reads, its opaque root
+and its subscript slots are local to the position (`LocalTo`); the
+bases of named and `ptr` roots are shared by all positions, fixed by
+`rootBase`. So the
 choices combine into one valuation (`b1`).
 -/
 
@@ -25,7 +26,7 @@ namespace VerifiedCC.Frontend.Slice
 
 open LeanCFrontend LeanCFrontend.Ast
 
-/-! ## Positions whose evaluation is over -/
+/-! ## Positions where no operator redex can occur again -/
 
 theorem passed_op {n : ExprNode} {ty : QualType} {ks : List C.RExpr} : ¬ Passed (.op n ty ks) [] := by
   simp [Passed]
@@ -231,7 +232,9 @@ variable {X : C.Ctx} {e : Expr} {size : QualType → Option Nat} {addr : List St
   {B : DRoot → Option (C.BlockId × Nat)}
 
 /-- A touch the step makes at a position with a designation: of the
-access node there, whose result is finished, and matching the
+access node there, whose result is passed (for a deferred store a
+pending store, whose footprint already holds the write's touch while
+the memory write is still to come, 6.5.16p3), and matching the
 designation under a valuation that fixes `B` (`access_made`, `ValOk`). -/
 theorem new_entry {ret : Bool} {r x y r' : C.RExpr} {m m' : C.Mem} {k' : Expr} (hc : Expr.covered e = true)
     (hsz : SizeAgrees X size) (hred : C.Red X x m y m')
@@ -277,7 +280,7 @@ def Inv (X : C.Ctx) (B : DRoot → Option (C.BlockId × Nat)) (size : QualType �
 
 theorem Inv.run {pb : String → Option (C.BlockId × Nat)} (hc : Expr.covered e = true) (hsz : SizeAgrees X size)
     {r : C.RExpr} {m : C.Mem} {H : Hist} (h : ExprRun X e (StepOk addr e pb) r m H) :
-    Inv X (rootBase X pb) size addr e r H := by
+    Inv X (rootBase X addr pb) size addr e r H := by
   induction h with
   | start => intro q t d h; exact h.elim
   | @red r x y r' m m' H hrun hp hred hg ih =>
@@ -317,19 +320,18 @@ end Run
 
 /-! ## One valuation -/
 
-/-- A valuation that agrees with `σ` on the root and slots of a
-designation local to `p`, and with `B` on every root that is not
-opaque, matches what `σ`
-matches. -/
+/-- A valuation that agrees with `σ` on the slots of a designation local
+to `p` and on its root if that is `p`'s opaque root, and with `B` on
+every root that is not opaque, matches what `σ` matches. -/
 theorem at_congr {cs : Array Composite} {B : DRoot → Option (C.BlockId × Nat)} {σ v : DVal} {p : List Nat}
     {d : Desig} {t : C.Touch} (hl : LocalTo p (d.root, d.path)) (hf : Fixes B σ)
-    (hvb : ∀ r, (∀ q, r ≠ .opaque q) → v.base r = B r) (hvo : v.base (.opaque p) = σ.base (.opaque p))
+    (hvb : ∀ r, (∀ q, r ≠ .opaque q) → v.base r = B r) (hvo : d.root = .opaque p → v.base (.opaque p) = σ.base (.opaque p))
     (hvi : ∀ j, v.idx (p, j) = σ.idx (p, j)) (h : Desig.At cs σ d t) : Desig.At cs v d t := by
   obtain ⟨o, k, hb, hk, ho, hs, hr, hkd⟩ := h
   have hbase : v.base d.root = σ.base d.root := by
     by_cases hq : ∃ q, d.root = .opaque q
     · obtain ⟨q, hq⟩ := hq
-      have := hl.1 q hq; subst this; rw [hq, hvo]
+      have := hl.1 q hq; subst this; rw [hq, hvo hq]
     · have hn : ∀ q, d.root ≠ .opaque q := fun q h => hq ⟨q, h⟩
       rw [hvb _ hn, hf _ hn]
   have hpath : pathOff cs v d.path = pathOff cs σ d.path := by
@@ -338,32 +340,48 @@ theorem at_congr {cs : Array Composite} {B : DRoot → Option (C.BlockId × Nat)
     obtain ⟨a, b⟩ := sl; simp only at h1; subst h1; exact hvi b
   exact ⟨o, k, by rw [hbase]; exact hb, by rw [hpath]; exact hk, ho, hs, hr, hkd⟩
 
-/-- **B1**: for a run each of whose steps meets `StepOk` for one `pb`,
-one valuation matches every touch of positive size the run has produced
-at a position with a designation. `StepOk`'s two conditions, `NoAmb`
-(#1253) and `PtrStable` (#1255), are debts PR B's composed theorem must
-not carry; they are asked of this run's steps only. -/
+/-- **B1**: for a run each of whose red steps meets `StepOk` for one
+`pb`, one valuation `v` matches every touch of positive size the run
+has produced at a position with a designation. `StepOk`'s two
+conditions, `NoAmb` (#1253) and `PtrStable` (#1255), are debts PR B's
+composed theorem must not carry; they are asked of this run's red steps
+only.
+
+For `DVal.Wf` (A3), `v`'s bases are those of `rootBase` on every root
+that is not opaque (only the root record extraction gives each variable
+has a base, and a `ptr` root has `pb`'s), and an opaque root `.opaque q`
+has a base only where a touch at `q` has a designation whose root it
+is. -/
 theorem b1 {X : C.Ctx} {e : Expr} {size : QualType → Option Nat} {addr : List String} {r : C.RExpr}
     {m : C.Mem} {H : Hist} {pb : String → Option (C.BlockId × Nat)} (hc : Expr.covered e = true)
     (hsz : SizeAgrees X size) (h : ExprRun X e (StepOk addr e pb) r m H) :
-    ∃ v, Agrees (X.L.comps X.act.unit) size addr e H v := by
+    ∃ v, Agrees (X.L.comps X.act.unit) size addr e H v ∧ Fixes (rootBase X addr pb) v ∧
+      ∀ q bo, v.base (.opaque q) = some bo →
+        ∃ t d, H q t ∧ 0 < t.size ∧ occDesig size addr e q = some d ∧ d.root = .opaque q := by
   classical
   have hinv := Inv.run (size := size) hc hsz h
   have hch : ∀ q, ∃ σ : DVal, (∃ t d, H q t ∧ 0 < t.size ∧ occDesig size addr e q = some d) →
-      ∃ t d, H q t ∧ 0 < t.size ∧ occDesig size addr e q = some d ∧ Fixes (rootBase X pb) σ ∧
+      ∃ t d, H q t ∧ 0 < t.size ∧ occDesig size addr e q = some d ∧ Fixes (rootBase X addr pb) σ ∧
         Desig.At (X.L.comps X.act.unit) σ d t := by
     intro q
     by_cases hq : ∃ t d, H q t ∧ 0 < t.size ∧ occDesig size addr e q = some d
     · obtain ⟨t, d, hH, hp, hd⟩ := hq
       obtain ⟨-, ⟨σ, hf, ha⟩, -⟩ := hinv q t d hH hp hd
       exact ⟨σ, fun _ => ⟨t, d, hH, hp, hd, hf, ha⟩⟩
-    · exact ⟨⟨rootBase X pb, fun _ => 0⟩, fun h => absurd h hq⟩
+    · exact ⟨⟨rootBase X addr pb, fun _ => 0⟩, fun h => absurd h hq⟩
   let σq : List Nat → DVal := fun q => Classical.choose (hch q)
   have hσq := fun q => Classical.choose_spec (hch q)
   let v : DVal := ⟨fun r => match r with
-      | .opaque q => (σq q).base (.opaque q)
-      | r => rootBase X pb r, fun sl => (σq sl.1).idx sl⟩
-  refine ⟨v, fun p t d hpr hpos hd => ?_⟩
+      | .opaque q => if ∃ t d, H q t ∧ 0 < t.size ∧ occDesig size addr e q = some d ∧ d.root = .opaque q
+          then (σq q).base (.opaque q) else none
+      | r => rootBase X addr pb r, fun sl => (σq sl.1).idx sl⟩
+  refine ⟨v, fun p t d hpr hpos hd => ?_, fun r hr => ?_, fun q bo hq => ?_⟩
+  rotate_left
+  · cases r <;> first | rfl | exact absurd rfl (hr _)
+  · simp only [v] at hq
+    split at hq
+    · assumption
+    · cases hq
   obtain ⟨t₀, hH₀, hold⟩ := hpr
   obtain ⟨hw, hblk, hoff, hsize, hrep, hkind, -, -⟩ := hold
   have hpos₀ : 0 < t₀.size := hsize ▸ hpos
@@ -378,7 +396,11 @@ theorem b1 {X : C.Ctx} {e : Expr} {size : QualType → Option Nat} {addr : List 
     ⟨o, k, by rw [← hblk, hb₀]; exact hb, hk, by rw [← hoff, ho₀]; exact ho, by rw [← hsize]; exact hs₀,
       by rw [← hrep]; exact hr₀, by rw [← hkind]; exact hk₀⟩
   obtain ⟨l, hdp⟩ := occDesig_parts hd
-  refine at_congr (localTo_desigPath hdp) hf (fun r hr => ?_) rfl (fun _ => rfl) hat
-  cases r <;> first | rfl | exact absurd rfl (hr _)
+  refine at_congr (localTo_desigPath hdp) hf (fun r hr => ?_) (fun hro => ?_) (fun _ => rfl) hat
+  · cases r <;> first | rfl | exact absurd rfl (hr _)
+  · simp only [v]
+    split
+    · rfl
+    · rename_i hn; exact absurd ⟨t₀, d, hH₀, hpos₀, hd, hro⟩ hn
 
 end VerifiedCC.Frontend.Slice

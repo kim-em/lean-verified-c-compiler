@@ -12,27 +12,36 @@ B1 needs one valuation for a whole execution, so it is stated over
 `ExprRun`, which threads the memory: each step of a redex is from the
 memory the previous step left. A call's start and return may change the
 memory arbitrarily (the callee runs in between). `ExprRun` is an
-over-approximation of the semantics' evaluation: it omits the guards
-`Step.exprStep` adds to a redex step (the `ExprConflict` check, 6.5p2)
-and the sequencing of a call (6.5.2.2p10). Every `ExprRun` is an
-`ExprReachH` (`ExprRun.reachH`), so B2 applies to it.
+over-approximation of the covered evaluation (`Expr.covered`: no
+volatile access, whose steps are `Step.vol`'s, not `C.Red`'s): its
+states are abstract run states. It omits the guards `Step.exprStep` adds
+to a redex step (the `ExprConflict` check, 6.5p2: a run may go on where
+the semantics has only the conflict's transition), and a call's start
+asks only that the operands be values, not the call's validation (a
+callee to enter, 6.5.2.2p1) or its scheduling (6.5.2.2p10). A return
+keeps the semantics' settling of the call's footprint (`PlugRet`'s
+`fp.settleCall`). Every `ExprRun` is an `ExprReachH` (`ExprRun.reachH`),
+so B2 applies to it.
 
 Each red step of an `ExprRun` carries a condition `G` on its redex and
-result. `b1` concludes `Agrees` for one valuation for a run whose every
-step meets `StepOk`, two conditions that are debts PR B's composed
-theorem must not carry, each about the steps of that run only: no
-operand of a step is an ambiguous pointer (`NoAmb`, `Ptr.amb`, #1253),
-and each read of a `ptr` root that gives a block pointer gives the one
-pointer `pb` names for that root (`PtrStable`, #1255).
+result (a call's start and return carry none). `b1` concludes `Agrees`
+for one valuation for a run whose every red step meets `StepOk`, two
+conditions that are debts PR B's composed theorem must not carry, each
+about the red steps of that run only: no operand of a step is an
+ambiguous pointer (`NoAmb`, `Ptr.amb`, #1253), and each read of a `ptr`
+root that gives a block pointer gives the one pointer `pb` names for
+that root (`PtrStable`, #1255).
 -/
 
 namespace VerifiedCC.Frontend.Slice
 
 open LeanCFrontend LeanCFrontend.Ast
 
-/-- The states and memories the evaluation of the full expression `e`
-passes through in its own activation, with context `X`, and which nodes
-made each touch (as `ExprReachH`): each step of a redex is from the
+/-- Abstract run states and memories of the evaluation of the full
+expression `e` in its own activation, with context `X`, and which nodes
+made each touch (as `ExprReachH`); an over-approximation of the states
+the evaluation passes through (the module docstring lists the guards it
+omits): each step of a redex is from the
 memory the previous step left, and its redex `x` and result `y` meet
 `G x y`; a call's start and its return may leave any memory (the callee
 runs in between). -/
@@ -112,10 +121,15 @@ def StepOk (addr : List String) (e : Expr) (pb : String → Option (C.BlockId ×
 /-! ## Decompositions of designators -/
 
 /-- The bases of the roots that do not depend on an access: a variable's
-block at offset 0, and the pointer `pb` gives a `ptr` root. -/
-def rootBase (X : C.Ctx) (pb : String → Option (C.BlockId × Nat)) : DRoot → Option (C.BlockId × Nat)
-  | .named _ true x => (X.act.locals x).map (·, 0)
-  | .named _ false x => (X.L.resolve X.act.unit x).map (·, 0)
+block at offset 0, for the one root record extraction gives the variable
+(`Expr.desigPath`: a local's `unreached` flag is whether `addr` leaves
+it out, a global's is `false`), and the pointer `pb` gives a `ptr` root.
+Every other named root has no base, so two named roots never share a
+variable's block through the flag alone (`DVal.Wf.named_ne`). -/
+def rootBase (X : C.Ctx) (addr : List String) (pb : String → Option (C.BlockId × Nat)) :
+    DRoot → Option (C.BlockId × Nat)
+  | .named u true x => if u = !addr.contains x then (X.act.locals x).map (·, 0) else none
+  | .named u false x => if u = false then (X.L.resolve X.act.unit x).map (·, 0) else none
   | .ptr x => pb x
   | .opaque _ => none
 
@@ -136,10 +150,12 @@ def DecOk (cs : Array Composite) (B : DRoot → Option (C.BlockId × Nat)) (rp :
     (p : C.Ptr) : Prop :=
   ∀ b off, p = .blk b off → ∃ σ, Fixes B σ ∧ PtrAt cs σ rp p
 
-/-- A finished state of the source node `k`: its designator decomposes
-along `k`'s designation path, for every access position; its pointer
-value along `k`'s path as the operand of a `*` (`Expr.ptrDesig`), and
-the pointer of an array decay along the array's path. -/
+/-- A finished state of the source node `k`: where its designator is a
+block pointer and `k` has an extracted designation path, the designator
+decomposes along that path, for every access position; where its value
+is a block pointer, it decomposes along `k`'s path as the operand of a
+`*` (`Expr.ptrDesig`), and the pointer of an array decay along the
+array's path. A null or ambiguous pointer asks nothing (`DecOk`). -/
 def ValOk (cs : Array Composite) (B : DRoot → Option (C.BlockId × Nat)) (addr ws : List String)
     (k : Expr) : C.RExpr → Prop
   | .loc p _ => ∀ pos rp, Expr.desigPath addr ws pos k = some rp → DecOk cs B rp p
@@ -205,8 +221,10 @@ theorem pathOff_congr {cs : Array Composite} {σ σ' : DVal} :
     simp only [pathOff, pathOff_congr (p := p) (fun s l sl hm => h s l sl (List.mem_cons_of_mem _ hm)),
       h s l sl List.mem_cons_self]
 
-/-- A root and path that only the access at `pos` names: an opaque root
-is `pos`'s, and every slot is `pos`'s, at a place before the path's end. -/
+/-- The keys of a root and path that are local to the access at `pos`:
+an opaque root, if the root is one, is `pos`'s, and every subscript slot
+is `pos`'s, at a place before the path's end. Named and `ptr` roots are
+shared by every position that names them. -/
 def LocalTo (pos : List Nat) (rp : DRoot × List DStep) : Prop :=
   (∀ q, rp.1 = .opaque q → q = pos) ∧ ∀ s l sl, DStep.elem s l sl ∈ rp.2 → sl.1 = pos ∧ sl.2 < rp.2.length
 
@@ -302,21 +320,21 @@ theorem norm_notAmb {m : C.Mem} {p : C.Ptr} (h : NotAmb p) : m.norm p = p := by
 /-- A local variable's designator is its block. -/
 theorem valOk_localVar {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x : String} {b : C.BlockId}
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} {f : C.Footprint} (hx : X.act.locals x = some b) :
-    ValOk cs (rootBase X pb) addr ws (.mk (.var (.local x)) ty cat loc) (.loc (.blk b 0) f) := by
+    ValOk cs (rootBase X addr pb) addr ws (.mk (.var (.local x)) ty cat loc) (.loc (.blk b 0) f) := by
   intro pos rp h b' off hp
   simp only [Expr.desigPath, Option.some.injEq] at h; subst h
   cases hp
-  exact ⟨⟨rootBase X pb, fun _ => 0⟩, fun _ _ => rfl, b, 0, 0, 0, rfl, by simp [rootBase, hx], rfl, by simp⟩
+  exact ⟨⟨rootBase X addr pb, fun _ => 0⟩, fun _ _ => rfl, b, 0, 0, 0, rfl, by simp [rootBase, hx], rfl, by simp⟩
 
 /-- A global's designator is its symbol's block. -/
 theorem valOk_globalVar {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x : String} {b : C.BlockId}
     {nm : Option String} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {f : C.Footprint}
     (hx : X.L.resolve X.act.unit x = some b) :
-    ValOk cs (rootBase X pb) addr ws (.mk (.var (.global x nm)) ty cat loc) (.loc (.blk b 0) f) := by
+    ValOk cs (rootBase X addr pb) addr ws (.mk (.var (.global x nm)) ty cat loc) (.loc (.blk b 0) f) := by
   intro pos rp h b' off hp
   simp only [Expr.desigPath, Option.some.injEq] at h; subst h
   cases hp
-  exact ⟨⟨rootBase X pb, fun _ => 0⟩, fun _ _ => rfl, b, 0, 0, 0, rfl, by simp [rootBase, hx], rfl, by simp⟩
+  exact ⟨⟨rootBase X addr pb, fun _ => 0⟩, fun _ _ => rfl, b, 0, 0, 0, rfl, by simp [rootBase, hx], rfl, by simp⟩
 
 /-- `*q` designates what `q` points to. -/
 theorem valOk_deref {q : Expr} {sb : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {p : C.Ptr}
@@ -381,8 +399,8 @@ theorem ptrDesig_other {pos : List Nat} {q : Expr}
   · exact absurd rfl (hq _ _ _ _ _ _)
   · rfl
 
-/-- Pointer arithmetic on a pointer that is not ambiguous stays in its
-block. -/
+/-- A successful `Mem.PtrAdd` on a pointer that is not ambiguous starts
+from a block pointer and stays in its block (6.5.6p7–8). -/
 theorem ptrAdd_blk {m : C.Mem} {p p' : C.Ptr} {k : Int} (hn : NotAmb p) (ha : m.PtrAdd (m.norm p) k p') :
     ∃ b off, p = .blk b off ∧ p' = .blk b ((off : Int) + k).toNat ∧ 0 ≤ (off : Int) + k := by
   rw [norm_notAmb hn] at ha
@@ -472,7 +490,7 @@ theorem valOk_load {l : Expr} {cst fe : Bool} {rp : List ConvKind} {ty : QualTyp
     {loc : SrcPos} {v : C.Val} {f : C.Footprint} {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)}
     (hs : ∀ x lty lcat lloc b o, l = .mk (.var (.local x)) lty lcat lloc → ptrRootOk addr ws x = true →
       v = .ptr (.blk b o) → pb x = some (b, o)) :
-    ValOk cs (rootBase X pb) addr ws (.mk (.conv .lvalue l cst fe rp) ty cat loc) (.val v f) := by
+    ValOk cs (rootBase X addr pb) addr ws (.mk (.conv .lvalue l cst fe rp) ty cat loc) (.val v f) := by
   cases v with
   | ptr p =>
     refine ⟨fun pos => ?_, fun _ _ _ _ _ _ _ h => by simp at h⟩
@@ -492,7 +510,7 @@ theorem valOk_load {l : Expr} {cst fe : Bool} {rp : List ConvKind} {ty : QualTyp
             exact ⟨_, _, _, heq.1.2.1⟩
           · cases hx
         obtain ⟨lty, lcat, lloc, rfl⟩ := hl
-        exact ⟨⟨rootBase X pb, fun _ => 0⟩, fun _ _ => rfl, b, off, off, 0, rfl,
+        exact ⟨⟨rootBase X addr pb, fun _ => 0⟩, fun _ _ => rfl, b, off, off, 0, rfl,
           by simp [rootBase, hs x lty lcat lloc b off rfl hok rfl], rfl, by simp⟩
       · exact decOk_opaque
     · exact decOk_opaque
@@ -706,8 +724,8 @@ theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.
       (∀ x' lty lcat lloc cst fe rp ty ks v fp b o,
         x = .op (.conv .lvalue (.mk (.var (.local x')) lty lcat lloc) cst fe rp) ty ks →
         ptrRootOk addr ws x' = true → y = .val v fp → v = .ptr (.blk b o) → pb x' = some (b, o)) →
-      VT (X.L.comps X.act.unit) (rootBase X pb) addr ws k x →
-      VT (X.L.comps X.act.unit) (rootBase X pb) addr ws k y := by
+      VT (X.L.comps X.act.unit) (rootBase X addr pb) addr ws k x →
+      VT (X.L.comps X.act.unit) (rootBase X addr pb) addr ws k y := by
   induction h
   all_goals intro k hc hamb hps hs
   all_goals first
@@ -790,7 +808,7 @@ theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.
   case pendLiftSeqd => simp only [VT] at hs ⊢; exact hs
   case pendLift n ty ks i st k₀ m _ hk =>
     obtain ⟨hk', hks⟩ := vt_op.mp hs
-    have hi : KidVT (X.L.comps X.act.unit) (rootBase X pb) addr ws n i k₀ := by
+    have hi : KidVT (X.L.comps X.act.unit) (rootBase X addr pb) addr ws n i k₀ := by
       have := hks i _ hk
       unfold KidVT at this ⊢
       split at this
@@ -847,12 +865,14 @@ theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.
         (fun _ _ _ _ _ _ _ h => by cases h)
   all_goals fail "remaining"
 
-/-- Every state of the run has its finished designators and pointers
-decomposed, the `ptr` roots' bases being the pointers `pb` gives. -/
+/-- In every state of the run, the finished designators and pointers of
+the designated spine nodes decompose where `ValOk` asks (block
+pointers, along an extracted path), the `ptr` roots' bases being the
+pointers `pb` gives. -/
 theorem VT.run {X : C.Ctx} {e : Expr} {addr : List String} {pb : String → Option (C.BlockId × Nat)}
     (hc : Expr.covered e = true)
     {r : C.RExpr} {m : C.Mem} {H : Hist} (h : ExprRun X e (StepOk addr e pb) r m H) :
-    VT (X.L.comps X.act.unit) (rootBase X pb) addr (Expr.writtenLocals e) e r := by
+    VT (X.L.comps X.act.unit) (rootBase X addr pb) addr (Expr.writtenLocals e) e r := by
   induction h with
   | start => simp [VT]
   | red _ hp hred hg ih =>
