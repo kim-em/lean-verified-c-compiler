@@ -220,12 +220,13 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n
 /-- `-x` of a floating object `x` whose designator is evaluated but whose
 load has not run: the decomposition's head is the load, and the `fneg`
 follows it. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
     {ak e ty x xty kl n p n₁ f al cf fe}
     (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.T xty.ty true = some (.flt f))
     (hal : C.alignOf X.T x.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
     (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]))
-    (ht : TRAt Y true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
+    (ht : TRAt Y true false (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
     DecompAt L a X G Y ρ m true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
       ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (readKind X.T x.ty))] ++
         [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
@@ -583,7 +584,7 @@ the lowered load succeeds, and the redex is undefined
 example (hty : FCompTy L.target k .add l ct tc fc (.flt .f64) .f64 .add)
     (hal : C.alignOf L.target l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
     (ha : a.eval G ρ = some (.ptr p)) {ρ₁ : Cfg.Temps} {m₁' : C.Mem} {x₀ : C.Val}
-    (hl₀ : m.Load (.flt .f64) al p b off m₁' x₀)
+    (hl₀ : m.LoadV (.flt .f64) al p b off m₁' x₀)
     (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind L.target l.ty)) m ρ₁ m₁) :
     C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p []
       (.f64 0x4010000000000000) [⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩]) m := by
@@ -591,7 +592,7 @@ example (hty : FCompTy L.target k .add l ct tc fc (.flt .f64) .f64 .add)
     (f₁ := []) (f₂ := [⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩]) (yv := .f64 0x4010000000000000)
     rfl hty (by simp) hal hv ha hld
   · exfalso
-    obtain ⟨hb, ho⟩ := loadV_resolve (.other (by simp) hl₀) hl
+    obtain ⟨hb, ho⟩ := loadV_resolve hl₀ hl
     exact hnc.2 ⟨_, List.mem_singleton_self _, ⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩, by simp, by
       simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, C.FFmt.bytes, C.touchKind, C.Chunk.isCplx]
       try (split <;> simp), by simp⟩
@@ -712,7 +713,7 @@ C's step to the loaded `+0.0` (C17 6.5.2.4p2), or the redex is
 undefined. -/
 example (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (.flt .f64, al)) (hk : C.arithFltOf L.target k = some .f64)
-    (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.Load (.flt .f64) al p b off m₁ (.f64 0))
+    (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.LoadV (.flt .f64) al p b off m₁ (.f64 0))
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) {ρ'' : Cfg.Temps} {m₂ : C.Mem}
     (hst : InstrStep G ((ρ.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0x3FF0000000000000))
       (.store a (.temp (⟨1⟩ : Temp (.flt .f64))) al) m₁ ρ'' m₂) :
@@ -779,7 +780,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux l.ty = some (.flt .f64, al))
     (hk : C.arithFltOf Target.x86_64_linux k = some .f64)
     (hs : C.FltIncDecInSlice Target.x86_64_linux k l.ty.ty ct.ty) (hra : ReadsBelow 0 a)
-    (hl : m.Load (.flt .f64) al p b off m₁ (.f64 0))
+    (hl : m.LoadV (.flt .f64) al p b off m₁ (.f64 0))
     (hq : a.eval G ρ = some (.ptr p)) {mL : C.Mem} (hm : C.Mem.MemEq m₁ mL)
     (hn : ¬ ∃ ρ' mL', InstrStep G
       ((ρ.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0)).set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 0x3FF0000000000000))
@@ -846,11 +847,12 @@ flag (`own_headOK`): each step of its `load` either advances in
 `MRAt true` or makes C go wrong (as when the read conflicts with an
 unsettled write in the designator's footprint, C17 6.5p2), and a `load`
 with no step makes C go wrong. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m : C.Mem} {e ty k n p n₁ al cf fe}
     (henv : NodeEnv X G L a (.op (.conv .lvalue e cf fe []) ty [k]) m)
     (hg : GR L a (.op (.conv .lvalue e cf fe []) ty [k]))
-    (ht : TRAt Y true (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
+    (ht : TRAt Y true false (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
     (hs : styOf? X.T ty.ty true = some (.flt .f64)) (hal : C.alignOf X.T e.ty.ty = some al) :
     HeadOKAt L a X G ρ m true (.op (.conv .lvalue e cf fe []) ty [k]) n
       (.instr (.load (⟨n₁⟩ : Temp (.flt .f64)) p al (readKind X.T e.ty))) [] (some ⟨.flt .f64, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
@@ -858,10 +860,11 @@ example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y 
 
 /-- `-x` of a floating operand whose code has run is a head at the flag
 through `own_headOK` (`head_fneg`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n₁}
     (henv : NodeEnv X G L a (.op (.unary .neg ak e) ty [k]) m)
-    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y true (.op (.unary .neg ak e) ty [k]))
+    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y true false (.op (.unary .neg ak e) ty [k]))
     (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁) (hk : C.arithFltOf X.T ak = some f) :
     HeadOKAt L a X G ρ m true (.op (.unary .neg ak e) ty [k]) n
       (.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))) [] (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
@@ -932,10 +935,11 @@ example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.
 `own_headOK` at the flag: each step of the lowered `store` advances to a
 match whose result is the stored value `v` (C17 6.5.16p3), or C goes
 wrong. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {lv rv ty kl kr n p n₁ v n₂ al}
     (henv : NodeEnv X G L a (.op (.assign lv rv) ty [kl, kr]) m)
-    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y true (.op (.assign lv rv) ty [kl, kr]))
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y true false (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.T lv.ty.ty true = some (.flt .f64))
     (hr : MRAt X G ρ m true kr n₁ [] (some ⟨.flt .f64, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al)
     (hst : InstrStep G ρ (.store p v al) m ρ' m') :
@@ -946,10 +950,11 @@ example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y 
 temporary, through `own_headOK` at the flag: the `set` advances to a
 match whose result is that temporary, holding C's chosen value (C17
 6.5.15p4), or C goes wrong. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {cnd x y ty fp kb n n₂ n₅ eb n₃ n₄}
     (henv : NodeEnv X G L a (.seqd (.cond cnd x y) ty fp kb) m)
-    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y true (.seqd (.cond cnd x y) ty fp kb))
+    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y true false (.seqd (.cond cnd x y) ty fp kb))
     (hvd : ty.ty ≠ .void) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
     (hb : MRAt X G ρ m true kb n₅ [] (some ⟨.flt .f64, eb⟩) n₃)
     (hst : InstrStep G ρ (.set (⟨n₂⟩ : Temp (.flt .f64)) eb) m ρ' m') :

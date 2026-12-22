@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Heapsort.Output
+import TrackerTheorems.Heapsort.Model
 import VerifiedCCLogic.AssignLv
 import TrackerTheorems.Logic.Keeps
 
@@ -117,12 +117,12 @@ theorem setBytes_heap_part (blk : Block) (a : Arr) {c : Nat} (hc : c < 5000) (r 
     simp [hk, h1]
 
 theorem recBytes_getD_key (r : Rec) {q : Nat} (hq : q < 4) :
-    (recBytes r).getD q .undef = ((bytesOfInt 4 r.1).map VerifiedCC.Spike.AByte.int).getD q .undef := by
+    (recBytes r).getD q .undef = ((bytesOfInt 4 r.1).map VerifiedCC.C.AByte.int).getD q .undef := by
   simp only [recBytes, List.map_append, List.getD_eq_getElem?_getD]
   rw [List.getElem?_append_left (by simp [bytesOfInt]; omega)]
 
 theorem recBytes_getD_serial (r : Rec) {q : Nat} (hq : 4 ≤ q) :
-    (recBytes r).getD q .undef = ((bytesOfInt 4 r.2).map VerifiedCC.Spike.AByte.int).getD (q - 4) .undef := by
+    (recBytes r).getD q .undef = ((bytesOfInt 4 r.2).map VerifiedCC.C.AByte.int).getD (q - 4) .undef := by
   simp only [recBytes, List.map_append, List.getD_eq_getElem?_getD]
   rw [List.getElem?_append_right (by simp [bytesOfInt]; omega)]
   simp [bytesOfInt]
@@ -197,11 +197,11 @@ theorem HeapHolds.setMem (h : HeapHolds bh m a) {c : Nat} (hc : c < 5000) (r : R
 `8 c`, as `heap[c].key = v` writes them) replaces the record by `(v,
 serial)`. -/
 theorem heapSet_setKey (h : HeapHolds bh m a) {c : Nat} (hc : c < 5000) (v : Nat) :
-    VerifiedCC.Logic.setMem m bh (8 * c) ((bytesOfInt 4 (v : Int)).map VerifiedCC.Spike.AByte.int) =
+    VerifiedCC.Logic.setMem m bh (8 * c) ((bytesOfInt 4 (v : Int)).map VerifiedCC.C.AByte.int) =
       heapSet m bh (updA a c (v, (a c).2)) := by
   obtain ⟨blk, hb, -, he⟩ := h
   unfold heapSet VerifiedCC.Logic.setMem
-  have := setBytes_heap_part blk a hc (v, (a c).2) (t := 0) ((bytesOfInt 4 (v : Int)).map VerifiedCC.Spike.AByte.int)
+  have := setBytes_heap_part blk a hc (v, (a c).2) (t := 0) ((bytesOfInt 4 (v : Int)).map VerifiedCC.C.AByte.int)
     (by simp [bytesOfInt])
     (fun q hq => by rw [Nat.zero_add, recBytes_getD_key _ (by simpa [bytesOfInt] using hq)])
     (fun p _ hp => by
@@ -214,11 +214,11 @@ theorem heapSet_setKey (h : HeapHolds bh m a) {c : Nat} (hc : c < 5000) (v : Nat
 `8 c + 4`, as `heap[c].serial = v` writes them) replaces the record by
 `(key, v)`. -/
 theorem heapSet_setSerial (h : HeapHolds bh m a) {c : Nat} (hc : c < 5000) (v : Nat) :
-    VerifiedCC.Logic.setMem m bh (8 * c + 4) ((bytesOfInt 4 (v : Int)).map VerifiedCC.Spike.AByte.int) =
+    VerifiedCC.Logic.setMem m bh (8 * c + 4) ((bytesOfInt 4 (v : Int)).map VerifiedCC.C.AByte.int) =
       heapSet m bh (updA a c ((a c).1, v)) := by
   obtain ⟨blk, hb, -, he⟩ := h
   unfold heapSet VerifiedCC.Logic.setMem
-  have := setBytes_heap_part blk a hc ((a c).1, v) (t := 4) ((bytesOfInt 4 (v : Int)).map VerifiedCC.Spike.AByte.int)
+  have := setBytes_heap_part blk a hc ((a c).1, v) (t := 4) ((bytesOfInt 4 (v : Int)).map VerifiedCC.C.AByte.int)
     (by simp [bytesOfInt])
     (fun q hq => by
       rw [recBytes_getD_serial _ (by omega)]
@@ -230,14 +230,14 @@ theorem heapSet_setSerial (h : HeapHolds bh m a) {c : Nat} (hc : c < 5000) (v : 
   simp only [hb, this]
 
 theorem HeapHolds.setKey (h : HeapHolds bh m a) {c : Nat} (hc : c < 5000) (v : Nat) :
-    HeapHolds bh (VerifiedCC.Logic.setMem m bh (8 * c) ((bytesOfInt 4 (v : Int)).map VerifiedCC.Spike.AByte.int))
+    HeapHolds bh (VerifiedCC.Logic.setMem m bh (8 * c) ((bytesOfInt 4 (v : Int)).map VerifiedCC.C.AByte.int))
       (updA a c (v, (a c).2)) := by
   rw [heapSet_setKey h hc v]
   obtain ⟨blk, hb, hok, -⟩ := h
   exact heapHolds_heapSet hb hok
 
 theorem HeapHolds.setSerial (h : HeapHolds bh m a) {c : Nat} (hc : c < 5000) (v : Nat) :
-    HeapHolds bh (VerifiedCC.Logic.setMem m bh (8 * c + 4) ((bytesOfInt 4 (v : Int)).map VerifiedCC.Spike.AByte.int))
+    HeapHolds bh (VerifiedCC.Logic.setMem m bh (8 * c + 4) ((bytesOfInt 4 (v : Int)).map VerifiedCC.C.AByte.int))
       (updA a c ((a c).1, v)) := by
   rw [heapSet_setSerial h hc v]
   obtain ⟨blk, hb, hok, -⟩ := h

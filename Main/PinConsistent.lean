@@ -22,9 +22,11 @@ fail: an allocation of an automatic object, for example, is then
 undefined. Both theorems hold only under the corollary's own premises:
 the compiler `Compile.compileObj`, the target x86-64 Linux, and the link
 hypotheses (`LinkedFrom`, `C.Linked.WF`, the loader assumption
-`Open.LinkLoaded`). Under them, `pin_consistent` takes, in addition, a
+`Open.LinkLoaded`). Under them, `pin_placed` takes, in addition, a
 startup memory `m` that matches the image (`C.InitMem`, `ImageMem`)
-and gives a placement consistent with `pin`'s memory of it; and for
+and gives a placement consistent with `pin`'s memory of it and bounded
+(`C.Mem.Bounded`: every block below `Mem.addrBound`), and
+`pin_consistent` the consistency alone; and for
 every initial state that `ImageStart` admits, `imageStart_consistent`
 gives the disjunction: `.wrong`, or `.wait [] m'` with `m'` placed
 consistently. Neither is a fact about `ImageStart` alone.
@@ -69,39 +71,33 @@ theorem _root_.VerifiedCC.Bridge.StartMem.consistent {gs : List IR.Cfg.Unit} {FL
   · obtain ⟨b, a, rfl, hta, hlt⟩ := hm.constraints c hc
     simp [C.Mem.locOf, hta, Nat.mod_eq_of_lt hlt]
 
-/-- **The pinned startup memory has a consistent placement** (issue
-#733). Under the premises of the main theorems for the compiler
-`Compile.compileObj` at x86-64 Linux (`LinkedFrom`, `C.Linked.WF`, the
-loader assumption `Open.LinkLoaded`), every startup memory `m` that
-matches the image (`C.InitMem`, `ImageMem`) has a placement consistent
-with `pin units (srcOf .x86_64_linux units) L m`, the memory of `ImageStart`'s
-defined initial states (those with `C.StartupOK`): each block at its
-label's address in the link. This holds for the revealed blocks and for
-the unrevealed ones alike (the internal statics, functions and string
-literals that the environment cannot reach at startup, `C.ExportReach`;
-a literal passed to `puts`, say, becomes reachable later).
+/-- The same placement is below the address-space bound
+(`C.Mem.Bounded`): each block ends at or below `2 ^ 47`. -/
+theorem _root_.VerifiedCC.Bridge.StartMem.bounded {gs : List IR.Cfg.Unit} {FL : Bridge.FlatLayout}
+    {m : C.Mem} (hwf : FL.WF gs) (hm : Bridge.StartMem gs FL m) :
+    C.Mem.Bounded m (fun b => (Bridge.startTa gs FL b).getD 0) := by
+  intro b blk hb
+  obtain ⟨s, hs, hS⟩ := Bridge.symAt_of_block hm hb
+  have hmem : s ∈ IR.Cfg.syms gs := by
+    obtain ⟨hb', e⟩ := List.getElem?_eq_some_iff.1 hs; exact e ▸ List.getElem_mem hb'
+  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (hwf.symAddr s blk.size hS.size hmem)
+  obtain ⟨-, hlt, -⟩ := hwf.sym s blk.size a hS.size ha
+  simp only [Bridge.startTa_eq hs, ha, Option.getD_some]
+  exact hlt
 
-The lemma is stated for `compileObj` and not for an arbitrary
-`Compiler` because the link premises do not establish that the extents
-of the units' own source blocks are pairwise disjoint: of the object
-extents, `declsFit` and `objsFit` check the foreign objects' only
-(`declsFit` also checks the foreign functions, and that every label our
-pieces mention resolves). A compiler that put two ordinary internal
-statics at one address would link, and the pins would then be
-inconsistent. For `compileObj`, a source block's size is its lowered
-symbol's (`startSize_of` for a symbol's block, `lit_symsOf` for a string
-literal's), emission gives the symbol its label and its place in its
-section, the placed link gives the label its address, and the layout
-gives the extents (`layout_wf`): distinct symbols at disjoint, aligned,
-positive addresses below `2 ^ 47`. -/
-theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
+/-- **The pinned startup memory has a consistent placement below the
+address-space bound** (`C.Mem.Bounded`), under `pin_consistent`'s
+premises: the same placement, each block at its label's address in the
+link, which is below `2 ^ 47`. -/
+theorem pin_placed {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
     {commons : List (_root_.Label × Nat)} {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     {st : Link.Linked.Stack}
     {s₀ : MachineState} {m : C.Mem}
     (hL : LinkedFrom compileObj units bases commons foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
     (hld : Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof)
     (hm : C.InitMem (srcOf .x86_64_linux units) m) (hi : ImageMem units (srcOf .x86_64_linux units) L s₀ m) :
-    ∃ pl, C.Mem.Consistent (pin units (srcOf .x86_64_linux units) L m) pl := by
+    ∃ pl, C.Mem.Consistent (pin units (srcOf .x86_64_linux units) L m) pl ∧
+      C.Mem.Bounded (pin units (srcOf .x86_64_linux units) L m) pl := by
   obtain ⟨objs, hc, hb, hbsa, hf, hl⟩ := linkedFromObj_of hL
   have hbs := fun i o b h1 h2 => (hbsa i o b h1 h2).1
   have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
@@ -143,7 +139,42 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   have hnext : m.next = (srcOf .x86_64_linux units).statics.length := hi.1
   have hsm := startMem_of hlw hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev
     (vols_correspond hp hb hbs hf hl hwf hld hm (volsCovered units))
-  exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm)⟩
+  exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm), Bridge.StartMem.bounded hWF (startMem_pin hp hWF hsm)⟩
+
+/-- **The pinned startup memory has a consistent placement** (issue
+#733). Under the premises of the main theorems for the compiler
+`Compile.compileObj` at x86-64 Linux (`LinkedFrom`, `C.Linked.WF`, the
+loader assumption `Open.LinkLoaded`), every startup memory `m` that
+matches the image (`C.InitMem`, `ImageMem`) has a placement consistent
+with `pin units (srcOf .x86_64_linux units) L m`, the memory of `ImageStart`'s
+defined initial states (those with `C.StartupOK`): each block at its
+label's address in the link. This holds for the revealed blocks and for
+the unrevealed ones alike (the internal statics, functions and string
+literals that the environment cannot reach at startup, `C.ExportReach`;
+a literal passed to `puts`, say, becomes reachable later).
+
+The lemma is stated for `compileObj` and not for an arbitrary
+`Compiler` because the link premises do not establish that the extents
+of the units' own source blocks are pairwise disjoint: of the object
+extents, `declsFit` and `objsFit` check the foreign objects' only
+(`declsFit` also checks the foreign functions, and that every label our
+pieces mention resolves). A compiler that put two ordinary internal
+statics at one address would link, and the pins would then be
+inconsistent. For `compileObj`, a source block's size is its lowered
+symbol's (`startSize_of` for a symbol's block, `lit_symsOf` for a string
+literal's), emission gives the symbol its label and its place in its
+section, the placed link gives the label its address, and the layout
+gives the extents (`layout_wf`): distinct symbols at disjoint, aligned,
+positive addresses below `2 ^ 47`. -/
+theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
+    {commons : List (_root_.Label × Nat)} {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {st : Link.Linked.Stack}
+    {s₀ : MachineState} {m : C.Mem}
+    (hL : LinkedFrom compileObj units bases commons foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
+    (hld : Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof)
+    (hm : C.InitMem (srcOf .x86_64_linux units) m) (hi : ImageMem units (srcOf .x86_64_linux units) L s₀ m) :
+    ∃ pl, C.Mem.Consistent (pin units (srcOf .x86_64_linux units) L m) pl :=
+  (pin_placed hL hwf hld hm hi).imp fun _ h => h.1
 
 /-- **Every initial state of `ImageStart` is undefined behaviour from
 startup or has a consistent placement**, under the premises of the main

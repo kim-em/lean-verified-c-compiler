@@ -38,7 +38,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 /-! ### The table's memory -/
 
 /-- The bytes of the `unsigned` `tableE k`. -/
-def tblBytes (k : Nat) : List AByte := (bytesOfInt 4 (tableE k : Int)).map VerifiedCC.Spike.AByte.int
+def tblBytes (k : Nat) : List AByte := (bytesOfInt 4 (tableE k : Int)).map VerifiedCC.C.AByte.int
 
 /-- **`m` with the first `j` entries of the table written** in block
 `bt`, entry `k` at byte `4 k`. -/
@@ -209,7 +209,7 @@ theorem asgL_tbl {L : Linked} {u : Nat} {b : BlockId} {M : Mem} (hT : L.target =
     {j v : Nat} (hi : cellVal M b 4 false 4 = some (j : Int)) (hj : j < 256)
     (hc : cellVal M (b + 2) 4 false 4 = some (v : Int)) (lt : List SrcPos) :
     AsgL ⟨L, mtA u b⟩ M (tblAt (rdV "i" tU lt[4]! lt[5]!) lt) (rdV "c" tU lt[6]! lt[7]!) bt (4 * j) (.int 4 false) 4
-      (.int (v : Int)) ((bytesOfInt 4 (v : Int)).map VerifiedCC.Spike.AByte.int) := by
+      (.int (v : Int)) ((bytesOfInt 4 (v : Int)).map VerifiedCC.C.AByte.int) := by
   refine asgL_int ?_ (volFree_globalElem (g := staticDef "table") hu rfl rfl rfl rfl) rfl (access_tU hT)
     (hA.slot (by decide) (by omega) (by decide) (Nat.dvd_mul_right 4 j) (by decide)) (pv_mtC hT hc _ _)
   rw [locVal_deref]
@@ -362,7 +362,7 @@ theorem mt_outer (hL : CLink L E u I) {m : Mem} (hbt : I.tbl < m.next) (hA : Arr
     refine exec_assignLStmt (asgL_tbl hT hL.unit hL.rTbl hAM hF₃.ci hj256 hc₃ lt) ?_
     refine exec_nullSeqEnd (exec_nullEnd0 ?_)
     -- `i++`
-    generalize hM₄ : setMem M₃ I.tbl (4 * j) ((bytesOfInt 4 (tableE j : Int)).map VerifiedCC.Spike.AByte.int) = M₄
+    generalize hM₄ : setMem M₃ I.tbl (4 * j) ((bytesOfInt 4 (tableE j : Int)).map VerifiedCC.C.AByte.int) = M₄
     have hp₄ : Pushed (tblMem I.tbl m (j + 1)) M₄ 3 := by
       rw [← hM₄]; exact hF₃.pushed.setMem (by rw [tblMem_next]; exact hbt) _ _
     have hok₄ : MemOK M₄ := by rw [← hM₄]; exact hF₃.ok.setMem hAM.shared _ _

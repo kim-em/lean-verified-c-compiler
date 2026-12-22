@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Digits.Body
-import TrackerTheorems.Digits.Output
+import TrackerTheorems.Digits.Model
 import TrackerTheorems.Logic.Params
 import TrackerTheorems.Logic.Statics
 import TrackerTheorems.Logic.MemOK
@@ -26,7 +26,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic LeanCFrontend Lea
 /-! ### A store of the value held -/
 
 theorem intsOf_eq {bs : List AByte} {ints : List (BitVec 8)} (h : intsOf bs = some ints) :
-    bs = ints.map VerifiedCC.Spike.AByte.int := by
+    bs = ints.map VerifiedCC.C.AByte.int := by
   induction bs generalizing ints with
   | nil => simp [intsOf] at h; subst h; rfl
   | cons b bs ih =>

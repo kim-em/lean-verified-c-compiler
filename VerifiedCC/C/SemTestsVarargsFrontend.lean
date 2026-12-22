@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.Frontend.Slice
+import VerifiedCCSpec.Frontend.Typed
 import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
@@ -28,8 +29,9 @@ check on C source run through the pinned frontend:
   `expr.va-start`: the frontend's choice, as it is undefined, 7.16.1.4p4,
   not a constraint violation), which is why `Red.vaStart` asks a frame.
 
-And the compiler's intake still refuses variadic definitions
-(`slice.function`): the semantics covers them before the compiler does.
+And the compiler's intake admits variadic definitions (varargs-defs PR
+1a), but not one without a prototype (`slice.function`, and
+`Typed.func`).
 
 The checks run in the interpreter when the file is elaborated
 (`run_tac`), so a failure is an error inside the test.
@@ -186,16 +188,87 @@ theorem frontend_va_start_nonvariadic : True := by
     | .ok _ => throwError "accepted"
   trivial
 
-/-- **The compiler's intake refuses variadic definitions** (the semantics
-comes first; `Slice.checkFunction`): a definition with no call, so that
-the refusal is the definition's. -/
-theorem intake_refuses_variadic : True := by
+/-- **The compiler's intake admits variadic definitions** (varargs-defs
+PR 1a; `Slice.checkFunction`), and `Typed.func` types it, in each of
+its arms (the floating and variable-length ones too): a definition with
+no call, so that the verdict is the definition's. -/
+theorem intake_admits_variadic : True := by
   run_tac do
     match parse "int f(int n, ...) { return n; }" with
     | .error ids => throwError m!"rejected by the frontend: {ids}"
     | .ok p =>
       let ids := (VerifiedCC.Frontend.Slice.check p).toList.map (·.id)
-      unless ids.contains "slice.function" do throwError m!"intake ids {ids}"
+      unless ids.isEmpty do throwError m!"intake ids {ids}"
+      let some f := p.functions.toList.find? (·.name == "f") | throwError "no f"
+      let some b := f.body | throwError "f has no body"
+      unless f.type.variadic && f.type.prototyped do throwError "not a variadic prototyped definition"
+      for (fl, vla) in [(false, false), (true, false), (false, true), (true, true)] do
+        unless VerifiedCC.Frontend.Typed.func Target.x86_64_linux p f b fl vla do
+          throwError m!"Typed.func refuses at floats {fl}, vla {vla}"
+  trivial
+
+/-- **A variadic definition without a prototype is refused**, by the
+intake (`Slice.checkFunction`, `slice.function`) and by each arm of
+`Typed.func` (C17 6.7.6p1: a function declarator with an identifier
+list has no ellipsis). No C source has one, so the declaration is
+built: the K&R definition `int f(n) int n;`, accepted by both as it is
+(the control), marked variadic. -/
+theorem intake_refuses_variadic_unproto : True := by
+  run_tac do
+    match parse "int f(n) int n; { return n; } int g(void) { return f(1); }" with
+    | .error ids => throwError m!"rejected by the frontend: {ids}"
+    | .ok p =>
+      let some i := p.functions.toList.findIdx? (·.name == "f") | throwError "no f"
+      let f := p.functions[i]!
+      let some b := f.body | throwError "f has no body"
+      let mark : FunctionDecl → FunctionDecl := fun f =>
+        { f with type := match f.type with | .mk r ps _ pr => .mk r ps true pr }
+      let p' := { p with functions := p.functions.set! i (mark f) }
+      let f' := p'.functions[i]!
+      let typed := fun (q : Ast.Program) (d : FunctionDecl) (fl vla : Bool) =>
+        VerifiedCC.Frontend.Typed.func Target.x86_64_linux q d b fl vla
+      unless f.type.prototyped = false ∧ f'.type.variadic = true do throwError "not a K&R definition"
+      let ids := (VerifiedCC.Frontend.Slice.check p).toList.map (·.id)
+      unless ids.isEmpty do throwError m!"control: intake ids {ids}"
+      unless typed p f false false && typed p f true false && typed p f false true && typed p f true true do
+        throwError "control: Typed.func refuses"
+      let msgs := (VerifiedCC.Frontend.Slice.check p').toList
+      unless msgs.any (fun r => r.id == "slice.function" &&
+          (r.message.splitOn "is a variadic definition without a prototype").length > 1) do
+        throwError m!"marked: intake ids {msgs.map (·.id)}"
+      if typed p' f' false false || typed p' f' true false || typed p' f' false true || typed p' f' true true then
+        throwError "marked: Typed.func accepts"
+  trivial
+
+/-- **A variadic definition named `main` is refused**
+(`Slice.checkFunction`, `slice.function`): C17 5.1.2.2.1p1 leaves the
+form to the implementation, and closing does not boot it
+(`SemTestsR3.va_main_not_booted`). Refused by C name, an external or a
+static definition, and by assembler symbol (`entry` labelled `main`);
+not a declaration without a body. The control, the same definition
+under another name, is admitted. -/
+theorem intake_refuses_variadic_main : True := by
+  run_tac do
+    let ids := fun (src : String) => do
+      match parse src with
+      | .error ids => throwError m!"rejected by the frontend: {ids}"
+      | .ok p => pure ((VerifiedCC.Frontend.Slice.check p).toList.map fun r => (r.id, r.message))
+    let refused := fun (r : List (String × String)) => r.any (fun (i, msg) => i == "slice.function" &&
+        (msg.splitOn "is a variadic definition with the C name or symbol 'main', which the slice refuses for any variadic definition").length > 1)
+    let c ← ids "int mainx(int argc, ...) { return argc - 1; }"
+    unless c.isEmpty do throwError m!"control: intake {c}"
+    -- The C name: an external definition, and a static one (no hosted
+    -- entry, refused all the same).
+    let r ← ids "int main(int argc, ...) { return argc - 1; }"
+    unless refused r do throwError m!"main: intake {r}"
+    let r ← ids "static int main(int argc, ...) { return argc - 1; } int g(void) { return main(1); }"
+    unless refused r do throwError m!"static main: intake {r}"
+    -- The assembler symbol: another C name whose symbol is `main`.
+    let r ← ids "int entry(int argc, ...) __asm__(\"main\"); int entry(int argc, ...) { return argc - 1; }"
+    unless refused r do throwError m!"entry __asm__(main): intake {r}"
+    -- A declaration without a body is not refused by this check.
+    let r ← ids "int main(int, ...); int g(void) { return main(1, 2); }"
+    if refused r then throwError m!"declaration: intake {r}"
   trivial
 
 /-- Seven named `long`s, then the variadic `long`s 8 and 9, using only

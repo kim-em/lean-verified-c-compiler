@@ -3,14 +3,14 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Isqrt.IsqrtFacts
-import TrackerTheorems.Isqrt.Output
+import TrackerTheorems.Isqrt.Model
 import TrackerTheorems.Logic.Bits
 
 /-!
 # `isqrt(n)` returns `isqrtN n`
 
 `IsqrtSpec`: from `isqrt`'s entry for a call `isqrt(n)`, `n < 2 ^ 63`,
-every execution returns `isqrtN n` (`Output.lean`), silently, in a memory
+every execution returns `isqrtN n` (`Model.lean`), silently, in a memory
 that keeps the caller's (`Keeps`) once the frame dies, and sound.
 `isqrtSpecOK` proves it.
 

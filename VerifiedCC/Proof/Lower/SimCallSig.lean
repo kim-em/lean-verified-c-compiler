@@ -271,6 +271,65 @@ theorem argList_sty {Y : Typed.Ctx} {fl : Bool} :
           simp [Slice.QualType.flt?] at hk
   | [], _ :: _, h | _ :: _, [], h => by cases fl <;> simp [Typed.argList] at h
 
+/-- `argList`: each argument is a pointer to a function as its parameter
+type is (fn-ptr F3b-i). -/
+theorem argList_fn {Y : Typed.Ctx} {fl : Bool} :
+    ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList Y es qs fl = true →
+      Pw (fun (a : CType) (q : QualType) => isFnPtr a = isFnPtr q.ty) (es.map (·.ty.ty)) qs
+  | [], [], _ => .nil
+  | e :: es, q :: qs, h => by
+    cases fl with
+    | false =>
+      simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨⟨-, h₁⟩, h₂⟩, h₃⟩ := h
+      obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h₂
+      have hτe : Slice.QualType.slice? e.ty = some τ := by rw [← hτ, ← h₁]; rfl
+      exact .cons (by rw [isFnPtr_slice hτe, isFnPtr_slice hτ]) (argList_fn h₃)
+    | true =>
+      simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
+      obtain ⟨⟨⟨-, hsv⟩, hq⟩, h₃⟩ := h
+      simp only [Typed.sameVal, Bool.and_eq_true, beq_iff_eq] at hsv
+      obtain ⟨hsl, hfl⟩ := hsv
+      refine .cons ?_ (argList_fn h₃)
+      rcases hq with hq | hq
+      · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hq
+        have hτe : Slice.QualType.slice? e.ty = some τ := by rw [hsl]; exact hτ
+        show isFnPtr e.ty.ty = _
+        rw [isFnPtr_slice hτe, isFnPtr_slice hτ]
+      · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hq
+        have hke : Slice.QualType.flt? e.ty = some k := by
+          rw [hk] at hfl
+          cases he : Slice.QualType.flt? e.ty with
+          | none => rw [he] at hfl; simp at hfl
+          | some k' => rw [he] at hfl; cases k <;> cases k' <;> first | rfl | simp at hfl <;> contradiction
+        show isFnPtr e.ty.ty = _
+        rw [flt?_ty hk, flt?_ty hke]
+  | [], _ :: _, h | _ :: _, [], h => by cases fl <;> simp [Typed.argList] at h
+
+/-- The marks agree: an old-style definition's declared parameter types
+(`ps`), each a pointer to a function as its passed type is, and a
+prototype's (`qs`), through arguments (`as`) that agree with the passed
+types (`C.ArgsOK`, no exceptions) and are pointers to functions as the
+prototype's parameters are (fn-ptr F3b-i). -/
+theorem old_params_fn {T : Target} {L : C.Linked} {u₁ u₂ : Nat} :
+    ∀ {ps : List Param} {as : List CType} {qs : List QualType} {vs : List C.Val},
+      (∀ p ∈ ps, isFnPtr p.incoming.ty = isFnPtr p.var.type.ty) →
+      C.ArgsOK T (L.CompatTy u₁ u₂) false false as (ps.map (·.incoming.ty)) vs →
+      Pw (fun (a : CType) (q : QualType) => isFnPtr a = isFnPtr q.ty) as qs →
+      fnMarks (ps.map (·.var.type)) = fnMarks qs
+  | [], [], [], [], _, .nil, .nil => rfl
+  | p :: ps, a :: as, q :: qs, v :: vs, hp, .cons hc hargs, .cons haq hqs => by
+    have ih := old_params_fn (fun p' hp' => hp p' (List.mem_cons_of_mem _ hp')) hargs hqs
+    simp only [fnMarks, List.map_cons, List.map_map, List.cons.injEq] at ih ⊢
+    refine ⟨?_, ih⟩
+    rcases hc with hc | ⟨h, -⟩
+    · obtain ⟨R, -, -, hc⟩ := hc
+      rw [← hp p (List.mem_cons_self ..), ← VerifiedCC.Proof.Common.isFnPtr_compatIn hc, haq]
+    · cases h
+  | [], _ :: _, _, _, _, h, _ | _ :: _, [], _, _, _, h, _ => by cases h <;> simp_all
+  | _, [], _ :: _, _, _, _, h | _, _ :: _, [], _, _, _, h => by cases h
+  | [], [], [], _ :: _, _, h, _ | _ :: _, _ :: _, _ :: _, [], _, h, _ => by cases h <;> simp_all
+
 /-- The parameters agree: an old-style definition's declared parameter
 types (`ps`, lowered to `ts`, which its passed types lower to as well),
 and a prototype's (`qs`), through arguments (`as`) that agree with the
@@ -330,13 +389,12 @@ theorem call_sig_old {fl : Bool} {P : Program} {d : FunctionDecl} {body : Functi
     (hdp : d.type.prototyped = false) (hfp : fty.prototyped = true)
     (habi : Pw (fun (c : CType) (t : Sty) => styOf? Target.x86_64_linux c fl = some t)
       (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2)))
-    (hpar : ∀ p ∈ body.params.toList, isFnPtr p.var.type.ty = false)
+    (hpar : ∀ p ∈ body.params.toList, isFnPtr p.incoming.ty = isFnPtr p.var.type.ty)
     (hsig : sigOf? Target.x86_64_linux fty fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₂ u₁) false false (cargs.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs)
-    (hal : Typed.argList Y cargs fty.params fl = true)
-    (hnf : ∀ q ∈ fty.params, isFnPtr q.ty = false) :
+    (hal : Typed.argList Y cargs fty.params fl = true) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -, hps, -⟩ := func_inv hf
   have hpw := params_zipIdx_sty hps
@@ -346,23 +404,10 @@ theorem call_sig_old {fl : Bool} {P : Program} {d : FunctionDecl} {body : Functi
   have hd : Slice.defType d body = .mk d.type.ret (body.params.toList.map (·.var.type)) d.type.variadic true := by
     simp [Slice.defType, hdp]
   rw [hd] at hfs
-  -- The marks: no parameter on either side is a pointer to a function.
-  have hlen : (body.params.toList.map (·.var.type)).length = fty.params.length := by
-    simpa using congrArg List.length hmap
-  have hmk : fnMarks (body.params.toList.map (·.var.type)) = fnMarks fty.params := by
-    have h1 : fnMarks (body.params.toList.map (·.var.type)) = List.replicate (body.params.toList.map (·.var.type)).length false := by
-      apply List.eq_replicate_iff.2
-      refine ⟨by simp [fnMarks], fun b hb => ?_⟩
-      simp only [fnMarks, List.map_map, List.mem_map, Function.comp] at hb
-      obtain ⟨p, hp, rfl⟩ := hb
-      exact hpar p hp
-    have h2 : fnMarks fty.params = List.replicate fty.params.length false := by
-      apply List.eq_replicate_iff.2
-      refine ⟨by simp [fnMarks], fun b hb => ?_⟩
-      simp only [fnMarks, List.mem_map] at hb
-      obtain ⟨q, hq, rfl⟩ := hb
-      exact hnf q hq
-    rw [h1, h2, hlen]
+  -- The marks: each parameter is a pointer to a function as the
+  -- prototype's is (fn-ptr F3b-i).
+  have hmk : fnMarks (body.params.toList.map (·.var.type)) = fnMarks fty.params :=
+    old_params_fn hpar hargs (argList_fn hal)
   -- The results: compatible (`hc`), so both `void` or both lowered alike.
   obtain ⟨R, -, -, hc⟩ := hc
   have hr : C.tyCompatIn R (L.enumRel u₁ u₂) d.type.ret.ty fty.ret.ty = true := by

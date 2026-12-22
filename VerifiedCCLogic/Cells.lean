@@ -69,7 +69,7 @@ theorem intsOf_length {bs : List AByte} {ints : List (BitVec 8)} (h : intsOf bs 
     obtain ⟨ints', h1, rfl⟩ := h
     simp [ih h1]
 
-theorem intsOf_map (ints : List (BitVec 8)) : intsOf (ints.map VerifiedCC.Spike.AByte.int) = some ints := by
+theorem intsOf_map (ints : List (BitVec 8)) : intsOf (ints.map VerifiedCC.C.AByte.int) = some ints := by
   induction ints with
   | nil => rfl
   | cons x xs ih => simp [intsOf, ih]
@@ -108,6 +108,21 @@ theorem intBytes_of_ints (m : Mem) {bs : List AByte} {ints : List (BitVec 8)} (h
     simp [List.mapM_cons, Mem.intByte, this]
 
 /-! ### Reading a cell -/
+
+theorem intsOf_mem {bs : List AByte} {ints : List (BitVec 8)} (h : intsOf bs = some ints) :
+    ∀ a ∈ bs, ∃ x, a = .int x := by
+  induction bs generalizing ints with
+  | nil => simp
+  | cons a bs ih =>
+    cases a with
+    | int v =>
+      simp only [intsOf] at h
+      obtain ⟨ints', h', -⟩ := Option.map_eq_some_iff.mp h
+      intro a' ha'
+      rcases List.mem_cons.mp ha' with rfl | ha'
+      · exact ⟨v, rfl⟩
+      · exact ih h' a' ha'
+    | _ => simp [intsOf] at h
 
 theorem cellVal_some {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {v : Int}
     (h : cellVal m b n s al = some v) :
@@ -171,6 +186,14 @@ theorem loadV_cell {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {v : 
     (h : cellVal m b n s al = some v) : m.LoadV (.int n s) al (.blk b 0) b 0 m (.int v) :=
   Mem.LoadV.ofLoad (load_cell h) (by simp)
 
+/-- The bytes of a cell are integer bytes. -/
+theorem cellVal_byte {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {v : Int} {blk : Block}
+    (h : cellVal m b n s al = some v) (hb : m.blocks b = some blk) {i : Nat} (hi : i < n) :
+    ∃ x, blk.contents i = .int x := by
+  obtain ⟨blk', ints, hb', -, hints, -⟩ := cellVal_some h
+  rw [hb] at hb'; cases hb'
+  exact intsOf_mem hints _ (by simp [Mem.getBytes]; exact ⟨i, hi, by simp⟩)
+
 theorem loadV_cell_inv {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {v : Int}
     (h : cellVal m b n s al = some v) {b' off : Nat} {m' : Mem} {v' : Val}
     (hl : m.LoadV (.int n s) al (.blk b 0) b' off m' v') : b' = b ∧ off = 0 ∧ m' = m ∧ v' = .int v := by
@@ -181,6 +204,13 @@ theorem loadV_cell_inv {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {
     | regLike hl => exact absurd (load_cell_inv h hl).2.2.2 (by simp)
     | undef hl => exact absurd (load_cell_inv h hl).2.2.2 (by simp)
     | pick hl => exact absurd (load_cell_inv h hl).2.2.2 (by simp)
+  | wide _ hl hx hp _ =>
+    obtain ⟨rfl, rfl, -, -⟩ := load_cell_inv h hl
+    cases hp with
+    | mk hb _ _ hex =>
+      obtain ⟨i, hi, hu⟩ := hex
+      obtain ⟨x, hx'⟩ := cellVal_byte h hb (i := i) (by simpa [hx, Chunk.size] using hi)
+      rw [Nat.zero_add, hx'] at hu; cases hu
   | other _ hl => exact load_cell_inv h hl
 
 /-! ### Writing a cell -/
@@ -197,11 +227,11 @@ theorem cellAt_of_cellVal {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat
 /-- The memory after storing `v` into the cell `b` (`store_cell`). -/
 def storeMem (m : Mem) (b : BlockId) (n : Nat) (v : Int) : Mem :=
   match m.blocks b with
-  | some blk => m.update b (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int))
+  | some blk => m.update b (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int))
   | none => m
 
 theorem encode_int (n : Nat) (s : Bool) (v : Int) :
-    Mem.encode (.int n s) (.int v) = some ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int) := rfl
+    Mem.encode (.int n s) (.int v) = some ((bytesOfInt n v).map VerifiedCC.C.AByte.int) := rfl
 
 /-- **A store into a cell** of `v`, in the bytes `bytesOfInt n v`: the
 cell then reads back `wrapInt s n v` (`cellVal_storeMem'`), which is `v`
@@ -239,10 +269,10 @@ theorem cellVal_storeMem {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat}
     (h : CellAt m b n al) (v : Int) :
     cellVal (storeMem m b n v) b n s al = some (intOfBytes s (bytesOfInt n v)) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-  have hok' : CellOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) n al := by
+  have hl : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+  have hok' : CellOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) n al := by
     simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok
-  have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+  have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
   rw [hl] at hg
   simp [cellVal, storeMem, hb, Mem.update, hok', hg, intsOf_map]
 
@@ -277,29 +307,6 @@ theorem cellVal_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) 
   | refl => rfl
   | step hr _ ih => rw [ih, cellVal_reveal hr]
   | dead hr _ ih => rw [ih, cellVal_revealDead hr]
-
-theorem intsOf_mem {bs : List AByte} {ints : List (BitVec 8)} (h : intsOf bs = some ints) :
-    ∀ a ∈ bs, ∃ x, a = .int x := by
-  induction bs generalizing ints with
-  | nil => simp
-  | cons a bs ih =>
-    cases a with
-    | int v =>
-      simp only [intsOf] at h
-      obtain ⟨ints', h', -⟩ := Option.map_eq_some_iff.mp h
-      intro a' ha'
-      rcases List.mem_cons.mp ha' with rfl | ha'
-      · exact ⟨v, rfl⟩
-      · exact ih h' a' ha'
-    | _ => simp [intsOf] at h
-
-/-- The bytes of a cell are integer bytes. -/
-theorem cellVal_byte {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {v : Int} {blk : Block}
-    (h : cellVal m b n s al = some v) (hb : m.blocks b = some blk) {i : Nat} (hi : i < n) :
-    ∃ x, blk.contents i = .int x := by
-  obtain ⟨blk', ints, hb', -, hints, -⟩ := cellVal_some h
-  rw [hb] at hb'; cases hb'
-  exact intsOf_mem hints _ (by simp [Mem.getBytes]; exact ⟨i, hi, by simp⟩)
 
 /-- The block of a cell has no volatile bit. -/
 theorem cellVal_nonvol {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {v : Int} {blk : Block}
@@ -412,6 +419,14 @@ theorem loadV_cellAt {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat}
     (h : cellValAt m b off n s al = some v) : m.LoadV (.int n s) al (.blk b off) b off m (.int v) :=
   Mem.LoadV.ofLoad (load_cellAt h) (by simp)
 
+/-- The bytes a read at an offset reads are integer bytes. -/
+theorem cellValAt_byte {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int} {blk : Block}
+    (h : cellValAt m b off n s al = some v) (hb : m.blocks b = some blk) {i : Nat} (hi : i < n) :
+    ∃ x, blk.contents (off + i) = .int x := by
+  obtain ⟨blk', ints, hb', -, hints, -⟩ := cellValAt_some h
+  rw [hb] at hb'; cases hb'
+  exact intsOf_mem hints _ (by simp [Mem.getBytes]; exact ⟨i, hi, by simp⟩)
+
 theorem loadV_cellAt_inv {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
     (h : cellValAt m b off n s al = some v) {b' off' : Nat} {m' : Mem} {v' : Val}
     (hl : m.LoadV (.int n s) al (.blk b off) b' off' m' v') : b' = b ∧ off' = off ∧ m' = m ∧ v' = .int v := by
@@ -422,15 +437,14 @@ theorem loadV_cellAt_inv {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : 
     | regLike hl => exact absurd (load_cellAt_inv h hl).2.2.2 (by simp)
     | undef hl => exact absurd (load_cellAt_inv h hl).2.2.2 (by simp)
     | pick hl => exact absurd (load_cellAt_inv h hl).2.2.2 (by simp)
+  | wide _ hl hx hp _ =>
+    obtain ⟨rfl, rfl, -, -⟩ := load_cellAt_inv h hl
+    cases hp with
+    | mk hb _ _ hex =>
+      obtain ⟨i, hi, hu⟩ := hex
+      obtain ⟨x, hx'⟩ := cellValAt_byte h hb (i := i) (by simpa [hx, Chunk.size] using hi)
+      rw [hx'] at hu; cases hu
   | other _ hl => exact load_cellAt_inv h hl
-
-/-- The bytes a read at an offset reads are integer bytes. -/
-theorem cellValAt_byte {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int} {blk : Block}
-    (h : cellValAt m b off n s al = some v) (hb : m.blocks b = some blk) {i : Nat} (hi : i < n) :
-    ∃ x, blk.contents (off + i) = .int x := by
-  obtain ⟨blk', ints, hb', -, hints, -⟩ := cellValAt_some h
-  rw [hb] at hb'; cases hb'
-  exact intsOf_mem hints _ (by simp [Mem.getBytes]; exact ⟨i, hi, by simp⟩)
 
 theorem cellValAt_nonvol {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int} {blk : Block}
     (h : cellValAt m b off n s al = some v) (hb : m.blocks b = some blk) : blockVolFree blk = true := by
@@ -478,6 +492,7 @@ theorem loadV_ptrCellAt_inv {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h 
     {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.LoadV .ptr al (.blk b off) b' off' m' v') :
     b' = b ∧ off' = off ∧ m' = m ∧ v' = .ptr p := by
   cases hl with
+  | wide hw => cases hw
   | other _ hl => exact load_ptrCellAt_inv h hl
 
 theorem ptrCellAt_nonvol {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} {blk : Block}
@@ -640,7 +655,7 @@ theorem cellVal_storeMem' {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat
 theorem cellAt_storeMem {m : Mem} {b : BlockId} {n al' : Nat} {v : Int} (h : CellAt m b n al') :
     CellAt (storeMem m b n v) b n al' := by
   obtain ⟨blk, hb, hok⟩ := h
-  exact ⟨Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int), by simp [storeMem, hb, Mem.update],
+  exact ⟨Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int), by simp [storeMem, hb, Mem.update],
     by simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
 
 theorem cellAt_storeMem_ne {m : Mem} {b b' : BlockId} {n n' al' : Nat} {v : Int} (hne : b' ≠ b)
@@ -680,10 +695,10 @@ theorem cellAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {
 /-- **A cell's bytes put back**: storing the old bytes again restores
 the memory. -/
 theorem storeMem_revert {m : Mem} {b : BlockId} {n : Nat} {v : Int} {blk : Block} (hb : m.blocks b = some blk) :
-    (storeMem m b n v).update b (Mem.setBytes (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) 0
+    (storeMem m b n v).update b (Mem.setBytes (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) 0
       (Mem.getBytes blk 0 n)) = m := by
-  have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-  have hblk : Mem.setBytes (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) 0
+  have hl : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+  have hblk : Mem.setBytes (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) 0
       (Mem.getBytes blk 0 n) = blk := by
     cases blk
     simp only [Mem.setBytes, Block.mk.injEq, and_true, true_and]

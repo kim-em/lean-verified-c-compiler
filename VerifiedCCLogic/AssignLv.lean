@@ -122,13 +122,13 @@ theorem SlotAt.nonvol {n : Nat} {blk : Block} (h : SlotAt m b off n al) (hb : m.
 wrapped to its `n` bytes (`intOfBytes_bytesOfInt`), `v` itself when
 representable. -/
 theorem cellValAt_setMem_self {n : Nat} {s : Bool} (h : ReadAt m b off n al) (v : Int) :
-    cellValAt (setMem m b off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) b off n s al =
+    cellValAt (setMem m b off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) b off n s al =
       some (wrapInt s n v) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-  have hok' : ReadOK (Mem.setBytes blk off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) off n al := by
+  have hl : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+  have hok' : ReadOK (Mem.setBytes blk off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) off n al := by
     simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
-  have hg := getBytes_setBytes_at blk off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+  have hg := getBytes_setBytes_at blk off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
   rw [hl] at hg
   simp [cellValAt, setMem_blocks_self hb, hok', hg, intsOf_map, intOfBytes_bytesOfInt]
 
@@ -177,7 +177,7 @@ access `.int n s`, written `v`'s `n` bytes. -/
 theorem asgL_int {n : Nat} {s : Bool} {v : Int} (hl : locVal X m lhs = some (.blk b off))
     (hv : volFree X lhs = true) (ht : intTy lhs.ty = true) (hacc : accessOf X.L.target lhs.ty = some (.int n s, al))
     (hs : SlotAt m b off n al) (hr : pureVal X m rhs = some v) :
-    AsgL X m lhs rhs b off (.int n s) al (.int v) ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int) :=
+    AsgL X m lhs rhs b off (.int n s) al (.int v) ((bytesOfInt n v).map VerifiedCC.C.AByte.int) :=
   ⟨hl, hv, hacc, by simpa [Chunk.size] using hs, encode_int n s v, .inl ⟨n, s, v, rfl, rfl, ht, hr⟩⟩
 
 /-- **The premises for a pointer**: `lhs` of pointer type, written `q`'s

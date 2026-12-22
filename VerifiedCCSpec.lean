@@ -8,6 +8,7 @@ import VerifiedCCSpec.Sem.MatchSim
 import VerifiedCCSpec.Sem.Progress
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
+import VerifiedCCSpec.C.Ptr
 import VerifiedCCSpec.C.Layout
 import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.MInv
@@ -22,6 +23,7 @@ import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Libc
 import VerifiedCCSpec.C.Libc.Library
 import VerifiedCCSpec.C.Libc.Glibc
+import VerifiedCCSpec.C.Libc.Stdio
 import VerifiedCCSpec.C.Builtins
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs
@@ -36,6 +38,7 @@ import VerifiedCCSpec.C.Args
 import VerifiedCCSpec.C.Closed
 import VerifiedCCSpec.C.Volatile
 import VerifiedCCSpec.C.LinkAttrs
+import VerifiedCCSpec.C.LinkImages
 import VerifiedCCSpec.Target.Kraken
 import VerifiedCCSpec.Target.Lift
 import VerifiedCCSpec.Target.X64.Kraken
@@ -47,6 +50,7 @@ import VerifiedCCSpec.Target.X64.Event
 import VerifiedCCSpec.Target.X64.Abi
 import VerifiedCCSpec.Frontend.StmtExpr
 import VerifiedCCSpec.Frontend.Slice
+import VerifiedCCSpec.Frontend.UnionAdmit
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names

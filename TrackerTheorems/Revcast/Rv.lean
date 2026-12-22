@@ -239,7 +239,7 @@ theorem exec_rvLoop (hL : RvLink L u) {o n : Nat} {f : Nat → Int} (hf : Chars 
       (lv_star hT hA' (by simp [rvNames]) hA'.lo hS₂.lo lsl) (volFree_star lsl) rfl (access_char hT)
       (hS₂.rb.tx.slot hlo₁) (by rw [pv_star hT hA' (by simp [rvNames]) hA'.hi hS₂.hi lsh, hS₂.has _ hhi₁, hw])
     refine exec_assignLStmt ha₁ (exec_nullSeq ?_)
-    generalize hM₃ : VerifiedCC.Logic.setMem M₂ 0 (o + j) ((bytesOfInt 1 w).map VerifiedCC.Spike.AByte.int) = M₃
+    generalize hM₃ : VerifiedCC.Logic.setMem M₂ 0 (o + j) ((bytesOfInt 1 w).map VerifiedCC.C.AByte.int) = M₃
     have hrb₃ : RB m M₃ := hM₃ ▸ hrb₂.setMem (.inl rfl) hS₂.rb.tx.priv _ _
     have hhas₃ := hM₃ ▸ hS₂.has.write hS₂.rb.tx hlo₁ hwc
     have hlo₃ : ptrCellAt M₃ (m.next + 2) 0 8 = some (.blk 0 (o + j)) := by
@@ -253,7 +253,7 @@ theorem exec_rvLoop (hL : RvLink L u) {o n : Nat} {f : Nat → Int} (hf : Chars 
       (lv_star hT hA' (by simp [rvNames]) hA'.hi hhi₃ lhl) (volFree_star lhl) rfl (access_char hT)
       (hrb₃.tx.slot hhi₁) (pv_rdT hT hA' htA htv₃ l₁ l₂)
     refine exec_assignLStmt ha₂ (exec_nullSeq ?_)
-    generalize hM₄ : VerifiedCC.Logic.setMem M₃ 0 (o + n - 1 - j) ((bytesOfInt 1 v).map VerifiedCC.Spike.AByte.int) = M₄
+    generalize hM₄ : VerifiedCC.Logic.setMem M₃ 0 (o + n - 1 - j) ((bytesOfInt 1 v).map VerifiedCC.C.AByte.int) = M₄
     have hrb₄ : RB m M₄ := hM₄ ▸ hrb₃.setMem (.inl rfl) hrb₃.tx.priv _ _
     have hhas₄ := hM₄ ▸ hhas₃.write hrb₃.tx hhi₁ hvc
     have hlo₄ : ptrCellAt M₄ (m.next + 2) 0 8 = some (.blk 0 (o + j)) := by

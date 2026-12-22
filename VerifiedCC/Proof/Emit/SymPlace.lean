@@ -131,8 +131,8 @@ theorem labelRun_disjoint {L : Link.Linked} (hwf : L.wfErrors = []) {l l' : Krak
         obtain ⟨rfl, hR⟩ := hrest
         have := run_before hA hR hG'
         omega
-  · have := hle.1; omega
-  · have := hle.1; omega
+  · have : (_ : Nat) ≤ _ := hle; omega
+  · have : (_ : Nat) ≤ _ := hle; omega
 
 /-! ## Our pieces -/
 
