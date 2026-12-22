@@ -63,15 +63,20 @@ def imageOwnOK (cs : List Component) : Bool :=
 slot before it hands control to the program. -/
 def preHandoffData : List Label := ["__environ"]
 
-/-- **The loader's data objects**: the objects of the program's units
-that musl 1.2.5's loader may write before it hands control to the
-program (`scripts/musl_shared_inventory.py`, `loader_data_objects`, on
-the pinned build: the hidden libc internals its pre-handoff code
-references, less those the loader defines itself). The joint source
-lists them (`C.Linked.loaderObjs`), so the environment may write them
-before the handoff only (`C.EnvOp.loaderWrite`). -/
+/-- **The loader's hidden data objects**: the objects of the program's
+units that musl 1.2.5's loader may write before it hands control to the
+program and that `libc.so` does not export (`scripts/musl_shared_inventory.py`,
+`loader_data_objects_hidden`, on the pinned build: candidates its
+pre-handoff code names directly, conservatively, of which it writes
+some only on some paths, `__malloc_replaced` when lookup binds a
+replacement `malloc`, and only reads `__libc_version`). The joint
+source lists them (`C.Linked.loaderObjs`), so the environment may write
+them before the handoff only (`C.EnvOp.loaderWrite`). `__environ`, which
+the loader also writes, is exported (with its alias `environ`) and
+reachable through `dlsym`, so it is not listed: it is an ordinary shared
+object, which the environment may write at any time. -/
 def loaderDataObjs : List Label :=
-  ["__aligned_alloc_replaced", "__default_stacksize", "__environ", "__hwcap", "__libc",
+  ["__aligned_alloc_replaced", "__default_stacksize", "__hwcap", "__libc",
     "__libc_version", "__malloc_replaced", "__sysinfo"]
 
 end VerifiedCC.Target.Link

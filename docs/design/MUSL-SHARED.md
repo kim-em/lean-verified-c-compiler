@@ -930,30 +930,55 @@ Specification (`VerifiedCCSpec`):
   (`VerifiedCCSpec/Correctness.lean`, *Theorem 2D*;
   `VerifiedCCSpec/Target/X64/DynLink.lean`). (i) Each image is a loaded
   object of its own: `DynLinkedFrom` marks the executable's pieces as of
-  object `0` and `libc.so`'s as of object `1` (`Link.inImage`), so the
-  link checks section order within each object only
-  (`Linked.wfErrors`), the loader assumption asks each object's pieces to
-  form one run (`Link.LinkLoaded.images`, `Linked.imageErrors`), and the
-  machine has one code range per object (`Image.code`, #1291). (ii)
-  Theorem 2's placement premise (`Main.Placed`, `Main.Apart`, one global
-  section order) stays as it is: Theorem 2D does not use it. Its
-  placement is `BasesFit` (one aligned base per section) and the link's
-  own per-object checks (`Link.link … = .ok P`), which carry for each
-  image what `Placed` carries for one. (iii) Some checks still read one
-  hull over every object's pieces. For the joint image each is an
-  obligation of the joint image check, to be made per object there:
-  `roObj` in `Link.link` and `linkWith` (a read-only object's range),
-  and `ImageCheck`'s `segmentProblems`, `roSegmentProblems` and
-  `codeUnmapped` (the segments' and the code's ranges). (iv) The
-  loader's data objects (`Link.loaderDataObjs`, the inventory's
-  `loader_data_objects`) are listed by the joint source and target
+  object `0` and `libc.so`'s as of object `1` (`Link.inImage`). The link
+  then checks section rank between consecutive pieces of one object
+  (`Linked.wfErrors`) and overlap across all of them; the loader
+  assumption asks each object's pieces to form one run
+  (`Link.LinkLoaded.images`, `Linked.imageErrors`), after which rank holds
+  throughout each object's run; and the machine has one code range per
+  object (`Image.code`, #1291). (ii) Theorem 2's placement premise
+  (`Main.Placed`, `Main.Apart`, one global section order) stays as it is:
+  Theorem 2D does not use it. Its placement is `BasesFit` (one aligned
+  base per section) and the link's own checks, which together differ from
+  `Placed` by being per object. (iii) A read-only object's range
+  (`roObj` in `Link.link` and `linkWith`) is checked per loaded object
+  (B(iv)a), since on one hull over both images the lower image's `.data`
+  lies within the `.rodata` hull and every ordinary two-image layout
+  would be refused. `ImageCheck`'s `segmentProblems`, `roSegmentProblems`
+  and `codeUnmapped` still read one hull; for the joint image each is an
+  obligation of the joint image check, to be made per object there. (iv)
+  The loader's hidden data objects (`Link.loaderDataObjs`, the inventory's
+  `loader_data_objects_hidden`) are listed by the joint source and target
   (`Main.dynSrc`, `Main.dynImage`), private at startup unless the
   environment reaches a pointer to one there (`C.ExportReach`, #1304),
   and written by the environment only before the handoff
-  (`C.EnvOp.loaderWrite`). The statement asks that no foreign component
-  other than the loader's (`ldso`) names one of them, which the
+  (`C.EnvOp.loaderWrite`). `__environ` is exported and not listed. The
+  statement asks that no foreign component other than the loader's
+  (`ldso`) names one of them (`OnlyLoaderNames`, reading each foreign
+  component's input symbols, `Component.extSyms`, B(iv)b), which the
   inventory checks, fail-closed, on the `lean-cc`-built `libc.so`
-  (MUSL-SH-6); it is pending until that build exists.
+  (MUSL-SH-6); it is pending until that build exists. (v) The load
+  interface (`Main.dynIface`) is the units' after resolution across the
+  images with no inline copy called, so a checked alias is ours and a
+  foreign override is foreign, whatever inline choices the compiler
+  makes. (vi) A common request is refused in the joint link
+  (`Link.imageOwnOK`), a completeness limit.
+
+Obligations the statement leaves to other steps (from its reviews):
+
+* **The PIC step (MUSL-SH, `-fPIC` code generation), acceptance item:**
+  a call or address of a name another image can interpose goes through
+  that name's public label, which the image check ties to its `@PLT` or
+  GOT reference, never through a unit-local alias. The `.pic` backend
+  today calls a unit's own function through a local alias
+  (`Backend/X64/Seq.lean`, `callLabel`), which the joint link's demotion
+  leaves bound to the losing body.
+* **The static-target-alias PR, acceptance item:** a `DT_INIT` or
+  `DT_FINI` entry (or an `.init_array` entry) that reaches a checked
+  function through an alias to a `static` target is a startup root of the
+  source, shared at startup, and the image check confirms that the tag
+  reaches the same resolved function; otherwise the loader's call in is
+  the environment's violation.
 
 Trusted tooling:
 

@@ -835,28 +835,32 @@ How the statement carries these:
   first: before it hands control to the executable it calls into checked
   libc and stores to some of libc's objects that checked code reads
   (`__malloc_replaced` is read by the bootstrap `calloc` before the loader
-  sets it). The joint source lists those objects (`dynSrc`,
-  `Link.loaderDataObjs`): the environment may write them before the
-  handoff, one byte per operation (`C.EnvOp.loaderWrite`), and the
-  startup leaves them private unless a block the environment reaches at
-  startup holds a pointer to one or the environment owns it
-  (`C.ExportReach`): a foreign block holding such a pointer is what
-  `OnlyLoaderNames` rules out, and a checked unit's pointer shares the
-  object, as C17 requires. The target lists them too
-  (`dynImage`). The premise that no foreign component other than the
-  loader's names one of them is what makes the loader the only
-  environment code that can reach them. The inventory script checks it,
-  counting as foreign every object without a valid record of a `lean-cc`
-  compile; that check is to run on the `lean-cc`-built `libc.so`
-  (MUSL-SH-6) and is pending until that build exists. In plain words: before the handoff the loader may
-  write the listed libc objects, which are libc internals (all but
-  `__environ` hidden) that only the loader and checked code touch, and
-  lean-cc's guarantee covers every value those writes could leave
-  (that only the loader names them is checked on the `lean-cc`-built
-  `libc.so`, pending until it exists). That
-  the loader hands off once, before it transfers to the executable's
-  entry, and writes none of them after, is the loader's contract
-  (docs/TRUST.md, *The dynamic loader*).
+  may set it). The joint source lists the hidden ones it names directly
+  (`dynSrc`, `Link.loaderDataObjs`, a conservative list of candidates):
+  the environment may write a listed object before the handoff, one
+  integer byte per operation, within the object and only where it is
+  writable (`C.EnvOp.loaderWrite`). The startup leaves a listed object
+  private unless a block the environment reaches at startup holds a
+  pointer to it or the environment owns it (`C.ExportReach`); a foreign
+  block holding such a pointer is what `OnlyLoaderNames` rules out, and a
+  checked unit's pointer shares the object, as C17 requires. Being
+  hidden, a listed object is not in `libc.so`'s dynamic symbol table, so
+  `dlsym` cannot return it. The loader also writes `__environ`, which is
+  exported: it is an ordinary shared object, which the environment may
+  write at any time. The target lists the same objects (`dynImage`).
+  `OnlyLoaderNames` is checked by the inventory script, which counts as
+  foreign every object without a valid record of a `lean-cc` compile, on
+  the `lean-cc`-built `libc.so` (MUSL-SH-6); it is pending until that
+  build exists. In plain words: before the handoff the loader may write,
+  byte by byte, the listed libc objects, which are hidden libc internals
+  that no foreign code but the loader names (checked on the
+  `lean-cc`-built `libc.so`, pending until it exists), and lean-cc's
+  guarantee covers the runs in which those writes are the loader's only
+  writes to storage checked code reads. That the loader hands off once,
+  before it transfers to the executable's entry, writes none of the
+  listed objects after it, and leaves the process as the modelled loaded
+  state says on everything checked code reads before it, is the loader's
+  contract (docs/TRUST.md, *The dynamic loader*), not a premise.
 * **Loading inside foreign code.** The run assumption, in plain words: no
   foreign code loads an image at run time other than through a call of
   `dlopen` that the units make. The environment's contracts cannot see a
