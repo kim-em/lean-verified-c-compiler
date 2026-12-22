@@ -1186,6 +1186,13 @@ unblocker = "gnu-ext"
 code = "slice.volatile-designator"
 unblocker = "volatile"
 
+# c-2c's completeness limits of volatile objects (automatic objects and
+# parameters, read-modify-writes, addresses, decay uses, pointer and
+# other shapes, member roots), each `slice.volatile`.
+[[rule]]
+code = "slice.volatile"
+unblocker = "volatile"
+
 [[rule]]
 code = "slice.init-order"
 unblocker = "aggregates"

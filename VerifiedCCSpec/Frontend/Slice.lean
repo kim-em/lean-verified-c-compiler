@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanCFrontend.Ast.Program
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.Frontend.StmtExpr
+import VerifiedCCSpec.Frontend.MemberRoots
 
 /-!
 # Frontend intake: the first slice
@@ -1091,6 +1092,71 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
       "(only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
 
 
+/-! ### Volatile objects (volatile part (c), c-2c's first flip)
+
+The objects with a volatile part the slice admits, and the one pointer
+value to one it admits: a volatile array's decay, for indexing or as a
+whole statement-level expression (an expression statement, a `for`'s
+third expression, a statement's controlling expression; not the operand
+of a cast to `void` or of a comma, which a parent refuses). Every other
+pointer to an object with a volatile part stays refused (#1190
+(a), a completeness limit): as an object, a parameter or a result
+(`checkObjTy`, `checkTy`: `CType.slice?` admits no volatile pointee), as
+an address (`&`) and as a conversion's operand (`ExprNode.volForbidden?`). -/
+
+/-- **A volatile object type of the slice** (c-2c): an integer type of the
+slice (`intKindOk`) other than `_Bool`, or an array of a fixed, positive
+length of such types, to any depth. Each level has the slice's
+qualifiers with `volatile` admitted (`sliceQualsAt true`). No pointer and
+no `_Bool` (completeness limits: a volatile pointer object assigned a
+dangling pointer or read after its pointee died, and a volatile `_Bool`
+assigned an indeterminate `_Bool` read through an address, would have no
+volatile access in the semantics, `VolAbi`, where C17 allows an execution
+that completes it, the value being possibly an unspecified valid one;
+docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 2), no
+structure or union, and no enumerated, floating, complex or atomic type. Whether the type has a
+volatile part is `C.hasVolatile`'s, asked separately (`checkObjTyV`). -/
+def volObjTy : QualType → Bool
+  | .mk (.array e (.fixed n)) q _ => sliceQualsAt true q && decide (0 < n) && volObjTy e
+  | .mk (.int k) q _ => sliceQualsAt true q && intKindOk k && k != .bool
+  | _ => false
+
+/-- A type with `volatile` dropped from its qualifiers and its array
+elements' (to any depth), for `checkAlign`: a volatile object of the
+slice (`volObjTy`) is then an object type of the slice
+(`QualType.object?`). -/
+def QualType.unVol : QualType → QualType
+  | .mk (.array e n) q w => .mk (.array (QualType.unVol e) n) { q with volatile := false } w
+  | .mk t q w => .mk t { q with volatile := false } w
+
+/-- `q` is a pointer to a type with a volatile part (`C.hasVolatile`: a
+volatile object, structure or union, or an array of them). -/
+def volPointee : QualType → Bool
+  | .mk (.pointer p) _ _ => VerifiedCC.C.hasVolatile p
+  | _ => false
+
+/-- The diagnostics `checkObjTy` gives `q` with its volatile qualifiers
+removed (`QualType.unVol`), where that leaves no volatile part: appended
+to a `slice.volatile` refusal, so that a reason of the type's own (a
+`long double`, an enumerated or atomic type, a variadic function's
+pointer) is reported as well (the tracker credits it, Codex #1387 round
+4). It only adds diagnostics to a refusal. -/
+def volRestTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
+  let r := QualType.unVol q
+  if VerifiedCC.C.hasVolatile r then ok else checkObjTy loc what r floats
+
+/-- The object types of globals and designators: `checkObjTy`'s, and
+the volatile objects of the slice (`volObjTy`, with a volatile part). A
+type with a volatile part outside them is refused with `slice.volatile`,
+and with `volRestTy`'s diagnostics. -/
+def checkObjTyV (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
+  if VerifiedCC.C.hasVolatile q then
+    if volObjTy q then ok else
+      reject "slice.volatile" loc
+        s!"{what} has type '{QualType.show q}', outside the slice's volatile objects (only volatile integer types other than _Bool, __int128 and the enumerated types, not realigned by a GNU aligned attribute, and arrays of fixed, positive lengths of them)"
+      ++ volRestTy loc what q floats
+  else checkObjTy loc what q floats
+
 /-- A parameter or argument type of a function without a prototype (a
 K&R definition's parameters, an unprototyped call's arguments): a slice
 type holding no pointer to a function. Since fn-ptr F3b-i a prototyped
@@ -1512,7 +1578,18 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
     | _, _ =>
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
+  -- The decay of a volatile array of the slice (`volObjTy`; c-2c), to a
+  -- pointer to its element, `volatile` kept (C17 6.3.2.1p3): only for
+  -- indexing, or as a whole statement-level expression (`volDecay`,
+  -- `ExprNode.volForbidden?`).
   | .arrayDecay =>
+    if VerifiedCC.C.hasVolatile src then
+      match src with
+      | .mk (.array e (.fixed _)) _ _ =>
+        if volObjTy src && (QualType.elemV? e).isSome && QualType.sliceV? dst == (QualType.elemV? e).map .ptr then ok
+        else reject "slice.conv" loc s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
+      | _ => reject "slice.conv" loc s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
+    else
     -- The operand is a designator of array type (`checkExpr` checks it),
     -- and the result a pointer to its element: a slice type, or since
     -- aggregates PR C an array of them (`QualType.elem?`: `int a[2][3]`
@@ -1752,6 +1829,65 @@ def vlaExitRetStmtExpr : Stmt → Bool
   | .vlaExit _ (.ret (some e)) => Expr.anyNode ExprNode.isStmtExpr e
   | _ => false
 
+/-- The operands of a node (`C.kidsOf`'s, then a sequenced operator's
+others: `&&`'s and `||`'s right operand, `?:`'s arms, `,`'s right
+operand, and every argument of a builtin, evaluated or not), for
+`ExprNode.volForbidden?`. -/
+def ExprNode.volOperands (n : ExprNode) : List Expr :=
+  (VerifiedCC.C.kidsOf n).getD [] ++ match n with
+    | .logAnd _ b | .logOr _ b | .comma _ b => [b]
+    | .cond _ t e => [t, e]
+    | .builtin _ args _ _ => args.toList
+    | _ => []
+
+/-- An operand that is neither a designator with a volatile part nor a
+pointer to an object with one. -/
+def volFreeOperand (e : Expr) : Bool := !VerifiedCC.C.hasVolatile e.ty && !volPointee e.ty
+
+/-- The volatile operations outside c-2c's first flip (completeness
+limits): a compound assignment, `++` or `--` of a volatile lvalue
+(`C.VolRMW`; `Typed.node'` refuses it too), the address of an object
+with a volatile part, and any other use of an operand with a volatile
+part or of a pointer to one (#1190 (a): pointers to volatile objects
+stay refused). Only these are admitted: a designator with a volatile
+part read (`ConvKind.lvalue`), decayed (`arrayDecay`) or assigned to (the
+left operand of `assign`), and a pointer to a volatile object (a
+volatile array's decay, `volDecay`) indexed: the operand of `*` and the
+pointer operand of pointer arithmetic. A decay with no parent (an
+expression statement, a `for`'s third expression, a statement's
+controlling expression) meets no operand check; one under a cast to
+`void` or a comma is refused as their operand. -/
+def ExprNode.volForbidden? (n : ExprNode) : Option (String × String) :=
+  let use (ok : Bool) : Option (String × String) := if ok then none else
+    some ("slice.volatile", "an operand with a volatile part, or a pointer to an object with one, is outside the slice here (a volatile object is only read, assigned to or decayed, and a volatile array's decay only indexed, or used as an expression statement, a 'for' statement's third expression or a statement's controlling expression)")
+  match n with
+  | .compoundAssign _ _ l .. | .ptrCompoundAssign l .. | .incDec _ _ l .. | .ptrIncDec _ _ l _ =>
+    if l.ty.quals.volatile then
+      some ("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the slice (a volatile read-modify-write)")
+    else use ((ExprNode.volOperands n).all volFreeOperand)
+  | .addrOf e =>
+    if VerifiedCC.C.hasVolatile e.ty then
+      some ("slice.volatile", "the address of an object with a volatile part is outside the slice (pointers to volatile objects)")
+    else use (!volPointee e.ty)
+  | .conv .lvalue e .. | .conv .arrayDecay e .. => use (!volPointee e.ty)
+  | .deref p _ => use (!VerifiedCC.C.hasVolatile p.ty)
+  | .ptrAdd p i _ _ => use (!VerifiedCC.C.hasVolatile p.ty && volFreeOperand i)
+  | .assign l r => use (!volPointee l.ty && volFreeOperand r)
+  | _ => use ((ExprNode.volOperands n).all volFreeOperand)
+
+/-- **A volatile array's decay** (C17 6.3.2.1p3), or pointer arithmetic
+on one, of type `ty`: a pointer to a volatile object of the slice
+(`volObjTy`), the node through which `a[i]` and `*(a + i)` designate a
+volatile element. It is admitted for indexing (and as an expression
+statement, a `for`'s third expression or a statement's controlling
+expression, where no parent checks it) only: no object, parameter
+or result has its type (`checkObjTy`, `checkTy`), and every other use of
+it as an operand is refused (`ExprNode.volForbidden?`). -/
+def volDecay : ExprNode → QualType → Bool
+  | .conv .arrayDecay .., .mk (.pointer pq) q _ | .ptrAdd .., .mk (.pointer pq) q _ =>
+    sliceQuals q && VerifiedCC.C.hasVolatile pq && volObjTy pq
+  | _, _ => false
+
 /-- The expression forms outside the slice whatever their operands, with
 the identifier and the reason. -/
 def ExprNode.forbidden? : ExprNode → Option (String × String)
@@ -1763,7 +1899,7 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin .complex .. => some ("slice.complex", "__builtin_complex is outside the slice")
   | n@(.ptrDiff _ _ _) => if ExprNode.vmPtrDiffFixed n then
       some ("slice.vla", "a pointer subtraction whose pointee type is variably modified behind a pointer is outside the slice: the lengths are not compared (C17 6.5.6p3, 6.7.6.2p6)")
-    else none
+    else ExprNode.volForbidden? n
   | .bitField _ _ _ => some ("slice.expr", "bit-fields are outside the slice")
   -- `va_start` and `va_end` are in the slice (varargs-defs PR 1b), on the
   -- objects `checkVaUses` allows; `va_copy` is not (docs/C-SEMANTICS.md,
@@ -1828,7 +1964,7 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
     some ("slice.label-address", "the address of a label ('&&label', a GNU extension) is outside the slice")
   | n => if ExprNode.fenvAccess n then
       some ("slice.fenv", "a floating-point operation in the scope of #pragma STDC FENV_ACCESS ON is outside the slice")
-    else none
+    else ExprNode.volForbidden? n
 
 /-- The expression nodes of variable length arrays and variably modified
 types (`vlaSizeof`, `vlaBoundExpr`, the four `vmPtr*` nodes): refused
@@ -2340,7 +2476,7 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
       match node with
       -- A string literal designates its array object (`C.Red.stringLit`;
       -- the unit's literals are checked by `checkStrings`).
-      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
+      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkObjTyV loc (ExprNode.what node) ty ++ checkNode loc ty node
       -- Its value (the destination, a `void *`) is admitted only where it is
       -- discarded: an intake policy (the lowering gives it, as `Red.memcpy`
       -- does), kept from before `void *` was a slice type.
@@ -2349,7 +2485,7 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.slice? ty).isSome then checkNode loc ty node
+        if isVoidTy ty || (QualType.slice? ty).isSome || volDecay node ty then checkNode loc ty node
         -- A structure assignment, only where its value is discarded; its
         -- operands are `checkNode`'s.
         else if isAggAssign ty node then
@@ -2366,13 +2502,13 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
     | none =>
       match node with
       | .var _ | .deref .. | .member _ _ _ | .stringLit _ =>
-        checkObjTy loc (ExprNode.what node) ty true ++ checkNode loc ty node true
+        checkObjTyV loc (ExprNode.what node) ty true ++ checkNode loc ty node true
       | .builtin .memcpy .. =>
         if discarded then checkNode loc ty node true else
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.slice? ty).isSome || (QualType.flt? ty).isSome then checkNode loc ty node true
+        if isVoidTy ty || (QualType.slice? ty).isSome || (QualType.flt? ty).isSome || volDecay node ty then checkNode loc ty node true
         else if isAggAssign ty node then
           (if discarded then checkNode loc ty node true else reject "slice.expr" loc aggValueMsg)
         else checkTy loc (ExprNode.what node) ty true ++ refusedOpWhy loc ty node
@@ -2578,6 +2714,10 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
   | .mk (.conv .pointerToPointer e cast _ _) ty _ _, fl =>
     if (QualType.slice? e.ty).any Ty.isFnPtr || CType.isFnPtr e.ty.ty then
       reject "slice.conv" loc s!"a __builtin_memcpy operand converted from a pointer to a function to '{QualType.show ty}' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4{if cast then "" else "; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1"}; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
+    -- Not of or to a pointer to a volatile object (#1190 (a), c-2c;
+    -- `Typed.node'`'s `pointerToPointer` arm).
+    else if volPointee e.ty || volPointee ty then
+      reject "slice.volatile" loc "a __builtin_memcpy operand that is, or is converted to, a pointer to a volatile object is outside the slice (pointers to volatile objects)"
     else if isVoidPtrTy ty then checkExpr e (floats := fl) else
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
@@ -3586,8 +3726,15 @@ at least 16 bytes, 16 (which GCC gives such arrays, and so does the
 frontend, System V AMD64 ABI §3.1.2): no `_Alignas` or `aligned` beyond
 it. A structure or union, or an array of them, has an alignment of at
 most 16 (its table entry's, or an `_Alignas` up to 16: the alignment of
-the stack frame, which the lowering's slots keep). -/
+the stack frame, which the lowering's slots keep). A type with a
+volatile part is checked with `volatile` dropped (`QualType.unVol`), so
+a volatile object of the slice (`volObjTy`) is checked as the object
+type it then is: a GNU `aligned` below its element's alignment removes
+the alignment `C.accessOf` needs, so its accesses can be misaligned in
+the semantics, where GCC honours it; one above what the slice allows
+(`_Alignas(32)`, C17 6.7.5p6) is refused as for an ordinary object. -/
 def checkAlign (loc : SrcPos) (what : String) (q : QualType) (align : Nat) (floats : Bool := false) : Result :=
+  let q := if VerifiedCC.C.hasVolatile q then QualType.unVol q else q
   match QualType.object? q with
   | some (t, n) =>
     if align == t.size || (n > 1 && t.size * n ≥ 16 && align == 16) then ok else
@@ -3758,7 +3905,7 @@ end
 
 def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
   let what := s!"the global '{g.name}'"
-  checkObjTy g.loc what g.type floats ++ checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
+  checkObjTyV g.loc what g.type floats ++ checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
   (if g.threadLocal then
     reject "slice.global" g.loc s!"{what} is thread-local; thread-local storage is a later slice" else ok) ++
   -- A common symbol (GCC's `common` attribute): the semantics merges the
@@ -3831,7 +3978,13 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   (match v.asmRegister with
     | some r => reject "slice.asm" v.loc s!"{what} is an explicit register variable (register {r}), outside the slice"
     | none => ok) ++
-  checkObjTy v.loc what v.type floats ++ checkAlign v.loc what v.type v.align floats
+  -- An automatic object or parameter with a volatile part: a completeness
+  -- limit of c-2c's first flip (volatile part (c); a static local is a
+  -- global, `checkGlobal`).
+  (if VerifiedCC.C.hasVolatile v.type then
+    reject "slice.volatile" v.loc s!"{what} has type '{QualType.show v.type}', with a volatile part: automatic volatile objects and volatile parameters are outside the slice (only an object of static storage duration with a volatile part can be in it, subject to the checks of its type, alignment and declaration)"
+    ++ volRestTy v.loc what v.type floats
+   else checkObjTy v.loc what v.type floats) ++ checkAlign v.loc what v.type v.align floats
 
 /-- **`_Noreturn` functions** (C17 6.7.4p8; GNU's `noreturn` attribute,
 which the frontend merges into `FunctionDecl.noreturn` over a unit's
@@ -4661,7 +4814,7 @@ asks see its branch below (`C.subobject`, `initFits`, `rowsOnPath`,
 branch, `checkObjTy` and `checkCompObj`). `rowsOnPath` is a restriction of the intake that
 `Typed.initStep` does not ask. For typing see `Typed.initStep` (for the
 zero case's volatility check, with `C.hasVolatile`). -/
-def compInitStep (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
+def compInitStepNV (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   | .store path v, fl =>
     (if rowsOnPath cs ty path.toList then
       reject "slice.init" v.loc "an initialiser of an array of arrays is outside the slice" else
@@ -4687,6 +4840,31 @@ def compInitStep (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos)
         else if initFits cs ty off sty && strArrOk cs ty path sty units count then ok else
         reject "slice.init" loc (strWhy cs ty path off sty units count)
     | none => reject "slice.init" loc "an initialiser of this subobject is outside the slice"
+
+
+/-- An initialisation step of a local of type `ty`: `compInitStepNV`, or
+the refusal of an initialiser of an object with a volatile part. -/
+def compInitStep (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
+  -- The initialisation of an automatic object with a volatile part, any
+  -- step, is refused here as well as by `checkLocal` (a completeness limit
+  -- of c-2c's first flip). For a volatile scalar or array of scalars, the
+  -- profile makes its initialisation's stores volatile accesses (what an
+  -- access is is implementation-defined, C17 6.7.3p8, N1570's p7); a
+  -- structure or union's members do not inherit the qualifier in the
+  -- model yet (C-SEMANTICS, the inherited-qualifier entry), and are
+  -- refused here all the same. So `compInitStepNV`'s `.store` exemption is only for a type
+  -- with no volatile part that `checkObjTy` refuses: the one caller,
+  -- `compStmt`'s `.init`, initialises a local, whose type `checkLocal`
+  -- checks.
+  | st, fl =>
+    if VerifiedCC.C.hasVolatile ty then
+      reject "slice.volatile" (match st with | .store _ v => v.loc | _ => loc)
+        s!"an initialiser of an automatic object of type '{QualType.show ty}' (with a volatile part) is outside the slice"
+      -- The step's diagnostics for the type without its volatile
+      -- qualifiers, as `volRestTy`'s: only added to the refusal.
+      ++ (let r := QualType.unVol ty
+          if VerifiedCC.C.hasVolatile r then ok else compInitStepNV cs fs loc r st fl)
+    else compInitStepNV cs fs loc ty st fl
 
 mutual
 /-- The member accesses and initialisations of a statement of a function
@@ -6758,6 +6936,31 @@ def defsCheck (floats : Bool) (p : Program) : Result :=
   let usedAll := C.usedSyms p ++ defs₀.refs.toList
   defs₀ ++ p.functions.toList.foldl (fun acc f => acc ++ checkStaticDecl usedAll f) ok
 
+/-- A member access of a definition's body whose operand is rooted
+(`rootL`) at a global whose declaration in the unit has a volatile part
+(c-2c, a completeness limit). A volatile object of the slice has no
+member (`volObjTy`), and the conversions that would reach one through
+another type are refused (`ExprNode.volForbidden?`), so no well-typed
+admitted program has one; the refusal states it for the proofs'
+`MemberTyped`. -/
+def volMemberRoot (p : Program) (e : Expr) : Result :=
+  match rootL e with
+  | some (.global s _) =>
+    match p.globals.toList.find? (·.symbol == s) with
+    | some g =>
+      if VerifiedCC.C.hasVolatile g.type then
+        reject "slice.volatile" e.loc s!"a member access of an object rooted at the global '{g.name}', which has a volatile part, is outside the slice"
+      else ok
+    | none => ok
+  | _ => ok
+
+/-- `volMemberRoot` at every member access of every definition's body
+(`stmtMems`). -/
+def checkVolMembers (p : Program) : Result :=
+  p.functions.toList.foldl (fun acc f => match f.body with
+    | some b => (stmtMems b.body).foldl (fun acc e => acc ++ volMemberRoot p e) acc
+    | none => acc) ok
+
 /-- Every reason the translation unit is outside the slice: those of
 the unit's globals and functions in their order, after those of its
 file-scope `asm` statements and its `_Noreturn` functions
@@ -6812,7 +7015,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections) ++
-    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections
+    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections ++ (checkVolMembers p).rejections
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` with the floats slice. This is the one place the slice's

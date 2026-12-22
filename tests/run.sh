@@ -5480,32 +5480,33 @@ for t in memcpy ptr; do
   done
 done
 # The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
-# c-2a-iii-0): volatile-bool-compound.c, -incdec.c and -param.c each carry
-# the _Bool refusal and, beside it, the refusal of the volatile lvalue
-# ('*') or parameter ('b') at its own type; their controls,
-# volatile-int-rmw.c and volatile-int-param.c, carry the same subject's
-# refusal at 'volatile int' and none of the three _Bool refusals.
+# c-2a-iii-0): volatile-bool-param.c carries the _Bool refusal and,
+# beside it, the refusal of the volatile parameter ('b'); its control,
+# volatile-int-param.c, carries the parameter's refusal at 'volatile int'
+# and none of the _Bool refusals. Since c-2c a volatile read-modify-write
+# is refused as a form (Slice.ExprNode.volForbidden?, slice.volatile, a
+# completeness limit), before its operands' checks: volatile-bool-compound.c,
+# -incdec.c and their control volatile-int-rmw.c carry that refusal at
+# each update and none of the _Bool refusals.
 vb_cmp="a compound assignment to a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_inc="'\\+\\+' or '--' of a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_par="a _Bool parameter of the function 'f' is outside the slice \\[slice\\.type\\]$"
-vt_tail=", outside the slice .*\\[slice\\.type\\]$"
-for c in "volatile-bool-compound.c|$vb_cmp|'\\*' has type 'volatile _Bool'" \
-         "volatile-bool-incdec.c|$vb_inc|'\\*' has type 'volatile _Bool'" \
-         "volatile-bool-param.c|$vb_par|'b' in 'f' has type 'volatile _Bool'"; do
-  n=${c%%|*}; rest=${c#*|}; re=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
-  if [ -f "$e" ] && has -E -- "$n:5:[0-9]+: error: $re" < "$e" && has -E -- "$n:5:[0-9]+: error: $vt" < "$e"; then
-    pass "intake: $n carries the _Bool refusal and the volatile type's"
-  else fail "intake: $n: expected the _Bool refusal and the volatile type's; $(head -3 "$e" 2>/dev/null)"; fi
-done
-# volatile-int-rmw.c's two lvalues, '*p += 256' and '(*p)++', at columns
-# 27 and 39, each carry the refusal.
-for c in "volatile-int-rmw.c|27 39|'\\*' has type 'volatile int'" "volatile-int-param.c|[0-9]+|'b' in 'f' has type 'volatile int'"; do
-  n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
+vp_tail=", with a volatile part: .*\\[slice\\.volatile\\]$"
+vr_msg="a compound assignment, '\\+\\+' or '--' of a volatile object is outside the slice .*\\[slice\\.volatile\\]$"
+e="$out/reject-volatile-bool-param.c.err"
+if [ -f "$e" ] && has -E -- "volatile-bool-param.c:5:[0-9]+: error: $vb_par" < "$e" \
+   && has -E -- "volatile-bool-param.c:5:[0-9]+: error: 'b' in 'f' has type 'volatile _Bool'$vp_tail" < "$e"; then
+  pass "intake: volatile-bool-param.c carries the _Bool refusal and the volatile parameter's"
+else fail "intake: volatile-bool-param.c: expected the _Bool refusal and the volatile parameter's; $(head -3 "$e" 2>/dev/null)"; fi
+# The columns of each update ('+=' and '++'), and of volatile-int-param.c's 'b'.
+for c in "volatile-bool-compound.c|32|$vr_msg" "volatile-bool-incdec.c|33|$vr_msg" "volatile-int-rmw.c|30 42|$vr_msg" \
+         "volatile-int-param.c|20|'b' in 'f' has type 'volatile int'$vp_tail"; do
+  n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}; e="$out/reject-$n.err"
   ok=1; for col in $cols; do has -E -- "$n:5:$col: error: $vt" 2>/dev/null < "$e" || ok=0; done
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
      && ! has -E -- "$vb_cmp|$vb_inc|$vb_par" < "$e"; then
-    pass "intake: $n is refused for the volatile type, with no _Bool refusal"
-  else fail "intake: $n: expected the volatile type's refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
+    pass "intake: $n is refused for its volatile update or parameter, with no _Bool refusal"
+  else fail "intake: $n: expected the volatile refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
 done
 # extern-incomplete-array.c's three refusals (#1107): the decay of `a`
 # (slice.conv) and its type (slice.type) at the use, and the declaration
@@ -6051,17 +6052,29 @@ for t in "long double:compare-long-double" "__int128:compare-int128" "double _Co
        END { exit !ok }' "$e"; then pass "intake: a refused comparison of $ty names its operand type"
   else fail "intake: a refused comparison of $ty: expected its operand type named, got: $(grep -F -- '[slice.expr]' "$e" | head -2)"; fi
 done
-# The string step's refusal is at the declaration (line 8), not at the
+# The initialiser's refusal is at the declaration (line 8), not at the
 # statement before it (line 7): from the loop's run, rejected (status 1,
-# the driver's summary last), each [slice.init] at line 8.
+# the driver's summary last), exactly two [slice.volatile], both at line 8
+# (since c-2c the automatic volatile object and its initialiser,
+# Slice.checkLocal and Slice.compInitStep, one each).
 e="$out/reject-string-init-volatile.c.err"
-if [ -f "$e" ] && grep -E -- '\[slice\.init\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
+if [ -f "$e" ] && grep -E -- '\[slice\.volatile\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
    && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
         { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
-        END { exit !(n > 0 && !bad) }' "$out/s2.err" \
+        END { exit !(n == 2 && !bad) }' "$out/s2.err" \
+   && grep -c -F -- 'automatic volatile objects and volatile parameters' "$out/s2.err" | has -Fx 1 \
+   && grep -c -F -- 'an initialiser of an automatic object of type' "$out/s2.err" | has -Fx 1 \
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
-  pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
-else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+  pass "intake: string-init-volatile.c's two slice.volatile, the object's and its initialiser's, are reported at the declaration's line"
+else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),
+# at the call (line 12): the volatile array itself is in the slice.
+e="$out/reject-memcpy-volatile-dst.c.err"
+if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
+   && has -F -- "memcpy-volatile-dst.c:12:" < "$e" \
+   && has -F -- "a __builtin_memcpy operand that is, or is converted to, a pointer to a volatile object is outside the slice (pointers to volatile objects) [slice.volatile]" < "$e"; then
+  pass "intake: memcpy-volatile-dst.c is refused for its operand alone"
+else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 "$e" 2>/dev/null)"; fi
 # fnptr-qual-call.c's global declaration gives a slice.type of its own;
 # the call `p(1)` (line 9) must give one too, naming the qualified
 # function type (fn-ptr F3a's seventeenth review): since LeanCFrontend

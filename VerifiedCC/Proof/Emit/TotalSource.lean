@@ -227,7 +227,7 @@ def IndKey (sig : Sig) : Prop :=
       some { sig with vaTys := [], va := false } ∧
     Frontend.Slice.intCount (Frontend.Slice.callType fty args).params ≤ Frontend.Slice.maxCallArgs ∧
     Frontend.Slice.sseCount (Frontend.Slice.callType fty args).params ≤ Frontend.Slice.maxSseArgs ∧
-    Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
+    Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
 
 open Proof.Lower (SymGood) in
 /-- A selected call: a direct call of a function `d` the unit declares
@@ -253,7 +253,7 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
       Frontend.Typed.callArity fty args = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt ∧
-      Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
+      Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
   | .callInd _ rs ret => ∃ sig, IndKey sig ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt
@@ -299,7 +299,7 @@ def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop 
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
     Frontend.Slice.CallDefOK d fty args ∧
       sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
-    Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
+    Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
 
 /-- A call is direct, of a callee and signature `CallKey` takes, or
 indirect, of a signature `IndKey` takes. -/
@@ -308,14 +308,31 @@ def CallK (P : Ast.Program) (S : List String) : IR.Instr → Prop
   | .call _ (.indirect _) sig _ => IndKey sig
   | _ => True
 
-theorem callK_of_callGood {P : Ast.Program} {S : List String} {i : IR.Instr} (h : CallGood P S i) : CallK P S i := by
+/-- A signature type of the slice is one of the volatile slice: the
+`vol := true` check admits every type the `vol := false` one does. -/
+theorem sigTyOk_volTrue {q : QualType} {vol : Bool} (h : Frontend.Typed.sigTyOk q vol = true) :
+    Frontend.Typed.sigTyOk q true = true := by
+  cases vol
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
+    exact Option.isSome_iff_exists.mpr ⟨τ, Proof.Lower.sliceAt_of_slice (vo := true) hτ⟩
+  · exact h
+
+theorem funTypeOk_volTrue {f : FunType} {vol : Bool} (h : Frontend.Typed.funTypeOk f true vol = true) :
+    Frontend.Typed.funTypeOk f true true = true := by
+  simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h ⊢
+  exact ⟨⟨h.1.1, fun q hq => (h.1.2 q hq).imp_left sigTyOk_volTrue⟩,
+    h.2.imp_left (·.imp_left sigTyOk_volTrue)⟩
+
+theorem callK_of_callGood {P : Ast.Program} {S : List String} {i : IR.Instr} {vol : Bool} (h : CallGood P S i vol) : CallK P S i := by
   cases i with
   | call dst f sig args =>
     cases f with
-    | indirect _ => exact h
+    | indirect _ =>
+      obtain ⟨fty, cargs, h1, h2, h3, h4⟩ := h
+      exact ⟨fty, cargs, h1, h2, h3, funTypeOk_volTrue h4⟩
     | direct _ =>
       obtain ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, -, h8, h9⟩ := h
-      exact ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h8, h9⟩
+      exact ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h8, funTypeOk_volTrue h9⟩
   | _ => trivial
 
 /-- What every instruction of a lowered body satisfies: its symbols are

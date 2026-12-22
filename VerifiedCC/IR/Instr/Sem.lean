@@ -118,11 +118,17 @@ object, so a direct `s.i = 1` of a structure with a volatile member `v`
 beside it is judged by `i`, as the C semantics judges it (`RedUB.volObj`,
 `VolTouch`, #959); here only the bits matter. Which volatile accesses
 the C semantics covers is docs/C-SEMANTICS.md's (*Volatile*); this rule
-makes no claim about them. It adds no undefined behaviour to an accepted
-program because no memory the lowering's simulation meets has a
-volatile bit (`NoVolMem`: the startup memory of units that lower and
-link, `Linked.WF`, from a valid `InitMem`, `novol_init_of`; and each
-step, `InvAt.novol`; volatile part (c), c-1c-ii). -/
+makes no claim about them. While the intake refused every volatile
+global, it added no undefined behaviour to an accepted program because
+no memory the lowering's simulation met had a volatile bit (`NoVolMem`:
+the startup memory of units that lower and link, `Linked.WF`, from a
+valid `InitMem`; and each step, `InvAt.novol`; volatile part (c),
+c-1c-ii). Since c-2c admits volatile globals, the startup memory of a
+program with one has volatile bits (its declared blocks classified by
+`DesigMem.volDeclOK_init`; the admitted shapes' bits covered by
+`Main.volsCoveredAt_of_volScope`), and each ordinary load or store the
+lowering emits must miss them: `NoVolHit` of that access, an obligation
+of the access, not of the whole memory. -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
   ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
 
@@ -133,11 +139,12 @@ theorem NoVolHit.of_none {m : Mem} {b : BlockId} {off n : Nat}
   exact h blk hb j k hv
 
 /-- No bit of any block of `m` is volatile (`Block.VolatileAt`, of the
-block's declared type). The lowering's proof keeps it of the C memories
-its simulation meets (`InvAt.novol`), from the startup memory (a valid
-`InitMem`) of units that lower and link, `Linked.WF`
-(`novol_init_of`); the bridge only carries Cfg's `NoVolHit` premises
-through the steps it rebuilds. -/
+block's declared type): the memory-wide property that gives every
+`NoVolHit` (`NoVolHit.of_none`). The lowering's invariant no longer
+carries it (the former `InvAt.novol`): since c-2c a startup memory may
+have volatile bits, and the simulation discharges `NoVolHit` per
+access; the bridge only carries Cfg's `NoVolHit` premises through the
+steps it rebuilds. -/
 def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
 
 /-- A declared type with no volatile bit (`C.VolatileAt`), in an

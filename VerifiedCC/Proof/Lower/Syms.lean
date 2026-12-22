@@ -122,7 +122,7 @@ theorem sourceCheckAt_of {fl vo : Bool} {p : Program} (hr : (sourceRejectionsAt 
   simp only [hr, ite_true, ht,
     show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
-theorem sourceCheckAt_true : sourceCheckAt true = sourceCheck := rfl
+theorem sourceCheckAt_true : (sourceCheckAt true · true) = sourceCheck := rfl
 
 /-- **The lowering of a unit at the flag** `fl`: the intake's decision at
 the flag (`sourceCheckAt`), then `Lower.unit` at the flag. At `true` it
@@ -133,7 +133,7 @@ def lowerAt (fl : Bool) (p : Program) (vo : Bool := false) : Except CompileError
   | .ok () => Lower.unit Target.x86_64_linux p fl
   | .error e => .error e
 
-theorem lowerAt_true : lowerAt true = lower := rfl
+theorem lowerAt_true : (lowerAt true · true) = lower := rfl
 
 /-- What the intake's decision at the flag accepts: the source
 predicates, `TypedAt` and `Scoped`. -/

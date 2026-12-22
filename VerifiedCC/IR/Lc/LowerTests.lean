@@ -632,10 +632,11 @@ theorem string_step_bytes :
       [23, 15, 7, 3, 1].map Lower.pieceLen = [8, 8, 4, 2, 1] := by
   decide +kernel
 
--- Arrays initialised from string literals lower, and a volatile one is
--- refused by `compInitStep` (`slice.init`) besides its type.
+-- Arrays initialised from string literals lower, and an automatic
+-- volatile one is refused, as a local and by `compInitStep`
+-- (`slice.volatile`, c-2c).
 #guard (lowerSrc "int f(void) { char s[] = \"ok\"; char t[2] = \"ab\"; char u[8] = \"xy\"; return s[0] + t[1] + u[7]; }").toBool
-#guard (rejections "int f(void) { volatile char s[3] = \"ab\"; return 0; }").contains "slice.init"
+#guard rejections "int f(void) { volatile char s[3] = \"ab\"; return 0; }" = ["slice.volatile", "slice.volatile"]
 -- Rows of an array of arrays, through a member (the type itself in the
 -- slice): refused by the string step's `rowsOnPath`, `slice.init`.
 #guard rejections "struct R { char m[2][4]; }; int f(void) { struct R r = {{\"ab\", \"cd\"}}; return 0; }" = ["slice.init", "slice.init"]
@@ -2426,7 +2427,7 @@ def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn
 /-- **The typing facts' pin** (`Typed.check` is `checkAt true`, #692): a
 floating result is refused off the floats slice, and accepted by the
 typing facts of the language the compiler accepts. -/
-theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit, Frontend.Typed.check dblUnit) = (false, true) := by
+theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit false true, Frontend.Typed.check dblUnit) = (false, true) := by
   decide +kernel
 
 /- Each operand is checked once (`Typed.fltNode`): 40 nested floating
