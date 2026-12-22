@@ -237,12 +237,12 @@ continuation goes on. -/
 def FindSpec (L : Linked) (E : EnvSpec) (u bt : Nat) : Prop :=
   ∀ {Q : State → Prop} (v : Int) (m : Mem) (log : List Event) (stk : List Frame),
     MemOK m → Fits true 4 v → TableBlock bt m →
-    (∀ (k : Cont) m₂ (a' : Act), a'.fn = fdDecl → Passable m₂ (.ptr (.blk bt (4 * scan v))) →
+    (∀ (k : Cont) m₂ (a' : Act), a'.fn = fdDecl → Passable m₂ (.ptr (.blk bt (4 * scan v) .whole)) →
       KeepsP m (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
-      Exec L E log Q (.ret (.ptr (.blk bt (4 * scan v))) k a' stk m₂)) →
+      Exec L E log Q (.ret (.ptr (.blk bt (4 * scan v) .whole)) k a' stk m₂)) →
     Exec L E log Q
       (.stmt fdBody.body (.endBlock (List.range' m.next 3) .stop) (fdAct u m.next) stk
-        (fdEntry L u m (.blk bt 0) (.blk bt 48) v))
+        (fdEntry L u m (.blk bt 0 .whole) (.blk bt 48 .whole) v))
 
 /-- **The hypothesis `main`'s proof takes**: `find`'s specification
 holds of every link with `FdLink`, in every environment. -/

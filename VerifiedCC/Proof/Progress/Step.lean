@@ -129,7 +129,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
         | init b off ty =>
           obtain ⟨⟨c', al⟩, hca⟩ := Option.isSome_iff_exists.1 (show (accessOf L.target ty).isSome = true from hc.1)
           cases hvol : ty.quals.volatile
-          · by_cases hst : ∃ m', m.Initialise c' al (.blk b off) v b off m'
+          · by_cases hst : ∃ m', m.Initialise c' al (.blk b off .whole) v b off m'
             · obtain ⟨m', hst⟩ := hst
               exact ⟨_, _, .initV hca hvol hst⟩
             · exact ⟨_, _, .initUB hca hst⟩
@@ -139,7 +139,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
               · have h2 : ty.quals.volatile = false := hc.2
                 rw [hvol] at h2; cases h2
               · exact hc.2 hvol
-            by_cases hst : ∃ m₁ base m₂ m₃ av, m.Initialise c' al (.blk b off) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
+            by_cases hst : ∃ m₁ base m₂ m₃ av, m.Initialise c' al (.blk b off .whole) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
                 VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av
             · obtain ⟨m₁, base, m₂, m₃, av, h₁, h₂, h₃⟩ := hst
               exact ⟨_, _, .initVol hca hvol h₁ h₂ h₃⟩

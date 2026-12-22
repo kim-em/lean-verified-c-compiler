@@ -645,7 +645,7 @@ def ParamsNotComp (L : Linked) : Prop :=
 
 /-- Nor a call into a function with a structure parameter (`IntVolAgg`). -/
 theorem intVolAgg_none {L : Linked} (hP : ParamsNotComp L) {m : Mem} {kids : List RExpr} : ¬ IntVolAgg L m kids :=
-  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, ⟨c, hc⟩, _⟩ => hP u sym d body hd q hq c hc
+  fun ⟨_, _, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, ⟨c, hc⟩, _⟩ => hP u sym d body hd q hq c hc
 
 /-- No definition of the units has a parameter of atomic complex
 type. -/
@@ -657,7 +657,7 @@ def ParamsNotAtomicCplx (L : Linked) : Prop :=
 (`IntAtomicCplx`). -/
 theorem intAtomicCplx_none {L : Linked} (hP : ParamsNotAtomicCplx L) {m : Mem} {kids : List RExpr} :
     ¬ IntAtomicCplx L m kids :=
-  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, fk, sz, al, he⟩ => hP u sym d body hd q hq fk sz al he
+  fun ⟨_, _, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, fk, sz, al, he⟩ => hP u sym d body hd q hq fk sz al he
 
 /-- No definition of the units has a parameter of enumerated type, or
 of an atomic one. -/
@@ -668,14 +668,14 @@ def ParamsNotEnum (L : Linked) : Prop :=
 /-- Nor a call into a function with an enumerated parameter (`IntEnumCall`). -/
 theorem intEnumCall_none {L : Linked} (hP : ParamsNotEnum L) {u₀ : Nat} {m : Mem} {args : Array Expr}
     {fty : FunType} {kids : List RExpr} : ¬ IntEnumCall L u₀ m args fty kids :=
-  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, _, _, _, hd, ⟨q, hq, e, he⟩, _⟩ => hP u sym d body hd q hq e he
+  fun ⟨_, _, _, _, _, _, u, sym, d, body, _, _, _, _, _, _, _, hd, ⟨q, hq, e, he⟩, _⟩ => hP u sym d body hd q hq e he
 
 /-- A call with no argument or result of a type without an ABI value
 (`noAbiTy`) is not outside the domain. -/
 theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} {u₀ : Nat} {m : Mem}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false)
     (hr : noAbiTy L.target fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩
+  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩
   · rw [ha x hx] at h; cases h
   · rw [hr] at h; cases h
 
@@ -692,7 +692,7 @@ theorem not_vaCallOut {L : Linked}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr}
     (hA : ∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome = true ∧ (chunkOf L.target x.ty.ty).isSome = true) :
     ¬ VaCallOut L u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, -, hor⟩
+  rintro ⟨-, -, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, -, hor⟩
   rcases hor with ⟨c, hc⟩ | hf | ⟨t, ht, hn⟩ | hv
   · exact hR hd c hc
   · have := hF hd; rw [hf] at this; cases this
@@ -775,7 +775,7 @@ theorem varAggs_args {n : Nat} {args : Array Ast.Expr}
 
 theorem extVarAggs_args {L : Linked} {E : EnvSpec} {u₀ : Nat} {m : Mem} {args : Array Ast.Expr} {fty : FunType}
     {kids : List RExpr} (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : ¬ ExtVarAggs L E u₀ m args fty kids :=
-  fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hv⟩ => varAggs_args h hv
+  fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hv⟩ => varAggs_args h hv
 
 theorem aggsLaidOut_args {T : Target} {cs : Array Composite} {args : Array Ast.Expr}
     (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : AggsLaidOut T cs (args.toList.map (·.ty.ty)) := by

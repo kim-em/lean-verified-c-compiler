@@ -224,11 +224,11 @@ theorem s1_a_not_const {n j k : Nat} (hj : j < 4) (hk : k < 8) : ¬ C.ConstAt (w
 
 def s1Blk : Block := wblk (wobj 0) 8
 
-theorem s1_al (off : Nat) (h : 4 ∣ off) : Mem.Aligned (mem1 s1Blk) (.blk 0 off) 4 :=
+theorem s1_al (off : Nat) (h : 4 ∣ off) : Mem.Aligned (mem1 s1Blk) (.blk 0 off .whole) 4 :=
   SemTestsR1.aligned_of _ _ _ off 4 rfl (Nat.dvd_refl 4) h
 
 /-- **A store to the non-`const` member steps.** -/
-theorem store_s1_a (v : Int) : ∃ m', (mem1 s1Blk).Store (.int 4 true) 4 (.blk 0 0) (.int v) 0 0 m' :=
+theorem store_s1_a (v : Int) : ∃ m', (mem1 s1Blk).Store (.int 4 true) 4 (.blk 0 0 .whole) (.int v) 0 0 m' :=
   ⟨_, .mk (.blk rfl rfl rfl (by decide) (s1_al 0 (Nat.dvd_zero 4))) rfl
     ⟨rfl, fun j k _ hj _ ⟨_, hc⟩ => s1_a_not_const (by have : (Chunk.int 4 true).size = 4 := rfl; omega) (Nat.lt_of_lt_of_le
       (BitVec.lt_of_getLsbD ‹_›) (Nat.le_refl 8)) hc⟩ rfl⟩
@@ -236,7 +236,7 @@ theorem store_s1_a (v : Int) : ∃ m', (mem1 s1Blk).Store (.int 4 true) 4 (.blk 
 /-- **No store to any byte of the `const` member**, of any size, through
 any pointer that designates one, so it is undefined (C17 6.7.3p6). -/
 theorem no_store_s1_b (c : Chunk) (al : Nat) (v : Val) (j b off : Nat) (m' : Mem) (hj1 : 4 ≤ j) (hj2 : j < 8)
-    (hc : 0 < c.size) : ¬ (mem1 s1Blk).Store c al (.blk 0 j) v b off m' := by
+    (hc : 0 < c.size) : ¬ (mem1 s1Blk).Store c al (.blk 0 j .whole) v b off m' := by
   rintro ⟨hr, hb, hw, -⟩
   cases hr with
   | blk hb' _ _ hle =>
@@ -254,7 +254,7 @@ theorem cBlk_constAt {j k : Nat} (hj : j < 4) (hk : k < 8) : cBlk.ConstAt j k :=
 
 /-- **No store to any byte of it**, of any positive size. -/
 theorem no_store_const_obj (c : Chunk) (al : Nat) (v : Val) (j b off : Nat) (m' : Mem) (hc : 0 < c.size) :
-    ¬ (mem1 cBlk).Store c al (.blk 0 j) v b off m' := by
+    ¬ (mem1 cBlk).Store c al (.blk 0 j .whole) v b off m' := by
   rintro ⟨hr, hb, hw, -⟩
   cases hr with
   | blk hb' _ _ hle =>
@@ -310,7 +310,7 @@ theorem zeroDst_const_obj (p : Ptr) : ¬ Mem.ZeroDst (mem1 cBlk) p 0 := by
 
 /-- **One with a non-`const` member is**, also through a pointer at its
 `const` member, `b` at offset 4. -/
-theorem zeroDst_const_member : Mem.ZeroDst (mem1 s1Blk) (.blk 0 4) 0 :=
+theorem zeroDst_const_member : Mem.ZeroDst (mem1 s1Blk) (.blk 0 4 .whole) 0 :=
   ⟨.blk rfl rfl rfl (by decide), s1Blk, rfl, rfl, fun ⟨_, h⟩ =>
     s1_a_not_const (j := 0) (k := 0) (by decide) (by decide) (h 0 (by decide) 0 (by decide)).2⟩
 
@@ -387,16 +387,16 @@ def mGc1 : Mem :=
 /-- **10. Calling `int g(const int p)` binds `p`** (`CallStep.internal`,
 `BindParams.cons`, `Mem.Initialise`), and no store may write it after. -/
 theorem const_param_binds (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    ∃ a', Step LGc E log (.expr (.op callGc intTy [.val (.ptr (.blk 2 0)) [], .val (.int 1) []]) c k actGc stk mGc)
+    ∃ a', Step LGc E log (.expr (.op callGc intTy [.val (.ptr (.blk 2 0 .whole)) [], .val (.int 1) []]) c k actGc stk mGc)
       none (.stmt gcBody.body (.endBlock [5] .stop) a' (.internal (.hole []) c k actGc :: stk) mGc1) ∧
       a'.locals "p" = some 5 ∧
-      ∀ ch al v b off m₃, 0 < ch.size → ¬ mGc1.Store ch al (.blk 5 0) v b off m₃ := by
+      ∀ ch al v b off m₃, 0 < ch.size → ¬ mGc1.Store ch al (.blk 5 0 .whole) v b off m₃ := by
   have h₁ := SemTestsR1.small_alloc mGc 4 4 (LGc.declTy 0 cIntTy) mGc_small (by decide) (by decide) (by decide)
   have hs₁ : Mem.Initialise (mGc.alloc 4 4 (LGc.declTy 0 cIntTy) (.object true) .unit false).1 (.int 4 true) 4
-      (.blk 5 0) (.int 1) 5 0 mGc1 :=
+      (.blk 5 0 .whole) (.int 1) 5 0 mGc1 :=
     .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, .call (by first | exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) | trivial)
-    (.internal (p := .blk 2 0) (b := 2) (u := 0) (sym := "g") .here rfl
+    (.internal (p := .blk 2 0 .whole) (b := 2) (u := 0) (sym := "g") .here rfl
       (SemTestsR1.noConflict_empty [[], []] (by simp)) rfl rfl
       rfl rfl rfl rfl (Linked.compatTy_none (by decide))
       (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
@@ -413,7 +413,7 @@ theorem const_param_binds (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
 /-- The memory once `(const int){7}` is initialised: its block of kind
 `object true`, as `AllocLocals` gives it. -/
 def litInit : Mem :=
-  ((SemTestsCompLit.litMem SemTestsCompLit.constIntTy 4).commit (.blk 0 0) true).update 0
+  ((SemTestsCompLit.litMem SemTestsCompLit.constIntTy 4).commit (.blk 0 0 .whole) true).update 0
     (Mem.setBytes (SemTestsCompLit.litBlk SemTestsCompLit.constIntTy 4 (fun _ => .undef)) 0 ((bytesOfInt 4 7).map .int))
 
 /-- **11. `(const int){7}` initialises its object** (`Step.exprStep` of
@@ -426,7 +426,7 @@ theorem const_lit_inits (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Con
         (.expr (.op (SemTestsCompLit.litN ⟨[]⟩) SemTestsCompLit.constIntTy
           [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) c k
           (SemTestsCompLit.actOf SemTestsCompLit.constIntTy) stk litInit) ∧
-      ∀ ch al v b off m₃, 0 < ch.size → ¬ litInit.Store ch al (.blk 0 0) v b off m₃ := by
+      ∀ ch al v b off m₃, 0 < ch.size → ¬ litInit.Store ch al (.blk 0 0 .whole) v b off m₃ := by
   refine ⟨.exprStep (SemTestsR1.noExprConflict_vals _ _ _ (by simp))
     (by simp only [PlugRed, RExpr.isBuiltin]; exact .here)
     (.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl

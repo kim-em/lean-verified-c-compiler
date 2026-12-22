@@ -101,7 +101,7 @@ theorem revealPtr {m m' : C.Mem} {q : C.Ptr} (h : RevealPtr m q m') : TyKeep m m
 theorem revealDead {m m' : C.Mem} {q : C.Ptr} (h : RevealDead m q m') : TyKeep m m' := by
   cases h with
   | known => exact refl _
-  | @fresh _ _ blk _ hb => exact update hb rfl rfl
+  | @fresh _ _ _ blk _ hb => exact update hb rfl rfl
   | none => exact refl _
   | other => exact refl _
 

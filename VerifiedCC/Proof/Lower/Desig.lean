@@ -58,8 +58,8 @@ recorded so that they need not be derived again:
   kept by every redex step and closed under `Plug` with no typing;
   `DesigOK` has no memory argument.
 * **22** `RootAt L a lv b` is split by category: an lvalue root
-  (`lv = true`, `rootL`) needs a `.loc (.blk b _)`, a pointer root a
-  `.val (.ptr (.blk b _))`, so an ill-typed node (a load of a pointer
+  (`lv = true`, `rootL`) needs a `.loc (.blk b _ .whole)`, a pointer root a
+  `.val (.ptr (.blk b _ .whole))`, so an ill-typed node (a load of a pointer
   value) is vacuous. Of the values, only the pointer-free ones (`void`,
   `f32`, `f64`, `c32`, `c64`) are at every root; `int`, `undef`, `mixed`,
   `agg` (which may hold pointer fragments), `amb` and address pointers,
@@ -171,8 +171,8 @@ floating and complex ones) is at every root. Not yet evaluated (`.src`,
 be (c-2a-ii settled item 21: so that `DesigOK` holds along every redex
 step with no typing). Seen through `.pend`. -/
 def RootAt (L : C.Linked) (a : C.Act) (lv : Bool) (b : Option C.BlockId) : C.RExpr → Prop
-  | .loc (.blk b' _) _ => lv = true ∧ b = some b'
-  | .val (.ptr (.blk b' _)) _ => lv = false ∧ b = some b'
+  | .loc (.blk b' _ _) _ => lv = true ∧ b = some b'
+  | .val (.ptr (.blk b' _ _)) _ => lv = false ∧ b = some b'
   | .loc _ _ | .val (.ptr _) _ | .val (.int _) _ | .val .undef _ | .val (.mixed _) _ | .val (.agg _) _ | .hole _ => False
   | .val .void _ | .val (.f32 _) _ | .val (.f64 _) _ | .val (.c32 ..) _ | .val (.c64 ..) _ => True
   | .pend _ e => RootAt L a lv b e
