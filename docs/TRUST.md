@@ -4691,18 +4691,27 @@ obligations, which nothing in the compiler or its checks establishes:
 - **The proofs and the environment's admission.** The specifications'
   proofs, that static initialisers are defined under the image's
   placement, and that the environment calls in only as the
-  specifications allow: every call in its contract permits names a
-  symbol whose specification's precondition and scalar admission
-  condition hold there, and every call in from the top level names a
-  symbol with a specification (`Admits`). The invariant-relative form
-  also asks that the environment keeps the invariant between the units'
-  yields and their next entry (`EnvKeeps`).
+  specifications allow: at every call in its contract permits, the
+  precondition and scalar admission condition of each specified symbol
+  the call names hold, and every call in from the top level names a
+  symbol with a specification (`Admits`). A callback to a function with
+  no specification is allowed. The invariant-relative form also asks
+  that the invariant holds of the startup memory and that the
+  environment keeps it between the units' yields and their next entry
+  (`EnvKeeps`), and it requires every entry to be specified: every call
+  in the contract permits, a callback included, names a symbol with a
+  specification (`EntriesSpecified`). The proofs keep the invariant at
+  their own yields and returns only, and an unproved callback's return
+  could break it.
 - **The environment never takes the placement fallback** (`NoEnvPlaceUB`).
-  When a response the environment's contract permits has operations that
-  cannot be placed in memory (for example, a read that would reveal a
-  block at an address no consistent placement allows), the C semantics
-  makes that step undefined behaviour (`C.Step.envPlaceUB`; restriction
-  1 (b), docs/C-SEMANTICS.md). A function specification excuses it, as
+  When a response of an admissible shape (the response checks
+  `C.EnvRespOK` asks, a call in's target decoding among them) that the
+  environment's contract permits has operations with no outcome in
+  memory (no `C.Mem.EnvOps` outcome, but a placement failure,
+  `C.Mem.EnvPlaceFail`: for example, a read that would reveal a block at an
+  address no consistent placement allows), the C semantics makes that
+  step undefined behaviour (`C.Step.envPlaceUB`; restriction 1 (b),
+  docs/C-SEMANTICS.md). A function specification excuses it, as
   the environment's fault, but the safe-program corollary does not. So
   the consumer must show that no execution of the source, from a start
   that matches the image, reaches such a response. In plain words: the
@@ -4710,10 +4719,11 @@ obligations, which nothing in the compiler or its checks establishes:
   program's own objects.
 - **Nothing is claimed about the environment's activity after its last
   return** (restriction 10, docs/C-SEMANTICS.md; *What the traces
-  cover*, `Correctness.lean`). A trace event records the environment's
-  memory operations only when it next calls in, exits or aborts. What
-  the environment reads or writes after the units last return to it,
-  with no later call in, `exit` or `abort`, appears in no trace, and the
+  cover*, `Correctness.lean`). With no call pending, a trace event
+  records the environment's memory operations only when it next calls
+  in, exits or aborts. What the environment reads or writes with no
+  call pending, after the units last return to it, with no later call
+  in, `exit` or `abort`, appears in no trace, and the
   guarantee says nothing about it. In plain words: a consumer that relies
   on what foreign code does with shared memory after the final return
   must establish it separately, outside this guarantee.
@@ -4721,11 +4731,13 @@ obligations, which nothing in the compiler or its checks establishes:
 The guarantee itself (`ImageGuarantee`, its module documentation) says
 nothing once the environment has broken its contract (case (A)),
 including where a response is permitted in one outcome of its
-operations and forbidden in another; nor about a machine call in whose
-source entry names no symbol with a specification. A call in from the top
-level always names one (premise (c)), but a callback entry, made while a
-call is pending, gets `C.CallInTotal` only for the symbols `C.SymAddr`
-names there.
+operations and forbidden in another. A machine call in whose source
+entry names no symbol with a specification gets no `C.CallInTotal` of
+its own, though the whole-run permission still covers it, and so does
+the total correctness of an enclosing specified call. In case (B), a
+call in from the top level always names one (premise (c)), but a
+callback entry, made while a call is pending, gets `C.CallInTotal` only
+for the symbols `C.SymAddr` names there.
 
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 

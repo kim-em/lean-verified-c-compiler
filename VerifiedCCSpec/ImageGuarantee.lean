@@ -12,9 +12,9 @@ PLAN.md, milestone 14, and `docs/design/IMAGE-CHECK.md`, section 4: a
 proof `C.CImplements` of a C function about the units, in the C
 semantics, carried to the linked, loaded image. This file states it for
 an arbitrary compiler (`Main.Compiler`), as `Correctness.lean` states the
-main theorems, which it leaves unchanged; the compiler proves it of
-itself (`Main/ToImage.lean`), and `scripts/main-statements.txt` lists
-the statements.
+main theorems, which it leaves unchanged, and
+`scripts/main-statements.txt` lists the statements. The proofs are later stages of #240: this file only
+states them, and `scripts/main-unproved.txt` lists them as unproved.
 
 ## `ImageGuarantee`
 
@@ -32,9 +32,10 @@ state `c₀` that matches the image (`ImageStart`):
 * for every machine behaviour and every call in (`X64Event.callIn`) on
   its trace, after the events `tp`, one of:
   - **(A)** the environment broke its contract no later than that call
-    in: a source execution from `c₀` reaches a violation (`Beh.envBad`)
-    after events that the machine's events up to and including the
-    call in are chopped to (`Chop`). Nothing is promised then. This
+    in (`EnvViolatedBy`): a source execution from `c₀` reaches a
+    violation (`Beh.envBad`) after events that extend no further than
+    the chop (`Chop`) of a machine prefix ending at or before the call
+    in. Nothing is promised then. This
     includes a response that the contract permits in one outcome of its
     operations and forbids in another (`C.CImplementsFrom`, the
     permission is per outcome), a response the model classifies as the
@@ -46,7 +47,9 @@ state `c₀` that matches the image (`ImageStart`):
     chopped to, at which, for each symbol `sym` with a specification
     `spec` that the call in names at its address (`C.SymAddr`, in
     every outcome of its operations), the call is totally correct
-    (`C.CallInTotal`): no undefined behaviour, no stuck state, no
+    (`C.CallInTotal`): no undefined behaviour but the environment's
+    placement fallback (`C.Step.envPlaceUB`, which premise (d),
+    `NoEnvPlaceUB`, rules out for the image), no stuck state, no
     divergence under the environment-progress premise, and its
     returns, process ends and traps meet `spec`. With no call pending
     (`stk = []`, a call in from the top level), the call in names such a
@@ -59,13 +62,16 @@ state `c₀` that matches the image (`ImageStart`):
 
 So a machine call in to `sym` that the environment makes without a
 violation first has a source witness for its entry, and the machine's
-continuation is the witness's: a return of the machine is related to a
+continuation is the witness's: a return of the machine that the match
+reaches (`PermitsBy` matches only up to a later violation, if the
+environment breaks its contract during the call) is related to a
 return of the witness (its result, and the memory at the return,
 `Abi.AbiMatch`'s `retOut` case: the snapshot's bytes), whose
 specification `CallInTotal` gives. A predicate on source-only facts (block
 identity, provenance, definedness) is about the witness, not something
-the image's bytes show. What the environment does after the last return
-to it with no later call in, `exit` or `abort` is in no trace
+the image's bytes show. What the environment does with no call pending,
+after the last return to it with no later call in, `exit` or `abort`,
+is in no trace
 (restriction 10, docs/C-SEMANTICS.md; *What the traces cover*,
 `Correctness.lean`).
 
@@ -93,11 +99,16 @@ well-formedness, `Open.LinkLoaded` and footprint coverage), the intake
 `ImageGuarantee` holds. `ToImageFromStatement compile` is its
 invariant-relative form, for proofs `C.CImplementsFrom` relative to an
 invariant `Inv`: in place of (a) it takes those proofs, that `Inv` holds
-of every pinned startup memory matching the image, and that the
-environment keeps it (`EnvKeeps`: its steps between the units' yields
-and their next entry, and the operations of a permitted call in, keep
-`Inv`; `C.KeepsInv`, which the proofs give, is the units' part, at their
-yields and returns).
+of every pinned startup memory matching the image, that the environment
+keeps it (`EnvKeeps`: its steps from a waiting configuration, and the
+operations of a call in that its contract permits in some outcome, keep
+`Inv`), and that every entry is specified (`EntriesSpecified`: every
+permitted call in, a callback included, names a symbol with a
+specification). `C.KeepsInv`, which the proofs give, covers a proved
+invocation's yields and its own return; an unproved callback's return
+could break `Inv` before a later entry, so this form, unlike
+`ToImageStatement`, allows no callback into a function with no
+specification.
 
 The statements are at the C-level target `Target.x86_64_linux`, as
 Theorem 2' is: the intake asks it (`Slice.targetName`).
@@ -127,6 +138,15 @@ def PermitsBy {α ε : Type} (R : α → List ε → Prop) (bt : Beh α) (bs : B
   bt.SameBy R bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy R tr) ∨
     ∃ tt tr, bt = .fault tt ∧ Chop R tt tr ∧ bs.HasPrefix tr
 
+/-- **Case (A) of the image guarantee: the environment broke its
+contract within the machine events `tq`**: a source execution from `c₀`
+reaches a violation (`Beh.envBad`) after events that a chop of a prefix
+of `tq` extends. -/
+def EnvViolatedBy (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (st : Link.Linked.Stack)
+    (c₀ : C.State × List C.Event) (tq : List Abi.X64Event) : Prop :=
+  ∃ tr, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ (.envBad tr) ∧
+    ∃ tt ts, tt <+: tq ∧ Chop (abiRel Target.x86_64_linux units L st) tt ts ∧ tr <+: ts
+
 /-- **The image guarantee** of the specifications `specs` for the units
 `units` linked into `L`, loaded at `s₀`, in the environment `E`. See the
 module documentation. -/
@@ -138,9 +158,7 @@ def ImageGuarantee (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Lin
         PermitsBy (abiRel Target.x86_64_linux units L st) bt bs) ∧
     ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
       ∀ tp pc d lo top ops, bt.HasPrefix (tp ++ [.callIn pc d lo top ops]) →
-        (∃ tr, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ (.envBad tr) ∧
-          ∃ tt ts, tt <+: tp ++ [.callIn pc d lo top ops] ∧ Chop (abiRel Target.x86_64_linux units L st) tt ts ∧
-            tr <+: ts) ∨
+        EnvViolatedBy units E L st c₀ (tp ++ [.callIn pc d lo top ops]) ∨
         ∃ ts c stk m fa args ops' lo' top' bt' bs,
           Chop (abiRel Target.x86_64_linux units L st) tp ts ∧
           Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ ts c ∧ c.1 = .wait stk m ∧
@@ -214,8 +232,9 @@ def ToImageStatement (compile : Compiler) : Prop :=
 configuration reachable from a source start matching the image whose
 memory satisfies `Inv`, every environment step to a waiting state
 (`envStep`, `envIdle`, the steps of a pending `asm` block) keeps it, and
-so does every outcome of the operations of a call in (before its
-arguments are decoded and bound). -/
+so does every outcome of the operations of a call in that the contract
+permits in at least one outcome (`C.ContractOK`), before its arguments
+are decoded and bound. -/
 def EnvKeeps (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
     (Inv : C.Mem → Prop) : Prop :=
   ∀ c₀ stk m log, ImageStart Target.x86_64_linux units L s₀ c₀ →
@@ -227,10 +246,22 @@ def EnvKeeps (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Link
         C.ContractOK (srcOf Target.x86_64_linux units) E log m₂ stk (.callIn fa args ops lo top)) →
       m.EnvOps (E.area log) ops m₁ → Inv m₁
 
+/-- **Every entry is specified**: every permitted call in
+(`PermittedCallIn`), from the top level or a callback (any stack), names
+a symbol with a specification at its address (`C.SymAddr`). The
+invariant-relative form asks it: only then does `C.KeepsInv`, which the
+proofs give, cover every return to the environment, an unproved
+callback's return being one that may break `Inv`. -/
+def EntriesSpecified (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
+    (specs : C.Sym → Option C.CallSpec) : Prop :=
+  ∀ stk m log fa args ops lo top, PermittedCallIn units E L s₀ stk m log fa args ops lo top →
+    ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcOf Target.x86_64_linux units) E m ops sym fa
+
 /-- **The invariant-relative form of `CImplements.toImage`, its
 statement**: as `ToImageStatement`, for proofs `C.CImplementsFrom`
 relative to the invariant `Inv`, which every pinned startup memory
-matching the image satisfies and the environment keeps (`EnvKeeps`). -/
+matching the image satisfies and the environment keeps (`EnvKeeps`),
+where every entry into the image is specified (`EntriesSpecified`). -/
 def ToImageFromStatement (compile : Compiler) : Prop :=
   ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState)
@@ -242,7 +273,7 @@ def ToImageFromStatement (compile : Compiler) : Prop :=
     (∀ sym spec, specs sym = some spec → C.CImplementsFrom (srcOf Target.x86_64_linux units) E Inv sym spec) →
     (∀ m, C.InitMem (srcOf Target.x86_64_linux units) m → ImageMem Target.x86_64_linux units L s₀ m →
       Inv (pin Target.x86_64_linux units L m)) →
-    EnvKeeps units E L s₀ Inv →
+    EnvKeeps units E L s₀ Inv → EntriesSpecified units E L s₀ specs →
     StartupDefined units L s₀ → Admits units E L s₀ specs → NoEnvPlaceUB units E L s₀ →
     ImageGuarantee units E L st s₀ specs
 

@@ -13,25 +13,32 @@ of `CallInTests` (`LX`, proved `lffi_xor_spec`):
 
 * **The premises are satisfiable.** `source_premises`: for the unit with
   the specification `xorSpec`, in an environment whose top-level caller
-  permits nothing (`denyE`), the source premises of `ToImageStatement`
-  hold at every link and loaded state: the proofs (a), startup (b),
-  admission (c) and the absence of the placement fallback (d). The link
-  premises it shares with the safe-program corollary are inhabited by a
-  compiled unit in `CompiledLoadedTests.cc_premises`; the fixture that
-  discharges every premise for one link is IMAGE-CHECK.md PR 7b.
+  permits nothing (`denyE A`, with any image area `A`, so one covering a
+  link's footprint), the source premises of `ToImageStatement` hold at
+  every link and loaded state: the proofs (a), startup (b), admission (c)
+  and the absence of the placement fallback (d). Of the link premises it
+  shares with the safe-program corollary, `CompiledLoadedTests.cc_premises`
+  gives a compiled unit's `LinkedFrom` and `Open.LinkLoaded` (under its
+  own conditions); the fixture that discharges every premise for one
+  link, source well-formedness and footprint coverage included, is
+  IMAGE-CHECK.md PR 7b.
 * **Case (B) gives the specification at the machine.** `xor_machine_ret`:
-  from `ImageGuarantee` for `xorSpec`, a machine behaviour that calls in
-  and returns has its return register equal to its argument register
-  xor `0x5555…` (`Abi.ArgsInAt`, `Abi.RetAt`), unless the environment
-  broke its contract by then (case (A), or a violation inside the call)
-  or the call is a callback (a call pending) whose source entry does not
-  name `lffi_xor`. A call in from the top level always names it: the
+  from `ImageGuarantee` for `xorSpec`, a terminating machine behaviour
+  whose last two events are a call in and the return to the environment
+  has its return register equal to its argument register xor `0x5555…`
+  (`Abi.ArgsInAt`, `Abi.RetAt`), unless the environment broke its
+  contract by then (`EnvViolatedBy`, or a violation inside the call) or
+  the call is a callback (a call pending) whose source entry, related to
+  this call in after the events `tp` are chopped, does not name
+  `lffi_xor`. A call in from the top level always names it: the
   guarantee gives a symbol with a specification there.
-* **Case (A) is not always available.** `callIn_no_violation`: at a
-  concrete entry (`m0`, the argument 0, the environment `EnvSpec.any`)
-  the call in is no violation of the environment, and the entry names
-  `lffi_xor` (`CallInTests.Xor.symAddr`), so neither escape applies to
-  that call. -/
+* **Case (A) is not always available.** `case_A_unavailable`: from
+  `lffi_xor`'s waiting configuration (`m0`), in `EnvSpec.any`, a machine
+  call in at its address with no operations, in any machine data and at
+  any layout witness, satisfies no instance of case (A)
+  (`EnvViolatedBy`): every chop of every prefix of it (the matched call
+  in, the uncovered one, or nothing) is extended by no source execution
+  to the environment's violation. -/
 
 namespace VerifiedCC.ImageGuaranteeTests
 
@@ -58,37 +65,40 @@ def xSpecs : Sym → Option CallSpec := fun s => if s = xSym then some xorSpec e
 
 /-! ### The premises are satisfiable -/
 
-/-- An environment whose top-level caller permits nothing. -/
-def denyE : EnvSpec := { topLevel := fun _ _ _ _ => False }
+/-- An environment whose top-level caller permits nothing, with the image
+area `A` (any area: a link's footprint, for the shared premise). -/
+def denyE (A : Nat → Prop) : EnvSpec := { topLevel := fun _ _ _ _ => False, imageArea := A }
+
+variable {A : Nat → Prop}
 
 /-- The source of the unit. -/
 abbrev SX : Linked := srcOf Target.x86_64_linux xus
 
 theorem denyE_step {log : List Event} {m : Mem} {ev : Event} {s' : State}
-    (h : Step SX denyE log (.wait [] m) (some ev) s') : s' = .envWrong := by
+    (h : Step SX (denyE A) log (.wait [] m) (some ev) s') : s' = .envWrong := by
   cases h
   all_goals first | rfl | (exfalso; assumption)
 
 /-- A state with no step ends every execution from it. -/
 theorem star_dead {c c' : State × List Event} {t : List Event}
-    (hd : ∀ l c'', ¬ (C.openLTS SX denyE).step c l c'') (h : Star (C.openLTS SX denyE) c t c') : c' = c ∧ t = [] := by
+    (hd : ∀ l c'', ¬ (C.openLTS SX (denyE A)).step c l c'') (h : Star (C.openLTS SX (denyE A)) c t c') : c' = c ∧ t = [] := by
   cases h with
   | refl => exact ⟨rfl, rfl⟩
   | step hs _ => exact (hd _ _ hs).elim
 
-theorem dead_wrong {c : State × List Event} (hc : c.1 = .wrong) : ∀ l c'', ¬ (C.openLTS SX denyE).step c l c'' := by
+theorem dead_wrong {c : State × List Event} (hc : c.1 = .wrong) : ∀ l c'', ¬ (C.openLTS SX (denyE A)).step c l c'' := by
   intro l c'' h; have h1 := h.1; rw [hc] at h1; cases h1
 
-theorem dead_trapped {c : State × List Event} (hc : c.1 = .trapped) : ∀ l c'', ¬ (C.openLTS SX denyE).step c l c'' := by
+theorem dead_trapped {c : State × List Event} (hc : c.1 = .trapped) : ∀ l c'', ¬ (C.openLTS SX (denyE A)).step c l c'' := by
   intro l c'' h; have h1 := h.1; rw [hc] at h1; exact Proof.CallSpec.no_step_trapped h1
 
 theorem dead_envWrong {c : State × List Event} (hc : c.1 = .envWrong) :
-    ∀ l c'', ¬ (C.openLTS SX denyE).step c l c'' := by
+    ∀ l c'', ¬ (C.openLTS SX (denyE A)).step c l c'' := by
   intro l c'' h; have h1 := h.1; rw [hc] at h1; exact Proof.CallSpec.no_step_envWrong h1
 
 /-- From a waiting state with nothing pending, `denyE`'s executions stay
 there, trap, or end in the environment's violation. -/
-theorem denyE_star {c c' : State × List Event} {t : List Event} (h : Star (C.openLTS SX denyE) c t c') :
+theorem denyE_star {c c' : State × List Event} {t : List Event} (h : Star (C.openLTS SX (denyE A)) c t c') :
     ∀ m, c.1 = .wait [] m → (c'.1 = .wait [] m ∧ t = []) ∨ c'.1 = .trapped ∨ c'.1 = .envWrong := by
   induction h with
   | refl => exact fun _ hc => .inl ⟨hc, rfl⟩
@@ -129,7 +139,7 @@ theorem imageStart_state {L : Link.Linked} {s₀ : MachineState} {c₀ : C.State
 waiting configuration only with nothing pending. -/
 theorem reach_wait {L : Link.Linked} {s₀ : MachineState} {c₀ : C.State × List Event} {t : List Event}
     {c : C.State × List Event} {stk : List C.Frame} {m : Mem} (hs : ImageStart Target.x86_64_linux xus L s₀ c₀)
-    (h : Star (C.openLTS SX denyE) c₀ t c) (hc : c.1 = .wait stk m) : stk = [] := by
+    (h : Star (C.openLTS SX (denyE A)) c₀ t c) (hc : c.1 = .wait stk m) : stk = [] := by
   rcases imageStart_state hs with ⟨m₀, hm₀⟩ | hw
   · rcases denyE_star h m₀ hm₀ with ⟨he, -⟩ | he | he <;> rw [hc] at he
     · cases he; rfl
@@ -142,13 +152,13 @@ theorem reach_wait {L : Link.Linked} {s₀ : MachineState} {c₀ : C.State × Li
 `lffi_xor` with `xorSpec`, in `denyE`, at every link `L` and loaded state
 `s₀`: (a) the proofs, (b) startup, (c) admission and (d) no placement
 fallback. -/
-theorem source_premises (L : Link.Linked) (s₀ : MachineState) :
-    (∀ sym spec, xSpecs sym = some spec → C.CImplements SX denyE sym spec) ∧
-      StartupDefined xus L s₀ ∧ Admits xus denyE L s₀ xSpecs ∧ NoEnvPlaceUB xus denyE L s₀ := by
+theorem source_premises (A : Nat → Prop) (L : Link.Linked) (s₀ : MachineState) :
+    (∀ sym spec, xSpecs sym = some spec → C.CImplements SX (denyE A) sym spec) ∧
+      StartupDefined xus L s₀ ∧ Admits xus (denyE A) L s₀ xSpecs ∧ NoEnvPlaceUB xus (denyE A) L s₀ := by
   refine ⟨fun sym spec h => ?_, fun m _ _ => ?_, ?_, ?_⟩
   · unfold xSpecs at h
     split at h
-    · rename_i hs; cases h; subst hs; rw [show SX = LX from srcOf_xus]; exact lffi_xor_spec denyE
+    · rename_i hs; cases h; subst hs; rw [show SX = LX from srcOf_xus]; exact lffi_xor_spec (denyE A)
     · cases h
   · show C.StartupOK SX _
     rw [show SX = LX from srcOf_xus]; exact startupOK_LX _
@@ -210,22 +220,24 @@ theorem ending_star {L : Linked} {E : EnvSpec} {c c' : State × List Event} {t :
     · subst hl; exact (hn _ (by simp)).1 s ops rfl
     · subst hl; exact (hn _ (by simp)).2 ops rfl
 
-/-- **From `ImageGuarantee` for `xorSpec`, a machine call in that returns
-returns its argument xor `0x5555…`**, in the registers (`Abi.ArgsInAt`,
+/-- **From `ImageGuarantee` for `xorSpec`, a machine call in followed
+directly by the return that ends a terminating trace returns its
+argument xor `0x5555…`**, in the registers (`Abi.ArgsInAt`,
 `Abi.RetAt`), unless a source execution from the start shows the
 environment's violation by the return (case (A), or a violation inside
-the call), or the call is a callback (a call pending) whose source entry
-does not name `lffi_xor`; from the top level, (B) names it. -/
+the call), or the call is a callback (a call pending) whose source entry,
+related to this call in, does not name `lffi_xor`; from the top level,
+(B) names it. -/
 theorem xor_machine_ret {units : List (Opts × Ast.Program)} {E : EnvSpec} {L : Link.Linked}
     {st : Link.Linked.Stack} {s₀ : MachineState} (hG : ImageGuarantee units E L st s₀ xSpecs) :
     ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
       ∀ tp pc d lo top ops d',
         Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀)
           (.term (tp ++ [.callIn pc d lo top ops, .retOut d'])) →
-        (∃ tr, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ (.envBad tr) ∧
-          ∃ tt ts, tt <+: tp ++ [.callIn pc d lo top ops, .retOut d'] ∧
-            Chop (abiRel Target.x86_64_linux units L st) tt ts ∧ tr <+: ts) ∨
-        (∃ ts c stk m fa ops', Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ ts c ∧
+        EnvViolatedBy units E L st c₀ (tp ++ [.callIn pc d lo top ops, .retOut d']) ∨
+        (∃ ts c stk m fa args ops' lo' top', Chop (abiRel Target.x86_64_linux units L st) tp ts ∧
+          Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ ts c ∧
+          abiRel Target.x86_64_linux units L st (.callIn pc d lo top ops) [.callIn fa args ops' lo' top'] ∧
           c.1 = .wait stk m ∧ stk ≠ [] ∧ ¬ SymAddr (srcOf Target.x86_64_linux units) E m ops' xSym fa) ∨
         ∃ w, Abi.ArgsInAt [.mk 64 w] d top ∧ Abi.RetAt (some (.mk 64 (w ^^^ xorConst))) d' := by
   obtain ⟨c₀, hs, -, hcall⟩ := hG
@@ -244,7 +256,7 @@ theorem xor_machine_ret {units : List (Opts × Ast.Program)} {E : EnvSpec} {L : 
       split at hsp
       · rename_i he; subst he; exact (hsa hsa').elim
       · cases hsp
-    · exact .inr (.inl ⟨ts, c, stk, m, fa, ops', hst, hc, hstk, hsa⟩)
+    · exact .inr (.inl ⟨ts, c, stk, m, fa, args, ops', lo', top', hch, hst, hR, hc, hstk, hsa⟩)
   have hT' := hT xSym xorSpec (by simp [xSpecs]) hsa
   -- The machine behaviour after `tp`.
   have hbt'' : bt' = .term [.callIn pc d lo top ops, .retOut d'] := by
@@ -305,29 +317,255 @@ theorem xor_machine_ret {units : List (Opts × Ast.Program)} {E : EnvSpec} {L : 
 
 /-! ### Case (A) is not always available -/
 
-/-- **At a concrete entry, the call in is no violation of the
-environment**: the call in at 64 with the argument 0 and no operations,
-from `lffi_xor`'s memory `m0`, in `EnvSpec.any`, takes no step to the
-violation state, so a behaviour that breaks the environment's contract
-there is not available to the machine behaviour making this call
-(case (A)); and the entry names `lffi_xor` (`symAddr`). -/
-theorem callIn_no_violation :
-    ¬ Step LX EnvSpec.any [] (.wait [] m0) (some (.callIn 64 [.mk 64 0] [] 0 0)) .envWrong ∧
-      SymAddr LX EnvSpec.any m0 [] xSym 64 := by
-  refine ⟨fun h => ?_, symAddr⟩
+section CaseA
+
+open VerifiedCC.C (Frame CallerStack Act recordEv)
+open VerifiedCC.Logic (Exec)
+
+/-- One labelled event: silent steps, the event's step, silent steps. -/
+theorem star_one {σ ε : Type} {L : LTS σ ε} {c c' : σ} {e : ε} (h : Star L c [e] c') :
+    ∃ c₁ c₂, Star L c [] c₁ ∧ L.step c₁ (some e) c₂ ∧ Star L c₂ [] c' := by
+  generalize ht : [e] = t at h
+  induction h with
+  | refl => cases ht
+  | @step c₀ c₁ _ l tr hs hr ih =>
+    cases l with
+    | none =>
+      obtain ⟨a, b, h1, h2, h3⟩ := ih (by simpa using ht)
+      exact ⟨a, b, by simpa using Star.step hs h1, h2, h3⟩
+    | some e' =>
+      simp only [Option.toList_some, List.singleton_append, List.cons.injEq] at ht
+      obtain ⟨rfl, rfl⟩ := ht
+      exact ⟨_, _, .refl _, hs, hr⟩
+
+theorem star_nil_cases {σ ε : Type} {L : LTS σ ε} {c c' : σ} {t : List ε} (h : Star L c t c') (ht : t = []) :
+    c' = c ∨ ∃ c₁, L.step c none c₁ ∧ Star L c₁ [] c' := by
   cases h with
-  | envBad hv =>
-    rcases hv with ⟨-, hbad⟩ | ⟨m₁, hops, -, hor⟩
-    · cases hbad
-    · cases hops
-      obtain ⟨u, d, body, -, hsym⟩ := symAddr
-      obtain ⟨ht, huniq⟩ := hsym m0 .nil
-      rcases hor with hok | hno | ⟨u', d', body', ht', hin⟩ | hmeet
-      · exact hok trivial
-      · exact hno ⟨_, _, _, ht⟩
-      · obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht'
-        exact hin ⟨_, _, _, .scalar rfl decode⟩
-      · exact Mem.not_envMeets_zero _ _ hmeet
-  | asmBad hv => exact hv
+  | refl => exact .inl rfl
+  | step hs hr =>
+    rename_i l tr
+    cases l <;> simp at ht
+    subst ht
+    exact .inr ⟨_, hs, hr⟩
+
+/-- Silent steps from a waiting state keep it, or trap, and keep the log. -/
+theorem silent_wait {L : Linked} {E : EnvSpec} {c c' : State × List Event} {t : List Event}
+    (h : Star (C.openLTS L E) c t c') (ht : t = []) {stk : List Frame} {m : Mem} (hc : c.1 = .wait stk m) :
+    (c'.1 = .wait stk m ∨ c'.1 = .trapped) ∧ c'.2 = c.2 := by
+  induction h with
+  | refl => exact ⟨.inl hc, rfl⟩
+  | @step c₀ c₁ _ l tr hs hr ih =>
+    cases l with
+    | some _ => simp at ht
+    | none =>
+      have h1 := hs.1
+      rw [hc] at h1
+      rcases Proof.CallSpec.step_wait_silent h1 with he | he
+      · obtain ⟨h, h2⟩ := ih (by simpa using ht) he
+        exact ⟨h, h2.trans (by simp [hs.2])⟩
+      · cases hr with
+        | refl => exact ⟨.inr he, by simp [hs.2]⟩
+        | step hs' _ =>
+          have := hs'.1; rw [he] at this; exact (Proof.CallSpec.no_step_trapped this).elim
+
+/-- From a return to a caller stack with no result object, every silent
+step is undefined behaviour. -/
+theorem ret_silent {L : Linked} {E : EnvSpec} {log : List Event} {v : C.Val} {k : C.Cont} {a : Act}
+    {stk : List Frame} {m : Mem} {s' : State} (hd : a.resDest = none) (hs : CallerStack stk)
+    (h : Step L E log (.ret v k a stk m) none s') : s' = .wrong := by
+  cases h
+  all_goals first | rfl | (simp [CallerStack] at hs; done) | exact nomatch hd.symm.trans ‹a.resDest = some _›
+
+/-- Silent executions from an `Exec` state whose goal states step
+silently only to undefined behaviour never reach the environment's
+violation. -/
+theorem exec_silent {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {s : State}
+    (hE : Exec L E log Q s) (hQ : ∀ s, Q s → ∀ s', Step L E log s none s' → s' = .wrong)
+    (hQ' : ∀ s, Q s → s ≠ .envWrong) {c : State × List Event} (h : Star (C.openLTS L E) (s, log) [] c) :
+    c.1 ≠ .envWrong := by
+  induction hE generalizing c with
+  | @done s hq =>
+    rcases star_nil_cases h rfl with rfl | ⟨c₁, hs, hr⟩
+    · exact hQ' _ hq
+    · have := hQ _ hq _ hs.1
+      rcases star_nil_cases hr rfl with rfl | ⟨c₂, hs', -⟩
+      · simp [this]
+      · have h2 := hs'.1; rw [this] at h2; cases h2
+  | @step s hp hl _ ih =>
+    rcases star_nil_cases h rfl with rfl | ⟨⟨c₁s, c₁l⟩, hs, hr⟩
+    · obtain ⟨s', hs'⟩ := hp
+      intro he; simp only at he; subst he; cases hs'
+    · have hl' : c₁l = log := by simpa using hs.2
+      subst hl'
+      exact ih c₁s hs.1 hr
+
+theorem m0_not_meets (lo top : Nat) : ¬ m0.EnvMeets lo top := by
+  rintro ⟨b, blk, a, hb, -, ho, -⟩
+  obtain ⟨rfl, rfl⟩ := VerifiedCC.C.SemTestsCallSpec.fnMem_block hb
+  cases ho
+
+theorem m0_ops {m₁ : Mem} {A : Nat → Prop} (h : m0.EnvOps A [] m₁) : m₁ = m0 := by
+  cases h; rfl
+
+/-- The decoding of the argument `w`. -/
+theorem decodeW (w : BitVec 64) : C.OfAbiList LX.target (LX.comps 0) (LX.enums 0) m0
+    (xBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 64 w] m0 [.int w.toNat] :=
+  .cons (C.OfAbi.int (k := .ulong) (n := 8) (v := w) (by decide) rfl rfl) .nil
+
+/-- A call in at 64 whose arguments are where the psABI puts them has no
+argument the environment did not pass: `lffi_xor`'s one argument is in a
+register. -/
+theorem args_of_shape {vs : List C.AbiVal} {d : MachineData} {top : Nat} (ha : Abi.ArgsInAt vs d top)
+    (hs : C.inShapes LX 0 xF xBody = vs.map (fun a => some a.shape)) : ∃ w, vs = [.mk 64 w] := by
+  have h1 : C.inShapes LX 0 xF xBody = [some (.int 64)] := by decide
+  rw [h1] at hs
+  match vs, hs with
+  | [v], hs =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, Option.some.injEq, and_true] at hs
+    cases v with
+    | mk w b => simp [C.AbiVal.shape] at hs; subst hs; exact ⟨b, rfl⟩
+    | sse _ _ => simp [C.AbiVal.shape] at hs
+    | agg _ => simp [C.AbiVal.shape] at hs
+    | unread isSse w =>
+      cases isSse <;> simp [C.AbiVal.shape] at hs
+      subst hs
+      obtain ⟨tys, htys, -, h⟩ := ha
+      simp [Abi.abiTy] at htys
+      subst htys
+      have := h 0 _ _ rfl rfl
+      simp [Abi.Readable, C.AbiVal.isUnread] at this
+  | [], hs => simp at hs
+  | _ :: _ :: _, hs => simp at hs
+
+/-- From `lffi_xor`'s waiting configuration, no silent execution, and no
+execution through one call in `ev` at 64 with no operations whose
+arguments are where the psABI puts them, or one uncovered call in at 64,
+reaches the environment's violation. -/
+theorem no_violation_one {ev : Event} {c : State × List Event}
+    (hev : (∃ vs lo w, ev = .callIn 64 vs [] lo w ∧ ∃ d top, Abi.ArgsInAt vs d top) ∨ ev = .callInUncovered 64 [])
+    (h : Star (C.openLTS LX EnvSpec.any) (.wait [] m0, []) [ev] c) : c.1 ≠ .envWrong := by
+  obtain ⟨c₁, c₂, h1, h2, h3⟩ := star_one h
+  obtain ⟨hw | hw, hl⟩ := silent_wait h1 rfl rfl
+  · obtain ⟨s₁, l₁⟩ := c₁
+    simp only at hw hl
+    subst hw hl
+    obtain ⟨s₂, l₂⟩ := c₂
+    obtain ⟨hs, hl₂⟩ := h2
+    simp only [List.nil_append, Option.toList_some] at hl₂ hs
+    subst hl₂
+    -- After undefined behaviour, nothing.
+    have wrong_end : s₂ = .wrong → c.1 ≠ .envWrong := by
+      intro hw
+      subst hw
+      rcases star_nil_cases h3 rfl with rfl | ⟨_, hs', -⟩
+      · simp
+      · exact absurd hs'.1 (by intro h; cases h)
+    obtain ⟨u₀, d₀, b₀, -, hsym⟩ := symAddr
+    obtain ⟨ht₀, -⟩ := hsym m0 .nil
+    rcases hev with ⟨vs, lo, w, rfl, d, top, hargs⟩ | rfl
+    · cases hs
+      case callIn =>
+        obtain rfl := m0_ops ‹Mem.EnvOps _ m0 [] _›
+        obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ‹C.CallInTarget LX m0 64 _ _ _›
+        obtain ⟨hd, rfl⟩ := (‹C.InArgs LX m0 _ _ _ _ _ _ _›).scalar_of_retInMem (by decide)
+        have hb := ‹C.BindParams LX _ _ _ _ _ _ _›
+        obtain ⟨w', rfl, hE⟩ := xor_body "lffi.c" 31 [unitX] _ EnvSpec.any xF [] [] 64 _ [] lo w m0 _ _ _ _ _ hd hb
+        have hres := (VerifiedCC.Logic.CallIn.bindParams_act hb).2.2
+        have hcs : CallerStack (recordEv [] (.callIn 64 [.mk 64 w'] [] lo w)) := VerifiedCC.Logic.CallIn.callerStack_recordEv (stk := []) trivial _
+        refine exec_silent (L := LX) (log := [.callIn 64 [.mk 64 w'] [] lo w]) hE ?_ ?_ h3
+        · rintro _ ⟨x, k, rfl, -, -⟩ s' hs'
+          exact ret_silent hres hcs hs'
+        · rintro _ ⟨x, k, rfl, -, -⟩ he
+          cases he
+      case callInVol =>
+        obtain rfl := m0_ops ‹Mem.EnvOps _ m0 [] _›
+        obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ‹C.CallInTarget LX m0 64 _ _ _›
+        exact absurd ‹C.hasVolParam _ = true› (by decide)
+      case callInUB => exact wrong_end rfl
+      case envPlaceUB => exact wrong_end rfl
+      case envBad hv =>
+        exfalso
+        rcases hv with ⟨-, hbad⟩ | ⟨m₁, hops, hshape, hor⟩
+        · cases hbad
+        · obtain rfl := m0_ops hops
+          rcases hshape with hno | ⟨u', d', body', ht', -, hsh⟩
+          · exact hno ⟨_, _, _, ht₀⟩
+          obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht'
+          obtain ⟨w', rfl⟩ := args_of_shape hargs hsh
+          rcases hor with hok | hno | ⟨u'', d'', body'', ht'', hin⟩ | hmeet
+          · exact hok trivial
+          · exact hno ⟨_, _, _, ht₀⟩
+          · obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht''
+            exact hin ⟨_, _, _, .scalar rfl (decodeW w')⟩
+          · exact m0_not_meets _ _ hmeet
+      case asmBad hv => exact hv.elim
+    · cases hs
+      case envBad hv =>
+        exfalso
+        rcases hv with ⟨⟨u, d, body, ht, hcov⟩, -⟩ | ⟨m₁, hops, u, d, body, ht, hcov⟩
+        · obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht
+          exact absurd hcov (by decide)
+        · obtain rfl := m0_ops hops
+          obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht
+          exact absurd hcov (by decide)
+      case envPlaceUB => exact wrong_end rfl
+      case asmBad hv => exact hv.elim
+  · have := h2.1
+    rw [hw] at this
+    exact (Proof.CallSpec.no_step_trapped this).elim
+
+/-- **Case (A) is not always available**: from `lffi_xor`'s waiting
+configuration (`m0`, the shape of a source start, `ImageStart`; that `m0`
+is a link's pinned memory is the joint fixture's, IMAGE-CHECK.md PR 7b),
+in `EnvSpec.any`, a machine call in at `lffi_xor`'s address 64 with no
+operations, in any machine data and at any layout witness, does not
+show the environment's violation (`EnvViolatedBy`): no chop of a prefix
+of it, the matched call in (`Abi.ArgsInAt`, whatever arguments the
+registers hold) or the uncovered one, is extended by a source execution
+to a violation. And the entry names `lffi_xor` (`symAddr`). -/
+theorem case_A_unavailable (L : Link.Linked) (st : Link.Linked.Stack) (d : MachineData) (lo top : Nat) :
+    ¬ EnvViolatedBy xus EnvSpec.any L st (.wait [] m0, []) [.callIn 64 d lo top []] ∧
+      SymAddr LX EnvSpec.any m0 [] xSym 64 := by
+  refine ⟨?_, symAddr⟩
+  rintro ⟨tr, hb, tt, ts, htt, hch, htr⟩
+  rw [show srcOf Target.x86_64_linux xus = LX from srcOf_xus] at hb
+  obtain ⟨c, hstar, hbad⟩ : ∃ c, Star (C.openLTS LX EnvSpec.any) (.wait [] m0, []) tr c ∧ c.1 = .envWrong := by
+    cases hb with
+    | envBad hs he =>
+      refine ⟨_, hs, ?_⟩
+      simp only [C.openLTS] at he
+      split at he <;> first | assumption | exact he.elim
+  -- The chop: nothing, or one source event.
+  have hts : ts = [] ∨ ∃ e, ts = [e] ∧
+      ((∃ vs lo w, e = .callIn 64 vs [] lo w ∧ ∃ d top, Abi.ArgsInAt vs d top) ∨ e = .callInUncovered 64 []) := by
+    obtain ⟨u, hu⟩ := htt
+    rcases tt with _ | ⟨x, _ | ⟨y, t⟩⟩
+    · cases hch; exact .inl rfl
+    · simp only [List.singleton_append, List.cons.injEq] at hu
+      obtain ⟨rfl, rfl⟩ := hu
+      cases hch with
+      | cons hm hn =>
+        cases hn
+        cases hm with
+        | one hm =>
+          rename_i e
+          right
+          refine ⟨e, by simp, ?_⟩
+          cases e <;> simp only [Abi.AbiMatch] at hm
+          · obtain ⟨rfl, rfl, ha, -, -⟩ := hm
+            exact .inl ⟨_, _, _, rfl, _, _, ha⟩
+          · obtain ⟨rfl, rfl⟩ := hm
+            exact .inr rfl
+    · simp at hu
+  rcases hts with rfl | ⟨e, rfl, he⟩
+  · obtain rfl : tr = [] := List.prefix_nil.mp htr
+    obtain ⟨hw | hw, -⟩ := silent_wait hstar rfl rfl <;> rw [hbad] at hw <;> cases hw
+  · rcases tr with _ | ⟨x, _ | ⟨y, t⟩⟩
+    · obtain ⟨hw | hw, -⟩ := silent_wait hstar rfl rfl <;> rw [hbad] at hw <;> cases hw
+    · obtain rfl : x = e := by simpa using htr
+      exact no_violation_one he hstar hbad
+    · simpa using htr.length_le
+
+end CaseA
 
 end VerifiedCC.ImageGuaranteeTests
