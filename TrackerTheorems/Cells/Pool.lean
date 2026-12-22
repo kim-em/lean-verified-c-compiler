@@ -109,7 +109,7 @@ That pointer is a successor cell only for `j < 63` (for `j = 63` it is
 one past the end, C17 6.5.6p8, with no cell after it); `Link` itself
 does not bound `j`, and the loop and `Chain` use `Links` only up to 63. -/
 def Link (bp : BlockId) (m : Mem) (j : Nat) : Prop :=
-  cellValAt m bp (16 * j) 4 true 4 = some 1 ∧ ptrCellAt m bp (16 * j + 8) 8 = some (.blk bp (16 * (j + 1)))
+  cellValAt m bp (16 * j) 4 true 4 = some 1 ∧ ptrCellAt m bp (16 * j + 8) 8 = some (.blk bp (16 * (j + 1)) .whole)
 
 /-- **Cells `0, …, i - 1` link on.** -/
 def Links (bp : BlockId) (m : Mem) (i : Nat) : Prop := ∀ j, j < i → Link bp m j
@@ -148,7 +148,7 @@ then `&pool[i + 1]` into its `v.next`, links cell `i` on, the cells
 before it as they were. -/
 theorem Links.step {i : Nat} (h : Links bp m i) (hp : PoolBlock bp m) (hi : i < 63) :
     Links bp (VerifiedCC.Logic.setMem (VerifiedCC.Logic.setMem m bp (16 * i)
-      ((bytesOfInt 4 1).map VerifiedCC.C.AByte.int)) bp (16 * i + 8) (ptrFrags (.blk bp (16 * (i + 1)))))
+      ((bytesOfInt 4 1).map VerifiedCC.C.AByte.int)) bp (16 * i + 8) (ptrFrags (.blk bp (16 * (i + 1)) .whole)))
       (i + 1) := by
   intro j hj
   have hs₁ : SlotAt m bp (16 * i) 4 4 := hp.slot (by decide) (by decide) ⟨4 * i, by omega⟩ (by decide) (by omega)
@@ -161,7 +161,7 @@ theorem Links.step {i : Nat} (h : Links bp m i) (hp : PoolBlock bp m) (hi : i < 
     rw [cellValAt_setMem_disjoint (.inl (by omega)), cellValAt_setMem_self hs₁.readAt]
     rfl
   · obtain ⟨h1, h2⟩ := h j (by omega)
-    have hl := ptrFrags_length (.blk bp (16 * (i + 1)))
+    have hl := ptrFrags_length (.blk bp (16 * (i + 1)) .whole)
     refine ⟨?_, ?_⟩
     · rw [cellValAt_setMem_disjoint (.inl (by omega)), cellValAt_setMem_disjoint
         (by rw [bytesOfInt_length]; omega)]
@@ -228,25 +228,25 @@ variable {j : Nat} (hp : PoolBlock bp m) (hj : j < 64)
 include hp hj
 
 /-- `memberPtr` of `is_link` of cell `j`. -/
-theorem memberPtr_isLink : memberPtr ⟨L, a⟩ m 10 0 (.blk bp (16 * j)) = some (.blk bp (16 * j)) := by
+theorem memberPtr_isLink : memberPtr ⟨L, a⟩ m 10 0 (.blk bp (16 * j) .whole) = some (.blk bp (16 * j) .whole) := by
   obtain ⟨blk, hb, hok⟩ := hp
   exact memberPtr_blk (X := ⟨L, a⟩) (memberOf_cell hc (i := 0) (by decide)) (compSize_cell hc) (by decide) hb hok.alive hok.isObject
     (by rw [hok.size]; omega)
 
 /-- `memberPtr` of `v` of cell `j`. -/
-theorem memberPtr_v : memberPtr ⟨L, a⟩ m 10 1 (.blk bp (16 * j)) = some (.blk bp (16 * j + 8)) := by
+theorem memberPtr_v : memberPtr ⟨L, a⟩ m 10 1 (.blk bp (16 * j) .whole) = some (.blk bp (16 * j + 8) .whole) := by
   obtain ⟨blk, hb, hok⟩ := hp
   exact memberPtr_blk (X := ⟨L, a⟩) (memberOf_cell hc (i := 1) (by decide)) (compSize_cell hc) (by decide) hb hok.alive hok.isObject
     (by rw [hok.size]; omega)
 
 /-- `memberPtr` of `num` of cell `j`'s `v`. -/
-theorem memberPtr_num : memberPtr ⟨L, a⟩ m 11 0 (.blk bp (16 * j + 8)) = some (.blk bp (16 * j + 8)) := by
+theorem memberPtr_num : memberPtr ⟨L, a⟩ m 11 0 (.blk bp (16 * j + 8) .whole) = some (.blk bp (16 * j + 8) .whole) := by
   obtain ⟨blk, hb, hok⟩ := hp
   exact memberPtr_blk (X := ⟨L, a⟩) (memberOf_value hc (i := 0) (by decide)) (compSize_value hc) (by decide) hb hok.alive hok.isObject
     (by rw [hok.size]; omega)
 
 /-- `memberPtr` of `next` of cell `j`'s `v`. -/
-theorem memberPtr_next : memberPtr ⟨L, a⟩ m 11 1 (.blk bp (16 * j + 8)) = some (.blk bp (16 * j + 8)) := by
+theorem memberPtr_next : memberPtr ⟨L, a⟩ m 11 1 (.blk bp (16 * j + 8) .whole) = some (.blk bp (16 * j + 8) .whole) := by
   obtain ⟨blk, hb, hok⟩ := hp
   exact memberPtr_blk (X := ⟨L, a⟩) (memberOf_value hc (i := 1) (by decide)) (compSize_value hc) (by decide) hb hok.alive hok.isObject
     (by rw [hok.size]; omega)

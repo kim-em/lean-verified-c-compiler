@@ -83,7 +83,7 @@ theorem intToFunPtr_exists (hI : MemInv ta m f) (v : BitVec 64) : ∃ p, Mem.Int
     omega
   · exact ⟨_, .none fun b hc => h0 ⟨b, hc⟩⟩
 
-theorem tgt_pos (hI : MemInv ta m f) {b : BlockId} {off t : Nat} (hp : PtrTgt ta m (.blk b off) t) :
+theorem tgt_pos (hI : MemInv ta m f) {b : BlockId} {off t : Nat} (hp : PtrTgt ta m (.blk b off .whole) t) :
     0 < t := by
   obtain ⟨blk, a, hb, hta, -, rfl⟩ := hp
   obtain ⟨a', hta', -, hpos, -⟩ := hI.placed b blk hb

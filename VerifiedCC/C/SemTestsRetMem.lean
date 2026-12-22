@@ -115,7 +115,7 @@ bytes. -/
 def mShort : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some { bufBlk with size := 16 } else none
 
 /-- The activation of `s` with the object as its result object. -/
-def aS : Act := Act.startIn 0 sF sBody (some (.blk 1 0))
+def aS : Act := Act.startIn 0 sF sBody (some (.blk 1 0 .whole))
 
 /-! ### Which results are returned in memory -/
 
@@ -155,7 +155,7 @@ theorem good_callIn :
       (.stmt sBody.body (.endBlock [] .stop) aS (recordEv [] (.callIn 64 [.mk 64 4096] [] 0 0)) mGood.bumpAmb) :=
   .callIn trivial target_good s_covered .nil
     (.mem (by decide) (.ptr (fun _ h => nomatch h) (.one (v := 4096) buf_cand buf_only_cand)) rfl rfl
-      (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl (by writable_bytes)
+      (.blk rfl rfl .whole rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl (by writable_bytes)
       (by rintro ⟨_, _, -, -, -, h⟩; simp [Block.VolatileAt, bufBlk] at h) .nil)
     rfl .nil (Mem.not_envMeets_zero _ _)
 

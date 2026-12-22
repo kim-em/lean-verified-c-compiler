@@ -65,12 +65,12 @@ theorem resolve_congr {m m' : C.Mem} (hb : m'.blocks = m.blocks)
   constructor
   · intro h
     cases h with
-    | blk h1 h2 h3 h4 h5 => exact .blk (by rw [← hb]; exact h1) h2 h3 h4 ((ha _ _).1 h5)
-    | amb h1 h2 h3 h4 h5 => exact .amb (by rw [← hb]; exact h1) h2 h3 h4 ((ha _ _).1 h5)
+    | blk h1 h2 h3 h4 h5 => exact .blk (by rw [← hb]; exact h1) h2 .whole h3 h4 ((ha _ _).1 h5)
+    | amb h1 h2 h3 h4 h5 => exact .amb (by rw [← hb]; exact h1) h2 h3 .whole h4 ((ha _ _).1 h5)
   · intro h
     cases h with
-    | blk h1 h2 h3 h4 h5 => exact .blk (by rw [hb]; exact h1) h2 h3 h4 ((ha _ _).2 h5)
-    | amb h1 h2 h3 h4 h5 => exact .amb (by rw [hb]; exact h1) h2 h3 h4 ((ha _ _).2 h5)
+    | blk h1 h2 h3 h4 h5 => exact .blk (by rw [hb]; exact h1) h2 .whole h3 h4 ((ha _ _).2 h5)
+    | amb h1 h2 h3 h4 h5 => exact .amb (by rw [hb]; exact h1) h2 h3 .whole h4 ((ha _ _).2 h5)
 
 /-- A pick of the second block leaves every other identifier's choice,
 and sets none but to the second block. -/
@@ -98,10 +98,10 @@ theorem resolve_commit {m : C.Mem} {q p : C.Ptr} {n al : Nat} {b : C.BlockId} {o
   cases p with
   | amb b₁ b₂ i =>
     rcases choiceOf_commit m q i with h | ⟨h0, h1⟩
-    · have : (m.commit q true).norm (.amb b₁ b₂ i) = m.norm (.amb b₁ b₂ i) := by
+    · have : (m.commit q true).norm (.amb b₁ b₂ i .whole) = m.norm (.amb b₁ b₂ i .whole) := by
         simp only [C.Mem.norm, h, hal, hsz]
       rw [this]; exact resolve_congr hb ha
-    · have : (m.commit q true).norm (.amb b₁ b₂ i) = .blk b₂ 0 := by simp only [C.Mem.norm, h1]
+    · have : (m.commit q true).norm (.amb b₁ b₂ i .whole) = .blk b₂ 0 .whole := by simp only [C.Mem.norm, h1]
       rw [this, resolve_congr hb ha]
       simp only [C.Mem.norm, h0]
       by_cases h2 : m.aliveB b₂ = true
@@ -109,9 +109,9 @@ theorem resolve_commit {m : C.Mem} {q p : C.Ptr} {n al : Nat} {b : C.BlockId} {o
         · simp only [h2, h3, ite_true]
           constructor
           · intro h; cases h with
-            | blk g1 g2 g3 g4 g5 => exact .amb g1 g2 g3 (by omega) g5
+            | blk g1 g2 g3 g4 g5 => exact .amb g1 g2 g3 .whole (by omega) g5
           · intro h; cases h with
-            | amb g1 g2 g3 g4 g5 => exact .blk g1 g2 g3 (by omega) g5
+            | amb g1 g2 g3 g4 g5 => exact .blk g1 g2 .whole g3 (by omega) g5
         · simp only [h2, h3, ite_true]; exact Iff.rfl
       · simp only [h2]
         constructor
@@ -125,8 +125,8 @@ theorem resolve_commit {m : C.Mem} {q p : C.Ptr} {n al : Nat} {b : C.BlockId} {o
 theorem resolve_one {m : C.Mem} {p : C.Ptr} {n al : Nat} {b : C.BlockId} {off : Nat}
     (h : C.Mem.Resolve m p n al b off) : C.Mem.Resolve m p n 1 b off := by
   cases h with
-  | blk h1 h2 h3 h4 _ => exact .blk h1 h2 h3 h4 fun _ _ => Nat.mod_one _
-  | amb h1 h2 h3 h4 _ => exact .amb h1 h2 h3 h4 fun _ _ => Nat.mod_one _
+  | blk h1 h2 h3 h4 _ => exact .blk h1 h2 .whole h3 h4 fun _ _ => Nat.mod_one _
+  | amb h1 h2 h3 h4 _ => exact .amb h1 h2 h3 .whole h4 fun _ _ => Nat.mod_one _
 
 /-! ### The overlap of the two objects -/
 

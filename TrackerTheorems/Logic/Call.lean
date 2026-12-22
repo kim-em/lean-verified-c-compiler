@@ -211,7 +211,7 @@ theorem step_calls {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r 
 the units with no volatile parameter. -/
 def CallsInternal (L : Linked) (m : Mem) (r : RExpr) : Prop :=
   ∀ fn args fty gen ty kids x e' p vs fps b blk, Plug r (.op (.call fn args fty gen) ty kids) x e' →
-    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 → m.blocks b = some blk →
+    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 .whole → m.blocks b = some blk →
     ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
       d.type.variadic = false ∧ hasVolParam body = false
 
@@ -222,7 +222,7 @@ theorem callStep_internal {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
     (hi : CallsInternal L m r) (hs : CallStep L E log r c k a stk m l s) :
     l = none ∧ ∃ fn args fty gen ty kids e' p vs fps b blk u sym d body a' m' bs,
       Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' ∧
-      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧ m.blocks b = some blk ∧
+      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 .whole ∧ m.blocks b = some blk ∧
       blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs ∧
       s = .stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m' := by

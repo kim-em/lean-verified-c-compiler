@@ -83,12 +83,12 @@ evaluation. -/
 def a0L : Ast.Expr := .mk (.var (.local "a0")) dQT .lvalue default
 
 /-- The lvalue conversion of `a[0]`, its designator evaluated. -/
-def loadA0 : RExpr := .op (.conv .lvalue a0L false false []) dQT [.loc (.blk 0 0) []]
+def loadA0 : RExpr := .op (.conv .lvalue a0L false false []) dQT [.loc (.blk 0 0 .whole) []]
 
 /-- The touch of the read. -/
 def a0Touch : Touch := ⟨false, 0, 0, 8, false, false, lvRepr a0L, touchKind (.flt .f64) a0L⟩
 
-theorem aligned_a0 : Mem.Aligned aMem (.blk 0 0) 8 := aligned_of _ 0 aBlk 0 8 rfl (by decide) (by decide)
+theorem aligned_a0 : Mem.Aligned aMem (.blk 0 0 .whole) 8 := aligned_of _ 0 aBlk 0 8 rfl (by decide) (by decide)
 
 theorem a0Bytes_eq : Mem.getBytes aBlk 0 (Chunk.flt .f64).size = a0Bytes := by decide
 
@@ -129,8 +129,8 @@ theorem a0_picked_bytes (x0 x1 x2 x3 x4 x5 x6 x7 : BitVec 8) :
     Mem.getBytes (Mem.setBytes aBlk 0 (Mem.fillUndef (Mem.getBytes aBlk 0 8) [x0, x1, x2, x3, x4, x5, x6, x7])) 0 8 =
       (a0Picked x0).map .int := rfl
 
-theorem a0_load : Mem.Load aMem (.flt .f64) 8 (.blk 0 0) 0 0 aMem a0Val :=
-  .mk (blk := aBlk) (.blk rfl rfl rfl (by decide) aligned_a0) rfl
+theorem a0_load : Mem.Load aMem (.flt .f64) 8 (.blk 0 0 .whole) 0 0 aMem a0Val :=
+  .mk (blk := aBlk) (.blk rfl rfl .whole rfl (by decide) aligned_a0) rfl
     (by rw [a0Bytes_eq]; exact decode_a0_ok _)
 
 /-- **The read of `a0` picks**: for each byte `y`, the lvalue conversion
@@ -139,8 +139,8 @@ completed bytes as a `dQT` (`Mem.LoadV.wide`; FLOATS.md F1: every bit
 pattern is a value). -/
 theorem a0_read_picks (y : BitVec 8) :
     Red ctxA loadA0 aMem (.val (fltOfBytes .f64 (a0Picked y)) [a0Touch]) (a0MemP y) := by
-  have hl : Mem.Load (a0MemP y) (.flt .f64) 8 (.blk 0 0) 0 0 (a0MemP y) (fltOfBytes .f64 (a0Picked y)) :=
-    .mk (.blk rfl rfl rfl (Nat.le_trans (by decide) (Nat.le_refl 16))
+  have hl : Mem.Load (a0MemP y) (.flt .f64) 8 (.blk 0 0 .whole) 0 0 (a0MemP y) (fltOfBytes .f64 (a0Picked y)) :=
+    .mk (.blk rfl rfl .whole rfl (Nat.le_trans (by decide) (Nat.le_refl 16))
         (aligned_of _ 0 _ 0 8 rfl ⟨2, rfl⟩ (Nat.dvd_zero 8))) rfl
       (by change Mem.Decode (a0MemP y) (.flt .f64) (Mem.getBytes (Mem.setBytes aBlk 0
               (Mem.fillUndef (Mem.getBytes aBlk 0 8) [y, 0, 0, 0, 0, 0, 0, 0])) 0 8) (a0MemP y) _
@@ -240,12 +240,12 @@ of type `float`, its evaluation taken as done. -/
 def b0L : Ast.Expr := .mk (.var (.local "b0")) fQT .lvalue default
 
 /-- The lvalue conversion of `b[0]`, its designator evaluated. -/
-def loadB0 : RExpr := .op (.conv .lvalue b0L false false []) fQT [.loc (.blk 0 0) []]
+def loadB0 : RExpr := .op (.conv .lvalue b0L false false []) fQT [.loc (.blk 0 0 .whole) []]
 
 /-- The touch of the read. -/
 def b0Touch : Touch := ⟨false, 0, 0, 4, false, false, lvRepr b0L, touchKind (.flt .f32) b0L⟩
 
-theorem aligned_b0 : Mem.Aligned aMem (.blk 0 0) 4 := aligned_of _ 0 aBlk 0 4 rfl (by decide) (by decide)
+theorem aligned_b0 : Mem.Aligned aMem (.blk 0 0 .whole) 4 := aligned_of _ 0 aBlk 0 4 rfl (by decide) (by decide)
 
 theorem b0Bytes_eq : Mem.getBytes aBlk 0 (Chunk.flt .f32).size = b0Bytes := by decide
 
@@ -285,8 +285,8 @@ theorem b0_picked_bytes (x0 x1 x2 x3 : BitVec 8) :
     Mem.getBytes (Mem.setBytes aBlk 0 (Mem.fillUndef (Mem.getBytes aBlk 0 4) [x0, x1, x2, x3])) 0 4 =
       (b0Picked x0).map .int := rfl
 
-theorem b0_load : Mem.Load aMem (.flt .f32) 4 (.blk 0 0) 0 0 aMem b0Val :=
-  .mk (blk := aBlk) (.blk rfl rfl rfl (by decide) aligned_b0) rfl
+theorem b0_load : Mem.Load aMem (.flt .f32) 4 (.blk 0 0 .whole) 0 0 aMem b0Val :=
+  .mk (blk := aBlk) (.blk rfl rfl .whole rfl (by decide) aligned_b0) rfl
     (by rw [b0Bytes_eq]; exact decode_b0_ok _)
 
 /-- **The read of `b0` picks**: for each byte `y`, the lvalue conversion
@@ -295,8 +295,8 @@ completed bytes as a `fQT` (`Mem.LoadV.wide`; FLOATS.md F1: every bit
 pattern is a value). -/
 theorem b0_read_picks (y : BitVec 8) :
     Red ctxA loadB0 aMem (.val (fltOfBytes .f32 (b0Picked y)) [b0Touch]) (b0MemP y) := by
-  have hl : Mem.Load (b0MemP y) (.flt .f32) 4 (.blk 0 0) 0 0 (b0MemP y) (fltOfBytes .f32 (b0Picked y)) :=
-    .mk (.blk rfl rfl rfl (Nat.le_trans (by decide) (Nat.le_refl 16))
+  have hl : Mem.Load (b0MemP y) (.flt .f32) 4 (.blk 0 0 .whole) 0 0 (b0MemP y) (fltOfBytes .f32 (b0Picked y)) :=
+    .mk (.blk rfl rfl .whole rfl (Nat.le_trans (by decide) (Nat.le_refl 16))
         (aligned_of _ 0 _ 0 4 rfl ⟨4, rfl⟩ (Nat.dvd_zero 4))) rfl
       (by change Mem.Decode (b0MemP y) (.flt .f32) (Mem.getBytes (Mem.setBytes aBlk 0
               (Mem.fillUndef (Mem.getBytes aBlk 0 4) [y, 0, 0, 0])) 0 4) (b0MemP y) _

@@ -59,7 +59,7 @@ theorem initialise_memEq {m mL m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} 
 /-- The address of an initialised subobject is pointer arithmetic from
 its object's start. -/
 theorem ptrAdd_of_initialise {m m' : C.Mem} {c : C.Chunk} {al : Nat} {v : C.Val} {b : C.BlockId} {off : Nat}
-    (h : m.Initialise c al (.blk b off) v b off m') : m.PtrAdd (.blk b 0) off (.blk b off) := by
+    (h : m.Initialise c al (.blk b off .whole) v b off m') : m.PtrAdd (.blk b 0 .whole) off (.blk b off .whole) := by
   cases h with
   | mk hr _ _ =>
     cases hr with
@@ -68,12 +68,12 @@ theorem ptrAdd_of_initialise {m m' : C.Mem} {c : C.Chunk} {al : Nat} {v : C.Val}
       simpa using this
 
 /-- Pointer arithmetic on a block pointer commits nothing. -/
-theorem commitAdd_blk (m : C.Mem) (b : C.BlockId) (o : Nat) (k : Int) : m.commitAdd (.blk b o) k = m := by
+theorem commitAdd_blk (m : C.Mem) (b : C.BlockId) (o : Nat) (k : Int) : m.commitAdd (.blk b o .whole) k = m := by
   unfold C.Mem.commitAdd C.Mem.commit; split <;> rfl
 
 /-- The offset of an initialised subobject fits `ptrdiff_t`. -/
 theorem off_small {m m' : C.Mem} (hw : C.MInv m) {c : C.Chunk} {al : Nat} {v : C.Val} {b : C.BlockId} {off : Nat}
-    (h : m.Initialise c al (.blk b off) v b off m') : off < 2 ^ 63 := by
+    (h : m.Initialise c al (.blk b off .whole) v b off m') : off < 2 ^ 63 := by
   cases h with
   | mk hr _ _ =>
     cases hr with
@@ -150,8 +150,8 @@ variable {G : Cfg.Ctx} {ρ : Cfg.Temps}
 memory `mL`, reaches C's memory after its initialisation. -/
 theorem zeroRun_init {mL m m' : C.Mem} {t : Sty} {v : Expr t} {addr : Expr .ptr} {al : Nat} {x : C.Val}
     {b : C.BlockId} {off : Nat} {s : SlotId} (hsb : G.slot s = some b) (hm : MemEq m mL)
-    (ha : addr.eval G ρ = some (.ptr (.blk b off)))
-    (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') (hnv : LocalNoVol m b) :
+    (ha : addr.eval G ρ = some (.ptr (.blk b off .whole)))
+    (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m') (hnv : LocalNoVol m b) :
     ZeroRun G ρ mL [.instr (.init addr v al)] m' := by
   obtain ⟨hI', hm'⟩ := initialise_memEq hm hI
   refine .step rfl ⟨_, _, .init ha hv hI' hsb ((hnv.of_blocks hm.blocks.symm).hit _ _)⟩ fun ρ' mL' hs => ?_
@@ -168,14 +168,14 @@ reading below the address's temporaries) and the lowered memory `mL`. -/
 theorem zeroRun_offInit {mL m m' : C.Mem} (hw : C.MInv m) {s : SlotId} {off n : Nat} {co : List St}
     {addr : Expr .ptr} {n₁ : Nat} (ho : OffR (.slot s) off n co addr n₁) {b : C.BlockId} (hb : G.slot s = some b)
     {t : Sty} {v : Expr t} {al : Nat} {x : C.Val} (hm : MemEq m mL) (hr : ReadsBelow n v)
-    (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') (hnv : LocalNoVol m b) :
+    (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m') (hnv : LocalNoVol m b) :
     ZeroRun G ρ mL (co ++ [.instr (.init addr v al)]) m' := by
-  have hs : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0)) := by simp [Expr.eval, hb]
+  have hs : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0 .whole)) := by simp [Expr.eval, hb]
   cases ho with
   | zero => exact zeroRun_init hb hm hs hv hI hnv
   | pos hoff =>
     have hsm := off_small hw hI
-    have hpa' : mL.PtrAdd (mL.norm (.blk b 0)) ((off : Int) * 1) (.blk b off) := by
+    have hpa' : mL.PtrAdd (mL.norm (.blk b 0 .whole)) ((off : Int) * 1) (.blk b off .whole) := by
       simpa [C.Mem.norm] using ptrAdd_of_initialise (initialise_memEq hm hI).1
     refine .step rfl ⟨_, _, .ptrAdd hs (eval_constOf_off hsm) (fun _ h => by cases h) hpa'⟩ fun ρ' mL' hst => ?_
     cases hst with
@@ -184,7 +184,7 @@ theorem zeroRun_offInit {mL m m' : C.Mem} (hw : C.MInv m) {s : SlotId} {off n : 
       rw [eval_constOf_off hsm] at hk'; cases hk'
       cases ptrAdd_det hpa' hpa''
       rw [commitAdd_blk]
-      have hag : AgreeBelow n ρ (ρ.set ⟨.ptr, ⟨n⟩⟩ (.ptr (.blk b off))) := agree_set (Nat.le_refl _) _
+      have hag : AgreeBelow n ρ (ρ.set ⟨.ptr, ⟨n⟩⟩ (.ptr (.blk b off .whole))) := agree_set (Nat.le_refl _) _
       exact zeroRun_init hb hm eval_temp_set (by rw [← eval_agree hag _ hr]; exact hv) hI hnv
 
 end
@@ -219,7 +219,7 @@ theorem done_init (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n 
     (stk := stk) (log := log) (done_cuD hS hx hinv hmr) with ⟨x, fp, hv, hs⟩ | hbad
   rotate_left
   · exact .inl (.inl hbad)
-  by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m''
+  by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m''
   · obtain ⟨m'', hI⟩ := hI
     refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc hvol (hcr.init_iff.2 hI))).star,
       .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI hinv.initNoVol)) hx.meas

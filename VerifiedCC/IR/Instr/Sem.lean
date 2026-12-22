@@ -454,7 +454,7 @@ def instrSem : Cfg.InstrSem where
 pointer to the start of a live function block (C11 6.5.2.2p1,
 6.3.2.3p8), as the C semantics' `CallStep` requires. -/
 def CalleeBlock (m : Mem) (v : Val) (b : BlockId) (kind : BlockKind) : Prop :=
-  ∃ p blk, v = .ptr p ∧ m.norm p = .blk b 0 ∧ m.blocks b = some blk ∧ blk.alive ∧ blk.kind = kind
+  ∃ p blk, v = .ptr p ∧ m.norm p = .blk b 0 .whole ∧ m.blocks b = some blk ∧ blk.alive ∧ blk.kind = kind
 
 /-- The current instances of a function's slots. -/
 abbrev Slots := SlotId → Option BlockId

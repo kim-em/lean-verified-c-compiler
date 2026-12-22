@@ -51,14 +51,14 @@ theorem n_only_cand (alive : Bool) (b : BlockId) (blk : Block) (a : Nat) :
 /-- **The address is rebuilt as `n`'s start** while `n` lives
 (`Mem.IntToPtr.one`): the original object has no block, so `n` is the
 only candidate. -/
-theorem rebuilt_into_neighbour : (nm true).IntToPtr (BitVec.ofNat 64 0x2000) (.blk 0 0) :=
+theorem rebuilt_into_neighbour : (nm true).IntToPtr (BitVec.ofNat 64 0x2000) (.blk 0 0 .whole) :=
   .one (blk := nBlk true) (a := 0x2000) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
     (n_only_cand true)
 
 /-- While `n` lives, the rebuilt pointer compares unequal to null. -/
-theorem rebuilt_ne_null_live : (nm true).PtrEq (.blk 0 0) (.addr 0) false := by
-  have hl : Mem.LivePtr (nm true) (.blk 0 0) := ⟨nBlk true, rfl, rfl⟩
-  have h := Mem.PtrEq.known (m := nm true) (p := .blk 0 0) (q := .addr 0) (a₁ := 0x2000) (a₂ := 0)
+theorem rebuilt_ne_null_live : (nm true).PtrEq (.blk 0 0 .whole) (.addr 0) false := by
+  have hl : Mem.LivePtr (nm true) (.blk 0 0 .whole) := ⟨nBlk true, rfl, rfl⟩
+  have h := Mem.PtrEq.known (m := nm true) (p := .blk 0 0 .whole) (q := .addr 0) (a₁ := 0x2000) (a₂ := 0)
     hl trivial (fun b o₁ o₂ h => by cases h.2) rfl rfl
   simpa using h
 
@@ -66,9 +66,9 @@ theorem rebuilt_ne_null_live : (nm true).PtrEq (.blk 0 0) (.addr 0) false := by
 `Mem.PtrEq` rule needs both pointers live (`Mem.LivePtr`), so the
 comparison has no normal reduction (`Red.ptrEq`) and the source goes
 `wrong` (`RedUB.placed`), where C17 defines it. -/
-theorem rebuilt_null_after_death_stuck (r : Bool) : ¬ (nm false).PtrEq (.blk 0 0) (.addr 0) r := by
+theorem rebuilt_null_after_death_stuck (r : Bool) : ¬ (nm false).PtrEq (.blk 0 0 .whole) (.addr 0) r := by
   intro h
-  have hl : ¬ Mem.LivePtr (nm false) (.blk 0 0) := by
+  have hl : ¬ Mem.LivePtr (nm false) (.blk 0 0 .whole) := by
     rintro ⟨blk, hb, ha⟩
     simp [nm] at hb; subst hb; simp [nBlk] at ha
   cases h with
@@ -78,7 +78,7 @@ theorem rebuilt_null_after_death_stuck (r : Bool) : ¬ (nm false).PtrEq (.blk 0 
 
 /-- The rebuilt pointer is a block pointer, which `Mem.norm` leaves as it
 is, so `Red.ptrEq` asks exactly the `Mem.PtrEq` above. -/
-theorem rebuilt_norm (alive : Bool) : (nm alive).norm (.blk 0 0) = .blk 0 0 := rfl
+theorem rebuilt_norm (alive : Bool) : (nm alive).norm (.blk 0 0 .whole) = .blk 0 0 .whole := rfl
 
 /-- The foreign startup bytes of the pointer: the address `0x2000` as
 eight little-endian integer bytes, with no provenance. -/
@@ -92,7 +92,7 @@ theorem pBytes_reveal (m : Mem) : Mem.RevealFrags m pBytes m := by
 lives (`Mem.Decode.ptrInts`) gives `n`'s start, the value
 `rebuilt_null_after_death_stuck` tests once `n` has died (a copy of it,
 held in a variable, keeps it: `Mem.Decode.ptrWhole`). -/
-theorem load_live_into_neighbour : Mem.Decode (nm true) .ptr pBytes (nm true).bumpAmb (.ptr (.blk 0 0)) :=
+theorem load_live_into_neighbour : Mem.Decode (nm true) .ptr pBytes (nm true).bumpAmb (.ptr (.blk 0 0 .whole)) :=
   .ptrInts rfl (pBytes_reveal _) rfl rebuilt_into_neighbour
 
 /-- The control: a fresh load after `n` has died finds no candidate and
@@ -117,20 +117,20 @@ def mDead : Mem := mLoaded.free 0 (nBlk true)
 
 /-- The saved copy's bytes, as a typed store writes the loaded pointer
 (`Mem.encode`): its eight fragments. -/
-def savedBytes : List AByte := (List.range 8).map fun i => (.frag (.blk 0 0) i : AByte)
+def savedBytes : List AByte := (List.range 8).map fun i => (.frag (.blk 0 0 .whole) i : AByte)
 
-theorem encode_saved : Mem.encode .ptr (.ptr (.blk 0 0)) = some savedBytes := rfl
+theorem encode_saved : Mem.encode .ptr (.ptr (.blk 0 0 .whole)) = some savedBytes := rfl
 
-theorem n_dead : ¬ Mem.LivePtr mDead (.blk 0 0) := by
+theorem n_dead : ¬ Mem.LivePtr mDead (.blk 0 0 .whole) := by
   simp [Mem.LivePtr, Mem.isAlive, mDead, mLoaded, Mem.free, Mem.update, Mem.bumpAmb, nBlk]
 
 /-- **The saved copy**: reloaded after `n` has died, the stored bytes
 are still `n`'s start (`Mem.Decode.ptrWhole`). -/
-theorem saved_reload_dead : Mem.Decode mDead .ptr savedBytes mDead (.ptr (.blk 0 0)) :=
+theorem saved_reload_dead : Mem.Decode mDead .ptr savedBytes mDead (.ptr (.blk 0 0 .whole)) :=
   .ptrWhole (by decide)
 
 /-- Its comparison with null has no `Mem.PtrEq` outcome. -/
-theorem saved_null_dead_stuck (r : Bool) : ¬ mDead.PtrEq (mDead.norm (.blk 0 0)) (mDead.norm (.addr 0)) r := by
+theorem saved_null_dead_stuck (r : Bool) : ¬ mDead.PtrEq (mDead.norm (.blk 0 0 .whole)) (mDead.norm (.addr 0)) r := by
   intro h
   cases h with
   | known hp => exact n_dead hp
@@ -140,7 +140,7 @@ theorem saved_null_dead_stuck (r : Bool) : ¬ mDead.PtrEq (mDead.norm (.blk 0 0)
 /-- **The expression `saved != 0` has no normal reduction** there: no
 `Red` rule takes the comparison of the reloaded pointer with null. -/
 theorem saved_ne_null_no_red (X : Ctx) {a b fe ty} {f₁ f₂ : Footprint} :
-    ¬ ∃ r' m', Red X (.op (.cmp .ne .pointer a b fe) ty [.val (.ptr (.blk 0 0)) f₁, .val (.ptr (.addr 0)) f₂])
+    ¬ ∃ r' m', Red X (.op (.cmp .ne .pointer a b fe) ty [.val (.ptr (.blk 0 0 .whole)) f₁, .val (.ptr (.addr 0)) f₂])
       mDead r' m' := by
   rintro ⟨r', m', h⟩
   cases h <;> first

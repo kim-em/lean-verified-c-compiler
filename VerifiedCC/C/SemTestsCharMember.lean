@@ -419,14 +419,14 @@ def derefQ : Ast.Expr := ex (.deref (.mk (.var (.local "q")) (.mk (.pointer char
 /-- Reading `g.c` (after `g.i = 0x01020304`) records a read of the byte
 at offset 0 that is a member access. -/
 theorem load_member_touch :
-    Red X (.op (.conv .lvalue gMemberC false false []) intTy [.loc (.blk 0 0) []]) unionObj
+    Red X (.op (.conv .lvalue gMemberC false false []) intTy [.loc (.blk 0 0 .whole) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl (.ofLoad union_pun_low_byte (by simp)) (by simp [WriteClash])
 
 /-- Reading `*q` at the same place records one that may be of a
 representation. -/
 theorem load_deref_touch :
-    Red X (.op (.conv .lvalue derefQ false false []) intTy [.loc (.blk 0 0) []]) unionObj
+    Red X (.op (.conv .lvalue derefQ false false []) intTy [.loc (.blk 0 0 .whole) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, true, .plain⟩]) unionObj :=
   .load rfl rfl (.ofLoad union_pun_low_byte (by simp)) (by simp [WriteClash])
 
@@ -442,7 +442,7 @@ def derefRoundTrip : Ast.Expr :=
     pc .rvalue default) false) charTy
 
 theorem load_roundtrip_touch :
-    Red X (.op (.conv .lvalue derefRoundTrip false false []) charTy [.loc (.blk 0 0) []]) unionObj
+    Red X (.op (.conv .lvalue derefRoundTrip false false []) charTy [.loc (.blk 0 0 .whole) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl (.ofLoad union_pun_low_byte (by simp)) (by simp [WriteClash])
 
@@ -458,9 +458,9 @@ def gB1 : Ast.Expr :=
     (.mk (.array charTy (.fixed 4)) {} none)) false false []) pc .rvalue default)
     (.mk (.intConst 1) intTy .rvalue default) 1 false) pc .rvalue default) true) charTy
 
-theorem load_index_byte : Mem.Load unionObj (.int 1 true) 1 (.blk 0 1) 0 1 unionObj (.int 3) := by
+theorem load_index_byte : Mem.Load unionObj (.int 1 true) 1 (.blk 0 1 .whole) 0 1 unionObj (.int 3) := by
   refine .mk (blk := Mem.setBytes (SemTests.blk0 SemTestsStructs.uDecl 4 4 (.object true) .unit none false .undef) 0
-    ((bytesOfInt 4 0x01020304).map .int)) (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl ?_
+    ((bytesOfInt 4 0x01020304).map .int)) (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl ?_
   have hb : Mem.getBytes (Mem.setBytes (SemTests.blk0 SemTestsStructs.uDecl 4 4 (.object true) .unit none false .undef) 0
       ((bytesOfInt 4 0x01020304).map .int)) 1 (Chunk.int 1 true).size = [.int 3] := by decide
   have hv : (Val.int 3) = .int (intOfBytes true [3]) := by decide
@@ -468,7 +468,7 @@ theorem load_index_byte : Mem.Load unionObj (.int 1 true) 1 (.blk 0 1) 0 1 union
   exact .int (.other (fun _ _ h => nomatch h) .nil) rfl
 
 theorem load_index_touch :
-    Red X (.op (.conv .lvalue gB1 false false []) intTy [.loc (.blk 0 1) []]) unionObj
+    Red X (.op (.conv .lvalue gB1 false false []) intTy [.loc (.blk 0 1 .whole) []]) unionObj
       (.val (.int 3) [⟨false, 0, 1, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl (.ofLoad load_index_byte (by simp)) (by simp [WriteClash])
 
@@ -480,7 +480,7 @@ committed to 1 or still 0, see `SemTestsEvalOrder.order_postfix_new`
 and `SemTestsEvalOrder.order_postfix_old`.) Through
 `((unsigned char *)&x)[x++]` it would not (`SemTestsLoadClash.load_byte_clash_ub`). -/
 theorem load_member_pending_wide_ok :
-    Red X (.op (.conv .lvalue gB1 false false []) intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩]])
+    Red X (.op (.conv .lvalue gB1 false false []) intTy [.loc (.blk 0 0 .whole) [⟨true, 0, 0, 4, false, false, false, .plain⟩]])
       unionObj (.val (.int 4) [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl (.ofLoad union_pun_low_byte (by simp)) (by unfold WriteClash Touch.Same; decide)
 
@@ -495,28 +495,28 @@ theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
 
 /-- Storing `5` to `g.c` records a store that is a member access. -/
 theorem assign_member_touch : ∃ m', Red X (.op (.assign gMemberC (.mk (.intConst 5) charTy .rvalue default)) charTy
-    [.loc (.blk 0 0) [], .val (.int 5) []]) unionObj (.val (.int 5) [⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' :=
+    [.loc (.blk 0 0 .whole) [], .val (.int 5) []]) unionObj (.val (.int 5) [⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' :=
   ⟨_, .assign (c := .int 1 true) (al := 1) rfl rfl (noConflict_nil_left _)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])⟩
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])⟩
 
 /-- `*q = 5`, with `q` pointing to `g`: the store records a write that may
 be to a representation, so it conflicts with an unsequenced store to
 `g.i` (`(g.i = 1) + (*q = 5)`, as `(x = 1) + (*(unsigned char *)&x = 2)`,
 `SemTestsR4.char_alias_conflicts`). -/
 theorem assign_deref_conflicts : ∃ fp m', Red X (.op (.assign derefQ (.mk (.intConst 5) charTy .rvalue default)) charTy
-    [.loc (.blk 0 0) [], .val (.int 5) []]) unionObj (.val (.int 5) fp) m' ∧
+    [.loc (.blk 0 0 .whole) [], .val (.int 5) []]) unionObj (.val (.int 5) fp) m' ∧
     Conflict [⟨true, 0, 0, 4, false, false, false, .plain⟩] fp :=
   ⟨_, _, .assign (c := .int 1 true) (al := 1) rfl rfl (noConflict_nil_left _)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash]),
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash]),
     by unfold Conflict Touch.Same; decide⟩
 
 /-- `g.c = (g.i = 2)`: the store to the byte member does not clash with
 the pending store to `g.i` in the right operand; the assignment steps. -/
 theorem assign_member_over_wide_ok : ∃ m', Red X (.op (.assign gMemberC (.mk (.intConst 5) charTy .rvalue default))
-    charTy [.loc (.blk 0 0) [], .val (.int 5) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObj
+    charTy [.loc (.blk 0 0 .whole) [], .val (.int 5) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObj
     (.val (.int 5) [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' :=
   ⟨_, .assign (c := .int 1 true) (al := 1) rfl rfl (noConflict_nil_left _)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)⟩
 
 /-- `*q = (g.i = 2)` with `q` pointing to `g`: the byte store may be to
@@ -524,7 +524,7 @@ the representation of `g.i`, unsequenced with the pending store to it,
 so there is no step. -/
 theorem assign_repr_over_wide_ub (r' : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign derefQ (.mk (.intConst 5) charTy .rvalue default))
-      charTy [.loc (.blk 0 0) [], .val (.int 5) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObj r' m' := by
+      charTy [.loc (.blk 0 0 .whole) [], .val (.int 5) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -545,12 +545,12 @@ def kInt : ArithKind := .signed 32
 as accesses that may be to a representation, and so its footprint
 conflicts with a read of `g.i` unsequenced with it (`(*q)++ + g.i` is
 undefined, C17 6.5p2). -/
-theorem incdec_deref_touch : ∃ m', Red X (.op (.incDec false true derefQ kInt intTy false) charTy [.loc (.blk 0 0) []])
+theorem incdec_deref_touch : ∃ m', Red X (.op (.incDec false true derefQ kInt intTy false) charTy [.loc (.blk 0 0 .whole) []])
     unionObj (.val (.int 4) [⟨false, 0, 0, 1, false, false, true, .plain⟩, ⟨true, 0, 0, 1, false, false, true, .plain⟩]) m' ∧
     Conflict [⟨false, 0, 0, 1, false, false, true, .plain⟩, ⟨true, 0, 0, 1, false, false, true, .plain⟩]
       [⟨false, 0, 0, 4, false, false, false, .plain⟩] :=
   ⟨_, .incDec (c := .int 1 true) (al := 1) (kl := .char) (kc := .int) (r := 5) rfl rfl rfl rfl rfl (.ofLoad union_pun_low_byte (by simp))
-    (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (by decide) (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by simp [WriteClash]), by unfold Conflict Touch.Same; decide⟩
 
 /-- `++g.b[g.i++]`'s shape: the increment of the byte member with a pending
@@ -558,16 +558,16 @@ store to `g.i` in its designator does not clash with it, and steps
 (`Red.incDec`'s `WriteClash`); through `q`, `++((unsigned char *)&g.i)[g.i++]`'s
 shape, it clashes and has no step. -/
 theorem incdec_member_pending_wide_ok : ∃ m', Red X (.op (.incDec true true gMemberC kInt intTy false) charTy
-    [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObj
+    [.loc (.blk 0 0 .whole) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObj
     (.val (.int 5) [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .plain⟩,
       ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' :=
   ⟨_, .incDec (c := .int 1 true) (al := 1) (kl := .char) (kc := .int) (r := 5) rfl rfl rfl rfl rfl (.ofLoad union_pun_low_byte (by simp))
-    (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (by decide) (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)⟩
 
 theorem incdec_repr_pending_wide_ub (r' : RExpr) (m' : Mem) :
     ¬ Red X (.op (.incDec true true derefQ kInt intTy false) charTy
-      [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObj r' m' := by
+      [.loc (.blk 0 0 .whole) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -587,7 +587,7 @@ write to it in the right operand (the comma orders it only within that
 operand, 6.5.16.2p3), so there is no step (`CompoundNoConflict`). -/
 theorem compound_repr_over_wide_ub (r' : RExpr) (m' : Mem) :
     ¬ Red X (.op (.compoundAssign .add kInt derefQ (.mk (.intConst 1) intTy .rvalue default) intTy .intPromotion
-      .assign false) charTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) unionObj r' m' := by
+      .assign false) charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) unionObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -619,7 +619,7 @@ with the write to `g.i` as for `compound_repr_over_wide_ub`, so
 `VolRMW.compound` has no step. -/
 theorem vol_compound_repr_over_wide_ub (evs : List Event) (r' : RExpr) (m' : Mem) :
     ¬ VolRMW X.L.target (X.L.prog X.act.unit) (.op (.compoundAssign .add kInt derefQv (.mk (.intConst 1) intTy .rvalue default) intTy
-      .intPromotion .assign false) vcharTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false, .plain⟩]])
+      .intPromotion .assign false) vcharTy [.loc (.blk 0 0 .whole) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false, .plain⟩]])
       unionObj evs r' m' := by
   intro h
   cases h with
@@ -653,34 +653,34 @@ theorem qualconv_kernel : lvRepr (castMember cCharTy) = false ∧ lvRepr (castMe
 /-- `g.c += 1` steps and records its read and write of the byte as
 member accesses; `*q += 1` as accesses that may be to a representation. -/
 theorem compound_member_touch : ∃ m', Red X (.op (.compoundAssign .add kInt gMemberC (rv (.intConst 1) intTy) intTy
-    .intPromotion .assign false) charTy [.loc (.blk 0 0) [], .val (.int 1) []]) unionObj
+    .intPromotion .assign false) charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) []]) unionObj
     (.val (.int 5) [⟨false, 0, 0, 1, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' :=
   ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObj) (m₂ := unionObj) (m₃ := unionObj)
     rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (.ofLoad union_pun_low_byte (by simp))
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])⟩
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])⟩
 
 theorem compound_deref_touch : ∃ m', Red X (.op (.compoundAssign .add kInt derefQ (rv (.intConst 1) intTy) intTy
-    .intPromotion .assign false) charTy [.loc (.blk 0 0) [], .val (.int 1) []]) unionObj
+    .intPromotion .assign false) charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) []]) unionObj
     (.val (.int 5) [⟨false, 0, 0, 1, false, false, true, .plain⟩, ⟨true, 0, 0, 1, false, false, true, .plain⟩]) m' :=
   ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObj) (m₂ := unionObj) (m₃ := unionObj)
     rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (.ofLoad union_pun_low_byte (by simp))
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])⟩
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])⟩
 
 /-! ### Footprints of volatile and floating byte accesses through a pointer -/
 
 /-- A volatile `char` read through `q` at offset 4 of the volatile
 tests' object (holding 7). -/
-def vqLoad : RExpr := .op (.conv .lvalue derefQv false false []) intTy [.loc (.blk 0 4) []]
-def vqStore : RExpr := .op (.assign derefQv (rv (.intConst 5) vcharTy)) vcharTy [.loc (.blk 0 4) [], .val (.int 5) []]
+def vqLoad : RExpr := .op (.conv .lvalue derefQv false false []) intTy [.loc (.blk 0 4 .whole) []]
+def vqStore : RExpr := .op (.assign derefQv (rv (.intConst 5) vcharTy)) vcharTy [.loc (.blk 0 4 .whole) [], .val (.int 5) []]
 
 /-- The volatile read `*q` records a read that may be of a
 representation. -/
 theorem vol_deref_load_touch : ∃ ev m', VolStep SemTestsVolatile.L vqLoad (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev
     (.val (.int 7) [⟨false, 0, 4, 1, false, false, true, .plain⟩]) m' :=
   ⟨_, _, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
     (by simp [WriteClash]) (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)⟩
 
@@ -689,7 +689,7 @@ representation. -/
 theorem vol_deref_store_touch : ∃ ev m', VolStep SemTestsVolatile.L vqStore (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev
     (.val (.int 5) [⟨true, 0, 4, 1, false, false, true, .plain⟩]) m' :=
   ⟨_, _, .store (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl (noConflict_nil_left _)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])
     (.known rfl rfl rfl) (.int rfl)⟩
 
 /-- The volatile update `*q += 1` with `*q` holding 7: its read and its
@@ -698,24 +698,24 @@ write are both recorded as accesses that may be to a representation
 unsequenced wider access. -/
 theorem vol_compound_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
     (.op (.compoundAssign .add kInt derefQv (rv (.intConst 1) intTy) intTy .intPromotion .assign false) vcharTy
-      [.loc (.blk 0 4) [], .val (.int 1) []]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) evs
+      [.loc (.blk 0 4 .whole) [], .val (.int 1) []]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) evs
     (.val (.int 8) [⟨false, 0, 4, 1, false, false, true, .plain⟩, ⟨true, 0, 4, 1, false, false, true, .plain⟩]) m' :=
   ⟨_, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (s := true) (w := 32) rfl rfl
     ⟨noConflict_nil_left _, by simp [Conflict]⟩
-    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
     (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash]) (.int rfl)⟩
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash]) (.int rfl)⟩
 
 /-- A volatile `char` read or store through `q`, pointing into the
 representation of a wider object whose store is pending (4 bytes at the
 same place), clashes with it: no step (`VolStep`'s `WriteClash`). -/
 theorem vol_deref_clash_ub :
     (¬ ∃ ev r' m', VolStep SemTestsVolatile.L (.op (.conv .lvalue derefQv false false []) intTy
-      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev r' m') ∧
+      [.loc (.blk 0 4 .whole) [⟨true, 0, 4, 4, false, false, false, .plain⟩]]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev r' m') ∧
     (¬ ∃ ev r' m', VolStep SemTestsVolatile.L (.op (.assign derefQv (rv (.intConst 5) vcharTy)) vcharTy
-      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩], .val (.int 5) []])
+      [.loc (.blk 0 4 .whole) [⟨true, 0, 4, 4, false, false, false, .plain⟩], .val (.int 5) []])
       (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev r' m') := by
   refine ⟨?_, ?_⟩ <;> rintro ⟨ev, r', m', h⟩
   · cases h with
@@ -737,17 +737,17 @@ its read and write are recorded as accesses that may be to a
 representation (`VolRMW.incDec`), so they conflict with a read of a
 wider object at the same place (`(*q)++ + g.i`, C17 6.5p2). -/
 theorem vol_incdec_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
-    (.op (.incDec false true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4) []])
+    (.op (.incDec false true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4 .whole) []])
     (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) evs
     (.val (.int 7) [⟨false, 0, 4, 1, false, false, true, .plain⟩, ⟨true, 0, 4, 1, false, false, true, .plain⟩]) m' ∧
     Conflict [⟨false, 0, 4, 1, false, false, true, .plain⟩, ⟨true, 0, 4, 1, false, false, true, .plain⟩]
       [⟨false, 0, 4, 4, false, false, false, .plain⟩] :=
   ⟨_, _, .incDec (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (kl := .char) (kc := .int) (r := 8)
     rfl rfl rfl rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
     (SemTestsVolatile.reveal16 (off := 4)) (.int rfl) (by decide)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash]) (.int rfl),
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash]) (.int rfl),
     by unfold Conflict Touch.Same; decide⟩
 
 /-- A volatile byte member, `gv.c` of `volatile union u gv`. -/
@@ -759,14 +759,14 @@ access takes its step (`VolStep`'s `WriteClash`; through `q`,
 `vol_deref_clash_ub`). -/
 theorem vol_member_pending_wide_ok :
     (∃ ev m', VolStep SemTestsVolatile.L (.op (.conv .lvalue gMemberV false false []) intTy
-      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev
+      [.loc (.blk 0 4 .whole) [⟨true, 0, 4, 4, false, false, false, .plain⟩]]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev
       (.val (.int 7) [⟨true, 0, 4, 4, false, false, false, .plain⟩, ⟨false, 0, 4, 1, false, false, false, .plain⟩]) m') ∧
     (∃ ev m', VolStep SemTestsVolatile.L (.op (.assign gMemberV (rv (.intConst 5) vcharTy)) vcharTy
-      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩], .val (.int 5) []])
+      [.loc (.blk 0 4 .whole) [⟨true, 0, 4, 4, false, false, false, .plain⟩], .val (.int 5) []])
       (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev
       (.val (.int 5) [⟨true, 0, 4, 4, false, false, false, .plain⟩, ⟨true, 0, 4, 1, false, false, false, .plain⟩]) m') :=
   ⟨⟨_, _, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
-      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
         (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
       (by unfold WriteClash Touch.Same; decide) (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)⟩,
    ⟨_, _, .store (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
@@ -777,14 +777,14 @@ theorem vol_member_pending_wide_ok :
             subst hf hg; obtain ⟨x, hx, y, hy, -⟩ := hc; simp at hx hy
           | 0, 0 | 1, 1 => exact absurd rfl hij
           | _ + 2, _ | _, _ + 2 => simp at hf hg)
-      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+      (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
       (by unfold WriteClash Touch.Same; decide) (.known rfl rfl rfl) (.int rfl)⟩⟩
 
 /-- The volatile `++*q` through `q` into `g.i`'s representation, with a
 store to `g.i` pending in its designator: the update clashes with it,
 no step (`VolRMW.incDec`'s `WriteClash`). -/
 theorem vol_incdec_repr_pending_wide_ub : ¬ ∃ evs r' m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
-    (.op (.incDec true true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
+    (.op (.incDec true true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4 .whole) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
     (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) evs r' m' := by
   rintro ⟨evs, r', m', h⟩
   cases h with
@@ -812,29 +812,29 @@ read and store guards pass and each update takes its step
 theorem vol_member_update_pending_wide_ok :
     (∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
       (.op (.compoundAssign .add kInt gMemberV (rv (.intConst 1) intTy) intTy .intPromotion .assign false) vcharTy
-        [.loc (.blk 0 4) [], .val (.int 1) [⟨true, 0, 4, 4, true, false, false, .plain⟩]])
+        [.loc (.blk 0 4 .whole) [], .val (.int 1) [⟨true, 0, 4, 4, true, false, false, .plain⟩]])
       (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) evs
       (.val (.int 8) [⟨true, 0, 4, 4, true, false, false, .plain⟩, ⟨false, 0, 4, 1, false, false, false, .plain⟩,
         ⟨true, 0, 4, 1, false, false, false, .plain⟩]) m') ∧
     (∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
-      (.op (.incDec true true gMemberV kInt intTy false) vcharTy [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
+      (.op (.incDec true true gMemberV kInt intTy false) vcharTy [.loc (.blk 0 4 .whole) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
       (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) evs
       (.val (.int 8) [⟨true, 0, 4, 4, false, false, false, .plain⟩, ⟨false, 0, 4, 1, false, false, false, .plain⟩,
         ⟨true, 0, 4, 1, false, false, false, .plain⟩]) m') :=
   ⟨⟨_, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (s := true) (w := 32) rfl rfl
     ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
-    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
     (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide) (.int rfl)⟩,
    ⟨_, _, .incDec (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (kl := .char) (kc := .int) (r := 8)
     rfl rfl rfl rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
     (SemTestsVolatile.reveal16 (off := 4)) (.int rfl) (by decide)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide) (.int rfl)⟩⟩
 
 def fourD : BitVec 64 := 0x4010000000000000      -- 4.0
@@ -844,13 +844,13 @@ def fiveHalfD : BitVec 64 := 0x4016000000000000  -- 5.5
 (5.5) and truncated back to 5; the read and write are recorded as
 accesses that may be to a representation (`Red.fcompound`). -/
 theorem fcompound_deref_touch : ∃ m', Red X (.op (.compoundAssign .add .double derefQ (SemTestsFltCompound.rvy SemTestsFltCompound.dQT)
-    SemTestsFltCompound.dQT .usualArith .assign false) charTy [.loc (.blk 0 0) [], .val (.f64 SemTestsFltCompound.onePt5d) []])
+    SemTestsFltCompound.dQT .usualArith .assign false) charTy [.loc (.blk 0 0 .whole) [], .val (.f64 SemTestsFltCompound.onePt5d) []])
     unionObj (.val (.int 5) [⟨false, 0, 0, 1, false, false, true, .plain⟩, ⟨true, 0, 0, 1, false, false, true, .plain⟩]) m' :=
   ⟨_, .fcompound (c := .int 1 true) (al := 1) (a := .f64 fourD) (z := .f64 fiveHalfD) rfl rfl
     ⟨noConflict_nil_left _, by simp [Conflict]⟩ (.ofLoad union_pun_low_byte (by simp))
     (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])⟩
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])⟩
 
 /-- A floating compound assignment to a byte through `q` (`*q += 1.5`):
 with a settled store to `g.i` in the right operand, the implicit read
@@ -859,10 +859,10 @@ with it. Neither steps (`Red.fcompound`'s two guards). -/
 theorem fcompound_repr_pending_wide_ub (r' : RExpr) (m' : Mem) :
     (¬ Red X (.op (.compoundAssign .add .double derefQ (SemTestsFltCompound.rvy SemTestsFltCompound.dQT)
       SemTestsFltCompound.dQT .usualArith .assign false) charTy
-      [.loc (.blk 0 0) [], .val (.f64 SemTestsFltCompound.onePt5d) [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) unionObj r' m') ∧
+      [.loc (.blk 0 0 .whole) [], .val (.f64 SemTestsFltCompound.onePt5d) [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) unionObj r' m') ∧
     (¬ Red X (.op (.compoundAssign .add .double derefQ (SemTestsFltCompound.rvy SemTestsFltCompound.dQT)
       SemTestsFltCompound.dQT .usualArith .assign false) charTy
-      [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.f64 SemTestsFltCompound.onePt5d) []]) unionObj r' m') := by
+      [.loc (.blk 0 0 .whole) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.f64 SemTestsFltCompound.onePt5d) []]) unionObj r' m') := by
   have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
   refine ⟨VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _,
     VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _⟩
@@ -889,13 +889,13 @@ theorem fcompound_repr_pending_wide_ub (r' : RExpr) (m' : Mem) :
 /-- `g.c += (g.i = 2, 1)`: `Red.compound` steps, its implicit read of the
 byte member not conflicting with the (settled) write to `g.i`. -/
 theorem compound_member_over_wide_step : ∃ m', Red X (.op (.compoundAssign .add kInt gMemberC (rv (.intConst 1) intTy)
-    intTy .intPromotion .assign false) charTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false, .plain⟩]])
+    intTy .intPromotion .assign false) charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false, .plain⟩]])
     unionObj (.val (.int 5) [⟨true, 0, 0, 4, true, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .plain⟩,
       ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' :=
   ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObj) (m₂ := unionObj) (m₃ := unionObj)
     rfl rfl ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩ (.ofLoad union_pun_low_byte (by simp))
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
+    (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)⟩
 
 /-! ### `g` holding an `int`
@@ -921,8 +921,8 @@ def uMem (n : Int) : Mem := (SemTests.mem1 (SemTests.blk0 guTy 4 4 (.object true
 
 theorem uMem_low_byte (n : Int) (k : Int) (hb : Mem.getBytes (uBlk n) 0 (Chunk.int 1 true).size = [.int (BitVec.ofInt 8 k)])
     (hk : intOfBytes true [BitVec.ofInt 8 k] = k) :
-    Mem.Load (uMem n) (.int 1 true) 1 (.blk 0 0) 0 0 (uMem n) (.int k) := by
-  refine .mk (blk := uBlk n) (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl ?_
+    Mem.Load (uMem n) (.int 1 true) 1 (.blk 0 0 .whole) 0 0 (uMem n) (.int k) := by
+  refine .mk (blk := uBlk n) (.blk rfl rfl .whole rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl ?_
   rw [hb]
   conv => rhs; rw [← hk]
   exact .int (.other (fun _ _ h => nomatch h) .nil) rfl
@@ -956,9 +956,9 @@ representation of `x`, unsequenced with the input's write to it, so the
 block is undefined (C17 6.5p2). -/
 theorem asm_rw_byte_repr_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step SemTestsAsm.L .any log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩])
-      (.asmOp SemTestsAsm.addInfo #[qLv] #[SemTestsAsm.rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a stk
+      (.asmOp SemTestsAsm.addInfo #[qLv] #[SemTestsAsm.rv intTy] [some (.loc (.blk 0 0 .whole) []), none] 1) k a stk
       (SemTestsAsm.mem)) none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) rfl rfl
+  refine .asmUB (rs := [.loc (.blk 0 0 .whole) [], .val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) rfl rfl
     (addInfoQ_ok _ _ _ _) .refl (SemTestsAsm.mem_placed _ _) (SemTestsAsm.outsDisj_le1 (by decide)) ?_
   · rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, hnc, -⟩
     cases ha with
@@ -991,7 +991,7 @@ block starts (`Step.asmEnter`), where `"+r"(*q)` with `q` into the
 representation is undefined (`asm_rw_byte_repr_conflict_ub`). -/
 theorem asm_rw_byte_member_enter (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     ∃ ev s', Step SemTestsAsm.L .any log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩])
-      (.asmOp SemTestsAsm.addInfo #[gMemberC] #[SemTestsAsm.rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a stk
+      (.asmOp SemTestsAsm.addInfo #[gMemberC] #[SemTestsAsm.rv intTy] [some (.loc (.blk 0 0 .whole) []), none] 1) k a stk
       (SemTestsAsm.mem)) ev s' ∧ s' ≠ .wrong := by
   have nc : NoConflict [[⟨false, 0, 0, 1, false, false, false, .plain⟩], [⟨true, 0, 0, 4, false, false, false, .plain⟩]] := by
     intro i j f g hij hf hg hc
@@ -1001,10 +1001,10 @@ theorem asm_rw_byte_member_enter (log : List Event) (k : Cont) (a : Act) (stk : 
       subst hf hg; revert hc; unfold Conflict Touch.Same; decide
     | 0, 0 | 1, 1 => exact hij rfl
     | _ + 2, _ | _, _ + 2 => simp at hf hg
-  refine ⟨_, _, .asmEnter (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) rfl rfl
+  refine ⟨_, _, .asmEnter (rs := [.loc (.blk 0 0 .whole) [], .val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) rfl rfl
     (addInfoM_ok _ _ _ _) .refl (SemTestsAsm.mem_placed _ _)
     (.outRW (c := .int 1 true) (al := 1) rfl rfl rfl rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
         (.int (ints := [7]) (SemTestsAsm.exposeInts _ [7]) rfl))
       (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
     (by simpa [asmFootprints, asmItems, SemTestsAsm.addInfo, SemTestsAsm.mkInfo, RExpr.touched, Chunk.size,

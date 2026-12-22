@@ -1270,13 +1270,13 @@ theorem p_admits : CallAdmits LP EnvSpec.any (fnMem "p") 64 [.mk 32 7] [] := by
         subst h0'
         simp [Mem.alloc, Mem.update, fnMem, mem1] at hb hb'; subst hb hb'; simp [blk0]
   exact ⟨_, _, _, .cons (v := .int 7) rfl rfl ⟨_, hc⟩
-      (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
+      (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
 
 /-- `p`'s block at 64, and a recorded comparison that puts the next block
 (1, not yet allocated) at 65. The memory is well formed (`pUMem_minv`),
 but a block allocated as 1 with alignment 4 cannot be placed. -/
 def pUMem : Mem :=
-  { fnMem "p" with constraints := [⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩] }
+  { fnMem "p" with constraints := [⟨.blk 1 0 .whole, .addr (BitVec.ofNat 64 65), true⟩] }
 
 theorem pUMem_block {b : BlockId} {blk : Block} (h : pUMem.blocks b = some blk) :
     b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true := fnMem_block h
@@ -1305,7 +1305,7 @@ theorem pU_no_bind {vs} : ¬ ∃ a' m₃ bs, BindParams LP (Act.start 0 pF pBody
   have key : ∀ n ty k pl, ¬ Mem.Consistent (pUMem.alloc n pN.var.align ty k .unit false).1 pl := by
     intro n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 1 _ (by simp [Mem.alloc, Mem.update, pUMem, fnMem, mem1]; rfl)).1
-    have h2 := hk ⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, pUMem])
+    have h2 := hk ⟨.blk 1 0 .whole, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, pUMem])
     simp [Mem.locOf, pN] at h1 h2
     omega
   cases hb with
@@ -1333,7 +1333,7 @@ def LPV : Linked := { LH with units := [{ unitH with functions := #[pvF] }] }
 
 /-- `pv`'s block at 64, and a recorded comparison that puts the next
 block (1) at 65. -/
-def pvMem : Mem := { fnMem "pv" with constraints := [⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩] }
+def pvMem : Mem := { fnMem "pv" with constraints := [⟨.blk 1 0 .whole, .addr (BitVec.ofNat 64 65), true⟩] }
 
 /-- A null argument decodes as the null pointer (no object is at 0),
 and the decoding bumps the ambiguity counter (`OfAbi.ptr`): it changes
@@ -1351,7 +1351,7 @@ theorem pv_no_bind {vs} :
   have key : ∀ n ty k pl, ¬ Mem.Consistent (pvMem.bumpAmb.alloc n pvP.var.align ty k .unit false).1 pl := by
     intro n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 1 _ (by simp [Mem.alloc, Mem.update, Mem.bumpAmb, pvMem, fnMem, mem1]; rfl)).1
-    have h2 := hk ⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, Mem.bumpAmb, pvMem])
+    have h2 := hk ⟨.blk 1 0 .whole, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, Mem.bumpAmb, pvMem])
     simp [Mem.locOf, pvP] at h1 h2
     omega
   cases hb with
@@ -1390,7 +1390,7 @@ theorem p_admits_alloc : CallAdmits LP EnvSpec.any pUMem 64 [.mk 32 7] [.alloc 6
     obtain ⟨rfl, rfl⟩ := p_decode hl
     refine ⟨_, _, _, .cons (v := .int 7) rfl rfl ⟨fun b => if b = 0 then 64 else if b = 1 then 65 else 68,
       fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩
-      (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
+      (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
     · rcases b with _ | _ | _ | b <;> simp [Mem.alloc, Mem.update, pUMem, fnMem, mem1] at hb <;> subst hb <;>
         simp [blk0, Block.Fits, Mem.addrBound, pN] <;> decide
     · rcases b with _ | _ | _ | b <;> simp [Mem.alloc, Mem.update, pUMem, fnMem, mem1] at hb <;> subst hb <;>
@@ -1407,7 +1407,7 @@ a recorded comparison that puts block 2, the next block, at 65. -/
 def rkBlk : Block := { SemTestsCallInVis.fBlk with kind := .function (some 0) "p" }
 
 def rkMemOf (b₀ : Block) : Mem :=
-  { SemTestsCallInVis.mem b₀ with constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩] }
+  { SemTestsCallInVis.mem b₀ with constraints := [⟨.blk 2 0 .whole, .addr (BitVec.ofNat 64 65), true⟩] }
 
 def rkMem : Mem := rkMemOf rkBlk
 
@@ -1419,7 +1419,7 @@ def rkMem₂ : Mem := rkMemOf { rkBlk with exposed := true, shared := true }
 theorem rk_read : Mem.ReadOK rkMem 128 64 rkMem₂ := by
   refine ⟨1, SemTestsCallInVis.bufBlk, 128, rkMem.update 0 { rkBlk with exposed := true },
     ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, ?_, .inl rfl, ?_⟩
-  · exact .fragLive ⟨rkBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) (.mk (.known rfl rfl rfl) rfl)) .nil
+  · exact .fragLive ⟨rkBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) .whole (.mk (.known rfl rfl rfl) rfl)) .nil
   · refine .step (.mk (b := 0) ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
     have hm : (rkMem.update 0 { rkBlk with exposed := true }).update 0
         { rkBlk with exposed := true, shared := true } = rkMem₂ := by
@@ -1449,7 +1449,7 @@ theorem rk_no_bind {vs} :
   have key : ∀ n ty k pl, ¬ Mem.Consistent (rkMem₂.alloc n pN.var.align ty k .unit false).1 pl := by
     intro n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 2 _ (by simp [Mem.alloc, Mem.update, rkMem₂, rkMemOf, SemTestsCallInVis.mem]; rfl)).1
-    have h2 := hk ⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, rkMem₂, rkMemOf])
+    have h2 := hk ⟨.blk 2 0 .whole, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, rkMem₂, rkMemOf])
     simp [Mem.locOf, pN] at h1 h2
     omega
   cases hb with
@@ -1687,7 +1687,7 @@ open SemTestsCallInVis in
 theorem fh_read : Mem.ReadOK (fhMem fBlk) 128 64 (fhMem { fBlk with exposed := true, shared := true }) := by
   refine ⟨1, bufBlk, 128, (fhMem fBlk).update 0 { fBlk with exposed := true },
     ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, ?_, .inl rfl, ?_⟩
-  · refine .fragLive ⟨fBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) (.mk (.known rfl rfl rfl) rfl)) .nil
+  · refine .fragLive ⟨fBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) .whole (.mk (.known rfl rfl rfl) rfl)) .nil
   · refine .step (.mk (b := 0) ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
     have hm : ((fhMem fBlk).update 0 { fBlk with exposed := true }).update 0
         { fBlk with exposed := true, shared := true } = fhMem { fBlk with exposed := true, shared := true } := by
@@ -1828,7 +1828,7 @@ theorem fu_read {a : Nat} (hv : Mem.ValidAddr fuMem 0 fuBlk a)
   refine ⟨1, SemTestsCallInVis.bufBlk, 128,
     (fuMem.update 0 { fuBlk with addr := some a }).update 0 { fuBlk with addr := some a, exposed := true },
     ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, ?_, .inl hlow, ?_⟩
-  · exact .fragLive ⟨fuBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) (.mk (.fresh rfl rfl rfl hv) rfl)) .nil
+  · exact .fragLive ⟨fuBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) .whole (.mk (.fresh rfl rfl rfl hv) rfl)) .nil
   · refine .step (.mk (b := 0) ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
     have hm : ((fuMem.update 0 { fuBlk with addr := some a }).update 0 { fuBlk with addr := some a, exposed := true }).update 0
         { fuBlk with addr := some a, exposed := true, shared := true } = fuAt a := by
@@ -1872,7 +1872,7 @@ at 68 or at 324, whose low byte is 68 too. -/
 /-- A live byte with no address yet, neither exposed nor shared. -/
 def oBlk : Block := blk0 fxChar 1 1 (.object true) .unit none false
 def oBuf : Block :=
-  { SemTestsCallInVis.bufBlk with contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 2 0) (j / 2) else .int 0 }
+  { SemTestsCallInVis.bufBlk with contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 2 0 .whole) (j / 2) else .int 0 }
 def oMemOf (o : Block) (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some oBuf else if b = 2 then some o else none,
@@ -1927,7 +1927,7 @@ theorem o_read {cs e} {a : Nat} (hv : Mem.ValidAddr (oMemOf oBlk cs e) 2 oBlk a)
   refine ⟨1, oBuf, 128, ((oMemOf oBlk cs e).update 2 { oBlk with addr := some a }).update 2
       { oBlk with addr := some a, exposed := true },
     ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, ?_, .inl hlow, ?_⟩
-  · exact .fragLive ⟨oBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) (.mk (.fresh rfl rfl rfl hv) rfl)) .nil
+  · exact .fragLive ⟨oBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) .whole (.mk (.fresh rfl rfl rfl hv) rfl)) .nil
   · refine .step (.mk (b := 2) ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
     have hm : (((oMemOf oBlk cs e).update 2 { oBlk with addr := some a }).update 2
         { oBlk with addr := some a, exposed := true }).update 2 { oBlk with addr := some a, exposed := true, shared := true }
@@ -1939,7 +1939,7 @@ theorem o_read {cs e} {a : Nat} (hv : Mem.ValidAddr (oMemOf oBlk cs e) 2 oBlk a)
     rcases oMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 /-- A recorded comparison putting block 3, the next block, at 68. -/
-def cs5 : List PlaceCon := [⟨.blk 3 0, .addr (BitVec.ofNat 64 68), true⟩]
+def cs5 : List PlaceCon := [⟨.blk 3 0 .whole, .addr (BitVec.ofNat 64 68), true⟩]
 
 /-- With `cs5`, the read can still reveal `o` at 68 ... -/
 theorem o5_read68 : Mem.ReadOK (oMemOf oBlk cs5 (fun _ => none)) 128 68 (oAt cs5 (fun _ => none) 68) :=
@@ -1957,7 +1957,7 @@ theorem o5_no_bind {vs} :
   have key : ∀ n ty k pl, 0 < n → ¬ Mem.Consistent ((oAt cs5 (fun _ => none) 68).alloc n pN.var.align ty k .unit false).1 pl := by
     intro n ty k pl hn ⟨hc, hdis, hk⟩
     have h2 := (hc 2 _ (by simp [Mem.alloc, Mem.update, oAt, oMemOf]; rfl)).2.2.2 68 rfl
-    have h3 := hk ⟨.blk 3 0, .addr (BitVec.ofNat 64 68), true⟩ (by simp [Mem.alloc, Mem.update, oAt, oMemOf, cs5])
+    have h3 := hk ⟨.blk 3 0 .whole, .addr (BitVec.ofNat 64 68), true⟩ (by simp [Mem.alloc, Mem.update, oAt, oMemOf, cs5])
     have hd := hdis 2 3 _ _ (by decide) (by simp [Mem.alloc, Mem.update, oAt, oMemOf]; rfl)
       (by simp [Mem.alloc, Mem.update, oAt, oMemOf]; rfl) (by simp [Mem.lifetimesOverlap]) (by simp [Mem.lifetimesOverlap, oBlk, blk0])
     simp [Mem.locOf] at h3
@@ -1984,7 +1984,7 @@ theorem o5_not_admits : ¬ CallAdmits LP EnvSpec.any (oMemOf oBlk cs5 (fun _ => 
     (.read o5_read68 .nil) (.scalar rfl (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil)))
 
 /-- A recorded comparison putting block 2, the next block, at 65. -/
-def cs6 : List PlaceCon := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩]
+def cs6 : List PlaceCon := [⟨.blk 2 0 .whole, .addr (BitVec.ofNat 64 65), true⟩]
 
 /-- `fuMem` with `cs6`: the read reveals `p` at 64 or at 320 as before. -/
 def fucMem : Mem := { fuMem with constraints := cs6 }
@@ -2020,7 +2020,7 @@ theorem fuc_read64 : Mem.ReadOK fucMem 128 64 (fucAt 64) := by
   refine ⟨1, SemTestsCallInVis.bufBlk, 128,
     (fucMem.update 0 { fuBlk with addr := some 64 }).update 0 { fuBlk with addr := some 64, exposed := true },
     ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, ?_, .inl (by decide), ?_⟩
-  · exact .fragLive ⟨fuBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) (.mk (.fresh rfl rfl rfl fuc_valid64) rfl)) .nil
+  · exact .fragLive ⟨fuBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) .whole (.mk (.fresh rfl rfl rfl fuc_valid64) rfl)) .nil
   · refine .step (.mk (b := 0) ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
     have hm : ((fucMem.update 0 { fuBlk with addr := some 64 }).update 0 { fuBlk with addr := some 64, exposed := true }).update 0
         { fuBlk with addr := some 64, exposed := true, shared := true } = fucAt 64 := by
@@ -2038,7 +2038,7 @@ theorem fuc_no_bind {vs} :
   have key : ∀ n ty k pl, ¬ Mem.Consistent ((fucAt 64).alloc n pN.var.align ty k .unit false).1 pl := by
     intro n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 2 _ (by simp [Mem.alloc, Mem.update, fucAt, fuAt, SemTestsCallInVis.mem]; rfl)).1
-    have h2 := hk ⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, fucAt, cs6])
+    have h2 := hk ⟨.blk 2 0 .whole, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, fucAt, cs6])
     simp [Mem.locOf, pN] at h1 h2
     omega
   cases hb with
@@ -2161,7 +2161,7 @@ block 2, the next block, at 65 (an arbitrary memory). -/
 def pkMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "k") .unit (some 64) true)
       else if b = 1 then some (blk0 .untyped 0 1 (.function (some 0) "p") .unit (some 64) true) else none,
-    next := 2, clock := 1, retMasks := [], handoffViews := [], constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩], ambRep := id,
+    next := 2, clock := 1, retMasks := [], handoffViews := [], constraints := [⟨.blk 2 0 .whole, .addr (BitVec.ofNat 64 65), true⟩], ambRep := id,
     vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem pk_block {b : BlockId} {blk : Block} (h : pkMem.blocks b = some blk) :
@@ -2180,7 +2180,7 @@ theorem pk_p_no_bind {vs} : ¬ ∃ a' m₃ bs, BindParams LPK (Act.start 0 pF pB
   have key : ∀ n ty k pl, ¬ Mem.Consistent (pkMem.alloc n pN.var.align ty k .unit false).1 pl := by
     intro n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 2 _ (by simp [Mem.alloc, Mem.update, pkMem]; rfl)).1
-    have h2 := hk ⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, pkMem])
+    have h2 := hk ⟨.blk 2 0 .whole, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, pkMem])
     simp [Mem.locOf, pN] at h1 h2
     omega
   cases hb with
@@ -2201,7 +2201,7 @@ theorem pk_k_binds : ∃ a' m₃ bs, BindParams LPK (Act.start 0 kF kBody) pkMem
         simp_all [blk0]
     · simp [Mem.alloc, Mem.update, pkMem] at hc; subst hc; simp [Mem.locOf]
   exact ⟨_, _, _, .cons (v := .int 7) rfl rfl ⟨_, hc⟩
-      (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
+      (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
 
 /-- **`CallAdmits` constrains every target**: at 64 in `pkMem` a call in
 with the argument 7 has two candidates: `k`, whose parameter binds
@@ -2226,7 +2226,7 @@ def LQ2 : Linked := { LH with units := [{ unitH with functions := #[q2F] }] }
 
 /-- `q2`'s block at 64, and a recorded comparison putting block 2 at 65:
 `a`'s object, block 1, can be placed, but `b`'s, block 2, cannot. -/
-def q2Mem : Mem := { fnMem "q2" with constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩] }
+def q2Mem : Mem := { fnMem "q2" with constraints := [⟨.blk 2 0 .whole, .addr (BitVec.ofNat 64 65), true⟩] }
 
 /-- No binding of both of `q2`'s parameters exists in `q2Mem`. -/
 theorem q2_no_bind {vs} :
@@ -2236,7 +2236,7 @@ theorem q2_no_bind {vs} :
       ∀ n ty k pl, ¬ Mem.Consistent (m'.alloc n qB.var.align ty k .unit false).1 pl := by
     intro m' hn hcs n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 2 _ (by simp [Mem.alloc, Mem.update, hn]; rfl)).1
-    have h2 := hk ⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, hcs, q2Mem])
+    have h2 := hk ⟨.blk 2 0 .whole, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, hcs, q2Mem])
     simp [Mem.locOf, qB, hn] at h1 h2
     omega
   have rest : ∀ a m₂ vs a' m₃ bs, m₂.next = 2 → m₂.constraints = q2Mem.constraints →

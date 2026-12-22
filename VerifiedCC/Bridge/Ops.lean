@@ -439,8 +439,8 @@ theorem expose_exists (hI : MemInv ta m f) {b : BlockId} {blk : Block}
   exact ⟨a, _, ha, hm, hI.expose hb ha id, expose_grow hm, _, Mem.update_self _ _ _, rfl, rfl, hal⟩
 
 /-- An ambiguous pointer's address is revealed while it is live. -/
-theorem ptrAddr_amb (hI : MemInv ta m f) {b₁ b₂ : BlockId} {i t : Nat} (hp : PtrTgt ta m (.amb b₁ b₂ i) t)
-    (hl : Mem.LivePtr m (.amb b₁ b₂ i)) : m.ptrAddr (.amb b₁ b₂ i) = some t := by
+theorem ptrAddr_amb (hI : MemInv ta m f) {b₁ b₂ : BlockId} {i t : Nat} (hp : PtrTgt ta m (.amb b₁ b₂ i .whole) t)
+    (hl : Mem.LivePtr m (.amb b₁ b₂ i .whole)) : m.ptrAddr (.amb b₁ b₂ i .whole) = some t := by
   obtain ⟨-, blk₂, -, -, hb₂, -, hta, -, -, he⟩ := hp
   obtain ⟨blk, hb, hal⟩ := hl
   rw [hb₂] at hb; cases hb
@@ -462,7 +462,7 @@ theorem ptrToInt_exists (hI : MemInv ta m f) {p : Ptr} {t : Nat} (hp : PtrTgt ta
     rw [hb] at hb₀; cases hb₀
     obtain ⟨a', m', hta', hE, hI', hg, blk', hb', hadd, -, hal'⟩ := hI.expose_exists hb hal
     rw [hta] at hta'; cases hta'
-    exact ⟨m', .blk hb hoff hE, hI', hg, by simp [Mem.ptrAddr, hb', hal', hadd]⟩
+    exact ⟨m', .blk hb hoff .whole hE, hI', hg, by simp [Mem.ptrAddr, hb', hal', hadd]⟩
   | addr a =>
     have hp : t = a.toNat := hp
     refine ⟨m, ?_, hI, Grow.refl m, by simp [Mem.ptrAddr, hp]⟩
@@ -493,7 +493,7 @@ theorem revealDead_exists (hI : MemInv ta m f) {p : Ptr} (hl : ¬ Mem.LivePtr m 
       | some a' => exact ⟨m, .known hb hal hadd, hI, Grow.refl m⟩
       | none =>
         obtain ⟨a, ha, h8, hpos, hlt⟩ := hI.placed b blk hb
-        have hr : Mem.RevealDead m (.blk b off) (m.update b { blk with addr := some a }) :=
+        have hr : Mem.RevealDead m (.blk b off .whole) (m.update b { blk with addr := some a }) :=
           .fresh hb hal hadd ⟨h8, hpos, hlt, taTot ta, hI.placement, by simp [taTot, ha]⟩
         refine ⟨_, hr, hI.grow (revealDead_grow hr) (fun b' blk' a' h h' => ?_) (fun b' blk' h he => ?_),
           revealDead_grow hr⟩

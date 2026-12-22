@@ -273,7 +273,7 @@ def evalList (R : InstrSem) (c : Ctx) (ρ : Temps) (es : List AExpr) : Option (L
 
 /-- The value of a callee: a direct callee is its symbol's block. -/
 def calleeVal (R : InstrSem) (c : Ctx) (ρ : Temps) : Callee → Option Val
-  | .direct f => (c.sym f).map fun b => .ptr (.blk b 0)
+  | .direct f => (c.sym f).map fun b => .ptr (.blk b 0 .whole)
   | .indirect p => R.eval c ρ p
 
 /-! ### Symbols and functions of the units -/
@@ -460,7 +460,7 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   assigned; the callee starts at its entry block. -/
   | internal {p vs b blk u sym fn σ m' bs eb va bva m''} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
-      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
+      m.norm p = .blk b 0 .whole → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
       funcIn gs u sym = some fn → SigFits fn.va fn.sig sig → (∀ v ∈ vs, ¬ v.Indet) →
       BindParams fn u (fun _ => none) m fn.params (namedArgs fn.va fn.params.length vs) σ m' bs →
       VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys (vs.drop fn.params.length) m' bs va bva m'' →
@@ -477,7 +477,7 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   with the declaration's parameters and has its result). -/
   | external {p vs b blk sym m₁ abis m₂ w} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
-      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      m.norm p = .blk b 0 .whole → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       Lc.ExtSigOK (gs.map (·.decls)) sym sig →
       ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →

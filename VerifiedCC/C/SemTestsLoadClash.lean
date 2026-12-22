@@ -78,13 +78,13 @@ theorem exposeInts (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.map
 /-- An `int` access at offset `off` of a one-block memory resolves. -/
 theorem resolveAt (blk : Block) (off : Nat) (hb : (mem1 blk).blocks 0 = some blk) (hl : blk.alive = true)
     (ho' : blk.isObject = true) (hs : off + 4 ≤ blk.size) (hal : 4 ∣ blk.align) (ho : 4 ∣ off) :
-    (mem1 blk).Resolve (.blk 0 off) 4 4 0 off :=
-  .blk hb hl ho' hs (aligned_of _ _ _ off 4 hb hal ho)
+    (mem1 blk).Resolve (.blk 0 off .whole) 4 4 0 off :=
+  .blk hb hl .whole ho' hs (aligned_of _ _ _ off 4 hb hal ho)
 
 /-- The lvalue conversion of `volatile int` at offset 4 of block 0. -/
 def vLoad (fp : Footprint) : RExpr :=
   .op (.conv .lvalue (SemTestsVolatile.lv SemTestsVolatile.vintTy) false false []) SemTestsVolatile.intTy
-    [.loc (.blk 0 4) fp]
+    [.loc (.blk 0 4 .whole) fp]
 
 /-- `SemTestsVolatile`'s 8-byte block, a `volatile int[2]`, holding 7 at offset 4. -/
 def v7 : Mem := SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2
@@ -139,7 +139,7 @@ end Frontend
 of `a[0]` clashes with the pending increment in its designator, so the
 redex of the slice has no step (`Step.exprUB`). -/
 theorem load_clash_ub :
-    RedInSlice T (loadAt (.blk 0 0) incA0) ∧ ¬ ∃ r' m', Red ctxA (loadAt (.blk 0 0) incA0) intObj r' m' :=
+    RedInSlice T (loadAt (.blk 0 0 .whole) incA0) ∧ ¬ ∃ r' m', Red ctxA (loadAt (.blk 0 0 .whole) incA0) intObj r' m' :=
   ⟨⟨by simp [RExpr.done], rfl, rfl⟩, by
     rintro ⟨_, _, h₀⟩
     refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -173,7 +173,7 @@ def xByteE : Ast.Expr :=
 
 theorem load_byte_clash_ub :
     ¬ ∃ r' m', Red ctxA (.op (.conv .lvalue xByteE false false []) intTy
-      [.loc (.blk 0 0) incA0]) intObj r' m' := by
+      [.loc (.blk 0 0 .whole) incA0]) intObj r' m' := by
   rintro ⟨_, _, h₀⟩
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
@@ -193,7 +193,7 @@ theorem load_byte_clash_ub :
 is 0; `RedUB.nullptrAccess`). -/
 theorem nullptr_load_clash_ub :
     RedUB ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false []) SemTestsSmallGaps.npTy
-      [.loc (.blk 0 0) [⟨true, 0, 0, 8, false, false, false, .plain⟩]]) SemTestsSmallGaps.ptrObj := by
+      [.loc (.blk 0 0 .whole) [⟨true, 0, 0, 8, false, false, false, .plain⟩]]) SemTestsSmallGaps.ptrObj := by
   refine .nullptrAccess ⟨rfl, rfl⟩ .refl ?_
   rintro ⟨_, _, h₀⟩
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -238,14 +238,14 @@ def ptrQT : QualType := .mk (.pointer intTy) {} none
 the index `x`. -/
 def wrapE (x : RExpr) : RExpr :=
   .op (.conv .lvalue aE false false []) intTy [.op (.deref (ex (.intConst 0)) false) intTy
-    [.op (.ptrAdd (ex (.intConst 0)) (ex (.intConst 0)) 4 false) ptrQT [.val (.ptr (.blk 0 0)) [], x]]]
+    [.op (.ptrAdd (ex (.intConst 0)) (ex (.intConst 0)) 4 false) ptrQT [.val (.ptr (.blk 0 0 .whole)) [], x]]]
 
 /-- The read of `*p`, its designator evaluated to `p`. -/
 def derefE (p : Ptr) (fp : Footprint) : RExpr :=
   .op (.conv .lvalue aE false false []) intTy [.op (.deref (ex (.intConst 0)) false) intTy [.val (.ptr p) fp]]
 
 /-- `a[0]++`, its operand designating `a[0]`. -/
-def incE : RExpr := .op (.incDec false true aE (.signed 32) intTy false) intTy [.loc (.blk 0 0) []]
+def incE : RExpr := .op (.incDec false true aE (.signed 32) intTy false) intTy [.loc (.blk 0 0 .whole) []]
 
 /-- The comma of `(a[0]++, 0)`. -/
 def commaN : ExprNode := .comma (ex (.intConst 0)) (ex (.intConst 0))
@@ -330,23 +330,23 @@ theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
     ∃ m₁ m₂, Step L2 E log (.expr (wrapE incE) c k actA stk intObj) none
         (.expr (wrapE (.val (.int 0) incA0)) c k actA stk m₁) ∧
       Step L2 E log (.expr (wrapE (.val (.int 0) incA0)) c k actA stk m₁) none
-        (.expr (derefE (.blk 0 0) incA0) c k actA stk m₂) ∧
-      Step L2 E log (.expr (derefE (.blk 0 0) incA0) c k actA stk m₂) none
-        (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₂) ∧
-      Step L2 E log (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₂) none .wrong := by
+        (.expr (derefE (.blk 0 0 .whole) incA0) c k actA stk m₂) ∧
+      Step L2 E log (.expr (derefE (.blk 0 0 .whole) incA0) c k actA stk m₂) none
+        (.expr (loadAt (.blk 0 0 .whole) incA0) c k actA stk m₂) ∧
+      Step L2 E log (.expr (loadAt (.blk 0 0 .whole) incA0) c k actA stk m₂) none .wrong := by
   refine ⟨_, _, .exprStep (nc_wrap nc_inc)
       (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
       (.incDec (pre := false) (inc := true) (r := 1) (c := .int 4 true) (al := 4) (b := 0) (off := 0) (kl := .int)
         (kc := .int) rfl rfl rfl rfl rfl
         (.ofLoad (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
           (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)) rfl
-        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
+        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
         (by simp [WriteClash])),
     .exprStep (nc_wrap nc_val) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (.ptrAdd (noConflict_nil_left _) ?_),
     .exprStep (nc_one (nc_one nc_val)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref, ?_⟩
-  · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
-  · refine .exprUB (r' := loadAt (.blk 0 0) incA0) (e' := loadAt (.blk 0 0) incA0) .here
+  · exact .blk rfl rfl .whole rfl (by decide) (by decide) (by decide)
+  · refine .exprUB (r' := loadAt (.blk 0 0 .whole) incA0) (e' := loadAt (.blk 0 0 .whole) incA0) .here
       ⟨by simp [RExpr.done], rfl, rfl⟩ ?_
     rintro ⟨_, _, h₀⟩
     refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -383,10 +383,10 @@ theorem load_comma_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
       Step L2 E log (.expr (wrapE (.seqd commaN intTy incA0.settle (.val (.int 0) []))) c k actA stk m₁) none
         (.expr (wrapE (.val (.int 0) (incA0.settle ++ []))) c k actA stk m₁) ∧
       Step L2 E log (.expr (wrapE (.val (.int 0) (incA0.settle ++ []))) c k actA stk m₁) none
-        (.expr (derefE (.blk 0 0) (incA0.settle ++ [])) c k actA stk m₂) ∧
-      Step L2 E log (.expr (derefE (.blk 0 0) (incA0.settle ++ [])) c k actA stk m₂) none
-        (.expr (loadAt (.blk 0 0) (incA0.settle ++ [])) c k actA stk m₂) ∧
-      Step L2 E log (.expr (loadAt (.blk 0 0) (incA0.settle ++ [])) c k actA stk m₂) none
+        (.expr (derefE (.blk 0 0 .whole) (incA0.settle ++ [])) c k actA stk m₂) ∧
+      Step L2 E log (.expr (derefE (.blk 0 0 .whole) (incA0.settle ++ [])) c k actA stk m₂) none
+        (.expr (loadAt (.blk 0 0 .whole) (incA0.settle ++ [])) c k actA stk m₂) ∧
+      Step L2 E log (.expr (loadAt (.blk 0 0 .whole) (incA0.settle ++ [])) c k actA stk m₂) none
         (.expr (.val (.int 1) fp) c k actA stk m₃) := by
   refine ⟨_, _, _, _,
     .exprStep (nc_wrap (nc_one nc_inc))
@@ -395,7 +395,7 @@ theorem load_comma_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         (kc := .int) rfl rfl rfl rfl rfl
         (.ofLoad (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
           (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)) rfl
-        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
+        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
         (by simp [WriteClash])),
     .exprStep (nc_wrap (nc_one nc_val))
       (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
@@ -407,11 +407,11 @@ theorem load_comma_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
       (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
       (.valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)),
     .exprStep (nc_wrap nc_val) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
-      (.ptrAdd (noConflict_nil_left _) (.blk rfl rfl rfl (by decide) (by decide) (by decide))),
+      (.ptrAdd (noConflict_nil_left _) (.blk rfl rfl .whole rfl (by decide) (by decide) (by decide))),
     .exprStep (nc_one (nc_one nc_val)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref,
     .exprStep (nc_one nc_loc) (.of_plug (by rfl) .here)
       (.load (c := .int 4 true) (al := 4) rfl rfl
-        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl
+        (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl
           (.int (ints := [1, 0, 0, 0]) (exposeInts _ [1, 0, 0, 0]) rfl)) (by simp))
         (by simp [WriteClash, Touch.Same, Footprint.settle, incA0]))⟩
 
@@ -432,7 +432,7 @@ theorem bfClash_read (fp : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : N
 one, the index is 1 and the load reads `a[1]` (offset 4), which the
 increment of `a[0]` does not touch. -/
 theorem load_other_elem_ok :
-    ∃ m', Red ctxA (loadAt (.blk 0 4) incA0) a21 (.val (.int 0) (incA0 ++ [⟨false, 0, 4, 4, false, false, false, .plain⟩])) m' :=
+    ∃ m', Red ctxA (loadAt (.blk 0 4 .whole) incA0) a21 (.val (.int 0) (incA0 ++ [⟨false, 0, 4, 4, false, false, false, .plain⟩])) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.ofLoad (.mk (resolveAt _ 4 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
       (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp))
@@ -441,7 +441,7 @@ theorem load_other_elem_ok :
 /-- **`a[i++]` is defined**: the increment is to `i` (block 1), the load
 of `a[0]` (block 0). -/
 theorem load_other_object_ok :
-    ∃ m', Red ctxA (loadAt (.blk 0 0) [⟨false, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, false, .plain⟩]) intObj
+    ∃ m', Red ctxA (loadAt (.blk 0 0 .whole) [⟨false, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, false, .plain⟩]) intObj
       (.val (.int 0) [⟨false, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 4, false, false, false, .plain⟩]) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.ofLoad (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
@@ -452,7 +452,7 @@ theorem load_other_object_ok :
 (`Red.commaL`, `Footprint.settle`), which is then sequenced before the
 index's value, hence before the load. -/
 theorem load_settled_ok :
-    ∃ m', Red ctxA (loadAt (.blk 0 0) incA0.settle) intObj
+    ∃ m', Red ctxA (loadAt (.blk 0 0 .whole) incA0.settle) intObj
       (.val (.int 0) (incA0.settle ++ [⟨false, 0, 0, 4, false, false, false, .plain⟩])) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.ofLoad (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
@@ -466,7 +466,7 @@ comma's value), so the load's designator `a[a[0]]` has only the read of
 `a[0]` in its footprint, and the load of `a[1]` (after the increment
 from 0) steps. -/
 theorem load_after_comma_ok :
-    ∃ m', Red ctxA (loadAt (.blk 0 4) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) intObj
+    ∃ m', Red ctxA (loadAt (.blk 0 4 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) intObj
       (.val (.int 0) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 4, 4, false, false, false, .plain⟩]) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.ofLoad (.mk (resolveAt _ 4 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
@@ -477,10 +477,10 @@ theorem load_after_comma_ok :
 (`n[((n[0] = nullptr), 0)]`). -/
 theorem nullptr_load_settled_ok :
     Red ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false []) SemTestsSmallGaps.npTy
-      [.loc (.blk 0 0) [⟨true, 0, 0, 8, true, false, false, .plain⟩]]) SemTestsSmallGaps.ptrObj
+      [.loc (.blk 0 0 .whole) [⟨true, 0, 0, 8, true, false, false, .plain⟩]]) SemTestsSmallGaps.ptrObj
       (.val (.int 0) [⟨true, 0, 0, 8, true, false, false, .plain⟩, ⟨false, 0, 0, 8, false, false, false, .plain⟩])
-      (SemTestsSmallGaps.ptrObj.commit (.blk 0 0) true) := by
-  refine .loadNullptr rfl rfl (.mk (blk := SemTestsSmallGaps.B0) (.blk rfl rfl rfl (by decide)
+      (SemTestsSmallGaps.ptrObj.commit (.blk 0 0 .whole) true) := by
+  refine .loadNullptr rfl rfl (.mk (blk := SemTestsSmallGaps.B0) (.blk rfl rfl .whole rfl (by decide)
     (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])
   exact Mem.Decode.int (s := false) (n := 8) (ints := [0, 0, 0, 0, 0, 0, 0, 0])
     (exposeInts _ [0, 0, 0, 0, 0, 0, 0, 0]) rfl

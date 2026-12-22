@@ -99,20 +99,20 @@ def savedL : Ast.Expr := .mk (.var (.local "saved")) uQT .lvalue default
 def savedE : Ast.Expr := .mk (.var (.local "saved")) uQT .rvalue default
 
 /-- The lvalue conversion of `x`, its designator evaluated. -/
-def loadX : RExpr := .op (.conv .lvalue xL false false []) uQT [.loc (.blk 0 0) []]
+def loadX : RExpr := .op (.conv .lvalue xL false false []) uQT [.loc (.blk 0 0 .whole) []]
 
 /-- The touch of the read of `x`. -/
 def xTouch : Touch := ⟨false, 0, 0, 4, false, false, lvRepr xL, touchKind (.int 4 false) xL⟩
 
 /-- An access resolved through a block pointer is in that block, at that
 offset. -/
-theorem resolve_blk {m : Mem} {b off n al b' off'} (h : Mem.Resolve m (.blk b off) n al b' off') :
+theorem resolve_blk {m : Mem} {b off n al b' off'} (h : Mem.Resolve m (.blk b off .whole) n al b' off') :
     b' = b ∧ off' = off := by
   cases h; exact ⟨rfl, rfl⟩
 
-theorem aligned_x : Mem.Aligned isMem (.blk 0 0) 4 := aligned_of _ 0 xBlk 0 4 rfl (by decide) (by decide)
+theorem aligned_x : Mem.Aligned isMem (.blk 0 0 .whole) 4 := aligned_of _ 0 xBlk 0 4 rfl (by decide) (by decide)
 
-theorem aligned_saved : Mem.Aligned isMem (.blk 1 0) 4 := aligned_of _ 1 savedBlk 0 4 rfl (by decide) (by decide)
+theorem aligned_saved : Mem.Aligned isMem (.blk 1 0 .whole) 4 := aligned_of _ 1 savedBlk 0 4 rfl (by decide) (by decide)
 
 /-- The bytes of `x`. -/
 def xBytes : List AByte := [.undef, .int 1, .int 2, .int 3]
@@ -190,8 +190,8 @@ theorem decode_ints {m m' : Mem} {n : Nat} {s : Bool} {l : List (BitVec 8)} {v :
     rw [intBytes_ints] at hi; cases hi
 
 /-- The `Load` before the pick: `x`'s bytes decode as `xVal`. -/
-theorem load_x : Mem.Load isMem (.int 4 false) 4 (.blk 0 0) 0 0 isMem xVal :=
-  .mk (blk := xBlk) (.blk rfl rfl rfl (by decide) aligned_x) rfl (by rw [xBytes_eq]; exact decode_x_ok _)
+theorem load_x : Mem.Load isMem (.int 4 false) 4 (.blk 0 0 .whole) 0 0 isMem xVal :=
+  .mk (blk := xBlk) (.blk rfl rfl .whole rfl (by decide) aligned_x) rfl (by rw [xBytes_eq]; exact decode_x_ok _)
 
 /-- **The read of `x` picks**: for each byte `y`, the lvalue conversion of
 `x` (`unsigned int`, chunk `.int 4 false`) may pick `y` for its
@@ -199,8 +199,8 @@ never-written byte 0, write it back, and read the completed bytes
 (`Mem.LoadV.wide`; C17 6.2.6.1p5: `unsigned int` has no trap
 representation here, so the read is an unspecified value). -/
 theorem x_read_picks (y : BitVec 8) : Red ctxA loadX isMem (.val (xValP y) [xTouch]) (isMemP y) := by
-  have hl : Mem.Load (isMemP y) (.int 4 false) 4 (.blk 0 0) 0 0 (isMemP y) (xValP y) :=
-    .mk (.blk rfl rfl rfl (Nat.le_refl _) (aligned_of _ 0 _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+  have hl : Mem.Load (isMemP y) (.int 4 false) 4 (.blk 0 0 .whole) 0 0 (isMemP y) (xValP y) :=
+    .mk (.blk rfl rfl .whole rfl (Nat.le_refl _) (aligned_of _ 0 _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
       (by change Mem.Decode (isMemP y) (.int 4 false) (Mem.getBytes (Mem.setBytes xBlk 0
               (Mem.fillUndef (Mem.getBytes xBlk 0 4) [y, 0, 0, 0])) 0 4) (isMemP y) (xValP y)
           rw [picked_bytes y 0 0 0]
@@ -220,9 +220,9 @@ theorem x_read_only_picks (r : RExpr) (m' : Mem) (h : Red ctxA loadX isMem r m')
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, uQT, xL] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    have hr : ∀ {b off m₁ v₁}, Mem.Load isMem (.int 4 false) 4 (.blk 0 0) b off m₁ v₁ → b = 0 ∧ off = 0 :=
+    have hr : ∀ {b off m₁ v₁}, Mem.Load isMem (.int 4 false) 4 (.blk 0 0 .whole) b off m₁ v₁ → b = 0 ∧ off = 0 :=
       fun h => by cases h with | mk hr _ _ => exact resolve_blk hr
-    have hb : ∀ {b off m₁ v₁}, Mem.LoadV isMem (.int 4 false) 4 (.blk 0 0) b off m₁ v₁ → b = 0 ∧ off = 0 :=
+    have hb : ∀ {b off m₁ v₁}, Mem.LoadV isMem (.int 4 false) 4 (.blk 0 0 .whole) b off m₁ v₁ → b = 0 ∧ off = 0 :=
       fun h => by
         obtain ⟨_, _, h⟩ := h.toLoad
         exact hr h
@@ -252,7 +252,7 @@ theorem x_reread (y : BitVec 8) (r : RExpr) (m' : Mem) (h : Red ctxA loadX (isMe
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, uQT, xL] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    have hdet : ∀ {b off m₁ v₁}, Mem.Load (isMemP y) (.int 4 false) 4 (.blk 0 0) b off m₁ v₁ →
+    have hdet : ∀ {b off m₁ v₁}, Mem.Load (isMemP y) (.int 4 false) 4 (.blk 0 0 .whole) b off m₁ v₁ →
         b = 0 ∧ off = 0 ∧ m₁ = isMemP y ∧ v₁ = xValP y := fun h => by
       cases h with
       | mk hres hb' hd =>
@@ -284,17 +284,17 @@ theorem x_reread (y : BitVec 8) (r : RExpr) (m' : Mem) (h : Red ctxA loadX (isMe
 /-- The touch of the store of `saved = x`. -/
 def savedTouch : Touch := ⟨true, 1, 0, 4, false, false, lvRepr savedL, touchKind (.int 4 false) savedL⟩
 
-theorem aligned_savedP (y : BitVec 8) : Mem.Aligned (isMemP y) (.blk 1 0) 4 :=
+theorem aligned_savedP (y : BitVec 8) : Mem.Aligned (isMemP y) (.blk 1 0 .whole) 4 :=
   aligned_of _ 1 savedBlk 0 4 rfl (by decide) (by decide)
 
 /-- **The copy**: `saved = x` with the value the read gave when it picked 0
 (one byte the pick may choose) has a step, which writes `x`'s completed
 bytes into `saved` (`Red.assign`, `Mem.encode`; C17 6.5.16.1p2). -/
 theorem saved_copy (a : Ast.Expr) :
-    ∃ r m', Red ctxA (.op (.assign savedL a) uQT [.loc (.blk 1 0) [], .val (xValP 0) [xTouch]]) (isMemP 0) r m' ∧
+    ∃ r m', Red ctxA (.op (.assign savedL a) uQT [.loc (.blk 1 0 .whole) [], .val (xValP 0) [xTouch]]) (isMemP 0) r m' ∧
       r = .val (xValP 0) [xTouch, savedTouch] ∧
       (m'.blocks 1).map (fun blk => Mem.getBytes blk 0 4) = some ((xPicked 0).map .int) := by
-  refine ⟨_, _, .assign rfl rfl ?_ (.mk (.blk rfl rfl rfl (by decide) (aligned_savedP 0)) rfl (by writable_bytes) rfl) ?_,
+  refine ⟨_, _, .assign rfl rfl ?_ (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_savedP 0)) rfl (by writable_bytes) rfl) ?_,
     rfl, ?_⟩
   · rintro (_ | _ | i) (_ | _ | j) f g hne hi hj ⟨u, hu, v, hv, -⟩ <;> simp_all
   · simp [WriteClash, xTouch]
@@ -342,8 +342,8 @@ and nothing else. -/
 theorem x_read_regLike :
     Red ctxA loadX isMemR (.val xVal [xTouch]) isMemR ∧
       ∀ r m', Red ctxA loadX isMemR r m' → r = .val xVal [xTouch] ∧ m' = isMemR := by
-  have hl : Mem.Load isMemR (.int 4 false) 4 (.blk 0 0) 0 0 isMemR xVal :=
-    .mk (blk := xBlkR) (.blk rfl rfl rfl (by decide) (aligned_of _ 0 xBlkR 0 4 rfl (by decide) (by decide))) rfl
+  have hl : Mem.Load isMemR (.int 4 false) 4 (.blk 0 0 .whole) 0 0 isMemR xVal :=
+    .mk (blk := xBlkR) (.blk rfl rfl .whole rfl (by decide) (aligned_of _ 0 xBlkR 0 4 rfl (by decide) (by decide))) rfl
       (by change Mem.Decode isMemR (.int 4 false) xBytes isMemR xVal; exact decode_x_ok _)
   refine ⟨.load (c := .int 4 false) (al := 4) rfl rfl (.other (by simp) hl fun _ _ => ⟨_, rfl, .inl rfl⟩)
     (by simp [WriteClash]), ?_⟩
@@ -353,7 +353,7 @@ theorem x_read_regLike :
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, uQT, xL] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    have hdet : ∀ {b off m₁ v₁}, Mem.Load isMemR (.int 4 false) 4 (.blk 0 0) b off m₁ v₁ →
+    have hdet : ∀ {b off m₁ v₁}, Mem.Load isMemR (.int 4 false) 4 (.blk 0 0 .whole) b off m₁ v₁ →
         b = 0 ∧ off = 0 ∧ m₁ = isMemR ∧ v₁ = xVal := fun h => by
       obtain ⟨hr, hb, hd⟩ := h
       obtain ⟨rfl, rfl⟩ := resolve_blk hr

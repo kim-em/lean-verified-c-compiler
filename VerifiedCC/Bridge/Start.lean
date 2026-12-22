@@ -115,7 +115,7 @@ block at its address in the layout (the image's placement,
 structure StartMem (gs : List IR.Cfg.Unit) (FL : FlatLayout) (m₀ : Mem) : Prop where
   next : m₀.next = (IR.Cfg.syms gs).length
   clock : m₀.clock = 1
-  constraints : ∀ c ∈ m₀.constraints, ∃ b a, c = ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩ ∧
+  constraints : ∀ c ∈ m₀.constraints, ∃ b a, c = ⟨.blk b 0 .whole, .addr (BitVec.ofNat 64 a), true⟩ ∧
     startTa gs FL b = some a ∧ a < 2 ^ 64
   blocks : ∀ b s, symAt gs b = some s → ∃ blk, m₀.blocks b = some blk ∧ StartBlock gs FL s blk
   noOther : ∀ b, (IR.Cfg.syms gs).length ≤ b → m₀.blocks b = none

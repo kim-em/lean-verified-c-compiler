@@ -60,17 +60,17 @@ theorem ptrVal_decay {r : VarRef} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool}
     (hblk : m.blocks b = some blk)
     (hok : DecayOK blk (decayExtent X.L X.act m (.mk (.var r) t .lvalue l)).1
       (decayExtent X.L X.act m (.mk (.var r) t .lvalue l)).2) :
-    ptrVal X m (.mk (.conv .arrayDecay (.mk (.var r) t .lvalue l) f₁ f₂ rp) pt cat l') = some (.blk b 0) := by
+    ptrVal X m (.mk (.conv .arrayDecay (.mk (.var r) t .lvalue l) f₁ f₂ rp) pt cat l') = some (.blk b 0 .whole) := by
   simp only [ptrVal, decayPtr, hrt, hb, hblk]
   simp [hok]
 
 /-- **Pointer arithmetic of `k` elements of `sz` bytes** from offset
 `off` of a live object, within it. -/
 theorem ptrVal_ptrAdd {p i : Ast.Expr} {sz : Nat} {pt : QualType} {cat : ValueCat} {l : SrcPos} {b : BlockId}
-    {off : Nat} {k : Int} {blk : Block} (hp : ptrVal X m p = some (.blk b off)) (hi : pureVal X m i = some k)
+    {off : Nat} {k : Int} {blk : Block} (hp : ptrVal X m p = some (.blk b off .whole)) (hi : pureVal X m i = some k)
     (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true) (hoff : off ≤ blk.size)
     (h0 : 0 ≤ k) (hle : (off : Int) + k * sz ≤ blk.size) :
-    ptrVal X m (.mk (.ptrAdd p i sz false) pt cat l) = some (.blk b ((off : Int) + k * sz).toNat) := by
+    ptrVal X m (.mk (.ptrAdd p i sz false) pt cat l) = some (.blk b ((off : Int) + k * sz) .whole.toNat) := by
   have h0' : 0 ≤ (off : Int) + k * sz := by have := Int.mul_nonneg h0 (Int.natCast_nonneg sz); omega
   simp only [ptrVal, hp, hi]
   simp [addPtr, hblk, hal, hobj, hoff, h0', hle]
@@ -79,7 +79,7 @@ theorem ptrVal_ptrAdd {p i : Ast.Expr} {sz : Nat} {pt : QualType} {cat : ValueCa
 whose access is the chunk `.int n s` at alignment `al`. -/
 theorem pureVal_derefInt {p : Ast.Expr} {sb : Bool} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool} {rp} {ty : QualType}
     {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} (ht : intTy t = true)
-    (hv : volFree X (.mk (.deref p sb) t .lvalue l) = true) (hp : ptrVal X m p = some (.blk b off))
+    (hv : volFree X (.mk (.deref p sb) t .lvalue l) = true) (hp : ptrVal X m p = some (.blk b off .whole))
     (hacc : accessOf X.L.target t = some (.int n s, al)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂ rp) ty cat l') = cellValAt m b off n s al := by
   rw [pureVal.eq_3]

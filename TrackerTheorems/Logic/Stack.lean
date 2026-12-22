@@ -28,9 +28,9 @@ def Below (m : Mem) (pl : BlockId → Nat) (X : Nat) : Prop :=
 
 /-- The blocks a pointer names are below `N`. -/
 def PtrBelow (N : Nat) : Ptr → Prop
-  | .blk b _ => b < N
+  | .blk b _ _ => b < N
   | .addr _ => True
-  | .amb b₁ b₂ _ => b₁ < N ∧ b₂ < N
+  | .amb b₁ b₂ _ _ => b₁ < N ∧ b₂ < N
 
 /-- The recorded comparisons name only blocks below `N`. -/
 def ConsBelow (m : Mem) (N : Nat) : Prop := ∀ c ∈ m.constraints, PtrBelow N c.p ∧ PtrBelow N c.q

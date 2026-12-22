@@ -66,7 +66,7 @@ theorem cand2 : Mem.Cand m3 20 2 (oBlk 20 vintTy) 20 := ⟨rfl, rfl, rfl, rfl, r
 `x` and at `v`**, and `(uintptr_t)&x` to the one past `w` and at `x`
 (`IntToPtr.two`). -/
 theorem int_to_ptr_two :
-    Mem.IntToPtr m3 (20 : BitVec 64) (.amb 1 2 m3.ambNext) ∧ Mem.IntToPtr m3 (16 : BitVec 64) (.amb 0 1 m3.ambNext) :=
+    Mem.IntToPtr m3 (20 : BitVec 64) (.amb 1 2 m3.ambNext .whole) ∧ Mem.IntToPtr m3 (16 : BitVec 64) (.amb 0 1 m3.ambNext .whole) :=
   ⟨.two (by decide) (cand1 (by decide) (by decide)) cand2 rfl rfl,
     .two (by decide) cand0 (cand1 (by decide) (by decide)) rfl rfl⟩
 
@@ -76,28 +76,28 @@ value of `(uintptr_t)&x + sizeof x`, steps (`Red.conv`,
 and at `v`, with no footprint. -/
 theorem int_end_to_amb (a : Act) :
     Red ⟨L, a⟩ (.op (.conv .intToPointer intXEnd true false []) ptrTy [.val (.int 20) []]) m3
-      (.val (.ptr (.amb 1 2 m3.ambNext)) []) m3.bumpAmb :=
+      (.val (.ptr (.amb 1 2 m3.ambNext .whole)) []) m3.bumpAmb :=
   .conv (.intToPtr rfl (fun _ h => by cases h) int_to_ptr_two.1)
 
 theorem aligned {b a : Nat} {t : QualType} (hb : m3.blocks b = some (oBlk a t)) (ha : a % 4 = 0) :
-    m3.Aligned (.blk b 0) 4 := fun pl hc => by
+    m3.Aligned (.blk b 0 .whole) 4 := fun pl hc => by
   simp only [Mem.locOf, SemTestsVolatile.placed hb rfl hc.1]; simpa using ha
 
 /-- With no recorded pick and both blocks alive, the access through the
 ambiguous pointer resolves to the upper block, at its start, and only
 there. -/
-theorem resolve_up {b₁ b₂ : BlockId} {t : QualType} {a : Nat} (hn : m3.norm (.amb b₁ b₂ 0) = .amb b₁ b₂ 0)
+theorem resolve_up {b₁ b₂ : BlockId} {t : QualType} {a : Nat} (hn : m3.norm (.amb b₁ b₂ 0 .whole) = .amb b₁ b₂ 0 .whole)
     (hb : m3.blocks b₂ = some (oBlk a t)) (ha : a % 4 = 0) :
-    m3.Resolve (m3.norm (.amb b₁ b₂ 0)) 4 4 b₂ 0 ∧
-      ∀ b off, m3.Resolve (m3.norm (.amb b₁ b₂ 0)) 4 4 b off → b = b₂ ∧ off = 0 := by
+    m3.Resolve (m3.norm (.amb b₁ b₂ 0 .whole)) 4 4 b₂ 0 ∧
+      ∀ b off, m3.Resolve (m3.norm (.amb b₁ b₂ 0 .whole)) 4 4 b off → b = b₂ ∧ off = 0 := by
   rw [hn]
-  exact ⟨.amb hb rfl rfl (by simp [oBlk]) (aligned hb ha), fun b off h => by cases h; exact ⟨rfl, rfl⟩⟩
+  exact ⟨.amb hb rfl rfl .whole (by simp [oBlk]) (aligned hb ha), fun b off h => by cases h; exact ⟨rfl, rfl⟩⟩
 
-theorem resolve_v : m3.Resolve (m3.norm (.amb 1 2 0)) 4 4 2 0 ∧
-    ∀ b off, m3.Resolve (m3.norm (.amb 1 2 0)) 4 4 b off → b = 2 ∧ off = 0 :=
+theorem resolve_v : m3.Resolve (m3.norm (.amb 1 2 0 .whole)) 4 4 2 0 ∧
+    ∀ b off, m3.Resolve (m3.norm (.amb 1 2 0 .whole)) 4 4 b off → b = 2 ∧ off = 0 :=
   resolve_up (t := vintTy) rfl rfl (by decide)
-theorem resolve_x : m3.Resolve (m3.norm (.amb 0 1 0)) 4 4 1 0 ∧
-    ∀ b off, m3.Resolve (m3.norm (.amb 0 1 0)) 4 4 b off → b = 1 ∧ off = 0 :=
+theorem resolve_x : m3.Resolve (m3.norm (.amb 0 1 0 .whole)) 4 4 1 0 ∧
+    ∀ b off, m3.Resolve (m3.norm (.amb 0 1 0 .whole)) 4 4 b off → b = 1 ∧ off = 0 :=
   resolve_up (t := intTy) rfl rfl (by decide)
 
 /-- Neither lvalue names an object: the designation stops at the
@@ -111,7 +111,7 @@ def loadAt (e : Ast.Expr) (p : Ptr) : RExpr := .op (.conv .lvalue e false false 
 
 /-- **`*(int *)((uintptr_t)&x + sizeof x)` reads `v`, and is undefined**
 (`RedUB.volObj`, by the bits of `v`'s block). -/
-theorem past_x_vol_ub (a : Act) : RedUB ⟨L, a⟩ (loadAt (derefInt intXEnd) (.amb 1 2 0)) m3 :=
+theorem past_x_vol_ub (a : Act) : RedUB ⟨L, a⟩ (loadAt (derefInt intXEnd) (.amb 1 2 0 .whole)) m3 :=
   .volObj rfl rfl (fun h => h) rfl resolve_v.1 rfl
     (by
       show VolTouch ⟨L, a⟩ (some (derefInt intXEnd)) (oBlk 20 vintTy) 0 4 (fun _ => 255)
@@ -122,7 +122,7 @@ theorem past_x_vol_ub (a : Act) : RedUB ⟨L, a⟩ (loadAt (derefInt intXEnd) (.
 /-- **`*(int *)(uintptr_t)&x` reads `x`, and touches no volatile object**,
 though the integer is also one past the volatile `w`. -/
 theorem at_x_defined (a : Act) :
-    ∀ b off, m3.Resolve (m3.norm (.amb 0 1 0)) 4 4 b off →
+    ∀ b off, m3.Resolve (m3.norm (.amb 0 1 0 .whole)) 4 4 b off →
       ∀ blk, m3.blocks b = some blk → ¬ VolTouch ⟨L, a⟩ (some (derefInt intX)) blk off 4 (fun _ => 255) := by
   intro b off hr blk hb
   obtain ⟨rfl, rfl⟩ := resolve_x.2 b off hr
@@ -133,8 +133,8 @@ theorem at_x_defined (a : Act) :
 /-- **`*(int *)(uintptr_t)&x` loads `x`** (`Red.load`): the read
 resolves to `x`'s block and steps, so `at_x_defined`'s verdict is that of
 a read that happens. -/
-theorem at_x_loads (a : Act) : ∃ v m', Red ⟨L, a⟩ (loadAt (derefInt intX) (.amb 0 1 0)) m3 v m' := by
-  have hd := Mem.Decode.int (m := m3.commit (.amb 0 1 0) true) (n := 4) (s := true)
+theorem at_x_loads (a : Act) : ∃ v m', Red ⟨L, a⟩ (loadAt (derefInt intX) (.amb 0 1 0 .whole)) m3 v m' := by
+  have hd := Mem.Decode.int (m := m3.commit (.amb 0 1 0 .whole) true) (n := 4) (s := true)
     (SemTestsAsm.exposeInts _ [0, 0, 0, 0]) rfl
   exact ⟨_, _, .load (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl
     (.ofLoad (.mk resolve_x.1 rfl hd) (by simp)) (by simp [WriteClash])⟩
@@ -145,7 +145,7 @@ def boolTy : QualType := .mk (.int .bool) {} none
 def addrV : Ast.Expr := .mk (.addrOf (SemTestsVolatile.lv vintTy)) ptrTy .rvalue default
 
 /-- `(_Bool)&v`, its operand evaluated to `v`'s address (block 0). -/
-def boolOfAddr : RExpr := .op (.conv .toBool addrV false false []) boolTy [.val (.ptr (.blk 0 0)) []]
+def boolOfAddr : RExpr := .op (.conv .toBool addrV false false []) boolTy [.val (.ptr (.blk 0 0 .whole)) []]
 
 /-- `v`: a `volatile int` at block 0. -/
 def mv : Mem := SemTestsVolatile.mem 4 zeros (SemTests.fixTy vintTy)
@@ -154,8 +154,8 @@ def mv : Mem := SemTestsVolatile.mem 4 zeros (SemTests.fixTy vintTy)
 designator, steps (`Red.addrOf`) to its address with the memory
 unchanged and no footprint, and is no access. -/
 theorem addr_v_steps (a : Act) :
-    Red ⟨L, a⟩ (.op (.addrOf (SemTestsVolatile.lv vintTy)) ptrTy [.loc (.blk 0 0) []]) mv (.val (.ptr (.blk 0 0)) []) mv ∧
-      accessed (.op (.addrOf (SemTestsVolatile.lv vintTy)) ptrTy [.loc (.blk 0 0) []]) = none :=
+    Red ⟨L, a⟩ (.op (.addrOf (SemTestsVolatile.lv vintTy)) ptrTy [.loc (.blk 0 0 .whole) []]) mv (.val (.ptr (.blk 0 0 .whole)) []) mv ∧
+      accessed (.op (.addrOf (SemTestsVolatile.lv vintTy)) ptrTy [.loc (.blk 0 0 .whole) []]) = none :=
   ⟨.addrOf, rfl⟩
 
 theorem bool_addr_no_access : accessed boolOfAddr = none ∧ readTarget boolOfAddr = none := ⟨rfl, rfl⟩

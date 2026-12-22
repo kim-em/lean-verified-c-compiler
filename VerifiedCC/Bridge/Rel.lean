@@ -57,9 +57,9 @@ variable (ta : TA) (m : Mem)
 
 /-- `t` is the target address of the pointer `p`, and `p` is well formed. -/
 def PtrTgt : Ptr → Nat → Prop
-  | .blk b off, t => ∃ blk a, m.blocks b = some blk ∧ ta b = some a ∧ off ≤ blk.size ∧ t = a + off
+  | .blk b off _, t => ∃ blk a, m.blocks b = some blk ∧ ta b = some a ∧ off ≤ blk.size ∧ t = a + off
   | .addr a, t => t = a.toNat
-  | .amb b₁ b₂ _, t => ∃ blk₁ blk₂ a₁, m.blocks b₁ = some blk₁ ∧ m.blocks b₂ = some blk₂ ∧
+  | .amb b₁ b₂ _ _, t => ∃ blk₁ blk₂ a₁, m.blocks b₁ = some blk₁ ∧ m.blocks b₂ = some blk₂ ∧
       ta b₁ = some a₁ ∧ ta b₂ = some t ∧ t = a₁ + blk₁.size ∧ blk₁.exposed = true ∧ blk₂.exposed = true
 
 /-- Byte `j` of the 64-bit address `t`. -/

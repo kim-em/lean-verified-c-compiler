@@ -94,8 +94,8 @@ theorem exec_hanoiCall (hL : Link L u bh bm bk N) [E.PreTrue] {Q : State → Pro
     simp [Mem.norm] at hnorm; subst hnorm
     rw [hblk] at hb'; cases hb'
     exact ⟨u, "hanoi", hanoiDecl, hanoiBody, hkd, hL.defn, hanoiDecl_variadic, hanoiBody_hasVolParam⟩
-  have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk bh 0)) [] :: kas) =
-      some (.ptr (.blk bh 0) :: [(n : Int), (s : Int), (d : Int), (v : Int)].map Val.int, [] :: fps) := by
+  have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk bh 0 .whole)) [] :: kas) =
+      some (.ptr (.blk bh 0 .whole) :: [(n : Int), (s : Int), (d : Int), (v : Int)].map Val.int, [] :: fps) := by
     simp [VerifiedCC.C.valsOf, hvk]
   have hpi : hanoiBody.params.toList.map (·.incoming.ty.nonAtomic) = [.int .int, .int .int, .int .int, .int .int] := by
     rfl

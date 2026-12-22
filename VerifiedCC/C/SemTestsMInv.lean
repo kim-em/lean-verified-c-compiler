@@ -162,7 +162,7 @@ theorem cons_not_minv : ¬ MInv (twoMem consA consA) := fun hw => by
 start is the address 65. -/
 def conMem : Mem :=
   { mem1 (blk0 fxChar 1 1 (.object true) .unit (some 64) true) with
-    constraints := [{ p := .blk 0 0, q := .addr 65, eq := true }] }
+    constraints := [{ p := .blk 0 0 .whole, q := .addr 65, eq := true }] }
 
 /-- `conMem`'s block, placed alone at 64, fits and is disjoint from every
 other block: only the recorded comparison fails. -/
@@ -175,7 +175,7 @@ recorded death, but no placement agrees with its comparison. -/
 theorem con_not_minv : ¬ MInv conMem := fun hw => by
   obtain ⟨pl, hpl, -, hc⟩ := hw.consistent
   have h0 := (hpl 0 (blk0 fxChar 1 1 (.object true) .unit (some 64) true) (by simp [conMem, mem1])).2.2.2 64 rfl
-  have := hc ⟨.blk 0 0, .addr 65, true⟩ (by simp [conMem])
+  have := hc ⟨.blk 0 0 .whole, .addr 65, true⟩ (by simp [conMem])
   simp [Mem.locOf, h0] at this
 
 end VerifiedCC.C.SemTestsMInv

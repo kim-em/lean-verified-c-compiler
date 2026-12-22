@@ -224,10 +224,10 @@ theorem resolve_setAddr (hb : m.blocks b = some blk) (hn : blk.addr = none) (hfi
   cases h with
   | blk hx h1 h2 h3 h4 =>
     obtain ⟨y, hy, e1, e2, e3⟩ := hblk hx
-    exact .blk hy (e1 ▸ h1) (e2 ▸ h2) (e3 ▸ h3) (hal h4)
+    exact .blk hy (e1 ▸ h1) .whole (e2 ▸ h2) (e3 ▸ h3) (hal h4)
   | amb hx h1 h2 h3 h4 =>
     obtain ⟨y, hy, e1, e2, e3⟩ := hblk hx
-    exact .amb hy (e1 ▸ h1) (e2 ▸ h2) (e3 ▸ h3) (hal h4)
+    exact .amb hy (e1 ▸ h1) (e2 ▸ h2) .whole (e3 ▸ h3) (hal h4)
 
 end setAddr
 

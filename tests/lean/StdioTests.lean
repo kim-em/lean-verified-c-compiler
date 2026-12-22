@@ -375,7 +375,7 @@ def intWord (i : Nat) : AByte := .int ((bytesOfInt 8 0x1000).getD i 0)
 -- the store writes its eight fragments. The same byte values, so the step is accepted.
 example (m m' : Mem) (blk blk' tgt : Block) (hm : ∀ b x, m.blocks b = some x → b = 0 ∧ x = blk)
     (hm' : m'.blocks 0 = some blk') (ht : m'.blocks 1 = some tgt) (hta : tgt.addr = some 0x1000)
-    (hc : ∀ i, blk.contents i = intWord i) (hc' : ∀ i, blk'.contents i = .frag (.blk 1 0) i) :
+    (hc : ∀ i, blk.contents i = intWord i) (hc' : ∀ i, blk'.contents i = .frag (.blk 1 0 .whole) i) :
     StdoutKept 200 m m' := by
   intro b x hb _ y hy i _
   obtain ⟨rfl, rfl⟩ := hm b x hb
@@ -386,7 +386,7 @@ example (m m' : Mem) (blk blk' tgt : Block) (hm : ∀ b x, m.blocks b = some x �
 -- A store of a pointer to another address (`0x2000`) over the same integer bytes is refused.
 example (m m' : Mem) (blk blk' tgt : Block) (hm : m.blocks 0 = some blk) (ha : blk.addr = some 200)
     (hm' : m'.blocks 0 = some blk') (ht : m'.blocks 1 = some tgt) (hta : tgt.addr = some 0x2000)
-    (hc : ∀ i, blk.contents i = intWord i) (hc' : ∀ i, blk'.contents i = .frag (.blk 1 0) i) :
+    (hc : ∀ i, blk.contents i = intWord i) (hc' : ∀ i, blk'.contents i = .frag (.blk 1 0 .whole) i) :
     ¬ StdoutKept 200 m m' := fun hk => by
   rcases hk 0 blk hm ha blk' hm' 1 (by decide) with h | ⟨v, h, h'⟩
   · rw [hc, hc'] at h; cases h

@@ -38,7 +38,7 @@ open VerifiedCC.C.SemTestsTyped (cIntTy uintTy cUintTy bfL)
 /-- **A store of the bytes `[j, j + n)` that starts in `a` and covers
 byte 4, `b`'s first, has no step**, whatever its chunk. -/
 theorem no_store_s1_across (c : Chunk) (al : Nat) (v : Val) (j b off : Nat) (m' : Mem) (hj : j ≤ 4)
-    (hc : 4 < j + c.size) : ¬ (mem1 s1Blk).Store c al (.blk 0 j) v b off m' := by
+    (hc : 4 < j + c.size) : ¬ (mem1 s1Blk).Store c al (.blk 0 j .whole) v b off m' := by
   rintro ⟨hr, hb, hw, -⟩
   cases hr with
   | blk hb' _ _ hle =>
@@ -50,7 +50,7 @@ theorem no_store_s1_across (c : Chunk) (al : Nat) (v : Val) (j b off : Nat) (m' 
 /-- An 8-byte store at offset 0, over both members, with the block's
 alignment 4 (so it resolves: `store_s1_8_cf`). -/
 theorem no_store_s1_8 (v : Val) (b off : Nat) (m' : Mem) :
-    ¬ (mem1 s1Blk).Store (.int 8 true) 4 (.blk 0 0) v b off m' :=
+    ¬ (mem1 s1Blk).Store (.int 8 true) 4 (.blk 0 0 .whole) v b off m' :=
   no_store_s1_across _ _ _ 0 _ _ _ (by decide) (by decide)
 
 /-- `s1Blk` with a declared type of the same size and no `const` part,
@@ -60,18 +60,18 @@ def s1CfBlk : Block := wblk { wobj 0 with type := .mk (.array intTy (.fixed 2)) 
 /-- **The companion: the same 8-byte store, on the block with no `const`
 part, resolves, encodes and steps**, so `no_store_s1_8` is refused for
 the `const` byte alone. -/
-theorem store_s1_8_cf (v : Int) : ∃ m', (mem1 s1CfBlk).Store (.int 8 true) 4 (.blk 0 0) (.int v) 0 0 m' :=
-  ⟨_, .mk (.blk rfl rfl rfl (by decide)
+theorem store_s1_8_cf (v : Int) : ∃ m', (mem1 s1CfBlk).Store (.int 8 true) 4 (.blk 0 0 .whole) (.int v) 0 0 m' :=
+  ⟨_, .mk (.blk rfl rfl .whole rfl (by decide)
     (SemTestsR1.aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl⟩
 
 /-- A 4-byte store at offset 1, unaligned, reaching byte 4. -/
 theorem no_store_s1_off1 (v : Val) (b off : Nat) (m' : Mem) :
-    ¬ (mem1 s1Blk).Store (.int 4 true) 1 (.blk 0 1) v b off m' :=
+    ¬ (mem1 s1Blk).Store (.int 4 true) 1 (.blk 0 1 .whole) v b off m' :=
   no_store_s1_across _ _ _ 1 _ _ _ (by decide) (by decide)
 
 /-- **The control: a store of `a`'s 4 bytes alone steps** (`store_s1_a`),
 so the refusals above are of the byte of `b`. -/
-theorem store_s1_a' (v : Int) : ∃ m', (mem1 s1Blk).Store (.int 4 true) 4 (.blk 0 0) (.int v) 0 0 m' :=
+theorem store_s1_a' (v : Int) : ∃ m', (mem1 s1Blk).Store (.int 4 true) 4 (.blk 0 0 .whole) (.int v) 0 0 m' :=
   store_s1_a v
 
 /-! ### Whole-structure stores beside a `const` member structure -/
@@ -166,13 +166,13 @@ def oBlk : Block := wblk O2 8
 
 /-- **A whole-structure store into `m` steps.** -/
 theorem storeAgg_mut (bs : List AByte) (hl : bs.length = 4) :
-    ∃ m', (mem1 oBlk).StoreAgg 4 4 (.blk 0 0) bs 0 0 m' :=
-  ⟨_, .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+    ∃ m', (mem1 oBlk).StoreAgg 4 4 (.blk 0 0 .whole) bs 0 0 m' :=
+  ⟨_, .mk (.blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
     ⟨rfl, fun j k _ hj hm ⟨_, hc⟩ => o2_not_const (by omega) (BitVec.lt_of_getLsbD hm) hc⟩ hl⟩
 
 /-- **One into `c` has no step**, so it is undefined (C17 6.7.3p6). -/
 theorem no_storeAgg_const (bs : List AByte) (b off : Nat) (m' : Mem) :
-    ¬ (mem1 oBlk).StoreAgg 4 4 (.blk 0 4) bs b off m' := by
+    ¬ (mem1 oBlk).StoreAgg 4 4 (.blk 0 4 .whole) bs b off m' := by
   rintro ⟨hr, hb, hw, -⟩
   cases hr with
   | blk hb' _ _ hle =>
@@ -248,13 +248,13 @@ def cpBlk : Block :=
 
 /-- **A store to `p` steps**: the `const` of its referent does not make
 the pointer object's bytes `const`. -/
-theorem store_ptr_to_const (v : Int) : ∃ m', (mem1 pcBlk).Store (.int 8 true) 8 (.blk 0 0) (.int v) 0 0 m' :=
-  ⟨_, .mk (.blk rfl rfl rfl (by decide)
+theorem store_ptr_to_const (v : Int) : ∃ m', (mem1 pcBlk).Store (.int 8 true) 8 (.blk 0 0 .whole) (.int v) 0 0 m' :=
+  ⟨_, .mk (.blk rfl rfl .whole rfl (by decide)
     (SemTestsR1.aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl⟩
 
 /-- **No store to any byte of `q`**, of any positive size (C17 6.7.3p7). -/
 theorem no_store_const_ptr (c : Chunk) (al : Nat) (v : Val) (j b off : Nat) (m' : Mem) (hc : 0 < c.size) :
-    ¬ (mem1 cpBlk).Store c al (.blk 0 j) v b off m' := by
+    ¬ (mem1 cpBlk).Store c al (.blk 0 j .whole) v b off m' := by
   rintro ⟨hr, hb, hw, -⟩
   cases hr with
   | blk hb' _ _ hle =>

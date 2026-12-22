@@ -159,7 +159,7 @@ theorem xor_body (f : String) (b : Nat) (us : List Program) (pr : Nat → Verifi
     cases hrest
     have hc : CellAt (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) (.object true) .unit false).1 m₁.next 8 8 :=
       cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
-    have hs' : (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) (.object true) .unit false).1.Initialise (.int 8 false) 8 (.blk m₁.next 0)
+    have hs' : (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) (.object true) .unit false).1.Initialise (.int 8 false) 8 (.blk m₁.next 0 .whole)
         (.int (convInt Target.x86_64_linux .ulong (w.toNat : Int))) m₁.next 0 m₃ := hs
     have hm := initialise_cell_inv hc hs'
     subst hm
@@ -315,7 +315,7 @@ theorem consistent :
 /-- The binding of `x` to 0. -/
 theorem bind : ∃ a' m₃ bs, BindParams LX (Act.start 0 xF xBody) m0 xBody.params.toList [.int 0] a' m₃ bs :=
   ⟨_, _, _, .cons (v := .int 0) rfl rfl ⟨_, consistent⟩
-    (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
+    (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
 
 theorem admits : CallAdmits LX EnvSpec.any m0 64 [.mk 64 0] [] := by
   intro u d body m₁ m₂ vs dest ht _ hops ha

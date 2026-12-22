@@ -81,7 +81,7 @@ def LFP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base
 /-- The foreign `p` (block 1; unused by the unit, so the environment's
 own storage) holds the eight fragments of a pointer to `f` (block 0). -/
 def pBlk : Block :=
-  { blk0 .unknown 8 8 (.object true) .env none false with contents := fun i => .frag (.blk 0 0) i }
+  { blk0 .unknown 8 8 (.object true) .env none false with contents := fun i => .frag (.blk 0 0 .whole) i }
 
 def fBlk : Block := blk0 .untyped 1 1 (.function (some 0) "f") .unit none false
 
@@ -92,9 +92,9 @@ def mFP : Mem :=
 its provenance: a load of `p` then gives a pointer to `f`'s block, which
 the unit can call. -/
 theorem foreign_fnptr_bytes :
-    EnvBytes LFP mFP pBlk ∧ Mem.Decode mFP .fnPtr (Mem.getBytes pBlk 0 8) mFP (.ptr (.blk 0 0)) := by
+    EnvBytes LFP mFP pBlk ∧ Mem.Decode mFP .fnPtr (Mem.getBytes pBlk 0 8) mFP (.ptr (.blk 0 0 .whole)) := by
   have hs : LFP.syms = [⟨none, "f"⟩] := by decide
-  have hg : Mem.getBytes pBlk 0 8 = (List.range 8).map (fun k => (.frag (.blk 0 0) k : AByte)) := by
+  have hg : Mem.getBytes pBlk 0 8 = (List.range 8).map (fun k => (.frag (.blk 0 0 .whole) k : AByte)) := by
     simp [Mem.getBytes, pBlk]
   refine ⟨fun i hi => .inr ⟨0, 0, 0, fBlk, Nat.zero_le _, by simp [pBlk, blk0] at hi; omega, by decide, hg, rfl,
     .inl ⟨_, by rw [hs]; rfl, rfl⟩, by decide, fun s h d hd => ?_⟩, .fnWhole (by rw [hg]; decide)⟩
@@ -116,10 +116,10 @@ they designate `f` (C11 6.3.2.3p5, `Mem.IntToFunPtr`), so the callback
 can be called. -/
 theorem env_callback_bytes :
     chunkOf T fnQT.ty = some .fnPtr ∧
-      Mem.Decode fExp .fnPtr ((bytesOfInt 8 4096).map .int) fExp (.ptr (.blk 0 0)) := by
+      Mem.Decode fExp .fnPtr ((bytesOfInt 8 4096).map .int) fExp (.ptr (.blk 0 0 .whole)) := by
   refine ⟨rfl, ?_⟩
   have hd := Mem.Decode.fnInts (m := fExp) (bs := (bytesOfInt 8 4096).map .int) (ints := bytesOfInt 8 4096)
-    (p := .blk 0 0) (by decide) (revealFrags_ints _ _) (by simp [Mem.intBytes, List.mapM_map]; rfl)
+    (p := .blk 0 0 .whole) (by decide) (revealFrags_ints _ _) (by simp [Mem.intBytes, List.mapM_map]; rfl)
     (.one ⟨_, rfl, rfl, rfl, rfl, by decide⟩ fun b' ⟨blk', hb, _⟩ => by
       by_cases h : b' = 0
       · exact h
@@ -170,7 +170,7 @@ def onceSpec : EnvSpec :=
 second one: undefined behaviour of the units, not a response the
 environment must refuse. -/
 theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event) (s' : State) :
-    ¬ CallStep LO onceSpec [.extCall "f" [] 0x7f08] (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
+    ¬ CallStep LO onceSpec [.extCall "f" [] 0x7f08] (.op callF intTy [.val (.ptr (.blk 0 0 .whole)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
   | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk =>

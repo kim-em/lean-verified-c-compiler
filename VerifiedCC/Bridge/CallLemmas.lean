@@ -387,7 +387,7 @@ flat machine resolves. -/
 theorem callee_sym (hwf : FL.WF gs) {f : FMem} (hI : MemInv ta m f) (hsr : SymRel gs FL ta m) {ca : Cfg.Act}
     {fa : FAct} (ha : ActRel FL ta m ca fa) (hfun : FunInv (genvOf gs) gs FL ta m) {g : Callee} {p : Ptr}
     {b : BlockId} {blk : C.Block} {uo : Option Nat} {x : String}
-    (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p)) (hn : m.norm p = .blk b 0)
+    (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p)) (hn : m.norm p = .blk b 0 .whole)
     (hb : m.blocks b = some blk) (hk : blk.kind = .function uo x) :
     ∃ s, resolveCallee gs FL fa g = some s ∧ FunKindOK gs s uo x := by
   obtain ⟨-, -, s, hg, hta, hfs, hok⟩ := hfun b blk uo x hb hk
@@ -545,7 +545,7 @@ theorem writeBytes_isSome {f f' : FMem} {a : Nat} {ws : List (BitVec 8)} (h : wr
   · cases h
 
 theorem store_blk {c : Chunk} {al : Nat} {b : BlockId} {v : Val} {b' : BlockId} {off : Nat} {m' : Mem}
-    (h : Mem.Store m c al (.blk b 0) v b' off m') :
+    (h : Mem.Store m c al (.blk b 0 .whole) v b' off m') :
     b' = b ∧ ∃ blk bs, m.blocks b = some blk ∧
       ∀ b'', m'.blocks b'' = if b'' = b then some (Mem.setBytes blk 0 bs) else m.blocks b'' := by
   cases h with
@@ -556,7 +556,7 @@ theorem store_blk {c : Chunk} {al : Nat} {b : BlockId} {v : Val} {b' : BlockId} 
     exact ⟨rfl, blk, bs, hb, fun b'' => rfl⟩
 
 theorem init_blk {c : Chunk} {al : Nat} {b : BlockId} {v : Val} {b' : BlockId} {off : Nat} {m' : Mem}
-    (h : Mem.Initialise m c al (.blk b 0) v b' off m') :
+    (h : Mem.Initialise m c al (.blk b 0 .whole) v b' off m') :
     b' = b ∧ ∃ blk bs, m.blocks b = some blk ∧
       ∀ b'', m'.blocks b'' = if b'' = b then some (Mem.setBytes blk 0 bs) else m.blocks b'' := by
   cases h with
@@ -660,9 +660,9 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
     have hea := hI.memExt_alloc (B - o) d.size d.align (fn.tables.declTy u d.type) (.object true) .unit (rl := false)
     have hnb : (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1.blocks m.next = some (newBlock m d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false) := by
       simp [alloc_blocks]
-    have hp : PtrTgt (extTa ta m.next (B - o)) (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1 (.blk m.next 0) (B - o) :=
+    have hp : PtrTgt (extTa ta m.next (B - o)) (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1 (.blk m.next 0 .whole) (B - o) :=
       ⟨_, B - o, hnb, by simp [extTa], Nat.zero_le _, rfl⟩
-    have hst' : (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1.Initialise (chunkOf t) d.align (.blk m.next 0) v m.next 0 m₂ := hst
+    have hst' : (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1.Initialise (chunkOf t) d.align (.blk m.next 0 .whole) v m.next 0 m₂ := hst
     obtain ⟨f₁, hw₁, hI₁, he₁⟩ := hIa.init_n (chunk_ne_bool t) (width_eq t) hp (hw.ext hea).1 hst'
     obtain ⟨-, blk₀, bs₀, hb₀, hm₂⟩ := init_blk hst'
     rw [hnb] at hb₀; cases hb₀

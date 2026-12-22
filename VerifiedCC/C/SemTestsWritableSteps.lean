@@ -169,7 +169,7 @@ theorem get_at8 {M : Mem} {blk : Block} (l : List (BitVec 8)) (g : Nat) (po pr :
     (hk : blk.alive = true ∧ blk.isObject = true) (hs : 32 ≤ blk.size) (hal : 8 ∣ blk.align)
     (hl : SemTestsVarargs.bytesAt M 0 8 4 = l.map .int) (hg : (intOfBytes false l).toNat = g)
     (ho : SemTestsVarargs.bytesAt M 0 16 8 = ptrFrags po) (hr : SemTestsVarargs.bytesAt M 0 24 8 = ptrFrags pr) :
-    VaListGet M (.blk 0 8) 0 8 M g po pr := by
+    VaListGet M (.blk 0 8 .whole) 0 8 M g po pr := by
   subst hg
   refine .mk (m₁ := M) (m₂ := M) (SemTestsVarargs.resolve_of hb hk hs hal (by decide)) hb ?_ ?_ ?_
   · rw [SemTestsVarargs.getBytes_at hb, hl]
@@ -181,7 +181,7 @@ theorem get_at8 {M : Mem} {blk : Block} (l : List (BitVec 8)) (g : Nat) (po pr :
 theorem get_inv8 {M : Mem} {l : List (BitVec 8)} {g : Nat} {po pr : Ptr}
     (hl : SemTestsVarargs.bytesAt M 0 8 4 = l.map .int) (hg : (intOfBytes false l).toNat = g)
     (ho : SemTestsVarargs.bytesAt M 0 16 8 = ptrFrags po) (hr : SemTestsVarargs.bytesAt M 0 24 8 = ptrFrags pr)
-    {b off m₁ gp ovf reg} (h : VaListGet M (.blk 0 8) b off m₁ gp ovf reg) :
+    {b off m₁ gp ovf reg} (h : VaListGet M (.blk 0 8 .whole) b off m₁ gp ovf reg) :
     b = 0 ∧ off = 8 ∧ m₁ = M ∧ gp = g ∧ ovf = po ∧ reg = pr := by
   cases h with
   | mk hR hb hd₁ hd₂ hd₃ =>
@@ -216,10 +216,10 @@ byte 12 (`v.fp_offset`) and bytes 0 to 3 are `const`: it writes
 4`). A rule that wrote 8 bytes there, or 4 from the block's start, would
 have no step. -/
 theorem va_arg_const_fp :
-    Red SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.intTy (.blk 0 8)) (apW OWA 8 0) (.val (.int 5) [])
+    Red SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.intTy (.blk 0 8 .whole)) (apW OWA 8 0) (.val (.int 5) [])
       ((apW OWA 8 0).setAt 0 8 ((bytesOfInt 4 16).map .int)) := by
   open SemTestsVarargs in
-  exact .vaArgReg (w := 1) rfl rfl (get_at8 (bytesOfInt 4 8) 8 (.blk 2 0) (.blk 1 0) (apW_blk0 _ _ _) ⟨rfl, rfl⟩ (by decide) (by decide)
+  exact .vaArgReg (w := 1) rfl rfl (get_at8 (bytesOfInt 4 8) 8 (.blk 2 0 .whole) (.blk 1 0 .whole) (apW_blk0 _ _ _) ⟨rfl, rfl⟩ (by decide) (by decide)
       (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     (.inl ⟨.blk rfl, rfl, (ok_compatible _)⟩) (apW_blk0 _ _ _)
@@ -233,10 +233,10 @@ of a `struct WB`, though `v.gp_offset` is `const`: it writes
 `Block.WritableBytes (off + 8) 8`). A rule that wrote bytes 8 to 15, from
 the block's start, would have no step. -/
 theorem va_arg_ovf_const_gp :
-    Red SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.intTy (.blk 0 8)) (apW OWB 48 0) (.val (.int 11) [])
-      ((apW OWB 48 0).setAt 0 16 (ptrFrags (.blk 2 8))) := by
+    Red SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.intTy (.blk 0 8 .whole)) (apW OWB 48 0) (.val (.int 11) [])
+      ((apW OWB 48 0).setAt 0 16 (ptrFrags (.blk 2 8 .whole))) := by
   open SemTestsVarargs in
-  exact .vaArgOvf (w := 1) rfl rfl (get_at8 (bytesOfInt 4 48) 48 (.blk 2 0) (.blk 1 0) (apW_blk0 _ _ _) ⟨rfl, rfl⟩ (by decide) (by decide)
+  exact .vaArgOvf (w := 1) rfl rfl (get_at8 (bytesOfInt 4 48) 48 (.blk 2 0 .whole) (.blk 1 0 .whole) (apW_blk0 _ _ _) ⟨rfl, rfl⟩ (by decide) (by decide)
       (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) rfl (fun h => by cases h) rfl
     (load_of [11, 0, 0, 0] 11 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     (.inl ⟨rfl, (ok_compatible _)⟩) (apW_blk0 _ _ _)
@@ -306,9 +306,9 @@ viable (`gp_offset` 8, a slot holding the `int` 5 there): `Red.vaArgReg`
 writes bytes 8 to 11. A rule that checked bytes 0 to 3, from the block's
 start, writable here, would step. -/
 theorem va_arg_reg_const_gp_no_step (r' : RExpr) (m' : Mem) :
-    ¬ Red SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.intTy (.blk 0 8)) (apW OWB 8 0) r' m' := by
-  have hg8 : ∀ {b off m₁ g ovf reg}, VaListGet (apW OWB 8 0) (.blk 0 8) b off m₁ g ovf reg →
-      b = 0 ∧ off = 8 ∧ m₁ = apW OWB 8 0 ∧ g = 8 ∧ ovf = .blk 2 0 ∧ reg = .blk 1 0 := fun hg =>
+    ¬ Red SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.intTy (.blk 0 8 .whole)) (apW OWB 8 0) r' m' := by
+  have hg8 : ∀ {b off m₁ g ovf reg}, VaListGet (apW OWB 8 0) (.blk 0 8 .whole) b off m₁ g ovf reg →
+      b = 0 ∧ off = 8 ∧ m₁ = apW OWB 8 0 ∧ g = 8 ∧ ovf = .blk 2 0 .whole ∧ reg = .blk 1 0 .whole := fun hg =>
     get_inv8 (l := bytesOfInt 4 8) (by decide) (by decide) (by decide) (by decide) hg
   intro h
   cases h with
@@ -325,7 +325,7 @@ theorem va_arg_reg_const_gp_no_step (r' : RExpr) (m' : Mem) :
       change Mem.Decode _ _ (SemTestsVarargs.bytesAt (apW OWB 8 0) 1 8 4) _ _ at hd
       rw [show SemTestsVarargs.bytesAt (apW OWB 8 0) 1 8 4 = [5, 0, 0, 0].map .int by decide] at hd
       obtain ⟨rfl, -⟩ := SemTestsVarargs.decode_ints hd
-      rw [show ∀ o, ((apW OWB 8 0).commit (.blk 1 o) true).blocks 0 = (apW OWB 8 0).blocks 0 from
+      rw [show ∀ o, ((apW OWB 8 0).commit (.blk 1 o .whole) true).blocks 0 = (apW OWB 8 0).blocks 0 from
         fun _ => by simp [Mem.commit], apW_blk0] at hb
       cases hb
       exact Block.not_writableBytes_of_constAt
@@ -362,7 +362,7 @@ theorem const_local_inits (E : EnvSpec) (log : List Event) (k : Cont) (stk : Lis
     rw [this] at hlv; cases hlv
     have hn' : objSize L2.target (L2.comps SemTestsR3.constAct.unit) SemTestsR3.constX.type.ty = some 4 := rfl
     rw [hn'] at hn; cases hn
-    exact ⟨_, rfl, _, .initV rfl rfl (.mk (.blk (alloc_self ..) rfl rfl (by dsimp only; decide)
+    exact ⟨_, rfl, _, .initV rfl rfl (.mk (.blk (alloc_self ..) rfl .whole rfl (by dsimp only; decide)
       (SemTestsR1.aligned_of _ _ _ 0 4 (alloc_self ..) (by dsimp only; decide) (Nat.dvd_zero 4))) (alloc_self ..) rfl)⟩
 
 /-- A unit with the composites `wcs`, and a `main` with the local
@@ -401,7 +401,7 @@ theorem const_member_inits (E : EnvSpec) (log : List Event) (k : Cont) (stk : Li
     (m' : Mem) (bs : List BlockId) (h : AllocLocals LSw actS m ["s"] a' m' bs) :
     ∃ b, bs = [b] ∧ (∃ m'', Step LSw E log (.expr (.val (.int 1) []) (.init b 0 cIntTy) k a' stk m') none
       (.stmt .null k a' stk m'')) ∧
-      ∀ c al v b' off m₃, 0 < c.size → ¬ m'.Store c al (.blk b 0) v b' off m₃ := by
+      ∀ c al v b' off m₃, 0 < c.size → ¬ m'.Store c al (.blk b 0 .whole) v b' off m₃ := by
   cases h with
   | cons hlv hn _ hrest =>
     cases hrest
@@ -409,7 +409,7 @@ theorem const_member_inits (E : EnvSpec) (log : List Event) (k : Cont) (stk : Li
     rw [this] at hlv; cases hlv
     have hn' : objSize LSw.target (LSw.comps actS.unit) sLv.type.ty = some 8 := by decide +kernel
     rw [hn'] at hn; cases hn
-    refine ⟨_, rfl, ⟨_, .initV rfl rfl (.mk (.blk (alloc_self ..) rfl rfl (by dsimp only; decide)
+    refine ⟨_, rfl, ⟨_, .initV rfl rfl (.mk (.blk (alloc_self ..) rfl .whole rfl (by dsimp only; decide)
       (SemTestsR1.aligned_of _ _ _ 0 4 (alloc_self ..) (by dsimp only; decide) (Nat.dvd_zero 4))) (alloc_self ..) rfl)⟩, ?_⟩
     rintro c al v b' off m₃ hc ⟨hr, hb, hw, -⟩
     cases hr with

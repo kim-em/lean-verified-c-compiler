@@ -119,7 +119,7 @@ theorem mCmp_consistent : Mem.Consistent mCmp (fun _ => 1) := by unfold mCmp; me
 theorem mCmp_bounded : Mem.Bounded mCmp (fun _ => 1) := by unfold mCmp; mem_cases
 
 /-- See `Mem.PtrEq` and `Mem.Placement` (issue #309). -/
-theorem cmp_high_false (r : Bool) (h : mCmp.PtrEq (.blk 0 0) high r) : r = false := by
+theorem cmp_high_false (r : Bool) (h : mCmp.PtrEq (.blk 0 0 .whole) high r) : r = false := by
   cases h with
   | known _ _ _ h1 _ => simp [Mem.ptrAddr, mCmp, memOf, ublk] at h1
   | unknownNe => rfl
@@ -131,7 +131,7 @@ theorem cmp_high_false (r : Bool) (h : mCmp.PtrEq (.blk 0 0) high r) : r = false
     omega
 
 /-- **The comparison is made, and is false** (see `PtrEq.unknownNe`). -/
-theorem cmp_high_made : mCmp.PtrEq (.blk 0 0) high false :=
+theorem cmp_high_made : mCmp.PtrEq (.blk 0 0 .whole) high false :=
   .unknownNe ⟨_, rfl, rfl⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mCmp, memOf, ublk]))
     fun ⟨pl, hP, hd⟩ => by
       have hb := hP.2 ⟨_, mCmp_consistent, mCmp_bounded⟩ 0 (ublk 1 1) rfl
@@ -141,10 +141,10 @@ theorem cmp_high_made : mCmp.PtrEq (.blk 0 0) high false :=
 
 /-- **After the comparison, `x` has a `Reveal` at 1** (see
 `cmp_high_made`, `Mem.observe`). -/
-theorem cmp_high_then_reveal : mCmp.PtrEq (.blk 0 0) high false ∧
-    ∃ m', (mCmp.observe (.blk 0 0) high false).Reveal 0 m' 1 := by
+theorem cmp_high_then_reveal : mCmp.PtrEq (.blk 0 0 .whole) high false ∧
+    ∃ m', (mCmp.observe (.blk 0 0 .whole) high false).Reveal 0 m' 1 := by
   refine ⟨cmp_high_made, ?_⟩
-  have hc : Mem.Consistent (mCmp.observe (.blk 0 0) high false) (fun _ => 1) := by
+  have hc : Mem.Consistent (mCmp.observe (.blk 0 0 .whole) high false) (fun _ => 1) := by
     refine ⟨mCmp_consistent.1, mCmp_consistent.2.1, fun c hc => ?_⟩
     simp only [Mem.observe, List.mem_cons] at hc
     rcases hc with rfl | hc
@@ -340,7 +340,7 @@ theorem unbounded_reveal : ∃ m', mU.Reveal 2 m' 8 :=
     plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, rfl⟩⟩
 
 /-- See `Mem.PtrEq` and `PlaceWith` (issue #309). -/
-theorem unbounded_cmp_true : mU.PtrEq (.blk 3 0) (.addr (BitVec.ofNat 64 (2 ^ 47 + 8))) true :=
+theorem unbounded_cmp_true : mU.PtrEq (.blk 3 0 .whole) (.addr (BitVec.ofNat 64 (2 ^ 47 + 8))) true :=
   .unknownMay ⟨_, rfl, rfl⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mU, memOf, ublk]))
     ⟨plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, by simp [Mem.locOf, plU]⟩
     ⟨plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, by simp [Mem.locOf, plU]⟩
@@ -354,7 +354,7 @@ theorem mU4_consistent : Mem.Consistent mU4 plU4 := by unfold mU4 plU4; mem_case
 
 /-- **In `mU4`, `x` is not `Aligned` to 8** (issue #309; see
 `Mem.Aligned`), with `x` at `2 ^ 47 + 4`. -/
-theorem unbounded_misaligned : ¬ mU4.Aligned (.blk 2 0) 8 := by
+theorem unbounded_misaligned : ¬ mU4.Aligned (.blk 2 0 .whole) 8 := by
   intro h
   have := h plU4 ⟨mU4_consistent, fun hb => absurd hb (one_hole (i := 2) (j := 3) rfl rfl rfl rfl (by decide)
     (by decide) (by decide) (by decide) (by decide) rfl rfl rfl rfl)⟩
@@ -373,7 +373,7 @@ theorem mAl_bounded : Mem.Bounded mAl plAl := by unfold mAl plAl; mem_cases
 
 /-- **In `mAl`, `x` is `Aligned` to 8** (issue #309; see
 `Mem.Aligned`). -/
-theorem forced_aligned : mAl.Aligned (.blk 2 0) 8 := by
+theorem forced_aligned : mAl.Aligned (.blk 2 0 .whole) 8 := by
   intro pl hP
   have hbd := hP.2 ⟨plAl, mAl_consistent, mAl_bounded⟩
   have h0 : mAl.blocks 0 = some (rblk 1 7) := rfl

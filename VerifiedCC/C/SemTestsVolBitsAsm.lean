@@ -32,12 +32,12 @@ def xMem (t : QualType) : Mem :=
   { blocks := fun b => if b = 0 then some (SemTestsAsm.blkAt 16 (SemTestsAsm.intBytes 7) (ty := xDecl t)) else none,
     next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-theorem x_resolve (t : QualType) : (xMem t).Resolve (.blk 0 0) 4 4 0 0 :=
-  .blk rfl rfl rfl (Nat.le_refl _) (SemTestsAsm.aligned rfl rfl (by decide))
+theorem x_resolve (t : QualType) : (xMem t).Resolve (.blk 0 0 .whole) 4 4 0 0 :=
+  .blk rfl rfl .whole rfl (Nat.le_refl _) (SemTestsAsm.aligned rfl rfl (by decide))
 
 /-- The block's end, with the register output `1`, stored to `x`. -/
 def waitX (t : QualType) (k : Cont) (a : Act) : State :=
-  .wait [.asm SemTestsAsm.outInfo [none] [] [] [(.blk 0 0, SemTestsAsm.intTy)] k a] (xMem t)
+  .wait [.asm SemTestsAsm.outInfo [none] [] [] [(.blk 0 0 .whole, SemTestsAsm.intTy)] k a] (xMem t)
 
 /-- **For `volatile int x` the store is undefined**, at the block's end
 (`Step.asmRetVolUB`): its bits are volatile. -/

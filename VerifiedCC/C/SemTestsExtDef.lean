@@ -133,7 +133,7 @@ definition's home 0, whatever the memory and operands that resolve the
 callee to the environment's `send`. -/
 theorem ext_cross_unit_ready (log : List Event) (m : Mem) (args : Array Expr) (kids : List RExpr) (p : Ptr)
     (bs : List AByte) (fps : List Footprint) (b : BlockId) (blk : Block)
-    (hv : valsOf kids = some ([.ptr p, .agg bs], fps)) (hnc : NoConflict fps) (hn : m.norm p = .blk b 0)
+    (hv : valsOf kids = some ([.ptr p, .agg bs], fps)) (hnc : NoConflict fps) (hn : m.norm p = .blk b 0 .whole)
     (hb : m.blocks b = some blk) (hal : blk.alive = true) (hk : blk.kind = .function none "send")
     (hpass : Passable m (.agg bs)) (hargs : args.toList.map (·.ty.ty) = [.composite 1])
     (hm : ExtDefAgrees m "send" 0 (sendTy 0) false) :

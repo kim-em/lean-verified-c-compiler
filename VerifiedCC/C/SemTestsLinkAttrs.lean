@@ -3547,12 +3547,12 @@ which belongs with the executable stepper), only that the memory is
 built and holds the null pointer. -/
 theorem weak_p_starts_null :
     (∃ c, openInitA (undefEnv "w") LP c ∧ c.1 = LP') ∧ LP'.blockOf ⟨none, "p"⟩ = some 0 ∧
-      ∃ m', mP.Load .ptr 8 (.blk 0 0) 0 0 m' (.ptr (.addr 0)) := by
+      ∃ m', mP.Load .ptr 8 (.blk 0 0 .whole) 0 0 m' (.ptr (.addr 0)) := by
   refine ⟨?_, by decide, ?_⟩
   · by_cases hs : StartupOK LP' mP
     · exact ⟨(LP', .wait [] mP, []), ⟨⟨noInl, weak_p_ok, rfl⟩, lp'_wf, rfl, mP, mP_init, .inl ⟨hs, rfl⟩⟩, rfl⟩
     · exact ⟨(LP', .wrong, []), ⟨⟨noInl, weak_p_ok, rfl⟩, lp'_wf, rfl, mP, mP_init, .inr ⟨hs, rfl⟩⟩, rfl⟩
-  · refine ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide)
+  · refine ⟨_, .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide)
       (Nat.dvd_zero 8))) rfl (.ptrInts (m' := mP) rfl ?_ rfl ?_)⟩
     · iterate 8 (refine .other (fun p i h => by cases h) ?_)
       exact .nil

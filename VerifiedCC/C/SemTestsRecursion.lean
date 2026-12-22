@@ -105,10 +105,10 @@ theorem exposeFrags_ints (m : Mem) (xs : List (BitVec 8)) : Mem.ExposeFrags m (x
   | nil => exact .nil
   | cons x xs ih => exact .other (fun _ _ h => by cases h) ih
 
-/-- `m.Aligned (.blk b 0) blk.align` for a block of `m` (see
+/-- `m.Aligned (.blk b 0 .whole) blk.align` for a block of `m` (see
 `Mem.Aligned`). -/
 theorem aligned_blk {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
-    m.Aligned (.blk b 0) blk.align := by
+    m.Aligned (.blk b 0 .whole) blk.align := by
   intro pl hP
   simpa [Mem.locOf] using (hP.1.1 b blk hb).1
 
@@ -135,17 +135,17 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
   have hm₁ : m₁.blocks m.next = some (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) (.object true) .unit false) := by
     simp [m₁, Proof.CStep.alloc_blocks]
   -- the read of `n`
-  have hload : Mem.Load m (.int 4 false) 4 (.blk b 0) b 0 m (.int (intOfBytes false (bytesOfInt 4 v))) :=
+  have hload : Mem.Load m (.int 4 false) 4 (.blk b 0 .whole) b 0 m (.int (intOfBytes false (bytesOfInt 4 v))) :=
     have hsz : (Chunk.int 4 false).size = 4 := rfl
-    .mk (.blk hpb hpa (by simp [Block.isObject, hpk]) (by simp [hsz, hps]) (hpal ▸ aligned_blk hpb)) hpb
+    .mk (.blk hpb hpa .whole (by simp [Block.isObject, hpk]) (by simp [hsz, hps]) (hpal ▸ aligned_blk hpb)) hpb
       (.int (by rw [hsz, hpv]; exact exposeFrags_ints _ _) (by rw [hsz, hpv]; exact intBytes_ints _ _))
   let x := intOfBytes false (bytesOfInt 4 v)
   let r := wrapU 32 (x + 1)
   let w := convInt LF.target .uint r
-  have hinit : m₁.Initialise (.int 4 false) 4 (.blk m.next 0) (.int w) m.next 0
+  have hinit : m₁.Initialise (.int 4 false) 4 (.blk m.next 0 .whole) (.int w) m.next 0
       (m₁.update m.next (Mem.setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) (.object true) .unit false) 0
         ((bytesOfInt 4 w).map .int))) :=
-    .mk (.blk hm₁ rfl rfl (by simp [Proof.CStep.newBlock, Chunk.size]) (aligned_blk hm₁)) hm₁ rfl
+    .mk (.blk hm₁ rfl .whole rfl (by simp [Proof.CStep.newBlock, Chunk.size]) (aligned_blk hm₁)) hm₁ rfl
   let t : Touch := ⟨false, b, 0, (Chunk.int 4 false).size, false, false, lvRepr nLv, touchKind (Chunk.int 4 false) nLv⟩
   let m' := m₁.update m.next (Mem.setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) (.object true) .unit false) 0
     ((bytesOfInt 4 w).map .int))
@@ -175,7 +175,7 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
     case nc =>
       rintro (_ | _ | i) (_ | _ | j) f g hij hi hj ⟨y, hy, z, hz, -⟩ <;> simp_all
     refine Star.step (silent (.call (noConflict_le1 _ (by simp [RExpr.touched, touchedList]))
-      (.internal (p := .blk 0 0) (b := 0) (u := 0) (sym := "f") (fty := fTy) (ty := uTy) (fn := fDec)
+      (.internal (p := .blk 0 0 .whole) (b := 0) (u := 0) (sym := "f") (fty := fTy) (ty := uTy) (fn := fDec)
         (args := #[succE]) .here rfl ?nc2 rfl hI.fblk rfl rfl rfl rfl (Linked.compatTy_none rfl)
         (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
         (.cons (v := .int r) rfl rfl ⟨pl₁, hc₁⟩ hinit .nil)) rfl)) (Star.refl _)

@@ -68,7 +68,7 @@ def pMem : Mem := aMem 5 3 0 (some pairBlk)
 /-- The compare-exchange on the member at `off`, expecting `e`, desiring 7. -/
 def casP (off : Nat) : RExpr :=
   .op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE false .seqCst .seqCst false false) intTy
-    [.loc (.blk 0 off) [], .loc (.blk 1 0) [], .val (.int 7) []]
+    [.loc (.blk 0 off .whole) [], .loc (.blk 1 0 .whole) [], .val (.int 7) []]
 
 theorem pair_bytes (off : Nat) (h : off = 0 ∨ off = 4) :
     Mem.getBytes pairBlk off (Chunk.int 4 true).size = [5, 0, 0, 0].map .int := by
@@ -76,7 +76,7 @@ theorem pair_bytes (off : Nat) (h : off = 0 ∨ off = 4) :
 
 /-- Every `int` load from the pair reads 5, and changes nothing. -/
 theorem load_pair {m : Mem} {al off b' off' : Nat} {m' : Mem} {v : Val} (hb : m.blocks 0 = some pairBlk)
-    (ho : off = 0 ∨ off = 4) (h : m.Load (.int 4 true) al (.blk 0 off) b' off' m' v) :
+    (ho : off = 0 ∨ off = 4) (h : m.Load (.int 4 true) al (.blk 0 off .whole) b' off' m' v) :
     v = .int (intOfBytes true [5, 0, 0, 0]) ∧ m' = m ∧ b' = 0 ∧ off' = off := by
   cases h with
   | mk hr hb' hd =>
@@ -89,8 +89,8 @@ theorem load_pair {m : Mem} {al off b' off' : Nat} {m' : Mem} {v : Val} (hb : m.
       | indet _ _ _ hi => rw [intBytes_ints] at hi; cases hi
 
 theorem pair_load (off : Nat) (ho : off = 0 ∨ off = 4) :
-    pMem.Load (.int 4 true) 4 (.blk 0 off) 0 off pMem (.int (intOfBytes true [5, 0, 0, 0])) := by
-  refine .mk (.blk rfl rfl rfl (by rcases ho with rfl | rfl <;> decide)
+    pMem.Load (.int 4 true) 4 (.blk 0 off .whole) 0 off pMem (.int (intOfBytes true [5, 0, 0, 0])) := by
+  refine .mk (.blk rfl rfl .whole rfl (by rcases ho with rfl | rfl <;> decide)
     (SemTestsR1.aligned_of _ _ _ off 4 rfl (Nat.dvd_refl 4) (by rcases ho with rfl | rfl <;> decide))) rfl ?_
   show (pMem.commit _ true).Decode _ (Mem.getBytes pairBlk off _) pMem _
   rw [pair_bytes _ ho]

@@ -29,7 +29,7 @@ abbrev RvBlock (u : Nat) (br : BlockId) (m : Mem) : Prop :=
 at the next two blocks. -/
 theorem bindParams_rv {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux) {m : Mem} {pl : BlockId → Nat}
     {X : Nat} (hs : CallSlot m pl X) (o : Nat) {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31) :
-    BindParams L (Act.start u rvDecl rvBody) m rvBody.params.toList [.ptr (.blk 0 o), .int n] (rvAct u m.next)
+    BindParams L (Act.start u rvDecl rvBody) m rvBody.params.toList [.ptr (.blk 0 o .whole), .int n] (rvAct u m.next)
       (rvEntry L u m o n) (List.range' m.next 2) := by
   have := bindParams_args (rvArgs_fit hT o h0 h1) (a := Act.start u rvDecl rvBody) hs
   rwa [rvBody_names] at this
@@ -38,7 +38,7 @@ theorem bindParams_rv {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linu
 `bindParams_rv`'s. -/
 theorem bindParams_rv_inv {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux) {m : Mem} (o : Nat) {n : Int}
     (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31) {a' : Act} {m' : Mem} {bs : List BlockId}
-    (h : BindParams L (Act.start u rvDecl rvBody) m rvBody.params.toList [.ptr (.blk 0 o), .int n] a' m' bs) :
+    (h : BindParams L (Act.start u rvDecl rvBody) m rvBody.params.toList [.ptr (.blk 0 o .whole), .int n] a' m' bs) :
     bs = List.range' m.next 2 ∧ a' = rvAct u m.next ∧ m' = rvEntry L u m o n := by
   have := bindParams_args_inv (rvArgs_fit hT o h0 h1) h
   rwa [rvBody_names] at this
@@ -48,7 +48,7 @@ theorem exec_rvCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {u
     (hres : L.resolve u "reverse" = some br) {Q : State → Prop} {o n : Nat} {f : Nat → Int} (hn : 2 ≤ n)
     (h31 : o + n ≤ 31) (hf : Chars f) {a : Act} (ha : a.unit = u) {m : Mem} (hok : MemOK m) (hbr : RvBlock u br m)
     (htx : TxBlk m) (hhas : TxHas m f) {es : Array Ast.Expr}
-    (hes : argVals ⟨L, a⟩ m es.toList = some [.ptr (.blk 0 o), .int (n : Int)])
+    (hes : argVals ⟨L, a⟩ m es.toList = some [.ptr (.blk 0 o .whole), .int (n : Int)])
     (hty : es.toList.map (·.ty.ty) = [tPC.ty, .int .int])
     {fnT pT : QualType} {lv lf l : SrcPos} {K : Cont} {stk : List Frame}
     (hk : ∀ M, RvRet m o n f M → MemOK M → Exec L E log Q (.stmt .null K a stk M)) :
@@ -71,8 +71,8 @@ theorem exec_rvCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {u
     simp [Mem.norm] at hnorm; subst hnorm
     rw [hblk] at hb'; cases hb'
     exact ⟨u, "reverse", rvDecl, rvBody, hkd, hL.defn, rvDecl_variadic, rvBody_hasVolParam⟩
-  have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk br 0)) [] :: kas) =
-      some (.ptr (.blk br 0) :: [.ptr (.blk 0 o), .int (n : Int)], [] :: fps) := by
+  have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk br 0 .whole)) [] :: kas) =
+      some (.ptr (.blk br 0 .whole) :: [.ptr (.blk 0 o .whole), .int (n : Int)], [] :: fps) := by
     simp [VerifiedCC.C.valsOf, hvk]
   have hc₁ : L.CompatTy a.unit u tPC.ty tPC.ty := by rw [ha]; exact hL.argCompatP
   have hc₂ : L.CompatTy a.unit u (.int .int) (.int .int) := by rw [ha]; exact hL.argCompatI

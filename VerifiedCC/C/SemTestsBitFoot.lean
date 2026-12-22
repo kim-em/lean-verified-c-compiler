@@ -156,9 +156,9 @@ designator, which writes `a`'s bits (`aggBitWrites`), so `Red.bfLoad`'s
 (`s[((s[0] = t), 0)].a`) it steps. The image is `t`'s. -/
 theorem bf_load_agg_store_clash :
     RedUB X (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy
-      [bfL 0 0 intTy (.blk 0 0) (aggBitWrites 0 0 16 ++ aggTouches true 0 0 16)]) (memB gccS1) ∧
+      [bfL 0 0 intTy (.blk 0 0 .whole) (aggBitWrites 0 0 16 ++ aggTouches true 0 0 16)]) (memB gccS1) ∧
     Red X (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy
-        [bfL 0 0 intTy (.blk 0 0) (Footprint.settle (aggBitWrites 0 0 16 ++ aggTouches true 0 0 16))]) (memB gccS1)
+        [bfL 0 0 intTy (.blk 0 0 .whole) (Footprint.settle (aggBitWrites 0 0 16 ++ aggTouches true 0 0 16))]) (memB gccS1)
       (.val (.int (-1)) (Footprint.settle (aggBitWrites 0 0 16 ++ aggTouches true 0 0 16) ++ bfFoot bfA false 0 0))
       (memB gccS1) := by
   refine ⟨.bitField .refl (bf_load_redex _ _) ?_, Red.bfLoad (bty := intTy) rfl
@@ -304,28 +304,28 @@ char *)&s = (s.a++, 1)`, the increment settled, and `((unsigned char
 *)&s)[1] = s.a++`. The state is the one the increment leaves from `s.a`
 one (`incS1`), and the value stored its old value. -/
 theorem bf_byte_store_defined :
-    (∃ m', Red X (.op (.assign sByteE rhsE) ucharTy [.loc (.blk 0 0) [], .val (.int 1) incA]) (memB incS1)
+    (∃ m', Red X (.op (.assign sByteE rhsE) ucharTy [.loc (.blk 0 0 .whole) [], .val (.int 1) incA]) (memB incS1)
       (.val (.int 1) (incA ++ [⟨true, 0, 0, 1, false, false, true, .plain⟩])) m') ∧
-    (∃ m', Red X (.op (.assign sByteE rhsE) ucharTy [.loc (.blk 0 0) [], .val (.int 1) incA.settle]) (memB incS1)
+    (∃ m', Red X (.op (.assign sByteE rhsE) ucharTy [.loc (.blk 0 0 .whole) [], .val (.int 1) incA.settle]) (memB incS1)
       (.val (.int 1) (incA.settle ++ [⟨true, 0, 0, 1, false, false, true, .plain⟩])) m') ∧
-    (∃ m', Red X (.op (.assign sByteE rhsE) ucharTy [.loc (.blk 0 1) [], .val (.int 1) incA]) (memB incS1)
+    (∃ m', Red X (.op (.assign sByteE rhsE) ucharTy [.loc (.blk 0 1 .whole) [], .val (.int 1) incA]) (memB incS1)
       (.val (.int 1) (incA ++ [⟨true, 0, 1, 1, false, false, true, .plain⟩])) m') :=
   ⟨⟨_, .assign (c := .int 1 false) (al := 1) rfl rfl (noConflict_nil_left _)
-      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by unfold WriteClash; decide)⟩,
+      (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by unfold WriteClash; decide)⟩,
     ⟨_, .assign (c := .int 1 false) (al := 1) rfl rfl (noConflict_nil_left _)
-      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by unfold WriteClash; decide)⟩,
+      (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by unfold WriteClash; decide)⟩,
     ⟨_, .assign (c := .int 1 false) (al := 1) rfl rfl (noConflict_nil_left _)
-      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by unfold WriteClash; decide)⟩⟩
+      (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl) (by unfold WriteClash; decide)⟩⟩
 
 /-- **`((unsigned char *)&s)[s.a++ - 1]` with `s.a` one steps**: the
 character read of byte 0 (58 once `a` is two, `incS1`) does not clash with the
 pending store to `a` in its designator (`Red.load`'s `WriteClash`), the
 model choice of `bit_char_defined`. -/
 theorem load_byte_bf_defined :
-    Red X (.op (.conv .lvalue sByteE false false []) ucharTy [.loc (.blk 0 0) incA]) (memB incS1)
+    Red X (.op (.conv .lvalue sByteE false false []) ucharTy [.loc (.blk 0 0 .whole) incA]) (memB incS1)
       (.val (.int 58) (incA ++ [⟨false, 0, 0, 1, false, false, true, .plain⟩])) (memB incS1) :=
   .load (c := .int 1 false) (al := 1) rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
+    (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _))
       rfl (.int (ints := [58]) (exposeFrags_ints _ _ (by decide)) (by decide))) (by simp))
     (by unfold WriteClash; decide)
 
@@ -372,19 +372,19 @@ imprecisions*, *Overlapping members of a union*). -/
 theorem union_member_bf_steps :
     lvRepr rawE = false ∧
     Red X uAssign (memB [0xf8]) (.val (.int 5) (bfFoot bfU true 0 0)) (afterStore [0xf8] bfU 5 [0]) ∧
-    Red X (.op (.conv .lvalue rawE false false []) ucharTy [.loc (.blk 0 0) []]) (afterStore [0xf8] bfU 5 [0])
+    Red X (.op (.conv .lvalue rawE false false []) ucharTy [.loc (.blk 0 0 .whole) []]) (afterStore [0xf8] bfU 5 [0])
       (.val (.int 0xfd) ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE, .plain⟩])) (afterStore [0xf8] bfU 5 [0]) ∧
     Red X (.op plusNode intTy [.val (.int 5) (bfFoot bfU true 0 0),
         .val (.int 0xfd) ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE, .plain⟩])]) (afterStore [0xf8] bfU 5 [0])
       (.val (.int 258) (bfFoot bfU true 0 0 ++ ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE, .plain⟩])))
       (afterStore [0xf8] bfU 5 [0]) := by
-  have hat : BFAt (X.L.comps X.act.unit) (memB [0xf8]) 3 0 (.blk 0 0) bfU 0 0 :=
-    ⟨uMembers[0]!, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
+  have hat : BFAt (X.L.comps X.act.unit) (memB [0xf8]) 3 0 (.blk 0 0 .whole) bfU 0 0 :=
+    ⟨uMembers[0]!, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl .whole rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
   refine ⟨by decide,
     Red.bfAssign (bty := uintTy) (blk := blkB [0xf8]) rfl hat rfl (by bf_writable) (by decide) noConflict_nil
       (Mem.BFWrite.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
     .load (c := .int 1 false) (al := 1) rfl rfl
-      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
+      (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _))
         rfl (.int (ints := [0xfd]) (exposeFrags_ints _ _ (by decide)) (by decide))) (by simp))
       (by simp [WriteClash]),
     .arith rfl ?_ (by decide)⟩
@@ -402,17 +402,17 @@ same memory as before, and the addition gives 253, where the store-first
 order of `union_member_bf_steps` gives 258. Both are results of the
 semantics (C17 leaves the order unspecified). -/
 theorem union_member_bf_steps_read_first :
-    Red X (.op (.conv .lvalue rawE false false []) ucharTy [.loc (.blk 0 0) []]) (memB [0xf8])
+    Red X (.op (.conv .lvalue rawE false false []) ucharTy [.loc (.blk 0 0 .whole) []]) (memB [0xf8])
       (.val (.int 0xf8) ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE, .plain⟩])) (memB [0xf8]) ∧
     Red X uAssign (memB [0xf8]) (.val (.int 5) (bfFoot bfU true 0 0)) (afterStore [0xf8] bfU 5 [0]) ∧
     Red X (.op plusNode intTy [.val (.int 5) (bfFoot bfU true 0 0),
         .val (.int 0xf8) ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE, .plain⟩])]) (afterStore [0xf8] bfU 5 [0])
       (.val (.int 253) (bfFoot bfU true 0 0 ++ ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE, .plain⟩])))
       (afterStore [0xf8] bfU 5 [0]) := by
-  have hat : BFAt (X.L.comps X.act.unit) (memB [0xf8]) 3 0 (.blk 0 0) bfU 0 0 :=
-    ⟨uMembers[0]!, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
+  have hat : BFAt (X.L.comps X.act.unit) (memB [0xf8]) 3 0 (.blk 0 0 .whole) bfU 0 0 :=
+    ⟨uMembers[0]!, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl .whole rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
   refine ⟨.load (c := .int 1 false) (al := 1) rfl rfl
-      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
+      (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _))
         rfl (.int (ints := [0xf8]) (exposeFrags_ints _ _ (by decide)) (by decide))) (by simp))
       (by simp [WriteClash]),
     Red.bfAssign (bty := uintTy) (blk := blkB [0xf8]) rfl hat rfl (by bf_writable) (by decide) noConflict_nil

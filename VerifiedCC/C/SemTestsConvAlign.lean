@@ -319,20 +319,20 @@ theorem exempt_conv_ok :
 `(struct S *)(char *)a` converts, `(struct S *)((char *)a + 1)` does not
 (in the placement at 8, it is at 9). -/
 theorem blk_struct_conv_ok :
-    Conv T unitCA intObj .pointerToPointer (.pointer charQT) (.pointer sQT) (.ptr (.blk 0 0)) intObj (.ptr (.blk 0 0)) :=
+    Conv T unitCA intObj .pointerToPointer (.pointer charQT) (.pointer sQT) (.ptr (.blk 0 0 .whole)) intObj (.ptr (.blk 0 0 .whole)) :=
   .ptrToPtr rfl (.inr (.inr (by
     simp only [Mem.norm]
     exact aligned_of intObj 0 _ 0 4 rfl (by decide) (Nat.dvd_zero _))))
 
 /-- One past the end (offset 8, C17 6.5.6p8), aligned: converts. -/
 theorem blk_struct_conv_end :
-    Conv T unitCA intObj .pointerToPointer (.pointer charQT) (.pointer sQT) (.ptr (.blk 0 8)) intObj (.ptr (.blk 0 8)) :=
+    Conv T unitCA intObj .pointerToPointer (.pointer charQT) (.pointer sQT) (.ptr (.blk 0 8 .whole)) intObj (.ptr (.blk 0 8 .whole)) :=
   .ptrToPtr rfl (.inr (.inr (by
     simp only [Mem.norm]
     exact aligned_of intObj 0 _ 8 4 rfl (by decide) (by decide))))
 
 theorem blk_struct_conv_ub (m' : Mem) (v : Val) :
-    ¬ Conv T unitCA intObj .pointerToPointer (.pointer charQT) (.pointer sQT) (.ptr (.blk 0 1)) m' v := by
+    ¬ Conv T unitCA intObj .pointerToPointer (.pointer charQT) (.pointer sQT) (.ptr (.blk 0 1 .whole)) m' v := by
   intro h
   cases h with
   | ptrToPtr hdst hal =>
@@ -365,7 +365,7 @@ theorem red_struct_conv_ub : RedWrong ctxCA (castS 2) Mem.empty.bumpAmb :=
 
 /-- `(struct S *)((char *)&s + 1)` as a redex: undefined, with no step. -/
 def castB (off : Nat) : RExpr :=
-  .op (.conv .pointerToPointer (rv (.pointer charQT)) true false []) (qt (.pointer sQT)) [.val (.ptr (.blk 0 off)) []]
+  .op (.conv .pointerToPointer (rv (.pointer charQT)) true false []) (qt (.pointer sQT)) [.val (.ptr (.blk 0 off .whole)) []]
 
 theorem red_blk_struct_conv_ub : RedWrong ctxCA (castB 1) intObj := by
   refine .inl ⟨⟨by simp [RExpr.done], by simp only [NodeInSlice, ConvInSlice]; exact ⟨⟨_, rfl⟩, _, rfl⟩⟩, ?_⟩
@@ -382,7 +382,7 @@ at 4097 it has none (C17 6.3.2.3p7). -/
 def revMem (a : Nat) : Mem := SemTests.mem1 (blk0 (SemTests.fxBytes 8) 8 1 (.object true) .unit (some a) true)
 
 theorem red_revealed_conv_step :
-    Red ctxCA (castB 0) (revMem 4096) (.val (.ptr (.blk 0 0)) []) (revMem 4096) :=
+    Red ctxCA (castB 0) (revMem 4096) (.val (.ptr (.blk 0 0 .whole)) []) (revMem 4096) :=
   .conv (.ptrToPtr rfl (.inr (.inr (by
     simp only [Mem.norm]
     intro pl hc
