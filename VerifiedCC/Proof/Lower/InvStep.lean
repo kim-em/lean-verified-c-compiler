@@ -237,7 +237,7 @@ theorem ObjsPos.params {ps : List Program} [Profiles ps] (h : ObjsPos ps) {u sym
     ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n :=
   fun p hp n hn => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) n (objSize_of_sizeOf hn)
 
-variable {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event}
+variable {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event} {vo : Bool}
 
 /-- Installing a variadic layout keeps every block's size, liveness and kind. -/
 theorem objPos_vaInstall {m : C.Mem} (hp : ObjPos m) (R O : C.BlockId) (lay : List C.VaSlot) :
@@ -257,9 +257,8 @@ theorem noVolMem_vaInstall {m : C.Mem} (hp : NoVolMem m) (R O : C.BlockId) (lay 
 
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/
--- vol := false: generalised by c-2a-iii-2c
 theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
     ∀ m, memOf s' = some m → ObjPos m := by
   have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
   intro m' hm'
@@ -358,16 +357,14 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 /-- **The invariants along every C step.** -/
--- vol := false: generalised by c-2a-iii-2c
-theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl false (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl false ps s) : InvAt fl false ps s' :=
+theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl vo ps s) : InvAt fl vo ps s' :=
   InvAt.step hU hV h hinv (objPos_step hO hV h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl false (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
+theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State × List C.Event} {tr}
-    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl false ps s.1) : InvAt fl false ps s'.1 := by
+    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl vo ps s.1) : InvAt fl vo ps s'.1 := by
   induction h with
   | refl => exact hinv
   | step hs _ ih => exact ih (InvAt.cstep hU hO hV hs.1 hinv)
