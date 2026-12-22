@@ -1270,7 +1270,8 @@ theorem lower_readonly_covered :
   decide +kernel
 
 /-- A common definition (`GlobalVar.isCommonDef`) of a `const` type is
-refused (`lower.const-common`, `Lower.constCommonCheck`), whether
+refused (an error here; its code, `lower.const-common`, is checked by
+`lower_const_common_ids`), whether
 `Compile.constCovered` covers its type (`const int`) or not (`const
 struct { enum E e; }`); an `int` common is lowered writable and marked
 `common`. -/
@@ -1285,16 +1286,20 @@ theorem lower_const_common :
       (none, none, some (false, true)) := by
   decide +kernel
 
-/-- The rejection identifiers of a lowered global, or `[]` if it lowers. -/
+/-- The outcome of lowering a global: its rejection identifiers, `["ok"]`
+if it lowers, or `["internal"]` on an internal error. -/
 def globalIds (cs : Array Ast.Composite) (g : Ast.GlobalVar) : List String :=
   match Lower.global Target.x86_64_linux cs g with
   | .error (.rejected rs) => (rs.map (·.id)).toList
-  | _ => []
+  | .error (.internal _ _) => ["internal"]
+  | .ok _ => ["ok"]
 
 /-- The `const` common refusal comes before the volatile and size checks,
 so `lower.const-common` is the diagnostic for a `const volatile int`
-common and for a `const enum E` common (whose type has no size without
-its composites here), as for `const int`, `const int[2]` and `int *const`
+common and for a `const enum E` common (to which `C.objSize`, the
+lowering's size query, gives no size: a limitation of that query, as C17
+6.7.2.2p4 gives an enumerated type a compatible integer type), as for
+`const int`, `const int[2]`, `int *const` and `const struct { enum E e; }`
 commons; a common of `const int *` (a pointer to `const`, itself not
 `const`) or of `int` lowers. -/
 theorem lower_const_common_ids :
@@ -1304,10 +1309,12 @@ theorem lower_const_common_ids :
       globalIds #[] { constDecl .tentative (.mk (.array (.mk (.int .int) { const := true } none) (.fixed 2)) {} none) with
         common := true },
       globalIds #[] { constDecl .tentative (.mk (.pointer intTy) { const := true } none) with common := true },
+      globalIds #[enumStruct] { constDecl .tentative (.mk (.composite 0) { const := true } none) with
+        readOnly := true, common := true },
       globalIds #[] { constDecl .tentative (.mk (.pointer cintTy) {} none) with common := true },
       globalIds #[] { constDecl .tentative intTy with common := true }] =
       [["lower.const-common"], ["lower.const-common"], ["lower.const-common"], ["lower.const-common"],
-        ["lower.const-common"], [], []] := by
+        ["lower.const-common"], ["lower.const-common"], ["ok"], ["ok"]] := by
   decide +kernel
 
 /-! ### Globals of positive size
