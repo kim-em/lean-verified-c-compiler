@@ -37,7 +37,7 @@ Basis for each estimate:
   draft) should go green in about 10–16 h. Enums: E1a, E1b and E2b
   (#1280, #1332, #1351) are in train 5; E2a, E2c, E3a and E4 have no PR.
   Varargs 1b-ii (#1378) is in train 5. fn-ptr F3c and F3d are on main
-  (train 4); F3e (#1356) is in its final review round.
+  (train 4); F3e (#1356) is re-merged for train 5.
 - **5.** Trails milestone 4 by a few days. It also needs the `-fcommon`
   driver flag (#1055, draft, after the Q7 stack) and #1135 PR 2 (#1417,
   train 5).
@@ -67,7 +67,7 @@ Targets that are not PLAN.md milestones (estimates, from about
 | Target | Milestone work it rests on | Estimated |
 |---|---|---|
 | nauty: geng, dreadnaut sparse, dreadnaut dense compile | 4 (volatile) | 23 Dec 16:00 – 24 Dec 00:00 |
-| nauty: countg and pickg | 4 (fn-ptr, #1429) | about 24 Dec |
+| nauty: countg and pickg | 4 (fn-ptr F3c, #1326) | compile on main (#1326); full build waits on the volatile flip and #1336 |
 | #290: `CImplements.toImage` (#240) proved on main | 14 | 23 Dec 10:00–16:00 |
 | Quake Q5 (structure results in memory) | 4 | 26–27 Dec |
 | Quake Q7 (`.comm`, commons) | 5 | 25–26 Dec |
@@ -111,13 +111,15 @@ int nauty_kill_request`.
   guard to the link, which lets 9 units compile (#859 stays open).
 - **Link time:** the dreadnaut link is down from about 1100 s to 324 s
   (#1345, on main), under the tracker's 900 s timeout.
-- **countg and pickg** (not tracker rows) also need a function-pointer
-  type with `double` parameters (#1429).
+- **countg and pickg** (not tracker rows) compile on main: #1326 does what
+  #1429 asked. With `-Dvolatile=` and `-fPIE -pie` standing in for the
+  volatile and non-PIE blockers, all 15 of their `runalltests` checks
+  match gcc. The full build waits on the volatile flip and #1336.
 - **noreturn shadowing:** #1423 (train 5) fixes #1422 (four nauty units
   that name a parameter or local `abort`).
 
 Estimates: the three rows compile 23 Dec 16:00 – 24 Dec 00:00 (the flip
-goes green, then train 5); countg and pickg about 24 Dec.
+goes green, then train 5); countg and pickg with them.
 
 ## Quake
 
@@ -137,7 +139,7 @@ lean-cc refuses `-fcommon`.
   26–27 Dec.
 - **Enums.** #1280 → #1332 → #1351 (E1a, E1b, E2b) in train 5; E2a, E2c,
   E3a and E4 have no PR.
-- **fn-ptr.** F3c and F3d are on main; F3e (#1356) is in review.
+- **fn-ptr.** F3c and F3d are on main; F3e (#1356) is in train 5.
 - **Varargs.** 1b-ii (#1378) in train 5.
 
 `net_main.c:953` has known undefined behaviour. It passes one argument
@@ -158,12 +160,10 @@ goes in a tracker note; it is not a guarantee item.
   - #1373 (S2a-0) and #1407 (S2a P3);
   - #1423 (#1422, noreturn shadowing) and #1417 (#1135 PR 2, GNU fold
     guards);
-  - #1433 (volatile iii-2f).
+  - #1433 (volatile iii-2f);
+  - #1356 (fn-ptr F3e), re-merged after its last review round.
 - **In review or being implemented:**
   - #1411, S2a P1, Codex round 3; then S2a P4 (no PR yet);
-  - #1356, fn-ptr F3e, final round;
-  - #1429 (issue), fn-ptr float and double parameters, for nauty countg
-    and pickg;
   - #1387 (draft), volatile c-2c flip: its non-vacuity instance;
   - Quake C1b-ii-b 2b: #1434 (draft, on #1408);
   - Q7 4c-2c: (a) the data image is #1435 (draft, on #1430); (b) the
