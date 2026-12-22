@@ -23,7 +23,8 @@ objects the units allocate have no volatile bit (`C.TyNoVol`, of
 
 * `objsNoVol_of_lower`: the parameters and locals of every definition;
 * `novol_init_of`: every block of the startup memory (`IR.NoVolMem`),
-  for units that lower and link (`Linked.WF`), from a valid `InitMem`,
+  for units that lower, retain nothing (`Profiles.retained`, for
+  `kept_decl`) and link (`Linked.WF`), from a valid `InitMem`,
   given that an incomplete entry of a unit's composite table has no
   members (`hinc`). An object no unit defines takes the declared type of
   one declaration of it, used or not (`InitBlock.objEnv`), and the
@@ -31,9 +32,8 @@ objects the units allocate have no volatile bit (`C.TyNoVol`, of
   used one (`Linked.WF.sameObjType`), but `C.CompMatch` compares the
   members of complete entries only, so an incomplete entry's members are
   unconstrained by the link. `novol_init_of` takes the property that an
-  incomplete entry has no members as its premise `hinc`, and its caller
-  `correctAt` derives it from the intake (`Slice.checkIncomplete`,
-  `check_incompleteAt`).
+  incomplete entry has no members as its premise `hinc`, which the
+  intake gives (`Slice.checkIncomplete`, `check_incompleteAt`).
 
 The route: a type `t` with `hasVolatile t = false` (its own and its
 array elements' qualifiers) whose structures and unions are in a set
@@ -509,8 +509,7 @@ compatibility of an object's declarations across units, C17 6.2.7p2),
 from a valid startup memory (`InitMem`), for units that retain nothing
 (`Profiles.retained`, `kept_decl`), given that every incomplete
 entry of the units' composite tables has no members (`hinc`, taken
-explicitly; `correctAt` derives it from the intake,
-`check_incompleteAt`). A function's block and the environment's own
+explicitly; the intake gives it, `check_incompleteAt`). A function's block and the environment's own
 storage have no declared type (`InitBlock`, `EnvStatic`), and a string
 literal's is an array of characters (`strTy`); a unit's object is a kept
 global (`global_good`); an object no unit defines has the declared type

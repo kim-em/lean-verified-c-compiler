@@ -42,7 +42,8 @@ open SF SliceCheck
 
 /-! ### The units' symbols -/
 
-/-- The functions' symbols of a unit that lowers are distinct (`Names`). -/
+/-- The symbols of a unit that lowers, its objects' and its functions',
+unused declarations included, are distinct (`Names`). -/
 theorem lowerAt_allSyms {fl : Bool} {k : List String} {p : Ast.Program} {U : Lc.Unit} (h : lowerKAt fl k p = .ok U) :
     (Names.allSyms p).Nodup := by
   have hs := (lowerAt_ok h).1

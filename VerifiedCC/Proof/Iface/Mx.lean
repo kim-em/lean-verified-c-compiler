@@ -549,7 +549,8 @@ theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   · rw [h] at h1; cases h1
   · rw [h] at h2; cases h2
 
-/-- The lowered units' interface has no object with a volatile part
+/-- The lowered units' interface has no object with a volatile part, for
+units that retain nothing (as the compiler lowers them)
 (`Open.volsOf`; `Lower.global` refuses one, `global_noVol`). The chain
 no longer uses it: `Main.vols_in` and `Main.vols_correspond` are proved
 for any volatile entries of the lowered units' interface, each a lowered
@@ -572,7 +573,8 @@ theorem vols_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun 
   · rfl
 
 /-- **An object the lowered units' interface lists as volatile**
-(`Open.volsOf`) is a kept global `g` of a unit `u` with a volatile part,
+(`Open.volsOf`), for units that retain nothing (as the compiler lowers
+them), is a kept global `g` of a unit `u` with a volatile part,
 lowered to a global `y` of the unit's lowering, at its label (its symbol
 for external linkage, `localLabel` of the unit's tag otherwise), with
 size `y.size`: `Lower.global` gives a lowered global its type's size

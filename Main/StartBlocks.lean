@@ -225,7 +225,8 @@ theorem symOf_name (u : Nat) (n : String) (l : Linkage) : (C.symOf u n l).name =
 
 /-! ### Each startup block -/
 
-/-- **The startup block of a symbol** is as `Bridge.StartBlock` describes. -/
+/-- **The startup block of a symbol** is as `Bridge.StartBlock` describes,
+for units that retain nothing (as the compiler lowers them). -/
 theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) (hwf : (srcL ps).WF)
     (hT : ∀ P ∈ ps, Frontend.Typed P ∧ Proof.Progress.Scoped P)
     (hU' : Bridge.FuncSymsUnique (middles os lcs)) {FL : Bridge.FlatLayout}
@@ -470,7 +471,8 @@ theorem startBlock_lit (hl : ps.mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
   · intro uo f hk
     rw [hS.kind] at hk; cases hk
 
-/-- **The startup memory** is a `Bridge.StartMem` of the units after the passes. -/
+/-- **The startup memory** is a `Bridge.StartMem` of the units after the
+passes, for units that retain nothing (as the compiler lowers them). -/
 theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) (hwf : (srcL ps).WF)
     (hT : ∀ P ∈ ps, Frontend.Typed P ∧ Proof.Progress.Scoped P)
     (hU' : Bridge.FuncSymsUnique (middles os lcs)) {FL : Bridge.FlatLayout}

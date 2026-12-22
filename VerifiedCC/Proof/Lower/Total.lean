@@ -459,7 +459,7 @@ theorem unit_ok {p : Program} {fl : Bool} (h : Frontend.TypedAt fl p)
   have : (fs.map (·.name.name)).Nodup := hnames ▸ hnd
   exact nodup_of_map' (fun r : SymRef => r.name) (by rw [List.map_map]; exact this)
 
-/-- **`Lower.total`**, at either flag (`lowerAt`; at `false`, `lower`):
+/-- **`Lower.total`**, at either flag (`lowerAt`; at `true`, `lower`):
 on every unit in the first slice (with the flag, the floats slice),
 within `Bounds` and `Names`, with the typing facts of `Typed` at the flag
 and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/

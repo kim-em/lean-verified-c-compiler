@@ -12,16 +12,18 @@ import VerifiedCC.Frontend.TypedFacts
 The lowering keeps the C semantics' symbols (`Lower.unitRefs`,
 `C.unitSyms`), so the linked `Lc` units have the symbols of their C
 sources in the same order (`lower_syms`), every reference resolves to the
-block the C semantics gives it (`resolve_symRef`), and the functions a
-function block designates are the lowerings of the definitions it
-designates in the C semantics (`funcIn_of_funDefIn`). Together with equal
+block the C semantics gives it (`resolve_refOfAt`, `resolve_strAt`), and
+the function a unit's symbol looks up in the lowered units is the
+lowering of the definition it looks up in the C units
+(`funcIn_of_funDefInAt`). Together with equal
 startup memories, this is the part of `Lower.correct` that is about
 linking.
 
 The units may retain declarations (`C.Linked.retained`, the commons'
 rewrites of the linked source, docs/design/COMMONS.md, section 3): the
-link's retained lists are `Profiles.retained` (none for the units as
-elaborated, `srcL`), and the lowering keeps them (`lowerKAt`, `LowersAt`;
+link's retained lists are `Profiles.retained`, which `srcL` reads (none
+for the units as elaborated: the composition's `profilesOfUnits`, as
+`srcOf`), and the lowering keeps them (`lowerKAt`, `LowersAt`;
 `lowerAt` retains nothing, as the compiler). The symbol and resolution
 facts hold at any retained lists (`lower_symsAt`, `resolve_refOfAt`).
 
@@ -190,7 +192,8 @@ theorem LowersAt.getElem? {fl : Bool} {R : Nat → List String} {ps : List Progr
     (ps[i]? = none ∧ us[i]? = none) ∨ ∃ P U, ps[i]? = some P ∧ us[i]? = some U ∧ lowerKAt fl (R i) P = .ok U := by
   simpa using LowersFrom.getElem? h i
 
-/-- Each unit of units that lower lowers, retaining something. -/
+/-- Each unit of units that lower has a successful lowering with some
+keep list, possibly empty. -/
 theorem LowersFrom.pw {fl : Bool} {R : Nat → List String} :
     ∀ {n : Nat} {ps : List Program} {us : List Lc.Unit}, LowersFrom fl R n ps us →
       Pw (fun p U => ∃ k, lowerKAt fl k p = .ok U) ps us
@@ -646,7 +649,7 @@ theorem resolve_strAt {T : Target} {pf : Nat → C.Profile} {R : Nat → List St
   congr 1
   refine congrArg (fun q => _ + List.findIdx q _) ?_
   funext x
-  simp only [Function.comp_def, beq_iff_eq, C.Sym.mk.injEq, Option.some.injEq, Bool.and_eq_true]
+  simp only [Function.comp_def]
   cases hx : x.1 == u <;> cases hy : x.2.symbol == d.symbol <;> simp_all
 
 theorem resolve_refOf {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us)
@@ -831,7 +834,7 @@ class Profiles (ps : List Program) where
   retained : Nat → List String := fun _ => []
 
 /-- The linked C units of the sources (`C.openLTS`'s argument), each at
-its profile (`Profiles`). -/
+its profile and retaining its retained list (`Profiles`). -/
 abbrev srcL (ps : List Program) [Profiles ps] : C.Linked :=
   { target := Target.x86_64_linux, units := ps, profile := Profiles.profile ps, retained := Profiles.retained ps }
 
@@ -841,8 +844,10 @@ theorem srcL_of_nil {ps : List Program} [Profiles ps] (hr : Profiles.retained ps
     srcL ps = { target := Target.x86_64_linux, units := ps, profile := Profiles.profile ps } := by
   unfold srcL; rw [hr]
 
-/-- **A function block designates the lowering of the definition it
-designates in the C semantics.** -/
+/-- **The function a unit's symbol looks up in the lowered units**
+(`Lc.funcIn`) **is the lowering of the definition it looks up in the C
+units** (`C.Linked.funDefIn`). Which block a symbol names is for the
+resolution facts (`resolve_refOfAt`). -/
 theorem funcIn_of_funDefInAt {fl : Bool} {ps : List Program} [Profiles ps] {R : Nat → List String} {us : List Lc.Unit} (h : LowersAt fl R ps us) {u : Nat}
     {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P.view d body fl = .ok fn := by

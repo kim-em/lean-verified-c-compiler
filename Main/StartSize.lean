@@ -122,7 +122,8 @@ theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
   refine .inl (.inr ⟨_, (middleAt_decls _ U).symm ▸ hd, ?_⟩)
   simp only [cfg_symOfRef_refOf]
 
-/-- Where a symbol of the linked source comes from: a kept object, or a
+/-- Where a symbol of the linked source comes from, for units that
+retain nothing (as the compiler lowers them): a kept object, or a
 defined or used function, of some unit. -/
 theorem sym_source (hr : Profiles.retained ps = fun _ => []) {s : C.Sym} (hs : s ∈ (srcL ps).syms) :
     ∃ u P, ps[u]? = some P ∧
@@ -150,7 +151,7 @@ theorem mem_funDefs {s : C.Sym} {u : Nat} {f : FunctionDecl} {b : FunctionBody}
   exact List.mem_filterMap.2 ⟨(u, f), h, by simp [hb]⟩
 
 /-- **The size of a startup block**, for lowered `Typed` units that link
-(`C.Linked.WF`). -/
+(`C.Linked.WF`) and retain nothing (as the compiler lowers them). -/
 theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) (hwf : (srcL ps).WF) :
     ∀ s ∈ (srcL ps).syms, ∀ blk, C.InitBlock (srcL ps) s blk →
       (s, blk.size) ∈ Bridge.symsOf (middles os lcs) := by

@@ -11,7 +11,8 @@ import VerifiedCC.Proof.Lower.VolFree
 /-!
 # The facts of the first slice
 
-`sliceFacts_setting`: units that lower at the flag `fl` (`lowerAt fl`)
+`sliceFacts_setting`: units that lower at the flag `fl` (`LowersAt`,
+each unit by `lowerKAt fl`, retaining its list)
 have the facts of the first slice the step lemmas take:
 
 * `DefsOK`: every definition's
@@ -544,7 +545,7 @@ theorem unitsOf_mem {L : C.Linked} {s : C.Sym} {u : Nat} {P : Program} (h : (u, 
     cases he
     exact fst_mem_of_mem_zipIdx hm
 
-/-- A global object a unit defines has a positive size (`Typed`). -/
+/-- A unit of a symbol's units is the link's unit at its index. -/
 theorem unitsOf_get {L : C.Linked} {s : C.Sym} {u : Nat} {P : Program} (h : (u, P) ∈ L.unitsOf s) :
     L.units[u]? = some P := by
   unfold C.Linked.unitsOf at h

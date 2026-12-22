@@ -62,7 +62,8 @@ def ObjsPos (ps : List Program) [Profiles ps] : Prop :=
       C.objSize Target.x86_64_linux ((srcL ps).comps u) v.type.ty = some n → 0 < n
 
 /-- The setting of `Lower.correct`, at the flag `fl` of the lowering:
-the units `ps` lower to `us` (`lowerAt fl`), are of the first slice with
+the units `ps` lower to `us`, each retaining its retained list
+(`LowersAt fl (Profiles.retained ps)`), are of the first slice with
 its facts at the flag, and link: the progress invariant's facts of the
 units (`Progress.UnitsAt fl`, of `TypedAt fl`), the definitions'
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at

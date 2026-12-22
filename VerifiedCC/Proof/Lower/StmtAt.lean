@@ -126,7 +126,9 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
 setting at `fl` and a startup memory whose objects have positive sizes
 (`ObjPos`), for units that retain nothing (`Profiles.retained`; the
 startup memory's volatile facts `volDeclOK_init` and `volSyms_init` take
-it): `Lower.correct`'s conclusion at `fl`. `correctAt` discharges both premises: the setting from the lowering at `fl` and the linked
+it): `Lower.correct`'s conclusion at `fl`. `correctAt` derives the
+setting, the positive object sizes and each unit's `Admit`, and passes
+the retained-nil premise on: the setting from the lowering at `fl` and the linked
 source's `WF` (`settingAt`; the units' lowerings alone do not give it,
 since two of them may define one external symbol, C17 6.9p5), and the
 object sizes from the lowering and the startup memory's `InitMem`
@@ -147,7 +149,8 @@ theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E
     by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf⟩
 
 /-- **The setting at the flag `fl`, from the lowering**: units that
-lower at `fl` (`lowerAt fl`) and link are `SettingAt fl`, with the
+lower at `fl`, each retaining its retained list
+(`LowersAt fl (Profiles.retained ps)`), and link are `SettingAt fl`, with the
 facts of their definitions, results and objects (`sliceFacts_setting`). -/
 theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
     (hl : LowersAt fl (Profiles.retained ps) ps us) (hwf : (srcL ps).WF) : SettingAt fl ps us := by
@@ -158,13 +161,15 @@ theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
     ⟨objsNoVol_of_lower hl, bodiesPT_of_admit fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP)⟩⟩
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that
-lower at `fl` and link, run from a startup memory of their C sources
+lower at `fl` (`LowersAt`), retain nothing (`Profiles.retained`; until
+the retained entries' facts are carried over, docs/design/COMMONS.md,
+section 3) and link, run from a startup memory of their C sources
 (up to recorded placement facts, `Progress.InitMemUpTo`, as in
 `CorrectStatement`), refine them. At `true` this is `Lower.correct`'s
 conclusion (`Final.lean`: `lower` is `lowerAt true` since #692's S3b),
 covering the floats slice; at `false` it is the integer slice's. Both
 come with `TypedAt fl` and `Scoped` from the
-lowering itself (`SF.lowerAt_units`: `lowerAt fl` runs
+lowering itself (`SF.lowerAt_units`: `lowerKAt fl` runs
 `sourceCheckAt fl`). -/
 theorem correctAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
     (hl : LowersAt fl (Profiles.retained ps) ps us) (hr : Profiles.retained ps = fun _ => [])

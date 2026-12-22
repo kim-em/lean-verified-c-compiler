@@ -22,7 +22,8 @@ Regressions for floats PR 3b-2h2's relations with the floats slice
   intake's blanket refusal of the pragma with floats, `Slice.fenvPragmas`);
 - `lowerAt true` keeps the intake's bounds (`bounds.params`);
 - what `Typed` at `false` admits and lowers at the flag, and
-  `SettingAt true` lowers with `lowerAt true`;
+  `SettingAt true` lowers, each unit retaining its retained list
+  (`LowersAt true (Profiles.retained ps)`);
 - `RetsOKAt true` holds (`retsOKAt`), and applies to `int f(double x)`,
   which lowers at the flag only, and to a `double` result;
 - an expression state is matched at the flag through `ExprAtAt.ms` and
@@ -135,7 +136,7 @@ def many22Src : String :=
   | .error _ => none) = some true
 
 /-- **The setting at the flag lowers at the flag** (`SettingAt.lower`,
-`lowerAt true`). -/
+`LowersAt true`, retaining the instance's lists). -/
 example {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt true ps us) :
     LowersAt true (Profiles.retained ps) ps us :=
   h.lower
