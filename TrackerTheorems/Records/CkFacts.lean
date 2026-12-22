@@ -155,7 +155,7 @@ abbrev ckIAct (A : Act) (c : BlockId) : Act := bindFrom A ["b", "r"] c
 /-- The memory at `checksum`'s entry from the caller's `m`, for the call
 `checksum(recs, 6)` with `recs` the start of block `bd`. -/
 abbrev ckEntry (L : Linked) (u : Nat) (m : Mem) (bd : BlockId) : Mem :=
-  pushArgs (L.declTy u) m ckBody.params.toList [.ptr (.blk bd 0), .int 6]
+  pushArgs (L.declTy u) m ckBody.params.toList [.ptr (.blk bd 0 .whole), .int 6]
 
 /-- `checksum`'s local `x`. -/
 def ckLV (x : String) : LocalVar := ((Act.start 0 ckDecl ckBody).localVar x).get!
@@ -295,14 +295,14 @@ record from there: the member's location is `o` plus its offset (C17
 alignment included, and those bytes are integer bytes). -/
 theorem pureVal_rMem {j : Nat} {mb : Member} (hmb : memberOf program.composites 10 j = some mb)
     (hvm : mb.type.quals.volatile = false) (hle : mb.offset ≤ 8) {bd : BlockId} {o : Nat} {blk : Block}
-    (hr : ptrCellAt M (c + 1) 0 8 = some (.blk bd o)) (hblk : M.blocks bd = some blk) (hal : blk.alive = true)
+    (hr : ptrCellAt M (c + 1) 0 8 = some (.blk bd o .whole)) (hblk : M.blocks bd = some blk) (hal : blk.alive = true)
     (hobj : blk.isObject = true) (hin : o + 8 ≤ blk.size) (l : List SrcPos) :
     pureVal ⟨L, ckIAct A c⟩ M (rMem j l) = cellValAt M bd (o + mb.offset) 4 false 4 := by
   have hmb' : memberOf (L.comps (ckIAct A c).unit) 10 j = some mb := by rw [(hA.inner c).unit, hC]; exact hmb
-  have hpr : ptrVal ⟨L, ckIAct A c⟩ M (rdV "r" tPcR l[0]! l[1]!) = some (.blk bd o) :=
+  have hpr : ptrVal ⟨L, ckIAct A c⟩ M (rdV "r" tPcR l[0]! l[1]!) = some (.blk bd o .whole) :=
     ptrVal_rdLocal rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, ckIAct_r]) (access_tPcR hT) hr
   have hloc : locVal ⟨L, ckIAct A c⟩ M (.mk (.member (.mk (.deref (rdV "r" tPcR l[0]! l[1]!) false) tcR .lvalue l[2]!)
-      10 j) tcU .lvalue l[3]!) = some (.blk bd (o + mb.offset)) := by
+      10 j) tcU .lvalue l[3]!) = some (.blk bd (o + mb.offset) .whole) := by
     rw [locVal_member, locVal_deref, hpr]
     exact memberPtr_blk (X := ⟨L, ckIAct A c⟩) hmb' (by rw [(hA.inner c).unit, hC]; exact compSize_rec) hle hblk hal
       hobj hin
@@ -316,7 +316,7 @@ theorem pureVal_rMem {j : Nat} {mb : Member} (hmb : memberOf program.composites 
 for `s`'s cell holding `s` and `r`'s the eight fragments of the pointer
 `o` bytes into a live object block (`ptrCellAt`) whose record there has the members `k` and `v`. -/
 theorem pureVal_stepE {s k v : Nat} (hs : cellVal M (b + 2) 4 false 4 = some (s : Int)) (hs32 : s < 2 ^ 32)
-    {bd : BlockId} {o : Nat} {blk : Block} (hr : ptrCellAt M (c + 1) 0 8 = some (.blk bd o))
+    {bd : BlockId} {o : Nat} {blk : Block} (hr : ptrCellAt M (c + 1) 0 8 = some (.blk bd o .whole))
     (hblk : M.blocks bd = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true) (hin : o + 8 ≤ blk.size)
     (hk : cellValAt M bd o 4 false 4 = some (k : Int)) (hv : cellValAt M bd (o + 4) 4 false 4 = some (v : Int))
     (l lk lv : List SrcPos) :
@@ -356,17 +356,17 @@ of a pointer to the array's start (`ptrCellAt`), `i`'s holding `i < 6`,
 and the array's block a live, writable object of at least 48 bytes, its
 recorded alignment a multiple of 16 (`CellAt`; a read-only array is not
 covered). -/
-theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.blk bd 0))
+theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.blk bd 0 .whole))
     (hi : cellVal M (b + 3) 4 true 4 = some (i : Int)) (hi6 : i < 6) (hD : CellAt M bd 48 16) (l : List SrcPos) :
-    argVals ⟨L, ckIAct A c⟩ M [elemP l] = some [.ptr (.blk bd (8 * i))] := by
+    argVals ⟨L, ckIAct A c⟩ M [elemP l] = some [.ptr (.blk bd (8 * i) .whole)] := by
   obtain ⟨blk, hb, hok⟩ := hD
-  have hpd : ptrVal ⟨L, ckIAct A c⟩ M (rdV "recs" tPcR l[0]! l[1]!) = some (.blk bd 0) :=
+  have hpd : ptrVal ⟨L, ckIAct A c⟩ M (rdV "recs" tPcR l[0]! l[1]!) = some (.blk bd 0 .whole) :=
     ptrVal_rdLocal rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, (hA.inner c).recs]) (access_tPcR hT) hd
   have hri : pureVal ⟨L, ckIAct A c⟩ M (rdV "i" tI l[2]! l[3]!) = some (i : Int) :=
     pureVal_rdInt rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, (hA.inner c).i]) (access_tI hT) hi
   have hpa := ptrVal_ptrAdd (sz := 8) (pt := tPcR) (cat := .rvalue) (l := l[4]!) hpd hri hb hok.2.1
     (by simp [Block.isObject, hok.2.2.1]) (Nat.zero_le _) (by omega) (by have := hok.2.2.2.1; omega)
-  have hel : ptrVal ⟨L, ckIAct A c⟩ M (elemP l) = some (.blk bd (8 * i)) := by
+  have hel : ptrVal ⟨L, ckIAct A c⟩ M (elemP l) = some (.blk bd (8 * i) .whole) := by
     rw [ptrVal_addrOf, locVal_deref, hpa]; congr 2; omega
   have hpv : pureVal ⟨L, ckIAct A c⟩ M (elemP l) = none := by simp [pureVal]
   simp [argVals, argVal, hpv, hel]
@@ -378,8 +378,8 @@ array's block a live, writable object of at least 48 bytes, its recorded
 alignment a multiple of 16 (`CellAt`; a read-only array is not covered),
 is the same pointer: it is aligned for `struct rec` (C17 6.3.2.3p7). -/
 theorem ptrVal_castB (hP : L.prog u = program) {bd : BlockId} {i : Nat}
-    (hb : ptrCellAt M c 0 8 = some (.blk bd (8 * i))) (hD : CellAt M bd 48 16) (l : List SrcPos) (f₁ f₂ : Bool) :
-    ptrVal ⟨L, ckIAct A c⟩ M (castB l f₁ f₂) = some (.blk bd (8 * i)) := by
+    (hb : ptrCellAt M c 0 8 = some (.blk bd (8 * i) .whole)) (hD : CellAt M bd 48 16) (l : List SrcPos) (f₁ f₂ : Bool) :
+    ptrVal ⟨L, ckIAct A c⟩ M (castB l f₁ f₂) = some (.blk bd (8 * i) .whole) := by
   obtain ⟨blk, hbk, hok⟩ := hD
   exact ptrVal_castLocal rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, ckIAct_b]) (access_tPcUC hT) hb rfl
     rfl hbk hok.2.1

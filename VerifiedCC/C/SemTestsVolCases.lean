@@ -129,7 +129,7 @@ def cB (X : Ctx) (size : Nat) (t : QualType) : Block :=
 /-! ### GNU `i += p` -/
 
 def ipaR : RExpr :=
-  .op (.intPtrAddAssign (lv intTy) (rv ptrTy) 4 .pointerToInt) intTy [.loc (.blk 0 4) [], .val (.ptr (.blk 0 0)) []]
+  .op (.intPtrAddAssign (lv intTy) (rv ptrTy) 4 .pointerToInt) intTy [.loc (.blk 0 4 .whole) [], .val (.ptr (.blk 0 0 .whole)) []]
 
 theorem intPtrAdd_vol_ub (a : Act) : RedUB ⟨L, a⟩ ipaR (mem 8 seven SemTestsVolatile.vI2) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
@@ -141,7 +141,7 @@ pointer, which the semantics does not model (`NodeInSlice`). -/
 def ipgR : RExpr :=
   .op (.intPtrAddAssign (lv intTy) (.mk (.var (.global "g"))
       (.mk (.pointer (.mk (.function ⟨intTy, [], false, true⟩) {} none)) {} none) .rvalue default) 1 .pointerToInt)
-    intTy [.loc (.blk 0 4) [], .val (.ptr (.blk 0 0)) []]
+    intTy [.loc (.blk 0 4 .whole) [], .val (.ptr (.blk 0 0 .whole)) []]
 
 /-- **So it stays a refusal on a volatile object**: not undefined
 (`RedUB.volObj` asks `RedInSlice`), though it would touch `v`. -/
@@ -157,7 +157,7 @@ theorem vol_fnptr_add_not_ub (a : Act) : ¬ RedUB ⟨L, a⟩ ipgR (mem 8 seven S
     simp only [accessed, ipgR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; cases hc
   | picked hrm hc hpk =>
     obtain ⟨_, _, _, _, ht, ha, -, -, hres⟩ := hc; cases ht; cases ha
-    have hres' : Mem.Resolve _ (.blk 0 4) _ _ _ _ := hres
+    have hres' : Mem.Resolve _ (.blk 0 4 .whole) _ _ _ _ := hres
     cases hres'
     obtain ⟨-, i, -, hu⟩ := hrm.pickAt rfl hpk
     simp only [SemTestsVolatile.blk, seven] at hu; split at hu <;> cases hu
@@ -167,13 +167,13 @@ theorem vol_fnptr_add_not_ub (a : Act) : ¬ RedUB ⟨L, a⟩ ipgR (mem 8 seven S
 /-! ### `nullptr_t` -/
 
 def nptrTy : QualType := .mk .nullptr {} none
-def nload : RExpr := .op (.conv .lvalue (lv nptrTy) false false []) nptrTy [.loc (.blk 0 0) []]
-def nstore : RExpr := .op (.assign (lv nptrTy) (rv nptrTy)) nptrTy [.loc (.blk 0 0) [], .val (.int 0) []]
+def nload : RExpr := .op (.conv .lvalue (lv nptrTy) false false []) nptrTy [.loc (.blk 0 0 .whole) []]
+def nstore : RExpr := .op (.assign (lv nptrTy) (rv nptrTy)) nptrTy [.loc (.blk 0 0 .whole) [], .val (.int 0) []]
 
 /-- Block 0's declared type in the `nullptr_t` tests: `volatile nullptr_t`. -/
 def vnTy : DeclTy := SemTests.fixTy (.mk .nullptr { volatile := true } none)
 
-theorem resolve8 {ty : DeclTy} : (mem 8 zeros ty).Resolve (.blk 0 0) 8 8 0 0 :=
+theorem resolve8 {ty : DeclTy} : (mem 8 zeros ty).Resolve (.blk 0 0 .whole) 8 8 0 0 :=
   .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))
 
 theorem nullptr_vol_read_ub (a : Act) : RedUB ⟨L, a⟩ nload (mem 8 zeros vnTy) :=
@@ -200,21 +200,21 @@ undefined (C17 6.7.3p6, `RedUB.volObj`, `accessed`), also when a call in
 the index rules out the early read's `RedUB.earlyVolObj`. -/
 theorem vm_ptr_compound_vol_obj_ub (a : Act) (i e : Ast.Expr) :
     RedUB ⟨L, a⟩ (.op (.vmPtrCompoundAssign (lv vmPtrTy) i e false) vmPtrTy
-      [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 12) []]) (mem 8 zeros vmPDecl) :=
+      [.loc (.blk 0 0 .whole) [], .val (.int 1) [], .val (.int 12) []]) (mem 8 zeros vmPDecl) :=
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 /-- ... and so with its read held (`Red.vmCompoundHeld`). -/
 theorem vm_ptr_compound_held_vol_obj_ub (a : Act) (i e : Ast.Expr) :
     RedUB ⟨L, a⟩ (.op (.vmPtrCompoundAssign (lv vmPtrTy) i e false) vmPtrTy
-      [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg (List.replicate 8 (.int 0))) [], .val (.int 12) []])
+      [.loc (.blk 0 0 .whole) [], .val (.int 1) [], .val (.agg (List.replicate 8 (.int 0))) [], .val (.int 12) []])
       (mem 8 zeros vmPDecl) :=
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 /-- ... and so for `(*(int (**)[n])&p)++`. -/
 theorem vm_ptr_incdec_vol_obj_ub (a : Act) (e : Ast.Expr) :
-    RedUB ⟨L, a⟩ (.op (.vmPtrIncDec false true (lv vmPtrTy) e) vmPtrTy [.loc (.blk 0 0) [], .val (.int 12) []])
+    RedUB ⟨L, a⟩ (.op (.vmPtrIncDec false true (lv vmPtrTy) e) vmPtrTy [.loc (.blk 0 0 .whole) [], .val (.int 12) []])
       (mem 8 zeros vmPDecl) :=
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
@@ -722,7 +722,7 @@ def vxMem : Mem :=
 
 def rwInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .readWrite] #[]
 
-theorem vx_resolve : vxMem.Resolve (.blk 0 0) 4 4 0 0 :=
+theorem vx_resolve : vxMem.Resolve (.blk 0 0 .whole) 4 4 0 0 :=
   .blk rfl rfl rfl (by decide) (SemTestsAsm.aligned rfl rfl (by decide))
 
 theorem vx_placed : vxMem.AllPlaced := by
@@ -734,14 +734,14 @@ undefined when its output is stored (`Step.asmRetVolUB`), not before: the
 block starts, a return, which stores to `x` through an `int` lvalue, is
 undefined, and a trap, which stores nothing, is not. -/
 theorem asm_vol_out_ub (log : List Event) (k : Cont) (a : Act) :
-    (∃ m', Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0) []) (.asmOp SemTestsAsm.outInfo
+    (∃ m', Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0 .whole) []) (.asmOp SemTestsAsm.outInfo
         #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [none] 0) k a [] vxMem) (some (.asm SemTestsAsm.outInfo [none]))
-        (.wait [.asm SemTestsAsm.outInfo [none] [] [] [(.blk 0 0, SemTestsAsm.intTy)] k a] m')) ∧
-    Step SemTestsAsm.L .any log (.wait [.asm SemTestsAsm.outInfo [none] [] [] [(.blk 0 0, SemTestsAsm.intTy)] k a] vxMem)
+        (.wait [.asm SemTestsAsm.outInfo [none] [] [] [(.blk 0 0 .whole, SemTestsAsm.intTy)] k a] m')) ∧
+    Step SemTestsAsm.L .any log (.wait [.asm SemTestsAsm.outInfo [none] [] [] [(.blk 0 0 .whole, SemTestsAsm.intTy)] k a] vxMem)
       (some (.asmRet [.mk 32 1] [] none)) .wrong ∧
-    Step SemTestsAsm.L .any log (.wait [.asm SemTestsAsm.outInfo [none] [] [] [(.blk 0 0, SemTestsAsm.intTy)] k a] vxMem)
+    Step SemTestsAsm.L .any log (.wait [.asm SemTestsAsm.outInfo [none] [] [] [(.blk 0 0 .whole, SemTestsAsm.intTy)] k a] vxMem)
       none .trapped :=
-  ⟨⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) rfl rfl SemTestsAsm.outInfo_ok .refl vx_placed
+  ⟨⟨_, .asmEnter (rs := [.loc (.blk 0 0 .whole) []]) (xs := [[]]) rfl rfl SemTestsAsm.outInfo_ok .refl vx_placed
     (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl vx_resolve .nil)
     (SemTestsAsm.nc_reads (by simp [asmFootprints, asmItems, SemTestsAsm.outInfo, SemTestsAsm.mkInfo, RExpr.touched]))
     (SemTestsAsm.disj_single _)
@@ -762,10 +762,10 @@ entry of `asm ("" : "=r"(*(int *)&x))`, `x` defined `volatile`, undefined
 (the block can start, `asm_vol_out_ub`; `Step.asmVolUB` is for a
 read-write output). -/
 theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
-    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0) []) (.asmOp SemTestsAsm.outInfo
+    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0 .whole) []) (.asmOp SemTestsAsm.outInfo
       #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [none] 0) k a [] vxMem) none .wrong := by
-  have hrs : ∀ {rs : List RExpr}, [none].set 0 (some (RExpr.loc (.blk 0 0) [])) = rs.map some →
-      rs = [.loc (.blk 0 0) []] := by
+  have hrs : ∀ {rs : List RExpr}, [none].set 0 (some (RExpr.loc (.blk 0 0 .whole) [])) = rs.map some →
+      rs = [.loc (.blk 0 0 .whole) []] := by
     intro rs hh; rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh; subst hh; rfl
   intro h
   cases h with
@@ -800,7 +800,7 @@ theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
       SemTestsAsm.share_none (by simp [asmMemory, SemTestsAsm.outInfo, SemTestsAsm.mkInfo]), trivial⟩
 
 theorem rwInfo_ok :
-    AsmItemsOK T #[] (asmItems rwInfo #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [.loc (.blk 0 0) []]) := by
+    AsmItemsOK T #[] (asmItems rwInfo #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [.loc (.blk 0 0 .whole) []]) := by
   intro it hit
   simp [asmItems, rwInfo, SemTestsAsm.mkInfo, SemTestsAsm.oR] at hit
   subst hit
@@ -809,9 +809,9 @@ theorem rwInfo_ok :
 /-- **`"+r"` is undefined before the block**, which reads `x` first
 (`Step.asmVolUB`). -/
 theorem asm_vol_rw_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
-    Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0) [])
+    Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0 .whole) [])
       (.asmOp rwInfo #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [none] 0) k a stk vxMem) none .wrong :=
-  .asmVolUB (j := 0) (rs := [.loc (.blk 0 0) []]) rfl rfl rfl rfl (by decide) rfl rfl rfl rfl vx_resolve rfl
+  .asmVolUB (j := 0) (rs := [.loc (.blk 0 0 .whole) []]) rfl rfl rfl rfl (by decide) rfl rfl rfl rfl vx_resolve rfl
     (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (asm_single_disjoint (by simp [asmItems, rwInfo, SemTestsAsm.mkInfo])) rwInfo_ok .refl vx_placed
 
@@ -823,19 +823,19 @@ with both evaluated, the read-write output of the volatile `x` beside
 another output of `x` makes the block neither start nor undefined
 (`Step.asmVolUB` asks `AsmOutsDisjoint`, as `asmUB` does). -/
 theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
-    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0) []) (.asmOp ovVInfo
+    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0 .whole) []) (.asmOp ovVInfo
       #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy] #[]
-      [some (.loc (.blk 0 0) []), none] 1) k a stk vxMem) none .wrong := by
-  have hrs2 : ∀ {rs : List RExpr}, [some (RExpr.loc (.blk 0 0) []), none].set 1 (some (.loc (.blk 0 0) [])) =
-      rs.map some → rs = [.loc (.blk 0 0) [], .loc (.blk 0 0) []] := by
+      [some (.loc (.blk 0 0 .whole) []), none] 1) k a stk vxMem) none .wrong := by
+  have hrs2 : ∀ {rs : List RExpr}, [some (RExpr.loc (.blk 0 0 .whole) []), none].set 1 (some (.loc (.blk 0 0 .whole) [])) =
+      rs.map some → rs = [.loc (.blk 0 0 .whole) [], .loc (.blk 0 0 .whole) []] := by
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl⟩ := hh; rfl
   have hov : ∀ {m₀ : Mem}, m₀.blocks 0 = vxMem.blocks 0 →
       ¬ AsmOutsDisjoint T m₀ (asmItems ovVInfo #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy] #[]
-        [.loc (.blk 0 0) [], .loc (.blk 0 0) []]) := by
+        [.loc (.blk 0 0 .whole) [], .loc (.blk 0 0 .whole) []]) := by
     intro m₀ hb0 hd
-    have hr0 : Mem.Resolve m₀ (.blk 0 0) 4 4 0 0 := .blk hb0 rfl rfl (by decide) (SemTestsAsm.aligned hb0 rfl (by decide))
-    have := hd 0 1 _ _ (.blk 0 0) [] (.blk 0 0) [] _ _ _ _ 0 0 0 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hr0 hr0
+    have hr0 : Mem.Resolve m₀ (.blk 0 0 .whole) 4 4 0 0 := .blk hb0 rfl rfl (by decide) (SemTestsAsm.aligned hb0 rfl (by decide))
+    have := hd 0 1 _ _ (.blk 0 0 .whole) [] (.blk 0 0 .whole) [] _ _ _ _ 0 0 0 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hr0 hr0
     simp [Chunk.size] at this; exact absurd this (by decide)
   intro h
   cases h with
@@ -890,7 +890,7 @@ theorem revealMore_dup {m₀ : Mem} : Mem.RevealMore dupMem m₀ → m₀ = dupM
   | dead hr _ ih =>
     intro he; subst he; apply ih
     cases hr with
-    | @fresh b _ _ _ hb hal _ _ =>
+    | @fresh b _ _ _ _ hb hal _ _ =>
       rcases b with _ | _ | b <;> simp [dupMem] at hb <;> subst hb <;>
         simp [SemTestsDeep.fullBlk, dupBlk, SemTestsDeep.oneBlk] at hal
     | _ => rfl
@@ -910,18 +910,18 @@ def dupOuts : Array Ast.Expr := #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.
 `rf-asmplace-apart`). -/
 theorem asm_place_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     ¬ Step SemTestsAsm.L .any log
-      (.expr (.loc (.blk 1 0) []) (.asmOp dupInfo dupOuts #[] [some (.loc (.blk 1 0) []), none] 1) k a stk dupMem)
+      (.expr (.loc (.blk 1 0 .whole) []) (.asmOp dupInfo dupOuts #[] [some (.loc (.blk 1 0 .whole) []), none] 1) k a stk dupMem)
       none .wrong := by
-  have hrs : ∀ {rs : List RExpr}, [some (RExpr.loc (.blk 1 0) []), none].set 1 (some (.loc (.blk 1 0) [])) =
-      rs.map some → rs = [.loc (.blk 1 0) [], .loc (.blk 1 0) []] := by
+  have hrs : ∀ {rs : List RExpr}, [some (RExpr.loc (.blk 1 0 .whole) []), none].set 1 (some (.loc (.blk 1 0 .whole) [])) =
+      rs.map some → rs = [.loc (.blk 1 0 .whole) [], .loc (.blk 1 0 .whole) []] := by
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl⟩ := hh; rfl
-  have hres : dupMem.Resolve (.blk 1 0) 4 1 1 0 := .blk rfl rfl rfl (by decide) fun _ _ => Nat.mod_one _
+  have hres : dupMem.Resolve (.blk 1 0 .whole) 4 1 1 0 := .blk rfl rfl rfl (by decide) fun _ _ => Nat.mod_one _
   intro h
   cases h with
   | asmPlaceUB _ hr _ hd _ =>
     obtain rfl := hrs hr
-    have := hd 0 1 _ _ (.blk 1 0) [] (.blk 1 0) [] _ _ _ _ 1 0 1 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hres
+    have := hd 0 1 _ _ (.blk 1 0 .whole) [] (.blk 1 0 .whole) [] _ _ _ _ 1 0 1 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hres
       (hres)
     simp [Chunk.size] at this; exact absurd this (by decide)
   | asmUB _ _ _ hrm hpl => exact dup_not_placed ⟨_, hrm, hpl⟩
@@ -975,11 +975,11 @@ def ovpInfo : AsmInfo := SemTestsAsm.mkInfo
 def ovpOuts : Array Ast.Expr := #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy,
   SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy]
 def ovpRs : List RExpr :=
-  [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .loc (.blk 1 0) [], .loc (.blk 1 2) [], .loc (.blk 1 2) []]
+  [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .loc (.blk 1 0 .whole) [], .loc (.blk 1 2 .whole) [], .loc (.blk 1 2 .whole) []]
 
 /-- The operands evaluated before the last. -/
 def ovpRes : List (Option RExpr) :=
-  [some (.loc (.blk 0 0) []), some (.loc (.blk 1 0) []), some (.loc (.blk 1 0) []), some (.loc (.blk 1 2) []), none]
+  [some (.loc (.blk 0 0 .whole) []), some (.loc (.blk 1 0 .whole) []), some (.loc (.blk 1 0 .whole) []), some (.loc (.blk 1 2 .whole) []), none]
 
 /-- Revealing addresses keeps every block but for its address. -/
 theorem revealMore_fields {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
@@ -999,7 +999,7 @@ theorem revealMore_fields {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
   | dead hr _ ih =>
     intro b blk hb
     cases hr with
-    | @fresh b' _ _ _ hb' =>
+    | @fresh b' _ _ _ _ hb' =>
       by_cases hbb : b = b'
       · subst hbb; rw [hb] at hb'; cases hb'
         obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
@@ -1021,17 +1021,17 @@ theorem ovp_overlap {m₀ : Mem} (hrm : Mem.RevealMore ovpMem m₀) (hpl : m₀.
   have hobj : blk.isObject = true := by simp [Block.isObject, hk]
   obtain ⟨a, ha⟩ := Option.isSome_iff_exists.1 (hpl 1 blk hb1)
   have hres : ∀ off, (∀ pl, m₀.Consistent pl → (a + off) % 4 = 0) → off + 4 ≤ 8 →
-      m₀.Resolve (.blk 1 off) 4 4 1 off := fun off h hle =>
+      m₀.Resolve (.blk 1 off .whole) 4 4 1 off := fun off h hle =>
     .blk hb1 hlive hobj (by omega) (fun pl hc => by
-      simp only [Mem.locOf, SemTestsAsm.placed hb1 ha hc.1]; exact h pl hc.1)
+      simp only [Mem.locOf, Ptr.loc, SemTestsAsm.placed hb1 ha hc.1]; exact h pl hc.1)
   have hpar : ∀ pl, m₀.Consistent pl → a % 2 = 0 := fun pl hc => by
     have := (hc.1 1 blk hb1).1; rw [SemTestsAsm.placed hb1 ha hc, hal] at this; exact this
   by_cases h4 : a % 4 = 0
   · have hr := hres 0 (fun _ _ => by omega) (by decide)
-    have := hd 1 2 _ _ (.blk 1 0) [] (.blk 1 0) [] _ _ _ _ 1 0 1 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hr hr
+    have := hd 1 2 _ _ (.blk 1 0 .whole) [] (.blk 1 0 .whole) [] _ _ _ _ 1 0 1 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hr hr
     simp [Chunk.size] at this; exact absurd this (by decide)
   · have hr := hres 2 (fun pl hc => by have := hpar pl hc; omega) (by decide)
-    have := hd 3 4 _ _ (.blk 1 2) [] (.blk 1 2) [] _ _ _ _ 1 2 1 2 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hr hr
+    have := hd 3 4 _ _ (.blk 1 2 .whole) [] (.blk 1 2 .whole) [] _ _ _ _ 1 2 1 2 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hr hr
     simp [Chunk.size] at this; exact absurd this (by decide)
 
 /-- **Overlap is judged in the execution's placement** (`Step.asmVolUB`,
@@ -1042,9 +1042,9 @@ block neither start nor undefined. Before the placement neither pair
 resolves (each is aligned to 4 in some placements only), but in every
 complete one a pair resolves and overlaps (`ovp_overlap`). -/
 theorem asm_vol_overlap_placed_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
-    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 1 2) []) (.asmOp ovpInfo ovpOuts #[] ovpRes 4) k a stk ovpMem)
+    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 1 2 .whole) []) (.asmOp ovpInfo ovpOuts #[] ovpRes 4) k a stk ovpMem)
       none .wrong := by
-  have hrs : ∀ {rs : List RExpr}, ovpRes.set 4 (some (.loc (.blk 1 2) [])) = rs.map some → rs = ovpRs := by
+  have hrs : ∀ {rs : List RExpr}, ovpRes.set 4 (some (.loc (.blk 1 2 .whole) [])) = rs.map some → rs = ovpRs := by
     intro rs hh
     rcases rs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩⟩⟩ <;> simp [ovpRes] at hh
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hh; rfl
@@ -1079,7 +1079,7 @@ def mixVInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .readWrite, SemTes
 object (`AsmItemsOK`). -/
 theorem mixV_not_ok :
     ¬ AsmItemsOK T #[] (asmItems mixVInfo #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsVolatile.vintTy] #[]
-      [.loc (.blk 0 0) [], .loc (.blk 1 0) []]) := by
+      [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) []]) := by
   intro hok
   have := (hok _ (List.mem_cons_of_mem _ (List.mem_singleton_self _))).1 (by decide)
   exact absurd this.1 (by decide)
@@ -1090,11 +1090,11 @@ of the volatile `x` beside a register output of the volatile `w` makes
 the block neither start nor undefined (`Step.asmVolUB` asks
 `AsmItemsOK`, as `asmUB` does). -/
 theorem asm_vol_mixed_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
-    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 1 0) []) (.asmOp mixVInfo
+    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 1 0 .whole) []) (.asmOp mixVInfo
       #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsVolatile.vintTy] #[]
-      [some (.loc (.blk 0 0) []), none] 1) k a stk vxMem) none .wrong := by
-  have hrs2 : ∀ {rs : List RExpr}, [some (RExpr.loc (.blk 0 0) []), none].set 1 (some (.loc (.blk 1 0) [])) =
-      rs.map some → rs = [.loc (.blk 0 0) [], .loc (.blk 1 0) []] := by
+      [some (.loc (.blk 0 0 .whole) []), none] 1) k a stk vxMem) none .wrong := by
+  have hrs2 : ∀ {rs : List RExpr}, [some (RExpr.loc (.blk 0 0 .whole) []), none].set 1 (some (.loc (.blk 1 0 .whole) [])) =
+      rs.map some → rs = [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) []] := by
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl⟩ := hh; rfl
   intro h
@@ -1154,7 +1154,7 @@ def XB : Ctx :=
 /-- The read of the bit-field `x.f`, `x` at block 0. -/
 def bfRead (x : Ast.Expr) : RExpr :=
   .op (.conv .lvalue (.mk (.bitField x 0 0) uintTy .lvalue default) false false []) uintTy
-    [.op (.bitField x 0 0) uintTy [.loc (.blk 0 0) []]]
+    [.op (.bitField x 0 0) uintTy [.loc (.blk 0 0 .whole) []]]
 
 /-- `*p`, for `struct sb *p`: it names no object. -/
 def starP : Ast.Expr :=
@@ -1171,7 +1171,7 @@ def vsbTy : QualType := .mk (.composite 0) { volatile := true } none
 def memB (t : QualType) : Mem :=
   { blocks := fun b => if b = 0 then some { blk 8 with ty := XB.L.declTy 0 t } else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-theorem bfAt0 (t : QualType) : BFAt (XB.L.comps XB.act.unit) (memB t) 0 0 (.blk 0 0) bfF0 0 0 :=
+theorem bfAt0 (t : QualType) : BFAt (XB.L.comps XB.act.unit) (memB t) 0 0 (.blk 0 0 .whole) bfF0 0 0 :=
   ⟨_, 8, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))⟩
 
 /-- **A read of `(*p).f` for `p` pointing to a `volatile struct sb`** (all
@@ -1293,7 +1293,7 @@ def ldQT : QualType := .mk (.float .longDouble) {} none
 def bfLd : RExpr :=
   .op (.compoundAssign .add .longDouble (.mk (.bitField starP 0 0) uintTy .lvalue default) (rv ldQT) ldQT .usualArith
       .assign false) uintTy
-    [.op (.bitField starP 0 0) uintTy [.loc (.blk 0 0) []], .val (.int 1) []]
+    [.op (.bitField starP 0 0) uintTy [.loc (.blk 0 0 .whole) []], .val (.int 1) []]
 
 /-- **A bit-field access the semantics does not cover stays a refusal on
 a volatile structure**: `(*p).f += 1.0L` computes in `long double`,
@@ -1376,10 +1376,10 @@ the structure through a non-volatile lvalue, and is undefined
 a `va_copy` from it, a `va_arg` and a `va_end` on it, and a `va_copy` of
 an ordinary list into it. -/
 theorem va_vol_ub : RedUB SemTestsVarargs.X (SemTestsVarargs.startR SemTestsVarargs.ap) vapMem ∧
-    RedUB SemTestsVarargs.X (SemTestsVarargs.copyR (.blk 1 0) SemTestsVarargs.ap) vapMem ∧
+    RedUB SemTestsVarargs.X (SemTestsVarargs.copyR (.blk 1 0 .whole) SemTestsVarargs.ap) vapMem ∧
     RedUB SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.intTy SemTestsVarargs.ap) vapMem ∧
     RedUB SemTestsVarargs.X (SemTestsVarargs.endR SemTestsVarargs.ap) vapMem ∧
-    RedUB SemTestsVarargs.X (SemTestsVarargs.copyR SemTestsVarargs.ap (.blk 1 0)) vapMem := by
+    RedUB SemTestsVarargs.X (SemTestsVarargs.copyR SemTestsVarargs.ap (.blk 1 0 .whole)) vapMem := by
   have hr : vapMem.Resolve (vapMem.norm SemTestsVarargs.ap) vaListSize 8 0 0 :=
     SemTestsVarargs.resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
   have hv : (SemTestsVarargs.blkOf vapTy 24 8 16).VolBits 0 vaListSize (fun _ => 255) :=
@@ -1424,7 +1424,7 @@ def vAggBlk : Block :=
   { SemTestsStructAbi.objWith 16 (.object true) (.int 7) with ty := SemTestsStructAbi.L.declTy 0 vptTy }
 def vAggMem : Mem := SemTests.mem1 vAggBlk
 
-theorem vAgg_resolve : vAggMem.Resolve (vAggMem.norm (.blk 0 0)) 16 8 0 0 :=
+theorem vAgg_resolve : vAggMem.Resolve (vAggMem.norm (.blk 0 0 .whole)) 16 8 0 0 :=
   .blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of vAggMem 0 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))
 
 /-- **A whole read or assignment of a structure through a non-volatile
@@ -1434,10 +1434,10 @@ the one structure or union of 16 bytes at the access is `vs` itself,
 volatile): `s = *(struct pt *)&vs` and `*(struct pt *)&vs = t`. -/
 theorem agg_vol_ub :
     RedUB SemTestsStructAbi.X (.op (.conv .lvalue (SemTestsStructAbi.lv SemTestsStructs.ptTy) false false [])
-      SemTestsStructs.ptTy [.loc (.blk 0 0) []]) vAggMem ∧
+      SemTestsStructs.ptTy [.loc (.blk 0 0 .whole) []]) vAggMem ∧
     RedUB SemTestsStructAbi.X (.op (.assign (SemTestsStructAbi.lv SemTestsStructs.ptTy)
       (SemTestsStructAbi.rd SemTestsStructs.ptTy)) SemTestsStructs.ptTy
-      [.loc (.blk 0 0) [], .val (.agg SemTestsStructAbi.ones) []]) vAggMem := by
+      [.loc (.blk 0 0 .whole) [], .val (.agg SemTestsStructAbi.ones) []]) vAggMem := by
   have hv : vAggBlk.VolAggAt 0 16 :=
     Or.inl (VolFacts.aggExact VolFacts.volDepth (by decide +kernel) (by decide +kernel))
   exact ⟨.volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve (fun _ _ _ _ h => by cases h) rfl
@@ -1460,7 +1460,7 @@ enumerated member (`LaidOut` fails, so `Red.assignAgg` cannot store it,
 and `RedUB.volAgg` asks it of an assignment, as `AggNodeIn` does). -/
 theorem agg_vol_unlaid_not_ub :
     ¬ RedUB SemTestsStructAbi.X (.op (.assign (SemTestsStructAbi.lv eTyS) (SemTestsStructAbi.rd eTyS)) eTyS
-      [.loc (.blk 0 0) [], .val (.agg SemTestsStructAbi.ones8) []]) veMem := by
+      [.loc (.blk 0 0 .whole) [], .val (.agg SemTestsStructAbi.ones8) []]) veMem := by
   intro h
   cases h with
   | volAgg ha _ _ _ _ _ _ hl =>
@@ -1498,17 +1498,17 @@ def arrBlk (v : Bool) : Block :=
   SemTestsStructAbi.objWith 16 (.object true) (.int 7) (SemTestsStructAbi.L.declTy 0 (arrTy v))
 def arrMem (v : Bool) : Mem := SemTests.mem1 (arrBlk v)
 
-theorem arr_resolve (v : Bool) : (arrMem v).Resolve ((arrMem v).norm (.blk 0 0)) 16 8 0 0 :=
+theorem arr_resolve (v : Bool) : (arrMem v).Resolve ((arrMem v).norm (.blk 0 0 .whole)) 16 8 0 0 :=
   .blk rfl rfl rfl (by cases v <;> decide) (SemTestsStructAbi.al8 16 _ 8 (Nat.dvd_refl 8))
 
 /-- The read `s = *(struct pt *)v` and the assignment `*(struct pt *)v =
 t`, of `v` through `struct pt` (16 bytes, as `v`). -/
 def punRead : RExpr :=
   .op (.conv .lvalue (SemTestsStructAbi.lv SemTestsStructs.ptTy) false false []) SemTestsStructs.ptTy
-    [.loc (.blk 0 0) []]
+    [.loc (.blk 0 0 .whole) []]
 def punAssign : RExpr :=
   .op (.assign (SemTestsStructAbi.lv SemTestsStructs.ptTy) (SemTestsStructAbi.rd SemTestsStructs.ptTy))
-    SemTestsStructs.ptTy [.loc (.blk 0 0) [], .val (.agg SemTestsStructAbi.ones) []]
+    SemTestsStructs.ptTy [.loc (.blk 0 0 .whole) [], .val (.agg SemTestsStructAbi.ones) []]
 
 /-- **A pun of a structure over an array of volatile elements is
 undefined** (C17 6.7.3p7): `*(struct pt *)v` for `volatile long v[2]`,
@@ -1556,10 +1556,10 @@ def namedArrX (v : Bool) : Ctx :=
 differ from the named object's type, #1208): it names `v` itself. -/
 def namedLv : Ast.Expr := .mk (.var (.local "v")) SemTestsStructs.ptTy .lvalue default
 def namedRead : RExpr :=
-  .op (.conv .lvalue namedLv false false []) SemTestsStructs.ptTy [.loc (.blk 0 0) []]
+  .op (.conv .lvalue namedLv false false []) SemTestsStructs.ptTy [.loc (.blk 0 0 .whole) []]
 def namedAssign : RExpr :=
   .op (.assign namedLv (SemTestsStructAbi.rd SemTestsStructs.ptTy))
-    SemTestsStructs.ptTy [.loc (.blk 0 0) [], .val (.agg SemTestsStructAbi.ones) []]
+    SemTestsStructs.ptTy [.loc (.blk 0 0 .whole) [], .val (.agg SemTestsStructAbi.ones) []]
 
 theorem namedArr_obj (v : Bool) :
     namedObj (namedArrX v) namedLv = some (arrTy v, false, false, fun _ => some (0, some 16)) := by
@@ -1624,7 +1624,7 @@ long v[2]` its read is `RedUB` (C17 6.7.3p7) by `Block.VolAggAt`, over
 theorem agg_cast_pun_fallback :
     namedObj (namedArrX true) (castPunLv true) = none ∧ namedObj (namedArrX false) (castPunLv false) = none ∧
       RedUB (namedArrX true) (.op (.conv .lvalue (castPunLv true) false false []) SemTestsStructs.ptTy
-        [.loc (.blk 0 0) []]) (arrMem true) ∧
+        [.loc (.blk 0 0 .whole) []]) (arrMem true) ∧
       ¬ VolTouchAgg (namedArrX false) (some (castPunLv false)) (arrBlk false) 0 16 := by
   have h1 : namedObj (namedArrX true) (castPunLv true) = none := by decide +kernel
   have h0 : namedObj (namedArrX false) (castPunLv false) = none := by decide +kernel
@@ -1727,7 +1727,7 @@ member; `Block.VolAggAt`): `s = *p` for a `struct fv` whose `tail` is
 volatile refers to the structure, not volatile, and so does `w = *q`
 for a `union fu` holding such a structure, to the union. -/
 theorem agg_vol_flex_not_ub (ty : QualType) (hty : ty = fvTy ∨ ty = fuTy) :
-    ¬ RedUB Xfv (.op (.conv .lvalue (SemTestsStructAbi.lv ty) false false []) ty [.loc (.blk 0 0) []]) (fvMem ty) := by
+    ¬ RedUB Xfv (.op (.conv .lvalue (SemTestsStructAbi.lv ty) false false []) ty [.loc (.blk 0 0 .whole) []]) (fvMem ty) := by
   intro h
   rcases hty with rfl | rfl <;>
   cases h with
@@ -1876,7 +1876,7 @@ def aIntTy : QualType := .mk (.atomic (.int .int) 4 4) {} none
 `expected` lvalue, an `int`, reads `v`'s bytes. -/
 def avCas : RExpr :=
   .op (.atomicCompareExchange (lv aIntTy) (lv intTy) (rv intTy) false .seqCst .seqCst false false) intTy
-    [.loc (.blk 1 0) [], .loc (.blk 0 4) [], .val (.int 1) []]
+    [.loc (.blk 1 0 .whole) [], .loc (.blk 0 4 .whole) [], .val (.int 1) []]
 
 /-- Block 0, the `expected` object `v`'s, of the declared type `ty` (as
 `mem 8 seven`: `volatile int[2]`, or its plain `int[2]`), and block 1,
@@ -1886,7 +1886,7 @@ def avMem (ty : DeclTy) : Mem :=
       else if b = 1 then some { blk 4 with ty := SemTests.fixTy aIntTy } else none,
     next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-theorem avMem_resolve (ty : DeclTy) : (avMem ty).Resolve (.blk 0 4) 4 4 0 4 :=
+theorem avMem_resolve (ty : DeclTy) : (avMem ty).Resolve (.blk 0 4 .whole) 4 4 0 4 :=
   .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))
 
 /-- **A compare-exchange's read of `*expected` through a non-volatile

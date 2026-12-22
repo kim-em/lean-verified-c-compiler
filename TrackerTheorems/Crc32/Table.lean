@@ -195,9 +195,9 @@ theorem ptrVal_tblAdd {L : Linked} {a : Act} {M : Mem} (hT : L.target = Target.x
     (hres : L.resolve a.unit "table" = some bt) (hA : ArrBlk bt 1024 M) {e : Ast.Expr} {j : Nat}
     (he : pureVal ⟨L, a⟩ M e = some (j : Int)) (hj : j < 256) (l : List SrcPos) :
     ptrVal ⟨L, a⟩ M (.mk (.ptrAdd (decayG "table" tTbl tPU l[0]! l[1]!) e 4 false) tPU .rvalue l[2]!) =
-      some (.blk bt (4 * j)) := by
+      some (.blk bt (4 * j) .whole) := by
   obtain ⟨blk, hb, hok, hs⟩ := hA.decay (n' := 1024) (al := 4) (Nat.le_refl _) (by decide)
-  have hd : ptrVal ⟨L, a⟩ M (decayG "table" tTbl tPU l[0]! l[1]!) = some (.blk bt 0) :=
+  have hd : ptrVal ⟨L, a⟩ M (decayG "table" tTbl tPU l[0]! l[1]!) = some (.blk bt 0 .whole) :=
     ptrVal_decay rfl hres hb (by rw [decayExtent_tbl hT]; exact ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩)
   rw [ptrVal_ptrAdd hd he hb hok.1 hok.2.1 (Nat.zero_le _) (by omega) (by rw [hs]; omega)]
   congr 2; omega
@@ -483,10 +483,10 @@ theorem exec_mtCall (hL : CLink L E u I) {a : Act} (ha : a.unit = u) {m : Mem} (
     simp [Mem.norm] at hnorm; subst hnorm
     rw [hblk] at hb'; cases hb'
     exact ⟨u, "make_table", mtDecl, mtBody, hkd, hL.defnMt, mtDecl_variadic, mtBody_hasVolParam⟩
-  have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk I.mt 0)) [] :: kas) = some ([.ptr (.blk I.mt 0)], [] :: fps) := by
+  have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk I.mt 0 .whole)) [] :: kas) = some ([.ptr (.blk I.mt 0 .whole)], [] :: fps) := by
     simp [VerifiedCC.C.valsOf, hvk]
   refine exec_readyN_internal notAsm_discard hav hint ⟨_, .internal .here hvk'
-    (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]) hblk hal hkd hL.defnMt mtDecl_variadic
+    (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]; rfl) hblk hal hkd hL.defnMt mtDecl_variadic
     (by rw [ha, mtDecl_type]; exact hL.compatMt) (by rw [show mtBody.params.toList = [] from mtBody_params]; exact .nil)
     (by intro w hw; simp at hw) mtBody_hasVolParam (by rw [mtBody_params]; exact .nil)⟩ ?_
   intro st hst

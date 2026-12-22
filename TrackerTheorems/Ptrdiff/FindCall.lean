@@ -49,7 +49,7 @@ theorem fd_callStep (hL : FdLink L u bf) (hu : a.unit = u) (hok : MemOK m) (hb :
     {r : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {fn : Ast.Expr} {args : Array Ast.Expr} {gen : Bool}
     {ty : QualType} {kids : List RExpr} {x e' : RExpr} {fps : List Footprint}
     (hplug : Plug r (.op (.call fn args fdFty gen) ty kids) x e')
-    (hvs : valsOf kids = some (.ptr (.blk bf 0) :: [.ptr p, .ptr q, .int v], fps)) (hfps : ∀ f ∈ fps, Reads f)
+    (hvs : valsOf kids = some (.ptr (.blk bf 0 .whole) :: [.ptr p, .ptr q, .int v], fps)) (hfps : ∀ f ∈ fps, Reads f)
     (hty : args.toList.map (·.ty.ty) = [.pointer tI, .pointer tI, .int .int]) (hv : Fits true 4 v)
     (hpl : m.LivePtr (m.norm p)) (hql : m.LivePtr (m.norm q)) :
     ∃ e'', Plug r (.op (.call fn args fdFty gen) ty kids) (.hole fps.flatten) e'' ∧
@@ -77,7 +77,7 @@ makes. -/
 theorem fd_callStep_inv (hL : FdLink L u bf) (hb : FindBlock u bf m) {r : RExpr} {c : ExprCont} {k : Cont}
     {stk : List Frame} (hint : CallsInternal L m r)
     (hpos : ∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
-      (∀ kd ∈ kids, kd.done.isSome) → fty = fdFty ∧ ∃ fps, valsOf kids = some (.ptr (.blk bf 0) ::
+      (∀ kd ∈ kids, kd.done.isSome) → fty = fdFty ∧ ∃ fps, valsOf kids = some (.ptr (.blk bf 0 .whole) ::
         [.ptr p, .ptr q, .int v], fps))
     (hv : Fits true 4 v) {s : State} (hs : CallStep L E log r c k a stk m none s) :
     ∃ e'', s = .stmt fdBody.body (.endBlock (List.range' m.next 3) .stop) (fdAct u m.next)
