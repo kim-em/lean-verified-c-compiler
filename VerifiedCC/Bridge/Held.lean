@@ -134,8 +134,8 @@ theorem stackReserved_held :
   | out, b, .internal a dst rest term :: stk, hn, hr, hb, hw, x, h, hwin => by
     simp only [stackReserved, Bool.or_eq_true] at h
     rcases h with h | h
-    · simp only [FAct.reserved, Bool.and_eq_true, decide_eq_true_eq] at h
-      exact stk_frame_held hn hr hb hw _ List.mem_cons_self x h.1.1.1 h.1.1.2 (fun _ _ _ _ _ _ h => by cases h)
+    · have h := FAct.reserved_bounds h
+      exact stk_frame_held hn hr hb hw _ List.mem_cons_self x h.1 h.2 (fun _ _ _ _ _ _ h => by cases h)
     · have hf := hn.1
       simp only [fframeAct] at hf
       have := hf.caller; have := hf.hi; have := hf.sp_eq
@@ -154,8 +154,8 @@ theorem stackReserved_held :
       have := hr.1.1
       unfold argWindow at this hw1
       omega
-    · simp only [FAct.reserved, Bool.and_eq_true, decide_eq_true_eq] at h
-      exact stk_frame_held hn hr hb hw _ List.mem_cons_self x h.1.1.1 h.1.1.2
+    · have h := FAct.reserved_bounds h
+      exact stk_frame_held hn hr hb hw _ List.mem_cons_self x h.1 h.2
         (fun a' _ _ _ _ _ he => by cases he; exact hw1)
     · have hf := hn.1
       simp only [fframeAct] at hf
@@ -202,8 +202,8 @@ theorem accReserved_free {a : FAct} {stk : List FFrame} (hf : Fits FL a (stkSp F
           (fun _ h => by cases h) hs hw
         exact absurd hh' (hy c hc)
       · simp [hh]
-  · simp only [FAct.reserved, Bool.and_eq_true, decide_eq_true_eq] at hra
-    obtain ⟨c, hc, hh'⟩ := run_frame_held hf hn hra.1.1.1 hra.1.1.2
+  · have hra := FAct.reserved_bounds hra
+    obtain ⟨c, hc, hh'⟩ := run_frame_held hf hn hra.1 hra.2
     exact absurd hh' (hy c hc)
 
 /-- A pending activation's frame bytes above its argument window are held
@@ -240,8 +240,8 @@ theorem envReserved_free {a : FAct} {dst : Option ATemp} {ret : Option Sty} {f :
       · simp only [inWindow, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hw
         have := hr.1.1; have := hf.lo; have := hf.sp_eq; have := stkSp_le_top hn.2
         unfold argWindow at *; omega
-      · simp only [FAct.reserved, Bool.and_eq_true, decide_eq_true_eq] at h
-        obtain ⟨c, hc, hh'⟩ := pend_frame_held hf hn.2 h.1.1.1 h.1.1.2 hw.1
+      · have h := FAct.reserved_bounds h
+        obtain ⟨c, hc, hh'⟩ := pend_frame_held hf hn.2 h.1 h.2 hw.1
         exact absurd hh' (hy c hc)
       · obtain ⟨c, hc, hh'⟩ := stackReserved_held (out := some (outWit FL a.sp)) (b := a.base) hn.2 hr.2 (by omega)
           (fun w hw' => by cases hw'; exact outWit_le hr.1 hf.sp_eq (by have := hf.lo; omega)) h hw.2

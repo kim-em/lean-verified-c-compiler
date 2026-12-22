@@ -8,7 +8,9 @@ name: Software tracker
 # schedule (ledger decision 74): a failed CI run starts no build (a
 # tracker run for an earlier, passing CI run may still publish its own
 # revision afterwards). It restores CI's Lake cache:
-# on a commit CI built, `lake build lean-cc` is a no-op; otherwise it
+# on a commit CI built, `lake build lean-cc` is usually a no-op (Lake
+# rebuilds what is out of date, such as a C input the key does not hash);
+# otherwise it
 # builds what the restored cache lacks, up to the whole compiler, and
 # saves the result under a key of its own (`tracker-` and CI's key), so
 # the next tracker run on that commit restores it; CI never does, and its
@@ -32,11 +34,12 @@ jobs:
   # `ready`, and last inside the deploy job, just before deploy-pages,
   # where (FINAL) it also requires main's head or a revision that follows
   # the page's, read from the github-pages deployment records. Main need
-  # not still be at the revision: hosted CI on main takes longer than the
-  # gap between merges, so a rule requiring main's head starved the page
-  # for a day. When the page's revision cannot be read, only main's
-  # current head publishes; an API error otherwise publishes nothing. The
-  # page usually lags main by about one CI run, and never goes back
+  # not still be at the revision: merges land faster than a CI run and a
+  # tracker build together take, so a rule requiring main's head starved
+  # the page for a day. When the page's revision cannot be read, only
+  # main's current head publishes; an API error otherwise publishes
+  # nothing. The page lags main by roughly one to two tracker builds (an
+  # estimate: builds run one at a time, job `build`), and never goes back
   # (given the premises in docs/TRACKER.md, Deployment: a complete,
   # newest-first deployment history, and each Pages deployment settled
   # before its job ends).
@@ -159,13 +162,18 @@ jobs:
   build:
     needs: current
     if: needs.current.outputs.publish == 'true'
-    # One build per revision: a newer run of the same revision cancels an
-    # older one, and no run can cancel another revision's build. Which
-    # revision publishes is settled by the `newer` checks, not by
-    # cancellation.
+    # One build at a time, whatever the revision: a build takes about an
+    # hour, and CI on main (which triggers this workflow) finishes far
+    # more often, so builds per revision would run side by side on the
+    # shared runners. The group never cancels a running build (a manual
+    # cancellation or the timeout still can); GitHub keeps one pending
+    # build, the one that entered the group last (usually, not always,
+    # the latest revision CI passed), and cancels the one it replaces,
+    # which then never reaches the build or the later `newer` checks. Of
+    # the builds that run, the `newer` checks decide which may publish.
     concurrency:
-      group: ${{ github.workflow }}-build-${{ github.event.workflow_run.head_sha || github.sha }}
-      cancel-in-progress: true
+      group: ${{ github.workflow }}-build
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.newer.outputs.publish }}
@@ -206,7 +214,7 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      # A no-op on a commit CI built; otherwise this builds what the
+      # Usually a no-op on a commit CI built; otherwise this builds what the
       # restored cache lacks.
       - name: Build lean-cc
         run: lake build lean-cc

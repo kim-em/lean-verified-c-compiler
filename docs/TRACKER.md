@@ -623,7 +623,7 @@ code with its message, or, for a unit refused without a code, the
 synthetic `refused without a diagnostic code` (under `unclassified`;
 it has no diagnostic, so its count is 0 and the programs it lists are
 what it records); with quoted identifiers masked (`the function '…'
-has a variadic definition`), so the same refusal in different functions is one row; two
+is a variadic definition without a prototype`), so the same refusal in different functions is one row; two
 messages that mask alike but go to different unblockers (`__builtin_floor`
 and `__builtin_floorl` in the frontend's `unsupported.builtin` of earlier
 pins, where the second goes to `frontend`) are separate rows.
@@ -725,7 +725,7 @@ current rules, so an old diagnostic may land in another unblocker.
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones (the slice counts every argument but an unqualified `float` or `double` as INTEGER, `Slice.sseTy`, one of a type outside the slice, such as a structure or a `long double`, included, so 22 INTEGER arguments and a trailing `long double` get both `slice.call` and `slice.type`), is `slice.call`, under `unclassified` since `bounds` was retired (#755 PR 3; the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` counts against the eight SSE ones (since S2b2b) and is no longer refused by its type (since #868), so 22 INTEGER arguments and a trailing `double` are accepted, and 23 INTEGER arguments and a trailing `double` get `slice.call` alone; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a structure or `long double` trailing argument is `slice.type`, under `aggregates` or `unsupported` (as everywhere) by its type. The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `abi-domain` (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). Variadic definitions are in the slice since varargs-defs PR 1a; one without a prototype gets `slice.function`'s "is a variadic definition without a prototype", which goes to `functions`, and the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`) get `slice.expr`, which goes to `varargs-defs`. A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones (the slice counts every argument but a `float` or `double`, with or without the slice's qualifiers, as INTEGER, `Slice.sseTy` through `QualType.flt?`, one of a type outside the slice, such as a structure or a `long double`, included, so 22 INTEGER arguments and a trailing `long double` get both `slice.call` and `slice.type`), is `slice.call`, under `unclassified` since `bounds` was retired (#755 PR 3; the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` counts against the eight SSE ones (since S2b2b) and is no longer refused by its type (since #868), so 22 INTEGER arguments and a trailing `double` are accepted, and 23 INTEGER arguments and a trailing `double` get `slice.call` alone; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a structure or `long double` trailing argument is `slice.type`, under `aggregates` or `unsupported` (as everywhere) by its type. The messages are this revision's: a results file collected before it (whose variadic definitions were `slice.function`'s "has a variadic definition" and `slice.abi`'s "is variadic", whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
 A diagnostic whose quoted type names more than one restricted feature
 (`pointer to volatile __int128`, `aligned(16) float`, `array of array of
 an enumerated type`) counts under each of their unblockers: a rule marked
@@ -762,11 +762,13 @@ option for its construct (`-fvisibility=protected` for `pic`,
 are built by a second row as well, without the option: `isqrt-fp` and
 `crc32-g3` are the demos, and the `isqrt` and `crc32` rows, which
 lean-cc compiles, can carry sample theorems (`theorem-ast.py` takes
-a `record = "repo"` classic only without `defs`). `trace.c`
-(`varargs-defs`) is a library unit, compiled with `-c` and neither linked
-nor run: a variadic definition that reads its arguments needs a
-`va_list` object, which lean-cc refuses for another reason, so it
-defines a variadic function that ignores them. The test's strict syntax check
+a `record = "repo"` classic only without `defs`). `trace.c`, a library
+unit compiled with `-c` and neither linked nor run, was the
+`varargs-defs` demo, a variadic function that ignores its arguments;
+since varargs-defs PR 1a lean-cc compiles it, and it stays a library
+row; `trace-va.c`, a new admitted executable fixture that calls such a
+hook with trailing arguments, is among the programs the test runs. `vsum.c`, which reads its arguments by `va_arg`, is the
+demo now. The test's strict syntax check
 (`-std=c17 -pedantic-errors`) leaves out the demos whose construct is a
 GNU extension (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,
 `fact128.c`, `defaults.c`, `wrap.c`, `packet.c`); `bufsize.c` and
@@ -932,18 +934,27 @@ program has:
   name);
 * **its statements** (`Spec.lean`): the C theorem, that for every choice
   of options of the units (`Common.UnitOpts`: C17, distinct unit tags) the
-  link is well formed, the world fits it (`Common.WorldFits`: `putchar`
-  only, no `stdin`, `int main(void)` defined once, and a link whose
-  startup the proofs construct, `Common.StartupClass`), the fact is not
+  link is well formed, the world fits it (`Common.WorldFits`: the
+  output functions `putchar`, `printf`, `puts` and `fputs` only, with
+  glibc's types, `Common.LibFits`, and in a world with `fputs` glibc's
+  object `stdout`, which the units declare and do not define; no
+  `stdin`, `int main(void)` defined once, and a link whose startup the
+  proofs construct, `Common.StartupClass`, an object no unit defines
+  being the environment's), the fact is not
   vacuous (`Common.Realizable`: some execution calls `main` in and
   returns with no failed output call), and in the open semantics of the
   units (`C.openLTS`), from every initial state whose symbol addresses
   `syms` are the startup memory's (`Common.SymsAt`), in the world's
-  environment (`Common.envOf`: `putchar`'s contract, every other function
-  unconstrained, and a hosted program's top-level caller that calls in
-  only at `main`'s address, `Libc.hostedTopAt`;
-  `VerifiedCCSpec/C/Libc.lean`, trusted), no execution has undefined
-  behaviour, every library call is to `putchar` (`Common.CallsOK`), and
+  environment (`Common.envOf`: the contracts of the functions the world
+  lists, every other function unconstrained, and a hosted program's
+  top-level caller that calls in only at `main`'s address,
+  `Libc.hostedTopAt`, or with `fputs` `Libc.hostedTopS`, which also
+  writes no byte of `stdout`; `VerifiedCCSpec/C/Libc.lean` and
+  `VerifiedCCSpec/C/Libc/Stdio.lean`, trusted), no execution has undefined
+  behaviour, every library call is to a function the world lists, with
+  the conditions its contract cannot see (`Common.CallsOK`: argument
+  types compatible with glibc's, `printf`'s promoted to its conversions',
+  no volatile string, a rendering of at most `INT_MAX` bytes), and
   every behaviour `Common.Says` the fact: the bytes the responses of the
   output calls wrote to `stdout` (`Common.written`, cut at the first
   response that reports an error, `Common.OutFailed`) have the property
@@ -1025,7 +1036,21 @@ program has:
   startup or in `exit`'s processing, its handlers and its flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets
   the environment idle in one for ever, a behaviour the fact allows); the program is called
-  in at `main`'s address, which `SymsAt` ties to `main`'s block;
+  in at `main`'s address, which `SymsAt` ties to `main`'s block. The
+  stdio contracts (`printf` with the formats of `Libc.Fmt.parse`: the
+  conversions `%d %ld %u %lu %s %c` with an optional width and `%%`,
+  literal ASCII otherwise; `puts`; `fputs` to `stdout`) inherit these
+  premises, and add: each call returns, after at most finitely many
+  partial responses (`envStep`s), each writing at least one byte, and
+  the reads a call makes are reported with its next output or with its
+  return; the strings a call reads are bounded by the block its pointer
+  designates, not the member; a format outside the subset, a `%s`
+  string not designated by its pointer, or an `fputs` stream other than
+  `stdout`'s value is a call the theorem shows the program does not
+  make; and in a world with `fputs`, the units may read the object
+  `stdout`, which then holds the library's own open stream of byte or no
+  orientation, whose control object the units do not use, and whose
+  buffer is not modeled memory;
 * **its proofs**: the full description first, `Common.Outcome {}` of the
   program's whole output (fib's `c_run` and `machine_run`: the run, the
   call in, a segment of calls of `putchar` whose pieces are the output's
@@ -1148,12 +1173,18 @@ trigger. A failed or cancelled CI run triggers no build; a tracker run
 for an earlier, successful CI run may still publish its own revision
 afterwards. A run publishes only its own revision, and only if its final
 check passes: the `newer` check. Main need not still be at the revision.
-Hosted CI on `main` takes longer (30 to 75 minutes) than the usual gap
-between merges, so the earlier rule, which published only `main`'s
-current head, published nothing for a day (2026-12-17 to 18): every CI
-run finished after the next merge. The page usually lags `main` by about
-one CI run (more after a cold build, or when a pending deploy job is
-replaced; below).
+Hosted CI on `main` took longer (30 to 75 minutes in December 2026) than
+the usual gap between merges, so the earlier rule, which published only
+`main`'s current head, published nothing for a day (2026-12-17 to 18):
+every CI run finished after the next merge. Since ledger 200 CI should
+take about ten minutes; a tracker build takes about an hour, and builds
+run one at a time (below). So a revision may wait for the rest of the
+running build, then take about an hour to build, then wait to deploy:
+roughly one to two hours behind `main` (an estimate), more after a cold
+build. When a pending build is replaced by an older revision's and no
+further CI run passes, the page stays at that revision until the next
+green CI run or a manual run, whichever revisions the remaining `newer`
+checks let publish.
 
 The `newer` check reads, through the API (`gh api`), validating in jq,
 before the shell sees them, the answers that decide its verdict (a
@@ -1209,9 +1240,18 @@ raw JSON through jq, as `gh --jq` does, and logs the endpoints called):
 in a first job, so that a run for a revision not on `main` builds
 nothing; after generating, before the upload; in a `ready` job after the
 upload, outside the deploy group (below); and last inside the deploy job,
-immediately before `deploy-pages`. Builds are grouped by revision: a
-newer run of the same revision cancels an older one, and no run cancels
-another revision's build.
+immediately before `deploy-pages`. Builds run one at a time, in one
+concurrency group whatever the revision (`cancel-in-progress: false`): the
+group never cancels a running build (a manual cancellation or the build's
+240-minute timeout still can), and GitHub keeps one pending build, the
+one that entered the group last (usually, not always, the latest revision
+CI passed: a delayed run of an older revision can replace a newer one),
+cancelling the one it replaces. A cancelled pending build has passed only
+the first `newer` check (job `current`) and never reaches the later ones;
+those decide which of the builds that run may publish. So the builds that follow a series of green CI runs do not
+pile up side by side on the shared runners. The group applies to runs of
+this version of the workflow; a build already running under the earlier
+per-revision groups finishes beside it.
 
 Why the page can only move forward. Deploy jobs are serialised: all of
 them are in one concurrency group (`pages`, `cancel-in-progress: false`),
@@ -1273,8 +1313,10 @@ this runner installs elan itself), under CI's key, which names the pinned
 container image (`docs/TOOLCHAIN.md`). Lake links lean-cc against the
 pinned Lean release's own glibc (its `lib/glibc`), not the image's, so the
 cached lean-cc needs no newer glibc at run time than the runner's. When CI
-has saved the cache for that commit (after a successful CI run), `lake
-build lean-cc` rebuilds nothing. Otherwise (a manual run on a
+has saved a cache under that key (CI saves it straight after its build,
+and a CI-triggered tracker run follows a successful CI run), `lake build lean-cc`
+usually rebuilds nothing; Lake rebuilds whatever is out of date, for
+example after a change to a C input the key does not hash. Otherwise (a manual run on a
 commit CI has not built, or after the cache was evicted) it restores the
 newest cache of the same image, toolchain and manifest, or none, and
 builds what that lacks on the hosted runner, up to the whole compiler; the

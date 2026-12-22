@@ -112,7 +112,7 @@ structure CombinedLoadUB (X : Ctx) : Prop where
   /-- Floating `++`/`--` (`Red.fincDec`). -/
   fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target l.ty = some (c, al) → FltIncDecInSlice X.L.target k l.ty.ty ct.ty →
-    m.Load c al p b off m₁ x → ¬ FIncDecTail X inc l k p fp c al b off m m₁ x →
+    m.LoadV c al p b off m₁ x → ¬ FIncDecTail X inc l k p fp c al b off m m₁ x →
     RedWrong X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
 
 end VerifiedCC.Proof.CStep

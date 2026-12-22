@@ -27,9 +27,10 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
 * `only_unmapped_faults`: only refused reads and writes are guard faults;
 * `unmapped_below_guard`: an access whose first byte is unmapped and
   below the guard is not a guard fault, whatever follows;
-* `exec_refuses_past_codeHi`, `exec_refuses_wrap`: execute permission
-  stops at `codeHi`, and refuses a span that wraps around the address
-  space;
+* `exec_refuses_past_codeHi`, `exec_two_ranges`, `exec_touching_ranges`,
+  `exec_refuses_wrap`: execute permission stops at a code range's upper
+  endpoint, grants a span only inside one range (two touching ranges are
+  not merged), and refuses a span that wraps around the address space;
 * `jmpRsp_stackInstr`: `jmp [rsp + 8]` and `call [rsp - 8]`, which load
   their target from the stack, are stack accesses; `jmp [rbx]` and
   `call [rbx]` are not (seventh review; `callRsp_load_guard` in
@@ -353,16 +354,35 @@ theorem readOnly_write_not_guard (I : Image) (m : DataMem) (span : Std.Rco Krake
 
 /-- With code `[0x1000, 0x2000)`, an instruction straddling `codeHi` may
 not execute; one ending at `codeHi` may. -/
-theorem exec_refuses_past_codeHi (I : Image) (hlo : I.codeLo = 0x1000) (hhi : I.codeHi = 0x2000) :
+theorem exec_refuses_past_codeHi (I : Image) (hc : I.code = [(0x1000, 0x2000)]) :
     ¬ I.canExec ⟨Int64.ofNat 0x1FF8, Int64.ofNat 0x2008⟩ ∧ I.canExec ⟨Int64.ofNat 0x1FF0, Int64.ofNat 0x2000⟩ := by
-  simp only [Image.canExec, hlo, hhi]
+  simp only [Image.canExec, hc]
+  decide
+
+/-- With two code ranges `[0x1000, 0x2000)` and `[0x3000, 0x4000)`, a
+span inside either may execute, and one running from the first into the
+gap or across into the second may not. -/
+theorem exec_two_ranges (I : Image) (hc : I.code = [(0x1000, 0x2000), (0x3000, 0x4000)]) :
+    I.canExec ⟨Int64.ofNat 0x1FF0, Int64.ofNat 0x2000⟩ ∧ I.canExec ⟨Int64.ofNat 0x3000, Int64.ofNat 0x3008⟩ ∧
+      ¬ I.canExec ⟨Int64.ofNat 0x1FF8, Int64.ofNat 0x2008⟩ ∧ ¬ I.canExec ⟨Int64.ofNat 0x1FF8, Int64.ofNat 0x3008⟩ := by
+  simp only [Image.canExec, hc]
+  decide
+
+/-- With two touching code ranges `[0x1000, 0x2000)` and `[0x2000,
+0x3000)`, a span ending exactly at `0x2000` may execute, and so may one
+starting there, but a span crossing `0x2000` may not: a span lies in one
+range, the ranges are not merged. -/
+theorem exec_touching_ranges (I : Image) (hc : I.code = [(0x1000, 0x2000), (0x2000, 0x3000)]) :
+    I.canExec ⟨Int64.ofNat 0x1FF8, Int64.ofNat 0x2000⟩ ∧ I.canExec ⟨Int64.ofNat 0x2000, Int64.ofNat 0x2008⟩ ∧
+      ¬ I.canExec ⟨Int64.ofNat 0x1FF8, Int64.ofNat 0x2008⟩ := by
+  simp only [Image.canExec, hc]
   decide
 
 /-- Even with code covering the whole address space, a span that wraps
 past `2 ^ 64` may not execute. -/
-theorem exec_refuses_wrap (I : Image) (hlo : I.codeLo = 0) (hhi : I.codeHi = 2 ^ 64) :
+theorem exec_refuses_wrap (I : Image) (hc : I.code = [(0, 2 ^ 64)]) :
     ¬ I.canExec ⟨Int64.ofNat (2 ^ 64 - 8), Int64.ofNat 8⟩ := by
-  simp only [Image.canExec, hlo, hhi]
+  simp only [Image.canExec, hc]
   decide
 
 /-- A `jmp` or `call` whose target is loaded from the stack is a stack
@@ -610,8 +630,7 @@ def wrapImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -630,12 +649,12 @@ wrapped directive in any case (`wrapNop_no_step`), whether or not the image
 is loaded. -/
 theorem wrapNop_not_loaded (s : MachineState) (hm : s.data.dmem = ∅) :
     ¬ Loaded wrapImage s ∧
-      (∀ a, wrapImage.codeLo ≤ a → a < wrapImage.codeHi → byte s.data.dmem a = none) ∧
+      (∀ r ∈ wrapImage.code, ∀ a, r.1 ≤ a → a < r.2 → byte s.data.dmem a = none) ∧
       (∀ a, wrapImage.guardLo ≤ a → a < wrapImage.stackLo → byte s.data.dmem a = none) ∧
       (∀ a, wrapImage.stackLo ≤ a → a < wrapImage.top → (byte s.data.dmem a).isSome) ∧
       Boundary wrapImage := by
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
-  refine ⟨fun h => ?_, fun a _ _ => hb a, fun a _ _ => hb a, fun a h1 h2 => by simp [wrapImage] at h1 h2; omega,
+  refine ⟨fun h => ?_, fun _ _ a _ _ => hb a, fun a _ _ => hb a, fun a h1 h2 => by simp [wrapImage] at h1 h2; omega,
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (wrap_labels _)⟩
   have := h.extent
   revert this
@@ -665,8 +684,9 @@ theorem wrapNop_no_step (s : MachineState) (hpc : s.pc = Int64.ofNat 0x1000) (ct
     ∀ e t, ¬ X64.Step wrapImage (.run s ctl) e t := by
   intro e t h
   have hf : ¬ Fetch wrapImage s.pc := fun ⟨_, _, _, h⟩ => by
-    have := (h wrapNop (by rw [hpc, wrap_at]; simp)).2
-    simp [hpc, wrapImage, wrapNop] at this
+    obtain ⟨r, hr, -, this⟩ := h wrapNop (by rw [hpc, wrap_at]; simp)
+    simp only [wrapImage, List.mem_singleton] at hr; subst hr
+    simp [hpc, wrapNop] at this
   cases h with
   | exec _ h => exact hf h
   | guard _ h | hwFault _ h | unimpl _ h => exact hf h
@@ -693,8 +713,7 @@ def jmp0Image : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -709,8 +728,8 @@ theorem jmp0_labels (l : Label) : jmp0Image.addr l = none := by
 /-- The loader assumption holds of `jmp0Image` with nothing mapped. -/
 theorem jmp0_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded jmp0Image s := by
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
-  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [jmp0Image] at h1 h2; omega,
-    by decide, hb _, .inl (by decide), by decide,
+  exact ⟨fun _ _ a _ _ => hb a, by decide, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [jmp0Image] at h1 h2; omega,
+    by decide, hb _, by decide, by decide,
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (jmp0_labels _),
     by simp [jmp0Image, jmp0, nop1],
     noLabels_resolve (by simp [jmp0Image, jmp0, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
@@ -764,8 +783,7 @@ def sizedLabelImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -780,9 +798,9 @@ theorem sizedLabel_env : sizedLabelImage.addr "env" = none := by
 /-- The loader assumption holds of `sizedLabelImage` with nothing mapped. -/
 theorem sizedLabel_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded sizedLabelImage s := by
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by unfold byte; split <;> simp [hm]
-  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a,
+  exact ⟨fun _ _ a _ _ => hb a, by decide, by decide, fun a _ _ => hb a,
       fun a h1 h2 => by simp [sizedLabelImage] at h1 h2; omega,
-    by decide, hb _, .inl (by decide), by decide,
+    by decide, hb _, by decide, by decide,
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (sizedLabel_env),
     by simp [sizedLabelImage, label1, nop1],
     noLabels_resolve (by simp [sizedLabelImage, label1, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels]),
@@ -844,8 +862,7 @@ def permImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -871,8 +888,8 @@ theorem byte_empty (a : Nat) : byte (∅ : DataMem) a = none := by unfold byte; 
 /-- The loader assumption holds of `permImage` with nothing mapped. -/
 theorem perm_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded permImage s := by
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by rw [hm]; exact byte_empty a
-  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [permImage] at h1 h2; omega,
-    by decide, hb _, .inl (by decide), by decide,
+  exact ⟨fun _ _ a _ _ => hb a, by decide, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [permImage] at h1 h2; omega,
+    by decide, hb _, by decide, by decide,
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (perm_labels _),
     by simp [permImage, pushRax, loadGuard, loadCode],
     noLabels_resolve (by simp [permImage, pushRax, loadGuard, loadCode, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
@@ -894,11 +911,12 @@ nonempty span starting in the code `[codeLo, codeHi)` is refused, for reads
 and writes alike: the loader leaves the code unmapped (`Loaded.code`), and
 permission is the mapping's. -/
 theorem loaded_code_refused (I : Image) (s : MachineState) (hL : Loaded I s) (span : Std.Rco Kraken.AddressBound)
-    (h1 : I.codeLo ≤ span.lower.val) (h2 : span.lower.val < I.codeHi) (h3 : span.lower.val < span.upper.val) :
+    {r : Nat × Nat} (hr : r ∈ I.code) (h1 : r.1 ≤ span.lower.val) (h2 : span.lower.val < r.2)
+    (h3 : span.lower.val < span.upper.val) :
     ¬ (I.perms s.data.dmem).read span ∧ ¬ (I.perms s.data.dmem).write span := by
   have : ¬ SpanMapped s.data.dmem span := fun h => by
     have := h _ (Nat.le_refl _) h3
-    rw [hL.code _ h1 h2] at this; cases this
+    rw [hL.code r hr _ h1 h2] at this; cases this
   exact ⟨this, fun h => this h.1⟩
 
 /-- **A stack access into the guard still faults as exhaustion.** `push
@@ -1059,8 +1077,7 @@ def stkImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -1224,8 +1241,7 @@ def idxImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -1383,8 +1399,7 @@ def divImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -1502,8 +1517,7 @@ def espImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -1712,8 +1726,7 @@ def btcImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -1941,8 +1954,7 @@ def zDataImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -1957,8 +1969,8 @@ theorem zData_labels (l : Label) : zDataImage.addr l = none := by
 /-- The loader assumption holds of `zDataImage` with nothing mapped. -/
 theorem zData_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded zDataImage s := by
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by rw [hm]; exact byte_empty a
-  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [zDataImage] at h1 h2; omega,
-    by decide, hb _, .inl (by decide), by decide,
+  exact ⟨fun _ _ a _ _ => hb a, by decide, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [zDataImage] at h1 h2; omega,
+    by decide, hb _, by decide, by decide,
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (zData_labels _),
     by simp [zDataImage, zData, nop1],
     noLabels_resolve (by simp [zDataImage, zData, nop1, Directive.usedLabels, Instr.usedLabels, Operation.usedLabels,
@@ -2013,8 +2025,7 @@ def extNoAddrImage : Image where
   extArity := fun g => if g = "g" then some 0 else none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -2038,8 +2049,7 @@ def envNoAddrImage : Image where
   extArity := fun _ => none
   exported := fun f => f = "f"
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -2070,8 +2080,7 @@ def entryNoInstrImage : Image where
   extArity := fun _ => none
   exported := fun f => f = "f"
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -2123,8 +2132,7 @@ def extGuardImage : Image where
   extArity := fun g => if g = "g" then some 0 else none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -2145,7 +2153,7 @@ theorem extGuard_not_boundary : ¬ Boundary extGuardImage := fun hB => by
   -- what `Boundary` asserts of `g`'s address, which is in the guard
   have h := hB.inCode _ (Or.inr ⟨"g", 0, rfl, extGuard_g⟩)
   revert h
-  simp [extGuardImage]
+  simp [extGuardImage, Image.InCode]
 
 /-- A raw image whose external `g` takes seven arguments, with its label
 and a one-byte stub at `0x1000`, in the code. -/
@@ -2154,8 +2162,7 @@ def extSevenImage : Image where
   extArity := fun g => if g = "g" then some 7 else none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -2234,8 +2241,7 @@ def envDataImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x20000
@@ -2262,7 +2268,7 @@ theorem envData_not_boundary : ¬ Boundary envDataImage ∧
   -- what `Boundary` asserts of `envRet`'s address, which is in data
   have h := hB.inCode _ (Or.inl envData_env)
   revert h
-  simp [envDataImage]
+  simp [envDataImage, Image.InCode]
 
 end Rev23
 
@@ -2283,8 +2289,7 @@ def wrapStubImage : Image where
   extArity := fun g => if g = "g" then some 0 else none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -2310,8 +2315,7 @@ def edgeImage (n : Nat) : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0
-  codeHi := 0
+  code := [(0, 0)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -2330,8 +2334,8 @@ is loaded, so `Loaded.extent` admits an executable ending exactly at
 `2 ^ 47`. -/
 theorem edge_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded (edgeImage 1) s := by
   have hb : ∀ a, byte s.data.dmem a = none := fun a => by rw [hm]; exact byte_empty a
-  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [edgeImage] at h1 h2; omega,
-    by decide, hb _, .inl (by decide), by decide,
+  exact ⟨fun _ _ a _ _ => hb a, by decide, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [edgeImage] at h1 h2; omega,
+    by decide, hb _, by decide, by decide,
     Boundary.of_none (fun _ => rfl) (fun _ h => h) (edge_labels 1 _),
     by decide,
     noLabels_resolve (by simp [edgeImage, Directive.usedLabels]),
@@ -2372,7 +2376,7 @@ theorem wrapStub_not_loaded (s : MachineState) :
   · rw [hint pc hpc, wrapStub_at] at hd
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
     rcases hd with rfl | rfl <;> cases hi
-  · rw [hint pc hpc]; decide
+  · rw [hint pc hpc]; unfold Image.InCode; decide
   · simp only [wrapStubImage] at hg; split at hg <;> cases hg; decide
   · simp only [wrapStubImage] at hg hg'
     split at hg <;> split at hg' <;> simp_all
@@ -2399,8 +2403,7 @@ def missImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -2445,8 +2448,7 @@ def highImage : Image where
   extArity := fun _ => none
   exported := fun _ => False
   envRet := "env"
-  codeLo := 2 ^ 47
-  codeHi := 2 ^ 47 + 0x1000
+  code := [(2 ^ 47, 2 ^ 47 + 0x1000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x11000
@@ -2461,7 +2463,7 @@ there, which the model does not: the image is not loaded
 (`Loaded.canonical`; before the twenty-fifth review it was, as `Loaded`
 bounded the code only by `2 ^ 64`). -/
 theorem highCode_not_loaded (s : MachineState) :
-    ¬ Loaded highImage s ∧ Fetch highImage (Int64.ofNat (2 ^ 47)) ∧ highImage.codeHi < 2 ^ 64 := by
+    ¬ Loaded highImage s ∧ Fetch highImage (Int64.ofNat (2 ^ 47)) ∧ ∀ r ∈ highImage.code, r.2 < 2 ^ 64 := by
   refine ⟨fun hL => ?_, ?_, by decide⟩
   · -- what `Loaded` asserts of the code range
     have h := hL.canonical.1
@@ -2483,10 +2485,10 @@ namespace StackAlign
 
 /-- `highImage`'s bounds with the code in the canonical half and a stack
 whose `top` is 8 bytes off a multiple of 16. -/
-def topOffImage : Image := { highImage with codeLo := 0x1000, codeHi := 0x2000, top := 0x12008 }
+def topOffImage : Image := { highImage with code := [(0x1000, 0x2000)], top := 0x12008 }
 
 /-- `stackLo` 8 bytes off a multiple of 16. -/
-def loOffImage : Image := { highImage with codeLo := 0x1000, codeHi := 0x2000, stackLo := 0x11008, top := 0x12000 }
+def loOffImage : Image := { highImage with code := [(0x1000, 0x2000)], stackLo := 0x11008, top := 0x12000 }
 
 /-- **A stack whose top is not 16-byte aligned is not loaded**
 (`Loaded.stackAlign`: the psABI's process-entry stack pointer and page

@@ -89,7 +89,7 @@ inductive MidHAt : Bool → C.RExpr → Nat → Cfg.Temps → C.Mem → List St 
   | fincDec {pre inc lv ak ct fe ty p fp n₀ a al n₁ f b off m₁ x cs ρ mL} :
       lv.ty.quals.volatile = false → C.accessOf Target.x86_64_linux lv.ty = some (.flt f, al) →
       C.arithFltOf Target.x86_64_linux ak = some f → C.FltIncDecInSlice Target.x86_64_linux ak lv.ty.ty ct.ty →
-      m.Load (.flt f) al p b off m₁ x → a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₁ a → n₀ ≤ n₁ →
+      m.LoadV (.flt f) al p b off m₁ x → a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₁ a → n₀ ≤ n₁ →
       FIncStage ρ₀ n₁ a al f inc x cs ρ → MemEq m₁ mL →
       MidHAt true (.op (.incDec pre inc lv ak ct fe) ty [.loc p fp]) n₀ ρ mL cs
         (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)

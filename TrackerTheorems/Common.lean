@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Libc
+import VerifiedCCSpec.C.Libc.Glibc
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.C.AbiDomain
 import VerifiedCCSpec.C.LinkAttrs
@@ -24,13 +25,18 @@ area is `A`. `syms` gives the addresses of the symbols the world's
 contracts recognise (`World.names`), and the statements tie it to the
 program (`SymsAt`). `WorldFits` says the world fits the program.
 
-This revision installs `putchar` only, for a program started at
+This revision installs the output functions `putchar`, `printf`,
+`puts` and `fputs` (`VerifiedCCSpec/C/Libc.lean`,
+`VerifiedCCSpec/C/Libc/Stdio.lean`), for a program started at
 `int main(void)`: `WorldFits` refuses every other library function, a
-`stdin`, and (having no other start) every other start. The library
-functions are all named (`LibFn`) so that rows and the checker can name
-them; their contracts, and the starts that call `main(argc, argv)` or
-one exported function, come with their own revisions (the design note's
-section 12).
+`stdin`, and (having no other start) every other start. In a world with
+`fputs` the units read the object `stdout`, so `"stdout"` is one of the
+world's names, the other output functions admit reads of it, and the
+top-level caller writes none of its bytes (`Libc.hostedTopS`; section
+4.2). The library functions are all named (`LibFn`) so that rows and
+the checker can name them; the other contracts, and the starts that call
+`main(argc, argv)` or one exported function, come with their own
+revisions (the design note's section 12).
 
 The fact a sample theorem states is about the **written text**
 (section 5): the bytes the responses of the output functions' calls
@@ -101,35 +107,55 @@ structure World where
   start : Start := .main
 
 /-- The symbol names the world's contracts need addresses of: `"main"`
-for the hosted start. -/
+for the hosted start, and `"stdout"` in a world with `fputs`. -/
 def World.names (W : World) : List String :=
-  match W.start with
-  | .main => ["main"]
+  (match W.start with
+  | .main => ["main"]) ++ if LibFn.fputs ∈ W.libc then ["stdout"] else []
+
+/-- The address of `stdout` when the world's units read it (a world
+with `fputs`), for the contracts that then admit reads of it. -/
+def World.so? (W : World) (syms : String → Nat) : Option Nat :=
+  if LibFn.fputs ∈ W.libc then some (syms "stdout") else none
 
 /-- **The contract of the library function `fn` in the world `W`**, for
 the linked program `S` and the symbol addresses `syms`, if `W` gives it
-one: `putchar`'s (`Libc.putchar`) when `W.libc` lists it. The other
-functions have none in this revision (`WorldFits` refuses a world that
-lists them). `Libc.putchar`'s type names no unit-local composite or
-enumeration, so its home unit is unit 0, as the contract fixes it; a
-contract whose type names a composite takes the type of its home unit
-in `S`, which is why `S` is a parameter. -/
-def LibFn.contract? (fn : LibFn) (W : World) (_S : C.Linked) (_syms : String → Nat) : Option Contract :=
+one, when `W.libc` lists it (section 3.1):
+* `putchar`: `Libc.putcharS` at `stdout`'s address in a world with
+  `fputs`, `Libc.putchar` otherwise;
+* `printf` and `puts`: `Libc.printf` and `Libc.puts`, admitting reads of
+  `stdout` in a world with `fputs` (`World.so?`);
+* `fputs`: `Libc.fputs` at `stdout`'s address, with its type rebased
+  into its home unit's tables (`Glibc.fputsEntry`, `Library.rebase`),
+  or none if no unit hosts the type (`WorldFits` refuses that world).
+The other functions have none in this revision (`WorldFits` refuses a
+world that lists them). The types of `putchar`, `printf` and `puts`
+name no unit-local composite or enumeration, so their home unit is
+unit 0, as the contracts fix it; `fputs`'s names `FILE`, a structure
+type, so it takes the type of its home unit in `S`, which is why `S` is
+a parameter. -/
+def LibFn.contract? (fn : LibFn) (W : World) (S : C.Linked) (syms : String → Nat) : Option Contract :=
   if fn ∈ W.libc then
     match fn with
-    | .putchar => some Libc.putchar
+    | .putchar => some (if LibFn.fputs ∈ W.libc then Libc.putcharS (syms "stdout") else Libc.putchar)
+    | .printf => some (Libc.printf (W.so? syms))
+    | .puts => some (Libc.puts (W.so? syms))
+    | .fputs => (Libc.Glibc.lib.rebase S Libc.Glibc.fputsEntry).map fun ht =>
+        { Libc.fputs (syms "stdout") with type := some ht }
     | _ => none
   else none
 
 /-- **The environment of the world `W`**, for the linked program `S`,
 with `syms` the addresses of `W.names` and the image area `A`: each
 function of `W.libc` has its contract, every other external function
-`Contract.any`, and the top-level caller is the world's start. -/
+`Contract.any`, and the top-level caller is the world's start: for
+`.main`, `Libc.hostedTopAt` at `main`'s address, or in a world with
+`fputs` `Libc.hostedTopS`, which also writes no byte of `stdout`. -/
 def envOf (W : World) (S : C.Linked) (syms : String → Nat) (A : Nat → Prop) : EnvSpec where
   contract f := ((LibFn.ofName? f).bind (·.contract? W S syms)).getD Contract.any
   topLevel :=
     match W.start with
-    | .main => Libc.hostedTopAt (syms "main")
+    | .main => if LibFn.fputs ∈ W.libc then Libc.hostedTopS (syms "main") (syms "stdout")
+      else Libc.hostedTopAt (syms "main")
   imageArea := A
 
 /-- **`main` is defined as the hosted start `.main` calls it**: exactly
@@ -156,16 +182,25 @@ def startStride : Nat := 2 ^ 20
 
 /-- **The links whose startup the sample theorems construct**
 (`Realizable`'s witness): those the generic startup memory of
-`TrackerTheorems/Top/StartMem.lean` covers. Every symbol the units
-declare as an object is defined by a unit (no object of the
-environment's own); no initialiser of an object with external linkage
+`TrackerTheorems/Top/StartMem.lean` covers. An object the units declare
+and no unit defines (the environment's, as glibc's `stdout`: C17 6.9p5
+lets its definition be outside the units; `C.InitBlock.objEnv`) has
+external linkage, and its first declaration a complete type
+(`typedSize`) whose size is positive and the size of every declaration
+that has one, with an alignment every declaration's divides (the
+environment's block takes that size and alignment, and holds zero
+bytes); no initialiser of an object with external linkage
 holds a pointer (so the environment reaches no block through one at
 startup); every static object, string literals included, is at most
 `startStride` bytes with an alignment dividing it; and there are fewer
 than `2 ^ 26` of them (so the layout is below `Mem.addrBound`). A row
 outside it is refused by `WorldFits`, not left to fail its proof. -/
 def StartupClass (S : C.Linked) : Prop :=
-  (∀ s ∈ S.syms, S.objDecls s ≠ [] → S.objDefs s ≠ []) ∧
+  (∀ s ∈ S.syms, S.objDecls s ≠ [] → S.objDefs s = [] → s.unit = none ∧
+    ∃ d ∈ (S.objDecls s).head?, ∃ n, objSize S.target (S.comps d.1) d.2.type.ty = some n ∧ 0 < n ∧
+      n ≤ startStride ∧ startStride % d.2.align = 0 ∧ (typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome ∧
+      ∀ d' ∈ S.objDecls s, (∀ n', objSize S.target (S.comps d'.1) d'.2.type.ty = some n' → n' = n) ∧
+        d'.2.align ∣ d.2.align) ∧
   (∀ s ∈ S.syms, s.unit = none → ∀ d ∈ S.objDefs s, ∀ n bs,
     objSize S.target (S.comps d.1) d.2.type.ty = some n → initBytes S d.1 d.2 n = some bs →
       ∀ x ∈ bs, ∀ p i, x ≠ .frag p i) ∧
@@ -175,14 +210,54 @@ def StartupClass (S : C.Linked) : Prop :=
     startStride % (S.target.intLayout x.2.elem).align = 0) ∧
   S.syms.length + S.strs.length < 2 ^ 26
 
+/-- **The world's `fputs` and `stdout` are glibc's for the program**
+(section 3.1): in a world with `fputs`, `fputs`'s type has a home
+(`Library.rebase`), and every unit's declaration of `fputs`, and of the
+object `stdout`, is compatible with glibc's type across the library's
+and the unit's tables (`Library.declsAgree`; for `stdout`, `FILE *`): a
+unit whose `FILE` is another structure type, or which completes
+`struct _IO_FILE` with other members, is refused, in either link
+order. `stdout` is glibc's object (glibc's `<stdio.h>` declares `FILE
+*stdout;` with external linkage and no definition; C17 7.21.1p3): a symbol of the link (a unit uses
+it, so it has a block at startup, as `World.names` needs), which the
+units declare as an object,
+with no qualifier and not `_Thread_local` (C17 6.2.7p2, 6.7.3p10,
+6.7.1p3: glibc's declaration has neither), and neither define it nor
+declare a function of that name, so its block is the environment's
+(`StartupClass`). The compatibility checks relate the units' tags to
+the library's by their file-scope entries (`Library.pairsIn`), so a
+declaration whose `struct _IO_FILE` is a tag of block scope, compatible
+across units (C17 6.2.7p1), is refused: a restriction of the class of
+programs, not of what the theorem says of one in it. The other output functions' types name no structure type, and
+`ExtDefOK` checks every unit's declaration of them against the installed
+type. -/
+def LibFits (S : C.Linked) (W : World) : Prop :=
+  LibFn.fputs ∈ W.libc →
+    (Libc.Glibc.lib.rebase S Libc.Glibc.fputsEntry).isSome ∧
+    Libc.Glibc.lib.declsAgree S Libc.Glibc.fputsEntry = true ∧
+    (⟨none, "stdout"⟩ : Sym) ∈ S.syms ∧ S.objDecls ⟨none, "stdout"⟩ ≠ [] ∧ S.funDecls ⟨none, "stdout"⟩ = [] ∧ S.objDefs ⟨none, "stdout"⟩ = [] ∧
+    ∀ d ∈ S.objDecls ⟨none, "stdout"⟩, d.2.type.quals.cvr = {} ∧ d.2.threadLocal = false ∧
+      Libc.compatB (S.withLib Libc.Glibc.lib) S.units.length d.1 (Libc.Glibc.lib.pairsIn S Libc.Glibc.fputsEntry d.1)
+        Libc.Glibc.stdoutTy d.2.type.ty = true
+
+/-- **The world's library functions have contracts** in this revision:
+each is an output function (`putchar`, `printf`, `puts`, `fputs`), with
+glibc's types (`LibFits`). -/
+def LibOK (S : C.Linked) (W : World) : Prop := (∀ fn ∈ W.libc, fn.isOut = true) ∧ LibFits S W
+
+/-- The default world, `putchar` alone, has contracts for every link. -/
+theorem libOK_putchar (S : C.Linked) : LibOK S {} :=
+  ⟨by intro fn h; simp at h; subst h; rfl, fun h => by simp at h⟩
+
 /-- **The world fits the program** (section 3.2): every library function
-it lists has a contract in this revision (`putchar` only), it has no
+it lists has a contract in this revision (`LibOK`: the output functions
+`putchar`, `printf`, `puts` and `fputs`, with glibc's types), it has no
 `stdin` (no function of this revision reads one), its start fits the
 program (`MainFits` for `.main`), and the link is one whose startup the
 theorems construct (`StartupClass`). A world that does not fit fails
 the theorem: `WorldFits` is a conjunct of the C theorem. -/
 def WorldFits (S : C.Linked) (W : World) : Prop :=
-  (∀ fn ∈ W.libc, fn = .putchar) ∧ W.stdin = none ∧ StartupClass S ∧
+  LibOK S W ∧ W.stdin = none ∧ StartupClass S ∧
     match W.start with
     | .main => MainFits S
 

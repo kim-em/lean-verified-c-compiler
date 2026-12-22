@@ -321,7 +321,7 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
   refine ⟨fun ρ' mL' hst => ?_, fun hn => ?_⟩
   · obtain ⟨hsC, hmC⟩ := hst.memEq hm
     obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
-    exact .inr ⟨_, .refl, .fincDec hv hacc hk hs ((loadAt_readKind hacc hl).load_of_nonChar (by simp)) hq hra hn₀ .s₁ hmC⟩
+    exact .inr ⟨_, .refl, .fincDec hv hacc hk hs (loadAt_readKind hacc hl) hq hra hn₀ .s₁ hmC⟩
   · have hns : C.NodeInSlice L.target (.incDec pre inc lv ak ct fe) ty := by
       rw [hT]; exact ⟨hv, by rw [hacc]; rfl, .inr hs⟩
     have hacc₀ := hacc
@@ -335,16 +335,17 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
     | incDec _ _ _ _ hk' => cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk' hk
     | fincDec _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc (C.Mem.LoadV.other (c := .flt f) (by simp) hl'))
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_load hl') (inSlice1 rfl hns)) hu)⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
 
 /-! ### At the head -/
 
 /-- The typing of a node of the integer slice at the flag (`node'`). -/
-theorem tr_nodeAt {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl (.op nd ty ks))
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem tr_nodeAt {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl false (.op nd ty ks))
     (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
     (hf : Typed.fltNode ty nd = false)
-    (ha : ∀ c l, ¬ AggSrcT Y fl (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) : Typed.node' Y ty nd fl = true := by
+    (ha : ∀ c l, ¬ AggSrcT Y fl false (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) : Typed.node' Y ty nd fl = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   rcases hst with h | h | h | h
   · cases fl <;> simpa [Typed.expr, hf] using h
@@ -363,8 +364,9 @@ theorem flt?_none_of_int {T : Target} {fl : Bool} {q : QualType} {w : Bits} {s :
 /-- `Typed`'s conversion kinds of a floating compound assignment
 (`nodeF`): the usual arithmetic conversions to the computation type,
 back as if by assignment. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem fcomp_kinds {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : FloatKind}
-    (h : SrcTAt Y true (.mk (.compoundAssign op ak lv rv ct tc fc fe) ty c l)) (hct : ct.ty = .float fk) :
+    (h : SrcTAt Y true false (.mk (.compoundAssign op ak lv rv ct tc fc fe) ty c l)) (hct : ct.ty = .float fk) :
     tc = .usualArith ∧ fc = .assign := by
   obtain ⟨t, qs, w⟩ := ct
   change t = _ at hct; subst hct
@@ -385,8 +387,9 @@ variable {X : ECtx} {Y : Typed.Ctx} in
 /-- **A combined head's load**: the head's own code starts with the
 load, and each step of it gives C going wrong or the stage beginning
 (after C catches up on the operands); no step makes C go wrong. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a)
-    (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y fl h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
+    (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y fl false h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
     (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) :
     ∃ i rest, c₀ = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false ∧
       (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → Ent L a h m (fun h' => MidHAt G ρ m fl h' n₀ ρ' mL' rest r₀ n₀')) ∧
@@ -568,8 +571,9 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
 /-- **The expression-step theorem** for the expression match, with every
 part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem exprMatch_step_all {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl false ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
