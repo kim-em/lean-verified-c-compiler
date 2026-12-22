@@ -589,7 +589,8 @@ The qualifiers of the slice with the flag `vol`: also `volatile`
 `QualType.sliceV?` and `QualType.elemV?` are `CType.slice?`,
 `QualType.slice?` and `QualType.elem?` with `volatile` admitted at every
 level (a volatile object, a pointer to one, an array of them), the
-floating types (`QualType.flt?`) excepted. `sliceAt? vol` and
+floating types (`QualType.flt?`) and the pointers to functions (a
+volatile one is refused: `Lower.volOk`) excepted. `sliceAt? vol` and
 `elemAt? vol` take the one the flag asks: at `vol := false`, `slice?`
 and `elem?` themselves (by `rfl`), so that `Slice.check` and the
 language the compiler accepts (`Typed.check`, at `vol := false`) are
@@ -599,6 +600,12 @@ unchanged. -/
 def sliceQualsAt (vol : Bool) (q : Quals) : Bool := (vol || !q.volatile) && q.align == 0 && !q.mayAlias
 
 example : sliceQuals = sliceQualsAt false := rfl
+
+/-- Whether `volatile` is admitted on an object of type `t` at `vol :=
+true`: on any but a pointer to a function (#1370). -/
+def volOkTy : CType → Bool
+  | .pointer (.mk (.function _) _ _) => false
+  | _ => true
 
 mutual
 /-- `CType.slice?`, with `volatile` admitted (`sliceQualsAt true`). -/
@@ -615,7 +622,10 @@ def CType.sliceV? : CType → Option Ty
 
 /-- `QualType.slice?`, with `volatile` admitted (`sliceQualsAt true`). -/
 def QualType.sliceV? : QualType → Option Ty
-  | .mk t q _ => if sliceQualsAt true q then CType.sliceV? t else none
+  -- `volatile` is not admitted on a pointer to a function: the lowering
+  -- makes no volatile access of one (`Lower.volOk`, `C.Chunk.fnPtr`), a
+  -- completeness limit of `vol` (#1370).
+  | .mk t q _ => if sliceQualsAt (volOkTy t) q then CType.sliceV? t else none
 
 /-- `QualType.elem?`, with `volatile` admitted (`sliceQualsAt true`),
 except on `float` and `double` (`QualType.flt?`'s qualifiers, #1004). -/
@@ -624,7 +634,8 @@ def QualType.elemV? : QualType → Option Ty
     if sliceQualsAt true q && n > 0 then (QualType.elemV? e).map (.arr · n) else none
   | .mk (.float .float) q _ => if sliceQuals q then some (.flt .float) else none
   | .mk (.float .double) q _ => if sliceQuals q then some (.flt .double) else none
-  | .mk t q _ => if sliceQualsAt true q then CType.sliceV? t else none
+  -- Not `volatile` on a pointer to a function, as in `QualType.sliceV?`.
+  | .mk t q _ => if sliceQualsAt (volOkTy t) q then CType.sliceV? t else none
 end
 
 /-- The slice type of a qualified type at the flag `vol`: `slice?`, or

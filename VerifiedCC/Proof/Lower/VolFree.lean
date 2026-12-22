@@ -500,6 +500,33 @@ theorem objsNoVol_of_lower {fl : Bool} {ps : List Program} [Profiles ps] {us : L
   exact noVolTy_good (def_vars_good (inSlice_of_lowers hl hP) hmem hb v hv)
 
 open VolFree in
+/-- **No subobject of a parameter or an automatic object of a unit that
+lowers is volatile** (`Progress.AutoNoVol`, `Progress.UnitsAt.noVolObj`):
+their types are `Good` (`def_vars_good`, from `Slice.checkLocal` and
+`Slice.compFunction`, at either flag of the floats slice and whatever
+the flag `vol` of the typing), and so is each
+subobject (`WellTyped.subobject_good`), whose qualifiers then have no
+`volatile` (`hasVolatile`). -/
+theorem autoNoVol_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InSliceAt fl P) :
+    Progress.AutoNoVol Target.x86_64_linux P := by
+  intro d hd b hb v hv path off sty hsub
+  exact C.VolFree.hasVolatile_quals (WellTyped.subobject_good path v.type (def_vars_good h hd hb v hv) hsub).1
+
+open VolFree in
+/-- So for every unit that lowers. -/
+theorem autoNoVol_of_lower {fl : Bool} {ps : List Program} {us : List Lc.Unit}
+    (hl : ps.mapM (lowerAt fl) = .ok us) : ∀ P ∈ ps, Progress.AutoNoVol Target.x86_64_linux P := by
+  intro P hP
+  obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
+  exact autoNoVol_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
+
+/-- And for a unit of the slice (`Intake`'s `InSlice`, the floats slice's
+flag pinned at `true`). -/
+theorem autoNoVol_of_inSlice {P : Program} (h : Frontend.Slice.InSlice P) :
+    Progress.AutoNoVol Target.x86_64_linux P :=
+  autoNoVol_of_inSliceAt (fl := true) h
+
+open VolFree in
 /-- **The startup memory's blocks have no volatile bit** (`NoVolMem`),
 for units that lower and link (`Linked.WF`, which gives the
 compatibility of an object's declarations across units, C17 6.2.7p2),
