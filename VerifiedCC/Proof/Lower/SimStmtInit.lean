@@ -92,16 +92,21 @@ theorem initNil_init {vo : Bool} {EM : EMatch} (hS : SettingAt fl ps us) (hU : P
   IH.via hS hU .initNil (by simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega)
     (.stmt hA hX hV (.run (LowSAt.null (n := 0)) hk (by simpa [flatS] using hc) hm) hi hstk hd) hinv h
 
-/-- The subobjects the initialiser's match admits (`initTy fl`: the first
-slice's scalar types and, at `true`, unqualified `float` and `double` of
-default alignment) are not structures or unions. -/
+/-- The subobjects the initialiser's match admits (`initTy fl`: the
+slice's scalar types with `volatile` admitted and, at `true`, unqualified
+`float` and `double` of default alignment) are not structures or unions. -/
 theorem initTy_notComp {fl : Bool} {q : QualType} (h : initTy fl q = true) : ∀ c, q.ty ≠ .composite c := by
+  have hv : (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome = true → ∀ c, q.ty ≠ .composite c := by
+    intro h c hc
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+    have hn : VerifiedCC.Frontend.Slice.QualType.sliceV? q = none := sliceAt_comp (vo := true) hc
+    rw [hn] at hτ; cases hτ
   cases fl with
-  | false => exact Progress.slice_notComp h
+  | false => exact hv h
   | true =>
     simp only [initTy, Bool.or_eq_true] at h
     rcases h with h | h
-    · exact Progress.slice_notComp h
+    · exact hv h
     · intro c hc
       obtain ⟨t, qs, w⟩ := q
       change t = _ at hc; subst hc
@@ -141,8 +146,11 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us
       rw [← comps_eq hA hX, CStep.comps_of_unit hP₀]; rfl
     cases fl <;>
     · simp only [hT, ← hT', hPc, hsub, Bool.and_eq_true] at h₁
-      exact h₁.1.1.1
-  refine start_stay F hS hU hcall IH hU (.initStore hsub'
+      have h₂ := h₁.1.1.1
+      first
+        | exact sliceV_isSome_of_sliceAt (vo := vo) h₂
+        | (simp only [initTy, Bool.or_eq_true] at h₂ ⊢; exact h₂.imp_left (sliceV_isSome_of_sliceAt (vo := vo)))
+  refine start_stay F hS hU hcall IH (.initStore hsub'
     (fun c hc => absurd hc (initTy_notComp hsl c))) hA hX hV
     (by rw [h1, h2]; simpa using StartAt.init hb hsub ht hal hl ho his hk hsl) hm hi hstk hd ?_ hinv h
   simp only [CMeas, cMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega

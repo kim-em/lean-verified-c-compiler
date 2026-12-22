@@ -122,16 +122,16 @@ theorem ret_agree {r r' : QualType} (hc : C.qtCompat r r' = true)
 function type `fty` (`funTypeOk`) to a definition whose type is
 prototyped too, with C's compatibility of the two types: the lowered
 definition's signature is the call's. -/
-theorem call_sig {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+theorem call_sig {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
     (hdp : d.type.prototyped = true) (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
-    (hft : Typed.funTypeOk fty fl = true)
+    (hft : Typed.funTypeOk fty fl vo = true)
     (hsig : sigOf? Target.x86_64_linux fty fl = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf
   rw [Frontend.Slice.defType_of_prototyped hdp] at hfs
   have hfp : fty.prototyped = true := by
-    cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at hft <;> exact hft.1.1.2
+    cases fl <;> cases vo <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at hft <;> exact hft.1.1.2
   obtain ⟨R, -, -, hc⟩ := hc
   simp only [C.tyCompatIn] at hc
   exact VerifiedCC.Proof.Common.sigOf?_compatIn Target.x86_64_linux hc hdp hfp hfs hsig
@@ -228,8 +228,8 @@ theorem params_zipIdx_sty {T : Target} {fl : Bool} {l : List Param} {out : List 
   exact pw_imp (fun _ _ ⟨_, h⟩ => h) (pw_zipIdx h₁)
 
 /-- `argList`: each argument lowers as its parameter type, which lowers. -/
-theorem argList_sty {Y : Typed.Ctx} {fl : Bool} :
-    ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList Y es qs fl = true →
+theorem argList_sty {Y : Typed.Ctx} {fl vo : Bool} :
+    ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList Y es qs fl false vo = true →
       Pw (fun (a : CType) (q : QualType) => styOf? Target.x86_64_linux a fl = styOf? Target.x86_64_linux q.ty fl ∧
         (styOf? Target.x86_64_linux q.ty fl).isSome) (es.map (·.ty.ty)) qs
   | [], [], _ => .nil
@@ -239,8 +239,9 @@ theorem argList_sty {Y : Typed.Ctx} {fl : Bool} :
       simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
       obtain ⟨⟨⟨-, h₁⟩, h₂⟩, h₃⟩ := h
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h₂
-      have hτe : Slice.QualType.slice? e.ty = some τ := by rw [← hτ, ← h₁]; rfl
-      refine .cons ⟨by rw [styOf?_sliceFl hτe, styOf?_sliceFl hτ], by rw [styOf?_sliceFl hτ]; rfl⟩
+      have hτq : Slice.QualType.sliceAt? vo q = some τ := hτ
+      have hτe : Slice.QualType.sliceAt? vo e.ty = some τ := by rw [← tyOf_eq]; exact h₁.trans hτ
+      refine .cons ⟨by rw [styOf?_sliceAtFl hτe, styOf?_sliceAtFl hτq], by rw [styOf?_sliceAtFl hτq]; rfl⟩
         (argList_sty h₃)
     | true =>
       simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
@@ -250,8 +251,9 @@ theorem argList_sty {Y : Typed.Ctx} {fl : Bool} :
       refine .cons ?_ (argList_sty h₃)
       rcases hq with hq | hq
       · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hq
-        have hτe : Slice.QualType.slice? e.ty = some τ := by rw [hsl]; exact hτ
-        exact ⟨by rw [styOf?_sliceFl hτe, styOf?_sliceFl hτ], by rw [styOf?_sliceFl hτ]; rfl⟩
+        have hτq : Slice.QualType.sliceAt? vo q = some τ := hτ
+        have hτe : Slice.QualType.sliceAt? vo e.ty = some τ := hsl.trans hτ
+        exact ⟨by rw [styOf?_sliceAtFl hτe, styOf?_sliceAtFl hτq], by rw [styOf?_sliceAtFl hτq]; rfl⟩
       · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hq
         have hke : Slice.QualType.flt? e.ty = some k := by
           rw [hk] at hfl
@@ -269,12 +271,12 @@ theorem argList_sty {Y : Typed.Ctx} {fl : Bool} :
           obtain ⟨t, qq, w⟩ := q
           simp only [QualType.ty] at h1; subst h1
           simp [Slice.QualType.flt?] at hk
-  | [], _ :: _, h | _ :: _, [], h => by cases fl <;> simp [Typed.argList] at h
+  | [], _ :: _, h | _ :: _, [], h => by cases fl <;> cases vo <;> simp [Typed.argList] at h
 
 /-- `argList`: each argument is a pointer to a function as its parameter
 type is (fn-ptr F3b-i). -/
-theorem argList_fn {Y : Typed.Ctx} {fl : Bool} :
-    ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList Y es qs fl = true →
+theorem argList_fn {Y : Typed.Ctx} {fl vo : Bool} :
+    ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList Y es qs fl false vo = true →
       Pw (fun (a : CType) (q : QualType) => isFnPtr a = isFnPtr q.ty) (es.map (·.ty.ty)) qs
   | [], [], _ => .nil
   | e :: es, q :: qs, h => by
@@ -283,8 +285,9 @@ theorem argList_fn {Y : Typed.Ctx} {fl : Bool} :
       simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
       obtain ⟨⟨⟨-, h₁⟩, h₂⟩, h₃⟩ := h
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h₂
-      have hτe : Slice.QualType.slice? e.ty = some τ := by rw [← hτ, ← h₁]; rfl
-      exact .cons (by rw [isFnPtr_slice hτe, isFnPtr_slice hτ]) (argList_fn h₃)
+      have hτq : Slice.QualType.sliceAt? vo q = some τ := hτ
+      have hτe : Slice.QualType.sliceAt? vo e.ty = some τ := by rw [← tyOf_eq]; exact h₁.trans hτ
+      exact .cons (by rw [isFnPtr_sliceAt hτe, isFnPtr_sliceAt hτq]) (argList_fn h₃)
     | true =>
       simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
       obtain ⟨⟨⟨-, hsv⟩, hq⟩, h₃⟩ := h
@@ -293,9 +296,10 @@ theorem argList_fn {Y : Typed.Ctx} {fl : Bool} :
       refine .cons ?_ (argList_fn h₃)
       rcases hq with hq | hq
       · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hq
-        have hτe : Slice.QualType.slice? e.ty = some τ := by rw [hsl]; exact hτ
+        have hτq : Slice.QualType.sliceAt? vo q = some τ := hτ
+        have hτe : Slice.QualType.sliceAt? vo e.ty = some τ := hsl.trans hτ
         show isFnPtr e.ty.ty = _
-        rw [isFnPtr_slice hτe, isFnPtr_slice hτ]
+        rw [isFnPtr_sliceAt hτe, isFnPtr_sliceAt hτq]
       · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hq
         have hke : Slice.QualType.flt? e.ty = some k := by
           rw [hk] at hfl
@@ -304,7 +308,7 @@ theorem argList_fn {Y : Typed.Ctx} {fl : Bool} :
           | some k' => rw [he] at hfl; cases k <;> cases k' <;> first | rfl | simp at hfl <;> contradiction
         show isFnPtr e.ty.ty = _
         rw [flt?_ty hk, flt?_ty hke]
-  | [], _ :: _, h | _ :: _, [], h => by cases fl <;> simp [Typed.argList] at h
+  | [], _ :: _, h | _ :: _, [], h => by cases fl <;> cases vo <;> simp [Typed.argList] at h
 
 /-- The marks agree: an old-style definition's declared parameter types
 (`ps`), each a pointer to a function as its passed type is, and a
@@ -383,7 +387,7 @@ checks of the call (`hc`: compatible results, 6.5.2.2p9; `hargs`: the
 converted arguments agree with the parameters' passed types, 6.5.2.2p9
 and 6.7.6.3p15)
 and the arguments' typing at the prototype (`hal`). -/
-theorem call_sig_old {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+theorem call_sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {Y : Typed.Ctx} {cargs : List Ast.Expr} {vs : List C.Val}
     (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
     (hdp : d.type.prototyped = false) (hfp : fty.prototyped = true)
@@ -394,7 +398,7 @@ theorem call_sig_old {fl : Bool} {P : Program} {d : FunctionDecl} {body : Functi
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₂ u₁) false false (cargs.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs)
-    (hal : Typed.argList Y cargs fty.params fl = true) :
+    (hal : Typed.argList Y cargs fty.params fl false vo = true) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -, hps, -⟩ := func_inv hf
   have hpw := params_zipIdx_sty hps

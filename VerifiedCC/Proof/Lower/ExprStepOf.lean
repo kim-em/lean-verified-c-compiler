@@ -296,14 +296,14 @@ A scaled displacement outside the modelled block is the later
 `StepOutAt` also admits a handoff, which that proof never takes. -/
 -- vol := false: generalised by c-2a-iii-2c
 def MidEnterAt (fl : Bool) : Prop :=
-  ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀'
-      tail₀},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl false ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+  ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {vo : Bool} {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n'
+      tail Kx h n₀ c₀ r₀ n₀' tail₀},
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n' → (cfg S K).1 = code₀ ++ tail →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2 →
     IsCtx Kx → RStar (srcL ps) a e m (Kx h) m → code₀ = c₀ ++ tail₀ → n ≤ n₀ →
     OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ c₀ r₀ n₀' → CombinedHead h →
-    GR (srcL ps) a h → TRAt (actY P a) fl false h →
+    GR (srcL ps) a h → TRAt (actY P a) fl vo h →
     MCtxAt X.E (a'.ctx us) a'.temps fl Kx n₀ r₀ n₀' (fun ρ' m' e c => MRAt X.E (a'.ctx us) ρ' m' fl e n (c ++ tail₀) r n') →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
 
@@ -417,7 +417,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
     -- c-2a-iii-2c-2 replaces this by the simulation of both `Lc.Step.vol`
     -- and `Lc.Step.volUB`.
     -- vol := false: generalised by c-2a-iii-2c
-    exact (tr_not_volHead hth hvh).elim
+    sorry
   obtain ⟨s, rest, rfl, hsh⟩ := hho.cons
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns

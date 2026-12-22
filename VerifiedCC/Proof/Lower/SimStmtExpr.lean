@@ -33,9 +33,9 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- The step lemma of a call instruction ready in C (the calls of `stmtAt_reach`). -/
 -- vol := false: generalised by c-2a-iii-2c
 def CallHAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
-  ∀ {log i dst f sig args K a' stk' m' e c k a stk m l t'},
+  ∀ {vo : Bool}, Progress.UnitsAt fl vo (srcL ps) → ∀ {log i dst f sig args K a' stk' m' e c k a stk m l t'},
     MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
-    InvAt fl false ps (.expr e c k a stk m) → CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m →
+    InvAt fl vo ps (.expr e c k a stk m) → CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m →
     Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t' →
     ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t'
 
@@ -59,7 +59,7 @@ theorem expr_dispatch {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us)
       subst hl₂
       exact Reach.prepend hs₂ (IH hU (by omega) hms₂ (InvAt.star hU hS.objs (SettingAt.novol hS) hs₂ hinv) h)
   · rcases F.call hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, hlt₂⟩
-    · exact hcall hms hinv hr h
+    · exact hcall hU hms hinv hr h
     · obtain ⟨c₂, l₂⟩ := s₂
       dsimp only at he hms₂ hlt₂; subst he
       have hl₂ : l₂ = log := by simpa using star_log hs₂
@@ -81,7 +81,7 @@ theorem start_stay {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (h
   have hinv' := InvAt.cstep hU hS.objs (SettingAt.novol hS) hst hinv
   have hms : MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr (.src e) c k a stk m) :=
     .expr hA hX hV (F.start hS hA hX hinv' hs hm) hi hstk hd
-  exact Reach.prepend (cstar1 hst) (expr_dispatch F hS hU hcall IH hU hms hinv' hlt h)
+  exact Reach.prepend (cstar1 hst) (expr_dispatch F hS hU hcall IH hms hinv' hlt h)
 
 theorem cfg_eq_parts {S K} {L : List St} {B : Lc.Cont} (h : cfg S K = (L, B)) : (cfg S K).1 = L ∧ (cfg S K).2 = B := by
   rw [h]; exact ⟨rfl, rfl⟩
@@ -365,7 +365,7 @@ theorem null_ahead {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (h
     | some hl =>
       rw [hK₀, (lowR_atoms hl).seqList] at hc
       obtain ⟨h1, h2⟩ := cfg_eq_parts hc
-      refine start_stay F hS hU hcall IH hU (X := X₀) .nullForStep hA hX hV
+      refine start_stay F hS hU hcall IH (X := X₀) .nullForStep hA hX hV
         (by rw [h1, h2]; exact StartAt.forStep hl (.forTest ht hb (.some hl)) hk') hm hi hstk hd ?_ hinv h
       simp only [CMeas, cMeas, kMeas] at hlt ⊢; omega
     | none =>
@@ -380,7 +380,7 @@ theorem null_ahead {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (h
     | some hl =>
       rw [hK₀, (lowR_atoms hl).seqList] at hc
       obtain ⟨h1, h2⟩ := cfg_eq_parts hc
-      refine start_stay F hS hU hcall IH hU (X := X₀) .nullForStep hA hX hV
+      refine start_stay F hS hU hcall IH (X := X₀) .nullForStep hA hX hV
         (by rw [h1, h2]; exact StartAt.forStep hl (.forNone hb (.some hl)) hk') hm hi hstk hd ?_ hinv h
       simp only [CMeas, cMeas, kMeas] at hlt ⊢; omega
     | none =>

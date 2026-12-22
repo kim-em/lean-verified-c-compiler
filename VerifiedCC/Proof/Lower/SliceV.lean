@@ -249,6 +249,15 @@ theorem ptrAt_of {vo : Bool} {e : Ast.Expr} (h : Typed.isPtr e vo = true) :
   · exact ⟨_, by assumption⟩
   · cases h
 
+/-- `isPtr_inv`, at either flag `vol`. -/
+theorem isPtr_invAt {vo : Bool} {e : Ast.Expr} (h : Typed.isPtr e vo = true) :
+    ∃ τ, Slice.QualType.sliceAt? vo e.ty = some (.ptr τ) ∧ ∀ r ps, τ ≠ .fn r ps := by
+  unfold Typed.isPtr at h; rw [tyOf_eq] at h
+  split at h
+  · cases h
+  · rename_i τ hn hτ; exact ⟨τ, hτ, hn⟩
+  · cases h
+
 theorem scalarAt_of {vo : Bool} {e : Ast.Expr} (h : Typed.isScalar e vo = true) :
     ∃ τ, Slice.QualType.sliceAt? vo e.ty = some τ := by
   unfold Typed.isScalar at h; rw [tyOf_eq] at h; exact Option.isSome_iff_exists.mp h
@@ -367,6 +376,18 @@ theorem intTy_tyAt {vo : Bool} {q : QualType} (h : Typed.qIsIntTy q vo = true) :
   · exact ⟨k', rfl⟩
   · cases h'
 
+/-- `ne_bool_arith`, at either flag `vol`. -/
+theorem ne_bool_arithAt {vo : Bool} {k : ArithKind} {q : QualType} {kc : IntKind}
+    (h : Typed.arithOk k (Slice.QualType.sliceAt? vo q) = true) (hq : q.ty = .int kc) : kc ≠ .bool := by
+  rintro rfl
+  cases hs : Slice.QualType.sliceAt? vo q with
+  | none => rw [hs] at h; cases h
+  | some τ =>
+    rw [hs] at h
+    obtain ⟨t, qs, w, rfl, ⟨k', -, h1, rfl⟩ | ⟨_, _, h1, _⟩⟩ := sliceAt_shape hs
+    · simp only [QualType.ty] at hq; subst hq; cases h1; exact arithOk_not_bool h rfl
+    · simp only [QualType.ty] at hq; subst hq; cases h1
+
 /-- `styOf?_slice_fl` at the flag `vol`: a slice type has the same
 lowered type with the floats flag (it is no floating type). -/
 theorem styOf?_sliceAt_fl {T : Target} {vo : Bool} {q : QualType} {τ : Ty} (fl : Bool)
@@ -383,6 +404,11 @@ theorem sliceV_of_sliceAt {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualTy
   cases vo
   · exact sliceV?_of_slice? h
   · exact h
+
+theorem sliceV_isSome_of_sliceAt {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
+    (Slice.QualType.sliceV? q).isSome = true := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  rw [sliceV_of_sliceAt hτ]; rfl
 
 /-- `ValOkAt true` of a type of `sliceAt? vol`, from `ValOkAt vol`: one
 type of the slice at either flag is the one of `sliceV?`. -/
@@ -407,5 +433,69 @@ theorem ValOkAt.toTrue' {vo : Bool} {ty : QualType} {r : Option AExpr}
   rcases hs with ⟨τ, hτ⟩ | ⟨k, hk⟩
   · exact h.toTrue hτ
   · intro τ hτ; change Slice.QualType.sliceV? ty = some τ at hτ; rw [sliceV_float hk] at hτ; cases hτ
+
+/-! ### Pointers to functions, and the signature types, at either flag -/
+
+theorem elemV_ne_fn {q : QualType} {r : Slice.Ty} {ps : Slice.TyList} : Slice.QualType.elemV? q ≠ some (.fn r ps) := by
+  intro h
+  obtain ⟨t, qs, w⟩ := q
+  unfold Slice.QualType.elemV? at h
+  split at h
+  · split at h
+    · obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h; cases h
+    · cases h
+  · split at h <;> cases h
+  · split at h <;> cases h
+  · split at h
+    · rcases ctype_sliceV h with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
+    · cases h
+
+theorem isFnPtr_ctypeSlice {t : CType} {τ : Slice.Ty} (ht : Slice.CType.slice? t = some τ) :
+    isFnPtr t = τ.isFnPtr := by
+  rcases ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  · rfl
+  · rcases ptr_slice ht with ⟨c, qs', w', rfl, h'⟩ | ⟨qs', w', rfl, h'⟩ | ⟨τ'', h1, h'⟩ | ⟨f, qs', w', r, ps, rfl, h'⟩
+    · cases h'; rfl
+    · cases h'; rfl
+    · cases h'
+      obtain ⟨t'', qs'', w''⟩ := q'
+      have hnf : ∀ f, t'' ≠ .function f := by
+        rintro f rfl; simp [Slice.QualType.elem?, Slice.CType.slice?] at h1
+      cases τ' with
+      | fn r ps => exact absurd h1 elem_ne_fn
+      | _ =>
+        cases t'' <;> first | rfl | exact absurd rfl (hnf _)
+    · cases h'; rfl
+
+theorem isFnPtr_sliceV {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceV? q = some τ) :
+    isFnPtr q.ty = τ.isFnPtr := by
+  obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_ty h
+  show isFnPtr t = _
+  unfold Slice.CType.sliceV? at ht
+  split at ht
+  · split at ht <;> cases ht; rfl
+  · split at ht <;> cases ht; rfl
+  · split at ht <;> cases ht; rfl
+  · exact isFnPtr_ctypeSlice ht
+  · rename_i q hc hv hf
+    obtain ⟨σ, hσ, rfl⟩ := Option.map_eq_some_iff.1 ht
+    obtain ⟨t', qs', w'⟩ := q
+    cases σ with
+    | fn r ps => exact absurd hσ elemV_ne_fn
+    | _ => cases t' <;> first | rfl | exact absurd rfl (hf _ _ _)
+  · cases ht
+
+theorem isFnPtr_sliceAt {vo : Bool} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    isFnPtr q.ty = τ.isFnPtr := by
+  cases vo
+  · exact isFnPtr_slice h
+  · exact isFnPtr_sliceV h
+
+/-- A parameter or result type `Typed.sigTyOk` accepts at the flag `vol`
+is a slice type at it. -/
+theorem sigTyOk_sliceAt {vo : Bool} {q : QualType} (h : Typed.sigTyOk q vo = true) :
+    (Slice.QualType.sliceAt? vo q).isSome = true := by
+  cases vo <;> exact h
+
 
 end VerifiedCC.Proof.Lower

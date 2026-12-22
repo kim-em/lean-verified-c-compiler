@@ -72,7 +72,7 @@ theorem done_step {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e c k 
   | forStep hl hk => exact .inl (done_forStep hS hx hinv hns hmr hl hk hT hB hst)
   | ret => exact .inl (fullRet_step hS hx hinv hns hmr hf₀ hst)
   | init hb hst' hal ho his hk hsl => exact done_init hS hx hinv hmr hb hst' hal ho his hk hsl rfl hT hB
-  | switchCond => exact .inl (done_switch hS hU hx hinv hns hmr hf₀ hst)
+  | switchCond => exact .inl (done_switch hS hx hinv hns hmr hf₀ hst)
 
 /-- **The parts of the expression-step theorem.** -/
 theorem stepPartsAt (fl : Bool) : StepPartsAt fl where

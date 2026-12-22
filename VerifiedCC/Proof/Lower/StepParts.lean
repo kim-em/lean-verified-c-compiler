@@ -217,9 +217,9 @@ type at the flag `vol` or a floating type. -/
 theorem conv_src_tyAt {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (h : SrcTAt Y true vo (.mk (.conv ck e cf fe rp) ty c l)) :
-    (∃ τ, Slice.QualType.sliceAt? vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k := by
+    (∃ τ, Slice.QualType.sliceAt? vo e.ty = some τ) ∨ ∃ k, Slice.QualType.flt? e.ty = some k := by
   cases hfl : Slice.QualType.flt? e.ty with
-  | some fk => exact .inr ⟨fk, flt?_ty hfl⟩
+  | some fk => exact .inr ⟨fk, rfl⟩
   | none =>
     left
     refine Classical.byContradiction fun hn => ?_
@@ -256,7 +256,7 @@ theorem fltConv_valOk {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y
     (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y true vo (.mk (.conv ck e cf fe rp) ty c l)) :
     ValOkAt true e.ty (some v) ∧ FltOk e.ty (some v) :=
   let hv := lowR_valOkTAt hT e hb (conv_kid hck h)
-  ⟨hv.1.toTrue' (conv_src_tyAt hck h), hv.2⟩
+  ⟨hv.1.toTrue' ((conv_src_tyAt hck h).imp_right fun ⟨k, hk⟩ => ⟨k, flt?_ty hk⟩), hv.2⟩
 
 /-- **Pointer arithmetic at the conversion of its offset** (both
 operands' code has run, `MRAt.ptrAdd`; the conversion of the integer

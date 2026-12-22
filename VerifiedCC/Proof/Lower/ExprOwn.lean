@@ -390,6 +390,22 @@ theorem access_notFn {T : Target} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {
       cases qt <;> simp_all [C.chunkOf, isFnPtr]
   · cases hacc
 
+/-- `access_notFn`, at either flag `vol`. -/
+theorem access_notFnAt {vo : Bool} {T : Target} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {al : Nat}
+    (h : Slice.QualType.sliceAt? vo q = some τ) (hnf : τ.isFnPtr = false) (hacc : C.accessOf T q = some (c, al)) :
+    c ≠ .fnPtr := by
+  rintro rfl
+  have hn := (isFnPtr_sliceAt h).trans hnf
+  unfold C.accessOf at hacc
+  split at hacc
+  · rename_i hc _
+    cases hacc
+    obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, -⟩ | ⟨⟨qt, qq, qw⟩, τ', rfl, -⟩⟩ := sliceAt_shape h
+    · simp only [QualType.ty] at hc; cases k <;> simp [C.chunkOf] at hc
+    · simp only [QualType.ty] at hc hn
+      cases qt <;> simp_all [C.chunkOf, isFnPtr]
+  · cases hacc
+
 /-- **A `_Bool` load**: the lowered load of the unsigned byte is C's
 `_Bool` load where the byte is 0 or 1, or indeterminate. Where it is
 neither, C's load is undefined (C17 6.2.6.1p5): with the addresses the

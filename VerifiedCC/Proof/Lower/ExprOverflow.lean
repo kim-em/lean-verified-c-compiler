@@ -84,13 +84,13 @@ theorem ovf_node {vo : Bool} {fl : Bool} {o : OverflowOp} {args : Array Ast.Expr
   exact node'_builtin hs
 
 /-- **The tail of an overflow-checking builtin**: a `set`, or the store. -/
-theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Expr} {ty : QualType} {x y : Int} {q : C.Ptr}
+theorem ovf_tail {fl vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Expr} {ty : QualType} {x y : Int} {q : C.Ptr}
     {f₁ f₂ f₃ : C.Footprint} {n n₀ : Nat} {wa : Bits} {sa : Bool} {wb : Bits} {sb : Bool}
     {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} {ep : Expr .ptr} {k : IntKind} {pq : QualType}
     {wk : Bits} {sk : Bool} {al : Nat} {es : List AExpr} {i : Nat} {s : St} {rest : List St}
     (henv : NodeEnv X G L a (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) m)
     (hnis : C.NodeInSlice L.target (.builtin (.overflow o) args nm fe) ty)
-    (hty : Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl = true)
+    (hty : Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo = true)
     (hk : C.ovfTarget args.toList = some (k, pq)) (hs : styOf? X.T pq.ty fl = some (.int wk sk))
     (hal : C.alignOf X.T pq.ty = some al) (hot : OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i)
     (hc : s :: rest = Overflow.setsFrom (n₀ + i) (es.drop i) ++

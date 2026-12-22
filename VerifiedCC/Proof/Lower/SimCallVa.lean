@@ -107,6 +107,76 @@ theorem snapLens_elem (a : C.Act) (m : C.Mem) :
   | .mk (.atomic _ _ _) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
 end
 
+mutual
+/-- A slice type of `sliceV?` has no variable length: C's snapshot keeps
+it (`snapLens_cslice` at `vol := true`). -/
+theorem snapLens_csliceV (a : C.Act) (m : C.Mem) :
+    ∀ (t : CType) {τ : Slice.Ty}, Slice.CType.sliceV? t = some τ → C.snapLens a m t = t
+  | .int _, _, _ => rfl
+  | .pointer (.mk t q w), τ, h => by
+    have ht : C.snapLens a m t = t := by
+      cases t with
+      | composite c => rfl
+      | void => rfl
+      | function f =>
+        have h' : Slice.CType.slice? (.pointer (.mk (.function f) q w)) = some τ := by
+          simpa [Slice.CType.sliceV?] using h
+        have := snapLens_cslice a m _ h'
+        simp only [C.snapLens, CType.pointer.injEq, QualType.mk.injEq] at this
+        exact this.1
+      | _ =>
+        simp only [Slice.CType.sliceV?] at h
+        obtain ⟨τ', hτ', -⟩ := Option.map_eq_some_iff.1 h
+        exact snapLens_elemV a m _ hτ'
+    simp only [C.snapLens, ht]
+  | .void, _, h => by simp [Slice.CType.sliceV?] at h
+  | .enum _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .float _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .complex _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .array _ _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .function _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .composite _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .nullptr, _, h => by simp [Slice.CType.sliceV?] at h
+  | .atomic _ _ _, _, h => by simp [Slice.CType.sliceV?] at h
+
+/-- Nor has an element type of `elemV?`. -/
+theorem snapLens_elemV (a : C.Act) (m : C.Mem) :
+    ∀ (q : QualType) {τ : Slice.Ty}, Slice.QualType.elemV? q = some τ → C.snapLens a m q.ty = q.ty
+  | .mk (.array e (.fixed n)) q w, τ, h => by
+    simp only [Slice.QualType.elemV?] at h
+    split at h
+    · obtain ⟨τ', hτ', -⟩ := Option.map_eq_some_iff.1 h
+      have he := snapLens_elemV a m e hτ'
+      obtain ⟨t, q', w'⟩ := e
+      simp only [QualType.ty] at he ⊢
+      simp only [C.snapLens, he]
+    · cases h
+  | .mk (.array _ .incomplete) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.array _ (.variable _)) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.array _ .unspecified) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.float _) _ _, _, _ => rfl
+  | .mk (.int k) q w, τ, h => rfl
+  | .mk (.pointer p) q w, τ, h => by
+    simp only [Slice.QualType.elemV?] at h
+    split at h
+    · exact snapLens_csliceV a m (.pointer p) h
+    · cases h
+  | .mk .void _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.enum _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.complex _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.function _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.composite _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk .nullptr _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.atomic _ _ _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+end
+
+/-- A slice type at the flag `vol` has no variable length. -/
+theorem snapLens_sliceAtQ (a : C.Act) (m : C.Mem) {vo : Bool} {q : QualType}
+    (h : (Slice.QualType.sliceAt? vo q).isSome = true) : C.snapLens a m q.ty = q.ty := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_ty (sliceV_of_sliceAt hτ)
+  exact snapLens_csliceV a m t ht
+
 /-- A slice type has no variable length. -/
 theorem snapLens_sliceQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
     C.snapLens a m q.ty = q.ty := by
@@ -125,15 +195,15 @@ theorem snapLens_fltQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualTyp
 either flag: C's snapshot of their types is the identity. This is the
 current slice, which has no variably modified type (`slice?` refuses
 them); a slice with them would need the snapshot in `Sig.vaTys`. -/
-theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
-    Typed.argList X es qs fl = true → ∀ x ∈ es, C.snapLens a m x.ty.ty = x.ty.ty
+theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
+    Typed.argList X es qs fl false vo = true → ∀ x ∈ es, C.snapLens a m x.ty.ty = x.ty.ty
   | _, [], [], _, x, hx => by cases hx
   | false, e :: es, q :: qs, h, x, hx => by
     simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
     rcases List.mem_cons.1 hx with rfl | hx
-    · have hs : (Slice.QualType.slice? x.ty).isSome = true := by
-        show (Typed.tyOf x).isSome = true; rw [h.1.1.2]; exact h.1.2
-      exact snapLens_sliceQ a m hs
+    · have hs : (Typed.tyOf x vo).isSome = true := by rw [h.1.1.2]; exact h.1.2
+      rw [tyOf_eq] at hs
+      exact snapLens_sliceAtQ a m hs
     · exact argList_snap a m h.2 x hx
   | true, e :: es, q :: qs, h, x, hx => by
     simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
@@ -141,7 +211,8 @@ theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} : ∀ {fl : Bool} {
     · obtain ⟨⟨⟨-, hsv⟩, hq⟩, -⟩ := h
       simp only [Typed.sameVal, Bool.and_eq_true, beq_iff_eq, Progress.optFk_beq] at hsv
       rcases hq with hq | hq
-      · exact snapLens_sliceQ a m (by rw [hsv.1]; exact hq)
+      · refine snapLens_sliceAtQ (vo := vo) a m ?_
+        have e1 := hsv.1; cases vo <;> (simp only [Slice.QualType.sliceAt?] at e1 ⊢; rw [e1]; exact hq)
       · exact snapLens_fltQ a m (by rw [hsv.2]; exact hq)
     · exact argList_snap a m h.2 x hx
   | fl, [], _ :: _, h, _, _ => by cases fl <;> simp [Typed.argList] at h

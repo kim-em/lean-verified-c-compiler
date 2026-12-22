@@ -62,20 +62,20 @@ lowered as one loop (`LowIs.zrun`): C zero-initialises each subobject of
 the run (`C.Step.initZero`, one step each), and the lowered loop runs to
 C's memory (`ZeroRunS`). -/
 -- vol := false: generalised by c-2a-iii-2c
-def ZeroRunHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+def ZeroRunHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx}
     {P s b ty path zs rest k a stk m m' off sty kk es K co base n n₁ cs n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
-    InvAt fl false ps (.stmt .null (.initRest b ty (.zero path :: (zs ++ rest)) k) a stk m) → MemEq m m' →
+    InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: (zs ++ rest)) k) a stk m) → MemEq m m' →
     C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → ZeroSize X.E.T X.E.P.composites sty kk es →
     ZRun X ty (off + kk * es) es zs K → OffR (.slot s) off n co base n₁ → ZeroL base es (kk + K) n₁ cs n₂ →
     ∃ m₂, Plus (C.openLTS (srcL ps) E) (.stmt .null (.initRest b ty (.zero path :: (zs ++ rest)) k) a stk m, log) []
         (.stmt .null (.initRest b ty rest k) a stk m₂, log) ∧
-      InvAt fl false ps (.stmt .null (.initRest b ty rest k) a stk m₂) ∧
+      InvAt fl vo ps (.stmt .null (.initRest b ty rest k) a stk m₂) ∧
       ∀ code B S K, cfg S K = (co ++ cs ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
 /-- `ZeroRunHAt` without the floats slice. -/
-abbrev ZeroRunH := ZeroRunHAt false
+abbrev ZeroRunH := ZeroRunHAt false false
 
 /-- **The start of a string step** (the strings slice): C initialises the
 array from the literal's units (`C.Step.initString`); for the lowered
@@ -101,8 +101,8 @@ subobjects; and the
 string steps, whose lowering ends in a zero fill when elements remain
 after the copied units (C17 6.7.9p21). -/
 def ZeroHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
-  -- vol := false: generalised by c-2a-iii-2c
-  ZeroSubHAt fl false ps us E ∧ ZeroAggHAt fl false ps us E ∧ ZeroRunHAt fl ps us E ∧ StrHAt fl false ps us E
+  ∀ {vo : Bool}, Progress.UnitsAt fl vo (srcL ps) →
+    ZeroSubHAt fl vo ps us E ∧ ZeroAggHAt fl vo ps us E ∧ ZeroRunHAt fl vo ps us E ∧ StrHAt fl vo ps us E
 
 /-- `ZeroHAt` without the floats slice. -/
 abbrev ZeroH := ZeroHAt false
@@ -162,7 +162,7 @@ theorem StmtIH.via_any {EM : EMatch} {n : Nat} (IH : StmtIH EM ps us E n) (hS : 
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
     (hms : MS EM ps us i' (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : Inv ps s₀)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : Reach EM ps us E i (s₀, log) l t' :=
-  StmtIHAt.via_any IH hS hU hst hlt hms hinv h
+  StmtIHAt.via_any IH hS hS.units hst hlt hms hinv h
 
 /-- The remaining initialisation steps, in the slot whose instance is the
 object's block. -/
@@ -179,26 +179,26 @@ theorem init_case {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hU
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   cases his with
-  | nil => exact initNil_init hS hU IH hU hA hX hV hk (by simpa using hc) hm hi hstk hd hlt hinv h
+  | nil => exact initNil_init hS hU IH hA hX hV hk (by simpa using hc) hm hi hstk hd hlt hinv h
   | cons hI his' =>
     cases hI with
-    | store hsub ht hal hl ho => exact initStore_init F hS hU hcall IH hU hA hX hV hb hsub ht hal hl ho his' hk hc hm hi hstk hd hlt hinv h
+    | store hsub ht hal hl ho => exact initStore_init F hS hU hcall IH hA hX hV hb hsub ht hal hl ho his' hk hc hm hi hstk hd hlt hinv h
     | @zero _ _ _ _ _ _ co _ _ cs _ hsub hz ho hzr =>
-      obtain ⟨m₂, hst, hrun⟩ := hZ.1 (log := log) hA hX hb hinv hm hsub hz ho hzr
+      obtain ⟨m₂, hst, hrun⟩ := (hZ hU).1 (log := log) hA hX hb hinv hm hsub hz ho hzr
       have hat : Atoms (co ++ cs) := (offR_atoms ho).append (zeroL_atoms hzr)
       obtain ⟨N, hrun⟩ := hrun _ _ S K (by rw [List.flatMap_cons, hat.seqList] at hc; simpa using hc)
       refine IH.via_any hS hU hst ?_ (.stmt hA hX hV (.zeroS hb his' hk hrun (Nat.le_refl _)) hrun.meas_le hstk hd)
         hinv h
       simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
     | @string _ _ _ _ _ _ _ _ cs _ cf _ hsub hka hst hf =>
-      obtain ⟨m₂, hst', hrun⟩ := hZ.2.2.2 (log := log) hA hX hb hinv hm hsub hka hst hf
+      obtain ⟨m₂, hst', hrun⟩ := (hZ hU).2.2.2 (log := log) hA hX hb hinv hm hsub hka hst hf
       have hat : Atoms (cs ++ cf) := (strSt_atoms hst).append (strFill_atoms hf)
       obtain ⟨N, hrun⟩ := hrun _ _ S K (by rw [List.flatMap_cons, hat.seqList] at hc; simpa using hc)
       refine IH.via_any hS hU hst' ?_ (.stmt hA hX hV (.zeroS hb his' hk hrun (Nat.le_refl _)) hrun.meas_le hstk hd)
         hinv h
       simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
   | @zrun _ _ _ _ _ _ _ _ _ co _ _ cs _ _ _ _ hsub hz hzs ho hzr his' =>
-    obtain ⟨m₂, hpl, hinv₂, hrun⟩ := hZ.2.2.1 (log := log) hA hX hb hinv hm hsub hz hzs ho hzr
+    obtain ⟨m₂, hpl, hinv₂, hrun⟩ := (hZ hU).2.2.1 (log := log) hA hX hb hinv hm hsub hz hzs ho hzr
     have hat : Atoms (co ++ cs) := (offR_atoms ho).append (zeroL_atoms hzr)
     obtain ⟨N, hrun⟩ := hrun _ _ S K (by rw [List.flatMap_cons, hat.seqList] at hc; simpa using hc)
     refine Reach.prepend_plus hpl (IH hU ?_ (.stmt hA hX hV (.zeroS hb his' hk hrun (Nat.le_refl _)) hrun.meas_le hstk hd)
@@ -222,7 +222,7 @@ theorem init_any_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl ps us) (hU : P
   | false =>
     have hpre : C.initPre lv.type steps = steps.toList := by simp [C.initPre, hco]
     rw [hpre] at his
-    exact init_run hS hU IH hU hA hX hV hsl hlv hco his hk hc hm hi hstk hd hlt hinv h
+    exact init_run hS hU IH hA hX hV hsl hlv hco his hk hc hm hi hstk hd hlt hinv h
   | true =>
     obtain ⟨-, -, P₀, B₀, -, hg, hgk⟩ := hinv.sinv
     replace hgk := hgk.resolve_right (by rintro ⟨-, h⟩; cases h)
@@ -242,7 +242,7 @@ theorem init_any_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl ps us) (hU : P
       | @zero _ _ off sty kk es co base _ cs _ hsub hz ho hzr =>
         simp only [C.subobject, Option.some.injEq, Prod.mk.injEq] at hsub
         obtain ⟨rfl, rfl⟩ := hsub
-        obtain ⟨m₂, hst, hrun⟩ := hZ.2.1 (log := log) hA hX hV hslot hb hlv hinv hco hm hz ho hzr
+        obtain ⟨m₂, hst, hrun⟩ := (hZ hU).2.1 (log := log) hA hX hV hslot hb hlv hinv hco hm hz ho hzr
         have hat : Atoms (co ++ cs) := (offR_atoms ho).append (zeroL_atoms hzr)
         rw [flatS_seqList, List.flatMap_cons, hat.seqList] at hc
         obtain ⟨N, hrun⟩ := hrun _ _ S K (by simpa using hc)
@@ -290,9 +290,9 @@ theorem stmt_reach (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallH
     ∀ n, StmtIHAt fl (F.EM ps us) ps us E n := by
   intro n
   induction n with
-  | zero => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ hlt; exact absurd hlt (Nat.not_lt_zero _)
+  | zero => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hlt; exact absurd hlt (Nat.not_lt_zero _)
   | succ n ih =>
-    intro log i S K a' stk' m' s k a stk m l t' hlt hms hinv h
+    intro vo hU log i S K a' stk' m' s k a stk m l t' hlt hms hinv h
     have hle : CMeas (.stmt s k a stk m) ≤ n := Nat.lt_succ_iff.1 hlt
     by_cases hst : Stutter S K
     · exact (stmt_stutter hms h hst).2
@@ -338,14 +338,14 @@ theorem stmt_reach (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallH
 and of the start of a zero initialisation (`ZeroHAt`):
 `stmtFacts_stmt_of_call` (InitString.lean) supplies the second, and
 `stmtAt_reach` (StmtAt.lean) the first, by `call_reach`. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem stmtFacts_stmt {vo : Bool} (F : ExprFactsAt fl) (hcall : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, CallHAt fl (F.EM ps us) ps us E)
+theorem stmtFacts_stmt (F : ExprFactsAt fl) (hcall : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, CallHAt fl (F.EM ps us) ps us E)
     (hZ : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, ZeroHAt fl ps us E) :
-    ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
+    ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {vo : Bool}, Progress.UnitsAt fl vo (srcL ps) →
+      ∀ {E log i S K a' stk' m' s k a stk m l t'},
       MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl vo ps (.stmt s k a stk m) →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   by
-  intro ps us _ hS E log i S K a' stk' m' s k a stk m l t' hms hinv h
-  exact stmt_reach F hS (hcall hS) (hZ hS) _ (Nat.lt_succ_self _) hms hinv h
+  intro ps us _ hS vo hU E log i S K a' stk' m' s k a stk m l t' hms hinv h
+  exact stmt_reach F hS (hcall hS) (hZ hS) _ hU (Nat.lt_succ_self _) hms hinv h
 
 end VerifiedCC.Proof.Lower
