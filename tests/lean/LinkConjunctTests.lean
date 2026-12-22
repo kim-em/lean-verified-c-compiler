@@ -805,4 +805,24 @@ theorem split_common_storage {L : Link.Linked}
     rfl rfl (d := comm "x" 4 4) (by simp [ourC]) rfl hs.1
   exact ⟨b, ha, h16, h4, hle, hos, hw, hs.2.1, hs.2.1 ▸ hp⟩
 
+open VerifiedCC.Target.LinkTests VerifiedCC.Target.LinkTests.Commons in
+/-- **The loaded bytes of our 4-byte common `x` beside a foreign 16-byte
+one are zero** (`common_zero`, the split allocation above): for any
+initial memory the loader gives the link (`Link.InitMem`), the bytes at
+`x`'s address and at its last byte, 3 bytes on, are zero. The guarantee
+is our request's 4 bytes; the 12-byte foreign tail is a separate piece. -/
+theorem split_common_zero {L : Link.Linked} {mem : Nat → Option (BitVec 8)}
+    (h : Link.linkWith [("x", 0x405000)] Proof.Emit.LinkCommonsTests.cs envRetL = .ok L) (hI : Link.InitMem L mem) :
+    ∃ b, Proof.Emit.symNat L "x" = some b ∧ b % 16 = 0 ∧ mem b = some 0 ∧ mem (b + 3) = some 0 := by
+  have hs := Proof.Emit.LinkCommonsTests.storage h
+  obtain ⟨b, ha, h16, -⟩ := split_common_storage h
+  obtain ⟨b', hb', hz⟩ := LinkOk.common_zero h hI (i := 0) (c := ourC [comm "x" 4 4] ["x"])
+    rfl rfl (d := comm "x" 4 4) (by simp [ourC]) rfl hs.1
+  have hb'' : Proof.Emit.symNat L "x" = some b' := hb'
+  have e : b' = b := by
+    have : Proof.Emit.symNat L "x" = Open.addrNat L "x" := rfl
+    rw [this, ha] at hb''; exact (Option.some.inj hb'').symm
+  subst e
+  exact ⟨b', hb'', h16, by simpa using hz 0 (by decide), hz 3 (by decide)⟩
+
 end VerifiedCC.Tests.LinkConjunct

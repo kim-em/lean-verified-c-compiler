@@ -2331,8 +2331,10 @@ theorem common_storage_of {cs : List Link.Component} {L : Link.Linked}
 /-- **The loaded bytes of our common storage are zero**: in a successful
 `linkWith`, a common request of ours whose name resolves to common
 storage has an address `b` (`Proof.Emit.symNat`), and the loader's
-initial memory (`Link.InitMem`) holds zero at each of its bytes. The
-storage is a nonforeign `.bss` piece (`common_storage_of`). -/
+initial memory (`Link.InitMem`) holds zero at each of the request's
+`d.size` bytes, from the nonforeign `.bss` piece that backs it
+(`common_storage_of`; a larger foreign request's tail is a separate,
+foreign piece). -/
 theorem common_zero {cs : List Link.Component} {L : Link.Linked} {mem : Nat → Option (BitVec 8)}
     (h : Link.linkWith commons cs envRet prof = .ok L) (hI : Link.InitMem L mem) {i : Nat} {c : Link.Component}
     (hc : cs[i]? = some c) (hf : c.foreign = false) {d : Link.SymDef} (hd : d ∈ c.defs) {a : Nat}

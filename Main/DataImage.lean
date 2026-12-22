@@ -725,15 +725,13 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
 namespace DataImageProof
 open VerifiedCC.Target
 
-/-- The layout's address of an external symbol of unit `u` is its
-label's address in the link: an external name is its own label
-(`Emit.symName`). -/
-theorem ext_symAddr {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
-    {st : Link.Linked.Stack} {F : Open.Iface} {al : Mx.Func → Assignment}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : IR.SymRef} (hi : g.internal = false) :
-    (Emit.layout L objs st F).symAddr (IR.Cfg.symOfRef u g) = Proof.Emit.symNat L (symLabel (Proof.Emit.optsOf os u) g) := by
-  rw [Proof.Emit.layout_symAddr, Proof.Emit.symName_of he hl hu g (fun h => by rw [hi] at h; cases h), Option.bind_some]
+/-- The layout's address of an external symbol is its name's address in
+the link: an external name is its own label (`Emit.symName`). -/
+theorem ext_symAddr {objs : List Obj} {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface}
+    (u : Nat) {g : IR.SymRef} (hi : g.internal = false) :
+    (Emit.layout L objs st F).symAddr (IR.Cfg.symOfRef u g) = Proof.Emit.symNat L g.name := by
+  rw [Proof.Emit.layout_symAddr]
+  simp [IR.Cfg.symOfRef, hi, Emit.symName]
 
 /-- **The loaded image of a common global of ours** (`isComm`) whose
 name resolves to common storage: the layout gives its symbol the
@@ -754,15 +752,8 @@ theorem comm_image {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : L
   obtain ⟨o', ho', heo⟩ := Proof.Emit.objs_get os ms objs he hl u un hu
   rw [hobj] at ho'; cases ho'
   have hi := Proof.Emit.isComm_external hcm
-  have hd : ({ name := y.name.name, func := false, size := y.size, form := .common y.align } : Link.SymDef) ∈
-      (obj.toObject.component bc).defs := by
-    show _ ∈ obj.defs
-    rw [(Proof.Emit.emit_ok_eq heo).2.2.1]
-    exact List.mem_append_right _ (List.mem_map_of_mem (List.mem_filter.mpr ⟨hy, hcm⟩))
-  obtain ⟨A, hA, hz⟩ := LinkOk.common_zero hlw hI hc rfl hd rfl hr
-  refine ⟨A, ?_, hz⟩
-  rw [ext_symAddr he hl hu hi]
-  simpa [symLabel, hi] using hA
+  obtain ⟨A, hA, hz⟩ := LinkOk.common_zero hlw hI hc rfl (Proof.Emit.emit_def_comm heo hy hcm) rfl hr
+  exact ⟨A, by rw [ext_symAddr u hi]; exact hA, hz⟩
 
 end DataImageProof
 
@@ -829,8 +820,9 @@ theorem dataImagePiece : DataImagePiece := by
     have hlen' : obj.sections.length ≤ bc.length := by have := hbs u obj bc hobj' hbc; omega
     cases hcm : isComm y with
     | true =>
-      -- A common global (`isComm`): its block is the common storage,
-      -- zero-filled (`comm_image`), as its C bytes are (no initialiser).
+      -- A common global (`isComm`): the block's bytes are backed by the
+      -- nonforeign `.bss` at the common symbol's address, zero
+      -- (`comm_image`), as its C bytes are (no initialiser).
       have hcm' := hcm
       simp only [isComm, Bool.and_eq_true] at hcm'
       have hcd : g.isCommonDef = true := by rw [← global_common hgy]; exact hcm'.1.1
