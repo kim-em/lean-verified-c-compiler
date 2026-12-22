@@ -304,6 +304,12 @@ abbrev envW (units : List Ast.Program) (os : List Compile.Opts) (syms : String �
   envOf {} (linkOf units os) syms A
 
 omit F ho in
+/-- The default world's top-level caller is `hostedTopAt` at `main`'s
+address (it lists no `fputs`). -/
+@[simp] theorem envW_topLevel : (envW units os syms A).topLevel = Libc.hostedTopAt (syms "main") := by
+  simp [envW, envOf]
+
+omit F ho in
 /-- A trace whose erased form (`Event.eraseLog`, the witness erasure;
 the contracts see it after the projection too, `histViewOf_snoc_retOut`)
 ends with a return ends with that return: a return has no witness. -/
@@ -333,7 +339,7 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
     funext fun _ => propext ⟨fun h => h.elim id fun ⟨_, hc, _⟩ => by simp [activeCalls] at hc, .inl⟩
   cases hs with
   | callIn hok ht _ hops hof _ hbind =>
-    simp only [ContractOK, envW, envOf, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
+    simp only [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
       List.map_eq_nil_iff] at hok
     obtain ⟨rfl, hl, rfl, hnr⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
@@ -345,7 +351,7 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
     obtain ⟨-, rfl, rfl, rfl⟩ := bindParams_nil hbind
     exact .inr (.inl ⟨rfl, _, _, _, _, _, rfl, hnr, hops, rfl⟩)
   | callInVol hok ht _ hops hof hvol =>
-    simp only [ContractOK, envW, envOf, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
+    simp only [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
       List.map_eq_nil_iff] at hok
     obtain ⟨rfl, hl, rfl, hnr⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
@@ -353,7 +359,7 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
     obtain ⟨rfl, rfl, rfl⟩ := htg _ _ _ _ _ rfl hops hnr ht
     rw [F.vol] at hvol; cases hvol
   | callInUB hok ht _ hops hof hno =>
-    simp only [ContractOK, envW, envOf, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
+    simp only [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
       List.map_eq_nil_iff] at hok
     obtain ⟨rfl, hl, rfl, hnr⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
@@ -364,16 +370,16 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
     rw [params F ho] at hno
     exact absurd ⟨_, _, _, .nil⟩ hno
   | exit hok =>
-    simp only [ContractOK, envW, envOf, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog] at hok
+    simp only [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog] at hok
     obtain ⟨pre, sn, hl⟩ := hok.1
     obtain ⟨pre', hl'⟩ := eraseLog_eq_snoc_retOut hl
     exact .inr (.inr ⟨_, _, rfl, VerifiedCC.Proof.CStep.histViewOf_snoc_retOut hl', rfl⟩)
-  | abort hok => simp [ContractOK, envW, envOf, Libc.hostedTopAt, Libc.hostedTop, Event.erase] at hok
+  | abort hok => simp [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase] at hok
   | envBad => exact .inl ⟨_, rfl, rfl⟩
   | asmBad => exact .inl ⟨_, rfl, rfl⟩
   | @envPlaceUB _ _ ev ops hro hok _ hpf =>
     cases ev <;> simp only [envRespOps, reduceCtorEq, Option.some.injEq] at hro <;> subst hro <;>
-      simp only [ContractOK, envW, envOf, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
+      simp only [ContractOK, envW_topLevel, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
         List.map_eq_nil_iff] at hok
     · exact absurd hpf (not_envPlaceFail hok.2.2.2)
     · exact absurd hpf (not_envPlaceFail hok.2)
@@ -553,7 +559,7 @@ theorem callsOK_of_reach {L : Linked} {syms : String → Nat} {A : Nat → Prop}
     (h : Reach (openLTS L (envOf {} L syms A)) (fun c => RunPrefix {} output c.2) (WaitS output) (Done output) c₀) :
     CallsOK L {} syms A c₀ := by
   intro tr c hst
-  refine ⟨fun cs hcs => ?_, fun _ _ _ => trivial⟩
+  refine ⟨fun cs hcs => ?_, fun _ _ _ h => by simp at h⟩
   obtain ⟨abis, stk, m, hstep⟩ := Top.ExtCallAt.step hcs
   have hst' := hst.trans (Star.single hstep)
   have hbad : ∀ s₁ l s₂, (openLTS L (envOf {} L syms A)).envBad s₁ → ¬ (openLTS L (envOf {} L syms A)).step s₁ l s₂ :=

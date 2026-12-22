@@ -14,10 +14,12 @@ well-formed link of `Common.StartupClass`, `startMem L` is one
 string literal, block `b` placed at `startStride * (b + 1)`
 (`gridAddr`); a symbol with external linkage has its block shared,
 exposed and revealed there (`startMem_ext`), every other block is
-private and unrevealed. In the class no environment object exists and
-no exported initialiser holds a pointer, so the blocks the environment
-reaches at startup (`C.ExportReach`) are exactly those of the symbols
-with external linkage (`exportReach_iff`).
+private and unrevealed. An object no unit defines (glibc's `stdout`) is
+the environment's block, of zero bytes (`envBlock`). In the class no
+exported initialiser holds a pointer and the environment's objects hold
+none, so the blocks the environment reaches at startup
+(`C.ExportReach`) are exactly those of the symbols with external
+linkage (`exportReach_iff`).
 -/
 
 namespace TrackerTheorems.Top
@@ -42,13 +44,24 @@ def fnBlock (L : Linked) (s : Sym) (sh : Bool) (a : Option Nat) : Block :=
     died := none, shared := sh, kind := .function ((L.funDefs s).head?.map (·.1)) s.name,
     owner := if (L.funDefs s).isEmpty then .env else .unit, ty := .untyped }
 
-/-- The startup block of the `b`-th symbol `s`. -/
+/-- The startup block of an object `s` no unit defines, the
+environment's, of its declaration `d` (`StartupClass`'s first one):
+of `d`'s size and alignment, holding zero bytes. -/
+def envBlock (L : Linked) (s : Sym) (d : Nat × GlobalVar) (sh : Bool) (a : Option Nat) : Block :=
+  { size := (objSize L.target (L.comps d.1) d.2.type.ty).getD 0, align := d.2.align, contents := fun _ => .int 0,
+    alive := true, addr := a, exposed := sh, born := 0, died := none, shared := sh,
+    kind := .object ((L.objDecls s).any fun d => !constObj d.2.type), owner := .env, ty := L.declTy d.1 d.2.type }
+
+/-- The startup block of the `b`-th symbol `s`: its definition's, an
+environment object's for an object no unit defines, or a function's. -/
 def symBlock (L : Linked) (b : Nat) (s : Sym) : Block :=
   let sh := s.unit.isNone
   let a := if sh then some (gridAddr b) else none
   match L.objDefs s with
   | [(u, g)] => objBlock L u g sh a
-  | _ => fnBlock L s sh a
+  | _ => match (L.objDecls s).head? with
+    | some d => envBlock L s d sh a
+    | none => fnBlock L s sh a
 
 /-- The startup block of the string literal `x` of its unit `x.1`. -/
 def strBlk (L : Linked) (x : Nat × StringData) : Block :=
@@ -134,19 +147,24 @@ section
 variable {L : Linked} (hwf : L.WF) (hc : StartupClass L)
 include hwf hc
 
-/-- The block of a symbol whose definition is no single object is a
+omit hc in
+/-- A symbol with no single object definition has none. -/
+theorem objDefs_nil {s : Sym} (hs : s ∈ L.syms) (ho : ∀ u g, L.objDefs s ≠ [(u, g)]) : L.objDefs s = [] := by
+  have h1 := hwf.oneDef s hs
+  match h : L.objDefs s with
+  | [] => rfl
+  | [(u, g)] => exact absurd h (ho u g)
+  | _ :: _ :: _ => rw [h] at h1; simp at h1; omega
+
+omit hc in
+/-- The block of a symbol with no object definition or declaration is a
 function's: declared as one, defined by a unit at most once. -/
-theorem fn_cases {s : Sym} (hs : s ∈ L.syms) (ho : ∀ u g, L.objDefs s ≠ [(u, g)]) :
+theorem fn_cases {s : Sym} (hs : s ∈ L.syms) (ho : ∀ u g, L.objDefs s ≠ [(u, g)]) (hd : (L.objDecls s).head? = none) :
     L.funDecls s ≠ [] ∧ (L.funDefs s = [] ∨ ∃ u f body, L.funDefs s = [(u, f, body)]) ∧ L.objDefs s = [] := by
-  have hod : L.objDefs s = [] := by
-    have h1 := hwf.oneDef s hs
-    match h : L.objDefs s with
-    | [] => rfl
-    | [(u, g)] => exact absurd h (ho u g)
-    | _ :: _ :: _ => rw [h] at h1; simp at h1; omega
+  have hod := objDefs_nil hwf hs ho
   refine ⟨?_, ?_, hod⟩
   · rcases decls_of_mem hs with h | h
-    · exact absurd hod (hc.1 s hs h)
+    · exact absurd (List.head?_eq_none_iff.1 hd) h
     · exact h
   · have h1 := hwf.oneDef s hs
     rw [hod] at h1
@@ -154,6 +172,21 @@ theorem fn_cases {s : Sym} (hs : s ∈ L.syms) (ho : ∀ u g, L.objDefs s ≠ [(
     | [] => exact .inl rfl
     | [(u, f, body)] => exact .inr ⟨u, f, body, rfl⟩
     | _ :: _ :: _ => rw [h] at h1; simp at h1
+
+/-- **An object no unit defines fits the startup** (`StartupClass`'s
+first clause, for its first declaration `d`). -/
+theorem env_fits {s : Sym} {d : Nat × GlobalVar} (hs : s ∈ L.syms) (ho : ∀ u g, L.objDefs s ≠ [(u, g)])
+    (hd : (L.objDecls s).head? = some d) : s.unit = none ∧ d ∈ L.objDecls s ∧ L.objDefs s = [] ∧
+      ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧ 0 < n ∧ n ≤ startStride ∧
+        startStride % d.2.align = 0 ∧ (typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome ∧
+        ∀ d' ∈ L.objDecls s, (∀ n', objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n' = n) ∧
+          d'.2.align ∣ d.2.align := by
+  have hod := objDefs_nil hwf hs ho
+  have hmem : d ∈ L.objDecls s := List.mem_of_head? hd
+  obtain ⟨hu, d₀, hd₀, hfit⟩ := hc.1 s hs (List.ne_nil_of_mem hmem) hod
+  rw [hd, Option.mem_some_iff] at hd₀
+  subst hd₀
+  exact ⟨hu, hmem, hod, hfit⟩
 
 /-- **A symbol's startup block is its `InitBlock`.** -/
 theorem symBlock_init {b : Nat} {s : Sym} (hs : s ∈ L.syms) : InitBlock L s (symBlock L b s) := by
@@ -167,13 +200,54 @@ theorem symBlock_init {b : Nat} {s : Sym} (hs : s ∈ L.syms) : InitBlock L s (s
     rw [hb]
     exact .objUnit hd hn hbs (by simp [objBlock, hn]) rfl rfl rfl (fun i => by simp [objBlock, hn, hbs]) rfl
   · have ho' : ∀ u g, L.objDefs s ≠ [(u, g)] := fun u g h => ho ⟨u, g, h⟩
-    obtain ⟨hfd, hdefs, hod⟩ := fn_cases hwf hc hs ho'
-    have hb : symBlock L b s = fnBlock L s s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by
-      simp only [symBlock, hod]
+    have hod := objDefs_nil hwf hs ho'
+    cases hdh : (L.objDecls s).head? with
+    | some d =>
+      obtain ⟨-, hmem, -, n, hn, hpos, -, -, hty, hall⟩ := env_fits hwf hc hs ho' hdh
+      have hb : symBlock L b s = envBlock L s d s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by
+        simp only [symBlock, hod, hdh]
+      rw [hb]
+      refine .objEnv hmem hod (fun d' hd' n' hn' => ?_) rfl (fun d' hd' => (hall d' hd').2) rfl rfl
+        (by simp [envBlock, hn, hpos]) ⟨d, hmem, rfl, hty⟩
+      simp [envBlock, hn, (hall d' hd').1 n' hn']
+    | none =>
+      obtain ⟨hfd, hdefs, -⟩ := fn_cases hwf hs ho' hdh
+      have hb : symBlock L b s = fnBlock L s s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by
+        simp only [symBlock, hod, hdh]
+      rw [hb]
+      rcases hdefs with hdefs | ⟨u, f, body, hdefs⟩
+      · exact .fnEnv hfd hdefs (by simp [fnBlock, hdefs]) (by simp [fnBlock, hdefs]) rfl rfl rfl
+      · exact .fnUnit hdefs (by simp [fnBlock, hdefs]) (by simp [fnBlock, hdefs]) rfl rfl rfl
+
+/-- **A symbol's startup block fits the layout's stride.** -/
+theorem symBlock_bound {b : Nat} {s : Sym} (hs : s ∈ L.syms) :
+    (symBlock L b s).size ≤ startStride ∧ startStride % (symBlock L b s).align = 0 := by
+  by_cases ho : ∃ u g, L.objDefs s = [(u, g)]
+  · obtain ⟨u, g, hd⟩ := ho
+    have hmem : (u, g) ∈ L.objDefs s := by rw [hd]; simp
+    obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 (hwf.defTypes s hs _ hmem)
+    have hb : symBlock L b s = objBlock L u g s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by
+      simp only [symBlock, hd]
     rw [hb]
-    rcases hdefs with hdefs | ⟨u, f, body, hdefs⟩
-    · exact .fnEnv hfd hdefs (by simp [fnBlock, hdefs]) (by simp [fnBlock, hdefs]) rfl rfl rfl
-    · exact .fnUnit hdefs (by simp [fnBlock, hdefs]) (by simp [fnBlock, hdefs]) rfl rfl rfl
+    have := hc.2.2.1 s hs _ hmem n hn
+    simp only [objBlock, hn, Option.getD_some]
+    exact this
+  · have ho' : ∀ u g, L.objDefs s ≠ [(u, g)] := fun u g h => ho ⟨u, g, h⟩
+    have hod := objDefs_nil hwf hs ho'
+    cases hdh : (L.objDecls s).head? with
+    | some d =>
+      have hf := env_fits hwf hc hs ho' hdh
+      have hb : symBlock L b s = envBlock L s d s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by
+        simp only [symBlock, hod, hdh]
+      rw [hb]
+      obtain ⟨-, -, -, n, hn, -, hle, hal, -⟩ := hf
+      simp only [envBlock, hn, Option.getD_some]
+      exact ⟨hle, hal⟩
+    | none =>
+      have hb : symBlock L b s = fnBlock L s s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by
+        simp only [symBlock, hod, hdh]
+      rw [hb]
+      simp [fnBlock, startStride]
 
 end
 
@@ -201,41 +275,63 @@ theorem startMem_cases {L : Linked} {b : Nat} {blk : Block} (h : (startMem L).bl
     exact .inr ⟨x, by omega, hx, rfl⟩
 
 theorem symBlock_shared (L : Linked) (b : Nat) (s : Sym) : (symBlock L b s).shared = s.unit.isNone := by
-  unfold symBlock; split <;> rfl
+  unfold symBlock; split
+  · rfl
+  · split <;> rfl
 
 theorem symBlock_exposed (L : Linked) (b : Nat) (s : Sym) : (symBlock L b s).exposed = s.unit.isNone := by
-  unfold symBlock; split <;> rfl
+  unfold symBlock; split
+  · rfl
+  · split <;> rfl
 
 theorem symBlock_addr (L : Linked) (b : Nat) (s : Sym) :
     (symBlock L b s).addr = if s.unit.isNone then some (gridAddr b) else none := by
-  unfold symBlock; split <;> rfl
+  unfold symBlock; split
+  · rfl
+  · split <;> rfl
 
 theorem symBlock_alive (L : Linked) (b : Nat) (s : Sym) :
     (symBlock L b s).alive = true ∧ (symBlock L b s).born = 0 ∧ (symBlock L b s).died = none ∧
       (symBlock L b s).regLike = false ∧ (symBlock L b s).eff = (fun _ => none) := by
-  unfold symBlock; split <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  unfold symBlock; split
+  · exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  · split <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-/-- An environment-owned startup block of a symbol is a function's. -/
-theorem symBlock_owner_env {L : Linked} {b : Nat} {s : Sym} (h : (symBlock L b s).owner = .env) :
-    (symBlock L b s).isObject = false := by
-  unfold symBlock at h ⊢
-  split at h
-  · simp [objBlock] at h
-  · rfl
+/-- An environment-owned startup object of a symbol holds zero bytes. -/
+theorem symBlock_owner_env {L : Linked} {b : Nat} {s : Sym} (h : (symBlock L b s).owner = .env)
+    (ho : (symBlock L b s).isObject = true) (i : Nat) : (symBlock L b s).contents i = .int 0 := by
+  by_cases hd : ∃ u g, L.objDefs s = [(u, g)]
+  · obtain ⟨u, g, hd⟩ := hd
+    simp [symBlock, hd, objBlock] at h
+  · have hd' : ∀ u g, L.objDefs s ≠ [(u, g)] := fun u g e => hd ⟨u, g, e⟩
+    have he : symBlock L b s = match (L.objDecls s).head? with
+        | some d => envBlock L s d s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none)
+        | none => fnBlock L s s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by
+      unfold symBlock; split
+      · rename_i u g e; exact absurd e (hd' u g)
+      · rfl
+    rw [he] at h ho ⊢
+    cases hh : (L.objDecls s).head? with
+    | some d => rfl
+    | none => rw [hh] at ho; simp [fnBlock, Block.isObject] at ho
 
-/-- An environment-owned startup block of a symbol is a function's,
-which no unit defines. -/
+/-- An environment-owned startup block of a symbol is a function's
+which no unit defines, or an object's no unit defines, with a first
+declaration. -/
 theorem symBlock_owner_env' {L : Linked} {b : Nat} {s : Sym} (h : (symBlock L b s).owner = .env) :
-    L.funDefs s = [] ∧ ¬ ∃ u g, L.objDefs s = [(u, g)] := by
+    (¬ ∃ u g, L.objDefs s = [(u, g)]) ∧ (L.funDefs s = [] ∨ ∃ d, (L.objDecls s).head? = some d) := by
   unfold symBlock at h
   split at h
   · simp [objBlock] at h
   · rename_i hno
-    refine ⟨?_, fun ⟨u, g, hd⟩ => hno u g hd⟩
-    simp only [fnBlock] at h
-    cases hf : L.funDefs s with
-    | nil => rfl
-    | cons _ _ => simp [hf] at h
+    refine ⟨fun ⟨u, g, hd⟩ => hno u g hd, ?_⟩
+    split at h
+    · rename_i d hd; exact .inr ⟨d, hd⟩
+    · left
+      simp only [fnBlock] at h
+      cases hf : L.funDefs s with
+      | nil => rfl
+      | cons _ _ => simp [hf] at h
 
 section
 variable {L : Linked} (hwf : L.WF) (hc : StartupClass L)
@@ -261,7 +357,9 @@ theorem noFrag_ext {b : Nat} {s : Sym} (hs : L.syms[b]? = some s) (hsu : s.unit 
     | some x =>
       rw [hi] at hx; simp only [Option.getD_some] at hx; subst hx
       exact hc.2.1 s hsm hsu _ hmem n bs hn hbs _ (List.mem_of_getElem? hi) p k rfl
-  · simp [fnBlock]
+  · split
+    · simp [envBlock]
+    · simp [fnBlock]
 
 /-- **The blocks the environment reaches at startup** are those of the
 symbols with external linkage. -/
@@ -276,11 +374,13 @@ theorem exportReach_ext {b : Nat} (h : ExportReach L (startMem L) b) : ∃ s, L.
       | none => rfl
       | some u =>
         exfalso
-        have hloc := hwf.localDef s hsm (by simp [hsu])
-        obtain ⟨hf, hno⟩ := symBlock_owner_env' ho
-        rw [hf, List.length_nil, Nat.add_zero] at hloc
-        obtain ⟨⟨u', g⟩, hd⟩ := List.length_eq_one_iff.1 hloc
-        exact hno ⟨u', g, hd⟩
+        obtain ⟨hno, hf | ⟨d, hd⟩⟩ := symBlock_owner_env' ho
+        · have hloc := hwf.localDef s hsm (by simp [hsu])
+          rw [hf, List.length_nil, Nat.add_zero] at hloc
+          obtain ⟨⟨u', g⟩, hd⟩ := List.length_eq_one_iff.1 hloc
+          exact hno ⟨u', g, hd⟩
+        · have := (env_fits hwf hc hsm (fun u g h => hno ⟨u, g, h⟩) hd).1
+          rw [hsu] at this; cases this
     · cases ho
   | @word b b' blk' i _ hb' hsz hw ih =>
     obtain ⟨s', hs', hsu'⟩ := ih
@@ -324,7 +424,7 @@ theorem startMem_init : InitMem L (startMem L) := by
     exact List.getElem?_eq_none (by omega)
   · intro b blk hb ho hob
     rcases startMem_cases hb with ⟨s, -, rfl⟩ | ⟨x, -, -, rfl⟩
-    · rw [symBlock_owner_env ho] at hob; cases hob
+    · exact fun i _ => .inl ⟨0, symBlock_owner_env ho hob i⟩
     · cases ho
   · intro b blk hb
     rw [exportReach_iff hwf hc]
@@ -350,20 +450,7 @@ theorem startMem_init : InitMem L (startMem L) := by
     rcases startMem_cases hb with ⟨s, hs, rfl⟩ | ⟨x, hb', hx, rfl⟩
     · have hlt := (List.getElem?_eq_some_iff.1 hs).1
       have hsm : s ∈ L.syms := List.mem_of_getElem? hs
-      refine ⟨show b < 67108864 by omega, ?_, ?_, fun a ha => ?_⟩
-      · unfold symBlock; split
-        · rename_i u g hd
-          have hmem : (u, g) ∈ L.objDefs s := by rw [hd]; simp
-          obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 (hwf.defTypes s hsm _ hmem)
-          simp only [objBlock, hn, Option.getD_some]
-          exact (hc.2.2.1 s hsm _ hmem n hn).1
-        · simp [fnBlock, startStride]
-      · unfold symBlock; split
-        · rename_i u g hd
-          have hmem : (u, g) ∈ L.objDefs s := by rw [hd]; simp
-          obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 (hwf.defTypes s hsm _ hmem)
-          exact (hc.2.2.1 s hsm _ hmem n hn).2
-        · simp [fnBlock]; rfl
+      refine ⟨show b < 67108864 by omega, (symBlock_bound hwf hc hsm).1, (symBlock_bound hwf hc hsm).2, fun a ha => ?_⟩
       · rw [symBlock_addr] at ha; split at ha <;> simp_all
     · have hlt := (List.getElem?_eq_some_iff.1 hx).1
       have hmem := List.mem_of_getElem? hx
@@ -402,11 +489,48 @@ def notFrag : AByte → Bool
   | .frag _ _ => false
   | _ => true
 
+/-- **An object no unit defines fits the startup**, computed
+(`envCheck_sound`): `StartupClass`'s first clause for the symbol `s`. -/
+def envCheck (S : Linked) (s : Sym) : Bool :=
+  s.unit.isNone && match (S.objDecls s).head? with
+  | some d => match objSize S.target (S.comps d.1) d.2.type.ty with
+    | some n => decide (0 < n) && decide (n ≤ startStride) && startStride % d.2.align == 0 &&
+        (typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome &&
+        (S.objDecls s).all fun d' =>
+          (match objSize S.target (S.comps d'.1) d'.2.type.ty with
+            | some n' => n' == n
+            | none => true) && d.2.align % d'.2.align == 0
+    | none => false
+  | none => false
+
+theorem envCheck_sound {S : Linked} {s : Sym} (h : envCheck S s = true) : s.unit = none ∧
+    ∃ d ∈ (S.objDecls s).head?, ∃ n, objSize S.target (S.comps d.1) d.2.type.ty = some n ∧ 0 < n ∧
+      n ≤ startStride ∧ startStride % d.2.align = 0 ∧ (typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome ∧
+      ∀ d' ∈ S.objDecls s, (∀ n', objSize S.target (S.comps d'.1) d'.2.type.ty = some n' → n' = n) ∧
+        d'.2.align ∣ d.2.align := by
+  unfold envCheck at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨hu, h⟩ := h
+  refine ⟨Option.isNone_iff_eq_none.1 hu, ?_⟩
+  split at h
+  · rename_i d hd
+    split at h
+    · rename_i n hn
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
+      obtain ⟨⟨⟨⟨h0, hle⟩, hal⟩, hty⟩, hall⟩ := h
+      refine ⟨d, hd, n, hn, h0, hle, hal, hty, fun d' hd' => ⟨fun n' hn' => ?_, ?_⟩⟩
+      · have := (hall d' hd').1
+        rw [hn'] at this
+        simpa using this
+      · exact Nat.dvd_of_mod_eq_zero (hall d' hd').2
+    · cases h
+  · cases h
+
 /-- **`StartupClass`, computed** (`startupClass_of_check`), for rows to
 decide. The sizes are checked before the initialisers are expanded, so
 an object over `startStride` is refused without building its bytes. -/
 def startupCheck (S : Linked) : Bool :=
-  S.syms.all (fun s => (S.objDecls s).isEmpty || !(S.objDefs s).isEmpty) &&
+  S.syms.all (fun s => (S.objDecls s).isEmpty || !(S.objDefs s).isEmpty || envCheck S s) &&
   S.syms.all (fun s => (S.objDefs s).all fun d =>
     match objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty with
     | some n => decide (n ≤ startStride) && startStride % d.2.align == 0
@@ -424,11 +548,12 @@ def startupCheck (S : Linked) : Bool :=
 theorem startupClass_of_check {S : Linked} (h : startupCheck S = true) : StartupClass S := by
   simp only [startupCheck, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨h1, h3⟩, h2⟩, h4⟩, h5⟩ := h
-  refine ⟨fun s hs hne => ?_, fun s hs hu d hd n bs hn hbs x hx p i hxe => ?_, fun s hs d hd n hn => ?_,
+  refine ⟨fun s hs hne hnd => ?_, fun s hs hu d hd n bs hn hbs x hx p i hxe => ?_, fun s hs d hd n hn => ?_,
     fun x hx => ?_, h5⟩
-  · rcases h1 s hs with h | h
+  · rcases h1 s hs with (h | h) | h
     · exact absurd (List.isEmpty_iff.1 h) hne
-    · simpa using h
+    · simp [hnd] at h
+    · exact envCheck_sound h
   · rcases h2 s hs with h | h
     · simp [hu] at h
     · have := h d hd

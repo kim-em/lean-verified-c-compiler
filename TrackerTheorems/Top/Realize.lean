@@ -359,8 +359,8 @@ theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizabl
   · intro m hm' s hs
     simp only [State.wait.injEq] at hm'
     obtain ⟨-, rfl⟩ := hm'
-    simp only [World.names, List.mem_singleton] at hs
-    subst hs
+    have hs' : s = "main" := by simpa [World.names] using hs
+    subst hs'
     exact ⟨b, blk, hb, hblk, hadr⟩
   · exact ⟨[.callIn (gridAddr b) [] [] 0 0] ++ evs, some (.mk 32 0), sn, by simp⟩
   · have hp : Plain (.retOut (some (.mk 32 0)) sn) := ⟨fun _ _ h => (nomatch h), fun _ _ _ h => (nomatch h)⟩
