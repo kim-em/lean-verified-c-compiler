@@ -142,10 +142,10 @@ end
 low byte first. -/
 theorem cellValAt_setMem_byte {M : Mem} {b : BlockId} (hc : CellAt M b 8 8) {x : Nat} (hx : x < 2 ^ 64) {k : Nat}
     (hk : k < 8) :
-    cellValAt (setMem M b 0 ((bytesOfInt 8 (x : Int)).map VerifiedCC.Spike.AByte.int)) b k 1 false 1 =
+    cellValAt (setMem M b 0 ((bytesOfInt 8 (x : Int)).map VerifiedCC.C.AByte.int)) b k 1 false 1 =
       some (byteAt x k : Int) := by
   obtain ⟨blk, hb, hok⟩ := hc
-  have hct : (Mem.setBytes blk 0 ((bytesOfInt 8 (x : Int)).map VerifiedCC.Spike.AByte.int)).contents k =
+  have hct : (Mem.setBytes blk 0 ((bytesOfInt 8 (x : Int)).map VerifiedCC.C.AByte.int)).contents k =
       .int ((BitVec.ofInt (8 * 8) (x : Int)).extractLsb' (8 * k) 8) := by
     simp [Mem.setBytes, bytesOfInt, hk]
   rw [cellValAt_oneByte (setMem_blocks_self hb) (by simpa [Mem.setBytes] using hok.2.1)

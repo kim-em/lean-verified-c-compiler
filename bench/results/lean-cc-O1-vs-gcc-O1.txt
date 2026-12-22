@@ -1,34 +1,103 @@
-BASE: gcc14-gcc-O1 (gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7); flags -O1)
-NEW:  lean-cc-O1 (lean-cc 0.1.0 (lean-verified-c-compiler); flags -O1)
+BASE: run-all-gcc-O1 (gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7); flags -O1)
+NEW:  run-all-lean-cc-O1 (lean-cc 0.1.0 (lean-verified-c-compiler); flags -O1)
 ratio = NEW / BASE; summary = geometric mean
 
 workload                  base s     new s   ratio  notes
 coremark                       -         -       -  excluded: missing or failed in NEW
-embench-md5sum                 -         -       -  excluded: missing or failed in NEW
-embench-tarfind                -         -       -  excluded: missing or failed in NEW
+embench-md5sum            0.4768    3.9100   8.200  > 2x
+embench-tarfind           0.3841    0.9416   2.451  noisy (spread 5%/0%); > 2x
 embench-depthconv              -         -       -  excluded: missing or failed in NEW
-bg-nbody                       -         -       -  excluded: missing or failed in NEW
+bg-nbody                  0.4705    4.5551   9.681  > 2x
 bg-fannkuchredux               -         -       -  excluded: missing or failed in NEW
 bg-spectralnorm                -         -       -  excluded: missing or failed in NEW
-bg-mandelbrot                  -         -       -  excluded: missing or failed in NEW
-bg-fasta                       -         -       -  excluded: missing or failed in NEW
-bg-binarytrees                 -         -       -  excluded: missing or failed in NEW
+bg-mandelbrot             0.5338    2.3532   4.408  > 2x
+bg-fasta                  0.4204    0.8376   1.992  noisy (spread 1%/7%)
+bg-binarytrees            0.2662    0.5615   2.110  noisy (spread 5%/6%); > 2x
 sqlite-speedtest1              -         -       -  excluded: missing or failed in NEW
 lua-tables                     -         -       -  excluded: missing or failed in NEW
 lua-objects                    -         -       -  excluded: missing or failed in NEW
-fib                       0.4603    1.9360   4.206  > 2x; not in the targets
-hanoi                     0.4113    2.0495   4.982  > 2x; not in the targets
-runtime geomean                                  -  over 0 workloads (the targets' suite); worst -
+fib                       0.4891    1.8199   3.721  > 2x; not in the targets
+hanoi                     0.4442    1.9558   4.403  noisy (spread 9%/1%); > 2x; not in the targets
+collatz                   0.0138    0.1068   7.722  > 2x; not in the targets
+isqrt                     0.0236    0.0987   4.191  > 2x; not in the targets
+gcdkr                     0.0192    0.0316   1.644  not in the targets
+listsort                  0.0033    0.0062   1.868  not in the targets
+bytes                     0.0019    0.0095   5.021  noisy (spread 17%/4%); > 2x; not in the targets
+bcon-md5                  0.4220    2.9749   7.049  noisy (spread 10%/1%); > 2x; not in the targets
+bcon-sha1                 0.4137    3.3371   8.067  > 2x; not in the targets
+bcon-sha256               0.4487    3.8542   8.590  > 2x; not in the targets
+bcon-md2                  0.4601    1.2360   2.687  > 2x; not in the targets
+bcon-arcfour              0.4241    1.5146   3.571  noisy (spread 3%/7%); > 2x; not in the targets
+bcon-base64               0.4016    1.4884   3.706  > 2x; not in the targets
+bcon-rot13                0.4018    2.7435   6.827  > 2x; not in the targets
+bcon-aes                  0.4364    6.0210  13.798  > 2x; not in the targets
+bcon-blowfish             0.4515    2.4136   5.346  noisy (spread 10%/2%); > 2x; not in the targets
+wjcrypt-aes               0.4292    3.3139   7.721  > 2x; not in the targets
+wjcrypt-aes-modes         0.4145    3.3815   8.158  noisy (spread 2%/8%); > 2x; not in the targets
+wjcrypt-md5               0.3864    2.6954   6.976  > 2x; not in the targets
+wjcrypt-rc4               0.4105    2.4375   5.938  noisy (spread 6%/3%); > 2x; not in the targets
+wjcrypt-sha256            0.3981    5.4553  13.705  noisy (spread 4%/7%); > 2x; not in the targets
+wjcrypt-sha512            0.3845    4.3699  11.364  noisy (spread 2%/25%); > 2x; not in the targets
+tiny-aes                  0.4187    8.5147  20.337  noisy (spread 2%/18%); > 2x; not in the targets
+amosnier-sha256           0.3956    7.6359  19.303  noisy (spread 4%/7%); > 2x; not in the targets
+branchless-utf8           0.3913    2.9315   7.492  noisy (spread 4%/10%); > 2x; not in the targets
+zlib-adler32              0.4007    3.2704   8.163  > 2x; not in the targets
+runtime geomean                              3.916  over 6 workloads (the targets' suite); worst 9.681
 
 code size (one entry per distinct build):
 workload                 exe.load_memsz         exe.text       exe.rodata         obj.text       obj.rodata
-fib                               1.257            2.415            1.000            4.701                -  (not in the targets)
-hanoi                             1.302            2.442            1.000            3.928                -  (not in the targets)
-geomean (targets)                     -                -                -                -                -
+embench-md5sum                    2.159            4.722            0.935            5.388            0.929
+embench-tarfind                   1.390            4.622            0.935            6.106            0.929
+bg-nbody                          2.809            6.089            0.438            7.777            0.261
+bg-mandelbrot                     1.792            3.675            0.464            5.480            0.294
+bg-fasta                          1.905            4.267            0.980            5.963            0.980
+bg-binarytrees                    1.710            3.661            0.862            5.556            0.891
+fib                               1.300            2.360            1.000            4.556                -  (not in the targets)
+hanoi                             1.362            2.425            1.000            3.894                -  (not in the targets)
+collatz                           2.220            6.170            1.000           12.461                -  (not in the targets)
+isqrt                             1.451            2.521            1.000            3.846                -  (not in the targets)
+gcdkr                             1.648            3.115            1.000            4.647                -  (not in the targets)
+listsort                          2.114            4.159            1.000            5.610                -  (not in the targets)
+bytes                             1.473            2.799            1.000            4.701            1.000  (not in the targets)
+bcon-md5                          1.402            8.875            1.226            9.789            1.438  (not in the targets)
+bcon-sha1                         1.217            6.550            1.340            7.494            1.461  (not in the targets)
+bcon-sha256                       1.225            7.243            1.200            8.368            1.277  (not in the targets)
+bcon-md2                          1.136            5.590            1.113            6.674            1.196  (not in the targets)
+bcon-arcfour                      1.064            6.900            0.760            9.288            0.826  (not in the targets)
+bcon-base64                       1.067            6.992            0.877            8.090            0.988  (not in the targets)
+bcon-rot13                        1.060            6.579            1.124            9.107            1.146  (not in the targets)
+bcon-aes                          1.495            6.408            0.959            6.591            0.968  (not in the targets)
+bcon-blowfish                     1.470           10.034            1.009           10.830            1.016  (not in the targets)
+wjcrypt-aes                       1.432            9.120            0.993            9.757            0.995  (not in the targets)
+wjcrypt-aes-modes                 1.264            8.430            0.997            8.826            1.000  (not in the targets)
+wjcrypt-md5                       1.521            8.355            1.226            8.843            1.438  (not in the targets)
+wjcrypt-rc4                       1.088            7.688            0.771           10.140            0.809  (not in the targets)
+wjcrypt-sha256                    1.239            6.879            1.200            7.771            1.277  (not in the targets)
+wjcrypt-sha512                    1.401            8.757            1.211            9.636            1.249  (not in the targets)
+tiny-aes                          1.232           10.379            1.003           11.661            1.025  (not in the targets)
+amosnier-sha256                   1.202            6.260            1.200            7.274            1.277  (not in the targets)
+branchless-utf8                   1.018            7.175            0.988            8.503            1.042  (not in the targets)
+zlib-adler32                      1.214            6.602            1.193            7.377            1.244  (not in the targets)
+geomean (targets)                 1.914            4.437            0.729            5.996            0.622
 
-targets (BASE is the pinned gcc -O1 baseline):
-  FAIL  runtime geomean <= 1.15
-  FAIL  every workload of the targets' suite <= 2.0x
-  FAIL  no excluded workloads in the targets' suite
-  FAIL  compile time sqlite3.c <= 3.0x
-  FAIL  total loadable size geomean <= 1.25 (soft)
+warning: BASE was measured on a host that was not idle; not protocol-grade
+
+warning: NEW was measured on a host that was not idle; not protocol-grade
+
+targets: NO VERDICT: the inputs are not protocol-grade (docs/BENCHMARKS.md):
+  - BASE: host is not the pinned machine configuration (192 CPUs, kernel '6.12.120-145.220.amzn2023.x86_64', 'glibc 2.34')
+  - BASE: not the dedicated pinned instance (machine_id 'e433df9640231b09175bffd97cc1a8ad')
+  - BASE: OS build 'Amazon Linux 2023.12.20261219' or C library package 'glibc-2.34-231.amzn2023.0.8.x86_64' is not the pinned 'Amazon Linux 2023.12.20261211' / 'glibc-2.34-231.amzn2023.0.8.x86_64'
+  - BASE: host not idle (load average up to 87.33 at the start (limit 1))
+  - BASE: noisy workloads: embench-tarfind, embench-depthconv, bg-fannkuchredux, bg-binarytrees, lua-tables, hanoi, bytes, bcon-md5, bcon-blowfish, wjcrypt-rc4
+  - NEW: host is not the pinned machine configuration (192 CPUs, kernel '6.12.120-145.220.amzn2023.x86_64', 'glibc 2.34')
+  - NEW: not the dedicated pinned instance (machine_id 'e433df9640231b09175bffd97cc1a8ad')
+  - NEW: OS build 'Amazon Linux 2023.12.20261219' or C library package 'glibc-2.34-231.amzn2023.0.8.x86_64' is not the pinned 'Amazon Linux 2023.12.20261211' / 'glibc-2.34-231.amzn2023.0.8.x86_64'
+  - NEW: host not idle (load average up to 90.68 at the start (limit 1))
+  - NEW: noisy workloads: bg-fasta, bg-binarytrees, bcon-arcfour, wjcrypt-aes-modes, wjcrypt-sha256, wjcrypt-sha512, tiny-aes, amosnier-sha256, branchless-utf8
+informal evaluation only:
+  NOT MET  runtime geomean <= 1.15
+  NOT MET  every workload of the targets' suite <= 2.0x
+  NOT MET  no excluded workloads in the targets' suite
+  NOT MET  compile time sqlite3.c <= 3.0x
+  NOT MET  total loadable size geomean <= 1.25 (soft)

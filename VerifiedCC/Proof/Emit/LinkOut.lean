@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.LinkWithOut
+import VerifiedCC.Proof.Emit.LinkHulls
 
 /-!
 # What the emission proofs read of a link (`LinkOut`, issue #1076)
@@ -197,10 +198,9 @@ theorem flatMap_sublist_flatMap {α β : Type} {f g : α → List β} :
 
 /-- The read-only ranges of a link with its RELRO ranges set to `r` (as
 `Link.link` and `Link.linkWith` set them on success): the `.rodata`
-hull, if any, then `r`. -/
+ranges, then `r`. -/
 theorem relro_set_readOnly (L : Link.Linked) (r : List (Nat × Nat)) (e : Kraken.Label) (st : Link.Linked.Stack) :
-    (({ L with relro := r, envRet := e } : Link.Linked).toImage st).readOnly =
-      (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ r := rfl
+    (({ L with relro := r, envRet := e } : Link.Linked).toImage st).readOnly = L.hulls .rodata ++ r := rfl
 
 /-- Setting the RELRO ranges and the return label moves no label. -/
 theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (e l : Kraken.Label) :
@@ -210,7 +210,7 @@ theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (e l : Kraken.L
 program `L0` whose `.rodata` check passed (`roObjErrsL`) and whose
 RELRO ranges are then `relroKept` of any candidates. -/
 theorem writable_of_kept {cs : List Link.Component} {L0 : Link.Linked} (cands : List (Nat × Nat)) (e : Kraken.Label)
-    (hro : LinkWithFacts.roObjErrsL L0 cs = []) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
+    (hwf : L0.wfErrors = []) (hro : LinkWithFacts.roObjErrsL L0 cs = []) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
     {l : Kraken.Label} {n : Nat} (hw : (l, n) ∈ c.writable) {a : Int64}
     (ha : ({ L0 with relro := Link.Linked.relroKept cands cs L0, envRet := e } : Link.Linked).addr l = some a)
     (st : Link.Linked.Stack) {y : Nat} (hy1 : a.toBitVec.toNat ≤ y) (hy2 : y < a.toBitVec.toNat + n) :
@@ -222,18 +222,14 @@ theorem writable_of_kept {cs : List Link.Component} {L0 : Link.Linked} (cands : 
   rw [relro_set_readOnly] at hr
   simp only [List.mem_append] at hr
   rcases hr with hr | hr
-  · split at hr
-    · simp at hr
-    · rename_i hne
-      simp only [List.mem_singleton] at hr
-      subst hr
-      unfold LinkWithFacts.roObjErrsL at hro
-      simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
-      have := hro (l, n) hmem
-      simp only [ha] at this
-      split at this
-      · omega
-      · cases this
+  · obtain ⟨hne, hs1, hs2⟩ := hulls_sub_hull hwf hr
+    unfold LinkWithFacts.roObjErrsL at hro
+    simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
+    have := hro (l, n) hmem
+    simp only [ha] at this
+    split at this
+    · omega
+    · cases this
   · rw [Link.Linked.relroKept_eq] at hr
     obtain ⟨-, hk⟩ := List.mem_filter.mp hr
     simp only [List.all_eq_true] at hk
@@ -287,7 +283,7 @@ theorem linkOut_of_link {cs : List Link.Component} {envRet : Kraken.Label} {L : 
     exact mem_ourPieces hc hf hp
   · intro c hc hf l n hw a ha st y hy1 hy2
     subst hL
-    exact writable_of_kept _ _ he.2 hc hf hw ha st hy1 hy2
+    exact writable_of_kept _ _ he.1.1.2 he.2 hc hf hw ha st hy1 hy2
 where
   mem_sortBy_iff {α : Type} {key : α → Nat} {y : α} {l : List α} : y ∈ Link.sortBy key l ↔ y ∈ l :=
     (perm_sortBy key l).mem_iff
@@ -391,6 +387,10 @@ theorem linkOut_of_linkWith {commons : List (Kraken.Label × Nat)} {cs : List Li
       unfold LinkWithFacts.linkWithErrs at he
       simp only [List.append_eq_nil_iff] at he
       exact he.2
-    exact writable_of_kept _ _ hro hc hf hw ha st hy1 hy2
+    have hwf : (LinkWithFacts.linkWithL0 commons cs envRet prof).wfErrors = [] := by
+      unfold LinkWithFacts.linkWithErrs at he
+      simp only [List.append_eq_nil_iff] at he
+      exact he.1.1.2
+    exact writable_of_kept _ _ hwf hro hc hf hw ha st hy1 hy2
 
 end VerifiedCC.Proof.Emit

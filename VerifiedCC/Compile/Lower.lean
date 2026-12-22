@@ -238,6 +238,10 @@ enters no variadic definition: the types would not be compatible, C17
 def vaTysOf (fty : FunType) (args : Array Expr) : List CType :=
   if fty.prototyped && fty.variadic then (args.toList.drop fty.params.length).map (·.ty.ty) else []
 
+/-- A call through the function type `fty` is through a variadic
+prototype (`Sig.va`). -/
+def vaCallOf (fty : FunType) : Bool := fty.prototyped && fty.variadic
+
 /-- A definition's variadic record (`Lc.Func.va`): for a variadic one,
 the initial `gp_offset`, `fp_offset` and overflow offset past its named
 parameters, as `C.CallStep.internalVa` computes them (`C.vaFixed` at the
@@ -255,15 +259,16 @@ def sigOf (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
   | none => fail "a function type outside the lowering's scalar types"
 
 /-- How a read through an lvalue of type `q` reads (`Instr.load`,
-`LoadKind`): a character read (`C.Mem.LoadV`: its chunk is a one-byte
-integer's, which a `_Bool`'s is not), a read of a pointer to a function
-type (its chunk is `C.Chunk.fnPtr`, which the IR type `ptr` does not
-give), or a plain read. -/
+`LoadKind`): a read that may pick an indeterminate byte (`LoadKind.char`,
+`C.Mem.LoadV`: its chunk picks, `C.Chunk.picks`, a one-byte
+integer's, which a `_Bool`'s is not, or a wide one, `C.Chunk.wide`),
+a read of a pointer to a function type (its chunk is `C.Chunk.fnPtr`,
+which the IR type `ptr` does not give), or a plain read. -/
 def readKind (T : Target) (q : QualType) : LoadKind :=
   match C.accessOf T q with
-  | some (.int 1 _, _) => .char
   | some (.fnPtr, _) => .fnPtr
-  | _ => .plain
+  | some (c, _) => if c.picks then .char else .plain
+  | none => .plain
 
 /-- The alignment of an access through an lvalue of type `q`
 (`C.accessOf`). -/
@@ -869,11 +874,11 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let sig ← sigOf X.T (Frontend.Slice.callType fty args) fl
     match sig.ret with
     | none =>
-      emitI (.call none callee { sig with vaTys := vaTysOf fty args } vs)
+      emitI (.call none callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)
       pure none
     | some t =>
       let x ← fresh t
-      emitI (.call (some ⟨t, x⟩) callee { sig with vaTys := vaTysOf fty args } vs)
+      emitI (.call (some ⟨t, x⟩) callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)
       pure (some ⟨t, .temp x⟩)
   | .builtin b ⟨[e]⟩ _ _, fl => do
     -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`

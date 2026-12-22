@@ -232,9 +232,9 @@ theorem CpdV.red_node (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {fe : Bo
         rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
         simp [storeMem, hb, Mem.update] at hb₂
         subst hb₂
-        have hlen : ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.Spike.AByte.int).length = n := by
+        have hlen : ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.C.AByte.int).length = n := by
           simp [bytesOfInt]
-        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.Spike.AByte.int)
+        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.C.AByte.int)
         rw [hlen] at this
         simp [incPend, this, rmwNode]
       · obtain ⟨blk, hb, hok⟩ := hcell
@@ -300,9 +300,9 @@ theorem CpdV.red_held (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {fe : Bo
         rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
         simp [storeMem, hb, Mem.update] at hb₂
         subst hb₂
-        have hlen : ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.Spike.AByte.int).length = n := by
+        have hlen : ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.C.AByte.int).length = n := by
           simp [bytesOfInt]
-        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.Spike.AByte.int)
+        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.C.AByte.int)
         rw [hlen] at this
         simp [incPend, this, rmwNode]
       · obtain ⟨blk, hb, hok⟩ := hcell
@@ -339,22 +339,25 @@ theorem CpdV.not_redUB (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {fe : B
       (by rw [cellVal_revealMore hrm]; exact hcell)
     exact hn ⟨_, _, hred⟩
   | picked hrm hrc hpk =>
-    obtain ⟨t', p, s', al', hrt, ha', hres⟩ := hrc
+    obtain ⟨t', p, c', al', hrt, ha', -, hsz, hres⟩ := hrc
     rcases hl.var_cases with rfl | ⟨b'', hb'', rfl⟩
     · simp [readTarget] at hrt
     rw [hb] at hb''; cases hb''
     cases kr <;> simp only [readTarget, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at hrt
     obtain ⟨rfl, rfl⟩ := hrt
-    simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq, Chunk.int.injEq] at ha'
-    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := ha'
+    simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at ha'
+    obtain ⟨rfl, rfl⟩ := ha'
     obtain ⟨hbe, rfl⟩ := resolve_blk_inv (by simpa [Mem.norm] using hres)
     subst hbe
     have hc := hcell
     rw [← cellVal_revealMore hrm] at hc
     obtain ⟨blk, ints, hblk, hok, -, -⟩ := cellVal_some hc
-    obtain ⟨x', hx'⟩ := cellVal_byte hc hblk hok.1
     cases hpk with
-    | mk hb₀ _ _ hu => rw [hblk] at hb₀; cases hb₀; rw [hx'] at hu; cases hu
+    | mk hb₀ _ _ hex =>
+      obtain ⟨i, hi, hu⟩ := hex
+      rw [hblk] at hb₀; cases hb₀
+      obtain ⟨x', hx'⟩ := cellVal_byte hc hblk (i := i) (by simp only [Chunk.size] at hsz; omega)
+      rw [Nat.zero_add, hx'] at hu; cases hu
   | volObj hacc htv' hen hva hres hb₁ hvt hs =>
     rcases hl.var_cases with rfl | ⟨b', hb', rfl⟩
     · simp [accessed] at hacc

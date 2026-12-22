@@ -113,10 +113,10 @@ theorem revealMore_ty {m m' : Mem} (h : m.RevealMore m') (b' : BlockId) :
   | step hr _ ih => exact (reveal_ty hr b').trans ih
   | dead hr _ ih => exact (revealDead_ty hr b').trans ih
 
-/-- Picking an indeterminate byte keeps every block's declared type and size. -/
-theorem pickAt_ty {m m' : Mem} {b off : Nat} {x : BitVec 8} (h : Mem.PickAt m b off x m') (b' : BlockId) :
+/-- Picking indeterminate bytes keeps every block's declared type and size. -/
+theorem pickAt_ty {m m' : Mem} {b off : Nat} {xs : List (BitVec 8)} (h : Mem.PickAt m b off xs m') (b' : BlockId) :
     (m.blocks b').map tyz = (m'.blocks b').map tyz := by
   cases h with
-  | mk hb _ _ _ => refine (update_ty hb ?_ b').symm; rfl
+  | mk hb _ _ => refine (update_ty hb ?_ b').symm; rfl
 
 end VerifiedCC.Frontend.MemberReprFacts

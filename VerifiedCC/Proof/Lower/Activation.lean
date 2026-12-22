@@ -120,12 +120,28 @@ theorem ActRAt.alloc {fl ps us P a a'} (hr : ActRAt fl ps us P a a') {a₁ : C.A
 
 /-! ### Entering a function -/
 
+/-- The chunk `c` C binds a parameter with writes as the lowered slot's
+chunk at `t` does: it, or C's `fnPtr` chunk for a pointer to a function,
+lowered to `ptr`. -/
+def ParamChunk (c : C.Chunk) (t : Sty) : Prop := c = Cfg.chunkOf t ∨ (c = .fnPtr ∧ t = .ptr)
+
+theorem ParamChunk.init_iff {c : C.Chunk} {t : Sty} (h : ParamChunk c t) {m m' : C.Mem} {al p v b off} :
+    m.Initialise c al p v b off m' ↔ m.Initialise (Cfg.chunkOf t) al p v b off m' := by
+  rcases h with rfl | ⟨rfl, rfl⟩
+  · exact Iff.rfl
+  · have he : C.Mem.encode .fnPtr v = C.Mem.encode .ptr v := by cases v <;> rfl
+    constructor
+    · rintro ⟨hr, hb, hen⟩; exact ⟨hr, hb, he.symm.trans hen⟩
+    · rintro ⟨hr, hb, hen⟩; exact ⟨hr, hb, he.trans hen⟩
+
 /-- A parameter bound as the lowering binds it, to slot `st.1` of IR
 type `st.2`: the slot of its name, declared with its size and
 alignment; the type the caller passes converts at entry as its declared
 type does (`C.entryVal`: the same integer type, or both pointers; not
 K&R, whose promoted types convert); its
-access the slot's chunk at the slot's alignment; an object whose
+access the slot's chunk at the slot's alignment, or, for a pointer to a
+function (fn-ptr F3b-i), C's `fnPtr` chunk, which writes a pointer as the
+slot's `ptr` chunk does (`ParamChunk`); an object whose
 declared type is the slot's; and, when floating, of
 the floating kind the caller passes (not a K&R `float` parameter passed
 as a `double`, which C converts at entry, `C.BindParams.consFlt`). It
@@ -135,7 +151,7 @@ def ParamOK (T : Target) (cs : Array Composite) (slotOf : String → Option Slot
     (st : SlotId × Sty) : Prop :=
   slotOf p.var.name = some st.1 ∧ C.entryVal T p.incoming.ty p.var.type.ty = C.entryVal T p.incoming.ty p.incoming.ty ∧
     (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
-      C.accessOf T p.var.type = some (Cfg.chunkOf st.2, d.align) ∧
+      (∃ c, C.accessOf T p.var.type = some (c, d.align) ∧ ParamChunk c st.2) ∧
       d.type = p.var.type) ∧
     ∀ fk₁ fk₂, p.incoming.ty.nonAtomic = .float fk₁ → p.var.type.ty.nonAtomic = .float fk₂ → fk₁ = fk₂
 
@@ -157,7 +173,7 @@ theorem initialise_store {m : C.Mem} {c al p v b off m'} (h : m.Initialise c al 
 theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl}
     {dt : QualType → C.DeclTy} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)} {vs : List C.Val} {σ σ' : Slots} {a : C.Act}
-      {m m' : C.Mem} {bs : List Spike.BlockId}, (∀ t, dt t = L.declTy a.unit t) →
+      {m m' : C.Mem} {bs : List C.BlockId}, (∀ t, dt t = L.declTy a.unit t) →
     Pw (ParamOK L.target (L.comps a.unit) slotOf decls) params lps → Pw (EntryId L.target) params vs →
     (∀ x y s, slotOf x = some s → slotOf y = some s → x = y) → SlotR slotOf σ a.locals →
     BindParams decls dt σ m lps vs σ' m' bs →
@@ -166,9 +182,10 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
   | [], [], [], _, _, a, _, _, _, _, .nil, .nil, _, hr, h => by
     cases h; exact ⟨a, .nil, hr, rfl, rfl, rfl⟩
   | p :: params, (s, t) :: lps, v :: vs, σ, σ', a, m, m', bs, hdt, .cons hp hps, .cons hv hvs, hinj, hr, h => by
-    obtain ⟨hs, hinc, ⟨d, hd, hsz, hal, hacc, hty⟩, -⟩ := hp
+    obtain ⟨hs, hinc, ⟨d, hd, hsz, hal, ⟨c, hacc, hpc⟩, hty⟩, -⟩ := hp
     cases h with
     | cons hd' hpl hst h =>
+      rw [← hpc.init_iff] at hst
       rw [hd] at hd'; cases hd'
       rw [hdt, hty] at hpl hst h
       have hr' := hr.bind hinj hs (m.alloc d.size d.align (L.declTy a.unit p.var.type) (.object true) .unit false).2
@@ -188,7 +205,7 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
 /-- **Entry, from the C binding** (for a binding the C semantics has,
 the lowered one exists: so neither is undefined without the other). -/
 theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl}
-    {dt : QualType → C.DeclTy} {params : List Param} {vs : List C.Val} {a a' : C.Act} {m m' : C.Mem} {bs : List Spike.BlockId}
+    {dt : QualType → C.DeclTy} {params : List Param} {vs : List C.Val} {a a' : C.Act} {m m' : C.Mem} {bs : List C.BlockId}
     (h : C.BindParams L a m params vs a' m' bs) :
     ∀ {lps : List (SlotId × Sty)} {σ : Slots}, (∀ t, dt t = L.declTy a.unit t) →
       Pw (ParamOK L.target (L.comps a.unit) slotOf decls) params lps →
@@ -201,9 +218,10 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
     | @cons _ st _ lps hp hps =>
       cases hv with
       | cons hv hvs =>
-        obtain ⟨hs, hinc, ⟨d, hd, hsz', hal, hacc', hty⟩, -⟩ := hp
+        obtain ⟨hs, hinc, ⟨d, hd, hsz', hal, ⟨c', hacc', hpc⟩, hty⟩, -⟩ := hp
         rw [hsz] at hsz'; cases hsz'
         rw [hacc] at hacc'; cases hacc'
+        rw [hpc.init_iff] at hin
         have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
         rw [← hal] at hpl hin ih
         rw [hev] at hin
@@ -238,7 +256,7 @@ theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.U
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (he : EntryOK Target.x86_64_linux P d body fn)
     {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
-    {bs : List Spike.BlockId} (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs) :
+    {bs : List C.BlockId} (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs) :
     ∃ a', C.BindParams (srcL ps) (C.Act.start u d body) m body.params.toList vs a' m' bs ∧
       ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ' } ∧ a'.body = body := by
   have hinj := (he.slots (C.Act.start u d body) rfl).1

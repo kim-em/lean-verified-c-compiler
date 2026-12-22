@@ -1384,7 +1384,9 @@ format has no rule). -/
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
   /-- Lvalue conversion (C11 6.3.2.1p2): read the object (`Mem.LoadV`:
   a character read of an indeterminate (`.undef`) byte of an object
-  that is not `register`-like picks the byte, `Mem.LoadChar`). Undefined if
+  that is not `register`-like picks the byte, `Mem.LoadChar`, and a wide
+  read, `Chunk.wide`, picks each such byte it reads,
+  `Mem.LoadV.wide`). Undefined if
   the access is (`Mem.Load`: dead object, out of bounds, misaligned,
   empty provenance, a `_Bool` holding neither 0 nor 1). Undefined too if
   the designator's evaluation has a side effect on the object read that
@@ -1713,12 +1715,12 @@ format has no rule). -/
   /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8), with the
   read of `l` in the conflict check as for `compound`. -/
   | ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ f₂ →
+      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₂
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
   /-- `++`/`--` on an integer lvalue (C11 6.5.2.4, 6.5.3.1): computed in
   `k` on the promoted value and converted back; a prefix operator's
   value is the new value, a postfix one's the old (6.5.2.4p2). The update
@@ -1795,9 +1797,9 @@ format has no rule). -/
       accessOf X.L.target l.ty = some (.ptr, al) →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ →
+      ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
   /- Compound literals (C17 6.5.2.5; docs/C-SEMANTICS.md, *Compound literals*)
 
   A block-scope compound literal is the automatic object `x` that the
@@ -2110,12 +2112,15 @@ format has no rule). -/
   `d--` stores `INFINITY`), and there is no conversion back, so no result
   of `FltArith` is undefined (a signalling NaN may become any value,
   F.2.1); the update is undefined only through the access (an
-  indeterminate value, an unsequenced write clash). The
+  unsequenced write clash, or an indeterminate value of a `register`-like
+  object; the read, `Mem.LoadV`, picks the indeterminate bytes of any
+  other object, `Mem.LoadV.wide`, and its value is determinate when the
+  pointer fragments kept beside them resolve). The
   update is unsequenced with the side effects of the operand, as for
   `incDec`. -/
   | fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x f r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → arithFltOf X.L.target k = some f →
-      m.Load c al p b off m₁ x → FltArith f (if inc then .add else .sub) x (fltOne f) r →
+      m.LoadV c al p b off m₁ x → FltArith f (if inc then .add else .sub) x (fltOne f) r →
       m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
         (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₂
@@ -2147,13 +2152,13 @@ format has no rule). -/
   for `compound` (`CompoundNoConflict`: a write in `p` that a call
   settled comes before the read, `i += g(i = 1)`). -/
   | intPtrAdd {l r} {sz : Nat} {fc ty p q f₁ f₂ m c al b off m₁ x q' m₂ z m₃} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩ f₂ →
+      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ f₂ →
       m.LoadV c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
       Conv X.L.target (X.L.prog X.act.unit) (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
-      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩ →
+      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →
       (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
       Red X (.op (.intPtrAddAssign l r sz fc) ty [.loc p f₁, .val (.ptr q) f₂]) m
-        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩])) m₃
+        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₃
   /-- The lvalue conversion of a non-volatile `nullptr_t` object (C23
   6.3.2.1p2): its value is `nullptr`, the type's only value (C23 6.2.5p23;
   `.int 0`, as the constant has it, `NullVal`). The object is read as an
@@ -2170,9 +2175,9 @@ format has no rule). -/
   as for `Red.load` (`WriteClash`, C17 6.5p2). -/
   | loadNullptr {e cst fe ty p fp m b off m' rp} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
       m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0) →
-      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, .plain⟩ →
+      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, touchKind (.int X.L.target.pointer.size false) e⟩ →
       Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
-        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, .plain⟩])) m'
+        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, touchKind (.int X.L.target.pointer.size false) e⟩])) m'
   /-- Simple assignment to a non-volatile `nullptr_t` object (C23
   6.5.16.1p2): the stored representation is that of a null pointer (C23
   7.21.2), stored as `Red.assign` stores a pointer (`Mem.Store`: dead, out
@@ -2181,9 +2186,9 @@ format has no rule). -/
   `nullptr`. -/
   | assignNullptr {l r ty p v f₁ f₂ m b off m'} : l.ty.quals.volatile = false → l.ty.ty = .nullptr →
       NullVal v → NoConflict [f₁, f₂] → m.Store .ptr X.L.target.pointer.align p (.ptr (.addr 0)) b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, .plain⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
-        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, .plain⟩])) m'
+        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m'
   /-- `==` and `!=` of two `nullptr_t` operands (C23 6.5.9p2, p7): both are
   `nullptr`, so `==` is 1 and `!=` is 0. (A `nullptr_t` operand compared
   with a pointer is converted to the pointer's type, `nullToPointer`, and
@@ -2620,12 +2625,12 @@ has a volatile member. -/
   compound steps (`compoundHeld`). The read must leave the memory as it
   is (`m₁ = m`: it exposes no object, records no dead block's address,
   `Mem.RevealDead`, commits no ambiguous pointer and picks no byte,
-  `Mem.LoadChar.pick`; the premise is on the current memory, so a read
+  `Mem.LoadChar.pick`, `Mem.LoadV.wide`; the premise is on the current memory, so a read
   that changes it now may be held later, once it no longer does); a
   read that would change it is made when the compound steps, so no
   order joins an early read's value to a late read's effects (and a
-  character read of an indeterminate (`.undef`) byte is not held as `.undef` while
-  the right operand picks it: `a[0] += a[0]` reads one byte). Bytes read as a pointer are held only
+  read of an indeterminate (`.undef`) byte is not held as indeterminate while
+  the right operand picks it: `a[0] += a[0]`, of a character array, reads one byte). Bytes read as a pointer are held only
   when they are a pointer copied whole (`heldBytes`): the conversion of
   an integer's bytes to a pointer depends on when it is made. -/
   | compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} : compoundLhs n = some l →
@@ -2777,12 +2782,12 @@ has a volatile member. -/
   scaled by the element size computed at run time (the third operand,
   `Red.vmCompoundStride`), as `vmPtrAdd` scales. -/
   | vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ f₂ →
+      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ →
+      ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₂
+        (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
   /-- `++`/`--` on a pointer to a variable length array (C11 6.5.2.4,
   6.5.3.1, 6.5.6p8): as `ptrIncDec`, scaled by the element size computed
   at run time (the second operand, `Red.vmIncDecStride`). -/
@@ -2790,9 +2795,9 @@ has a volatile member. -/
       accessOf X.L.target l.ty = some (.ptr, al) →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ →
+      ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.vmPtrIncDec pre inc l e) ty [.loc p fp, .val (.int sz) f₃]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
 
 /-- A bit-field access with its operands evaluated, of a non-volatile
 bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
@@ -3520,9 +3525,14 @@ access violates 6.5p7. Either way C17 leaves it undefined, whatever
 `V`'s type, so `*(struct I *)&s.m` for `struct S { volatile struct I m;
 } s` is undefined. In the fallback, the containing objects are the
 referent's candidates, and asking every one to be volatile makes a
-non-volatile reading win. So no access C17 defines is undefined here; a
+non-volatile reading win. An array whose elements are volatile (`arrayQuals`:
+C17 6.7.3p10 (N1570's p9) qualifies the elements, not the array) counts as a volatile
+candidate there, since each of its bytes is a volatile element's, so
+`*(struct S *)v` for `volatile int v[2]` and `struct S { int x, y; }`,
+read or assigned, refers to volatile objects, through a non-volatile
+lvalue or against 6.5p7. So no access C17 defines is undefined here; a
 non-volatile structure or union of the same size at `off`, of any type,
-makes the access defined, and so does a pun into a non-volatile object
+makes the access defined, and so does a pun into a non-volatile structure or union
 with volatile members, more defined than C17 (docs/C-SEMANTICS.md,
 *Volatile accesses*). Never for a block without a declared type. -/
 def Block.VolAggAt (blk : Block) (off n : Nat) : Prop :=
@@ -3534,7 +3544,7 @@ def Block.VolAggAt (blk : Block) (off n : Nat) : Prop :=
     ((¬ ∃ p q t' c, Sub O blk.size p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
       (∃ p o q t' s, Sub O blk.size p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
       ∀ p o q t' s, Sub O blk.size p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s →
-        q.volatile = true)
+        q.volatile = true ∨ (arrayQuals t').volatile = true)
   | .untyped | .unknown => False
 
 /-- A whole read or assignment of a structure or union, of `n` bytes at
@@ -3542,7 +3552,10 @@ offset `off` of `blk`, through the lvalue `e` of a type without a
 volatile part (`VolIn`), touches an object defined `volatile`: by
 designation when `e` names its object (`namedObj`) and the access lies
 in its bytes, when the named object, or one it is a member of, is
-declared `volatile` (a flexible array member's bytes, which the copy
+declared `volatile`, or is an array whose elements are (`arrayQuals`, as
+in `Block.VolAggAt`: each of its bytes is a volatile element's, C17
+6.7.3p7), so `a = p` through an lvalue `a` of a structure type naming
+`volatile int a[2]` touches it (a flexible array member's bytes, which the copy
 ignores, C17 6.7.2.1p18, do not count, so `v = u` for `union { struct {
 char a, b; volatile unsigned char t[]; } s; unsigned i; } u` touches
 nothing); otherwise by its candidate referents (`Block.VolAggAt`). -/
@@ -3551,7 +3564,8 @@ def VolTouchAgg (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Pr
   | some (t, v, _, loc) =>
     match loc off with
     | some (lo, hi) =>
-      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then v = true
+      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then
+        v = true ∨ (arrayQuals t).volatile = true
       else blk.VolAggAt off n
     | none => blk.VolAggAt off n
   | none => blk.VolAggAt off n
@@ -3606,22 +3620,26 @@ def readTarget : RExpr → Option (QualType × Ptr)
   | .op (.intPtrAddAssign l _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
   | _ => none
 
-/-- The redex `r` reads, at its own step in memory `m`, the byte at
-offset `off` of block `b` as a character (`readTarget`, a one-byte
-integer chunk, `Mem.LoadV`): the byte whose pick (`Mem.PickAt`) the
-redex's undefined behaviour is judged over (`RedUB.picked`). -/
-def RedReadsChar (T : Target) (m : Mem) (r : RExpr) (b off : Nat) : Prop :=
-  ∃ t p s al, readTarget r = some (t, p) ∧ accessOf T t = some (.int 1 s, al) ∧ m.Resolve (m.norm p) 1 al b off
+/-- The `n` bytes at offset `off` of block `b` are where the redex `r`'s
+own read would take place in memory `m`, at a chunk whose read picks
+(`readTarget`, `Chunk.picks`: a character's, or a wide one,
+`Mem.LoadV`): the bytes whose pick (`Mem.PickAt`) the redex's undefined
+behaviour is judged over (`RedUB.picked`). The read's location
+resolving does not mean the redex steps (its other checks, such as
+`WriteClash`, still apply). -/
+def RedReadsPick (T : Target) (m : Mem) (r : RExpr) (b off n : Nat) : Prop :=
+  ∃ t p c al, readTarget r = some (t, p) ∧ accessOf T t = some (c, al) ∧ c.picks = true ∧ c.size = n ∧
+    m.Resolve (m.norm p) n al b off
 
 /-- `m₁` is `m` with the implementation's choices fixed that a redex's
 undefined behaviour is judged over: more addresses revealed
-(`Mem.RevealMore`), and then, perhaps, the byte the redex `r` reads as a
-character picked (`RedReadsChar`, `Mem.PickAt`). Used where a volatile
-access is undefined (`Step.volUB`, `Step.volRMWUB`), as `RedUB.placed`
-and `RedUB.picked` have it for the ordinary access. -/
+(`Mem.RevealMore`), and then, perhaps, the bytes the redex `r` reads
+there picked (`RedReadsPick`, `Mem.PickAt`). Used where a volatile access is
+undefined (`Step.volUB`, `Step.volRMWUB`), as `RedUB.placed` and
+`RedUB.picked` have it for the ordinary access. -/
 inductive RevealPick (T : Target) (r : RExpr) (m : Mem) : Mem → Prop
   | reveal {m₁} : Mem.RevealMore m m₁ → RevealPick T r m m₁
-  | pick {m₀ b off x m₁} : Mem.RevealMore m m₀ → RedReadsChar T m₀ r b off → Mem.PickAt m₀ b off x m₁ →
+  | pick {m₀ b off xs m₁} : Mem.RevealMore m m₀ → RedReadsPick T m₀ r b off xs.length → Mem.PickAt m₀ b off xs m₁ →
       RevealPick T r m m₁
 
 /-- A redex undefined in some execution (`Step.exprUBSome`); see the
@@ -3647,19 +3665,21 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   (`ptrToIntRange` is the instance for a pointer-to-integer conversion). -/
   | placed {r m m₁} : Mem.RevealMore m m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') →
       RedUB X r m
-  /-- A redex of the slice that has no step once the byte it reads as a
-  character is picked (`RedReadsChar`, `Mem.PickAt`: an indeterminate
-  (`.undef`) byte of an object that is not `register`-like, read as
-  `Mem.LoadChar.pick` reads it), in some placement (as `placed`), is
-  undefined: the byte is the implementation's choice, not the program's,
-  so a step that reads it and computes with it must be defined for every
-  byte, not for some (C17 3.19.3: an unspecified value; the choice-oracle
-  plan's §9, docs/design/CHOICE-ORACLE.md). `unsigned char c` with its
-  address taken: `c += INT_MAX` overflows for every byte but 0. Only the
-  byte the redex itself reads: a pick of another byte is not this step's
+  /-- A redex of the slice that has no step once the bytes it reads (in
+  `m₀`, after the reveal, so a location only a placement resolves counts) are picked (`RedReadsPick`, `Mem.PickAt`: the indeterminate (`.undef`)
+  bytes of an object that is not `register`-like, read as
+  `Mem.LoadChar.pick` or `Mem.LoadV.wide` reads them), in some placement
+  (as `placed`), is undefined: the bytes are the implementation's choice,
+  not the program's, so a step that reads them and computes with them
+  must be defined for every pick, not for some (C17 3.19.3: an
+  unspecified value; the choice-oracle plan's §9,
+  docs/design/CHOICE-ORACLE.md). `unsigned char c` with its address
+  taken: `c += INT_MAX` overflows for every byte but 0; `int i` with its
+  address taken: `i += 1` overflows for the pick `INT_MAX`. Only the
+  bytes the redex itself reads: a pick of another byte is not this step's
   choice (`uc = buf[0]` does not make `INT_MAX + 0` undefined). -/
-  | picked {r m m₀ b off x m₁} : Mem.RevealMore m m₀ → RedReadsChar X.L.target m₀ r b off →
-      Mem.PickAt m₀ b off x m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
+  | picked {r m m₀ b off xs m₁} : Mem.RevealMore m m₀ → RedReadsPick X.L.target m₀ r b off xs.length →
+      Mem.PickAt m₀ b off xs m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
   -- The complex slice (docs/C-SEMANTICS.md, *Complex types*).
   /-- A volatile access of a complex object has no event yet, so it is
   outside the domain (`VolRedex`), except where the access itself is

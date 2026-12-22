@@ -180,11 +180,18 @@ theorem ra_reserved {E : ECtx} (hN : SlotsNodup E) {a : Mx.Act} (hok : FrameOK E
     (h1 : a.base - 8 ≤ x) (h2 : x < a.base) : a.reserved x = true := by
   have hin := hok.frameIn
   have h8 := hok.size8
+  have hva : a.inVa x = false := hok.inVa_false_top h1
+  have hvo : a.inOut x = false := hok.inOut_false (by
+    have L := ofFunc_layout a.fn (E.al a.fn)
+    have := L.spillBase; have := L.edgeBase; have := L.edgeEnd; have := L.outEnd; have := L.slotEnd
+    have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+    unfold Mx.Act.sp; have := hin.2.1; rw [hsz] at this ⊢; omega)
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
   have hnd := hN _ _ _ hu hfm
   unfold Mx.Act.reserved
   have hsp : a.sp ≤ x := by unfold Mx.Act.sp; have := hin.2.1; omega
-  simp only [decide_eq_true hsp, decide_eq_true h2, Bool.true_and, Bool.not_eq_true']
+  simp only [decide_eq_true hsp, decide_eq_true h2, Bool.true_and, Bool.not_eq_true', hva, hvo, Bool.not_false,
+    Bool.and_true]
   unfold Mx.Act.inSlot
   rw [List.any_eq_false]
   intro d hd
@@ -243,8 +250,8 @@ theorem Pend.congrR {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : Data
     (h : Pend E M stk ctl) (hM : ∀ y, Mx.stkReserved stk y = true → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
-    refine .pending hok hcs hra hsp hco
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hv0 hh hr =>
+    refine .pending hok hcs hra hsp hco hv0
       (actHomes_congrR hV hok (fun y hy => hM y (by simp [Mx.stkReserved, hy])) (fun _ _ => rfl) hh) ?_
     exact Rest.congrR hV hN hr (fun y hy => hM y (by
       simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢
@@ -254,7 +261,7 @@ end
 
 theorem sp_aligned {E : ECtx} {c : Mx.Act} (hok : FrameOK E c) : Bridge.Flat.frameBase c.sp = c.sp := by
   have hin := hok.frameIn
-  have hc16 : c.base % 16 = 0 := hok.2.2.1
+  have hc16 : c.base % 16 = 0 := hok.2.2.1.1
   have hcsz : c.frame.size % 16 = 0 := by rw [hok.2.1, frameOf_size]; exact size_mod16 _ _
   unfold Bridge.Flat.frameBase Mx.Act.sp; have := hin.2.1; omega
 
@@ -263,7 +270,7 @@ theorem reserved_frame {E : ECtx} {c : Mx.Act} (hok : FrameOK E c) {y : Nat} (hy
   have hin := hok.frameIn
   unfold Mx.Act.reserved at hy
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hy
-  exact ⟨by have := hin.1; omega, hy.1.1, hy.1.2, hin.2.2.1⟩
+  exact ⟨by have := hin.1; omega, hy.1.1.1.1, hy.1.1.1.2, hin.2.2.1⟩
 
 theorem actHomes_congrRW {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK E a) {ρ ρ' : Reg64 → BitVec 64}
     {M M' : DataMem} (hM : ∀ y, a.reserved y = true → a.sp + outAreaOf a.fn ≤ y → byte M' y = byte M y)
@@ -302,7 +309,7 @@ theorem Pend.reserved_above {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl 
     E.I.base.stackLo ≤ y ∧ Open.bound E.I ctl ≤ y ∧ y < E.I.base.top := by
   cases h with
   | nil => simp [Mx.stkReserved] at hy
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hv0 hh hr =>
     have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
     have halign := sp_aligned hok
     rw [bound_ext, hsp]
@@ -343,7 +350,7 @@ theorem Rest.win_ge {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec
     have := Rest.win_ge hr s hs
     omega
   | env hok hra hni hsv hsp hout hfr hbo hp =>
-    exact Pend.win_ge hp a.base hok.2.2.1 (hout ▸ hbo) s hs
+    exact Pend.win_ge hp a.base hok.2.2.1.1 (hout ▸ hbo) s hs
 
 /-- The pending calls' argument windows lie at or above any 16-byte
 aligned address at or below the bound of the boundary's calls. -/
@@ -352,7 +359,7 @@ theorem Pend.win_ge {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List O
     (hs : s ∈ Mx.pendSps stk) : B ≤ Bridge.Flat.frameBase s := by
   cases h with
   | nil => simp [Mx.pendSps] at hs
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hv0 hh hr =>
     rw [bound_ext, hsp] at hB
     have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
     simp only [Mx.pendSps, List.mem_cons] at hs
@@ -420,7 +427,7 @@ theorem Pend.congrW {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : Data
     Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
-  | @pending c _ _ _ stk' _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+  | @pending c _ _ _ stk' _ _ _ sv ra' dest hok hcs hra hsp hco hv0 hh hr =>
     rw [bound_ext, hsp] at hM
     have hco' := outAreaOf_of_callsOut hco
     have hle := hok.out_le
@@ -437,7 +444,7 @@ theorem Pend.congrW {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : Data
       · exact inWindow_false_above h1
       · exact inWindow_false (hcg s hs) h2
     have haw : Bridge.Flat.argWindow = Open.argWindow := rfl
-    refine .pending hok hcs hra hsp hco
+    refine .pending hok hcs hra hsp hco hv0
       (actHomes_congrRW hV hok (fun y hy hy2 => hM y (by simp [Mx.stkReserved, hy]) (by omega)
         (hw y (by rw [haw, ← hco']; exact hy2) (reserved_frame hok hy).2.2.1)) (fun _ _ => rfl) hh) ?_
     exact Rest.congrW hV hN hr (fun y hy hy2 hw' => hM y (by

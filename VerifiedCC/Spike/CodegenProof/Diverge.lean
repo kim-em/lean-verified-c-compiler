@@ -219,14 +219,14 @@ theorem spin_loaded : Loaded spinImage tinyState := by
     cases h : byte (stackMem 0x11000 0xF000) a with
     | none => rfl
     | some => rw [h] at this; cases this
-  refine ⟨fun a h1 h2 => hnone a ?_, ?_, fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_, hnone _ (by omega),
-    Or.inl (by decide), by decide, fix_boundary (fixOut_ok spin_compiles) (by decide) (by decide +kernel),
+  refine ⟨fun r hr a h1 h2 => hnone a ?_, by decide, by simp only [spinImage, fixImage]; exact List.pairwise_singleton _ _,
+    fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_, hnone _ (by omega),
+    by decide, by decide, fix_boundary (fixOut_ok spin_compiles) (by decide) (by decide +kernel),
     fix_extent (by decide) (by decide +kernel), labels_of_compile (fixOut_ok spin_compiles) rfl,
     ⟨by decide, by decide, fun a h => hnone a (by omega)⟩,
     (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
   all_goals simp only [spinImage, fixImage] at *
-  · omega
-  · omega
+  · simp only [List.mem_singleton] at hr; subst hr; simp only at h1 h2; omega
   · omega
   · have := hb a; rw [decide_eq_true (by omega)] at this; exact this
   · omega
@@ -254,7 +254,8 @@ theorem spin_spike_correct (fm : FloatModel) :
   have hsize : Kraken.Program.size (fixOut spinF).code ≤ 0x7000 := by decide +kernel
   have hs : spinLayout.start.toBitVec.toNat = 0x1000 := by decide
   exact EndToEnd.spike_correct (l := spinLayout) fm hc spinImage rfl (fun _ => rfl)
-    (fun _ => Iff.rfl) rfl (by rw [hs]; simp only [spinImage, fixImage]; omega)
+    (fun _ => Iff.rfl) rfl
+    ⟨(0x1000, 0x8000), List.mem_singleton_self _, by rw [hs]; decide, by rw [hs]; show 0x1000 + _ ≤ 0x8000; omega⟩
     (by simp only [spinImage, fixImage, guardSize]; omega) rfl
     _ rfl rfl rfl tinyState spin_loaded _ (fun _ => rfl) _ _ _ (spin_initRel fm)
 

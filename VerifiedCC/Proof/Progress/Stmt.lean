@@ -23,7 +23,8 @@ variable {L : Linked} {P : Program} {a : Act} {B : List String} {fl : Bool}
 
 /-! ### Continuations -/
 
-theorem GoodKAt.bound : ∀ {B : List String} {k : Cont}, GoodKAt fl P a B k → ∀ x ∈ B, ∃ b ∈ k.scopes, a.locals x = some b
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodKAt.bound : ∀ {B : List String} {k : Cont}, GoodKAt fl false P a B k → ∀ x ∈ B, ∃ b ∈ k.scopes, a.locals x = some b
   | _, .stop, h, _, _ => h.elim
   | _, .seq _ k, h, x, hx => GoodKAt.bound (k := k) h.2 x hx
   | _, .loopWhile _ _ k, h, x, hx => GoodKAt.bound (k := k) h.2 x hx
@@ -45,8 +46,9 @@ theorem GoodKAt.bound : ∀ {B : List String} {k : Cont}, GoodKAt fl P a B k →
 
 /-- `break` leaves the blocks of a continuation up to its loop: the rest
 is a continuation of the same activation, for the names in scope there. -/
-theorem GoodKAt.breakOut : ∀ {B : List String} {k k' : Cont} {bs : List BlockId}, GoodKAt fl P a B k →
-    k.breakOut = some (bs, k') → ∃ B', GoodKAt fl P a B' k' ∧ k.scopes = bs ++ k'.scopes
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodKAt.breakOut : ∀ {B : List String} {k k' : Cont} {bs : List BlockId}, GoodKAt fl false P a B k →
+    k.breakOut = some (bs, k') → ∃ B', GoodKAt fl false P a B' k' ∧ k.scopes = bs ++ k'.scopes
   | _, .stop, _, _, _, h => by simp [Cont.breakOut] at h
   | _, .seq _ k, _, _, hk, h => GoodKAt.breakOut (k := k) hk.2 h
   | _, .initRest _ _ _ k, _, _, hk, h | _, .initSlots _ _ _ k, _, _, hk, h => GoodKAt.breakOut (k := k) hk.2.2 h
@@ -81,8 +83,9 @@ theorem GoodKAt.breakOut : ∀ {B : List String} {k k' : Cont} {bs : List BlockI
 
 /-- `continue` leaves the blocks of a continuation up to its loop, which
 it continues. -/
-theorem GoodKAt.continueAt : ∀ {B : List String} {k k' : Cont} {bs : List BlockId}, GoodKAt fl P a B k →
-    k.continueAt = some (bs, k') → ∃ B', GoodKAt fl P a B' k' ∧ k.scopes = bs ++ k'.scopes
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodKAt.continueAt : ∀ {B : List String} {k k' : Cont} {bs : List BlockId}, GoodKAt fl false P a B k →
+    k.continueAt = some (bs, k') → ∃ B', GoodKAt fl false P a B' k' ∧ k.scopes = bs ++ k'.scopes
   | _, .stop, _, _, _, h => by simp [Cont.continueAt] at h
   | _, .seq _ k, _, _, hk, h => GoodKAt.continueAt (k := k) hk.2 h
   | _, .initRest _ _ _ k, _, _, hk, h | _, .initSlots _ _ _ k, _, _, hk, h => GoodKAt.continueAt (k := k) hk.2.2 h
@@ -123,7 +126,8 @@ theorem strBlock_isSome {u : Nat} (hP : L.units[u]? = some P) {s : String}
   exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, List.mem_map.2 ⟨d, hd, rfl⟩⟩
 
 /-- The context of the expression induction, at a continuation. -/
-theorem sctx (hU : UnitsAt fl L) (hP : L.units[a.unit]? = some P) {k : Cont} (hk : GoodKAt fl P a B k) : SCtx L a P B :=
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem sctx (hU : UnitsAt fl L) (hP : L.units[a.unit]? = some P) {k : Cont} (hk : GoodKAt fl false P a B k) : SCtx L a P B :=
   ⟨hU.target, fun x hx => by obtain ⟨b, -, he⟩ := hk.bound x hx; simp [he],
     fun _ hd hu => resolve_of_used hP hd hu, fun _ hs => strBlock_isSome hP hs, by simp [Linked.comps, hP]⟩
 
@@ -215,13 +219,13 @@ theorem stepListRefs_mem : ∀ {st : List InitStep} {s : InitStep}, s ∈ st →
 
 /-! ### Statement forms -/
 
-theorem typed_stmt_expr_none {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr}
-    (hn : Stmt.voidStmtExpr? (.expr e) = none) : Typed.stmt X ret (.expr e) fl = Typed.expr X e fl := by
+theorem typed_stmt_expr_none {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {vo : Bool}
+    (hn : Stmt.voidStmtExpr? (.expr e) = none) : Typed.stmt X ret (.expr e) fl false vo = Typed.expr X e fl false vo := by
   rw [Typed.stmt]; split <;> simp_all
 
-theorem typed_stmt_expr_some {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {body : Array Stmt}
+theorem typed_stmt_expr_some {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {body : Array Stmt} {vo : Bool}
     (hn : Stmt.voidStmtExpr? (.expr e) = some body) :
-    Typed.stmt X ret (.expr e) fl = (seStmtsOk body && Typed.stmts X ret body fl) := by
+    Typed.stmt X ret (.expr e) fl false vo = (seStmtsOk body && Typed.stmts X ret body fl false vo) := by
   rw [Typed.stmt]; split <;> simp_all
 
 theorem scS_expr_none {B : List String} {e : Ast.Expr} (hn : Stmt.voidStmtExpr? (.expr e) = none) :
@@ -232,21 +236,24 @@ theorem scS_expr_some {B : List String} {e : Ast.Expr} {body : Array Stmt}
     (hn : Stmt.voidStmtExpr? (.expr e) = some body) : scS B (.expr e) = scSs B body := by
   rw [scS]; split <;> simp_all
 
-theorem GoodSAt.expr {e : Ast.Expr} (h : GoodSAt fl P a B (.expr e)) (hn : Stmt.voidStmtExpr? (.expr e) = none) :
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.expr {e : Ast.Expr} (h : GoodSAt fl false P a B (.expr e)) (hn : Stmt.voidStmtExpr? (.expr e) = none) :
     Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
   exact ⟨by rwa [typed_stmt_expr_none hn] at h₁, by rwa [scS_expr_none hn] at h₂, by simpa [stmtRefs] using h₅⟩
 
-theorem GoodSAt.ret {e : Ast.Expr} (h : GoodSAt fl P a B (.ret (some e))) :
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.ret {e : Ast.Expr} (h : GoodSAt fl false P a B (.ret (some e))) :
     Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
   cases fl <;> (
     simp only [Typed.stmt, Bool.and_eq_true] at h₁
     exact ⟨h₁.1.1, by simpa [scS] using h₂, by simpa [stmtRefs, optRefs] using h₅⟩)
 
-theorem GoodSAt.ite {c : Ast.Expr} {t e : Stmt} (h : GoodSAt fl P a B (.ite c t e)) :
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.ite {c : Ast.Expr} {t e : Stmt} (h : GoodSAt fl false P a B (.ite c t e)) :
     (Typed.expr (ctxOf P a) c fl = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧
-      GoodSAt fl P a B t ∧ GoodSAt fl P a B e := by
+      GoodSAt fl false P a B t ∧ GoodSAt fl false P a B e := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   cases fl <;> (
     simp only [Typed.stmt, Bool.and_eq_true] at h₁
@@ -261,8 +268,9 @@ theorem GoodSAt.ite {c : Ast.Expr} {t e : Stmt} (h : GoodSAt fl P a B (.ite c t 
       ⟨h₁.2, h₂.2, fun x hx => h₃ x (List.mem_append_right _ hx), hn₂, fun s hs => h₅ s (.inr hs),
         fun l hl => h₆ l (.inr hl)⟩⟩)
 
-theorem GoodSAt.while {c : Ast.Expr} {b : Stmt} (h : GoodSAt fl P a B (.while c b)) :
-    (Typed.expr (ctxOf P a) c fl = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodSAt fl P a B b := by
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.while {c : Ast.Expr} {b : Stmt} (h : GoodSAt fl false P a B (.while c b)) :
+    (Typed.expr (ctxOf P a) c fl = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodSAt fl false P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   cases fl <;> (
     simp only [Typed.stmt, Bool.and_eq_true] at h₁
@@ -272,8 +280,9 @@ theorem GoodSAt.while {c : Ast.Expr} {b : Stmt} (h : GoodSAt fl P a B (.while c 
     simp only [Typed.gotoNames] at h₆
     exact ⟨⟨h₁.1.1, h₂.1, fun s hs => h₅ s (.inl hs)⟩, ⟨h₁.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inr hs), h₆⟩⟩)
 
-theorem GoodSAt.doWhile {c : Ast.Expr} {b : Stmt} (h : GoodSAt fl P a B (.doWhile b c)) :
-    (Typed.expr (ctxOf P a) c fl = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodSAt fl P a B b := by
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.doWhile {c : Ast.Expr} {b : Stmt} (h : GoodSAt fl false P a B (.doWhile b c)) :
+    (Typed.expr (ctxOf P a) c fl = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodSAt fl false P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   cases fl <;> (
     simp only [Typed.stmt, Bool.and_eq_true] at h₁
@@ -283,24 +292,26 @@ theorem GoodSAt.doWhile {c : Ast.Expr} {b : Stmt} (h : GoodSAt fl P a B (.doWhil
     simp only [Typed.gotoNames] at h₆
     exact ⟨⟨h₁.1.1, h₂.1, fun s hs => h₅ s (.inr hs)⟩, ⟨h₁.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inl hs), h₆⟩⟩)
 
-theorem typed_stmt_for_false {X : Typed.Ctx} {ret : QualType} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} :
-    Typed.stmt X ret (.for c st b i) false =
+theorem typed_stmt_for_false {X : Typed.Ctx} {ret : QualType} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit}
+    {vo : Bool} :
+    Typed.stmt X ret (.for c st b i) false false vo =
       ((match c with
-        | some c => Typed.expr X c && Typed.isScalar c
+        | some c => Typed.expr X c false false vo && Typed.isScalar c vo
         | none => true) &&
       (match st with
-        | some e => Typed.expr X e
-        | none => true) && Typed.stmt X ret b) := by
+        | some e => Typed.expr X e false false vo
+        | none => true) && Typed.stmt X ret b false false vo) := by
   cases c <;> cases st <;> simp [Typed.stmt]
 
-theorem typed_stmt_for_true {X : Typed.Ctx} {ret : QualType} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} :
-    Typed.stmt X ret (.for c st b i) true =
+theorem typed_stmt_for_true {X : Typed.Ctx} {ret : QualType} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit}
+    {vo : Bool} :
+    Typed.stmt X ret (.for c st b i) true false vo =
       ((match c with
-        | some c => Typed.expr X c true && (Typed.isScalar c || Typed.isFlt c)
+        | some c => Typed.expr X c true false vo && (Typed.isScalar c vo || Typed.isFlt c)
         | none => true) &&
       (match st with
-        | some e => Typed.expr X e true
-        | none => true) && Typed.stmt X ret b true) := by
+        | some e => Typed.expr X e true false vo
+        | none => true) && Typed.stmt X ret b true false vo) := by
   cases c <;> cases st <;> simp [Typed.stmt]
 
 theorem scS_for {B : List String} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} :
@@ -313,10 +324,11 @@ theorem scS_for {B : List String} {c st : Option Ast.Expr} {b : Stmt} {i : ForIn
         | none => true) && scS B b) := by
   cases c <;> cases st <;> simp [scS]
 
-theorem GoodSAt.for {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} (h : GoodSAt fl P a B (.for c st b i)) :
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.for {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} (h : GoodSAt fl false P a B (.for c st b i)) :
     (∀ e, c = some e → Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
       (∀ e, st = some e → Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
-      GoodSAt fl P a B b := by
+      GoodSAt fl false P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   cases fl <;> (
     first | rw [typed_stmt_for_false] at h₁ | rw [typed_stmt_for_true] at h₁
@@ -334,9 +346,10 @@ theorem GoodSAt.for {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} (h : GoodS
     · subst he
       exact ⟨hs₁, hs₂, fun s hs => h₅ s (.inl (.inr (by simpa [optRefs] using hs)))⟩)
 
-theorem GoodSAt.block {xs : Array String} {body : Array Stmt} (h : GoodSAt fl P a B (.block xs body)) :
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.block {xs : Array String} {body : Array Stmt} (h : GoodSAt fl false P a B (.block xs body)) :
     (∀ x ∈ xs.toList, x ∉ B) ∧ (∀ x ∈ xs.toList, ((ctxOf P a).varTy x).isSome) ∧
-      ∀ s ∈ body.toList, GoodSAt fl P a (xs.toList ++ B) s := by
+      ∀ s ∈ body.toList, GoodSAt fl false P a (xs.toList ++ B) s := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   obtain ⟨ss⟩ := body
   simp only [Typed.stmt, Typed.stmts, Bool.and_eq_true, List.all_eq_true] at h₁
@@ -357,15 +370,17 @@ theorem GoodSAt.block {xs : Array String} {body : Array Stmt} (h : GoodSAt fl P 
   · exact (List.nodup_append.1 h₄).2.2 x hxB x hx' rfl
   · exact h₃ x (List.mem_append_right _ hx') hxB
 
-theorem GoodSAt.block_nodup {xs : Array String} {body : Array Stmt} (h : GoodSAt fl P a B (.block xs body)) :
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.block_nodup {xs : Array String} {body : Array Stmt} (h : GoodSAt fl false P a B (.block xs body)) :
     xs.toList.Nodup := by
   obtain ⟨-, -, -, h₄, -⟩ := h
   obtain ⟨ss⟩ := body
   simp only [Typed.blockVars, Typed.blockVarsArr] at h₄
   exact (List.nodup_append.1 h₄).1
 
-theorem GoodSAt.init {x : String} {steps : Array InitStep} (h : GoodSAt fl P a B (.init x steps)) :
-    x ∈ B ∧ ∃ ty, (ctxOf P a).varTy x = some ty ∧ ∀ st ∈ steps.toList, GoodStepAt fl P a B ty st := by
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.init {x : String} {steps : Array InitStep} (h : GoodSAt fl false P a B (.init x steps)) :
+    x ∈ B ∧ ∃ ty, (ctxOf P a).varTy x = some ty ∧ ∀ st ∈ steps.toList, GoodStepAt fl false P a B ty st := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
   simp only [scS, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h₂
   simp only [Typed.stmt] at h₁
@@ -377,8 +392,9 @@ theorem GoodSAt.init {x : String} {steps : Array InitStep} (h : GoodSAt fl P a B
     exact ⟨h₂.1, ty, hty, fun s hs => ⟨h₁ s (List.mem_append_right _ hs), h₂.2 s hs, fun r hr => h₅ r (stepListRefs_mem hs r hr)⟩⟩
   · cases h₁
 
-theorem GoodSAt.switch {e : Ast.Expr} {b : Stmt} (h : GoodSAt fl P a B (.switch e b)) :
-    (Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧ GoodSAt fl P a B b := by
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.switch {e : Ast.Expr} {b : Stmt} (h : GoodSAt fl false P a B (.switch e b)) :
+    (Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧ GoodSAt fl false P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   simp only [Typed.stmt, Bool.and_eq_true] at h₁
   simp only [scS, Bool.and_eq_true] at h₂
@@ -388,30 +404,35 @@ theorem GoodSAt.switch {e : Ast.Expr} {b : Stmt} (h : GoodSAt fl P a B (.switch 
   exact ⟨⟨h₁.1.1.1, h₂.1, fun s hs => h₅ s (.inl hs)⟩, ⟨h₁.1.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inr hs), h₆⟩⟩
 
 /-- A `case` or `default` label's statement. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem GoodSAt.label {s t : Stmt} {lo hi : Int} {l : String}
-    (hl : s = .case lo hi t ∨ s = .default t ∨ s = .label l t) (h : GoodSAt fl P a B s) : GoodSAt fl P a B t := by
+    (hl : s = .case lo hi t ∨ s = .default t ∨ s = .label l t) (h : GoodSAt fl false P a B s) : GoodSAt fl false P a B t := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   rcases hl with rfl | rfl | rfl <;>
   · simp only [Typed.stmt, scS, Typed.blockVars, stmtRefs, Typed.gotoNames] at h₁ h₂ h₃ h₄ h₅ h₆
     exact ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩
 
 /-- `GoodS` depends on the activation only through its function. -/
-theorem GoodSAt.congr {a' : Act} {s : Stmt} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (h : GoodSAt fl P a B s) :
-    GoodSAt fl P a' B s := by
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSAt.congr {a' : Act} {s : Stmt} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (h : GoodSAt fl false P a B s) :
+    GoodSAt fl false P a' B s := by
   unfold GoodSAt ctxOf at *; rw [hb, hf]; exact h
 
-theorem GoodStepAt.congr {a' : Act} {ty : QualType} {st : InitStep} (hb : a'.body = a.body) (h : GoodStepAt fl P a B ty st) :
-    GoodStepAt fl P a' B ty st := by
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodStepAt.congr {a' : Act} {ty : QualType} {st : InitStep} (hb : a'.body = a.body) (h : GoodStepAt fl false P a B ty st) :
+    GoodStepAt fl false P a' B ty st := by
   unfold GoodStepAt ctxOf at *; rw [hb]; exact h
 
-theorem GoodSlotAt.congr {a' : Act} {ty : QualType} {sl : InitSlot} (hb : a'.body = a.body) (h : GoodSlotAt fl P a B ty sl) :
-    GoodSlotAt fl P a' B ty sl := by
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem GoodSlotAt.congr {a' : Act} {ty : QualType} {sl : InitSlot} (hb : a'.body = a.body) (h : GoodSlotAt fl false P a B ty sl) :
+    GoodSlotAt fl false P a' B ty sl := by
   cases sl <;> exact GoodStepAt.congr hb h
 
 /-- `GoodK` depends on the activation only through its function, its
 variadic areas (`Act.va`) and the bindings of the names in scope. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (hv : a'.va = a.va) :
-    ∀ {B : List String} {k : Cont}, (∀ x ∈ B, a'.locals x = a.locals x) → GoodKAt fl P a B k → GoodKAt fl P a' B k
+    ∀ {B : List String} {k : Cont}, (∀ x ∈ B, a'.locals x = a.locals x) → GoodKAt fl false P a B k → GoodKAt fl false P a' B k
   | _, .stop, _, h => h
   | _, .seq _ k, hl, h => ⟨fun s hs => (h.1 s hs).congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
   | _, .loopWhile _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
@@ -434,9 +455,10 @@ theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (hv
   | _, .endSwitch k, hl, h => GoodKAt.congr hb hf hv (k := k) hl h
   | _, .stmtExpr _ _ _ _ _ k, hl, ⟨h₁, h₂, h₃, h₄, h₅, hk⟩ => ⟨h₁, h₂, h₃, h₄, h₅, GoodKAt.congr hb hf hv (k := k) hl hk⟩
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem GoodCAt.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.fn = a.fn)
-    (hl : ∀ x ∈ B, a'.locals x = a.locals x) (h : GoodCAt fl L P a B c) :
-    GoodCAt fl L P a' B c := by
+    (hl : ∀ x ∈ B, a'.locals x = a.locals x) (h : GoodCAt fl false L P a B c) :
+    GoodCAt fl false L P a' B c := by
   cases c with
   | ite => exact ⟨h.1.congr hb hf, h.2.congr hb hf⟩
   | whileCond | doCond | forCond | forStep | switchCond => exact GoodSAt.congr hb hf h
@@ -456,8 +478,9 @@ theorem varTy_localVar {P : Program} {a : Act} {x : String} {ty : QualType} (h :
 
 /-- No initialiser of the intake is a single expression for a whole
 structure or union (`wholeInit`): a store's value has a slice type. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem wholeInit_false {P : Program} {a : Act} {B : List String} {ty : QualType} {steps : Array InitStep}
-    (hc : holdsComp ty.ty = true) (h : ∀ st ∈ steps.toList, GoodStepAt fl P a B ty st) : wholeInit steps = false := by
+    (hc : holdsComp ty.ty = true) (h : ∀ st ∈ steps.toList, GoodStepAt fl false P a B ty st) : wholeInit steps = false := by
   unfold wholeInit
   split
   · rename_i path e heq

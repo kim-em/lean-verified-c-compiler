@@ -293,8 +293,8 @@ units declare without defining it and some unit uses, `F.objs`,
 unit's own `static int count;`, a global only foreign code names, or one
 our units declare but never use) contributes no visible extent under its
 own name: its bytes are private to the environment where `Private` holds
-of them (canonical, below `2 ^ 47`, and outside the `.text` hull
-`[codeLo, codeHi)`, the guard, the
+of them (canonical, below `2 ^ 47`, and outside the code, the `.text`
+hull of each loaded object, the guard, the
 stack, our pieces, every other visible extent, such as a declared and
 used alias's at the same address, and every live recorded allocation),
 so the environment may change those bytes unlisted (PR 21's sixth
@@ -367,7 +367,7 @@ documentation): canonical, outside the code, the guard and the stack,
 outside the bytes the units' objects may occupy, and outside every live
 allocation of the environment. -/
 def Private (I : Image) (heap : Heap) (a : Nat) : Prop :=
-  a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
+  a < 2 ^ 47 ∧ ¬ I.base.InCode a ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
     ¬ InRanges I.visible a ∧ ¬ InRanges heap a
 
 /-- The stack bytes the environment may change unlisted while it has
@@ -481,7 +481,7 @@ does every callback of a library function (`qsort`'s of our comparator).
 No instruction of ours lies there (they are in the code range), so
 reaching it is only ever a return (`retOut`). -/
 def EnvCode (I : Image) (a : Nat) : Prop :=
-  a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
+  a < 2 ^ 47 ∧ ¬ I.base.InCode a ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
     ¬ InRanges I.visible a
 
 
@@ -663,7 +663,7 @@ def guardMin : Nat := 4096
 loader assumption of the open process): no foreign function symbol lies
 in our code (`extOutside`); the functions our units call are at distinct
 addresses (`extInj`); the foreign code lies inside the code range
-(`foreignInCode`), so a return address of the environment in the image
+(`foreignInCode`: each foreign `.text` piece inside one code range), so a return address of the environment in the image
 is outside the guard, the stack and the data; and the guard is at least
 `guardMin` bytes (`guard`). -/
 structure Boundary (I : Image) : Prop where
@@ -671,7 +671,7 @@ structure Boundary (I : Image) : Prop where
   /-- Two functions our units call are at different addresses. Foreign
   aliases at one address that no unit names are allowed. -/
   extInj : ∀ g ∈ I.extNames, ∀ g' ∈ I.extNames, ∀ pc, I.base.addr g = some pc → I.base.addr g' = some pc → g = g'
-  foreignInCode : ∀ r ∈ I.foreignCode, I.base.codeLo ≤ r.1 ∧ r.2 ≤ I.base.codeHi
+  foreignInCode : ∀ r ∈ I.foreignCode, ∃ c ∈ I.base.code, c.1 ≤ r.1 ∧ r.2 ≤ c.2
   /-- The guard below the stack is at least `guardMin` bytes, so that a
   function's stack probe (the prologue's, every `guardMin` bytes of its
   frame) cannot step over it (the spike's `hguard`). -/
@@ -871,9 +871,8 @@ call out's witness `sp` (`C.RetBreach`, which reads no older call), is
 executable's footprint keeps its whole stack, as before: its stack is
 the process's own from startup, and the planned closed corollary calls
 `main` silently (`CStep.boot`), a call no held range records. Then the
-`.text` hull (`Image.codeLo`,
-`codeHi`: the hull of every linked `.text` piece, ours and foreign,
-`Link.Linked.hull`), our
+code (`Image.code`: for each loaded object, the hull of its linked
+`.text` pieces, ours and foreign, `Link.Linked.hulls`), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
 of every object symbol the symbol table keeps (`objRanges`, the
 symbol's address and size: the declared extent of a sized foreign
@@ -912,7 +911,7 @@ original's provenance, and the guarantee ends where a later use needs
 it (PR 21's seventh review;
 docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
-  (st.stackLo - 16 ≤ x ∧ x < (if L.profile = .lib then st.stackLo else st.top)) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
+  (st.stackLo - 16 ≤ x ∧ x < (if L.profile = .lib then st.stackLo else st.top)) ∨ InRanges (L.hulls .text) x ∨
     InRanges (ourRanges L ++ objRanges L fun _ => true) x
 
 /-! ## The interface of linked C units -/

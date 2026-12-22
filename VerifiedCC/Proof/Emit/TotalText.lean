@@ -291,10 +291,26 @@ theorem srcMove_ok (q : ArgSrc) : DOk R (srcMove q) := by
   · exact movReg_ok _ _
   · exact fromX_ok _ _
 
+theorem stRspX_ok {x : RegMm} {n : Nat} : ICode R (stRspX n x) := by
+  unfold stRspX
+  split
+  · simp only [ICode_cons, ICode_nil, and_true, isse]; dir_ok <;>
+      simp [X86Asm.X86.avxOperation, X86Asm.X86.avxRm, X86Asm.X86.addr, X86Asm.X86.constMods,
+        X86Asm.X86.constRefs]
+  · simp only [ICode_append, ICode_cons, ICode_nil, and_true, isse]
+    exact ⟨ldImm_ok _ _, by dir_ok <;> simp [X86Asm.X86.avxOperation, X86Asm.X86.avxRm, X86Asm.X86.addr,
+      X86Asm.X86.constMods, X86Asm.X86.constRefs]⟩
+
+theorem vaSpill_ok {c : FCtx} : ICode R (vaSpill c) := by
+  unfold vaSpill
+  split
+  · exact ICode_nil
+  · exact ICode_append.mpr ⟨ICode_flatMap fun _ _ => stRsp_ok, ICode_flatMap fun _ _ => stRspX_ok⟩
+
 theorem prologue_ok {c : FCtx} (ps : List (Bits × Mx.VReg)) (fl : List Bool) :
     ICode R (prologue c ps fl) := by
   simp only [prologue, ICode_append]
-  refine ⟨⟨⟨grow_ok _, ICode_flatMap fun x _ => stRsp_ok⟩, ICode_flatMap fun x _ => ?_⟩,
+  refine ⟨⟨⟨⟨grow_ok _, ICode_flatMap fun x _ => stRsp_ok⟩, vaSpill_ok⟩, ICode_flatMap fun x _ => ?_⟩,
     ICode_flatMap fun x _ => ?_⟩
   · exact ICode_append.mpr ⟨ICode_cons.mpr ⟨srcMove_ok _, zext_ok _ _⟩, stV_ok _ _⟩
   · simp only [stackParamMove, ICode_append]

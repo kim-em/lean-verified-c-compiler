@@ -677,17 +677,41 @@ theorem sigOf?_vaTys {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf
     · cases hr : styOf? T f.ret.ty fl <;> simp [hr] at h
       cases h; rfl
 
+/-- A function type's signature is not a call's through a variadic
+prototype (`Sig.va`). -/
+theorem sigOf?_va {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) : s.va = false := by
+  unfold sigOf? at h
+  cases hp : f.params.mapM fun q => styOf? T q.ty fl with
+  | none => simp [hp] at h
+  | some ps =>
+    simp only [hp, Option.bind_eq_bind, Option.bind_some] at h
+    split at h
+    · cases h; rfl
+    · cases hr : styOf? T f.ret.ty fl <;> simp [hr] at h
+      cases h; rfl
+
 /-- A call's signature with its trailing argument types dropped is the
 signature of the function type it passes its arguments at. -/
 theorem sigOf?_call {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s)
-    (tys : List CType) : sigOf? T f fl = some { ({ s with vaTys := tys } : Sig) with vaTys := [] } := by
+    (tys : List CType) (b : Bool) :
+    sigOf? T f fl = some { ({ s with vaTys := tys, va := b } : Sig) with vaTys := [], va := false } := by
   have hv := sigOf?_vaTys h
-  rw [h]; cases s; simp only at hv; subst hv; rfl
+  have hb := sigOf?_va h
+  rw [h]; cases s; simp only at hv hb; subst hv hb; rfl
 
 /-- A signature that records no trailing argument type is itself with
 none recorded. -/
-theorem sig_noVa {s : Sig} (h : s.vaTys = []) : ({ s with vaTys := [] } : Sig) = s := by
-  cases s; simp only at h; subst h; rfl
+theorem sig_noVa {s : Sig} (h : s.vaTys = []) (h' : s.va = false) : ({ s with vaTys := [], va := false } : Sig) = s := by
+  cases s; simp only at h h'; subst h h'; rfl
+
+/-- A call through a type that is not a variadic prototype is not marked
+as one (`Sig.va`). -/
+theorem vaCallOf_false {fty : FunType} (h : fty.prototyped = true → fty.variadic = false) :
+    vaCallOf fty = false := by
+  unfold vaCallOf
+  cases hp : fty.prototyped
+  · rfl
+  · rw [h hp]; rfl
 
 /-- A call through a type that is not a variadic prototype records no
 trailing argument type. -/
@@ -846,6 +870,29 @@ theorem valOk_fnPtr {ty : QualType} (h : Typed.qIsFnPtr ty = true) (e : Expr .pt
 theorem valOk_ptrFn {ty : QualType} (h : (Typed.qIsPtr ty || Typed.qIsFnPtr ty) = true) (e : Expr .ptr) :
     ValOk ty (some ⟨.ptr, e⟩) :=
   (Bool.or_eq_true_iff.1 h).elim (fun h => valOk_ptr h e) (fun h => valOk_fnPtr h e)
+
+/-- The result type of a pointer conversion `Typed` accepts: to an object
+pointer or `void *` from an object pointer, or between two pointers to
+functions (fn-ptr F3b-i). -/
+theorem ptrConvTy_of {e : Ast.Expr} {ty : QualType} {vo : Bool}
+    (h : (Typed.isPtr e vo && (Typed.qIsPtr ty vo || Typed.qIsVoidPtr ty) || Typed.isFnPtrE e && Typed.qIsFnPtr ty) = true) :
+    Typed.qIsPtr ty vo = true ∨ Typed.qIsVoidPtr ty = true ∨ Typed.qIsFnPtr ty = true := by
+  simp only [Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with ⟨-, h | h⟩ | ⟨-, h⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact .inr (.inr h)
+
+/-- The result type of an address `Typed` accepts: an object pointer, or a
+pointer to a function (`&f`, fn-ptr F3b-i). -/
+theorem addrOf_ty {e : Ast.Expr} {ty : QualType} {vo : Bool}
+    (h : (Typed.qIsPtr ty vo || Typed.fnDesignator e && Typed.qIsFnPtr ty &&
+      Slice.QualType.slice? ty == Slice.CType.slice? (.pointer e.ty)) = true) :
+    (Typed.qIsPtr ty vo || Typed.qIsFnPtr ty) = true := by
+  simp only [Bool.or_eq_true, Bool.and_eq_true] at h ⊢
+  rcases h with h | ⟨⟨-, h⟩, -⟩
+  · exact .inl h
+  · exact .inr h
 
 theorem valOk_sty {ty : QualType} {τ : Ty} (hτ : Slice.QualType.slice? ty = some τ) (e : Expr (sty τ)) :
     ValOk ty (some ⟨sty τ, e⟩) :=

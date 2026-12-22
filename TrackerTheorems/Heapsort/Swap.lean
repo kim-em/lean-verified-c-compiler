@@ -125,6 +125,14 @@ theorem volFree_lvT (htv : declVol ⟨L, A⟩ (.local "t") = false) (l : SrcPos)
   simp only [declVol] at htv
   cases h : A.localVar "t" <;> simp_all [volFree, namedObj]
 
+theorem arrNoVol_heapE (hX : HeapCtx ⟨L, A⟩ bh) (k : Ast.Expr) (l : List SrcPos) :
+    arrNoVol ⟨L, A⟩ (heapE k l) = true := by
+  have hu := hX.unit
+  have hc := hX.comps
+  simp only [arrNoVol, namedObj, ptrObj, pendAcc, hu]
+  cases constOff L.target false k <;>
+    simp (config := { decide := true }) [natIdx, subscriptObj, Option.map, program, QualType.quals, arrayQuals] <;> rfl
+
 theorem noVolIn_rec (hX : HeapCtx ⟨L, A⟩ bh) : ¬ VolIn (L.comps A.unit) tRec := by
   rw [show L.comps A.unit = program.composites from hX.comps]
   exact noVolIn_ints (c := 10) rfl (by decide) rfl rfl
@@ -147,7 +155,8 @@ variable (hX : HeapCtx ⟨L, A⟩ bh) (hH : HeapHolds bh M a)
 include hX hH
 
 /-- **`t = heap[k]`**, for `k`'s value `i < 5000`. -/
-theorem asgAgg_tHeap (htb : A.locals "t" = some bt) (htv : declVol ⟨L, A⟩ (.local "t") = false) (hbt : bt ≠ bh)
+theorem asgAgg_tHeap (htb : A.locals "t" = some bt) (htv : declVol ⟨L, A⟩ (.local "t") = false)
+    (hta : ∀ l, arrNoVol ⟨L, A⟩ (lvT l) = true) (hbt : bt ≠ bh)
     (hts : SlotAt M bt 0 8 4) {k : Ast.Expr} {i : Nat} (hk : pureVal ⟨L, A⟩ M k = some (i : Int)) (hi : i < 5000)
     (l₀ : SrcPos) (l : List SrcPos) :
     AsgAgg ⟨L, A⟩ M (lvT l₀) (heapE k l) bt 0 bh (8 * i) 8 4 (recBytes (a i)) where
@@ -155,6 +164,8 @@ theorem asgAgg_tHeap (htb : A.locals "t" = some bt) (htv : declVol ⟨L, A⟩ (.
   srcLoc := locVal_heapE hX hH hk (by omega) l
   vol := volFree_lvT htv l₀
   srcVol := volFree_heapE hX k l
+  arrVol := hta l₀
+  srcArrVol := arrNoVol_heapE hX k l
   nonvol := rfl
   srcNonvol := rfl
   sameTy := rfl
@@ -179,6 +190,8 @@ theorem asgAgg_heapHeap {k₁ k₂ : Ast.Expr} {i c : Nat} (hk₁ : pureVal ⟨L
   srcLoc := locVal_heapE hX hH hk₂ (by omega) l₂
   vol := volFree_heapE hX k₁ l₁
   srcVol := volFree_heapE hX k₂ l₂
+  arrVol := arrNoVol_heapE hX k₁ l₁
+  srcArrVol := arrNoVol_heapE hX k₂ l₂
   nonvol := rfl
   srcNonvol := rfl
   sameTy := rfl
@@ -195,7 +208,8 @@ theorem asgAgg_heapHeap {k₁ k₂ : Ast.Expr} {i c : Nat} (hk₁ : pureVal ⟨L
 
 /-- **`heap[k] = t`**, for `k`'s value `c < 5000`, `t` holding the
 record `r`'s bytes. -/
-theorem asgAgg_heapT (htb : A.locals "t" = some bt) (htv : declVol ⟨L, A⟩ (.local "t") = false) (hbt : bt ≠ bh)
+theorem asgAgg_heapT (htb : A.locals "t" = some bt) (htv : declVol ⟨L, A⟩ (.local "t") = false)
+    (hta : ∀ l, arrNoVol ⟨L, A⟩ (lvT l) = true) (hbt : bt ≠ bh)
     (hts : SlotAt M bt 0 8 4) {r : Rec} (htr : bytesAt M bt 0 8 = some (recBytes r)) {k : Ast.Expr} {c : Nat}
     (hk : pureVal ⟨L, A⟩ M k = some (c : Int)) (hc : c < 5000) (l : List SrcPos) (l₀ : SrcPos) :
     AsgAgg ⟨L, A⟩ M (heapE k l) (lvT l₀) bh (8 * c) bt 0 8 4 (recBytes r) where
@@ -203,6 +217,8 @@ theorem asgAgg_heapT (htb : A.locals "t" = some bt) (htv : declVol ⟨L, A⟩ (.
   srcLoc := locVal_var (by simp [refBlock, htb])
   vol := volFree_heapE hX k l
   srcVol := volFree_lvT htv l₀
+  arrVol := arrNoVol_heapE hX k l
+  srcArrVol := hta l₀
   nonvol := rfl
   srcNonvol := rfl
   sameTy := rfl
@@ -264,7 +280,8 @@ documentation): the index expressions `k₁`, `k₁'` of the value `i` and
 `M`'s blocks but for `bt` and `bh`: every execution goes on to the rest
 of the block in `swapMem M bt bh a i c`. -/
 theorem exec_swapRecs (hX : HeapCtx ⟨L, A⟩ bh) (hH : HeapHolds bh M a) (htb : A.locals "t" = some bt)
-    (htv : declVol ⟨L, A⟩ (.local "t") = false) (hbt : bt ≠ bh) (hts : SlotAt M bt 0 8 4) {i c : Nat}
+    (htv : declVol ⟨L, A⟩ (.local "t") = false)
+    (hta : ∀ l, arrNoVol ⟨L, A⟩ (lvT l) = true) (hbt : bt ≠ bh) (hts : SlotAt M bt 0 8 4) {i c : Nat}
     (hi : i < 5000) (hc : c < 5000) (hic : i ≠ c) {k₁ k₁' k₂ k₂' : Ast.Expr}
     (hk₁ : ∀ M', SameBut bt bh M M' → pureVal ⟨L, A⟩ M' k₁ = some (i : Int))
     (hk₁' : ∀ M', SameBut bt bh M M' → pureVal ⟨L, A⟩ M' k₁' = some (i : Int))
@@ -281,7 +298,7 @@ theorem exec_swapRecs (hX : HeapCtx ⟨L, A⟩ bh) (hH : HeapHolds bh M a) (htb 
           .expr (.mk (.assign (heapE k₂' lh₄) (.mk (.conv .lvalue (lvT l₀') cst₃ fe₃ rp₃) ty₃ rc₃ rl₃)) ty₃' cat₃ lc₃) :: ss)
           K) A stk M) := by
   -- `t = heap[k₁]`
-  refine exec_assignAggStmt (asgAgg_tHeap hX hH htb htv hbt hts (hk₁ M (.refl _ _ _)) hi l₀ lh₁) ?_
+  refine exec_assignAggStmt (asgAgg_tHeap hX hH htb htv hta hbt hts (hk₁ M (.refl _ _ _)) hi l₀ lh₁) ?_
   refine exec_nullSeq ?_
   have hS₁ : SameBut bt bh M (VerifiedCC.Logic.setMem M bt 0 (recBytes (a i))) := (SameBut.refl _ _ _).setMem (.inl rfl) _ _
   have hH₁ : HeapHolds bh (VerifiedCC.Logic.setMem M bt 0 (recBytes (a i))) a :=
@@ -300,7 +317,7 @@ theorem exec_swapRecs (hX : HeapCtx ⟨L, A⟩ bh) (hH : HeapHolds bh M a) (htb 
     rw [recBytes_length] at this
     rw [bytesAt_setMem_ne hbt, this]
   -- `heap[k₂'] = t`
-  refine exec_assignAggStmt (asgAgg_heapT hX hH₂ htb htv hbt hts₂ htr (hk₂' _ hS₂) hc lh₄ l₀') ?_
+  refine exec_assignAggStmt (asgAgg_heapT hX hH₂ htb htv hta hbt hts₂ htr (hk₂' _ hS₂) hc lh₄ l₀') ?_
   have he : VerifiedCC.Logic.setMem (VerifiedCC.Logic.setMem (VerifiedCC.Logic.setMem M bt 0 (recBytes (a i))) bh
       (8 * i) (recBytes (a c))) bh (8 * c) (recBytes (a i)) = swapMem M bt bh a i c := by
     rw [heapSet_setMem hH₂ hc, heapSet_setMem hH₁ hi, hH₁.heapSet_heapSet, ← swapA_eq_updA a hic]

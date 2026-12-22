@@ -41,7 +41,7 @@ root=$(cd "$here/../.." && pwd)
 cc=$1
 case $cc in /*) ;; *) cc="$PWD/$cc" ;; esac
 [ -x "$cc" ] && [ -f "$cc" ] || { echo "build-systems selftest: $cc is not an executable lean-cc" >&2; exit 2; }
-# The caller's requirements (CI and the nightly job set them) are for
+# The caller's requirements (nightly.yml's long job sets them) are for
 # run.sh's real run, not for these cases, which set their own.
 unset BUILD_SYSTEMS_REQUIRE BUILD_SYSTEMS_SKIP
 passes=0; fails=0
@@ -649,14 +649,24 @@ newdir fake; fk=$D; newdir fakecache; fcache=$D
 mkdir -p "$fk/src/zlib-1.3.1"; echo 'int tampered;' > "$fk/src/zlib-1.3.1/zlib.h"
 tar -C "$fk/src" -czf "$fk/zlib-1.3.1.tar.gz" zlib-1.3.1
 sum=$(sha256sum "$fk/zlib-1.3.1.tar.gz" | cut -d' ' -f1)
-printf '[zlib]\nkind: tool\nupstream: x\nrevision: x\nlicence: x\nlicence-evidence: x\nredistributed: x\nused-by: x\nfetch: %s zlib-1.3.1.tar.gz https://invalid.example/zlib.tar.gz\nunpack: zlib-1.3.1.tar.gz\n' "$sum" > "$fk/MANIFEST"
+printf '[zlib]\nkind: bench\nupstream: x\nrevision: x\nlicence: x\nlicence-evidence: x\nredistributed: x\nused-by: x\nfetch: %s zlib-1.3.1.tar.gz https://invalid.example/zlib.tar.gz\nunpack: zlib-1.3.1.tar.gz\n' "$sum" > "$fk/MANIFEST"
 mkdir -p "$fcache/zlib/unpacked"; cp "$fk/zlib-1.3.1.tar.gz" "$fcache/zlib/"
 tar -C "$fcache/zlib/unpacked" -xzf "$fk/zlib-1.3.1.tar.gz"
-if BENCH_CACHE="$fcache" BENCH_MANIFEST="$fk/MANIFEST" "$root/bench/fetch.sh" --verify-only --kind=tool zlib > /dev/null 2>&1; then
-  if BENCH_MANIFEST="$fk/MANIFEST" verify_record zlib "$fcache" > /dev/null 2>&1; then
+if BENCH_CACHE="$fcache" BENCH_MANIFEST="$fk/MANIFEST" "$root/bench/fetch.sh" --verify-only --kind=bench zlib > /dev/null 2>&1; then
+  if BENCH_MANIFEST="$fk/MANIFEST" verify_record zlib "$fcache" > "$out/vr-zlib.log" 2>&1; then
     bad "verify_record follows BENCH_MANIFEST: a tampered tree verifies"
-  else ok "verify_record checks against tests/MANIFEST, not BENCH_MANIFEST (a tampered tree is refused)"; fi
+  elif grep -q "kind mismatch" "$out/vr-zlib.log"; then
+    bad "verify_record zlib: refused for its kind, not its contents (zlib is kind bench): $(tail -1 "$out/vr-zlib.log")"
+  else ok "verify_record checks against tests/MANIFEST, not BENCH_MANIFEST (a tampered tree is refused, for its contents)"; fi
 else bad "the overriding manifest's control: fetch.sh does not accept the fake tree"; fi
+# Its positive control: the real pinned zlib, where a verified cache is at
+# hand (BENCH_CACHE holding it); else said so.
+if [ -n "${BENCH_CACHE:-}" ] && [ -d "$BENCH_CACHE/zlib/unpacked" ] \
+   && "$root/bench/fetch.sh" --verify-only --kind=bench zlib > /dev/null 2>&1; then
+  if verify_record zlib "$BENCH_CACHE" > "$out/vr-zlib-ok.log" 2>&1; then
+    ok "verify_record zlib: the pinned zlib (kind bench) verifies"
+  else bad "verify_record zlib: the pinned, verified zlib is refused: $(tail -1 "$out/vr-zlib-ok.log")"; fi
+else echo "note: no verified zlib in BENCH_CACHE; verify_record's positive control not run"; fi
 
 # --- Required parts that do not run are failures.
 all="autoconf,cmake,meson,expat,zlib,inih"

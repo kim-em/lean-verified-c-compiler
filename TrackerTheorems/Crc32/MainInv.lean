@@ -172,7 +172,7 @@ theorem fill_loop (hL : CLink L E u I) {b : BlockId} {stk : List Frame} {K : Con
     refine exec_for (pv_fillCond hT hc lc vm) (fun _ => ?_) (fun h0 => by simp [hj'] at h0)
     -- `buf[i] = (unsigned char)(i * 7 + (i >> 8));`
     refine exec_assignLStmt (asgL_buf hT hL.unit hL.rBuf hi.buf hc hj' lf f₁ f₂) ?_
-    generalize hM₄ : setMem M I.buf j ((bytesOfInt 1 (bufByte j : Int)).map VerifiedCC.Spike.AByte.int) = M₄
+    generalize hM₄ : setMem M I.buf j ((bytesOfInt 1 (bufByte j : Int)).map VerifiedCC.C.AByte.int) = M₄
     have hi₄ : MInv L E u I b M₄ := hM₄ ▸ hi.setBuf hL _ _
     have hbuf : b ≠ I.buf := by have := hL.ids_lt I.buf (by simp); have := hi.hN; bomega
     have hc₄ : cellVal M₄ b 8 false 8 = some (j : Int) := by rw [← hM₄, cellVal_setMem_ne hbuf]; exact hc
