@@ -253,6 +253,11 @@ import VerifiedCC.Proof.Lower.GotoPaths
 import VerifiedCC.Proof.Lower.GotoLabels
 import VerifiedCC.Proof.Lower.CommonsLower
 import VerifiedCC.Proof.Lower.CommonsLowerTests
+import VerifiedCC.Proof.Lower.CommonsIntake
+import VerifiedCC.Proof.Lower.CommonsLts
+import VerifiedCC.Proof.Lower.CommonsAt
+import VerifiedCC.Proof.Lower.CommonsProgress
+import VerifiedCC.Proof.Lower.CommonsAtTests
 import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat
