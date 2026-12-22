@@ -258,7 +258,7 @@ theorem noVolMem_vaInstall {m : C.Mem} (hp : NoVolMem m) (R O : C.BlockId) (lay 
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem objPos_step (hO : ObjsPos ps)
+theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s) :
     ∀ m, memOf s' = some m → ObjPos m := by
   have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
@@ -305,10 +305,11 @@ theorem objPos_step (hO : ObjsPos ps)
   | initNullptr _ _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | initAggV _ _ _ _ _ hi => cases hm'; exact objPos_initAgg hi (hp _ rfl)
+  -- vol := false: generalised by c-2a-iii-2d
   | initVol _ hv =>
-    -- No volatile object in the slice (`GoodC`).
-    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
-    rw [hc.2] at hv; cases hv
+    -- No volatile automatic object (the intake, `ObjsNoVol.auto`).
+    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
+    rw [hc.init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
   | retInternal => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
   | retOut _ _ hr hx => cases hm'; exact objPos_recordRet (objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl))))
@@ -358,13 +359,13 @@ theorem objPos_step (hO : ObjsPos ps)
 
 /-- **The invariants along every C step.** -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
+theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl false (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl false ps s) : InvAt fl false ps s' :=
-  InvAt.step hU hV h hinv (objPos_step hO h hinv)
+  InvAt.step hU hV h hinv (objPos_step hO hV h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
+theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl false (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State × List C.Event} {tr}
     (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl false ps s.1) : InvAt fl false ps s'.1 := by
   induction h with
