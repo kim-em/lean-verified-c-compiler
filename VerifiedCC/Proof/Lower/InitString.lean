@@ -80,9 +80,9 @@ theorem strInitBytes_split (w : Nat) (units : Array Nat) {count n : Nat} (h : co
   rw [List.range_add, List.map_append, List.flatMap_append, show count + d - count = d by omega]
   congr 1
   · have : ∀ l : List Nat, (∀ j ∈ l, j < count) →
-        List.flatMap (fun u : Nat => (C.bytesOfInt w (u : Int)).map VerifiedCC.Spike.AByte.int)
+        List.flatMap (fun u : Nat => (C.bytesOfInt w (u : Int)).map VerifiedCC.C.AByte.int)
           (l.map fun j => if j < count then units.getD j 0 else 0) =
-        (l.flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)).map VerifiedCC.Spike.AByte.int := by
+        (l.flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)).map VerifiedCC.C.AByte.int := by
       intro l hl
       induction l with
       | nil => rfl

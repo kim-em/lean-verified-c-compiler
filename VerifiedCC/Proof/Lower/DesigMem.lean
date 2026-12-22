@@ -162,7 +162,7 @@ theorem free {m : C.Mem} {b : C.BlockId} {blk : C.Block} (hb : m.blocks b = some
   · next he => subst he; rw [hb]; rfl
   · rfl
 
-theorem freeAll : ∀ (bs : List Spike.BlockId) (m : C.Mem), TyKeep m (m.freeAll bs)
+theorem freeAll : ∀ (bs : List C.BlockId) (m : C.Mem), TyKeep m (m.freeAll bs)
   | [], m => refl m
   | b :: bs, m => by
     simp only [C.Mem.freeAll]

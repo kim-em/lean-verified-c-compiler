@@ -162,7 +162,7 @@ theorem asgL_buf (hu : L.units[u]? = some program) {bb : BlockId} (hres : L.reso
         .rvalue lf[4]!) true) tUC .lvalue lf[5]!)
       (.mk (.conv .cast (opUL .add (opUL .mul (rdV "i" tUL lf[6]! lf[7]!) (cUA tUL 7 lf[8]! lf[9]!) lf[10]!)
         (opUL .shr (rdV "i" tUL lf[11]! lf[12]!) (cI 8 lf[13]!) lf[14]!) lf[15]!) f₁ f₂ []) tUC .rvalue lf[16]!)
-      bb j (.int 1 false) 1 (.int (bufByte j : Int)) ((bytesOfInt 1 (bufByte j : Int)).map VerifiedCC.Spike.AByte.int) := by
+      bb j (.int 1 false) 1 (.int (bufByte j : Int)) ((bytesOfInt 1 (bufByte j : Int)).map VerifiedCC.C.AByte.int) := by
   refine asgL_int ?_ (volFree_globalElem (g := staticDef "buf") hu rfl rfl rfl rfl) rfl (access_tUC hT)
     (hA.slot (by decide) (by omega) (Nat.one_dvd _) (Nat.one_dvd _) (by decide)) (pv_fillVal hT hc lf f₁ f₂)
   rw [locVal_deref]

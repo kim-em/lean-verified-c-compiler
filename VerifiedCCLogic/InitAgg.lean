@@ -54,7 +54,7 @@ abbrev zeroBytes (n : Nat) : List AByte := List.replicate n (.int 0)
 /-- The memory with the first `n` bytes of block `b` zero. -/
 abbrev zeroMem (m : Mem) (b : BlockId) (n : Nat) : Mem := setMem m b 0 (zeroBytes n)
 
-theorem bytesOfInt_zero (n : Nat) : (bytesOfInt n 0).map VerifiedCC.Spike.AByte.int = zeroBytes n := by
+theorem bytesOfInt_zero (n : Nat) : (bytesOfInt n 0).map VerifiedCC.C.AByte.int = zeroBytes n := by
   apply List.ext_getElem (by simp [bytesOfInt])
   intro i h1 h2
   simp [bytesOfInt]
@@ -93,14 +93,14 @@ theorem zeroMem_blocks_self {n : Nat} {blk : Block} (hb : m.blocks b = some blk)
 /-- An initialisation of an integer subobject at offset `off`. -/
 theorem initialise_intAt {off al n : Nat} {s : Bool} (h : ReadAt m b off n al) (v : Int) :
     m.Initialise (.int n s) al (.blk b off) (.int v) b off
-      (setMem m b off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) := by
+      (setMem m b off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) := by
   obtain ⟨blk, hb, hok⟩ := h
   have := Mem.Initialise.mk (c := .int n s) (v := .int v) (p := .blk b off) (resolve_at hb hok) hb (encode_int n s v)
   simpa [setMem, hb, Mem.commit] using this
 
 theorem initialise_intAt_inv {off al n : Nat} {s : Bool} (h : ReadAt m b off n al) {x : Int} {b' off' : Nat}
     {m' : Mem} (hs : m.Initialise (.int n s) al (.blk b off) (.int x) b' off' m') :
-    m' = setMem m b off ((bytesOfInt n x).map VerifiedCC.Spike.AByte.int) := by
+    m' = setMem m b off ((bytesOfInt n x).map VerifiedCC.C.AByte.int) := by
   obtain ⟨blk, hb, hok⟩ := h
   cases hs with
   | mk hr hb' he =>
@@ -125,7 +125,7 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop}
 theorem exec_initValIntAt {k a stk m} {b : BlockId} {off : Nat} {ty : QualType} {n : Nat} {s : Bool} {al : Nat}
     {v : Int} {fp : Footprint} (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target ty = some (.int n s, al))
     (hvol : ty.quals.volatile = false) (hc : ReadAt m b off n al)
-    (h : Exec L E log Q (.stmt .null k a stk (setMem m b off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)))) :
+    (h : Exec L E log Q (.stmt .null k a stk (setMem m b off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)))) :
     Exec L E log Q (.expr (.val (.int v) fp) (.init b off ty) k a stk m) := by
   have hinit := initialise_intAt (s := s) hc v
   refine Exec.det (.initV hacc hvol hinit) ?_ h
@@ -210,7 +210,7 @@ theorem exec_initZeroVal {path : Array SubobjectStep} {off : Nat} {sty : QualTyp
   obtain ⟨off', sty', kk, sg, al, hsub', -, hint, hacc, hok, hkn⟩ := hd
   rw [hsub] at hsub'; cases hsub'
   obtain ⟨ik, htk, -, hsv⟩ := intTy_ty hint
-  have hstore : setMem (zeroMem m b n) b off ((bytesOfInt kk 0).map VerifiedCC.Spike.AByte.int) =
+  have hstore : setMem (zeroMem m b n) b off ((bytesOfInt kk 0).map VerifiedCC.C.AByte.int) =
       zeroMem m b n := by
     rw [bytesOfInt_zero]; exact setMem_zeroMem hkn
   exact exec_initValIntAt (by simp [htk, holdsComp]) hacc hsv (readAt_zeroMem hb hok) (by rw [hstore]; exact h)
