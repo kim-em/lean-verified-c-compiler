@@ -17,8 +17,8 @@ piece of it is one of ours or one of its common pieces
 modify is read-only in the image. `LinkOut cs L` collects them. Both
 `Link.link` (`linkOut_of_link`, which has no common pieces) and
 `Link.linkWith commons` (`linkOut_of_linkWith`) give it, for any foreign
-components (commons included), when our components' definitions are
-strong (`OursStrong`: regular, or a common request), as an emitted
+components (commons included), when our components' definition rows
+are nonweak (`OursStrong`: regular, or a common request), as an emitted
 unit's are (`oursStrong_compsOf`). For a successful `linkWith`, a
 nonforeign common piece is the linker's storage of our extent of a
 common allocation (`ourCommon_piece`). The proofs of
@@ -137,8 +137,8 @@ theorem erase_of_strong {cs : List Link.Component} {envRet : Kraken.Label} {L : 
 
 /-! ## The predicate -/
 
-/-- The nonforeign components' definitions are strong (no weak
-definition; a common request, `.comm`, is allowed), as an emitted
+/-- Every definition row of a nonforeign component is nonweak
+(`weak = false`), regular or a common request (`.comm`), as an emitted
 unit's are. -/
 def OursStrong (cs : List Link.Component) : Prop :=
   ∀ c ∈ cs, c.foreign = false → ∀ d ∈ c.defs, d.weak = false
@@ -260,7 +260,7 @@ theorem writable_of_kept {cs : List Link.Component} {L0 : Link.Linked} (cands : 
     omega
 
 /-- **`Link.link` gives `LinkOut`** of components whose nonforeign ones
-have strong definitions. -/
+have nonweak definitions. -/
 theorem linkOut_of_link {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
     (h : Link.link cs envRet prof = .ok L) (hs : ∀ c ∈ cs, c.foreign = false → ∀ d ∈ c.defs, d.weak = false) :
     LinkOut cs L := by
@@ -476,9 +476,10 @@ theorem ourCommon_piece {commons : List (Kraken.Label × Nat)} {cs : List Link.C
       split at hf <;> cases hf
     · cases hq
 
-/-- **`Link.linkWith commons` gives `LinkOut`** of components whose
-nonforeign ones have strong definitions (`OursStrong`: regular rows or
-common requests), for any foreign components and common bases. -/
+/-- **A successful `Link.linkWith commons` gives `LinkOut`** of
+components whose nonforeign ones have nonweak definition rows
+(`OursStrong`: regular rows or common requests), for any foreign
+components and common bases. -/
 theorem linkOut_of_linkWith {commons : List (Kraken.Label × Nat)} {cs : List Link.Component} {envRet : Kraken.Label}
     {L : Link.Linked} (h : Link.linkWith commons cs envRet prof = .ok L) (hs : OursStrong cs) : LinkOut cs L := by
   have hstrong : ∀ {i c}, cs[i]? = some c → c.foreign = false → ∀ p,

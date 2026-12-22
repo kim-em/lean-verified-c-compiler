@@ -78,8 +78,10 @@ theorem storage {L : Linked} (h : linkWith [("x", 0x405000)] cs envRetL = .ok L)
   have ho : ourCommonSize cs "x" = 4 := by decide +kernel
   have hcr : commonResolved cs = [("x", 16, 16)] := by decide +kernel
   rcases ourCommon_resolves h (i := 0) rfl rfl (d := comm "x" 4 4) (by simp [ourC]) rfl with
-    ⟨j, c', d', x, hc', hd', hn, hr, hw, -⟩ | ⟨s, a, b, hmem, hres, hfl, hmod, -, -, hq⟩
+    ⟨j, c', d', x, hc', hd', hn, hr, hw, -⟩ | ⟨s, a, b, hmem, hres, hfl, hmod, hge, hle0, hq⟩
   · exact (no_strong_x hc' hd' hn hr hw).elim
+  -- the extent's bounds, while `s` is the lemma's
+  have hext : 4 ≤ ourCommonSize cs "x" ∧ ourCommonSize cs "x" ≤ s := ⟨hge, hle0⟩
   -- the resolution and its alignment, `16`, from the lemma
   have hsa : s = 16 ∧ a = 16 := by
     have : ((comm "x" 4 4).name, s, a) ∈ commonResolved cs := hmem
@@ -87,6 +89,8 @@ theorem storage {L : Linked} (h : linkWith [("x", 0x405000)] cs envRetL = .ok L)
     simp only [Prod.mk.injEq] at this
     exact ⟨this.2.1, this.2.2⟩
   obtain ⟨rfl, rfl⟩ := hsa
+  -- the base's alignment, while `b` is the lemma's
+  have halign : b % 16 = 0 := hmod
   have hb : b = 0x405000 := by
     have hf0 : List.filter (fun x : Label × Nat => x.fst == "x") [("x", 0x405000)] = [("x", 0x405000)] := by
       decide +kernel
@@ -95,20 +99,46 @@ theorem storage {L : Linked} (h : linkWith [("x", 0x405000)] cs envRetL = .ok L)
     simp only [List.cons.injEq, Prod.mk.injEq, and_true, true_and] at hfl'
     exact hfl'.symm
   subst hb
-  have halign : 0x405000 % 16 = 0 := hmod
   have hq : ({ foreign := false, kind := .bss, base := 0x405000, dirs := [⟨.label "x", 0⟩, blank 4] } : Piece) ∈
       L.commonPieces := by
     have : (comm "x" 4 4).name = "x" := rfl
     rw [this, ho] at hq; exact hq
-  obtain ⟨n, s', a', b', hres', -, hmod', -, hle, heq, htail⟩ := ourCommon_piece h hq rfl
-  simp at heq
-  obtain ⟨rfl, rfl, -⟩ := heq
+  obtain ⟨n, s', a', b', hres', hfl', hmod', hpos, hle, heq, htail⟩ := ourCommon_piece h hq rfl
   rw [hcr, List.mem_singleton] at hres'
   simp only [Prod.mk.injEq] at hres'
-  obtain ⟨-, rfl, rfl⟩ := hres'
-  have halign' : 0x405000 % 16 = 0 := hmod'
-  rw [ho] at htail hle
+  obtain ⟨rfl, rfl, rfl⟩ := hres'
+  -- the base's alignment, the one base and the extent's bounds, while `b'` is the lemma's
+  have halign' : b' % 16 = 0 := hmod'
+  have hone : List.filter (fun x : Label × Nat => x.fst == "x") [("x", 0x405000)] = [("x", b')] := hfl'
+  have hext' : 0 < ourCommonSize cs "x" ∧ ourCommonSize cs "x" ≤ 16 := ⟨hpos, hle⟩
+  have hb' : b' = 0x405000 := by simp at heq; omega
+  subst hb'
+  rw [ho] at htail
   exact ⟨hres, ho, hq, htail (by decide), ourCommon_run h hq⟩
+
+/-- **`LinkOut` admits the placed piece of `x`, of its shape**: the
+nonforeign piece `[0x405000, 0x405004)` is placed, `LinkOut.only` puts
+it among the common pieces (it is none of our component's), and
+`LinkOut.common` gives its shape, a label and 4 blank bytes. -/
+theorem out_piece {L : Linked} (h : linkWith [("x", 0x405000)] cs envRetL = .ok L) :
+    ({ foreign := false, kind := .bss, base := 0x405000, dirs := [⟨.label "x", 0⟩, blank 4] } : Piece) ∈
+      L.commonPieces ∧
+    ∃ n o b, 0 < o ∧ ({ foreign := false, kind := .bss, base := 0x405000, dirs := [⟨.label "x", 0⟩, blank 4] } : Piece) =
+      { foreign := false, kind := .bss, base := b, dirs := [⟨.label n, 0⟩, blank o] } := by
+  have hq := (storage h).2.2.1
+  have hp := commonPiece_mem h hq
+  have hc : ({ foreign := false, kind := .bss, base := 0x405000, dirs := [⟨.label "x", 0⟩, blank 4] } : Piece) ∈
+      L.commonPieces := by
+    rcases (out h).only _ hp rfl with ho | hc
+    · exfalso
+      rw [mem_ourPieces_iff] at ho
+      obtain ⟨i, c, p, hci, -, hpc, he⟩ := ho
+      have hpk := congrArg Piece.kind he
+      simp only at hpk
+      rcases i with _ | _ | _ | i <;> simp [cs, ourC, libc, fc] at hci <;> subst hci <;>
+        simp at hpc <;> subst hpc <;> simp [opaquePiece] at hpk
+    · exact hc
+  exact ⟨hc, (out h).common _ hc rfl⟩
 
 /-- Our unit with the common `x`, which it may modify (`writable`). -/
 def ourW : Component := { ourC [comm "x" 4 4] ["x"] with writable := [("x", 4)] }
@@ -128,13 +158,13 @@ theorem strong' : OursStrong csStrong := by
   · cases hf
 
 /-- The preemption link succeeds, `x` resolves to the foreign row at
-`0x403000`, no name has common storage, and the read-only range over
-`x` is dropped. -/
+`0x403000`, no name has common storage, the link has no common piece,
+and the read-only range over `x` is dropped. -/
 theorem preempted_link :
     errors (linkWith [] csStrong envRetL) = [] ∧ resOf (linkWith [] csStrong envRetL) "x" = some (.regular ⟨2, "x", 0⟩) ∧
       addrOf (linkWith [] csStrong envRetL) "x" = some 0x403000 ∧ commonResolved csStrong = [] ∧
-      relroOf (linkWith [] csStrong envRetL) = [] := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+      relroOf (linkWith [] csStrong envRetL) = [] ∧ commonsOf (linkWith [] csStrong envRetL) = [] := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
 theorem strong_ok : ∃ L, linkWith [] csStrong envRetL = .ok L := by
   cases h : linkWith [] csStrong envRetL with

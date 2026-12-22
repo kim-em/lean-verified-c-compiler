@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Emit.SymPlace
 # The linker's storage for our commons (issue #1077)
 
 In a successful `Link.linkWith`, a common of our units (`.comm`,
-`Emit.isComm`) that no strong definition preempts resolves to common
+`X64.isComm`) that no strong definition preempts resolves to common
 storage: the link allocates it at its
 base in `commons` (`Link.commonAllocs`) as the pieces `commonPiecesFor`
 (docs/design/COMMONS.md, section 4). Our units' extent of it

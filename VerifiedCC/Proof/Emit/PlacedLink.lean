@@ -283,10 +283,10 @@ theorem funcOf_eq {ms : List Mx.Unit} {u fi : Nat} {un : Mx.Unit} {f : Mx.Func} 
 abbrev compsOf (objs : List Obj) (bases : List (List Nat)) (foreign : List Link.Component) : List Link.Component :=
   (objs.zip bases).map (fun (o, b) => o.component b) ++ foreign
 
-/-- **The emitted units' components are strong** (`OursStrong`): every
-nonforeign component of a link of emitted objects with foreign ones has
-strong definitions (`emit_defs_strong`; a common global's is a common
-request). -/
+/-- **The emitted units' components are nonweak** (`OursStrong`): every
+definition row of a nonforeign component of a link of emitted objects
+with foreign ones has `weak = false` (`emit_defs_strong`; a common
+global's is a common request). -/
 theorem oursStrong_compsOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ms.length) (hf : ∀ c ∈ foreign, c.foreign = true) : OursStrong (compsOf objs bases foreign) := by

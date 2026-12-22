@@ -464,7 +464,7 @@ theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Uni
 
 /-- **What the emission proofs read of the link** (`Proof.Emit.LinkOut`)
 of the pipeline's objects with foreign components, from `Link.linkWith`
-with any common bases: the emitted units' definitions are strong
+with any common bases: the emitted units' definition rows are nonweak
 (`Proof.Emit.oursStrong_compsOf`). -/
 theorem linkOut_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     {bases : List (List Nat)} {commons : List (_root_.Label × Nat)} {foreign : List Link.Component}
