@@ -82,7 +82,7 @@ theorem free_ext (m : Mem) (b blk) : (m.free b blk).withExt d = (m.withExt d).fr
 theorem bumpAmb_ext (m : Mem) : m.bumpAmb.withExt d = (m.withExt d).bumpAmb := rfl
 theorem commit_ext (m : Mem) (p s) : (m.commit p s).withExt d = (m.withExt d).commit p s := by
   unfold commit; split
-  · rename_i i
+  · rename_i i _
     by_cases hc : m.choiceOf i = none
     · have : (m.withExt d).choiceOf i = none := hc
       simp only [hc, this, ↓reduceIte]; rfl
@@ -118,7 +118,7 @@ theorem Share.ext {m m' : Mem} {b a} (h : Share m b m' a) : Share (m.withExt d) 
 
 theorem PtrToInt.ext {m m' : Mem} {p v} (h : PtrToInt m p m' v) : PtrToInt (m.withExt d) p (m'.withExt d) v := by
   cases h with
-  | blk h1 h2 h3 => exact .blk h1 h2 .whole (h3.ext d)
+  | blk h1 h2 h3 => exact .blk h1 h2 (h3.ext d)
   | addr => exact .addr
   | amb h1 => exact .amb (h1.ext d)
 
@@ -186,19 +186,19 @@ theorem IntToFunPtr.ext {m : Mem} {v p} (h : IntToFunPtr m v p) : IntToFunPtr (m
 
 theorem Resolve.ext {m : Mem} {p n al b off} (h : Resolve m p n al b off) : Resolve (m.withExt d) p n al b off := by
   cases h with
-  | blk h1 h2 h3 h4 h5 => exact .blk h1 h2 .whole h3 h4 h5
-  | amb h1 h2 h3 h4 h5 => exact .amb h1 h2 h3 .whole h4 h5
+  | blk h1 h2 h3 h4 h5 => exact .blk h1 h2 h3 h4 h5
+  | amb h1 h2 h3 h4 h5 => exact .amb h1 h2 h3 h4 h5
 
 theorem ZeroArg.ext {m : Mem} {p b} (h : ZeroArg m p b) : ZeroArg (m.withExt d) p b := by
   cases h with
-  | blk h1 h2 h3 h4 => exact .blk h1 h2 .whole h3 h4
+  | blk h1 h2 h3 h4 => exact .blk h1 h2 h3 h4
   | ambLo h1 h2 h3 => exact .ambLo h1 h2 h3
   | ambHi h1 h2 h3 => exact .ambHi h1 h2 h3
 
 theorem ZeroArg.ext_iff {m : Mem} {p b} : ZeroArg (m.withExt d) p b ↔ ZeroArg m p b := by
   refine ⟨fun h => ?_, ZeroArg.ext d⟩
   cases h with
-  | blk h1 h2 h3 h4 => exact .blk h1 h2 .whole h3 h4
+  | blk h1 h2 h3 h4 => exact .blk h1 h2 h3 h4
   | ambLo h1 h2 h3 => exact .ambLo h1 h2 h3
   | ambHi h1 h2 h3 => exact .ambHi h1 h2 h3
 
