@@ -19,6 +19,34 @@ namespace VerifiedCC.Frontend.Slice
 
 open LeanCFrontend LeanCFrontend.Ast
 
+mutual
+/-- The evaluation of the position `q` is over in the state `r`: along
+`q` (an operand of a node, an arm of a sequenced operator, through a
+pending store, as `PlugAt` goes), `r` reaches a finished state, a call in
+progress, or the first operand of a sequenced operator, which is
+finished; never an operand the source node does not have. No later step has its redex at `q` (`plugAt_passed`). -/
+def Passed : C.RExpr → List Nat → Prop
+  | .val _ _, _ => True
+  | .loc _ _, _ => True
+  | .hole _, _ => True
+  | .pend _ e, q => Passed e q
+  | .op n _ ks, i :: q => i < (kids n).length ∧ PassedL ks i q
+  | .seqd _ _ _ rest, j :: q => j = 0 ∨ Passed rest q
+  | _, _ => False
+
+/-- `Passed` of the operand `i` of `ks`. -/
+def PassedL : List C.RExpr → Nat → List Nat → Prop
+  | [], _, _ => False
+  | k :: _, 0, q => Passed k q
+  | _ :: ks, i + 1, q => PassedL ks i q
+end
+
+theorem passedL_iff {ks : List C.RExpr} {i : Nat} {q : List Nat} :
+    PassedL ks i q ↔ ∃ k, ks[i]? = some k ∧ Passed k q := by
+  induction ks generalizing i with
+  | nil => simp [PassedL]
+  | cons k ks ih => cases i <;> simp [PassedL, ih]
+
 theorem resolve_notAmb {m : C.Mem} {p : C.Ptr} {n al b off : Nat} (hn : NotAmb p)
     (h : m.Resolve (m.norm p) n al b off) : p = .blk b off := by
   rw [norm_notAmb hn] at h
@@ -75,8 +103,8 @@ theorem touchedList_src (es : List Expr) : C.touchedList (es.map C.RExpr.src) = 
 /-- What an access's touch has: the designator, the chunk's size, the
 kind and the `repr` flag (`Desig.At`'s conditions, given a designation of
 the lvalue `l`). -/
-def TouchOk (X : C.Ctx) (l : Expr) (x : C.RExpr) (t : C.Touch) : Prop :=
-  (∃ n ty f ks, x = .op n ty (.loc (.blk t.blk t.off) f :: ks)) ∧
+def TouchOk (X : C.Ctx) (l : Expr) (x y : C.RExpr) (t : C.Touch) : Prop :=
+  (∃ n ty f ks, x = .op n ty (.loc (.blk t.blk t.off) f :: ks)) ∧ Passed y [] ∧
     (∀ c al, C.accessOf X.L.target l.ty = some (c, al) → t.size = c.size ∧ t.kind = C.touchKind c l) ∧
     (t.repr = true → ∃ m b off, C.MemberRepr m b off l = true)
 
@@ -84,11 +112,12 @@ def TouchOk (X : C.Ctx) (l : Expr) (x : C.RExpr) (t : C.Touch) : Prop :=
 `p`'s block and offset, of the chunk's size and kind. -/
 theorem touchOk_of {X : C.Ctx} {l : Expr} {n : ExprNode} {ty : QualType} {f : C.Footprint}
     {ks : List C.RExpr} {b off : Nat} {t : C.Touch} {cs : C.Chunk} {al₀ : Nat} {m₀ : C.Mem} {w : Bool}
+    {v : C.Val} {fp : C.Footprint}
     (hacc : C.accessOf X.L.target l.ty = some (cs, al₀))
     (ht : t = ⟨w, b, off, cs.size, false, false, C.MemberRepr m₀ b off l, C.touchKind cs l⟩) :
-    TouchOk X l (.op n ty (.loc (.blk b off) f :: ks)) t := by
+    TouchOk X l (.op n ty (.loc (.blk b off) f :: ks)) (.val v fp) t := by
   subst ht
-  exact ⟨⟨_, _, _, _, rfl⟩, fun c al h => by rw [hacc] at h; cases h; exact ⟨rfl, rfl⟩,
+  exact ⟨⟨_, _, _, _, rfl⟩, by simp [Passed], fun c al h => by rw [hacc] at h; cases h; exact ⟨rfl, rfl⟩,
     fun hr => ⟨_, _, _, hr⟩⟩
 
 theorem accessOf_none {X : C.Ctx} {l : Expr} (h : C.chunkOf X.L.target l.ty.ty = none)
@@ -136,7 +165,7 @@ theorem access_made {X : C.Ctx} {x y : C.RExpr} {m m' : C.Mem} (h : C.Red X x m 
       (∀ n' ty ks, x = .op n' ty ks → ∀ r ∈ ks, NotAmbR r) →
       (∀ n' ty k₀ ks, x = .op n' ty (k₀ :: ks) → NodeOf l k₀) →
       ∀ t, Made x y t → 0 < t.size → (∃ c al, C.accessOf X.L.target l.ty = some (c, al)) →
-      TouchOk X l x t := by
+      TouchOk X l x y t := by
   induction h
   all_goals intro n ty' cat loc l hc hno hl hamb hk0 t hm hpos hacc
   all_goals first
@@ -188,9 +217,9 @@ theorem access_made {X : C.Ctx} {x y : C.RExpr} {m m' : C.Mem} (h : C.Red X x m 
         cases hx; exact hamb _ _ _ rfl r (List.mem_append_left _ hr))
       (fun n' ty k₀ ks hx => by cases hx; exact hk0 _ _ _ _ rfl) t
       ((made_congr (by simp [C.RExpr.touched, C.touchedList]) rfl).mp hm) hpos hacc
-    obtain ⟨⟨_, _, _, _, he⟩, h2, h3⟩ := this
+    obtain ⟨⟨_, _, _, _, he⟩, h1, h2, h3⟩ := this
     cases he
-    exact ⟨⟨_, _, _, _, rfl⟩, h2, h3⟩
+    exact ⟨⟨_, _, _, _, rfl⟩, h1, h2, h3⟩
   case pendLift hk =>
     refine (made_same ?_ hm).elim
     simp only [C.RExpr.touched]
