@@ -784,6 +784,8 @@ are no copy relocations.
 A name that both images define loses in `libc.so` and has no local
 reference there; any other program is refused (`C.Linked.ImagesOK`).
 A run that calls `dlopen` is not covered past the call.
+A run that calls `dlsym` with a handle other than `RTLD_DEFAULT` is not
+covered past the call.
 
 How the statement carries these:
 
@@ -802,6 +804,15 @@ How the statement carries these:
   `dlsym` loads nothing, and musl has no `dlmopen`): the environment's
   contract makes every call of `dlopen` undefined in the source, however
   the call reaches it, so the refinement says nothing past it.
+* **`dlsym`**: only relocations bind a name to its winner
+  (`C.Linked.ResolvesIn`); `dlsym` with `RTLD_NEXT`, or with a handle
+  from `dlopen`, can return a losing definition, which the source does
+  not have. The environment's contract makes a call of `dlsym` undefined
+  unless its handle is `RTLD_DEFAULT`, the null pointer in musl's
+  `<dlfcn.h>`. On x86-64 musl's `dlsym` is assembly
+  (`src/ldso/x86_64/dlsym.s`) and `dlopen` is the loader's
+  (`ldso/dynlink.c`), both foreign, so a call of either, direct or
+  through a pointer, is a call of the environment's function.
 * **The resolution.** Theorem 2's units have no linkage attributes, so
   its source is one link and `C.openLTS (srcOf T units) E` has no choice
   to make. These units have them (`libc.so`'s weak definitions and
@@ -888,7 +899,8 @@ executable definition of a name the loader reaches before the handoff
 (`Link.preHandoffData`), and every resolution of its units linking as C
 units: some resolution `L'` of the units across
 the images (the compiler's choices of inline definitions) is such that,
-for every environment under which a call of `dlopen` is undefined and
+for every environment under which a call of `dlopen`, and of `dlsym`
+with a handle other than `RTLD_DEFAULT`, is undefined, and for
 every loaded state of `P`, the process refines the open semantics of
 `L'`, as Theorem 2 states it of one link (`RefinesAt`). -/
 def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
@@ -901,6 +913,8 @@ def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
       ∀ (E : C.EnvSpec) (st : Link.Linked.Stack) (s₀ : MachineState),
         let R := resUnits (dynUnits exe lib) L'
         (∀ std log args V, ¬ (E.contract "dlopen").pre std log args V) →
+        (∀ std log args V, (E.contract "dlsym").pre std log args V →
+          args.head? = some (.ptr { addr := some 0, blocks := [] })) →
         Open.LinkLoaded P st (ifaceOf T R) s₀ .exe →
         (∀ x, Open.footprint P st (ifaceOf T R) x → E.imageArea x) →
         ∃ c₀, ImageStart T R P s₀ c₀ ∧
