@@ -656,7 +656,8 @@ selects the interpreter a dynamically linked executable must name
 (`Loader.interp`) and, under musl's, four refusals in
 `File.dynamicErrors`: version tables and counts, `R_X86_64_COPY`, a file
 without a lookup table, and a file in which musl's lookup and the
-reader's walk find different entries (`File.muslLookupDiffers`). A
+reader's walk find different entries, or a name's first entry is
+undefined with a nonzero value (`File.muslLookupDiffers`). A
 static file has no interpreter, and the loader changes nothing for it.
 The other checks are the same for both loaders; docs/TRUST.md, *musl's
 dynamic loader*, says for each whether it refuses or agrees with musl. -/
@@ -1419,10 +1420,12 @@ reader's walk (`lookupWalk`) passes over an entry glibc's `check_match`
 skips (`lookupCandidate`) and goes on in the same chain. The two find the
 same entry of this file, or both none, unless the first entry is one
 the reader passes over and a later one is not, or the first entry is a
-candidate of one and not the other; and an undefined first entry of
-nonzero value (a canonical PLT address) is accepted by musl for some
-relocations only (`need_def`), so it counts as a difference too. Each
-bucket is walked twice, once each way. -/
+candidate of one and not the other. An undefined first entry of nonzero
+value (a canonical PLT address, for example) counts as a difference too,
+whatever its type and binding: musl accepts such an entry, when its
+other `find_sym2` tests pass, for some relocations only (`need_def`), and
+the reader refuses the shape rather than model that. Each bucket is
+walked twice, once each way. -/
 def muslLookupDiffers : Option (String × Bool) := Id.run do
   let syms := f.dynsyms.toArray
   let t := f.lookupTable
@@ -2038,8 +2041,9 @@ def dynamicErrors (ld : Loader := .glibc) : R Unit := do
         f.sections.any (fun s => [SHT_GNU_VERSYM, SHT_GNU_VERNEED, SHT_GNU_VERDEF].contains s.type) then
       throw (.dynamic "a version table or count (DT_VERSYM, DT_VERNEED, DT_VERNEEDNUM, DT_VERDEF or DT_VERDEFNUM, or a version section) under musl's loader, which ignores version names")
     -- The musl profile has no copy relocations (docs/design/MUSL-SHARED.md,
-    -- the PIE ruling): musl copies from the first definition after the
-    -- executable, a provider the reader does not check (I14).
+    -- the PIE ruling): musl copies from the first eligible definition its
+    -- lookup finds after the executable, a provider the reader does not
+    -- check (I14).
     if (f.dynRelocs.flatMap (·.relocs)).any (·.type == 5) then
       throw (.dynamic "R_X86_64_COPY under musl's loader (the musl profile refuses copy relocations: the provider musl copies from is not checked, I14)")
   -- The loader reads the dynamic section where `PT_DYNAMIC` says.
@@ -2136,7 +2140,7 @@ def dynamicErrors (ld : Loader := .glibc) : R Unit := do
       throw (.dynamic "no DT_GNU_HASH or DT_HASH table under musl's loader, whose lookup reads one unconditionally")
     match f.muslLookupDiffers with
     | some (n, true) =>
-      throw (.dynamic s!"dynamic symbol {n}: its first entry of that name is undefined with a nonzero value (a canonical PLT address), which musl's lookup (find_sym2) accepts for some relocations only (refused under musl's loader until I3/MUSL-SH-5 models musl's lookup)")
+      throw (.dynamic s!"dynamic symbol {n}: its first entry of that name is undefined with a nonzero value, which musl's lookup (find_sym2) accepts for some relocations when its other tests pass (the shape is refused under musl's loader until I3/MUSL-SH-5 models musl's lookup)")
     | some (n, false) =>
       throw (.dynamic s!"dynamic symbol {n}: musl's lookup (find_sym2) stops at the name's first entry, which the reader's walk would treat otherwise (refused under musl's loader until I3/MUSL-SH-5 models musl's lookup)")
     | none => pure ()

@@ -1111,8 +1111,9 @@ a dynamically linked image for musl 1.2.5's loader rather than glibc's,
 the default (`--loader=glibc`): a dynamically linked executable must name
 musl's interpreter `/lib/ld-musl-x86_64.so.1`, and an executable or a
 shared object is refused with a version table or count, an
-`R_X86_64_COPY`, no `DT_GNU_HASH` or `DT_HASH` table, or a symbol name
-that musl's lookup would find otherwise than the reader's walk
+`R_X86_64_COPY`, no `DT_GNU_HASH` or `DT_HASH` table, a symbol name
+that musl's lookup would find otherwise than the reader's walk, or a
+name whose first entry is undefined with a nonzero value
 (`Elf.Loader`, `Elf.File.dynamicErrors`; docs/TRUST.md, *musl's dynamic
 loader*; docs/COMPLETENESS.md). The option, never the file, chooses which
 loader's trusted facts apply; `--emit-unit` refuses it. `--check-image`
