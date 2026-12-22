@@ -576,18 +576,24 @@ theorem used_decl_checked {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Fu
     rw [if_pos hc'] at this; exact this
 
 theorem checkFunction_prototyped {f : FunctionDecl} {fl : Bool} (h : (checkFunction f fl).rejections.isEmpty = true) :
-    f.type.prototyped = true ∨ f.body.isSome = true := by
+    f.type.prototyped = true ∨ f.body.isSome = true ∨ unprotoDeclOk f.type = true := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
   have := h.1.1.1.1.2
   split at this
-  · next hc => simpa only [Bool.or_eq_true] using hc
+  · next hc => simpa only [Bool.or_eq_true, or_assoc] using hc
   · exact nomatch this
 
-/-- **A function the unit uses and does not define has a prototype.** -/
+/-- **A function the unit uses and does not define has a prototype, or
+no parameter list and no ellipsis** (`T f();`, `unprotoDeclOk`). -/
 theorem used_decl_prototyped {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
-    (hu : f.symbol ∈ C.usedSyms p) (hb : f.body = none) : f.type.prototyped = true :=
-  (checkFunction_prototyped (used_decl_checked h hf hu)).resolve_right fun h => by simp [hb] at h
+    (hu : f.symbol ∈ C.usedSyms p) (hb : f.body = none) :
+    f.type.prototyped = true ∨ (f.type.params.isEmpty = true ∧ f.type.variadic = false) := by
+  rcases checkFunction_prototyped (used_decl_checked h hf hu) with hp | hs | hn
+  · exact .inl hp
+  · simp [hb] at hs
+  · simp only [unprotoDeclOk, Bool.and_eq_true, Bool.not_eq_true'] at hn
+    exact .inr ⟨hn.1.1, hn.1.2⟩
 
 /-- **A used function without external linkage is defined** (`checkStaticDecl`). -/
 theorem linkage_defined {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)

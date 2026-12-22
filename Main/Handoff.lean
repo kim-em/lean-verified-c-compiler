@@ -83,7 +83,8 @@ theorem place_unitOf {secs : List Elf.Section} {syms : List Elf.Symbol} {name : 
     {c : Component} (h : place secs syms (unitOf name o) = .ok c) :
     c.pieces = (o.sections.zip (c.pieces.map (·.base))).map (fun x => secPiece x.1 x.2) ∧
       c.pieces.length = o.sections.length ∧
-      c.defs = o.defs ∧ c.writable = o.writable ∧ c.vols = o.vols ∧ c.relro = [] ∧ c.foreign = false := by
+      c.defs = o.defs ∧ c.writable = o.writable ∧ c.vols = o.vols ∧ c.relro = [] ∧ c.foreign = false ∧
+      c.extSyms = [] := by
   unfold place at h
   simp only [bind, Except.bind] at h
   split at h
@@ -91,7 +92,7 @@ theorem place_unitOf {secs : List Elf.Section} {syms : List Elf.Symbol} {name : 
   · rename_i ys hys
     simp only [pure, Except.pure, Except.ok.injEq] at h
     subst h
-    refine ⟨?_, by simpa [unitOf] using (mapM_getElem hys).1, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨?_, by simpa [unitOf] using (mapM_getElem hys).1, rfl, rfl, rfl, rfl, rfl, rfl⟩
     refine zipIdx_pieces ?_ o.sections 0 ys hys
     intro p i y hy
     simp only [pure, Except.pure] at hy
@@ -103,10 +104,10 @@ component of a compiled object is the object's own link component
 theorem place_component {secs : List Elf.Section} {syms : List Elf.Symbol} {name : String} {o : Object}
     {c : Component} (h : place secs syms (unitOf name o) = .ok c) :
     c = o.component (c.pieces.map (·.base)) := by
-  obtain ⟨hp, -, hd, hw, hvl, hr, hf⟩ := place_unitOf h
+  obtain ⟨hp, -, hd, hw, hvl, hr, hf, he⟩ := place_unitOf h
   cases c
-  simp only at hp hd hw hvl hr hf ⊢
-  subst hd hw hvl hr hf
+  simp only at hp hd hw hvl hr hf he ⊢
+  subst hd hw hvl hr hf he
   simp only [Object.component]
   simpa [secPiece] using hp
 

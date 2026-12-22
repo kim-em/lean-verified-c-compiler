@@ -359,11 +359,11 @@ theorem noVolMem_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m')
       (by rw [commit_blocks, commit_blocks]; exact hb) _ _
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact noVolMem_store hs (noVolMem_conv hc₂ (noVolMem_conv hc₁ (noVolMem_loadV hl hp)))
-  | ptrCompound _ _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_commitAdd (noVolMem_load hl hp) _ _)
+  | ptrCompound _ _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_commitAdd (noVolMem_loadV hl hp) _ _)
   | incDec _ _ _ _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_loadV hl hp)
-  | ptrIncDec _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_commitAdd (noVolMem_load hl hp) _ _)
-  | vmPtrCompound _ _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_commitAdd (noVolMem_load hl hp) _ _)
-  | vmPtrIncDec _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_commitAdd (noVolMem_load hl hp) _ _)
+  | ptrIncDec _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_commitAdd (noVolMem_loadV hl hp) _ _)
+  | vmPtrCompound _ _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_commitAdd (noVolMem_loadV hl hp) _ _)
+  | vmPtrIncDec _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_commitAdd (noVolMem_loadV hl hp) _ _)
   | vlaBoundL _ _ _ _ _ _ hi => exact noVolMem_initialise hi hp
   | litStartAgg _ _ _ _ _ _ hb => exact noVolMem_setBytes hp hb _ _
   | litZero _ _ _ _ _ _ hb => exact noVolMem_setBytes hp hb _ _

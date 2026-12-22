@@ -107,7 +107,8 @@ theorem _root_.VerifiedCC.IR.LoadAt.ext {ch : LoadKind} {m m' : Mem} {c al p b o
   cases ch
   · exact Load.ext d h
   · exact LoadV.ext d h
-  · exact Load.ext d h
+  · revert h
+    cases c <;> intro h <;> first | exact LoadV.ext d h | exact Load.ext d h
 
 theorem PtrAdd.ext {m : Mem} {p k q} (h : PtrAdd m p k q) : PtrAdd (m.withExt d) p k q := by
   cases h with
