@@ -205,6 +205,7 @@ import VerifiedCC.IR.VaEntry
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
 import VerifiedCC.IR.Lc.SemTestsVa
+import VerifiedCC.IR.Lc.SemTestsVaPlaced
 import VerifiedCC.IR.Lc.SemTestsEnvMem
 import VerifiedCC.IR.Lc.SemTestsHandoff
 import VerifiedCC.IR.Lc.SemTestsExpose
