@@ -4584,15 +4584,16 @@ theorem unproto_indirect_count_msg :
 
 /-- **A pointer to a function type without a prototype is a slice type**
 when the type lists no parameter (`T (*)()`), not when its
-`FunType.params` is not empty, a synthetic form the frontend does not
-produce (`CType.slice?`, and
+`FunType.params` is not empty or it is variadic, synthetic forms the
+frontend does not produce (`CType.slice?`, and
 `CType.vmSlice?` alike; `fnSigWhy`'s reason). -/
 theorem unproto_ptr_slice :
     ((QualType.slice? fpQ).isSome, (QualType.slice? fppQ).isSome,
       (QualType.slice? (.mk (.pointer (.mk (.function (.mk intQ [intQ] false false)) {} none)) {} none)).isSome,
       (QualType.vmSlice? fpQ).isSome,
-      (QualType.vmSlice? (.mk (.pointer (.mk (.function (.mk intQ [intQ] false false)) {} none)) {} none)).isSome) =
-    (true, true, false, true, false) := by
+      (QualType.vmSlice? (.mk (.pointer (.mk (.function (.mk intQ [intQ] false false)) {} none)) {} none)).isSome,
+      (QualType.slice? (.mk (.pointer (.mk (.function (.mk intQ [] true false)) {} none)) {} none)).isSome) =
+    (true, true, false, true, false, false) := by
   decide +kernel
 
 #guard ((fnSigWhy 4 (.mk intQ [intQ] false false)).splitOn "without a prototype that lists").length > 1
