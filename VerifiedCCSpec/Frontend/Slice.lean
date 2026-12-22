@@ -250,6 +250,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     store and read are kept apart and do not count) have more than 64
     distinct accesses or 64 such writes between them (counted before
     their sets are merged, so conservatively).
+  - `slice.va-arg-comp`: a `va_arg` type naming a structure or union
+    (`CType.namesComp`), which `C.VaArgOK` compares with the argument's
+    across units by `C.CompMatch`'s layout (`checkVaUses`);
   - `slice.fnptr-twin`: a type, of an expression (not a direct call's
     callee) or of an object, parameter or signature the unit defines or
     uses, holding a function type that names a structure or union with a
@@ -6834,17 +6837,50 @@ def vaArgTyMsg? : CType → Option String
   | .composite _ => some vaArgAggMsg
   | _ => some vaArgOtherMsg
 
-/-- A type `va_arg` reads in the slice (`vaArgTyMsg?`). -/
-def vaArgTyOk (t : CType) : Bool := (vaArgTyMsg? t).isNone
+mutual
+/-- The type names a structure or union: is one, or holds one through
+pointers, arrays, atomic types and function types (a member is reached
+only through its structure or union, which is named first). -/
+def CType.namesComp : CType → Bool
+  | .composite _ => true
+  | .pointer q | .array q _ => QualType.namesComp q
+  | .atomic b _ _ => CType.namesComp b
+  | .function f => FunType.namesComp f
+  | _ => false
+  termination_by structural t => t
+
+def QualType.namesComp : QualType → Bool
+  | .mk t _ _ => CType.namesComp t
+  termination_by structural q => q
+
+def FunType.namesComp : FunType → Bool
+  | .mk r ps _ _ => QualType.namesComp r || paramsNamesComp ps
+  termination_by structural f => f
+
+def paramsNamesComp : List QualType → Bool
+  | [] => false
+  | q :: qs => QualType.namesComp q || paramsNamesComp qs
+  termination_by structural qs => qs
+end
+
+/-- `Slice.checkVaUses`'s message for a `va_arg` type naming a structure
+or union. -/
+def vaArgCompMsg : String :=
+  "a va_arg of a type that names a structure or union (a pointer to one, say) is outside the slice: the semantics compares such a type with the argument's across translation units by layout (C.CompMatch), which is stricter than C17's compatibility (6.2.7p1, 6.7.6.2p6: a structure ending in 'char data[]' and one ending in 'char data[1]'), so a read C17 defines could be undefined; refused as a conservative test for that possible mismatch (decision 72)"
+
+/-- A type `va_arg` reads in the slice: one `vaArgTyMsg?` admits, naming
+no structure or union (`CType.namesComp`, decision 72: `vaArgCompMsg`). -/
+def vaArgTyOk (t : CType) : Bool := (vaArgTyMsg? t).isNone && !CType.namesComp t
 
 /-- The checks of a `va_arg` node of type `ty`: its operand
-(`vaArgOperandOk`) and its type (`vaArgTyMsg?`), each with its own
-diagnostic at the node's location. -/
+(`vaArgOperandOk`) and its type (`vaArgTyMsg?`, then `CType.namesComp`
+under its own code, `slice.va-arg-comp`), each with its own diagnostic
+at the node's location. -/
 def vaArgAt (cs : Array Composite) (ty : QualType) (loc : SrcPos) : ExprNode → Result
   | .vaArg e => (if vaArgOperandOk cs e then ok else reject "slice.expr" loc vaArgOperandMsg) ++
       (match vaArgTyMsg? ty.ty with
        | some msg => reject "slice.expr" loc msg
-       | none => ok)
+       | none => if CType.namesComp ty.ty then reject "slice.va-arg-comp" loc vaArgCompMsg else ok)
   | _ => ok
 
 mutual
