@@ -728,7 +728,9 @@ def staleMessage (out : String) (d : UnitRecord.Record) : String :=
   s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled, so the image's bytes of it cannot all be checked; rebuild the object from {d.path}"
 
 /-- The interface of the C units `srcs` (elaborated source and unit tag,
-in link order) with the environment: `Open.ifaceOf` of the raw units
+in the order the check and its model number the units, which the
+statements' component indexing shares; not necessarily the system
+link's command-line order) with the environment: `Open.ifaceOf` of the raw units
 under the common rule (`C.Linked.dropShadowedCommons`, as `Main.srcJ`),
 each with `Profile.base` (where `Main.srcJ` takes each unit's recorded
 profile). The statements read `Open.ifaceOf` of the resolved source

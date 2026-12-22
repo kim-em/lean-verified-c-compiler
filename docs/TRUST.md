@@ -1039,8 +1039,10 @@ alignment specifiers across units). The premises:
   of a `const` type, `slice.const-common`): the refusal covers every
   name they define strongly. A strong foreign definition of a name they
   leave common passes `oneStrong` when it is the one strong
-  contribution; the link model may still refuse it (`ProviderFor`), and
-  when it wins it is the override case, which the linked-image check refuses
+  contribution; `ProviderFor`, a premise of totality, may still exclude
+  the link from totality's domain (a winner too small for the source's
+  object, though `Link.linkWith` succeeds), and when it wins it is the
+  override case, which the linked-image check refuses
   (`ImageCommons.overrideProblems`, a completeness limit,
   docs/COMPLETENESS.md). A function's arity is metadata: the count of its
   prototype's INTEGER-class parameters (pointers among them; SSE ones are
@@ -1109,7 +1111,10 @@ the proof takes the units under the common rule (`Links.Setting.wf`,
 definition contributes a common request, one for one
 (`Links.Setting.contribs_perm`), which is valid (`OursOk.commonOk`) and
 of no fewer bytes than the source's storage need (`OursOk.commonNeed`);
-the winning allocation's alignment is checked by `ProviderFor`. The proof reads `Link.linkWith` directly, not through its
+`ProviderFor` asks the winning request's alignment to be a multiple of
+the source's need, the model checks the common base given against the
+winning request, and the image check checks the placement in the image
+(and an admissible PIE bias). The proof reads `Link.linkWith` directly, not through its
 agreement with `Link.link`. What it leaves
 out: the conjunct is about the model's linker, not the system linker
 (`ld`) or the loader, which stay trusted as before; it asks nothing of

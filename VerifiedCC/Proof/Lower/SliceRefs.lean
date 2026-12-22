@@ -615,8 +615,6 @@ theorem linkage_defined {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Func
       revert hl; cases f.linkage <;> decide
 
 open VerifiedCC.Proof.Lower.SliceCheck (foldl_empty) in
-
-open VerifiedCC.Proof.Lower.SliceCheck (foldl_empty) in
 /-- **The slice has no `const` common definition**: an object a unit in
 the slice defines is not a common definition of a `const` type
 (`Slice.checkGlobal` refuses one, `slice.const-common`). -/
