@@ -133,6 +133,7 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .afence o => .afence o
   | .vaStart p => .vaStart (renE u p)
   | .vaEnd p => .vaEnd (renE u p)
+  | .vaArg x p fn => .vaArg (renT d x) (renE u p) fn
 
 /-! ### Versions and environments -/
 

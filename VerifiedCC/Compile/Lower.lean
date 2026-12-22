@@ -290,6 +290,11 @@ def volOk : Sty → LoadKind → Bool
   | _, .fnPtr => false
   | _, _ => true
 
+/-- A `va_arg` type the lowering reads with one `vaArg`: one eightbyte of
+the INTEGER class (`C.vaWords`), or the SSE class (`C.vaClass`). -/
+def vaArgTyOk (T : Target) (c : CType) : Bool :=
+  C.vaWords T c == some 1 || C.vaClass T c == some .sse
+
 /-- The read `x := *a`, read as `k`: `vload` through a volatile lvalue
 (`vol`; `C.VolStep.load`), else `load`. -/
 def ldInstr {t : Sty} (x : Temp t) (a : Expr .ptr) (al : Nat) (k : LoadKind) (vol : Bool) : Instr :=
@@ -893,6 +898,19 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let p ← asTy .ptr (← needVal (← rvalue X e fl))
     emitI (.vaEnd p)
     pure none
+  | .vaArg e, fl => do
+    -- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
+    -- `vaArgSseOvf`): the pointer `ap` elaborates to, then a `vaArg` at
+    -- `T`'s IR type, for a `T` of one eightbyte of the INTEGER class or of
+    -- the SSE class (`vaArgTyOk`); `fn` for a pointer to a function type,
+    -- read at C's chunk of one (`C.Chunk.fnPtr`).
+    let t ← styOf X.T ty fl
+    if vaArgTyOk X.T ty.ty then
+      let p ← asTy .ptr (← needVal (← rvalue X e fl))
+      let x ← fresh t
+      emitI (.vaArg x p (isFnPtr ty.ty))
+      pure (some ⟨t, .temp x⟩)
+    else fail "a va_arg of a type of more than one eightbyte or of no class"
   | .builtin b ⟨[e]⟩ _ _, fl => do
     -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`
     -- of its tree (`BitOps.bitExpr?`).
@@ -947,7 +965,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .deref .., _ => fail "a dereference used as a value"
   | .floatConst _, false | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .vmPtrAdd .., _
   | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
-  | .builtin .., _ | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
+  | .builtin .., _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
   | .atomicStore .., _ | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _
   | .atomicFence _, _ | .atomicSignalFence _, _ | .labelAddr .., _ =>
     fail "an expression outside the lowering's scope"

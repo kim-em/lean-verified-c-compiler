@@ -272,7 +272,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) wSel)
     (hWs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
-    (hi : isCall i = false) (hv : isVol i = false) (hat : i.isAtomic = false)
+    (hi : isCall i = false) (hv : isVol i = false) (hat : i.flatRefused = false)
     (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
       (l = none ∧ ∃ s', Step instrSem gs E log (.run (.op i :: body) term a stk m) none s' ∧

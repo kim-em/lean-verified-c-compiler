@@ -20,7 +20,8 @@ access at its alignment), `ptrAdd` to `Mem.PtrAdd`, `ptrCmp` to
 `Mem.PtrEq`/`Mem.SameObj`, `ptrToInt` to `Mem.PtrToInt` (exposure),
 `intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrAddDyn` and `ptrDiffDyn`
 to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `vaStart` and `vaEnd` to
-`Red.vaStart` and `Red.vaEnd`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read at `aChunk`, C's chunk of the object), `ptrTruth` to `truth`, `copy` to
+`Red.vaStart` and `Red.vaEnd`, `vaArg` to `Red.vaArgReg`, `vaArgOvf`, `vaArgSse` and
+`vaArgSseOvf`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read at `aChunk`, C's chunk of the object), `ptrTruth` to `truth`, `copy` to
 `Red.memcpy`, `call` to
 `CallStep` (internal or external, decided by the callee's block, as in
 the C semantics, so that linking makes calls internal without changing
@@ -169,6 +170,15 @@ inductive Instr where
   `vaStart`: the structure ended. It needs no variadic frame (a function
   may end a list it initialised with `va_copy`, 7.16.1p1). -/
   | vaEnd (p : Expr .ptr)
+  -- Varargs-defs PR 2: `va_arg`.
+  /-- `x := va_arg(ap, T)` (C17 7.16.1.1; `C.Red.vaArgReg`, `vaArgOvf`,
+  `vaArgSse`, `vaArgSseOvf`), with `p` the pointer to the `va_list`
+  structure that `ap` elaborates to and `T` of one eightbyte: of the SSE
+  class when `t` is floating, else of the INTEGER class (`C.vaClass`).
+  The value is read at C's chunk of `T` (`Cfg.aChunk fn t`: `fn` for a
+  pointer to a function type, as for `aload`), from the register save
+  area or the overflow area, and the structure's cursor moves past it. -/
+  | vaArg {t : Sty} (x : Temp t) (p : Expr .ptr) (fn : Bool)
   deriving Repr
 
 /-- The instruction is an atomic operation, which selection refuses
@@ -184,6 +194,17 @@ instructions tiled as ordinary ones. -/
 def Instr.isVa : Instr → Bool
   | .vaStart _ | .vaEnd _ => true
   | _ => false
+
+/-- The instruction is a `va_arg` (`vaArg`), which the flat semantics and
+selection refuse until varargs-defs PR 2-ii (the intake refuses `va_arg`
+until then, so no compiled program has one). -/
+def Instr.isVaArg : Instr → Bool
+  | .vaArg .. => true
+  | _ => false
+
+/-- The instructions the flat bridge excludes (`Bridge.StaticInst`): the
+atomic operations (`isAtomic`) and `va_arg` (`isVaArg`). -/
+def Instr.flatRefused (i : Instr) : Bool := i.isAtomic || i.isVaArg
 
 /-- The instruction is one of milestone 9's dynamic forms (`ptrAddDyn`,
 `ptrDiffDyn`), which selection refuses until milestone 9's PR 5

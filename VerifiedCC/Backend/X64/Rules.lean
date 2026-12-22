@@ -571,7 +571,7 @@ def instrDst : IR.Instr → Option ATemp
   | .vload (t := t) x _ _ _ => some ⟨t, x⟩
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
-  | .aload (t := t) x .. | .armw (t := t) _ x .. => some ⟨t, x⟩
+  | .aload (t := t) x .. | .armw (t := t) _ x .. | .vaArg (t := t) x .. => some ⟨t, x⟩
   | .store .. | .init .. | .copy .. | .exposeFrags .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ => none
 
 /-- The destination the tiler gives an instruction's rule. -/
@@ -984,7 +984,7 @@ instance : HasSig IR.Instr where
     | .vstore (t := t) .. => .fixed (.vstore t)
     | .vaStart _ => .fixed .vaStart
     | .vaEnd _ => .fixed .vaEnd
-    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => .fixed .dyn
+    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ | .vaArg .. => .fixed .dyn
     | .exposeFrags .. => .fixed .expose
 
 instance : HasSig Cfg.Inst where

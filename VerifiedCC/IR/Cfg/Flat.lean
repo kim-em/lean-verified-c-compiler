@@ -570,6 +570,10 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   until PR A2, so they step to `.wrong` (`FStep.instrWrong`).
   `Bridge.ProgOk.static` excludes them until then. -/
   | .aload .. | .astore .. | .armw .. | .afence _ => none
+  /- `va_arg` (varargs-defs PR 2): refused until PR 2-ii, as the atomic
+  operations are (`Instr.flatRefused`, `Bridge.ProgOk.static`); the intake
+  refuses `va_arg` until then. -/
+  | .vaArg .. => none
   /- `va_start` (varargs-defs PR 1b-ii): a program store of the
   `va_list` object's 24 bytes at `p` (`fvaListBytes`): `gp_offset` and
   `fp_offset`, the function's variadic offsets (`Func.va`), the
