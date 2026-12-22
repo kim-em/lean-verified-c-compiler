@@ -123,6 +123,26 @@ theorem not_kids_loc_right : ¬ VolKids store [.loc (.blk 0 0) [], .loc (.blk 0 
 /-- The shape fixes the operand count: one operand for a load, two for an
 assignment. -/
 theorem not_kids_count : ¬ VolKids load [] ∧ ¬ VolKids load [.loc (.blk 0 0) [], .loc (.blk 0 0) []] ∧
-    ¬ VolKids store [.loc (.blk 0 0) []] := ⟨nofun, nofun, nofun⟩
+    ¬ VolKids store [.loc (.blk 0 0) []] ∧ ¬ VolKids store [.loc (.blk 0 0) [], .val (.int 5) [], .val (.int 5) []] ∧
+    ¬ VolKids load [.loc (.blk 0 0) [], .val (.int 5) []] := ⟨nofun, nofun, nofun, nofun, nofun⟩
+
+/-! ### A volatile pointer object -/
+
+/-- `int *volatile`, and `q`, a local of that type. -/
+def vptrTy : QualType := .mk (.pointer intTy) { volatile := true } none
+def qv : Ast.Expr := .mk (.var (.local "x")) vptrTy .lvalue default
+def nullp : Ast.Expr := .mk (.intConst 0) (.mk (.pointer intTy) {} none) .rvalue default
+
+/-- Its load and its assignment are volatile accesses of the shape
+`VolRedex` asks for, as `int`'s are. -/
+theorem ptr_load_redex :
+    VolRedex T (.op (.conv .lvalue qv false false []) (.mk (.pointer intTy) {} none) [.loc (.blk 0 0) []]) :=
+  (show VolOK T (.conv .lvalue qv false false []) (.mk (.pointer intTy) {} none) from
+    ⟨rfl, rfl, rfl, fun h => h.elim⟩).volRedex (IsLv.loc) (by simp [RExpr.done])
+
+theorem ptr_store_redex :
+    VolRedex T (.op (.assign qv nullp) vptrTy [.loc (.blk 0 0) [], .val (.ptr (.blk 0 0)) []]) :=
+  (show VolOK T (.assign qv nullp) vptrTy from ⟨rfl, rfl, rfl, fun h => h.elim⟩).volRedex
+    ⟨IsLv.loc, trivial⟩ (by simp [RExpr.done])
 
 end VerifiedCC.Proof.Progress.VolKidsTests

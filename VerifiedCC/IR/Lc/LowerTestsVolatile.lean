@@ -366,6 +366,8 @@ slice, not volatile-specific refusals; a volatile scalar is typed at
 #guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; return k[0] + __builtin_va_arg(ap, int); }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; __builtin_va_end(ap); return k[0]; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; __builtin_va_copy(aq, ap); return k[0]; }" = some [false, false, false, false, false, false, false, false]
+-- The C17 sequence, each list started and ended (7.16.1), is refused too.
+#guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; __builtin_va_start(ap, n); __builtin_va_copy(aq, ap); int x = __builtin_va_arg(aq, int); __builtin_va_end(aq); __builtin_va_end(ap); return k[0] + x; }" = some [false, false, false, false, false, false, false, false]
 -- Compound literals: volatile, of a structure with a volatile member, and
 -- plain.
 #guard typedFlags "int f(void) { return (volatile int){1}; }" = some [false, false, false, false, false, false, false, false]
@@ -574,8 +576,8 @@ theorem objPos7 : Proof.CStep.ObjPos (mem 8 seven vI2) := fun b blk' hb _ _ => b
   · simp [mem, h] at hb
 
 /-- An unsettled write of `*p`'s bytes, pending in its designator's
-evaluation (as in `*(p = q, p) = 1, *p` with no sequence point between
-the store and the read). -/
+evaluation (as the increment's write of `a[0]` is in the read of
+`a[a[0]++]` with `a[0]` zero, C17 6.5p2). -/
 def wTouch (w : Bool) : C.Touch :=
   ⟨w, 0, 4, 4, false, false, false, C.touchKind (.int 4 true) (lv vintTy)⟩
 
@@ -621,6 +623,68 @@ theorem e2e_load_read_steps {ev : Event} {ρ' : Cfg.Temps} {m' : Mem} (h : VolIn
   | load hv hacc hl _ hr ha =>
     exact ⟨_, .load hv hacc hl (fun ⟨x, hx, hw, _⟩ => by
       simp only [List.mem_singleton] at hx; subst hx; exact absurd hw (by simp [wTouch])) hr ha⟩
+
+/-- An unsettled write and a read of `v[0]`, the scalar beside `*p`. -/
+def oTouch (w : Bool) : C.Touch :=
+  ⟨w, 0, 0, 4, false, false, false, C.touchKind (.int 4 true) (lv vintTy)⟩
+
+/-- C's `v = 7` (`cStore`'s redex with footprints `f₁`, `f₂`). -/
+def cStoreFp (f₁ f₂ : C.Footprint) : C.RExpr :=
+  .op (.assign (lv vintTy) (rv C.SemTestsVolatile.intTy)) C.SemTestsVolatile.intTy [.loc (.blk 0 4) f₁, .val (.int 7) f₂]
+
+/-- The lowered `*p = 7`'s step, from `e2e_store_steps`, through
+`vstore_sim`: C's store steps, or it is undefined. -/
+theorem store_sim_at (f₁ f₂ : C.Footprint) (hno : ¬ ∃ ev r' m', VolStep L (cStoreFp f₁ f₂) (mem 8 zeros vI2) ev r' m') :
+    VolUBAt L (cStoreFp f₁ f₂) (mem 8 zeros vI2) := by
+  obtain ⟨m', h⟩ := e2e_store_steps
+  rcases (vstore_sim (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy)
+      (ty := C.SemTestsVolatile.intTy) (f₁ := f₁) (f₂ := f₂) (q := .blk 0 4) rfl rfl (.inl rfl) rfl rfl rfl rfl h).2 with
+    ⟨_, _, hc⟩ | hub
+  · exact absurd ⟨_, _, _, hc⟩ hno
+  · exact hub
+
+/-- `*p = 7` resolves at offset 4 of block 0. -/
+theorem store_at {c : Nat → C.AByte} {v : C.Val} {b off : Nat} {m₁ : Mem}
+    (h : (mem 8 c vI2).Store (.int 4 true) 4 (.blk 0 4) v b off m₁) : b = 0 ∧ off = 4 := by
+  cases h with
+  | mk hres _ _ _ => cases hres; exact ⟨rfl, rfl⟩
+
+/-- **`vstore_sim`'s undefined branch, by a write clash**: an unsettled
+write of `*p`'s bytes pending in the designator's footprint (C17 6.5p2). -/
+theorem e2e_store_clash_ub : VolUBAt L (cStoreFp [wTouch true] []) (mem 8 zeros vI2) :=
+  store_sim_at _ _ fun ⟨_, _, _, hc⟩ => by
+    cases hc with
+    | store _ hacc _ hst hwc =>
+      cases hacc
+      obtain ⟨rfl, rfl⟩ := store_at hst
+      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+
+/-- **`vstore_sim`'s undefined branch, by a conflict of the operands**:
+the designator writes `v[0]` and the right operand reads it,
+unsequenced (C17 6.5p2); neither touches `*p`'s bytes. -/
+theorem e2e_store_conflict_ub : VolUBAt L (cStoreFp [oTouch true] [oTouch false]) (mem 8 zeros vI2) :=
+  store_sim_at _ _ fun ⟨_, _, _, hc⟩ => by
+    cases hc with
+    | store _ _ hnc =>
+      exact hnc 0 1 _ _ (by decide) rfl rfl
+        ⟨oTouch true, by simp, oTouch false, by simp, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
+
+/-- Mutant: **with neither, C's `*p = 7` steps**: both operands only
+read `v[0]`. -/
+theorem e2e_store_reads_steps : ∃ ev r' m', VolStep L (cStoreFp [oTouch false] [oTouch false]) (mem 8 zeros vI2) ev r' m' := by
+  obtain ⟨m', h⟩ := e2e_store_steps
+  obtain ⟨-, b, off, m₁, base, m₂, bits, hst, hr, hvv, -, hstep⟩ :=
+    vstore_volStep (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy)
+      (f₁ := [oTouch false]) (f₂ := [oTouch false]) (q := .blk 0 4) (v := .int 7) rfl rfl (.inl rfl) rfl rfl rfl rfl h
+  cases hvv with
+  | int =>
+    refine ⟨_, _, _, hstep trivial ?_ ?_⟩
+    · rintro i j f g - hf hg ⟨x, hx, y, hy, -, hw⟩
+      match i, j, hf, hg with
+      | 0, 0, hf, hg | 0, 1, hf, hg | 1, 0, hf, hg | 1, 1, hf, hg =>
+        simp at hf hg; subst hf hg; simp at hx hy; subst hx hy; simp [oTouch] at hw
+    · rintro ⟨x, hx, hw, -⟩; simp at hx; rcases hx with rfl | rfl <;> simp [oTouch] at hw
+  | indet hn => exact absurd trivial hn
 
 theorem undefs_bytes : Mem.getBytes (blk 8 undefs vI2) 4 4 = [.undef, .undef, .undef, .undef] := rfl
 

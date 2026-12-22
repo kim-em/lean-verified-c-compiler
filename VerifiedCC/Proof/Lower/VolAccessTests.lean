@@ -691,7 +691,7 @@ end
 The concrete instance of the overflow builtin's store at `ovf_tail`:
 `__builtin_add_overflow(1, 2, p)` with `int *p` (a typed node of a
 function whose object is `p`, `Typed.node'`; of the slice,
-`NodeInSlice`; lowered in the context `LowerTests.ctxP`), `p` pointing at
+`NodeInSlice`; lowered in the context `LowerTests.ctxP`), `p` (slot 0, block 1 in the activation `ap`, `atom`) pointing at
 `v[1]` of `volatile int v[2]` (block 0 of `mem 8 seven vI2`). The lowered
 code is `Overflow.sets`'s `set`s, here all run (`OvfDone` of every
 temporary from 1, the value of `p` in temporary 0), then the store of the
@@ -722,6 +722,30 @@ def ea : Expr (.int .b32 true) := constOf .b32 true 1
 def eb : Expr (.int .b32 true) := constOf .b32 true 2
 def ep : Expr .ptr := .temp ⟨0⟩
 
+/-- The lowered activation: `p` (`ctxP`'s slot 0) in block 1. -/
+def Gp : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 1 else none }
+
+/-- A C activation whose local `p` is block 1. -/
+def ap : Act :=
+  { unit := 0, fn := default, body := default, locals := fun x => if x = "p" then some 1 else none, va := none }
+
+/-- `Gp`'s slots are `ap`'s locals, so `NodeEnv ctxP Gp L ap`'s
+`AtomR` holds with `p` bound (round 2 P2: with no slot for `p`, it
+forced `p` unbound). -/
+theorem atom : AtomR ctxP Gp L ap where
+  T := rfl
+  LT := rfl
+  slot x s h := by
+    simp only [ctxP] at h
+    split at h
+    · subst_vars; cases h; rfl
+    · cases h
+  sym g ln h := by cases h
+  str s _ h := by
+    simp only [ctxP] at h
+    obtain ⟨i, hi, -⟩ := by simpa using h
+    exact absurd hi (by simp [show (default : Program).strings = #[] from rfl])
+
 /-- The temporaries: `p` in 0, the `set`s' values from 1. -/
 def ρw : Cfg.Temps := fun x => if x.2.idx = 0 then .ptr (.blk 0 4) else .int (ovfVal .add 1 2 .b32 true (x.2.idx - 1))
 
@@ -737,7 +761,7 @@ theorem align : C.alignOf ctxP.T intTy.ty = some 4 := rfl
 
 /-- `Overflow.sets`'s output, every `set` run. -/
 theorem tail : ∃ es, Overflow.sets .add ea eb .b32 true 1 = some es ∧
-    OvfTail G ρw .add 1 2 (.blk 0 4) 0 1 ea eb ep .b32 true es (ovfLen .add) ∧
+    OvfTail Gp ρw .add 1 2 (.blk 0 4) 0 1 ea eb ep .b32 true es (ovfLen .add) ∧
     [Lc.Stmt.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)] =
       Overflow.setsFrom (1 + ovfLen .add) (es.drop (ovfLen .add)) ++
         [.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)] := by
@@ -749,13 +773,13 @@ theorem tail : ∃ es, Overflow.sets .add ea eb .b32 true 1 = some es ∧
     simp [ρw]
 
 /-- The lowered store through `p` is stuck: `v[1]`'s bytes are volatile. -/
-theorem store_stuck : CodeStuck G ρw (mem 8 seven vI2)
+theorem store_stuck : CodeStuck Gp ρw (mem 8 seven vI2)
     (.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)) := by
   refine ⟨rfl, ?_⟩
   rintro ⟨_, _, h⟩
   cases h with
   | store he _ hs hnv =>
-    have hq : ep.eval G ρw = some (.ptr (.blk 0 4)) := rfl
+    have hq : ep.eval Gp ρw = some (.ptr (.blk 0 4)) := rfl
     rw [hq] at he; cases he
     cases hs with
     | mk hr _ _ _ => cases hr; exact nload_hits hnv
@@ -780,7 +804,7 @@ theorem volAcc_here (a : Act) :
 /-- **The instance of `ovf_tail`**: every premise but the invariant's
 `NodeEnv` is this example's, and its stuck branch makes the redex go
 wrong. -/
-theorem ovf_witness {a : Act} (henv : NodeEnv ctxP G L a red (mem 8 seven vI2)) :
+theorem ovf_witness {a : Act} (henv : NodeEnv ctxP Gp L a red (mem 8 seven vI2)) :
     Wrongs L a red (mem 8 seven vI2) := by
   obtain ⟨es, -, hot, hc⟩ := tail
   exact (ovf_tail (Y := ctxPv) henv inSlice typed target sty align hot hc).2 store_stuck
