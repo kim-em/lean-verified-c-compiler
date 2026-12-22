@@ -52,21 +52,6 @@ private theorem toAbi_int_mem {T : Target} {cs es m t v m' a} (h : ToAbi T cs es
   | enum _ _ _ ih => exact ih
   | _ => intro _ hv; cases hv
 
-/-- The placement refusal of a return of an integer from empty memory
-with no scopes is impossible: the memory after the sharing closure is
-the empty one, whose shared bytes are resolved. -/
-private theorem retOutRefused_empty {L : Linked} {cs es t n m₁ r m₃} {roots : List Val}
-    (hab : ToAbiRet L cs es Mem.empty t (.int n) m₁ r)
-    (hex : (m₁.freeAll ([] : List BlockId)).ExposeClosure roots m₃) : ∃ m₄, m₃.RevealShared m₄ := by
-  have h₁ : m₁ = Mem.empty := by
-    cases hab with
-    | void => rfl
-    | val ha => exact toAbi_int_mem ha n rfl
-  subst h₁
-  cases hex with
-  | done => exact ⟨_, .done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Mem.freeAll, Mem.empty] at hb)⟩
-  | step hs => cases hs; simp_all [Mem.freeAll, Mem.empty]
-
 -- The trace before a step: the tests hold after any.
 variable (log : List Event)
 
@@ -183,10 +168,13 @@ theorem main_return_c17_no_ub (s' : CState) :
   cases h with
   | step hs =>
     cases hs with
-    | retOutUB _ _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
+    | retOutUB _ _ _ _ hno => exact hno ⟨_, _, _, ToAbiRet.withAddrs_none (.val (.int rfl))⟩
     | retOutShareUB _ _ _ _ hno =>
-      exact hno ⟨_, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
-    | retOutRefused _ _ hab hex hno => exact hno (retOutRefused_empty hab hex)
+      exact hno ⟨_, _, _, _, ToAbiRet.withAddrs_none (.val (.int rfl)),
+        .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
+    | retOutRefused _ _ _ _ hno =>
+      exact hno ⟨_, _, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb,
+        .done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)⟩
     | retNoreturnUB hn => exact (show ¬ Lswap.NoreturnFn actA.fn by unfold Linked.NoreturnFn; decide) hn
     | retOutMemShareUB _ hd | retOutMemGone _ hd | retOutMemRefused _ hd => cases hd
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
@@ -269,10 +257,13 @@ theorem main_return_unit1_c17_no_ub (s' : CState) :
   cases h with
   | step hs =>
     cases hs with
-    | retOutUB _ _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
+    | retOutUB _ _ _ _ hno => exact hno ⟨_, _, _, ToAbiRet.withAddrs_none (.val (.int rfl))⟩
     | retOutShareUB _ _ _ _ hno =>
-      exact hno ⟨_, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
-    | retOutRefused _ _ hab hex hno => exact hno (retOutRefused_empty hab hex)
+      exact hno ⟨_, _, _, _, ToAbiRet.withAddrs_none (.val (.int rfl)),
+        .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
+    | retOutRefused _ _ _ _ hno =>
+      exact hno ⟨_, _, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb,
+        .done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)⟩
     | retNoreturnUB hn => exact (show ¬ Lrev17.NoreturnFn actMain1.fn by unfold Linked.NoreturnFn; decide) hn
     | retOutMemShareUB _ hd | retOutMemGone _ hd | retOutMemRefused _ hd => cases hd
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])

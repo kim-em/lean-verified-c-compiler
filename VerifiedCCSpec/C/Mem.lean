@@ -1270,6 +1270,20 @@ inductive RevealShared : Mem → Mem → Prop
   | live {m m₁ m₂ p b off a} : m.SharedFrag p → m.norm p = .blk b off → Reveal m b m₁ a → RevealShared m₁ m₂ →
       RevealShared m m₂
 
+/-- `m` with the address `f b` recorded for each block `b` that has
+none (`Block.addr`), every other field as in `m`: a choice of addresses
+that asks nothing of them (no `ValidAddr`, `DeadAddr` or `Placement`).
+A handover's preparation at such a memory is its **placement-free
+shape** (#1132; `Step.retOut`, `CallStep.external`, `ExtPrepShape`):
+every block the preparation reveals already has an address there, so
+only its operand checks can fail (`LivePtr`, `PtrToInt`'s offset check,
+the types' sizes and layouts). Where the shape holds but the
+preparation at `m` itself does not, only the placement is missing, a
+resource limit (`State.refused`); where the shape fails, the operands
+are at fault (undefined). -/
+def withAddrs (m : Mem) (f : BlockId → Option Nat) : Mem :=
+  { m with blocks := fun b => (m.blocks b).map fun blk => { blk with addr := blk.addr <|> f b } }
+
 /-- **The snapshot `s` agrees with the memory `m`** at a return to the
 environment (#36's snapshot part, decision 61:a): every byte of a live
 object shared with the environment (`SharedAt`) is mapped in `s`, to

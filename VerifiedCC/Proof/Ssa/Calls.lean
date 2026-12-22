@@ -124,7 +124,7 @@ theorem callStep_back (hall : AllOk gs) {stk' stk : List Frame} (hs : StkRel stk
     rw [h.callee] at hp
     rw [h.callArgs] at hvs
     rw [decls_ssa] at hsig
-    rw [renA_fst] at hab
+    rw [renA_fst] at hab hno
     exact ⟨_, .placeRefused hp hvs hn hb hal hk hsig hab hlen hex hno, 0, .refused⟩
 
 /-- **A call of the originals is one of the constructed units.** -/
@@ -152,7 +152,7 @@ theorem callStep_fwd (hall : AllOk gs) {stk' stk : List Frame} {m : C.Mem}
     rw [← h.callee] at hp
     rw [← h.callArgs] at hvs
     rw [← decls_ssa] at hsig
-    rw [← renA_fst (uRen (cf a.fn).N (σAt a.fn l done))] at hab
+    rw [← renA_fst (uRen (cf a.fn).N (σAt a.fn l done))] at hab hno
     exact ⟨_, .placeRefused hp hvs hn hb hal hk hsig hab hlen hex hno⟩
 
 end

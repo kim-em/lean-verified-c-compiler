@@ -486,13 +486,17 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
       CallStep log a dst f sig args body term stk m (some (.extCall sym abis w))
         (.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₃.pushView)
-  /-- `C.CallStep.placeRefused`. -/
-  | placeRefused {p vs b blk sym m₁ abis m₂} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+  /-- `C.CallStep.placeRefused`: the preparation's placement-free shape
+  (at `m` with some addresses chosen, `Mem.withAddrs`) holds, the
+  preparation at `m` does not. -/
+  | placeRefused {p vs b blk sym f' m₁ abis m₂} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       Lc.ExtSigOK (gs.map (·.decls)) sym sig →
-      ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ → (¬ ∃ m₃, m₂.RevealShared m₃) →
+      ToAbiList (m.withAddrs f') ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ →
+      (¬ ∃ m₁ abis m₂ m₃, ToAbiList m ((args.map (·.1)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
+        m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃) →
       CallStep log a dst f sig args body term stk m none .refused
 
 /-- The function at address `fa` the environment may call: a live
@@ -690,14 +694,18 @@ inductive Step : State → Option Event → State → Prop
       retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
       m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.run [] (.ret r first) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
-  /-- `C.Step.retOutRefused`. -/
-  | retOutRefused {r first a stk m v m₁ x m₃} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
-      (¬ ∃ m₄, m₃.RevealShared m₄) → Step (.run [] (.ret r first) a stk m) none .refused
+  /-- `C.Step.retOutRefused`: the shape holds with some addresses chosen
+  (`Mem.withAddrs`), the preparation at `m` does not. -/
+  | retOutRefused {r first a stk m v f m₁ x m₃} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+      retVal R gs a r = some v → ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x →
+      (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
+      (¬ ∃ m₁ x m₃ m₄, ToAbiRet m a.fn.sig.ret v m₁ x ∧ (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ ∧
+        m₃.RevealShared m₄) → Step (.run [] (.ret r first) a stk m) none .refused
   /-- Returning a value with no ABI value to the environment (an
-  indeterminate one) is undefined (explicit restriction). -/
+  indeterminate one) at any choice of addresses (`Mem.withAddrs`) is
+  undefined (explicit restriction). -/
   | retOutUB {r first a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → (¬ ∃ m₁ x, ToAbiRet m a.fn.sig.ret v m₁ x) →
+      retVal R gs a r = some v → (¬ ∃ f m₁ x, ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x) →
       Step (.run [] (.ret r first) a stk m) none .wrong
   /-- A return value that does not evaluate is undefined. -/
   | retUB {r first a stk m} : retVal R gs a r = none → Step (.run [] (.ret r first) a stk m) none .wrong

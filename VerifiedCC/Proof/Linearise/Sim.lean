@@ -639,7 +639,7 @@ theorem callStep_cfg (hok : ∀ U ∈ us, OkD U) {a : Lc.Act} {k : Lc.Cont} {dst
     rw [ctx_cact] at h1 h2
     rw [decls_linearise] at hx
     exact ⟨_, _, .wait (.cons (.pending hck hds hk hLR hax hsuf) hs), .external h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h8 h9 h10 h11⟩
-  | @placeRefused p vs b blk sym m₁ abis m₂ h1 h2 h3 h4 h5 h6 hx h8 h9 h10 h11 =>
+  | @placeRefused p vs b blk sym _ _ _ _ h1 h2 h3 h4 h5 h6 hx h8 h9 h10 h11 =>
     rw [ctx_cact] at h1 h2
     rw [decls_linearise] at hx
     exact ⟨_, _, .refused, .placeRefused h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h8 h9 h10 h11⟩
@@ -675,9 +675,9 @@ code, the blocks `fr`). -/
 def RetOK (us : List Lc.Unit) (E : EnvSpec) (X : Lc.State) (lg : List Event) (a : Lc.Act) (stk' : List Lc.Frame)
     (m : Mem) (fr : List BlockId) (v : Val) : Prop :=
   ∃ kk mm, Star (Lc.lts us E) (X, lg) [] (.ret v kk a stk' mm, lg) ∧ mm.freeAll kk.scopes = m.freeAll fr ∧
-    (∀ m₁ x, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x → ∃ m₁', Cfg.ToAbiRet mm a.fn.sig.ret v m₁' x ∧
+    (∀ f m₁ x, Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x → ∃ m₁', Cfg.ToAbiRet (mm.withAddrs f) a.fn.sig.ret v m₁' x ∧
       m₁'.freeAll kk.scopes = m₁.freeAll fr) ∧
-    (∀ m₁' x, Cfg.ToAbiRet mm a.fn.sig.ret v m₁' x → ∃ m₁, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+    (∀ f m₁' x, Cfg.ToAbiRet (mm.withAddrs f) a.fn.sig.ret v m₁' x → ∃ m₁, Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x ∧
       m₁'.freeAll kk.scopes = m₁.freeAll fr)
 
 theorem RetOK.pre {X Y : Lc.State} {lg a stk' m fr v} (h : Star (Lc.lts us E) (X, lg) [] (Y, lg))
@@ -716,20 +716,25 @@ theorem step_ret {X : Lc.State} {lg : List Event} {a : Lc.Act} {stk : List Cfg.F
       | internal => exact Goal.pre_star hst (Goal.bad (.retIndetUB hi))
   | retOut hn hv hT hE hrs hsn =>
     obtain ⟨kk, mm, hst, -, hA, -⟩ := hX _ hv
-    obtain ⟨m₁', hT', hf⟩ := hA _ _ hT
+    obtain ⟨m₁', hT', hf⟩ := hA (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
+    rw [C.Mem.withAddrs_none] at hT'
     refine Goal.pre_star hst (Goal.step (.wait (recordEv_rel hs)) ?_)
     exact .retOut (notInternal hs hn) hT' (by rw [hf]; exact hE) hrs hsn
   | retOutRefused hn hv hT hE hno =>
-    obtain ⟨kk, mm, hst, -, hA, -⟩ := hX _ hv
-    obtain ⟨m₁', hT', hf⟩ := hA _ _ hT
+    obtain ⟨kk, mm, hst, -, hA, hB⟩ := hX _ hv
+    obtain ⟨m₁', hT', hf⟩ := hA _ _ _ hT
     refine Goal.pre_star hst (Goal.step .refused ?_)
-    exact .retOutRefused (notInternal hs hn) hT' (by rw [hf]; exact hE) hno
+    refine .retOutRefused (notInternal hs hn) hT' (by rw [hf]; exact hE) ?_
+    rintro ⟨m₁', x, m₃, m₄, hT', hE', hR⟩
+    obtain ⟨m₁, hT, hf⟩ := hB (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
+    rw [C.Mem.withAddrs_none] at hT
+    exact hno ⟨m₁, x, m₃, m₄, hT, by rw [← hf]; exact hE', hR⟩
   | retOutUB hn hv hno =>
     obtain ⟨kk, mm, hst, -, -, hB⟩ := hX _ hv
     refine Goal.pre_star hst (Goal.bad (.retOutUB (notInternal hs hn) ?_))
-    rintro ⟨m₁', x, hT'⟩
-    obtain ⟨m₁, hT, -⟩ := hB _ _ hT'
-    exact hno ⟨m₁, x, hT⟩
+    rintro ⟨f, m₁', x, hT'⟩
+    obtain ⟨m₁, hT, -⟩ := hB _ _ _ hT'
+    exact hno ⟨f, m₁, x, hT⟩
   | retUB hv => exact .inl ⟨hXn hv, .inl rfl⟩
 
 theorem retVal_none (a : Lc.Act) (live : List BlockId) :
@@ -747,7 +752,7 @@ theorem retOK_explicit (a : Lc.Act) (k : Lc.Cont) (stk' : List Lc.Frame) (m : Me
       SilentBad (Lc.lts us E) (.stmt (.ret r) k a stk' m, lg)) := by
   have hT : ∀ v, Lc.Step us E lg (.stmt (.ret r) k a stk' m) none (.ret v k a stk' m) →
       RetOK us E (.stmt (.ret r) k a stk' m) lg a stk' m k.scopes v := fun v h =>
-    ⟨k, m, Star.single (l := none) (lcSilent h), rfl, fun m₁ x h => ⟨m₁, h, rfl⟩, fun m₁ x h => ⟨m₁, h, rfl⟩⟩
+    ⟨k, m, Star.single (l := none) (lcSilent h), rfl, fun _ m₁ x h => ⟨m₁, h, rfl⟩, fun _ m₁ x h => ⟨m₁, h, rfl⟩⟩
   cases r with
   | none =>
     refine ⟨fun v hv => hT v ?_, fun hv => by rw [retVal_none] at hv; cases hv⟩
@@ -776,11 +781,11 @@ theorem retOK_top (a : Lc.Act) (bs : List BlockId) (stk' : List Lc.Frame) (m : M
   have hs : Star (Lc.lts us E) (.stmt .skip (.scope bs .stop) a stk' m, lg) []
       (.ret .void .stop a stk' (m.freeAll bs), lg) :=
     Star.step (l := none) (lcSilent Lc.Step.skipScope) (Star.single (l := none) (lcSilent Lc.Step.skipStop))
-  refine ⟨.stop, m.freeAll bs, hs, rfl, fun m₁ x h => ?_, fun m₁ x h => ?_⟩
-  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := m.freeAll bs) h
-    exact ⟨_, h', rfl⟩
-  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := m) h
-    exact ⟨_, h', rfl⟩
+  refine ⟨.stop, m.freeAll bs, hs, rfl, fun f m₁ x h => ?_, fun f m₁ x h => ?_⟩
+  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := (m.freeAll bs).withAddrs f) h
+    exact ⟨_, h', by simp [Lc.Cont.scopes, C.Mem.freeAll, C.Mem.withAddrs_freeAll]⟩
+  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := m.withAddrs f) h
+    exact ⟨_, h', by simp [Lc.Cont.scopes, C.Mem.freeAll, C.Mem.withAddrs_freeAll]⟩
 
 /-- **What the code's return frees**, `Lc` frees: at a return of the
 code, `Lc` reaches silently the `return` (the stack of dynamic slots

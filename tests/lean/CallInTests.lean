@@ -417,12 +417,9 @@ theorem runs : ∃ sn c, Star (openLTS LX EnvSpec.any) (.wait [] m0, [])
   · exfalso
     cases h3 with
     | retOutMemRefused _ hd' => exact nomatch hf.1.symm.trans hd'
-    | retOutRefused _ _ h₁ hx'' hr'' =>
+    | retOutRefused _ _ _ _ hr'' =>
       obtain ⟨-, -, rk, hret, hsz⟩ := hf
-      rw [hret] at h₁
-      obtain ⟨rfl, rfl⟩ := toAbiRet_int hsz h₁
-      rw [expose_int_eq hc₃ hx''] at hr''
-      exact hr'' ⟨_, .done hres⟩
+      exact hr'' ⟨_, _, _, _, by rw [hret]; exact .val (.int hsz), expose_int_done hc₃, .done hres⟩
   rw [expose_int_eq hc₃ hx'] at hr
   obtain rfl := hr.eq_of_resolved hres
   rw [hx] at h3

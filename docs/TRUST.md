@@ -1486,9 +1486,10 @@ are written to be read.
     a response at a waiting state whose operations need a placement and
     have no outcome), explicit restriction 1 (b), caused by the
     environment and excused as `envWrong` is; `.wrong` has no step, so
-    nothing after it is excused. The units' own fallbacks
-    (`Step.retOutShareUB`, `Step.asmS0PlaceUB`) stay undefined
-    behaviour the function must rule out;
+    nothing after it is excused. The units' own fallback
+    (`Step.asmS0PlaceUB`) stays undefined behaviour the function must
+    rule out; a return the units cannot share for want of a placement is
+    refused (`Step.retOutRefused`, #1132), a fault `safe` admits;
   - the safety fields need no progress premise; `total` assumes it: an
     infinite execution in which a pending operation of the environment
     never ends (taking turns for ever, or calling back for ever with each

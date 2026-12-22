@@ -310,13 +310,17 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
       CallStep log a k stk m (.call dst f sig args) (some (.extCall sym abis w))
         (.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₃.pushView)
-  /-- `C.CallStep.placeRefused`. -/
-  | placeRefused {a k stk m dst f sig args v vs b sym m₁ abis m₂} :
+  /-- `C.CallStep.placeRefused`: the preparation's placement-free shape
+  (at `m` with some addresses chosen, `Mem.withAddrs`) holds, the
+  preparation at `m` does not. -/
+  | placeRefused {a k stk m dst f sig args v vs b sym f' m₁ abis m₂} :
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
       CalleeBlock m v b (.function none sym) → ExtSigOK (us.map (·.decls)) sym sig →
-      Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ → (¬ ∃ m₃, m₂.RevealShared m₃) →
+      Cfg.ToAbiList (m.withAddrs f') ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ →
+      (¬ ∃ m₁ abis m₂ m₃, Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
+        m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃) →
       CallStep log a k stk m (.call dst f sig args) none .refused
 
 /-- The function at address `fa` the environment may call
@@ -533,11 +537,12 @@ inductive Step : State → Option Event → State → Prop
   | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
       Cfg.ToAbiRet m a.fn.sig.ret v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ → m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
-  | retOutRefused {v k a stk m m₁ r m₃} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      Cfg.ToAbiRet m a.fn.sig.ret v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
-      (¬ ∃ m₄, m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused
+  | retOutRefused {v k a stk m f m₁ r m₃} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
+      Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
+      (¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧
+        m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused
   | retOutUB {v k a stk m} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      (¬ ∃ m₁ r, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
+      (¬ ∃ f m₁ r, Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`,
   -- `envStep`, `envBad`).
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} : m.EnvOps (E.area log) ops m₁ →

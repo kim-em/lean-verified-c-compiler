@@ -917,6 +917,24 @@ def ExtPreOK (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : List
     (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₃.histView log))
       (m₃.argViewsAt L.target (L.comps u₀) ts vs) m₃.sharedView
 
+/-- **The preparation of a call out** (`CallStep.external`) from unit
+`u₀` in `m`, with the arguments `vs` of the types `ts`: they become ABI
+values (`ToAbiList`), what they reach is shared (`ExposeClosure`), and
+the shared bytes' fragments are resolved (`Mem.RevealShared`). -/
+def ExtPrep (u₀ : Nat) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
+  ∃ m₁ abis m₂ m₃, ToAbiList L.target (L.comps u₀) (L.enums u₀) m (ts.zip vs) m₁ abis ∧ abis.length = vs.length ∧
+    m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃
+
+/-- **The placement-free shape of `ExtPrep`** (#1132): the conversion
+and the sharing at `m` with some addresses chosen (`Mem.withAddrs`),
+where every block they reveal already has one, so that only the
+operands can make them fail. A call whose shape fails is undefined
+(`Step.callUB`); one whose shape holds but whose preparation at `m`
+does not is refused (`CallStep.placeRefused`). -/
+def ExtPrepShape (u₀ : Nat) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
+  ∃ f m₁ abis m₂, ToAbiList L.target (L.comps u₀) (L.enums u₀) (m.withAddrs f) (ts.zip vs) m₁ abis ∧
+    abis.length = vs.length ∧ m₁.ExposeClosure vs m₂
+
 /-- The calls outside the domain because they pass a floating value
 where no rule can, so they have no undefined behaviour rule
 (`Step.callUB`): the callee is a function of the environment and an
@@ -1223,21 +1241,23 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       CallStep log e c k a stk m (some (.extCall sym abis sp))
         (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView)
   /-- The placement refusal of `CallStep.external` (issue #309;
-  docs/C-SEMANTICS.md, *Restrictions*, 1): after the arguments are
-  converted and shared, the shared bytes' fragments cannot all be
-  resolved (`Mem.RevealShared`: no address `Mem.DeadAddr` allows for a
-  dead pointee, or `Mem.ValidAddr` for a live one, #1132). A
-  resource limit, not undefined behaviour of C17: a silent step to
-  `State.refused`, a fault. Otherwise as `CallStep.external`, without the
-  precondition. A call step, so that `Step.callUB` does not apply. -/
-  | placeRefused {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} :
+  docs/C-SEMANTICS.md, *Restrictions*, 1): the call's preparation
+  (`ExtPrep`: the arguments' conversion, their sharing and the
+  resolution of the shared bytes' fragments) fails at `m`, but only for
+  want of a placement: its placement-free shape holds (`ExtPrepShape`,
+  #1132; no address `Mem.ValidAddr` allows for a live block to reveal,
+  or `Mem.DeadAddr` for a dead pointee). A resource limit, not undefined
+  behaviour of C17: a silent step to `State.refused`, a fault. Otherwise
+  as `CallStep.external`, without the precondition. A call step, so that
+  `Step.callUB` does not apply. -/
+  | placeRefused {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr} :
       Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
-      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ → (¬ ∃ m₃, m₂.RevealShared m₃) →
+      ExtPrepShape L a.unit m (args.toList.map (·.ty.ty)) vs →
+      ¬ ExtPrep L a.unit m (args.toList.map (·.ty.ty)) vs →
       CallStep log e c k a stk m none .refused
 
 /-- The function at address `fa` that the environment may call: a live
@@ -2226,27 +2246,37 @@ inductive Step : State → Option Event → State → Prop
       m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
   /-- The placement refusal of `Step.retOut` (issue #309;
-  docs/C-SEMANTICS.md, *Restrictions*, 1): the shared bytes' fragments
-  cannot all be resolved (`Mem.RevealShared`). A resource
+  docs/C-SEMANTICS.md, *Restrictions*, 1): the return's preparation (the
+  value's conversion, the sharing and the resolution of the shared
+  bytes' fragments) fails at `m`, but its placement-free shape (the
+  conversion and the sharing at `m` with some addresses chosen,
+  `Mem.withAddrs`; #1132) holds: only a placement is missing. A resource
   limit, not undefined behaviour of C17: a silent step to
   `State.refused`, a fault. -/
-  | retOutRefused {v k a stk m m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →
-      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
-      (¬ ∃ m₄, m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused
+  | retOutRefused {v k a stk m f m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →
+      ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r →
+      (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
+      (¬ ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+        (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused
   /-- Returning an indeterminate value to the environment is undefined
-  (explicit restriction), whatever its type. Returning any other
+  (explicit restriction), whatever its type, as is returning a value with
+  no ABI value at any choice of addresses (`Mem.withAddrs`: a fault of
+  the value, not of the placement, #1132). Returning any other
   `long double` to it is outside the domain (no ABI value, as for
   `callUB`). -/
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →
       (noAbiTy L.target a.fn.type.ret.ty = false ∨ ¬ Passable m v) → AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty] →
-      (¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) → Step (.ret v k a stk m) none .wrong
-  /-- The resource fallback of `retOut`'s sharing closure
-  (`ExposeClosure`; explicit restriction: docs/C-SEMANTICS.md,
-  *Restrictions*, 1 (b); issue #309). -/
+      (¬ ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r) →
+      Step (.ret v k a stk m) none .wrong
+  /-- `retOut`'s sharing closure (`ExposeClosure`) fails at every choice
+  of addresses (`Mem.withAddrs`; #1132), where the value converts at
+  some: no placement would help (with every block placed, sharing fails
+  only where infinitely many blocks are reachable, which no memory the
+  units reach has), so undefined, not refused. -/
   | retOutShareUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →
       noAbiTy L.target a.fn.type.ret.ty = false →
-      (∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) →
-      (¬ ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+      (∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r) →
+      (¬ ∃ f m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
         (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
   /-- **Returning to the environment a result returned in memory**
   (psABI §3.2.3; `retInMem`, `InArgs.mem`): the value is stored into the
@@ -2265,13 +2295,21 @@ inductive Step : State → Option Event → State → Prop
       ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r →
       (m₂.freeAll k.scopes).ExposeClosure [v] m₃ → m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut (some r) s)) (.wait (recordEv stk (.retOut (some r) (Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
-  /-- The placement refusal of `Step.retOutMem`, as `retOutRefused`. -/
-  | retOutMemRefused {v k a stk m p bs bs' n al b off m₁ m₁' m₂ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+  /-- The placement refusal of `Step.retOutMem`, as `retOutRefused`:
+  after the store, the exposure of the stored bytes' fragments, the
+  address's conversion and the sharing hold with some addresses chosen
+  (`Mem.withAddrs`; #1132), but those steps and the resolution of the
+  shared bytes' fragments do not at the memory itself. -/
+  | retOutMemRefused {v k a stk m p bs bs' n al b off m₁ f m₁' m₂ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
-      PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ → m₁.ExposeFrags bs' m₁' →
+      PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
+      (m₁.withAddrs f).ExposeFrags bs' m₁' →
       ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r →
-      (m₂.freeAll k.scopes).ExposeClosure [v] m₃ → (¬ ∃ m₄, m₃.RevealShared m₄) →
+      (m₂.freeAll k.scopes).ExposeClosure [v] m₃ →
+      (¬ ∃ m₁' m₂ r m₃ m₄, m₁.ExposeFrags bs' m₁' ∧
+        ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
+        (m₂.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄) →
       Step (.ret v k a stk m) none .refused
   /-- As `retOutMem`, for a definition that reached its closing `}`
   without returning a value (`.void`, `Step.nullStop`): nothing is
@@ -2282,24 +2320,29 @@ inductive Step : State → Option Event → State → Prop
       a.resDest = some p → (m.freeAll k.scopes).ExposeClosure [] m₃ → m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.ret .void k a stk m) (some (.retOut (some (.mk 64 w)) s))
         (.wait (recordEv stk (.retOut (some (.mk 64 w)) (Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
-  /-- The placement refusal of `Step.retOutMemMissing`, as `retOutRefused`. -/
-  | retOutMemMissingRefused {k a stk m p m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
-      a.resDest = some p → (m.freeAll k.scopes).ExposeClosure [] m₃ → (¬ ∃ m₄, m₃.RevealShared m₄) →
+  /-- The placement refusal of `Step.retOutMemMissing`, as `retOutRefused`:
+  the sharing holds with some addresses chosen (`Mem.withAddrs`; #1132),
+  but it and the resolution of the shared bytes' fragments do not at the
+  memory itself. -/
+  | retOutMemMissingRefused {k a stk m p f m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+      a.resDest = some p → ((m.withAddrs f).freeAll k.scopes).ExposeClosure [] m₃ →
+      (¬ ∃ m₃ m₄, (m.freeAll k.scopes).ExposeClosure [] m₃ ∧ m₃.RevealShared m₄) →
       Step (.ret .void k a stk m) none .refused
-  /-- The resource fallback of `retOutMemMissing`'s sharing closure, as
-  `retOutShareUB` (explicit restriction: docs/C-SEMANTICS.md,
-  *Restrictions*, 1 (b); issue #309). -/
+  /-- `retOutMemMissing`'s sharing closure fails at every choice of
+  addresses (`Mem.withAddrs`), as `retOutShareUB` (#1132). -/
   | retOutMemMissingShareUB {k a stk m p} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
-      a.resDest = some p → (¬ ∃ m₃, (m.freeAll k.scopes).ExposeClosure [] m₃) → Step (.ret .void k a stk m) none .wrong
-  /-- The resource fallback of `retOutMem`'s exposure of the stored
-  pointer fragments, conversion of the address and sharing closure, as
-  `retOutShareUB` (explicit restriction:
-  docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309). -/
+      a.resDest = some p → (¬ ∃ f m₃, ((m.withAddrs f).freeAll k.scopes).ExposeClosure [] m₃) →
+      Step (.ret .void k a stk m) none .wrong
+  /-- `retOutMem`'s exposure of the stored pointer fragments, conversion
+  of the address and sharing closure fail at every choice of addresses
+  (`Mem.withAddrs`; #1132): a fault of the stored value (a fragment of a
+  live pointer past its block's end, `PtrInBlock`), not of the
+  placement, so undefined, as `retOutShareUB`. -/
   | retOutMemShareUB {v k a stk m p bs bs' n al b off m₁} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
       PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
-      (¬ ∃ m₁' m₂ r m₃, m₁.ExposeFrags bs' m₁' ∧
+      (¬ ∃ f m₁' m₂ r m₃, (m₁.withAddrs f).ExposeFrags bs' m₁' ∧
         ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
         (m₂.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
   /-- A return with a value whose result object can no longer be stored

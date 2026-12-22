@@ -452,7 +452,7 @@ theorem step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C.
       (by rw [prAct_fn, pruneFunc_sig]; exact ha) hx hrs hs
   | retOutRefused hn hv ha hx hno =>
     exact .retOutRefused ((pr_notInternal _).mpr hn) (by rw [retVal_pr]; exact hv)
-      (by rw [prAct_fn, pruneFunc_sig]; exact ha) hx hno
+      (by rw [prAct_fn, pruneFunc_sig]; exact ha) hx (by rw [prAct_fn, pruneFunc_sig]; exact hno)
   | retOutUB hn hv ha =>
     exact .retOutUB ((pr_notInternal _).mpr hn) (by rw [retVal_pr]; exact hv)
       (by rw [prAct_fn, pruneFunc_sig]; exact ha)
@@ -529,7 +529,7 @@ theorem step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C
         | retOutRefused hn hv ha hx hno =>
           subst hS
           rw [retVal_pr] at hv
-          rw [prAct_fn, pruneFunc_sig] at ha
+          rw [prAct_fn, pruneFunc_sig] at ha hno
           exact ⟨.refused, .retOutRefused ((pr_notInternal _).mp hn) hv ha hx hno, rfl⟩
         | retOutUB hn hv ha =>
           subst hS

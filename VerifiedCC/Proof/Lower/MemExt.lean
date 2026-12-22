@@ -34,6 +34,8 @@ def withExt (m : Mem) (d : String → Option (Nat × Ast.FunType × Bool)) : Mem
 @[simp] theorem withExt_extDefs (m : Mem) (d) : (m.withExt d).extDefs = d := rfl
 @[simp] theorem withExt_withExt (m : Mem) (d d') : (m.withExt d).withExt d' = m.withExt d' := rfl
 @[simp] theorem withExt_self (m : Mem) : m.withExt m.extDefs = m := rfl
+@[simp] theorem withAddrs_withExt (m : Mem) (f d) : (m.withAddrs f).withExt d = (m.withExt d).withAddrs f := rfl
+@[simp] theorem withAddrs_extDefs (m : Mem) (f) : (m.withAddrs f).extDefs = m.extDefs := rfl
 
 /-- `mC` and `mL` are equal but for `extDefs`. -/
 def MemEq (mC mL : Mem) : Prop := mC.withExt mL.extDefs = mL

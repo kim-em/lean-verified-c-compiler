@@ -66,7 +66,7 @@ def table : List (Name × Class) := [
   (``Step.atomicUB, reveal),
   (``Step.atomicVolUB, reveal),
   (``Step.atomicUBSome, neither),  -- lifts `AtomicUBSome`, all `neither`
-  (``Step.callUB, both),
+  (``Step.callUB, alloc),  -- a call out short of a placement is refused (`CallStep.placeRefused`, #1132)
   (``Step.callPreUB, neither),  -- a failed precondition of the contract, at a placement sharing chose
   (``Step.switchEnterUB, alloc),
   (``Step.switchUB, neither),  -- a controlling value that is not an integer
@@ -78,10 +78,10 @@ def table : List (Name × Class) := [
   (``Step.initAggUB, neither),  -- a failed aggregate store, which reveals nothing
   (``Step.exprAggUB, reveal),
   (``Step.retIndetUB, neither),  -- a value that is not passable
-  (``Step.retOutUB, reveal),
-  (``Step.retOutShareUB, reveal),
-  (``Step.retOutMemShareUB, reveal),
-  (``Step.retOutMemMissingShareUB, reveal),
+  (``Step.retOutUB, neither),  -- judged at every choice of addresses (`Mem.withAddrs`, #1132)
+  (``Step.retOutShareUB, neither),  -- judged at every choice of addresses (#1132)
+  (``Step.retOutMemShareUB, neither),  -- judged at every choice of addresses (#1132)
+  (``Step.retOutMemMissingShareUB, neither),  -- judged at every choice of addresses (#1132)
   (``Step.callInUB, alloc),
   (``Step.envPlaceUB, reveal),
   (``Step.stmtExprUB, alloc),
@@ -163,7 +163,6 @@ def witnesses : List (Name × List (Class × Name × Name)) := [
   (``Step.initZeroBFUB, [(.reveal, ``SemTestsBitfields.bf_zero_place_ub, ``SemTestsBitfields.memFr_no_reveal)]),
   (``Step.vlaAllocUB, [(.alloc, ``SemTestsVla.vla_alloc_unplaceable_ub, ``SemTestsVla.huge_unplaceable)]),
   (``Step.allocaUB, [(.alloc, ``SemTestsVla.alloca_huge_ub, ``SemTestsVla.huge_unplaceable)]),
-  (``Step.retOutShareUB, [(.reveal, ``SemTestsDeep.ret_out_share_ub, ``SemTestsDeep.mSh_no_reveal)]),
   (``Step.envPlaceUB, [(.reveal, ``SemTestsDeep.env_read_place_ub, ``SemTestsDeep.mFr_no_reveal)]),
   (``Step.stmtExprUB, [(.alloc, ``SemTestsCompLit.stmt_expr_alloc_ub, ``SemTestsCompLit.big_unplaceable)]),
   (``Step.gotoInUB, [(.alloc, ``SemTestsCompLit.stmt_expr_goto_inside_ub, ``SemTestsCompLit.big_unplaceable)]),
@@ -177,12 +176,11 @@ def witnesses : List (Name × List (Class × Name × Name)) := [
 come, with their class (checked against `table`) and the issue that
 tracks them. -/
 def pending : List (Name × Class × Nat) :=
-  [(``Step.gotoUB, .alloc, 444), (``Step.switchEnterUB, .alloc, 444), (``Step.callUB, .both, 444),
+  [(``Step.gotoUB, .alloc, 444), (``Step.switchEnterUB, .alloc, 444), (``Step.callUB, .alloc, 444),
     (``Step.callInUB, .alloc, 444), (``Step.exprUB, .reveal, 444), (``Step.exprUBSome, .reveal, 444),
     (``Step.volUB, .reveal, 444), (``Step.atomicUB, .reveal, 444), (``Step.atomicVolUB, .reveal, 444),
     (``Step.initVolUB, .reveal, 444), (``Step.initBFUB, .reveal, 444), (``Step.exprAggUB, .reveal, 444),
-    (``Step.retOutUB, .reveal, 444), (``Step.retOutMemShareUB, .reveal, 444),
-    (``Step.retOutMemMissingShareUB, .reveal, 444), (``Step.volRMWUB, .reveal, 444), (``CStep.bootUB, .reveal, 444),
+    (``Step.volRMWUB, .reveal, 444), (``CStep.bootUB, .reveal, 444),
     (``RedUB.placed, .reveal, 444), (``RedUB.picked, .reveal, 444), (``RedUB.volCplxLoad, .reveal, 444), (``RedUB.nullptrAccess, .reveal, 444),
     (``RedUB.bitField, .reveal, 444), (``RedUB.held, .reveal, 444), (``RedUB.earlyRead, .reveal, 444),
     (``RedUB.litStoreBFUB, .reveal, 444), (``CStep.bootParamsUB, .alloc, 444)]

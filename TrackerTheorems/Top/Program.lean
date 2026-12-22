@@ -326,16 +326,9 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event
         obtain rfl := hrs.eq_of_resolved hok'.sharedResolved
         simpa [recordEv] using reach_returned F (fa := fa) (ops := ops) (lo := lo) (top := top) (sn := sn')
           (m := (m.freeAll k.scopes).recordRet) hw
-  | retOutRefused _ _ hta' hxc' hno =>
-    rw [hty] at hta'
-    cases hta' with
-    | val ha =>
-      cases ha with
-      | int hsz =>
-        obtain rfl := exposeClosure_ints (by simp) hok'.envClosed hxc'
-        exact absurd ⟨_, .done hok'.sharedResolved⟩ hno
-  | retOutUB _ _ _ _ hno => exact absurd ⟨_, _, hta⟩ hno
-  | retOutShareUB _ _ _ _ hno => exact absurd ⟨_, _, _, hta, hxc⟩ hno
+  | retOutRefused _ _ _ _ hno => exact absurd ⟨_, _, _, _, hta, hxc, .done hok'.sharedResolved⟩ hno
+  | retOutUB _ _ _ _ hno => exact absurd ⟨_, _, _, hta.withAddrs_none⟩ hno
+  | retOutShareUB _ _ _ _ hno => exact absurd ⟨_, _, _, _, hta.withAddrs_none, hxc⟩ hno
   | retOutMem _ h | retOutMemShareUB _ h | retOutMemGone _ h | retOutMemRefused _ h => exact nomatch hd.symm.trans h
   | retNoreturnUB h => exact absurd (ha ▸ h) (F.noreturn o)
 

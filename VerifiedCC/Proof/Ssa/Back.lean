@@ -394,8 +394,8 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       have := h.nil_inv; subst this
       obtain ⟨r, rfl, rfl⟩ := h.ret_inv
       rw [h.retVal_eq] at hv
-      rw [h.same.fn] at hab
-      rw [h.retFrees_eq] at hex
+      rw [h.same.fn] at hab hno
+      rw [h.retFrees_eq] at hex hno
       exact .inl ⟨_, 0, .retOutRefused ((notInternal_rel hs).mp hni) hv hab hex hno, .refused⟩
     | retOutUB hni hv hno =>
       have := h.nil_inv; subst this

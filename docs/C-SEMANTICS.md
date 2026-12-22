@@ -2846,8 +2846,8 @@ returns normally with arbitrary result bytes (`ToAbiRet.missingAgg`,
 `Step.retOut`; the scalar and floating `ToAbiRet` cases alike; for a
 structure result returned in memory, where `Step.retOutMemMissing`
 applies, the result is arbitrary INTEGER bits and the caller's object
-is left as it is; its sharing closure can still fail,
-`Step.retOutMemMissingShareUB`),
+is left as it is; its sharing can still be refused for want of a
+placement, `Step.retOutMemMissingRefused`),
 where
 C17 makes the execution undefined if the foreign caller uses the value
 (6.9.1p12). <a id="c17-22"></a>*More defined than C17 (6.9.1p12): forbids* replacing such a return with a trap or an unreachable path on the ground that the foreign caller uses the result (the result bits themselves stay arbitrary).
@@ -12913,8 +12913,10 @@ are about the open semantics `openLTS` in an environment `E`.
   `Step.envPlaceUB`: a response whose operations need a placement and
   have no outcome, explicit restriction 1 (b): `safe` assigns the
   placement failure of a response the contract admits to the
-  environment): `safe` is stated per step, with that one exception. The units' own fallbacks (`Step.retOutShareUB`,
-  `Step.asmS0PlaceUB`) are not excused.
+  environment): `safe` is stated per step, with that one exception. The units' own fallback
+  (`Step.asmS0PlaceUB`) is not excused. A return the units cannot share
+  for want of a placement is refused (`Step.retOutRefused`, #1132), a
+  fault `safe` admits.
 * **Environment progress** (`Sem.InfExec.Progress`): no depth that the
   execution eventually never drops below has infinitely many
   environment turns at exactly that depth. A pending operation that
@@ -12972,7 +12974,7 @@ are about the open semantics `openLTS` in an environment `E`.
 * **`CImplements`** is `CImplementsFrom` with the baseline invariant
   `Mem.EnvClosed`: every block the environment can reach
   (`Mem.Reachable` with no roots) is shared. Without it a return could
-  be undefined (the units' resource fallback `Step.retOutShareUB`):
+  be refused for want of a placement (`Step.retOutRefused`, #1132):
   `retOut` converts the result (`ToAbiRet`, which exposes
   the block a pointer result points to, if any: a null pointer has
   none), frees the callee's scopes, then shares the live blocks the
@@ -12999,9 +13001,10 @@ are about the open semantics `openLTS` in an environment `E`.
 
 `SemTestsCallSpec.lean` proves `CImplements` for `int h() { return 7; }`
 (`h_seven`) and rejects a specification asking for 8 (`h_not_eight`), a
-`_Noreturn` `h` (`hN_unsafe`, by `safe`), a return that cannot share
-what the environment reaches (`h_share_ub_rejected`, by `safe`: the
-units' own fallback), a body stuck at a pragma (`q_stuck_rejected`, by
+`_Noreturn` `h` (`hN_unsafe`, by `safe`), shows a return that could
+share what the environment reaches only with a placement the memory
+lacks refused, not undefined (`h_share_refused`, `Step.retOutRefused`,
+which `safe` admits), rejects a body stuck at a pragma (`q_stuck_rejected`, by
 `noStuck`), a
 return that breaks an invariant of the user's (`h_breaks_priv`, by
 `KeepsInv.ret`), a call whose entry to an `asm` block breaks it as it
@@ -13842,11 +13845,28 @@ justified*):
    classifies every UB constructor; at the open startup, see also
    `openInit`.
 
-   At a handover to the environment, where the shared bytes' fragments
-   cannot all be given addresses (`Mem.RevealShared`, no `Mem.DeadAddr`
-   allowing one for a dead pointee, or `Mem.ValidAddr` for a live one,
-   #1132), the units refuse to go on: a silent step to
-   `State.refused` (`CallStep.placeRefused`, `Step.retOutRefused`). That
+   At a handover to the environment (a call out, a return to it), where
+   the preparation fails only for want of a placement, the units refuse
+   to go on: a silent step to `State.refused` (`CallStep.placeRefused`,
+   `Step.retOutRefused`, `Step.retOutMemRefused`,
+   `Step.retOutMemMissingRefused`; #1132). The preparation converts the
+   arguments or the result (`ToAbiList`, `ToAbiRet`, which expose the
+   blocks pointers to integers name), shares what they and the
+   environment reach (`ExposeClosure`) and resolves the shared bytes'
+   fragments (`Mem.RevealShared`); a block it reveals with no address
+   needs one, `Mem.ValidAddr` for a live block, `Mem.DeadAddr` for a dead
+   pointee. Its **placement-free shape** is the conversion and the
+   sharing at the memory with an address recorded for every block that
+   has none, which asks nothing of the addresses (`Mem.withAddrs`,
+   `ExtPrepShape`): there every block they reveal already has one, so
+   only the operands can make them fail. The refusal applies where the
+   shape holds and the preparation does not. Where the shape fails, the
+   operands are at fault, not the placement, and the handover is
+   undefined (`Step.callUB`, `Step.retOutUB`; `Step.retOutShareUB`,
+   `Step.retOutMemShareUB` and `Step.retOutMemMissingShareUB`, whose
+   sharing fails at every choice of addresses: with every block placed
+   that needs infinitely many reachable blocks, `SemTestsDeep.ret_out_share_ub`,
+   or a pointer fragment past its block's end). That
    state is a fault (`LTS.fault`, in `openLTS` and `closedLTS`), not
    undefined behaviour. So a source fault licenses nothing: it is not in
    `SilentBad` or `BadAfter`, so under `Beh.Improves` it allows only a
@@ -13868,7 +13888,7 @@ justified*):
    7.22.4.4p2 for a second `exit`): forbids* treating an external call
    to a library function as undefined for such a precondition that
    fails whatever the addresses, such as one that depends only on the
-   trace, where the shared bytes' fragments cannot be resolved:
+   trace, where the preparation fails for want of a placement:
    the call takes `CallStep.placeRefused` to `State.refused` (a fault),
    not `Step.callPreUB`, which needs a resolution (`Mem.RevealShared`).
    The same holds of any other precondition of an external function's
@@ -13879,7 +13899,7 @@ justified*):
    forbids* treating the return from the initial call of `main` as
    undefined for a precondition of the implied `exit` that 7.22.4.4p2
    states (a second call of `exit`) and that fails where the return's
-   resolution fails: `Step.retOutRefused` gives the fault, and
+   placement fails: `Step.retOutRefused` gives the fault, and
    `CStep.mainRetUB` needs the successful `Step.retOut`. The same holds
    of a precondition of `exit`'s contract that is only the model's, such
    as `SemTestsR4.noZeroExit`'s rejection of status 0, which 7.22.4.4p5

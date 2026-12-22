@@ -7,6 +7,7 @@ import VerifiedCC.Proof.CallSpec.EnvClosed
 import VerifiedCC.Proof.CStep.Snap
 import VerifiedCC.Proof.CStep.Alloc
 import VerifiedCC.Proof.CStep.RetMem
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # The call-in bridge (#729)
@@ -365,8 +366,8 @@ theorem ret_step {log : List Event} {a : Act} {n : Nat} {stk : List Frame} {k : 
     obtain ⟨rfl, rfl⟩ := toAbiRet_int hsz h₁
     exact .inr ⟨_, _, _, rfl, ‹_›, ‹_›, ‹_›, rfl⟩
   case retOutRefused => exact .inl ⟨rfl, rfl⟩
-  case retOutUB h => exact absurd ⟨_, _, hto⟩ h
-  case retOutShareUB h => obtain ⟨m₃, hx⟩ := hx; exact absurd ⟨_, _, m₃, hto, hx⟩ h
+  case retOutUB h => exact absurd ⟨_, _, _, hto.withAddrs_none⟩ h
+  case retOutShareUB h => obtain ⟨m₃, hx⟩ := hx; exact absurd ⟨_, _, _, m₃, hto.withAddrs_none, hx⟩ h
   case retNoreturnUB h => exact absurd h hnr
   all_goals exact nomatch hd.symm.trans ‹a.resDest = some _›
 
@@ -381,11 +382,14 @@ theorem ret_has_step {log : List Event} {a : Act} {n : Nat} {stk : List Frame} {
   have hw₃ := (VerifiedCC.Proof.CStep.exposeClosure_pres hx hw).1
   have hs' : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := by
     intro e c k' a' stk' he; subst he; exact hs
-  by_cases hr : ∃ m₄, m₃.RevealShared m₄
-  · obtain ⟨m₄, hr⟩ := hr
-    have hw₄ := (VerifiedCC.Proof.CStep.revealShared_pres hr hw₃).1
-    exact ⟨_, _, Step.retOut hs' hd hto hx hr (VerifiedCC.Proof.CStep.snapOK_snapOf hw₄)⟩
-  · exact ⟨_, _, Step.retOutRefused hs' hd hto hx hr⟩
+  by_cases hr : ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic (.int x) m₁ r ∧
+      (m₁.freeAll k.scopes).ExposeClosure [.int x] m₃ ∧ m₃.RevealShared m₄
+  · obtain ⟨m₁, r, m₃', m₄, h₁, hx', hr⟩ := hr
+    rw [hret] at h₁
+    obtain ⟨rfl, rfl⟩ := toAbiRet_int hsz h₁
+    have hw₄ := (VerifiedCC.Proof.CStep.revealShared_pres hr (VerifiedCC.Proof.CStep.exposeClosure_pres hx' hw).1).1
+    exact ⟨_, _, Step.retOut hs' hd hto hx' hr (VerifiedCC.Proof.CStep.snapOK_snapOf hw₄)⟩
+  · exact ⟨_, _, Step.retOutRefused (f := fun _ => none) hs' hd hto.withAddrs_none hx hr⟩
 
 /-- **The entry step** of a call in at `sym`'s address: the environment's
 violation, its placement fallback, or the start of `sym`'s body after

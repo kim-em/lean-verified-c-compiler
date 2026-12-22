@@ -194,43 +194,52 @@ theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {
 
 /-- **A placement refusal at a return to the environment**: C refuses
 too, at the same memory. -/
-theorem retOutRefused_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃}
+theorem retOutRefused_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' f m₁ r m₃}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
-    (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
-    (hno : ¬ ∃ m₄, m₃.RevealShared m₄) :
+    (hr : Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
+    (hno : ¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧ (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧
+      m₃.RevealShared m₄) :
     MatchedAt EM ps us fl E log (.ret v k a stk m) none .refused := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
-    have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
-      rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
+    have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) (m.withAddrs f)
+        a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
+      rw [hm.eq_withExt, ← C.Mem.withAddrs_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
     have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
       rw [hk, ← freeAll_ext]; exact hx.ext _
-    have hno' : ¬ ∃ m₄, (m₃.withExt m.extDefs).RevealShared m₄ := fun ⟨m₄, h₄⟩ => hno ⟨_, by
-      have := h₄.ext m₃.extDefs
-      rwa [withExt_withExt, withExt_self] at this⟩
+    have hno' : ¬ ∃ m₁ r m₃ m₄, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m
+        a.fn.type.ret.ty.nonAtomic v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ := by
+      rintro ⟨m₁c, rc, m₃c, m₄c, h₁, h₂, h₃⟩
+      rw [retTyR_nonAtomic hrt] at h₁
+      have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extDefs
+      rw [hm] at h₁'
+      have h₂' := h₂.ext m'.extDefs
+      rw [freeAll_ext, hk] at h₂'
+      exact hno ⟨_, _, _, _, h₁', h₂', h₃.ext m'.extDefs⟩
     have hst : C.Step (srcL ps) E log (.ret v k a stk m) none .refused :=
       C.Step.retOutRefused (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hinv.1.2.2.2 hr' hx' hno'
     exact ⟨_, hst, .inr (.inr ⟨0, .refused, InvAt.step hU hst hinv (fun _ h => by cases h) fun _ h => by cases h⟩)⟩
 
-/-- A value `Lc` cannot pass to the environment (no `Cfg.ToAbiRet`): C
-cannot either, and goes wrong. -/
+/-- A value `Lc` cannot pass to the environment at any choice of
+addresses (no `Cfg.ToAbiRet` at any `withAddrs`): C cannot either, and
+goes wrong. -/
 theorem retOutUB_step (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
-    (hno : ¬ ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) :
+    (hno : ¬ ∃ f m₁ r, Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v m₁ r) :
     MatchedAt EM ps us fl E log (.ret v k a stk m) none .wrong := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
     refine ⟨_, .retOutUB (hs.notInternal hn) hinv.1.2.2.2 (.inl hinv.1.2.1) (fun t ht c hc => by
       simp at ht; subst ht; exact absurd hc (hinv.1.2.2.1 c)) ?_, .inl rfl⟩
-    rintro ⟨m₁, r, h⟩
+    rintro ⟨f, m₁, r, h⟩
     rw [retTyR_nonAtomic hrt] at h
     have := (toAbiRetAt_c hrt h).ext m'.extDefs
-    rw [hm] at this
-    exact hno ⟨_, r, this⟩
+    rw [hm.eq_withExt, ← C.Mem.withAddrs_withExt, withExt_withExt] at this
+    exact hno ⟨f, _, r, this⟩
 
 /-- **Returns.** Every step of a matching returning `Lc` state is
 matched. -/

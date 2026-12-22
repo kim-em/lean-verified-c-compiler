@@ -307,7 +307,7 @@ theorem actRel_setDst {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel 
 /-- The value returned to the environment: the source can make the ABI
 value the flat one. -/
 theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret : Option Sty} {val : Val}
-    {res : Option FVal} {m₁' : Mem} {x' : Option AbiVal} (hab : ToAbiRet m ret val m₁' x')
+    {res : Option FVal} {g : BlockId → Option Nat} {m₁' : Mem} {x' : Option AbiVal} (hab : ToAbiRet (m.withAddrs g) ret val m₁' x')
     (hty : res.map (·.1) = ret) (hres : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
     ∃ m₁, ToAbiRet m ret val m₁ (res.map FVal.abi) ∧ MemInv ta m₁ f ∧ Grow m m₁ := by
   cases hab with
@@ -326,6 +326,7 @@ theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret 
         exact ⟨m, .val .int, hI, Grow.refl m⟩
       | ptr hl _ =>
         obtain ⟨tt, hp, hy⟩ := hr.1
+        simp only [C.Mem.norm_withAddrs, C.Mem.livePtr_withAddrs] at hl
         obtain ⟨m', hpi, hI', hg, -⟩ := MemInv.ptrToInt_exists hI hp.norm hl
         subst hy
         exact ⟨m', .val (.ptr hl hpi), hI', hg⟩
@@ -432,8 +433,8 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
   cases hv : retVal instrSem gs a r with
   | none => exact .inl (bad hv)
   | some val =>
-    by_cases hex : ∃ m₁ x, ToAbiRet m a.fn.sig.ret val m₁ x
-    · obtain ⟨m₁', x', hab⟩ := hex
+    by_cases hex : ∃ g m₁ x, ToAbiRet (m.withAddrs g) a.fn.sig.ret val m₁ x
+    · obtain ⟨g, m₁', x', hab⟩ := hex
       have hres := hval a stk m rfl val hv
       obtain ⟨m₁, hab₁, hM₁, hg₁⟩ := toAbiRet_match hM hab (by rw [hty, ha.fn]) hres
       have hk₁ := Keeps.ofGrow hg₁

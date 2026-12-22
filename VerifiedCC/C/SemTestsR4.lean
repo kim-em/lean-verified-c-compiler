@@ -200,13 +200,11 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
       rename_i i _ _
       match i, hi with
       | 0, hi => cases hi; cases hp'
-  | placeRefused hp hv _ hn hb _ hk _ _ _ hta _ hcl hno =>
+  | placeRefused hp hv _ hn hb _ hk _ _ _ _ hno =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
       obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
-      rw [List.zip_nil_right] at hta
-      cases hta
       -- `fMem`'s only block is shared and holds no fragment: the closure
       -- shares nothing and the memory is resolved.
       have hres : fMem.SharedResolved := Mem.sharedResolved_of_noFrag fun p ⟨_, b', blk', _, _, ⟨hb', _⟩, hc⟩ => by
@@ -214,14 +212,11 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
         split at hb'
         · cases hb'; simp [blk0] at hc
         · cases hb'
-      cases hcl with
-      | done => exact hno ⟨_, .done hres⟩
-      | step hs _ =>
-        obtain ⟨_, hb', hsh, _⟩ := hs
-        simp only [fMem, mem1] at hb'
-        split at hb'
-        · cases hb'; simp [blk0] at hsh
-        · cases hb'
+      refine hno ⟨fMem, [], fMem, fMem, by rw [List.zip_nil_right]; exact .nil, rfl, .done fun b' blk' _ hb' => ?_, .done hres⟩
+      simp only [fMem, mem1] at hb'
+      split at hb'
+      · cases hb'; rfl
+      · cases hb'
     | kid hi hp' =>
       rename_i i _ _
       match i, hi with

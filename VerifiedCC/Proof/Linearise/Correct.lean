@@ -238,12 +238,14 @@ theorem run_progress {s k a stk stk' m env T Δ L} {t : Tail} (lg : List Event) 
             (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ ∧ m₄.SnapOK sn
         · obtain ⟨m₁, x, m₃, m₄, sn, hT, hE, hrs, hsn⟩ := hex
           exact .inr ⟨_, _, .retOut hn hrv hT hE hrs hsn⟩
-        by_cases hrf : ∃ m₁ x m₃, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
-            (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ ¬ ∃ m₄, m₃.RevealShared m₄
-        · obtain ⟨m₁, x, m₃, hT, hE, hno⟩ := hrf
+        by_cases hrf : (∃ f' m₁ x m₃, Cfg.ToAbiRet (m.withAddrs f') a.fn.sig.ret v m₁ x ∧
+            (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃) ∧
+            ¬ ∃ m₁ x m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+              (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
+        · obtain ⟨⟨f', m₁, x, m₃, hT, hE⟩, hno⟩ := hrf
           exact .inr ⟨_, _, .retOutRefused hn hrv hT hE hno⟩
-        · by_cases hT : ∃ m₁ x, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x
-          · obtain ⟨m₁, x, hT⟩ := hT
+        · by_cases hT : ∃ f' m₁ x, Cfg.ToAbiRet (m.withAddrs f') a.fn.sig.ret v m₁ x
+          · obtain ⟨f', m₁, x, hT⟩ := hT
             obtain ⟨kk, mm, h1, -, hA, hB⟩ := hX v hrv
             refine .inl ⟨_, h1, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], ?_⟩
             rintro l' ⟨s', lg'⟩ ⟨h, -⟩
@@ -251,14 +253,19 @@ theorem run_progress {s k a stk stk' m env T Δ L} {t : Tail} (lg : List Event) 
             | retInternal => exact notInternal hstk hn _ _ _ _ rfl
             | retIndetUB => exact notInternal hstk hn _ _ _ _ rfl
             | retOut _ hT' hE' hrs' hsn' =>
-              obtain ⟨m₁', hT'', he⟩ := hB _ _ hT'
+              obtain ⟨m₁', hT'', he⟩ := hB (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
+              rw [C.Mem.withAddrs_none] at hT''
               exact hex ⟨m₁', _, _, _, _, hT'', by rw [← he]; exact hE', hrs', hsn'⟩
             | retOutRefused _ hT' hE' hno' =>
-              obtain ⟨m₁', hT'', he⟩ := hB _ _ hT'
-              exact hrf ⟨m₁', _, _, hT'', by rw [← he]; exact hE', hno'⟩
+              obtain ⟨m₁', hT'', he⟩ := hB _ _ _ hT'
+              refine hrf ⟨⟨_, m₁', _, _, hT'', by rw [← he]; exact hE'⟩, ?_⟩
+              rintro ⟨m₁, x, m₃, m₄, h₁, h₂, h₃⟩
+              obtain ⟨m₁'', h₁', he'⟩ := hA (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
+              rw [C.Mem.withAddrs_none] at h₁'
+              exact hno' ⟨m₁'', x, m₃, m₄, h₁', by rw [he']; exact h₂, h₃⟩
             | retOutUB _ hno =>
-              obtain ⟨m₁', hT', -⟩ := hA _ _ hT
-              exact hno ⟨_, _, hT'⟩
+              obtain ⟨m₁', hT', -⟩ := hA _ _ _ hT
+              exact hno ⟨_, _, _, hT'⟩
           · exact .inr ⟨none, _, .retOutUB hn hrv hT⟩
   · exact .inr (code_progress hck L lg hsuf fun r f h => hret ⟨r, f, h⟩)
 
