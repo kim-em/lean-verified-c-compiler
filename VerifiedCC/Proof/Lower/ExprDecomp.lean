@@ -685,7 +685,7 @@ theorem ptrCompound_idx {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
   rcases h with h | h | h | h
   · cases fl <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
-      exact ⟨h.1.1.1.2, h.1.1.2⟩
+      exact ⟨h.1.1.1.1.2, h.1.1.1.2⟩
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
   · simp [AggSrcT] at h
@@ -696,7 +696,7 @@ theorem ptrCompound_sz {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
     (h : SrcTAt Y fl false (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : 0 < sz := by
   rcases h with h | h | h | h
   · cases fl <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, decide_eq_true_eq,
-      Bool.false_eq_true, ite_false] at h <;> exact h.2
+      Bool.false_eq_true, ite_false] at h <;> exact h.1.2
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
   · simp [AggSrcT] at h

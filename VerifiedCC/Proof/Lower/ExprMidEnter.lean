@@ -409,6 +409,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
       cases hk <;> simp [C.arithFltOf] at hf
     have hty := tr_nodeAt ht (fun _ _ => rfl) (fun _ _ => rfl) (by simp [Typed.fltNode, flt?_none_of_int h₂])
     simp only [Typed.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
+    replace hty := hty.1
     replace h₁ := styOf?_unflag h₁ (fun _ h => by cases h)
     replace h₂ := styOf?_unflag h₂ (fun _ h => by cases h)
     have hconv : Typed.compoundConv tc fc = true := hty.2.1
@@ -438,6 +439,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     have hty := tr_nodeAt ht (fun _ _ => rfl) (fun _ _ => rfl)
       (by simp [Typed.fltNode, Typed.isFlt, Typed.fltOf, flt?_none_of_int h₁])
     simp only [Typed.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
+    replace hty := hty.1
     replace h₁ := styOf?_unflag h₁ (fun _ h => by cases h)
     replace h₂ := styOf?_unflag h₂ (fun _ h => by cases h)
     have hnbl : kl ≠ .bool := ne_bool_of hty.1.1.2 hty.2.2 hkl
@@ -459,6 +461,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     obtain ⟨hv, hsome⟩ := hns
     have hty := tr_nodeAt ht (fun _ _ => rfl) (fun _ _ => rfl) rfl
     simp only [Typed.node', Bool.and_eq_true] at hty
+    replace hty := hty.1
     obtain ⟨⟨⟨⟨⟨-, hptr⟩, -⟩, -⟩, -⟩, hsz⟩ := hty
     have hsz : 0 < _ := of_decide_eq_true hsz
     obtain ⟨τ, hτ, hnf⟩ := isPtr_inv hptr
@@ -481,6 +484,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     obtain ⟨hv, hsome⟩ := hns
     have hty := tr_nodeAt ht (fun _ _ => rfl) (fun _ _ => rfl) rfl
     simp only [Typed.node', Bool.and_eq_true] at hty
+    replace hty := hty.1
     obtain ⟨⟨-, hptr⟩, -⟩ := hty
     obtain ⟨τ, hτ, hnf⟩ := isPtr_inv hptr
     rw [hXT] at hal
