@@ -89,6 +89,39 @@ theorem argVals_alike (hm : ReadsAlike X m' m) (es : List Ast.Expr) : argVals X 
   | nil => rfl
   | cons e es ih => simp only [argVals, argVal_alike hm e, ih]
 
+/-- **A string literal argument** `"…"` of type `char[n]`, decayed
+(`Red.stringLit`, `Red.arrayDecay`; C17 6.4.5p6, 6.3.2.1p3) and converted
+to the parameter's pointer type by only adding qualifiers (`addsQuals`:
+`char *` to `const char *`, 6.3.2.3p2), as for `printf("hello\n")`: its
+value is the start of the literal's block `b`, when that block is one
+the decay accepts (`DecayOK`). -/
+theorem ptrVal_strArg {s : String} {tA : QualType} {la : SrcPos} {cst₁ fe₁ : Bool} {rp₁ : List ConvKind}
+    {td : QualType} {cat₁ : ValueCat} {loc₁ : SrcPos} {cst fe : Bool} {rp : List ConvKind} {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} {q₀ q : QualType} {b : BlockId} {blk : Block}
+    (hrt : runtimeArray tA.ty = false) (hsb : X.L.strBlock X.act.unit s = some b) (hblk : m.blocks b = some blk)
+    (hok : DecayOK blk (decayExtent X.L X.act m (.mk (.stringLit s) tA .lvalue la)).1
+      (decayExtent X.L X.act m (.mk (.stringLit s) tA .lvalue la)).2)
+    (htd : td.ty = .pointer q₀) (hty : ty.ty = .pointer q) (hq : addsQuals (.pointer q₀) q = true) :
+    ptrVal X m (.mk (.conv .pointerToPointer
+      (.mk (.conv .arrayDecay (.mk (.stringLit s) tA .lvalue la) cst₁ fe₁ rp₁) td cat₁ loc₁) cst fe rp) ty cat loc) =
+      some (.blk b 0) := by
+  simp only [ptrVal, decayPtr_stringLit hrt hsb hblk hok, Ast.Expr.ty, htd, hty]
+  exact castPtr_of_addsQuals _ hq
+
+/-- The value of a string literal argument (`ptrVal_strArg`) as an
+argument (`argVal`). -/
+theorem argVal_strArg {s : String} {tA : QualType} {la : SrcPos} {cst₁ fe₁ : Bool} {rp₁ : List ConvKind}
+    {td : QualType} {cat₁ : ValueCat} {loc₁ : SrcPos} {cst fe : Bool} {rp : List ConvKind} {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} {q₀ q : QualType} {b : BlockId} {blk : Block}
+    (hrt : runtimeArray tA.ty = false) (hsb : X.L.strBlock X.act.unit s = some b) (hblk : m.blocks b = some blk)
+    (hok : DecayOK blk (decayExtent X.L X.act m (.mk (.stringLit s) tA .lvalue la)).1
+      (decayExtent X.L X.act m (.mk (.stringLit s) tA .lvalue la)).2)
+    (htd : td.ty = .pointer q₀) (hty : ty.ty = .pointer q) (hq : addsQuals (.pointer q₀) q = true) :
+    argVal X m (.mk (.conv .pointerToPointer
+      (.mk (.conv .arrayDecay (.mk (.stringLit s) tA .lvalue la) cst₁ fe₁ rp₁) td cat₁ loc₁) cst fe rp) ty cat loc) =
+      some (.ptr (.blk b 0)) :=
+  argVal_of_ptrVal (ptrVal_strArg hrt hsb hblk hok htd hty hq)
+
 /-- A pure argument, done, is its value. -/
 theorem PE.done_argVal {k : RExpr} (h : PE X m e k) (hd : k.done.isSome) {w : Val} (hv : argVal X m e = some w) :
     ∃ fp, Reads fp ∧ k = .val w fp := by
@@ -98,6 +131,20 @@ theorem PE.done_argVal {k : RExpr} (h : PE X m e k) (hd : k.done.isSome) {w : Va
   · obtain ⟨q', fp, hq', hfp, rfl⟩ := h.done_ptr hd (by simp [hq])
     rw [hq] at hq'; cases hq'; exact ⟨fp, hfp, rfl⟩
 end
+
+/-- The values of a sole string literal argument (`argVal_strArg`), as
+`exec_callN` asks them for `printf("hello\n")`. -/
+theorem argVals_strArg {X : Ctx} {m : Mem} {s : String} {tA : QualType} {la : SrcPos} {cst₁ fe₁ : Bool}
+    {rp₁ : List ConvKind} {td : QualType} {cat₁ : ValueCat} {loc₁ : SrcPos} {cst fe : Bool} {rp : List ConvKind}
+    {ty : QualType} {cat : ValueCat} {loc : SrcPos} {q₀ q : QualType} {b : BlockId} {blk : Block}
+    (hrt : runtimeArray tA.ty = false) (hsb : X.L.strBlock X.act.unit s = some b) (hblk : m.blocks b = some blk)
+    (hok : DecayOK blk (decayExtent X.L X.act m (.mk (.stringLit s) tA .lvalue la)).1
+      (decayExtent X.L X.act m (.mk (.stringLit s) tA .lvalue la)).2)
+    (htd : td.ty = .pointer q₀) (hty : ty.ty = .pointer q) (hq : addsQuals (.pointer q₀) q = true) :
+    argVals X m [.mk (.conv .pointerToPointer
+      (.mk (.conv .arrayDecay (.mk (.stringLit s) tA .lvalue la) cst₁ fe₁ rp₁) td cat₁ loc₁) cst fe rp) ty cat loc] =
+      some [.ptr (.blk b 0)] := by
+  simp [argVals, argVal_strArg hrt hsb hblk hok htd hty hq]
 
 /-- Each of `kas` is the corresponding one of `es` partly evaluated. -/
 inductive PEs (X : Ctx) (m : Mem) : List Ast.Expr → List RExpr → Prop
