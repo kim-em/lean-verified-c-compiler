@@ -2702,13 +2702,17 @@ the one the link resolves the symbol to, whose block
 `InitBlock.objUnit` sizes from the definition, of a complete compatible
 type (6.7.6.2p4, 6.2.7p2, `Linked.WF.defTypes`), so beside `int
 a[10]`, `a[9]` reads the definition's last element and `a[10]` is past
-its end. The element's size divides the definition's
-(`Linked.WF.elemDiv`, which compatibility already implies).
+its end. The element's size divides the definition's, and that size
+is positive (`Linked.WF.elemDiv`, which compatibility already implies:
+an array's declared size is greater than zero, 6.7.6.2p1).
 An object that no C unit compiled here defines (its definition a C
 library's, an assembly file's or another compiler's) is the
 environment's block (`InitBlock.objEnv`), positive and a multiple of
 each used declaration's element size. When a declaration gives it a
-size (`extern int a[10];` in another unit), that is its size. When none
+size (`extern int a[10];` in another unit), that is its size, which
+`Linked.WF.elemDiv` asks be positive and a multiple of each used
+declaration's element size (6.7.6.2p1, 6.2.7p2), so that the block
+exists. When none
 does (every unit declares it `T a[];`), its size is free in the
 semantics, since C17 leaves the extent to the definition (6.7.6.2p4,
 6.2.7p2), and `Main.ImageMem` fixes it to the size of the object symbol

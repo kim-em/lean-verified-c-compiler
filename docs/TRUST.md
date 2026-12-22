@@ -2162,7 +2162,9 @@ assumes of the other code in the process:
   and `F.incs` has an entry for each of the latter, with its element
   size. The object's block (`C.InitBlock.objEnv`) is positive and a
   multiple of each such element size; its size is a declaration's when
-  one gives it a size (the object is then in `F.objs`), and otherwise
+  one gives it a size (the object is then in `F.objs`; the link check
+  asks that size be positive and a multiple of each used element size,
+  `C.Linked.WF.elemDiv`, C17 6.7.6.2p1, 6.2.7p2), and otherwise
   free in the C semantics (C17 leaves the extent to the definition,
   6.7.6.2p4, 6.2.7p2), fixed by `Main.ImageMem` to the size of the
   object symbol the link selects for its label (`Open.symSize`, the

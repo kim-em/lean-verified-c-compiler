@@ -3602,6 +3602,17 @@ theorem link_check_multidim : True := by
     expectEq (wfLinks? [sDef ++ declKw ++ " struct S a[]; int f(void) { return a[1].x; }"]) (some (true, true))
     expectEq (wfLinks? [sDef ++ "struct S a[2] = {{1}};", sDef ++ declKw ++ " struct S a[]; int f(void) { return a[1].x; }"]) (some (true, true))
     expectEq (wfLinks? [sDef ++ "struct S a[2] = {{1}};", sDef ++ declKw ++ " struct S a[2]; int f(void) { return a[1].x; }"]) (some (true, true))
+    -- Refused: a used `int a[]` beside a declaration or a definition of
+    -- size zero (GNU `int a[0]`; C17 6.7.6.2p1 asks a positive size), as
+    -- no block of the object holds an element (`C.Linked.WF.elemDiv`).
+    -- An unused one beside it is not the clause's.
+    let zeroMsg := "the element size of a used declaration of 'a' as an array of unknown size does not divide the size of its definition or of another declaration, or one of those sizes is zero (a model restriction: C.Linked.WF.elemDiv, #1207)"
+    let incUse := declKw ++ " int a[]; int f(void) { return a[0]; }"
+    expectEq (wfLinks? [declKw ++ " int a[0];", incUse]) (some (false, false))
+    expectEq (([declKw ++ " int a[0];", incUse].mapM elabUnit?).map CLinkCheck.problem) (some (some zeroMsg))
+    expectEq (wfLinks? ["int a[0];", incUse]) (some (false, false))
+    expectEq ((["int a[0];", incUse].mapM elabUnit?).map CLinkCheck.problem) (some (some zeroMsg))
+    expectEq (wfLinks? [declKw ++ " int a[2];", incUse]) (some (true, true))
     -- A volatile one stays refused, beside a definition too
     -- (`C.Linked.WF.volSized`, #1207).
     let volUse := declKw ++ " volatile int a[]; int f(void) { return a[1]; }"

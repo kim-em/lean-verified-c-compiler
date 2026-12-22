@@ -594,13 +594,17 @@ structure Linked.WF (L : Linked) : Prop where
   /-- The element size of a used declaration of an array of unknown length
   divides the size of every declaration of the object that has one, the
   definition's included (C17 6.2.5p20: an array is a contiguous set of
-  elements; 6.2.7p2: the declarations are compatible). A requirement of
-  this model, as `sameSize`, stated of the sizes the units' tables give,
-  so that the object's block, sized by its definition, holds whole
-  elements of every unit's element type. -/
+  elements; 6.2.7p2: the declarations are compatible), and that size is
+  positive (C17 6.7.6.2p1: an array's size is greater than zero, so a
+  declaration compatible with one of unknown length of elements of
+  positive size has positive size). A requirement of this model, as
+  `sameSize`, stated of the sizes the units' tables give, so that the
+  object's block, sized by its definition or by another unit's
+  declaration, holds whole elements of every unit's element type and
+  at least one. -/
   elemDiv : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → ∀ d' ∈ L.objDecls s, ∀ e n,
     incElemSize L.target (L.comps d.1) d.2.type.ty = some e →
-    objSize L.target (L.comps d'.1) d'.2.type.ty = some n → e ∣ n
+    objSize L.target (L.comps d'.1) d'.2.type.ty = some n → e ∣ n ∧ 0 < n
   /-- A used declaration of an array of unknown length has no volatile
   part (`hasVolatile`): a non-defining `volatile uint32_t regs[];` is refused (a
   model restriction, issue #1207: the boundary's volatile ranges,
