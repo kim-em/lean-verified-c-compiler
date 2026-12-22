@@ -231,9 +231,16 @@ over a weak definition in a libc unit: `__init_tls`, `__libc_start_init`,
 (`-O1`, the DSOs with `-fPIC -shared`, the executables `-no-pie`) and
 run through the loader as a command (`ld-musl-x86_64.so.1 ./t.exe`,
 which bypasses the executable's `PT_INTERP`), all five pass, which is
-the reference run (MUSL.md's K13 for the static one). The ordinary
-interpreter launch was not measured: the reference path under `/lib` is
-not writable here. What each test needs:
+the reference run (MUSL.md's K13 for the static one). The reference
+path under `/lib` is not writable here, so the ordinary interpreter
+launch was first measured through the run guard (MUSL-SH-3,
+`scripts/musl_run_guard.py`, 2026-12-22): an unprivileged user and mount
+namespace with an overlay that places the hash-checked `libc.so` at
+`/lib/ld-musl-x86_64.so.1`. A `musl-gcc -pie -fPIE -Wl,-z,now` program
+(`PT_INTERP` `/lib/ld-musl-x86_64.so.1`, `DT_NEEDED` `libc.so` only),
+launched by its interpreter against the gcc-built `libc.so` of this
+build, printed its output and returned its status (3); the host's
+`/lib` was unchanged. The five tests have not yet been run that way. What each test needs:
 
 | Test | Its executable | Its DSO |
 |---|---|---|
