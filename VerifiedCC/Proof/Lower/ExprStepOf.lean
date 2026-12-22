@@ -64,7 +64,7 @@ def CodeHead : St → Prop
 section
 variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-/-- A list of statements starting with an instruction or an `ite`. -/
+/-- A list of statements starting with a non-volatile instruction or an `ite`. -/
 def HeadOf : List St → Prop
   | s :: _ => CodeHead s
   | [] => False
@@ -81,13 +81,14 @@ theorem headOf_setsFrom (n : Nat) (es : List AExpr) (i : Instr) (hv : Cfg.isVol 
   | cons e es => obtain ⟨t, e⟩ := e; first | exact rfl | exact trivial
 
 /-- A head of a volatile access (`OwnAt.vload`, `vstore`): its own code is
-the one volatile instruction, of a volatile lvalue conversion or simple
-assignment. -/
+the one volatile instruction, a `vload` of a volatile lvalue conversion
+or a `vstore` of a simple assignment to a volatile lvalue. -/
 def VolHead (k : C.RExpr) (c : List St) : Prop :=
   ∃ i, c = [.instr i] ∧ Cfg.isVol i = true ∧
     ((∃ e cf fe rp ty kid, k = .op (.conv .lvalue e cf fe rp) ty [kid] ∧ e.ty.quals.volatile = true ∧
-        ∀ q, ty.ty ≠ .composite q) ∨
-      ∃ lv rv ty kl kr, k = .op (.assign lv rv) ty [kl, kr] ∧ lv.ty.quals.volatile = true)
+        (∀ q, ty.ty ≠ .composite q) ∧ ∃ t, ∃ x : Temp t, ∃ p al rk, i = .vload x p al rk) ∨
+      ∃ lv rv ty kl kr, k = .op (.assign lv rv) ty [kl, kr] ∧ lv.ty.quals.volatile = true ∧
+        ∃ t p, ∃ v : Expr t, ∃ al, i = .vstore p v al)
 
 /-- **A head's own code starts with a non-volatile instruction or an
 `ite`** (`HeadOf`), or is
@@ -96,8 +97,8 @@ the `trap` of `__builtin_trap()`, or is a volatile access's
 theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n') :
     HeadOf c ∨ (∃ ty nm fe, k = .op (.builtin .trap ⟨[]⟩ nm fe) ty [] ∧ c = [.trap]) ∨ VolHead k c := by
   cases ho with
-  | vload _ hs _ hv => exact .inr (.inr ⟨_, rfl, rfl, .inl ⟨_, _, _, _, _, _, rfl, hv, styOf?_noComp hs⟩⟩)
-  | vstore _ _ _ _ hv => exact .inr (.inr ⟨_, rfl, rfl, .inr ⟨_, _, _, _, _, rfl, hv⟩⟩)
+  | vload _ hs _ hv => exact .inr (.inr ⟨_, rfl, rfl, .inl ⟨_, _, _, _, _, _, rfl, hv, styOf?_noComp hs, _, _, _, _, _, rfl⟩⟩)
+  | vstore _ _ _ _ hv => exact .inr (.inr ⟨_, rfl, rfl, .inr ⟨_, _, _, _, _, rfl, hv, _, _, _, _, rfl⟩⟩)
   | cond h =>
     left
     cases h with
@@ -339,11 +340,13 @@ theorem srcT_not_vassign {Y : Typed.Ctx} {fl : Bool} {lv rv : Ast.Expr} {ty c l}
 
 /-- At `vol := false`, a typed node is no volatile head (`VolHead`): the
 one dismissal left of the volatile heads, in `exprCode_step`, which
-iii-2c-2 replaces by their simulation (`C.Step.vol`). -/
+iii-2c-2 replaces by their simulation: a successful access
+(`Lc.Step.vol`, by `C.Step.vol` with the same event) and a failed one
+(`Lc.Step.volUB`, by C's `Step.volUB` or C going wrong). -/
 -- vol := false: generalised by c-2a-iii-2c
 theorem tr_not_volHead {Y : Typed.Ctx} {fl : Bool} {k : C.RExpr} {c : List St} (ht : TRAt Y fl false k)
     (hv : VolHead k c) : False := by
-  obtain ⟨_, -, -, ⟨e, cf, fe, rp, ty, kid, rfl, hv, hc⟩ | ⟨lv, rv, ty, kl, kr, rfl, hv⟩⟩ := hv
+  obtain ⟨_, -, -, ⟨e, cf, fe, rp, ty, kid, rfl, hv, hc, -⟩ | ⟨lv, rv, ty, kl, kr, rfl, hv, -⟩⟩ := hv
   · cases ht with
     | op hst _ => obtain ⟨_, _, hst⟩ := hst; exact srcT_not_vload hst hc hv
   · cases ht with
@@ -411,7 +414,8 @@ theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : Setti
     · exact .inl (.inr ⟨0, _, .inl hp, .inl .trapped⟩)
     · exact .inl (.inl hb)
   · -- A volatile access: no typed node at `vol := false` (`tr_not_volHead`);
-    -- c-2a-iii-2c-2 replaces this by the labelled step (`C.Step.vol`).
+    -- c-2a-iii-2c-2 replaces this by the simulation of both `Lc.Step.vol`
+    -- and `Lc.Step.volUB`.
     -- vol := false: generalised by c-2a-iii-2c
     exact (tr_not_volHead hth hvh).elim
   obtain ⟨s, rest, rfl, hsh⟩ := hho.cons

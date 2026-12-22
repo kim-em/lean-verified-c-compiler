@@ -111,7 +111,7 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
   envBad := fun h hu => RelAt.envBad h hu
   trap := fun h ht => RelAt.trap h ht
   progress := fun h hf => by
-    rcases rel_progress (exprFactsAt fl) hS h hf with h | h | h
+    rcases rel_progress hS.rets (fun hA hX hc => (exprFactsAt fl).codeOK hS hA hX hc) h hf with h | h | h
     · exact .inl h
     · exact .inr (.inl h)
     · exact .inr (.inr (.inr h))
