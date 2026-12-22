@@ -15,10 +15,10 @@ returned value (`RetVal`). It holds when the expression starts
 (`retR_start`): `Typed`'s check of `return e`, kept by the typing
 invariant (`TypedC`) while `e` is unevaluated, gives `RetR` of the
 lowered `e` and the lowered function's result type, by the result type
-of a lowered expression (`lowR_valOk`, `LowRTy.lean`) and of a lowered
+of a lowered expression (`lowR_valOkAt`, `LowRTy.lean`) and of a lowered
 function type (`sigOf?_retAt`). With the floats slice, `Typed` asks `e`
 for the function's slice or floating type (`sameVal`), and the result
-type is that of `lowR_valOkT` and `sigOf?_ret_of`.
+type is that of `lowR_valOkTAt` and `sigOf?_ret_of`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -34,7 +34,7 @@ open VerifiedCC.Frontend.Slice (Ty)
 function's result type. Without the floats slice,
 `Typed` asks the result's slice type to be the function's; with it, the
 result's slice and floating types (`sameVal`), so the lowered result is
-the scalar or floating type of the function's result (`lowR_valOkT`). -/
+the scalar or floating type of the function's result (`lowR_valOkTAt`). -/
 theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.Act} {a' : Lc.Act} {X : SCtx}
     {fl : Bool} {e : Ast.Expr} {k : C.Cont} {stk : List C.Frame} {m : C.Mem} {n : Nat} {code : List St}
     {r : Option AExpr} {n₁ : Nat} (hA : ActRAt fl ps us P a a')
