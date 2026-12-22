@@ -11,6 +11,7 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
 - c-2a-iii-0 (#1190, TRUSTED): the `vol` flag in `Typed` and `Slice` (`sliceV?`).
 - c-2a-ii (#1271, TRUSTED): `VolAccAt` from the designation invariant. `InvAt.novol` is deleted. `VolTouchAgg` and `Block.VolAggAt` count arrays of volatile elements (C17 6.7.3p7).
 - c-2a-iii-2a (#1256): `vol` threaded through the lowering typing. Sites still fixed at `vol := false` carry the comment `-- vol := false: generalised by c-2a-iii-2 M3`.
+- c-2a-iii-2b-0 (#1298): the operand shape of volatile nodes in `GR` (`VolOK`, `IsLv`, `VolKids`). `Progress/Static.lean` still discharges it at `NodeOK` nodes with `nodeOK_not_volOK`, which iii-2b replaces.
 
 ## Planned
 - c-2a-iii-2b: `NodeOK`/`GR` admit volatile scalar loads and assignments; progress and preservation through `Step.vol`/`volUB`; the fixed sites made generic; progress at a concrete volatile load redex (the progress half of the cstep test). Any site that needs the lowering heads keeps a pin, commented `-- vol := false: generalised by c-2a-iii-2c`.
