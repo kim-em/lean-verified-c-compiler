@@ -56,7 +56,7 @@ VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subse
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
     "dfold": ("dfold.c", "floats"),
-    "ticks": ("ticks.c", "volatile"),
+    "vcount": ("vcount.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
     # Demos of an option, whose source another row builds without it.
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
@@ -95,13 +95,15 @@ DEMOS = {
 # and crc32-g3, which took those roles over; bytetype: a byte member read
 # through a cast, #599 C2; trace-va: a variadic definition called with
 # trailing arguments, varargs-defs PR 1a, which took trace.c's construct
-# over from the library-unit demo, vsum.c the demo now).
+# over from the library-unit demo, vsum.c the demo now; ticks: static
+# volatile objects read and stored, c-2c's first flip, vcount.c, a
+# volatile read-modify-write, the demo now).
 # Former demos that are library units (compiled with -c, neither linked
 # nor run): trace.c, varargs-defs' demo before PR 1a admitted its
 # variadic definition.
 LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype", "trace-va"]
+           "isqrt", "crc32", "bytetype", "trace-va", "ticks"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -330,6 +332,31 @@ check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* 
       and gen.classify("bounds.volatile", "x", rules) == "volatile"
       and gen.classify("slice.function", "the function 'f' is a variadic definition without a prototype, outside "
                        "the slice", rules) == "functions")
+check("classify: c-2c's slice.volatile refusals are volatile",
+      gen.classify("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the slice "
+                   "(a volatile read-modify-write)", rules) == "volatile")
+# A volatile object refused for its shape is refused for its type without
+# the volatile qualifiers too, where that is outside the slice
+# (Slice.volRestTy, #1387 round 4): its own diagnostic, quoting that type,
+# keeps the type's own unblocker (the messages are lean-cc's).
+_VR = ("outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to "
+       "float and double, to void, to structures and unions and to arrays of slice types and of float and double, of "
+       "fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, "
+       "to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not "
+       "realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)")
+check("classify: the type of a refused volatile object, without its qualifiers, keeps its own unblocker",
+      all(gen.classify_all("slice.type", f"{w} has type '{t}', " + _VR, rules) == [u] for w, t, u in [
+          ("the global 'v'", "__int128", "unsupported"), ("the global 'v'", "long double", "unsupported"),
+          ("the global 'v'", "double _Complex", "complex"), ("the global 'v'", "an enumerated type", "enums-abi"),
+          ("the global 'v'", "_Atomic int", "atomics"), ("the global 'v'", "aligned(8) int", "attributes"),
+          ("'v' in 'f'", "long double", "unsupported"), ("'v' in 'f'", "array of long double", "unsupported")])
+      and gen.classify_all("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a "
+                           "function type: it points to a variadic function type, outside the slice (a call through "
+                           "a pointer to a variadic function is a later fn-ptr step's, not F3b's)", rules) == ["fn-ptr"]
+      and gen.classify_all("slice.volatile", "the global 'p' has type 'volatile pointer to a function type', outside "
+                           "the slice's volatile objects (only volatile integer types other than _Bool, __int128 and "
+                           "the enumerated types, not realigned by a GNU aligned attribute, and arrays of fixed, "
+                           "positive lengths of them)", rules) == ["volatile"])
 check("classify: a call without a prototype outside the slice is functions",
       gen.classify("slice.call", "a call without a prototype (of a function declared without one, or through a type "
                    "without one) is outside the slice unless it is a direct call, by the function's own C name, either "
@@ -1869,7 +1896,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype",
-                                      "trace-va", "trace"]:
+                                      "trace-va", "trace", "ticks"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             # (A row with bench is always linked.)
@@ -2025,11 +2052,8 @@ try:
     G_ = ("only the integer types other than __int128, pointers to slice types and to structures and unions, "
           "structures and unions, and one-dimensional arrays of them, const or not, not volatile")
     demo_diags_ = {
-        "ticks": [("slice.type", f"a variable has type 'volatile unsigned char', outside the slice ({G_})")]
-        + [("slice.type", f"the global '{g_}' has type 'volatile unsigned char', outside the slice ({G_})")
-           for g_ in ("status", "data")]
-        + [("bounds.volatile", f"the global '{g_}' has a volatile part, which the compiler does not lower "
-                               "yet (milestone 4, volatile part (c))") for g_ in ("status", "data")],
+        "vcount": [("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the "
+                                      "slice (a volatile read-modify-write)")],
         "vfilter": [("slice.abi", "the function 'keep' has a parameter or result outside the ABI relation's "
                                   "domain (such as a va_list parameter), outside the slice")],
         "mandel": [("slice.type", f"'{v_}' in '{fn_}' has type 'double', outside the slice ({G_})")
@@ -2052,7 +2076,7 @@ try:
     # Their witnesses (mandel was floats' demo before #692's S3b; its old
     # refusals still classify so; listsort, void-ptr's before #221, left
     # with void-ptr's retirement, #808).
-    fix_wit_ = dict(ticks="volatile",
+    fix_wit_ = dict(vcount="volatile",
                     vfilter="abi-domain", mandel="floats")
     dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in fix_wit_])
     dfpp_, _, _ = gen.analyse(dfx_, wubs_, wrules_)

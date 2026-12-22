@@ -334,7 +334,7 @@ def volAgg : List String := ["internal: a volatile structure or union assignment
 rejected, its plain twin lowers -/
 
 #guard rejections "int f(volatile int *p) { return *p; }" =
-  ["slice.type", "slice.type", "slice.type", "slice.type"]
+  ["slice.type", "slice.type", "slice.volatile"]
 #guard (lowerSrc "int f(volatile int *p) { return *p; }").isOk = false
 #guard (lowerSrc "int f(int *p) { return *p; }").isOk = true
 

@@ -118,16 +118,22 @@ theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Gl
   refine ⟨rfl, liftOpt_ok hsz, rfl, ?_⟩
   cases g.status <;> simp <;> decide
 
-/-- A lowered object has no volatile part (milestone 4: `Lower.global`
-refuses one until volatile part (c)). -/
-theorem global_noVol {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
-    (h : Lower.global T cs g = .ok y) : C.hasVolatile g.type = false := by
+
+/-- **A lowered object's volatile part is of the admitted shape**
+(`Compile.volScopeB` at `constCoverFuel`: non-enumerated integer
+(`.int`) and pointer scalars, and arrays of fixed length of them): the one fact of the lowering's gate
+on volatile globals that `Main.volsCovered` reads. The gate
+(c-2c) asks `volScopeB constCoverFuel` of the type of each object with a
+volatile part it admits. -/
+theorem global_volScope {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) (hv : C.hasVolatile g.type = true) :
+    Compile.volScopeB Compile.constCoverFuel g.type = true := by
   unfold Lower.global at h
-  obtain ⟨_, hv, -⟩ := bind_ok h
-  have := liftOpt_ok hv
-  cases hc : C.hasVolatile g.type
+  obtain ⟨_, hg, -⟩ := bind_ok h
+  have := liftOpt_ok hg
+  cases hc : Compile.volScopeB Compile.constCoverFuel g.type
+  · rw [hv, hc] at this; cases this
   · rfl
-  · rw [hc] at this; cases this
 
 /-- **A lowered object's volatile part is of the admitted shape**
 (`Compile.volScopeB` at `constCoverFuel`: non-enumerated integer

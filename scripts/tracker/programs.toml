@@ -645,6 +645,16 @@ root = "scripts/tracker/classics"
 srcs = ["ticks.c"]
 link = true
 run = true
+
+[[program]]
+name = "vcount"
+title = "An event counter bumped by a handler (volatile read-modify-write)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["vcount.c"]
+link = true
+run = true
 witness = "volatile"
 
 [[program]]
