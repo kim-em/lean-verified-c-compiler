@@ -584,7 +584,7 @@ the lowered load succeeds, and the redex is undefined
 example (hty : FCompTy L.target k .add l ct tc fc (.flt .f64) .f64 .add)
     (hal : C.alignOf L.target l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
     (ha : a.eval G ρ = some (.ptr p)) {ρ₁ : Cfg.Temps} {m₁' : C.Mem} {x₀ : C.Val}
-    (hl₀ : m.Load (.flt .f64) al p b off m₁' x₀)
+    (hl₀ : m.LoadV (.flt .f64) al p b off m₁' x₀)
     (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind L.target l.ty)) m ρ₁ m₁) :
     C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p []
       (.f64 0x4010000000000000) [⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩]) m := by
@@ -592,7 +592,7 @@ example (hty : FCompTy L.target k .add l ct tc fc (.flt .f64) .f64 .add)
     (f₁ := []) (f₂ := [⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩]) (yv := .f64 0x4010000000000000)
     rfl hty (by simp) hal hv ha hld
   · exfalso
-    obtain ⟨hb, ho⟩ := loadV_resolve (.other (by simp) hl₀) hl
+    obtain ⟨hb, ho⟩ := loadV_resolve hl₀ hl
     exact hnc.2 ⟨_, List.mem_singleton_self _, ⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩, by simp, by
       simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, C.FFmt.bytes, C.touchKind, C.Chunk.isCplx]
       try (split <;> simp), by simp⟩
@@ -713,7 +713,7 @@ C's step to the loaded `+0.0` (C17 6.5.2.4p2), or the redex is
 undefined. -/
 example (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (.flt .f64, al)) (hk : C.arithFltOf L.target k = some .f64)
-    (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.Load (.flt .f64) al p b off m₁ (.f64 0))
+    (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.LoadV (.flt .f64) al p b off m₁ (.f64 0))
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) {ρ'' : Cfg.Temps} {m₂ : C.Mem}
     (hst : InstrStep G ((ρ.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0x3FF0000000000000))
       (.store a (.temp (⟨1⟩ : Temp (.flt .f64))) al) m₁ ρ'' m₂) :
@@ -780,7 +780,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux l.ty = some (.flt .f64, al))
     (hk : C.arithFltOf Target.x86_64_linux k = some .f64)
     (hs : C.FltIncDecInSlice Target.x86_64_linux k l.ty.ty ct.ty) (hra : ReadsBelow 0 a)
-    (hl : m.Load (.flt .f64) al p b off m₁ (.f64 0))
+    (hl : m.LoadV (.flt .f64) al p b off m₁ (.f64 0))
     (hq : a.eval G ρ = some (.ptr p)) {mL : C.Mem} (hm : C.Mem.MemEq m₁ mL)
     (hn : ¬ ∃ ρ' mL', InstrStep G
       ((ρ.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0)).set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 0x3FF0000000000000))

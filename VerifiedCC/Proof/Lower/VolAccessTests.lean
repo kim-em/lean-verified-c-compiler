@@ -137,7 +137,7 @@ theorem lc_load_unrelated_block :
 /-- **The fact is kept through C's load**, as a combined operation's
 store uses its load's witness (`MidHAt.step`, `compStage_stuck`). -/
 example : IR.NoVolHit mem2 1 4 4 :=
-  (mem2_local.hit 4 4).keep (VolKeep.loadV (.other (fun _ h => by cases h) plain_load))
+  (mem2_local.hit 4 4).keep (VolKeep.loadV (Mem.LoadV.ofNonChar plain_load (fun _ h => by cases h)))
 
 /-! ### The initialisations of a local, beside a volatile global
 
@@ -196,7 +196,8 @@ theorem lc_nload_stuck :
   | load he hl hnv =>
     have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval G (ρpq (.blk 0 4) (.blk 0 4)) = some (.ptr (.blk 0 4)) := by decide
     rw [hq] at he; cases he
-    cases hl with
+    obtain ⟨_, _, hl₀⟩ := Mem.LoadV.toLoad hl
+    cases hl₀ with
     | mk hr _ _ => cases hr; exact nload_hits hnv
 
 /-- ... only on the hit: in `memN`, the same bytes not volatile, it
@@ -205,8 +206,8 @@ theorem lc_nload_memN_steps :
     InstrStep G (ρpq (.blk 0 4) (.blk 0 4)) (.load (t := .cint) ⟨3⟩ (.temp ⟨1⟩) 4 (readKind T intTy)) memN
       ((ρpq (.blk 0 4) (.blk 0 4)).set ⟨.cint, ⟨3⟩⟩ (.int 7)) memN :=
   .load (q := .blk 0 4) (by decide)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl
-      (.int (exposeInts _ [7, 0, 0, 0]) rfl))
+    (Mem.LoadV.ofNonChar (.mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl
+      (.int (exposeInts _ [7, 0, 0, 0]) rfl)) (fun _ h => by cases h))
     (LocalNoVol.hit (b := 0) (fun blk h => by
       simp only [memN, ↓reduceIte, Option.some.injEq] at h; subst h
       exact Block.not_volatileAt_of_volFree (by decide +kernel)) 4 4)

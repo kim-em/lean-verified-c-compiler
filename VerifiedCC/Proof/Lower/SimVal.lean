@@ -285,11 +285,11 @@ theorem ChunkR.loadAt {T : Target} {q : QualType} {c : C.Chunk} {t : Sty} {al' :
     (hl : m.LoadV c al p b off m' v) : IR.LoadAt (readKind T q) m (Cfg.chunkOf t) al p b off m' v := by
   rcases h with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact readKind_loadAt hacc hl
-  · have hf : readKind T q = .plain := by unfold readKind; rw [hacc]
+  · have hf : readKind T q = .plain := by unfold readKind; rw [hacc]; rfl
     rw [hf]
-    exact load_bool_int (hl.load_of_nonChar (by intro _ e; cases e))
+    exact load_bool_int (hl.load_of_nonPick rfl)
   · have hf : readKind T q = .fnPtr := by unfold readKind; rw [hacc]
     rw [hf]
-    exact hl.load_of_nonChar (by intro _ e; cases e)
+    exact hl.load_of_nonPick rfl
 
 end VerifiedCC.Proof.Lower

@@ -343,7 +343,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
     exact (vaListGetFp_pres hg).trans ((commit_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs =>
     exact (loadV_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
-  | fincDec _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
+  | fincDec _ _ _ hl _ hs => exact (loadV_pres hl).trans (store_pres hs)
   | intPtrAdd _ _ _ hl _ hc hs =>
     exact (loadV_pres hl).trans ((commitAdd_pres _ _ _).trans ((conv_pres hc).trans (store_pres hs)))
   | loadNullptr _ _ hl => exact load_pres hl

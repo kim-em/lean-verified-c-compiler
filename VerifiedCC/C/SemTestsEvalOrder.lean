@@ -1092,6 +1092,17 @@ theorem compound_read_expose_refused (r : RExpr) (bs : List AByte) (m' : Mem) :
     simp only [compoundLhs, SemTestsR2.compNode, Option.some.injEq] at hl; subst hl
     cases ha
     cases hld with
+    | wide _ hl₁ _ hp _ =>
+      cases hl₁ with
+      | mk hres _ _ =>
+        cases hres
+        cases hp with
+        | mk hb _ _ hex =>
+          obtain ⟨i, -, hu⟩ := hex
+          simp only [SemTestsR3.fragMem, ite_true, Option.some.injEq] at hb; subst hb
+          simp only [SemTestsR3.fragBlk] at hu
+          repeat' split at hu
+          all_goals cases hu
     | other _ hld =>
     cases hld with
     | mk hres hb hd =>
