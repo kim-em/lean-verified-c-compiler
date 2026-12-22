@@ -96,7 +96,6 @@ def mainDecl : FunctionDecl := (program.functions.toList.find? (·.symbol == "ma
 /-- `main`'s body. -/
 def mainBody : FunctionBody := mainDecl.body.get!
 
-theorem find_main : program.functions.toList.find? (·.symbol == "main") = some mainDecl := by rfl
 theorem mainDecl_body : mainDecl.body = some mainBody := by rfl
 theorem fnDecl_type : fnDecl.type = fnvFty := by rfl
 theorem phDecl_type : phDecl.type = phFty := by rfl

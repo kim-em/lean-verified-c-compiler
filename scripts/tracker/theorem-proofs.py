@@ -1,32 +1,61 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Lean FRO, LLC.
-"""scripts/tracker/theorem-proofs.py: the proofs of the tracker's sample
-theorems (docs/TRACKER.md, Theorems; issue #698).
+"""scripts/tracker/theorem-proofs.py: the statements and proofs of the
+tracker's sample theorems (docs/TRACKER.md, Theorems; issue #698;
+docs/design/TRACKER-THEOREMS.md sections 3.6 and 10.1).
 
-For each row of scripts/tracker/theorems.toml that names its proofs
-(`proofs`, one per statement, in the row's `namespace`), this script
-checks with Lean, in a tree where `lake build TrackerTheorems` has run,
-that each statement is a definition of a proposition (of type `Prop`)
-declared in the row's `file`, whose value is the generic statement
-applied to the row's program and a fact (`Common.CSpecOf
-NAMESPACE.program FACT`, then `Common.MachineSpecOf NAMESPACE.program
-FACT` with the same `FACT`, TrackerTheorems/Statements.lean), the fact
-`Common.Says P` for a property `P` of what the program passes to
-`putchar` (which property is for the reader: the page shows it), with
-`NAMESPACE.program` declared in the row's `ast` module (checked for a
-row with no proofs named too), that each proof is a theorem whose own
-declared type is exactly its statement (the constant itself, not a term
-that elaborates against it), and that the proof depends on the standard
-axioms only (`propext`, `Classical.choice`, `Quot.sound`; `#print
-axioms`). The result is one line per statement: PASS, FAIL (the reason
-is printed), or SKIP for a row whose proofs are not named yet (the page
-says no proof is named yet).
+For each row of scripts/tracker/theorems.toml, drafts without `proofs`
+included, this script checks with Lean, in a tree where `lake build
+TrackerTheorems` has run, that:
 
-  theorem-proofs.py [--toml PATH]
+- each statement is a definition of a proposition declared in the row's
+  `file` whose value is, as written, the generic statement of its place
+  (`Common.CSpecOf UNITS W FACT`, then `Common.MachineSpecOf UNITS W
+  FACT` with the same UNITS, W and FACT; TrackerTheorems/Statements.lean);
+- UNITS is the one-element list `[M.program]` of the row's `ast`
+  module's program, declared in that module;
+- W is the row's `world` module's `world` (declared there), or `{}`
+  without one;
+- the world's start is `.main`, the only start so far, and the row's
+  programs.toml row is linked and run (`link = true`, or one bench/run.py
+  workload, and `run = true`, since its measured run starts at `main`);
+- the world's `libc` is the row's resolved `libc`, every function of it
+  one with a contract in this revision (`putchar`), and the world has no
+  `stdin`: the parts of `Common.WorldFits` decidable without the units,
+  checked on drafts too (that the whole world fits the units is a
+  conjunct of `CSpecOf`, which the row's proof proves);
+- FACT is `Common.Says W (Common.Piece SEP K S)` or
+  `Common.Says W (Common.Word LSEP L WSEP N S)`, with literal arguments
+  and a non-empty S;
+- for a row with `math` and `fact` (required with `proofs`): the math
+  module's import closure holds no module of the semantics
+  (`VerifiedCCSpec`, `VerifiedCC`, `Main`, `VerifiedCCLogic`,
+  `TrackerTheorems.Logic`, `LeanCFrontend.Interp`); `NAMESPACE.FACT` is a
+  theorem declared in the math module; and each proof is, as written,
+  `RUN.mono (Common.says_of_outcome … NAMESPACE.FACT)`, so the fact the
+  page shows is the math module's;
+- each proof is a theorem whose own declared type is exactly its
+  statement (the constant itself, not a term that elaborates against it),
+  depending on the standard axioms only (`propext`, `Classical.choice`,
+  `Quot.sound`; `#print axioms`).
+
+The result is one line per statement: PASS, FAIL (the reason is
+printed), or SKIP, for a row whose proofs are not named yet (a draft:
+every check above but the proofs' own). What needs no Lean (that a row
+with proofs names its math and fact, its programs.toml row and its libc)
+is checked first, then the math closure, then the pair probe (each
+statement's form, by one validator for both; the units; the world; the
+two facts' agreement; the fact's module), then each proof. A condition
+both statements share fails both verdicts. A row named with --skip (one
+whose program module's check was a SKIP on this host) is a SKIP of each
+statement, unchecked.
+
+  theorem-proofs.py [--toml PATH] [--skip PROGRAM]...
 
 Exit status 1 if any statement fails, 2 on a usage or input error.
 """
 import argparse
+import importlib.util
 import os
 import re
 import subprocess
@@ -39,9 +68,32 @@ import theoremrows  # noqa: E402
 
 THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
 PROGRAMS = os.path.join(REPO, "scripts", "tracker", "programs.toml")
-LEAN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
-LEAN_FILE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)*\.lean")
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
+
+# The Lean names the checks read (TrackerTheorems/Common.lean,
+# Statements.lean, Text.lean, Says.lean).
+C = "TrackerTheorems.Common"
+TEMPLATES = [f"{C}.CSpecOf", f"{C}.MachineSpecOf"]
+MONOS = [f"{C}.CSpecOf.mono", f"{C}.MachineSpecOf.mono"]
+WORLD = f"{C}.World"
+WORLD_START = f"{C}.World.start"
+WORLD_LIBC = f"{C}.World.libc"
+WORLD_STDIN = f"{C}.World.stdin"
+# The library functions with a contract in this revision: `WorldFits`
+# refuses a world listing any other, and one with a `stdin`. Checked on
+# drafts too, where a false `WorldFits` has no proof to fail.
+SUPPORTED_LIBC = ["putchar"]
+LIBFN = f"{C}.LibFn"
+# The starts the checker takes: `Common.Start` has `.main` only so far.
+STARTS = [f"{C}.Start.main"]
+SAYS = f"{C}.Says"
+# `Common.Piece` is an `export` alias of TrackerTheorems/Text.lean's.
+PIECES = ["TrackerTheorems.Text.Piece"]
+SAYS_OF = f"{C}.says_of_outcome"
+# The import closure of a math module holds none of these (section 10.1):
+# a module with one of the roots, or under one of the prefixes.
+IMPURE_ROOTS = ["VerifiedCCSpec", "VerifiedCC", "Main", "VerifiedCCLogic"]
+IMPURE_PREFIXES = ["TrackerTheorems.Logic", "LeanCFrontend.Interp"]
 
 
 class InputError(Exception):
@@ -60,64 +112,248 @@ def module_of(file):
     return file[: -len(".lean")].replace("/", ".")
 
 
-# Each row's statements, in order, are these, applied to the row's
-# `program` and one fact, the same for both (TrackerTheorems/Statements.lean).
-TEMPLATES = ["TrackerTheorems.Common.CSpecOf", "TrackerTheorems.Common.MachineSpecOf"]
+def lean_names(xs):
+    return "[" + ", ".join(f"`{x}" for x in xs) + "]"
 
 
-def probe_text(ns, stmt, proof, module, ast_module, template, first=None):
-    """A Lean file that checks the statement `ns.stmt` (and, if `proof` is
-    given, the proof `ns.proof`), printing PROBE-OK, or PROBE-FAIL and
-    the reason. `first`, for the machine-code statement, is the row's C
-    statement, whose fact it must state too."""
-    s, p = f"{ns}.{stmt}", f"{ns}.{proof}" if proof else None
-    proof_part = ""
-    if p:
-        proof_part = f"""  let some (.thmInfo t) := env.find? "{p}".toName | throwError "PROBE-FAIL the proof is not a theorem"
-  unless t.type == .const s [] do throwError "PROBE-FAIL the proof's declared type is not the statement"
+HELPERS = r"""
+namespace TheoremProbe
+open Lean
+
+partial def listElems (e : Expr) : Option (List Expr) :=
+  let e := e.consumeMData
+  if e.isAppOfArity ``List.nil 1 then some []
+  else if e.isAppOfArity ``List.cons 3 then (listElems e.appArg!).map (e.appFn!.appArg!.consumeMData :: ·)
+  else none
+
+def natLit? (e : Expr) : Option Nat :=
+  match e.consumeMData with
+  | .lit (.natVal n) => some n
+  | e => if e.isAppOfArity ``OfNat.ofNat 3 then
+           (match e.appFn!.appArg!.consumeMData with | .lit (.natVal n) => some n | _ => none)
+         else none
+
+def pieceOK (pieces : List Name) (e : Expr) : Bool :=
+  let e := e.consumeMData
+  pieces.any (e.isAppOfArity · 3) &&
+    (let c := e.appFn!.appFn!.appArg!.consumeMData
+     c.isAppOfArity ``Char.ofNat 1 && (natLit? c.appArg!).isSome) &&
+    (natLit? e.appFn!.appArg!).isSome &&
+    (match e.appArg!.consumeMData with | .lit (.strVal s) => s ≠ "" | _ => false)
+
+def charLit (c : Expr) : Bool :=
+  let c := c.consumeMData
+  c.isAppOfArity ``Char.ofNat 1 && (natLit? c.appArg!).isSome
+
+/-- `Word LSEP L WSEP W S`, with literal arguments and a non-empty `S`. -/
+def wordOK (e : Expr) : Bool :=
+  let e := e.consumeMData
+  e.isAppOfArity ``TrackerTheorems.Text.Word 5 &&
+    (let as := e.getAppArgs
+     charLit as[0]! && (natLit? as[1]!).isSome && charLit as[2]! && (natLit? as[3]!).isSome &&
+       (match as[4]!.consumeMData with | .lit (.strVal s) => s ≠ "" | _ => false))
+
+/-- Whether `fact` is `Says W piece` or `Says W word`, with literal arguments. -/
+def factOK (says : Name) (pieces : List Name) (W fact : Expr) : Bool :=
+  let fact := fact.consumeMData
+  fact.isAppOfArity says 2 && fact.appFn!.appArg!.consumeMData == W &&
+    (pieceOK pieces fact.appArg! || wordOK fact.appArg!)
+
+end TheoremProbe
 """
-    axioms = f"#print axioms {p}\n" if p else ""
-    first_part = ""
-    if first:
-        first_part = f"""  let some (.defnInfo dc) := env.find? "{ns}.{first}".toName | throwError "PROBE-FAIL there is no {ns}.{first}"
-  unless dc.value.consumeMData.getAppNumArgs == 2 && dc.value.consumeMData.appArg! == v.appArg! do
-    throwError "PROBE-FAIL the statement's fact is not {ns}.{first}'s"
+
+# The closure probe's one helper: it imports only the math module, which
+# need not import TrackerTheorems.Text (HELPERS names its `Word`).
+IMPURE = r"""
+namespace TheoremProbe
+open Lean
+
+def impure (roots prefixes : List Name) (m : Name) : Bool :=
+  roots.contains m.getRoot || prefixes.any (·.isPrefixOf m)
+
+end TheoremProbe
 """
-    return f"""import TrackerTheorems
+
+
+def stmt_check(name, template, module, tag):
+    """Lean lines checking that `name` is a definition of a proposition
+    declared in `module` whose value is, as written, `template` applied to
+    three arguments, binding its value as `v{tag}`: the one validator of a
+    statement, used for both of a row's statements in the pair probe."""
+    return f"""  let s{tag} := `{name}
+  let some (.defnInfo d{tag}) := env.find? s{tag} | throwError "PROBE-PAIR-FAIL {name}: the statement is not a definition"
+  unless d{tag}.type == .sort .zero do throwError "PROBE-PAIR-FAIL {name}: the statement is not a proposition"
+  unless modOf s{tag} == some `{module} do
+    throwError m!"PROBE-PAIR-FAIL {name}: the statement is declared in {{(modOf s{tag}).getD .anonymous}}, not {module}"
+  let v{tag} := d{tag}.value.consumeMData
+  unless v{tag}.getAppFn.isConstOf `{template} && v{tag}.getAppNumArgs == 3 do
+    throwError "PROBE-PAIR-FAIL {name}: the statement is not {template} UNITS W FACT"
+"""
+
+
+def pair_text(row, ast_module, imports, world_module, libc, fact):
+    """A Lean file that checks what a row's two statements share, printing
+    PROBE-PAIR-OK, or PROBE-PAIR-FAIL and the reason, which fails both verdicts: each
+    statement is its place's (stmt_check, the same validator for both); the
+    C statement's units are the row's program, its world the row's (start
+    `.main`, the row's libc, no stdin) and its fact a `Says` of a literal
+    Piece or Word; the machine statement states the same units, world and
+    fact; and the row's fact is a theorem of its math module."""
+    ns = row["namespace"]
+    c_name, m_name = (f"{ns}.{x}" for x in row["statements"])
+    module = module_of(row["file"])
+    wname = f"{ns}.world"
+    if world_module:
+        world_part = f"""  unless W == .const `{wname} [] do throwError "PROBE-PAIR-FAIL {c_name}: the statement's world is not {wname}"
+  unless modOf `{wname} == some `{world_module} do throwError "PROBE-PAIR-FAIL {wname} is not declared in {world_module}"
+"""
+    else:
+        world_part = f"""  let w0 ← liftTermElabM do instantiateMVars (← Term.elabTermAndSynthesize (← `(({{}} : {WORLD}))) none)
+  unless W == w0 do throwError "PROBE-PAIR-FAIL {c_name}: the statement's world is not \\{{}}, and the row has no world"
+"""
+    libc_list = ", ".join(f"{LIBFN}.{x}" for x in libc)
+    fact_part = ""
+    if fact:
+        f_name = f"{ns}.{fact}"
+        math_module = module_of(row["math"])
+        fact_part = f"""  let some (.thmInfo _) := env.find? `{f_name} | throwError "PROBE-PAIR-FAIL {f_name} is not a theorem"
+  unless modOf `{f_name} == some `{math_module} do throwError "PROBE-PAIR-FAIL {f_name} is not declared in {math_module}"
+"""
+    imps = "".join(f"import {m}\n" for m in ["Lean"] + imports)
+    return f"""{imps}{HELPERS}
 open Lean Elab Command Meta in
 run_cmd do
   let env ← getEnv
-  let s := "{s}".toName
-  let some (.defnInfo d) := env.find? s | throwError "PROBE-FAIL the statement is not a definition"
-  unless d.type == .sort .zero do throwError "PROBE-FAIL the statement is not a proposition"
-  let some idx := env.getModuleIdxFor? s | throwError "PROBE-FAIL the statement has no module"
-  let mod := env.header.moduleNames[idx.toNat]!
-  unless mod == "{module}".toName do throwError m!"PROBE-FAIL the statement is declared in {{mod}}, not {module}"
-  let prog := "{ns}.program".toName
-  let some pidx := env.getModuleIdxFor? prog | throwError "PROBE-FAIL there is no {ns}.program"
-  unless env.header.moduleNames[pidx.toNat]! == "{ast_module}".toName do
-    throwError "PROBE-FAIL {ns}.program is not declared in {ast_module}"
-  -- The statement is, as written, the template applied to the row's program and a fact.
-  let v := d.value.consumeMData
-  unless v.getAppFn == .const "{template}".toName [] && v.getAppNumArgs == 2 && v.appFn!.appArg! == .const prog [] do
-    throwError "PROBE-FAIL the statement is not {template} {ns}.program FACT"
-  -- The fact is one about what the program passes to `putchar`: `Common.Says P`.
-  let fact := v.appArg!
-  unless fact.getAppFn == .const "TrackerTheorems.Common.Says".toName [] && fact.getAppNumArgs == 1 do
-    throwError "PROBE-FAIL the statement's fact is not TrackerTheorems.Common.Says P"
-{first_part}{proof_part}  logInfo "PROBE-OK"
-{axioms}"""
+  let modOf (n : Name) : Option Name := (env.getModuleIdxFor? n).map fun i => env.header.moduleNames[i.toNat]!
+{stmt_check(c_name, TEMPLATES[0], module, "C")}  let units := vC.getAppArgs[0]!.consumeMData
+  let W := vC.getAppArgs[1]!.consumeMData
+  let some us := TheoremProbe.listElems units | throwError "PROBE-PAIR-FAIL {c_name}: the statement's units are not a list as written"
+  unless us.length == 1 do throwError "PROBE-PAIR-FAIL {c_name}: the statement has {{us.length}} units, and the row 1"
+  unless us[0]!.isConst && us[0]!.constName!.getString! == "program" && modOf us[0]!.constName! == some `{ast_module} do
+    throwError "PROBE-PAIR-FAIL {c_name}: unit 1 of the statement is not a program declared in {ast_module}"
+{world_part}  unless TheoremProbe.factOK `{SAYS} {lean_names(PIECES)} W vC.getAppArgs[2]! do
+    throwError "PROBE-PAIR-FAIL {c_name}: the statement's fact is not {SAYS} W ({PIECES[0]} SEP K S) or {SAYS} W (TrackerTheorems.Text.Word LSEP L WSEP N S), with literal arguments and a non-empty S"
+  -- The world: its start `.main`, the row's libc, and no stdin (WorldFits).
+  let st ← liftTermElabM <| withTransparency .all <| whnf (mkApp (mkConst `{WORLD_START}) W)
+  unless {lean_names(STARTS)}.any (st.getAppFn.isConstOf ·) do
+    throwError "PROBE-PAIR-FAIL the world's start is not .main, the only start taken so far"
+  let want ← liftTermElabM do instantiateMVars (← Term.elabTermAndSynthesize (← `(([{libc_list}] : List {LIBFN}))) none)
+  unless (← liftTermElabM (withTransparency .all (isDefEq (mkApp (mkConst `{WORLD_LIBC}) W) want))) do
+    throwError "PROBE-PAIR-FAIL the world's libc is not the row's ({', '.join(libc)})"
+  let sd ← liftTermElabM <| withTransparency .all <| whnf (mkApp (mkConst `{WORLD_STDIN}) W)
+  unless sd.isAppOf ``Option.none do
+    throwError "PROBE-PAIR-FAIL the world has a stdin, which no function of this revision reads (WorldFits)"
+{stmt_check(m_name, TEMPLATES[1], module, "M")}  unless vM.getAppArgs.map (·.consumeMData) == vC.getAppArgs.map (·.consumeMData) do
+    throwError "PROBE-PAIR-FAIL the C and machine statements ({c_name}, {m_name}) do not state the same units, world and fact"
+{fact_part}  logInfo "PROBE-PAIR-OK"
+{"".join(proof_text(row, k, fact) for k in range(len(row["proofs"])))}"""
 
 
-def check(ns, stmt, proof, file, ast, template, first=None):
-    """None if the statement `ns.stmt` is a proposition defined in `file`
-    that is `template ns.program FACT` (with `ns.first`'s `FACT`, given
-    `first`), with `ns.program` declared in `ast`, and (given `proof`) `ns.proof` is a theorem of exactly that
-    type with the standard axioms only; else the reason it is not."""
+def proof_text(row, k, fact):
+    """Lean commands, after the pair probe's in its file, that check the
+    row's proof `k` of its statement `k`: a theorem whose declared type is
+    exactly the statement, as written `RUN.mono (Common.says_of_outcome …
+    NAMESPACE.FACT)`, printing PROBE-P{k}-OK or PROBE-P{k}-FAIL and the
+    reason, and its axioms (a command's error does not stop the next)."""
+    ns = row["namespace"]
+    s, p = f"{ns}.{row['statements'][k]}", f"{ns}.{row['proofs'][k]}"
+    mono_part = ""
+    if fact:
+        f_name = f"{ns}.{fact}"
+        mono_part = f"""  let pv := t.value.consumeMData
+  let pas := pv.getAppArgs
+  let lemma := `{SAYS_OF}
+  unless pv.getAppFn.isConstOf `{MONOS[k]} && pas.size ≥ 2 &&
+      (let h := pas[pas.size - 2]!.consumeMData
+       h.getAppFn.isConstOf lemma && h.getAppNumArgs ≥ 1 && h.appArg!.consumeMData.isConstOf `{f_name}) do
+    throwError m!"PROBE-P{k}-FAIL the proof is not, as written, RUN.mono ({{lemma}} _ {f_name})"
+"""
+    return f"""
+open Lean Elab Command Meta in
+run_cmd do
+  let env ← getEnv
+  let some (.thmInfo t) := env.find? `{p} | throwError "PROBE-P{k}-FAIL the proof is not a theorem"
+  unless t.type == .const `{s} [] do throwError "PROBE-P{k}-FAIL the proof's declared type is not the statement"
+{mono_part}  logInfo "PROBE-P{k}-OK"
+#print axioms {p}
+"""
+
+
+def closure_text(math_module):
+    """A Lean file that checks the math module's import closure (section 10.1)."""
+    return f"""import Lean
+import {math_module}
+{IMPURE}
+open Lean Elab Command in
+run_cmd do
+  let bad := (← getEnv).header.moduleNames.filter (TheoremProbe.impure {lean_names(IMPURE_ROOTS)} {lean_names(IMPURE_PREFIXES)})
+  unless bad.isEmpty do
+    logInfo m!"semantic modules in the closure: {{bad.toList.take 3}}"
+    throwError "PROBE-FAIL the math module {math_module} imports the semantics"
+  logInfo "PROBE-OK"
+"""
+
+
+def lean_output(text):
+    """(exit status, output) of Lean on the file TEXT."""
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
         probe = os.path.join(d, "Probe.lean")
         with open(probe, "w", encoding="utf-8") as f:
-            f.write(probe_text(ns, stmt, proof, module_of(file), module_of(ast), template, first))
+            f.write(text)
+        p = subprocess.run(["lake", "lean", probe], cwd=REPO, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, env=dict(os.environ, TMPDIR=d))
+    return p.returncode, p.stdout
+
+
+# A Lean error line (`FILE:LINE:COL: error: BODY`), and a check's tagged
+# rejection: a body that starts with PROBE-TAG-FAIL.
+ERROR_LINE = re.compile(r"^(?:\S.*?:\d+:\d+: )?error: (.*)$")
+TAGGED = re.compile(r"PROBE-([A-Z0-9]+)-FAIL (.*)")
+
+
+def errors(stdout):
+    """The bodies of the errors Lean reports, in order."""
+    return [m.group(1) for m in map(ERROR_LINE.match, stdout.splitlines()) if m]
+
+
+def unexplained(rc, stdout, tags):
+    """None if Lean's exit status `rc` is accounted for: 0, or 1 with every
+    error Lean reports a tagged rejection (its body starting PROBE-TAG-FAIL)
+    of one of the commands that ran (`tags`: PAIR and P{k} for each proof
+    checked), each of which fails its own verdict (tagged_why); else why
+    not (an error no check of this file reports, or a nonzero exit with no
+    error), which fails every verdict of the file."""
+    if rc == 0:
+        return None
+    # Only Lean's ordinary rejection status (1) can be a check's own: a
+    # signal (a negative status) or any other ended the run abnormally,
+    # and no verdict of it stands.
+    if rc != 1:
+        return f"Lean ended abnormally (exit status {rc}): " + " ".join(stdout.split())[:400]
+    errs = errors(stdout)
+    if errs and all((m := TAGGED.match(e)) and m.group(1) in tags for e in errs):
+        return None
+    return f"Lean exited {rc}, with an error no check reports: " + " ".join(stdout.split())[:400]
+
+
+def tagged_why(stdout, tag):
+    """None if Lean printed PROBE-TAG-OK, else why not: the reason of the
+    error whose body starts PROBE-TAG-FAIL, or Lean's output."""
+    for e in errors(stdout):
+        m = TAGGED.match(e)
+        if m and m.group(1) == tag:
+            return m.group(2).strip()
+    if not re.search(rf"^PROBE-{tag}-OK$", stdout, re.M):
+        return "Lean does not accept it: " + " ".join(stdout.split())[:400]
+    return None
+
+
+def run_probe(text):
+    """(output, None) if Lean printed PROBE-OK, else (output, the reason)."""
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
+        probe = os.path.join(d, "Probe.lean")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write(text)
         # `lake lean` finds the imports' build outputs in Lake's artifact
         # cache too; its scratch files go to the private TMPDIR, removed here.
         p = subprocess.run(["lake", "lean", probe], cwd=REPO, stdout=subprocess.PIPE,
@@ -125,42 +361,131 @@ def check(ns, stmt, proof, file, ast, template, first=None):
     out = " ".join(p.stdout.split())
     m = re.search(r"PROBE-FAIL ([^\n]*)", p.stdout)
     if m:
-        return m.group(1).strip()
+        return p.stdout, m.group(1).strip()
     if p.returncode != 0 or not re.search(r"^PROBE-OK$", p.stdout, re.M):
-        return "Lean does not accept it: " + out[:400]
-    if not proof:
-        return None
-    name = re.escape(f"{ns}.{proof}")
-    m = re.search(rf"^'{name}' depends on axioms: \[([^\]]*)\]$", p.stdout, re.M)
+        return p.stdout, "Lean does not accept it: " + out[:400]
+    return p.stdout, None
+
+
+def axioms_why(stdout, name):
+    """None if `name` depends on the standard axioms only, else why not."""
+    n = re.escape(name)
+    m = re.search(rf"^'{n}' depends on axioms: \[([^\]]*)\]$", stdout, re.M)
     if m:
         extra = {a.strip() for a in m.group(1).split(",")} - STANDARD
         if extra:
             return f"it depends on axioms beyond the standard ones: {', '.join(sorted(extra))}"
-    elif not re.search(rf"^'{name}' does not depend on any axioms$", p.stdout, re.M):
-        return "no axiom report: " + out[:400]
-    return None
+        return None
+    if re.search(rf"^'{n}' does not depend on any axioms$", stdout, re.M):
+        return None
+    return "no axiom report: " + " ".join(stdout.split())[:400]
+
+
+def programs_rows():
+    """programs.toml's rows by name; ValueError if two share a name."""
+    return theoremrows.programs(PROGRAMS)
+
+
+def workloads():
+    """bench/run.py's workloads, by name."""
+    spec = importlib.util.spec_from_file_location("bench_run", os.path.join(REPO, "bench", "run.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return {w["name"]: w for w in m.WORKLOADS}
+
+
+def runnable(q, ws=None):
+    """Whether the programs.toml row `q` is built linked and run, as
+    collect.py builds it: a row with `bench` is a workload recipe the
+    replay accepts (theoremrows.workload_recipe, the rule theorem-ast.py's
+    load_rows applies: one known bench/run.py workload of WS, bench/run.py's
+    by default, of one source of this repository with defines only), which
+    is always linked; `bench = []` builds nothing; any other row is linked
+    with `link = true`."""
+    if q is None or not q.get("run"):
+        return False
+    if "bench" in q:
+        try:
+            theoremrows.workload_recipe(q.get("name"), q, workloads() if ws is None else ws)
+        except ValueError:
+            return False
+        return True
+    return bool(q.get("link"))
+
+
+def row_verdicts(r, q, ws=None):
+    """[(kind, statement, proof, reason)] for the row `r` (its programs.toml
+    row `q`): kind PASS, FAIL or SKIP. A condition both statements share
+    fails both: the row's own fields and the math closure here, then the
+    pair probe (pair_text: each statement's form, the units, the world,
+    the facts' agreement, the fact's module), before either proof's own
+    check (proof_text)."""
+    ns, stmts, proofs = r["namespace"], r["statements"], r["proofs"]
+    n = len(stmts)
+
+    def all_(kind, why):
+        return [(kind, stmts[i], proofs[i] if proofs else None, why) for i in range(n)]
+    # What needs no Lean: the row's own fields and its programs.toml row.
+    if proofs and "math" not in r:
+        return all_("FAIL", "a row with proofs names its math module and fact (math, fact)")
+    if not runnable(q, ws):
+        return all_("FAIL", "the program's programs.toml row is not linked and run (link = true, or one bench"
+                            " workload of one repository source with defines only, and run = true), as a hosted"
+                            " start's must be")
+    unsupported = [x for x in r["libc"] if x not in SUPPORTED_LIBC]
+    if unsupported:
+        return all_("FAIL", f"the row's libc lists {', '.join(unsupported)}, with no contract in this revision"
+                            f" (WorldFits: {', '.join(SUPPORTED_LIBC)} only)")
+    if "math" in r:
+        _, why = run_probe(closure_text(module_of(r["math"])))
+        if why:
+            return all_("FAIL", why)
+    world_module = module_of(r["world"]) if "world" in r else None
+    imports = ["TrackerTheorems"] + [module_of(r[k]) for k in ("file", "world", "math") if k in r]
+    rc, stdout = lean_output(pair_text(r, module_of(r["ast"]), imports, world_module, r["libc"], r.get("fact")))
+    tags = {"PAIR"} | {f"P{k}" for k in range(n) if proofs and proofs[k]}
+    why = tagged_why(stdout, "PAIR") or unexplained(rc, stdout, tags)
+    if why:
+        return all_("FAIL", why)
+    out = []
+    for k in range(n):
+        proof = proofs[k] if proofs else None
+        if not proof:
+            out.append(("SKIP", stmts[k], None, None))
+            continue
+        why = tagged_why(stdout, f"P{k}") or axioms_why(stdout, f"{ns}.{proof}")
+        out.append(("FAIL" if why else "PASS", stmts[k], proof, why))
+    return out
 
 
 def main(argv):
     ap = argparse.ArgumentParser(prog="theorem-proofs.py")
     ap.add_argument("--toml", default=THEOREMS)
+    ap.add_argument("--skip", action="append", default=[], metavar="PROGRAM",
+                    help="a row whose program module's check was a SKIP on this host (theorem-ast.py): its"
+                         " statements are a SKIP, not checked")
     a = ap.parse_args(argv)
     try:
         rows = load_rows(a.toml)
-    except InputError as e:
+        progs = programs_rows()
+        ws = workloads()
+    except (InputError, ValueError, OSError) as e:
         print(f"theorem-proofs: {e}", file=sys.stderr)
         return 2
     status = 0
     for r in rows:
-        prog, ns = r.get("program"), r["namespace"]
-        proofs = r.get("proofs") or [None] * len(r["statements"])
-        for i, (stmt, proof, tmpl) in enumerate(zip(r["statements"], proofs, TEMPLATES)):
-            why = check(ns, stmt, proof, r["file"], r["ast"], tmpl, r["statements"][0] if i else None)
-            if why is not None:
-                what = f"{ns}.{proof} as a proof of {ns}.{stmt}" if proof else f"the statement {ns}.{stmt}"
+        prog, ns = r["program"], r["namespace"]
+        if prog in a.skip:
+            for stmt in r["statements"]:
+                print(f"SKIP {prog}: the statement {ns}.{stmt} is not checked here: its program module's check"
+                      " (theorem-ast.py) was a SKIP on this host")
+            continue
+        for kind, stmt, proof, why in row_verdicts(r, progs.get(prog), ws):
+            what = f"{ns}.{proof} as a proof of {ns}.{stmt}" if proof else f"the statement {ns}.{stmt}"
+            if kind == "FAIL":
                 print(f"FAIL {prog}: {what}: {why}")
                 status = 1
-            elif proof:
+            elif kind == "PASS":
                 print(f"PASS {prog}: {ns}.{proof} proves {ns}.{stmt}, with the standard axioms only")
             else:
                 print(f"SKIP {prog}: the statement {ns}.{stmt} checks; no proof named yet")

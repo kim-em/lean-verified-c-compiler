@@ -8528,3 +8528,20 @@ change in flight there has landed. Registered and run once on the PR.
 | `drv-fnaddr-declared-only` | Driver/FnAddr | FnAddr.externalFns: a function with external linkage that the unit defines counts as one it only declares | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: the address items of a defined global's flattened initialiser are not found (an automatic object's are, by the body walk) | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |
+
+## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
+
+The pair classifier of `VerifiedCCSpec/Frontend/UnionAdmit.lean`
+(#1228). The classifier is proved sound (`classify_sound`) and the
+enumeration's coverage is proved (`covers_sib`, `covers_own`); three
+mutations change the designation extraction, whose link to the semantics
+(A2) and to provenance (A3) is still to be proved, and one changes the
+coverage guard. Each is killed by its named test in
+tests/lean/UnionAdmitTests.lean. Registered and run on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ua-ptr-root-ws` | Frontend/UnionAdmit | ptrRootOk: an automatic pointer the full expression writes is a ptr root | tests/lean/UnionAdmitTests `ua_unresolved` | not measured |
+| `ua-named-unreached` | Frontend/UnionAdmit | Expr.desigPath: an automatic object whose address is taken is unreached | tests/lean/UnionAdmitTests `ua_unresolved` | not measured |
+| `ua-written-locals` | Frontend/UnionAdmit | Expr.writtenLocals: an increment or assignment of a named automatic object is not a write of it | tests/lean/UnionAdmitTests `ua_unresolved` | not measured |
+| `ua-covered-bitfield` | Frontend/UnionAdmit | coveredNode: a bit-field designator is covered | tests/lean/UnionAdmitTests `ua_covered` | not measured |
