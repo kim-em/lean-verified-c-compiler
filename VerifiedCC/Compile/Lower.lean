@@ -1115,7 +1115,7 @@ def setPaths (B : Lc.Stmt) : Lc.Stmt → Lc.Stmt
   | .ret v => .ret v
   | .trap => .trap
   | .dynExit ss j => .dynExit ss (setPaths B j)
-  | .dynAlloc sl n => .dynAlloc sl n
+  | .dynAlloc sl n dims => .dynAlloc sl n dims
   | .dynFree ss => .dynFree ss
   | .alloca x n => .alloca x n
 
@@ -1485,10 +1485,12 @@ exists, ours or foreign, and the linked source then reads the common as
 a declaration (`C.Linked.rewriteCommons`); when common storage wins, the
 link allocates it writable whatever the flag says. -/
 def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
-  -- No object with a volatile part yet (milestone 4, volatile part (c)):
-  -- the intake refuses one (`Slice.checkObjTy`), and the open process's
-  -- volatile ranges (`Open.volsOf`) are then empty.
-  let _ ← liftOpt s!"the global '{g.name}' has a volatile part" (if C.hasVolatile g.type then none else some ())
+  -- An object with a volatile part only of the shapes `volScopeB` admits
+  -- (volatile part (c), c-2c: integer and pointer scalars and fixed
+  -- arrays of them; the intake's `Bounds.volShape`, the same predicate,
+  -- refuses the others, and `Slice.volObjTy` the pointers too).
+  let _ ← liftOpt s!"the global '{g.name}' has a volatile part of a shape the lowering does not admit"
+    (if C.hasVolatile g.type && !volScopeB constCoverFuel g.type then none else some ())
   let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs g.type.ty)
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])

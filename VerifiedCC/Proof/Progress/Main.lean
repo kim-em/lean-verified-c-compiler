@@ -44,18 +44,19 @@ open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
 /-- **Progress** of linked units of the first slice, at either flag of
 the floats slice, from a startup memory up to recorded placement facts
 (`InitMemUpTo`, the statements' pinned initial memory). -/
-theorem progress {fl : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl false L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
+theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl vo L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
     ¬ Behaves (openLTS L E) (.wait [] m₀, []) (.stuck tr) := by
   intro hb
   cases hb with
   | @stuck _ s₁ hst hstk =>
-    obtain ⟨hf, hu, -, he, ht, hn⟩ := hstk
+    obtain ⟨hf, hu, hfa, he, ht, hn⟩ := hstk
     have hi := SJInvAt.star hU hst (sjInv_init h₀)
-    rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2 with h | h | h | h | ⟨l, s', h⟩
+    rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2 with h | h | h | h | h | ⟨l, s', h⟩
     · exact hf h
     · exact hu h
     · exact he h
     · exact ht h
+    · exact hfa h
     · exact hn l (s', s₁.2 ++ l.toList) ⟨h, rfl⟩
 
 /-- **Progress** for the linked program of a list of units (with their
@@ -68,7 +69,7 @@ theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Progra
     (hv : ∀ u ∈ units, AutoNoVol Target.x86_64_linux u.2)
     (h₀ : InitMemUpTo { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
     ¬ Behaves (openLTS { target := Target.x86_64_linux, profile, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
-  refine progress (fl := true) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
+  refine progress (fl := true) (vo := true) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
     fun P hP d hd b hb p hp => ?_, fun P hP => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu

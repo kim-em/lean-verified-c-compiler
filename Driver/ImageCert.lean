@@ -13,7 +13,7 @@ C proof and their profiles, in the image's ELF note order (which a linker script
 other than the order of the link's inputs; docs/LVCC-COMPILE.md, *Checking an image of frozen units*). Its format:
 
 ```
-{"format":"vcc-image-certificate","version":1,
+{"format":"vcc-image-certificate","version":2,
  "units":[{"program":TEXT,"profile":PROFILE}, ...]}
 ```
 
@@ -43,8 +43,13 @@ open LeanCFrontend VerifiedCC
 /-- The certificate's `format`. -/
 def formatName : String := "vcc-image-certificate"
 
-/-- The certificate's `version`. -/
-def formatVersion : Nat := 1
+/-- The certificate's `version`: 2 since each unit's profile names its
+trailing-array level (`AstRecord.profileJson`, `C.Profile.flexArrays`;
+S2a of #1037), which version 1's did not. A certificate of another
+version is refused (`parse`) after its JSON is parsed and checked for
+repeated members, and before its units' programs and profiles are
+decoded. -/
+def formatVersion : Nat := 2
 
 /-- One unit of a certificate: its program's canonical text, the program
 it decodes to, and its profile. -/
