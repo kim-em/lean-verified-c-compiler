@@ -1719,7 +1719,7 @@
   ]
  },
  "tests/driver/flags.sh": {
-  "digest": "47f4997eda93fb09cfb8751fd2569598c5a0ac7b3b6e2d13081a92db53d54598",
+  "digest": "08c8207724f69b86ac123928b8fa3efb029975add4b1b75feb681a0045e6475f",
   "none": [
    "# (docs/DRIVER.md). This checks argument parsing and pass-through, and,",
    "# (docs/PROFILE.md, CPU features), whatever the host gcc's default -march.",
@@ -1758,7 +1758,8 @@
    "case $du_lean in *\"app is the seed\"*) fail \"-MD solo.S du2.c -o app, app.d a hard link: app not replaced: $du_lean\" ;;",
    "*) fail \"-MD solo.S du2.c -o app, app.d a hard link: lean-cc $du_lean; gcc $du_gcc\" ;; esac",
    "# The completion trailer tests/run.sh checks (#773): each result line adds",
-   "mkdir -p \"$work/fxd1\" \"$work/fxd2\" && cp \"$work/fxa.c\" \"$work/fxd1/unit.c\" && cp \"$work/fxb.c\" \"$work/fxd2/unit.c\""
+   "mkdir -p \"$work/fxd1\" \"$work/fxd2\" && cp \"$work/fxa.c\" \"$work/fxd1/unit.c\" && cp \"$work/fxb.c\" \"$work/fxd2/unit.c\"",
+   "elif t1=$(note_field \"$work/fxu1.o\" 4) && t2=$(note_field \"$work/fxu2.o\" 4) && [ -n \"$t1\" ] && [ \"$t1\" != \"$t2\" ] \\\n&& grep -qF -- \"-fstrict-flex-arrays): unit.c (tag $t1) at level 0 and unit.c (tag $t2) at level 3; \" \"$out/fxuu.log\" && [ ! -e \"$work/fxuu\" ]; then"
   ],
   "target:lean-cc": [
    "(cd \"$work\" && \"$cc\" $f -c a.c -o fx.o 2>\"$out/cg.err\"); r=$?",

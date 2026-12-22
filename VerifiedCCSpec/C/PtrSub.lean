@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Ptr
 import VerifiedCCSpec.C.Layout
+import VerifiedCCSpec.C.Volatile
 
 /-!
 # The constructors of a pointer's subobject metadata
@@ -17,12 +18,14 @@ them to the same arguments, so they read no `Block` and no linked
 program: everything else is an explicit argument, in the context record
 `PCtx` (section 3, *The context of a rule*). Every constructor is total
 (section 3.2, *Metadata construction is total*): where a case condition
-of the final rules fails, the result is `PtrSub.whole`.
+of the final rules fails, the result is `PtrSub.whole`, except a decay
+whose extent cannot be computed, which keeps its input without evidence
+(cases (b) and (c)).
 
 No rule calls these functions yet (slice S2a's first part), and every
 pointer that enters the semantics from outside is whole (`EnvBytes`,
-`Mem.IntToPtr`): so every pointer the semantics makes has
-`PtrSub.whole`. The existing structural checks of stored fragments
+`Mem.IntToPtr`, `Mem.IntToFunPtr`): so every `.blk` and `.amb` pointer
+the semantics makes has `PtrSub.whole` (an `.addr` carries none). The existing structural checks of stored fragments
 (`Mem.wholePtr`, `Mem.WordReach`, `heldBytes`) compare whole
 pointers, subs included, and so only whole subs.
 -/
@@ -180,6 +183,11 @@ prescribes. -/
 def Des.flexEnd (ctx : PCtx) (d : Des) (p : List SubobjectStep) : Nat :=
   d.«at» + flexEndAt (ctx.obj d) (d.lim - d.«at») p
 
+/-- The index of the initial member of `d` (C17 6.7.2.1p15): its first
+member that is no zero-width bit-field (p12; as `fmCands`). -/
+def initIdx (d : Composite) : Option Nat :=
+  d.members.toList.findIdx? fun mb => mb.bitField.all (0 < ·.width)
+
 /-- The subobject at path `p` from the subobject `st` (offset, type) of
 `O`, by `stepAt?`: no element index is checked. -/
 def walkAt (O : ObjType) (st : Nat × QualType) : List SubobjectStep → Option (Nat × QualType)
@@ -204,21 +212,23 @@ section 3.8); otherwise its constant length, as far as whole elements
 fit below `d.lim` (a fresh view's span ends there); for another length
 the whole elements below `d.lim`, and for a member of a structure below
 the root, below that structure's end (`Des.memberEnd`, as `Sub.famElemIn`
-has it). An inferred count of elements of size 0 is 0. -/
+has it). Elements of size 0 are the declared ones (`Sub.elem`), none for
+another length. -/
 def Des.elemsOf (ctx : PCtx) (d : Des) (A : DObj) : Option (Nat × Nat) :=
   match A.ty with
   | .mk (.array e len) _ _ =>
     (ctx.obj d).size e.ty |>.map fun sz =>
-      let fit (hi : Nat) := if sz = 0 then 0 else (hi - A.off) / sz
-      (sz, if (ctx.fx d).flex A.path then fit (d.flexEnd ctx A.path)
+      let fit (hi : Nat) := (hi - A.off) / sz
+      (sz, if sz = 0 then (match len with | .fixed k => k | _ => 0)
+           else if (ctx.fx d).flex A.path then fit (d.flexEnd ctx A.path)
            else match len with
-             | .fixed k => if sz = 0 then k else min k (fit d.lim)
+             | .fixed k => min k (fit d.lim)
              | _ => fit (d.memberEnd ctx A.path))
   | _ => none
 
 /-- The object at path `p` of `d`'s root view (the function form of
-`Sub` under `d`'s policy): every element step within its array's
-elements (`Des.elemsOf`). -/
+`Sub` under `d`'s policy, which also keeps to the designation's span):
+every element step within its array's elements (`Des.elemsOf`). -/
 def Des.objAt? (ctx : PCtx) (d : Des) (p : List SubobjectStep) : Option DObj :=
   go ⟨[], d.«at», d.ty⟩ p
 where
@@ -268,7 +278,7 @@ def Des.up (ctx : PCtx) (d : Des) : List SubobjectStep → DObj → Bool → Lis
         if P.off ≠ C.off then none
         else match s with
           | .member c i => match (ctx.comps d.unit)[c]? with
-            | some dc => if dc.isUnion || i = 0 then some m else none
+            | some dc => if dc.isUnion || initIdx dc = some i then some m else none
             | none => none
           | .element i => if i = 0 then some false else none
       match k with
@@ -282,53 +292,86 @@ path to its parts). -/
 def Des.ancestorsOf (ctx : PCtx) (d : Des) (B : DObj) : List (DObj × Bool) :=
   if d.part && !d.elems then [] else d.up ctx B.path.reverse B true
 
+/-- Whether member `mb`, index `i`, of `dc` is a candidate at the
+address of `dc`'s object: the initial member of a structure, every
+member of a union (C17 6.7.2.1p15, p16), no bit-field. -/
+def atAddr (dc : Composite) (i : Nat) (mb : Member) : Bool :=
+  (dc.isUnion || initIdx dc = some i) && mb.bitField.isNone && mb.offset = 0
+
+/-- Whether `m` holds of `t` or of the type of an object at its address
+below it (as `Des.downIn` reaches them, element counts aside), with
+`tab c` whether it does below an object of composite `c`. -/
+def holdsAt (m : QualType → Bool) (tab : Nat → Bool) : QualType → Bool
+  | .mk (.array e l) q w => m (.mk (.array e l) q w) || holdsAt m tab e
+  | .mk (.composite c) q w => m (.mk (.composite c) q w) || tab c
+  | t => m t
+
+/-- `holdsAt` in unit `u`'s table, each entry computed once
+(`compMemo`; an entry it cannot compute counts as holding). -/
+def PCtx.mayHold (ctx : PCtx) (u : Nat) (m : QualType → Bool) (t : QualType) : Bool :=
+  let cs := ctx.comps u
+  let cands (dc : Composite) : List QualType :=
+    (List.range dc.members.size).filterMap fun i =>
+      dc.members[i]?.bind fun mb => if atAddr dc i mb then some mb.type else none
+  let rec base : QualType → Option Nat
+    | .mk (.array e _) _ _ => base e
+    | .mk (.composite c) _ _ => some c
+    | _ => none
+  holdsAt m (fun c => (compMemo cs (fun dc => (cands dc).filterMap base)
+    (fun dc tab => (cands dc).any (holdsAt m tab)) (fun _ => true) true (cs.size + 1) c .nil).1) t
+
 /-- The descendants of the object `A` of type `t` at its address
-(SUBOBJECT-PTR section 3, *Resolution*, candidates 3): the initial
-member of a structure, every member of a union, and element 0 of an
-array of elements of positive size (in one of size 0 every element is
-at the address, so none is the one), recursively; `rec` continues below
-a member. -/
-def Des.downIn (ctx : PCtx) (d : Des) (rec : DObj → List DObj) (A : DObj) : CType → List DObj
-  | .array (.mk t q w) _ =>
+(SUBOBJECT-PTR section 3, *Resolution*, candidates 3) of which `m`
+holds, added to `acc` until it has two (enough to tell one from
+several): the initial member of a structure, every member of a union,
+and element 0 of an array of elements of positive size (in one of size
+0 every element is at the address, so none is the one), recursively,
+past none below which `m` cannot hold (`PCtx.mayHold`); `rec` continues
+below a member. -/
+def Des.downIn (ctx : PCtx) (d : Des) (m : QualType → Bool) (rec : DObj → List DObj → List DObj)
+    (A : DObj) : CType → List DObj → List DObj
+  | .array (.mk t q w) _, acc =>
     match d.elemsOf ctx A with
     | some (sz, n) =>
-      if 0 < sz ∧ 0 < n then
+      if 0 < sz ∧ 0 < n ∧ ctx.mayHold d.unit m (.mk t q w) then
         let E : DObj := ⟨A.path ++ [.element 0], A.off, .mk t q w⟩
-        E :: Des.downIn ctx d rec E t
-      else []
-    | none => []
-  | .composite c =>
+        let acc := if m E.ty then E :: acc else acc
+        if 2 ≤ acc.length then acc else Des.downIn ctx d m rec E t acc
+      else acc
+    | none => acc
+  | .composite c, acc =>
     match (ctx.comps d.unit)[c]? with
     | some dc =>
-      (List.range dc.members.size).flatMap fun i =>
+      (List.range dc.members.size).foldl (init := acc) fun acc i =>
         match dc.members[i]? with
         | some mb =>
-          if (dc.isUnion || i = 0) && mb.bitField.isNone && mb.offset = 0 then
+          if 2 > acc.length && atAddr dc i mb && ctx.mayHold d.unit m mb.type then
             let M : DObj := ⟨A.path ++ [.member c i], A.off, mb.type⟩
-            M :: rec M
-          else []
-        | none => []
-    | none => []
-  | _ => []
+            let acc := if m M.ty then M :: acc else acc
+            if 2 ≤ acc.length then acc else rec M acc
+          else acc
+        | none => acc
+    | none => acc
+  | _, acc => acc
 
 /-- `Des.downIn` through at most `k` member steps; the root view's table
 has no composite inside itself, so `k` one more than its number of
 entries reaches every descendant. -/
-def Des.down (ctx : PCtx) (d : Des) : Nat → DObj → List DObj
-  | 0, _ => []
-  | k + 1, A => d.downIn ctx (Des.down ctx d k) A A.ty.ty
+def Des.down (ctx : PCtx) (d : Des) (m : QualType → Bool) : Nat → DObj → List DObj → List DObj
+  | 0, _, acc => acc
+  | k + 1, A, acc => d.downIn ctx m (Des.down ctx d m k) A A.ty.ty acc
 
-/-- Resolution by a match `m` (SUBOBJECT-PTR section 3, *Resolution*):
-`B`, the object `d` designates at `off`, if it matches; otherwise the
-unique matching candidate among its ancestors and descendants at its
-address. Several matches, or no `B`, give none. Siblings are never
-candidates. -/
-def Des.resolveBy (ctx : PCtx) (d : Des) (off : Nat) (m : DObj → Bool) : Option DObj := do
+/-- Resolution by a match `m` of a type (SUBOBJECT-PTR section 3,
+*Resolution*): `B`, the object `d` designates at `off`, if it matches;
+otherwise the unique matching candidate among its ancestors and
+descendants at its address. Several matches, or no `B`, give none.
+Siblings are never candidates. -/
+def Des.resolveBy (ctx : PCtx) (d : Des) (off : Nat) (m : QualType → Bool) : Option DObj := do
   let B ← d.objAtOff? ctx off
-  if m B then some B
+  if m B.ty then some B
   else
-    let cs := (d.ancestorsOf ctx B).map (·.1) ++ d.down ctx ((ctx.comps d.unit).size + 1) B
-    match cs.filter m with
+    let cs := ((d.ancestorsOf ctx B).map (·.1)).filter (m ·.ty)
+    match d.down ctx m ((ctx.comps d.unit).size + 1) B cs with
     | [R] => some R
     | _ => none
 
@@ -337,7 +380,7 @@ object of type `T` of the acting unit, with the context's dimension
 vector, compatible with it qualifiers aside, at `off` along the
 same-address chain of `d`. -/
 def Des.resolve (ctx : PCtx) (d : Des) (off : Nat) (T : QualType) : Option DObj :=
-  d.resolveBy ctx off fun R => ctx.tyMatch ctx.unit T ctx.dims d.unit R.ty []
+  d.resolveBy ctx off fun t => ctx.tyMatch ctx.unit T ctx.dims d.unit t []
 
 /-- Whether `d` is sticky (SUBOBJECT-PTR section 2.2, *An empty
 flexible-like array*): an elements-mode designation of a flexible-like
@@ -347,8 +390,8 @@ def Des.sticky (ctx : PCtx) (d : Des) : Bool :=
     match d.objAt? ctx d.path with
     | some A =>
       match A.ty, d.elemsOf ctx A with
-      | .mk (.array _ len) _ _, some (sz, n) =>
-        ((ctx.fx d).flex A.path || len == .incomplete) && 0 < sz && n == 0
+      | .mk (.array _ _) _ _, some (sz, n) =>
+        (ctx.fx d).flex A.path && 0 < sz && n == 0
       | _, _ => false
     | none => false
 
@@ -501,7 +544,8 @@ def PtrSub.bfDes (ctx : PCtx) (s : PtrSub) (off : Nat) (st : QualType) (i : Nat)
 (with the context's dimension vector) at `off` with metadata `s`, by
 the first case that applies:
 * (a′) a sticky designation is kept, with no bound;
-* an array of zero-size elements gives `PtrSub.whole` (section 3.8);
+* an array of zero-size elements gives `PtrSub.whole` (section 3.8),
+  also where only the resolved array's are known to be;
 * (a) a designation through which an array of type `aty` resolves, or
   failing that one differing only in its outermost length: that array in
   elements mode, bounded by its extent (`Des.extentOf`) when the base is
@@ -510,7 +554,8 @@ the first case that applies:
 * (b) a bounded base at `off` within its bound: a fresh view over the
   array's span, `[off, off + ext)` for a complete type (which must fit
   in the bound) and to the bound's end for an incomplete one (its
-  qualifiers kept), keeping the base's bound; when the extent cannot be computed, `s` without evidence;
+  qualifiers kept), keeping the base's bound; when the extent cannot be
+  computed, `s` without evidence (not `PtrSub.whole`);
 * (c) a whole or widened base: with a designation, a fresh unbounded
   view to the block's end, otherwise `PtrSub.whole`; when the extent
   cannot be computed, `s` without evidence.
@@ -521,15 +566,16 @@ def PtrSub.decay (ctx : PCtx) (s : PtrSub) (off : Nat) (aty : QualType) : PtrSub
     if s.des.any (·.sticky ctx) then ⟨none, s.des, none⟩
     else if ctx.size ctx.unit e = some 0 then .whole
     else
-      let outer (R : DObj) : Bool := match R.ty with
+      let outer (t : QualType) : Bool := match t with
         | .mk (.array e' _) _ _ =>
           ctx.compat ctx.unit (unqTy e) (s.des.map (·.unit) |>.getD ctx.unit) (unqTy e') &&
-            lensSym (lensOf ctx.dims aty).tail (lensOf [] R.ty).tail
+            lensSym (lensOf ctx.dims aty).tail (lensOf [] t).tail
         | _ => false
       let caseA := s.des.bind fun d => ((d.resolve ctx off aty).orElse fun _ =>
         d.resolveBy ctx off outer).map (d, ·)
       match caseA with
       | some (d, R) =>
+        if (d.elemsOf ctx R).any (·.1 == 0) then .whole else
         let d' := { d with path := R.path, elems := true, chr := false, part := false }
         let b' := if s.bound.isNone || d'.sticky ctx then none
           else if d.fresh then d.top else d'.extentOf ctx R
@@ -661,9 +707,10 @@ with `T` qualifiers aside (lengths by case 2's comparison), or `off` is
 the one-past position of the designation (in object mode, of `d`'s
 object; in elements mode, of its array; for a part pointer, of the
 complex object) with `T` compatible with that object's, element's or
-part's type. In object mode the one-past position of an incomplete or
-flexible-like array is that of its elements (`Des.arrBound`; section
-3.8). -/
+part's type. In object mode the one-past position of an array is that
+of its elements (`Des.arrBound`): of an incomplete or flexible-like one
+below its flexible endpoint (section 3.8), of a fresh view's within its
+span. -/
 def Des.sameType (ctx : PCtx) (d : Des) (off : Nat) (T : QualType) : Bool :=
   let m (t : QualType) := ctx.tyMatch ctx.unit T ctx.dims d.unit t []
   ((d.objAtOff? ctx off).any fun B => m B.ty) ||
@@ -678,9 +725,7 @@ def Des.sameType (ctx : PCtx) (d : Des) (off : Nat) (T : QualType) : Bool :=
         | _, _ => false
       else
         let endAt : Option Nat := match A.ty with
-          | .mk (.array _ len) _ _ =>
-            if (ctx.fx d).flex A.path || !(len matches .fixed _) then (d.arrBound ctx A).map (·.hi)
-            else (ctx.size d.unit A.ty).map (A.off + ·)
+          | .mk (.array _ _) _ _ => (d.arrBound ctx A).map (·.hi)
           | _ => (ctx.size d.unit A.ty).map (A.off + ·)
         endAt.any fun e => off == e && m A.ty
 

@@ -286,7 +286,7 @@ enforced), an unbounded fresh root, or a sticky one. A second untrusted
 invariant, `PtrSub.EvCoherent`, constrains evidence: when `ev = some
 e`, `e.des = some d'` and `⟨some e.bound, e.des, none⟩` is `Coherent` at the
 pointer's block and offset (for `.amb`, at its upper interpretation),
-and `bound = none`; and no stored fragment carries `ev`. S2a proves
+and `bound = none`; and no stored fragment carries `ev`. S2b proves
 these invariants preserved by every rule that builds or moves a
 `PtrSub` (the constructors, the value moves of section 3.5, stores,
 which drop `ev`, and restoration), on reachable states, in C and in the IR, so the
@@ -1076,8 +1076,10 @@ separately. Both routes are in S2b's obligations and corpus list.
     initialisation, which require compatible pointed-to types (6.5.16.1p1,
     6.7.9p11), the unequal evaluated lengths make that operation
     undefined (6.7.6.2p6); where it arrives by an explicit cast, the cast
-    itself imposes no compatibility requirement (6.3.2.3p7), and any
-    undefined behaviour is that of a later access through `p`.
+    imposes no compatibility requirement, only its alignment one
+    (6.3.2.3p7), and any later undefined behaviour is that of an
+    access through `p` or of arithmetic on it past its array
+    (6.5.6p7 to p9).
 
   So for `int a[2] = {7, 8}; int (*p)[] = &a;`, `(*(int (*)[3])p)[0]`
   returns 7, as do `int (*q)[3]; (*(q = p))[0]` and `(*(int
@@ -2294,8 +2296,9 @@ item 2, and the zero-size precedence).
   refusals (`0` against `3`) for both routes.
 - **One declared view** *(ruling of 22 Dec on the round-53
   checkpoint)*. Every unit sees a composite's trailing arrays as its own
-  declaration gives them, and intake refuses the programs in which two
-  such views could differ. This is a completeness limit (decision 72);
+  declaration gives them, and intake is to refuse the programs in which
+  two such views could differ (the level check refuses those of
+  different levels now; the declaration check lands as below). This is a completeness limit (decision 72);
   S2a records it in C-SEMANTICS with its checks (the pairwise
   declaration check `Linked.WF.declView` and its fixtures land in S2a's
   second PR; the level check `Linked.WF.flexLevel` is S2a-0's), and
@@ -4051,22 +4054,28 @@ Deferred:
 - The `Narrow` and `ConvSub` payloads of the IR instructions (S2a).
 - The full fixture list per row of section 4, and the mutants.
 - The instrumented intake pass of the corpus gate (section 10.3).
+- `Sub.famElem` and `Sub.famElemIn` fit by bytes, so for an incomplete
+  array of zero-size rows (GNU `int a[][0]`) they admit any row: a
+  positive stride for inferred rows, with controls for declared ones,
+  when intake admits that layout.
 
 Precondition before any PR makes a non-`whole` `PtrSub` reachable (the
-switch-on PRs of S2a, P5 and P6; coordinator, 22 Dec): every rule that
-compares or encodes `Ptr` values must be shown not to depend on the sub.
-That means `==` and `!=` (`Mem.PtrEq`, `Mem.observe`), relational comparison,
-pointer-to-integer conversion, the pointer bytes stored in memory
-(`AByte.frag`, `encode`, `wholePtr`, `Decode.ptrInts`), the object and
-function decode dispatches (`Decode.ptrWhole`, `Decode.fnWhole`), the
+switch-on PRs of S2a, P5 and P6; coordinator, 22 Dec): every verdict on
+`Ptr` values must be shown to depend on locations only, and every rule
+that moves a sub must be shown to carry, clear or reconcile it as
+intended. The verdicts are `==` and `!=` (`Mem.PtrEq`, `Mem.observe`),
+relational comparison, pointer-to-integer conversion, `memcmp`, the
 reachability of a stored word (`Mem.WordReach`), the held-pointer check
-(`heldBytes`), `memcmp`, and any use of `Ptr`'s derived `DecidableEq` or
-`=`. The rules that bring pointers in from outside are part of it: the
-foreign startup fragments (`EnvBytes`, which asks for `PtrSub.whole`),
-the initialiser relocations, `argv`, and the ABI inputs through
-`Mem.IntToPtr` each supply only `.whole` subs.
-For each one, either the rule reads the location only (`Ptr.loc`), or the
-dependence is the intended one (`wholePtr`'s common sub). In P1 every
+(`heldBytes`), and any use of `Ptr`'s derived `DecidableEq` or `=`. The
+transport is the pointer bytes stored in memory (`AByte.frag`, `encode`,
+which carry the sub, section 3.6), their reading back (`wholePtr`, which
+asks one common sub, and the object and function decode dispatches
+`Decode.ptrWhole`, `Decode.fnWhole`, `Decode.ptrInts`), and the reload
+of section 3.6, which reconciles it. The rules that bring pointers in
+from outside are part of it: the foreign startup fragments (`EnvBytes`,
+which asks for `PtrSub.whole`), the initialiser relocations, `argv`,
+and the ABI inputs through `Mem.IntToPtr` and `Mem.IntToFunPtr` each
+supply only `.whole` subs. In P1 every
 reachable sub is `.whole`, so `Ptr`'s equality is equality of locations
 there, and the precondition becomes binding with P5.
 

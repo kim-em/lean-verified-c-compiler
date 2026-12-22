@@ -23,12 +23,13 @@ over (`Bound`), how an lvalue chain designated its object (`Des`) and
 its identity evidence (`Ev`) (SUBOBJECT-PTR section 2.2, slice S2a).
 The types they mention are the frontend's (`QualType`, with its
 `DecidableEq` from `Check/WellTyped.lean`, and `SubobjectStep`). The
-constructors that compute them are in `C/PtrSub.lean`. Every pointer
-the semantics makes has `PtrSub.whole`, for two reasons: no rule calls
-those constructors yet, and every pointer that enters from outside is
-whole (a foreign startup fragment, `EnvBytes`; an initialiser's
-relocation; `argv`; a pointer from integer bytes or an ABI value,
-`Mem.IntToPtr`). The sub is still part of a pointer's structural
+constructors that compute them are in `C/PtrSub.lean`. Every `.blk`
+and `.amb` pointer the semantics makes has `PtrSub.whole` (an `.addr`
+has no sub), for two reasons: no rule calls those constructors yet,
+and every pointer that enters from outside is whole (a foreign startup
+fragment, `EnvBytes`; an initialiser's relocation; `argv`; a pointer
+from integer bytes or an ABI value, `Mem.IntToPtr`,
+`Mem.IntToFunPtr`). The sub is still part of a pointer's structural
 equality, so `Mem.wholePtr`, `Mem.WordReach` and `heldBytes`
 would tell apart fragments of pointers with different subs if any were
 present. Recorded comparisons are over locations.
@@ -115,9 +116,11 @@ what a pointer was just before a conversion to a `void` pointer type
 widened it: its pointee type `ty` (in the tables of the unit the full
 expression acts in, with its evaluated dimension vector `dims`), its
 bound and its designation. It lives only on a value of `void` pointer
-type within one full expression: a conversion from that `void` pointer
-type back to a type that matches `ty` restores `bound` and `des`
-together (C17 6.3.2.3p1, p7; section 3.5, case 4's first branch);
+type within one full expression (and on the transient `void`
+designator of `&*` on it, 6.5.3.2p3): a conversion from that `void`
+pointer type back to a type that matches `ty` restores `bound` and
+`des` together, `des` with `part := false` (C17 6.3.2.3p1, p7; section
+3.5, case 4's first branch);
 conversions between `void` pointer types and the value moves of section
 3.5 keep it; every other step clears it. -/
 structure Ev where

@@ -351,7 +351,8 @@ def flexLenAt (lvl : Fin 4) : ArrayLen → Bool
 /-- One step of a designation path in the tables of `O`, from a
 subobject at offset `o` of type `t` to the member or element the step
 names, with its offset and type; no bound on an element's index is
-checked here. A bit-field has no such step (it is no subobject, `Sub`). -/
+checked here. A bit-field has no such step (it has no address, C17
+6.5.3.2p1, so no `Sub` path). -/
 def stepAt? (O : ObjType) : Nat × QualType → SubobjectStep → Option (Nat × QualType)
   | (o, .mk (.composite c) _ _), .member c' i =>
       if c = c' then
@@ -441,14 +442,14 @@ structure larger than the object (with `struct { long n; char a[]; }` in
 have its address formed), as GCC's layout of the member gives it. A
 structure with a flexible array member that is itself a member of a
 union (6.7.2.1p3 allows it) has no `famElemIn` elements past its own
-size (a model choice: docs/design/C17-PROFILE.md, section 4.3), so no
-union's representation leaf competes with them; those within its size
-are elements (6.7.2.1p18's replacement array fits there). Under a
-policy that lists the member's path, `trailElem` gives it elements up to
-the union's end, so a byte there can have both a `trailElem` element
-and a leaf of the union or the structure: an access judges it by the
-element's leaves when it designates the element, and by its anchor
-aggregate's leaves otherwise (SUBOBJECT-PTR section 5.2).
+size (a model choice: docs/design/C17-PROFILE.md, section 4.3); those
+within its size are elements (6.7.2.1p18's replacement array fits
+there), and a byte of one can also be in a union representation leaf
+(`Leaf.unionRepr`, of a shorter alternative). Under a policy that lists
+the member's path, `trailElem` gives it elements up to the union's end,
+extending that overlap past the structure's size. Choosing between the
+leaves by the access's designation is a later part (SUBOBJECT-PTR
+section 5.2).
 An atomic structure or union is a subobject whose members are not
 (6.5.2.3p5). The policy `fx` lists the array paths treated as
 flexible-like (`Sub.trailElem`, docs/design/SUBOBJECT-PTR.md, section
@@ -469,8 +470,8 @@ inductive Sub (fx : FlexPolicy) (O : ObjType) (n : Nat) : List SubobjectStep →
       O.size e.ty = some sz → o + (i + 1) * sz ≤ n → o + (i + 1) * sz ≤ o' + d.size →
       Sub fx O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
   /-- An element of a flexible-like array, one whose path the policy
-  lists, of positive size (elements of size 0 have no count to fit:
-  only `elem`'s declared ones), that fits below the array's flexible
+  lists, of positive size (it adds no element of size 0, which has no
+  count to fit), that fits below the array's flexible
   endpoint (`flexEndAt`: the innermost enclosing union's end, or the
   object's), past the declared length included, inheriting the array's
   qualifiers like `famElem` (the model's endpoint: ruling R2.4 and
@@ -532,7 +533,9 @@ undefined by 6.7.2.1p8, has bytes with none), and so does every bit of
 each whole element of a flexible array member past them; the bytes of a
 block past those (a partial trailing element) have none, but for the
 reserved byte of a type of no bytes (`Leaf.tail`), and the attributes do
-not hold there (`HasLeaf`). The policy `fx` is `Sub`'s. -/
+not hold there (`HasLeaf`). The policy `fx` is `Sub`'s: under one that
+lists a trailing array, its `Sub.trailElem` elements past the type's
+size (the declared length included) have leaves too. -/
 inductive Leaf (fx : FlexPolicy) (O : ObjType) (n : Nat) : Nat → Nat → List SubobjectStep → Nat → QualType → Quals → Prop
   | scalar {p o t q s j k} : Sub fx O n p o t q → (∀ c, t.ty ≠ .composite c) → (∀ e l, t.ty ≠ .array e l) →
       O.size t.ty = some s → o ≤ j → j < o + s → k < 8 → Leaf fx O n j k p o t q

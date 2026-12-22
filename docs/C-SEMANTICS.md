@@ -395,17 +395,19 @@ provenance (`PtrSub`, `C/Ptr.lean`: a bound, a designation and identity
 evidence; docs/design/SUBOBJECT-PTR.md, section 2.2), and
 `C/PtrSub.lean` defines the functions that compute it at a root, a
 member selection, an array decay, a bit-field designator, a complex
-part, a pointer conversion and a typed reload (section 3). Every
-pointer the semantics makes has `PtrSub.whole`, on two conditions: no
-rule calls those functions yet (the first part of slice S2a), and every
-pointer that enters from outside is whole, the environment's startup
-fragments (`EnvBytes` asks for `PtrSub.whole`), an initialiser's
-relocations, `argv`, and a pointer from integer bytes or an ABI value
-(`Mem.IntToPtr`). No rule computes with a sub; the sub is part of a
-pointer's structural equality, so the fragment checks `Mem.wholePtr`,
-`Mem.WordReach` and `heldBytes` compare it, which with only
-whole subs is the comparison of locations they made before. So no
-program's semantics changes. The layout relations `Sub` and `Leaf`
+part, a pointer conversion and a typed reload (section 3). In this
+first part of slice S2a every block and ambiguous pointer the semantics
+makes has `PtrSub.whole`, on two conditions: no rule calls those
+functions, so no rule constructs a sub, and every pointer that enters
+from outside is whole, the environment's startup fragments (`EnvBytes`
+asks for `PtrSub.whole`), an initialiser's relocations, `argv`, and a
+pointer from integer bytes or an ABI value (`Mem.IntToPtr`,
+`Mem.IntToFunPtr`). The existing rules only propagate a sub (arithmetic
+and normalisation copy it, a stored fragment carries it), and the
+fragment checks `Mem.wholePtr`, `Mem.WordReach` and `heldBytes` compare
+it as part of a pointer's structural equality, which with only whole
+subs is the comparison of locations they made before. So this part
+changes no program's semantics. The layout relations `Sub` and `Leaf`
 (`Layout.lean`) take a policy of flexible-like trailing arrays
 (`FlexPolicy`, with `Sub.trailElem`; section 3.8); every rule passes
 `FlexPolicy.empty`, under which they have exactly the witnesses they
