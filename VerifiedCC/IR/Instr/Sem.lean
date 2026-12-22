@@ -40,8 +40,8 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `astore` | `Mem.Store` (`AtomicStep.store`, `Mem.AStore`) |
 | `armw` | `Mem.Load` at `aChunk`, then `Mem.Store` (`AtomicStep.exchange`, `AtomicStep.rmw`, `Mem.ARmw`) |
 | `afence` | nothing (`AtomicStep.fence`) |
-| `vaStart` | `Mem.Resolve`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
-| `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setAt` of indeterminate bytes, `Mem.setLive` (`Red.vaEnd`) |
+| `vaStart` | `Mem.Resolve`, `NoVolHit`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
+| `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setLive`; no byte changes (`Red.vaEnd`) |
 
 An instruction other than a call or a volatile access with no step is
 undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
@@ -107,8 +107,8 @@ theorem LoadAt.fnPtr_cases {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : Block
 
 /-- No bit of the `n` bytes at offset `off` of block `b` of `m` is
 volatile (`Block.VolBits`, of all eight bits of each byte: its declared
-type's, `Block.VolatileAt`). The four ordinary memory instructions
-(`load`, `store`, `init`, `copy`) are undefined on a volatile bit; the
+type's, `Block.VolatileAt`). The ordinary memory instructions
+(`load`, `store`, `init`, `copy`, `vaStart`) are undefined on a volatile bit; the
 volatile accesses (`VolInstrStep`) are not (nor are calls' parameter
 bindings and the environment's operations, `EnvOps.write`, which these
 rules do not cover). This is an IR restriction, stricter than C: C17
@@ -408,21 +408,23 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   the `va_list` structure at `p`, a live writable object in bounds and
   aligned (`Mem.Resolve`, as for a store), gets the bytes psABI §3.5.7
   gives it (`vaListBytes`), and is marked started (`Mem.setLive`). As
-  `Red.vaStart`, no check of volatile bytes: the C semantics has a separate
-  undefined step for either builtin whose structure touches a volatile
-  object (`RedUB.volVa`, `VolTouch`), so the IR may step there. -/
+  for a store, undefined on a volatile bit of the structure (`NoVolHit`):
+  the C semantics has a separate undefined step for either builtin whose
+  structure touches a volatile object (`RedUB.volVa`, `VolTouch`), and the
+  flat machine's ordinary stores refuse volatile bytes (`Cfg.ordReserved`). -/
   | vaStart {p m q vf b off blk} : X.va = some vf → p.eval X ρ = some (.ptr q) →
       m.Resolve (m.norm q) C.vaListSize 8 b off → m.blocks b = some blk → blk.WritableBytes off C.vaListSize →
+      NoVolHit m b off C.vaListSize →
       InstrStep X ρ (.vaStart p) m ρ (((m.commit q true).setAt b off (C.vaListBytes vf)).setLive b off true)
   /-- `va_end` (`C.Red.vaEnd`): the structure at `p`, a live writable
   object, started and not ended since (`Mem.vaLive`) or with bytes that
-  read as a started `va_list` (`VaListGet`, `VaStarted`), gets
-  indeterminate bytes and loses its mark. -/
+  read as a started `va_list` (`VaListGet`, `VaStarted`), keeps its
+  bytes and loses its mark. -/
   | vaEnd {p m q b off blk} : p.eval X ρ = some (.ptr q) →
       m.Resolve (m.norm q) C.vaListSize 8 b off → m.blocks b = some blk → blk.WritableBytes off C.vaListSize →
       (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, C.VaListGet m q b off m₁ gp ovf reg ∧ C.VaStarted ovf reg) →
       InstrStep X ρ (.vaEnd p) m ρ
-        (((m.commit q true).setAt b off (List.replicate C.vaListSize .undef)).setLive b off false)
+        ((m.commit q true).setLive b off false)
 
 /-- A value of IR type `t` that `C.VolAbi` may give an event value: an
 integer, a floating value of the type's format, or a pointer whose

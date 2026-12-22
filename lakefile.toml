@@ -166,6 +166,14 @@ name = "intake-reject-atomic-struct"
 path = "tests/intake/reject/atomic-struct.c"
 
 [[input_file]]
+name = "intake-reject-nested-tag-va-start-body"
+path = "tests/intake/reject/nested-tag-va-start-body.c"
+
+[[input_file]]
+name = "intake-reject-nested-tag-va-start"
+path = "tests/intake/reject/nested-tag-va-start.c"
+
+[[input_file]]
 name = "link-image-rw-main"
 path = "tests/link-image/rw-main.c"
 
@@ -317,11 +325,12 @@ roots = ["StdioRender"]
 needs = ["stdio-render-c", "stdio-render-out"]
 
 # `checkSlice`: tests/intake/{accept,reject}/**/*.c, and by name the
-# two of `profileOnly`.
+# four of `profileOnly`.
 [[lean_lib]]
 name = "IntakeFixtureTests"
 roots = ["VerifiedCC.IR.Lc.SliceCorpusTests"]
-needs = ["intake-accept", "intake-reject", "intake-reject-atomic-lock-free", "intake-reject-atomic-struct"]
+needs = ["intake-accept", "intake-reject", "intake-reject-atomic-lock-free", "intake-reject-atomic-struct",
+  "intake-reject-nested-tag-va-start-body", "intake-reject-nested-tag-va-start"]
 
 # `checkPipeline`, `checkAccept`, `PosCorpusTests.checkCorpus`:
 # tests/intake/accept/**/*.c.

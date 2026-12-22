@@ -128,7 +128,7 @@ theorem rUnit_wf : (srcL [rUnit]).WF := by
   have hff : (srcL [rUnit]).funDecls ⟨none, "f"⟩ = [(0, rF)] := rfl
   have hfdv : (srcL [rUnit]).funDefs ⟨none, "v"⟩ = [] := rfl
   have hfdf : (srcL [rUnit]).funDefs ⟨none, "f"⟩ = [(0, rF, rBody)] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => rfl⟩
   case tlsNoRef =>
     intro u P hP g hg i hi
     rcases u with _ | u <;> simp only [List.getElem?_cons_zero, List.getElem?_cons_succ,
