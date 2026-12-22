@@ -926,6 +926,32 @@ Specification (`VerifiedCCSpec`):
   environment's fault, an invalid address produced by our code is
   ours. This extends decision D11, which leaves dynamic TLS, and so
   run-time loads, out of milestone 10's first version.
+* **T-S5. The joint link's layout and the loader's objects**
+  (`VerifiedCCSpec/Correctness.lean`, *Theorem 2D*;
+  `VerifiedCCSpec/Target/X64/DynLink.lean`). (i) Each image is a loaded
+  object of its own: `DynLinkedFrom` marks the executable's pieces as of
+  object `0` and `libc.so`'s as of object `1` (`Link.inImage`), so the
+  link checks section order within each object only
+  (`Linked.wfErrors`), the loader assumption asks each object's pieces to
+  form one run (`Link.LinkLoaded.images`, `Linked.imageErrors`), and the
+  machine has one code range per object (`Image.code`, #1291). (ii)
+  Theorem 2's placement premise (`Main.Placed`, `Main.Apart`, one global
+  section order) stays as it is: Theorem 2D does not use it. Its
+  placement is `BasesFit` (one aligned base per section) and the link's
+  own per-object checks (`Link.link … = .ok P`), which carry for each
+  image what `Placed` carries for one. (iii) Some checks still read one
+  hull over every object's pieces. For the joint image each is an
+  obligation of the joint image check, to be made per object there:
+  `roObj` in `Link.link` and `linkWith` (a read-only object's range),
+  and `ImageCheck`'s `segmentProblems`, `roSegmentProblems` and
+  `codeUnmapped` (the segments' and the code's ranges). (iv) The
+  loader's data objects (`Link.loaderDataObjs`, the inventory's
+  `loader_data_objects`) are listed by the joint source and target
+  (`Main.dynSrc`, `Main.dynImage`), private at startup (`C.ExportReach`,
+  #1304), and written by the environment only before the handoff
+  (`C.EnvOp.loaderWrite`). The statement asks that no foreign component
+  other than the loader's (`ldso`) names one of them, which the
+  inventory checks on the pinned build.
 
 Trusted tooling:
 

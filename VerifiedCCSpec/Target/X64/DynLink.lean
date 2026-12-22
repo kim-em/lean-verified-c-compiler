@@ -69,4 +69,15 @@ def noCommonAcross (as bs : List Component) : Bool :=
 slot before it hands control to the program. -/
 def preHandoffData : List Label := ["__environ"]
 
+/-- **The loader's data objects**: the objects of the program's units
+that musl 1.2.5's loader may write before it hands control to the
+program (`scripts/musl_shared_inventory.py`, `loader_data_objects`, on
+the pinned build: the hidden libc internals its pre-handoff code
+references, less those the loader defines itself). The joint source
+lists them (`C.Linked.loaderObjs`), so the environment may write them
+before the handoff only (`C.EnvOp.loaderWrite`). -/
+def loaderDataObjs : List Label :=
+  ["__aligned_alloc_replaced", "__default_stacksize", "__environ", "__hwcap", "__libc",
+    "__libc_version", "__malloc_replaced", "__sysinfo"]
+
 end VerifiedCC.Target.Link

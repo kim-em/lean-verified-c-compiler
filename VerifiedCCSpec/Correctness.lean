@@ -827,6 +827,26 @@ How the statement carries these:
   Theorem 2 states as `(srcOf T units).WF` is here that some admitted
   resolution is well formed (the units as written are not: they define
   `f` twice), and the chosen one must be too.
+* **The loader's writes** (ledger 195 T a). The run starts at process
+  entry, and musl's loader, foreign code of `libc.so` (`ldso`), runs
+  first: before it hands control to the executable it calls into checked
+  libc and stores to some of libc's objects that checked code reads
+  (`__malloc_replaced` is read by the bootstrap `calloc` before the loader
+  sets it). The joint source lists those objects (`dynSrc`,
+  `Link.loaderDataObjs`): the environment may write them before the
+  handoff, one byte per operation (`C.EnvOp.loaderWrite`), and the
+  startup leaves them private, so after the handoff nothing but checked
+  code writes them (`C.ExportReach`). The target lists them too
+  (`dynImage`). The premise that no foreign component other than the
+  loader's names one of them is what makes the loader the only
+  environment code that can reach them; the inventory script checks it
+  on the pinned build. In plain words: before the handoff the loader may
+  write the listed libc objects, which are libc internals (all but
+  `__environ` hidden) that only the loader and checked code touch, and
+  lean-cc's guarantee covers every value those writes could leave. That
+  the loader hands off once, before it transfers to the executable's
+  entry, and writes none of them after, is the loader's contract
+  (docs/TRUST.md, *The dynamic loader*).
 * **Loading inside foreign code.** The run assumption, in plain words: no
   foreign code loads an image at run time other than through a call of
   `dlopen` that the units make. The environment's contracts cannot see a
@@ -904,6 +924,31 @@ def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P 
       (Link.inImage 0 (placedComps objsE exe.bases ++ exe.foreign) ++
         Link.inImage 1 (placedComps objsL lib.bases ++ lib.foreign))) envRet .exe = .ok P
 
+/-- **The joint source** of the resolved units `R`: their link, listing
+the loader's data objects (`Link.loaderDataObjs`), so that the
+environment may write those before the handoff (`C.EnvOp.loaderWrite`)
+and, the startup leaving them private, by no other means unless checked
+code reveals them. -/
+def dynSrc (T : Target) (R : List (Opts × Ast.Program)) : C.Linked :=
+  { srcOf T R with loaderObjs := Link.loaderDataObjs }
+
+/-- **The joint process image**: `Open.image` of `P` listing the
+loader's data objects, so that the target's environment may write them
+before the handoff (`Open.Ops.loaderWrite`, `Open.Ops.handoff`). -/
+def dynImage (P : Link.Linked) (st : Link.Linked.Stack) (F : Open.Iface) : Open.Image :=
+  { Open.image P st F with loaderObjs := Link.loaderDataObjs }
+
+/-- **An initial state of the joint statement**: `ImageStart` with the
+joint source (`dynSrc`) in place of `srcOf T R`, so that the startup
+memory marks the loader's data objects (`C.InitMem.loaderData`,
+`C.InitMem.loaderOn`). The placement (`ImageMem`, `pin`) reads the
+symbols and statics, which the list does not change. -/
+def DynImageStart (T : Target) (R : List (Opts × Ast.Program)) (P : Link.Linked) (s₀ : MachineState)
+    (c : C.State × List C.Event) : Prop :=
+  (dynSrc T R).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (dynSrc T R) m ∧ ImageMem T R P s₀ m ∧
+    ((C.StartupOK (dynSrc T R) (pin T R P m) ∧ c.1 = .wait [] (pin T R P m)) ∨
+      (¬ C.StartupOK (dynSrc T R) (pin T R P m) ∧ c.1 = .wrong))
+
 /-- The resolved units `L'` with the options of `units`. -/
 def resUnits (units : List (Opts × Ast.Program)) (L' : C.Linked) : List (Opts × Ast.Program) :=
   (units.map (·.1)).zip L'.units
@@ -913,19 +958,26 @@ target.** For the executable `exe` and `libc.so`'s inputs `lib`, compiled
 by `compile` and linked into the process `P` (`DynLinkedFrom`), the
 program admitted across the images (`C.Linked.ImagesOK`), with no
 executable definition of a name the loader reaches before the handoff
-(`Link.preHandoffData`), and every resolution of its units linking as C
-units: some resolution `L'` of the units across
+(`Link.preHandoffData`), no foreign component other than the loader's
+(`ldso`, among `libc.so`'s) naming one of the loader's data objects
+(`Link.loaderDataObjs`), and some admitted resolution of its units well
+formed: some resolution `L'` of the units across
 the images (the compiler's choices of inline definitions) is such that,
 for every environment under which a call of `dlopen`, and of `dlsym`
 with a handle other than `RTLD_DEFAULT`, is undefined, and for
-every loaded state of `P`, the process refines the open semantics of
-`L'`, as Theorem 2 states it of one link (`RefinesAt`). -/
+every loaded state of `P`, the process, its environment able to write
+the loader's data objects before the handoff (`dynImage`), refines the
+open semantics of `L'` listing them (`dynSrc`), from a joint initial
+state (`DynImageStart`), as Theorem 2 states it of one link
+(`RefinesAt`). -/
 def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
-  ∀ (exe lib : DynImage) (envRet : Label) (P : Link.Linked),
+  ∀ (exe lib : DynImage) (ldso : List Link.Component) (envRet : Label) (P : Link.Linked),
+    (∀ c ∈ ldso, c ∈ lib.foreign) →
     DynLinkedFrom compile exe lib envRet P →
     (srcOf T (dynUnits exe lib)).ImagesOK (dynImages exe lib) (dynEnv exe lib) →
     (∀ s ∈ Link.preHandoffData, (exe.units.any fun u => C.definesExt u.2 s) = false ∧
       ∀ c ∈ exe.foreign, ∀ d ∈ c.defs, d.name ≠ s) →
+    (∀ c ∈ exe.foreign ++ lib.foreign, c ∉ ldso → ∀ s ∈ Link.loaderDataObjs, s ∉ c.mentions) →
     (∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧ L'.WF) →
     ∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧ L'.WF ∧
       ∀ (E : C.EnvSpec) (st : Link.Linked.Stack) (s₀ : MachineState),
@@ -935,9 +987,9 @@ def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
           args.head? = some (.ptr { addr := some 0, blocks := [] })) →
         Open.LinkLoaded P st (ifaceOf T (dynUnits exe lib)) s₀ .exe →
         (∀ x, Open.footprint P st (ifaceOf T (dynUnits exe lib)) x → E.imageArea x) →
-        ∃ c₀, ImageStart T R P s₀ c₀ ∧
-          RefinesBy (abiRel T R P st) (Open.lts (Open.image P st (ifaceOf T R))) (Open.init s₀)
-            (C.openLTS (srcOf T R) E) c₀
+        ∃ c₀, DynImageStart T R P s₀ c₀ ∧
+          RefinesBy (abiRel T R P st) (Open.lts (dynImage P st (ifaceOf T R))) (Open.init s₀)
+            (C.openLTS (dynSrc T R) E) c₀
 
 /-- **Theorem 2D, its statement for x86-64 Linux.** -/
 def RefinesDynStatement (compile : Compiler) : Prop := RefinesDynAt Target.x86_64_linux compile
