@@ -3380,7 +3380,7 @@ Each tagged conversion node of the frontend has one meaning:
 * of an enumerated type, to or from it: its compatible integer type's
   (`intKindIn`), *Enumerated types* below; to a C23 enumeration with the
   fixed underlying type `bool` from a floating type or a pointer, the
-  truth value (`Conv.toBoolEnum`, `Conv.ptrToBool`, `c17-174`);
+  truth value (`Conv.toBoolEnum`, `Conv.ptrToBool`, `c17-1351-1`);
 * `cast` to the operand's own type, a pointer type or a structure or
   union type: the value, unchanged (*Small constructs*);
 * `nullToPointer`: the null pointer (6.3.2.3p3);
@@ -3392,7 +3392,7 @@ Each tagged conversion node of the frontend has one meaning:
   block whose address is not yet revealed, see `Mem.PtrToInt` and
   `RedUB.ptrToIntRange` (`(int)&x`: `ptrToInt_high_placement_ub`). To
   a type whose integer kind is `bool` (a C23 `enum B : bool`), the truth
-  value instead, nothing exposed (`Conv.ptrToBool`, `c17-174`);
+  value instead, nothing exposed (`Conv.ptrToBool`, `c17-1351-1`);
 * `intToPointer`: to a pointer to an object type, `Mem.IntToPtr`
   (6.3.2.3p5, TS 6010 PNVI-ae-udi); to a pointer to a function type,
   the function exposed at exactly that address, or empty provenance
@@ -3489,7 +3489,7 @@ enumerated value is its compatible type's; `Conv.toBool`,
   `unsigned int`) represents it (`null_to_enum`, `addr_to_penum`,
   `addr_to_penum_ub`, `enum_to_objPtr`, `enum_to_funPtr`); to an
   enumeration with the fixed underlying type `bool`, the truth value
-  instead (`Conv.ptrToBool`, `c17-174`);
+  instead (`Conv.ptrToBool`, `c17-1351-1`);
 * to the real floating types (`usualArith`, `assign`, `cast`;
   `Conv.intToFlt`, `Conv.wideToFlt` for `enum W : __int128`): exact when
   representable, otherwise rounded to nearest, ties to even (6.3.1.4p2,
@@ -3502,7 +3502,7 @@ enumerated value is its compatible type's; `Conv.toBool`,
   `benum_to_double`);
 * from the real floating types (`assign`, `cast`; `Conv.fltToInt`,
   `Conv.fltToWide`), to an enumerated type not of kind `bool` (for
-  `bool`, `c17-174` below): truncated toward zero when the result is in the
+  `bool`, `c17-1351-1` below): truncated toward zero when the result is in the
   compatible type's range (`enum U e = 2.9;` is `2`; `(enum U)-0.9` is
   `0`; `255.5` to the packed `enum P` is `255`: `double_to_enum`,
   `negPoint9_to_enum`, `double_to_senum`, `double_to_penum`,
@@ -3515,7 +3515,7 @@ enumerated value is its compatible type's; `Conv.toBool`,
 * to and from the complex types (`Conv.intToCplx`, `wideToCplx`,
   `cplxToInt`, `cplxToWide`; *Complex types*): the imaginary part `+0`
   to the complex type and discarded from it (6.3.1.7), except to a kind
-  `bool` (`c17-174` below): `(double
+  `bool` (`c17-1351-1` below): `(double
   _Complex)e` for an `enum U` `e` holding `2` is `2 + 0i`, and `(enum
   U)(2.9 + 1i)` is `2`, undefined when the real part's integral part is
   out of the compatible type's range (`enum_to_cplx`, `senum_to_cplx`,
@@ -3529,7 +3529,7 @@ initialiser and `cast` for a cast (`frontend_enum_float_conv`,
 `pointerToInt`, and an implicit one (a return of a pointer from an
 `enum` function) is refused (`conv.pointer-to-int`).
 
-<a id="c17-174"></a>*More defined than C17 (6.7.2.2p1, p4, 6.3.1.4p1, 6.3.1.7p2,
+<a id="c17-1351-1"></a>*More defined than C17 (6.7.2.2p1, p4, 6.3.1.4p1, 6.3.1.7p2,
 6.3.2.3p6; a C23 fixed underlying type, an extension): forbids* treating as undefined or
 unreachable a conversion of a real or complex floating value, or of a
 pointer, to an enumerated type with the fixed underlying type `bool`
@@ -3922,7 +3922,7 @@ results are those of a GCC-compiled program in the profile's dialect.
   `int128_toCplx_not_low64`). An enumerated type converts as its
   compatible integer type (`intKindIn`; *Conversions*, *Enumerated
   types*), except that to one of kind `bool` a complex value is its
-  truth value (`c17-174`). To `_Bool`
+  truth value (`c17-1351-1`). To `_Bool`
   the conversion is `toBool` (6.3.1.2): true when either part is nonzero
   (`cplxTruth`, `cplx_to_bool`). The usual arithmetic conversions of
   `+ - * /` keep each operand's domain (6.3.1.8p1): a complex operand
@@ -13736,7 +13736,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Type compatibility](#c17-163) | 6.7.3p9 | treating a function declared with a qualified function type (`extern const FT f;`, the qualifier the frontend drops) as undefined: it is compiled as the unqualified function; retired once lean-c-frontend#384 is pinned and the intake refuses it |
 | [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition of one object that meet `Linked.WF` |
 | [Linking, *Binding across images*](#c17-173) | 6.9p5 | treating an admitted program as undefined because two of its images define the same identifier with external linkage, a library identifier among them (the first image's definition prevails and the later ones are dropped, `Linked.demoteLosers`) |
-| [Conversions, *Enumerated types*](#c17-174) | 6.7.2.2p1, p4, 6.3.1.4p1, 6.3.1.7p2, 6.3.2.3p6 | treating as undefined or unreachable a conversion of a real or complex floating value, or of a pointer, to an enumerated type with the C23 fixed underlying type `bool` (the truth value, as the conversion to `_Bool` gives, as GCC 14 does) |
+| [Conversions, *Enumerated types*](#c17-1351-1) | 6.7.2.2p1, p4, 6.3.1.4p1, 6.3.1.7p2, 6.3.2.3p6 | treating as undefined or unreachable a conversion of a real or complex floating value, or of a pointer, to an enumerated type with the C23 fixed underlying type `bool` (the truth value, as the conversion to `_Bool` gives, as GCC 14 does) |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |
@@ -18155,7 +18155,7 @@ to and from the integer, pointer and floating types and `_Bool`,
 through the compatible type (`unsigned int`, `int`, a packed `unsigned
 char`, `signed char`, C23 `bool` and `__int128`), the integer
 promotions, the undefined cases out of that type's range, the truth
-value to a `bool`-backed enumeration (`c17-174`), and the refused
+value to a `bool`-backed enumeration (`c17-1351-1`), and the refused
 incomplete type, with the frontend's conversion kinds and compatible
 types.
 

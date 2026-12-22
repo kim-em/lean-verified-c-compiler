@@ -567,7 +567,7 @@ inductive Conv (T : Target) (P : Program) (m : Mem) : ConvKind → CType → CTy
       InRange T k a.toNat → Conv T P m .pointerToInt src dst (.ptr p) m' (.int a.toNat)
   /-- A pointer converted to an enumerated type with the C23 fixed underlying type
   `bool` (`(enum B)p`, an extension beyond C17; docs/C-SEMANTICS.md,
-  *Conversions*, `c17-174`), or to `_Bool` (which the frontend tags
+  *Conversions*, `c17-1351-1`), or to `_Bool` (which the frontend tags
   `toBool`): the truth value, as the conversion to `_Bool` (6.3.1.2) and
   as GCC gives. Nothing is exposed. -/
   | ptrToBool {src dst p t r} : intKindIn P.enums dst = some .bool → truth m (.ptr p) = some t →
@@ -690,7 +690,7 @@ values; C11 4p2), so there is no rule for those.
       Conv T P m k src dst v m (.int r)
   /-- A real or complex floating value to an enumerated type with the C23
   fixed underlying type `bool` (`enum B : bool`, an extension beyond C17;
-  docs/C-SEMANTICS.md, *Conversions*, `c17-174`): the truth value, 0 if
+  docs/C-SEMANTICS.md, *Conversions*, `c17-1351-1`): the truth value, 0 if
   the value compares equal to 0 and 1 otherwise, as the conversion to
   `_Bool` (6.3.1.2) and as GCC gives (`(enum B)0.5` is 1). The frontend
   tags such a conversion `assign` or `cast`, not `toBool`. (The result

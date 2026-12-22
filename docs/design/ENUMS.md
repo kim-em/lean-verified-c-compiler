@@ -110,7 +110,7 @@ What is missing (#416's survey, still accurate):
 7. **The lowering maps enums to integers** (`styOf? T es`). The proof
    uses transport lemmas in `VerifiedCC/` (untrusted). Section 6.
 8. **No frontend request is needed.** Section 7.
-9. **One new C-SEMANTICS row, `c17-174`** (E2b, coordinator ruling):
+9. **One new C-SEMANTICS row, `c17-1351-1`** (E2b, coordinator ruling):
    a C23 `bool`-backed enumeration from a floating value or a pointer is
    the truth value. `c17-168` is retired. The
    row `c17-147` is not widened to enums: #574 has lifted it, so a
@@ -290,7 +290,7 @@ does, even though the intake refuses volatile globals today.
   direct `_Bool` path's behaviour, or else keeps it refused; E2b says
   which. (E2b: the truth conversion, from a floating or complex value,
   `Conv.toBoolEnum`, and from a pointer, `Conv.ptrToBool`; row
-  `c17-174`.)
+  `c17-1351-1`.)
 - Pointer casts. `(enum E)p` and `(void *)e`, for an enum wide enough,
   are `Conv.ptrToInt` and `Conv.intToPtr`/`intToFunPtr`, with their
   domain arms and `RedUB.ptrToIntRange`, which test `.int` separately.
@@ -558,7 +558,7 @@ session through the coordinator.
 
 ## 8. C-SEMANTICS, TRUST and PLAN
 
-- One new row, `c17-174` (E2b): the C23 `bool`-backed enumeration's
+- One new row, `c17-1351-1` (E2b): the C23 `bool`-backed enumeration's
   truth conversion, an extension. The C17 enum behaviours follow C17, with GCC's choice of
   compatible type (6.7.2.2p4, implementation-defined, already recorded
   as the frontend's `EnumInfo.compatible`). The departures are existing

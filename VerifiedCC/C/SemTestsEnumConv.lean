@@ -37,7 +37,7 @@ packed `enum C` with `signed char`.
   `nan_to_enum_ub`, `undef_to_enum_ub`, `two56_to_penum_ub`;
 * defined, so not undefined: `enum_to_double_not_ub`;
 * the activation's unit's table: `unit1_to_enum`, `unit1_to_enum_ub`;
-* C23 `enum B : bool` from a floating type (`c17-174`, the truth value,
+* C23 `enum B : bool` from a floating type (`c17-1351-1`, the truth value,
   `Conv.toBoolEnum`): `benum_from_double`, `benum_from_double_inSlice`;
 * outside the slice (stuck, not undefined): the incomplete `enum F`
   (`incomplete_enum_no_step`, `incomplete_enum_stuck`);
@@ -255,7 +255,7 @@ theorem addr_to_penum_ub (m : Mem) :
   ⟨.ptrToIntRange rfl (by decide) trivial .addr (by decide), .conv (.ptrToInt rfl (by decide) trivial .addr (by decide))⟩
 
 /-- `(enum B)(void *)300` for the `bool`-backed `enum B`: `1`, the truth
-value, and `(enum B)(void *)0`: `0` (`Conv.ptrToBool`, `c17-174`), as GCC
+value, and `(enum B)(void *)0`: `0` (`Conv.ptrToBool`, `c17-1351-1`), as GCC
 14 gives, not the range check of `ptrToInt` (which excludes `bool`). -/
 theorem addr_to_benum (m : Mem) :
     Red ctxE (cv .pointerToInt (.pointer (qt .void)) (.enum 4) (.ptr (.addr 300))) m (.val (.int 1) []) m ∧
@@ -470,7 +470,7 @@ theorem enum_to_double_not_ub (m : Mem) :
   | volVa ha => simp [vaAccessed, cv] at ha
   | volAgg ha => simp [accessed, cv] at ha
 
-/-! ### C23 `enum B : bool` from a floating type (`c17-174`) -/
+/-! ### C23 `enum B : bool` from a floating type (`c17-1351-1`) -/
 
 /-- `(enum B)0.5` and `enum B b = -0.0;`, and `(enum B)(0 + 1i)`: the
 truth value (`Conv.toBoolEnum`), `1`, `0` and `1`, as GCC gives, not the
