@@ -903,10 +903,13 @@ def argFrags : List Val → List AByte
 
 open Classical in
 /-- The bytes of the structure and union arguments among `vs`, of the
-types `ts`, that their conversion keeps as they are (`ToAbi.agg`): the
-bytes of a laid-out type (`LaidOut`) but its padding (`PadAt`), which
-`PadStore` makes integer bytes: the two agree in exposing no pointer
-fragment in padding (C17 6.2.6.1p6, 6.5.2.2p4). A type with no layout
+types `ts`, whose pointer fragments the completions' exposure exposes:
+the abstract bytes of a laid-out type (`LaidOut`) but its padding
+(`PadAt`), which `PadStore` makes integer bytes, so that the exposure
+and the conversion (`ToAbi.agg`) agree in exposing no pointer fragment
+in padding (C17 6.2.6.1p6, 6.5.2.2p4). A kept byte is the abstract
+byte, which the filter does not convert: a `.undef` stays, though
+`AbiBytes` passes it as some integer byte. A type with no layout
 here contributes all its bytes, as `argFrags` does: where the padding is
 not known none is left out of the exposure (whether the exposure and
 the sharing then succeed is `ExposeFrags`' and `ExposeClosure`'s; such a
@@ -2160,8 +2163,11 @@ inductive Step : State → Option Event → State → Prop
   `CallStep.placeRefused`) and whose contract's precondition fails at
   every completion of the view at every shape (`ExtPreSome` does not
   hold; #1132): undefined, as at every placement the call could have
-  been made (C11 4p2, the library clause that makes it undefined being
-  the contract's), not refused. Otherwise as `Step.callPreUB`. -/
+  been made, not refused: the premise is the failed precondition of the
+  model's contract, which is undefined behaviour of C17 (4p2, 7.1.4p1)
+  where a requirement of the standard corresponds to it, and the
+  model's own otherwise (`maskSpec`'s). Otherwise as
+  `Step.callPreUB`. -/
   | callPreCompUB {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr} :
       Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →

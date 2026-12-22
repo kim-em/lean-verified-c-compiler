@@ -20646,16 +20646,23 @@ MUTATIONS += [
          what="Mem.argViewFill: the completions' argument views fill only padding, not an aggregate argument's "
               "indeterminate bytes",
          file=C_ENV,
-         hunks=[("      if x = .undef ∨ (LaidOut T cs t ∧ PadAt T cs t i) then .int (d i)",
-                 "      if LaidOut T cs t ∧ PadAt T cs t i then .int (d i)")],
+         hunks=[("        if x = .undef ∨ PadAt T cs t i then .int ((d i).getD 0) else m.byteViewRes x",
+                 "        if PadAt T cs t i then .int ((d i).getD 0) else m.byteViewRes x")],
          test=(C_TESTS_COMPLETION, "bc_presome")),
     dict(id="c2c-argfill-pad",
          what="Mem.argViewFill: the completions' argument views fill only indeterminate bytes, not a structure "
               "argument's known padding",
          file=C_ENV,
-         hunks=[("      if x = .undef ∨ (LaidOut T cs t ∧ PadAt T cs t i) then .int (d i)",
-                 "      if x = .undef then .int (d i)")],
+         hunks=[("        if x = .undef ∨ PadAt T cs t i then .int ((d i).getD 0) else m.byteViewRes x",
+                 "        if x = .undef then .int ((d i).getD 0) else m.byteViewRes x")],
          test=(C_TESTS_COMPLETION, "pt_presome")),
+    dict(id="c2c-argfill-nolayout",
+         what="Mem.argViewFill: a structure argument with no layout keeps every byte's view at the completions "
+              "(no byte may take another value)",
+         file=C_ENV,
+         hunks=[("      else (d i).elim (m.byteViewRes x) .int)",
+                 "      else m.byteViewRes x)")],
+         test=(C_TESTS_COMPLETION, "e_preOK")),
     dict(id="c2c-retout-refused-share",
          what="Step.retOutRefused: a return is refused without the sharing of its placement-free shape "
               "(the conversion kept)",

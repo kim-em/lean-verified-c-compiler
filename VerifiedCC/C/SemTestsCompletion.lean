@@ -229,7 +229,7 @@ theorem call_completion_refused (c : ExprCont) (k : Cont) (a : Act) (ha : a.unit
     (mFrF_callOK _ rfl _ ha) rfl ?_ ?_ (mFrF_no_prep _)
   · exact noConflict_empty _ (by simp)
   · exact fun ⟨_, ht, _⟩ => by simp at ht
-  · exact ⟨fun _ => none, _, [], _, fun _ => 7, fun _ _ => 0, mFrF_shapeAddrs, .nil, rfl, mFrF_closure_done _,
+  · exact ⟨fun _ => none, _, [], _, fun _ => 7, fun _ _ => some 0, mFrF_shapeAddrs, .nil, rfl, mFrF_closure_done _,
       .inr ⟨mFrF_unresolved, rfl⟩⟩
 
 /-! ### Undefined: the precondition fails at every completion -/
@@ -893,7 +893,7 @@ theorem mFrF_undef_at (f : BlockId → Option Nat) : (mFrF.withAddrs f).Unresolv
 
 /-- The completion giving it 0 has an empty string at 1. -/
 theorem undef_str_presome (u₀ : Nat) : ExtPreSome LO strOneSpec log u₀ "f" mFrF [] [] :=
-  ⟨fun _ => none, _, [], _, fun _ => 0, fun _ _ => 0, mFrF_shapeAddrs, .nil, rfl, mFrF_closure_done _,
+  ⟨fun _ => none, _, [], _, fun _ => 0, fun _ _ => some 0, mFrF_shapeAddrs, .nil, rfl, mFrF_closure_done _,
     by simp only [strOneSpec, ↓reduceIte]; exact ⟨[], fun i h => absurd h (by simp), .inr ⟨mFrF_undef_at _, rfl⟩⟩⟩
 
 /-- **A call whose precondition reads a string at an indeterminate
@@ -1040,7 +1040,7 @@ theorem mFrF_callOK_ld (E : EnvSpec) (hE : (E.contract "f").type = none) (u : Na
 the completion that gives the indeterminate byte at 1 the value 0 has
 an empty string there. -/
 theorem undef_str_preOK (u₀ : Nat) : ExtPreOK LLd strOneSpec log u₀ "f" mFrF [] [] := by
-  refine ⟨fun m₁ m₂ m₃ hx hcl hrs => ?_, fun _ _ => ⟨fun _ => none, _, _, fun _ => 0, fun _ _ => 0, mFrF_shapeAddrs, .nil,
+  refine ⟨fun m₁ m₂ m₃ hx hcl hrs => ?_, fun _ _ => ⟨fun _ => none, _, _, fun _ => 0, fun _ _ => some 0, mFrF_shapeAddrs, .nil,
     mFrF_closure_done _, ?_⟩⟩
   · cases hx
     obtain rfl := mFrF_closure_eq (fun _ => none) (by simpa using hcl)
@@ -1101,8 +1101,10 @@ some bytes at the boundary (`ToAbi.agg`: `AbiBytes`, `PadStore`), so the
 completions' argument views fill them (`Mem.argViewsFill`): a call out
 whose precondition asks such a byte for a value is refused where no
 resolution exists, not undefined, and one that `FltCallOut` exempts
-stays outside the domain. The view at a resolution still masks it
-(`Step.callPreUB`, C-SEMANTICS `c17-1312`, #1312). -/
+stays outside the domain. The view at a resolution still masks an
+indeterminate member (`.undef`; `Step.callPreUB`, C-SEMANTICS
+`c17-1312`, #1312) and shows a padding byte as it is held (`5` in
+`ptBytes`, below). -/
 
 open VerifiedCC.C.SemTestsStructAbi (cs2 bcComp laidOut_bc bc_noPad padStore_noPad)
 
@@ -1199,6 +1201,9 @@ theorem mFrF_callOK_bc (t : FunType) (E : EnvSpec) (hE : (E.contract "f").type =
   | (intro _ _ h; rw [hE] at h; cases h)
   | (intro d hd; rw [hd'] at hd; simp at hd; subst hd; exact compatBy_bc _ (by decide))
 
+/-- `struct bc` is laid out, in the units' table. -/
+theorem bc_laidOutL (t : FunType) : LaidOut (LBc t).target ((LBc t).comps 0) (.composite 4) := laidOut_bc
+
 /-- `struct bc` has no padding, in the units' table. -/
 theorem bc_noPadL (t : FunType) (i : Nat) : ¬ PadAt (LBc t).target ((LBc t).comps 0) (.composite 4) i := bc_noPad i
 
@@ -1206,10 +1211,10 @@ theorem bc_noPadL (t : FunType) (i : Nat) : ¬ PadAt (LBc t).target ((LBc t).com
 precondition (`Mem.argViewsFill`). -/
 theorem bc_presome (t : FunType) (u₀ : Nat) (hu : u₀ = 0) : ExtPreSome (LBc t) bcSpec log u₀ "f" mFrF bcTys bcArgs := by
   subst hu
-  refine ⟨fun _ => none, _, _, _, fun _ => 0, fun _ _ => 0, mFrF_shapeAddrs, bc_toAbi _ 0, rfl, bc_closure_done _, ?_⟩
+  refine ⟨fun _ => none, _, _, _, fun _ => 0, fun _ _ => some 0, mFrF_shapeAddrs, bc_toAbi _ 0, rfl, bc_closure_done _, ?_⟩
   simp only [bcSpec, ↓reduceIte]
   refine ⟨0, ?_⟩
-  simp [Mem.argViewsFill, Mem.argViewFill, bcArgs, bcTys, Mem.intByte, Mem.byteViewRes, Mem.byteView, bc_noPadL]
+  simp [Mem.argViewsFill, Mem.argViewFill, bcArgs, bcTys, Mem.intByte, Mem.byteViewRes, Mem.byteView, bc_noPadL, bc_laidOutL]
 
 /-- No preparation at `mFrF` itself: no resolution exists. -/
 theorem bc_no_prep (t : FunType) (u₀ : Nat) (hu : u₀ = 0) : ¬ ExtPrep (LBc t) u₀ mFrF bcTys bcArgs :=
@@ -1336,7 +1341,7 @@ resolution exists, and the completion giving the indeterminate member 0
 meets the precondition. -/
 theorem bc_preOK (u₀ : Nat) (hu : u₀ = 0) : ExtPreOK (LBc ldBcFty) bcSpec log u₀ "f" mFrF bcTys bcArgs := by
   subst hu
-  refine ⟨fun m₁ m₂ m₃ hx hcl hrs => ?_, fun _ _ => ⟨fun _ => none, _, _, fun _ => 0, fun _ _ => 0, mFrF_shapeAddrs,
+  refine ⟨fun m₁ m₂ m₃ hx hcl hrs => ?_, fun _ _ => ⟨fun _ => none, _, _, fun _ => 0, fun _ _ => some 0, mFrF_shapeAddrs,
     by rw [bc_fragsAt]; exact bc_expose _, bc_closure_done _, ?_⟩⟩
   · obtain rfl : m₁ = mFrF := by
       cases hx with
@@ -1346,7 +1351,7 @@ theorem bc_preOK (u₀ : Nat) (hu : u₀ = 0) : ExtPreOK (LBc ldBcFty) bcSpec lo
     exact absurd ⟨m₃, by simpa using hrs⟩ mFrF_no_resolve
   · simp only [bcSpec, ↓reduceIte]
     refine ⟨0, ?_⟩
-    simp [Mem.argViewsFill, Mem.argViewFill, bcArgs, bcTys, Mem.intByte, Mem.byteViewRes, Mem.byteView, bc_noPadL]
+    simp [Mem.argViewsFill, Mem.argViewFill, bcArgs, bcTys, Mem.intByte, Mem.byteViewRes, Mem.byteView, bc_noPadL, bc_laidOutL]
 
 /-- So the call is outside the domain (`FltCallOut`: a `long double`
 result). -/
@@ -1446,13 +1451,175 @@ meets a precondition that asks it to be 0, though the argument holds 5
 there (`Mem.argViewsFill`). -/
 theorem pt_presome (t : FunType) (u₀ : Nat) (hu : u₀ = 0) : ExtPreSome (LBc t) padSpec log u₀ "f" mFrF ptTys ptArgs := by
   subst hu
-  refine ⟨fun _ => none, _, _, _, fun _ => 0, fun _ _ => 0, mFrF_shapeAddrs, pt_toAbi _, rfl,
+  refine ⟨fun _ => none, _, _, _, fun _ => 0, fun _ _ => some 0, mFrF_shapeAddrs, pt_toAbi _, rfl,
     .done fun _ _ hr hb => mFrF_reach_shared_of _ (pt_noReach _) hr hb, ?_⟩
   simp only [padSpec, ↓reduceIte]
   refine ⟨_, rfl, ?_⟩
   have hp : PadAt (LBc t).target ((LBc t).comps 0) (.composite 0) 1 := pad_at_padding.1
   have hl : LaidOut (LBc t).target ((LBc t).comps 0) (.composite 0) := laidOut_pt
   simp [ptBytes, hp, hl]
+
+/-! ### A structure argument with no layout: every byte may be filled (#1294, Codex round 5) -/
+
+open VerifiedCC.C.SemTestsStructAbi (eComp pad_store_enum_out)
+
+/-- `struct e` (`SemTestsStructAbi.eComp`, entry 11 of `cs2`: `enum E e;
+char c;`), bytes 5 to 7 padding, though with its enumerated member it
+has no layout here (`LaidOut`). -/
+def eQ : QualType := .mk (.composite 11) {} none
+
+/-- `int f(struct e)`. -/
+def eFty : FunType := .mk intTy [eQ] false true
+
+/-- `long double f(struct e)`. -/
+def ldEFty : FunType := .mk ldQ [eQ] false true
+
+/-- A `struct e` whose padding byte 5 holds 5. -/
+def eBytes : List AByte := [.int 1, .int 0, .int 0, .int 0, .int 7, .int 5, .int 0, .int 0]
+def eArgs : List Val := [.agg eBytes]
+def eTys : List CType := [.composite 11]
+
+/-- `f` requires byte 5 of its argument to be 0. -/
+def ePadSpec : EnvSpec :=
+  { contract := fun g => if g = "f" then { pre := fun _ _ args _ => ∃ bs, args = [.agg bs] ∧ bs[5]? = some (.int 0) }
+      else Contract.any }
+
+/-- `struct e` has no layout here. -/
+theorem e_noLayout (t : FunType) : ¬ LaidOut (LBc t).target ((LBc t).comps 0) (.composite 11) := fun hl =>
+  pad_store_enum_out [] [] ⟨hl, rfl, fun _ _ _ h => by simp at h⟩
+
+/-- Its bytes hold no pointer fragment. -/
+theorem e_expose (m : Mem) : m.ExposeFrags eBytes m := by
+  simp only [eBytes]
+  repeat (first | exact .nil | refine .other (fun _ _ h => nomatch h) ?_)
+
+/-- Sharing what the argument reaches changes nothing. -/
+theorem e_closure_eq (f : BlockId → Option Nat) {m₂ : Mem} (h : (mFrF.withAddrs f).ExposeClosure eArgs m₂) :
+    m₂ = mFrF.withAddrs f := by
+  have h0 : ∀ v ∈ eArgs, ∀ b, ¬ (mFrF.withAddrs f).ValReach v b := by
+    intro v hv b h; simp [eArgs] at hv; subst hv; exact h
+  cases h with
+  | done => rfl
+  | step hs _ =>
+    cases hs with
+    | mk hr hb hsh _ => rw [mFrF_reach_shared_of f h0 hr hb] at hsh; cases hsh
+
+theorem e_closure_done (f : BlockId → Option Nat) : (mFrF.withAddrs f).ExposeClosure eArgs (mFrF.withAddrs f) :=
+  .done fun _ _ hr hb => mFrF_reach_shared_of f (fun v hv b h => by simp [eArgs] at hv; subst hv; exact h) hr hb
+
+/-- A check of `t`'s types holds with the relation of `struct e` to itself. -/
+theorem compatBy_e (t : FunType) {P : (Nat → Nat → Bool) → Bool} (h : P (fun a b => a == 11 && b == 11) = true) :
+    (LBc t).CompatBy 0 0 P := by
+  refine ⟨fun a b => a == 11 && b == 11, ?_, fun _ a b h => ?_, h⟩
+  · intro a b h
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨eComp, eComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by
+      show _ ∧ _; rw [show (LBc t).enumRel 0 0 = (LBc eFty).enumRel 0 0 from rfl]; decide⟩⟩
+  · simp only [Bool.and_eq_true, beq_iff_eq] at h; omega
+
+/-- The call `f(s)` is to the environment's `f`, of either type. -/
+theorem mFrF_callOK_e (t : FunType) (E : EnvSpec) (hE : (E.contract "f").type = none) (u : Nat) (hu : u = 0)
+    (ht : t = eFty ∨ t = ldEFty) :
+    ExtCallOK (LBc t) E mFrF u "f" t eTys eArgs 0 t false := by
+  subst hu
+  have hd' : (LBc t).funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := t })] := rfl
+  rcases ht with rfl | rfl <;>
+  refine ⟨⟨by decide, rfl, by decide, ?_, ?_⟩, fun d hd => by simp [mFrF] at hd, compatBy_e _ (by decide),
+    fun _ => .cons (.inl (compatBy_e _ (by decide))) .nil⟩ <;>
+  first
+  | (intro _ _ h; rw [hE] at h; cases h)
+  | (intro d hd; rw [hd'] at hd; simp at hd; subst hd; exact compatBy_e _ (by decide))
+
+/-- **`ExtPreOK` holds for a structure argument with no layout** (#1294
+round 5): no resolution exists, and the completion giving each of its
+bytes the value 0 (`Mem.argViewsFill`: with its padding not known,
+every byte may take any value or keep its view) meets the precondition,
+though the argument holds 5 at padding byte 5 (C17 6.2.6.1p6,
+6.5.2.2p4). -/
+theorem e_preOK (t : FunType) (u₀ : Nat) (hu : u₀ = 0) : ExtPreOK (LBc t) ePadSpec log u₀ "f" mFrF eTys eArgs := by
+  subst hu
+  have hfr : argFragsAt (LBc t).target ((LBc t).comps 0) eTys eArgs = eBytes := by
+    simp [argFragsAt, eTys, eArgs, e_noLayout, List.zipIdx, eBytes]
+  refine ⟨fun m₁ m₂ m₃ hx hcl hrs => ?_, fun _ _ => ⟨fun _ => none, _, _, fun _ => 0, fun _ _ => some 0,
+    mFrF_shapeAddrs, by rw [hfr]; exact e_expose _, e_closure_done _, ?_⟩⟩
+  · have hx' : mFrF.ExposeFrags eBytes m₁ := by simpa [argFrags, eArgs] using hx
+    obtain rfl : m₁ = mFrF := by
+      simp only [eBytes] at hx'
+      repeat (first | (cases hx'; rfl) | (cases hx' with | other _ hx' => ?_))
+    obtain rfl := e_closure_eq (fun _ => none) (by simpa using hcl)
+    exact absurd ⟨m₃, by simpa using hrs⟩ mFrF_no_resolve
+  · simp only [ePadSpec, ↓reduceIte]
+    refine ⟨_, rfl, ?_⟩
+    simp [eBytes, e_noLayout]
+
+/-- `f(s)`, `s` a `struct e`. -/
+def callE (t : FunType) : ExprNode := .call (ex (.var (.global "f"))) #[.mk (.var (.local "s")) eQ .rvalue default] t false
+
+/-- The callee and its argument. -/
+def eKids : List RExpr := [.val (.ptr (.blk 3 0)) [], .val (.agg eBytes) []]
+
+/-- So `f(s)` to `int f(struct e)` is `CallReady`: outside the domain. -/
+theorem e_callReady (u₀ : Nat) (hu : u₀ = 0) :
+    CallReady (LBc eFty) ePadSpec log u₀ mFrF #[.mk (.var (.local "s")) eQ .rvalue default] eFty eKids :=
+  ⟨.blk 3 0, eArgs, [[], []], 3, fBlkE, rfl, noConflict_empty _ (by simp), rfl, rfl, rfl,
+    fun v hv => by simp [eArgs] at hv; subst hv; exact ⟨by simp, by simp [Passable, Val.Indet]⟩,
+    .inl ⟨"f", 0, eFty, false, rfl, mFrF_callOK_e _ _ rfl _ hu (.inl rfl), e_preOK log _ _ hu⟩⟩
+
+/-- **... and `Step.callUB` does not make it undefined** (its guard,
+`CallUBGuard`, fails). -/
+theorem e_no_callUB (u₀ : Nat) (hu : u₀ = 0) :
+    ¬ CallUBGuard (LBc eFty) ePadSpec log u₀ mFrF #[.mk (.var (.local "s")) eQ .rvalue default] eFty eKids := by
+  rintro ⟨⟨hl, -⟩ | h, -⟩
+  · subst hu; exact e_noLayout eFty (hl _ (List.mem_singleton_self _) 11 rfl)
+  · exact h (e_callReady log _ hu)
+
+/-- `f(s)` to `long double f(struct e)` is outside the domain too
+(`FltCallOut`). -/
+theorem e_fltCallOut (u₀ : Nat) (hu : u₀ = 0) :
+    FltCallOut (LBc ldEFty) ePadSpec log u₀ mFrF #[.mk (.var (.local "s")) eQ .rvalue default] ldEFty eKids :=
+  ⟨.blk 3 0, eArgs, [[], []], 3, fBlkE, rfl, noConflict_empty _ (by simp), rfl, rfl, rfl,
+    fun v hv => by simp [eArgs] at hv; subst hv; exact ⟨by simp [Passable, Val.Indet], by simp⟩,
+    "f", 0, ldEFty, false, rfl, mFrF_callOK_e _ _ rfl _ hu (.inr rfl), e_preOK log _ _ hu, .inr rfl⟩
+
+/-- **... and not undefined** (`SemTestsFloat.fltCallOut_no_ub`). -/
+theorem e_ld_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+    (k : Cont) (a : Act) (ha : a.unit = 0) (stk : List Frame) :
+    ¬ Step (LBc ldEFty) ePadSpec log (.expr (.op (callE ldEFty) ldQ eKids) c k a stk mFrF) none .wrong := by
+  have kidv : ∀ {i : Nat} {q : RExpr}, eKids[i]? = some q →
+      q = .val (.ptr (.blk 3 0)) [] ∨ q = .val (.agg eBytes) [] := fun h => by
+    have := List.mem_of_getElem? h; simpa [eKids] using this
+  refine SemTestsFloat.fltCallOut_no_ub _ ePadSpec log (fun _ _ h => by cases h) hasm
+    (fun r r' e' hp => ?_) (fun n ty kids r' e' hp => ?_) (fun n ty kids r' e' hp hn => ?_)
+    (fun fn args fty gen ty kids r' e' hp => ?_) (fun b args nm fe ty kids r' e' hp => ?_)
+    (fun xs body v ty cat loc r' e' hp => ?_) (fun r r' e' hp => ?_)
+  · cases hp with
+    | here =>
+      refine ⟨fun h => absurd h.2 (by simp [NodeInSlice, callE]), fun hu => ?_, fun h => by simp [VolRedex, callE] at h⟩
+      cases hu <;> first | (rename_i hb _ _; cases hb; done) | (simp_all [RedInSlice, NodeInSlice, callE, accessed, vaAccessed])
+    | kid hi hp' =>
+      rcases kidv hi with rfl | rfl <;> cases hp' <;>
+      refine ⟨fun h => by simp [RedInSlice] at h, fun hu => ?_, fun h => by simp [VolRedex] at h⟩ <;>
+      cases hu <;> first | (rename_i hb _ _; cases hb; done) | (simp_all [accessed])
+  · rintro ⟨_, _, ki, _, -, hi, -, x, hx', -⟩
+    cases hp with
+    | here => rcases kidv hi with rfl | rfl <;> cases hx'
+    | kid hi' hp' => rcases kidv hi' with rfl | rfl <;> cases hp'
+  · cases hp with
+    | here => simp [AggNodeIn, callE] at hn
+    | kid hi hp' => rcases kidv hi with rfl | rfl <;> cases hp'
+  · cases hp with
+    | here => exact e_fltCallOut log _ ha
+    | kid hi hp' => rcases kidv hi with rfl | rfl <;> cases hp'
+  · cases hp with
+    | kid hi hp' => rcases kidv hi with rfl | rfl <;> cases hp'
+  · cases hp with
+    | kid hi hp' => rcases kidv hi with rfl | rfl <;> cases hp'
+  · cases hp with
+    | here => exact ⟨fun h => by simp [AtomicRedex, AtomicNodeIn, callE] at h, fun h => by cases h⟩
+    | kid hi hp' =>
+      rcases kidv hi with rfl | rfl <;> cases hp' <;>
+      exact ⟨fun h => by simp [AtomicRedex] at h, fun h => by cases h⟩
 
 /-- **`main_ret_comp_ub`'s return is not refused** (#1294 round 3):
 `CStep.step` forwards a shaped refusal only where `ExitPreSome` holds,

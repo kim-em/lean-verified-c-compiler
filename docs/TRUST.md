@@ -1876,8 +1876,9 @@ assumes of the other code in the process:
   `Event.eraseLog hist`: its returns were restricted when recorded. The
   checks are `Contract.pre` (`C.CallStep.external`, `C.Step.callPreUB`,
   `C.ExtPreOK`, which reads the view at each resolution and, under its
-  own guards, at the completions, and at the completions of the view
-  alone, `C.ExtPreSome`, for `C.CallStep.placeRefused` and
+  own guards, at the completions of the view and of the arguments
+  (`C.Mem.viewCompletion`, `C.Mem.argViewsFill`), and at those
+  completions alone, `C.ExtPreSome`, for `C.CallStep.placeRefused` and
   `C.Step.callPreCompUB`) and `allowed` (`C.ContractOK`), the `asm` contracts'
   `pre`, `allowed` and `trap` (`C.Step.asmS`, `asmS0` and their `UB`
   rules, `C.ContractOK`, `AsmContract.trap`, `C.Step.asmTrap`),

@@ -1275,9 +1275,12 @@ none (`Block.addr`) and for which `f b` is some address, every other
 field as in `m`. `withAddrs` itself asks nothing of the addresses (no
 `ValidAddr`, `DeadAddr` or `Placement`); the call's and `main`'s
 return's shapes take it at a choice that could be a placement but for
-the bound (`ShapeAddrs`), the open returns' at any choice. A handover's
-preparation at such a memory is its **placement-free shape** (#1132;
-`Step.retOut`, `CallStep.external`, `ExtPrepShape`): where `f` gives an
+the bound (`ShapeAddrs`), the open returns' at any choice. The first
+steps of a handover's preparation at such a memory, the conversion (or
+the exposure) and the sharing, without the resolution of the shared
+bytes' fragments that the full preparation also asks, are its
+**placement-free shape** (#1132; `Step.retOut`, `CallStep.external`,
+`ExtPrepShape`): where `f` gives an
 address to every block the preparation reveals, the choice could be a
 placement (`ShapeAddrs`) and what the preparation reaches is finite (as
 in any memory the units reach; the sharing closure fails at every

@@ -310,10 +310,14 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
       CallStep log a k stk m (.call dst f sig args) (some (.extCall sym abis w))
         (.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₃.pushView)
-  /-- `C.CallStep.placeRefused`: the preparation's placement-free shape
-  (at `m` with some addresses chosen that could be a placement,
+  /-- The refusal for want of a placement: the callee is an external
+  function with an agreeing signature, the preparation's placement-free
+  shape (at `m` with some addresses chosen that could be a placement,
   `Mem.withAddrs`, `Mem.ShapeAddrs`) holds, the preparation at `m` does
-  not. -/
+  not; the IR consults no contract. The C call it matches is refused
+  (`C.CallStep.placeRefused`) where the contract's precondition holds at
+  some completion (`C.ExtPreSome`) and undefined
+  (`C.Step.callPreCompUB`) where it holds at none. -/
   | placeRefused {a k stk m dst f sig args v vs b sym f' m₁ abis m₂} :
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
