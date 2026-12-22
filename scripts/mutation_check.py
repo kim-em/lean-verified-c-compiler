@@ -8322,7 +8322,7 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 97, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 342, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", 345, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
     ("VerifiedCC/Proof/Emit/QuietVolDepsTests.lean", 120, "run_cmd do"):
@@ -20620,8 +20620,8 @@ MUTATIONS += [
          what="ExtPreSome: the shape's addresses need not be a placement (no Mem.ShapeAddrs), so a block it "
               "places may overlap another and a completion read the other's byte",
          file=C_STEP,
-         hunks=[("  ∃ f m₁ abis m₂ c, m.ShapeAddrs f ∧ ToAbiList",
-                 "  ∃ f m₁ abis m₂ c, True ∧ ToAbiList")],
+         hunks=[("  ∃ f m₁ abis m₂ c d, m.ShapeAddrs f ∧ ToAbiList",
+                 "  ∃ f m₁ abis m₂ c d, True ∧ ToAbiList")],
          test=(C_TESTS_COMPLETION, "buf_no_presome")),
     dict(id="c2c-argfragsat-pad",
          what="argFragsAt: the completions' exposure includes the padding's fragments (no ¬ PadAt condition)",
@@ -20642,6 +20642,20 @@ MUTATIONS += [
                  "  ∃ b blk base, m.SharedAt a b blk base ∧ (∃ p i, blk.contents (a - base) = .frag p i) ∧\n"
                  "    intByte m (blk.contents (a - base)) = none")],
          test=(C_TESTS_COMPLETION, "mFrF_undef_at")),
+    dict(id="c2c-argfill-undef",
+         what="Mem.argViewFill: the completions' argument views fill only padding, not an aggregate argument's "
+              "indeterminate bytes",
+         file=C_ENV,
+         hunks=[("      if x = .undef ∨ (LaidOut T cs t ∧ PadAt T cs t i) then .int (d i)",
+                 "      if LaidOut T cs t ∧ PadAt T cs t i then .int (d i)")],
+         test=(C_TESTS_COMPLETION, "bc_presome")),
+    dict(id="c2c-argfill-pad",
+         what="Mem.argViewFill: the completions' argument views fill only indeterminate bytes, not a structure "
+              "argument's known padding",
+         file=C_ENV,
+         hunks=[("      if x = .undef ∨ (LaidOut T cs t ∧ PadAt T cs t i) then .int (d i)",
+                 "      if x = .undef then .int (d i)")],
+         test=(C_TESTS_COMPLETION, "pt_presome")),
     dict(id="c2c-retout-refused-share",
          what="Step.retOutRefused: a return is refused without the sharing of its placement-free shape "
               "(the conversion kept)",
@@ -20654,8 +20668,10 @@ MUTATIONS += [
     dict(id="c2b-argview-pad",
          what="Mem.argViewAt: a padding byte of an aggregate argument is resolved too (no ¬ PadAt condition)",
          file=C_ENV,
-         hunks=[("if LaidOut T cs t ∧ ¬ PadAt T cs t i then m.byteViewRes x else m.byteView x",
-                 "if LaidOut T cs t then m.byteViewRes x else m.byteView x")],
+         hunks=[("  | .agg bs => .agg (bs.mapIdx fun i x =>\n"
+                 "      if LaidOut T cs t ∧ ¬ PadAt T cs t i then m.byteViewRes x else m.byteView x",
+                 "  | .agg bs => .agg (bs.mapIdx fun i x =>\n"
+                 "      if LaidOut T cs t then m.byteViewRes x else m.byteView x")],
          test=(REVEAL_TESTS, "argView_pad")),
     dict(id="c2b-shared-resolved-alive",
          what="Mem.SharedResolved: only live pointees need an address, so a shared fragment of a dead block "

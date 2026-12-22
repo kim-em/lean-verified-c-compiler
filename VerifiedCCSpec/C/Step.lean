@@ -910,7 +910,9 @@ fragment in padding (C17 6.2.6.1p6, 6.5.2.2p4). A type with no layout
 here contributes all its bytes, as `argFrags` does: where the padding is
 not known none is left out of the exposure (whether the exposure and
 the sharing then succeed is `ExposeFrags`' and `ExposeClosure`'s; such a
-call is outside the domain, `CallUBGuard`). -/
+call is outside the domain, `CallUBGuard`, where `CallReady` holds,
+among its premises a compatible callee and `ExtPreOK`; otherwise
+`Step.callUB` may apply). -/
 noncomputable def argFragsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) :
     List CType → List Val → List AByte
   | t :: ts, .agg bs :: vs =>
@@ -935,10 +937,10 @@ hold with some addresses chosen that could be a placement but for the
 bound (`Mem.withAddrs`, `Mem.ShapeAddrs`), the exposure there leaving
 the fragments in known padding alone, which the conversion replaces
 (`argFragsAt`, `PadStore`), the
-precondition is judged at the completions of the view instead (#1132,
-as `ExtPreSome`): it must hold at some completion
-(`Mem.viewCompletion`) of some such outcome, and fails, undefined, only
-if it fails at every one. -/
+precondition is judged at the completions of the view and of the
+arguments instead (#1132, as `ExtPreSome`): it must hold at some
+completion (`Mem.viewCompletion`, `Mem.argViewsFill`) of some such
+outcome, and fails, undefined, only if it fails at every one. -/
 def ExtPreOK (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
   (∀ m₁ m₂ m₃, m.ExposeFrags (argFrags vs) m₁ → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
     (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₃.histView log))
@@ -946,10 +948,10 @@ def ExtPreOK (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : List
   ((∃ f m₁ m₂, m.ShapeAddrs f ∧ (m.withAddrs f).ExposeFrags (argFragsAt L.target (L.comps u₀) ts vs) m₁ ∧
       m₁.ExposeClosure vs m₂) →
     (¬ ∃ m₁ m₂ m₃, m.ExposeFrags (argFrags vs) m₁ ∧ m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃) →
-    ∃ f m₁ m₂ c, m.ShapeAddrs f ∧ (m.withAddrs f).ExposeFrags (argFragsAt L.target (L.comps u₀) ts vs) m₁ ∧
+    ∃ f m₁ m₂ c d, m.ShapeAddrs f ∧ (m.withAddrs f).ExposeFrags (argFragsAt L.target (L.comps u₀) ts vs) m₁ ∧
       m₁.ExposeClosure vs m₂ ∧
       (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₂.histView log))
-        (m₂.argViewsAt L.target (L.comps u₀) ts vs) (m₂.viewCompletion c))
+        (m₂.argViewsFill L.target (L.comps u₀) d ts vs) (m₂.viewCompletion c))
 
 /-- **The preparation of a call out** (`CallStep.external`) from unit
 `u₀` in `m`, with the arguments `vs` of the types `ts`: they become ABI
@@ -977,19 +979,21 @@ def ExtPrepShape (u₀ : Nat) (m : Mem) (ts : List CType) (vs : List Val) : Prop
 
 /-- **The precondition of `sym`'s contract holds at some completion**
 (#1132): at some shape of the call's preparation (`ExtPrepShape`, at
-addresses that could be a placement, `Mem.ShapeAddrs`), with the
-arguments as `Mem.argViewsAt` presents them there and some completion
-of the shared view (`Mem.viewCompletion`: it agrees with the shared
-view of the memory after sharing, `m₂`, on every resolved byte, and
-gives each unresolved one some value). A call whose preparation
+addresses that could be a placement, `Mem.ShapeAddrs`), with some
+completion of the arguments (`Mem.argViewsFill`: as `Mem.argViewsAt`
+presents them there, each aggregate byte the conversion may pass as any
+byte given some value; #1294 round 4) and of the shared view
+(`Mem.viewCompletion`: it agrees with the shared view of the memory
+after sharing, `m₂`, on every resolved byte, and gives each unresolved
+one some value). A call whose preparation
 fails for want of a placement is refused where this holds
 (`CallStep.placeRefused`) and undefined where it does not
 (`Step.callPreCompUB`). -/
 def ExtPreSome (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
-  ∃ f m₁ abis m₂ c, m.ShapeAddrs f ∧ ToAbiList L.target (L.comps u₀) (L.enums u₀) (m.withAddrs f) (ts.zip vs) m₁ abis ∧
+  ∃ f m₁ abis m₂ c d, m.ShapeAddrs f ∧ ToAbiList L.target (L.comps u₀) (L.enums u₀) (m.withAddrs f) (ts.zip vs) m₁ abis ∧
     abis.length = vs.length ∧ m₁.ExposeClosure vs m₂ ∧
     (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₂.histView log))
-      (m₂.argViewsAt L.target (L.comps u₀) ts vs) (m₂.viewCompletion c)
+      (m₂.argViewsFill L.target (L.comps u₀) d ts vs) (m₂.viewCompletion c)
 
 /-- The calls outside the domain because they pass a floating value
 where no rule can, so they have no undefined behaviour rule

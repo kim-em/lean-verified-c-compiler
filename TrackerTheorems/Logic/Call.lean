@@ -158,7 +158,7 @@ theorem step_callsA {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r
   case callPreUB => exact ‹¬ (E.contract _).pre _ _ _ _› (EnvSpec.PreTrue.pre _ _ _ _ _)
   case callPreCompUB =>
     obtain ⟨f, m₁, abis, m₂, h0, h1, h2, h3⟩ := ‹ExtPrepShape _ _ _ _ _›
-    exact ‹¬ ExtPreSome _ _ _ _ _ _ _ _› ⟨f, m₁, abis, m₂, fun _ => 0, h0, h1, h2, h3, EnvSpec.PreTrue.pre _ _ _ _ _⟩
+    exact ‹¬ ExtPreSome _ _ _ _ _ _ _ _› ⟨f, m₁, abis, m₂, fun _ => 0, fun _ _ => 0, h0, h1, h2, h3, EnvSpec.PreTrue.pre _ _ _ _ _⟩
   case callUB =>
     exact ‹¬ ∃ _ _, CallStep _ _ _ _ _ _ _ _ _ _ _› (hcs _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹∀ k ∈ _, _›
       ‹RExpr.rmwOpen _ = false›)

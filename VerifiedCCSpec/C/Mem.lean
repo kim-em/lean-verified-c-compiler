@@ -1298,12 +1298,16 @@ def withAddrs (m : Mem) (f : BlockId → Option Nat) : Mem :=
 agree with some consistent placement of `m` (`Consistent`: aligned,
 nonzero, disjoint for blocks whose lifetimes overlap, and agreeing with
 every recorded address and pointer comparison), only not necessarily a
-bounded one (`Bounded`). The placement-free shape (`withAddrs`) of a
-call or of `main`'s return is taken at such a choice, so that a block it
-places shares no address with another whose lifetime overlaps its own
-(a block allocated after another has died may reuse its addresses), so
-no two live shared objects overlap, and a view at it is one a placement
-could give, the address bound alone set aside. -/
+bounded one (`Bounded`). Each block's own fit (`Block.Fits`) and its
+recorded address are still checked, so a block too large for the
+address space has no such choice. The placement-free shape
+(`withAddrs`) of a call or of `main`'s return is taken at such a choice,
+so that a block it places shares no address with another whose lifetime
+overlaps its own (a block allocated after another has died may reuse
+its addresses), so no two live shared objects overlap where live
+blocks' lifetimes overlap (as in any memory the units reach), and a
+view at it is one a placement could give, the bound on the placement as
+a whole (`Bounded`) alone set aside. -/
 def ShapeAddrs (m : Mem) (f : BlockId → Option Nat) : Prop :=
   ∃ pl, Consistent m pl ∧ ∀ b a, f b = some a → pl b = a
 

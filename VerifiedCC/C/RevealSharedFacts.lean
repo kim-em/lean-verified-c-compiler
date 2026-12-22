@@ -28,7 +28,8 @@ theorem shapeAddrs_none {m : Mem} (h : ∃ pl, m.Consistent pl) : m.ShapeAddrs (
 @[simp] theorem shapeAddrs_extDefs (m : Mem) (d) (f) :
     Mem.ShapeAddrs { m with extDefs := d } f ↔ m.ShapeAddrs f := Iff.rfl
 
-/-- Choosing addresses leaves every pointer's resolution alone. -/
+/-- Choosing addresses leaves every pointer's normalisation (`Mem.norm`)
+alone. -/
 @[simp] theorem norm_withAddrs (m : Mem) (f) (p : Ptr) : (m.withAddrs f).norm p = m.norm p := by
   have hs : ∀ b, (m.withAddrs f).blockSize b = m.blockSize b := fun b => by
     simp only [Mem.blockSize, Mem.withAddrs]; cases m.blocks b <;> rfl
@@ -183,8 +184,8 @@ end VerifiedCC.C.Mem
 
 namespace VerifiedCC.C
 
-/-- A preparation is its own shape, with no address chosen
-(`ExtPrepShape`, #1132). -/
+/-- In a memory with a consistent placement, a preparation is its own
+shape, with no address chosen (`ExtPrepShape`, #1132). -/
 theorem ExtPrep.shape {L : Linked} {u : Nat} {m : Mem} {ts : List LeanCFrontend.Ast.CType} {vs : List Val}
     (hc : ∃ pl, m.Consistent pl) (h : ExtPrep L u m ts vs) : ExtPrepShape L u m ts vs := by
   obtain ⟨m₁, abis, m₂, -, h1, h2, h3, -⟩ := h

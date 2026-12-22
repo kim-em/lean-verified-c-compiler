@@ -93,7 +93,8 @@ def mainArgs (body : FunctionBody) (args : ProgArgs) (argv : BlockId) : List Val
 (#1132, as `ExtPrepShape` for a call): the conversion of the value
 (`ToAbiRet`) and the sharing (`ExposeClosure`) with some addresses
 recorded (`Mem.withAddrs`) that could be a placement but for the bound
-(`Mem.ShapeAddrs`). It is checked after the open refusal
+on the placement as a whole (`Mem.ShapeAddrs`; each block's own fit,
+`Block.Fits`, and its recorded address still checked). It is checked after the open refusal
 (`Step.retOutRefused`, whose shape takes any addresses), which may hold
 where this fails (a block too large for the bound has addresses past it
 but no placement). A refused return without it (so refused, or one
@@ -197,8 +198,10 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   would be (`Step.callPreUB`). -/
   | mainRetUB {v k a m₀ log r sn} {m : Mem} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m.recordRet) →
       ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
-  /-- The return from `main` is refused for want of a placement
-  (`Step.retOutRefused`) and the precondition of `exit`'s contract fails
+  /-- The return from `main` is refused silently (any refusal of the
+  open steps: for a booted `main`, `Step.retOutRefused`, for want of a
+  placement; a synthetic memory-result return can give
+  `Step.retOutMemRefused` too) and the precondition of `exit`'s contract fails
   at every completion of the view at every shape (`ExitPreSome` does not
   hold; #1132), where the return has a shape (`ExitShape`): undefined,
   by the check analogous to an explicit call's (`Step.callPreCompUB`),

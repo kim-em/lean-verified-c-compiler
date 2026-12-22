@@ -29,7 +29,10 @@ open Lean Meta
 /-- The class of a UB constructor under restriction 1: the causes the
 rule can fire for, through any witness of its premises (for a rule that
 lifts another relation's UB, through any lifted constructor). It may
-fire for other causes too. -/
+fire for other causes too. `Step.callUB`'s class is that of memories
+with a consistent placement, as any the units reach has (`MInv`): in one
+without, a block too large for the address space on its own fails the
+placement-free shape, and a call out can be undefined for that alone. -/
 inductive Class where
   /-- 1(a): an allocation premise has no witness for want of a
   placement. -/
@@ -66,7 +69,7 @@ def table : List (Name × Class) := [
   (``Step.atomicUB, reveal),
   (``Step.atomicVolUB, reveal),
   (``Step.atomicUBSome, neither),  -- lifts `AtomicUBSome`, all `neither`
-  (``Step.callUB, alloc),  -- a call out short of a placement is refused (`CallStep.placeRefused`, #1132)
+  (``Step.callUB, alloc),  -- a call out short of a placement is refused (`CallStep.placeRefused`, #1132), in a memory with a consistent placement
   (``Step.callPreUB, neither),  -- a failed precondition of the contract, at a placement sharing chose
   (``Step.callPreCompUB, neither),  -- a precondition failing at every completion of the view (#1132)
   (``Step.switchEnterUB, alloc),

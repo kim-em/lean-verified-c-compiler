@@ -142,7 +142,7 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
-    obtain ⟨f, m₁, abis, m₂, -, hsa, hta, hlen, hx, -⟩ := hsh
+    obtain ⟨f, m₁, abis, m₂, -, -, hsa, hta, hlen, hx, -⟩ := hsh
     exact .inr (.inr ⟨_, _, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hext, hta, hlen, hx, .inl hsa⟩)
 
 /-- The definition C calls, and its lowering, with their facts. -/

@@ -703,8 +703,9 @@ inductive Step : State → Option Event → State → Prop
       (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
       (¬ ∃ m₁ x m₃ m₄, ToAbiRet m a.fn.sig.ret v m₁ x ∧ (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ ∧
         m₃.RevealShared m₄) → Step (.run [] (.ret r first) a stk m) none .refused
-  /-- Returning a value with no ABI value to the environment (an
-  indeterminate one) at any choice of addresses (`Mem.withAddrs`) is
+  /-- Returning a value with no ABI value to the environment at any
+  choice of addresses (`Mem.withAddrs`; an indeterminate one, for
+  instance, or a pointer whose offset its block cannot hold) is
   undefined (explicit restriction). -/
   | retOutUB {r first a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
       retVal R gs a r = some v → (¬ ∃ f m₁ x, ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x) →
