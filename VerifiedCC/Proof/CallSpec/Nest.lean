@@ -20,7 +20,7 @@ each `callIn` label, one fewer at each `retOut` label), a running
 state has `d - 1` handoff frames, a waiting one `d`, with no internal
 frame on top (`CallerStack`). It constrains no terminated state and no
 undefined behaviour, so a `callIn` label that reaches `.wrong`
-(`callInUB`) or `.envWrong` (`envBad`) counts too. Every step keeps it
+(`callInUB`, `envPlaceUB`) or `.envWrong` (`envBad`) counts too. Every step keeps it
 (`nest_step`). So a
 waiting state with no invocation open has the empty stack
 (`nest_wait_zero`): a top-level invocation's matching return comes back
@@ -51,8 +51,15 @@ def adjs (d : Nat) : List Event → Nat
   | [] => d
   | e :: es => adjs (adj d (some e)) es
 
-/-- An event that neither opens nor closes an invocation. -/
-def Neutral (e : Event) : Prop := ∀ d, adj d (some e) = d
+/-- An event a state may still have to emit (`State.emit`): neither a
+call in (`callIn`, `callInUncovered`) nor a return to the environment
+(`retOut`). -/
+def Neutral : Event → Prop
+  | .callIn .. | .retOut .. | .callInUncovered .. => False
+  | _ => True
+
+theorem adj_neutral {e : Event} (h : Neutral e) (d : Nat) : adj d (some e) = d := by
+  cases e <;> simp_all [Neutral, adj]
 
 /-- **Nesting**: after a trace with `d` invocations open. The events a
 state still has to emit (`State.emit`, volatile accesses) are
@@ -85,12 +92,12 @@ theorem adj_atomicVolStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h 
 
 theorem neutral_volRMW {T : Target} {P : Program} {r r' : RExpr} {m m' : Mem} {evs : List Event}
     (h : VolRMW T P r m evs r' m') : ∀ e ∈ evs, Neutral e := by
-  cases h <;> simp [Neutral, adj]
+  cases h <;> simp [Neutral]
 
 theorem neutral_volRMWReadEvs {T : Target} {r : RExpr} {m : Mem} {evs : List Event}
     (h : VolRMWReadEvs T r m evs) : ∀ e ∈ evs, Neutral e := by
   rcases h with ⟨ev, hr, rfl⟩ | ⟨_, rfl⟩
-  · cases hr; simp [Neutral, adj]
+  · cases hr; simp [Neutral]
   · simp
 
 theorem neutral_take {evs : List Event} (h : ∀ e ∈ evs, Neutral e) (n : Nat) : ∀ e ∈ evs.take n, Neutral e :=
@@ -123,7 +130,7 @@ theorem nest_step {log : List Event} {s s' : State} {l : Option Event} {d : Nat}
   case asmVolRMWConflictUB hv _ => exact ⟨neutral_take (neutral_volRMW hv) 1, trivial⟩
   case volRMWReadConflictUB hv _ => exact ⟨neutral_take (neutral_volRMW hv) 1, trivial⟩
   case volRMWUB hv _ => exact ⟨neutral_volRMWReadEvs hv, trivial⟩
-  case emitCons => simp only [Nest] at hn ⊢; rw [hn.1 _ List.mem_cons_self]; exact ⟨fun e he => hn.1 e (List.mem_cons_of_mem _ he), hn.2⟩
+  case emitCons => simp only [Nest] at hn ⊢; rw [adj_neutral (hn.1 _ List.mem_cons_self)]; exact ⟨fun e he => hn.1 e (List.mem_cons_of_mem _ he), hn.2⟩
   case call hc => exact nest_callStep hc hn
   case retOut =>
     simp only [Nest, adj] at hn ⊢
@@ -199,9 +206,32 @@ theorem retOut_wait {log : List Event} {s s' : State} {r : Option AbiVal} {sn : 
   case envBad hv => exact hv.elim
   case asmBad hv => exact hv.elim
   case envPlaceUB => simp [envRespOps] at *
-  case emitCons => exact absurd (hn.1 _ List.mem_cons_self 1) (by simp [adj])
+  case emitCons => exact (hn.1 _ List.mem_cons_self).elim
   case vol hv => have := adj_volStep hv 1; simp [adj] at this
   case atomicVol => have := adj_atomicVolStep ‹AtomicVolStep _ _ _ _ _ _ _› 1; simp [adj] at this
+  case call => cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›
+
+/-- A step labelled with a call in from a state satisfying `Nest` starts
+at a waiting state. -/
+theorem callIn_wait {log : List Event} {s s' : State} {fa : Nat} {args : List AbiVal} {ops : List EnvOp}
+    {lo top d : Nat} (h : Step L E log s (some (.callIn fa args ops lo top)) s') (hn : Nest d s) :
+    ∃ stk m, s = .wait stk m := by
+  cases h
+  all_goals first | exact ⟨_, _, rfl⟩ | skip
+  case emitCons => exact (hn.1 _ List.mem_cons_self).elim
+  case vol hv => cases hv
+  case atomicVol => cases ‹AtomicVolStep _ _ _ _ _ _ _›
+  case call => cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›
+
+/-- A step labelled with an uncovered call in from a state satisfying
+`Nest` starts at a waiting state. -/
+theorem callInUncovered_wait {log : List Event} {s s' : State} {fa : Nat} {ops : List EnvOp} {d : Nat}
+    (h : Step L E log s (some (.callInUncovered fa ops)) s') (hn : Nest d s) : ∃ stk m, s = .wait stk m := by
+  cases h
+  all_goals first | exact ⟨_, _, rfl⟩ | skip
+  case emitCons => exact (hn.1 _ List.mem_cons_self).elim
+  case vol hv => cases hv
+  case atomicVol => cases ‹AtomicVolStep _ _ _ _ _ _ _›
   case call => cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›
 
 end VerifiedCC.Proof.CallSpec
