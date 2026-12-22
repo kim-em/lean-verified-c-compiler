@@ -12,11 +12,12 @@ import VerifiedCC.Backend.X64.Select
 `Instr.exposeFrags p n` exposes the pointer fragments among the `n`
 bytes at `p` (`C.Mem.ExposeFrags`), as `C.Step.retOutMem` exposes the
 bytes of a structure result it stored (Quake Q5 PR C1b). These tests pin
-its step: a live object's bytes within the object are exposed, and the
-step changes no byte; a range past the object's end, or a dead object,
-has no step. They also show that the instruction is an effect the
-middle end keeps: every optimisation level's passes and the prune leave
-it in place, ahead of the return, and selection gives it no code.
+its step on fragment-free bytes: the 16 bytes of a live object from
+offset 0 step and the step changes no byte nor temporary; a range past
+the object's end, or a dead object, has no step. They also show, on a
+unit without dynamic forms, that the -O0 and -O1 passes and the prune
+leave the instruction in place, between the slot's allocation and its
+release, and that selection gives it no code.
 -/
 
 namespace VerifiedCC.IR.Lc.SemTestsExpose
@@ -96,12 +97,14 @@ def bodyOf (g : Cfg.Unit) : Option (List Cfg.Inst) :=
 def midAt (o : Compile.OptLevel) : Cfg.Unit :=
   Cfg.prune (Compile.Opt.runPasses (Compile.Opt.passesAt Compile.Opt.schedule o) exposeUnit).1
 
--- Every level's passes and the prune keep the exposure, in its place
--- between the slot's allocation and its release.
+-- The -O0 and -O1 passes and the prune keep the exposure, its operand
+-- and length, in its place between the slot's allocation and its
+-- release.
 #guard exposures (midAt .O0) == [8]
 #guard exposures (midAt .O1) == [8]
-#guard (bodyOf (midAt .O0)).map (·.length) == some 3
-#guard (bodyOf (midAt .O1)).map (·.length) == some 3
+#guard match bodyOf (midAt .O0) with
+  | some [.alloc [0], .op (.exposeFrags (.slot 0) 8), .free [0]] => true
+  | _ => false
 #guard match bodyOf (midAt .O1) with
   | some [.alloc [0], .op (.exposeFrags (.slot 0) 8), .free [0]] => true
   | _ => false

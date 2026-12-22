@@ -288,9 +288,12 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   /-- Expose the pointer fragments among the `n` bytes at `p`
   (`C.Mem.ExposeFrags`, as `C.Step.retOutMem` does for the bytes it
   stored): `p` normalises to a block offset of a live object, the `n`
-  bytes from it within the object, and they are exposed in order. No
-  byte changes; where the exposure fails there is no step
-  (`C.Step.retOutMemShareUB`). -/
+  bytes from it within the object, and their fragments are processed in
+  order, a live pointee's block exposed and a dead one's address
+  revealed. No byte changes. Where the operand is no such range, or the
+  exposure fails, there is no step; `C.Step.retOutMemShareUB` is the C
+  side's step to `.wrong` when the exposure, the conversion of the
+  address or the sharing closure has no witness. -/
   | exposeFrags {p m pp b off blk m'} {n : Nat} : p.eval X ρ = some (.ptr pp) → m.norm pp = .blk b off →
       m.blocks b = some blk → blk.alive = true → blk.isObject = true → off + n ≤ blk.size →
       Mem.ExposeFrags m (Mem.getBytes blk off n) m' →
