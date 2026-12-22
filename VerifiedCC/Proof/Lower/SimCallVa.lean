@@ -395,15 +395,17 @@ theorem callDefOK_va {d : FunctionDecl} {fty : FunType} {cargs : Array Expr} (h 
     simp [hv] at this
 
 /-- **A call into a variadic definition is into one with a prototype**,
-whichever way the call reaches it (`Slice.CallDefOK`, or through a
-prototype into an old-style one): a variadic definition `Typed.func`
+whichever way the call reaches it (`Slice.CallDefOK`, through a
+prototype into an old-style one, or without one through a pointer): a variadic definition `Typed.func`
 accepts has one (`Typed.func_variadicProto`). -/
 theorem callTarget_va {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
     {cargs : Array Expr}
-    (h : Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true))
+    (h : Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true) ∨
+      (fty.prototyped = false ∧ Frontend.Slice.unprotoIndirectOk fty cargs = true))
     (htf : Typed.func T P d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
-  rcases h with h | -
+  rcases h with h | - | -
   · exact callDefOK_va h hv
+  · exact Typed.func_variadicProto htf hv
   · exact Typed.func_variadicProto htf hv
 
 /-- **The trailing argument types** a call into a variadic definition

@@ -406,14 +406,17 @@ alone = true
 
 # A pointer to a function type without a prototype, as the only reason
 # (Slice.fnSigWhy names every parameter or result outside the slice, and
-# Slice.fnPtrTyMsg the type of a node using a member of such a type): the
-# functions entry's alone, ahead of fn-ptr's rules. With another reason
-# (a variadic signature, a second blocker), the rules below credit it
-# first and functions is added as well.
+# Slice.fnPtrTyMsg the type of a node using a member of such a type):
+# fn-ptr's alone, ahead of fn-ptr's other rules. Since fn-ptr F3e `T (*)()`
+# is in the slice, and only a function type without a prototype that
+# lists parameter types (an old-style definition's) is refused; the
+# frontend gives none. With another reason (a variadic signature, a
+# second blocker), the rules below credit it first and fn-ptr is added as
+# well.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
 match = "^(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*the function's signature holds a type outside the slice).*points to a function type without a prototype"
-unblocker = "functions"
+unblocker = "fn-ptr"
 
 # A pointer to a qualified function type (`const FT *` of a typedef'd
 # function type): undefined in C17 (6.7.3p9), which GCC accepts with a
@@ -439,7 +442,7 @@ also = true
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
 match = "points to a function type without a prototype"
-unblocker = "functions"
+unblocker = "fn-ptr"
 also = true
 
 # The twin refusal (fn-ptr F3b-ii, decision-72 case 2; Slice.checkTwins):
@@ -587,9 +590,11 @@ unblocker = "aggregates"
 also = true
 
 # A call without a prototype through a pointer to a function type
-# (Slice.unprotoIndirectMsg): not direct, so refused as a call through a
-# function pointer too (slice.expr, "only direct calls"), and credited
-# there (Quake's net_main.c, `pp->procedure(pp->arg)`).
+# (Slice.unprotoIndirectMsg): since fn-ptr F3e in the slice with pointers
+# to object types or to void as arguments (Quake's net_main.c,
+# `pp->procedure(pp->arg)`), refused with an integer, floating or
+# function pointer argument, or more than 22: fn-ptr's (the integer
+# arguments' lift is #1341).
 [[rule]]
 code = "slice.call"
 match = "\\ba call without a prototype through a pointer to a function type\\b"
@@ -628,6 +633,15 @@ unblocker = "unclassified"
 code = "slice.function"
 match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'|is a variadic definition with the C name or symbol 'main', which the slice refuses for any variadic definition"
 unblocker = "unsupported"
+
+# A prototyped definition whose parameter's declared type differs from
+# its function type's in a nested function type's prototype
+# (`void g(void (*)(int)); void g(void (*cb)()) { }`,
+# Slice.checkProtoParams): fn-ptr F3e's completeness limit.
+[[rule]]
+code = "slice.function"
+match = "is declared with a type whose function types differ in having a prototype from those of the function's type"
+unblocker = "fn-ptr"
 
 [[rule]]
 code = "slice.function"

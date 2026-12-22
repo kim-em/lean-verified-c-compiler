@@ -191,10 +191,29 @@ theorem check_coveredAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = 
     {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
     C.DefCovered Target.x86_64_linux p.composites p.enums (namedType f.type) b = true := by
   have h₁ := (check_functionAt' h hf (by simp [hb])).2
-  simp only [checkCovered, hb] at h₁
-  split at h₁
+  simp only [checkCovered, hb, rej_append, isEmpty_append] at h₁
+  have h₂ := h₁.2
+  split at h₂
   · assumption
-  · exact absurd h₁ (by simp [reject_ne])
+  · exact absurd h₂ (by simp [reject_ne])
+
+/-- A prototyped definition of a unit the slice accepts at the flag `fl`
+has its type's parameter slice and floating types (`checkProtoParams`,
+fn-ptr F3e). -/
+theorem check_protoParamsAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
+    {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) (hp : f.type.prototyped = true) :
+    ∀ x ∈ b.params.toList.zip f.type.params, QualType.slice? x.1.var.type = QualType.slice? x.2 ∧
+      QualType.flt? x.1.var.type = QualType.flt? x.2 := by
+  have h₁ := (check_functionAt' h hf (by simp [hb])).2
+  simp only [checkCovered, hb, rej_append, isEmpty_append] at h₁
+  have h₂ := h₁.1
+  simp only [checkProtoParams, hp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h₂
+  split at h₂
+  · rename_i hc
+    intro x hx
+    have := List.all_eq_true.1 hc x hx
+    simpa only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] using this
+  · exact absurd h₂ (by simp [reject_ne])
 
 /-- The definitions of a unit accepted without floats pass `checkFunction`
 and `checkCovered` (`check_functionAt'` at `false`). -/

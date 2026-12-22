@@ -1729,6 +1729,42 @@ environment, also as a variadic argument), `tests/intake/accept-libc/qsort.c`, t
 refusal tests and the default-PIE `apply(&inc)` (tests/run.sh,
 *shared*), and the difftest's `+fnptr` (TESTING.md).
 
+### Pointers to function types without a prototype (fn-ptr F3e)
+
+Since fn-ptr F3e the intake also takes a pointer to a function type
+without a prototype that lists no parameter types, `T (*)()` (C17
+6.7.6.3p14), whose result is the slice's. `Slice.Ty.fn` forgets the
+prototype: `T (*)()` has the slice type of `T (*)(void)`. Types without
+a prototype that list parameter types are refused as before (only an
+old-style definition's type would be one, and the frontend gives it
+none). Such pointers convert to and from compatible prototyped ones
+(6.7.6.3p15, 6.3.2.3p8), and a call through one (6.5.2.2p6) is in the
+slice when it passes at most `Slice.maxCallArgs` arguments, each a
+pointer to an object type or to `void` (`Slice.unprotoIndirectOk`,
+`slice.call`). C's check of the arguments against the callee's
+parameters then makes each parameter such a pointer too, so the IR's
+signature check holds (`Proof.Lower.call_sig_ptr`,
+`Proof.Common.extSigOK_of_extCallOK_ptr`). Two completeness limits apply:
+
+* integer, floating and function pointer arguments are refused. C17
+  6.5.2.2p6 defines a call that passes an `int` for an old-style
+  definition's `unsigned int`, and the IR's signatures record
+  signedness, so lifting this means relaxing that comparison (#1341);
+* a prototyped definition whose parameter's declared type differs from
+  its function type's in a nested function type's prototype (`void
+  g(void (*)(int)); void g(void (*cb)()) { }`, compatible but of
+  different slice types) is refused (`Slice.checkProtoParams`,
+  `slice.function`).
+
+Quake's net_main.c keeps its poll procedures as `void (*procedure)()`.
+Its call `pp->procedure(pp->arg)` to a procedure defined `(void)` is
+undefined (6.5.2.2p6), and the semantics makes it go `wrong`
+(`SemTestsFnPtr.extra_arg_not_ok`). Fixtures:
+`tests/intake/accept/fnptr-unproto.c` (with its foreign component) and
+`tests/intake/reject/fnptr-unproto-*.c`; IntakeTests
+`unproto_indirect_checked`, `unproto_ptr_slice` and
+`unproto_param_merge_checked`.
+
 ## Functions without a prototype (the `functions` unblocker, PR B and its successor)
 
 The intake admits a function without a prototype (C17 6.7.6.3p14: a K&R

@@ -243,10 +243,12 @@ argument count (as `callArity` here). `Slice.callType` always
 has a prototype, even for a call through a type without one (whose
 `callType` lists the arguments' promoted types), so the lowered call's
 signature is always a prototype's; a call through a source type without
-a prototype is a direct call of a definition of the unit, never an
-external call (`Slice.unprotoCallOk`; the proofs' `CallTarget`, so that
-an external call's source type `fty` is prototyped, `call_reach`). For
-an external call, with its source type prototyped, C's check of it against the environment's
+a prototype is a direct call of a definition of the unit, or, since
+fn-ptr F3e, a call through a pointer whose arguments are pointers to
+object types or to `void` (`Slice.unprotoCallOk`,
+`Slice.unprotoIndirectOk`; the proofs' `CallTarget`, `call_reach`, and,
+for the latter, `call_sig_ptr` and `extSigOK_of_extCallOK_ptr`). For
+an external call with its source type prototyped, C's check of it against the environment's
 definition gives every lowered declaration the call's signature, or, for a
 variadic declaration, a signature whose parameters are a prefix of the
 call's and whose result is the call's

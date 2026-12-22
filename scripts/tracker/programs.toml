@@ -259,6 +259,12 @@ root = "quake/unpacked/Quake-bf4ac424ce754894ac8f1dae6a3981954bc9852d/WinQuake"
 # -fcommon (each compiler is given it): gcc and clang link it; lean-cc
 # rejects the option by design, which the page shows as the `common`
 # unblocker. Not run: without game data it stops at startup.
+# Known undefined behaviour (fn-ptr F3e): net_main.c's
+# `pp->procedure(pp->arg)` passes one argument to poll procedures defined
+# `(void)` (Slist_Send, Slist_Poll, Test_Poll, Test2_Poll,
+# IPX_PollProcedure), which C17 6.5.2.2p6 leaves undefined, so the
+# guarantee says nothing about a run that reaches it (the slist and test
+# commands, IPX).
 srcs = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c",
         "cl_parse.c", "cl_tent.c", "cmd.c", "common.c", "console.c", "crc.c",
         "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",

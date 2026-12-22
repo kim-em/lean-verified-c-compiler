@@ -72,6 +72,12 @@ variadic arguments).
 c17-162 (#908), `&*` of a call reaching its closing brace:
 `void_deref_no_step`. An imported function's body address (c17-151,
 #859): `no_block_addr`.
+
+fn-ptr F3e, calls through a pointer to a function type without a
+prototype (Quake's net_main.c poll procedures): `unproto_compat`,
+`extra_arg_not_ok` (the undefined `pp->procedure(pp->arg)` of a
+procedure defined `(void)`), `voidPtr_arg_ok`, `voidPtr_charPtr_knr_ok`
+and `voidPtr_charPtr_proto_not_ok`.
 -/
 
 namespace VerifiedCC.C.SemTestsFnPtr
@@ -543,5 +549,60 @@ theorem no_block_addr {m : Mem} {v : BitVec 64} {p : Ptr} (h : ∀ b, ¬ Mem.Fun
   cases hp with
   | none _ => rfl
   | one hb _ => exact absurd hb (h _)
+
+/-! fn-ptr F3e: calls through a pointer to a function type without a
+prototype, `void (*)()`. Quake's net_main.c keeps its poll procedures as
+`void (*procedure)()` and calls each as `pp->procedure(pp->arg)`, also
+the ones defined `void f(void)`. The two types are compatible (C17
+6.7.6.3p15: the prototyped one has no ellipsis and no parameter whose
+promotion changes it), so the initialisation is defined, but the call
+passes one argument to a function defined with none, which 6.5.2.2p6
+makes undefined. C's check of a call's arguments (`ArgsOK`) refuses it,
+so no call step makes it (`CallStep.internal`, `CallStep.external`) and
+it goes `wrong` (`Step.callUB`). A pointer argument that a parameter of
+the same type takes, or (to an old-style definition) a `char *` for a
+`void *`, is defined: `ArgsOK` takes it. -/
+
+/-- `void ()`, a function type without a prototype. -/
+def voidUnproto : FunType := .mk (.mk .void {} none) [] false false
+
+/-- `void (void)`. -/
+def voidProto : FunType := .mk (.mk .void {} none) [] false true
+
+/-- **`void ()` and `void (void)` are compatible** (C17 6.7.6.3p15). -/
+theorem unproto_compat {L : Linked} {u₁ u₂ : Nat} :
+    L.CompatTy u₁ u₂ (.function voidProto) (.function voidUnproto) :=
+  Linked.compatBy_none (by simp [voidProto, voidUnproto, tyCompatIn, funCompatIn, qtCompatIn])
+
+/-- **One argument for a function defined with no parameter** is
+refused by C's check (6.5.2.2p6), with the exceptions of an old-style
+definition or without. -/
+theorem extra_arg_not_ok {T : Target} {compat : CType → CType → Prop} {exc : Bool} {a : CType} {v : Val} :
+    ¬ ArgsOK T compat exc false [a] [] [v] := by
+  intro h
+  cases h with
+  | extra h => cases h
+
+/-- **A `void *` argument for a `void *` parameter** is taken. -/
+theorem voidPtr_arg_ok {T : Target} {L : Linked} {u₁ u₂ : Nat} {exc : Bool} {v : Val} :
+    ArgsOK T (L.CompatTy u₁ u₂) exc false [.pointer (.mk .void {} none)] [.pointer (.mk .void {} none)] [v] :=
+  .cons (.inl (Linked.compatBy_none (by simp [tyCompatIn, qtCompatIn]))) .nil
+
+/-- **And a `void *` argument for an old-style definition's `char *`
+parameter** (an exception of 6.5.2.2p6). -/
+theorem voidPtr_charPtr_knr_ok {T : Target} {L : Linked} {u₁ u₂ : Nat} {v : Val} :
+    ArgsOK T (L.CompatTy u₁ u₂) true false [.pointer (.mk .void {} none)] [.pointer (.mk (.int .char) {} none)] [v] :=
+  .cons (.inr ⟨rfl, .inr ⟨rfl, rfl⟩⟩) .nil
+
+/-- **But not without the exception**: the two types are not
+compatible. -/
+theorem voidPtr_charPtr_proto_not_ok {T : Target} {L : Linked} {u₁ u₂ : Nat} {v : Val} :
+    ¬ ArgsOK T (L.CompatTy u₁ u₂) false false [.pointer (.mk .void {} none)] [.pointer (.mk (.int .char) {} none)] [v] := by
+  intro h
+  cases h with
+  | cons hc _ =>
+    rcases hc with ⟨R, -, -, hc⟩ | ⟨h, -⟩
+    · simp [tyCompatIn, qtCompatIn] at hc
+    · cases h
 
 end VerifiedCC.C.SemTestsFnPtr

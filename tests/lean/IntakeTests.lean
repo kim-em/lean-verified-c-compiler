@@ -3666,13 +3666,15 @@ private def sPtrQ : QualType := .mk (.pointer (.mk (.composite 0) {} none)) {} n
 parameters and result is a slice type (`Ty.fn`), also one taking or
 returning a pointer to such a function (fn-ptr F3b-i) or a pointer to an
 array of `int` or of such pointers (`Ty.arr`), and since fn-ptr F3b-ii
-one taking a pointer to a structure, also nested; a variadic, an
-unprototyped one and one with a qualified parameter (`Slice.plainQuals`: the frontend
+one taking a pointer to a structure, also nested, and since fn-ptr F3e
+one without a prototype that lists no parameter types (`T (*)()`,
+`Ty.fn` forgetting the prototype); a variadic one and one with a
+qualified parameter (`Slice.plainQuals`: the frontend
 removes those, C17 6.7.6.3p15) are not. -/
 theorem fnptr_slice_types :
     QualType.slice? (fnPtrQ (fnTy [intQ])) = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) ∧
       QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) = none ∧
-      QualType.slice? (fnPtrQ (.mk intQ [] false false)) = none ∧
+      QualType.slice? (fnPtrQ (.mk intQ [] false false)) = some (.ptr (.fn (.int .int) .nil)) ∧
       QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [intQ])])) =
         some (.ptr (.fn (.int .int) (.cons (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) .nil))) ∧
       QualType.slice? (fnPtrQ (.mk (fnPtrQ (fnTy [])) [] false true)) =
@@ -3891,27 +3893,30 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "typedef int FT(int, ...); const FT *p; int h(void) { return 0; }"
   "it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined); and it points to a variadic function type" == some true
 -- A conversion between two function pointer types, one outside the slice,
--- names that endpoint's reason.
-#guard anyMsg? "typedef int (*F)(int); typedef int (*U)(); void h(F f) { (void)(U)f; }"
-  "one of them a function type outside the slice (the target type: it points to a function type without a prototype" == some true
-#guard anyMsg? "typedef int (*F)(int); typedef int (*U)(); F h(U u) { return (F)u; }"
-  "(the source type: it points to a function type without a prototype" == some true
+-- names that endpoint's reason; one without a prototype is in the slice
+-- since fn-ptr F3e, either way (C17 6.3.2.3p8).
+#guard anyMsg? "typedef int (*F)(int); typedef int (*V)(int, ...); void h(F f) { (void)(V)f; }"
+  "one of them a function type outside the slice (the target type: it points to a variadic function type" == some true
+#guard anyMsg? "typedef int (*F)(int); typedef int (*V)(int, ...); F h(V u) { return (F)u; }"
+  "(the source type: it points to a variadic function type" == some true
+#guard ids? "typedef int (*F)(int); typedef int (*U)(); void h(F f) { (void)(U)f; }" == some []
+#guard ids? "typedef int (*F)(int); typedef int (*U)(); F h(U u) { return (F)u; }" == some []
 -- A pointer to an array of function pointers as a member is in the slice
 -- (`Ty.arr`), and an array of them is said to hold one.
 #guard ids? "struct S { int (*(*p)[2])(int); int n; }; int h(struct S *s) { return (s + 1) == s; }" == some []
 #guard ids? "struct S { int (*p[2])(int, ...); int n; }; int h(struct S *s) { return s->n; }" == some []
 #guard anyMsg? "struct S { int (*p[2])(int, ...); int n; }; int h(struct S *s) { (void)&s->p; return s->n; }"
   "'&' has type 'pointer to array of pointer to a function type', which holds a pointer to a function type: the pointer it holds points to a variadic" == some true
-#guard anyMsg? "int (*p)(int (*)()); int h(void) { return 0; }" "points to a function type without a prototype" == some true
+#guard ids? "int (*p)(int (*)()); int h(void) { return 0; }" == some []
 #guard anyMsg? "int (*p)(int (*)(float)); int h(void) { return 0; }" "has type 'float'" == some true
 -- Every parameter outside the slice is named, in either order.
-#guard anyMsg? "struct S; int (*p)(int (*)(), struct S *); int h(void) { return 0; }" "without a prototype" == some true
-#guard anyMsg? "struct S; int (*p)(struct S *, int (*)()); int h(void) { return 0; }" "without a prototype" == some true
+#guard anyMsg? "struct S; int (*p)(int (*)(int, ...), struct S *); int h(void) { return 0; }" "variadic" == some true
+#guard anyMsg? "struct S; int (*p)(struct S *, int (*)(int, ...)); int h(void) { return 0; }" "variadic" == some true
 -- A structure with a member of an unprototyped function pointer type is
--- in the slice; a use of the member names that reason.
+-- in the slice, and since fn-ptr F3e so is a use of the member.
 #guard ids? "struct S { int (*f)(); int n; }; int h(struct S *s) { return s->n; }" == some []
 #guard ids? "struct S { int (*f)(); int n; }; struct S s;" == some []
-#guard anyMsg? "struct S { int (*f)(); int n; }; int h(struct S *s) { return s->f == 0; }" "without a prototype" == some true
+#guard ids? "struct S { int (*f)(); int n; }; int h(struct S *s) { return s->f == 0; }" == some []
 -- Each use of a member of a function pointer type outside the slice (a
 -- pointer to a variadic function) is refused by type, at the node using
 -- it (C17 6.7.2.1; F3b-i's settled item 21): a read (the lvalue
@@ -4140,11 +4145,16 @@ named (`fnPtrTyMsg`). -/
 
 /-! A call through a pointer to a function type outside `Ty.fn` reports
 the pointer's type (`slice.type`, `fnPtrTyMsg`), not the generic callee
-message: unprototyped (the functions entry's alone). A pointer whose
-function type is the slice's, refused for another reason (here
-`volatile`, at its declaration), says so. -/
+message: variadic. One without a prototype is in `Ty.fn` since fn-ptr
+F3e, and a call through it with an integer argument gets the indirect
+call's message (`Slice.unprotoIndirectMsg`). A pointer whose function
+type is the slice's, refused for another reason (here `volatile`, at its
+declaration), says so. -/
+#guard (msgs? "int (*p)(int, ...); int main(void) { return p(1); }").map
+  (fun ms => ms.any fun m => m.startsWith "the called pointer has type" && holds m "variadic") == some true
 #guard (msgs? "int (*p)(); int main(void) { return p(1); }").map
-  (fun ms => ms.any fun m => m.startsWith "the called pointer has type" && holds m "without a prototype") == some true
+  (fun ms => ms.any fun m => holds m "a call without a prototype through a pointer" && holds m "an integer or floating argument") == some true
+#guard ids? "int (*p)(); int main(void) { void *v = 0; return p() + p(v, &v); }" == some []
 -- (Since fn-ptr F3b-i, `CType.fnTyOut`: the volatile declaration's
 -- message is the generic one, naming the qualifier, not the function
 -- type.)
@@ -4274,6 +4284,65 @@ theorem unproto_call_message :
       (checkUnprotoCall #[] (at_ "t.c") (.mk (.var (.global "p" none)) intQ .rvalue (at_ "t.c")) unprotoTy
         #[i0]).rejections.toList.map (·.message)) =
     ([unprotoMsg], [unprotoMsg], [unprotoMsg], [unprotoIndirectMsg]) := by
+  decide +kernel
+
+/-! ### Calls through a pointer to a function type without a prototype (fn-ptr F3e) -/
+
+private def fpQ : QualType := .mk (.pointer (.mk (.function unprotoTy) {} none)) {} none
+private def fppQ : QualType := .mk (.pointer fpQ) {} none
+private def argOf (q : QualType) : Expr := .mk (.var (.global "a" none)) q .rvalue (at_ "t.c")
+/-- A callee that is not a function's name: a pointer object `p`. -/
+private def pE : Expr := .mk (.var (.global "p" none)) fpQ .rvalue (at_ "t.c")
+
+/-- **A call without a prototype through a pointer** (`Slice.unprotoCallOk`,
+`Slice.unprotoIndirectOk`): with no argument, or with pointers to object
+types or to `void` (a pointer to a pointer to a function among them), up
+to `maxCallArgs` of them, it is in the slice; with an `int` argument, a
+pointer to a function, one argument too many, or through a type without
+a prototype that has a parameter list, it is not. Through a prototype it
+is, as before. -/
+theorem unproto_indirect_checked :
+    [unprotoCallOk #[] pE unprotoTy #[],
+      unprotoCallOk #[] pE unprotoTy #[argOf vpQ],
+      unprotoCallOk #[] pE unprotoTy #[argOf vpQ, argOf fppQ],
+      unprotoCallOk #[] pE unprotoTy ((List.replicate maxCallArgs (argOf vpQ)).toArray),
+      unprotoCallOk #[] pE unprotoTy #[i0],
+      unprotoCallOk #[] pE unprotoTy #[argOf fpQ],
+      unprotoCallOk #[] pE unprotoTy ((List.replicate (maxCallArgs + 1) (argOf vpQ)).toArray),
+      unprotoCallOk #[] pE (.mk intQ [vpQ] false false) #[argOf vpQ],
+      unprotoCallOk #[] pE (.mk intQ [intQ] false true) #[i0]] =
+    [true, true, true, true, false, false, false, false, true] := by
+  decide +kernel
+
+/-- **A pointer to a function type without a prototype is a slice type**
+when the type lists no parameter (`T (*)()`), not when it lists some, as
+only an old-style definition's type does (`CType.slice?`; `fnSigWhy`'s
+reason). -/
+theorem unproto_ptr_slice :
+    ((QualType.slice? fpQ).isSome, (QualType.slice? fppQ).isSome,
+      (QualType.slice? (.mk (.pointer (.mk (.function (.mk intQ [intQ] false false)) {} none)) {} none)).isSome) =
+    (true, true, false) := by
+  decide +kernel
+
+#guard ((fnSigWhy 4 (.mk intQ [intQ] false false)).splitOn "without a prototype that lists").length > 1
+#guard ((fnSigWhy 4 unprotoTy).splitOn "without a prototype").length == 1
+
+/-- `void g(void (*)(int));` then `void g(cb) { }` with `cb` declared
+with the parameter type `q`: the function's type is the prototyped one. -/
+private def mergedFn (q : QualType) : FunctionDecl :=
+  let fpi : QualType := .mk (.pointer (.mk (.function (.mk (.mk .void {} none) [intQ] false true)) {} none)) {} none
+  { mkFn "g" "t.c" .external [] #[] ret0 with
+    type := .mk (.mk .void {} none) [fpi] false true,
+    body := some { params := #[knrParam "cb" q], locals := #[], knr := false, body := ret0 } }
+
+/-- **A definition whose parameter's type differs in having a prototype
+from its function type's** (`void g(void (*)(int)); void g(void (*cb)())
+{ }`: compatible, C17 6.7.6.3p15, with different slice types) is refused
+(`Slice.checkProtoParams`); with the same parameter type it is not. -/
+theorem unproto_param_merge_checked :
+    (idsOf (checkProtoParams (mergedFn fpQ) ((mergedFn fpQ).body.getD default)).rejections,
+      idsOf (checkProtoParams (mergedFn (mergedFn fpQ).type.params.head!) ((mergedFn (mergedFn fpQ).type.params.head!).body.getD default)).rejections) =
+    (["slice.function"], []) := by
   decide +kernel
 
 /-- `static int g(a) float a; { return 0; }`, `a` passed as a `double`. -/

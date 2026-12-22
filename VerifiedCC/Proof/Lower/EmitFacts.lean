@@ -305,6 +305,28 @@ theorem fnPtrTo_notFloat {fty : FunType} (h : (Typed.fnPtrTo fty).isSome = true)
     | none => simp [Typed.fnPtrTo, Slice.CType.slice?, hr, hp] at h
     | some ps' => exact ⟨sliceParams_notFloat hp, fnRet_notFloat hr⟩
 
+/-- The type a call through a pointer to a function passes its
+arguments as (`Slice.callType`): its pointee's, when that is
+prototyped, or (fn-ptr F3e) the arguments' types, pointers, when it is
+not (`Slice.unprotoIndirectOk`). Either way no parameter or result is of
+floating type, and there are at most `Slice.maxCallArgs` parameters. -/
+theorem indirect_callType {fty : FunType} {args : Array Ast.Expr} (hv : fty.variadic = false)
+    (hn : fty.params.length ≤ Slice.maxCallArgs) (hnf : (Typed.fnPtrTo fty).isSome = true)
+    (hpro : fty.prototyped = true ∨ Slice.unprotoIndirectOk fty args = true) :
+    (∀ q ∈ (Slice.callType fty args).params, ∀ k, q.ty ≠ .float k) ∧
+      (∀ k, (Slice.callType fty args).ret.ty ≠ .float k) ∧
+      (Slice.callType fty args).params.length ≤ Slice.maxCallArgs := by
+  obtain ⟨hpf, hrf⟩ := fnPtrTo_notFloat hnf
+  cases hp : fty.prototyped
+  · obtain ⟨-, hn₀, hs, ha⟩ := Slice.unprotoIndirectOk_facts (hpro.resolve_left (by simp [hp]))
+    rw [Slice.callType_params_unproto hp hn₀, Slice.callType_ret]
+    refine ⟨fun q hq k hk => ?_, hrf, by simpa using hs⟩
+    obtain ⟨a, ha', rfl⟩ := List.mem_map.1 hq
+    obtain ⟨t, q', w, he, -⟩ := ha a ha'
+    rw [he] at hk; cases hk
+  · rw [Slice.callType_of_not_variadic hv hp]
+    exact ⟨hpf, hrf, hn⟩
+
 /-- A signature of a function type with no parameter or result of
 floating type is the same at either flag. -/
 theorem sigOf?_unflagNF {T : Target} {f : FunType} (hp : ∀ q ∈ f.params, ∀ k, q.ty ≠ .float k)
@@ -694,14 +716,12 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     | indirect p =>
       obtain ⟨hp, hd⟩ := hcl
       obtain ⟨hv, hn', hnf⟩ := calleeCompat_indirect hcm.1 hd
-      have hpro := unprotoCallOk_indirect hcm.2 hd
+      obtain ⟨hpf, hrf, hlen⟩ := indirect_callType hv hn' hnf (unprotoCallOk_indirect hcm.2 hd)
       have hsig' : sigOf? X.T (Slice.callType fty args) = some sig := by
-        rw [Slice.callType_of_not_variadic hv hpro] at hsig ⊢
-        obtain ⟨hpf, hrf⟩ := fnPtrTo_notFloat hnf
         rw [← sigOf?_unflagNF hpf hrf]; exact hsig
       first
         | exact ⟨hp, h2.2⟩
-        | exact ⟨fty, args, hT ▸ sigOf?_call hsig' _ _, by rw [Slice.callType_of_not_variadic hv hpro]; exact hn'⟩
+        | exact ⟨fty, args, hT ▸ sigOf?_call hsig' _ _, hlen⟩
   case callVal =>
     intro fl fn args fty _ ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
     have hn := (expr_node ht).resolve_right (by rintro ⟨-, h'⟩; simp [Typed.nodeF] at h')
@@ -722,14 +742,12 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     | indirect p =>
       obtain ⟨hp, hd⟩ := hcl
       obtain ⟨hv, hn', hnf⟩ := calleeCompat_indirect hcm.1 hd
-      have hpro := unprotoCallOk_indirect hcm.2 hd
+      obtain ⟨hpf, hrf, hlen⟩ := indirect_callType hv hn' hnf (unprotoCallOk_indirect hcm.2 hd)
       have hsig' : sigOf? X.T (Slice.callType fty args) = some sig := by
-        rw [Slice.callType_of_not_variadic hv hpro] at hsig ⊢
-        obtain ⟨hpf, hrf⟩ := fnPtrTo_notFloat hnf
         rw [← sigOf?_unflagNF hpf hrf]; exact hsig
       first
         | exact ⟨hp, h2.2⟩
-        | exact ⟨fty, args, hT ▸ sigOf?_call hsig' _ _, by rw [Slice.callType_of_not_variadic hv hpro]; exact hn'⟩
+        | exact ⟨fty, args, hT ▸ sigOf?_call hsig' _ _, hlen⟩
   case fconst32 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fconst64 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fltConv =>
