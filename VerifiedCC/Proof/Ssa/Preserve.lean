@@ -89,7 +89,7 @@ theorem first_rwTerm (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (t : T
   cases t <;> rfl
 
 theorem instSlots_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instSlots (rwInst N σ n i) = instSlots i := by
-  cases i <;> simp [rwInst, instSlots, instrSlots_renI, exprSlots_renE]
+  cases i <;> simp [rwInst, instSlots, instrSlots_renI, exprSlots_renE, List.flatMap_map]
 
 theorem instExtra_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instExtra (rwInst N σ n i) = instExtra i := by
   cases i <;> simp [rwInst, instExtra, scaleOkB_renI, sigOk_renI]
