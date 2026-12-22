@@ -1609,6 +1609,7 @@ theorem loadAt_blk {ch : LoadKind} {m : Mem} {c : Chunk} {al b₀ o₀ b off : N
   | char =>
     cases h with
     | other _ h => exact hl h
+    | wide _ h => exact hl h
     | char h =>
       cases h with
       | load h _ => exact hl h

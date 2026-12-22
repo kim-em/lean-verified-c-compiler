@@ -210,12 +210,20 @@ structure Sig where
   (`C.VaArg.ty`, `IR.VaEntry`). Empty for every other signature, a
   definition's or a declaration's included. -/
   vaTys : List LeanCFrontend.Ast.CType := []
+  /-- The call is through a variadic prototype (Lower's `vaCallOf`), even
+  one passing no trailing argument (`vaTys = []`): its caller keeps the
+  outgoing argument area, where a variadic definition of the units it
+  enters has its overflow area (`Cfg.Func.callsOut`). `false` for every
+  other signature, a definition's or a declaration's included. -/
+  va : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 /-- How a `load` reads (`Instr.load`, `LoadAt`): `plain` at its type's
-chunk (`Mem.Load`); `char`, a read through a character type
-(`Mem.LoadV`, which may pick an indeterminate byte), which the IR type
-alone does not tell apart from a `_Bool`'s; `fnPtr`, a read of a pointer
+chunk (`Mem.Load`); `char`, a read that may pick an indeterminate byte
+(`Mem.LoadV`): a read through a character type, which the IR type alone
+does not tell apart from a `_Bool`'s, or at a wide chunk (an integer
+type wider than a byte, `float`, `double`, `Chunk.wide`), which the
+IR type alone does not tell apart from a plain read at its chunk; `fnPtr`, a read of a pointer
 to a function type, at `fnChunk` of its chunk, which is C's
 function-pointer chunk for the IR type `ptr` and its own chunk for any
 other type (`Chunk.fnPtr`: a

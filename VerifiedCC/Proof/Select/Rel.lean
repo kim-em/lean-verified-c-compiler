@@ -74,7 +74,7 @@ theorem frameBase_le (x : Nat) : frameBase x ≤ x := by unfold frameBase; omega
 theorem Act.sp_le (a : Act) : a.sp ≤ a.base := Nat.sub_le _ _
 
 theorem Act.reserved_ge {a : Act} {x : Nat} (h : a.reserved x = true) : a.sp ≤ x := by
-  simp only [Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1
+  simp only [Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
 
 /-- The reserved bytes of a nested stack lie at or above `B`. -/
 theorem Nested.reserved : ∀ {B : Nat} {stk : List Mx.Frame}, Nested B stk → ∀ x, stkReserved stk x = true → B ≤ x
@@ -118,6 +118,9 @@ structure ARel (fa : Cfg.FAct) (a : Act) : Prop where
   /-- The flat stack pointer is the static frame's floor, `Mx`'s
   (`Cfg.FAct.SpStatic`; selection refuses the dynamic allocations). -/
   spFloor : fa.SpStatic
+  /-- The overflow area of the variadic call the activation is
+  suspended at (`Cfg.FAct.vaOut`). -/
+  vaOut : a.vaOut = fa.vaOut
 
 /-- `body` and `term` are the rest of a block of `fn`. -/
 def BodyOf (fn : Cfg.Func) (body : List Cfg.Inst) (term : Cfg.Term) : Prop :=
@@ -182,10 +185,16 @@ theorem ARel.reserved {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLay
     a.reserved = fa.reserved := by
   have hs : a.fn.slots = fa.fn.slots := by rw [h.fn]; rfl
   have hsp : fa.sp = fa.base - fa.fl.size := h.spFloor.1
+  have hva : a.fn.va = fa.fn.va := by rw [h.fn]; rfl
+  have hiv : a.inVa = fa.inVa := by
+    funext x; simp only [Act.inVa, Cfg.FAct.inVa, hva, h.on.base, h.on.frame]
+    cases fa.fl.vaOff <;> rfl
+  have hio : a.inOut = fa.inOut := by
+    funext x; simp only [Act.inOut, Cfg.FAct.inOut, Act.sp, h.on.base, h.on.frame, hsp, h.vaOut]
   funext x
   simp only [Act.reserved, Cfg.FAct.reserved, Cfg.FAct.inDyn, h.spFloor.2, List.any_nil, Bool.not_false,
-    Bool.and_true, Act.sp, hsp, Act.inSlot_eq hs h.on.base h.on.frame, h.on.base, h.on.frame]
-  by_cases h1 : fa.base - fa.fl.size ≤ x <;> by_cases h2 : x < fa.base <;> simp [h1, h2]
+    Bool.and_true, Act.sp, hsp, Act.inSlot_eq hs h.on.base h.on.frame, h.on.base, h.on.frame, hiv, hio]
+  by_cases h1 : fa.base - fa.fl.size ≤ x <;> by_cases h2 : x < fa.base <;> simp [h1, h2, Bool.and_assoc]
 
 theorem FrRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {mf : Mx.Frame} {ff : Cfg.FFrame}
     (h : FrRel gs FL mf ff) : mf.act.reserved = ff.act.reserved := by
