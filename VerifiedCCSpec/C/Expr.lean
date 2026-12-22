@@ -2334,16 +2334,20 @@ format has no rule). -/
   `va_end`, 7.16p3), or hold bytes that read as a `va_list` (`VaListGet`
   and `VaStarted`: a copy of one's bytes, a refinement); otherwise, as for one never
   initialised, the behaviour is undefined (7.16.1.3p2). Its bytes stay
-  as they were, as GCC's `va_end` leaves them, and only the mark is
-  cleared: 7.16.1.3p2 lets `va_end` modify `ap` so that it is no longer
+  as they were, as GCC's `va_end` leaves them: the step clears the mark
+  and commits `p`'s resolution (`Mem.commit`, which may record an
+  ambiguous pointer's choice), and changes no byte. 7.16.1.3p2 lets `va_end` modify `ap` so that it is no longer
   usable, and keeping the bytes is more defined than C17, which leaves
   what a later read of them gives unstated (docs/C-SEMANTICS.md, anchor
   `c17-1378-1`). A later `va_end`, `va_arg` or `va_copy` without a new
-  `va_start` or `va_copy` then applies its own rule to the kept bytes, as
-  to any others: reading them as a list (`VaListGet`, or `VaListGetFp`
-  for the SSE class) is one of its premises, not all (a `va_arg` also
-  needs a next argument, 7.16.1.1p2, and a `va_end` its object's
-  resolution, writable bytes and `VaStarted`), a refinement. A function that returns without its `va_end` (undefined,
+  `va_start` or `va_copy` then applies its own rule to the memory as it
+  is then, as to any other: reading the bytes as a list (`VaListGet`, or
+  `VaListGetFp` for the SSE class) is a premise of `va_arg` and
+  `va_copy`, not their only one, and one of `va_end`'s two alternatives,
+  the other a set mark (with its object's resolution and writable bytes
+  either way). A `va_arg` also needs a next argument in a unit's area
+  (7.16.1.1p2; a slot of an environment's area may still be read,
+  `VaEnvArea`, docs/C-SEMANTICS.md, c17-55). A refinement. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
   `va_end` in another function than its `va_start`'s (7.16.1p1 asks the
   same one), as `Mem.vaLive` is by location, not by activation, for a

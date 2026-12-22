@@ -6254,15 +6254,23 @@ def checkCovered (p : Program) (f : FunctionDecl) : Result :=
 
 /-! ### The objects `va_start` and `va_end` name (varargs-defs PR 1b)
 
-`va_start(ap, parmN)` and `va_end(ap)` are in the slice in an expression
-statement of their own, not inside a statement expression, on an `ap` of
-a restricted form: an automatic `va_list` object of the function itself,
-neither `const` nor `volatile`, named directly (the frontend gives the
-builtin the one operand `ap` decayed, dropping `parmN`). Both are
-completeness limits: the semantics and the compiler cover the builtins
-on any pointer to a `va_list` structure (`Red.vaStart`, `Red.vaEnd`).
-The object is otherwise used as any object is: its state is its 24
-bytes, which `va_end` keeps (docs/C-SEMANTICS.md, anchor `c17-1378-1`). -/
+Both checks are on the elaborated tree, not the source syntax. In it,
+`va_start(ap, parmN)` and `va_end(ap)` are in the slice when the builtin
+is the whole expression of an expression statement, not inside a
+statement expression or compound literal, and its one operand (the
+frontend drops `parmN`) is the decay of an automatic `va_list` object of
+the function itself, neither `const` nor `volatile`, named directly. So
+source forms that elaborate to that are admitted: a `va_start` in a
+`for` initialiser, GNU `return va_end(ap);` in a `void` function, and a
+`_Generic` selection's chosen association (C17 6.5.1.1p3). Both are
+completeness limits. The semantics and the IR take the builtins on any
+pointer to a `va_list` structure (`Red.vaStart`, `Red.vaEnd`), but the
+compiler admits only this form, so `va_end(ap + 0)` is refused here.
+The object is otherwise used as any object is. Its cursor state is its
+24 bytes, which `va_end` keeps (docs/C-SEMANTICS.md, anchor
+`c17-1378-1`); `va_start` and `va_copy` also set the mark
+`Mem.vaLive`, which only `va_end` reads, so two lists with the same
+bytes can differ in whether `va_end` steps. -/
 
 /-- A `va_start` or `va_end` node. -/
 def ExprNode.isVaSE : ExprNode → Bool
@@ -6306,24 +6314,24 @@ def vaOperandMsg : String :=
 mutual
 /-- The restriction on `va_start` and `va_end` over an expression
 (`root`: the whole of an expression statement), one diagnostic per
-offending builtin, at its location: one other than at the root is
-misplaced, and one whose operand is not of the restricted form
-(`ExprNode.vaBadOperand`) is refused for it. A statement expression or
-compound literal holding one is refused, at its own location, as a
-misplacement (both are outside the slice but for a statement
-expression at statement position with no objects and no value). -/
+offending builtin, at the builtin's location: one other than at the
+root is misplaced, and otherwise one whose operand is not of the
+restricted form (`ExprNode.vaBadOperand`) is refused for it. Every
+builtin inside a statement expression or a compound literal's
+initialiser is misplaced, the statement expression's own statements
+included (`vaStmt`); any refusal of the enclosing construct itself is
+another check's, at its location. -/
 def vaExpr (cs : Array Composite) (root : Bool) : Expr → Result
   | .mk node _ _ loc => vaNode cs root loc node
 
 def vaNode (cs : Array Composite) (root : Bool) (loc : SrcPos) : ExprNode → Result
   | .builtin b args nm fe =>
-      (if ExprNode.isVaSE (.builtin b args nm fe) && !root then reject "slice.expr" loc vaPlaceMsg else ok) ++
-      (if ExprNode.vaBadOperand cs (.builtin b args nm fe) then reject "slice.expr" loc vaOperandMsg else ok) ++
+      (if ExprNode.isVaSE (.builtin b args nm fe) && !root then reject "slice.expr" loc vaPlaceMsg
+       else if ExprNode.vaBadOperand cs (.builtin b args nm fe) then reject "slice.expr" loc vaOperandMsg
+       else ok) ++
       vaArgs cs args
-  | .stmtExpr a b c =>
-      if ExprNode.anyKid ExprNode.isVaSE (.stmtExpr a b c) then reject "slice.expr" loc vaPlaceMsg else ok
-  | .compoundLit a b =>
-      if ExprNode.anyKid ExprNode.isVaSE (.compoundLit a b) then reject "slice.expr" loc vaPlaceMsg else ok
+  | .stmtExpr _ body v => vaStmts cs body ++ vaOpt cs v
+  | .compoundLit _ steps => vaSteps cs steps
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => ok
   | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
@@ -6343,6 +6351,42 @@ def vaArgs (cs : Array Composite) : Array Expr → Result
 def vaList (cs : Array Composite) : List Expr → Result
   | [] => ok
   | e :: es => vaExpr cs false e ++ vaList cs es
+
+def vaOpt (cs : Array Composite) : Option Expr → Result
+  | none => ok
+  | some e => vaExpr cs false e
+
+def vaSteps (cs : Array Composite) : Array InitStep → Result
+  | ⟨st⟩ => vaStepList cs st
+
+def vaStepList (cs : Array Composite) : List InitStep → Result
+  | [] => ok
+  | .store _ e :: st => vaExpr cs false e ++ vaStepList cs st
+  | _ :: st => vaStepList cs st
+
+/-- `vaExpr` on every expression of a statement of a statement
+expression, none of them at the root. -/
+def vaStmt (cs : Array Composite) : Stmt → Result
+  | .expr e => vaExpr cs false e
+  | .init _ steps => vaSteps cs steps
+  | .block _ body => vaStmts cs body
+  | .ite c t e => vaExpr cs false c ++ vaStmt cs t ++ vaStmt cs e
+  | .while c b | .switch c b => vaExpr cs false c ++ vaStmt cs b
+  | .doWhile b c => vaStmt cs b ++ vaExpr cs false c
+  | .for c st b _ => vaOpt cs c ++ vaOpt cs st ++ vaStmt cs b
+  | .case _ _ b | .default b | .label _ b => vaStmt cs b
+  | .ret e => vaOpt cs e
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => vaExpr cs false e
+  | .vlaExit _ j => vaStmt cs j
+  | .asm _ outs ins => vaArgs cs outs ++ vaArgs cs ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => ok
+
+def vaStmts (cs : Array Composite) : Array Stmt → Result
+  | ⟨ss⟩ => vaStmtList cs ss
+
+def vaStmtList (cs : Array Composite) : List Stmt → Result
+  | [] => ok
+  | st :: ss => vaStmt cs st ++ vaStmtList cs ss
 end
 
 /-- The restriction on one full expression (`stmt`: an expression

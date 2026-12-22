@@ -1722,6 +1722,16 @@ theorem va_copy_after_end :
     (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
     rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl
 
+/-- **A second `va_end` on the ended list steps** (a refinement: C17
+7.16.1.3p2 makes it undefined): the mark is clear, but the kept bytes
+of `va_end_step`'s result still read as a started list (`VaStarted`),
+and the step leaves them, and the clear mark, as they were. -/
+theorem va_end_after_end :
+    Red X (endR ap) mEnded (.val .void []) (mEnded.setLive 0 0 false) ∧ mEnded.setLive 0 0 false = mEnded :=
+  ⟨.vaEnd (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes)
+    (.inr ⟨_, _, _, _, get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide),
+      .inl (fun _ h => nomatch h)⟩) rfl, by simp [mEnded, Mem.setLive]⟩
+
 /-- The memory after that `va_end` (`va_end_live`). -/
 def mNullEnded : Mem := ((apNull.setLive 0 0 true).commit ap true).setLive 0 0 false
 
@@ -1797,7 +1807,7 @@ theorem va_copy_independent :
     (.inl ⟨.blk rfl, rfl, (.inl (Linked.compatTy_none rfl))⟩) rfl (by writable_bytes) rfl (by va_shape),
    get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)⟩
 
-/-! #### A `va_list`'s state is its 24 bytes (#1378)
+/-! #### A `va_list`'s cursor state is its 24 bytes (#1378)
 
 `va_start`, `va_arg` and `va_copy` read and write a list's state only
 through its 24 bytes (`VaListGet`, `VaListGetFp`, `setAt`), and the

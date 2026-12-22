@@ -336,9 +336,10 @@ reaching the call promoted to it (an automatic initialisation through an
 array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), `va_arg` and `va_copy` in the intake
 (the semantics has their rules: *Variadic functions*; variadic
 definitions are in the slice since varargs-defs PR 1a, `va_start` and
-`va_end` since PR 1b, each in an expression statement of its own on
-an automatic `va_list` object of the function, named directly and
-neither const nor volatile, `Slice.checkVaUses`, the conditions in
+`va_end` since PR 1b, each, in the elaborated tree, the whole
+expression of an expression statement with an operand that is the
+decay of an automatic `va_list` object of the function, named directly
+and neither const nor volatile, `Slice.checkVaUses`, the conditions in
 *Variadic functions*, and direct calls of
 variadic functions are in the slice, with at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart, the SSE ones named
@@ -7211,11 +7212,17 @@ activation has none.
   pointer that has provenance (`VaStarted`: a copy of one's bytes, the
   refinement below) will do too. Otherwise, as for one
   never initialised, indeterminate or zero, there is no step
-  (7.16.1.3p2, `va_end_null_no_step`). It keeps the structure's bytes
-  and clears the mark (`va_end_step`, `va_end_keeps_bytes`,
-  `va_end_clears_mark`), as GCC's x86-64 `va_end`, which emits no code,
-  leaves them (#1378). <a id="va-end-reads"></a>So a read of the bytes
-  after `va_end` gives the bytes from before it, whether by a copy
+  (7.16.1.3p2, `va_end_null_no_step`). Its step changes no byte of the
+  structure: it clears the mark and commits the pointer's resolution
+  (`Mem.commit`, which may record an ambiguous pointer's choice)
+  (`va_end_step`, `va_end_keeps_bytes`, `va_end_clears_mark`), as GCC's
+  x86-64 `va_end`, which emits no code, leaves them (#1378).
+  <a id="va-end-reads"></a>So the memory right after `va_end` holds the
+  bytes from before it, indeterminate ones still indeterminate, and a
+  later read sees the bytes there are then (a write since, by the
+  program or through a foreign alias, changes them; a character read may
+  pick an indeterminate byte, `Mem.LoadChar.pick`) under the ordinary
+  access rules, whether by a copy
   (`Red.memcpy`, 7.24.2.1p2), a character or member read, or through an
   alias of `ap` that a function it was passed to returned or stored
   (`va_end_keeps_bytes`; tests/intake/accept/va-end-bytes.c and
@@ -7223,19 +7230,23 @@ activation has none.
   `va_end` on it, without a new `va_start` or `va_copy`, applies its own
   rule to those bytes (`va_arg_after_end`, `va_copy_after_end`, defined
   here though undefined in C17, 7.16.1.3p2, a refinement): reading them
-  as a list is one premise of each, not all of them. `va_arg` also needs
-  a next argument (an exhausted list still reads as one and has no step,
-  7.16.1.1p2) and the type, target, access and writable-byte premises
-  above; `va_end` asks the mark or a list with a pointer that has
-  provenance (`VaStarted`, `va_end_clears_mark`) and its object's
-  resolution and writable bytes.
+  as a list is a premise of `va_arg` and `va_copy`, not their only one,
+  and one of `va_end`'s two alternatives. `va_arg` also needs a next
+  argument in a unit's area (an exhausted list still reads as one and
+  has no step, 7.16.1.1p2; a slot of an environment's area may still be
+  read, `VaEnvArea`, c17-55) and the type, target, access and
+  writable-byte premises above; `va_end` asks either a set mark (as
+  after a `va_start` or `va_copy` since) or a list with a pointer that
+  has provenance (`VaStarted`, `va_end_after_end`, `va_end_clears_mark`),
+  and its object's resolution and writable bytes either way.
   <a id="c17-1378-1"></a>*More defined than C17 (7.16.1.3p2, 6.2.6.1p4):
   forbids* `va_end` changing any byte of a `va_list` object, or a read
-  of them being undefined for having followed `va_end`: an otherwise
-  valid read, under the ordinary memory rules (an intervening write
-  changes what it reads, and the object's lifetime and the argument
-  areas' still bound it, 6.2.4p2, 6.2.6.1p4–5), sees the bytes from
-  before the `va_end`, indeterminate ones staying indeterminate, and
+  of them being undefined for having followed `va_end`. Right after the
+  `va_end` the object holds the bytes from before it, indeterminate ones
+  still indeterminate. A later read sees the bytes then there, under the
+  ordinary memory rules: an intervening write changes them, the object's
+  lifetime bounds reading them, and following its saved pointers needs
+  the argument areas still live (6.2.4p2, 6.2.6.1p4–5). And
   `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's
   do, each under its own premises (`va_arg_after_end`,
   `va_copy_after_end`; 7.16.1.3p2): C17 lets
@@ -7505,11 +7516,15 @@ varargs-defs PR 1a, variadic definitions: the intake admits a variadic
 definition (`Slice.checkFunction`; its named parameters are typed and
 checked against the ABI relation at its named-parameter type,
 `Slice.namedType`, `Typed.func`, `Slice.checkCovered`), entered by
-`internalVa`. Since PR 1b it admits `va_start` and `va_end` on an
-automatic `va_list` object of the function itself, neither `const` nor
-`volatile`, named directly, each in an expression statement of its own
-and not inside a statement expression (`Slice.checkVaUses`,
-`slice.expr`, completeness limits); the object is otherwise used as any
+`internalVa`. Since PR 1b it admits `va_start` and `va_end` when, in
+the elaborated tree, the builtin is the whole expression of an
+expression statement, not inside a statement expression or compound
+literal, and its operand is the decay of an automatic `va_list` object
+of the function itself, neither `const` nor `volatile`, named directly
+(`Slice.checkVaUses`, `slice.expr`, completeness limits; so a `for`
+initialiser, GNU `return va_end(ap);` in a `void` function and a
+`_Generic` selection's chosen association, C17 6.5.1.1p3, are
+admitted); the object is otherwise used as any
 object is, so a definition can start its list, pass it on to a function
 such as `vsprintf`, end it, and read its bytes (c17-1378-1). `va_arg` and `va_copy` stay
 refused (`Slice.checkExpr`, `slice.expr`). A call in by the environment
@@ -13737,7 +13752,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variadic functions](#c17-51) | 7.16.1.4p3, 7.16.1.2p2 | treating a repeated `va_start` or `va_copy` as unreachable |
 | [Variadic functions](#c17-52) | 7.16.1.4p4 | treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable |
 | [Variadic functions](#c17-53) | 7.16.1.1p2, 7.16.1.3p2 | treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
-| [Variadic functions](#c17-1378-1) | 7.16.1.3p2, 6.2.6.1p4 | giving a read of a `va_list` object's bytes after `va_end` other bytes than those from before it, or treating it as undefined for having followed `va_end` (`Red.vaEnd` changes no byte, as GCC's `va_end` does; an otherwise valid read, under the ordinary memory rules, sees them, indeterminate ones staying so); `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's do, each under its own premises |
+| [Variadic functions](#c17-1378-1) | 7.16.1.3p2, 6.2.6.1p4 | `va_end` changing any byte of a `va_list` object, or treating a later read of them as undefined for having followed `va_end` (`Red.vaEnd` changes no byte, as GCC's `va_end` does: right after it the object holds the bytes from before it, indeterminate ones still so, and a later read sees the bytes then there under the ordinary memory rules); `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's do, each under its own premises |
 | [Variadic functions](#c17-54) | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
 | [Variadic functions](#c17-55) | 7.16.1.1p2 | treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |

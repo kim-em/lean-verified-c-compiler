@@ -2967,4 +2967,13 @@ theorem vaStart_bounds :
     (vaStartAt vaCallee 0x9030 (fun j => j == 0x9030 + 24) (fun j => j == 0x9030 - 1)).isSome = true := by
   decide
 
+/-- **An unmapped last byte refuses the store**, with both masks clear:
+the memory maps every address but `0x9030 + 23`. -/
+theorem vaStart_unmapped :
+    ((Cfg.FAct.instr FLV0 { vaCallee with temps := vaCallee.temps.set (⟨1⟩ : Temp .ptr) 0x9030 }
+      (fun _ => false) (fun _ => false) (fun j => if j == 0x9030 + 23 then none else some 0)
+      (.vaStart (.temp ⟨1⟩))).map (·.2)).isSome = false ∧
+    (vaStartAt vaCallee 0x9030 (fun _ => false) (fun _ => false)).isSome = true := by
+  decide
+
 end VerifiedCC.Bridge.FlatTests

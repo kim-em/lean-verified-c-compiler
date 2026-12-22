@@ -2394,9 +2394,11 @@ def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × Li
 
 The lowering emits a `vaStart` and a `vaEnd` through the pointer `ap`
 decays to (`Red.vaStart`, `Red.vaEnd`), in order (`bodyTagsAny`,
-`Lower.unit`), and the source predicates admit them in an expression
-statement of their own on an automatic `va_list` object
-(`Slice.checkVaUses`); the object is otherwise used as any object is. -/
+`Lower.unit`). The source predicates admit them when, in the
+elaborated tree, the builtin is the whole expression of an expression
+statement and its operand is the decay of an automatic `va_list` object
+named directly (`Slice.checkVaUses`); the object is otherwise used as
+any object is. -/
 
 /-- The source lowers through the checked entry point (`lower`), with
 neither a rejection nor an internal error. -/
@@ -2444,10 +2446,14 @@ open VerifiedCC.Frontend.Slice (vaPlaceMsg vaOperandMsg)
 #guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_list c; __builtin_memcpy(c, ap, sizeof ap); __builtin_va_end(ap); return c[0].gp_offset; }")
 #guard vaLowers (vaPre ++ "int f(char *fmt, ...) { void *p; { __builtin_va_list ap; __builtin_va_start(ap, fmt); p = ap; } return p != 0; }")
 #guard vaLowers (vaPre ++ "int g(int, ...); int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); g(1, ap); __builtin_va_end(ap); return n; }")
--- `sizeof ap` is the constant 24 (C17 6.5.3.4p2: not evaluated).
-#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int k = sizeof ap; __builtin_va_end(ap); return k; }")
-#guard (bodyTagsAny (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int k = sizeof ap; __builtin_va_end(ap); return k; }") "f").filter
-  (fun (t : String) => t == "load") = []
+-- `sizeof ap` is the constant 24 (C17 6.5.3.4p2: not evaluated), so its
+-- function has no load (`Instr.tag` writes one as `load <type>`); the
+-- control, reading `n`, has one, so the filter can see a load.
+def vaLoads (src : String) : List String :=
+  (bodyTagsAny src "f").filter (fun (t : String) => t.startsWith "load")
+#guard vaLowers (vaPre ++ "unsigned long f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return sizeof ap; }")
+#guard vaLoads (vaPre ++ "unsigned long f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return sizeof ap; }") = []
+#guard vaLoads (vaPre ++ "unsigned long f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return n; }") ≠ []
 -- A `va_list` local of a nested block or a loop body, and a `va_start` in a
 -- `for` initialiser (an expression statement once desugared).
 #guard vaLowers (vaPre ++ "int f(char *fmt, ...) { { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } return 0; }")
@@ -2466,6 +2472,20 @@ open VerifiedCC.Frontend.Slice (vaPlaceMsg vaOperandMsg)
   [(3, vaPlaceMsg), (4, vaPlaceMsg)]
 #guard rejectionLines (vaPre ++ "int f(int n, ...) { static __builtin_va_list aq; __builtin_va_list ap;\n__builtin_va_start(ap, n);\n__builtin_va_end(aq);\n__builtin_va_end(ap);\nreturn n; }") =
   [(3, vaOperandMsg)]
+-- A builtin both misplaced and with a bad operand has one diagnostic, the
+-- placement one.
+#guard rejectionLines (vaPre ++ "void f(int n, ...) { static __builtin_va_list ap;\n(void)__builtin_va_end(ap);\n}") =
+  [(2, vaPlaceMsg)]
+/-- `rejectionLines`, only the `Slice.checkVaUses` diagnostics. -/
+def vaRejectionLines (src : String) : List (Nat × String) :=
+  (rejectionLines src).filter fun (_, m) => m == vaPlaceMsg || m == vaOperandMsg
+-- Inside a statement expression or a compound literal's initialiser, each
+-- builtin is misplaced, at its own line, with a bad operand still placement
+-- only.
+#guard vaRejectionLines (vaPre ++ "int f(int n, ...) { __builtin_va_list ap;\n__builtin_va_start(ap, n);\n({\n__builtin_va_end(ap);\n__builtin_va_end(ap);\n});\nreturn n; }") =
+  [(4, vaPlaceMsg), (5, vaPlaceMsg)]
+#guard vaRejectionLines (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; static __builtin_va_list aq;\nint k = (int){\n(__builtin_va_start(ap, n),\n__builtin_va_end(aq), 1)};\nreturn k; }") =
+  [(3, vaPlaceMsg), (4, vaPlaceMsg)]
 -- The restriction applies to the elaborated tree: a GNU `return` of a
 -- `void` builtin in a `void` function is an expression statement and a
 -- return there, and a `_Generic` selection is its selected association
@@ -2477,5 +2497,9 @@ open VerifiedCC.Frontend.Slice (vaPlaceMsg vaOperandMsg)
 #guard rejectionMsgs (vaPre ++ "int f(int n, ...) { static __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return 0; }") = [vaOperandMsg, vaOperandMsg]
 #guard rejectionMsgs (vaPre ++ "int f(int n, ...) { const __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return 0; }") = [vaOperandMsg, vaOperandMsg]
 #guard rejectionMsgs (vaPre ++ "struct s { __builtin_va_list ap; }; int f(int n, ...) { struct s x; __builtin_va_start(x.ap, n); __builtin_va_end(x.ap); return n; }") = [vaOperandMsg, vaOperandMsg]
+-- A `volatile` list (its element's qualifier, C17 6.7.3p10) has the operand
+-- message at each builtin, beside the typing refusals.
+#guard vaRejectionLines (vaPre ++ "int f(int n, ...) { volatile __builtin_va_list ap;\n__builtin_va_start(ap, n);\n__builtin_va_end(ap);\nreturn 0; }") =
+  [(2, vaOperandMsg), (3, vaOperandMsg)]
 
 end VerifiedCC.IR.Lc.LowerTests

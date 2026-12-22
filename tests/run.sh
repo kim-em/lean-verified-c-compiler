@@ -5260,7 +5260,7 @@ for c in "va-copy-env.c|14:$vc_re|1"; do
     pass "intake: $n is refused at its pinned site, and for nothing else"
   else fail "intake: $n: expected its pinned slice.expr refusal and no other; $(head -3 "$e" 2>/dev/null)"; fi
 done
-# A va_list's state is its 24 bytes (#1378; C/SemTestsVarargs.lean,
+# A va_list's cursor state is its 24 bytes (#1378; C/SemTestsVarargs.lean,
 # va_arg_memcpy_copy and va_arg_other_function): GCC's va_arg on a byte
 # copy of a started list, and through a va_list * in another function,
 # reads the first trailing argument, 5, as the model's does, at -O0 and

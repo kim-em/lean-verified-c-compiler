@@ -27,7 +27,9 @@ placement's address is too.
 (`C.vaListBytes`) and the flat ones (`Cfg.fvaListBytes`) are related
 (`vaListBytes_rel`) through what the activation relation gives of the
 variadic frame (`VaTgts`, from `VaAt`). `va_end` leaves the flat memory
-unchanged, as the source keeps the bytes and clears only the mark (`MemInv.vaEnd`).
+unchanged, as the source keeps the bytes, clears the mark and commits
+the pointer's resolution (`Mem.commit`, which may record an ambiguous
+pointer's choice), none of which the flat memory sees (`MemInv.vaEnd`).
 
 Owner: lane C.
 -/

@@ -586,9 +586,9 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
         let m' ← storeBytes R W m addr.toNat (fvaListBytes gp fp (a.base + o) (a.base - r))
         pure (a.temps, m')
       else none
-  /- `va_end`: nothing. The block rule keeps the object's bytes and only
-  clears the mark (`IR.InstrStep.vaEnd`, `MemInv.vaEnd`), so the flat
-  bytes stay related to them. -/
+  /- `va_end`: nothing. The block rule keeps the object's bytes, clears
+  the mark and commits the pointer's resolution (`IR.InstrStep.vaEnd`,
+  `MemInv.vaEnd`), so the flat bytes stay related to them. -/
   | .vaEnd _ => pure (a.temps, m)
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
