@@ -98,6 +98,13 @@ theorem longTy_notVolIn {cs : Array Composite} : ¬ VolIn cs longTy := by
   | elem h => cases h
   | member h => cases h
 
+/-- `struct t` is of the types a structure assignment of the slice
+copies (`Slice.copyTyOk`). -/
+theorem unitT_copy : Slice.copyTyOk unitT.composites (unitT.composites.size + 1) fF.type.ret.ty = true := by
+  show Slice.copyTyOk #[tComp] 2 (.composite 0) = true
+  simp [Slice.copyTyOk, tComp, mem, longTy, Slice.maxCopySize]
+  exact ⟨⟨rfl, rfl⟩, by simp [QualType.ty, Slice.copyTyOk]⟩
+
 /-- `memRes` of `unitT`: `struct t` is laid out, 24 bytes aligned to 8,
 and its members are not volatile. -/
 theorem unitT_memRes : MemResOK Target.x86_64_linux unitT := by
@@ -108,7 +115,7 @@ theorem unitT_memRes : MemResOK Target.x86_64_linux unitT := by
     intro mb hmb
     simp only [tComp, mem, List.mem_toArray, List.mem_cons, List.not_mem_nil, or_false] at hmb
     rcases hmb with rfl | rfl | rfl <;> rfl
-  refine ⟨.comp (d := tComp) rfl (fun mb hmb _ _ => ?_) (fun mb hmb _ => ?_), by decide, by decide, ?_⟩
+  refine ⟨.comp (d := tComp) rfl (fun mb hmb _ _ => ?_) (fun mb hmb _ => ?_), by decide, by decide, ?_, unitT_copy⟩
   · rw [hty mb hmb]; decide
   · rw [hty mb hmb]; exact .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
   · intro q hq hv h
@@ -126,7 +133,7 @@ theorem unitT_memRes : MemResOK Target.x86_64_linux unitT := by
 /-- `memRes` fails of `unitV`: the non-volatile `struct v` has volatile
 members. -/
 theorem unitV_not_memRes : ¬ MemResOK Target.x86_64_linux unitV := fun h =>
-  (h fF (List.mem_singleton_self _) fBody rfl retInMem_v).2.2.2 tTy rfl rfl
+  (h fF (List.mem_singleton_self _) fBody rfl retInMem_v).2.2.2.1 tTy rfl rfl
     (.member (i := 0) (mb := mem "a" vLongTy 0) rfl rfl (.here rfl) (.inl rfl))
 
 /-- **A unit with a definition whose result is returned in memory and has
@@ -182,7 +189,7 @@ theorem xLoad : Red ⟨linkOf unitT, aT.bind "x" 2⟩ (.op (.conv .lvalue xE fal
     mX (.val (.agg xBytes) (aggBits 2 0 24 ++ aggTouches false 2 0 24)) (mX.commit (.blk 2 0 .whole) true) := by
   rw [← xBlk_bytes]
   refine .loadAgg (X := ⟨linkOf unitT, aT.bind "x" 2⟩) (e := xE) (fp := []) (c := 0) (n := 24) (al := 8) rfl
-    ((unitT_memRes fF (List.mem_singleton_self _) fBody rfl retInMem_t).2.2.2 tTy rfl rfl) rfl (by decide) (by decide)
+    ((unitT_memRes fF (List.mem_singleton_self _) fBody rfl retInMem_t).2.2.2.1 tTy rfl rfl) rfl (by decide) (by decide)
     (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl) fun _ _ => by simp [WriteClash]
   simp only [Mem.locOf, Ptr.loc, (hc.1.1 2 xBlk rfl).2.2.2 4096 rfl]
 

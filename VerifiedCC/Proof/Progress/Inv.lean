@@ -576,14 +576,18 @@ def AutoNoVol (T : Target) (P : Program) : Prop :=
 /-- The result facts of a unit's definitions that return their result in
 memory (`C.retInMem`) at the target `t`: a result type laid out
 (`LaidOut`), of a size and an alignment, with no volatile part in any
-non-volatile qualified version of it (`VolIn`). Their return
+non-volatile qualified version of it (`VolIn`), and of the types a
+structure assignment of the slice copies (`Slice.copyTyOk`, at
+`Slice.copyOk`'s fuel), so that the lowered return's `copy` zeroes
+exactly the padding bytes (`Frontend.padB_iff`). Their return
 (`Step.retOutMem`) and the lvalue conversion of `return x;`
 (`Red.loadAgg`) need these (`UnitsAt.memRes`). -/
 def MemResOK (t : Target) (P : Program) : Prop :=
   ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → retInMem t P.composites d.type.ret.ty = true →
     LaidOut t P.composites d.type.ret.ty ∧ (objSize t P.composites d.type.ret.ty).isSome ∧
       (objAlign t P.composites d.type.ret.ty).isSome ∧
-      ∀ q : QualType, q.ty = d.type.ret.ty → q.quals.volatile = false → ¬ VolIn P.composites q
+      (∀ q : QualType, q.ty = d.type.ret.ty → q.quals.volatile = false → ¬ VolIn P.composites q) ∧
+      Slice.copyTyOk P.composites (P.composites.size + 1) d.type.ret.ty = true
 
 /-- The units: in the first slice, with the typing facts of `Typed` at
 the flag `fl` (`TypedAt`; the floats slice at `true`) and at the flag

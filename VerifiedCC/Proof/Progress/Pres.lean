@@ -315,7 +315,21 @@ theorem act_memRes (hU : UnitsAt fl vo L) {a : Act} {m : Mem} (h : ActOK L a m) 
   have hr := h.resDest
   rw [hs, comps_of_unit hP] at hr
   rw [comps_of_unit hP]
-  exact hU.memRes P (List.mem_of_getElem? hP) _ hd _ hbd hr.symm
+  have := hU.memRes P (List.mem_of_getElem? hP) _ hd _ hbd hr.symm
+  exact ⟨this.1, this.2.1, this.2.2.1, this.2.2.2.1⟩
+
+/-- The result type of an activation with a result object is of the
+types a structure assignment of the slice copies (`Slice.copyTyOk`,
+`UnitsAt.memRes`). -/
+theorem act_memCopy (hU : UnitsAt fl vo L) {a : Act} {m : Mem} (h : ActOK L a m) (hs : a.resDest.isSome) :
+    Slice.copyTyOk (L.comps a.unit) ((L.comps a.unit).size + 1) a.fn.type.ret.ty = true := by
+  obtain ⟨_, hdef⟩ := h.defn
+  obtain ⟨P, hP⟩ := funDefIn_unit hdef
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  have hr := h.resDest
+  rw [hs, comps_of_unit hP] at hr
+  rw [comps_of_unit hP]
+  exact (hU.memRes P (List.mem_of_getElem? hP) _ hd _ hbd hr.symm).2.2.2.2
 
 /-- The `.ret` clause of `SInvAt` for a return with value `v`, given
 that `v` is `.void` or has as many bytes as the result type's size when
