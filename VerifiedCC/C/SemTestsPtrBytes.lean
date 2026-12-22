@@ -323,7 +323,7 @@ theorem revealFrags_id {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m bs 
       | known => rfl
       | fresh hb' _ ha' => rw [hb] at hb'; cases hb'; rw [ha] at ha'; cases ha'
       | none hb' => simp [hb] at hb'
-      | other hne => exact absurd rfl (hne _ _)
+      | other hne => exact absurd rfl (hne _ _ _)
     subst h1
     exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
   | other _ _ ih => exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
@@ -591,7 +591,7 @@ theorem interior_chain :
         (.other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) <|
           .other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) .nil) rfl)
     have h := (hc.1.1 0 _ rfl).1
-    simp only [Mem.locOf, aBlk] at h ⊢
+    simp only [Mem.locOf, Ptr.loc, aBlk] at h ⊢
     omega
 
 /-! ### `x`'s address not yet revealed -/

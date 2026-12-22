@@ -134,16 +134,16 @@ theorem anon_call_wrong {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprC
     {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
     {ty : QualType} {a fp} {rest : List (Val × Footprint)} :
     Step L E log (.expr (.op (.call fn args fty gen) ty (callKids (.addr a) fp rest)) c k act stk m) none .wrong := by
-  have hn : ∀ b, m.norm (.addr a) ≠ .blk b 0 .whole := by intro b; simp [Mem.norm]
+  have hn : ∀ b s, m.norm (.addr a) ≠ .blk b 0 s := by intro b s; simp [Mem.norm]
   have hv : ∀ p vs fps, valsOf (callKids (.addr a) fp rest) = some (.ptr p :: vs, fps) → p = .addr a :=
     fun _ _ _ h => callKids_ptr h
   refine Step.callUB (@Plug.here _ (.op (.call fn args fty gen) ty (callKids (.addr a) fp rest))) ?_ ?_ ?_ ?_
     anon_call_ub (by simp [RExpr.rmwOpen, heldRead, rmwOpenList, callKids, rmwOpen_vals])
-  · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
-  · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+  · rintro ⟨p, vs, fps, b, _, _, h1, -, h2, -⟩; exact hn b _ (hv p vs fps h1 ▸ h2)
+  · rintro ⟨p, vs, fps, b, _, _, _, _, _, _, h1, -, h2, -⟩; exact hn b _ (hv p vs fps h1 ▸ h2)
   · refine ⟨Or.inr ?_, ?_⟩
-    · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
-    · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+    · rintro ⟨p, vs, fps, b, _, _, h1, -, h2, -⟩; exact hn b _ (hv p vs fps h1 ▸ h2)
+    · rintro ⟨p, vs, fps, b, _, _, _, _, _, _, h1, -, h2, -⟩; exact hn b _ (hv p vs fps h1 ▸ h2)
   · intro x hx
     obtain ⟨v, f, rfl⟩ := callKids_val hx
     rfl
@@ -174,7 +174,7 @@ theorem noFunExposed_revealPtr {m m' : Mem} {p} (h : NoFunExposed m) (hr : Mem.R
 theorem noFunExposed_revealDead {m m' : Mem} {q : Ptr} (h : NoFunExposed m) (hr : Mem.RevealDead m q m') :
     NoFunExposed m' := by
   cases hr with
-  | @fresh b _ blk _ hb _ _ _ =>
+  | @fresh b _ _ blk _ hb _ _ _ =>
     intro b' blk' hb' ho
     simp only [Mem.update] at hb'
     split at hb'

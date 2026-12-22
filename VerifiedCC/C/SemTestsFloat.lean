@@ -624,7 +624,7 @@ theorem fltCallOut_ext_arg (L : Linked) (E : EnvSpec) (log : List Event) (u₀ :
     (hkd : blk.kind = .function none "f") {h t knr} (hx : ExtCallOK L E m u₀ "f" fty [x.ty.ty] vs h t knr)
     (hpre : ExtPreOK L E log u₀ "f" m vs) :
     FltCallOut L E log u₀ m #[x] fty kids :=
-  ⟨p, vs, fps, b, blk, hk, hnc, hn, hb, ha, hpass, "f", h, t, knr, hkd, hx, hpre, .inl ⟨x, by simp, hfx⟩⟩
+  ⟨p, vs, fps, b, .whole, blk, hk, hnc, hn, hb, ha, hpass, "f", h, t, knr, hkd, hx, hpre, .inl ⟨x, by simp, hfx⟩⟩
 
 /-- So is one with a `long double` result. -/
 theorem fltCallOut_ext_ret (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem) (fty : FunType)
@@ -634,7 +634,7 @@ theorem fltCallOut_ext_ret (L : Linked) (E : EnvSpec) (log : List Event) (u₀ :
     (hkd : blk.kind = .function none "f") {h t knr} (hx : ExtCallOK L E m u₀ "f" fty [] vs h t knr)
     (hpre : ExtPreOK L E log u₀ "f" m vs) :
     FltCallOut L E log u₀ m #[] fty kids :=
-  ⟨p, vs, fps, b, blk, hk, hnc, hn, hb, ha, hpass, "f", h, t, knr, hkd, hx, hpre, .inr hr⟩
+  ⟨p, vs, fps, b, .whole, blk, hk, hnc, hn, hb, ha, hpass, "f", h, t, knr, hkd, hx, hpre, .inr hr⟩
 
 /-- But not a call to the environment's function through a type no
 definition of it is compatible with: `((int (*)(double))g)(1.0)` for
@@ -644,7 +644,7 @@ theorem not_fltCallOut_ext_incompat (L : Linked) (E : EnvSpec) (log : List Event
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hkd : blk.kind = .function none "g")
     (hx : ∀ h t knr, ¬ ExtCallOK L E m u₀ "g" fty (args.toList.map (·.ty.ty)) vs h t knr) :
     ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', b', blk', hk', -, hn', hb', -, -, sym', h, t, knr, hs, hx', hp', -⟩
+  rintro ⟨p', vs', fps', b', _, blk', hk', -, hn', hb', -, -, sym', h, t, knr, hs, hx', hp', -⟩
   all_goals
     rw [hk] at hk'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
@@ -662,7 +662,7 @@ theorem not_fltCallOut_ext_pre (L : Linked) (E : EnvSpec) (log : List Event) (u�
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hkd : blk.kind = .function none "g")
     (hpre : ¬ ExtPreOK L E log u₀ "g" m vs) :
     ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', b', blk', hk', -, hn', hb', -, -, sym', h, t, knr, hs, hx', hp', -⟩
+  rintro ⟨p', vs', fps', b', _, blk', hk', -, hn', hb', -, -, sym', h, t, knr, hs, hx', hp', -⟩
   all_goals
     rw [hk] at hk'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
@@ -678,7 +678,7 @@ or a dangling pointer), which stays undefined. -/
 theorem not_fltCallOut_indet (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem)
     (args : Array Ast.Expr) (fty : FunType) {kids p vs fps} (hk : valsOf kids = some (.ptr p :: vs, fps))
     (hv : ∃ v ∈ vs, ¬ Passable m v) : ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', -, -, hk', -, -, -, -, hpass, -⟩
+  rintro ⟨p', vs', fps', -, -, -, hk', -, -, -, -, hpass, -⟩
   rw [hk] at hk'
   simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hk'
@@ -691,7 +691,7 @@ for `int bad(void) {}` and `double g(int)` defined by the environment. -/
 theorem not_fltCallOut_void (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem)
     (args : Array Ast.Expr) (fty : FunType) {kids p vs fps} (hk : valsOf kids = some (.ptr p :: vs, fps))
     (hv : Val.void ∈ vs) : ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', -, -, hk', -, -, -, -, hpass, -⟩
+  rintro ⟨p', vs', fps', -, -, -, hk', -, -, -, -, hpass, -⟩
   rw [hk] at hk'
   simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hk'
@@ -702,7 +702,7 @@ undefined. -/
 theorem not_fltCallOut_conflict (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem)
     (args : Array Ast.Expr) (fty : FunType) {kids p vs fps} (hk : valsOf kids = some (.ptr p :: vs, fps))
     (hc : ¬ NoConflict fps) : ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', -, -, hk', hnc, -⟩
+  rintro ⟨p', vs', fps', -, -, -, hk', hnc, -⟩
   rw [hk] at hk'
   simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hk'
@@ -717,7 +717,7 @@ theorem not_fltCallOut_unit (L : Linked) (E : EnvSpec) (log : List Event) (u₀ 
     {kids p vs fps b blk u sym} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b 0 .whole)
     (hb : m.blocks b = some blk) (hkd : blk.kind = .function (some u) sym) :
     ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨p', vs', fps', b', blk', hk', -, hn', hb', -, -, sym', -, -, -, hs, -⟩
+  rintro ⟨p', vs', fps', b', _, blk', hk', -, hn', hb', -, -, sym', -, -, -, hs, -⟩
   rw [hk] at hk'
   simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hk'
@@ -756,7 +756,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   | callUB hp ho _ _ => cases hs; exact ho (hout _ _ _ _ _ _ _ _ hp)
   | callPreUB hp _ _ _ _ _ _ _ hr harg =>
     cases hs
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hf⟩ := hout _ _ _ _ _ _ _ _ hp
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hf⟩ := hout _ _ _ _ _ _ _ _ hp
     rcases hf with ⟨x, hx, hfx⟩ | hfr
     · rw [harg x hx] at hfx; cases hfx
     · rw [hr] at hfr; cases hfr
@@ -916,7 +916,7 @@ theorem bindParams_knr_float (L : Linked) (hT : L.target = T) {a m q a' m' bs} (
     (h : BindParams L a m [q] [.f64 x] a' m' bs) :
     ∃ r al m₁, X86Float.C.Double.ToFloatPermitted (.ofBits x) (IEEEFloat.F32.ofBits r) ∧
       (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (.object true) .unit false).1.Initialise (.flt .f32) al
-        (.blk (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (.object true) .unit false).2 0) (.f32 r)
+        (.blk (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (.object true) .unit false).2 0 .whole) (.f32 r)
         (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (.object true) .unit false).2 0 m₁ := by
   cases h with
   | cons _ hacc _ hin _ =>
