@@ -417,8 +417,11 @@ are refused by the intake (`Slice.check`, row 1, or `Typed`, row 3):
   `vol_decay_conv_refused`), and of a nonzero integer to one
   (`(volatile int *)16`, refused by `Slice.check` though `Typed` admits
   it);
-* an array of them (`volatile int *a[2]`; a pointer to an array of
-  volatile integers, `volatile int (*p)[2]`, is admitted);
+* an array of them as a standalone object (`volatile int *a[2]`), and
+  the designator or decay of one that is a member (`s.p` of `struct S
+  { volatile int *p[2]; } s`), though such a member is stored, copied and
+  initialised with its aggregate; a pointer to an array of volatile
+  integers, `volatile int (*p)[2]`, is admitted;
 * a `__builtin_memcpy` operand that is one, at any depth
   (`Slice.checkMemcpyPtr`), checked before the operand's conversion to
   the builtin's parameter type. So the destination `(void *)vp` and the
@@ -438,7 +441,7 @@ are refused by the intake (`Slice.check`, row 1, or `Typed`, row 3):
   branch for it, as for a callback in a function pointer's signature,
   whose own signature stays strict;
 * in a function with a variably modified type, a parameter of this type,
-  a local initialised with one, or a value of it used, stored or cast
+  an automatic local initialised with one, or a value of it used, stored or cast
   (a discarded `(volatile void *)p` included): under `vla` a function's
   signatures and every value view are checked at `vol := false` (c-2c's
   design), so it is refused at every flag, while its plain twin is typed

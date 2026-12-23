@@ -2506,7 +2506,7 @@ MUTATIONS += [
          hunks=[('(qIsVPtr ty || qIsVoidPtr ty && !Slice.volPointee ty)', '(qIsVPtr ty || qIsVoidPtr ty)')],
          test=("tests/lean/VolFlipTests.lean", "vol_ptr_limits_refused")),
     dict(id="c2c-slice-access-size-vol",
-         what='Slice: accessSize takes the value view (sliceP?), so a volatile scalar has no width and is a call-order conflict with any access',
+         what='Slice: accessSize takes the value view (sliceP?), so a volatile scalar has no width, and the width test no longer excludes an otherwise possible alias',
          file=SLICE,
          hunks=[('def accessSize (t : QualType) : Option Nat := (QualType.sliceV? t).map Ty.size',
                  'def accessSize (t : QualType) : Option Nat := (QualType.sliceP? t).map Ty.size')],

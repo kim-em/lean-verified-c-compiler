@@ -706,7 +706,7 @@ void g(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4)
 void z(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 0); }
 ```
 
-The same admitted spelling, from a static `volatile int s`
+The same admitted spelling, from a file-scope `volatile int s`
 (`VolFlipTests.vol_ptr_size_init_admitted`), a copy of 4 bytes in `g`
 and one of 0 bytes in `z`, each in its own function. The frontend
 elaborates both calls to the conversions of `elab_vp_call`
@@ -717,7 +717,7 @@ give the pointer to `s` with the footprint of the read alone, at each
 call's column (`vv_src_operand`). The copy of 4 bytes is then undefined
 (`copy_vv_ub`, `RedUB.volCopy`: the source operand designates nothing,
 `addrObj` is `none`, so the bytes at the evaluated pointer judge it, and
-they are `s`'s, volatile; C17 6.7.3p6, as the model reads 7.24.1p3); the
+they are `s`'s, volatile; C17 6.7.3p7, N1570's p6, as the model reads 7.24.1p3); the
 copy of 0 bytes accesses none (7.24.1p2): it takes its `Red.memcpyZero`
 step, leaving the memory as it is (`copy_vv_zero`), and the bytes it
 copies, none, touch no volatile object (`copy_vv_zero_no_volTouch`). -/
@@ -817,5 +817,98 @@ theorem copy_vv_zero_no_volTouch (blk : Block) (off : Nat) :
   rw [Option.bind_some, (by rfl : addrObj (srcVpAt 179) = none)]
   rintro ⟨j, k, h1, h2, -⟩
   simp at h2; omega
+
+/-! ### To a static object defined `volatile` through an ordinary pointer slot
+
+```c
+static volatile int v; static int o; static int s = 1;
+void w(void) { int *d = (int *)&v; __builtin_memcpy((void *)d, &s, 4); }
+void x(void) { int *d = (int *)&o; __builtin_memcpy((void *)d, &s, 4); }
+```
+
+The intake admits both (`VolFlipTests.vol_ptr_size_init_admitted`): `d`
+is an ordinary `int *` slot, and the destination `(void *)d` a pointer
+cast. The frontend elaborates each destination to `dstD` (`elab_wd_dsts`),
+which designates nothing (`addrObj` is `none`), so the bytes at the
+evaluated pointer judge the copy. With `d` read as pointing to a block
+whose declared type is `volatile int` (`memPb`'s block 1: the bits are
+the declared type's, as for `v`), the copy is undefined
+(`copy_wd_wrong`, `RedUB.volCopy`); to one of type `int` (block 2, as
+for `o`), it takes its step and is not undefined (`copy_xd_plain`). -/
+
+/-- The destination `(void *)d`, `d` an `int *` at column `c`. -/
+def dstD (c : Nat) : Ast.Expr :=
+  .mk (.conv .pointerToPointer (.mk (.conv .lvalue (.mk (.var (.local "d")) intPT .lvalue (pos c)) false false [])
+    intPT .rvalue (pos c)) true false []) voidPT .rvalue (pos c)
+
+def srcWD : String :=
+  "static volatile int v; static int o; static int s = 1; void w(void) { int *d = (int *)&v; " ++
+  "__builtin_memcpy((void *)d, &s, 4); } void x(void) { int *d = (int *)&o; __builtin_memcpy((void *)d, &s, 4); }"
+
+/-- **The frontend elaborates the two destinations to `dstD`**, `w`'s at
+column 116 and `x`'s at 189, and they designate nothing. -/
+theorem elab_wd_dsts : True := by
+  run_tac do
+    let some p := (parse srcWD).toOption | throwError "rejected"
+    for (f, c) in [("w", 116), ("x", 189)] do
+      let some d := p.functions.toList.find? (fun (d : FunctionDecl) => d.name == f) | throwError "no {f}"
+      let some b := d.body | throwError "no body"
+      let .block _ ss := b.body | throwError "no block"
+      let dsts := ss.toList.filterMap fun
+        | .expr (.mk (.builtin .memcpy args _ _) _ _ _) => args[0]?
+        | _ => none
+      unless dsts == [dstD c] do throwError "the destination of {f} differs"
+      unless (addrObj (dstD c)).isNone do throwError "the destination of {f} designates"
+  trivial
+
+/-- **The copy to the volatile block goes wrong** (`RedUB.volCopy`). -/
+theorem copy_wd_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step ctxF.L E log (.expr (copyP (dstD 116) 1) c k actF stk memPb) none .wrong :=
+  copy_ptr_wrong (dstD 116) rfl E log c k stk
+
+/-- **The copy to the ordinary block is defined**: it steps, and is not
+undefined. -/
+theorem copy_xd_plain :
+    (∃ r' m', Red ctxF (copyP (dstD 189) 2) memPb r' m') ∧ ¬ RedUB ctxF (copyP (dstD 189) 2) memPb :=
+  ⟨(copy_ptr_plain (dstD 189) rfl).1, copy_ptr_plain_not_ub (dstD 189) rfl⟩
+
+/-! ### A zero copy from a null pointer to volatile
+
+```c
+void zn(void) { int d; volatile int *vp = 0; __builtin_memcpy(&d, (void *)vp, 0); }
+```
+
+The intake admits it (`VolFlipTests.vol_ptr_size_init_admitted`), with
+the cast chain of `z`'s copy (`elab_zn_call`), but `vp` holds the null
+pointer (`.addr 0`, `Conv.nullInt`), so the evaluated source is no valid
+argument even for 0 bytes (C17 7.24.1p2): the copy has no step in any
+memory (`copy_zn_stuck`), where `z`'s takes its `Red.memcpyZero` one
+(`copy_vv_zero`). -/
+
+def srcZN : String :=
+  "void zn(void) { int d; volatile int *vp = 0; __builtin_memcpy(&d, (void *)vp, 0); }"
+
+/-- **The frontend elaborates the copy to `nodeVV 0 62 75 79`.** -/
+theorem elab_zn_call : True := by
+  run_tac do
+    let some p := (parse srcZN).toOption | throwError "rejected"
+    let some d := p.functions.toList.find? (fun (d : FunctionDecl) => d.name == "zn") | throwError "no zn"
+    let some b := d.body | throwError "no body"
+    let .block _ ss := b.body | throwError "no block"
+    let calls := ss.toList.filterMap fun | .expr e => some e | _ => none
+    unless calls == [.mk (nodeVV 0 62 75 79) voidPT .rvalue (pos 62)] do throwError "the copy differs"
+    unless (b.locals.toList.map (·.type)) == [intT, vpT] do throwError "the locals differ"
+  trivial
+
+/-- **The zero copy from the null source has no step**, whatever the
+memory and footprints. -/
+theorem copy_zn_stuck (m : Mem) (fd fs fn : Footprint) :
+    ¬ ∃ r m', Red ctxF (.op (nodeVV 0 62 75 79) voidPT
+      [.val (.ptr (.blk 1 0 .whole)) fd, .val (.ptr (.addr 0)) fs, .val (.int 0) fn]) m r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ _ hs => cases hs
 
 end VerifiedCC.C.SemTestsVolCopyFrontend

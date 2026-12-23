@@ -107,7 +107,8 @@ slice (`volObjTy`, with a volatile part) and the pointers to volatile
 results, an array's decay and pointer arithmetic. The slice admits them
 (`Slice.volObjTy`, `Slice.QualType.sliceP?`); an operand its volatile
 check asks free of volatile parts (`freeOps`) has the strict facts
-(`Res.strictIn`). -/
+(`Res.strictIn`) when its type is no `ScalV` one (`¬ ScalV e.ty`): a
+`volatile int *` operand passes the check and is a `ScalV` value. -/
 
 /-- The object shapes the volatile slice admits (`Slice.volObjTy`), with
 `volatile` permitted but not required: an integer type of the slice

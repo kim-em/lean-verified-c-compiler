@@ -311,7 +311,8 @@ theorem vol_ptr_ty_shapes : True := by
 `sliceP?`): `p + 1`, `p - q`, `p += 1` and `p++` are the GNU extension
 on an incomplete `void` (C17 6.5.6p2–3, 6.5.2.4p1, 6.5.16.2p1), refused;
 on `volatile void **`, a pointer to a complete pointer object, they are
-admitted. -/
+admitted; so is `&g == q` for `q` of type `int (*)(volatile int *)`,
+whose `q + 1` is refused. -/
 theorem vol_void_arith_refused : True := by
   run_tac do
     for e in ["p + 1", "p - q", "p += 1", "p++"] do
@@ -319,6 +320,11 @@ theorem vol_void_arith_refused : True := by
       expectEq (s, refusedWith s "arithmetic on a 'void *'", (verdict s).1.all (· == "slice.expr")) (s, true, true)
     admitted ["void f(volatile void **p) { ++p; }",
       "void f(volatile void **p, volatile void **q) { (void)(p - q); (void)(p + 1); p += 1; p++; }"]
+    -- A pointer to a function over a pointer to volatile: compared with
+    -- `&g` (6.5.3.2p3, 6.5.9p2) admitted, its GNU arithmetic refused (6.5.6p2).
+    admitted ["int g(volatile int *p) { return *p; } int f(int (*q)(volatile int *)) { return &g == q; }"]
+    let s := "int f(int (*p)(volatile int *)) { return (p + 1) != 0; }"
+    expectEq ((verdict s).1, refusedWith s "arithmetic on a pointer to a function") (["slice.expr"], true)
   trivial
 
 /-- A function type's parameter at the volatile-aware view
@@ -429,7 +435,8 @@ theorem vol_ptr_align : True := by
   the intake's value view `Slice.QualType.sliceP?` takes the strict
   branch for it, as for a callback in a function pointer's signature,
   `int (*)(int (*)(volatile int *))`, whose `int *` twin is admitted;
-* an array of pointers to volatile (`volatile int *a[2]`), and a
+* a standalone array of pointers to volatile (`volatile int *a[2]`) and
+  an indexed use of it, and a
   nonzero integer converted to one (`(volatile int *)16`);
 * an overflow builtin storing through a pointer to volatile
   (`Slice.checkBuiltinTy`; `Typed.ovfTargetOk` is strict);
@@ -452,6 +459,15 @@ theorem vol_ptr_limits_refused : True := by
       (some [false, false, false, false])
     expectEq (vlaFlags "int f(int n, int *p) { int a[n]; a[0] = 1; (void)(void *)p; return a[0]; }")
       (some [false, false, true, true])
+    -- `Typed.isVPtr` and `qIsVPtr` (`vmSlice?`) see none of the three
+    -- pointers to volatile, and each plain twin.
+    let lv (q : QualType) : Expr := .mk (.var (.local "p")) q .lvalue default
+    let vI : QualType := .mk (.int .int) { volatile := true } none
+    let pI : QualType := .mk (.int .int) {} none
+    for (q, b) in [(ptrTo vI, false), (ptrTo (.mk (.array vI (.variable "n")) {} none), false),
+        (ptrTo (volOf .void), false), (ptrTo pI, true), (ptrTo (.mk (.array pI (.variable "n")) {} none), true),
+        (ptrTo (.mk .void {} none), true)] do
+      expectEq (Typed.isVPtr (lv q), Typed.qIsVPtr q) (b, b)
     -- The matrix: casts to and from each pointer to volatile, the null
     -- conversion to it, its address and decay, and a null store to one,
     -- refused at both `vol` under `vla`; their plain twins are typed.
@@ -495,7 +511,8 @@ theorem vol_decay_sliceP_admitted : True := by
   trivial
 
 /-- **The access width and an initialiser's leaf see pointers to
-volatile** (`accessSize`, `compInitStepNV`, through `sliceP?`): a store
+volatile** (`accessSize`, through `sliceV?`, which gives a named
+`static volatile int` its width too; `compInitStepNV`, through `sliceP?`): a store
 to a `volatile int *` object, or a read of one, unsequenced against an
 `int` access through `int *` is no `slice.call-order` conflict (C17
 6.5p7), while a read of `p` through `volatile int **q`, of the same
@@ -535,12 +552,15 @@ theorem vol_ptr_size_init_admitted : True := by
     expectEq (verdict (gf ++ "int f(long *q) { return (fp = h, 0) + (g(), *q); }")) (["slice.call-order"], [], true)
     expectEq (Slice.accessSize (.mk (.pointer (.mk (.function (.mk (.mk (.int .int) {} none)
       [.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none] false true)) {} none)) {} none)) (some 8)
-    -- The sources of `C.SemTestsVolCopyFrontend.elab_vp_call` and
-    -- `elab_vv_calls`, admitted here; that module steps their copies'
+    -- The sources of `C.SemTestsVolCopyFrontend.elab_vp_call`,
+    -- `elab_vv_calls`, `elab_wd_dsts` and `elab_zn_call`, admitted here; that module steps their copies'
     -- redexes one by one (one undefined, `RedUB.volCopy`).
     admitted ["void g(void) { int s = 1; int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); }",
       "volatile int s = 1; void g(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); } " ++
-        "void z(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 0); }"]
+        "void z(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 0); }",
+      "static volatile int v; static int o; static int s = 1; void w(void) { int *d = (int *)&v; " ++
+        "__builtin_memcpy((void *)d, &s, 4); } void x(void) { int *d = (int *)&o; __builtin_memcpy((void *)d, &s, 4); }",
+      "void zn(void) { int d; volatile int *vp = 0; __builtin_memcpy(&d, (void *)vp, 0); }"]
   trivial
 
 /-- An automatic object or a parameter with a volatile part, and an

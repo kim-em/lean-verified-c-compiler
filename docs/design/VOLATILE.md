@@ -53,7 +53,7 @@ The first flip refuses at `vol := true` volatile read-modify-writes (compound as
 1. No site is fixed at the flag off: `git grep -n 'generalised by c-2a-iii-' -- '*.lean' | grep -v 'generalised by c-2a-iii-2d'` finds nothing. The `c-2a-iii-2d` labels are excluded, since they mark the dismissals of the refused parameters and initialisers; every other label blocks the flip.
 2. No volatile load or store case of `TInvAt.cstep` is vacuous. Tests on main cover two parts, each with the progress premise `hsi` proved, not assumed: progress at a volatile load (iii-2b), and `TInvAt.cstep` and the lowering simulation at a volatile load step (iii-2c).
 2a. Before the second flip, also the read-modify-write parts (iii-3): progress at a volatile read-modify-write, and `TInvAt.cstep` and the lowering simulation at one.
-3. Pointers to volatile structures and unions stay refused (inherited qualifiers, #289); pointers to volatile are otherwise admitted since #1190 (a), under *Landed*.
+3. Pointers to volatile structures and unions stay refused (inherited qualifiers, #289); the pointers to volatile of `Slice.volPtrTy`'s shapes (to `volObjTy` objects or `volatile void`, at any depth) are admitted since #1190 (a), under *Landed*, and the rest are completeness limits (docs/COMPLETENESS.md).
 4. `Slice.compInitStep`'s `.store` exemption is replaced (#1190 (b)).
 
 ## Known limits

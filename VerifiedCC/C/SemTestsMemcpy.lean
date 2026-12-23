@@ -1271,7 +1271,7 @@ positive count and valid, non-overlapping buffers (7.24.1p2,
 7.24.2.1p2), as here, and `mcMem`'s ordinary destination, the source
 object decides: a copy from an object defined `volatile` is undefined,
 and one from an ordinary object reached through a `volatile int *` is a
-defined copy (C17 6.7.3p6 asks the object's definition, not the
+defined copy (C17 6.7.3p7, N1570's p6, asks the object's definition, not the
 pointer's type). `RedUB.volCopy` checks both copied ranges, so a copy
 into storage defined `volatile` is undefined too. -/
 

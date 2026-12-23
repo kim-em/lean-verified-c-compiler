@@ -376,6 +376,17 @@ def accPub (src : String) (f : String := "f") : List String :=
    "t2 := call *t0(t1)", "t3 := vload i32 @t2 al4 char", "ret t3", "end"]
 #guard accPub "int g(int n, ...); int f(volatile int *p) { return g(1, p); }" =
   ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := call g(1:i32, t0)", "ret t1", "end"]
+-- Both at once, through `int (*)(volatile int *, ...)`: `p` as the named
+-- argument and as the trailing one, each an ordinary load of its slot.
+#guard accPub "int g(volatile int *p, ...); int f(volatile int *p) { int (*fp)(volatile int *, ...) = g; return fp(p, p); }" =
+  ["scope [1]", "init ptr @&slot1 &g al8", "t0 := load ptr @&slot1 al8 fnptr", "t1 := load ptr @&slot0 al8 char",
+   "t2 := load ptr @&slot0 al8 char", "t3 := call *t0(t1, t2)", "ret t3", "end"]
+-- `(*pp)++` of `volatile int **pp`: the lvalue updated, `*pp`, is an
+-- ordinary pointer slot, so an ordinary load and store (the refused
+-- read-modify-write is of a volatile lvalue at the end of the chain).
+#guard accPub "void f(volatile int **pp) { (*pp)++; }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := load ptr @t0 al8 char", "t2 := ptrAdd t1 1:i64 x4 whole none",
+   "store ptr @t0 t2 al8", "end"]
 #guard rejections "void f(volatile int *p) { *p += 1; }" = ["slice.volatile"]
 #guard (lowerSrc "void f(volatile int *p) { *p += 1; }").isOk = false
 
