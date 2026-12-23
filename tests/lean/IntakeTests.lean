@@ -4151,11 +4151,18 @@ private def tCompBits : Composite :=
   let m : Member := { name := some "a", type := intQ, offset := 0, bitField := some bf }
   { tComp none [("a", 0)] 4 with members := #[m] }
 
+/-- An untagged entry of one bit-field `a` of width `w`, its storage unit
+at `uo` of size `us`, at bit `bp`, and an entry of size `sz`. -/
+private def tCompBitsAt (w uo us bp sz : Nat) : Composite :=
+  let bf : BitFieldLayout := { unitOffset := uo, unitSize := us, bitPos := bp, width := w, signed := true }
+  let m : Member := { name := some "a", type := intQ, offset := uo, bitField := some bf }
+  { tComp none [("a", 0)] sz with members := #[m] }
+
 /-- Twins (`compTwin`): one tag and kind whatever the members; untagged
 of the same member names and bit-field widths, member types aside (an `ldiv_t`- and
 `lldiv_t`-shaped pair), sizes aside (a flexible array member against
 `char d[8]`) and offsets aside (a packed layout, #1404), not of other
-names or another order. -/
+names; structures in declaration order, unions as a multiset. -/
 theorem fnptr_twin_comp :
     (compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("b", 0), ("c", 4)] 8),
       compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("a", 0)] 4 true),
@@ -4241,6 +4248,11 @@ theorem fnptr_twin_vla :
 -- alignment.
 #guard compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("a", 0), ("b", 8)] 12)
 #guard !compTwin (tComp none [("a", 0)] 4) tCompBits
+-- Two bit-fields: of widths 3 and 4 at one place, no twins; of one
+-- width in other storage units (a packed or aligned layout), twins.
+#guard !compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 4 0 4 0 4)
+#guard compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 3 0 1 0 1)
+#guard compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 3 8 8 5 16)
 #guard compTwin (tComp none [("n", 0), ("d", 4)] 4) (tComp none [("n", 0), ("d", 4)] 12)
 #guard compTwin (tComp none [("a", 0)] 4) { tComp none [("a", 0)] 4 with align := 8 }
 #guard ids? "typedef struct { long quot; long rem; } L; typedef struct { long long quot; long long rem; } LL; int (*p)(L *); int h(void) { return 0; }" == some ["slice.fnptr-twin"]

@@ -3530,7 +3530,7 @@ MUTATIONS += [
          what="Slice.compKeys: untagged twin candidates are compared by member offsets too, so a packed copy is no twin",
          file=SLICE,
          hunks=[("  d.members.toList.map fun m => (m.name, m.bitField.map (·.width))",
-                 "  d.members.toList.map fun m => (m.name, some m.offset)")],
+                 "  d.members.toList.map fun m => (m.name.map (· ++ s!\"@{m.offset}\"), m.bitField.map (·.width))")],
          test=(INTAKE_TESTS, "fnptr_twin_offsets")),
     dict(id="indirect-rigid-unwired",
          what="Slice.compNode: a call through a pointer is not checked for a rigid type",

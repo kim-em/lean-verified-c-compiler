@@ -1869,17 +1869,19 @@ callee's type has no parameter types to inspect.
 **Since #1404 (interim refusal, decision 72) a call with arguments
 through such a pointer is refused** (`Slice.checkIndirectRigid`,
 `slice.call`), and so is any call through a pointer whose parameter or
-result types hold a function type or an array type: without a contract
+result types hold a function type, an array type or an enumerated type
+(which `slice.type` refuses too): without a contract
 type the semantics fixes an environment function's type at its first
 call, and 6.5.2.2p6's exceptions, like what nested types leave open,
 let that type disagree with the actual definition, so a later call C17
 defines could go wrong (docs/C-SEMANTICS.md c17-1356-1). The calls
 `unprotoIndirectOk` admits with arguments are thus out of the slice
 until the binding fix lifts the refusal; the lowering's support for
-them stays, and the rest of this section's account of them, the
-completeness limits below included, describes `unprotoIndirectOk` and
-the lowering, not what the intake admits today: no argument makes such a
-call admissible until the refusal is lifted. A call
+them stays. What this section says about calls with arguments through
+`T (*)()`, the completeness limits below included, describes
+`unprotoIndirectOk` and the lowering, not what the intake admits today:
+no argument makes such a call admissible until the refusal is lifted.
+The rest (`checkProtoParams`, `checkRedeclShape`) still applies. A call
 through `T (*)()` with no argument is unaffected when its result type is
 rigid (a result that is a pointer to a function is refused). Two completeness
 limits apply:

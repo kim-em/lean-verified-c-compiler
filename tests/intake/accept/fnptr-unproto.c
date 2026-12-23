@@ -7,8 +7,8 @@
    and calls through them (6.5.2.2p6) with no argument. Since #1404 a
    call with arguments through such a pointer is refused (slice.call,
    Slice.checkIndirectRigid; reject/ext-bind-unproto-arg.c,
-   fnptr-unproto-fnptr-arg.c): the calls with arguments here are through the
-   pointers converted back to prototyped types, to definitions of the
+   fnptr-unproto-fnptr-arg.c): the indirect calls with arguments here are
+   through prototyped pointers, converted back where needed, to definitions of the
    unit with and without a prototype, one of 22 pointers (past the sixth,
    on the stack), and to the foreign unit's (accept-env/fnptr-unproto.c,
    which returns pointers to them, since the unit taking the address of

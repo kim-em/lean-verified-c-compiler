@@ -6024,6 +6024,27 @@ if gcc -std=c17 -w "$root/tests/intake/reject/ext-bind-nested-proto.c" "$root/te
    && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
   pass "intake: ext-bind-nested-proto.c's two calls, linked by GCC with its foreign unit, print ok and exit 0"
 else fail "intake: ext-bind-nested-proto.c with its foreign unit: $(head -3 "$tt/err")"; fi
+# The #1404 refusals at their sites, each fixture's one refusal with its
+# reason: indirectTypeMsg ("T"), indirectArgsMsg ("A"), or the twin
+# refusal ("W"), so that a refusal of an earlier direct call or the other
+# half of the split diagnostic fails (docs/C-SEMANTICS.md c17-1356-1).
+rt="$out/rigid-sites"; mkdir -p "$rt"
+rig_t="a call through a pointer to a function type with a function type, an array type or an enumerated type inside"
+rig_a="a call with arguments through a pointer to a function type without a prototype is outside the slice"
+rig_w="whose function type names"
+for c in "ext-bind-array-size:18:T" "ext-bind-nested-proto:19:T" "fnptr-array-param:14:T" \
+         "fnptr-fnptr-result:13:T" "fnptr-nested-param:11:T" "ext-bind-unproto-arg:23:A" \
+         "fnptr-unproto-fnptr-arg:15:A" "ext-bind-twin-unit:20:W" "fnptr-twin-packed:15:W"; do
+  IFS=: read -r f ln k <<< "$c"
+  case $k in T) why=$rig_t; id="[slice.call]";; A) why=$rig_a; id="[slice.call]";; W) why=$rig_w; id="[slice.fnptr-twin]";; esac
+  e="$rt/$f.err"
+  if "$cc" -c "$root/tests/intake/reject/$f.c" -o "$rt/$f.o" 2>"$e"; then
+    fail "intake: $f.c must be refused (#1404)"
+  elif [ "$(grep -c -- ': error: ' "$e")" = 1 ] && grep -F -- ": error: " "$e" | grep -F -- "$f.c:$ln:" \
+       | grep -F -- "$why" | has -F -- "$id"; then
+    pass "intake: $f.c is refused once, at line $ln, $id (#1404)"
+  else fail "intake: $f.c: expected one $id refusal at line $ln; $(head -3 "$e")"; fi
+done
 # Twins in two units (fn-ptr F3b-ii; Driver.CLinkCheck.twinUnitsOK):
 # tests/link-units/twin-get.c's `struct S` and twin-call.c's, with a
 # foreign `f` taking an incomplete `struct S` (twin-foreign.c), and

@@ -4819,7 +4819,7 @@ def rigidTy : CType → Bool
 /-- The refusal of `checkIndirectRigid` for a call with arguments through
 a pointer to a function type without a prototype. -/
 def indirectArgsMsg : String :=
-  "a call with arguments through a pointer to a function type without a prototype is outside the slice: the call may reach a function the environment defines, and without a contract type the semantics fixes that function's type at its first call, which C17 6.5.2.2p6's exceptions let disagree with the definition, so a later call that C17 defines could be undefined (docs/C-SEMANTICS.md c17-1356-1, #1404); convert the pointer to a prototyped function type before the call"
+  "a call with arguments through a pointer to a function type without a prototype is outside the slice: the call may reach a function the environment defines, and without a contract type the semantics fixes that function's type at its first call, which C17 6.5.2.2p6's exceptions let disagree with the definition, so a later call that C17 defines could be undefined (docs/C-SEMANTICS.md c17-1356-1, #1404); call the function directly by name, or convert the pointer before the call to a prototyped function type compatible with the function's definition (C17 6.3.2.3p8, 6.5.2.2p9) whose parameter and result types hold no function, array or enumerated type"
 
 /-- The refusal of `checkIndirectRigid` for a call through a pointer to a
 function type with a function, array or enumerated type inside its
@@ -4848,10 +4848,12 @@ the refusal is of the other calls, unless:
   type, array type or enumerated type at any depth, so the call's type
   leaves no position open where a definition compatible with it could
   differ from another such definition, but at a structure or union
-  (below). A definition `t` compatible with the declarations of `sym` and
-  with an earlier call, and the actual definition, compatible with this
-  call, then agree with this call's type at every position it fixes, so
-  `t` is compatible with it (`indirectTypeMsg`).
+  (below). Take an earlier call and this one, both defined in C17 for
+  the same actual definition, so each call's type is compatible with it
+  (6.5.2.2p9). The binding `t` is compatible with the declarations of
+  `sym` and with the earlier call. With this call's type rigid, `t` and
+  the actual definition then agree with this call's type at every
+  position it fixes, so `t` is compatible with it (`indirectTypeMsg`).
 
 A structure or union is rigid by the refusal of twins
 (`slice.fnptr-twin`: `checkTwins` in a unit, the link check's
@@ -6376,9 +6378,12 @@ compatible with it, are checked by the link check (`Driver.CLinkCheck`,
 `twinUnitsOK`), for two units whose entries one foreign type is
 compatible with. -/
 
-/-- The member data of an entry that a completed compatible structure or
-union of another translation unit shares with it under C17 6.2.7p1:
-names and bit-field widths, not types and not offsets. GNU layout
+/-- The member data that the corresponding members of a completed
+compatible structure or union of another translation unit must share
+with an entry under C17 6.2.7p1, projected to names and bit-field widths.
+p1 also asks for compatible member types; the key deliberately leaves
+them out, which matches more pairs and so only refuses more. Offsets are
+left out too. GNU layout
 attributes (`packed`, `aligned`) can change the offsets, and a bit-field's
 storage unit, between two entries a single type of a third unit is
 compatible with (an environment's definition, which has no table, may be
