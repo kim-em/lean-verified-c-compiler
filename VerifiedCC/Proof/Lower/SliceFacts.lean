@@ -218,13 +218,8 @@ theorem incoming_sliceAt {vo fl : Bool} {T : Target} {q : QualType} {a : CType} 
     exact ⟨hs, hf, rfl⟩
   · simp only [QualType.ty, CType.erase] at he hs hf
     cases a <;> simp [CType.erase] at he
-    rename_i p
     refine ⟨by cases fl <;> exact hs, ?_, by funext v; cases v <;> rfl⟩
-    rw [← hf]
-    obtain ⟨pt, pq, pw⟩ := p
-    obtain ⟨qt, qq, qw⟩ := q'
-    simp only [QualType.erase, QualType.mk.injEq] at he
-    cases pt <;> cases qt <;> simp [CType.erase] at he <;> rfl
+    rw [← WellTyped.isFnPtr_erase, CType.erase, he, ← CType.erase, WellTyped.isFnPtr_erase, ← hf]
 
 /-! ### The facts of a definition -/
 
@@ -345,15 +340,16 @@ theorem defSlice {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨hsrc, ht, -⟩ := lowerAt_ok hU
   have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
-  have hps := checkFunction_paramsAt hb (check_functionAt hc hd (by simp [hb]))
+  have hcf := check_functionAt hc hd (by simp [hb])
+  have hps := checkFunction_paramsAt hb hcf
   have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   obtain ⟨hnb, hnames, hsz, hpsl⟩ := typedFunc_facts htf
   refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, Progress.func_funType htf, typedFunc_pmap htf⟩
-  · obtain ⟨hloc, hinc, hfi⟩ := hps p hp
+  · obtain ⟨hloc, -, hfi⟩ := hps p hp
     rcases hpsl p hp with hs | ⟨rfl, hf⟩
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-      exact .inl ⟨τ, hτ, checkFunction_paramsErase hb (check_functionAt hc hd (by simp [hb])) p hp,
+      exact .inl ⟨τ, hτ, checkFunction_paramsErase hb hcf p hp,
         sliceAt_local_align hloc hτ⟩
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
       exact .inr ⟨rfl, k, hk, (hfi rfl).trans hk, check_align_flt hloc hk⟩

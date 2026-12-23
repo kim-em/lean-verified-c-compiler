@@ -298,10 +298,7 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl vo ps us) {a : C.Act} {a' : Lc
         have hargs' := hargs
         rw [hfp, hvar, hok.incoming_nonAtomic] at hargs'
         exact call_sig_old hf hdp hfp (pw_imp (fun _ _ h => h.1) hok.abi)
-          (fun p hp => by
-            rcases (def_slice hS hdef).params p hp with ⟨τ, h₁, h₂, -⟩ | ⟨-, k, h₁, h₂, -⟩
-            · exact isFnPtr_of_erase h₂
-            · rw [flt?_ty h₁, flt?_ty h₂])
+          (fun p hp => isFnPtr_of_erase (incoming_erase hS hdef p hp))
           hsig hcomp (by simpa using hargs') hal
       · -- Without a prototype through a pointer (fn-ptr F3e): at the
         -- arguments' own types, pointers to object types or to `void`,
@@ -491,7 +488,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
         hpass, -, hfix, -, -⟩ | ⟨p, b, blk, sym, -, t, knr, -, -, -, -, rfl, -, hn, hbk, -, hk, -⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
-      obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hdef
+      obtain ⟨P, fn₀, hP, hfi₀, hf, hok, -⟩ := def_facts hS hdef
       rw [hfi] at hfi₀; cases hfi₀
       have hpl := (func_va_none hf).2 hvar
       rw [hpl, sigFits_none] at hsg

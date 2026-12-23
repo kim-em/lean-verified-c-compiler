@@ -1182,7 +1182,7 @@ end stmts
 
 section funcs
 open Backend.X64.Select (ShapeExtra FuncExtra instExtra termExtra paramOkB blockSlots instSlots termSlots isTempArg)
-open SliceCheck (check_local check_function slice_size)
+open SliceCheck (check_function slice_size)
 open SF (func_slot some_of_length slots_length params_length func_param funcVars_param)
 open Frontend.Slice (Ty)
 

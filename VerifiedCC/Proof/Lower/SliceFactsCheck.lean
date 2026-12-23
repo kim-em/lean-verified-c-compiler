@@ -96,38 +96,6 @@ theorem vlaExit_ne (loc : SrcPos) (names : Array String) (j : Stmt) (fl : Bool) 
     rw [append_reject_ne] at this
     cases this
 
-/-- The facts of an object of the slice (`checkLocal`): an object of
-scalars of the slice with its alignment, or a structure or union (or an
-array of them), whose facts `checkComps` checks. -/
-theorem check_local {fn : String} {v : LocalVar} (h : (checkLocal fn v).rejections.isEmpty = true) :
-    (∃ t n, QualType.object? v.type = some (t, n) ∧ (v.align = t.size ∨ (n > 1 ∧ t.size * n ≥ 16) ∧ v.align = 16)) ∨
-      (QualType.object? v.type = none ∧ ∃ c n, QualType.compObject? v.type = some (c, n)) := by
-  cases hv : VerifiedCC.C.hasVolatile v.type
-  case true => simp [checkLocal, hv, rej_append, reject] at h
-  simp only [checkLocal, hv, Bool.false_eq_true, ↓reduceIte, rej_append, isEmpty_append, checkObjTy, checkAlign] at h
-  obtain ⟨h1, h2⟩ := h
-  cases ho : QualType.object? v.type with
-  | none =>
-    right
-    refine ⟨rfl, ?_⟩
-    rw [ho] at h1
-    cases hc : QualType.compObject? v.type with
-    | none =>
-      rw [hc] at h1
-      cases hf : CType.fnTyOut v.type.ty <;> simp [hf, reject_ne] at h1
-    | some cn => exact ⟨cn.1, cn.2, rfl⟩
-  | some tn =>
-    left
-    obtain ⟨t, n⟩ := tn
-    rw [ho] at h2
-    refine ⟨t, n, rfl, ?_⟩
-    simp only at h2
-    split at h2
-    · rename_i hc
-      simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at hc
-      exact hc
-    · simp [reject_ne] at h2
-
 /-- A structure or union, or an array of them, has no scalar size. -/
 theorem compObject_sizeOf {q : QualType} {c n : Nat} (h : QualType.compObject? q = some (c, n)) :
     C.sizeOf Target.x86_64_linux q.ty = none := by

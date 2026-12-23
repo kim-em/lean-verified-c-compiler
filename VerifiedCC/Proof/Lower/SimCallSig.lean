@@ -463,22 +463,6 @@ of the types the definition is entered at (`Slice.defType`), which have
 the parameters' slice types (`SF.DefSliceAt`). So the definition's
 signature is the call's (`Common.sigOfK?_ptrs`). -/
 
-/-- A pointer to an object type or to `void` keeps that shape across
-types of one slice type. -/
-theorem ptrObj_of_slice {q q' : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ)
-    (h' : Slice.QualType.slice? q' = some τ) (hp : Common.PtrObj q.ty) : Common.PtrObj q'.ty := by
-  refine ⟨?_, by rw [isFnPtr_slice h', ← isFnPtr_slice h]; exact hp.2⟩
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  obtain ⟨t', qs', w', rfl, -, ht'⟩ := slice_ty h'
-  obtain ⟨⟨x, hx⟩, -⟩ := hp
-  simp only [QualType.ty] at hx ⊢
-  subst hx
-  rcases ctype_slice ht with ⟨k, -, h1, -⟩ | ⟨q₁, τ₁, -, rfl⟩
-  · cases h1
-  · rcases ctype_slice ht' with ⟨k, -, -, h2⟩ | ⟨q₂, τ₂, rfl, -⟩
-    · cases h2
-    · exact ⟨_, rfl⟩
-
 theorem ptrObj_args {args : Array Expr}
     (h : ∀ a ∈ args.toList, ∃ t q w, a.ty.ty = .pointer (.mk t q w) ∧ ∀ f, t ≠ .function f) :
     ∀ a ∈ args.toList, Common.PtrObj a.ty.ty := by
@@ -492,11 +476,7 @@ theorem ptrObj_args {args : Array Expr}
 
 /-- `isFnPtr` does not see typedef names (`CType.erase`). -/
 theorem isFnPtr_of_erase {a b : CType} (he : a.erase = b.erase) : isFnPtr a = isFnPtr b := by
-  have h : ∀ t : CType, isFnPtr t.erase = isFnPtr t := fun t => by
-    cases t
-    case pointer p => obtain ⟨pt, pq, pw⟩ := p; cases pt <;> rfl
-    all_goals rfl
-  rw [← h a, he, h b]
+  rw [← WellTyped.isFnPtr_erase a, he, WellTyped.isFnPtr_erase b]
 
 /-- A pointer to an object type or to `void` keeps that shape up to
 typedef names (`CType.erase`). -/
@@ -506,8 +486,8 @@ theorem ptrObj_erase {a b : CType} (he : a.erase = b.erase) (hp : Common.PtrObj 
   rename_i y
   exact ⟨⟨y, rfl⟩, (isFnPtr_of_erase (a := .pointer x) (b := .pointer y) (by simp [CType.erase, he])).symm.trans hf⟩
 
-/-- `ptrObj_of_slice` at either flag (`sliceAt?`), between types of one
-slice type. -/
+/-- A pointer to an object type or to `void` keeps that shape across
+types of one slice type at either flag (`sliceAt?`). -/
 theorem ptrObj_of_sliceAt {vo : Bool} {q q' : QualType} {τ : Slice.Ty} (hp : Common.PtrObj q.ty)
     (h : Slice.QualType.sliceAt? vo q = some τ) (h' : Slice.QualType.sliceAt? vo q' = some τ) :
     Common.PtrObj q'.ty := by
