@@ -18,7 +18,7 @@ those the pinned record read):
 
 Source: eef1cb766f7ceb378e552a8b34498940915dfd15b5396b96456ee1f50825ccfb  tests/intake/lean-h/src/fnv1a.c
 Manifest: 6383d2dc791c635b7abd9c7fe811a26a1bd069c0cb495ddc5f1974332d324a40  tests/intake/lean-h/lean.json
-Frontend: 90bacbb9b2e9b851004d73cac411938bcc232c0c
+Frontend: 9cd0dd8307c23ac600ccc320b468e0abd7370037
 Toolchain: leanprover/lean4:v4.38.0-rc2
 System headers: 59
     (a header of the frontend, pinned by its revision)                <cfrontend-include>/float.h

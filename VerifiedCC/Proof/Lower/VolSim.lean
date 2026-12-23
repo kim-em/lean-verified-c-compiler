@@ -78,9 +78,9 @@ theorem styOf?_scalar_fl {T : Target} {τ : CType} {fl : Bool} {t : Sty} (h : st
 
 /-- The C type of a volatile access the lowering admits (`volOk`): an
 integer type of the lowering's (`_Bool` included) or a pointer type. -/
-theorem volOk_cases {T : Target} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} (hs : styOf? T τ fl = some t)
+theorem volOk_cases {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} (hs : styOf? T τ fl = some t)
     (hk : volOk t k = true) :
-    (∃ ik w s, τ = .int ik ∧ t = .int w s ∧ C.scalarSize T (.int ik) = some (T.intLayout ik).size ∧
+    (∃ ik w s, τ = .int ik ∧ t = .int w s ∧ C.scalarSize T es (.int ik) = some (T.intLayout ik).size ∧
       w.n = 8 * (T.intLayout ik).size) ∨ (∃ q, τ = .pointer q ∧ t = .ptr) := by
   have hf : ∀ f, t ≠ .flt f := by rintro f rfl; simp [volOk] at hk
   have hs' := styOf?_scalar_fl hs hf
@@ -131,23 +131,23 @@ of the lowered type (`Cfg.chunkOf`), not `_Bool`'s, whose decoding a byte
 load does not check. -/
 
 section
-variable {L : C.Linked} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {ev : C.Event}
+variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {ev : C.Event}
 
 /-- **A volatile load of the lowered code is C's `VolStep.load`**, with
 the same event, the temporary set to C's value and the same memory, or
 its value has no event value. -/
 theorem vload_volStep {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {t : Sty} {x : Temp t} {pa : Expr .ptr} {al : Nat}
-    (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target e.ty = some (Cfg.chunkOf t, al))
-    (hs : styOf? L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target e.ty) = true)
+    (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (Cfg.chunkOf t, al))
+    (hs : styOf? L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) e.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q))
-    (h : VolInstrStep G ρ (.vload x pa al (readKind L.target e.ty)) m ev ρ' m') :
+    (h : VolInstrStep G ρ (.vload x pa al (readKind L.target (L.enums a.unit) e.ty)) m ev ρ' m') :
     ∃ b off m₁ v base m₂ bits, m.LoadV (Cfg.chunkOf t) al q b off m₁ v ∧ m₁.Reveal b m₂ base ∧
       VolVal m₂ t v m' bits ∧ ev = .vol false (base + off) (.mk t.width bits) ∧ ρ' = ρ.set ⟨_, x⟩ v ∧
       (VolDef m₂ t v →
         ¬ C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.MemberRepr m b off e,
             C.touchKindAt m b off (Cfg.chunkOf t) e⟩ →
-        C.VolStep L (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m ev
+        C.VolStep L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m ev
           (.val v (fp ++ [⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.MemberRepr m b off e,
             C.touchKindAt m b off (Cfg.chunkOf t) e⟩])) m') := by
   cases h with
@@ -161,7 +161,7 @@ theorem vload_volStep {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qual
         exact hl
       | int w s =>
         simp only [Cfg.chunkOf] at hl hacc ⊢
-        have hch : readKind L.target e.ty = .char := by
+        have hch : readKind L.target (L.enums a.unit) e.ty = .char := by
           cases w <;> simp [readKind, hacc, C.Chunk.picks, Bits.bytes, Bits.n]
         rw [hch] at hl; exact hl
     refine ⟨b, off, m₁, v, base, m₂, bits, hlv, hr, hvv, rfl, rfl, fun hd hwc => ?_⟩
@@ -171,15 +171,15 @@ theorem vload_volStep {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qual
 the same event and memory, or its value has no event value. -/
 theorem vstore_volStep {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f₁ f₂ : C.Footprint}
     {t : Sty} {pa : Expr .ptr} {e : Expr t} {al : Nat} {c : C.Chunk}
-    (hv : l.ty.quals.volatile = true) (hacc : C.accessOf L.target l.ty = some (c, al)) (hcr : ChunkR c t)
-    (hs : styOf? L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target l.ty) = true)
+    (hv : l.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) l.ty = some (c, al)) (hcr : ChunkR c t)
+    (hs : styOf? L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) l.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q)) (he : e.eval G ρ = some v)
     (h : VolInstrStep G ρ (.vstore pa e al) m ev ρ' m') :
     ρ' = ρ ∧ ∃ b off m₁ base m₂ bits, m.Store c al q v b off m₁ ∧ m₁.Reveal b m₂ base ∧
       VolVal m₂ t v m' bits ∧ ev = .vol true (base + off) (.mk t.width bits) ∧
       (VolDef m₂ t v → C.NoConflict [f₁, f₂] →
         ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩ →
-        C.VolStep L (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m ev
+        C.VolStep L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m ev
           (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩])) m') := by
   cases h with
   | @store _ _ _ _ _ q' v' b off m₁ base m₂ _ bits hp' he' hst hr hvv =>
@@ -243,29 +243,29 @@ theorem reveal_volDef {m m' : C.Mem} {b : C.BlockId} {a : Nat} (h : m.Reveal b m
 /-- C's volatile access `r` is undefined from `m` (`C.Step.volUB`'s
 premises but the context): a volatile access (`VolRedex`) with no step
 once some choices are fixed (`RevealPick`). -/
-def VolUBAt (L : C.Linked) (r : C.RExpr) (m : C.Mem) : Prop :=
-  C.VolRedex L.target r ∧ ∃ m₁, C.RevealPick L.target r m m₁ ∧ ¬ ∃ ev r' m', C.VolStep L r m₁ ev r' m'
+def VolUBAt (L : C.Linked) (a : C.Act) (r : C.RExpr) (m : C.Mem) : Prop :=
+  C.VolRedex L.target (L.enums a.unit) r ∧ ∃ m₁, C.RevealPick L.target (L.enums a.unit) r m m₁ ∧ ¬ ∃ ev r' m', C.VolStep L a r m₁ ev r' m'
 
 /-- A type the lowering admits for a volatile access (`volOk`) is no
 complex type. -/
 theorem volOk_notCplx {T : Target} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} (hs : styOf? T τ fl = some t)
     (hk : volOk t k = true) : ¬ C.IsCplx T τ := by
-  rcases volOk_cases hs hk with ⟨_, _, _, rfl, -⟩ | ⟨_, rfl, -⟩ <;> exact id
+  rcases volOk_cases (es := #[]) hs hk with ⟨_, _, _, rfl, -⟩ | ⟨_, rfl, -⟩ <;> exact id
 
 section
-variable {L : C.Linked} {m : C.Mem}
+variable {L : C.Linked} {a : C.Act} {m : C.Mem}
 
 /-- A volatile load undefined in C, from a memory `m₃` its choices are
 fixed in where no load result has an event value with no clash. -/
 theorem volUB_load {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {c : C.Chunk} {al : Nat} {m₃ : C.Mem}
-    (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target e.ty = some (c, al))
+    (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (c, al))
     (hcx : ¬ C.IsCplx L.target e.ty.ty)
-    (hrp : C.RevealPick L.target (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m m₃)
+    (hrp : C.RevealPick L.target (L.enums a.unit) (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m m₃)
     (hno : ∀ b off m₁ v m₄ base m₅ av, m₃.LoadV c al q b off m₁ v →
       ¬ C.WriteClash fp ⟨false, b, off, c.size, false, false, C.MemberRepr m₃ b off e, C.touchKindAt m₃ b off c e⟩ →
       m₁.Reveal b m₄ base → C.VolAbi L.target m₄ e.ty.ty v m₅ av → False) :
-    VolUBAt L (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m :=
+    VolUBAt L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m :=
   ⟨⟨hv, by rw [hacc]; rfl, hcx⟩, m₃, hrp, fun ⟨_, _, _, h⟩ => by
     cases h with
     | load _ hacc' hl hwc hr ha =>
@@ -274,12 +274,12 @@ theorem volUB_load {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Pt
 /-- A volatile store undefined in C, from `m` itself. -/
 theorem volUB_store {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f₁ f₂ : C.Footprint}
     {c : C.Chunk} {al : Nat}
-    (hv : l.ty.quals.volatile = true) (hacc : C.accessOf L.target l.ty = some (c, al))
+    (hv : l.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) l.ty = some (c, al))
     (hcx : ¬ C.IsCplx L.target l.ty.ty)
     (hno : ∀ b off m₁ m₄ base m₅ av, C.NoConflict [f₁, f₂] → m.Store c al q v b off m₁ →
       ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩ →
       m₁.Reveal b m₄ base → C.VolAbi L.target m₄ l.ty.ty v m₅ av → False) :
-    VolUBAt L (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m :=
+    VolUBAt L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m :=
   ⟨⟨hv, by rw [hacc]; rfl, hcx⟩, m, .reveal .refl, fun ⟨_, _, _, h⟩ => by
     cases h with
     | store _ hacc' hnc hst hwc hr ha =>
@@ -304,15 +304,15 @@ C's `VolStep.load` with the same event, temporary and memory, or
 has an unsettled side effect on the object). -/
 theorem vload_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {t : Sty} {x : Temp t} {pa : Expr .ptr} {al : Nat} (hw : C.MInv m) (hpos : CStep.ObjPos m)
-    (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target e.ty = some (Cfg.chunkOf t, al))
-    (hs : styOf? L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target e.ty) = true)
+    (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (Cfg.chunkOf t, al))
+    (hs : styOf? L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) e.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q))
-    (h : VolInstrStep G ρ (.vload x pa al (readKind L.target e.ty)) m ev ρ' m') :
+    (h : VolInstrStep G ρ (.vload x pa al (readKind L.target (L.enums a.unit) e.ty)) m ev ρ' m') :
     (∃ v b off, ρ' = ρ.set ⟨_, x⟩ v ∧
-      C.VolStep L (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m ev
+      C.VolStep L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m ev
         (.val v (fp ++ [⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.MemberRepr m b off e,
           C.touchKindAt m b off (Cfg.chunkOf t) e⟩])) m') ∨
-      VolUBAt L (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m := by
+      VolUBAt L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m := by
   obtain ⟨b, off, m₁, v, base, m₂, bits, hlv, hr, -, rfl, rfl, hstep⟩ :=
     vload_volStep (cst := cst) (fe := fe) (rp := rp) (ty := ty) (fp := fp) hv hacc hs hk hp h
   by_cases hok : VolDef m₂ t v ∧ ¬ C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false,
@@ -335,13 +335,13 @@ value has no event value, the operands conflict, or their evaluation has
 an unsettled side effect on the object). -/
 theorem vstore_sim {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f₁ f₂ : C.Footprint}
     {t : Sty} {pa : Expr .ptr} {e : Expr t} {al : Nat} {c : C.Chunk}
-    (hv : l.ty.quals.volatile = true) (hacc : C.accessOf L.target l.ty = some (c, al)) (hcr : ChunkR c t)
-    (hs : styOf? L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target l.ty) = true)
+    (hv : l.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) l.ty = some (c, al)) (hcr : ChunkR c t)
+    (hs : styOf? L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) l.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q)) (he : e.eval G ρ = some v)
     (h : VolInstrStep G ρ (.vstore pa e al) m ev ρ' m') :
-    ρ' = ρ ∧ ((∃ b off, C.VolStep L (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m ev
+    ρ' = ρ ∧ ((∃ b off, C.VolStep L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m ev
         (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩])) m') ∨
-      VolUBAt L (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m) := by
+      VolUBAt L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m) := by
   obtain ⟨rfl, b, off, m₁, base, m₂, bits, hst, hr, -, rfl, hstep⟩ :=
     vstore_volStep (r := r) (ty := ty) (f₁ := f₁) (f₂ := f₂) hv hacc hcr hs hk hp he h
   refine ⟨rfl, ?_⟩
@@ -378,17 +378,17 @@ access is undefined (as `RedUB.placed` has it for the ordinary read,
 `step_loadBool`). -/
 theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr}
     {fp : C.Footprint} {x : Temp (.int .b8 false)} {pa : Expr .ptr} {al : Nat} (hw : C.MInv m)
-    (hpos : CStep.ObjPos m) (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target e.ty = some (.bool, al))
+    (hpos : CStep.ObjPos m) (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (.bool, al))
     (hs : styOf? L.target e.ty.ty fl = some (.int .b8 false))
     (hp : pa.eval G ρ = some (.ptr q))
-    (h : VolInstrStep G ρ (.vload x pa al (readKind L.target e.ty)) m ev ρ' m') :
+    (h : VolInstrStep G ρ (.vload x pa al (readKind L.target (L.enums a.unit) e.ty)) m ev ρ' m') :
     (∃ v b off, ρ' = ρ.set ⟨_, x⟩ v ∧
-      C.VolStep L (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m ev
+      C.VolStep L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m ev
         (.val v (fp ++ [⟨false, b, off, C.Chunk.bool.size, false, false, C.MemberRepr m b off e,
           C.touchKindAt m b off .bool e⟩])) m') ∨
-      VolUBAt L (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m := by
-  have hf : readKind L.target e.ty = .plain := by unfold readKind; rw [hacc]; rfl
-  have hk : volOk (.int .b8 false) (readKind L.target e.ty) = true := by rw [hf]; rfl
+      VolUBAt L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m := by
+  have hf : readKind L.target (L.enums a.unit) e.ty = .plain := by unfold readKind; rw [hacc]; rfl
+  have hk : volOk (.int .b8 false) (readKind L.target (L.enums a.unit) e.ty) = true := by rw [hf]; rfl
   rw [hf] at h
   cases h with
   | @load _ _ _ _ _ _ q' b off m₁ v base m₂ _ bits hp' hl hr hvv =>
@@ -399,7 +399,7 @@ theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qua
         ¬ C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false, false, C.MemberRepr m b off e,
           C.touchKindAt m b off .bool e⟩ → False) →
         (∀ v', (CStep.fillAddr m m₁).Load .bool al q b off m₁ v' → v' = v → m.Load .bool al q b off m₁ v) →
-        VolUBAt L (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m := by
+        VolUBAt L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m := by
       intro hbad hback
       refine volUB_load (m₃ := CStep.fillAddr m m₁) hv hacc (volOk_notCplx hs hk) (.reveal hmore)
         fun b' off' m₁' v' m₄ base' m₅ av hl' hwc hr' ha => ?_

@@ -46,7 +46,7 @@ theorem decayExtent_arrayVar {L : Linked} {a : Act} {m : Mem} {r : VarRef} {t : 
 /-- **The extent of an array of `n` integers** of size `sz` and
 alignment `al`. -/
 theorem arrayExtent_int {T : Target} {P : Program} {k : IntKind} {q : Quals} {an : Option String} {n sz al : Nat}
-    (hs : objSize T P.composites (.int k) = some sz) (ha : objAlign T P.composites (.int k) = some al) :
+    (hs : objSize T P.composites P.enums (.int k) = some sz) (ha : objAlign T P.composites P.enums (.int k) = some al) :
     arrayExtent T P (.array (.mk (.int k) q an) (.fixed n)) = (n * sz, max q.align al) := by
   simp [arrayExtent, rowSize, rowAlign, hs, ha]
 
@@ -80,7 +80,7 @@ whose access is the chunk `.int n s` at alignment `al`. -/
 theorem pureVal_derefInt {p : Ast.Expr} {sb : Bool} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool} {rp} {ty : QualType}
     {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} (ht : intTy t = true)
     (hv : volFree X (.mk (.deref p sb) t .lvalue l) = true) (hp : ptrVal X m p = some (.blk b off .whole))
-    (hacc : accessOf X.L.target t = some (.int n s, al)) :
+    (hacc : accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂ rp) ty cat l') = cellValAt m b off n s al := by
   rw [pureVal.eq_3]
   simp [ht, hv, hp, hacc]
@@ -121,7 +121,7 @@ theorem pureVal_globalElem {X : Ctx} {m : Mem} {P : Program} {g : GlobalVar} {s 
     (hok : DecayOK blk (decayExtent X.L X.act m (.mk (.var (.global s none)) t .lvalue l)).1
       (decayExtent X.L X.act m (.mk (.var (.global s none)) t .lvalue l)).2)
     (hi : pureVal X m i = some k) (h0 : 0 ≤ k) (hle : k * sz ≤ blk.size)
-    (hint : intTy el = true) (hacc : accessOf X.L.target el = some (.int n sg, al)) :
+    (hint : intTy el = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) el = some (.int n sg, al)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
         (.mk (.var (.global s none)) t .lvalue l) f₁ f₂ rp₂) pt .rvalue l₁) i sz false) pt' .rvalue l₂) sb) el .lvalue l₃)
         f₃ f₄ rp) ty cat l₄) =

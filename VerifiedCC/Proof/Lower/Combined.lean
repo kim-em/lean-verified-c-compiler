@@ -230,23 +230,23 @@ theorem loadV_resolve {m m₁ m₁' : C.Mem} {c c' : C.Chunk} {al al' : Nat} {p 
 /-- **The lowered load of a compound assignment**: either the operands'
 accesses conflict (with the read of the load), which is undefined, or
 the load is the C load and the stages begin. -/
-theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
-    (hal : C.alignOf T l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
+theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
+    (hal : C.alignOf T es l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
     (ha : a.eval G ρ = some (.ptr p))
-    (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind T l.ty)) m ρ' m₁) :
-    ∃ b off x, ρ' = compT₁ ρ n₂ x wl sl ∧ C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al) ∧
+    (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind T es l.ty)) m ρ' m₁) :
+    ∃ b off x, ρ' = compT₁ ρ n₂ x wl sl ∧ C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al) ∧
       m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x ∧
       (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩ f₂ ∨
         C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m) := by
   cases h with
   | @load _ _ _ _ _ _ _ b off _ _ ha' hl =>
     rw [ha] at ha'; cases ha'
-    have hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al) := by
+    have hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al) := by
       unfold C.accessOf
-      have hc : C.chunkOf T l.ty.ty = some (Cfg.chunkOf (.int wl sl)) := by
+      have hc : C.chunkOf T es l.ty.ty = some (Cfg.chunkOf (.int wl sl)) := by
         rw [hty.hl]
         obtain ⟨hb, -, rfl⟩ := styOf_int hty.sl' hty.nbl
-        have : C.chunkOf T (.int kl) = some (.int (T.intLayout kl).size (T.isSigned kl)) := by
+        have : C.chunkOf T es (.int kl) = some (.int (T.intLayout kl).size (T.isSigned kl)) := by
           have hs' := hty.sl'
           cases kl <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs'
         rw [this]; simp [Cfg.chunkOf, styOf_bytes hty.sl' hty.nbl]
@@ -258,7 +258,7 @@ theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l 
     · refine .inr (.inl ⟨⟨fun k hk => ?_, ?_⟩, ?_⟩)
       · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
         rcases hk with rfl | rfl <;> rfl
-      · subst hT
+      · subst hT hE
         refine ⟨hv, by rw [hacc]; rfl, .inl ⟨?_, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩⟩
         rw [kindR_arith hty.kind]; rfl
       · refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) fun r' m' hr hnp => ?_
@@ -267,7 +267,7 @@ theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l 
         | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
         | compound _ hacc' hnc' hl' =>
-          subst hT
+          subst hT hE
           rw [hacc] at hacc'; cases hacc'
           obtain ⟨rfl, rfl⟩ := loadV_resolve hl hl'
           exact hnc hnc'
@@ -320,16 +320,16 @@ theorem compStage_step {op : ArithOp} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} 
 
 /-- **The C redex of a compound assignment is undefined** if the load's
 result `x` has no completion: `CombinedLoadUB`. -/
-theorem compound_wrong (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
+theorem compound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
+    (hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
     (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
         ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩) :
     C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
-  subst hT
+  subst hT hE
   refine (combinedLoadUB ⟨L, A⟩).compound hw hpos hv hacc ?_ ⟨_, hty.hl⟩ ⟨_, hty.hct⟩ hnc hl ?_
   · rw [kindR_arith hty.kind]; rfl
   · exact fun h => ht ((compoundTail_iff (X := ⟨L, A⟩) hty).1 h)
@@ -379,10 +379,10 @@ theorem compStage_stuck {op : ArithOp} {ρ' : Cfg.Temps} {cs cs' : List St} {i :
 /-- **The lowered store of a compound assignment is the C step**: in the
 memory before the combined step, the redex steps to the stored value,
 with the memory after the lowered store; or it is undefined. -/
-theorem compStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
-    (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
+theorem compStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
+    (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
+    (hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
     (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (har : ArithR o ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
@@ -419,14 +419,14 @@ theorem compStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ 
         rw [hi] at hi'; cases hi'
         obtain ⟨rfl, rfl⟩ := store_resolve hs' hst
         refine .inl ⟨rfl, .int (convTo wl sl z), by simp [Expr.eval, Cfg.Temps.set], ?_⟩
-        subst hx hT
+        subst hx hT hE
         have hk := kindR_arith hty.kind
         refine C.Red.compound (m₂ := m₁) (m₃ := m₁) (a := C.convInt L.target kc xi) (z := z) hv hacc hnc hl ?_ hk ?_ ?_ ?_ hwc
         · rw [hty.hl, hty.hct]; exact conv_int hty.htc xi
         · rw [← convTo_convInt hty.sc' hty.nbc]; exact hi
         · rw [hty.hl, hty.hct, convTo_convInt hty.sl' hty.nbl]; exact conv_int hty.hfc z
         · exact hst
-      · exact .inr (compound_wrong hT hty hw hpos hv hacc hnc hl ht)
+      · exact .inr (compound_wrong hT hE hty hw hpos hv hacc hnc hl ht)
 
 end CompoundLemmas
 
@@ -476,15 +476,15 @@ abbrev incRedex (pre inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct : QualType) 
 
 /-- The C redex of `++`/`--` is undefined if the load's result has no
 completion. -/
-theorem incDec_wrong (hT : L.target = T) (hty : IncTy T k l ct wl wc sl sc kl kc)
+theorem incDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : IncTy T k l ct wl wc sl sc kl kc)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
+    (hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith (if inc then .add else .sub) sc wc.n (convTo wc sc xi) 1 = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
         ¬ C.WriteClash (fp ++ []) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩) :
     C.RedWrong ⟨L, A⟩ (incRedex pre inc l k ct fe ty p fp) m := by
-  subst hT
+  subst hT hE
   refine (combinedLoadUB ⟨L, A⟩).incDec hw hpos hv hacc ?_ ⟨_, hty.hl⟩ ⟨_, hty.hct⟩ hl ?_
   · rw [kindR_arith hty.kind]; rfl
   · rintro ⟨kl', kc', s, w, xi, r, m₂, hl', hc', hk, rfl, hi, hs, hwc⟩
@@ -498,10 +498,10 @@ theorem incDec_wrong (hT : L.target = T) (hty : IncTy T k l ct wl wc sl sc kl kc
 /-- **The lowered store of `++`/`--` is the C step**, or the redex is
 undefined. The value is the new one for a prefix operator, the loaded one
 for a postfix one. -/
-theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
-    (hT : L.target = T) (hty : IncTy T k l ct wl wc sl sc kl kc)
+theorem incStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
+    (hT : L.target = T) (hE : L.enums A.unit = es) (hty : IncTy T k l ct wl wc sl sc kl kc)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
+    (hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₁ a)
     (h : CompStage G ρ n₁ a al (incEr inc n₁ wc sc) x (wl := wl) (sl := sl) cs ρ') (hc : cs = [.instr i])
@@ -546,7 +546,7 @@ theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ :
             rw [eval_temp_set_ne (by omega), eval_temp_set_ne (by omega), eval_temp_set_ne (by omega),
               eval_temp_set]; rfl
           · exact ⟨by simp [Expr.eval, Cfg.Temps.set], TyOK.int (intFits_convTo _ _ _)⟩
-        · subst hT
+        · subst hT hE
           have e : (if pre then C.Val.int (convTo wl sl z) else C.Val.int xi) =
               .int (if pre then C.convInt L.target kl z else xi) := by
             cases pre <;> simp [convTo_convInt hty.sl' hty.nbl]
@@ -554,7 +554,7 @@ theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ :
           refine C.Red.incDec hv hacc hty.hl hty.hct (kindR_arith hty.kind) hl ?_ ?_ (by simpa using hwc)
           · rw [← convTo_convInt hty.sc' hty.nbc]; exact hi
           · rw [← convTo_convInt hty.sl' hty.nbl]; exact hst
-      · exact .inr (incDec_wrong hT hty hw hpos hv hacc hl ht)
+      · exact .inr (incDec_wrong hT hE hty hw hpos hv hacc hl ht)
 
 /-- A lowered load: the C semantics' load of the address. -/
 theorem load_inv {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {n : Nat} {a : Expr .ptr} {al : Nat} {p : C.Ptr}
@@ -564,14 +564,14 @@ theorem load_inv {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {n : Nat} {a : Exp
   | load ha' hl => rw [ha] at ha'; cases ha'; exact ⟨_, _, _, rfl, hl⟩
 
 /-- The C access of an integer lvalue of a lowered type. -/
-theorem accessOf_int {T : Target} {q : QualType} {kl : IntKind} {wl : Bits} {sl : Bool} {al : Nat}
+theorem accessOf_int {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {kl : IntKind} {wl : Bits} {sl : Bool} {al : Nat}
     (hl : q.ty = .int kl) (hs : styOf? T (.int kl) = some (.int wl sl)) (hnb : kl ≠ .bool)
-    (hal : C.alignOf T q.ty = some al) :
-    C.accessOf T q = some (Cfg.chunkOf (.int wl sl), al) := by
-  obtain ⟨c, hc⟩ : ∃ c, C.chunkOf T q.ty = some c := by
+    (hal : C.alignOf T es q.ty = some al) :
+    C.accessOf T es q = some (Cfg.chunkOf (.int wl sl), al) := by
+  obtain ⟨c, hc⟩ : ∃ c, C.chunkOf T es q.ty = some c := by
     rw [hl]; obtain ⟨hb, -⟩ := styOf_int hs hnb
     cases kl <;> first | exact absurd rfl hb | exact ⟨_, rfl⟩ | simp [styOf?] at hs
-  have : C.accessOf T q = some (c, al) := by unfold C.accessOf; rw [hc, hal]
+  have : C.accessOf T es q = some (c, al) := by unfold C.accessOf; rw [hc, hal]
   have h := chunk_of_sty (t := .int wl sl) (by rw [hl]; exact hs) (by rw [hl]; exact id)
     (by rw [hl]; exact fun h => hnb (by cases h; rfl)) this
   rw [this, h.1]

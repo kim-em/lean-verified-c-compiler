@@ -25,8 +25,10 @@ function `ssa` outputs satisfies `Cfg.Ssa`.
   start of a block has there is defined by that block's parameter or at
   a block earlier on the path (`envSite`). On a path that reaches the
   use's block only at its end, that block is the use's own or another
-  on every path. The entry gives version 0, never defined, to every
-  temporary other than its parameters (`CertOk.eenv`). No step reasons
+  on every path. The entry gives version 0 to every temporary other than
+  its parameters (`CertOk.eenv`); version 0 of a non-floating temporary
+  is defined only at the entry, by the temp entry parameter (`def_zero`;
+  a floating temporary's sites all keep version 0, `defAt_flt`). No step reasons
   about the removal of trivial parameters: the certificate's conditions
   hold of the final certificate (`cf_ok`).
 -/
@@ -348,19 +350,30 @@ theorem reachable_func {l : IR.Label} : Reachable (func f) l ↔ Reachable (pre 
 theorem dominates_func {d l : IR.Label} : Dominates (func f) d l ↔ Dominates (pre f) d l := by
   simp only [Dominates, func_entry h, path_func h]
 
+omit h in
+theorem pre_resParam (f : Func) : (pre f).resParam = f.resParam := by unfold pre; split <;> rfl
+
+omit h in
+@[simp] theorem func_resParam (f : Func) : (func f).resParam = f.resParam := rfl
+
 /-- A parameter site of the output: a version of an original or new
-parameter, at its version in the block's environment. -/
+parameter, at its version in the block's environment; or the temp entry
+parameter, unrenamed (version 0), at the entry. -/
 theorem defAt_none {x : ATemp} {l : IR.Label} :
     DefAt (func f) x l none ↔ ∃ b, (pre f).block l = some b ∧
-      ∃ y ∈ b.params ++ (cf f).phiOf l, x = verT (cf f).N y (((cf f).env l).get y) := by
-  simp only [DefAt, func_block h, Option.map_eq_some_iff]
+      ((∃ y ∈ b.params ++ (cf f).phiOf l, x = verT (cf f).N y (((cf f).env l).get y)) ∨
+        (l = (pre f).entry ∧ (pre f).resParam = some x)) := by
+  have hr : (func f).resParam = (pre f).resParam := (pre_resParam f).symm
+  simp only [DefAt, func_block h, func_entry h, hr, Option.map_eq_some_iff]
   constructor
-  · rintro ⟨_, ⟨b, hb, rfl⟩, hx⟩
-    simp only [rwBlock, List.mem_map] at hx
-    obtain ⟨y, hy, rfl⟩ := hx
-    exact ⟨b, hb, y, hy, rfl⟩
-  · rintro ⟨b, hb, y, hy, rfl⟩
-    exact ⟨_, ⟨b, hb, rfl⟩, by simp only [rwBlock]; exact List.mem_map_of_mem hy⟩
+  · rintro ⟨_, ⟨b, hb, rfl⟩, hx | hx⟩
+    · simp only [rwBlock, List.mem_map] at hx
+      obtain ⟨y, hy, rfl⟩ := hx
+      exact ⟨b, hb, .inl ⟨y, hy, rfl⟩⟩
+    · exact ⟨b, hb, .inr hx⟩
+  · rintro ⟨b, hb, ⟨y, hy, rfl⟩ | hx⟩
+    · exact ⟨_, ⟨b, hb, rfl⟩, .inl (by simp only [rwBlock]; exact List.mem_map_of_mem hy)⟩
+    · exact ⟨_, ⟨b, hb, rfl⟩, .inr hx⟩
 
 /-- An instruction site of the output: the version its position gives
 (version 0 for a floating temporary). -/
@@ -404,6 +417,9 @@ theorem useAt_func {x : ATemp} {l : IR.Label} {i : Nat} (hu : UseAt (func f) x l
     simp [envAt]
 
 /-! ### Bounds -/
+
+theorem bound_res {y : ATemp} (hy : (pre f).resParam = some y) : y.2.idx < (cf f).N := by
+  rw [(cf_ok h).modN]; exact lt_modulus_res hy
 
 theorem bound_vars {l : IR.Label} {b : Block} (hb : (pre f).block l = some b) {y : ATemp} (hy : y ∈ b.vars) :
     y.2.idx < (cf f).N :=
@@ -460,15 +476,17 @@ the input, with `k` from the site. -/
 theorem defAt_ver {x : ATemp} {l : IR.Label} {pos : Option Nat} (hd : DefAt (func f) x l pos) :
     ∃ b, (pre f).block l = some b ∧ ∃ y k, x = verT (cf f).N y k ∧ y.2.idx < (cf f).N ∧
       ((pos = none ∧ y ∈ b.params ++ (cf f).phiOf l ∧ k = ((cf f).env l).get y) ∨
+        (pos = none ∧ l = (pre f).entry ∧ (pre f).resParam = some y ∧ k = 0) ∨
         ∃ i ins, pos = some i ∧ b.body[i]? = some ins ∧ y ∈ ins.defs ∧
           k = if y.1.isFlt then 0 else defK ((cf f).baseOf l + i)) := by
   cases pos with
   | none =>
-    obtain ⟨b, hb, y, hy, rfl⟩ := (defAt_none h).mp hd
-    exact ⟨b, hb, y, _, rfl, bound_param h hb hy, .inl ⟨rfl, hy, rfl⟩⟩
+    obtain ⟨b, hb, ⟨y, hy, rfl⟩ | ⟨hl, hr⟩⟩ := (defAt_none h).mp hd
+    · exact ⟨b, hb, y, _, rfl, bound_param h hb hy, .inl ⟨rfl, hy, rfl⟩⟩
+    · exact ⟨b, hb, x, 0, by simp [verT, ver], bound_res h hr, .inr (.inl ⟨rfl, hl, hr, rfl⟩)⟩
   | some i =>
     obtain ⟨b, hb, ins, hi, y, hy, rfl⟩ := (defAt_some h).mp hd
-    exact ⟨b, hb, y, _, rfl, bound_def h hb hi hy, .inr ⟨i, ins, rfl, hi, hy, rfl⟩⟩
+    exact ⟨b, hb, y, _, rfl, bound_def h hb hi hy, .inr (.inr ⟨i, ins, rfl, hi, hy, rfl⟩)⟩
 
 /-- A floating temporary's sites in the output are its sites in the input. -/
 theorem defAt_flt {x : ATemp} {l : IR.Label} {pos : Option Nat} (hd : DefAt (func f) x l pos)
@@ -476,12 +494,13 @@ theorem defAt_flt {x : ATemp} {l : IR.Label} {pos : Option Nat} (hd : DefAt (fun
     ∃ y, x = verT (cf f).N y 0 ∧ y.2.idx < (cf f).N ∧ y.1 = x.1 ∧ DefAt (pre f) y l pos := by
   obtain ⟨b, hb, y, k, rfl, hyN, hs⟩ := defAt_ver h hd
   have hy : y.1.isFlt = true := hx
-  rcases hs with ⟨rfl, hm, rfl⟩ | ⟨i, ins, rfl, hi, hm, rfl⟩
+  rcases hs with ⟨rfl, hm, rfl⟩ | ⟨rfl, rfl, hr, rfl⟩ | ⟨i, ins, rfl, hi, hm, rfl⟩
   · have hk : ((cf f).env l).get y = 0 := by simp [Env.get, hy]
-    refine ⟨y, by rw [hk], hyN, rfl, b, hb, ?_⟩
+    refine ⟨y, by rw [hk], hyN, rfl, b, hb, .inl ?_⟩
     rcases List.mem_append.mp hm with hm | hm
     · exact hm
     · have := phi_noflt h l y hm; rw [hy] at this; cases this
+  · exact ⟨y, rfl, hyN, rfl, b, hb, .inr ⟨rfl, hr⟩⟩
   · exact ⟨y, by simp [hy], hyN, rfl, b, hb, ins, hi, hm⟩
 
 theorem useAt_flt {x : ATemp} {l : IR.Label} {i : Nat} (hu : UseAt (func f) x l i) (hx : x.1.isFlt = true) :
@@ -506,13 +525,20 @@ theorem oneDef_nf {x : ATemp} {l l' : IR.Label} {pos pos' : Option Nat}
   obtain ⟨b', hb', y', k', he, hyN', hs'⟩ := defAt_ver h hd'
   obtain ⟨rfl, rfl⟩ := verT_inj hyN hyN' he
   have hy : y.1.isFlt = false := hx
-  rcases hs with ⟨rfl, hm, rfl⟩ | ⟨i, ins, rfl, hi, hm, rfl⟩ <;>
-    rcases hs' with ⟨rfl, hm', hk⟩ | ⟨i', ins', rfl, hi', hm', hk⟩
+  rcases hs with ⟨rfl, hm, rfl⟩ | ⟨rfl, hl, -, rfl⟩ | ⟨i, ins, rfl, hi, hm, rfl⟩ <;>
+    rcases hs' with ⟨rfl, hm', hk⟩ | ⟨rfl, hl', -, hk⟩ | ⟨i', ins', rfl, hi', hm', hk⟩
   · exact ⟨hc.puniq l b l' b' hb hb' y hm hm' hy hk, rfl⟩
+  · have := hc.pver l b hb y hm hy
+    rw [hk] at this; exfalso; omega
   · have := hc.pver l b hb y hm hy
     rw [hk] at this; simp only [hy, Bool.false_eq_true, ↓reduceIte, defK] at this; omega
   · have := hc.pver l' b' hb' y hm' hy
+    rw [← hk] at this; exfalso; omega
+  · exact ⟨hl.trans hl'.symm, rfl⟩
+  · simp only [hy, Bool.false_eq_true, ↓reduceIte, defK] at hk; omega
+  · have := hc.pver l' b' hb' y hm' hy
     rw [← hk] at this; simp only [hy, Bool.false_eq_true, ↓reduceIte, defK] at this; omega
+  · simp only [hy, Bool.false_eq_true, ↓reduceIte, defK] at hk; omega
   · simp only [hy, Bool.false_eq_true, ↓reduceIte, defK, baseOf_cf h] at hk
     have hl := (pre_ok (okFunc h)).labels
     have hlt : i < b.body.length := (List.getElem?_eq_some_iff.mp hi).1
@@ -522,14 +548,16 @@ theorem oneDef_nf {x : ATemp} {l l' : IR.Label} {pos pos' : Option Nat}
     subst e
     exact ⟨rfl, by congr 1; omega⟩
 
-/-- Version 0 of a non-floating temporary is never defined. -/
-theorem no_def_zero {y : ATemp} (hy : y.1.isFlt = false) (hyN : y.2.idx < (cf f).N) {l' : IR.Label} {pos : Option Nat} : ¬ DefAt (func f) (verT (cf f).N y 0) l' pos := by
-  intro hd
+/-- Version 0 of a non-floating temporary is defined only at the entry,
+by the temp entry parameter. -/
+theorem def_zero {y : ATemp} (hy : y.1.isFlt = false) (hyN : y.2.idx < (cf f).N) {l' : IR.Label}
+    {pos : Option Nat} (hd : DefAt (func f) (verT (cf f).N y 0) l' pos) : l' = (pre f).entry ∧ pos = none := by
   obtain ⟨b', hb', y', k, he, hyN', hs⟩ := defAt_ver h hd
   obtain ⟨rfl, rfl⟩ := verT_inj hyN hyN' he
-  rcases hs with ⟨_, hm, hk⟩ | ⟨i, ins, _, _, _, hk⟩
+  rcases hs with ⟨_, hm, hk⟩ | ⟨hp, hl, _, _⟩ | ⟨i, ins, _, _, _, hk⟩
   · have := (cf_ok h).pver l' b' hb' y hm hy
-    rw [← hk] at this; omega
+    rw [← hk] at this; exfalso; omega
+  · exact ⟨hl, hp⟩
   · simp only [hy, Bool.false_eq_true, ↓reduceIte, defK] at hk; omega
 
 /-- **One definition site per temporary.** -/
@@ -577,8 +605,9 @@ theorem bound_live {l : IR.Label} {y : ATemp} (hy : y ∈ liveIn (pre f) l) : y.
 /-- **Where a block's starting version is defined**: for a non-floating
 temporary live at the start of `l`, reached by the path `ls`, if the
 version `l`'s environment gives it has a definition site, that site is
-`l`'s parameter or lies at a block earlier on the path. (It may have
-none: version 0 is never defined.) -/
+`l`'s parameter (or, at the entry, the temp entry parameter) or lies at
+a block earlier on the path. (It may have none: version 0 is defined
+only by the temp entry parameter.) -/
 theorem envSite : ∀ {ls : List IR.Label} {l : IR.Label}, Path (pre f) (pre f).entry ls l →
     ∀ {y : ATemp}, y ∈ liveIn (pre f) l → y.1.isFlt = false → ∀ {l' : IR.Label} {pos : Option Nat},
       DefAt (func f) (verT (cf f).N y (((cf f).env l).get y)) l' pos → (l' = l ∧ pos = none) ∨ l' ∈ ls.tail := by
@@ -591,13 +620,13 @@ theorem envSite : ∀ {ls : List IR.Label} {l : IR.Label}, Path (pre f) (pre f).
     obtain ⟨eb, heb, hebp⟩ := hP.entry
     have h0 := hc.eenv eb heb y (by rw [hebp]; exact List.not_mem_nil)
     rw [h0] at hd
-    exact absurd hd (no_def_zero h hyf (bound_live h hy))
+    exact .inl (def_zero h hyf (bound_live h hy) hd)
   | @step ls p l hp hs ih =>
     intro y hy hyf l' pos hd
     obtain ⟨pb, hpb, e, he, rfl⟩ := hs
     obtain ⟨cb, hcb, _⟩ := hP.edges p pb (Func.block_mem hpb) e he
     by_cases hm : y ∈ cb.params ++ (cf f).phiOf e.target
-    · exact .inl (oneDef_nf h hd ((defAt_none h).mpr ⟨cb, hcb, y, hm, rfl⟩) hyf)
+    · exact .inl (oneDef_nf h hd ((defAt_none h).mpr ⟨cb, hcb, .inl ⟨y, hm, rfl⟩⟩) hyf)
     · simp only [List.mem_append, not_or] at hm
       have h4 := (good f h).edge p pb hpb e he cb hcb y hy hm.1 hm.2
       rw [h4] at hd
@@ -689,21 +718,35 @@ theorem block_addEntry_new : (addEntry f).block (maxLabel f + 1) = some (entryBl
   simp only [addEntry, Func.block]
   rw [lookup_append_none (block_fresh f)]; simp [entryBlock]
 
-theorem defAt_addEntry {y : ATemp} {l : IR.Label} {pos : Option Nat} (hd : DefAt (addEntry f) y l pos) :
-    l ≠ maxLabel f + 1 ∧ DefAt f y l pos := by
+/-- A site of the added entry's function: a site of `f` other than
+`f`'s entry's parameter site, or the temp entry parameter's, which moves
+from `f`'s entry (whose block has no parameters) to the added one. -/
+theorem defAt_addEntry (hf : FuncOk f) {y : ATemp} {l : IR.Label} {pos : Option Nat}
+    (hd : DefAt (addEntry f) y l pos) :
+    (l ≠ maxLabel f + 1 ∧ (l = f.entry → pos ≠ none) ∧ DefAt f y l pos) ∨
+      (l = maxLabel f + 1 ∧ pos = none ∧ DefAt f y f.entry none) := by
+  obtain ⟨eb, heb, hebp⟩ := hf.entry
   by_cases hl : l = maxLabel f + 1
   · subst hl
     cases pos with
     | none =>
-      obtain ⟨b, hb, hy⟩ := hd
-      rw [block_addEntry_new] at hb; cases hb; simp [entryBlock] at hy
+      obtain ⟨b, hb, hy | ⟨-, hr⟩⟩ := hd
+      · rw [block_addEntry_new] at hb; cases hb; simp [entryBlock] at hy
+      · exact .inr ⟨rfl, rfl, eb, heb, .inr ⟨rfl, hr⟩⟩
     | some i =>
       obtain ⟨b, hb, ins, hi, _⟩ := hd
       rw [block_addEntry_new] at hb; cases hb; simp [entryBlock] at hi
-  · refine ⟨hl, ?_⟩
-    cases pos with
-    | none => obtain ⟨b, hb, hy⟩ := hd; exact ⟨b, by rwa [block_addEntry_ne hl] at hb, hy⟩
-    | some i => obtain ⟨b, hb, hy⟩ := hd; exact ⟨b, by rwa [block_addEntry_ne hl] at hb, hy⟩
+  · refine .inl ⟨hl, ?_, ?_⟩
+    · rintro rfl rfl
+      obtain ⟨b, hb, hy | ⟨he, _⟩⟩ := hd
+      · rw [block_addEntry_ne hl, heb] at hb; cases hb; rw [hebp] at hy; cases hy
+      · exact hl he
+    · cases pos with
+      | none =>
+        obtain ⟨b, hb, hy | ⟨he, _⟩⟩ := hd
+        · exact ⟨b, by rwa [block_addEntry_ne hl] at hb, .inl hy⟩
+        · exact absurd he hl
+      | some i => obtain ⟨b, hb, hy⟩ := hd; exact ⟨b, by rwa [block_addEntry_ne hl] at hb, hy⟩
 
 theorem useAt_addEntry {y : ATemp} {l : IR.Label} {i : Nat} (hu : UseAt (addEntry f) y l i) :
     l ≠ maxLabel f + 1 ∧ UseAt f y l i := by
@@ -745,8 +788,13 @@ theorem path_addEntry (hf : FuncOk f) : ∀ {ls : List IR.Label} {l : IR.Label},
 theorem floatSsa_pre (hf : FuncOk f) (hfl : FloatSsaF f) : FloatSsaF (pre f) := by
   unfold pre
   split
-  · refine ⟨fun x l pos l' pos' hx hd hd' =>
-      hfl.oneDef x l pos l' pos' hx (defAt_addEntry hd).2 (defAt_addEntry hd').2, ?_⟩
+  · refine ⟨fun x l pos l' pos' hx hd hd' => ?_, ?_⟩
+    · rcases defAt_addEntry hf hd with ⟨-, hn, hf1⟩ | ⟨rfl, rfl, hf1⟩ <;>
+        rcases defAt_addEntry hf hd' with ⟨-, hn', hf2⟩ | ⟨rfl, rfl, hf2⟩
+      · exact hfl.oneDef x l pos l' pos' hx hf1 hf2
+      · obtain ⟨e, ep⟩ := hfl.oneDef x l pos f.entry none hx hf1 hf2; exact absurd ep (hn e)
+      · obtain ⟨e, ep⟩ := hfl.oneDef x l' pos' f.entry none hx hf2 hf1; exact absurd ep (hn' e)
+      · exact ⟨rfl, rfl⟩
     intro x l i l' pos hx hr hu hd
     obtain ⟨hl, hu⟩ := useAt_addEntry hu
     obtain ⟨ls, hp⟩ := hr
@@ -754,12 +802,17 @@ theorem floatSsa_pre (hf : FuncOk f) (hfl : FloatSsaF f) : FloatSsaF (pre f) := 
       rcases path_addEntry hf hp with ⟨e, _⟩ | ⟨ls', hp', _⟩
       · exact absurd e hl
       · exact ⟨ls', hp'⟩
-    rcases hfl.dom x l i l' pos hx hr' hu (defAt_addEntry hd).2 with h | ⟨hne, hdom⟩
-    · exact .inl h
-    · refine .inr ⟨hne, fun ls hp => ?_⟩
-      rcases path_addEntry hf hp with ⟨e, _⟩ | ⟨ls', hp', rfl⟩
+    rcases defAt_addEntry hf hd with ⟨-, -, hd⟩ | ⟨rfl, -, -⟩
+    · rcases hfl.dom x l i l' pos hx hr' hu hd with h | ⟨hne, hdom⟩
+      · exact .inl h
+      · refine .inr ⟨hne, fun ls hp => ?_⟩
+        rcases path_addEntry hf hp with ⟨e, _⟩ | ⟨ls', hp', rfl⟩
+        · exact absurd e hl
+        · exact List.mem_append_left _ (hdom ls' hp')
+    · refine .inr ⟨fun e => hl e.symm, fun ls hp => ?_⟩
+      rcases path_addEntry hf hp with ⟨e, _⟩ | ⟨ls', _, rfl⟩
       · exact absurd e hl
-      · exact List.mem_append_left _ (hdom ls' hp')
+      · exact List.mem_append_right _ (List.mem_singleton_self _)
   · exact hfl
 
 end AddEntry

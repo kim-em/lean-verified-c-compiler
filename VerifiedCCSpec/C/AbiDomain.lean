@@ -87,7 +87,7 @@ def tyShape (T : Target) (cs : Array Composite) (es : Array EnumInfo) (t : CType
     | some .f32 => some (.sse 32)
     | some .f64 => some (.sse 64)
     | none => none
-  | .composite c => (objSize T cs (.composite c)).map .agg
+  | .composite c => (objSize T cs es (.composite c)).map .agg
   | .enum e =>
     match es[e]? with
     | some info => if info.complete then int info.compatible else none
@@ -147,7 +147,7 @@ address. This is only the part of the MEMORY class the semantics
 supports (sketch; the definition is normative); the rest is outside the
 domain (`DefCovered`). Its rules are `InArgs.mem` and `BindRes` at
 entry, and `Step.retOutMem` and `Step.retOutMemMissing` at the return. -/
-def retInMem (T : Target) (cs : Array Composite) : CType → Bool
+def retInMem (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Bool
   | .composite c =>
     T.vaList == .sysvX86_64 &&
       match cs[c]? with
@@ -171,7 +171,7 @@ the domain itself, a `long double` (`noAbiTy`) or a structure or union
 definition's parameters. -/
 def SigCovered (d : Dir) (T : Target) (cs : Array Composite) (es : Array EnumInfo) : FunType → Bool
   | .mk r ps v p =>
-    (RetCovered T es r || (d == .outbound && retInMem T cs r.ty)) && p &&
+    (RetCovered T es r || (d == .outbound && retInMem T cs es r.ty)) && p &&
     ps.all (fun p => abiScalar T es p.ty && (d == .outbound || !isVaListParam cs p.ty.nonAtomic)) &&
     (d == .outbound || !v)
 
@@ -195,7 +195,7 @@ promotions leave alone (`_Atomic int`, `_Atomic(int *)`) is covered, as
 `Linked.WF.knrProto` distinguishes them. -/
 def DefCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ft : FunType) (body : FunctionBody) :
     Bool :=
-  (match ft with | .mk r _ v _ => (RetCovered T es r || retInMem T cs r.ty) && !v) &&
+  (match ft with | .mk r _ v _ => (RetCovered T es r || retInMem T cs es r.ty) && !v) &&
   body.params.toList.all (fun q =>
     abiScalar T es q.incoming.ty &&
     !isVaListParam cs q.incoming.ty.nonAtomic && !isVaListParam cs q.var.type.ty.nonAtomic &&

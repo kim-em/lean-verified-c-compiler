@@ -425,6 +425,31 @@ theorem ArgRel.ext {ta ta' : TA} {m m' : Mem} (h : MemExt ta ta' m m') {tv : Sty
     (hr : ArgRel ta m tv fv) : ArgRel ta' m' tv fv := by
   obtain ⟨x, rfl, hx⟩ := hr; exact ⟨x, rfl, hx.ext h⟩
 
+/-- **Arguments at the parameters' types** (`Func.paramTys`), split at the
+temp entry parameter `r` (`Func.resParam`): the slot parameters'
+arguments (`slotArgs`) are related, and so are the temporaries at the
+entry (`Cfg.Temps.start`, `FTemps.start`). -/
+theorem argRel_split {r : Option ATemp} {ps : List Sty} {vs : List Val} {fvs : List FVal}
+    (h : LRel (ArgRel ta m) ((resTys r ++ ps).zip vs) fvs) :
+    LRel (ArgRel ta m) (ps.zip (slotArgs r vs)) (slotArgs r fvs) ∧
+      TempsRel ta m (Cfg.Temps.start r vs) (FTemps.start r fvs) := by
+  cases r with
+  | none => exact ⟨h, tempsRel_start fun _ _ _ h => by cases h⟩
+  | some x =>
+    cases vs with
+    | nil =>
+      simp only [resTys_some, List.cons_append, List.zip_nil_right] at h
+      cases h
+      exact ⟨by simp [slotArgs]; exact .nil, tempsRel_start fun _ _ _ _ h => by cases h⟩
+    | cons v vs =>
+      simp only [resTys_some, List.cons_append, List.nil_append, List.zip_cons_cons] at h
+      cases h with
+      | cons hv h =>
+        obtain ⟨w, rfl, hw⟩ := hv
+        refine ⟨h, tempsRel_start fun y v' vs' hy hv' => ?_⟩
+        cases hy; cases hv'
+        exact ⟨w, _, rfl, hw⟩
+
 theorem evalList_rel {X : Cfg.Ctx} {ρ : Cfg.Temps} {sym : SymRef → Option Nat} {slot : SlotId → Option Nat}
     {env : FTemps} (hsym : AddrRel ta m X.sym sym) (hslot : AddrRel ta m X.slot slot)
     (hρ : TempsRel ta m ρ env) :

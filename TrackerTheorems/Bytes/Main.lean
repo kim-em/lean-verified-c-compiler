@@ -106,16 +106,16 @@ theorem main_spec (hL : MLink L E u bp bc bh bf N) (hW : ∀ c, PutW c → W c) 
   have hP₀ : P log₀ := by simpa using hP [] ⟨[], output, [], (List.nil_append _).symm, .nil, .inl rfl⟩
   -- `unsigned acc = 0; unsigned long k;`
   have hloc : ∀ x ∈ ["acc", "k"], ∃ lv n al, (Act.start u mainDecl mainBody).localVar x = some lv ∧
-      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) lv n al := by
+      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) (L.enums (Act.start u mainDecl mainBody).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl
-    · exact ⟨_, 4, 4, rfl, (mLV_acc_int hT).obj.local _⟩
-    · exact ⟨_, 8, 8, rfl, (mLV_k_int hT).obj.local _⟩
+    · exact ⟨_, 4, 4, rfl, (mLV_acc_int hT).obj.local _ _⟩
+    · exact ⟨_, 8, 8, rfl, (mLV_k_int hT).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hok₀
   refine reach_of_rule (exec_block hal) hP₀ ?_
-  have hcA : CellAt M₁ m₀.next 4 4 := by simpa using hc₁ 0 (by decide) rfl ((mLV_acc_int hT).obj.local _)
-  have hcK : CellAt M₁ (m₀.next + 1) 8 8 := by simpa using hc₁ 1 (by decide) rfl ((mLV_k_int hT).obj.local _)
+  have hcA : CellAt M₁ m₀.next 4 4 := by simpa using hc₁ 0 (by decide) rfl ((mLV_acc_int hT).obj.local _ _)
+  have hcK : CellAt M₁ (m₀.next + 1) 8 8 := by simpa using hc₁ 1 (by decide) rfl ((mLV_k_int hT).obj.local _ _)
   have hpriv : ∀ {X : Mem}, Pushed m₀ X 2 → ∀ i, i < 2 → ∀ blk, X.blocks (m₀.next + i) = some blk →
       blk.shared = false := by
     intro X hX i hi blk hb

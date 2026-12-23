@@ -285,9 +285,9 @@ every definition), its parameters those `funTypeOk` admits. Only a definition's 
 such a type stays outside the typing (`funTypeOk`, `node'`). -/
 def defRetMemOk (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (floats : Bool := false) → (vol : Bool := false) → Bool
-  | false, vo => C.retInMem T P.composites f.type.ret.ty && f.type.prototyped && !f.type.variadic &&
+  | false, vo => C.retInMem T P.composites P.enums f.type.ret.ty && f.type.prototyped && !f.type.variadic &&
     (Slice.defType f b).params.all (sigTyOk · vo)
-  | true, vo => C.retInMem T P.composites f.type.ret.ty && f.type.prototyped && !f.type.variadic &&
+  | true, vo => C.retInMem T P.composites P.enums f.type.ret.ty && f.type.prototyped && !f.type.variadic &&
     (Slice.defType f b).params.all (fun q => sigTyOk q vo || (QualType.flt? q).isSome)
 
 /-- A call passes as many arguments as the type it passes them as has
@@ -767,7 +767,7 @@ def aggAssignOk (X : Ctx) (l r : Expr) (ty : QualType) (fl : Bool) (vla : Bool :
   match r with
   | .mk (.conv .lvalue e _ _ _) rty _ _ =>
     match l.ty.ty with
-    | .composite c => lvalue X e fl vla vol && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites c
+    | .composite c => lvalue X e fl vla vol && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites X.P.enums c
     | _ => false
   | _ => false
 
@@ -812,7 +812,7 @@ end
 of type `ty`: both have sizes, and it ends before the object does (the
 frontend's layout puts every member and element within its object). -/
 def fits (X : Ctx) (ty : QualType) (off : Nat) (sty : QualType) : Bool :=
-  match C.objSize X.T X.P.composites sty.ty, C.objSize X.T X.P.composites ty.ty with
+  match C.objSize X.T X.P.composites X.P.enums sty.ty, C.objSize X.T X.P.composites X.P.enums ty.ty with
   | some n, some N => decide (off + n ≤ N)
   | _, _ => false
 
@@ -826,26 +826,26 @@ aggregate with a volatile member); a string step's array is
 `fits` and admitted by `Slice.strArrOk` (see there; for the semantic
 rule see `C.Step.initString`). -/
 def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
-  | .store path e, false, false, vo => match C.subobject X.T X.P.composites ty path.toList with
+  | .store path e, false, false, vo => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
     | some (off, sty) => ((match vo with | false => QualType.slice? sty | true => Slice.QualType.sliceV? sty)).isSome && expr X e false false vo && tyOf e vo == (match vo with | false => QualType.slice? sty | true => Slice.QualType.sliceV? sty) &&
         fits X ty off sty
     | none => false
   -- With `floats`, also a store of a floating value into a floating subobject.
-  | .store path e, true, false, vo => match C.subobject X.T X.P.composites ty path.toList with
+  | .store path e, true, false, vo => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
     | some (off, sty) => (((match vo with | false => QualType.slice? sty | true => Slice.QualType.sliceV? sty)).isSome || (QualType.flt? sty).isSome) && expr X e true false vo &&
         sameVal e.ty sty vo && fits X ty off sty
     | none => false
   -- With `vla`, also a store of a pointer to a variable length array
   -- (`int (*p)[n] = a;`), at the variably modified views.
-  | .store path e, fl, true, vo => match C.subobject X.T X.P.composites ty path.toList with
+  | .store path e, fl, true, vo => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
     | some (off, sty) => ((Slice.QualType.vmSlice? sty).isSome || fl && (QualType.flt? sty).isSome) &&
         expr X e fl true vo && sameValV e.ty sty && fits X ty off sty
     | none => false
-  | .zero path, _, _, _ => match C.subobject X.T X.P.composites ty path.toList with
+  | .zero path, _, _, _ => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
     | some (off, sty) => fits X ty off sty && !C.hasVolatile sty
     | none => false
   -- An array initialised from a string literal (`C.Step.initString`).
-  | .string path units count, _, _, _ => match C.subobject X.T X.P.composites ty path.toList with
+  | .string path units count, _, _, _ => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
     | some (off, sty) => fits X ty off sty && Slice.strArrOk X.P.composites ty path sty units count
     | none => false
 
@@ -928,7 +928,7 @@ same structure type. The types compared are the structure types
 (`QualType.ty`), without qualifiers or typedef spellings. -/
 def retMem (X : Ctx) (ret : QualType) : Expr → Bool
   | .mk (.conv .lvalue (.mk (.var (.local x)) xt _ _) _ _ _) t _ _ =>
-    C.retInMem X.T X.P.composites ret.ty &&
+    C.retInMem X.T X.P.composites X.P.enums ret.ty &&
       (X.varTy x).any (fun vt => !vt.quals.volatile && vt.ty == ret.ty) && !xt.quals.volatile &&
       xt.ty == ret.ty && t.ty == ret.ty
   | _ => false
@@ -1220,8 +1220,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     let X : Ctx := { T, P, vars }
     b.params.toList.all (fun p => !qIsBool p.var.type vo) &&
     (vars.map (·.name)).Nodup &&
-    vars.all (fun v => (C.objSize T P.composites v.type.ty).isSome && 0 < v.align &&
-      (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
+    vars.all (fun v => (C.objSize T P.composites P.enums v.type.ty).isSome && 0 < v.align &&
+      (decide (16 % v.align = 0) && (C.objSize T P.composites P.enums v.type.ty).all (0 < ·))) &&
     b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
     ((funTypeOk (Slice.namedType (Slice.defType f b)) false vo || defRetMemOk T P f b false vo) &&
@@ -1237,8 +1237,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     let X : Ctx := { T, P, vars }
     b.params.toList.all (fun p => !qIsBool p.var.type vo) &&
     (vars.map (·.name)).Nodup &&
-    vars.all (fun v => (C.objSize T P.composites v.type.ty).isSome && 0 < v.align &&
-      (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
+    vars.all (fun v => (C.objSize T P.composites P.enums v.type.ty).isSome && 0 < v.align &&
+      (decide (16 % v.align = 0) && (C.objSize T P.composites P.enums v.type.ty).all (0 < ·))) &&
     b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome || (QualType.flt? p.var.type).isSome) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
@@ -1264,7 +1264,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (vars.map (·.name)).Nodup &&
     vars.all (fun v => 0 < v.align && decide (16 % v.align = 0) &&
       if (Slice.QualType.vlaObject? v.type).isSome then !bv.contains v.name
-      else (C.objSize T P.composites v.type.ty).any (0 < ·)) &&
+      else (C.objSize T P.composites P.enums v.type.ty).any (0 < ·)) &&
     b.params.toList.all (fun p =>
       (Slice.QualType.vmSlice? p.var.type).isSome || fl && (QualType.flt? p.var.type).isSome) &&
     b.params.toList.map (fun p => Slice.QualType.vmSlice? p.var.type) ==
@@ -1339,7 +1339,7 @@ def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := f
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
   (p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol).all
-    (fun g => (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·)) &&
+    (fun g => (C.objSize Target.x86_64_linux p.composites p.enums g.type.ty).any (0 < ·)) &&
   p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b floats vla vol
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped ||

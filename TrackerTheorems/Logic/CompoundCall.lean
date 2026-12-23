@@ -43,7 +43,7 @@ arithmetic on `x` converted and `y` giving `z`. -/
 structure CpdV (X : Ctx) (m : Mem) (lhs : Ast.Expr) (o : ArithOp) (k : ArithKind) (ct : QualType)
     (tc fc : ConvKind) (b n : Nat) (s : Bool) (al : Nat) (x y z : Int) (kl : IntKind) : Prop where
   var : ∃ rr t l, lhs = .mk (.var rr) t .lvalue l ∧ refBlock X rr = some b ∧ intTy t = true ∧ declVol X rr = false ∧
-    accessOf X.L.target t = some (.int n s, al) ∧ t.ty = .int kl
+    accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al) ∧ t.ty = .int kl
   cell : cellVal m b n s al = some x
   conv : intConvKind tc = true ∧ intConvKind fc = true
   arith : ∃ kc sg w, ct.ty = .int kc ∧ arithIntOf k = some (sg, w) ∧
@@ -112,7 +112,7 @@ theorem CpdV.red_val (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {fe : Boo
   obtain ⟨ik, htk', hkb, htv⟩ := intTy_ty hit
   cases hred
   case compound =>
-    have hacc := ‹accessOf X.L.target (Expr.mk _ t _ _).ty = some _›
+    have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
     have hload := ‹m.LoadV _ _ _ _ _ _ _›
     have hst := ‹Mem.Store _ _ _ _ _ _ _ _›
     have hk' := ‹arithIntOf k = _›
@@ -249,7 +249,7 @@ theorem CpdV.red_node (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {fe : Bo
     cases hred
     case compoundRead =>
       have hl₀ := ‹compoundLhs _ = some _›
-      have hacc := ‹accessOf _ _ = some _›
+      have hacc := ‹accessOf _ _ _ = some _›
       have hload := ‹m.LoadV _ _ _ _ _ _ _›
       have hm₀ := ‹_ = m›
       have hblk := ‹m.blocks _ = some _›
@@ -463,7 +463,7 @@ theorem CpdV.inert_node (h : CpdV ⟨L, a⟩ m lhs o k ct tc fc b n s al x y z k
       cases he
       simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h <;> simp_all [Ast.Expr.ty]
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h <;> simp_all [Ast.Expr.ty]
     notVolRMWRedex := by
       rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> cases kr <;> simp [VolRMWRedex, Ast.Expr.ty, htv]
     notUB := h.not_redUB hl hr
@@ -491,7 +491,7 @@ theorem CpdV.inert_held (h : CpdV ⟨L, a⟩ m lhs o k ct tc fc b n s al x y z k
       cases he
       simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := h.not_redUB_held hr hb
     slice := fun hs => h.red_exists_held hr (hs.1 _ (by simp)) (by simp [Mem.getBytes]) (by simp [hi, hx])
@@ -515,7 +515,7 @@ theorem CpdV.inert_pend (h : CpdV ⟨L, a⟩ m lhs o k ct tc fc b n s al x y z k
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intros; simp_all
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu
@@ -576,7 +576,7 @@ theorem CpdV.red_pre (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {kl' : RE
     cases hred
     case compoundRead =>
       have hl₀ := ‹compoundLhs _ = some _›
-      have hacc := ‹accessOf _ _ = some _›
+      have hacc := ‹accessOf _ _ _ = some _›
       have hload := ‹m.LoadV _ _ _ _ _ _ _›
       have hm₀ := ‹_ = m›
       have hblk := ‹m.blocks _ = some _›
@@ -730,7 +730,7 @@ theorem CpdV.inert_pre (h : CpdV ⟨L, a⟩ m lhs o k ct tc fc b n s al x y z kl
       cases he
       simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h <;> simp_all [Ast.Expr.ty]
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h <;> simp_all [Ast.Expr.ty]
     notVolRMWRedex := by
       rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> cases kr <;> simp [VolRMWRedex, Ast.Expr.ty, htv]
     notUB := h.not_redUB_pre hl hd
@@ -751,7 +751,7 @@ theorem inert_held_pre (hd : kr.done = none) {bs : List AByte} :
     cases he
     simp [AggNodeIn] at hagg
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := not_redUB_held_pre hd
   slice := fun hs => absurd (hs.1 kr (by simp)) (by simp [hd])

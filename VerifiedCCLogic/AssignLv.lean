@@ -63,7 +63,7 @@ structure AsgL (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b off : Nat) (c : Chunk
     (bs : List AByte) : Prop where
   loc : locVal X m lhs = some (.blk b off .whole)
   vol : volFree X lhs = true
-  acc : accessOf X.L.target lhs.ty = some (c, al)
+  acc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (c, al)
   slot : SlotAt m b off c.size al
   enc : Mem.encode c w = some bs
   val : AsgVal X m lhs rhs c w
@@ -175,7 +175,7 @@ variable {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b off : Nat} {al : Nat}
 /-- **The premises for an integer**: `lhs` of integer type `t` with
 access `.int n s`, written `v`'s `n` bytes. -/
 theorem asgL_int {n : Nat} {s : Bool} {v : Int} (hl : locVal X m lhs = some (.blk b off .whole))
-    (hv : volFree X lhs = true) (ht : intTy lhs.ty = true) (hacc : accessOf X.L.target lhs.ty = some (.int n s, al))
+    (hv : volFree X lhs = true) (ht : intTy lhs.ty = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (.int n s, al))
     (hs : SlotAt m b off n al) (hr : pureVal X m rhs = some v) :
     AsgL X m lhs rhs b off (.int n s) al (.int v) ((bytesOfInt n v).map VerifiedCC.C.AByte.int) :=
   ⟨hl, hv, hacc, by simpa [Chunk.size] using hs, encode_int n s v, .inl ⟨n, s, v, rfl, rfl, ht, hr⟩⟩
@@ -183,7 +183,7 @@ theorem asgL_int {n : Nat} {s : Bool} {v : Int} (hl : locVal X m lhs = some (.bl
 /-- **The premises for a pointer**: `lhs` of pointer type, written `q`'s
 eight fragments. -/
 theorem asgL_ptr {q : Ptr} (hl : locVal X m lhs = some (.blk b off .whole)) (hv : volFree X lhs = true)
-    (ht : ptrTy lhs.ty = true) (hacc : accessOf X.L.target lhs.ty = some (.ptr, al)) (hs : SlotAt m b off 8 al)
+    (ht : ptrTy lhs.ty = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (.ptr, al)) (hs : SlotAt m b off 8 al)
     (hr : ptrVal X m rhs = some q) :
     AsgL X m lhs rhs b off .ptr al (.ptr q) (ptrFrags q) :=
   ⟨hl, hv, hacc, by simpa [Chunk.size] using hs, encode_ptr q, .inr ⟨q, rfl, rfl, ht, hr⟩⟩
@@ -236,7 +236,7 @@ theorem AsgL.red_val (h : AsgL X m lhs rhs b off c al w bs) {ty : QualType} {kl 
     | (rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp_all [Ast.Expr.ty]; done)
     | (cases hl; done)
     | skip
-  have hacc := ‹accessOf X.L.target _ = some _›
+  have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) _ = some _›
   have hst := ‹m.Store _ _ _ _ _ _ _›
   rw [ha] at hacc
   simp only [Option.some.injEq, Prod.mk.injEq] at hacc
@@ -364,7 +364,7 @@ theorem AsgL.inert_node (h : AsgL ⟨L, a⟩ m lhs rhs b off c al w bs) {ty : Qu
       cases he
       rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp [AggNodeIn, *] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := h.not_redUB hl hr
     slice := fun hs => h.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp)) h.slot }
@@ -397,7 +397,7 @@ theorem AsgL.inert_pend (h : AsgL ⟨L, a⟩ m lhs rhs b off c al w bs) {fp : Fo
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intros; simp_all
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu

@@ -51,7 +51,7 @@ theorem CUm.red {x : C.RExpr} {v : C.Val} {fp : C.Footprint} {r : Option AExpr}
     (hs : C.Red ⟨L, a⟩ x m (.val v fp) m') (hv : ValR G ρ v r) : CUm L a G ρ x m m' r :=
   .inl ⟨v, fp, RStarB.red hs, hv⟩
 
-theorem CUm.wrong {x : C.RExpr} {r : Option AExpr} (hs : C.RedInSlice L.target x)
+theorem CUm.wrong {x : C.RExpr} {r : Option AExpr} (hs : C.RedInSlice L.target (L.enums a.unit) x)
     (hn : ¬ ∃ r' m'', C.Red ⟨L, a⟩ x m r' m'') : CUm L a G ρ x m m' r :=
   .inr (Wrongs.of_nored hs hn)
 
@@ -112,7 +112,7 @@ designator's footprint has no step (C17 6.5p2, `Red.load`): undefined.
 `hl` is any load of the designator, which locates the object. -/
 theorem CUm.loadClash {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {c c' : C.Chunk} {al al' : Nat} {b : C.BlockId} {off : Nat} {m₁ : C.Mem} {v : C.Val} {r : Option AExpr}
-    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (c, al))
+    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (c, al))
     (hl : m.Load c' al' q b off m₁ v) (hc : C.WriteClash fp ⟨false, b, off, c.size, false, false, C.MemberRepr m b off e, C.touchKindAt m b off c e⟩) :
     CUm L a G ρ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) m m' r := by
   refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
@@ -133,9 +133,9 @@ theorem CUm.loadClash {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {q : C.
 /-- **A load**: the lowered `load` of the address is C's lvalue
 conversion. -/
 theorem step_load {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
-    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (Cfg.chunkOf t, al))
+    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (Cfg.chunkOf t, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
-    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target e.ty)) m ρ' m') :
+    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target (L.enums a.unit) e.ty)) m ρ' m') :
     CUm L a G ρ' (.op (.conv .lvalue e cf fe rp) ty [k]) m m' (some ⟨t, .temp ⟨n₁⟩⟩) := by
   cases h with
   | @load _ _ _ _ _ _ q b off _ v hp hl =>
@@ -173,11 +173,11 @@ theorem loadV_fn_tyOK {m m' : C.Mem} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C
 /-- **A load of a pointer to a function** (fn-ptr F3a): the marked
 `load` (`readKind`) reads at `IR.fnChunk`, C's `fnPtr` chunk. -/
 theorem step_loadFn {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr}
-    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (.fnPtr, al))
+    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (.fnPtr, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
-    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp .ptr) pa al (readKind L.target e.ty)) m ρ' m') :
+    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp .ptr) pa al (readKind L.target (L.enums a.unit) e.ty)) m ρ' m') :
     CUm L a G ρ' (.op (.conv .lvalue e cf fe rp) ty [k]) m m' (some ⟨.ptr, .temp ⟨n₁⟩⟩) := by
-  have hrk : readKind L.target e.ty = .fnPtr := by unfold readKind; rw [hacc]
+  have hrk : readKind L.target (L.enums a.unit) e.ty = .fnPtr := by unfold readKind; rw [hacc]
   cases h with
   | @load _ _ _ _ _ _ q b off _ v hp hl =>
     rw [hrk] at hl
@@ -218,7 +218,7 @@ theorem step_unary {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty : QualT
 /-! ### Byte swaps and bit counts -/
 
 theorem nis_bitExpr {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty : QualType} {w s} {v : Expr (.int w s)} {r : AExpr}
-    (hb : BitOps.bitExpr? b v = some r) : C.NodeInSlice L.target (.builtin b ⟨[e]⟩ nm fe) ty := by
+    (hb : BitOps.bitExpr? b v = some r) : C.NodeInSlice L.target (L.enums a.unit) (.builtin b ⟨[e]⟩ nm fe) ty := by
   obtain ⟨-, -, hw⟩ := Proof.Lower.BitOps.bitExpr?_ty hb
   cases b <;> simp [BitOps.widthOf] at hw <;> simp [C.NodeInSlice, C.bitWidthOk] <;> omega
 
@@ -240,7 +240,7 @@ theorem step_builtin {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty 
     rw [h₁] at hxi; cases hxi
     obtain ⟨z, w', s', h1, hz, hfit, hspec⟩ := Proof.Lower.BitOps.eval_bitExpr hb h₁
     rw [hz] at he; cases he
-    have hn := nis_bitExpr (L := L) (e := e) (ty := ty) (nm := nm) (fe := fe) hb
+    have hn := nis_bitExpr (L := L) (a := a) (e := e) (ty := ty) (nm := nm) (fe := fe) hb
     cases hbb : C.bitBuiltin b xi with
     | some z' =>
       obtain rfl := hspec z' hbb
@@ -277,7 +277,7 @@ theorem stuck_builtin {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty
 /-- **An integer comparison**: the lowered `set` is C's `Red.cmpInt`,
 unless the operands' accesses conflict (undefined). -/
 theorem step_cmpInt {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s}
-    {ea eb : Expr (.int w s)} {n₂ : Nat} (hck : C.cmpIsInt ck = true) (hn : C.NodeInSlice L.target (.cmp op ck x y fe) ty)
+    {ea eb : Expr (.int w s)} {n₂ : Nat} (hck : C.cmpIsInt ck = true) (hn : C.NodeInSlice L.target (L.enums a.unit) (.cmp op ck x y fe) ty)
     (ha : CU L a G ρ ka m (some ⟨.int w s, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.int w s, eb⟩))
     (hra : ReadsBelow n₂ ea) (hrb : ReadsBelow n₂ eb)
     (h : InstrStep G ρ (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb)) m ρ' m') :
@@ -318,7 +318,7 @@ theorem cmpOf_op (op : CmpOp) : (cmpOf op).op = op := by cases op <;> rfl
 /-- **Pointer equality**: the lowered `ptrCmp` is C's `Red.ptrEq` with
 the lowered outcome, unless the operands' accesses conflict. -/
 theorem step_ptrEq {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
-    (hop : op = .eq ∨ op = .ne) (hn : C.NodeInSlice L.target (.cmp op .pointer x y fe) ty)
+    (hop : op = .eq ∨ op = .ne) (hn : C.NodeInSlice L.target (L.enums a.unit) (.cmp op .pointer x y fe) ty)
     (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
     (hra : ReadsBelow n₂ pa) (hrb : ReadsBelow n₂ pb)
     (h : InstrStep G ρ (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb) m ρ' m') :
@@ -352,7 +352,7 @@ theorem step_ptrEq {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka
 /-- **A relational pointer comparison**: the lowered `ptrCmp` is C's
 `Red.ptrRel`, unless the operands' accesses conflict. -/
 theorem step_ptrRel {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
-    (hop : op = .lt ∨ op = .gt ∨ op = .le ∨ op = .ge) (hn : C.NodeInSlice L.target (.cmp op .pointer x y fe) ty)
+    (hop : op = .lt ∨ op = .gt ∨ op = .le ∨ op = .ge) (hn : C.NodeInSlice L.target (L.enums a.unit) (.cmp op .pointer x y fe) ty)
     (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
     (hra : ReadsBelow n₂ pa) (hrb : ReadsBelow n₂ pb)
     (h : InstrStep G ρ (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb) m ρ' m') :
@@ -405,7 +405,7 @@ theorem step_intToPtr {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.
 the operands' accesses conflict or the store clashes with an unsettled
 write (undefined). The value is the stored one. -/
 theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr} {v : Expr t}
-    {al : Nat} {c : C.Chunk} (hv : lv.ty.quals.volatile = false) (hacc : C.accessOf L.target lv.ty = some (c, al))
+    {al : Nat} {c : C.Chunk} (hv : lv.ty.quals.volatile = false) (hacc : C.accessOf L.target (L.enums a.unit) lv.ty = some (c, al))
     (hcr : ChunkR c t) (hkl : CUL L a G ρ kl m pa) (hkr : CU L a G ρ kr m (some ⟨t, v⟩))
     (h : InstrStep G ρ (.store pa v al) m ρ' m') :
     ρ' = ρ ∧ CUm L a G ρ (.op (.assign lv rv) ty [kl, kr]) m m' (some ⟨t, v⟩) := by
@@ -415,7 +415,7 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
     rw [hp] at hq; cases hq
     have hy' := hy.1
     rw [he] at hy'; cases hy'
-    have hn : C.NodeInSlice L.target (.assign lv rv) ty := ⟨hv, by rw [hacc]; rfl⟩
+    have hn : C.NodeInSlice L.target (L.enums a.unit) (.assign lv rv) ty := ⟨hv, by rw [hacc]; rfl⟩
     by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off lv, C.touchKindAt m b off c lv⟩
     · exact CUm.red (.assign hv hacc hc.1 (hcr.store_iff.2 hst) hc.2) ⟨he, hy.2⟩
     · refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl, hn⟩ ?_
@@ -612,7 +612,7 @@ theorem red_TR {fl vo : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m'
       rcases hx with rfl | rfl
       · exact .loc
       · exact .val)
-  | convEnumFlt | convQualImplicit => exact .val
+  | convQualImplicit => exact .val
   | objectSize | overflowP | fltBuiltin => exact .val
 
 /-- A redex step of a typed redex never leaves an unevaluated

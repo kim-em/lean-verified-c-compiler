@@ -32,18 +32,18 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- Every bit of the bytes of an object of type `t` has a leaf
 (`C.Leaf`), as found by a walk of the type to depth `fuel`. -/
-def coversB (T : Target) (cs : Array Composite) : Nat → QualType → Bool
+def coversB (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Nat → QualType → Bool
   | 0, _ => false
   | f + 1, .mk (.composite c) _ _ =>
     match cs[c]? with
     | some d =>
-      objSize T cs (.composite c) == some d.size &&
+      objSize T cs es (.composite c) == some d.size &&
         (!d.isUnion || d.members.any fun mb => mb.name.isSome || mb.bitField.isNone) &&
-        d.members.all fun mb => mb.bitField.isSome || coversB T cs f mb.type
+        d.members.all fun mb => mb.bitField.isSome || coversB T cs es f mb.type
     | none => false
-  | f + 1, .mk (.array e (.fixed _)) _ _ => (objSize T cs e.ty).isSome && coversB T cs f e
+  | f + 1, .mk (.array e (.fixed _)) _ _ => (objSize T cs es e.ty).isSome && coversB T cs es f e
   | _ + 1, .mk (.array _ _) _ _ => false
-  | _ + 1, .mk ty _ _ => (objSize T cs ty).isSome
+  | _ + 1, .mk ty _ _ => (objSize T cs es ty).isSome
 
 /-- The depth to which `constCovered` walks a type. -/
 def constCoverFuel : Nat := 256
@@ -51,8 +51,8 @@ def constCoverFuel : Nat := 256
 /-- An object of type `t` is `const` (`C.constObj`) and every bit of its
 bytes has a leaf (`coversB`): every bit is `const`, so the object may be
 placed read-only. -/
-def constCovered (T : Target) (cs : Array Composite) (t : QualType) : Bool :=
-  constObj t && coversB T cs constCoverFuel t
+def constCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (t : QualType) : Bool :=
+  constObj t && coversB T cs es constCoverFuel t
 
 /-- **The shape of the volatile objects the lowering may admit**
 (volatile part (c), c-2b-ii): a type whose array spine (arrays of fixed

@@ -150,7 +150,7 @@ theorem inert_loc {L : Linked} {a : Act} {m : Mem} {p : Ptr} {fp : Footprint} : 
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intros; simp_all
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
     intro hu
@@ -318,7 +318,7 @@ structure IAS.OK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
   add : addPtr m (.blk S.bo S.o0 .whole) ((if S.sub then -S.vI L.target else S.vI L.target) * S.sz) = some S.q
   ne : S.bo ≠ S.bx
   vol : volFree ⟨L, a⟩ S.Lx = true
-  acc : accessOf L.target S.tL = some (S.c, S.alA)
+  acc : accessOf L.target (L.enums a.unit) S.tL = some (S.c, S.alA)
   slot : SlotAt m S.bo S.off S.c.size S.alA
   enc : Mem.encode S.c S.w = some S.bs
   val : AsgVal ⟨L, a⟩ m S.Lx S.R S.c S.w
@@ -568,7 +568,7 @@ theorem IAS.OK.inert_ptrAdd (hS : S.OK L a m) {M : Mem} (hsh : shapeOf M S.bo = 
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intro _ _ _ he hagg; cases he; simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu
@@ -841,7 +841,7 @@ theorem inert_derefQ {M : Mem} {k : RExpr} (hk : k.done.isSome → ∃ fp, k = .
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intro _ _ _ he hagg; cases he; simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu
@@ -1119,7 +1119,7 @@ theorem IAS.OK.red_asgVal (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off
   all_goals first
     | (rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp_all [Ast.Expr.ty]; done)
     | skip
-  have hacc := ‹accessOf L.target _ = some _›
+  have hacc := ‹accessOf L.target (L.enums a.unit) _ = some _›
   have hst := ‹M.Store _ _ _ _ _ _ _›
   simp only [Ast.Expr.ty] at hacc
   rw [ha] at hacc
@@ -1212,7 +1212,7 @@ theorem IAS.OK.inert_asgR (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off
       cases he
       rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp [AggNodeIn, Ast.Expr.ty, *] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu
@@ -1274,7 +1274,7 @@ theorem inert_pendA {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {fp : F
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intros; simp_all
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu

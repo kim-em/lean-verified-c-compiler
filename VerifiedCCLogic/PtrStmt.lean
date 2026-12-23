@@ -88,16 +88,16 @@ scalar object `x` starts evaluating `e` for the object's store
 (`Step.initS`, `Step.initStore`). -/
 theorem exec_initEnter {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : LocalVar}
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv)
-    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
+    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type [] = none)
     (h : Exec L E log Q (.expr (.src e) (.init b 0 lv.type) (.initRest b lv.type [] k) a stk m)) :
     Exec L E log Q (.stmt (.init x #[.store #[] e]) k a stk m) := by
-  have hbf' : bfSubobject L.target (L.comps a.unit) lv.type (#[] : Array SubobjectStep).toList = none := hbf
+  have hbf' : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type (#[] : Array SubobjectStep).toList = none := hbf
   refine Exec.det (.initS hb hlv (.inl hcomp)) ?_ ?_
   · intro l st hs
     cases hs with
     | initS hb' hlv' => rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'; exact ⟨rfl, rfl⟩
     | initAgg hb' hlv' hc' => rw [hlv] at hlv'; cases hlv'; simp [hcomp] at hc'
-  have hsub : subobject L.target (L.comps a.unit) lv.type (#[] : Array SubobjectStep).toList = some (0, lv.type) := rfl
+  have hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) lv.type (#[] : Array SubobjectStep).toList = some (0, lv.type) := rfl
   have hnc : ∀ c, lv.type.ty = .composite c → volAbove (L.comps a.unit) lv.type (#[] : Array SubobjectStep).toList = false := by
     intro c hc'; simp [hc', holdsComp] at hcomp
   refine Exec.det (.initStore hsub hnc) ?_ h
@@ -113,7 +113,7 @@ when representable (`cellValAt_storeMem_eq`; a C initialiser is
 converted first, C17 6.7.9p11, 6.3.1.3). The block may be read-only
 (`ReadAt`): `const long d = …;`. -/
 theorem exec_initValInt {k a stk m} {b : BlockId} {ty : QualType} {n : Nat} {s : Bool} {al : Nat} {v : Int}
-    {fp : Footprint} (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target ty = some (.int n s, al))
+    {fp : Footprint} (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target (L.enums a.unit) ty = some (.int n s, al))
     (hvol : ty.quals.volatile = false) (hc : ReadAt m b 0 n al)
     (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n v))) :
     Exec L E log Q (.expr (.val (.int v) fp) (.init b 0 ty) (.initRest b ty [] k) a stk m) := by
@@ -123,7 +123,7 @@ theorem exec_initValInt {k a stk m} {b : BlockId} {ty : QualType} {n : Nat} {s :
     cases hs
     all_goals first | (exfalso; val_generic) | skip
     case initV =>
-      rename_i c' al' m'' hacc' _ hin
+      rename_i c' al' m'' _ hacc' hin
       rw [hacc] at hacc'; cases hacc'
       exact ⟨rfl, by rw [initialise_cellAt_inv hc hin]⟩
     all_goals exfalso
@@ -134,7 +134,7 @@ theorem exec_initValInt {k a stk m} {b : BlockId} {ty : QualType} {n : Nat} {s :
 /-- **A pointer initialiser's value stored**: the object's cell then
 holds it (`Step.initV`, `storePtrMem`), and the declaration is done. -/
 theorem exec_initValPtr {k a stk m} {b : BlockId} {ty : QualType} {al : Nat} {q : Ptr} {fp : Footprint}
-    (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target ty = some (.ptr, al))
+    (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target (L.enums a.unit) ty = some (.ptr, al))
     (hvol : ty.quals.volatile = false) (hc : ReadAt m b 0 8 al)
     (h : Exec L E log Q (.stmt .null k a stk (storePtrMem m b 0 q))) :
     Exec L E log Q (.expr (.val (.ptr q) fp) (.init b 0 ty) (.initRest b ty [] k) a stk m) := by
@@ -144,7 +144,7 @@ theorem exec_initValPtr {k a stk m} {b : BlockId} {ty : QualType} {al : Nat} {q 
     cases hs
     all_goals first | (exfalso; val_generic) | skip
     case initV =>
-      rename_i c' al' m'' hacc' _ hin
+      rename_i c' al' m'' _ hacc' hin
       rw [hacc] at hacc'; cases hacc'
       exact ⟨rfl, by rw [initialise_ptrCell_inv hc hin]⟩
     all_goals exfalso
@@ -157,8 +157,8 @@ theorem exec_initValPtr {k a stk m} {b : BlockId} {ty : QualType} {al : Nat} {q 
 read-only (`ReadAt`): `int *const end = table + 12;`. -/
 theorem exec_initPtr {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : LocalVar} {al : Nat} {q : Ptr}
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv)
-    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
-    (hacc : accessOf L.target lv.type = some (.ptr, al)) (hvol : lv.type.quals.volatile = false)
+    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type [] = none)
+    (hacc : accessOf L.target (L.enums a.unit) lv.type = some (.ptr, al)) (hvol : lv.type.quals.volatile = false)
     (hc : ReadAt m b 0 8 al) (hv : ptrVal ⟨L, a⟩ m e = some q)
     (h : Exec L E log Q (.stmt .null k a stk (storePtrMem m b 0 q))) :
     Exec L E log Q (.stmt (.init x #[.store #[] e]) k a stk m) := by
@@ -180,7 +180,7 @@ bytes on (or back) is `q'`, within its object or one past its end
 (`addPtr`). -/
 structure PInc (X : Ctx) (m : Mem) (lhs : Ast.Expr) (inc : Bool) (sz : Nat) (b al : Nat) (q q' : Ptr) : Prop where
   var : ∃ rr t l, lhs = .mk (.var rr) t .lvalue l ∧ refBlock X rr = some b ∧ declVol X rr = false ∧
-    t.quals.volatile = false ∧ accessOf X.L.target t = some (.ptr, al)
+    t.quals.volatile = false ∧ accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, al)
   cell : ptrCellAt m b 0 al = some q
   slot : SlotAt m b 0 8 al
   add : addPtr m q (incBy inc sz) = some q'
@@ -218,7 +218,7 @@ theorem PInc.red_val (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qual
   obtain ⟨bq, oq, _, rfl, rfl⟩ := h.blk
   cases hred
   case ptrIncDec =>
-    have hacc := ‹accessOf X.L.target (Expr.mk _ t _ _).ty = some _›
+    have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
     have hload := ‹m.LoadV _ _ _ _ _ _ _›
     have hpa := ‹Mem.PtrAdd _ _ _ _›
     have hst := ‹Mem.Store _ _ _ _ _ _ _ _›
@@ -363,7 +363,7 @@ theorem PInc.inert_node (h : PInc ⟨L, a⟩ m lhs inc sz b al q q') {pre : Bool
       cases he
       simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h <;> simp_all [Ast.Expr.ty]
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h <;> simp_all [Ast.Expr.ty]
     notVolRMWRedex := by
       rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [VolRMWRedex, Ast.Expr.ty, htv]
     notUB := h.not_redUB hl
@@ -386,7 +386,7 @@ theorem PInc.inert_pend (h : PInc ⟨L, a⟩ m lhs inc sz b al q q') {w : Ptr} {
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intros; simp_all
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu

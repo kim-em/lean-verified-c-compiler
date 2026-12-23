@@ -56,7 +56,7 @@ theorem noParams {q : Lc.Unit} (hok : Lc.Ok q) :
   have hck : fn.check = true := by
     simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn hfn
   have h2 : fn.body.check fn.sig.ret 0 = true := by
-    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
+    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.1.2
   rw [(every_blocks (PR := fun v => ∀ e, v = some e → some e.1 = fn.sig.ret)
     (fun _ h => nomatch h) (Lc.Stmt.Every.of_check_dyn _ h2) lb hlb).1]
   exact List.nodup_nil
@@ -103,7 +103,7 @@ theorem progBody_linearise {q : Lc.Unit} (hok : Lc.Ok q) :
   have hck : fn.check = true := by
     simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn hfn
   have h2 : fn.body.check fn.sig.ret 0 = true := by
-    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
+    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.1.2
   have hb := Linearise.every_blocks (PR := fun v => ∀ e, v = some e → some e.1 = fn.sig.ret)
     (fun _ h => nomatch h) (Lc.Stmt.Every.of_check_dyn _ h2) lb hlb
   refine ⟨fun i hi => ?_, ?_⟩

@@ -64,10 +64,10 @@ theorem inert_arith_vals {L : Linked} {a₀ : Act} {m : Mem} {o : ArithOp} {w : 
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intro _ _ _ h; cases h; simp [AggNodeIn]
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, RedInSlice L.target (.op (.arith o (.signed w) a b fe) ty [k₁, k₂]) →
+    have hred : ∀ m₁, RedInSlice L.target (L.enums a₀.unit) (.op (.arith o (.signed w) a b fe) ty [k₁, k₂]) →
         ∃ r' m', Red ⟨L, a₀⟩ (.op (.arith o (.signed w) a b fe) ty [k₁, k₂]) m₁ r' m' := by
       intro m₁ hs
       simp only [RedInSlice, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,

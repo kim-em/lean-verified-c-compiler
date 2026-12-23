@@ -252,7 +252,7 @@ theorem RStar.trap {a : Act} {x : RExpr} {K : RExpr → RExpr} (hK : IsCtx K) {t
 /-- An undefined redex of the slice at an evaluable position: the state
 goes wrong. -/
 theorem wrong_of_redWrong {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {r : RExpr} {m : Mem} {c : ExprCont}
-    {k : Cont} {stk : List Frame} {log : List Event} (hs : RedInSlice L.target r)
+    {k : Cont} {stk : List Frame} {log : List Event} (hs : RedInSlice L.target (L.enums a.unit) r)
     (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m r' m') : Step L E log (.expr (K r) c k a stk m) none .wrong :=
   Step.exprUB (r' := r) (hK r r) hs hn
 
@@ -269,7 +269,7 @@ theorem wrong_of_redWrong' {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {r : R
 and no step: undefined (`Step.exprAggUB`, revealing no address). -/
 def AggStuck (X : Ctx) (r : RExpr) (m : Mem) : Prop :=
   ∃ n ty kids, r = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧
-    AggNodeIn X.L.target (X.L.comps X.act.unit) n ty kids ∧ ¬ ∃ r' m', Red X r m r' m'
+    AggNodeIn X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) n ty kids ∧ ¬ ∃ r' m', Red X r m r' m'
 
 /-- A stuck structure or union node at an evaluable position: the state
 goes wrong. -/
@@ -283,7 +283,7 @@ theorem wrong_of_aggStuck {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {r : RE
 an undefined redex. -/
 theorem silentBad_of_rstar {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x : RExpr} {r : RExpr} {m m₁ : Mem}
     {c : ExprCont} {k : Cont} {stk : List Frame} {log : List Event} (h : RStar L a x m (K r) m₁)
-    (hs : RedInSlice L.target r) (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m₁ r' m') :
+    (hs : RedInSlice L.target (L.enums a.unit) r) (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m₁ r' m') :
     SilentBad (openLTS L E) (.expr x c k a stk m, log) := by
   rcases h.star (E := E) (c := c) (k := k) (stk := stk) (log := log) with h | h
   · exact ⟨(.wrong, log), h.trans (Star.single (l := none) ⟨wrong_of_redWrong hK hs hn, by simp⟩), .inl trivial⟩

@@ -317,6 +317,34 @@ theorem FTemps.get_set_self (env : FTemps) {t : Sty} (x : Temp t) (v : BitVec t.
     (env.set x v).get x = v := by
   simp [FTemps.get, FTemps.set]
 
+/-- An indeterminate value is related to any bits. -/
+theorem trel_undef (ta : TA) (m : Mem) (t : Sty) (x : BitVec t.width) : TRel ta m t .undef x :=
+  ⟨trivial, (fun _ h => by cases h), (fun _ h => by cases h), trivial⟩
+
+/-- **The temporaries at a function's entry** (`Cfg.Temps.start`,
+`FTemps.start`) are related when the first argument is, at the temp entry
+parameter's type (`Func.resParam`). -/
+theorem tempsRel_start {ta : TA} {m : Mem} {r : Option ATemp} {vs : List Val} {fvs : List FVal}
+    (h : ∀ x v vs', r = some x → vs = v :: vs' → ∃ w fvs', fvs = ⟨x.1, w⟩ :: fvs' ∧ TRel ta m x.1 v w) :
+    TempsRel ta m (Cfg.Temps.start r vs) (FTemps.start r fvs) := by
+  intro t y
+  cases r with
+  | none => exact trel_undef ta m t _
+  | some x =>
+    cases vs with
+    | nil => exact trel_undef ta m t _
+    | cons v vs' =>
+      obtain ⟨w, fvs', rfl, hv⟩ := h x v vs' rfl rfl
+      obtain ⟨tx, x⟩ := x
+      simp only [Cfg.Temps.start, Option.toList_some, List.zip_cons_cons, List.zip_nil_left, Cfg.Temps.setAll,
+        Cfg.Temps.set, FTemps.start, ↓reduceDIte]
+      by_cases he : (⟨t, y⟩ : ATemp) = ⟨tx, x⟩
+      · cases he
+        simp only [↓reduceIte, FTemps.get_set_self]
+        exact hv
+      · simp only [he, ↓reduceIte]
+        exact trel_undef ta m t _
+
 theorem FTemps.get_set_ne (env : FTemps) {t t' : Sty} (x : Temp t) (y : Temp t') (v : BitVec t.width)
     (h : (⟨t', y⟩ : ATemp) ≠ ⟨t, x⟩) : (env.set x v).get y = env.get y := by
   simp only [FTemps.get, FTemps.set]

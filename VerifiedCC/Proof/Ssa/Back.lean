@@ -303,7 +303,7 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
     | call hc =>
       obtain ⟨i, rest, rfl, hi, rfl⟩ := h.op_inv
       obtain ⟨dst, g, args, rfl, rfl, rfl, rfl⟩ := renI_call_inv hi.symm
-      obtain ⟨s', hcs, j, hj⟩ := callStep_back hall hs h hc
+      obtain ⟨s', hcs, j, hj⟩ := callStep_back hG hall hs h hc
       exact .inl ⟨_, j, .call hcs, hj⟩
     | callUB hno =>
       obtain ⟨i, rest, rfl, hi, rfl⟩ := h.op_inv
@@ -435,7 +435,7 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       have := h.trap_inv; subst this
       exact .inl ⟨_, 0, .trap, .trapped⟩
   | start hst hs =>
-    obtain ⟨rfl, _, _, _, rfl, hrr⟩ := hst.step ht
+    obtain ⟨rfl, _, _, _, rfl, hrr⟩ := hst.step hG ht
     exact .inr ⟨rfl, rfl, .run hrr hs⟩
   | wait hs =>
     cases ht with
@@ -453,7 +453,7 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
         exact hall _ _ _ hfi
       rw [contractOK_rel hs] at hc
       obtain ⟨eb, heb⟩ := entry_of_ok hok
-      obtain ⟨j, hj⟩ := sr_start hok heb heb' _ _ _ (recordEv_rel hs _) _
+      obtain ⟨j, hj⟩ := sr_start hG hok heb heb' _ _ _ _ (recordEv_rel hs _) _
       exact .inl ⟨_, j, .callIn hc ht' hops hof (bindParams_congr (func_slotDecl fn) hbp) heb hbr, hj⟩
     | callInUB hc ht hops hof hno hbr =>
       obtain ⟨fn, ht', rfl⟩ := (callInTarget_ssa gs).mp ht

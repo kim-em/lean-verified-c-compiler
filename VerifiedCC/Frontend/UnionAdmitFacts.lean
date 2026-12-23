@@ -441,7 +441,7 @@ theorem desig?_memberRepr {size : QualType → Option Nat} {addr ws : List Strin
     (h : Expr.desig? size addr ws pos e = some d) (hr : C.MemberRepr m b off e = true) : d.repr = true := by
   rw [desig?_repr h]; exact MemberReprFacts.MemberRepr_le hr
 
-theorem chunkOf_isCplx {T : Target} {t : CType} {c : C.Chunk} (h : C.chunkOf T t = some c) :
+theorem chunkOf_isCplx {T : Target} {es : Array EnumInfo} {t : CType} {c : C.Chunk} (h : C.chunkOf T es t = some c) :
     c.isCplx = true ↔ ∃ k, t = .complex k := by
   unfold C.chunkOf at h
   split at h <;> (try split at h) <;>
@@ -454,9 +454,9 @@ theorem chunkOf_isCplx {T : Target} {t : CType} {c : C.Chunk} (h : C.chunkOf T t
 for the chunk its lvalue's type is accessed with: `Desig.At`'s `kind`
 condition. -/
 theorem desig?_kind {size : QualType → Option Nat} {addr ws : List String} {pos : List Nat} {e : Expr}
-    {d : Desig} {T : Target} {c : C.Chunk} {al : Nat} (h : Expr.desig? size addr ws pos e = some d)
-    (hc : C.accessOf T e.ty = some (c, al)) : d.kind = C.touchKind c e := by
-  have hch : C.chunkOf T e.ty.ty = some c := by
+    {d : Desig} {T : Target} {es : Array EnumInfo} {c : C.Chunk} {al : Nat} (h : Expr.desig? size addr ws pos e = some d)
+    (hc : C.accessOf T es e.ty = some (c, al)) : d.kind = C.touchKind c e := by
+  have hch : C.chunkOf T es e.ty.ty = some c := by
     unfold C.accessOf at hc
     split at hc
     · rename_i c' al' h1 _; simp only [Option.some.injEq, Prod.mk.injEq] at hc; rw [← hc.1]; exact h1

@@ -122,7 +122,7 @@ some `C.MemberRepr` holds of `l` (a flag that is not set says nothing).
 Matching these to a designation's path is `new_entry`'s work. -/
 def TouchOk (X : C.Ctx) (l : Expr) (x y : C.RExpr) (t : C.Touch) : Prop :=
   (∃ n ty s f ks, x = .op n ty (.loc (.blk t.blk t.off s) f :: ks)) ∧ Passed y [] ∧
-    (∀ c al, C.accessOf X.L.target l.ty = some (c, al) → t.size = c.size ∧ t.kind.base = C.touchKind c l) ∧
+    (∀ c al, C.accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → t.size = c.size ∧ t.kind.base = C.touchKind c l) ∧
     (t.repr = true → ∃ m b off, C.MemberRepr m b off l = true)
 
 /-- The touches of an access step, from its designator `p`: each is at
@@ -130,15 +130,15 @@ def TouchOk (X : C.Ctx) (l : Expr) (x y : C.RExpr) (t : C.Touch) : Prop :=
 theorem touchOk_of {X : C.Ctx} {l : Expr} {n : ExprNode} {ty : QualType} {f : C.Footprint}
     {ks : List C.RExpr} {b off : Nat} {t : C.Touch} {cs : C.Chunk} {al₀ : Nat} {m₀ : C.Mem} {w : Bool}
     {v : C.Val} {fp : C.Footprint} {s : C.PtrSub}
-    (hacc : C.accessOf X.L.target l.ty = some (cs, al₀))
+    (hacc : C.accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (cs, al₀))
     (ht : t = ⟨w, b, off, cs.size, false, false, C.MemberRepr m₀ b off l, C.touchKindAt m₀ b off cs l⟩) :
     TouchOk X l (.op n ty (.loc (.blk b off s) f :: ks)) (.val v fp) t := by
   subst ht
   exact ⟨⟨_, _, _, _, _, rfl⟩, by simp [Passed], fun c al h => by rw [hacc] at h; cases h; exact ⟨rfl, C.touchKindAt_base _ _ _ _ _⟩,
     fun hr => ⟨_, _, _, hr⟩⟩
 
-theorem accessOf_none {X : C.Ctx} {l : Expr} (h : C.chunkOf X.L.target l.ty.ty = none)
-    (hacc : ∃ c al, C.accessOf X.L.target l.ty = some (c, al)) : False := by
+theorem accessOf_none {X : C.Ctx} {l : Expr} (h : C.chunkOf X.L.target (X.L.enums X.act.unit) l.ty.ty = none)
+    (hacc : ∃ c al, C.accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al)) : False := by
   obtain ⟨c, al, h'⟩ := hacc
   unfold C.accessOf at h'; rw [h] at h'; cases h'
 
@@ -181,7 +181,7 @@ theorem access_made {X : C.Ctx} {x y : C.RExpr} {m m' : C.Mem} (h : C.Red X x m 
       Expr.covered (.mk n ty' cat loc) = true → NodeOf (.mk n ty' cat loc) x → accessLv? n = some l →
       (∀ n' ty ks, x = .op n' ty ks → ∀ r ∈ ks, NotAmbR r) →
       (∀ n' ty k₀ ks, x = .op n' ty (k₀ :: ks) → NodeOf l k₀) →
-      ∀ t, Made x y t → 0 < t.size → (∃ c al, C.accessOf X.L.target l.ty = some (c, al)) →
+      ∀ t, Made x y t → 0 < t.size → (∃ c al, C.accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al)) →
       TouchOk X l x y t := by
   induction h
   all_goals intro n ty' cat loc l hc hno hl hamb hk0 t hm hpos hacc
