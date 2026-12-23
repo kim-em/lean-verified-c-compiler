@@ -882,16 +882,17 @@ def ProgressStatement : Prop :=
 /-- The statement of lane A's `C.progress_units` (`Proof/Progress/Main.lean`),
 for the open semantics with the trace: from a startup memory, with the
 empty trace, at `.wait [] m₀`, for units with `Typed`, `Scoped`,
-`Proof.Progress.IncomingOK` and `Proof.Progress.AutoNoVol` (which
-`Intake`'s `InSlice` gives, `Lower.SliceCheck.incomingOK_of_inSlice` and
-`Lower.autoNoVol_of_inSlice`). `Main.progressUnits` (`Main/Theorems.lean`)
+`Proof.Progress.IncomingOK`, `C.NoSret` and `Proof.Progress.AutoNoVol`
+(which `Intake`'s `InSlice` gives, `Lower.SliceCheck.incomingOK_of_inSlice`,
+`Lower.SliceCheck.noSret_of_check` and `Lower.autoNoVol_of_inSlice`;
+`C.NoSret` until Quake Q5 PR C1b-ii-b's fourth PR). `Main.progressUnits` (`Main/Theorems.lean`)
 proves it from `C.progress_units`. The startup memory is
 one up to recorded placement facts (`Proof.Progress.InitMemUpTo`), as the
 statements' pinned initial memory is. -/
 def ProgressUnits : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (m₀ : C.Mem),
     (∀ u ∈ units, Frontend.Typed u.2) → (∀ u ∈ units, Proof.Progress.Scoped u.2) →
-    (∀ u ∈ units, Proof.Progress.IncomingOK u.2) →
+    (∀ u ∈ units, Proof.Progress.IncomingOK u.2) → (∀ u ∈ units, C.NoSret u.2) →
     (∀ u ∈ units, Proof.Progress.AutoNoVol Target.x86_64_linux u.2) → Proof.Progress.InitMemUpTo (srcOf .x86_64_linux units) m₀ → ∀ tr,
     ¬ Behaves (C.openLTS (srcOf .x86_64_linux units) E) (.wait [] m₀, []) (.stuck tr)
 
@@ -913,6 +914,7 @@ theorem ProgressStatement.of_units (h : ProgressUnits) : ProgressStatement := by
       | step hs _ => exact wrong_no_step hs.1
   · exact h E units m₀ (fun u hu => (hin u hu).2.1) (fun u hu => (hin u hu).2.2)
       (fun u hu => Proof.Lower.SliceCheck.incomingOK_of_inSlice (hin u hu).1)
+      (fun u hu => Proof.Lower.SliceCheck.noSret_of_check (hin u hu).1)
       (fun u hu => Proof.Lower.autoNoVol_of_inSlice (hin u hu).1) hm₀ tr hb
 
 /-- **Theorem 2' from the chain and source progress.** Like

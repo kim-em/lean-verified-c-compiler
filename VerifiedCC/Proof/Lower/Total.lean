@@ -74,7 +74,7 @@ theorem sigOf?_void {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigO
 guarded return checks (`RetOk`). -/
 theorem retOk_sig {f : FunType} {sig : Sig} {fl vo : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig) :
     RetOk vo fl f.ret sig.ret := by
-  refine ⟨fun τ hτ => ?_, sigOf?_void h, fun _ k hk => ?_⟩
+  refine ⟨fun τ hτ => ?_, sigOf?_void h, fun _ k hk => ?_, sigOf?_notComp h⟩
   · have hv : f.ret.ty ≠ .void := fun hv => by rw [sliceAt_voidTy hv] at hτ; cases hτ
     rw [sigOf?_ret_of h hv, styOf?_sliceAtFl hτ]
   · have hv : f.ret.ty ≠ .void := by rw [flt?_ty hk]; nofun
@@ -234,6 +234,7 @@ theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBo
 
 theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
     (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
+    (hns : C.retInMem Target.x86_64_linux P.composites f.type.ret.ty = false)
     (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
     ∃ fn, Lower.func Target.x86_64_linux P f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
   -- The typing facts at either flag: with the flag, a parameter may be
@@ -253,7 +254,8 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Boo
       Typed.stmt { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
         f.type.ret b.body fl false vo = true ∧
       Typed.jumps false false b.body = true ∧ Typed.labelsOk b.body = true := by
-    cases fl <;> simp only [Typed.func, Bool.and_eq_true, decide_eq_true_eq] at h
+    cases fl <;> simp only [Typed.func, Typed.defRetMemOk, hns, Bool.false_and, Bool.or_false, Bool.and_eq_true,
+      decide_eq_true_eq] at h
     · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
       exact ⟨hsz, fun p hp => .inl (List.all_eq_true.mp hps p hp), beq_iff_eq.mp hpty, nofun, hft, hbnd, hst, hj,
         hlabs⟩
@@ -265,7 +267,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Boo
   simp only [List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hsz
   simp only [Typed.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hlabs
   have hnd : ((labs b.body).filterMap id).Nodup := by rw [← labelNames_eq]; exact hlabs.1
-  unfold Lower.func
+  rw [func_eq_scalar]; unfold Lower.funcScalar
   dsimp only
   obtain ⟨slots, hslots, hsm⟩ := ex_mapM_map (g := fun d : SlotDecl => (d.id, d.align))
     (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites x.1)) (f := fun (x : LocalVar × Nat) => do
@@ -458,7 +460,8 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
     (hv : ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
       C.hasVolatile g.type = true → Compile.volScopeB Compile.constCoverFuel g.type = true)
     (herase : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
-      q.incoming.ty.erase = q.var.type.ty.erase) :
+      q.incoming.ty.erase = q.var.type.ty.erase)
+    (hns : C.NoSret p) :
     ∃ q, Lower.unit Target.x86_64_linux p fl = .ok q ∧ Lc.Ok q := by
   have hnd := Typed.checkAt_defsNodup h
   have hg := Typed.checkAt_globalSize h
@@ -479,7 +482,7 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
   · have := hf f hf'
     split at this
     · rename_i b hb
-      obtain ⟨fn, hfn, hck, hnm⟩ := func_ok this (herase f hf' b hb)
+      obtain ⟨fn, hfn, hck, hnm⟩ := func_ok this (hns f hf' b hb) (herase f hf' b hb)
       exact ⟨some fn, by simp only [hb, hfn]; rfl, by simpa using hck, by simp [hb, hnm, refOf]⟩
     · rename_i hb
       exact ⟨none, by simp only [hb]; rfl, by simp, by simp [hb]⟩
@@ -495,10 +498,10 @@ and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/
 theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
     (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo = true) (h4 : Proof.Progress.Scoped p) :
     ∃ q, lowerAt fl p vo = .ok q ∧ Lc.Ok q := by
+  have hc : (Slice.checkAt fl p).isEmpty = true := by
+    simpa only [Slice.InSliceAt, Array.isEmpty_iff_size_eq_zero] using h1
   have herase : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
       q.incoming.ty.erase = q.var.type.ty.erase := by
-    have hc : (Slice.checkAt fl p).isEmpty = true := by
-      simpa only [Slice.InSliceAt, Array.isEmpty_iff_size_eq_zero] using h1
     exact fun d hd b hb q hq =>
       SliceCheck.checkFunction_paramsErase hb (SliceCheck.check_functionAt hc hd (by simp [hb])) q hq
   have he : (sourceRejectionsAt fl p).isEmpty = true := by
@@ -506,7 +509,7 @@ theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fro
     simp only [sourceRejectionsAt, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
   unfold lowerAt
   rw [sourceCheckAt_of he h3 h4]
-  exact unit_ok h3 (fun g hg hk => bounds_volScope h2 hg hk) herase
+  exact unit_ok h3 (fun g hg hk => bounds_volScope h2 hg hk) herase (SliceCheck.noSret_of_check hc)
 
 /-- The success half of `Lower.total`. -/
 theorem lower_succeeds {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
