@@ -299,3 +299,197 @@ theorem MemInv.setAt_rel {m : Mem} (hI : MemInv ta m f) {b : BlockId} {blk : Blo
   · exact ⟨blk', by simp [hbb, h], rfl, id⟩
 
 end VerifiedCC.Bridge
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat
+
+variable {ta : TA} {f : FMem}
+
+/-! ### Flat reads and writes of parts of the structure -/
+
+theorem readBytes_sub {f : FMem} {a n : Nat} {ws : List (BitVec 8)} (h : readBytes f a n = some ws) {k l : Nat}
+    (hkl : k + l ≤ n) : readBytes f (a + k) l = some ((ws.drop k).take l) := by
+  obtain ⟨hl, hall⟩ := readBytes_spec h
+  apply (mapM_eq_some_iff _ _ _).2
+  refine ⟨by simp; omega, fun i hi => ?_⟩
+  simp only [List.length_range] at hi
+  simp only [List.getElem_range, List.getElem_take, List.getElem_drop]
+  rw [Nat.add_assoc]; exact hall (k + i) (by omega)
+
+theorem readBytes_writeBytes_of_le {f f' : FMem} {a c n : Nat} {ws : List (BitVec 8)}
+    (hw : writeBytes f a ws = some f') (hle : a + ws.length ≤ c) : readBytes f' c n = readBytes f c n := by
+  unfold readBytes
+  have : (fun i => f' (c + i)) = fun i => f (c + i) := by
+    funext i; rw [writeBytes_eq hw, if_neg (by omega)]
+  rw [this]
+
+theorem writeBytes_of_read {f : FMem} {a n : Nat} {ws : List (BitVec 8)} (h : readBytes f a n = some ws)
+    {k : Nat} {bs : List (BitVec 8)} (hk : k + bs.length ≤ n) : ∃ f', writeBytes f (a + k) bs = some f' := by
+  obtain ⟨hl, hall⟩ := readBytes_spec h
+  refine writeBytes_some fun i hi => ?_
+  rw [Nat.add_assoc, hall (k + i) (by omega)]; rfl
+
+theorem touches_sub {R : Nat → Bool} {a n : Nat} (h : Flat.touches R a n = false) {k l : Nat} (hkl : k + l ≤ n) :
+    Flat.touches R (a + k) l = false := by
+  simp only [Flat.touches, List.any_eq_false, List.mem_range] at h ⊢
+  intro i hi; rw [Nat.add_assoc]; exact h (k + i) (by omega)
+
+/-- A block along `Keeps`, alike. -/
+theorem keeps_obj {m m' : Mem} (hk : Keeps m m') {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
+    ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size ∧ blk'.alive = blk.alive ∧
+      blk'.isObject = blk.isObject ∧ ∀ o n, blk'.WritableBytes o n ↔ blk.WritableBytes o n := by
+  obtain ⟨blk', hb', hs, -, hal, hkd, -, -⟩ := hk.kept b blk hb
+  exact ⟨blk', hb', hs, hal, by unfold Block.isObject; rw [hkd],
+    fun o n => writable_congr hkd (hk.ty b blk blk' hb hb') hs⟩
+
+/-- A later block's writable bytes along `Keeps` are the earlier one's. -/
+theorem writable_back {m m' : Mem} (hk : Keeps m m') {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)
+    (hb' : m'.blocks b = some blk') {o n : Nat} (h : blk'.WritableBytes o n) : blk.WritableBytes o n := by
+  obtain ⟨blk₀, h₀, hs, -, hkd, hty⟩ := keeps_back hk hb'
+  rw [hb] at h₀; cases h₀
+  exact (writable_congr hkd hty hs).1 h
+
+/-- The source's memory after `va_arg`'s cursor write, and the flat
+one's: a write of related bytes to the structure's block. -/
+theorem MemInv.cursor_write {m m' : Mem} (hk : Keeps m m') (hI' : MemInv ta m' f) {b : BlockId} {blk : Block}
+    {a off : Nat} (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true)
+    (hta : ta b = some a) {k : Nat} {bs : List AByte} {ws : List (BitVec 8)} (hlen : ws.length = bs.length)
+    (hoff : off + k + bs.length ≤ blk.size)
+    (hrel : ∀ i (h : i < bs.length), ByteRel ta m' bs[i] (ws[i]'(hlen ▸ h))) {f' : FMem}
+    (hw : writeBytes f (a + off + k) ws = some f') :
+    MemInv ta (m'.setAt b (off + k) bs) f' ∧ MemExt ta ta m' (m'.setAt b (off + k) bs) ∧
+      Keeps m' (m'.setAt b (off + k) bs) := by
+  obtain ⟨blk', hb', hs, hal', ho', -⟩ := keeps_obj hk hb
+  exact hI'.setAt_rel hb' (hal' ▸ hal) (ho' ▸ ho) hta hlen (by omega) hrel (by rwa [Nat.add_assoc] at hw)
+
+end VerifiedCC.Bridge
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat
+
+variable {ta : TA} {f : FMem}
+
+/-- **The argument's read**, at the memory `L` after the reading of the
+structure: the flat machine's, and the source's, rebuilt to a memory
+related to the flat one. -/
+theorem argRead {m L : Mem} {R V : Nat → Bool} (hR : Avoids ta m R fun _ => true) (hV : VolAt ta m V)
+    (hkL : Keeps m L) (hIL : MemInv ta L f) {fn : Bool} {t : Sty} {q' : Ptr} {t' : Nat} (ht' : PtrTgt ta L q' t')
+    {bq : BlockId} {oq : Nat} {m₂ : Mem} {v : Val} (hL : L.Load (aChunk fn t) 8 q' bq oq m₂ v)
+    (hnv : NoVolHit m₂ bq oq (aChunk fn t).size) :
+    ∃ ws m₂' v', Cfg.loadBytes (fun x => R x || V x) f t' (t.width / 8) = some ws ∧
+      L.Load (aChunk fn t) 8 q' bq oq m₂' v' ∧ NoVolHit m₂' bq oq (aChunk fn t).size ∧ MemInv ta m₂' f ∧
+      MemExt ta ta L m₂' ∧ Keeps L m₂' ∧ TRel ta m₂' t v' (ofBytes t.width ws) := by
+  obtain ⟨ws, hread, m₂', v', hL', hI', hext, hk, hv⟩ := hIL.aLoad_sim ht' hL
+  obtain ⟨blk, a, hb, hal, ho, hta, hoff, rfl⟩ := hIL.load_loc ht' hL
+  have hnvL := noVolHit_keeps (load_keeps hL) hnv
+  have hRL := (hR.keeps hkL (fun _ _ => rfl) (selOK_const _)).touches hb hal ho rfl hta hoff
+  have hVL := (hV.keeps hkL (fun _ _ => rfl)).touches hb hal ho hta hoff hnvL
+  refine ⟨ws, m₂', v', ?_, hL', noVolHit_keeps' hk hnvL, hI', hext, hk, hv⟩
+  rw [aChunk_size] at hread hRL hVL
+  simp only [Cfg.loadBytes, touches_or, hRL, hVL, Bool.or_false, Bool.false_eq_true, ↓reduceIte, hread]
+
+end VerifiedCC.Bridge
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat
+
+variable {ta : TA} {f : FMem}
+
+/-- The result `va_arg` simulates: the flat step and a source step at
+`m` to related states. -/
+def VaArgOk (ta : TA) (X : Cfg.Ctx) (ρ : Cfg.Temps) (FL : FlatLayout) (a : Cfg.FAct) (R V W : Nat → Bool)
+    (m : Mem) (f : FMem) (i : Instr) : Prop :=
+  ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
+    InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps
+
+/-- **`va_arg` from the register save area** (`vaArgReg`), at the
+placement `fixA ta S m`: a step at `m`, and the flat step. -/
+theorem vaArgReg_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R V W : Nat → Bool} {m : Mem}
+    (hI : MemInv ta m f) (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hV : VolAt ta m V)
+    (hW : Avoids ta m W wSel) {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {q : Ptr} {tt : Nat}
+    (hpq : p.eval X ρ = some (.ptr q)) (hxa : a.eval FL p = some (BitVec.ofNat 64 tt)) (htt : PtrTgt ta m q tt)
+    {b : BlockId} {off : Nat} {blk : Block} (hres : m.Resolve (m.norm q) C.vaListSize 8 b off)
+    (hb : m.blocks b = some blk) (hnv : NoVolHit m b off C.vaListSize) {S : List BlockId}
+    (hS : S = MemInv.vaBlocks (m.commit q true) blk off 0) (ht : t.isFlt = false)
+    {b' off' : BlockId} {M₃ : Mem} {gp : Nat} {ovf reg q' : Ptr} {bq oq : Nat} {m₂ : Mem} {v : Val} {blk₂ : Block}
+    (hg : C.VaListGet (fixA ta S m) q b' off' M₃ gp ovf reg) (hle : gp + 8 ≤ C.vaGpEnd)
+    (hA : M₃.PtrAdd (M₃.norm reg) gp q') (hL : (M₃.commitAdd reg gp).Load (aChunk fn t) 8 q' bq oq m₂ v)
+    (hnv₂ : NoVolHit m₂ bq oq (aChunk fn t).size) (hb₂ : m₂.blocks b' = some blk₂)
+    (hwr : blk₂.WritableBytes off' 4) :
+    VaArgOk ta X ρ FL a R V W m f (.vaArg x p fn) := by
+  cases hg with
+  | @mk _ _ g _ _ _ _ hRM hbM hd₁ hd₂ hd₃ =>
+  obtain ⟨hbb, hoo, m₁, m₂₀, hd₁', hd₂', hd₃', hI₃, he₃, hk₃, a₀, ws, hta, rfl, hal, ho, hoff, hread, hgp, -, hreg⟩ :=
+    hI.vaGet_sim htt hres hb (fo := 0) (by omega) hS hRM hbM hd₁ hd₂ hd₃
+  subst b' off'
+  have hlt := hI.lt_of_ptrTgt htt
+  have hfit : a₀ + off + 24 ≤ 2 ^ 64 := by
+    have := hI.lt_of_ptrTgt (p := .blk b (off + 24) .whole) (t := a₀ + (off + 24))
+      ⟨blk, a₀, hb, hta, by unfold C.vaListSize at hoff; omega, rfl⟩
+    omega
+  rcases hreg with rfl | ⟨treg, htreg, hregb⟩
+  · cases hA
+  obtain ⟨t', ht', he⟩ := hI₃.ptrAdd_tgt htreg.norm hA
+  have hmL : (M₃.commitAdd reg g.toNat).blocks = M₃.blocks := by simp
+  have hkL : Keeps m (M₃.commitAdd reg g.toNat) := hk₃.trans (Keeps.ofBlocks hmL)
+  obtain ⟨ws₂, m₂', v', hld, hL', hnv₂', hI₂, hext₂, hk₂, hv⟩ :=
+    argRead hR hV hkL (hI₃.commitAdd _ _) (PtrTgt.congr hmL ht') hL hnv₂
+  have hlt' := hI₃.lt_of_ptrTgt ht'
+  -- The structure's block, after the read.
+  have hk₂m : Keeps m m₂' := hkL.trans hk₂
+  obtain ⟨blk', hb', -, -, -, hwiff⟩ := keeps_obj hk₂m hb
+  have hwr₀ : blk.WritableBytes off 4 := writable_back (hkL.trans (load_keeps hL)) hb hb₂ hwr
+  have hwr' : blk'.WritableBytes off 4 := (hwiff _ _).2 hwr₀
+  -- The flat machine's writes.
+  have hRs : Flat.touches R (a₀ + off) 24 = false := hR.touches hb hal ho rfl hta hoff
+  have hVs : Flat.touches V (a₀ + off) 24 = false := hV.touches hb hal ho hta hoff hnv
+  have hWs : Flat.touches W (a₀ + off) 24 = false :=
+    hW.touches hb hal ho (wSel_of_writableBytes hwr₀ (by decide) (by unfold C.vaListSize at hoff; omega)) hta hoff
+  obtain ⟨f₁, hw₁⟩ := writeBytes_of_read hread (k := 0) (bs := bytesOf (BitVec.ofNat 32 (g.toNat + 8)) 4)
+    (by simp [length_bytesOf])
+  have hr8 : readBytes f₁ (a₀ + off + 8) 8 = some ((ws.drop 8).take 8) := by
+    rw [readBytes_writeBytes_of_le hw₁ (by simp [length_bytesOf])]
+    exact readBytes_sub hread (by omega)
+  have hb8 : bytesOf (ofBytes 64 ((ws.drop 8).take 8)) 8 = (ws.drop 8).take 8 :=
+    bytesOf_ofBytes (n := 8) (by have := (readBytes_spec hread).1; simp; omega)
+  have hw₂ : writeBytes f₁ (a₀ + off + 8) (bytesOf (ofBytes 64 ((ws.drop 8).take 8)) 8) = some f₁ := by
+    have hl8 : ((ws.drop 8).take 8).length = 8 := by have := (readBytes_spec hread).1; simp; omega
+    rw [hb8]; apply writeBytes_self; rw [hl8]; exact hr8
+  obtain ⟨hIf, hextf, hkf⟩ := hI₂.cursor_write hk₂m hb hal ho hta (k := 0)
+    (bs := (C.bytesOfInt 4 (g.toNat + 8 : Nat)).map AByte.int) (ws := bytesOf (BitVec.ofNat 32 (g.toNat + 8)) 4)
+    (by simp [C.bytesOfInt, length_bytesOf]) (by simp [C.bytesOfInt]; unfold C.vaListSize at hoff; omega)
+    (byteRel_int4 _) hw₁
+  -- The flat step's fields.
+  have hst : Cfg.fvaArgStep t.isFlt ws =
+      { offAt := 0, src := t', off' := g.toNat + 8, ovf' := ofBytes 64 ((ws.drop 8).take 8) } := by
+    have h40 : g.toNat ≤ 40 := by unfold C.vaGpEnd at hle; omega
+    have hsrc : (ofBytes 64 ((ws.drop 16).take 8) + BitVec.ofNat 64 g.toNat).toNat = t' := by
+      rw [hregb, show BitVec.ofNat 64 g.toNat = BitVec.ofInt 64 (g.toNat : Int) from (BitVec.ofInt_natCast _ _).symm,
+        he, ofNat_toNat hlt']
+    have hgp' : (ofBytes 32 (ws.take 4)).toNat = g.toNat := by simpa using hgp.symm
+    simp only [Cfg.fvaArgStep, ht, Bool.false_eq_true, ↓reduceIte, List.drop_zero, hgp', h40, decide_true, hsrc]
+  refine ⟨_, _, a.temps.set x (ofBytes t.width ws₂), f₁, ?_,
+    .vaArgReg ht hpq (.mk hres hb hd₁' hd₂' hd₃') hle hA hL' hnv₂' hb' hwr' hnv, hIf,
+    he₃.trans ((MemExt.ofBlocks hmL).trans (hext₂.trans hextf)), hk₂m.trans hkf,
+    ((hρ.ext (he₃.trans ((MemExt.ofBlocks hmL).trans (hext₂.trans hextf)))).set x (hv.ext hextf))⟩
+  have hrd : Cfg.loadBytes (fun x => R x || V x) f (a₀ + off) 24 = some ws := by
+    simp only [Cfg.loadBytes, touches_or, hRs, hVs, Bool.or_false, Bool.false_eq_true, ↓reduceIte]
+    exact hread
+  have hs₁ : Cfg.storeBytes (fun x => R x || V x) W f (a₀ + off + 0) (bytesOf (BitVec.ofNat 32 (g.toNat + 8)) 4) =
+      some f₁ := by
+    simp only [Cfg.storeBytes, length_bytesOf, touches_or, touches_sub hRs (by decide : 0 + 4 ≤ 24),
+      touches_sub hVs (by decide : 0 + 4 ≤ 24), touches_sub hWs (by decide : 0 + 4 ≤ 24), Bool.or_false,
+      Bool.false_eq_true, ↓reduceIte, hw₁]
+  have hs₂ : Cfg.storeBytes (fun x => R x || V x) W f₁ (a₀ + off + 8) (bytesOf (ofBytes 64 ((ws.drop 8).take 8)) 8) =
+      some f₁ := by
+    simp only [Cfg.storeBytes, length_bytesOf, touches_or, touches_sub hRs (by decide : 8 + 8 ≤ 24),
+      touches_sub hVs (by decide : 8 + 8 ≤ 24), touches_sub hWs (by decide : 8 + 8 ≤ 24), Bool.or_false,
+      Bool.false_eq_true, ↓reduceIte, hw₂]
+  simp only [Cfg.FAct.instr, hxa, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt,
+    show a₀ + off + 24 ≤ 2 ^ 64 from hfit, ↓reduceIte, hrd, hst, hld, hs₁, hs₂]
+  rfl
+
+end VerifiedCC.Bridge
