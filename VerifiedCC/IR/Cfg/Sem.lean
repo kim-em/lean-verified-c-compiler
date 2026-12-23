@@ -25,7 +25,9 @@ rule for rule wherever the two meet:
   as ABI values and the sharing closure (as in `Lc`, the library clauses
   of the contract, its precondition and permitted responses, which the
   C semantics reads at the calling unit's edition, are not checked);
-* the parameters allocated and assigned at entry (`BindParams`), slots
+* the parameters allocated and assigned at entry (`BindParams`), but the
+  temp entry parameter (`Func.resParam`), which holds the first argument
+  in its temporary (`Act.start`, `Temps.start`) and has no block; slots
   allocated with the placement condition (`AllocSlots`, C's
   `AllocLocals`), an object that cannot be placed undefined;
 * returns: into a caller of the units (`retInternal`, an indeterminate
@@ -215,6 +217,13 @@ simultaneous. -/
 def Temps.setAll (ρ : Temps) : List (ATemp × Val) → Temps
   | [] => ρ
   | (x, v) :: xs => (ρ.set x v).setAll xs
+
+/-- The temporaries at a function's entry, given its arguments `vs`: none
+assigned but the temp entry parameter `r` (`Func.resParam`), which holds
+the first argument. -/
+def Temps.start (r : Option ATemp) (vs : List Val) : Temps := Temps.init.setAll (r.toList.zip vs)
+
+@[simp] theorem Temps.start_none (vs : List Val) : Temps.start none vs = Temps.init := rfl
 
 /-- What expression evaluation and instructions may consult besides the
 temporaries and the memory: the block of each symbol the unit names, and
@@ -487,9 +496,11 @@ inductive BindParams (f : Func) (u : Nat) : (SlotId → Option BlockId) → Mem 
       BindParams f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2) m₂ ps vs σ' m' bs →
       BindParams f u σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2 :: bs)
 
-/-- A fresh activation of `fn` of unit `u`, its parameters bound. -/
-def Act.start (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) : Act :=
-  { unit := u, fn, slots := σ, live := bs, temps := Temps.init }
+/-- A fresh activation of `fn` of unit `u`, its parameters bound: the
+slot parameters' instances `σ` and `bs`, and the temp entry parameter
+holding the first of the arguments `vs` (`Temps.start`). -/
+def Act.start (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) (vs : List Val) : Act :=
+  { unit := u, fn, slots := σ, live := bs, temps := Temps.start fn.resParam vs }
 
 section Semantics
 
@@ -509,11 +520,11 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
       evalList R (a.ctx gs) a.temps args = some vs →
       (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
       funcIn gs u sym = some fn → SigFits fn.va fn.sig sig → (∀ v ∈ vs, ¬ v.Indet) →
-      BindParams fn u (fun _ => none) m fn.params (namedArgs fn.va fn.params.length vs) σ m' bs →
-      VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys (vs.drop fn.params.length) m' bs va bva m'' →
+      BindParams fn u (fun _ => none) m fn.params (namedArgs fn.va fn.params.length (fn.slotArgs vs)) σ m' bs →
+      VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys ((fn.slotArgs vs).drop fn.params.length) m' bs va bva m'' →
       fn.block fn.entry = some eb →
       CallStep log a dst f sig args body term stk m none
-        (.run eb.body eb.term { Act.start u fn σ bva with va } (.internal dst body term a :: stk) m'')
+        (.run eb.body eb.term { Act.start u fn σ bva vs with va } (.internal dst body term a :: stk) m'')
   /-- A call to a function of the environment: the arguments become ABI
   values at their types (exposing the blocks of pointers), everything
   reachable from them is shared, and the environment has control. As in
@@ -570,7 +581,7 @@ def RetShape : List Frame → Option AbiVal → Prop
 be called, any arguments; at a function, its parameters' shapes. -/
 def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
   (¬ ∃ u fn, CallInTarget gs m fa u fn) ∨
-    ∃ u fn, CallInTarget gs m fa u fn ∧ ArgsFit (fn.params.map (·.2)) args
+    ∃ u fn, CallInTarget gs m fa u fn ∧ ArgsFit fn.paramTys args
 
 /-- The environment broke its contract with event `ev`, after the trace
 `log` (as `C.EnvViolation`). A response without the shapes of the
@@ -782,13 +793,13 @@ inductive Step : State → Option Event → State → Prop
   or as a callback during an external call. -/
   | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget gs m₁ f u fn → m.EnvOps (E.area log) ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
-      BindParams fn u (fun _ => none) m₂ fn.params vs σ m₃ bs → fn.block fn.entry = some eb → ¬ m₁.EnvMeets lo w →
+      BindParams fn u (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ m₃ bs → fn.block fn.entry = some eb → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w))
-        (.run eb.body eb.term (Act.start u fn σ bs) (recordEv stk (.callIn f args ops lo w)) m₃)
+        (.run eb.body eb.term (Act.start u fn σ bs vs) (recordEv stk (.callIn f args ops lo w)) m₃)
   /-- A callback whose parameters cannot be placed (explicit restriction). -/
   | callInUB {stk m f args ops lo w u fn m₁ m₂ vs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget gs m₁ f u fn → m.EnvOps (E.area log) ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
-      (¬ ∃ σ m₃ bs, BindParams fn u (fun _ => none) m₂ fn.params vs σ m₃ bs) → ¬ m₁.EnvMeets lo w →
+      (¬ ∃ σ m₃ bs, BindParams fn u (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ m₃ bs) → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w)) .wrong
   /-- The environment terminates the process, after its operations (as
   the top-level caller's contract allows, when no call is pending). -/

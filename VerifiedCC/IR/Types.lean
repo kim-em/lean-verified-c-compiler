@@ -357,6 +357,29 @@ def abiTys (ts : List Sty) (fns : List Bool) : List AbiTy :=
   simp only [abiTys, List.map_map]
   exact List.zipIdx_map_fst 0 ts
 
+/-- **The temp entry parameter's types** (Quake Q5 PR R0): a function
+may receive its first argument at the ABI boundary in a temporary `x`
+rather than a parameter slot (`Lc.Func.resParam`, `Cfg.Func.resParam`):
+the hidden pointer of a result returned in memory (psABI §3.2.3), the
+first INTEGER argument. Its type, before the slot parameters'. -/
+def resTys (r : Option ATemp) : List Sty := r.toList.map (·.1)
+
+/-- The arguments the slot parameters bind: those after the temp entry
+parameter's (`resTys`). -/
+def slotArgs {α : Type} (r : Option ATemp) (vs : List α) : List α := vs.drop r.toList.length
+
+@[simp] theorem resTys_none : resTys none = [] := rfl
+@[simp] theorem resTys_some (x : ATemp) : resTys (some x) = [x.1] := rfl
+@[simp] theorem slotArgs_none {α : Type} (vs : List α) : slotArgs none vs = vs := rfl
+@[simp] theorem slotArgs_some {α : Type} (x : ATemp) (vs : List α) : slotArgs (some x) vs = vs.drop 1 := rfl
+
+@[simp] theorem slotArgs_nil {α : Type} (r : Option ATemp) : slotArgs r ([] : List α) = [] := by
+  simp [slotArgs]
+
+theorem slotArgs_map {α β : Type} (f : α → β) (r : Option ATemp) (vs : List α) :
+    slotArgs r (vs.map f) = (slotArgs r vs).map f := by
+  simp [slotArgs, List.map_drop]
+
 /-- The result of a signature at the ABI boundary (`Sig.fnRet`). -/
 def Sig.abiRet (s : Sig) : Option AbiTy := s.ret.map fun t => ⟨t, s.fnRet⟩
 
