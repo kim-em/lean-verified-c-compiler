@@ -42,9 +42,12 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `afence` | nothing (`AtomicStep.fence`) |
 | `vaStart` | `Mem.Resolve`, `NoVolHit`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
 | `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setLive`; no byte changes (`Red.vaEnd`) |
+| `exposeFrags` | `Mem.ExposeFrags` of a live object's bytes (`Step.retOutMem`, `Step.retOutMemRefused`, `Step.retOutMemShareUB`); no byte changes |
 
 An instruction other than a call or a volatile access with no step is
-undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
+undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), but for a
+failed exposure of a valid operand (`Cfg.ExposeFails`), which refuses
+(`Lc.Step.exposeRefused`, `Cfg.Step.exposeRefused`), as a redex of the C
 semantics in its coverage (`RedInSlice`) with no `Red` step is
 (`Step.exprUB`, besides the other undefined cases, `Step.exprUBSome`;
 a volatile bit-field read is a redex the semantics does not cover); a
@@ -314,13 +317,18 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   bytes from it within the object, and their fragments are processed in
   order, a live pointee's block exposed and a dead one's address
   revealed. No byte changes. Where the operand is no such range there
-  is no step, and the instruction is undefined, as every instruction
-  with no step. Where it is one but the exposure fails
-  (`Cfg.ExposeFails`), the IRs refuse (a fault, `Lc.Step.exposeRefused`,
-  `Cfg.Step.exposeRefused`), not undefined behaviour: C, at the same
-  point, either refuses (`C.Step.retOutMemRefused`, an exposure at some
-  placement of the addresses) or is undefined
-  (`C.Step.retOutMemShareUB`, none). -/
+  is no `InstrStep`, and the instruction is undefined (`Lc.Step.instrUB`,
+  `Cfg.Step.opUB`), as every instruction with no step. Where it is one
+  but the exposure fails (`Cfg.ExposeFails`), there is no `InstrStep`
+  either, but the IRs' outer step refuses (a fault,
+  `Lc.Step.exposeRefused`, `Cfg.Step.exposeRefused`), not undefined
+  behaviour. C's memory return (after its store) asks for three things
+  together: this exposure, the conversion of the result object's address
+  and the sharing closure. It refuses (`C.Step.retOutMemRefused`) where
+  some choice of addresses (`C.Mem.withAddrs`) gives all three but the
+  memory itself does not (or the shared bytes cannot be resolved), and
+  is undefined (`C.Step.retOutMemShareUB`) where no choice gives all
+  three. -/
   | exposeFrags {p m pp b off sub blk m'} {n : Nat} : p.eval X ρ = some (.ptr pp) → m.norm pp = .blk b off sub →
       m.blocks b = some blk → blk.alive = true → blk.isObject = true → off + n ≤ blk.size →
       Mem.ExposeFrags m (Mem.getBytes blk off n) m' →

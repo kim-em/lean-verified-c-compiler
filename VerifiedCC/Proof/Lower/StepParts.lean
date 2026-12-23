@@ -64,8 +64,9 @@ inductive CodeStep (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Cfg.Temps
   | ite {w s} {c : Expr (.int w s)} {s₁ s₂ : St} {v : C.Val} {b : Bool} : c.eval G ρ = some v →
       C.truth m v = some b → CodeStep G ρ m (.ite c s₁ s₂) ρ m (if b then s₁ else s₂)
 
-/-- A statement of an operand's lowered code with no step
-(`Lc.Step.instrUB`, `Lc.Step.iteUB`). -/
+/-- A statement of an operand's lowered code with no step: the target
+goes wrong (`Lc.Step.instrUB`, `Lc.Step.iteUB`) or, at a failed
+exposure, refuses (`Lc.Step.exposeRefused`). -/
 def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
   | .instr i => Cfg.isCall i = false ∧ ¬ ∃ ρ' m', InstrStep G ρ i m ρ' m'
   | .ite c _ _ => ∀ v, c.eval G ρ = some v → C.truth m v = none

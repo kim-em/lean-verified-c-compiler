@@ -23,7 +23,8 @@ frontend's, so that the lowering's simulation relates equal memories:
 * instructions are the shared rules (`IR.InstrStep`, and
   `IR.VolInstrStep` for a volatile access, with its event) over the
   activation's slots and temporaries; one with no step is undefined
-  (`instrUB`, `volUB`), as a redex of the C semantics in its coverage
+  (`instrUB`, `volUB`), but for a failed exposure of a valid operand
+  (`Cfg.ExposeFails`), which refuses (`exposeRefused`), as a redex of the C semantics in its coverage
   with no rule is (`RedInSlice`, `Step.exprUB`; for a volatile access,
   `VolRedex` and `RevealPick`, `Step.volUB`: a volatile `_Complex` read
   is outside it);
@@ -228,8 +229,9 @@ inductive State where
   | halted
   /-- The program has trapped (`Stmt.trap`, `C.State.trapped`). -/
   | trapped
-  /-- The units refused at a handover whose shared dead fragments cannot
-  all be resolved (`C.State.refused`): a fault. -/
+  /-- The units refused (`C.State.refused`): a fault. At a handover whose
+  shared dead fragments cannot all be resolved, or at an exposure
+  instruction whose fragments cannot all be exposed (`exposeRefused`). -/
   | refused
 
 /-- Record an event in the history of the innermost pending external
@@ -410,10 +412,14 @@ inductive Step : State → Option Event → State → Prop
   (`exposeRefused`). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
       ¬ Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m i → Step (.stmt (.instr i) k a stk m) none .wrong
-  /-- A failed exposure of a returned object's pointer fragments
-  (`Cfg.ExposeFails`) refuses: a fault, as at a handover whose addresses
-  cannot be placed (`C.Step.retOutMemRefused`), never undefined
-  behaviour. -/
+  /-- A failed exposure (`Cfg.ExposeFails`) refuses: a fault, never
+  undefined behaviour. The operand is a valid range of a live object
+  (any one, not only a returned object), but `Mem.ExposeFrags` has no
+  witness for its bytes. A dead fragment may have no address to reveal,
+  and a live fragment with an offset past its block's end cannot be
+  converted (`PtrToInt`), whatever the placement. The lowering emits the
+  instruction for a memory return, whose placement refusal in C is
+  `C.Step.retOutMemRefused`. -/
   | exposeRefused {p n k a stk m} : Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m (.exposeFrags p n) →
       Step (.stmt (.instr (.exposeFrags p n)) k a stk m) none .refused
   /-- A volatile access (`IR.VolInstrStep`), with its event, appended to

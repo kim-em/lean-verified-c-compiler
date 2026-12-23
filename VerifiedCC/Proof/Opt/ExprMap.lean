@@ -34,7 +34,8 @@ of a block, and its function) and of each suspended frame; every step
 reads expressions only through their values
 (`Expr.eval`), instructions only through their steps (`InstrStep`, or
 `VolInstrStep` for a volatile access, with its event; both evaluate
-their operands: `exec_map`, `vexec_map`), and a function only through its header and
+their operands: `exec_map`, `vexec_map`) and, for an exposure, whether
+it fails (`ExposeFails`, of its operand's value: `exposeFails_map`), and a function only through its header and
 its blocks, so the rewritten code steps exactly as its input does.
 -/
 

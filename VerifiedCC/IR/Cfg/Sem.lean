@@ -57,7 +57,10 @@ They are shared with `Lc` and are lane A's (`IR/Expr/Sem.lean`,
 rules, `IR.instrSem`, the rules `Lc` uses too, at which linearisation
 is proved (`Linearise.correct`). A non-call instruction with
 no step under `R` is undefined (as the C semantics' `exprUB`), as is an
-expression that does not evaluate.
+expression that does not evaluate, but for a failed exposure of a valid
+operand (`ExposeFails`), which refuses (`Step.exposeRefused`). The
+rules' successful exposures have the premises of success
+(`InstrSem.exec_expose`), so the two never overlap.
 
 Symbols resolve as in the C semantics (`C.Linked.resolve`): one with
 external linkage is one block across the units, one with internal
@@ -420,8 +423,9 @@ inductive State where
   | halted
   /-- The program has trapped (`Term.trap`). -/
   | trapped
-  /-- The units refused at a handover whose shared dead fragments cannot
-  all be resolved (`C.State.refused`): a fault. -/
+  /-- The units refused (`C.State.refused`): a fault. At a handover whose
+  shared dead fragments cannot all be resolved, or at an exposure
+  instruction whose fragments cannot all be exposed (`exposeRefused`). -/
   | refused
 
 /-- Record an event in the history of the innermost pending external
@@ -689,10 +693,15 @@ inductive Step : State → Option Event → State → Prop
   every defined case), but for a failed exposure (`exposeRefused`). -/
   | opUB {i body term a stk m} : isCall i = false → isVol i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
       ¬ ExposeFails (R.eval (a.ctx gs) a.temps) m i → Step (.run (.op i :: body) term a stk m) none .wrong
-  /-- A failed exposure of a returned object's pointer fragments
-  (`ExposeFails`) refuses: a fault, as at a handover whose addresses
-  cannot be placed (`C.Step.retOutMemRefused`), never undefined
-  behaviour. -/
+  /-- A failed exposure (`ExposeFails`) refuses: a fault, never undefined
+  behaviour. The operand is a valid range of a live object (any one, not
+  only a returned object), but `Mem.ExposeFrags` has no witness for its
+  bytes. A dead fragment may have no address to reveal, and a live
+  fragment with an offset past its block's end cannot be converted
+  (`PtrToInt`), whatever the placement. The lowering emits the
+  instruction for a memory return, whose placement refusal in C is
+  `C.Step.retOutMemRefused`. No rule's successful step overlaps it
+  (`InstrSem.exec_expose`). -/
   | exposeRefused {p n body term a stk m} : ExposeFails (R.eval (a.ctx gs) a.temps) m (.exposeFrags p n) →
       Step (.run (.op (.exposeFrags p n) :: body) term a stk m) none .refused
   /-- A volatile access, by the shared rules, with its event, appended to
