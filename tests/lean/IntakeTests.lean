@@ -4152,9 +4152,10 @@ private def tCompBits : Composite :=
   { tComp none [("a", 0)] 4 with members := #[m] }
 
 /-- Twins (`compTwin`): one tag and kind whatever the members; untagged
-of the same member names, offsets and bit-field layouts, member types aside (an `ldiv_t`- and
-`lldiv_t`-shaped pair) and sizes aside (a flexible array member against
-`char d[8]`), not of other names or offsets. -/
+of the same member names and bit-field widths, member types aside (an `ldiv_t`- and
+`lldiv_t`-shaped pair), sizes aside (a flexible array member against
+`char d[8]`) and offsets aside (a packed layout, #1404), not of other
+names or another order. -/
 theorem fnptr_twin_comp :
     (compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("b", 0), ("c", 4)] 8),
       compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("a", 0)] 4 true),
@@ -4164,6 +4165,15 @@ theorem fnptr_twin_comp :
       compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true),
       compTwin (tComp none [("n", 0), ("d", 4)] 4) (tComp none [("n", 0), ("d", 4)] 12)) =
       (true, false, true, false, false, true, true) := by
+  decide +kernel
+
+/-- Untagged twins without offsets (#1404): `{ char c; int i; }` and its
+`__attribute__((packed))` copy, `i` at offsets 4 and 1, are twins; other
+names still are not. -/
+theorem fnptr_twin_offsets :
+    (compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("i", 1)] 5),
+      compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("j", 1)] 5)) =
+      (true, false) := by
   decide +kernel
 
 private def twinUnit (cs : Array Composite) : Program :=
@@ -4210,10 +4220,13 @@ theorem fnptr_twin_vla :
 #guard compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("b", 0), ("c", 4)] 8)
 #guard !compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("a", 0)] 4 true)
 #guard !compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "T") [("a", 0)] 4)
--- Untagged: the same member names, offsets and bit-field layouts; the member types are not
--- compared, so `ldiv_t`- and `lldiv_t`-shaped entries are twins; other
--- names or offsets are not; a union's members in any order.
+-- Untagged: the same member names and bit-field widths; the member types are not
+-- compared, so `ldiv_t`- and `lldiv_t`-shaped entries are twins; nor are
+-- offsets (since #1404: GNU layout attributes change them between
+-- compatible types), so a packed layout is a twin; other names or
+-- another order are not; a union's members in any order.
 #guard compTwin (tComp none [("a", 0)] 4) (tComp none [("a", 0)] 4)
+#guard compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("i", 1)] 5)
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp none [("b", 0)] 4)
 #guard !compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("b", 0), ("a", 4)] 8)
 #guard compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true)
@@ -4221,11 +4234,12 @@ theorem fnptr_twin_vla :
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp none [("a", 0)] 4 true)
 -- Unions of as many members, of other names: not twins.
 #guard !compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("a", 0), ("c", 0)] 4 true)
--- Each checked key alone: one name and order, another offset; one
--- member, one with a bit-field layout; and what is not compared: the size
--- (`struct { int n; char d[]; }` against `char d[8]`, compatible in C17
--- though `C.CompMatch` asks for one size) and the alignment.
-#guard !compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("a", 0), ("b", 8)] 12)
+-- Each checked key alone: one name and order; one member, one a
+-- bit-field (of width 3); and what is not compared: the offset (since
+-- #1404), the size (`struct { int n; char d[]; }` against `char d[8]`,
+-- compatible in C17 though `C.CompMatch` asks for one size) and the
+-- alignment.
+#guard compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("a", 0), ("b", 8)] 12)
 #guard !compTwin (tComp none [("a", 0)] 4) tCompBits
 #guard compTwin (tComp none [("n", 0), ("d", 4)] 4) (tComp none [("n", 0), ("d", 4)] 12)
 #guard compTwin (tComp none [("a", 0)] 4) { tComp none [("a", 0)] 4 with align := 8 }

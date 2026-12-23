@@ -603,12 +603,13 @@ match = "\\ba call without a prototype through a pointer to a function type that
 unblocker = "unclassified"
 
 # A call through a pointer to a function whose type is not rigid
-# (Slice.indirectRigidMsg, #1404's interim refusal: a call with arguments
-# without a prototype, or a function or array type inside the parameter
-# or result types): fn-ptr's, until the binding fix lifts it.
+# (#1404's interim refusal: Slice.indirectArgsMsg, a call with arguments
+# without a prototype; Slice.indirectTypeMsg, a function, array or
+# enumerated type inside the parameter or result types): fn-ptr's, until
+# the binding fix lifts it.
 [[rule]]
 code = "slice.call"
-match = "\\ba call through a pointer to a function is in the slice only with a prototype, or with no arguments\\b"
+match = "\\ba call (with arguments )?through a pointer to a function type (without a prototype|with a function type, an array type or an enumerated type inside)"
 unblocker = "fn-ptr"
 
 # A call without a prototype through a pointer to a function type

@@ -4816,9 +4816,16 @@ def rigidTy : CType → Bool
   | .array .. | .function _ => false
   | .atomic b _ _ => rigidTy b
 
-/-- The refusal of `checkIndirectRigid`. -/
-def indirectRigidMsg : String :=
-  "a call through a pointer to a function is in the slice only with a prototype, or with no arguments, and with no function type or array type inside its parameter or result types: the call may reach a function the environment defines, and without a contract type the semantics fixes that function's type at its first call, so a later call that C17 defines could be undefined (docs/C-SEMANTICS.md c17-1356-1, #1404)"
+/-- The refusal of `checkIndirectRigid` for a call with arguments through
+a pointer to a function type without a prototype. -/
+def indirectArgsMsg : String :=
+  "a call with arguments through a pointer to a function type without a prototype is outside the slice: the call may reach a function the environment defines, and without a contract type the semantics fixes that function's type at its first call, which C17 6.5.2.2p6's exceptions let disagree with the definition, so a later call that C17 defines could be undefined (docs/C-SEMANTICS.md c17-1356-1, #1404); convert the pointer to a prototyped function type before the call"
+
+/-- The refusal of `checkIndirectRigid` for a call through a pointer to a
+function type with a function, array or enumerated type inside its
+parameter or result types. -/
+def indirectTypeMsg : String :=
+  "a call through a pointer to a function type with a function type, an array type or an enumerated type inside its parameter or result types is outside the slice: the call may reach a function the environment defines, and without a contract type the semantics fixes that function's type at its first call, which may fix more than the definition has, so a later call that C17 defines could be undefined (docs/C-SEMANTICS.md c17-1356-1, #1404)"
 
 /-- **A call through a pointer to a function, its type rigid**
 (issue #1404; interim refusal, decision 72). Without a contract type,
@@ -4829,12 +4836,14 @@ transitive across what C leaves open (6.7.6.3p15, 6.7.6.2p6), so `t` may
 fix more than the actual definition has, and a later call C17 defines
 then goes wrong (docs/C-SEMANTICS.md c17-1356-1). A direct call is
 through a declaration of `sym`, which `C.ExtDefOK` makes compatible
-with `t`, so the refusal is of the other calls, unless:
+with `t`, and its arguments are checked against `t` (`C.ExtTypeOK`), so
+the refusal is of the other calls, unless:
 
 * the call's type has a prototype, or it passes no argument (a call
   without a prototype that passes arguments meets 6.5.2.2p6 by its
   exceptions too, so `t` may take `void *` where the definition has
-  `char *`; with none, `t` lists no parameters, as the definition must);
+  `char *`; with none, `C.ExtTypeOK`'s argument check leaves `t` no
+  parameter, as the definition must have none; `indirectArgsMsg`);
 * its result and parameter types are rigid (`rigidTy`): no function
   type, array type or enumerated type at any depth, so the call's type
   leaves no position open where a definition compatible with it could
@@ -4842,7 +4851,7 @@ with `t`, so the refusal is of the other calls, unless:
   (below). A definition `t` compatible with the declarations of `sym` and
   with an earlier call, and the actual definition, compatible with this
   call, then agree with this call's type at every position it fixes, so
-  `t` is compatible with it.
+  `t` is compatible with it (`indirectTypeMsg`).
 
 A structure or union is rigid by the refusal of twins
 (`slice.fnptr-twin`: `checkTwins` in a unit, the link check's
@@ -4854,9 +4863,10 @@ that `unprotoIndirectOk` refuses are left to it, so that the argument
 reason is not given twice; their result and parameter types are still
 checked here. -/
 def checkIndirectRigid (loc : SrcPos) (fty : FunType) (args : Array Expr) : Result :=
-  if (fty.prototyped || args.isEmpty || !unprotoIndirectOk fty args) &&
-      rigidTy fty.ret.ty && fty.params.all (fun q => rigidTy q.ty) then ok
-  else reject "slice.call" loc indirectRigidMsg
+  (if fty.prototyped || args.isEmpty || !unprotoIndirectOk fty args then ok
+   else reject "slice.call" loc indirectArgsMsg) ++
+  (if rigidTy fty.ret.ty && fty.params.all (fun q => rigidTy q.ty) then ok
+   else reject "slice.call" loc indirectTypeMsg)
 
 mutual
 /-- The composite-layout checks of an expression: its member accesses
@@ -6367,11 +6377,15 @@ compatible with it, are checked by the link check (`Driver.CLinkCheck`,
 compatible with. -/
 
 /-- The member data of an entry that a completed compatible structure or
-union of another unit shares with it under `C.CompMatch`
-(`C.memberMatch`): names, offsets and bit-field layouts, not types. An
-incomplete entry matches without sharing them. -/
-def compKeys (d : Composite) : List (Option String × Nat × Option BitFieldLayout) :=
-  d.members.toList.map fun m => (m.name, m.offset, m.bitField)
+union of another translation unit shares with it under C17 6.2.7p1:
+names and bit-field widths, not types and not offsets. GNU layout
+attributes (`packed`, `aligned`) can change the offsets, and a bit-field's
+storage unit, between two entries a single type of a third unit is
+compatible with (an environment's definition, which has no table, may be
+such a unit: #1404, docs/C-SEMANTICS.md c17-1356-1). An incomplete entry
+matches without sharing them. -/
+def compKeys (d : Composite) : List (Option String × Option Nat) :=
+  d.members.toList.map fun m => (m.name, m.bitField.map (·.width))
 
 /-- **Twins** (`slice.fnptr-twin`): two entries that a single structure
 or union type of another unit may be compatible with (C17 6.2.7p1),
@@ -6380,10 +6394,12 @@ over-approximated. Both are structures or both unions, and
   that tag elsewhere is compatible with each (p1 asks for corresponding
   members only of types completed in both units); or
 * both are untagged, and either is incomplete, or they have the same
-  member names, offsets and bit-field layouts (`compKeys`), in order for
+  member names and bit-field widths (`compKeys`), in order for
   structures and in any order for unions, which a completed third entry
-  that `C.CompMatch` relates to both forces on them (`memberMatch`,
-  `MembersCorrespond`). An untagged structure or union type is
+  compatible with both forces on them (C17 6.2.7p1). Offsets are not
+  compared (since #1404): GNU layout attributes can change them between
+  compatible types, so `struct { char c; int i; }` and the same with
+  `__attribute__((packed))` are twins. An untagged structure or union type is
   declared only by its member list and is complete after it (C17
   6.7.2.1p8), so an incomplete untagged entry, a bridge that would match
   both without sharing their keys, is no type of C17 source: the first
@@ -6617,7 +6633,7 @@ def twinReject (cs : Array Composite) (h : TwinHit) : Result :=
     | some (_, j) => compDesc cs j
     | none => "another entry"
   reject "slice.fnptr-twin" h.loc
-    s!"{h.what} has type '{QualType.show h.type}', whose function type names {compDesc cs h.comp}, and the unit has another structure or union, {other}, of the same tag and kind or, untagged, of the same member names, offsets and bit-field layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two, or a call without a prototype passing an argument whose type names one to a definition taking the other (C17 6.5.2.2p6), may be defined in C17 where the semantics, which compares them as distinct types when this unit is the home of the function's definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
+    s!"{h.what} has type '{QualType.show h.type}', whose function type names {compDesc cs h.comp}, and the unit has another structure or union, {other}, of the same tag and kind or, untagged, of the same member names and bit-field widths: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two, or a call without a prototype passing an argument whose type names one to a definition taking the other (C17 6.5.2.2p6), may be defined in C17 where the semantics, which compares them as distinct types when this unit is the home of the function's definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
 
 /-- **The twin refusal of a unit** (`slice.fnptr-twin`, in `checkD72`):
 each site naming a twinned entry (`twinHits`, `twinned`), refused.

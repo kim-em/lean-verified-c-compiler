@@ -790,12 +790,17 @@ check("classify: fn-ptr's refusals (F5, a member of a type outside the slice) ar
 check("classify: the twin refusal (slice.fnptr-twin, fn-ptr F3b-ii) is fn-ptr's",
       ca_("slice.fnptr-twin", "an expression has type 'pointer to a function type', whose function type names "
           "'struct S' (defined at t.c:15:3), and the unit has another structure or union, 'struct S' (defined at "
-          "t.c:12:1), of the same tag and kind or, untagged, of the same member names, offsets and bit-field "
-          "layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call "
+          "t.c:12:1), of the same tag and kind or, untagged, of the same member names and bit-field "
+          "widths: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call "
           "through a pointer converted between function types naming the two may be defined in C17 where the "
           "semantics, which compares them as distinct types when this unit is the home of the function's "
           "definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision "
           "72; docs/C-SEMANTICS.md, the home of an external definition)") == ["fn-ptr"])
+check("classify: #1404's interim refusal of calls through non-rigid function pointer types is fn-ptr's",
+      ca_("slice.call", "a call with arguments through a pointer to a function type without a prototype is "
+          "outside the slice: the call may reach a function the environment defines") == ["fn-ptr"]
+      and ca_("slice.call", "a call through a pointer to a function type with a function type, an array type or "
+              "an enumerated type inside its parameter or result types is outside the slice") == ["fn-ptr"])
 check("classify: a prototyped definition's parameter differing in having a prototype (fn-ptr F3e's N2) is "
       "fn-ptr; another slice.function refusal stays functions",
       ca_("slice.function", "a parameter of the function 'g' is declared with a type whose function types differ "

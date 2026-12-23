@@ -1679,8 +1679,9 @@ Admitted:
 Refused since fn-ptr F3b-ii (decision-72 case 2, `slice.fnptr-twin`):
 a type holding a function type that names a structure or union with a
 twin (`Slice.compTwin`): another entry of one tag and kind, or, untagged,
-of the same member names, offsets and bit-field layouts, sizes and
-member types aside, which another unit's single type may be compatible
+of the same member names and bit-field widths, sizes, member types
+and (since #1404, as GNU layout attributes can change them) offsets
+aside, which another unit's single type may be compatible
 with as well (docs/C-SEMANTICS.md, *The decision-72 refusals*). The
 intake refuses twins of one unit (`Slice.checkTwins`); the link check,
 an entry with a twin in another unit of the link that it does not find
@@ -1875,7 +1876,10 @@ let that type disagree with the actual definition, so a later call C17
 defines could go wrong (docs/C-SEMANTICS.md c17-1356-1). The calls
 `unprotoIndirectOk` admits with arguments are thus out of the slice
 until the binding fix lifts the refusal; the lowering's support for
-them stays, as does the rest of this section's account of them. A call
+them stays, and the rest of this section's account of them, the
+completeness limits below included, describes `unprotoIndirectOk` and
+the lowering, not what the intake admits today: no argument makes such a
+call admissible until the refusal is lifted. A call
 through `T (*)()` with no argument is unaffected when its result type is
 rigid (a result that is a pointer to a function is refused). Two completeness
 limits apply:

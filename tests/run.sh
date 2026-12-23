@@ -2524,7 +2524,8 @@ if area separate-link; then
 fu="$root/tests/separate-link/foreign-unproto"; mkdir -p "$out/fu"
 if "$cc" -c "$fu/three.c" -o "$out/fu/three.o" 2>"$out/fu/three.err"; then
   fail "foreign-unproto: three.c must be refused (a call with an argument through void (*)(), #1404)"
-elif grep -F -- "[slice.call]" "$out/fu/three.err" | has -F "$fu/three.c:"; then
+elif grep -F -- "[slice.call]" "$out/fu/three.err" | grep -F "$fu/three.c:10:" \
+     | has -F "a call with arguments through a pointer to a function type without a prototype"; then
   pass "foreign-unproto: three.c's call through void (*)() with an argument is refused (slice.call, #1404)"
 else fail "foreign-unproto: three.c: wrong refusal: $(head -3 "$out/fu/three.err")"; fi
 for n in one seven goto; do
@@ -6029,14 +6030,17 @@ else fail "intake: ext-bind-nested-proto.c with its foreign unit: $(head -3 "$tt
 # twin-flex-get.c's and twin-flex-call.c's untagged structures of sizes 4
 # and 12, and the struct case of #1404, ext-bind-twin-a.c's first direct
 # call of f with its struct S and ext-bind-twin-b.c's later call through
-# a cast naming its other struct S (docs/C-SEMANTICS.md c17-1356-1). Each pair is refused by the link check at the conversion in its
+# a cast naming its other struct S (docs/C-SEMANTICS.md c17-1356-1), and
+# twin-packed-get.c's untagged structure against twin-packed-call.c's
+# `__attribute__((packed))` copy, twins without offsets since #1404. Each pair is refused by the link check at the conversion in its
 # first unit; GCC's build of each prints 41 and exits 0. The control,
 # twin-plain-a.c and twin-plain-b.c, has the tagged twins and no function
 # type naming them, and links.
 lu="$root/tests/link-units"; tx="$out/twin-link"; mkdir -p "$tx"
 gcc -fPIE -c "$lu/twin-foreign.c" -o "$tx/foreign.o"
 for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:" \
-         "ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:"; do
+         "ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:" \
+         "twin-packed-get twin-packed-call :twin-packed-get.c:10:"; do
   read -r ua ub uf <<< "${t%%:*}"; pos=${t#*:}
   extra=(); gsrc=("$lu/$ua.c" "$lu/$ub.c")
   if [ -n "$uf" ]; then extra=("$tx/$uf"); gsrc+=("$lu/twin-foreign.c"); fi
