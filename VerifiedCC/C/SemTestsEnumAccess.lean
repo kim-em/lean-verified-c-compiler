@@ -5,17 +5,20 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsEnumConv
 import VerifiedCC.C.SemTestsIndet
 import VerifiedCC.C.SemTestsVolatile
+import VerifiedCC.C.SemTestsVolRMW
 import VerifiedCC.C.WritableTactics
 
 /-!
 # Accesses of the enumerated types (docs/design/ENUMS.md, E2a)
 
-A complete enumerated type wider than a byte has its compatible integer
-type's chunk (`chunkOf`, C17 6.7.2.2p4: GCC gives it that type's
+A complete enumerated type whose compatible integer type is wider than a
+byte and not bit-precise (`IntKind.bits`) has that type's chunk (`chunkOf`, C17 6.7.2.2p4: GCC gives it that type's
 representation), so its objects are loaded and stored as that type's,
 volatile ones with that type's events (`VolAbi.enum`), and `++`/`--` and
 the integer compound assignments read its kind through `intKindIn`.
-Each test below fails on the rules before E2a, where an enumerated type
+Each positive test below fails on the rules before E2a; the negative ones
+(`*_none`, `*_not_inSlice`, `*_no_step`, `*_not_`) pin refusals that
+continue. Before E2a an enumerated type
 had no chunk (so no access, `accessOf`), `VolAbi` no enumerated case,
 and `Red.incDec` and the compound domain asked `.int`.
 
@@ -30,13 +33,16 @@ packed `C` (6, `signed char`).
   `access_benum_none`, `access_fenum_none`, `access_bits_enum_none`;
 * loads and stores (6.3.2.1p2, 6.5.16.1p2): `enum_load_steps`,
   `enum_store_steps`, `senum_load_negative`;
+* a member of a structure value: `enum_member_val_steps`;
 * an indeterminate enumerated object (#574, `Mem.LoadV.wide`):
   `enum_read_picks`;
 * `++`/`--` (6.5.2.4, 6.5.3.1): `enum_inc_steps`, `enum_incDec_inSlice`,
   `incomplete_incDec_not_inSlice`; compound assignment's domain:
-  `enum_compound_inSlice`, and GNU `v += p`'s: `enum_intPtrAdd_inSlice`;
-* volatile accesses (5.1.2.3p6, 6.7.3p7): `vol_enum_read_event`,
-  `vol_enum_store_event`, `vol_enum_rmw_redex`, `vol_enum_abi`.
+  `enum_compound_inSlice`, `enum_compound_steps`; `v += p` stays refused: `enum_intPtrAdd_not_inSlice`,
+  `enum_intPtrAdd_no_step`;
+* volatile accesses (5.1.2.3p6, 6.7.3p8): `vol_enum_read_event`,
+  `vol_enum_store_event`, `vol_enum_rmw_redex`, `vol_senum_add_events`, `vol_enum_abi`,
+  `vol_wenum_abi`, `vol_shenum_abi`.
 -/
 
 namespace VerifiedCC.C.SemTestsEnumAccess
@@ -74,11 +80,13 @@ theorem access_benum_none : accessOf T unitE.enums (qe 4) = none := rfl
 /-- An incomplete enum has none: its compatible type is not known. -/
 theorem access_fenum_none : accessOf T unitE.enums (qe 3) = none := rfl
 
-/-- A hand-built entry whose compatible type is bit-precise
-(`_BitInt(32)`, which no C23 enumeration may have as its underlying
-type) has none either, as `_BitInt(32)` itself has no chunk. -/
+/-- An entry whose compatible type is one of the frontend's bit-precise
+kinds has none either, as that kind has no chunk as an integer type:
+`.bits false 40`, which the frontend records for GCC's
+`enum E : __typeof__(s.b + 0)` with `s.b` an `unsigned long b : 40`
+bit-field (its `tests/json/bits_enum.c`). -/
 theorem access_bits_enum_none :
-    accessOf T #[{ SemTestsEnumConv.eU with compatible := .bits true 32 }] (qe 0) = none := rfl
+    accessOf T #[{ SemTestsEnumConv.eU with compatible := .bits false 40 }] (qe 0) = none := rfl
 
 /-! ### Loads and stores
 
@@ -125,11 +133,23 @@ theorem noConflict_nil : NoConflict [[], []] := by
   have : f = [] := by rcases i with _ | _ | i <;> simp at hi <;> exact hi
   subst this; cases hx
 
+theorem noConflict_nil_right (f : Footprint) : NoConflict [f, []] := by
+  rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
+
+/-- A compound assignment whose right operand touched nothing passes its
+conflict check. -/
+theorem compoundNC_nil_right (f : Footprint) (t : Touch) : CompoundNoConflict f t [] :=
+  ⟨noConflict_nil_right f, by rintro ⟨x, -, y, hy, -⟩; simp at hy⟩
+
 /-- **A store to an enumerated object is its compatible type's**
-(6.5.16.1p2): 1 is written as four bytes at offset 4. -/
-theorem enum_store_steps : ∃ m' fp, Red ctx estore (mem 8 seven eArr) (.val (.int 1) fp) m' :=
+(6.5.16.1p2): 1 is written as four bytes at offset 4, the bytes before
+kept. -/
+theorem enum_store_steps : ∃ m' fp, Red ctx estore (mem 8 seven eArr) (.val (.int 1) fp) m' ∧
+    ∃ blk', m'.blocks 0 = some blk' ∧ (List.range 8).map blk'.contents =
+      [.int 0, .int 0, .int 0, .int 0, .int 1, .int 0, .int 0, .int 0] :=
   ⟨_, _, .assign (c := .int 4 false) (al := 4) (b := 0) (off := 4) rfl rfl noConflict_nil
-    (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])⟩
+    (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (by simp [WriteClash]),
+    Mem.setBytes (blk 8 seven eArr) 4 ((bytesOfInt 4 1).map .int), by simp [Mem.update, Mem.commit, mem], by decide⟩
 
 /-! ### An indeterminate enumerated object (#574)
 
@@ -162,6 +182,32 @@ theorem enum_read_picks (a b c d : BitVec 8) :
           exact .int (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
             (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))) rfl))
 
+/-! ### A member of a structure value
+
+`f().e` for `struct e { enum E e; char c; }` (composite 0 here, its
+member `e` of `enum U`, compatible with `unsigned int`). -/
+
+def eComp : Composite :=
+  { tag := some "e", isUnion := false,
+    members := #[{ name := some "e", type := .mk (.enum 0) {} none, offset := 0, align := 4 },
+      { name := some "c", type := .mk (.int .char) {} none, offset := 4, align := 1 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def unitM : Program := { unitE with composites := #[eComp] }
+def LM : Linked := { target := T, profile := fun _ => .base, units := [unitM] }
+def ctxM : Ctx := ⟨LM, act0⟩
+def eCall : Ast.Expr := .mk (.var (.local "f")) (.mk (.composite 0) {} none) .rvalue default
+
+def eBytes : List AByte := ([7, 0, 0, 0, 9, 0, 0, 0] : List (BitVec 8)).map .int
+
+/-- **An enumerated member of a structure value is read as its
+compatible type** (6.5.2.3p3, `Red.memberVal`): `f().e` of the bytes
+`7 0 0 0 9 ...` is 7. Before E2a the member had no access, so no step. -/
+theorem enum_member_val_steps (m : Mem) :
+    Red ctxM (.op (.member eCall 0 0) (qe 0) [.val (.agg eBytes) []]) m (.val (.int 7) []) m := by
+  refine .memberVal (mb := { name := some "e", type := .mk (.enum 0) {} none, offset := 0, align := 4 })
+    (ch := .int 4 false) (al := 4) rfl rfl rfl (by decide) ?_
+  exact .int (exposeInts _ [7, 0, 0, 0]) rfl
+
 /-! ### `++`, `--` and compound assignment -/
 
 /-- **`++` and `--` of an enumerated lvalue are in the domain**, at its
@@ -181,14 +227,48 @@ theorem enum_compound_inSlice :
     NodeInSlice T unitE.enums (.compoundAssign .add (.unsigned 32) (lv eTy) (rv uintTy) uintTy .assign .assign false) eTy :=
   ⟨rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩
 
-/-- `int *p`, the pointer operand of GNU `v += p`. -/
+/-- `int *p`, the pointer operand of `v += p`. -/
 def pE : Ast.Expr := .mk (.var (.local "p")) (.mk (.pointer (.mk (.int .int) {} none)) {} none) .rvalue default
 
-/-- **So is GNU `v += p` on an enumerated `v`** (`Red.intPtrAdd`, through
-`intKindIn`). -/
-theorem enum_intPtrAdd_inSlice :
-    NodeInSlice T unitE.enums (.intPtrAddAssign (lv eTy) pE 4 .pointerToInt) eTy :=
-  ⟨rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩
+/-- **`v += p` on an enumerated `v` stays outside the domain**: GNU's
+`i += p` is for an integer `i` only, and GCC rejects `e += p` for an
+enumerated `e` (even with `-fpermissive`; C17 6.5.16.2p1 allows neither). -/
+theorem enum_intPtrAdd_not_inSlice :
+    ¬ NodeInSlice T unitE.enums (.intPtrAddAssign (lv eTy) pE 4 .pointerToInt) eTy := by
+  rintro ⟨-, -, ⟨_, h⟩, -⟩; cases h
+
+/-- ... and has no step (`Red.intPtrAdd` asks an integer lvalue). -/
+theorem enum_intPtrAdd_no_step (q : Ptr) (r : RExpr) (m m' : Mem) :
+    ¬ Red ctx (.op (.intPtrAddAssign (lv eTy) pE 4 .pointerToInt) eTy [.loc (.blk 0 4 .whole) [], .val (.ptr q) []]) m r m' := by
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
+  cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
+  | intPtrAdd _ _ _ _ _ _ _ _ _ hk => obtain ⟨_, hk⟩ := hk; cases hk
+
+def ecomp : RExpr :=
+  .op (.compoundAssign .add (.unsigned 32) (lv eTy) (rv uintTy) uintTy .intPromotion .assign false) eTy
+    [.loc (.blk 0 4 .whole) [], .val (.int 1) []]
+
+/-- **`v += 1` on an enumerated `v` holding 7** reads 7 as `unsigned
+int`, adds in `unsigned int` and stores 8 back at the compatible type
+(`Red.compound`, 6.5.16.2p3), the bytes before `v` kept. -/
+theorem enum_compound_steps : ∃ m' fp, Red ctx ecomp (mem 8 seven eArr) (.val (.int 8) fp) m' ∧
+    ∃ blk', m'.blocks 0 = some blk' ∧ (List.range 8).map blk'.contents =
+      [.int 0, .int 0, .int 0, .int 0, .int 8, .int 0, .int 0, .int 0] :=
+  ⟨_, _, .compound (c := .int 4 false) (al := 4) (b := 0) (off := 4) (s := false) (w := 32)
+      (m₁ := mem 8 seven eArr) (m₂ := mem 8 seven eArr) (m₃ := mem 8 seven eArr)
+      rfl rfl (compoundNC_nil_right _ _)
+      (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decodeU7) (by simp))
+      (.int (.inl rfl) rfl rfl) rfl rfl
+      (by
+        have h1 : wrapU 32 (convInt T .uint 7 + 1) = 8 := by decide
+        have h2 : convInt T .uint 8 = 8 := by decide
+        show Conv _ _ _ _ _ _ (.int (wrapU 32 (convInt T .uint 7 + 1))) _ (.int 8)
+        rw [h1, ← h2]; exact .int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+      (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (by simp [WriteClash]),
+    Mem.setBytes (blk 8 seven eArr) 4 ((bytesOfInt 4 8).map .int), by simp [Mem.update, Mem.commit, mem], by decide⟩
 
 def einc : RExpr := .op (.incDec false true (lv eTy) (.unsigned 32) uintTy false) eTy [.loc (.blk 0 4 .whole) []]
 
@@ -212,6 +292,16 @@ def vestore : RExpr := .op (.assign (lv veTy) (rv eTy)) eTy [.loc (.blk 0 4 .who
 theorem vol_enum_abi (m : Mem) : VolAbi T unitE.enums m (.enum 0) (.int 7) m (.mk 32 7) :=
   .enum rfl (.int rfl)
 
+/-- ... and so the width of the event is the compatible type's, not
+`int`'s: 128 bits for `enum W : __int128`, 16 for a `short`-compatible
+one. -/
+theorem vol_wenum_abi (m : Mem) : VolAbi T unitE.enums m (.enum 5) (.int 7) m (.mk 128 7) :=
+  .enum rfl (.int rfl)
+
+theorem vol_shenum_abi (m : Mem) :
+    VolAbi T #[{ SemTestsEnumConv.eU with compatible := .short }] m (.enum 0) (.int 7) m (.mk 16 7) :=
+  .enum rfl (.int rfl)
+
 /-- **A volatile enumerated read has its compatible type's event**: the
 address 20 and the 32-bit value 7. -/
 theorem vol_enum_read_event :
@@ -232,6 +322,30 @@ theorem vol_enum_store_event :
     simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
     subst h
     decide
+
+def vsTy : QualType := qe 1 { volatile := true }
+/-- `v += 3` on a `volatile enum S v` (compatible with `int`), in `int`. -/
+def vsadd : RExpr :=
+  .op (.compoundAssign .add (.signed 32) (lv vsTy) (rv (.mk (.int .int) {} none)) (.mk (.int .int) {} none)
+    .usualArith .assign false) (qe 1) [.loc (.blk 0 4 .whole) [], .val (.int 3) []]
+
+/-- **A volatile enumerated `v += 3`** (`VolRMW.compound`, 6.5.16.2p3) reads
+7 and writes 10, each with the event of the compatible type's width (32
+bits) at 20, and the object then holds 10. -/
+theorem vol_senum_add_events :
+    ∃ fp m', VolRMW T unitE.enums unitE vsadd (mem 8 seven) [.vol false 20 (.mk 32 7), .vol true 20 (.mk 32 10)]
+      (.val (.int 10) fp) m' ∧
+      ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 4 = [.int 10, .int 0, .int 0, .int 0] := by
+  refine ⟨_, _, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
+    (SemTestsVolRMW.compoundNC_of SemTestsVolRMW.noConflict_rd)
+    (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl SemTestsVolatile.decode7) (by simp)) (reveal16 (off := 4))
+    (.enum rfl (.int rfl))
+    (.int (k₂ := .int) (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (k₂ := .int) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (SemTestsVolRMW.noClash_nil _) (.enum rfl (.int rfl)), ?_⟩
+  intro blk' h
+  simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
+  subst h
+  decide
 
 /-- **`++` of a volatile enumerated lvalue is a read-modify-write**
 (`VolRMWRedex`, through `intKindIn`); before E2a it was none. -/

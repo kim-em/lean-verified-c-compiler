@@ -2152,7 +2152,9 @@ format has no rule). -/
   bits, a choice, docs/C-SEMANTICS.md; or `toBool` for a `_Bool` `l`)
   and stored; `p` has a pointer to an object type (GNU's arithmetic on a
   function pointer has no rule, whatever the value's provenance, as
-  `NodeInSlice` has it). The value is the stored value;
+  `NodeInSlice` has it), and `l` has an integer type, not an enumerated
+  one (GCC rejects `e += p` for an enumerated `e`, even with
+  `-fpermissive`). The value is the stored value;
   `l` is read once, and that read takes part in the conflict check, as
   for `compound` (`CompoundNoConflict`: a write in `p` that a call
   settled comes before the read, `i += g(i = 1)`). -/
@@ -2161,7 +2163,7 @@ format has no rule). -/
       m.LoadV c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
       Conv X.L.target (X.L.prog X.act.unit) (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
       m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →
-      (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
+      (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) → (∃ k, l.ty.ty = .int k) →
       Red X (.op (.intPtrAddAssign l r sz fc) ty [.loc p f₁, .val (.ptr q) f₂]) m
         (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₃
   /-- The lvalue conversion of a non-volatile `nullptr_t` object (C23
@@ -2873,7 +2875,7 @@ def NodeInSlice (T : Target) (es : Array EnumInfo) : ExprNode → QualType → P
   -- object (`Red.intPtrAdd`). GNU's arithmetic on a function pointer (as
   -- if of size 1, `i += &g`) has no rule: outside the slice, stuck.
   | .intPtrAddAssign l r _ fc, _ =>
-      l.ty.quals.volatile = false ∧ (accessOf T es l.ty).isSome ∧ (∃ kl, intKindIn es l.ty.ty = some kl) ∧
+      l.ty.quals.volatile = false ∧ (accessOf T es l.ty).isSome ∧ (∃ kl, l.ty.ty = .int kl) ∧
         (fc = .pointerToInt ∨ fc = .toBool) ∧ ∃ q, r.ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f
   -- Variable length arrays (`Red.vlaSizeof`, `Red.vmPtrAdd`,
   -- `Red.vmPtrDiff`, `Red.vlaBoundL`; with no step they are undefined).
