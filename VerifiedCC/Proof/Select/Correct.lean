@@ -291,8 +291,8 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     have hb := entry_eq hblk; subst hb
     rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfind')).1.sig] at hfit
-    obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.params 0 hfit
-    obtain ⟨-, rfl, htypes⟩ := ofAbiList_fit fn.params 0 hvs
+    obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.paramTys 0 hfit
+    obtain ⟨-, rfl, htypes⟩ := ofAbiList_fit fn.paramTys 0 hvs
     have hsp' : Cfg.EnvSP FL fstk sp sp' := by
       obtain ⟨h1, h2, h3⟩ := hsp; exact ⟨h1, h2, hs.envTop sp ▸ h3⟩
     rcases resp_widen hs hresp with hr | hr
@@ -308,7 +308,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
   | @callInFault _ _ _ _ f args ops m' u fn' fr sp' hresp hfind hva hfit hfr hsp hlt =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfind')).1.sig] at hfit
-    obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.params 0 hfit
+    obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.paramTys 0 hfit
     have hsp' : Cfg.EnvSP FL fstk sp sp' := by
       obtain ⟨h1, h2, h3⟩ := hsp; exact ⟨h1, h2, hs.envTop sp ▸ h3⟩
     rcases resp_widen hs hresp with hr | hr
@@ -376,10 +376,10 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
         rcases resp_widen hs hr with hr' | hr'
         · refine .inr (.inr (.inr ⟨u, fn, m', hfd', hr', ?_⟩))
-          cases hvs : Cfg.ofAbiList (fn.params.map (·.2)) args with
+          cases hvs : Cfg.ofAbiList fn.paramTys args with
           | none => rfl
           | some vs =>
-            have := (ofAbiList_fit fn.params 0 hvs).1
+            have := (ofAbiList_fit fn.paramTys 0 hvs).1
             rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfd')).1.sig, this] at hfit
             cases hfit
         · exact .inl hr'

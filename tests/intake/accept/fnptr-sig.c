@@ -1,6 +1,7 @@
 /* In the slice since fn-ptr F3b-i (original work, Apache-2.0): pointers
    to functions as parameters and results (C17 6.7.6.3), also nested in a
-   function type (`sel`, called through a pointer too, and `hof`), as
+   function type (`sel`; a call through a pointer to such a function type
+   is refused since #1404, reject/fnptr-nested-param.c), as
    structure and union members, static and local, and arrays of them
    (6.7.2.1), `&f` (6.5.3.2p3: a pointer to `f`, equal to its decay,
    6.5.9p6) and `&*fp` (6.5.3.2p3: the operators cancel, so it is `fp`;
@@ -21,14 +22,12 @@ static unop pick(int i) { return i ? dbl : inc; }
 static unop pick2(int i) { if (i) return &neg; return &inc; }
 static int twice(int (*f)(int), int x) { return f(f(x)); }
 static int (*sel(int i, int (*a)(int), int (*b)(int)))(int) { return i ? a : b; }
-static int hof(int (*g)(int (*)(int), int), int x) { return g(dbl, x); }
 
 struct ops { int (*f)(int); unop g; int (*tab[2])(int); int n; };
 static struct ops o = { inc, &dbl, { neg, inc }, 3 };
 struct ops2 { struct ops in; unop h; };
 union cb { unop f; long n; };
 static union cb su = { inc };
-static int (*(*selp)(int, int (*)(int), int (*)(int)))(int) = sel;
 
 static void put(int v) {
   char b[12];
@@ -81,7 +80,6 @@ int main(void) {
   put(pick(1)(5) + pick(0)(50) + pick2(1)(2) + pick2(0)(20));
   put(twice(inc, 0) + twice(&*dbl, 1));
   put(sel(1, inc, dbl)(7) + sel(0, inc, dbl)(70));
-  put(hof(twice, 3) + hof(apply, 4));
   put(o.f(1) + o.g(1) + o.tab[0](1) + 10 * o.tab[1](1) + l.f(2) + l.tab[1](3));
   w.in.f = o.f; w.in.g = o.g; w.h = l.g;
   put(w.in.g(10) + w.h(10) + w.in.f(10));
@@ -95,7 +93,7 @@ int main(void) {
   put(q(1));
   put((&inc == inc) + (o.g == dbl) + (p != (unop)linc) + (&*q == inc));
   put(apply(pick(0), 100));
-  put(selp(1, inc, dbl)(7) + selp(0, inc, dbl)(70) + (&*z == 0) + (&*z == z));
+  put((&*z == 0) + (&*z == z));
   put(u.f(4) + su.f(6));
   u.f = &neg;
   put(u.f(4) + apply(u.f, 1));

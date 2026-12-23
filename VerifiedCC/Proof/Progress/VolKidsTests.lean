@@ -41,9 +41,9 @@ def load : ExprNode := .conv .lvalue xv false false []
 /-- `x = 5`. -/
 def store : ExprNode := .assign xv five
 
-theorem load_volOK : VolOK T load intTy := ⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩
+theorem load_volOK : VolOK T #[] load intTy := ⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩
 
-theorem store_volOK : VolOK T store intTy := ⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩
+theorem store_volOK : VolOK T #[] store intTy := ⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩
 
 theorem xv_red (m : Mem) : Red X (.src xv) m (.loc (.blk 0 0 .whole) []) m := .localVar rfl
 
@@ -58,7 +58,7 @@ theorem load_kids₀ : VolKids load [.src xv] := IsLv.src .var
 theorem load_kids₁ (m : Mem) : VolKids load [.loc (.blk 0 0 .whole) []] := by
   simpa using VolKids.set (i := 0) load_kids₀ rfl (fun h => red_isLv (xv_red m) h) (fun h => red_notLv (xv_red m) h)
 
-theorem load_redex : VolRedex T (.op load intTy [.loc (.blk 0 0 .whole) []]) :=
+theorem load_redex : VolRedex T #[] (.op load intTy [.loc (.blk 0 0 .whole) []]) :=
   load_volOK.volRedex (load_kids₁ Mem.empty) (by simp [RExpr.done])
 
 /-! ### The assignment -/
@@ -74,7 +74,7 @@ theorem store_kids₂ (m : Mem) : VolKids store [.loc (.blk 0 0 .whole) [], .val
   simpa using VolKids.set (i := 1) (store_kids₁ m) rfl (fun h => red_isLv (five_red m) h)
     (fun h => red_notLv (five_red m) h)
 
-theorem store_redex : VolRedex T (.op store intTy [.loc (.blk 0 0 .whole) [], .val (.int 5) []]) :=
+theorem store_redex : VolRedex T #[] (.op store intTy [.loc (.blk 0 0 .whole) [], .val (.int 5) []]) :=
   store_volOK.volRedex (store_kids₂ Mem.empty) (by simp [RExpr.done])
 
 /-! ### An indirection -/
@@ -136,13 +136,13 @@ def nullp : Ast.Expr := .mk (.intConst 0) (.mk (.pointer intTy) {} none) .rvalue
 /-- Its load and its assignment are volatile accesses of the shape
 `VolRedex` asks for, as `int`'s are. -/
 theorem ptr_load_redex :
-    VolRedex T (.op (.conv .lvalue qv false false []) (.mk (.pointer intTy) {} none) [.loc (.blk 0 0 .whole) []]) :=
-  (show VolOK T (.conv .lvalue qv false false []) (.mk (.pointer intTy) {} none) from
+    VolRedex T #[] (.op (.conv .lvalue qv false false []) (.mk (.pointer intTy) {} none) [.loc (.blk 0 0 .whole) []]) :=
+  (show VolOK T #[] (.conv .lvalue qv false false []) (.mk (.pointer intTy) {} none) from
     ⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩).volRedex (IsLv.loc) (by simp [RExpr.done])
 
 theorem ptr_store_redex :
-    VolRedex T (.op (.assign qv nullp) vptrTy [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 0 .whole)) []]) :=
-  (show VolOK T (.assign qv nullp) vptrTy from ⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩).volRedex
+    VolRedex T #[] (.op (.assign qv nullp) vptrTy [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 0 .whole)) []]) :=
+  (show VolOK T #[] (.assign qv nullp) vptrTy from ⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩).volRedex
     ⟨IsLv.loc, trivial⟩ (by simp [RExpr.done])
 
 /-! ### A pointee with a typedef spelling
@@ -161,12 +161,12 @@ def myintTy : QualType := .mk (.int .int) {} (some "myint")
 def qvN : Ast.Expr := .mk (.var (.local "x")) (.mk (.pointer myintTy) { volatile := true } none) .lvalue default
 
 theorem named_load_volOK :
-    VolOK T (.conv .lvalue qvN false false []) (.mk (.pointer intTy) {} none) ∧
+    VolOK T #[] (.conv .lvalue qvN false false []) (.mk (.pointer intTy) {} none) ∧
       (QualType.mk (.pointer intTy) {} none).ty ≠ qvN.ty.ty :=
   ⟨⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩, by decide⟩
 
 theorem named_store_volOK :
-    VolOK T (.assign qvN nullp) (.mk (.pointer intTy) {} none) ∧
+    VolOK T #[] (.assign qvN nullp) (.mk (.pointer intTy) {} none) ∧
       (QualType.mk (.pointer intTy) {} none).ty ≠ qvN.ty.ty :=
   ⟨⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩, by decide⟩
 
@@ -174,7 +174,7 @@ theorem named_store_volOK :
 def qvF : Ast.Expr := .mk (.var (.local "y")) (.mk (.float .float) { volatile := true } none) .lvalue default
 
 theorem float_double_not_volOK :
-    ¬ VolOK T (.conv .lvalue qvF false false []) (.mk (.float .double) {} none) := by
+    ¬ VolOK T #[] (.conv .lvalue qvF false false []) (.mk (.float .double) {} none) := by
   rintro ⟨-, ⟨τ, h, -⟩, -⟩
   simp [VerifiedCC.Frontend.Slice.QualType.sliceV?, VerifiedCC.Frontend.Slice.CType.sliceV?] at h
 

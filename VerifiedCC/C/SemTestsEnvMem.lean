@@ -488,7 +488,7 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
       m₁ abis)
     (hl : abis.length = 1) (hcl : m₁.ExposeClosure [.ptr (.blk 7 0 .whole)] m₂) (hrs : m₂.RevealShared m₃)
     (h7 : m₂.blocks 7 = some strBlk)
-    (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false) :
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false) :
     CallStep L strlenE log e c k a stk m (some (.extCall "strlen" abis 0))
       (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₃.bindExt "strlen" h t knr).pushView) := by
   refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl hrs hrm

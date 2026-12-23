@@ -42,7 +42,7 @@ def MainSpec (L : Linked) (E : EnvSpec) (u bB bL bP bc bn bp : Nat) : Prop :=
 
 /-- The block of `main`'s local `x`, of `n` bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (n : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc n (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
+  M.alloc n (localAlign L.target (L.comps u) (L.enums u) (mLV x)) (L.declTy u (mLV x).type)
     (.object true) .unit (regLikeIn mainBody (mLV x))
 
 /-- The three allocations. -/

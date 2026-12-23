@@ -82,7 +82,7 @@ theorem hand_recordEvs (stk : List Frame) (evs : List Event) : hand (evs.foldl r
 
 variable {L : Linked} {E : EnvSpec}
 
-theorem adj_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m') (d : Nat) :
+theorem adj_volStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m') (d : Nat) :
     adj d (some ev) = d := by
   cases h <;> rfl
 
@@ -90,12 +90,12 @@ theorem adj_atomicVolStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h 
     (d : Nat) : adj d (some ev) = d := by
   cases h <;> rfl
 
-theorem neutral_volRMW {T : Target} {P : Program} {r r' : RExpr} {m m' : Mem} {evs : List Event}
-    (h : VolRMW T P r m evs r' m') : ∀ e ∈ evs, Neutral e := by
+theorem neutral_volRMW {T : Target} {es : Array EnumInfo} {P : Program} {r r' : RExpr} {m m' : Mem} {evs : List Event}
+    (h : VolRMW T es P r m evs r' m') : ∀ e ∈ evs, Neutral e := by
   cases h <;> simp [Neutral]
 
-theorem neutral_volRMWReadEvs {T : Target} {r : RExpr} {m : Mem} {evs : List Event}
-    (h : VolRMWReadEvs T r m evs) : ∀ e ∈ evs, Neutral e := by
+theorem neutral_volRMWReadEvs {T : Target} {es : Array EnumInfo} {r : RExpr} {m : Mem} {evs : List Event}
+    (h : VolRMWReadEvs T es r m evs) : ∀ e ∈ evs, Neutral e := by
   rcases h with ⟨ev, hr, rfl⟩ | ⟨_, rfl⟩
   · cases hr; simp [Neutral]
   · simp

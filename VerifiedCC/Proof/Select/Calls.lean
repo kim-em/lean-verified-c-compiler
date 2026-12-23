@@ -92,17 +92,17 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     {vs : List FVal} (hmem : (u, fn) ∈ funcsOf gs) (hfr : FL.frame (Cfg.symOfRef u fn.name) = some fr)
     (hlo : FL.stackLo + fr.size ≤ B) (htop : B ≤ FL.top) (hsrel : StkRel gs FL stk fstk) (hsinv : StkInv FL stk)
     (hainv : ActInv FL (enter u (selFunc opt fn) fr B outSP ρ hp) stk) (hmap : Mapped FL m)
-    (htypes : vs.map (·.1) = fn.params.map (·.2)) (hin : ArgsIn (selFunc opt fn).params (vs.map Cfg.FVal.abi) ρ)
+    (htypes : vs.map (·.1) = fn.paramTys) (hin : ArgsIn (selFunc opt fn).params (vs.map Cfg.FVal.abi) ρ)
     (hout : Cfg.NotInternal fstk → outSP = csp) (hh : hp = hp') :
-    ∃ m' blk, Cfg.bindParams (Cfg.slotAddrAt fr B) m fn.params vs = some m' ∧ fn.blocks.lookup fn.entry = some blk ∧
-      ∀ fa : Cfg.FAct, fa = ⟨u, fn, fr, B, csp, FTemps.zero, hp', B - fr.size, [], 0⟩ →
+    ∃ m' blk, Cfg.bindParams (Cfg.slotAddrAt fr B) m fn.params (fn.slotArgs vs) = some m' ∧ fn.blocks.lookup fn.entry = some blk ∧
+      ∀ fa : Cfg.FAct, fa = ⟨u, fn, fr, B, csp, FTemps.start fn.resParam vs, hp', B - fr.size, [], 0⟩ →
       RS gs O FL ((entryBlock fn).body.length + 1 +
           (selBlock opt fn.va blk (blockK opt fn.va fn.blocks 0 fn.entry)).1.body.length)
         (.run (enter u (selFunc opt fn) fr B outSP ρ hp) (entryBlock fn).body (.jmp ⟨fn.entry, []⟩) stk m)
         (.run fa blk.body blk.term fstk m') := by
   obtain ⟨hok, hx⟩ := fn_facts hgs hmem
   have hfl := frame_wf hwf hmem hfr
-  obtain ⟨m', hb⟩ := bindParams_some hfl hlo htop fn.params hx.params htypes hmap
+  obtain ⟨m', hb⟩ := bindParams_some hfl hlo htop fn.params hx.params (slotArgs_tys htypes) hmap
   obtain ⟨blk, hblk, hpar⟩ := hok.entry
   have hstk : ∀ x, stkReserved stk x = true → B ≤ x := hainv.1.reserved
   have hro : ∀ x, B - fr.size ≤ x → x < B → writable (selUnits O gs) FL (enter u (selFunc opt fn) fr B outSP ρ hp).heap x = true := by
@@ -118,13 +118,13 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
       rcases h with ⟨h | h, -⟩ | h
       · exact h
       · have := hstk x h; omega
-      · rw [hwf.volB_stack (by omega) (by omega)] at h; cases h) hro hx.params hin hb
+      · rw [hwf.volB_stack (by omega) (by omega)] at h; cases h) hro hx.params htypes hin hb
   refine ⟨m', blk, hb, hblk, fun fa hfa => ?_⟩
   subst hfa
-  have hon' : RegsOn (funcTemps fn) (ofFTemps (mergeT (entryTemps fn) FTemps.zero ρ')) ρ' :=
+  have hon' : RegsOn (funcTemps fn) (ofFTemps (mergeT (entryTemps fn) (FTemps.start fn.resParam vs) ρ')) ρ' :=
     (mergeT_hold hon).regsOn_of_agree (fun _ _ _ => rfl)
-  refine ⟨_, entry_seq hblk ρ' fstk m', ?_⟩
-  refine R.entry (fa := ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ', hp', B - fr.size, [], 0⟩) he rfl hblk hpar
+  refine ⟨_, entry_seq hblk _ ρ' fstk m', ?_⟩
+  refine R.entry (fa := ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) (FTemps.start fn.resParam vs) ρ', hp', B - fr.size, [], 0⟩) he rfl hblk hpar
     (selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hblk)) ?_
   exact {
     code := rfl
@@ -209,13 +209,13 @@ theorem declFits_select {name : String} {sig : Sig} {rs : List Mx.Arg} {vs : Lis
 theorem call_types (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {u : Nat} {fn : Cfg.Func} {sig : Sig}
     {args : List AExpr} {vs : List FVal} (hmem : (u, fn) ∈ funcsOf gs) (hsig : SigFits fn.va fn.sig sig)
     (hok : (args.map (·.1) == sig.params) = true) (hvs : vs.map (·.1) = args.map (·.1)) :
-    (namedArgs fn.va fn.params.length vs).map (·.1) = fn.params.map (·.2) := by
+    (namedArgs fn.va fn.paramTys.length vs).map (·.1) = fn.paramTys := by
   have hps := (fn_facts hgs hmem).1.sig
   have hvs' : vs.map (·.1) = sig.params := by rw [hvs]; simpa using hok
   unfold namedArgs
   split
-  · have hl : fn.params.length = fn.sig.params.length := by rw [← hps, List.length_map]
-    rw [List.map_take, hvs', hps, hl]
+  · have hl : fn.paramTys.length = fn.sig.params.length := by rw [← hps]
+    rw [List.map_take, hvs', hl, hps]
     exact (List.prefix_iff_eq_take.1 hsig.params).symm
   · rename_i hv
     have hn : fn.va = none := by simpa using hv
@@ -224,31 +224,43 @@ theorem call_types (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {u : Nat} {fn
 
 theorem selFunc_va (f : Cfg.Func) : (selFunc opt f).va = f.va := rfl
 
-theorem selFunc_plen (f : Cfg.Func) : (selFunc opt f).params.length = f.params.length := by
+theorem selFunc_plen (f : Cfg.Func) : (selFunc opt f).params.length = f.paramTys.length := by
   simp [selFunc_params, pparams]
+
+/-- A function has a temp entry parameter only if it is not variadic
+(`FuncOk.resVa`): the registers' named arguments, less the temp entry
+parameter's, are the slot parameters' named arguments, and the entry
+temporaries are the same. -/
+theorem named_slot {fn : Cfg.Func} (h : fn.resParam = none ∨ fn.va = none) (vs : List FVal) :
+    fn.slotArgs (namedArgs fn.va fn.paramTys.length vs) = namedArgs fn.va fn.params.length (fn.slotArgs vs) ∧
+      FTemps.start fn.resParam (namedArgs fn.va fn.paramTys.length vs) = FTemps.start fn.resParam vs := by
+  rcases h with h | h
+  · simp [Cfg.Func.slotArgs, Cfg.Func.paramTys, h]
+  · simp [h]
 
 /-- The machine's named and trailing arguments are the flat ones'. -/
 theorem abi_named {fn : Cfg.Func} {ρs : Regs} {rs : List Mx.Arg} {vs : List FVal}
     (hab : abiArgs ρs rs = vs.map Cfg.FVal.abi) :
     namedArgs (selFunc opt fn).va (selFunc opt fn).params.length (abiArgs ρs rs) =
-      (namedArgs fn.va fn.params.length vs).map Cfg.FVal.abi := by
+      (namedArgs fn.va fn.paramTys.length vs).map Cfg.FVal.abi := by
   rw [hab, selFunc_va, selFunc_plen, namedArgs_map]
 
 theorem abi_trail {fn : Cfg.Func} {ρs : Regs} {rs : List Mx.Arg} {vs : List FVal}
     (hab : abiArgs ρs rs = vs.map Cfg.FVal.abi) :
-    (abiArgs ρs rs).drop (selFunc opt fn).params.length = (vs.drop fn.params.length).map Cfg.FVal.abi := by
-  rw [hab, selFunc_plen, List.map_drop]
+    (abiArgs ρs rs).drop (selFunc opt fn).params.length = ((fn.slotArgs vs).drop fn.params.length).map Cfg.FVal.abi := by
+  rw [hab, selFunc_plen, Cfg.Func.slotArgs, slotArgs, ← List.map_drop, List.drop_drop, Cfg.Func.paramTys]
+  simp [resTys, Nat.add_comm]
 
 theorem abi_vaSize {fn : Cfg.Func} {ρs : Regs} {rs : List Mx.Arg} {vs : List FVal}
     (hab : abiArgs ρs rs = vs.map Cfg.FVal.abi) :
     Cfg.avaSize (selFunc opt fn).va ((abiArgs ρs rs).drop (selFunc opt fn).params.length) =
-      Cfg.fvaSize fn.va (vs.drop fn.params.length) := by
+      Cfg.fvaSize fn.va ((fn.slotArgs vs).drop fn.params.length) := by
   rw [abi_trail hab, selFunc_va, Cfg.avaSize_abi]
 
 theorem abi_vaEntry {fn : Cfg.Func} {ρs : Regs} {rs : List Mx.Arg} {vs : List FVal} {fr : FrameLayout} {B : Nat}
     {m m' : FMem} (hab : abiArgs ρs rs = vs.map Cfg.FVal.abi) :
     Cfg.AVaEntry fr B (selFunc opt fn).va ((abiArgs ρs rs).drop (selFunc opt fn).params.length) m m' ↔
-      Cfg.FVaEntry fr B fn.va (vs.drop fn.params.length) m m' := by
+      Cfg.FVaEntry fr B fn.va ((fn.slotArgs vs).drop fn.params.length) m m' := by
   rw [abi_trail hab, selFunc_va, Cfg.aVaEntry_abi]
 
 theorem vaEntry_dom {fr : FrameLayout} {B : Nat} {va : Option (Nat × Nat × Nat)} {vs : List FVal} {m m' : FMem}
@@ -266,9 +278,9 @@ theorem flat_int_or_fault {fa : Cfg.FAct} {dst : Option ATemp} {f : Callee} {sig
     {fn : Cfg.Func} {fr : FrameLayout} (hres : Cfg.resolveCallee gs FL fa f = some s)
     (hvs : fa.evalList FL args = some vs) (hfd : Cfg.findDef gs s = some (u, fn))
     (hfr : FL.frame (Cfg.symOfRef u fn.name) = some fr) :
-    (FL.stackLo + fr.size ≤ frameBase fa.sp ∧ Cfg.fvaSize fn.va (vs.drop fn.params.length) ≤ Flat.argWindow ∧
-      ∃ m', Cfg.FVaEntry fr (frameBase fa.sp) fn.va (vs.drop fn.params.length) m m') ∨
-    (frameBase fa.sp < FL.stackLo + fr.size ∨ Flat.argWindow < Cfg.fvaSize fn.va (vs.drop fn.params.length)) := by
+    (FL.stackLo + fr.size ≤ frameBase fa.sp ∧ Cfg.fvaSize fn.va ((fn.slotArgs vs).drop fn.params.length) ≤ Flat.argWindow ∧
+      ∃ m', Cfg.FVaEntry fr (frameBase fa.sp) fn.va ((fn.slotArgs vs).drop fn.params.length) m m') ∨
+    (frameBase fa.sp < FL.stackLo + fr.size ∨ Flat.argWindow < Cfg.fvaSize fn.va ((fn.slotArgs vs).drop fn.params.length)) := by
   cases hc with
   | internal hr hf _ hv hfr' hlo hwin hent =>
     obtain rfl := Option.some.inj (hres.symm.trans hr)
@@ -296,13 +308,13 @@ theorem call_int (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs
     (hvs : fa.evalList FL args = some vs) (hfd : Cfg.findDef gs s = some (u, fn)) (hsig : SigFits fn.va fn.sig sig)
     (hok : (args.map (·.1) == sig.params) = true)
     (hfr : FL.frame (Cfg.symOfRef u fn.name) = some fr) (hlo : FL.stackLo + fr.size ≤ frameBase fa.sp)
-    (hwin : Cfg.fvaSize fn.va (vs.drop fn.params.length) ≤ Flat.argWindow) {m' : FMem}
-    (hent : Cfg.FVaEntry fr (frameBase fa.sp) fn.va (vs.drop fn.params.length) m m')
-    (hin : ArgsIn (selFunc (O u) fn).params ((namedArgs fn.va fn.params.length vs).map Cfg.FVal.abi) ρ)
+    (hwin : Cfg.fvaSize fn.va ((fn.slotArgs vs).drop fn.params.length) ≤ Flat.argWindow) {m' : FMem}
+    (hent : Cfg.FVaEntry fr (frameBase fa.sp) fn.va ((fn.slotArgs vs).drop fn.params.length) m m')
+    (hin : ArgsIn (selFunc (O u) fn).params ((namedArgs fn.va fn.paramTys.length vs).map Cfg.FVal.abi) ρ)
     (hfdst : ∀ d, dst = some d → sig.ret = some d.1) :
     ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa (.op (.call dst f sig args) :: b) fterm fstk m) [] s' ∧
       RS gs O FL i (.run (enter u (selFunc (O u) fn) fr (frameBase fa.sp) 0 ρ a.heap) (entryBlock fn).body (entryBlock fn).term
-        (.internal { a with regs := ρs, vaOut := Cfg.fvaSize fn.va (vs.drop fn.params.length) } (selDst sig.ret dst)
+        (.internal { a with regs := ρs, vaOut := Cfg.fvaSize fn.va ((fn.slotArgs vs).drop fn.params.length) } (selDst sig.ret dst)
           (selRest opt fa.fn.va (selInstr opt fa.fn.va (.call dst f sig args) k).2 b fterm) term :: stk) m') s' := by
   have hmem := findDef_mem hfd
   have htypes := call_types hgs hmem hsig hok (evalList_types hvs)
@@ -310,15 +322,17 @@ theorem call_int (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs
     Nat.le_trans (frameBase_le _) (Nat.le_trans hA.sp_le hA.top)
   have hsp : ({ a with regs := ρs } : Act).sp = fa.sp := hA.sp
   have hainv : ActInv FL (enter u (selFunc (O u) fn) fr (frameBase fa.sp) 0 ρ a.heap)
-      (.internal { a with regs := ρs, vaOut := Cfg.fvaSize fn.va (vs.drop fn.params.length) } (selDst sig.ret dst)
+      (.internal { a with regs := ρs, vaOut := Cfg.fvaSize fn.va ((fn.slotArgs vs).drop fn.params.length) } (selDst sig.ret dst)
         (selRest opt fa.fn.va (selInstr opt fa.fn.va (.call dst f sig args) k).2 b fterm) term :: stk) :=
     ⟨⟨hsp ▸ frameBase_le _, hB.ainv.1⟩, fun h => absurd rfl (h _ _ _ _ _)⟩
-  have hsrel : StkRel gs FL (.internal { a with regs := ρs, vaOut := Cfg.fvaSize fn.va (vs.drop fn.params.length) }
+  have hsrel : StkRel gs FL (.internal { a with regs := ρs, vaOut := Cfg.fvaSize fn.va ((fn.slotArgs vs).drop fn.params.length) }
         (selDst sig.ret dst) (selRest opt fa.fn.va (selInstr opt fa.fn.va (.call dst f sig args) k).2 b fterm) term :: stk)
-      (.internal { fa with vaOut := Cfg.fvaSize fn.va (vs.drop fn.params.length) } dst b fterm :: fstk) := by
+      (.internal { fa with vaOut := Cfg.fvaSize fn.va ((fn.slotArgs vs).drop fn.params.length) } dst b fterm :: fstk) := by
     rw [hB.term]; exact .cons (.internal (hA.withVa _) hB.body.tail hfdst) hB.srel hB.out
   obtain ⟨m'', blk, hb, hblk, hR⟩ := entry_R (csp := fa.sp) hgs hwf hmem hfr hlo htop hsrel
     ⟨hB.ainv, hB.sinv⟩ hainv (hB.mem.dom (vaEntry_dom hent)) htypes hin (fun h => absurd rfl (h _ _ _ _ _)) hA.heap
+  have hns := named_slot (fn_facts hgs hmem).1.resVa vs
+  rw [hns.1] at hb; rw [hns.2] at hR
   exact ⟨_, _, Plus.single' (l := none)
     (Cfg.FStep.call (Cfg.FCallStep.internal hres hfd hsig hvs hfr hlo hwin hent hb hblk)), hR _ rfl⟩
 
@@ -414,7 +428,7 @@ theorem call_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF 
   · intro u fn' hmx hfit
     obtain ⟨fn, hfd, rfl⟩ := findDef_selFunc hmx
     rw [abi_named hab, selFunc_params, selFunc_pflt fn (fn_facts hgs (findDef_mem hfd)).1.sig,
-      argsFit_of_types fn.params 0
+      argsFit_of_types fn.paramTys 0
       (call_types hgs (findDef_mem hfd) (hsigs _ _ hfd) hok (evalList_types hvs))] at hfit
     cases hfit
   · intro hnone hunit hx
@@ -482,11 +496,11 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         have hfit : argsFit (selFunc (O u) fn).params (selFunc (O u) fn).pflt
             (namedArgs (selFunc (O u) fn).va (selFunc (O u) fn).params.length (abiArgs ρs rs)) = true := by
           rw [abi_named hab, selFunc_params, selFunc_pflt fn (fn_facts hgs (findDef_mem hfd')).1.sig]
-          exact argsFit_of_types fn.params 0
+          exact argsFit_of_types fn.paramTys 0
             (call_types hgs (findDef_mem hfd') (hsigs _ _ hfd') hok (evalList_types hvs))
         have hsp : ({ a with regs := ρs } : Act).sp = fa.sp := hA.sp
         rcases flat_int_or_fault hc rfl hvs hfd' hfr with ⟨hlo, hwin, m', hent⟩ | hlt
-        · obtain ⟨ρ, hin⟩ := argsIn_exists fn.params 0
+        · obtain ⟨ρ, hin⟩ := argsIn_exists fn.paramTys 0
             (call_types hgs (findDef_mem hfd') (hsigs _ _ hfd') hok (evalList_types hvs))
           rw [← abi_named hab, ← selFunc_params] at hin
           rw [← abi_vaSize (opt := O u) hab] at hwin
@@ -560,11 +574,11 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         have hfit : argsFit (selFunc (O u) fn).params (selFunc (O u) fn).pflt
             (namedArgs (selFunc (O u) fn).va (selFunc (O u) fn).params.length (abiArgs ρs rs)) = true := by
           rw [abi_named hab, selFunc_params, selFunc_pflt fn (fn_facts hgs (findDef_mem hfd')).1.sig]
-          exact argsFit_of_types fn.params 0
+          exact argsFit_of_types fn.paramTys 0
             (call_types hgs (findDef_mem hfd') (hsigs _ _ hfd') hok (evalList_types hvs))
         have hsp : ({ a with regs := ρs } : Act).sp = fa.sp := hA.sp
         rcases flat_int_or_fault hc hres hvs hfd' hfr with ⟨hlo, hwin, m', hent⟩ | hlt
-        · obtain ⟨ρ, hin⟩ := argsIn_exists fn.params 0
+        · obtain ⟨ρ, hin⟩ := argsIn_exists fn.paramTys 0
             (call_types hgs (findDef_mem hfd') (hsigs _ _ hfd') hok (evalList_types hvs))
           rw [← abi_named hab, ← selFunc_params] at hin
           rw [← abi_vaSize (opt := O u) hab] at hwin

@@ -75,11 +75,11 @@ theorem main_spec (hLp : PLink L E u bp bc) (hL : RmLink L u bl) (hrr : L.resolv
       lt := ⟨hfr hb₄, hfr hb₃, hfr hb₁, hfr hb₂⟩
       next := by rw [hp₁.next]; simp
       cb := by simpa using hc₁ 0 (by decide) (mLV_eq u (x := "buf") (by simp)) (mLV_buf_obj hT _)
-      cs := hc₁ 1 (by decide) (mLV_eq u (x := "sum") (by simp)) ((mLV_sum_int hT).obj.local _)
-      cn := hc₁ 2 (by decide) (mLV_eq u (x := "n") (by simp)) ((mLV_int hT (by simp)).obj.local _)
-      ci := hc₁ 3 (by decide) (mLV_eq u (x := "i") (by simp)) ((mLV_int hT (by simp)).obj.local _)
-      cl := hc₁ 4 (by decide) (mLV_eq u (x := "len") (by simp)) ((mLV_int hT (by simp)).obj.local _)
-      csh := hc₁ 5 (by decide) (mLV_eq u (x := "shown") (by simp)) ((mLV_int hT (by simp)).obj.local _)
+      cs := hc₁ 1 (by decide) (mLV_eq u (x := "sum") (by simp)) ((mLV_sum_int hT).obj.local _ _)
+      cn := hc₁ 2 (by decide) (mLV_eq u (x := "n") (by simp)) ((mLV_int hT (by simp)).obj.local _ _)
+      ci := hc₁ 3 (by decide) (mLV_eq u (x := "i") (by simp)) ((mLV_int hT (by simp)).obj.local _ _)
+      cl := hc₁ 4 (by decide) (mLV_eq u (x := "len") (by simp)) ((mLV_int hT (by simp)).obj.local _ _)
+      csh := hc₁ 5 (by decide) (mLV_eq u (x := "shown") (by simp)) ((mLV_int hT (by simp)).obj.local _ _)
       priv := fun c h1 h2 blk hb => by
         obtain ⟨blk', hb', hs, -⟩ := hp₁.new c h1 (by simpa using h2)
         rw [hb'] at hb; cases hb; exact hs }

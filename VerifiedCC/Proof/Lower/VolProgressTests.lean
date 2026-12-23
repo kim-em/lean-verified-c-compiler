@@ -44,7 +44,7 @@ body, with `v` holding 7. -/
 def vState : C.State := .expr vload .discard (.endBlock [] .stop) dblAct [] (mem 8 seven vI2)
 
 /-- The read is a volatile scalar load (`VolOK`). -/
-theorem vload_volOK : Progress.VolOK LD.target (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy :=
+theorem vload_volOK : Progress.VolOK LD.target (LD.enums dblAct.unit) (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy :=
   ⟨rfl, ⟨_, rfl, rfl⟩, rfl, id⟩
 
 /-- It has the runtime expression facts (`GR`, through `NodeOK`'s
@@ -93,7 +93,7 @@ theorem vState_steps (E : C.EnvSpec) (log : List C.Event) : ∃ l s', C.Step LD 
 /-- `v` holding 7 reads 7, with the event of address 20, in this
 activation (`VolStep` asks only the target). -/
 theorem vState_volStep :
-    C.VolStep LD vload (mem 8 seven vI2) (.vol false 20 (.mk 32 7))
+    C.VolStep LD dblAct vload (mem 8 seven vI2) (.vol false 20 (.mk 32 7))
       (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 seven vI2) :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
     (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (by simp [C.WriteClash]) (reveal16 (off := 4))
@@ -103,7 +103,7 @@ theorem vState_volStep :
 20 and the 32-bit value 7, the value 7 read with its touch, and the
 memory unchanged. -/
 theorem vState_volStep_det {ev : C.Event} {r' : C.RExpr} {m' : C.Mem}
-    (h : C.VolStep LD vload (mem 8 seven vI2) ev r' m') :
+    (h : C.VolStep LD dblAct vload (mem 8 seven vI2) ev r' m') :
     ev = .vol false 20 (.mk 32 7) ∧ r' = .val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩] ∧
       m' = mem 8 seven vI2 := by
   cases h with
@@ -303,10 +303,10 @@ theorem vState_step_read (E : C.EnvSpec) (log : List C.Event) {l : Option C.Even
       generalize hl : C.RExpr.loc (.blk 0 4 .whole) [] = r at hu
       cases hu <;> first
         | (cases hl; done)
-        | (subst hl; exact absurd ‹C.RedInSlice _ (.loc _ _)› (by simp [C.RedInSlice]))
-        | (subst hl; exact absurd ‹C.RedReadsPick _ _ (.loc _ _) _ _ _› (by rintro ⟨_, _, _, _, h, -⟩; simp [C.readTarget] at h))
+        | (subst hl; exact absurd ‹C.RedInSlice _ _ (.loc _ _)› (by simp [C.RedInSlice]))
+        | (subst hl; exact absurd ‹C.RedReadsPick _ _ _ (.loc _ _) _ _ _› (by rintro ⟨_, _, _, _, h, -⟩; simp [C.readTarget] at h))
         | (subst hl; exact absurd ‹C.NullptrRedex (.loc _ _)› (by simp [C.NullptrRedex]))
-        | (subst hl; exact absurd ‹C.BFRedex _ (.loc _ _)› (fun h => by cases h))
+        | (subst hl; exact absurd ‹C.BFRedex _ _ (.loc _ _)› (fun h => by cases h))
         | (subst hl; exact absurd ‹C.accessed (.loc _ _) = some _› (by simp [C.accessed]))
   case stmtExprS => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
   case stmtExprUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
@@ -314,16 +314,16 @@ theorem vState_step_read (E : C.EnvSpec) (log : List C.Event) {l : Option C.Even
   case vol =>
     have hp := ‹C.Plug vload _ _ _›
     rcases plug_vload hp with rfl | rfl
-    · obtain ⟨rfl, rfl, rfl⟩ := vState_volStep_det ‹C.VolStep _ _ _ _ _ _›
+    · obtain ⟨rfl, rfl, rfl⟩ := vState_volStep_det ‹C.VolStep _ _ _ _ _ _ _›
       rw [plug_vload_self hp]; exact ⟨rfl, rfl⟩
-    · cases ‹C.VolStep _ _ _ _ _ _›
-  case volRMW => rcases plug2_vload ‹C.Plug2 vload _ _ _ _ _› with rfl | rfl <;> cases ‹C.VolRMW _ _ _ _ _ _ _›
-  case volRMWReadConflictUB => rcases plug2_vload ‹C.Plug2 vload _ _ _ _ _› with rfl | rfl <;> cases ‹C.VolRMW _ _ _ _ _ _ _›
+    · cases ‹C.VolStep _ _ _ _ _ _ _›
+  case volRMW => rcases plug2_vload ‹C.Plug2 vload _ _ _ _ _› with rfl | rfl <;> cases ‹C.VolRMW _ _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => rcases plug2_vload ‹C.Plug2 vload _ _ _ _ _› with rfl | rfl <;> cases ‹C.VolRMW _ _ _ _ _ _ _ _›
   case volRMWUB => rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> simp [C.VolRMWRedex, vload] at *
   case volUB =>
     rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl
-    · have hno := ‹¬∃ ev r'' m', C.VolStep LD vload _ ev r'' m'›
-      cases ‹C.RevealPick _ vload _ _› with
+    · have hno := ‹¬∃ ev r'' m', C.VolStep LD dblAct vload _ ev r'' m'›
+      cases ‹C.RevealPick _ _ vload _ _› with
       | reveal hm => rw [revealMore7 hm] at hno; exact absurd ⟨_, _, _, vState_volStep⟩ hno
       | pick hm hrp hpk =>
         rw [revealMore7 hm] at hrp hpk
@@ -336,7 +336,7 @@ theorem vState_step_read (E : C.EnvSpec) (log : List C.Event) {l : Option C.Even
           simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
           obtain ⟨i, -, hi⟩ := hu
           simp only [blk, seven] at hi; split at hi <;> cases hi
-    · exact absurd ‹C.VolRedex _ (.loc _ _)› (by simp [C.VolRedex])
+    · exact absurd ‹C.VolRedex _ _ (.loc _ _)› (by simp [C.VolRedex])
 
 /-- **So the step progress gives is the volatile read**: the state
 steps (`SInvAt.progress`), and every step from it, the one progress

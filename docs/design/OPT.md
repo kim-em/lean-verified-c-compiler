@@ -251,7 +251,8 @@ violation, holds when no model-only failure is reachable.
   (`strs`), the visibility attributes (`visAttrs`), the globals and the
   declarations, and for each function its name, signature, slots, object
   tables (`Func.tables`, which give its slots' declared types, c17-profile
-  PR 3b), dynamic slots (`dyns`, milestone 9) and parameters, in order. `FuncSymsUnique`, the symbols and their C-side
+  PR 3b), dynamic slots (`dyns`, milestone 9), parameters, temp entry
+  parameter (`resParam`) and variadic record (`va`), in order. `FuncSymsUnique`, the symbols and their C-side
   sizes (`Bridge.symsOf`) and the startup blocks' C side are stated through these headers
   (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
   equality carries them to the units after the passes. `Cfg.funcIn` is
@@ -387,8 +388,9 @@ separate: `Opt.Pass` (`Compile/Opt/Pass.lean`) is the pass's data
 exact forms:
 
 * `header : ∀ g f, Header (P.func g f) = Header f`, where `Header f` is
-  `(f.name, f.sig, f.slots, f.tables, f.dyns, f.params)` (F7; `f.dyns`, the
-  dynamic slots, since milestone 9's PR 1b);
+  `(f.name, f.sig, f.slots, f.tables, f.dyns, f.params, f.resParam, f.va)`
+  (F7; `f.dyns`, the dynamic slots, since milestone 9's PR 1b; `f.resParam`,
+  the temp entry parameter, and `f.va`, the variadic record);
 * `pre`, `refs` (`∀ g k, Refs (P.unit g) k → Refs g k`) and `imports`
   (`∀ g k, Foreign g k → Foreign (P.unit g) k`). `Refs g` is the set of
   `RefKey`s of its blocks: `call (some f) sig` and `call none sig` for
@@ -1007,8 +1009,9 @@ progress) and what the lifting derives from the link's invariants
 environment violations). Each checker chooses its own certificate and
 relation within that shape. `LocalSim` includes the
 entry: the certified facts at each activation's
-entry must hold of its real entry state (every temporary indeterminate,
-`Cfg.Act.start`, and the parameters as bound), so that a fact preserved
+entry must hold of its real entry state (`Cfg.Act.start`: every
+temporary indeterminate but the temp entry parameter, which holds the
+first argument, and the slot parameters as bound), so that a fact preserved
 around a loop is also established before the loop. A
 dataflow certificate is the analysis's fact at the start of each block.
 The checker verifies, in **one pass over the blocks**, that these facts

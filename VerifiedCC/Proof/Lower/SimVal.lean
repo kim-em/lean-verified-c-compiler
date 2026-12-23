@@ -149,10 +149,10 @@ def IsFnPtr : CType → Prop
 
 /-- An access of a lowered scalar type, other than a function pointer,
 uses the chunk of the lowered type. -/
-theorem chunk_of_sty {T : Target} {q : QualType} {t : Sty} {c : C.Chunk} {al : Nat}
-    (hs : styOf? T q.ty = some t) (hf : ¬ IsFnPtr q.ty) (hnb : q.ty ≠ .int .bool) (ha : C.accessOf T q = some (c, al)) :
-    c = Cfg.chunkOf t ∧ C.alignOf T q.ty = some al := by
-  have hca : C.chunkOf T q.ty = some c ∧ C.alignOf T q.ty = some al := by
+theorem chunk_of_sty {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {t : Sty} {c : C.Chunk} {al : Nat}
+    (hs : styOf? T q.ty = some t) (hf : ¬ IsFnPtr q.ty) (hnb : q.ty ≠ .int .bool) (ha : C.accessOf T es q = some (c, al)) :
+    c = Cfg.chunkOf t ∧ C.alignOf T es q.ty = some al := by
+  have hca : C.chunkOf T es q.ty = some c ∧ C.alignOf T es q.ty = some al := by
     simp only [C.accessOf] at ha
     split at ha
     · rename_i hc hal; cases ha; exact ⟨hc, hal⟩
@@ -172,7 +172,7 @@ theorem chunk_of_sty {T : Target} {q : QualType} {t : Sty} {c : C.Chunk} {al : N
             cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs
           rw [this] at hs
           cases hw : bitsOf (T.intWidth k) <;> simp [hw] at hs
-      have hc' : C.chunkOf T (.int k) = some (.int (T.intLayout k).size (T.isSigned k)) := by
+      have hc' : C.chunkOf T es (.int k) = some (.int (T.intLayout k).size (T.isSigned k)) := by
         cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs
       rw [hc'] at hc; cases hc
       obtain ⟨-, -, rfl⟩ := styOf_int hs hb
@@ -186,9 +186,9 @@ theorem chunk_of_sty {T : Target} {q : QualType} {t : Sty} {c : C.Chunk} {al : N
 /-- An access of `_Bool`: the C semantics' `_Bool` chunk, one byte,
 which the lowering's unsigned byte reads and writes the same way but
 for the non-value representations (`ExprBool.lean`). -/
-theorem chunk_of_bool {T : Target} {q : QualType} {c : C.Chunk} {al : Nat}
-    (hq : q.ty = .int .bool) (ha : C.accessOf T q = some (c, al)) :
-    c = .bool ∧ C.alignOf T q.ty = some al := by
+theorem chunk_of_bool {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {c : C.Chunk} {al : Nat}
+    (hq : q.ty = .int .bool) (ha : C.accessOf T es q = some (c, al)) :
+    c = .bool ∧ C.alignOf T es q.ty = some al := by
   simp only [C.accessOf] at ha
   split at ha
   · rename_i hc hal; cases ha; rw [hq] at hc; exact ⟨by simpa [C.chunkOf] using hc.symm, hal⟩
@@ -280,15 +280,15 @@ theorem load_bool_int {m m' : C.Mem} {al p b off} {v : C.Val} (h : m.Load .bool 
 lowered `load` at `t` (`readKind_loadAt`; a `_Bool`'s read is no
 character read, and reads as the unsigned byte's; a pointer to a
 function's is the marked `load`'s, at `IR.fnChunk`). -/
-theorem ChunkR.loadAt {T : Target} {q : QualType} {c : C.Chunk} {t : Sty} {al' : Nat} (hacc : C.accessOf T q = some (c, al'))
+theorem ChunkR.loadAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {c : C.Chunk} {t : Sty} {al' : Nat} (hacc : C.accessOf T es q = some (c, al'))
     (h : ChunkR c t) {m m' : C.Mem} {al p b off} {v : C.Val}
-    (hl : m.LoadV c al p b off m' v) : IR.LoadAt (readKind T q) m (Cfg.chunkOf t) al p b off m' v := by
+    (hl : m.LoadV c al p b off m' v) : IR.LoadAt (readKind T es q) m (Cfg.chunkOf t) al p b off m' v := by
   rcases h with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact readKind_loadAt hacc hl
-  · have hf : readKind T q = .plain := by unfold readKind; rw [hacc]; rfl
+  · have hf : readKind T es q = .plain := by unfold readKind; rw [hacc]; rfl
     rw [hf]
     exact load_bool_int (hl.load_of_nonPick rfl)
-  · have hf : readKind T q = .fnPtr := by unfold readKind; rw [hacc]
+  · have hf : readKind T es q = .fnPtr := by unfold readKind; rw [hacc]
     rw [hf]
     exact hl
 

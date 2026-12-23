@@ -52,17 +52,23 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
 * `array_compat_designation`: `(int (*)[])&uw.a` keeps designating
   `uw.a` (compatible array types, `sameObjTy`), so a copy from it
   touches no volatile object;
-* `enum_member_designation`: for `union { enum E e; volatile long v; } u`,
+* `enum_member_designation`: for `union { enum E e; volatile long v;
+  enum E ea[2]; enum E a2[2][2]; } u`,
   `*(unsigned char *)&u.e` is a byte of `u.e` (the enumerated type,
   complete in the unit, has the size of its compatible type,
-  `nameSize`), and touches nothing; `((unsigned char *)&u.e)[5]`, past
-  `u.e`'s four bytes, is judged by the block's bits, and touches none
+  `typeSize`), and touches nothing; `VolTouch` asked directly at offset
+  5 (the expression `((unsigned char *)&u.e)[5]`, past `u.e`'s four
+  bytes and so outside the arithmetic C17 6.5.6p8 allows from `&u.e`,
+  stands only for the supplied offset) falls back to the block's bits,
+  and touches none
   (each bit of `u.v` there is also `u.ea[1]`'s); and
   `*(unsigned char *)&u.ea[1]` is a byte of element 1 of `enum E ea[2]`
-  (`elemLoc` sizes the elements by `nameSize`), and
+  (`elemLoc` sizes the elements by `typeSize`), and
   `*(unsigned char *)&u.a2[1][0]` one of row 1 of `enum E a2[2][2]`
-  (`nameSize` of `enum E [2]`); `volRanges_union_enum`: a volatile
-  enumerated member takes a union's every byte (stricter than C17);
+  (`typeSize` of `enum E [2]`); `volRanges_union_enum`: a volatile
+  enumerated member whose entry the table lacks (an unsized test
+  fixture) takes a union's every byte, conservatively; with a complete
+  entry compatible with `unsigned int` it takes its own four;
 * `bf_vol_read_ub`, `bf_member_not_touch`, `bf_shared_byte`: a bit-field
   access (`RedUB.volBitField`) through `(*p).f` to a volatile structure
   is undefined, by the field's bits; `s.f` beside a volatile member `s.v`
@@ -161,7 +167,7 @@ theorem vol_fnptr_add_not_ub (a : Act) : ¬ RedUB ⟨L, a⟩ ipgR (mem 8 seven S
     cases hres'
     obtain ⟨-, i, -, hu⟩ := hrm.pickAt rfl hpk
     simp only [SemTestsVolatile.blk, seven] at hu; split at hu <;> cases hu
-  | _ => (try cases ‹BFRedex _ _›) <;>
+  | _ => (try cases ‹BFRedex _ _ _›) <;>
     simp_all [NullptrRedex, bfAccessed, vaAccessed, ipgR, RExpr.done]
 
 /-! ### `nullptr_t` -/
@@ -677,12 +683,18 @@ def uveComp : Composite :=
     members := #[{ name := some "x", type := .mk (.enum 0) { volatile := true } none, offset := 0, align := 4 },
       { name := some "b", type := .mk (.array ucharTy (.fixed 16)) {} none, offset := 0, align := 1 }] }
 
-/-- **A volatile member of an enumerated type takes a union's every
-byte** (stricter than C17, docs/C-SEMANTICS.md: the rules size no
-enumerated type), so a character access by the bytes past it,
-`((unsigned char *)&u)[12]`, meets it. The intake refuses the member
-(`union-volatile-enum-member.c`). -/
-theorem volRanges_union_enum : volRanges T #[uveComp] 16 (.mk (.composite 0) {} none) = [(0, 16)] := by decide
+/-- `enum E { A }`, compatible with `unsigned int`. -/
+def uveEs : Array EnumInfo :=
+  #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
+
+/-- **A volatile member of an enumerated type the table does not size
+takes a union's every byte** (a conservative range for an unsized test
+fixture; here the table is empty): the range contains byte 12. With a
+complete entry compatible with `unsigned int` the member is sized at
+its own four bytes (C17 6.7.2.2p4), and the range does not. The intake
+refuses the member (`union-volatile-enum-member.c`). -/
+theorem volRanges_union_enum : volRanges T #[uveComp] #[] 16 (.mk (.composite 0) {} none) = [(0, 16)] ∧
+    volRanges T #[uveComp] uveEs 16 (.mk (.composite 0) {} none) = [(0, 4)] := by decide
 
 /-- `*(unsigned int *)&u.e`. -/
 def uintOfE : Ast.Expr :=
@@ -751,7 +763,7 @@ theorem asm_vol_out_ub (log : List Event) (k : Cont) (a : Act) :
    .asmTrap trivial⟩
 
 /-- The register outputs of a block with one operand do not overlap. -/
-theorem asm_single_disjoint {m : Mem} {items : List AsmItem} (h : items.length = 1) : AsmOutsDisjoint T m items := by
+theorem asm_single_disjoint {m : Mem} {items : List AsmItem} (h : items.length = 1) : AsmOutsDisjoint T #[] m items := by
   intro i j it jt _ _ _ _ _ _ _ _ _ _ _ _ hij hi hj
   have hi' := (List.getElem?_eq_some_iff.1 hi).1
   have hj' := (List.getElem?_eq_some_iff.1 hj).1
@@ -776,7 +788,7 @@ theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
     simp [asmItems, SemTestsAsm.outInfo, SemTestsAsm.mkInfo, SemTestsAsm.oR] at hm
     subst hm; exact absurd hrw (by decide)
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | allocaUB _ hp _ _ _ => cases hp
@@ -800,7 +812,7 @@ theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
       SemTestsAsm.share_none (by simp [asmMemory, SemTestsAsm.outInfo, SemTestsAsm.mkInfo]), trivial⟩
 
 theorem rwInfo_ok :
-    AsmItemsOK T #[] (asmItems rwInfo #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [.loc (.blk 0 0 .whole) []]) := by
+    AsmItemsOK T #[] #[] (asmItems rwInfo #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [.loc (.blk 0 0 .whole) []]) := by
   intro it hit
   simp [asmItems, rwInfo, SemTestsAsm.mkInfo, SemTestsAsm.oR] at hit
   subst hit
@@ -811,7 +823,7 @@ theorem rwInfo_ok :
 theorem asm_vol_rw_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0 .whole) [])
       (.asmOp rwInfo #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [none] 0) k a stk vxMem) none .wrong :=
-  .asmVolUB (j := 0) (rs := [.loc (.blk 0 0 .whole) []]) rfl rfl rfl rfl (by decide) rfl rfl rfl rfl vx_resolve rfl
+  .asmVolUB (j := 0) (rs := [.loc (.blk 0 0 .whole) []]) rfl rfl rfl rfl (by vdecide) rfl rfl rfl rfl vx_resolve rfl
     (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (asm_single_disjoint (by simp [asmItems, rwInfo, SemTestsAsm.mkInfo])) rwInfo_ok .refl vx_placed
 
@@ -831,7 +843,7 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl⟩ := hh; rfl
   have hov : ∀ {m₀ : Mem}, m₀.blocks 0 = vxMem.blocks 0 →
-      ¬ AsmOutsDisjoint T m₀ (asmItems ovVInfo #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy] #[]
+      ¬ AsmOutsDisjoint T #[] m₀ (asmItems ovVInfo #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy] #[]
         [.loc (.blk 0 0 .whole) [], .loc (.blk 0 0 .whole) []]) := by
     intro m₀ hb0 hd
     have hr0 : Mem.Resolve m₀ (.blk 0 0 .whole) 4 4 0 0 := .blk hb0 rfl rfl (by decide) (SemTestsAsm.aligned hb0 rfl (by decide))
@@ -843,7 +855,7 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
   | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ hd _ hrm =>
     obtain rfl := hrs2 hr; exact hov (SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl) hd
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | allocaUB _ hp _ _ _ => cases hp
@@ -927,7 +939,7 @@ theorem asm_place_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : 
   | asmUB _ _ _ hrm hpl => exact dup_not_placed ⟨_, hrm, hpl⟩
   | asmVolUB _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrm hpl => exact dup_not_placed ⟨_, hrm, hpl⟩
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | allocaUB _ hp _ _ _ => cases hp
@@ -1011,7 +1023,7 @@ theorem revealMore_fields {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
 resolves, and its two outputs overlap: at offset 0 where the buffer's
 address is a multiple of 4, at offset 2 otherwise. -/
 theorem ovp_overlap {m₀ : Mem} (hrm : Mem.RevealMore ovpMem m₀) (hpl : m₀.AllPlaced) :
-    ¬ AsmOutsDisjoint T m₀ (asmItems ovpInfo ovpOuts #[] ovpRs) := by
+    ¬ AsmOutsDisjoint T #[] m₀ (asmItems ovpInfo ovpOuts #[] ovpRs) := by
   intro hd
   obtain ⟨blk, hb1, heq⟩ := revealMore_fields hrm (b := 1) (blk := bufBlk) rfl
   have hal : blk.align = 2 := congrArg Block.align heq
@@ -1054,7 +1066,7 @@ theorem asm_vol_overlap_placed_not_ub (log : List Event) (k : Cont) (a : Act) (s
   | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ hd _ hrm hpl =>
     obtain rfl := hrs hr; exact ovp_overlap hrm hpl hd
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | allocaUB _ hp _ _ _ => cases hp
@@ -1078,7 +1090,7 @@ def mixVInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .readWrite, SemTes
 /-- Its operands have no meaning: a register output of a volatile
 object (`AsmItemsOK`). -/
 theorem mixV_not_ok :
-    ¬ AsmItemsOK T #[] (asmItems mixVInfo #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsVolatile.vintTy] #[]
+    ¬ AsmItemsOK T #[] #[] (asmItems mixVInfo #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsVolatile.vintTy] #[]
       [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) []]) := by
   intro hok
   have := (hok _ (List.mem_cons_of_mem _ (List.mem_singleton_self _))).1 (by decide)
@@ -1103,7 +1115,7 @@ theorem asm_vol_mixed_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List
   | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ _ hok =>
     obtain rfl := hrs2 hr; exact mixV_not_ok hok
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | allocaUB _ hp _ _ _ => cases hp
@@ -1301,7 +1313,7 @@ outside the slice on the baseline target (`BFRedex`), so
 `RedUB.volBitField` does not apply, though its bits are volatile. -/
 theorem bf_vol_ld_not_ub : ¬ RedUB XB bfLd (memB vsbTy) := by
   have hnf : ∀ f, fltFmt T .longDouble ≠ some f := fun f h => by cases h
-  have hnb : ¬ BFRedex T bfLd := by
+  have hnb : ¬ BFRedex T #[] bfLd := by
     intro hb
     cases hb with
     | compound _ _ _ _ hc => obtain ⟨_, hc⟩ := hc; cases hc
@@ -1355,7 +1367,7 @@ def ubfComp : Composite :=
 /-- **An unnamed bit-field is padding, not a volatile object** (C17
 6.7.2.1p12): it gives no volatile bytes, though its type is volatile, so
 neither `m` nor a copy of the structure touches one. -/
-theorem volRanges_unnamed_bitfield : volRanges T #[ubfComp] 4 (.mk (.composite 0) {} none) = [] := by decide
+theorem volRanges_unnamed_bitfield : volRanges T #[ubfComp] #[] 4 (.mk (.composite 0) {} none) = [] := by decide
 
 /-! ### `va_list` -/
 
@@ -1411,7 +1423,7 @@ theorem va_vol_long_double_not_ub :
   | placed _ hs => cases hs.2.2.1
   | volVa _ _ _ _ hs => cases hs.2.2.1
   | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
-  | _ => (try cases ‹BFRedex _ _›) <;>
+  | _ => (try cases ‹BFRedex _ _ _›) <;>
     simp_all [NullptrRedex, accessed, bfAccessed, SemTestsVarargs.argR]
 
 /-! ### Whole structures and unions -/
@@ -1478,7 +1490,7 @@ theorem agg_vol_unlaid_not_ub :
   | nullptrAccess hn => cases hn.2
   | volObj ha _ _ hc =>
     simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha
-    rw [show volAccessOf SemTestsStructAbi.X.L.target (SemTestsStructAbi.lv eTyS).ty = none from rfl] at hc; cases hc
+    rw [show volAccessOf SemTestsStructAbi.X.L.target (SemTestsStructAbi.X.L.enums SemTestsStructAbi.X.act.unit) (SemTestsStructAbi.lv eTyS).ty = none from rfl] at hc; cases hc
   | bitField _ hb => cases hb
   | volBitField ha => cases ha
   | volVa ha => cases ha
@@ -1744,8 +1756,8 @@ theorem agg_vol_flex_not_ub (ty : QualType) (hty : ty = fvTy ∨ ty = fuTy) :
   | volObj ha _ _ hc =>
     simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha
     first
-    | (rw [show volAccessOf Xfv.L.target (SemTestsStructAbi.lv fvTy).ty = none from rfl] at hc; cases hc)
-    | (rw [show volAccessOf Xfv.L.target (SemTestsStructAbi.lv fuTy).ty = none from rfl] at hc; cases hc)
+    | (rw [show volAccessOf Xfv.L.target (Xfv.L.enums Xfv.act.unit) (SemTestsStructAbi.lv fvTy).ty = none from rfl] at hc; cases hc)
+    | (rw [show volAccessOf Xfv.L.target (Xfv.L.enums Xfv.act.unit) (SemTestsStructAbi.lv fuTy).ty = none from rfl] at hc; cases hc)
   | bitField _ hb => cases hb
   | volBitField ha => cases ha
   | volVa ha => cases ha
