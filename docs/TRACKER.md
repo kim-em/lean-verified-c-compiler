@@ -1328,7 +1328,13 @@ then `Common.MachineSpecOf`), and must be listed once in
 `scripts/statement-deps.sh` tracks what it depends on (a golden file in
 `tests/statement-deps/`), and `scripts/check-axioms.sh` requires it to
 be proved, listed in `scripts/main-unproved.txt`, or registered in
-`scripts/main-external.txt` (docs/design/EXTERNAL-PROOFS.md).
+`scripts/main-external.txt` (docs/design/EXTERNAL-PROOFS.md). The
+corollary is optional and, for now, no general row lists it: its
+closure reaches `Compile.compileObj`, so its golden file would change
+with every compiler edit. It is the compiler's theorem applied to the
+units, so leaving it out does not narrow the guarantee; if it must be
+tracked, it is to be stated over a compiler parameter, as the
+milestone-3 statements are.
 `NAMESPACE.units` is a definition in `file` whose value is, as written,
 the row's units in link order: `[NAMESPACE.U1, …, NAMESPACE.Un]` for a
 row of several units, `[NAMESPACE.program]` for one, each declared in

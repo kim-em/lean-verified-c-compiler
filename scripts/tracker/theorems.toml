@@ -44,7 +44,8 @@
 #               statements are about every input of the program, not one
 #               run (a sample row has no kind). Its ast module is generated
 #               and checked as a sample row's; its statements are one or
-#               two (the C theorem's, then optionally the corollary's),
+#               two (the C theorem's, then optionally the corollary's,
+#               which no row lists yet: docs/TRACKER.md, General theorems),
 #               each naming `NAMESPACE.units`, a definition in `file`
 #               whose value is the row's units in link order as written
 #               (`[NAMESPACE.program]` for one unit), and each listed in

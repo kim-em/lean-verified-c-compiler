@@ -3113,9 +3113,12 @@
   ]
  },
  "docs/TRACKER.md": {
-  "digest": "e4f6e871b2789b2184c75411534cb6a9056b4de64a8a8ddfa2d6516c45f98378"
+  "digest": "38215b65293da00600f1136f348667edf187e5b1c8ee4c7f70b874bd553eb7e6"
  },
  "scripts/tracker/theorem-ast.py": {
   "digest": "79421431026398c2e6cb805e2a78bbc702456e15e25f94c00d1a9c766c6cb841"
+ },
+ "scripts/tracker/theorems.toml": {
+  "digest": "cc2d54a5182052053cb8549aacf5ccbcb6ed24353b1a9a6ad238b39c6a7a39cc"
  }
 }
