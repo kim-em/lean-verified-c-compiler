@@ -82,7 +82,6 @@ theorem slice_isScalar {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q :
   · simp [IsScalar, QualType.ty, Slice.enumSliceKind?_enumKind hes]
   · trivial
 
-/-- An integer type has its own kind in any enum table (`intKindIn`). -/
 /-- A type with an integer kind that is not enumerated is an integer type. -/
 theorem int_of_intKindIn {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} (h : ∃ k, intKindIn es t = some k)
     (hne : ∀ e, t ≠ .enum e) : ∃ k, t = .int k := by
@@ -92,6 +91,7 @@ theorem int_of_intKindIn {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} (h 
   | enum e => exact absurd rfl (hne e)
   | _ => simp [intKindIn] at hk
 
+/-- An integer type has its own kind in any enum table (`intKindIn`). -/
 theorem intKindIn_of {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} (h : ∃ k, t = .int k) :
     ∃ k, intKindIn es t = some k := by
   obtain ⟨k, rfl⟩ := h; exact ⟨k, rfl⟩
