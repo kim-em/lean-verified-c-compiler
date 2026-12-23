@@ -149,16 +149,21 @@ cross_check() {
 }
 cross_check scripts/main-proved.txt scripts/main-statements.txt scripts/main-unproved.txt scripts/main-external.txt || status=1
 # external_statements LIST: each statement registered in LIST is a
-# definition of a closed Prop (scripts/ExternalProbe.lean --statement), the
-# only shape the external check can compare. Exit 2 if the modules do not
-# build.
+# definition of a closed Prop declared in the module LIST names with it
+# (scripts/ExternalProbe.lean --statement), the only shape the external
+# check can compare. Exit 2 if the modules do not build.
 external_statements() {
+  local pairs=() m n rest
   mt_list=$1 mt_stmt=0; . scripts/main-theorems.sh
   [ "${#mt_names[@]}" -gt 0 ] || return 0
   if [ -z "${probe_lib-}" ]; then
     LAKE_RESTORE_ARTIFACTS=true lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "check-axioms: the external statements' modules do not build" >&2; return 2; }
   fi
-  lean_run scripts/ExternalProbe.lean --statement "$mt_modules" "${mt_names[@]}"
+  while read -r m n rest || [ -n "$m" ]; do
+    case "$m" in ''|'#'*) continue ;; esac
+    pairs+=("$m" "$n")
+  done < "$1"
+  lean_run scripts/ExternalProbe.lean --statement "${pairs[@]}"
 }
 external_statements scripts/main-external.txt; rc=$?
 [ $rc -eq 2 ] && exit 2
@@ -188,6 +193,8 @@ theorem probeWeak : 1 = 1 := rfl
 def probeStmtBad : Prop := 1 = 2
 theorem probeAxStmt : probeStmtBad := probeAx
 def probeNotProp : Nat := 0
+universe u in
+def probeUStmt : Prop := Nonempty PUnit.{u}
 def probeEntry (o p : Nat) : Except String Nat := .ok (o + p)
 def probeForget (n : Nat) : Int := n
 def probeCompiler (o p : Nat) : Except String Int := (probeEntry o p).map probeForget
@@ -449,11 +456,20 @@ printf 'AxiomProbe probeStmt\n' > "$scratch/ext-ok.txt"
 external_statements "$scratch/ext-ok.txt" >/dev/null 2>&1 \
   && echo "PASS check-axioms selftest: a registered closed Prop statement is accepted" \
   || { echo "FAIL check-axioms selftest: a registered closed Prop statement was refused"; status=1; }
-for bad in probeCStmt probeNotProp probeExact; do
-  printf 'AxiomProbe %s\n' "$bad" > "$scratch/ext-bad.txt"
-  external_statements "$scratch/ext-bad.txt" >/dev/null 2>&1 \
-    && { echo "FAIL check-axioms selftest: registering $bad (no closed Prop definition) was accepted"; status=1; } \
-    || echo "PASS check-axioms selftest: registering $bad (no closed Prop definition) is refused"
+for bad in "probeCStmt:its type is not Prop" "probeNotProp:its type is not Prop" "probeExact:is not a definition" \
+    "probeUStmt:it has universe parameters"; do
+  printf 'AxiomProbe %s\n' "${bad%%:*}" > "$scratch/ext-bad.txt"
+  external_statements "$scratch/ext-bad.txt" >"$scratch/ext.log" 2>&1 \
+    && { echo "FAIL check-axioms selftest: registering ${bad%%:*} (no closed Prop definition) was accepted"; status=1; } \
+    || { grep -qF "${bad#*:}" "$scratch/ext.log" \
+      && echo "PASS check-axioms selftest: registering ${bad%%:*} (no closed Prop definition) is refused" \
+      || { echo "FAIL check-axioms selftest: registering ${bad%%:*} was refused without '${bad#*:}': $(head -3 "$scratch/ext.log")"; status=1; }; }
 done
+printf 'AxiomProbeDrv probeStmt\n' > "$scratch/ext-bad.txt"
+external_statements "$scratch/ext-bad.txt" >"$scratch/ext.log" 2>&1 \
+  && { echo "FAIL check-axioms selftest: a statement registered with a module that only imports it was accepted"; status=1; } \
+  || { grep -qF "probeStmt is declared in AxiomProbe, not AxiomProbeDrv" "$scratch/ext.log" \
+    && echo "PASS check-axioms selftest: a statement registered with a module that only imports it is refused" \
+    || { echo "FAIL check-axioms selftest: the misregistered module was refused for another reason: $(head -3 "$scratch/ext.log")"; status=1; }; }
 selftest_cross "a malformed externals row is refused" reject "M a A\n" "M A\nM B\n" "" "M B\n" "$(ext_row B M | sed 's/^commit = .*/commit = "main"/')"
 exit $status

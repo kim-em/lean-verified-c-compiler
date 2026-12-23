@@ -69,7 +69,6 @@ GOLDEN = os.path.join(REPO, "tests", "statement-deps")
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 LEAN_NAME = theoremrows.LEAN_NAME
-LEAN_FILE = theoremrows.LEAN_FILE
 REPO_URL = re.compile(r"https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -228,13 +227,13 @@ def check_record(where, rec):
     for k in IDENTITY + ("toolchain", "checked_at", "verdict"):
         if not isinstance(rec[k], str):
             raise ValueError(f"{where}: {k} must be a string")
-    if not REPO_URL.fullmatch(rec["repo"]):
+    if not REPO_URL.fullmatch(rec["repo"]) or rec["repo"].endswith((".git", ".")):
         raise ValueError(f"{where}: malformed repo {rec['repo']!r}")
     for k in ("theorem", "theorem_module", "statement", "statement_module"):
         if not LEAN_NAME.fullmatch(rec[k]):
             raise ValueError(f"{where}: malformed {k} {rec[k]!r}")
-    if not LEAN_FILE.fullmatch(rec["theorem_file"]):
-        raise ValueError(f"{where}: malformed theorem_file {rec['theorem_file']!r}")
+    if rec["theorem_file"] != rec["theorem_module"].replace(".", "/") + ".lean":
+        raise ValueError(f"{where}: theorem_file {rec['theorem_file']!r} is not theorem_module's file")
     if not (isinstance(rec["commit"], str) and COMMIT.fullmatch(rec["commit"])):
         raise ValueError(f"{where}: commit must be 40 hex digits")
     lc = rec["lvcc_commit"]
@@ -263,7 +262,7 @@ def check_record(where, rec):
         if sha is None or lc is None or not rec["toolchain"]:
             raise ValueError(f"{where}: a proved record has its lvcc commit, toolchain and listing digest")
     elif rec["verdict"] == "failed":
-        if not (isinstance(why, str) and why and why.isprintable() and len(why) <= REASON_MAX):
+        if not (isinstance(why, str) and why.strip() and why.isprintable() and len(why) <= REASON_MAX):
             raise ValueError(f"{where}: a failed record has a one-line reason of at most {REASON_MAX} characters")
     else:
         raise ValueError(f"{where}: verdict must be 'proved' or 'failed'")
@@ -316,6 +315,13 @@ def listing_sha256(data):
 
 def golden_path(statement, golden_dir=GOLDEN):
     return os.path.join(golden_dir, statement + ".txt")
+
+
+def needs_listing(entry, record):
+    """Whether the status of the entry with the record `record` (or None)
+    depends on the statement's listing: a proved record of the entry's
+    identity (status's last cases)."""
+    return record is not None and all(record[k] == entry[k] for k in IDENTITY) and record["verdict"] == "proved"
 
 
 def status(entry, record, golden):

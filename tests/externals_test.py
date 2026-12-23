@@ -5,8 +5,9 @@ tests/run.sh in the tracker area): scripts/tracker/externalrows.py's checks
 of externals.toml and of the check records, the page's status and
 rendering (generate.py), and scripts/tracker/external-check.py against
 local fixture repositories: a stand-in for this repository (a package
-`lvccfx` with one statement, `Stmt.Main : Prop`, and its golden file) and a
-proof repository whose commits each prove it, or fail to, one way. The
+`lvcc-fx` with the statements `Stmt.Main : Prop`, which the fixture rows
+name, and `Stmt.Other`, and the golden file of `Stmt.Main`) and a proof
+repository whose commits each prove it, or fail to, one way. The
 fixtures are built with the pinned toolchain, outside the artifact cache
 (they are throwaway). Nothing is fetched from the network.
 Prints one PASS/FAIL line per test; exits non-zero if any fails.
@@ -168,6 +169,11 @@ rec_refused("a failed record without a reason", "one-line reason", verdict="fail
 rec_refused("a record claiming a kernel replay", "kernel_rechecked must be false", kernel_rechecked=True)
 rec_refused("a record with a malformed theorem", "malformed theorem", theorem="two words")
 rec_refused("a record with a malformed repo", "malformed repo", repo="")
+rec_refused("a record with a repo URL ending in .git", "malformed repo", repo="https://github.com/o/proof.git")
+rec_refused("a record whose theorem_file is not its module's", "is not theorem_module's file",
+            theorem_file="Other.lean")
+rec_refused("a failed record with a blank reason", "one-line reason", verdict="failed", reason="   ",
+            statement_listing_sha256=None)
 rec_refused("an unknown verdict", "verdict must be", verdict="maybe")
 rec_refused("a local time", "checked_at", checked_at="2026-12-22T12:02:03+11:00")
 rec_refused("an impossible date", "checked_at", checked_at="2026-02-30T01:02:03Z")
@@ -263,7 +269,11 @@ check("page: times are Sydney time", gen.aedt("2026-12-22T01:02:03Z") in ("2026-
 TOOLCHAIN = open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8").read().strip()
 env = {k: v for k, v in os.environ.items() if k != "ELAN_TOOLCHAIN" and not k.startswith("GIT_")}
 env.update(LAKE_ARTIFACT_CACHE="false", LEAN_NUM_THREADS="2", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
-           GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+           GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com",
+           # The fixtures' commits are unsigned whatever the developer's
+           # configuration (init below makes them SHA-1).
+           GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="commit.gpgsign", GIT_CONFIG_VALUE_0="false",
+           GIT_CONFIG_KEY_1="tag.gpgsign", GIT_CONFIG_VALUE_1="false")
 SETUP_TIMEOUT = 900
 
 
@@ -286,7 +296,7 @@ def commit(repo, msg):
 G_ROOT = os.path.join(work, "pagecheckout")
 try:
     os.makedirs(G_ROOT)
-    sh("git", "init", "-q", "-b", "main", cwd=G_ROOT)
+    sh("git", "init", "-q", "--object-format=sha1", "-b", "main", cwd=G_ROOT)
     write(os.path.join(G_ROOT, "tests", "statement-deps", "Stmt.Main.txt"), G.decode())
     g_head = commit(G_ROOT, "golden")
     ptab = write(os.path.join(work, "page", "externals.toml"), toml_row())
@@ -310,6 +320,42 @@ try:
     check("page: an uncommitted listing that matches the record counts as unchecked",
           page_status(g_head2) == ("unchecked",
                                    "the statement listing in the generating checkout is not its committed file"))
+    sh("git", "checkout", "-q", "--", ".", cwd=G_ROOT)
+    check("page: a committed listing that differs from the record is stale", page_status(g_head2)[0] == "stale")
+    write(os.path.join(G_ROOT, "tests", "statement-deps", "Stmt.Main.txt"), G.decode() + "# other edit\n")
+    check("page: an uncommitted edit of a committed listing is unchecked, not stale",
+          page_status(g_head2)[0] == "unchecked")
+    os.remove(os.path.join(G_ROOT, "tests", "statement-deps", "Stmt.Main.txt"))
+    check("page: a committed listing deleted in the checkout is unchecked, not stale",
+          page_status(g_head2)[0] == "unchecked")
+    sh("git", "checkout", "-q", "--", ".", cwd=G_ROOT)
+    check("page: a page of an older revision is unchecked, not judged by the newer checkout's listing",
+          page_status(g_head)[0] == "unchecked")
+    # GIT_DIR naming another repository, whose HEAD is the published
+    # revision, does not redirect the provenance checks.
+    G2 = os.path.join(work, "pagecheckout2")
+    os.makedirs(G2)
+    sh("git", "init", "-q", "--object-format=sha1", "-b", "main", cwd=G2)
+    write(os.path.join(G2, "tests", "statement-deps", "Stmt.Main.txt"), G.decode())
+    g2_head = commit(G2, "golden elsewhere")
+    write(os.path.join(G_ROOT, "tests", "statement-deps", "Stmt.Main.txt"), G.decode())
+    os.environ["GIT_DIR"] = os.path.join(G2, ".git")
+    try:
+        check("page: GIT_DIR does not redirect the page's provenance checks", page_status(g2_head)[0] == "unchecked")
+    finally:
+        del os.environ["GIT_DIR"]
+    sh("git", "checkout", "-q", "--", ".", cwd=G_ROOT)
+    # A row whose status needs no listing does not read it.
+    lst = os.path.join(G_ROOT, "tests", "statement-deps", "Stmt.Main.txt")
+    os.remove(lst)
+    os.mkdir(lst)
+    try:
+        xs_ = gen.load_externals(G_ROOT, rev=g_head2, externals=ptab,
+                                 results=write(os.path.join(work, "page", "none.json"), "{}"), paths=ppaths)
+        check("page: an unreadable listing is not read for a row with no record", xs_["hello"][0]["status"] == "unchecked")
+    finally:
+        os.rmdir(lst)
+        sh("git", "checkout", "-q", "--", ".", cwd=G_ROOT)
 except (OSError, RuntimeError, gen.DataError) as e:
     check("page: the provenance fixture is made", False, str(e)[-500:])
 
@@ -319,7 +365,7 @@ P = os.path.join(work, "proof")
 PKG = "lvcc-fx"  # not an identifier: Lake writes «lvcc-fx» in the manifest
 try:
     os.makedirs(S)
-    sh("git", "init", "-q", "-b", "main", cwd=S)
+    sh("git", "init", "-q", "--object-format=sha1", "-b", "main", cwd=S)
     write(os.path.join(S, "lean-toolchain"), TOOLCHAIN + "\n")
     write(os.path.join(S, ".gitignore"), ".lake\n")
     write(os.path.join(S, "lakefile.toml"), f'name = "{PKG}"\ndefaultTargets = ["Stmt"]\n\n[[lean_lib]]\nname = "Stmt"\n')
@@ -340,7 +386,7 @@ try:
     sh("git", "checkout", "-q", "main", cwd=S)
     sh("git", "clone", "-q", S, S2, cwd=work)
     os.makedirs(P)
-    sh("git", "init", "-q", "-b", "main", cwd=P)
+    sh("git", "init", "-q", "--object-format=sha1", "-b", "main", cwd=P)
     ready = True
 except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
     check("checker: the fixture repositories are made", False, str(e)[-500:])
@@ -351,14 +397,17 @@ def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), pack
     """A commit of the proof repository: Proof.lean is `proof`; the
     manifest pins lvcc-fx at `url` (S), `rev` (Y)."""
     url, rev, extra = url or S, rev or Y, dict(extra or {})
-    for f in ("lakefile.lean", "Stmt.lean"):
+    for f in ("lakefile.lean", "Stmt.lean", "Dep.lean", "Other.lean"):
         if os.path.exists(os.path.join(P, f)):
             os.remove(os.path.join(P, f))
+    for d in ("Stmt", "src"):
+        if os.path.isdir(os.path.join(P, d)):
+            shutil.rmtree(os.path.join(P, d))
     write(os.path.join(P, "lean-toolchain"), (toolchain or TOOLCHAIN) + "\n")
     write(os.path.join(P, ".gitignore"), ".lake\n")
     write(os.path.join(P, "lakefile.toml"),
-          f'name = "proof"\n\n[[require]]\nname = "{PKG}"\ngit = "{url}"\nrev = "{rev}"\n\n'
-          '[[lean_lib]]\nname = "Proof"\n' + extra.pop("lakefile+", ""))
+          f'name = "proof"\n{extra.pop("lakefile-top", "")}\n[[require]]\nname = "{PKG}"\ngit = "{url}"\n'
+          f'rev = "{rev}"\n\n[[lean_lib]]\nname = "Proof"\n' + extra.pop("lakefile+", ""))
     man = {"version": "1.3.0", "packagesDir": packages_dir or ".lake/packages",
            "packages": [{"url": url, "type": "git", "subDir": None, "scope": "", "rev": rev, "name": f"«{PKG}»",
                          "manifestFile": "lake-manifest.json", "inputRev": rev, "inherited": False,
@@ -376,7 +425,7 @@ def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), pack
 GOOD = "import Stmt\ntheorem Proof.t : Stmt.Main := trivial\n"
 
 
-def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, ref_="main", **row):
+def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, ref_="main", timeout_=600, **row):
     """Run the checker on a row of commit `sha` (with the external and
     statement lists `lists`, if given); it must exit `want_rc` and print
     `want` (its verdict line, or its error). An exit 1 must record a failed
@@ -389,7 +438,7 @@ def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, ref_="main"
                         "nauty-canon", "--externals", t, "--programs", PROGRAMS, "--external-list", lists[0] or ext_list,
                         "--statements", lists[1] or stmts_list, "--elided", no_elided, "--results", res,
                         "--lvcc-root", S, "--lvcc-url", S, "--lvcc-ref", ref_, "--clone-from", P,
-                        "--scratch", os.path.join(work, "scratch"), "-j", str(jobs_), "--timeout", "600"],
+                        "--scratch", os.path.join(work, "scratch"), "-j", str(jobs_), "--timeout", str(timeout_)],
                        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     rec = None
     if os.path.exists(res):
@@ -407,7 +456,7 @@ def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, ref_="main"
 if ready:
     try:
         g_sha = variant(GOOD)
-        rec = run_check("a theorem of exactly the statement checks, and is current", g_sha, 0, ": current (")
+        rec = g_rec = run_check("a theorem of exactly the statement checks, and is current", g_sha, 0, ": current (")
         golden1 = open(os.path.join(S, "tests", "statement-deps", "Stmt.Main.txt"), "rb").read()
         check("checker: its record is valid, pins lvcc and has the standard axioms only",
               rec is not None and rec["lvcc_commit"] == Y and rec["toolchain"] == TOOLCHAIN
@@ -499,6 +548,62 @@ if ready:
         check("checker: a scratch directory under /tmp is refused before anything runs",
               p_.returncode == 2 and "may not be under /tmp" in p_.stdout, p_.stdout[-300:])
         run_check("more than 8 build threads is refused", g_sha, 2, "-j must be 1 to 8", jobs_=9)
+        p_ = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "external-check.py"),
+                             "nauty-canon", "--externals", write(os.path.join(work, "alt.toml"), toml_row(commit=g_sha))],
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        check("checker: another registry cannot write the registry's own records",
+              p_.returncode == 2 and "--externals cannot write the registry's records" in p_.stdout
+              and open(externalrows.RESULTS, "rb").read() == before, p_.stdout[-300:])
+        sha = variant("import Stmt\n#eval IO.sleep 120000\ntheorem Proof.t : Stmt.Main := trivial\n")
+        run_check("a build that times out records nothing", sha, 2, "timed out after 30 s", timeout_=30)
+        # The kernel's check, skipped by the build, is made again.
+        BAD = ("import Stmt\nimport Lean\nopen Lean Elab Tactic in\n"
+               "elab \"bad\" : tactic => do (← getMainGoal).assign (mkConst ``True.intro)\n")
+        sha = variant(BAD + "set_option debug.skipKernelTC true in\ntheorem Proof.lie : False := by bad\n"
+                      "theorem Proof.t : Stmt.Main := Proof.lie.elim\n")
+        run_check("an invalid proof the build's kernel skipped (set_option) is refused", sha, 1,
+                  "the kernel rejects a declaration Proof.t depends on")
+        sha = variant(BAD + "theorem Proof.lie : False := by bad\ntheorem Proof.t : Stmt.Main := Proof.lie.elim\n",
+                      extra={"lakefile+": 'moreLeanArgs = ["-Ddebug.skipKernelTC=true"]\n'})
+        run_check("an invalid proof the build's kernel skipped (Lake configuration) is refused", sha, 1,
+                  "the kernel rejects a declaration Proof.t depends on")
+        sha = variant("import Stmt\ninductive Proof.T | a | b (n : Nat)\n"
+                      "def Proof.f : Proof.T → Nat | .a => 0 | .b n => n\n"
+                      "theorem Proof.l : Proof.f (.b 2) = 2 := rfl\n"
+                      "theorem Proof.t : Stmt.Main := by have := Proof.l; trivial\n")
+        run_check("a proof through the repository's own inductive type and lemmas checks", sha, 0, ": current (")
+        sha = variant("import Stmt\ndef Proof.t : Stmt.Main := trivial\n")
+        run_check("a definition, not a theorem, is refused", sha, 1, "Proof.t is not a theorem")
+        sha = variant("import Stmt\nimport Lean\nrun_meta Lean.addDecl (.thmDecl { name := `Proof.t, levelParams := [`u],"
+                      " type := Lean.mkConst ``Stmt.Main, value := Lean.mkConst ``True.intro })\n")
+        run_check("a theorem with universe parameters is refused", sha, 1, "Proof.t has universe parameters")
+        # Distinct modules of one root: the dependency's Stmt and the
+        # repository's Stmt.Proof.
+        sha = variant("-- unused\n", extra={"Stmt/Proof.lean": GOOD, "lakefile+": 'roots = ["Stmt.Proof"]\n'})
+        run_check("a theorem module sharing its root with the statement's module checks", sha, 0, ": current (",
+                  theorem_module="Stmt.Proof", theorem_file="Stmt/Proof.lean")
+        sha = variant(GOOD, extra={"lakefile+": '"srcDir" = "src"\n', "src/Proof.lean": GOOD})
+        run_check("a quoted layout key is refused", sha, 1, "lakefile.toml sets srcDir")
+        sha = variant(GOOD, extra={"lakefile-top": 'description = """\nsrcDir = "src"\n"""\n'})
+        run_check("a layout key's text inside a string is no layout key", sha, 0, ": current (")
+        sha = variant('import Stmt\n#eval IO.Process.run { cmd := "git", args := #["-c", "user.name=t", "-c",'
+                      ' "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty",'
+                      ' "-m", "moved"] }\ntheorem Proof.t : Stmt.Main := trivial\n')
+        run_check("a build that commits to the repository is refused", sha, 1, "the build moved the repository")
+        # A stale record: the statement changed on main since the check.
+        write(os.path.join(S, "Stmt.lean"), "def Stmt.Main : Prop := True ∧ True\ndef Stmt.Other : Prop := False\n")
+        sh(os.path.join(lake_bin, "lake"), "build", "Stmt", cwd=S)
+        sh(os.path.join(lake_bin, "lake"), "env", os.path.join(lake_bin, "lean"), "--run",
+           os.path.join(ROOT, "scripts", "StatementDeps.lean"), os.path.join(S, "tests", "statement-deps"), "Stmt",
+           "--elide=" + empty_el, "Stmt.Main", cwd=S)
+        s_head = commit(S, "a changed statement")
+        if g_rec is not None:
+            stab = write(os.path.join(work, "stale", "externals.toml"), toml_row(commit=g_sha))
+            sres = write(os.path.join(work, "stale", "results.json"), json.dumps({"nauty-canon": g_rec}))
+            xs_ = gen.load_externals(S, rev=s_head, externals=stab, results=sres, paths=ppaths)
+            check("checker: a record of the earlier statement is stale on the page after the statement changes",
+                  xs_["hello"][0]["status"] == "stale" and open(os.path.join(S, "tests", "statement-deps",
+                                                                         "Stmt.Main.txt"), "rb").read() != golden1)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
         check("checker: the fixture variants are made", False, str(e)[-500:])
 

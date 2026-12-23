@@ -2100,8 +2100,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None, e
     # --only), with a row saying so.
     head2 = '<th class="num">gcc</th><th class="num">clang</th>'
     head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th>"
-             "<th rowspan=2 title=\"About the unit recorded in the program's TrackerTheorems module, not the"
-             " binaries of this page\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
+             "<th rowspan=2 title=\"The program's sample theorem, about the unit recorded in its TrackerTheorems"
+             " module, not the binaries of this page; and the external theorems registered for the program,"
+             " each with its check's status\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
     if host:
         head1 += f'<th colspan=2 class="text-center"><a href="#{RUNTIMES_ID}">host runtime</a> vs</th>'
         head2 += '<th class="num">gcc</th><th class="num">clang</th>'
@@ -2532,56 +2533,62 @@ def load_externals(root=REPO, rev=None, externals=None, results=None, paths=None
     """{program: [item]} of the rows of scripts/tracker/externals.toml
     (externalrows.load, with its checks; a bad table is a DataError), each
     item a row with its check record (`record`, or None) and its status
-    (externalrows.status: `status`, `why`), decided from the statement's
-    golden file as committed at the checkout `root`'s HEAD
-    (tests/statement-deps/). A record matching it is current only if the
-    published revision `rev` (the results' commit, or None for none) is
-    that HEAD, and the file in the checkout is the committed one; otherwise
-    it is unchecked, so counted as unproved, with the reason (`rev` must be
-    the full commit). `externals`,
-    `results` and `paths` (keyword arguments of externalrows.load) are for
-    tests."""
+    (`status`, `why`). A row with no record, a record of another identity
+    or a failed one has its status from the record alone
+    (externalrows.status). A proved record is compared, as current or
+    stale, only with the statement's golden file (tests/statement-deps/)
+    as committed at the published revision `rev` (the results' commit, the
+    full hash; None for none): the checkout `root` must be at that
+    revision, with the file on disk its committed one. Otherwise the
+    record is unchecked, so counted as unproved, with the reason. Git runs
+    without the caller's GIT_* variables, which could point it at another
+    repository. `externals`, `results` and `paths` (keyword arguments of
+    externalrows.load) are for tests."""
     try:
         entries = (externalrows.load(**(paths or {})) if externals is None
                    else externalrows.load(externals, **(paths or {})))
         recs = externalrows.load_results(results or externalrows.RESULTS, entries)
     except (OSError, ValueError) as e:
         raise DataError(str(e)) from e
-    # The checkout's commit, resolved once: each listing is read as that
-    # commit's blob, and compared with the file on disk.
+    genv = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args):
+        return subprocess.run(["git", "-C", root, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              env=genv, check=True).stdout
+    # The checkout's commit, resolved once.
     try:
-        head = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "HEAD^{commit}"], stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, text=True, check=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
+        head = git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
         head = None
     if head is not None and not REV.fullmatch(head):
         head = None
     out = {}
     for e in entries:
         rel = os.path.join("tests", "statement-deps", e["statement"] + ".txt")
-        try:
-            with open(os.path.join(root, rel), "rb") as f:
-                golden = f.read()
-        except FileNotFoundError:
-            golden = None
-        except OSError as err:
-            raise DataError(f"cannot read {rel}: {err}") from err
-        grev = None
-        if golden is not None and head is not None:
-            try:
-                blob = subprocess.run(["git", "-C", root, "show", f"{head}:{rel}"], stdout=subprocess.PIPE,
-                                      stderr=subprocess.DEVNULL, check=True).stdout
-            except (OSError, subprocess.CalledProcessError):
-                blob = None
-            if blob == golden:
-                grev = head
         rec = recs.get(e["name"])
-        st, why = externalrows.status(e, rec, golden)
-        if st == "current" and grev is None:
-            st, why = "unchecked", "the statement listing in the generating checkout is not its committed file"
-        elif st == "current" and rev != grev:
-            st, why = "unchecked", (f"the statement listing was compared at commit {grev[:12]}, not at the"
-                                    " published revision")
+        grev = None
+        if not externalrows.needs_listing(e, rec):
+            st, why = externalrows.status(e, rec, None)
+        elif head is None or rev != head:
+            st, why = "unchecked", (f"the generating checkout is at {head[:12] if head else 'no commit'}, not at the"
+                                    " published revision, whose statement listing the check is compared with")
+        else:
+            try:
+                blob = git("cat-file", "blob", f"{head}:{rel}") if git("ls-tree", head, "--", rel).strip() else None
+            except (OSError, subprocess.CalledProcessError) as err:
+                raise DataError(f"cannot read {rel} at {head[:12]}: {err}") from err
+            try:
+                with open(os.path.join(root, rel), "rb") as f:
+                    disk = f.read()
+            except FileNotFoundError:
+                disk = None
+            except OSError as err:
+                raise DataError(f"cannot read {rel}: {err}") from err
+            if disk != blob:
+                st, why = "unchecked", "the statement listing in the generating checkout is not its committed file"
+            else:
+                st, why = externalrows.status(e, rec, blob)
+                grev = head
         item = dict(e, record=rec, status=st, why=why, golden_rev=grev)
         for prog in e["programs"]:
             out.setdefault(prog, []).append(item)

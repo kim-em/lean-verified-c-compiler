@@ -13,40 +13,47 @@ The check, in a fresh scratch directory (under /var/tmp by default):
  2. the repository is cloned and its commit checked out (fetched by its
     hash if no branch has it; the row names a commit, never a branch);
  3. it has a lakefile.toml and no lakefile.lean (Lake reads a lakefile.lean
-    first, and runs it); its lake-manifest.json keeps its packages in
-    .lake/packages and has exactly one package of this repository's URL, a
-    git package at a commit Y; Y is an ancestor of this repository's main
-    (`--lvcc-ref`, origin/main by default); the repository's lean-toolchain
-    is Y's, and this checkout's (whose scripts run in the build: another
-    toolchain is this side's trouble); lakefile.toml sets no srcDir,
-    buildDir or packagesDir; the row's theorem_file is a regular file of
-    the commit;
+    first, and runs it), and no .lake; its lake-manifest.json keeps its
+    packages in .lake/packages and has exactly one package of this
+    repository's URL, a git package at a commit Y; Y is an ancestor of this
+    repository's main (`--lvcc-ref`, origin/main by default); the
+    repository's lean-toolchain is Y's (a refusal otherwise), and this
+    checkout's (whose scripts run in the build: another toolchain is this
+    side's trouble); lakefile.toml, parsed, sets no srcDir, buildDir or
+    packagesDir anywhere; the row's theorem_file is a regular file of the
+    commit, and the source Lake resolves for the theorem's module;
  4. `lake build +THEOREM_MODULE`, with that toolchain's own lake (resolved
     through elan, whatever overrides the environment has), the artifact
     cache's artifacts restored, and LEAN_NUM_THREADS at most MAX_JOBS, after
     `lake env true` has fetched the dependencies (a failure there is this
-    side's trouble); then the dependency's checkout under .lake/packages is
-    still exactly Y (HEAD and its tracked files), and the repository's
-    tracked files are unchanged;
- 5. scripts/ExternalProbe.lean, run in the built environment: no module
-    has two .olean files on the search path, the theorem's module is the
-    repository's own build's, the theorem's type is exactly the statement
-    constant, of the statement's module, imported from the dependency's
-    directory, and its axioms are within the standard three;
+    side's trouble); then the repository is still at the commit, with its
+    tracked files unchanged, and the dependency's checkout under
+    .lake/packages is still exactly Y (HEAD and its tracked files);
+ 5. scripts/ExternalProbe.lean, given the artifacts Lake resolved for the
+    theorem's module and its imports (`lake query`): the theorem's module
+    is the repository's own build's, the theorem's type is exactly the
+    statement constant, of the statement's module, from the dependency's
+    directory, the kernel accepts again every declaration the theorem
+    depends on outside lvcc and the toolchain, and its axioms are within
+    the standard three;
  6. scripts/StatementDeps.lean (this checkout's) lists the statement's
-    dependencies there (the statement elides nothing: externalrows
-    refuses a row whose statement does); the record keeps the listing's
-    SHA-256, which the page compares with the golden file of its own
-    revision (current or stale).
+    dependencies, from the dependencies' builds (the search path of
+    `lake env` without the repository's own build; the statement elides
+    nothing: externalrows refuses a row whose statement does); the record
+    keeps the listing's SHA-256, which the page compares with the
+    committed golden file of its own revision (current or stale).
 
 A refusal in 2-6 is recorded as a failed check, with its reason; exit 1. A
 check that passes exits 0. A bad row, or trouble on this side (no git or
-elan, a clone, fetch or dependency fetch that fails, a timed-out clone,
-missing history or ref, a local I/O error, a write that fails), exits 2
-and leaves the records as they were. A commit the repository's remote
-says it does not have is a refusal. With an override of --lvcc-ref,
---lvcc-url, --lvcc-root, --clone-from or --golden-dir, the registry's
-own records file is not written (exit 2): use --no-write or --results.
+elan, a clone, fetch or dependency fetch that fails, any step that times
+out or is killed, missing history or ref, a local I/O error, a write that
+fails), exits 2 and leaves the records as they were. A commit the
+repository's remote says it does not have is a refusal. The registry's
+own records file is written only by a check of the registry's own rows
+and lists against this repository's main: with another --externals,
+--programs, --external-list, --statements or --elided, or an override of
+--lvcc-ref, --lvcc-url, --lvcc-root, --clone-from or --golden-dir, it is
+not (exit 2): use --no-write or --results.
 
 Running the build runs the external repository's code (Lean elaboration
 can do anything a program can). The check is against honest mistakes and
@@ -68,6 +75,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -100,6 +108,13 @@ TIMEOUT = 4 * 3600
 # stream is kept (the tail).
 SPOOL = None
 KEEP = 4 << 20
+# TMPDIR of every step: under the check's scratch directory too.
+CHILD_TMP = None
+# Modules per `lake query` (the command line's length).
+QUERY_BATCH = 400
+# Exit codes of a Lean that Lake reports when a signal from outside (KILL,
+# TERM, INT, HUP) ended it: the host's doing, not the proof's.
+KILLED = frozenset(128 + s for s in (9, 15, 2, 1))
 
 
 class Refused(Exception):
@@ -119,12 +134,16 @@ def one_line(text, limit=externalrows.REASON_MAX):
 def base_env():
     env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
     env["GIT_TERMINAL_PROMPT"] = "0"
+    if CHILD_TMP is not None:
+        env["TMPDIR"] = CHILD_TMP
     return env
 
 
-def run(cmd, cwd=None, env=None, timeout=None, check=True, timeout_is_trouble=False):
+def run(cmd, cwd=None, env=None, timeout=None, check=True):
     """(returncode, stdout, stderr) of `cmd`, run in a process group of its
-    own that is killed and reaped when it is done (procgroup.run_group)."""
+    own that is killed and reaped when it is done (procgroup.run_group).
+    A step that times out or is ended by a signal reaches no verdict:
+    Trouble."""
     timeout = TIMEOUT if timeout is None else timeout
     try:
         p = procgroup.run_group(cmd, timeout, cwd=cwd, env=base_env() if env is None else env, input=None,
@@ -132,8 +151,9 @@ def run(cmd, cwd=None, env=None, timeout=None, check=True, timeout_is_trouble=Fa
     except OSError as e:
         raise Trouble(f"cannot run {cmd[0]}: {e}") from e
     except subprocess.TimeoutExpired as e:
-        msg = f"{' '.join(cmd[:3])} timed out after {timeout} s"
-        raise (Trouble(msg) if timeout_is_trouble else Refused(msg)) from e
+        raise Trouble(f"{' '.join(cmd[:3])} timed out after {timeout} s") from e
+    if p.returncode < 0:
+        raise Trouble(f"{' '.join(cmd[:3])} was ended by signal {-p.returncode}")
     out = p.stdout.decode("utf-8", "replace") if p.stdout else ""
     err = p.stderr.decode("utf-8", "replace") if p.stderr else ""
     if check and p.returncode != 0:
@@ -142,7 +162,7 @@ def run(cmd, cwd=None, env=None, timeout=None, check=True, timeout_is_trouble=Fa
 
 
 def git(*args, cwd, check=True):
-    return run(["git", *args], cwd=cwd, check=check, timeout_is_trouble=True)
+    return run(["git", *args], cwd=cwd, check=check)
 
 
 def has_commit(sha, cwd):
@@ -158,7 +178,7 @@ def has_commit(sha, cwd):
 
 def toolchain_bin(toolchain):
     """The bin directory of the toolchain `toolchain`, as elan installs it."""
-    _, out, _ = run(["elan", "run", toolchain, "lean", "--print-prefix"], timeout_is_trouble=True)
+    _, out, _ = run(["elan", "run", toolchain, "lean", "--print-prefix"])
     prefix = out.strip()
     b = os.path.join(prefix, "bin")
     for t in ("lake", "lean"):
@@ -200,6 +220,51 @@ def lvcc_package(manifest_path, lvcc_url):
     return name, rev
 
 
+def layout_key(conf):
+    """The first key of LAYOUT_KEYS the parsed lakefile.toml `conf` sets,
+    at any depth (the package's, a library's, ...); None if none."""
+    if isinstance(conf, dict):
+        for k, v in conf.items():
+            if k in LAYOUT_KEYS:
+                return k
+            found = layout_key(v)
+            if found:
+                return found
+    elif isinstance(conf, list):
+        for v in conf:
+            found = layout_key(v)
+            if found:
+                return found
+    return None
+
+
+def import_arts(lake, mod, work, env):
+    """Module name -> the artifacts Lake resolved for importing it in full
+    (`importAllArts`), for `mod` and each module it imports, transitively
+    (the toolchain's are not Lake's)."""
+    rc, out, err = run([lake, "query", "--json", f"+{mod}:setup"], cwd=work, env=env, check=False)
+    try:
+        imports = sorted(json.loads(out)["importArts"]) if rc == 0 else None
+    except (ValueError, KeyError, TypeError) as e:
+        raise Trouble(f"lake query +{mod}:setup printed {one_line(out)}") from e
+    if imports is None:
+        raise Trouble(f"lake query +{mod}:setup failed: {one_line(err or out)}")
+    mods, arts = imports + [mod], {}
+    for i in range(0, len(mods), QUERY_BATCH):
+        batch = mods[i:i + QUERY_BATCH]
+        rc, out, err = run([lake, "query", "--json", *(f"+{m}:importAllArts" for m in batch)], cwd=work, env=env,
+                           check=False)
+        lines = out.splitlines()
+        if rc != 0 or len(lines) != len(batch):
+            raise Trouble(f"lake query of the modules' artifacts failed: {one_line(err or out)}")
+        for m, line in zip(batch, lines):
+            try:
+                arts[m] = json.loads(line)
+            except ValueError as e:
+                raise Trouble(f"lake query +{m}:importAllArts printed {one_line(line)}") from e
+    return arts
+
+
 def check(entry, a, rec):
     """Fill the record `rec` as far as the check gets; Refused on a
     refusal, Trouble on trouble of this side."""
@@ -211,7 +276,7 @@ def check(entry, a, rec):
     clone = ["git", "clone", "--quiet", "--no-checkout"]
     if src.startswith("https://"):
         clone.append("--filter=blob:none")
-    rc, _, err = run(clone + ["--", src, work], check=False, timeout_is_trouble=True)
+    rc, _, err = run(clone + ["--", src, work], check=False)
     if rc != 0:
         raise Trouble(f"cannot clone {src}: {one_line(err)}")
     if not has_commit(sha, work):
@@ -231,12 +296,15 @@ def check(entry, a, rec):
         raise Refused("the repository has a lakefile.lean (Lake would read and run it); use lakefile.toml only")
     if not os.path.isfile(os.path.join(work, "lakefile.toml")):
         raise Refused("the repository has no lakefile.toml")
-    with open(os.path.join(work, "lakefile.toml"), encoding="utf-8", errors="replace") as f:
-        lf = f.read()
-    for k in LAYOUT_KEYS:
-        if re.search(rf"^\s*{k}\s*=", lf, re.M):
-            raise Refused(f"lakefile.toml sets {k}; only the default layout (sources at the root, .lake/build,"
-                          " .lake/packages) is accepted")
+    try:
+        with open(os.path.join(work, "lakefile.toml"), "rb") as f:
+            lf = tomllib.load(f)
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        raise Refused(f"lakefile.toml does not parse: {one_line(e)}") from e
+    k = layout_key(lf)
+    if k:
+        raise Refused(f"lakefile.toml sets {k}; only the default layout (sources at the root, .lake/build,"
+                      " .lake/packages) is accepted")
     if os.path.lexists(os.path.join(work, ".lake")):
         raise Refused("the commit has a .lake directory")
     try:
@@ -286,32 +354,54 @@ def check(entry, a, rec):
     lake, lean = os.path.join(b, "lake"), os.path.join(b, "lean")
     # The dependencies first (`lake env` materializes them): a fetch that
     # fails is this side's trouble, not the proof's.
-    rc, out, err = run([lake, "env", "true"], cwd=work, env=env, check=False, timeout_is_trouble=True)
+    rc, out, err = run([lake, "env", "true"], cwd=work, env=env, check=False)
     if rc != 0:
         raise Trouble(f"cannot fetch the repository's dependencies: {one_line(err or out)}")
-    rc, out, err = run([lake, "build", "+" + entry["theorem_module"]], cwd=work, env=env, check=False)
+    mod = entry["theorem_module"]
+    # The source Lake builds the module from is the row's file.
+    rc, out, err = run([lake, "query", "--json", f"+{mod}:lean"], cwd=work, env=env, check=False)
+    if rc != 0:
+        raise Refused(f"Lake has no module {mod}: {one_line(err or out)}")
+    try:
+        srcf = json.loads(out)
+    except ValueError as e:
+        raise Trouble(f"lake query +{mod}:lean printed {one_line(out)}") from e
+    if not isinstance(srcf, str) or os.path.realpath(os.path.join(work, srcf)) \
+            != os.path.realpath(os.path.join(work, entry["theorem_file"])):
+        raise Refused(f"Lake builds {mod} from {one_line(srcf)}, not from theorem_file {entry['theorem_file']}")
+    rc, out, err = run([lake, "build", "+" + mod], cwd=work, env=env, check=False)
     with open(os.path.join(a.scratch_dir, "build.log"), "w", encoding="utf-8") as f:
         f.write(out + err)
     if rc != 0:
+        killed = [c for c in re.findall(r"exited with code (\d+)", out + err) if int(c) in KILLED]
+        if killed:
+            raise Trouble(f"lake build +{mod}: a Lean process was ended by a signal (exit code {killed[0]})")
         tail = [x for x in (out + err).splitlines() if "error" in x.lower()] or (out + err).splitlines()[-1:]
-        raise Refused(f"lake build +{entry['theorem_module']} failed: {one_line(tail[0] if tail else '')}")
+        raise Refused(f"lake build +{mod} failed: {one_line(tail[0] if tail else '')}")
+    _, head, _ = git("rev-parse", "HEAD", cwd=work)
+    if head.strip() != sha:
+        raise Refused(f"the build moved the repository from {sha[:12]} to {head.strip()[:12]}")
+    _, dirty, _ = git("status", "--porcelain", "--untracked-files=no", cwd=work)
+    if dirty.strip():
+        raise Refused(f"the build modified the repository's tracked files: {one_line(dirty)}")
     pdir = os.path.join(work, PACKAGES_DIR, pkg)
     if not os.path.isdir(pdir):
         raise Refused(f"the build made no {PACKAGES_DIR}/{pkg}")
-    rc, phead, _ = git("rev-parse", "HEAD", cwd=pdir, check=False)
-    if rc != 0 or phead.strip() != y:
+    rc, phead, err = git("rev-parse", "HEAD", cwd=pdir, check=False)
+    if rc != 0:
+        raise Trouble(f"cannot read the dependency's checkout {PACKAGES_DIR}/{pkg}: {one_line(err)}")
+    if phead.strip() != y:
         raise Refused(f"the dependency's checkout {PACKAGES_DIR}/{pkg} is not at {y[:12]} after the build")
     _, dirty, _ = git("status", "--porcelain", "--untracked-files=no", cwd=pdir)
     if dirty.strip():
         raise Refused(f"the dependency's checkout {PACKAGES_DIR}/{pkg} was modified: {one_line(dirty)}")
-    _, dirty, _ = git("status", "--porcelain", "--untracked-files=no", cwd=work)
-    if dirty.strip():
-        raise Refused(f"the build modified the repository's tracked files: {one_line(dirty)}")
-    # 5. The probe.
+    # 5. The probe, given the artifacts Lake resolved.
+    arts = os.path.join(a.scratch_dir, "arts.json")
+    with open(arts, "w", encoding="utf-8") as f:
+        json.dump(import_arts(lake, mod, work, env), f)
     pout = os.path.join(a.scratch_dir, "probe.out")
-    rc, out, err = run([lake, "env", lean, "--run", PROBE, entry["theorem_module"], entry["theorem"],
-                        entry["statement"], entry["statement_module"], pdir, os.path.join(work, ".lake", "build"),
-                        pout], cwd=work, env=env, check=False)
+    rc, out, err = run([lean, "--run", PROBE, mod, entry["theorem"], entry["statement"], entry["statement_module"],
+                        pdir, os.path.join(work, ".lake", "build"), arts, pout], cwd=work, env=env, check=False)
     if rc != 0:
         why = [x for x in err.splitlines() if x.startswith("external-probe:")]
         if not why:
@@ -329,12 +419,18 @@ def check(entry, a, rec):
     if not set(axs) <= set(externalrows.STANDARD_AXIOMS):
         raise Refused(f"non-standard axioms {axs}")
     rec["axioms"] = axs
-    # 6. The statement's listing (it elides nothing).
+    # 6. The statement's listing (it elides nothing), from the
+    # dependencies' builds only: the search path of `lake env` without the
+    # repository's own build (whose modules may share a root with the
+    # statement's).
+    _, lp, _ = run([lake, "env", "printenv", "LEAN_PATH"], cwd=work, env=env)
+    own = os.path.realpath(os.path.join(work, ".lake", "build", "lib", "lean"))
+    lpath = os.pathsep.join(d for d in lp.strip().split(os.pathsep) if d and os.path.realpath(d) != own)
     elide = os.path.join(a.scratch_dir, "elided.txt")
     open(elide, "w").close()
     outdir = os.path.join(a.scratch_dir, "listing")
-    rc, out, err = run([lake, "env", lean, "--run", STATEMENT_DEPS, outdir, entry["statement_module"],
-                        f"--elide={elide}", entry["statement"]], cwd=work, env=env, check=False)
+    rc, out, err = run([lean, "--run", STATEMENT_DEPS, outdir, entry["statement_module"], f"--elide={elide}",
+                        entry["statement"]], cwd=work, env=dict(env, LEAN_PATH=lpath), check=False)
     if rc != 0:
         why = [x for x in (err + out).splitlines() if x.startswith("statement-deps:")]
         if not why:
@@ -380,7 +476,7 @@ def write_record(path, entries, name, rec, reload_rows=None):
 
 
 def main(argv=None):
-    global TIMEOUT, SPOOL
+    global TIMEOUT, SPOOL, CHILD_TMP
     ap = argparse.ArgumentParser(prog="external-check.py", allow_abbrev=False,
                                  description="Check one row of externals.toml and record the result.")
     ap.add_argument("name")
@@ -421,9 +517,15 @@ def main(argv=None):
     # A record in the registry itself is checked against this repository's
     # main, by its URL, from the row's own repository: the overrides are for
     # dry runs (--no-write) and other results files (the tests).
+    rp = os.path.realpath
     overrides = [o for o, v, d in (("--lvcc-ref", a.lvcc_ref, "origin/main"), ("--lvcc-url", a.lvcc_url, LVCC_URL),
-                                   ("--lvcc-root", os.path.realpath(a.lvcc_root), os.path.realpath(REPO)),
-                                   ("--clone-from", a.clone_from, None), ("--golden-dir", a.golden_dir, None))
+                                   ("--lvcc-root", rp(a.lvcc_root), rp(REPO)),
+                                   ("--clone-from", a.clone_from, None), ("--golden-dir", a.golden_dir, None),
+                                   ("--externals", rp(a.externals), rp(externalrows.EXTERNALS)),
+                                   ("--programs", rp(a.programs), rp(externalrows.PROGRAMS)),
+                                   ("--external-list", rp(a.external_list), rp(externalrows.EXTERNAL_LIST)),
+                                   ("--statements", rp(a.statements), rp(externalrows.STATEMENTS)),
+                                   ("--elided", rp(a.elided), rp(externalrows.ELIDED)))
                  if v != d]
     if overrides and not a.no_write and os.path.realpath(a.results) == os.path.realpath(externalrows.RESULTS):
         print(f"external-check: {', '.join(overrides)} cannot write the registry's records {a.results};"
@@ -447,13 +549,15 @@ def main(argv=None):
     try:
         os.makedirs(a.scratch, exist_ok=True)
         a.scratch_dir = tempfile.mkdtemp(prefix="external-check.", dir=os.path.abspath(a.scratch))
-        SPOOL = os.path.join(a.scratch_dir, "spool")
-        os.mkdir(SPOOL)
     except OSError as e:
         print(f"external-check: cannot make a scratch directory in {a.scratch}: {e}", file=sys.stderr)
         return 2
     try:
         try:
+            SPOOL = os.path.join(a.scratch_dir, "spool")
+            CHILD_TMP = os.path.join(a.scratch_dir, "tmp")
+            os.mkdir(SPOOL)
+            os.mkdir(CHILD_TMP)
             check(entry, a, rec)
         except Refused as e:
             rec.update(verdict="failed", reason=one_line(e) or "refused")
