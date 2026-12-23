@@ -129,18 +129,18 @@ theorem imageStart_headroom {units : List (Compile.Opts × Ast.Program)} {bases 
     {commons : List (Label × Nat)} {foreign : List Link.Component} {envRet : Label} {L : Link.Linked}
     {st : Link.Linked.Stack} {s₀ : MachineState} {prof : Link.Profile} {c₀ : C.State × List C.Event}
     (hL : LinkedFrom Compile.compileObj units bases commons foreign envRet L prof)
-    (hld : Open.LinkLoaded L st (ifaceOfSrc Target.x86_64_linux units) s₀ prof)
-    (hc : StartupClass (srcOf Target.x86_64_linux units))
-    (hs : ImageStart units (srcOf Target.x86_64_linux units) L s₀ c₀) : StartHeadroom c₀ := by
+    (hld : Open.LinkLoaded L st (ifaceAt Target.x86_64_linux units foreign) s₀ prof)
+    (hc : StartupClass (srcAt Target.x86_64_linux units foreign))
+    (hs : ImageStart units (srcAt Target.x86_64_linux units foreign) L s₀ c₀) : StartHeadroom c₀ := by
   obtain ⟨hwf, -, m, hm, hi, hst⟩ := hs
   intro m' hm'
-  have hc' : c₀.1 = .wait [] (pin units (srcOf Target.x86_64_linux units) L m) := by
+  have hc' : c₀.1 = .wait [] (pin units (srcAt Target.x86_64_linux units foreign) L m) := by
     rcases hst with ⟨-, h⟩ | ⟨-, h⟩
     · exact h
     · rw [h] at hm'; cases hm'
   rw [hc'] at hm'; cases hm'
   obtain ⟨pl, hcon, hbd⟩ := pin_placed hL hwf hld hm hi
-  have hnext : m.next = (srcOf Target.x86_64_linux units).syms.length + (srcOf Target.x86_64_linux units).strs.length := by
+  have hnext : m.next = (srcAt Target.x86_64_linux units foreign).syms.length + (srcAt Target.x86_64_linux units foreign).strs.length := by
     rw [hi.1, Linked.statics_length]
   refine headroom_of_count hcon hbd (N := m.next) (by rw [hnext]; exact hc.2.2.2.2) (fun b h => hm.noOther b h)
     fun b blk hb => initMem_size_le hm hc hb ?_

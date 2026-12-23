@@ -115,6 +115,7 @@ theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Gl
       (y.init.isSome = true ↔ g.status ≠ .declaration) := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, hsz, h⟩ := bind_ok h
   cases h
   refine ⟨rfl, liftOpt_ok hsz, rfl, ?_⟩
@@ -127,8 +128,27 @@ theorem global_common {T : Target} {cs : Array Composite} {g : GlobalVar} {y : L
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
   cases h
   rfl
+
+/-- A lowered object passed `Lower.constCommonCheck`. -/
+theorem global_constCommon {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) : Lower.constCommonCheck g = .ok () := by
+  unfold Lower.global at h
+  obtain ⟨_, hc, -⟩ := bind_ok h
+  exact hc
+
+/-- **A lowered common definition is of no `const` type**
+(`Lower.constCommonCheck` refuses one). -/
+theorem global_common_notConst {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) (hc : g.isCommonDef = true) : C.constObj g.type = false := by
+  have := global_constCommon h
+  unfold Lower.constCommonCheck at this
+  rw [hc] at this
+  cases e : C.constObj g.type
+  · rfl
+  · rw [e] at this; cases this
 
 /-- **A lowered object's volatile part is of the admitted shape**
 (`Compile.volScopeB` at `constCoverFuel`: non-enumerated integer
@@ -140,6 +160,7 @@ theorem global_volScope {T : Target} {cs : Array Composite} {g : GlobalVar} {y :
     (h : Lower.global T cs g = .ok y) (hv : C.hasVolatile g.type = true) :
     Compile.volScopeB Compile.constCoverFuel g.type = true := by
   unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨_, hg, -⟩ := bind_ok h
   have := liftOpt_ok hg
   cases hc : Compile.volScopeB Compile.constCoverFuel g.type

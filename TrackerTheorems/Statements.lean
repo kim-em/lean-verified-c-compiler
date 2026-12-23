@@ -392,8 +392,8 @@ supports, `Link.Profile`), every link `L` of the units' compiled objects
 world's environment with the link's symbol addresses (`Open.addrNat`):
 some initial state `c₀` of the linked source (`Main.srcAt`, resolved
 from the units and the foreign components' contributions; `LinkedFrom`
-places the common allocations at `commons`; for the compiled units the
-source is `linkOf units os`, `Main.srcAt_of_linkedFrom`) matches the
+places the common allocations at `commons`; for units with no common
+definition the source is `linkOf units os`, `Main.srcAt_eq_srcOf`) matches the
 loaded image (`Main.ImageStart`), the library calls of its executions
 are the world's (`CallsOK`), and every behaviour of the machine is
 matched, through the boundary relation (`Main.abiRel`), by a source

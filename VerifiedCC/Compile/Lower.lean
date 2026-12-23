@@ -1516,6 +1516,26 @@ def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBo
          tables := { target := T, comps := P.composites, enums := P.enums }, params, va, body := b,
          pos := LowerPos.sitePos d body b, declPos := some d }
 
+/-- **The refusal of a `const` common definition** (issue #1077): a
+common definition (`GlobalVar.isCommonDef`) whose type is `const`
+(`C.constObj`). Its read-only flag is a declaration's (`global`), so its
+lowered global would be read-only, while the startup block of the
+symbol's definition, its own or another unit's, may have a bit the model
+lets a store change (`C.Block.WritableAt`: a type `constCovered` does not
+accept in the defining unit; in C a store through a non-`const` lvalue is
+undefined, C17 6.7.3p6, but the model's type walk cannot establish full
+`const` coverage); placing it writable instead would make `linkWith`
+refuse the link when a foreign definition in `.rodata` preempts it
+(`readOnlyObject`, `common_rodata_link`). A
+completeness limit (docs/COMPLETENESS.md), the code
+`lower.const-common`; GCC's default is `-fno-common`. -/
+def constCommonCheck (g : GlobalVar) : Except CompileError Unit :=
+  if g.isCommonDef && C.constObj g.type then
+    .error (.rejected #[Frontend.Slice.Rejection.mk "lower.const-common"
+      s!"the global '{g.name}' is a common definition (a tentative definition under -fcommon or the common attribute) of a const type, outside the slice"
+      (some g.loc)])
+  else .ok ()
+
 /-- **Lower a function definition whose result is returned in memory**
 (`C.retInMem`, psABI §3.2.3; Quake Q5 PR C1b-ii-b), as `funcScalar`
 lowers the others, with the result slot (`resSlot`), after every object
@@ -1593,8 +1613,12 @@ has no storage of its own, so its read-only flag is a declaration's
 (`C.constObj` of its type): the object is a strong provider's when one
 exists, ours or foreign, and the linked source then reads the common as
 a declaration (`C.Linked.rewriteCommons`); when common storage wins, the
-link allocates it writable whatever the flag says. -/
+link allocates it writable whatever the flag says. A `const` common
+definition is refused (`constCommonCheck`). -/
 def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
+  -- The refusal of a `const` common comes first, so that its code is the
+  -- diagnostic whatever else the type is (volatile, or of no size here).
+  let _ ← constCommonCheck g
   -- An object with a volatile part only of the shapes `volScopeB` admits
   -- (volatile part (c), c-2c: integer and pointer scalars and fixed
   -- arrays of them; the intake's `Bounds.volShape`, the same predicate,

@@ -46,35 +46,34 @@ theorem from_facts {prof : Link.Profile} {E : C.EnvSpec} {units : List (Opts × 
     {bases : List (List Nat)} {commons : List (_root_.Label × Nat)} {foreign : List Link.Component}
     {envRet : _root_.Label} {L : Link.Linked}
     {st : Link.Linked.Stack} {s₀ : MachineState} {specs : C.Sym → Option C.CallSpec} {Inv : C.Mem → Prop}
-    (hL : LinkedFrom compileObj units bases commons foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
-    (hld : Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof)
+    (hL : LinkedFrom compileObj units bases commons foreign envRet L prof) (hwf : (srcAt .x86_64_linux units foreign).WF)
+    (hld : Open.LinkLoaded L st (ifaceAt .x86_64_linux units foreign) s₀ prof)
     (hin : ∀ u ∈ units, Intake u.2)
-    (hspecs : ∀ sym spec, specs sym = some spec → C.CImplementsFrom (srcOf .x86_64_linux units) E Inv sym spec)
-    (hI : ∀ m, C.InitMem (srcOf .x86_64_linux units) m → ImageMem units (srcOf .x86_64_linux units) L s₀ m →
-      Inv (pin units (srcOf .x86_64_linux units) L m))
+    (hspecs : ∀ sym spec, specs sym = some spec → C.CImplementsFrom (srcAt .x86_64_linux units foreign) E Inv sym spec)
+    (hI : ∀ m, C.InitMem (srcAt .x86_64_linux units foreign) m → ImageMem units (srcAt .x86_64_linux units foreign) L s₀ m →
+      Inv (pin units (srcAt .x86_64_linux units foreign) L m))
     (hK : EnvKeeps units foreign E L s₀ Inv) (hES : EntriesSpecified units foreign E L s₀ specs)
     (hsd : StartupDefined units foreign L s₀) (had : Admits units foreign E L s₀ specs)
     (hnp : NoEnvPlaceUB units foreign E L s₀)
-    {c₀ : C.State × List C.Event} (hc : ImageStart units (srcOf .x86_64_linux units) L s₀ c₀) :
-    (∃ m₀, c₀.1 = .wait [] m₀) ∧ Safe (C.openLTS (srcOf .x86_64_linux units) E) c₀ ∧ EntryFacts units E specs c₀ := by
-  have hsa := srcAt_of_linkedFrom hL .x86_64_linux
-  simp only [EnvKeeps, EntriesSpecified, StartupDefined, Admits, PermittedCallIn, NoEnvPlaceUB, hsa]
+    {c₀ : C.State × List C.Event} (hc : ImageStart units (srcAt .x86_64_linux units foreign) L s₀ c₀) :
+    (∃ m₀, c₀.1 = .wait [] m₀) ∧ Safe (C.openLTS (srcAt .x86_64_linux units foreign) E) c₀ ∧ EntryFacts units foreign E specs c₀ := by
+  simp only [EnvKeeps, EntriesSpecified, StartupDefined, Admits, PermittedCallIn, NoEnvPlaceUB]
     at hK hES hsd had hnp
   obtain ⟨-, hlog, m₀, hm, hi, h1⟩ := id hc
-  replace h1 : c₀.1 = .wait [] (pin units (srcOf .x86_64_linux units) L m₀) := by
+  replace h1 : c₀.1 = .wait [] (pin units (srcAt .x86_64_linux units foreign) L m₀) := by
     rcases h1 with ⟨-, h1⟩ | ⟨hnok, -⟩
     · exact h1
     · exact absurd (hsd m₀ hm hi) hnok
   obtain ⟨pl, hpl⟩ := pin_consistent hL hwf hld hm hi
-  have hS : Proof.Progress.SInvAt true true (srcOf .x86_64_linux units) c₀.1 := by
+  have hS : Proof.Progress.SInvAt true true (srcAt .x86_64_linux units foreign) c₀.1 := by
     rw [h1]; exact Proof.Progress.sInv_init (initMemUpTo_pin hm hpl)
-  have hM : ∀ t w stk m, Star (C.openLTS (srcOf .x86_64_linux units) E) c₀ t w → w.1 = .wait stk m → C.MInv m := by
+  have hM : ∀ t w stk m, Star (C.openLTS (srcAt .x86_64_linux units foreign) E) c₀ t w → w.1 = .wait stk m → C.MInv m := by
     intro t w stk m h hw
-    have := Proof.Progress.SInvAt.star (unitsAt_of_intake hin) h hS
+    have := Proof.Progress.SInvAt.star (unitsAt_of_intake foreign hin) h hS
     rw [hw] at this
     exact this.1
-  have hK' : EnvKeepsFrom (srcOf .x86_64_linux units) E Inv c₀ := fun t stk m h hi => hK c₀ stk m t hc h hi
-  have hA' : AdmitsFrom (srcOf .x86_64_linux units) E specs c₀ := fun t stk m fa args ops lo top h hok =>
+  have hK' : EnvKeepsFrom (srcAt .x86_64_linux units foreign) E Inv c₀ := fun t stk m h hi => hK c₀ stk m t hc h hi
+  have hA' : AdmitsFrom (srcAt .x86_64_linux units foreign) E specs c₀ := fun t stk m fa args ops lo top h hok =>
     ⟨(had _ _ _ _ _ _ _ _ ⟨c₀, hc, h, hok⟩).1, hES _ _ _ _ _ _ _ _ ⟨c₀, hc, h, hok⟩⟩
   have hinv := inv_reach hspecs hM hK' hA' h1 hlog (hI m₀ hm hi) (by rw [h1]; exact fun _ => envClosed_pin hm)
   refine ⟨⟨_, h1⟩, safe_of_top h1 ?_ ?_, ?_⟩
@@ -106,19 +105,16 @@ theorem from_facts {prof : Link.Profile} {E : C.EnvSpec} {units : List (Opts × 
 `Compile.compileObj`** (#240). -/
 theorem compile_toImageFrom : ToImageFromStatement Compile.compileObj := by
   intro prof E units bases commons foreign envRet L st s₀ specs Inv hL hwf
-  have hsa := srcAt_of_linkedFrom hL .x86_64_linux
   intro F hld hA hin hspecs hI hK hES hsd had hnp
   simp only [F] at hld hA
-  rw [hsa] at hwf hld hspecs hI
-  have hf := fun c₀ (hc : ImageStart units (srcOf .x86_64_linux units) L s₀ c₀) =>
+  have hf := fun c₀ (hc : ImageStart units (srcAt .x86_64_linux units foreign) L s₀ c₀) =>
     from_facts hL hwf hld hin hspecs hI hK hES hsd had hnp hc
-  obtain ⟨c₀, hc, hperm⟩ := compile_safe prof E units bases commons foreign envRet L st s₀ hL (hsa ▸ hwf)
-    (by rw [hsa]; exact hld) hA (by rw [hsa]; exact fun c₀ hc => (hf c₀ hc).2.1)
+  obtain ⟨c₀, hc, hperm⟩ := compile_safe prof E units bases commons foreign envRet L st s₀ hL hwf
+    hld hA (fun c₀ hc => (hf c₀ hc).2.1)
   unfold ImageGuarantee
-  rw [hsa] at hc hperm ⊢
   refine ⟨c₀, hc, hperm, fun bt hbt tp pc d lo top ops hpre => ?_⟩
   obtain ⟨bs, hbs, hP⟩ := hperm bt hbt
   obtain ⟨⟨m₀, h1⟩, hsafe, hent⟩ := hf c₀ hc
-  exact image_case hsa h1 hent hsafe hbs hP hpre
+  exact image_case h1 hent hsafe hbs hP hpre
 
 end VerifiedCC.Main

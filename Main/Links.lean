@@ -1248,7 +1248,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     · exact ⟨hdl, by assumption⟩
     · cases hblk
   have hri : refInternal (mOf o U) s = (l != .external) := by
-    have h := DataImageProof.refInternal_eq (opt := rulesFor o) (o := o) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
+    have h := DataImageProof.refInternal_eq (opt := rulesFor o) (o := o) (SrcJ.linkRw_S units) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
     exact h
   have hlab : refLabel o (mOf o U) s = symLabel o (Lower.refOf s l) := by simp only [refLabel, hri]; rfl
   by_cases hext : l = .external
@@ -1261,7 +1261,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
   · refine .inl ?_
     rw [hlab]
     have hsl' : (⟨some i, s⟩ : C.Sym) ∈ (srcL (units.map (·.2))).syms := by simpa [C.symOf, hext] using hsl
-    have h := DataImageProof.defIn_of (opt := rulesFor o) (o := o) hP hA.low hwf hext hsl'
+    have h := DataImageProof.defIn_of (opt := rulesFor o) (o := o) (SrcJ.linkRw_S units) hP hA.low hwf hext hsl'
     exact defIn_uLabels h
 
 theorem quals_const {a b : LeanCFrontend.Ast.Quals} (h : (a.cvr == b.cvr) = true) : a.const = b.const := by
@@ -1344,6 +1344,7 @@ theorem global_readOnly {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {g
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
+  obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   cases h; rfl
 
 theorem globalKind_writable {y : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (h : y.readOnly = false) :
@@ -1948,8 +1949,8 @@ theorem nodup_of_map {α β : Type} (f : α → β) {l : List α} (h : (l.map f)
 /-- The source contributions of unit `i`: each external object
 definition, strong or a common request (`GlobalVar.isCommonDef`), and
 each external function definition. -/
-theorem mem_sourceContributions (hS : Setting units lcs objs bases) {i o P U obj b}
-    (hA : At units lcs objs bases i o P U obj b) {x : Link.Contribution} :
+theorem mem_sourceContributions_of {i : Nat} {o : Opts} {P : Ast.Program} (hu : units[i]? = some (o, P))
+    {x : Link.Contribution} :
     x ∈ sourceContributions units i ↔
       (∃ g ∈ P.globals.toList, g.linkage = .external ∧ g.status ≠ .declaration ∧
         x = { name := g.symbol, func := false,
@@ -1958,7 +1959,7 @@ theorem mem_sourceContributions (hS : Setting units lcs objs bases) {i o P U obj
       (∃ f ∈ P.functions.toList, f.linkage = .external ∧ f.body.isSome ∧
         x = { name := f.symbol, form := .strong, func := true }) := by
   unfold sourceContributions
-  rw [hA.unit]
+  rw [hu]
   simp only [List.mem_append, List.mem_map, List.mem_filter]
   refine or_congr ⟨?_, ?_⟩ ⟨?_, ?_⟩
   · rintro ⟨g, ⟨hg, hb⟩, rfl⟩
@@ -1973,28 +1974,46 @@ theorem mem_sourceContributions (hS : Setting units lcs objs bases) {i o P U obj
     exact ⟨f, hf, hl, hb', rfl⟩
   · rintro ⟨f, hf, hl, hb, rfl⟩; exact ⟨f, ⟨hf, Bool.and_eq_true _ _ ▸ ⟨linkage_beq.mpr hl, hb⟩⟩, rfl⟩
 
-theorem Setting.src_nodup {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
-    ((sourceContributions units i).map (·.name)).Nodup := by
-  have hnd : (Frontend.Names.allSyms P).Nodup := Proof.Lower.lowerAt_allSyms (fl := true) hA.low
+theorem mem_sourceContributions (_hS : Setting units lcs objs bases) {i o P U obj b}
+    (hA : At units lcs objs bases i o P U obj b) {x : Link.Contribution} :
+    x ∈ sourceContributions units i ↔
+      (∃ g ∈ P.globals.toList, g.linkage = .external ∧ g.status ≠ .declaration ∧
+        x = { name := g.symbol, func := false,
+              form := if g.isCommonDef then .common ((C.objSize LeanCFrontend.Target.x86_64_linux P.composites g.type.ty).getD 0) g.align
+                else .strong }) ∨
+      (∃ f ∈ P.functions.toList, f.linkage = .external ∧ f.body.isSome ∧
+        x = { name := f.symbol, form := .strong, func := true }) :=
+  mem_sourceContributions_of hA.unit
+
+theorem src_nodup_of {i : Nat} {o : Opts} {P : Ast.Program} {U : Lc.Unit} (hu : units[i]? = some (o, P))
+    (hlow : lower P = .ok U) : ((sourceContributions units i).map (·.name)).Nodup := by
+  have hnd : (Frontend.Names.allSyms P).Nodup := Proof.Lower.lowerAt_allSyms (fl := true) hlow
   unfold sourceContributions
-  rw [hA.unit]
+  rw [hu]
   simp only [List.map_append, List.map_map]
   refine List.Nodup.sublist (List.Sublist.append ?_ ?_) hnd
   · exact (List.filter_sublist).map _
   · exact (List.filter_sublist).map _
 
-theorem comp_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+theorem Setting.src_nodup {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
+    ((sourceContributions units i).map (·.name)).Nodup :=
+  src_nodup_of hA.unit hA.low
+
+/-- `comp_src` from unit `i`'s source, lowering and emission alone. -/
+theorem comp_src_of {i : Nat} {o : Opts} {P : Ast.Program} {U : Lc.Unit} {obj : Obj} {b : List Nat}
+    (hu : units[i]? = some (o, P)) (hlowU : Lower.unit LeanCFrontend.Target.x86_64_linux P true = .ok U)
+    (hem : emit o (mOf o U) place = .ok obj)
     {d : Link.SymDef} (hd : d ∈ (obj.toObject.component b).defs) : d.contribution ∈ sourceContributions units i := by
-  rw [comp_contribution hA.emit hd, mem_sourceContributions hS hA]
+  rw [comp_contribution hem hd, mem_sourceContributions_of hu]
   have hd' := hd
-  rw [comp_defs hA.emit] at hd'
+  rw [comp_defs hem] at hd'
   simp only [List.mem_append, List.mem_map, List.mem_filter, Bool.not_eq_true'] at hd'
   rcases hd' with (⟨x, ⟨hx, hi⟩, rfl⟩ | ⟨y, ⟨hy, hi⟩, rfl⟩) | ⟨y, ⟨hy, hc⟩, rfl⟩
   · obtain ⟨q, hq, rfl⟩ := hx
     have hf := mem_zipIdx_fst hq
     rw [mOf_funcs] at hf
     obtain ⟨fn, hfn, hfe⟩ := List.mem_map.mp hf
-    obtain ⟨fd, hfd, bd, hb, hfb⟩ := funcsOf_mem_right (Proof.Lower.unit_funcs hA.lowU) fn hfn
+    obtain ⟨fd, hfd, bd, hb, hfb⟩ := funcsOf_mem_right (Proof.Lower.unit_funcs hlowU) fn hfn
     have hname : fn.name = Lower.refOf fd.symbol fd.linkage := Proof.Lower.func_name hfb
     have hqn : q.1.name = Lower.refOf fd.symbol fd.linkage := by
       rw [← hfe, (funcA_post (opt := rulesFor o) o U fn).1, hname]
@@ -2003,7 +2022,7 @@ theorem comp_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At un
     simp only [hqn, Lower.refOf]
   · obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
     have hnc := (stored_some (uDefined_stored hy)).2
-    rcases global_of_mem hA.lowU (mOf_globals o U ▸ hy1) with ⟨g, hg, hk, hgy⟩ | ⟨s, -, hs⟩
+    rcases global_of_mem hlowU (mOf_globals o U ▸ hy1) with ⟨g, hg, hk, hgy⟩ | ⟨s, -, hs⟩
     · obtain ⟨hn, -, -, hst⟩ := global_ok hgy
       have hst' : g.status ≠ .declaration := hst.mp (by rw [hyi]; rfl)
       have hext := refOf_internal.mp (hn ▸ hi)
@@ -2019,7 +2038,7 @@ theorem comp_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At un
     have hy1 : y ∈ U.globals := mOf_globals o U ▸ hy
     simp only [isComm, Bool.and_eq_true, Bool.not_eq_true'] at hc
     obtain ⟨⟨hcm, hint⟩, hin⟩ := hc
-    rcases global_of_mem hA.lowU hy1 with ⟨g, hg, hk, hgy⟩ | ⟨s, -, hs⟩
+    rcases global_of_mem hlowU hy1 with ⟨g, hg, hk, hgy⟩ | ⟨s, -, hs⟩
     · obtain ⟨hn, hsz, hal, hst⟩ := global_ok hgy
       have hst' : g.status ≠ .declaration := hst.mp hin
       have hext := refOf_internal.mp (hn ▸ hint)
@@ -2028,11 +2047,18 @@ theorem comp_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At un
       simp only [hn, Lower.refOf, hcd, ite_true, hsz, Option.getD_some, hal]
     · rw [hs] at hcm; cases hcm
 
-theorem src_comp (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+theorem comp_src (_hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+    {d : Link.SymDef} (hd : d ∈ (obj.toObject.component b).defs) : d.contribution ∈ sourceContributions units i :=
+  comp_src_of hA.unit hA.lowU hA.emit hd
+
+/-- `src_comp` from unit `i`'s source, lowering and emission alone. -/
+theorem src_comp_of {i : Nat} {o : Opts} {P : Ast.Program} {U : Lc.Unit} {obj : Obj} {b : List Nat}
+    (hu : units[i]? = some (o, P)) (hlowU : Lower.unit LeanCFrontend.Target.x86_64_linux P true = .ok U)
+    (hem : emit o (mOf o U) place = .ok obj)
     {x : Link.Contribution} (hx : x ∈ sourceContributions units i) :
     ∃ d ∈ (obj.toObject.component b).defs, d.contribution = x := by
-  rcases (mem_sourceContributions hS hA).mp hx with ⟨g, hg, hl, hs, rfl⟩ | ⟨f, hf, hl, hb, rfl⟩
-  · obtain ⟨y, hy, hgy⟩ := mem_of_global hA.lowU hg (kept_of_def hs)
+  rcases (mem_sourceContributions_of hu).mp hx with ⟨g, hg, hl, hs, rfl⟩ | ⟨f, hf, hl, hb, rfl⟩
+  · obtain ⟨y, hy, hgy⟩ := mem_of_global hlowU hg (kept_of_def hs)
     obtain ⟨hyn, hsz, hal, hyi⟩ := global_ok hgy
     obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.mp (hyi.mpr hs)
     have hint : y.name.internal = false := by rw [hyn]; exact refOf_internal.mpr hl
@@ -2042,28 +2068,33 @@ theorem src_comp (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At un
       -- A common definition: the unit's common request.
       have hc : isComm y = true := by
         simp [isComm, global_common hgy, hcd, hint, hitems]
-      refine ⟨_, comp_def_comm (b := b) hA.emit hym hc, ?_⟩
+      refine ⟨_, comp_def_comm (b := b) hem hym hc, ?_⟩
       show Link.SymDef.contribution _ = _
       simp only [Link.SymDef.contribution, hyn, Lower.refOf, hcd, ite_true, hsz, Option.getD_some, hal]
     | false =>
       have hc : isComm y = false := by
         simp [isComm, global_common hgy, hcd]
-      refine ⟨_, comp_def_obj' (b := b) hA.emit
+      refine ⟨_, comp_def_obj' (b := b) hem
         (mem_uDefined (m := mOf o U) hym ((stored_of_not_comm hc).trans hitems)) hint, ?_⟩
       show Link.SymDef.contribution _ = _
       simp only [Link.SymDef.contribution, hyn, Lower.refOf, hcd, Bool.false_eq_true, ite_false]
   · obtain ⟨bd, hbd⟩ := Option.isSome_iff_exists.mp hb
-    obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs hA.lowU) f hf bd hbd
+    obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs hlowU) f hf bd hbd
     have hname : fn.name = Lower.refOf f.symbol f.linkage := Proof.Lower.func_name hffn
     have hm : prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn)) ∈ (mOf o U).funcs := by
       rw [mOf_funcs]; exact List.mem_map_of_mem hfn
     have hi : (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.internal = false := by
       rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact refOf_internal.mpr hl
-    obtain ⟨d, hd, hdf, hdn, hdr⟩ := comp_def_func' (b := b) hA.emit hm hi
+    obtain ⟨d, hd, hdf, hdn, hdr⟩ := comp_def_func' (b := b) hem hm hi
     refine ⟨d, hd, ?_⟩
-    rw [comp_contribution hA.emit hd, hdr, hdn, hdf,
+    rw [comp_contribution hem hd, hdr, hdn, hdf,
       (funcA_post (opt := rulesFor o) o U fn).1, hname]
     simp only [Lower.refOf]
+
+theorem src_comp (_hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+    {x : Link.Contribution} (hx : x ∈ sourceContributions units i) :
+    ∃ d ∈ (obj.toObject.component b).defs, d.contribution = x :=
+  src_comp_of hA.unit hA.lowU hA.emit hx
 
 /-- **A compiled unit contributes what its source does**, as a multiset. -/
 theorem Setting.contribs_perm (hS : Setting units lcs objs bases) {i o P U obj b}

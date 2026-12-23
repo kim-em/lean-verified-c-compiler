@@ -1523,8 +1523,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `FreshAllocs' gs E m₀` of the units after the passes `gs`
     (`middles`; see its statement): `layout_wf`, `bridge_init`,
     `Main.imageAreaOK_of_footprint`, `progOk_of_pipeline`,
-    `Main.funcSymsUnique_of_pipeline` (`Main/Compose.lean`, from
-    `Proof.Lower.funcSymsUnique`, `Proof/Lower/SymsUnique.lean`) and,
+    `Main.funcSymsUnique_at` (`Main/Compose.lean`, from
+    `Proof.Lower.defSyms_srcAt` and `Proof/Lower/SymsUnique.lean`) and,
     since milestone 8's PR 1b-ii-a, `Proof.Opt.freshAllocs_of_slotDisc`
     from `Opt.Pre.slots` (docs/design/OPT.md, section 2.2; the earlier
     route was `Linearise.freshAllocs`, `Proof/Linearise/Fresh.lean`, kept

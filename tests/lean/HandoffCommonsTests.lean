@@ -62,7 +62,7 @@ with no problems, at the check's focus `focusOf … (canonWitness w)`), each
 foreign component marked foreign; the link `CommonEvidence` is about; and
 the link the image facts are about: `L`'s interface fits (`objsFit`,
 `declsFit`) and its well-formedness come from `ImageFacts` of that same
-`L`. Its linked source is the units' (`srcAt_of_linkedFrom`). -/
+`L`. -/
 theorem checkCommons_consumed {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object}
     (h : compileObj opts p = .ok o) {b : ByteArray} {listing : String} {contracts : List ImageCheck.ForeignFn}
     {envRet : Label} {start : Option Label} {F : Open.Iface} {protos : List ImageCheck.ForeignFn}
@@ -76,16 +76,13 @@ theorem checkCommons_consumed {p : LeanCFrontend.Ast.Program} {o : Backend.X64.O
         ImageCommons.CommonEvidence (Main.Handoff.unitsOf ["u"] [o]) uobjs f R
           (ImageCommons.focusOf (Main.Handoff.unitsOf ["u"] [o]) uobjs (ImageCommons.canonWitness w)) g L) ∧
       (∀ c ∈ foreign, c.foreign = true) ∧
-      Open.objsFit L F = true ∧ Open.declsFit L F = true ∧ L.wfErrors = [] ∧
-      Main.srcAt LeanCFrontend.Target.x86_64_linux [(opts, p)] foreign =
-        Main.srcOf LeanCFrontend.Target.x86_64_linux [(opts, p)] := by
+      Open.objsFit L F = true ∧ Open.declsFit L F = true ∧ L.wfErrors = [] := by
   have hobjs : [(opts, p)].mapM (fun u => Compile.compileObj u.1 u.2) = .ok [o] := by
     simp [List.mapM_cons, List.mapM_nil, h, bind, Except.bind, pure, Except.pure]
   obtain ⟨f, R, _, foreign, commons, L, g, M, -, -, -, -, -, hm, -, hMf, hMc, hML, hF, hE, -, -, -, hfor, hL⟩ :=
     Main.Handoff.linkedFrom_of_checkCommons hobjs (Nat.le_refl _) hc
   obtain ⟨hof, hdf⟩ := hF.ifaceFits F rfl
-  exact ⟨L, _, commons, foreign, hL, ⟨f, R, g, M, hm, hML, hMc, hMf, hE⟩, hfor, hof, hdf, hF.wf,
-    Main.srcAt_of_linkedFrom hL _⟩
+  exact ⟨L, _, commons, foreign, hL, ⟨f, R, g, M, hm, hML, hMc, hMf, hE⟩, hfor, hof, hdf, hF.wf⟩
 
 /-- **Surplus names** (coverage of `linkedFrom_of_checkCommons`'s
 `objs.length ≤ names.length`): a passing common check of units named
@@ -151,13 +148,11 @@ theorem commonsImage_consumed {p : LeanCFrontend.Ast.Program} {o : Backend.X64.O
           (ImageCommons.focusOf (Main.Handoff.unitsOf ["u"] [o]) HandoffCommonsImage.unitObjs
             (ImageCommons.canonWitness HandoffCommonsImage.witness)) g = .ok ([], M) ∧
         M.L = L ∧ M.commons = commons ∧ M.foreign = foreign) ∧
-      Open.objsFit L (imageIface p) = true ∧ Open.declsFit L (imageIface p) = true ∧ L.wfErrors = [] ∧
-      Main.srcAt LeanCFrontend.Target.x86_64_linux [(opts, p)] foreign =
-        Main.srcOf LeanCFrontend.Target.x86_64_linux [(opts, p)] := by
+      Open.objsFit L (imageIface p) = true ∧ Open.declsFit L (imageIface p) = true ∧ L.wfErrors = [] := by
   unfold commonsProblems commonsProblemsOf at hc
-  obtain ⟨L, bases, commons, foreign, hL, ⟨f, R, g, M, hm, hML, hMc, hMf, -⟩, -, hof, hdf, hwf, hsrc⟩ :=
+  obtain ⟨L, bases, commons, foreign, hL, ⟨f, R, g, M, hm, hML, hMc, hMf, -⟩, -, hof, hdf, hwf⟩ :=
     checkCommons_consumed h hc
-  exact ⟨L, bases, commons, foreign, hL, ⟨f, R, g, M, hm, hML, hMc, hMf⟩, hof, hdf, hwf, hsrc⟩
+  exact ⟨L, bases, commons, foreign, hL, ⟨f, R, g, M, hm, hML, hMc, hMf⟩, hof, hdf, hwf⟩
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 /-- **The fixture meets `commonsImage_consumed`'s hypotheses, by

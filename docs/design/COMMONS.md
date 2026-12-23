@@ -1325,8 +1325,16 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    contribution correspondence of section 8 (no linked-source premise).
    Carried from #1054: the intake lift, `Lc.Global.common`, the C-side
    tests (`common_strong_refused` stays
-   as the raw-entry guard). A `const` common is `.comm`, writable `.bss`
-   when common storage wins. Not carried: the weak-`.bss` emission,
+   as the raw-entry guard). A `const` common definition is refused
+   (`lower.const-common`, `Lower.constCommonCheck`, docs/COMPLETENESS.md):
+   without the refusal its lowered read-only flag would be a
+   declaration's (the admitted, non-`const` commons lower writable),
+   while the startup
+   block of the symbol's definition (which may be a compatible `const`
+   definition in a writable section) may be one the model lets a store
+   change (`C.Block.WritableAt`); the intake lift
+   (stage 4c-3) moves the refusal into `Slice.checkGlobal` when it lifts
+   `slice.global`. Not carried: the weak-`.bss` emission,
    `SymDef.common`, `commonForeign`, the #1054 `globalKind` rule, the
    option (a) commit 7b7a23d51. Test obligations: #1077.
 5. **Driver** (#1055, restacked onto PR 4). The flags as frontend
