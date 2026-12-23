@@ -66,8 +66,8 @@ theorem _root_.VerifiedCC.IR.VolInstrStep.memEq {G : Cfg.Ctx} {ρ ρ' : Cfg.Temp
 /-! ### The event's value -/
 
 /-- `styOf?` of an integer or pointer type is the same at either flag. -/
-theorem styOf?_scalar_fl {T : Target} {τ : CType} {fl : Bool} {t : Sty} (h : styOf? T τ fl = some t)
-    (hf : ∀ f, t ≠ .flt f) : styOf? T τ = some t := by
+theorem styOf?_scalar_fl {es : Array EnumInfo} {T : Target} {τ : CType} {fl : Bool} {t : Sty} (h : styOf? es T τ fl = some t)
+    (hf : ∀ f, t ≠ .flt f) : styOf? es T τ = some t := by
   cases fl
   · exact h
   · cases τ <;> simp only [styOf?] at h ⊢ <;> try exact h
@@ -78,7 +78,7 @@ theorem styOf?_scalar_fl {T : Target} {τ : CType} {fl : Bool} {t : Sty} (h : st
 
 /-- The C type of a volatile access the lowering admits (`volOk`): an
 integer type of the lowering's (`_Bool` included) or a pointer type. -/
-theorem volOk_cases {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} (hs : styOf? T τ fl = some t)
+theorem volOk_cases {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} (hs : styOf? es T τ fl = some t)
     (hk : volOk t k = true) :
     (∃ ik w s, τ = .int ik ∧ t = .int w s ∧ C.scalarSize T es (.int ik) = some (T.intLayout ik).size ∧
       w.n = 8 * (T.intLayout ik).size) ∨ (∃ q, τ = .pointer q ∧ t = .ptr) := by
@@ -96,7 +96,7 @@ theorem volOk_cases {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : C
 /-- **An Lc event value of a defined value is C's** (`C.VolAbi`), at the
 types the lowering admits. -/
 theorem volAbi_of_volVal {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
-    {x : BitVec t.width} (hs : styOf? T τ fl = some t) (hk : volOk t k = true) (hv : VolVal m t v m' x)
+    {x : BitVec t.width} (hs : styOf? es T τ fl = some t) (hk : volOk t k = true) (hv : VolVal m t v m' x)
     (hd : VolDef m t v) : C.VolAbi T es m τ v m' (.mk t.width x) := by
   rcases volOk_cases hs hk with ⟨ik, w, s, rfl, rfl, hsz, hw⟩ | ⟨q, rfl, rfl⟩
   · cases hv with
@@ -109,7 +109,7 @@ theorem volAbi_of_volVal {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {�
 /-- **A C event value is an Lc one**, of a defined value, with the same
 bits, at the types the lowering admits. -/
 theorem volVal_of_volAbi {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
-    {av : C.AbiVal} (hs : styOf? T τ fl = some t) (hk : volOk t k = true) (h : C.VolAbi T es m τ v m' av) :
+    {av : C.AbiVal} (hs : styOf? es T τ fl = some t) (hk : volOk t k = true) (h : C.VolAbi T es m τ v m' av) :
     VolDef m t v ∧ ∃ x : BitVec t.width, av = .mk t.width x ∧ VolVal m t v m' x := by
   rcases volOk_cases hs hk with ⟨ik, w, s, rfl, rfl, hsz, hw⟩ | ⟨q, rfl, rfl⟩
   · cases h with
@@ -136,10 +136,10 @@ variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C
 /-- **A volatile load of the lowered code is C's `VolStep.load`**, with
 the same event, the temporary set to C's value and the same memory, or
 its value has no event value. -/
-theorem vload_volStep {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
+theorem vload_volStep {es : Array EnumInfo} {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {t : Sty} {x : Temp t} {pa : Expr .ptr} {al : Nat}
     (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (Cfg.chunkOf t, al))
-    (hs : styOf? L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) e.ty) = true)
+    (hs : styOf? es L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) e.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q))
     (h : VolInstrStep G ρ (.vload x pa al (readKind L.target (L.enums a.unit) e.ty)) m ev ρ' m') :
     ∃ b off m₁ v base m₂ bits, m.LoadV (Cfg.chunkOf t) al q b off m₁ v ∧ m₁.Reveal b m₂ base ∧
@@ -169,10 +169,10 @@ theorem vload_volStep {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qual
 
 /-- **A volatile store of the lowered code is C's `VolStep.store`**, with
 the same event and memory, or its value has no event value. -/
-theorem vstore_volStep {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f₁ f₂ : C.Footprint}
+theorem vstore_volStep {es : Array EnumInfo} {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f₁ f₂ : C.Footprint}
     {t : Sty} {pa : Expr .ptr} {e : Expr t} {al : Nat} {c : C.Chunk}
     (hv : l.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) l.ty = some (c, al)) (hcr : ChunkR c t)
-    (hs : styOf? L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) l.ty) = true)
+    (hs : styOf? es L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) l.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q)) (he : e.eval G ρ = some v)
     (h : VolInstrStep G ρ (.vstore pa e al) m ev ρ' m') :
     ρ' = ρ ∧ ∃ b off m₁ base m₂ bits, m.Store c al q v b off m₁ ∧ m₁.Reveal b m₂ base ∧
@@ -248,7 +248,7 @@ def VolUBAt (L : C.Linked) (a : C.Act) (r : C.RExpr) (m : C.Mem) : Prop :=
 
 /-- A type the lowering admits for a volatile access (`volOk`) is no
 complex type. -/
-theorem volOk_notCplx {T : Target} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} (hs : styOf? T τ fl = some t)
+theorem volOk_notCplx {es : Array EnumInfo} {T : Target} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} (hs : styOf? es T τ fl = some t)
     (hk : volOk t k = true) : ¬ C.IsCplx T τ := by
   rcases volOk_cases (es := #[]) hs hk with ⟨_, _, _, rfl, -⟩ | ⟨_, rfl, -⟩ <;> exact id
 
@@ -302,10 +302,10 @@ variable {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m' : C.Mem} {ev : C.Event}
 C's `VolStep.load` with the same event, temporary and memory, or
 `VolUBAt` (the value has no event value, or the designator's evaluation
 has an unsettled side effect on the object). -/
-theorem vload_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
+theorem vload_sim {es : Array EnumInfo} {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {t : Sty} {x : Temp t} {pa : Expr .ptr} {al : Nat} (hw : C.MInv m) (hpos : CStep.ObjPos m)
     (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (Cfg.chunkOf t, al))
-    (hs : styOf? L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) e.ty) = true)
+    (hs : styOf? es L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) e.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q))
     (h : VolInstrStep G ρ (.vload x pa al (readKind L.target (L.enums a.unit) e.ty)) m ev ρ' m') :
     (∃ v b off, ρ' = ρ.set ⟨_, x⟩ v ∧
@@ -332,10 +332,10 @@ theorem vload_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType
 C's `VolStep.store` with the same event and memory, or `VolUBAt` (the
 value has no event value, the operands conflict, or their evaluation has
 an unsettled side effect on the object). -/
-theorem vstore_sim {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f₁ f₂ : C.Footprint}
+theorem vstore_sim {es : Array EnumInfo} {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f₁ f₂ : C.Footprint}
     {t : Sty} {pa : Expr .ptr} {e : Expr t} {al : Nat} {c : C.Chunk}
     (hv : l.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) l.ty = some (c, al)) (hcr : ChunkR c t)
-    (hs : styOf? L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) l.ty) = true)
+    (hs : styOf? es L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) l.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q)) (he : e.eval G ρ = some v)
     (h : VolInstrStep G ρ (.vstore pa e al) m ev ρ' m') :
     ρ' = ρ ∧ ((∃ b off, C.VolStep L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m ev
@@ -375,10 +375,10 @@ undefined**: the lowered load reads the unsigned byte; where it is 0 or
 addresses the byte's read revealed are fixed (`load_placed`), so C's
 access is undefined (as `RedUB.placed` has it for the ordinary read,
 `step_loadBool`). -/
-theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr}
+theorem vload_bool_sim {es : Array EnumInfo} {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr}
     {fp : C.Footprint} {x : Temp (.int .b8 false)} {pa : Expr .ptr} {al : Nat} (hw : C.MInv m)
     (hpos : CStep.ObjPos m) (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (.bool, al))
-    (hs : styOf? L.target e.ty.ty fl = some (.int .b8 false))
+    (hs : styOf? es L.target e.ty.ty fl = some (.int .b8 false))
     (hp : pa.eval G ρ = some (.ptr q))
     (h : VolInstrStep G ρ (.vload x pa al (readKind L.target (L.enums a.unit) e.ty)) m ev ρ' m') :
     (∃ v b off, ρ' = ρ.set ⟨_, x⟩ v ∧

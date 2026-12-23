@@ -238,7 +238,7 @@ abbrev DefOK := DefOKAt false
 
 /-- Atomics: at either flag, the types the lowering gives an ABI type
 are not atomic. -/
-theorem abiTyR_nonAtomic {T : Target} {fl : Bool} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt fl T) cs ts →
+theorem abiTyR_nonAtomic {es : Array EnumInfo} {T : Target} {fl : Bool} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt es fl T) cs ts →
     cs.map CType.nonAtomic = cs
   | [], [], .nil => rfl
   | c :: cs, _ :: _, .cons h hs => by
@@ -247,7 +247,7 @@ theorem abiTyR_nonAtomic {T : Target} {fl : Bool} : ∀ {cs : List CType} {ts : 
     cases fl <;> cases c <;> first | rfl | simp [styOf?] at h
 
 /-- Atomics: a result type the lowering accepts is not atomic. -/
-theorem retTyR_nonAtomic {T : Target} {fl : Bool} {rt : QualType} {rt' : Option Sty} (h : RetTyRAt fl T rt rt') :
+theorem retTyR_nonAtomic {es : Array EnumInfo} {T : Target} {fl : Bool} {rt : QualType} {rt' : Option Sty} (h : RetTyRAt es fl T rt rt') :
     rt.ty.nonAtomic = rt.ty := by
   rcases h with ⟨h, -⟩ | ⟨t, -, h⟩
   · rw [h]; rfl
@@ -256,7 +256,7 @@ theorem retTyR_nonAtomic {T : Target} {fl : Bool} {rt : QualType} {rt' : Option 
 /-- A result type the lowering reads in a register is returned in
 registers (`styOf?` has no structure or union). -/
 theorem retTyR_retInMem {T : Target} {cs : Array Composite} {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {rt : QualType} {rt' : Option Sty}
-    (h : RetTyRAt fl T rt rt') : C.retInMem T cs es rt.ty = false := by
+    (h : RetTyRAt es fl T rt rt') : C.retInMem T cs es rt.ty = false := by
   refine C.retInMem_of_notComp fun c hc => ?_
   rcases h with ⟨h, -⟩ | ⟨t, -, h, -⟩
   · rw [hc] at h; cases h
@@ -272,7 +272,7 @@ theorem DefOKAt.incoming_nonAtomic {fl : Bool} {P : Program} {d : FunctionDecl} 
 
 /-- `tyShape_of_styOf` without the floats slice. -/
 theorem tyShape_of_styOf_false {T : Target} {cs : Array LeanCFrontend.Ast.Composite}
-    {es : Array LeanCFrontend.Ast.EnumInfo} {c : CType} {t : Sty} (h : styOf? T c = some t) :
+    {es : Array LeanCFrontend.Ast.EnumInfo} {c : CType} {t : Sty} (h : styOf? es T c = some t) :
     C.tyShape T cs es c = some (Cfg.shapeOf t) := by
   cases t with
   | int w s =>
@@ -296,7 +296,7 @@ flag `fl` of the lowering: at `true`, a `float` or `double` with an ABI
 format (`C.noAbiTy`, which excludes `long double`) has the SSE shape of
 its format. -/
 theorem tyShape_of_styOf {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {es : Array LeanCFrontend.Ast.EnumInfo}
-    {fl : Bool} {c : CType} {t : Sty} (h : styOf? T c fl = some t) (hn : C.noAbiTy T c = false) :
+    {fl : Bool} {c : CType} {t : Sty} (h : styOf? es T c fl = some t) (hn : C.noAbiTy T c = false) :
     C.tyShape T cs es c = some (Cfg.shapeOf t) := by
   cases fl with
   | false => exact tyShape_of_styOf_false h
@@ -310,14 +310,14 @@ theorem tyShape_of_styOf {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {
         | longDouble => simp [C.noAbiTy, C.abiFmt] at hn
         | _ => simpa [C.abiFmt] using hf
       cases f <;> simp [C.tyShape, ha, Cfg.shapeOf, C.FFmt.bits]
-    · have h' : styOf? T c false = some t := by
+    · have h' : styOf? _ T c false = some t := by
         rw [← styOf?_true (fun k hk => hc ⟨k, hk⟩)]; exact h
       exact tyShape_of_styOf_false h'
 
 /-- The shapes of the ABI types the lowering accepts at the flag `fl`,
 as `tyShape` reads them. -/
-theorem abiTyR_shapes {T : Target} {tb : Array LeanCFrontend.Ast.Composite} {te : Array LeanCFrontend.Ast.EnumInfo}
-    {fl : Bool} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt fl T) cs ts →
+theorem abiTyR_shapes {es : Array EnumInfo} {T : Target} {tb : Array LeanCFrontend.Ast.Composite} {te : Array LeanCFrontend.Ast.EnumInfo}
+    {fl : Bool} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt es fl T) cs ts →
       cs.map (fun c => C.tyShape T tb te c.nonAtomic) = ts.map (fun t => some (Cfg.shapeOf t))
   | [], [], .nil => rfl
   | c :: cs, t :: ts, .cons h hs => by
@@ -630,8 +630,8 @@ theorem wait_memOK {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl
 theorem wait_objPos {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl vo ps (.wait stk m)) : ObjPos m := hinv.2 m rfl
 
 omit [Profiles ps] in
-theorem stkR_pendHist {f args hist rt e c k a stk rt' dst K a' stk'}
-    (hf : SuspRAt EM ps us fl e c k a dst K a') (hr : RetTyRAt fl Target.x86_64_linux rt rt') (hs : StkRAt EM ps us fl stk stk')
+theorem stkR_pendHist {es : Array EnumInfo} {f args hist rt e c k a stk rt' dst K a' stk'}
+    (hf : SuspRAt es EM ps us fl e c k a dst K a') (hr : RetTyRAt es fl Target.x86_64_linux rt rt') (hs : StkRAt EM ps us fl stk stk')
     (ev : C.Event) :
     StkRAt EM ps us fl (.pending f args (hist ++ [ev]) rt e c k a :: stk)
       (.pending f args (hist ++ [ev]) (rt'.map (abiOf rt.ty)) dst K a' :: stk') :=
@@ -639,7 +639,7 @@ theorem stkR_pendHist {f args hist rt e c k a stk rt' dst K a' stk'}
 
 /-! ### Contract violations -/
 
-theorem lc_ofAbiRet_back {m₁ m₂ : C.Mem} {d} {rt : QualType} {rt' : Option Sty} (hr : RetTyRAt fl Target.x86_64_linux rt rt')
+theorem lc_ofAbiRet_back {es : Array EnumInfo} {m₁ m₂ : C.Mem} {d} {rt : QualType} {rt' : Option Sty} (hr : RetTyRAt es fl Target.x86_64_linux rt rt')
     {cs es r v} (h : C.OfAbiRet (srcL ps) cs es (m₁.withExt d) rt.ty r m₂ v) :
     Cfg.OfAbiRet m₁ (rt'.map (abiOf rt.ty)) r (m₂.withExt m₁.extDefs) v := by
   have := (ofAbiRetAt_c hr h).ext m₁.extDefs

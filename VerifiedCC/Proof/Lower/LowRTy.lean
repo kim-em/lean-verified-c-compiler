@@ -45,7 +45,7 @@ open VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty)
 
 /-- A result of the lowering's scalar type of `ty`. -/
-theorem valOk_styOf {ty : QualType} {t : Sty} (h : styOf? Target.x86_64_linux ty.ty = some t) (x : Expr t) :
+theorem valOk_styOf {es : Array EnumInfo} {ty : QualType} {t : Sty} (h : styOf? es Target.x86_64_linux ty.ty = some t) (x : Expr t) :
     ValOk ty (some ⟨t, x⟩) :=
   valOk_some fun τ hτ => by rw [styOf?_slice hτ] at h; cases h; rfl
 
@@ -56,14 +56,14 @@ theorem slice_voidTy {q : QualType} (h : q.ty = .void) : Slice.QualType.slice? q
 
 /-- The lowered result type of a function type, from its slice result
 type at the flag `vol`. -/
-theorem sigOf?_retAt {vo : Bool} {f : FunType} {sig : Sig} {τ : Ty} (h : sigOf? Target.x86_64_linux f = some sig)
+theorem sigOf?_retAt {es : Array EnumInfo} {vo : Bool} {f : FunType} {sig : Sig} {τ : Ty} (h : sigOf? es Target.x86_64_linux f = some sig)
     (hτ : Slice.QualType.sliceAt? vo f.ret = some τ) : sig.ret = some (sty τ) := by
   have hs := styOf?_sliceAt hτ
   obtain ⟨t, qs, w, hq, hsh⟩ := sliceAt_shape hτ
   have hv : f.ret.ty ≠ .void := by
     rw [hq]; rcases hsh with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp [QualType.ty]
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty) with
+  cases hm : f.params.mapM (fun q => styOf? _ Target.x86_64_linux q.ty) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
@@ -262,8 +262,8 @@ lowered type (`styOf?` with the flag). -/
 
 /-- The value of a lowered expression of floating type `ty`: a value of
 its lowered type. -/
-def FltOk (ty : QualType) (r : Option AExpr) : Prop :=
-  ∀ k, Slice.QualType.flt? ty = some k → ∃ v, r = some v ∧ styOf? Target.x86_64_linux ty.ty true = some v.1
+def FltOk (es : Array EnumInfo) (ty : QualType) (r : Option AExpr) : Prop :=
+  ∀ k, Slice.QualType.flt? ty = some k → ∃ v, r = some v ∧ styOf? es Target.x86_64_linux ty.ty true = some v.1
 
 theorem flt?_ty {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) : q.ty = .float k := by
   obtain ⟨t, qs, w⟩ := q
@@ -287,7 +287,7 @@ theorem void_flt? {q : QualType} (h : q.ty = .void) : Slice.QualType.flt? q = no
   | none => rfl
   | some k => rw [flt?_ty hk] at h; cases h
 
-theorem styOf_float {T : Target} {k : FloatKind} {t : Sty} (h : styOf? T (.float k) true = some t) :
+theorem styOf_float {es : Array EnumInfo} {T : Target} {k : FloatKind} {t : Sty} (h : styOf? es T (.float k) true = some t) :
     ∃ f, t = .flt f := by
   simp only [styOf?, Option.map_eq_some_iff] at h
   obtain ⟨f, -, rfl⟩ := h
@@ -296,22 +296,22 @@ theorem styOf_float {T : Target} {k : FloatKind} {t : Sty} (h : styOf? T (.float
 theorem sty_ne_flt (τ : Ty) (f : C.FFmt) : sty τ ≠ .flt f := by
   cases τ <;> simp [sty]
 
-theorem fltOk_none {ty : QualType} {r : Option AExpr} (h : Slice.QualType.flt? ty = none) : FltOk ty r :=
+theorem fltOk_none {es : Array EnumInfo} {ty : QualType} {r : Option AExpr} (h : Slice.QualType.flt? ty = none) : FltOk es ty r :=
   fun k hk => by rw [h] at hk; cases hk
 
-theorem fltOk_styOf {ty : QualType} {t : Sty} (h : styOf? Target.x86_64_linux ty.ty true = some t) (x : Expr t) :
-    FltOk ty (some ⟨t, x⟩) :=
+theorem fltOk_styOf {es : Array EnumInfo} {ty : QualType} {t : Sty} (h : styOf? es Target.x86_64_linux ty.ty true = some t) (x : Expr t) :
+    FltOk es ty (some ⟨t, x⟩) :=
   fun _ _ => ⟨_, rfl, h⟩
 
-theorem fltOk_congr {ty ty' : QualType} {r : Option AExpr}
-    (h : Slice.QualType.flt? ty' = Slice.QualType.flt? ty) (hr : FltOk ty r) : FltOk ty' r :=
+theorem fltOk_congr {es : Array EnumInfo} {ty ty' : QualType} {r : Option AExpr}
+    (h : Slice.QualType.flt? ty' = Slice.QualType.flt? ty) (hr : FltOk es ty r) : FltOk es ty' r :=
   fun k hk => by
     have hk' := h.symm.trans hk
     obtain ⟨v, hv, hs⟩ := hr k hk'
     exact ⟨v, hv, by rw [flt?_ty hk, ← flt?_ty hk']; exact hs⟩
 
 /-- A value of a type that is not floating is of no floating type. -/
-theorem fltOk_notFlt {ty : QualType} {t : Sty} {x : Expr t} (h : FltOk ty (some ⟨t, x⟩))
+theorem fltOk_notFlt {es : Array EnumInfo} {ty : QualType} {t : Sty} {x : Expr t} (h : FltOk es ty (some ⟨t, x⟩))
     (ht : ∀ f, t ≠ .flt f) : Slice.QualType.flt? ty = none := by
   cases hk : Slice.QualType.flt? ty with
   | none => rfl
@@ -333,17 +333,17 @@ theorem valOk_flt {ty : QualType} {f : C.FFmt} {x : Expr (.flt f)} (h : ValOk ty
     exact absurd ht.symm (sty_ne_flt τ f)
 
 /-- A result of the lowering's scalar type of `ty`, with the flag. -/
-theorem valOk_styOfT {ty : QualType} {t : Sty} (h : styOf? Target.x86_64_linux ty.ty true = some t) (x : Expr t) :
+theorem valOk_styOfT {es : Array EnumInfo} {ty : QualType} {t : Sty} (h : styOf? es Target.x86_64_linux ty.ty true = some t) (x : Expr t) :
     ValOk ty (some ⟨t, x⟩) :=
   valOk_some fun τ hτ => by rw [styOf?_sliceFl hτ] at h; cases h; rfl
 
 /-- The lowered result type of a function type, with the flag: that of
 its result type, or none for `void`. -/
-theorem sigOfT_ret {f : FunType} {sig : Sig} (h : sigOf? Target.x86_64_linux f true = some sig) :
-    (∀ t, sig.ret = some t → styOf? Target.x86_64_linux f.ret.ty true = some t) ∧
+theorem sigOfT_ret {es : Array EnumInfo} {f : FunType} {sig : Sig} (h : sigOf? es Target.x86_64_linux f true = some sig) :
+    (∀ t, sig.ret = some t → styOf? es Target.x86_64_linux f.ret.ty true = some t) ∧
       (sig.ret = none → f.ret.ty = .void) := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty true) with
+  cases hm : f.params.mapM (fun q => styOf? _ Target.x86_64_linux q.ty true) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
@@ -353,7 +353,7 @@ theorem sigOfT_ret {f : FunType} {sig : Sig} (h : sigOf? Target.x86_64_linux f t
     intro h
     split at h
     · cases h; exact ⟨fun _ h => (by cases h), fun _ => rfl⟩
-    · cases hs : styOf? Target.x86_64_linux t true with
+    · cases hs : styOf? _ Target.x86_64_linux t true with
       | none => rw [hs] at h; cases h
       | some t' =>
         rw [hs] at h; cases h
@@ -437,46 +437,46 @@ theorem bitBuiltin_res {b : Builtin} {t res : Option Ty} (hb : Typed.bitBuiltinO
     first | (rw [hb.2]; rfl) | cases hb
 
 /-- `ValOk` and `FltOk`. -/
-theorem valOkT_styOf {ty : QualType} {t : Sty} (h : styOf? Target.x86_64_linux ty.ty true = some t) (x : Expr t) :
-    ValOk ty (some ⟨t, x⟩) ∧ FltOk ty (some ⟨t, x⟩) :=
+theorem valOkT_styOf {es : Array EnumInfo} {ty : QualType} {t : Sty} (h : styOf? es Target.x86_64_linux ty.ty true = some t) (x : Expr t) :
+    ValOk ty (some ⟨t, x⟩) ∧ FltOk es ty (some ⟨t, x⟩) :=
   ⟨valOk_styOfT h x, fltOk_styOf h x⟩
 
-theorem valOkT_congr {ty ty' : QualType} {r : Option AExpr}
+theorem valOkT_congr {es : Array EnumInfo} {ty ty' : QualType} {r : Option AExpr}
     (hs : Slice.QualType.slice? ty' = Slice.QualType.slice? ty) (hf : Slice.QualType.flt? ty' = Slice.QualType.flt? ty)
-    (h : ValOk ty r ∧ FltOk ty r) : ValOk ty' r ∧ FltOk ty' r :=
+    (h : ValOk ty r ∧ FltOk es ty r) : ValOk ty' r ∧ FltOk es ty' r :=
   ⟨valOk_congr hs h.1, fltOk_congr hf h.2⟩
 
-theorem valOkT_none {ty : QualType} (hs : Slice.QualType.slice? ty = none) (hf : Slice.QualType.flt? ty = none) :
-    ValOk ty none ∧ FltOk ty none :=
+theorem valOkT_none {es : Array EnumInfo} {ty : QualType} (hs : Slice.QualType.slice? ty = none) (hf : Slice.QualType.flt? ty = none) :
+    ValOk ty none ∧ FltOk es ty none :=
   ⟨valOk_none hs, fltOk_none hf⟩
 
-theorem valOkT_retag {ty : QualType} {t : Sty} {x y : Expr t} (h : ValOk ty (some ⟨t, x⟩) ∧ FltOk ty (some ⟨t, x⟩)) :
-    ValOk ty (some ⟨t, y⟩) ∧ FltOk ty (some ⟨t, y⟩) :=
+theorem valOkT_retag {es : Array EnumInfo} {ty : QualType} {t : Sty} {x y : Expr t} (h : ValOk ty (some ⟨t, x⟩) ∧ FltOk es ty (some ⟨t, x⟩)) :
+    ValOk ty (some ⟨t, y⟩) ∧ FltOk es ty (some ⟨t, y⟩) :=
   ⟨valOk_retag h.1, fun k hk => by obtain ⟨v, hv, hs⟩ := h.2 k hk; cases hv; exact ⟨_, rfl, hs⟩⟩
 
 
 /-! The same at the flag `vol` (`ValOkAt`). -/
 
-theorem valOkAt_styOfT {vo : Bool} {ty : QualType} {t : Sty} (h : styOf? Target.x86_64_linux ty.ty true = some t)
+theorem valOkAt_styOfT {es : Array EnumInfo} {vo : Bool} {ty : QualType} {t : Sty} (h : styOf? es Target.x86_64_linux ty.ty true = some t)
     (x : Expr t) : ValOkAt vo ty (some ⟨t, x⟩) :=
   valOkAt_some fun τ hτ => by rw [styOf?_sliceAtFl hτ] at h; cases h; rfl
 
-theorem valOkTAt_styOf {vo : Bool} {ty : QualType} {t : Sty} (h : styOf? Target.x86_64_linux ty.ty true = some t)
-    (x : Expr t) : ValOkAt vo ty (some ⟨t, x⟩) ∧ FltOk ty (some ⟨t, x⟩) :=
+theorem valOkTAt_styOf {es : Array EnumInfo} {vo : Bool} {ty : QualType} {t : Sty} (h : styOf? es Target.x86_64_linux ty.ty true = some t)
+    (x : Expr t) : ValOkAt vo ty (some ⟨t, x⟩) ∧ FltOk es ty (some ⟨t, x⟩) :=
   ⟨valOkAt_styOfT h x, fltOk_styOf h x⟩
 
-theorem valOkTAt_congr {vo : Bool} {ty ty' : QualType} {r : Option AExpr}
+theorem valOkTAt_congr {es : Array EnumInfo} {vo : Bool} {ty ty' : QualType} {r : Option AExpr}
     (hs : Slice.QualType.sliceAt? vo ty' = Slice.QualType.sliceAt? vo ty)
     (hf : Slice.QualType.flt? ty' = Slice.QualType.flt? ty)
-    (h : ValOkAt vo ty r ∧ FltOk ty r) : ValOkAt vo ty' r ∧ FltOk ty' r :=
+    (h : ValOkAt vo ty r ∧ FltOk es ty r) : ValOkAt vo ty' r ∧ FltOk es ty' r :=
   ⟨valOkAt_congr hs h.1, fltOk_congr hf h.2⟩
 
-theorem valOkTAt_none {vo : Bool} {ty : QualType} (hs : Slice.QualType.sliceAt? vo ty = none)
-    (hf : Slice.QualType.flt? ty = none) : ValOkAt vo ty none ∧ FltOk ty none :=
+theorem valOkTAt_none {es : Array EnumInfo} {vo : Bool} {ty : QualType} (hs : Slice.QualType.sliceAt? vo ty = none)
+    (hf : Slice.QualType.flt? ty = none) : ValOkAt vo ty none ∧ FltOk es ty none :=
   ⟨valOkAt_none hs, fltOk_none hf⟩
 
-theorem valOkTAt_retag {vo : Bool} {ty : QualType} {t : Sty} {x y : Expr t}
-    (h : ValOkAt vo ty (some ⟨t, x⟩) ∧ FltOk ty (some ⟨t, x⟩)) : ValOkAt vo ty (some ⟨t, y⟩) ∧ FltOk ty (some ⟨t, y⟩) :=
+theorem valOkTAt_retag {es : Array EnumInfo} {vo : Bool} {ty : QualType} {t : Sty} {x y : Expr t}
+    (h : ValOkAt vo ty (some ⟨t, x⟩) ∧ FltOk es ty (some ⟨t, x⟩)) : ValOkAt vo ty (some ⟨t, y⟩) ∧ FltOk es ty (some ⟨t, y⟩) :=
   ⟨valOkAt_retag h.1, fun k hk => by obtain ⟨v, hv, hs⟩ := h.2 k hk; cases hv; exact ⟨_, rfl, hs⟩⟩
 
 /-- A floating value is of no slice type, at the flag. -/
@@ -491,7 +491,7 @@ theorem valOkAt_flt {vo : Bool} {ty : QualType} {f : C.FFmt} {x : Expr (.flt f)}
 
 /-- A lowered operand of no floating type with a floating type
 contradicts `FltOk`. -/
-theorem fltOk_isFlt {e : Ast.Expr} {t : Sty} {x : Expr t} (h : FltOk e.ty (some ⟨t, x⟩))
+theorem fltOk_isFlt {es : Array EnumInfo} {e : Ast.Expr} {t : Sty} {x : Expr t} (h : FltOk es e.ty (some ⟨t, x⟩))
     (ht : ∀ f, t ≠ .flt f) (hf : Typed.isFlt e = true) : False := by
   simp [Typed.isFlt, Typed.fltOf, fltOk_notFlt h ht] at hf
 
@@ -501,10 +501,10 @@ of the expression's slice type (`ValOk`) or of its floating type
 (`FltOk`). -/
 theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {vo : Bool} :
     ∀ (e : Ast.Expr) {n code r n'}, LowRAt X true e n code r n' → Typed.expr Y e true false vo = true →
-      ValOkAt vo e.ty r ∧ FltOk e.ty r
+      ValOkAt vo e.ty r ∧ FltOk X.P.enums e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
     simp only [Typed.expr] at ht
-    change ValOkAt vo ty r ∧ FltOk ty r
+    change ValOkAt vo ty r ∧ FltOk X.P.enums ty r
     cases h with
     | vload _ hs _ _ _ => exact valOkTAt_styOf (hT ▸ hs) _
     | @vassign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ _ =>

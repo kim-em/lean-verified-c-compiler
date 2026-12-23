@@ -92,7 +92,7 @@ theorem eval_constOf_off {G : Cfg.Ctx} {ρ : Cfg.Temps} {off : Nat} (h : off < 2
 of its lowered type (`ChunkR`): the same chunk, but for `_Bool`'s
 `.bool`, which initialises as the lowered unsigned byte. -/
 theorem accessOf_slice {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualType.sliceAt? vo ty).isSome = true)
-    (ht : styOf? Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
+    (ht : styOf? es Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
     ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
   obtain ⟨t', qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩⟩ := sliceAt_shape hτ
@@ -121,13 +121,13 @@ initialises as the lowered unsigned byte (`ChunkR.init_iff`), and a
 pointer to a function's `.fnPtr`, the lowered pointer's marked access; a
 floating one's is its format's (`flt_access`). -/
 theorem accessOf_initTy {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : initTy fl ty = true)
-    (ht : styOf? Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
+    (ht : styOf? es Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
     ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
   have hsl : (Slice.QualType.sliceV? ty).isSome = true →
       ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
     intro hs
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
-    have ht' : styOf? Target.x86_64_linux ty.ty = some t := by
+    have ht' : styOf? _ Target.x86_64_linux ty.ty = some t := by
       rwa [styOf?_sliceAtFl (vo := true) hτ, ← styOf?_sliceAt (vo := true) hτ] at ht
     exact accessOf_slice (vo := true) hs ht' ha
   cases fl
@@ -195,13 +195,13 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 subobject, and the target's store and any address calculation, still
 to run, follow
 (`StRAt.zero`); or the initialisation is undefined. -/
-theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
+theorem done_init {es : Array EnumInfo} {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
     {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}
     {n₁ : Nat} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat} {sts : List St} {n₃ : Nat} {k' : C.Cont}
     {L : List St} {B : Lc.Cont}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.init b off ty)) (hinv : InvAt fl vo ps (.expr e (.init b off ty) k a stk m))
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some ⟨t, v⟩) n')
-    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)
+    (hb : (a'.ctx us).slot s = some b) (hst : styOf? es X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)
     (ho : OffR (.slot s) off n' co addr n₁) (his : LowIsAt fl X s ty₀ rest n₂ sts n₃) (hk : LowKAt fl X k' L B)
     (hsl : initTy fl ty = true) (hkk : k = .initRest b ty₀ rest k')
     (hT : (cfg S K).1 = co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) (hB : (cfg S K).2 = B) :

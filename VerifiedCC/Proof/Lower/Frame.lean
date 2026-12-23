@@ -51,8 +51,8 @@ excluded from the ABI boundary (`C.noAbiTy`: `long double`, which
 format of a `double`, has no ABI format, `C.abiFmt`). `Lc` reads it from
 the ABI at `abiOf c t`, marked when it is a pointer to a function, as C
 reads one differently (`C.OfAbi.funPtr`). -/
-def AbiTyRAt (fl : Bool) (T : Target) (c : CType) (t : Sty) : Prop :=
-  styOf? T c fl = some t ∧ C.noAbiTy T c = false
+def AbiTyRAt (es : Array EnumInfo) (fl : Bool) (T : Target) (c : CType) (t : Sty) : Prop :=
+  styOf? es T c fl = some t ∧ C.noAbiTy T c = false
 
 /-- The ABI type `Lc` reads a value of C type `c`, lowered to `t`, at:
 marked when `c` is a pointer to a function (`isFnPtr`, `Sig.fnParams`,
@@ -65,10 +65,10 @@ def abiOf (c : CType) (t : Sty) : AbiTy := ⟨t, isFnPtr c⟩
   cases o <;> rfl
 
 /-- The marks of a function type (`Sig.fnParams`) are its parameters'. -/
-theorem sigOf?_fnParams {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
+theorem sigOf?_fnParams {es : Array EnumInfo} {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? es T f fl = some s) :
     s.fnParams = fnMarks f.params := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  cases hm : f.params.mapM (fun q => styOf? _ T q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
@@ -80,10 +80,10 @@ theorem sigOf?_fnParams {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : si
 
 /-- The result of a function type is read from the ABI as C reads it
 (`Sig.abiRet`, `abiOf`). -/
-theorem sigOf?_abiRet {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
+theorem sigOf?_abiRet {es : Array EnumInfo} {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? es T f fl = some s) :
     s.abiRet = s.ret.map (abiOf f.ret.ty) := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  cases hm : f.params.mapM (fun q => styOf? _ T q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
@@ -97,22 +97,22 @@ theorem sigOf?_abiRet {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigO
 def abiOfs (cs : List CType) (ts : List Sty) : List AbiTy := List.zipWith abiOf cs ts
 
 /-- `AbiTyRAt` without the floats slice. -/
-abbrev AbiTyR := AbiTyRAt false
+abbrev AbiTyR (es : Array EnumInfo) := AbiTyRAt es false
 
 /-- A type the lowering gives a scalar type without the floats slice is
 not excluded from the ABI boundary. -/
-theorem noAbiTy_of_styOf {T : Target} {c : CType} {t : Sty} (h : styOf? T c = some t) : C.noAbiTy T c = false := by
+theorem noAbiTy_of_styOf {es : Array EnumInfo} {T : Target} {c : CType} {t : Sty} (h : styOf? es T c = some t) : C.noAbiTy T c = false := by
   cases c <;> first | rfl | simp [styOf?] at h
 
 /-- A slice type, at either flag `vol`, crosses the ABI boundary at its
 lowered type. -/
-theorem abiTyR_sliceAt {vo : Bool} {q : QualType} {τ : Frontend.Slice.Ty}
-    (h : Frontend.Slice.QualType.sliceAt? vo q = some τ) : AbiTyR Target.x86_64_linux q.ty (sty τ) :=
+theorem abiTyR_sliceAt {es : Array EnumInfo} {vo : Bool} {q : QualType} {τ : Frontend.Slice.Ty}
+    (h : Frontend.Slice.QualType.sliceAt? vo q = some τ) : AbiTyR es Target.x86_64_linux q.ty (sty τ) :=
   ⟨styOf?_sliceAt h, noAbiTy_of_styOf (styOf?_sliceAt h)⟩
 
 /-- On x86-64, at either flag, nor is one the lowering gives a scalar
 type: its `long double` has no format (`C.fltFmt`), so no IR type. -/
-theorem noAbiTy_of_styOfAt {c : CType} {t : Sty} {fl : Bool} (h : styOf? Target.x86_64_linux c fl = some t) :
+theorem noAbiTy_of_styOfAt {es : Array EnumInfo} {c : CType} {t : Sty} {fl : Bool} (h : styOf? es Target.x86_64_linux c fl = some t) :
     C.noAbiTy Target.x86_64_linux c = false := by
   cases fl with
   | false => exact noAbiTy_of_styOf h
@@ -128,11 +128,11 @@ theorem noAbiTy_of_styOfAt {c : CType} {t : Sty} {fl : Bool} (h : styOf? Target.
 
 /-- A call's result type in C lowers to its result type in `Lc`, at the
 flag `fl`. -/
-def RetTyRAt (fl : Bool) (T : Target) (rt : QualType) (rt' : Option Sty) : Prop :=
-  (rt.ty = .void ∧ rt' = none) ∨ ∃ t, rt' = some t ∧ AbiTyRAt fl T rt.ty t
+def RetTyRAt (es : Array EnumInfo) (fl : Bool) (T : Target) (rt : QualType) (rt' : Option Sty) : Prop :=
+  (rt.ty = .void ∧ rt' = none) ∨ ∃ t, rt' = some t ∧ AbiTyRAt es fl T rt.ty t
 
 /-- `RetTyRAt` without the floats slice. -/
-abbrev RetTyR := RetTyRAt false
+abbrev RetTyR (es : Array EnumInfo) := RetTyRAt es false
 
 theorem bitsOf_n {x : Nat} {w : Bits} (h : bitsOf x = some w) : w.n = x := by
   unfold bitsOf at h
@@ -143,10 +143,10 @@ theorem intWidth_of_ne {T : Target} {k : IntKind} (hk : k ≠ .bool) (hb : k.isB
   cases k <;> first | exact absurd rfl hk | rfl | simp [IntKind.isBits] at hb
 
 /-- The lowering has no type for a bit-field width type. -/
-theorem styOf_notBits {T : Target} {k : IntKind} {t : Sty} (h : styOf? T (.int k) = some t) : k.isBits = false := by
+theorem styOf_notBits {es : Array EnumInfo} {T : Target} {k : IntKind} {t : Sty} (h : styOf? es T (.int k) = some t) : k.isBits = false := by
   cases k <;> first | rfl | simp [styOf?] at h
 
-theorem styOf_int_size {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s)) :
+theorem styOf_int_size {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? es T (.int k) = some (.int w s)) :
     C.scalarSize T es (.int k) = some (T.intLayout k).size ∧ w.n = 8 * (T.intLayout k).size ∧
       s = T.isSigned k := by
   have hnb := styOf_notBits h
@@ -155,7 +155,7 @@ theorem styOf_int_size {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {k :
     split at h
     · rename_i h1; cases h; exact ⟨rfl, by rw [h1]; rfl, rfl⟩
     · cases h
-  have he : styOf? T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
+  have he : styOf? _ T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
     cases k <;> first | exact absurd rfl hk | rfl | simp [IntKind.isBits] at hnb
   rw [he, Option.map_eq_some_iff] at h
   obtain ⟨w', hw, he'⟩ := h
@@ -182,7 +182,7 @@ theorem fn_of_isFnPtr {c : CType} (h : isFnPtr c = true) : ∃ q f, c = .pointer
   · cases h
 
 /-- The lowering's scalar types are not floating. -/
-theorem styOf?_isFlt {T : Target} {c : CType} {t : Sty} (h : styOf? T c = some t) : t.isFlt = false := by
+theorem styOf?_isFlt {es : Array EnumInfo} {T : Target} {c : CType} {t : Sty} (h : styOf? es T c = some t) : t.isFlt = false := by
   unfold styOf? at h; dsimp only at h
   split at h
   · split at h
@@ -194,10 +194,10 @@ theorem styOf?_isFlt {T : Target} {c : CType} {t : Sty} (h : styOf? T c = some t
   · cases h; rfl
   · cases h
 
-theorem styOf_flt {T : Target} {c : CType} {f : C.FFmt} (h : styOf? T c = some (.flt f)) : False := by
+theorem styOf_flt {es : Array EnumInfo} {T : Target} {c : CType} {f : C.FFmt} (h : styOf? es T c = some (.flt f)) : False := by
   have := styOf?_isFlt h; simp [Sty.isFlt] at this
 
-theorem styOf_ptr {T : Target} {c : CType} (h : styOf? T c = some .ptr) : ∃ q, c = .pointer q := by
+theorem styOf_ptr {es : Array EnumInfo} {T : Target} {c : CType} (h : styOf? es T c = some .ptr) : ∃ q, c = .pointer q := by
   unfold styOf? at h; dsimp only at h
   split at h
   · split at h <;> cases h
@@ -232,7 +232,7 @@ def NoRead (c : CType) (a : C.AbiVal) : Prop := ∀ T tb te m m' v, ¬ C.OfAbi T
 with the same result, but for a `_Bool` whose byte is neither 0 nor 1,
 which C does not read at all (`C.OfAbi.bool`: the psABI's `_Bool` has
 bits 1 to 7 zero, so the environment broke its contract). -/
-theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
+theorem ofAbi_lc {es : Array EnumInfo} {T : Target} {c : CType} {t : Sty} (ht : AbiTyR es T c t) {m m' : C.Mem} {a v}
     (h : Cfg.OfAbi m (abiOf c t) a m' v) : C.OfAbi T tb te m c a m' v ∨ NoRead c a := by
   obtain ⟨hs, -⟩ := ht
   generalize hab : abiOf c t = ab at h
@@ -270,7 +270,7 @@ theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
     exact (styOf_flt hs).elim
 
 /-- Conversely. -/
-theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
+theorem ofAbi_c {es : Array EnumInfo} {T : Target} {c : CType} {t : Sty} (ht : AbiTyR es T c t) {m m' : C.Mem} {a v}
     (h : C.OfAbi T tb te m c a m' v) : Cfg.OfAbi m (abiOf c t) a m' v := by
   obtain ⟨hs, -⟩ := ht
   cases h with
@@ -319,8 +319,8 @@ theorem noReadList_none {T : Target} :
       · exact h _ _ _ _ _ _ h1
       · exact noReadList_none h h2
 
-theorem ofAbiList_lc {T : Target} :
-    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {m m' : C.Mem} {as vs},
+theorem ofAbiList_lc {es : Array EnumInfo} {T : Target} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR es T) cs ts → ∀ {m m' : C.Mem} {as vs},
       Cfg.OfAbiList m (abiOfs cs ts) as m' vs → C.OfAbiList T tb te m cs as m' vs ∨ NoReadList cs as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .inl .nil
   | _ :: _, _ :: _, .cons ht hts, _, _, _, _, h => by
@@ -332,15 +332,15 @@ theorem ofAbiList_lc {T : Target} :
         · exact .inr (.inr h2')
       · exact .inr (.inl h1')
 
-theorem ofAbiList_c {T : Target} :
-    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {m m' : C.Mem} {as vs},
+theorem ofAbiList_c {es : Array EnumInfo} {T : Target} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR es T) cs ts → ∀ {m m' : C.Mem} {as vs},
       C.OfAbiList T tb te m cs as m' vs → Cfg.OfAbiList m (abiOfs cs ts) as m' vs
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons ht hts, _, _, _, _, h => by
     cases h with
     | cons h1 h2 => exact .cons (ofAbi_c ht h1) (ofAbiList_c hts h2)
 
-theorem ofAbiRet_lc {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List String} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
+theorem ofAbiRet_lc {es : Array EnumInfo} {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List String} {rt : QualType} {rt' : Option Sty} (ht : RetTyR es T rt rt') {m m' : C.Mem} {r v}
     (h : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v) :
     C.OfAbiRet { target := T, units := ps, profile := pf, retained := R } tb te m rt.ty r m' v ∨ ∀ m₀ m'' v', ¬ C.OfAbiRet { target := T, units := ps, profile := pf, retained := R } tb te m₀ rt.ty r m'' v' := by
   obtain ⟨t₀, q, wr⟩ := rt
@@ -354,7 +354,7 @@ theorem ofAbiRet_lc {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List
         cases h'' with
         | val h₂ => exact h' _ _ _ _ _ _ h₂
 
-theorem ofAbiRet_c {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List String} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
+theorem ofAbiRet_c {es : Array EnumInfo} {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List String} {rt : QualType} {rt' : Option Sty} (ht : RetTyR es T rt rt') {m m' : C.Mem} {r v}
     (h : C.OfAbiRet { target := T, units := ps, profile := pf, retained := R } tb te m rt.ty r m' v) : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
@@ -418,7 +418,7 @@ theorem lc_toAbi_int {m : C.Mem} {w : Bits} {s : Bool} {N : Nat} {v : Int} (hN :
 
 /-- A value `Lc` passes to the ABI at the lowered type, C passes at the C
 type, the same way. -/
-theorem toAbi_lc {T : Target} {tb : Array Composite} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {v a}
+theorem toAbi_lc {es : Array EnumInfo} {T : Target} {tb : Array Composite} {c : CType} {t : Sty} (ht : AbiTyR es T c t) {m m' : C.Mem} {v a}
     (h : Cfg.ToAbi m t v m' a) : C.ToAbi T tb te m c v m' a := by
   obtain ⟨hs, -⟩ := ht
   cases h with
@@ -434,7 +434,7 @@ theorem toAbi_lc {T : Target} {tb : Array Composite} {c : CType} {t : Sty} (ht :
     exact .ptr h1 h2
   | f32 | f64 => exact (styOf_flt hs).elim
 
-theorem toAbi_c {T : Target} {tb : Array Composite} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {v a}
+theorem toAbi_c {es : Array EnumInfo} {T : Target} {tb : Array Composite} {c : CType} {t : Sty} (ht : AbiTyR es T c t) {m m' : C.Mem} {v a}
     (h : C.ToAbi T tb te m c v m' a) : Cfg.ToAbi m t v m' a := by
   obtain ⟨hs, -⟩ := ht
   cases h with
@@ -454,7 +454,7 @@ theorem toAbi_c {T : Target} {tb : Array Composite} {c : CType} {t : Sty} (ht : 
   | f32 | f64 => simp [styOf?] at hs
   | agg | enum => simp [styOf?] at hs
 
-theorem abiWidth_of {c : CType} {t : Sty} (ht : AbiTyR Target.x86_64_linux c t) :
+theorem abiWidth_of {es : Array EnumInfo} {c : CType} {t : Sty} (ht : AbiTyR es Target.x86_64_linux c t) :
     C.abiWidth Target.x86_64_linux c = some (Cfg.abiBits t) := by
   obtain ⟨hs, -⟩ := ht
   cases t with
@@ -478,7 +478,7 @@ theorem lc_toAbiRet_missing {m : C.Mem} {t : Sty} {N : Nat} (ht : t.isFlt = fals
     (hN : N = Cfg.abiBits t) : Cfg.ToAbiRet m (some t) .void m (some (.mk N a)) := by
   subst hN; exact .missing ht
 
-theorem toAbiRet_lc {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
+theorem toAbiRet_lc {es : Array EnumInfo} {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty} (ht : RetTyR es Target.x86_64_linux rt rt') {m m' : C.Mem}
     {v r} (h : Cfg.ToAbiRet m rt' v m' r) : C.ToAbiRet (srcL ps) tb te m rt.ty v m' r := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
@@ -491,7 +491,7 @@ theorem toAbiRet_lc {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty} (ht : 
         cases t₀ <;> first | rfl | (simp [AbiTyRAt, styOf?, QualType.ty] at ht)
       exact c_toAbiRet_missing a hv (abiWidth_of ht) rfl
 
-theorem toAbiRet_c {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
+theorem toAbiRet_c {es : Array EnumInfo} {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty} (ht : RetTyR es Target.x86_64_linux rt rt') {m m' : C.Mem}
     {v r} (h : C.ToAbiRet (srcL ps) tb te m rt.ty v m' r) : Cfg.ToAbiRet m rt' v m' r := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
@@ -590,7 +590,7 @@ variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)
 continuation runs the code still to run for the suspended expression,
 its use and the statement continuation (`EM.susp`). At the flag `fl`,
 the function lowered at `fl` (`ActRAt`). -/
-def SuspRAt (fl : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (dst : Option ATemp) (K : Lc.Cont)
+def SuspRAt (es : Array EnumInfo) (fl : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (dst : Option ATemp) (K : Lc.Cont)
     (a' : Lc.Act) : Prop :=
   ∃ P X, ActRAt fl ps us P a a' ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧ X.vars = funcVars a.body ∧
     EM.susp X e c k a dst (kflat K).1 (kflat K).2 a'
@@ -600,16 +600,16 @@ related by `RetTyRAt fl` (at `true`, a floating result type with a
 format lowers to its floating IR type), and `Lc` reads the result at it,
 marked as C's type asks (`abiOf`). -/
 inductive FrameRAt (fl : Bool) : C.Frame → Lc.Frame → Prop
-  | internal {e c k a dst K a'} : SuspRAt EM ps us fl e c k a dst K a' → FrameRAt fl (.internal e c k a) (.internal dst K a')
-  | pending {f args hist rt e c k a rt' dst K a'} : SuspRAt EM ps us fl e c k a dst K a' →
-      RetTyRAt fl Target.x86_64_linux rt rt' →
+  | internal {e c k a dst K a'} : SuspRAt es EM ps us fl e c k a dst K a' → FrameRAt fl (.internal e c k a) (.internal dst K a')
+  | pending {f args hist rt e c k a rt' dst K a'} : SuspRAt es EM ps us fl e c k a dst K a' →
+      RetTyRAt es fl Target.x86_64_linux rt rt' →
       FrameRAt fl (.pending f args hist rt e c k a) (.pending f args hist (rt'.map (abiOf rt.ty)) dst K a')
 
 /-- Call stacks, frame by frame. -/
 def StkRAt (fl : Bool) : List C.Frame → List Lc.Frame → Prop := Pw (FrameRAt EM ps us fl)
 
 /-- `SuspRAt` without the floats slice. -/
-abbrev SuspR := SuspRAt EM ps us false
+abbrev SuspR (es : Array EnumInfo) := SuspRAt es EM ps us false
 /-- `FrameRAt` without the floats slice. -/
 abbrev FrameR := FrameRAt EM ps us false
 /-- `StkRAt` without the floats slice. -/
@@ -642,10 +642,10 @@ theorem StkRAt.recordEv {stk stk'} (h : StkRAt EM ps us fl stk stk') (ev : C.Eve
 omit [Profiles ps] in
 /-- A pending call on top of the `Lc` stack is one on top of the C
 stack. -/
-theorem StkRAt.pending {stk f args hist rt' dst K a' stk'}
+theorem StkRAt.pending {es : Array EnumInfo} {stk f args hist rt' dst K a' stk'}
     (h : StkRAt EM ps us fl stk (.pending f args hist rt' dst K a' :: stk')) :
-    ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧ SuspRAt EM ps us fl e c k a dst K a' ∧
-      ∃ rt₀, rt' = rt₀.map (abiOf rt.ty) ∧ RetTyRAt fl Target.x86_64_linux rt rt₀ ∧
+    ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧ SuspRAt es EM ps us fl e c k a dst K a' ∧
+      ∃ rt₀, rt' = rt₀.map (abiOf rt.ty) ∧ RetTyRAt es fl Target.x86_64_linux rt rt₀ ∧
       StkRAt EM ps us fl stk₀ stk' := by
   cases h with
   | cons hf hs =>
@@ -685,8 +685,8 @@ theorem StkRAt.notInternal {stk stk'} (h : StkRAt EM ps us fl stk stk')
 omit [Profiles ps] in
 /-- An internal caller on top of the `Lc` stack is one on top of the C
 stack. -/
-theorem StkRAt.internal {stk dst K a' stk'} (h : StkRAt EM ps us fl stk (.internal dst K a' :: stk')) :
-    ∃ e c k a stk₀, stk = .internal e c k a :: stk₀ ∧ SuspRAt EM ps us fl e c k a dst K a' ∧ StkRAt EM ps us fl stk₀ stk' := by
+theorem StkRAt.internal {es : Array EnumInfo} {stk dst K a' stk'} (h : StkRAt EM ps us fl stk (.internal dst K a' :: stk')) :
+    ∃ e c k a stk₀, stk = .internal e c k a :: stk₀ ∧ SuspRAt es EM ps us fl e c k a dst K a' ∧ StkRAt EM ps us fl stk₀ stk' := by
   cases h with
   | cons hf hs =>
     cases hf with

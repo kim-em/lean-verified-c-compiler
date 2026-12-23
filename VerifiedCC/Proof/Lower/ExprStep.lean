@@ -55,9 +55,9 @@ theorem Wrongs.of_ub {x : C.RExpr} (h : C.RedUB ⟨L, a⟩ x m) : Wrongs L a x m
 
 /-- **An integer conversion**: the lowered `set` of `conv v` is C's
 `Conv.int`. -/
-theorem step_convInt {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
+theorem step_convInt {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} {m' : C.Mem} {T : Target} (hT : L.target = T) (hck : IntConv ck)
-    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂) (hs : styOf? T (.int k₂) = some (.int w' s'))
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂) (hs : styOf? es T (.int k₂) = some (.int w' s'))
     (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
     m' = m ∧ CU L a G ρ' (.op (.conv ck e cf fe rp) ty [k]) m (some ⟨.int w' s', .temp ⟨n₁⟩⟩) := by

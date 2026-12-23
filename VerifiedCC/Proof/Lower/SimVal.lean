@@ -27,13 +27,13 @@ theorem bitsOf_n {k : Nat} {w : Bits} (h : bitsOf k = some w) : w.n = k := by
   split at h <;> cases h <;> rfl
 
 /-- `_Bool` is lowered to the unsigned byte. -/
-theorem styOf_bool : styOf? Target.x86_64_linux (.int .bool) = some (.int .b8 false) := by decide
+theorem styOf_bool {es : Array EnumInfo} : styOf? es Target.x86_64_linux (.int .bool) = some (.int .b8 false) := by decide
 
 /-- The lowered type of an integer type other than `_Bool`: its width
 and signedness. -/
-theorem styOf_int {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s))
+theorem styOf_int {es : Array EnumInfo} {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? es T (.int k) = some (.int w s))
     (hb : k ≠ .bool) : k ≠ .bool ∧ w.n = T.intWidth k ∧ s = T.isSigned k := by
-  · have : styOf? T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
+  · have : styOf? _ T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
       cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at h
     rw [this] at h
     cases hw : bitsOf (T.intWidth k) with
@@ -46,36 +46,36 @@ theorem styOf_int {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T
 
 /-- **The range of a lowered integer type** is the C type's: `C.InRange`
 at the C type is `Sty.IntFits` at the lowered one. -/
-theorem inRange_iff_intFits {T : Target} {k : IntKind} {w : Bits} {s : Bool}
-    (h : styOf? T (.int k) = some (.int w s)) (hb : k ≠ .bool) (v : Int) : C.InRange T k v ↔ Sty.IntFits w s v := by
+theorem inRange_iff_intFits {es : Array EnumInfo} {T : Target} {k : IntKind} {w : Bits} {s : Bool}
+    (h : styOf? es T (.int k) = some (.int w s)) (hb : k ≠ .bool) (v : Int) : C.InRange T k v ↔ Sty.IntFits w s v := by
   obtain ⟨-, hw, hs⟩ := styOf_int h hb
   unfold C.InRange Target.intMin Target.intMax Sty.IntFits
   rw [← hs, ← hw]
   cases s <;> cases w <;> simp [Bits.n, C.FitsSigned] <;> omega
 
 /-- The range of `ptrdiff_t`, lowered to `.offset`. -/
-theorem inRange_offset {T : Target} {k : IntKind} (h : styOf? T (.int k) = some .offset) (v : Int) :
+theorem inRange_offset {es : Array EnumInfo} {T : Target} {k : IntKind} (h : styOf? es T (.int k) = some .offset) (v : Int) :
     C.InRange T k v ↔ C.FitsSigned 64 v := by
   have hb : k ≠ .bool := by
     rintro rfl
-    have he : styOf? T (.int .bool) = if (T.intLayout .bool).size = 1 then some (.int .b8 false) else none := rfl
+    have he : styOf? _ T (.int .bool) = if (T.intLayout .bool).size = 1 then some (.int .b8 false) else none := rfl
     rw [he] at h; split at h <;> simp at h
   rw [inRange_iff_intFits h hb]; simp [Sty.IntFits, Bits.n]
 
 /-- The lowered integer conversion is `C.convInt`. -/
-theorem convTo_convInt {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s))
+theorem convTo_convInt {es : Array EnumInfo} {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? es T (.int k) = some (.int w s))
     (hb : k ≠ .bool) (x : Int) : convTo w s x = C.convInt T k x := by
   obtain ⟨hb, hw, hs⟩ := styOf_int h hb
   simp only [convTo, C.convInt, hb, ite_false, hw, hs]
 
 /-- A lowered integer type comes from an integer type. -/
-theorem styOf_int_inv {T : Target} {t : CType} {w : Bits} {s : Bool} (h : styOf? T t = some (.int w s)) :
+theorem styOf_int_inv {es : Array EnumInfo} {T : Target} {t : CType} {w : Bits} {s : Bool} (h : styOf? es T t = some (.int w s)) :
     ∃ k, t = .int k := by
   cases t <;> simp [styOf?] at h
   · exact ⟨_, rfl⟩
 
 /-- The width in bytes of a lowered integer type is the C type's size. -/
-theorem styOf_bytes {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s))
+theorem styOf_bytes {es : Array EnumInfo} {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? es T (.int k) = some (.int w s))
     (hb : k ≠ .bool) : w.bytes = (T.intLayout k).size := by
   obtain ⟨hb, hw, -⟩ := styOf_int h hb
   cases k
@@ -150,7 +150,7 @@ def IsFnPtr : CType → Prop
 /-- An access of a lowered scalar type, other than a function pointer,
 uses the chunk of the lowered type. -/
 theorem chunk_of_sty {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {t : Sty} {c : C.Chunk} {al : Nat}
-    (hs : styOf? T q.ty = some t) (hf : ¬ IsFnPtr q.ty) (hnb : q.ty ≠ .int .bool) (ha : C.accessOf T es q = some (c, al)) :
+    (hs : styOf? es T q.ty = some t) (hf : ¬ IsFnPtr q.ty) (hnb : q.ty ≠ .int .bool) (ha : C.accessOf T es q = some (c, al)) :
     c = Cfg.chunkOf t ∧ C.alignOf T es q.ty = some al := by
   have hca : C.chunkOf T es q.ty = some c ∧ C.alignOf T es q.ty = some al := by
     simp only [C.accessOf] at ha
@@ -168,7 +168,7 @@ theorem chunk_of_sty {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : Q
         cases t with
         | int w s => exact ⟨w, s, rfl⟩
         | ptr | flt _ =>
-          have : styOf? T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
+          have : styOf? _ T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
             cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs
           rw [this] at hs
           cases hw : bitsOf (T.intWidth k) <;> simp [hw] at hs

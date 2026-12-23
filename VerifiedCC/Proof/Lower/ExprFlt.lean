@@ -178,11 +178,11 @@ theorem step_fcmp_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr}
 
 /-- **An integer to a floating type**: the lowered `itof` is C's
 `Conv.intToFlt`, the operand's lowered signedness its type's. -/
-theorem step_itof {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
+theorem step_itof {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
     {x : Expr (.int w s)} {f : C.FFmt} {k₁ : IntKind} {n₁ : Nat}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
-    (hs : styOf? L.target ty.ty true = some (.flt f)) (he : e.ty.ty = .int k₁) (hsg : s = L.target.isSigned k₁)
+    (hs : styOf? es L.target ty.ty true = some (.flt f)) (he : e.ty.ty = .int k₁) (hsg : s = L.target.isSigned k₁)
     (h64 : L.target.intWidth k₁ ≤ 64) (hk : CU L a G ρ k m (some ⟨.int w s, x⟩)) (hr : ReadsBelow n₁ x)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.flt f)) (.itof x)) m ρ' m') :
     CUm L a G ρ' (.op (.conv ck e cf fe rp) ty [k]) m m' (some ⟨.flt f, .temp ⟨n₁⟩⟩) := by
@@ -217,11 +217,11 @@ theorem step_itof {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualT
 
 /-- **An integer to a floating type with no lowered step**: the operand
 is no integer, and C's conversion has no rule either. -/
-theorem step_itof_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
+theorem step_itof_stuck {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
     {x : Expr (.int w s)} {f : C.FFmt} {k₁ : IntKind} {n₁ : Nat}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
-    (hs : styOf? L.target ty.ty true = some (.flt f)) (he : e.ty.ty = .int k₁)
+    (hs : styOf? es L.target ty.ty true = some (.flt f)) (he : e.ty.ty = .int k₁)
     (hk : CU L a G ρ k m (some ⟨.int w s, x⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp (.flt f)) (.itof x)) m ρ' m') :
     Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
@@ -239,11 +239,11 @@ theorem step_itof_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
 
 /-- **A floating value to an integer type**: the lowered `ftoi` is C's
 `Conv.fltToInt`, of the type's width and signedness. -/
-theorem step_ftoi {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt}
+theorem step_ftoi {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt}
     {x : Expr (.flt f)} {w s} {n₁ : Nat} 
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
-    (hs : styOf? L.target ty.ty true = some (.int w s)) (hnb : ty.ty ≠ .int .bool)
+    (hs : styOf? es L.target ty.ty true = some (.int w s)) (hnb : ty.ty ≠ .int .bool)
     (hk : CU L a G ρ k m (some ⟨.flt f, x⟩)) (hr : ReadsBelow n₁ x)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w s)) (.ftoi x)) m ρ' m') :
     CUm L a G ρ' (.op (.conv ck e cf fe rp) ty [k]) m m' (some ⟨.int w s, .temp ⟨n₁⟩⟩) := by
@@ -284,11 +284,11 @@ operand is no value of the format; or it is a NaN or an infinity, which
 has no integer truncation; or it is finite and its truncation is out of
 the type's range (undefined, C17 6.3.1.4p1). C's conversion has no rule
 either. -/
-theorem step_ftoi_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt}
+theorem step_ftoi_stuck {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt}
     {x : Expr (.flt f)} {w s} {n₁ : Nat} 
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
-    (hs : styOf? L.target ty.ty true = some (.int w s)) (hnb : ty.ty ≠ .int .bool)
+    (hs : styOf? es L.target ty.ty true = some (.int w s)) (hnb : ty.ty ≠ .int .bool)
     (hk : CU L a G ρ k m (some ⟨.flt f, x⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w s)) (.ftoi x)) m ρ' m') :
     Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
@@ -316,11 +316,11 @@ theorem step_ftoi_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
 
 /-- **Between floating formats**: the lowered `fconv`'s result is one
 C's `Conv.fltToFlt` permits. -/
-theorem step_fconv {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f f' : C.FFmt}
+theorem step_fconv {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f f' : C.FFmt}
     {x : Expr (.flt f)} {n₁ : Nat} 
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
-    (hs : styOf? L.target ty.ty true = some (.flt f'))
+    (hs : styOf? es L.target ty.ty true = some (.flt f'))
     (hk : CU L a G ρ k m (some ⟨.flt f, x⟩)) (hr : ReadsBelow n₁ x)
     (h : InstrStep G ρ (.fconv (⟨n₁⟩ : Temp (.flt f')) x) m ρ' m') :
     CUm L a G ρ' (.op (.conv ck e cf fe rp) ty [k]) m m' (some ⟨.flt f', .temp ⟨n₁⟩⟩) := by
@@ -348,11 +348,11 @@ theorem step_fconv {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
 
 /-- **Between floating formats with no lowered step**: the operand is no
 value of its format, and C's conversion has no rule either. -/
-theorem step_fconv_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f f' : C.FFmt}
+theorem step_fconv_stuck {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f f' : C.FFmt}
     {x : Expr (.flt f)} {n₁ : Nat} 
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
-    (hs : styOf? L.target ty.ty true = some (.flt f'))
+    (hs : styOf? es L.target ty.ty true = some (.flt f'))
     (hk : CU L a G ρ k m (some ⟨.flt f, x⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.fconv (⟨n₁⟩ : Temp (.flt f')) x) m ρ' m') :
     Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
@@ -378,7 +378,7 @@ the lowered operand's signedness. -/
 theorem itof_src {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l w s} {x : Expr (.int w s)}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (h : SrcTAt Y true vo (.mk (.conv ck e cf fe rp) ty c l))
-    (hv : ValOkAt true e.ty (some ⟨.int w s, x⟩) ∧ FltOk e.ty (some ⟨.int w s, x⟩)) :
+    (hv : ValOkAt true e.ty (some ⟨.int w s, x⟩) ∧ FltOk X.P.enums e.ty (some ⟨.int w s, x⟩)) :
     ∃ k₁, e.ty.ty = .int k₁ ∧ s = Target.x86_64_linux.isSigned k₁ ∧ Target.x86_64_linux.intWidth k₁ ≤ 64 := by
   rcases conv_src_tyAt hck h with ⟨τ, hτ⟩ | ⟨fk, hfk⟩
   · obtain ⟨_, ⟨⟩, hst⟩ := hv.1 _ (sliceV_of_sliceAt hτ)
@@ -387,7 +387,7 @@ theorem itof_src {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l w s} {x : Exp
     · rw [he] at hs ⊢
       simp only [sty] at hst hs
       cases hst
-      obtain ⟨-, hw, -⟩ := styOf_int_size (es := #[]) hs
+      obtain ⟨-, hw, -⟩ := styOf_int_size (X.P.enums := #[]) hs
       refine ⟨ik, rfl, rfl, ?_⟩
       have h64 := bits_n_le (kbits ik)
       by_cases hb : ik = .bool
@@ -450,8 +450,8 @@ theorem head_fcmp {vo : Bool} {fe : Bool} {op ck x y ty ka kb n f ea n₁ eb n�
 theorem head_fltConv {vo : Bool} {cf fe : Bool} {rp} {ck e ty k n v n₁ t st}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true vo (.op (.conv ck e cf fe rp) ty [k]))
-    (h : MRAt X G ρ m true k n [] (some v) n₁) (hs : styOf? X.T ty.ty true = some t) (hnb : ty.ty ≠ .int .bool)
-    (hst : FltConvR v t n₁ st) (hv : ValOkAt true e.ty (some v) ∧ FltOk e.ty (some v)) :
+    (h : MRAt X G ρ m true k n [] (some v) n₁) (hs : styOf? X.P.enums X.T ty.ty true = some t) (hnb : ty.ty ≠ .int .bool)
+    (hst : FltConvR v t n₁ st) (hv : ValOkAt true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) :
     HeadOKAt L a X G ρ m true (.op (.conv ck e cf fe rp) ty [k]) n st [] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h

@@ -162,10 +162,10 @@ theorem incoming_shape {vo : Bool} {q v : QualType} {τ : Slice.Ty} (he : q.ty.e
 
 /-- **The arguments of a call C can make** are their own values at the
 callee's entry. -/
-theorem entryIds_call {es es' : Array LeanCFrontend.Ast.EnumInfo} {fl vo : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
+theorem entryIds_call {es : Array EnumInfo} {es es' : Array LeanCFrontend.Ast.EnumInfo} {fl vo : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
     {L : C.Linked} {u₁ u₂ : Nat} {ccs : Array Composite} :
     ∀ {params : List Param} {cs : List CType} {ts : List Sty} {lps : List (SlotId × Sty)} {vs : List C.Val},
-      Pw (AbiTyRAt fl Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
+      Pw (AbiTyRAt es fl Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
       Pw (ParamOK Target.x86_64_linux ccs es slotOf decls) params lps →
       C.ArgsOK Target.x86_64_linux (L.CompatTy u₁ u₂) exc false cs (params.map (·.incoming.ty)) vs →
       (∀ p ∈ params, (Slice.QualType.sliceAt? vo p.var.type).isSome ∨ (Slice.QualType.flt? p.var.type).isSome) →
@@ -242,8 +242,8 @@ theorem entryIds_call {es es' : Array LeanCFrontend.Ast.EnumInfo} {fl vo : Bool}
               | _ => rfl
             · rw [hpi]; rfl
 
-theorem toAbiList_lc {fl : Bool} {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
-    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt fl T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
+theorem toAbiList_lc {es : Array EnumInfo} {fl : Bool} {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt es fl T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
       Cfg.ToAbiList m (ts.zip vs) m' as → C.ToAbiList T tb te m (cs.zip vs) m' as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
@@ -251,8 +251,8 @@ theorem toAbiList_lc {fl : Bool} {T : Target} {tb : Array Composite} {te : Array
     cases h with
     | cons h1 h2 => exact .cons (toAbiAt_lc ht h1) (toAbiList_lc hts h2)
 
-theorem toAbiList_c {fl : Bool} {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
-    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt fl T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
+theorem toAbiList_c {es : Array EnumInfo} {fl : Bool} {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt es fl T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
       C.ToAbiList T tb te m (cs.zip vs) m' as → Cfg.ToAbiList m (ts.zip vs) m' as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
@@ -262,8 +262,8 @@ theorem toAbiList_c {fl : Bool} {T : Target} {tb : Array Composite} {te : Array 
 
 /-- The call's C result type lowers to its signature's, at the flag `fl`
 (a floating one at `true`), and either flag `vol`. -/
-theorem retTyR_of_sig {fl vo : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk fty fl vo = true)
-    (hsig : sigOf? Target.x86_64_linux fty fl = some sig) : RetTyRAt fl Target.x86_64_linux fty.ret sig.ret := by
+theorem retTyR_of_sig {es : Array EnumInfo} {fl vo : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk fty fl vo = true)
+    (hsig : sigOf? es Target.x86_64_linux fty fl = some sig) : RetTyRAt es fl Target.x86_64_linux fty.ret sig.ret := by
   by_cases hv : fty.ret.ty = .void
   · exact .inl ⟨hv, sigOf?_voidTy hsig hv⟩
   have hr : (Slice.QualType.sliceAt? vo fty.ret).isSome ∨ (Slice.QualType.flt? fty.ret).isSome ∨
@@ -280,17 +280,17 @@ theorem retTyR_of_sig {fl vo : Bool} {fty : FunType} {sig : Sig} (hft : Typed.fu
       · exact .inl (sigTyOk_sliceAt h)
       · exact .inr (.inl h)
       · exact .inr (.inr h)
-  have hret : sig.ret = styOf? Target.x86_64_linux fty.ret.ty fl := by
+  have hret : sig.ret = styOf? _ Target.x86_64_linux fty.ret.ty fl := by
     unfold sigOf? at hsig
-    cases hm : fty.params.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) with
+    cases hm : fty.params.mapM (fun q => styOf? _ Target.x86_64_linux q.ty fl) with
     | none => rw [hm] at hsig; cases hsig
     | some ps =>
       rw [hm] at hsig
       simp only [Option.bind_eq_bind, Option.bind_some] at hsig
-      cases hs : styOf? Target.x86_64_linux fty.ret.ty fl with
+      cases hs : styOf? _ Target.x86_64_linux fty.ret.ty fl with
       | none => rw [hs] at hsig; cases hsig
       | some t => rw [hs] at hsig; cases hsig; rfl
-  cases ht : styOf? Target.x86_64_linux fty.ret.ty fl with
+  cases ht : styOf? _ Target.x86_64_linux fty.ret.ty fl with
   | none =>
     rcases hr with hr | hr | hr
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr

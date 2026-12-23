@@ -175,7 +175,7 @@ example {us : List Lc.Unit} {fn : Lc.Func}
 
 /-- **The results' fact holds at the flag** (`retsOKAt`), so it does not
 restrict `SettingAt true`. -/
-example : RetsOKAt true [dblUnit] := retsOKAt true _
+example  {es : Array EnumInfo}: RetsOKAt es true [dblUnit] := retsOKAt true _
 
 /-- Whether a source's unit lowers at the flag and without it
 (`Lower.unit`). -/
@@ -195,7 +195,7 @@ not give (`f` does not lower without the flag). -/
 example {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     (hf : Lower.func Target.x86_64_linux P.view d body true = .ok fn)
     (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false) :
-    RetTyRAt true Target.x86_64_linux d.type.ret fn.sig.ret :=
+    RetTyRAt P.enums true Target.x86_64_linux d.type.ret fn.sig.ret :=
   retsOKAt true [P] 0 P d body fn rfl hm hf
 
 /-- **And to a floating result**: a function that lowers at the flag with

@@ -37,9 +37,9 @@ open VerifiedCC.Frontend.Slice (Ty)
 
 /-- **Two types of one slice type (`sliceV?`) lower alike**, at either
 flag: they are one integer type, or two pointer types. -/
-theorem styOf?_sliceV_eq {T : Target} {fl : Bool} {q q' : QualType} {τ : Ty}
+theorem styOf?_sliceV_eq {es : Array EnumInfo} {T : Target} {fl : Bool} {q q' : QualType} {τ : Ty}
     (h : Slice.QualType.sliceV? q = some τ) (h' : Slice.QualType.sliceV? q' = some τ) :
-    styOf? T q.ty fl = styOf? T q'.ty fl := by
+    styOf? es T q.ty fl = styOf? es T q'.ty fl := by
   obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_ty h
   obtain ⟨t', qs', w', rfl, ht'⟩ := sliceV_ty h'
   simp only [QualType.ty]
@@ -57,13 +57,13 @@ is the lowered chunk at the lvalue type's alignment, or C's `_Bool`
 access chunk (for a load or a store). -/
 theorem volOK_access {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {q ty : QualType} {t : Sty} {al : Nat}
     (hτ : ∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? q = some τ)
-    (hacc : (C.accessOf T es q).isSome) (hs : styOf? T ty.ty fl = some t) (hal : C.alignOf T es q.ty = some al)
+    (hacc : (C.accessOf T es q).isSome) (hs : styOf? es T ty.ty fl = some t) (hal : C.alignOf T es q.ty = some al)
     (hk : volOk t (readKind T es q) = true) :
-    styOf? T q.ty fl = some t ∧
+    styOf? es T q.ty fl = some t ∧
       ((q.ty ≠ .int .bool ∧ C.accessOf T es q = some (Cfg.chunkOf t, al)) ∨
         (q.ty = .int .bool ∧ t = .int .b8 false ∧ C.accessOf T es q = some (.bool, al))) := by
   obtain ⟨τ, h₁, h₂⟩ := hτ
-  have hs' : styOf? T q.ty fl = some t := (styOf?_sliceV_eq (fl := fl) h₂ h₁).trans hs
+  have hs' : styOf? _ T q.ty fl = some t := (styOf?_sliceV_eq (fl := fl) h₂ h₁).trans hs
   refine ⟨hs', ?_⟩
   have hf : ∀ f, t ≠ .flt f := by rintro f rfl; simp [volOk] at hk
   have hs₀ := styOf?_scalar_fl hs' hf

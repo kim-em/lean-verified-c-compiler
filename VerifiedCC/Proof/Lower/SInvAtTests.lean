@@ -160,38 +160,38 @@ example : C.noAbiTy (srcL [dblUnit]).target dblFn.type.ret.ty = false ∧
 
 /-- A `double` crosses the ABI boundary at `true`, to its floating IR
 type, and not at `false`. -/
-example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
-    AbiTyRAt true Target.x86_64_linux (.float .double) (.flt f) :=
+example  {es : Array EnumInfo}{f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
+    AbiTyRAt es true Target.x86_64_linux (.float .double) (.flt f) :=
   ⟨by simp [Compile.Lower.styOf?, hf], rfl⟩
 
-example {t : IR.Sty} : ¬ AbiTyR Target.x86_64_linux (.float .double) t := fun h => by
+example  {es : Array EnumInfo}{t : IR.Sty} : ¬ AbiTyR es Target.x86_64_linux (.float .double) t := fun h => by
   simp [AbiTyRAt, Compile.Lower.styOf?] at h
 
 /-- On a target where `long double` has the format of a `double`, the
 lowering gives it the floating IR type of its storage (`styOf?`), but it
 does not cross the ABI boundary (`C.abiFmt`, `C.noAbiTy`): no IR type
 relates to it. -/
-example : Compile.Lower.styOf? Target.x86_64_linux_ldbl64 (.float .longDouble) true =
+example  {es : Array EnumInfo}: Compile.Lower.styOf? es Target.x86_64_linux_ldbl64 (.float .longDouble) true =
     (C.fltFmt Target.x86_64_linux_ldbl64 .double).map IR.Sty.flt := rfl
 
-example {t : IR.Sty} : ¬ AbiTyRAt true Target.x86_64_linux_ldbl64 (.float .longDouble) t :=
+example  {es : Array EnumInfo}{t : IR.Sty} : ¬ AbiTyRAt es true Target.x86_64_linux_ldbl64 (.float .longDouble) t :=
   fun h => absurd h.2 (by decide)
 
 /-- A `double` result relates to its floating IR type at `true`, not at
 `false`. -/
-example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
-    RetTyRAt true Target.x86_64_linux dblTy (some (.flt f)) :=
+example  {es : Array EnumInfo}{f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
+    RetTyRAt es true Target.x86_64_linux dblTy (some (.flt f)) :=
   .inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], rfl⟩
 
-example {rt' : Option IR.Sty} : ¬ RetTyR Target.x86_64_linux dblTy rt' := by
+example  {es : Array EnumInfo}{rt' : Option IR.Sty} : ¬ RetTyR es Target.x86_64_linux dblTy rt' := by
   rintro (⟨h, -⟩ | ⟨t, -, h, -⟩)
   · cases h
   · simp [Compile.Lower.styOf?, dblTy, QualType.ty] at h
 
 /-- **A pending external call with a floating result** is a frame at
 `true`, its result type related to the floating IR type. -/
-example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k a dst K a'} {fm : C.FFmt}
-    (hf : C.fltFmt Target.x86_64_linux .double = some fm) (hs : SuspRAt EM ps us true e c k a dst K a') :
+example  {es : Array EnumInfo}{EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k a dst K a'} {fm : C.FFmt}
+    (hf : C.fltFmt Target.x86_64_linux .double = some fm) (hs : SuspRAt es EM ps us true e c k a dst K a') :
     FrameRAt EM ps us true (.pending f args hist dblTy e c k a) (.pending f args hist ((some (.flt fm)).map (abiOf dblTy.ty)) dst K a') :=
   .pending hs (.inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], rfl⟩)
 

@@ -143,13 +143,13 @@ and the variadic mark aside too (`Sig.vaTys`, `Sig.va`). A call's type is `Typed
 `vol` of the typing its expression was lowered at. -/
 def CallGood (P : Ast.Program) (S : List String) (i : IR.Instr) (vol : Bool := false) : Prop :=
   match i with
-  | .call _ (.indirect _) sig _ => ∃ fty args, sigOf? Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
+  | .call _ (.indirect _) sig _ => ∃ fty args, sigOf? P.enums Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
       Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
       Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs ∧
       Typed.funTypeOk (Slice.callType fty args) true vol = true
   | .call dst (.direct g) sig _ => ∃ s ln d fty args, g = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      Slice.CallDefOK d fty args ∧ sigOf? Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
+      Slice.CallDefOK d fty args ∧ sigOf? P.enums Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
       dst.map (·.1) = sig.ret ∧ Typed.callArity fty args = true ∧
       Typed.funTypeOk (Slice.callType fty args) true vol = true
   | _ => True

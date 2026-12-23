@@ -69,7 +69,7 @@ def testIte (cv : (w : Bits) × (s : Bool) × Expr (.int w s)) : St := .ite cv.2
 /-- The lowered result `r` of `return e` has the function's lowered
 result type `rt`: none for a `void` result, a value of type `t` for
 `some t`. -/
-def RetR (r : Option AExpr) (rt : Option Sty) : Prop := r.map (·.1) = rt
+def RetR (es : Array EnumInfo) (r : Option AExpr) (rt : Option Sty) : Prop := r.map (·.1) = rt
 
 /-- **The full-expression relation**, in a function of lowered result
 type `rt`. -/
@@ -100,14 +100,14 @@ inductive FullRAt (fl : Bool) (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprC
       LowKAt fl X k (kflat K).1 (kflat K).2 → FullRAt fl G rt X (.forStep cond (some e) body fi) k r n [] (.loop body' K)
   /-- `return e`, whose result has the function's result type, which is
   not `void` (`Typed`'s check of `return e`). -/
-  | ret {X k r n L B} : RetR r rt → r.isSome → LowKAt fl X k L B → FullRAt fl G rt X .ret k r n (.ret r :: L) B
+  | ret {X k r n L B} : RetR es r rt → r.isSome → LowKAt fl X k L B → FullRAt fl G rt X .ret k r n (.ret r :: L) B
   /-- An initialiser of the subobject at `off` of the object in slot `s`
   (whose block is `b`), of a type the slice stores to (`initTy`): its
   address, then the initialising store (`Instr.init`), then the object's
   remaining initialisation steps, in the same slot (`LowIs`), and the
   continuation. -/
   | init {X b off ty k s t al v n co addr n₁ ty₀ rest n₂ sts n₃ L B} : G.slot s = some b →
-      styOf? X.E.T ty.ty fl = some t → C.alignOf X.E.T X.E.P.enums ty.ty = some al → OffR (.slot s) off n co addr n₁ →
+      styOf? es X.E.T ty.ty fl = some t → C.alignOf X.E.T X.E.P.enums ty.ty = some al → OffR (.slot s) off n co addr n₁ →
       LowIsAt fl X s ty₀ rest n₂ sts n₃ → LowKAt fl X k L B → initTy fl ty = true →
       FullRAt fl G rt X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
         (co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) B
