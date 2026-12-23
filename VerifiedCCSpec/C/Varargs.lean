@@ -235,6 +235,19 @@ def Mem.setLive (m : Mem) (b : BlockId) (off : Nat) (x : Bool) : Mem :=
 /-- The eight fragments of the pointer `p`, as a store of it writes them. -/
 def ptrFrags (p : Ptr) : List AByte := (List.range 8).map fun i => .frag p i
 
+/-- The `overflow_arg_area` a `va_arg` from the overflow area stores
+(psABI §3.5.7: the address past the argument's eightbytes), from the
+block `b` the argument was read in, at offset `o`: a pointer into `b`
+while `o` is in it or one past it, and otherwise the address alone
+(`b`'s address, revealed as `Mem.Reveal` does, plus `o`), which carries
+no provenance: a short overflow area's cursor keeps the ABI's bits, and
+a later access through it has no object (C17 6.5.6p8 is about the
+program's pointer arithmetic, not the macro's). -/
+inductive VaOvfNext (m : Mem) (b : BlockId) (o : Nat) : Mem → Ptr → Prop
+  | inBlock {blk} : m.blocks b = some blk → o ≤ blk.size → VaOvfNext m b o m (.blk b o .whole)
+  | past {blk m' a} : m.blocks b = some blk → blk.size < o → Mem.Reveal m b m' a →
+      VaOvfNext m b o m' (.addr (BitVec.ofNat 64 (a + o)))
+
 /-- The bytes `va_start` writes into the `va_list` structure (psABI
 §3.5.7): `gp_offset` and `fp_offset` past the named parameters'
 registers, `overflow_arg_area` in the overflow area past the named

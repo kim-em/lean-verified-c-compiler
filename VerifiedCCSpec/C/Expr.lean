@@ -2436,14 +2436,15 @@ format has no rule). -/
   up for `T` (`gp_offset` above `48 - 8 w`): the value is read at
   `overflow_arg_area`, rounded up to 16 for a 16-byte `T` (its
   alignment), and `overflow_arg_area` goes past it by `8 w` (psABI
-  §3.5.7). The rounding is of the address (`vaOvfOff`): of the block's
+  §3.5.7): in its block or one past its end, a pointer into it, and
+  past that the address alone (`VaOvfNext`). The rounding is of the address (`vaOvfOff`): of the block's
   address when it has one, as one the environment allocated does, and
   otherwise of the offset, which is the address's in a block aligned to
   16, as the units' overflow areas are; a pointer into a block with
   neither has no step for a 16-byte `T`. An ambiguous `overflow_arg_area` is read at its second block
   (`VaCursor`), and the read commits it there, as an access does
   (`Mem.commit`). The slot and type checks are `vaArgReg`'s. -/
-  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t sf blk} :
+  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t sf blk m₃ np} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo →
@@ -2454,8 +2455,8 @@ format has no rule). -/
       m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → X.L.target.vaList = .sysvX86_64 →
       (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →
         VaShape X.act m ty.ty t') →
-      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
-        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w) .whole)))
+      VaOvfNext m₂ bo (o' + 8 * w) m₃ np →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp) (m₃.setAt b (off + 8) (ptrFrags np))
   /-- `va_arg(ap, T)` for `T` of the SSE class (`double` or `float`;
   `vaClass`), from the register save area, as the psABI's algorithm
   reads it (§3.5.7): with `fp_offset`, read as an `unsigned int` at
@@ -2490,10 +2491,10 @@ format has no rule). -/
   /-- `va_arg(ap, T)` for `T` of the SSE class from the overflow area,
   once the vector registers are used up (`fp_offset` above `176 - 16`):
   the value is read at `overflow_arg_area`, and `overflow_arg_area` goes
-  past it by 8 (psABI §3.5.7). The checks are `vaArgSse`'s, but
+  past it by 8 (psABI §3.5.7; `VaOvfNext`, as `vaArgOvf`). The checks are `vaArgSse`'s, but
   `overflow_arg_area` must name an area (`VaCursor`) even for an
   environment-owned one, as it is the address read. -/
-  | vaArgSseOvf {ap ty p fp m b off m₁ fo ovf reg c bo oo bq oq m₂ v u t sg blk} :
+  | vaArgSseOvf {ap ty p fp m b off m₁ fo ovf reg c bo oo bq oq m₂ v u t sg blk m₃ np} :
       vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
       VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
       VaCursor m₁ ovf bo oo →
@@ -2501,8 +2502,8 @@ format has no rule). -/
       ((m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → X.L.target.vaList = .sysvX86_64 →
-      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
-        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (oo + 8) .whole)))
+      VaOvfNext m₂ bo (oo + 8) m₃ np →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp) (m₃.setAt b (off + 8) (ptrFrags np))
 
   -- Structures and unions as values (milestone 4, the ABI step).
   /-- Lvalue conversion of a structure or union (C11 6.3.2.1p2): its

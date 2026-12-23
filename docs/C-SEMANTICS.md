@@ -7132,7 +7132,21 @@ activation has none.
   `reg_save_area + fp_offset` and adds 16 to `fp_offset`; otherwise it
   reads at `overflow_arg_area` and moves it past 8 bytes (`va_arg_double_last_reg`; an
   environment-owned area is read without the record's checks,
-  `va_arg_double_env_area`, `va_arg_double_env_no_reg`). The SSE rules
+  `va_arg_double_env_area`, `va_arg_double_env_no_reg`). The moved
+  `overflow_arg_area` is the address past the argument's eightbytes, as
+  the machine computes it (`VaOvfNext`): a pointer into the area's block
+  while it is in the block or one past its end, as every area a call
+  lays out keeps it, and otherwise the address alone (the block's
+  address, revealed without exposing it, `Mem.Reveal`, plus the offset),
+  as when the program points `overflow_arg_area` at an `int` in the last
+  four bytes of a block (a 12-byte block at `0x1000`, an `int` at offset
+  8: the cursor is `0x1010`, `va_arg_ovf_past_end`). *An extension
+  (7.16p3, 6.5.6p8):* C17 leaves the list's members unspecified and
+  makes no such list valid; here its bits are the machine's, read,
+  copied and compared exactly as the machine does, and the address-only
+  cursor designates no object, so a later `va_arg` through it, or an
+  access, has no step (`va_arg_after_past_end_no_step`); the source's
+  own pointer arithmetic past one-past stays undefined (6.5.6p8). The SSE rules
   read the structure through `VaListGetFp`, which decodes `fp_offset`
   and the two pointers but not `gp_offset`, which they do not use, as
   GCC's expansion of a `double` read does not load it: a list whose
