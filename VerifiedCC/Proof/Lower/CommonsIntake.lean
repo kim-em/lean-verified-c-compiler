@@ -68,6 +68,8 @@ theorem varTy_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).varTy = X.varTy :=
 theorem vars_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).vars = X.vars := rfl
 theorem T_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).T = X.T := rfl
 theorem P_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).P = rewriteProg N X.P := rfl
+theorem retMem_ctxRw (N : List String) (X : Ctx) (ret : QualType) (e : Expr) :
+    retMem (ctxRw N X) ret e = retMem X ret e := rfl
 
 /-- The typing facts of an expression read the unit's globals only
 through `C.declLinkage`, which the rewrite keeps. -/
@@ -118,9 +120,9 @@ theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl v
   case case2 _ _ _ _ h =>
     rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all [expr_ctxRw]
   all_goals (intros; first
-    | (simp only [stmt, stmts, stmtList, expr_ctxRw, initStep_ctxRw, isVlaObj_ctxRw, varTy_ctxRw,
+    | (simp only [stmt, stmts, stmtList, expr_ctxRw, initStep_ctxRw, isVlaObj_ctxRw, varTy_ctxRw, retMem_ctxRw,
         find_rewriteProg, Option.any_map, vmStatic_rewriteCommon, *]; done)
-    | (rw [stmt.eq_def, stmt.eq_def]; simp only [expr_ctxRw, *]))
+    | (rw [stmt.eq_def, stmt.eq_def]; simp only [expr_ctxRw, retMem_ctxRw, *]))
 
 end Typed
 
@@ -1037,7 +1039,9 @@ theorem func_rewriteProg (N : List String) (T : Target) (P : Program) (f : Funct
   have hs : ∀ (vars : List LocalVar) ret s fl vl vo,
       Frontend.Typed.stmt { T, P := rewriteProg N P, vars } ret s fl vl vo = Frontend.Typed.stmt { T, P, vars } ret s fl vl vo :=
     fun vars => stmt_ctxRw N { T, P, vars }
-  cases fl <;> cases vla <;> simp only [Frontend.Typed.func, hs, rewriteProg_composites]
+  have hm : ∀ fl vo, Frontend.Typed.defRetMemOk T (rewriteProg N P) f b fl vo = Frontend.Typed.defRetMemOk T P f b fl vo :=
+    fun _ _ => rfl
+  cases fl <;> cases vla <;> simp only [Frontend.Typed.func, hs, hm, rewriteProg_composites]
 
 theorem typed_rewriteProg (N : List String) (fl : Bool) (P : Program) {vla vol : Bool}
     (h : Frontend.Typed.checkAt fl P vla vol = true) :
