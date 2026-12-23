@@ -75,7 +75,8 @@ lvcc, a statement since changed), not against a hostile repository, whose
 build could attack the machine or forge what the check reads: run it only
 on repositories you would build anyway. The build's environment is reduced
 to the variables of ENV_KEEP (no tokens or keys from the caller's
-environment; HOME stays, for elan, so git's own configuration does too).
+environment), with a HOME of the check's own and no global or system git
+configuration (elan's home and Lake's cache stay the caller's).
 """
 import argparse
 import datetime
@@ -125,8 +126,9 @@ TIMEOUT = 4 * 3600
 # stream is kept (the tail).
 SPOOL = None
 KEEP = 4 << 20
-# TMPDIR of every step: under the check's scratch directory too.
+# TMPDIR and HOME of every step: under the check's scratch directory too.
 CHILD_TMP = None
+CHILD_HOME = None
 # Modules per `lake query` (the command line's length).
 QUERY_BATCH = 400
 # A build failure is the proof's (a refusal, recorded) only if Lake
@@ -222,6 +224,15 @@ def one_line(text, limit=externalrows.REASON_MAX):
 def base_env():
     env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
     env["GIT_TERMINAL_PROMPT"] = "0"
+    if CHILD_HOME is not None:
+        # No git configuration of the host's (neither ~/.gitconfig nor
+        # /etc/gitconfig): a HOME of the check's own, elan's and Lake's
+        # cache where the caller's HOME has them.
+        home = os.environ.get("HOME") or os.path.expanduser("~")
+        env.setdefault("ELAN_HOME", os.path.join(home, ".elan"))
+        if "LAKE_CACHE_DIR" not in env:
+            env.setdefault("XDG_CACHE_HOME", os.path.join(home, ".cache"))
+        env.update(HOME=CHILD_HOME, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     # A checkout's bytes are the commit's, whatever the host's git
     # configuration converts, and its status sees every file (Lake's
     # clones of the dependencies too).
@@ -746,7 +757,7 @@ def write_record(path, entries, name, rec, reload_rows=None):
 
 
 def main(argv=None):
-    global TIMEOUT, SPOOL, CHILD_TMP
+    global TIMEOUT, SPOOL, CHILD_TMP, CHILD_HOME
     ap = argparse.ArgumentParser(prog="external-check.py", allow_abbrev=False,
                                  description="Check one row of externals.toml and record the result.")
     ap.add_argument("name")
@@ -830,8 +841,10 @@ def main(argv=None):
         try:
             SPOOL = os.path.join(a.scratch_dir, "spool")
             CHILD_TMP = os.path.join(a.scratch_dir, "tmp")
+            CHILD_HOME = os.path.join(a.scratch_dir, "home")
             os.mkdir(SPOOL)
             os.mkdir(CHILD_TMP)
+            os.mkdir(CHILD_HOME)
             check(entry, a, rec)
         except Refused as e:
             rec.update(verdict="failed", reason=one_line(e) or "refused")

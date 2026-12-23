@@ -786,13 +786,18 @@ if ready:
         run_check("a file the first build makes is not left for the fresh build", sha, 0, ": current (")
         # The host's git configuration does not convert the checkout.
         fake_home = os.path.join(work, "crlf-home")
-        write(os.path.join(fake_home, ".gitconfig"), "[core]\n\tautocrlf = true\n\teol = crlf\n\tignoreStat = true\n")
+        # ... nor does any other of its settings, here a smudge filter no
+        # override names (the repository's attribute names the filter, as a
+        # Git LFS repository's does), which would rewrite cert.txt at every
+        # checkout.
+        write(os.path.join(fake_home, ".gitconfig"), "[core]\n\tautocrlf = true\n\teol = crlf\n\tignoreStat = true\n"
+              '[filter "cert"]\n\tsmudge = sed s/ok/bad/\n\tclean = cat\n')
         henv = dict(env, HOME=fake_home, ELAN_HOME=os.environ.get("ELAN_HOME") or os.path.expanduser("~/.elan"))
         sha = variant('import Lean\nimport Stmt\nopen Lean Elab Tactic in\nelab "lf_tac" : tactic => do\n'
                       '  if (← IO.FS.readBinFile "cert.txt").size == 3 then evalTactic (← `(tactic| trivial))\n'
                       '  else throwError "converted certificate"\ntheorem Proof.t : Stmt.Main := by lf_tac\n',
-                      extra={"cert.txt": "ok\n", ".gitattributes": "cert.txt text\n"})
-        run_check("the host's core.autocrlf and core.eol do not convert the checkout", sha, 0, ": current (",
+                      extra={"cert.txt": "ok\n", ".gitattributes": "cert.txt text filter=cert\n"})
+        run_check("the host's git configuration does not change the checkout", sha, 0, ": current (",
                   env_=henv)
         sha = variant('import Stmt\n#eval IO.FS.writeFile "cert.txt" "changed\\n"\n'
                       'theorem Proof.t : Stmt.Main := trivial\n',

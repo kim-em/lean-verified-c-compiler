@@ -89,9 +89,12 @@ scratch directory and only its last 4 MiB kept. In order:
    has), with the Lake artifact cache and its artifacts restored, in an
    environment reduced to `ENV_KEEP` (no `GIT_*`, `ELAN_TOOLCHAIN` or
    other variables of the caller), with `LEAN_NUM_THREADS` at most 8
-   (the checker's `-j`), and git's `core.autocrlf` off, `core.eol` LF and
-   `core.ignoreStat` off (the host's git configuration neither converts
-   the checkouts nor hides a change). That first build only
+   (the checker's `-j`), with a `HOME` of the check's own and no global
+   or system git configuration (`GIT_CONFIG_GLOBAL=/dev/null`,
+   `GIT_CONFIG_NOSYSTEM=1`; elan's home and Lake's cache stay the
+   caller's), and also git's `core.autocrlf` off, `core.eol` LF and
+   `core.ignoreStat` off: the host's git configuration neither converts
+   the checkouts nor hides a change. That first build only
    restores the dependencies' artifacts into their build directories;
    its outcome is no verdict. Lake traces only a module's source and its
    imports, so a cached artifact of the repository's can be another
@@ -150,6 +153,10 @@ error), records nothing and leaves the records as they were
 different rows keep each other's. Only a check of the registry's own
 rows and lists, against `origin/main`, writes the registry's own records
 file.
+
+The check's host premises (the checker does not test them): Linux, the
+scratch directory and the checkouts on a local filesystem, a writable
+scratch directory, and no `LD_PRELOAD` or similar loader injection.
 
 ## The page
 
@@ -262,9 +269,10 @@ of its modules:
 - accepted, with a warm cache, a proof whose module of the repository's,
   restored in the first build, is another commit's; a proof whose build
   makes a file (at the root, under `.lake` and in `TMPDIR`); and a proof
-  reading a committed file's bytes on a host with `core.autocrlf = true`
-  and `core.eol = crlf`; refused, on a host with `core.ignoreStat = true`,
-  a build that edits a tracked file;
+  reading a committed file's bytes on a host whose git configuration has
+  `core.autocrlf = true`, `core.eol = crlf` and a smudge filter (for the
+  filter the repository's attributes name) that rewrites it; refused, on a host with
+  `core.ignoreStat = true`, a build that edits a tracked file;
 - and, recording nothing, a branch name, more than 8 build threads, a
   missing comparison ref, a pin not on the comparison clone's main or not
   in it, a build that times out, a host I/O error in the build (an
