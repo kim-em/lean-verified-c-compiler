@@ -612,6 +612,7 @@ import VerifiedCC.C.SemTestsEnumAbi
 import VerifiedCC.C.SemTestsEnumAbiFrontend
 import VerifiedCC.C.SemTestsEnumSize
 import VerifiedCC.C.SemTestsEnumAccess
+import VerifiedCC.C.SemTestsEnumAsm
 import VerifiedCC.C.SemTestsAbiShape
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
