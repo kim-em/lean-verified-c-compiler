@@ -275,7 +275,7 @@ theorem typed_intConst {es : Array EnumInfo} (hS : Setting Γ X) {v : Int} {ty :
   | intConst hC hok =>
     obtain ⟨-, hm⟩ := hok
     vo_simp [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node']
-    rcases ValTy.cases hv with h | ⟨k, hk, hsk⟩ | ⟨p, τ, hp, -⟩ | ⟨fk, hp, -⟩
+    rcases ValTy.cases hv with h | ⟨k, hk, hsk⟩ | ⟨p, τ, hp, -⟩ | ⟨fk, hp, -⟩ | ⟨_, _, hp, -⟩
     · rw [h] at hm; simp [intKindOf] at hm
     · rw [hk] at hm; simp only [intKindOf] at hm
       exact constOk_of hsk (hS.target ▸ hm)
@@ -554,7 +554,7 @@ theorem res_member (_hS : Setting Γ X) {x : Expr} {cc i : Nat} {ty : QualType} 
     cases c with
     | rvalue =>
       obtain ⟨-, hxv⟩ := hr.1 hcat.symm
-      rcases ValTy.cases hxv with h | ⟨k, h, -⟩ | ⟨p, τ, h, -⟩ | ⟨k, h, -⟩ <;> rw [h] at hxt <;> cases hxt
+      rcases ValTy.cases hxv with h | ⟨k, h, -⟩ | ⟨p, τ, h, -⟩ | ⟨k, h, -⟩ | ⟨_, _, h, -⟩ <;> rw [h] at hxt <;> cases hxt
     | lvalue =>
       obtain ⟨hxl, -⟩ := hr.2 hcat.symm
       refine Res.lv rfl ?_ ho
@@ -584,7 +584,7 @@ its judgement's arithmetic kind. -/
 theorem slice_of_arithKind {q : QualType} {k : ArithKind} {P : Program} (hv : ValTy P.enums q)
     (ha : arithKindOf Target.x86_64_linux P q.ty = some k) (hf : ∀ fk, q.ty ≠ .float fk) :
     ∃ ik, Slice.QualType.slice? P.enums q = some (.int ik) := by
-  rcases ValTy.cases hv with h | ⟨ik, h, hs⟩ | ⟨p, τ, h, -⟩ | ⟨fk, h, -⟩
+  rcases ValTy.cases hv with h | ⟨ik, h, hs⟩ | ⟨p, τ, h, -⟩ | ⟨fk, h, -⟩ | ⟨_, _, h, -⟩
   · rw [h] at ha; simp [arithKindOf, intKindOf] at ha
   · exact ⟨ik, hs⟩
   · rw [h] at ha; simp [arithKindOf, intKindOf] at ha
@@ -779,7 +779,7 @@ theorem res_cmp (hS : Setting Γ X) {op : CmpOp} {k : CmpKind} {a b : Expr} {fe 
       simp only [ite_true] at hm
       have hpa : isPointerTy a.ty.ty = true := by
         rcases hav with hav | ⟨-, hsa⟩
-        · rcases ValTy.cases hav with h | ⟨k, h, -⟩ | ⟨p, τ, h, -⟩ | ⟨k, h, -⟩ <;> rw [h] at hm ⊢ <;>
+        · rcases ValTy.cases hav with h | ⟨k, h, -⟩ | ⟨p, τ, h, -⟩ | ⟨k, h, -⟩ | ⟨_, _, h, -⟩ <;> rw [h] at hm ⊢ <;>
             simp_all [isPointerTy]
         · obtain ⟨p, hp⟩ := hsa.ptr; simp [hp, isPointerTy]
       have hpb : isPointerTy b.ty.ty = true := by rw [← isPointerTy_erase, ← hab, isPointerTy_erase]; exact hpa
@@ -806,7 +806,7 @@ theorem res_cmp (hS : Setting Γ X) {op : CmpOp} {k : CmpKind} {a b : Expr} {fe 
       have hnp : ∀ p, a.ty.ty ≠ .pointer p := fun p h => by rw [h] at hp; simp [isPromotedArith] at hp
       replace hav := hav.strict (not_scalV_of hnp)
       replace hbv := hbv.strict (not_scalV_of (not_ptr_erase hab.symm hnp))
-      rcases ValTy.cases hav with h | ⟨ik, h, hik⟩ | ⟨p, τ, h, -⟩ | ⟨fk, h, hfk, -⟩
+      rcases ValTy.cases hav with h | ⟨ik, h, hik⟩ | ⟨p, τ, h, -⟩ | ⟨fk, h, hfk, -⟩ | ⟨_, _, h, -⟩
       · rw [h] at hp; simp [isPromotedArith] at hp
       · have hba : Slice.QualType.slice? #[] b.ty = Slice.QualType.slice? #[] a.ty := slice_eq_val hbv hav hab.symm
         have haf : Typed.isFlt a = false := isFlt_of_ty fun k h' => by rw [h] at h'; cases h'
@@ -838,7 +838,7 @@ theorem store_slice {es : Array EnumInfo} {l : Expr} {ty : QualType} (hv : ValTy
 union. -/
 theorem ValTy.not_comp {es : Array EnumInfo} {q : QualType} (h : ValTy es q) : ∀ k, q.ty ≠ .composite k := by
   intro k hk
-  rcases ValTy.cases h with h | ⟨_, h, -⟩ | ⟨_, _, h, -⟩ | ⟨_, h, -⟩ <;> rw [h] at hk <;> cases hk
+  rcases ValTy.cases h with h | ⟨_, h, -⟩ | ⟨_, _, h, -⟩ | ⟨_, h, -⟩ | ⟨_, _, h, -⟩ <;> rw [h] at hk <;> cases hk
 
 /-- The checks of an assignment of no structure or union type: its
 operands'. -/
@@ -1249,7 +1249,7 @@ theorem ptr_of_slice {es : Array EnumInfo} {q : QualType} (h : (Slice.QualType.s
     ∃ τ, Slice.QualType.slice? es q = some (.ptr τ) := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
-  rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩
+  rcases Lower.ctype_slice ht with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, rfl⟩ | ⟨p, τ', rfl, rfl⟩
   · cases hp
   · exact ⟨τ', hτ⟩
 
@@ -1258,7 +1258,7 @@ theorem int_of_slice {q : QualType} {T : Target} {P : Program} (h : (Slice.QualT
     (hr : isRealTy T P q.ty = true) : ∃ k, Slice.QualType.slice? P.enums q = some (.int k) := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
-  rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩
+  rcases Lower.ctype_slice ht with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, rfl⟩ | ⟨p, τ', rfl, rfl⟩
   · exact ⟨k, hτ⟩
   · simp [isRealTy, isIntegerTy, intKindOf, QualType.ty] at hr
 
@@ -1755,7 +1755,7 @@ theorem intToInt_parts {es : Array EnumInfo} {a b : QualType} (h : Slice.intToIn
 /-- A slice type is not a floating type. -/
 theorem flt_of_slice {es : Array EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? es q = some τ) : Slice.QualType.flt? q = none := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
-  rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩ <;> rfl
+  rcases Lower.ctype_slice ht with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, rfl⟩ | ⟨p, τ', rfl, rfl⟩ <;> rfl
 
 theorem intConv_ok {es : Array EnumInfo} {k : ConvKind} {loc : SrcPos} {a b : QualType} {n : Bool}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion)
@@ -2049,7 +2049,7 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
         · rfl
         · exfalso
           obtain ⟨-, hxv | ⟨-, hxp⟩⟩ := (hrV rfl).1 hxc
-          · rcases ValTy.cases hxv with h | ⟨_, h, -⟩ | ⟨_, _, h, -⟩ | ⟨_, h, -⟩ <;> rw [h] at hxa <;> cases hxa
+          · rcases ValTy.cases hxv with h | ⟨_, h, -⟩ | ⟨_, _, h, -⟩ | ⟨_, h, -⟩ | ⟨_, _, h, -⟩ <;> rw [h] at hxa <;> cases hxa
           · obtain ⟨p, hp⟩ := hxp.ptr; rw [hp] at hxa; cases hxa
       obtain ⟨hxl, hxo⟩ := (hrV rfl).2 hxc
       have htp : isPointerTy ty.ty = true := by rw [← isPointerTy_erase, hTe]; rfl
@@ -2143,7 +2143,7 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
         · exact h
         · exfalso
           rcases hvV with hv | ⟨-, hv⟩
-          · rcases ValTy.cases hv with h' | ⟨_, h', -⟩ | ⟨_, _, h', -⟩ | ⟨_, h', -⟩ <;> rw [h'] at h <;> cases h
+          · rcases ValTy.cases hv with h' | ⟨_, h', -⟩ | ⟨_, _, h', -⟩ | ⟨_, h', -⟩ | ⟨_, _, h', -⟩ <;> rw [h'] at h <;> cases h
           · obtain ⟨p, hp⟩ := hv.ptr; rw [hp] at h; cases h
       have hf := conv_not_flt hxnf (fun k h => by rw [h] at hTp'; cases hTp')
       have hxs : Typed.isScalar #[] x true = true := by
@@ -2637,7 +2637,7 @@ theorem noPromo_of_selfPromoting {T : Target} {P : Program} {t : CType}
     C.promoChanges t = false := by
   rcases ht with ht | ⟨k, rfl⟩
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 ht
-    rcases Lower.ctype_sliceV hτ with ⟨k, -, rfl, -⟩ | ⟨q, σ, rfl, -⟩
+    rcases Lower.ctype_sliceV hτ with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q, σ, rfl, -⟩
     · obtain ⟨-, h⟩ := h
       simp only [atomicBase, intKindOf] at h
       cases k <;> first
@@ -3643,7 +3643,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
 theorem intKindOk_of_slice {es : Array EnumInfo} {q : QualType} {k : IntKind} (h : Slice.QualType.slice? es q = some (.int k)) :
     Slice.intKindOk k = true := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
-  rcases Lower.ctype_slice ht with ⟨k', hk', rfl, h'⟩ | ⟨q', τ', rfl, h'⟩
+  rcases Lower.ctype_slice ht with ⟨k', hk', rfl | ⟨eId, rfl, hes⟩, h'⟩ | ⟨q', τ', rfl, h'⟩
   · cases h'; exact hk'
   · cases h'
 
@@ -4054,7 +4054,7 @@ theorem res_floatConst {v : FloatBits} {ty : QualType} {c : ValueCat} {loc : Src
         rcases sliceP_cases hsl with hsl | hsl
         · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hsl
           obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
-          rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩ <;> simp [QualType.ty] at hm
+          rcases Lower.ctype_slice ht with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, rfl⟩ | ⟨p, τ', rfl, rfl⟩ <;> simp [QualType.ty] at hm
         · obtain ⟨p, hp⟩ := hsl.ptr; rw [hp] at hm; simp at hm
       · exact hfl
     refine Res.rv hcat ?_ (.inr (.inr hty))

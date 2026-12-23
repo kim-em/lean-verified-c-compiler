@@ -187,7 +187,7 @@ positive size. -/
 theorem sliceV_objSize {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceV? es q = some τ) :
     ∃ n, C.objSize Target.x86_64_linux cs es q.ty = some n ∧ 0 < n := by
   obtain ⟨t, qs, w, rfl, ht⟩ := Lower.sliceV_ty h
-  rcases Lower.ctype_sliceV ht with ⟨k, hk, rfl, -⟩ | ⟨p, -, rfl, -⟩
+  rcases Lower.ctype_sliceV ht with ⟨k, hk, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨p, -, rfl, -⟩
   · refine ⟨(Target.x86_64_linux.intLayout k).size, by simp [QualType.ty, C.objSize, C.scalarSize], ?_⟩
     cases k <;> first | decide | simp [Slice.intKindOk] at hk
   · exact ptr_objSize ⟨p, rfl⟩

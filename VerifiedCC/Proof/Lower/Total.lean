@@ -74,7 +74,7 @@ theorem sigOf?_void {es : Array EnumInfo} {T : Target} {f : FunType} {sig : Sig}
 /-- The lowered result type of a function type passes the slice's
 guarded return checks (`RetOk`). -/
 theorem retOk_sig {es : Array EnumInfo} {f : FunType} {sig : Sig} {fl vo : Bool} (h : sigOf? es Target.x86_64_linux f fl = some sig) :
-    RetOk vo fl f.ret sig.ret := by
+    RetOk es vo fl f.ret sig.ret := by
   refine ⟨fun τ hτ => ?_, sigOf?_void h, fun _ k hk => ?_, sigOf?_notComp h⟩
   · have hv : f.ret.ty ≠ .void := fun hv => by rw [sliceAt_voidTy hv] at hτ; cases hτ
     rw [sigOf?_ret_of h hv, styOf?_sliceAtFl hτ]
@@ -309,7 +309,7 @@ theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo
     simp only [Typed.Ctx.varTy, Option.isSome_map] at hx
     rw [List.findIdx?_isSome, List.any_eq_true]
     exact List.find?_isSome.mp hx
-  have hr : RetOk vo fl f.type.ret sig.ret := Frontend.Slice.defType_ret f b ▸ retOk_sig hsig
+  have hr : RetOk P.enums vo fl f.type.ret sig.ret := Frontend.Slice.defType_ret f b ▸ retOk_sig hsig
   obtain ⟨body, s', hrun, -, hbody⟩ :=
     stmt_succ (.inl hr) _ b.body false false hc ⟨(fun h => by cases h), (fun h => by cases h)⟩ hst hj
       (labAt_func rfl rfl hnd) (fun x hx => by
@@ -502,9 +502,10 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
     rcases hd : Slice.defType f b with ⟨r, ps, v, pr⟩
     rw [hd] at hp
     have hptr : styOf? _ Target.x86_64_linux (C.resSlotTy f).ty fl = some .ptr := by cases fl <;> rfl
-    refine sigOf?_of (fun q hq => ?_) (.inl ⟨_, hptr⟩)
+    have hptr' := sigStyOf?_of_styOf? hptr (by nofun)
+    refine sigOf?_of (fun q hq => ?_) (.inl ⟨_, hptr'⟩)
     rcases List.mem_cons.1 hq with rfl | hq
-    · exact ⟨_, hptr⟩
+    · exact ⟨_, hptr'⟩
     · exact hp q hq
   have hsr : sig.ret = some .ptr := by
     rw [sigOf?_ret_of hsig (by unfold entryType; rw [Program.view_composites, Program.view_enums, if_pos hm]; split; nofun)]

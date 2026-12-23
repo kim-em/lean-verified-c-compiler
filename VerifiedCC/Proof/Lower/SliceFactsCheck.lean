@@ -188,15 +188,15 @@ theorem check_volMembersAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty
   exact (foldl_empty _ (fun e => (volMemberRoot p e).rejections) (fun acc e => rej_append _ _) _ _ hfs).2 e he
 
 /-- A type the intake checks (`checkTy`) is no structure or union. -/
-theorem checkTy_notComp {loc : SrcPos} {w : String} {q : QualType} {fl : Bool}
-    (h : (checkTy loc w q fl).rejections.isEmpty = true) : ∀ c, q.ty ≠ .composite c := by
+theorem checkTy_notComp {es : Array EnumInfo} {loc : SrcPos} {w : String} {q : QualType} {fl : Bool}
+    (h : (checkTy es loc w q fl).rejections.isEmpty = true) : ∀ c, q.ty ≠ .composite c := by
   intro c hc
-  have h1 : Slice.QualType.sliceP? q = none := by
+  have h1 : Slice.QualType.sliceP? es q = none := by
     have hn : (Slice.volPtrTy q || CType.isFnPtr q.ty) = false := by
       revert hc; obtain ⟨t, qs, wr⟩ := q; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
     unfold Slice.QualType.sliceP?
     rw [hn]; exact slice_comp hc
-  have h2 : CType.fnTyOut q.ty = false := by rw [hc]; rfl
+  have h2 : CType.fnTyOut es q.ty = false := by rw [hc]; rfl
   have h3 : Slice.QualType.flt? q = none := by
     revert hc; obtain ⟨t, qs, wr⟩ := q; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
   unfold checkTy at h
@@ -205,14 +205,15 @@ theorem checkTy_notComp {loc : SrcPos} {w : String} {q : QualType} {fl : Bool}
 
 /-- A function type the intake checks (`checkFunType`) has a result that
 is no structure or union. -/
-theorem checkFunType_notComp {loc : SrcPos} {name : String} {f : FunType} {fl : Bool}
-    (h : (checkFunType loc name f fl).rejections.isEmpty = true) : ∀ c, f.ret.ty ≠ .composite c := by
+theorem checkFunType_notComp {es : Array EnumInfo} {loc : SrcPos} {name : String} {f : FunType} {fl : Bool}
+    (h : (checkFunType es loc name f fl).rejections.isEmpty = true) : ∀ c, f.ret.ty ≠ .composite c := by
   intro c hc
   unfold checkFunType at h
   simp only [rej_append, isEmpty_append] at h
   have hv : isVoidTy f.ret = false := by
     revert hc; obtain ⟨t, qs, wr⟩ := f.ret; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
   rw [hv] at h
+  simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
   exact checkTy_notComp h.1 c hc
 
 /-- A function the intake checks returns no structure or union. -/
@@ -245,10 +246,10 @@ or the type's parameter, has neither
 (`WellTyped.func_of` rules the last two out from its typing facts). -/
 theorem check_protoParamsAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) (hp : f.type.prototyped = true) :
-    ∀ x ∈ b.params.toList.zip f.type.params, (QualType.sliceV? x.1.var.type = QualType.sliceV? x.2 ∧
+    ∀ x ∈ b.params.toList.zip f.type.params, (QualType.sliceV? p.enums x.1.var.type = QualType.sliceV? p.enums x.2 ∧
       QualType.flt? x.1.var.type = QualType.flt? x.2) ∨
-      (QualType.sliceV? x.1.var.type = none ∧ QualType.flt? x.1.var.type = none) ∨
-      (QualType.sliceV? x.2 = none ∧ QualType.flt? x.2 = none) := by
+      (QualType.sliceV? p.enums x.1.var.type = none ∧ QualType.flt? x.1.var.type = none) ∨
+      (QualType.sliceV? p.enums x.2 = none ∧ QualType.flt? x.2 = none) := by
   have h₁ := (check_functionAt' h hf (by simp [hb])).2
   simp only [checkCovered, hb, rej_append, isEmpty_append] at h₁
   have h₂ := h₁.1
@@ -285,8 +286,8 @@ checks, at the flag `fl`: with `floats`, a parameter's received type has
 also the declared type's floating type. -/
 theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
     (h : (checkFunction es f fl).rejections.isEmpty = true) :
-    ∀ p ∈ b.params.toList, (checkLocal f.name p.var fl).rejections.isEmpty = true ∧
-      QualType.slice? p.incoming = QualType.slice? p.var.type ∧
+    ∀ p ∈ b.params.toList, (checkLocal es f.name p.var fl).rejections.isEmpty = true ∧
+      QualType.slice? es p.incoming = QualType.slice? es p.var.type ∧
       (fl = true → QualType.flt? p.incoming = QualType.flt? p.var.type) := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
   obtain ⟨-, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h
@@ -294,7 +295,7 @@ theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Boo
   intro p hp
   have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
   simp only [rej_append, isEmpty_append] at this
-  refine ⟨this.1.1.1.2, ?_⟩
+  refine ⟨this.1.1.1.1.2, ?_⟩
   have h2 := this.1.2
   cases fl with
   | false =>
@@ -339,8 +340,8 @@ theorem checkFunction_paramsErase {es : Array LeanCFrontend.Ast.EnumInfo} {fl : 
 
 /-- The alignment `checkLocal` admits for an object of the slice, at
 either flag. -/
-theorem check_align_object {fl : Bool} {fn : String} {v : LocalVar} {t : Ty} {n : Nat}
-    (h : (checkLocal fn v fl).rejections.isEmpty = true) (ho : QualType.object? v.type = some (t, n)) :
+theorem check_align_object {es : Array EnumInfo} {fl : Bool} {fn : String} {v : LocalVar} {t : Ty} {n : Nat}
+    (h : (checkLocal es fn v fl).rejections.isEmpty = true) (ho : QualType.object? es v.type = some (t, n)) :
     v.align = t.size ∨ (n > 1 ∧ t.size * n ≥ 16) ∧ v.align = 16 := by
   cases hv : VerifiedCC.C.hasVolatile v.type
   case true => simp [checkLocal, hv, rej_append, reject] at h
@@ -354,7 +355,7 @@ theorem check_align_object {fl : Bool} {fn : String} {v : LocalVar} {t : Ty} {n 
 
 /-- A floating type of the floats slice is no object type of the first
 slice. -/
-theorem object_none_of_flt {q : QualType} {k : FloatKind} (h : QualType.flt? q = some k) : QualType.object? q = none := by
+theorem object_none_of_flt {es : Array EnumInfo} {q : QualType} {k : FloatKind} (h : QualType.flt? q = some k) : QualType.object? es q = none := by
   obtain ⟨t, qs, w⟩ := q
   cases t with
   | array e n =>
@@ -362,7 +363,7 @@ theorem object_none_of_flt {q : QualType} {k : FloatKind} (h : QualType.flt? q =
     split at h <;> simp_all
   | _ =>
     simp only [QualType.object?]
-    cases hs : QualType.slice? (.mk _ qs w) with
+    cases hs : QualType.slice? es (.mk _ qs w) with
     | none => rfl
     | some τ =>
       exfalso
@@ -371,7 +372,7 @@ theorem object_none_of_flt {q : QualType} {k : FloatKind} (h : QualType.flt? q =
       split at h <;> split at hs <;> simp_all [CType.slice?]
 
 /-- A floating type of the floats slice is no type of `sliceP?`. -/
-theorem sliceP_none_of_flt {q : QualType} {k : FloatKind} (h : QualType.flt? q = some k) : QualType.sliceP? q = none := by
+theorem sliceP_none_of_flt {es : Array EnumInfo} {q : QualType} {k : FloatKind} (h : QualType.flt? q = some k) : QualType.sliceP? es q = none := by
   obtain ⟨t, qs, w⟩ := q
   unfold QualType.flt? at h
   split at h <;>
@@ -379,7 +380,7 @@ theorem sliceP_none_of_flt {q : QualType} {k : FloatKind} (h : QualType.flt? q =
 
 /-- With `floats`, `checkLocal` admits a floating object only at its
 type's alignment (`fltAlign`). -/
-theorem check_align_flt {fn : String} {v : LocalVar} {k : FloatKind} (h : (checkLocal fn v true).rejections.isEmpty = true)
+theorem check_align_flt {es : Array EnumInfo} {fn : String} {v : LocalVar} {k : FloatKind} (h : (checkLocal es fn v true).rejections.isEmpty = true)
     (hk : QualType.flt? v.type = some k) : v.align = fltAlign k := by
   cases hv : VerifiedCC.C.hasVolatile v.type
   case true => simp [checkLocal, hv, rej_append, reject] at h
@@ -393,9 +394,9 @@ theorem check_align_flt {fn : String} {v : LocalVar} {k : FloatKind} (h : (check
 /-- A local `checkLocal` admits of a type of `sliceP?` that is no object
 type of the first slice (a pointer to volatile, or to a function over
 one, #1190 (a)) has that type's alignment. -/
-theorem check_align_sliceP {fl : Bool} {fn : String} {v : LocalVar} {t : Ty}
-    (h : (checkLocal fn v fl).rejections.isEmpty = true) (ho : QualType.object? v.type = none)
-    (hp : QualType.sliceP? v.type = some t) : v.align = t.size := by
+theorem check_align_sliceP {es : Array EnumInfo} {fl : Bool} {fn : String} {v : LocalVar} {t : Ty}
+    (h : (checkLocal es fn v fl).rejections.isEmpty = true) (ho : QualType.object? es v.type = none)
+    (hp : QualType.sliceP? es v.type = some t) : v.align = t.size := by
   cases hv : VerifiedCC.C.hasVolatile v.type
   case true => simp [checkLocal, hv, rej_append, reject] at h
   simp only [checkLocal, rej_append, isEmpty_append, checkAlign, hv, Bool.false_eq_true, ↓reduceIte, ho, hp] at h
@@ -410,24 +411,27 @@ declared ones, as floating types too, and are the declared ones up to
 typedef names and qualifiers (`checkFunction` at `true`). -/
 theorem incomingOK_of_inSlice {p : Program} (h : InSlice p) :
     ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
-      QualType.slice? q.incoming = QualType.slice? q.var.type ∧ QualType.flt? q.incoming = QualType.flt? q.var.type ∧
+      QualType.slice? p.enums q.incoming = QualType.slice? p.enums q.var.type ∧ QualType.flt? q.incoming = QualType.flt? q.var.type ∧
         q.incoming.ty.erase = q.var.type.ty.erase := by
   intro f hf b hb q hq
   have hc := check_functionAt (fl := true) h hf (by simp [hb])
   have := checkFunction_paramsAt hb hc q hq
   exact ⟨this.2.1, this.2.2 rfl, checkFunction_paramsErase hb hc q hq⟩
 
-/-- A slice type's size, with any table. -/
-theorem slice_objSize {q : QualType} {t : Ty} (h : QualType.slice? q = some t) (cs : Array Composite) (es : Array EnumInfo) :
+/-- A slice type's size, with any composite table. -/
+theorem slice_objSize {es : Array EnumInfo} {q : QualType} {t : Ty} (h : QualType.slice? es q = some t) (cs : Array Composite) :
     C.objSize Target.x86_64_linux cs es q.ty = some t.size := by
   obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
+  rcases ctype_slice ht with ⟨_, -, rfl | ⟨e, rfl, hes⟩, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  · rfl
+  · show C.objSize _ _ _ (.enum e) = _; simp [C.objSize, C.scalarSize, Frontend.Slice.enumSliceKind?_enumKind hes]; rfl
+  · rfl
 
-/-- An object type of the slice has a positive size, with any table: its
+/-- An object type of the slice has a positive size, with any composite table: its
 scalar elements' size times their number (`QualType.object?` flattens an
 array of arrays to its scalar elements). -/
-theorem object_size : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? q = some (t, n) →
-    0 < n ∧ ∀ cs es, C.objSize Target.x86_64_linux cs es q.ty = some (n * t.size)
+theorem object_size {es : Array EnumInfo} : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? es q = some (t, n) →
+    0 < n ∧ ∀ cs, C.objSize Target.x86_64_linux cs es q.ty = some (n * t.size)
   | .mk (.array ⟨et, eq, ew⟩ (.fixed k)) qs w, t, n, h => by
     -- An array of `float` or `double` (#869): `k` elements of `Ty.flt`.
     by_cases hf : (∃ fk, et = .float fk ∧ fk ≠ .longDouble)
@@ -440,11 +444,11 @@ theorem object_size : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? q 
         · rename_i hc
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
           cases h
-          exact ⟨hc.2, fun cs es => rfl⟩
+          exact ⟨hc.2, fun cs => rfl⟩
         · cases h
-    have hrec : QualType.object? (.mk (.array ⟨et, eq, ew⟩ (.fixed k)) qs w) =
+    have hrec : QualType.object? es (.mk (.array ⟨et, eq, ew⟩ (.fixed k)) qs w) =
         if Slice.sliceQuals qs && decide (k > 0) then
-          (QualType.object? ⟨et, eq, ew⟩).map (fun (t, m) => (t, k * m)) else none := by
+          (QualType.object? es ⟨et, eq, ew⟩).map (fun (t, m) => (t, k * m)) else none := by
       cases et with
       | float fk => cases fk <;> simp_all [QualType.object?]
       | _ => simp [QualType.object?]
@@ -455,9 +459,9 @@ theorem object_size : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? q 
       obtain ⟨⟨t', m⟩, he, heq⟩ := Option.map_eq_some_iff.1 h
       cases heq
       obtain ⟨hm, hs⟩ := object_size he
-      refine ⟨Nat.mul_pos hc.2 hm, fun cs es => ?_⟩
+      refine ⟨Nat.mul_pos hc.2 hm, fun cs => ?_⟩
       simp only [QualType.ty, C.objSize] at hs ⊢
-      rw [hs cs es]; simp [Nat.mul_assoc]
+      rw [hs cs]; simp [Nat.mul_assoc]
     · cases h
   | .mk (.array _ .incomplete) _ _, _, _, h | .mk (.array _ (.variable _)) _ _, _, _, h
   | .mk (.array _ .unspecified) _ _, _, _, h => by
@@ -469,13 +473,16 @@ theorem object_size : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? q 
     simp only [QualType.object?] at h
     obtain ⟨t', hs, heq⟩ := Option.map_eq_some_iff.1 h
     cases heq
-    exact ⟨by omega, fun cs es => by rw [Nat.one_mul]; exact slice_objSize hs cs es⟩
+    exact ⟨by omega, fun cs => by rw [Nat.one_mul]; exact slice_objSize hs cs⟩
 
 /-- A slice type's size. -/
-theorem slice_size {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :
+theorem slice_size {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {t : Ty} (h : QualType.slice? es q = some t) :
     C.sizeOf Target.x86_64_linux es q.ty = some t.size := by
   obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
+  rcases ctype_slice ht with ⟨_, -, rfl | ⟨e, rfl, hes⟩, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  · rfl
+  · show C.sizeOf _ _ (.enum e) = _; simp [C.sizeOf, C.scalarSize, Frontend.Slice.enumSliceKind?_enumKind hes]; rfl
+  · rfl
 
 theorem ty_size_pos (t : Ty) : 0 < t.size := by
   cases t with
@@ -492,10 +499,10 @@ theorem ty_size_pos (t : Ty) : 0 < t.size := by
   | vla => simp [Ty.size]
 
 /-- A slice type is its object type, of one element. -/
-theorem object_of_slice {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :
-    QualType.object? q = some (t, 1) := by
+theorem object_of_slice {es : Array EnumInfo} {q : QualType} {t : Ty} (h : QualType.slice? es q = some t) :
+    QualType.object? es q = some (t, 1) := by
   obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> simp [QualType.object?, h]
+  rcases ctype_slice ht with ⟨_, -, rfl | ⟨e, rfl, -⟩, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> simp [QualType.object?, h]
 
 end SliceCheck
 
