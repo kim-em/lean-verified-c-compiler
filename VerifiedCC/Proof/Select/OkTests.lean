@@ -339,6 +339,12 @@ theorem va_static :
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.flatRefused, IR.Instr.isAtomic, IR.Instr.isVaArg,
       vaStartOnly, vaEndOnly, plainLoadOnly, fn1, ret7]
 
+/-- `va_arg` (varargs PR 2-ii): selection lowers it by its fixed rule
+(`Rules.vaArgRule`), so its premise accepts it too. -/
+def vaArgOnly : Cfg.Func := fn1 [.op (.vaArg (t := .cint) ⟨1⟩ (.slot 0) false)] ret7
+
+theorem vaArg_accepted : ShapeExtra.check (unitOf vaArgOnly) = true := by decide
+
 /-! ### Volatile accesses (volatile part (c))
 
 Selection lowers a volatile access by its fixed rule (`Rules.vloadRule`,

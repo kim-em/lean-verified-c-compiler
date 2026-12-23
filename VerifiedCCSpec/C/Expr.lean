@@ -4025,14 +4025,16 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   rule's checks: no next argument of `T` there (C17 7.16.1.1p2). The
   reads are the same at every placement for a list whose offsets are
   integer bytes and whose pointer members are whole pointers (as
-  `va_start` and `va_copy` write them, and a byte copy keeps them) or
-  integer bytes (as an environment writes them: every exposed block has
-  an address, so revealing more adds no candidate to `Mem.IntToPtr`),
+  `va_start` and `va_copy` write them, and a byte copy keeps them),
   reading a slot a call laid out. They can differ only for pieces of a
   pointer to an object without an address in the list or in the
   argument's slot, which only a program's writes produce (7.16p3 gives
   that storage no meaning): such a `va_arg` is so judged at each
-  placement. -/
+  placement. A list the environment wrote, whose integer-byte addresses
+  may decode ambiguously (`Mem.IntToPtr`'s `.two`), may be judged
+  undefined where `Red` steps: less defined than C17, kept out by
+  `slice.abi` and `CallInTarget` (docs/C-SEMANTICS.md, *Variadic
+  functions*). -/
   | vaArgBad {ap ty p fp m m₁ Ck} : Mem.RevealMore m m₁ → VaArgRead X m₁ p ty Ck → ¬ Ck →
       RedInSlice X.L.target (.op (.vaArg ap) ty [.val (.ptr p) fp]) →
       RedUB X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m
