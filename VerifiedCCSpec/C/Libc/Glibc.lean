@@ -29,7 +29,13 @@ Its entries:
   and `void free(void *)` name no structure type. What C17 asks of
   their calls (7.22.3.3p2, 7.22.3.4) the contracts check themselves
   (`free`'s provenance and liveness check is its `pre`), so, unlike the
-  stdio functions below, they need no condition outside the contract.
+  stdio functions below, they need no per-call condition outside the
+  contract (no `CallsOK` clause). They rely on the runtime premises
+  their module states (memory enough, `malloc(0)` returning null, the
+  allocator's state and `errno` outside modelled memory, foreign code
+  and signals), and `free`'s check relies on `malloc`'s contract being
+  the one installed for every call of `malloc` (`mallocLive` reads the
+  blocks of `malloc`'s responses off the trace).
 The stdio functions `printf`, `puts` and `fputs` are not entries.
 Their contracts (`VerifiedCCSpec/C/Libc/Stdio.lean`) judge the bytes a
 call passes but not the types of its arguments, the volatility of its
@@ -45,9 +51,13 @@ header like an entry's, and `fputs`'s is rebased like one
 (`Library.rebase`); the tracker's sample theorems install the contracts
 themselves (docs/design/TRACKER-THEOREMS.md section 3.1).
 
-The further entries of #238 (`calloc`, `memset`, `strlen`, `exit`;
-docs/design/TRACKER-THEOREMS.md sections 4.6 to 4.8) are added by the
-PRs that state them.
+The further entries of #238 (`calloc`, `memset`, `strlen`, `exit`) are
+added by the PRs that state them; PLAN.md's milestone 14 (*Contract
+libraries*) lists the glibc library they complete.
+docs/design/TRACKER-THEOREMS.md section 4.8 discusses `memset` and
+`strlen`, and section 4.7 names `calloc` only as an origin of blocks
+`free` refuses; `exit` is so far the hosted caller's top-level response
+(`Libc.hostedTop`).
 -/
 
 namespace VerifiedCC.C.Libc.Glibc

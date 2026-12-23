@@ -248,9 +248,13 @@ declare a function of that name, so its block is the environment's
 the library's by their file-scope entries (`Library.pairsIn`), so a
 declaration whose `struct _IO_FILE` is a tag of block scope, compatible
 across units (C17 6.2.7p1), is refused: a restriction of the class of
-programs, not of what the theorem says of one in it. The other output functions' types name no structure type, and
-`ExtDefOK` checks every unit's declaration of them against the installed
-type. -/
+programs, not of what the theorem says of one in it. `LibFits` checks
+nothing else: the types of the other listed functions (`putchar`,
+`printf`, `puts`, `malloc`, `free`) name no structure type, and their
+declarations are checked at each call of them, where `ExtDefOK` asks
+every unit's declaration of the function to be compatible with the
+installed type; a declaration of a function no call reaches is not
+checked. -/
 def LibFits (S : C.Linked) (W : World) : Prop :=
   LibFn.fputs ∈ W.libc →
     (Libc.Glibc.lib.rebase S Libc.Glibc.fputsEntry).isSome ∧
@@ -262,11 +266,13 @@ def LibFits (S : C.Linked) (W : World) : Prop :=
 
 /-- **The world's library functions have contracts** in this revision:
 each is an output function (`putchar`, `printf`, `puts`, `fputs`),
-`malloc` or `free` (`LibFn.hasContract`), with glibc's types
-(`LibFits`); and a world with `free` has `malloc` too: `Libc.free`
-accepts only blocks of `malloc`'s responses (`Libc.mallocLive`), and
-only `Libc.malloc` fixes those responses (one allocation each, with the
-return). -/
+`malloc` or `free` (`LibFn.hasContract`); in a world with `fputs`,
+`fputs` and `stdout` fit glibc's (`LibFits`), and the declarations of
+the other functions are checked at each call by `ExtDefOK` (`LibFits`);
+and a world with `free` has `malloc` too: `Libc.free` accepts only
+blocks of `malloc`'s responses (`Libc.mallocLive`), and only
+`Libc.malloc` fixes those responses (one allocation for a non-null
+result, none for `malloc(0)`'s null, with the return). -/
 def LibOK (S : C.Linked) (W : World) : Prop :=
   (∀ fn ∈ W.libc, fn.hasContract = true) ∧ (LibFn.free ∈ W.libc → LibFn.malloc ∈ W.libc) ∧ LibFits S W
 
@@ -276,8 +282,9 @@ theorem libOK_putchar (S : C.Linked) : LibOK S {} :=
 
 /-- **The world fits the program** (section 3.2): every library function
 it lists has a contract in this revision (`LibOK`: the output functions
-`putchar`, `printf`, `puts` and `fputs`, and `malloc` and `free`, with
-glibc's types), it has no
+`putchar`, `printf`, `puts` and `fputs`, and `malloc` and `free`; with
+`fputs` and `stdout` fitting glibc's, `LibFits`, and the other
+functions' declarations checked at each call by `ExtDefOK`), it has no
 `stdin` (no function of this revision reads one), its start fits the
 program (`MainFits` for `.main`), and the link is one whose startup the
 theorems construct (`StartupClass`). A world that does not fit fails

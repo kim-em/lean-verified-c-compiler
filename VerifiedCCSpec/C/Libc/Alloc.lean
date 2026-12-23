@@ -11,20 +11,38 @@ Contracts in the format of `C.Contract` (`VerifiedCCSpec/C/Env.lean`)
 for the two memory management functions of `<stdlib.h>` that the
 tracker's sample theorems use (docs/design/TRACKER-THEOREMS.md sections
 4.1, 4.7 and 4.9), beside `putchar` and the hosted caller
-(`VerifiedCCSpec/C/Libc.lean`), whose premises they inherit (section
-4.1, rule 6: foreign code, the library's own state, a signal that ends
-the process during a call).
+(`VerifiedCCSpec/C/Libc.lean`), whose general premises they share
+(section 4.1, rule 6): foreign code that runs during a call (a signal
+handler) adds no operation to the call's response, enters no unit,
+does not end the process and changes neither the call's result nor its
+operations; a signal that ends the process during a call is outside
+the contract, and the guarantee ends there; and the library's own state
+is not modelled memory (below). The premises `putchar` adds on
+`stdout`, its buffer and its orientation are not about these functions.
 
-* `malloc`, C17 7.22.3.4 (with 7.22.3p1; C99 7.20.3.3 and 7.20.3p1, the
-  same for both editions, so the contract does not read the edition).
+* `malloc`, C17 7.22.3.4 (with 7.22.3p1; C99 7.20.3.3 and 7.20.3p1).
+  The editions word the alignment of the result differently: C99
+  7.20.3p1 has it suitably aligned for a pointer "to any type of
+  object", C17 7.22.3p1 for one "to any type of object with a
+  fundamental alignment requirement" (6.2.8p2). The contract does not
+  read the edition: for both it takes the pinned ABI's rule, a multiple
+  of 16 (`malloc`), which meets both on x86-64, where no C99 object
+  type and no fundamental alignment needs more than 16.
 * `free`, C17 7.22.3.3 (C99 7.20.3.2, the same for both editions).
 * `heapOps`, `mallocLive`: which blocks are live `malloc` blocks, read
   off the trace.
 
-*What a response is.* Each of these functions returns (`diverge` is
-`False`, rule 7), with one response, its `extRet`, which lists the
-call's whole effect on modelled memory: an allocation (`EnvOp.alloc`)
-or a release (`EnvOp.free`), and nothing else. No `envStep` is admitted
+*What a response is.* Each of these functions must return: `diverge`
+is `False` (rule 7). That is an obligation on the library, not a
+promise that an execution leaves the call: the open semantics still
+lets the environment compute for ever without responding
+(`Step.envIdle`), and such a run diverges silently in the pending call,
+which the theorems' facts admit. A call's one response is its `extRet`,
+which lists the call's whole effect on modelled memory: an allocation
+(`EnvOp.alloc`) for `malloc`'s non-null result, a release
+(`EnvOp.free`) for `free` of a non-null pointer, and no operation (an
+empty list) for `malloc(0)` and for `free(NULL)`; nothing else. No
+`envStep` is admitted
 (rule 8's second named premise: a real call does its work before it
 returns, and its effect is listed with the return), no read or write of
 the units' memory, no input or output, no callback, and no termination.
@@ -41,16 +59,24 @@ the units' memory, no input or output, no callback, and no termination.
   were nonzero, which may not be used to access an object. The
   environment's operations cannot announce a block of size 0
   (`Mem.EnvOps.alloc` asks `0 < n`), so the contract takes the null
-  result and excludes the other, a named premise. glibc returns a
-  non-null pointer to a minimum-size chunk, so a program that calls
-  `malloc(0)` on glibc is outside the contract from that call, and the
-  guarantee ends there.
+  result and excludes the other, a named premise. glibc's `malloc(0)`,
+  when it succeeds, returns a non-null pointer to a minimum-size chunk
+  (a zero-size request can also fail, and then returns null), so a
+  program whose `malloc(0)` succeeds on glibc is outside the contract
+  from that call, and the guarantee ends there.
 * **The heap's own state is not modelled memory.** The allocator's
   bookkeeping (glibc's arenas, bins and the chunk headers beside each
   block) is the library's private state (rule 6): no operation lists its
   accesses, and a block's bytes are exactly the `n` it announces. A
   program that accesses a chunk header has undefined behaviour already
   (the access is outside the block, C17 6.5.6p8).
+* **`errno` is not modelled memory.** The calling thread's `errno`
+  object, which glibc's `malloc` may set on a successful call (C17
+  7.5p3) and `free` reads and restores, is library state outside
+  modelled memory: no unit calls `__errno_location` or names `errno`,
+  and no foreign code exposes its address to the units. A run where it
+  is modelled has `malloc` or `free` responses outside the contract,
+  and the guarantee ends there.
 * **Every allocation the units can free was announced.** A `malloc`
   result is the block of the response's `EnvOp.alloc`; `free` accepts
   only a block whose last announcement, in the trace, is a `malloc`
@@ -85,8 +111,15 @@ marked with whether it is in a `malloc` response**: the operations of an
 are marked `true`, every other event's `false`. The event after a call's
 `extCall` is a response to that call: the call is the innermost pending
 one until the environment responds, and the units make no event while
-it is pending. Under `malloc`'s contract that response is its `extRet`
-(the contract admits no `envStep` and no call in). -/
+it is pending. So the adjacency identifies a compliant `malloc` response
+in a continuing execution in which `malloc`'s installed contract governs
+the call: that contract admits no `envStep` and no call in, so the
+response is the `extRet`, and its operations were applied to the
+memory the execution continues from. Elsewhere it identifies less: a
+return of a `malloc` with another contract that follows an `envStep`
+is one the recogniser deliberately ignores (its operations are marked
+`false`), and a response that ends the execution in a breach can carry
+operations never applied to a continuing memory. -/
 def heapOps : List Event → List (Bool × EnvOp)
   | [] => []
   | .extCall "malloc" _ _ :: .extRet _ ops :: t => ops.map (true, ·) ++ heapOps t
@@ -101,7 +134,9 @@ def atBase (a : Nat) : EnvOp → Bool
 
 /-- **The block at `a` is a live `malloc` block after the trace `log`**
 (section 4.7): the last allocation at `a` in the trace (`EnvOp.alloc a
-n`, of any response) is in a `malloc` response (`heapOps`), and no
+n`, of any response) is in a `malloc` response (`heapOps`: an `extRet`
+directly after `malloc`'s `extCall`, under its installed contract a
+compliant response), and no
 release of `a` (`EnvOp.free a`) follows it. Equivalently, of the
 allocations at `a` and the releases of `a`, the last is a `malloc`
 response's allocation. -/
@@ -114,7 +149,11 @@ def mallocLive (log : List Event) (a : Nat) : Bool :=
 
 /-- `malloc`'s type, `void *malloc(size_t)` (C17 7.22.3.4p1), in unit 0
 (it names no structure type, so the unit is immaterial): `size_t` is
-`unsigned long` on x86-64 Linux, as glibc's `<stddef.h>` defines it. -/
+`unsigned long` on x86-64 Linux (LP64), where the pinned GCC's
+`<stddef.h>` defines it as the target's `__SIZE_TYPE__`, `long unsigned
+int`; `Library.check` checks this type compatible with the declaration
+of `malloc` in the elaborated `<stdlib.h>` of the header unit
+(`Glibc.header`). -/
 def mallocTy : FunType :=
   .mk (.mk (.pointer (.mk .void {} none)) {} none) [.mk (.int .ulong) {} (some "size_t")] false true
 
@@ -134,7 +173,11 @@ after one of:
   indeterminate"), outside the image's area and every stack the units'
   calls in progress hold (`EnvSpec.area`), and disjoint from every block
   whose lifetime overlaps it (7.22.3p1: each allocation yields an object
-  disjoint from any other). 16 is glibc's `MALLOC_ALIGNMENT` on x86-64,
+  disjoint from any other). This placement deliberately
+  over-approximates glibc's: any 16-aligned block that does not overlap
+  a live block is allowed, though glibc's chunk headers and 32-byte
+  minimum chunk keep real blocks further apart; allowing more responses
+  than glibc gives is sound. 16 is glibc's `MALLOC_ALIGNMENT` on x86-64,
   a multiple of every fundamental alignment (`alignof (max_align_t)` is
   16, 7.22.3p1). The block's recorded alignment is 1: the semantics
   checks an access's alignment against its address (`Mem.Aligned`), so
@@ -143,8 +186,9 @@ after one of:
   module documentation).
 A null result for `n > 0` is not admitted (the memory-enough premise,
 module documentation). No other response is allowed: no `envStep`, no
-read, write, input or output, no callback, no termination; and the call
-does not compute for ever (`diverge`).
+read, write, input or output, no callback, no termination; and the
+call may not compute for ever (`diverge`, an obligation on the library,
+module documentation).
 
 *Type.* The contract gives `malloc`'s type (`mallocTy`), so a call is
 checked against it (`ExtDefOK`): a unit that declares `malloc` with an
@@ -200,8 +244,9 @@ the call returns with no value (`void`, `extRet none`), with no
 operation when `a` is 0, and otherwise with exactly `[.free a]`: the end
 of the lifetime of the environment's heap block at `a`
 (`Mem.EnvOps.free`). No other response is allowed: no `envStep`, no
-other operation, no callback, no termination; and the call does not
-compute for ever (`diverge`). Whether `a` is a live `malloc` block is
+other operation, no callback, no termination; and the call may not
+compute for ever (`diverge`, an obligation on the library, module
+documentation). Whether `a` is a live `malloc` block is
 `pre`'s check, which the semantics makes before any response.
 
 *Type.* The contract gives `free`'s type (`freeTy`), checked as
