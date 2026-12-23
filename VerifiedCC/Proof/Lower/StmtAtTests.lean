@@ -63,7 +63,10 @@ the floats slice (`fl = true`):
   (`recordEv`); a mixed `float`, `int`, `double`
   prototype and a compatible one lower to one signature
   (`Common.sigOf?_compatIn`), and `extSigOK_of_extCallOK` is
-  instantiated at it.
+  instantiated at it;
+- a refusal of the target (`.refused`) matches every C state, at the
+  index `0` (`MSAt.refused`): `.halted`, which has not gone wrong,
+  matches it, so the refusal is matched by no C step (`reach_refused`).
 -/
 
 namespace VerifiedCC.Proof.Lower.StmtAtTests
@@ -518,5 +521,26 @@ example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CTyp
     Lc.ExtSigOK decls "h" { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } :=
   Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h (args := #[]) (.inl rfl) (by decide)
     (fun _ => rfl) (fun _ => rfl) decls hd
+
+/-! ### A refusal of the target -/
+
+/-- **A refusal of the target is matched by a C state that has neither
+refused nor gone wrong**: `.halted`, which has no step, is not
+`SilentBad`, and matches `.refused` at the index `0` (`MSAt.refused`, at
+every C state), so a target's refusal (`Lc.Step.exposeRefused`) is
+matched by no C step at any positive index (`reach_refused`,
+`RelAt.refused_step`): the stutter is not one through C's going wrong. -/
+example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E : C.EnvSpec} {log : List C.Event} :
+    ¬ SilentBad (C.openLTS (srcL ps) E) (.halted, log) ∧
+      ReachAt true EM ps us E 1 (.halted, log) none .refused ∧ MSAt EM ps us true 0 .refused .halted := by
+  refine ⟨?_, reach_refused Nat.one_pos, .refused⟩
+  rintro ⟨s', hs, hb⟩
+  have hst : ∀ {t tr u}, Star (C.openLTS (srcL ps) E) t tr u → t = (.halted, log) → u = t := by
+    intro t tr u h
+    induction h with
+    | refl => intro _; rfl
+    | step h _ _ => intro he; subst he; obtain ⟨h, -⟩ := h; cases h
+  rw [hst hs rfl] at hb
+  rcases hb with h | h <;> exact h
 
 end VerifiedCC.Proof.Lower.StmtAtTests
