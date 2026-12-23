@@ -87,11 +87,13 @@ theorem func_paramTy {T : Target} {p : Program} {d : FunctionDecl} {b : Function
 /-- The named-parameter type (`Slice.namedType`) of the type a
 definition `Typed.func` accepts is entered at (`Slice.defType`: its own
 type, or, without a prototype, its result and declared parameter types)
-passes `funTypeOk` at the same flags. -/
+passes `funTypeOk` at the same flags, if its result is not returned in
+memory (`hns`; otherwise `Typed.func` admits it by `defRetMemOk`). -/
 theorem func_funType {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
-    (h : Typed.func T p d b fl false vo = true) :
+    (h : Typed.func T p d b fl false vo = true) (hns : C.retInMem T p.composites d.type.ret.ty = false) :
     Typed.funTypeOk (Slice.namedType (Slice.defType d b)) fl vo = true := by
-  cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.1.1.2.1
+  cases fl <;> simp only [Typed.func, Typed.defRetMemOk, hns, Bool.false_and, Bool.or_false, Bool.and_eq_true] at h <;>
+    exact h.1.1.1.1.1.2.1
 
 theorem param_notComp {q : QualType}
     (h : (Slice.QualType.sliceAt? vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
@@ -164,7 +166,7 @@ theorem def_retNoAbi (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Functi
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   rw [hU.target]
-  have h := (funType_noAbiAt (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)).1
+  have h := (funType_noAbiAt (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func (hU.noSret P hPm d hd body hbd))).1
   rwa [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at h
 
 theorem def_retNotComp (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
@@ -172,7 +174,7 @@ theorem def_retNotComp (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Func
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  have h := (funType_noAbiAt (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)).2
+  have h := (funType_noAbiAt (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func (hU.noSret P hPm d hd body hbd))).2
   rwa [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at h
 
 /-- No function of the units has a parameter of structure or union type. -/
@@ -212,7 +214,7 @@ theorem def_retNotCompNA (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Fu
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  have h := funType_retNotCompNA (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)
+  have h := funType_retNotCompNA (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func (hU.noSret P hPm d hd body hbd))
   rwa [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at h
 
 /-- The received type of a parameter of a definition of the units is of
@@ -826,7 +828,7 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
   | retSome =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
-    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.ret
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hg.ret (act_retNotComp hU hact))
     exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, trivial, hk⟩
   -- Expressions.
   | exprStep _ hp hred =>

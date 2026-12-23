@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCCSpec.Frontend.Typed
 
 /-!
 # Results returned in memory, excluded for the units
@@ -148,5 +149,35 @@ temporary (`CallStep.externalMem` needs `retInMem`). -/
 theorem retInMem_call_false {T : Target} {cs : Array Composite} {fty : FunType}
     (h : ∀ c, fty.ret.ty ≠ .composite c) : retInMem T cs fty.ret.ty = false :=
   retInMem_of_notComp h
+
+/-- `Typed.retMem`, the typing of `return x;` for a result returned in
+memory, holds for no function whose result is no structure or union. -/
+theorem typed_retMem_of_notComp {X : Frontend.Typed.Ctx} {ret : QualType} {e : Expr}
+    (h : ∀ c, ret.ty ≠ .composite c) : Frontend.Typed.retMem X ret e = false := by
+  unfold Frontend.Typed.retMem
+  split
+  · simp [retInMem_of_notComp h]
+  · rfl
+
+/-- `Typed.retMem` holds of no operand that is no structure or union. -/
+theorem typed_retMem_of_eNotComp {X : Frontend.Typed.Ctx} {ret : QualType} {e : Expr}
+    (h : ∀ c, e.ty.ty ≠ .composite c) : Frontend.Typed.retMem X ret e = false := by
+  unfold Frontend.Typed.retMem
+  split
+  · rename_i t _ _
+    simp only [Expr.ty] at h
+    cases hb : (t.ty == ret.ty)
+    · simp
+    · rw [← beq_iff_eq.mp hb, retInMem_of_notComp h]; simp
+  · rfl
+
+/-- **No definition of the unit returns its result in memory**
+(`retInMem`): a standing hypothesis of the proofs until the intake admits
+such definitions (Quake Q5 PR C1b-ii-b's fourth PR), proved from the
+intake (`SliceCheck.noSret_of_check`: it refuses a structure result). The
+typing admits them (`Typed.defRetMemOk`); the proofs that cover them do
+not use it. -/
+def NoSret (P : Program) : Prop :=
+  ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → retInMem Target.x86_64_linux P.composites d.type.ret.ty = false
 
 end VerifiedCC.C

@@ -394,10 +394,13 @@ theorem succ_mapM_filterMap {α β : Type} {f : α → LM β} {g : α → Option
 
 /-- The lowered result type agrees with the C one where the slice
 recognises it: a result type of the first slice (`slice?`), `void`,
-and, with the flag, a floating result type that `flt?` recognises. -/
+and, with the flag, a floating result type that `flt?` recognises; and
+the result is no structure or union (so `Typed.retMem` holds of no
+return, `typed_retMem_of_notComp`). -/
 def RetOk (vo fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
   (∀ τ, Slice.QualType.sliceAt? vo ret = some τ → sret = some (sty τ)) ∧ (Slice.isVoidTy ret = true → sret = none) ∧
-    (fl = true → ∀ k, Slice.QualType.flt? ret = some k → sret = some (.flt (fmtOf k)))
+    (fl = true → ∀ k, Slice.QualType.flt? ret = some k → sret = some (.flt (fmtOf k))) ∧
+    ∀ k, ret.ty ≠ .composite k
 
 /-- The `exit`s of `break` and `continue` in the context `X` leave only
 enclosing `block`s, `loop`s and `switch`es at depth `d`. -/
@@ -562,31 +565,38 @@ theorem seArrOk_facts {ss : Array Ast.Stmt} (h : seStmtsOk ss = true) :
   exact ⟨h₁, h₂, h₃, fun b c => h₄ b c, by simpa [Typed.blockVarsArr] using Progress.seStmtListOk_blockVars h,
     by simpa [Typed.gotoNamesArr] using Progress.seStmtListOk_gotoNames h⟩
 
-/-- The operand of a typed `return e;` is of a slice or
-floating type, so no structure or union (`Lower.retMem` is not taken). -/
-theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl vo : Bool}
-    (h : Typed.stmt Y ret (.ret (some e)) fl vl vo = true) : ∀ k, e.ty.ty ≠ .composite k := by
+/-- The operand of a typed `return e;` of a function whose result is no
+structure or union is of a slice or floating type, so no structure or
+union either (`Lower.retMem` is not taken). -/
+theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) (hr : ∀ k, ret.ty ≠ .composite k) :
+    ∀ k, e.ty.ty ≠ .composite k := by
   intro k hk
   have h1 : Slice.QualType.sliceAt? vo e.ty = none := sliceAt_comp hk
   have h2 : Slice.QualType.flt? e.ty = none := by
     revert hk; generalize e.ty = q; obtain ⟨t, q, a⟩ := q
     intro hk; simp only [QualType.ty] at hk; subst hk; rfl
-  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? e.ty | true => Slice.QualType.sliceV? e.ty) =
-      Slice.QualType.sliceAt? v e.ty := by intro v; cases v <;> rfl
-  cases fl <;> cases vl <;> cases vo <;>
-    simp only [Typed.stmt, Typed.tyOf, Typed.sameVal, hs, h1, h2, Bool.and_eq_true, Bool.or_eq_true,
-      beq_iff_eq] at h <;>
-    (obtain ⟨⟨-, hx⟩, hy⟩ := h) <;>
-    first
-    | (rw [← hy] at hx; cases hx)
-    | (obtain ⟨he, hf⟩ := hy
-       have hf' : Slice.QualType.flt? ret = none := by
-         revert hf; cases Slice.QualType.flt? ret <;> simp
-       rw [← he, hf'] at hx; simp at hx)
+  cases fl
+  · obtain ⟨-, hs, hte⟩ : Typed.expr Y e false false vo = true ∧
+        (Slice.QualType.sliceAt? vo ret).isSome = true ∧ Typed.tyOf e vo = Slice.QualType.sliceAt? vo ret := by
+      cases vo <;> simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Bool.and_eq_true,
+        and_assoc, beq_iff_eq] at h <;> exact h
+    rw [← hte, tyOf_eq, h1] at hs; cases hs
+  · obtain ⟨-, hs, hts, htf⟩ : Typed.expr Y e true false vo = true ∧
+        ((Slice.QualType.sliceAt? vo ret).isSome = true ∨ (Slice.QualType.flt? ret).isSome = true) ∧
+        Slice.QualType.sliceAt? vo e.ty = Slice.QualType.sliceAt? vo ret ∧
+        (Slice.QualType.flt? e.ty == Slice.QualType.flt? ret) = true := by
+      cases vo <;> simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Typed.sameVal,
+        Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h <;> exact h
+    have he' : Slice.QualType.sliceAt? vo ret = none := hts.symm.trans h1
+    have hf' : Slice.QualType.flt? ret = none := by
+      rw [h2] at htf; revert htf; cases Slice.QualType.flt? ret <;> simp
+    simp [he', hf'] at hs
 
 mutual
-/-- **Statements**: lowering a `Typed` statement succeeds, with a
-well-formed result. -/
+/-- **Statements**: lowering a `Typed` statement of a function whose
+result is no structure or union (`RetOk`) succeeds, with a well-formed
+result. -/
 theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk vo fl ret sret) :
     ∀ (X : SCtx) (st : Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont → Typed.stmt Y ret st fl false vo = true →
       Typed.jumps brk cont st = true → LabAt X (labs st) → (∀ x ∈ Typed.gotoNames st, (X.lab x).isSome) →
@@ -798,7 +808,8 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
       cases fl
       · obtain ⟨he, hs, hte⟩ : Typed.expr Y e false false vo = true ∧
             (Slice.QualType.sliceAt? vo ret).isSome = true ∧ Typed.tyOf e vo = Slice.QualType.sliceAt? vo ret := by
-          cases vo <;> simp only [Typed.stmt, Bool.and_eq_true, and_assoc, beq_iff_eq] at h <;> exact h
+          cases vo <;> simp only [Typed.stmt, C.typed_retMem_of_notComp hr.2.2.2, Bool.or_false, Bool.and_eq_true,
+            and_assoc, beq_iff_eq] at h <;> exact h
         obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
         exact Succ.mono (rvalue_succ hc.E e he) fun r hv => by
           obtain ⟨v', rfl, hv'⟩ := hv τ ((tyOf_eq e vo).symm.trans (hte.trans hτ))
@@ -807,8 +818,8 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
             ((Slice.QualType.sliceAt? vo ret).isSome = true ∨ (Slice.QualType.flt? ret).isSome = true) ∧
             Slice.QualType.sliceAt? vo e.ty = Slice.QualType.sliceAt? vo ret ∧
             (Slice.QualType.flt? e.ty == Slice.QualType.flt? ret) = true := by
-          cases vo <;> simp only [Typed.stmt, Typed.sameVal, Bool.and_eq_true, Bool.or_eq_true, and_assoc,
-            beq_iff_eq] at h <;> exact h
+          cases vo <;> simp only [Typed.stmt, C.typed_retMem_of_notComp hr.2.2.2, Bool.or_false, Typed.sameVal,
+            Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h <;> exact h
         rcases hs with hs | hf
         · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
           exact Succ.mono (rvalue_succ hc.E e he) fun r hv => by
@@ -818,8 +829,8 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
           exact Succ.mono (rvalue_succT hc.E e he) fun r hv => by
             obtain ⟨v', rfl, hv'⟩ := hv.2 k ((fltKind_beq.mp htf).trans hk)
             rw [(flt_sty ((fltKind_beq.mp htf).trans hk)).1] at hv'
-            exact ⟨v', rfl, by rw [← hv', hr.2.2 rfl k hk]⟩
-    have hnc := ret_notComp_of_typed h
+            exact ⟨v', rfl, by rw [← hv', hr.2.2.1 rfl k hk]⟩
+    have hnc := ret_notComp_of_typed h hr.2.2.2
     rw [stmt]
     split
     · exact absurd ‹_› (hnc _)

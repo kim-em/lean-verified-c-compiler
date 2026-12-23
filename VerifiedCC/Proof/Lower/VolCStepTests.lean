@@ -145,10 +145,16 @@ theorem pState_step_vol (E : C.EnvSpec) (log : List C.Event) :
     C.Step LP E log pState (some (.vol false 20 (.mk 32 7))) pNext :=
   .vol (noConflict_le1 _ (by decide)) .here pLoad_volStep
 
+theorem pUnit_noSret : ∀ P ∈ [pUnit], C.NoSret P := fun P hP d hd b hb => by
+  simp only [List.mem_singleton] at hP; subst hP
+  have hd' : d = pFn := by simpa [pUnit] using hd
+  subst hd'
+  decide +kernel
+
 /-- **The typing invariant over the read, at `vol := true`**
 (`TInvAt.cstep`), from the progress invariant proved of the state. -/
 theorem pNext_tInv (E : C.EnvSpec) (log : List C.Event) : TInvAt [pUnit] true true pNext :=
-  TInvAt.cstep pUnit_typed (pState_step_vol E log) pState_sInv pState_tInv
+  TInvAt.cstep pUnit_typed pUnit_noSret (pState_step_vol E log) pState_sInv pState_tInv
 
 /-- **A concrete check of the C helper** `exprCode_volStep` uses at a
 read's `vload` (`rstar_vol`), at the state: C makes

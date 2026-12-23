@@ -137,6 +137,13 @@ example {vo : Bool} {L : C.Linked} (m : C.Mem) :
   refine TInvAt.rstep (negOne_tinv m) (L := L) ⟨_, _, ?_, hr⟩
   unfold C.PlugRed; split <;> exact .here
 
+/-- `dblUnit`'s definition returns no result in memory (`C.NoSret`). -/
+theorem dblUnit_noSret : ∀ P ∈ [dblUnit], C.NoSret P := fun P hP d hd b hb => by
+  simp only [List.mem_singleton] at hP; subst hP
+  have hd' : d = dblFn := by simpa [dblUnit] using hd
+  subst hd'
+  decide +kernel
+
 /-! ### A call in from the environment, through `TInvAt.cstep` -/
 
 /-- Every C step from the waiting state of `dblUnit`, a call in from the
@@ -145,7 +152,7 @@ environment among them (`Step.callIn`), keeps the invariant at `true`
 example {vo : Bool} {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
     (hsi : Progress.SInvAt true vo (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
     TInvAt [dblUnit] true vo s' :=
-  TInvAt.cstep dblUnit_checkAt h hsi fun _ h => nomatch h
+  TInvAt.cstep dblUnit_checkAt dblUnit_noSret h hsi fun _ h => nomatch h
 
 /-- The state a call in to `f` enters, its body at the start, has the
 invariant only at `true`: without the flag `return 1.0;` is untyped. -/
@@ -198,6 +205,13 @@ example {a : C.Act} (hu : a.unit = 0) (hfn : a.fn = volFn) (hb : a.body = volBod
 theorem volUnit_typed : ∀ P ∈ [volUnit], Typed.checkAt false P false true = true := fun P hP => by
   simp at hP; subst hP; exact (Prod.mk.inj volUnit_checkAt).1
 
+/-- `volUnit`'s definition returns no result in memory (`C.NoSret`). -/
+theorem volUnit_noSret : ∀ P ∈ [volUnit], C.NoSret P := fun P hP d hd b hb => by
+  simp only [List.mem_singleton] at hP; subst hP
+  have hd' : d = volFn := by simpa [volUnit] using hd
+  subst hd'
+  decide +kernel
+
 /-- Every C step from the waiting state of `volUnit`, its call in to `f`
 (`Step.callInVol`, entering `C.volEntry`) among them, keeps the invariant
 at `vol := true` (`TInvAt.cstep`), for a source state with `SInvAt` at
@@ -205,7 +219,7 @@ at `vol := true` (`TInvAt.cstep`), for a source state with `SInvAt` at
 example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
     (hsi : Progress.SInvAt false true (srcL [volUnit]) (.wait [] m)) (h : C.Step (srcL [volUnit]) E log (.wait [] m) l s') :
     TInvAt [volUnit] false true s' :=
-  TInvAt.cstep volUnit_typed h hsi fun _ h => nomatch h
+  TInvAt.cstep volUnit_typed volUnit_noSret h hsi fun _ h => nomatch h
 
 /-- The initialisation context of a `volatile int` automatic object
 (`Step.initVol`) is good (`GoodCAt`) at `vol := true`, and not at

@@ -76,6 +76,7 @@ theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt true vo (srcL [dblUnit]) 
     subst hd'
     simp only [dblFn, Option.some.injEq] at hb; subst hb
     simp [jumpBody] at hp
+  noSret := dblUnit_noSret
   incomingTy := by
     intro P hP d hd b hb p hp
     simp only [List.mem_singleton] at hP; subst hP

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprInstr
+import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SEStep
 
@@ -173,12 +174,13 @@ def TInvAt (ps : List Program) (fl : Bool) (vo : Bool) : C.State → Prop
   | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => TInvAt ps fl vo s
 
-/-- The operand of a typed `return e;` is of a slice or
-floating type, so no structure or union: `Lower.retMem`'s lowering
-(`LowSAt.retMem`) is of no typed statement until the typing admits a
-structure result returned in memory (Quake Q5 PR C1b-ii-b). -/
+/-- The operand of a typed `return e;` of a function whose result is no
+structure or union is of a slice or floating type, so no structure or
+union either (`Typed.retMem` is of a structure result): `Lower.retMem`'s
+lowering (`LowSAt.retMem`) is of no such statement. -/
 theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl vo : Bool}
-    (h : Typed.stmt Y ret (.ret (some e)) fl vl vo = true) : ∀ k, e.ty.ty ≠ .composite k := by
+    (h : Typed.stmt Y ret (.ret (some e)) fl vl vo = true) (hr : ∀ k, ret.ty ≠ .composite k) :
+    ∀ k, e.ty.ty ≠ .composite k := by
   intro k hk
   have h1 : Slice.QualType.sliceAt? vo e.ty = none := sliceAt_comp hk
   have h2 : Slice.QualType.flt? e.ty = none := by
@@ -187,8 +189,8 @@ theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {
   have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? e.ty | true => Slice.QualType.sliceV? e.ty) =
       Slice.QualType.sliceAt? v e.ty := by intro v; cases v <;> rfl
   cases fl <;> cases vl <;> cases vo <;>
-    simp only [Typed.stmt, Typed.tyOf, Typed.sameVal, hs, h1, h2, Bool.and_eq_true, Bool.or_eq_true,
-      beq_iff_eq] at h <;>
+    simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Typed.tyOf, Typed.sameVal, hs, h1, h2,
+      Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h <;>
     (obtain ⟨⟨-, hx⟩, hy⟩ := h) <;>
     first
     | (rw [← hy] at hx; cases hx)
