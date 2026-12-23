@@ -2266,7 +2266,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "97c3c18e5d1baafe889ec5e96aabdb978f238989f06a4d2af13219d7f1ce1c64",
+  "digest": "56f0212cae6ffa6ed6ded34c9c09fb2e59c87733440402b89dd76f070c65d56e",
   "none": [
    "if python3 -I -c 'import sys",
    "python3 -I -c 'import sys",
@@ -3116,6 +3116,6 @@
   "digest": "9431680f4d3141169c426aa04e37056337275a9dde9b82ed6979f0eae6f13d8d"
  },
  "scripts/tracker/theorem-ast.py": {
-  "digest": "3a27a3b5f1b67ed3cd4ed2689b89065fc6ef8f2f4bbb35418e2b512f64419ec8"
+  "digest": "79421431026398c2e6cb805e2a78bbc702456e15e25f94c00d1a9c766c6cb841"
  }
 }

@@ -2723,7 +2723,7 @@ try:
           and no_sum_[1] is not None
           and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
           and all(r_ == (None, None) for r_ in good_sums_)
-          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 4 and "json.dumps(v)}" not in runsh_)
+          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 6 and "json.dumps(v)}" not in runsh_)
     # The row fields of the generalised statements (docs/design/TRACKER-THEOREMS.md
     # section 3.6): world, libc, math and fact.
     def with_(**kv_):
@@ -2753,6 +2753,31 @@ try:
           " math with fact are optional; no module is named twice over the table (theoremrows)",
           all(r_ is None for r_ in good_rows_)
           and all(r_ is not None and want_ in r_ for r_, want_ in bad_rows_))
+    # A general row (kind = "general"): one or two statements, none of a
+    # sample row's proofs, world, libc, math and fact; not on the page.
+    gen0_ = {k_: v_ for k_, v_ in trows0_[0].items() if k_ not in ("proofs", "world", "libc", "math", "fact")}
+    def with_gen_(**kv_):
+        return [dict(dict(gen0_, kind="general"), **kv_)] + trows0_[1:]
+    good_gen_ = [trows_(with_gen_(**kv_)) for kv_ in ({}, dict(statements=trows0_[0]["statements"][:1]))]
+    bad_gen_ = [(trows_(with_gen_(**kv_))[0], want_) for kv_, want_ in (
+        (dict(kind="sample"), "kind, if given, is 'general'"), (dict(kind=1), "kind, if given"),
+        (dict(proofs=trows0_[0]["statements"]), "a general row has no proofs"),
+        (dict(world="TrackerTheorems/Fib/World.lean"), "a general row has no world"),
+        (dict(libc=["putchar"]), "a general row has no libc"),
+        (dict(math="TrackerTheorems/Probe/Math.lean", fact="fact"), "a general row has no math, fact"),
+        (dict(statements=[]), "1 or 2 Lean names"), (dict(statements=["A", "B", "C"]), "1 or 2 Lean names"),
+        (dict(statements=["1x"]), "1 or 2 Lean names"))]
+    gp_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-thm-", dir=work), "theorems.toml")
+    with open(gp_, "w", encoding="utf-8") as f:
+        f.write(ttoml_(with_gen_()))
+    gl_ = theoremrows.load(gp_, os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+    check("theorems.toml: a general row (kind \"general\") has one or two statements and none of proofs, world, libc,"
+          " math and fact, and any other kind is refused (theoremrows); generate.py shows no general row",
+          all(r_ == (None, None) for r_ in good_gen_)
+          and all(r_ is not None and want_ in r_ for r_, want_ in bad_gen_)
+          and gl_[0]["kind"] == "general" and gl_[0]["libc"] == [] and gl_[1]["kind"] == "sample"
+          and gl_[0]["program"] not in gen.load_theorems(gp_)
+          and gl_[1]["program"] in gen.load_theorems(gp_))
     sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
     check("theorems.toml: fib's, hanoi's, cells', words' and records' summaries are Kim's (ledger 167)",
           sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves"
@@ -2850,8 +2875,9 @@ try:
         if gen.theorem_of(att_thms_, ae_) is None:
             att_miss_.append(n_)
     check(f"theorem_of: each of the {len(att_thms_)} registered rows attaches to its program's result as collected",
-          len(att_thms_) == len(theoremrows.load(os.path.join(ROOT, "scripts", "tracker", "theorems.toml"),
-                                                 os.path.join(ROOT, "scripts", "tracker", "programs.toml")))
+          len(att_thms_) == len([r_ for r_ in theoremrows.load(os.path.join(ROOT, "scripts", "tracker", "theorems.toml"),
+                                                               os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+                                 if r_["kind"] != theoremrows.GENERAL])
           and len(att_thms_) > 0 and not att_miss_)
     if att_miss_:
         print(f"  not attached: {att_miss_}")

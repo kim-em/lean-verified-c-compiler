@@ -8674,6 +8674,9 @@ with open(sys.argv[4], "w", encoding="utf-8") as f:
             if prog in skipped:
                 f.write(f"SKIP {prog}: the statement {ns}.{st} is not checked here: its program module's check"
                         " (theorem-ast.py) was a SKIP on this host\n")
+            elif r.get("kind") == "general":
+                f.write(f"SKIP {prog}: the general statement {ns}.{st} checks; its proof is check-axioms.sh's"
+                        " (scripts/main-statements.txt), not checked here\n")
             elif r.get("proofs"):
                 f.write(f"PASS {prog}: {ns}.{r['proofs'][i]} proves {ns}.{st}, with the standard axioms only\n")
             else:
@@ -8979,6 +8982,68 @@ if multi:
     units_case("UnitsMissing", lambda ns: f"{ns}.CSpec: the statement has {n - 1} units, and the row {n}", cs, cs[:-1])
     units_case("UnitsExtra", lambda ns: f"{ns}.CSpec: the statement has {n + 1} units, and the row {n}", cs, cs + cs[:1])
     units_case("UnitsName", first, [cs[0] + "_x"] + cs[1:], [cs[0] + "_x"] + cs[1:])
+# General rows (kind = "general", theorem-proofs.py's general_text) of the
+# same row of several units: statements about every k, each naming the
+# units constant `units` of its file and its place's generic statement,
+# with a scratch statements list (theorem-proofs.py --statements). Both
+# listed: two SKIPs, exit status 0 (General). The machine statement not
+# listed (GeneralUnlisted), or naming the list of units, not `units`
+# (GeneralNoUnits): its FAIL beside the C statement's SKIP. The units
+# constant out of order (GeneralOrder): both refused. Each line of
+# theorems-scratch-general is the case and the exit status it owes.
+general_cases = []
+
+
+def general_case(name, rc, expect, order=None, machine_units="units", unlisted=()):
+    ns = f"TrackerTheorems.{scr}.{name}"
+    d = os.path.join(base, name)
+    os.makedirs(d)
+    cs = [c for c, _, _ in recipe(multi)["units"]]
+    defs = "".join(f"def {c} : LeanCFrontend.Ast.Program := {fib}\n" for c in cs)
+    lst = "[" + ", ".join(f"{ns}.{c}" for c in (order or cs)) + "]"
+    say = "(Common.Says {} (Common.Piece '\\n' k \"x\"))"
+    mu = lst if machine_units != "units" else "units"
+    files = {"Units.lean": f"import TrackerTheorems.Fib.Program\nnamespace {ns}\n{defs}end {ns}\n",
+             "Spec.lean": f"import {ns}.Units\nimport TrackerTheorems.Statements\nnamespace {ns}\nopen TrackerTheorems\n"
+                          f"def units : List LeanCFrontend.Ast.Program := {lst}\n"
+                          f"def GSpec : Prop := ∀ k : Nat, Common.CSpecOf units {{}} {say}\n"
+                          f"def GMachineSpec : Prop := ∀ k : Nat, Common.MachineSpecOf {mu} {{}} {say}\nend {ns}\n"}
+    for fn, text in files.items():
+        with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
+            f.write(text)
+    spec_mod = f"TrackerTheorems.{scr}.{name}.Spec"
+    r = dict(program=multi["name"], kind="general", namespace=ns, ast=f"TrackerTheorems/{scr}/{name}/Units.lean",
+             file=f"TrackerTheorems/{scr}/{name}/Spec.lean", statements=["GSpec", "GMachineSpec"],
+             summary="A scratch general statement")
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.toml"), "w", encoding="utf-8") as f:
+        f.write("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.statements"), "w", encoding="utf-8") as f:
+        f.write("# A scratch statements list\n" + "".join(f"{spec_mod} {ns}.{st}\n" for st in r["statements"]
+                                                        if st not in unlisted))
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.expect"), "w", encoding="utf-8") as f:
+        f.write("".join(expect(ns, spec_mod)))
+    general_cases.append(f"{name} {rc}")
+
+
+def g_skip(ns, st):
+    return (f"SKIP {multi['name']}: the general statement {ns}.{st} checks; its proof is check-axioms.sh's"
+            " (scripts/main-statements.txt), not checked here\n")
+
+
+if multi:
+    gcs = [c for c, _, _ in recipe(multi)["units"]]
+    general_case("General", 0, lambda ns, m: [g_skip(ns, "GSpec"), g_skip(ns, "GMachineSpec")])
+    general_case("GeneralUnlisted", 1, lambda ns, m: [
+        g_skip(ns, "GSpec"), f"FAIL {multi['name']}: the statement {ns}.GMachineSpec: the statement is not listed once"
+                             f" in scripts/main-statements.txt as `{m} {ns}.GMachineSpec`\n"], unlisted=("GMachineSpec",))
+    general_case("GeneralNoUnits", 1, lambda ns, m: [
+        g_skip(ns, "GSpec"), f"FAIL {multi['name']}: the statement {ns}.GMachineSpec: the statement does not name"
+                             f" {ns}.units, the row's units\n"], machine_units="list")
+    general_case("GeneralOrder", 1, lambda ns, m: [
+        f"FAIL {multi['name']}: the statement {ns}.{st}: {ns}.units: unit 1 of the list is not {ns}.{gcs[0]},"
+        f" declared in {ns}.Units\n" for st in ("GSpec", "GMachineSpec")], order=[gcs[1], gcs[0]] + gcs[2:])
+with open(os.path.join(out_dir, "theorems-scratch-general"), "w", encoding="utf-8") as f:
+    f.write("".join(f"{c}\n" for c in general_cases))
 with open(os.path.join(out_dir, "theorems-scratch-units"), "w", encoding="utf-8") as f:
     f.write("".join(f"{c}\n" for c in units_cases[1:]))
 with open(os.path.join(out_dir, "theorems-scratch-units.ok"), "w", encoding="utf-8") as f:
@@ -8997,6 +9062,22 @@ for nn in "${units_ok[@]}"; do
            = "$(LC_ALL=C sort "$out/theorems-scratch-$nn.expect")" ]; then
     pass "theorems: a scratch row of several units, its units listed in link order, checks ($nn)"
   else fail "theorems: a scratch row of several units, its units listed in link order, checks ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
+done
+general_rows=()
+mapfile -t general_rows < "$out/theorems-scratch-general" 2>/dev/null \
+  || fail "theorems: the scratch general rows are listed"
+if [ "${#general_rows[@]}" = 0 ]; then echo "SKIP theorems: a general row (no linked and run row of several units)"; fi
+# Each general case owes exactly its verdicts, in its exit status.
+for gr in "${general_rows[@]}"; do
+  nn=${gr% *}; grc=${gr##* }
+  LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
+    --toml "$out/theorems-scratch-$nn.toml" --statements "$out/theorems-scratch-$nn.statements" \
+    > "$out/theorem-proofs-scratch-$nn.log" 2>&1; src=$?
+  if [ "$src" = "$grc" ] && [ -s "$out/theorems-scratch-$nn.expect" ] \
+      && [ "$(grep -E '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-$nn.log" | LC_ALL=C sort)" \
+           = "$(LC_ALL=C sort "$out/theorems-scratch-$nn.expect")" ]; then
+    pass "theorems: a scratch general row of several units gives the verdicts it owes ($nn)"
+  else fail "theorems: a scratch general row of several units gives the verdicts it owes ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
 done
 for nn in Stdin Libc Fact Interp Owner OwnerM "${units_neg[@]}"; do
   LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
@@ -9045,6 +9126,41 @@ if [ "$src" = 2 ] && grep -q "a row has the keys" "$out/theorem-proofs-nosummary
     && ! grep -qE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-nosummary.log"; then
   pass "theorems: a row without its summary is refused"
 else fail "theorems: a row without its summary is refused (exit $src: $(tail -2 "$out/theorem-proofs-nosummary.log"))"; fi
+# A general row (kind = "general") broken in one key: the table is refused
+# (exit status 2), before any statement is checked, for that key's reason:
+# another kind, a sample row's key (proofs, world, libc, math with fact),
+# or three statements. The first row of the table, made general, is the
+# base of each.
+if ! python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import tomlsubset
+with open(sys.argv[2], encoding="utf-8") as f:
+    rows = tomlsubset.loads(f.read()).get("theorem", [])
+g = {k: v for k, v in rows[0].items() if k not in ("proofs", "world", "libc", "math", "fact")}
+g["kind"] = "general"
+cases = {"kind": (dict(g, kind="sample"), "kind, if given, is 'general'"),
+         "proofs": (dict(g, proofs=rows[0]["statements"]), "a general row has no proofs"),
+         "world": (dict(g, world="TrackerTheorems/Text.lean"), "a general row has no world"),
+         "libc": (dict(g, libc=["putchar"]), "a general row has no libc"),
+         "fact": (dict(g, math="TrackerTheorems/Text.lean", fact="fact"), "a general row has no math, fact"),
+         "three": (dict(g, statements=["A", "B", "C"]), "a general row's statements must be 1 or 2 Lean names")}
+for name, (r, why) in cases.items():
+    with open(f"{sys.argv[3]}/theorems-general-{name}.toml", "w", encoding="utf-8") as f:
+        f.write("\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
+                                                    for k, v in x.items()) for x in [r] + rows[1:]))
+    with open(f"{sys.argv[3]}/theorems-general-{name}.why", "w", encoding="utf-8") as f:
+        f.write(why + "\n")
+PY
+then fail "theorems: the broken general tables are written"; fi
+for nn in kind proofs world libc fact three; do
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-general-$nn.toml" \
+    > "$out/theorem-proofs-general-$nn.log" 2>&1; src=$?
+  if [ "$src" = 2 ] && grep -qF -- "$(cat "$out/theorems-general-$nn.why")" "$out/theorem-proofs-general-$nn.log" \
+      && ! grep -qE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-general-$nn.log"; then
+    pass "theorems: a general row with a broken key is refused ($nn)"
+  else fail "theorems: a general row with a broken key is refused ($nn; exit $src: $(tail -2 "$out/theorem-proofs-general-$nn.log"))"; fi
+done
 # theorem-ast.py's header list takes absolute paths only: a header line
 # whose path has lost its leading slash makes the list malformed (a FAIL),
 # not a header this host lacks (a SKIP).

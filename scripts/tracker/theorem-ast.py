@@ -3,7 +3,8 @@
 """scripts/tracker/theorem-ast.py: the programs of the tracker's sample
 theorems, as Lean (docs/TRACKER.md, Theorems; issue #698).
 
-For each row of scripts/tracker/theorems.toml, the program is the unit
+For each row of scripts/tracker/theorems.toml, a general row
+(`kind = "general"`) as a sample row, the program is the unit
 lean-cc compiles for the tracker program's source with its build's
 defines (its bench/run.py workload, as collect.py builds it; or, for a
 classic of one source of this repository that is no workload, that

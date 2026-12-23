@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 #
 # scripts/tracker/theorems.toml: the tracker's sample theorems
-# (docs/TRACKER.md, Theorems; issue #698), one row per program.
+# (docs/TRACKER.md, Theorems; issue #698), and its general theorems, one
+# row per program.
 #
 # [[theorem]]
 #   program     a programs.toml name, built from one bench/run.py
@@ -38,6 +39,21 @@
 #   math, fact  the module of the featured fact, and its theorem's name in
 #               `namespace`, which both proofs use (required with
 #               `proofs`; docs/design/TRACKER-THEOREMS.md section 10.1)
+#
+#   kind        optional: "general" (the only value), for a row whose
+#               statements are about every input of the program, not one
+#               run (a sample row has no kind). Its ast module is generated
+#               and checked as a sample row's; its statements are one or
+#               two (the C theorem's, then optionally the corollary's),
+#               each naming `NAMESPACE.units`, a definition in `file`
+#               whose value is the row's units in link order as written
+#               (`[NAMESPACE.program]` for one unit), and each listed in
+#               scripts/main-statements.txt (so statement-deps.sh tracks
+#               it and check-axioms.sh requires it proved, unproved or
+#               external); no fact form is checked, and the row has none
+#               of proofs, world, libc, math and fact. The page does not
+#               show it (an external proof of it shows as its program's
+#               external theorem)
 #
 # The page's Theorem column shows the summary, linked to the C
 # statement's lines of `file` at the revision published (when the

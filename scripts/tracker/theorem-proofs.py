@@ -43,6 +43,23 @@ TrackerTheorems` has run, that:
   depending on the standard axioms only (`propext`, `Classical.choice`,
   `Quot.sound`; `#print axioms`).
 
+A general row (`kind = "general"`, theoremrows.py: a statement about
+every input of the program, its world possibly depending on the input) is
+checked otherwise, with no fact form, world, libc or proof
+(general_text): its `NAMESPACE.units` is a definition declared in `file`
+whose value is, as written, the list of UNITS above (`[M.program]`, or
+the units' constants in link order); and each statement is a definition
+of a proposition declared in `file` whose value names `NAMESPACE.units`
+and its place's generic statement (`Common.CSpecOf`, then
+`Common.MachineSpecOf`), and is listed once in scripts/main-statements.txt
+(or the list --statements names) with `file`'s module, so
+scripts/statement-deps.sh tracks it and scripts/check-axioms.sh requires
+it proved, listed as unproved or registered as external. Where in the
+statement the units and the generic statement occur is not checked: the
+statement's text, and its golden file, are what a reader reviews. Each
+such statement that checks is a SKIP (its proof is not this script's); a
+bad units constant fails every statement of the row.
+
 The result is one line per statement: PASS, FAIL (the reason is
 printed), or SKIP, for a row whose proofs are not named yet (a draft:
 every check above but the proofs' own). What needs no Lean (that a row
@@ -54,7 +71,7 @@ both statements share fails both verdicts. A row named with --skip (one
 whose program module's check was a SKIP on this host) is a SKIP of each
 statement, unchecked.
 
-  theorem-proofs.py [--toml PATH] [--skip PROGRAM]...
+  theorem-proofs.py [--toml PATH] [--statements PATH] [--skip PROGRAM]...
 
 Exit status 1 if any statement fails, 2 on a usage or input error.
 """
@@ -72,6 +89,7 @@ import theoremrows  # noqa: E402
 
 THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
 PROGRAMS = os.path.join(REPO, "scripts", "tracker", "programs.toml")
+STATEMENTS_LIST = os.path.join(REPO, "scripts", "main-statements.txt")
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 
 # The Lean names the checks read (TrackerTheorems/Common.lean,
@@ -195,22 +213,22 @@ def stmt_check(name, template, module, tag):
 """
 
 
-def units_part(c_name, ast_module, units):
-    """Lean lines checking the C statement's units `us`: without `units`
-    (a row of one unit), the one-element list of a `program` declared in
-    the ast module; with them (a row of several units,
-    theoremrows.units_recipe), the list whose k-th element is the constant
-    `units[k]`, declared in the ast module."""
+def units_part(c_name, ast_module, units, tag="PAIR", what="the statement"):
+    """Lean lines checking the units `us` of the C statement (or of `what`,
+    failing with the tag `tag`): without `units` (a row of one unit), the
+    one-element list of a `program` declared in the ast module; with them
+    (a row of several units, theoremrows.units_recipe), the list whose k-th
+    element is the constant `units[k]`, declared in the ast module."""
     if units is None:
-        return f"""  unless us.length == 1 do throwError "PROBE-PAIR-FAIL {c_name}: the statement has {{us.length}} units, and the row 1"
+        return f"""  unless us.length == 1 do throwError "PROBE-{tag}-FAIL {c_name}: {what} has {{us.length}} units, and the row 1"
   unless us[0]!.isConst && us[0]!.constName!.getString! == "program" && modOf us[0]!.constName! == some `{ast_module} do
-    throwError "PROBE-PAIR-FAIL {c_name}: unit 1 of the statement is not a program declared in {ast_module}"
+    throwError "PROBE-{tag}-FAIL {c_name}: unit 1 of {what} is not a program declared in {ast_module}"
 """
-    out = f"""  unless us.length == {len(units)} do throwError "PROBE-PAIR-FAIL {c_name}: the statement has {{us.length}} units, and the row {len(units)}"
+    out = f"""  unless us.length == {len(units)} do throwError "PROBE-{tag}-FAIL {c_name}: {what} has {{us.length}} units, and the row {len(units)}"
 """
     for k, u in enumerate(units):
         out += f"""  unless us[{k}]!.isConstOf `{u} && modOf `{u} == some `{ast_module} do
-    throwError "PROBE-PAIR-FAIL {c_name}: unit {k + 1} of the statement is not {u}, declared in {ast_module}"
+    throwError "PROBE-{tag}-FAIL {c_name}: unit {k + 1} of {what} is not {u}, declared in {ast_module}"
 """
     return out
 
@@ -298,6 +316,111 @@ run_cmd do
 {mono_part}  logInfo "PROBE-P{k}-OK"
 #print axioms {p}
 """
+
+
+def general_text(row, ast_module, imports, units):
+    """A Lean file that checks a general row (theoremrows.GENERAL): its
+    units constant `NAMESPACE.units`, a definition declared in the row's
+    `file` whose value is, as written, the row's units in link order
+    (units_part: `[NAMESPACE.program]` for a row of one unit), printing
+    PROBE-UNITS-OK or PROBE-UNITS-FAIL and the reason, which fails every
+    statement; then, for each statement k, PROBE-Gk-OK or PROBE-Gk-FAIL and
+    the reason: it is a definition of a proposition declared in `file`
+    whose value names `NAMESPACE.units` and its place's generic statement
+    (`Common.CSpecOf`, then `Common.MachineSpecOf`). Where in the value
+    they occur is not checked."""
+    ns = row["namespace"]
+    module = module_of(row["file"])
+    u_name = f"{ns}.units"
+    imps = "".join(f"import {m}\n" for m in ["Lean"] + imports)
+    out = f"""{imps}{HELPERS}
+open Lean Elab Command Meta in
+run_cmd do
+  let env ← getEnv
+  let modOf (n : Name) : Option Name := (env.getModuleIdxFor? n).map fun i => env.header.moduleNames[i.toNat]!
+  let some (.defnInfo du) := env.find? `{u_name} | throwError "PROBE-UNITS-FAIL {u_name}: the row's units are not a definition"
+  unless modOf `{u_name} == some `{module} do
+    throwError m!"PROBE-UNITS-FAIL {u_name} is declared in {{(modOf `{u_name}).getD .anonymous}}, not {module}"
+  let some us := TheoremProbe.listElems du.value | throwError "PROBE-UNITS-FAIL {u_name}: its value is not a list as written"
+{units_part(u_name, ast_module, units, "UNITS", "the list")}  logInfo "PROBE-UNITS-OK"
+"""
+    for k, st in enumerate(row["statements"]):
+        s = f"{ns}.{st}"
+        out += f"""
+open Lean Elab Command Meta in
+run_cmd do
+  let env ← getEnv
+  let modOf (n : Name) : Option Name := (env.getModuleIdxFor? n).map fun i => env.header.moduleNames[i.toNat]!
+  let some (.defnInfo d) := env.find? `{s} | throwError "PROBE-G{k}-FAIL the statement is not a definition"
+  unless d.type == .sort .zero do throwError "PROBE-G{k}-FAIL the statement is not a proposition"
+  unless modOf `{s} == some `{module} do
+    throwError m!"PROBE-G{k}-FAIL the statement is declared in {{(modOf `{s}).getD .anonymous}}, not {module}"
+  let used := d.value.getUsedConstants
+  unless used.contains `{u_name} do throwError "PROBE-G{k}-FAIL the statement does not name {u_name}, the row's units"
+  unless used.contains `{TEMPLATES[k]} do throwError "PROBE-G{k}-FAIL the statement does not name {TEMPLATES[k]}"
+  logInfo "PROBE-G{k}-OK"
+"""
+    return out
+
+
+def listed_statements(path):
+    """{name: [module]} of a statements list (scripts/main-statements.txt:
+    `MODULE NAME` lines, blank lines and lines whose first field starts
+    with `#` skipped, as scripts/main-theorems.sh reads it); InputError on
+    any other line."""
+    out = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError) as e:
+        raise InputError(f"{path}: {e}") from e
+    for line in lines:
+        fields = line.split()
+        if not fields or fields[0].startswith("#"):
+            continue
+        if len(fields) != 2:
+            raise InputError(f"{path}: malformed line: {line}")
+        out.setdefault(fields[1], []).append(fields[0])
+    return out
+
+
+def general_verdicts(r, q, listed):
+    """[(kind, statement, None, reason)] for the general row `r` (its
+    programs.toml row `q`; `listed`, listed_statements' map of
+    main-statements.txt): kind FAIL or SKIP. Each statement is listed in
+    main-statements.txt with the row's `file`'s module, exactly once, and
+    passes general_text's checks; a failure of the units constant fails
+    every statement. No fact form, world or proof is checked here: the
+    statement's proof, if any, is check-axioms.sh's (proved, unproved or
+    external)."""
+    ns, stmts = r["namespace"], r["statements"]
+    module = module_of(r["file"])
+
+    def all_(why):
+        return [("FAIL", s, None, why) for s in stmts]
+    # A row of several units: its constants, in link order, from the rule
+    # the replay applies (theoremrows.units_recipe); else `program`.
+    units = None
+    if theoremrows.several_units(q):
+        try:
+            units = [f"{ns}.{c}" for c, _, _ in theoremrows.units_recipe(r["program"], q)["units"]]
+        except ValueError as e:
+            return all_(f"{e}")
+    rc, stdout = lean_output(general_text(r, module_of(r["ast"]), ["TrackerTheorems", module], units))
+    tags = {"UNITS"} | {f"G{k}" for k in range(len(stmts))}
+    why = tagged_why(stdout, "UNITS") or unexplained(rc, stdout, tags)
+    if why:
+        return all_(why)
+    out = []
+    for k, st in enumerate(stmts):
+        mods = listed.get(f"{ns}.{st}", [])
+        if mods != [module]:
+            out.append(("FAIL", st, None, f"the statement is not listed once in scripts/main-statements.txt as"
+                                          f" `{module} {ns}.{st}`" + (f" (listed with {', '.join(mods)})" if mods else "")))
+            continue
+        why = tagged_why(stdout, f"G{k}")
+        out.append(("FAIL", st, None, why) if why else ("SKIP", st, None, None))
+    return out
 
 
 def closure_text(math_module):
@@ -490,6 +613,9 @@ def row_verdicts(r, q, ws=None):
 def main(argv):
     ap = argparse.ArgumentParser(prog="theorem-proofs.py")
     ap.add_argument("--toml", default=THEOREMS)
+    ap.add_argument("--statements", default=STATEMENTS_LIST, metavar="PATH",
+                    help="the statements list a general row's statements are listed in"
+                         " (scripts/main-statements.txt)")
     ap.add_argument("--skip", action="append", default=[], metavar="PROGRAM",
                     help="a row whose program module's check was a SKIP on this host (theorem-ast.py): its"
                          " statements are a SKIP, not checked")
@@ -498,6 +624,7 @@ def main(argv):
         rows = load_rows(a.toml)
         progs = programs_rows()
         ws = workloads()
+        listed = listed_statements(a.statements) if any(r["kind"] == theoremrows.GENERAL for r in rows) else {}
     except (InputError, ValueError, OSError) as e:
         print(f"theorem-proofs: {e}", file=sys.stderr)
         return 2
@@ -509,13 +636,18 @@ def main(argv):
                 print(f"SKIP {prog}: the statement {ns}.{stmt} is not checked here: its program module's check"
                       " (theorem-ast.py) was a SKIP on this host")
             continue
-        for kind, stmt, proof, why in row_verdicts(r, progs.get(prog), ws):
+        general = r["kind"] == theoremrows.GENERAL
+        verdicts = general_verdicts(r, progs.get(prog), listed) if general else row_verdicts(r, progs.get(prog), ws)
+        for kind, stmt, proof, why in verdicts:
             what = f"{ns}.{proof} as a proof of {ns}.{stmt}" if proof else f"the statement {ns}.{stmt}"
             if kind == "FAIL":
                 print(f"FAIL {prog}: {what}: {why}")
                 status = 1
             elif kind == "PASS":
                 print(f"PASS {prog}: {ns}.{proof} proves {ns}.{stmt}, with the standard axioms only")
+            elif general:
+                print(f"SKIP {prog}: the general statement {ns}.{stmt} checks; its proof is check-axioms.sh's"
+                      " (scripts/main-statements.txt), not checked here")
             else:
                 print(f"SKIP {prog}: the statement {ns}.{stmt} checks; no proof named yet")
     return status

@@ -1314,6 +1314,51 @@ file, textually and semantically; `scripts/Audit.lean` audits every
 a program changes, regenerate its module with `theorem-ast.py` and fix
 the proofs.
 
+*General theorems.* A row with `kind = "general"` states a theorem about
+every input of its program, not one sample run: nauty's canonical
+labelling, say, for every graph its driver reads. Its `ast` module is
+generated and checked exactly as a sample row's (`theorem-ast.py`, rows
+of several units included), so a later change of where the module comes
+from applies to both kinds alike. Its `statements` are one or two
+definitions of propositions in its `file`: the C theorem's, then,
+optionally, the machine-code corollary's. Each must name
+`NAMESPACE.units` and its place's generic statement (`Common.CSpecOf`,
+then `Common.MachineSpecOf`), and must be listed once in
+`scripts/main-statements.txt` with the module of `file`. Then
+`scripts/statement-deps.sh` tracks what it depends on (a golden file in
+`tests/statement-deps/`), and `scripts/check-axioms.sh` requires it to
+be proved, listed in `scripts/main-unproved.txt`, or registered in
+`scripts/main-external.txt` (docs/design/EXTERNAL-PROOFS.md).
+`NAMESPACE.units` is a definition in `file` whose value is, as written,
+the row's units in link order: `[NAMESPACE.U1, …, NAMESPACE.Un]` for a
+row of several units, `[NAMESPACE.program]` for one, each declared in
+the `ast` module. A list out of order, or with a unit missing, extra or
+of another name, refuses every statement of the row. The checker does
+not check where in a statement the units and the generic statement
+occur, or any fact form: a general statement's world and fact may depend
+on the input (`worldOf G`). A reader reviews the statement's text and
+its golden file. So a general row has none of `proofs`, `world`, `libc`,
+`math` and `fact`, and any other `kind` is refused. Each statement that
+checks is a SKIP of `theorem-proofs.py` (`--statements PATH` names
+another list, for the tests), since its proof is checked by
+`check-axioms.sh` or, for an external proof, by
+`scripts/tracker/external-check.py`. The page shows no general row in
+its Theorem column; a registered external proof shows as the program's
+external theorem. The area tests this on scratch general rows of the
+first linked and run row of several units: both statements listed (two
+SKIPs); the corollary unlisted, or naming the list of units rather than
+`units` (its FAIL beside the C statement's SKIP); and the units out of
+order (both refused). It also tests tables with a general row broken in
+one key (another `kind`, `proofs`, `world`, `libc`, `math` with `fact`,
+or three statements), each refused before any statement is checked.
+
+A corollary over `Common.MachineSpecOf` depends on the compiler's whole
+body, through `Compile.compileObj`, so its golden file changes with
+every compiler edit, and an external proof of it would be stale after
+each one. Until that is settled, a general row may list its C theorem
+alone. A C theorem's closure, `Common.CSpecOf`, reaches only the
+compiler's option types, not its code.
+
 ## Deployment and security
 
 `.github/workflows/tracker.yml` is triggered whenever CI completes on

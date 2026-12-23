@@ -19,8 +19,18 @@ library functions the world installs, distinct names of LIBFNS; without
 module of the featured fact and its theorem's Lean name, both or neither;
 docs/design/TRACKER-THEOREMS.md sections 3.6 and 10.1); no two rows share a
 program, namespace, ast module, file, world or math module, and no module
-is two of a row's or two rows' ast, file, world and math. Each returned
-row also has `libc` (resolved).
+is two of a row's or two rows' ast, file, world and math.
+
+A row with `kind = "general"` (the only value `kind` takes; a row without
+it is a sample row) states a theorem about every input of its program,
+not one run: its `ast` module is generated and checked as a sample row's,
+its `statements` are one or two Lean names (the C theorem's, then,
+optionally, the machine-code corollary's), each listed in
+scripts/main-statements.txt, and it has none of `proofs`, `world`,
+`libc`, `math` and `fact` (its world may depend on the input, and its
+proof is checked as the statements of main-statements.txt are:
+scripts/check-axioms.sh). Each returned row also has `kind` ("sample" or
+"general") and `libc` (resolved; empty for a general row).
 """
 import os
 import re
@@ -33,7 +43,12 @@ PROGRAM = re.compile(r"[a-z0-9][a-z0-9-]*")
 LEAN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 LEAN_FILE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)*\.lean")
 REQUIRED = {"program", "namespace", "ast", "file", "statements", "summary"}
-KEYS = REQUIRED | {"proofs", "world", "libc", "math", "fact"}
+KEYS = REQUIRED | {"proofs", "world", "libc", "math", "fact", "kind"}
+# A general row's kind, and the keys of a sample row's fixed run that a
+# general row does not have.
+GENERAL = "general"
+SAMPLE_ONLY = ("proofs", "world", "libc", "math", "fact")
+GENERAL_STATEMENTS = (1, 2)
 # The library functions a world may install (Common.LibFn's constructors,
 # by their C names).
 LIBFNS = ("putchar", "printf", "puts", "fputs", "getchar", "malloc", "calloc", "free",
@@ -242,6 +257,15 @@ def load(path, programs_path, text=None):
                              f" {sorted(KEYS - REQUIRED)}, and no other")
         if not (isinstance(prog, str) and PROGRAM.fullmatch(prog) and prog in progs):
             raise ValueError(f"{path}: {prog!r}: not a program of programs.toml")
+        general = "kind" in r
+        if general and r["kind"] != GENERAL:
+            raise ValueError(f"{path}: {prog}: kind, if given, is {GENERAL!r}, not {r['kind']!r}")
+        if general:
+            extra = [k for k in SAMPLE_ONLY if k in r]
+            if extra:
+                raise ValueError(f"{path}: {prog}: a general row has no {', '.join(extra)} (none of"
+                                 f" {', '.join(SAMPLE_ONLY)}: its world may depend on the input, and its proof is"
+                                 " checked through scripts/main-statements.txt)")
         if not (isinstance(r["namespace"], str) and LEAN_NAME.fullmatch(r["namespace"])):
             raise ValueError(f"{path}: {prog}: bad namespace {r['namespace']!r}")
         for k in ("ast", "file", "world", "math"):
@@ -259,7 +283,10 @@ def load(path, programs_path, text=None):
                                  f" not {lc!r}")
             if "world" not in r and lc != DEFAULT_LIBC:
                 raise ValueError(f"{path}: {prog}: a row without a world installs putchar only (libc {DEFAULT_LIBC})")
-        if not names(r["statements"], STATEMENTS):
+        if general and not any(names(r["statements"], n) for n in GENERAL_STATEMENTS):
+            raise ValueError(f"{path}: {prog}: a general row's statements must be 1 or 2 Lean names, the C"
+                             " theorem's, then, optionally, the corollary's")
+        if not general and not names(r["statements"], STATEMENTS):
             raise ValueError(f"{path}: {prog}: statements must be {STATEMENTS} Lean names, the C theorem's,"
                              " then the corollary's")
         summ = r["summary"]
@@ -282,4 +309,5 @@ def load(path, programs_path, text=None):
             if m in seen:
                 raise ValueError(f"{path}: {r['program']}: its {k} {m} is also {seen[m]}")
             seen[m] = f"{r['program']}'s {k}"
-    return [dict(r, proofs=list(r.get("proofs", [])), libc=list(r.get("libc", DEFAULT_LIBC))) for r in rows]
+    return [dict(r, kind=r.get("kind", "sample"), proofs=list(r.get("proofs", [])),
+                 libc=[] if "kind" in r else list(r.get("libc", DEFAULT_LIBC))) for r in rows]

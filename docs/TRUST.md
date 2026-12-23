@@ -1458,7 +1458,16 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   (intentionally unproved: the schema `TotalStatement`), and then not
   proved, or listed in `scripts/main-external.txt` (a theorem of it in
   another repository, at a pinned commit of this one;
-  docs/design/EXTERNAL-PROOFS.md); self-tested. Such a statement is
+  docs/design/EXTERNAL-PROOFS.md); self-tested. It also lists the
+  tracker's general statements, about every input of a program
+  (`scripts/tracker/theorems.toml` rows with `kind = "general"`,
+  docs/TRACKER.md, *Theorems*). These are closed `Prop`s with no compiler
+  parameter. `scripts/tracker/theorem-proofs.py` refuses such a statement
+  unless it is listed there with its module, so it has a golden file and
+  the cross-check covers it. It also checks that the statement names the
+  row's units constant, which lists the units of the checked program
+  module in link order. It does not check where the units occur in the
+  statement, nor any fact form: the statement's text is what is trusted. Such a statement is
   *checked externally by the tracker* when
   `scripts/tracker/external-check.py`'s record of it is current (the
   theorem's type is exactly the statement, the kernel accepts again its
