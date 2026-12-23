@@ -187,9 +187,37 @@ top-level return; top-level environment steps (FOLLOWUP-7) are #36's
 full lift, of which `toImage` needs only the snapshot part.
 
 **Premises.** The link premises `SafeStatement` takes:
-- `LinkedFrom`, which the image check establishes (section 6);
+- `LinkedFrom`, which the image check establishes (section 6). Since
+  #1076 it names the link with commons, `Link.linkWith commons`, with
+  the common bases `commons` and the foreign components `foreign`, and
+  the statements read the source those components resolve, `srcAt T
+  units foreign` (VerifiedCCSpec/Correctness.lean; docs/design/COMMONS.md,
+  section 3; with no common of ours it is `srcOf`). Two handoffs are
+  delivered. The opaque path: `Main.Handoff.linkedFrom_of_check` takes a
+  passing `checkFile` to a `Link.linkWith []` witness `L'` at the default
+  `.exe` profile, for a checked shared object too (so it does not
+  discharge a premise at the `.lib` profile; `docs/TRUST.md`, *Shared
+  objects*), with no common bases (`ImageOpaque.checkFile_nil_linkWith`, PR 2, #1068). The
+  commons path (#1167): `Main.Handoff.linkedFrom_of_checkCommons` takes
+  units that `compileObj` compiles to objects, named by at least one name
+  each, and a passing `checkFileCommons` of the checker's units of those
+  objects, to everything `checkFileCommons_nil` gives of the one model `M`
+  the check accepted, and makes `M`'s link `L`, the trusted `Link.linkWith`
+  of its common bases and `ours ++ foreign` at the default `.exe`
+  profile, a `LinkedFrom` witness with those common bases and foreign
+  components (by `ImageCommonsFacts`' two facts of the model: its foreign
+  components are foreign, and no placed section of our units misses its
+  alignment). At a load bias (#1179),
+  `Main.Handoff.linkedFrom_of_checkCommons_at` gives, for a PIE that
+  passes `checkFileCommons` (which refuses a shared object), at every
+  bias `Elf.File.BiasOk` admits, the image facts of the moved model
+  (`PieTransfer.AtBiasImage`, which the opaque path's `AtBias` extends
+  with its link), the moved model as the `Link.linkWith` of the moved
+  common bases and components, and its `LinkedFrom` witness; unlike the opaque path, every winning common alignment divides
+  the bias (`ImageFacts.commonAlign`);
 - footprint coverage, exactly as `SafeStatement` states it:
-  `∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x` (see
+  `∀ x, Open.footprint L st F x → E.imageArea x`, with `F` the
+  interface `Open.ifaceOf (srcAt T units foreign) tags` (see
   `Open.footprint`, which includes the 16 bytes below `stackLo`). A file check
   cannot establish it for an arbitrary `E`, so it stays an explicit
   premise of the `E` the input proofs are about. Either the proofs are
@@ -198,11 +226,21 @@ full lift, of which `toImage` needs only the snapshot part.
   lemma that transports them to such an `E`. So reusing one proof across
   builds with different layouts or PIE biases needs one of these for
   each build;
-- the source link's well-formedness (`C.Linked.WF`). It is checked at
-  link time by a decision procedure proved sound
-  (`Driver.CLinkCheck.wfCheck`, `wfCheck_sound`; `docs/TRUST.md`). The
-  AST-only check runs it on the replayed list, so the handoff supplies
-  it together with `LinkedFrom`;
+- the source link's well-formedness (`(srcAt T units foreign).WF`).
+  The driver's entry points check the raw source (`srcOf`) at link time
+  by a decision procedure proved sound (`Driver.CLinkCheck.wfCheck`,
+  `wfCheck_sound`; `docs/TRUST.md`), and `linkedFrom_of_check` does not
+  return a source `WF`. The driver checks the `C.Linked` of the raw
+  units with `C.Profile.base` for every unit (`CLinkCheck.problem_eq_none`),
+  while `srcOf` gives each unit its recorded profile. For units the
+  compiler accepts today the premise follows by two transports: the
+  first, from the checked link to `srcOf T units`, holds because
+  `C.Linked.WF` reads no unit's profile (only the step relation does,
+  for a contract's standard); the second, units with no common
+  definition, which is every unit the intake admits today, give
+  `srcAt T units foreign = srcOf T units` (`Main.srcAt_eq_srcOf`).
+  So the raw verdict is the resolved one. A resolved-source verdict for
+  the commons path is pending with the bridge above;
 - `Open.LinkLoaded`, the loader assumption, which stays trusted.
 
 The guarantee is about the target semantics `Open.lts` as decision 50's
@@ -223,9 +261,9 @@ GCC emits at `-O2`, and a `longjmp` past a compiled activation.
 Its safety premise is the one `compile_safe` needs: every source
 execution from every matching start is free of undefined behaviour. It
 has two parts:
-- **startup**: `C.StartupOK (srcOf T units) (pin T units L m)` for
-  every `m` with `C.InitMem (srcOf T units) m` and
-  `ImageMem T units L s₀ m` (the pinned memory: each block whose label
+- **startup**: `C.StartupOK S (pin units S L m)`, with `S` the source
+  `srcAt T units foreign`, for every `m` with `C.InitMem S m` and
+  `ImageMem units S L s₀ m` (the pinned memory: each block whose label
   has an address in the link sits at that address), before a startup
   state is chosen (see `ImageStart`, whose other branch is
   `.wrong`), proved on its own (for example by evaluation on the units'
@@ -741,9 +779,10 @@ The pre-intake AST and intake inputs are provenance, checked by replay
 same post-intake unit are the same theorem input, and accepting either
 is sound.
 
-Only then does it run the image check on the replayed objects, and its
-placement result with the successful replays gives `LinkedFrom` for
-exactly that list. As today's record replay does (`CUnit.hasCheckedBytes`), it
+Only then does it run the image check on the replayed objects. On the
+opaque path (no common of ours) its placement result with the
+successful replays gives `LinkedFrom` for exactly that list
+(`Main.Handoff.linkedFrom_of_check`). As today's record replay does (`CUnit.hasCheckedBytes`), it
 refuses a list, empty or declaration-only, with no unit that has
 checked bytes. A unit whose only definitions are common symbols is a
 third case: it is not declaration-only, and it is checked through the
@@ -751,8 +790,9 @@ link's evidence (docs/design/COMMON-EVIDENCE.md), so a success compares
 compiled bytes or, for such units, their common contributions with the
 link's. For a link with such units, the evidence check (Q7 PR 2) states
 what an accepted verdict establishes about the image and the input
-witness (`checkFileCommons_nil`); connecting that verdict to
-`LinkedFrom` is the handoff of Q7 PR 3 (#1076), not yet stated.
+witness (`checkFileCommons_nil`), which supplies the replay
+correspondence; the bridge from it to `LinkedFrom` with common bases is
+follow-up work (section 4, *Premises*; COMMONS.md, section 8).
 
 **Trust boundary.** The check is an executed program, not a kernel
 proof: its soundness lemmas (`ImageCheck.checkFile_nil`, and the
@@ -765,8 +805,13 @@ enters a theorem: `toImage` is conditional on `LinkedFrom`, and the
 consumer's guarantee states that the run of the checker is trusted.
 The facts the run supplies are bound to the exact file it read, to the
 replayed objects, and to the bases and foreign components of the model
-it built. The consumer's `LinkedFrom` is for that model, not for one
-the consumer chooses. `docs/TRUST.md`'s loader assumption still applies
+it built. The consumer's `LinkedFrom` is for a link determined by that
+model, not for one the consumer chooses: on the opaque path the checker's
+model `L` is a `Link.link` result, and the `LinkedFrom` witness is `L'`,
+the `Link.linkWith []` link of the same components at the default
+`.exe` profile (as `L` is, for a checked shared object too), with `L`'s
+pieces, boundary, symbols, volatile table and image facts transported to it
+(`ImageOpaque.checkFile_nil_linkWith`, `Main.Handoff.linkedFrom_of_check`). `docs/TRUST.md`'s loader assumption still applies
 (*The loader assumption*: the image the check reads is the one the OS
 loads). The certificate reader and the AST codec are trusted too. The
 comparison is of the decoded programs, structurally, after the
@@ -831,10 +876,16 @@ are the accepted configuration (section 5) and match the record, not
 part of the identity.
 
 **Load bias.** `ImageCheck.checkFile_nil` gives the model at link
-addresses. For a PIE loaded at a nonzero bias, the handoff supplies the
-rebased link premise that `Open.LinkLoaded` and the footprint premise
-use, under `BiasOk`, through `PieTransfer.checkFile_nil_at`; for a
-fixed-address executable the link addresses are the run-time ones.
+addresses. For an `ET_DYN` image (a PIE or a supported shared object)
+loaded at a bias `β` that `Elf.File.BiasOk` admits, two theorems supply
+the rebased premises. `PieTransfer.checkFile_nil_at` gives the checker
+model's facts at the bias (`PieTransfer.AtBias` of `L`), which
+`Open.LinkLoaded` and the footprint premise use. `Main.Handoff.linkedFrom_of_check`
+gives the `LinkedFrom compileObj` witness at the bias: `L'.rebase β`,
+the opaque `linkWith []` witness `L'` moved by `β`, at the placed bases
+moved by `β`. Both are of the default profile `.exe`, for a shared object
+too. For a fixed-address executable the link addresses are the run-time
+ones.
 
 Exit: the check accepts a frozen fixture's image and rejects, with a
 message naming the unit: a changed post-intake unit with identical

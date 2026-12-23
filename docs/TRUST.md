@@ -649,8 +649,11 @@ is gone: *Totality's link conjunct*, below):
     (`itemsModel` passes over it). A local common is
     refused by `noLocalCommon`, and a weak one because its definition
     would have to be both weak (`SymDef.Models.binding`) and not
-    (`ObjModelsTests.weakCommon_rejected`). Our compiler emits no common
-    symbol, so its objects meet these vacuously;
+    (`ObjModelsTests.weakCommon_rejected`). Our compiler's objects carry
+    the proof of their model (`Obj.models`, `Emit.emitUnit_models`):
+    each common symbol is a common global's (`Emit.emitUnit_common`),
+    global, and labelled in no section (`commLabelFree`, which `emit`
+    checks);
   - each model section is the program section of the same index and
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
@@ -738,10 +741,12 @@ machine and its SysV boundary, the link model, the open semantics with
 its ABI uses, the object interface); an AArch64 instance would be
 `VerifiedCCSpec/Target/AArch64/` with the same roles. The C semantics
 takes the frontend's `Target` as a parameter, and so do the statements
-(`Correctness.lean`, decision 53): `srcOf`, `ifaceOf`, `ImageMem`,
-`ImageStart`, `pins` and `pin` take the C-level target `T` (the units
-must already be elaborated for it, as `C.Linked.WF` asks by the
-target's name; `srcOf` does not retarget them), and the refinement
+(`Correctness.lean`, decision 53): `srcOf`, `srcJ` and `srcAt` take
+the C-level target `T` (the units must already be elaborated for it,
+as `C.Linked.WF` asks by the target's name; `srcOf` does not retarget
+them), `ImageMem`, `ImageStart`, `pins` and `pin` take the linked
+source they read (`srcAt T units foreign` in the statements), and the
+interface is `Open.ifaceOf` of that source, and the refinement
 statements are stated for it (`RefinesAt`, `SafeAt`), meant at one of
 the frontend's profiles (`Target.all`, whose names are distinct, so
 that the name a unit records names one profile): they are only ever
@@ -817,6 +822,37 @@ would fit:
 The register-level ABI (`argRegs`, six integer arguments, the
 callee-saved registers) is in the x86-64 instance, where it belongs.
 
+**The linked source the refinement statements read**
+(docs/design/COMMONS.md, section 3). `RefinesAt`, `NoStuckStatement`
+and `SafeAt` read the units as the link resolves them, `srcAt T units
+foreign`: `srcJ`, with each common definition of a name a foreign
+regular definition provides (`overriddenCommons`) made a retained
+declaration (`C.Linked.overrideCommons`), so that a foreign `int *p =
+&x;` our code dereferences reads the environment's `x` (C17 6.6p9,
+6.5.3.2p4). `SrcAtTests.g_returns_seven` shows that read at source
+level, from a pointer the startup state already holds with its
+provenance (a `.frag` of the retained `x`'s block); rebuilding such a
+pointer from the loaded address's `.int` bytes is the startup path
+through `ImageMem`, which that test does not exercise. Their premise is `(srcAt T
+units foreign).WF`, with no lemma that the rewrite preserves the units'
+own well-formedness: it need not, as when another unit's used hidden
+declaration names the object that is now the environment's
+(`C.Linked.WF.visDef`; `SrcAtTests.hidden_srcAt_not_WF`). A retained
+declaration (`C.Linked.retained`, set only by the two rewrites) keeps
+its symbol (`C.unitSyms`) though no unit uses it. When the environment
+owns its object (the `srcAt` rewrite) and the declaration is sized, the
+object stays in the interface (`Open.objsOf`, `Iface.objs`); one that
+another unit's definition shadows (the `srcJ` rewrite) has no
+`Iface.objs` entry, since that unit defines the object. A retained
+declaration with a volatile part (`C.hasVolatile`) is selected for a
+volatile range (`Open.volsOf`), which has a row only when `C.objSize`
+gives its type a size; an ordinary `int` has none. The link premise `LinkedFrom`
+names the common bases (`Link.linkWith commons`) and the foreign
+components that `srcAt` reads. For the compiler's units, which have no
+common definition, `srcAt` is `srcOf` (`srcAt_eq_srcOf`); the proofs
+read the link with commons directly, for any foreign components, their
+commons included (`Proof.Emit.LinkOut`).
+
 **No unexpected stuck states.** `Refines` alone would let a stuck machine
 state be matched by a stuck source state. `spike_no_stuck`
 (`VerifiedCC/Spike/EndToEnd.lean:177`), under exactly the hypotheses of
@@ -867,22 +903,54 @@ one decision `Compile.sourceCheck`, which the driver's `-fsyntax-only`
 calls too and which accepts exactly the units of
 `TotalIntakeStatement` (`Main.sourceCheck_ok_iff`).
 
-**Totality's link conjunct** (decision 53, item 2). `TotalStatement`'s
-second conjunct says that units each satisfying `Accepted`, with unit tags satisfying `Opts.TagOk` and distinct from each
-other, that link as C units (`C.Linked.WF`), compile together
-(`units.mapM compile = .ok objs`) to objects that the model's linker
-links, for either link profile `prof` (`Link.Profile`, an executable or
-a shared object: `Link.link (placedComps objs bases ++ foreign) envRet
-prof = .ok L`), with any foreign components fit for them (`ForeignFor
-units foreign envRet prof`), at any placement apart from them (`Placed objs bases
-foreign`), and that the link exports exactly the functions of external
-linkage the units define (`∀ n, n ∈ L.exported ↔ n ∈ definedFuns
-units`; PR #234's fourth review, the coordinator's ruling (B)): a
-compiler that marked its functions as objects would still link, but
-export none; and that the objects define every name the units define,
-strongly and with its kind (a function definition exactly for
-`definedFuns`; PR #234's sixth review), so a compiler that dropped an
-unreferenced `int counter;` fails it. Its premises are statement text, trusted the way `Accepted`
+**Totality's link conjunct** (decision 53, item 2; with commons,
+docs/design/COMMONS.md, section 3, ledger 186). `TotalStatement`'s
+second conjunct says that units each satisfying `Accepted`, with unit
+tags satisfying `Opts.TagOk` and distinct from each other, that link as
+C units under the common rule (`(srcJ Target.x86_64_linux units).WF`,
+at the x86-64 Linux target the statement fixes: `srcOf`, with each
+common definition of a name another unit defines strongly made a
+retained declaration, `C.Linked.dropShadowedCommons`), compile together
+(`units.mapM compile = .ok objs`) to objects such that:
+- each object contributes to symbol resolution exactly what its source
+  unit does (`o.contributions.Perm (sourceContributions units i)`, as a
+  multiset: a strong contribution per external function or object
+  definition, a common request of the source's size and alignment per
+  common definition, `GlobalVar.isCommonDef`, and nothing per
+  declaration; C17 6.9.1 for function definitions and 6.9.2p1-2 for the
+  classification of object definitions, J.5.11 for common definitions
+  as an extension, and the GNU/ELF common model for the request's size,
+  alignment and binding), so a compiler that dropped an
+  unreferenced `int counter;`, or marked a function as an object, fails
+  it (PR #234's sixth review);
+- they link with the model's link with commons, for either link profile
+  `prof` (`Link.Profile`, an executable or a shared object:
+  `Link.linkWith commons (placedComps objs bases ++ foreign) envRet prof
+  = .ok L`), with any foreign components fit for them (`ForeignFor
+  units foreign commons envRet prof`), at any placement apart from them
+  with any common bases (`Placed objs bases commons foreign`), and the
+  link exports exactly the functions of external linkage the units
+  define (`∀ n, n ∈ L.exported ↔ n ∈ definedFuns units`; PR #234's
+  fourth review, the coordinator's ruling (B)): a compiler that marked
+  its functions as objects would still link, but export none;
+- the objects of distinct interface names lie apart (`ObjectsApart L
+  (need units) (interfaceNames units)`): their need extents, at the
+  addresses the link gives the names, are disjoint;
+- every interface name (`interfaceNames`: a symbol of external linkage
+  a unit defines, or declares and uses) has a need (`need`: code, or
+  storage of the largest complete declared size, the largest declared
+  alignment, and whether some unit may modify it), resolves in the link
+  (`L.resolution`) as static linking resolves it among the inputs
+  (`expectedResolution` of `inputContributions`: the unique strong
+  definition, else the merged storage of the commons, else the first
+  weak definition), and the link realises that resolution, meeting the
+  need (`RealizesStorageOrCode`: a regular provider's own input
+  definition fits the need, `ProviderFits`, at a label of the name in a
+  piece its component placed; common storage is the linker's `.bss`
+  allocation at its base, labelled by the name only, of the largest
+  requested size), at the symbol's value (`SymbolValue`: exactly one
+  label directive of the name, at that address).
+Its premises are statement text, trusted the way `Accepted`
 is: a stronger premise makes the conjunct weaker. `ForeignFor` is stated
 of the source units and of the link model, never of the compiled
 objects, so that no compiler can make it unsatisfiable by its choice of
@@ -890,9 +958,12 @@ labels. `Placed` reads the compiled objects' sections (their number and
 sizes), and the theorem does not say that a placement exists (*Known
 weakness of the link conjunct*, below). The conjunct is about the
 model's resolution by name: it asks of a foreign definition its name,
-binding, a function's arity and a writable object's section, not a type
-compatible with the units' declarations (C17 6.2.7p2; a foreign data
-symbol `f` satisfies a unit's call of `int f(void)` here). No model
+binding and form, a function's arity, a writable object's section and,
+for an interface name it provides, the kind, extent, alignment and
+writability of its input definition (`ProviderFits`), not a type
+compatible with the units' declarations (C17 6.2.7p2; a foreign
+definition `int f(float *)` satisfies a unit's call through its
+declaration `int f(int *)` here). No model
 input carries a foreign definition's C type: the refinement theorem's
 boundary (`Open.Iface`) models the ABI slots and object layout of the
 units' own declarations, not C17 compatibility (`int f(int *)` and
@@ -920,42 +991,91 @@ equivalent, so `_Alignas(16) int g[6] = {1};` with `extern
 _Alignas(4) int g[6];` in another unit passes the intake and the link
 check: inside the totality domain (docs/C-SEMANTICS.md, the note on
 alignment specifiers across units). The premises:
-- `Placed`: one base per object and per section, every two pieces of
-  the link (the objects' sections and the foreign pieces) apart and in
+- `Placed`: one base per object and per section, each a multiple of
+  its section's alignment (as the refinement statements' `LinkedFrom`
+  asks; the driver's `LinkCheck.alignErrors` checks it, `Link.linkWith`
+  does not); exactly one base for each name the components resolve to
+  common storage (`Link.commonResolved`), a multiple of the allocation's
+  alignment (the largest requested), and none for any other name
+  (`LinkError.commonBase`); and every two pieces of the link (the
+  objects' sections, the foreign pieces and the common allocations'
+  pieces, `commonPiecesOf`, in `Link.linkWith`'s order) apart and in
   section order, all below `2 ^ 47` (`Link.Linked.wfErrors`' `layout`
   and `tooHigh`). `Apart p q` reads `p` as the piece earlier in the
   link's list, which the linker's stable sort places first at equal
-  bases, so it implies what the `layout` check asks (which compares
-  section ranks only within one loaded object, `Piece.image`). It does not ask
-  for aligned bases: `Link.link` does not check alignment (the driver's
-  `LinkCheck.alignErrors` does, and the refinement statement's
-  `LinkedFrom`, which asks every section's base to be a multiple of its
-  alignment).
-- `ForeignFor`, one field per check of `Link.link` on foreign code, each
-  named in its docstring: the foreign components are foreign; they
-  define every symbol of external linkage the units declare and use and
-  do not define (`foreignSyms`: `undefinedRef`); at most one strong
-  definition per name, and only weak ones of a name the units define
-  (`multiplyDefined`); every definition names a label of its component
-  (`defNotLabel`); distinct surviving labels (`keptLabels`: those the
-  foreign components' own resolution keeps, `Link.erase`, that are no
-  name the units define), none in the compiler's namespace
-  (`Reserved`), and a foreign label that is a name the units define
-  only as the label of a (weak) definition, which the units' definitions
-  preempt (`duplicateLabel`); for an executable, the environment's
-  return label, no name the units define, a surviving label of a
-  foreign `.text` piece (`envRet`); opaque pieces of labels and `Link.blank` bytes only
-  (`notOpaque`, and so `content` and `modifier`); surviving labels of
-  objects the units may modify (`writableNames`) in `.data` or `.bss`
-  (`readOnlyObject`); and two of the link model's own checks, `arity` (a
-  foreign function that wins resolution of a name the units do not
-  define has, if it has arity metadata, `SymDef.arity`, at most six; one
+  bases (so input order breaks ties between equal bases), so it implies
+  what the `layout` check asks (which compares the section ranks of
+  adjacent pieces of one loaded object, equal `Piece.image`; that each
+  object's pieces form one run is `Linked.imageErrors`, in `LinkLoaded`).
+- `ForeignFor`, one field per check of `Link.linkWith` on foreign code
+  (or several for one, as for `duplicateLabel`), each named in its
+  docstring, and two (`providerFits`, `providersApart`) for what the
+  conclusion's provider fit and disjointness ask. Where a check reads
+  the link after resolution, so does its field: it reads the combined
+  resolution of the units' contributions and the foreign components'
+  (`inputContributions`, `expectedResolution`, `keepsLabel`,
+  `foreignWinner`), which is the link's, the units' objects contributing
+  what their source does. The fields: the foreign components are
+  foreign; they define, by a strong, weak or common definition, every
+  symbol of external linkage the units declare and use and do not
+  define (`defines`, over `foreignSyms`: `undefinedRef`); at most one
+  strong definition of each name among the units' contributions and the
+  foreign components' together (`oneStrong`: `multiplyDefined`); every
+  foreign common definition, preempted and merged ones included, valid
+  (`commonValid`, `SymDef.commonValid`: an object, strong, of positive
+  size and a positive power-of-two alignment, naming no label of its
+  component: `badCommon`); every regular foreign definition, losers
+  included, names a label of its component (`defLabels`:
+  `defNotLabel`); a foreign component has at most one label of each
+  name it defines (`oneLabel`), and a foreign label that is a name the
+  units define is the label of a regular definition of its component, so
+  the combined resolution decides whether it survives (`definedLabels`);
+  the surviving foreign labels (`keptLabels`) and the common
+  allocations' labels are distinct (`labelsNodup`), and neither a
+  surviving label nor the name of any foreign definition, a common one
+  included, is in the compiler's namespace (`labelsApart`, `defsApart`:
+  `Reserved`; a foreign `.comm u1.slot,4,4` makes a label of that name
+  when common storage wins it) (all `duplicateLabel`); for an
+  executable, the environment's return label, no name the units define,
+  a surviving label of a foreign `.text` piece (`envRetLabel`:
+  `envRet`); opaque pieces of labels and `Link.blank` bytes only
+  (`opaqueDirs`: `notOpaque`, and so `content` and `modifier`);
+  surviving labels of objects the units may modify (`writableNames`) in
+  `.data` or `.bss` (`writable`: `readOnlyObject`); the provider of each
+  interface name fits the source's need (`providerFits`, `ProviderFor`:
+  a foreign regular provider's input definition, on its own size and
+  not the output symbol's, at a label of the name in one of its
+  component's pieces, `ProviderFits`; for common storage, a storage need
+  of no more bytes than the largest request and an alignment dividing
+  the largest requested); the need extents of distinct interface names
+  with foreign regular providers are disjoint (`providersApart`, at the
+  providers' labels, `ForeignAt`); and two of the link model's own
+  checks, `arity` (a foreign function that wins the combined resolution
+  has, if it has arity metadata, `SymDef.arity`, at most six; one
   without metadata is unconstrained here. For a checked image
   `ImageCheck.modelWith` sets that metadata to the declared contract's
   INTEGER count, `ImageCheck.ForeignFn`, of a variadic prototype its
-  fixed parameters', those the prototype specifies) and
-  `noArity` (one that wins resolution of a name the units refer to gives
-  its arity). A function's arity is metadata: the count of its
+  fixed parameters', those the prototype specifies) and `hasArity` (a
+  foreign function that wins the combined resolution of a name the units
+  refer to and do not define gives its arity: `noArity`). The
+  conjunct over `Link.link` that this replaces asked only weak foreign
+  definitions of a name the units define (`weakOfDefined`): `oneStrong`
+  now counts the units' strong contributions with the foreign ones, so
+  it refuses a strong foreign definition of a name a unit also defines
+  strongly, as `weakOfDefined` did, and admits a weak or common one. A
+  unit's common request is not a strong contribution, so a strong
+  foreign definition beside it is admitted: that is the override case
+  that `srcAt` resolves (`C.Linked.overrideCommons`). Compiled units may
+  have common definitions (the intake's one refusal specific to them is
+  of a `const` type, `slice.const-common`): the refusal covers every
+  name they define strongly. A strong foreign definition of a name they
+  leave common passes `oneStrong` when it is the one strong
+  contribution; `ProviderFor`, a premise of totality, may still exclude
+  the link from totality's domain (a winner too small for the source's
+  object, though `Link.linkWith` succeeds), and when it wins it is the
+  override case, which the linked-image check refuses
+  (`ImageCommons.overrideProblems`, a completeness limit,
+  docs/COMPLETENESS.md). A function's arity is metadata: the count of its
   prototype's INTEGER-class parameters (pointers among them; SSE ones are
   counted apart), for a variadic one (`printf`) of its fixed parameters
   only, not the arguments a call passes (since issue #687, `Abi.AbiMatch` relates those;
@@ -968,8 +1088,13 @@ alignment specifiers across units). The premises:
   check's `boundaryProblems` verifies), until their removal from the
   open path (#552). The link's two arity gates and Theorem 1's fields
   that mirror them are removed together in PR C3, with their own
-  statement change (the coordinator's ruling Q2:a). Three fields are stricter than their
-  checks: `labelsApart` keeps every surviving foreign label out of the
+  statement change (the coordinator's ruling Q2:a). Four fields are stricter than their
+  checks: `defsApart` keeps every foreign definition, a common one
+  included, out of the namespace (`Reserved`) whether or not a label of
+  that name survives, where the check refuses only an actual duplicate
+  label (a foreign-only `.comm .Lvslot,4,4` with a valid base and no
+  duplicate label links, even with no compiled unit, but `defsApart`
+  refuses it); `labelsApart` keeps every surviving foreign label out of the
   whole namespace (`Reserved`), where the check refuses only an actual
   duplicate (a foreign `.Lvunused` that no unit emits links), so the
   namespace stays the compiler's whatever it emits; `opaqueDirs` asks labels of size zero (the check takes any
@@ -984,12 +1109,7 @@ alignment specifiers across units). The premises:
   read: for `extern void g(void); int f(void) { return 0; g(); }` the
   object refers to no `g`, and the model links without one, but
   `defines` asks a definition of `g` (and `hasArity` its arity, if it is
-  a function). The fields that read resolution read
-  the foreign components' own (`Link.winner`, `Link.erase` on `foreign`
-  alone): the units' definitions are strong, so on every name the units
-  do not define the link resolves as the foreign components alone do
-  (`LinkOk.winner_foreign`). A weak foreign definition that another
-  foreign definition preempts thus asks nothing.
+  a function).
 - `Reserved units l`: `l` starts with `.Lv`, with one of
   `__vcc_text.Lv`, `__vcc_rodata.Lv`, `__vcc_data.Lv`, `__vcc_bss.Lv`,
   or with a unit's tag and a dot. No C identifier is in it, since
@@ -1009,8 +1129,24 @@ alignment specifiers across units). The premises:
 
 `Main/Links.lean` proves the conjunct from the first one
 (`Links.total_of_compiles`): the compiled units satisfy what
-`Main/LinkOk.lean`'s `link_ok`, the combinatorics of `Link.link`'s
-checks, asks of our components (`Links.Setting.oursOk`). What it leaves
+`Main/LinkOk.lean`'s `link_ok`, the combinatorics of `Link.linkWith`'s
+checks for any foreign components (their commons included), asks of
+our components (`Links.Setting.oursOk`); the resolution, realiser and
+`SymbolValue` clauses are `LinkOk.realise`, `ObjectsApart` is
+`LinkOk.objects_apart`, and the contribution clause is
+`Links.Setting.contribs_perm`. The compiler admits common definitions
+that meet the slice's checks of a global (its one refusal specific to
+them is of a `const` type, `slice.const-common`):
+the proof takes the units under the common rule (`Links.Setting.wf`,
+`(srcJ Target.x86_64_linux units).WF`), and each unit's common
+definition contributes a common request, one for one
+(`Links.Setting.contribs_perm`), which is valid (`OursOk.commonOk`) and
+of no fewer bytes than the source's storage need (`OursOk.commonNeed`);
+`ProviderFor` asks the merged allocation's alignment (the largest of the
+requests') to be a multiple of the source's need, the model checks the
+common base given against that merged alignment, and the image check checks the placement in the image
+(and an admissible PIE bias). The proof reads `Link.linkWith` directly, not through its
+agreement with `Link.link`. What it leaves
 out: the conjunct is about the model's linker, not the system linker
 (`ld`) or the loader, which stay trusted as before; it asks nothing of
 the foreign components' code beyond the link model's checks (their
@@ -1021,7 +1157,10 @@ tags, or that do not link as C units, are outside it.
 `Placed` is a premise about the compiled objects' own sections: their
 number per object (one base each) and their sizes (every piece ends at
 or below `2 ^ 47`). A compiler whose objects had sections too large to
-place below `2 ^ 47` would satisfy the conjunct vacuously. The units'
+place below `2 ^ 47` would satisfy the conclusions `Placed` guards
+vacuously; it would still have to compile every accepted unit and give
+objects whose contributions are their source units' (the conjunct's
+first two parts). The units'
 own limits (`Frontend.Bounds`: objects below `2 ^ 62` bytes) do not
 bound the sections below `2 ^ 47`, so the statement has no placement
 independent of the compiler to offer instead: a unit with an object
@@ -1029,7 +1168,7 @@ larger than the address space links at no placement, whatever the
 compiler. The conjunct says the objects link at every placement that
 fits them; that the compiler's sections are no larger than the units'
 code and data need is not stated. Nor does the conjunct say that the
-linked image is usable: `Link.link` accepts an object whose functions
+linked image is usable: `Link.linkWith` accepts an object whose functions
 are all opaque bytes, and still exports them, though such an image
 fails the refinement theorem's loader assumption (`X64.Boundary.entryFetch`,
 through `Link.LinkLoaded`'s `loaded`: every exported label at a
@@ -1040,19 +1179,36 @@ it, and the refinement theorem assumes it of the link's exported labels
 `Open.Boundary.entryFetch`, is gone since PR C2c: a call in is by
 address), so a Theorem 1 link of opaque bodies may fail
 Theorem 2's premises (the coordinator's ruling on PR #234's third and
-fourth reviews leaves it out of Theorem 1). Nor does it say that each
-object the units define has storage of its source size in our pieces:
-`Link.link` accepts, for `int counter;`, a `.bss` label with no bytes.
-Nor is it a premise of the refinement theorem: `ImageMem` compares a
-source block's bytes with the loaded image only for the environment's
-blocks, and `Open.LinkLoaded` checks the loader's state against the
-pieces there are. That each object our units define has a source-sized
-extent in our pieces, holding its contents, is an outstanding
-obligation that no statement asks yet: issue #255 (PR #234's fifth and
-sixth reviews; findings about other extents or contents of the
-compiled image go there). What Theorem 1 does say is that the objects
-define every name the units define, strongly and with its kind, so the
-link resolves each to our definition.
+fourth reviews leaves it out of Theorem 1). For each interface name
+the conjunct now states what realises it (docs/design/COMMONS.md,
+section 3; `RealizesStorageOrCode`, `ProviderFits`), in one of three
+ways. Regular storage: the input definition the name resolves to, ours
+included, is an object row whose recorded size (`SymDef.size`) is at
+least the source's size, and whose whole recorded extent, from its
+label's address, lies inside the piece holding the label, at an address
+aligned to the source's alignment, in a `.data` or `.bss` piece (or
+`.rodata` when no unit may modify it); a row of size eight with only
+four bytes of its piece past the label does not fit even a four-byte
+need. Common storage:
+the linker's generated `.bss` allocation at its aligned base, labelled
+by the name only, whose first piece meets the storage need (when our
+units contribute the common, that piece is our source extent and the
+rest the foreign tail). Code: a function's input definition whose label
+is inside a `.text` piece, below the piece's exclusive end; no function
+byte extent is asked. The need extents of distinct interface names are
+disjoint (`ObjectsApart`). It still does
+not say that such an extent holds the object's contents, nor anything
+of an object of internal linkage or a string literal (no interface
+name), and the refinement theorem does not assume it either: `ImageMem`
+compares a source block's bytes with the loaded image only for the
+environment's blocks, and `Open.LinkLoaded` checks the loader's state
+against the pieces there are. Those extents and contents are an
+outstanding obligation that no statement asks yet: issue #255 (PR
+#234's fifth and sixth reviews; findings about other extents or
+contents of the compiled image go there). What Theorem 1 also says is
+that the objects contribute exactly what the source units do, so the
+link resolves each name as static linking resolves the source's
+definitions.
 
 **The floats slice's flag** (floats PR 3b-1; pinned on by #692's S3b).
 The intake's checks take a flag: `Slice.checkAt (floats : Bool)` and
@@ -1162,8 +1318,8 @@ declarations it uses) come from `WellTyped` and `InSlice`; the facts of
 each function definition (`Typed.func`, `func_of`) from its
 `FunctionBodyWT` and the slice's checks of it: the objects' types, sizes
 and alignments from `Slice.checkLocal` and `Slice.checkCompObj`
-(`local_ok`), each parameter's slice type, its prototype's, from the
-judgement's `ParamsOK` (`param_slice`), or, for a definition
+(`local_ok`), each parameter's `sliceV?` and floating types, its
+prototype's, from the judgement's `ParamsOK` (`param_ok`), or, for a definition
 without a prototype (of any linkage), its parameters' declared types (`Slice.defType`;
 the slice refuses a parameter whose passed type, the promoted one, is
 another), the body's
@@ -2265,9 +2421,10 @@ assumes of the other code in the process:
   (docs/design/COMPILER-ARCH.md, *Open points*; PR 21's tenth review).
 - **Foreign definitions of the declarations** (`LinkLoaded.objsFit`,
   `LinkLoaded.declsFit`, integration round 3): every object our units
-  declare with a size and use (`F.objs`: a symbol no unit uses is not
-  listed, and a used one contributes every unit's sized declaration of
-  it, used there or not, so `declsFit` checks each one's alignment) and
+  declare with a size and use or retain (`F.objs`: a symbol no unit
+  uses or retains, `C.Linked.retained`, is not listed, and a listed one
+  contributes every unit's sized declaration of it, used there or not,
+  so `declsFit` checks each one's alignment) and
   no unit defines is defined by a
   foreign object symbol at
   least as large (`objsFit`), at an address that is a multiple of the
@@ -2320,6 +2477,22 @@ assumes of the other code in the process:
   pieces mention has an address (`declsFit` (e)), as a link resolving
   every reference of the sections it keeps gives; the pieces are those
   the link placed, so a section `--gc-sections` discarded is not one.
+  When the link has a split common tail (`Link.Linked.commonTails`: the
+  foreign suffix past our units' part of a common allocation, the
+  environment's storage outside the interface), `declsFit` (f) asks two
+  range checks and one placement rule. Each range `[lo, hi)` checked
+  must end at or before each tail `[tlo, thi)` starts or start at or
+  past its end (`hi ≤ tlo` or `thi ≤ lo`): the source extent
+  `[a, a + n)` of every `F.objs` entry, and the recorded range of every
+  object symbol the interface declares (`objRanges`, from the symbol
+  table's size), so a symbol whose recorded size reaches into a tail
+  is refused even when its source extent ends before it. A range may
+  meet a tail exactly at either boundary; an empty range strictly inside
+  a tail fails both inequalities and is refused. And an
+  `F.objAligns` label with no `F.objs` entry has an address at or past
+  the end of every tail, since its block, of positive size
+  (`C.InitBlock.objEnv`), has no checked extent. A link with no common
+  allocation has no tail, and (f) holds at once.
   Both are
   decidable checks of the linked program (as is `LinkLoaded.volsFit`,
   milestone 4, `Open.volsFit`: each volatile object's extent must keep
@@ -2499,7 +2672,8 @@ assumes of the other code in the process:
   may modify (`Linked.relroKept`): no kept range holds a byte of another
   component's piece or of a nonempty extent of an object our units may
   modify. The link with commons (`Link.linkWith`, docs/design/COMMONS.md;
-  the main correctness statements still use `Link.link`) filters the
+  the link the main correctness statements read, `LinkedFrom`, while
+  `Link.link` stays the opaque checker's model) filters the
   candidates first by the placed owner (`Linked.relroCandidatesWith`): a
   nonempty candidate is dropped when it meets a nonempty piece of
   another component that is not foreign, or a nonforeign common piece
@@ -3174,9 +3348,16 @@ produced image by `LinkCheck.alignErrors` (`basesAligned_of_alignErrors`; for th
 from a passing check (`Main.Handoff.linkedFrom_of_check`): for the
 objects `compileObj` gives, the components the check places are theirs
 (`place_component`; the check carries each object's table of volatile
-accesses into its component unchanged), so the model is a `LinkedFrom compileObj`
-link at the placed bases, and, for an `ET_DYN` image (a PIE or a supported shared object), at every bias `BiasOk` admits
-one at the bases moved by it (also in `linkedFrom_of_check`; `linkedFrom_rebase` is the general form, from fit and alignment hypotheses); that the bases are
+accesses into its component unchanged). The checker's model `L` is a
+`Link.link` result; the witness is `L'`, the `Link.linkWith []` link of
+the same components at the default `.exe` profile (as `L` is, for a
+checked shared object too, so it does not discharge a premise at the
+`.lib` profile; *Shared objects*), equal to `L` in its pieces, boundary, symbols,
+volatile table, RELRO ranges, profile and return label, with no common
+piece, and with `L`'s image facts (`ImageOpaque.checkFile_nil_linkWith`).
+`L'` is a `LinkedFrom compileObj` link at the placed bases, with no
+common bases, and, for an `ET_DYN` image (a PIE or a supported shared object), at every bias `BiasOk` admits
+`L'` moved by it is one at the bases moved by it (also in `linkedFrom_of_check`; `linkedFrom_rebase` is the general form, from fit and alignment hypotheses); that the bases are
 where the image places the sections is what the code, data and symbol
 checks compare. Foreign code is opaque: the
 model never executes it, and intercepts every call to it at its labels
@@ -3385,7 +3566,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-9`) and the AST record carry the visibility, and the
+  (`vcc-unit-10`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 **A foreign component's external names** (`Component.extSyms`). A
@@ -4966,7 +5147,11 @@ and renamed from there onto it, by the output directory's real path;
 docs/DRIVER.md, *The threat model*); a link or check that fails removes the staged file, so a
 rejected image is never published (and an existing output is left as
 it was, when the outputs the user asks for have distinct names). The post-link gate also checks that the compiled C units link
-as C (`C.Linked.WF`, the refinement theorem's premise), with a decision
+as C (`C.Linked.WF` of the units under the common rule,
+`CLinkCheck.linkedOf`, `srcJ`'s source: with no common overridden,
+which the image check asks, it is the refinement theorem's premise,
+`srcAt`'s; `C.Linked.WF` reads no unit's profile, so the gate's
+`Profile.base` does not change it), with a decision
 procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`; the gate's
 `problem` is `none` exactly when `wfCheck` holds, `problem_eq_none`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
@@ -5255,6 +5440,21 @@ only to a link with a common of ours (docs/design/COMMON-EVIDENCE.md,
 section 8). They are refusals of the check, not departures of the
 source semantics (decision 72, PLAN.md, is about those):
 
+* **a foreign override of a common of ours** (`overrideProblems`,
+  reported as `commonProvider`): a name of ours that the model resolves
+  to a regular definition of a foreign component is refused. The
+  statements read the resolved source, `srcAt`, in which such a common
+  is a retained declaration, while the interface the driver passes is
+  `Open.ifaceOf` of the units under the common rule
+  (`CUnit.ifaceOfTagged`). With no override the two sources agree:
+  the refused names are the compiled units' common requests, which
+  correspond to the source's common definitions
+  (`Links.Setting.contribs_perm`, `Links.Setting.unit_contribs`), and
+  the model's resolution of a name is `expectedResolution` of those
+  contributions with the foreign ones, by component (`LinkOk.res_eq`,
+  `LinkWithFacts.linkWith_resolution`), so `CommonEvidence.notOverridden`
+  leaves `overriddenCommons` empty; and `Open.ifaceOf` reads no unit's
+  profile;
 * **sorted input-section statements** (`commonOrderUnknown`): the input
   order is read from every `SORT`-free input-section statement that
   lists every relevant occurrence (a covering statement); each must
@@ -5417,7 +5617,9 @@ relocations against `.text`. These unwind tables are
   function (data only, or only functions past the limits) the CFI change
   itself leaves the printed assembly unchanged; replay's other
   requirements still apply (a unit whose output depends on something
-  the record does not hold, such as `__TIME__`, can be stale anyway). An object
+  the record does not hold, such as `__TIMESTAMP__`, or `__TIME__` in a
+  unit whose record does not keep the date and time of translation, can
+  be stale anyway). An object
   whose record has an older format never reaches that comparison: it
   is refused by its format, CFI or not. A frozen unit's object
   (`--compile-frozen`) is not replayed from source
@@ -5606,7 +5808,7 @@ for the symbols `C.SymAddr` names there.
   `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
   the totality statements and `Correctness.lean` are unchanged. The
   setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
-  `vcc-unit-9`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  `vcc-unit-10`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
   record (`config.codegen.stackClashProtection`), and every path that
   compiles or replays a unit re-runs the gate from the setting it
   compiles or replays under (the compile, the frozen compile, a note's

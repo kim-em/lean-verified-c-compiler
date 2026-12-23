@@ -43,7 +43,7 @@ def defOf (src : String) (f : String) : Option (Program × FunctionDecl × Funct
 predicates, with `funcMem` for a result returned in memory (`sret`);
 `none` if the source has no such definition. -/
 def lowerOf (src : String) (f : String) (sret := true) : Option (Except CompileError Lc.Func) :=
-  (defOf src f).map fun (p, d, b) => Lower.func Target.x86_64_linux p d b (sret := sret)
+  (defOf src f).map fun (p, d, b) => Lower.func Target.x86_64_linux p.view d b (sret := sret)
 
 /-- The lowered definition, if the lowering succeeds. -/
 def funcOf (src : String) (f : String) : Option Lc.Func := (lowerOf src f).bind (·.toOption)

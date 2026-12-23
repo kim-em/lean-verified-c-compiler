@@ -390,7 +390,7 @@ theorem lc_aCopy_stuck {p q : Ptr} {pad : List Nat} (hpq : p = .blk 1 0 .whole �
 
 /-- A lowering context of `SemTestsStructAbi.P`, for `copy_aggLocs`'s
 padding offsets. -/
-def aX : ECtx := { T := La.target, P := SemTestsStructAbi.P, slotOf := fun _ => none }
+def aX : ECtx := { T := La.target, P := SemTestsStructAbi.P.view, slotOf := fun _ => none }
 
 /-- `struct a` has no byte `padB` takes for padding. -/
 theorem a_padB (o : Nat) : Compile.padB La.target cs2 #[] (cs2.size + 1) (.composite 7) o = false := by
@@ -746,7 +746,7 @@ theorem atom : AtomR ctxP Gp L ap where
   str s _ h := by
     simp only [ctxP] at h
     obtain ⟨i, hi, -⟩ := by simpa using h
-    exact absurd hi (by simp [show (default : Program).strings = #[] from rfl])
+    exact absurd hi (by simp [show (default : Lower.UnitView).strings = #[] from rfl])
 
 /-- The temporaries: `p` in 0, the `set`s' values from 1. -/
 def ρw : Cfg.Temps := fun x => if x.2.idx = 0 then .ptr (.blk 0 4 .whole) else .int (ovfVal .add 1 2 .b32 true (x.2.idx - 1))
@@ -821,7 +821,7 @@ well formed: every field is about its symbols, and it has none), the
 memory `memN` (block 0 plain `int`s, so D1, `VolSyms` and the locals'
 fact hold), and a statement expression's `void` result (`SEForm`). -/
 
-instance : Profiles ([] : List Program) := ⟨fun _ => Profile.base⟩
+instance : Profiles ([] : List Program) := { profile := fun _ => Profile.base }
 
 theorem memN_noVol : ∀ b blk, memN.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k := by
   intro b blk h

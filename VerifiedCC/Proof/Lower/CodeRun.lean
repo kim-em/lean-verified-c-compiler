@@ -178,7 +178,7 @@ theorem run_checkKind {T : Target} {k t s u s'} (h : (checkKind T k t).run s = .
   · cases h
 
 theorem run_symRef {X : ECtx} {g s r s'} (h : (symRef X g).run s = .ok (r, s')) :
-    ∃ ln, C.declLinkage X.P g = some ln ∧ r = refOf g ln ∧ s' = s := by
+    ∃ ln, X.P.linkage g = some ln ∧ r = refOf g ln ∧ s' = s := by
   unfold symRef at h; split at h
   · cases h; exact ⟨_, by assumption, rfl, rfl⟩
   · cases h

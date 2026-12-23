@@ -119,7 +119,7 @@ def rejects (n : Name) (avoid : List Name) (why : String) (stop : List Name := [
   | none => throwError "{n} is accepted, but should be refused: {why}"
 
 run_cmd do
-  checkDeps ``Main.vols_in [] [``Main.volEntry_of, ``Proof.Iface.volsOf_mem]
+  checkDeps ``Main.vols_in [] [``Main.volEntry_of, ``Main.volsOf_mem_at]
   checkDeps ``Main.vols_correspond [] [``Main.volHit_initBlock]
   -- The coverage of the admitted volatile objects comes from their shape
   -- (`volScopeB`) and the link's compatibility, and `volsCovered` from
