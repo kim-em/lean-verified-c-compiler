@@ -819,7 +819,7 @@ theorem node_compoundAssign {fe : Bool} (hc : Compat X Y) {ty : QualType} {op k 
   have hvol : l.ty.quals.volatile = false := by
     have h' := h; simp only [Typed.node', Bool.and_eq_true] at h'; simpa using h'.2
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
-  obtain ⟨hk, hl, hil, hr, hir, hct, hty, -⟩ := h
+  obtain ⟨hk, hl, hil, -, hr, hir, hct, hty, -⟩ := h
   obtain ⟨kl, hkl⟩ := intTyAt_of hil
   obtain ⟨kc, hkc⟩ := sliceAt_intTy hct
   have hk' : Typed.arithOk k (some (.int kc)) = true := by rw [← hkc]; exact hk
@@ -873,7 +873,7 @@ theorem node_incDec {fe : Bool} (hc : Compat X Y) {ty : QualType} {pre inc l k c
   have hvol : l.ty.quals.volatile = false := by
     have h' := h; simp only [Typed.node', Bool.and_eq_true] at h'; simpa using h'.2
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
-  obtain ⟨hk, hl, hil, hct, hty, -⟩ := h
+  obtain ⟨hk, hl, hil, hct, -, hty, -⟩ := h
   obtain ⟨kl, hkl⟩ := intTyAt_of hil
   obtain ⟨kc, hkc⟩ := sliceAt_intTy hct
   have hk' : Typed.arithOk k (some (.int kc)) = true := by rw [← hkc]; exact hk
