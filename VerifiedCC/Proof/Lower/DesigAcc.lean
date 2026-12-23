@@ -484,7 +484,7 @@ theorem srcT_ovf_ptr {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {o args nm fe ty c 
 theorem fromVoidPtr_ptr : ∀ {ty : QualType}, C.fromVoidPtr ty.ty = true → isPtrTy ty = true
   | ⟨t, _, _⟩, h => by cases t <;> first | rfl | (simp only [QualType.ty] at h; cases h)
 
-theorem memcpyPtrOk_ptr {d : Ast.Expr} (h : Typed.memcpyPtrOk d = true) : isPtrTy d.ty = true := by
+theorem memcpyPtrOk_ptr {es : Array EnumInfo} {d : Ast.Expr} (h : Typed.memcpyPtrOk es d = true) : isPtrTy d.ty = true := by
   unfold Typed.memcpyPtrOk at h
   split at h
   · simp only [Typed.qIsVoidPtr, Bool.and_eq_true] at h; exact fromVoidPtr_ptr h.1.2
