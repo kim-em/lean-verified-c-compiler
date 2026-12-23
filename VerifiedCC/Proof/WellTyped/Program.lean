@@ -139,28 +139,28 @@ theorem compOk_size {cs : Array Composite} {c : Nat} (h : compOk cs c = true) :
   refine ⟨d.size, ?_, hp.1.1.1.1.1.2⟩
   simp [C.compSize, hd, hp.1.1.1.1.1.1]
 
+/-- A structure or union object, or an array of them to any depth, has
+the size of its entry times the number of structures or unions. -/
+theorem compObject_objSize {cs : Array Composite} : ∀ {q : QualType} {c n sz : Nat},
+    QualType.compObject? q = some (c, n) → C.compSize cs c = some sz →
+    C.objSize Target.x86_64_linux cs q.ty = some (n * sz)
+  | .mk t qs w, c, n, sz, hco, hsz => by
+    rcases compObject_cases hco with ⟨h1, -, rfl⟩ | ⟨⟨et, eq, ew⟩, k, m, h1, -, -, he, rfl⟩
+    · simp only [QualType.ty] at h1; subst h1; simp [QualType.ty, C.objSize, hsz]
+    · simp only [QualType.ty] at h1; subst h1
+      have := compObject_objSize he hsz
+      simp only [QualType.ty] at this
+      simp [QualType.ty, C.objSize, this, Nat.mul_assoc]
+termination_by q => sizeOf q
+decreasing_by all_goals (subst_vars; simp_wf; omega)
+
 /-- A structure or union object, or an array of them, of an entry of
 positive size has a positive size. -/
 theorem compObject_pos {cs : Array Composite} {q : QualType} {c n sz : Nat}
     (hco : QualType.compObject? q = some (c, n)) (hsz : C.compSize cs c = some sz) (hpos : 0 < sz) :
     (C.objSize Target.x86_64_linux cs q.ty).any (0 < ·) = true := by
-  obtain ⟨ty, qs, w⟩ := q
-  unfold QualType.compObject? at hco
-  split at hco
-  · rename_i heq
-    cases heq
-    split at hco
-    · cases hco; simp [QualType.ty, C.objSize, hsz, hpos]
-    · cases hco
-  · rename_i heq
-    cases heq
-    split at hco
-    · rename_i hcnd
-      cases hco
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcnd
-      simp [QualType.ty, C.objSize, hsz, Nat.mul_pos hcnd.2 hpos]
-    · cases hco
-  · cases hco
+  have hn : 0 < n := compObject_count_pos hco
+  simp [compObject_objSize hco hsz, Nat.mul_pos hn hpos]
 
 /-- A floating object has a positive size. -/
 theorem flt_objSize {cs : Array Composite} {q : QualType} (h : (QualType.flt? q).isSome = true) :

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Stmt
+import VerifiedCC.Frontend.ElemFacts
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCC.Frontend.TypedFacts
@@ -99,12 +100,11 @@ theorem vlaExit_ne (loc : SrcPos) (names : Array String) (j : Stmt) (fl : Bool) 
 /-- A structure or union, or an array of them, has no scalar size. -/
 theorem compObject_sizeOf {q : QualType} {c n : Nat} (h : QualType.compObject? q = some (c, n)) :
     C.sizeOf Target.x86_64_linux q.ty = none := by
-  obtain ⟨t, qs, w⟩ := q
-  unfold QualType.compObject? at h
-  split at h
-  · rename_i heq; cases heq; rfl
-  · rename_i heq; cases heq; rfl
-  · cases h
+  rcases compObject_cases h with ⟨h1, -, -⟩ | ⟨e, k, m, h1, -, -, he, -⟩
+  · rw [h1]; rfl
+  · rw [h1]
+    obtain ⟨et, eq, ew⟩ := e
+    rcases compObject_ty he with h2 | ⟨_, _, h2⟩ <;> simp only [QualType.ty] at h2 <;> subst h2 <;> rfl
 
 /-- **No incomplete entry with members** in a unit the intake accepts
 (`Slice.checkIncomplete`): an incomplete structure or union of its table

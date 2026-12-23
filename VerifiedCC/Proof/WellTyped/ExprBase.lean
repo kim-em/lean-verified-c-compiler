@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.WellTyped.Types
+import VerifiedCC.Frontend.ElemFacts
 import VerifiedCC.Proof.Lower.SliceFactsCheck
 
 /-!
@@ -219,21 +220,24 @@ theorem object_quals {q : QualType} (h : (Slice.QualType.object? q).isSome = tru
 
 theorem compObject_quals {q : QualType} (h : (Slice.QualType.compObject? q).isSome = true) :
     Slice.sliceQuals q.quals = true := by
-  obtain ⟨t, qs, w⟩ := q
-  cases t
-  case composite c =>
-    simp only [Slice.QualType.compObject?, QualType.quals] at h ⊢
-    split at h
-    · rename_i hc; exact hc
-    · cases h
-  case array e len =>
-    obtain ⟨et, eq, ew⟩ := e
-    cases et <;> cases len <;> simp only [Slice.QualType.compObject?, QualType.quals, Option.isSome_none,
-      Bool.false_eq_true] at h ⊢
-    split at h
-    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact hc.1.1
-    · cases h
-  all_goals simp [Slice.QualType.compObject?] at h
+  obtain ⟨⟨c, n⟩, h⟩ := Option.isSome_iff_exists.1 h
+  rcases Slice.compObject_cases h with ⟨-, hq, -⟩ | ⟨-, -, -, -, hq, -⟩ <;> exact hq
+
+/-- A structure or union object of the slice, or an array of them to any
+depth, has no volatile qualifier on it or on its arrays' elements. -/
+theorem compObject_hasVolatile : ∀ {q : QualType} {c n : Nat},
+    Slice.QualType.compObject? q = some (c, n) → C.hasVolatile q = false
+  | .mk t qs w, c, n, h => by
+    rcases Slice.compObject_cases h with ⟨h1, hq, -⟩ | ⟨e, k, m, h1, hq, -, he, -⟩
+    · simp only [QualType.ty] at h1; subst h1
+      simp only [QualType.quals] at hq
+      simp [C.hasVolatile, sliceQuals_vol hq]
+    · simp only [QualType.ty] at h1; subst h1
+      simp only [QualType.quals] at hq
+      have := compObject_hasVolatile he
+      simp [C.hasVolatile, sliceQuals_vol hq, this]
+termination_by q => sizeOf q
+decreasing_by all_goals (subst_vars; simp_wf; omega)
 
 theorem ObjTy.quals {q : QualType} (h : ObjTy q) : Slice.sliceQuals q.quals = true :=
   h.elim object_quals fun h => h.elim compObject_quals flt_quals
@@ -390,12 +394,8 @@ theorem ObjTy.hasVolatile {q : QualType} (h : ObjTy q) : C.hasVolatile q = false
   rcases h with h | h | h
   · obtain ⟨tn, htn⟩ := Option.isSome_iff_exists.1 h
     exact object_hasVolatile htn
-  · cases t
-    case array e len =>
-      obtain ⟨et, eq, ew⟩ := e
-      cases et <;> cases len <;> simp [Slice.QualType.compObject?] at h
-      simp [C.hasVolatile, hq, sliceQuals_vol h.1.2]
-    all_goals simp [C.hasVolatile, hq]
+  · obtain ⟨⟨c, n⟩, hc⟩ := Option.isSome_iff_exists.1 h
+    exact compObject_hasVolatile hc
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
     have := (flt_parts hk).2.1
     simp only [QualType.ty] at this; subst this

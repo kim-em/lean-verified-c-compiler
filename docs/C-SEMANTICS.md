@@ -2635,10 +2635,11 @@ with their decay, indexing (`p[i][j]`), arithmetic and conversions
 `(*(int (*)[3])v)[0]`, `Slice.wideChunk`); the
 compiler lowers them as it does one-dimensional arrays (the frontend's
 `ptrAdd` scale is a row's size, a decay is the row's address, an
-object's slot or block is `objSize` bytes). It still refuses an array of
-arrays of structures or unions as an object's own type (a member of
-that type is carried by an admitted enclosing structure or union, as
-any member is), and every automatic initialisation step whose path meets
+object's slot or block is `objSize` bytes). It refused an array of
+arrays of structures or unions as an object's own type until the
+arrays-of-structures unblocker's PR 2 (a member of that type was carried
+by an admitted enclosing structure or union, as any member is), and it
+still refuses every automatic initialisation step whose path meets
 an array of arrays, the object's own or a member's (`Slice.rowsOnPath`,
 *Refused* below). A static one, `int m[2][3] =
 {{1, 2}, {3}};`, is the frontend's flattened data (`initBytes`), as is a
@@ -2687,20 +2688,21 @@ pointer rule would have to follow (*Known imprecisions*).
 declaration is reached, also with no steps (no initialiser): for `struct
 S a[2][3];` at block scope, as already for `struct S s;` and `struct S
 a[2];`, the semantics gives the members the value zero, where C17
-6.7.9p10 leaves them indeterminate. More defined than C; the intake
-refuses a declaration whose own type is an array of arrays, `struct S
-a[2][3]` (`Slice.checkObjTy`), with or without an initialiser, so no
-compiled program declares one directly (*Known imprecisions*; such a
-member of an admitted structure, `struct T { struct S rows[2][3]; } t;`,
-is covered by `t`'s declaration, zeroed on the `initAgg` path); `struct S s;` and `struct S a[2];` are
-admitted, when they meet the slice's other checks, unless they hold a
-union or are `register`-like
+6.7.9p10 leaves them indeterminate. More defined than C (*Known
+imprecisions*; a member of an admitted structure, `struct T { struct S
+rows[2][3]; } t;`, is covered by `t`'s declaration, zeroed on the
+`initAgg` path); `struct S s;`, `struct S a[2];` and, since the
+arrays-of-structures unblocker's PR 2 (`Slice.QualType.compObject?` at
+any depth), `struct S a[2][3];` are admitted, when they meet the slice's other checks, unless they hold a
+union one of whose members does not cover all of it (`Slice.unionFull`) or are `register`-like
 (`Slice.checkCompInit`, *Structures and unions*, `c17-13`). <a id="c17-18"></a>*More defined than C17 (6.7.9p10): forbids no optimisation* (`Step.initIndet` stays an alternative for these objects too, its `objSize` premise covering nested arrays, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours).
 
 **Inherited limitations.** These limitations hold for arrays of arrays
 as for one-dimensional arrays and structures. The intake refuses the
-first four (for arrays of arrays: of structures by type, of volatile
-elements by their qualifiers); the last two are more defined than C, and
+first four (for arrays of arrays: of structures by their initialisers'
+rows, `Slice.rowsOnPath`, and the checks a one-dimensional array of
+them meets, since the arrays-of-structures unblocker's PR 2, by type
+before it; of volatile elements by their qualifiers); the last two are more defined than C, and
 reach the compiler through one-dimensional arrays and, since aggregates
 PR C, arrays of arrays (the intake accepts `register int a[3]`, `int
 b[static 2]`, `register int m[2][3];` and `int c[static 2][3]`):
@@ -2764,10 +2766,11 @@ restriction of the intake that the compiler's proofs do not need; a
 static one is flattened data, as before. A step whose path ends before
 such a member is not refused (`struct T { struct S s; int x; } t = {.x
 = 1};` zeroes `t.s` whole). An array of arrays of structures or unions
-is not an object type of the slice as an object's own type
-(`Slice.QualType.object?`; as a member, see above); a pointer to an
-array (of arrays) of them is a slice type since the arrays-of-structures
-unblocker's PR 1 (`Slice.QualType.elem?`), its rows' decay still refused.
+is an object type of the slice since the arrays-of-structures
+unblocker's PR 2 (`Slice.QualType.compObject?`, its decay to a pointer
+to its row, `Slice.checkConv`), and a pointer to an array (of arrays) of
+them a slice type since its PR 1 (`Slice.QualType.elem?`); an automatic
+one's initialiser is refused by its rows as above.
 **No objects of incomplete array type.** An array of unknown length
 (`extern int a[];`, `extern int m[][3];`, `extern struct S s[];`) is not
 a declared type of the semantics (`DeclTypeOK` asks a size, `objSize`;
@@ -17538,9 +17541,10 @@ refusal.
   `init s #[]`), or an array (of arrays) of them (`struct S a[2][3];`),
   so its members read 0 rather than indeterminate (6.7.9p10). The intake
   admits such objects, when they meet the slice's other checks (type,
-  member, layout and alignment), unless they hold a union by value or are
-  `register`-like (`Slice.checkCompInit`; `c17-13`), and refuses an
-  array of arrays of them by its type (`Slice.checkObjTy`). The fix is for `initAgg`
+  member, layout and alignment), unless they hold by value a union one of
+  whose members does not cover all of it (`Slice.unionFull`) or are
+  `register`-like (`Slice.checkCompInit`; `c17-13`), an array of arrays
+  of them too since the arrays-of-structures unblocker's PR 2. The fix is for `initAgg`
   to apply only to an initialisation with steps, the object's bytes
   otherwise left as allocated (indeterminate).
   (`Step.initIndet` is an alternative for the same `init s #[]`: it
