@@ -102,6 +102,19 @@ theorem run_storeI {T : Target} {t : Sty} {a : Expr .ptr} {v : Expr t} {al : Nat
     refine ⟨h₁, h₂, fun hv => ?_⟩
     simpa [hv] using hc
 
+/-- An initialisation of a subobject of type `q` emits `initInstr` at
+`q`'s volatility, a volatile one only in `volOk`. -/
+theorem run_initI {T : Target} {t : Sty} {a : Expr .ptr} {v : Expr t} {al : Nat} {q : QualType} {s u s'}
+    (h : (initI T a v al q).run s = .ok (u, s')) :
+    s'.next = s.next ∧ s'.out = s.out.push (.instr (initInstr a v al q.quals.volatile)) ∧
+      (q.quals.volatile = true → volOk t (readKind T q) = true) := by
+  unfold initI at h; split at h
+  · cases h
+  · rename_i hc
+    obtain ⟨h₁, h₂⟩ := run_emitI h
+    refine ⟨h₁, h₂, fun hv => ?_⟩
+    simpa [hv] using hc
+
 theorem run_emitList : ∀ {sts : List St} {s u s'}, (emitList sts).run s = .ok (u, s') →
     s'.next = s.next ∧ Em s s' sts
   | [], s, u, s', h => by

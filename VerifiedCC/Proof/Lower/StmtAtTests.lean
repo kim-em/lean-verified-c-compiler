@@ -200,7 +200,8 @@ example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C
     (hinv : InvAt true vo ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' :=
-  initStore_init F hS hcall IH hA hX hV hb hsub (by rw [hT]; decide) hal hl ho his hk hc hm hi hstk hd hlt hinv h
+  initStore_init F hS hcall IH hA hX hV hb hsub (by rw [hT]; decide) hal hl ho (fun h => absurd h (by decide)) his hk hc
+    hm hi hstk hd hlt hinv h
 
 /-! ### A ready call at `true` -/
 

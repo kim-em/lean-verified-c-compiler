@@ -855,4 +855,55 @@ theorem e2e_load_pick_any :
 
 end E2E
 
+/-! ### Volatile automatic objects (c-2a-iii-2d)
+
+The initialisation of a volatile scalar subobject of an automatic object
+is a `vstore` into its slot (`Lower.initI`; `C.Step.initVol`, a volatile
+write with its event), in the initialiser's order, and every access of
+the object is a `vload` or `vstore`; a non-volatile object's is `init`
+as before. The intake still refuses these objects (`Slice.checkLocal`,
+until the third flip of `vol`), so they are lowered here without the
+source predicates (`Lower.unit`). -/
+
+#guard accBoth "int f(void) { volatile int x = 3; return x; }" =
+  ["scope [0]", "vstore i32 @&slot0 3:i32 al4", "t0 := vload i32 @&slot0 al4 char", "ret t0", "end"]
+-- An array: its elements' stores in order, then the accesses.
+#guard accBoth "int f(void) { volatile int a[2] = {1, 2}; a[1] = a[0]; return a[1]; }" =
+  ["scope [0]", "vstore i32 @&slot0 1:i32 al4", "t0 := ptrAdd &slot0 4:i64 x1 whole none", "vstore i32 @t0 2:i32 al4",
+   "t1 := i64(1:i32)", "t2 := ptrAdd &slot0 t1 x4 whole none", "t3 := i64(0:i32)",
+   "t4 := ptrAdd &slot0 t3 x4 whole none", "t5 := vload i32 @t4 al4 char", "vstore i32 @t2 t5 al4", "t6 := i64(1:i32)",
+   "t7 := ptrAdd &slot0 t6 x4 whole none", "t8 := vload i32 @t7 al4 char", "ret t8", "end"]
+-- The initialiser's value is converted first (a character, a `long`),
+-- and read from a parameter, which is not volatile.
+#guard accBoth "int f(int c) { volatile unsigned char b = c; volatile long l = b; return l; }" =
+  ["scope [1, 2]", "t0 := load i32 @&slot0 al4 char", "t1 := u8(t0)", "vstore u8 @&slot1 t1 al1",
+   "t2 := vload u8 @&slot1 al1 char", "t3 := i64(t2)", "vstore i64 @&slot2 t3 al8", "t4 := vload i64 @&slot2 al8 char",
+   "t5 := i32(t4)", "ret t5", "end"]
+-- The same without `volatile`: `init` and plain loads.
+#guard accBoth "int f(void) { int x = 3; return x; }" =
+  ["scope [0]", "init i32 @&slot0 3:i32 al4", "t0 := load i32 @&slot0 al4 char", "ret t0", "end"]
+-- A volatile floating object's initialisation is refused, as its
+-- accesses are (`volOk`); `Typed` refuses it at every flag.
+#guard accOf "double f(void) { volatile double d = 1.0; return d; }" true =
+  ["internal: a volatile initialisation outside the lowering's scalar types"]
+
+/-- Whether `Typed` accepts `src`, with floats, at `vol := false` and at
+`vol := true`. -/
+def typedV (src : String) : List Bool := match parse src with
+  | .ok p => [false, true].map fun vo => Frontend.Typed.checkAt true p false vo
+  | .error _ => []
+
+-- An initialised volatile automatic object, and an array of them with an
+-- initialiser for each element, are typed at `vol := true` only.
+#guard typedV "int f(void) { volatile int x = 3; return x; }" = [false, true]
+#guard typedV "int f(void) { volatile int a[2] = {1, 2}; a[1] = a[0]; return a[1]; }" = [false, true]
+-- A zero step into a volatile subobject (the implicit zeros of
+-- `{1}`) and a string into a volatile array are refused at both flags
+-- (`Typed.initStep`: `C.hasVolatile`, `Slice.strArrOk`), so the
+-- lowering's plain zero and string stores never meet a volatile
+-- subobject (completeness limits; C makes each element's zero a
+-- volatile write, `Step.initZeroVol`, and has no rule for the string).
+#guard typedV "int f(void) { volatile int a[3] = {1}; return a[2]; }" = [false, false]
+#guard typedV "int f(void) { volatile char s[3] = \"ab\"; return s[0]; }" = [false, false]
+
 end VerifiedCC.IR.Lc.LowerTestsVolatile

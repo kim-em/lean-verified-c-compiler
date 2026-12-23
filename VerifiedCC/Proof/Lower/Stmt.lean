@@ -261,7 +261,8 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
       refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindS (rvalue_succT hc.E e he) (hts.trans hτ) fun _ =>
-        Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ => succ_emitI _)) fun _ hr => ?_
+        Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ =>
+          succ_initI _ _ _ _ (volOk_sliceAt rfl hτ))) fun _ hr => ?_
       exact Succ.pure hr.2
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
       refine Succ.bind (succ_styOfF rfl hk) fun t ht => ?_
@@ -269,7 +270,9 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindF (rvalue_succT hc.E e he)
         ((fltKind_beq.mp htf).trans hk) fun _ =>
-        Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ => succ_emitI _)) fun _ hr => ?_
+        Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ =>
+          -- A floating subobject of the slice is not volatile (`flt?`).
+          succ_initI _ _ _ _ fun hv => absurd hv (by rw [flt_notVolatile (by rw [hk]; rfl)]; decide))) fun _ hr => ?_
       exact Succ.pure hr.2
   · cases h
 
@@ -293,7 +296,8 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindValAt (rvalue_succ hc.E e he) ((tyOf_eq e vo).symm.trans (hte.trans hτ)) fun v hv =>
-        Succ.bind (succ_asTy hv) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ => succ_emitI _)) fun _ hr => ?_
+        Succ.bind (succ_asTy hv) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ =>
+          succ_initI _ _ _ _ (volOk_sliceAt rfl hτ))) fun _ hr => ?_
       exact Succ.pure hr.2
     · cases h
   | zero path =>

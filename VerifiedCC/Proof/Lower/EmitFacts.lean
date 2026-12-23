@@ -856,7 +856,9 @@ theorem lowI_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view = 
     have hse : Typed.expr Y ‹Ast.Expr› fl false vo = true := initStep_store_expr ht
     have h1 := lowR_good hT hY hR hse hr
     have h2 := offR_good (vo := vo) hO (P := Y.P) (S := S) trivial
-    exact CodeGood.seq ((h1.1.append h2.1).append (CodeGood.one ⟨⟨h2.2, h1.2.get⟩, trivial⟩))
+    -- The initialising store, `init` or (into a volatile subobject) `vstore`.
+    refine CodeGood.seq ((h1.1.append h2.1).append (CodeGood.one ?_))
+    unfold initInstr; split <;> exact ⟨⟨h2.2, h1.2.get⟩, trivial⟩
   | zero hsub hz hO hZ =>
     have h2 := offR_good (vo := vo) hO (P := Y.P) (S := S) trivial
     exact CodeGood.seq (h2.1.append (zeroL_good h2.2 hZ))

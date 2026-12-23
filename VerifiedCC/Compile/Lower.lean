@@ -50,8 +50,9 @@ parentheses, `docs/C-SEMANTICS.md`):
   write). Only of an integer or a pointer to an object (`volOk`): a
   volatile floating, structure, union or function-pointer access, a
   floating compound assignment to a volatile lvalue, or a compound
-  assignment or `++`/`--` of a volatile `_Bool`, is an internal error. The
-  source predicates refuse every volatile lvalue for now (`Typed`).
+  assignment or `++`/`--` of a volatile `_Bool`, is an internal error.
+  The initialisation of a volatile scalar subobject of an automatic
+  object is a `vstore` too (`initI`, `C.Step.initVol`).
 * **Conversions** between integer types are `Expr.conv` (`C.convInt`),
   even between identical types, so that the lowered value is the C
   value exactly.
@@ -323,6 +324,22 @@ refused if volatile outside `volOk`. -/
 def storeI {t : Sty} (T : Target) (a : Expr .ptr) (v : Expr t) (al : Nat) (q : QualType) : LM Unit :=
   if q.quals.volatile && !volOk t (readKind T q) then fail "a volatile access outside the lowering's scalar types"
   else emitI (stInstr a v al q.quals.volatile)
+
+/-- The initialisation `*a := v` of (a scalar subobject of) an automatic
+object: `vstore` into a volatile subobject (`vol`; `C.Step.initVol`, a
+volatile write with its event, C17 6.7.3p7 and the profile's
+6.7.3p8 choice that it is an access), else `init` (`C.Step.initV`).
+A `const volatile` automatic object is outside the slice, so the
+`vstore`'s writability check (`Mem.Store`, where `init` makes
+`Mem.Initialise`) never meets a `const` one. -/
+def initInstr {t : Sty} (a : Expr .ptr) (v : Expr t) (al : Nat) (vol : Bool) : Instr :=
+  if vol then .vstore a v al else .init a v al
+
+/-- The initialisation `*a := v` of a subobject of type `q`
+(`initInstr`), refused if volatile outside `volOk`, as `storeI`. -/
+def initI {t : Sty} (T : Target) (a : Expr .ptr) (v : Expr t) (al : Nat) (q : QualType) : LM Unit :=
+  if q.quals.volatile && !volOk t (readKind T q) then fail "a volatile initialisation outside the lowering's scalar types"
+  else emitI (initInstr a v al q.quals.volatile)
 
 /-- An expression of type `t`. -/
 def asTy (t : Sty) (e : AExpr) : LM (Expr t) :=
@@ -1230,7 +1247,11 @@ decreasing_by
   simp only [List.length_drop]; omega
 
 /-- One initialisation step of the automatic object `x` (slot `s`, type
-`ty`). -/
+`ty`). A store into a volatile scalar subobject is a `vstore`
+(`initI`): the initialisation of a volatile object is a volatile write
+(`C.Step.initVol`), made in the steps' order. The zero and string steps
+of a subobject with a volatile part are outside the slice
+(`Typed.initStep`), so their plain stores never reach one. -/
 def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bool := false) → LM Lc.Stmt
   | .store path e, fl => do
     let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
@@ -1240,7 +1261,7 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bo
     let (st, _) ← sub do
       let v ← asTy t (← needVal (← rvalue X.E e fl))
       let addr ← offsetAddr (.slot s) off
-      emitI (.init addr v al)
+      initI X.E.T addr v al sty
     pure st
   | .zero path, _ => do
     let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
