@@ -21,7 +21,7 @@ any definition of `putchar` already fixed one the calls agree with
 said apart from `MInv` (`TxHas`, `cellVal`). A memory whose blocks
 below `b + 2` other than `text`'s are as they were, with `TxBlk`, keeps
 it (`MInv.of_low`: so the calls of `reverse`, `MInv.rvRet`, and of
-`putchar`, `MInv.bindExt`, and the comparisons a condition records,
+`putchar`, `MInv.recordExt`, and the comparisons a condition records,
 `MInv.observed`), as do writes to the locals (`MInv.storeMem`).
 `reach_pcReadyM` runs a ready call of `putchar` (`reach_putchar`).
 -/
@@ -85,10 +85,10 @@ theorem MInv.rvRet (h : MInv L E u b M) {o n : Nat} {f : Nat → Int} (hR : RvRe
   exact ⟨h.of_low hl htx hn hok (h.ext.of_ext he), hl⟩
 
 /-- The binding of `putchar`'s definition by a call of it keeps `MInv`. -/
-theorem MInv.bindExt (h : MInv L E u b M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem MInv.recordExt (h : MInv L E u b M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int y] hh t knr) :
-    MInv L E u b (M.bindExt "putchar" hh t knr) :=
-  { h with ok := h.ok.bindExt _ _ _ _, ext := ExtInv.bindExt rfl hx }
+    MInv L E u b (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int y]⟩) :=
+  { h with ok := h.ok.recordExt _ _ _, ext := ExtInv.recordExt rfl hx }
 
 /-- The comparisons a condition records keep `MInv`. -/
 theorem MInv.observed (h : MInv L E u b M) (ho : Observed M M') : MInv L E u b M' := by
@@ -114,7 +114,7 @@ theorem MInv.storeMem (h : MInv L E u b M) {c : BlockId} (h1 : b ≤ c) (h2 : c 
   exact {
     target := h.target
     ok := h.ok.setMem (h.priv c h1 h2) _ _
-    ext := h.ext.of_ext setMem_extDefs
+    ext := h.ext.of_ext setMem_extCalls
     pc := ⟨blk, by rw [hne _ (by bomega), hb₁], ha, hk⟩
     rv := ⟨blk', by rw [hne _ (by bomega), hb₂], ha', hk'⟩
     tx := h.tx.of_blocks (hne 0 (by bomega))
@@ -189,7 +189,7 @@ theorem reach_pcReadyM (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (hi : MIn
   rw [he] at hx
   have hw := Writes.single (sp := sp) hr
   exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw))
-    (hk _ _ hw (hi.bindExt hx) fun _ => rfl)
+    (hk _ _ hw (hi.recordExt hx) fun _ => rfl)
 end
 
 end TrackerTheorems.Revcast

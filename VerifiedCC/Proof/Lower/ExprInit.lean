@@ -48,13 +48,13 @@ theorem initialise_det {m m₁ m₂ : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr
       rw [he] at he'; cases he'
       exact ⟨rfl, rfl, rfl⟩
 
-/-- Initialisation in a memory equal but for `extDefs`. -/
+/-- Initialisation in a memory equal but for `extCalls`. -/
 theorem initialise_memEq {m mL m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} {v : C.Val} {b : C.BlockId}
     {off : Nat} (hm : MemEq m mL) (h : m.Initialise c al p v b off m') :
-    mL.Initialise c al p v b off (m'.withExt mL.extDefs) ∧ MemEq m' (m'.withExt mL.extDefs) := by
-  have := h.ext (d := mL.extDefs)
+    mL.Initialise c al p v b off (m'.withExt mL.extCalls) ∧ MemEq m' (m'.withExt mL.extCalls) := by
+  have := h.ext (d := mL.extCalls)
   rw [hm] at this
-  exact ⟨this, MemEq.of_withExt m' m'.extDefs mL.extDefs⟩
+  exact ⟨this, MemEq.of_withExt m' m'.extCalls mL.extCalls⟩
 
 /-- The address of an initialised subobject is pointer arithmetic from
 its object's start. -/

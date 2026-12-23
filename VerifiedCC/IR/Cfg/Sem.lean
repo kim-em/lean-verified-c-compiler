@@ -573,7 +573,7 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   values at their types (exposing the blocks of pointers), everything
   reachable from them is shared, and the environment has control. As in
   `Lc`, the contract's precondition is not checked, and the environment's
-  definition of `sym` (`C.ExtCallOK`, `Mem.extDefs`) is neither checked
+  definition of `sym` (`C.ExtCallOK`, `Mem.extCalls`) is neither checked
   nor recorded; the call's signature agrees with every declaration of
   `sym` (`Lc.ExtSigOK`: equal, or, for a variadic declaration, it starts
   with the declaration's parameters and has its result). -/

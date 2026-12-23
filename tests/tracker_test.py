@@ -796,11 +796,6 @@ check("classify: the twin refusal (slice.fnptr-twin, fn-ptr F3b-ii) is fn-ptr's"
           "semantics, which compares them as distinct types when this unit is the home of the function's "
           "definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision "
           "72; docs/C-SEMANTICS.md, the home of an external definition)") == ["fn-ptr"])
-check("classify: #1404's interim refusal of calls through non-rigid function pointer types is fn-ptr's",
-      ca_("slice.call", "a call with arguments through a pointer to a function type without a prototype is "
-          "outside the slice: the call may reach a function the environment defines") == ["fn-ptr"]
-      and ca_("slice.call", "a call through a pointer to a function type with a function type, an array type or "
-              "an enumerated type inside its parameter or result types is outside the slice") == ["fn-ptr"])
 check("classify: a prototyped definition's parameter differing in having a prototype (fn-ptr F3e's N2) is "
       "fn-ptr; another slice.function refusal stays functions",
       ca_("slice.function", "a parameter of the function 'g' is declared with a type whose function types differ "

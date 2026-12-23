@@ -98,7 +98,7 @@ structure LF (m₀ : Mem) (b : BlockId) (M : Mem) : Prop where
   ok : MemOK M
   old : ∀ c, c < b → M.blocks c = m₀.blocks c
   next : M.next = b + 3
-  ext : M.extDefs = m₀.extDefs
+  ext : M.extCalls = m₀.extCalls
   blks : ∀ c, b ≤ c → c ≤ b + 2 → ∃ blk, M.blocks c = some blk ∧ blk.alive = true ∧ blk.shared = false
   cv : CellAt M b 8 8
   cs : CellAt M (b + 1) 8 8
@@ -117,7 +117,7 @@ theorem store (h : LF m₀ b M) {c : BlockId} (h1 : b ≤ c) (h2 : c ≤ b + 2) 
       · exact cellAt_storeMem_ne e' hc
   refine ⟨h.ok.storeMem (fun blk' hb' => by rw [hb] at hb'; cases hb'; exact hs) n w,
     fun c' hc' => by rw [storeMem_blocks_ne (by bomega)]; exact h.old c' hc', by rw [storeMem_next]; exact h.next,
-    by rw [storeMem_extDefs']; exact h.ext, fun c' h1' h2' => ?_,
+    by rw [storeMem_extCalls']; exact h.ext, fun c' h1' h2' => ?_,
     hcell _ _ _ h.cv fun e => (hn.1 e.symm).symm, hcell _ _ _ h.cs fun e => (hn.2.1 e.symm).symm,
     hcell _ _ _ h.ci fun e => (hn.2.2 e.symm).symm⟩
   by_cases e : c' = c
@@ -130,7 +130,7 @@ theorem reset (h : LF m₀ b M) (hr : ResetOf M (b + 2) 4 M') : LF m₀ b M' := 
   obtain ⟨blk, hb, ha, hs⟩ := h.blks (b + 2) (by bomega) (Nat.le_refl _)
   refine ⟨h.ok.resetOf (fun blk' hb' => by rw [hb] at hb'; cases hb'; exact hs) hr,
     fun c' hc' => by rw [resetOf_blocks_ne hr (by bomega)]; exact h.old c' hc', by rw [resetOf_next hr]; exact h.next,
-    by rw [resetOf_extDefs hr]; exact h.ext, fun c' h1' h2' => ?_, resetOf_cellAt hr h.cv, resetOf_cellAt hr h.cs,
+    by rw [resetOf_extCalls hr]; exact h.ext, fun c' h1' h2' => ?_, resetOf_cellAt hr h.cv, resetOf_cellAt hr h.cs,
     resetOf_cellAt hr h.ci⟩
   by_cases e : c' = b + 2
   · subst e

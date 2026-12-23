@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.SimStmtInit
 
 The lowered `scope` allocates its slots as C's block allocates its
 objects (`allocSlots_allocLocals`, `allocLocals_allocSlots`), from
-memories equal but for `extDefs` (`AllocLocals.ext`): the results match,
+memories equal but for `extCalls` (`AllocLocals.ext`): the results match,
 the body's statements then the end of the block; or both are undefined
 (`block_run`).
 
@@ -26,7 +26,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- C's allocation of a block's objects, with other external
 definitions. -/
 theorem _root_.VerifiedCC.C.AllocLocals.ext {L : C.Linked} {a a' : C.Act} {m m₁ : C.Mem} {xs bs}
-    (h : C.AllocLocals L a m xs a' m₁ bs) (d : String → Option (Nat × Ast.FunType × Bool)) :
+    (h : C.AllocLocals L a m xs a' m₁ bs) (d : String → Option (Nat × List C.ExtCall)) :
     C.AllocLocals L a (m.withExt d) xs a' (m₁.withExt d) bs := by
   induction h with
   | nil => exact .nil
@@ -54,7 +54,7 @@ theorem block_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl vo ps us) {log i 
   cases h with
   | @scope _ _ _ _ _ _ σ' m₁ bs ha =>
     obtain ⟨a₁, hal, hr', hfn, hbd, hu⟩ := allocSlots_allocLocals (L := srcL ps) hA.declTy hok hr hxs hlv ha
-    have hal' := hal.ext m.extDefs
+    have hal' := hal.ext m.extCalls
     rw [← hm.eq_withExt] at hal'
     have hA₁ : ActRAt fl ps us P a₁ { a' with slots := σ' } := hA.alloc (by rw [← hX]; exact hr') hfn hbd hu (allocLocals_va hal) (C.allocLocals_resDest hal)
     exact reach_step (.block hal') (.stmt (i := meas (seqList sts) (.scope bs K)) hA₁ (by rw [hbd]; exact hX) (by rw [hbd]; exact hV)
@@ -63,7 +63,7 @@ theorem block_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl vo ps us) {log i 
   | scopeUB _ hno =>
     refine reach_wrong (.blockUB (localVar_sized hok hxs hlv) ?_)
     rintro ⟨a₁, m₁, bs, hal⟩
-    have hal' := hal.ext m'.extDefs
+    have hal' := hal.ext m'.extCalls
     rw [hm] at hal'
     obtain ⟨σ', h'⟩ := allocLocals_allocSlots (σ := a'.slots) hal' hA.declTy hok hxs
     exact hno ⟨σ', _, bs, h'⟩

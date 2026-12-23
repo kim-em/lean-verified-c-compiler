@@ -152,7 +152,7 @@ allowed (`P`) and every state waiting in a call of `putchar` allowed
 (`W`), a derivation of `Reach` to its return of no value, in any
 activation of `print_rgb` (`a'.fn = prDecl`), the calls made
 (`Writes (rgbText v)`, each having returned as the contract allows) and
-`m` kept but for the definitions an external call binds (`KeepsE`), the
+`m` kept but for the record of the external calls (`KeepsE`), the
 memory sound and `ExtInv`, from which the continuation goes on; the
 states waiting in a call (where the environment may idle, or break its
 contract) are its allowed waits. -/

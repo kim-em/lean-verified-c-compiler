@@ -4,10 +4,10 @@
    passes a block-scope `struct S` with other members. A foreign `f`
    taking a pointer to a `struct S` it only declares is compatible with
    both (C17 6.2.7p1), so both calls are defined; without a contract type
-   the semantics fixes `f`'s type, in its home's table, at the first
-   call. The cast's type names a twin, refused (slice.fnptr-twin,
-   Slice.checkTwins; docs/C-SEMANTICS.md c17-1356-1 and the home of an
-   external definition).
+   the semantics reads `f`'s type in one home's table, the first call's
+   choice, where the two `struct S` are distinct entries. The cast's type
+   names a twin, refused (slice.fnptr-twin, Slice.checkTwins;
+   docs/C-SEMANTICS.md, the home of an external definition).
    expect: slice.fnptr-twin */
 struct S { int a; };
 int f(struct S *);

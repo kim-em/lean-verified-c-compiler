@@ -24,9 +24,9 @@ theorem shapeAddrs_none {m : Mem} (h : ∃ pl, m.Consistent pl) : m.ShapeAddrs (
   obtain ⟨pl, hc⟩ := h
   exact ⟨pl, hc, fun _ _ h => by cases h⟩
 
-/-- Whether addresses could be a placement does not depend on `extDefs`. -/
-@[simp] theorem shapeAddrs_extDefs (m : Mem) (d) (f) :
-    Mem.ShapeAddrs { m with extDefs := d } f ↔ m.ShapeAddrs f := Iff.rfl
+/-- Whether addresses could be a placement does not depend on `extCalls`. -/
+@[simp] theorem shapeAddrs_extCalls (m : Mem) (d) (f) :
+    Mem.ShapeAddrs { m with extCalls := d } f ↔ m.ShapeAddrs f := Iff.rfl
 
 /-- Choosing addresses leaves every pointer's normalisation (`Mem.norm`)
 alone. -/

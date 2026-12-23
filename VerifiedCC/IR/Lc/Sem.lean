@@ -298,11 +298,11 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
   `C.CallStep.external`, `C.Step.callUB` and `C.Step.callPreUB`, which every `Lc` behaviour
   extending C's trace to the call refines, `Beh.Improves`), and checks the call against
   the environment's definition of `sym`, fixed for the execution by the
-  first call (`C.ExtCallOK`, recorded in `Mem.extDefs`); `Lc` has no C
+  first call (`C.ExtCallOK`, recorded in `Mem.extCalls`); `Lc` has no C
   types to check it with, so it neither checks nor records it (its
-  memories keep the startup `extDefs`), and `Lower.correct` relates
-  memories equal but for `extDefs`. The precondition sees the shared
-  view, which has no `extDefs` (`C.Mem.sharedView`), so it cannot tell
+  memories keep the startup `extCalls`), and `Lower.correct` relates
+  memories equal but for `extCalls`. The precondition sees the shared
+  view, which has no `extCalls` (`C.Mem.sharedView`), so it cannot tell
   the two apart. What
   `Lc` checks instead is the call's signature against every
   declaration of `sym` in the units (`ExtSigOK`, lane E6), which C's

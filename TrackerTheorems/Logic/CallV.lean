@@ -115,7 +115,7 @@ theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk �
       m₂.RevealShared m₃ ∧
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
         (m₃.argViewsAt L.target (L.comps a.unit) [e.ty.ty] [x]) m₃.sharedView ∧
-      s = .wait (.pending sym abis [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk) (m₃.bindExt sym h t' knr).pushView := by
+      s = .wait (.pending sym abis [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk) (m₃.recordExt sym h ⟨a.unit, fty, [e.ty.ty], [x]⟩).pushView := by
   obtain ⟨blk, hb, hkd⟩ := hblk
   cases hs with
   | internal hp hv _ hn hb' _ hk =>
@@ -178,7 +178,7 @@ theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
         (m₃.argViewsAt L.target (L.comps a.unit) [e.ty.ty] [x]) m₃.sharedView →
       Reach (openLTS L E) (fun c => P c.2) W Q
-        (.wait (.pending sym abis [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk) (m₃.bindExt sym h t' knr).pushView,
+        (.wait (.pending sym abis [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk) (m₃.recordExt sym h ⟨a.unit, fty, [e.ty.ty], [x]⟩).pushView,
           log ++ [.extCall sym abis sp])) :
     Reach (openLTS L E) (fun c => P c.2) W Q (.expr (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m, log) := by
   obtain ⟨blk, hb, hal, hkd⟩ := hblk
@@ -186,7 +186,7 @@ theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
   have hcs : CallStep L E log (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m
       (some (.extCall sym abis₀ 0))
       (.wait (.pending sym abis₀ [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
-        (m₃₀.bindExt sym h₀ t₀ knr₀).pushView) :=
+        (m₃₀.recordExt sym h₀ ⟨a.unit, fty, [e.ty.ty], [x]⟩).pushView) :=
     .external .here rfl noConflict_nil_pair (by simp [Mem.norm]; rfl) hb hal hkd hx₀ hna (by simpa using hva₀)
       (by simpa using hpre₀) (by simpa using hta₀) (by simpa using hlen₀) hxc₀ hrs₀ hrm (sp := 0)
   refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
@@ -242,7 +242,7 @@ theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
       m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃ ∧
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
         (m₃.argViewsAt L.target (L.comps a.unit) (es.toList.map (·.ty.ty)) vs) m₃.sharedView ∧
-      s = .wait (.pending sym abis [] fty.ret e' c kk a :: stk) (m₃.bindExt sym h t' knr).pushView := by
+      s = .wait (.pending sym abis [] fty.ret e' c kk a :: stk) (m₃.recordExt sym h ⟨a.unit, fty, es.toList.map (·.ty.ty), vs⟩).pushView := by
   obtain ⟨blk, hb, hkd⟩ := hblk
   obtain ⟨fps, hvk, -⟩ := hav.valsOf
   cases hs with
@@ -306,7 +306,7 @@ theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
         (m₃.argViewsAt L.target (L.comps a.unit) (es.toList.map (·.ty.ty)) vs) m₃.sharedView →
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.wait (.pending sym abis [] fty.ret (.hole ([] :: fps).flatten) c kk a :: stk)
-          (m₃.bindExt sym h t' knr).pushView, log ++ [.extCall sym abis sp])) :
+          (m₃.recordExt sym h ⟨a.unit, fty, es.toList.map (·.ty.ty), vs⟩).pushView, log ++ [.extCall sym abis sp])) :
     Reach (openLTS L E) (fun c => P c.2) W Q (.expr (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m, log) := by
   obtain ⟨blk, hb, hal, hkd⟩ := hblk
   obtain ⟨h₀, t₀, knr₀, m₁₀, abis₀, m₂₀, m₃₀, hx₀, hva₀, hta₀, hlen₀, hxc₀, hrs₀, hpre₀⟩ := hex
@@ -314,7 +314,7 @@ theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
   have hcs : CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m
       (some (.extCall sym abis₀ 0))
       (.wait (.pending sym abis₀ [] fty.ret (.hole ([] :: fps).flatten) c kk a :: stk)
-        (m₃₀.bindExt sym h₀ t₀ knr₀).pushView) :=
+        (m₃₀.recordExt sym h₀ ⟨a.unit, fty, es.toList.map (·.ty.ty), vs⟩).pushView) :=
     .external (p := .blk bf 0 .whole) (vs := vs) (fps := [] :: fps) .here (by simp [valsOf, hvk]) (noConflict_reads (by simpa [reads_nil] using hrd))
       (by simp [Mem.norm]; rfl) hb hal hkd hx₀ hna hva₀ hpre₀ hta₀ hlen₀ hxc₀ hrs₀ hrm (sp := 0)
   refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])

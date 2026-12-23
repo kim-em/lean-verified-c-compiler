@@ -20,7 +20,7 @@ redex in that state: the facts of the C load (in `m`, to `m₁`), the
 stage (`CompStage`, `PtrStage`; with the floats slice also `FCompStage`,
 `FIncStage`) of the code still to run `cs` and of the
 lowered temporaries `ρ` (from the temporaries `ρ₀` at the load), and the
-C memory of the stage equal to the lowered one `mL` but for `extDefs`.
+C memory of the stage equal to the lowered one `mL` but for `extCalls`.
 `MidR` places it in an operand match: the rest of the expression is a
 context of the match (`MCtx`, inlined). Both are indexed by the flag
 (`MidHAt`, `MidRAt`), the floating redexes (`Red.fcompound`,

@@ -148,7 +148,7 @@ theorem main_spec (hL : CLink L E u I) (hW : ∀ c, PutW c → W c) (log₀ : Li
   have hbne : I.buf ≠ I.tbl := fun e => hL.bufNe I.tbl (by simp) e.symm
   have hi₂ : MInv L E u I m₀.next M₂ := {
     ok := hok₂
-    ext := hpre.ext.of_ext (by rw [hk₂.ext, tblMem_extDefs, resetOf_extDefs hR, hp₁.ext])
+    ext := hpre.ext.of_ext (by rw [hk₂.ext, tblMem_extCalls, resetOf_extCalls hR, hp₁.ext])
     gb := {
       pc := by obtain ⟨blk, hb, hr⟩ := hpre.pc; exact ⟨blk, (hg _ (by simp)).trans hb, hr⟩
       ph := by obtain ⟨blk, hb, hr⟩ := hpre.ph; exact ⟨blk, (hg _ (by simp)).trans hb, hr⟩

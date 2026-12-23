@@ -17,7 +17,7 @@ holds the letters, all below `b`; the locals' blocks `b` to `b + 5`
 (`buf`, `sum`, `n`, `i`, `len`, `shown`) are private cells of 16, 8, 4,
 4, 4 and 4 bytes. A memory whose blocks below `b + 6` are as they were
 keeps it (`RInv.of_low`: so the calls of `print_ulong` and `putchar`,
-`RInv.keepsE`, `RInv.bindExt`, and the comparisons a condition may
+`RInv.keepsE`, `RInv.recordExt`, and the comparisons a condition may
 record, `RInv.observed`), as do writes to the locals (`RInv.setMem`,
 `RInv.storeMem`, `RInv.resetOf`) and a call of `roman`, which writes into
 `buf` only (`RInv.rmRet`). What the cells hold is said apart from `RInv`,
@@ -102,13 +102,13 @@ theorem RInv.keepsE (h : RInv L E u bl rb bp bc b M) (hk : KeepsE M M') (hok : M
   exact ⟨h.of_low hlow hk.next_le hok hext, hlow⟩
 
 /-- The binding of `putchar`'s definition by a call of it keeps `RInv`. -/
-theorem RInv.bindExt (h : RInv L E u bl rb bp bc b M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem RInv.recordExt (h : RInv L E u bl rb bp bc b M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int y] hh t knr) :
-    RInv L E u bl rb bp bc b (M.bindExt "putchar" hh t knr) :=
-  { h with ok := h.ok.bindExt _ _ _ _, ext := ExtInv.bindExt rfl hx }
+    RInv L E u bl rb bp bc b (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int y]⟩) :=
+  { h with ok := h.ok.recordExt _ _ _, ext := ExtInv.recordExt rfl hx }
 
-theorem low_bindExt {b : BlockId} {M : Mem} {s : String} {hh : Nat} {t : FunType} {knr : Bool} :
-    Low b M (M.bindExt s hh t knr) := fun _ _ => rfl
+theorem low_recordExt {b : BlockId} {M : Mem} {s : String} {hh : Nat} {c : ExtCall} :
+    Low b M (M.recordExt s hh c) := fun _ _ => rfl
 
 /-- The comparisons a condition records keep `RInv`. -/
 theorem RInv.observed (h : RInv L E u bl rb bp bc b M) (ho : Observed M M') : RInv L E u bl rb bp bc b M' := by
@@ -164,7 +164,7 @@ theorem RInv.setMem (h : RInv L E u bl rb bp bc b M) {c : BlockId} (h1 : b ≤ c
       | some blk =>
         obtain ⟨blk'', hb'', -, hs⟩ := setMem_flags hb off bs
         rw [hb'] at hb''; cases hb''; exact ⟨blk, rfl, hs⟩)
-    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _) (h.ext.of_ext setMem_extDefs)
+    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _) (h.ext.of_ext setMem_extCalls)
 
 /-- **A store to a local's block** keeps `RInv`. -/
 theorem RInv.storeMem (h : RInv L E u bl rb bp bc b M) {c : BlockId} (h1 : b ≤ c) (h2 : c < b + 6) (n : Nat)
@@ -185,7 +185,7 @@ theorem RInv.resetOf (h : RInv L E u bl rb bp bc b M) {c : BlockId} (h1 : b ≤ 
         obtain ⟨blk'', hb'', -, hs⟩ := resetOf_flags hr hb
         rw [hb'] at hb''; cases hb''; exact ⟨blk, rfl, hs⟩)
     (fun _ _ hc => resetOf_cellAt hr hc) (resetOf_next hr) (h.ok.resetOf (h.priv c h1 h2) hr)
-    (h.ext.of_ext (resetOf_extDefs hr))
+    (h.ext.of_ext (resetOf_extCalls hr))
 
 /-- **A call of `roman`** keeps `RInv`: it writes into `buf` only, and
 keeps the rest (`RmRet`), and the blocks of the other locals. -/
@@ -208,7 +208,7 @@ theorem RInv.rmRet (h : RInv L E u bl rb bp bc b M) {k : Nat} (hR : RmRet b k M 
       obtain ⟨p1, p2, p3, p4, p5, p6, p7⟩ := hok'
       rw [← he] at p2 p3 p4 p5 p7
       exact ⟨p1, p2, p3, p4, p5, p6, p7⟩)
-    hw.next hokc (h.ext.of_ext hw.extDefs)
+    hw.next hokc (h.ext.of_ext hw.extCalls)
   have hmn : mc.next = M.next := hw.next
   refine ⟨(hmc.keepsE (KeepsE.of_keeps hk) hok (hmc.ext.of_ext hk.ext)).1, fun c hc hne => ?_⟩
   rw [hk.old c (by rw [hmn]; have := h.next; bomega), hw.blocks_ne hne]
@@ -271,7 +271,7 @@ theorem reach_pcReadyR (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (h
   rw [he] at hx
   have hw := Writes.single (sp := sp) hr
   exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw))
-    (hk _ _ hw (hi.bindExt hx) low_bindExt)
+    (hk _ _ hw (hi.recordExt hx) low_recordExt)
 end
 
 end TrackerTheorems.Roman

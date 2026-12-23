@@ -527,14 +527,14 @@ theorem InvAt.resSize {fl vo : Bool} {ps : List Program} [Profiles ps] {v k a st
 
 /-- `MemEq` is kept by a pick of the second block. -/
 theorem memEq_commit {mC mL : C.Mem} (h : MemEq mC mL) (p : C.Ptr) (s : Bool) : MemEq (mC.commit p s) (mL.commit p s) := by
-  have he : (mL.commit p s).extDefs = mL.extDefs := by unfold C.Mem.commit; split <;> (try split) <;> rfl
-  show (mC.commit p s).withExt (mL.commit p s).extDefs = mL.commit p s
+  have he : (mL.commit p s).extCalls = mL.extCalls := by unfold C.Mem.commit; split <;> (try split) <;> rfl
+  show (mC.commit p s).withExt (mL.commit p s).extCalls = mL.commit p s
   rw [he, commit_ext, h]
 
 /-- `MemEq` is kept by an update of a block. -/
 theorem memEq_upd {mC mL : C.Mem} (h : MemEq mC mL) (b : C.BlockId) (blk : C.Block) :
     MemEq (mC.update b blk) (mL.update b blk) := by
-  show (mC.update b blk).withExt mL.extDefs = mL.update b blk
+  show (mC.update b blk).withExt mL.extCalls = mL.update b blk
   rw [update_ext, h]
 
 /-- The result object's pointer is pinned in the memory after the store

@@ -45,7 +45,7 @@ theorem objPos_commitAdd {m : Mem} (hp : ObjPos m) (p : Ptr) (k : Int) : ObjPos 
 
 theorem objPos_bumpAmb {m : Mem} (hp : ObjPos m) : ObjPos m.bumpAmb := hp
 
-theorem objPos_bindExt {m : Mem} (hp : ObjPos m) (sym h t knr) : ObjPos (m.bindExt sym h t knr) := hp
+theorem objPos_recordExt {m : Mem} (hp : ObjPos m) (sym h c) : ObjPos (m.recordExt sym h c) := hp
 
 /-- Pushing or popping a view at a handoff (#699) keeps the blocks. -/
 theorem objPos_pushView {m : Mem} (hp : ObjPos m) : ObjPos m.pushView := hp
@@ -299,7 +299,7 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
       exact objPos_vaInstall (objPos_alloc (objPos_alloc (objPos_bindParams hb (hO.params hdef) (hp _ rfl))
         (by decide)) (Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_max_right _ _))) _ _ _
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
-      cases hm'; exact objPos_pushView (objPos_bindExt (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl)))) _ _ _ _)
+      cases hm'; exact objPos_pushView (objPos_recordExt (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl)))) _ _ _)
     | placeRefused => cases hm'
     | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
       obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv

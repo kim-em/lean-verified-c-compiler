@@ -221,10 +221,10 @@ theorem main_spec (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (log₀ : List
   have hw' : Writes output (evs ++ [.extCall "putchar" [.mk 32 (charArg '\n')] sp, .extRet (some (.mk 32 rv)) ops]) := by
     simpa [output] using hw.append (Writes.single hr')
   have hPc := hP _ (WritesPre.done hw')
-  have hI₉ := hI.bindExt hx
+  have hI₉ := hI.recordExt hx
   -- `return 0;`
   rw [show ["i", "start"].length = 2 from rfl]
-  have hal₉ : ∀ c ∈ List.range' b 2, (M.bindExt "putchar" hh t' knr).isAlive c := by
+  have hal₉ : ∀ c ∈ List.range' b 2, (M.recordExt "putchar" hh (ExtCallOK.record hx)).isAlive c := by
     intro c hc
     have hc' : c = b ∨ c = b + 1 := by simp [List.mem_range'] at hc; omega
     rcases hc' with rfl | rfl

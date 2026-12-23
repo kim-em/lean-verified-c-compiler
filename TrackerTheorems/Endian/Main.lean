@@ -197,7 +197,7 @@ theorem main_spec (hL : SbLink L u) (hH : HexLink L E u bc bh) (hC : L.comps u =
   have hout₁ : output = line0To 8 ++ '\n' :: (hex8 (totalTo 1000) ++ ['\n']) := by rw [output, line0]; simp
   refine reach_putc hH hW (mA_unit u b) hM.ok hM.ext hM.pc (x := 10) rfl charArg_nl hout₁ hP hw
     fun evs₁ hh t' knr hw₁ hx₁ => ?_
-  have hM₁ := hM.bindExt hx₁
+  have hM₁ := hM.recordExt hx₁
   have hP₁ : P (log₀ ++ evs₁) := hP _ (by rw [← output_hex]; exact (WritesPre.done hw₁).append _)
   refine reach_of_rule exec_nullSeq hP₁ ?_
   -- `for (i = 0; i < 1000; i++) …`
@@ -205,9 +205,9 @@ theorem main_spec (hL : SbLink L u) (hH : HexLink L E u bc bh) (hC : L.comps u =
   refine reach_of_rule (exec_assignStmt (v := 0) ⟨⟨.local "i", tI, ps 40 8 459, rfl, by simp [refBlock, mA_i], rfl,
     declVol_mA (.inr (.inr (.inl rfl))), access_tI hT⟩, hM₁.ci, rfl⟩) hP₁ (reach_of_rule exec_nullSeq hP₁ ?_)
   have hM₂ := hM₁.storeMem hlt (c := b + 2) (by bomega) (by bomega) 4 0
-  have hi₂ : cellVal (storeMem (M.bindExt "putchar" hh t' knr) (b + 2) 4 0) (b + 2) 4 true 4 = some ((0 : Nat) : Int) := by
+  have hi₂ : cellVal (storeMem (M.recordExt "putchar" hh (ExtCallOK.record hx₁)) (b + 2) 4 0) (b + 2) 4 true 4 = some ((0 : Nat) : Int) := by
     rw [cellVal_storeMem' hM₁.ci, (mLV_i_int hT).wrap (by simp [Fits])]; rfl
-  have ht₂ : cellVal (storeMem (M.bindExt "putchar" hh t' knr) (b + 2) 4 0) (b + 1) 4 false 4 =
+  have ht₂ : cellVal (storeMem (M.recordExt "putchar" hh (ExtCallOK.record hx₁)) (b + 2) 4 0) (b + 1) 4 false 4 =
       some ((totalTo 0 : Nat) : Int) := by
     rw [cellVal_storeMem_ne (by bomega)]; exact ht
   refine Exec.reach (loop2 (Q := fun st => ∃ M, st = .stmt .null _ (mA u b) [] M ∧ MInv L E u bs bc bh N b M ∧
@@ -234,9 +234,9 @@ theorem main_spec (hL : SbLink L u) (hH : HexLink L E u bc bh) (hC : L.comps u =
   rw [hfor]
   refine hexLoop_spec hH hW (mA_unit u b) rfl hexVars_mA (n := 8) (v := T) (by decide) Inv
     (fun j M hi => ⟨hi.1.ok, hi.1.ext, hi.2.2, hi.2.1, hi.1.pc, hi.1.table⟩)
-    (fun j M hh t knr y hj hi hx => ⟨(hi.1.bindExt hx).storeMem hlt (by bomega) (by bomega) 4 _,
+    (fun j M hh t knr y hj hi hx => ⟨(hi.1.recordExt hx).storeMem hlt (by bomega) (by bomega) 4 _,
       by rw [cellVal_storeMem_ne (by bomega)]; exact hi.2.1,
-      by rw [cellVal_storeMem' (hi.1.bindExt hx).ck, (mLV_k_int hT).wrap (by simp only [Fits, hexI, ↓reduceIte]; omega)]⟩)
+      by rw [cellVal_storeMem' (hi.1.recordExt hx).ck, (mLV_k_int hT).wrap (by simp only [Fits, hexI, ↓reduceIte]; omega)]⟩)
     log₀ (pre := line0To 8 ++ ['\n']) (rest := ['\n']) (fun p hp => hP p (by rw [← hout₂]; exact hp))
     (fun evs₂ M₄ hw₂ hi₄ => ?_) 8 0 rfl _ evs₁ hInv₀ (by simpa [hexPreN] using hw₁)
   obtain ⟨hM₄, -, -⟩ := hi₄
@@ -246,11 +246,11 @@ theorem main_spec (hL : SbLink L u) (hH : HexLink L E u bc bh) (hC : L.comps u =
   -- `putchar('\n');`
   refine reach_putc hH hW (mA_unit u b) hM₄.ok hM₄.ext hM₄.pc (x := 10) rfl charArg_nl hout₂.symm hP hw₂
     fun evs₃ hh₃ t₃ knr₃ hw₃ hx₃ => ?_
-  have hM₅ := hM₄.bindExt hx₃
+  have hM₅ := hM₄.recordExt hx₃
   rw [hout₂] at hw₃
   have hP₃ : P (log₀ ++ evs₃) := hP _ (WritesPre.done hw₃)
   -- `return 0;`
-  have hal₅ : ∀ c ∈ List.range' b 4, (M₄.bindExt "putchar" hh₃ t₃ knr₃).isAlive c := by
+  have hal₅ : ∀ c ∈ List.range' b 4, (M₄.recordExt "putchar" hh₃ (ExtCallOK.record hx₃)).isAlive c := by
     intro c hc
     have hc' : c = b ∨ c = b + 1 ∨ c = b + 2 ∨ c = b + 3 := by simp [List.mem_range'] at hc; omega
     rcases hc' with rfl | rfl | rfl | rfl
