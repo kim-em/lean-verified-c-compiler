@@ -101,6 +101,15 @@ theorem fixA_livePtr (S : List BlockId) (m : Mem) (p : Ptr) : Mem.LivePtr (fixA 
   | addr => exact Iff.rfl
   | amb b₁ b₂ => exact h b₂
 
+theorem norm_norm (m : Mem) (p : Ptr) : m.norm (m.norm p) = m.norm p := by
+  cases p with
+  | amb b₁ b₂ i s =>
+    cases h : m.choiceOf i with
+    | some c => cases c <;> simp [Mem.norm, h]
+    | none =>
+      cases h₂ : m.aliveB b₂ <;> cases h₁ : m.aliveB b₁ <;> simp [Mem.norm, h, h₁, h₂]
+  | _ => rfl
+
 /-- Block `b` of `m`, if any, has an address. -/
 def Addressed (m : Mem) (b : BlockId) : Prop := ∀ blk, m.blocks b = some blk → blk.addr.isSome
 
@@ -317,6 +326,167 @@ theorem revealDead_back (hI : MemInv ta m f) {S : List BlockId} {q : Ptr}
           | some blk => simp [hb] at e; exact ⟨blk, hb, e⟩
       simp [blkList, hq, hd] at h₀
 
+theorem blkList_norm (m : Mem) (p : Ptr) : blkList m (m.norm p) = blkList m p := by
+  unfold blkList; rw [norm_norm]
+
+theorem fragBlocks_cons_frag {m : Mem} {p : Ptr} {i : Nat} {bs : List AByte} :
+    fragBlocks m (.frag p i :: bs) = blkList m p ++ fragBlocks m bs := rfl
+
+theorem fragBlocks_cons_other {m : Mem} {x : AByte} {bs : List AByte} (hx : ∀ p i, x ≠ .frag p i) :
+    fragBlocks m (x :: bs) = fragBlocks m bs := by
+  cases x with
+  | frag p i => exact absurd rfl (hx p i)
+  | _ => rfl
+
+theorem fragBlocks_grow {m m' : Mem} (hg : Grow m m') (bs : List AByte) : fragBlocks m' bs = fragBlocks m bs := by
+  unfold fragBlocks; congr 1; funext x; cases x <;> simp [blkList_grow hg]
+
+theorem fragBlocks_fixA (S : List BlockId) (m : Mem) (bs : List AByte) :
+    fragBlocks (fixA ta S m) bs = fragBlocks m bs := by
+  unfold fragBlocks; congr 1; funext x; cases x <;> simp [fixA_blkList]
+
+/-- **Exposing fragments** at `fixA ta S m`, all of whose blocks are in
+`S`, is exposing them at `m` at their target addresses; their blocks
+are then placed. -/
+theorem exposeFrags_back : ∀ (bs : List AByte) {m : Mem}, MemInv ta m f → ∀ {S : List BlockId},
+    (∀ b ∈ fragBlocks m bs, b ∈ S) → ∀ {M' : Mem}, Mem.ExposeFrags (fixA ta S m) bs M' →
+    ∃ m', Mem.ExposeFrags m bs m' ∧ MemInv ta m' f ∧ Grow m m' ∧ fixA ta S m' = M' ∧
+      ∀ b ∈ fragBlocks m bs, Addressed m' b
+  | [], m, hI, S, _, M', h => by
+    generalize hM : fixA ta S m = M at h
+    cases h
+    exact ⟨m, .nil, hI, Grow.refl m, hM, by simp [fragBlocks]⟩
+  | x :: bs, m, hI, S, hS, M', h => by
+    generalize hM : fixA ta S m = M at h
+    cases h with
+    | @fragLive _ M₁ _ p i _ v hl hp hrest =>
+      subst hM
+      rw [fixA_norm] at hl hp
+      rw [fixA_livePtr] at hl
+      rw [fragBlocks_cons_frag] at hS ⊢
+      obtain ⟨m₁, hp₁, hI₁, hg₁, e₁, ha₁⟩ := hI.ptrToInt_back (q := m.norm p)
+        (fun b hb => hS b (List.mem_append_left _ (by rwa [blkList_norm] at hb))) (norm_norm m p) hp
+      subst e₁
+      obtain ⟨m', hE, hI', hg', e', ha'⟩ := exposeFrags_back bs hI₁ (S := S)
+        (fun b hb => hS b (List.mem_append_right _ (by rwa [fragBlocks_grow hg₁] at hb))) hrest
+      refine ⟨m', .fragLive hl hp₁ hE, hI', hg₁.trans hg', e', fun b hb => ?_⟩
+      rcases List.mem_append.1 hb with hb | hb
+      · exact hg'.addressed (ha₁ b (by rwa [blkList_norm]))
+      · exact ha' b (by rwa [fragBlocks_grow hg₁])
+    | @fragDead _ M₁ _ p i _ hl hd hrest =>
+      subst hM
+      rw [fixA_norm] at hl hd
+      rw [fixA_livePtr] at hl
+      rw [fragBlocks_cons_frag] at hS ⊢
+      obtain ⟨m₁, hd₁, hI₁, hg₁, e₁, ha₁⟩ := hI.revealDead_back (q := m.norm p)
+        (fun b hb => hS b (List.mem_append_left _ (by rwa [blkList_norm] at hb))) (norm_norm m p) hl hd
+      subst e₁
+      obtain ⟨m', hE, hI', hg', e', ha'⟩ := exposeFrags_back bs hI₁ (S := S)
+        (fun b hb => hS b (List.mem_append_right _ (by rwa [fragBlocks_grow hg₁] at hb))) hrest
+      refine ⟨m', .fragDead hl hd₁ hE, hI', hg₁.trans hg', e', fun b hb => ?_⟩
+      rcases List.mem_append.1 hb with hb | hb
+      · exact hg'.addressed (ha₁ b (by rwa [blkList_norm]))
+      · exact ha' b (by rwa [fragBlocks_grow hg₁])
+    | other hx hrest =>
+      subst hM
+      rw [fragBlocks_cons_other hx] at hS ⊢
+      obtain ⟨m', hE, hI', hg', e', ha'⟩ := exposeFrags_back bs hI hS hrest
+      exact ⟨m', .other hx hE, hI', hg', e', ha'⟩
+
+/-- **Revealing fragments** at `fixA ta S m` (for a read as a pointer),
+all of whose blocks are in `S`, is revealing them at `m`. -/
+theorem revealFrags_back : ∀ (bs : List AByte) {m : Mem}, MemInv ta m f → ∀ {S : List BlockId},
+    (∀ b ∈ fragBlocks m bs, b ∈ S) → ∀ {M' : Mem}, Mem.RevealFrags (fixA ta S m) bs M' →
+    ∃ m', Mem.RevealFrags m bs m' ∧ MemInv ta m' f ∧ Grow m m' ∧ fixA ta S m' = M' ∧
+      ∀ b ∈ fragBlocks m bs, Addressed m' b
+  | [], m, hI, S, _, M', h => by
+    generalize hM : fixA ta S m = M at h
+    cases h
+    exact ⟨m, .nil, hI, Grow.refl m, hM, by simp [fragBlocks]⟩
+  | x :: bs, m, hI, S, hS, M', h => by
+    generalize hM : fixA ta S m = M at h
+    cases h with
+    | @fragLive _ M₁ _ p i _ hl hp hrest =>
+      subst hM
+      rw [fixA_norm] at hl hp
+      rw [fixA_livePtr] at hl
+      rw [fragBlocks_cons_frag] at hS ⊢
+      obtain ⟨m₁, hp₁, hI₁, hg₁, e₁, ha₁⟩ := hI.revealPtr_back (q := m.norm p)
+        (fun b hb => hS b (List.mem_append_left _ (by rwa [blkList_norm] at hb))) (norm_norm m p) hp
+      subst e₁
+      obtain ⟨m', hE, hI', hg', e', ha'⟩ := revealFrags_back bs hI₁ (S := S)
+        (fun b hb => hS b (List.mem_append_right _ (by rwa [fragBlocks_grow hg₁] at hb))) hrest
+      refine ⟨m', .fragLive hl hp₁ hE, hI', hg₁.trans hg', e', fun b hb => ?_⟩
+      rcases List.mem_append.1 hb with hb | hb
+      · exact hg'.addressed (ha₁ b (by rwa [blkList_norm]))
+      · exact ha' b (by rwa [fragBlocks_grow hg₁])
+    | @fragDead _ M₁ _ p i _ hl hd hrest =>
+      subst hM
+      rw [fixA_norm] at hl hd
+      rw [fixA_livePtr] at hl
+      rw [fragBlocks_cons_frag] at hS ⊢
+      obtain ⟨m₁, hd₁, hI₁, hg₁, e₁, ha₁⟩ := hI.revealDead_back (q := m.norm p)
+        (fun b hb => hS b (List.mem_append_left _ (by rwa [blkList_norm] at hb))) (norm_norm m p) hl hd
+      subst e₁
+      obtain ⟨m', hE, hI', hg', e', ha'⟩ := revealFrags_back bs hI₁ (S := S)
+        (fun b hb => hS b (List.mem_append_right _ (by rwa [fragBlocks_grow hg₁] at hb))) hrest
+      refine ⟨m', .fragDead hl hd₁ hE, hI', hg₁.trans hg', e', fun b hb => ?_⟩
+      rcases List.mem_append.1 hb with hb | hb
+      · exact hg'.addressed (ha₁ b (by rwa [blkList_norm]))
+      · exact ha' b (by rwa [fragBlocks_grow hg₁])
+    | other hx hrest =>
+      subst hM
+      rw [fragBlocks_cons_other hx] at hS ⊢
+      obtain ⟨m', hE, hI', hg', e', ha'⟩ := revealFrags_back bs hI hS hrest
+      exact ⟨m', .other hx hE, hI', hg', e', ha'⟩
+
 end MemInv
+
+/-- An integer byte's value at `fixA ta S m` is its value at `m` once
+the blocks of its fragment are placed. -/
+theorem intByte_fixA {S : List BlockId} {m : Mem} {x : AByte}
+    (h : ∀ p i, x = .frag p i → ∀ b ∈ blkList m p, Addressed m b) :
+    (fixA ta S m).intByte x = m.intByte x := by
+  cases x with
+  | frag p i =>
+    have h := h p i rfl
+    simp only [Mem.intByte, fixA_norm]
+    congr 1
+    unfold blkList at h
+    cases hn : m.norm p with
+    | blk b off s =>
+      rw [hn] at h
+      simp only [Mem.fragAddr, fixA_blocks]
+      cases hb : m.blocks b with
+      | none => rfl
+      | some blk => rw [Option.map_some, fixBlk_of_addr (h b (by simp) blk hb)]
+    | addr a => rfl
+    | amb b₁ b₂ i' s =>
+      rw [hn] at h
+      simp only [Mem.fragAddr, Mem.ptrAddr, fixA_blocks]
+      cases hb : m.blocks b₂ with
+      | none => rfl
+      | some blk =>
+        simp only [Option.map_some]
+        by_cases hal : blk.alive = true
+        · have : m.aliveB b₂ = true := by simp [Mem.aliveB, hb, hal]
+          rw [fixBlk_of_addr (h b₂ (by simp [this]) blk hb)]
+        · rw [fixBlk_alive]; simp [hal]
+  | _ => rfl
+
+theorem intBytes_fixA {S : List BlockId} {m : Mem} {bs : List AByte}
+    (h : ∀ b ∈ fragBlocks m bs, Addressed m b) : (fixA ta S m).intBytes bs = m.intBytes bs := by
+  induction bs with
+  | nil => rfl
+  | cons x bs ih =>
+    have hx : (fixA ta S m).intByte x = m.intByte x := intByte_fixA fun p i e b hb => by
+      subst e; exact h b (by rw [MemInv.fragBlocks_cons_frag]; exact List.mem_append_left _ hb)
+    have hbs : ∀ b ∈ fragBlocks m bs, Addressed m b := fun b hb => h b (by
+      cases x with
+      | frag p i => rw [MemInv.fragBlocks_cons_frag]; exact List.mem_append_right _ hb
+      | _ => exact hb)
+    have := ih hbs
+    simp only [Mem.intBytes, List.mapM_cons] at this ⊢
+    rw [hx, this]
 
 end VerifiedCC.Bridge
