@@ -6250,3 +6250,11 @@ theorem ei_ptr_diff_enum_refused :
     (idsOf (check (withPL #[.expr (ex (.ptrDiff pV pV 4) eQ)])),
       VerifiedCC.Frontend.Typed.check (withPL #[.expr (ex (.ptrDiff pV pV 4) eQ)])) = (["slice.type"], false) := by
   decide +kernel
+
+/-- A call without a prototype through a pointer to a function passes
+pointers only, and none to an enumerated type until E3-ii
+(`unprotoPtrArg`); a pointer to `int` is passed. -/
+theorem ei_unproto_enum_ptr_arg_refused : True := by
+  run_tac expectEqI (ids? "enum e { A }; int f(int (*g)()) { enum e x = A; return g(&x); }") (some ["slice.call"])
+  run_tac expectEqI (ids? "int f(int (*g)()) { int x = 0; return g(&x); }") (some [])
+  trivial
