@@ -328,7 +328,8 @@ theorem multidim_outside : True := by
   run_tac expectEq (rejections "struct __attribute__((packed)) S { char c; int x; }; long f(struct S (*p)[2], struct S (*q)[2]) { return q - p; }") ["slice.type", "slice.type"]
   run_tac expectEq ((rejections "int f(void) { int a[2][2] = {{1, 2}, {3, 4}}; return a[1][0]; }").contains "slice.init") true
   run_tac expectEq ((rejections "int f(void) { char a[2][3] = {\"ab\", \"cd\"}; return a[1][0]; }").contains "slice.init") true
-  run_tac expectEq (rejections "int f(volatile int (*p)[2]) { return 0; }") ["slice.type", "slice.type"]
+  -- A pointer to a volatile array is a pointer to volatile (#1190 (a)).
+  run_tac expectEq (rejections "int f(volatile int (*p)[2]) { return 0; }") []
   trivial
 
 end VerifiedCC.MultidimTests

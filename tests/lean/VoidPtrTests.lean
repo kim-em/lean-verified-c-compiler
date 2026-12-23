@@ -137,13 +137,20 @@ theorem voidptr_types : True := by
   run_tac expectEq (rejections "void *f(int c, int *a, void *b) { return c ? a : b; }") []
   trivial
 
-/-- **`const void *` is in, `volatile void *` stays outside**: `void` as a
+/-- `volatile void *`, at the slice's qualifiers. -/
+def volVoidPtrTy : QualType := .mk (.pointer (.mk .void { volatile := true } none)) {} none
+
+/-- **`const void *` is in, and so is `volatile void *`**: `void` as a
 pointer's target takes the slice's qualifiers (`Slice.sliceQuals`, the
-qualifiers slice: `const` or not, not `volatile`). The library's
-`memcpy`, whose source parameter is a `const void *`, is called. -/
+qualifiers slice: `const` or not, not `volatile`), and a pointer to
+`volatile void` is a pointer to volatile (`Slice.volPtrTy`, #1190 (a)),
+of the value view (`Slice.QualType.sliceP?`) but not of the strict one
+(`slice?`). The library's `memcpy`, whose source parameter is a
+`const void *`, is called. -/
 theorem voidptr_qualified : True := by
-  run_tac expectEq (rejections "void f(volatile void *p) { }") ["slice.type", "slice.type"]
-  run_tac expectEq (rejections "void f(const volatile void *p) { }") ["slice.type", "slice.type"]
+  run_tac expectEq (Slice.QualType.slice? volVoidPtrTy, Slice.QualType.sliceP? volVoidPtrTy) (none, some (.ptr .void))
+  run_tac expectEq (rejections "void f(volatile void *p) { }") []
+  run_tac expectEq (rejections "void f(const volatile void *p) { }") []
   run_tac expectEq (rejections "int f(const void *p) { return *(const unsigned char *)p; }") []
   run_tac expectEq (rejections "void *memcpy(void *restrict d, const void *restrict s, unsigned long n); struct s { int a; } x, y; void f(void) { memcpy(&x, &y, sizeof y); }") []
   trivial
