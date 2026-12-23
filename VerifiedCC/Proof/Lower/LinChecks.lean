@@ -1207,8 +1207,9 @@ theorem lowSL_ok {vo : Bool} {fl : Bool} {ret : QualType} :
 end
 
 /-- `lowS_ok` for the entry statement's lowering (`LowEntryAt`): the
-body's, or `C.volEntry`'s, marked, which `Every` does not see
-(`markInits_congr`). -/
+body's, or `C.volEntry`'s, marked. The predicates checked here (`IOkAt`,
+`COk`, `ROk`) do not look at a load's kind, so the marking preserves
+them (`markInits_congr`). -/
 theorem lowEntry_ok {ret : QualType} {fl : Bool} {X : SCtx} {b : FunctionBody} {n S n'}
     (h : LowEntryAt fl X b n S n') (hN : ∀ x s, X.E.slotOf x = some s → s < N) (hV : LocNV true X)
     (ht : Typed.stmt Y ret b.body fl false true = true)

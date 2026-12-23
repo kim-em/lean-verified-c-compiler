@@ -550,7 +550,7 @@ theorem e2e_store_indet (x : BitVec 32) :
 /-- **The lowered `*p` steps**, reading 7. -/
 theorem e2e_load_steps : ∃ m', VolInstrStep G ρ vl (mem 8 seven vI2)
     (.vol false 20 (.mk 32 (BitVec.ofInt 32 7))) (ρ.set ⟨.int .b32 true, ⟨2⟩⟩ (.int 7)) m' :=
-  ⟨_, .load (q := .blk 0 4 .whole) (b := 0) (off := 4) (base := 16) rfl
+  ⟨_, .load (q := .blk 0 4 .whole) (b := 0) (off := 4) (base := 16) nofun rfl
     (Mem.LoadV.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl C.SemTestsVolatile.decode7) (by simp))
     (C.SemTestsVolatile.reveal16 (off := 4)) .int⟩
 
@@ -833,7 +833,7 @@ theorem e2e_load_pick (y0 y1 y2 y3 : BitVec 8) :
   have hs : VolInstrStep G ρ vl (mem 8 undefs vI2)
       (.vol false (base + 4) (.mk 32 (BitVec.ofInt 32 (C.intOfBytes true [y0, y1, y2, y3]))))
       (ρ.set ⟨.int .b32 true, ⟨2⟩⟩ (.int (C.intOfBytes true [y0, y1, y2, y3]))) m₁ :=
-    .load (q := .blk 0 4 .whole) (b := 0) (off := 4) (base := base) rfl
+    .load (q := .blk 0 4 .whole) (b := 0) (off := 4) (base := base) nofun rfl
       (.wide (xs := [y0, y1, y2, y3]) rfl h₁ (by simp [Cfg.chunkOf, Bits.bytes, Bits.n, C.Chunk.size]) (.mk rfl rfl rfl ⟨0, Nat.zero_lt_succ _, rfl⟩) h₂) hr .int
   refine ⟨base, m₁, hs, ?_⟩
   obtain ⟨b, off, m₁', v, base', m₂, bits, -, -, hvv, -, hρ, hstep⟩ :=
@@ -1081,14 +1081,29 @@ def arrVol (src : String) : List (Bool × Bool) := match parse src with
 #guard accBoth "void f(int x) { x = 1; }" = ["scope []", "store i32 @&slot0 1:i32 al4", "end"]
 #guard accBoth "int f(volatile int *p) { return *p; }" =
   ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload i32 @t0 al4 char", "ret t1", "end"]
--- These definitions are typed at `vol := true` only.
+-- The two volatile-parameter definitions `void f(volatile int x) { x = 1; }`
+-- and `int f(int a, volatile int x, volatile char c) { ... }`, and the
+-- other fixtures above (the volatile pointer parameter, the memory
+-- result, the `goto`, the `switch`), are typed at `vol := true` only.
 #guard typedV "void f(volatile int x) { x = 1; }" = [false, true]
 #guard typedV "int f(int a, volatile int x, volatile char c) { return a + x + c; }" = [false, true]
+#guard typedV "int f(volatile int x, int *volatile p) { return x + *p; }" = [false, true]
+#guard typedV "struct S { long a, b, c; }; struct S f(volatile int x) { struct S r = {x, 2, 3}; return r; }" = [false, true]
+#guard typedV "int f(volatile int x) { goto l; l: return x; }" = [false, true]
+#guard typedV "int f(volatile int x) { switch (x) { case 1: return 2; } return x; }" = [false, true]
+-- The parameter's qualifier alone needs `vol := true`: an empty body.
+#guard typedV "void f(volatile int x) {}" = [false, true]
+#guard typedV "void f(int x) {}" = [true, true]
 
-/-- Every `entry` read of a lowered statement is of a slot (`&slotN`),
-as `IR.LoadOk` asks of one, and the number of them. -/
+/-- Every `entry` read of a lowered statement is an ordinary `load` whose
+operand is literally a slot's address (`&slotN`), and the number of
+them; a `vload` marked `entry` fails the scan. The literal `&slotN` is a
+property of the lowering (it reads the parameter's slot by name),
+stronger than `IR.LoadOk`, which asks only that the resolved block be
+one of the activation's slots. -/
 def entryReads : Lc.Stmt → Bool × Nat
   | .instr (.load _ p _ .entry) => (match p with | .slot _ => true | _ => false, 1)
+  | .instr (.vload _ _ _ .entry) => (false, 1)
   | .seq a b | .ite _ a b =>
     let (x, n) := entryReads a
     let (y, k) := entryReads b
@@ -1114,5 +1129,175 @@ def entryReadsOf (fl : Bool) (src : String) : Option (Bool × Nat) :=
   [some (true, 1), some (true, 1)]
 #guard [false, true].map (entryReadsOf · "int f(volatile int *p, int x) { volatile int y = x; return *p + y; }") =
   [some (true, 0), some (true, 0)]
+-- The scan rejects a `vload` marked `entry`, whatever its operand.
+#guard entryReads (.instr (.vload (t := .int .b32 true) ⟨0⟩ (.slot 0) 4 .entry)) = (false, 1)
+#guard entryReads (.instr (.vload (t := .int .b32 true) ⟨2⟩ (.temp ⟨1⟩) 4 .entry)) = (false, 1)
+#guard entryReads (.seq (.instr (.load (t := .int .b32 true) ⟨0⟩ (.slot 0) 4 .entry))
+  (.instr (.vload (t := .int .b32 true) ⟨1⟩ (.slot 0) 4 .entry))) = (false, 2)
+
+-- A plain parameter between two volatile ones: entry pairs for slots 0
+-- and 2, in that order, none for slot 1.
+#guard accBoth "int f(volatile int x, int a, volatile int y) { return x + a + y; }" =
+  ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4", "t1 := load i32 @&slot2 al4 entry",
+    "vstore i32 @&slot2 t1 al4", "scope []", "t2 := vload i32 @&slot0 al4 char", "t3 := load i32 @&slot1 al4 char",
+    "t4 := (t2 + t3)", "t5 := vload i32 @&slot2 al4 char", "t6 := (t4 + t5)", "ret t6", "end", "end"]
+
+/-- Function `f` of `src`, lowered at the flag `fl`. -/
+def fnOf (src : String) (fl : Bool := false) : Option Lc.Func := match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p fl with
+    | .ok u => u.funcs.find? (·.name.name == "f")
+    | .error _ => none
+
+-- A variadic definition (C's `internalVa` also enters at `volEntry`): the
+-- named parameter's entry pair, and the variadic entry record kept, as
+-- for the plain control.
+#guard accBoth "int f(volatile int x, ...) { return x; }" =
+  ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4", "scope []",
+    "t1 := vload i32 @&slot0 al4 char", "ret t1", "end", "end"]
+#guard [false, true].map (fun fl => (fnOf "int f(volatile int x, ...) { return x; }" fl).map (·.va)) =
+  [some (some (8, 48, 0)), some (some (8, 48, 0))]
+#guard (fnOf "int f(int x, ...) { return x; }").map (·.va) = some (some (8, 48, 0))
+
+/-- The `goto`s of a lowered statement, each with its label and path. -/
+def gotos : Lc.Stmt → List (Nat × List (List SlotId))
+  | .goto l p => [(l, p)]
+  | .seq a b | .ite _ a b => gotos a ++ gotos b
+  | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b | .dynExit _ b => gotos b
+  | _ => []
+
+-- A `goto` into the scope of a non-VLA object (C17 6.8.6.1p1) inside the
+-- entry block: the target's path is the entry block's scope, the body's,
+-- then `y`'s (slot 1).
+#guard accBoth "int f(volatile int x) { goto in; { int y; in: y = x; return y; } }" =
+  ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4", "scope []", "goto 0", "scope [1]",
+    "label 0", "t1 := vload i32 @&slot0 al4 char", "store i32 @&slot1 t1 al4", "end", "t2 := load i32 @&slot1 al4 char",
+    "ret t2", "end", "end", "end"]
+#guard [false, true].map (fun fl => (fnOf "int f(volatile int x) { goto in; { int y; in: y = x; return y; } }" fl).map (gotos ·.body)) =
+  [some [(0, [[], [], [1]])], some [(0, [[], [], [1]])]]
+
+/-- The nodes of a lowered statement in pre-order (`Lc.Stmt.size`), an
+instruction or other leaf as `acc` prints it, a compound one as `none`. -/
+def nodes : Lc.Stmt → List (Option String)
+  | .seq a b | .ite _ a b => none :: (nodes a ++ nodes b)
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b | .dynExit _ b => none :: nodes b
+  | s => [(acc s).head?]
+
+/-- Each leaf of a lowered function's body with its position's line. -/
+def instrLines (f : Lc.Func) : List (String × Nat) :=
+  ((nodes f.body).zip (f.pos.map (·.line))).filterMap fun (s, l) => s.map (·, l)
+
+-- Positions of the entry code (`LowerPos.sitePos` of `entrySrc`): each
+-- entry pair has its parameter's line (2, 3), the body its own (5); the
+-- definition is at line 1.
+#guard (fnOf "int f(\n  volatile int x,\n  volatile int y)\n{\n  return x + y;\n}").map
+    (fun f => (f.declPos.map (·.line), instrLines f)) =
+  some (some 1,
+    [("t0 := load i32 @&slot0 al4 entry", 2), ("vstore i32 @&slot0 t0 al4", 2), ("t1 := load i32 @&slot1 al4 entry", 3),
+      ("vstore i32 @&slot1 t1 al4", 3), ("t2 := vload i32 @&slot0 al4 char", 5),
+      ("t3 := vload i32 @&slot1 al4 char", 5), ("t4 := (t2 + t3)", 5), ("ret t4", 5)])
+-- With a result in memory (`funcMem`): the result pointer's load has the
+-- definition's line (2), the entry pairs their parameters' (3, 4), the
+-- body's code its own (6, 7).
+#guard (fnOf "struct S { long a, b, c; };\nstruct S f(\n  volatile int x,\n  volatile char c)\n{\n  struct S r = {x, c, 3};\n  return r;\n}").map
+    (fun f => (f.declPos.map (·.line), instrLines f)) =
+  some (some 2,
+    [("t0 := load ptr @&slot3 al8", 2), ("t1 := load i32 @&slot0 al4 entry", 3), ("vstore i32 @&slot0 t1 al4", 3),
+      ("t2 := load i8 @&slot1 al1 entry", 4), ("vstore i8 @&slot1 t2 al1", 4), ("t3 := 0:i64", 6), ("exit 0", 6),
+      ("t4 := ptrAdd &slot2 t3 x1 whole none", 6), ("init u8 @t4 0:u8 al1", 6), ("t3 := (t3 + 1:i64)", 6),
+      ("t5 := vload i32 @&slot0 al4 char", 6), ("t6 := i64(t5)", 6), ("init i64 @&slot2 t6 al8", 6),
+      ("t7 := vload i8 @&slot1 al1 char", 6), ("t8 := i64(t7)", 6), ("t9 := ptrAdd &slot2 8:i64 x1 whole none", 6),
+      ("init i64 @t9 t8 al8", 6), ("t10 := i64(3:i32)", 6), ("t11 := ptrAdd &slot2 16:i64 x1 whole none", 6),
+      ("init i64 @t11 t10 al8", 6), ("instr", 7), ("instr", 7), ("ret t0", 7)])
+
+/-! ### The lowered prologue runs (`Lc`)
+
+The entry code of `int f(volatile int x, volatile char c)`, as the
+lowering emits it (checked below by `acc`): each parameter's `entry`
+read of its slot (no event) and its `vstore` back (a volatile write).
+Run in an activation whose slots 0 and 1 are blocks 0 and 1, bound to
+`3` (an `int`, placed at 16) and `5` (a `char`, placed at 32), the four
+instructions make exactly two events, in order: a 32-bit write of 3 at
+16, then an 8-bit write of 5 at 32; the reads make none (`Lc.Step.instr`,
+whose label is `none`). -/
+
+namespace Prologue
+
+open VerifiedCC.C (Mem Block Event)
+
+def ldX : Instr := .load (t := .int .b32 true) ⟨0⟩ (.slot 0) 4 .entry
+def stX : Instr := .vstore (.slot 0) (.temp (t := .int .b32 true) ⟨0⟩) 4
+def ldC : Instr := .load (t := .int .b8 true) ⟨1⟩ (.slot 1) 1 .entry
+def stC : Instr := .vstore (.slot 1) (.temp (t := .int .b8 true) ⟨1⟩) 1
+
+/-- The prologue: `x`'s initialisation, then `c`'s. -/
+def prologue : Lc.Stmt := .seq (.seq (.instr ldX) (.instr stX)) (.seq (.instr ldC) (.instr stC))
+
+#guard acc prologue = ["t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4",
+  "t1 := load i8 @&slot1 al1 entry", "vstore i8 @&slot1 t1 al1"]
+#guard (accBoth "int f(volatile int x, volatile char c) { return x + c; }").take 5 = "scope []" :: acc prologue
+
+def bX : Block := C.SemTestsVolatile.blk 4 (fun i => if i = 0 then .int 3 else .int 0)
+def bC : Block := { C.SemTestsVolatile.blk 1 (fun _ => .int 5) with align := 1, addr := some 32 }
+
+def m₀ : Mem :=
+  { blocks := fun b => if b = 0 then some bX else if b = 1 then some bC else none, next := 2, clock := 1,
+    retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+def G : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else if s = 1 then some 1 else none }
+
+theorem ldX_step (X : Cfg.Ctx) (hX : X.slot = G.slot) (ρ : Cfg.Temps) :
+    InstrStep X ρ ldX m₀ (ρ.set ⟨.int .b32 true, ⟨0⟩⟩ (.int 3)) m₀ :=
+  .load (q := .blk 0 0 .whole) (b := 0) (off := 0) (by simp [Expr.eval, hX, G])
+    (Mem.LoadV.ofLoad (.mk (.blk rfl rfl rfl (by decide) (C.SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl
+      (.int (ints := [3, 0, 0, 0]) (C.SemTestsVolatile.exposeInts _ [3, 0, 0, 0]) rfl)) (by simp))
+    ⟨0, by rw [hX]; rfl⟩
+
+theorem ldC_step (X : Cfg.Ctx) (hX : X.slot = G.slot) (ρ : Cfg.Temps) (m : Mem) (hb : m.blocks 1 = some bC) :
+    InstrStep X ρ ldC m (ρ.set ⟨.int .b8 true, ⟨1⟩⟩ (.int 5)) m :=
+  .load (q := .blk 1 0 .whole) (b := 1) (off := 0) (by simp [Expr.eval, hX, G])
+    (Mem.LoadV.ofLoad (.mk (.blk hb rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) hb
+      (.int (ints := [5]) (C.SemTestsVolatile.exposeInts _ [5]) rfl)) (by simp))
+    ⟨1, by rw [hX]; rfl⟩
+
+theorem stX_step (X : Cfg.Ctx) (hX : X.slot = G.slot) (ρ : Cfg.Temps) :
+    ∃ m₁, VolInstrStep X (ρ.set ⟨.int .b32 true, ⟨0⟩⟩ (.int 3)) stX m₀ (.vol true 16 (.mk 32 (BitVec.ofInt 32 3)))
+      (ρ.set ⟨.int .b32 true, ⟨0⟩⟩ (.int 3)) m₁ ∧ m₁.blocks 1 = some bC :=
+  ⟨_, .store (q := .blk 0 0 .whole) (v := .int 3) (b := 0) (off := 0) (base := 16) (by simp [Expr.eval, hX, G])
+    (by simp [Expr.eval, Cfg.Temps.set])
+    (.mk (.blk rfl rfl rfl (by decide) (C.SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl)
+    (.known rfl rfl rfl) .int, rfl⟩
+
+theorem stC_step (X : Cfg.Ctx) (hX : X.slot = G.slot) (ρ : Cfg.Temps) (m : Mem) (hb : m.blocks 1 = some bC) :
+    ∃ m₂, VolInstrStep X (ρ.set ⟨.int .b8 true, ⟨1⟩⟩ (.int 5)) stC m (.vol true 32 (.mk 8 (BitVec.ofInt 8 5)))
+      (ρ.set ⟨.int .b8 true, ⟨1⟩⟩ (.int 5)) m₂ :=
+  ⟨_, .store (q := .blk 1 0 .whole) (v := .int 5) (b := 1) (off := 0) (base := 32) (by simp [Expr.eval, hX, G])
+    (by simp [Expr.eval, Cfg.Temps.set])
+    (.mk (.blk hb rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) hb (by writable_bytes) rfl)
+    (.known (blk := Mem.setBytes bC 0 ((C.bytesOfInt Bits.b8.bytes 5).map .int)) (by simp [Mem.update, Mem.commit]) rfl rfl) .int⟩
+
+/-- **The lowered prologue runs**, from an activation whose slots are
+`G`'s, in ten steps: the reads (steps 3 and 8) and the statement steps
+have no event; the two `vstore`s (steps 5 and 10) make, in order, the
+32-bit write of 3 at 16 and the 8-bit write of 5 at 32, recorded in that
+order. -/
+theorem lc_vol_param_prologue {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (k : Lc.Cont) (stk : List Lc.Frame)
+    (hc : (a.ctx []).slot = G.slot) :
+    ∃ (s₁ s₂ s₃ s₄ s₅ s₆ s₇ s₈ s₉ : Lc.State) (a' : Lc.Act) (m' : Mem),
+      Lc.Step [] E log (.stmt prologue k a stk m₀) none s₁ ∧ Lc.Step [] E log s₁ none s₂ ∧
+      Lc.Step [] E log s₂ none s₃ ∧ Lc.Step [] E log s₃ none s₄ ∧
+      Lc.Step [] E log s₄ (some (.vol true 16 (.mk 32 (BitVec.ofInt 32 3)))) s₅ ∧
+      Lc.Step [] E log s₅ none s₆ ∧ Lc.Step [] E log s₆ none s₇ ∧ Lc.Step [] E log s₇ none s₈ ∧
+      Lc.Step [] E log s₈ none s₉ ∧
+      Lc.Step [] E log s₉ (some (.vol true 32 (.mk 8 (BitVec.ofInt 8 5))))
+        (.stmt .skip k a' (Lc.recordEv (Lc.recordEv stk (.vol true 16 (.mk 32 (BitVec.ofInt 32 3))))
+          (.vol true 32 (.mk 8 (BitVec.ofInt 8 5)))) m') := by
+  obtain ⟨m₁, hsX, hb₁⟩ := stX_step ({ a with temps := a.temps.set ⟨.int .b32 true, ⟨0⟩⟩ (.int 3) }.ctx []) hc a.temps
+  obtain ⟨m₂, hsC⟩ := stC_step ({ a with temps := (a.temps.set ⟨.int .b32 true, ⟨0⟩⟩ (.int 3)).set ⟨.int .b8 true, ⟨1⟩⟩ (.int 5) }.ctx [])
+    hc (a.temps.set ⟨.int .b32 true, ⟨0⟩⟩ (.int 3)) m₁ hb₁
+  exact ⟨_, _, _, _, _, _, _, _, _, _, _, .seq, .seq, .instr (ldX_step _ hc _), .skipSeq, .vol hsX, .skipSeq, .seq,
+    .instr (ldC_step _ hc _ _ hb₁), .skipSeq, .vol hsC⟩
+
+end Prologue
 
 end VerifiedCC.IR.Lc.LowerTestsVolatile

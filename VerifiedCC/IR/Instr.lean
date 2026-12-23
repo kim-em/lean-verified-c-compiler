@@ -62,7 +62,10 @@ inductive Instr where
   `register`-like reads as a picked byte), which the IR type alone does
   not tell apart from a `_Bool`'s; `fnPtr` for a read of a pointer to a
   function type (`C.Chunk.fnPtr`), which the IR type alone does not tell
-  apart from a pointer to an object. -/
+  apart from a pointer to an object; `entry` for the entry read of a
+  volatile parameter's bound value, read as `char` is but valid only
+  when `p` resolves to one of the activation's slots, where the volatile
+  bits are not checked (`IR.LoadOk`). -/
   | load {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (kind : LoadKind)
   /-- `*p := v`. -/
   | store {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat)

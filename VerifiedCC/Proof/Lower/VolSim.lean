@@ -51,7 +51,7 @@ theorem _root_.VerifiedCC.IR.VolInstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps}
     {ev : C.Event} (d) (h : VolInstrStep G ρ i m ev ρ' m') :
     VolInstrStep G ρ i (m.withExt d) ev ρ' (m'.withExt d) := by
   cases h with
-  | load h1 h2 h3 h4 => exact .load h1 (h2.ext d) (h3.ext d) (h4.ext d)
+  | load h0 h1 h2 h3 h4 => exact .load h0 h1 (h2.ext d) (h3.ext d) (h4.ext d)
   | store h1 h2 h3 h4 h5 => exact .store h1 h2 (h3.ext d) (h4.ext d) (h5.ext d)
 
 /-- The lowered memory's volatile access, from the C memory equal to it
@@ -151,7 +151,7 @@ theorem vload_volStep {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qual
           (.val v (fp ++ [⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.MemberRepr m b off e,
             C.touchKind (Cfg.chunkOf t) e⟩])) m') := by
   cases h with
-  | @load _ _ _ _ _ _ q' b off m₁ v base m₂ _ bits hp' hl hr hvv =>
+  | @load _ _ _ _ _ _ q' b off m₁ v base m₂ _ bits _ hp' hl hr hvv =>
     rw [hp] at hp'; cases hp'
     have hlv : m.LoadV (Cfg.chunkOf t) al q b off m₁ v := by
       cases t with
@@ -390,7 +390,7 @@ theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qua
   have hk : volOk (.int .b8 false) (readKind L.target (L.enums a.unit) e.ty) = true := by rw [hf]; rfl
   rw [hf] at h
   cases h with
-  | @load _ _ _ _ _ _ q' b off m₁ v base m₂ _ bits hp' hl hr hvv =>
+  | @load _ _ _ _ _ _ q' b off m₁ v base m₂ _ bits _ hp' hl hr hvv =>
     rw [hp] at hp'; cases hp'
     change m.Load (.int 1 false) al q b off m₁ v at hl
     obtain ⟨hmore, hdet⟩ := CStep.load_placed hw hpos hl

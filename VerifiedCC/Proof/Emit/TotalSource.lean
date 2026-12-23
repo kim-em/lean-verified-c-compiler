@@ -389,7 +389,9 @@ theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} 
       · exact lowS_good (vo := true) (E := (funcCtx Target.x86_64_linux p b).E)
           (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
           rfl rfl hl rfl rfl htf.1.1.1.2 (stmtRefs_used hf hb)
-      · -- `C.volEntry`'s lowering, marked: `Every` sees no load's kind.
+      · -- `C.volEntry`'s lowering, marked: the predicate `IGood` (with
+        -- `CGood`, `RGood`) does not look at a load's kind, so the
+        -- marking preserves it (`markInits_congr`).
         rw [markInits_congr (fun s => s.Every (IGood p (C.usedSyms p) true) (CGood p (C.usedSyms p)) (RGood p (C.usedSyms p)))
           (fun _ _ _ _ => rfl) (fun a b a' b' ha hb => by simp only [Lc.Stmt.Every, ha, hb])
           (fun ss t t' ht => by simp only [Lc.Stmt.Every, ht])]

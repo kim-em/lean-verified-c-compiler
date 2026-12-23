@@ -1434,7 +1434,7 @@ theorem vol_instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.
       VolInstrStep X ρ i m ev ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
   have evr := fun {t : Sty} (e : Expr t) {v : Val} (h : e.eval X ρ = some v) => eval_rel hsym hslot hρ e h
   cases hs with
-  | @load t x p al ch _ q b off m₁ v base m₂ m₃ bits hp hL _ _ =>
+  | @load t x p al ch _ q b off m₁ v base m₂ m₃ bits hke hp hL _ _ =>
     obtain ⟨xa, hxa, hra⟩ := evr p hp
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
     have hlt := hI.lt_of_ptrTgt htt
@@ -1459,7 +1459,7 @@ theorem vol_instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.
     rw [hta] at hta₁; cases hta₁
     obtain ⟨m₃', hVV, hI₃, hg₃⟩ := hI₂.volVal_exists (hv.ext (hg₂.memExt ta))
     have hg := (hg₂.trans hg₃).memExt ta
-    refine ⟨_, _, m₃', a.temps.set x (ofBytes t.width ws), f, ?_, .load hp hL' hRv hVV, hI₃, hext.trans hg,
+    refine ⟨_, _, m₃', a.temps.set x (ofBytes t.width ws), f, ?_, .load hke hp hL' hRv hVV, hI₃, hext.trans hg,
       hk.trans (Keeps.ofGrow (hg₂.trans hg₃)), (hρ.ext (hext.trans hg)).set x (hv.ext hg)⟩
     simp only [Cfg.FAct.vinstr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt,
       Cfg.loadBytes, ← chunk_size, htouch, Bool.false_eq_true, ↓reduceIte, hread]

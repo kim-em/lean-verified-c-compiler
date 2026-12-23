@@ -55,7 +55,9 @@ as `C.Step.volUB` is for a redex its volatile rules cover, `VolRedex`,
 (`Cfg.ExposeFails`): it has no step either, but refuses silently, a
 fault (`Lc.Step.exposeRefused`, `Cfg.Step.exposeRefused`). The instruction's undefined
 cases are not all the C rule's (a byte load of a `_Bool` reads any byte;
-an ordinary access to a volatile byte is undefined, `NoVolHit`):
+an ordinary access to a volatile byte is undefined, `NoVolHit`, but for
+an ordinary `load` of kind `entry`, which must instead read one of the
+activation's slots, `LoadOk`):
 that the source is undefined wherever the instruction is, or the
 instruction's results are the source's, is the lowering proof's.
 
@@ -80,7 +82,10 @@ def fnChunk : Chunk → Chunk
 
 /-- The read of a `load` (`Instr.load`) at chunk `c`, the chunk of its IR
 type: a read that may pick (`Mem.LoadV`, which may pick an indeterminate
-(currently `.undef`) byte, `Mem.LoadChar`, `Mem.LoadV.wide`) for `char`, `Mem.Load` for
+(currently `.undef`) byte, `Mem.LoadChar`, `Mem.LoadV.wide`) for `char`
+and for `entry` (the entry read of a volatile parameter's bound value,
+whose further condition is `LoadOk`'s; `VolInstrStep.load` rejects
+`entry`), `Mem.Load` for
 `plain`, and for `fnPtr` at the IR type `ptr` (`Chunk.ptr`) a
 `Mem.LoadV` at `Chunk.fnPtr`, C's chunk of a pointer to a function type
 (as `C.chunkOf` gives it), so its bytes are read as C reads them: an
@@ -130,7 +135,12 @@ program with one has volatile bits (its declared blocks classified by
 `DesigMem.volDeclOK_init`; the admitted shapes' bits covered by
 `Main.volsCoveredAt_of_volScope`), and each ordinary load or store the
 lowering emits must miss them: `NoVolHit` of that access, an obligation
-of the access, not of the whole memory. -/
+of the access, not of the whole memory. The one exception is an
+ordinary `load` of kind `entry` (`LoadOk`), the entry read of a volatile
+parameter's bound value, which must read one of the activation's slots
+and may read volatile bits there; the bridge shows separately, from the
+stack layout, that a slot's bytes are in none of the flat layout's
+volatile ranges (`ActRel.slot_notVol`, `FlatLayout.WF.volB_stack`). -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
   ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
 
@@ -166,8 +176,11 @@ block's declared type): the memory-wide property that gives every
 `NoVolHit` (`NoVolHit.of_none`). The lowering's invariant no longer
 carries it (the former `InvAt.novol`): since c-2c a startup memory may
 have volatile bits, and the simulation discharges `NoVolHit` per
-access; the bridge only carries Cfg's `NoVolHit` premises through the
-steps it rebuilds. -/
+access; the bridge carries Cfg's `NoVolHit` premises through the steps
+it rebuilds, and for an ordinary `load` of kind `entry`, which asks
+`LoadOk`'s slot condition instead, uses the stack layout: a slot's
+bytes are in none of the flat layout's volatile ranges
+(`ActRel.slot_notVol`, `FlatLayout.WF.volB_stack`). -/
 def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
 
 /-- A declared type with no volatile bit (`C.VolatileAt`), in an
@@ -231,7 +244,10 @@ theorem zeroPad_getElem? (pad : List Nat) (bs : List C.AByte) (i : Nat) :
 /-- One step of an instruction other than a call or a volatile access
 (`VolInstrStep`), in context `X`, with temporaries `ρ` and memory `m`:
 the temporaries and the memory after it. An ordinary access is
-undefined on a volatile byte (`NoVolHit`). -/
+undefined on a volatile byte (`NoVolHit`), except a `load` of kind
+`entry`, which must read one of the activation's slots instead
+(`LoadOk`; the bridge's argument for it is the stack layout's,
+`ActRel.slot_notVol`). -/
 inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps → Mem → Prop
   /-- `x := e` (the operators of `Expr.eval`). -/
   | set {t : Sty} {x : Temp t} {e : Expr t} {v m} : e.eval X ρ = some v →
@@ -506,8 +522,12 @@ it; the source's other premises (its footprint's
 `WriteClash` and, for a store, `NoConflict`; a `_Bool`'s decoding, which a
 byte load does not check) are the lowering proof's to discharge. -/
 inductive VolInstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Event → Cfg.Temps → Mem → Prop
-  /-- `x := *p` through a volatile lvalue (C17 5.1.2.3p6; `VolStep.load`). -/
-  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m₁ v base m₂ m₃ bits} : p.eval X ρ = some (.ptr q) →
+  /-- `x := *p` through a volatile lvalue (C17 5.1.2.3p6; `VolStep.load`).
+  Not of kind `entry`: the entry read of a volatile parameter is an
+  ordinary `load` (`InstrStep.load`, `LoadOk`), with no event; a `vload`
+  marked `entry` has no step. -/
+  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m₁ v base m₂ m₃ bits} : ch ≠ .entry →
+      p.eval X ρ = some (.ptr q) →
       LoadAt ch m (Cfg.chunkOf t) al q b off m₁ v → m₁.Reveal b m₂ base → VolVal m₂ t v m₃ bits →
       VolInstrStep X ρ (.vload x p al ch) m (.vol false (base + off) (.mk t.width bits)) (ρ.set ⟨_, x⟩ v) m₃
   /-- `*p := v` through a volatile lvalue (C17 6.5.16.1p2; `VolStep.store`). -/

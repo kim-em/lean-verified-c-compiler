@@ -332,7 +332,9 @@ not tell apart from a pointer to an object or to `void` (`Chunk.ptr`);
 a volatile parameter's bound value (C's `paramRead` in `volEntry`, with
 no event, `C.EntryRead`): read as `char` is (a `Mem.LoadV`), and valid
 only at one of the activation's slots, where `NoVolHit` is not asked
-(`LoadOk`). -/
+(`LoadOk`). The `entry` marker is for an ordinary `load` only
+(`Instr.load`, `InstrStep.load`); a `vload` of kind `entry` has no step
+(`VolInstrStep.load`). -/
 inductive LoadKind where
   | plain
   | char

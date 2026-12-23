@@ -1522,15 +1522,23 @@ def markEntry : Lc.Stmt → Lc.Stmt
   | .seq a b => .seq (markEntry a) (markEntry b)
   | s => s
 
-/-- The first `k` statements of a sequence (`seqList`'s right-nested
-`.seq`s) marked (`markEntry`), the rest kept. -/
+/-- The first `k` left children along the right spine of `.seq`s
+marked (`markEntry`), the rest kept; if the spine ends before `k`
+children, its last node is marked whole. On `seqList`'s right-nested
+`.seq`s this marks the first `k` statements exactly when the list has
+more than `k` statements, so that the `k`-th spine node is a `.seq`
+whose left child is the `k`-th statement. The entry caller
+(`entryStmt`) guarantees that: after the `k` lowered initialisations
+comes the lowered body statement, which stays unmarked. -/
 def markSeq : Nat → Lc.Stmt → Lc.Stmt
   | 0, s => s
   | k + 1, .seq a b => .seq (markEntry a) (markSeq k b)
   | _ + 1, s => markEntry s
 
-/-- The first `k` statements of a lowered block (`.scope`) marked
-(`markSeq`). -/
+/-- `markSeq k` applied to the body of a lowered block (`.scope`); any
+other statement is kept. Its intended use is the entry block's shape
+(`entryStmt`): `C.volEntry`'s block, whose lowered body is the `k`
+initialisations followed by the body statement. -/
 def markInits (k : Nat) : Lc.Stmt → Lc.Stmt
   | .scope ss s => .scope ss (markSeq k s)
   | s => s

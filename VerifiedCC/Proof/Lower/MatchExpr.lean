@@ -83,8 +83,8 @@ theorem loadAt_readKind {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q 
   | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h | .ptr, h | .fnPtr, h => exact h
   | .int 0 _, h | .bool, h => exact .ofNonPick h rfl
 
-/-- A read the lowering emits (`readKind`) asks `NoVolHit` exactly
-(`IR.LoadOk`: it is not an `entry` read). -/
+/-- An ordinary `load` whose kind comes directly from `readKind` asks
+`NoVolHit` exactly (`IR.LoadOk`: `readKind` never gives `entry`). -/
 theorem readKind_loadOk {sl : SlotId → Option C.BlockId} {T : Target} {es : Array EnumInfo} {q : QualType} {m : C.Mem}
     {b off n : Nat} (h : IR.NoVolHit m b off n) : IR.LoadOk sl (readKind T es q) m b off n :=
   .of_noVolHit (readKind_ne_entry T es q) h

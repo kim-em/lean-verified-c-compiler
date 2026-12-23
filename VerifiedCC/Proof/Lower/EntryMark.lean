@@ -72,7 +72,14 @@ theorem markInits_congr
 
 end
 
-/-! ### `C.volEntry`'s initialisations are inert -/
+/-! ### `C.volEntry`'s initialisations add no labels, block variables or jumps
+
+The structural facts the lowering's analyses need of the statements
+before the body, which are initialisations (`entryInits_init`): they
+add no label (`labs`, `nlabels`, `labelNames`, `caseRanges`), no block
+variable (`blockVars`) and nothing the jump analysis sees (`gotoNames`,
+`jumps`), so `C.volEntry` has the body's. (When executed they do write
+memory and make volatile events.) -/
 
 /-- The statements of `C.volEntry` before the body are initialisations. -/
 theorem entryInits_init {body : FunctionBody} {x : Ast.Stmt} (h : x ∈ entryInits body) : ∃ n st, x = .init n st := by

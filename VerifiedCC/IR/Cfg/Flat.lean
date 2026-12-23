@@ -47,9 +47,13 @@ promoted:
   may hold anything afterwards (`FrameMem`).
 * **Volatile bytes.** An ordinary access (`FAct.instr`) to a byte of the
   volatile parts of the units' static objects (`FlatLayout.vols`) is
-  undefined too (`ordReserved`), as an ordinary access to a volatile
-  byte is on the block side (`IR.NoVolHit`); a volatile access
-  (`FAct.vinstr`) is not.
+  undefined too: `ordReserved` rejects a hit byte in the layout's static
+  volatile ranges, as an ordinary access to a volatile byte is on the
+  block side (`IR.NoVolHit`); a volatile access (`FAct.vinstr`) is not.
+  The block side's one exception, an ordinary `load` of kind `entry` of
+  an activation's slot (`IR.LoadOk`), needs none here: the bridge shows
+  from stack-slot placement that a slot is in none of those ranges
+  (`ActRel.slot_notVol`).
 * **The stack is finite.** A call whose frame would reach below
   `FL.stackLo` faults (`fault`, the spike's `callFault`): the back end
   probes each new page, so the machine faults in the guard.
