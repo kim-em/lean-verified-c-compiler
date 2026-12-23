@@ -88,7 +88,7 @@ inductive StrFill (s : SlotId) (o w count N : Nat) : Nat → List St → Nat →
 /-- `initStep X s ty i`. -/
 inductive LowIAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → Nat → St → Nat → Prop
   | store {path e n off sty t al code v n₁ co addr n₂} : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) →
-      styOf? _ X.E.T sty.ty fl = some t → C.alignOf X.E.T X.E.P.enums sty.ty = some al →
+      styOf? X.E.P.enums X.E.T sty.ty fl = some t → C.alignOf X.E.T X.E.P.enums sty.ty = some al →
       LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
       LowIAt fl X s ty (.store path e) n (seqList (code ++ co ++ [.instr (.init addr v al)])) n₂
   | zero {path n off sty k es co base n₁ cs n₂} : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) →
