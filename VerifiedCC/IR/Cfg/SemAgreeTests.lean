@@ -29,7 +29,10 @@ those runs are runs of `Cfg.lts`, the semantics at the shared rules
   of `Cfg.lts` (for example `alloca_fresh_from_startup_lts` and
   `dynAlloc_fresh_across_callback_lts`).
 
-`SemTests.RAll` (every instruction a no-op step) and `SemTests.RVol`
+`SemTests.RAll` (whose `exec` offers every instruction a no-op step, an
+exposure only with its premises, `Cfg.ExposeOk`; Cfg's dispatch still
+governs calls and volatile accesses, so a volatile access under it goes
+wrong) and `SemTests.RVol`
 (a volatile access with any given event) are not refinements of the
 shared rules and are not covered: they stand for arbitrary rules in the
 tests that use them.
@@ -100,6 +103,9 @@ theorem callStep_refine {gs log a dst f sig args body term stk m l s}
 theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠ .wrong) : Step R' gs E log s l s' := by
   cases hs with
   | op h1 h2 h3 => exact .op h1 h2 (h.exec _ _ _ _ _ _ h3)
+  | exposeRefused hf =>
+    obtain ⟨pp, b, off, sub, blk, hp, hr⟩ := hf
+    exact .exposeRefused ⟨pp, b, off, sub, blk, h.eval _ _ _ _ hp, hr⟩
   | vol h1 h2 h3 => exact .vol h1 h2 (h.vexec _ _ _ _ _ _ _ h3)
   | call h1 => exact .call (callStep_refine h h1)
   | alloc h1 => exact .alloc h1
