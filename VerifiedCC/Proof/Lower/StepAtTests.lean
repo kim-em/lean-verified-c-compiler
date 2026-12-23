@@ -194,7 +194,7 @@ through `RetsOKAt true`, which a pin of its lowering at `false` could
 not give (`f` does not lower without the flag). -/
 example {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     (hf : Lower.func Target.x86_64_linux P.view d body true = .ok fn)
-    (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false) :
+    (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false) :
     RetTyRAt true Target.x86_64_linux d.type.ret fn.sig.ret :=
   retsOKAt true [P] 0 P d body fn rfl hm hf
 

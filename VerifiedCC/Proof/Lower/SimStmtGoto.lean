@@ -205,8 +205,8 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
   rw [← hKb, hsc] at hkp'
   have hsc₁ : k₁.scopes = K₁.scopes := by rw [lowK_scopes hk₁, ← scopes_kflat]
   have hX₁ : X₁.E = X.E := by rw [hE₁, hX]
-  have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) X₁.E.slotOf a'.fn.slots a := by
-    rw [hS.units.target, hE₁, CStep.comps_of_unit hA.prog]; exact hA.ok
+  have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) X₁.E.slotOf a'.fn.slots a := by
+    rw [hS.units.target, hE₁, CStep.comps_of_unit hA.prog, CStep.enums_of_unit hA.prog]; exact hA.ok
   have hr : SlotR X₁.E.slotOf a'.slots a.locals := by rw [hE₁]; exact hA.slots
   have hsz := Progress.goto_sized hS.units hmo hact hP hkG hseek hkp
   cases h with

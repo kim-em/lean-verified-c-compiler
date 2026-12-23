@@ -286,7 +286,7 @@ theorem InvAt.initNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps
 volatile bit (`NoVolHit`), where its pointer resolves. -/
 theorem ResDestOK.noVolHit {L : C.Linked} {m : C.Mem} {a : C.Act} (h : ResDestOK L m a) {p : C.Ptr} {n al : Nat}
     {b : C.BlockId} {off : Nat} (hp : a.resDest = some p)
-    (hn : C.objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
+    (hn : C.objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
     (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
   fun blk hb => h p hp n hn b off (resPos_of_resolve hr hpos) blk hb
 
@@ -295,7 +295,7 @@ where its pointer resolves (`NoVolHit`), for the lowered return's `copy`. -/
 theorem InvAt.resNoVolHit {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
     (h : InvAt fl vo ps (.ret v k a stk m)) {p : C.Ptr} {n al : Nat} {b : C.BlockId} {off : Nat}
     (hp : a.resDest = some p)
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
     (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
   (h.resDests m rfl).1.noVolHit hp hn hpos hr
 
@@ -331,9 +331,9 @@ theorem LowEntryAt.noSetRes {fl : Bool} {X : SCtx} {body S n'} (h : LowEntryAt f
 `funcMem` (`ActRAt.res`), which sets no `resTemp` after its entry load. -/
 theorem ActRAt.memBody {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
     {a' : Lc.Act} (hA : ActRAt fl ps us P a a') {p : C.Ptr} (hp : a.resDest = some p) : MemBody a'.fn := by
-  have hm : C.retInMem Target.x86_64_linux P.composites a.fn.type.ret.ty = true := by rw [hA.res, hp]; rfl
+  have hm : C.retInMem Target.x86_64_linux P.composites P.enums a.fn.type.ret.ty = true := by rw [hA.res, hp]; rfl
   obtain ⟨rs, bd, -, hb, n, hS⟩ := funcMem_body hA.fn hm
-  exact ⟨_, _, bd, hb, hS.noSetRes⟩
+  exact ⟨_, _, bd, hb, hS.noSetRes, func_resParam hA.fn⟩
 
 /-- In a related activation with a result object, whose `resTemp` holds
 the result object's address (`ActRAt.resVal`), so is past the entry
@@ -432,9 +432,9 @@ store of `bs'` (a padding store of them, `PadStore`) into the result
 object at `p` gives `mS`; `Lc` is past its `copy` into the object
 (`RetWin`). -/
   | retMem {i t bs k a stk m a' stk' P p n al bs' b off mS} : a.resDest = some p → ActRAt fl ps us P a a' →
-      C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n →
-      C.objAlign (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some al →
-      C.PadStore (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty bs bs' →
+      C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n →
+      C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al →
+      C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs' →
       m.StoreAgg n al p bs' b off mS → StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
       RetWin p n k.scopes bs' mS a' stk' i t → MSAt fl i t (.ret (.agg bs) k a stk m)
   | halted {i} : MSAt fl i .halted .halted

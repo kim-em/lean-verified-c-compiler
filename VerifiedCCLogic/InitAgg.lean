@@ -123,7 +123,7 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop}
 /-- **An integer initialiser's value stored** into a subobject at offset
 `off` (`Step.initV`), with any continuation. -/
 theorem exec_initValIntAt {k a stk m} {b : BlockId} {off : Nat} {ty : QualType} {n : Nat} {s : Bool} {al : Nat}
-    {v : Int} {fp : Footprint} (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target ty = some (.int n s, al))
+    {v : Int} {fp : Footprint} (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target (L.enums a.unit) ty = some (.int n s, al))
     (hvol : ty.quals.volatile = false) (hc : ReadAt m b off n al)
     (h : Exec L E log Q (.stmt .null k a stk (setMem m b off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)))) :
     Exec L E log Q (.expr (.val (.int v) fp) (.init b off ty) k a stk m) := by
@@ -133,7 +133,7 @@ theorem exec_initValIntAt {k a stk m} {b : BlockId} {off : Nat} {ty : QualType} 
   cases hs
   all_goals first | (exfalso; val_generic) | skip
   case initV =>
-    rename_i c' al' m'' hacc' _ hin
+    rename_i c' al' m'' _ hacc' hin
     rw [hacc] at hacc'; cases hacc'
     exact ⟨rfl, by rw [initialise_intAt_inv hc hin]⟩
   all_goals exfalso
@@ -146,9 +146,9 @@ theorem exec_initValIntAt {k a stk m} {b : BlockId} {off : Nat} {ty : QualType} 
 array element types; members of a structure or union are not inspected,
 as the slice has no `volatile` member). -/
 def ZeroStepOK (L : Linked) (a : Act) (ty : QualType) (n : Nat) (s : InitStep) : Prop :=
-  ∃ path off sty k, s = .zero path ∧ subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) ∧
-    hasVolatile sty = false ∧ objSize L.target (L.comps a.unit) sty.ty = some k ∧ off + k ≤ n ∧
-    bfSubobject L.target (L.comps a.unit) ty path.toList = none
+  ∃ path off sty k, s = .zero path ∧ subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) ∧
+    hasVolatile sty = false ∧ objSize L.target (L.comps a.unit) (L.enums a.unit) sty.ty = some k ∧ off + k ≤ n ∧
+    bfSubobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = none
 
 /-- The destination of a store of zero (`ZeroInitOK`): the store at
 `path` of an object of type `ty` writes a subobject at offset `off`
@@ -159,9 +159,9 @@ in the object's block `blk` (`ReadOK`), within the object's first `n`
 bytes. -/
 def IntDestOK (L : Linked) (a : Act) (blk : Block) (ty : QualType) (n : Nat) (path : Array SubobjectStep) :
     Prop :=
-  ∃ off sty kk sg al, subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) ∧
-    bfSubobject L.target (L.comps a.unit) ty path.toList = none ∧ intTy sty = true ∧
-    accessOf L.target sty = some (.int kk sg, al) ∧ ReadOK blk off kk al ∧ off + kk ≤ n
+  ∃ off sty kk sg al, subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) ∧
+    bfSubobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = none ∧ intTy sty = true ∧
+    accessOf L.target (L.enums a.unit) sty = some (.int kk sg, al) ∧ ReadOK blk off kk al ∧ off + kk ≤ n
 
 /-- A step of an initialiser that leaves the object all zero: an
 ordinary zero step (`ZeroStepOK`; C17 6.7.9p10, p21), or a store into a
@@ -204,7 +204,7 @@ variable {a : Act} {stk : List Frame} {b : BlockId} {blk : Block} {ty : QualType
 object (`Step.initV`) leaves it all zero. -/
 theorem exec_initZeroVal {path : Array SubobjectStep} {off : Nat} {sty : QualType} {fp : Footprint} {k : Cont}
     (hb : m.blocks b = some blk) (hd : IntDestOK L a blk ty n path)
-    (hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty))
+    (hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty))
     (h : Exec L E log Q (.stmt .null k a stk (zeroMem m b n))) :
     Exec L E log Q (.expr (.val (.int 0) fp) (.init b off sty) k a stk (zeroMem m b n)) := by
   obtain ⟨off', sty', kk, sg, al, hsub', -, hint, hacc, hok, hkn⟩ := hd
@@ -219,7 +219,7 @@ theorem exec_initZeroVal {path : Array SubobjectStep} {off : Nat} {sty : QualTyp
 union, so `volAbove` does not constrain its store
 (`Step.initStore`, `Step.initSlotsHeld`). -/
 theorem IntDestOK.noComp {path : Array SubobjectStep} {off : Nat} {sty : QualType}
-    (hd : IntDestOK L a blk ty n path) (hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty)) :
+    (hd : IntDestOK L a blk ty n path) (hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty)) :
     ∀ c, sty.ty = .composite c → volAbove (L.comps a.unit) ty path.toList = false := by
   obtain ⟨off', sty', kk, sg, al, hsub', -, hint, -⟩ := hd
   rw [hsub] at hsub'; cases hsub'
@@ -434,7 +434,7 @@ two steps remain, early and held (`Step.initEarly`,
 theorem exec_initZeros {x : String} {steps : Array InitStep} {k : Cont} {lv : LocalVar}
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = true)
     (hne : steps.toList ≠ []) (hw : wholeInit steps = false)
-    (hn : objSize L.target (L.comps a.unit) lv.type.ty = some n) (hblk : m.blocks b = some blk)
+    (hn : objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n) (hblk : m.blocks b = some blk)
     (hal : blk.alive = true) (hsz : n ≤ blk.size)
     (hz : ∀ s ∈ steps.toList, ZeroInitOK L a blk (zeroMem m b n) lv.type n s)
     (h : Exec L E log Q (.stmt .null k a stk (zeroMem m b n))) :
@@ -467,11 +467,11 @@ theorem exec_initZeroAgg {x : String} {steps : Array InitStep} {path : Array Sub
     {zs : List InitStep} {k : Cont} {lv : LocalVar} {off : Nat} {sty : QualType} {kk : Nat} {sg : Bool} {al : Nat}
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = true)
     (hsteps : steps.toList = .store path e :: zs) (hw : wholeInit steps = false)
-    (hn : objSize L.target (L.comps a.unit) lv.type.ty = some n) (hblk : m.blocks b = some blk)
+    (hn : objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n) (hblk : m.blocks b = some blk)
     (hal : blk.alive = true) (hsz : n ≤ blk.size)
-    (hsub : subobject L.target (L.comps a.unit) lv.type path.toList = some (off, sty))
-    (hbf : bfSubobject L.target (L.comps a.unit) lv.type path.toList = none) (hint : intTy sty = true)
-    (hacc : accessOf L.target sty = some (.int kk sg, al)) (hok : ReadOK blk off kk al) (hkn : off + kk ≤ n)
+    (hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) lv.type path.toList = some (off, sty))
+    (hbf : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type path.toList = none) (hint : intTy sty = true)
+    (hacc : accessOf L.target (L.enums a.unit) sty = some (.int kk sg, al)) (hok : ReadOK blk off kk al) (hkn : off + kk ≤ n)
     (hv : pureVal ⟨L, a⟩ (zeroMem m b n) e = some 0) (hz : ∀ s ∈ zs, ZeroStepOK L a lv.type n s)
     (h : Exec L E log Q (.stmt .null k a stk (zeroMem m b n))) :
     Exec L E log Q (.stmt (.init x steps) k a stk m) := by

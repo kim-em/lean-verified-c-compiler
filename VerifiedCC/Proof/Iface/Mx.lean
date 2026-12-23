@@ -369,7 +369,7 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
   rw [hlk, hnd, hs]
   show (if true = true then _ else none) = _
   rw [if_pos rfl]
-  show (C.objSize Target.x86_64_linux P.composites g.type.ty).map _ = _
+  show (C.objSize Target.x86_64_linux P.composites P.enums g.type.ty).map _ = _
   rw [hsz, hn, hal]
   rfl
 
@@ -436,8 +436,8 @@ theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   have h1 := mem_objDecls hP hg
   have h2 := mem_objDecls hP' hg'
   rw [← hsym] at h2
-  exact hwf.sameSize _ hs _ h1 _ h2 _ _ (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hsz)
-    (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP']; exact hsz')
+  exact hwf.sameSize _ hs _ h1 _ h2 _ _ (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP, VerifiedCC.Proof.CStep.enums_of_unit (L := srcL ps) hP]; exact hsz)
+    (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP', VerifiedCC.Proof.CStep.enums_of_unit (L := srcL ps) hP']; exact hsz')
 
 /-- **An object the lowered units' interface lists as volatile**
 (`Open.volsOf`), for units that retain nothing (as the compiler lowers
@@ -451,7 +451,7 @@ theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = f
     (h : (l, x) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) tags).vols) :
     ∃ (u : Nat) (P : Ast.Program) (tag : String) (U : Lc.Unit) (g : GlobalVar) (y : Lc.Global), ps[u]? = some P ∧ tags[u]? = some tag ∧ lcs[u]? = some U ∧ g ∈ P.globals.toList ∧
       C.hasVolatile g.type = true ∧ kept P g = true ∧
-      Lower.global Target.x86_64_linux P.composites g = .ok y ∧ y ∈ U.globals ∧
+      Lower.global Target.x86_64_linux P.composites P.enums g = .ok y ∧ y ∈ U.globals ∧
       l = (if g.linkage == .external then g.symbol else VerifiedCC.Target.Open.localLabel tag g.symbol) ∧ x = y.size := by
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.volsOf, List.mem_flatMap,
     List.mem_filterMap] at h
@@ -466,7 +466,7 @@ theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = f
     have hk : kept P g = true := by simpa [Thunk.get, kept, hr] using hc.2
     obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hk
     obtain ⟨-, hsz, -, -⟩ := global_ok hgy
-    have hs : C.objSize (srcL ps).target P.composites g.type.ty = some y.size := hsz
+    have hs : C.objSize (srcL ps).target P.composites P.enums g.type.ty = some y.size := hsz
     rw [hs] at he
     cases he
     exact ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hc.1, hk, hgy, hy, rfl, rfl⟩

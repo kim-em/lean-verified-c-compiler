@@ -47,9 +47,9 @@ theorem funDecls_buf : (linked o).funDecls ⟨some 0, "buf"⟩ = [] := by rfl
 theorem funDecls_len : (linked o).funDecls ⟨some 0, "len"⟩ = [] := by rfl
 theorem funDecls_pend : (linked o).funDecls ⟨some 0, "pending"⟩ = [] := by rfl
 
-theorem objSize_buf : objSize (linked o).target ((linked o).comps 0) (staticDef "buf").type.ty = some 32 := by rfl
-theorem objSize_len : objSize (linked o).target ((linked o).comps 0) (staticDef "len").type.ty = some 4 := by rfl
-theorem objSize_pend : objSize (linked o).target ((linked o).comps 0) (staticDef "pending").type.ty = some 8 := by
+theorem objSize_buf : objSize (linked o).target ((linked o).comps 0) ((linked o).enums 0) (staticDef "buf").type.ty = some 32 := by rfl
+theorem objSize_len : objSize (linked o).target ((linked o).comps 0) ((linked o).enums 0) (staticDef "len").type.ty = some 4 := by rfl
+theorem objSize_pend : objSize (linked o).target ((linked o).comps 0) ((linked o).enums 0) (staticDef "pending").type.ty = some 8 := by
   rfl
 
 theorem volFreeIn_static {name : String} (h : name = "buf" ∨ name = "len" ∨ name = "pending") :
@@ -80,7 +80,7 @@ symbol `b`, of `n` bytes, with no volatile bytes. -/
 theorem init_glob {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) {b n : Nat} {name : String}
     (hname : name = "buf" ∨ name = "len" ∨ name = "pending") (hs : (linked o).syms[b]? = some ⟨some 0, name⟩)
     (hd : (linked o).objDefs ⟨some 0, name⟩ = [(0, staticDef name)]) (hf : (linked o).funDecls ⟨some 0, name⟩ = [])
-    (hn : objSize (linked o).target ((linked o).comps 0) (staticDef name).type.ty = some n)
+    (hn : objSize (linked o).target ((linked o).comps 0) ((linked o).enums 0) (staticDef name).type.ty = some n)
     :
     ∃ blk, m.blocks b = some blk ∧ blk.size = n ∧ blk.align = (staticDef name).align ∧
       blk.kind = .object true ∧ blk.alive = true ∧ blockVolFree blk = true ∧ blk.shared = false ∧

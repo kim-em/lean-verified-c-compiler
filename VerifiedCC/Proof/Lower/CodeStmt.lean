@@ -38,14 +38,14 @@ inductive ZeroL (base : Expr .ptr) (es : Nat) : Nat → Nat → List St → Nat 
 
 /-- The number and size of the scalars a zero initialisation of a
 subobject of type `q` stores. -/
-inductive ZeroSize (T : Target) (cs : Array Composite) (q : QualType) : Nat → Nat → Prop
-  | arr {e k es} : q.ty = .array e (.fixed k) → C.scalarSize T e.ty = some es → ZeroSize T cs q k es
-  | one {es} : (∀ e k, q.ty ≠ .array e (.fixed k)) → C.scalarSize T q.ty = some es → ZeroSize T cs q 1 es
+inductive ZeroSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) (q : QualType) : Nat → Nat → Prop
+  | arr {e k w} : q.ty = .array e (.fixed k) → C.scalarSize T es e.ty = some w → ZeroSize T cs es q k w
+  | one {w} : (∀ e k, q.ty ≠ .array e (.fixed k)) → C.scalarSize T es q.ty = some w → ZeroSize T cs es q 1 w
   /-- A structure or union, or an array of them: byte by byte. -/
-  | bytes {sz} : C.objSize T cs q.ty = some sz → ZeroSize T cs q sz 1
+  | bytes {sz} : C.objSize T cs es q.ty = some sz → ZeroSize T cs es q sz 1
 
-theorem zeroShape_spec {T : Target} {cs : Array Composite} {q : QualType} {k es : Nat}
-    (h : zeroShape T cs q = some (k, es)) : ZeroSize T cs q k es := by
+theorem zeroShape_spec {T : Target} {cs : Array Composite} {es : Array EnumInfo} {q : QualType} {k w : Nat}
+    (h : zeroShape T cs es q = some (k, w)) : ZeroSize T cs es q k w := by
   unfold zeroShape at h
   simp only at h
   split at h
@@ -87,16 +87,16 @@ inductive StrFill (s : SlotId) (o w count N : Nat) : Nat → List St → Nat →
 
 /-- `initStep X s ty i`. -/
 inductive LowIAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → Nat → St → Nat → Prop
-  | store {path e n off sty t al code v n₁ co addr n₂} : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
-      styOf? X.E.T sty.ty fl = some t → C.alignOf X.E.T sty.ty = some al →
+  | store {path e n off sty t al code v n₁ co addr n₂} : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) →
+      styOf? X.E.T sty.ty fl = some t → C.alignOf X.E.T X.E.P.enums sty.ty = some al →
       LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
-      (sty.quals.volatile = true → volOk t (readKind X.E.T sty) = true) →
+      (sty.quals.volatile = true → volOk t (readKind X.E.T X.E.P.enums sty) = true) →
       LowIAt fl X s ty (.store path e) n (seqList (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)])) n₂
-  | zero {path n off sty k es co base n₁ cs n₂} : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
-      ZeroSize X.E.T X.E.P.composites sty k es → OffR (.slot s) off n co base n₁ → ZeroL base es k n₁ cs n₂ →
+  | zero {path n off sty k es co base n₁ cs n₂} : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) →
+      ZeroSize X.E.T X.E.P.composites X.E.P.enums sty k es → OffR (.slot s) off n co base n₁ → ZeroL base es k n₁ cs n₂ →
       LowIAt fl X s ty (.zero path) n (seqList (co ++ cs)) n₂
   | string {path units count n off sty k N cs n₁ cf n₂} :
-      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → strArr? sty.ty = some (k, N) →
+      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → strArr? sty.ty = some (k, N) →
       StrSt s off (strData (C.unitSize X.E.T k) units count) n cs n₁ →
       StrFill s (off + count * C.unitSize X.E.T k) (C.unitSize X.E.T k) count N n₁ cf n₂ →
       LowIAt fl X s ty (.string path units count) n (seqList (cs ++ cf)) n₂
@@ -109,8 +109,8 @@ of type `ty`, which follow one another from offset `off`, of `K` elements
 of `es` bytes in all. -/
 inductive ZRun (X : SCtx) (ty : QualType) : Nat → Nat → List InitStep → Nat → Prop
   | nil {off es} : ZRun X ty off es [] 0
-  | cons {off es path sty k zs K} : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
-      ZeroSize X.E.T X.E.P.composites sty k es → ZRun X ty (off + k * es) es zs K →
+  | cons {off es path sty k zs K} : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) →
+      ZeroSize X.E.T X.E.P.composites X.E.P.enums sty k es → ZRun X ty (off + k * es) es zs K →
       ZRun X ty off es (.zero path :: zs) (k + K)
 
 /-- A list of initialisation steps: one at a time (`initStep`), or a run
@@ -121,8 +121,8 @@ inductive LowIsAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : List Ini
   | cons {i is n st n₁ sts n₂} : LowIAt fl X s ty i n st n₁ → LowIsAt fl X s ty is n₁ sts n₂ →
       LowIsAt fl X s ty (i :: is) n (st :: sts) n₂
   | zrun {path zs is off sty k es K n co base n₁ cs n₂ sts n₃} : path.isEmpty = false →
-      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
-      ZeroSize X.E.T X.E.P.composites sty k es → ZRun X ty (off + k * es) es zs K →
+      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) →
+      ZeroSize X.E.T X.E.P.composites X.E.P.enums sty k es → ZRun X ty (off + k * es) es zs K →
       OffR (.slot s) off n co base n₁ → ZeroL base es (k + K) n₁ cs n₂ → LowIsAt fl X s ty is n₂ sts n₃ →
       LowIsAt fl X s ty (.zero path :: (zs ++ is)) n (seqList (co ++ cs) :: sts) n₃
 
@@ -202,10 +202,10 @@ inductive LowSAt (fl : Bool) : SCtx → Ast.Stmt → Nat → St → Nat → Prop
   exposure of the stored fragments and the return of the object's
   address (`Lower.resTemp`). -/
   | retMem {X v xt xc xl fc fe rp ty c l k n code a n₁ m} : ty.ty = .composite k →
-      xt.quals.volatile = false → C.objSize X.E.T X.E.P.composites ty.ty = some m →
+      xt.quals.volatile = false → C.objSize X.E.T X.E.P.composites X.E.P.enums ty.ty = some m →
       LowLAt X.E fl (.mk (.var (.local v)) xt xc xl) n code a n₁ →
       LowSAt fl X (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l))) n
-        (.seq (seqList code) (.seq (.instr (.copy (.temp resTemp) a m (aggPad X.E.T X.E.P.composites k m)))
+        (.seq (seqList code) (.seq (.instr (.copy (.temp resTemp) a m (aggPad X.E.T X.E.P.composites X.E.P.enums k m)))
           (.seq (.instr (.exposeFrags (.temp resTemp) m)) (.ret (some ⟨.ptr, .temp resTemp⟩))))) n₁
   | retNone {X n} : LowSAt fl X (.ret none) n (.ret none) n
   | null {X n} : LowSAt fl X .null n .skip n
@@ -443,15 +443,15 @@ inductive GroupsR (X : SCtx) (ty : QualType) : List InitGroup → List InitStep 
   | nil : GroupsR X ty [] []
   | one {i gs l} : GroupsR X ty gs l → GroupsR X ty (.one i :: gs) (i :: l)
   | run {path sty off k es zs K gs l} : path.isEmpty = false →
-      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
-      ZeroSize X.E.T X.E.P.composites sty k es → ZRun X ty (off + k * es) es zs K → GroupsR X ty gs l →
+      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) →
+      ZeroSize X.E.T X.E.P.composites X.E.P.enums sty k es → ZRun X ty (off + k * es) es zs K → GroupsR X ty gs l →
       GroupsR X ty (.run off es (k + K) :: gs) (.zero path :: (zs ++ l))
 
 theorem zeroAt_spec {X : SCtx} {ty : QualType} {i : InitStep} {off k es}
-    (h : zeroAt X.E.T X.E.P.composites ty i = some (off, k, es)) :
+    (h : zeroAt X.E.T X.E.P.composites X.E.P.enums ty i = some (off, k, es)) :
     ∃ path sty, i = .zero path ∧ path.isEmpty = false ∧
-      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) ∧
-      ZeroSize X.E.T X.E.P.composites sty k es := by
+      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) ∧
+      ZeroSize X.E.T X.E.P.composites X.E.P.enums sty k es := by
   cases i with
   | store _ _ => simp [zeroAt] at h
   | string _ _ _ => simp [zeroAt] at h
@@ -460,13 +460,13 @@ theorem zeroAt_spec {X : SCtx} {ty : QualType} {i : InitStep} {off k es}
     by_cases hne : path.isEmpty = true
     · simp [hne] at h
     · rw [if_neg hne] at h
-      cases hsub : C.subobject X.E.T X.E.P.composites ty path.toList with
+      cases hsub : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList with
       | none => rw [hsub] at h; cases h
       | some p =>
         obtain ⟨o, sty⟩ := p
         rw [hsub] at h
         simp only at h
-        cases hzs : zeroShape X.E.T X.E.P.composites sty with
+        cases hzs : zeroShape X.E.T X.E.P.composites X.E.P.enums sty with
         | none => rw [hzs] at h; cases h
         | some q =>
           rw [hzs] at h
@@ -474,7 +474,7 @@ theorem zeroAt_spec {X : SCtx} {ty : QualType} {i : InitStep} {off k es}
           exact ⟨path, sty, rfl, by simpa using hne, hsub, zeroShape_spec hzs⟩
 
 theorem groupCons_spec {X : SCtx} {ty : QualType} (i : InitStep) {gs l} (h : GroupsR X ty gs l) :
-    GroupsR X ty (groupCons X.E.T X.E.P.composites ty i gs) (i :: l) := by
+    GroupsR X ty (groupCons X.E.T X.E.P.composites X.E.P.enums ty i gs) (i :: l) := by
   unfold groupCons
   split
   · rename_i off k es off' es' K gs' hz
@@ -504,7 +504,7 @@ theorem groupCons_spec {X : SCtx} {ty : QualType} (i : InitStep) {gs l} (h : Gro
   · exact .one h
 
 theorem initGroups_spec {X : SCtx} {ty : QualType} :
-    ∀ l : List InitStep, GroupsR X ty (initGroups X.E.T X.E.P.composites ty l) l
+    ∀ l : List InitStep, GroupsR X ty (initGroups X.E.T X.E.P.composites X.E.P.enums ty l) l
   | [] => .nil
   | i :: rest => groupCons_spec i (initGroups_spec rest)
 

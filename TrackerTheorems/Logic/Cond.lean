@@ -56,10 +56,10 @@ theorem inert_cond_op {L : Linked} {a : Act} {k : RExpr} (hk : ∀ st r, k ≠ .
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intro _ _ _ h; cases h; simp [AggNodeIn]
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, RedInSlice L.target (.op (.cond c t e) ty [k]) → ∃ r' m', Red ⟨L, a⟩ (.op (.cond c t e) ty [k]) m₁ r' m' := by
+    have hred : ∀ m₁, RedInSlice L.target (L.enums a.unit) (.op (.cond c t e) ty [k]) → ∃ r' m', Red ⟨L, a⟩ (.op (.cond c t e) ty [k]) m₁ r' m' := by
       intro m₁ hs
       simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
       obtain ⟨hd, -⟩ := hs
@@ -95,10 +95,10 @@ theorem inert_cond_seqd {L : Linked} {a : Act} {fp : Footprint} {k : RExpr} (hk 
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intro _ _ _ h; cases h
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, RedInSlice L.target (.seqd (.cond c t e) ty fp k) →
+    have hred : ∀ m₁, RedInSlice L.target (L.enums a.unit) (.seqd (.cond c t e) ty fp k) →
         ∃ r' m', Red ⟨L, a⟩ (.seqd (.cond c t e) ty fp k) m₁ r' m' := by
       intro m₁ hs
       simp only [RedInSlice] at hs

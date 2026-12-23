@@ -1073,11 +1073,11 @@ vacuous at `vol := true`, where a `.store` step into a volatile scalar
 subobject lowers to a `vstore` and `IOkAt` admits it. -/
 def LocNV (vo : Bool) (X : SCtx) : Prop :=
   vo = false → ∀ x lv, X.vars.find? (·.name == x) = some lv → ∀ path off sty,
-    C.subobject X.E.T X.E.P.composites lv.type path = some (off, sty) → sty.quals.volatile = false
+    C.subobject X.E.T X.E.P.composites X.E.P.enums lv.type path = some (off, sty) → sty.quals.volatile = false
 
 theorem lowIs_ok {vo : Bool} {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl ty} (hs : sl < N) :
     ∀ {steps n sts n'}, LowIsAt fl X sl ty steps n sts n' →
-      (vo = false → ∀ path off sty, C.subobject X.E.T X.E.P.composites ty path = some (off, sty) →
+      (vo = false → ∀ path off sty, C.subobject X.E.T X.E.P.composites X.E.P.enums ty path = some (off, sty) →
         sty.quals.volatile = false) →
       (∀ st ∈ steps, ∀ path e, st = .store path e → Typed.expr Y e fl false vo = true) → CodeOkAt vo N sts
   | _, _, _, _, .nil, _, _ => by simp
@@ -1255,7 +1255,7 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true] at htf
   have h1 : fn.body.Every (IOkAt true fn.slots.length) (COk fn.slots.length) (ROk fn.slots.length) := by
-    cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
+    cases hm : C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty
     · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
       rw [slots_length hfn hm]
       exact lowEntry_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
@@ -1270,12 +1270,12 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
         (fun _ => volEntry_typed (typed_func' ht hf hb))⟩
       simp [IOkAt, scaleOkB, instrSlots, exprSlots, Cfg.isVol, hid]
   have h2 : fn.body.check fn.sig.ret 0 = true := by
-    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
+    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
 
 /-- The result slot of a lowering by `funcMem` at x86-64: a pointer's
 size and alignment (`Lower.resSlot`). -/
-theorem resSlot_x64 {f : FunctionDecl} {n : Nat} {rs : SlotDecl} (h : Lower.resSlot Target.x86_64_linux f n = .ok rs) :
+theorem resSlot_x64 {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunctionDecl} {n : Nat} {rs : SlotDecl} (h : Lower.resSlot Target.x86_64_linux es f n = .ok rs) :
     rs.size = 8 ∧ rs.align = 8 := by
   cases h; exact ⟨rfl, rfl⟩
 
@@ -1285,7 +1285,7 @@ theorem slot_declared (hfn : func Target.x86_64_linux p.view f b true = .ok fn) 
   by_cases hlt : s < (funcVars b).length
   · obtain ⟨d, hd, -, hid, -⟩ := func_slot hfn (List.getElem?_eq_getElem hlt)
     exact List.mem_map.2 ⟨d, List.mem_of_getElem? hd, hid⟩
-  · cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
+  · cases hm : C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty
     · rw [slots_length hfn hm] at hs; exact absurd hs hlt
     · obtain ⟨rs, -, hlen, hrs, hid, -⟩ := SF.funcMem_resSlot hfn hm
       have : s = (funcVars b).length :=
@@ -1296,15 +1296,15 @@ theorem slot_declared (hfn : func Target.x86_64_linux p.view f b true = .ok fn) 
 /-- A slot declaration of a lowered function is that of one of its
 objects, or `funcMem`'s result slot, of a pointer's size and alignment. -/
 theorem slot_of_mem (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
-    (∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites v.type.ty = some d.size ∧
-      d.align = C.localAlign Target.x86_64_linux p.composites v) ∨ (d.size = 8 ∧ d.align = 8) := by
+    (∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites p.enums v.type.ty = some d.size ∧
+      d.align = C.localAlign Target.x86_64_linux p.composites p.enums v) ∨ (d.size = 8 ∧ d.align = 8) := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
   by_cases hlt : i < (funcVars b).length
   · obtain ⟨d', hd', hsz, -, hal, -⟩ := func_slot hfn (List.getElem?_eq_getElem hlt)
     rw [hi] at hd'; cases hd'
     exact .inl ⟨_, List.getElem_mem hlt, hsz, hal⟩
   · have hil := (List.getElem?_eq_some_iff.1 hi).1
-    cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
+    cases hm : C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty
     · rw [slots_length hfn hm] at hil; exact absurd hil hlt
     · obtain ⟨rs, hrs, hlen, hrs', -, -⟩ := SF.funcMem_resSlot hfn hm
       have : i = (funcVars b).length := by omega
@@ -1329,7 +1329,7 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
 /-- The objects of a definition of an `InSlice` unit are of positive size
 and of an alignment dividing 16. -/
 theorem var_facts (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) {v : LocalVar}
-    (hv : v ∈ funcVars b) : (∀ n, C.objSize Target.x86_64_linux p.composites v.type.ty = some n → 0 < n) ∧
+    (hv : v ∈ funcVars b) : (∀ n, C.objSize Target.x86_64_linux p.composites p.enums v.type.ty = some n → 0 < n) ∧
       0 < v.align ∧ 16 % v.align = 0 := by
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at htf
@@ -1339,8 +1339,8 @@ theorem var_facts (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = 
   rw [hn] at hpos; simpa using hpos
 
 /-- A slice type's size, at either flag `vo` (`sliceAt?`). -/
-theorem sliceAt_size {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
-    C.sizeOf Target.x86_64_linux q.ty = some τ.size := by
+theorem sliceAt_size {vo : Bool} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    C.sizeOf Target.x86_64_linux es q.ty = some τ.size := by
   obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;> rfl
 
 theorem width_styAt {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
@@ -1391,9 +1391,9 @@ theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = s
     rw [flt?_ty hk] at hsz
     refine ⟨d, List.mem_of_getElem? hd, hid, ?_⟩
     rcases flt?_kind hk with rfl | rfl <;> simp only [C.objSize] at hsz
-    · have h4 : C.scalarSize Target.x86_64_linux (.float .float) = some 4 := rfl
+    · have h4 : C.scalarSize Target.x86_64_linux p.enums (.float .float) = some 4 := rfl
       rw [h4] at hsz; rw [← Option.some.inj hsz]; decide
-    · have h8 : C.scalarSize Target.x86_64_linux (.float .double) = some 8 := rfl
+    · have h8 : C.scalarSize Target.x86_64_linux p.enums (.float .double) = some 8 := rfl
       rw [h8] at hsz; rw [← Option.some.inj hsz]; decide
 
 end funcs
@@ -1484,7 +1484,7 @@ theorem lower_dynScoped {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) :
     have hok := lower_lcOk hq
     simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 f hf
   simp only [Lc.Func.check, Bool.and_eq_true] at hck
-  exact Lc.Func.dynScoped_static hck.1.1.1.1.2 (lower_static hq f hf)
+  exact Lc.Func.dynScoped_static hck.1.1.1.1.1.2 (lower_static hq f hf)
 
 /-- **The checks after linearisation pass on a lowered unit**
 (`Main.total_of_passes`'s `lin_checks`): lane D's `ShapeExtra` and the
@@ -1535,7 +1535,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     refine ⟨fun d hd => ?_, fun lb hlb => ⟨fun i hi => ?_, ?_⟩⟩
     · rcases slot_of_mem hlow hd with ⟨v, hv, hsz, hal⟩ | ⟨hsz, hal⟩
       · obtain ⟨hpos, ha1, ha2⟩ := var_facts ht hf hfb hv
-        have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) ha1 ha2
+        have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) (es := p.enums) ha1 ha2
         exact ⟨hpos _ hsz, by rw [hal]; exact hla.1, by rw [hal]; exact hla.2⟩
       · rw [hsz, hal]; decide
     · have := (hb lb hlb).2.1 i hi

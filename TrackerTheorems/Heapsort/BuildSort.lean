@@ -162,7 +162,7 @@ theorem exec_sortPass [E.PreTrue] (hL : SiftLink L u bs bh) (hs : SiftSpec L E u
   have hbh : bh < b := hi.lt.2.2.2
   have hbs : bs < b := hi.lt.2.2.1
   have hnx := hi.next
-  have hobj : LocalObj L.target (L.comps A.unit) (mLV "t") 8 4 := by
+  have hobj : LocalObj L.target (L.comps A.unit) (L.enums A.unit) (mLV "t") 8 4 := by
     rw [hC, hT]; exact ⟨rfl, rfl, by decide +kernel, by decide +kernel, by decide, by decide, .inl (by decide), by decide⟩
   -- the block of `t`
   obtain ⟨m₁, hal, -, hcell, hok₁⟩ := allocLocals_memOK (L := L) (xs := ["t"]) (a := A)

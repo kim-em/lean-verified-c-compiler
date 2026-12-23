@@ -113,15 +113,15 @@ theorem casFail_const_member : ¬ ∃ acc r m', AtomicStep ctxA (casP 4) pMem ac
   rintro ⟨_, _, _, h⟩
   cases h with
   | casOk _ hacc _ hex _ he hs hm =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
-    rw [show accessOf ctxA.L.target (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
     cases hacc; cases hex
     obtain ⟨hl, -⟩ := hm
     obtain ⟨rfl, rfl, -, -⟩ := load_pair (m := pMem) rfl (.inr rfl) hl
     obtain ⟨rfl, rfl, -, -⟩ := load_cell_val (m := pMem) (b := 1) rfl he
     cases hs
   | casFail _ hacc _ _ _ hl hw =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
     cases hacc
     obtain ⟨-, -, rfl, rfl⟩ := load_pair (m := pMem) rfl (.inr rfl) hl
     obtain ⟨_, hb, hw⟩ := hw

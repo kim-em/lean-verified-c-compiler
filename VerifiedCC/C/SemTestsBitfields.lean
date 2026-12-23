@@ -279,7 +279,7 @@ theorem frontend_init_steps : True := by
       | .string .. => (false, [])
     expectEq "steps" kinds [(false, [0]), (true, [1]), (false, [2]), (false, [3]), (false, [5]), (true, [6])]
     let bfs := steps.toList.map fun
-      | .store path _ | .zero path => (bfSubobject T p.composites lv.type path.toList).map (·.2.width)
+      | .store path _ | .zero path => (bfSubobject T p.composites p.enums lv.type path.toList).map (·.2.width)
       | .string .. => none
     expectEq "bit-fields" bfs [some 3, some 5, some 1, some 40, none, some 4]
   trivial
@@ -542,7 +542,7 @@ theorem bf_compound_wraps :
   ⟨Red.bfCompound (bty := uintTy) (blk := blkB [248]) (v := .int 31) (a := 31) (z := 32) (z' := 32) rfl
     (bfAt 0 1 bfB s1Members[1]! .uint [248] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨noConflict_nil, by decide⟩
-    (bfRead_ints rfl rfl (by decide)) (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (bfRead_ints rfl rfl (by decide)) (.int (k₂ := .int) (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (k₂ := .uint) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
    bfRead_ints rfl rfl (by decide)⟩
 
@@ -561,7 +561,7 @@ theorem bf_compound_shl_sign :
   ⟨Red.bfCompound (bty := uintTy) (blk := blkB [11]) (v := .int 1) (a := 1) (z := -2147483648) (z' := 2147483648) rfl
     (bfAt 0 1 bfB s1Members[1]! .uint [11] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨noConflict_nil, by decide⟩
-    (bfRead_ints rfl rfl (by decide)) (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (bfRead_ints rfl rfl (by decide)) (.int (k₂ := .int) (.inl rfl) rfl rfl) rfl rfl (.int (k₂ := .uint) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
    bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide)⟩
 
@@ -576,13 +576,13 @@ def thirtyTwoPt5 : BitVec 64 := 0x4040400000000000 -- 32.5
 def bfFC : ExprNode :=
   .compoundAssign .add .double (fE 0 1 uintTy) (ex (.intConst 1) dblTy) dblTy .usualArith .assign false
 
-theorem uint_int64 : IsInt64 T (.int .uint) := by unfold IsInt64; decide
+theorem uint_int64 : IsInt64 T #[] (.int .uint) := by show T.intWidth .uint ≤ 64; decide
 theorem dbl_flt : IsFlt T (.float .double) := by unfold IsFlt; decide
 
 /-- The node is of the slice, so a bit-field redex (`BFRedex.fcompound`). -/
-theorem bf_fcompound_inSlice : FltCompoundInSlice T .add .double (.int .uint) (.float .double) .usualArith .assign :=
+theorem bf_fcompound_inSlice : FltCompoundInSlice T #[] .add .double (.int .uint) (.float .double) .usualArith .assign :=
   ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inl ⟨.inl rfl, uint_int64, dbl_flt⟩),
-    .inr (.inr (.inl ⟨.inl rfl, dbl_flt, uint_int64, fun h => by cases h⟩))⟩
+    .inr (.inr (.inl ⟨.inl rfl, dbl_flt, uint_int64, by decide⟩))⟩
 
 /-- The frontend's `struct W` is `wComp`. -/
 theorem frontend_w_layout : True := by
@@ -600,9 +600,9 @@ assignment** (`unsigned __int128 b:5; s.b += 1.5`): its conversions to
 and from `double` are of the slice (`Conv.wideToFlt`, `Conv.fltToWide`),
 so the node is a bit-field redex. -/
 theorem bf_fcompound_int128_inSlice :
-    FltCompoundInSlice T .add .double (.int .uint128) (.float .double) .usualArith .assign :=
-  ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inr (.inr (.inr (.inl ⟨.inl rfl, by unfold IsWideInt; decide, dbl_flt⟩)))),
-    .inr (.inr (.inr (.inr (.inr (.inl ⟨.inl rfl, dbl_flt, by unfold IsWideInt; decide⟩)))))⟩
+    FltCompoundInSlice T #[] .add .double (.int .uint128) (.float .double) .usualArith .assign :=
+  ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inr (.inr (.inr (.inl ⟨.inl rfl, by show 64 < T.intWidth .uint128; decide, dbl_flt⟩)))),
+    .inr (.inr (.inr (.inr (.inr (.inl ⟨.inl rfl, dbl_flt, by show 64 < T.intWidth .uint128; decide⟩)))))⟩
 
 /-- `s.b += 1.5` for `struct W`'s `unsigned __int128 b:5`. -/
 def bfFCW : ExprNode :=
@@ -614,7 +614,7 @@ truncates back to 1, which fits the 5 bits. -/
 theorem bf_fcompound_int128 :
     Red X (.op bfFCW u128Ty [.op (.bitField sE 4 0) u128Ty [.loc (.blk 0 0 .whole) []], .val (.f64 onePt5) []]) (memB [0])
         (.val (.int 1) (bfFoot bfW false 0 0 ++ bfFoot bfW true 0 0)) (afterStore [0] bfW 1 [0]) ∧
-      BFRedex X.L.target (.op bfFCW u128Ty [.op (.bitField sE 4 0) u128Ty [.loc (.blk 0 0 .whole) []], .val (.f64 onePt5) []]) :=
+      BFRedex X.L.target (X.L.enums X.act.unit) (.op bfFCW u128Ty [.op (.bitField sE 4 0) u128Ty [.loc (.blk 0 0 .whole) []], .val (.f64 onePt5) []]) :=
   ⟨Red.bfFCompound (bty := u128Ty) (blk := blkB [0]) (v := .int 0) (a := .f64 0) (z := .f64 onePt5) (z' := 1) rfl
     (bfAt 4 0 bfW wMembers[0]! .uint128 [0] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨noConflict_nil, by decide⟩
@@ -624,7 +624,7 @@ theorem bf_fcompound_int128 :
    .fcompound rfl rfl bf_fcompound_int128_inSlice⟩
 
 theorem bf_fcompound_redex :
-    BFRedex X.L.target (.op bfFC uintTy [bfL 0 1 uintTy (.blk 0 0 .whole), .val (.f64 onePt5) []]) :=
+    BFRedex X.L.target (X.L.enums X.act.unit) (.op bfFC uintTy [bfL 0 1 uintTy (.blk 0 0 .whole), .val (.f64 onePt5) []]) :=
   .fcompound rfl rfl bf_fcompound_inSlice
 
 /-- **`s.b += 1.5` with `unsigned b:5` holding 0 stores 1 and yields 1**
@@ -660,6 +660,7 @@ theorem bf_fcompound_range_ub :
     exact absurd hw (by decide)
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+  | toBoolEnum _ _ hd => cases hd
   | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 theorem exposeFrags_ints_det {m m' : Mem} : ∀ bs : List AByte, allInts bs = true → Mem.ExposeFrags m bs m' → m' = m
@@ -716,12 +717,14 @@ theorem bf_fcompound_range_no_step :
           exact absurd hw (by decide)
         | fltToFlt _ _ _ hd => cases hd
         | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+        | toBoolEnum _ _ hd => cases hd
         | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
     | int _ _ hd => cases hd
     | fltToInt _ hs => cases hs
     | fltToFlt _ hs => cases hs
     | wideToFlt _ hs hw' => cases hs; exact absurd hw' (by decide)
     | fltToWide _ hs => cases hs
+    | toBoolEnum _ h => rcases h with h | h <;> cases h
     | intToCplx _ _ _ h | wideToCplx _ _ _ h | fltToCplx _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h
     | cplxToWide _ h => cases h
 
@@ -798,6 +801,7 @@ theorem bf_fcompound_snan :
     exact absurd hw (by decide)
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+  | toBoolEnum _ _ hd => cases hd
   | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-- `s.a = <r>` with `r` the conversion of a `double` to `unsigned`. -/
@@ -859,7 +863,7 @@ theorem bf_compound_call_ok :
       intro i j f g hij hf hg ⟨x, hx, y, hy, _⟩
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hf hg hij <;> subst hf hg <;> simp at hx hy,
      by decide⟩
-    (bfRead_ints rfl rfl (by decide)) (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (bfRead_ints rfl rfl (by decide)) (.int (k₂ := .int) (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (k₂ := .uint) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide)
 
 /-- `_, _`. -/
@@ -894,7 +898,7 @@ theorem bf_compound_comma_call_ok (E : EnvSpec) (log : List Event) :
       intro i j f g hij hf hg ⟨x, hx, y, hy, _⟩
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hf hg hij <;> subst hf hg <;> simp at hx hy,
      by decide⟩
-    (bfRead_ints rfl rfl (by decide)) (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (bfRead_ints rfl rfl (by decide)) (.int (k₂ := .int) (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (k₂ := .uint) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide)
 
 /-- The bit-field nodes unfold to their structure operand (`kidsOf`). -/
@@ -904,7 +908,7 @@ theorem bf_unfolds : kidsOf (.bitField sE 0 0) = some [sE] := rfl
 
 /-- The redexes of these tests are bit-field accesses (`BFRedex`). -/
 theorem bf_load_redex (p : Ptr) (fp : Footprint := []) :
-    BFRedex X.L.target (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy [bfL 0 0 intTy p fp]) := .load rfl rfl
+    BFRedex X.L.target (X.L.enums X.act.unit) (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy [bfL 0 0 intTy p fp]) := .load rfl rfl
 
 /-- **Reading a bit-field of a null pointer is undefined** (`p->a` with
 `p` null: no object, 6.5.2.3p4; `RedUB.bitField`). -/
@@ -1208,7 +1212,7 @@ theorem bf_load_clash :
 /-- **A volatile bit-field access is not a bit-field redex**, and has no
 step: it is stuck (outside the semantics), not undefined. -/
 theorem bf_volatile_stuck (m : Mem) (r' : RExpr) (m' : Mem) :
-    ¬ BFRedex X.L.target (.op (.conv .lvalue (fE 1 0 volIntTy) false false []) volIntTy [bfL 1 0 volIntTy (.blk 0 0 .whole)]) ∧
+    ¬ BFRedex X.L.target (X.L.enums X.act.unit) (.op (.conv .lvalue (fE 1 0 volIntTy) false false []) volIntTy [bfL 1 0 volIntTy (.blk 0 0 .whole)]) ∧
       ¬ Red X (.op (.conv .lvalue (fE 1 0 volIntTy) false false []) volIntTy [bfL 1 0 volIntTy (.blk 0 0 .whole)]) m r' m' := by
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with | load hv => exact absurd hv (by decide)
@@ -1219,7 +1223,7 @@ theorem bf_volatile_stuck (m : Mem) (r' : RExpr) (m' : Mem) :
 /-- **Nor is a bit-field of an enumerated type** (outside the semantics,
 as an enumerated object is). -/
 theorem bf_enum_not_redex (p : Ptr) :
-    ¬ BFRedex X.L.target (.op (.conv .lvalue (fE 0 0 (.mk (.enum 0) {} none)) false false []) intTy
+    ¬ BFRedex X.L.target (X.L.enums X.act.unit) (.op (.conv .lvalue (fE 0 0 (.mk (.enum 0) {} none)) false false []) intTy
       [bfL 0 0 (.mk (.enum 0) {} none) p]) := by
   intro h; cases h with | load _ hk => cases hk
 
@@ -1232,15 +1236,15 @@ volatile structure, or of an element of an array of them (`volatile
 struct S s = { 1 };` is stuck, as a volatile bit-field's store); an
 ordinary member of a volatile structure is still found by `subobject`. -/
 theorem bf_subobject :
-    bfSubobject T cs s1Ty [.member 0 0] = some (0, bfA) ∧
-      bfSubobject T cs s1ArrTy [.element 1, .member 0 1] = some (16, bfB) ∧
-      bfSubobject T cs s1Ty [.member 0 5] = none ∧
-      bfSubobject T cs (.mk (.composite 1) {} none) [.member 1 0] = none ∧
-      bfSubobject T cs s1ArrTy [.element 2, .member 0 1] = none ∧
-      bfSubobject T cs (.mk (.composite 0) { volatile := true } none) [.member 0 0] = none ∧
-      bfSubobject T cs (.mk (.array (.mk (.composite 0) { volatile := true } none) (.fixed 2)) {} none)
+    bfSubobject T cs #[] s1Ty [.member 0 0] = some (0, bfA) ∧
+      bfSubobject T cs #[] s1ArrTy [.element 1, .member 0 1] = some (16, bfB) ∧
+      bfSubobject T cs #[] s1Ty [.member 0 5] = none ∧
+      bfSubobject T cs #[] (.mk (.composite 1) {} none) [.member 1 0] = none ∧
+      bfSubobject T cs #[] s1ArrTy [.element 2, .member 0 1] = none ∧
+      bfSubobject T cs #[] (.mk (.composite 0) { volatile := true } none) [.member 0 0] = none ∧
+      bfSubobject T cs #[] (.mk (.array (.mk (.composite 0) { volatile := true } none) (.fixed 2)) {} none)
         [.element 1, .member 0 1] = none ∧
-      subobject T cs (.mk (.composite 0) { volatile := true } none) [.member 0 5] = some (8, charTy) := by
+      subobject T cs #[] (.mk (.composite 0) { volatile := true } none) [.member 0 5] = some (8, charTy) := by
   refine ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide, rfl⟩
 
 def sVar : LocalVar := { name := "s", type := s1Ty, align := 8, loc := default }
@@ -1309,13 +1313,13 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
         (memB [7])) l s →
       (∃ m', s = .stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB] k) actS [] m') ∨
         s = .expr (.src eB) (.initHold 0 s1Ty [.step (.zero #[.member 0 0])] #[.member 0 1] eB []) k actS [] (memB [7])) := by
-  have hb : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = none := by decide
-  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  have hb : subobject X.L.target (X.L.comps actS.unit) (X.L.enums actS.unit) s1Ty [.member 0 1] = none := by decide
+  have ha : subobject X.L.target (X.L.comps actS.unit) (X.L.enums actS.unit) s1Ty [.member 0 0] = none := by decide
   constructor
   · intro h
     cases h with
     | initStoreBF hbf =>
-      cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = _)
+      cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) (X.L.enums actS.unit) s1Ty [.member 0 1] = _)
       exact .inl rfl
     | initStore hsub => rw [hb] at hsub; cases hsub
     | initEarly heq =>
@@ -1331,7 +1335,7 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
       · cases h
         exact .inr rfl
     | initZeroBFUB hbf _ _ hn =>
-      cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+      cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) (X.L.enums actS.unit) s1Ty [.member 0 0] = _)
       exact (hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩).elim
     | initZero hsub => rw [ha] at hsub; cases hsub
     | initZeroVol hsub => rw [ha] at hsub; cases hsub
@@ -1410,11 +1414,11 @@ theorem bf_zero_place_ub (E : EnvSpec) (log : List Event) (k : Cont) :
 `Step.initZeroBFUB`). -/
 theorem bf_zero_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7])) none .wrong := by
-  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  have ha : subobject X.L.target (X.L.comps actS.unit) (X.L.enums actS.unit) s1Ty [.member 0 0] = none := by decide
   intro h
   cases h with
   | initZeroBFUB hbf _ _ hn =>
-    cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+    cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) (X.L.enums actS.unit) s1Ty [.member 0 0] = _)
     exact hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩
   | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
 
@@ -1438,11 +1442,11 @@ theorem memOob_frags : ¬ memOob.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blkOob 
 `Step.initZeroBFUB`; mutant `rf-initzerobf-inblock`). -/
 theorem bf_zero_oob_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memOob) none .wrong := by
-  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  have ha : subobject X.L.target (X.L.comps actS.unit) (X.L.enums actS.unit) s1Ty [.member 0 0] = none := by decide
   intro h
   cases h with
   | initZeroBFUB hbf _ hfr _ =>
-    cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+    cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) (X.L.enums actS.unit) s1Ty [.member 0 0] = _)
     exact memOob_frags (hfr blkOob rfl)
   | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
 
@@ -1455,7 +1459,7 @@ offset** (`bfSubobject`'s member case adds `inner`'s offset 8): the store
 step goes to the field at offset 8, and the write leaves `c` (byte 0,
 `'x'`) and `inner.a` (7 in byte 8) as they were. -/
 theorem bf_init_nested (E : EnvSpec) (log : List Event) (k : Cont) :
-    bfSubobject T cs outerTy [.member 2 1, .member 0 1] = some (8, bfB) ∧
+    bfSubobject T cs #[] outerTy [.member 2 1, .member 0 1] = some (8, bfB) ∧
     Step X.L E log (.stmt .null (.initRest 0 outerTy [.store #[.member 2 1, .member 0 1] eB] k) actS []
         (mem1 (blkO [120, 0, 0, 0, 0, 0, 0, 0, 7])))
       none (.expr (.src eB) (.initBF 0 8 bfB false) (.initRest 0 outerTy [] k) actS []

@@ -94,6 +94,103 @@ def workload_recipe(name, p, ws):
     return srcs[0][1], list(defs)
 
 
+# A row of several units (docs/design/TRACKER-THEOREMS.md sections 3.6
+# and 7): the keys its programs.toml row may have, beyond those of the
+# one-source classic (theorem-ast.py's REPO_KEYS), each giving its units,
+# their include directories or defines, or a page field (driver_calls).
+# Any other key (a generation step, libraries) is absent or an empty list.
+UNITS_KEYS = {"name", "title", "kind", "record", "root", "srcs", "repo_srcs", "incs", "repo_incs", "defs", "link",
+              "run", "witness", "args", "stdin", "unset_env", "inputs", "bench_sized", "driver_calls"}
+# A unit's constant in its row's program module: its source's name without
+# `.c`, which must be a plain Lean identifier.
+UNIT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def several_units(p):
+    """Whether the programs.toml row `p` is a row of several units: no
+    bench workload, and its srcs and repo_srcs name two or more sources
+    together. Its program module holds one constant per unit (units_recipe);
+    a row of one unit is a workload's or a one-source classic's, whose
+    module holds `program`."""
+    if not isinstance(p, dict) or "bench" in p:
+        return False
+    return sum(len(p[k]) for k in ("srcs", "repo_srcs") if isinstance(p.get(k), list)) >= 2
+
+
+def _rel(name, what, path):
+    """`path` normalized, if it is a relative path with no '..' component
+    (the kernel applies one after the symbolic links before it, so a
+    spelling with one can name another file than the one collect.py
+    compiles); ValueError otherwise."""
+    if not (isinstance(path, str) and path and not os.path.isabs(path) and ".." not in path.split("/")
+            and "\0" not in path):
+        raise ValueError(f"{name}: its {what} {path!r} is not a relative path with no '..' component (nor a NUL)")
+    return os.path.normpath(path)
+
+
+def units_recipe(name, p):
+    """The units of the programs.toml row `p` (of program `name`), a row of
+    several units (several_units), as collect.py compiles and links them:
+    {"record", "units": [(constant, base, path)], "incs": [(base, path)],
+    "defs"}, `base` "repo" (a path in this repository) or "cache" (a path in
+    the bench cache, under the row's record). The units are its srcs, under
+    its root, then its repo_srcs, in that order (collect.py's link order);
+    the include directories its repo_incs, then its incs under its root;
+    the defines its defs, each of MACRO_OPTION's form (no level, no
+    dialect). Each unit's constant is its source's name without `.c`, a
+    plain Lean identifier, and no two units share one. ValueError if the
+    row is not of that form (a generation step, libraries, or a key that
+    is none of UNITS_KEYS and not an empty list). The one rule the replay
+    (theorem-ast.py) and the proof checker (theorem-proofs.py) apply. A
+    row run through a driver (repo_srcs) needs collect.py's nonblank
+    driver_calls, and no path or define holds a NUL."""
+    if not several_units(p):
+        raise ValueError(f"{name}: not a row of several units (no bench, two or more of srcs and repo_srcs)")
+    extra = sorted(k for k in set(p) - UNITS_KEYS if p[k] != [])
+    if extra:
+        raise ValueError(f"{name}: a row of several units has no {', '.join(extra)} (only {sorted(UNITS_KEYS)})")
+    record, root = p.get("record"), p.get("root")
+    if not (isinstance(record, str) and RECORD.fullmatch(record)):
+        raise ValueError(f"{name}: its record {record!r} is not a record's name")
+    root = _rel(name, "root", root)
+    # collect.py reads a fetched row's sources from $BENCH_CACHE/ROOT, and
+    # bench/fetch.sh fetches the record into $BENCH_CACHE/RECORD.
+    if record != "repo" and not (root == record or root.startswith(record + "/")):
+        raise ValueError(f"{name}: its root {root!r} is not in its record {record!r}")
+    base = "repo" if record == "repo" else "cache"
+    lists = {}
+    for k in ("srcs", "repo_srcs", "incs", "repo_incs", "defs"):
+        v = p.get(k, [])
+        if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+            raise ValueError(f"{name}: its {k} is not a list of strings")
+        lists[k] = v
+    units = ([(base, _rel(name, "source", os.path.join(root, s))) for s in lists["srcs"]]
+             + [("repo", _rel(name, "source", s)) for s in lists["repo_srcs"]])
+    incs = ([("repo", _rel(name, "include directory", i)) for i in lists["repo_incs"]]
+            + [(base, _rel(name, "include directory", os.path.join(root, i))) for i in lists["incs"]])
+    bad = [d for d in lists["defs"] if not MACRO_OPTION.fullmatch(d) or "\0" in d]
+    if bad:
+        raise ValueError(f"{name}: its defs give {bad[0]!r}, which is not a define (-DNAME, -DNAME=VALUE) or an"
+                         " undefine (-UNAME) joined to its operand; the unit's level and dialect are fixed")
+    # A run through a driver of this repository (repo_srcs) says what the
+    # driver calls, as collect.py requires of the row.
+    dc = p.get("driver_calls")
+    if p.get("run") and lists["repo_srcs"] and not (isinstance(dc, str) and dc.strip()):
+        raise ValueError(f"{name}: a row run through a driver (repo_srcs) needs driver_calls, a nonblank string"
+                         " (collect.py)")
+    out = []
+    for b, path in units:
+        stem, ext = os.path.splitext(os.path.basename(path))
+        if ext != ".c" or not UNIT_NAME.fullmatch(stem):
+            raise ValueError(f"{name}: its unit {path!r} is not named NAME.c, NAME a Lean identifier (the unit's"
+                             " constant)")
+        if any(stem == c for c, _, _ in out):
+            raise ValueError(f"{name}: two of its units are named {stem!r} (each unit's constant is its name)")
+        out.append((stem, b, path))
+    return {"record": record, "units": out, "incs": incs, "defs": list(lists["defs"])}
+
+
 # A program module's doc-comment metadata (theorem-ast.py writes it,
 # generate.py reads it): a backslash before `\\`, `/` and `-` (so the text
 # can neither close nor open a Lean block comment) and each character

@@ -33,7 +33,7 @@ def ZeroSubHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : L
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P s b ty path rest k a stk m m' off sty kk es co base n n₁ cs n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
     InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) → MemEq m m' →
-    C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → ZeroSize X.E.T X.E.P.composites sty kk es →
+    C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → ZeroSize X.E.T X.E.P.composites X.E.P.enums sty kk es →
     OffR (.slot s) off n co base n₁ → ZeroL base es kk n₁ cs n₂ →
     ∃ m₂, C.Step (srcL ps) E log (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
       (.stmt .null (.initRest b ty rest k) a stk m₂) ∧
@@ -50,7 +50,7 @@ def ZeroAggHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : L
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     (a'.ctx us).slot s = some b → a.locals x = some b → X.vars.find? (·.name == x) = some lv →
     InvAt fl vo ps (.stmt (.init x steps) k a stk m) → C.holdsComp lv.type.ty = true → MemEq m m' →
-    ZeroSize X.E.T X.E.P.composites lv.type kk es → OffR (.slot s) 0 n co base n₁ → ZeroL base es kk n₁ cs n₂ →
+    ZeroSize X.E.T X.E.P.composites X.E.P.enums lv.type kk es → OffR (.slot s) 0 n co base n₁ → ZeroL base es kk n₁ cs n₂ →
     ∃ m₂, C.Step (srcL ps) E log (.stmt (.init x steps) k a stk m) none
       (.stmt .null (.initRest b lv.type steps.toList k) a stk m₂) ∧
       ∀ code B S K, cfg S K = (co ++ cs ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
@@ -67,7 +67,7 @@ def ZeroRunHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : L
     {P s b ty path zs rest k a stk m m' off sty kk es K co base n n₁ cs n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
     InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: (zs ++ rest)) k) a stk m) → MemEq m m' →
-    C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → ZeroSize X.E.T X.E.P.composites sty kk es →
+    C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → ZeroSize X.E.T X.E.P.composites X.E.P.enums sty kk es →
     ZRun X ty (off + kk * es) es zs K → OffR (.slot s) off n co base n₁ → ZeroL base es (kk + K) n₁ cs n₂ →
     ∃ m₂, Plus (C.openLTS (srcL ps) E) (.stmt .null (.initRest b ty (.zero path :: (zs ++ rest)) k) a stk m, log) []
         (.stmt .null (.initRest b ty rest k) a stk m₂, log) ∧
@@ -85,7 +85,7 @@ def StrHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : List 
     {P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
     InvAt fl vo ps (.stmt .null (.initRest b ty (.string path units count :: rest) k) a stk m) → MemEq m m' →
-    C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → strArr? sty.ty = some (kk, N) →
+    C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → strArr? sty.ty = some (kk, N) →
     StrSt s off (strData (C.unitSize X.E.T kk) units count) n cs n₁ →
     StrFill s (off + count * C.unitSize X.E.T kk) (C.unitSize X.E.T kk) count N n₁ cf n₂ →
     ∃ m₂, C.Step (srcL ps) E log (.stmt .null (.initRest b ty (.string path units count :: rest) k) a stk m) none

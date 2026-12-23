@@ -689,9 +689,12 @@ the target of its simulation).
   (`Proof/Select/Ok.lean`) for its fields (`blockParams`, `slotRefs`,
   `names`, and `funcs`, each function's `FuncExtra`: `insts`, `terms` and
   `params`). The selected entry block zeroes the
-  registers of the temporaries live at the entry (the flat semantics
-  starts every temporary at zero, `Mx` registers hold anything) before
-  storing the arguments; the relation covers only the function's
+  registers of the temporaries live at the entry but the temp entry
+  parameter (`Cfg.Func.resParam`; the flat semantics starts every other
+  temporary at zero and that one at the first argument, `FTemps.start`;
+  `Mx` registers hold anything), moves the first argument's register
+  into the temp entry parameter's (`resMov`), then stores the other
+  arguments to their slots; the relation covers only the function's
   temporaries, and holds of a flat state that agrees with the
   semantics' on the live ones (SSA.md 5.4, *As implemented*).
 * **Totality.** `Select.ok_of_cfgOk` *(proved, `Proof/Select/Ok.lean`)*:
@@ -1744,11 +1747,13 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   restated with the trace (for example `Main.ProgressUnits`, the shape
   of `C.progress_units` from `(.wait [] m₀, [])`).
 * **Entry zeroing of temporaries** (lane D; closed by SSA.md 10, PR 6b).
-  `Cfg.flatLTS` starts every temporary of an activation at zero
-  (`FTemps.zero`), and still does. The selected entry block zeroes the
-  registers of only the temporaries live at the start of the entry block
-  (`Select.entryTemps`, the least solution of `Cfg` liveness,
-  `Live.solve_least`), and `Select.correct` relates the registers to a
+  `Cfg.flatLTS` starts every temporary of an activation at zero but the
+  temp entry parameter, which holds the first argument (`FTemps.start`).
+  The selected entry block zeroes the registers of only the temporaries
+  live at the start of the entry block (`Select.entryTemps`, the least
+  solution of `Cfg` liveness, `Live.solve_least`), other than the temp
+  entry parameter, whose register it sets from the first argument's,
+  and `Select.correct` relates the registers to a
   flat state that agrees with the semantics' on the live temporaries
   (`Proof/Select/Live.lean`; SSA.md 5.4, *As implemented*). A function
   in which, on every path of its control-flow graph, each temporary is

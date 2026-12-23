@@ -25,10 +25,10 @@ import VerifiedCCSpec.C.Libc
 import VerifiedCCSpec.C.Libc.Library
 import VerifiedCCSpec.C.Libc.Glibc
 import VerifiedCCSpec.C.Libc.Stdio
+import VerifiedCCSpec.C.Libc.Alloc
 import VerifiedCCSpec.C.Builtins
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs
-import VerifiedCCSpec.C.EnumFloat
 import VerifiedCCSpec.C.AddrTaken
 import VerifiedCCSpec.C.Expr
 import VerifiedCCSpec.C.Atomic

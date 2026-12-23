@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR4
-import VerifiedCC.C.SemTestsEnumFloat
+import VerifiedCC.C.SemTestsEnumConv
 import VerifiedCC.C.SemTestsConvAlignTactics
 
 /-!
@@ -67,7 +67,7 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
 namespace VerifiedCC.C.SemTestsConvAlign
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
-open VerifiedCC.C.SemTestsEnumFloat (rv qt)
+open VerifiedCC.C.SemTestsEnumConv (rv qt)
 open VerifiedCC.C.SemTests (intTy)
 open VerifiedCC.C.SemTestsR1 (charQT aligned_of)
 open VerifiedCC.C.SemTests (intObj placement_one blk0)
@@ -355,7 +355,6 @@ theorem red_struct_conv_no_step : ¬ ∃ r' m', Red ctxCA (castS 2) Mem.empty.bu
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact struct_conv_ub _ _ hc
-  | convEnumFlt _ hs => cases hs
 
 /-- The misaligned cast is undefined (C17 6.3.2.3p7), not merely stuck: a
 redex of the slice with no step (`RedWrong`, so `Step.exprUB`), even if
@@ -373,7 +372,6 @@ theorem red_blk_struct_conv_ub : RedWrong ctxCA (castB 1) intObj := by
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact blk_struct_conv_ub _ _ hc
-  | convEnumFlt _ hs => cases hs
 
 /-- A block declared with alignment 1 (`char buf[8]`), revealed at
 address `a`: a cast of a pointer to its start to `struct S *` is judged
@@ -450,7 +448,6 @@ theorem red_revealed_conv_no_step : ¬ ∃ r' m', Red ctxCA (castB 0) (revMem 40
       have := hal (fun _ => 4097) (placement_one _ 4097 (by decide) (by decide) (by decide) (by simp [blk0]))
       exact absurd this (by decide)
     | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
-  | convEnumFlt _ hs => cases hs
 
 /-- The same redex in unit 0, the decoy, whose entry 0 has alignment 1:
 it steps at address 2, where unit 1's has none. -/
@@ -474,7 +471,6 @@ theorem red_enum_unit :
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => revert hc; no_conv
-  | convEnumFlt _ hs => cases hs
 
 /-- `(struct S *)up` for an `unsigned *up` at address 2 (a foreign
 caller's, 6.3.2.3p5): the intake admits the cast (equal type
@@ -489,7 +485,6 @@ theorem red_uint_struct_conv_ub : RedWrong ctxCA castUS Mem.empty.bumpAmb := by
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => revert hc; no_conv
-  | convEnumFlt _ hs => cases hs
 
 /-- `(struct S *)cp` for a `const struct S *cp` at address 2: a cast
 that removes a qualifier is checked (C17 6.3.2.3p7), so it has no step;
@@ -514,7 +509,6 @@ theorem qual_cast_no_step : ¬ ∃ r' m', Red ctxCA (castCS true) Mem.empty.bump
       fun _ _ _ h => (nomatch h)⟩
       exact absurd this (by decide)
     | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
-  | convEnumFlt _ hs => cases hs
 
 theorem qual_implicit_step : Red ctxCA (castCS false) Mem.empty.bumpAmb (.val (.ptr (.addr 2)) []) Mem.empty.bumpAmb :=
   .convQualImplicit rfl
@@ -538,7 +532,6 @@ theorem static_struct_conv :
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact struct_conv_ub _ _ hc
-  | convEnumFlt _ hs => cases hs
 
 /-- `struct S;`, incomplete: the same tag as `compS`. -/
 def compSInc : Composite := { compI with tag := some "S" }
@@ -564,6 +557,5 @@ theorem incomplete_linked_conv :
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact struct_conv_ub _ _ hc
-  | convEnumFlt _ hs => cases hs
 
 end VerifiedCC.C.SemTestsConvAlign
