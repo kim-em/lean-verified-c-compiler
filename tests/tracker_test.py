@@ -764,6 +764,10 @@ check("classify: a may_alias type (slice.may-alias, and slice.type of a may_alia
       and gen.classify("slice.may-alias", "the structure or union 'S' is defined with may_alias, outside the slice",
                        rules) == "attributes"
       and gen.classify("slice.type", "the type 'may_alias int' is outside the slice", rules) == "attributes")
+check("classify: a pointer to a va_list object and the va_list entry check (slice.va-list-ptr, slice.va-list-entry) are varargs-defs",
+      gen.classify("slice.va-list-ptr", "'p' has type 'struct __va_list_tag (*)[1]', a pointer to a 'va_list' object", rules) == "varargs-defs"
+      and gen.classify("slice.va-list-entry", "entry 1 of the unit's structure and union table is shaped as the built-in 'va_list' structure",
+                       rules) == "varargs-defs")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
 check("classify: fn-ptr's refusals (F5, a member of a type outside the slice) are fn-ptr",
