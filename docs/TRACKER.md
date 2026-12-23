@@ -1173,17 +1173,49 @@ source spelled with a `..` component is refused, since the kernel applies
 it after the links before it; each verdict is one line, a line break in
 a path written `\uXXXX`, and lean-cc's output goes to stderr).
 Each row's program is one unit of
-this repository, its module committed; a program built from a bench
+this repository, its module committed, or several units (below); a program built from a bench
 workload has defines only (`-DNAME`, `-DNAME=VALUE`, `-UNAME`, joined
 to the operand: no level, no dialect) and no include directories,
 `FLAGS_STR` or libraries, the one rule the replay and the
 proof checker apply (`theoremrows.workload_recipe`), and programs.toml
-has one row of each name; rows of several units or of a
-fetched record's sources, whose modules are generated, come in a later
-PR (docs/design/TRACKER-THEOREMS.md section 3.6). The area
+has one row of each name.
+*A row of several units* (`theoremrows.units_recipe`, the one rule
+both scripts apply; docs/design/TRACKER-THEOREMS.md sections 3.6 and 7) is a
+programs.toml row with no `bench` whose `srcs` and `repo_srcs` name two
+or more sources, with no generation step and no libraries. Its units,
+in link order, are its `srcs` under its `root`, then its `repo_srcs`
+(collect.py's order), each named `NAME.c` with `NAME` a Lean identifier,
+no two alike; its include directories are its `repo_incs`, then its
+`incs` under its `root`; its defines are of the form above. Its `ast`
+module defines one constant per unit, `NAMESPACE.NAME`, in link order,
+and its statements' units are the list of them in that order
+(`Common.CSpecOf [NAMESPACE.U1, …, NAMESPACE.Un] W FACT`); a list out of
+order, a unit missing or extra, or a constant of another name, or not
+declared in the `ast` module, refuses both statements. `theorem-ast.py`
+compiles each unit by collect.py's argument order (`-O1 -std=gnu17`, the
+include directories, the defines, `-c -x c`), from a scratch directory in
+which `repo` links to the repository and `cache` to the bench cache
+(`$BENCH_CACHE`), every path named through one of them, so each unit's
+document is the same wherever the checkout and the cache are; each
+unit's record must give the row's include directories and defines as its
+preprocessor arguments. A fetched record's units are read from the bench
+cache once `bench/fetch.sh --verify-only` accepts the record. A unit may
+read its row's record's files (a driver of this repository including a
+fetched header), and no other record's. The module records each unit's
+command, source digest and document digest, and lists the system headers
+of every unit's record once; its check fails, before any SKIP, if it is
+not the row's module (its units in order, their commands and sources,
+its namespace) or a unit of this repository is not the source it
+records; a record not in the bench cache is a SKIP (under `--gate`, a
+FAIL as a missing prerequisite), and a record that does not verify, or
+whose sources are not the ones the module records, a FAIL. Whether such
+a module, which reproduces a fetched record's text, is committed, and the
+page's attachment of its theorem to a result (`generate.py`'s
+`theorem_of` shows none for a result of several units), are for later
+PRs (section 3.6's replay). The area
 also checks that each statement is a definition of a proposition in the
 row's `file` whose value is, as written, the generic statement of its
-place applied to the row's unit, its world and a fact, the same for both
+place applied to the row's unit (or its units, above), its world and a fact, the same for both
 (`Common.CSpecOf [M.program] W FACT`, then `Common.MachineSpecOf …`
 with the same arguments, `TrackerTheorems/Statements.lean`: those,
 `Common`, `TrackerTheorems/Exposes.lean`, the contracts, the world and
@@ -1223,7 +1255,11 @@ no math module, a fact not declared in the named math module, a fact the
 proofs do not use, a math module importing the semantics, another world
 and an unsupported `libc`), each refused for that rule's reason, and on
 draft rows of scratch modules of `fib`'s program, written for the run and
-removed after: a world with a `stdin`, a world whose `libc` is not the
+removed after: for the first linked and run programs.toml row of several
+units, a scratch `ast` module of its units' constants whose statements list
+them in link order (two SKIPs), and lists out of order, with a unit missing
+or extra, or with a constant of another name (each refusing both
+statements); a world with a `stdin`, a world whose `libc` is not the
 row's, a machine statement whose fact differs from the C statement's in
 one literal only, a math module importing the frontend's interpreter
 (`LeanCFrontend.Interp.Run`) and nothing else of the semantics, and a C

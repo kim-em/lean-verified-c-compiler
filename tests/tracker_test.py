@@ -2722,7 +2722,7 @@ try:
           and no_sum_[1] is not None
           and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
           and all(r_ == (None, None) for r_ in good_sums_)
-          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
+          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 4 and "json.dumps(v)}" not in runsh_)
     # The row fields of the generalised statements (docs/design/TRACKER-THEOREMS.md
     # section 3.6): world, libc, math and fact.
     def with_(**kv_):
@@ -4686,6 +4686,249 @@ try:
     check("theorem-ast: a read under a sibling of the bench cache whose name starts with the cache's is no"
           " fetched file; a primary source that resolves (by a symbolic link) into the cache is refused",
           el_sib_ is None and el_src_ is not None and "resolves to a fetched record's file" in el_src_)
+    # A row of several units (theoremrows.units_recipe; theorem-ast.py and
+    # theorem-proofs.py apply the one rule): its srcs under its root, then
+    # its repo_srcs (collect.py's link order), its repo_incs then its incs,
+    # and its defines, each joined to its operand; one constant per unit,
+    # named after its source.
+    mu_row_ = dict(name="nauty-canon16", title="t", kind="software", record="nauty", root="nauty/unpacked/nauty2_9_3",
+                   repo_srcs=["scripts/tracker/packages/nauty/canon16.c"],
+                   srcs=["nauty.c", "nautil.c", "naugraph.c", "schreier.c", "naurng.c"],
+                   incs=["."], repo_incs=["scripts/tracker/packages/nauty"],
+                   defs=["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"], link=True, run=True)
+    mu_ok_ = theoremrows.units_recipe("nauty-canon16", mu_row_)
+
+    def mu_err_(**kw_):
+        try:
+            theoremrows.units_recipe("x", dict(mu_row_, **kw_))
+            return None
+        except ValueError as e:
+            return str(e)
+    mu_bad_ = {"nodash": mu_err_(defs=["WORDSIZE=64"]), "level": mu_err_(defs=["-O2"]),
+               "libs": mu_err_(libs=["-lm"]), "gen": mu_err_(gen=["scripts/g.sh"]),
+               "twice": mu_err_(repo_srcs=["scripts/tracker/packages/nauty/nauty.c"]),
+               "name": mu_err_(repo_srcs=["scripts/tracker/packages/nauty/canon-16.c"]),
+               "notc": mu_err_(repo_srcs=["scripts/tracker/packages/nauty/canon16.h"]),
+               "dots": mu_err_(srcs=["../x/nauty.c", "nautil.c"]),
+               "incdots": mu_err_(incs=[".."]), "abs": mu_err_(repo_incs=["/usr/include"]),
+               "root": mu_err_(root="other/unpacked"), "record": mu_err_(record="../x")}
+    check("theorem rows: a row of several units gives its srcs under its root, then its repo_srcs, each named after"
+          " its source, its repo_incs then its incs, and its defines; defines not joined to -D/-U, a level,"
+          " libraries, a generation step, two units of one name, a name that is no Lean identifier or no .c, a '..'"
+          " component, an absolute path, a root outside its record and a bad record are refused",
+          [c_ for c_, _, _ in mu_ok_["units"]] == ["nauty", "nautil", "naugraph", "schreier", "naurng", "canon16"]
+          and mu_ok_["units"][0] == ("nauty", "cache", "nauty/unpacked/nauty2_9_3/nauty.c")
+          and mu_ok_["units"][-1] == ("canon16", "repo", "scripts/tracker/packages/nauty/canon16.c")
+          and mu_ok_["incs"] == [("repo", "scripts/tracker/packages/nauty"), ("cache", "nauty/unpacked/nauty2_9_3")]
+          and mu_ok_["defs"] == mu_row_["defs"]
+          and all(v_ is not None for v_ in mu_bad_.values())
+          and "not a define" in mu_bad_["nodash"] and "not a define" in mu_bad_["level"]
+          and "has no libs" in mu_bad_["libs"] and "has no gen" in mu_bad_["gen"]
+          and "two of its units are named 'nauty'" in mu_bad_["twice"]
+          and "a Lean identifier" in mu_bad_["name"] and "a Lean identifier" in mu_bad_["notc"]
+          and all("no '..' component" in mu_bad_[k_] for k_ in ("dots", "incdots", "abs"))
+          and "not in its record" in mu_bad_["root"] and "not a record's name" in mu_bad_["record"]
+          and theoremrows.several_units(mu_row_)
+          and not theoremrows.several_units(dict(mu_row_, srcs=[], repo_srcs=["a.c"]))
+          and not theoremrows.several_units(dict(mu_row_, bench=["fib"])))
+    # theorem-proofs.py: a row of several units checks the statement's units
+    # against the recipe's constants, in link order, each declared in the
+    # ast module (the pair probe's text; Lean stubbed); a row whose recipe
+    # is refused fails both statements before any Lean.
+    mu_tr_ = dict(program="nauty-canon16", namespace="TrackerTheorems.NautyCanon",
+                  ast="TrackerTheorems/NautyCanon/Program.lean", file="TrackerTheorems/NautyCanon/Spec.lean",
+                  statements=["CSpec", "MachineSpec"], proofs=[], libc=["putchar"])
+    mu_seen_ = []
+    saved_lo_ = tpm_.lean_output
+    tpm_.lean_output = lambda text_: (mu_seen_.append(text_), (0, "PROBE-PAIR-OK\n"))[1]
+    try:
+        mu_v_ = tpm_.row_verdicts(mu_tr_, mu_row_)
+        mu_vbad_ = tpm_.row_verdicts(mu_tr_, dict(mu_row_, defs=["WORDSIZE=64"]))
+    finally:
+        tpm_.lean_output = saved_lo_
+    mu_want_ = [f"unless us[{k_}]!.isConstOf `TrackerTheorems.NautyCanon.{c_} && modOf"
+                f" `TrackerTheorems.NautyCanon.{c_} == some `TrackerTheorems.NautyCanon.Program do"
+                for k_, c_ in enumerate(["nauty", "nautil", "naugraph", "schreier", "naurng", "canon16"])]
+    check("theorem-proofs: a row of several units has its statement's units checked as its constants in link order,"
+          " each declared in the ast module, and their number; a row of several units whose recipe is refused is a"
+          " FAIL of both statements, with no Lean run",
+          [v_[0] for v_ in mu_v_] == ["SKIP", "SKIP"] and len(mu_seen_) == 1
+          and all(w_ in mu_seen_[0] for w_ in mu_want_)
+          and [mu_seen_[0].index(w_) for w_ in mu_want_] == sorted(mu_seen_[0].index(w_) for w_ in mu_want_)
+          and "unless us.length == 6 do" in mu_seen_[0] and 'getString! == "program"' not in mu_seen_[0]
+          and [v_[0] for v_ in mu_vbad_] == ["FAIL", "FAIL"] and "not a define" in mu_vbad_[0][3])
+    # theorem-ast.py on a row of several units, with lean-cc: a driver of
+    # this repository (tests/fixtures/tracker-units/driver.c) including a
+    # header of a stand-in fetched record (lib.h, beside lib.c and util.c,
+    # copied into a scratch bench cache) and one of its repo_incs, compiled
+    # with the row's define. Written, then checked (PASS); then broken one
+    # way at a time.
+    mu_cc_ = os.environ.get("VCC_TRACKER_LEAN_CC") or os.path.join(ROOT, ".lake", "build", "bin", "lean-cc")
+    if not (os.path.isfile(mu_cc_) and os.access(mu_cc_, os.X_OK)):
+        check(f"theorem-ast: a row of several units, through lean-cc ({mu_cc_}; build lean-cc first)", False)
+    else:
+        mu_dir_ = os.path.join(work, "units")
+        mu_cache_ = os.path.join(mu_dir_, "cache")
+        mu_rec_ = os.path.join(mu_cache_, "fx", "src")
+        os.makedirs(mu_rec_)
+        os.makedirs(os.path.join(mu_cache_, "other"))
+        for n_ in ("lib.c", "lib.h", "util.c"):
+            shutil.copy(os.path.join(ROOT, "tests", "fixtures", "tracker-units", "record", n_), mu_rec_)
+        mu_prog_ = ('[[program]]\nname = "fx-units"\ntitle = "t"\nkind = "software"\nrecord = "fx"\nroot = "fx/src"\n'
+                    'srcs = ["lib.c", "util.c"]\nrepo_srcs = ["tests/fixtures/tracker-units/driver.c"]\n'
+                    'incs = ["."]\nrepo_incs = ["tests/fixtures/tracker-units/include"]\ndefs = ["-DSCALE=3"]\n'
+                    'link = true\nrun = true\n')
+        mu_thm_ = ('[[theorem]]\nprogram = "fx-units"\nnamespace = "TrackerTheorems.FxUnits"\n'
+                   'ast = "TrackerTheorems/FxUnits/Program.lean"\nfile = "TrackerTheorems/FxUnits/Spec.lean"\n'
+                   'statements = ["CSpec", "MachineSpec"]\nsummary = "A scratch row"\n')
+        mu_pt_, mu_tt_ = os.path.join(mu_dir_, "programs.toml"), os.path.join(mu_dir_, "theorems.toml")
+        mu_mod_ = os.path.join(mu_dir_, "TrackerTheorems", "FxUnits", "Program.lean")
+        with open(mu_tt_, "w") as f:
+            f.write(mu_thm_)
+        mu_saved_ = (tam_.PROGRAMS, tam_.THEOREMS, tam_.AST_ROOT, tam_.verify_record, os.environ.get("BENCH_CACHE"),
+                     os.environ.get("TMPDIR"))
+        mu_tmp_ = os.path.join(mu_dir_, "tmp")
+        os.makedirs(mu_tmp_)
+
+        def mu_run_(args_, prog_=mu_prog_, verify_=lambda rec_: None, cache_=mu_cache_):
+            with open(mu_pt_, "w") as f:
+                f.write(prog_)
+            tam_.PROGRAMS, tam_.THEOREMS, tam_.AST_ROOT, tam_.verify_record = mu_pt_, mu_tt_, mu_dir_, verify_
+            os.environ["BENCH_CACHE"], os.environ["TMPDIR"] = cache_, mu_tmp_
+            buf_, ebuf_ = io.StringIO(), io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf_), contextlib.redirect_stderr(ebuf_):
+                    rc_ = tam_.main(["--lean-cc", mu_cc_, *args_, "fx-units"])
+            finally:
+                tam_.PROGRAMS, tam_.THEOREMS, tam_.AST_ROOT, tam_.verify_record = mu_saved_[:4]
+                for k_, v_ in (("BENCH_CACHE", mu_saved_[4]), ("TMPDIR", mu_saved_[5])):
+                    if v_ is None:
+                        os.environ.pop(k_, None)
+                    else:
+                        os.environ[k_] = v_
+            return rc_, buf_.getvalue() + ebuf_.getvalue()
+        mu_w_ = mu_run_([])
+        mu_text_ = open(mu_mod_, encoding="utf-8").read() if os.path.isfile(mu_mod_) else ""
+        mu_c_ = mu_run_(["--check"])
+        # Each unit's document is the one lean-cc records for its source with
+        # the row's include directories and defines, compiled on its own.
+        mu_docs_ = []
+        mu_cwd_ = os.path.join(mu_dir_, "own")
+        os.makedirs(mu_cwd_)
+        os.symlink(ROOT, os.path.join(mu_cwd_, "repo"))
+        os.symlink(mu_cache_, os.path.join(mu_cwd_, "cache"))
+        for k_, src_ in enumerate(["cache/fx/src/lib.c", "cache/fx/src/util.c",
+                                   "repo/tests/fixtures/tracker-units/driver.c"]):
+            rj_ = os.path.join(mu_dir_, f"own{k_}.json")
+            subprocess.run([mu_cc_, "-O1", "-std=gnu17", "-Irepo/tests/fixtures/tracker-units/include",
+                            "-Icache/fx/src", "-DSCALE=3", "-c", "-x", "c", src_, "-o",
+                            os.path.join(mu_dir_, f"own{k_}.o"), "-fvcc-ast-record=" + rj_], cwd=mu_cwd_,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with open(rj_, encoding="utf-8") as f:
+                mu_docs_.append(json.load(f)["unit"]["document"])
+        mu_lits_ = [tam_.lean_unstring(x_[len("  ast_document% "):]) for x_ in tam_.DOC_LINE.findall(mu_text_)]
+        check("theorem-ast: a row of several units (a driver of this repository including a fetched header, a record's"
+              " two units, an include directory of each and a define) is written as one constant per unit in link"
+              " order, each the document lean-cc records for that unit compiled on its own, and its check passes",
+              mu_w_[0] == 0 and mu_c_[0] == 0 and "PASS fx-units: TrackerTheorems/FxUnits/Program.lean is the 3 units"
+              in mu_c_[1]
+              and [m_ for m_ in re.findall(r"^def (\w+) : LeanCFrontend.Ast.Program :=$", mu_text_, re.M)]
+              == ["lib", "util", "driver"]
+              and mu_lits_ == mu_docs_ and len(set(mu_docs_)) == 3
+              and "cache/fx/src/lib.h" in mu_docs_[2] and "System headers: 0" in mu_text_
+              and re.findall(r"^Source: [0-9a-f]{64}  (.*)$", mu_text_, re.M)
+              == ["cache/fx/src/lib.c", "cache/fx/src/util.c", "repo/tests/fixtures/tracker-units/driver.c"]
+              and "    lean-cc -O1 -std=gnu17 -Irepo/tests/fixtures/tracker-units/include -Icache/fx/src -DSCALE=3"
+              " -c -x c repo/tests/fixtures/tracker-units/driver.c" in mu_text_)
+        # The row's defines, its order of units or its units changed: the
+        # module is not the row's, a FAIL before anything is compiled; and
+        # rewritten, the documents differ (another define, another unit).
+        mu_neg_ = {"defs": mu_run_(["--check"], mu_prog_.replace('"-DSCALE=3"', '"-DSCALE=4"')),
+                   "order": mu_run_(["--check"], mu_prog_.replace('["lib.c", "util.c"]', '["util.c", "lib.c"]')),
+                   "missing": mu_run_(["--check"], mu_prog_.replace('["lib.c", "util.c"]', '["lib.c"]')),
+                   "incs": mu_run_(["--check"], mu_prog_.replace('incs = ["."]\n', 'incs = [".", "."]\n'))}
+        mu_nmiss_ = mu_neg_.pop("missing")
+        check("theorem-ast: a module of several units is refused, before any compile, for a row whose defines, order of"
+              " units, units or include directories are not the ones it records"
+              + "".join(f" [{k_}: {rc_} {o_.strip()[:300]}]" for k_, (rc_, o_) in mu_neg_.items()
+                        if not (rc_ == 1 and "is not the module of this row's units" in o_)),
+              all(rc_ == 1 and "FAIL fx-units: TrackerTheorems/FxUnits/Program.lean is not the module of this row's"
+                  " units (in link order)" in o_ for rc_, o_ in mu_neg_.values())
+              and mu_nmiss_[0] == 1 and "has not exactly 2 document lines and 2 Document digests" in mu_nmiss_[1])
+        # Two units' documents swapped (each with its digest): the module is
+        # well formed and the row's, but not the units lean-cc compiles.
+        mu_dl_ = tam_.DOC_LINE.findall(mu_text_)
+        mu_ds_ = re.findall(r"^Document: [0-9a-f]{64}$", mu_text_, re.M)
+        mu_sw_ = mu_text_
+        for a_, b_ in ((mu_dl_[0], "\0A"), (mu_dl_[1], mu_dl_[0]), ("\0A", mu_dl_[1]),
+                       (mu_ds_[0], "\0B"), (mu_ds_[1], mu_ds_[0]), ("\0B", mu_ds_[1])):
+            mu_sw_ = mu_sw_.replace(a_, b_, 1)
+        with open(mu_mod_, "w", encoding="utf-8") as f:
+            f.write(mu_sw_)
+        mu_swc_ = mu_run_(["--check"])
+        # A source of the record changed after the module was written: a FAIL.
+        with open(mu_mod_, "w", encoding="utf-8") as f:
+            f.write(mu_text_)
+        with open(os.path.join(mu_rec_, "util.c"), "a") as f:
+            f.write("/* changed */\n")
+        mu_chg_ = mu_run_(["--check"])
+        shutil.copy(os.path.join(ROOT, "tests", "fixtures", "tracker-units", "record", "util.c"), mu_rec_)
+        # The record missing (another, empty, bench cache): a SKIP, and under
+        # --gate a FAIL as a missing prerequisite; a record bench/fetch.sh
+        # does not verify is a FAIL.
+        mu_empty_ = os.path.join(mu_dir_, "empty-cache")
+        os.makedirs(mu_empty_)
+        mu_skip_ = mu_run_(["--check"], verify_=mu_saved_[3], cache_=mu_empty_)
+        mu_gate_ = mu_run_(["--check", "--gate"], verify_=mu_saved_[3], cache_=mu_empty_)
+        mu_unv_ = mu_run_(["--check"], verify_=lambda rec_: (False, "bench/fetch.sh --verify-only refuses it"))
+        mu_again_ = mu_run_(["--check"])
+        check("theorem-ast: a module of several units whose documents are swapped between two units, or whose record's"
+              " source changed, fails; a record not in the bench cache is a SKIP, and under --gate a FAIL as a missing"
+              " prerequisite; one that does not verify fails; restored, it passes",
+              mu_swc_[0] == 1 and "is not the units lean-cc compiles now" in mu_swc_[1]
+              and mu_chg_[0] == 1 and "records sources of the record fx that are not those of the bench cache"
+              in mu_chg_[1]
+              and mu_skip_[0] == 0 and "SKIP fx-units: the record fx is not in the bench cache" in mu_skip_[1]
+              and mu_gate_[0] == 1 and "FAIL fx-units: a missing prerequisite: the record fx is not in the bench"
+              in mu_gate_[1]
+              and mu_unv_[0] == 1 and "FAIL fx-units: bench/fetch.sh --verify-only refuses it" in mu_unv_[1]
+              and mu_again_[0] == 0 and "PASS fx-units" in mu_again_[1])
+        # Reads: a unit may read its row's record's files, not another
+        # record's (nor, for a row of this repository's files, any); a
+        # record whose preprocessor arguments are not the row's is refused.
+        mu_rr_ = theoremrows.units_recipe("fx-units", dict(record="fx", root="fx/src", srcs=["lib.c", "util.c"],
+                                                         incs=["."]))
+        mu_repo_rr_ = theoremrows.units_recipe("r", dict(record="repo", root="tests", srcs=["a.c", "b.c"]))
+        os.environ["BENCH_CACHE"] = mu_cache_
+        try:
+            with open(os.path.join(mu_cache_, "other", "x.h"), "w") as f:
+                f.write("#define X 1\n")
+            mu_rd_ = [tam_.units_reads_ok(mu_rr_, {"source": {"reads": rd_}}, mu_cwd_) for rd_ in
+                      (["cache/fx/src/lib.h", "/usr/include/stdio.h", "repo/tests/fixtures/tracker-units/include/cfg.h"],
+                       ["cache/other/x.h"], ["cache/fx/src/../../other/x.h"])]
+            mu_rd_.append(tam_.units_reads_ok(mu_repo_rr_, {"source": {"reads": ["cache/fx/src/lib.h"]}}, mu_cwd_))
+            saved_ro_ = tam_.record_of
+            tam_.record_of = lambda *a_: {"unit": {"document": "d"}, "intakeInputs": {"kind": "system-files",
+                                                                                     "systemFiles": []},
+                                          "source": {"reads": [], "cppArgs": ["-Icache/fx/src"]}}
+            try:
+                tam_.elaborate_units(dict(recipe=dict(mu_rr_, defs=["-DSCALE=3"])), mu_cc_)
+                mu_cpp_ = None
+            except RuntimeError as e:
+                mu_cpp_ = str(e)
+            finally:
+                tam_.record_of = saved_ro_
+        finally:
+            if mu_saved_[4] is None:
+                os.environ.pop("BENCH_CACHE", None)
+            else:
+                os.environ["BENCH_CACHE"] = mu_saved_[4]
+        check("theorem-ast: a unit of several may read its row's record's files, a system header and this repository's;"
+              " another record's file (by any spelling) is refused, and so is any fetched file for a row of this"
+              " repository's files; a record whose preprocessor arguments are not the row's is refused",
+              mu_rd_[0] is None and all(x_ is not None and "cache/" in x_ and "of no record but its row's" in x_
+                                        for x_ in mu_rd_[1:])
+              and mu_cpp_ is not None and "lib: the record's preprocessor arguments" in mu_cpp_)
     # Its published build: the step's link arguments, redacted, in order;
     # its page's Source row names the external and generated units as such.
     clb_ = cl_["programs"][0]["build"]
