@@ -77,19 +77,28 @@ theorem styOf?_scalar_fl {es : Array EnumInfo} {T : Target} {τ : CType} {fl : B
       | skip
 
 /-- The C type of a volatile access the lowering admits (`volOk`): an
-integer type of the lowering's (`_Bool` included) or a pointer type. -/
+integer type of the lowering's (`_Bool` included), an enumerated type of
+the slice as its compatible one (docs/design/ENUMS.md E3-i), or a pointer
+type. -/
 theorem volOk_cases {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} (hs : styOf? es T τ fl = some t)
     (hk : volOk t k = true) :
-    (∃ ik w s, τ = .int ik ∧ t = .int w s ∧ C.scalarSize T es (.int ik) = some (T.intLayout ik).size ∧
+    (∃ ik w s, (τ = .int ik ∨ ∃ e, τ = .enum e ∧ Frontend.Slice.enumSliceKind? es e = some ik) ∧ t = .int w s ∧
+      C.scalarSize T #[] (.int ik) = some (T.intLayout ik).size ∧
       w.n = 8 * (T.intLayout ik).size) ∨ (∃ q, τ = .pointer q ∧ t = .ptr) := by
   have hf : ∀ f, t ≠ .flt f := by rintro f rfl; simp [volOk] at hk
   have hs' := styOf?_scalar_fl hs hf
-  cases τ with
-  | int ik =>
+  have hint : ∀ ik, styOf? es T (.int ik) = some t → ∃ w s, t = .int w s ∧ w.n = 8 * (T.intLayout ik).size := by
+    intro ik hs'
     cases t with
-    | int w s => obtain ⟨h1, h2, -⟩ := styOf_int_size hs'; exact .inl ⟨ik, w, s, rfl, rfl, h1, h2⟩
+    | int w s => obtain ⟨-, h2, -⟩ := styOf_int_size hs'; exact ⟨w, s, rfl, h2⟩
     | ptr => exfalso; cases ik <;> simp [styOf?] at hs' <;> (try split at hs') <;> simp_all [Option.map_eq_some_iff]
     | flt f => exact absurd rfl (hf f)
+  cases τ with
+  | int ik => obtain ⟨w, s, rfl, h2⟩ := hint ik hs'; exact .inl ⟨ik, w, s, .inl rfl, rfl, rfl, h2⟩
+  | enum e =>
+    obtain ⟨info, -, -, he, h⟩ := styOf?_enum_inv hs'
+    obtain ⟨w, s, rfl, h2⟩ := hint _ h
+    exact .inl ⟨_, w, s, .inr ⟨e, rfl, he⟩, rfl, rfl, h2⟩
   | pointer q => simp only [styOf?] at hs'; cases hs'; exact .inr ⟨q, rfl, rfl⟩
   | _ => simp [styOf?] at hs'
 
@@ -98,9 +107,13 @@ types the lowering admits. -/
 theorem volAbi_of_volVal {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
     {x : BitVec t.width} (hs : styOf? es T τ fl = some t) (hk : volOk t k = true) (hv : VolVal m t v m' x)
     (hd : VolDef m t v) : C.VolAbi T es m τ v m' (.mk t.width x) := by
-  rcases volOk_cases hs hk with ⟨ik, w, s, rfl, rfl, hsz, hw⟩ | ⟨q, rfl, rfl⟩
+  rcases volOk_cases hs hk with ⟨ik, w, s, hτ, rfl, hsz, hw⟩ | ⟨q, rfl, rfl⟩
   · cases hv with
-    | int => simp only [Sty.width]; rw [hw]; exact .int hsz
+    | int =>
+      simp only [Sty.width]; rw [hw]
+      rcases hτ with rfl | ⟨e, rfl, he⟩
+      · exact .int hsz
+      · exact .enum (Frontend.Slice.enumSliceKind?_enumKind he) (.int hsz)
     | indet h => exact absurd hd h
   · cases hv with
     | ptr h1 h2 h3 => exact .ptr h1 h2 h3
@@ -111,12 +124,21 @@ bits, at the types the lowering admits. -/
 theorem volVal_of_volAbi {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
     {av : C.AbiVal} (hs : styOf? es T τ fl = some t) (hk : volOk t k = true) (h : C.VolAbi T es m τ v m' av) :
     VolDef m t v ∧ ∃ x : BitVec t.width, av = .mk t.width x ∧ VolVal m t v m' x := by
-  rcases volOk_cases hs hk with ⟨ik, w, s, rfl, rfl, hsz, hw⟩ | ⟨q, rfl, rfl⟩
-  · cases h with
-    | int hn =>
-      rw [hsz] at hn; cases hn
-      refine ⟨trivial, BitVec.ofInt w.n _, ?_, .int⟩
-      simp only [Sty.width]; rw [hw]
+  rcases volOk_cases hs hk with ⟨ik, w, s, hτ, rfl, hsz, hw⟩ | ⟨q, rfl, rfl⟩
+  · have hint : ∀ {av}, C.VolAbi T es m (.int ik) v m' av →
+        VolDef m (.int w s) v ∧ ∃ x : BitVec (Sty.int w s).width, av = .mk (Sty.int w s).width x ∧ VolVal m (.int w s) v m' x := by
+      intro av h
+      cases h with
+      | int hn =>
+        rw [hsz] at hn; cases hn
+        refine ⟨trivial, BitVec.ofInt w.n _, ?_, .int⟩
+        simp only [Sty.width]; rw [hw]
+    rcases hτ with rfl | ⟨e, rfl, he⟩
+    · exact hint h
+    · cases h with
+      | enum hk' h' =>
+        rw [Frontend.Slice.enumSliceKind?_enumKind he] at hk'; cases hk'
+        exact hint h'
   · cases h with
     | ptr h1 h2 h3 => exact ⟨h1, _, rfl, .ptr h1 h2 h3⟩
 
@@ -136,10 +158,10 @@ variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C
 /-- **A volatile load of the lowered code is C's `VolStep.load`**, with
 the same event, the temporary set to C's value and the same memory, or
 its value has no event value. -/
-theorem vload_volStep {es : Array EnumInfo} {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
+theorem vload_volStep {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {t : Sty} {x : Temp t} {pa : Expr .ptr} {al : Nat}
     (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (Cfg.chunkOf t, al))
-    (hs : styOf? es L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) e.ty) = true)
+    (hs : styOf? (L.enums a.unit) L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) e.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q))
     (h : VolInstrStep G ρ (.vload x pa al (readKind L.target (L.enums a.unit) e.ty)) m ev ρ' m') :
     ∃ b off m₁ v base m₂ bits, m.LoadV (Cfg.chunkOf t) al q b off m₁ v ∧ m₁.Reveal b m₂ base ∧
@@ -169,10 +191,10 @@ theorem vload_volStep {es : Array EnumInfo} {fl : Bool} {e : Ast.Expr} {cst fe :
 
 /-- **A volatile store of the lowered code is C's `VolStep.store`**, with
 the same event and memory, or its value has no event value. -/
-theorem vstore_volStep {es : Array EnumInfo} {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f₁ f₂ : C.Footprint}
+theorem vstore_volStep {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f₁ f₂ : C.Footprint}
     {t : Sty} {pa : Expr .ptr} {e : Expr t} {al : Nat} {c : C.Chunk}
     (hv : l.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) l.ty = some (c, al)) (hcr : ChunkR c t)
-    (hs : styOf? es L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) l.ty) = true)
+    (hs : styOf? (L.enums a.unit) L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) l.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q)) (he : e.eval G ρ = some v)
     (h : VolInstrStep G ρ (.vstore pa e al) m ev ρ' m') :
     ρ' = ρ ∧ ∃ b off m₁ base m₂ bits, m.Store c al q v b off m₁ ∧ m₁.Reveal b m₂ base ∧
@@ -250,7 +272,7 @@ def VolUBAt (L : C.Linked) (a : C.Act) (r : C.RExpr) (m : C.Mem) : Prop :=
 complex type. -/
 theorem volOk_notCplx {es : Array EnumInfo} {T : Target} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} (hs : styOf? es T τ fl = some t)
     (hk : volOk t k = true) : ¬ C.IsCplx T τ := by
-  rcases volOk_cases (es := #[]) hs hk with ⟨_, _, _, rfl, -⟩ | ⟨_, rfl, -⟩ <;> exact id
+  rcases volOk_cases hs hk with ⟨_, _, _, rfl | ⟨_, rfl, -⟩, -⟩ | ⟨_, rfl, -⟩ <;> exact id
 
 section
 variable {L : C.Linked} {a : C.Act} {m : C.Mem}
@@ -302,10 +324,10 @@ variable {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m' : C.Mem} {ev : C.Event}
 C's `VolStep.load` with the same event, temporary and memory, or
 `VolUBAt` (the value has no event value, or the designator's evaluation
 has an unsettled side effect on the object). -/
-theorem vload_sim {es : Array EnumInfo} {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
+theorem vload_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {t : Sty} {x : Temp t} {pa : Expr .ptr} {al : Nat} (hw : C.MInv m) (hpos : CStep.ObjPos m)
     (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (Cfg.chunkOf t, al))
-    (hs : styOf? es L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) e.ty) = true)
+    (hs : styOf? (L.enums a.unit) L.target e.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) e.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q))
     (h : VolInstrStep G ρ (.vload x pa al (readKind L.target (L.enums a.unit) e.ty)) m ev ρ' m') :
     (∃ v b off, ρ' = ρ.set ⟨_, x⟩ v ∧
@@ -332,10 +354,10 @@ theorem vload_sim {es : Array EnumInfo} {fl : Bool} {e : Ast.Expr} {cst fe : Boo
 C's `VolStep.store` with the same event and memory, or `VolUBAt` (the
 value has no event value, the operands conflict, or their evaluation has
 an unsettled side effect on the object). -/
-theorem vstore_sim {es : Array EnumInfo} {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f₁ f₂ : C.Footprint}
+theorem vstore_sim {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f₁ f₂ : C.Footprint}
     {t : Sty} {pa : Expr .ptr} {e : Expr t} {al : Nat} {c : C.Chunk}
     (hv : l.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) l.ty = some (c, al)) (hcr : ChunkR c t)
-    (hs : styOf? es L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) l.ty) = true)
+    (hs : styOf? (L.enums a.unit) L.target l.ty.ty fl = some t) (hk : volOk t (readKind L.target (L.enums a.unit) l.ty) = true)
     (hp : pa.eval G ρ = some (.ptr q)) (he : e.eval G ρ = some v)
     (h : VolInstrStep G ρ (.vstore pa e al) m ev ρ' m') :
     ρ' = ρ ∧ ((∃ b off, C.VolStep L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m ev
@@ -375,10 +397,10 @@ undefined**: the lowered load reads the unsigned byte; where it is 0 or
 addresses the byte's read revealed are fixed (`load_placed`), so C's
 access is undefined (as `RedUB.placed` has it for the ordinary read,
 `step_loadBool`). -/
-theorem vload_bool_sim {es : Array EnumInfo} {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr}
+theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Ptr}
     {fp : C.Footprint} {x : Temp (.int .b8 false)} {pa : Expr .ptr} {al : Nat} (hw : C.MInv m)
     (hpos : CStep.ObjPos m) (hv : e.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (.bool, al))
-    (hs : styOf? es L.target e.ty.ty fl = some (.int .b8 false))
+    (hs : styOf? (L.enums a.unit) L.target e.ty.ty fl = some (.int .b8 false))
     (hp : pa.eval G ρ = some (.ptr q))
     (h : VolInstrStep G ρ (.vload x pa al (readKind L.target (L.enums a.unit) e.ty)) m ev ρ' m') :
     (∃ v b off, ρ' = ρ.set ⟨_, x⟩ v ∧
