@@ -4473,7 +4473,7 @@ theorem unit_records : True := by
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 7))).toOption.isNone) true
   run_tac (expectEq (match UnitRecord.decode ({ sampleRecord with flexArrays := 3 }.encode.replace "\x00c99\x003\x00" "\x00c99\x004\x00") with
     | .error e => e | .ok _ => "") "a unit record whose trailing-array level is not 0, 1, 2 or 3")
-  -- The previous format, `vcc-unit-6`, which has no debug field, is
+  -- The format from before the debug field, `vcc-unit-6`, is
   -- refused by name: no unit is replayed at a guessed debug level.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-6", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
@@ -4525,7 +4525,7 @@ theorem unit_records : True := by
   run_tac (expectEq ([("/v", []), ("", [("/b", "")]), ("rel", [("/b", "rel")])].map fun (d, m) =>
     (UnitRecord.decode { sampleRecord with cwd := "/", debugLevel := 2, dwarfVersion := 5, compDir := d, debugMaps := m }.encode).toOption.isSome)
     [true, true, true])
-  -- The previous format, `vcc-unit-7`, which has no compilation directory
+  -- An older format, `vcc-unit-7`, which has no compilation directory
   -- or maps, is refused by name.
   run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-9".length).toString) with
     | .error e => e | .ok _ => "")
@@ -4536,7 +4536,7 @@ theorem unit_records : True := by
   -- A current-format note lacking only the debug field (field 13) is
   -- refused, not read as level 0.
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 13))).toOption.isNone) true
-  -- The previous format, `vcc-unit-5`, which has no stack-clash field, is
+  -- An older format, `vcc-unit-5`, which has no stack-clash field, is
   -- refused by name: no unit is replayed without the gate's setting.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-5", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",

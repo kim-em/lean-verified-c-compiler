@@ -399,6 +399,32 @@ records the pick for `i`'s class: under its representative `Mem.ambRep i`,
 read by `Mem.choiceOf`, so identifiers that `Mem.link` joined pick
 alike).
 
+A block or ambiguous pointer also carries the subobject part of its
+provenance (`PtrSub`, `C/Ptr.lean`: a bound, a designation and identity
+evidence; docs/design/SUBOBJECT-PTR.md, section 2.2), and
+`C/PtrSub.lean` defines the functions that compute it at a root, a
+member selection, an array decay, a bit-field designator, a complex
+part, a pointer conversion and a typed reload (section 3). In this
+first part of slice S2a every block and ambiguous pointer the semantics
+makes has `PtrSub.whole`, on two conditions: no rule calls those
+functions, so no rule constructs a sub, and every pointer that enters
+from outside is whole, the environment's startup fragments (`EnvBytes`
+asks for `PtrSub.whole`, and `InitMem.fragsWhole` for every slot of a
+function's block and of an environment object past its end, which an
+`asm` contract sees through `Mem.envView`), an initialiser's relocations, `argv`, and a
+pointer from integer bytes or an ABI value (`Mem.IntToPtr`,
+`Mem.IntToFunPtr`). The existing rules only propagate a sub (arithmetic
+and normalisation keep it, or give `.whole`, as on an ambiguous
+pointer's lower block; a stored fragment carries it), and the
+fragment checks `Mem.wholePtr`, `Mem.WordReach` and `heldBytes` compare
+it as part of a pointer's structural equality, which with only whole
+subs is the comparison of locations they made before. So this part
+changes no program's semantics. The layout relations `Sub` and `Leaf`
+(`Layout.lean`) take a policy of flexible-like trailing arrays
+(`FlexPolicy`, with `Sub.trailElem`; section 3.8); every rule passes
+`FlexPolicy.empty`, under which they have exactly the witnesses they
+had before (`Proof.CStep.sub_empty_iff`, `leaf_empty_iff`).
+
 Generalisations of the spike, each needed by C:
 
 * **Per-block alignment** (`Block.align`). The spike aligned every block

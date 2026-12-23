@@ -40,7 +40,17 @@ statement mentions lives in the library `VerifiedCCSpec`
 (`VerifiedCCSpec/`, PLAN.md, *Components*): the behaviours
 (`Sem/Behaviour.lean`), the C semantics (`C/`, with its pointer values,
 abstract bytes and placement constraints in `C/Ptr.lean`, data only,
-copied from the spike), the milestone-2 spike's memory and language
+copied from the spike, with a pointer's bound, designation and identity
+evidence, `Bound`, `Des` and `Ev`; and the shared constructors of that
+metadata in `C/PtrSub.lean`, which no main statement mentions yet: `PCtx`, `Des.resolve`, `Des.boundOf`,
+`Des.extentOf`, `Des.flexEnd`, `Ev.agrees`, `PtrSub.root`,
+`PtrSub.member`, `PtrSub.bfDes`, `PtrSub.decay`, `PtrSub.complexPart`,
+`PtrSub.conv` and `PtrSub.reload`, docs/design/SUBOBJECT-PTR.md,
+sections 2.1 and 3; every block and ambiguous pointer the semantics
+makes has `PtrSub.whole` (an address has no sub) because no rule calls them yet and the startup and ABI
+inputs, `EnvBytes`, `InitMem.fragsWhole` (the startup slots an `asm`
+contract sees), `Mem.IntToPtr` and `Mem.IntToFunPtr`, supply only
+whole pointers), the milestone-2 spike's memory and language
 (`Spike/Mem.lean` and `Spike/Lang.lean`, whose `Event` and `Access` are
 the events of the milestone-2 machine, `Machine.lean`'s `lts`, and of
 `Link.lean`), the x86-64 target model
