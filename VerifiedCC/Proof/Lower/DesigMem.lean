@@ -641,7 +641,9 @@ theorem globalTys_init {L : C.Linked} {m₀ : C.Mem} (hm : C.InitMem L m₀) : G
 
 open VolFree in
 /-- **D1 at startup** (`VolDeclOK`), for units each of which `Admit`s
-and that link (`Linked.WF`), from a valid startup memory (`InitMem`): a function's block and the environment's own storage
+and that link (`Linked.WF`) and retain nothing (`Linked.retained`, as
+`srcOf`: a declaration a commons rewrite retains could give a startup
+block with no kept declaration), from a valid startup memory (`InitMem`): a function's block and the environment's own storage
 have no declared type, a string literal's is an array of characters; a
 unit's object is a kept global (`Admit.globals`); an object no unit
 defines has the declared type of one of its declarations, compatible
@@ -649,7 +651,7 @@ with a kept one (`kept_decl`, `Linked.WF.sameObjType`): with no volatile
 part itself, a `Good` kept one gives it no volatile bit
 (`noVolTy_compat`, with `Admit.inc` of its own unit), and a kept one
 with a volatile part would give it one (`compat_transfer`). -/
-theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
+theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF) (hr : L.retained = fun _ => [])
     (hA : ∀ (u : Nat) P, L.units[u]? = some P → Admit P) (hm : C.InitMem L m₀) : VolDeclOK m₀ := by
   intro b blk O hb hO
   by_cases hs : b < L.syms.length
@@ -678,7 +680,7 @@ theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
       | false =>
         refine .inl (IR.NoVolTy.block ?_)
         rw [hdty]
-        obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
+        obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hr hsym (List.ne_nil_of_mem hd0)
         obtain ⟨P₁, hP₁, -⟩ := objDecls_mem hd
         rcases (hA _ _ hP₀).globals _ hg₀ hk₀ with hgood | hv
         · have hgood : WellTyped.Good (L.comps d₀.1) d₀.2.type := by rw [CStep.comps_of_unit hP₀]; exact hgood

@@ -390,27 +390,34 @@ supports, `Link.Profile`), every link `L` of the units' compiled objects
 (`Main.LinkedFrom` with `Compile.compileObj`) with that profile loaded at
 `s₀`, and every image area `A` that covers the image's footprint, in the
 world's environment with the link's symbol addresses (`Open.addrNat`):
-some initial state `c₀` of the source matches the loaded image
-(`Main.ImageStart`), the library calls of its executions are the world's
-(`CallsOK`), and every behaviour of the machine is matched, through the
-boundary relation (`Main.abiRel`), by a source behaviour from `c₀` with
-the property `P`: the same behaviour, or one after a prefix of which the
-environment broke its contract, or a stack-exhaustion fault after a
-prefix of it. -/
+some initial state `c₀` of the linked source (`Main.srcAt`, resolved
+from the units and the foreign components' contributions; `LinkedFrom`
+places the common allocations at `commons`; for the compiled units the
+source is `linkOf units os`, `Main.srcAt_of_linkedFrom`) matches the
+loaded image (`Main.ImageStart`), the library calls of its executions
+are the world's (`CallsOK`), and every behaviour of the machine is
+matched, through the boundary relation (`Main.abiRel`), by a source
+behaviour from `c₀` with the property `P`: the machine's behaviour is
+that source behaviour, or the source behaviour is the environment's
+contract violation (`Beh.envBad`) after a trace that the machine's
+behaviour extends, or the machine's behaviour is a stack-exhaustion
+fault after a trace chopped to a prefix of the source behaviour's. -/
 def MachineSpecOf (units : List Ast.Program) (W : World) (P : Beh C.Event → Prop) : Prop :=
-  ∀ (os : List Compile.Opts) (prof : Link.Profile) (bases : List (List Nat)) (foreign : List Link.Component)
-    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState) (A : Nat → Prop),
+  ∀ (os : List Compile.Opts) (prof : Link.Profile) (bases : List (List Nat)) (commons : List (Label × Nat))
+    (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState)
+    (A : Nat → Prop),
     UnitOpts os units →
-    LinkedFrom Compile.compileObj (os.zip units) bases foreign envRet L prof →
-    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux (os.zip units)) s₀ prof →
-    (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux (os.zip units)) x → A x) →
-    ∃ c₀, ImageStart Target.x86_64_linux (os.zip units) L s₀ c₀ ∧
-      CallsOK (linkOf units os) W (fun s => (Open.addrNat L s).getD 0) A c₀ ∧
-      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux (os.zip units)))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (linkOf units os) (envOf W (linkOf units os) (fun s => (Open.addrNat L s).getD 0) A))
-            c₀ bs ∧ P bs ∧
-          (bt.SameBy (abiRel Target.x86_64_linux (os.zip units) L st) bs ∨
-            (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel Target.x86_64_linux (os.zip units) L st) tr) ∨
-            ∃ tt tr, bt = .fault tt ∧ Chop (abiRel Target.x86_64_linux (os.zip units) L st) tt tr ∧ bs.HasPrefix tr)
+    LinkedFrom Compile.compileObj (os.zip units) bases commons foreign envRet L prof →
+    let S := srcAt Target.x86_64_linux (os.zip units) foreign
+    let F := Open.ifaceOf S ((os.zip units).map (·.1.unitTag))
+    Open.LinkLoaded L st F s₀ prof →
+    (∀ x, Open.footprint L st F x → A x) →
+    ∃ c₀, ImageStart (os.zip units) S L s₀ c₀ ∧
+      CallsOK S W (fun s => (Open.addrNat L s).getD 0) A c₀ ∧
+      ∀ bt, Behaves (Open.lts (Open.image L st F)) (Open.init s₀) bt →
+        ∃ bs, Behaves (C.openLTS S (envOf W S (fun s => (Open.addrNat L s).getD 0) A)) c₀ bs ∧ P bs ∧
+          (bt.SameBy (abiRel F L st) bs ∨
+            (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel F L st) tr) ∨
+            ∃ tt tr, bt = .fault tt ∧ Chop (abiRel F L st) tt tr ∧ bs.HasPrefix tr)
 
 end TrackerTheorems.Common

@@ -245,8 +245,8 @@ theorem CSpecOf.mono {units : List LeanCFrontend.Ast.Program} {W : World} {P Q :
 
 theorem MachineSpecOf.mono {units : List LeanCFrontend.Ast.Program} {W : World} {P Q : Beh Event → Prop}
     (hPQ : ∀ b, P b → Q b) (h : MachineSpecOf units W P) : MachineSpecOf units W Q := by
-  intro os prof bases foreign envRet L st s₀ A ho hL hld hfp
-  obtain ⟨c₀, hst, hc, hb⟩ := h os prof bases foreign envRet L st s₀ A ho hL hld hfp
+  intro os prof bases commons foreign envRet L st s₀ A ho hL _ _ hld hfp
+  obtain ⟨c₀, hst, hc, hb⟩ := h os prof bases commons foreign envRet L st s₀ A ho hL hld hfp
   exact ⟨c₀, hst, hc, fun bt hbt => (hb bt hbt).imp fun bs ⟨hbs, hp, hr⟩ => ⟨hbs, hPQ bs hp, hr⟩⟩
 
 end TrackerTheorems.Common

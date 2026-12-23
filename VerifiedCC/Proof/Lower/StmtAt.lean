@@ -140,9 +140,9 @@ theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps 
   refine ⟨rfl, .inr ⟨.wait [] m₀, .refl _, .wait .nil (fun _ => trivial) (C.Mem.MemEq.refl _), ?_⟩⟩
   exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact hpos), (fun _ h => nomatch h), (fun _ h => nomatch h),
     (fun _ h => nomatch h), fun m h => by cases h; exact (funBlocks_init hm.1 : FunBlocks _ { m₀ with constraints := [] }),
-    (fun m h => by cases h; exact (volDeclOK_init hS.wf hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
+    (fun m h => by cases h; exact (volDeclOK_init hS.wf rfl hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (globalTys_init hm.1 : GlobalTys _ { m₀ with constraints := [] })),
-    (fun m h => by cases h; exact (volSyms_init hS.wf hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
+    (fun m h => by cases h; exact (volSyms_init hS.wf rfl hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
     by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf⟩
 
 /-- **The setting at the flags `fl` and `vo`, from the lowering**: units

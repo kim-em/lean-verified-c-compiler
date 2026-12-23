@@ -16,7 +16,8 @@ block with a volatile bit is a symbol's, of a declared type whose size
 (`ObjType.size`) is at least the block's (c-2a-ii settled item 30,
 option (B)). It is memory-level: kept backward along each step that
 adds only blocks with no volatile bit (`NVBack`, `VolSyms.back`), and
-set up by the startup memory (`volSyms_init`).
+set up by the startup memory (`volSyms_init`, for a link that retains
+nothing, `Linked.retained`).
 
 At startup, an object a unit defines has a block of its definition's
 size (`InitBlock.objUnit`). An object no unit defines has the type of
@@ -128,7 +129,8 @@ theorem _root_.VerifiedCC.C.Linked.WF.used_sized_of_volatile' {L : C.Linked} {s 
 
 open VolFree in
 /-- **`VolSyms` at startup**, for units each of which `Admit`s and that
-link (`Linked.WF`), from a valid startup memory (`InitMem`). A
+link (`Linked.WF`) and retain nothing (`Linked.retained`, as `srcOf`),
+from a valid startup memory (`InitMem`). A
 function's block, the environment's own storage and a string literal's
 block have no volatile bit; a unit's object's block is of its
 definition's size; an object no unit defines is sized by a used
@@ -136,10 +138,10 @@ declaration (`used_sized_of_volatile'`, the one lemma #1207 replaces),
 which has the volatile part its block's declared type has (D1,
 `compat_transfer`), and its declared type has that size
 (`typedSize_compat`). -/
-theorem volSyms_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
+theorem volSyms_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF) (hr : L.retained = fun _ => [])
     (hA : ∀ (u : Nat) P, L.units[u]? = some P → Admit P) (hm : C.InitMem L m₀) : VolSyms L m₀ := by
   intro b blk hb ⟨j, k, hv⟩
-  have hD := volDeclOK_init hwf hA hm
+  have hD := volDeclOK_init hwf hr hA hm
   have hnv : ∀ {blk : C.Block}, IR.NoVolTy blk.ty → ¬ blk.VolatileAt j k := fun h => IR.NoVolTy.block h j k
   by_cases hs : b < L.syms.length
   · refine ⟨⟨_, List.getElem?_eq_getElem hs⟩, ?_⟩
@@ -159,7 +161,7 @@ theorem volSyms_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
         rcases hD b blk _ hb hdty with h | h
         · exact absurd hv (h j k)
         · exact h
-      obtain ⟨d₀, hd₀, P₀, hP₀, -, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
+      obtain ⟨d₀, hd₀, P₀, hP₀, -, hk₀⟩ := kept_decl hwf hr hsym (List.ne_nil_of_mem hd0)
       have hu : L.DeclUsed d₀ := by
         simp only [Bool.or_eq_true, List.contains_iff_mem] at hk₀
         rcases hk₀ with h | h

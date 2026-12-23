@@ -2043,8 +2043,8 @@ with a literal, `"hi"` at `u..str.0`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `imagestart-unpinned` | VerifiedCCSpec/Correctness | ImageStart: the initial memory is `m`, not `pin T units L m` | tests/lean/ImageStartTests `image_start_pinned` | statement-deps (golden) |
-| `imagestart-startup-unpinned` | VerifiedCCSpec/Correctness | ImageStart: `C.StartupOK` of `m`, not of `pin T units L m`, for the defined start | tests/lean/ImageStartTests `image_start_startup_pinned` | statement-deps (golden) |
+| `imagestart-unpinned` | VerifiedCCSpec/Correctness | ImageStart: the initial memory is `m`, not `pin units S L m` | tests/lean/ImageStartTests `image_start_pinned` | statement-deps (golden) |
+| `imagestart-startup-unpinned` | VerifiedCCSpec/Correctness | ImageStart: `C.StartupOK S` of `m`, not of `pin units S L m`, for the defined start | tests/lean/ImageStartTests `image_start_startup_pinned` | statement-deps (golden) |
 | `pins-syms-only` | VerifiedCCSpec/Correctness | pins: over `syms`, not `statics` | tests/lean/ImageStartTests `pins_Str` | statement-deps (golden) |
 | `imagemem-next-syms` | VerifiedCCSpec/Correctness | ImageMem: `m.next = syms.length` | tests/lean/ImageStartTests `str_image_next` | statement-deps (golden) |
 | `imagemem-revealed-syms` | VerifiedCCSpec/Correctness | ImageMem: the revealed-address clause over `syms`, not `statics` | tests/lean/ImageStartTests `str_image_revealed` | statement-deps (golden) |
@@ -4443,6 +4443,27 @@ pointers to arrays*), checked by tests/lean/MultidimTests.lean.
 | `mdc-object-depth` | Frontend/Slice | object?: only one-dimensional arrays are objects | MultidimTests `object_multidim` | |
 | `mdc-decay-any` | Frontend/Slice | checkConv: an array decays to a pointer to any slice type | MultidimTests `decay_row` | |
 | `mdc-ptr-target` | Frontend/Slice | CType.slice?: a pointer's target is a slice type only, not an array | MultidimTests `ptr_to_array_types` | |
+
+The arrays-of-structures unblocker's PR 1 (docs/design/SLICES.md, *Arrays of structures*): the built-in `va_list` entry, its diagnostic, and the row structure's check.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `aos-va-entry` | Frontend/Slice | vaEntry: no entry is the built-in va_list structure, so `&ap` has a slice type | MultidimTests `ptr_to_array_types` | |
+| `aos-va-code` | Frontend/Slice | typeReject: a pointer to a va_list object gets slice.type, not slice.va-list-ptr | MultidimTests `multidim_outside` | |
+| `aos-va-tag` | Frontend/Slice | checkVaTag: the built-in va_list structure at another entry is not refused | MultidimTests `multidim_outside` | |
+| `aos-va-shape` | Frontend/Slice | vaShaped: any structure of the tag `__va_list_tag` is shaped as the built-in | MultidimTests `multidim_outside` | |
+| `aos-elem-len` | Frontend/Slice | elemV?: an array of structures of length 0 is a row type at vol := true | MultidimTests `ptr_to_array_types` | |
+| `aos-elem-qual` | Frontend/Slice | elem?: a row structure's qualifiers are not checked (volatile structures in rows) | MultidimTests `ptr_to_array_types` | |
+| `aos-ptrcomp-rows` | Frontend/Slice | checkPtrComp: a row pointer's structure is not checked (packed rows pass) | MultidimTests `multidim_outside` | |
+
+The arrays-of-structures unblocker's PR 2 (docs/design/SLICES.md, *Arrays of structures*): arrays of arrays of structures and unions as objects, and their decay.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `aos2-comp-count` | Frontend/Slice | compObject?: an array of arrays of structures counts its rows, not its structures | MultidimTests `comp_rows` | |
+| `aos2-comp-quals` | Frontend/Slice | compObject?: an array of structures' own qualifiers are not checked | MultidimTests `comp_rows` | |
+| `aos2-decay-flat` | Frontend/Slice | checkConv: `struct S [2][3]` decays to `struct S *` | MultidimTests `comp_rows` | |
+| `aos2-decay-row` | Frontend/Slice | checkConv: the decay of an array of arrays of structures does not check its destination's pointee (any pointer type of the slice) | MultidimTests `comp_rows` | |
 
 ## Small constructs, C semantics
 

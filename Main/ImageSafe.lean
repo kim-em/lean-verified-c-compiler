@@ -53,7 +53,7 @@ theorem unitsAt_of_intake {units : List (Opts × Ast.Program)} (hin : ∀ u ∈ 
 /-- A startup memory is `EnvClosed`, and so is its pinned memory: the
 pins are placement facts, which `EnvClosed` does not read. -/
 theorem envClosed_pin {units : List (Opts × Ast.Program)} {L : Link.Linked} {m : C.Mem}
-    (hm : C.InitMem (srcOf .x86_64_linux units) m) : (pin .x86_64_linux units L m).EnvClosed := by
+    (hm : C.InitMem (srcOf .x86_64_linux units) m) : (pin units (srcOf .x86_64_linux units) L m).EnvClosed := by
   intro b blk hr hb
   change C.Mem.Reachable m [] b at hr
   change m.blocks b = some blk at hb
@@ -66,18 +66,22 @@ theorem envClosed_pin {units : List (Opts × Ast.Program)} {L : Link.Linked} {m 
 /-- **The source is safe** from every start matching the image, under
 `ToImageStatement`'s premises for `Compile.compileObj`. -/
 theorem image_safe {prof : Link.Profile} {E : C.EnvSpec} {units : List (Opts × Ast.Program)}
-    {bases : List (List Nat)} {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {bases : List (List Nat)} {commons : List (_root_.Label × Nat)} {foreign : List Link.Component}
+    {envRet : _root_.Label} {L : Link.Linked}
     {st : Link.Linked.Stack} {s₀ : MachineState} {specs : C.Sym → Option C.CallSpec}
-    (hL : LinkedFrom compileObj units bases foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
-    (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
+    (hL : LinkedFrom compileObj units bases commons foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
+    (hld : Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof)
     (hin : ∀ u ∈ units, Intake u.2)
     (hspecs : ∀ sym spec, specs sym = some spec → C.CImplements (srcOf .x86_64_linux units) E sym spec)
-    (hsd : StartupDefined units L s₀) (had : Admits units E L s₀ specs) (hnp : NoEnvPlaceUB units E L s₀)
-    {c₀ : C.State × List C.Event} (hc : ImageStart .x86_64_linux units L s₀ c₀) :
+    (hsd : StartupDefined units foreign L s₀) (had : Admits units foreign E L s₀ specs)
+    (hnp : NoEnvPlaceUB units foreign E L s₀)
+    {c₀ : C.State × List C.Event} (hc : ImageStart units (srcOf .x86_64_linux units) L s₀ c₀) :
     Safe (C.openLTS (srcOf .x86_64_linux units) E) c₀ := by
+  have hsa := srcAt_of_linkedFrom hL .x86_64_linux
+  simp only [StartupDefined, Admits, PermittedCallIn, NoEnvPlaceUB, hsa] at hsd had hnp
   have hc' := hc
   obtain ⟨-, hlog, m, hm, hi, h1⟩ := hc'
-  replace h1 : c₀.1 = .wait [] (pin .x86_64_linux units L m) := by
+  replace h1 : c₀.1 = .wait [] (pin units (srcOf .x86_64_linux units) L m) := by
     rcases h1 with ⟨-, h1⟩ | ⟨hnok, -⟩
     · exact h1
     · exact absurd (hsd m hm hi) hnok
@@ -95,9 +99,7 @@ theorem image_safe {prof : Link.Profile} {E : C.EnvSpec} {units : List (Opts × 
     have hl := star_log h
     rw [hlog, List.nil_append] at hl
     have hw' : w = (.wait [] m', w.2) := Prod.ext hw rfl
-    have hp : PermittedCallIn units E L s₀ [] m' w.2 fa args ops lo top :=
-      ⟨c₀, hc, by rw [← hw', hl]; exact h, hok⟩
-    obtain ⟨hpre, hsym⟩ := had _ _ _ _ _ _ _ _ hp
+    obtain ⟨hpre, hsym⟩ := had _ _ _ _ _ _ _ _ ⟨c₀, hc, by rw [← hw', hl]; exact h, hok⟩
     obtain ⟨sym, spec, hs, ha⟩ := hsym rfl
     exact ⟨sym, spec, hs, ha, hpre sym spec hs ha⟩
   · exact fun t c l c' h hs hu => hnp c₀ t c l c' hc h hs hu

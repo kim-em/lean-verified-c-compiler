@@ -174,9 +174,9 @@ theorem cUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUni
 
 /-- The lowering of `f`, as a function of its result: its parameters are
 `x` in slot 0 as binary64 and `n` in slot 1 as a 32-bit `int`. -/
-theorem cF_params {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) :
+theorem cF_params {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit.view cF cBody true = .ok fn) :
     fn.params = [(0, .flt .f64), (1, .int .b32 true)] := by
-  have : (match Lower.func Target.x86_64_linux cUnit cF cBody true with
+  have : (match Lower.func Target.x86_64_linux cUnit.view cF cBody true with
     | .ok fn => fn.params | .error _ => []) = [(0, .flt .f64), (1, .int .b32 true)] := by decide +kernel
   rw [hf] at this; exact this
 
@@ -193,7 +193,7 @@ chunk of a binary64 (`C.accessOf`), whose encoding is eight
 little-endian bytes ending in `0x80`, the sign (`C.Mem.encode`); the
 lowering gives `x` slot 0 as binary64. This checks the binding relation,
 the chunk and the encoding, not the bytes of the resulting memory. -/
-example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) {m m' : C.Mem} {σ' bs}
+example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit.view cF cBody true = .ok fn) {m m' : C.Mem} {σ' bs}
     (h : BindParams fn.slots (fn.tables.declTy 0) (fun _ => none) m fn.params [.f64 negZero64, .int 3] σ' m' bs) :
     (∃ a', C.BindParams (srcL [cUnit]) (C.Act.start 0 cF cBody) m cBody.params.toList [.f64 negZero64, .int 3] a' m' bs ∧
       ActRAt true [cUnit] cLcs cUnit a' { Lc.Act.start 0 fn with slots := σ' } ∧ a'.body = cBody) ∧

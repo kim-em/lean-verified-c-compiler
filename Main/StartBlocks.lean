@@ -85,7 +85,8 @@ theorem global_init_decl {T : Target} {cs : Array Composite} {g : GlobalVar} {y 
   rw [hd]; rfl
 
 theorem global_readOnly {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
-    y.readOnly = (C.constObj g.type && ((g.readOnly && Compile.constCovered T cs g.type) || g.status == .declaration)) := by
+    y.readOnly = (C.constObj g.type &&
+      ((g.readOnly && Compile.constCovered T cs g.type) || g.status == .declaration || g.isCommonDef)) := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, -, h⟩ := bind_ok h
@@ -373,13 +374,16 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
           intro he
           rw [global_init_decl hgy he] at hini; cases hini
         have hst'' : (g'.status == .declaration) = false := by revert hst'; cases g'.status <;> decide
+        obtain ⟨_, -, hlow'⟩ := lower_get_left hl hP'
         have hdef' : (u', g') ∈ (srcL ps).objDefs s := objDefs_of (hys' ▸ mem_objDecls hP' hg') hst'
-          (by obtain ⟨_, -, hlow'⟩ := lower_get_left hl hP'; exact noCommon_of_lower hlow' hg' hst')
+          (noCommon_of_lower hlow' hg' hst')
+        have hnc : g'.isCommonDef = false := by
+          unfold LeanCFrontend.Ast.GlobalVar.isCommonDef; rw [noCommon_of_lower hlow' hg' hst']; simp
         rw [hd] at hdef'
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.1 hdef')
         rw [hP] at hP'; cases hP'
         rw [global_readOnly hgy, hcc]
-        simp [hst'']
+        simp [hst'', hnc]
       · exfalso
         obtain ⟨u₀, P₀, hP₀, hn⟩ := sym_source hs
         rcases hn with ⟨g₀, hg₀, -, hgs₀⟩ | ⟨f, hf, -, hfs⟩
@@ -510,7 +514,7 @@ end
 shape `StartShape` is a `Bridge.StartMem` of the units after the passes
 under the layout. -/
 theorem startBlocksPiece : StartBlocksPiece := by
-  intro prof units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh
+  intro prof units lcs objs bases commons foreign envRet L st s₀ m₀ hP hm₀ hsh
   obtain ⟨hp, hb, hbs, hal, hf, hL, hwf, hld⟩ := hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
@@ -521,7 +525,7 @@ theorem startBlocksPiece : StartBlocksPiece := by
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
   exact startMem_of hl hwf hT (funcSymsUnique_of_pipeline hp hwf)
-    (Proof.Emit.globalAlign_of he hlen hb hbs hal hL hld hI) hm₀ hsh.next hsh.revealed
+    (Proof.Emit.globalAlign_of he hlen hb hbs hal (linkOut_of_pipeline hp hf hL) hld hI) hm₀ hsh.next hsh.revealed
     (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered hwf))
 
 end VerifiedCC.Main

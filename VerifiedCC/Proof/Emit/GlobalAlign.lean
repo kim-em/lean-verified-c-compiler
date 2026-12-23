@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Emit.SecAlign
 /-!
 # `LayoutGaps.globalAlign`: every object of the units is aligned
 
-An object a unit defines lies at a multiple of its alignment: its label
+An object a unit stores (`stored`) lies at a multiple of its alignment: its label
 is at a multiple of `2 ^ Nat.log2 g.align` from its section's base
 (`global_run`), that is `g.align` (`unitChecks`' `globalAlignOk`), which
 divides the section's alignment (`secAlign_dvd`), a divisor of the
@@ -28,22 +28,22 @@ open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 Verifi
 
 variable {al : Mx.Func → Assignment}
 
-/-- **A defined object's label is aligned** in the linked program. -/
+/-- **A stored object's (`stored`) label is aligned** in the linked program. -/
 theorem ourObj_aligned {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {foreign : List Link.Component} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hal : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       ∀ (k : Nat) (s : ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
-    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
+    (hL : LinkOut (compsOf objs bases foreign) L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
-    {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) {a : Nat}
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : stored g = some items) {a : Nat}
     (ha : symNat L (symLabel (optsOf os u) g.name) = some a) : 0 < g.align ∧ a % g.align = 0 := by
   obtain ⟨o, b, j, base, A, G, C, ho, hbu, hbj, -, hmem, -, -, hA, hsa⟩ := global_run he hl hb hbs hL hu hg hi
   obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu
   rw [ho] at ho'; cases ho'
-  have hpow := unitChecks_globals (emit_unitChecks heo) g hg items hi
+  have hpow := unitChecks_globals (emit_unitChecks heo) g hg items (stored_some hi).1
   obtain ⟨s, hs, hsa'⟩ := Option.map_eq_some_iff.mp hsa
   have hbm := hal u o b ho hbu j s base hs hbj
   have hdv := secAlign_dvd hg hi
@@ -54,12 +54,12 @@ theorem ourObj_aligned {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {b
   rw [← hpow.2]
   exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans hdv (Nat.dvd_of_mod_eq_zero hbm)) (Nat.dvd_of_mod_eq_zero hA))
 
-/-- The address of a defined object's symbol is its label's. -/
+/-- The address of a stored object's (`stored`) symbol is its label's. -/
 theorem ourObj_symAddr {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
-    {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : stored g = some items) :
     (Emit.layout L objs st F).symAddr (Cfg.symOfRef u g.name) = symNat L (symLabel (optsOf os u) g.name) := by
   rw [layout_symAddr, symName_of he hl hu g.name (fun _ o ho => by
     obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu
@@ -68,14 +68,14 @@ theorem ourObj_symAddr {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L
 /-- **`LayoutGaps.globalAlign`**: every object of the units, at its
 address, is aligned. -/
 theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hal : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       ∀ (k : Nat) (s : ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
-    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hL : LinkOut (compsOf objs bases foreign) L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
     ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
       (Emit.layout L objs st F).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0 := by
@@ -88,8 +88,9 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List R
   have viaDef : ∀ u' un' (y : Lc.Global) items, ((Select.selUnits O gs).map prepare)[u']? = some un' → y ∈ un'.globals →
       y.init = some items → Cfg.symOfRef u x.name = Cfg.symOfRef u' y.name → 0 < x.align ∧ a % x.align = 0 := by
     intro u' un' y items hu' hy hi hsym
-    rw [hsym, ourObj_symAddr he hl hu' hy hi] at ha
-    have h1 := ourObj_aligned he hl hb hbs hal hL hwf hu' hy hi ha
+    have hs : stored y = some items := (stored_of_not_comm (hI.noComm u' un' y hu' hy)).trans hi
+    rw [hsym, ourObj_symAddr he hl hu' hy hs] at ha
+    have h1 := ourObj_aligned he hl hb hbs hal hL hwf hu' hy hs ha
     have h2 := hI.alignDiv u u' _ un' x y hu hu' hx' hy hsym (by simp [hi])
     exact ⟨h2.1, Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h2.2 (Nat.dvd_of_mod_eq_zero h1.2))⟩
   cases hi : x.init with

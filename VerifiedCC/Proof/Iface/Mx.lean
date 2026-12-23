@@ -27,7 +27,7 @@ chain's `iface_lower` (`Main/Compose.lean`) is this theorem.
   distinct symbols, `Typed`), and a symbol is not both (`WF.oneKind`).
 * `objDecl`, `objLocalDef`, `sameSize`, `alignDiv`, `oneKind`: the
   lowered globals are the objects a unit defines or declares and uses
-  (`Lower.unit`), which are symbols of the link, so `WF`'s `localDef`,
+  (`Lower.unit`, with no retained declarations), which are symbols of the link, so `WF`'s `localDef`,
   `sameObjType`, `alignDef` and `oneKind` speak of them; a defined
   object's alignment is positive (emission's `globalAlignOk`).
 
@@ -90,7 +90,7 @@ theorem mem_syms {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) {s : C.Sym} 
 theorem global_unitSyms {u : Nat} {P : Ast.Program} {g : GlobalVar} (hg : g ∈ P.globals.toList)
     (hk : kept P g = true) : C.symOf u g.symbol g.linkage ∈ C.unitSyms u P := by
   unfold C.unitSyms
-  exact List.mem_append_left _ (List.mem_map.2 ⟨g, List.mem_filter.2 ⟨hg, hk⟩, rfl⟩)
+  exact List.mem_append_left _ (List.mem_map.2 ⟨g, List.mem_filter.2 ⟨hg, by simpa only [List.contains_nil, Bool.or_false, kept] using hk⟩, rfl⟩)
 
 theorem func_unitSyms {u : Nat} {P : Ast.Program} {f : FunctionDecl} (hf : f ∈ P.functions.toList)
     (hk : (f.body.isSome || (C.usedSyms P).contains f.symbol) = true) :
@@ -175,6 +175,32 @@ theorem noCommon_of_lower {p : Ast.Program} {q : Lc.Unit} (h : lower p = .ok q) 
   rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append] at hs
   exact Proof.Lower.SliceRefs.slice_noCommon hs.1.1 hg hd
 
+/-- A lowered unit has no common global (`Lc.Global.common`): the intake
+refuses a common object (`noCommon_of_lower`), and a literal's global is
+not common. -/
+theorem lcNoCommon_of_lower {p : Ast.Program} {q : Lc.Unit} (h : lower p = .ok q) :
+    ∀ y ∈ q.globals, y.common = false := by
+  intro y hy
+  obtain ⟨gs, hpw, hgs⟩ := unit_globals (lower_ok h).2.2
+  rw [hgs, List.mem_append] at hy
+  rcases hy with hy | hy
+  · obtain ⟨g, hg, hgy⟩ := pw_mem_right hpw y hy
+    rw [global_common hgy]
+    have hg' := (List.mem_filter.mp hg).1
+    unfold GlobalVar.isCommonDef
+    by_cases hd : g.status = .declaration
+    · rw [hd, show (Ast.DefStatus.declaration == Ast.DefStatus.tentative) = false from rfl]
+      simp only [Bool.and_false, Bool.false_and]
+    · rw [noCommon_of_lower h hg' hd]; simp
+  · obtain ⟨d, -, rfl⟩ := List.mem_map.mp hy; rfl
+
+/-- A lowered unit's global has `stored y = y.init`, declarations
+included (whose both are `none`): it is not common
+(`lcNoCommon_of_lower`). -/
+theorem stored_of_lower {p : Ast.Program} {q : Lc.Unit} (h : lower p = .ok q) {y : Lc.Global}
+    (hy : y ∈ q.globals) : stored y = y.init :=
+  stored_of_not_comm (by simp [isComm, lcNoCommon_of_lower h y hy])
+
 /-- A definition that is not common (`GlobalVar.common`; a lowered unit has
 none, `noCommon_of_lower`) is one `objDefs` keeps. -/
 theorem objDefs_of {x : Nat × GlobalVar} {s : C.Sym} (hd : x ∈ (srcL ps).objDecls s)
@@ -195,6 +221,17 @@ theorem unit_of (hl : ps.mapM lower = .ok lcs) {u : Nat} {un : Mx.Unit}
   obtain ⟨U, hU, rfl⟩ := ms_get hu
   obtain ⟨P, hP, hlow⟩ := lower_get_right hl hU
   exact ⟨P, U, hP, hU, hlow, rfl⟩
+
+omit [Profiles ps] in
+/-- No allocated selected unit has a common global (`isComm`), while the
+intake refuses common objects (`lcNoCommon_of_lower`). -/
+theorem ms_noComm (hl : ps.mapM lower = .ok lcs) :
+    ∀ m ∈ (Select.selUnits O (middles os lcs)).map prepare, ∀ g ∈ m.globals, isComm g = false := by
+  intro m hm g hg
+  obtain ⟨u, hu⟩ := List.mem_iff_getElem?.mp hm
+  obtain ⟨P, U, -, -, hlow, rfl⟩ := unit_of hl hu
+  have := lcNoCommon_of_lower hlow g (mem_globals_ms hg)
+  simp [isComm, this]
 
 /-- A string literal's global is the unit's own symbol of the literal. -/
 theorem lit_symOfRef (u : Nat) (T : Target) (d : StringData) :
@@ -526,20 +563,21 @@ theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) {tags : List String} {l : Stri
       l = (if g.linkage == .external then g.symbol else VerifiedCC.Target.Open.localLabel tag g.symbol) ∧ x = y.size := by
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.volsOf, List.mem_flatMap,
     List.mem_filterMap] at h
-  obtain ⟨⟨P, tag⟩, hz, g, hg, he⟩ := h
-  obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hz
+  obtain ⟨⟨⟨P, tag⟩, u⟩, hz, g, hg, he⟩ := h
+  have hu := List.mem_zipIdx_iff_getElem?.1 hz
   rw [List.getElem?_zip_eq_some] at hu
   obtain ⟨hP, ht⟩ := hu
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   split at he
   · next hc =>
     rw [Bool.and_eq_true] at hc
-    obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hc.2
+    have hk : kept P g = true := by simpa [Thunk.get, kept] using hc.2
+    obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hk
     obtain ⟨-, hsz, -, -⟩ := global_ok hgy
     have hs : C.objSize (srcL ps).target P.composites g.type.ty = some y.size := hsz
     rw [hs] at he
     cases he
-    exact ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hc.1, hc.2, hgy, hy, rfl, rfl⟩
+    exact ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hc.1, hk, hgy, hy, rfl, rfl⟩
   · cases he
 
 /-- **`IfaceMx` of the lowered units after the middle end and the passes, selected and allocated**, with the
@@ -557,5 +595,6 @@ theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
   sameSize := sameSize_of hl hwf
   alignDiv := alignDiv_of hl hwf he hlen
   oneKind := oneKind_of hl hwf
+  noComm := fun _ _ y hu hy => ms_noComm hl _ (List.mem_of_getElem? hu) y hy
 
 end VerifiedCC.Proof.Iface

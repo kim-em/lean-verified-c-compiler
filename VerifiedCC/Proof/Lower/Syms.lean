@@ -570,7 +570,7 @@ theorem resolve_refOf {T : Target} {pf : Nat → C.Profile} {ps : List Program} 
 in order. -/
 inductive FuncsOfAt (T : Target) (P : Program) (fl : Bool) : List FunctionDecl → List Lc.Func → Prop
   | nil : FuncsOfAt T P fl [] []
-  | body {f b fn l fs} : f.body = some b → Lower.func T P f b fl = .ok fn → FuncsOfAt T P fl l fs →
+  | body {f b fn l fs} : f.body = some b → Lower.func T P.view f b fl = .ok fn → FuncsOfAt T P fl l fs →
       FuncsOfAt T P fl (f :: l) (fn :: fs)
   | decl {f l fs} : f.body = none → FuncsOfAt T P fl l fs → FuncsOfAt T P fl (f :: l) fs
 
@@ -609,10 +609,10 @@ theorem fmRel_of_filterMapM {α β ε : Type} {g : α → Except ε (Option β)}
 
 theorem funcsOf_of_filterMapM {T : Target} {P : Program} {fl : Bool} {l : List FunctionDecl} {fs : List Lc.Func}
     (h : l.filterMapM (fun f => match f.body with
-        | some b => some <$> Lower.func T P f b fl
+        | some b => some <$> Lower.func T P.view f b fl
         | none => pure none) = .ok fs) : FuncsOfAt T P fl l fs := by
   have key : ∀ {l fs}, FMRel (fun f : FunctionDecl => match f.body with
-        | some b => some <$> Lower.func T P f b fl
+        | some b => some <$> Lower.func T P.view f b fl
         | none => (pure none : Except CompileError (Option Lc.Func))) l fs → FuncsOfAt T P fl l fs := by
     intro l fs hr
     induction hr with
@@ -622,7 +622,7 @@ theorem funcsOf_of_filterMapM {T : Target} {P : Program} {fl : Bool} {l : List F
       | none => simp only [hb, pure, Except.pure] at hg; cases hg
       | some b =>
         simp only [hb] at hg
-        cases hf : Lower.func T P f b fl with
+        cases hf : Lower.func T P.view f b fl with
         | error e => rw [hf] at hg; cases hg
         | ok fn' =>
           rw [hf] at hg
@@ -634,7 +634,7 @@ theorem funcsOf_of_filterMapM {T : Target} {P : Program} {fl : Bool} {l : List F
       | none => exact .decl hb ih
       | some b =>
         simp only [hb] at hg
-        cases hf : Lower.func T P f b fl with
+        cases hf : Lower.func T P.view f b fl with
         | error e => rw [hf] at hg; cases hg
         | ok fn' => rw [hf] at hg; simp [Functor.map, Except.map] at hg
   exact key (fmRel_of_filterMapM h)
@@ -647,12 +647,12 @@ theorem bind_ok {ε α β : Type} {x : Except ε α} {g : α → Except ε β} {
 
 /-- A definition lowered without `sret` (every lowering but the tests of
 `LowerTestsRetMem`) is lowered by `Lower.funcScalar`. -/
-theorem func_eq_scalar (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) (fl : Bool) :
+theorem func_eq_scalar (T : Target) (P : Lower.UnitView) (f : FunctionDecl) (b : FunctionBody) (fl : Bool) :
     Lower.func T P f b fl = Lower.funcScalar T P f b fl := by
   simp [Lower.func]
 
 theorem func_name {T : Target} {P : Program} {fl : Bool} {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
-    (h : Lower.func T P f b fl = .ok fn) : fn.name = Lower.refOf f.symbol f.linkage := by
+    (h : Lower.func T P.view f b fl = .ok fn) : fn.name = Lower.refOf f.symbol f.linkage := by
   rw [func_eq_scalar] at h; unfold Lower.funcScalar at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
@@ -678,7 +678,7 @@ theorem find?_neg {α : Type} {p : α → Bool} {a : α} {l : List α} (h : ¬ p
 
 theorem find_funcsOf {T : Target} {P : Program} {fl : Bool} {sym : String} {f : FunctionDecl} {b : FunctionBody} :
     ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOfAt T P fl l fs → l.find? (·.symbol == sym) = some f →
-      f.body = some b → ∃ fn, fs.find? (·.name.name == sym) = some fn ∧ Lower.func T P f b fl = .ok fn
+      f.body = some b → ∃ fn, fs.find? (·.name.name == sym) = some fn ∧ Lower.func T P.view f b fl = .ok fn
   | _, _, .nil, h, _ => by cases h
   | g :: l, fn :: fs, .body (b := bg) hb hf hr, h, hfb => by
     have hn := func_name hf
@@ -702,7 +702,7 @@ theorem find_funcsOf {T : Target} {P : Program} {fl : Bool} {sym : String} {f : 
 theorem find_funcsOf' {T : Target} {P : Program} {fl : Bool} {sym : String} {fn : Lc.Func} :
     ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOfAt T P fl l fs → (l.map (·.symbol)).Nodup →
       fs.find? (·.name.name == sym) = some fn →
-      ∃ f b, l.find? (·.symbol == sym) = some f ∧ f.body = some b ∧ Lower.func T P f b fl = .ok fn
+      ∃ f b, l.find? (·.symbol == sym) = some f ∧ f.body = some b ∧ Lower.func T P.view f b fl = .ok fn
   | _, _, .nil, _, h => by cases h
   | g :: l, fn' :: fs, .body (b := bg) hb hf hr, hnd, h => by
     have hn := func_name hf
@@ -749,7 +749,7 @@ abbrev srcL (ps : List Program) [Profiles ps] : C.Linked :=
 designates in the C semantics.** -/
 theorem funcIn_of_funDefInAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl · vo) = .ok us) {u : Nat}
     {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body fl = .ok fn := by
+    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P.view d body fl = .ok fn := by
   unfold C.Linked.funDefIn at hd
   rcases pw_getElem? (forall₂_of_mapM h) u with ⟨h1, -⟩ | ⟨P, U, h1, h2, hl⟩
   · rw [h1] at hd; cases hd
@@ -770,7 +770,7 @@ distinct). -/
 theorem funDefIn_of_funcInAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl · vo) = .ok us) {u : Nat}
     {sym : String} {fn : Lc.Func} (hf : Lc.funcIn us u sym = some fn) :
     ∃ P d body, ps[u]? = some P ∧ (srcL ps).funDefIn u sym = some (d, body) ∧
-      Lower.func Target.x86_64_linux P d body fl = .ok fn := by
+      Lower.func Target.x86_64_linux P.view d body fl = .ok fn := by
   unfold Lc.funcIn at hf
   rcases pw_getElem? (forall₂_of_mapM h) u with ⟨-, h2⟩ | ⟨P, U, h1, h2, hl⟩
   · rw [h2] at hf; cases hf
@@ -843,13 +843,13 @@ theorem decls_protoAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : Lis
 
 theorem funcIn_of_funDefIn {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
     {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body true = .ok fn :=
+    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P.view d body true = .ok fn :=
   funcIn_of_funDefInAt (fl := true) h hd
 
 theorem funDefIn_of_funcIn {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
     {sym : String} {fn : Lc.Func} (hf : Lc.funcIn us u sym = some fn) :
     ∃ P d body, ps[u]? = some P ∧ (srcL ps).funDefIn u sym = some (d, body) ∧
-      Lower.func Target.x86_64_linux P d body true = .ok fn :=
+      Lower.func Target.x86_64_linux P.view d body true = .ok fn :=
   funDefIn_of_funcInAt (fl := true) h hf
 
 theorem decls_proto {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
