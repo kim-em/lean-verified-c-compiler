@@ -43,13 +43,13 @@ statement expression at statement position, by `sePost_cu` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
 theorem InvAt.cu {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n r n'}
-    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hE : X.P.enums = Y.P.enums)
+    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
     (hm : MRAt X G ρ m fl e n [] r n') : CU (srcL ps) a G ρ e m r := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨ht, _⟩ := hinv.typed
-  rcases ht with ⟨_, _, ht, _⟩ | ⟨_, _, _, _, hse⟩
+  rcases ht with ⟨_, hP', ht, _⟩ | ⟨_, _, _, _, hse⟩
   · rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
-    · exact MRAt.catchUp hA hE hm rfl hg ht
+    · exact MRAt.catchUp hA (hA.enums.symm.trans (CStep.enums_of_unit (L := srcL ps) hP')) hm rfl hg ht
     · exact (not_MR_sePre hp hv hm).elim
   · rcases hse with ⟨E, body, hp, hv, _⟩ | hp
     · exact (not_MR_sePre hp hv hm).elim
@@ -91,13 +91,14 @@ theorem InvAt.decomp {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {
     DecompAt (srcL ps) a X G (actY P a) ρ m fl vo e n code (MRPAt X G fl n r n') := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨ht, _⟩ := hinv.typed
+  have hE : X.P.enums = (actY P a).P.enums := by rw [← hA.enums, CStep.enums_of_unit (L := srcL ps) hP]; rfl
   rcases ht with ⟨P', hP', ht, _⟩ | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩
   · rw [hP] at hP'; cases hP'
     rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
-    · exact MRAt.decomp hA hm hc hg ht
+    · exact MRAt.decomp hA hE hm hc hg ht
     · exact (not_MR_sePre hp hv hm).elim
   · exact (not_MR_sePre hp hv hm).elim
-  · exact sePost_decomp hA hp hm hc
+  · exact sePost_decomp hA hE hp hm hc
 
 theorem truth_memEqC {mC mL : C.Mem} (h : MemEq mC mL) (v : C.Val) : C.truth mC v = C.truth mL v := by
   rw [← h]; cases v <;> rfl

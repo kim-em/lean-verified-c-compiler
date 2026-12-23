@@ -43,7 +43,7 @@ theorem OwnAt.callHead {h n₀ c₀ r₀ n₀'} (ho : OwnAt X G ρ m fl h n₀ c
     {tl : List St} (he : c₀ ++ tail = .instr i :: tl) (hi : Cfg.isCall i = true) :
     ∃ fn args fty gen ty kf ks callee n₁ vs n₂ sig dst, h = .op (.call fn args fty gen) ty (kf :: ks) ∧
       i = .call dst callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs ∧ c₀ = [.instr i] ∧ MCalleeAt X G ρ m fl kf n₀ [] callee n₁ ∧
-      MArgsAt X G ρ m fl ks n₁ [] vs n₂ ∧ sigOf? _ X.T (Frontend.Slice.callType fty args) fl = some sig ∧ CallRes sig dst n₂ r₀ n₀' ∧
+      MArgsAt X G ρ m fl ks n₁ [] vs n₂ ∧ sigOf? X.P.enums X.T (Frontend.Slice.callType fty args) fl = some sig ∧ CallRes sig dst n₂ r₀ n₀' ∧
       ArgsTy X.P.enums fl args.toList vs ∧ CalleeOf X fn callee := by
   cases ho
   case call =>
@@ -148,7 +148,7 @@ theorem MArgsAt.catchUp {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.e
     have hn' := (MArgsAt.bounds hs).1
     have hK := isCtx_mid nd ty pre ks
     rcases MRAt.catchUp hA hE h rfl (hg k (by simp)) (ht k (by simp)) (m := m) with ⟨w, fp, hsw, hw⟩ | hw
-    · rcases MArgsAt.catchUp hA hs h2 (fun k hk => hg k (by simp [hk])) (fun k hk => ht k (by simp [hk])) nd ty
+    · rcases MArgsAt.catchUp hA hE hs h2 (fun k hk => hg k (by simp [hk])) (fun k hk => ht k (by simp [hk])) nd ty
         (pre ++ [.val w fp]) with hw' | ⟨ks', ws, fps, hs', hv, hp, hm⟩
       · exact .inl (Wrongs.pre (hsw.ctx hK) (by simpa using hw'))
       · refine .inr ⟨.val w fp :: ks', w :: ws, fp :: fps, (hsw.ctx hK).trans (by simpa using hs'),

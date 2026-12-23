@@ -82,7 +82,7 @@ theorem argFits_of {G : Cfg.Ctx} {ρ : Cfg.Temps} :
 theorem slice_not_fun {es : Array EnumInfo} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? es q = some τ) :
     ∀ f, q.ty ≠ .function f := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [QualType.ty]
+  rcases ctype_slice ht with ⟨_, -, rfl | ⟨_, rfl, -⟩, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [QualType.ty]
 
 /-- `abiTyR_sliceAt` lifted through the floats flag `fl`, the slice
 premise still at the flag `vol`. -/
@@ -123,7 +123,7 @@ theorem argList_abi_false {Y : Typed.Ctx} {vo : Bool} :
     obtain ⟨v', hv', hvt⟩ := hv τ (sliceV_of_sliceAt hτe)
     cases hv'
     refine .cons ?_ (argList_abi_false h hs)
-    show AbiTyR _ e.ty.ty v.1
+    show AbiTyR _ _ e.ty.ty v.1
     rw [hvt]
     exact abiTyR_sliceAt hτe
   | _ :: _, [], _, h, _ => by cases vo <;> simp [Typed.argList] at h
@@ -207,8 +207,9 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   intro vo ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
   rw [← hX] at hAt
-  obtain ⟨hg, _, _, ht, _⟩ := hinv.gr_exprT hm
-  rcases MRAt.decomp hAt hm (by simp) hg ht with hw | ⟨K₁, h, n₀, c₀, r₀, n₀', tail₀, hK₁, hs, hcode, -, ho, hgh, hth, hmc⟩ |
+  obtain ⟨hg, _, hP', ht, _⟩ := hinv.gr_exprT hm
+  have hE := hAt.enums.symm.trans (CStep.enums_of_unit (L := srcL ps) hP')
+  rcases MRAt.decomp hAt hE hm (by simp) hg ht with hw | ⟨K₁, h, n₀, c₀, r₀, n₀', tail₀, hK₁, hs, hcode, -, ho, hgh, hth, hmc⟩ |
     ⟨_, _, _, _, _, _, _, -, -, hcode, -, ho, -⟩
   · exact .inl hw.bad
   rotate_left
@@ -222,11 +223,11 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   have hmid := isCtx_mid (.call fn cargs fty gen) ty [] ks
   obtain ⟨hn₀₁, -, hrf⟩ := MCalleeAt.bounds hcal
   have hn₁₂ := (MArgsAt.bounds hargs).1
-  rcases MCalleeAt.catchUp hAt hcal (gr_kid hgh (by simp)) (tr_kid hth (by simp)) (m := m) with
+  rcases MCalleeAt.catchUp hAt hE hcal (gr_kid hgh (by simp)) (tr_kid hth (by simp)) (m := m) with
     ⟨vp, fpf, hsf, hvp⟩ | hwf
   rotate_left
   · exact .inl ((((hwf.ctx hmid).ctx hK₁).pre hs).bad)
-  rcases MArgsAt.catchUp hAt hargs rfl (fun k hk => gr_kid hgh (by simp [hk])) (fun k hk => tr_kid hth (by simp [hk]))
+  rcases MArgsAt.catchUp hAt hE hargs rfl (fun k hk => gr_kid hgh (by simp [hk])) (fun k hk => tr_kid hth (by simp [hk]))
     (.call fn cargs fty gen) ty [.val vp fpf] (m := m) with hwa | ⟨ks', ws, fps, hsa, hvals, hpw, hmargs⟩
   · exact .inl (((((hwa.ctx hK₁).pre ((hsf.ctx hmid).ctx hK₁)).pre hs)).bad)
   -- The caught-up call node.
@@ -255,7 +256,8 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   obtain ⟨cc, ll, hsrc⟩ := hsrc
   refine .inr ⟨K₁ h', m, fn, cargs, fty, gen, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,
-    argList_abi (call_argList hsrc) hvo, argFits_of hpw, hAt.T ▸ sigOf?_call hsig _ _, rfl, rfl, ?_, hco, ?_, hV, ?_⟩
+    (by rw [CStep.enums_of_unit (L := srcL ps) hP']; exact argList_abi (call_argList hsrc) (hE ▸ hvo)), argFits_of hpw,
+    (by rw [hAt.enums]; exact hAt.T ▸ sigOf?_call hsig _ _), rfl, rfl, ?_, hco, ?_, hV, ?_⟩
   · intro fn' cargs' fty' gen' ty' kids' x e'' hp hd
     obtain ⟨h1, -⟩ := hgood.2 _ _ x _ _ (hK₁ h' x) hp hready ⟨_, _, _, _, _, _, rfl, hd⟩
     simp only [h', C.RExpr.op.injEq, ExprNode.call.injEq] at h1
@@ -284,11 +286,11 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
       simpa [MRP, Lc.Act.setDst] using this
 
 /-- **`ExprFactsAt.call` for the expression match at the flag.** -/
-theorem exprMatch_call {es : Array EnumInfo} {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
+theorem exprMatch_call {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
     (hinv : InvAt fl vo ps (.expr e c k a stk m)) :
-    CallReadyAt es fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+    CallReadyAt ((srcL ps).enums a.unit) fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
   exprMatch_call_of callSearch hS hms hinv
 
