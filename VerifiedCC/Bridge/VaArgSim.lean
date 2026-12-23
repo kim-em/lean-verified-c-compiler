@@ -70,6 +70,32 @@ theorem noVolHit_fixA {S : List BlockId} {m : Mem} {b : BlockId} {off n : Nat}
   refine h (fixBlk ta S b blk) (by simp [hb]) ?_
   rw [e]; exact (volBits_congr (blk := blk) rfl rfl).2 hv
 
+/-- A decode keeps every block's kind, type and size. -/
+theorem decode_keeps {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : Mem.Decode m c bs m' v) : Keeps m m' := by
+  cases h with
+  | ptrWhole | fnWhole => exact Keeps.refl _
+  | ptrInts _ hr => exact (Keeps.ofGrow (revealFrags_grow hr)).trans (Keeps.ofBlocks rfl)
+  | fnInts _ hr => exact Keeps.ofGrow (revealFrags_grow hr)
+  | ptrIndet _ hr | fnIndet _ hr => exact Keeps.ofGrow (revealFrags_grow hr)
+  | int he | bool he | flt he | cplx he => exact Keeps.ofGrow (exposeFrags_grow he)
+  | indet _ _ he => exact Keeps.ofGrow (exposeFrags_grow he)
+
+theorem load_keeps {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {v : Val}
+    (h : m.Load c al p b off m' v) : Keeps m m' := by
+  cases h with
+  | mk _ _ hd => exact (Keeps.ofBlocks (by simp)).trans (decode_keeps hd)
+
+/-- A block of the later memory along `Keeps` was there, alike. -/
+theorem keeps_back {m m' : Mem} (hk : Keeps m m') {b : BlockId} {blk' : Block} (hb' : m'.blocks b = some blk') :
+    ∃ blk, m.blocks b = some blk ∧ blk'.size = blk.size ∧ blk'.alive = blk.alive ∧ blk'.kind = blk.kind ∧
+      blk'.ty = blk.ty := by
+  cases hb : m.blocks b with
+  | none => rw [hk.gone b hb] at hb'; cases hb'
+  | some blk =>
+    obtain ⟨blk'', hb'', hs, -, hal, hkd, -, -⟩ := hk.kept b blk hb
+    rw [hb'] at hb''; cases hb''
+    exact ⟨blk, rfl, hs, hal, hkd, hk.ty b blk blk' hb hb'⟩
+
 /-! ### What the reads give -/
 
 namespace MemInv
@@ -199,6 +225,41 @@ theorem vaGet_sim (hI : MemInv ta m f) {q : Ptr} {tt : Nat} (hq : PtrTgt ta m q 
       h | ⟨t, ht, e⟩
     · exact .inl h
     · exact .inr ⟨t, ht, e⟩
+
+theorem _root_.VerifiedCC.Bridge.aChunk_size (fn : Bool) (t : Sty) : (aChunk fn t).size = t.width / 8 := by
+  have h := chunk_size t
+  cases fn
+  · exact h
+  · cases t with
+    | ptr => rfl
+    | _ => exact h
+
+/-- **The argument's read** (`aChunk`): the flat bytes at the target,
+and a related read by the source. -/
+theorem aLoad_sim (hI : MemInv ta m f) {fn : Bool} {t : Sty} {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId} {off : Nat}
+    {m₀ : Mem} {v₀ : Val} (hp : PtrTgt ta m p tt) (hL : m.Load (aChunk fn t) al p b off m₀ v₀) :
+    ∃ ws, readBytes f tt (aChunk fn t).size = some ws ∧ ∃ m' v, m.Load (aChunk fn t) al p b off m' v ∧
+      MemInv ta m' f ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TRel ta m' t v (ofBytes t.width ws) := by
+  cases fn with
+  | false =>
+    obtain ⟨ws, hread, m', v, hL', hI', hext, hk, hv⟩ := hI.load (chunk_ne_bool t) hp hL
+    exact ⟨ws, hread, m', v, hL', hI', hext, hk, load_trel hL' hv⟩
+  | true =>
+    cases t with
+    | ptr =>
+      have hL : Mem.Load m .fnPtr al p b off m₀ v₀ := hL
+      obtain ⟨ws, hread, m', v, hL', hI', hext, hk, hv⟩ := hI.load (c := .fnPtr) (by decide) hp hL
+      refine ⟨ws, hread, m', v, hL', hI', hext, hk, ⟨hv, fun i e => ?_, fun _ _ => rfl, ?_⟩⟩
+      · subst e; rcases load_fn_val hL' with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+      · rcases load_fn_val hL' with ⟨_, h⟩ | ⟨_, h⟩ <;> subst h <;> trivial
+    | int w s' =>
+      have hL : Mem.Load m (Cfg.chunkOf (.int w s')) al p b off m₀ v₀ := hL
+      obtain ⟨ws, hread, m', v, hL', hI', hext, hk, hv⟩ := hI.load (chunk_ne_bool _) hp hL
+      exact ⟨ws, hread, m', v, hL', hI', hext, hk, load_trel (t := .int w s') hL' hv⟩
+    | flt fm =>
+      have hL : Mem.Load m (Cfg.chunkOf (.flt fm)) al p b off m₀ v₀ := hL
+      obtain ⟨ws, hread, m', v, hL', hI', hext, hk, hv⟩ := hI.load (chunk_ne_bool _) hp hL
+      exact ⟨ws, hread, m', v, hL', hI', hext, hk, load_trel hL' hv⟩
 
 end MemInv
 
