@@ -325,9 +325,9 @@ theorem mapM_some_mem {α β : Type} {f : α → Option β} :
 /-- A parameter type of the slice's signatures (`slice?`, or with the
 floats slice `flt?`) that the lowering gives a scalar type is of class
 SSE (`Slice.sseTy`) exactly when that scalar type is floating. -/
-theorem sseTy_of_styOf? {T : Target} {vo : Bool} {q : QualType} {t : Sty}
-    (hq : (Slice.QualType.sliceAt? vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
-    (h : styOf? T q.ty true = some t) : Slice.sseTy q = t.isFlt := by
+theorem sseTy_of_styOf? {es : Array EnumInfo} {T : Target} {vo : Bool} {q : QualType} {t : Sty}
+    (hq : (Slice.QualType.sliceAt? es vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
+    (h : styOf? es T q.ty true = some t) : Slice.sseTy q = t.isFlt := by
   rcases hq with hq | hq
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hq
     have hnf := Proof.Lower.sliceAt_not_float hτ
@@ -339,6 +339,10 @@ theorem sseTy_of_styOf? {T : Target} {vo : Bool} {q : QualType} {t : Sty}
       cases k <;> simp [styOf?] at h <;> (try obtain ⟨_, -, rfl⟩ := h) <;> (try subst h) <;>
         simp [Slice.sseTy, Slice.QualType.flt?, Sty.isFlt]
     | pointer _ => simp [styOf?] at h; subst h; simp [Slice.sseTy, Slice.QualType.flt?, Sty.isFlt]
+    | enum e =>
+      obtain ⟨info, -, -, -, h⟩ := Proof.Lower.styOf?_enum_inv h
+      cases info.compatible <;> simp [styOf?] at h <;> (try obtain ⟨_, -, rfl⟩ := h) <;> (try subst h) <;>
+        simp [Slice.sseTy, Slice.QualType.flt?, Sty.isFlt]
     | _ => simp [styOf?] at h
   · obtain ⟨ty, qs, w⟩ := q
     simp only [QualType.ty] at h
@@ -351,9 +355,9 @@ theorem sseTy_of_styOf? {T : Target} {vo : Bool} {q : QualType} {t : Sty}
 
 /-- The classes of a signature `sigOf?` gives a function type whose
 parameters are of the slice's signatures are its parameters' (`Slice.sseTy`). -/
-theorem sigOf?_classes {T : Target} {vo : Bool} {f : FunType} {sig : Sig}
-    (hq : ∀ q ∈ f.params, (Slice.QualType.sliceAt? vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
-    (h : sigOf? T f true = some sig) : sig.params.map Sty.isFlt = f.params.map Slice.sseTy := by
+theorem sigOf?_classes {es : Array EnumInfo} {T : Target} {vo : Bool} {f : FunType} {sig : Sig}
+    (hq : ∀ q ∈ f.params, (Slice.QualType.sliceAt? es vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
+    (h : sigOf? es T f true = some sig) : sig.params.map Sty.isFlt = f.params.map Slice.sseTy := by
   have hm := Proof.Lower.sigOf?_params h
   generalize f.params = ps at hq hm
   generalize sig.params = ts at hm
