@@ -5,7 +5,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Main.StartMem
 import Main.StartBlocks
 import Main.DataImage
+import Main.OneStrong
 import VerifiedCC.Proof.Progress.Main
+import VerifiedCC.Proof.Lower.CommonsProgress
 import Main.Total
 import VerifiedCC.Proof.WellTyped.Scoped
 
@@ -17,7 +19,7 @@ field, `bridge_init`, from the three pieces of the startup relation,
 each proved: `StartBuild.startMemPiece` (`Main/StartMem.lean`),
 `startBlocksPiece` (`Main/StartBlocks.lean`) and `dataImagePiece`
 (`Main/DataImage.lean`). With lane A's source progress
-(`C.progress_units`), the proofs of Theorem 2 (`RefinesStatement`),
+(`C.progress`), the proofs of Theorem 2 (`RefinesStatement`),
 Theorem 2' (`NoStuckStatement`) and the safe-program corollary
 (`SafeStatement`) discharge every lane's obligation: no obligation is
 left as a hypothesis, and each holds under its statement's own premises.
@@ -43,11 +45,13 @@ namespace VerifiedCC.Main
 attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 
 /-- The composition, every field proved. -/
-def chain : Chain := Chain.ofPieces StartBuild.startMemPiece startBlocksPiece dataImagePiece
+def chain : Chain := Chain.ofPieces StartBuild.startMemPiece startBlocksPiece dataImagePiece OneStrong.linksPiece
 
-/-- Lane A's source progress, as the composition states it. -/
-theorem progressUnits : ProgressUnits := fun E units m₀ ht hs hi hns hv h₀ tr =>
-  C.progress_units E units _ m₀ ht hs hi hns hv h₀ tr
+/-- Lane A's source progress, as the composition states it: at the
+source the link resolves, whose units have `UnitsAt`'s facts
+(`Proof.Lower.unitsAt_srcAt`). -/
+theorem progressUnits : ProgressUnits := fun E units foreign _ ht hs hi hns hv h₀ tr =>
+  C.progress E _ (Proof.Lower.unitsAt_srcAt units foreign ht hs hi hns hv) h₀ tr
 
 /-- **Theorem 2**: compiled units refine their source. -/
 theorem compile_refines : RefinesStatement Compile.compileObj := chain.refines

@@ -128,7 +128,7 @@ theorem cUnit_lowers : [cUnit].mapM (lowerAt true) = .ok cLcs := by
   | ok u => intro _; rfl
   | error e => intro h; cases h
 
-instance : Profiles [cUnit] := ⟨fun _ => C.Profile.base⟩
+instance : Profiles [cUnit] := { profile := fun _ => C.Profile.base }
 
 /-- **The unit links** (`C.Linked.WF`). -/
 theorem cUnit_wf : (srcL [cUnit]).WF := by
@@ -162,21 +162,21 @@ theorem cUnit_wf : (srcL [cUnit]).WF := by
     (intro h; simp [cF, cG] at h)
 
 /-- **The setting at `true`, closed**, for the unit. -/
-theorem cUnit_setting : SettingAt true false [cUnit] cLcs := settingAt cUnit_lowers cUnit_wf
+theorem cUnit_setting : SettingAt true false [cUnit] cLcs := settingAt (lowersAt_iff_mapM.2 cUnit_lowers) cUnit_wf
 
 /-- **The closed refinement at `true`**: from any startup memory of the C
 unit, in any environment, the lowered unit refines it. -/
 theorem cUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
-  correctAt cUnit_lowers cUnit_wf (.of_initMem hm)
+  correctAt (lowersAt_iff_mapM.2 cUnit_lowers) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm)
 
 /-! ### Binding a floating parameter -/
 
 /-- The lowering of `f`, as a function of its result: its parameters are
 `x` in slot 0 as binary64 and `n` in slot 1 as a 32-bit `int`. -/
-theorem cF_params {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) :
+theorem cF_params {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit.view cF cBody true = .ok fn) :
     fn.params = [(0, .flt .f64), (1, .int .b32 true)] := by
-  have : (match Lower.func Target.x86_64_linux cUnit cF cBody true with
+  have : (match Lower.func Target.x86_64_linux cUnit.view cF cBody true with
     | .ok fn => fn.params | .error _ => []) = [(0, .flt .f64), (1, .int .b32 true)] := by decide +kernel
   rw [hf] at this; exact this
 
@@ -193,7 +193,7 @@ chunk of a binary64 (`C.accessOf`), whose encoding is eight
 little-endian bytes ending in `0x80`, the sign (`C.Mem.encode`); the
 lowering gives `x` slot 0 as binary64. This checks the binding relation,
 the chunk and the encoding, not the bytes of the resulting memory. -/
-example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) {m m' : C.Mem} {σ' bs}
+example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit.view cF cBody true = .ok fn) {m m' : C.Mem} {σ' bs}
     (h : BindParams fn.slots (fn.tables.declTy 0) (fun _ => none) m fn.params [.f64 negZero64, .int 3] σ' m' bs) :
     (∃ a', C.BindParams (srcL [cUnit]) (C.Act.start 0 cF cBody) m cBody.params.toList [.f64 negZero64, .int 3] a' m' bs ∧
       ActRAt true [cUnit] cLcs cUnit a' { Lc.Act.start 0 fn with slots := σ' } ∧ a'.body = cBody) ∧
@@ -270,7 +270,7 @@ theorem dUnit_lowers : [dUnit].mapM (lowerAt true) = .ok dLcs ∧ (lowerAt false
   | ok u => intro _; rfl
   | error e => intro h; cases h
 
-instance : Profiles [dUnit] := ⟨fun _ => C.Profile.base⟩
+instance : Profiles [dUnit] := { profile := fun _ => C.Profile.base }
 
 /-- **A startup memory of a unit defining a `double` object** has
 objects of positive sizes (`objPos_init` at `true`, through
@@ -278,7 +278,8 @@ objects of positive sizes (`objPos_init` at `true`, through
 type's size, not the size of `d0`'s block in `m₀`. -/
 example {m₀ : C.Mem} (hm : C.InitMem (srcL [dUnit]) m₀) :
     CStep.ObjPos m₀ ∧ C.objSize Target.x86_64_linux #[] d0.type.ty = some 8 :=
-  ⟨objPos_init dUnit_lowers.1 (SF.lowerAt_units dUnit_lowers.1) hm, by decide⟩
+  ⟨objPos_init (lowersAt_iff_mapM.2 dUnit_lowers.1) (SF.lowerAt_units (lowersAt_iff_mapM.2 dUnit_lowers.1)) hm,
+    by decide⟩
 
 /-! ### Totality at `true` (`Lower.total`)
 

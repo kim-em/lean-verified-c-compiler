@@ -52,6 +52,7 @@ def facts : Top.Facts [program] outputS where
   noreturn := Top.forOne fun o _ => mainDecl_noreturn o
   startupOK := Top.forOne fun o _ => startupOK o
   wf := Top.forOne fun o _ => linked_wf o
+  noCommon := by decide
   bytes := output_bytes
   memOK_start := Top.forOne fun _ _ _ _ hm hcs hpl => memOK_start hm hcs hpl
   Pre := OptsPre
