@@ -26,8 +26,9 @@ function `ssa` outputs satisfies `Cfg.Ssa`.
   a block earlier on the path (`envSite`). On a path that reaches the
   use's block only at its end, that block is the use's own or another
   on every path. The entry gives version 0 to every temporary other than
-  its parameters (`CertOk.eenv`); version 0 is defined only at the entry,
-  by the temp entry parameter (`def_zero`). No step reasons
+  its parameters (`CertOk.eenv`); version 0 of a non-floating temporary
+  is defined only at the entry, by the temp entry parameter (`def_zero`;
+  a floating temporary's sites all keep version 0, `defAt_flt`). No step reasons
   about the removal of trivial parameters: the certificate's conditions
   hold of the final certificate (`cf_ok`).
 -/

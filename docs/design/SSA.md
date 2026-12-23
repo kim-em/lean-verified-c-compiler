@@ -295,9 +295,12 @@ measures.
    one more than the largest index in the function (of its blocks and of
    its temp entry parameter, which the blocks may not mention), so the
    original temporary of a version is its index modulo `N` and its type.
-   Version `k = 0` is `x` itself and no definition site of the output's
-   body assigns it: it is the indeterminate value, or for the temp entry
-   parameter the first argument, assigned when the activation starts. Every definition site gets a fresh `k`. The
+   Version `k = 0` is `x` itself. For a non-floating temporary no
+   definition site of the output's body assigns it: it is the
+   indeterminate value, or for the temp entry parameter the first
+   argument, assigned when the activation starts; and every definition
+   site of a non-floating temporary gets a fresh `k`. A floating
+   temporary is not renamed: its sites keep version 0 (section 3.4). The
    renaming environment at the start of a block, `envIn l : ATemp →
    ATemp`, maps each temporary to its current version: at the entry,
    every `x` to version 0; at a join, every live-in `x` that is not an

@@ -409,9 +409,10 @@ theorem RunAt.enter (hG : Good) {a' a : Act} {term' term : Term} {l : Label} {b 
 @[simp] theorem verT_zero (N : Nat) (x : ATemp) : verT N x 0 = x := by
   obtain ⟨t, ⟨i⟩⟩ := x; simp [verT, ver]
 
-/-- At the entry block, with equal temporaries on both sides (each
-temporary indeterminate, but the temp entry parameter, `Func.resParam`):
-the entry reads every temporary at version 0 (`Consistent.eenv`). -/
+/-- At the entry block, with equal temporaries on both sides (the
+premise; at a real activation both are `Temps.start` of the arguments,
+every temporary indeterminate but the temp entry parameter): the entry
+reads every temporary at version 0 (`Consistent.eenv`). -/
 theorem entry_run (hG : Good) {fn : Func} {eb : Block} (hok : ok fn = true) (heb : fn.block fn.entry = some eb)
     (hpe : (pre fn).entry = fn.entry) {a' a : Act} (hs : Same a' a) (hfn : a.fn = fn) (ht : a'.temps = a.temps) :
     RunAt a' (rwBlock (cf fn) fn.entry eb).body (rwBlock (cf fn) fn.entry eb).term a eb.body eb.term fn.entry eb [] := by

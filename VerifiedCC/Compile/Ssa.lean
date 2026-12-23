@@ -32,12 +32,15 @@ function with no error branch:
    is the temporary of type `t` and index `i + N·k` (`ver`), `N` one more
    than the largest index of the function, its blocks' and its temp
    entry parameter's (`modulus`), so a version's original is its index
-   modulo `N` and its type. Version 0 is `x` itself, which no definition
-   site of the body assigns: the indeterminate value, but for the temp
-   entry parameter (`Func.resParam`), which the activation's start
-   assigns the first argument. Parameters get odd
-   versions and the definitions of the body even ones (`defK`), each from
-   its own counter, so every definition site has its own version. The
+   modulo `N` and its type. Version 0 is `x` itself. For a non-floating
+   temporary no definition site of the body assigns it: it is the
+   indeterminate value, but for the temp entry parameter
+   (`Func.resParam`), which the activation's start assigns the first
+   argument (a definition at the entry). A non-floating temporary's
+   parameters get odd versions and its definitions in the body even ones
+   (`defK`), each from its own counter, so each of its definition sites
+   has its own version. A floating temporary is not renamed: every site
+   of it keeps version 0 (SSA.md 3.4). The
    environment at the start of a block (`Cert.env`) maps each temporary
    live there to its version: at a join, its parameter (new or
    original); at a single-predecessor block, the version its predecessor

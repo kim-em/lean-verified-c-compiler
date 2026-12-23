@@ -359,9 +359,10 @@ def abiTys (ts : List Sty) (fns : List Bool) : List AbiTy :=
 
 /-- **The temp entry parameter's types** (Quake Q5 PR R0): a function
 may receive its first argument at the ABI boundary in a temporary `x`
-rather than a parameter slot (`Lc.Func.resParam`, `Cfg.Func.resParam`):
+rather than a parameter slot (`Lc.Func.resParam`, `Cfg.Func.resParam`),
+of any type: its type, before the slot parameters'. The planned use is
 the hidden pointer of a result returned in memory (psABI §3.2.3), the
-first INTEGER argument. Its type, before the slot parameters'. -/
+first INTEGER argument. -/
 def resTys (r : Option ATemp) : List Sty := r.toList.map (·.1)
 
 /-- The arguments the slot parameters bind: those after the temp entry
