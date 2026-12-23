@@ -63,14 +63,16 @@ def verified_output(out, records):
 def verify_records(records, cache=None, manifest=None, tmpdir=None):
     """(ok, output) of `bash bench/fetch.sh --verify-only -- RECORDS`, run
     from the repository's root in child_env with BENCH_CACHE, BENCH_MANIFEST
-    and TMPDIR (absolute) as given (None: unset, fetch.sh's default). ok
-    only if it exits 0 and prints its success output for these records
-    (verified_output). A launch that fails is (False, why)."""
+    and TMPDIR as given (None: unset, fetch.sh's default; each absolute,
+    resolved by the caller in its own working directory). ok only if it
+    exits 0 and its standard output is its success output for these
+    records (verified_output); its standard error (a tool's warning) is
+    kept for the diagnostic, after the output. A launch that fails is
+    (False, why)."""
     try:
         p = subprocess.run(["bash", FETCH, "--verify-only", "--", *records], cwd=REPO, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, text=True, errors="replace",
-                           env=child_env(BENCH_CACHE=cache, BENCH_MANIFEST=manifest,
-                                         TMPDIR=os.path.abspath(tmpdir) if tmpdir else None))
+                           stderr=subprocess.PIPE, text=True, errors="replace",
+                           env=child_env(BENCH_CACHE=cache, BENCH_MANIFEST=manifest, TMPDIR=tmpdir))
     except OSError as e:
         return False, f"{LAUNCH_FAILED}: {e}"
-    return p.returncode == 0 and verified_output(p.stdout, list(records)), p.stdout
+    return p.returncode == 0 and verified_output(p.stdout, list(records)), p.stdout + p.stderr

@@ -371,7 +371,7 @@ def elaborate(row, lean_cc):
         raise RuntimeError(f"{row['src']}: the source resolves outside the repository ({src_real}), so it is no"
                            " source of this repository")
     src_sha = sha256_file(os.path.join(REPO, row["src"]))
-    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
+    with tempfile.TemporaryDirectory(dir=scratch_root()) as d:
         # `-x c`, as the tracker's compile (collect.py) has it: the source is C
         # whatever its name.
         r = record_of(lean_cc, [LEVEL, STD, *row["defs"], "-c", "-x", "c", row["src"]], row["src"], REPO, d)
@@ -417,6 +417,17 @@ def cache_roots():
             os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))}
 
 
+def cache_is_checkout():
+    """Why the configuration is refused, or None: a bench cache that is the
+    checkout itself (the same directory, its realpath), in which no file
+    is told apart as the repository's or a record's."""
+    tops = {os.path.abspath(REPO), os.path.realpath(REPO)}
+    if any(c in tops for c in cache_roots()):
+        return (f"the bench cache ({bench_cache()}) is this checkout itself, so a fetched record's file and one of"
+                " this repository cannot be told apart; set BENCH_CACHE to another directory")
+    return None
+
+
 def in_cache(p, strict=True):
     """Whether the absolute name `p` is inside a bench cache (cache_roots;
     `strict`: not a cache's own directory), by collect.py's root
@@ -424,8 +435,12 @@ def in_cache(p, strict=True):
     repository that contains it wins, so with a cache that contains the
     checkout ($BENCH_CACHE=/work, the checkout /work/lvcc) the
     repository's files are not fetched, while the repository's own
-    .cache/bench, inside it, is a cache."""
+    .cache/bench, inside it, is a cache. A cache that is the checkout
+    itself is refused (cache_is_checkout; RuntimeError)."""
     p = os.path.normpath(p)
+    why = cache_is_checkout()
+    if why:
+        raise RuntimeError(why)
     roots = [(c, "cache") for c in cache_roots()] + [(r, "repo") for r in {os.path.abspath(REPO),
                                                                            os.path.realpath(REPO)}]
     hits = [(len(t), kind, t) for t, kind in roots if os.path.commonpath([p, t]) == t]
@@ -920,9 +935,16 @@ def units_wrapper(text):
 
 
 def scratch_root():
-    """The directory for scratch files: $TMPDIR (or /var/tmp), resolved to an
-    absolute path once, so that a subprocess run elsewhere names it too."""
-    return os.path.abspath(os.environ.get("TMPDIR") or "/var/tmp")
+    """The directory for scratch files: $TMPDIR (or /var/tmp), resolved
+    (realpath: in the kernel's order, from this process's working
+    directory, links before '..'), so that a subprocess run elsewhere
+    names it too. RuntimeError if it is not a directory that can be
+    traversed."""
+    t = os.path.realpath(os.environ.get("TMPDIR") or "/var/tmp")
+    if not (os.path.isdir(t) and os.access(t, os.X_OK)):
+        raise RuntimeError(f"TMPDIR ({os.environ.get('TMPDIR') or '/var/tmp'}) is not a directory that can be"
+                           " traversed")
+    return t
 
 
 MANIFEST = os.path.join(REPO, "tests", "MANIFEST")
@@ -1167,6 +1189,17 @@ def main(argv):
         rows = load_rows()
     except InputError as e:
         print(f"theorem-ast: {e}", file=sys.stderr)
+        return 2
+    # Refused before any compile: a bench cache that is the checkout, and a
+    # scratch directory that cannot be used.
+    why = cache_is_checkout()
+    if why is None:
+        try:
+            scratch_root()
+        except RuntimeError as e:
+            why = str(e)
+    if why:
+        print(f"theorem-ast: {why}", file=sys.stderr)
         return 2
     names = [r["program"] for r in rows]
     for n in a.programs:

@@ -1467,13 +1467,18 @@ def _collect(argv):
     # The configuration and the protocol's runner, checked before they are
     # read (clean_at); a path that fails here is not linked even if it is
     # clean by the end. An empty BENCH_MANIFEST is the default, as
-    # bench/fetch.sh takes it. Any other is resolved once (symlinks before
-    # "..", as the filesystem does), so the manifest that is parsed and
-    # hashed is the one bench/fetch.sh verifies against.
+    # bench/fetch.sh takes it. Any other is resolved once, from this
+    # process's working directory (symlinks before "..", as the filesystem
+    # does), so the manifest that is parsed and hashed is the one
+    # bench/fetch.sh verifies against (run from the repository's root): an
+    # existing one by its realpath, an absent one made absolute as spelled
+    # (a path the kernel refuses stays refused, and absent).
     if os.environ.get("BENCH_MANIFEST") == "":
         del os.environ["BENCH_MANIFEST"]
-    elif os.path.exists(os.environ.get("BENCH_MANIFEST", "")):  # (a path the kernel refuses stays refused)
+    elif os.path.exists(os.environ.get("BENCH_MANIFEST", "")):
         os.environ["BENCH_MANIFEST"] = os.path.realpath(os.environ["BENCH_MANIFEST"])
+    elif "BENCH_MANIFEST" in os.environ and not os.path.isabs(os.environ["BENCH_MANIFEST"]):
+        os.environ["BENCH_MANIFEST"] = os.getcwd() + os.sep + os.environ["BENCH_MANIFEST"]
     git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
     commit = git.stdout.strip() if git.returncode == 0 else None
     # The configuration's path in this repository, or None (a --programs
@@ -1492,6 +1497,18 @@ def _collect(argv):
     # An empty BENCH_CACHE is unset, as bench/fetch.sh takes it.
     cache = os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))
     os.environ["BENCH_CACHE"] = cache
+    # A cache that is the checkout itself: no file is told apart as the
+    # repository's or a record's (theorem-ast.py refuses it too).
+    if cache == os.path.realpath(REPO):
+        ap.error(f"the bench cache ({cache}) is this checkout itself; set BENCH_CACHE to another directory")
+    # The verifier's scratch directory, resolved here, before any build
+    # changes directory (realpath: links before ".."); one that cannot be
+    # traversed is refused.
+    verify_tmp = None
+    if os.environ.get("TMPDIR"):
+        verify_tmp = os.path.realpath(os.environ["TMPDIR"])
+        if not (os.path.isdir(verify_tmp) and os.access(verify_tmp, os.X_OK)):
+            ap.error(f"TMPDIR ({os.environ['TMPDIR']}) is not a directory that can be traversed")
     br = load_bench_run()
     # As bench/run.py does: no variable that changes a compiler's options
     # behind its command line (Clang's CCC_OVERRIDE_OPTIONS; CL and _CL_ in
@@ -1537,8 +1554,7 @@ def _collect(argv):
     # the cache, the manifest and TMPDIR, accepted only with its success
     # output for these records (an exit status 0 alone is not enough).
     def verify_inputs():
-        return childenv.verify_records(records, cache=os.environ.get("BENCH_CACHE"),
-                                       manifest=os.environ.get("BENCH_MANIFEST"), tmpdir=os.environ.get("TMPDIR"))
+        return childenv.verify_records(records, cache=cache, manifest=br.manifest_path(), tmpdir=verify_tmp)
     if verifying:
         v_ok, v_out = verify_inputs()
         sys.stdout.write(v_out)

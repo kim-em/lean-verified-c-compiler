@@ -4900,7 +4900,12 @@ try:
         mu_sys_, mu_own_rc_ = [], []
         # The independent compiles' own clean environment (the deliberately
         # set variables go to the checker's runs only).
-        mu_clean_ = childenv.child_env(TMPDIR=os.path.abspath(mu_tmp_))
+        mu_own_xdg_ = os.path.join(mu_dir_, "own-xdg")
+        os.makedirs(mu_own_xdg_)
+        mu_clean_ = childenv.child_env(TMPDIR=os.path.abspath(mu_tmp_), XDG_CACHE_HOME=mu_own_xdg_)
+        # The inherited variables every child gets, as far as this process
+        # has them.
+        mu_base_keys_ = {k_ for k_ in childenv.INHERITED if k_ in os.environ} | {"LC_ALL"}
         for k_, src_ in enumerate(["cache/fx/src/lib.c", "cache/fx/src/util.c",
                                    "repo/tests/fixtures/tracker-units/driver.c"]):
             rj_ = os.path.join(mu_dir_, f"own{k_}.json")
@@ -5183,7 +5188,7 @@ try:
             f.write(mu_prog_)
         mu_csub_ = []
 
-        def mu_collect_(marks_):
+        def mu_collect_(marks_, cwd_=None, manifest_=mu_man_, tmp_=mu_tmp_):
             def run_(argv_, **kw_):
                 mu_csub_.append((argv_, kw_.get("env") or {}))
                 out_ = ("[fx]\n  ok: 0 fetched, 0 unpacked trees and 0 selected files verified\n"
@@ -5194,35 +5199,102 @@ try:
                 os.remove(out_)
             saved_ = childenv.subprocess
             childenv.subprocess = types.SimpleNamespace(PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT, run=run_)
-            os.environ.update(BENCH_CACHE=mu_cache_, BENCH_MANIFEST=mu_man_, TMPDIR=mu_tmp_, FOO_TEST="1",
+            os.environ.update(BENCH_CACHE=mu_cache_, BENCH_MANIFEST=manifest_, TMPDIR=tmp_, FOO_TEST="1",
                               SHELLOPTS="noexec")
             buf_ = io.StringIO()
+            here_ = os.getcwd()
             try:
+                if cwd_:
+                    os.chdir(cwd_)
                 with contextlib.redirect_stdout(buf_), contextlib.redirect_stderr(buf_):
-                    rc_ = collect.main(["--lean-cc", mu_cc_, "--clang", "none", "--levels=-O1", "--programs", mu_cpt_,
-                                        "--only", "fx-units", "--out", out_])
+                    try:
+                        rc_ = collect.main(["--lean-cc", mu_cc_, "--clang", "none", "--levels=-O1", "--programs",
+                                            mu_cpt_, "--only", "fx-units", "--out", out_])
+                    except SystemExit as e:
+                        rc_ = ("exit", e.code)
+                    except Exception as e:  # (a crash is this case's failure, not the harness's)
+                        rc_ = ("crash", repr(e))
             finally:
+                os.chdir(here_)
                 childenv.subprocess = saved_
                 mu_restore_env_()
-            checked_ = None
+            checked_, sha_ = None, None
             if os.path.exists(out_):
                 with open(out_, encoding="utf-8") as f:
-                    checked_ = json.load(f).get("inputs_checked")
-            return rc_, checked_, buf_.getvalue()
+                    j_ = json.load(f)
+                checked_, sha_ = j_.get("inputs_checked"), (j_.get("inputs") or {}).get("manifest_sha256")
+            return rc_, checked_, buf_.getvalue(), sha_
         mu_col_none_ = mu_collect_([False])
         mu_col_late_ = mu_collect_([True, False])
         mu_col_ok_ = mu_collect_([True, True])
+        mu_csub_first_ = list(mu_csub_)
+        # From another working directory: a relative BENCH_MANIFEST is the
+        # caller's, resolved there once (the one parsed, fingerprinted and
+        # verified), and an absent one stays absent (not the checkout's
+        # tests/MANIFEST, which the same spelling names from its root).
+        # TMPDIR through a link and then "..": resolved in the kernel's
+        # order; one that does not exist is refused before any build.
+        mu_sub_ = os.path.join(mu_dir_, "sub")
+        os.makedirs(os.path.join(mu_dir_, "deep", "tree"))
+        os.makedirs(os.path.join(mu_dir_, "deep", "tmpx"))
+        os.makedirs(mu_sub_)
+        os.symlink(os.path.join(mu_dir_, "deep", "tree"), os.path.join(mu_sub_, "lnk"))
+        del mu_csub_[:]
+        mu_col_rel_ = mu_collect_([True, True], cwd_=mu_sub_, manifest_=os.path.join("..", "MANIFEST"),
+                                  tmp_=os.path.join(mu_sub_, "lnk", "..", "tmpx"))
+        mu_col_rel_sub_ = list(mu_csub_)
+        del mu_csub_[:]
+        mu_col_abs_ = mu_collect_([True, True], cwd_=mu_sub_, manifest_=os.path.join("tests", "MANIFEST"))
+        mu_col_abs_sub_ = list(mu_csub_)
+        mu_col_badtmp_ = mu_collect_([True, True], tmp_=os.path.join(mu_dir_, "no-such-tmp"))
+        with open(mu_man_, "rb") as f:
+            mu_man_sha_ = hashlib.sha256(f.read()).hexdigest()
+        check("collect: a relative BENCH_MANIFEST is resolved once in the caller's working directory, and that file is"
+              " the one fingerprinted and given to both verifications; an absent one stays absent there; TMPDIR is"
+              " resolved in the kernel's order (a link, then '..'), and one that cannot be traversed is refused"
+              + "".join(f" [{n_}: {v_[0]} {v_[1]} {v_[3]} {v_[2].strip()[-200:]}]" for n_, v_ in
+                        (("rel", mu_col_rel_), ("abs", mu_col_abs_), ("badtmp", mu_col_badtmp_))),
+              mu_col_rel_[0] == 0 and mu_col_rel_[3] == mu_man_sha_ and len(mu_col_rel_sub_) == 2
+              and all(e_.get("BENCH_MANIFEST") == os.path.realpath(mu_man_)
+                      and e_.get("TMPDIR") == os.path.realpath(os.path.join(mu_dir_, "deep", "tmpx"))
+                      for _, e_ in mu_col_rel_sub_)
+              and mu_col_abs_[3] is None and len(mu_col_abs_sub_) >= 1
+              and all(e_.get("BENCH_MANIFEST") == os.path.join(mu_sub_, "tests", "MANIFEST") for _, e_ in mu_col_abs_sub_)
+              and mu_col_badtmp_[0] == ("exit", 2) and "TMPDIR" in mu_col_badtmp_[2])
+        # The verifier's success output is read from its standard output: a
+        # tool's warning on standard error does not refuse it, and the
+        # success lines on standard error alone do not count.
+        mu_ok_lines_ = ("[fx]\n  ok: 0 fetched, 0 unpacked trees and 0 selected files verified\n"
+                        "fetch.sh: all checksums verified\n")
+        mu_se_saved_ = childenv.subprocess
+        try:
+            childenv.subprocess = types.SimpleNamespace(
+                PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT,
+                run=lambda argv_, **kw_: subprocess.CompletedProcess(argv_, 0, mu_ok_lines_, "tar: a warning\n"))
+            mu_warn_ = childenv.verify_records(["fx"])
+            childenv.subprocess = types.SimpleNamespace(
+                PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT,
+                run=lambda argv_, **kw_: subprocess.CompletedProcess(argv_, 0, "", mu_ok_lines_))
+            mu_erronly_ = childenv.verify_records(["fx"])
+        finally:
+            childenv.subprocess = mu_se_saved_
+        check("childenv: fetch.sh's success lines on standard output with a warning on standard error are accepted"
+              " (the warning kept for the diagnostic); on standard error only, refused"
+              + f" [{mu_warn_} {mu_erronly_}]",
+              mu_warn_[0] is True and "tar: a warning" in mu_warn_[1] and mu_erronly_[0] is False)
         check("collect: its verifications run bench/fetch.sh --verify-only on the rows' records in an environment built"
               " from nothing; exit 0 without the success output refuses the collection before the builds, and after"
               " them publishes the inputs as not checked; with it, they are checked"
               + "".join(f" [{n_}: {v_[0]} {v_[1]} {v_[2].strip()[-300:]}]" for n_, v_ in
-                        (("none", mu_col_none_), ("late", mu_col_late_), ("ok", mu_col_ok_))),
+                        (("none", mu_col_none_), ("late", mu_col_late_), ("ok", mu_col_ok_)))
+              + f" [{len(mu_csub_first_)} {[sorted(e_) for _, e_ in mu_csub_first_][:1]}]",
               mu_col_none_[0] == 1 and mu_col_none_[1] is None and "do not verify" in mu_col_none_[2]
               and mu_col_late_[0] == 0 and mu_col_late_[1] is False
               and mu_col_ok_[0] == 0 and mu_col_ok_[1] is True
-              and len(mu_csub_) == 5 and all(a_[-2:] == ["--", "fx"] and a_[0] == "bash" for a_, _ in mu_csub_)
-              and all(set(e_) == {"PATH", "HOME", "LC_ALL", "BENCH_CACHE", "BENCH_MANIFEST", "TMPDIR"}
-                      for _, e_ in mu_csub_))
+              and len(mu_csub_first_) == 5
+              and all(a_[-2:] == ["--", "fx"] and a_[0] == "bash" for a_, _ in mu_csub_first_)
+              and all(set(e_) == mu_base_keys_ | {"BENCH_CACHE", "BENCH_MANIFEST", "TMPDIR"}
+                      for _, e_ in mu_csub_first_))
         mu_file_chk_ = mu_run_(["--check"], verify_=mu_saved_[3], cache_=mu_bad_cache_)
         # A row of several units the recipe refuses (libraries) is that row's
         # FAIL (exit status 1), not a refusal of the whole table (2).
@@ -5262,9 +5334,9 @@ try:
               and os.path.isabs(mu_vsub_[0][1].get("TMPDIR", ""))
               and mu_vsub_[0][1].get("BENCH_CACHE") == os.path.realpath(mu_cache_)
               and len(mu_ro_seen_) == 2
-              and set(mu_vsub_[0][1]) == {"PATH", "HOME", "LC_ALL", "BENCH_CACHE", "BENCH_MANIFEST", "TMPDIR"}
-              and set(mu_ro_seen_[0][1]) == {"PATH", "HOME", "LC_ALL", "TMPDIR"}
-              and set(mu_ro_seen_[1][1]) == {"PATH", "HOME", "LC_ALL", "TMPDIR", "XDG_CACHE_HOME"}
+              and set(mu_vsub_[0][1]) == mu_base_keys_ | {"BENCH_CACHE", "BENCH_MANIFEST", "TMPDIR"}
+              and set(mu_ro_seen_[0][1]) == mu_base_keys_ | {"TMPDIR"}
+              and set(mu_ro_seen_[1][1]) == mu_base_keys_ | {"TMPDIR", "XDG_CACHE_HOME"}
               and all(e_.get("PATH") == os.environ.get("PATH") and e_.get("LC_ALL") == "C"
                       and os.path.isabs(e_.get("TMPDIR", "")) for _, e_, _ in mu_vsub_[:1] + mu_ro_seen_)
               and mu_v_nomark_ is not None and mu_v_nomark_[0] is False and "does not say it verified" in mu_v_nomark_[1]
@@ -5406,6 +5478,48 @@ try:
         finally:
             tam_.REPO = mu_repo_saved_
             mu_restore_env_()
+        # A bench cache that is the checkout itself (the same directory): a
+        # fetched record's source (a .c through repo_srcs) and header (a
+        # repo/... read of it) are refused, in the multi-unit and the
+        # single-unit replay, and the checker refuses the configuration
+        # before any compile, as collect.py does.
+        os.makedirs(os.path.join(mu_frepo_, "fx", "src"))
+        for n_ in ("a.c", "x.h"):
+            with open(os.path.join(mu_frepo_, "fx", "src", n_), "w") as f:
+                f.write("\n")
+
+        def mu_refused_(f_):
+            try:
+                return f_() is not None
+            except RuntimeError as e:
+                return "is this checkout itself" in str(e)
+        tam_.REPO = mu_frepo_
+        os.environ["BENCH_CACHE"] = mu_frepo_
+        try:
+            mu_eq_ = [mu_refused_(lambda: tam_.unit_source_ok(mu_rr_, "repo", "fx/src/a.c")),
+                      mu_refused_(lambda: tam_.units_reads_ok(mu_rr_, {"source": {"reads": ["repo/fx/src/x.h"]}},
+                                                              mu_cwd2_, mu_sd_, mu_fe_)),
+                      mu_refused_(lambda: tam_.fetched_reads({"source": {"reads": ["fx/src/x.h"]}}) or None)]
+        finally:
+            tam_.REPO = mu_repo_saved_
+            mu_restore_env_()
+        os.environ["BENCH_CACHE"] = ROOT
+        mu_eq_buf_, mu_eq_cbuf_ = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(mu_eq_buf_), contextlib.redirect_stderr(mu_eq_buf_):
+                mu_eq_main_ = tam_.main(["--lean-cc", mu_cc_, "--check"])
+            with contextlib.redirect_stdout(mu_eq_cbuf_), contextlib.redirect_stderr(mu_eq_cbuf_):
+                mu_eq_col_ = raises(lambda: collect.main(["--lean-cc", mu_cc_, "--only", "no-such", "--out",
+                                                          os.path.join(mu_dir_, "eq.json")]), SystemExit)
+        finally:
+            mu_restore_env_()
+        check("theorem-ast: a bench cache that is the checkout itself is refused: a fetched .c through repo_srcs, a"
+              " repo/... read of a record's header (several units) and a fetched read of a single unit's replay; the"
+              " checker refuses it before any compile (2), and so does collect.py"
+              + f" [{mu_eq_} {mu_eq_main_} {mu_eq_buf_.getvalue().strip()[-300:]}]",
+              mu_eq_ == [True, True, True] and mu_eq_main_ == 2 and "is this checkout itself" in mu_eq_buf_.getvalue()
+              and "PASS" not in mu_eq_buf_.getvalue() and mu_eq_col_
+              and "is this checkout itself" in mu_eq_cbuf_.getvalue())
         check("theorem-ast: with a bench cache that contains the checkout, the repository's sources and headers are"
               " the repository's, a repository name that links into a record is the record's, and an absolute read"
               " through a link inside the checkout is refused under a system root that contains it"
