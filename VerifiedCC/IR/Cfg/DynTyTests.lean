@@ -283,8 +283,8 @@ for each bit). -/
 theorem cv0_bits (k : Nat) (hk : k < 8) :
     (blkT (.declared OCV0) 1).ConstAt 0 k ∧ ¬ (blkT (.declared OCV0) 1).VolatileAt 0 k := by
   have hs : OCV0.size OCV0.type.ty = some 0 := by decide +kernel
-  have hl : Leaf OCV0 1 0 k [] 0 (reprTy { const := true }) { const := true } := Leaf.tail hs (by decide) hk
-  have hq : ∀ {j k p o t q}, Leaf OCV0 1 j k p o t q → t = reprTy { const := true } ∧ q = { const := true } := by
+  have hl : Leaf .empty OCV0 1 0 k [] 0 (reprTy { const := true }) { const := true } := Leaf.tail hs (by decide) hk
+  have hq : ∀ {j k p o t q}, Leaf .empty OCV0 1 j k p o t q → t = reprTy { const := true } ∧ q = { const := true } := by
     intro j k p o t q h
     cases h with
     | scalar hsub _ ha => rcases sub_cv0 hsub with e | e <;> subst e <;> exact (ha _ _ rfl).elim
