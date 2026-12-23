@@ -484,7 +484,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
     exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe'
       (Progress.not_fltCallOut (fun x hx => by rw [hS.units.target]; exact (Progress.argList_noAbiAt hal x hx).1)
         (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1))
-      (Progress.not_vaCallOut (Progress.def_retNotCompNA hS.units) (Progress.def_vaFixed hS.units)
+      (Progress.not_vaCallOut (fun h hv => Progress.def_retNotCompNA hS.units h (.inr hv)) (Progress.def_vaFixed hS.units)
         (by rw [hS.units.target]; rfl) (fun x hx => by rw [hS.units.target]; exact Progress.argList_vaAt hal x hx))
       ⟨Or.inl ⟨Progress.aggsLaidOut_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2),
           Progress.extVarAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2),
@@ -562,7 +562,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
         rw [hvt]; exact vaTys_eq hdp hvar htf hcomp (argList_snap a m₁ hal)
       rw [hty, hA.unit] at hlayL
       have hstC := C.Step.call hnc (C.CallStep.internalVa (L := srcL ps) (E := E) (log := log) (c := c) (k := k)
-        (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef hvar (Progress.def_retNotCompNA hS.units hdef) hcomp hargs₀
+        (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef hvar (Progress.def_retNotCompNA hS.units hdef (.inr hvar)) hcomp hargs₀
         hpass hbC (by rw [hT]; exact hfix) (by rw [hT]; exact hlayL) hconsL (by rw [hT]; rfl)) hrmw
       rw [Progress.def_noVolParam hS.units hdef] at hstC
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf

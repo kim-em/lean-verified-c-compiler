@@ -2034,7 +2034,7 @@
   ]
  },
  "tests/link-image.sh": {
-  "digest": "3059d4db8164a6be2a937b05f99a914462e6550eb041906501874c3089bdcbdc",
+  "digest": "4cd50e0105a0e07861fdef79d3622e35aa8f61ddc54cc4d985aa557b9772eead",
   "none": [
    "# The linked-image check end to end (PLAN.md, *Testing*, item 6):",
    "# registered units (VerifiedCC/Target/ImageUnits.lean) printed by",
@@ -2093,7 +2093,10 @@
    "# - clink-k2ok.c declares k as clink-k1.c defines it and calls aux, which",
    "# --- Links with a common symbol of ours (tests/link-image/commons.sh,",
    "fail \"commons.sh did not finish: $(tail -3 \"$out/commons.log\")\"",
-   "fail \"commons.sh exited $crc with no FAIL line\""
+   "fail \"commons.sh exited $crc with no FAIL line\"",
+   "# (a completeness restriction, docs/COMPLETENESS.md).",
+   "# MUSL-SH-3 (docs/TRUST.md, *musl's dynamic loader*): the loader is the",
+   "pass \"a musl-interpreter PIE needing libc.so, an import from it: passes under --loader=musl\""
   ],
   "target:lean-cc": [
    "acceptso \"an import through the PLT (labs)\" imp imp",
@@ -2110,7 +2113,7 @@
    "\"$cc\" --emit-unit=alignedData -o \"$out/alignedData.s\" && as \"$out/alignedData.s\" -o \"$out/alignedData.o\" \\\n&& as \"$src/odd.s\" -o \"$out/odd.o\" \\\n&& ld -static --emit-relocs \"${base[@]}\" \"$out/odd.o\" \"$out/alignedData.o\" -o \"$out/misaligned\" \\\n&& \"$cc\" --emit-c-unit=\"$src/aligned-data.c\" -o \"$out/aligned-data.s\" && as \"$out/aligned-data.s\" -o \"$out/aligned-data.o\" \\\n&& ld -static --emit-relocs \"$out/start.o\" \"$out/odd.o\" \"$out/aligned-data.o\" -o \"$out/aligned-c\" \\\n|| fail \"assemble and link the alignment fixtures\"",
    "if \"$cc\" --check-image=\"$out/aligned-c\" --c-unit=\"$src/aligned-data.c\" 2>\"$out/err\" && { \"$out/aligned-c\"; [ $? -eq 7 ]; }; then",
    "elif \"$cc\" --check-image=\"$out/dyndemo-norelro\" --unit=demo --unit=aux --foreign=helper:1 2>\"$out/err\" \\\n&& python3 -I -c 'import subprocess, sys",
-   "\"$cc\" -c \"$fxa/a.c\" -o \"$out/ad-a.o\" && \"$cc\" -c \"$fxa/b.c\" -o \"$out/ad-b.o\" \\\n&& pie \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie\" \\\n&& pie -Wl,-z,ibtplt \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-ibt\" \\\n&& pie -Wl,-z,max-page-size=0x200000 \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-2m\" \\\n&& gcc -pie -Wl,-z,now \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-norel\" \\\n&& pie \"$out/dynMain.o\" -o \"$out/dynm-pie\" \\\n&& \"$cc\" -c \"$out/opt.c\" -o \"$out/opt.o\" && pie -Wl,--hash-style=gnu \"$out/opt.o\" -o \"$out/optpie\" \\\n&& pie -Wl,--hash-style=sysv \"$out/opt.o\" -o \"$out/optpie-sysv\" \\\n&& \"$cc\" -c \"$out/mix.c\" -o \"$out/mix.o\" && pie \"$out/mix.o\" -o \"$out/mixpie\" \\\n&& \"$cc\" -c \"$out/optonly.c\" -o \"$out/optonly.o\" && pie \"$out/optonly.o\" -o \"$out/optonly\" \\\n&& \"$cc\" -c \"$out/envw.c\" -o \"$out/envw.o\" && pie \"$out/envw.o\" -o \"$out/envw\" \\\n&& \"$cc\" -c \"$out/sp.c\" -o \"$out/sp.o\" \\\n&& ld -pie --no-dynamic-linker -z now --emit-relocs \"$out/start.o\" \"$out/sp.o\" -o \"$out/staticpie\" \\\n&& as \"$out/movabs.s\" -o \"$out/movabs.o\" && pie \"$out/sp.o\" \"$out/movabs.o\" -o \"$out/textrel\" 2>/dev/null \\\n|| fail \"link the PIEs\"",
+   "\"$cc\" -c \"$fxa/a.c\" -o \"$out/ad-a.o\" && \"$cc\" -c \"$fxa/b.c\" -o \"$out/ad-b.o\" \\\n&& pie \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie\" \\\n&& pie -Wl,-z,ibtplt \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-ibt\" \\\n&& pie -Wl,-z,max-page-size=0x200000 \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-2m\" \\\n&& gcc -pie -Wl,-z,now \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-norel\" \\\n&& pie \"$out/dynMain.o\" -o \"$out/dynm-pie\" \\\n&& \"$cc\" -c \"$out/opt.c\" -o \"$out/opt.o\" && pie -Wl,--hash-style=gnu \"$out/opt.o\" -o \"$out/optpie\" \\\n&& pie -Wl,--hash-style=sysv \"$out/opt.o\" -o \"$out/optpie-sysv\" \\\n&& \"$cc\" -c \"$out/mix.c\" -o \"$out/mix.o\" && pie \"$out/mix.o\" -o \"$out/mixpie\" \\\n&& \"$cc\" -c \"$out/optonly.c\" -o \"$out/optonly.o\" && pie \"$out/optonly.o\" -o \"$out/optonly\" \\\n&& \"$cc\" -c \"$out/envw.c\" -o \"$out/envw.o\" && pie \"$out/envw.o\" -o \"$out/envw\" \\\n&& \"$cc\" -c \"$out/sp.c\" -o \"$out/sp.o\" \\\n&& ld -pie --no-dynamic-linker -z now --emit-relocs \"$out/start.o\" \"$out/sp.o\" -o \"$out/staticpie\" \\\n&& ld -pie -z now -z relro --emit-relocs --dynamic-linker=/lib/ld-musl-x86_64.so.1 \"$out/start.o\" \"$out/sp.o\" -o \"$out/muslpie\" \\\n&& gcc -pie -fpie -Wl,-z,now,-z,relro,--dynamic-linker=/lib/ld-musl-x86_64.so.1 \"$out/dyn.c\" -o \"$out/muslpie-glibcver\" \\\n&& printf 'int obj = 4;\\nlong labs(long a) { return a < 0 ? -a : a; }\\n' > \"$out/musl-stub.c\" && mkdir -p \"$out/musl-stub\" \\\n&& gcc -shared -nodefaultlibs -fPIC -Wl,-z,now,-soname,libc.so \"$out/musl-stub.c\" -o \"$out/musl-stub/libc.so\" \\\n&& printf 'long labs(long);\\nint main(void) { return (int)labs(-3); }\\n' > \"$out/muslimp.c\" \\\n&& \"$cc\" -c \"$out/muslimp.c\" -o \"$out/muslimp.o\" \\\n&& ld -pie -z now -z relro --emit-relocs --dynamic-linker=/lib/ld-musl-x86_64.so.1 \"$out/start.o\" \"$out/muslimp.o\" \\\n-L\"$out/musl-stub\" -lc -o \"$out/muslimp\" \\\n&& printf 'extern int obj;\\nint main(void) { return obj; }\\n' > \"$out/muslcopy.c\" \\\n&& gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables \"$out/muslcopy.c\" -o \"$out/muslcopy.o\" \\\n&& ld -pie -z now -z relro --dynamic-linker=/lib/ld-musl-x86_64.so.1 \"$out/start.o\" \"$out/muslcopy.o\" \\\n-L\"$out/musl-stub\" -lc -o \"$out/muslcopy\" \\\n&& as \"$out/movabs.s\" -o \"$out/movabs.o\" && pie \"$out/sp.o\" \"$out/movabs.o\" -o \"$out/textrel\" 2>/dev/null \\\n|| fail \"link the PIEs\"",
    "checka() { \"$cc\" --check-image=\"$1\" --c-unit=\"$fxa/a.c\" --c-unit=\"$fxa/b.c\" --foreign=putchar:1 \"${@:2}\"; }",
    "if \"$cc\" -fvcc-require-image-check \"$fxa/a.c\" \"$fxa/b.c\" \"$out/tls.o\" -o \"$out/tlsdrv\" 2>\"$out/err\" && tlsrun \"$out/tlsdrv\" && tls_ran; then",
    "reject \"the driver's foreign-TLS link runs the image check\" \"independent disassembler: cannot run /nonexistent/objdump\" \\\nenv VCC_OBJDUMP=/nonexistent/objdump \"$cc\" -fvcc-require-image-check \"$fxa/a.c\" \"$fxa/b.c\" \"$out/tls.o\" -o \"$out/tlsdrv-noobj\"",
@@ -2263,7 +2266,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "96d072a5078ea01fd50cdcfb8e2aa29edf156febaffb8952fcd08e7e83db66a2",
+  "digest": "6730b8cb5d5fc6b98c0e0de98ad3b586f4e11445fefadcacbe34c4d7bf2d2785",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2645,7 +2648,7 @@
    "pass \"intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0\"",
    "\"theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused\"",
    "# GCC's otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that",
-   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py\"",
+   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py, tests/musl_run_guard_test.py\"",
    "\"workflows: tests/workflow_check.py on .github/workflows, and the pinned-container and Lake restore blocks that ci.yml and nightly.yml share\"",
    "# job runs every area (docs/TESTING.md, *CI*).",
    "# nightly.yml's long restores CI's Lake cache read only, with ci.yml's",
@@ -3000,7 +3003,7 @@
   ]
  },
  "tests/link-image/commons.sh": {
-  "digest": "c5f8c694c2b44666ec68b039472a1ae7dc4bf7f31aa1d8bfa2c9bb952d48c923",
+  "digest": "2c86a1a788169e841ebe931bffb742c948a3a023cb31bc9813afc568c6eba210",
   "none": [
    "# (tests/lean/CommonEvidenceTool.lean: the driver's input collection, its",
    "# A dynamic import of x without COPY: a foreign `.quad x` word in a PIE,",
