@@ -175,6 +175,8 @@ environment beyond `ENV_KEEP`, the kernel, the filesystem and `LD_*`
 settings. The check runs on our own machine, against repositories we would
 build anyway; it guards against what the checked repository, its proofs and
 its dependencies can do.
+lvcc's own manifest has only git packages: a path package there would make
+every check refuse, as a manifest's path packages are refused.
 
 ## The page
 
