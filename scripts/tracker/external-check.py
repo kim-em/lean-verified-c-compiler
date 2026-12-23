@@ -307,17 +307,33 @@ def artifact_farm(arts, own, farm):
     (import_arts) at their modules' paths, but those inside `own` (the
     repository's own build): the dependencies' modules as Lake resolved
     them, one directory, for a reader that takes a search path."""
-    exts = (("olean", "olean.server", "olean.private"), ("ir.sig", "ir"))
     for m, parts in arts.items():
-        if not (isinstance(parts, list) and parts and isinstance(parts[0], list) and parts[0]):
+        if not (isinstance(parts, list) and parts and isinstance(parts[0], list) and parts[0]
+                and isinstance(parts[0][0], str) and parts[0][0].endswith(".olean")):
             raise Trouble(f"Lake gave {m} no .olean")
         if os.path.realpath(parts[0][0]).startswith(own + os.sep):
             continue
         base = os.path.join(farm, *m.split("."))
         os.makedirs(os.path.dirname(base), exist_ok=True)
-        for group, names in zip(parts, exts):
-            for f, ext in zip(group, names):
-                os.symlink(os.path.realpath(f), base + "." + ext)
+        for f in (f for group in parts for f in group):
+            os.symlink(os.path.realpath(f), base + "." + artifact_suffix(parts[0][0], f, m))
+
+
+# The artifact files of a module, by their suffix after its base name.
+ARTIFACT_SUFFIXES = ("olean", "olean.server", "olean.private", "ir.sig", "ir")
+
+
+def artifact_suffix(olean, f, m):
+    """The suffix of the artifact file `f` of module `m` whose .olean is
+    `olean`: what follows their common base name (`X.olean.private` ->
+    `olean.private`), one of ARTIFACT_SUFFIXES (Trouble otherwise), so a
+    link is named by what the file is, not by its place in Lake's list
+    (whose optional parts may be missing)."""
+    stem = olean[:-len(".olean")]
+    suf = f[len(stem) + 1:] if isinstance(f, str) and f.startswith(stem + ".") else None
+    if suf not in ARTIFACT_SUFFIXES:
+        raise Trouble(f"Lake gave {m} an artifact {f!r} not named as its .olean {olean!r} is")
+    return suf
 
 
 def check_checkouts(work, sha, pdir, pkg, y):

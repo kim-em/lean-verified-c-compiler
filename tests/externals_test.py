@@ -265,6 +265,31 @@ check("page: a failed external is not counted as checked",
 check("page: times are Sydney time", gen.aedt("2026-12-22T01:02:03Z") in ("2026-12-22 12:02 AEDT",
                                                                          "2026-12-22 01:02 UTC"))
 
+# --- The checker's link directory of artifacts (artifact_farm): each link
+# named by its file's own suffix, whatever parts Lake lists.
+import importlib.util  # noqa: E402
+_spec = importlib.util.spec_from_file_location(
+    "external_check", os.path.join(ROOT, "scripts", "tracker", "external-check.py"))
+xc = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(xc)
+fa = os.path.join(work, "farm-arts")
+os.makedirs(os.path.join(fa, "A"))
+for f_ in ("A/B.olean", "A/B.olean.private", "A/B.ir.sig"):
+    write(os.path.join(fa, f_), "x")
+farm_ = os.path.join(work, "farm")
+xc.artifact_farm({"A.B": [[os.path.join(fa, "A/B.olean"), os.path.join(fa, "A/B.olean.private")],
+                          [os.path.join(fa, "A/B.ir.sig")]]}, os.path.join(work, "no-own-build"), farm_)
+check("farm: a .olean.private without a .olean.server is linked as .olean.private",
+      sorted(os.listdir(os.path.join(farm_, "A"))) == ["B.ir.sig", "B.olean", "B.olean.private"]
+      and os.path.realpath(os.path.join(farm_, "A", "B.olean.private")) == os.path.join(os.path.realpath(fa),
+                                                                                        "A", "B.olean.private"))
+try:
+    xc.artifact_farm({"A.B": [[os.path.join(fa, "A/B.olean"), os.path.join(fa, "A/C.olean.private")]]},
+                     os.path.join(work, "no-own-build"), os.path.join(work, "farm2"))
+    check("farm: an artifact not named as its module's .olean is refused", False, "accepted")
+except xc.Trouble as e:
+    check("farm: an artifact not named as its module's .olean is refused", "not named as its .olean" in str(e), str(e))
+
 # --- The checker, against fixture repositories.
 TOOLCHAIN = open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8").read().strip()
 env = {k: v for k, v in os.environ.items() if k != "ELAN_TOOLCHAIN" and not k.startswith("GIT_")}
