@@ -76,6 +76,12 @@ theorem expAddr_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a
   | known => exact hp
   | fresh => exact expAddr_update hp fun _ => rfl
 
+theorem expAddr_vaOvfNext {m m' : Mem} {b : BlockId} {o : Nat} {np : Ptr} (h : VaOvfNext m b o m' np)
+    (hp : ExpAddr m) : ExpAddr m' := by
+  cases h with
+  | inBlock => exact hp
+  | past _ _ hr => exact expAddr_reveal hr hp
+
 theorem expAddr_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') (hp : ExpAddr m) : ExpAddr m' := by
   cases h with
   | blk hr => exact expAddr_reveal hr hp
@@ -329,9 +335,11 @@ theorem expAddr_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | vaEnd => exact expAddr_of_blocks rfl (expAddr_commit hp _ _)
   | vaCopy _ hg => exact expAddr_of_blocks rfl (expAddr_setAt (expAddr_commit (expAddr_vaListGet hg hp) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl => exact expAddr_setAt (expAddr_load hl (expAddr_commitAdd (expAddr_vaListGet hg hp) _ _)) _ _ _
-  | vaArgOvf _ _ hg _ _ _ _ _ hl => exact expAddr_setAt (expAddr_load hl (expAddr_commit (expAddr_vaListGet hg hp) _ _)) _ _ _
+  | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn =>
+    exact expAddr_setAt (expAddr_vaOvfNext hn (expAddr_load hl (expAddr_commit (expAddr_vaListGet hg hp) _ _))) _ _ _
   | vaArgSse _ _ hg _ _ hl => exact expAddr_setAt (expAddr_load hl (expAddr_commitAdd (expAddr_vaListGetFp hg hp) _ _)) _ _ _
-  | vaArgSseOvf _ _ hg _ _ hl => exact expAddr_setAt (expAddr_load hl (expAddr_commit (expAddr_vaListGetFp hg hp) _ _)) _ _ _
+  | vaArgSseOvf _ _ hg _ _ hl _ _ _ _ hn =>
+    exact expAddr_setAt (expAddr_vaOvfNext hn (expAddr_load hl (expAddr_commit (expAddr_vaListGetFp hg hp) _ _))) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact expAddr_store hs (expAddr_conv hc₂ (expAddr_conv hc₁ (expAddr_loadV hl hp)))
   | fincDec _ _ _ hl _ hs _ => exact expAddr_store hs (expAddr_loadV hl hp)
