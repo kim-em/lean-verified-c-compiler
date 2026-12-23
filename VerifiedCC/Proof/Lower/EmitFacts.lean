@@ -527,10 +527,10 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
       (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs, C.exprListRefs] using hs))
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.none⟩
   case vaArg =>
-    -- `Typed` refuses `va_arg` until varargs-defs PR 2-ii.
-    intro fl e ty c l n code p n₁ t _ _ _ _ ht _
-    exfalso
-    rcases expr_node ht with h' | ⟨rfl, h'⟩ <;> simp [Typed.node', Typed.nodeF] at h'
+    intro fl e ty c l n code p n₁ t _ _ _ ih ht hr
+    have := ih (by typed_op ht)
+      (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs] using hs))
+    exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case unreachable => intros; exact ⟨CodeGood.nil, RGood.none⟩
   case trap => intros; exact ⟨CodeGood.one trivial, RGood.none⟩
   case logNot =>

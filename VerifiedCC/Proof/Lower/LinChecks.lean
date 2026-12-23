@@ -787,11 +787,14 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     · simp only [List.mem_singleton] at hs; subst hs
       have h2 := this.2
       simp_all [Lc.Stmt.Every, IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
-  -- `Typed` refuses `va_arg` (no `.vaArg` arm until varargs-defs PR
-  -- 2-ii), and must while selection refuses its instruction (`scaleOkB`).
-  | _, _, _, _, _, _, .vaArg _ _ _, ht => by
-    exfalso
-    rcases expr_node ht with h' | ⟨rfl, h'⟩ <;> simp [Typed.node', Typed.nodeF] at h'
+  | _, _, _, _, _, _, .vaArg _ _ h, ht => by
+    have := lowR_ok h (by typed_op ht)
+    refine ⟨fun st hs => ?_, by simp [ROk]⟩
+    rcases List.mem_append.1 hs with hs | hs
+    · exact this.1 st hs
+    · simp only [List.mem_singleton] at hs; subst hs
+      have h2 := this.2
+      simp_all [Lc.Stmt.Every, IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
   | _, _, _, _, _, _, .unreachable, ht => by simp_all
   | _, _, _, _, _, _, .trap, ht => ⟨fun st hst => by simp at hst; subst hst; trivial, fun _ h => by cases h⟩
   | _, _, _, _, _, _, .logNot h hc, ht => by

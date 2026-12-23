@@ -475,7 +475,9 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       Slice.defType_ret]
     exact ⟨⟨⟨rfl, trivial⟩, fun q hq => Bool.or_eq_true_iff.1 (hdpar q hq)⟩,
       by simpa only [Bool.or_eq_true] using hsig.2⟩
-  · exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs
+  · have hva := Lower.SliceCheck.check_vaUsesAt (fl := true) hs hf (by simp [hb])
+    simp only [Slice.checkVaUses, hb] at hva
+    exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs hva
   · exact scoped_of b.body hFW.body ⟨fun n h => (by cases h), (by simp [Env.ofFunction, hinl])⟩
       (fun x hx => hx) hst
   · exact jumps_of b.body hFW.body

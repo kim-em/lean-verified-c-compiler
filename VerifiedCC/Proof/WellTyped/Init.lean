@@ -175,6 +175,11 @@ theorem fits_of (hT : X.T = Target.x86_64_linux) {ty sty : QualType} {off : Nat}
     (h : Slice.initFits X.P.composites ty off sty = true) : Typed.fits X ty off sty = true := by
   unfold Typed.fits; rw [hT]; exact h
 
+/-- `Slice.checkVaUses`'s check of an initialisation step: of its value. -/
+def stepVa (cs : Array Composite) : InitStep → Slice.Result
+  | .store _ v => Slice.checkVaFull cs false v
+  | _ => Slice.ok
+
 /-- **`Typed.initStep` of a well-typed initialisation step of the slice**
 of an object of a `Good` type of the slice. -/
 theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc loc' : SrcPos} {ty : QualType}
@@ -182,6 +187,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
     (hobj : ObjTy ty)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep loc st true).rejections.isEmpty = true)
     (hm : (Slice.compInitStep X.P.composites X.P.functions loc' ty st true).rejections.isEmpty = true)
+    (hva : (stepVa X.P.composites st).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true false true = true := by
   simp only [Slice.compInitStep, hobj.hasVolatile, Bool.false_eq_true, ↓reduceIte] at hm
   cases st with
@@ -226,7 +232,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
           rw [hS.prog] at hpt
           have hS' := subobject_pathType path.toList ty hsub hpt
           subst hS'
-          obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨hc.2, hm2, fun s h => hr s (by simp [C.stepListRefs, h])⟩).1 hcat
+          obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨hc.2, hm2, fun s h => hr s (by simp [C.stepListRefs, h]), ⟨false, hva⟩⟩).1 hcat
           have hpv : ValTy sty := by
             rcases hcond.1 with h | h
             · exact .inr (.inl h)
