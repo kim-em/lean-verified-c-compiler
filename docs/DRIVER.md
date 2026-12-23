@@ -31,7 +31,7 @@ Rejections have one of these reasons, each with its own message:
 
 | Reason | Examples |
 |---|---|
-| changes the meaning of programs | `-fwrapv`, `-ftrapv`, `-fno-strict-overflow`, `-fcommon`, `-fno-delete-null-pointer-checks`, `-fgnu89-inline`, `-fms-extensions`, `-fopenmp`, `-fmerge-all-constants`, `-fkeep-inline-functions` (GCC would emit unused system-header inline functions that the intake prunes, whose calls could change a hidden symbol's binding: #245, `Driver.prunedEmittedRef`) |
+| changes the meaning of programs | `-fwrapv`, `-ftrapv`, `-fno-strict-overflow`, `-fno-delete-null-pointer-checks`, `-fgnu89-inline`, `-fms-extensions`, `-fopenmp`, `-fmerge-all-constants`, `-fkeep-inline-functions` (GCC would emit unused system-header inline functions that the intake prunes, whose calls could change a hidden symbol's binding: #245, `Driver.prunedEmittedRef`) |
 | changes the floating-point profile (docs/design/FLOATS.md: IEEE 754 arithmetic with the default MXCSR control bits, the C library's `math_errhandling`; not Annex F conformance) | `-ffast-math` and the component flags that change the profile (`-funsafe-math-optimizations`, `-ffinite-math-only`, `-fno-signed-zeros`, `-fno-trapping-math`, `-fassociative-math`, `-freciprocal-math`, `-fcx-limited-range`, `-fno-math-errno`; `-fexcess-precision=fast` is accepted), `-Ofast` (its own message: it enables `-ffast-math`), `-frounding-math`, `-fsignaling-nans` |
 | changes the ABI or type representation | `-funsigned-char`, `-fshort-enums`, `-fshort-wchar`, `-fpack-struct`, `-m32`, `-mx32`, `-mno-red-zone`, `-mabi=ms`, `-mcmodel=large`, `-mlong-double-64` |
 | beyond the baseline x86-64 target (`docs/PROFILE.md`, *CPU features*) | `-march=` other than `x86-64`, `-mavx2`, `-msse4.2`, `-mpopcnt` |
@@ -40,11 +40,23 @@ Rejections have one of these reasons, each with its own message:
 | not modelled, and no milestone plans it | `-static-pie` (a hosted static PIE relocates itself before `main`, through the C library's startup, which nothing models; docs/design/CODE-MODELS.md section 6); `-symbolic` (the SVR4 driver spelling of symbolic binding, which GCC turns into a linker option only on some targets, none on GNU/Linux; libraries' checked local binding is a separate policy, 6b's GNU ld `-Bsymbolic-functions` link) |
 | instrumentation not provided | `-fsanitize=`, `-fprofile-*`, `-fprofile-arcs`, `--coverage`, `-pg`, `-finstrument-functions` |
 | dialect outside `lean-c-frontend`'s | `-ansi`, `-std=c89`, `-std=c++17`, `-traditional-cpp`, `-x c++`, `-x c-header`, C++/Fortran/… source suffixes |
+| forwarded to the preprocessor, of an option the frontend reads (a completeness limit: lean-c-frontend would not see it, and GCC may or may not act on it, as its preprocessing is or is not part of its compile) | `-Wp,-fcommon`, `-Wp,-fno-common`, `-Xpreprocessor -fcommon`, `-Xpreprocessor -fno-common` (give the flag on the command line) |
 | C23, with C input (*Dialect* below) | `-std=c2x`, `-std=c23`, `-std=gnu2x`, `-std=gnu23`, directly or forwarded (`-Wp,-std=c23`, `-Xpreprocessor -std=c23`) |
 | unknown | any other option: *rejected because it may change semantics* |
 
 The requests for what the compiler already does are accepted: for
-example `-fno-common`, `-fno-strict-aliasing` (the compiler never exploits
+example `-fno-common` (the default; `-fcommon` is accepted too, and
+makes the eligible external tentative definitions common symbols (not
+one an effective `nocommon` keeps ordinary, by the declaration-order rule
+of docs/design/COMMONS.md, nor one of a `const` type, or an array of
+`const` elements, which the intake refuses, `slice.const-common`), each admitted common definition emitted
+as a `.comm` request: docs/C-SEMANTICS.md, *Common symbols*; docs/design/COMMONS.md;
+the last of the two given wins, and the unit record keeps it with the
+preprocessor arguments, so a replay from the records compiles each unit
+under its own, and `--check-image … --c-unit` and `--emit-c-unit` take
+it for the units they compile; forwarded to the preprocessor, `-Wp,` or
+`-Xpreprocessor`, either is refused, in the table above),
+`-fno-strict-aliasing` (the compiler never exploits
 type-based aliasing), `-fno-stack-protector`, `-fcf-protection=none`,
 `-fsigned-char`, `-ffp-contract=off`, `-mno-avx`, `-march=x86-64`.
 
@@ -851,10 +863,11 @@ with the frontend options the units were compiled with (`-D`, `-U`,
 and `-fvisibility=hidden` or `-fvisibility=default`, for emission: it
 changes no elaborated unit; and `-fstack-clash-protection` or
 `-fno-stack-clash-protection`, the last given, off with neither, the
-setting under which the dynamic-allocation gate runs, *The rule*; and
-the trailing-array level, `-fstrict-flex-arrays=N` and its spellings,
+setting under which the dynamic-allocation gate runs, *The rule*; the
+trailing-array level, `-fstrict-flex-arrays=N` and its spellings,
 *The profile*, the last given, 0 with none, which the link check
-reads), given to `--check-image`, which replays
+reads; and `-fcommon` or `-fno-common`, the last given, `-fno-common`
+with neither, for elaboration), given to `--check-image`, which replays
 them for every `--c-unit`, one common set for all of them (a check from
 the unit records takes each unit's own from its note): a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`. Units compiled with different options (one with `-fPIC`,
@@ -890,7 +903,8 @@ for a `float` or `double` result, in `%xmm0`, or `:int`, the default
 the fixed parameters the prototype specifies: `printf` is `printf:1`, whatever a call passes.
 `--emit-c-unit=FILE.c [-o OUT]` takes no frontend option but the
 code-model flags, `-fvisibility=hidden` or `-fvisibility=default`,
-`-f[no-]stack-clash-protection` (the gate's setting, the last given), and
+`-f[no-]stack-clash-protection` (the gate's setting, the last given),
+`-fcommon` or `-fno-common` (the last given; `-fno-common` with none), and
 an optimisation level (`-O`, `-O0` … `-Og`, the last of them applying;
 `-O0` with none), so that a unit compiled at another level gives its
 assembly: its `-fpie`, `-fPIE` or `-fno-pie` (or `-fno-PIE`,

@@ -1721,7 +1721,7 @@
   ]
  },
  "tests/driver/flags.sh": {
-  "digest": "08c8207724f69b86ac123928b8fa3efb029975add4b1b75feb681a0045e6475f",
+  "digest": "31cff00c3afb0a0467218882f85a57cf5644b840fa04652efba5ba733066990f",
   "none": [
    "# (docs/DRIVER.md). This checks argument parsing and pass-through, and,",
    "# (docs/PROFILE.md, CPU features), whatever the host gcc's default -march.",
@@ -2266,7 +2266,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "3e60fb7197c2e3fa35aaeb1202231d376300d2892a3461425a63c2031498a2fb",
+  "digest": "583883599ce4afd3e21316877213a9eaa3da11316ff7b659b222837b08532788",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",

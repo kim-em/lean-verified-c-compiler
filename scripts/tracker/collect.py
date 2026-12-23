@@ -459,7 +459,8 @@ def join_refusals(lines, src=None):
 # fallback: every rejection REJECTED takes that is not a summary has one).
 DRIVER_CODE = "driver.refusal"
 # The driver's or backend's refusal of a requested option or setting
-# (`lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:
+# (`lean-cc: '-fwrapv' is not supported: WHY`; an older lean-cc's
+# refusal of `-fcommon` too), as the unit's last line:
 # the program's build needs it, so the unit is refused, with this code.
 # The driver quotes the whole argument, which may hold spaces or quotes
 # (`-fprofile-generate=/a b`), so the line is matched against the
