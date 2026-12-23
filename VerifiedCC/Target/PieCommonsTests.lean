@@ -19,7 +19,12 @@ the common base, the symbol value and both common pieces move, with
 their ownership; the tail's coordinates are the rebased ones, not the
 old. An allocation aligned to 8192, more than the bias admits, is
 refused at the bias (`commonBase`), as `biasAlignProblems` refuses it
-for the file (`ElfTests.pie_bias_align_commons`).
+for the file (`ElfTests.pie_bias_align_commons`). At the bias, `declsFit`
+(f) accepts an extent ending exactly at the moved tail's start and refuses
+extents that meet it (`pie_tail_fit_bias`, on `OpenTests.tailL`); a
+size-free declaration exactly at the moved tail's end fits, and one past
+the first moved tail but before a second's end does not
+(`pie_tail_sizefree_bias`, on `OpenTests.tailAt`).
 -/
 
 namespace VerifiedCC.Target.PieCommonsTests
@@ -107,6 +112,44 @@ theorem pie_tail_disjoint :
   refine ⟨Rebase.linkWith_tail_piece (t := (0x405004, 0x405010)) pie_link (by rw [ht]; simp), Rebase.tails_disjoint_rebase 0x1000 pieL ?_, ?_⟩
   · rw [ht]; simp
   · rw [ht]; simp
+
+/-- `OpenTests.tailL 16` with `x`'s recorded size 24, reaching into the tail. -/
+def tailX24 : Linked :=
+  { OpenTests.tailL 16 with
+    symbols := (OpenTests.tailL 16).symbols.map fun (d : SymDef) => if d.name == "x" then { d with size := 24 } else d }
+
+/-- **`declsFit` (f) at a nonzero bias** (`PieTransfer.declsFitTail_rebase`),
+on `OpenTests.tailL` (tail `[0x2010, 0x2018)`) moved by `0x1000`, aligned
+to every declaration's alignment: the moved tail is `[0x3010, 0x3018)`;
+`x`, `[0x3000, 0x3010)` at the bias, ending exactly at the moved tail's
+start, fits; `x` of recorded size 24, whose recorded range meets the
+moved tail, and `y`, whose source extent starts at it, do not. -/
+theorem pie_tail_fit_bias :
+    ((OpenTests.tailL 16).rebase 0x1000).commonTails = [(0x3010, 0x3018)] ∧
+      Open.addrNat ((OpenTests.tailL 16).rebase 0x1000) "x" = some 0x3000 ∧
+      Open.declsFit ((OpenTests.tailL 16).rebase 0x1000) (OpenTests.declsF [("x", 16, 8)]) = true ∧
+      Open.declsFit (Linked.rebase 0x1000 tailX24) (OpenTests.declsF [("x", 16, 8)]) = false ∧
+      Open.declsFit ((OpenTests.tailL 0).rebase 0x1000) (OpenTests.declsF [("y", 4, 4)]) = false := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- **Size-free placement in `declsFit` (f) at a nonzero bias**: a label
+with only an `objAligns` row passes when it is at or past every moved
+tail's end. On `OpenTests.tailAt` moved by `0x1000`: `y` exactly at the
+moved tail's end `0x3018` fits; with a second tail `[0x2028, 0x2030)`,
+`y` at `0x3020`, past the first moved tail but before the second's end
+`0x3030`, does not. -/
+theorem pie_tail_sizefree_bias :
+    ((OpenTests.tailAt 16 0x18).rebase 0x1000).commonTails = [(0x3010, 0x3018)] ∧
+      Open.addrNat ((OpenTests.tailAt 16 0x18).rebase 0x1000) "y" = some 0x3018 ∧
+      Open.declsFit ((OpenTests.tailAt 16 0x18).rebase 0x1000)
+        { OpenTests.declsF [] with objAligns := [("y", 4)] } = true ∧
+      ((OpenTests.tailAt 4 0x20 [(0x2010, 0x2018), (0x2028, 0x2030)]).rebase 0x1000).commonTails =
+        [(0x3010, 0x3018), (0x3028, 0x3030)] ∧
+      Open.addrNat ((OpenTests.tailAt 4 0x20 [(0x2010, 0x2018), (0x2028, 0x2030)]).rebase 0x1000) "y" =
+        some 0x3020 ∧
+      Open.declsFit ((OpenTests.tailAt 4 0x20 [(0x2010, 0x2018), (0x2028, 0x2030)]).rebase 0x1000)
+        { OpenTests.declsF [] with objAligns := [("y", 4)] } = false := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
 /-! ## Two GCC objects' `.data.rel.ro` in one PIE (settled item 13)
 

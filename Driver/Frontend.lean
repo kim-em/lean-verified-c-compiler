@@ -416,6 +416,9 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
       -- `cpp_options` come before them: `-pthread -U_REENTRANT` and
       -- `-U_REENTRANT -pthread` both leave it undefined (`pthreadFirst`).
       if a == "-pthread" then go rest f
+      -- `-fcommon` and `-fno-common`, the last given (`parse`).
+      else if a == "-fcommon" then go rest { f with fcommon := true }
+      else if a == "-fno-common" then go rest { f with fcommon := false }
       else if a == "-I" || a == "-D" || a == "-U" || a == "-include" then
         match rest with
         | v :: rest' =>
@@ -1020,6 +1023,60 @@ structure Intake where
   (`--cpp=external`, for frontend API callers: the record CLI uses the
   built-in one), which does not report them. -/
   reads : Option (List String) := none
+  /-- The expansions of `__DATE__` and `__TIME__` the built-in
+  preprocessor had (as it spells them, quotes included: `Env.date`,
+  `Env.time`), when the translation may have used them: a file it read,
+  the main file among them, or a `-D` operand (the whole definition,
+  name and value, as bytes) names either macro
+  (`namesTranslationTime`), or the preprocessed output holds the text of
+  either expansion (`expandsTranslationTime`, which finds a name formed by
+  token pasting, and also a literal that only looks like an expansion);
+  `none` otherwise, and with the host preprocessor. The unit record keeps them (`UnitRecord.Record.transDate`),
+  and a replay expands the two macros with them (`frontendSliceFull`'s
+  `transTime`), so that the replay translates as the compile did (C17
+  6.10.8.1p1: the date and time of translation). -/
+  transTime : Option (String × String) := none
+
+/-- `pat` occurs in `b` (bytewise). -/
+def bytesContain (b pat : ByteArray) : Bool := Id.run do
+  if pat.size == 0 then return true
+  if b.size < pat.size then return false
+  for i in [0:b.size - pat.size + 1] do
+    let mut ok := true
+    for j in [0:pat.size] do
+      if b.get! (i + j) != pat.get! j then
+        ok := false
+        break
+    if ok then return true
+  return false
+
+/-- The bytes `b` name `__DATE__` or `__TIME__`. A heuristic for whether
+a translation uses its date and time, which decides, with the output
+scan (`expandsTranslationTime`), whether the unit record keeps them. A
+translation that forms either name otherwise (`__DA ## TE__`) is found
+by that scan when the expansion's text survives in the output; when
+neither finds it, the replay expands its own date and time, and a
+changed expansion can make the replay fail or, when it changes the
+assembly, the stale-record refusal (the check never trusts a record). -/
+def namesTranslationTime (b : ByteArray) : Bool :=
+  bytesContain b "__DATE__".toUTF8 || bytesContain b "__TIME__".toUTF8
+
+/-- The preprocessed text `text` holds the text of the expansion `date`
+of `__DATE__` or `time` of `__TIME__` (each without its quotes, so that
+a stringized expansion, `"\"Dec 22 2026\""`, is found too). It finds an
+expansion whose name the sources do not spell (`namesTranslationTime`),
+as one formed by token pasting; it can also find a literal that only
+looks like one, which records the pair needlessly (a record that keeps
+the pair of a unit that does not use it replays the same text). An
+expansion that leaves no text (one only `__has_include` reads, say) is
+found only by `namesTranslationTime`; if neither finds it, the replay
+expands its own date and time, and a changed expansion can make the
+replay fail (a changed `#include` operand, say) or, when the assembly
+changes, the stale-record refusal. -/
+def expandsTranslationTime (text date time : String) : Bool :=
+  let inner (q : String) : String := ((q.drop 1).dropRight 1).toString
+  let t := text.toUTF8
+  (inner date != "" && bytesContain t (inner date).toUTF8) || (inner time != "" && bytesContain t (inner time).toUTF8)
 
 /-- The built-in preprocessor's IO host for the intake (`frontendSliceFull`),
 as the frontend's `runEnvIO` builds it: `env.lookup` answers the frontend's
@@ -1043,7 +1100,7 @@ another). The result names every stage (`Intake`); `frontendSlice` is its
 unit. -/
 def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := [])
-    (fresh : Bool := true) :
+    (fresh : Bool := true) (transTime : Option (String × String) := none) :
     IO (Except String Intake) := do
   -- The intake has no record of the files the host preprocessor reads, so a C99
   -- unit it would preprocess is refused before it runs (decision 70(b),
@@ -1073,6 +1130,12 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- asks whether a file exists, or its name or timestamp, opens nothing
   -- more and is not one, nor is a read that fails.
   let readsRef ← IO.mkRef (#[] : Array String)
+  -- Whether a file the built-in preprocessor read names `__DATE__` or
+  -- `__TIME__` (`namesTranslationTime`), and the date and time pair it
+  -- was configured with (what the two macros would expand to; a name in
+  -- a skipped group sets the flag though neither expands).
+  let timeNamedRef ← IO.mkRef false
+  let pairRef ← IO.mkRef (none : Option (String × String))
   -- The feature queries the preprocessor makes, which `Host.query?`
   -- records (`PlacementAttr.queryRefused`, `NoreturnAttr.queryRefused`),
   -- answering only a plain `__has_attribute` on an attribute that can
@@ -1088,18 +1151,38 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
         -- for exact columns, `Driver.PlacementAttr`), with the host's
         -- `readFile` noting its path.
         let env ← InternalCpp.envOf checked.env fo'
+        -- A replay's date and time are its record's (`transTime`), so
+        -- that it translates as the compile did; otherwise the
+        -- frontend's (`SOURCE_DATE_EPOCH`, or the local time).
+        let env := match transTime with
+          | some (date, time) => { env with date, time }
+          | none => env
+        pairRef.set (some (env.date, env.time))
+        -- A `-D` operand naming either macro, anywhere in its bytes, name
+        -- or value (`-DBUILT=__DATE__`; `-DAPP__DATE__=1` too).
+        if fo'.macros.any (fun | .define a => namesTranslationTime a.toUTF8 | .undef _ => false) then
+          timeNamedRef.set true
         -- With the frontend's disk guard (`intakeCppHost`).
         let base := intakeCppHost env
+        let main ← InternalCpp.readMain path
+        if main.any namesTranslationTime then timeNamedRef.set true
         let ((r, _), thr?) ← withThreadsCheck fo'.dialect checked.env.systemIncludeDirs fun hook => do
           let host : InternalCpp.Host IO.RealWorld :=
             { base with
               readFile := fun p => do
                 let b ← hook base.readFile p
-                if b.isSome then readsRef.modify (·.push p)
+                if let some bs := b then
+                  readsRef.modify (·.push p)
+                  if namesTranslationTime bs then timeNamedRef.set true
                 pure b,
               query? := some fun q => do queriesRef.modify (·.push q); pure (NoreturnAttr.queryAnswer? q) }
           InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
-            env.preIncludes path (← InternalCpp.readMain path)
+            env.preIncludes path main
+        -- An expansion of either macro that the scan of the read bytes
+        -- cannot see (a name formed by token pasting, `CAT(__DA,TE__)`)
+        -- is found here when its text survives in the output
+        -- (`expandsTranslationTime`).
+        if r.ok && expandsTranslationTime r.text env.date env.time then timeNamedRef.set true
         pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?)
     else
       let (ds, t) ← preprocessFile checked fo' path
@@ -1259,7 +1342,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
       | some tu => alignedMemberRejections r.systemFiles.contains tu
       | none => #[]
     let rs := rs ++ pa
-    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads? }
+    let transTime ← do if ← timeNamedRef.get then pairRef.get else pure none
+    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads?, transTime }
     else return .error (intakeMessage path (.rejected rs))
   | .error (.rejected rs) => return .error (intakeMessage path (.rejected (rs ++ pa)))
   | .error e => return .error (intakeMessage path e)
@@ -1268,8 +1352,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
 (`frontendSliceFull`): the unit compiled, or why there is none. -/
 def frontendSlice (fo : LeanCFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := [])
-    (fresh : Bool := true) :
+    (fresh : Bool := true) (transTime : Option (String × String) := none) :
     IO (Except String Ast.Program) :=
-  return (← frontendSliceFull fo path getEnv macroMaps fresh).map (·.unit)
+  return (← frontendSliceFull fo path getEnv macroMaps fresh transTime).map (·.unit)
 
 end Driver

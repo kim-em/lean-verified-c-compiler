@@ -127,12 +127,12 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
                 split at hr
                 · next t ht => simp [ht] at hc
                 · split at hr
-                  · exact nomatch hr
+                  · simp [reject] at hr
                   · split at hr
                     · split at hr
                       · next hs => simp [hs] at hc
-                      · exact nomatch hr
-                    · exact nomatch hr
+                      · simp [reject] at hr
+                    · simp [reject] at hr
 
 /-- The size of `__builtin_memcpy` names no symbol. -/
 theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by
@@ -507,7 +507,7 @@ theorem check_parts {fl : Bool} {p : Program} (h : InSliceAt fl p) :
     (defsOf fl p).rejections.isEmpty = true ∧ (declsOf fl p).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact ⟨h.1.1.1.1.1.1.2, h.1.1.1.1.1.2⟩
+  exact ⟨h.1.1.1.1.1.1.1.2, h.1.1.1.1.1.1.2⟩
 
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf fl p).refs := by
@@ -618,10 +618,12 @@ theorem linkage_defined {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Func
       revert hl; cases f.linkage <;> decide
 
 open VerifiedCC.Proof.Lower.SliceCheck (foldl_empty) in
-/-- **The slice has no common symbol**: an object a unit in the slice
-defines is not common (`Slice.checkGlobal` refuses one, `slice.global`). -/
-theorem slice_noCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
-    (hd : g.status ≠ .declaration) : g.common = false := by
+/-- **The slice has no `const` common definition**: an object a unit in
+the slice defines is not a common definition of a `const` type
+(`Slice.checkGlobal` refuses one, `slice.const-common`). -/
+theorem slice_noConstCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar}
+    (hg : g ∈ p.globals.toList) (hd : g.status ≠ .declaration) :
+    (g.isCommonDef && VerifiedCC.C.constObj g.type) = false := by
   have hdf := (check_parts h).1
   unfold defsOf at hdf
   rw [rej_append, isEmpty_append] at hdf
@@ -636,7 +638,7 @@ theorem slice_noCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Globa
   simp only [hd', Bool.false_eq_true, ite_false] at this
   unfold checkGlobal at this
   simp only [rej_append, isEmpty_append] at this
-  cases hc : g.common
+  cases hc : (g.isCommonDef && VerifiedCC.C.constObj g.type)
   · rfl
   · simp [hc, reject] at this
 
