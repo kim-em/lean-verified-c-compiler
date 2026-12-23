@@ -123,7 +123,7 @@ volatile `int` (`C.subobject`). -/
 def volArrOk (ty : QualType) : Bool :=
   C.hasVolatile ty && !ty.quals.volatile &&
   (match ty.ty with | .array q (.fixed 2) => q.quals.volatile && q.ty == .int .int | _ => false) &&
-  (match C.subobject Target.x86_64_linux #[] ty [.element 1] with
+  (match C.subobject Target.x86_64_linux #[] #[] ty [.element 1] with
     | some (4, sty) => sty.quals.volatile && sty.ty == .int .int
     | _ => false)
 

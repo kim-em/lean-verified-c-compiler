@@ -152,12 +152,12 @@ section
 variable {L : Linked} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_tU : accessOf L.target tU = some (.int 4 false, 4) := by rw [hT]; rfl
-theorem access_tI : accessOf L.target tI = some (.int 4 true, 4) := by rw [hT]; rfl
-theorem access_tUL : accessOf L.target tUL = some (.int 8 false, 8) := by rw [hT]; rfl
-theorem access_tUC : accessOf L.target tUC = some (.int 1 false, 1) := by rw [hT]; rfl
-theorem access_tcUC : accessOf L.target tcUC = some (.int 1 false, 1) := by rw [hT]; rfl
-theorem access_tPcUC : accessOf L.target tPcUC = some (.ptr, 8) := by rw [hT]; rfl
+theorem access_tU {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tU = some (.int 4 false, 4) := by rw [hT]; rfl
+theorem access_tI {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tI = some (.int 4 true, 4) := by rw [hT]; rfl
+theorem access_tUL {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tUL = some (.int 8 false, 8) := by rw [hT]; rfl
+theorem access_tUC {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tUC = some (.int 1 false, 1) := by rw [hT]; rfl
+theorem access_tcUC {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tcUC = some (.int 1 false, 1) := by rw [hT]; rfl
+theorem access_tPcUC {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tPcUC = some (.ptr, 8) := by rw [hT]; rfl
 
 theorem convInt_uint {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ 32) : convInt L.target .uint x = x :=
   convInt_unsigned (by decide) (by rw [hT]; rfl) h0 (by rw [hT]; exact h1)
@@ -184,7 +184,7 @@ variable {X : Ctx} {M : Mem}
 /-- The read of the local `x` of integer type `t`, its cell holding `v`. -/
 theorem pv_rd {x : String} {t : QualType} {l₁ l₂ : SrcPos} {bx : BlockId} {n : Nat} {s : Bool} {al : Nat} {v : Int}
     (ht : intTy t = true) (hd : declVol X (.local x) = false) (hb : X.act.locals x = some bx)
-    (ha : accessOf X.L.target t = some (.int n s, al)) (hc : cellVal M bx n s al = some v) :
+    (ha : accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)) (hc : cellVal M bx n s al = some v) :
     pureVal X M (rdV x t l₁ l₂) = some v := by
   simp only [pureVal]; rw [readVal_eq ht hd hb ha, hc]
 

@@ -1765,8 +1765,9 @@ Admitted:
 Refused since fn-ptr F3b-ii (decision-72 case 2, `slice.fnptr-twin`):
 a type holding a function type that names a structure or union with a
 twin (`Slice.compTwin`): another entry of one tag and kind, or, untagged,
-of the same member names, offsets and bit-field layouts, sizes and
-member types aside, which another unit's single type may be compatible
+of the same member names and bit-field widths, sizes, member types
+and (since #1404, as GNU layout attributes can change them) offsets
+aside, which another unit's single type may be compatible
 with as well (docs/C-SEMANTICS.md, *The decision-72 refusals*). The
 intake refuses twins of one unit (`Slice.checkTwins`); the link check,
 an entry with a twin in another unit of the link that it does not find
@@ -1937,8 +1938,8 @@ before: a synthetic form the checker refuses, which the frontend does not
 produce (it keeps an old-style definition's parameter declarations in
 its body, its type's list empty; C17 6.7.6.3p14-p15 distinguish an
 identifier list from a prototype's parameter type list). Such pointers convert to and from compatible prototyped ones
-(6.7.6.3p15, 6.3.2.3p8), and a call through one (6.5.2.2p6) is in the
-slice when it passes at most `Slice.maxCallArgs` arguments, each a
+(6.7.6.3p15, 6.3.2.3p8), and a call through one (6.5.2.2p6) was in the
+slice, until #1404 (below), when it passes at most `Slice.maxCallArgs` arguments, each a
 pointer to an object type or to `void` (`Slice.unprotoIndirectOk`,
 `slice.call`), in addition to the ordinary checks of its expressions
 and their types (a `long double *` argument is still refused for its
@@ -1949,7 +1950,27 @@ signature check holds (`Proof.Lower.call_sig_ptr`,
 for twins (`slice.fnptr-twin`, decision 72) at the function type its
 arguments' types give it (`Slice.callTwin?`), by the intake and by the
 link check across units (`Driver.CLinkCheck.twinUnitsOK`), since the
-callee's type has no parameter types to inspect. Two completeness limits apply:
+callee's type has no parameter types to inspect.
+
+**Since #1404 (interim refusal, decision 72) a call with arguments
+through such a pointer is refused** (`Slice.checkIndirectRigid`,
+`slice.call`), and so is any call through a pointer whose parameter or
+result types hold a function type, an array type or an enumerated type
+(which `slice.type` refuses too): without a contract
+type the semantics fixes an environment function's type at its first
+call, and 6.5.2.2p6's exceptions, like what nested types leave open,
+let that type disagree with the actual definition, so a later call C17
+defines could go wrong (docs/C-SEMANTICS.md c17-1356-1). The calls
+`unprotoIndirectOk` admits with arguments are thus out of the slice
+until the binding fix lifts the refusal; the lowering's support for
+them stays. What this section says about calls with arguments through
+`T (*)()`, the completeness limits below included, describes
+`unprotoIndirectOk` and the lowering, not what the intake admits today:
+no argument makes such a call admissible until the refusal is lifted.
+The rest (`checkProtoParams`, `checkRedeclShape`) still applies. A call
+through `T (*)()` with no argument is unaffected when its result type is
+rigid (a result that is a pointer to a function is refused). Two completeness
+limits apply:
 
 * integer, floating and function pointer arguments are refused. C17
   6.5.2.2p6 defines a call that passes an `int` for an old-style

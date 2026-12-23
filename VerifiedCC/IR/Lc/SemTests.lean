@@ -80,6 +80,9 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
 * the environment's calls: `lc_callIn_by_address` (`CallInTarget`),
+  `lc_callIn_resParam` (a temp entry parameter, `Func.resParam`;
+  `lc_callIn_resParam_not_wrong`: not also undefined; `lc_call_resParam_enters`:
+  an internal call into one and a slot parameter),
   `lc_envStep_unchecked`, `lc_extRet_unchecked` (`Step.envStep`,
   `Step.extRet`: no library clause is checked);
 * symbols: `lc_resolve` (`symOfRef`, `syms`, `resolve`);
@@ -918,9 +921,9 @@ from a non-`void` one (C11 6.9.1p12, the C semantics' `nullStop`); the
 call is defined, and so is discarding its result in a caller (only a use
 of the value is undefined). -/
 theorem lc_fall_off_void (E : EnvSpec) (m : Mem) (k : Cont) (a : Act) :
-    Step [] E [] (.stmt .skip .stop (Act.start 0 fnInt) [] m) none (.ret .void .stop (Act.start 0 fnInt) [] m) ∧
-    Step [] E [] (.stmt .skip .stop (Act.start 0 fnVoid) [] m) none (.ret .void .stop (Act.start 0 fnVoid) [] m) ∧
-    Step [] E [] (.ret .void .stop (Act.start 0 fnInt) [.internal none k a] m) none (.stmt .skip k a [] m) :=
+    Step [] E [] (.stmt .skip .stop (Act.start 0 fnInt []) [] m) none (.ret .void .stop (Act.start 0 fnInt []) [] m) ∧
+    Step [] E [] (.stmt .skip .stop (Act.start 0 fnVoid []) [] m) none (.ret .void .stop (Act.start 0 fnVoid []) [] m) ∧
+    Step [] E [] (.ret .void .stop (Act.start 0 fnInt []) [.internal none k a] m) none (.stmt .skip k a [] m) :=
   ⟨.skipStop, .skipStop, .retInternal (by simp [Val.Indet])⟩
 
 /-! ### Symbols: two units, each with an external `x` and its own static `s` -/
@@ -1105,6 +1108,106 @@ theorem lc_callIn_by_address :
   by_cases h : b = 0
   · subst h; simp only [memF, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkF] at ha
   · simp [memF, h] at hb
+
+/-- `f` receiving its pointer argument in temporary 0, a temp entry
+parameter (`Func.resParam`), and no slot parameter. -/
+def fnR : Func := { fnF with sig := { params := [.ptr], ret := none }, resParam := some ⟨.ptr, ⟨0⟩⟩ }
+def unitR : Lc.Unit := { unitF with funcs := [fnR] }
+
+/-- **A call in to a temp entry parameter**: the environment calls `f` at
+100 with a pointer; `f`'s body starts with the pointer in temporary 0, no
+slot bound and no block allocated: the memory is exactly the result of
+reading the pointer (`OfAbi.ptr`, which advances the ambiguity counter,
+`Mem.bumpAmb`), with `next` unchanged. -/
+theorem lc_callIn_resParam (a : BitVec 64) (p : C.Ptr) (h : memF.IntToPtr a p) :
+    Step [unitR] EnvSpec.any [] (.wait [] memF) (some (.callIn 100 [.mk 64 a] [] 0 0))
+      (.stmt fnR.body (.scope [] .stop) { Act.start 0 fnR [.ptr p] with slots := fun _ => none } [] memF.bumpAmb) ∧
+    (Act.start 0 fnR [.ptr p]).temps ⟨.ptr, ⟨0⟩⟩ = .ptr p ∧ memF.bumpAmb.next = memF.next :=
+  ⟨.callIn (u := 0) (fn := fnR) (m₁ := memF) (m₂ := memF.bumpAmb) (vs := [.ptr p]) (σ' := fun _ => none) (bs := [])
+    (by trivial) ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil (.cons (.ptr h) .nil) .nil
+    (fun ⟨_, _, _, _, _, _, _, h, _⟩ => by omega),
+    by simp [fnR, Act.start, Cfg.Temps.start, Cfg.Temps.setAll, Cfg.Temps.set], rfl⟩
+
+/-- **The same call in is not undefined**: `callInUB` needs the slot
+parameters' binding of the arguments after the head (`Func.slotArgs`:
+none) to fail, and binding no parameter succeeds. -/
+theorem lc_callIn_resParam_not_wrong (a : BitVec 64) :
+    ¬ Step [unitR] EnvSpec.any [] (.wait [] memF) (some (.callIn 100 [.mk 64 a] [] 0 0)) .wrong := by
+  intro hs
+  cases hs with
+  | callInUB _ ht _ hv hnb _ =>
+    obtain ⟨_, _, _, _, _, _, _, _, hf, _⟩ := ht
+    have hfn : ∀ u sym fn, funcIn [unitR] u sym = some fn → fn = fnR := by
+      intro u sym fn hfn
+      unfold funcIn at hfn
+      rcases u with _ | u
+      · simp only [List.getElem?_cons_zero, unitR, List.find?] at hfn
+        split at hfn <;> cases hfn; rfl
+      · simp at hfn
+    cases hfn _ _ _ hf
+    cases hv with
+    | cons _ hv => cases hv with
+      | nil => exact hnb ⟨_, _, _, .nil⟩
+
+/-! ### An internal call into a temp entry parameter -/
+
+/-- `g`, as `void g(void *p, int a)` in `Lc`: `p` in temporary 0, a temp
+entry parameter, and `a` in slot 0 (`Cfg.SemTests.slotI`). -/
+def gRL : Func :=
+  { name := ⟨"g", false⟩, sig := { params := [.ptr, .cint], ret := none }, slots := [Cfg.SemTests.slotI],
+    params := [(0, .cint)], resParam := some ⟨.ptr, ⟨0⟩⟩, body := .ret none }
+
+def unitGRL : Lc.Unit :=
+  { target := "x86_64-linux", syms := [⟨"h", false⟩, ⟨"g", false⟩], globals := [], decls := [], funcs := [gRL] }
+
+def callerGRL : Act := Act.start 0 gRL []
+
+/-- `Cfg.SemTests.memGH` (`h`, block 0; `g`, block 1) with slot 0's
+instance allocated (block 2). -/
+def memGRL : Mem × BlockId :=
+  Cfg.SemTests.memGH.alloc 4 4 (gRL.tables.declTy 0 Cfg.SemTests.slotI.type) (.object true) .unit false
+
+theorem memGRL_consistent : ∃ pl, Mem.Consistent memGRL.1 pl := by
+  refine ⟨_, Cfg.SemTests.consistent_fin _ 3 (by decide) rfl (fun b hb => ?_) (fun b blk hb => ?_)⟩
+  · have h₀ : b ≠ 0 := by omega
+    have h₁ : b ≠ 1 := by omega
+    have h₂ : b ≠ 2 := by omega
+    simp [memGRL, Cfg.SemTests.memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂]
+  · by_cases h₀ : b = 0
+    · subst h₀; simp [memGRL, Cfg.SemTests.memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₁ : b = 1
+    · subst h₁; simp [memGRL, Cfg.SemTests.memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₂ : b = 2
+    · subst h₂; simp [memGRL, Cfg.SemTests.memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    simp [memGRL, Cfg.SemTests.memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂] at hb
+
+/-- **An internal call into a temp entry parameter and a slot** (the `Lc`
+counterpart of `Cfg.SemTests.call_resParam_enters`): the IR call of `g`
+with the address of `g`'s function block (block 1) and 5 starts `gRL`
+with that pointer in temporary 0 and 5 in slot 0, whose instance (block
+2, holding 5's bytes) is the call's one allocation. -/
+theorem lc_call_resParam_enters (E : EnvSpec) :
+    ∃ a' m'', Step [unitGRL] E [] (.stmt (.instr (.call none (.direct ⟨"g", false⟩) gRL.sig
+        [⟨.ptr, .sym ⟨"g", false⟩⟩, ⟨.cint, .const 5⟩])) .stop callerGRL [] Cfg.SemTests.memGH) none
+      (.stmt gRL.body (.scope [2] .stop) a' [.internal none .stop callerGRL] m'') ∧
+      a'.fn = gRL ∧ a'.temps ⟨.ptr, ⟨0⟩⟩ = .ptr (.blk 1 0 .whole) ∧ a'.slots 0 = some 2 ∧
+      m''.next = Cfg.SemTests.memGH.next + 1 ∧
+      ((m''.blocks 2).map fun b => (List.range 4).map b.contents) = some ((C.bytesOfInt Bits.b32.bytes 5).map .int) := by
+  obtain ⟨pl, hpl⟩ := memGRL_consistent
+  have hb2 : memGRL.1.blocks 2 = some _ := rfl
+  have hal : Mem.Aligned memGRL.1 (.blk 2 0 .whole) 4 := fun pl' hc => by
+    have h := (hc.1.1 2 _ hb2).1
+    simp only [Mem.locOf]
+    exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_of_mod_eq_zero h) (Nat.dvd_zero 4))
+  have hbind : BindParams gRL.slots (gRL.tables.declTy 0) (fun _ => none) Cfg.SemTests.memGH gRL.params [.int 5] _ _ [2] :=
+    .cons (d := Cfg.SemTests.slotI) rfl ⟨pl, hpl⟩ (.mk (.blk hb2 rfl rfl (by decide) hal) hb2 rfl) .nil
+  refine ⟨_, _, .call (.internal (v := .ptr (.blk 1 0 .whole)) (b := 1) (vs := [.ptr (.blk 1 0 .whole), .int 5]) (u := 0)
+    (sym := "g") (fn := gRL) ?_ ?_ ⟨_, _, rfl, ⟨_, rfl⟩, rfl, rfl, rfl⟩ rfl (by simp [SigFits, gRL])
+    (by simp [Val.Indet]) hbind .plain), rfl, ?_, rfl, rfl, ?_⟩
+  · rfl
+  · rfl
+  · simp [Act.start, Cfg.Temps.start, Cfg.Temps.setAll, Cfg.Temps.set, gRL]
+  · decide
 
 
 /-- A unit declaring `void h(void)`. -/
@@ -1893,7 +1996,7 @@ def szc (v : Nat) : Expr .size := .const (BitVec.ofNat 64 v)
 (`unsigned char[•][•]`, `Cfg.SemTests.uc2N`). -/
 def fnDyn : Func := { fnInt with dyns := [{ id := 3 }, { id := 10, type := Cfg.SemTests.uc2N }] }
 
-def aDyn : Act := Act.start 0 fnDyn
+def aDyn : Act := Act.start 0 fnDyn []
 
 /-- `dynAlloc 3 4` begins the lifetime of a new instance of slot 3 (as C's
 `vlaAllocV`): a block of 4 bytes at 16 (`allocDyn`), an `object true`
@@ -2094,7 +2197,7 @@ def fnDynW : Func := { fnInt with slots := [slot0], dyns := [{ id := 3 }, { id :
 
 /-- Slots 3 and 4 with live instances, blocks 0 and 1 (`Cfg.SemTests.mD2`,
 two writable `allocDyn` blocks, as `dynAlloc` makes them for `fnDynW`). -/
-def aD2 : Act := { Act.start 0 fnDynW with slots := fun s => if s = 3 then some 0 else if s = 4 then some 1 else none }
+def aD2 : Act := { Act.start 0 fnDynW [] with slots := fun s => if s = 3 then some 0 else if s = 4 then some 1 else none }
 
 /-- `dynFree` ends the instances in its list's order, not by block
 number: `dynFree [4, 3]` kills block 1 at clock 2, then block 0 at 3;
@@ -2230,7 +2333,7 @@ theorem lc_ptrDiffDyn_commits :
 
 /-- `int a[n]; { int x = 1; return x; }` (docs/design/VLA.md section 4.2):
 `a`, slot 3, is block 0, `x`, slot 0, block 1 (`Cfg.SemTests.memAX`). -/
-def aAX : Act := { Act.start 0 fnDynW with slots := fun s => if s = 3 then some 0 else if s = 0 then some 1 else none }
+def aAX : Act := { Act.start 0 fnDynW [] with slots := fun s => if s = 3 then some 0 else if s = 0 then some 1 else none }
 
 theorem memAX_live0 : Cfg.SemTests.memAX.isLiveObject 0 := ⟨_, rfl, rfl, rfl⟩
 

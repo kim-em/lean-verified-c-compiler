@@ -87,7 +87,7 @@ at any potential position of its pointer (`ResPos`, whether or not the
 pointer resolves there now; a successful resolution of a positive
 number of bytes selects one, `resPos_of_resolve`). -/
 def ResDestOK (L : Linked) (m : C.Mem) (a : C.Act) : Prop :=
-  ∀ p, a.resDest = some p → ∀ n, objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n →
+  ∀ p, a.resDest = some p → ∀ n, objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n →
     ∀ b off, ResPos p b off → ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
 
 /-- Every activation of the state (the current one and the suspended

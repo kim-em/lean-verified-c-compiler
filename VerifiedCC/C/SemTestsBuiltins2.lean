@@ -156,7 +156,7 @@ theorem ovfp_no_store (m m' : Mem) (r : RExpr) :
 operands are unsequenced, and the redex is in the slice. -/
 theorem ovfp_conflict_ub (m : Mem) :
     let r : RExpr := .op (ovfpN .add true 32) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 1) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]
-    RedInSlice T r ∧ ¬ ∃ r' m', Red ctxA r m r' m' := by
+    RedInSlice T #[] r ∧ ¬ ∃ r' m', Red ctxA r m r' m' := by
   refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
@@ -654,7 +654,7 @@ theorem sqrt_step (m : Mem) :
       Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 qnan64) []]) m (.val (.f64 negQnan64) []) m ∧
       (∀ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 four64) []]) m r m' → r = .val (.f64 two64) [] ∧ m' = m) ∧
       (¬ ∃ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m r m') ∧
-      ¬ RedInSlice T (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) ∧
+      ¬ RedInSlice T #[] (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) ∧
       ¬ RedWrong ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m := by
   refine ⟨.fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel) rfl,
     .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel) rfl, ?_, ?_, ?_, ?_⟩
@@ -703,7 +703,7 @@ theorem sqrt_indet_ub (m : Mem) :
 /-- An indeterminate operand of `fabs` has no step: the redex is in the
 slice, so this is undefined (C17 6.2.4p6, as for any use of it). -/
 theorem fltb_indet_ub (m : Mem) :
-    RedInSlice T (.op (fltbN .fabs) dblTy [.val .undef []]) ∧
+    RedInSlice T #[] (.op (fltbN .fabs) dblTy [.val .undef []]) ∧
       ¬ ∃ r m', Red ctxA (.op (fltbN .fabs) dblTy [.val .undef []]) m r m' := by
   refine ⟨⟨by simp [RExpr.done], rfl⟩, ?_⟩
   rintro ⟨r, m', h⟩
@@ -727,7 +727,7 @@ theorem fabs_off_double_stuck (X : Ctx) {args nm fe} {ty : QualType} (hty : ty.t
     (v : Val) (fp : Footprint) (m : Mem) :
     (¬ ∃ r m', Red X (.op (.builtin .fabs args nm fe) ty [.val v fp]) m r m') ∧
       ¬ RedUB X (.op (.builtin .fabs args nm fe) ty [.val v fp]) m ∧
-      ¬ RedInSlice X.L.target (.op (.builtin .fabs args nm fe) ty [.val v fp]) := by
+      ¬ RedInSlice X.L.target (X.L.enums X.act.unit) (.op (.builtin .fabs args nm fe) ty [.val v fp]) := by
   refine ⟨?_, ?_, ?_⟩
   · rintro ⟨r, m', h⟩
     cases h with
@@ -735,7 +735,7 @@ theorem fabs_off_double_stuck (X : Ctx) {args nm fe} {ty : QualType} (hty : ty.t
     | fltBuiltin _ _ _ hd => exact hty hd
     | builtin hb => simp [bitBuiltin] at hb
   · intro h
-    have hns : ¬ RedInSlice X.L.target (.op (.builtin .fabs args nm fe) ty [.val v fp]) := by
+    have hns : ¬ RedInSlice X.L.target (X.L.enums X.act.unit) (.op (.builtin .fabs args nm fe) ty [.val v fp]) := by
       rintro ⟨-, h⟩
       exact hty h
     cases h with
@@ -780,7 +780,7 @@ source expressions, before any operand is evaluated: no `Red` step, no
 theorem nodes_without_rule_stuck (X : Ctx) (b : Builtin)
     (hb : b = .copysign ∨ (∃ o, b = .toIntegral o) ∨ ∃ o, b = .elementwise o)
     (args : Array Ast.Expr) (nm : String) (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
-    ¬ NodeInSlice X.L.target (.builtin b args nm fe) ty ∧
+    ¬ NodeInSlice X.L.target (X.L.enums X.act.unit) (.builtin b args nm fe) ty ∧
       (¬ ∃ r m', Red X (.src (.mk (.builtin b args nm fe) ty cat loc)) m r m') ∧
       ¬ RedUB X (.src (.mk (.builtin b args nm fe) ty cat loc)) m := by
   rcases hb with rfl | ⟨o, rfl⟩ | ⟨o, rfl⟩ <;> refine ⟨fun h => by simp [NodeInSlice, bitWidthOk] at h, ?_, ?_⟩ <;>
@@ -809,7 +809,7 @@ semantics' alloca rules are for the plain node (`IsAlloca`,
 `Red.allocaUnfold`; `SemTestsVla.alloca_boundary`). -/
 theorem alloca_node_stuck (X : Ctx) (al : Nat) (mx : Option Nat)
     (args : Array Ast.Expr) (nm : String) (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
-    ¬ NodeInSlice X.L.target (.builtin (.alloca (some al) mx) args nm fe) ty ∧
+    ¬ NodeInSlice X.L.target (X.L.enums X.act.unit) (.builtin (.alloca (some al) mx) args nm fe) ty ∧
       (¬ ∃ r m', Red X (.src (.mk (.builtin (.alloca (some al) mx) args nm fe) ty cat loc)) m r m') ∧
       ¬ RedUB X (.src (.mk (.builtin (.alloca (some al) mx) args nm fe) ty cat loc)) m := by
   refine ⟨fun h => by simp [NodeInSlice, bitWidthOk] at h, ?_, ?_⟩
@@ -838,7 +838,7 @@ through `Plug.kid`) before the builtin is reached. Under a source
 nothing inside, so an operand's undefinedness is never reached there. -/
 theorem nodes_without_rule_operand_boundary (L : Linked) (E : EnvSpec) (log : List Event) (c : ExprCont)
     (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (r : RExpr)
-    (hs : RedInSlice L.target r) (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m r' m')
+    (hs : RedInSlice L.target (L.enums a.unit) r) (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m r' m')
     (args : Array Ast.Expr) (nm : String) (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) :
     Step L E log (.expr (.op fabsfN (.mk (.float .float) {} none) [r]) c k a stk m) none .wrong ∧
       ∀ r₀ r' e', Plug (.src (.mk (.builtin .copysign args nm fe) ty cat loc)) r₀ r' e' →

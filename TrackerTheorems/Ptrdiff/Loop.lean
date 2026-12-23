@@ -125,7 +125,7 @@ theorem pv_cond (h : MAct u b a) (hT : L.target = Target.x86_64_linux) {M : Mem}
 theorem allocLocals_at (h : MAct u b a) (hT : L.target = Target.x86_64_linux) {M : Mem}
     (hpl : ∃ pl, Consistent (lAlloc L u "at" 8 M).1 pl) :
     AllocLocals L a M ["at"] (mAt u b M.next) (lAlloc L u "at" 8 M).1 [M.next] := by
-  have hn : objSize L.target (L.comps a.unit) (mLV "at").type.ty = some 8 := by rw [mLV_at, hT]; rfl
+  have hn : objSize L.target (L.comps a.unit) (L.enums a.unit) (mLV "at").type.ty = some 8 := by rw [mLV_at, hT]; rfl
   have hal := AllocLocals.cons (L := L) (a := a) (m := M) (xs := []) (h.localVar (.inr (.inr rfl))) hn
     (by rw [h.unit, h.body]; exact hpl) .nil
   rw [h.unit, h.body, lAlloc_next, h.bind] at hal

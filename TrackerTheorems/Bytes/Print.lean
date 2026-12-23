@@ -70,7 +70,7 @@ theorem hexVars_ph {L : Linked} (u : Nat) (b : BlockId) : HexVars L (phBAct u b)
 
 /-- `k`'s block, allocated in `M`. -/
 abbrev kAlloc (L : Linked) (u : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) kLV) (L.declTy u kLV.type)
+  M.alloc 4 (localAlign L.target (L.comps u) (L.enums u) kLV) (L.declTy u kLV.type)
     (.object true) .unit (regLikeIn phBody kLV)
 
 section

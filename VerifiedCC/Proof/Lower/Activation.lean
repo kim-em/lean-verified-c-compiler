@@ -52,7 +52,7 @@ structure ActRAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (P : Progra
   unit : a'.unit = a.unit
   fn : Lower.func Target.x86_64_linux P.view a.fn a.body fl = .ok a'.fn
   slots : SlotR (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.slots a.locals
-  ok : SlotsOK Target.x86_64_linux P.composites (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.fn.slots a
+  ok : SlotsOK Target.x86_64_linux P.composites P.enums (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.fn.slots a
   /-- The variadic frame is C's (`Lc.Act.va`, `C.Act.va`): what the
   lowered `vaStart` writes is what `Red.vaStart` writes. -/
   va : a'.va = a.va
@@ -60,7 +60,7 @@ structure ActRAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (P : Progra
   when its function returns its result in memory (`C.retInMem`), so is
   lowered by `funcMem` (`func_eq_mem`); without one, by `funcScalar`
   (`func_eq_scalar`). -/
-  res : C.retInMem Target.x86_64_linux P.composites a.fn.type.ret.ty = a.resDest.isSome
+  res : C.retInMem Target.x86_64_linux P.composites P.enums a.fn.type.ret.ty = a.resDest.isSome
   /-- After the entry load (`Lower.funcMem`), `resTemp` holds the address
   of the result object, for the whole body. -/
   resVal : ∀ p, a.resDest = some p → a'.temps ⟨.ptr, Lower.resTemp⟩ = .ptr p
@@ -68,7 +68,7 @@ structure ActRAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (P : Progra
 /-- An activation without a result object runs a function whose result
 is not returned in memory. -/
 theorem ActRAt.scalar_of_none {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (h : a.resDest = none) :
-    C.retInMem Target.x86_64_linux P.composites a.fn.type.ret.ty = false := by
+    C.retInMem Target.x86_64_linux P.composites P.enums a.fn.type.ret.ty = false := by
   rw [hr.res, h]; rfl
 
 /-- The lowered function's object tables, in the activation's unit, give
@@ -95,6 +95,7 @@ theorem ActRAt.atomR {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a where
   T := rfl
   LT := rfl
+  enums := by simp [C.Linked.enums, srcL, hr.prog]; rfl
   va := hr.va
   slot := fun x s hx => hr.slots x s hx
   sym := fun g ln hl => by
@@ -131,8 +132,8 @@ theorem ActRAt.setDst {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (dst : Opt
     simp [Cfg.Temps.set, hne]
 
 /-- `SlotsOK` reads only the activation's function body. -/
-theorem SlotsOK.congr {T cs slotOf decls} {a a₁ : C.Act} (h : SlotsOK T cs slotOf decls a)
-    (hb : a₁.body = a.body) : SlotsOK T cs slotOf decls a₁ := by
+theorem SlotsOK.congr {es : Array LeanCFrontend.Ast.EnumInfo} {T cs slotOf decls} {a a₁ : C.Act} (h : SlotsOK T cs es slotOf decls a)
+    (hb : a₁.body = a.body) : SlotsOK T cs es slotOf decls a₁ := by
   refine ⟨h.1, fun x s lv hx hlv => ?_⟩
   have hlv' : a.localVar x = some lv := by unfold C.Act.localVar at hlv ⊢; rwa [hb] at hlv
   rw [hb]; exact h.2 x s lv hx hlv'
@@ -195,11 +196,11 @@ the floating kind the caller passes (not a K&R `float` parameter passed
 as a `double`, which C converts at entry, `C.BindParams.consFlt`). It
 asks nothing of the flag of the floats slice: a parameter of a floating
 type lowers to a floating slot at `true`. -/
-def ParamOK (T : Target) (cs : Array Composite) (slotOf : String → Option SlotId) (decls : List SlotDecl) (p : Param)
+def ParamOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (slotOf : String → Option SlotId) (decls : List SlotDecl) (p : Param)
     (st : SlotId × Sty) : Prop :=
   slotOf p.var.name = some st.1 ∧ C.entryVal T p.incoming.ty p.var.type.ty = C.entryVal T p.incoming.ty p.incoming.ty ∧
-    (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
-      (∃ c, C.accessOf T p.var.type = some (c, d.align) ∧ ParamChunk c st.2) ∧
+    (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T es p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
+      (∃ c, C.accessOf T es p.var.type = some (c, d.align) ∧ ParamChunk c st.2) ∧
       d.type = p.var.type) ∧
     ∀ fk₁ fk₂, p.incoming.ty.nonAtomic = .float fk₁ → p.var.type.ty.nonAtomic = .float fk₂ → fk₁ = fk₂
 
@@ -222,7 +223,7 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
     {dt : QualType → C.DeclTy} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)} {vs : List C.Val} {σ σ' : Slots} {a : C.Act}
       {m m' : C.Mem} {bs : List C.BlockId}, (∀ t, dt t = L.declTy a.unit t) →
-    Pw (ParamOK L.target (L.comps a.unit) slotOf decls) params lps → Pw (EntryId L.target) params vs →
+    Pw (ParamOK L.target (L.comps a.unit) (L.enums a.unit) slotOf decls) params lps → Pw (EntryId L.target) params vs →
     (∀ x y s, slotOf x = some s → slotOf y = some s → x = y) → SlotR slotOf σ a.locals →
     BindParams decls dt σ m lps vs σ' m' bs →
     ∃ a', C.BindParams L a m params vs a' m' bs ∧ SlotR slotOf σ' a'.locals ∧ a'.fn = a.fn ∧
@@ -256,7 +257,7 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
     {dt : QualType → C.DeclTy} {params : List Param} {vs : List C.Val} {a a' : C.Act} {m m' : C.Mem} {bs : List C.BlockId}
     (h : C.BindParams L a m params vs a' m' bs) :
     ∀ {lps : List (SlotId × Sty)} {σ : Slots}, (∀ t, dt t = L.declTy a.unit t) →
-      Pw (ParamOK L.target (L.comps a.unit) slotOf decls) params lps →
+      Pw (ParamOK L.target (L.comps a.unit) (L.enums a.unit) slotOf decls) params lps →
       Pw (EntryId L.target) params vs → ∃ σ', BindParams decls dt σ m lps vs σ' m' bs := by
   induction h with
   | nil => intro lps σ _ hp _; cases hp; exact ⟨σ, .nil⟩
@@ -291,8 +292,8 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
 its objects described by the slot declarations: what `actR_entry`
 needs of a definition and its lowering. -/
 structure EntryOK (T : Target) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
-  params : Pw (ParamOK T P.composites (funcCtx T P body).E.slotOf fn.slots) body.params.toList fn.params
-  slots : ∀ a : C.Act, a.body = body → SlotsOK T P.composites (funcCtx T P body).E.slotOf fn.slots a
+  params : Pw (ParamOK T P.composites P.enums (funcCtx T P body).E.slotOf fn.slots) body.params.toList fn.params
+  slots : ∀ a : C.Act, a.body = body → SlotsOK T P.composites P.enums (funcCtx T P body).E.slotOf fn.slots a
 
 theorem slotR_start {slotOf : String → Option SlotId} {u d body} :
     SlotR slotOf (fun _ => none) (C.Act.start u d body).locals := fun _ _ _ => rfl
@@ -304,14 +305,15 @@ flag `fl` of the definition's lowering. -/
 theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {u : Nat}
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (he : EntryOK Target.x86_64_linux P d body fn)
-    (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false) {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
+    (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false) {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
     {bs : List C.BlockId} (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs) :
     ∃ a', C.BindParams (srcL ps) (C.Act.start u d body) m body.params.toList vs a' m' bs ∧
-      ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ' } ∧ a'.body = body := by
+      ActRAt fl ps us P a' { Lc.Act.start u fn vs with slots := σ' } ∧ a'.body = body := by
   have hinj := (he.slots (C.Act.start u d body) rfl).1
   have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
+  have hes : (srcL ps).enums (C.Act.start u d body).unit = P.enums := by simp [C.Linked.enums, C.Act.start, hP]
   obtain ⟨a', hb, hr, hfn, hbd, hu, hva, hrd⟩ :=
-    bindParams_lc (L := srcL ps) (a := C.Act.start u d body) (declTy_of_func hP hf) (by rw [hcs]; exact he.params) hv hinj slotR_start h
+    bindParams_lc (L := srcL ps) (a := C.Act.start u d body) (declTy_of_func hP hf) (by rw [hcs, hes]; exact he.params) hv hinj slotR_start h
   refine ⟨a', hb, ⟨by rw [hu]; exact hP, by rw [hu]; rfl, by rw [hfn, hbd]; exact hf, by rw [hbd]; exact hr,
     by rw [hbd]; exact he.slots a' hbd, by rw [hva]; rfl, by rw [hfn, hrd]; exact hm,
     fun p h => by rw [hrd] at h; cases h⟩, hbd⟩
@@ -328,18 +330,18 @@ of `resTemp` from the slot reads the address back and changes nothing
 
 /-- The result slot of a definition: a pointer's size and alignment, of
 the type `C.resSlotTy`. -/
-theorem resSlot_eq {d : FunctionDecl} {id : SlotId} {rs : SlotDecl}
-    (h : Lower.resSlot Target.x86_64_linux d id = .ok rs) :
+theorem resSlot_eq {es : Array EnumInfo} {d : FunctionDecl} {id : SlotId} {rs : SlotDecl}
+    (h : Lower.resSlot Target.x86_64_linux es d id = .ok rs) :
     rs = { id, size := 8, align := 8, type := C.resSlotTy d } := by
-  have : Lower.resSlot Target.x86_64_linux d id = .ok { id, size := 8, align := 8, type := C.resSlotTy d } := rfl
+  have : Lower.resSlot Target.x86_64_linux es d id = .ok { id, size := 8, align := 8, type := C.resSlotTy d } := rfl
   rw [this] at h; cases h; rfl
 
-theorem sizeOf_resSlotTy (d : FunctionDecl) : C.sizeOf Target.x86_64_linux (C.resSlotTy d).ty = some 8 := rfl
+theorem sizeOf_resSlotTy {es : Array EnumInfo} (d : FunctionDecl) : C.sizeOf Target.x86_64_linux es (C.resSlotTy d).ty = some 8 := rfl
 
 /-- The result slot of a definition with a structure or union result is
 accessed as a pointer to an object. -/
-theorem accessOf_resSlotTy {d : FunctionDecl} {c : Nat} (hc : d.type.ret.ty = .composite c) :
-    C.accessOf Target.x86_64_linux (C.resSlotTy d) = some (.ptr, 8) := by
+theorem accessOf_resSlotTy {es : Array EnumInfo} {d : FunctionDecl} {c : Nat} (hc : d.type.ret.ty = .composite c) :
+    C.accessOf Target.x86_64_linux es (C.resSlotTy d) = some (.ptr, 8) := by
   unfold C.resSlotTy
   generalize d.type.ret = r at hc ⊢
   obtain ⟨t, q, w⟩ := r
@@ -432,8 +434,8 @@ theorem bindParams_keeps {decls : List SlotDecl} {dt : QualType → C.DeclTy} :
 
 /-- The slots of parameters bound as the lowering binds them are slots of
 their names. -/
-theorem pw_paramOK_slot {T : Target} {cs : Array Composite} {slotOf : String → Option SlotId} {decls : List SlotDecl} :
-    ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T cs slotOf decls) params lps →
+theorem pw_paramOK_slot {T : Target} {cs : Array Composite} {es : Array EnumInfo} {slotOf : String → Option SlotId} {decls : List SlotDecl} :
+    ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T cs es slotOf decls) params lps →
       ∀ q ∈ lps, ∃ x, slotOf x = some q.1
   | [], [], .nil, _, hq => by cases hq
   | p :: _, _ :: _, .cons hp hps, q, hq => by
@@ -448,11 +450,11 @@ the slot declarations, and the result slot: `Lower.resSlot`'s, the first
 parameter, declared, no object's slot, and loaded into `resTemp` before
 the body, which is lowered from temporary 1 (`funcMem_body`). -/
 structure EntryMemOK (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
-  params : Pw (ParamOK Target.x86_64_linux P.composites (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots)
+  params : Pw (ParamOK Target.x86_64_linux P.composites P.enums (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots)
     body.params.toList fn.params.tail
   slots : ∀ a : C.Act, a.body = body →
-    SlotsOK Target.x86_64_linux P.composites (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots a
-  res : ∃ rs, Lower.resSlot Target.x86_64_linux d (funcVars body).length = .ok rs ∧
+    SlotsOK Target.x86_64_linux P.composites P.enums (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots a
+  res : ∃ rs, Lower.resSlot Target.x86_64_linux P.enums d (funcVars body).length = .ok rs ∧
     fn.params = (rs.id, .ptr) :: fn.params.tail ∧ slotDecl fn.slots rs.id = some rs ∧
     (∀ x s, (funcCtx Target.x86_64_linux P body).E.slotOf x = some s → s ≠ rs.id) ∧
     ∃ bd, fn.body = .seq (.instr (.load Lower.resTemp (.slot rs.id) rs.align .plain)) bd ∧
@@ -470,15 +472,15 @@ the result slot's block holds `p`'s bytes after the binding (for
 theorem actR_entry_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {u : Nat}
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (he : EntryMemOK fl P d body fn)
-    (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = true) {p : C.Ptr} {vs : List C.Val}
+    (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = true) {p : C.Ptr} {vs : List C.Val}
     (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
     {bs : List C.BlockId}
     (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params (.ptr p :: vs) σ' m' bs) :
     ∃ m₂ b bs' a', bs = b :: bs' ∧ C.BindRes (srcL ps) (C.Act.startIn u d body (some p)) m (some p) m₂ [b] ∧
       C.BindParams (srcL ps) (C.Act.startIn u d body (some p)) m₂ body.params.toList vs a' m' bs' ∧
-      ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ', temps := Cfg.Temps.init.set ⟨.ptr, Lower.resTemp⟩ (.ptr p) } ∧
+      ActRAt fl ps us P a' { Lc.Act.start u fn (.ptr p :: vs) with slots := σ', temps := (Lc.Act.start u fn (.ptr p :: vs)).temps.set ⟨.ptr, Lower.resTemp⟩ (.ptr p) } ∧
       a'.body = body ∧ a'.resDest = some p ∧
-      ∃ rs blk, Lower.resSlot Target.x86_64_linux d (funcVars body).length = .ok rs ∧ σ' rs.id = some b ∧
+      ∃ rs blk, Lower.resSlot Target.x86_64_linux P.enums d (funcVars body).length = .ok rs ∧ σ' rs.id = some b ∧
         m'.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ 8 ≤ blk.size ∧ blk.align = 8 ∧
         C.Mem.getBytes blk 0 8 = ptrBytes p := by
   obtain ⟨rs, hrs, hps, hsd, hne, -⟩ := he.res
@@ -495,13 +497,15 @@ theorem actR_entry_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List 
     have hinj := (he.slots (C.Act.start u d body) rfl).1
     have hcs : (srcL ps).comps (C.Act.startIn u d body (some p)).unit = P.composites := by
       simp [C.Linked.comps, C.Act.startIn, C.Act.start, hP]
+    have hes : (srcL ps).enums (C.Act.startIn u d body (some p)).unit = P.enums := by
+      simp [C.Linked.enums, C.Act.startIn, C.Act.start, hP]
     have hsr : SlotR (funcCtx Target.x86_64_linux P body).E.slotOf
         (Slots.bind (fun _ => none) (funcVars body).length m.next) (C.Act.startIn u d body (some p)).locals := by
       intro x s hx
       simp [Slots.bind, hne x s hx, C.Act.startIn, C.Act.start]
     obtain ⟨a', hb, hr, hfn, hbd, hu, hva, hrd⟩ :=
       bindParams_lc (L := srcL ps) (a := C.Act.startIn u d body (some p)) hdt
-        (by rw [hcs]; exact he.params) hv hinj hsr htail
+        (by rw [hcs, hes]; exact he.params) hv hinj hsr htail
     obtain ⟨-, -, hn, blk, bs₀, hblk, hen, hbl⟩ := initialise_blk hin
     rw [CStep.alloc_blocks, if_pos rfl] at hblk; cases hblk
     have hen' : bs₀ = ptrBytes p := by
@@ -538,7 +542,7 @@ without the other). -/
 theorem bindRes_params_c {fl : Bool} {ps : List Program} [Profiles ps] {P : Program} {u : Nat}
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (he : EntryMemOK fl P d body fn)
-    (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = true) {p : C.Ptr} {vs : List C.Val}
+    (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = true) {p : C.Ptr} {vs : List C.Val}
     (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m₂ m₃ : C.Mem} {rsb bs : List C.BlockId}
     {a' : C.Act} (hr : C.BindRes (srcL ps) (C.Act.startIn u d body (some p)) m (some p) m₂ rsb)
     (hb : C.BindParams (srcL ps) (C.Act.startIn u d body (some p)) m₂ body.params.toList vs a' m₃ bs) :
@@ -550,14 +554,16 @@ theorem bindRes_params_c {fl : Bool} {ps : List Program} [Profiles ps] {P : Prog
   have hdt := declTy_of_func hP hf
   cases hr with
   | some hsz hacc hpl hin =>
-    have hsz' : C.sizeOf Target.x86_64_linux (C.resSlotTy d).ty = some _ := hsz
+    have hsz' : C.sizeOf Target.x86_64_linux _ (C.resSlotTy d).ty = some _ := hsz
     rw [sizeOf_resSlotTy] at hsz'; cases hsz'
-    have hacc' : C.accessOf Target.x86_64_linux (C.resSlotTy d) = some _ := hacc
+    have hacc' : C.accessOf Target.x86_64_linux _ (C.resSlotTy d) = some _ := hacc
     rw [accessOf_resSlotTy hc] at hacc'; cases hacc'
     have hcs : (srcL ps).comps (C.Act.startIn u d body (some p)).unit = P.composites := by
       simp [C.Linked.comps, C.Act.startIn, C.Act.start, hP]
+    have hes : (srcL ps).enums (C.Act.startIn u d body (some p)).unit = P.enums := by
+      simp [C.Linked.enums, C.Act.startIn, C.Act.start, hP]
     obtain ⟨σ', hb'⟩ := bindParams_c (σ := Slots.bind (fun _ => none) (funcVars body).length m.next) hb
-      (fun t => hdt t) (by rw [hcs]; exact he.params) hv
+      (fun t => hdt t) (by rw [hcs, hes]; exact he.params) hv
     refine ⟨σ', ?_⟩
     rw [hps]
     refine .cons (m₂ := m₂) hsd ?_ ?_ ?_

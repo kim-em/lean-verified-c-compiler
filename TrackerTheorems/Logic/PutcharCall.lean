@@ -49,7 +49,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "putchar"⟩, d.2.noreturn = true)
     (hc : NotAsm c)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none "putchar")
-    (hety : e.ty.ty = .int .int) (hsz : scalarSize L.target (.int .int) = some 4)
+    (hety : e.ty.ty = .int .int) (hsz : scalarSize L.target (L.enums a.unit) (.int .int) = some 4)
     (hsg : L.target.isSigned .int = true)
     (hrt : fty.ret.ty.nonAtomic = .int .int) (hna : noAbiTy L.target fty.ret.ty = false)
     (hok : ∃ h t' knr, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr)
@@ -66,7 +66,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
       ((#[e].toList.map (·.ty.ty)).zip [.int v]) m [.mk 32 (BitVec.ofInt 32 v)] := by
     simp only [List.map, List.zip_cons_cons, List.zip_nil_right, hety]
     exact .cons (.int hsz) .nil
-  have hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false := by
+  have hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false := by
     revert hrt; cases fty.ret.ty <;> simp [retInMem, CType.nonAtomic]
   have hxc : m.ExposeClosure [.int v] m := .done fun b blk' hr hb' => hcl b blk' (reachable_ints hr) hb'
   -- The call steps.

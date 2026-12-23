@@ -75,8 +75,8 @@ theorem constObj_compat {R : Nat → Nat → Bool} {E : VerifiedCC.C.EnumCmp} {a
   exact constObj_compat_ty t t' q q' w w' hc' hc
 
 /-- A lowered declaration has no initialiser. -/
-theorem global_init_decl {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
-    (h : Lower.global T cs g = .ok y) (hd : g.status = .declaration) : y.init = none := by
+theorem global_init_decl {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs es g = .ok y) (hd : g.status = .declaration) : y.init = none := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, -, h⟩ := bind_ok h
@@ -85,9 +85,9 @@ theorem global_init_decl {T : Target} {cs : Array Composite} {g : GlobalVar} {y 
   show (if (g.status == .declaration) = true then _ else _) = none
   rw [hd]; rfl
 
-theorem global_readOnly {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
+theorem global_readOnly {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs es g = .ok y) :
     y.readOnly = (C.constObj g.type &&
-      ((g.readOnly && Compile.constCovered T cs g.type) || g.status == .declaration || g.isCommonDef)) := by
+      ((g.readOnly && Compile.constCovered T cs es g.type) || g.status == .declaration || g.isCommonDef)) := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, -, h⟩ := bind_ok h
@@ -117,7 +117,7 @@ omit [Profiles ps] in
 /-- A global of the lowered units is the lowering of an object of the unit. -/
 theorem global_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {G : Cfg.Unit} (hG : (middles os lcs)[u]? = some G)
     {y : Lc.Global} (hy : y ∈ G.globals) :
-    (∃ P g, ps[u]? = some P ∧ g ∈ P.globals.toList ∧ Lower.global Target.x86_64_linux P.composites g = .ok y) ∨
+    (∃ P g, ps[u]? = some P ∧ g ∈ P.globals.toList ∧ Lower.global Target.x86_64_linux P.composites P.enums g = .ok y) ∨
       ∃ P U d, ps[u]? = some P ∧ lower P = .ok U ∧ d ∈ P.strings.toList ∧ y = Lower.strGlobal Target.x86_64_linux d := by
   obtain ⟨U, hU, rfl⟩ := gs_get_inv hG
   obtain ⟨P, hP, hlow⟩ := lower_get_right hl hU
@@ -241,7 +241,7 @@ theorem syms_at (hl : (units.map (·.2)).mapM lower = .ok lcs) :
 /-- An object a unit keeps has a positive size (`Frontend.Typed`'s `globalSize`). -/
 theorem objDef_pos_at (hl : (units.map (·.2)).mapM lower = .ok lcs) {u : Nat} {P : Ast.Program}
     (hP : (units.map (·.2))[u]? = some P) {g : GlobalVar} (hg : g ∈ P.globals.toList) (hk : kept P g = true) {n : Nat}
-    (hn : C.objSize Target.x86_64_linux P.composites g.type.ty = some n) : 0 < n := by
+    (hn : C.objSize Target.x86_64_linux P.composites P.enums g.type.ty = some n) : 0 < n := by
   obtain ⟨U, -, hlow⟩ := lower_get_left hl hP
   obtain ⟨sz, hsz, hpos⟩ := Proof.Lower.option_any
     (VerifiedCC.Frontend.TypedAt.globalSize (fl := true) (lower_ok hlow).2.1 g hg hk)
@@ -425,13 +425,13 @@ theorem startBlock_of (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (src
     have hro : Bridge.wSel blk = true → ∀ u' G' (y' : Lc.Global), (middles os lcs)[u']? = some G' →
         y' ∈ G'.globals → y'.init.isSome → Cfg.symOfRef u' y'.name = s → y'.readOnly = false := by
       intro hw u' G' y' hG' hy' hini hys'
-      have hcc : Compile.constCovered Target.x86_64_linux P.composites g.type = false := by
+      have hcc : Compile.constCovered Target.x86_64_linux P.composites P.enums g.type = false := by
         simp only [Bridge.wSel, Bool.and_eq_true, Bool.not_eq_true'] at hw
         have h1 := hw.2
         rw [C.Block.allConstB, hty] at h1
-        simp only [C.Linked.declTy, hS.comps hP, hS.target] at h1
-        have hsz2 : C.objSize Target.x86_64_linux P.composites g.type.ty = some n := by
-          rw [← hS.comps hP, ← hS.target]; exact hsz'
+        simp only [C.Linked.declTy, hS.comps hP, hS.enums hP, hS.target] at h1
+        have hsz2 : C.objSize Target.x86_64_linux P.composites P.enums g.type.ty = some n := by
+          rw [← hS.comps hP, ← hS.enums hP, ← hS.target]; exact hsz'
         rw [hsz2, hsize'] at h1
         simpa using h1
       rcases global_src hl hG' hy' with ⟨P', g', hP', hg', hgy⟩ | ⟨P', U, d, hP', hlow, hd', rfl⟩
@@ -454,7 +454,7 @@ theorem startBlock_of (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (src
         rcases hn with ⟨g₀, hg₀, -, hgs₀⟩ | ⟨f, hf, -, hfs⟩
         · exact Proof.Iface.lit_ne_symOf hP' hP₀ hlow hd' (.inl ⟨g₀, hg₀, rfl⟩) (hys'.trans hgs₀.symm)
         · exact Proof.Iface.lit_ne_symOf hP' hP₀ hlow hd' (.inr ⟨f, hf, rfl⟩) (hys'.trans hfs.symm)
-    refine ⟨halive, hborn, hdied, hsize, (by rw [hsize']; exact objDef_pos_at hl hP hg (kept_of_def hst) (by rw [← hS.comps hP, ← hS.target]; exact hsz')), ?_,
+    refine ⟨halive, hborn, hdied, hsize, (by rw [hsize']; exact objDef_pos_at hl hP hg (kept_of_def hst) (by rw [← hS.comps hP, ← hS.enums hP, ← hS.target]; exact hsz')), ?_,
       hrevealed, hexposed, fun _ => ho, fun _ => .inl ⟨u, G, y, hG, hy, hyini.2 hst, hys.trans hgs⟩,
       fun hw => ⟨hro hw, u, G, y, hG, hy, hys.trans hgs, hro hw u G y hG hy (hyini.2 hst) (hys.trans hgs)⟩,
       ?_, (by rw [ho]; decide), fun _ _ => ⟨u, G, y, hG, hy, hys.trans hgs⟩, hvol⟩

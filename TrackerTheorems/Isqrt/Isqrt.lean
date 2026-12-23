@@ -181,19 +181,19 @@ theorem isqrtSpecOK {L : Linked} {E : EnvSpec} {u : Nat} (hT : L.target = Target
   rw [hbody]
   -- The block: `x` and `y` allocated.
   have hloc : ∀ z ∈ ["x", "y"], ∃ lv n al, (iAct u m.next).localVar z = some lv ∧
-      LocalObj L.target (L.comps (iAct u m.next).unit) lv n al := by
+      LocalObj L.target (L.comps (iAct u m.next).unit) (L.enums (iAct u m.next).unit) lv n al := by
     intro z hz
     have hz' : z ∈ iNames := by
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hz; rcases hz with rfl | rfl <;> simp [iNames]
-    exact ⟨_, 8, 8, iAct_localVar hz', (iLV_int hT hz').obj.local _⟩
+    exact ⟨_, 8, 8, iAct_localVar hz', (iLV_int hT hz').obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
   rw [hEn] at hal hc₁
   refine exec_block hal (exec_nullSeq ?_)
   have hA : IA u m.next (iBAct u m.next) := iA_start
   have hcx : CellAt M₁ (m.next + 1) 8 8 := by
-    simpa using hc₁ 0 (by decide) (iAct_localVar (by simp [iNames])) ((iLV_int hT (by simp [iNames])).obj.local _)
+    simpa using hc₁ 0 (by decide) (iAct_localVar (by simp [iNames])) ((iLV_int hT (by simp [iNames])).obj.local _ _)
   have hcy : CellAt M₁ (m.next + 2) 8 8 := by
-    have := hc₁ 1 (by decide) (iAct_localVar (by simp [iNames])) ((iLV_int hT (by simp [iNames])).obj.local _)
+    have := hc₁ 1 (by decide) (iAct_localVar (by simp [iNames])) ((iLV_int hT (by simp [iNames])).obj.local _ _)
     simpa [Nat.add_assoc] using this
   have hcn₁ : cellVal M₁ m.next 8 false 8 = some (n : Int) := by
     rw [cellVal_eqB (hp₁.old _ (by rw [hEn]; bomega))]; exact hcn

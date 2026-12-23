@@ -123,7 +123,7 @@ theorem va_copyVals {fl : Bool} {nm : String} {fe : Bool} {d s : Ast.Expr} {ty :
     (hva : VolAccAt L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂]) m) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂])
       n (.instr (.vaCopy pd ps)) [] none n₁ := by
-  have hin : C.RedInSlice L.target (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂]) :=
+  have hin : C.RedInSlice L.target (L.enums a.unit) (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂]) :=
     ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
       hvl⟩
   refine HeadOKAt.instr rfl (fun ρ' m' h => ?_) (fun _ hr => by cases hr) hn fun h => ?_
@@ -238,7 +238,7 @@ theorem vaArg_instr {fl : Bool} {ap : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp}
     (hS : ∀ b off, M.Resolve (M.norm q) C.vaListSize 8 b off → NoVolHit M b off C.vaListSize)
     (hA : ∀ c bq oq m₂, C.VaArgLoad ⟨L, a⟩ M q ty c bq oq m₂ → NoVolHit m₂ bq oq c.size) :
     ∃ ρ' M'', InstrStep G ρ (.vaArg (⟨x⟩ : Temp t) p (isFnPtr ty.ty)) M ρ' M'' := by
-  obtain ⟨hc, hcl⟩ := vaTy_facts hT hs hok
+  obtain ⟨hc, hcl⟩ := vaTy_facts (es := L.enums a.unit) hT hs hok
   cases hred with
   | vaArgReg h1 h2 h3 h4 h5 h6 _ h8 h9 _ _ =>
     have hl := C.VaArgLoad.reg (X := ⟨L, a⟩) h1 h2 h3 h4 h5 h6
@@ -272,7 +272,7 @@ theorem vaArg_instr {fl : Bool} {ap : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp}
 /-- The read's checks hold, and C steps, or they fail, and the redex is
 undefined (`RedUB.vaArgBad`, at the reads' own placement). -/
 theorem vaArg_goodOrBad {ap : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp} {m' : C.Mem} {r : Option AExpr} {Ck : Prop}
-    (hin : C.RedInSlice L.target (.op (.vaArg ap) ty [.val (.ptr q) fp]))
+    (hin : C.RedInSlice L.target (L.enums a.unit) (.op (.vaArg ap) ty [.val (.ptr q) fp]))
     (hrd : C.VaArgRead ⟨L, a⟩ m q ty Ck) (hgood : Ck → CUm L a G ρ (.op (.vaArg ap) ty [.val (.ptr q) fp]) m m' r) :
     CUm L a G ρ (.op (.vaArg ap) ty [.val (.ptr q) fp]) m m' r := by
   by_cases hck : Ck
@@ -300,8 +300,8 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
   have hcu := MRAt.catchUp (m := m) hA h rfl hgk htk
   have hb := MRAt.bounds h
   have hvl := vaList_sysv hT
-  obtain ⟨hc, hcl⟩ := vaTy_facts hT hs hok
-  have hin : ∀ v fp, C.RedInSlice L.target (.op (.vaArg ap) ty [.val v fp]) := fun _ _ =>
+  obtain ⟨hc, hcl⟩ := vaTy_facts (es := L.enums a.unit) hT hs hok
+  have hin : ∀ v fp, C.RedInSlice L.target (L.enums a.unit) (.op (.vaArg ap) ty [.val v fp]) := fun _ _ =>
     inSlice1 rfl ⟨hvl, by rcases hcl with ⟨-, -, h⟩ | ⟨-, -, h⟩ <;> simp [h], by simp [hc]⟩
   have hrp : ReadsBelow n₁ p := hb.2.2 _ rfl
   refine HeadOKAt.instrS (fun ρ' m' hi => ?_) (rb_temp (Nat.lt_succ_self _)) (Nat.le_succ_of_le hb.1) fun hst => ?_

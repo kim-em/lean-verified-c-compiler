@@ -188,8 +188,8 @@ theorem nload_hits : ¬ IR.NoVolHit (mem 8 seven vI2) 0 4 4 :=
   fun h => h _ rfl (Block.volBits_255 4 (by decide) (by decide) (by decide +kernel))
 
 /-- Its lowered load, of temporary 1's `&v[1]`, is stuck ... -/
-theorem lc_nload_stuck :
-    ¬ ∃ ρ' m', InstrStep G (ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (.load (t := .cint) ⟨3⟩ (.temp ⟨1⟩) 4 (readKind T intTy))
+theorem lc_nload_stuck {es : Array LeanCFrontend.Ast.EnumInfo} :
+    ¬ ∃ ρ' m', InstrStep G (ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (.load (t := .cint) ⟨3⟩ (.temp ⟨1⟩) 4 (readKind T es intTy))
       (mem 8 seven vI2) ρ' m' := by
   rintro ⟨_, _, h⟩
   cases h with
@@ -202,8 +202,8 @@ theorem lc_nload_stuck :
 
 /-- ... only on the hit: in `memN`, the same bytes not volatile, it
 steps, reading `7`. -/
-theorem lc_nload_memN_steps :
-    InstrStep G (ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (.load (t := .cint) ⟨3⟩ (.temp ⟨1⟩) 4 (readKind T intTy)) memN
+theorem lc_nload_memN_steps {es : Array LeanCFrontend.Ast.EnumInfo} :
+    InstrStep G (ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (.load (t := .cint) ⟨3⟩ (.temp ⟨1⟩) 4 (readKind T es intTy)) memN
       ((ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)).set ⟨.cint, ⟨3⟩⟩ (.int 7)) memN :=
   .load (q := .blk 0 4 .whole) (by decide)
     (Mem.LoadV.ofNonChar (.mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl
@@ -348,7 +348,7 @@ theorem aMem_hit0 : ¬ IR.NoVolHit aMem 0 0 8 :=
   fun h => h _ rfl (Block.volBits_255 0 (by decide) (by decide) (by decide +kernel))
 
 /-- `struct a` has no padding byte. -/
-theorem a_nopad (o : Nat) : ¬ PadAt La.target (La.comps aa.unit) (.composite 7) o := by
+theorem a_nopad (o : Nat) : ¬ PadAt La.target (La.comps aa.unit) (La.enums aa.unit) (.composite 7) o := by
   intro h
   cases h with
   | comp hd hlt _ hp =>
@@ -393,10 +393,10 @@ padding offsets. -/
 def aX : ECtx := { T := La.target, P := SemTestsStructAbi.P.view, slotOf := fun _ => none }
 
 /-- `struct a` has no byte `padB` takes for padding. -/
-theorem a_padB (o : Nat) : Compile.padB La.target cs2 (cs2.size + 1) (.composite 7) o = false := by
+theorem a_padB (o : Nat) : Compile.padB La.target cs2 #[] (cs2.size + 1) (.composite 7) o = false := by
   have hd' : cs2[7]? = some aComp := rfl
-  have hl : layoutSize La.target cs2 SemTests.intTy.ty = some 4 := rfl
-  have hp : ∀ f o, Compile.padB La.target cs2 f SemTests.intTy.ty o = false := fun f o => by
+  have hl : layoutSize La.target cs2 #[] SemTests.intTy.ty = some 4 := rfl
+  have hp : ∀ f o, Compile.padB La.target cs2 #[] f SemTests.intTy.ty o = false := fun f o => by
     unfold Compile.padB; rfl
   rw [Compile.padB, hd']
   simp [aComp, Compile.memberCoversB, hl, hp]
@@ -405,16 +405,16 @@ theorem a_padB (o : Nat) : Compile.padB La.target cs2 (cs2.size + 1) (.composite
 /-- The lowered copy of `struct a` zeroes no padding byte, as it has
 none (`a_padB`, `a_nopad`): `copy_aggLocs`'s padding premise. -/
 theorem a_aggPad (o : Nat) :
-    o ∈ Compile.aggPad aX.T aX.P.composites 7 8 ↔ o < 8 ∧ PadAt La.target (La.comps aa.unit) aLv.ty.ty o := by
+    o ∈ Compile.aggPad aX.T aX.P.composites aX.P.enums 7 8 ↔ o < 8 ∧ PadAt La.target (La.comps aa.unit) (La.enums aa.unit) aLv.ty.ty o := by
   rw [Compile.mem_aggPad]
-  exact ⟨fun ⟨_, h⟩ => absurd h (by rw [show aX.T = La.target from rfl, show aX.P.composites = cs2 from rfl, a_padB o]; decide),
+  exact ⟨fun ⟨_, h⟩ => absurd h (by rw [show aX.T = La.target from rfl, show aX.P.composites = cs2 from rfl, show aX.P.enums = #[] from rfl, a_padB o]; decide),
     fun ⟨_, h⟩ => absurd h (a_nopad o)⟩
 
 theorem aggOK_assign {rp : List ConvKind} :
-    Progress.AggOK La.target (La.comps aa.unit) (.assign aLv (.mk (.conv .lvalue aLv false false rp) aTy .rvalue default)) aTy :=
+    Progress.AggOK La.target (La.comps aa.unit) (La.enums aa.unit) (.assign aLv (.mk (.conv .lvalue aLv false false rp) aTy .rvalue default)) aTy :=
   ⟨⟨7, rfl⟩, rfl, rfl, novol_flat rfl rfl rfl rfl, laidOut_flat rfl rfl⟩
 
-theorem aggOK_read {rp : List ConvKind} : Progress.AggOK La.target (La.comps aa.unit) (.conv .lvalue aLv false false rp) aTy :=
+theorem aggOK_read {rp : List ConvKind} : Progress.AggOK La.target (La.comps aa.unit) (La.enums aa.unit) (.conv .lvalue aLv false false rp) aTy :=
   ⟨rfl, novol_flat rfl rfl rfl rfl, ⟨7, rfl⟩, rfl⟩
 
 theorem aMem_resolve0 : aMem.Resolve (aMem.norm (.blk 0 0 .whole)) 8 4 0 0 :=
@@ -735,6 +735,7 @@ forced `p` unbound). -/
 theorem atom : AtomR ctxP Gp L ap where
   T := rfl
   LT := rfl
+  enums := rfl
   va := rfl
   slot x s h := by
     simp only [ctxP] at h
@@ -752,13 +753,13 @@ def ρw : Cfg.Temps := fun x => if x.2.idx = 0 then .ptr (.blk 0 4 .whole) else 
 
 theorem typed : Frontend.Typed.node' ctxPv boolTy node false = true := by decide
 
-theorem inSlice : C.NodeInSlice L.target node boolTy := ⟨_, _, rfl, rfl, rfl⟩
+theorem inSlice : C.NodeInSlice L.target (L.enums ap.unit) node boolTy := ⟨_, _, rfl, rfl, rfl⟩
 
 theorem target : C.ovfTarget args.toList = some (.int, intTy) := rfl
 
 theorem sty : styOf? ctxP.T intTy.ty false = some (.int .b32 true) := rfl
 
-theorem align : C.alignOf ctxP.T intTy.ty = some 4 := rfl
+theorem align : C.alignOf ctxP.T ctxP.P.enums intTy.ty = some 4 := rfl
 
 /-- `Overflow.sets`'s output, every `set` run. -/
 theorem tail : ∃ es, Overflow.sets .add ea eb .b32 true 1 = some es ∧

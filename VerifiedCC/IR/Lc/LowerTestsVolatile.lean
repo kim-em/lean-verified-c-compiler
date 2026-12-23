@@ -459,6 +459,9 @@ open VerifiedCC.C (Mem Event VolStep WriteClash NoConflict)
 open VerifiedCC.C.SemTestsVolatile (mem blk zeros seven undefs vI2 vintTy lv rv resolve4 aligned0)
 open VerifiedCC.Proof.Lower (VolUBAt vload_volStep vstore_volStep vload_sim vstore_sim)
 
+/-- The activation the tests' volatile steps run in (any one: the enum table plays no part for `int`). -/
+abbrev a : C.Act := C.SemTests.ctxA.act
+
 abbrev L : C.Linked := C.SemTestsVolatile.L
 
 def G : Cfg.Ctx := { sym := fun _ => none, slot := fun _ => none }
@@ -469,7 +472,7 @@ def ρ : Cfg.Temps := (Cfg.Temps.init.set ⟨.ptr, ⟨0⟩⟩ (.ptr (.blk 0 4 .w
 /-- The lowered `*p = 7` (`vstore i32 @t0 7:i32 al4`) and `*p`
 (`t2 := vload i32 @t1 al4 char`). -/
 def vs (v : Expr (.int .b32 true)) : Instr := .vstore (.temp (t := .ptr) ⟨0⟩) v 4
-def vl : Instr := .vload (t := .int .b32 true) ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) 4 (Lower.readKind C.SemTestsVolatile.T vintTy)
+def vl : Instr := .vload (t := .int .b32 true) ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) 4 (Lower.readKind C.SemTestsVolatile.T #[] vintTy)
 
 def seven32 : Expr (.int .b32 true) := .const (BitVec.ofInt 32 7)
 
@@ -504,9 +507,9 @@ theorem e2e_store_steps : ∃ m', VolInstrStep G ρ (vs seven32) (mem 8 zeros vI
 the write of 7 at 20, the same memory, and the temporaries unchanged. -/
 theorem e2e_store {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
     (h : VolInstrStep G ρ (vs seven32) (mem 8 zeros vI2) ev ρ' m') :
-    ρ' = ρ ∧ ev = .vol true 20 (.mk 32 (BitVec.ofInt 32 7)) ∧ ∃ r', VolStep L (cStore (.int 7)) (mem 8 zeros vI2) ev r' m' := by
+    ρ' = ρ ∧ ev = .vol true 20 (.mk 32 (BitVec.ofInt 32 7)) ∧ ∃ r', VolStep L a (cStore (.int 7)) (mem 8 zeros vI2) ev r' m' := by
   obtain ⟨rfl, b, off, m₁, base, m₂, bits, hst, hr, hvv, rfl, hstep⟩ :=
-    vstore_volStep (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy) (f₁ := []) (f₂ := [])
+    vstore_volStep (L := L) (a := a) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy) (f₁ := []) (f₂ := [])
       (q := .blk 0 4 .whole) (v := .int 7) rfl rfl (.inl rfl) rfl rfl rfl rfl h
   refine ⟨rfl, ?_, _, hstep trivial noConflict_nil noClash_nil⟩
   cases hst with
@@ -533,13 +536,13 @@ with any bits, and C's `v = x` is undefined (`vstore_sim`'s `VolUBAt`:
 no step of C's has an event value, `C.SemTestsVolatile.vol_store_indet_ub`). -/
 theorem e2e_store_indet (x : BitVec 32) :
     (∃ m', VolInstrStep G ρ (vs t3) (mem 8 zeros vI2) (.vol true 20 (.mk 32 x)) ρ m') ∧
-      VolUBAt L (cStore .undef) (mem 8 zeros vI2) := by
+      VolUBAt L a (cStore .undef) (mem 8 zeros vI2) := by
   have hs : VolInstrStep G ρ (vs t3) (mem 8 zeros vI2) (.vol true 20 (.mk 32 x)) ρ _ :=
     .store (q := .blk 0 4 .whole) (v := .undef) (b := 0) (off := 4) (base := 16) rfl rfl
       (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl)
       (.known rfl rfl rfl) (.indet id)
   refine ⟨⟨_, hs⟩, ?_⟩
-  rcases (vstore_sim (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy) (f₁ := []) (f₂ := [])
+  rcases (vstore_sim (L := L) (a := a) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy) (f₁ := []) (f₂ := [])
       (q := .blk 0 4 .whole) rfl rfl (.inl rfl) rfl rfl rfl rfl hs).2 with ⟨_, _, hc⟩ | hub
   · exact absurd hc (C.SemTestsVolatile.vol_store_indet_ub _ _ _)
   · exact hub
@@ -561,9 +564,9 @@ theorem exposeInts_det {m m' : Mem} : ∀ l : List (BitVec 8), Mem.ExposeFrags m
 the read of 7 at 20, the temporary set to 7, the same memory. -/
 theorem e2e_load {ev : Event} {ρ' : Cfg.Temps} {m' : Mem} (h : VolInstrStep G ρ vl (mem 8 seven vI2) ev ρ' m') :
     ev = .vol false 20 (.mk 32 (BitVec.ofInt 32 7)) ∧ ρ' = ρ.set ⟨.int .b32 true, ⟨2⟩⟩ (.int 7) ∧
-      ∃ r', VolStep L cLoad (mem 8 seven vI2) ev r' m' := by
+      ∃ r', VolStep L a cLoad (mem 8 seven vI2) ev r' m' := by
   obtain ⟨b, off, m₁, v, base, m₂, bits, hlv, hr, hvv, rfl, rfl, hstep⟩ :=
-    vload_volStep (L := L) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
+    vload_volStep (L := L) (a := a) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
       (ty := C.SemTestsVolatile.intTy) (fp := []) (q := .blk 0 4 .whole) rfl rfl rfl rfl rfl h
   have key : b = 0 ∧ off = 4 ∧ m₁ = mem 8 seven vI2 ∧ v = .int 7 := by
     cases hlv with
@@ -646,7 +649,7 @@ theorem loadV_at {c : Nat → C.AByte} {b off : Nat} {m₁ : Mem} {v : C.Val}
 
 /-- C's `*p` with an unsettled write of its bytes in its designator's
 footprint has no step: the read clashes with the write. -/
-theorem clash_noStep : ¬ ∃ ev r' m', VolStep L (.op (.conv .lvalue (lv vintTy) false false [])
+theorem clash_noStep : ¬ ∃ ev r' m', VolStep L a (.op (.conv .lvalue (lv vintTy) false false [])
     C.SemTestsVolatile.intTy [.loc (.blk 0 4 .whole) [wTouch true]]) (mem 8 seven vI2) ev r' m' := by
   rintro ⟨ev, r', m', hc⟩
   cases hc with
@@ -659,10 +662,10 @@ theorem clash_noStep : ¬ ∃ ev r' m', VolStep L (.op (.conv .lvalue (lv vintTy
 steps (`e2e_load_steps`), but C's read, with an unsettled write of the
 same bytes in its designator's footprint, clashes with it (C17 6.5p2),
 so C has no step and the access is undefined (`VolUBAt`). -/
-theorem e2e_load_clash_ub : VolUBAt L (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
+theorem e2e_load_clash_ub : VolUBAt L a (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
     [.loc (.blk 0 4 .whole) [wTouch true]]) (mem 8 seven vI2) := by
   obtain ⟨m', h⟩ := e2e_load_steps
-  rcases vload_sim (L := L) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
+  rcases vload_sim (L := L) (a := a) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
       (ty := C.SemTestsVolatile.intTy) (fp := [wTouch true]) (q := .blk 0 4 .whole) minv7 objPos7 rfl rfl rfl rfl rfl h with
     ⟨_, _, _, -, hc⟩ | hub
   · exact absurd ⟨_, _, _, hc⟩ clash_noStep
@@ -672,7 +675,7 @@ theorem e2e_load_clash_ub : VolUBAt L (.op (.conv .lvalue (lv vintTy) false fals
 gives C's `*p` its step, as the lowered one has (`e2e_load_clash_ub`
 needs the write). -/
 theorem e2e_load_read_steps {ev : Event} {ρ' : Cfg.Temps} {m' : Mem} (h : VolInstrStep G ρ vl (mem 8 seven vI2) ev ρ' m') :
-    ∃ r', VolStep L (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
+    ∃ r', VolStep L a (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
       [.loc (.blk 0 4 .whole) [wTouch false]]) (mem 8 seven vI2) ev r' m' := by
   obtain ⟨-, -, _, hc⟩ := e2e_load h
   cases hc with
@@ -691,10 +694,10 @@ def cStoreFp (f₁ f₂ : C.Footprint) : C.RExpr :=
 /-- Where C's `v = 7` with footprints `f₁`, `f₂` has no step, it is
 undefined (`VolUBAt`), from the lowered `*p = 7`'s step
 (`e2e_store_steps`) through `vstore_sim`. -/
-theorem store_sim_at (f₁ f₂ : C.Footprint) (hno : ¬ ∃ ev r' m', VolStep L (cStoreFp f₁ f₂) (mem 8 zeros vI2) ev r' m') :
-    VolUBAt L (cStoreFp f₁ f₂) (mem 8 zeros vI2) := by
+theorem store_sim_at (f₁ f₂ : C.Footprint) (hno : ¬ ∃ ev r' m', VolStep L a (cStoreFp f₁ f₂) (mem 8 zeros vI2) ev r' m') :
+    VolUBAt L a (cStoreFp f₁ f₂) (mem 8 zeros vI2) := by
   obtain ⟨m', h⟩ := e2e_store_steps
-  rcases (vstore_sim (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy)
+  rcases (vstore_sim (L := L) (a := a) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy)
       (ty := C.SemTestsVolatile.intTy) (f₁ := f₁) (f₂ := f₂) (q := .blk 0 4 .whole) rfl rfl (.inl rfl) rfl rfl rfl rfl h).2 with
     ⟨_, _, hc⟩ | hub
   · exact absurd ⟨_, _, _, hc⟩ hno
@@ -708,7 +711,7 @@ theorem store_at {c : Nat → C.AByte} {v : C.Val} {b off : Nat} {m₁ : Mem}
 
 /-- **`vstore_sim`'s undefined branch, by a write clash**: an unsettled
 write of `*p`'s bytes pending in the designator's footprint (C17 6.5p2). -/
-theorem e2e_store_clash_ub : VolUBAt L (cStoreFp [wTouch true] []) (mem 8 zeros vI2) :=
+theorem e2e_store_clash_ub : VolUBAt L a (cStoreFp [wTouch true] []) (mem 8 zeros vI2) :=
   store_sim_at _ _ fun ⟨_, _, _, hc⟩ => by
     cases hc with
     | store _ hacc _ hst hwc =>
@@ -719,7 +722,7 @@ theorem e2e_store_clash_ub : VolUBAt L (cStoreFp [wTouch true] []) (mem 8 zeros 
 /-- **`vstore_sim`'s undefined branch, by a conflict of the operands**:
 the designator writes `v[0]` and the right operand reads it,
 unsequenced (C17 6.5p2); neither touches `*p`'s bytes. -/
-theorem e2e_store_conflict_ub : VolUBAt L (cStoreFp [oTouch true] [oTouch false]) (mem 8 zeros vI2) :=
+theorem e2e_store_conflict_ub : VolUBAt L a (cStoreFp [oTouch true] [oTouch false]) (mem 8 zeros vI2) :=
   store_sim_at _ _ fun ⟨_, _, _, hc⟩ => by
     cases hc with
     | store _ _ hnc =>
@@ -728,10 +731,10 @@ theorem e2e_store_conflict_ub : VolUBAt L (cStoreFp [oTouch true] [oTouch false]
 
 /-- Mutant: **with neither, C's `*p = 7` steps**: both operands only
 read `v[0]`. -/
-theorem e2e_store_reads_steps : ∃ ev r' m', VolStep L (cStoreFp [oTouch false] [oTouch false]) (mem 8 zeros vI2) ev r' m' := by
+theorem e2e_store_reads_steps : ∃ ev r' m', VolStep L a (cStoreFp [oTouch false] [oTouch false]) (mem 8 zeros vI2) ev r' m' := by
   obtain ⟨m', h⟩ := e2e_store_steps
   obtain ⟨-, b, off, m₁, base, m₂, bits, hst, hr, hvv, -, hstep⟩ :=
-    vstore_volStep (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy)
+    vstore_volStep (L := L) (a := a) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy)
       (f₁ := [oTouch false]) (f₂ := [oTouch false]) (q := .blk 0 4 .whole) (v := .int 7) rfl rfl (.inl rfl) rfl rfl rfl rfl h
   cases hvv with
   | int =>
@@ -751,7 +754,7 @@ def sTouch : C.Touch := ⟨true, 0, 4, 4, true, false, false, C.touchKind (.int 
 C's `*p` steps, as the lowered one does. -/
 theorem e2e_load_settled_steps {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
     (h : VolInstrStep G ρ vl (mem 8 seven vI2) ev ρ' m') :
-    ∃ r', VolStep L (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
+    ∃ r', VolStep L a (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
       [.loc (.blk 0 4 .whole) [sTouch]]) (mem 8 seven vI2) ev r' m' := by
   obtain ⟨-, -, _, hc⟩ := e2e_load h
   cases hc with
@@ -761,7 +764,7 @@ theorem e2e_load_settled_steps {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
 
 /-- **The right operand's write clashes too**: `v = (v = 1)`'s inner
 store pending in `f₂`, with `f₁` empty (C17 6.5.16p3). -/
-theorem e2e_store_clash_right_ub : VolUBAt L (cStoreFp [] [wTouch true]) (mem 8 zeros vI2) :=
+theorem e2e_store_clash_right_ub : VolUBAt L a (cStoreFp [] [wTouch true]) (mem 8 zeros vI2) :=
   store_sim_at _ _ fun ⟨_, _, _, hc⟩ => by
     cases hc with
     | store _ hacc _ hst hwc =>
@@ -809,7 +812,7 @@ theorem e2e_load_pick (y0 y1 y2 y3 : BitVec 8) :
     ∃ base m', VolInstrStep G ρ vl (mem 8 undefs vI2)
       (.vol false (base + 4) (.mk 32 (BitVec.ofInt 32 (C.intOfBytes true [y0, y1, y2, y3]))))
       (ρ.set ⟨.int .b32 true, ⟨2⟩⟩ (.int (C.intOfBytes true [y0, y1, y2, y3]))) m' ∧
-      ∃ r', VolStep L cLoad (mem 8 undefs vI2)
+      ∃ r', VolStep L a cLoad (mem 8 undefs vI2)
         (.vol false (base + 4) (.mk 32 (BitVec.ofInt 32 (C.intOfBytes true [y0, y1, y2, y3])))) r' m' := by
   have h₁ : (mem 8 undefs vI2).Load (.int 4 true) 4 (.blk 0 4 .whole) 0 4 _
       (.mixed ((Mem.getBytes (blk 8 undefs vI2) 4 4).map (Mem.intAByte (mem 8 undefs vI2)))) :=
@@ -834,7 +837,7 @@ theorem e2e_load_pick (y0 y1 y2 y3 : BitVec 8) :
       (.wide (xs := [y0, y1, y2, y3]) rfl h₁ (by simp [Cfg.chunkOf, Bits.bytes, Bits.n, C.Chunk.size]) (.mk rfl rfl rfl ⟨0, Nat.zero_lt_succ _, rfl⟩) h₂) hr .int
   refine ⟨base, m₁, hs, ?_⟩
   obtain ⟨b, off, m₁', v, base', m₂, bits, -, -, hvv, -, hρ, hstep⟩ :=
-    vload_volStep (L := L) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
+    vload_volStep (L := L) (a := a) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
       (ty := C.SemTestsVolatile.intTy) (fp := []) (q := .blk 0 4 .whole) rfl rfl rfl rfl rfl hs
   have hv : v = .int (C.intOfBytes true [y0, y1, y2, y3]) := by
     have := congrFun hρ ⟨.int .b32 true, ⟨2⟩⟩

@@ -203,6 +203,7 @@ theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {u σ m 
 
 @[simp] theorem mapFunc_params (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).params = f.params := rfl
 @[simp] theorem mapFunc_va (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).va = f.va := rfl
+@[simp] theorem mapFunc_resParam (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).resParam = f.resParam := rfl
 @[simp] theorem mapFunc_sig (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).sig = f.sig := rfl
 @[simp] theorem mapFunc_slots (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).slots = f.slots := rfl
 
@@ -306,6 +307,7 @@ theorem funcOk_map {f : Func} (h : FuncOk f) : FuncOk (mapFunc k f) where
   params := h.params
   paramsNodup := h.paramsNodup
   sig := h.sig
+  resVa := h.resVa
 
 theorem callTyped_map (i : Inst) : Bridge.CallTyped (mapInst k i) ↔ Bridge.CallTyped i := by
   cases i with

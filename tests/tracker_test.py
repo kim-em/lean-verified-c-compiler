@@ -38,6 +38,7 @@ with open(os.path.join(ROOT, "scripts", "tracker", "classics", "fib.c"), "rb") a
     FIB_SHA = hashlib.sha256(_f.read()).hexdigest()
 sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
 import collect  # noqa: E402
+import childenv  # noqa: E402
 import generate as gen  # noqa: E402
 import procgroup  # noqa: E402
 import tomlsubset  # noqa: E402
@@ -792,12 +793,17 @@ check("classify: fn-ptr's refusals (F5, a member of a type outside the slice) ar
 check("classify: the twin refusal (slice.fnptr-twin, fn-ptr F3b-ii) is fn-ptr's",
       ca_("slice.fnptr-twin", "an expression has type 'pointer to a function type', whose function type names "
           "'struct S' (defined at t.c:15:3), and the unit has another structure or union, 'struct S' (defined at "
-          "t.c:12:1), of the same tag and kind or, untagged, of the same member names, offsets and bit-field "
-          "layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call "
+          "t.c:12:1), of the same tag and kind or, untagged, of the same member names and bit-field "
+          "widths: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call "
           "through a pointer converted between function types naming the two may be defined in C17 where the "
           "semantics, which compares them as distinct types when this unit is the home of the function's "
           "definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision "
           "72; docs/C-SEMANTICS.md, the home of an external definition)") == ["fn-ptr"])
+check("classify: #1404's interim refusal of calls through non-rigid function pointer types is fn-ptr's",
+      ca_("slice.call", "a call with arguments through a pointer to a function type without a prototype is "
+          "outside the slice: the call may reach a function the environment defines") == ["fn-ptr"]
+      and ca_("slice.call", "a call through a pointer to a function type with a function type, an array type or "
+              "an enumerated type inside its parameter or result types is outside the slice") == ["fn-ptr"])
 check("classify: a prototyped definition's parameter differing in having a prototype (fn-ptr F3e's N2) is "
       "fn-ptr; another slice.function refusal stays functions",
       ca_("slice.function", "a parameter of the function 'g' is declared with a type whose function types differ "
@@ -2726,7 +2732,7 @@ try:
           and no_sum_[1] is not None
           and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
           and all(r_ == (None, None) for r_ in good_sums_)
-          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
+          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 4 and "json.dumps(v)}" not in runsh_)
     # The row fields of the generalised statements (docs/design/TRACKER-THEOREMS.md
     # section 3.6): world, libc, math and fact.
     def with_(**kv_):
@@ -2910,15 +2916,18 @@ try:
             tpm_.row_verdicts(tpr_, dict(run=False)),
             tpm_.row_verdicts(tpr_, dict(run=True, link=False)),
             tpm_.row_verdicts(dict(tpr_, libc=["putchar", "memset"]), dict(run=True, link=True)),
-            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["getchar"]), dict(run=True, link=True))]
-    check("theorem-proofs: a proved row without math and fact, a program not run, or run without link, and a libc"
-          " listing a function with no contract in this revision (a draft too) are a FAIL of both statements;"
-          " a bench workload is linked",
+            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["strlen"]), dict(run=True, link=True)),
+            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", "free"], world="TrackerTheorems/G/World.lean"),
+                              dict(run=True, link=True))]
+    check("theorem-proofs: a proved row without math and fact, a program not run, or run without link, a libc"
+          " listing a function with no contract in this revision (a draft too), and one listing free without"
+          " malloc, are a FAIL of both statements; a bench workload is linked",
           all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] for t_ in tpo_)
           and "math" in tpo_[0][0][3] and "not linked and run" in tpo_[1][0][3] and "not linked and run" in tpo_[2][0][3]
-          and "memset, with no contract" in tpo_[3][0][3] and "getchar, with no contract" in tpo_[4][0][3]
+          and "memset, with no contract" in tpo_[3][0][3] and "strlen, with no contract" in tpo_[4][0][3]
+          and "free without malloc" in tpo_[5][0][3]
           and tpm_.runnable(dict(run=True, bench=["fib"])))
-    # Each output function this revision gives a contract is registered, not
+    # Each function this revision gives a contract is registered, not
     # only absent from the refusal's wording: a draft (no proofs) listing it,
     # with a world (as the row loader asks of a libc other than putchar's) and
     # Lean's pair probe accepting the row (stubbed), is a SKIP of both
@@ -2928,14 +2937,179 @@ try:
     tpm_.run_probe = lambda text_: ("", None)
     tpm_.lean_output = lambda text_: (0, "PROBE-PAIR-OK\n")
     try:
-        tpd_ = {f_: tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", f_], world="TrackerTheorems/G/World.lean"),
+        tpd_ = {f_: tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", *f_.split()],
+                                           world="TrackerTheorems/G/World.lean"),
                                      dict(run=True, link=True))
-                for f_ in ("printf", "puts", "fputs")}
+                for f_ in ("printf", "puts", "fputs", "malloc", "malloc free")}
     finally:
         tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
-    check("theorem-proofs: a draft listing printf, puts or fputs (each with putchar) is a SKIP of both statements,"
-          " not a refusal for a function with no contract",
+    check("theorem-proofs: a draft listing printf, puts, fputs or malloc, or malloc and free (each with putchar),"
+          " is a SKIP of both statements, not a refusal for a function with no contract",
           all([v_[0] for v_ in t_] == ["SKIP", "SKIP"] and all(v_[3] is None for v_ in t_) for t_ in tpd_.values()))
+    # getchar (section 4.6): a draft listing it, whose programs.toml row has
+    # a committed stdin file, is a SKIP of both statements, and the pair
+    # probe is given that file's bytes (its hexadecimal digits and SHA-256)
+    # to compare with the world's stdin; a row with no stdin file is given
+    # none, and the probe refuses a world with one. Refused before Lean
+    # (neither the math closure's probe nor the pair probe runs, counted
+    # around each refusal): getchar with no stdin file, a stdin file
+    # without getchar, getchar beside fputs, and a stdin that is absolute,
+    # climbs out with '..', or is missing.
+    wc_in_ = "scripts/tracker/classics/wc.input"
+    wc_bytes_ = subprocess.run(["git", "-C", ROOT, "show", f"HEAD:{wc_in_}"], stdout=subprocess.PIPE,
+                               check=True).stdout
+    gq_ = dict(run=True, link=True, stdin=wc_in_)
+    gr_ = dict(tpr_, proofs=[], libc=["getchar", "printf"], world="TrackerTheorems/G/World.lean")
+    texts_, probes_ = [], []
+    saved_lo_, saved_rp_ = tpm_.lean_output, tpm_.run_probe
+    tpm_.run_probe = lambda text_: (probes_.append(text_), ("", None))[1]
+    tpm_.lean_output = lambda text_: (texts_.append(text_), (0, "PROBE-PAIR-OK\n"))[1]
+
+    def before_lean_(r_, q_):
+        """The verdicts of the row, and whether no probe ran for them."""
+        n_ = (len(texts_), len(probes_))
+        v_ = tpm_.row_verdicts(r_, q_)
+        return v_, (len(texts_), len(probes_)) == n_
+    # The stdin file is read from git, at HEAD, in a scratch repository
+    # with a tracked control file (in/fixture1.input): refused before Lean,
+    # a tracked symbolic link to a file outside the repository and one to
+    # an untracked file inside it, an untracked file named
+    # in/fixture[1].input (a glob that matches the control file), and an
+    # untracked file; the control file, whose checkout bytes were edited
+    # after the commit, is given its committed bytes.
+    gs_ = tempfile.mkdtemp(prefix="vcc-stdin-git-", dir=os.environ.get("TMPDIR") or "/var/tmp")
+    try:
+        gok_ = tpm_.row_verdicts(gr_, gq_)
+        n_probes_ = len(probes_)
+        gnone_ = tpm_.row_verdicts(dict(tpr_, proofs=[]), dict(run=True, link=True))
+        gbad_ = [before_lean_(dict(gr_, libc=["getchar"]), dict(run=True, link=True)),
+                 before_lean_(dict(gr_, libc=["printf"]), gq_),
+                 before_lean_(dict(gr_, libc=["getchar", "fputs"]), gq_),
+                 before_lean_(gr_, dict(gq_, stdin=os.path.join(ROOT, wc_in_))),
+                 before_lean_(gr_, dict(gq_, stdin="scripts/../scripts/tracker/classics/wc.input")),
+                 before_lean_(gr_, dict(gq_, stdin="scripts/tracker/classics/no-such.input"))]
+        n_texts_ = len(texts_)
+        # Spellings of wc's committed file with redundant '/' and '.'
+        # components read its committed bytes; one ending in '/' or '/.'
+        # is refused before Lean.
+        gspell_ = []
+        for x_ in ("./" + wc_in_, wc_in_.replace("/", "//", 1), wc_in_.replace("/", "/./", 1)):
+            gspell_.append((tpm_.row_verdicts(gr_, dict(gq_, stdin=x_)), texts_[-1]))
+        gtrail_ = [before_lean_(gr_, dict(gq_, stdin=wc_in_ + x_)) for x_ in ("/", "/.")]
+        # A missing path with a line feed is reported on one line.
+        gnl_ = before_lean_(gr_, dict(gq_, stdin="missing\npart.input"))
+        grepo_ = os.path.join(gs_, "repo")
+        os.makedirs(os.path.join(grepo_, "in"))
+        for fn_, b_ in ((os.path.join(gs_, "outside.input"), b"outside"),
+                        (os.path.join(grepo_, "in", "fixture1.input"), b"committed"),
+                        (os.path.join(grepo_, "in", "fixture[1].input"), b"untracked glob"),
+                        (os.path.join(grepo_, "in", "untracked.input"), b"untracked"),
+                        (os.path.join(grepo_, "in", "lit[1].input"), b"literal"),
+                        (os.path.join(grepo_, "in", "empty.input"), b""),
+                        (os.path.join(grepo_, "in", "a\u2028b.input"), b"sep")):
+            with open(fn_, "wb") as f_:
+                f_.write(b_)
+        os.chmod(os.path.join(grepo_, "in", "empty.input"), 0o755)
+        os.symlink("lit[1].input", os.path.join(grepo_, "in", "l\x85.input"))
+        os.symlink(os.path.join("..", "..", "outside.input"), os.path.join(grepo_, "in", "out.input"))
+        os.symlink("untracked.input", os.path.join(grepo_, "in", "inner.input"))
+        genv_ = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        for a_ in (["init", "-q"], ["add", "--", "in/fixture1.input", "in/out.input", "in/inner.input",
+                                           "in/lit[1].input", "in/empty.input", "in/a\u2028b.input", "in/l\x85.input"],
+                   ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "fixtures"]):
+            subprocess.run(["git", "-C", grepo_] + a_, check=True, env=genv_, stdout=subprocess.DEVNULL)
+        # A replacement object for in/lit[1].input's blob, which the
+        # checker ignores (git --no-replace-objects).
+        grb_ = subprocess.run(["git", "-C", grepo_, "hash-object", "-w", "--stdin"], input=b"replaced", check=True,
+                              env=genv_, stdout=subprocess.PIPE).stdout.decode().strip()
+        glo_ = subprocess.run(["git", "-C", grepo_, "rev-parse", "HEAD:in/lit[1].input"], check=True, env=genv_,
+                              stdout=subprocess.PIPE).stdout.decode().strip()
+        subprocess.run(["git", "-C", grepo_, "replace", glo_, grb_], check=True, env=genv_)
+        with open(os.path.join(grepo_, "in", "fixture1.input"), "wb") as f_:
+            f_.write(b"edited")
+        saved_repo_ = tpm_.REPO
+        tpm_.REPO = grepo_
+        try:
+            ggit_ = [before_lean_(gr_, dict(gq_, stdin=x_))
+                     for x_ in ("in/out.input", "in/inner.input", "in/fixture[1].input", "in/untracked.input")]
+            gedit_ = tpm_.row_verdicts(gr_, dict(gq_, stdin="in/fixture1.input"))
+            gedit_text_ = texts_[-1]
+            # Accepted: a committed file whose name holds brackets, with
+            # its own bytes, and an empty executable file (mode 100755),
+            # as an empty stdin. A path with a line separator is shown
+            # escaped, on one line: a file without getchar, a symbolic
+            # link.
+            glit_ = (tpm_.row_verdicts(gr_, dict(gq_, stdin="in/lit[1].input")), texts_[-1])
+            gempty_ = (tpm_.row_verdicts(gr_, dict(gq_, stdin="in/empty.input")), texts_[-1])
+            gsep_ = [before_lean_(dict(gr_, libc=["printf"]), dict(gq_, stdin="in/a\u2028b.input")),
+                     before_lean_(gr_, dict(gq_, stdin="in/l\x85.input"))]
+        finally:
+            tpm_.REPO = saved_repo_
+    finally:
+        tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
+        shutil.rmtree(gs_, ignore_errors=True)
+    check("theorem-proofs: a getchar draft with a committed stdin file is a SKIP of both statements, its probe"
+          " comparing the world's stdin with the file's bytes; a row with no stdin file is probed for none",
+          [v_[0] for v_ in gok_] == ["SKIP", "SKIP"] and [v_[0] for v_ in gnone_] == ["SKIP", "SKIP"]
+          and n_texts_ == 2 and n_probes_ >= 1 and f'got == "{wc_bytes_.hex()}"' in texts_[0]
+          and hashlib.sha256(wc_bytes_).hexdigest() in texts_[0] and "Option.some 2" in texts_[0]
+          and "sd.isAppOf ``Option.none" in texts_[1] and wc_bytes_.hex() not in texts_[1])
+    check("theorem-proofs: getchar without a stdin file, a stdin file without getchar, getchar beside fputs, and a"
+          " stdin that is absolute, has '..' or is missing are a FAIL of both statements, before Lean",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ for t_, nl_ in gbad_)
+          and "has no stdin file" in gbad_[0][0][0][3] and "does not list getchar" in gbad_[1][0][0][3]
+          and "beside fputs" in gbad_[2][0][0][3] and "not a relative path" in gbad_[3][0][0][3]
+          and "not a relative path" in gbad_[4][0][0][3]
+          and "not a file committed at this repository's HEAD" in gbad_[5][0][0][3])
+    check("theorem-proofs: a stdin file is HEAD's regular blob, read from git: a tracked symbolic link (out of the"
+          " repository, or to an untracked file in it), an untracked file whose name is a glob matching a tracked"
+          " one, and an untracked file are a FAIL of both statements before Lean; an edited checkout is probed"
+          " with the committed bytes",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ for t_, nl_ in ggit_)
+          and all("is a symbolic link at this repository's HEAD" in ggit_[k_][0][0][3] for k_ in (0, 1))
+          and all("not a file committed at this repository's HEAD" in ggit_[k_][0][0][3] for k_ in (2, 3))
+          and [v_[0] for v_ in gedit_] == ["SKIP", "SKIP"]
+          and f'got == "{b"committed".hex()}"' in gedit_text_ and b"edited".hex() not in gedit_text_
+          and hashlib.sha256(b"committed").hexdigest() in gedit_text_)
+    one_line_ = lambda why_: len(why_.splitlines()) == 1
+    check("theorem-proofs: a stdin path with redundant '/' and '.' components reads the committed file's bytes, one"
+          " ending in '/' or '/.' is refused before Lean; a bracketed name committed is read literally, its"
+          " replacement object ignored, and an empty executable file is an empty stdin",
+          all([v_[0] for v_ in t_] == ["SKIP", "SKIP"] and f'got == "{wc_bytes_.hex()}"' in x_ for t_, x_ in gspell_)
+          and all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ and "ends in '/' or '/.'" in t_[0][3]
+                  for t_, nl_ in gtrail_)
+          and [v_[0] for v_ in glit_[0]] == ["SKIP", "SKIP"] and f'got == "{b"literal".hex()}"' in glit_[1]
+          and b"replaced".hex() not in glit_[1]
+          and [v_[0] for v_ in gempty_[0]] == ["SKIP", "SKIP"] and 'got == ""' in gempty_[1]
+          and "(0 bytes, SHA-256 " + hashlib.sha256(b"").hexdigest() in gempty_[1])
+    check("theorem-proofs: a stdin path's line separators are shown escaped, each refusal on one line (a missing"
+          " file, one without getchar, a symbolic link)",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ and one_line_(t_[0][3])
+              for t_, nl_ in [gnl_] + gsep_)
+          and "missing\\x0apart.input is not a file committed" in gnl_[0][0][3]
+          and "in/a\\u2028b.input, and the row's libc does not list getchar" in gsep_[0][0][0][3]
+          and "in/l\\x85.input is a symbolic link" in gsep_[1][0][0][3])
+    # The probe's messages naming the stdin path are whole Lean string
+    # literals, in theorem-ast.py's escapes: a path with '"', a backslash
+    # and braces is written escaped, and reads back as itself.
+    tas_q_ = importlib.util.spec_from_file_location("theorem_ast_q_", os.path.join(ROOT, "scripts", "tracker",
+                                                                                 "theorem-ast.py"))
+    tam_q_ = importlib.util.module_from_spec(tas_q_)
+    tas_q_.loader.exec_module(tam_q_)
+    qpath_ = 'in/a "b" \\x{c}.input'
+    qtext_ = tpm_.pair_text(gr_, "TrackerTheorems.Fib.Program", ["TrackerTheorems"], "TrackerTheorems.G.World",
+                            gr_["libc"], None, (qpath_, b"ab"))
+    qlits_ = [ln_.strip()[len("throwError (toMessageData "):-1] for ln_ in qtext_.splitlines()
+              if ln_.strip().startswith("throwError (toMessageData ")]
+    qsamples_ = [qpath_, "tab\there\nnl \x7f ext" + "ern {x}"]
+    check("theorem-proofs: the probe's messages naming the stdin path are Lean string literals that read back as"
+          " the message, the path's quotes, backslash and braces included",
+          [tam_q_.lean_unstring(l_) for l_ in qlits_]
+          == ["PROBE-PAIR-FAIL the world has no stdin, and the row's programs.toml row has the stdin file " + qpath_,
+              "PROBE-PAIR-FAIL the world's stdin is not the bytes of the row's stdin file " + qpath_
+              + f" (2 bytes, SHA-256 {hashlib.sha256(b'ab').hexdigest()})"]
+          and qpath_ not in qtext_
+          and all(tpm_.lean_string(x_) == tam_q_.lean_string(x_) for x_ in qsamples_))
     # A bench row is linked only if it resolves to one bench workload:
     # `bench = []`, two workloads or an unknown one builds no linked
     # program, and is a FAIL of both statements as not run.
@@ -3916,6 +4090,27 @@ try:
     check("collect: a negative --run-reps is refused",
           raises(lambda: collect.main(["--lean-cc", "x", "--run-reps", "-1", "--out", os.path.join(work, "neg.json")]),
                  SystemExit))
+    # collect.py removes GCC's search-path and dependency-file variables
+    # (bench/run.py's SEARCH_UNSET_ENV) as well as the option overrides
+    # before any compile; an unknown --only is refused after that.
+    cse_vars_ = list(collect.load_bench_run().UNSET_ENV + collect.load_bench_run().SEARCH_UNSET_ENV)
+    cse_saved_ = {k_: os.environ.get(k_) for k_ in cse_vars_ + ["BENCH_CACHE"]}
+    try:
+        for k_ in cse_vars_:
+            os.environ[k_] = os.path.join(work, "cse-" + k_)
+        cse_rc_ = raises(lambda: collect.main(["--lean-cc", "x", "--only", "no-such", "--out",
+                                               os.path.join(work, "cse.json")]), SystemExit)
+        cse_left_ = [k_ for k_ in cse_vars_ if k_ in os.environ]
+    finally:
+        for k_, v_ in cse_saved_.items():
+            if v_ is None:
+                os.environ.pop(k_, None)
+            else:
+                os.environ[k_] = v_
+    check("collect: CPATH, C_INCLUDE_PATH, GCC_EXEC_PREFIX, COMPILER_PATH, DEPENDENCIES_OUTPUT and the rest of"
+          " bench/run.py's UNSET_ENV and SEARCH_UNSET_ENV are removed before any compile" + f" [left: {cse_left_}]",
+          cse_rc_ and cse_left_ == [] and {"CPATH", "C_INCLUDE_PATH", "GCC_EXEC_PREFIX", "COMPILER_PATH",
+                                           "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"} <= set(cse_vars_))
     # With --run-reps 0, nothing timed: the checked run is described alone.
     rt_r0_ = gen.program_html(rt_res_["programs"][0], dict(rt_res_, run_reps=0), {}, ubs, {}, gen.REPO_URL)
     check("generate: a collection with no timed runs says so, not a median of 0 runs",
@@ -4570,8 +4765,10 @@ try:
     # fetched record's file is refused, though that file gives no system
     # file (a quoted include into .cache/bench, or into $BENCH_CACHE
     # elsewhere). The stand-in writes the record it is given (EREC) and its
-    # object unless NOOBJ is set.
-    el_cc_ = ('rec=; obj=; prev=\nfor a; do [ "$prev" = -o ] && obj=$a; case $a in -fvcc-ast-record=*) '
+    # object unless NOOBJ is set, both read from files beside it (its
+    # environment is only what theorem-ast.py gives lean-cc).
+    el_cc_ = ('EREC=$(cat "$0.erec"); NOOBJ=$(cat "$0.noobj" 2>/dev/null || :)\n'
+              'rec=; obj=; prev=\nfor a; do [ "$prev" = -o ] && obj=$a; case $a in -fvcc-ast-record=*) '
               'rec=${a#-fvcc-ast-record=};; esac; prev=$a; done\n'
               'cp "$EREC" "$rec"\nif [ "${NOOBJ:-}" = empty ]; then : > "$obj"; elif [ -z "${NOOBJ:-}" ]; then'
               ' echo obj > "$obj"; fi\n')
@@ -4582,17 +4779,21 @@ try:
     el_cache_ = os.path.join(work, "el-cache")
     os.makedirs(os.path.join(el_cache_, "r"), exist_ok=True)
 
-    def el_(reads, noobj=False, cache=None, src="scripts/tracker/classics/wc.c"):
+    def el_(reads, noobj=False, cache=None, src="scripts/tracker/classics/wc.c", source=None):
         doc_ = "unit document"
         rec_ = os.path.join(work, "el-rec.json")
         with open(rec_, "w") as f:
             json.dump({"unit": {"document": doc_, "sha256": hashlib.sha256(doc_.encode()).hexdigest()},
                        "intakeInputs": {"kind": "system-files", "systemFiles": []},
-                       "source": {"reads": reads}}, f)
-        saved_ = {k_: os.environ.get(k_) for k_ in ("EREC", "NOOBJ", "BENCH_CACHE")}
-        os.environ["EREC"] = rec_
+                       "source": dict({"reads": reads, "cpath": "", "cIncludePath": ""}, **(source or {}))}, f)
+        saved_ = {k_: os.environ.get(k_) for k_ in ("BENCH_CACHE",)}
+        with open(el_bin_ + ".erec", "w") as f:
+            f.write(rec_)
+        if os.path.exists(el_bin_ + ".noobj"):
+            os.remove(el_bin_ + ".noobj")
         if noobj:
-            os.environ["NOOBJ"] = noobj if isinstance(noobj, str) else "1"
+            with open(el_bin_ + ".noobj", "w") as f:
+                f.write(noobj if isinstance(noobj, str) else "1")
         if cache:
             os.environ["BENCH_CACHE"] = cache
         try:
@@ -4607,6 +4808,9 @@ try:
                 else:
                     os.environ[k_] = v_
     el_ok_ = el_(["/usr/include/stdio.h"])
+    el_cpath_ = [el_(["/usr/include/stdio.h"], source={k_: "/opt/inc"}) for k_ in ("cpath", "cIncludePath")]
+    check("theorem-ast: a record that says its compile read CPATH or C_INCLUDE_PATH is refused",
+          all(x_ is not None and "include-path variable" in x_ for x_ in el_cpath_))
     el_noobj_ = el_(["/usr/include/stdio.h"], noobj=True)
     el_rel_ = el_([".cache/bench/r/x.h"])
     el_abs_ = el_([os.path.join(el_cache_, "r", "x.h")], cache=el_cache_)
@@ -4690,6 +4894,816 @@ try:
     check("theorem-ast: a read under a sibling of the bench cache whose name starts with the cache's is no"
           " fetched file; a primary source that resolves (by a symbolic link) into the cache is refused",
           el_sib_ is None and el_src_ is not None and "resolves to a fetched record's file" in el_src_)
+    # A row of several units (theoremrows.units_recipe; theorem-ast.py and
+    # theorem-proofs.py apply the one rule): its srcs under its root, then
+    # its repo_srcs (collect.py's link order), its repo_incs then its incs,
+    # and its defines, each joined to its operand; one constant per unit,
+    # named after its source.
+    mu_row_ = dict(name="nauty-canon16", title="t", kind="software", record="nauty", root="nauty/unpacked/nauty2_9_3",
+                   repo_srcs=["scripts/tracker/packages/nauty/canon16.c"],
+                   srcs=["nauty.c", "nautil.c", "naugraph.c", "schreier.c", "naurng.c"],
+                   incs=["."], repo_incs=["scripts/tracker/packages/nauty"],
+                   defs=["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"], link=True, run=True,
+                   driver_calls="canon16's canonical labelling once")
+    mu_ok_ = theoremrows.units_recipe("nauty-canon16", mu_row_)
+
+    def mu_err_(**kw_):
+        try:
+            theoremrows.units_recipe("x", dict(mu_row_, **kw_))
+            return None
+        except ValueError as e:
+            return str(e)
+    mu_bad_ = {"nodash": mu_err_(defs=["WORDSIZE=64"]), "level": mu_err_(defs=["-O2"]),
+               "libs": mu_err_(libs=["-lm"]), "gen": mu_err_(gen=["scripts/g.sh"]),
+               "twice": mu_err_(repo_srcs=["scripts/tracker/packages/nauty/nauty.c"]),
+               "name": mu_err_(repo_srcs=["scripts/tracker/packages/nauty/canon-16.c"]),
+               "notc": mu_err_(repo_srcs=["scripts/tracker/packages/nauty/canon16.h"]),
+               "dots": mu_err_(srcs=["../x/nauty.c", "nautil.c"]),
+               "incdots": mu_err_(incs=[".."]), "abs": mu_err_(repo_incs=["/usr/include"]),
+               "root": mu_err_(root="other/unpacked"), "record": mu_err_(record="../x"),
+               "nodc": mu_err_(driver_calls=None), "blankdc": mu_err_(driver_calls=" "),
+               "nulsrc": mu_err_(srcs=["na\0/nauty.c", "nautil.c"]), "nuldef": mu_err_(defs=["-DA=\0"])}
+    mu_nodc_ok_ = theoremrows.units_recipe("x", dict({k_: v_ for k_, v_ in mu_row_.items() if k_ != "driver_calls"},
+                                                    run=False))
+    check("theorem rows: a row of several units gives its srcs under its root, then its repo_srcs, each named after"
+          " its source, its repo_incs then its incs, and its defines; defines not joined to -D/-U, a level,"
+          " libraries, a generation step, two units of one name, a name that is no Lean identifier or no .c, a '..'"
+          " component, an absolute path, a root outside its record, a bad record, a NUL in a path or define, and a run"
+          " through a driver without a nonblank driver_calls (collect.py's rule) are refused",
+          [c_ for c_, _, _ in mu_ok_["units"]] == ["nauty", "nautil", "naugraph", "schreier", "naurng", "canon16"]
+          and mu_ok_["units"][0] == ("nauty", "cache", "nauty/unpacked/nauty2_9_3/nauty.c")
+          and mu_ok_["units"][-1] == ("canon16", "repo", "scripts/tracker/packages/nauty/canon16.c")
+          and mu_ok_["incs"] == [("repo", "scripts/tracker/packages/nauty"), ("cache", "nauty/unpacked/nauty2_9_3")]
+          and mu_ok_["defs"] == mu_row_["defs"]
+          and all(v_ is not None for v_ in mu_bad_.values())
+          and "not a define" in mu_bad_["nodash"] and "not a define" in mu_bad_["level"]
+          and "has no libs" in mu_bad_["libs"] and "has no gen" in mu_bad_["gen"]
+          and "two of its units are named 'nauty'" in mu_bad_["twice"]
+          and "a Lean identifier" in mu_bad_["name"] and "a Lean identifier" in mu_bad_["notc"]
+          and all("no '..' component" in mu_bad_[k_] for k_ in ("dots", "incdots", "abs"))
+          and "not in its record" in mu_bad_["root"] and "not a record's name" in mu_bad_["record"]
+          and all("needs driver_calls" in mu_bad_[k_] for k_ in ("nodc", "blankdc"))
+          and "nor a NUL" in mu_bad_["nulsrc"] and "not a define" in mu_bad_["nuldef"]
+          and len(mu_nodc_ok_["units"]) == 6
+          and theoremrows.several_units(mu_row_)
+          and not theoremrows.several_units(dict(mu_row_, srcs=[], repo_srcs=["a.c"]))
+          and not theoremrows.several_units(dict(mu_row_, bench=["fib"])))
+    # theorem-proofs.py: a row of several units checks the statement's units
+    # against the recipe's constants, in link order, each declared in the
+    # ast module (the pair probe's text; Lean stubbed); a row whose recipe
+    # is refused fails both statements before any Lean.
+    mu_tr_ = dict(program="nauty-canon16", namespace="TrackerTheorems.NautyCanon",
+                  ast="TrackerTheorems/NautyCanon/Program.lean", file="TrackerTheorems/NautyCanon/Spec.lean",
+                  statements=["CSpec", "MachineSpec"], proofs=[], libc=["putchar"])
+    mu_seen_ = []
+    saved_lo_ = tpm_.lean_output
+    tpm_.lean_output = lambda text_: (mu_seen_.append(text_), (0, "PROBE-PAIR-OK\n"))[1]
+    try:
+        mu_v_ = tpm_.row_verdicts(mu_tr_, mu_row_)
+        mu_vbad_ = tpm_.row_verdicts(mu_tr_, dict(mu_row_, defs=["WORDSIZE=64"]))
+    finally:
+        tpm_.lean_output = saved_lo_
+    mu_want_ = [f"unless us[{k_}]!.isConstOf `TrackerTheorems.NautyCanon.{c_} && modOf"
+                f" `TrackerTheorems.NautyCanon.{c_} == some `TrackerTheorems.NautyCanon.Program do"
+                for k_, c_ in enumerate(["nauty", "nautil", "naugraph", "schreier", "naurng", "canon16"])]
+    check("theorem-proofs: a row of several units has its statement's units checked as its constants in link order,"
+          " each declared in the ast module, and their number; a row of several units whose recipe is refused is a"
+          " FAIL of both statements, with no Lean run",
+          [v_[0] for v_ in mu_v_] == ["SKIP", "SKIP"] and len(mu_seen_) == 1
+          and all(w_ in mu_seen_[0] for w_ in mu_want_)
+          and [mu_seen_[0].index(w_) for w_ in mu_want_] == sorted(mu_seen_[0].index(w_) for w_ in mu_want_)
+          and "unless us.length == 6 do" in mu_seen_[0] and 'getString! == "program"' not in mu_seen_[0]
+          and [v_[0] for v_ in mu_vbad_] == ["FAIL", "FAIL"] and "not a define" in mu_vbad_[0][3])
+    # theorem-ast.py on a row of several units, with lean-cc: a driver of
+    # this repository (tests/tracker-units/driver.c) including a
+    # header of a stand-in fetched record (lib.h, beside lib.c and util.c,
+    # copied into a scratch bench cache) and one of its repo_incs, compiled
+    # with the row's define. Written, then checked (PASS); then broken one
+    # way at a time.
+    mu_cc_ = os.environ.get("VCC_TRACKER_LEAN_CC") or os.path.join(ROOT, ".lake", "build", "bin", "lean-cc")
+    if not (os.path.isfile(mu_cc_) and os.access(mu_cc_, os.X_OK)):
+        check(f"theorem-ast: a row of several units, through lean-cc ({mu_cc_}; build lean-cc first)", False)
+    else:
+        mu_dir_ = os.path.join(work, "units")
+        mu_cache_ = os.path.join(mu_dir_, "cache")
+        mu_rec_ = os.path.join(mu_cache_, "fx", "src")
+        os.makedirs(mu_rec_)
+        os.makedirs(os.path.join(mu_cache_, "other"))
+        for n_ in ("lib.c", "lib.h", "util.c"):
+            shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", n_), mu_rec_)
+        mu_prog_ = ('[[program]]\nname = "fx-units"\ntitle = "t"\nkind = "software"\nrecord = "fx"\nroot = "fx/src"\n'
+                    'srcs = ["lib.c", "util.c"]\nrepo_srcs = ["tests/tracker-units/driver.c"]\n'
+                    'incs = ["."]\nrepo_incs = ["tests/tracker-units/include"]\ndefs = ["-DSCALE=3"]\n'
+                    'link = true\nrun = true\ndriver_calls = "lib_scale once"\n')
+        mu_thm_ = ('[[theorem]]\nprogram = "fx-units"\nnamespace = "TrackerTheorems.FxUnits"\n'
+                   'ast = "TrackerTheorems/FxUnits/Program.lean"\nfile = "TrackerTheorems/FxUnits/Spec.lean"\n'
+                   'statements = ["CSpec", "MachineSpec"]\nsummary = "A scratch row"\n')
+        mu_pt_, mu_tt_ = os.path.join(mu_dir_, "programs.toml"), os.path.join(mu_dir_, "theorems.toml")
+        mu_mod_ = os.path.join(mu_dir_, "TrackerTheorems", "FxUnits", "Program.lean")
+        with open(mu_tt_, "w") as f:
+            f.write(mu_thm_)
+        mu_saved_ = (tam_.PROGRAMS, tam_.THEOREMS, tam_.AST_ROOT, tam_.verify_record, tam_.MANIFEST)
+        mu_env_saved_ = {k_: os.environ.get(k_) for k_ in ("BENCH_CACHE", "BENCH_MANIFEST", "TMPDIR", "CPATH",
+                                                          "C_INCLUDE_PATH", "DEPENDENCIES_OUTPUT", "BASH_ENV",
+                                                          "ENV", "SHELLOPTS", "UNZIP", "ZIPINFO", "FOO_TEST",
+                                                          "TAR_OPTIONS", "XDG_CACHE_HOME")}
+        # A dependency file the environment names (DEPENDENCIES_OUTPUT): gcc
+        # (the search-list probe) would write it, and lean-cc refuses to run
+        # with it set; no child gets it (childenv.child_env).
+        mu_deps_ = os.path.join(mu_dir_, "deps.d")
+        mu_tmp_ = os.path.join(mu_dir_, "tmp")
+        os.makedirs(mu_tmp_)
+        # A scratch manifest naming the stand-in record (verify_record reads
+        # which records exist from it).
+        mu_man_ = os.path.join(mu_dir_, "MANIFEST")
+        with open(mu_man_, "w") as f:
+            f.write("[fx]\nkind: tool\n")
+        # Include-path variables the compiles must not see: a directory with a
+        # header of the name the driver includes (CPATH), and one of a system
+        # header's (C_INCLUDE_PATH).
+        mu_envinc_ = os.path.join(mu_dir_, "envinc")
+        os.makedirs(mu_envinc_)
+        for n_ in ("cfg.h", "stddef.h"):
+            with open(os.path.join(mu_envinc_, n_), "w") as f:
+                f.write("#define FROM_ENV 1\n")
+
+        def mu_restore_env_():
+            for k_, v_ in mu_env_saved_.items():
+                if v_ is None:
+                    os.environ.pop(k_, None)
+                else:
+                    os.environ[k_] = v_
+
+        def mu_run_(args_, prog_=mu_prog_, verify_=lambda rec_: None, cache_=mu_cache_, tmp_=mu_tmp_, prog_name_="fx-units",
+                    env_=None):
+            with open(mu_pt_, "w") as f:
+                f.write(prog_)
+            tam_.PROGRAMS, tam_.THEOREMS, tam_.AST_ROOT, tam_.verify_record = mu_pt_, mu_tt_, mu_dir_, verify_
+            tam_.MANIFEST = mu_man_
+            os.environ.update(BENCH_CACHE=cache_, TMPDIR=tmp_, CPATH=mu_envinc_, C_INCLUDE_PATH=mu_envinc_,
+                              DEPENDENCIES_OUTPUT=mu_deps_, **(env_ or {}))
+            buf_, ebuf_ = io.StringIO(), io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf_), contextlib.redirect_stderr(ebuf_):
+                    rc_ = tam_.main(["--lean-cc", mu_cc_, *args_, prog_name_])
+            finally:
+                tam_.PROGRAMS, tam_.THEOREMS, tam_.AST_ROOT, tam_.verify_record, tam_.MANIFEST = mu_saved_
+                mu_restore_env_()
+            return rc_, buf_.getvalue() + ebuf_.getvalue()
+        # The records the checker's own compiles produce (record_of), for
+        # what their preprocessing read.
+        mu_ro_real_, mu_w_reads_ = tam_.record_of, []
+
+        def mu_ro_spy_(*a_, **kw_):
+            out_ = mu_ro_real_(*a_, **kw_)
+            mu_w_reads_.append((out_.get("source") or {}).get("reads") or [])
+            return out_
+        tam_.record_of = mu_ro_spy_
+        try:
+            mu_w_ = mu_run_([])
+        finally:
+            tam_.record_of = mu_ro_real_
+        mu_text_ = open(mu_mod_, encoding="utf-8").read() if os.path.isfile(mu_mod_) else ""
+        # (If none was written, the cases below write theirs, and fail.)
+        os.makedirs(os.path.dirname(mu_mod_), exist_ok=True)
+        mu_c_ = mu_run_(["--check"])
+        # Each unit's document is the one lean-cc records for its source with
+        # the row's include directories and defines, compiled on its own.
+        mu_docs_ = []
+        mu_cwd_ = os.path.join(mu_dir_, "own")
+        os.makedirs(mu_cwd_)
+        os.symlink(ROOT, os.path.join(mu_cwd_, "repo"))
+        os.symlink(mu_cache_, os.path.join(mu_cwd_, "cache"))
+        mu_sys_, mu_own_rc_ = [], []
+        # The independent compiles' own clean environment (the deliberately
+        # set variables go to the checker's runs only).
+        mu_own_xdg_ = os.path.join(mu_dir_, "own-xdg")
+        os.makedirs(mu_own_xdg_)
+        mu_clean_ = childenv.child_env(TMPDIR=os.path.abspath(mu_tmp_), XDG_CACHE_HOME=mu_own_xdg_)
+        # The inherited variables every child gets, as far as this process
+        # has them.
+        mu_base_keys_ = {k_ for k_ in childenv.INHERITED if k_ in os.environ} | {"LC_ALL"}
+        for k_, src_ in enumerate(["cache/fx/src/lib.c", "cache/fx/src/util.c",
+                                   "repo/tests/tracker-units/driver.c"]):
+            rj_ = os.path.join(mu_dir_, f"own{k_}.json")
+            ro_ = procgroup.run_group([mu_cc_, "-O1", "-std=gnu17", "-Irepo/tests/tracker-units/include",
+                                       "-Icache/fx/src", "-DSCALE=3", "-c", "-x", "c", src_, "-o",
+                                       os.path.join(mu_dir_, f"own{k_}.o"), "-fvcc-ast-record=" + rj_], 600,
+                                      cwd=mu_cwd_, input=None, text=True, tmpdir=mu_tmp_, env=mu_clean_)
+            mu_own_rc_.append((ro_.returncode, ro_.stdout + ro_.stderr))
+            if ro_.returncode != 0:
+                mu_docs_.append(None)
+                continue
+            with open(rj_, encoding="utf-8") as f:
+                rjv_ = json.load(f)
+            mu_docs_.append(rjv_["unit"]["document"])
+            mu_sys_.append(rjv_["intakeInputs"]["systemFiles"])
+        mu_lits_ = [tam_.lean_unstring(x_[len("  ast_document% "):]) for x_ in tam_.DOC_LINE.findall(mu_text_)]
+        mu_union_ = sorted({h_ for l_ in mu_sys_ for h_ in l_ if not h_.startswith("<cfrontend-include>/")})
+        check("theorem-ast: a row of several units (a driver of this repository including a fetched header, a record's"
+              " two units, an include directory of each and a define) is written as one constant per unit in link"
+              " order, each the document lean-cc records for that unit compiled on its own, and its check passes,"
+              " with CPATH, C_INCLUDE_PATH and DEPENDENCIES_OUTPUT set (not seen by its compiles or its search-list"
+              " probe: no dependency file written); its system headers are every unit's,"
+              " each once, a frontend header (<cfrontend-include>/math.h) accepted and not listed"
+              + "".join(f" [own compile {k_}: {rc_} {o_.strip()[:300]}]" for k_, (rc_, o_) in enumerate(mu_own_rc_)
+                        if rc_ != 0)
+              + ("" if mu_c_[0] == 0 else f" [{mu_w_[1].strip()[:300]} {mu_c_[1].strip()[:300]}]"),
+              all(rc_ == 0 for rc_, _ in mu_own_rc_)
+              and mu_w_[0] == 0 and mu_c_[0] == 0 and "PASS fx-units: TrackerTheorems/FxUnits/Program.lean is the 3 units"
+              in mu_c_[1]
+              and not os.path.exists(mu_deps_) and len(mu_sys_) == 3
+              and "<cfrontend-include>/math.h" in mu_sys_[0] and len(mu_union_) > len(mu_sys_[0]) - 1
+              and [p_ for _, p_ in tam_.listed_headers(mu_text_)] == mu_union_
+              and any("stddef.h" in h_ for h_ in mu_union_) and any(h_.endswith("/math.h") for h_ in mu_union_)
+              and [m_ for m_ in re.findall(r"^def (\w+) : LeanCFrontend.Ast.Program :=$", mu_text_, re.M)]
+              == ["lib", "util", "driver"]
+              and mu_lits_ == mu_docs_ and len(set(mu_docs_)) == 3
+              and "cache/fx/src/lib.h" in mu_docs_[2] and "FROM_ENV" not in "".join(mu_docs_)
+              and len(mu_w_reads_) == 3 and not any("envinc" in x_ for l_ in mu_w_reads_ for x_ in l_)
+              and "repo/tests/tracker-units/include/cfg.h" in mu_w_reads_[2]
+              and any(x_.endswith("stddef.h") for x_ in mu_w_reads_[2])
+              and re.findall(r"^Source: [0-9a-f]{64}  (.*)$", mu_text_, re.M)
+              == ["cache/fx/src/lib.c", "cache/fx/src/util.c", "repo/tests/tracker-units/driver.c"]
+              and "    lean-cc -O1 -std=gnu17 -Irepo/tests/tracker-units/include -Icache/fx/src -DSCALE=3"
+              " -c -x c repo/tests/tracker-units/driver.c" in mu_text_)
+        # The row's defines, its order of units or its units changed: the
+        # module is not the row's, a FAIL before anything is compiled; and
+        # rewritten, the documents differ (another define, another unit).
+        mu_neg_ = {"defs": mu_run_(["--check"], mu_prog_.replace('"-DSCALE=3"', '"-DSCALE=4"')),
+                   "order": mu_run_(["--check"], mu_prog_.replace('["lib.c", "util.c"]', '["util.c", "lib.c"]')),
+                   "missing": mu_run_(["--check"], mu_prog_.replace('["lib.c", "util.c"]', '["lib.c"]')),
+                   "incs": mu_run_(["--check"], mu_prog_.replace('incs = ["."]\n', 'incs = [".", "."]\n'))}
+        mu_nmiss_ = mu_neg_.pop("missing")
+        mu_regen_ = mu_run_([], mu_prog_.replace('["lib.c", "util.c"]', '["util.c", "lib.c"]'))
+        check("theorem-ast: a module of several units is refused, before any compile, for a row whose defines, order of"
+              " units, units or include directories are not the ones it records, and says to move the stale module"
+              " aside before regenerating it; so does a regeneration that will not overwrite it"
+              + "".join(f" [{k_}: {rc_} {o_.strip()[:300]}]" for k_, (rc_, o_) in mu_neg_.items()
+                        if not (rc_ == 1 and "is not the module of this row's units" in o_)),
+              all(rc_ == 1 and "FAIL fx-units: TrackerTheorems/FxUnits/Program.lean is not the module of this row's"
+                  " units (in link order)" in o_ and "move the stale module aside" in o_ for rc_, o_ in mu_neg_.values())
+              and mu_regen_[0] == 2 and "not overwritten (if it is a stale module of this row, move it aside" in mu_regen_[1]
+              and mu_nmiss_[0] == 1 and "has not exactly 2 document lines and 2 Document digests" in mu_nmiss_[1])
+        # Two units' documents swapped (each with its digest): the module is
+        # well formed and the row's, but not the units lean-cc compiles.
+        mu_dl_ = tam_.DOC_LINE.findall(mu_text_)
+        mu_ds_ = re.findall(r"^Document: [0-9a-f]{64}$", mu_text_, re.M)
+        # (No module written: nothing to swap, and the check below fails.)
+        mu_sw_ = mu_text_ if len(mu_dl_) >= 2 and len(mu_ds_) >= 2 else ""
+        for a_, b_ in (((mu_dl_[0], "\0A"), (mu_dl_[1], mu_dl_[0]), ("\0A", mu_dl_[1]),
+                        (mu_ds_[0], "\0B"), (mu_ds_[1], mu_ds_[0]), ("\0B", mu_ds_[1])) if mu_sw_ else ()):
+            mu_sw_ = mu_sw_.replace(a_, b_, 1)
+        with open(mu_mod_, "w", encoding="utf-8") as f:
+            f.write(mu_sw_)
+        mu_swc_ = mu_run_(["--check"])
+        # A source of the record changed after the module was written: a FAIL.
+        with open(mu_mod_, "w", encoding="utf-8") as f:
+            f.write(mu_text_)
+        with open(os.path.join(mu_rec_, "util.c"), "a") as f:
+            f.write("/* changed */\n")
+        mu_chg_ = mu_run_(["--check"])
+        shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", "util.c"), mu_rec_)
+        # The record missing (another, empty, bench cache): a SKIP, and under
+        # --gate a FAIL as a missing prerequisite; a record bench/fetch.sh
+        # does not verify is a FAIL.
+        mu_empty_ = os.path.join(mu_dir_, "empty-cache")
+        os.makedirs(mu_empty_)
+        mu_skip_ = mu_run_(["--check"], verify_=mu_saved_[3], cache_=mu_empty_)
+        mu_gate_ = mu_run_(["--check", "--gate"], verify_=mu_saved_[3], cache_=mu_empty_)
+        mu_unv_ = mu_run_(["--check"], verify_=lambda rec_: (False, "bench/fetch.sh --verify-only refuses it"))
+        mu_again_ = mu_run_(["--check"])
+        check("theorem-ast: a module of several units whose documents are swapped between two units, or whose record's"
+              " source changed, fails; a record not in the bench cache is a SKIP, and under --gate a FAIL as a missing"
+              " prerequisite; one that does not verify fails; restored, it passes",
+              mu_swc_[0] == 1 and "is not the units lean-cc compiles now" in mu_swc_[1]
+              and mu_chg_[0] == 1 and "records sources of the record fx that are not those of the bench cache"
+              in mu_chg_[1]
+              and mu_skip_[0] == 0 and "SKIP fx-units: the record fx is not in the bench cache" in mu_skip_[1]
+              and mu_gate_[0] == 1 and "FAIL fx-units: a missing prerequisite: the record fx is not in the bench"
+              in mu_gate_[1]
+              and mu_unv_[0] == 1 and "FAIL fx-units: bench/fetch.sh --verify-only refuses it" in mu_unv_[1]
+              and mu_again_[0] == 0 and "PASS fx-units" in mu_again_[1])
+        # A refresh of the record between its verification and the units'
+        # compiles (a header changed after the first compile): the record is
+        # verified again after the compiles, and the check fails.
+        mu_lib_h_ = os.path.join(mu_rec_, "lib.h")
+        mu_lib_sha_ = hashlib.sha256(open(mu_lib_h_, "rb").read()).hexdigest()
+        mu_vcalls_ = []
+
+        def mu_vref_(rec_):
+            mu_vcalls_.append(rec_)
+            same_ = hashlib.sha256(open(mu_lib_h_, "rb").read()).hexdigest() == mu_lib_sha_
+            return None if same_ else (False, "bench/fetch.sh --verify-only refuses the record fx")
+        mu_ro_saved_ = tam_.record_of
+
+        def mu_ro_refresh_(*a_, **kw_):
+            out_ = mu_ro_saved_(*a_, **kw_)
+            with open(mu_lib_h_, "a") as f:
+                f.write("/* refreshed */\n")
+            return out_
+        tam_.record_of = mu_ro_refresh_
+        try:
+            mu_refresh_ = mu_run_(["--check"], verify_=mu_vref_)
+        finally:
+            tam_.record_of = mu_ro_saved_
+            shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", "lib.h"), mu_rec_)
+        # Reads the row may not depend on, reported by real compiles through
+        # --check (a module of the row otherwise, its documents empty): an
+        # absolute include of a host file outside the system directories
+        # (HDR, a define of the row), and a header of the record that is a
+        # symbolic link to such a file.
+        mu_host_ = os.path.join(mu_dir_, "host")
+        os.makedirs(mu_host_)
+        with open(os.path.join(mu_host_, "sdk.h"), "w") as f:
+            f.write("#define SDK 1\n")
+        os.symlink(os.path.join(mu_host_, "sdk.h"), os.path.join(mu_rec_, "link.h"))
+
+        def mu_hdr_(hdr_, env_=None):
+            prog_ = mu_prog_.replace('defs = ["-DSCALE=3"]', "defs = " + json.dumps(["-DSCALE=3", f"-DHDR={hdr_}"]))
+            rr_ = theoremrows.units_recipe("fx-units", tomlsubset.loads(prog_)["program"][0])
+            text_ = tam_.units_module_text(dict(program="fx-units", namespace="TrackerTheorems.FxUnits", recipe=rr_),
+                                           [""] * 3, tam_.listed_headers(mu_text_) or [],
+                                           re.findall(r"^Source: ([0-9a-f]{64})  ", mu_text_, re.M)
+                                           or ["0" * 64] * 3)
+            with open(mu_mod_, "w", encoding="utf-8") as f:
+                f.write(text_)
+            try:
+                return mu_run_(["--check"], prog_, env_=env_)
+            finally:
+                with open(mu_mod_, "w", encoding="utf-8") as f:
+                    f.write(mu_text_)
+        mu_hdr_abs_ = mu_hdr_(json.dumps(os.path.join(mu_host_, "sdk.h")))
+        mu_hdr_link_ = mu_hdr_('"link.h"')
+        # A header of a bundled name left in the caller's frontend cache
+        # (XDG_CACHE_HOME/cfrontend/include-...), included by its absolute
+        # name: no file of the replay's private frontend cache, so refused.
+        mu_xdg_ = os.path.join(mu_dir_, "xdg")
+        mu_stray_ = os.path.join(mu_xdg_, "cfrontend", "include-0.0.0-0000000000000000", "math.h")
+        os.makedirs(os.path.dirname(mu_stray_))
+        with open(mu_stray_, "w") as f:
+            f.write("#define STRAY 1\n")
+        mu_hdr_stray_ = mu_hdr_(json.dumps(mu_stray_), env_={"XDG_CACHE_HOME": mu_xdg_})
+        # An alias, outside the system directories, of a real system header
+        # (an absolute link to it): its spelling is under no system root.
+        mu_sd0_ = tam_.host_system_dirs(mu_dir_)
+        mu_real_hdr_ = next((os.path.join(d_, "stdio.h") for d_ in mu_sd0_
+                             if os.path.isfile(os.path.join(d_, "stdio.h"))), None)
+        mu_alias_ = os.path.join(mu_host_, "stdio.h")
+        os.symlink(mu_real_hdr_ or "/usr/include/stdio.h", mu_alias_)
+        mu_hdr_alias_ = mu_hdr_(json.dumps(mu_alias_))
+        # A caller's relative XDG_CACHE_HOME: the compiles have their own.
+        mu_relxdg_ = mu_run_(["--check"], env_={"XDG_CACHE_HOME": "rel-xdg"})
+        os.unlink(os.path.join(mu_rec_, "link.h"))
+        # verify_record itself: bench/fetch.sh --verify-only of the named
+        # record, of any kind, against this checkout's tests/MANIFEST
+        # whatever BENCH_MANIFEST says (its subprocess stubbed); a record
+        # tests/MANIFEST does not name, or an entry that is a file or a
+        # dangling link, is a FAIL, not a missing record's SKIP.
+        mu_vsub_ = []
+        mu_sp_saved_ = (tam_.subprocess, childenv.subprocess)
+        mu_marker_ = [True]
+
+        def mu_stub_run_(argv_, **kw_):
+            mu_vsub_.append((argv_, kw_.get("env") or {}, kw_.get("cwd")))
+            out_ = ("[fx]\n  ok: 0 fetched, 0 unpacked trees and 0 selected files verified\n"
+                    "fetch.sh: all checksums verified\n") if mu_marker_[0] and argv_[0] == "bash" else ""
+            return subprocess.CompletedProcess(argv_, 0, out_ if kw_.get("text") else out_.encode(),
+                                               "" if kw_.get("text") else b"")
+
+        def mu_stub_(run_):
+            tam_.subprocess = childenv.subprocess = types.SimpleNamespace(
+                PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT, DEVNULL=subprocess.DEVNULL, run=run_)
+        mu_stub_(mu_stub_run_)
+        mu_bad_cache_ = os.path.join(mu_dir_, "bad-cache")
+        os.makedirs(mu_bad_cache_)
+        with open(os.path.join(mu_bad_cache_, "fx"), "w") as f:
+            f.write("not a directory\n")
+        mu_dang_cache_ = os.path.join(mu_dir_, "dangling-cache")
+        os.makedirs(mu_dang_cache_)
+        os.symlink(os.path.join(mu_dir_, "no-such"), os.path.join(mu_dang_cache_, "fx"))
+        os.environ["BENCH_MANIFEST"] = os.path.join(mu_dir_, "other-MANIFEST")
+        os.environ["BENCH_CACHE"] = mu_cache_
+        # Variables of the caller's no child may see: a shell's, an
+        # archiver's, GCC's, and one in no list at all.
+        os.environ.update(BASH_ENV=os.path.join(mu_dir_, "bashrc"), ENV=os.path.join(mu_dir_, "shrc"),
+                          TAR_OPTIONS="--keep-old-files", UNZIP="-a", ZIPINFO="-T", CPATH=mu_envinc_,
+                          DEPENDENCIES_OUTPUT=mu_deps_, FOO_TEST="1")
+        tam_.MANIFEST = mu_man_
+        mu_ro_seen_ = []
+        try:
+            mu_v_ok_ = mu_saved_[3]("fx")
+            # The search-list probe and lean-cc: environments built from
+            # nothing (the probe gcc's, from the compile directory).
+            try:
+                tam_.host_system_dirs(mu_cwd_)
+            except RuntimeError:
+                pass
+            try:
+                tam_.record_of(mu_cc_, ["-c", "x.c"], "x.c", mu_cwd_, mu_dir_, xdg=mu_xdg_)
+            except (RuntimeError, OSError):
+                pass
+            mu_ro_seen_ = mu_vsub_[1:]
+            del mu_vsub_[1:]
+            # fetch.sh exiting 0 without its success output: a FAIL.
+            mu_marker_[0] = False
+            mu_v_nomark_ = mu_saved_[3]("fx")
+            del mu_vsub_[1:]
+            mu_marker_[0] = True
+            mu_v_unknown_ = mu_saved_[3]("glbic-libm")
+            os.environ["BENCH_CACHE"] = mu_bad_cache_
+            mu_v_file_ = mu_saved_[3]("fx")
+            os.environ["BENCH_CACHE"] = mu_dang_cache_
+            mu_v_dang_ = mu_saved_[3]("fx")
+            # bash or gcc that cannot be started: the row's FAIL (a verdict,
+            # a RuntimeError), not an exception out of the command.
+            os.environ["BENCH_CACHE"] = mu_cache_
+
+            def mu_nolaunch_(argv_, **kw_):
+                raise FileNotFoundError(2, "No such file or directory", argv_[0])
+            mu_stub_(mu_nolaunch_)
+            mu_v_launch_ = mu_saved_[3]("fx")
+            try:
+                tam_.host_system_dirs(mu_cwd_)
+                mu_probe_launch_ = None
+            except RuntimeError as e:
+                mu_probe_launch_ = str(e)
+        finally:
+            tam_.subprocess, childenv.subprocess = mu_sp_saved_
+            tam_.MANIFEST = mu_saved_[4]
+            mu_restore_env_()
+        # The real bench/fetch.sh: a record it verifies (an empty one) is
+        # accepted by its success output; one it refuses (a stray file) is
+        # refused though SHELLOPTS=noexec is the caller's, which makes a
+        # bash that inherits it run nothing and exit 0.
+        mu_vc_ = os.path.join(mu_dir_, "vcache")
+        os.makedirs(os.path.join(mu_vc_, "fx2"))
+        mu_vman_ = os.path.join(mu_dir_, "vMANIFEST")
+        with open(mu_vman_, "w") as f:
+            f.write("[fx2]\nkind: tool\n")
+        tam_.MANIFEST = mu_vman_
+        os.environ.update(BENCH_CACHE=mu_vc_, TMPDIR=mu_tmp_)
+        try:
+            mu_real_ok_ = mu_saved_[3]("fx2")
+            with open(os.path.join(mu_vc_, "fx2", "stray"), "w") as f:
+                f.write("x\n")
+            mu_noexec_bash_ = subprocess.run(["bash", childenv.FETCH, "--verify-only", "--", "fx2"],
+                                             env=dict(os.environ, SHELLOPTS="noexec", BENCH_MANIFEST=mu_vman_),
+                                             capture_output=True, text=True)
+            os.environ["SHELLOPTS"] = "noexec"
+            mu_noexec_ = mu_saved_[3]("fx2")
+        finally:
+            tam_.MANIFEST = mu_saved_[4]
+            mu_restore_env_()
+        # collect.py's two verifications (before and after the builds) run
+        # fetch.sh as theorem-ast.py does (childenv.verify_records): an
+        # environment built from nothing, and exit 0 without the success
+        # output is a failure (the collection refused, or published as not
+        # checked).
+        mu_cpt_ = os.path.join(mu_dir_, "collect-programs.toml")
+        with open(mu_cpt_, "w") as f:
+            f.write(mu_prog_)
+        mu_csub_ = []
+
+        def mu_collect_(marks_, cwd_=None, manifest_=mu_man_, tmp_=mu_tmp_):
+            def run_(argv_, **kw_):
+                mu_csub_.append((argv_, kw_.get("env") or {}))
+                out_ = ("[fx]\n  ok: 0 fetched, 0 unpacked trees and 0 selected files verified\n"
+                        "fetch.sh: all checksums verified\n") if (marks_.pop(0) if marks_ else True) else ""
+                return subprocess.CompletedProcess(argv_, 0, out_, "")
+            out_ = os.path.join(mu_dir_, "collect-out.json")
+            if os.path.exists(out_):
+                os.remove(out_)
+            saved_ = childenv.subprocess
+            childenv.subprocess = types.SimpleNamespace(PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT, run=run_)
+            os.environ.update(BENCH_CACHE=mu_cache_, BENCH_MANIFEST=manifest_, TMPDIR=tmp_, FOO_TEST="1",
+                              SHELLOPTS="noexec")
+            buf_ = io.StringIO()
+            here_ = os.getcwd()
+            try:
+                if cwd_:
+                    os.chdir(cwd_)
+                with contextlib.redirect_stdout(buf_), contextlib.redirect_stderr(buf_):
+                    try:
+                        rc_ = collect.main(["--lean-cc", mu_cc_, "--clang", "none", "--levels=-O1", "--programs",
+                                            mu_cpt_, "--only", "fx-units", "--out", out_])
+                    except SystemExit as e:
+                        rc_ = ("exit", e.code)
+                    except Exception as e:  # (a crash is this case's failure, not the harness's)
+                        rc_ = ("crash", repr(e))
+            finally:
+                os.chdir(here_)
+                childenv.subprocess = saved_
+                mu_restore_env_()
+            checked_, sha_ = None, None
+            if os.path.exists(out_):
+                with open(out_, encoding="utf-8") as f:
+                    j_ = json.load(f)
+                checked_, sha_ = j_.get("inputs_checked"), (j_.get("inputs") or {}).get("manifest_sha256")
+            return rc_, checked_, buf_.getvalue(), sha_
+        mu_col_none_ = mu_collect_([False])
+        mu_col_late_ = mu_collect_([True, False])
+        mu_col_ok_ = mu_collect_([True, True])
+        mu_csub_first_ = list(mu_csub_)
+        # From another working directory: a relative BENCH_MANIFEST is the
+        # caller's, resolved there once (the one parsed, fingerprinted and
+        # verified), and an absent one stays absent (not the checkout's
+        # tests/MANIFEST, which the same spelling names from its root).
+        # TMPDIR through a link and then "..": resolved in the kernel's
+        # order; one that does not exist is refused before any build.
+        mu_sub_ = os.path.join(mu_dir_, "sub")
+        os.makedirs(os.path.join(mu_dir_, "deep", "tree"))
+        os.makedirs(os.path.join(mu_dir_, "deep", "tmpx"))
+        os.makedirs(mu_sub_)
+        os.symlink(os.path.join(mu_dir_, "deep", "tree"), os.path.join(mu_sub_, "lnk"))
+        del mu_csub_[:]
+        mu_col_rel_ = mu_collect_([True, True], cwd_=mu_sub_, manifest_=os.path.join("..", "MANIFEST"),
+                                  tmp_=os.path.join(mu_sub_, "lnk", "..", "tmpx"))
+        mu_col_rel_sub_ = list(mu_csub_)
+        del mu_csub_[:]
+        mu_col_abs_ = mu_collect_([True, True], cwd_=mu_sub_, manifest_=os.path.join("tests", "MANIFEST"))
+        mu_col_abs_sub_ = list(mu_csub_)
+        mu_col_badtmp_ = mu_collect_([True, True], tmp_=os.path.join(mu_dir_, "no-such-tmp"))
+        with open(mu_man_, "rb") as f:
+            mu_man_sha_ = hashlib.sha256(f.read()).hexdigest()
+        check("collect: a relative BENCH_MANIFEST is resolved once in the caller's working directory, and that file is"
+              " the one fingerprinted and given to both verifications; an absent one stays absent there; TMPDIR is"
+              " resolved in the kernel's order (a link, then '..'), and one that cannot be traversed is refused"
+              + "".join(f" [{n_}: {v_[0]} {v_[1]} {v_[3]} {v_[2].strip()[-200:]}]" for n_, v_ in
+                        (("rel", mu_col_rel_), ("abs", mu_col_abs_), ("badtmp", mu_col_badtmp_))),
+              mu_col_rel_[0] == 0 and mu_col_rel_[3] == mu_man_sha_ and len(mu_col_rel_sub_) == 2
+              and all(e_.get("BENCH_MANIFEST") == os.path.realpath(mu_man_)
+                      and e_.get("TMPDIR") == os.path.realpath(os.path.join(mu_dir_, "deep", "tmpx"))
+                      for _, e_ in mu_col_rel_sub_)
+              and mu_col_abs_[3] is None and len(mu_col_abs_sub_) >= 1
+              and all(e_.get("BENCH_MANIFEST") == os.path.join(mu_sub_, "tests", "MANIFEST") for _, e_ in mu_col_abs_sub_)
+              and mu_col_badtmp_[0] == ("exit", 2) and "TMPDIR" in mu_col_badtmp_[2])
+        # The verifier's success output is read from its standard output: a
+        # tool's warning on standard error does not refuse it, and the
+        # success lines on standard error alone do not count.
+        mu_ok_lines_ = ("[fx]\n  ok: 0 fetched, 0 unpacked trees and 0 selected files verified\n"
+                        "fetch.sh: all checksums verified\n")
+        mu_se_saved_ = childenv.subprocess
+        try:
+            childenv.subprocess = types.SimpleNamespace(
+                PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT,
+                run=lambda argv_, **kw_: subprocess.CompletedProcess(argv_, 0, mu_ok_lines_, "tar: a warning\n"))
+            mu_warn_ = childenv.verify_records(["fx"])
+            childenv.subprocess = types.SimpleNamespace(
+                PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT,
+                run=lambda argv_, **kw_: subprocess.CompletedProcess(argv_, 0, "", mu_ok_lines_))
+            mu_erronly_ = childenv.verify_records(["fx"])
+        finally:
+            childenv.subprocess = mu_se_saved_
+        check("childenv: fetch.sh's success lines on standard output with a warning on standard error are accepted"
+              " (the warning kept for the diagnostic); on standard error only, refused"
+              + f" [{mu_warn_} {mu_erronly_}]",
+              mu_warn_[0] is True and "tar: a warning" in mu_warn_[1] and mu_erronly_[0] is False)
+        check("collect: its verifications run bench/fetch.sh --verify-only on the rows' records in an environment built"
+              " from nothing; exit 0 without the success output refuses the collection before the builds, and after"
+              " them publishes the inputs as not checked; with it, they are checked"
+              + "".join(f" [{n_}: {v_[0]} {v_[1]} {v_[2].strip()[-300:]}]" for n_, v_ in
+                        (("none", mu_col_none_), ("late", mu_col_late_), ("ok", mu_col_ok_)))
+              + f" [{len(mu_csub_first_)} {[sorted(e_) for _, e_ in mu_csub_first_][:1]}]",
+              mu_col_none_[0] == 1 and mu_col_none_[1] is None and "do not verify" in mu_col_none_[2]
+              and mu_col_late_[0] == 0 and mu_col_late_[1] is False
+              and mu_col_ok_[0] == 0 and mu_col_ok_[1] is True
+              and len(mu_csub_first_) == 5
+              and all(a_[-2:] == ["--", "fx"] and a_[0] == "bash" for a_, _ in mu_csub_first_)
+              and all(set(e_) == mu_base_keys_ | {"BENCH_CACHE", "BENCH_MANIFEST", "TMPDIR"}
+                      for _, e_ in mu_csub_first_))
+        mu_file_chk_ = mu_run_(["--check"], verify_=mu_saved_[3], cache_=mu_bad_cache_)
+        # A row of several units the recipe refuses (libraries) is that row's
+        # FAIL (exit status 1), not a refusal of the whole table (2).
+        mu_libs_ = mu_run_(["--check"], mu_prog_ + 'libs = ["-lm"]\n')
+        # A relative TMPDIR: resolved once, so lean-cc, run from the scratch
+        # directory, still names its outputs.
+        mu_rel_ = mu_run_(["--check"], tmp_=os.path.relpath(mu_tmp_))
+        check("theorem-ast: a row of several units is a FAIL when its record changes between its verification and"
+              " its compiles; when a unit reads a host file outside the system directories (an absolute include) or"
+              " through a link of its record to one, a header left in the caller's frontend cache, or an alias of a"
+              " system header outside the system directories; a relative XDG_CACHE_HOME passes; the probe, lean-cc and"
+              " bench/fetch.sh each get an environment built from nothing (no BASH_ENV, ENV, SHELLOPTS, TAR_OPTIONS,"
+              " UNZIP, ZIPINFO, CPATH, DEPENDENCIES_OUTPUT or FOO_TEST of the caller's); fetch.sh exiting 0 without"
+              " its success output is a FAIL, the real fetch.sh's success output is accepted, and a caller's"
+              " SHELLOPTS=noexec does not make a refused record pass; verify_record runs bench/fetch.sh --verify-only on the named"
+              " record of any kind against this checkout's tests/MANIFEST, and refuses (not as missing) a record it"
+              " does not name and a cache entry that is a file or a dangling link; a row the recipe refuses fails"
+              " alone; a relative TMPDIR works"
+              + "".join(f" [{n_}: {v_[0]} {v_[1].strip()[:300]}]" for n_, v_ in
+                        (("refresh", mu_refresh_), ("abs", mu_hdr_abs_), ("link", mu_hdr_link_),
+                         ("stray", mu_hdr_stray_), ("alias", mu_hdr_alias_), ("relxdg", mu_relxdg_),
+                         ("file", mu_file_chk_), ("libs", mu_libs_), ("rel", mu_rel_)))
+              + f" [envs: {[sorted(e_) for _, e_, _ in mu_vsub_[:1] + mu_ro_seen_]}; real: {mu_real_ok_};"
+                f" noexec: {mu_noexec_bash_.returncode} {mu_noexec_bash_.stdout[:100]!r} {mu_noexec_}; nomark:"
+                f" {mu_v_nomark_}]",
+              mu_refresh_[0] == 1 and "no longer verifies after the units' compiles" in mu_refresh_[1]
+              and len(mu_vcalls_) == 2
+              and all(v_[0] == 1 and "a unit may read only files of this repository" in v_[1]
+                      for v_ in (mu_hdr_abs_, mu_hdr_link_, mu_hdr_stray_, mu_hdr_alias_))
+              and os.path.join(mu_host_, "sdk.h") in mu_hdr_abs_[1] and "cache/fx/src/link.h" in mu_hdr_link_[1]
+              and mu_stray_ in mu_hdr_stray_[1] and mu_alias_ in mu_hdr_alias_[1] and mu_real_hdr_ is not None
+              and mu_relxdg_[0] == 0 and "PASS fx-units" in mu_relxdg_[1]
+              and mu_v_ok_ is None and len(mu_vsub_) == 1
+              and mu_vsub_[0][0][-3:] == ["--verify-only", "--", "fx"]
+              and not any(a_.startswith("--kind") for a_ in mu_vsub_[0][0])
+              and mu_vsub_[0][1].get("BENCH_MANIFEST") == mu_man_
+              and os.path.isabs(mu_vsub_[0][1].get("TMPDIR", ""))
+              and mu_vsub_[0][1].get("BENCH_CACHE") == os.path.realpath(mu_cache_)
+              and len(mu_ro_seen_) == 2
+              and set(mu_vsub_[0][1]) == mu_base_keys_ | {"BENCH_CACHE", "BENCH_MANIFEST", "TMPDIR"}
+              and set(mu_ro_seen_[0][1]) == mu_base_keys_ | {"TMPDIR"}
+              and set(mu_ro_seen_[1][1]) == mu_base_keys_ | {"TMPDIR", "XDG_CACHE_HOME"}
+              and all(e_.get("PATH") == os.environ.get("PATH") and e_.get("LC_ALL") == "C"
+                      and os.path.isabs(e_.get("TMPDIR", "")) for _, e_, _ in mu_vsub_[:1] + mu_ro_seen_)
+              and mu_v_nomark_ is not None and mu_v_nomark_[0] is False and "does not say it verified" in mu_v_nomark_[1]
+              and mu_real_ok_ is None
+              and mu_noexec_bash_.returncode == 0 and mu_noexec_bash_.stdout == ""
+              and mu_noexec_ is not None and mu_noexec_[0] is False
+              and [a_[0] for a_, _, _ in mu_ro_seen_] == ["gcc", mu_cc_]
+              and [c_ for _, _, c_ in mu_ro_seen_] == [mu_cwd_, mu_cwd_]
+              and mu_ro_seen_[0][1].get("LC_ALL") == "C" and mu_ro_seen_[1][1].get("XDG_CACHE_HOME") == mu_xdg_
+              and mu_v_launch_ is not None and mu_v_launch_[0] is False and "cannot be run" in mu_v_launch_[1]
+              and mu_probe_launch_ is not None and "cannot be read" in mu_probe_launch_
+              and mu_v_unknown_ is not None and mu_v_unknown_[0] is False and "not one tests/MANIFEST names"
+              in mu_v_unknown_[1]
+              and all(v_ is not None and v_[0] is False and "is not a real directory" in v_[1]
+                      for v_ in (mu_v_file_, mu_v_dang_))
+              and mu_file_chk_[0] == 1 and "FAIL fx-units: the record fx's entry" in mu_file_chk_[1]
+              and mu_libs_[0] == 1 and "FAIL fx-units: fx-units: a row of several units has no libs" in mu_libs_[1]
+              and mu_rel_[0] == 0 and "PASS fx-units" in mu_rel_[1])
+        # Reads: a unit may read its row's record's files, not another
+        # record's (nor, for a row of this repository's files, any); a
+        # record whose preprocessor arguments are not the row's is refused.
+        mu_rr_ = theoremrows.units_recipe("fx-units", dict(record="fx", root="fx/src", srcs=["lib.c", "util.c"],
+                                                         incs=["."]))
+        mu_repo_rr_ = theoremrows.units_recipe("r", dict(record="repo", root="tests", srcs=["a.c", "b.c"]))
+        os.environ["BENCH_CACHE"] = mu_cache_
+        try:
+            with open(os.path.join(mu_cache_, "other", "x.h"), "w") as f:
+                f.write("#define X 1\n")
+            mu_sd_ = tam_.host_system_dirs(mu_cwd_)
+            mu_stdio_ = next((os.path.join(d_, "stdio.h") for d_ in mu_sd_
+                              if os.path.isfile(os.path.join(d_, "stdio.h"))), "/usr/include/stdio.h")
+            mu_stdio_dir_ = os.path.dirname(mu_stdio_)
+            # A private frontend cache: its header directory's bundled
+            # headers, and files that are not (another name, another
+            # directory, a level deeper).
+            mu_fe_ = os.path.join(mu_dir_, "fe", "cfrontend")
+            mu_fe_inc_ = os.path.join(mu_fe_, "include-0.1.0-0123456789abcdef")
+            for n_ in ("math.h", "notes.h", os.path.join("sub", "math.h")):
+                os.makedirs(os.path.dirname(os.path.join(mu_fe_inc_, n_)), exist_ok=True)
+                with open(os.path.join(mu_fe_inc_, n_), "w") as f:
+                    f.write("\n")
+            os.makedirs(os.path.join(mu_fe_, "other"))
+            with open(os.path.join(mu_fe_, "other", "math.h"), "w") as f:
+                f.write("\n")
+            # A link to the system directory (a root as the host may list
+            # it), and one outside the list (an alias).
+            mu_sysln_ = os.path.join(mu_dir_, "sysln")
+            os.symlink(mu_stdio_dir_, mu_sysln_)
+
+            def mu_ok_(reads_, sd_=mu_sd_, rr_=mu_rr_):
+                return tam_.units_reads_ok(rr_, {"source": {"reads": reads_}}, mu_cwd_, sd_, mu_fe_)
+            mu_rd_ = [mu_ok_(rd_) for rd_ in
+                      (["cache/fx/src/lib.h", mu_stdio_, "repo/tests/tracker-units/include/cfg.h",
+                        os.path.join(mu_fe_inc_, "math.h")],
+                       ["cache/other/x.h"], ["cache/fx/src/../../other/x.h"],
+                       [os.path.join(mu_cache_, "fx", "src", "lib.h")], [os.path.join(ROOT, "tests", "run.sh")],
+                       [os.path.join(mu_dir_, "host", "sdk.h")], ["other/x.h"],
+                       [os.path.join(mu_fe_inc_, "notes.h")], [os.path.join(mu_fe_inc_, "sub", "math.h")],
+                       [os.path.join(mu_fe_, "other", "math.h")], [os.path.join(mu_sysln_, "stdio.h")],
+                       [os.path.join(mu_stdio_dir_, "..", os.path.basename(mu_stdio_dir_), "stdio.h")])]
+            mu_rd_.append(mu_ok_(["cache/fx/src/lib.h"], rr_=mu_repo_rr_))
+            # Roots that overlap the repository or a bench cache, or are links
+            # into them: their files are still refused (each guard alone).
+            mu_rd_ += [mu_ok_([os.path.join(ROOT, "tests", "run.sh")], sd_=[ROOT]),
+                       mu_ok_([os.path.join(mu_cache_, "fx", "src", "lib.h")], sd_=[mu_cache_]),
+                       mu_ok_([os.path.join(mu_cache_, "fx", "src", "lib.h")], sd_=["/"]),
+                       mu_ok_([os.path.join(mu_cwd_, "repo", "tests", "run.sh")], sd_=[mu_cwd_]),
+                       mu_ok_([os.path.join(mu_cwd_, "cache", "fx", "src", "lib.h")], sd_=[os.path.join(mu_cwd_, "cache")])]
+            # Accepted: a root listed through a link, and overlapping roots.
+            mu_rd_ok_ = [mu_ok_([os.path.join(mu_sysln_, "stdio.h")], sd_=[mu_sysln_]),
+                         mu_ok_([mu_stdio_], sd_=["/", mu_stdio_dir_, mu_stdio_dir_ + "/"])]
+            saved_ro_ = tam_.record_of
+            tam_.record_of = lambda *a_, **kw_: {"unit": {"document": "d"}, "intakeInputs": {"kind": "system-files",
+                                                                                     "systemFiles": []},
+                                          "source": {"reads": [], "cppArgs": ["-Icache/fx/src"]}}
+            try:
+                tam_.elaborate_units(dict(recipe=dict(mu_rr_, defs=["-DSCALE=3"])), mu_cc_)
+                mu_cpp_ = None
+            except RuntimeError as e:
+                mu_cpp_ = str(e)
+            finally:
+                tam_.record_of = saved_ro_
+        finally:
+            mu_restore_env_()
+        check("theorem-ast: a unit of several may read its row's record's files, a system header, a bundled header of"
+              " its private frontend cache and this repository's; another record's file (by any spelling), its own"
+              " record's or the repository's by an absolute spelling (also under a root that overlaps them or links"
+              " to them), a host file outside the system directories, a system header by an alias or a '..' spelling,"
+              " a file of the frontend cache that is not a bundled header in its header directory and a name under"
+              " neither repo/ nor cache/ are refused, and so is any fetched file for a row of this repository's"
+              " files; a root listed through a link and overlapping roots are accepted; a record whose preprocessor"
+              " arguments are not the row's is refused"
+              + "".join(f" [{k_}: {x_}]" for k_, x_ in enumerate(mu_rd_) if (x_ is None) != (k_ == 0))
+              + "".join(f" [ok {k_}: {x_}]" for k_, x_ in enumerate(mu_rd_ok_) if x_ is not None),
+              mu_rd_[0] is None and all(x_ is not None and "a unit may read only files of this repository" in x_
+                                        for x_ in mu_rd_[1:])
+              and mu_rd_ok_ == [None, None]
+              and mu_cpp_ is not None and "lib: the record's preprocessor arguments" in mu_cpp_)
+        # A checkout inside the bench cache ($BENCH_CACHE=WORK, the checkout
+        # WORK/lvcc; collect.py's root precedence): its files are the
+        # repository's, not fetched, but a repository spelling that enters a
+        # record (WORK/fx) through a link is still the record's. And a read
+        # by an absolute name through a link inside the checkout (one below
+        # a system root, "/") is refused, though it ends at a system header.
+        mu_wk_ = os.path.join(mu_dir_, "work")
+        mu_frepo_ = os.path.join(mu_wk_, "lvcc")
+        os.makedirs(os.path.join(mu_frepo_, "inc"))
+        os.makedirs(os.path.join(mu_wk_, "fx", "src"))
+        for n_ in (os.path.join(mu_frepo_, "drv.c"), os.path.join(mu_frepo_, "inc", "a.h"),
+                   os.path.join(mu_wk_, "fx", "src", "x.h")):
+            with open(n_, "w") as f:
+                f.write("\n")
+        os.symlink(os.path.join(mu_wk_, "fx", "src", "x.h"), os.path.join(mu_frepo_, "inc", "rl.h"))
+        # (The alias in a checkout outside every cache, so that only the
+        # route check refuses it.)
+        mu_frepo2_ = os.path.join(mu_dir_, "checkout2")
+        os.makedirs(mu_frepo2_)
+        os.symlink(mu_stdio_dir_, os.path.join(mu_frepo2_, "sys"))
+        mu_cwd2_ = os.path.join(mu_dir_, "own2")
+        os.makedirs(mu_cwd2_)
+        os.symlink(mu_frepo_, os.path.join(mu_cwd2_, "repo"))
+        os.symlink(mu_wk_, os.path.join(mu_cwd2_, "cache"))
+        mu_repo_saved_ = tam_.REPO
+        tam_.REPO = mu_frepo_
+        os.environ["BENCH_CACHE"] = mu_wk_
+        try:
+            mu_prec_ = [tam_.unit_source_ok(mu_rr_, "repo", "drv.c"),
+                        tam_.units_reads_ok(mu_rr_, {"source": {"reads": ["repo/inc/a.h", "cache/fx/src/x.h"]}},
+                                            mu_cwd2_, mu_sd_, mu_fe_)]
+            mu_prec_bad_ = [tam_.units_reads_ok(mu_rr_, {"source": {"reads": ["repo/inc/rl.h"]}}, mu_cwd2_, mu_sd_,
+                                                mu_fe_),
+                            tam_.unit_source_ok(mu_rr_, "repo", "inc/rl.h")]
+            tam_.REPO = mu_frepo2_
+            os.environ["BENCH_CACHE"] = mu_cache_
+            mu_prec_bad_.append(tam_.units_reads_ok(mu_rr_, {"source": {"reads": [
+                os.path.join(mu_frepo2_, "sys", "stdio.h")]}}, mu_cwd2_, ["/"], mu_fe_))
+            mu_prec_alias_ok_ = tam_.units_reads_ok(mu_rr_, {"source": {"reads": [mu_stdio_]}}, mu_cwd2_, ["/"],
+                                                    mu_fe_)
+        finally:
+            tam_.REPO = mu_repo_saved_
+            mu_restore_env_()
+        # A bench cache that is the checkout itself (the same directory): a
+        # fetched record's source (a .c through repo_srcs) and header (a
+        # repo/... read of it) are refused, in the multi-unit and the
+        # single-unit replay, and the checker refuses the configuration
+        # before any compile, as collect.py does.
+        os.makedirs(os.path.join(mu_frepo_, "fx", "src"))
+        for n_ in ("a.c", "x.h"):
+            with open(os.path.join(mu_frepo_, "fx", "src", n_), "w") as f:
+                f.write("\n")
+
+        def mu_refused_(f_):
+            try:
+                return f_() is not None
+            except RuntimeError as e:
+                return "is this checkout itself" in str(e)
+        tam_.REPO = mu_frepo_
+        os.environ["BENCH_CACHE"] = mu_frepo_
+        try:
+            mu_eq_ = [mu_refused_(lambda: tam_.unit_source_ok(mu_rr_, "repo", "fx/src/a.c")),
+                      mu_refused_(lambda: tam_.units_reads_ok(mu_rr_, {"source": {"reads": ["repo/fx/src/x.h"]}},
+                                                              mu_cwd2_, mu_sd_, mu_fe_)),
+                      mu_refused_(lambda: tam_.fetched_reads({"source": {"reads": ["fx/src/x.h"]}}) or None)]
+        finally:
+            tam_.REPO = mu_repo_saved_
+            mu_restore_env_()
+        os.environ["BENCH_CACHE"] = ROOT
+        mu_eq_buf_, mu_eq_cbuf_ = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(mu_eq_buf_), contextlib.redirect_stderr(mu_eq_buf_):
+                mu_eq_main_ = tam_.main(["--lean-cc", mu_cc_, "--check"])
+            with contextlib.redirect_stdout(mu_eq_cbuf_), contextlib.redirect_stderr(mu_eq_cbuf_):
+                mu_eq_col_ = raises(lambda: collect.main(["--lean-cc", mu_cc_, "--only", "no-such", "--out",
+                                                          os.path.join(mu_dir_, "eq.json")]), SystemExit)
+        finally:
+            mu_restore_env_()
+        check("theorem-ast: a bench cache that is the checkout itself is refused: a fetched .c through repo_srcs, a"
+              " repo/... read of a record's header (several units) and a fetched read of a single unit's replay; the"
+              " checker refuses it before any compile (2), and so does collect.py"
+              + f" [{mu_eq_} {mu_eq_main_} {mu_eq_buf_.getvalue().strip()[-300:]}]",
+              mu_eq_ == [True, True, True] and mu_eq_main_ == 2 and "is this checkout itself" in mu_eq_buf_.getvalue()
+              and "PASS" not in mu_eq_buf_.getvalue() and mu_eq_col_
+              and "is this checkout itself" in mu_eq_cbuf_.getvalue())
+        check("theorem-ast: with a bench cache that contains the checkout, the repository's sources and headers are"
+              " the repository's, a repository name that links into a record is the record's, and an absolute read"
+              " through a link inside the checkout is refused under a system root that contains it"
+              + "".join(f" [{k_}: {x_}]" for k_, x_ in enumerate(mu_prec_) if x_ is not None)
+              + "".join(f" [bad {k_}: accepted]" for k_, x_ in enumerate(mu_prec_bad_) if x_ is None),
+              mu_prec_ == [None, None] and len(mu_prec_bad_) == 3 and all(x_ is not None for x_ in mu_prec_bad_)
+              and mu_prec_alias_ok_ is None)
     # Its published build: the step's link arguments, redacted, in order;
     # its page's Source row names the external and generated units as such.
     clb_ = cl_["programs"][0]["build"]

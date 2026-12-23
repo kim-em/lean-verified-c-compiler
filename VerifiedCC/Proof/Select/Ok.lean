@@ -68,7 +68,7 @@ structure FuncShape (f : Cfg.Func) : Prop where
   entry : ∃ b, lookup f f.entry = some b ∧ b.params = []
   edges : ∀ lb ∈ f.blocks, ∀ e ∈ termEdges lb.2.term, ∃ b, lookup f e.target = some b ∧ b.params.length = e.args.length
   blockParams : ∀ lb ∈ f.blocks, lb.2.params.Nodup
-  sig : f.params.map (·.2) = f.sig.params
+  sig : f.paramTys = f.sig.params
   slots : (f.slots.map (·.id)).Nodup
   paramSlots : ∀ p ∈ f.params, p.1 ∈ f.slots.map (·.id)
   slotRefs : ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)
@@ -365,23 +365,22 @@ theorem selFunc_ok {f : Cfg.Func} (h : FuncShape f) : (selFunc opt f).Ok where
       obtain ⟨t, x⟩ := x; obtain ⟨t', y⟩ := y
       exact tempReg_inj hxy
   params := by
-    simp only [selFunc, List.map_map, Function.comp_def]
-    rw [show (fun (x : (SlotId × Sty) × Nat) => paramReg x.2) = paramReg ∘ Prod.snd from rfl, ← List.map_map,
-      List.zipIdx_map_snd]
+    simp only [selFunc]
+    rw [pparams_snd]
     refine nodup_map_of_inj (fun i j hij => ?_) (List.nodup_range' (step := 1))
     have := congrArg Mx.VReg.id hij; simp only [paramReg] at this; omega
   sig := by
-    simp only [selFunc, List.map_map, Function.comp_def, ← h.sig]
-    rw [show (fun (x : (SlotId × Sty) × Nat) => Mx.width x.1.2) = (fun p => Mx.width p.2) ∘ Prod.fst from rfl,
-      ← List.map_map, List.zipIdx_map_fst]
+    simp only [selFunc, ← h.sig]
+    exact pparams_fst _ _
   slots := h.slots
   slotRefs := by
     intro lb hlb s hs
     simp only [selFunc, List.mem_cons] at hlb
     rcases hlb with rfl | hlb
-    · simp only [entryBlock, zeroTemps, paramStores, Mx.Block.slots, Mx.Term.slots, List.append_nil,
+    · simp only [entryBlock, zeroTemps, resMov, paramStores, Mx.Block.slots, Mx.Term.slots, List.append_nil,
         List.flatMap_append, List.mem_append, List.mem_flatMap, List.mem_map] at hs
-      rcases hs with ⟨_, ⟨_, _, rfl⟩, hs⟩ | hs
+      rcases hs with (⟨_, ⟨_, _, rfl⟩, hs⟩ | ⟨_, ⟨_, _, rfl⟩, hs⟩) | hs
+      · simp [Mx.Instr.slots, Mx.Opnd.slots] at hs
       · simp [Mx.Instr.slots, Mx.Opnd.slots] at hs
       obtain ⟨_, ⟨⟨⟨s', t⟩, i⟩, hi, rfl⟩, hs⟩ := hs
       simp only [Mx.Instr.slots, Mx.Addr.slots, Mx.Opnd.slots, List.append_nil, List.mem_singleton] at hs

@@ -52,12 +52,16 @@ SSA.md 5.4 and S3). The function's arguments arrive in parameter registers
 
 **Functions.** A new entry block (label one above every label of the
 function) zeroes the register of every temporary live at the start of
-the function's entry block (`entryTemps`, the least solution of `Cfg`
-liveness: the temporaries some path reads before writing; the flat
-`Cfg` semantics' temporaries start at zero, and a temporary not live
-there is written before it is read on every path), stores each
-argument into its parameter slot (the flat `Cfg` semantics' entry: the
-parameter slots hold the arguments) and jumps to `Cfg`'s entry.
+the function's entry block but the temp entry parameter
+(`Cfg.Func.resParam`, if the function has one) (`entryTemps`, the least
+solution of `Cfg` liveness: the temporaries some path reads before
+writing; the flat `Cfg` semantics' temporaries start at zero but for
+the temp entry parameter, and a temporary not live there is written
+before it is read on every path), moves the first argument's register
+into the temp entry parameter's (`resMov`), stores each other argument
+into its parameter slot (the flat `Cfg` semantics' entry: the
+parameter slots hold the arguments after the temp entry parameter's)
+and jumps to `Cfg`'s entry.
 
 Owner: lane D.
 -/
@@ -508,9 +512,10 @@ writing (`Cfg.liveIn`, the solver's least solution, `Live.solve_least`). -/
 def entryTemps (f : Cfg.Func) : List (Nat × Sty) :=
   (Cfg.dedup (Cfg.liveIn f f.entry)).map fun v => (v.2.idx, v.1)
 
-/-- Set the register of every temporary live at the entry to zero: the
-flat `Cfg` semantics starts an activation with every temporary zero
-(`FTemps.zero`), an `Mx` activation's registers hold anything, and only
+/-- Set the register of every temporary live at the entry, but the temp
+entry parameter (`Cfg.Func.resParam`, set by `resMov`), to zero: the
+flat `Cfg` semantics starts an activation with every other temporary zero
+(`FTemps.start`), an `Mx` activation's registers hold anything, and only
 the live temporaries' initial values can be observed (the selection
 proof's relation holds on the live temporaries, `Proof/Select/Live.lean`).
 Zeroing no more than the least solution adds no second definition of a
@@ -519,17 +524,42 @@ entry has a definition. (Machine SSA also needs per-function scratch
 registers, which PR 7a added: no two tiles of a function define the same
 scratch register.) -/
 def zeroTemps (f : Cfg.Func) : List Mx.Instr :=
-  (entryTemps f).map fun p => .mov (Mx.width p.2) (tempReg (⟨p.1⟩ : Temp p.2)) (.imm 0)
+  ((entryTemps f).filter fun p => decide (f.resParam ≠ some ⟨p.2, ⟨p.1⟩⟩)).map fun p =>
+    .mov (Mx.width p.2) (tempReg (⟨p.1⟩ : Temp p.2)) (.imm 0)
 
-/-- Store each argument into its parameter slot. -/
+/-- The parameter registers of parameters of types `ts`, numbered from `k`
+(`paramReg`), at their types' widths. -/
+def pparams (ts : List Sty) (k : Nat) : List (Bits × Mx.VReg) :=
+  (ts.zipIdx k).map fun p => (Mx.width p.1, paramReg p.2)
+
+theorem pparams_snd (ts : List Sty) (k : Nat) : (pparams ts k).map (·.2) = (List.range' k ts.length).map paramReg := by
+  simp only [pparams, List.map_map]
+  rw [show (Prod.snd ∘ fun (p : Sty × Nat) => (Mx.width p.1, paramReg p.2)) = paramReg ∘ Prod.snd from rfl,
+    ← List.map_map, List.zipIdx_map_snd]
+
+theorem pparams_fst (ts : List Sty) (k : Nat) : (pparams ts k).map (·.1) = ts.map Mx.width := by
+  simp only [pparams, List.map_map]
+  rw [show (Prod.fst ∘ fun (p : Sty × Nat) => (Mx.width p.1, paramReg p.2)) = Mx.width ∘ Prod.fst from rfl,
+    ← List.map_map, List.zipIdx_map_fst]
+
+/-- Move the first argument into the register of the temp entry parameter
+(`Cfg.Func.resParam`, Quake Q5 PR R0), which register allocation then
+places, and spills, as any other temporary's. -/
+def resMov (f : Cfg.Func) : List Mx.Instr :=
+  f.resParam.toList.map fun x => .mov (Mx.width x.1) (tempReg x.2) (.reg (paramReg 0))
+
+/-- Store each slot parameter's argument into its parameter slot: the
+arguments after the temp entry parameter's (`resTys`). -/
 def paramStores (f : Cfg.Func) : List Mx.Instr :=
-  f.params.zipIdx.map fun p => .store (Mx.width p.1.2) { base := .slot p.1.1 } (.reg (paramReg p.2))
+  (f.params.zipIdx (resTys f.resParam).length).map fun p =>
+    .store (Mx.width p.1.2) { base := .slot p.1.1 } (.reg (paramReg p.2))
 
-/-- The new entry block: zero the live temporaries' registers, store each
-argument into its parameter slot, then jump to `Cfg`'s entry. -/
+/-- The new entry block: zero the live temporaries' registers but the temp
+entry parameter's, move the first argument into that one's, store each
+other argument into its parameter slot, then jump to `Cfg`'s entry. -/
 def entryBlock (f : Cfg.Func) : Mx.Block :=
   { params := [],
-    body := zeroTemps f ++ paramStores f,
+    body := zeroTemps f ++ resMov f ++ paramStores f,
     term := .jmp { target := f.entry, args := [] } }
 
 /-! ### Positions (M11 D1b1)
@@ -539,7 +569,8 @@ instruction of a `Cfg` instruction's tile has that instruction's
 position, and the instructions and terminator of a terminator's tile the
 terminator's. The tiles are those of `selBlocks`: the same rules, from
 the same scratch index (`selPosBody_length`, `selPosBlocks_shape`). The new entry block (the
-prologue: `zeroTemps`, `paramStores`) has no position. -/
+prologue: `zeroTemps`, which leaves out the temp entry parameter,
+`resMov` and `paramStores`) has no position. -/
 
 /-- The positions of `selBody opt va is k`, from the positions `ps` of `is`. -/
 def selPosBody (opt : List Rule) (va : VaOffs) : List Cfg.Inst → List (Option LinePos) → Nat → List (Option LinePos) × Nat
@@ -636,7 +667,7 @@ def selPosBlocksImpl (opt : List Rule) (va : VaOffs) (t : PosIndex) (bs : List (
 
 def selFunc (opt : List Rule) (f : Cfg.Func) : Mx.Func :=
   { name := f.name, sig := f.sig, slots := f.slots,
-    params := f.params.zipIdx.map fun p => (Mx.width p.1.2, paramReg p.2),
+    params := pparams f.paramTys 0,
     entry := entryLabel f,
     blocks := (entryLabel f, entryBlock f) :: selBlocks opt f.va f.blocks 0,
     pos := selPosBlocks opt f.va f.pos.index f.blocks 0, declPos := f.declPos, va := f.va, callsVa := f.callsVa }

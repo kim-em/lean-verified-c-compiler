@@ -68,13 +68,13 @@ theorem entry'_of_ok {fn : Func} (h : ok fn = true) : ∃ eb', (func fn).block (
   · rw [hpb]; exact ⟨_, rfl⟩
 
 /-- A fresh activation of `func fn` and one of `fn`, as related states. -/
-theorem sr_start {fn : Func} (hok : ok fn = true) {eb eb' : Block} (heb : fn.block fn.entry = some eb)
+theorem sr_start (hG : Good) {fn : Func} (hok : ok fn = true) {eb eb' : Block} (heb : fn.block fn.entry = some eb)
     (heb' : (func fn).block (func fn).entry = some eb') (u : Nat) (σ : SlotId → Option C.BlockId)
-    (bs : List C.BlockId) {va : Option C.VaFrame} {stk' stk : List Frame} (hs : StkRel stk' stk) (m : C.Mem) :
-    ∃ j, SR j (.run eb'.body eb'.term { Act.start u (func fn) σ bs with va } stk' m)
-      (.run eb.body eb.term { Act.start u fn σ bs with va } stk m) := by
-  rcases start_rel hok heb heb' (a' := { Act.start u (func fn) σ bs with va }) (a := { Act.start u fn σ bs with va })
-    ⟨rfl, rfl, rfl, rfl, hok, rfl⟩ rfl rfl rfl with h | h
+    (bs : List C.BlockId) (vs : List C.Val) {va : Option C.VaFrame} {stk' stk : List Frame} (hs : StkRel stk' stk) (m : C.Mem) :
+    ∃ j, SR j (.run eb'.body eb'.term { Act.start u (func fn) σ bs vs with va } stk' m)
+      (.run eb.body eb.term { Act.start u fn σ bs vs with va } stk m) := by
+  rcases start_rel hG hok heb heb' (a' := { Act.start u (func fn) σ bs vs with va })
+    (a := { Act.start u fn σ bs vs with va }) ⟨rfl, rfl, rfl, rfl, hok, rfl⟩ rfl rfl with h | h
   · exact ⟨0, .run h hs⟩
   · exact ⟨1, .start h hs⟩
 
@@ -95,7 +95,7 @@ theorem RunAt.callArgs (h : RunAt a' body' term' a (.op (.call dst g sig args) :
   exact evalList_ren fun x hx => h.uses x (by simp only [Inst.uses, instrUses, List.mem_append]; exact .inr hx)
 
 /-- **A call of the constructed units is one of the originals.** -/
-theorem callStep_back (hall : AllOk gs) {stk' stk : List Frame} (hs : StkRel stk' stk) {m : C.Mem}
+theorem callStep_back (hG : Good) (hall : AllOk gs) {stk' stk : List Frame} (hs : StkRel stk' stk) {m : C.Mem}
     (h : RunAt a' body' term' a (.op (.call dst g sig args) :: rest) term l b done)
     {lb : Option C.Event} {s' : State}
     (hc : CallStep instrSem (gs.map ssa) log a'
@@ -114,7 +114,7 @@ theorem callStep_back (hall : AllOk gs) {stk' stk : List Frame} (hs : StkRel stk
     obtain ⟨fn, hfn, rfl⟩ := funcIn_back hf
     have hok := hall _ _ _ hfn
     obtain ⟨eb, heb⟩ := entry_of_ok hok
-    obtain ⟨j, hj⟩ := sr_start hok heb heb' _ _ _ (.cons (.internal ⟨_, _, _, hsu⟩) hs) _
+    obtain ⟨j, hj⟩ := sr_start hG hok heb heb' _ _ _ _ (.cons (.internal ⟨_, _, _, hsu⟩) hs) _
     rw [h.same.unit] at hva
     exact ⟨_, .internal hp hvs hn hb hal hk hfn hsig hind (bindParams_congr (func_slotDecl fn) hbp) hva heb, j, hj⟩
   | external hp hvs hn hb hal hk hsig hab hlen hex hrs =>

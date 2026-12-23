@@ -97,12 +97,12 @@ theorem va_rdVar {r : VarRef} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Boo
   refine ⟨?_, ?_, by simp [locVal]⟩
   · simp only [pureVal, readVal, hb]
     split
-    · generalize accessOf X.L.target t = o
+    · generalize accessOf X.L.target (X.L.enums X.act.unit) t = o
       rcases o with _ | ⟨_ | _, al⟩ <;> simp [cellVal, he]
     · rfl
   · simp only [ptrVal, readPtr, hb]
     split
-    · generalize accessOf X.L.target t = o
+    · generalize accessOf X.L.target (X.L.enums X.act.unit) t = o
       rcases o with _ | ⟨_ | _, al⟩ <;> simp [ptrCellAt, he]
     · rfl
 

@@ -2518,10 +2518,18 @@ if area separate-link; then
 #     `--foreign=ping:1`, needs one, and refuses `ping:7` by the
 #     six-INTEGER gate. goto.c is seven.c with the direct call jumped
 #     over, so the code does not mention ping: refused all the same.
-#     three.c is one.c through a pointer to a type without a prototype.
+#     three.c is one.c through a pointer to a type without a prototype,
+#     refused by the intake since #1404 (a call with an argument through
+#     `void (*)()`, slice.call; docs/C-SEMANTICS.md c17-1356-1).
 fu="$root/tests/separate-link/foreign-unproto"; mkdir -p "$out/fu"
-for n in one seven goto three; do
-  e=$n; [ "$n" = goto ] && e=seven; [ "$n" = three ] && e=one
+if "$cc" -c "$fu/three.c" -o "$out/fu/three.o" 2>"$out/fu/three.err"; then
+  fail "foreign-unproto: three.c must be refused (a call with an argument through void (*)(), #1404)"
+elif grep -F -- "[slice.call]" "$out/fu/three.err" | grep -F "$fu/three.c:10:" \
+     | has -F "a call with arguments through a pointer to a function type without a prototype"; then
+  pass "foreign-unproto: three.c's call through void (*)() with an argument is refused (slice.call, #1404)"
+else fail "foreign-unproto: three.c: wrong refusal: $(head -3 "$out/fu/three.err")"; fi
+for n in one seven goto; do
+  e=$n; [ "$n" = goto ] && e=seven
   if gcc -std=gnu17 -c "$fu/env-$e.c" -o "$out/fu/env-$n.o" 2>"$out/fu/err" && "$cc" -c "$fu/$n.c" -o "$out/fu/$n.o" 2>>"$out/fu/err" \
      && gcc -Wl,-z,now "$out/fu/$n.o" "$out/fu/env-$n.o" -o "$out/fu/$n" 2>>"$out/fu/err" && "$out/fu/$n"; then
     pass "foreign-unproto: $n.c, compiled by lean-cc and linked by gcc with its foreign object, exits 0"
@@ -2540,9 +2548,6 @@ done
 if "$cc" --check-image="$out/fu/one" --c-unit="$fu/one.c" --foreign=ping:1 2>"$out/fu/c.err"; then
   pass "foreign-unproto: --check-image of one with the truthful --foreign=ping:1 passes"
 else fail "foreign-unproto: --check-image of one with --foreign=ping:1: $(head -3 "$out/fu/c.err")"; fi
-if "$cc" --check-image="$out/fu/three" --c-unit="$fu/three.c" --foreign=ping:1 2>"$out/fu/c.err"; then
-  pass "foreign-unproto: --check-image of three with the truthful --foreign=ping:1 passes"
-else fail "foreign-unproto: --check-image of three with --foreign=ping:1: $(head -3 "$out/fu/c.err")"; fi
 if "$cc" --check-image="$out/fu/seven" --c-unit="$fu/seven.c" --foreign=ping:7 2>"$out/fu/c.err"; then
   fail "foreign-unproto: --check-image of seven with --foreign=ping:7 must refuse (six INTEGER arguments at most)"
 elif has -F 'LinkError.arity "ping"' < "$out/fu/c.err"; then
@@ -6042,17 +6047,55 @@ if gcc -std=c17 -w "$root/tests/intake/reject/fnptr-twin-tag.c" "$root/tests/int
    && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
   pass "intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0"
 else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"; fi
+# ext-bind-nested-proto.c's calls are defined in C17 (#1404): linked by
+# GCC with its foreign unit (f taking a pointer to a function type
+# without a prototype, compatible with both calls' parameter types), the
+# program prints "ok" and exits 0. lean-cc refuses the unit (above,
+# slice.call) rather than let the semantics fix f's type at the first
+# call (docs/C-SEMANTICS.md c17-1356-1).
+tt="$out/ext-bind-nested-proto"; mkdir -p "$tt"
+if gcc -std=c17 -w "$root/tests/intake/reject/ext-bind-nested-proto.c" "$root/tests/intake/reject-env/ext-bind-nested-proto.c" -o "$tt/gcc-run" 2>"$tt/err" \
+   && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
+  pass "intake: ext-bind-nested-proto.c's two calls, linked by GCC with its foreign unit, print ok and exit 0"
+else fail "intake: ext-bind-nested-proto.c with its foreign unit: $(head -3 "$tt/err")"; fi
+# The #1404 refusals at their sites, each fixture's one refusal with its
+# reason: indirectTypeMsg ("T"), indirectArgsMsg ("A"), or the twin
+# refusal ("W"), so that a refusal of an earlier direct call or the other
+# half of the split diagnostic fails (docs/C-SEMANTICS.md c17-1356-1).
+rt="$out/rigid-sites"; mkdir -p "$rt"
+rig_t="a call through a pointer to a function type with a function type, an array type or an enumerated type inside"
+rig_a="a call with arguments through a pointer to a function type without a prototype is outside the slice"
+rig_w="whose function type names"
+for c in "ext-bind-array-size:18:T" "ext-bind-nested-proto:19:T" "fnptr-array-param:14:T" \
+         "fnptr-fnptr-result:13:T" "fnptr-nested-param:11:T" "ext-bind-unproto-arg:23:A" \
+         "fnptr-unproto-fnptr-arg:15:A" "ext-bind-twin-unit:20:W" "fnptr-twin-packed:15:W"; do
+  IFS=: read -r f ln k <<< "$c"
+  case $k in T) why=$rig_t; id="[slice.call]";; A) why=$rig_a; id="[slice.call]";; W) why=$rig_w; id="[slice.fnptr-twin]";; esac
+  e="$rt/$f.err"
+  if "$cc" -c "$root/tests/intake/reject/$f.c" -o "$rt/$f.o" 2>"$e"; then
+    fail "intake: $f.c must be refused (#1404)"
+  elif [ "$(grep -c -- ': error: ' "$e")" = 1 ] && grep -F -- ": error: " "$e" | grep -F -- "$f.c:$ln:" \
+       | grep -F -- "$why" | has -F -- "$id"; then
+    pass "intake: $f.c is refused once, at line $ln, $id (#1404)"
+  else fail "intake: $f.c: expected one $id refusal at line $ln; $(head -3 "$e")"; fi
+done
 # Twins in two units (fn-ptr F3b-ii; Driver.CLinkCheck.twinUnitsOK):
 # tests/link-units/twin-get.c's `struct S` and twin-call.c's, with a
 # foreign `f` taking an incomplete `struct S` (twin-foreign.c), and
 # twin-flex-get.c's and twin-flex-call.c's untagged structures of sizes 4
-# and 12. Each pair is refused by the link check at the conversion in its
+# and 12, and the struct case of #1404, ext-bind-twin-a.c's first direct
+# call of f with its struct S and ext-bind-twin-b.c's later call through
+# a cast naming its other struct S (docs/C-SEMANTICS.md c17-1356-1), and
+# twin-packed-get.c's untagged structure against twin-packed-call.c's
+# `__attribute__((packed))` copy, twins without offsets since #1404. Each pair is refused by the link check at the conversion in its
 # first unit; GCC's build of each prints 41 and exits 0. The control,
 # twin-plain-a.c and twin-plain-b.c, has the tagged twins and no function
 # type naming them, and links.
 lu="$root/tests/link-units"; tx="$out/twin-link"; mkdir -p "$tx"
 gcc -fPIE -c "$lu/twin-foreign.c" -o "$tx/foreign.o"
-for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:"; do
+for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:" \
+         "ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:" \
+         "twin-packed-get twin-packed-call :twin-packed-get.c:10:"; do
   read -r ua ub uf <<< "${t%%:*}"; pos=${t#*:}
   extra=(); gsrc=("$lu/$ua.c" "$lu/$ub.c")
   if [ -n "$uf" ]; then extra=("$tx/$uf"); gsrc+=("$lu/twin-foreign.c"); fi
@@ -8841,7 +8884,7 @@ write("otherworld", ow, [x for r in ow for x in
 # contract in this revision (WorldFits), refused before any Lean.
 lc = [dict(r, world="TrackerTheorems/Text.lean", libc=["putchar", "memset"]) for r in proved][:1]
 write("libc", lc, [x for r in lc for x in fails(r, lambda i: "the row's libc lists memset, with no contract in this"
-                                                 " revision (WorldFits: putchar, printf, puts, fputs only)")])
+                                                 " revision (WorldFits: putchar, printf, puts, fputs, malloc, free, getchar only)")])
 # The first proved row with one proof broken, the other kept: the C
 # statement's proof the machine one (a FAIL), the machine statement's its
 # own (a PASS); then the reverse. One failing proof does not fail its
@@ -8930,7 +8973,11 @@ def case(name, why, files, **row):
     with open(os.path.join(out_dir, f"theorems-scratch-{name}.toml"), "w", encoding="utf-8") as f:
         f.write("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     with open(os.path.join(out_dir, f"theorems-scratch-{name}.expect"), "w", encoding="utf-8") as f:
-        f.write("".join(f"FAIL fib: the statement {ns}.{st}: {why(ns)}\n" for st in r["statements"]))
+        if why is None:
+            f.write("".join(f"SKIP {r['program']}: the statement {ns}.{st} checks; no proof named yet\n"
+                            for st in r["statements"]))
+        else:
+            f.write("".join(f"FAIL {r['program']}: the statement {ns}.{st}: {why(ns)}\n" for st in r["statements"]))
 
 
 def world_files(value):
@@ -8939,8 +8986,29 @@ def world_files(value):
                        "Spec.lean": spec(ns, "world", imports=(f"{ns}.World",))}
 
 
-case("Stdin", lambda ns: "the world has a stdin, which no function of this revision reads (WorldFits)",
+case("Stdin", lambda ns: "the world has a stdin, and the row's programs.toml row has no stdin file (WorldFits: a stdin"
+                         " only with getchar, which reads the row's file)",
      world_files("{ stdin := some [] }"), world="World.lean")
+# wc's row has a stdin file (scripts/tracker/classics/wc.input): a getchar
+# world whose stdin differs from it in its last byte, or has none, is
+# refused by Lean's probe; one with exactly its bytes is a draft's SKIP
+# (StdinOK, below).
+wc_in = "scripts/tracker/classics/wc.input"
+with open(os.path.join(root, wc_in), "rb") as f:
+    wc_bytes = f.read()
+lit = lambda bs: "[" + ", ".join(f"{b}#8" for b in bs) + "]"
+wc_why = (f"the world's stdin is not the bytes of the row's stdin file {wc_in} ({len(wc_bytes)} bytes, SHA-256"
+          f" {__import__('hashlib').sha256(wc_bytes).hexdigest()})")
+case("StdinBad", lambda ns: wc_why,
+     world_files("{ libc := [.getchar, .printf], stdin := some " + lit(wc_bytes[:-1] + bytes([wc_bytes[-1] ^ 1])) + " }"),
+     world="World.lean", program="wc", libc=["getchar", "printf"])
+case("StdinNone", lambda ns: f"the world has no stdin, and the row's programs.toml row has the stdin file {wc_in}",
+     world_files("{ libc := [.getchar, .printf] }"), world="World.lean", program="wc", libc=["getchar", "printf"])
+case("StdinOK", None, world_files("{ libc := [.getchar, .printf], stdin := some " + lit(wc_bytes) + " }"),
+     world="World.lean", program="wc", libc=["getchar", "printf"])
+# A world whose stdin is an empty file, `some []` (StdinEmpty, below).
+case("StdinEmpty", None, world_files("{ libc := [.getchar, .printf], stdin := some [] }"),
+     world="World.lean", program="wc", libc=["getchar", "printf"])
 case("Libc", lambda ns: "the world's libc is not the row's (putchar)",
      world_files("{ libc := [.putchar, .memset] }"), world="World.lean")
 case("Fact", lambda ns: f"the C and machine statements ({ns}.CSpec, {ns}.MachineSpec) do not state the same"
@@ -8957,9 +9025,83 @@ case("Owner", lambda ns: f"{ns}.CSpec: the statement is declared in {ns}.Defs, n
 case("OwnerM", lambda ns: f"{ns}.MachineSpec: the statement is declared in {ns}.Defs, not {ns}.Spec",
      lambda ns: {"Defs.lean": spec(ns, "{}", c=False),
                  "Spec.lean": spec(ns, "{}", imports=(f"{ns}.Defs",), m=False)})
+# A row of several units (theoremrows.units_recipe): the first linked and
+# run programs.toml row of several units, its units' constants in a
+# scratch ast module (each fib's program: the probe checks the list, and
+# theorem-ast.py the documents). Its statements listing them in link order
+# are a draft's two SKIPs (Units, in theorems-scratch-units.ok); the units
+# out of order, one missing, one extra, or one constant of another name
+# refuse both statements. None written without such a row.
+sys.path.insert(0, os.path.join(root, "scripts", "tracker"))
+import theoremrows
+
+
+def recipe(p):
+    try:
+        return theoremrows.units_recipe(p["name"], p)
+    except ValueError:
+        return None
+
+
+multi = next((p for p in theoremrows.programs(os.path.join(root, "scripts", "tracker", "programs.toml")).values()
+              if p.get("link") and p.get("run") and theoremrows.several_units(p) and recipe(p)), None)
+units_cases = []
+
+
+def units_case(name, why, consts, listed):
+    ns = f"TrackerTheorems.{scr}.{name}"
+    d = os.path.join(base, name)
+    os.makedirs(d)
+    defs = "".join(f"def {c} : LeanCFrontend.Ast.Program := {fib}\n" for c in consts)
+    say = "(Common.Says {} (Common.Piece '\\n' 38 \"39088169\"))"
+    units = "[" + ", ".join(f"{ns}.{c}" for c in listed) + "]"
+    files = {"Units.lean": f"import TrackerTheorems.Fib.Program\nnamespace {ns}\n{defs}end {ns}\n",
+             "Spec.lean": f"import {ns}.Units\nimport TrackerTheorems.Statements\nnamespace {ns}\nopen TrackerTheorems\n"
+                          f"def CSpec : Prop := Common.CSpecOf {units} {{}} {say}\n"
+                          f"def MachineSpec : Prop := Common.MachineSpecOf {units} {{}} {say}\nend {ns}\n"}
+    for fn, text in files.items():
+        with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
+            f.write(text)
+    r = dict(program=multi["name"], namespace=ns, ast=f"TrackerTheorems/{scr}/{name}/Units.lean",
+             file=f"TrackerTheorems/{scr}/{name}/Spec.lean", statements=["CSpec", "MachineSpec"],
+             summary="A scratch statement")
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.toml"), "w", encoding="utf-8") as f:
+        f.write("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.expect"), "w", encoding="utf-8") as f:
+        f.write("".join(f"SKIP {multi['name']}: the statement {ns}.{st} checks; no proof named yet\n" if why is None else
+                        f"FAIL {multi['name']}: the statement {ns}.{st}: {why(ns)}\n" for st in r["statements"]))
+    units_cases.append(name)
+
+
+if multi:
+    cs = [c for c, _, _ in recipe(multi)["units"]]
+    n = len(cs)
+    first = lambda ns: f"{ns}.CSpec: unit 1 of the statement is not {ns}.{cs[0]}, declared in {ns}.Units"
+    units_case("Units", None, cs, cs)
+    units_case("UnitsOrder", first, cs, [cs[1], cs[0]] + cs[2:])
+    units_case("UnitsMissing", lambda ns: f"{ns}.CSpec: the statement has {n - 1} units, and the row {n}", cs, cs[:-1])
+    units_case("UnitsExtra", lambda ns: f"{ns}.CSpec: the statement has {n + 1} units, and the row {n}", cs, cs + cs[:1])
+    units_case("UnitsName", first, [cs[0] + "_x"] + cs[1:], [cs[0] + "_x"] + cs[1:])
+with open(os.path.join(out_dir, "theorems-scratch-units"), "w", encoding="utf-8") as f:
+    f.write("".join(f"{c}\n" for c in units_cases[1:]))
+with open(os.path.join(out_dir, "theorems-scratch-units.ok"), "w", encoding="utf-8") as f:
+    f.write("".join(f"{c}\n" for c in units_cases[:1]))
 PY
 then fail "theorems: the scratch statements are written ($(tail -3 "$out/theorems-scratch.log"))"; fi
-for nn in Stdin Libc Fact Interp Owner OwnerM; do
+units_neg=(); units_ok=()
+{ mapfile -t units_neg < "$out/theorems-scratch-units" && mapfile -t units_ok < "$out/theorems-scratch-units.ok"; } 2>/dev/null \
+  || fail "theorems: the scratch rows of several units are listed"
+if [ "${#units_ok[@]}" = 0 ]; then echo "SKIP theorems: a row of several units (no linked and run row of several units)"; fi
+for nn in "${units_ok[@]}"; do
+  LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
+    --toml "$out/theorems-scratch-$nn.toml" > "$out/theorem-proofs-scratch-$nn.log" 2>&1; src=$?
+  if [ "$src" = 0 ] && [ -s "$out/theorems-scratch-$nn.expect" ] \
+      && [ "$(grep -E '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-$nn.log" | LC_ALL=C sort)" \
+           = "$(LC_ALL=C sort "$out/theorems-scratch-$nn.expect")" ]; then
+    pass "theorems: a scratch row of several units, its units listed in link order, checks ($nn)"
+  else fail "theorems: a scratch row of several units, its units listed in link order, checks ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
+done
+for nn in Stdin StdinBad StdinNone Libc Fact Interp Owner OwnerM "${units_neg[@]}"; do
   LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
     --toml "$out/theorems-scratch-$nn.toml" > "$out/theorem-proofs-scratch-$nn.log" 2>&1; src=$?
   sok=1
@@ -8970,6 +9112,52 @@ for nn in Stdin Libc Fact Interp Owner OwnerM; do
     pass "theorems: a scratch row's statements are refused ($nn)"
   else fail "theorems: a scratch row's statements are refused ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
 done
+# A getchar draft whose world's stdin is exactly wc's stdin file: both
+# statements a SKIP (the pair probe accepts it), exit 0: the verdict
+# lines are exactly the expected ones, the CSpec's and the MachineSpec's.
+LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
+  --toml "$out/theorems-scratch-StdinOK.toml" > "$out/theorem-proofs-scratch-StdinOK.log" 2>&1; src=$?
+if [ "$src" = 0 ] && [ "$(wc -l < "$out/theorems-scratch-StdinOK.expect")" = 2 ] \
+    && grep -E '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-StdinOK.log" | cmp -s - "$out/theorems-scratch-StdinOK.expect"; then
+  pass "theorems: a getchar draft whose world's stdin is its row's stdin file is accepted (StdinOK)"
+else fail "theorems: a getchar draft whose world's stdin is its row's stdin file is accepted (StdinOK; exit $src: $(tail -2 "$out/theorem-proofs-scratch-StdinOK.log"))"; fi
+# Through Lean's pair probe, with the row's stdin file stood in for
+# (row_stdin replaced, as no committed file has these names): an empty
+# file against a world whose stdin is `some []` (StdinEmpty), both
+# statements a SKIP; and wc's bytes under a path holding a line separator
+# (U+2028) against StdinBad's world, both a FAIL whose reason, as the
+# checker reads Lean's error, is one line: the path escaped, then the
+# byte count and the SHA-256.
+if LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B - "$root" "$out" \
+    > "$out/theorems-stdin-probe.log" 2>&1 <<'PY'
+import hashlib, importlib.util, os, sys
+root, out = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("theorem_proofs", os.path.join(root, "scripts", "tracker",
+                                                                             "theorem-proofs.py"))
+tp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tp)
+progs = tp.programs_rows()
+
+
+def verdicts(name, stdin):
+    r = tp.load_rows(os.path.join(out, f"theorems-scratch-{name}.toml"))[0]
+    tp.row_stdin = lambda q: stdin
+    return tp.row_verdicts(r, progs[r["program"]])
+
+
+with open(os.path.join(root, "scripts", "tracker", "classics", "wc.input"), "rb") as f:
+    wc = f.read()
+empty = verdicts("StdinEmpty", ("in/empty.input", b""))
+bad = verdicts("StdinBad", ("in/a\u2028part.input", wc))
+want = (f"the world's stdin is not the bytes of the row's stdin file in/a\\u2028part.input ({len(wc)} bytes,"
+        f" SHA-256 {hashlib.sha256(wc).hexdigest()})")
+print(empty)
+print(bad)
+sys.exit(0 if [v[0] for v in empty] == ["SKIP", "SKIP"] and [v[0] for v in bad] == ["FAIL", "FAIL"]
+         and all(v[3] == want for v in bad) else 1)
+PY
+then pass "theorems: an empty stdin file matches a world's some [], and a path with a line separator is one line of a reason, with its byte count and SHA-256"
+else fail "theorems: an empty stdin file and a path with a line separator through the pair probe ($(tail -3 "$out/theorems-stdin-probe.log"))"; fi
 trap - HUP INT TERM EXIT
 scr_clean
 # A row with one proof broken owes that FAIL and the other's PASS (exit
@@ -9075,6 +9263,55 @@ sys.exit(0 if ok else 1)
 PY
 then pass "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"
 else fail "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"; fi
+# A row of several units elaborates when a unit is deep: ast_document%'s
+# term nests a `let` for each entry of the unit's frontend type table
+# (Embed.freezeLit), and a real program's unit has thousands of them
+# (a real one needed a depth over 32768), beyond Lean's default maxRecDepth
+# (512). A scratch row of two units, a shallow one and then a deep one
+# (3000 globals, each an array of another length, so 3000 distinct fixed
+# array types): its module, as units_module_text writes it, has the line
+# `set_option maxRecDepth 200000 in` before each unit's constant, and
+# elaborates; the same module without the line of the deep unit, the
+# second, does not (so the unit is deep enough to show the line matters).
+if lake_scratch; then
+  deep=$lake_dir
+  if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" "$cc" "$deep" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
+ta = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(ta)
+cc, d = sys.argv[2], sys.argv[3]
+srcs = {"shallow": "int shallow(void) { return 1; }\n",
+        "deep": "".join(f"int g{k}[{k + 1}];\n" for k in range(3000)) + "int main(void) { return g2999[0]; }\n"}
+docs = []
+for name in ("shallow", "deep"):
+    u = os.path.join(d, name)
+    os.makedirs(u)
+    with open(os.path.join(u, name + ".c"), "w", encoding="utf-8") as f:
+        f.write(srcs[name])
+    docs.append(ta.record_of(cc, ["-O1", "-std=gnu17", "-c", "-x", "c", name + ".c"], name + ".c", u, u)["unit"]["document"])
+row = {"program": "deep", "namespace": "TrackerTheorems.ScratchDeep",
+       "recipe": {"units": [("shallow", "repo", "shallow.c"), ("deep", "repo", "deep.c")], "incs": [], "defs": [],
+                  "record": "repo"}}
+text = ta.units_module_text(row, docs, [], ["0" * 64, "0" * 64])
+line = "set_option maxRecDepth 200000 in\n"
+k = text.rindex(line)
+ok = text.count(line) == 2 and text.index(line) < text.index("def shallow ") < k < text.index("def deep ")
+for name, t in (("Deep.lean", text), ("Shallow.lean", text[:k] + text[k + len(line):])):
+    with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+        f.write(t)
+sys.exit(0 if ok else 1)
+PY
+  then
+    (cd "$root" && TMPDIR="$deep" lake lean "$deep/Deep.lean") > "$out/theorems-deep.log" 2>&1; drc=$?
+    (cd "$root" && TMPDIR="$deep" lake lean "$deep/Shallow.lean") > "$out/theorems-shallow.log" 2>&1; shrc=$?
+    if [ "$drc" = 0 ] && [ "$shrc" != 0 ] && grep -q "maximum recursion depth" "$out/theorems-shallow.log"; then
+      pass "theorems: a row of several units whose second unit is deep (3000 types) elaborates, and needs that unit's maxRecDepth line"
+    else fail "theorems: a row of several units whose second unit is deep (3000 types) elaborates, and needs that unit's maxRecDepth line (exit $drc: $(tail -2 "$out/theorems-deep.log"); without the line, exit $shrc: $(tail -2 "$out/theorems-shallow.log"))"; fi
+  else fail "theorems: a deep scratch row's module is written, with a maxRecDepth 200000 line before each unit"; fi
+  rm -rf -- "$deep"
+else fail "theorems: no scratch directory for the deep unit's module"; fi
 fi # theorems
 
 if area libc; then

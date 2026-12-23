@@ -835,7 +835,7 @@ theorem ofAbiList_pres {T : Target} {cs es} {m m' : Mem} {ts : List CType} {as :
 theorem conv_pres {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : Mem} {k : LeanCFrontend.Ast.ConvKind} {s d : LeanCFrontend.Ast.CType}
     {v v' : Val} (h : Conv T P m k s d v m' v') : Pres m m' := by
   cases h with
-  | ptrToInt _ _ hp => exact ptrToInt_pres hp
+  | ptrToInt _ _ _ hp => exact ptrToInt_pres hp
   | intToPtr => exact bumpAmb_pres m
   | _ => exact Pres.refl m
 

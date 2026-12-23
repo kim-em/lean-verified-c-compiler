@@ -116,7 +116,7 @@ an integer type of at most 8 bytes or a pointer, two for a 16-byte integer
 type (`__int128`). Other types have no layout here (`none`). -/
 def vaWords (T : Target) (t : CType) : Option Nat :=
   match t with
-  | .int _ | .pointer _ => match scalarSize T t with
+  | .int _ | .pointer _ => match scalarSize T #[] t with
     | some n => if n ≤ 8 then some 1 else if n = 16 then some 2 else none
     | none => none
   | _ => none
@@ -192,11 +192,12 @@ bytes of a vector register holding a `double`) are not written, so stay
 indeterminate: the model's choice (psABI §3.2.3 leaves an INTEGER
 register's excess bits unspecified and gives no value to the rest of a
 vector register). `none` if an
-argument has no layout here. -/
+argument has no layout here. A type with a class (`vaClass`) is no
+enumerated type, so its chunk reads no enum table (`#[]`). -/
 def vaLayout (T : Target) : Nat → Nat → Nat → List VaArg → Option (List VaSlot × Nat)
   | _, _, o, [] => some ([], o)
   | gp, fp, o, x :: xs =>
-    match vaClass T x.ty, chunkOf T x.ty with
+    match vaClass T x.ty, chunkOf T #[] x.ty with
     | some k, some c => match Mem.encode c x.val with
       | some bs =>
         let (pl, gp', fp', o') := vaNext gp fp o k

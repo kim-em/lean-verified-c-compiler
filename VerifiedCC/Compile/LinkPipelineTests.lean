@@ -80,7 +80,7 @@ lowering's refusal ids, or the unit's writable objects and
 contributions and the link errors. -/
 def commonYLink (ty : LeanCFrontend.Ast.QualType) :
     IO (Except (List String) (List (String × Nat) × List Contribution × List LinkError)) := do
-  match Lower.global LeanCFrontend.Target.x86_64_linux #[] { IR.Lc.LowerTests.constDecl .tentative ty with common := true } with
+  match Lower.global LeanCFrontend.Target.x86_64_linux #[] #[] { IR.Lc.LowerTests.constDecl .tentative ty with common := true } with
   | .error (.rejected rs) => return .error (rs.toList.map (·.id))
   | .error e => throw (IO.userError s!"y: Lower.global fails: {reprStr e}")
   | .ok g =>
