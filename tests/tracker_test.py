@@ -2975,20 +2975,42 @@ try:
                  before_lean_(gr_, dict(gq_, stdin="scripts/../scripts/tracker/classics/wc.input")),
                  before_lean_(gr_, dict(gq_, stdin="scripts/tracker/classics/no-such.input"))]
         n_texts_ = len(texts_)
+        # Spellings of wc's committed file with redundant '/' and '.'
+        # components read its committed bytes; one ending in '/' or '/.'
+        # is refused before Lean.
+        gspell_ = []
+        for x_ in ("./" + wc_in_, wc_in_.replace("/", "//", 1), wc_in_.replace("/", "/./", 1)):
+            gspell_.append((tpm_.row_verdicts(gr_, dict(gq_, stdin=x_)), texts_[-1]))
+        gtrail_ = [before_lean_(gr_, dict(gq_, stdin=wc_in_ + x_)) for x_ in ("/", "/.")]
+        # A missing path with a line feed is reported on one line.
+        gnl_ = before_lean_(gr_, dict(gq_, stdin="missing\npart.input"))
         grepo_ = os.path.join(gs_, "repo")
         os.makedirs(os.path.join(grepo_, "in"))
         for fn_, b_ in ((os.path.join(gs_, "outside.input"), b"outside"),
                         (os.path.join(grepo_, "in", "fixture1.input"), b"committed"),
                         (os.path.join(grepo_, "in", "fixture[1].input"), b"untracked glob"),
-                        (os.path.join(grepo_, "in", "untracked.input"), b"untracked")):
+                        (os.path.join(grepo_, "in", "untracked.input"), b"untracked"),
+                        (os.path.join(grepo_, "in", "lit[1].input"), b"literal"),
+                        (os.path.join(grepo_, "in", "empty.input"), b""),
+                        (os.path.join(grepo_, "in", "a\u2028b.input"), b"sep")):
             with open(fn_, "wb") as f_:
                 f_.write(b_)
+        os.chmod(os.path.join(grepo_, "in", "empty.input"), 0o755)
+        os.symlink("lit[1].input", os.path.join(grepo_, "in", "l\x85.input"))
         os.symlink(os.path.join("..", "..", "outside.input"), os.path.join(grepo_, "in", "out.input"))
         os.symlink("untracked.input", os.path.join(grepo_, "in", "inner.input"))
         genv_ = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-        for a_ in (["init", "-q"], ["add", "--", "in/fixture1.input", "in/out.input", "in/inner.input"],
+        for a_ in (["init", "-q"], ["add", "--", "in/fixture1.input", "in/out.input", "in/inner.input",
+                                           "in/lit[1].input", "in/empty.input", "in/a\u2028b.input", "in/l\x85.input"],
                    ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "fixtures"]):
             subprocess.run(["git", "-C", grepo_] + a_, check=True, env=genv_, stdout=subprocess.DEVNULL)
+        # A replacement object for in/lit[1].input's blob, which the
+        # checker ignores (git --no-replace-objects).
+        grb_ = subprocess.run(["git", "-C", grepo_, "hash-object", "-w", "--stdin"], input=b"replaced", check=True,
+                              env=genv_, stdout=subprocess.PIPE).stdout.decode().strip()
+        glo_ = subprocess.run(["git", "-C", grepo_, "rev-parse", "HEAD:in/lit[1].input"], check=True, env=genv_,
+                              stdout=subprocess.PIPE).stdout.decode().strip()
+        subprocess.run(["git", "-C", grepo_, "replace", glo_, grb_], check=True, env=genv_)
         with open(os.path.join(grepo_, "in", "fixture1.input"), "wb") as f_:
             f_.write(b"edited")
         saved_repo_ = tpm_.REPO
@@ -2998,6 +3020,15 @@ try:
                      for x_ in ("in/out.input", "in/inner.input", "in/fixture[1].input", "in/untracked.input")]
             gedit_ = tpm_.row_verdicts(gr_, dict(gq_, stdin="in/fixture1.input"))
             gedit_text_ = texts_[-1]
+            # Accepted: a committed file whose name holds brackets, with
+            # its own bytes, and an empty executable file (mode 100755),
+            # as an empty stdin. A path with a line separator is shown
+            # escaped, on one line: a file without getchar, a symbolic
+            # link.
+            glit_ = (tpm_.row_verdicts(gr_, dict(gq_, stdin="in/lit[1].input")), texts_[-1])
+            gempty_ = (tpm_.row_verdicts(gr_, dict(gq_, stdin="in/empty.input")), texts_[-1])
+            gsep_ = [before_lean_(dict(gr_, libc=["printf"]), dict(gq_, stdin="in/a\u2028b.input")),
+                     before_lean_(gr_, dict(gq_, stdin="in/l\x85.input"))]
         finally:
             tpm_.REPO = saved_repo_
     finally:
@@ -3026,6 +3057,24 @@ try:
           and [v_[0] for v_ in gedit_] == ["SKIP", "SKIP"]
           and f'got == "{b"committed".hex()}"' in gedit_text_ and b"edited".hex() not in gedit_text_
           and hashlib.sha256(b"committed").hexdigest() in gedit_text_)
+    one_line_ = lambda why_: len(why_.splitlines()) == 1
+    check("theorem-proofs: a stdin path with redundant '/' and '.' components reads the committed file's bytes, one"
+          " ending in '/' or '/.' is refused before Lean; a bracketed name committed is read literally, its"
+          " replacement object ignored, and an empty executable file is an empty stdin",
+          all([v_[0] for v_ in t_] == ["SKIP", "SKIP"] and f'got == "{wc_bytes_.hex()}"' in x_ for t_, x_ in gspell_)
+          and all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ and "ends in '/' or '/.'" in t_[0][3]
+                  for t_, nl_ in gtrail_)
+          and [v_[0] for v_ in glit_[0]] == ["SKIP", "SKIP"] and f'got == "{b"literal".hex()}"' in glit_[1]
+          and b"replaced".hex() not in glit_[1]
+          and [v_[0] for v_ in gempty_[0]] == ["SKIP", "SKIP"] and 'got == ""' in gempty_[1]
+          and "(0 bytes, SHA-256 " + hashlib.sha256(b"").hexdigest() in gempty_[1])
+    check("theorem-proofs: a stdin path's line separators are shown escaped, each refusal on one line (a missing"
+          " file, one without getchar, a symbolic link)",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ and one_line_(t_[0][3])
+              for t_, nl_ in [gnl_] + gsep_)
+          and "missing\\x0apart.input is not a file committed" in gnl_[0][0][3]
+          and "in/a\\u2028b.input, and the row's libc does not list getchar" in gsep_[0][0][0][3]
+          and "in/l\\x85.input is a symbolic link" in gsep_[1][0][0][3])
     # The probe's messages naming the stdin path are whole Lean string
     # literals, in theorem-ast.py's escapes: a path with '"', a backslash
     # and braces is written escaped, and reads back as itself.

@@ -16,9 +16,10 @@ import TrackerTheorems.Top.StartMem
 concrete links (#1260). Fixtures:
 * `StdinFits` in a world with `getchar`: refused over a link in which
   a unit uses `stdin` (either unit of two, the second through a helper
-  beside the first's `main`), uses `_IO_2_1_stdin_`, defines it, or
-  defines `stdin`; `WorldFits` refused over the helper's links by
-  `StdinFits` alone, its other conjuncts holding; accepted with no
+  beside the first's `main`), uses `_IO_2_1_stdin_`, defines it,
+  defines `stdin`, or has its own `static int stdin;` (internal
+  linkage); `WorldFits` refused over the helper's links by `StdinFits`
+  alone, its other conjuncts holding; accepted with no
   `stdin` symbol, an unused declaration, or (any link) in a world
   without `getchar`;
 * the selectors (`LibFn.contract?`): `printf` and `puts`, when listed,
@@ -145,6 +146,11 @@ def uInDef : Ast.Program := prog #[compInc "_IO_FILE"] #[stdinG "stdin" 0 true] 
 def uCtlDef : Ast.Program := prog #[compInc "_IO_FILE"] #[stdinG "_IO_2_1_stdin_" 0 true] #[]
 def uMain : Ast.Program := prog #[] #[] #[mainNoUse]
 
+/-- `static int stdin;`, a unit's own object of internal linkage (a unit
+that does not include `<stdio.h>`), defined. -/
+def uInStatic : Ast.Program :=
+  prog #[] #[{ stdinG "stdin" 0 true with type := intT, linkage := .internal }] #[]
+
 /-- `int helper(void) { name; }`: a function other than `main` that uses
 the object `name`, so that a link of `uMain` and its unit has one `main`. -/
 def useNameBody (name : String) (c : Nat) : FunctionBody :=
@@ -172,6 +178,8 @@ example : StdinFits (link [uMain, uHelperCtl]) wG = false := by decide
 example : StdinFits (link [uIn, uNone]) wG = false := by decide
 example : StdinFits (link [uMain, uInDef]) wG = false := by decide
 example : StdinFits (link [uMain, uCtlDef]) wG = false := by decide
+-- Refused too, by policy: a unit's own `static int stdin;` (internal linkage).
+example : StdinFits (link [uMain, uInStatic]) wG = false := by decide
 -- `WorldFits` refuses the link of `main` and the helper that uses
 -- `stdin`, or the control object, by `StdinFits` alone: its other
 -- conjuncts hold (`LibOK`, `StartupClass`, and `MainFits`, one `main`).

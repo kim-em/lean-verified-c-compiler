@@ -70,7 +70,8 @@ import TrackerTheorems.Top.Transfer
 * `getcharFrom` (section 4.6): `doneCalls` counts completed calls of
   `getchar` only (not another function's, not the pending one, a call
   completed inside a callback included, of a pending call or of a
-  pending `asm` block, and two nested pending calls of one name each
+  pending `asm` block, an `envStep` and an `asm` block inside an outer
+  call's callback, and two nested pending calls of one name each
   counted once it returns); with the input `a`, `0xff`, the
   first byte, `0xff` as 255, and `EOF` with no operation at the end and
   after it (accepted), `EOF` at the first call of an empty file
@@ -1187,6 +1188,18 @@ example : doneCalls "getchar" ([.callIn 0 [] [] 0 0, .asm asmMem [], .callIn 8 [
 example : doneCalls "getchar" ([.callIn 0 [] [] 0 0, .asm asmMem [], .callIn 8 [] [] 0 0] ++
     gcDone 0x61 [.input 0 0x61] ++ [.retOut (some (.mk 32 0)) (fun _ => none), .asmRet [] [] none, gcCall]) = 1 := by
   decide
+-- An outer external call pending, an `envStep` of it, then an `asm` block
+-- inside its callback, and a `getchar` inside the block's callback: the
+-- `envStep` neither opens nor answers a call; the `getchar` counts at its
+-- own return only, and the outer call at its own.
+def deep0 : List Event := [.callIn 0 [] [] 0 0, .extCall "qsort" [] 0, .envStep [], .callIn 8 [] [] 0 0,
+  .asm asmMem [], .callIn 16 [] [] 0 0, gcCall]
+def deep1 : List Event := deep0 ++ [.extRet (some (.mk 32 0x61)) [.input 0 0x61],
+  .retOut (some (.mk 32 0)) (fun _ => none), .asmRet [] [] none, .retOut (some (.mk 32 0)) (fun _ => none)]
+example : doneCalls "getchar" deep0 = 0 ∧ doneCalls "qsort" deep0 = 0 := by decide
+example : doneCalls "getchar" deep1 = 1 ∧ doneCalls "qsort" deep1 = 0 := by decide
+example : doneCalls "getchar" (deep1 ++ [.extRet none []]) = 1 ∧ doneCalls "qsort" (deep1 ++ [.extRet none []]) = 1 := by
+  decide
 -- Two pending calls of the same name, the inner made inside a callback of
 -- the outer (the generic count, here of `qsort`): neither counts while both
 -- are pending; the inner counts once it returns, the outer still pending;
@@ -1258,6 +1271,9 @@ example : ¬ (getcharFrom inp2).allowed .c17 log0 [.mk 32 0] [] viewAB viewAB
     (.extRet (some (.mk 32 0x61)) [.input 0 0x61]) := fun h => by cases h.1
 example : ¬ (getcharFrom inp2).diverge .c17 log0 [] [] := id
 example : (getcharFrom inp2).type = some (0, getcharTy) := rfl
+-- `int getchar(void)`, written out: an `int` result, unqualified, no
+-- parameters, not variadic, prototyped.
+example : getcharTy = .mk (.mk (.int .int) {} none) [] false true := rfl
 
 -- The world: `getchar` gets `getcharFrom` of the world's `stdin`.
 def wIn : World := { libc := [.getchar, .printf], stdin := some inp2 }

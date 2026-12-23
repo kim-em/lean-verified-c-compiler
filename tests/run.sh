@@ -8923,6 +8923,9 @@ case("StdinNone", lambda ns: f"the world has no stdin, and the row's programs.to
      world_files("{ libc := [.getchar, .printf] }"), world="World.lean", program="wc", libc=["getchar", "printf"])
 case("StdinOK", None, world_files("{ libc := [.getchar, .printf], stdin := some " + lit(wc_bytes) + " }"),
      world="World.lean", program="wc", libc=["getchar", "printf"])
+# A world whose stdin is an empty file, `some []` (StdinEmpty, below).
+case("StdinEmpty", None, world_files("{ libc := [.getchar, .printf], stdin := some [] }"),
+     world="World.lean", program="wc", libc=["getchar", "printf"])
 case("Libc", lambda ns: "the world's libc is not the row's (putchar)",
      world_files("{ libc := [.putchar, .memset] }"), world="World.lean")
 case("Fact", lambda ns: f"the C and machine statements ({ns}.CSpec, {ns}.MachineSpec) do not state the same"
@@ -8961,6 +8964,43 @@ if [ "$src" = 0 ] && [ "$(wc -l < "$out/theorems-scratch-StdinOK.expect")" = 2 ]
     && grep -E '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-StdinOK.log" | cmp -s - "$out/theorems-scratch-StdinOK.expect"; then
   pass "theorems: a getchar draft whose world's stdin is its row's stdin file is accepted (StdinOK)"
 else fail "theorems: a getchar draft whose world's stdin is its row's stdin file is accepted (StdinOK; exit $src: $(tail -2 "$out/theorem-proofs-scratch-StdinOK.log"))"; fi
+# Through Lean's pair probe, with the row's stdin file stood in for
+# (row_stdin replaced, as no committed file has these names): an empty
+# file against a world whose stdin is `some []` (StdinEmpty), both
+# statements a SKIP; and wc's bytes under a path holding a line separator
+# (U+2028) against StdinBad's world, both a FAIL whose reason, as the
+# checker reads Lean's error, is one line: the path escaped, then the
+# byte count and the SHA-256.
+if LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B - "$root" "$out" \
+    > "$out/theorems-stdin-probe.log" 2>&1 <<'PY'
+import hashlib, importlib.util, os, sys
+root, out = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("theorem_proofs", os.path.join(root, "scripts", "tracker",
+                                                                             "theorem-proofs.py"))
+tp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tp)
+progs = tp.programs_rows()
+
+
+def verdicts(name, stdin):
+    r = tp.load_rows(os.path.join(out, f"theorems-scratch-{name}.toml"))[0]
+    tp.row_stdin = lambda q: stdin
+    return tp.row_verdicts(r, progs[r["program"]])
+
+
+with open(os.path.join(root, "scripts", "tracker", "classics", "wc.input"), "rb") as f:
+    wc = f.read()
+empty = verdicts("StdinEmpty", ("in/empty.input", b""))
+bad = verdicts("StdinBad", ("in/a\u2028part.input", wc))
+want = (f"the world's stdin is not the bytes of the row's stdin file in/a\\u2028part.input ({len(wc)} bytes,"
+        f" SHA-256 {hashlib.sha256(wc).hexdigest()})")
+print(empty)
+print(bad)
+sys.exit(0 if [v[0] for v in empty] == ["SKIP", "SKIP"] and [v[0] for v in bad] == ["FAIL", "FAIL"]
+         and all(v[3] == want for v in bad) else 1)
+PY
+then pass "theorems: an empty stdin file matches a world's some [], and a path with a line separator is one line of a reason, with its byte count and SHA-256"
+else fail "theorems: an empty stdin file and a path with a line separator through the pair probe ($(tail -3 "$out/theorems-stdin-probe.log"))"; fi
 trap - HUP INT TERM EXIT
 scr_clean
 # A row with one proof broken owes that FAIL and the other's PASS (exit

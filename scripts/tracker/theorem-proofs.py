@@ -273,12 +273,14 @@ def pair_text(row, ast_module, imports, world_module, libc, fact, stdin=None):
 """
     else:
         path, data = stdin
-        what = f"the bytes of the row's stdin file {path} ({len(data)} bytes, SHA-256 {hashlib.sha256(data).hexdigest()})"
+        what = f"the bytes of the row's stdin file {shown(path)} ({len(data)} bytes, SHA-256 {hashlib.sha256(data).hexdigest()})"
         # The messages naming the path are whole Lean string literals
         # (lean_string), not interpolated ones: a path may hold any
-        # character, '"', a backslash and '{' included.
+        # character, '"', a backslash and '{' included; its line
+        # separators are shown escaped (shown), as the error is read by
+        # line.
         none_msg = lean_string("PROBE-PAIR-FAIL the world has no stdin, and the row's programs.toml row has the stdin"
-                               f" file {path}")
+                               f" file {shown(path)}")
         bad_msg = lean_string(f"PROBE-PAIR-FAIL the world's stdin is not {what}")
         stdin_part = f"""  unless sd.isAppOfArity ``Option.some 2 do
     throwError (toMessageData {none_msg})
@@ -453,35 +455,52 @@ def axioms_why(stdout, name):
     return "no axiom report: " + " ".join(stdout.split())[:400]
 
 
+def shown(path):
+    """`path` as a diagnostic shows it, on one line: each character that
+    str.splitlines splits on (\\n, \\r, \\x0b, \\x0c, \\x1c to \\x1e,
+    \\x85, \\u2028, \\u2029) written as its Python escape, since a
+    verdict and Lean's error output are read line by line."""
+    return "".join((f"\\x{ord(ch):02x}" if ord(ch) < 0x100 else f"\\u{ord(ch):04x}")
+                   if len(f"a{ch}b".splitlines()) > 1 else ch for ch in path)
+
+
 def row_stdin(q):
     """(path, bytes) of the stdin file of the programs.toml row `q`, or
     None if it has none; ValueError if `stdin` is not a relative path,
     with no '..', of a regular file committed at this repository's HEAD
-    (the committed file collect.py runs the program with). The bytes are
-    HEAD's, read from git, not the checkout's: the path names exactly one
-    entry of HEAD's tree (matched literally, never as a pattern), a blob
-    of mode 100644 or 100755, not a symbolic link, a submodule or a
+    (the committed file collect.py runs the program with). Redundant '/'
+    and '.' components are dropped (`./a//b/./c` is `a/b/c`, the path
+    returned), and a path ending in '/' or '/.', which names no regular
+    file, is refused. The bytes are HEAD's, read from git, not the
+    checkout's (with replacement objects ignored): the path names exactly
+    one entry of HEAD's tree (matched literally, never as a pattern), a
+    blob of mode 100644 or 100755, not a symbolic link, a submodule or a
     directory, and its bytes are that blob's."""
     path = (q or {}).get("stdin")
     if path is None:
         return None
     if not (isinstance(path, str) and path and not os.path.isabs(path) and ".." not in path.split("/")):
         raise ValueError(f"its programs.toml stdin {path!r} is not a relative path of this repository with no '..'")
+    canon = "/".join(c for c in path.split("/") if c not in ("", "."))
+    if not canon or path.endswith("/") or path.endswith("/.") or path == ".":
+        raise ValueError(f"its programs.toml stdin {path!r} ends in '/' or '/.', and names no regular file")
+    path = canon
     git = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
-    p = subprocess.run(["git", "-C", REPO, "ls-tree", "-z", "HEAD", "--", path],
+    p = subprocess.run(["git", "--no-replace-objects", "-C", REPO, "ls-tree", "-z", "HEAD", "--", path],
                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git)
     entries = [e.partition(b"\t") for e in p.stdout.split(b"\0") if e] if p.returncode == 0 else []
     exact = [meta.split(b" ") for meta, _, name in entries if name == os.fsencode(path)]
     if len(exact) != 1:
-        raise ValueError(f"its programs.toml stdin {path} is not a file committed at this repository's HEAD")
+        raise ValueError(f"its programs.toml stdin {shown(path)} is not a file committed at this repository's HEAD")
     mode, kind, oid = exact[0]
     if kind != b"blob" or mode not in (b"100644", b"100755"):
         what = "a symbolic link" if mode == b"120000" else f"a {kind.decode()} of mode {mode.decode()}"
-        raise ValueError(f"its programs.toml stdin {path} is {what} at this repository's HEAD, not a regular file")
-    c = subprocess.run(["git", "-C", REPO, "cat-file", "blob", oid.decode()],
+        raise ValueError(f"its programs.toml stdin {shown(path)} is {what} at this repository's HEAD, not a regular"
+                         " file")
+    c = subprocess.run(["git", "--no-replace-objects", "-C", REPO, "cat-file", "blob", oid.decode()],
                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git)
     if c.returncode != 0:
-        raise ValueError(f"its programs.toml stdin {path}: git cannot read its blob {oid.decode()} at HEAD")
+        raise ValueError(f"its programs.toml stdin {shown(path)}: git cannot read its blob {oid.decode()} at HEAD")
     return path, c.stdout
 
 
@@ -550,7 +569,7 @@ def row_verdicts(r, q, ws=None):
         return all_("FAIL", "the row's libc lists getchar, and its programs.toml row has no stdin file for the"
                             " world's stdin (WorldFits: a world with getchar has a stdin)")
     if stdin is not None and "getchar" not in r["libc"]:
-        return all_("FAIL", f"its programs.toml row has the stdin file {stdin[0]}, and the row's libc does not list"
+        return all_("FAIL", f"its programs.toml row has the stdin file {shown(stdin[0])}, and the row's libc does not list"
                             " getchar, which reads it (WorldFits: a stdin only with getchar)")
     if "math" in r:
         _, why = run_probe(closure_text(module_of(r["math"])))
