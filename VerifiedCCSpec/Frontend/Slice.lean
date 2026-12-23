@@ -4088,18 +4088,6 @@ def CType.enumArr : CType → Bool
 
 def checkGlobal (es : Array EnumInfo) (g : GlobalVar) (floats : Bool := false) : Result :=
   let what := s!"the global '{g.name}'"
-  -- An array of an enumerated type initialised from a wide string literal
-  -- (C17 6.7.9p15, for an enumerated type compatible with `wchar_t`,
-  -- `char16_t` or `char32_t`, 6.7.2.2p4): `C.Step.initString` and
-  -- `strArrOk` take a raw integer element type, so the slice refuses it
-  -- for static objects as `strArrOk` does for automatic ones
-  -- (docs/design/ENUMS.md section 4; c17-139). Enumerated members of
-  -- structures and unions are outside the slice (`memberOk`).
-  (match g.init with
-    | some i => if CType.enumArr g.type.ty && StaticInit.hasString i.typed then
-        reject "slice.init" g.loc s!"a string initialiser of {what}, of type '{QualType.show g.type}', is outside the slice (only arrays of a known length of a non-enumerated integer type)"
-      else ok
-    | none => ok) ++
   checkObjTyV es g.loc what g.type floats ++ checkAlign es g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
   (if g.threadLocal then
     reject "slice.global" g.loc s!"{what} is thread-local; thread-local storage is a later slice" else ok) ++
@@ -4449,6 +4437,31 @@ entries are shared (two members of one type, at every level). -/
 def deepAll (cs : Array Composite) (p : Composite → Bool) (c : Nat) : Bool :=
   deepAllGo cs p (cs.foldl (fun n d => n + d.members.size) 0 + 2) [c] (Array.replicate cs.size false)
 
+/-- The type is, or holds by value at any depth (through arrays and the
+members of the structures and unions of `cs`, `deepAll`), an array of an
+enumerated type (`CType.enumArr`); a malformed table counts as holding one. -/
+def enumArrHeld (cs : Array Composite) (q : QualType) : Bool :=
+  CType.enumArr q.ty ||
+    match QualType.heldComp? q with
+    | some c => !deepAll cs (fun d => d.members.all fun m => !CType.enumArr m.type.ty) c
+    | none => false
+
+/-- A static object holding an array of an enumerated type
+(`enumArrHeld`) initialised in part from a string literal (C17 6.7.9p15,
+for an enumerated type compatible with `wchar_t`, `char16_t` or
+`char32_t`, 6.7.2.2p4): `C.Step.initString` and `strArrOk` take a raw
+integer element type, so the slice refuses it for static objects, as
+`strArrOk` does for automatic ones (docs/design/ENUMS.md section 4;
+c17-139). Conservatively, the object's whole initialiser is asked: a
+string initialising another member of a structure that also holds an
+enumerated array is refused too. -/
+def checkGlobalEnumStr (cs : Array Composite) (g : GlobalVar) : Result :=
+  match g.init with
+  | some i => if enumArrHeld cs g.type && StaticInit.hasString i.typed then
+      reject "slice.init" g.loc s!"a string initialiser of the global '{g.name}', of type '{QualType.show g.type}', which holds an array of an enumerated type, is outside the slice (only arrays of a known length of a non-enumerated integer type)"
+    else ok
+  | none => ok
+
 mutual
 /-- The type names an enumerated type, at any depth (through pointers,
 arrays and function types). -/
@@ -4473,6 +4486,25 @@ def paramsHasEnum : List QualType → Bool
   | q :: qs => QualType.hasEnum q || paramsHasEnum qs
   termination_by structural qs => qs
 end
+
+/-- The enumerated types a member's type `t` names are of the slice
+(docs/design/ENUMS.md E3-i): through pointers and arrays, each a complete
+one wider than a byte with a compatible kind of the slice
+(`enumSliceKind?`; not a one-byte, `bool`-backed, bit-precise, 128-bit,
+incomplete or GNU-wide one, which stay refused until E5 or E3b); inside
+a function type none at all (`FunType.hasEnum`: parameters and results
+of enumerated type are E3-ii's). -/
+def CType.memberEnumOk (es : Array EnumInfo) : CType → Bool
+  | .enum e => (enumSliceKind? es e).isSome
+  | .pointer (.mk t _ _) => CType.memberEnumOk es t
+  | .array (.mk t _ _) _ => CType.memberEnumOk es t
+  | .function f => !FunType.hasEnum f
+  | _ => true
+
+/-- A member's enumerated types are of the slice (`CType.memberEnumOk`),
+and a bit-field names none (enumerated bit-fields are E5's). -/
+def memberEnumOk (es : Array EnumInfo) (m : Member) : Bool :=
+  if m.bitField.isSome then !QualType.hasEnum m.type else CType.memberEnumOk es m.type.ty
 
 mutual
 /-- The structures and unions a type names, at any depth (through
@@ -4525,8 +4557,9 @@ def reachAll (cs : Array Composite) (p : Composite → Bool) (roots : List Nat) 
   reachAllGo cs p (cs.foldl (fun n d => n + d.members.foldl (fun k m => k + (QualType.comps m.type).length) 0) 0 +
     roots.length + 1) roots (Array.replicate cs.size false)
 
-/-- No member of the entry names an enumerated type (`CType.hasEnum`)
-or holds a complex or atomic type (`CType.unmodelled`). A restriction
+/-- No member of the entry names an enumerated type outside the slice
+(`memberEnumOk`, with the entry's unit's table `es`) or holds a complex
+or atomic type (`CType.unmodelled`). A restriction
 of the slice, which admits no members of these types in the structures
 and unions reachable from the declarations it checks (`checkLinkReach`'s
 roots): an unused declaration reaching such a structure passes the
@@ -4534,8 +4567,8 @@ intake, and the separate-link check refuses it when another unit
 contributes the symbol (`CLinkCheck.enumUnitsOK`; DriverTests
 `link_enum_unused`); their compatibility across units the link check establishes as
 C17 6.2.7p1 does (`C.tyCompatIn`), so it is not what this keeps out. -/
-def linkFree (d : Composite) : Bool :=
-  d.members.all fun m => !QualType.hasEnum m.type && !CType.unmodelled m.type.ty
+def linkFree (es : Array EnumInfo) (d : Composite) : Bool :=
+  d.members.all fun m => memberEnumOk es m && !CType.unmodelled m.type.ty
 
 /-- The alignment a member of type `t` needs: its element type's,
 through arrays of arrays at any depth, of any length (`C.objAlign` sees
@@ -4552,12 +4585,12 @@ rather than modelling at the granularity of members); not `volatile`
 (neither are the slice's scalars, `QualType.slice?`: a structure with a
 `volatile` member would otherwise be zeroed, initialised and copied by
 accesses that are not the member's volatile ones); of a type naming
-no enumerated type (`CType.hasEnum`: the semantics carries an enumerated
-type's values through its compatible integer type, C17 6.7.2.2p4, but
-has no load of an enumerated member object, and the aggregate value
-store, `PadStore`, needs a layout, `LaidOut`, that it cannot establish
-for one, so the slice keeps them out of structures
-and unions, as it does elsewhere);
+no enumerated type outside the slice (`memberEnumOk`: since
+docs/design/ENUMS.md E3-i a member may be of, or an array of or pointer
+to, a multi-byte enumerated type of the slice, whose loads and stores
+are its compatible type's, `C.chunkOf`, and whose layout `LaidOut` and
+`PadStore` take from the table; enumerated bit-fields and the
+enumerated types with no slice kind stay out);
 not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
 the padding-preserving stores of its structure, and the zero runs and
@@ -4570,7 +4603,7 @@ frontend's `Member.align`), at an offset that alignment divides, in a
 structure or union whose alignment it divides: never misaligned for its
 type, so that its accesses meet `C.Mem.Load`'s alignment. -/
 def memberOk (cs : Array Composite) (es : Array EnumInfo) (d : Composite) (m : Member) : Bool :=
-  !QualType.constHeld m.type && !QualType.volatileHeld m.type && !QualType.hasEnum m.type &&
+  !QualType.constHeld m.type && !QualType.volatileHeld m.type && memberEnumOk es m &&
     !CType.boolHeld m.type.ty && !CType.unmodelled m.type.ty &&
     (m.bitField.isSome ||
       match memberAlign cs es m.type.ty with
@@ -5155,8 +5188,8 @@ end
 `isUnion`): every member covers all of it. `d` is complete and nonempty,
 and its members are all named, at offset 0, neither bit-fields nor
 volatile, each of a standard integer type other than `_Bool` (`char` to
-`unsigned long long`: not `__int128`, nor a GNU bit-field-width type), a
-pointer type, `float` or `double`, whose size (`C.scalarSize`) is the
+`unsigned long long`: not `__int128`, nor a GNU bit-field-width type), an
+enumerated type of the slice (`enumSliceKind?`), a pointer type, `float` or `double`, whose size (`C.scalarSize`) is the
 union's. An ordinary scalar store to any member (`C.Mem.Store`) then
 writes every byte of the union, so no byte corresponds to another member
 but not to the one stored (C17 6.2.6.1p7), and none is padding (p6). -/
@@ -5168,6 +5201,9 @@ def unionFull (es : Array EnumInfo) (d : Composite) : Bool :=
        | .int .char | .int .schar | .int .uchar | .int .short | .int .ushort | .int .int | .int .uint
        | .int .long | .int .ulong | .int .llong | .int .ullong
        | .pointer _ | .float .float | .float .double => true
+       -- An enumerated member of the slice is stored as its compatible
+       -- integer type (`C.chunkOf`), all of its bytes (docs/design/ENUMS.md E3-i).
+       | .enum e => (enumSliceKind? es e).isSome
        | _ => false) &&
       VerifiedCC.C.scalarSize Target.x86_64_linux es mb.type.ty == some d.size)
 
@@ -5269,14 +5305,16 @@ def funRoots (f : FunctionDecl) : List Nat :=
   | none => FunType.comps f.type
 
 /-- No structure or union the link check can compare across units has a
-member naming an enumerated type, or holding a complex or atomic type
+member naming an enumerated type outside the slice (`memberEnumOk`), or
+holding a complex or atomic type
 (`linkFree`): none reachable (`reachAll`) from the type of any global or
 function the unit defines, or declares and uses (`used`; its symbols of
 `C.unitSyms`). A restriction: the semantics compares these types across
 units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`, an enumerated
 type with its compatible integer type too, 6.7.2.2p4), so the comparison
-is not what this keeps out: the semantics has no load of an enumerated
-member object, and the slice admits no complex or atomic type until the
+is not what this keeps out: the semantics has no access to a one-byte,
+bit-precise or incomplete enumerated member object, nor to an enumerated
+bit-field, and the slice admits no complex or atomic type until the
 compiler supports them (`CType.unmodelled`). `memberOk` keeps these
 members out of the entries held by value but not of those reached
 through a pointer member. An unused declaration's type
@@ -5290,12 +5328,12 @@ def checkLinkReach (p : Program) (used : String → Bool) : Result :=
   let gs := p.globals.toList.filter fun g => g.status != .declaration || used g.symbol
   let fs := p.functions.toList.filter fun f => f.body.isSome || f.definition != .none || used f.symbol
   let roots := gs.flatMap globalRoots ++ fs.flatMap funRoots
-  if reachAll p.composites linkFree roots then ok else
+  if reachAll p.composites (linkFree p.enums) roots then ok else
     let msg (what : String) :=
-      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated, complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
-    match gs.find? (fun g => !reachAll p.composites linkFree (globalRoots g)) with
+      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a bit-field, or one in a function type), or of a complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
+    match gs.find? (fun g => !reachAll p.composites (linkFree p.enums) (globalRoots g)) with
     | some g => reject "slice.type" g.loc (msg s!"the type of '{g.name}'")
-    | none => match fs.find? (fun f => !reachAll p.composites linkFree (funRoots f)) with
+    | none => match fs.find? (fun f => !reachAll p.composites (linkFree p.enums) (funRoots f)) with
       | some f => reject "slice.type" f.loc (msg s!"the type of '{f.name}'")
       | none => reject "slice.type" { file := "", line := 0, col := 0 } (msg "a type of the unit")
 
@@ -7148,7 +7186,7 @@ to (`checkAt`'s `used`). -/
 def defsCheck (floats : Bool) (p : Program) : Result :=
   let es := p.enums
   let defs₀ : Result :=
-    p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal es g floats) ok ++
+    p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal es g floats ++ checkGlobalEnumStr p.composites g) ok ++
     p.functions.toList.foldl (fun acc f =>
       if f.body.isSome || f.definition != .none then acc ++ checkFunction es f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok
   -- A function with internal linkage is used by the definitions' code
@@ -7237,7 +7275,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let used (s : String) : Bool := refs.contains s
   let decls : Result :=
     p.globals.toList.foldl (fun acc g =>
-      if g.status == .declaration && used g.symbol then acc ++ checkGlobal es g floats else acc) ok ++
+      if g.status == .declaration && used g.symbol then acc ++ checkGlobal es g floats ++ checkGlobalEnumStr p.composites g else acc) ok ++
     p.functions.toList.foldl (fun acc f =>
       if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction es f floats else acc) ok
   -- File-scope `asm` statements put assembler text among the unit's
