@@ -80,9 +80,10 @@ WORLD_START = f"{C}.World.start"
 WORLD_LIBC = f"{C}.World.libc"
 WORLD_STDIN = f"{C}.World.stdin"
 # The library functions with a contract in this revision: `WorldFits`
-# refuses a world listing any other, and one with a `stdin`. Checked on
-# drafts too, where a false `WorldFits` has no proof to fail.
-SUPPORTED_LIBC = ["putchar", "printf", "puts", "fputs"]
+# refuses a world listing any other, one listing `free` without `malloc`
+# (`Common.LibOK`), and one with a `stdin`. Checked on drafts too, where a
+# false `WorldFits` has no proof to fail.
+SUPPORTED_LIBC = ["putchar", "printf", "puts", "fputs", "malloc", "free"]
 LIBFN = f"{C}.LibFn"
 # The starts the checker takes: `Common.Start` has `.main` only so far.
 STARTS = [f"{C}.Start.main"]
@@ -436,6 +437,9 @@ def row_verdicts(r, q, ws=None):
     if unsupported:
         return all_("FAIL", f"the row's libc lists {', '.join(unsupported)}, with no contract in this revision"
                             f" (WorldFits: {', '.join(SUPPORTED_LIBC)} only)")
+    if "free" in r["libc"] and "malloc" not in r["libc"]:
+        return all_("FAIL", "the row's libc lists free without malloc, whose blocks are the only ones free's"
+                            " contract accepts (WorldFits: Common.LibOK)")
     if "math" in r:
         _, why = run_probe(closure_text(module_of(r["math"])))
         if why:

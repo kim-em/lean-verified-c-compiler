@@ -25,6 +25,7 @@ import VerifiedCCSpec.C.Libc
 import VerifiedCCSpec.C.Libc.Library
 import VerifiedCCSpec.C.Libc.Glibc
 import VerifiedCCSpec.C.Libc.Stdio
+import VerifiedCCSpec.C.Libc.Alloc
 import VerifiedCCSpec.C.Builtins
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs

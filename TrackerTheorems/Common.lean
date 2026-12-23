@@ -29,9 +29,11 @@ program (`SymsAt`). `WorldFits` says the world fits the program.
 
 This revision installs the output functions `putchar`, `printf`,
 `puts` and `fputs` (`VerifiedCCSpec/C/Libc.lean`,
-`VerifiedCCSpec/C/Libc/Stdio.lean`), for a program started at
-`int main(void)`: `WorldFits` refuses every other library function, a
-`stdin`, and (having no other start) every other start. In a world with
+`VerifiedCCSpec/C/Libc/Stdio.lean`), and the memory management
+functions `malloc` and `free` (`VerifiedCCSpec/C/Libc/Alloc.lean`;
+`free` only with `malloc`), for a program started at `int main(void)`:
+`WorldFits` refuses every other library function, a `stdin`, and
+(having no other start) every other start. In a world with
 `fputs` the units read the object `stdout`, so `"stdout"` is one of the
 world's names, the other output functions admit reads of it, and the
 top-level caller writes none of its bytes (`Libc.hostedTopS`; section
@@ -89,6 +91,13 @@ def LibFn.isOut : LibFn → Bool
   | .putchar | .printf | .puts | .fputs => true
   | _ => false
 
+/-- The library functions with a contract in this revision
+(`LibFn.contract?`): the output functions (`isOut`), `malloc` and
+`free`. -/
+def LibFn.hasContract : LibFn → Bool
+  | .malloc | .free => true
+  | fn => fn.isOut
+
 /-- How the program is started (section 3.1). This revision has one
 start; `main(argc, argv)` with fixed arguments (section 6) and one call
 of an exported function (section 8) come with their contracts. -/
@@ -128,11 +137,14 @@ one, when `W.libc` lists it (section 3.1):
   `stdout` in a world with `fputs` (`World.so?`);
 * `fputs`: `Libc.fputs` at `stdout`'s address, with its type rebased
   into its home unit's tables (`Glibc.fputsEntry`, `Library.rebase`),
-  or none if no unit hosts the type (`WorldFits` refuses that world).
+  or none if no unit hosts the type (`WorldFits` refuses that world);
+* `malloc` and `free`: `Libc.malloc` and `Libc.free`, in every world
+  that lists them (they read neither `stdout` nor any byte of the units'
+  memory).
 The other functions have none in this revision (`WorldFits` refuses a
-world that lists them). The types of `putchar`, `printf` and `puts`
-name no unit-local composite or enumeration, so their home unit is
-unit 0, as the contracts fix it; `fputs`'s names `FILE`, a structure
+world that lists them). The types of `putchar`, `printf`, `puts`,
+`malloc` and `free` name no unit-local composite or enumeration, so
+their home unit is unit 0, as the contracts fix it; `fputs`'s names `FILE`, a structure
 type, so it takes the type of its home unit in `S`, which is why `S` is
 a parameter. -/
 def LibFn.contract? (fn : LibFn) (W : World) (S : C.Linked) (syms : String → Nat) : Option Contract :=
@@ -143,6 +155,8 @@ def LibFn.contract? (fn : LibFn) (W : World) (S : C.Linked) (syms : String → N
     | .puts => some (Libc.puts (W.so? syms))
     | .fputs => (Libc.Glibc.lib.rebase S Libc.Glibc.fputsEntry).map fun ht =>
         { Libc.fputs (syms "stdout") with type := some ht }
+    | .malloc => some Libc.malloc
+    | .free => some Libc.free
     | _ => none
   else none
 
@@ -234,9 +248,13 @@ declare a function of that name, so its block is the environment's
 the library's by their file-scope entries (`Library.pairsIn`), so a
 declaration whose `struct _IO_FILE` is a tag of block scope, compatible
 across units (C17 6.2.7p1), is refused: a restriction of the class of
-programs, not of what the theorem says of one in it. The other output functions' types name no structure type, and
-`ExtDefOK` checks every unit's declaration of them against the installed
-type. -/
+programs, not of what the theorem says of one in it. `LibFits` checks
+nothing else: the types of the other listed functions (`putchar`,
+`printf`, `puts`, `malloc`, `free`) name no structure type, and their
+declarations are checked at each call of them, where `ExtDefOK` asks
+every unit's declaration of the function to be compatible with the
+installed type; a declaration of a function no call reaches is not
+checked. -/
 def LibFits (S : C.Linked) (W : World) : Prop :=
   LibFn.fputs ∈ W.libc →
     (Libc.Glibc.lib.rebase S Libc.Glibc.fputsEntry).isSome ∧
@@ -247,17 +265,26 @@ def LibFits (S : C.Linked) (W : World) : Prop :=
         Libc.Glibc.stdoutTy d.2.type.ty = true
 
 /-- **The world's library functions have contracts** in this revision:
-each is an output function (`putchar`, `printf`, `puts`, `fputs`), with
-glibc's types (`LibFits`). -/
-def LibOK (S : C.Linked) (W : World) : Prop := (∀ fn ∈ W.libc, fn.isOut = true) ∧ LibFits S W
+each is an output function (`putchar`, `printf`, `puts`, `fputs`),
+`malloc` or `free` (`LibFn.hasContract`); in a world with `fputs`,
+`fputs` and `stdout` fit glibc's (`LibFits`), and the declarations of
+the other functions are checked at each call by `ExtDefOK` (`LibFits`);
+and a world with `free` has `malloc` too: `Libc.free` accepts only
+blocks of `malloc`'s responses (`Libc.mallocLive`), and only
+`Libc.malloc` fixes those responses (one allocation for a non-null
+result, none for `malloc(0)`'s null, with the return). -/
+def LibOK (S : C.Linked) (W : World) : Prop :=
+  (∀ fn ∈ W.libc, fn.hasContract = true) ∧ (LibFn.free ∈ W.libc → LibFn.malloc ∈ W.libc) ∧ LibFits S W
 
 /-- The default world, `putchar` alone, has contracts for every link. -/
 theorem libOK_putchar (S : C.Linked) : LibOK S {} :=
-  ⟨by intro fn h; simp at h; subst h; rfl, fun h => by simp at h⟩
+  ⟨by intro fn h; simp at h; subst h; rfl, fun h => by simp at h, fun h => by simp at h⟩
 
 /-- **The world fits the program** (section 3.2): every library function
 it lists has a contract in this revision (`LibOK`: the output functions
-`putchar`, `printf`, `puts` and `fputs`, with glibc's types), it has no
+`putchar`, `printf`, `puts` and `fputs`, and `malloc` and `free`; with
+`fputs` and `stdout` fitting glibc's, `LibFits`, and the other
+functions' declarations checked at each call by `ExtDefOK`), it has no
 `stdin` (no function of this revision reads one), its start fits the
 program (`MainFits` for `.main`), and the link is one whose startup the
 theorems construct (`StartupClass`). A world that does not fit fails
