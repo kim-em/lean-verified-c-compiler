@@ -8300,7 +8300,7 @@ and the two-unit tests/intake/accept/volatile-kill.c, whose flag a
 gcc-compiled unit defines, as nauty's `nauty_kill_request`). Their
 reads and simple assignments, and their elements' through the array's
 decay and pointer arithmetic on it (pointers to volatile), are typed at
-`vol := true` (`Typed.check`). The rest are completeness limits of the
+`vol := true` (`Typed.check`). The rest, but the pointers to volatile admitted below, are limits of the
 first flip, each refused (decision 72: a refusal only narrows the
 domain):
 
@@ -8316,15 +8316,15 @@ domain):
   pointer is, converted to and from other pointers, adding or removing
   `volatile` (`Slice.ExprNode.volForbidden?`, `Slice.ptrToPtrConv`,
   `Typed.node'`'s `addrOf` and `pointerToPointer`). Forming a designator (`*p`,
-  `p[i]`) accesses nothing (`&*p` cancels, 6.5.3.2p3); a load or store through a volatile scalar
-  lvalue is a volatile access (6.3.2.1p2, 6.7.3p8; `*pp` of `volatile int **pp` is an ordinary
+  `p[i]`) makes no access to the object it designates (`&*p` cancels, 6.5.3.2p3, though `p` is still evaluated); a load or store through a volatile scalar
+  lvalue is a volatile access (6.3.2.1p2, 6.7.3p7; `*pp` of `volatile int **pp` is an ordinary
   slot), and an ordinary access to an object defined `volatile` is undefined (6.7.3p6), in
   the storage the model tracks (`RedUB.volObj`; see above). Its alignment is its type's (`Slice.checkAlign`;
   `vol_ptr_align`). Tests: `vol_addr_admitted`,
   `vol_decay_conv_admitted`, `vol_decay_uses_admitted`,
   `vol_ptr_types_admitted`. Its completeness limits, each refused:
-  * a read-modify-write through one (the item above;
-    `vol_ptr_rmw_refused`);
+  * a read-modify-write of the volatile lvalue at the end of the chain (the item above;
+    `vol_ptr_rmw_refused`); `(*pp)++` of `volatile int **pp` updates an ordinary slot and is admitted;
   * its conversion to an integer (`Slice.ptrToIntConv`, at any depth, `slice.conv`;
     `Typed.node'` checks the pointee; `vol_decay_conv_refused`), and a nonzero integer's to
     one (`(volatile int *)16`, 6.3.2.3p5);
@@ -8334,25 +8334,23 @@ domain):
     `const void *` are refused, a source cast to `void *` admitted
     (`vol_ptr_memcpy`). With a positive count, valid, non-overlapping
     buffers (7.24.1p2, 7.24.2.1p2) and an ordinary destination, that copy is defined from an ordinary
-    object and undefined from one defined `volatile`, both ranges checked (6.7.3p6,
+    object and undefined from one defined `volatile`, in the storage the model tracks ([`c17-60`](#c17-60)), both ranges checked (6.7.3p6,
     `RedUB.volCopy`; `SemTestsMemcpy.memcpy_volPtr_plain_defined`,
     `memcpy_volPtr_volatile_ub`);
-  * an overflow builtin storing through one (`Slice.checkBuiltinTy`,
-    `slice.volatile`; `vol_ptr_limits_refused`);
+  * an overflow builtin storing through one (`Slice.checkBuiltinTy`, `slice.volatile`; `vol_ptr_limits_refused`);
   * `int (**)(volatile int *)`: the value view `Slice.QualType.sliceP?`
     takes the strict branch for it, being neither `volPtrTy` nor a
     direct function pointer (`slice.type`; `vol_ptr_limits_refused`);
     likewise a callback in a function pointer's signature;
-  * an array of them (`volatile int *a[2]`; `volatile int (*p)[2]` is
-    admitted);
+  * an array of them as a standalone object, and its designator or decay (`volatile int *a[2]`, `s.p` of `struct S { volatile int *p[2]; } s`),
+    though as a member it is stored, copied and initialised with its aggregate; `volatile int (*p)[2]` is admitted;
   * under `vla`, a function's signatures and value uses are checked at
     `vol := false` (`Typed.func`'s `vla` clause,
     `usedDeclsOk (vol && !vla)`, c-2c's design), so a parameter of this type, or a value of
     it used, stored or cast (`(void)(volatile void *)p` too), is refused where its plain twin is typed
     (`vol_ptr_limits_refused`);
   * a volatile structure or union pointee (inherited qualifiers, #289),
-    or a volatile floating, pointer, function-pointer or `_Bool` one
-    (not `volObjTy`).
+    or a volatile floating, pointer, function-pointer or `_Bool` one (not `volObjTy`).
   Function types holding them are compatible across units only when the
   pointees' qualifiers agree at every depth (6.7.6.1p2, 6.7.3p10,
   6.7.6.3p15; `C.qtCompatIn`): `int f(void volatile **)` against

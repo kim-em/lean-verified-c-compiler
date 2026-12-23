@@ -1144,10 +1144,10 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
 The objects with a volatile part the slice admits, and the pointers to
 them: a volatile array's decay, and the pointers to volatile
 (`volPtrTy`, #1190 (a)) as objects, parameters, results, addresses (`&`)
-and operands. A pointer to any other object with a volatile part stays
-refused (a completeness limit): as an object, a parameter or a result
-(`checkObjTy`, `checkTy`), as an address and as an operand
-(`ExprNode.volForbidden?`). -/
+and operands. Any other pointer type with a volatile part, at any depth (`volatile _Bool **`), stays
+refused (a completeness limit) as an object, a parameter or a result by the recursive value
+view (`checkObjTy`, `checkTy`: `sliceP?`); an address and an operand by the immediate pointee
+(`ExprNode.volForbidden?`, `volFreeOperand`: not `volatile _Bool **`'s, an ordinary slot). -/
 
 /-- A type with `volatile` dropped from its qualifiers and its array
 elements' (to any depth), for `checkAlign`: a volatile object of the
