@@ -463,11 +463,11 @@ theorem sigOfK?_retOnly {es : Array EnumInfo} {fl : Bool} (T : Target) (K : Nat 
   · subst hv; cases h; rfl
   · have key : ∀ (ps' : List Sty) (fm : List Bool), (match r with
         | .void => (some { params := ps', ret := none, fnParams := fm } : Option Sig)
-        | t => (styOfK? T K t fl).bind fun y => some { params := ps', ret := some y, fnParams := fm, fnRet := isFnPtr t }) =
-        (styOfK? T K r fl).bind fun y => some { params := ps', ret := some y, fnParams := fm, fnRet := isFnPtr r } := by
+        | t => (styOfK? es T K t fl).bind fun y => some { params := ps', ret := some y, fnParams := fm, fnRet := isFnPtr t }) =
+        (styOfK? es T K r fl).bind fun y => some { params := ps', ret := some y, fnParams := fm, fnRet := isFnPtr r } := by
       intro ps' fm; cases r <;> first | exact absurd rfl hv | rfl
     rw [key] at h ⊢
-    cases hy : styOfK? T K r fl with
+    cases hy : styOfK? es T K r fl with
     | none => simp [hy] at h
     | some y => simp only [hy, Option.bind_some, Option.some.injEq] at h ⊢; subst h; rfl
 
@@ -563,7 +563,7 @@ theorem extSigOK_of_extCallOK {es : Array EnumInfo} {fl : Bool} {L : C.Linked} {
   -- `s`: `t`'s signature (read in its home's table), which starts the
   -- call's, and is the call's when `t` is not variadic.
   obtain ⟨s, e2, hpre, hret, hfpre, hfret, hfull⟩ :
-      ∃ s, sigOfK? T (L.enumRel h' u).left t fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
+      ∃ s, sigOfK? es T (L.enumRel h' u).left t fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
         s.fnParams = sig.fnParams.take s.params.length ∧ s.fnRet = sig.fnRet ∧ (t.variadic = false → s = sig) := by
     rcases hp with hp | ⟨hfp, hfn, hat, ha⟩
     · obtain ⟨s, hs, hpre, hret, hfpre, hfret⟩ := sigOf?_callType hsig
@@ -702,7 +702,7 @@ theorem sigOfK?_ptrs {es : Array EnumInfo} {fl : Bool} (T : Target) {R : Nat →
     (hr : C.tyCompatIn R E t.ret.ty g.ret.ty = true) (hlen : t.params.length = g.params.length)
     (ht : ∀ q ∈ t.params, PtrObj q.ty) (hg : ∀ q ∈ g.params, PtrObj q.ty) {s : Sig}
     (hs : sigOf? es T g fl = some s) : sigOfK? es T E.left t fl = some s := by
-  have h1 : t.params.mapM (fun q => styOfK? T E.left q.ty fl) = some (List.replicate t.params.length .ptr) :=
+  have h1 : t.params.mapM (fun q => styOfK? es T E.left q.ty fl) = some (List.replicate t.params.length .ptr) :=
     mapM_const fun q hq => styOfK?_of_styOf? T _ (ht q hq).styOf
   have h2 : g.params.mapM (fun q => styOf? es T q.ty fl) = some (List.replicate g.params.length .ptr) :=
     mapM_const fun q hq => (hg q hq).styOf
@@ -815,8 +815,8 @@ theorem extSigOK_of_extCallOK_ptr {es : Array EnumInfo} {fl : Bool} {L : C.Linke
   -- is such a pointer.
   have hts : ∀ q ∈ t.params, PtrObj q.ty := by
     intro q hq
-    have hsm : (styOfK? T (L.enumRel x.1 h').right q.ty fl).isSome = true := by
-      cases hm : t.params.mapM (fun q => styOfK? T (L.enumRel x.1 h').right q.ty fl) with
+    have hsm : (styOfK? es T (L.enumRel x.1 h').right q.ty fl).isSome = true := by
+      cases hm : t.params.mapM (fun q => styOfK? es T (L.enumRel x.1 h').right q.ty fl) with
       | none => simp [sigOfK?, hm] at e1
       | some ys => exact mapM_some_mem hm q hq
     have := hpi _ (List.mem_map_of_mem (f := (·.ty.nonAtomic)) hq)
