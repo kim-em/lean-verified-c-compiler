@@ -406,12 +406,14 @@ flat machine reads the bytes at the pointer's target address, and the
 source can make it with a value related to the word they spell. A
 character read's pick (`Mem.LoadChar.pick`) picks the byte the flat
 memory holds, which keeps the memories related. -/
-theorem MemInv.loadAt (hI : MemInv ta m f) {t : Sty} {ch : LoadKind} {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId}
-    {off : Nat} {m₀ : Mem} {v₀ : Val} (hp : PtrTgt ta m p tt) (hL : LoadAt ch m (Cfg.chunkOf t) al p b off m₀ v₀) :
+theorem MemInv.loadAt₀ (hI : MemInv ta m f) {t : Sty} {ch : LoadKind} {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId}
+    {off : Nat} {m₀ : Mem} {v₀ : Val} (hp : PtrTgt ta m p tt) (hL : LoadAt ch m (Cfg.chunkOf t) al p b off m₀ v₀)
+    (hc : ch ≠ .entry) :
     ∃ ws, readBytes f tt (Cfg.chunkOf t).size = some ws ∧
       ∃ m' v, LoadAt ch m (Cfg.chunkOf t) al p b off m' v ∧ MemInv ta m' f ∧ MemExt ta ta m m' ∧ Keeps m m' ∧
         TRel ta m' t v (ofBytes t.width ws) := by
   cases ch
+  case entry => exact absurd rfl hc
   case fnPtr =>
     cases t with
     | ptr =>
@@ -511,6 +513,17 @@ theorem MemInv.loadAt (hI : MemInv ta m f) {t : Sty} {ch : LoadKind} {al : Nat} 
     · cases e
       show ival s (ofBytes 8 [w]) = _
       rw [← hw8]; exact ival_ofInt hfit
+
+/-- **A flagged load** (`LoadAt`), of any kind: `MemInv.loadAt₀`, an
+`entry` read being a character read (`Mem.LoadV`). -/
+theorem MemInv.loadAt (hI : MemInv ta m f) {t : Sty} {ch : LoadKind} {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId}
+    {off : Nat} {m₀ : Mem} {v₀ : Val} (hp : PtrTgt ta m p tt) (hL : LoadAt ch m (Cfg.chunkOf t) al p b off m₀ v₀) :
+    ∃ ws, readBytes f tt (Cfg.chunkOf t).size = some ws ∧
+      ∃ m' v, LoadAt ch m (Cfg.chunkOf t) al p b off m' v ∧ MemInv ta m' f ∧ MemExt ta ta m m' ∧ Keeps m m' ∧
+        TRel ta m' t v (ofBytes t.width ws) := by
+  by_cases hc : ch = .entry
+  · subst hc; exact hI.loadAt₀ (ch := .char) hp hL (by nofun)
+  · exact hI.loadAt₀ hp hL hc
 
 theorem MemInv.store_loc (hI : MemInv ta m f) {c : Chunk} {al : Nat} {p : Ptr} {t : Nat} {v : Val} {b : BlockId}
     {off : Nat} {m' : Mem} (hp : PtrTgt ta m p t) (hS : Mem.Store m c al p v b off m') :
@@ -975,6 +988,8 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     (hW : Avoids ta m W wSel)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
+    (hVs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
+      ∀ i, i < blk.size → V (x + i) = false)
     (hva : VaTgts ta m X a) {i : Instr} (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
@@ -1007,9 +1022,21 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
           exact hI.load_loc (c := .fnPtr) htt hL₁
         | int w s => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.int w s)) _ _ _ _ _ _ from hL)
         | flt fm => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.flt fm)) _ _ _ _ _ _ from hL)
+      · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
+        exact hI.load_loc htt hL₁
     obtain ⟨ws, hread, m'', v', hL', hI', hext, hk, hv⟩ := hI.loadAt htt hL
     have htouch := hR.touches hb hal ho rfl hta hoff
-    have hvt := hV.touches hb hal ho hta hoff hnv
+    -- An `entry` read is of a slot, in the stack, which has no volatile
+    -- byte (`hVs`); any other read hits no volatile bit (`NoVolHit`).
+    have hvt : Flat.touches V (a₀ + off) (Cfg.chunkOf t).size = false := by
+      by_cases hc : ch = .entry
+      · subst hc
+        obtain ⟨s, hs⟩ := hnv
+        simp only [Flat.touches, List.any_eq_false, List.mem_range]
+        intro i hi
+        rw [Nat.add_assoc, hVs s b blk a₀ hs hb hal hta (off + i) (by omega)]
+        simp
+      · exact hV.touches hb hal ho hta hoff (hnv.noVolHit hc)
     refine ⟨_, m'', a.temps.set x (ofBytes t.width ws), f, ?_, .load hp hL' hnv, hI', hext, hk,
       (hρ.ext hext).set x hv⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt,
@@ -1423,6 +1450,8 @@ theorem vol_instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.
           exact hI.load_loc (c := .fnPtr) htt hL₁
         | int w s => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.int w s)) _ _ _ _ _ _ from hL)
         | flt fm => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.flt fm)) _ _ _ _ _ _ from hL)
+      · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
+        exact hI.load_loc htt hL₁
     obtain ⟨ws, hread, m'', v', hL', hI', hext, hk, hv⟩ := hI.loadAt htt hL
     have htouch := hR.touches hb hal ho rfl hta hoff
     obtain ⟨blk', hb', -, -, hal', -⟩ := hk.kept b blk hb

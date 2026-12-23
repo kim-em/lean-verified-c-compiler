@@ -461,7 +461,7 @@ theorem vload_tyOK {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {x : Nat} {pa : 
     simp only [eval_temp_set] at h1
     cases h1
     cases ch with
-    | char => exact loadV_tyOK hl
+    | char | entry => exact loadV_tyOK hl
     | plain => exact load_tyOK hl
     | fnPtr => cases t <;> simp [volOk] at hk
 

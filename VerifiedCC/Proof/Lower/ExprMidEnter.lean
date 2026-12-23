@@ -152,7 +152,7 @@ theorem enter_compound {fl fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n�
     | compound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu))⟩
     | fcompound _ _ _ _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -185,7 +185,7 @@ theorem enter_incDec {fl fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl
     | incDec _ hacc' _ _ _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu))⟩
     | fincDec _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -306,7 +306,7 @@ theorem enter_fcompound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀
     | fcompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu))⟩
 
 theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
@@ -336,7 +336,7 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
     | fincDec _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu))⟩
 
 /-! ### At the head -/
 

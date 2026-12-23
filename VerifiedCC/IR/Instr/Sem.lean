@@ -95,7 +95,7 @@ either pointer chunk), `Mem.Load` at any other (no lowered `load` makes
 one). A pick writes an integer byte, so its completed bytes are no whole
 pointer's and decode by `fnInts`, never `fnWhole`. -/
 def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
-  | .char => Mem.LoadV
+  | .char | .entry => Mem.LoadV
   | .plain => Mem.Load
   | .fnPtr => fun m c => match fnChunk c with
     | .fnPtr => Mem.LoadV m .fnPtr
@@ -139,6 +139,27 @@ theorem NoVolHit.of_none {m : Mem} {b : BlockId} {off n : Nat}
     (h : ∀ blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k) : NoVolHit m b off n := by
   intro blk hb ⟨j, k, _, _, _, hv⟩
   exact h blk hb j k hv
+
+/-- What a `load` read as `ch` asks of its block `b` besides the read
+(`InstrStep.load`): for every kind but `entry`, exactly `NoVolHit` of
+the bytes it reads; for `entry` (the read a function with volatile
+parameters makes on entry of a volatile parameter's bound value, C's
+`paramRead`, which `C.EntryRead` exempts from the volatile rule), that
+`b` is one of the activation's slots (`slot`), whatever its volatile
+bits. The lowering emits `entry` only for those reads, of the
+parameter's slot. -/
+def LoadOk (slot : SlotId → Option BlockId) : LoadKind → Mem → BlockId → Nat → Nat → Prop
+  | .entry, _, b, _, _ => ∃ s, slot s = some b
+  | _, m, b, off, n => NoVolHit m b off n
+
+/-- Every kind but `entry` asks `NoVolHit` exactly. -/
+theorem LoadOk.of_noVolHit {slot : SlotId → Option BlockId} {ch : LoadKind} {m : Mem} {b : BlockId} {off n : Nat}
+    (hc : ch ≠ .entry) (h : NoVolHit m b off n) : LoadOk slot ch m b off n := by
+  cases ch <;> first | exact h | exact absurd rfl hc
+
+theorem LoadOk.noVolHit {slot : SlotId → Option BlockId} {ch : LoadKind} {m : Mem} {b : BlockId} {off n : Nat}
+    (hc : ch ≠ .entry) (h : LoadOk slot ch m b off n) : NoVolHit m b off n := by
+  cases ch <;> first | exact h | exact absurd rfl hc
 
 /-- No bit of any block of `m` is volatile (`Block.VolatileAt`, of the
 block's declared type): the memory-wide property that gives every
@@ -221,9 +242,11 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   `.int 1 false` (a signed character load uses `.int 1 true`, reading
   `0xff` as -1), so a `_Bool` load reads its byte as such; the source's check
   of a `_Bool` holding neither 0 nor 1 is recovered in the simulation
-  (`step_loadBool`). -/
+  (`step_loadBool`). Undefined on a volatile bit (`NoVolHit`), except for
+  an `entry` read, which must read one of the activation's slots
+  instead (`LoadOk`). -/
   | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m' v} : p.eval X ρ = some (.ptr q) →
-      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → NoVolHit m b off (Cfg.chunkOf t).size →
+      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → LoadOk X.slot ch m b off (Cfg.chunkOf t).size →
       InstrStep X ρ (.load x p al ch) m (ρ.set ⟨_, x⟩ v) m'
   /-- `*p := v` (C11 6.5.16.1p2; `Mem.Store`): also undefined for a
   read-only object (6.7.3p6). -/

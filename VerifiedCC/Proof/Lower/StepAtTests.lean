@@ -150,7 +150,7 @@ example {EM : EMatch} {us : List Lc.Unit} {fn : Lc.Func}
     MSAt EM [dblUnit] us true (meas fn.body .stop) (.stmt fn.body .stop { unit := 0, fn, slots := σ, temps := ρ } [] m)
       (.stmt dblAct.body.body .stop dblAct [] m) := by
   obtain ⟨n, hb⟩ := (func_inv h (by decide)).2.2.2.2
-  exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run hb (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _) .nil trivial
+  exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run (hb.noVol (by decide)) (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _) .nil trivial
 
 /-- An expression match whose suspended callers are any (`susp`), to
 build a call stack in the state match below. -/
@@ -170,7 +170,7 @@ example {us : List Lc.Unit} {fn : Lc.Func}
         [.internal dst K { unit := 0, fn, slots := σ', temps := ρ' }] m)
       (.stmt dblAct.body.body .stop dblAct [.internal e c k dblAct] m) := by
   obtain ⟨n, hb⟩ := (func_inv h (by decide)).2.2.2.2
-  exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run hb (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _)
+  exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run (hb.noVol (by decide)) (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _)
     (.cons (.internal ⟨dblUnit, X, dbl_actR h us ρ' σ', hX, hv, trivial⟩) .nil) ⟨hd, trivial⟩
 
 /-- **The results' fact holds at the flag** (`retsOKAt`), so it does not

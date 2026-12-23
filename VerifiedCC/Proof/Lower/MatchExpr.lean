@@ -83,6 +83,12 @@ theorem loadAt_readKind {T : Target} {q : QualType} {c : C.Chunk} {al al' : Nat}
   | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h | .ptr, h | .fnPtr, h => exact h
   | .int 0 _, h | .bool, h => exact .ofNonPick h rfl
 
+/-- A read the lowering emits (`readKind`) asks `NoVolHit` exactly
+(`IR.LoadOk`: it is not an `entry` read). -/
+theorem readKind_loadOk {sl : SlotId → Option C.BlockId} {T : Target} {q : QualType} {m : C.Mem} {b off n : Nat}
+    (h : IR.NoVolHit m b off n) : IR.LoadOk sl (readKind T q) m b off n :=
+  .of_noVolHit (readKind_ne_entry T q) h
+
 /-- The C read of a lowered read is the `load`'s step (`loadAt_readKind`). -/
 theorem readKind_loadAt {T : Target} {q : QualType} {c : C.Chunk} {al al' : Nat} {m m' : C.Mem} {p : C.Ptr}
     {b off : Nat} {v : C.Val} (hacc : C.accessOf T q = some (c, al'))

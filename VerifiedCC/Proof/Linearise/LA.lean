@@ -157,7 +157,7 @@ theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : B
     rcases h.fnPtr_cases with h | h
     · exact loadV h
     · exact load h
-  exact loadV h
+  all_goals exact loadV h
 
 theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
     KeepA m m' := by

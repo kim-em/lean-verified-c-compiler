@@ -30,6 +30,7 @@ def kindS : LoadKind → String
   | .plain => ""
   | .char => " char"
   | .fnPtr => " fnptr"
+  | .entry => " entry"
 
 def cmpS : Cmp → String
   | .eq => "==" | .ne => "!=" | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">="
@@ -1033,5 +1034,82 @@ def arrVol (src : String) : List (Bool × Bool) := match parse src with
 #guard arrVol "typedef int A[2]; int f(void) { volatile A a = {1, 2}; return a[0]; }" = [(true, true)]
 #guard arrVol "typedef int A[2]; typedef volatile A B; int f(void) { B a = {1, 2}; return a[0]; }" = [(true, true)]
 #guard arrVol "int f(void) { volatile int a[2][2] = {1, 2, 3, 4}; return a[0][0]; }" = [(true, true)]
+
+-- Volatile parameters (c-2a-iii-2d-1b). A function with a volatile
+-- parameter is entered at `C.volEntry` (`C.CallStep.internalVol`): each
+-- volatile parameter, in order, is initialised from its binding, then the
+-- body runs. The lowering lowers that block (`Lower.entryStmt`), so each
+-- initialisation is an `entry` read of the parameter's slot (C's
+-- `EntryRead`, with no event; `IR.LoadOk` asks only that it be of a slot)
+-- and a `vstore` back into it, the volatile write `C.Step.initVol` makes.
+-- The `.init` of a parameter's name needs no special case: the name is a
+-- local of the function's context, at its slot.
+#guard accBoth "void f(volatile int x) { x = 1; }" =
+  ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4", "scope []",
+    "vstore i32 @&slot0 1:i32 al4", "end", "end"]
+-- In parameter order, the plain parameter `a` skipped.
+#guard accBoth "int f(int a, volatile int x, volatile char c) { return a + x + c; }" =
+  ["scope []", "t0 := load i32 @&slot1 al4 entry", "vstore i32 @&slot1 t0 al4", "t1 := load i8 @&slot2 al1 entry",
+    "vstore i8 @&slot2 t1 al1", "scope []", "t2 := load i32 @&slot0 al4 char", "t3 := vload i32 @&slot1 al4 char",
+    "t4 := (t2 + t3)", "t5 := vload i8 @&slot2 al1 char", "t6 := i32(t5)", "t7 := (t4 + t6)", "ret t7", "end", "end"]
+-- A volatile pointer parameter.
+#guard accBoth "int f(volatile int x, int *volatile p) { return x + *p; }" =
+  ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4", "t1 := load ptr @&slot1 al8 entry",
+    "vstore ptr @&slot1 t1 al8", "scope []", "t2 := vload i32 @&slot0 al4 char", "t3 := vload ptr @&slot1 al8 char",
+    "t4 := load i32 @t3 al4 char", "t5 := (t2 + t4)", "ret t5", "end", "end"]
+-- A result returned in memory: the result slot's load first (`funcMem`).
+#guard accBoth "struct S { long a, b, c; }; struct S f(volatile int x) { struct S r = {x, 2, 3}; return r; }" =
+  ["t0 := load ptr @&slot2 al8", "scope []", "t1 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t1 al4",
+    "scope [1]", "t2 := 0:i64", "loop", "if (t2 < 24:i64)", "else", "exit 0", "end",
+    "t3 := ptrAdd &slot1 t2 x1 whole none", "init u8 @t3 0:u8 al1", "t2 := (t2 + 1:i64)", "end",
+    "t4 := vload i32 @&slot0 al4 char", "t5 := i64(t4)", "init i64 @&slot1 t5 al8", "t6 := i64(2:i32)",
+    "t7 := ptrAdd &slot1 8:i64 x1 whole none", "init i64 @t7 t6 al8", "t8 := i64(3:i32)",
+    "t9 := ptrAdd &slot1 16:i64 x1 whole none", "init i64 @t9 t8 al8", "instr", "instr", "ret t0", "end", "end"]
+-- The body's labels and `case`s keep their numbers inside the entry block.
+#guard accBoth "int f(volatile int x) { goto l; l: return x; }" =
+  ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4", "scope []", "goto 0", "label 0",
+    "t1 := vload i32 @&slot0 al4 char", "ret t1", "end", "end", "end"]
+#guard accBoth "int f(volatile int x) { switch (x) { case 1: return 2; } return x; }" =
+  ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4", "scope []",
+    "t1 := vload i32 @&slot0 al4 char", "switch t1", "scope []", "case 0 1..1", "ret 2:i32", "end", "end", "end",
+    "t2 := vload i32 @&slot0 al4 char", "ret t2", "end", "end"]
+-- Controls: a plain parameter, and a pointer to volatile (the parameter
+-- itself is not volatile), are entered at the body, with no `entry` read.
+#guard accBoth "void f(int x) { x = 1; }" = ["scope []", "store i32 @&slot0 1:i32 al4", "end"]
+#guard accBoth "int f(volatile int *p) { return *p; }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload i32 @t0 al4 char", "ret t1", "end"]
+-- These definitions are typed at `vol := true` only.
+#guard typedV "void f(volatile int x) { x = 1; }" = [false, true]
+#guard typedV "int f(int a, volatile int x, volatile char c) { return a + x + c; }" = [false, true]
+
+/-- Every `entry` read of a lowered statement is of a slot (`&slotN`),
+as `IR.LoadOk` asks of one, and the number of them. -/
+def entryReads : Lc.Stmt → Bool × Nat
+  | .instr (.load _ p _ .entry) => (match p with | .slot _ => true | _ => false, 1)
+  | .seq a b | .ite _ a b =>
+    let (x, n) := entryReads a
+    let (y, k) := entryReads b
+    (x && y, n + k)
+  | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b | .dynExit _ b => entryReads b
+  | _ => (true, 0)
+
+/-- `entryReads` of function `f` of `src`, lowered at the flag `fl`. -/
+def entryReadsOf (fl : Bool) (src : String) : Option (Bool × Nat) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p fl with
+    | .ok u => (u.funcs.find? (·.name.name == "f")).map (entryReads ·.body)
+    | .error _ => none
+
+-- `entry` reads are of slots only, one per volatile parameter; none for a
+-- function without one, whatever its volatile accesses.
+#guard [false, true].map (entryReadsOf · "int f(int a, volatile int x, volatile char c) { return a + x + c; }") =
+  [some (true, 2), some (true, 2)]
+#guard [false, true].map (entryReadsOf · "int f(volatile int x, int *volatile p) { return x + *p; }") =
+  [some (true, 2), some (true, 2)]
+#guard [false, true].map (entryReadsOf · "struct S { long a, b, c; }; struct S f(volatile int x) { struct S r = {x, 2, 3}; return r; }") =
+  [some (true, 1), some (true, 1)]
+#guard [false, true].map (entryReadsOf · "int f(volatile int *p, int x) { volatile int y = x; return *p + y; }") =
+  [some (true, 0), some (true, 0)]
 
 end VerifiedCC.IR.Lc.LowerTestsVolatile

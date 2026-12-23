@@ -327,11 +327,17 @@ bytes, once their fragments are revealed, that spell an integer
 designate the function exposed at that address if there is one, else
 the bare address, `Mem.Decode.fnInts`; bytes that still spell none read
 as `.mixed`, `Mem.Decode.fnIndet`), which the IR type `ptr` alone does
-not tell apart from a pointer to an object or to `void` (`Chunk.ptr`). -/
+not tell apart from a pointer to an object or to `void` (`Chunk.ptr`);
+`entry`, the read a function with volatile parameters makes on entry of
+a volatile parameter's bound value (C's `paramRead` in `volEntry`, with
+no event, `C.EntryRead`): read as `char` is (a `Mem.LoadV`), and valid
+only at one of the activation's slots, where `NoVolHit` is not asked
+(`LoadOk`). -/
 inductive LoadKind where
   | plain
   | char
   | fnPtr
+  | entry
   deriving DecidableEq, Repr, Inhabited
 
 /-- An IR type at the ABI boundary, where a value comes from the

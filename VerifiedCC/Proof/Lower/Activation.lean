@@ -446,7 +446,7 @@ in memory and its lowering (`Lower.funcMem`): the parameters after the
 result slot bound as the lowering binds them, the objects described by
 the slot declarations, and the result slot: `Lower.resSlot`'s, the first
 parameter, declared, no object's slot, and loaded into `resTemp` before
-the body, which is lowered from temporary 1 (`funcMem_body`). -/
+the entry statement, which is lowered from temporary 1 (`funcMem_body`). -/
 structure EntryMemOK (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
   params : Pw (ParamOK Target.x86_64_linux P.composites (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots)
     body.params.toList fn.params.tail
@@ -456,7 +456,7 @@ structure EntryMemOK (fl : Bool) (P : Program) (d : FunctionDecl) (body : Functi
     fn.params = (rs.id, .ptr) :: fn.params.tail ∧ slotDecl fn.slots rs.id = some rs ∧
     (∀ x s, (funcCtx Target.x86_64_linux P body).E.slotOf x = some s → s ≠ rs.id) ∧
     ∃ bd, fn.body = .seq (.instr (.load Lower.resTemp (.slot rs.id) rs.align .plain)) bd ∧
-      ∃ n, LowSAt fl (funcCtx Target.x86_64_linux P body) body.body 1 bd n
+      ∃ n, LowEntryAt fl (funcCtx Target.x86_64_linux P body) body 1 bd n
 
 /-- **Entering a definition whose result is returned in memory**
 (`retInMem … = true`; `funcMem`), from the lowered binding: the lowered

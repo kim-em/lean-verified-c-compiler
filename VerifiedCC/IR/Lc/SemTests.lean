@@ -1715,7 +1715,7 @@ theorem loadAt_blk {ch : LoadKind} {m : Mem} {c : Chunk} {al b₀ o₀ b off : N
     rcases h.fnPtr_cases with h | h
     · exact hv h
     · exact hl h
-  | char => exact hv h
+  | char | entry => exact hv h
 
 /-- The 8-byte load of a pointer to a function (`LoadKind.fnPtr`) from
 offset 0, which reaches into the volatile word, has no step, though its
@@ -1769,6 +1769,27 @@ theorem lc_load_char_volatile_stuck :
     intro blk h
     rw [hb] at h; cases h
     exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
+
+/-- **An entry read** (`LoadKind.entry`, the read of a volatile
+parameter's slot on entry, C's `EntryRead`) of byte 5 of `memV5c`, which
+is volatile, steps, reading `0`, in an activation whose slot 0 is block 0
+(`IR.LoadOk`): the character load there has none
+(`lc_load_char_volatile_stuck`). In a context where no slot is block 0
+it has none: an entry read is valid only at a slot. -/
+theorem lc_load_entry_slot :
+    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5 .whole))).set ⟨.int .b8 true, ⟨2⟩⟩ (.int 0)) memV5c ∧
+    ¬ ∃ ρ' m', InstrStep { ctxArr with slot := fun _ => none } (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c ρ' m' := by
+  have hb : memV5c.blocks 0 = some arrV5c := by simp [memV5c]
+  have hal : ∀ o, Mem.Aligned memV5c (.blk 0 o .whole) 1 := by
+    intro o pl ⟨hc, _⟩
+    simp only [Mem.locOf]
+    omega
+  refine ⟨.load (q := .blk 0 5 .whole) (by decide) (.char (.load (Mem.Load.mk (.blk hb rfl rfl (by decide) (hal 5)) hb (.int (ints := [0]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by decide))) ⟨0, rfl⟩, ?_⟩
+  rintro ⟨_, _, h⟩
+  cases h with
+  | load _ _ hok =>
+    obtain ⟨_, hs⟩ := hok
+    cases hs
 
 /-- The ordinary store and initialisation of `9` into the first word of
 `memV` (which holds `7`), disjoint from its volatile word, step: the check is of the access's

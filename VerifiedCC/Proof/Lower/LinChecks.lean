@@ -1206,6 +1206,20 @@ theorem lowSL_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     exact codeOk_cons.2 ⟨lowS_ok h hN hV ht.1, lowSL_ok hs hN hV ht.2⟩
 end
 
+/-- `lowS_ok` for the entry statement's lowering (`LowEntryAt`): the
+body's, or `C.volEntry`'s, marked, which `Every` does not see
+(`markInits_congr`). -/
+theorem lowEntry_ok {ret : QualType} {fl : Bool} {X : SCtx} {b : FunctionBody} {n S n'}
+    (h : LowEntryAt fl X b n S n') (hN : ∀ x s, X.E.slotOf x = some s → s < N) (hV : LocNV true X)
+    (ht : Typed.stmt Y ret b.body fl false true = true)
+    (hvt : C.hasVolParam b = true → Typed.stmt Y ret (C.volEntry b) fl false true = true) :
+    S.Every (IOkAt true N) (COk N) (ROk N) := by
+  rcases h with ⟨-, h⟩ | ⟨hv, S₀, h, rfl⟩
+  · exact lowS_ok h hN hV ht
+  · rw [markInits_congr (fun s => s.Every (IOkAt true N) (COk N) (ROk N)) (fun _ _ _ _ => rfl)
+      (fun a b a' b' ha hb => by simp only [Lc.Stmt.Every, ha, hb]) (fun ss t t' ht => by simp only [Lc.Stmt.Every, ht])]
+    exact lowS_ok h hN hV (hvt hv)
+
 end stmts
 
 /-! ## Lowered functions -/
@@ -1244,15 +1258,16 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
     cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
     · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
       rw [slots_length hfn hm]
-      exact lowS_ok (vo := true) (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
-        hl (fun x s hs => slotOf_lt hs) (fun h => nomatch h) htf.1.1.1.2
+      exact lowEntry_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
+        hl (fun x s hs => slotOf_lt hs) (fun h => nomatch h) htf.1.1.1.2 (fun _ => volEntry_typed (typed_func' ht hf hb))
     · obtain ⟨rs, hrs, hlen, -, hid, -⟩ := SF.funcMem_resSlot hfn hm
       obtain ⟨rs', bd, hrs', hbody, n, hl⟩ := funcMem_body hfn hm
       rw [hrs] at hrs'; cases hrs'
       rw [hlen, hbody]
-      refine ⟨?_, lowS_ok (vo := true) (N := (funcVars b).length + 1)
+      refine ⟨?_, lowEntry_ok (N := (funcVars b).length + 1)
         (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
-        hl (fun x s hs => Nat.lt_succ_of_lt (slotOf_lt hs)) (fun h => nomatch h) htf.1.1.1.2⟩
+        hl (fun x s hs => Nat.lt_succ_of_lt (slotOf_lt hs)) (fun h => nomatch h) htf.1.1.1.2
+        (fun _ => volEntry_typed (typed_func' ht hf hb))⟩
       simp [IOkAt, scaleOkB, instrSlots, exprSlots, Cfg.isVol, hid]
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2

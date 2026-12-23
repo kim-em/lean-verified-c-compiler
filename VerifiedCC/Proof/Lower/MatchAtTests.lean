@@ -81,8 +81,8 @@ theorem dbl_fn : ∃ fn, Lower.func Target.x86_64_linux dblUnit.view dblFn dblAc
 `double`'s. -/
 example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body true = .ok fn) :
     (∃ n, LowSAt true dblX dblAct.body.body 0 fn.body n) ∧ fn.sig.ret = some (.flt .f64) := by
-  obtain ⟨-, hsig, -, -, hb⟩ := func_inv h (by decide)
-  refine ⟨hb, ?_⟩
+  obtain ⟨-, hsig, -, -, n, hb⟩ := func_inv h (by decide)
+  refine ⟨⟨n, hb.noVol (by decide)⟩, ?_⟩
   have : sigOf? Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
   rw [this] at hsig; rw [← Option.some.inj hsig]
 
