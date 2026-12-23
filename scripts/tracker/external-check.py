@@ -188,7 +188,8 @@ def manifest_packages(man):
             name = name[1:-1]
         if name in out:
             raise ValueError(f"the package {name} is named twice")
-        out[name] = (p.get("type"), p.get("url"), p.get("rev"), p.get("subDir"), p.get("configFile", "lakefile.toml"))
+        # Lake's default configFile is "lakefile" (.lean, else .toml).
+        out[name] = (p.get("type"), p.get("url"), p.get("rev"), p.get("subDir"), p.get("configFile", "lakefile"))
     return out
 
 
@@ -329,7 +330,7 @@ def lvcc_package(manifest_path, lvcc_url):
         name = name[1:-1]
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name) or p.get("subDir"):
         raise Refused(f"lake-manifest.json's {lvcc_url} has an unexpected name or subDir")
-    if p.get("configFile", "lakefile.toml") != "lakefile.toml":
+    if p.get("configFile") != "lakefile.toml":
         raise Refused(f"lake-manifest.json's {lvcc_url} names the configuration {p.get('configFile')!r}, not lvcc's"
                       " lakefile.toml")
     return name, rev, man
@@ -612,11 +613,16 @@ def check(entry, a, rec):
     # .lake/packages) is the checked commit's or the first build's, with
     # its own configuration, and outside the clean between the builds.
     try:
-        local = [(n, i[0]) for n, i in sorted(manifest_packages(our_man).items()) if i[0] != "git"]
+        all_pins = sorted(manifest_packages(our_man).items())
     except ValueError as e:
         raise Refused(f"the manifest does not parse: {one_line(e)}") from e
+    local = [(n, i[0]) for n, i in all_pins if i[0] != "git"]
     if local:
         raise Refused(f"the manifest's package {local[0][0]} is of type {local[0][1]!r}; only Git packages are checked")
+    # A tag or branch could move under the same commit of the repository.
+    loose = [n for n, i in all_pins if not (isinstance(i[2], str) and externalrows.COMMIT.fullmatch(i[2]))]
+    if loose:
+        raise Refused(f"the manifest's package {loose[0]} is not pinned at a commit id")
     _, ytc, _ = git("show", f"{y}:lean-toolchain", cwd=lvcc_root)
     if ytc.strip() != toolchain:
         raise Refused(f"the toolchain {toolchain} is not lvcc {y[:12]}'s ({ytc.strip()})")

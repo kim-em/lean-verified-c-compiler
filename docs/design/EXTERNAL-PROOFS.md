@@ -74,10 +74,12 @@ scratch directory and only its last 4 MiB kept. In order:
      a pin it does not have or not on its main, a shallow clone, or a
      missing ref, is the checker's trouble, not a refusal (fetch and check
      again; a pin never merged stays unchecked);
-   - the manifest pins lvcc with lvcc's `lakefile.toml`, and each of
-     lvcc's own dependencies as lvcc's manifest at Y does (type, URL,
-     revision, `subDir`, configuration: Lake lets the repository supersede
-     one, and the probe takes what lvcc's modules import as lvcc's);
+   - the manifest pins lvcc with lvcc's `lakefile.toml`, named explicitly,
+     and each of lvcc's own dependencies as lvcc's manifest at Y does (type,
+     URL, revision, `subDir`, configuration, an omitted one being Lake's
+     default `lakefile`: Lake lets the repository supersede one, and the
+     probe takes what lvcc's modules import as lvcc's), and every package at
+     a commit id (a tag or branch could move under the same commit);
    - git does not rewrite the row's or lvcc's URL (`insteadOf`); a rewrite
      is the checker's trouble;
    - the repository's `lean-toolchain` is Y's, and this checkout's (its

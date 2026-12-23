@@ -310,6 +310,10 @@ check("checker: a repository superseding lvcc's dependency (revision, subDir, co
       all([n for n, _ in xc.substituted(lvdeps_, xc.manifest_packages(man_(dict(name="Kraken", **kw))))] == ["Kraken"]
           for kw in (dict(rev="c" * 40), dict(subDir="other"), dict(configFile="lakefile.lean"), dict(type="path")))
       and [n for n, _ in xc.substituted(lvdeps_, {})] == ["Kraken"])
+_noconf = json.loads(man_(dict(name="Kraken")))
+del _noconf["packages"][0]["configFile"]
+check("checker: an omitted configFile is Lake's default, not lvcc's lakefile.toml",
+      [n for n, _ in xc.substituted(lvdeps_, xc.manifest_packages(json.dumps(_noconf)))] == ["Kraken"])
 check("checker: manifest names are unquoted", list(xc.manifest_packages(man_(dict(name="«lvcc-fx»")))) == ["lvcc-fx"])
 for bad_, why_ in ((man_(dict(name="K"), dict(name="K")), "named twice"), (man_(dict(name=[])), "not a string")):
     try:
@@ -742,6 +746,9 @@ if ready:
                       ' "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty",'
                       ' "-m", "moved"] }\ntheorem Proof.t : Stmt.Main := trivial\n')
         run_check("a build that commits to the repository is refused", sha, 1, "the build moved the repository")
+        sha = variant(GOOD, pkgs=[("compat", CMP, "main")])
+        run_check("a package pinned at a branch, not a commit id, is refused", sha, 1,
+                  "package compat is not pinned at a commit id")
         sha = variant(GOOD, pkgs=[("compat", CMP, CMP_REV)])
         run_check("a dependency supplying a module lvcc imports from the toolchain is refused", sha, 1,
                   "Std.Do, which this repository's modules import, is from")
