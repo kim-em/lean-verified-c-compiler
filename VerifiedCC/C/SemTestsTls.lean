@@ -727,7 +727,9 @@ theorem LV_initMem : InitMem LV mV := by
     fun b blk hb => by
     revert hb; simp only [mV, mV₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
-    rfl, rfl⟩
+    rfl, rfl, fun b blk hb ho _ => by
+    revert hb; simp only [mV, mV₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; first | (simp [vBlk, Block.isObject] at ho; done) | exact trivial) | simp at hb⟩
   · intro b s hs
     rw [LV_syms] at hs
     match b, hs with
@@ -1035,10 +1037,10 @@ theorem env_startup_no_tls_ptr (m : Mem) (blk : Block) (hg : m.blocks 1 = some b
     (hgo : blk.isObject = true) :
     ¬ EnvBytes LT m (envPtrBlk 0) ∧ EnvBytes LT m (envPtrBlk 1) := by
   have hs : LT.syms = [⟨none, "x"⟩, ⟨none, "g"⟩, ⟨none, "main"⟩] := by decide
-  refine ⟨fun he => ?_, fun i hi => .inr ⟨0, 1, 0, .whole, blk, Nat.zero_le _, by simp [envPtrBlk] at hi; omega,
+  refine ⟨fun he => ?_, fun i hi => .inr ⟨0, 1, 0, blk, Nat.zero_le _, by simp [envPtrBlk] at hi; omega,
     by decide, by simp [Mem.getBytes, envPtrBlk], hg, .inl ⟨_, by rw [hs]; rfl, rfl⟩,
     by simp [hgo], fun s h d hd => ?_⟩⟩
-  · rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, sb, tb, hj, -, -, hb, -, -, -, hn⟩
+  · rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, tb, hj, -, -, hb, -, -, -, hn⟩
     · cases hv
     · have hj0 : j = 0 := by omega
       subst hj0
@@ -1488,7 +1490,7 @@ theorem atexit_reads_main_tls :
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
         (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7x [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0] 0], rfl⟩)
-        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _))
+        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl .nil) .none rfl .nil (Mem.not_envMeets_zero _ _))
       (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
       (fun _ _ _ h' => by cases h') (fun _ _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
       fun h => absurd (h rfl) regH_not_failed⟩
@@ -2015,7 +2017,7 @@ foreign object's startup bytes may point to it (`EnvBytes`, whose
 theorem env_startup_no_env_tls_ptr (m : Mem) : ¬ EnvBytes LE m (envPtrBlk 0) := by
   have hs : LE.syms = [⟨none, "e"⟩, ⟨none, "f"⟩] := by decide
   intro he
-  rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, sb, tb, hj, -, -, hb, -, -, -, hn⟩
+  rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, tb, hj, -, -, hb, -, -, -, hn⟩
   · cases hv
   · have hj0 : j = 0 := by omega
     subst hj0

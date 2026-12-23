@@ -49,28 +49,28 @@ variable (log : List Event)
 /-- **A call in whose target is already there before the operations
 still enters its callee**, under `MInv` and when no block at the address
 has owner `.envHeap` (`callInTarget_envOps`). -/
-theorem callIn_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest a' m₃ bs}
+theorem callIn_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest m₂' rs a' m₃ bs}
     (hw : MInv m) (hown : ∀ b blk, m.blocks b = some blk → blk.addr = some f → blk.owner ≠ .envHeap)
     (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps (E.area log) ops m₁)
-    (hv : InArgs L m₁ u d body args m₂ vs dest)
-    (hvol : hasVolParam body = false) (hb : BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs)
+    (hv : InArgs L m₁ u d body args m₂ vs dest) (hr : BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs)
+    (hvol : hasVolParam body = false) (hb : BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs)
     (hbr : ¬ m₁.EnvMeets lo top) :
     Step L E log (.wait stk m) (some (.callIn f args ops lo top))
-      (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃) :=
-  .callIn hc (callInTarget_envOps hops hw hown ht) hcov hops hv hvol hb hbr
+      (.stmt body.body (.endBlock (rs ++ bs) .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃) :=
+  .callIn hc (callInTarget_envOps hops hw hown ht) hcov hops hv hr hvol hb hbr
 
 /-- **The same for `Step.callInVol`.** -/
-theorem callInVol_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest a' m₃ bs}
+theorem callInVol_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest m₂' rs a' m₃ bs}
     (hw : MInv m) (hown : ∀ b blk, m.blocks b = some blk → blk.addr = some f → blk.owner ≠ .envHeap)
     (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps (E.area log) ops m₁)
-    (hv : InArgs L m₁ u d body args m₂ vs dest)
-    (hvol : hasVolParam body = true) (hb : BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs)
+    (hv : InArgs L m₁ u d body args m₂ vs dest) (hr : BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs)
+    (hvol : hasVolParam body = true) (hb : BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs)
     (hbr : ¬ m₁.EnvMeets lo top) :
     Step L E log (.wait stk m) (some (.callIn f args ops lo top))
-      (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃) :=
-  .callInVol hc (callInTarget_envOps hops hw hown ht) hcov hops hv hvol hb hbr
+      (.stmt (volEntry body) (.endBlock (rs ++ bs) .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃) :=
+  .callInVol hc (callInTarget_envOps hops hw hown ht) hcov hops hv hr hvol hb hbr
 
 /-- **The same for `Step.callInUB`**: the step to `.wrong` is kept. -/
 theorem callInUB_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest}
@@ -78,7 +78,8 @@ theorem callInUB_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u
     (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps (E.area log) ops m₁)
     (hv : InArgs L m₁ u d body args m₂ vs dest)
-    (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs)
+    (hno : ¬ ∃ m₂' rs a' m₃ bs, BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs ∧
+      BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs)
     (hbr : ¬ m₁.EnvMeets lo top) :
     Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong :=
   .callInUB hc (callInTarget_envOps hops hw hown ht) hcov hops hv hno hbr
@@ -89,31 +90,34 @@ theorem callInUB_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u
 callback with volatile parameters whose operations make its callee
 callable (as `callIn_after_reads` for `Step.callIn`) starts. The
 premises on the target and the operations hold together
-(`after_ops_premises`); the binding premise involves neither, and is met
-as in `SemTestsAtomics.callInVol_atomic_param`. -/
-theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest a' m₃ bs}
+(`after_ops_premises`); the binding premises (the result slot,
+`BindRes`, then the parameters) are separate premises over the memory
+after decoding, `m₂`, met for a scalar result (`BindRes.none`) as in
+`SemTestsAtomics.callInVol_atomic_param`. -/
+theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest m₂' rs a' m₃ bs}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
     (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps (E.area log) ops m₁)
-    (hv : InArgs L m₁ u d body args m₂ vs dest)
-    (hvol : hasVolParam body = true) (hb : BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs)
+    (hv : InArgs L m₁ u d body args m₂ vs dest) (hr : BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs)
+    (hvol : hasVolParam body = true) (hb : BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs)
     (hbr : ¬ m₁.EnvMeets lo top) :
     Step L E log (.wait stk m) (some (.callIn f args ops lo top))
-      (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃) :=
-  .callInVol hc ht hcov hops hv hvol hb hbr
+      (.stmt (volEntry body) (.endBlock (rs ++ bs) .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃) :=
+  .callInVol hc ht hcov hops hv hr hvol hb hbr
 
 /-- **`Step.callInUB` with a target only after the operations**: such a
-callback whose parameters cannot be placed is undefined. The
-premises on the target and the operations hold together
-(`after_ops_premises`); the failure to bind, `hno`, involves neither and
-is a premise here, as in `Step.callInUB`. No test yet gives a concrete
+callback whose joint binding (the result slot, then the parameters)
+fails is undefined. The premises on the target and the operations hold
+together (`after_ops_premises`); the failure, `hno`, is assumed over
+`m₂`, the memory after decoding, and is a premise here, as in `Step.callInUB`. No test yet gives a concrete
 one; #350 tracks it. -/
 theorem callInUB_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
     (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps (E.area log) ops m₁)
     (hv : InArgs L m₁ u d body args m₂ vs dest)
-    (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs)
+    (hno : ¬ ∃ m₂' rs a' m₃ bs, BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs ∧
+      BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs)
     (hbr : ¬ m₁.EnvMeets lo top) :
     Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong :=
   .callInUB hc ht hcov hops hv hno hbr
@@ -198,7 +202,7 @@ theorem callIn_after_reads :
     Step LF EnvSpec.any log (.wait [] m₀) (some (.callIn 64 [] [.read 128 64] 0 0))
       (.stmt fBody.body (.endBlock [] .stop) (Act.start 0 fDecl fBody)
         (recordEv [] (.callIn 64 [] [.read 128 64] 0 0)) m₂) :=
-  .callIn trivial target_m₂ rfl (.read read_shares .nil) (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _)
+  .callIn (rs := []) (by exact trivial) target_m₂ rfl (.read read_shares .nil) (.scalar rfl .nil) .none rfl .nil (Mem.not_envMeets_zero _ _)
 
 /-! ### Whichever closure the environment's read takes -/
 

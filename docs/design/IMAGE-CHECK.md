@@ -98,9 +98,11 @@ relies on; #236 cites this section for them.
   the result, the shared view after the matching `retOut` and the
   invocation's trace); it
   covers the call from the waiting state, parameter binding included,
-  and the scalar admission condition: for each successful decoding
-  after the event's operations, a successful `BindParams` of the whole
-  parameter list, not a placement for each parameter separately (see
+  and the admission condition: for every covered eligible target and
+  each successful decoding in every outcome of the event's operations
+  over `E.imageArea` (a call whose arguments do not decode is not
+  constrained), a successful `BindRes` of the result slot, if
+  any, and then `BindParams` of the whole parameter list, not a placement for each parameter separately (see
   `C.Step.callInUB`: a failure to bind after decoding is undefined
   behaviour). Which responses are the environment's violations, which
   are no source step, and in what order the operations are checked is
@@ -267,10 +269,11 @@ has two parts:
   initialisers);
 - **calls**: derived from the `CImplements` proofs when `E` admits a
   call only to a symbol with a proof, only with arguments and a shared
-  entry state that satisfy its precondition, and with the scalar
+  entry state that satisfy its precondition, and with the
   admission condition. The premise quantifies over every call attempt
   `E` permits from every reachable source waiting state, top-level and
-  nested, and every successful decoding, before parameter binding:
+  nested, and every successful decoding, before the result slot and the
+  parameters are bound:
   `C.Step.callInUB` goes from `State.wait` to `.wrong` when decoding
   succeeds but binding fails, so admission must hold of the attempt,
   not only of entries the target witnesses (`SafeAt` quantifies over
