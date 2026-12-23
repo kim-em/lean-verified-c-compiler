@@ -224,7 +224,7 @@ def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
     let l := mat k s
     let tb := go body (.target l.1 :: env) ([], goto l.1) l.2
     chain (switchTests e body (switchFallback body l.1)) (switchFallback body l.1) tb.2
-  | .dynAlloc sl n, _, k, s => ((.dynAlloc sl n :: k.1, k.2), s)
+  | .dynAlloc sl n dims, _, k, s => ((.dynAlloc sl n dims :: k.1, k.2), s)
   | .dynFree ss, _, k, s => ((.free ss :: k.1, k.2), s)
   | .alloca x n, _, k, s => ((.alloca x n :: k.1, k.2), s)
   | .dynExit ss j, env, k, s =>
@@ -377,7 +377,7 @@ def goP : Lc.Stmt → List LinePos → List Ctl → TailP → StP → TailP × S
     let tb := goP body ps.tail (.target l.1 :: env) ([], (goto l.1, none)) l.2
     chainP p ((switchTests e body (switchFallback body l.1)).map fun ct => (ct.1, TailP.at p ct.2))
       (TailP.at p (switchFallback body l.1)) tb.2
-  | .dynAlloc sl n, ps, _, k, s => (k.cons (.dynAlloc sl n) ps.head?, s)
+  | .dynAlloc sl n dims, ps, _, k, s => (k.cons (.dynAlloc sl n dims) ps.head?, s)
   | .dynFree ss, ps, _, k, s => (k.cons (.free ss) ps.head?, s)
   | .alloca x n, ps, _, k, s => (k.cons (.alloca x n) ps.head?, s)
   | .dynExit ss j, ps, env, k, s =>

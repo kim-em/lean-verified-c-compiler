@@ -446,18 +446,18 @@ theorem silent_wait {L : Linked} {E : EnvSpec} {c c' : State × List Event} {t :
           have := hs'.1; rw [he] at this; exact (Proof.CallSpec.no_step_trapped this).elim
 
 /-- From a return to a caller stack with no result object, every silent
-step is undefined behaviour. -/
+step is undefined behaviour or a placement refusal. -/
 theorem ret_silent {L : Linked} {E : EnvSpec} {log : List Event} {v : C.Val} {k : C.Cont} {a : Act}
     {stk : List Frame} {m : Mem} {s' : State} (hd : a.resDest = none) (hs : CallerStack stk)
-    (h : Step L E log (.ret v k a stk m) none s') : s' = .wrong := by
+    (h : Step L E log (.ret v k a stk m) none s') : s' = .wrong ∨ s' = .refused := by
   cases h
-  all_goals first | rfl | (simp [CallerStack] at hs; done) | exact nomatch hd.symm.trans ‹a.resDest = some _›
+  all_goals first | exact .inl rfl | exact .inr rfl | (simp [CallerStack] at hs; done) | exact nomatch hd.symm.trans ‹a.resDest = some _›
 
 /-- Silent executions from an `Exec` state whose goal states step
-silently only to undefined behaviour never reach the environment's
-violation. -/
+silently only to undefined behaviour or a placement refusal never reach
+the environment's violation. -/
 theorem exec_silent {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {s : State}
-    (hE : Exec L E log Q s) (hQ : ∀ s, Q s → ∀ s', Step L E log s none s' → s' = .wrong)
+    (hE : Exec L E log Q s) (hQ : ∀ s, Q s → ∀ s', Step L E log s none s' → s' = .wrong ∨ s' = .refused)
     (hQ' : ∀ s, Q s → s ≠ .envWrong) {c : State × List Event} (h : Star (C.openLTS L E) (s, log) [] c) :
     c.1 ≠ .envWrong := by
   induction hE generalizing c with
@@ -466,8 +466,8 @@ theorem exec_silent {L : Linked} {E : EnvSpec} {log : List Event} {Q : State →
     · exact hQ' _ hq
     · have := hQ _ hq _ hs.1
       rcases star_nil_cases hr rfl with rfl | ⟨c₂, hs', -⟩
-      · simp [this]
-      · have h2 := hs'.1; rw [this] at h2; cases h2
+      · rcases this with h | h <;> simp [h]
+      · have h2 := hs'.1; rcases this with h | h <;> (rw [h] at h2; cases h2)
   | @step s hp hl _ ih =>
     rcases star_nil_cases h rfl with rfl | ⟨⟨c₁s, c₁l⟩, hs, hr⟩
     · obtain ⟨s', hs'⟩ := hp

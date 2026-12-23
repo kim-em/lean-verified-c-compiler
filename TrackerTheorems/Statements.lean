@@ -64,10 +64,12 @@ call's function type `fty`, the argument expressions `exprs`, their
 types (converted to the parameter types, or promoted for a call without
 a prototype and for the arguments past a prototype's `...`, C17
 6.5.2.2p6, p7), the argument values with
-their provenance, the units' memory as the call hands it to the library
-(after the arguments' exposure, `Mem.ExposeClosure`: the memory whose
-shared view the contract's precondition judges) and the trace before
-the call. -/
+their provenance, the units' memory in which the call's precondition is judged (after the
+arguments' exposure, `Mem.ExposeClosure`, and the resolution of the
+shared bytes' fragments, `Mem.RevealShared`: the memory whose shared
+view the contract's precondition judges; for a result returned in
+memory, before the temporary for it is allocated and shared, which the
+call then hands to the library) and the trace before the call. -/
 structure CallSite where
   u : Nat
   act : Act
@@ -80,20 +82,42 @@ structure CallSite where
   log : List Event
 
 /-- **The state `c` makes the external call `cs`**: `CallStep.external`'s
-step from it, with all of that rule's premises (`VerifiedCCSpec/C/Step.lean`),
-and the step's own (`Step.call`). -/
+step from it (`mk`), or `CallStep.externalMem`'s for a result returned in
+memory (`mem`), with all of that rule's premises
+(`VerifiedCCSpec/C/Step.lean`), and the step's own (`Step.call`). The
+call's memory is the one its precondition is judged in (`m₃`), before
+`mem`'s temporary for the result. -/
 inductive ExtCallAt (L : Linked) (E : EnvSpec) : State × List Event → CallSite → Prop
-  | mk {e c k a stk m fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ log} :
+  | mk {e c k a stk m fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ m₃ log} :
       ¬ ExprConflict e → e.rmwOpen = false →
       Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 sb → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
-      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →
+      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
+        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
-      abis.length = vs.length → m₁.ExposeClosure vs m₂ →
-      ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, a, sym, fty, args.toList, args.toList.map (·.ty.ty), vs, m₂, log⟩
+      abis.length = vs.length → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
+      retInMem L.target (L.comps a.unit) fty.ret.ty = false →
+      ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, a, sym, fty, args.toList, args.toList.map (·.ty.ty), vs, m₃, log⟩
+  | mem {e c k a stk m fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt m₄ r₀ m₅ log} :
+      ¬ ExprConflict e → e.rmwOpen = false →
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 sb → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
+      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
+      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
+        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
+      abis.length = vs.length → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
+      retInMem L.target (L.comps a.unit) fty.ret.ty = true →
+      objSize L.target (L.comps a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) fty.ret.ty = some al →
+      m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
+      ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀ →
+      m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅ →
+      ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, a, sym, fty, args.toList, args.toList.map (·.ty.ty), vs, m₃, log⟩
 
 /-! ### What the contracts cannot see (section 4.10) -/
 
@@ -222,14 +246,15 @@ def LibFn.callClause (fn : LibFn) (_W : World) (S : C.Linked) (_syms : String �
 
 /-- **The memory of a state**, for `StepClause`: every constructor of
 `C.State` is matched. The four that carry memory (`stmt`, `expr`, `ret`,
-`wait`) give it, and `emit` gives its state's. The other four carry none,
+`wait`) give it, and `emit` gives its state's. The other five carry none,
 and no step leaves them: `wrong` (undefined behaviour), `envWrong` (the
 environment broke its contract), `halted` (the process ended, at `exit`
-or `abort`) and `trapped` (`__builtin_trap()`) are final in the open
+or `abort`), `trapped` (`__builtin_trap()`) and `refused` (the units
+refuse to go on for want of a placement, a fault) are final in the open
 semantics. A step into one of them ends the execution, so the memory it
 leaves is never seen again, by the units or by the library: no later
 call reads `stdout`. A store in the step itself is not observable
-either: a step to `wrong` or `trapped` has no defined effect, and the
+either: a step to `wrong`, `trapped` or `refused` has no defined effect, and the
 steps to `halted` are the environment's `.exit` and `.abort` responses,
 whose operations no stdio contract or `Libc.hostedTopS` lets write
 `stdout`. -/
@@ -243,6 +268,7 @@ def stateMem : State → Option Mem
   | .envWrong => none
   | .halted => none
   | .trapped => none
+  | .refused => none
 
 /-- **The step from `m` to `m'` keeps `stdout`** at `so`: each block of
 `m` at that address keeps each of its first eight bytes (`stdout`'s, a
@@ -276,9 +302,11 @@ def StepClause (W : World) (_S : C.Linked) (syms : String → Nat) (c : State ×
 
 /-- **The library calls of every execution from `c₀` are the world's**
 (section 4.10): at every state an execution reaches, every external call
-it makes is to a function of `W.libc` (so `Contract.any` is never
-reached), meeting that function's `callClause`; and every step from it
-meets `StepClause`. -/
+it makes (`ExtCallAt`, its result in registers or returned in memory) is
+to a function of `W.libc` (so, in a world `LibOK` admits, `Contract.any`
+is never reached), meeting
+that function's `callClause`; and every step from it meets
+`StepClause`. -/
 def CallsOK (S : C.Linked) (W : World) (syms : String → Nat) (A : Nat → Prop) (c₀ : State × List Event) : Prop :=
   ∀ tr c, Star (C.openLTS S (envOf W S syms A)) c₀ tr c →
     (∀ cs, ExtCallAt S (envOf W S syms A) c cs → ∃ fn ∈ W.libc, fn.name = cs.sym ∧ fn.callClause W S syms cs) ∧

@@ -63,7 +63,7 @@ theorem dblUnit_typedV : ∀ P ∈ [dblUnit], Typed.checkAt true P false true = 
 at either flag `vo`. -/
 theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt true vo (srcL [dblUnit]) where
   target := rfl
-  typed := by cases vo <;> first | exact dblUnit_typedAt | exact dblUnit_typedV
+  typed := dblUnit_checkAt
   scope := by
     intro P hP
     simp only [List.mem_singleton] at hP; subst hP
@@ -100,10 +100,11 @@ example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
   simp only at this; unfold TypedAt at h₁; rw [h₁] at this; cases this
 
 /-- **Progress at `true`**: the linked unit of `double f(void) { return
-1.0; }` never gets stuck from a startup memory. -/
-example (E : C.EnvSpec) {m₀ : C.Mem} (h₀ : C.InitMem (srcL [dblUnit]) m₀) (tr : List C.Event) :
+1.0; }` never gets stuck from a startup memory, from the units' facts
+at either `vol`. -/
+example {vo : Bool} (E : C.EnvSpec) {m₀ : C.Mem} (h₀ : C.InitMem (srcL [dblUnit]) m₀) (tr : List C.Event) :
     ¬ Behaves (C.openLTS (srcL [dblUnit]) E) (.wait [] m₀, []) (.stuck tr) :=
-  C.progress E _ dblUnit_unitsAt (Progress.InitMemUpTo.of_initMem h₀) tr
+  C.progress E _ (dblUnit_unitsAt (vo := vo)) (Progress.InitMemUpTo.of_initMem h₀) tr
 
 /-- Every C step from a waiting state of `dblUnit` with `SInvAt true`, a
 call in to `f` among them, keeps `SInvAt true`, at either `vol`. -/
@@ -467,7 +468,7 @@ def gCall : Ast.Expr :=
 of the progress invariant (`NodeOK`'s call, `noAbiTy` of `double`
 being `false`), in an activation of `g`'s unit, where `g` resolves. -/
 example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
-  refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun c hc => (by cases hc), fun x hx => by
+  refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, (fun _ h => by cases h), fun x hx => by
     simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) ?_ (fun e h => by cases h)
     nofun
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; rfl
@@ -485,7 +486,7 @@ example {a : C.Act} {vf vx : C.Val} {fp₁ fp₂ : C.Footprint} :
     Progress.GR (srcL [gUnit]) a
       (.op (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy false) dblTy
         [.val vf fp₁, .val vx fp₂]) := by
-  refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun c hc => (by cases hc), fun x hx => by
+  refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, (fun _ h => by cases h), fun x hx => by
     simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
     nofun
   · intro x hx; simp only [Array.toList, List.mem_singleton] at hx; subst hx; rfl
