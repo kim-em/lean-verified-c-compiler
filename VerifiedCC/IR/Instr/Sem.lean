@@ -449,16 +449,18 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₂.setAt b off ((C.bytesOfInt 4 (gp + 8)).map .int))
   /-- `va_arg` of the INTEGER class from the overflow area
   (`C.Red.vaArgOvf`, one eightbyte, so no rounding): read at
-  `overflow_arg_area` (`VaCursor`), which goes past it by 8. The checks
+  `overflow_arg_area` (`VaCursor`), which goes past it by 8, stored as
+  `C.VaOvfNext` places it (the address alone past the block). The checks
   are `vaArgReg`'s. -/
-  | vaArgOvf {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {m q b off m₁ gp ovf reg bo oo bq oq m₂ v blk} :
+  | vaArgOvf {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {m q b off m₁ gp ovf reg bo oo bq oq m₂ v blk m₃ np} :
       t.isFlt = false → p.eval X ρ = some (.ptr q) →
       C.VaListGet m q b off m₁ gp ovf reg → C.vaGpEnd < gp + 8 →
       C.VaCursor m₁ ovf bo oo →
       (m₁.commit ovf true).Load (aChunk fn t) 8 (.blk bo oo .whole) bq oq m₂ v →
       NoVolHit m₂ bq oq (aChunk fn t).size →
       m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → NoVolHit m b off C.vaListSize →
-      InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₂.setAt b (off + 8) (C.ptrFrags (.blk bo (oo + 8) .whole)))
+      C.VaOvfNext m₂ bo (oo + 8) m₃ np →
+      InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₃.setAt b (off + 8) (C.ptrFrags np))
   /-- `va_arg` of the SSE class from the register save area
   (`C.Red.vaArgSse`): with `fp_offset` (`VaListGetFp`) at most
   `176 - 16`, read at `reg_save_area + fp_offset`, and `fp_offset` goes
@@ -472,15 +474,16 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₂.setAt b (off + 4) ((C.bytesOfInt 4 (fo + 16)).map .int))
   /-- `va_arg` of the SSE class from the overflow area
   (`C.Red.vaArgSseOvf`): read at `overflow_arg_area`, which goes past it
-  by 8. The checks are `vaArgOvf`'s, on `fp_offset`. -/
-  | vaArgSseOvf {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {m q b off m₁ fo ovf reg bo oo bq oq m₂ v blk} :
+  by 8 (`C.VaOvfNext`). The checks are `vaArgOvf`'s, on `fp_offset`. -/
+  | vaArgSseOvf {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {m q b off m₁ fo ovf reg bo oo bq oq m₂ v blk m₃ np} :
       t.isFlt = true → p.eval X ρ = some (.ptr q) →
       C.VaListGetFp m q b off m₁ fo ovf reg → C.vaFpEnd < fo + 16 →
       C.VaCursor m₁ ovf bo oo →
       (m₁.commit ovf true).Load (aChunk fn t) 8 (.blk bo oo .whole) bq oq m₂ v →
       NoVolHit m₂ bq oq (aChunk fn t).size →
       m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → NoVolHit m b off C.vaListSize →
-      InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₂.setAt b (off + 8) (C.ptrFrags (.blk bo (oo + 8) .whole)))
+      C.VaOvfNext m₂ bo (oo + 8) m₃ np →
+      InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₃.setAt b (off + 8) (C.ptrFrags np))
 
 /-- A value of IR type `t` that `C.VolAbi` may give an event value: an
 integer, a floating value of the type's format, or a pointer whose
