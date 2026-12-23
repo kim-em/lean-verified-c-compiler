@@ -245,7 +245,7 @@ theorem select_middleAt {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) :
 
 theorem selFunc_post {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) (f : Lc.Func) :
     (Select.selFunc opt (postFunc o U f)).name = f.name ∧ (Select.selFunc opt (postFunc o U f)).sig = f.sig ∧
-      (Select.selFunc opt (postFunc o U f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) := by
+      (Select.selFunc opt (postFunc o U f)).params = Select.pparams f.paramTys 0 := by
   simp [Select.selFunc]
 
 /-- The allocated selection of a unit's middle-end output after the
@@ -264,10 +264,9 @@ theorem unit_select_middleAt {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) :
 theorem funcA_post {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) (f : Lc.Func) :
     (prepareFunc (Select.selFunc opt (postFunc o U f))).name = f.name ∧
       (prepareFunc (Select.selFunc opt (postFunc o U f))).sig = f.sig ∧
-      (prepareFunc (Select.selFunc opt (postFunc o U f))).params.map (·.1) =
-        f.params.zipIdx.map fun p => Mx.width p.1.2 := by
+      (prepareFunc (Select.selFunc opt (postFunc o U f))).params.map (·.1) = f.paramTys.map Mx.width := by
   refine ⟨(selFunc_post (opt := opt) o U f).1, (selFunc_post (opt := opt) o U f).2.1, ?_⟩
-  rw [Destruct.prepareFunc_params_fst, (selFunc_post (opt := opt) o U f).2.2, List.map_map]; rfl
+  rw [Destruct.prepareFunc_params_fst, (selFunc_post (opt := opt) o U f).2.2, Select.pparams_fst]
 
 theorem mem_decls_ms {opt : List Rules.Rule} {o : Opts} {U : Lc.Unit} {d : Lc.FuncDecl}
     (h : d ∈ (prepare (selectWith opt (middleAt o U))).decls) : d ∈ U.decls := by

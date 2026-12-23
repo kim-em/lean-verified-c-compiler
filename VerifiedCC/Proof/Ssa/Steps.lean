@@ -405,36 +405,40 @@ theorem RunAt.enter (hG : Good) {a' a : Act} {term' term : Term} {l : Label} {b 
 
 /-! ### Fresh activations -/
 
-theorem setAll_init : ∀ {ρ : Temps} {ps : List (ATemp × C.Val)}, (∀ x, ρ x = .undef) →
-    (∀ p ∈ ps, p.2 = .undef) → ∀ x, ρ.setAll ps x = .undef
-  | _, [], h, _, x => h x
-  | ρ, (y, v) :: ps, h, hp, x => by
-    simp only [Temps.setAll]
-    refine setAll_init (fun z => ?_) (fun p hp' => hp p (List.mem_cons_of_mem _ hp')) x
-    simp only [Temps.set]; split
-    · exact hp (y, v) List.mem_cons_self
-    · exact h z
+/-- Version 0 of a temporary is the temporary itself. -/
+@[simp] theorem verT_zero (N : Nat) (x : ATemp) : verT N x 0 = x := by
+  obtain ⟨t, ⟨i⟩⟩ := x; simp [verT, ver]
 
-/-- At the entry block, with every temporary indeterminate on both sides. -/
-theorem entry_run {fn : Func} {eb : Block} (hok : ok fn = true) (heb : fn.block fn.entry = some eb)
-    {a' a : Act} (hs : Same a' a) (hfn : a.fn = fn) (ht : a.temps = Temps.init) (ht' : ∀ x, a'.temps x = .undef) :
+/-- At the entry block, with equal temporaries on both sides (the
+premise; at a real activation both are `Temps.start` of the arguments,
+every temporary indeterminate but the temp entry parameter): the entry
+reads every temporary at version 0 (`Consistent.eenv`). -/
+theorem entry_run (hG : Good) {fn : Func} {eb : Block} (hok : ok fn = true) (heb : fn.block fn.entry = some eb)
+    (hpe : (pre fn).entry = fn.entry) {a' a : Act} (hs : Same a' a) (hfn : a.fn = fn) (ht : a'.temps = a.temps) :
     RunAt a' (rwBlock (cf fn) fn.entry eb).body (rwBlock (cf fn) fn.entry eb).term a eb.body eb.term fn.entry eb [] := by
   subst hfn
-  exact ⟨hs, pre_block heb, rfl, rfl, rfl, rfl, fun x _ => by rw [ht', ht]; rfl⟩
+  refine ⟨hs, pre_block heb, rfl, rfl, rfl, rfl, fun x _ => ?_⟩
+  obtain ⟨eb₀, h₀, hp₀⟩ := (okFunc hok).entry
+  rw [heb] at h₀; cases h₀
+  have hpb : (pre a.fn).block (pre a.fn).entry = some eb := by rw [hpe]; exact pre_block heb
+  have h0 := (hG a.fn hok).eenv eb hpb x (by rw [hp₀]; exact List.not_mem_nil)
+  rw [hpe] at h0
+  show a'.temps (verT _ x (((cf a.fn).env a.fn.entry).get x)) = _
+  rw [h0, verT_zero, ht]
 
-theorem start_rel {fn : Func} (hok : ok fn = true) {eb : Block} (heb : fn.block fn.entry = some eb) {eb' : Block}
+theorem start_rel (hG : Good) {fn : Func} (hok : ok fn = true) {eb : Block} (heb : fn.block fn.entry = some eb) {eb' : Block}
     (heb' : (func fn).block (func fn).entry = some eb') {a' a : Act} (hs : Same a' a) (hfn : a.fn = fn)
-    (ht : a.temps = Temps.init) (ht' : a'.temps = Temps.init) :
+    (ht : a'.temps = a.temps) :
     RunRel a' eb'.body eb'.term a eb.body eb.term ∨ StartAt a' eb'.body eb'.term a eb.body eb.term := by
   rw [func_entry hok, func_block hok] at heb'
   rcases pre_entry heb with he | ⟨hne, hpb, _⟩
   · rw [he, pre_block heb] at heb'
     cases heb'
-    exact .inl ⟨_, _, _, entry_run hok heb hs hfn ht (fun x => by rw [ht']; rfl)⟩
+    exact .inl ⟨_, _, _, entry_run hG hok heb he hs hfn ht⟩
   · rw [hpb] at heb'
     cases heb'
     subst hfn
-    exact .inr ⟨hs, ht, ht', hne, hpb, ⟨eb, heb, rfl, rfl⟩, rfl, rfl⟩
+    exact .inr ⟨hs, ht, hne, hpb, ⟨eb, heb, rfl, rfl⟩, rfl, rfl⟩
 
 namespace StartAt
 
@@ -453,45 +457,52 @@ theorem entry_block (h : StartAt a' body' term' a body term) :
   rw [heb] at h3; cases h3
   exact ⟨eb, heb, h1, h2, by rw [h.same.fn, func_block h.same.ok, pre_block heb]; rfl, h4⟩
 
-theorem args_eval (h : StartAt a' body' term' a body term) :
+theorem args_eval :
     evalList instrSem (a'.ctx (gs.map ssa)) a'.temps
       (rwEdge (cf a.fn).N (cf a.fn).phiOf ((cf a.fn).env (pre a.fn).entry) ⟨a.fn.entry, []⟩).args =
-      some (((cf a.fn).phiOf a.fn.entry).map fun _ => .undef) := by
+      some (RunAt.phiVals a' (cf a.fn).N ((cf a.fn).phiOf a.fn.entry) ((cf a.fn).env (pre a.fn).entry)) := by
   simp only [rwEdge, List.map_nil, List.nil_append]
-  rw [RunAt.evalList_phi, h.temps']
-  rfl
+  exact RunAt.evalList_phi _ _ _ _ _
+
+/-- The output at the added entry block's jump and the input at its entry
+are related at the added block (`RunAt`): the added block reads every
+temporary at version 0 (`Consistent.eenv`). -/
+theorem runAt (hG : Good) (h : StartAt a' body' term' a body term) :
+    RunAt a' [] (rwBlock (cf a.fn) (pre a.fn).entry (entryBlock a.fn)).term a [] (entryBlock a.fn).term
+      (pre a.fn).entry (entryBlock a.fn) [] := by
+  refine ⟨h.same, h.pblk, rfl, rfl, rfl, rfl, fun x _ => ?_⟩
+  have h0 := (hG a.fn h.same.ok).eenv _ h.pblk x (by simp [entryBlock])
+  show a'.temps (verT _ x (((cf a.fn).env (pre a.fn).entry).get x)) = _
+  rw [h0, verT_zero, h.temps]
 
 /-- **The added entry's jump**: the output's one step from a fresh
 activation, matched by no step of the input. -/
-theorem step {stk' : List Frame} {m : C.Mem} {l : Option C.Event} {t' : State}
+theorem step (hG : Good) {stk' : List Frame} {m : C.Mem} {l : Option C.Event} {t' : State}
     (h : StartAt a' body' term' a body term)
     (hs : Step instrSem (gs.map ssa) E log (.run body' term' a' stk' m) l t') :
     l = none ∧ ∃ a'' body'' term'', t' = .run body'' term'' a'' stk' m ∧ RunRel a'' body'' term'' a body term := by
-  obtain ⟨eb, heb, hb, ht, heb', _⟩ := h.entry_block
+  obtain ⟨eb, heb, hb, ht, heb', hp⟩ := h.entry_block
   rw [h.cbody, h.term_eq] at hs
   cases hs with
   | jump hT =>
     obtain ⟨hblk, vs, hvs, _, rfl⟩ := hT
     change a'.fn.block a.fn.entry = _ at hblk
     rw [heb'] at hblk; cases hblk
-    rw [h.args_eval] at hvs; cases hvs
+    rw [args_eval] at hvs; cases hvs
     refine ⟨rfl, _, _, _, rfl, a.fn.entry, eb, [], ?_⟩
     rw [← hb, ← ht]
-    refine entry_run h.same.ok heb ⟨h.same.unit, h.same.slots, h.same.live, h.same.fn, h.same.ok, h.same.va⟩ rfl h.temps ?_
-    simp only [Act.enter]
-    refine setAll_init (fun x => by rw [h.temps']; rfl) ?_
-    intro p hp
-    have := List.of_mem_zip hp
-    simp only [List.mem_map] at this
-    obtain ⟨_, _, h2⟩ := this.2
-    exact h2.symm
-  | edgeUB hn => rw [h.args_eval] at hn; cases hn
+    have he := (h.runAt hG).enter hG (e := ⟨a.fn.entry, []⟩) (by simp [entryBlock, Term.edges])
+      (pre_block heb) (vs := []) (by simp [hp])
+    have ha : a.enter eb [] = a := by simp [Act.enter, hp, Temps.setAll]
+    rw [ha] at he
+    exact he
+  | edgeUB hn => rw [args_eval] at hn; cases hn
 
 theorem progress {stk' : List Frame} {m : C.Mem} (h : StartAt a' body' term' a body term) :
     ∃ t', Step instrSem (gs.map ssa) E log (.run body' term' a' stk' m) none t' := by
   obtain ⟨eb, _, _, _, heb', hp⟩ := h.entry_block
   rw [h.cbody, h.term_eq]
-  exact ⟨_, .jump ⟨heb', _, h.args_eval, by simp [rwBlock, hp], rfl⟩⟩
+  exact ⟨_, .jump ⟨heb', _, args_eval, by simp [rwBlock, hp], rfl⟩⟩
 
 end StartAt
 

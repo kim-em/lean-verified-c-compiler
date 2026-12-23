@@ -296,6 +296,13 @@ structure Func where
   dyns : List DynDecl := []
   /-- The parameters' slots, in order, with their types. -/
   params : List (SlotId × Sty)
+  /-- **The temp entry parameter** (Quake Q5 PR R0): `some x` receives the
+  first argument, before the slot parameters' (`Func.paramTys`), in the
+  temporary `x`, which holds it at the first instruction; it has no slot
+  and no block. For the hidden pointer of a result returned in memory
+  (psABI §3.2.3), the first INTEGER argument. `none`: every parameter is
+  a slot. -/
+  resParam : Option ATemp := none
   /-- For a variadic definition, the initial `gp_offset`, `fp_offset`
   and overflow offset past its named parameters (`C.vaFixed`); `none`
   for every other (`IR.VaEntry`). -/
@@ -313,12 +320,19 @@ structure Func where
 /-- The function without its positions. -/
 def Func.erasePos (f : Func) : Func := { f with pos := [], declPos := none }
 
+/-- The parameters' types, in the order of the arguments: the temp entry
+parameter's (`resTys`), then the slot parameters'. -/
+def Func.paramTys (f : Func) : List Sty := resTys f.resParam ++ f.params.map (·.2)
+
+/-- The arguments the slot parameters bind (`slotArgs`). -/
+def Func.slotArgs {α : Type} (f : Func) (vs : List α) : List α := IR.slotArgs f.resParam vs
+
 /-- The parameters at the ABI boundary: their types, marked as the
 signature marks pointers to functions (`Sig.fnParams`), which a call in
 reads its arguments at. -/
-def Func.abiParams (f : Func) : List AbiTy := abiTys (f.params.map (·.2)) f.sig.fnParams
+def Func.abiParams (f : Func) : List AbiTy := abiTys f.paramTys f.sig.fnParams
 
-@[simp] theorem Func.abiParams_ty (f : Func) : f.abiParams.map (·.ty) = f.params.map (·.2) := abiTys_ty _ _
+@[simp] theorem Func.abiParams_ty (f : Func) : f.abiParams.map (·.ty) = f.paramTys := abiTys_ty _ _
 
 /-- A global object: the frontend's flattened initialiser (zero runs,
 integers, symbol addresses) is kept as the frontend gives it. -/
@@ -593,12 +607,17 @@ def Func.dynDeclsOk (f : Func) : Bool :=
   (f.slots.map (·.id) ++ f.dyns.map (·.id)).Nodup && f.body.dynSlots.all (· ∈ f.dyns.map (·.id))
 
 /-- The checks of one function: its slot declarations are aligned
-(`Func.dynDeclsOk` makes them distinct), its parameters and its scopes' slots are declared slots, each
-bound once, the parameters have the signature's types, and its body
-passes `Stmt.check`; its labels are `0`, ..., `n - 1`, each once (the
+(`Func.dynDeclsOk` makes them distinct); its slot parameters and its
+scopes' slots are declared slots, each bound once; its ABI parameter
+list (`Func.paramTys`: the temp entry parameter's type, if it has one,
+then the slot parameters') is the signature's; its body passes
+`Stmt.check`; its labels are `0`, ..., `n - 1`, each once (the
 linearised code's blocks of the labelled statements), and every `goto`
 passes `Stmt.gotosOk`; its dynamic slots have the declaration facts of
-`Func.dynDeclsOk`. (Temporaries are identified with their types,
+`Func.dynDeclsOk`; and a variadic function has no temp entry parameter
+(`Func.resParam`): the combination this IR supports so far, which the
+passes and the back end are proved for (the gate that refuses a call in
+to a variadic definition, `CallInTarget`, is a separate one). (Temporaries are identified with their types,
 `ATemp`, so a number used at two types is two temporaries; and a slot
 that is not declared has no instance, so naming one is undefined
 behaviour of the instruction, not an ill-formed function. Neither is
@@ -608,10 +627,11 @@ def Func.check (f : Func) : Bool :=
   let bound := f.params.map (·.1) ++ f.body.binders
   f.dynDeclsOk && f.slots.all (0 < ·.align) &&
   bound.Nodup && bound.all (· ∈ ids) &&
-  f.params.map (·.2) == f.sig.params &&
+  f.paramTys == f.sig.params &&
   f.body.check f.sig.ret 0 &&
   f.body.labels.Nodup && f.body.labels.all (· < f.body.labels.length) &&
-    (List.range f.body.labels.length).all (· ∈ f.body.labels) && Stmt.gotosOk f.body [] f.body
+    (List.range f.body.labels.length).all (· ∈ f.body.labels) && Stmt.gotosOk f.body [] f.body &&
+  (f.resParam.isNone || f.va.isNone)
 
 /-- A statement has no dynamic statement of milestone 9 (`dynAlloc`,
 `dynFree`, `dynExit`, `alloca`) inside it. -/
@@ -636,8 +656,8 @@ theorem Func.scope_not_dyn {f : Func} (h : f.check = true) :
     ∀ x ∈ f.params.map (·.1) ++ f.body.binders, x ∉ f.dyns.map (·.id) := by
   intro x hx hd
   simp only [Func.check, Func.dynDeclsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  have hnd := h.1.1.1.1.1.1.1.1.1.1
-  have hb := h.1.1.1.1.1.1.2 x hx
+  have hnd := h.1.1.1.1.1.1.1.1.1.1.1
+  have hb := h.1.1.1.1.1.1.1.2 x hx
   exact (List.nodup_append.1 hnd).2.2 x hb x hd rfl
 
 /-- The checks of a unit: its functions' names are distinct, and each

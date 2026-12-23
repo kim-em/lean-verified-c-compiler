@@ -188,11 +188,13 @@ of the program's paths, independently of how a checker computes it
    arity, and the types match by construction (an argument is an
    `AExpr`, a parameter an `ATemp`; `EdgeOk` compares the type lists).
 2. **One definition.** Every temporary has at most one *definition
-   site*: a parameter of one block, or the destination of one
-   instruction (`set`, `load`, `ptrAdd`, `ptrCmp`, `ptrDiff`,
-   `ptrToInt`, `intToPtr`, `ptrTruth`, the result of a `call`). A
-   temporary with no definition site is *defined at the entry*, with the
-   indeterminate value.
+   site*: a parameter of one block, the function's temp entry parameter
+   (`Func.resParam`, assigned the first argument when the activation
+   starts: a site at the entry, before every instruction), or the
+   destination of one instruction (`set`, `load`, `ptrAdd`, `ptrCmp`,
+   `ptrDiff`, `ptrToInt`, `intToPtr`, `ptrTruth`, the result of a
+   `call`). A temporary with no definition site is *defined at the
+   entry*, with the indeterminate value.
 3. **Definitions dominate their uses, at the use site.** With
    `Cfg.Path f l₀ … lₙ` a path along the terminators' edges, a site `d`
    *dominates* a site `u` if every path from the entry block to `u`
@@ -271,7 +273,10 @@ measures.
    that the entry stays parameterless (`FuncOk.entry`) and the old entry
    becomes an ordinary block. The entry (which now has no predecessor)
    is never a join: it gets no new parameter, and a temporary live at
-   its start reads version 0, the indeterminate value (C5); a test
+   its start reads version 0 (C5): the indeterminate value, or for the
+   temp entry parameter the first argument, which the activation's start
+   assigns it (an added entry passes version 0 into the old entry, a
+   join if it has a back edge); a test
    covers a function whose first block returns an otherwise undefined
    temporary. Another covers the added entry: a `Cfg` function whose
    original entry has a live-in temporary updated on a back edge to it.
@@ -287,10 +292,15 @@ measures.
    5): every block of an iterated dominance frontier is a join.
 3. **Renaming.** Every original temporary `x` of type `t` and index `i`
    gets *versions* `Temp t` of index `i + N·k` (`k ≥ 0`), where `N` is
-   one more than the largest index in the function, so the original
-   temporary of a version is its index modulo `N` and its type. Version
-   `k = 0` is `x` itself and is never assigned in the output: it is the
-   indeterminate value. Every definition site gets a fresh `k`. The
+   one more than the largest index in the function (of its blocks and of
+   its temp entry parameter, which the blocks may not mention), so the
+   original temporary of a version is its index modulo `N` and its type.
+   Version `k = 0` is `x` itself. For a non-floating temporary no
+   definition site of the output's body assigns it: it is the
+   indeterminate value, or for the temp entry parameter the first
+   argument, assigned when the activation starts; and every definition
+   site of a non-floating temporary gets a fresh `k`. A floating
+   temporary is not renamed: its sites keep version 0 (section 3.4). The
    renaming environment at the start of a block, `envIn l : ATemp →
    ATemp`, maps each temporary to its current version: at the entry,
    every `x` to version 0; at a join, every live-in `x` that is not an
@@ -437,7 +447,7 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
   startup-memory block at its position in that list, so reordering it
   would make unchanged code read another global), globals,
   declarations and functions in the same order, and each output
-  function the input's `name`, `sig`, `slots`, `params`, `tables` and `entry`:
+  function the input's `name`, `sig`, `slots`, `params`, `resParam`, `va`, `tables` and `entry`:
   renaming touches temporaries and block parameters only, so which
   function a call or the environment finds is unchanged.
 
@@ -502,8 +512,10 @@ equality for it). The step cases:
   what `x` receives in the input; a new parameter for `x` receives
   `ρ' (envOut l x) = ρ x`; a live `x` without a parameter keeps its
   version (C4), and that version is no parameter of `c` (C1 and C3);
-* the entry: every temporary is `.undef` on both sides (C5, and version 0
-  is never assigned);
+* the entry: every temporary is `.undef` on both sides but the temp
+  entry parameter, which holds the first argument on both (C5: version 0
+  of it is the temporary itself, and no definition site of the body
+  assigns version 0);
 * calls, returns and the environment are the same on both sides, with
   the call's destination as a definition.
 
@@ -548,16 +560,19 @@ what the code does.
   new parameters of each block (`phi`, as the temporaries they stand
   for) and the position each body's definitions count from (`base`). The
   output is `rwBlocks` of the certificate: C2 and C6 hold by definition,
-  so `Proof.Ssa.Consistent` keeps only C1 (`bound`: every original
-  temporary and every new parameter's temporary has an index below `N`;
+  so `Proof.Ssa.Consistent` keeps only C1 (`bound`: every temporary of
+  the blocks and every new parameter's temporary has an index below `N`;
   an environment's entry is a version number, so it is always a version
   of its key), C3 (`nodup`: the original and new parameters of a block
   are distinct, which with `bound` makes their versions distinct) and C4
   (`edge`).
-* **C5 is not needed.** Both sides start an activation with every
-  temporary `.undef` (`Temps.init`), and the relation asks agreement
-  only on the versions of live temporaries, so the entry's environment
-  is unconstrained.
+* **C5's entry part** (`eenv`). Both sides start an activation with
+  every temporary `.undef` but the temp entry parameter, which holds the
+  first argument (`Temps.start`); the relation asks agreement only on
+  the versions of live temporaries, and the entry's environment gives
+  every temporary but the entry's parameters version 0, the temporary
+  itself, so the temp entry parameter is read where it was set
+  (`entry_run`, `StartAt.runAt`).
 * **Versions.** A parameter (original or new) gets an odd version, from
   a counter over the visit (`addParam`); the definition at body position
   `n` (counted over the whole function, `bases`) gets `2n + 2`
@@ -761,7 +776,8 @@ pass that sets `needsSsa` may assume it of each unit it transforms
   if the starting version of a temporary live at `l` has a definition
   site, that site is `l`'s parameter or lies at a block earlier on the
   path (a version may have none: version 0, read by `undefRet`): at the entry it is a
-  parameter or version 0, which nothing defines (`eenv`, `no_def_zero`);
+  parameter or version 0, which only the temp entry parameter's site, at
+  the entry, defines (`eenv`, `def_zero`);
   along an edge into `l`, if `l` has no parameter for it, C4 gives it
   the predecessor's version at its end, defined in the predecessor's
   body or, by induction, earlier still. On a path that reaches the use's
@@ -1148,8 +1164,10 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
 `Proof/Select/Live.lean`). The entry block zeroes the registers of
 `Cfg.liveIn f f.entry`, each once. The settled details:
 
-* The flat semantics is unchanged: an activation still starts with
-  every temporary zero (`FTemps.zero`). The selection proof's relation
+* The flat semantics is unchanged but for the temp entry parameter: an
+  activation starts with every other temporary zero, and that one
+  holding the first argument (`FTemps.start`; the entry block moves the
+  argument's register into it, `resMov`, and does not zero it). The selection proof's relation
   is `Select.RS`, `R` up to `SEq`: the flat state `R` relates to may
   differ from the flat semantics' state in its activations'
   temporaries, but agrees with it on every activation's live
@@ -1167,7 +1185,7 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
 * Only a new activation (an internal call, a call in from the
   environment) picks a different flat state: its temporaries are zero
   where live at the entry and what the registers hold elsewhere
-  (`mergeT (entryTemps fn) FTemps.zero ρ`, `entry_seq`), so the
+  (`mergeT (entryTemps fn) (FTemps.start fn.resParam vs) ρ`, `entry_seq`), so the
   register relation on all the function's temporaries (`funcTemps`)
   holds at the entry as before.
 * The proof uses only that `Cfg.liveIn` is a post-fixpoint; leastness

@@ -9,7 +9,8 @@ import VerifiedCC.Proof.Select.Rel
 
 docs/design/SSA.md, section 5.4. The selected entry block zeroes only the
 temporaries live at the start of the entry block (`entryTemps`), while
-the flat `Cfg` semantics starts an activation with every temporary zero.
+the flat `Cfg` semantics starts an activation with every temporary zero
+but a temp entry parameter (`FTemps.start`).
 The registers of the other temporaries hold anything until the code
 writes them, so the selection proof relates a machine state to a flat
 state that agrees with the flat semantics' own state on every
@@ -897,17 +898,19 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     cases hS with
     | wait hk => exact ⟨_, .envWrong (hk.envWrong he), .envWrong⟩
 
-/-- A new activation that holds zero in the temporaries live at the
-entry (`entryTemps`) and anything in the others is related to the flat
-semantics' new activation, every temporary zero. -/
+/-- A new activation whose temporaries agree with `env` on those live at
+the entry (`entryTemps`) and hold the registers' values `ρ` elsewhere
+(`mergeT`) is related to the flat semantics' new activation, whose
+temporaries are `env` (`FTemps.start`: zero but for the temp entry
+parameter, which holds the first argument). -/
 theorem entry_seq {u : Nat} {fn : Cfg.Func} {fr : FrameLayout} {B csp sp : Nat} {hp : Flat.Heap} {blk : Cfg.Block}
-    (hblk : fn.blocks.lookup fn.entry = some blk) (ρ : Regs) (stk : List Cfg.FFrame) (m : FMem) :
-    SEq (.run ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ, hp, sp, [], 0⟩ blk.body blk.term stk m)
-      (.run ⟨u, fn, fr, B, csp, FTemps.zero, hp, sp, [], 0⟩ blk.body blk.term stk m) := by
-  refine .run ⟨FTemps.zero, rfl, fun v hv => ?_⟩ (.refl _)
+    (hblk : fn.blocks.lookup fn.entry = some blk) (env : FTemps) (ρ : Regs) (stk : List Cfg.FFrame) (m : FMem) :
+    SEq (.run ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) env ρ, hp, sp, [], 0⟩ blk.body blk.term stk m)
+      (.run ⟨u, fn, fr, B, csp, env, hp, sp, [], 0⟩ blk.body blk.term stk m) := by
+  refine .run ⟨env, rfl, fun v hv => ?_⟩ (.refl _)
   have hin : v ∈ Cfg.liveIn fn fn.entry := Cfg.liveIn_fix (l := fn.entry) hblk v hv
   have he : (v.2.idx, v.1) ∈ entryTemps fn := List.mem_map_of_mem (Cfg.mem_dedup.mpr hin)
-  simp [mergeT, he, FTemps.zero]
+  simp [mergeT, he]
 
 /-! ### Executions from related states -/
 
