@@ -18,10 +18,11 @@ into `L`, the image is loaded), a placement of the emitted code
   of the `u`-th unit with its options.
 * **A function's code in its object** (`section_of_func`): the `.text`
   section holds `sized (emitFunc …)` contiguously.
-* **In the linked program** (`linked_func`): our pieces are not erased
-  (every definition of an emitted unit is nonweak, and, with no common
-  global, which the intake gives, regular, so never preempted),
-  so the linked `.text` piece holds the function's code; in the
+* **In the linked program** (`linked_func`): our pieces are in it
+  unerased (`LinkOut.mem`: every definition of an emitted unit is
+  nonweak, `oursStrong_compsOf`, so its regular ones are never
+  preempted and their labels are kept, and its common requests name no
+  label), so the linked `.text` piece holds the function's code; in the
   executable it sits after the pieces before it (`exe_split`).
 * **The placement** (`placementOf`): a function's entry is the index of
   its label in the executable; body and continuation positions are the
@@ -282,13 +283,13 @@ theorem funcOf_eq {ms : List Mx.Unit} {u fi : Nat} {un : Mx.Unit} {f : Mx.Func} 
 abbrev compsOf (objs : List Obj) (bases : List (List Nat)) (foreign : List Link.Component) : List Link.Component :=
   (objs.zip bases).map (fun (o, b) => o.component b) ++ foreign
 
-/-- **The emitted units' components are strong** (`OursStrong`): every
-nonforeign component of a link of emitted objects with foreign ones has
-strong regular definitions, when no unit has a common global. -/
+/-- **The emitted units' components are nonweak** (`OursStrong`): every
+definition row of a nonforeign component of a link of emitted objects
+with foreign ones has `weak = false` (`emit_defs_strong`; a common
+global's is a common request). -/
 theorem oursStrong_compsOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
-    (hl : os.length = ms.length) (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hnc : ∀ m ∈ ms, ∀ g ∈ m.globals, isComm g = false) : OursStrong (compsOf objs bases foreign) := by
+    (hl : os.length = ms.length) (hf : ∀ c ∈ foreign, c.foreign = true) : OursStrong (compsOf objs bases foreign) := by
   intro c hc hcf d hd
   rcases List.mem_append.mp hc with hc | hc
   · obtain ⟨⟨o, b⟩, hob, rfl⟩ := List.mem_map.mp hc
@@ -297,7 +298,7 @@ theorem oursStrong_compsOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj
     obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u ms[u] (List.getElem?_eq_getElem hum)
     rw [List.getElem?_eq_getElem hu, Option.some.injEq] at ho'
     rw [ho'] at hd
-    exact ⟨emit_defs_strong heo d hd, emit_defs_regular heo (hnc _ (List.getElem_mem hum)) d hd⟩
+    exact emit_defs_strong heo d hd
   · rw [hf c hc] at hcf; cases hcf
 
 theorem comps_get {objs : List Obj} {bases : List (List Nat)} {foreign : List Link.Component}
