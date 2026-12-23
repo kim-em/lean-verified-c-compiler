@@ -179,6 +179,11 @@ build anyway; it guards against what the checked repository, its proofs and
 its dependencies can do.
 lvcc's own manifest has only git packages: a path package there would make
 every check refuse, as a manifest's path packages are refused.
+The host's Lake artifact cache, filled by our own builds, is trusted for
+lvcc and its pinned dependencies, like the toolchain (lvcc's own merge gates
+trust it the same way). The external repository's modules are never taken
+from the cache in the verdict's build, so the premise covers only lvcc and
+its pinned dependencies.
 
 ## The page
 
