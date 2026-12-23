@@ -836,8 +836,9 @@ unit compiled with `-c` and neither linked nor run, was the
 `varargs-defs` demo, a variadic function that ignores its arguments;
 since varargs-defs PR 1a lean-cc compiles it, and it stays a library
 row; `trace-va.c`, a new admitted executable fixture that calls such a
-hook with trailing arguments, is among the programs the test runs. `vsum.c`, which reads its arguments by `va_arg`, is the
-demo now. The test's strict syntax check
+hook with trailing arguments, is among the programs the test runs. `vsum.c`, which reads its arguments by `va_arg`, was the
+demo until varargs-defs PR 2 admitted `va_arg`, and is among them too;
+`vcopy.c`, which copies its list by `va_copy`, is the demo now. The test's strict syntax check
 (`-std=c17 -pedantic-errors`) leaves out the demos whose construct is a
 GNU extension (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,
 `fact128.c`, `defaults.c`, `wrap.c`, `packet.c`); `bufsize.c` and

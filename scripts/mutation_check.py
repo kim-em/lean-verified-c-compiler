@@ -25031,7 +25031,7 @@ MUTATIONS += [
     dict(id="va-arg-list-uses",
          what="checkVaUses: a list va_arg reads may escape",
          file=SLICE,
-         hunks=[("        if Stmt.vaArgReads p.composites v.name b.body && Stmt.vaEsc p.composites v.name b.body then",
+         hunks=[("        if vaListObjTy p.composites v.type && Stmt.vaArgReads p.composites v.name b.body &&\n            Stmt.vaEsc p.composites v.name b.body then",
                  "        if false then")],
          test=(LOWER_TESTS, "va_arg_list_uses")),
     dict(id="va-arg-operand-any",

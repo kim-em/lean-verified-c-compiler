@@ -62,7 +62,7 @@ DEMOS = {
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("membyte", "provenance"), ("vsum", "varargs-defs"), ("tagsort", "aggregates"),
+        ("membyte", "provenance"), ("vcopy", "varargs-defs"), ("tagsort", "aggregates"),
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
@@ -95,15 +95,16 @@ DEMOS = {
 # and crc32-g3, which took those roles over; bytetype: a byte member read
 # through a cast, #599 C2; trace-va: a variadic definition called with
 # trailing arguments, varargs-defs PR 1a, which took trace.c's construct
-# over from the library-unit demo, vsum.c the demo now; ticks: static
+# over from the library-unit demo; ticks: static
 # volatile objects read and stored, c-2c's first flip, vcount.c, a
-# volatile read-modify-write, the demo now).
+# volatile read-modify-write, the demo now; vsum: va_arg, varargs-defs
+# PR 2, vcopy.c, a va_copy, the demo now).
 # Former demos that are library units (compiled with -c, neither linked
 # nor run): trace.c, varargs-defs' demo before PR 1a admitted its
 # variadic definition.
 LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype", "trace-va", "ticks"]
+           "isqrt", "crc32", "bytetype", "trace-va", "ticks", "vsum"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -1298,7 +1299,7 @@ try:
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
     # trace, the former varargs-defs demo, stays a library row: compiled
-    # alone, neither linked nor run, with no witness (vsum.c is the demo).
+    # alone, neither linked nor run, with no witness (vcopy.c is the demo).
     check("demos: trace is a library row of trace.c alone, not linked or run, with no witness",
           {k_: v_ for k_, v_ in rows_by_name_.get("trace", {}).items() if k_ != "title"}
           == dict(name="trace", kind="classic", record="repo", root="scripts/tracker/classics", srcs=["trace.c"],
@@ -1932,7 +1933,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype",
-                                      "trace-va", "trace", "ticks"]:
+                                      "trace-va", "trace", "ticks", "vsum"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             # (A row with bench is always linked.)

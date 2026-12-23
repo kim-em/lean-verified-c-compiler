@@ -7110,7 +7110,8 @@ def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
   | some b => Stmt.foldFull (checkVaFull p.composites) b.body ++
       b.locals.toList.foldl (fun acc v =>
-        if Stmt.vaArgReads p.composites v.name b.body && Stmt.vaEsc p.composites v.name b.body then
+        if vaListObjTy p.composites v.type && Stmt.vaArgReads p.composites v.name b.body &&
+            Stmt.vaEsc p.composites v.name b.body then
           acc ++ reject "slice.va-arg-list" v.loc vaArgListMsg
         else acc) ok
   | none => ok

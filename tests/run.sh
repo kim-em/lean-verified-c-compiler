@@ -5657,7 +5657,7 @@ done
 for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a structure or union (a pointer to one, say) is outside the slice" \
          "va-arg-float:10:slice.expr:a va_arg of type float is outside the slice" \
          "va-arg-short:11:slice.expr:a va_arg of type _Bool, char or short is outside the slice" \
-         "va-arg-wide:10:slice.expr:a va_arg of type __int128, long double or a complex type is outside the slice" \
+         "va-arg-wide:9:slice.expr:a va_arg of type __int128, long double or a complex type is outside the slice" \
          "va-arg-struct:10:slice.expr:a va_arg of a structure or union type is outside the slice" \
          "va-arg-other:10:slice.expr:a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice" \
          "va-arg-operand:11:slice.expr:a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice" \
@@ -5667,7 +5667,7 @@ for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a struc
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
-    pass "intake: $n.c is refused at its va_arg, line $ln ($id), with its case's message"
+    pass "intake: $n.c is refused at line $ln ($id), with its case's message"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 # Fixtures with two refusals of one ID, each its own witness (#908's

@@ -1519,6 +1519,61 @@ theorem vaArgLoad_ovf_at_48 {c bq oq m₂}
   | sse hcl => exact absurd hcl (by decide)
   | sseOvf hcl => exact absurd hcl (by decide)
 
+/-- **`VaArgLoad`'s bank choice at the other cutoffs**: with `gp_offset`
+40 an `int` is read from the register save area (block 1), never the
+overflow area, so weakening `VaArgLoad.ovf`'s cutoff fails here; with
+`fp_offset` 160 a `double` is read from the register save area, and at
+176 from the overflow area (block 2), so weakening either SSE cutoff
+fails here. -/
+theorem vaArgLoad_banks :
+    (∀ {c bq oq m₂}, VaArgLoad SemTestsVarargs.X (SemTestsVarargs.apAt 40 0) SemTestsVarargs.ap
+      SemTestsVarargs.intTy c bq oq m₂ → bq = 1) ∧
+    (∀ {c bq oq m₂}, VaArgLoad SemTestsVarargs.X (SemTestsVarargs.apF 48 160 0 SemTestsVarargs.mVa)
+      SemTestsVarargs.ap SemTestsVarargs.dTy c bq oq m₂ → bq = 1) ∧
+    (∀ {c bq oq m₂}, VaArgLoad SemTestsVarargs.X (SemTestsVarargs.apF 48 176 0 SemTestsVarargs.mVa)
+      SemTestsVarargs.ap SemTestsVarargs.dTy c bq oq m₂ → bq = 2) := by
+  open SemTestsVarargs in
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+  · cases h with
+    | reg _ _ hg _ hpa hl =>
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := get_inv (l := bytesOfInt 4 40) (g := 40) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      cases hpa
+      rw [commitAdd_blk] at hl
+      exact (load_at rfl hl).1
+    | ovf hw _ hg hlt =>
+      obtain ⟨-, -, -, rfl, -, -⟩ := get_inv (l := bytesOfInt 4 40) (g := 40) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      cases hw
+      exact absurd hlt (by decide)
+    | sse hcl => exact absurd hcl (by decide)
+    | sseOvf hcl => exact absurd hcl (by decide)
+  · cases h with
+    | reg hw => cases hw
+    | ovf hw => cases hw
+    | sse _ _ hg _ hpa hl =>
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := getFp_inv (l := bytesOfInt 4 160) (f := 160) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      cases hpa
+      rw [commitAdd_blk] at hl
+      exact (load_at rfl hl).1
+    | sseOvf _ _ hg hlt =>
+      obtain ⟨-, -, -, rfl, -, -⟩ := getFp_inv (l := bytesOfInt 4 160) (f := 160) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      exact absurd hlt (by decide)
+  · cases h with
+    | reg hw => cases hw
+    | ovf hw => cases hw
+    | sse _ _ hg hle =>
+      obtain ⟨-, -, -, rfl, -, -⟩ := getFp_inv (l := bytesOfInt 4 176) (f := 176) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      exact absurd hle (by decide)
+    | sseOvf _ _ hg _ hc hl =>
+      obtain ⟨-, -, -, -, rfl, -⟩ := getFp_inv (l := bytesOfInt 4 176) (f := 176) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      obtain ⟨rfl, rfl⟩ := cursor_blk hc
+      exact (load_at rfl hl).1
+
 /-- **A `va_arg` step whose argument read touches a volatile object is
 undefined at its own placement** (`RedUB.volVaArg` at `Mem.RevealMore.refl`,
 through `vaArgLoad_of_red`). -/

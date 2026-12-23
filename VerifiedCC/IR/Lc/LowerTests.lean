@@ -2862,6 +2862,18 @@ def vaArgOf (ty : String) : String :=
   [vaArgListMsg]
 #guard vaArgMsgs "struct W { __builtin_va_list l; }; int f(int n, ...) { struct W w; return __builtin_va_arg(w.l, int); }" =
   [vaArgListMsg]
+-- Escapes in an initialiser, in an asm operand and from an inner block;
+-- a distinct inner `ap` (shadowing) that escapes does not refuse the
+-- outer one; and `va_arg` through a `va_list *` that is not volatile.
+#guard vaArgMsgs "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); void *p = ap; int x = __builtin_va_arg(ap, int); __builtin_va_end(ap); return x + (p != 0); }" =
+  [vaArgListMsg]
+#guard vaArgMsgs "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __asm__ volatile (\"\" : : \"r\"(ap)); int x = __builtin_va_arg(ap, int); __builtin_va_end(ap); return x; }" =
+  [vaArgListMsg]
+#guard vaArgMsgs "void *keep; int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); { int y = 0; keep = ap; (void)y; } int x = __builtin_va_arg(ap, int); __builtin_va_end(ap); return x; }" =
+  [vaArgListMsg]
+#guard vaArgMsgs "void *keep; int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int x = __builtin_va_arg(ap, int); { __builtin_va_list ap; keep = ap; } __builtin_va_end(ap); return x; }" = []
+#guard vaArgMsgs "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_list *q = &ap; int x = __builtin_va_arg(*q, int); __builtin_va_end(ap); return x; }" =
+  [vaArgListMsg]
 -- A list that escapes but that no `va_arg` reads is not refused for it
 -- (`vprintf(fmt, ap)`, PR 1b's consumer).
 #guard vaArgMsgs "void vbar(__builtin_va_list); int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); vbar(ap); __builtin_va_end(ap); return n; }" = []
@@ -2939,7 +2951,9 @@ theorem va_arg_list_esc :
     Stmt.vaEsc vaCs "ap" (.expr (.mk (.assign (.mk (.var (.global "keep")) (ptrQ voidTy) .lvalue pos0) (apD {}))
       (ptrQ voidTy) .rvalue pos0)) = true ∧
     Stmt.vaEsc vaCs "bp" (.expr (.mk (.assign (.mk (.var (.global "keep")) (ptrQ voidTy) .lvalue pos0) (apD {}))
-      (ptrQ voidTy) .rvalue pos0)) = false := by
+      (ptrQ voidTy) .rvalue pos0)) = false ∧
+    Stmt.vaEsc vaCs "ap" (.init "p" #[.store #[] (apD {})]) = true ∧
+    Stmt.vaEsc vaCs "ap" (.block #[] #[.expr (.mk (.vaArg (apD {})) intTy .rvalue pos0), .init "p" #[.store #[] (apD {})]]) = true := by
   decide +kernel
 
 /-- A definition with the automatic `va_list` object `ap` and body `st`. -/
