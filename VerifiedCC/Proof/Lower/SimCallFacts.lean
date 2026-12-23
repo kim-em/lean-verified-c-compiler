@@ -54,15 +54,16 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 `Typed`. -/
 theorem call_typed {fl vo : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
     (hinv : InvAt fl vo ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
-    ∃ Y, Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true ∧
+    ∃ Y, Y.P.enums = (srcL ps).enums a.unit ∧
+      Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true ∧
       Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty cargs) fl vo = true := by
   obtain ⟨ht, -⟩ := hinv.typed
-  rcases ht with ⟨P, -, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩
+  rcases ht with ⟨P, hP, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩
   rotate_left
   · exact absurd rfl (sePre_pos hse hp).not_call
   · exact absurd rfl (sePost_pos hse hp).not_call
   obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op (plug_TR hp htr).1
-  refine ⟨actY P a, ?_⟩
+  refine ⟨actY P a, (CStep.enums_of_unit (L := srcL ps) hP).symm, ?_⟩
   cases fl with
   | false =>
     rcases hs with h | h | h | h
