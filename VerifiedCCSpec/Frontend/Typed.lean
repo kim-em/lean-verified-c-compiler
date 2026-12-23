@@ -231,10 +231,11 @@ def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
 type (`Slice.checkTy`; a pointer to a function included, since fn-ptr
 F3b-i, whose value crosses the ABI boundary marked, `Sig.fnParams`,
 `Sig.fnRet`). Not an enumerated type, though it has a slice type, as
-`Slice.sigPart?` (parameters and results of enumerated type are
-docs/design/ENUMS.md E3-ii's, `Slice.enumSigReject`). -/
+`Slice.sigPart?` (parameters and results of enumerated type, or of a
+type holding one through pointers and arrays, `Slice.CType.enumHeld`,
+are docs/design/ENUMS.md E3-ii's, `Slice.enumSigReject`). -/
 def sigTyOk (es : Array EnumInfo) (q : QualType) (vol : Bool := false) : Bool :=
-  !(q.ty matches .enum _) &&
+  !Slice.CType.enumHeld q.ty &&
     ((match vol with | false => QualType.slice? es q | true => Slice.QualType.sliceV? es q)).isSome
 
 /-- A function type of `Typed`: not variadic and prototyped, its
