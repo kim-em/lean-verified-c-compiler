@@ -39,7 +39,8 @@ open VerifiedCC.IR
 def instSlots : Cfg.Inst → List SlotId
   | .op i => instrSlots i
   | .alloc _ | .free _ => []
-  | .dynAlloc _ n | .alloca _ n => exprSlots n
+  | .dynAlloc _ n dims => exprSlots n ++ dims.flatMap exprSlots
+  | .alloca _ n => exprSlots n
 
 def termSlots : Cfg.Term → List SlotId
   | .jump e => argsSlots e.args
@@ -85,7 +86,7 @@ theorem nodup_map_of_inj {α β : Type} {f : α → β} {l : List α} (hf : ∀ 
 /-! ### Selected syntax -/
 
 section
-variable {opt : List Rules.Rule}
+variable {opt : List Rules.Rule} {va : VaOffs}
 
 theorem selArgs_length (T : Rules.ETiler) (es : List AExpr) (k : Nat) : (selArgs T es k).2.1.length = es.length := by
   induction es generalizing k with
@@ -138,7 +139,7 @@ names no slot. -/
 theorem resOK_slots {k : Nat} {o : Mx.Opnd} (h : ResOK k o) : o.slots = [] := by
   cases o <;> simp_all [ResOK, Mx.Opnd.slots]
 
-theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt i k).1 (instrSlots i) := by
+theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt va i k).1 (instrSlots i) := by
   cases i with
   | call dst f sig args =>
       cases f with
@@ -164,8 +165,22 @@ theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt i k).1 (
     rcases hs with hs | hs
     · exact sub_l s (h.2.1 s hs)
     · rw [resOK_slots (selExpr_resOK opt v _)] at hs; cases hs
+  | vaStart p =>
+    rw [selInstr_vaStart]
+    rcases va with _ | ⟨gp, fp, o⟩
+    · exact .nil
+    have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
+    refine (CodeIn.slotsIn h.1).append ?_
+    generalize (selAddr (ET opt) p k).2.1 = a at h ⊢
+    have e : ∀ d, Mx.Addr.slots { a with disp := d } = a.slots := fun _ => rfl
+    intro s hs
+    simp only [Rules.vaStartCode, List.flatMap_cons, List.flatMap_nil, Mx.Instr.slots, Mx.Opnd.slots,
+      e, List.append_nil, List.mem_append] at hs
+    rcases hs with hs | hs | hs | hs | hs | hs <;>
+      first | exact h.2.1 s hs | simp [Mx.Addr.slots] at hs
+  | vaEnd p => rw [selInstr_vaEnd]; exact .nil
   | _ =>
-    rw [selInstr_tile opt (fun _ _ _ _ h => by cases h) rfl]
+    rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl]
     exact CodeIn.slotsIn (tileInstr_in opt _ ⟨fun _ h => h, fun _ _ => trivial⟩ k)
 
 theorem selTerm_slots (t : Cfg.Term) (k : Nat) :
@@ -184,19 +199,19 @@ theorem selTerm_slots (t : Cfg.Term) (k : Nat) :
       · rw [selTerm_ret]; exact ⟨toReg_selExpr_slots e k, rfl⟩
   | trap => exact ⟨.nil, rfl⟩
 
-theorem selBody_slots : ∀ (is : List Cfg.Inst) (k : Nat), SlotsIn (selBody opt is k).1 (is.flatMap instSlots)
+theorem selBody_slots : ∀ (is : List Cfg.Inst) (k : Nat), SlotsIn (selBody opt va is k).1 (is.flatMap instSlots)
   | [], _ => .nil
   | i :: is, k => by
     rw [selBody_cons, List.flatMap_cons]
     refine SlotsIn.append ?_ ((selBody_slots is _).mono sub_r)
     cases i with
     | op i => exact (selInstr_slots i k).mono sub_l
-    | alloc _ | free _ | dynAlloc _ _ | alloca _ _ => exact .nil
+    | alloc _ | free _ | dynAlloc _ _ _ | alloca _ _ => exact .nil
 
-theorem selBlock_slots (b : Cfg.Block) (k : Nat) : ∀ s ∈ (selBlock opt b k).1.slots, s ∈ blockSlots b := by
+theorem selBlock_slots (b : Cfg.Block) (k : Nat) : ∀ s ∈ (selBlock opt va b k).1.slots, s ∈ blockSlots b := by
   intro s hs
   simp only [selBlock, Mx.Block.slots] at hs
-  have ht := selTerm_slots (opt := opt) b.term (selBody opt b.body k).2
+  have ht := selTerm_slots (opt := opt) b.term (selBody opt va b.body k).2
   simp only [selTerm] at ht
   rw [ht.2, List.append_nil] at hs
   exact ((selBody_slots b.body k).mono (fun s hs => by simp [blockSlots, hs])).append
@@ -218,7 +233,7 @@ end
 
 /-! ### Labels -/
 
-variable {opt : List Rules.Rule}
+variable {opt : List Rules.Rule} {va : Select.VaOffs}
 
 theorem le_foldl_max (xs : List Nat) (a : Nat) : a ≤ xs.foldl max a ∧ ∀ l ∈ xs, l ≤ xs.foldl max a := by
   induction xs generalizing a with
@@ -237,8 +252,8 @@ theorem lt_entryLabel {f : Cfg.Func} {l : IR.Label} (h : l ∈ f.blocks.map (·.
 /-- A block of `selBlocks`: the block of the same label, selected from
 some scratch index. -/
 theorem selBlocks_find (l : IR.Label) : ∀ (bs : List (IR.Label × Cfg.Block)) (k : Nat),
-    ((selBlocks opt bs k).find? (·.1 == l)).map (·.2) =
-      ((bs.find? (·.1 == l)).map (·.2)).bind fun b => some (selBlock opt b (blockK opt bs k l)).1
+    ((selBlocks opt va bs k).find? (·.1 == l)).map (·.2) =
+      ((bs.find? (·.1 == l)).map (·.2)).bind fun b => some (selBlock opt va b (blockK opt va bs k l)).1
   | [], _ => rfl
   | (l', b) :: bs, k => by
     by_cases h : l' = l
@@ -249,7 +264,7 @@ theorem selBlocks_find (l : IR.Label) : ∀ (bs : List (IR.Label × Cfg.Block)) 
 
 theorem selFunc_block (f : Cfg.Func) (l : IR.Label) :
     (selFunc opt f).block l = if l = entryLabel f then some (entryBlock f) else
-      (lookup f l).map fun b => (selBlock opt b (blockK opt f.blocks 0 l)).1 := by
+      (lookup f l).map fun b => (selBlock opt f.va b (blockK opt f.va f.blocks 0 l)).1 := by
   simp only [Mx.Func.block, selFunc, lookup]
   by_cases h : l = entryLabel f
   · subst h; simp
@@ -268,7 +283,7 @@ theorem lookup_mem {f : Cfg.Func} {l : IR.Label} {b : Cfg.Block} (h : lookup f l
   exact List.mem_map.mpr ⟨_, List.mem_of_find?_eq_some hf, rfl⟩
 
 theorem selFunc_block_of_lookup {f : Cfg.Func} {l : IR.Label} {b : Cfg.Block} (h : lookup f l = some b) :
-    (selFunc opt f).block l = some (selBlock opt b (blockK opt f.blocks 0 l)).1 := by
+    (selFunc opt f).block l = some (selBlock opt f.va b (blockK opt f.va f.blocks 0 l)).1 := by
   rw [selFunc_block]; simp [Nat.ne_of_lt (lt_entryLabel (lookup_mem h)), h]
 
 /-! ### `Select.ok` -/
@@ -288,9 +303,9 @@ theorem selFunc_ok {f : Cfg.Func} (h : FuncShape f) : (selFunc opt f).Ok where
       obtain ⟨b, hb, hp⟩ := h.entry
       simp [Mx.Func.edgeOk, selFunc_block_of_lookup hb, selBlock, hp]
     · obtain ⟨l, mb⟩ := lb
-      obtain ⟨b, k', hb, rfl⟩ := mem_selBlocks opt hlb
+      obtain ⟨b, k', hb, rfl⟩ := mem_selBlocks opt f.va hlb
       have hm : (e.target, e.args.length) ∈ (termEdges b.term).map (fun e => (e.target, e.args.length)) := by
-        rw [← selTerm_edges (k := (selBody opt b.body k').2)]
+        rw [← selTerm_edges (k := (selBody opt f.va b.body k').2)]
         exact List.mem_map.mpr ⟨e, by simpa [selBlock, selTerm] using he, rfl⟩
       obtain ⟨e', he', heq⟩ := List.mem_map.mp hm
       obtain ⟨b', hb', hp⟩ := h.edges _ hb e' he'
@@ -302,7 +317,7 @@ theorem selFunc_ok {f : Cfg.Func} (h : FuncShape f) : (selFunc opt f).Ok where
     rcases hlb with rfl | hlb
     · simp [entryBlock]
     · obtain ⟨l, mb⟩ := lb
-      obtain ⟨b, k', hb, rfl⟩ := mem_selBlocks opt hlb
+      obtain ⟨b, k', hb, rfl⟩ := mem_selBlocks opt f.va hlb
       refine nodup_map_of_inj (fun x y hxy => ?_) (h.blockParams _ hb)
       obtain ⟨t, x⟩ := x; obtain ⟨t', y⟩ := y
       exact tempReg_inj hxy
@@ -330,7 +345,7 @@ theorem selFunc_ok {f : Cfg.Func} (h : FuncShape f) : (selFunc opt f).Ok where
       subst hs
       exact h.paramSlots _ (List.fst_mem_of_mem_zipIdx hi)
     · obtain ⟨l, mb⟩ := lb
-      obtain ⟨b, k', hb, rfl⟩ := mem_selBlocks opt hlb
+      obtain ⟨b, k', hb, rfl⟩ := mem_selBlocks opt f.va hlb
       exact h.slotRefs _ hb s (selBlock_slots (opt := opt) b k' s hs)
 
 /-- Selection keeps every function's name, signature and slots, and the
@@ -361,11 +376,10 @@ def isTempArg : AExpr → Bool
 sizes). Milestone 9's dynamic pointer arithmetic (`ptrAddDyn`,
 `ptrDiffDyn`), whose stride is a run-time value, is refused here until
 milestone 9's PR 5 selects it (interim); so are the atomic operations,
-until docs/design/ATOMICS.md's PR A4 selects them (interim), and the
-varargs builtins, until varargs-defs PR 1b-ii selects them (interim). -/
+until docs/design/ATOMICS.md's PR A4 selects them (interim). -/
 def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
-  | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ | .vaStart _ | .vaEnd _ => false
+  | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => false
   | _ => true
 
 theorem isDyn_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isDyn = false := by
@@ -374,11 +388,6 @@ theorem isDyn_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isDyn = fal
 theorem isAtomic_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isAtomic = false := by
   cases i <;> simp_all [scaleOkB, IR.Instr.isAtomic]
 
-theorem isVa_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isVa = false := by
-  cases i <;> simp_all [scaleOkB, IR.Instr.isVa]
-
-theorem flatRefused_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.flatRefused = false := by
-  simp [IR.Instr.flatRefused, isAtomic_of_scaleOkB h, isVa_of_scaleOkB h]
 
 /-- What selection's correctness needs of an instruction: `scaleOkB`
 (`ptrDiff`'s scale is in range, and none of the forms it refuses), and a call agrees with its signature (`Instr.sigOk`:
