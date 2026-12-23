@@ -398,9 +398,14 @@ theorem ctype_sliceV_eq_slice_of_noVol : ∀ {t : CType}, noVolC t = true → Sl
     simp [Slice.CType.slice?, Slice.CType.sliceV?]
 
 theorem elemV_eq_noVol : ∀ {q : QualType}, noVolQ q = true → Slice.QualType.elemV? q = Slice.QualType.elem? q
-  | .mk (.array e (.fixed n)) q _, h => by
-    simp only [noVolQ, noVolC, Bool.and_eq_true, Bool.not_eq_true'] at h
-    simp only [Slice.QualType.elem?, Slice.QualType.elemV?, sliceQualsAt_noVol h.1, elemV_eq_noVol h.2]
+  | .mk (.array (.mk et eq ew) (.fixed n)) q _, h => by
+    obtain ⟨h1, h2⟩ := noVolQ_iff.1 h
+    have h2' : noVolQ (.mk et eq ew) = true := by simpa only [noVolC] using h2
+    cases et
+    case composite c => rw [Slice.QualType.elemV?.eq_1, Slice.QualType.elem?.eq_1, sliceQualsAt_noVol h1]
+    all_goals
+      rw [Slice.QualType.elemV?.eq_2 _ _ _ _ (fun _ _ _ h => by cases h),
+        Slice.QualType.elem?.eq_2 _ _ _ _ (fun _ _ _ h => by cases h), sliceQualsAt_noVol h1, elemV_eq_noVol h2']
   | .mk (.float .float) q _, _ | .mk (.float .double) q _, _ => by
     simp only [Slice.QualType.elem?, Slice.QualType.elemV?]
   | .mk (.array e .incomplete) q _, h | .mk (.array e (.variable _)) q _, h

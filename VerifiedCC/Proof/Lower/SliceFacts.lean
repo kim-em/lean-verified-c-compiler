@@ -257,7 +257,7 @@ theorem sliceAt_local_align {fl vo : Bool} {fn : String} {v : LocalVar}
     | none =>
       rw [hp] at h1
       cases hfn : Slice.CType.fnTyOut v.type.ty <;> cases fl <;>
-        simp [hfn, hf, Slice.typeReject, Slice.reject] at h1
+        simp [hfn, hf, Slice.typeReject, Slice.reject] at h1 <;> (split at h1 <;> simp at h1)
     | some t =>
       have := Lower.sliceV_of_sliceP hp
       change Slice.QualType.sliceV? v.type = some τ at hτ
