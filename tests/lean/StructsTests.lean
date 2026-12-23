@@ -395,7 +395,7 @@ def chain (n : Nat) : Array Composite :=
 /-- The deep check visits each entry once (`Slice.deepAllGo`), so a
 table of shared entries, with `2 ^ 39` paths to its first entry, is
 checked in time linear in its size. -/
-theorem comp_shared_linear : Slice.compOk (chain 40) #[] 39 = true ∧ Slice.reachAll (chain 40) Slice.linkFree [39] = true ∧
+theorem comp_shared_linear : Slice.compOk (chain 40) #[] 39 = true ∧ Slice.reachAll (chain 40) (Slice.linkFree #[]) [39] = true ∧
     Slice.reachAll (chain 40) (fun d => !d.isUnion) [39] = false := by
   decide +kernel
 
@@ -407,8 +407,8 @@ def enumCs : Array Composite :=
 
 /-- `Slice.reachAll` follows pointer members (2 reaches the enumerated
 member of 1 through a pointer; 3 reaches only `int`s). -/
-theorem enum_reach : Slice.reachAll enumCs Slice.linkFree [2] = false ∧
-    Slice.reachAll enumCs Slice.linkFree [3, 0] = true ∧ Slice.reachAll enumCs Slice.linkFree [0, 2] = false := by
+theorem enum_reach : Slice.reachAll enumCs (Slice.linkFree #[]) [2] = false ∧
+    Slice.reachAll enumCs (Slice.linkFree #[]) [3, 0] = true ∧ Slice.reachAll enumCs (Slice.linkFree #[]) [0, 2] = false := by
   decide +kernel
 
 /-- A `volatile` member, or an array of `volatile` elements, puts its
@@ -769,7 +769,7 @@ def unmodCs : Array Composite :=
     comp #[mem 0, { name := some "p", type := .mk (.pointer (compTy 0)) {} none, offset := 8, align := 8 }] 16 8]
 
 theorem unmodelled_reach :
-    Slice.compOk unmodCs #[] 1 = true ∧ Slice.reachAll unmodCs Slice.linkFree [1] = false ∧
+    Slice.compOk unmodCs #[] 1 = true ∧ Slice.reachAll unmodCs (Slice.linkFree #[]) [1] = false ∧
       (Slice.checkLinkReach { P with composites := unmodCs, globals := #[enumG 1] } (· == "g")).rejections.isEmpty
         = false := by
   decide +kernel

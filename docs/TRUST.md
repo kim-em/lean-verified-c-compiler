@@ -5196,9 +5196,12 @@ also share their compatible integer type (docs/C-SEMANTICS.md,
 accesses of complex and atomic scalar types (`C.chunkOf`) and ABI values
 of complete enumerated types (`C.ToAbi.enum`), so neither the comparison
 nor those values is what this keeps out: as a restriction of the slice,
-which admits no members of these types, the gate refuses any
-declaration of a linked symbol, used or not, whose type reaches a
-structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,
+which admits no complex or atomic members, and of enumerated members
+only those of its multi-byte enumerated types (`Slice.memberEnumOk`:
+not one-byte, bit-precise, 128-bit or incomplete ones, enumerated
+bit-fields, or enumerated types inside function types), the gate
+refuses any declaration of a linked symbol, used or not, whose type
+reaches a structure or union with a member it does not admit (`Driver.CLinkCheck.enumUnitsOK`,
 one walk of each unit's table; `enumOK` names the symbol at fault; the
 intake refuses those of the symbols a unit defines or uses). As a
 restriction of the slice too (decision 72, `slice.fnptr-twin`), the gate

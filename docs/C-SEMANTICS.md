@@ -2577,7 +2577,11 @@ check reads only `Member.align`)
 and alignments above 16, `const` and `volatile` members
 (and arrays of such elements; a structure with a `volatile` member is
 outside the slice whatever its objects' initialisers store), members of
-a type naming an enumerated type, `_Bool` members (and arrays of `_Bool`
+a type naming an enumerated type outside the slice (`Slice.memberEnumOk`:
+since docs/design/ENUMS.md E3-i a member may be of a multi-byte
+enumerated type of the slice, an array of one or a pointer to one; a
+one-byte, bit-precise, 128-bit or incomplete enumerated type, an
+enumerated bit-field, and one inside a function type stay out), `_Bool` members (and arrays of `_Bool`
 as members: `CType.boolHeld`; for now, as a restriction: a `_Bool`
 member's byte can be written through a union's other members or left by
 the zeroing and padding rules, and those paths have not been checked
@@ -2591,7 +2595,7 @@ and structures without one that hold a union by value or are
 `register`-like (`Slice.checkCompInit`; since the aggregates unblocker's
 PR A, the others are admitted, `c17-13`); it does not apply to member
 accesses or pointer arithmetic. The
-enumerated members, and members holding a complex or atomic type
+enumerated members outside the slice, and members holding a complex or atomic type
 (`Slice.linkFree`), are refused more widely, over every structure or
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
@@ -2604,15 +2608,17 @@ types is `candidate` and `memberPairs`), and that relation
 *Type compatibility*, so the comparison is not what the restriction
 keeps out. The
 reasons differ by type. An enumerated value is carried through its
-compatible integer type, but no rule loads through a non-bit-field
-lvalue of enumerated type (a character lvalue can read its
-representation, C17 6.5p7; *Small constructs*; `Slice.memberOk`). Complex values have their rules
+compatible integer type, and a multi-byte enumerated object has its
+compatible type's access (`C.chunkOf`), but a one-byte, bit-precise or
+incomplete one has none, nor has an enumerated bit-field (a character
+lvalue can read its representation, C17 6.5p7; *Small constructs*;
+`Slice.memberOk`). Complex values have their rules
 (*Complex types*) and atomic objects their atomic operations
 (*Atomics*), but the intake admits neither type: their compiler
 support is pending. An unused declaration is compared only
 if another unit contributes its symbol; the driver's link check then
-refuses it if its type reaches an enumerated, complex or atomic member
-(`Driver.CLinkCheck.enumOK`), so that an unused header declaration
+refuses it if its type reaches an enumerated member outside the slice,
+or a complex or atomic member (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
 (`<expat.h>`'s, say) leaves the unit in the slice. A
 static structure or union's initialiser is folded member by member as an
 integer object's is (`StaticInit.staticScalar`), so the driver's source path checks
@@ -12022,16 +12028,16 @@ DriverTests `link_compat_c17` checks this project's refusal, not the
 host compilers. Third, two complete enumerated types without a fixed
 underlying type must also have the same compatible integer type, which
 differ for the same constants only with GCC's `packed` attribute or
-`-fshort-enums`. No rule loads through a non-bit-field lvalue of
-enumerated type (a character lvalue reads a member's representation,
-6.5p7), though an enumerated value is carried through its compatible
-integer type
-(*Restrictions*). A complex member has
+`-fshort-enums`. A multi-byte enumerated object has its compatible
+integer type's access (`C.chunkOf`); a one-byte, bit-precise or
+incomplete one has none, nor has an enumerated bit-field (a character
+lvalue reads a member's representation, 6.5p7; *Restrictions*). A complex member has
 its rules (its loads, stores and parts, and `Red.memberVal`'s decoding
 of it; *Complex types*), and an atomic one its atomic operations
 (*Atomics*), but complex and atomic types stay outside the intake,
 ahead of compiler support. So the intake still refuses a structure or
-union reaching an enumerated, complex or atomic member from any symbol
+union reaching an enumerated member outside the slice
+(`Slice.memberEnumOk`), or a complex or atomic member, from any symbol
 a unit defines or uses
 (`Slice.checkLinkReach`), and the link check refuses one reached from
 any declaration of a linked symbol
@@ -12041,8 +12047,9 @@ which the driver's post-link gate runs, and `--check-image` over its
 `Driver/CheckImage.lean`; issues #91, #1177). An enumerated type elsewhere in a
 declaration's type is compared by its constants (a prototype returning
 `enum e { A }` fails against a definition returning `enum d { B, C }`),
-and the intake refuses it in a declaration the unit uses or defines, as
-an enumerated type is not a type of the slice. The member-type guard is a
+and the intake refuses it as a parameter or result in a declaration the
+unit uses or defines (`Slice.enumSigReject`, until docs/design/ENUMS.md
+E3-ii). The member-type guard is a
 restriction, not a guard against a gap in `Linked.WF`, which
 `wfCore` checks soundly but not completely. An unused declaration is
 not refused. That leaves a gap: two units whose unused declarations of

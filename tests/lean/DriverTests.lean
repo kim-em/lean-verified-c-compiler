@@ -3909,13 +3909,13 @@ PR #102), and through the guard itself (issue #111): `enumUnitsOK` is
 `enumUnitsOKBy` with `enumWalk` (`enumUnitsOK_eq`), and the walks
 counted are those `enumUnitsOKBy` makes, with a walk that counts. -/
 theorem enumUnitsOK_eq (L : VerifiedCC.C.Linked) :
-    CLinkCheck.enumUnitsOK L = Id.run (CLinkCheck.enumUnitsOKBy (fun cs r => pure (CLinkCheck.enumWalk cs r)) L) :=
+    CLinkCheck.enumUnitsOK L = Id.run (CLinkCheck.enumUnitsOKBy (fun cs es r => pure (CLinkCheck.enumWalk cs es r)) L) :=
   rfl
 
 /-- The walks `enumUnitsOK` makes on `L`, counted, with its result. -/
 def countedWalks (L : VerifiedCC.C.Linked) : Bool × List Nat :=
   (CLinkCheck.enumUnitsOKBy (m := StateM (List Nat))
-    (fun cs r => do modify (· ++ [r.length]); pure (CLinkCheck.enumWalk cs r)) L).run [] |>.run
+    (fun cs es r => do modify (· ++ [r.length]); pure (CLinkCheck.enumWalk cs es r)) L).run [] |>.run
 
 theorem enum_units_once : True := by
   run_tac do
