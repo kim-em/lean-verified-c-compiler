@@ -62,7 +62,7 @@ def GotosIn (S : List SlotId) (N : Nat) : Lc.Stmt → Prop
 structure FuncPre (f : Lc.Func) : Prop where
   params : ∀ p ∈ f.params, p.1 ∈ f.slots.map (·.id)
   paramsNodup : (f.params.map (·.1)).Nodup
-  sig : f.params.map (·.2) = f.sig.params
+  sig : f.paramTys = f.sig.params
   scopes : ScopesIn (f.slots.map (·.id)) f.body
   /-- The labels are `0`, ..., `n - 1`, each once. -/
   labels : f.body.labels.Nodup
@@ -73,6 +73,8 @@ structure FuncPre (f : Lc.Func) : Prop where
   ids : (f.slots.map (·.id) ++ f.dyns.map (·.id)).Nodup
   /-- The dynamic statements name declared dynamic slots. -/
   dynSlots : ∀ x ∈ f.body.dynSlots, x ∈ f.dyns.map (·.id)
+  /-- A variadic function has no temp entry parameter. -/
+  resVa : f.resParam = none ∨ f.va = none
 
 /-- The static slot declarations are distinct (from `FuncPre.ids`). -/
 theorem FuncPre.slotIds {f : Lc.Func} (h : FuncPre f) : (f.slots.map (·.id)).Nodup :=
@@ -586,7 +588,7 @@ theorem lineariseFunc_ok (f : Lc.Func) (h : FuncPre f) : Cfg.FuncOk (lineariseFu
   have hdis : ∀ s ∈ f.dyns.map (·.id), s ∉ f.slots.map (·.id) := fun s hs hs' =>
     (List.nodup_append.1 h.ids).2.2 s hs' s hs rfl
   refine ⟨hi.nodup, ⟨_, lookup_of_mem hi.nodup hm, rfl⟩, ?_, h.slotIds, by rw [hD]; exact (List.nodup_append.1 h.ids).2.1,
-    by rw [hD, hS]; exact hdis, ?_, ?_, ?_, ?_, h.params, h.paramsNodup, h.sig⟩
+    by rw [hD, hS]; exact hdis, ?_, ?_, ?_, ?_, h.params, h.paramsNodup, h.sig, h.resVa⟩
   · intro l blk hlb e he
     obtain ⟨hp, ht⟩ := hi.blocks _ hlb
     obtain ⟨ha, hlt⟩ := ht.1 e he

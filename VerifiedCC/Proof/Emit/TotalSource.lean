@@ -375,7 +375,7 @@ theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} 
       rw [hb']
       exact ⟨by simp [Lc.Stmt.Every, IGood, ISyms, CallGood, ESyms], hbody _ _ _ hl⟩
   have h2 : fn.body.check fn.sig.ret 0 = true := by
-    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
+    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)).mono (fun _ h => ⟨⟨h.1.1, callK_of_callGood h.1.2⟩, h.2⟩)
     (fun _ h => h.1) (fun _ h => h)
 
@@ -843,8 +843,9 @@ variable {p : Ast.Program} {q : Lc.Unit} {opt : List Rules.Rule} {va : VaOffs}
 
 theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p (C.usedSyms p) x := by
   intro x hx
-  simp only [entryBlock, zeroTemps, paramStores, List.mem_append, List.mem_map] at hx
-  rcases hx with ⟨_, -, rfl⟩ | ⟨_, -, rfl⟩
+  simp only [entryBlock, zeroTemps, resMov, paramStores, List.mem_append, List.mem_map] at hx
+  rcases hx with (⟨_, -, rfl⟩ | ⟨_, -, rfl⟩) | ⟨_, -, rfl⟩
+  · exact ⟨by simp [instrSyms, opndSyms], trivial⟩
   · exact ⟨by simp [instrSyms, opndSyms], trivial⟩
   · exact ⟨by simp [instrSyms, opndSyms, addrSyms], trivial⟩
 
