@@ -40,8 +40,8 @@ namespace VerifiedCC.Proof.Lower.VolWhole
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- `typeSize` agrees with `objSize` where the latter is defined. -/
-theorem typeSize_of_objSize {T : Target} {cs : Array Composite} :
-    ∀ {t : QualType} {n : Nat}, objSize T cs t.ty = some n → typeSize T cs t = some n
+theorem typeSize_of_objSize {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} :
+    ∀ {t : QualType} {n : Nat}, objSize T cs es t.ty = some n → typeSize T cs es t = some n
   | ⟨.array e len, q, w⟩, n, h => by
     cases len with
     | fixed m =>
@@ -70,9 +70,9 @@ theorem typeSize_of_objSize {T : Target} {cs : Array Composite} :
 /-- **Every byte of an object with a volatile part is volatile**: for a
 type with `hasVolatile` and an object size `n`, its volatile ranges are
 all of its `n` bytes, with any table `tab` of the structures' ranges. -/
-theorem volRangesWith_whole {T : Target} {cs : Array Composite} {tab : Nat → List (Nat × Nat)} :
-    ∀ {t : QualType} {n : Nat}, hasVolatile t = true → objSize T cs t.ty = some n →
-      volRangesWith T cs tab n t = wholeRange n
+theorem volRangesWith_whole {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {tab : Nat → List (Nat × Nat)} :
+    ∀ {t : QualType} {n : Nat}, hasVolatile t = true → objSize T cs es t.ty = some n →
+      volRangesWith T cs es tab n t = wholeRange n
   | ⟨.array e len, q, w⟩, n, hv, hs => by
     unfold volRangesWith
     cases hq : q.volatile
@@ -102,8 +102,8 @@ theorem volRangesWith_whole {T : Target} {cs : Array Composite} {tab : Nat → L
     simp [volRangesWith, hq]
 
 /-- `volRangesWith_whole` for `volRanges`. -/
-theorem volRanges_whole {T : Target} {cs : Array Composite} {t : QualType} {n : Nat}
-    (hv : hasVolatile t = true) (hs : objSize T cs t.ty = some n) : volRanges T cs n t = wholeRange n :=
+theorem volRanges_whole {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : QualType} {n : Nat}
+    (hv : hasVolatile t = true) (hs : objSize T cs es t.ty = some n) : volRanges T cs es n t = wholeRange n :=
   volRangesWith_whole hv hs
 
 /-- **Compatible declarations agree on a volatile part**: the
@@ -187,9 +187,9 @@ theorem leaf_volatile {O : ObjType} {n j k : Nat} (hv : hasVolatile O.type = tru
 every leaf is volatile (`leaf_volatile`; the object has some bytes, so no
 reserved byte of a type of no bytes). -/
 theorem volatileAt_of_coversB {O : ObjType} {n j k : Nat} (hv : hasVolatile O.type = true)
-    (hc : Compile.coversB O.target O.comps Compile.constCoverFuel O.type = true)
-    (hsz : objSize O.target O.comps O.type.ty = some n) (hj : j < n) (hk : k < 8) : VolatileAt .empty O n j k := by
-  refine ⟨Proof.CStep.hasLeaf_of_coversB rfl rfl Compile.constCoverFuel hc Sub.self hsz j k (Nat.zero_le _)
+    (hc : Compile.coversB O.target O.comps O.enums Compile.constCoverFuel O.type = true)
+    (hsz : objSize O.target O.comps O.enums O.type.ty = some n) (hj : j < n) (hk : k < 8) : VolatileAt .empty O n j k := by
+  refine ⟨Proof.CStep.hasLeaf_of_coversB rfl rfl rfl Compile.constCoverFuel hc Sub.self hsz j k (Nat.zero_le _)
     (by omega) hk, fun p o t q hl => leaf_volatile hv ?_ hl⟩
   have := Proof.CStep.typedSize_of_objSize (es := O.enums) _ hsz
   simp only [ObjType.size]
@@ -224,11 +224,11 @@ replacement. -/
 it has one (an array of unknown length has none): the same lengths, and
 compatible scalars of one size, an enumerated type that of its
 compatible integer type (`hE`). -/
-theorem typedSize_of_compat_volScope {T : Target} {cs cs' : Array Composite} {es : Array EnumInfo}
+theorem typedSize_of_compat_volScope {T : Target} {cs cs' : Array Composite} {es es' : Array EnumInfo}
     {R : Nat → Nat → Bool} {E : EnumCmp}
     (hE : ∀ e k, E.right e = some k → typedSize T cs es (.enum e) = some (T.intLayout k).size) :
     (f : Nat) → {a b : QualType} → Compile.volScopeB f a = true → tyCompatIn R E a.ty b.ty = true →
-      (typedSize T cs es b.ty).isSome = true → typedSize T cs es b.ty = objSize T cs' a.ty
+      (typedSize T cs es b.ty).isSome = true → typedSize T cs es b.ty = objSize T cs' es' a.ty
   | 0, _, _, h, _, _ => by simp [Compile.volScopeB] at h
   | f + 1, ⟨ta, qa, wa⟩, ⟨tb, qb, wb⟩, h, hc, hs => by
     simp only [QualType.ty] at hc hs ⊢
@@ -248,7 +248,7 @@ theorem typedSize_of_compat_volScope {T : Target} {cs cs' : Array Composite} {es
             simp only [arrayLenCompat, beq_iff_eq] at hl
             subst hl
             simp only [typedSize, objSize, Option.isSome_map] at hs ⊢
-            have ih := typedSize_of_compat_volScope (cs' := cs') hE f (a := ⟨tea, qea, wea⟩) (b := ⟨teb, qeb, web⟩)
+            have ih := typedSize_of_compat_volScope (cs' := cs') (es' := es') hE f (a := ⟨tea, qea, wea⟩) (b := ⟨teb, qeb, web⟩)
               h hce hs
             simp only [QualType.ty] at ih
             rw [ih]

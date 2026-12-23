@@ -22,9 +22,9 @@ abbrev T : Target := Target.x86_64_linux
 /-- LP64 sizes and alignments (C17 6.2.5, 6.2.8; docs/PROFILE.md, *Data
 model*), and `char` is signed. -/
 theorem lp64_layout :
-    sizeOf T (.int .char) = some 1 ∧ sizeOf T (.int .short) = some 2 ∧ sizeOf T (.int .uint) = some 4 ∧
-      sizeOf T (.int .long) = some 8 ∧ sizeOf T (.int .ullong) = some 8 ∧
-      alignOf T (.int .ushort) = some 2 ∧ alignOf T (.int .llong) = some 8 ∧
+    sizeOf T #[] (.int .char) = some 1 ∧ sizeOf T #[] (.int .short) = some 2 ∧ sizeOf T #[] (.int .uint) = some 4 ∧
+      sizeOf T #[] (.int .long) = some 8 ∧ sizeOf T #[] (.int .ullong) = some 8 ∧
+      alignOf T #[] (.int .ushort) = some 2 ∧ alignOf T #[] (.int .llong) = some 8 ∧
       T.isSigned .char = true ∧ T.isSigned .uchar = false := by
   decide
 

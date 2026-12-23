@@ -118,15 +118,15 @@ theorem decode7 {ty : DeclTy} : Mem.Decode ((mem 8 seven ty).commit (.blk 0 4 .w
 exposed or shared, so nothing else may have changed it): `v` holding 7
 reads 7, the event has the address 20 (the block's 16 plus the offset
 4) and the 32-bit value 7, and the object's bytes are unchanged. -/
-theorem vol_read_stored_value :
-    VolStep L vload (mem 8 seven vI2) (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 seven vI2) :=
+theorem vol_read_stored_value {a : Act} :
+    VolStep L a vload (mem 8 seven vI2) (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 seven vI2) :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
     (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (by simp [WriteClash]) (reveal16 (off := 4)) (.int rfl)
 
 /-- **A volatile read has no other value:** every read of `v` holding 7
 yields 7 (the environment does not choose it). -/
-theorem vol_read_only_stored (ev : Event) (v : Val) (fp : Footprint) (m' : Mem)
-    (h : VolStep L vload (mem 8 seven vI2) ev (.val v fp) m') : v = .int 7 := by
+theorem vol_read_only_stored {a : Act} (ev : Event) (v : Val) (fp : Footprint) (m' : Mem)
+    (h : VolStep L a vload (mem 8 seven vI2) ev (.val v fp) m') : v = .int 7 := by
   cases h with
   | load _ hacc hl =>
     cases hacc
@@ -163,8 +163,8 @@ indeterminate-read fix's C1, `Mem.LoadChar.pick` through `VolStep.load`):
 the event carries the picked byte `x`, the value read is `x`, and the
 byte is written back, so the object now holds `x` (C17 5.1.2.3p6: the
 access is observable; 6.2.6.1p5: a character lvalue is exempt from the trap-representation rule). -/
-theorem vol_char_pick (x : BitVec 8) :
-    ∃ fp, VolStep L vcload (mem 8 undefs) (.vol false 20 (.mk 8 (BitVec.ofInt 8 (intOfBytes false [x]))))
+theorem vol_char_pick {a : Act} (x : BitVec 8) :
+    ∃ fp, VolStep L a vcload (mem 8 undefs) (.vol false 20 (.mk 8 (BitVec.ofInt 8 (intOfBytes false [x]))))
       (.val (.int (intOfBytes false [x])) fp) ((mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 4 [.int x])) ∧
     (((mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 4 [.int x])).blocks 0).map (·.contents 4) = some (.int x) :=
   ⟨_, .load (c := .int 1 false) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
@@ -227,8 +227,8 @@ def pload : RExpr := .op (.conv .lvalue (lv vptrTy) false false []) ptrTy [.loc 
 the pointer to `x` it holds, though `x` was never exposed (a read is not
 an integer-to-pointer conversion), and `*p` then loads `x`. The event has
 `x`'s address, 32, as its value (`VolAbi`). -/
-theorem vol_read_ptr_provenance :
-    ∃ m', VolStep L pload memP (.vol false 16 (.mk 64 32)) (.val (.ptr (.blk 1 0 .whole)) [⟨false, 0, 0, 8, false, false, false, .plain⟩]) m' ∧
+theorem vol_read_ptr_provenance {a : Act} :
+    ∃ m', VolStep L a pload memP (.vol false 16 (.mk 64 32)) (.val (.ptr (.blk 1 0 .whole)) [⟨false, 0, 0, 8, false, false, false, .plain⟩]) m' ∧
       ∃ m'' v, m'.Load (.int 4 true) 4 (.blk 1 0 .whole) 1 0 m'' v := by
   refine ⟨_, .load (c := .ptr) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))) (by simp)) (by simp [WriteClash])
@@ -249,8 +249,8 @@ def dblTy : QualType := .mk (.float .double) {} none
 def vdblTy : QualType := .mk (.float .double) { volatile := true } none
 def vdload : RExpr := .op (.conv .lvalue (lv vdblTy) false false []) dblTy [.loc (.blk 0 0 .whole) []]
 
-theorem vol_read_double :
-    VolStep L vdload (mem 8 nanD (SemTests.fixTy vdblTy)) (.vol false 16 (.mk 64 nanPat)) (.val (.f64 nanPat) [⟨false, 0, 0, 8, false, false, false, .plain⟩])
+theorem vol_read_double {a : Act} :
+    VolStep L a vdload (mem 8 nanD (SemTests.fixTy vdblTy)) (.vol false 16 (.mk 64 nanPat)) (.val (.f64 nanPat) [⟨false, 0, 0, 8, false, false, false, .plain⟩])
       (mem 8 nanD (SemTests.fixTy vdblTy)) := by
   have hb : Mem.getBytes (blk 8 nanD (SemTests.fixTy vdblTy)) 0 8 = nanBytes.map .int := rfl
   have hv : fltOfBytes .f64 nanBytes = .f64 nanPat := by decide
@@ -382,7 +382,7 @@ theorem memP_private : Private memP := by
 
 /-- **A volatile load of `p` does not expose `x`:** every step of it
 leaves nothing exposed or shared. -/
-theorem vol_ptr_load_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep L pload memP ev r' m') : Private m' := by
+theorem vol_ptr_load_private {a : Act} (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep L a pload memP ev r' m') : Private m' := by
   cases h with
   | load _ hacc hl _ hr hv =>
     cases hacc
@@ -403,7 +403,7 @@ theorem vol_ptr_load_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep L
 def pstore : RExpr := .op (.assign (lv vptrTy) (rv ptrTy)) ptrTy [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 1 0 .whole)) []]
 
 /-- **Nor does a volatile store `p = &x`.** -/
-theorem vol_ptr_store_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep L pstore memP ev r' m') :
+theorem vol_ptr_store_private {a : Act} (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep L a pstore memP ev r' m') :
     Private m' := by
   cases h with
   | store _ hacc _ hs _ hr hv =>
@@ -411,7 +411,7 @@ theorem vol_ptr_store_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep 
     exact private_volAbi (private_reveal (private_store memP_private hs) hr) hv
 
 /-- The volatile store `p = &x` has the event with `x`'s address. -/
-theorem vol_ptr_store_event : ∃ m', VolStep L pstore memP (.vol true 16 (.mk 64 32))
+theorem vol_ptr_store_event {a : Act} : ∃ m', VolStep L a pstore memP (.vol true 16 (.mk 64 32))
     (.val (.ptr (.blk 1 0 .whole)) [⟨true, 0, 0, 8, false, false, false, .plain⟩]) m' := by
   refine ⟨_, .store (c := .ptr) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl ?_
     (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) ?_ (.known rfl rfl rfl)
@@ -550,7 +550,7 @@ theorem bmem_byte {ty : DeclTy} (a : Nat) (m' : Mem)
 
 /-- **Some placement gives the read a step:** block 1 at `0x1000`, whose
 low byte is 0, makes `v` read 0. -/
-theorem vol_bool_some_placement : ∃ ev r' m', VolStep L vbload bmem ev r' m' := by
+theorem vol_bool_some_placement {a : Act} : ∃ ev r' m', VolStep L a vbload bmem ev r' m' := by
   have hd : Mem.Decode (bmem.commit (.blk 0 0 .whole) true) .bool (Mem.getBytes bBlk0 0 1)
       ((bmemAt 0x1000).update 1 { bBlk1 with addr := some 0x1000, exposed := true }) (.int 0) := by
     refine .bool (v := 0) (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (bmem_reveal 0x1000 (by decide) (by decide))
@@ -562,7 +562,7 @@ theorem vol_bool_some_placement : ∃ ev r' m', VolStep L vbload bmem ev r' m' :
 
 /-- **Another has none:** block 1 at `0x1002`, whose low byte is 2, a
 non-value representation of `_Bool`. -/
-theorem vol_bool_no_step : ¬ ∃ ev r' m', VolStep L vbload (bmemAt 0x1002) ev r' m' := by
+theorem vol_bool_no_step {a : Act} : ¬ ∃ ev r' m', VolStep L a vbload (bmemAt 0x1002) ev r' m' := by
   rintro ⟨ev, r', m', h⟩
   cases h with
   | load _ hacc hl =>
@@ -611,7 +611,7 @@ def b2Blk : Block := { bBlk0 with contents := fun _ => .int 2 }
 def b2mem : Mem := { bmem with blocks := fun b => if b = 0 then some b2Blk else none, next := 1 }
 
 /-- **The byte 2 has no volatile read.** -/
-theorem vol_bool_byte2_no_step : ¬ ∃ ev r' m', VolStep L vbload b2mem ev r' m' := by
+theorem vol_bool_byte2_no_step {a : Act} : ¬ ∃ ev r' m', VolStep L a vbload b2mem ev r' m' := by
   rintro ⟨ev, r', m', h⟩
   cases h with
   | load _ hacc hl =>
@@ -649,8 +649,8 @@ theorem vol_bool_byte2_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) 
 /-- **A volatile store is an event with the stored value,** and stores it:
 `v = 5` at offset 4 has the event `(write, 20, 5)`, and the object then
 holds 5 there. -/
-theorem vol_store_event :
-    ∃ m', VolStep L (vstore (.int 5) []) (mem 8 zeros vI2) (.vol true 20 (.mk 32 5)) (.val (.int 5) [⟨true, 0, 4, 4, false, false, false, .plain⟩]) m' ∧
+theorem vol_store_event {a : Act} :
+    ∃ m', VolStep L a (vstore (.int 5) []) (mem 8 zeros vI2) (.vol true 20 (.mk 32 5)) (.val (.int 5) [⟨true, 0, 4, 4, false, false, false, .plain⟩]) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 4 = [.int 5, .int 0, .int 0, .int 0] := by
   refine ⟨_, .store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl ?_
     (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) ?_ (.known rfl rfl rfl) (.int rfl), ?_⟩
@@ -666,8 +666,8 @@ theorem vol_store_event :
 
 /-- **The store's event has the stored value:** `v = 5` makes no event
 with another value. -/
-theorem vol_store_value_is_event (addr : Nat) (r' : RExpr) (m' : Mem) :
-    ¬ VolStep L (vstore (.int 5) []) (mem 8 zeros vI2) (.vol true addr (.mk 32 6)) r' m' := by
+theorem vol_store_value_is_event {a : Act} (addr : Nat) (r' : RExpr) (m' : Mem) :
+    ¬ VolStep L a (vstore (.int 5) []) (mem 8 zeros vI2) (.vol true addr (.mk 32 6)) r' m' := by
   intro h
   cases h with
   | store _ hacc _ _ _ _ hta =>
@@ -700,7 +700,7 @@ theorem placement16 {ty : DeclTy} : (mem 8 zeros ty).Placement (fun _ => 16) :=
 /-- **A misaligned volatile access is undefined:** an `int` read at offset
 1 has no step (`Mem.Load`, `Mem.Resolve`), and the redex is a volatile
 access, so `Step.volUB` makes it undefined. -/
-theorem vol_misaligned_ub : VolRedex T vload1 ∧ ¬ ∃ ev r' m', VolStep L vload1 (mem 8 zeros vI2) ev r' m' := by
+theorem vol_misaligned_ub {a : Act} : VolRedex T #[] vload1 ∧ ¬ ∃ ev r' m', VolStep L a vload1 (mem 8 zeros vI2) ev r' m' := by
   refine ⟨(by refine ⟨rfl, ?_⟩; first | exact ⟨rfl, id⟩ | rfl), ?_⟩
   rintro ⟨ev, r', m', h⟩
   cases h with
@@ -716,7 +716,7 @@ theorem vol_misaligned_ub : VolRedex T vload1 ∧ ¬ ∃ ev r' m', VolStep L vlo
 /-- **Storing an indeterminate value to a volatile object is undefined:**
 it has no ABI value (`ToAbi`), so `v = x` with `x` uninitialised has no
 step (an explicit restriction, as for arguments). -/
-theorem vol_store_indet_ub (ev : Event) (r' : RExpr) (m' : Mem) : ¬ VolStep L (vstore .undef []) (mem 8 zeros vI2) ev r' m' := by
+theorem vol_store_indet_ub {a : Act} (ev : Event) (r' : RExpr) (m' : Mem) : ¬ VolStep L a (vstore .undef []) (mem 8 zeros vI2) ev r' m' := by
   intro h
   cases h with
   | store _ _ _ _ _ _ hta => cases hta
@@ -725,8 +725,8 @@ theorem vol_store_indet_ub (ev : Event) (r' : RExpr) (m' : Mem) : ¬ VolStep L (
 `v = (v = 1)` the outer store is unsequenced with the inner one's side
 effect (C11 6.5.16p3 sequences only the operands' value computations
 before it; 6.5p2, `WriteClash`). -/
-theorem vol_store_clash_ub (ev : Event) (r' : RExpr) (m' : Mem) :
-    ¬ VolStep L (vstore (.int 1) [⟨true, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 zeros vI2) ev r' m' := by
+theorem vol_store_clash_ub {a : Act} (ev : Event) (r' : RExpr) (m' : Mem) :
+    ¬ VolStep L a (vstore (.int 1) [⟨true, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 zeros vI2) ev r' m' := by
   intro h
   cases h with
   | store _ hacc _ hs hcl =>
@@ -820,7 +820,7 @@ theorem vol_step_event_nearest (E : EnvSpec) (log : List Event) (a : Act) (k : C
 (`Step.volUB`). -/
 theorem vol_misaligned_step_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr vload1 .discard k a [] (mem 8 zeros vI2)) none .wrong :=
-  .volUB (r' := .hole []) (e' := .hole []) .here vol_misaligned_ub.1 (.reveal .refl) vol_misaligned_ub.2
+  .volUB (r' := .hole []) (e' := .hole []) .here (vol_misaligned_ub (a := a)).1 (.reveal .refl) (vol_misaligned_ub (a := a)).2
 
 /-! `v = (v = 1, 2)` is defined: the comma's sequence point (C11
 6.5.17p2, `Red.commaL`) settles the inner store before the outer one. -/
@@ -918,10 +918,10 @@ theorem vol_zero_not_silent (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
   | initZeroBF hsub => simp [bfSubobject, arrTy] at hsub
   | initZeroBFUB hsub => simp [bfSubobject, arrTy] at hsub
   | initZero hsub hv =>
-    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arrTy [.element 1] = some (4, vintTy))
+    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) (L.enums a.unit) arrTy [.element 1] = some (4, vintTy))
     exact absurd hv (by decide)
   | initZeroSplit hsub ht =>
-    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arrTy [.element 1] = some (4, vintTy))
+    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) (L.enums a.unit) arrTy [.element 1] = some (4, vintTy))
     cases ht
   | initZeroVolUB _ _ _ _ hb hal _ _ _ hn =>
     simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
@@ -969,12 +969,12 @@ theorem vol_zero_all_in_order (E : EnvSpec) (log : List Event) (a : Act) (k : Co
   | initZeroBF hsub => simp [bfSubobject, arrTy] at hsub
   | initZeroBFUB hsub => simp [bfSubobject, arrTy] at hsub
   | initZero hsub hv =>
-    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arrTy [.element 0] = some (0, vintTy))
+    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) (L.enums a.unit) arrTy [.element 0] = some (0, vintTy))
     exact absurd hv (by decide)
   | initZeroVol => exact .inl ⟨_, rfl⟩
   | initZeroVolUB => exact .inr rfl
   | initZeroSplit hsub ht =>
-    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arrTy [.element 0] = some (0, vintTy))
+    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) (L.enums a.unit) arrTy [.element 0] = some (0, vintTy))
     cases ht
 
 /-! `volatile int a[2] = {1, 2};`: the frontend's steps store `a[0]`, then
@@ -1000,7 +1000,7 @@ theorem vol_init_list_order (E : EnvSpec) (log : List Event) (b : BlockId) (a : 
   cases h with
   | initStoreBF hsub => simp [bfSubobject, arrTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arrTy [.element 0] = some (0, vintTy))
+    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) (L.enums a.unit) arrTy [.element 0] = some (0, vintTy))
     exact .inl rfl
   | initEarly heq =>
     rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
@@ -1031,7 +1031,7 @@ theorem vol_mixed_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act)
   cases h with
   | initStoreBF hsub => simp [bfSubobject, arr3Ty] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 0] = some (0, vintTy))
+    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) (L.enums a.unit) arr3Ty [.element 0] = some (0, vintTy))
     exact .inl rfl
   | initEarly heq =>
     rcases InitOrderFacts.split_three heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
@@ -1058,12 +1058,12 @@ theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a :
   | initZeroBF hsub => simp [bfSubobject, arr3Ty] at hsub
   | initZeroBFUB hsub => simp [bfSubobject, arr3Ty] at hsub
   | initZero hsub hv =>
-    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 1] = some (4, vintTy))
+    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) (L.enums a.unit) arr3Ty [.element 1] = some (4, vintTy))
     exact absurd hv (by decide)
   | initZeroVol => exact .inl ⟨_, rfl⟩
   | initZeroVolUB => exact .inr (.inl rfl)
   | initZeroSplit hsub ht =>
-    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 1] = some (4, vintTy))
+    cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) (L.enums a.unit) arr3Ty [.element 1] = some (4, vintTy))
     cases ht
   | initEarly heq =>
     rcases InitOrderFacts.split_two heq with ⟨-, h, -⟩ | ⟨rfl, h, rfl⟩
@@ -1636,10 +1636,10 @@ theorem entry_read_narrow :
 /-! ### Which bytes are volatile (`volRanges`) -/
 
 /-- A volatile object's bytes are all volatile, a plain one's none. -/
-theorem volRanges_scalar : volRanges T #[] 4 vintTy = [(0, 4)] ∧ volRanges T #[] 4 intTy = [] := by decide
+theorem volRanges_scalar : volRanges T #[] #[] 4 vintTy = [(0, 4)] ∧ volRanges T #[] #[] 4 intTy = [] := by decide
 
 /-- An array of volatile elements is volatile throughout. -/
-theorem volRanges_array : volRanges T #[] 8 (.mk (.array vintTy (.fixed 2)) {} none) = [(0, 8)] := by decide
+theorem volRanges_array : volRanges T #[] #[] 8 (.mk (.array vintTy (.fixed 2)) {} none) = [(0, 8)] := by decide
 
 /-- `struct sv { int a; volatile int v; }`: 8 bytes, `v` at offset 4. -/
 def svComp : Composite :=
@@ -1654,17 +1654,17 @@ def nComp : Composite :=
     members := #[{ name := some "c", type := charTy, offset := 0, align := 1 }, { name := some "s", type := svTy, offset := 4, align := 4 }] }
 
 /-- **Only a volatile member's bytes are volatile**, ... -/
-theorem volRanges_member : volRanges T #[svComp] 8 svTy = [(4, 8)] := by decide
+theorem volRanges_member : volRanges T #[svComp] #[] 8 svTy = [(4, 8)] := by decide
 
 /-- ... in each element of an array of such structures ... -/
 theorem volRanges_member_array :
-    volRanges T #[svComp] 16 (.mk (.array svTy (.fixed 2)) {} none) = [(4, 8), (12, 16)] := by decide
+    volRanges T #[svComp] #[] 16 (.mk (.array svTy (.fixed 2)) {} none) = [(4, 8), (12, 16)] := by decide
 
 /-- ... and in a structure nested in another. -/
-theorem volRanges_nested : volRanges T #[svComp, nComp] 12 (.mk (.composite 1) {} none) = [(8, 12)] := by decide
+theorem volRanges_nested : volRanges T #[svComp, nComp] #[] 12 (.mk (.composite 1) {} none) = [(8, 12)] := by decide
 
 /-- A volatile structure is volatile throughout. -/
-theorem volRanges_vol_struct : volRanges T #[svComp] 8 (.mk (.composite 0) { volatile := true } none) = [(0, 8)] := by
+theorem volRanges_vol_struct : volRanges T #[svComp] #[] 8 (.mk (.composite 0) { volatile := true } none) = [(0, 8)] := by
   decide
 
 /-- An `x` of type `struct sv` at block 0: `v`'s bits, of bytes 4 to 8,
@@ -1705,7 +1705,7 @@ def uvComp : Composite :=
   { tag := some "uv", isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false,
     members := #[{ name := some "v", type := vintTy, offset := 0, align := 4 }, { name := some "i", type := intTy, offset := 0, align := 4 }] }
 
-theorem volRanges_union : volRanges T #[uvComp] 4 (.mk (.composite 0) {} none) = [(0, 4)] := by decide
+theorem volRanges_union : volRanges T #[uvComp] #[] 4 (.mk (.composite 0) {} none) = [(0, 4)] := by decide
 
 /-- `struct m2 { int a; volatile int v[2][3]; }`: an array of arrays as a
 member, at offset 4, 24 bytes. -/
@@ -1714,7 +1714,7 @@ def m2Comp : Composite :=
     members := #[{ name := some "a", type := intTy, offset := 0, align := 4 },
       { name := some "v", type := .mk (.array (.mk (.array vintTy (.fixed 3)) {} none) (.fixed 2)) {} none, offset := 4, align := 4 }] }
 
-theorem volRanges_member_2d : volRanges T #[m2Comp] 28 (.mk (.composite 0) {} none) = [(4, 28)] := by decide
+theorem volRanges_member_2d : volRanges T #[m2Comp] #[] 28 (.mk (.composite 0) {} none) = [(4, 28)] := by decide
 
 /-- Unions nested four deep, each holding the one before it twice,
 with no volatile member: the table is settled in a few rounds, each
@@ -1728,7 +1728,7 @@ def chain : Nat → List Composite
   | k + 1 => chain k ++ [unionOf #[{ name := some "a", type := .mk (.composite k) {} none, offset := 0, align := 4 },
       { name := some "b", type := .mk (.composite k) {} none, offset := 0, align := 4 }]]
 
-theorem volRanges_chain : volRanges T (chain 4).toArray 4 (.mk (.composite 4) {} none) = [] := by decide
+theorem volRanges_chain : volRanges T (chain 4).toArray #[] 4 (.mk (.composite 4) {} none) = [] := by decide
 
 /-- The same chain over a union with a volatile member: the members'
 ranges are merged at each level (`mergeRanges`), so the mask stays one
@@ -1738,11 +1738,11 @@ def chainV : Nat → List Composite
   | k + 1 => chainV k ++ [unionOf #[{ name := some "a", type := .mk (.composite k) {} none, offset := 0, align := 4 },
       { name := some "b", type := .mk (.composite k) {} none, offset := 0, align := 4 }]]
 
-theorem volRanges_chain_vol : volRanges T (chainV 6).toArray 4 (.mk (.composite 6) {} none) = [(0, 4)] := by decide
+theorem volRanges_chain_vol : volRanges T (chainV 6).toArray #[] 4 (.mk (.composite 6) {} none) = [(0, 4)] := by decide
 
 /-- Each union's ranges are computed once (`compMemo`), so a chain 40
 deep, with `2 ^ 40` paths to `v`, is evaluated. -/
-theorem volRanges_chain_vol_deep : volRanges T (chainV 40).toArray 4 (.mk (.composite 40) {} none) = [(0, 4)] := by
+theorem volRanges_chain_vol_deep : volRanges T (chainV 40).toArray #[] 4 (.mk (.composite 40) {} none) = [(0, 4)] := by
   decide +kernel
 
 /-- A table whose union holds itself by value (no C program has one)
@@ -1753,19 +1753,19 @@ member's bytes, which its own `compRanges` reads directly (a volatile
 member of another entry of the cycle can be lost:
 `volRanges_cyclic_overwrite`). -/
 theorem volRanges_cyclic :
-    volRanges T #[unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 }]] 4
+    volRanges T #[unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 }]] #[] 4
       (.mk (.composite 0) {} none) = [] := by decide
 
 theorem volRanges_cyclic_vol :
     volRanges T #[{ unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 },
-      { name := some "v", type := vintTy, offset := 0, align := 4 }] with size := 8 }] 8
+      { name := some "v", type := vintTy, offset := 0, align := 4 }] with size := 8 }] #[] 8
       (.mk (.composite 0) {} none) = [(0, 4)] := by decide
 
 /-- An indirect cycle, through a one-element array (`A` holds `B[1]`,
 `B` holds `A`), with no volatile qualifier, has no volatile bytes. -/
 theorem volRanges_cyclic_indirect :
     volRanges T #[unionOf #[{ name := some "b", type := .mk (.array (.mk (.composite 1) {} none) (.fixed 1)) {} none, offset := 0, align := 4 }],
-      unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 }]] 4
+      unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 }]] #[] 4
       (.mk (.composite 0) {} none) = [] := by decide
 
 /-- On a cyclic table a visit with no fuel left writes `[]` into the memo
@@ -1775,7 +1775,7 @@ is overwritten by the visit through `A`'s cycle, and `A` has none. -/
 theorem volRanges_cyclic_overwrite :
     volRanges T #[unionOf #[{ name := some "b", type := .mk (.composite 1) {} none, offset := 0, align := 4 },
         { name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 }],
-      unionOf #[{ name := some "v", type := vintTy, offset := 0, align := 4 }]] 4
+      unionOf #[{ name := some "v", type := vintTy, offset := 0, align := 4 }]] #[] 4
       (.mk (.composite 0) {} none) = [] := by decide
 
 /-- `compMemo` keeps the fallback past the levels in its memo, so the
@@ -1789,7 +1789,7 @@ theorem compMemo_base_kept :
 sv` in the table, with a volatile member of its own, is not among the
 structures and unions a `union uv` holds (`volTable`, `heldComps`), and
 does not change its mask. -/
-theorem volRanges_unheld : volRanges T #[svComp, uvComp] 4 (.mk (.composite 1) {} none) = [(0, 4)] := by decide
+theorem volRanges_unheld : volRanges T #[svComp, uvComp] #[] 4 (.mk (.composite 1) {} none) = [(0, 4)] := by decide
 
 /-- **An access that touches no volatile byte is not `RedUB.volObj`**:
 the read of `x.a`, bytes 0 to 4 of `memS`, is undefined only if it has
@@ -1815,8 +1815,8 @@ theorem other_member_read_not_volObj (a : Act) (h : RedUB ⟨L, a⟩ aload memS)
   | volObj ha _ _ hc hr hb hv =>
     simp only [accessed, aload, Option.some.injEq, Prod.mk.injEq] at ha
     obtain ⟨rfl, rfl, rfl⟩ := ha
-    change accessOf T intTy = _ at hc
-    rw [show accessOf T intTy = some (.int 4 true, 4) from rfl] at hc
+    change accessOf T #[] intTy = _ at hc
+    rw [show accessOf T #[] intTy = some (.int 4 true, 4) from rfl] at hc
     cases hc
     cases hr
     simp only [memS, ↓reduceIte, Option.some.injEq] at hb
@@ -2023,7 +2023,7 @@ def ns : Ast.Expr := mem' (varU "n" nTy) 2 0 svUTy
 def nsa : Ast.Expr := mem' ns 1 0 intTy
 
 /-- The masks of `u` and `n` are the bytes of their volatile members. -/
-theorem volRanges_u_n : volRanges T unitU.composites 4 uTy = [(0, 4)] ∧ volRanges T unitU.composites 8 nTy = [(4, 8)] := by
+theorem volRanges_u_n : volRanges T unitU.composites unitU.enums 4 uTy = [(0, 4)] ∧ volRanges T unitU.composites unitU.enums 8 nTy = [(4, 8)] := by
   decide
 
 /-- **`u.i` touches no volatile object** (C17 6.5.2.3p3: it designates
@@ -2054,8 +2054,8 @@ theorem union_member_write_not_volObj (m : Mem) (h : RedUB XU uiStore m) :
   | volObj ha _ _ hc hr _ hv =>
     simp only [accessed, uiStore, Option.some.injEq, Prod.mk.injEq] at ha
     obtain ⟨rfl, rfl, rfl⟩ := ha
-    change accessOf T intTy = _ at hc
-    rw [show accessOf T intTy = some (.int 4 true, 4) from rfl] at hc
+    change accessOf T #[] intTy = _ at hc
+    rw [show accessOf T #[] intTy = some (.int 4 true, 4) from rfl] at hc
     cases hc
     cases hr
     exact absurd hv (union_member_not_touch _)
@@ -2501,9 +2501,9 @@ theorem addrObj_conversions :
 bytes on x86-64), `double _Complex` (16) and arrays of arrays of them
 (`long double [2][3]`, 96), whose values are not modelled. -/
 theorem typeSize_storage :
-    typeSize T #[] (.mk (.float .longDouble) {} none) = some 16 ∧
-      typeSize T #[] (.mk (.complex .double) {} none) = some 16 ∧
-      typeSize T #[] (.mk (.array (.mk (.array (.mk (.float .longDouble) {} none) (.fixed 3)) {} none) (.fixed 2)) {} none)
+    typeSize T #[] #[] (.mk (.float .longDouble) {} none) = some 16 ∧
+      typeSize T #[] #[] (.mk (.complex .double) {} none) = some 16 ∧
+      typeSize T #[] #[] (.mk (.array (.mk (.array (.mk (.float .longDouble) {} none) (.fixed 3)) {} none) (.fixed 2)) {} none)
         = some 96 := by
   decide
 
@@ -2513,7 +2513,7 @@ def ldComp : Composite :=
   { tag := some "ld", isUnion := false, size := 16, align := 16, complete := true, hasFlexibleArray := false, packed := false,
     members := #[{ name := some "v", type := .mk (.float .longDouble) { volatile := true } none, offset := 0, align := 16 }] }
 
-theorem volRanges_long_double : volRanges T #[ldComp] 16 (.mk (.composite 0) {} none) = [(0, 16)] := by decide
+theorem volRanges_long_double : volRanges T #[ldComp] #[] 16 (.mk (.composite 0) {} none) = [(0, 16)] := by decide
 
 /-- **Complex and enumerated members are sized**: `struct { volatile
 double _Complex z; }` is volatile throughout; for `struct { int a;
@@ -2528,8 +2528,8 @@ def enComp : Composite :=
       { name := some "x", type := .mk (.enum 0) { volatile := true } none, offset := 4, align := 4 },
       { name := some "b", type := intTy, offset := 8, align := 4 }] }
 
-theorem volRanges_complex_enum : volRanges T #[cxComp] 16 (.mk (.composite 0) {} none) = [(0, 16)] ∧
-    volRanges T #[enComp] 12 (.mk (.composite 0) {} none) = [(4, 8)] := by decide
+theorem volRanges_complex_enum : volRanges T #[cxComp] #[] 16 (.mk (.composite 0) {} none) = [(0, 16)] ∧
+    volRanges T #[enComp] #[] 12 (.mk (.composite 0) {} none) = [(4, 8)] := by decide
 
 /-- **Adjacent volatile members make one range**, so an array of such
 structures is one range too. -/
@@ -2537,16 +2537,16 @@ def vvComp : Composite :=
   { tag := none, isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false,
     members := #[{ name := some "x", type := vintTy, offset := 0, align := 4 }, { name := some "y", type := vintTy, offset := 4, align := 4 }] }
 
-theorem volRanges_adjacent : volRanges T #[vvComp] 8 (.mk (.composite 0) {} none) = [(0, 8)] ∧
-    volRanges T #[vvComp] 24 (.mk (.array (.mk (.composite 0) {} none) (.fixed 3)) {} none) = [(0, 24)] := by decide
+theorem volRanges_adjacent : volRanges T #[vvComp] #[] 8 (.mk (.composite 0) {} none) = [(0, 8)] ∧
+    volRanges T #[vvComp] #[] 24 (.mk (.array (.mk (.composite 0) {} none) (.fixed 3)) {} none) = [(0, 24)] := by decide
 
 /-- **Arrays of such elements, as objects**: `volatile long double
 a[2]`, `volatile double _Complex z[2]` and `volatile int m[2][3]` are
 volatile throughout (`typeSize` sizes their elements). -/
 theorem volRanges_unmodelled_arrays :
-    volRanges T #[] 32 (.mk (.array (.mk (.float .longDouble) { volatile := true } none) (.fixed 2)) {} none) = [(0, 32)] ∧
-    volRanges T #[] 32 (.mk (.array (.mk (.complex .double) { volatile := true } none) (.fixed 2)) {} none) = [(0, 32)] ∧
-    volRanges T #[] 24 (.mk (.array (.mk (.array vintTy (.fixed 3)) {} none) (.fixed 2)) {} none) = [(0, 24)] := by
+    volRanges T #[] #[] 32 (.mk (.array (.mk (.float .longDouble) { volatile := true } none) (.fixed 2)) {} none) = [(0, 32)] ∧
+    volRanges T #[] #[] 32 (.mk (.array (.mk (.complex .double) { volatile := true } none) (.fixed 2)) {} none) = [(0, 32)] ∧
+    volRanges T #[] #[] 24 (.mk (.array (.mk (.array vintTy (.fixed 3)) {} none) (.fixed 2)) {} none) = [(0, 24)] := by
   decide
 
 /-- **A union's members' ranges are merged in order**: `union { struct sv
@@ -2556,7 +2556,7 @@ def ordComp : Composite :=
     members := #[{ name := some "s", type := svTy, offset := 0, align := 4 },
       { name := some "c", type := .mk (.int .char) { volatile := true } none, offset := 0, align := 1 }] }
 
-theorem volRanges_union_order : volRanges T #[svComp, ordComp] 8 (.mk (.composite 1) {} none) = [(0, 1), (4, 8)] := by decide
+theorem volRanges_union_order : volRanges T #[svComp, ordComp] #[] 8 (.mk (.composite 1) {} none) = [(0, 1), (4, 8)] := by decide
 
 /-- **A flexible array member has the whole elements that fit**:
 `struct { double d; char c; volatile struct big { char b[8]; } a[]; }`
@@ -2573,7 +2573,7 @@ def flexComp : Composite :=
       { name := some "a", type := .mk (.array (.mk (.composite 0) { volatile := true } none) .incomplete) {} none,
         offset := 9, align := 1 }] }
 
-theorem volRanges_flexible : volRanges T #[bigComp, flexComp] 16 (.mk (.composite 1) {} none) = [] := by decide
+theorem volRanges_flexible : volRanges T #[bigComp, flexComp] #[] 16 (.mk (.composite 1) {} none) = [] := by decide
 
 /-- **A flexible array of volatile enumerated elements**:
 `struct { double d; char c; volatile enum e a[]; }` is 16 bytes, `a` at
@@ -2586,7 +2586,7 @@ def flexEnComp : Composite :=
       { name := some "a", type := .mk (.array (.mk (.enum 0) { volatile := true } none) .incomplete) {} none,
         offset := 12, align := 4 }] }
 
-theorem volRanges_flexible_enum : volRanges T #[flexEnComp] 16 (.mk (.composite 0) {} none) = [(12, 16)] := by decide
+theorem volRanges_flexible_enum : volRanges T #[flexEnComp] #[] 16 (.mk (.composite 0) {} none) = [(12, 16)] := by decide
 
 /-- **A volatile bit-field has the bytes its bits are in**:
 `struct { volatile unsigned v : 8; unsigned w : 8; unsigned x : 4; volatile unsigned y : 8; }`
@@ -2605,7 +2605,7 @@ def bfComp : Composite :=
       { name := some "y", type := vuq, offset := 0, align := 4,
         bitField := some { unitOffset := 0, unitSize := 4, bitPos := 20, width := 8, signed := false } }] }
 
-theorem volRanges_bitfield : volRanges T #[bfComp] 4 (.mk (.composite 0) {} none) = [(0, 1), (2, 4)] := by decide
+theorem volRanges_bitfield : volRanges T #[bfComp] #[] 4 (.mk (.composite 0) {} none) = [(0, 1), (2, 4)] := by decide
 
 /-- **Ranges that meet across elements are joined**: two `struct { volatile
 char a; char b; volatile char c; }` give `[0, 1)`, `[2, 4)`, `[5, 6)`. -/
@@ -2616,7 +2616,7 @@ def acComp : Composite :=
       { name := some "c", type := .mk (.int .char) { volatile := true } none, offset := 2, align := 1 }] }
 
 theorem volRanges_elements_join :
-    volRanges T #[acComp] 6 (.mk (.array (.mk (.composite 0) {} none) (.fixed 2)) {} none) = [(0, 1), (2, 4), (5, 6)] := by
+    volRanges T #[acComp] #[] 6 (.mk (.array (.mk (.composite 0) {} none) (.fixed 2)) {} none) = [(0, 1), (2, 4), (5, 6)] := by
   decide
 
 /-- **A wide range swallows every narrow one it covers** (`pushRange`). -/
@@ -2662,8 +2662,8 @@ theorem union_vol_ptr_defined (h : RedUB XU (pStore (.blk 0 0 .whole)) memU) :
   | volObj ha _ _ hc hr hb hv =>
     simp only [accessed, pStore, Option.some.injEq, Prod.mk.injEq] at ha
     obtain ⟨rfl, rfl, rfl⟩ := ha
-    change accessOf T intTy = _ at hc
-    rw [show accessOf T intTy = some (.int 4 true, 4) from rfl] at hc
+    change accessOf T #[] intTy = _ at hc
+    rw [show accessOf T #[] intTy = some (.int 4 true, 4) from rfl] at hc
     cases hc
     cases hr
     simp only [memU, ↓reduceIte, Option.some.injEq] at hb
@@ -2687,8 +2687,8 @@ theorem nested_vol_ptr_defined (h : RedUB XU (pStore (.blk 1 4 .whole)) memU) :
   | volObj ha _ _ hc hr hb hv =>
     simp only [accessed, pStore, Option.some.injEq, Prod.mk.injEq] at ha
     obtain ⟨rfl, rfl, rfl⟩ := ha
-    change accessOf T intTy = _ at hc
-    rw [show accessOf T intTy = some (.int 4 true, 4) from rfl] at hc
+    change accessOf T #[] intTy = _ at hc
+    rw [show accessOf T #[] intTy = some (.int 4 true, 4) from rfl] at hc
     cases hc
     cases hr
     simp only [memU, Option.some.injEq, show (1 : Nat) ≠ 0 from by decide, ↓reduceIte] at hb
@@ -2707,8 +2707,8 @@ theorem union_ptr_residual_defined (h : RedUB XU (pStore (.blk 0 0 .whole)) memU
 /-- **A volatile access to an ordinary object is defined**, and is a
 volatile access with its event (6.3.2.3p2): `*(volatile int *)&x` for a
 plain `int x` (`memN`, no volatile byte). -/
-theorem vol_read_plain_object :
-    VolStep L vload memN (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) memN :=
+theorem vol_read_plain_object {a : Act} :
+    VolStep L a vload memN (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) memN :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl
       (show Mem.Decode _ _ (([7, 0, 0, 0] : List (BitVec 8)).map .int) _ _ from .int (exposeInts _ [7, 0, 0, 0]) rfl)) (by simp))
@@ -2917,7 +2917,7 @@ theorem ovf_member_not_volObj (m : Mem) (h : RedUB XU (ovfU (addrArg ui)) m) :
     rw [(ovf_member_designation).1] at ha
     simp only [Option.some.injEq, Prod.mk.injEq] at ha
     obtain ⟨rfl, rfl, rfl⟩ := ha
-    rw [show volAccessOf XU.L.target intTy = some (.int 4 true, 4) from rfl] at hc
+    rw [show volAccessOf XU.L.target (XU.L.enums XU.act.unit) intTy = some (.int 4 true, 4) from rfl] at hc
     cases hc
     cases hr
     exact absurd hv (union_member_not_touch _)

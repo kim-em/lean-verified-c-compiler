@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 
 import VerifiedCC.C.SemTestsR4
-import VerifiedCC.C.SemTestsEnumFloat
+import VerifiedCC.C.SemTestsEnumConv
 
 /-!
 # Tactic macros of `VerifiedCC.C.SemTestsConvAlign`
@@ -18,7 +18,7 @@ a mutated one and the test, as this one is, is checked in the mutant too.
 namespace VerifiedCC.C.SemTestsConvAlign
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
-open VerifiedCC.C.SemTestsEnumFloat (rv qt)
+open VerifiedCC.C.SemTestsEnumConv (rv qt)
 open VerifiedCC.C.SemTests (intTy)
 open VerifiedCC.C.SemTestsR1 (charQT aligned_of)
 open VerifiedCC.C.SemTests (intObj consistent_one blk0)

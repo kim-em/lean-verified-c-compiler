@@ -1193,16 +1193,16 @@ private def shortS : Composite :=
 `compInitStep` itself (`rowsOnPath`), though `strArrOk` admits the row;
 the same step into a one-dimensional array is accepted. -/
 theorem string_init_rows :
-    (idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
-      idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
+    (idsOf (compInitStep #[] #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
+      idsOf (compInitStep #[] #[] #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
       (["slice.init"], []) := by
   decide +kernel
 
 -- A path through the rows that names no subobject (row 2 of a
 -- `char[2][3]`) gets the missing-subobject reason, and a valid row the
 -- row reason.
-#guard ((compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
-    (·.message), (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
+#guard ((compInitStep #[] #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
+    (·.message), (compInitStep #[] #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
     (·.message)) =
   (["an initialiser of this subobject is outside the slice"],
    ["a string initialiser into or through an array of arrays is outside the slice"])
@@ -1210,7 +1210,7 @@ theorem string_init_rows :
 /-- A static array's typed string initialiser node (`StaticInit.string`)
 is accepted. -/
 theorem static_string_init_accepted :
-    idsOf (checkStaticInit (at_ "t.c") (.string #[104, 105, 0])).rejections = [] := by
+    idsOf (checkStaticInit #[] (at_ "t.c") (.string #[104, 105, 0])).rejections = [] := by
   decide +kernel
 
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
@@ -1447,8 +1447,8 @@ private theorem sort_two (p : SrcPos) (le : SrcPos → SrcPos → Bool) : [p, p]
   (List.perm_replicate (n := 2) (a := p)).mp (List.mergeSort_perm [p, p] le)
 
 theorem range_replicated_rejected :
-    (idsOf (checkStmt (at_ "t.c") (.init "a" twoReads.toArray)).rejections,
-      idsOf (checkStmt (at_ "t.c") (.init "a" twoConsts.toArray)).rejections) =
+    (idsOf (checkStmt #[] (at_ "t.c") (.init "a" twoReads.toArray)).rejections,
+      idsOf (checkStmt #[] (at_ "t.c") (.init "a" twoConsts.toArray)).rejections) =
     (["slice.range"], []) := by
   have hr : replicatedAt? twoReads = some (at_ "t.c") := by
     unfold replicatedAt?
@@ -2490,7 +2490,7 @@ name it is not forbidden. -/
 theorem asm_shared_rejected :
     ((ExprNode.forbidden? (.var (.global "s" (some "y")))).map (·.1),
       (ExprNode.forbidden? (.var (.global "s" none))).map (·.1),
-      idsOf (checkNode (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
+      idsOf (checkNode #[] (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
       idsOf (checkCallee (at_ "t.c") (.mk (.conv .functionDecay (.mk (.var (.global "t" (some "h"))) intQ .lvalue
         (at_ "t.c")) false false []) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true) #[]).rejections) =
     (some "slice.asm-shared", none, ["slice.asm-shared"], ["slice.asm-shared"]) := by
@@ -2618,9 +2618,9 @@ access wider than a byte only, not of a byte or a structure. -/
 theorem pun_p1_forms :
     punBase (ex (.ptrAdd ucN i0 1 false) ucpQ) = true ∧
       punBase (ex (.addrOf (ex (.deref ucN false) ucQ)) ucpQ) = true ∧
-      varView (ucView uQ) = true ∧ varView (ex (.ptrAdd (ucView uQ) i0 1 false) ucpQ) = true ∧
-      varView (ucView sQ) = false ∧ varView (ucView ucpQ) = false ∧
-      wideChunk uQ = true ∧ wideChunk ucQ = false ∧ wideChunk sQ = false := by
+      varView #[] (ucView uQ) = true ∧ varView #[] (ex (.ptrAdd (ucView uQ) i0 1 false) ucpQ) = true ∧
+      varView #[] (ucView sQ) = false ∧ varView #[] (ucView ucpQ) = false ∧
+      wideChunk #[] uQ = true ∧ wideChunk #[] ucQ = false ∧ wideChunk #[] sQ = false := by
   decide
 
 private def longQ : QualType := .mk (.int .long) {} none
@@ -2684,7 +2684,7 @@ checked. -/
 theorem const_common_bit_only :
     (idsOf (check (unitG #[{ mkGlob "g" constIntQ .definition (some { typed := .zero, flat := #[.zeros 4] })
         with align := 4, common := true }] #[])),
-      idsOf (VerifiedCC.Frontend.Slice.checkGlobal { mkGlob "g" constIntQ .declaration with align := 4, common := true }).rejections,
+      idsOf (VerifiedCC.Frontend.Slice.checkGlobal #[] { mkGlob "g" constIntQ .declaration with align := 4, common := true }).rejections,
       idsOf (check (unitG #[{ mkGlob "g" constIntQ with align := 4, common := true, linkage := .internal }] #[]))) =
       ([], [], []) := by
   decide +kernel
@@ -3266,8 +3266,8 @@ private def flexG (n : Nat) : GlobalVar :=
 /-- GCC's static initialiser of a flexible array member is refused
 (`slice.init`) from one element on, and not with none. -/
 theorem flex_init_rejected :
-    (idsOf (checkGlobal (flexG 1)).rejections, idsOf (checkGlobal (flexG 2)).rejections,
-      idsOf (checkGlobal (flexG 0)).rejections) =
+    (idsOf (checkGlobal #[] (flexG 1)).rejections, idsOf (checkGlobal #[] (flexG 2)).rejections,
+      idsOf (checkGlobal #[] (flexG 0)).rejections) =
     (["slice.init"], ["slice.init"], []) := by
   decide +kernel
 
@@ -3308,7 +3308,7 @@ private def gotoMsg : String := "a computed goto ('goto *', a GNU extension) is 
 #guard (elab? "int f(void) { static _Bool b = &&L; L: return b; }").map (fun p =>
   p.globals.toList.map fun g =>
     (g.labelOwner, g.init.map (fun i => i.flat.any fun | .labelAddr .. => true | _ => false),
-      (checkGlobal g).rejections.toList.map (·.message))) ==
+      (checkGlobal #[] g).rejections.toList.map (·.message))) ==
   some [(some "f", some false,
     ["the initialiser of the global 'b' takes the address of a label ('&&label', a GNU extension), outside the slice",
      labelMsg])]
@@ -3344,9 +3344,9 @@ item (with the generic `slice.init`, as `DataItem.inSlice` is false for
 it). -/
 theorem label_values_rejected :
     ((ExprNode.forbidden? (.labelAddr "f" "L")).map (·.1),
-      idsOf (checkStmt (at_ "t.c") (.computedGoto (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))).rejections,
-      idsOf (checkGlobal labelOwnerG).rejections, idsOf (checkGlobal labelDataG).rejections,
-      idsOf (checkGlobal { labelOwnerG with labelOwner := none }).rejections) =
+      idsOf (checkStmt #[] (at_ "t.c") (.computedGoto (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))).rejections,
+      idsOf (checkGlobal #[] labelOwnerG).rejections, idsOf (checkGlobal #[] labelDataG).rejections,
+      idsOf (checkGlobal #[] { labelOwnerG with labelOwner := none }).rejections) =
     (some "slice.label-address", ["slice.computed-goto"], ["slice.label-address"],
       ["slice.label-address", "slice.init"], []) := by
   decide +kernel
@@ -4001,9 +4001,9 @@ type (C17 6.5.3.2p3): at another slice type, it is refused
 qualifiers, so a C type differing only in them passes this check; the
 frontend's typing (`WellTyped`) checks the elaborated C type. -/
 theorem fnptr_addr_type :
-    (idsOf (checkNode (at_ "t.c") (fnPtrQ (fnTy [intQ]))
+    (idsOf (checkNode #[] (at_ "t.c") (fnPtrQ (fnTy [intQ]))
         (.addrOf (.mk (.var (.global "f" none)) (.mk (.function (fnTy [intQ])) {} none) .lvalue (at_ "t.c")))).rejections,
-      idsOf (checkNode (at_ "t.c") (fnPtrQ (fnTy []))
+      idsOf (checkNode #[] (at_ "t.c") (fnPtrQ (fnTy []))
         (.addrOf (.mk (.var (.global "f" none)) (.mk (.function (fnTy [intQ])) {} none) .lvalue (at_ "t.c")))).rejections) =
     ([], ["slice.expr"]) := by
   decide +kernel
@@ -4503,11 +4503,11 @@ unit that calls the static one without defining it still gets
 `slice.static`, C17 6.9p3); a K&R definition with a prototype does not.
 The other results are `unproto_decl_result_checked`'s. -/
 theorem unproto_function_checked :
-    (idsOf (checkFunction (knrFn [intQ])).rejections,
-      idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
-      idsOf (checkFunction { knrFn [intQ] with body := none, definition := .none }).rejections,
-      idsOf (checkFunction { knrFn [intQ] (linkage := .external) with body := none, definition := .none }).rejections,
-      idsOf (checkFunction { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
+    (idsOf (checkFunction #[] (knrFn [intQ])).rejections,
+      idsOf (checkFunction #[] (knrFn [intQ] (linkage := .external))).rejections,
+      idsOf (checkFunction #[] { knrFn [intQ] with body := none, definition := .none }).rejections,
+      idsOf (checkFunction #[] { knrFn [intQ] (linkage := .external) with body := none, definition := .none }).rejections,
+      idsOf (checkFunction #[] { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
     ([], [], [], [], ["slice.function"]) := by
   decide +kernel
 
@@ -4517,9 +4517,9 @@ refusals, of a result outside the slice); an external K&R definition of
 an `int *` result is admitted (`unprotoDeclOk` is for declarations, a
 definition needs none of it). -/
 theorem unproto_decl_result_checked :
-    ((idsOf (checkFunction (unprotoDecl (.mk (.pointer intQ) {} none))).rejections).contains "slice.function",
-      (idsOf (checkFunction (unprotoDecl (.mk (.composite 0) {} none))).rejections).contains "slice.function",
-      idsOf (checkFunction { knrFn [intQ] (linkage := .external) with
+    ((idsOf (checkFunction #[] (unprotoDecl (.mk (.pointer intQ) {} none))).rejections).contains "slice.function",
+      (idsOf (checkFunction #[] (unprotoDecl (.mk (.composite 0) {} none))).rejections).contains "slice.function",
+      idsOf (checkFunction #[] { knrFn [intQ] (linkage := .external) with
         type := .mk (.mk (.pointer intQ) {} none) [] false false }).rejections) =
     (true, true, []) := by
   decide +kernel
@@ -4607,10 +4607,10 @@ not defined, takes the address `unprotoDeclAddr` refuses, though the
 call itself, through `int (*)()` with no argument, is in the slice; the
 direct call `g()` is not walked and passes. -/
 theorem unproto_callee_walked :
-    (idsOf (compExpr #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
+    (idsOf (compExpr #[] #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
         (.call (.mk (.addrOf (.mk (.var (.global "g" none)) intQ .lvalue (at_ "t.c"))) fpQ .rvalue (at_ "t.c"))
           #[] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections,
-      idsOf (compExpr #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
+      idsOf (compExpr #[] #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
         (.call vaFn #[] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections) =
     (["slice.function"], []) := by
   decide +kernel
@@ -4777,9 +4777,9 @@ refused as passed with another type (`slice.function`, besides the
 types' `slice.type`); a `double` one passed as itself is refused for its
 type alone. -/
 theorem unproto_param_passed :
-    ((idsOf (checkFunction knrFltFn).rejections).contains "slice.function",
-      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function",
-      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
+    ((idsOf (checkFunction #[] knrFltFn).rejections).contains "slice.function",
+      (idsOf (checkFunction #[] (knrFn [dblQ])).rejections).contains "slice.function",
+      (idsOf (checkFunction #[] (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
   decide +kernel
 
 /-! ### The VLA statements' and nodes' operands (pre-7b-4a)
@@ -5012,7 +5012,7 @@ theorem vla_operands_float_pairs :
 `checkAt` checks: a callee named only in a declarator's bound or a type
 name's bound is among them. -/
 private def fRefs? (src : String) : Option (List String) :=
-  (elab? src).bind fun p => (p.functions.find? (·.name == "f")).map fun f => (checkFunction f true).refs.toList
+  (elab? src).bind fun p => (p.functions.find? (·.name == "f")).map fun f => (checkFunction #[] f true).refs.toList
 #guard (fRefs? "int g(void); int f(void) { int a[(g(), 1)]; return sizeof a; }").any (·.contains "g")
 #guard (fRefs? "int g(void); int f(void) { return (int)sizeof(int[(g(), 1)]); }").any (·.contains "g")
 #guard (fRefs? "int g(void); int f(void) { int a[2]; return sizeof a; }").any (!·.contains "g")
@@ -5122,7 +5122,7 @@ branches set: the root's read and write, the read-modify-writes, the
 writes through a union member and through what may overlap another
 object, the writes counted, and the accesses. -/
 private def summ (n : ExprNode) (root : Bool := false) :=
-  let f := ExprNode.facts uCs [] true n root
+  let f := ExprNode.facts uCs #[] [] true n root
   (f.rootRead, f.rootWrite, f.rmw, f.unionWrite, f.riskyWrite, f.nWrites, f.accs)
 
 private def pAcc : Access := (some (true, "p"), none)
@@ -5157,7 +5157,7 @@ private def retWrites? (src : String) : Option (List (Option (Bool × String) ×
     match b.body with
     | .block _ ss => ss.findSome? fun
       | .ret (some e) | .vlaExit _ (.ret (some e)) =>
-        some ((Expr.facts p.composites (Stmt.addrLocals b.body) true e (root := true)).nestedWrites.map
+        some ((Expr.facts p.composites p.enums (Stmt.addrLocals b.body) true e (root := true)).nestedWrites.map
           fun w => (w.access.1, w.reach))
       | _ => none
     | _ => none
@@ -5183,10 +5183,10 @@ private def vmPre : String := "int one(void); int f(int n) { int a[2][n]; int (*
 #guard retWrites? (vmPre ++ "((*&p) += 1) != a; }") == some [(some (false, "p"), false)]
 -- A call-free nested update's access is among those no call may run with
 -- (`FullFacts.accsN`); at the root, it is not counted.
-#guard (ExprNode.facts uCs [] true (.vmPtrIncDec true true vpLv i0)).accsN == [(pAcc, 1)]
-#guard (ExprNode.facts uCs [] true (.vmPtrCompoundAssign vpLv i0 i0 false)).accsN == [(pAcc, 1)]
-#guard (ExprNode.facts uCs [] true (.vmPtrIncDec true true vpLv i0) true).accsN == []
-#guard (ExprNode.facts uCs [] true (.vmPtrCompoundAssign vpLv i0 i0 false) true).accsN == []
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrIncDec true true vpLv i0)).accsN == [(pAcc, 1)]
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrCompoundAssign vpLv i0 i0 false)).accsN == [(pAcc, 1)]
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrIncDec true true vpLv i0) true).accsN == []
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrCompoundAssign vpLv i0 i0 false) true).accsN == []
 
 /-! ### `prune` keeps the backing global of a retained `vmStatic` marker
 

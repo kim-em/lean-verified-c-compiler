@@ -314,7 +314,7 @@ theorem caR_no_step_at1 : ¬ ∃ r' m', Red ctxA caR (pickMem 1) r' m' := by
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound _ hacc _ hl hc₁ hk har =>
-    have : accessOf ctxA.L.target (lc ucTy).ty = some (.int 1 false, 1) := rfl
+    have : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lc ucTy).ty = some (.int 1 false, 1) := rfl
     rw [this] at hacc; cases hacc
     obtain ⟨rfl, -⟩ := pick_stable hl
     cases hc₁ with
@@ -351,8 +351,8 @@ theorem caR_steps_at0 : ∃ fp m', Red ctxA caR uMem (.val (.int 255) fp) m' ∧
     rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (pick_read false 0) ?_ rfl (by decide) ?_
     (.mk (blk := Mem.setBytes uBlk 0 [.int 0]) (.blk (blk := Mem.setBytes uBlk 0 [.int 0]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ (by writable_bytes) rfl)
     (by simp [WriteClash]), ?_⟩
-  · exact .int (by simp) rfl rfl
-  · exact .int (by simp) rfl rfl
+  · exact .int (k₂ := .int) (.inr (.inl rfl)) rfl rfl
+  · exact .int (k₂ := .uchar) (.inr (.inr (.inr (.inl rfl)))) rfl rfl
   · rfl
   · rfl
   · simp [Mem.update, Mem.commit, Mem.setBytes, pickMem, uMem, mem1, uBlk, blk0]; decide
@@ -360,11 +360,11 @@ theorem caR_steps_at0 : ∃ fp m', Red ctxA caR uMem (.val (.int 255) fp) m' ∧
 /-- **The byte `c += INT_MAX` reads is `c`'s own**, block 0 at offset 0:
 `RedUB.picked` cannot judge it over a pick of any other byte, or of
 more than its one byte. -/
-theorem caR_reads_only {b off n : Nat} (h : RedReadsPick T uMem caR b off n) : b = 0 ∧ off = 0 ∧ n = 1 := by
+theorem caR_reads_only {es : Array EnumInfo} {b off n : Nat} (h : RedReadsPick T es uMem caR b off n) : b = 0 ∧ off = 0 ∧ n = 1 := by
   obtain ⟨t, p, c, al, ht, ha, -, hn, hr⟩ := h
   simp only [readTarget, caR] at ht
   obtain ⟨rfl, rfl⟩ := ht
-  have : accessOf T (lc ucTy).ty = some (.int 1 false, 1) := rfl
+  have : accessOf T es (lc ucTy).ty = some (.int 1 false, 1) := rfl
   rw [this] at ha; cases ha
   cases hr with
   | blk => exact ⟨rfl, rfl, hn.symm⟩
@@ -382,7 +382,7 @@ theorem early_read_not_held (r : RExpr) (bs : List AByte) (m' : Mem) :
   cases h with
   | compoundRead hl _ ha _ _ _ hld he _ _ =>
     simp only [compoundLhs, caN, Option.some.injEq] at hl; subst hl
-    have : accessOf ctxA.L.target (lc ucTy).ty = some (.int 1 false, 1) := rfl
+    have : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lc ucTy).ty = some (.int 1 false, 1) := rfl
     rw [this] at ha; cases ha
     cases hld with
     | other hc _ => exact hc false rfl
@@ -408,12 +408,12 @@ def sumR : RExpr := .op plusNode intTy [.val (.int intMax) [], .val (.int 0) []]
 /-- **A pick of a byte the redex does not read makes nothing undefined**
 (`uc = buf[0]; x = INT_MAX + 0;`): `RedUB.picked` asks for the redex's own
 read at a chunk that picks, and `INT_MAX + 0` reads no object, whatever the memory. -/
-theorem sumR_reads_no_char (m : Mem) (b off n : Nat) : ¬ RedReadsPick T m sumR b off n := by
+theorem sumR_reads_no_char {es : Array EnumInfo} (m : Mem) (b off n : Nat) : ¬ RedReadsPick T es m sumR b off n := by
   rintro ⟨_, _, _, _, ht, -⟩
   cases ht
 
 theorem sumR_not_picked (m : Mem) :
-    ¬ ∃ m₀ b off xs m₁, Mem.RevealMore m m₀ ∧ RedReadsPick ctxA.L.target m₀ sumR b off (List.length xs) ∧
+    ¬ ∃ m₀ b off xs m₁, Mem.RevealMore m m₀ ∧ RedReadsPick ctxA.L.target (ctxA.L.enums ctxA.act.unit) m₀ sumR b off (List.length xs) ∧
       Mem.PickAt m₀ b off xs m₁ :=
   fun ⟨_, _, _, _, _, _, hr, _⟩ => sumR_reads_no_char _ _ _ _ hr
 
@@ -430,7 +430,7 @@ theorem sumR_not_ub : ¬ RedUB ctxA sumR uMem := by
     have hf' := List.mem_of_getElem? hf
     simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hf'
     subst hf'; cases hx
-  | _ => (try cases ‹BFRedex _ _›) <;> simp_all [NullptrRedex, vaAccessed, accessed, sumR, plusNode]
+  | _ => (try cases ‹BFRedex _ _ _›) <;> simp_all [NullptrRedex, vaAccessed, accessed, sumR, plusNode]
 
 /-- Revealing addresses in a one-block memory only fixes that block's
 address (as `SemTestsComplex.revealMore_one`). -/
@@ -492,7 +492,7 @@ theorem bR_not_ub : ¬ RedUB ctxA bR uMem := by
     simp only [uMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
     simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc boolTy) = none from rfl] at ht
     exact absurd ht (Block.not_volBits_of_volFree (by decide) _ _ _)
-  | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, bR, lc, boolTy]
+  | _ => (try cases ‹BFRedex _ _ _›) <;> simp_all [vaAccessed, bR, lc, boolTy]
 
 /-- The read of `c` itself (`uc = c`'s read): the load steps whatever the
 pick, so `RedUB.picked` does not make it undefined. -/
@@ -557,7 +557,7 @@ theorem ldR_not_ub : ¬ RedUB ctxA ldR uMem := by
     simp only [uMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
     simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc ucTy) = none from rfl] at ht
     exact absurd ht (Block.not_volBits_of_volFree (by decide) _ _ _)
-  | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
+  | _ => (try cases ‹BFRedex _ _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
 
 def rvI1 : Ast.Expr := .mk (.intConst 1) intTy .rvalue default
 
@@ -573,8 +573,8 @@ theorem incR_steps : ∃ fp m', Red ctxA incR uMem (.val (.int 6) fp) m' ∧
     rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (pick_read false 5) ?_ rfl (by decide) ?_
     (.mk (blk := Mem.setBytes uBlk 0 [.int 5]) (.blk (blk := Mem.setBytes uBlk 0 [.int 5]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ (by writable_bytes) rfl)
     (by simp [WriteClash]), ?_⟩
-  · exact .int (by simp) rfl rfl
-  · exact .int (by simp) rfl rfl
+  · exact .int (k₂ := .int) (.inr (.inl rfl)) rfl rfl
+  · exact .int (k₂ := .uchar) (.inr (.inr (.inr (.inl rfl)))) rfl rfl
   · rfl
   · rfl
   · simp [Mem.update, Mem.commit, Mem.setBytes, pickMem, uMem, mem1, uBlk, blk0]; decide
@@ -637,7 +637,7 @@ theorem regLike_ldR_not_ub : ¬ RedUB ctxA ldR cMem := by
     simp only [cMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
     simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc ucTy) = none from rfl] at ht
     exact absurd ht (Block.not_volBits_of_volFree (by decide) _ _ _)
-  | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
+  | _ => (try cases ‹BFRedex _ _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
 
 /-- The footprint of `ldR`'s read. -/
 def ldFp : Footprint := [⟨false, 0, 0, 1, false, false, lvRepr (lc ucTy), touchKind (.int 1 false) (lc ucTy)⟩]
@@ -739,7 +739,7 @@ def bitsTy : QualType := .mk (.int (.bits false 3)) {} none
 /-- **A bit-field width type has no access** (`chunkOf`): its storage
 chunk would be `unsigned char`'s, whose character read picks any byte,
 255 included, beyond the type's 7 (C17 6.2.6.1p3, 6.7.2.1p10). -/
-theorem bits_no_access : accessOf T bitsTy = none := rfl
+theorem bits_no_access : accessOf T #[] bitsTy = none := rfl
 
 /-- ... so the lvalue conversion of `c` has no step: never the pick of
 255 at a type whose values are 0 to 7. -/

@@ -134,14 +134,14 @@ theorem sift_pass (hL : SiftLink L u bs bh) {m : Mem} (hB : SBase m bh) {n : Nat
   have hcI := sLV_int hT (x := "c") (.inr (.inr rfl))
   refine exec_forNone ?_
   -- The body's block: `c` and `t` allocated.
-  have hloc : ∀ x ∈ ["c", "t"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) lv n al := by
+  have hloc : ∀ x ∈ ["c", "t"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) (L.enums A.unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl
-    · exact ⟨_, 4, 4, hA.lv_eq (by simp), hcI.obj.local _⟩
+    · exact ⟨_, 4, 4, hA.lv_eq (by simp), hcI.obj.local _ _⟩
     · exact ⟨_, 8, 4, hA.lv_eq (by simp), sLV_t_obj hT hC⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hF.ok
-  have hcc₁ : CellAt M₁ M.next 4 4 := by simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp)) (hcI.obj.local _)
+  have hcc₁ : CellAt M₁ M.next 4 4 := by simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp)) (hcI.obj.local _ _)
   have hct₁ : CellAt M₁ (M.next + 1) 8 4 := by simpa using hc₁ 1 (by decide) (hA.lv_eq (by simp)) (sLV_t_obj hT hC)
   refine exec_block hal (exec_nullSeq ?_)
   have hA' := hA.inner M.next

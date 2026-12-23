@@ -593,7 +593,7 @@ theorem volAbi_a {m : Mem} (hA : m.blocks 1 = some blkA) (k : Nat) :
 completion's address, `4096 + x`, then its write event with the next
 one**, for every completion `x` (`VolRMW.ptrIncDec`). -/
 theorem vol_inc_events (x : BitVec 8) :
-    ∃ fp, VolRMW T P (incR false true vucPtrTy) qm
+    ∃ fp, VolRMW T #[] P (incR false true vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat + 1))))]
       (.val (.ptr (.blk 1 x.toNat .whole)) fp)
       (storedM x (.blk 1 (x.toNat + 1) .whole)) := by
@@ -607,15 +607,15 @@ theorem vol_inc_events (x : BitVec 8) :
 /-- **A volatile read of `p` picks too** (`VolStep.load`, since #839's
 second stage): it gives `&a[x]`, keeps the pick (`p`'s object holds the
 completed bytes after it), and its event has the completion's address. -/
-theorem vol_read_picks (x : BitVec 8) :
-    ∃ fp, VolStep L (.op (.conv .lvalue (lv vucPtrTy) false false []) ucPtrTy [.loc (.blk 0 0 .whole) []]) qm
+theorem vol_read_picks (a : Act) (x : BitVec 8) :
+    ∃ fp, VolStep L a (.op (.conv .lvalue (lv vucPtrTy) false false []) ucPtrTy [.loc (.blk 0 0 .whole) []]) qm
       (.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat)))) (.val (.ptr (.blk 1 x.toNat .whole)) fp)
       (pickM x).bumpAmb :=
   ⟨_, .load (c := .ptr) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl (qm_loadV x) (noClash_nil _)
     (reveal_pick x) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _)⟩
 
 /-- In the memory of the pick of `0`, a volatile `p--` has no step. -/
-theorem vol_dec_pick0_no_step : ¬ ∃ evs r m', VolRMW T P (incR false false vucPtrTy) (pickM 0) evs r m' := by
+theorem vol_dec_pick0_no_step : ¬ ∃ evs r m', VolRMW T #[] P (incR false false vucPtrTy) (pickM 0) evs r m' := by
   rintro ⟨evs, r, m', h⟩
   cases h with
   | ptrIncDec _ _ hl _ _ hpa =>
@@ -673,7 +673,7 @@ theorem vm_add_steps (a : Act) (x : BitVec 8) :
 /-- **Of a `volatile` `p`, `p += 1` makes its read and write events**, for
 every completion (`VolRMW.ptrCompound`). -/
 theorem vol_add_events (x : BitVec 8) :
-    ∃ fp, VolRMW T P (addR false 1 vucPtrTy) qm
+    ∃ fp, VolRMW T #[] P (addR false 1 vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat + 1))))]
       (.val (.ptr (.blk 1 (x.toNat + 1) .whole)) fp)
       (storedM x (.blk 1 (x.toNat + 1) .whole)) :=
@@ -683,7 +683,7 @@ theorem vol_add_events (x : BitVec 8) :
 
 /-- **And the variably modified `p++`** (`VolRMW.vmPtrIncDec`). -/
 theorem vol_vm_inc_events (x : BitVec 8) :
-    ∃ fp, VolRMW T P (vmIncR false true vucPtrTy) qm
+    ∃ fp, VolRMW T #[] P (vmIncR false true vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat + 1))))]
       (.val (.ptr (.blk 1 x.toNat .whole)) fp)
       (storedM x (.blk 1 (x.toNat + 1) .whole)) :=
@@ -693,7 +693,7 @@ theorem vol_vm_inc_events (x : BitVec 8) :
 
 /-- **And the variably modified `p += 1`** (`VolRMW.vmPtrCompound`). -/
 theorem vol_vm_add_events (x : BitVec 8) :
-    ∃ fp, VolRMW T P (vmAddR false 1 vucPtrTy) qm
+    ∃ fp, VolRMW T #[] P (vmAddR false 1 vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat + 1))))]
       (.val (.ptr (.blk 1 (x.toNat + 1) .whole)) fp)
       (storedM x (.blk 1 (x.toNat + 1) .whole)) :=
@@ -718,7 +718,7 @@ theorem vm_sub_steps (a : Act) (x : BitVec 8) (hx : x ≠ 0) :
 completion but `0`**: the read with `4096 + x`, the write with `4096 +
 (x - 1)` (`VolRMW.ptrIncDec`). -/
 theorem vol_dec_events (x : BitVec 8) (hx : x ≠ 0) :
-    ∃ fp, VolRMW T P (incR false false vucPtrTy) qm
+    ∃ fp, VolRMW T #[] P (incR false false vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat - 1))))]
       (.val (.ptr (.blk 1 x.toNat .whole)) fp)
       (storedM x (.blk 1 (x.toNat - 1) .whole)) :=
@@ -728,7 +728,7 @@ theorem vol_dec_events (x : BitVec 8) (hx : x ≠ 0) :
 
 /-- **And a volatile `p -= 1`** (`VolRMW.ptrCompound`). -/
 theorem vol_sub_events (x : BitVec 8) (hx : x ≠ 0) :
-    ∃ fp, VolRMW T P (addR true 1 vucPtrTy) qm
+    ∃ fp, VolRMW T #[] P (addR true 1 vucPtrTy) qm
       [.vol false 16 (.mk 64 (BitVec.ofNat 64 (4096 + x.toNat))), .vol true 16 (.mk 64 (BitVec.ofNat 64 (4096 + (x.toNat - 1))))]
       (.val (.ptr (.blk 1 (x.toNat - 1) .whole)) fp)
       (storedM x (.blk 1 (x.toNat - 1) .whole)) :=
@@ -804,7 +804,7 @@ theorem vm_sub_ub (a : Act) : RedUB ⟨L, a⟩ (vmAddR true 1 ucPtrTy) qm :=
 
 /-! ### Volatile failures at the completion `0`: `p -= 1`, the variably modified `p--` and `p -= 1` -/
 
-theorem vol_sub_pick0_no_step : ¬ ∃ evs r m', VolRMW T P (addR true 1 vucPtrTy) (pickM 0) evs r m' := by
+theorem vol_sub_pick0_no_step : ¬ ∃ evs r m', VolRMW T #[] P (addR true 1 vucPtrTy) (pickM 0) evs r m' := by
   rintro ⟨evs, r, m', h⟩
   cases h with
   | ptrCompound _ _ _ hl _ _ hpa =>
@@ -824,7 +824,7 @@ theorem vol_sub_wrong (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     (.inl ⟨_, .mk rfl rfl pick_loadV (reveal_pick 0) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _), rfl⟩)
     vol_sub_pick0_no_step
 
-theorem vol_vm_dec_pick0_no_step : ¬ ∃ evs r m', VolRMW T P (vmIncR false false vucPtrTy) (pickM 0) evs r m' := by
+theorem vol_vm_dec_pick0_no_step : ¬ ∃ evs r m', VolRMW T #[] P (vmIncR false false vucPtrTy) (pickM 0) evs r m' := by
   rintro ⟨evs, r, m', h⟩
   cases h with
   | vmPtrIncDec _ _ hl _ _ hpa =>
@@ -844,7 +844,7 @@ theorem vol_vm_dec_wrong (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     (.inl ⟨_, .mk rfl rfl pick_loadV (reveal_pick 0) (volAbi_a (by simp [Mem.bumpAmb, Mem.update, qm]) _), rfl⟩)
     vol_vm_dec_pick0_no_step
 
-theorem vol_vm_sub_pick0_no_step : ¬ ∃ evs r m', VolRMW T P (vmAddR true 1 vucPtrTy) (pickM 0) evs r m' := by
+theorem vol_vm_sub_pick0_no_step : ¬ ∃ evs r m', VolRMW T #[] P (vmAddR true 1 vucPtrTy) (pickM 0) evs r m' := by
   rintro ⟨evs, r, m', h⟩
   cases h with
   | vmPtrCompound _ _ _ hl _ _ hpa =>

@@ -83,7 +83,7 @@ theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo : Bool) :
     (motive_5 := fun es qs fl vl vo => argList (ctxRw N X) es qs fl vl vo = argList X es qs fl vl vo)
     (motive_6 := fun l r ty fl vl vo => aggAssignOk (ctxRw N X) l r ty fl vl vo = aggAssignOk X l r ty fl vl vo)
   all_goals (intros; simp only [expr, nodeF, node', lvalue, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
-    calleeCompat_ctxRw, Bool.false_eq_true, ↓reduceIte, ctxRw, rewriteProg_composites, rewriteProg_strings,
+    calleeCompat_ctxRw, Bool.false_eq_true, ↓reduceIte, ctxRw, rewriteProg_composites, rewriteProg_enums, rewriteProg_strings,
     rewriteProg_functions, *])
   case case73 =>
     rename_i _ b _ _ _ _ _ _ h1 h2 ih
@@ -91,7 +91,7 @@ theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo : Bool) :
 
 theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo : Bool) :
     initStep (ctxRw N X) ty st fl vl vo = initStep X ty st fl vl vo := by
-  cases st <;> cases fl <;> cases vl <;> simp only [initStep, expr_ctxRw, fits_ctxRw, ctxRw, rewriteProg_composites]
+  cases st <;> cases fl <;> cases vl <;> simp only [initStep, expr_ctxRw, fits_ctxRw, ctxRw, rewriteProg_composites, rewriteProg_enums]
 
 /-- A lifted block-scope static's entry (`.vmStatic`) is of no linkage,
 which no rewritten entry is. -/
@@ -486,8 +486,8 @@ definition: the rewritten entry is a declaration with `common` cleared,
 so no common definition (`GlobalVar.isCommonDef`), and the const-common
 refusal (`slice.const-common`) passes it; the other checks do not read
 the status or `common`. -/
-theorem checkGlobal_rewriteCommon {N : List String} {g : GlobalVar} {fl : Bool}
-    (h : (checkGlobal g fl).rejections = #[]) : (checkGlobal (C.rewriteCommon N g) fl).rejections = #[] := by
+theorem checkGlobal_rewriteCommon {es : Array EnumInfo} {N : List String} {g : GlobalVar} {fl : Bool}
+    (h : (checkGlobal es g fl).rejections = #[]) : (checkGlobal es (C.rewriteCommon N g) fl).rejections = #[] := by
   rcases rewriteCommon_cases N g with e | ⟨-, e⟩
   · rw [e]; exact h
   · rw [e]
@@ -531,32 +531,32 @@ theorem defsCheck_rewriteProg (N : List String) (fl : Bool) (P : Program)
     (h : (defsCheck fl P).rejections = #[]) :
     (defsCheck fl (rewriteProg N P)).rejections = #[] ∧
       ∀ s ∈ (defsCheck fl (rewriteProg N P)).refs, s ∈ (defsCheck fl P).refs := by
-  have hstep := appStep_ite' (fun g : GlobalVar => g.status == .declaration) (fun g => checkGlobal g fl)
+  have hstep := appStep_ite' (fun g : GlobalVar => g.status == .declaration) (fun g => checkGlobal P.enums g fl)
   have hstep' := appStep_ite' (fun g : GlobalVar => (C.rewriteCommon N g).status == .declaration)
-    (fun g => checkGlobal (C.rewriteCommon N g) fl)
+    (fun g => checkGlobal P.enums (C.rewriteCommon N g) fl)
   have hx : ∀ g ∈ P.globals.toList,
-      (if (C.rewriteCommon N g).status == .declaration then ok else checkGlobal (C.rewriteCommon N g) fl) = ok ∨
-      (if (C.rewriteCommon N g).status == .declaration then ok else checkGlobal (C.rewriteCommon N g) fl) =
-        (if g.status == .declaration then ok else checkGlobal g fl) := by
+      (if (C.rewriteCommon N g).status == .declaration then ok else checkGlobal P.enums (C.rewriteCommon N g) fl) = ok ∨
+      (if (C.rewriteCommon N g).status == .declaration then ok else checkGlobal P.enums (C.rewriteCommon N g) fl) =
+        (if g.status == .declaration then ok else checkGlobal P.enums g fl) := by
     intro g _
     rcases rewriteCommon_cases N g with e | ⟨-, e⟩
     · rw [e]; exact .inr rfl
     · rw [e]; exact .inl rfl
   obtain ⟨hA1, hA2⟩ := foldl_sub hstep hstep' hx ok
   have hg : (rewriteProg N P).globals.toList.foldl
-      (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g fl) ok =
+      (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal P.enums g fl) ok =
       P.globals.toList.foldl (fun acc g => if (C.rewriteCommon N g).status == .declaration then acc
-        else acc ++ checkGlobal (C.rewriteCommon N g) fl) ok := by
+        else acc ++ checkGlobal P.enums (C.rewriteCommon N g) fl) ok := by
     simp only [rewriteProg, Array.toList_map, List.foldl_map]
   unfold defsCheck at h ⊢
-  simp only [rewriteProg_functions, checkCovered_rewriteProg, checkVaUses_rewriteProg, usedSyms_rewriteProg] at h ⊢
+  simp only [rewriteProg_functions, rewriteProg_enums, checkCovered_rewriteProg, checkVaUses_rewriteProg, usedSyms_rewriteProg] at h ⊢
   rw [hg]
   generalize P.globals.toList.foldl (fun acc g => if (C.rewriteCommon N g).status == .declaration then acc
-    else acc ++ checkGlobal (C.rewriteCommon N g) fl) ok = A' at hA1 hA2 ⊢
+    else acc ++ checkGlobal P.enums (C.rewriteCommon N g) fl) ok = A' at hA1 hA2 ⊢
   generalize P.globals.toList.foldl (fun acc g => if g.status == .declaration then acc
-    else acc ++ checkGlobal g fl) ok = A at hA1 hA2 h ⊢
+    else acc ++ checkGlobal P.enums g fl) ok = A at hA1 hA2 h ⊢
   generalize P.functions.toList.foldl (fun acc f => if (f.body.isSome || f.definition != .none) = true then
-    acc ++ checkFunction f fl ++ checkCovered P f ++ checkVaUses P f else acc) ok = B at h ⊢
+    acc ++ checkFunction P.enums f fl ++ checkCovered P f ++ checkVaUses P f else acc) ok = B at h ⊢
   have hsd := appStep_app (checkStaticDecl (C.usedSyms P ++ (A ++ B).refs.toList))
   have hsd' := appStep_app (checkStaticDecl (C.usedSyms P ++ (A' ++ B).refs.toList))
   have hu : ∀ s ∈ C.usedSyms P ++ (A' ++ B).refs.toList, s ∈ C.usedSyms P ++ (A ++ B).refs.toList := by
@@ -606,8 +606,8 @@ theorem keptFold_rewriteProg {N : List String} {P : Program} {U U' : String → 
   · exact .inl (by simp only [hk, Bool.false_eq_true, ↓reduceIte])
 
 /-- The rewrite keeps the fields `compGlobal` reads. -/
-theorem compGlobal_rewriteCommon (cs : Array Composite) (fs : Array FunctionDecl) (N : List String) (g : GlobalVar) :
-    compGlobal cs fs (C.rewriteCommon N g) = compGlobal cs fs g := by
+theorem compGlobal_rewriteCommon (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (N : List String) (g : GlobalVar) :
+    compGlobal cs es fs (C.rewriteCommon N g) = compGlobal cs es fs g := by
   rcases rewriteCommon_cases N g with e | ⟨-, e⟩ <;> rw [e]; rfl
 
 theorem globalRoots_rewriteCommon (N : List String) (g : GlobalVar) :
@@ -719,7 +719,7 @@ theorem checkTwins_rewriteProg {N : List String} {P : Program} {U U' : String �
     (hU : ∀ s, U' s = true → U s = true) (h : (checkTwins P U).rejections = #[]) :
     checkTwins (rewriteProg N P) U' = ok := by
   unfold checkTwins at h ⊢
-  simp only [rewriteProg_composites] at h ⊢
+  simp only [rewriteProg_composites, rewriteProg_enums] at h ⊢
   by_cases ht : (!(twinned P.composites).any id) = true
   · simp only [ht, ↓reduceIte]
   · simp only [ht, Bool.false_eq_true, ↓reduceIte] at h ⊢
@@ -781,7 +781,7 @@ theorem checkD72_rewriteProg {N : List String} {P : Program} {U U' : String → 
   simp only [rej_app, Array.append_eq_empty_iff] at h ⊢
   refine ⟨⟨⟨?_, h.1.1.2⟩, h.1.2⟩, by rw [checkTwins_rewriteProg hU h.2]; rfl⟩
   have h1 := h.1.1.1
-  simp only [rewriteProg_composites, confinedParam_rewriteProg]
+  simp only [rewriteProg_composites, rewriteProg_enums, confinedParam_rewriteProg]
   simp only [rewriteProg, Array.toList_map, List.foldl_map]
   have hstep' : AppStep (fun acc g =>
       if (C.rewriteCommon N g).status != .declaration || U' (C.rewriteCommon N g).symbol then
@@ -808,13 +808,13 @@ theorem checkComps_rewriteProg {N : List String} {P : Program} {U U' : String �
   unfold checkComps at h ⊢
   simp only [rej_app, Array.append_eq_empty_iff] at h ⊢
   refine ⟨⟨?_, h.1.2⟩, by rw [checkLinkReach_rewriteProg hU h.2]; rfl⟩
-  exact (keptFold_rewriteProg (N := N) (P := P) hU (F := compGlobal P.composites P.functions)
-    (fun g _ => compGlobal_rewriteCommon _ _ N g) ok).1 h.1.1
+  exact (keptFold_rewriteProg (N := N) (P := P) hU (F := compGlobal P.composites P.enums P.functions)
+    (fun g _ => compGlobal_rewriteCommon _ _ _ N g) ok).1 h.1.1
 
 theorem checkMayAlias_rewriteProg (N : List String) (P : Program) :
     checkMayAlias (rewriteProg N P) = checkMayAlias P := by
   unfold checkMayAlias
-  simp only [rewriteProg_composites, rewriteProg_functions]
+  simp only [rewriteProg_composites, rewriteProg_enums, rewriteProg_functions]
   congr 2
   simp only [rewriteProg, Array.toList_map, List.foldl_append, List.foldl_map, rewriteCommon_type,
     rewriteCommon_loc, rewriteCommon_name]
@@ -849,7 +849,7 @@ theorem checkVolMembers_rewriteProg (N : List String) (P : Program) :
 theorem checkVaTag_rewriteProg (N : List String) (P : Program) :
     checkVaTag (rewriteProg N P) = checkVaTag P := by
   unfold checkVaTag
-  simp only [rewriteProg_composites]
+  simp only [rewriteProg_composites, rewriteProg_enums]
 
 /-- **The slice of the rewritten unit** (`Slice.checkAt`): no refusal
 when the unit has none, for any names. -/
@@ -877,10 +877,10 @@ theorem checkAt_rewriteProg (N : List String) (fl : Bool) (P : Program) (h : che
     refine ⟨?_, ?_⟩
     · simp only [rewriteProg, Array.toList_map, List.foldl_map]
       have hG := (appStep_ite (fun g : GlobalVar => g.status == .declaration &&
-        (defsCheck fl P).refs.toList.contains g.symbol) (fun g => checkGlobal g fl))
+        (defsCheck fl P).refs.toList.contains g.symbol) (fun g => checkGlobal P.enums g fl))
       have hG' := (appStep_ite (fun g : GlobalVar => (C.rewriteCommon N g).status == .declaration &&
         (defsCheck fl (rewriteProg N P)).refs.toList.contains (C.rewriteCommon N g).symbol)
-        (fun g => checkGlobal (C.rewriteCommon N g) fl))
+        (fun g => checkGlobal P.enums (C.rewriteCommon N g) fl))
       refine foldl_rej_of hG hG' (l := P.globals.toList) rfl (fun g hg => ?_) hdecls.1
       rcases rewriteCommon_cases N g with e | ⟨hc, e⟩
       · refine .inr ⟨g, hg, fun h2 => ?_⟩
@@ -892,11 +892,11 @@ theorem checkAt_rewriteProg (N : List String) (fl : Bool) (P : Program) (h : che
           simp only [hk, ↓reduceIte]; exact h2
         · simp only [hk, Bool.false_eq_true, ↓reduceIte]; rfl
       · -- The definition's own check, among the definitions' (`defsCheck`).
-        have hdef : (checkGlobal g fl).rejections = #[] := by
+        have hdef : (checkGlobal P.enums g fl).rejections = #[] := by
           unfold defsCheck at hdefs
           simp only [rej_app, Array.append_eq_empty_iff] at hdefs
           have := ((foldl_rej (appStep_ite' (fun g : GlobalVar => g.status == .declaration)
-            (fun g => checkGlobal g fl)) _ ok).1 hdefs.1.1).2 g hg
+            (fun g => checkGlobal P.enums g fl)) _ ok).1 hdefs.1.1).2 g hg
           rw [isCommonDef_status hc] at this
           exact this
         refine .inl ?_
@@ -905,9 +905,9 @@ theorem checkAt_rewriteProg (N : List String) (fl : Bool) (P : Program) (h : che
         · rfl
     · simp only [rewriteProg_functions]
       have hF := appStep_ite (fun f : FunctionDecl => f.body.isNone && f.definition == .none &&
-        (defsCheck fl P).refs.toList.contains f.symbol) (fun f => checkFunction f fl)
+        (defsCheck fl P).refs.toList.contains f.symbol) (fun f => checkFunction P.enums f fl)
       have hF' := appStep_ite (fun f : FunctionDecl => f.body.isNone && f.definition == .none &&
-        (defsCheck fl (rewriteProg N P)).refs.toList.contains f.symbol) (fun f => checkFunction f fl)
+        (defsCheck fl (rewriteProg N P)).refs.toList.contains f.symbol) (fun f => checkFunction P.enums f fl)
       refine foldl_rej_of hF hF' (l := P.functions.toList) rfl (fun f hf => .inr ⟨f, hf, fun h2 => ?_⟩) hdecls.2
       by_cases hk : (f.body.isNone && f.definition == .none &&
           (defsCheck fl (rewriteProg N P)).refs.toList.contains f.symbol) = true
@@ -953,7 +953,7 @@ theorem bounds_checkGlobal_rewriteCommon (N : List String) (P : Program) (g : Gl
       have hk' : (g.status != .declaration || (C.usedSyms P).contains g.symbol) = true := by
         rw [isCommonDef_status hc]; rfl
       simp only [hk, hk', ↓reduceIte, rewriteCommon_type, rewriteCommon_init, rewriteCommon_loc, rewriteCommon_name,
-        rewriteProg_composites]
+        rewriteProg_composites, rewriteProg_enums]
     · exact .inl (by simp only [hk, Bool.false_eq_true, ↓reduceIte])
 
 theorem bounds_checkAlign_rewriteCommon (N : List String) (g : GlobalVar) :
@@ -1048,14 +1048,14 @@ theorem func_rewriteProg (N : List String) (T : Target) (P : Program) (f : Funct
     fun vars => stmt_ctxRw N { T, P, vars }
   have hm : ∀ fl vo, Frontend.Typed.defRetMemOk T (rewriteProg N P) f b fl vo = Frontend.Typed.defRetMemOk T P f b fl vo :=
     fun _ _ => rfl
-  cases fl <;> cases vla <;> simp only [Frontend.Typed.func, hs, hm, rewriteProg_composites]
+  cases fl <;> cases vla <;> simp only [Frontend.Typed.func, hs, hm, rewriteProg_composites, rewriteProg_enums]
 
 theorem typed_rewriteProg (N : List String) (fl : Bool) (P : Program) {vla vol : Bool}
     (h : Frontend.Typed.checkAt fl P vla vol = true) :
     Frontend.Typed.checkAt fl (rewriteProg N P) vla vol = true := by
   unfold Frontend.Typed.checkAt at h ⊢
   unfold Frontend.Typed.usedDeclsOk at h ⊢
-  simp only [Bool.and_eq_true, rewriteProg_functions, usedSyms_rewriteProg, func_rewriteProg, rewriteProg_composites]
+  simp only [Bool.and_eq_true, rewriteProg_functions, usedSyms_rewriteProg, func_rewriteProg, rewriteProg_composites, rewriteProg_enums]
     at h ⊢
   refine ⟨⟨⟨h.1.1.1, ?_⟩, h.1.2⟩, h.2⟩
   have h3 := h.1.1.2

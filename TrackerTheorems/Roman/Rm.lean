@@ -164,24 +164,24 @@ theorem rmSpecOK {L : Linked} {E : EnvSpec} {u bl : Nat} (hL : RmLink L u bl) : 
     lg, lg5, lo₅, li₅, lp₅, a₅, ls, lw, lw0, lo₆, li₆, a₆, lu, lpl, r₁, r₂, hbody⟩ := rmBody_body
   rw [hbody]
   have hloc : ∀ x ∈ ["len", "place", "unit"], ∃ lv n al, (rmAct u m.next).localVar x = some lv ∧
-      LocalObj L.target (L.comps (rmAct u m.next).unit) lv n al := by
+      LocalObj L.target (L.comps (rmAct u m.next).unit) (L.enums (rmAct u m.next).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl
-    · exact ⟨_, 4, 4, rfl, (rmLV_int (x := "len") hT (by simp)).obj.local _⟩
-    · exact ⟨_, 4, 4, rfl, (rmLV_int (x := "place") hT (by simp)).obj.local _⟩
-    · exact ⟨_, 4, 4, rfl, (rmLV_int (x := "unit") hT (by simp)).obj.local _⟩
+    · exact ⟨_, 4, 4, rfl, (rmLV_int (x := "len") hT (by simp)).obj.local _ _⟩
+    · exact ⟨_, 4, 4, rfl, (rmLV_int (x := "place") hT (by simp)).obj.local _ _⟩
+    · exact ⟨_, 4, 4, rfl, (rmLV_int (x := "unit") hT (by simp)).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
   rw [hEn] at hal hc₁
   refine exec_block hal ?_
   have hA : RmA u m.next (rmBAct u m.next) := rmA_start
   have hcl : CellAt M₁ (m.next + 2) 4 4 := by
-    simpa using hc₁ 0 (by decide) rfl ((rmLV_int (x := "len") hT (by simp)).obj.local _)
+    simpa using hc₁ 0 (by decide) rfl ((rmLV_int (x := "len") hT (by simp)).obj.local _ _)
   have hcp : CellAt M₁ (m.next + 3) 4 4 := by
-    have := hc₁ 1 (by decide) rfl ((rmLV_int (x := "place") hT (by simp)).obj.local _)
+    have := hc₁ 1 (by decide) rfl ((rmLV_int (x := "place") hT (by simp)).obj.local _ _)
     simpa [Nat.add_assoc] using this
   have hcu : CellAt M₁ (m.next + 4) 4 4 := by
-    have := hc₁ 2 (by decide) rfl ((rmLV_int (x := "unit") hT (by simp)).obj.local _)
+    have := hc₁ 2 (by decide) rfl ((rmLV_int (x := "unit") hT (by simp)).obj.local _ _)
     simpa [Nat.add_assoc] using this
   have hpriv : ∀ {X : Mem}, Pushed (rmEntry L u m n bd) X 3 → ∀ c', m.next + 2 ≤ c' → c' < m.next + 5 →
       ∀ blk, X.blocks c' = some blk → blk.shared = false := by

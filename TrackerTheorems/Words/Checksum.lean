@@ -156,17 +156,17 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
       rw [cellVal_eqB (hF.entry hT (c := m.next + 1) (by bomega)), hEn8]
     refine exec_for (pureVal_ltN hT hA hi hn lc) (fun _ => ?_) (fun h0 => by simp at h0; omega)
     -- The body's block: `b` and `w` allocated.
-    have hloc : ∀ x ∈ ["b", "w"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) lv n al := by
+    have hloc : ∀ x ∈ ["b", "w"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) (L.enums A.unit) lv n al := by
       intro x hx
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
       rcases hx with rfl | rfl
-      · exact ⟨_, 8, 8, hA.lv_eq (by simp), (ckLV_b_ptr hT).obj.local _⟩
-      · exact ⟨_, 8, 8, hA.lv_eq (by simp), (ckLV_w_ptr hT).obj.local _⟩
+      · exact ⟨_, 8, 8, hA.lv_eq (by simp), (ckLV_b_ptr hT).obj.local _ _⟩
+      · exact ⟨_, 8, 8, hA.lv_eq (by simp), (ckLV_w_ptr hT).obj.local _ _⟩
     obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hF.ok
     have hcb₁ : CellAt M₁ M.next 8 8 := by
-      simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp)) ((ckLV_b_ptr hT).obj.local _)
+      simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp)) ((ckLV_b_ptr hT).obj.local _ _)
     have hcw₁ : CellAt M₁ (M.next + 1) 8 8 := by
-      simpa using hc₁ 1 (by decide) (hA.lv_eq (by simp)) ((ckLV_w_ptr hT).obj.local _)
+      simpa using hc₁ 1 (by decide) (hA.lv_eq (by simp)) ((ckLV_w_ptr hT).obj.local _ _)
     refine exec_block hal (exec_nullSeq ?_)
     have hnl : m.next + 4 ≤ M.next := hF.next_le hT
     have hM₁n : M₁.next = M.next + 2 := hp₁.next
@@ -313,20 +313,20 @@ theorem ckSpec (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (hb
   obtain ⟨l₀, l₁, lz, lc, li, bT, bP, lb, lw, lx, lxw, f₁, f₂, a, c, r₁, r₂, hbody⟩ := ckBody_body
   rw [hbody]
   have hloc : ∀ x ∈ ["s", "i"], ∃ lv n al, (ckAct u m.next).localVar x = some lv ∧
-      LocalObj L.target (L.comps (ckAct u m.next).unit) lv n al := by
+      LocalObj L.target (L.comps (ckAct u m.next).unit) (L.enums (ckAct u m.next).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl
-    · exact ⟨_, 4, 4, rfl, (ckLV_s_int hT).obj.local _⟩
-    · exact ⟨_, 4, 4, rfl, (ckLV_i_int hT).obj.local _⟩
+    · exact ⟨_, 4, 4, rfl, (ckLV_s_int hT).obj.local _ _⟩
+    · exact ⟨_, 4, 4, rfl, (ckLV_i_int hT).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
   rw [hEn] at hal hc₁
   refine exec_block hal ?_
   have hA : CkA u m.next (ckBAct u m.next) := ckA_start
   have hcs₁ : CellAt M₁ (m.next + 2) 4 4 := by
-    simpa using hc₁ 0 (by decide) rfl ((ckLV_s_int hT).obj.local _)
+    simpa using hc₁ 0 (by decide) rfl ((ckLV_s_int hT).obj.local _ _)
   have hci₁ : CellAt M₁ (m.next + 3) 4 4 := by
-    have := hc₁ 1 (by decide) rfl ((ckLV_i_int hT).obj.local _)
+    have := hc₁ 1 (by decide) rfl ((ckLV_i_int hT).obj.local _ _)
     simpa [Nat.add_assoc] using this
   have hpriv : ∀ {X : Mem}, Pushed (ckEntry L u m bd) X 2 → ∀ c', m.next + 2 ≤ c' → c' < m.next + 4 →
       ∀ blk, X.blocks c' = some blk → blk.shared = false := by

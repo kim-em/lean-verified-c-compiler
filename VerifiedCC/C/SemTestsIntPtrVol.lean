@@ -171,6 +171,6 @@ theorem bool_addr_not_ub (a : Act) : ¬ RedUB ⟨L, a⟩ boolOfAddr mv := by
   cases h with
   | placed hm _ hn => cases hf hm; exact hn ⟨_, _, bool_addr_steps a⟩
   | picked _ hc => obtain ⟨_, _, _, _, ht, -⟩ := hc; cases ht
-  | _ => (try cases ‹BFRedex _ _›) <;> simp_all [NullptrRedex, vaAccessed, accessed, boolOfAddr]
+  | _ => (try cases ‹BFRedex _ _ _›) <;> simp_all [NullptrRedex, vaAccessed, accessed, boolOfAddr]
 
 end VerifiedCC.C.SemTestsIntPtrVol

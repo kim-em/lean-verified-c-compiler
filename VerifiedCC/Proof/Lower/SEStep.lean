@@ -45,7 +45,7 @@ theorem SEPost.ok {e : RExpr} (hp : SEPost e) : SEOk e := by
 theorem sePost_pos {e r r' e' : RExpr} (hp : SEPost e) (h : Plug e r r' e') : SEOk r :=
   hp.ok.plug h
 
-theorem _root_.VerifiedCC.Proof.SEOk.no_vol {L : Linked} {r m ev r' m'} (h : SEOk r) (hv : VolStep L r m ev r' m') : False := by
+theorem _root_.VerifiedCC.Proof.SEOk.no_vol {L : Linked} {a r m ev r' m'} (h : SEOk r) (hv : VolStep L a r m ev r' m') : False := by
   cases h <;> cases hv
 
 theorem _root_.VerifiedCC.Proof.SEOk.no_atomic {X : C.Ctx} {r m acc r' m'} (h : SEOk r) (hv : AtomicStep X r m acc r' m') : False := by
@@ -54,10 +54,10 @@ theorem _root_.VerifiedCC.Proof.SEOk.no_atomic {X : C.Ctx} {r m acc r' m'} (h : 
 theorem _root_.VerifiedCC.Proof.SEOk.no_atomicVol {L : Linked} {a : Act} {r m ev r' m'} (h : SEOk r) (hv : AtomicVolStep L a r m ev r' m') : False := by
   cases h <;> cases hv
 
-theorem _root_.VerifiedCC.Proof.SEOk.no_volRMW {T P r m evs r' m'} (h : SEOk r) (hv : VolRMW T P r m evs r' m') : False := by
+theorem _root_.VerifiedCC.Proof.SEOk.no_volRMW {T es P r m evs r' m'} (h : SEOk r) (hv : VolRMW T es P r m evs r' m') : False := by
   cases h <;> cases hv
 
-theorem _root_.VerifiedCC.Proof.SEOk.no_volRMWRedex {T r} (h : SEOk r) (hv : VolRMWRedex T r) : False := by
+theorem _root_.VerifiedCC.Proof.SEOk.no_volRMWRedex {T es r} (h : SEOk r) (hv : VolRMWRedex T es r) : False := by
   cases h <;> simp [VolRMWRedex] at hv
 
 /-- How far a state before the statements is from them: each redex step

@@ -181,7 +181,7 @@ theorem objPos_initAgg {m m' : Mem} {n al p bs b off} (h : m.InitAgg n al p bs b
 
 /-- Binding parameters of positive sizes. -/
 theorem objPos_bindParams {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
-    (h : BindParams L a m ps vs a' m' bs) (hpos : ∀ p ∈ ps, ∀ n, sizeOf L.target p.var.type.ty = some n → 0 < n)
+    (h : BindParams L a m ps vs a' m' bs) (hpos : ∀ p ∈ ps, ∀ n, sizeOf L.target (L.enums a.unit) p.var.type.ty = some n → 0 < n)
     (hp : ObjPos m) : ObjPos m' := by
   induction h with
   | nil => exact hp
@@ -218,7 +218,7 @@ to no variadic definition, `callInTarget_variadic`). -/
 structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
   abi : Pw (AbiTyRAt fl Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
   entry : EntryOK Target.x86_64_linux P d body fn
-  pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n
+  pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux P.enums p.var.type.ty = some n → 0 < n
   /-- It is in the ABI relation's domain (`slice.abi`), unless it is
   variadic: `Slice.checkCovered` asks it of the named-parameter type
   (`Slice.namedType`), and the environment calls in to no variadic
@@ -255,8 +255,8 @@ theorem retTyR_nonAtomic {T : Target} {fl : Bool} {rt : QualType} {rt' : Option 
 
 /-- A result type the lowering reads in a register is returned in
 registers (`styOf?` has no structure or union). -/
-theorem retTyR_retInMem {T : Target} {cs : Array Composite} {fl : Bool} {rt : QualType} {rt' : Option Sty}
-    (h : RetTyRAt fl T rt rt') : C.retInMem T cs rt.ty = false := by
+theorem retTyR_retInMem {T : Target} {cs : Array Composite} {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {rt : QualType} {rt' : Option Sty}
+    (h : RetTyRAt fl T rt rt') : C.retInMem T cs es rt.ty = false := by
   refine C.retInMem_of_notComp fun c hc => ?_
   rcases h with ⟨h, -⟩ | ⟨t, -, h, -⟩
   · rw [hc] at h; cases h
@@ -285,7 +285,7 @@ theorem tyShape_of_styOf_false {T : Target} {cs : Array LeanCFrontend.Ast.Compos
       split at h
       · cases h; rfl
       · cases h
-    · obtain ⟨hsz, hw, -⟩ := styOf_int_size h
+    · obtain ⟨hsz, hw, -⟩ := styOf_int_size (es := #[]) h
       simp [C.tyShape, hk, hnb, C.abiWidth, hsz, Cfg.shapeOf, hw]
   | ptr => obtain ⟨q, rfl⟩ := styOf_ptr h; rfl
   | flt f => exact (styOf_flt h).elim
@@ -398,7 +398,7 @@ as C reads them, and its parameters have no volatile part. -/
 structure DefMemOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
   abi : Pw (AbiTyRAt fl Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.tail.map (·.2))
   entry : EntryMemOK fl P d body fn
-  pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n
+  pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux P.enums p.var.type.ty = some n → 0 < n
   covered : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true
   variadic : d.type.variadic = false
   marks : fn.abiParams = ⟨.ptr, false⟩ :: abiOfs (body.params.toList.map (·.incoming.ty)) (fn.params.tail.map (·.2))
@@ -410,8 +410,8 @@ fl` if it is. -/
 def DefsOKAt (fl : Bool) (ps : List Program) [Profiles ps] : Prop :=
   ∀ u sym P d body fn, ps[u]? = some P → (srcL ps).funDefIn u sym = some (d, body) →
     Lower.func Target.x86_64_linux P.view d body fl = .ok fn →
-      (C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false → DefOKAt fl P d body fn) ∧
-      (C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = true → DefMemOKAt fl P d body fn)
+      (C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false → DefOKAt fl P d body fn) ∧
+      (C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = true → DefMemOKAt fl P d body fn)
 
 /-- `DefsOKAt` without the floats slice. -/
 abbrev DefsOK := DefsOKAt false
@@ -651,8 +651,8 @@ theorem callInTarget_lc (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD :
     {f u fn} (h : Lc.CallInTarget us mL f u fn) :
     ∃ P d body, ps[u]? = some P ∧ C.CallInTarget (srcL ps) mC f u d body ∧
       Lower.func Target.x86_64_linux P.view d body fl = .ok fn ∧
-      (C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false → DefOKAt fl P d body fn) ∧
-      (C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = true → DefMemOKAt fl P d body fn) := by
+      (C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false → DefOKAt fl P d body fn) ∧
+      (C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = true → DefMemOKAt fl P d body fn) := by
   obtain ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn, hva⟩ := h
   obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcInAt hl hfn
   have hok := hD u sym P d body fn hP hdef hf
@@ -673,7 +673,7 @@ theorem callInShape_c (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
   rcases h with hno | ⟨u, fn, ht, hfit⟩
   · exact .inl (noTarget_c hl hm hno)
   · obtain ⟨P, d, body, hP, ht', -, hok⟩ := callInTarget_lc hl hD hm ht
-    cases hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty
+    cases hrm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty
     · have hok := hok.1 hrm
       exact .inr ⟨u, d, body, ht', hok.covered_src hP (callInTarget_variadic ht'), by rw [C.inShapes_of_notComp hok.retNotComp]; exact hok.shapes hfit⟩
     · -- A result returned in memory: the result object's address first.
@@ -687,9 +687,9 @@ theorem callInShape_c (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
         obtain ⟨ha, hfit⟩ := hfit
         refine .inr ⟨u, d, body, ht', hok.covered_src hP, ?_⟩
         unfold C.inShapes
-        rw [CStep.comps_of_unit (L := srcL ps) hP]
-        have hrm' : C.retInMem (srcL ps).target P.composites d.type.ret.ty = true := hrm
-        rw [hrm', if_pos rfl, List.map_cons, ← ha, ← CStep.comps_of_unit (L := srcL ps) hP, hok.shapes hfit]
+        rw [CStep.comps_of_unit (L := srcL ps) hP, CStep.enums_of_unit (L := srcL ps) hP]
+        have hrm' : C.retInMem (srcL ps).target P.composites P.enums d.type.ret.ty = true := hrm
+        rw [hrm', if_pos rfl, List.map_cons, ← ha, ← CStep.comps_of_unit (L := srcL ps) hP, ← CStep.enums_of_unit (L := srcL ps) hP, hok.shapes hfit]
         rfl
 
 
@@ -757,7 +757,7 @@ theorem envViolation_lc (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD :
     · exact .inr (.inl (noTarget_c hl hm₁ hno))
     · obtain ⟨P, d, body, hP, ht', -, hok⟩ := callInTarget_lc hl hD hm₁ ht
       refine .inr (.inr (.inl ⟨u, d, body, ht', fun ⟨m₂, vs, _, hin⟩ => ?_⟩))
-      cases hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty
+      cases hrm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty
       · have hok := hok.1 hrm
         have hv := (hin.scalar_of_notComp hok.retNotComp).1
         rw [hok.incoming_nonAtomic] at hv
@@ -770,7 +770,7 @@ theorem envViolation_lc (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD :
         obtain ⟨c, hcc⟩ := C.comp_of_retInMem hrm
         cases hin with
         | scalar h _ =>
-          have h' : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false := by
+          have h' : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false := by
             rw [← CStep.comps_of_unit (L := srcL ps) hP]; exact h
           rw [hrm] at h'; cases h'
         | mem _ ha _ _ _ _ _ _ hl' =>
@@ -930,8 +930,8 @@ theorem extRet_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
 
 /-- The arguments of a call read from the ABI need no conversion at
 entry. -/
-theorem entryIds {T : Target} {cs : Array Composite} {slotOf decls} :
-    ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T cs slotOf decls) params lps →
+theorem entryIds {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {slotOf decls} :
+    ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T cs es slotOf decls) params lps →
       ∀ {cs' : Array Composite} {es} {m m' : C.Mem} {as vs}, C.OfAbiList T cs' es m (params.map (·.incoming.ty)) as m' vs → Pw (EntryId T) params vs
   | [], [], .nil, _, _, _, _, _, _, h => by cases h; exact .nil
   | p :: _, _ :: _, .cons hp hps, _, _, _, _, _, _, h => by
@@ -971,7 +971,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
     have hnv : C.hasVolParam body = false := by
       obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht'; exact Progress.def_noVolParam hU hdef
     have hcs : (srcL ps).comps u = P.composites := CStep.comps_of_unit (L := srcL ps) hP
-    cases hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty
+    cases hrm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty
     · have hok := hok.1 hrm
       have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
           (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
@@ -992,14 +992,14 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
         (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
       exact InvAt.step hU hV hst hinv (fun m₄ h₄ => by
         cases h₄
-        exact objPos_bindParams hb' hok.pos (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv))))
+        exact objPos_bindParams hb' (by rw [show (srcL ps).enums (C.Act.start u d body).unit = P.enums by simp [C.Linked.enums, C.Act.start, hP]]; exact hok.pos) (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv))))
     · -- A result returned in memory (`Lower.funcMem`): C reads the
       -- result object's address as `Lc` does, checks the object, binds
       -- the result slot and then the parameters; `Lc` loads the slot into
       -- `resTemp` before the body (`MSAt.entry`, `resLoad_step`).
       have hok := hok.2 hrm
       obtain ⟨c, hcc⟩ := C.comp_of_retInMem hrm
-      have hrm' : C.retInMem (srcL ps).target ((srcL ps).comps u) d.type.ret.ty = true := by rw [hcs]; exact hrm
+      have hrm' : C.retInMem (srcL ps).target ((srcL ps).comps u) ((srcL ps).enums u) d.type.ret.ty = true := by rw [hcs]; exact hrm
       have hvE := hv.ext m.extDefs
       rw [hok.marks] at hvE
       cases hvE with
@@ -1018,8 +1018,8 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
           | scalar h _ => rw [hrm'] at h; cases h
           | mem _ _ _ _ _ _ _ _ hl₃ =>
             rw [hok.incoming_nonAtomic] at hl₃; exact noReadList_none hno hl₃
-        by_cases hdst : ∃ n al b off blk, C.objSize (srcL ps).target ((srcL ps).comps u) d.type.ret.ty = some n ∧
-            C.objAlign (srcL ps).target ((srcL ps).comps u) d.type.ret.ty = some al ∧
+        by_cases hdst : ∃ n al b off blk, C.objSize (srcL ps).target ((srcL ps).comps u) ((srcL ps).enums u) d.type.ret.ty = some n ∧
+            C.objAlign (srcL ps).target ((srcL ps).comps u) ((srcL ps).enums u) d.type.ret.ty = some al ∧
             C.Mem.Resolve m₀ (m₀.norm p) n al b off ∧ m₀.blocks b = some blk ∧ blk.WritableBytes off n ∧
             ¬ blk.VolBits off n (fun _ => 255)
         rotate_left
@@ -1039,7 +1039,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
           (fun h => hbr ((envMeets_withExt _ _ _ _).1 h))
         have hinv' := InvAt.step hU hV hst hinv (fun m₄ h₄ => by
           cases h₄
-          exact objPos_bindParams hb' hok.pos (objPos_bindRes hres (by show 0 < Target.x86_64_linux.pointer.size; decide) (objPos_inArgs hin hpC)))
+          exact objPos_bindParams hb' (by rw [show (srcL ps).enums (C.Act.startIn u d body (some p)).unit = P.enums by simp [C.Linked.enums, C.Act.startIn, C.Act.start, hP]]; exact hok.pos) (objPos_bindRes hres (by show 0 < Target.x86_64_linux.pointer.size; decide) (objPos_inArgs hin hpC)))
         obtain ⟨rs₀, hrs₀, -, -, -, bd, hbd, nS, hS⟩ := hok.entry.res
         rw [hrs] at hrs₀; cases hrs₀
         have hrs' := resSlot_eq hrs
@@ -1078,7 +1078,7 @@ theorem callInUB_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
     · -- A callback the pending call's contract, at the calling unit's edition, does not allow.
       exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, fits_params hv⟩), .inl hc⟩), .inr (.inl rfl)⟩
     have hcs : (srcL ps).comps u = P.composites := CStep.comps_of_unit (L := srcL ps) hP
-    cases hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty
+    cases hrm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty
     · have hok := hok.1 hrm
       have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
           (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
@@ -1095,7 +1095,8 @@ theorem callInUB_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
       obtain ⟨rfl, rfl⟩ := hr.of_none
       rw [C.Act.startIn_none] at hb
       have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
-      obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb (fun t => declTy_of_func hP hf t) (by rw [hcs]; exact hok.entry.params)
+      have hes : (srcL ps).enums (C.Act.start u d body).unit = P.enums := by simp [C.Linked.enums, C.Act.start, hP]
+      obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb (fun t => declTy_of_func hP hf t) (by rw [hcs, hes]; exact hok.entry.params)
         (entryIds hok.entry.params hv')
       exact hno ⟨σ', m₃.withExt m₂.extDefs, bs, by simpa using hb'.ext m₂.extDefs⟩
     · -- A result returned in memory: once C has decoded the arguments
@@ -1104,7 +1105,7 @@ theorem callInUB_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
       -- `Lc` does.
       have hok := hok.2 hrm
       obtain ⟨c, hcc⟩ := C.comp_of_retInMem hrm
-      have hrm' : C.retInMem (srcL ps).target ((srcL ps).comps u) d.type.ret.ty = true := by rw [hcs]; exact hrm
+      have hrm' : C.retInMem (srcL ps).target ((srcL ps).comps u) ((srcL ps).enums u) d.type.ret.ty = true := by rw [hcs]; exact hrm
       have hvE := hv.ext m.extDefs
       rw [hok.marks] at hvE
       cases hvE with
@@ -1122,8 +1123,8 @@ theorem callInUB_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
           | scalar h _ => rw [hrm'] at h; cases h
           | mem _ _ _ _ _ _ _ _ hl₃ =>
             rw [hok.incoming_nonAtomic] at hl₃; exact noReadList_none hnr hl₃
-        by_cases hdst : ∃ n al b off blk, C.objSize (srcL ps).target ((srcL ps).comps u) d.type.ret.ty = some n ∧
-            C.objAlign (srcL ps).target ((srcL ps).comps u) d.type.ret.ty = some al ∧
+        by_cases hdst : ∃ n al b off blk, C.objSize (srcL ps).target ((srcL ps).comps u) ((srcL ps).enums u) d.type.ret.ty = some n ∧
+            C.objAlign (srcL ps).target ((srcL ps).comps u) ((srcL ps).enums u) d.type.ret.ty = some al ∧
             C.Mem.Resolve m₀ (m₀.norm p) n al b off ∧ m₀.blocks b = some blk ∧ blk.WritableBytes off n ∧
             ¬ blk.VolBits off n (fun _ => 255)
         rotate_left

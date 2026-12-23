@@ -83,8 +83,8 @@ def unitV : Program := unitOf #[vComp]
 
 def linkOf (P : Program) : Linked := { target := Target.x86_64_linux, profile := fun _ => Profile.base, units := [P] }
 
-theorem retInMem_t : retInMem Target.x86_64_linux #[tComp] (.composite 0) = true := by decide
-theorem retInMem_v : retInMem Target.x86_64_linux #[vComp] (.composite 0) = true := by decide
+theorem retInMem_t : retInMem Target.x86_64_linux #[tComp] #[] (.composite 0) = true := by decide
+theorem retInMem_v : retInMem Target.x86_64_linux #[vComp] #[] (.composite 0) = true := by decide
 
 /-- The fixture is scoped and typed, at either flag of the floats slice
 and of volatile accesses: `UnitsAt`'s other facts are those of a real
@@ -104,8 +104,8 @@ theorem longTy_notVolIn {cs : Array Composite} : ¬ VolIn cs longTy := by
 
 /-- `struct t` is of the types a structure assignment of the slice
 copies (`Slice.copyTyOk`). -/
-theorem unitT_copy : Slice.copyTyOk unitT.composites (unitT.composites.size + 1) fF.type.ret.ty = true := by
-  show Slice.copyTyOk #[tComp] 2 (.composite 0) = true
+theorem unitT_copy : Slice.copyTyOk unitT.composites unitT.enums (unitT.composites.size + 1) fF.type.ret.ty = true := by
+  show Slice.copyTyOk #[tComp] #[] 2 (.composite 0) = true
   simp [Slice.copyTyOk, tComp, mem, longTy, Slice.maxCopySize]
   exact ⟨⟨rfl, rfl⟩, by simp [QualType.ty, Slice.copyTyOk]⟩
 
@@ -158,7 +158,7 @@ def lComp : Composite :=
 /-- `f` returning `struct l`. -/
 def unitL : Program := unitOf #[lComp]
 
-theorem retInMem_l : retInMem Target.x86_64_linux #[lComp] (.composite 0) = true := by decide
+theorem retInMem_l : retInMem Target.x86_64_linux #[lComp] #[] (.composite 0) = true := by decide
 
 theorem ldTy_notVolIn {cs : Array Composite} : ¬ VolIn cs ldTy := by
   intro h
@@ -170,9 +170,9 @@ theorem ldTy_notVolIn {cs : Array Composite} : ¬ VolIn cs ldTy := by
 /-- `struct l` has every conjunct of `MemResOK` but the last: it is laid
 out, has a size and an alignment, and no non-volatile view of it has a
 volatile member. -/
-theorem unitL_old : LaidOut Target.x86_64_linux unitL.composites fF.type.ret.ty ∧
-    (objSize Target.x86_64_linux unitL.composites fF.type.ret.ty).isSome ∧
-    (objAlign Target.x86_64_linux unitL.composites fF.type.ret.ty).isSome ∧
+theorem unitL_old : LaidOut Target.x86_64_linux unitL.composites unitL.enums fF.type.ret.ty ∧
+    (objSize Target.x86_64_linux unitL.composites unitL.enums fF.type.ret.ty).isSome ∧
+    (objAlign Target.x86_64_linux unitL.composites unitL.enums fF.type.ret.ty).isSome ∧
     (∀ q : QualType, q.ty = fF.type.ret.ty → q.quals.volatile = false → ¬ VolIn unitL.composites q) := by
   have hty : ∀ mb ∈ lComp.members, mb.type = ldTy ∨ mb.type = longTy := by
     intro mb hmb
@@ -198,8 +198,8 @@ theorem unitL_old : LaidOut Target.x86_64_linux unitL.composites fF.type.ret.ty 
 
 /-- ... and fails the last: `Slice.copyTyOk` refuses the `long double`
 member. -/
-theorem unitL_not_copy : Slice.copyTyOk unitL.composites (unitL.composites.size + 1) fF.type.ret.ty = false := by
-  show Slice.copyTyOk #[lComp] 2 (.composite 0) = false
+theorem unitL_not_copy : Slice.copyTyOk unitL.composites unitL.enums (unitL.composites.size + 1) fF.type.ret.ty = false := by
+  show Slice.copyTyOk #[lComp] #[] 2 (.composite 0) = false
   simp [Slice.copyTyOk, lComp, mem, ldTy, longTy, Slice.maxCopySize, QualType.ty]
 
 /-- **`memRes` fails of `unitL` through `copyTyOk` alone**: the other

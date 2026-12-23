@@ -487,11 +487,11 @@ end
 memory: the pointer to the result object (`Lower.entryType`). -/
 theorem funcMem_sigRet {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool} {fn : Lc.Func}
     (h : Lower.func Target.x86_64_linux P.view f b fl = .ok fn)
-    (hm : C.retInMem Target.x86_64_linux P.composites f.type.ret.ty = true) : fn.sig.ret = some .ptr := by
+    (hm : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty = true) : fn.sig.ret = some .ptr := by
   rw [func_eq_mem hm] at h
   obtain ⟨-, -, sig, -, -, -, -, hsig, -, -, -, hfs, -⟩ := funcMem_inv h
-  rw [hfs, sigOf?_ret_of hsig (by unfold entryType; rw [LeanCFrontend.Ast.Program.view_composites, if_pos hm]; split; nofun)]
-  unfold entryType; rw [LeanCFrontend.Ast.Program.view_composites, if_pos hm]; split; cases fl <;> rfl
+  rw [hfs, sigOf?_ret_of hsig (by unfold entryType; rw [LeanCFrontend.Ast.Program.view_composites, LeanCFrontend.Ast.Program.view_enums, if_pos hm]; split; nofun)]
+  unfold entryType; rw [LeanCFrontend.Ast.Program.view_composites, LeanCFrontend.Ast.Program.view_enums, if_pos hm]; split; cases fl <;> rfl
 
 theorem ActRAt.sigRet_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
     {a' : Lc.Act} (hA : ActRAt fl ps us P a a') {p : C.Ptr} (hp : a.resDest = some p) : a'.fn.sig.ret = some .ptr :=
@@ -520,7 +520,7 @@ theorem cNotInternal_of_res {fl vo : Bool} {ps : List Program} [Profiles ps] {v 
 (`C.objSize_gt16_of_retInMem`, from `SInvAt`'s `RetMemOK`). -/
 theorem InvAt.resSize {fl vo : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
     (hinv : InvAt fl vo ps (.ret v k a stk m)) {p : C.Ptr} (hp : a.resDest = some p) {n : Nat}
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n) : 16 < n := by
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n) : 16 < n := by
   rcases hinv.sinv.2 with ⟨-, -, hd⟩ | ⟨-, hrm, -⟩
   · rw [hp] at hd; cases hd
   · exact C.objSize_gt16_of_retInMem hrm hn
@@ -541,7 +541,7 @@ theorem memEq_upd {mC mL : C.Mem} (h : MemEq mC mL) (b : C.BlockId) (blk : C.Blo
 and in every later one of the windows. -/
 theorem retMem_pinned {fl vo : Bool} {ps : List Program} [Profiles ps] {bs k a stk m p n al bs' b off mS mX mL}
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p)
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hst : m.StoreAgg n al p bs' b off mS) (hk : PickKeep mS mX) (hm : MemEq mX mL) :
     Pinned mL p b off ∧ ∃ blk, mS.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧
       off + n ≤ blk.size ∧ getBytes blk off n = bs' := by
@@ -554,7 +554,7 @@ object, alive with the stored bytes in range, in a memory with no block
 at or past `next` (`MInv`, along the store and the exposure). -/
 theorem retMem_lcShape {fl vo : Bool} {ps : List Program} [Profiles ps] {bs k a stk m p n al bs' b off mS mX mL} (sc : List C.BlockId)
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p)
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hst : m.StoreAgg n al p bs' b off mS) (hef : mS.ExposeFrags bs' mX) (hm : MemEq mX mL) :
     ∃ f m₁ r m₃, Cfg.ToAbiRet (mL.withAddrs f) (some .ptr) (.ptr p) m₁ r ∧ (m₁.freeAll sc).ExposeClosure [.ptr p] m₃ := by
   obtain ⟨hP, blk, hb, hal, -, hsz, -⟩ := retMem_pinned hinv hp hn hst (pk_exposeFrags hef) hm

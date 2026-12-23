@@ -50,7 +50,7 @@ omit [Profiles ps] in
 /-- A kept object of a unit is a lowered global of its symbol, of its type's size. -/
 theorem global_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {g : GlobalVar} (hg : g ∈ P.globals.toList) (hk : kept P g = true) {n : Nat}
-    (hn : C.objSize Target.x86_64_linux P.composites g.type.ty = some n) :
+    (hn : C.objSize Target.x86_64_linux P.composites P.enums g.type.ty = some n) :
     (C.symOf u g.symbol g.linkage, n) ∈ Bridge.symsOf (middles os lcs) := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hk
@@ -204,7 +204,7 @@ theorem startSize_at (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (srcA
     obtain ⟨P, g, hP, hg, hgg, rfl⟩ := hS.objDecls_inv hdecl
     have he := hS.rw.status_ne (hgg ▸ hst)
     rw [hgg, he] at hst hsz
-    rw [hS.comps hP, hS.target] at hsz
+    rw [hS.comps hP, hS.enums hP, hS.target] at hsz
     exact global_symsOf hl hP hg (kept_of_def hst) hsz
   | objEnv hmem _ hsizes =>
     obtain ⟨u, P, hP, ⟨g, hg, hk, rfl⟩ | ⟨f, hf, -, rfl⟩⟩ := sym_source_at hl hs
@@ -212,7 +212,7 @@ theorem startSize_at (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (srcA
       have ht := (lower_ok hlow).2.1
       obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1
         (Option.isSome_of_any (VerifiedCC.Frontend.TypedAt.globalSize (fl := true) ht g hg hk))
-      rw [hsizes _ (hS.mem_objDecls hP hg) n (by rw [hS.comps hP, hS.target, hS.rw.type]; exact hn)]
+      rw [hsizes _ (hS.mem_objDecls hP hg) n (by rw [hS.comps hP, hS.enums hP, hS.target, hS.rw.type]; exact hn)]
       exact global_symsOf hl hP hg hk hn
     · exfalso
       rcases hwf.oneKind _ hs with h | h

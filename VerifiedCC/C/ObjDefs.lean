@@ -86,9 +86,9 @@ theorem Linked.commons_none {L : Linked} (h : ∀ P ∈ L.units, ∀ g ∈ P.glo
     ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.common = true →
       d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
         (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
-        ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+        ∃ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n ∧
         ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
-          volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type := by
+          volRanges L.target (L.comps d'.1) (L.enums d'.1) n d'.2.type = volRanges L.target (L.comps d.1) (L.enums d.1) n d.2.type := by
   intro s _ d hd hc
   obtain ⟨P, hP, hg⟩ := Linked.mem_objDecls_unit hd
   rw [h P hP _ hg] at hc; cases hc
@@ -105,11 +105,11 @@ theorem Linked.commonDefs_agree {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ 
     {d d' : Nat × GlobalVar} (hd : d ∈ L.objDecls s) (hd' : d' ∈ L.objDecls s)
     (hc : d.2.common = true) (hc' : d'.2.common = true) :
     d.2.status = .tentative ∧ d'.2.status = .tentative ∧ d.2.align = d'.2.align ∧
-    ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
-      objSize L.target (L.comps d'.1) d'.2.type.ty = some n ∧
+    ∃ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n ∧
+      objSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = some n ∧
       initBytes L d.1 d.2 n = some (List.replicate n (.int 0)) ∧
       initBytes L d'.1 d'.2 n = some (List.replicate n (.int 0)) ∧
-      volRanges L.target (L.comps d.1) n d.2.type = volRanges L.target (L.comps d'.1) n d'.2.type := by
+      volRanges L.target (L.comps d.1) (L.enums d.1) n d.2.type = volRanges L.target (L.comps d'.1) (L.enums d'.1) n d'.2.type := by
   obtain ⟨hst, hi, -, -, n, hn, hal⟩ := hwf.commons s hs d hd hc
   obtain ⟨hst', hi', -, -, n', hn', -⟩ := hwf.commons s hs d' hd' hc'
   obtain ⟨ha, hv⟩ := hal d' hd' hc'
