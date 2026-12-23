@@ -937,6 +937,13 @@ private def ids23? (src : String) : Option (List String) :=
 #guard ids23? "enum count { N = 1, WIDE = 4294967296UL }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
   some ["slice.expr"]
 #guard ids? "enum count { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" = some []
+-- A member of an enumeration with the fixed underlying type `bool` is
+-- one byte, so it has no slice kind (`Slice.enumSliceKind?`) and stays
+-- out of structures and unions (`Slice.memberEnumOk`; docs/design/ENUMS.md
+-- E3-i keeps `CType.boolHeld`'s exclusion for it), here beside an
+-- `unsigned char`; one with the fixed underlying type `unsigned int` is in.
+#guard (ids23? "enum B : bool { F, T }; union u { enum B b; unsigned char c; } g;").map (·.contains "slice.type") = some true
+#guard ids23? "enum W : unsigned int { F, T }; union u { enum W w; unsigned v; } g;" = some []
 
 /-! String literals (the strings slice) are in the slice as expressions: a
 literal designates its array object, which the compiler emits as a

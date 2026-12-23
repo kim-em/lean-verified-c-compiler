@@ -95,23 +95,40 @@ def accepted (src : String) : Bool :=
   some []
 #guard ids? "struct s { char c; int i; }; int f(void) { struct s a[2]; a[0].c = 1; return a[0].c; }" ==
   some []
--- An enumerated member reached only through a pointer member, by a pointer.
+-- An enumerated member of the slice reached only through a pointer
+-- member, by a pointer, is in (docs/design/ENUMS.md E3-i); one outside
+-- the slice (a one-byte `packed` enumeration) is refused.
 #guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g;" ==
+  some []
+#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g;" ==
   some ["slice.type"]
-#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q) { }" ==
+#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q) { }" ==
   some ["slice.type"]
-#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q); void h(void) { f(0); }" ==
+#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q); void h(void) { f(0); }" ==
   some ["slice.type"]
 -- An unused declaration reaching one is the link check's (`CLinkCheck.enumOK`), not the unit's.
-#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q);" == some []
-#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g; void f(struct out *q);" ==
+#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q);" == some []
+#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g; void f(struct out *q);" ==
   some ["slice.type"]
 -- A volatile member, even if never stored to.
 #guard ids? "struct s { volatile int v; int x; } g = { 1, 2 };" == some ["slice.type"]
 
--- a member of an enumerated type (no values of the type in the semantics)
-#guard ids? "enum e { A, B }; struct s { enum e k; int x; } g;" == some ["slice.type", "slice.type"]
+-- a member of a multi-byte enumerated type is in (docs/design/ENUMS.md
+-- E3-i: `Slice.memberEnumOk`), loaded, stored and initialised; a
+-- one-byte (`packed`) one, an enumerated bit-field and an enumerated
+-- parameter of a member's function type stay out
+#guard ids? "enum e { A, B }; struct s { enum e k; int x; } g;" == some []
+#guard ids? "enum e { A, B }; struct s { enum e k; int x; }; int f(void) { struct s v = { B, 1 }; v.k = A; return v.k + v.x; }" ==
+  some []
+#guard ids? "enum __attribute__((packed)) e { A }; struct s { enum e k; int x; } g;" == some ["slice.type", "slice.type"]
+#guard ids? "enum e { A, B }; struct s { enum e k : 3; int x; } g;" == some ["slice.type", "slice.type"]
 #guard ids? "enum e { A }; struct s { void (*f)(enum e); int x; } g;" == some ["slice.type", "slice.type"]
+-- a union of an enumerated member and an `unsigned` of its size covers
+-- all of it (`Slice.unionFull`), so it needs no initialiser
+#guard ids? "enum e { A }; union u { enum e k; unsigned v; }; int f(void) { union u x; x.v = 1; return x.v; }" == some []
+-- a static structure holding an enumerated array initialised from a wide
+-- string (`Slice.checkGlobalEnumStr`; c17-139)
+#guard ids? "enum E { A = 0 }; struct S { enum E m[3]; int x; }; struct S s = { U\"ab\", 1 };" == some ["slice.init"]
 -- a volatile member (and an initialiser of it: no store of the slice)
 #guard ids? "struct s { volatile int v; int x; }; int f(void) { struct s v = { 1, 2 }; return v.x; }" ==
   some ["slice.type", "slice.init", "slice.member"]
@@ -374,11 +391,14 @@ def fpEnum : QualType :=
   .mk (.pointer (.mk (.function (.mk intTy [.mk (.enum 0) {} none] false true)) {} none)) {} none
 
 /-- A member aligned beyond its type's alignment (`_Alignas(8) int`, at a
-divisible offset) is outside the slice; a member of an enumerated type
-or a pointer to a function taking one too. -/
+divisible offset) is outside the slice; a member of a complete
+multi-byte enumerated type is in it (docs/design/ENUMS.md E3-i), of an
+incomplete one (the empty table) not, and a pointer to a function taking
+one is not. -/
 theorem comp_member_align_enum :
     Slice.compOk #[comp #[{ name := some "x", type := intTy, offset := 8, align := 8 }] 16 8] #[] 0 = false ∧
-      Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] esE 0 = false ∧
+      Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] esE 0 = true ∧
+      Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] #[] 0 = false ∧
       Slice.compOk #[comp #[{ name := some "f", type := fpEnum, offset := 0, align := 8 }] 8 8] esE 0 = false := by
   decide +kernel
 
@@ -750,11 +770,14 @@ def knrRootSrc (m : String) (proto : Bool := false) : String :=
 /-- **A definition's parameters are roots of the walk** at the type it
 is entered at (`Slice.funRoots`, `Slice.defType`), from source (Codex on
 PR #907): a K&R definition whose only mention of a structure with an
-enumerated member is its parameter's type is refused, as the prototype
-form is; with an `int` member, both are accepted. -/
+atomic member is its parameter's type is refused, as the prototype
+form is; with an `int` member, or (since docs/design/ENUMS.md E3-i) an
+enumerated one, both are accepted. -/
 theorem enum_reach_knr : True := by
-  run_tac expectEq (ids? (knrRootSrc "enum E")) (some ["slice.type"])
-  run_tac expectEq (ids? (knrRootSrc "enum E" (proto := true))) (some ["slice.type"])
+  run_tac expectEq (ids? (knrRootSrc "_Atomic int")) (some ["slice.type"])
+  run_tac expectEq (ids? (knrRootSrc "_Atomic int" (proto := true))) (some ["slice.type"])
+  run_tac expectEq (ids? (knrRootSrc "enum E")) (some [])
+  run_tac expectEq (ids? (knrRootSrc "enum E" (proto := true))) (some [])
   run_tac expectEq (ids? (knrRootSrc "int")) (some [])
   run_tac expectEq (ids? (knrRootSrc "int" (proto := true))) (some [])
   trivial
