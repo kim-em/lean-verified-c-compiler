@@ -7379,25 +7379,34 @@ reveal (`Mem.RevealMore`, as `RedUB.placed`) the values read fail the
 checks of the rule they select: no next argument of `T` there
 (7.16.1.1p2). The reads, and so the checks, are the same at every
 placement for every list `va_start` or `va_copy` writes and every byte
-copy of one, and for every list an environment writes (integer bytes:
-`RevealFrags` steps over them, `intBytes` ignores addresses, and a
-`Mem.IntToPtr` candidate is an exposed block with an address, which
-`Mem.RevealMore`, setting addresses only, does not add while every
-exposed block has one, `ExpAddr`, which every step keeps), reading an
-area a call laid out (`vaArgBad_harmless`: integer offsets, pointer
-members whole or of integer bytes, a slot holding no piece of a pointer
-to an object without an address, and `ExpAddr`; then `vaArgBad` holds
-only where the redex has no `Red` step). They
-can differ only where the program wrote pieces of a pointer to an
-object that has no address yet into the list's offsets, into its
-pointer members other than as a whole pointer, or into an argument's
-slot in the register save or overflow area: `memcpy((char *)ap[0].reg_save_area + 8, &px, 4)`
-then `va_arg(ap, unsigned)` reads the low bytes of `px`'s address, which
-the placement chooses, and is undefined if one placement makes the value
+copy of one, reading an area a call laid out (`vaArgBad_harmless`:
+integer offsets, whole pointers as pointer members, `overflow_arg_area`
+one to a block, and an integer argument's slot holding no piece of a
+pointer to an object without an address; then `vaArgBad` holds only
+where the redex has no `Red` step). They can differ only
+where the program wrote pieces of a pointer to an object that has no
+address yet into the list's offsets, into its pointer members other than
+as a whole pointer, or into an argument's slot in the register save or
+overflow area: `memcpy((char *)ap[0].reg_save_area + 8, &px, 4)` then
+`va_arg(ap, unsigned)` reads the low bytes of `px`'s address, which the
+placement chooses, and is undefined if one placement makes the value
 unrepresentable as an `int`. C17 gives that storage no meaning (7.16p3:
 the list is an object of an unspecified type that only the macros
-manage; 7.16.1.1p2 reads "the actual next argument"), so this is no
-departure from C17: a `va_arg` C17 defines is not made undefined.
+manage; 7.16.1.1p2 reads "the actual next argument"), so for these lists
+this is no departure from C17. *Less defined than C17 (7.16.1.1p2) for a
+list the environment wrote whose overflow or register-save address
+decodes ambiguously (`Mem.IntToPtr`'s `.two`, e.g. next to a zero-size
+block): `vaArgBad` may judge a reading C steps by; kept out by*
+`slice.abi` (`va_list` parameters refused, tests/intake/reject/valist-param.c)
+and `CallInTarget` (no call in to a variadic definition,
+`SemTestsCallSpec.callInTarget_not_variadic`), so no compiled unit's
+`va_arg` reads an environment list. For example, integer bytes `0x1010`
+as `overflow_arg_area`, with a 16-byte block at `0x1000`, a 16-byte one
+at `0x1010` and a zero-size one at `0x1010`, decode for `Red` as the
+first two (the cursor at the end of the first, as the slot record
+expects), and for `VaArgRead` also as the last two, a cursor no record
+matches. Admitting `va_list` parameters (or calls in to variadic
+definitions) must close this first.
 
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use

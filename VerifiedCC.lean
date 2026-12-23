@@ -541,6 +541,7 @@ import VerifiedCC.C.SemTestsCompLitBF
 import VerifiedCC.C.SemTestsCompLitFrontend
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsVarargsFrontend
+import VerifiedCC.C.VaArgBadHarmless
 import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsAsmFrontend
 import VerifiedCC.C.SemTestsVolCopyFrontend

@@ -1513,6 +1513,10 @@ types, `nodeF` for `double`). Every other operand and type is a
 completeness limit with its own message (tests/intake/reject/va-arg-*.c).
 A `va_list *` cannot reach it: a pointer to an array of structures is
 outside the slice by its type, and a `va_list` parameter by `slice.abi`.
+Admitting `va_list` parameters (the deferred design) must first close
+the departure an environment list brings: `C.RedUB.vaArgBad` may judge
+an ambiguous decoding of its integer-byte addresses that `C.Red` steps
+by (docs/C-SEMANTICS.md, *Variadic functions*).
 
 The lowering emits one IR instruction, `Instr.vaArg x p fn`, whose rules
 (`InstrStep.vaArgReg` ... `vaArgSseOvf`) are the memory operations of
