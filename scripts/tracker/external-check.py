@@ -95,6 +95,11 @@ LAYOUT_KEYS = ("srcDir", "buildDir", "packagesDir")
 # LEAN_NUM_THREADS of the build: at most this.
 MAX_JOBS = 8
 TIMEOUT = 4 * 3600
+# Where run_group spools each step's output: the check's scratch
+# directory (never /tmp, RAM on the shared host), and how much of each
+# stream is kept (the tail).
+SPOOL = None
+KEEP = 4 << 20
 
 
 class Refused(Exception):
@@ -123,7 +128,7 @@ def run(cmd, cwd=None, env=None, timeout=None, check=True, timeout_is_trouble=Fa
     timeout = TIMEOUT if timeout is None else timeout
     try:
         p = procgroup.run_group(cmd, timeout, cwd=cwd, env=base_env() if env is None else env, input=None,
-                                taken=TAKEN)
+                                taken=TAKEN, keep=KEEP, tmpdir=SPOOL)
     except OSError as e:
         raise Trouble(f"cannot run {cmd[0]}: {e}") from e
     except subprocess.TimeoutExpired as e:
@@ -375,7 +380,7 @@ def write_record(path, entries, name, rec, reload_rows=None):
 
 
 def main(argv=None):
-    global TIMEOUT
+    global TIMEOUT, SPOOL
     ap = argparse.ArgumentParser(prog="external-check.py", allow_abbrev=False,
                                  description="Check one row of externals.toml and record the result.")
     ap.add_argument("name")
@@ -402,6 +407,11 @@ def main(argv=None):
         return 2
     if not 0 < a.timeout <= 7 * 24 * 3600:
         print("external-check: --timeout must be 1 to 604800 seconds", file=sys.stderr)
+        return 2
+    sp = os.path.realpath(a.scratch)
+    if sp == "/tmp" or sp.startswith("/tmp/"):
+        print("external-check: the scratch directory may not be under /tmp (RAM on the shared host);"
+              " use /var/tmp", file=sys.stderr)
         return 2
     if ":" in os.path.abspath(a.scratch):
         print("external-check: the scratch directory's path has a ':', which LEAN_PATH cannot carry",
@@ -437,6 +447,8 @@ def main(argv=None):
     try:
         os.makedirs(a.scratch, exist_ok=True)
         a.scratch_dir = tempfile.mkdtemp(prefix="external-check.", dir=os.path.abspath(a.scratch))
+        SPOOL = os.path.join(a.scratch_dir, "spool")
+        os.mkdir(SPOOL)
     except OSError as e:
         print(f"external-check: cannot make a scratch directory in {a.scratch}: {e}", file=sys.stderr)
         return 2

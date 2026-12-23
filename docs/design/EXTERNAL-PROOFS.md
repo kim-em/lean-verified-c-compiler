@@ -49,7 +49,9 @@ a later body could change its truth with its listing unchanged.
 ## The check: `python3 -I scripts/tracker/external-check.py NAME`
 
 It runs locally, or in an opt-in job, never on the merge path, with
-scratch under `/var/tmp`. In order:
+scratch under `/var/tmp` (a scratch directory under `/tmp`, which is RAM
+on the shared host, is refused); each step's output is spooled in the
+scratch directory and only its last 4 MiB kept. In order:
 
 1. It validates the row.
 2. It clones the repository and checks out the commit.

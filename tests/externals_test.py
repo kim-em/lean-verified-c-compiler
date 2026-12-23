@@ -38,8 +38,13 @@ def check(name, ok, detail=""):
         print(f"FAIL externals: {name}{(': ' + detail) if detail else ''}")
 
 
-work = tempfile.mkdtemp(prefix="externals-test.", dir=os.path.abspath(os.environ.get("TMPDIR") or "/var/tmp"))
+_base = os.path.realpath(os.environ.get("TMPDIR") or "/var/tmp")
+if _base == "/tmp" or _base.startswith("/tmp/"):
+    _base = "/var/tmp"  # /tmp is RAM on the shared host
+work = tempfile.mkdtemp(prefix="externals-test.", dir=_base)
 atexit.register(shutil.rmtree, work, True)
+# Scratch and build output stay off /tmp (RAM on the shared host).
+assert not (os.path.realpath(work) + "/").startswith("/tmp/"), f"externals_test: scratch {work} is under /tmp"
 PROGRAMS = os.path.join(ROOT, "scripts", "tracker", "programs.toml")
 C40 = "0123456789abcdef0123456789abcdef01234567"
 
@@ -485,6 +490,14 @@ if ready:
               p_.returncode == 2 and "cannot write the registry's records" in p_.stdout
               and open(externalrows.RESULTS, "rb").read() == before, p_.stdout[-300:])
         run_check("a branch name for the commit is refused before any check", "main", 2, "branch or tag")
+        p_ = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "external-check.py"),
+                             "nauty-canon", "--externals", write(os.path.join(work, "tmp.toml"), toml_row(commit=g_sha)),
+                             "--programs", PROGRAMS, "--external-list", ext_list, "--statements", stmts_list,
+                             "--elided", no_elided, "--results", os.path.join(work, "tmp-results.json"),
+                             "--scratch", "/tmp", "--no-write"],
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        check("checker: a scratch directory under /tmp is refused before anything runs",
+              p_.returncode == 2 and "may not be under /tmp" in p_.stdout, p_.stdout[-300:])
         run_check("more than 8 build threads is refused", g_sha, 2, "-j must be 1 to 8", jobs_=9)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
         check("checker: the fixture variants are made", False, str(e)[-500:])
