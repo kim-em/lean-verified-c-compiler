@@ -1507,9 +1507,12 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   a header whose existence alone changes the AST is not checked
   (#1482). The compilers, probes and verifiers the script runs are the
   ones the host's `PATH` selects (`lean-cc`'s host preprocessor `gcc`,
-  and `bash` for `bench/fetch.sh`): the script removes the environment
-  variables that change their search paths or options, but which
-  programs `PATH` names is a premise about the host, not checked.
+  and `bash` for `bench/fetch.sh`): each child gets only an allowlisted
+  environment (`scripts/tracker/childenv.py`: `PATH`, `HOME`,
+  `LC_ALL=C` and the few variables that program needs), and
+  `fetch.sh` is accepted only with its success output for the record,
+  but which programs `PATH` names is a premise about the host, not
+  checked.
 
 ## 2. Semantics
 

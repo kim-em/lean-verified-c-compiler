@@ -42,6 +42,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
+import childenv  # noqa: E402
 import procgroup  # noqa: E402
 import tomlsubset  # noqa: E402
 
@@ -1498,8 +1499,7 @@ def _collect(argv):
     # compilers, so each level is the level its results are shown under;
     # and none of GCC's that add to its search paths or make it write
     # dependency files (SEARCH_UNSET_ENV: CPATH, ...), so a compile reads
-    # only the include directories its row names. The same lists
-    # theorem-ast.py removes (its controlled_env).
+    # only the include directories its row names.
     for v in br.UNSET_ENV + br.SEARCH_UNSET_ENV:
         os.environ.pop(v, None)
     # The file checked and published (its real path), not a symlink to it.
@@ -1532,9 +1532,18 @@ def _collect(argv):
         manifest = {}
     records = sorted({p.record for p in progs if p.record != "repo"})
     verifying = bool(records) and not a.no_verify
+    # bench/fetch.sh --verify-only as theorem-ast.py runs it
+    # (childenv.verify_records): in an environment built from nothing but
+    # the cache, the manifest and TMPDIR, accepted only with its success
+    # output for these records (an exit status 0 alone is not enough).
+    def verify_inputs():
+        return childenv.verify_records(records, cache=os.environ.get("BENCH_CACHE"),
+                                       manifest=os.environ.get("BENCH_MANIFEST"), tmpdir=os.environ.get("TMPDIR"))
     if verifying:
-        v = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records)
-        if v.returncode != 0:
+        v_ok, v_out = verify_inputs()
+        sys.stdout.write(v_out)
+        sys.stdout.flush()
+        if not v_ok:
             print("collect: the cached inputs do not verify; run bench/fetch.sh " + " ".join(records),
                   file=sys.stderr)
             return 1
@@ -1707,9 +1716,10 @@ def _collect(argv):
     # refreshed by another checkout meanwhile): checked only if they still
     # verify against the same manifest.
     if verifying:
-        again = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records,
-                               stdout=subprocess.DEVNULL)
-        if again.returncode != 0 or input_fingerprints(br)["manifest_sha256"] != manifest_sha:
+        again_ok, again_out = verify_inputs()
+        if not again_ok:
+            sys.stderr.write(again_out)
+        if not again_ok or input_fingerprints(br)["manifest_sha256"] != manifest_sha:
             print("collect: the cached inputs no longer verify after the builds; published as not checked",
                   file=sys.stderr)
             out["inputs_checked"] = False

@@ -44,9 +44,9 @@ the host's system headers (spelled and resolving under the search list
 of gcc, the host compiler lean-cc's intake runs, or the frontend's own
 bundled headers in its private header cache), each by a spelling the
 same on every host (units_reads_ok), and nothing else. The compiles, the
-probe and bench/fetch.sh run in a controlled environment (controlled_env:
-without GCC's search-path and dependency-file variables, compiler option
-overrides, shell startup files and TAR_OPTIONS), and each unit's record
+probe and bench/fetch.sh each run in an environment built from nothing
+(childenv.child_env: PATH, HOME, LC_ALL=C and what that program needs),
+fetch.sh accepted only with its success output, and each unit's record
 must give the row's include directories and defines as its preprocessor
 arguments, and no include-path variable. A row of several units the rule refuses is that
 row's FAIL. The module lists
@@ -98,6 +98,7 @@ import tempfile
 sys.dont_write_bytecode = True  # read-only in --check: no caches in the checkout
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "scripts", "tracker"))
+import childenv  # noqa: E402
 import theoremrows  # noqa: E402
 
 THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
@@ -273,22 +274,29 @@ def sha256_file(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def record_of(lean_cc, args, src, cwd, d, env=None):
+def record_of(lean_cc, args, src, cwd, d, xdg=None):
     """The AST record of `lean-cc ARGS -o OBJ -fvcc-ast-record=REC`, run
     from `cwd`, OBJ and REC in the directory `d` (`src` the source as ARGS
     names it, for reading lean-cc's refusals); RuntimeError if lean-cc
     failed (an exit status other than 0, or a bug line or panic, as
     collect.py counts them), wrote no object or an empty one, or recorded
     a unit document that does not have the record's digest. lean-cc runs
-    in the controlled environment (controlled_env, with `env`'s additions),
-    and a record that says it read an include-path variable (its
+    in an environment built from nothing (childenv.child_env) with only
+    what it reads: PATH (its host compiler and tools), HOME, LC_ALL=C, an
+    absolute TMPDIR (its scratch files) and XDG_CACHE_HOME, the
+    frontend's header cache: `xdg`, or one of its own in `d`. It is a
+    compiled program, needing no LEAN_PATH or lake environment. A
+    record that says it read an include-path variable (its
     source.cpath or source.cIncludePath not empty) is refused: an include
     directory the row does not name is no input of the unit's."""
     rec = os.path.join(d, "unit.rec.json")
     obj = os.path.join(d, "unit.o")
     cmd = [lean_cc, *args, "-o", obj, "-fvcc-ast-record=" + rec]
+    if xdg is None:
+        xdg = os.path.join(d, ".xdg")
+        os.makedirs(xdg, exist_ok=True)
     p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-                       env=controlled_env(**(env or {})))
+                       env=childenv.child_env(TMPDIR=scratch_root(), XDG_CACHE_HOME=xdg))
     if p.returncode != 0:
         transcript(p.stdout)
         raise RuntimeError(f"lean-cc failed (exit status {p.returncode}; its output is on stderr)")
@@ -313,29 +321,6 @@ def record_of(lean_cc, args, src, cwd, d, env=None):
         raise RuntimeError(f"the record says the compile read an include-path variable ({paths!r}), which the row"
                            " does not name")
     return r
-
-
-# Variables of a shell (a startup file it reads: bash's BASH_ENV, sh's ENV)
-# and of tar (TAR_OPTIONS) that would change what bench/fetch.sh verifies.
-SHELL_UNSET_ENV = ("BASH_ENV", "ENV", "TAR_OPTIONS")
-
-
-def controlled_env(**extra):
-    """The environment of every compiler, probe and verifier this script
-    runs: the caller's, without the variables that change a compiler's
-    options behind its command line or add to GCC's search paths or make
-    it write dependency files (bench/run.py's UNSET_ENV and
-    SEARCH_UNSET_ENV, the lists collect.py removes for its compiles too:
-    CPATH, C_INCLUDE_PATH, CPLUS_INCLUDE_PATH, OBJC_INCLUDE_PATH,
-    LIBRARY_PATH, GCC_EXEC_PREFIX, COMPILER_PATH, DEPENDENCIES_OUTPUT,
-    SUNPRO_DEPENDENCIES, ...) and without SHELL_UNSET_ENV; then `extra`.
-    Which programs PATH selects (gcc, bash) stays the host's premise
-    (docs/TRUST.md)."""
-    br = bench_run()
-    drop = set(br.UNSET_ENV) | set(br.SEARCH_UNSET_ENV) | set(SHELL_UNSET_ENV)
-    env = {k: v for k, v in os.environ.items() if k not in drop}
-    env.update(extra)
-    return env
 
 
 # The headers the frontend bundles (LeanCFrontend.Headers.headers, the same
@@ -432,6 +417,24 @@ def cache_roots():
             os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))}
 
 
+def in_cache(p, strict=True):
+    """Whether the absolute name `p` is inside a bench cache (cache_roots;
+    `strict`: not a cache's own directory), by collect.py's root
+    precedence (Build.source): the innermost of the caches and this
+    repository that contains it wins, so with a cache that contains the
+    checkout ($BENCH_CACHE=/work, the checkout /work/lvcc) the
+    repository's files are not fetched, while the repository's own
+    .cache/bench, inside it, is a cache."""
+    p = os.path.normpath(p)
+    roots = [(c, "cache") for c in cache_roots()] + [(r, "repo") for r in {os.path.abspath(REPO),
+                                                                           os.path.realpath(REPO)}]
+    hits = [(len(t), kind, t) for t, kind in roots if os.path.commonpath([p, t]) == t]
+    if not hits:
+        return False
+    _, kind, t = max(hits)
+    return kind == "cache" and (p != t or not strict)
+
+
 _BENCH_RUN = []
 
 
@@ -459,13 +462,12 @@ def fetched(path):
     one inside a bench cache that is a symbolic link (a record directory,
     a directory under one, or the file itself, pointing anywhere:
     bench/run.py's compile_input_records refuses such a name too, fetch.sh
-    never creating one); or the path it ends at is in a cache."""
-    caches = cache_roots()
-
-    def inside(p, strict=True):
-        return any((p != c or not strict) and os.path.commonpath([p, c]) == c for c in caches)
+    never creating one); or the path it ends at is in a cache (in_cache,
+    the innermost root winning: a repository spelling that enters a
+    record through a link still ends in the cache)."""
     names, end = walk(path)
-    return any(inside(n) and os.path.islink(n) for n in names) or inside(os.path.realpath(end), strict=False)
+    return (any(in_cache(n) and os.path.islink(n) for n in names)
+            or in_cache(os.path.realpath(end), strict=False))
 
 
 def module_text(row, doc, headers, command, src_sha):
@@ -644,9 +646,8 @@ def in_record(record, path):
     `record`: the kernel passes through no symbolic link inside a bench
     cache to open it (bench/run.py refuses such a name, fetch.sh never
     making one; walk), and it ends in $BENCH_CACHE/RECORD."""
-    caches = cache_roots()
     names, end = bench_run().kernel_names(path)
-    if any(os.path.islink(n) and any(n != c and os.path.commonpath([n, c]) == c for c in caches) for n in names):
+    if any(os.path.islink(n) and in_cache(n) for n in names):
         return False
     top = os.path.join(bench_cache(), record)
     return os.path.commonpath([os.path.realpath(end), top]) == top
@@ -675,20 +676,22 @@ def host_system_dirs(cwd):
     from: the `#include <...>` search list of `gcc -E -v` (the host
     compiler lean-cc's intake runs, LeanCFrontend.Options.hostCC "gcc"),
     run from the compile's directory `cwd` as the frontend's host
-    preprocessor runs it (the controlled environment, LC_ALL=C, no LANG or
-    LANGUAGE). Only absolute entries are kept (a relative one is refused
-    by omission: a read under it is no host header). RuntimeError if the
-    list cannot be read."""
-    env = controlled_env(LC_ALL="C")
-    env.pop("LANG", None)
-    env.pop("LANGUAGE", None)
+    preprocessor runs it (an environment built from nothing,
+    childenv.child_env: PATH, HOME, LC_ALL=C and an absolute TMPDIR), its
+    output read as UTF-8, as the frontend reads names. Only absolute
+    entries are kept (a relative one is refused by omission: a read under
+    it is no host header). RuntimeError if the list cannot be read."""
     try:
         p = subprocess.run(["gcc", "-E", "-v", "-x", "c", os.devnull], cwd=cwd, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.PIPE, text=True, errors="replace", env=env)
+                           stderr=subprocess.PIPE, env=childenv.child_env(TMPDIR=scratch_root()))
     except OSError as e:
         raise RuntimeError(f"the host compiler's include search list (gcc -E -v) cannot be read: {e}") from e
+    try:
+        err = p.stderr.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise RuntimeError(f"the host compiler's include search list (gcc -E -v) is not UTF-8 ({e})") from e
     dirs, inlist = [], False
-    for line in p.stderr.splitlines():
+    for line in err.splitlines():
         if line.startswith("#include <...> search starts here:"):
             inlist = True
         elif line.startswith("End of search list."):
@@ -727,7 +730,9 @@ def units_reads_ok(rec, r, d, system_dirs, frontend_root):
     - An absolute name must be spelled under one of `system_dirs`
       (host_system_dirs, as the host lists them) and resolve (realpath)
       under that directory's own realpath, into neither this repository
-      nor a bench cache: no alias through a link outside the list.
+      nor a bench cache, by a route through no symbolic link inside this
+      repository: no alias through a link outside the list, nor through
+      the checkout (one below a system root).
     - Or it is one of the frontend's bundled headers (FRONTEND_HEADERS) in
       its header directory, a child `include-...` of `frontend_root` (the
       replay's private cache of the frontend, `cfrontend` under the
@@ -742,6 +747,7 @@ def units_reads_ok(rec, r, d, system_dirs, frontend_root):
     repo_real = os.path.realpath(REPO)
     caches = cache_roots()
     fe_real = os.path.realpath(frontend_root)
+    repo_tops = {os.path.abspath(REPO), repo_real}
     bad = set()
     for x in reads:
         a = os.path.join(d, x)
@@ -757,7 +763,9 @@ def units_reads_ok(rec, r, d, system_dirs, frontend_root):
                       and real == os.path.join(fe_real, fe))
             else:
                 ok = (any(spelled_under(x, s) is not None and under(real, os.path.realpath(s)) for s in system_dirs)
-                      and not under(real, repo_real) and not any(under(real, c) for c in caches) and not fetched(a))
+                      and not under(real, repo_real) and not any(under(real, c) for c in caches) and not fetched(a)
+                      and not any(os.path.islink(n) and any(under(os.path.normpath(n), t) for t in repo_tops)
+                                  for n in bench_run().kernel_names(x)[0]))
         elif first == "repo":
             ok = under(real, repo_real) and not fetched(a)
         elif first == "cache":
@@ -801,7 +809,7 @@ def elaborate_units(row, lean_cc):
             sha = sha256_file(src)
             out = os.path.join(d, f".out{k}")
             os.mkdir(out)
-            r = record_of(lean_cc, unit_args(rec, k), spelled(base, path), d, out, env={"XDG_CACHE_HOME": xdg})
+            r = record_of(lean_cc, unit_args(rec, k), spelled(base, path), d, out, xdg=xdg)
             # The record's own account of the unit's preprocessing: the
             # row's include directories and defines, in order.
             want = ["-I" + spelled(b, i) for b, i in rec["incs"]] + rec["defs"]
@@ -936,7 +944,9 @@ def verify_record(record):
     nauty, included); else (missing, why). `missing` is true only if
     nothing is at $BENCH_CACHE/RECORD, the one case that may be a SKIP; a
     record the manifest does not name, or an entry that is not a real
-    directory (a file, a link), or one that does not verify, is false."""
+    directory (a file, a link), or one that does not verify, is false.
+    fetch.sh runs as childenv.verify_records runs it: in an environment
+    built from nothing, and accepted only with its success output."""
     try:
         known = manifest_records()
     except (OSError, UnicodeDecodeError) as e:
@@ -952,16 +962,13 @@ def verify_record(record):
         return False, f"the record {record}'s entry in the bench cache cannot be read: {e}"
     if not stat.S_ISDIR(st.st_mode):
         return False, f"the record {record}'s entry in the bench cache ({top}) is not a real directory"
-    try:
-        p = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only", "--", record],
-                           cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-                           env=controlled_env(BENCH_CACHE=bench_cache(), BENCH_MANIFEST=MANIFEST,
-                                              TMPDIR=scratch_root()))
-    except OSError as e:
-        return False, f"bench/fetch.sh --verify-only cannot be run for the record {record}: {e}"
-    if p.returncode != 0:
-        transcript(p.stdout)
-        return False, f"bench/fetch.sh --verify-only refuses the record {record} (its output is on stderr)"
+    ok, out = childenv.verify_records([record], cache=bench_cache(), manifest=MANIFEST, tmpdir=scratch_root())
+    if not ok and out.startswith(childenv.LAUNCH_FAILED):
+        return False, f"{out} (the record {record})"
+    if not ok:
+        transcript(out)
+        return False, (f"bench/fetch.sh --verify-only refuses the record {record}, or does not say it verified it"
+                       " (its output is on stderr)")
     return None
 
 
@@ -1016,6 +1023,9 @@ def units_row(r, a):
         print(f"wrote {r['ast']}")
         return 0
     regen = "(regenerate it with scripts/tracker/theorem-ast.py)"
+    # A malformed module is not overwritten by a regeneration (its wrapper
+    # is not the generated one's): moved aside first.
+    malformed = "(move the malformed module aside, then regenerate it with scripts/tracker/theorem-ast.py)"
     try:
         with open(path, encoding="utf-8") as f:
             old = f.read()
@@ -1024,15 +1034,15 @@ def units_row(r, a):
         return 1
     listed = listed_headers(old)
     if listed is None:
-        say("FAIL", r["program"], f"{r['ast']} has no well-formed list of system headers {regen}")
+        say("FAIL", r["program"], f"{r['ast']} has no well-formed list of system headers {malformed}")
         return 1
     why = units_document_ok(old, n)
     if why is not None:
-        say("FAIL", r["program"], f"{r['ast']} {why} {regen}")
+        say("FAIL", r["program"], f"{r['ast']} {why} {malformed}")
         return 1
     recorded = SOURCE_LINE.findall(old)
     if len(recorded) != n:
-        say("FAIL", r["program"], f"{r['ast']} has not exactly {n} Source lines, one per unit {regen}")
+        say("FAIL", r["program"], f"{r['ast']} has not exactly {n} Source lines, one per unit {malformed}")
         return 1
     # The module is this row's (its units, in order, their commands and
     # sources, its namespace), and each source of this repository has the

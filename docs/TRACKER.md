@@ -41,6 +41,7 @@ own page.
 | `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements, the fact in words (`summary`) and proofs |
 | `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
 | `scripts/tracker/theorem-proofs.py` | checks each statement's shape, world and fact, the math module's purity, and that each proof `theorems.toml` names proves its statement through the fact, with the standard axioms only (see *Theorems*) |
+| `scripts/tracker/childenv.py` | the environment each program the tracker's checks launch gets (built from nothing: `PATH`, `HOME`, `LC_ALL=C` and what that program needs), and `bench/fetch.sh --verify-only` run in it, accepted only with its success output for the records named (`collect.py`'s verifications, `theorem-ast.py`'s) |
 | `scripts/tracker/theoremrows.py` | the rows of `theorems.toml`, validated once for its three readers (`theorem-ast.py`, `theorem-proofs.py`, `generate.py`) |
 | `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deployment-check tests need `jq`, which CI installs) |
 
@@ -1216,10 +1217,19 @@ given); another record's file, a host file elsewhere (an absolute
 include of a local SDK's header, a link of the repository's or the
 record's pointing outside, an alias of a system header through a link
 outside the search list) and a file of the row's own by an absolute
-spelling are refused. The compiles, the search-list probe and
-`bench/fetch.sh` run without GCC's search-path and dependency-file
-variables (`bench/run.py`'s lists, which `collect.py` removes too),
-shell startup files and `TAR_OPTIONS`. The frontend's own headers, named
+spelling are refused, as is an absolute name whose route passes through
+a symbolic link inside this repository. When the bench cache contains
+the checkout, the innermost of the two decides whether a file is the
+repository's, as in `collect.py`. The compiles, the search-list probe
+and `bench/fetch.sh` each get an environment built from nothing
+(`scripts/tracker/childenv.py`: `PATH`, `HOME`, `LC_ALL=C` and the
+variables that program needs: an absolute `TMPDIR`, the frontend's
+private header cache for the compiles, the pinned cache and manifest for
+`fetch.sh`), and `fetch.sh` counts only with its success output for the
+record. A unit whose document depends on the time of the replay
+(`__DATE__`, `__TIME__`) or on a source file's modification time
+(`__TIMESTAMP__`, which no digest covers) is not reproduced by the
+check unless those match. The frontend's own headers, named
 `<cfrontend-include>/…`, belong to the pinned frontend and are not
 listed. A row of several units the rule refuses is that row's FAIL, the
 other rows still checked; a record `tests/MANIFEST` does not name, or a
