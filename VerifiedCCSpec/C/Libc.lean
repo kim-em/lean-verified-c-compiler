@@ -293,11 +293,15 @@ rest of the library's state that `getchar` reads or writes is its own,
 outside the memory the operations model: the pointer object `stdin`
 (glibc's, which `<stdio.h>` declares), the stream's control object (on
 glibc, `_IO_2_1_stdin_` at startup), its end-of-file and error
-indicators and its buffer. A call of `getchar` that accesses that state
-while it is modeled memory (a unit uses a declaration of `stdin`, so
-that it is one of the unit's symbols, `C.unitSyms`) is outside the
-contract, as for `putchar` and `stdout`; an unused declaration, through
-`<stdio.h>`, does not make it modeled (C17 6.9p5).
+indicators and its buffer. The contract admits no read of it, so it
+must not be modeled memory: a world that installs this contract refuses
+a link in which a unit uses a declaration of `stdin` (or of
+`_IO_2_1_stdin_`), so that it is one of the unit's symbols
+(`C.unitSyms`), or defines one (`TrackerTheorems.Common.StdinFits`, a
+conjunct of `WorldFits`); an unused declaration, through `<stdio.h>`,
+does not make it modeled (C17 6.9p5). Storage of that state the
+environment announces (`EnvOp.alloc`) is outside the contract, as for
+`putchar` and `stdout`.
 
 *Type.* The contract gives `getchar`'s type (`getcharTy`), so a call is
 checked against it (`ExtDefOK`): a unit that declares `getchar` with an

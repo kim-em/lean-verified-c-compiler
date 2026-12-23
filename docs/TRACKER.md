@@ -1007,8 +1007,9 @@ program has:
   output functions `putchar`, `printf`, `puts` and `fputs`, and
   `getchar`, only, with glibc's types, `Common.LibFits`, and in a world
   with `fputs` glibc's object `stdout`, which the units declare and do
-  not define; a `stdin` exactly when `getchar` is listed, and not
-  `getchar` with `fputs`, `Common.StdinFits`; `int main(void)` defined once, and a link whose startup the
+  not define; a `stdin` exactly when `getchar` is listed, not
+  `getchar` with `fputs`, and with `getchar` no unit using or defining
+  the object `stdin` (or `_IO_2_1_stdin_`), `Common.StdinFits`; `int main(void)` defined once, and a link whose startup the
   proofs construct, `Common.StartupClass`, an object no unit defines
   being the environment's), the fact is not
   vacuous (`Common.Realizable`: some execution calls `main` in and
@@ -1131,8 +1132,8 @@ program has:
   `stdin` is open for input, of byte or no orientation, at the start of
   a file holding exactly the world's bytes, read unchanged, from which
   only the units' calls of `getchar` take bytes (no other function of
-  the library is called on it, and the units do not use the object
-  `stdin`); each call returns, with no read error before the end of the
+  the library is called on it; that no unit uses the object `stdin` is
+  checked, by `Common.StdinFits`); each call returns, with no read error before the end of the
   bytes (an input failure is a premise, so the fact is "on this
   input"); its buffer is not modeled memory; the `k`-th call, counting
   from 0 the earlier calls that returned, returns the `k`-th byte as an

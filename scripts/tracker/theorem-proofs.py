@@ -23,7 +23,8 @@ TrackerTheorems` has run, that:
   one with a contract in this revision (`putchar`, `printf`, `puts`,
   `fputs`, `getchar`), not `getchar` beside `fputs`, and the world has a
   `stdin` exactly when it lists `getchar`: the parts of
-  `Common.WorldFits` decidable without the units, checked on drafts too
+  `Common.WorldFits` decidable without the units (not `StdinFits`'s
+  clause that no unit uses the object `stdin`), checked on drafts too
   (that the whole world fits the units is a conjunct of `CSpecOf`, which
   the row's proof proves);
 - a world's `stdin` is the row's: a row listing `getchar` has a stdin
@@ -93,6 +94,8 @@ WORLD_STDIN = f"{C}.World.stdin"
 # refuses a world listing any other, a `stdin` without `getchar`,
 # `getchar` without one, and `getchar` beside `fputs` (`StdinFits`).
 # Checked on drafts too, where a false `WorldFits` has no proof to fail.
+# `StdinFits`'s clause on the link (no unit uses `stdin` in a world with
+# `getchar`) needs the units, and is left to the proof, as `MainFits` is.
 SUPPORTED_LIBC = ["putchar", "printf", "puts", "fputs", "getchar"]
 LIBFN = f"{C}.LibFn"
 # The starts the checker takes: `Common.Start` has `.main` only so far.

@@ -1249,14 +1249,17 @@ for byte input, of byte or no orientation (C17 7.21.2p4-5), as section
 
 As implemented (PR 6, `VerifiedCCSpec/C/Libc.lean`), `allowed` asks
 for no argument and the one `extRet` above, and nothing else (no
-`envStep`, no read, so a unit that uses the object `stdin` is outside
-the contract, as `stdout` is for `putchar`); `diverge` is `False`; the
+`envStep`, no read; so `WorldFits` refuses a world with `getchar` over
+a link in which a unit uses or defines the object `stdin`, or
+`_IO_2_1_stdin_`, which would make the library's state modeled
+memory); `diverge` is `False`; the
 type is `int getchar(void)` in unit 0. `k` is `Libc.doneCalls
 "getchar" log`: a scan that pairs each `extRet` with the innermost
 pending `extCall`, so a call completed inside a callback counts and the
 pending call does not. The world installs it as `getcharFrom (W.stdin.getD
 [])`, and `WorldFits`'s `StdinFits` asks for a `stdin` exactly when
-`getchar` is listed, and not `getchar` with `fputs`. Until PR 2's
+`getchar` is listed, not `getchar` with `fputs`, and with `getchar` no
+symbol of the link named `stdin` or `_IO_2_1_stdin_`. Until PR 2's
 generated world lands, `theorem-proofs.py` checks the world's `stdin`
 against the row's programs.toml `stdin` file, a file git tracks, byte
 for byte (reporting its SHA-256), with a world written as a list of

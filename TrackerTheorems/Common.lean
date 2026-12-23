@@ -266,23 +266,31 @@ theorem libOK_putchar (S : C.Linked) : LibOK S {} :=
 
 /-- **The world's `stdin` is `getchar`'s** (sections 3.1 and 4.6): the
 world has a `stdin` exactly when it lists `getchar`, which reads it
-(`Libc.getcharFrom`; `some []` is an empty file), and it does not list
-`getchar` beside `fputs`: in a world with `fputs` the units read
-`stdout`, whose reads the other stdio contracts admit and `getchar`'s
-(one input operation, or none at the end of the file) does not. -/
-def StdinFits (W : World) : Bool :=
-  W.stdin.isSome == W.libc.contains .getchar && !(W.libc.contains .getchar && W.libc.contains .fputs)
+(`Libc.getcharFrom`; `some []` is an empty file); it does not list
+`getchar` beside `fputs` (in a world with `fputs` the units read
+`stdout`, whose reads the other stdio contracts admit and `getchar`'s,
+one input operation or none at the end of the file, does not); and in a
+world with `getchar` no symbol of the link `S` is named `stdin` or
+`_IO_2_1_stdin_` (`Linked.syms`: no unit defines, or declares and uses,
+glibc's pointer object `stdin` or the stream's control object, of
+either linkage), so the library's own state that `getchar` reads is
+not modeled memory, whose reads its contract does not admit. A world
+without `getchar` asks nothing of `S`. -/
+def StdinFits (S : C.Linked) (W : World) : Bool :=
+  W.stdin.isSome == W.libc.contains .getchar && !(W.libc.contains .getchar && W.libc.contains .fputs) &&
+    (!W.libc.contains .getchar || S.syms.all fun s => s.name != "stdin" && s.name != "_IO_2_1_stdin_")
 
 /-- **The world fits the program** (section 3.2): every library function
 it lists has a contract in this revision (`LibOK`: the output functions
 `putchar`, `printf`, `puts` and `fputs`, and `getchar`, with glibc's
-types), it has a `stdin` exactly when it lists `getchar`, and not
-`getchar` with `fputs` (`StdinFits`), its start fits the
+types), it has a `stdin` exactly when it lists `getchar`, not
+`getchar` with `fputs`, and with `getchar` no unit uses the object
+`stdin` (`StdinFits`), its start fits the
 program (`MainFits` for `.main`), and the link is one whose startup the
 theorems construct (`StartupClass`). A world that does not fit fails
 the theorem: `WorldFits` is a conjunct of the C theorem. -/
 def WorldFits (S : C.Linked) (W : World) : Prop :=
-  LibOK S W ∧ StdinFits W = true ∧ StartupClass S ∧
+  LibOK S W ∧ StdinFits S W = true ∧ StartupClass S ∧
     match W.start with
     | .main => MainFits S
 

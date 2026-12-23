@@ -77,7 +77,8 @@ import TrackerTheorems.Top.Transfer
   descriptor 1, or with an extra read, a byte after the end, an
   `envStep`, and an argument (refused); the world's selector and
   `StdinFits` (a `stdin` exactly with `getchar`, not beside `fputs`),
-  and `LibOK` of a world with `getchar`;
+  and `LibOK` of a world with `getchar` (`StdinFits`'s link clause is
+  tested in StdioWorldTests.lean);
 * (the startup of a link with an object no unit defines, as glibc's
   `stdout`, is `TrackerTheorems/Top/StartupClassTest.lean`'s).
 -/
@@ -1235,14 +1236,14 @@ example (S : C.Linked) (syms : String → Nat) : LibFn.getchar.contract? wIn S s
   simp [LibFn.contract?, wIn]
 example (S : C.Linked) (syms : String → Nat) : LibFn.getchar.contract? {} S syms = none := by
   simp [LibFn.contract?]
-example : StdinFits wIn = true := by decide
-example : StdinFits { libc := [.getchar], stdin := some [] } = true := by decide
-example : StdinFits {} = true := by decide
--- Refused: `getchar` with no `stdin`, a `stdin` with no `getchar`, and
--- `getchar` beside `fputs`.
-example : StdinFits { libc := [.getchar] } = false := by decide
-example : StdinFits { libc := [.putchar], stdin := some inp2 } = false := by decide
-example : StdinFits { libc := [.getchar, .fputs, .putchar], stdin := some inp2 } = false := by decide
+-- `StdinFits` asks nothing of the link in a world without `getchar`.
+-- With `getchar` it asks the link too (StdioWorldTests.lean's fixtures);
+-- refused over every link: `getchar` with no `stdin`, a `stdin` with no
+-- `getchar`, and `getchar` beside `fputs`.
+example (S : C.Linked) : StdinFits S {} = true := rfl
+example (S : C.Linked) : StdinFits S { libc := [.getchar] } = false := rfl
+example (S : C.Linked) : StdinFits S { libc := [.putchar], stdin := some inp2 } = false := rfl
+example (S : C.Linked) : StdinFits S { libc := [.getchar, .fputs, .putchar], stdin := some inp2 } = false := rfl
 -- `LibOK` admits `getchar` (no `fputs`, so `LibFits` is vacuous).
 example (S : C.Linked) : LibOK S wIn :=
   ⟨by intro fn h; simp [wIn] at h; rcases h with rfl | rfl <;> simp [LibFn.isOut], fun h => by simp [wIn] at h⟩
