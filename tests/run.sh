@@ -2518,10 +2518,18 @@ if area separate-link; then
 #     `--foreign=ping:1`, needs one, and refuses `ping:7` by the
 #     six-INTEGER gate. goto.c is seven.c with the direct call jumped
 #     over, so the code does not mention ping: refused all the same.
-#     three.c is one.c through a pointer to a type without a prototype.
+#     three.c is one.c through a pointer to a type without a prototype,
+#     refused by the intake since #1404 (a call with an argument through
+#     `void (*)()`, slice.call; docs/C-SEMANTICS.md c17-1356-1).
 fu="$root/tests/separate-link/foreign-unproto"; mkdir -p "$out/fu"
-for n in one seven goto three; do
-  e=$n; [ "$n" = goto ] && e=seven; [ "$n" = three ] && e=one
+if "$cc" -c "$fu/three.c" -o "$out/fu/three.o" 2>"$out/fu/three.err"; then
+  fail "foreign-unproto: three.c must be refused (a call with an argument through void (*)(), #1404)"
+elif grep -F -- "[slice.call]" "$out/fu/three.err" | grep -F "$fu/three.c:10:" \
+     | has -F "a call with arguments through a pointer to a function type without a prototype"; then
+  pass "foreign-unproto: three.c's call through void (*)() with an argument is refused (slice.call, #1404)"
+else fail "foreign-unproto: three.c: wrong refusal: $(head -3 "$out/fu/three.err")"; fi
+for n in one seven goto; do
+  e=$n; [ "$n" = goto ] && e=seven
   if gcc -std=gnu17 -c "$fu/env-$e.c" -o "$out/fu/env-$n.o" 2>"$out/fu/err" && "$cc" -c "$fu/$n.c" -o "$out/fu/$n.o" 2>>"$out/fu/err" \
      && gcc -Wl,-z,now "$out/fu/$n.o" "$out/fu/env-$n.o" -o "$out/fu/$n" 2>>"$out/fu/err" && "$out/fu/$n"; then
     pass "foreign-unproto: $n.c, compiled by lean-cc and linked by gcc with its foreign object, exits 0"
@@ -2540,9 +2548,6 @@ done
 if "$cc" --check-image="$out/fu/one" --c-unit="$fu/one.c" --foreign=ping:1 2>"$out/fu/c.err"; then
   pass "foreign-unproto: --check-image of one with the truthful --foreign=ping:1 passes"
 else fail "foreign-unproto: --check-image of one with --foreign=ping:1: $(head -3 "$out/fu/c.err")"; fi
-if "$cc" --check-image="$out/fu/three" --c-unit="$fu/three.c" --foreign=ping:1 2>"$out/fu/c.err"; then
-  pass "foreign-unproto: --check-image of three with the truthful --foreign=ping:1 passes"
-else fail "foreign-unproto: --check-image of three with --foreign=ping:1: $(head -3 "$out/fu/c.err")"; fi
 if "$cc" --check-image="$out/fu/seven" --c-unit="$fu/seven.c" --foreign=ping:7 2>"$out/fu/c.err"; then
   fail "foreign-unproto: --check-image of seven with --foreign=ping:7 must refuse (six INTEGER arguments at most)"
 elif has -F 'LinkError.arity "ping"' < "$out/fu/c.err"; then
@@ -6007,17 +6012,55 @@ if gcc -std=c17 -w "$root/tests/intake/reject/fnptr-twin-tag.c" "$root/tests/int
    && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
   pass "intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0"
 else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"; fi
+# ext-bind-nested-proto.c's calls are defined in C17 (#1404): linked by
+# GCC with its foreign unit (f taking a pointer to a function type
+# without a prototype, compatible with both calls' parameter types), the
+# program prints "ok" and exits 0. lean-cc refuses the unit (above,
+# slice.call) rather than let the semantics fix f's type at the first
+# call (docs/C-SEMANTICS.md c17-1356-1).
+tt="$out/ext-bind-nested-proto"; mkdir -p "$tt"
+if gcc -std=c17 -w "$root/tests/intake/reject/ext-bind-nested-proto.c" "$root/tests/intake/reject-env/ext-bind-nested-proto.c" -o "$tt/gcc-run" 2>"$tt/err" \
+   && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
+  pass "intake: ext-bind-nested-proto.c's two calls, linked by GCC with its foreign unit, print ok and exit 0"
+else fail "intake: ext-bind-nested-proto.c with its foreign unit: $(head -3 "$tt/err")"; fi
+# The #1404 refusals at their sites, each fixture's one refusal with its
+# reason: indirectTypeMsg ("T"), indirectArgsMsg ("A"), or the twin
+# refusal ("W"), so that a refusal of an earlier direct call or the other
+# half of the split diagnostic fails (docs/C-SEMANTICS.md c17-1356-1).
+rt="$out/rigid-sites"; mkdir -p "$rt"
+rig_t="a call through a pointer to a function type with a function type, an array type or an enumerated type inside"
+rig_a="a call with arguments through a pointer to a function type without a prototype is outside the slice"
+rig_w="whose function type names"
+for c in "ext-bind-array-size:18:T" "ext-bind-nested-proto:19:T" "fnptr-array-param:14:T" \
+         "fnptr-fnptr-result:13:T" "fnptr-nested-param:11:T" "ext-bind-unproto-arg:23:A" \
+         "fnptr-unproto-fnptr-arg:15:A" "ext-bind-twin-unit:20:W" "fnptr-twin-packed:15:W"; do
+  IFS=: read -r f ln k <<< "$c"
+  case $k in T) why=$rig_t; id="[slice.call]";; A) why=$rig_a; id="[slice.call]";; W) why=$rig_w; id="[slice.fnptr-twin]";; esac
+  e="$rt/$f.err"
+  if "$cc" -c "$root/tests/intake/reject/$f.c" -o "$rt/$f.o" 2>"$e"; then
+    fail "intake: $f.c must be refused (#1404)"
+  elif [ "$(grep -c -- ': error: ' "$e")" = 1 ] && grep -F -- ": error: " "$e" | grep -F -- "$f.c:$ln:" \
+       | grep -F -- "$why" | has -F -- "$id"; then
+    pass "intake: $f.c is refused once, at line $ln, $id (#1404)"
+  else fail "intake: $f.c: expected one $id refusal at line $ln; $(head -3 "$e")"; fi
+done
 # Twins in two units (fn-ptr F3b-ii; Driver.CLinkCheck.twinUnitsOK):
 # tests/link-units/twin-get.c's `struct S` and twin-call.c's, with a
 # foreign `f` taking an incomplete `struct S` (twin-foreign.c), and
 # twin-flex-get.c's and twin-flex-call.c's untagged structures of sizes 4
-# and 12. Each pair is refused by the link check at the conversion in its
+# and 12, and the struct case of #1404, ext-bind-twin-a.c's first direct
+# call of f with its struct S and ext-bind-twin-b.c's later call through
+# a cast naming its other struct S (docs/C-SEMANTICS.md c17-1356-1), and
+# twin-packed-get.c's untagged structure against twin-packed-call.c's
+# `__attribute__((packed))` copy, twins without offsets since #1404. Each pair is refused by the link check at the conversion in its
 # first unit; GCC's build of each prints 41 and exits 0. The control,
 # twin-plain-a.c and twin-plain-b.c, has the tagged twins and no function
 # type naming them, and links.
 lu="$root/tests/link-units"; tx="$out/twin-link"; mkdir -p "$tx"
 gcc -fPIE -c "$lu/twin-foreign.c" -o "$tx/foreign.o"
-for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:"; do
+for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:" \
+         "ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:" \
+         "twin-packed-get twin-packed-call :twin-packed-get.c:10:"; do
   read -r ua ub uf <<< "${t%%:*}"; pos=${t#*:}
   extra=(); gsrc=("$lu/$ua.c" "$lu/$ub.c")
   if [ -n "$uf" ]; then extra=("$tx/$uf"); gsrc+=("$lu/twin-foreign.c"); fi
