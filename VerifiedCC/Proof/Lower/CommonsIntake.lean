@@ -482,17 +482,19 @@ theorem foldl_sub {α : Type} {S S' : Result → α → Result} {G G' : α → R
       · exact (foldl_refs h l r s).2 (.inr ⟨x, hxl, e ▸ h2⟩)
 
 /-- **`checkGlobal` of a rewritten entry** refuses no more than of the
-definition: it does not read the status, and the rewrite clears
-`common`, one refusal fewer. -/
+definition: the rewritten entry is a declaration with `common` cleared,
+so no common definition (`GlobalVar.isCommonDef`), and the const-common
+refusal (`slice.const-common`) passes it; the other checks do not read
+the status or `common`. -/
 theorem checkGlobal_rewriteCommon {N : List String} {g : GlobalVar} {fl : Bool}
     (h : (checkGlobal g fl).rejections = #[]) : (checkGlobal (C.rewriteCommon N g) fl).rejections = #[] := by
   rcases rewriteCommon_cases N g with e | ⟨-, e⟩
   · rw [e]; exact h
   · rw [e]
     simp only [checkGlobal, rej_app, Array.append_eq_empty_iff] at h ⊢
-    simp only [Bool.false_eq_true, ↓reduceIte, rej_ok, and_true]
     simp only [and_assoc] at h ⊢
-    exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.2⟩
+    refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, ?_, h.2.2.2.2.2⟩
+    simp [GlobalVar.isCommonDef, rej_ok]
 
 theorem checkCovered_rewriteProg (N : List String) (P : Program) :
     checkCovered (rewriteProg N P) = checkCovered P := rfl

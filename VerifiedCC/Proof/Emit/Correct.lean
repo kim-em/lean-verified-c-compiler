@@ -981,9 +981,9 @@ theorem ctx_top (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignmen
 `EmitCorrectStatement` lets the open process's interface `F` be any
 interface. `IfaceMx os ms F` states, of the selected units `ms`, what the
 proof needs of `F` (and, for the symbols' placement, what the C program's
-well-formedness says of the units' declarations); the proofs take `F := ifaceOfSrc .x86_64_linux units`
-(`Open.ifaceOf` of `srcOf`), and the chain owes `IfaceMx` of it from the lowering
-(`Main.iface_lower`, `Main/Compose.lean`, which is `Proof.Iface.ifaceMx`), which keeps the C functions'
+well-formedness says of the units' declarations); the proofs take `F := ifaceAt .x86_64_linux units foreign`
+(`Main.ifaceAt`, `Open.ifaceOf` of the resolved source `srcAt`), and the chain owes `IfaceMx` of it from the lowering
+(`Main.iface_lower`, `Main/Compose.lean`, which is `Proof.Iface.ifaceMx_at`), which keeps the C functions'
 names, the declared functions' prototypes (intake rejects functions
 without one, `Slice.checkFunType`) and the objects' sizes and alignments.
 `CommEnv ms foreign F` states, of the units' commons (`isComm`, issue

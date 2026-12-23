@@ -18,7 +18,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # covers (for --list). An area can have several blocks; the selected
 # blocks run in file order.
 area_list=(
-  "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
+  "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image, common definitions (tests/commons)"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
   "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
@@ -651,6 +651,48 @@ for dir in "$root"/tests/fixtures/*/; do
   "$cc" --check-image="$o/ld-free" 2>"$o/ld-free-rec.err" \
     && pass "$name: the ld-linked image passes the check from its own unit records" || fail "$name: --check-image from records: $(head -3 "$o/ld-free-rec.err")"
 done
+# Common definitions (tests/commons, #1077): linked by the driver under
+# -fvcc-require-image-check, and run. One unit's commons; a common beside
+# a strong definition of ours (the strong one wins); three commons of one
+# name; ours beside a larger foreign common request. A foreign strong definition overriding a common of ours is refused
+# by the check (docs/COMPLETENESS.md).
+cm="$root/tests/commons"; o="$out/commons"; mkdir -p "$o"
+cm_run() { # label exe-name sources...
+  local label=$1 exe=$2; shift 2
+  if "$cc" -fvcc-require-image-check "$@" -o "$o/$exe" 2>"$o/$exe.err" && [ ! -s "$o/$exe.err" ]; then
+    if "$o/$exe"; then pass "commons: $label"; else fail "commons: $label: exits $?"; fi
+  else fail "commons: $label: the checked link: $(head -3 "$o/$exe.err")"; fi
+}
+cm_run "one unit's two commons, the image checked, run" one "$cm/one.c"
+cm_run "a common and a strong definition of ours, the image checked, run (the strong one wins)" strong "$cm/common-get.c" "$cm/strong-main.c"
+cm_run "three commons of one name, the image checked, run" three "$cm/common-get.c" "$cm/common-set.c" "$cm/common-main.c"
+# A common the common rule makes a retained declaration (another unit
+# defines x) is still a site of the cross-unit twin guard
+# (slice.fnptr-twin): its function type names struct S, which a third
+# unit completes differently.
+rm -f "$o/twin"
+"$cc" "$cm/twin-common.c" "$cm/twin-strong.c" "$cm/twin-other.c" -o "$o/twin" 2>"$o/twin.err"; st=$?
+if [ "$st" = 1 ] && [ ! -e "$o/twin" ] && has -F -- "[slice.fnptr-twin]" < "$o/twin.err" && has -F -- "twin-common.c:1:" < "$o/twin.err"; then
+  pass "commons: a shadowed common's function type is a site of the cross-unit twin guard"
+else fail "commons: the twin guard on a shadowed common: exit $st, $(head -3 "$o/twin.err")"; fi
+# A split allocation: our 4-byte common x beside a gcc object's 16-byte
+# common request of x. Our 4 bytes load as zero, and the foreign code's
+# store to byte 4, past our request, leaves them alone (the first and
+# last of our 4 bytes are read before any store, and load as zero).
+# gcc's object has the 16-byte common request.
+if gcc -fcommon -O0 -c "$cm/split-foreign.c" -o "$o/split-foreign.o" 2>"$o/sf.err" \
+   && [ "$(LC_ALL=C readelf -sW "$o/split-foreign.o" | awk '$8 == "x" { print $3, $7 }')" = "16 COM" ]; then
+  cm_run "our common beside a larger foreign common request (a split allocation), the image checked, run" split "$cm/split-ours.c" "$o/split-foreign.o"
+else fail "commons: gcc -c split-foreign.c (test setup): $(head -3 "$o/sf.err")"; fi
+if gcc -O0 -c "$cm/foreign-strong.c" -o "$o/foreign-strong.o" 2>"$o/fs.err"; then
+  rm -f "$o/override"
+  "$cc" -fvcc-require-image-check "$cm/common-get.c" "$cm/main.c" "$o/foreign-strong.o" -o "$o/override" 2>"$o/override.err"; st=$?
+  if [ "$st" != 1 ] || [ -e "$o/override" ]; then
+    fail "commons: a foreign strong definition overriding a common of ours must be refused with exit 1 and no output (exit $st)"
+  else has -F "common x: its regular provider: a foreign regular definition overrides a common of ours, which the check refuses" < "$o/override.err" \
+    && pass "commons: a foreign strong definition overriding a common of ours is refused by the check" \
+    || fail "commons: the override's refusal: $(head -3 "$o/override.err")"; fi
+else fail "commons: gcc -c foreign-strong.c (test setup): $(head -3 "$o/fs.err")"; fi
 fi # fixtures
 # The remaining tests use the two-unit fixture.
 fx="$root/tests/fixtures/two-unit"
@@ -1675,6 +1717,24 @@ if rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-st
    && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
   pass "shared: a -no-pie link refuses a shared library's function's address beside another unit's static function of its name"
 else fail "shared: -fPIE -no-pie fa-grab.c with fa-static-inc.c: $(head -3 "$shd/err")"; fi
+# A dynamically linked non-PIE link with both a function-address unit
+# and a unit with a common (#1202): the driver reads the staged image
+# once for the commons evidence and the non-PIE check together
+# (Driver/Main.lean). With a shared library's function's address it is
+# refused with fn-addr-nopie; with another unit's function's address it
+# passes the check and runs.
+printf 'int cx __attribute__((common));\nint getcx(void) { return cx; }\n' > "$shd/fa-common.c"
+rm -f "$shd/fa-dso" "$shd/fa-np"
+if scc -fPIE -c "$shd/fa-common.c" -o "$shd/fa-common.o" 2>"$shd/err" && nm "$shd/fa-common.o" | has -E '^ *[0-9a-f]+ C cx$' \
+   && rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-common.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && has -F -- "taken by a unit linked into a non-PIE executable" < "$shd/err" \
+   && scc -fPIE -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" "$shd/fa-common.o" -o "$shd/fa-np" 2>"$shd/err" \
+   && [ ! -s "$shd/err" ] && LC_ALL=C readelf -h "$shd/fa-np" 2>&1 | has "Type: *EXEC" \
+   && LC_ALL=C readelf -lW "$shd/fa-np" 2>&1 | has "INTERP" && "$shd/fa-np"; then
+  pass "shared: a non-PIE link with a common and a function-address unit: refused with fn-addr-nopie for a library's function, checked and run for a unit's"
+else fail "shared: non-PIE links of fa-grab.c or fa-cross.o with fa-common.c: $(head -3 "$shd/err")"; fi
 # A unit the link discards whole (--gc-sections) is no part of the checked
 # program: its address of a shared library's function is not refused.
 printf 'int main(void) { return 0; }\n' > "$shd/fa-gc-main.c"
@@ -5461,6 +5521,15 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e" && [ "$st" = 1 ]; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# const-common.c is refused by the same intake check when compiled (-S),
+# not only under -fsyntax-only: [slice.const-common], not the lowering's
+# [lower.const-common], and no output.
+rm -f "$out/const-common.s"
+"$cc" -S "$root/tests/intake/reject/const-common.c" -o "$out/const-common.s" 2>"$out/const-common-S.err"; st=$?
+if [ "$st" = 1 ] && [ ! -e "$out/const-common.s" ] && has -F -- "[slice.const-common]" < "$out/const-common-S.err" \
+   && ! has -F -- "[lower.const-common]" < "$out/const-common-S.err"; then
+  pass "intake: const-common.c compiled with -S is refused by slice.const-common, with no output"
+else fail "intake: -S const-common.c: exit $st, $(head -3 "$out/const-common-S.err")"; fi
 # alloca-redeclaration.c is refused by an error at the call (line 9), not
 # the declaration (line 8), and not by the profile class alloca: the
 # frontend's refusal of the use comes first (lean-c-frontend#482).

@@ -2266,7 +2266,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "661c7ad75f15898020fb8c6ce40f0004d252a18d0b952c7b372beb341b19a91a",
+  "digest": "3e60fb7197c2e3fa35aaeb1202231d376300d2892a3461425a63c2031498a2fb",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2664,6 +2664,9 @@
    "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc\"",
    "# fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and",
    "# return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,",
+   "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?",
+   "# (Driver/Main.lean). With a shared library's function's address it is",
+   "# by the check (docs/COMPLETENESS.md).",
    "elif ! python3 -I -c 'import sys; b = open(sys.argv[1], \"rb\").read(); fs = b[b.index(b\"vcc-unit-9\\x00\"):].split(b\"\\x00\"); sys.exit(0 if fs[9] == b\"pic2\" and fs[11] == b\"hidden\" else 1)' \"$fxo\" \\\n|| ! LC_ALL=C readelf -sW \"$fxo\" > \"$lk/fx.syms\" \\\n|| ! awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/fx.syms\" | sort > \"$lk/fx.vis\" \\\n|| [ \"$(cat \"$lk/fx.vis\")\" != \"$(printf 'vcc_lake_add GLOBAL HIDDEN\\nvcc_lake_dot GLOBAL HIDDEN')\" ]; then"
   ],
   "target:lean-cc": [
@@ -3003,7 +3006,7 @@
   ]
  },
  "tests/link-image/commons.sh": {
-  "digest": "2c86a1a788169e841ebe931bffb742c948a3a023cb31bc9813afc568c6eba210",
+  "digest": "da81076f8fc2d9dcb38b8a9faf670b9a87479a8c66ddfde384364206b3d89e20",
   "none": [
    "# (tests/lean/CommonEvidenceTool.lean: the driver's input collection, its",
    "# A dynamic import of x without COPY: a foreign `.quad x` word in a PIE,",

@@ -13,19 +13,21 @@ The commons' rewrite (`rewriteProg`) keeps the intake
 (`sourceCheckAt_rewriteProg`), by the monotonicity of each check in the
 entries it reads, not because the rewrite leaves the unit unchanged.
 
-The slice still refuses every common definition, used or not
-(`Slice.checkGlobal`'s `slice.global`, which the definitions' checks
-apply to each definition; Q7 stage 4c-3 lifts it). So until then a unit
-the intake accepts has no common, and the theorem's rewrite of it is the
-identity. The tests therefore check the parts that do not wait for the
-lift, on a used common the rewrite changes:
+The slice admits a common definition that is not `const` (Q7 stage
+4c-3; `slice.const-common` is `Slice.checkGlobal`'s one refusal
+specific to common definitions, beside its refusals of any global, such
+as a thread-local one). So the
+theorem is tested on a used common the rewrite changes, with a
+hypothesis that holds:
 
-* **The refusal** (`uA`: `x` with the common bit set, as
+* **The full intake** (`uA`: `x` with the common bit set, as
   `int x __attribute__((common));` under `-fno-common`, unused, and
   `int a;`, not common; `uU`: the same, with
-  `int read_x(void) { return x; }`). The slice's only refusal of either
-  unit is `slice.global`'s common-symbol refusal of `x`
-  (`uA_slice`, `uU_slice`).
+  `int read_x(void) { return x; }`). The slice accepts both
+  (`uA_slice`, `uU_slice`), and `uU` passes the whole intake
+  (`uU_intake`), so `sourceCheckAt_rewriteProg` gives its rewrite, in
+  which the used `x` is a declaration (`uU_changed`), the intake
+  (`uU_rw_intake_thm`); evaluated too (`uU_rw_intake`).
 * **The rest of the intake, by the theorems.** The bounds, names, typing
   and scoping checks accept `uU` (`uU_rest`), and so accept its rewrite,
   in which the used `x` is a declaration (`uU_changed`), by
@@ -65,17 +67,19 @@ theorem ok_of_isOk {e : Except CompileError Unit} (h : e.isOk = true) : e = .ok 
 
 def ga : GlobalVar := gv "a" .external .tentative
 
-/-! ### The refusal -/
+/-! ### The full intake -/
 
 def uA : Ast.Program := unitOf #[gx, ga] #[]
 def uU : Ast.Program := unitOf #[gx, ga] #[readX]
 
-/-- The common-symbol refusal of `x` (not, say, a thread-local one). -/
-def commonRefusal (r : Frontend.Slice.Rejection) : Bool :=
-  r.id == "slice.global" && r.message == "the global 'x' is a common symbol (the common attribute), outside the slice"
+theorem uA_slice : (Frontend.Slice.checkAt true uA).isEmpty = true := by decide +kernel
+theorem uU_slice : (Frontend.Slice.checkAt true uU).isEmpty = true := by decide +kernel
 
-theorem uA_slice : (Frontend.Slice.checkAt true uA).toList.map commonRefusal = [true] := by decide +kernel
-theorem uU_slice : (Frontend.Slice.checkAt true uU).toList.map commonRefusal = [true] := by decide +kernel
+theorem uU_intake : sourceCheckAt true uU = .ok () := ok_of_isOk (by decide +kernel)
+
+/-- **The theorem, on a used common its rewrite changes** (`uU_changed`). -/
+theorem uU_rw_intake_thm : sourceCheckAt true (rewriteProg ["x"] uU) = .ok () :=
+  sourceCheckAt_rewriteProg ["x"] uU_intake
 
 /-! ### The rest of the intake, by the theorems -/
 

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCCSpec.C.Commons
 import Driver.Frontend
 import Driver.FnAddr
 import Driver.UnitRecord
@@ -730,19 +731,29 @@ def staleMessage (out : String) (d : UnitRecord.Record) : String :=
   s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled, so the image's bytes of it cannot all be checked; rebuild the object from {d.path}"
 
 /-- The interface of the C units `srcs` (elaborated source and unit tag,
-in link order) with the environment: `Open.ifaceOf` of the raw units,
-each with `Profile.base` (where `Main.srcOf` takes each unit's recorded
+in the order the check and its model number the units, which the
+statements' component indexing shares; not necessarily the system
+link's command-line order) with the environment: `Open.ifaceOf` of the raw units
+under the common rule (`C.Linked.dropShadowedCommons`, as `Main.srcJ`),
+each with `Profile.base` (where `Main.srcJ` takes each unit's recorded
 profile). The statements read `Open.ifaceOf` of the resolved source
-`Main.srcAt`. The two agree here by two facts. First, for units with
-no common definition, which is every unit the intake admits today,
-`srcAt` is `srcOf` (`Main.srcAt_eq_srcOf`). Second, `Open.ifaceOf` reads
-the units, the target and the retained names, never a unit's profile,
-so `srcOf`'s recorded profiles and the `Profile.base` given here yield
-the same interface. For units with a common that a foreign regular
-definition overrides (`SrcAtTests.uR`), the first fact fails: the
-resolved interface has the retained `x` and this one does not. -/
+`Main.srcAt`, which is `srcJ` with the commons a foreign regular
+definition overrides (`Main.overriddenCommons`) made declarations. The
+two agree here by two facts. First, the linked-image check refuses a
+winning foreign regular definition of a name of our commons
+(`ImageCommons.overrideProblems`, `CommonEvidence.notOverridden`). Those
+names are the compiled units' common requests, which correspond, unit by
+unit and name by name, to the source's common definitions
+(`Links.Setting.contribs_perm`, `Links.Setting.unit_contribs`), and the
+model's resolution of a name is `expectedResolution` of those
+contributions with the foreign ones, by component (`LinkOk.res_eq`,
+`LinkWithFacts.linkWith_resolution`), so for an accepted image
+`Main.overriddenCommons` is empty and `srcAt` is `srcJ`.
+Second, `Open.ifaceOf` reads the units, the target and the retained
+names, never a unit's profile, so `srcJ`'s recorded profiles and the
+`Profile.base` given here yield the same interface. -/
 def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.Open.Iface :=
-  Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
+  Target.Open.ifaceOf ({ target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } : VerifiedCC.C.Linked).dropShadowedCommons (srcs.map (·.2))
 
 /-- The prototypes of the foreign functions the C units `srcs` refer to,
 and, for their declarations `T f();` without one and with no parameter
