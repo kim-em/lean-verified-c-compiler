@@ -547,7 +547,7 @@ theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty gen} (ihf : IH 
       · exact expr_direct_link he
     refine Succ.bind (Succ.pure (P := fun _ => True) trivial) fun _ _ => ?_
   case' neg =>
-    obtain ⟨he, hp⟩ : Typed.expr Y fn fl false vo = true ∧ Option.any Slice.Ty.isFnPtr (Typed.tyOf fn) = true := by
+    obtain ⟨he, hp⟩ : Typed.expr Y fn fl false vo = true ∧ Typed.isFnPtrE fn vo = true := by
       rcases hcal with hcal | h
       · obtain ⟨f, t, c, l, cf, fe, rp, t', c', l', heq, -⟩ := callee_inv hcal
         exact absurd ⟨f, t, c, l, cf, fe, rp, t', c', l', heq⟩ hd
@@ -556,14 +556,9 @@ theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty gen} (ihf : IH 
     all_goals try exact fun f t c l cf fe rp t' c' l' h => hd ⟨f, t, c, l, cf, fe, rp, t', c', l', h⟩
     dsimp only
     refine Succ.bind (ihf he) fun r hr => ?_
-    obtain ⟨τ, hτ⟩ : ∃ τ, Typed.tyOf fn = some τ := by
-      cases h' : Typed.tyOf fn with
-      | none => rw [h'] at hp; cases hp
-      | some τ => exact ⟨τ, rfl⟩
-    obtain ⟨v, rfl, hv⟩ := hr τ (sliceAt_of_slice hτ)
-    have hvp : v.1 = .ptr := by
-      rw [hτ] at hp
-      rw [hv]; cases τ <;> first | rfl | simp [Slice.Ty.isFnPtr] at hp
+    obtain ⟨τ, hτ⟩ := fnPtrAt_of hp
+    obtain ⟨v, rfl, hv⟩ := hr _ hτ
+    have hvp : v.1 = .ptr := hv
     refine Succ.bind (succ_needVal rfl) fun _ h => Succ.bind (succ_asTy (h ▸ hvp)) fun _ _ => ?_
     refine Succ.bind (Succ.pure (P := fun _ => True) trivial) fun _ _ => ?_
   all_goals

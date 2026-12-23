@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Proof.CStep.ResDestSteps
 
 /-!
 # Results returned in memory, excluded for the units
@@ -33,6 +34,24 @@ theorem comp_of_retInMem {T : Target} {cs : Array Composite} {es : Array EnumInf
     ∃ c, t = .composite c := by
   cases t <;> simp [retInMem] at h
   exact ⟨_, rfl⟩
+
+/-- **A result the model returns in memory is more than 16 bytes**:
+`retInMem` asks the structure's size to exceed 16, and its object size
+is that size (`objSize`, `compSize`). This is the model's narrower rule:
+psABI §3.2.3 puts more in memory, such as a structure with unaligned
+members, which `retInMem` does not cover. -/
+theorem objSize_gt16_of_retInMem {T : Target} {cs : Array Composite} {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} {n : Nat}
+    (h : retInMem T cs es t = true) (hn : objSize T cs es t = some n) : 16 < n := by
+  obtain ⟨c, rfl⟩ := comp_of_retInMem h
+  simp only [objSize, compSize] at hn
+  simp only [retInMem] at h
+  cases hd : cs[c]? with
+  | none => rw [hd] at hn; cases hn
+  | some d =>
+    rw [hd] at hn h
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+    simp only [h.2.1.2, ite_true, Option.some.injEq] at hn
+    omega
 
 /-- The start of a call in without a result object is `Act.start`. -/
 @[simp] theorem Act.startIn_none {u : Nat} {d : FunctionDecl} {body : FunctionBody} :

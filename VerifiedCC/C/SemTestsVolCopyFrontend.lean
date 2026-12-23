@@ -591,4 +591,324 @@ theorem frontend_union_vol_array_designations : True := by
     | .error e => throwError m!"{e}"
   trivial
 
+/-! ### From an ordinary object through a pointer to volatile (#1190 (a))
+
+```c
+void g(void) { int s = 1; int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); }
+```
+
+The intake admits a pointer to volatile as the source of
+`__builtin_memcpy` when it is cast to `void *` (`VolFlipTests`). The
+frontend elaborates the source operand to the read of `vp`, the explicit
+cast to `void *` and the implicit conversion to `const void *`
+(`elab_vp_call`). Stepped from `vp`'s block holding the pointer to `s`
+(`memVP`: `s`, `d` and `vp` in blocks 0, 1 and 2), the read gives that
+pointer, its provenance whole, with the footprint of the read of `vp`'s
+8 bytes alone, and each conversion gives the same pointer and footprint,
+whatever step it takes (`vp_src_operand`): neither loses provenance or
+makes an access. The copy of 4 bytes from `s` to `d`, distinct valid
+buffers, then takes its step (`copy_vp_steps`, C17 7.24.2.1p2), the
+bytes of `s` in `d`. -/
+
+def vpT : QualType := ptrTo vintT
+def lvVp : Ast.Expr := .mk (.var (.local "vp")) vpT .lvalue (pos 86)
+def rdVp : Ast.Expr := .mk (.conv .lvalue lvVp false false []) vpT .rvalue (pos 86)
+def castVp : Ast.Expr := .mk (.conv .pointerToPointer rdVp true false []) voidPT .rvalue (pos 86)
+
+/-- The source operand: `(void *)vp`, converted to `const void *`. -/
+def srcVpArg : Ast.Expr := .mk (.conv .pointerToPointer castVp false false []) cvoidPT .rvalue (pos 86)
+
+def nodeVP : ExprNode :=
+  .builtin .memcpy #[addrArg "d" intT voidPT 74 false, srcVpArg, countArg 90] "__builtin_memcpy" false
+
+def srcVP : String :=
+  "void g(void) { int s = 1; int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); }"
+
+/-- **The frontend elaborates the copy to this.** -/
+theorem elab_vp_call : True := by
+  run_tac do
+    let some p := (parse srcVP).toOption | throwError "rejected"
+    let some d := p.functions.toList.find? (fun (d : FunctionDecl) => d.name == "g") | throwError "no g"
+    let some b := d.body | throwError "no body"
+    let .block _ ss := b.body | throwError "no block"
+    unless ss.toList.getLast? == some (.expr (.mk nodeVP voidPT .rvalue (pos 73))) do
+      throwError "the copy differs"
+    unless (b.locals.toList.map (·.type)) == [intT, intT, vpT] do throwError "the locals differ"
+  trivial
+
+/-- `s` (block 0, holding 1), `d` (block 1) and `vp` (block 2, holding
+the pointer to `s`), each of its declaration's size and type. -/
+def memVP : Mem :=
+  { blocks := fun b =>
+      if b = 0 then some (locBlk 4 4 intT (fun _ => .int 1))
+      else if b = 1 then some (locBlk 4 4 intT)
+      else if b = 2 then some (Mem.setBytes (locBlk 8 8 vpT) 0 (ptrBytes (.blk 0 0 .whole)))
+      else none,
+    next := 3, clock := 3, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- The footprint of the read of `vp`: its 8 bytes, read. -/
+def fpVp : Footprint := [⟨false, 2, 0, 8, false, false, MemberRepr memVP 2 0 lvVp, touchKind (.ptr) lvVp⟩]
+
+/-- **The source operand gives the pointer to `s`, with the footprint of
+the read of `vp` alone**: the read, then each conversion, whatever step
+it takes, keeps the pointer, its provenance and the footprint, and the
+memory. -/
+theorem vp_src_operand :
+    Red ctxF (.op (.conv .lvalue lvVp false false []) vpT [.loc (.blk 2 0 .whole) []]) memVP
+      (.val (.ptr (.blk 0 0 .whole)) fpVp) memVP ∧
+    (∀ r m', Red ctxF (.op (.conv .pointerToPointer rdVp true false []) voidPT [.val (.ptr (.blk 0 0 .whole)) fpVp]) memVP r m' →
+      r = .val (.ptr (.blk 0 0 .whole)) fpVp ∧ m' = memVP) ∧
+    (∃ r m', Red ctxF (.op (.conv .pointerToPointer rdVp true false []) voidPT [.val (.ptr (.blk 0 0 .whole)) fpVp]) memVP r m') ∧
+    (∀ r m', Red ctxF (.op (.conv .pointerToPointer castVp false false []) cvoidPT [.val (.ptr (.blk 0 0 .whole)) fpVp]) memVP r m' →
+      r = .val (.ptr (.blk 0 0 .whole)) fpVp ∧ m' = memVP) ∧
+    (∃ r m', Red ctxF (.op (.conv .pointerToPointer castVp false false []) cvoidPT [.val (.ptr (.blk 0 0 .whole)) fpVp]) memVP r m') := by
+  refine ⟨.load rfl rfl
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memVP 2 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl (.ptrWhole (by decide))) (by simp))
+      (fun ⟨_, hx, _⟩ => by simp at hx), ?_, ⟨_, _, .conv (.ptrToPtr rfl (.inr (.inr (SemTestsMemcpy.aligned_one _ _))))⟩, ?_,
+      ⟨_, _, .convQualImplicit (by decide)⟩⟩
+  · intro r m' h
+    cases h with
+    | conv hc =>
+      cases hc <;> first | exact ⟨rfl, rfl⟩ | (exfalso; simp_all)
+    | pendLift _ hk => have h := List.mem_of_getElem? hk; simp at h
+    | convEnumFlt hk => simp at hk
+  · intro r m' h
+    cases h with
+    | conv hc =>
+      cases hc <;> first | exact ⟨rfl, rfl⟩ | (exfalso; simp_all)
+    | pendLift _ hk => have h := List.mem_of_getElem? hk; simp at h
+    | convEnumFlt hk => simp at hk
+    | convQualImplicit _ => exact ⟨rfl, rfl⟩
+
+theorem noConflict_vp : NoConflict [[], fpVp, []] := by
+  rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
+
+/-- The copy, its operands evaluated as the elaborated ones are: `&d`
+to `d`'s block, the source to `s`'s with `fpVp`, the count 4. -/
+def copyVP : RExpr :=
+  .op nodeVP voidPT [.val (.ptr (.blk 1 0 .whole)) [], .val (.ptr (.blk 0 0 .whole)) fpVp, .val (.int 4) []]
+
+/-- **The copy takes its step**: 4 bytes from `s` to `d`, the bytes of
+`s` in `d`. -/
+theorem copy_vp_steps :
+    Red ctxF copyVP memVP (.val (.ptr (.blk 1 0 .whole)) (Footprint.settleCall ([] ++ fpVp ++ [])))
+      (((memVP.commit (.blk 1 0 .whole) true).commit (.blk 0 0 .whole) true).update 1
+        (Mem.setBytes (locBlk 4 4 intT) 0 (Mem.getBytes (locBlk 4 4 intT (fun _ => .int 1)) 0 4))) :=
+  .memcpy noConflict_vp (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
+
+/-! ### From an object defined `volatile` through a pointer to volatile
+
+```c
+volatile int s = 1;
+void g(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); }
+void z(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 0); }
+```
+
+The same admitted spelling, from a file-scope `volatile int s`
+(`VolFlipTests.vol_ptr_size_init_admitted`), a copy of 4 bytes in `g`
+and one of 0 bytes in `z`, each in its own function. The frontend
+elaborates both calls to the conversions of `elab_vp_call`
+(`elab_vv_calls`). From `vp`'s block holding the pointer to `s`
+(`memVV`: `s`, `d` and `vp` in blocks 0, 1 and 2, `s`'s of its volatile
+declared type, as at either call), the read of `vp` and both conversions
+give the pointer to `s` with the footprint of the read alone, at each
+call's column (`vv_src_operand`). The copy of 4 bytes is then undefined
+(`copy_vv_ub`, `RedUB.volCopy`: the source operand designates nothing,
+`addrObj` is `none`, so the bytes at the evaluated pointer judge it, and
+they are `s`'s, volatile; C17 6.7.3p7, N1570's p6, as the model reads 7.24.1p3); the
+copy of 0 bytes accesses none (7.24.1p2): it takes its `Red.memcpyZero`
+step, leaving the memory as it is (`copy_vv_zero`), and the bytes it
+copies, none, touch no volatile object (`copy_vv_zero_no_volTouch`). -/
+
+/-- The count `k`, converted to `size_t`, at column `c`. -/
+def countArgK (k : Int) (c : Nat) : Ast.Expr :=
+  .mk (.conv .assign (.mk (.intConst k) intT .rvalue (pos c)) false false []) (.mk (.int .ulong) {} none) .rvalue (pos c)
+
+/-- The source operand at `vp`'s column `c`: `(void *)vp`, converted to `const void *`. -/
+def srcVpAt (c : Nat) : Ast.Expr :=
+  .mk (.conv .pointerToPointer (.mk (.conv .pointerToPointer
+    (.mk (.conv .lvalue (.mk (.var (.local "vp")) vpT .lvalue (pos c)) false false []) vpT .rvalue (pos c))
+    true false []) voidPT .rvalue (pos c)) false false []) cvoidPT .rvalue (pos c)
+
+/-- The copy of `k` bytes, `(` at column `c`, `vp` at `v`, the count at `n`. -/
+def nodeVV (k : Int) (c v n : Nat) : ExprNode :=
+  .builtin .memcpy #[addrArg "d" intT voidPT (c + 1) false, srcVpAt v, countArgK k n] "__builtin_memcpy" false
+
+def srcVV : String :=
+  "volatile int s = 1; void g(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); } " ++
+  "void z(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 0); }"
+
+/-- **The frontend elaborates the two copies to these**, `g`'s and `z`'s. -/
+theorem elab_vv_calls : True := by
+  run_tac do
+    let some p := (parse srcVV).toOption | throwError "rejected"
+    for (f, k, c, v, n) in [("g", (4 : Int), 82, 95, 99), ("z", 0, 166, 179, 183)] do
+      let some d := p.functions.toList.find? (fun (d : FunctionDecl) => d.name == f) | throwError "no {f}"
+      let some b := d.body | throwError "no body"
+      let .block _ ss := b.body | throwError "no block"
+      let calls := ss.toList.filterMap fun | .expr e => some e | _ => none
+      unless calls == [.mk (nodeVV k c v n) voidPT .rvalue (pos c)] do throwError "the copies of {f} differ"
+      unless (b.locals.toList.map (·.type)) == [intT, vpT] do throwError "the locals of {f} differ"
+    unless (p.globals.toList.map (·.type)) == [vintT] do throwError "the globals differ"
+  trivial
+
+/-- `s` (block 0, of type `volatile int`), `d` (block 1) and `vp` (block
+2, holding the pointer to `s`). -/
+def memVV : Mem :=
+  { memVP with blocks := fun b => if b = 0 then some (locBlk 4 4 vintT (fun _ => .int 1)) else memVP.blocks b }
+
+/-- The footprint of the read of `vp`, at column `c`, in `memVV`. -/
+def fpVv (c : Nat) : Footprint := [⟨false, 2, 0, 8, false, false, MemberRepr memVV 2 0 (.mk (.var (.local "vp")) vpT .lvalue (pos c)),
+  touchKind (.ptr) (.mk (.var (.local "vp")) vpT .lvalue (pos c))⟩]
+
+/-- **The source operand gives the pointer to `s`, with the footprint of
+the read of `vp` alone**, through the read and both conversions, at
+`vp`'s column `c` (95 in `g`, 179 in `z`). -/
+theorem vv_src_operand (c : Nat) :
+    Red ctxF (.op (.conv .lvalue (.mk (.var (.local "vp")) vpT .lvalue (pos c)) false false []) vpT
+      [.loc (.blk 2 0 .whole) []]) memVV (.val (.ptr (.blk 0 0 .whole)) (fpVv c)) memVV ∧
+    Red ctxF (.op (.conv .pointerToPointer (.mk (.conv .lvalue (.mk (.var (.local "vp")) vpT .lvalue (pos c)) false false [])
+      vpT .rvalue (pos c)) true false []) voidPT [.val (.ptr (.blk 0 0 .whole)) (fpVv c)]) memVV
+      (.val (.ptr (.blk 0 0 .whole)) (fpVv c)) memVV ∧
+    Red ctxF (.op (.conv .pointerToPointer (.mk (.conv .pointerToPointer (.mk (.conv .lvalue
+      (.mk (.var (.local "vp")) vpT .lvalue (pos c)) false false []) vpT .rvalue (pos c)) true false []) voidPT .rvalue (pos c))
+      false false []) cvoidPT [.val (.ptr (.blk 0 0 .whole)) (fpVv c)]) memVV (.val (.ptr (.blk 0 0 .whole)) (fpVv c)) memVV :=
+  ⟨.load rfl rfl
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memVV 2 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl (.ptrWhole (by decide))) (by simp))
+      (fun ⟨_, hx, _⟩ => by simp at hx),
+   .conv (.ptrToPtr rfl (.inr (.inr (SemTestsMemcpy.aligned_one _ _)))), .convQualImplicit (show qualsOnly voidPT.ty cvoidPT.ty = true by decide)⟩
+
+theorem noConflict_vv (c : Nat) : NoConflict [[], fpVv c, []] := by
+  rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
+
+/-- The copy of `k` bytes, its operands evaluated as `vv_src_operand` gives them. -/
+def copyVV (k : Int) (c v n : Nat) : RExpr :=
+  .op (nodeVV k c v n) voidPT [.val (.ptr (.blk 1 0 .whole)) [], .val (.ptr (.blk 0 0 .whole)) (fpVv v), .val (.int k) []]
+
+/-- **The copy of 4 bytes is undefined** (`RedUB.volCopy`): its source
+operand designates nothing, so the bytes it reads judge it, and they are
+`s`'s, of its volatile declared type. -/
+theorem copy_vv_ub : RedUB ctxF (copyVV 4 82 95 99) memVV :=
+  .volCopy (q := .blk 0 0 .whole) (by decide) (.inr ⟨rfl, rfl⟩)
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl
+    (by
+      show VolTouch _ ((some (srcVpAt 95)).bind addrObj) _ _ _ _
+      rw [Option.bind_some, (by rfl : addrObj (srcVpAt 95) = none)]
+      exact Block.volBits_255 0 (by decide) (by decide) (by decide +kernel))
+
+/-- **The copy of 0 bytes accesses none**: `z`'s copy, its source operand
+evaluated as `vv_src_operand 179` gives it, takes its `Red.memcpyZero`
+step, from valid pointers, and leaves the memory as it is. -/
+theorem copy_vv_zero :
+    Red ctxF (copyVV 0 166 179 183) memVV (.val (.ptr (.blk 1 0 .whole)) (Footprint.settleCall ([] ++ fpVv 179 ++ []))) memVV :=
+  .memcpyZero (noConflict_vv 179) rfl (SemTestsMemcpy.zd rfl rfl rfl (by decide) rfl (by decide +kernel))
+    (SemTestsMemcpy.zs rfl rfl rfl (by decide))
+
+/-- **The zero copy has no volatility judgment**: `RedUB.volCopy` judges
+a copy by the bytes it reads or writes (`VolTouch`, of a count of
+`n.toNat` bytes), and for `z`'s source operand, which designates nothing
+(`addrObj` is `none`), 0 bytes touch no volatile byte of any block, at
+any offset (besides `volCopy`'s own `0 < n.toNat`). -/
+theorem copy_vv_zero_no_volTouch (blk : Block) (off : Nat) :
+    ¬ VolTouch ctxF ((some (srcVpAt 179)).bind addrObj) blk off (0 : Int).toNat (fun _ => 255) := by
+  rw [Option.bind_some, (by rfl : addrObj (srcVpAt 179) = none)]
+  rintro ⟨j, k, h1, h2, -⟩
+  simp at h2; omega
+
+/-! ### To a static object defined `volatile` through an ordinary pointer slot
+
+```c
+static volatile int v; static int o; static int s = 1;
+void w(void) { int *d = (int *)&v; __builtin_memcpy((void *)d, &s, 4); }
+void x(void) { int *d = (int *)&o; __builtin_memcpy((void *)d, &s, 4); }
+```
+
+The intake admits both (`VolFlipTests.vol_ptr_size_init_admitted`): `d`
+is an ordinary `int *` slot, and the destination `(void *)d` a pointer
+cast. The frontend elaborates each destination to `dstD` (`elab_wd_dsts`),
+which designates nothing (`addrObj` is `none`), so the bytes at the
+evaluated pointer judge the copy. With `d` read as pointing to a block
+whose declared type is `volatile int` (`memPb`'s block 1: the bits are
+the declared type's, as for `v`), the copy is undefined
+(`copy_wd_wrong`, `RedUB.volCopy`); to one of type `int` (block 2, as
+for `o`), it takes its step and is not undefined (`copy_xd_plain`). -/
+
+/-- The destination `(void *)d`, `d` an `int *` at column `c`. -/
+def dstD (c : Nat) : Ast.Expr :=
+  .mk (.conv .pointerToPointer (.mk (.conv .lvalue (.mk (.var (.local "d")) intPT .lvalue (pos c)) false false [])
+    intPT .rvalue (pos c)) true false []) voidPT .rvalue (pos c)
+
+def srcWD : String :=
+  "static volatile int v; static int o; static int s = 1; void w(void) { int *d = (int *)&v; " ++
+  "__builtin_memcpy((void *)d, &s, 4); } void x(void) { int *d = (int *)&o; __builtin_memcpy((void *)d, &s, 4); }"
+
+/-- **The frontend elaborates the two destinations to `dstD`**, `w`'s at
+column 116 and `x`'s at 189, and they designate nothing. -/
+theorem elab_wd_dsts : True := by
+  run_tac do
+    let some p := (parse srcWD).toOption | throwError "rejected"
+    for (f, c) in [("w", 116), ("x", 189)] do
+      let some d := p.functions.toList.find? (fun (d : FunctionDecl) => d.name == f) | throwError "no {f}"
+      let some b := d.body | throwError "no body"
+      let .block _ ss := b.body | throwError "no block"
+      let dsts := ss.toList.filterMap fun
+        | .expr (.mk (.builtin .memcpy args _ _) _ _ _) => args[0]?
+        | _ => none
+      unless dsts == [dstD c] do throwError "the destination of {f} differs"
+      unless (addrObj (dstD c)).isNone do throwError "the destination of {f} designates"
+  trivial
+
+/-- **The copy to the volatile block goes wrong** (`RedUB.volCopy`). -/
+theorem copy_wd_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step ctxF.L E log (.expr (copyP (dstD 116) 1) c k actF stk memPb) none .wrong :=
+  copy_ptr_wrong (dstD 116) rfl E log c k stk
+
+/-- **The copy to the ordinary block is defined**: it steps, and is not
+undefined. -/
+theorem copy_xd_plain :
+    (∃ r' m', Red ctxF (copyP (dstD 189) 2) memPb r' m') ∧ ¬ RedUB ctxF (copyP (dstD 189) 2) memPb :=
+  ⟨(copy_ptr_plain (dstD 189) rfl).1, copy_ptr_plain_not_ub (dstD 189) rfl⟩
+
+/-! ### A zero copy from a null pointer to volatile
+
+```c
+void zn(void) { int d; volatile int *vp = 0; __builtin_memcpy(&d, (void *)vp, 0); }
+```
+
+The intake admits it (`VolFlipTests.vol_ptr_size_init_admitted`), with
+the cast chain of `z`'s copy (`elab_zn_call`), but `vp` holds the null
+pointer (`.addr 0`, `Conv.nullInt`), so the evaluated source is no valid
+argument even for 0 bytes (C17 7.24.1p2): the copy has no step in any
+memory (`copy_zn_stuck`), where `z`'s takes its `Red.memcpyZero` one
+(`copy_vv_zero`). -/
+
+def srcZN : String :=
+  "void zn(void) { int d; volatile int *vp = 0; __builtin_memcpy(&d, (void *)vp, 0); }"
+
+/-- **The frontend elaborates the copy to `nodeVV 0 62 75 79`.** -/
+theorem elab_zn_call : True := by
+  run_tac do
+    let some p := (parse srcZN).toOption | throwError "rejected"
+    let some d := p.functions.toList.find? (fun (d : FunctionDecl) => d.name == "zn") | throwError "no zn"
+    let some b := d.body | throwError "no body"
+    let .block _ ss := b.body | throwError "no block"
+    let calls := ss.toList.filterMap fun | .expr e => some e | _ => none
+    unless calls == [.mk (nodeVV 0 62 75 79) voidPT .rvalue (pos 62)] do throwError "the copy differs"
+    unless (b.locals.toList.map (·.type)) == [intT, vpT] do throwError "the locals differ"
+  trivial
+
+/-- **The zero copy from the null source has no step**, whatever the
+memory and footprints. -/
+theorem copy_zn_stuck (m : Mem) (fd fs fn : Footprint) :
+    ¬ ∃ r m', Red ctxF (.op (nodeVV 0 62 75 79) voidPT
+      [.val (.ptr (.blk 1 0 .whole)) fd, .val (.ptr (.addr 0)) fs, .val (.int 0) fn]) m r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ _ hs => cases hs
+
 end VerifiedCC.C.SemTestsVolCopyFrontend
