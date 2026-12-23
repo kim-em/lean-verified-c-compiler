@@ -3756,9 +3756,13 @@ complex one, have no rule, as for that type (*Volatile accesses*,
 `enum_compound_inSlice`). Zero initialisation sizes the object by
 `objSize` (*Enumerated types* sizes, `c17-168`), whatever its chunk. A
 read that keeps `Mem.Load` (member selection from a value, a GNU
-`__atomic` builtin on a plain enumerated object, an `asm` operand)
-gives `mixed` for an indeterminate byte, as it does for the compatible
-type (*Bytes and the uninitialised-read rule*). A volatile access gives
+`__atomic` builtin on a plain enumerated object) gives `mixed` for an
+indeterminate byte, as it does for the compatible type (*Bytes and the
+uninitialised-read rule*). An `asm` memory operand (`m`, `=m`, `+m`) of
+an enumerated lvalue passes its address and a region of the
+compatible type's size (`AsmArgs.outMem`), whose bytes the block
+reads and writes one at a time, as for the compatible type; an
+enumerated register output is refused (`asmOutType`). A volatile access gives
 its compatible type's events, at that type's width (5.1.2.3p6, 6.7.3p8;
 `VolAbi.enum`, `vol_enum_abi`, `vol_wenum_abi`, `vol_shenum_abi`,
 `vol_enum_read_event`, `vol_enum_store_event`, `vol_enum_rmw_redex`).
@@ -10120,8 +10124,11 @@ call of `get` itself as its argument, of type `enum u`, with no
 conversion between: `SemTestsEnumAbiFrontend.frontend_take_get`).
 The value flows through without an enumerated object: `get`'s 32 bits
 are read as their value and passed on as the same 32 bits
-(`get_take_roundtrip`); `take(x)` for an enumerated object `x` reads
-`x` as its compatible type (*Enumerated types*, *Accesses*). Calls valid by
+(`get_take_roundtrip`); `take(x)` for an initialised object `x` of
+`enum u` reads `x` as its compatible type (*Enumerated types*,
+*Accesses*); for an object of an enumerated type with no access (one
+byte, of a bit-precise kind or incomplete) it is stuck at `x`'s
+`lvalue` conversion. Calls valid by
 6.7.2.2p4 through an unprototyped type are exempt too, from their
 operands (`cb_noproto_not_ub`: `((void (*)())cb)(1u)`). An enumerated result can be
 discarded (`get();`, `(void)get()`), converted to `_Bool`

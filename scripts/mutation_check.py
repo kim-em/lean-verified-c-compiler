@@ -25249,7 +25249,7 @@ MUTATIONS += [
     dict(id="ea-intptradd-int",
          what="Red.intPtrAdd: an enumerated lvalue's e += p steps",
          file=C_EXPR,
-         hunks=[("q₀.ty ≠ .function f) → (∃ k, l.ty.ty = .int k) →\n", "q₀.ty ≠ .function f) →\n")],
+         hunks=[("q₀.ty ≠ .function f) → (∃ k, l.ty.ty = .int k) →\n", "q₀.ty ≠ .function f) → True →\n")],
          test=(C_TESTS_EA, "enum_intPtrAdd_no_step")),
     dict(id="ea-rmw-redex",
          what="VolRMWRedex: a volatile enumerated lvalue's ++ is no read-modify-write",
