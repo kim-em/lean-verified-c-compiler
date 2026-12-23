@@ -1325,8 +1325,20 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    contribution correspondence of section 8 (no linked-source premise).
    Carried from #1054: the intake lift, `Lc.Global.common`, the C-side
    tests (`common_strong_refused` stays
-   as the raw-entry guard). A `const` common is `.comm`, writable `.bss`
-   when common storage wins. Not carried: the weak-`.bss` emission,
+   as the raw-entry guard). A `const` common definition is refused
+   (`lower.const-common`, `Lower.constCommonCheck`, docs/COMPLETENESS.md):
+   without the refusal its lowered read-only flag would be a
+   declaration's (the admitted, non-`const` commons lower writable),
+   while the startup
+   block of the symbol's definition (which may be a compatible `const`
+   definition in a writable section) may be one the model lets a store
+   change (`C.Block.WritableAt`); the intake lift
+   (stage 4c-3) moved the refusal into `Slice.checkGlobal`
+   (`slice.const-common`) when it removed the blanket refusal of the
+   common bit (formerly under `slice.global`), the lowering's
+   check kept as a guard. Stage 4c-3 also refuses, in the linked-image
+   check, a foreign regular definition that wins one of our common names
+   (`ImageCommons.overrideProblems`, docs/COMPLETENESS.md). Not carried: the weak-`.bss` emission,
    `SymDef.common`, `commonForeign`, the #1054 `globalKind` rule, the
    option (a) commit 7b7a23d51. Test obligations: #1077.
 5. **Driver** (#1055, restacked onto PR 4). The flags as frontend
@@ -1336,7 +1348,7 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    `--emit-c-unit`), so a unit compiled with `-fcommon` is replayed with
    the same definition form (the explicit `--c-unit` option set applies
    to all C inputs; a link mixing `-fcommon` and `-fno-common` units is
-   replayed from per-unit recorded options); the `common` unblocker retired. Test obligations: #1055.
+   replayed from per-unit recorded options); the tracker's `driver.option` rule for `-fcommon` removed, and the `common` unblocker kept for the refusal of a `const` common definition (`slice.const-common`) alone. Test obligations: #1055.
 
 **#1054** is closed as superseded by this design; its branch `q7-comm`
 is kept at d3f6f1bd3 for PR 4 to reuse (the material carried from it,

@@ -27,9 +27,12 @@ The fixture is `SemTestsRetMem`'s function `s`, which returns a
   alignment allows, 64, is `s`'s, a block alive throughout `huge`'s
   lifetime. In `mB` it is `small`, 4 bytes, which can be placed.
 
-`mH` is well formed (`mH_minv`, with a placement past the bound) and has
-no bounded placement (`mH_no_bounded`), so no `Mem.DeadAddr` exists for
-`huge` and the shared bytes cannot be resolved:
+`mH` is well formed (`mH_minv`, with a placement past the bound). No
+`Mem.DeadAddr` exists for `huge`, because the one bounded address its
+alignment and size allow, 64, collides with `s`, which is alive
+throughout `huge`'s lifetime (`huge_no_reveal`; so `mH` has no bounded
+placement either, `mH_no_bounded`). So the shared bytes cannot be
+resolved:
 * `retMem_refused`: a return of 24 zero bytes stores them and converts
   the result object's address, and then the return is refused
   (`Step.retOutMemRefused`), with no return event and no result given
@@ -48,9 +51,18 @@ bytes (without one), and gives `saved` in the event the low byte of the
 address the waiting memory records for `small`
 (`retMem_resolved_every`, `retMemMissing_resolved_every`).
 
-Neither return is undefined, with any label (`retMem_never_wrong`):
-the empty choice of addresses gives the shape `Step.retOutMemShareUB`
-asks to have no choice for.
+The valued return from either memory is not undefined, with any label
+(`retMem_never_wrong`): the empty choice of addresses gives the shape
+`Step.retOutMemShareUB` asks to have no choice for. (The missing-value
+return from `mH` is only refused, `retMemMissing_only_refused`.)
+
+`Step.retOutMemShareUB` does apply to a return from `mB` whose bytes
+hold a fragment of a pointer past the end of the live `saved`
+(`bsPast`): no choice of addresses exposes it, since recording
+addresses cannot repair `PtrToInt`'s offset check (`bsPast_no_expose`).
+That return goes wrong silently (`retPast_wrong`) and is not refused
+(`retPast_not_refused`); every step it has, with any label, is that
+silent `.wrong` (`retPast_only_wrong`).
 
 `mG` is `mH` without the result object: a return with a value can only
 be the environment's violation (`gone_only_envWrong`, by
@@ -501,10 +513,11 @@ theorem retMem_refused_fault (E : EnvSpec) (log : List Event) :
 /-- **The return with a result object is never undefined**, from a
 memory like `mH` or like `mB` (any dead block 3) with the result object
 in place, with any label: there is room for the result
-(`Step.retOutMemGone` does not apply), and the empty choice of
-addresses (`f = fun _ => none`) gives the store, the exposure of the
-stored bytes, the address's conversion and the sharing closure, so the
-premise of `Step.retOutMemShareUB`, that no choice gives them, fails.
+(`Step.retOutMemGone` does not apply), and the store has already
+succeeded at the memory itself; after it, the empty choice of addresses
+(`f = fun _ => none`) witnesses the exposure of the stored bytes, the
+address's conversion and the sharing closure, so the premise of
+`Step.retOutMemShareUB`, that no choice gives them, fails.
 Where the shared bytes then cannot be resolved (`mH`) the return is
 refused (`retMem_only_refused`), where they can (`mB`) it takes
 `Step.retOutMem` (`retMem_resolved_step`). -/
@@ -527,6 +540,88 @@ example : ∀ {E : EnvSpec} {log : List Event} {l : Option Event},
     ¬ Step LS E log (.ret (.agg bs24) .stop aS [] mH) l .wrong ∧
       ¬ Step LS E log (.ret (.agg bs24) .stop aS [] mB) l .wrong :=
   ⟨retMem_never_wrong likeR_mH rfl rfl, retMem_never_wrong likeR_mB rfl rfl⟩
+
+/-! ### Undefined: a fragment past its block's end -/
+
+/-- The 24 bytes of a returned `struct t` whose first byte is fragment 0
+of a pointer 5 bytes into the live 1-byte `saved`, past its end. -/
+def bsPast : List AByte := .frag (.blk 2 5 .whole) 0 :: List.replicate 23 (.int 0)
+
+theorem padStore_bsPast :
+    PadStore LS.target (LS.comps aS.unit) aS.fn.type.ret.ty bsPast bsPast :=
+  ⟨SemTestsStructAbi.laidOut_flat rfl rfl, rfl, fun i _ _ h1 h2 =>
+    .inl ⟨by rw [h1] at h2; exact (Option.some.inj h2).symm, fun hp => absurd hp (t_nopad i)⟩⟩
+
+/-- The store of those bytes into `bufBlk`. -/
+theorem store_bsPast {m : Mem} (hb : m.blocks 1 = some bufBlk) :
+    m.StoreAgg 24 8 (.blk 1 0 .whole) bsPast 1 0 (m.update 1 (Mem.setBytes bufBlk 0 bsPast)) :=
+  .mk (.blk hb rfl rfl (by decide) (aligned_buf hb)) hb (Block.writableBytes_of_constFree rfl rfl 0 24) rfl
+
+/-- **No choice of addresses exposes them**: the fragment's pointer is
+to a live block, so it must convert to an integer (`PtrToInt`), whose
+offset check (`off ≤ size`) fails; recording addresses cannot change a
+block's size or liveness. -/
+theorem bsPast_no_expose {m : Mem} (hb2 : m.blocks 2 = some savedH) (f : BlockId → Option Nat) (m' : Mem) :
+    ¬ (m.withAddrs f).ExposeFrags bsPast m' := by
+  have hb2' : (m.withAddrs f).blocks 2 = some { savedH with addr := savedH.addr <|> f 2 } := by
+    simp [Mem.withAddrs, hb2]
+  intro h
+  cases h with
+  | fragLive _ hp _ =>
+    change (m.withAddrs f).PtrToInt (.blk 2 5 .whole) _ _ at hp
+    cases hp with
+    | blk hb hoff _ => rw [hb2'] at hb; cases hb; simp [savedH] at hoff
+  | fragDead hnl _ _ =>
+    exact hnl (show (m.withAddrs f).isAlive 2 by simp [Mem.isAlive, hb2', savedH])
+  | other hne _ => exact hne _ _ rfl
+
+/-- **A return of those bytes is undefined**, silently, from `mB`, whose
+dead block can be placed (`Step.retOutMemShareUB`) ... -/
+theorem retPast_wrong (E : EnvSpec) (log : List Event) :
+    Step LS E log (.ret (.agg bsPast) .stop aS [] mB) none .wrong :=
+  Step.retOutMemShareUB (fun _ _ _ _ _ h => by cases h) rfl rfl objSize_t objAlign_t padStore_bsPast
+    (store_bsPast rfl) fun ⟨f, m₁', _, _, _, hx, _⟩ => bsPast_no_expose (by simp [Mem.update, mB, memD]) f m₁' hx
+
+/-- ... and is not refused: the placement refusal
+(`Step.retOutMemRefused`) asks for the exposure at some choice. -/
+theorem retPast_not_refused {E : EnvSpec} {log : List Event} {l : Option Event} :
+    ¬ Step LS E log (.ret (.agg bsPast) .stop aS [] mB) l .refused := by
+  intro h
+  cases h with
+  | retOutRefused _ hd => exact nomatch resDest_aS.symm.trans hd
+  | retOutMemRefused _ hd hv hn hal hps hst hx =>
+    rw [resDest_aS] at hd; cases hd; cases hv
+    rw [objSize_t] at hn; cases hn; rw [objAlign_t] at hal; cases hal
+    obtain rfl := SemTestsStructAbi.padStore_noPad_eq t_nopad hps
+    obtain rfl := store_inv rfl hst
+    exact bsPast_no_expose (by simp [Mem.update, mB, memD]) _ _ hx
+
+/-- **Every step of that return is a silent `.wrong`**, with any label:
+it cannot return normally, refuse, or be the environment's violation. -/
+theorem retPast_only_wrong {E : EnvSpec} {log : List Event} {l : Option Event} {s' : State}
+    (h : Step LS E log (.ret (.agg bsPast) .stop aS [] mB) l s') : l = none ∧ s' = .wrong := by
+  have hb : mB.blocks 1 = some bufBlk := rfl
+  have hb2 : (mB.update 1 (Mem.setBytes bufBlk 0 bsPast)).blocks 2 = some savedH := by simp [Mem.update, mB, memD]
+  cases h with
+  | retOut _ hd | retOutRefused _ hd | retOutUB _ hd | retOutShareUB _ hd => exact nomatch resDest_aS.symm.trans hd
+  | retNoreturnUB h => exact absurd h not_noreturn
+  | retOutMemShareUB => exact ⟨rfl, rfl⟩
+  | retOutMem _ hd hv hn hal hps hst hef =>
+    rw [resDest_aS] at hd; cases hd; cases hv
+    rw [objSize_t] at hn; cases hn; rw [objAlign_t] at hal; cases hal
+    obtain rfl := SemTestsStructAbi.padStore_noPad_eq t_nopad hps
+    obtain rfl := store_inv hb hst
+    exact absurd (by rw [Mem.withAddrs_none]; exact hef) (bsPast_no_expose hb2 (fun _ => none) _)
+  | retOutMemRefused _ hd hv hn hal hps hst hx =>
+    rw [resDest_aS] at hd; cases hd; cases hv
+    rw [objSize_t] at hn; cases hn; rw [objAlign_t] at hal; cases hal
+    obtain rfl := SemTestsStructAbi.padStore_noPad_eq t_nopad hps
+    obtain rfl := store_inv hb hst
+    exact absurd hx (bsPast_no_expose hb2 _ _)
+  | retOutMemGone _ hd _ hn hal hne =>
+    rw [resDest_aS] at hd; cases hd
+    rw [objSize_t] at hn; cases hn; rw [objAlign_t] at hal; cases hal
+    exact absurd ⟨1, 0, bufBlk, .blk hb rfl rfl (by decide) (aligned_buf hb), hb, (Block.writableBytes_of_constFree rfl rfl 0 24)⟩ hne
 
 /-! ### The resolution -/
 

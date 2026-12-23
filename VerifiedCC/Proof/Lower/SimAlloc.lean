@@ -211,7 +211,7 @@ theorem zipIdx_slotDecl {T : Target} {cs : Array Composite} {body : FunctionBody
 /-- **The slot declarations of a lowered function** describe the C
 function's objects. -/
 theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
-    (h : func T P f body fl = .ok fn) {a : C.Act} (ha : a.body = body) :
+    (h : func T P.view f body fl = .ok fn) {a : C.Act} (ha : a.body = body) :
     SlotsOK T P.composites (funcCtx T P body).E.slotOf fn.slots a := by
   obtain ⟨slots, extra, hs, hsl⟩ := func_slots h
   have hp := forall₂_of_mapM hs
@@ -239,7 +239,7 @@ theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : Fu
 lowering (`func_slots`: the result slot of `funcMem` comes after the
 objects'). -/
 theorem func_slotDecl_any {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    {fl : Bool} (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
+    {fl : Bool} (h : func T P.view f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, slotDecl fn.slots i = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧
       d.align = C.localAlign T P.composites v ∧ d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
   obtain ⟨slots, extra, hs, hsl⟩ := func_slots h

@@ -420,7 +420,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
 /-- The callee of a call: a named function directly, any other function
 pointer indirectly. -/
 inductive CalleeRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Callee → Nat → Prop
-  | direct {fl fn f n ln} : directOf fn = some f → C.declLinkage X.P f = some ln →
+  | direct {fl fn f n ln} : directOf fn = some f → X.P.linkage f = some ln →
       CalleeRAt X fl fn n [] (.direct (refOf f ln)) n
   | indirect {fl fn n code p n₁} : directOf fn = none → LowRAt X fl fn n code (some ⟨.ptr, p⟩) n₁ →
       CalleeRAt X fl fn n code (.indirect p) n₁
@@ -428,11 +428,11 @@ inductive CalleeRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Calle
 /-- `lvalue X e`. -/
 inductive LowLAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Expr .ptr → Nat → Prop
   | local {fl x ty c l n s} : X.slotOf x = some s → LowLAt X fl (.mk (.var (.local x)) ty c l) n [] (.slot s) n
-  | global {fl g ty c l n ln} : C.declLinkage X.P g = some ln →
+  | global {fl g ty c l n ln} : X.P.linkage g = some ln →
       LowLAt X fl (.mk (.var (.global g)) ty c l) n [] (.sym (refOf g ln)) n
   /-- A string literal of the unit: its read-only global (`Red.stringLit`,
   `Lower.strGlobal`). -/
-  | str {fl s ty c l n} : (C.declLinkage X.P s).isNone = true → X.P.strings.any (·.symbol == s) = true →
+  | str {fl s ty c l n} : (X.P.linkage s).isNone = true → X.P.strings.any (·.symbol == s) = true →
       LowLAt X fl (.mk (.stringLit s) ty c l) n [] (.sym ⟨s, true⟩) n
   | deref {fl e ty c l n code p n₁ sb} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
       LowLAt X fl (.mk (.deref e sb) ty c l) n code p n₁
@@ -456,7 +456,7 @@ named function, the direct callee of its reference (`CalleeRAt.direct`).
 It holds of the call node whatever its operand has become, so the
 simulation of a call can tell which function a direct call names. -/
 def CalleeOf (X : ECtx) (fn : Ast.Expr) (c : Callee) : Prop :=
-  ∀ f, directOf fn = some f → ∃ ln, C.declLinkage X.P f = some ln ∧ c = .direct (refOf f ln)
+  ∀ f, directOf fn = some f → ∃ ln, X.P.linkage f = some ln ∧ c = .direct (refOf f ln)
 
 theorem calleeOf_of {X : ECtx} {fl : Bool} {fn : Ast.Expr} {n : Nat} {code : List St} {c : Callee} {n' : Nat}
     (h : CalleeRAt X fl fn n code c n') : CalleeOf X fn c := by

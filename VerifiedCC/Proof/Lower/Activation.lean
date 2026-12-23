@@ -20,7 +20,8 @@ match (`MR`) says what the others hold.
 
 * `ActR.atomR`: a related activation gives the expression match's
   evaluation context its atoms (`AtomR`): slots are the C locals
-  (`SlotR`), symbols resolve to the C semantics' blocks (`resolve_refOf`).
+  (`SlotR`), symbols resolve to the C semantics' blocks (`resolve_refOfAt`,
+  `resolve_strAt`).
 * `ActR` survives what the lowered code does to an activation other
   than entering and leaving scopes: setting temporaries (`ActRAt.temps`,
   `ActRAt.setDst`, keeping `resTemp` when there is a result object), and a scope's allocation where the C block's allocation
@@ -49,7 +50,7 @@ slice). -/
 structure ActRAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (P : Program) (a : C.Act) (a' : Lc.Act) : Prop where
   prog : ps[a.unit]? = some P
   unit : a'.unit = a.unit
-  fn : Lower.func Target.x86_64_linux P a.fn a.body fl = .ok a'.fn
+  fn : Lower.func Target.x86_64_linux P.view a.fn a.body fl = .ok a'.fn
   slots : SlotR (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.slots a.locals
   ok : SlotsOK Target.x86_64_linux P.composites (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.fn.slots a
   /-- The variadic frame is C's (`Lc.Act.va`, `C.Act.va`): what the
@@ -74,7 +75,7 @@ theorem ActRAt.scalar_of_none {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (h
 the C semantics' declared types. -/
 theorem declTy_of_func {ps : List Program} [Profiles ps] {P : Program} {u : Nat} {d : FunctionDecl}
     {body : FunctionBody} {fl : Bool} {fn : Lc.Func} (hP : ps[u]? = some P)
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (t : QualType) :
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (t : QualType) :
     fn.tables.declTy u t = (srcL ps).declTy u t := by
   rw [func_tables hf]
   simp only [ObjTables.declTy, C.Linked.declTy, C.Linked.comps, C.Linked.enums, srcL, hP]
@@ -89,7 +90,7 @@ abbrev ActR := ActRAt false
 
 /-- **Atoms.** A related activation's evaluation context gives the
 lowered slots and symbols the C activation's objects and blocks. -/
-theorem ActRAt.atomR {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl · vo) = .ok us)
+theorem ActRAt.atomR {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : LowersAt fl vo (Profiles.retained ps) ps us)
     {P : Program} {a : C.Act} {a' : Lc.Act} (hr : ActRAt fl ps us P a a') :
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a where
   T := rfl
@@ -105,7 +106,7 @@ theorem ActRAt.atomR {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List
     rw [hr.unit]
     exact resolve_strAt (T := Target.x86_64_linux) h hr.prog hs
 
-theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt false) = .ok us)
+theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : LowersAt false false (Profiles.retained ps) ps us)
     {P : Program} {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a :=
   ActRAt.atomR h hr
@@ -302,7 +303,7 @@ parameters is the C binding, and the activations are related, at the
 flag `fl` of the definition's lowering. -/
 theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {u : Nat}
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (he : EntryOK Target.x86_64_linux P d body fn)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (he : EntryOK Target.x86_64_linux P d body fn)
     (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false) {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
     {bs : List C.BlockId} (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs) :
     ∃ a', C.BindParams (srcL ps) (C.Act.start u d body) m body.params.toList vs a' m' bs ∧
@@ -468,7 +469,7 @@ the result slot's block holds `p`'s bytes after the binding (for
 `resLoad_step`). -/
 theorem actR_entry_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {u : Nat}
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (he : EntryMemOK fl P d body fn)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (he : EntryMemOK fl P d body fn)
     (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = true) {p : C.Ptr} {vs : List C.Val}
     (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
     {bs : List C.BlockId}
@@ -536,7 +537,7 @@ the result slot and the parameters exists (so neither is undefined
 without the other). -/
 theorem bindRes_params_c {fl : Bool} {ps : List Program} [Profiles ps] {P : Program} {u : Nat}
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (he : EntryMemOK fl P d body fn)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (he : EntryMemOK fl P d body fn)
     (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = true) {p : C.Ptr} {vs : List C.Val}
     (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m₂ m₃ : C.Mem} {rsb bs : List C.BlockId}
     {a' : C.Act} (hr : C.BindRes (srcL ps) (C.Act.startIn u d body (some p)) m (some p) m₂ rsb)

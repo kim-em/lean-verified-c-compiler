@@ -1192,7 +1192,7 @@ end stmts
 
 section funcs
 open Backend.X64.Select (ShapeExtra FuncExtra instExtra termExtra paramOkB blockSlots instSlots termSlots isTempArg)
-open SliceCheck (check_local check_function slice_size)
+open SliceCheck (check_function slice_size)
 open SF (func_slot some_of_length slots_length params_length func_param funcVars_param)
 open Frontend.Slice (Ty)
 
@@ -1216,7 +1216,7 @@ theorem typed_func' (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body 
 slots are the function's objects' and, by `funcMem`, the result slot,
 which the entry's load reads. -/
 theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
-    (hfn : func Target.x86_64_linux p f b true = .ok fn) (hck : fn.check = true) :
+    (hfn : func Target.x86_64_linux p.view f b true = .ok fn) (hck : fn.check = true) :
     fn.body.Every (BodyI fn.slots.length) (BodyC fn.slots.length) (BodyR fn.slots.length fn.sig.ret) := by
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true] at htf
@@ -1245,7 +1245,7 @@ theorem resSlot_x64 {f : FunctionDecl} {n : Nat} {rs : SlotDecl} (h : Lower.resS
   cases h; exact ⟨rfl, rfl⟩
 
 /-- A slot number below the number of slots is declared. -/
-theorem slot_declared (hfn : func Target.x86_64_linux p f b true = .ok fn) {s : SlotId} (hs : s < fn.slots.length) :
+theorem slot_declared (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {s : SlotId} (hs : s < fn.slots.length) :
     s ∈ fn.slots.map (·.id) := by
   by_cases hlt : s < (funcVars b).length
   · obtain ⟨d, hd, -, hid, -⟩ := func_slot hfn (List.getElem?_eq_getElem hlt)
@@ -1260,7 +1260,7 @@ theorem slot_declared (hfn : func Target.x86_64_linux p f b true = .ok fn) {s : 
 
 /-- A slot declaration of a lowered function is that of one of its
 objects, or `funcMem`'s result slot, of a pointer's size and alignment. -/
-theorem slot_of_mem (hfn : func Target.x86_64_linux p f b true = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
+theorem slot_of_mem (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
     (∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites v.type.ty = some d.size ∧
       d.align = C.localAlign Target.x86_64_linux p.composites v) ∨ (d.size = 8 ∧ d.align = 8) := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
@@ -1331,7 +1331,7 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some
 /-- The parameters of a lowered `Typed` function have declared slots as
 large as their types. -/
 theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
-    (hfn : func Target.x86_64_linux p f b true = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
+    (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
     paramOkB (lineariseFunc fn) q = true := by
   rcases SF.func_params_cases hfn hq with ⟨hm, rfl⟩ | ⟨i, prm, hprm, hi, hst⟩
   · -- The result slot's pointer.
@@ -1372,7 +1372,7 @@ open Linearise (BlockEvery InstEvery TermEvery every_blocks)
 
 /-- The functions of a lowered unit, with their sources. -/
 theorem lowered_func {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) {fn : Lc.Func} (h : fn ∈ q.funcs) :
-    ∃ f ∈ p.functions.toList, ∃ b, f.body = some b ∧ func Target.x86_64_linux p f b true = .ok fn :=
+    ∃ f ∈ p.functions.toList, ∃ b, f.body = some b ∧ func Target.x86_64_linux p.view f b true = .ok fn :=
   Iface.funcsOf_mem_right (unit_funcs (lower_ok hq).2.2) fn h
 
 /-- The blocks of the linearisation of a lowered function. -/
@@ -1423,6 +1423,9 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
     exact Proof.Iface.global_volScope hgy)
     (fun d hd b hb r hr =>
       SliceCheck.checkFunction_paramsErase hb (SliceCheck.check_functionAt hc hd (by simp [hb])) r hr)
+    fun g hg hk => by
+      obtain ⟨y, -, hgy⟩ := Proof.Iface.mem_of_global hu hg hk
+      exact Proof.Iface.global_constCommon hgy
   rw [hu] at hq'; cases hq'; exact hok
 
 /-- The lowering makes no dynamic statement (milestone 9's interim:

@@ -486,12 +486,12 @@ end
 /-- The lowered result type of a definition whose result is returned in
 memory: the pointer to the result object (`Lower.entryType`). -/
 theorem funcMem_sigRet {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool} {fn : Lc.Func}
-    (h : Lower.func Target.x86_64_linux P f b fl = .ok fn)
+    (h : Lower.func Target.x86_64_linux P.view f b fl = .ok fn)
     (hm : C.retInMem Target.x86_64_linux P.composites f.type.ret.ty = true) : fn.sig.ret = some .ptr := by
   rw [func_eq_mem hm] at h
   obtain ⟨-, -, sig, -, -, -, -, hsig, -, -, -, hfs, -⟩ := funcMem_inv h
-  rw [hfs, sigOf?_ret_of hsig (by unfold entryType; rw [if_pos hm]; split; nofun)]
-  unfold entryType; rw [if_pos hm]; split; cases fl <;> rfl
+  rw [hfs, sigOf?_ret_of hsig (by unfold entryType; rw [LeanCFrontend.Ast.Program.view_composites, if_pos hm]; split; nofun)]
+  unfold entryType; rw [LeanCFrontend.Ast.Program.view_composites, if_pos hm]; split; cases fl <;> rfl
 
 theorem ActRAt.sigRet_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
     {a' : Lc.Act} (hA : ActRAt fl ps us P a a') {p : C.Ptr} (hp : a.resDest = some p) : a'.fn.sig.ret = some .ptr :=

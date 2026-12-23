@@ -67,7 +67,9 @@ separate result, `preStage f units (canonWitness w) objs = .ok ()`
   linker's common allocation, or the exact input provider;
 * `provider`: a foreign regular winner's model definition is the
   witnessed input row, selected by its `InputDefId`;
-* `sized`: a foreign regular winner has a positive input `st_size`.
+* `sized`: a foreign regular winner has a positive input `st_size`;
+* `notOverridden`: no name of our commons resolves to a foreign regular
+  winner (Q7 4c-3: the check then refuses it, `overrideProblems`).
 
 When the set is empty, the check is today's opaque check, unchanged:
 it refuses nothing new, and a proved transfer gives its `linkWith []`
@@ -1266,8 +1268,9 @@ of these) with:
   not-TLS flags; or a regular winner's witnessed row, placed section and
   final row),
   `provider` (`L.providerDef n` is the row `rowOfId` selects, for a
-  foreign regular winner) and `sized` (that row's `st_size` is
-  positive);
+  foreign regular winner), `sized` (that row's `st_size` is
+  positive) and `notOverridden` (no foreign regular winner of our
+  names);
 * `DynamicFacts f units L`: `f` is not a shared object, `dynProblems`
   and `copyIntoProblems` are empty (section 6);
 * `WitnessValid units objs fw`: the focused witness's internal
@@ -1482,7 +1485,7 @@ Each is a `Problem` with its own constructor and diagnostic:
 | `commonInputSection` | a regular row's section has more than one map row, shares its name with another section of the occurrence, or was resized; same-name rows of one occurrence in two places; two evidence sections overlap (both named) |
 | `commonAllocation` | no unique kept `COMMON` row and symbol row at the image symbol, or its bounds, owner, output section or section flags disagree, or the common table has no single matching row; a `LARGE_COMMON` allocation (the size and kind of the image row are `commonRow`'s) |
 | `commonAssigned` | an active assignment to our name |
-| `commonProvider` | `L.providerDef` or `Linked.owners` disagrees with the selected row; the image symbol is not at the placed address `A + value`, or its section does not contain the placed section; our placed label is elsewhere |
+| `commonProvider` | a foreign regular definition overrides a common of ours (`overrideProblems`, after the model); `L.providerDef` or `Linked.owners` disagrees with the selected row; the image symbol is not at the placed address `A + value`, or its section does not contain the placed section; our placed label is elsewhere |
 | `commonProviderUnsized` | a foreign regular winner with input `st_size = 0` |
 | `commonProviderKind` | a function winning our object common |
 | `commonRow` | the image row's size, kind or binding differs from the model's, or its loader view fails `symOkWith` |
@@ -1654,9 +1657,10 @@ on its file type (`commonShared`):
    program exits with `x`, which is 0, and the check accepts with
    `commonStorage 4 4`.
 2. **A sized regular winner** (`.size 8`) with a `.comm x,32,32` before
-   it, and again after it, with ours: accepted, the row being its input
-   size. The same with a weak `x` before the winner, and again after
-   it: accepted. Row identity is pinned on a hand-built input table
+   it, and again after it, with ours: the evidence holds, the row being
+   its input size, and since Q7 4c-3 the check refuses the foreign
+   override of our common. The same with a weak `x` before the winner,
+   and again after it. Row identity is pinned on a hand-built input table
    (`ImageCommonsTests`), since GNU as gives one row per name per object: one
    occurrence with two rows of `x` at one section and offset, of sizes 4
    and 8, a weak then a strong; reordered, the selected raw index and
@@ -1713,7 +1717,9 @@ on its file type (`commonShared`):
    `-mcmodel=medium -mlarge-data-threshold=1 -fcommon`.
 9. **Archives.** A member pulled by our pending common, a member pulled
    for another name that carries a common, a `--whole-archive` member,
-   and a thin archive's member: each in the witness, accepted. The same
+   and a thin archive's member: each in the witness, accepted, except
+   that the member pulled by our pending common is a strong `x`, a
+   foreign override of our common, which the check refuses (Q7 4c-3). The same
    archive listed twice, `s2.o la.a b.o la.a`, where `b.o` has a weak
    `x` and pulls the member (with a common `x`) at the second listing:
    accepted, and the witness puts `b.o` before the member (P19's
@@ -1815,7 +1821,7 @@ on its file type (`commonShared`):
 26. **An untyped sized winner** (P23). A foreign `.globl x; .size x,4`
     with no `.type` (`STT_NOTYPE`) in `.data` beside our `.comm x,4,4`,
     in both orders: GNU ld writes the final `x` as `STT_OBJECT`, and the
-    check accepts; the final row patched to type 0 is refused
+    evidence holds (the check then refuses the override, Q7 4c-3); the final row patched to type 0 is refused
     (`commonRow`).
 27. **The dynamic refusals before map and replay intake.** A `-shared`
     link whose map names a missing object is refused with
