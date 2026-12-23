@@ -1008,6 +1008,37 @@ def ldDefinedName? (P : Ast.Program) : Option String :=
   (P.globals.toList.find? fun g => g.linkage == .external && g.status != .declaration &&
       VerifiedCC.C.ldAssigned.contains g.symbol).map (·.symbol)
 
+/-- A lookup the built-in preprocessor made for `__has_include` or
+`__has_include_next` (its `Host.onQuery` report
+`InternalCpp.FileQuery.find`): the operator `op`, as the preprocessor
+names it, the header name `name`, whether it was `quoted`, the directory
+`dir` of the including file it looked in first (with its final `/`; none
+for an angled name, for `__has_include_next` and for an absolute name),
+the entry `start` of the search list it went on from, and the path it
+`found`, none when no candidate exists. Such a lookup only asks whether
+a file exists, and opens nothing (`Intake.reads` does not list it), but
+its answer can select the declarations a unit has (`#if
+__has_include(<x.h>)`), so the AST record lists it (`Intake.lookups`,
+issue #1482). -/
+structure HasIncludeLookup where
+  op : String
+  name : String
+  quoted : Bool
+  dir : Option String
+  start : Nat
+  found : Option String
+  deriving BEq, Hashable, Repr, Inhabited
+
+/-- The lookup of a file query, if it is one of `__has_include` or
+`__has_include_next` (`HasIncludeLookup`); `none` for every other query
+(an `#include`'s, `__has_embed`'s, `#embed`'s, `#pragma GCC
+dependency`'s). -/
+def HasIncludeLookup.ofQuery? : InternalCpp.FileQuery → Option HasIncludeLookup
+  | .find op name quoted dir start found =>
+    if op == "__has_include" || op == "__has_include_next" then some { op, name, quoted, dir, start, found }
+    else none
+  | .embed .. => none
+
 /-- What the intake of a C file gives (`frontendSliceFull`): the program
 the frontend elaborated, the presumed names of the files of its tokens with
 `sysFile = true` (whose presumed file is a system header by its include
@@ -1023,6 +1054,12 @@ structure Intake where
   (`--cpp=external`, for frontend API callers: the record CLI uses the
   built-in one), which does not report them. -/
   reads : Option (List String) := none
+  /-- The lookups the built-in preprocessor made for `__has_include` and
+  `__has_include_next` (`HasIncludeLookup`; a group it skipped makes
+  none), each once, in the order of their first report, a found file and
+  an absent one alike; `none` with the host preprocessor
+  (`--cpp=external`), which does not report them, as for `reads`. -/
+  lookups : Option (List HasIncludeLookup) := none
   /-- The expansions of `__DATE__` and `__TIME__` the built-in
   preprocessor had (as it spells them, quotes included: `Env.date`,
   `Env.time`), when the translation may have used them: a file it read,
@@ -1128,8 +1165,15 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- `#embed` resources), noted as the ordinary host reads them, once the
   -- read has given their bytes: a lookup or `__has_include` that only
   -- asks whether a file exists, or its name or timestamp, opens nothing
-  -- more and is not one, nor is a read that fails.
+  -- more and is not one, nor is a read that fails (`lookupsRef` keeps
+  -- the `__has_include` ones).
   let readsRef ← IO.mkRef (#[] : Array String)
+  -- And the lookups of `__has_include` and `__has_include_next`
+  -- (`Intake.lookups`, issue #1482), which open nothing but whose answer
+  -- can select declarations: each once (`HasIncludeLookup.ofQuery?`, from
+  -- `Host.onQuery`), found or not.
+  let lookupsRef ← IO.mkRef (#[] : Array HasIncludeLookup)
+  let lookupSeenRef ← IO.mkRef (∅ : Std.HashSet HasIncludeLookup)
   -- Whether a file the built-in preprocessor read names `__DATE__` or
   -- `__TIME__` (`namesTranslationTime`), and the date and time pair it
   -- was configured with (what the two macros would expand to; a name in
@@ -1142,9 +1186,9 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- conflict with `noreturn` as GCC does (`NoreturnAttr.queryAnswer?`).
   let queriesRef ← IO.mkRef (#[] : Array String)
   -- With the `<threads.h>` check (decision 70(b), `withThreadsCheck`).
-  let (pdiags, full?, reads?, thr?) ← if fo'.cpp == .internal then
+  let (pdiags, full?, reads?, lookups?, thr?) ← if fo'.cpp == .internal then
       match checked.mismatch? fo' with
-      | some d => pure (#[d], none, none, none)
+      | some d => pure (#[d], none, none, none, none)
       | none =>
         -- `InternalCpp.run` (as `preprocessFull` calls it, recording the
         -- provenance of the tokens, which the placement-attribute scan uses
@@ -1175,7 +1219,13 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
                   readsRef.modify (·.push p)
                   if namesTranslationTime bs then timeNamedRef.set true
                 pure b,
-              query? := some fun q => do queriesRef.modify (·.push q); pure (NoreturnAttr.queryAnswer? q) }
+              query? := some fun q => do queriesRef.modify (·.push q); pure (NoreturnAttr.queryAnswer? q),
+              onQuery := fun q => do
+                base.onQuery q
+                if let some l := HasIncludeLookup.ofQuery? q then
+                  unless (← lookupSeenRef.get).contains l do
+                    lookupSeenRef.modify (·.insert l)
+                    lookupsRef.modify (·.push l) }
           InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
             env.preIncludes path main
         -- An expansion of either macro that the scan of the read bytes
@@ -1183,10 +1233,11 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
         -- is found here when its text survives in the output
         -- (`expandsTranslationTime`).
         if r.ok && expandsTranslationTime r.text env.date env.time then timeNamedRef.set true
-        pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?)
+        pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList,
+          some (← lookupsRef.get).toList, thr?)
     else
       let (ds, t) ← preprocessFile checked fo' path
-      pure (ds, t.map (·, none), none, none)
+      pure (ds, t.map (·, none), none, none, none)
   let text? := full?.map (·.1)
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
@@ -1343,7 +1394,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
       | none => #[]
     let rs := rs ++ pa
     let transTime ← do if ← timeNamedRef.get then pairRef.get else pure none
-    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads?, transTime }
+    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads?, lookups := lookups?, transTime }
     else return .error (intakeMessage path (.rejected rs))
   | .error (.rejected rs) => return .error (intakeMessage path (.rejected (rs ++ pa)))
   | .error e => return .error (intakeMessage path e)

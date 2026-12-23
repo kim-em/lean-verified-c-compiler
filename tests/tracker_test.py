@@ -4578,13 +4578,14 @@ try:
     el_cache_ = os.path.join(work, "el-cache")
     os.makedirs(os.path.join(el_cache_, "r"), exist_ok=True)
 
-    def el_(reads, noobj=False, cache=None, src="scripts/tracker/classics/wc.c"):
+    def el_(reads, noobj=False, cache=None, src="scripts/tracker/classics/wc.c", lookups=()):
         doc_ = "unit document"
         rec_ = os.path.join(work, "el-rec.json")
         with open(rec_, "w") as f:
             json.dump({"unit": {"document": doc_, "sha256": hashlib.sha256(doc_.encode()).hexdigest()},
                        "intakeInputs": {"kind": "system-files", "systemFiles": []},
-                       "source": {"reads": reads}}, f)
+                       "source": {"reads": reads,
+                                  "lookups": list(lookups) if isinstance(lookups, tuple) else lookups}}, f)
         saved_ = {k_: os.environ.get(k_) for k_ in ("EREC", "NOOBJ", "BENCH_CACHE")}
         os.environ["EREC"] = rec_
         if noobj:
@@ -4683,6 +4684,39 @@ try:
           and el_rel_ is not None and "includes a fetched record's file (.cache/bench/r/x.h)" in el_rel_
           and el_abs_ is not None and "includes a fetched record's file" in el_abs_
           and el_none_ is not None and "source.reads" in el_none_)
+    # The __has_include lookups (source.lookups, #1482): a found file is
+    # held to a read's rule (a fetched record's file is refused, though
+    # nothing read it), an absent lookup is accepted, a lookup of a file of
+    # this repository too; a record with no lookup list, or with an entry
+    # that is not a lookup, is refused.
+
+    def lk_(name, found, op="__has_include", quoted=True, d="scripts/tracker/classics/", start=0):
+        return {"op": op, "name": name, "quoted": quoted, "dir": d, "start": start, "found": found}
+    el_lk_ok_ = el_(["/usr/include/stdio.h"], lookups=[lk_("wc.c", "scripts/tracker/classics/wc.c"),
+                                                       lk_("absent.h", None, op="__has_include_next", quoted=False,
+                                                           d=None)])
+    el_lk_abs_ = el_(["/usr/include/stdio.h"], lookups=[lk_(os.path.join(el_cache_, "r", "nothere.h"), None, d=None)],
+                     cache=el_cache_)
+    el_lk_rel_ = el_(["/usr/include/stdio.h"], lookups=[lk_("x.h", ".cache/bench/r/x.h", d=".cache/bench/r/")])
+    el_lk_cache_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                       lookups=[lk_(os.path.join(el_cache_, "r", "x.c"), os.path.join(el_cache_, "r", "x.c"), d=None)])
+    el_lk_link_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                      lookups=[lk_("zlib.h", os.path.join(el_cache_, "r", "leaf.h"), quoted=False, d=None, start=2)])
+    el_lk_none_ = el_(["/usr/include/stdio.h"], lookups=None)
+    el_lk_bad_ = [el_(["/usr/include/stdio.h"], lookups=[b_]) for b_ in (
+        dict(lk_("a.h", None), op="__has_embed"), {k_: v_ for k_, v_ in lk_("a.h", None).items() if k_ != "found"},
+        dict(lk_("a.h", None), start=-1), dict(lk_("a.h", None), start=True), dict(lk_("a.h", None), found=1),
+        dict(reversed(list(lk_("a.h", None).items()))), "a.h")]
+    check("theorem-ast: a file a __has_include lookup found is held to a read's rule (a fetched record's file, under"
+          " .cache/bench, the configured cache or through a link in it, is refused, though nothing read it); an"
+          " absent lookup is accepted, in the cache too, and a found file of this repository; a record with no"
+          " lookup list, or an entry that is not a lookup, is refused",
+          el_lk_ok_ is None and el_lk_abs_ is None
+          and all(x_ is not None and "whose __has_include finds a fetched record's file" in x_
+                  for x_ in (el_lk_rel_, el_lk_cache_, el_lk_link_))
+          and el_lk_rel_ is not None and "(.cache/bench/r/x.h)" in el_lk_rel_
+          and el_lk_none_ is not None and "source.lookups" in el_lk_none_
+          and all(x_ is not None and "lookup that is not one" in x_ for x_ in el_lk_bad_))
     check("theorem-ast: a read under a sibling of the bench cache whose name starts with the cache's is no"
           " fetched file; a primary source that resolves (by a symbolic link) into the cache is refused",
           el_sib_ is None and el_src_ is not None and "resolves to a fetched record's file" in el_src_)

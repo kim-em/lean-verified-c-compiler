@@ -274,6 +274,13 @@ def elaborate(row, lean_cc):
     if from_cache:
         raise RuntimeError(f"{row['src']}: a source of this repository that includes a fetched record's file"
                            f" ({', '.join(from_cache)}) is not supported for a theorem's program yet")
+    # A file a __has_include or __has_include_next lookup found is held to
+    # the rule a read is: its existence alone can select the unit's
+    # declarations (#1482). An absent lookup is accepted (fetched_lookups).
+    probed_cache = fetched_lookups(r)
+    if probed_cache:
+        raise RuntimeError(f"{row['src']}: a source of this repository whose __has_include finds a fetched record's"
+                           f" file ({', '.join(probed_cache)}) is not supported for a theorem's program yet")
     inputs = r["intakeInputs"]
     if inputs.get("kind") != "system-files":
         raise RuntimeError(f"unexpected intake inputs: {inputs.get('kind')}")
@@ -312,6 +319,45 @@ def fetched_reads(r):
     if not (isinstance(reads, list) and all(isinstance(x, str) for x in reads)):
         raise RuntimeError("the record has no list of the files its preprocessing read (source.reads)")
     return sorted({x for x in reads if fetched(x)})
+
+
+LOOKUP_KEYS = ["op", "name", "quoted", "dir", "start", "found"]
+LOOKUP_OPS = ("__has_include", "__has_include_next")
+
+
+def lookups(r):
+    """The lookups of __has_include and __has_include_next the record's
+    preprocessing made (`source.lookups`, #1482): each a dict of exactly
+    LOOKUP_KEYS, in that order, of their types (`dir` and `found` a string
+    or None, `start` a natural number), with one of LOOKUP_OPS. A found
+    lookup's `found` is the path it found, as lean-cc names a read (a
+    relative one from the compile's directory, the repository's root); an
+    absent one's is None. RuntimeError if the record has no such list, or
+    an entry is not one."""
+    ls = (r.get("source") or {}).get("lookups")
+    if not isinstance(ls, list):
+        raise RuntimeError("the record has no list of its preprocessing's __has_include lookups (source.lookups)")
+    for x in ls:
+        if not (isinstance(x, dict) and list(x) == LOOKUP_KEYS and x["op"] in LOOKUP_OPS
+                and isinstance(x["name"], str) and isinstance(x["quoted"], bool)
+                and (x["dir"] is None or isinstance(x["dir"], str))
+                and isinstance(x["start"], int) and not isinstance(x["start"], bool) and x["start"] >= 0
+                and (x["found"] is None or isinstance(x["found"], str))):
+            raise RuntimeError(f"the record has a __has_include lookup that is not one (source.lookups): {x!r}")
+    return ls
+
+
+def fetched_lookups(r):
+    """The files the record's __has_include and __has_include_next lookups
+    found (`lookups`) that are a fetched record's, by the rule of a read
+    (fetched_reads: `fetched`). A unit whose declarations depend on whether
+    such a file exists depends on third-party files, as one that reads it
+    does, so it is no committed module's either. An absent lookup (found
+    None) is accepted: it names no file, and the record keeps it, so this
+    check sees it; on a host where the name is found instead, the module
+    check compiles that host's unit and fails if it is not the module's.
+    RuntimeError if the record has no lookup list (lookups)."""
+    return sorted({x["found"] for x in lookups(r) if x["found"] is not None and fetched(x["found"])})
 
 
 def cache_roots():

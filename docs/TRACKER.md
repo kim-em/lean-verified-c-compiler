@@ -1168,9 +1168,12 @@ that row's FAIL before anything else is checked, and, when the recording
 compile runs (the listed headers match this host's, or there are none,
 so a host-header SKIP stops the check before it), a compile that writes
 no object or an empty one, a source that resolves outside the repository or into a
-fetched record's files, and a unit whose preprocessing read a fetched
-record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`)
-are that row's FAIL; a name is a fetched record's if, among the names
+fetched record's files, a unit whose preprocessing read a fetched
+record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`),
+and one whose `__has_include` or `__has_include_next` found one
+(`source.lookups`, #1482: a found file is held to a read's rule; an
+absent lookup is accepted, the record keeping it; a record without the
+list is refused) are that row's FAIL; a name is a fetched record's if, among the names
 the kernel passes through to open it (each component, and each
 component of a symbolic link's target in turn, `bench/run.py`'s
 `kernel_names`), one inside a bench cache is a symbolic link, as

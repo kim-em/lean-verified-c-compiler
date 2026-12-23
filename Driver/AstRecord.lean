@@ -66,7 +66,8 @@ names `Compile.Opts.debugLines` (`identity`, D1b3a); 6 since the debug
 prefix maps are recorded (`config.codegen.debugPrefixMap`) and the proof
 identity names them (`Compile.Opts.debugPrefixMap`, D1b3b). A C source's
 record names the files its preprocessing read (`source.reads`, for the
-tracker's sample theorems, docs/design/TRACKER-THEOREMS.md section 3.6)
+tracker's sample theorems, docs/design/TRACKER-THEOREMS.md section 3.6;
+and its `__has_include` lookups, `source.lookups`, #1482)
 since version 6 too: the version is no compatibility discriminator
 (docs/LVCC-COMPILE.md). 7 since the profile names its trailing-array
 level (`config.profile.flexArrays`, `C.Profile.flexArrays`; slice S2a of
@@ -233,6 +234,48 @@ def readsJson : Option (List String) → Json
 def readsCanonical (rs : List String) : Bool :=
   (rs.zip (rs.drop 1)).all fun (a, b) => a < b
 
+/-- One entry of `source.lookups` (`HasIncludeLookup`): an object of the
+members `op`, `name`, `quoted`, `dir`, `start` and `found`, in that
+order, `dir` and `found` `null` when there is none. -/
+def lookupJson (l : HasIncludeLookup) : Json :=
+  .obj #[("op", .str l.op), ("name", .str l.name), ("quoted", .bool l.quoted),
+         ("dir", (l.dir.map Json.str).getD .null), ("start", num l.start),
+         ("found", (l.found.map Json.str).getD .null)]
+
+/-- The `source.lookups` member of a C source's record: the lookups of
+`__has_include` and `__has_include_next` the built-in preprocessor made
+(`Intake.lookups`, issue #1482), a found file and an absent one alike,
+each once, sorted by their JSON text (`lookupJson`, rendered), which
+determines the entry; `null` with the host preprocessor, as `reads`
+is. -/
+def lookupsJson : Option (List HasIncludeLookup) → Json
+  | none => .null
+  | some ls =>
+    let es := (ls.toArray.map fun l => let e := lookupJson l; (e.render, e)).qsort (·.1 < ·.1)
+    .arr <| (es.foldl (init := #[]) fun (acc : Array (String × Json)) x =>
+      if acc.back?.map (·.1) == some x.1 then acc else acc.push x).map (·.2)
+
+/-- The lookup an entry of `source.lookups` is (`lookupJson`), if it is
+one: exactly its six members, in their order, of their types, `op`
+`__has_include` or `__has_include_next`, `start` a natural number. -/
+def lookupOf? : Json → Option HasIncludeLookup
+  | .obj #[("op", .str op), ("name", .str name), ("quoted", .bool quoted), ("dir", dir), ("start", start),
+           ("found", found)] => do
+    unless op == "__has_include" || op == "__has_include_next" do none
+    let dir ← match dir with | .null => some none | .str d => some (some d) | _ => none
+    let found ← match found with | .null => some none | .str f => some (some f) | _ => none
+    let start ← natOf? start
+    some { op, name, quoted, dir, start, found }
+  | _ => none
+
+/-- Is `es` the `source.lookups` of some lookups, as `lookupsJson` writes
+it: each entry a lookup (`lookupOf?`) in its canonical form, the entries
+sorted by their JSON text, each once? -/
+def lookupsCanonical (es : List Json) : Bool :=
+  es.all (fun e => (lookupOf? e).any (lookupJson · == e)) &&
+    let ts := es.map (·.render)
+    (ts.zip (ts.drop 1)).all fun (a, b) => a < b
+
 /-- **The record** of a unit compiled from C source, as JSON. -/
 def toJson (s : Source) : Except String Json := do
   -- The record names the code model by the PIE and PIC levels (`identity`).
@@ -310,7 +353,8 @@ def toJson (s : Source) : Except String Json := do
                       ("cppArgs", .arr (n.cppArgs.toArray.map .str)), ("cpath", .str n.cpath),
                       ("cIncludePath", .str n.cIncludePath), ("compDir", .str n.compDir),
                       ("transDate", .str n.transDate), ("transTime", .str n.transTime),
-                      ("reads", readsJson s.intake.reads)])])
+                      ("reads", readsJson s.intake.reads),
+                      ("lookups", lookupsJson s.intake.lookups)])])
 
 /-- The record's text: its JSON, then a newline. -/
 def encode (s : Source) : Except String String := return (← toJson s).render ++ "\n"
@@ -651,6 +695,14 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   | r => do
     let rs ← strings "files the preprocessor read" r
     ensure (readsCanonical rs) "the record's files the preprocessor read are not sorted, each once"
+  -- The lookups of `__has_include` and `__has_include_next` likewise
+  -- (issue #1482): `null`, or the canonical entries, sorted, each once.
+  match ← field j ["source", "lookups"] with
+  | .null => pure ()
+  | .arr es =>
+    ensure (lookupsCanonical es.toList)
+      "the record's __has_include lookups are not lookups in their canonical form (op, name, quoted, dir, start, found), sorted by their JSON text, each once"
+  | _ => throw "the record's __has_include lookups are not a list"
   -- The profile's edition is the one the dialect selects (`editionOf`).
   ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
     "the record's profile names another edition of C than its dialect selects"
