@@ -209,6 +209,7 @@ import VerifiedCC.IR.Lc.SemTestsHandoff
 import VerifiedCC.IR.Lc.SemTestsExpose
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
+import VerifiedCC.IR.Lc.LowerTestsRetMem
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.ElemFacts
 import VerifiedCC.Frontend.CopyFacts
@@ -393,6 +394,7 @@ import VerifiedCC.Proof.Lower.MatchTests
 import VerifiedCC.Proof.Lower.VolAccessTests
 import VerifiedCC.Proof.Lower.TInvTests
 import VerifiedCC.Proof.Lower.SInvAtTests
+import VerifiedCC.Proof.Progress.RetMemTests
 import VerifiedCC.Proof.Lower.MatchAtTests
 import VerifiedCC.Proof.Lower.StepAtTests
 import VerifiedCC.Proof.Lower.ExprStepAtTests
@@ -494,6 +496,7 @@ import VerifiedCC.Proof.CallSpec.TopSafe
 import VerifiedCC.Proof.CallSpec.InvReach
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
+import VerifiedCC.Proof.Progress.MemRes
 import VerifiedCC.Proof.Progress.VolKidsTests
 import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
@@ -569,6 +572,8 @@ import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.C.SemTestsTyped
+import VerifiedCC.C.SemTestsPtrSub
+import VerifiedCC.Proof.CStep.SubFlex
 import VerifiedCC.C.SemTestsVla
 import VerifiedCC.C.SemTestsVlaFrontend
 import VerifiedCC.C.SemTestsEnumAbi
