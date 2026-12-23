@@ -229,7 +229,7 @@ theorem checkTy_notComp {loc : SrcPos} {w : String} {q : QualType} {fl : Bool}
     revert hc; obtain ⟨t, qs, wr⟩ := q; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
   unfold checkTy at h
   rw [h1] at h
-  cases fl <;> simp [h2, h3, typeReject, reject] at h
+  cases fl <;> simp [h2, h3, typeReject_ne, reject] at h
 
 /-- A function type the intake checks (`checkFunType`) has a result that
 is no structure or union. -/
