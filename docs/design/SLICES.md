@@ -253,8 +253,10 @@ to volatile objects of those shapes and to `volatile void`, at any depth
 (`Slice.volPtrTy`; `volatile void *` and `const volatile void *`:
 VoidPtrTests `voidptr_qualified`); `volatile` floating types stay out
 (#1004). The completeness limits of the volatile flips, each a refusal
-(`slice.volatile`, but `slice.align` for an alignment and `slice.type`
-for a pointer to volatile outside `volPtrTy`; lifting tracked by #1370;
+(`slice.volatile`, but `slice.align` for an alignment, `slice.type`
+for a pointer to volatile outside `volPtrTy`, `slice.conv` for its
+conversion to or from an integer, and a `Typed` refusal under `vla`;
+lifting tracked by #1370;
 those of pointers to volatile are listed in docs/C-SEMANTICS.md,
 `volatile-pointers`): automatic volatile
 objects and volatile parameters, and their initialisers
@@ -264,13 +266,11 @@ dangling pointer, has no volatile access in the semantics, where C17
 completes it); volatile `_Bool` objects (`Slice.volObjTy`: C17 lets one
 be assigned an indeterminate `_Bool` read through an address, and the
 semantics has no volatile store for it); a member access rooted at a
-global with a volatile part (`Slice.checkVolMembers`); every use of a volatile
-array's decay other than indexing it, a whole expression statement, a
-`for`'s third expression or a statement's controlling expression,
-`(void)a`, `(a, 1)` and comparisons of it included, were refused
-until #1190 (a), which admits them as pointer operands
-(`Slice.ExprNode.volForbidden?`); a read-modify-write (compound
-assignment, `++`, `--`) of an object with a volatile part stays refused. Since #870 `const` and `restrict` floating types are
+global with a volatile part (`Slice.checkVolMembers`); a
+read-modify-write (compound assignment, `++`, `--`) of an object with a
+volatile part. (Until #1190 (a) every use of a volatile array's decay
+but indexing it and a few statement positions was refused too; it is now
+a pointer operand, `Slice.ExprNode.volForbidden?`.) Since #870 `const` and `restrict` floating types are
 in, as the integer ones are (`Slice.QualType.flt?`, `elem?` and
 `object?` take `sliceQuals`); a `const` floating member is refused as
 every `const` member is.

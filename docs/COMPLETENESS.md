@@ -409,8 +409,10 @@ would lift the limit.
 (a); docs/C-SEMANTICS.md, *What the intake admits*, `volatile-pointers`).
 Pointers to volatile objects are admitted, but these forms around them
 are refused by the intake (`Slice.check`, row 1, or `Typed`, row 3):
-* a read-modify-write through one (`*p += 1`, `(*p)++`), as of every
-  volatile lvalue (#1346; `vol_ptr_rmw_refused`);
+* a read-modify-write of the volatile lvalue at the end of the chain
+  (`*p += 1`, `(*p)++`), as of every volatile lvalue (#1346;
+  `vol_ptr_rmw_refused`); an ordinary pointer slot on the way, as `*pp`
+  of `volatile int **pp`, is updated as any pointer object (`(*pp)++`);
 * a conversion of one to an integer (`slice.conv`;
   `vol_decay_conv_refused`), and of a nonzero integer to one
   (`(volatile int *)16`, refused by `Slice.check` though `Typed` admits
@@ -422,10 +424,12 @@ are refused by the intake (`Slice.check`, row 1, or `Typed`, row 3):
   the builtin's parameter type. So the destination `(void *)vp` and the
   source `(const void *)vp` are refused, but the source `(void *)vp` (or
   `(void *)vpp`) is admitted: its implicit conversion to `const void *`
-  is the outer one checked. With a positive count and valid,
-  non-overlapping buffers, the admitted form agrees with C17 both ways
-  (`vol_ptr_memcpy`; `SemTestsMemcpy.memcpy_volPtr_plain_defined`,
-  `memcpy_volPtr_volatile_ub`);
+  is the outer one checked. With a positive count, valid,
+  non-overlapping buffers and an ordinary writable destination, the
+  admitted form agrees with C17 both ways in the storage the semantics
+  tracks (`vol_ptr_memcpy`; `SemTestsMemcpy.memcpy_volPtr_plain_defined`,
+  `memcpy_volPtr_volatile_ub`); for foreign static storage see
+  docs/C-SEMANTICS.md, `c17-60`;
 * an overflow builtin storing through one (`Slice.checkBuiltinTy`;
   `Typed.ovfTargetOk` is strict);
 * a pointer to a pointer to a function with one in its signature,
@@ -433,11 +437,12 @@ are refused by the intake (`Slice.check`, row 1, or `Typed`, row 3):
   but the intake's value view `Slice.QualType.sliceP?` takes the strict
   branch for it, as for a callback in a function pointer's signature,
   whose own signature stays strict;
-* in a function with a variably modified type, a parameter of this type
-  or a value of it used or stored: under `vla` a function's signatures
-  and value uses are checked at `vol := false` (c-2c's design), so it is
-  refused at every flag, while its plain twin is typed at
-  `vla := true`. Lifting
+* in a function with a variably modified type, a parameter of this type,
+  a local initialised with one, or a value of it used, stored or cast
+  (a discarded `(volatile void *)p` included): under `vla` a function's
+  signatures and every value view are checked at `vol := false` (c-2c's
+  design), so it is refused at every flag, while its plain twin is typed
+  at `vla := true`. Lifting
   this means typing the `vla` path at `vol` (`Typed.func`'s `vla`
   clause, `usedDeclsOk`, volatile views of the variably modified types),
   measured at 45 trusted lines or more;

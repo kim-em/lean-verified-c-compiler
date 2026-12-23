@@ -2726,15 +2726,17 @@ theorem may_alias_member_fn_rejected :
 /-- The qualifiers slice (milestone 4): `const` and `restrict` at any
 level are in (`Slice.sliceQuals`); a `volatile` integer object is
 checked as a volatile object (`Slice.volObjTy`, c-2c), and a pointer to
-volatile is in (`Slice.volPtrTy`, #1190 (a)). -/
+volatile is in (`Slice.volPtrTy`, #1190 (a)), though it has no strict
+slice type (`slice?`, whose qualifiers `sliceQuals` refuse `volatile`). -/
 theorem qualified_types :
     (idsOf (check (unitG #[{ mkGlob "g" (.mk (.int .int) { const := true } none) with align := 4 },
         { mkGlob "p" (.mk (.pointer (.mk (.int .char) { const := true } none)) { restrict := true } none)
           with align := 8 }] #[])),
       idsOf (check (unitG #[{ mkGlob "v" (.mk (.int .int) { volatile := true } none) with align := 4 }] #[])),
       idsOf (check (unitG #[{ mkGlob "w" (.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none)
-          with align := 8 }] #[]))) =
-      ([], [], []) := by
+          with align := 8 }] #[])),
+      (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none)).isNone) =
+      ([], [], [], true) := by
   decide +kernel
 
 -- From C source: a `const` parameter, a pointer to `const` and the

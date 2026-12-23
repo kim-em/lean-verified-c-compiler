@@ -6116,7 +6116,7 @@ else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head 
 e="$out/reject-memcpy-volatile-dst.c.err"
 if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
    && has -F -- "memcpy-volatile-dst.c:12:" < "$e" \
-   && has -F -- "a __builtin_memcpy operand that is, or is converted to, a pointer to a volatile object is outside the slice (pointers to volatile objects) [slice.volatile]" < "$e"; then
+   && grep -F -- "memcpy-volatile-dst.c:12:" "$e" | grep -F -- "a __builtin_memcpy operand" | has -E -- '\[slice\.volatile\]$'; then
   pass "intake: memcpy-volatile-dst.c is refused for its operand alone"
 else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 "$e" 2>/dev/null)"; fi
 # fnptr-qual-call.c's global declaration gives a slice.type of its own;

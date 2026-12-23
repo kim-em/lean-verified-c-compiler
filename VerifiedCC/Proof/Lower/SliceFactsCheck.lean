@@ -191,7 +191,11 @@ theorem check_volMembersAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty
 theorem checkTy_notComp {loc : SrcPos} {w : String} {q : QualType} {fl : Bool}
     (h : (checkTy loc w q fl).rejections.isEmpty = true) : ∀ c, q.ty ≠ .composite c := by
   intro c hc
-  have h1 : Slice.QualType.slice? q = none := slice_comp hc
+  have h1 : Slice.QualType.sliceP? q = none := by
+    have hn : (Slice.volPtrTy q || CType.isFnPtr q.ty) = false := by
+      revert hc; obtain ⟨t, qs, wr⟩ := q; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
+    unfold Slice.QualType.sliceP?
+    rw [hn]; exact slice_comp hc
   have h2 : CType.fnTyOut q.ty = false := by rw [hc]; rfl
   have h3 : Slice.QualType.flt? q = none := by
     revert hc; obtain ⟨t, qs, wr⟩ := q; intro hc; simp only [QualType.ty] at hc; subst hc; rfl

@@ -102,9 +102,10 @@ def ObjTy (q : QualType) : Prop :=
 
 The object and value types of the invariant at the flag `vo`: those of
 the slice (`ObjTy`, `ValTy`), and with `vo`, the volatile objects of the
-slice (`volObjTy`, with a volatile part) and the pointers to them that an
-array's decay or pointer arithmetic on it gives (`VolPtrTy`). The slice
-admits them (`Slice.volObjTy`, `Slice.sliceP?`); an operand its volatile
+slice (`volObjTy`, with a volatile part) and the pointers to volatile
+(`VolPtrTy`, #1190 (a)): addresses, stored and passed values, call
+results, an array's decay and pointer arithmetic. The slice admits them
+(`Slice.volObjTy`, `Slice.QualType.sliceP?`); an operand its volatile
 check asks free of volatile parts (`freeOps`) has the strict facts
 (`Res.strictIn`). -/
 

@@ -359,6 +359,13 @@ def accPub (src : String) (f : String := "f") : List String :=
    "t2 := i64(1:i32)", "t3 := ptrAdd t1 t2 x4 whole none", "store ptr @&slot0 t3 al8", "t4 := load ptr @&slot0 al8 char",
    "t5 := load ptr @&slot1 al8 char", "instr", "if t6", "t7 := load ptr @&slot2 al8 char", "ret t7", "else", "end",
    "t8 := load ptr @&slot0 al8 char", "ret t8", "end"]
+-- An identity cast of `p`, its conversion to `_Bool` (C17 6.3.1.2) and
+-- its passing to a callee (6.5.2.2p7): the loads are of the pointer
+-- slots (and of `b`'s), none of the pointee, and no access is volatile.
+#guard accPub "int h(volatile int *p); int f(volatile int *p) { volatile int *q = (volatile int *)p; _Bool b = q; return h(q) + b; }" =
+  ["scope [1, 2]", "t0 := load ptr @&slot0 al8 char", "init ptr @&slot1 t0 al8", "t1 := load ptr @&slot1 al8 char",
+   "t2 := truth t1", "t3 := u8((t2 != 0:i32))", "init u8 @&slot2 t3 al1", "t4 := load ptr @&slot1 al8 char",
+   "t5 := call h(t4)", "t6 := load u8 @&slot2 al1", "t7 := i32(t6)", "t8 := (t5 + t7)", "ret t8", "end"]
 #guard rejections "void f(volatile int *p) { *p += 1; }" = ["slice.volatile"]
 #guard (lowerSrc "void f(volatile int *p) { *p += 1; }").isOk = false
 

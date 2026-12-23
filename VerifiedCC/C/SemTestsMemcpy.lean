@@ -1268,11 +1268,12 @@ The intake admits a pointer to volatile as `__builtin_memcpy`'s source
 when its explicit cast is to `void *` (`(void *)vp`; the implicit
 conversion to `const void *` is the outer one it checks). With a
 positive count and valid, non-overlapping buffers (7.24.1p2,
-7.24.2.1p2), as here, whether the copy is defined is the object's: a
-copy from an object defined `volatile` is undefined (`RedUB.volCopy`),
+7.24.2.1p2), as here, and `mcMem`'s ordinary destination, the source
+object decides: a copy from an object defined `volatile` is undefined,
 and one from an ordinary object reached through a `volatile int *` is a
 defined copy (C17 6.7.3p6 asks the object's definition, not the
-pointer's type). -/
+pointer's type). `RedUB.volCopy` checks both copied ranges, so a copy
+into storage defined `volatile` is undefined too. -/
 
 /-- `__builtin_memcpy(d, (void *)v, 16)` with `v` a `volatile int *`. -/
 def mcVolSrcN : ExprNode :=
