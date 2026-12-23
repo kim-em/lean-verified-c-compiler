@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Main.Start
+import Main.LinkOk
 import VerifiedCC.Proof.Emit.TotalUnit
 import VerifiedCC.Proof.Lower.InitString
 
@@ -721,6 +722,41 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
     show Target.X64.byte s₀.data.dmem (a + i) = _
     rw [hmem, List.getElem_append_left hxl, (List.getElem?_eq_some_iff.1 hx').2]
 
+namespace DataImageProof
+open VerifiedCC.Target
+
+/-- The layout's address of an external symbol is its name's address in
+the link: an external name is its own label (`Emit.symName`). -/
+theorem ext_symAddr {objs : List Obj} {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface}
+    (u : Nat) {g : IR.SymRef} (hi : g.internal = false) :
+    (Emit.layout L objs st F).symAddr (IR.Cfg.symOfRef u g) = Proof.Emit.symNat L g.name := by
+  rw [Proof.Emit.layout_symAddr]
+  simp [IR.Cfg.symOfRef, hi, Emit.symName]
+
+/-- **The loaded image of a common global of ours** (`isComm`) whose
+name resolves to common storage: the layout gives its symbol the
+storage's address, where the loader's initial memory holds zero at each
+of its bytes (`LinkOk.common_zero`). -/
+theorem comm_image {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
+    {st : Link.Linked.Stack} {F : Open.Iface} {al : Mx.Func → Assignment} {cs : List Link.Component}
+    {commons : List (Kraken.Label × Nat)} {envRet : Kraken.Label} {prof : Link.Profile}
+    {mem : Nat → Option (BitVec 8)}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
+    (hlw : Link.linkWith commons cs envRet prof = .ok L) (hI : Link.InitMem L mem)
+    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {obj : Obj} (hobj : objs[u]? = some obj)
+    {bc : List Nat} (hc : cs[u]? = some (obj.toObject.component bc))
+    {y : Lc.Global} (hy : y ∈ un.globals) (hcm : isComm y = true) {sz al' : Nat}
+    (hr : L.resolution y.name.name = some (.commonStorage sz al')) :
+    ∃ A, (Emit.layout L objs st F).symAddr (IR.Cfg.symOfRef u y.name) = some A ∧
+      ∀ j, j < y.size → mem (A + j) = some 0 := by
+  obtain ⟨o', ho', heo⟩ := Proof.Emit.objs_get os ms objs he hl u un hu
+  rw [hobj] at ho'; cases ho'
+  have hi := Proof.Emit.isComm_external hcm
+  obtain ⟨A, hA, hz⟩ := LinkOk.common_zero hlw hI hc rfl (Proof.Emit.emit_def_comm heo hy hcm) rfl hr
+  exact ⟨A, by rw [ext_symAddr u hi]; exact hA, hz⟩
+
+end DataImageProof
+
 open DataImageProof in
 /-- **Piece 3**: the loaded flat memory is the startup memory's data
 image. -/
@@ -730,6 +766,17 @@ theorem dataImagePiece : DataImagePiece := by
   have hlink := linkOut_of_pipeline hp hf hl
   intro b s blk a i hs hb hobj ha hi
   have hlow : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
+  -- A common definition of the source has common storage. At `srcOf` the
+  -- intake refuses commons, so this holds vacuously; issue #1077's stage
+  -- 4c-2c (b) restates the pieces at `srcAt` and proves it
+  -- (`commonStorage_of_start`).
+  have hcs : ∀ s ∈ (srcOf .x86_64_linux units).syms, ∀ x ∈ (srcOf .x86_64_linux units).objDefs s,
+      x.2.isCommonDef = true → ∃ sz al, L.resolution x.2.symbol = some (.commonStorage sz al) := by
+    intro s _ x hx hc
+    obtain ⟨hd, -⟩ := objDefs_mem hx
+    obtain ⟨P, hP, hg, -⟩ := objDecls_inv hd
+    obtain ⟨⟨o, P'⟩, hu, rfl⟩ := List.mem_map.1 (List.mem_of_getElem? hP)
+    rw [noCommonDef_of_pipeline hp _ hu _ hg] at hc; cases hc
   have hsyms : IR.Cfg.syms (middles (units.map (·.1)) lcs) = (srcOf .x86_64_linux units).statics := by
     rw [syms_middles, syms_middle, Linearise.syms_linearise]; exact Proof.Lower.lower_syms hlow
   have hs0 : (srcOf .x86_64_linux units).statics[b]? = some s := by rw [← hsyms]; exact hs
@@ -771,10 +818,41 @@ theorem dataImagePiece : DataImagePiece := by
     obtain ⟨obj, hobj', heo⟩ := Proof.Emit.objs_get _ _ _ he hlen u _ hu
     obtain ⟨bc, hbc, hc⟩ := Proof.Emit.comps_get (foreign := foreign) hblen hobj'
     have hlen' : obj.sections.length ≤ bc.length := by have := hbs u obj bc hobj' hbc; omega
+    cases hcm : isComm y with
+    | true =>
+      -- A common global (`isComm`): the block's bytes are backed by the
+      -- nonforeign `.bss` at the common symbol's address, zero
+      -- (`comm_image`), as its C bytes are (no initialiser).
+      have hcm' := hcm
+      simp only [isComm, Bool.and_eq_true] at hcm'
+      have hcd : g.isCommonDef = true := by rw [← global_common hgy]; exact hcm'.1.1
+      have hgn : g.init = none := by
+        unfold GlobalVar.isCommonDef at hcd
+        simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hcd
+        exact hcd.2
+      obtain ⟨sz, al, hr⟩ := hcs s hsm (u, g) hdm hcd
+      have hyname : y.name.name = g.symbol := by rw [hyn]; rfl
+      rw [← hyname] at hr
+      obtain ⟨A, hA, hz⟩ := comm_image (st := st) (F := ifaceOfSrc .x86_64_linux units) he hlen hl hld.link.init hu
+        hobj' hc (globals_ms_mem hy) hcm hr
+      rw [hyn, symOfRef_refOf', hsym, ha] at hA
+      cases hA
+      unfold C.initBytes at hibs
+      rw [hgn] at hibs
+      cases hibs
+      obtain ⟨bs', hbs', hbl⟩ := hwf.initOK s hsm (u, g) hdm n hn
+      unfold C.initBytes at hbs'
+      rw [hgn] at hbs'
+      cases hbs'
+      have hil : i < n := by simp only [List.length_replicate] at hbl; omega
+      have hci : blk.contents i = .int 0 := by
+        rw [hcont i]; simp [List.getD_eq_getElem?_getD, hil]
+      exact ⟨0, hz i (by omega), by rw [hci]; rfl⟩
+    | false =>
     obtain ⟨A, hA, hnbss, hbss⟩ := Proof.Emit.Emit.data_of hlink hld.link.init
-      (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) ((stored_of_lower hPU hy).trans hyi)
+      (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) ((stored_of_not_comm hcm).trans hyi)
     have hsa : (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some A := by
-      rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu (globals_ms_mem hy) ((stored_of_lower hPU hy).trans hyi), hyn,
+      rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu (globals_ms_mem hy) ((stored_of_not_comm hcm).trans hyi), hyn,
         symOfRef_refOf', hsym]
     rw [ha] at hsa; cases hsa
     -- The startup bytes are the items' abstract bytes.
@@ -804,7 +882,7 @@ theorem dataImagePiece : DataImagePiece := by
           · simp
       have h0 : bs[i] = .int 0 := zeros_bytes _ hz hcl _ (by rw [← hbsf]; exact List.getElem_mem hil)
       exact ⟨0, hbss hk i (Nat.lt_of_lt_of_le hi' (Nat.le_max_right _ _)), by rw [hci, h0]; rfl⟩
-    · have hsome := addr_items_sym hlink hld.link.init hc heo rfl hlen' (globals_ms_mem hy) ((stored_of_lower hPU hy).trans hyi) hk
+    · have hsome := addr_items_sym hlink hld.link.init hc heo rfl hlen' (globals_ms_mem hy) ((stored_of_not_comm hcm).trans hyi) hk
       have haddr : ∀ sy off b', DataItem.addr sy off ∈ ((g.init.map (·.flat)).getD #[.zeros y.size]).toList →
           (srcOf .x86_64_linux units).resolve u sy = some b' → 0 ≤ off ∧
           ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) b' = some a ∧
