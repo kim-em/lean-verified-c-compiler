@@ -280,4 +280,22 @@ def badFrees : Opt.Pass where
 #guard dynOkError (compileWithPasses [badFrees] acceptAll hideOpts
   (match Lc.LowerTests.parse hideSrc with | .ok p => p | .error _ => default))
 
+/-! ### A temp entry parameter (`Lc.Func.resParam`)
+
+`void *id(void *p) { return p; }` in `Lc`, `p` received in temporary 0
+rather than a slot: the middle end (linearisation, the prune, SSA, the
+passes of the level, the prune) keeps the parameter, and the unit passes
+the checks and compiles through x86-64's back end, at `-O0` and `-O2`. -/
+
+def idLc : Lc.Func := { name := ⟨"id", false⟩, sig := { params := [.ptr], ret := some .ptr }, slots := [], params := [], resParam := some ⟨.ptr, ⟨0⟩⟩, body := .ret (some ⟨.ptr, .temp ⟨0⟩⟩) }
+
+def idUnit : Lc.Unit := { target := "x86_64-linux", syms := [⟨"id", false⟩], globals := [], decls := [], funcs := [idLc] }
+
+def idOpts (l : OptLevel) : Opts := { deadOpts with optLevel := l }
+
+#guard [OptLevel.O0, .O2].all fun l => (middleAt (idOpts l) idUnit).funcs.map (·.resParam) == [some ⟨.ptr, ⟨0⟩⟩]
+#guard [OptLevel.O0, .O2].all fun l =>
+  let g := middleAt (idOpts l) idUnit
+  (do checkLinearised Backend.x64 g; let _ ← Backend.x64.emit (idOpts l) (Backend.x64.select (idOpts l) g); pure ()).isOk
+
 end VerifiedCC.Compile.PipelineTests

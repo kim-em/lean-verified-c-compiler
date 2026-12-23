@@ -80,6 +80,7 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
 * the environment's calls: `lc_callIn_by_address` (`CallInTarget`),
+  `lc_callIn_resParam` (a temp entry parameter, `Func.resParam`),
   `lc_envStep_unchecked`, `lc_extRet_unchecked` (`Step.envStep`,
   `Step.extRet`: no library clause is checked);
 * symbols: `lc_resolve` (`symOfRef`, `syms`, `resolve`);
@@ -918,9 +919,9 @@ from a non-`void` one (C11 6.9.1p12, the C semantics' `nullStop`); the
 call is defined, and so is discarding its result in a caller (only a use
 of the value is undefined). -/
 theorem lc_fall_off_void (E : EnvSpec) (m : Mem) (k : Cont) (a : Act) :
-    Step [] E [] (.stmt .skip .stop (Act.start 0 fnInt) [] m) none (.ret .void .stop (Act.start 0 fnInt) [] m) ∧
-    Step [] E [] (.stmt .skip .stop (Act.start 0 fnVoid) [] m) none (.ret .void .stop (Act.start 0 fnVoid) [] m) ∧
-    Step [] E [] (.ret .void .stop (Act.start 0 fnInt) [.internal none k a] m) none (.stmt .skip k a [] m) :=
+    Step [] E [] (.stmt .skip .stop (Act.start 0 fnInt []) [] m) none (.ret .void .stop (Act.start 0 fnInt []) [] m) ∧
+    Step [] E [] (.stmt .skip .stop (Act.start 0 fnVoid []) [] m) none (.ret .void .stop (Act.start 0 fnVoid []) [] m) ∧
+    Step [] E [] (.ret .void .stop (Act.start 0 fnInt []) [.internal none k a] m) none (.stmt .skip k a [] m) :=
   ⟨.skipStop, .skipStop, .retInternal (by simp [Val.Indet])⟩
 
 /-! ### Symbols: two units, each with an external `x` and its own static `s` -/
@@ -1105,6 +1106,24 @@ theorem lc_callIn_by_address :
   by_cases h : b = 0
   · subst h; simp only [memF, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkF] at ha
   · simp [memF, h] at hb
+
+/-- `f` receiving its pointer argument in temporary 0, a temp entry
+parameter (`Func.resParam`), and no slot parameter. -/
+def fnR : Func := { fnF with sig := { params := [.ptr], ret := none }, resParam := some ⟨.ptr, ⟨0⟩⟩ }
+def unitR : Lc.Unit := { unitF with funcs := [fnR] }
+
+/-- **A call in to a temp entry parameter**: the environment calls `f` at
+100 with a pointer; `f`'s body starts with the pointer in temporary 0, no
+slot bound and no block allocated (the memory is the pointer's read's,
+`OfAbi.ptr`). -/
+theorem lc_callIn_resParam (a : BitVec 64) (p : C.Ptr) (h : memF.IntToPtr a p) :
+    Step [unitR] EnvSpec.any [] (.wait [] memF) (some (.callIn 100 [.mk 64 a] [] 0 0))
+      (.stmt fnR.body (.scope [] .stop) { Act.start 0 fnR [.ptr p] with slots := fun _ => none } [] memF.bumpAmb) ∧
+    (Act.start 0 fnR [.ptr p]).temps ⟨.ptr, ⟨0⟩⟩ = .ptr p ∧ memF.bumpAmb.next = memF.next :=
+  ⟨.callIn (u := 0) (fn := fnR) (m₁ := memF) (m₂ := memF.bumpAmb) (vs := [.ptr p]) (σ' := fun _ => none) (bs := [])
+    (by trivial) ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil (.cons (.ptr h) .nil) .nil
+    (fun ⟨_, _, _, _, _, _, _, h, _⟩ => by omega),
+    by simp [fnR, Act.start, Cfg.Temps.start, Cfg.Temps.setAll, Cfg.Temps.set], rfl⟩
 
 
 /-- A unit declaring `void h(void)`. -/
@@ -1892,7 +1911,7 @@ def szc (v : Nat) : Expr .size := .const (BitVec.ofNat 64 v)
 (`unsigned char[•][•]`, `Cfg.SemTests.uc2N`). -/
 def fnDyn : Func := { fnInt with dyns := [{ id := 3 }, { id := 10, type := Cfg.SemTests.uc2N }] }
 
-def aDyn : Act := Act.start 0 fnDyn
+def aDyn : Act := Act.start 0 fnDyn []
 
 /-- `dynAlloc 3 4` begins the lifetime of a new instance of slot 3 (as C's
 `vlaAllocV`): a block of 4 bytes at 16 (`allocDyn`), an `object true`
@@ -2093,7 +2112,7 @@ def fnDynW : Func := { fnInt with slots := [slot0], dyns := [{ id := 3 }, { id :
 
 /-- Slots 3 and 4 with live instances, blocks 0 and 1 (`Cfg.SemTests.mD2`,
 two writable `allocDyn` blocks, as `dynAlloc` makes them for `fnDynW`). -/
-def aD2 : Act := { Act.start 0 fnDynW with slots := fun s => if s = 3 then some 0 else if s = 4 then some 1 else none }
+def aD2 : Act := { Act.start 0 fnDynW [] with slots := fun s => if s = 3 then some 0 else if s = 4 then some 1 else none }
 
 /-- `dynFree` ends the instances in its list's order, not by block
 number: `dynFree [4, 3]` kills block 1 at clock 2, then block 0 at 3;
@@ -2229,7 +2248,7 @@ theorem lc_ptrDiffDyn_commits :
 
 /-- `int a[n]; { int x = 1; return x; }` (docs/design/VLA.md section 4.2):
 `a`, slot 3, is block 0, `x`, slot 0, block 1 (`Cfg.SemTests.memAX`). -/
-def aAX : Act := { Act.start 0 fnDynW with slots := fun s => if s = 3 then some 0 else if s = 0 then some 1 else none }
+def aAX : Act := { Act.start 0 fnDynW [] with slots := fun s => if s = 3 then some 0 else if s = 0 then some 1 else none }
 
 theorem memAX_live0 : Cfg.SemTests.memAX.isLiveObject 0 := ⟨_, rfl, rfl, rfl⟩
 

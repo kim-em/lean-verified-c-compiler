@@ -27,6 +27,11 @@ function.
   scratch register, the copy into the temporary's register);
 * `inc_select_runs`: that code, run in `Mx.lts`, answers a call in with 41
   by returning 42;
+* a temp entry parameter (`Cfg.Func.resParam`): `idF`, `void *id(void *p)`
+  with `p` in temporary 0, live at the entry, is not zeroed; its entry
+  block moves the first argument's register into the temporary's and
+  stores nothing (`idMx`), and `id_select_runs`: answers a call in with
+  `0x1234` by returning it;
 * tile choices: `cmp_signed_l`, `cmp_unsigned_b` (the condition follows the
   signedness), `shr_signed_sar`, `shr_unsigned_shr`, `conv_narrow_free`
   (no code), `conv_widen_sign`, `conv_widen_zero`, `div_tile`, `rem_tile`,
@@ -198,6 +203,71 @@ theorem inc_select_runs : ∃ m', Star L (init FL mem0)
   refine star_none (Step.exec rfl) ?_
   refine star_none (Step.exec rfl) ?_
   exact star_some (Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h)
+    (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)) (.refl _)
+
+/-! ### A temp entry parameter (`Cfg.Func.resParam`) -/
+
+def tp : Temp .ptr := ⟨0⟩
+
+/-- `void *id(void *p) { return p; }`, with `p` received in temporary 0,
+a temp entry parameter, not in a slot. -/
+def idB : Cfg.Block := { params := [], body := [], term := .ret (some ⟨.ptr, .temp tp⟩) }
+
+def idF : Cfg.Func :=
+  { name := { name := "id" }, sig := { params := [.ptr], ret := some .ptr }, slots := [], params := [],
+    resParam := some ⟨.ptr, tp⟩, entry := 0, blocks := [(0, idB)] }
+
+-- `p` is live at the entry but not zeroed: the entry block moves the
+-- first argument's register into its register, and stores nothing.
+#guard Cfg.liveIn idF idF.entry = [⟨.ptr, tp⟩]
+#guard zeroTemps idF = []
+#guard (entryBlock idF).body = [.mov .b64 (tempReg tp) (.reg (paramReg 0))]
+#guard (selFunc [] idF).params = [(.b64, paramReg 0)]
+
+def idMx : Mx.Func :=
+  { name := { name := "id" }, sig := { params := [.ptr], ret := some .ptr }, slots := [], params := [(.b64, paramReg 0)],
+    entry := 1,
+    blocks := [
+      (1, { params := [], body := [.mov .b64 (tempReg tp) (.reg (paramReg 0))], term := .jmp ⟨0, []⟩ }),
+      (0, { params := [], body := [], term := .ret (some (.b64, tempReg tp)) })] }
+
+#guard (selFunc [] idF).erasePos = idMx
+
+def idU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [idF] }
+def idMxU : Mx.Unit := { selectWith [] idU with funcs := [idMx] }
+
+#guard (selectWith [] idU).funcs.map Mx.Func.erasePos = idMxU.funcs
+
+/-- `id`'s frame: 16 bytes, no slot. -/
+def frI : FrameLayout := { size := 16, outArea := 0, slotOff := fun _ => none }
+
+def FLi : FlatLayout :=
+  { symAddr := fun s => if s = ⟨none, "id"⟩ then some 0x1000 else none,
+    frame := fun s => if s = ⟨none, "id"⟩ then some frI else none, stackLo := 0x100, top := 0x400, vols := [] }
+
+def Li := lts [idMxU] FLi (.windows FLi)
+
+def ρp : Regs := fun x => if x = paramReg 0 then 0x1234 else 0
+
+theorem star_noneI {s s' s'' : State} {tr : List C.Event} (h : Li.step s none s') (h' : Star Li s' tr s'') :
+    Star Li s tr s'' := .step h h'
+
+theorem star_someI {s s' s'' : State} {e : C.Event} {tr : List C.Event} (h : Li.step s (some e) s')
+    (h' : Star Li s' tr s'') : Star Li s (e :: tr) s'' := .step h h'
+
+/-- The selected `id` returns its argument: the value is in the temp entry
+parameter's register from the entry block on. -/
+theorem id_select_runs : ∃ m', Star Li (init FLi mem0)
+    [.callIn 0x1000 [.mk 64 0x1234] [] 0x100 0x400, .retOut (some (.mk 64 0x1234)) m'] (.wait [] m' 0x400 []) := by
+  have hb : idMx.block 1 = some ⟨[], [.mov .b64 (tempReg tp) (.reg (paramReg 0))], .jmp ⟨0, []⟩⟩ := rfl
+  refine ⟨mem0, star_someI (Step.callIn (f := 0x1000) (args := [.mk 64 0x1234]) (ops := []) (u := 0)
+    (fn := idMx) (fr := frI) (sp' := 0x400) (ρ := ρp)
+    ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
+    (by decide +kernel) rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    ⟨rfl, by decide, trivial⟩) ?_⟩
+  refine star_noneI (Step.exec rfl) ?_
+  refine star_noneI (Step.jmp rfl) ?_
+  exact star_someI (Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h)
     (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)) (.refl _)
 
 /-! ### Entry zeroing: only the temporaries live at the entry -/

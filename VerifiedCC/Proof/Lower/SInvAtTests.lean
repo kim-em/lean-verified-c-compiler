@@ -376,7 +376,8 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
     have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf]; rfl)
     exact ⟨by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
       fun p hp => by simp [jumpBody] at hp, by decide,
-      by rw [Lc.Func.abiParams, hp]; rfl, (fun _ h => nomatch h), fun p hp => by simp [jumpBody] at hp⟩
+      by rw [Lc.Func.abiParams, Lc.Func.paramTys, func_resParam hf, hp]; rfl, (fun _ h => nomatch h),
+      fun p hp => by simp [jumpBody] at hp, func_resParam hf⟩
 
 /-- So `f` and its lowering at the flag are `DefOKAt true`. -/
 example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit.view dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
@@ -431,7 +432,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     subst hbody
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
-    refine ⟨?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_, ?_, func_resParam hf⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
       refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, ⟨_, rfl, .inl rfl⟩, rfl⟩, ?_⟩ .nil
@@ -446,7 +447,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
       -- relation's domain.
       decide
     · -- Its `double` parameter is read from the ABI unmarked.
-      rw [Lc.Func.abiParams, hp, sigOf?_fnParams (func_inv hf).2.1]; rfl
+      rw [Lc.Func.abiParams, Lc.Func.paramTys, func_resParam hf, hp, sigOf?_fnParams (func_inv hf).2.1]; rfl
     · exact fun _ h => nomatch h
     · -- Its `double` parameter has no volatile bit.
       intro p hp
