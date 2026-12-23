@@ -9,10 +9,14 @@
 #               workload of one source of this repository, or a classic
 #               that is no workload, one source of this repository
 #               compiled with no other argument (theorem-ast.py's
-#               repo_source)
+#               repo_source), or a row of several units
+#               (theoremrows.units_recipe: srcs under root, then
+#               repo_srcs, with incs, repo_incs and defs)
 #   namespace   the Lean namespace of the program and its theorems
 #   ast         the generated module holding the program
-#               (scripts/tracker/theorem-ast.py writes it)
+#               (scripts/tracker/theorem-ast.py writes it): `program`,
+#               or, for a row of several units, one constant per unit,
+#               named after its source, in link order
 #   file        the Lean file with the theorem statements
 #   statements  the statements the page links to, in that file, each a
 #               definition in `namespace`: the C theorem's, then the machine-code

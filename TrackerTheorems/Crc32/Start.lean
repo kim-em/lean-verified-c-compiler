@@ -72,12 +72,12 @@ theorem funDecls_check : (linked o).funDecls ⟨some 0, "check"⟩ = [] := by rf
 theorem funDecls_hex : (linked o).funDecls ⟨some 0, "hex"⟩ = [] := by rfl
 theorem funDecls_buf : (linked o).funDecls ⟨some 0, "buf"⟩ = [] := by rfl
 
-theorem objSize_table : objSize (linked o).target ((linked o).comps 0) (staticDef "table").type.ty = some 1024 := by
+theorem objSize_table : objSize (linked o).target ((linked o).comps 0) ((linked o).enums 0) (staticDef "table").type.ty = some 1024 := by
   rfl
-theorem objSize_check : objSize (linked o).target ((linked o).comps 0) (staticDef "check").type.ty = some 10 := by
+theorem objSize_check : objSize (linked o).target ((linked o).comps 0) ((linked o).enums 0) (staticDef "check").type.ty = some 10 := by
   rfl
-theorem objSize_hex : objSize (linked o).target ((linked o).comps 0) (staticDef "hex").type.ty = some 17 := by rfl
-theorem objSize_buf : objSize (linked o).target ((linked o).comps 0) (staticDef "buf").type.ty = some 65536 := by
+theorem objSize_hex : objSize (linked o).target ((linked o).comps 0) ((linked o).enums 0) (staticDef "hex").type.ty = some 17 := by rfl
+theorem objSize_buf : objSize (linked o).target ((linked o).comps 0) ((linked o).enums 0) (staticDef "buf").type.ty = some 65536 := by
   rfl
 
 theorem initBytes_table : initBytes (linked o) 0 (staticDef "table") 1024 = some (List.replicate 1024 (.int 0)) :=
@@ -112,7 +112,7 @@ is the unit's private, live object with no volatile bytes, holding
 theorem init_static {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) {b n : Nat} {name : String}
     {bs : List AByte} (hs : (linked o).syms[b]? = some ⟨some 0, name⟩)
     (hd : (linked o).objDefs ⟨some 0, name⟩ = [(0, staticDef name)]) (hf : (linked o).funDecls ⟨some 0, name⟩ = [])
-    (hn : objSize (linked o).target ((linked o).comps 0) (staticDef name).type.ty = some n)
+    (hn : objSize (linked o).target ((linked o).comps 0) ((linked o).enums 0) (staticDef name).type.ty = some n)
     (hbs : initBytes (linked o) 0 (staticDef name) n = some bs)
     (hv : volFreeIn ((linked o).comps 0) (staticDef name).type = true) :
     ∃ blk, m.blocks b = some blk ∧ InitObj (staticDef name) n bs blk ∧ blk.shared = false ∧ blk.exposed = false := by

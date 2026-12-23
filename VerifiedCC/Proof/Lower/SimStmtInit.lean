@@ -52,6 +52,10 @@ theorem comps_eq {P : Program} {X : SCtx} {a : C.Act} {a' : Lc.Act} (hA : ActRAt
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) : (srcL ps).comps a.unit = X.E.P.composites := by
   rw [CStep.comps_of_unit hA.prog, hX]; rfl
 
+theorem enums_eq {P : Program} {X : SCtx} {a : C.Act} {a' : Lc.Act} (hA : ActRAt fl ps us P a a')
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) : (srcL ps).enums a.unit = X.E.P.enums := by
+  rw [CStep.enums_of_unit hA.prog, hX]; rfl
+
 /-- **The declaration of an initialised object**: C finds its block, the
 target runs the steps lowered for its slot. -/
 theorem init_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl vo ps us) {n : Nat} (IH : StmtIHAt fl vo EM ps us E n)
@@ -117,8 +121,8 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
     (IH : StmtIHAt fl vo (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off sty t al code v n₁ co addr n₂ sts n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
-    (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty))
-    (ht : styOf? X.E.T sty.ty fl = some t) (hal : C.alignOf X.E.T sty.ty = some al)
+    (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty))
+    (ht : styOf? X.E.T sty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums sty.ty = some al)
     (hl : LowRAt X.E fl ex n₀ code (some ⟨t, v⟩) n₁) (ho : OffR (.slot s) off n₁ co addr n₂)
     (his : LowIsAt fl X s ty rest n₂ sts n₃) (hk : LowKAt fl X k L B)
     (hc : cfg S K = ((seqList (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)]) :: sts).flatMap flatS ++ L, B))
@@ -131,8 +135,8 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
     ((lowR_atoms hl).append (offR_atoms ho)).append (.instr _)
   simp only [List.flatMap_cons, hat.seqList] at hc
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
-  have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ty path.toList = some (off, sty) := by
-    rw [target_eq hS hX, comps_eq hA hX]; exact hsub
+  have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path.toList = some (off, sty) := by
+    rw [target_eq hS hX, comps_eq hA hX, enums_eq hA hX]; exact hsub
   have hsl : initTy fl sty = true := by
     obtain ⟨-, -, P₀, B₀, hP₀, -, hgk⟩ := hinv.sinv
     replace hgk := hgk.resolve_right (by rintro ⟨h, -⟩; cases h)
@@ -142,8 +146,10 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
     have hT' : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
     have hPc : (Progress.ctxOf P₀ a).P.composites = X.E.P.composites := by
       rw [← comps_eq hA hX, CStep.comps_of_unit hP₀]; rfl
+    have hPe : (Progress.ctxOf P₀ a).P.enums = X.E.P.enums := by
+      rw [← enums_eq hA hX, CStep.enums_of_unit hP₀]; rfl
     cases fl <;>
-    · simp only [hT, ← hT', hPc, hsub, Bool.and_eq_true] at h₁
+    · simp only [hT, ← hT', hPc, hPe, hsub, Bool.and_eq_true] at h₁
       have h₂ := h₁.1.1.1
       first
         | exact sliceV_isSome_of_sliceAt (vo := vo) h₂

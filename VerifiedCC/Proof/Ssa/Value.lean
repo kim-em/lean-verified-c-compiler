@@ -267,7 +267,7 @@ theorem holds_edge {f : Func} (hs : SsaIntF f) {X : Ctx} {ρ : Temps} {p : IR.La
       rw [hb] at hb'; cases hb'
       exact .inl ⟨rfl, (List.getElem?_eq_some_iff.mp hj).1⟩
     · exact .inr ⟨hl, dom_succ hsucc hd hne⟩
-  have hpar : ∀ y, y ∈ blk.params → DefAt f y e.target none := fun y hy => ⟨blk, hblk, hy⟩
+  have hpar : ∀ y, y ∈ blk.params → DefAt f y e.target none := fun y hy => ⟨blk, hblk, .inl hy⟩
   have hkeep : ∀ y, y.1.isFlt = false → (y ∈ exprVars ex ∨ y = ⟨t, x⟩) →
       ρ.setAll (blk.params.zip vs) y = ρ y := by
     intro y hyf hy
@@ -437,8 +437,8 @@ theorem framesAt_recordEv {gs : List Cfg.Unit} : ∀ {stk : List Frame} {ps : Li
 /-- A started activation is at its entry, where no equation is in scope. -/
 theorem actAt_start {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {u : Nat} {sym : String} {fn : Func}
     (hf : funcIn gs u sym = some fn) {eb : Block} (heb : fn.block fn.entry = some eb) (σ : SlotId → Option C.BlockId)
-    (bs : List C.BlockId) (va : Option C.VaFrame) :
-    ActAt gs { Act.start u fn σ bs with va } eb.body eb.term (fn.entry, 0) := by
+    (bs : List C.BlockId) (va : Option C.VaFrame) {vs : List C.Val} :
+    ActAt gs { Act.start u fn σ bs vs with va } eb.body eb.term (fn.entry, 0) := by
   obtain ⟨g, hg, hfn⟩ := funcIn_mem hf
   exact ⟨hgs g hg fn hfn, eb, heb, Nat.zero_le _, rfl, rfl, holds_entry _ _ _⟩
 

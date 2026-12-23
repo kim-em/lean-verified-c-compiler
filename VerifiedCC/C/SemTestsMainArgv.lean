@@ -515,7 +515,7 @@ def oobRead : RExpr := .op (.conv .lvalue charLv false false []) charTy [.loc (.
 /-- Reading `argv[0][2]` is undefined (C17 6.5.6p8, 6.5.3.2p4): the load
 has no step, and the redex is in the slice (`Step.exprUB`). -/
 theorem argv_str_oob_ub :
-    RedInSlice T oobRead ∧ ¬ ∃ r' m', Red ⟨LAV, argvAct⟩ oobRead mA r' m' := by
+    RedInSlice T #[] oobRead ∧ ¬ ∃ r' m', Red ⟨LAV, argvAct⟩ oobRead mA r' m' := by
   refine ⟨⟨by simp [RExpr.done], rfl, rfl⟩, ?_⟩
   rintro ⟨_, _, h₀⟩
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -523,7 +523,7 @@ theorem argv_str_oob_ub :
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc hl =>
-    have h1 : accessOf T charLv.ty = some (.int 1 true, 1) := by decide
+    have h1 : accessOf T (LAV.enums argvAct.unit) charLv.ty = some (.int 1 true, 1) := by decide
     rw [show (⟨LAV, argvAct⟩ : Ctx).L.target = T from rfl, h1] at hacc
     cases hacc
     obtain ⟨_, _, hl⟩ := hl.toLoad

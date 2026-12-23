@@ -217,17 +217,20 @@ theorem strH {vo : Bool} (hS : SettingAt fl vo ps us) : StrHAt fl vo ps us E := 
   intro log a' X P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂ hA hX hb hinv hm hsub hka hst hf
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
-  have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ty path.toList = some (off, sty) := by
-    rw [← hTX, ← hCX]; exact hsub
+  have hEX : X.E.P.enums = (srcL ps).enums a.unit := (enums_eq hA hX).symm
+  have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path.toList = some (off, sty) := by
+    rw [← hTX, ← hCX, ← hEX]; exact hsub
   obtain ⟨hmo, hact, P₀, B₀, hP₀, -, hk⟩ := hinv.sinv
   replace hk := hk.resolve_right (by rintro ⟨h, -⟩; cases h)
   obtain ⟨hsteps, ⟨x, lv, hx, hbx, hlv, hty⟩, hk'⟩ := hk
   have hT₀ : (Progress.ctxOf P₀ a).T = (srcL ps).target := by rw [hS.units.target]; rfl
   have hC₀ : (Progress.ctxOf P₀ a).P.composites = (srcL ps).comps a.unit := by
     rw [CStep.comps_of_unit hP₀]; rfl
+  have hE₀ : (Progress.ctxOf P₀ a).P.enums = (srcL ps).enums a.unit := by
+    rw [CStep.enums_of_unit hP₀]; rfl
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
   obtain ⟨off', sty', ek, qs, al, n', hsub₀, hsty, -, hnv, hva, hc, hn, hfit⟩ := Frontend.Typed.strStep_facts h₁
-  rw [hT₀, hC₀, hsub'] at hsub₀
+  rw [hT₀, hC₀, hE₀, hsub'] at hsub₀
   cases hsub₀
   rw [hC₀] at hva
   rw [hsty] at hka
@@ -238,7 +241,7 @@ theorem strH {vo : Bool} (hS : SettingAt fl vo ps us) : StrHAt fl vo ps us E := 
   obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hbx
   rw [hlv] at hlv'; cases hlv'
   rw [hty] at hsz
-  obtain ⟨nn, hnn, hle⟩ := VerifiedCC.Proof.Progress.fits_bound hfit (by rw [hT₀, hC₀]; exact hsz)
+  obtain ⟨nn, hnn, hle⟩ := VerifiedCC.Proof.Progress.fits_bound hfit (by rw [hT₀, hC₀, hE₀]; exact hsz)
   rw [hsty] at hnn
   simp only [C.objSize, C.scalarSize, Option.map_some, Option.some.injEq] at hnn
   rw [hT₀] at hnn

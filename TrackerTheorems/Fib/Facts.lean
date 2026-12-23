@@ -57,8 +57,8 @@ section
 variable {L : Linked} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_int : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
-theorem size_int : C.sizeOf L.target (.int .int) = some 4 := by rw [hT]; rfl
+theorem access_int {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+theorem size_int {es : Array LeanCFrontend.Ast.EnumInfo} : C.sizeOf L.target es (.int .int) = some 4 := by rw [hT]; rfl
 theorem signed_int : L.target.isSigned .int = true := by rw [hT]; rfl
 theorem signed_long : L.target.isSigned .long = true := by rw [hT]; rfl
 theorem width_int : L.target.intWidth .int = 32 := by rw [hT]; rfl

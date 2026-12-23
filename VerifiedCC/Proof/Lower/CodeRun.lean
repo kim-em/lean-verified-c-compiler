@@ -91,10 +91,10 @@ theorem run_loadI {t : Sty} {x : Temp t} {a : Expr .ptr} {al : Nat} {k : LoadKin
 
 /-- A store through an lvalue of type `q` emits `stInstr` at `q`'s
 volatility, a volatile one only in `volOk`. -/
-theorem run_storeI {T : Target} {t : Sty} {a : Expr .ptr} {v : Expr t} {al : Nat} {q : QualType} {s u s'}
-    (h : (storeI T a v al q).run s = .ok (u, s')) :
+theorem run_storeI {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {t : Sty} {a : Expr .ptr} {v : Expr t} {al : Nat} {q : QualType} {s u s'}
+    (h : (storeI T es a v al q).run s = .ok (u, s')) :
     s'.next = s.next ∧ s'.out = s.out.push (.instr (stInstr a v al q.quals.volatile)) ∧
-      (q.quals.volatile = true → volOk t (readKind T q) = true) := by
+      (q.quals.volatile = true → volOk t (readKind T es q) = true) := by
   unfold storeI at h; split at h
   · cases h
   · rename_i hc
@@ -104,10 +104,10 @@ theorem run_storeI {T : Target} {t : Sty} {a : Expr .ptr} {v : Expr t} {al : Nat
 
 /-- An initialisation of a subobject of type `q` emits `initInstr` at
 `q`'s volatility, a volatile one only in `volOk`. -/
-theorem run_initI {T : Target} {t : Sty} {a : Expr .ptr} {v : Expr t} {al : Nat} {q : QualType} {s u s'}
-    (h : (initI T a v al q).run s = .ok (u, s')) :
+theorem run_initI {T : Target} {es : Array EnumInfo} {t : Sty} {a : Expr .ptr} {v : Expr t} {al : Nat} {q : QualType} {s u s'}
+    (h : (initI T es a v al q).run s = .ok (u, s')) :
     s'.next = s.next ∧ s'.out = s.out.push (.instr (initInstr a v al q.quals.volatile)) ∧
-      (q.quals.volatile = true → volOk t (readKind T q) = true) := by
+      (q.quals.volatile = true → volOk t (readKind T es q) = true) := by
   unfold initI at h; split at h
   · cases h
   · rename_i hc
@@ -148,8 +148,8 @@ theorem run_styOf {T : Target} {q : QualType} {fl : Bool} {s t s'} (h : (styOf T
   · cases h; exact ⟨by assumption, rfl⟩
   · cases h
 
-theorem run_alignOfQ {T : Target} {q : QualType} {s al s'} (h : (alignOfQ T q).run s = .ok (al, s')) :
-    C.alignOf T q.ty = some al ∧ s' = s := by
+theorem run_alignOfQ {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {s al s'} (h : (alignOfQ T es q).run s = .ok (al, s')) :
+    C.alignOf T es q.ty = some al ∧ s' = s := by
   unfold alignOfQ at h; split at h
   · cases h; exact ⟨by assumption, rfl⟩
   · cases h

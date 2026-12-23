@@ -42,10 +42,10 @@ theorem inert_cond_opT {L : Linked} {a : Act} {k : RExpr} (hk : ∀ st r, k ≠ 
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intro _ _ _ h; cases h; simp [AggNodeIn]
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, CellsEq m₁ m → RedInSlice L.target (.op (.cond c t e) ty [k]) →
+    have hred : ∀ m₁, CellsEq m₁ m → RedInSlice L.target (L.enums a.unit) (.op (.cond c t e) ty [k]) →
         ∃ r' m', Red ⟨L, a⟩ (.op (.cond c t e) ty [k]) m₁ r' m' := by
       intro m₁ hc hs
       simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
@@ -58,7 +58,7 @@ theorem inert_cond_opT {L : Linked} {a : Act} {k : RExpr} (hk : ∀ st r, k ≠ 
     cases h
     all_goals first
       | exact ‹¬ ∃ _ _, _› (hred _ (cellsEq_revealMore ‹_›) ‹_›)
-      | (cases ‹BFRedex _ _›; done)
+      | (cases ‹BFRedex _ _ _›; done)
       | simp_all [RedReadsPick, readTarget, accessed, NullptrRedex, vaAccessed]
   slice hs := by
     simp only [RedInSlice, List.mem_singleton, forall_eq] at hs

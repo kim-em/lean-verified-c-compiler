@@ -101,7 +101,10 @@ structure FuncOk (f : Func) : Prop where
   firsts : ∀ l blk, (l, blk) ∈ f.blocks → ∀ s ∈ blk.term.first, s ∈ f.dynIds
   params : ∀ p ∈ f.params, p.1 ∈ f.slotIds
   paramsNodup : (f.params.map (·.1)).Nodup
-  sig : f.params.map (·.2) = f.sig.params
+  sig : f.paramTys = f.sig.params
+  /-- A variadic function has no temp entry parameter (`Func.resParam`, as
+  `Lc.Func.check`). -/
+  resVa : f.resParam = none ∨ f.va = none
 
 /-- A well-formed unit: every function is. -/
 def Ok (u : Unit) : Prop := ∀ f ∈ u.funcs, FuncOk f
@@ -210,7 +213,7 @@ def checkFunc (f : Func) : Bool :=
   nodupB {} f.slotIds && nodupB {} f.dynIds && f.dynIds.all (fun s => !slots.contains s) &&
   f.blocks.all (fun lb => lb.2.body.all (instDeclOk slots dyns) && lb.2.term.first.all dyns.contains) &&
   f.params.all (fun p => slots.contains p.1) &&
-  nodupB {} (f.params.map (·.1)) && decide (f.params.map (·.2) = f.sig.params)
+  nodupB {} (f.params.map (·.1)) && decide (f.paramTys = f.sig.params) && (f.resParam.isNone || f.va.isNone)
 
 /-- The checker: a debugging aid in the pipeline (linearisation's output
 is well formed by `Linearise.ok`). -/
@@ -250,19 +253,25 @@ theorem instDeclOk_iff (f : Func) (i : Inst) :
 theorem checkFunc_iff (f : Func) : checkFunc f = true ↔ FuncOk f := by
   simp only [checkFunc, nodupB_nil, edgeOkIn_index, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     entryOk_iff, edgeOk_iff, instDeclOk_iff, Bool.not_eq_true', Std.HashSet.contains_ofList,
-    List.contains_eq_mem, decide_eq_false_iff_not]
+    List.contains_eq_mem, decide_eq_false_iff_not, Bool.or_eq_true]
   constructor
-  · rintro ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h4a⟩, h4b⟩, h5⟩, h6⟩, h7⟩, h8⟩
+  · rintro ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h4a⟩, h4b⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩
     exact ⟨h1, h2, fun l blk hm e he => h3 (l, blk) hm e he, h4, h4a, h4b,
       fun l blk hm i hi s hs => ((h5 (l, blk) hm).1 i hi).1 s hs,
       fun l blk hm i hi s hs => ((h5 (l, blk) hm).1 i hi).2.1 s hs,
       fun l blk hm i hi s hs => ((h5 (l, blk) hm).1 i hi).2.2 s hs,
-      fun l blk hm s hs => (h5 (l, blk) hm).2 s hs, h6, h7, h8⟩
-  · rintro ⟨h1, h2, h3, h4, h4a, h4b, h5, h5a, h5d, h5f, h6, h7, h8⟩
-    refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, fun lb hm e he => h3 lb.1 lb.2 hm e he⟩, h4⟩, h4a⟩, h4b⟩,
+      fun l blk hm s hs => (h5 (l, blk) hm).2 s hs, h6, h7, h8, by
+        rcases h9 with h9 | h9
+        · exact .inl (Option.isNone_iff_eq_none.mp h9)
+        · exact .inr (Option.isNone_iff_eq_none.mp h9)⟩
+  · rintro ⟨h1, h2, h3, h4, h4a, h4b, h5, h5a, h5d, h5f, h6, h7, h8, h9⟩
+    refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, fun lb hm e he => h3 lb.1 lb.2 hm e he⟩, h4⟩, h4a⟩, h4b⟩,
       fun lb hm => ⟨fun i hi => ⟨fun s hs => h5 lb.1 lb.2 hm i hi s hs,
         fun s hs => h5a lb.1 lb.2 hm i hi s hs, fun s hs => h5d lb.1 lb.2 hm i hi s hs⟩,
-        fun s hs => h5f lb.1 lb.2 hm s hs⟩⟩, h6⟩, h7⟩, h8⟩
+        fun s hs => h5f lb.1 lb.2 hm s hs⟩⟩, h6⟩, h7⟩, h8⟩, ?_⟩
+    rcases h9 with h9 | h9
+    · exact .inl (Option.isNone_iff_eq_none.mpr h9)
+    · exact .inr (Option.isNone_iff_eq_none.mpr h9)
 
 /-- `check` decides `Ok`. -/
 theorem check_iff (u : Unit) : check u = true ↔ Ok u := by

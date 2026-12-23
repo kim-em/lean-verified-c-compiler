@@ -65,7 +65,7 @@ theorem declVol_global (hu : L.units[u]? = some program) (ha : a.unit = u) {s : 
 theorem pv_rdG {s : String} {t : QualType} {b : BlockId} {n : Nat} {sg : Bool} {al : Nat} {x : Int}
     (hu : L.units[u]? = some program) (ha : a.unit = u)
     (hs : (program.globals.toList.find? (·.symbol == s)).any (·.type.quals.volatile) = false)
-    (hr : L.resolve u s = some b) (ht : intTy t = true) (hacc : accessOf L.target t = some (.int n sg, al))
+    (hr : L.resolve u s = some b) (ht : intTy t = true) (hacc : accessOf L.target (L.enums a.unit) t = some (.int n sg, al))
     (hc : cellVal m b n sg al = some x) (l₁ l₂ : SrcPos) : pureVal ⟨L, a⟩ m (rdG s t l₁ l₂) = some x := by
   simp only [pureVal]
   rw [readVal_eq ht (declVol_global hu ha hs) (by simp only [refBlock, ha]; exact hr) hacc, hc]
@@ -139,14 +139,14 @@ theorem ndSpec (hL : DLink L E u bB bL bP bc bn bp) : NdSpec L E u bP := by
   obtain ⟨l, hbody⟩ := ndBody_body
   rw [hbody]
   have hloc : ∀ x ∈ ["c"], ∃ lv n al, (ndAct u).localVar x = some lv ∧
-      LocalObj L.target (L.comps (ndAct u).unit) lv n al := by
+      LocalObj L.target (L.comps (ndAct u).unit) (L.enums (ndAct u).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     subst hx
-    exact ⟨_, 1, 1, rfl, (ndLV_int hT).obj.local _⟩
+    exact ⟨_, 1, 1, rfl, (ndLV_int hT).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hok
   refine exec_block hal (exec_nullSeq ?_)
-  have hcc : CellAt M₁ m.next 1 1 := by simpa using hc₁ 0 (by decide) rfl ((ndLV_int hT).obj.local _)
+  have hcc : CellAt M₁ m.next 1 1 := by simpa using hc₁ 0 (by decide) rfl ((ndLV_int hT).obj.local _ _)
   have hcp₁ : cellVal M₁ bP 8 false 8 = some (p : Int) := by rw [cellVal_eqB (hp₁.old _ hbP')]; exact hcp
   -- `char c = ...;`
   refine exec_initInt (ndB_c u m.next) (ndB_lv u m.next) (ndLV_int hT) hcc

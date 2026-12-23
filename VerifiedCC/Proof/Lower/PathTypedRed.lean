@@ -401,7 +401,7 @@ theorem pt_rstarB {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem} (h : RStarB L a x 
 
 /-! ### The other expression steps: their results are values -/
 
-theorem pt_volStep {r m ev r' m'} (h : VolStep L r m ev r' m') : RPT L u r' := by
+theorem pt_volStep {a : C.Act} {r m ev r' m'} (h : VolStep L a r m ev r' m') : RPT L u r' := by
   cases h <;> exact rpt_val
 
 theorem pt_atomicStep {a : C.Act} {r m acc r' m'} (h : AtomicStep ⟨L, a⟩ r m acc r' m') : RPT L u r' := by
@@ -410,7 +410,7 @@ theorem pt_atomicStep {a : C.Act} {r m acc r' m'} (h : AtomicStep ⟨L, a⟩ r m
 theorem pt_atomicVolStep {a : C.Act} {r m ev r' m'} (h : AtomicVolStep L a r m ev r' m') : RPT L u r' := by
   cases h <;> exact pt_atomicStep ‹_›
 
-theorem pt_volRMW {T P r m evs r' m'} (h : VolRMW T P r m evs r' m') : RPT L u r' := by
+theorem pt_volRMW {T es P r m evs r' m'} (h : VolRMW T es P r m evs r' m') : RPT L u r' := by
   cases h <;> first | exact rpt_val | (split <;> exact rpt_val) | (simp_all [RPT]; done)
 
 /-- The enclosing expression of a statement expression at statement

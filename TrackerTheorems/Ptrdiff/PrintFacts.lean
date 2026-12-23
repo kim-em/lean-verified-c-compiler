@@ -33,7 +33,7 @@ section
 variable {L : Linked} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_tL : accessOf L.target tL = some (.int 8 true, 8) := by rw [hT]; rfl
+theorem access_tL {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tL = some (.int 8 true, 8) := by rw [hT]; rfl
 theorem width_long : L.target.intWidth .long = 64 := by rw [hT]; rfl
 theorem width_int : L.target.intWidth .int = 32 := by rw [hT]; rfl
 
